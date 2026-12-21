@@ -48,16 +48,27 @@ const recorded = (factLog: HostFactLog) =>
 function hop(log: HostFactLog, exchangeId: string, method: string, path: string): number {
   const dispatch = originDispatchLedgerOf(log).dispatch(ORIGIN, method)
   dispatch.admitted()
-  const fact = log.recordExchange({ exchangeId, method, origin: ORIGIN, pathAndQuery: path, status: 200 })
+  const fact = log.recordExchange({
+    exchangeId,
+    method,
+    origin: ORIGIN,
+    pathAndQuery: path,
+    status: 200,
+  })
   dispatch.recorded(fact)
   dispatch.settle()
   return fact.seq
 }
 
 /** The host cursor: the fact-log high-water sampled before the bracket's first read (no warmup hop sent). */
-const cursorOf = (log: HostFactLog): number => Math.max(0, ...log.orderedExchanges().map(f => f.seq))
+const cursorOf = (log: HostFactLog): number =>
+  Math.max(0, ...log.orderedExchanges().map(f => f.seq))
 
-const span = (startSeq: number, endSeq: number, heldTokens: readonly string[] = []): ProveQuiesceSeqSpan => ({
+const span = (
+  startSeq: number,
+  endSeq: number,
+  heldTokens: readonly string[] = [],
+): ProveQuiesceSeqSpan => ({
   startSeq,
   endSeq,
   anchorOrigin: ORIGIN,
@@ -79,7 +90,9 @@ describe('DBOP M2: inclusive seq-span quiescence cursor', () => {
     const write = hop(log, 'own-write', 'POST', '/api/notes')
     const round = [{ exchangeId: 'probe' }, { exchangeId: 'own-write' }]
     assert.equal(probe, startSeq, 'the probe itself lands at the cursor: no warmup anchor exists')
-    const proof = proofOf(proveOriginQuiesceBySeqSpan(recorded(log), round, span(startSeq, write), HOP_SCOPE))
+    const proof = proofOf(
+      proveOriginQuiesceBySeqSpan(recorded(log), round, span(startSeq, write), HOP_SCOPE),
+    )
     assert.deepEqual(proof, {
       kind: 'broker_origin_quiesced',
       epochStart: 1,
@@ -96,7 +109,14 @@ describe('DBOP M2: inclusive seq-span quiescence cursor', () => {
     const log = new HostFactLog()
     const startSeq = cursorOf(log) + 1
     const end = hop(log, 'probe', 'GET', '/api/notes/7')
-    const proof = proofOf(proveOriginQuiesceBySeqSpan(recorded(log), [{ exchangeId: 'probe' }], span(startSeq, end), HOP_SCOPE))
+    const proof = proofOf(
+      proveOriginQuiesceBySeqSpan(
+        recorded(log),
+        [{ exchangeId: 'probe' }],
+        span(startSeq, end),
+        HOP_SCOPE,
+      ),
+    )
     assert.equal(originQuiesceReject(proof, 'read'), null)
   })
 
@@ -105,7 +125,14 @@ describe('DBOP M2: inclusive seq-span quiescence cursor', () => {
     const startSeq = cursorOf(log) + 1
     assert.equal(hop(log, 'sibling', 'DELETE', '/api/notes/7'), startSeq)
     const end = hop(log, 'probe', 'GET', '/api/notes/7')
-    const proof = proofOf(proveOriginQuiesceBySeqSpan(recorded(log), [{ exchangeId: 'probe' }], span(startSeq, end), HOP_SCOPE))
+    const proof = proofOf(
+      proveOriginQuiesceBySeqSpan(
+        recorded(log),
+        [{ exchangeId: 'probe' }],
+        span(startSeq, end),
+        HOP_SCOPE,
+      ),
+    )
     assert.equal(proof.kind === 'broker_origin_quiesced' && proof.foreignMutationsInWindow, 1)
     assert.equal(originQuiesceReject(proof, 'read'), 'foreign_mutations_in_window')
   })
@@ -117,7 +144,9 @@ describe('DBOP M2: inclusive seq-span quiescence cursor', () => {
     hop(log, 'sibling', 'PATCH', '/api/notes/7')
     const end = hop(log, 'readback', 'GET', '/api/notes/7')
     const round = [{ exchangeId: 'probe' }, { exchangeId: 'readback' }]
-    const inside = proofOf(proveOriginQuiesceBySeqSpan(recorded(log), round, span(startSeq, end), HOP_SCOPE))
+    const inside = proofOf(
+      proveOriginQuiesceBySeqSpan(recorded(log), round, span(startSeq, end), HOP_SCOPE),
+    )
     assert.equal(originQuiesceReject(inside, 'read'), 'foreign_mutations_in_window')
 
     const clean = new HostFactLog()
@@ -126,7 +155,9 @@ describe('DBOP M2: inclusive seq-span quiescence cursor', () => {
     const inFlight = originDispatchLedgerOf(clean).dispatch(ORIGIN, 'POST')
     inFlight.admitted() // on the wire, never answered before the mint
     const e2 = hop(clean, 'readback', 'GET', '/api/notes/7')
-    const flying = proofOf(proveOriginQuiesceBySeqSpan(recorded(clean), round, span(s2, e2), HOP_SCOPE))
+    const flying = proofOf(
+      proveOriginQuiesceBySeqSpan(recorded(clean), round, span(s2, e2), HOP_SCOPE),
+    )
     assert.equal(originQuiesceReject(flying, 'read'), 'foreign_mutations_in_window')
     inFlight.settle()
   })
@@ -139,7 +170,9 @@ describe('DBOP M2: inclusive seq-span quiescence cursor', () => {
     hop(log, 'sibling-read', 'GET', '/api/notes')
     const end = hop(log, 'readback', 'GET', '/api/notes/7')
     const round = [{ exchangeId: 'probe' }, { exchangeId: 'readback' }]
-    const proof = proofOf(proveOriginQuiesceBySeqSpan(recorded(log), round, span(startSeq, end), HOP_SCOPE))
+    const proof = proofOf(
+      proveOriginQuiesceBySeqSpan(recorded(log), round, span(startSeq, end), HOP_SCOPE),
+    )
     assert.equal(proof.kind === 'broker_origin_quiesced' && proof.epochStart, 1)
     assert.equal(originQuiesceReject(proof, 'read'), null)
   })
@@ -152,7 +185,14 @@ describe('DBOP M2: inclusive seq-span quiescence cursor', () => {
       inScopeOrigins: new Set(),
       leaseWindowOf: () => ({ kind: 'round_lease', uncertainEpoch: true, heldTokens: ['tok-1'] }),
     }
-    const proof = proofOf(proveOriginQuiesceBySeqSpan(recorded(log), [{ exchangeId: 'probe' }], span(startSeq, end, ['tok-1']), scope))
+    const proof = proofOf(
+      proveOriginQuiesceBySeqSpan(
+        recorded(log),
+        [{ exchangeId: 'probe' }],
+        span(startSeq, end, ['tok-1']),
+        scope,
+      ),
+    )
     assert.equal(originQuiesceReject(proof, 'read'), 'origin_quiesce_uncertain_epoch')
   })
 
@@ -169,14 +209,35 @@ describe('DBOP M2: inclusive seq-span quiescence cursor', () => {
     const scope = roundQuiesceScopeOf(core, SESSION)
     const startSeq = cursorOf(log) + 1
     const end = hop(log, 'probe', 'GET', '/api/notes/7')
-    const held = proofOf(proveOriginQuiesceBySeqSpan(recorded(log), [{ exchangeId: 'probe' }], span(startSeq, end, ['tok-1']), scope))
+    const held = proofOf(
+      proveOriginQuiesceBySeqSpan(
+        recorded(log),
+        [{ exchangeId: 'probe' }],
+        span(startSeq, end, ['tok-1']),
+        scope,
+      ),
+    )
     assert.equal(originQuiesceReject(held, 'read'), null, 'a continuous hold stays quiesced')
 
     leases.set(ORIGIN, { settled: 'tok-2' }) // yielded across a throttle sleep, re-acquired as a new hold
-    const yielded = proofOf(proveOriginQuiesceBySeqSpan(recorded(log), [{ exchangeId: 'probe' }], span(startSeq, end, ['tok-1']), scope))
+    const yielded = proofOf(
+      proveOriginQuiesceBySeqSpan(
+        recorded(log),
+        [{ exchangeId: 'probe' }],
+        span(startSeq, end, ['tok-1']),
+        scope,
+      ),
+    )
     assert.deepEqual(yielded, { kind: 'unquiesced', reason: 'round_lease_yielded_in_span' })
     leases.delete(ORIGIN) // yielded and never re-acquired
-    const released = proofOf(proveOriginQuiesceBySeqSpan(recorded(log), [{ exchangeId: 'probe' }], span(startSeq, end, ['tok-1']), scope))
+    const released = proofOf(
+      proveOriginQuiesceBySeqSpan(
+        recorded(log),
+        [{ exchangeId: 'probe' }],
+        span(startSeq, end, ['tok-1']),
+        scope,
+      ),
+    )
     assert.equal(originQuiesceReject(released, 'read'), 'origin_unquiesced')
     assert.deepEqual(counters, [])
   })
@@ -190,7 +251,12 @@ describe('DBOP M2: inclusive seq-span quiescence cursor', () => {
         reason: 'quiesce_seq_span_malformed',
       })
     assert.equal(
-      proveOriginQuiesceBySeqSpan({ kind: 'unbound', reason: 'no_run_log' }, [], span(1, 1), HOP_SCOPE).kind,
+      proveOriginQuiesceBySeqSpan(
+        { kind: 'unbound', reason: 'no_run_log' },
+        [],
+        span(1, 1),
+        HOP_SCOPE,
+      ).kind,
       'single_worker_transcript',
     )
   })
@@ -217,7 +283,8 @@ const OTHER_RESULT = {
 function fakeKernel(): BoundKernel {
   return {
     evaluateTenancyCanary: () => ({ confirmed: false }),
-    evaluateCausalProof: (r: { readonly tag: string }) => (r.tag.startsWith('race') ? RACE_RESULT : OTHER_RESULT),
+    evaluateCausalProof: (r: { readonly tag: string }) =>
+      r.tag.startsWith('race') ? RACE_RESULT : OTHER_RESULT,
   } as unknown as BoundKernel
 }
 const req = (tag: string) => ({ tag }) as unknown as CausalProofRequest
@@ -233,7 +300,10 @@ describe('DBOP M2: causal settlement tap', () => {
     assert.equal(tap.causal[0]!.request, r)
     tapped.evaluateCausalProof(req('race-outside'))
     assert.equal(tap.causal.length, 1, 'outside a tapped phase nothing is recorded')
-    assert.deepEqual(dbRowQuiesceRacesOf(tap).map(e => e.request), [r])
+    assert.deepEqual(
+      dbRowQuiesceRacesOf(tap).map(e => e.request),
+      [r],
+    )
   })
 
   it('isolates concurrent rounds and filters only quiesce-race rejects', async () => {
@@ -251,8 +321,14 @@ describe('DBOP M2: causal settlement tap', () => {
         tapped.evaluateCausalProof(req('intruded-b'))
       }),
     ])
-    assert.deepEqual(a.causal.map(e => (e.request as unknown as { tag: string }).tag), ['race-a', 'intruded-a'])
-    assert.deepEqual(b.causal.map(e => (e.request as unknown as { tag: string }).tag), ['intruded-b'])
+    assert.deepEqual(
+      a.causal.map(e => (e.request as unknown as { tag: string }).tag),
+      ['race-a', 'intruded-a'],
+    )
+    assert.deepEqual(
+      b.causal.map(e => (e.request as unknown as { tag: string }).tag),
+      ['intruded-b'],
+    )
     assert.equal(dbRowQuiesceRacesOf(a).length, 1)
     assert.equal(dbRowQuiesceRacesOf(b).length, 0)
     assert.equal(a.tenancy.length + b.tenancy.length, 0)

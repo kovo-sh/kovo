@@ -161,6 +161,7 @@ describe('host: round lease uncertainEpoch threads into the minted proof', () =>
     assert.deepEqual(roundQuiesceScopeOf(core, SESSION).leaseWindowOf([ORIGIN]), {
       kind: 'round_lease',
       uncertainEpoch: true,
+      heldTokens: [...(core.roundLeases.get(SESSION)?.values() ?? [])].flatMap(h => h.settled ?? []),
     })
     assert.equal(counters.length, 1)
     assert.match(counters[0]!, /^coding_prove\.quiesce\.snapshot_failed\./)

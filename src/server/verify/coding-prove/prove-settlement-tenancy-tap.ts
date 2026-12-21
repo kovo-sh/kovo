@@ -67,11 +67,19 @@ export function tapSettlement<T>(sink: SettlementTap, phase: () => T): T {
 }
 
 /** The DB-row stage reject a quiet-window replay may clear (a concurrent mutator raced the bracket's seq span). */
-export const DB_ROW_QUIESCE_RACE_REJECT = 'db_row_diff_origin_not_quiesced'
+const DB_ROW_QUIESCE_RACE_REJECT = 'db_row_diff_origin_not_quiesced'
 
 /** The round's tapped causal evaluations the kernel rejected as {@link DB_ROW_QUIESCE_RACE_REJECT}, verbatim. */
 export function dbRowQuiesceRacesOf(tap: SettlementTap): readonly TappedCausalEvaluation[] {
-  return tap.causal.filter(
-    ({ result }) => !result.ok && result.unsat.reason === DB_ROW_QUIESCE_RACE_REJECT,
-  )
+  return tap.causal.filter(({ result }) => {
+    if (result.ok) return false
+    const miss = result.unsat
+    // The DB-row stage rejects as the `typed_state_delta` primitive miss whose `reason` is its closed code.
+    return (
+      'kind' in miss &&
+      miss.kind === 'primitive' &&
+      miss.primitive === 'typed_state_delta' &&
+      miss.reason === DB_ROW_QUIESCE_RACE_REJECT
+    )
+  })
 }
