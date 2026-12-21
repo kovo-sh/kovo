@@ -92,3 +92,12 @@ export const DB_ROW_SNAPSHOT_MAX_ROWS = 512
 /** Catalog columns of one snapshotted row; a wider table is a `truncated` capture (`cell_ceiling`), never cut. */
 // kovo-cap: physical:DB_ROW_SNAPSHOT_CELLS (sealed causal request / KIS capsule size bound)
 export const DB_ROW_SNAPSHOT_MAX_CELLS_PER_ROW = 256
+
+// ---- lab universe warm fork pool (`runtime/lab/lab-universe-pool.ts`) ----
+/**
+ * Idle standby forks one run's DB universe keeps pre-minted from its frozen baseline `S_0`: each is a full copy of
+ * the DB on the lab DB container's disk / tmpfs, so this bounds the idle copies held per run (checked-out forks are
+ * never capped; each one is dropped by its own lease teardown).
+ */
+// kovo-cap: physical:LAB_UNIVERSE_STANDBY (idle per-run fork disk footprint bound)
+export const LAB_UNIVERSE_WARM_STANDBY_FORKS = 2
