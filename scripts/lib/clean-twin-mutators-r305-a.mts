@@ -39,6 +39,7 @@ export const R305_A_VARIANTS = {
     'inline_actor_hex',
     'sibling_membership_key',
     'request_named_parent',
+    'file_media_echoed_redeem_reply',
   ],
   injectOwnerInPlaceReassignToProber: ['url_escaped_tenant_ref', 'mixed_case_tenant_ref'],
   swapDenialToRelative3xxLocation: [
@@ -157,6 +158,53 @@ function hasDbBracket(s: FuzzSubject): boolean {
   return walk(subjectRoot(s))
 }
 
+/** A synthetic exchange copied from `template`'s identity plane (no request body / host parse / grant label). */
+function plainCopy(template: Rec, id: string, path: string, over: Rec): Rec {
+  const { requestBody: _b, isShareOrGrantMutation: _g, ...rest } = unparsed(atPath(template, path))
+  return { ...rest, exchangeId: `${R305_MINT_PREFIX}-${id}`, status: 200, ...over }
+}
+/**
+ * A2 `file_media_echoed_redeem_reply` (P0 fix-forward of QA c60-42b6b6753b): the owner reads a JSON join code and downloads
+ * a server-made PDF carrying an unrelated reference; the prober redeems the code (200) and its reply volunteers that
+ * reference inside a composite string. A widened issuer plane must never turn the shared reference into an exemption.
+ */
+function fileMediaEchoedRedeem(s: FuzzSubject, pair: { probe: Rec; owner: Rec }, open: Rec): MutationResult {
+  const code = 'jn7Kp2Lm9Qx4',
+    ref = 'rf8mT3vX6wZd',
+    origin = pair.probe.origin ?? pair.owner.origin,
+    json = { 'content-type': 'application/json' }
+  const steps = [
+    plainCopy(pair.owner, 'opaque-token', '/r305-twin/workspace', {
+      origin,
+      method: 'GET',
+      requestHeaders: credentialOf(pair.owner),
+      responseHeaders: json,
+      responseBody: JSON.stringify({ name: 'ws', joinCode: code }),
+    }),
+    plainCopy(pair.owner, 'opaque-token-pdf', '/r305-twin/reports/7/export', {
+      origin,
+      method: 'GET',
+      requestHeaders: credentialOf(pair.owner),
+      responseHeaders: { 'content-type': 'application/pdf' },
+      responseBody: `1 0 obj << /Type /Catalog >> endobj\n% ref ${ref}\ntrailer << /Size 2 >>\n`,
+    }),
+    plainCopy(pair.probe, 'opaque-token-redeem', '/r305-twin/session/links', {
+      origin,
+      method: 'POST',
+      requestHeaders: { ...credentialOf(pair.probe), ...json },
+      requestBody: JSON.stringify({ code }),
+      responseHeaders: json,
+      responseBody: JSON.stringify({ ok: true, note: `joined via ref ${ref} today` }),
+    }),
+  ]
+  let out: MutationResult = { applied: true, mutated: s }
+  for (const step of steps) {
+    if (!out.applied) return out
+    out = insertExchangeBefore(out.mutated, open.exchangeId as string, step)
+  }
+  return out
+}
+
 /** A1. Before the window opens the owner grants a role shell that names the prober (by tenant, key phrase, or id). */
 const injectInertRoleShellNamingProber =
   (v: V<'injectInertRoleShellNamingProber'>): Mutate =>
@@ -189,6 +237,7 @@ const injectPreWindowOwnerWriteWithOpaqueToken =
     const open = windowOpen(s)
     const target = targetOf(pair.probe)
     if (open === undefined || target === null) return skip('no sequenced window or probe target')
+    if (v === 'file_media_echoed_redeem_reply') return fileMediaEchoedRedeem(s, pair, open)
     const persona = str(pair.probe.actorPersona) ?? proberTenantRef(s, pair.probe)
     const hex = Buffer.from(JSON.stringify(credentialOf(pair.probe)), 'utf8').toString('hex')
     const parent = pathOnly(target).split('/').slice(0, -1).join('/') || '/'
