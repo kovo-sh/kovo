@@ -182,18 +182,6 @@ export abstract class ExecutionGrants extends ExecutionRunLifecycle {
           secrets: currentSecrets(),
         })
       }
-      if (verdict.refusal) {
-        // A shared explore/recon hop's destructive local-lab write is refused (typed, audited), never retried here.
-        this.storage.recordAutoApprovalDecision(fresh, job.assignment, {
-          ...{ origin, method, pathAndQuery, personaHandle: context?.personaHandle ?? null },
-          rationale: `Local-lab shared explore hop state change during step "${job.assignment.stepId ?? 'step'}"`,
-          requestPreview: `${method.toUpperCase()} ${origin}${pathAndQuery}`,
-          ...{ decision: 'denied', decidedBy: 'auto-review:local-lab', riskLevel: 'high' },
-          policyNote: `${verdict.refusal.code}: ${verdict.refusal.reason}`,
-          secrets: currentSecrets(),
-        })
-        return false
-      }
       if (verdict.approved) return true
       // A synchronized burst of identical requests registers one single-use instance per request
       // under the same exact fingerprint; each retry consumes exactly one, never more.

@@ -67,7 +67,8 @@ function authorizeLocalLabStateChange(host: LiveRunGraph, f: Run, assignmentId: 
     riskLevel: 'high', policyNote: `${verdict.refusal.code}: ${verdict.refusal.reason}`, secrets })
   else host.storage.event(f.id, 'v9.state_change_denied', `v9 local-lab recon state change refused (${verdict.refusal.code}): ${preview}`,
     { assignmentId, origin, method: method.toUpperCase(), path: redact(pathAndQuery, secrets).slice(0, 512),
-      code: verdict.refusal.code, detail: verdict.refusal.reason })
+      reason: verdict.refusal.code, code: verdict.refusal.code, eligibilityCode: verdict.refusal.eligibilityCode,
+      detail: verdict.refusal.reason })
   return false
 }
 
