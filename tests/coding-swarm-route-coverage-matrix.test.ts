@@ -8,19 +8,24 @@
  *     never sent (one row per method; a read-only view with no discovered write method has none);
  *   - the Root spills `/kovo-shared/route-coverage.json` atomically and appends the raw counts + path to the
  *     `[host progress]` footer tail (elided at `0`), never gating `finish_scan`;
- *   - `seedRepoMapRoutes` seeds `probeCoverage().unprobedRoutes` from a published Turn-0 repo map (state-changing
- *     first) with zero `wire-index.jsonl` frames, and each route clears once explored or named by a settled prove;
- *   - a probe under a mounted context path (`/app-context/api/v1/items/:id`) clears the map's prefix-stripped
- *     `/api/v1/items/:id`, while a prefix the map spells itself (`/admin`) never reconciles.
+ *   - `seedDeclaredRoutes` seeds `probeCoverage().unprobedRoutes` from the plane's declared-spec `openapi-routes.jsonl`
+ *     (`planeOpenapiRoutesOf`, file order) with zero `wire-index.jsonl` frames, and each route clears once explored or
+ *     named by a settled prove;
+ *   - a probe under a mounted context path (`/app-context/api/v1/items/:id`) clears the spec's prefix-stripped
+ *     `/api/v1/items/:id`, while a prefix the spec spells itself (`/admin`) never reconciles.
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, it } from 'node:test'
 
 import type { ExploreScriptExchange } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import type { RepoMapRoute } from '../src/server/engine/coding-swarm/repo-map/repo-map-types.ts'
+import {
+  OPENAPI_ROUTES_DOC,
+  type OpenapiRouteRow,
+  planeOpenapiRoutesOf,
+} from '../src/server/engine/coding-swarm/seam-surface.ts'
 import { proveDispositionOf } from '../src/server/engine/coding-swarm/prove-rejection-disposition.ts'
 import {
   ROUTE_COVERAGE_FILE,
@@ -140,9 +145,9 @@ describe('SwarmRouteLedger route-coverage queries', () => {
 
   it('routeStrataGaps flags untested strata and live GETs with an unsent discovered write sibling', () => {
     const { ledger, fold } = ledgerOf()
-    ledger.seedRepoMapRoutes([
-      mapRoute('POST', '/api/notes', true),
-      mapRoute('DELETE', '/api/tags/{tagId}', true),
+    ledger.seedDeclaredRoutes([
+      specRow('POST', '/api/notes'),
+      specRow('DELETE', '/api/tags/{tagId}'),
     ])
     fold([
       ex('owner', 'GET', '/api/notes/1', 200),
@@ -193,23 +198,24 @@ describe('SwarmRouteLedger route-coverage queries', () => {
   })
 })
 
-const mapRoute = (method: string, path: string, stateChanging: boolean): RepoMapRoute => ({
+const specRow = (method: string, pathTemplate: string): OpenapiRouteRow => ({
+  opKey: `${method} ${pathTemplate}`,
   method,
-  path,
-  handler: { file: 'app/routes.src', line: 1 },
-  guards: [],
-  stateChanging,
-  principalScope: 'tenant',
+  pathTemplate,
+  sourceFile: 'openapi.yaml',
+  line: 1,
+  guardChain: [],
+  paramSlots: [],
 })
 
-describe('SwarmRouteLedger repo-map seeding', () => {
-  it('seeds unprobedRoutes state-changing first with zero wire-index frames, clearing each route once proved', () => {
+describe('SwarmRouteLedger declared-spec seeding', () => {
+  it('seeds unprobedRoutes from the plane openapi-routes.jsonl with zero wire-index frames, clearing each once proved', () => {
     const counts = new Map<string, number>()
     const ledger = new SwarmRouteLedger({
       target: TARGET,
       counter: (n, d = 1) => void counts.set(n, (counts.get(n) ?? 0) + d),
       personas: PERSONAS,
-      onAnomaly: () => assert.fail('a seeded repo-map route is raw telemetry, never a lead'),
+      onAnomaly: () => assert.fail('a seeded declared route is raw telemetry, never a lead'),
     })
     const plane = tmp()
     // The browser never captured a frame: the run's wire-index.jsonl does not exist.
@@ -220,19 +226,23 @@ describe('SwarmRouteLedger repo-map seeding', () => {
       wireIndexFile: join(plane, 'wire-index.jsonl'),
     })
     assert.deepEqual(ledger.probeCoverage().unprobedRoutes, [])
-    ledger.seedRepoMapRoutes([
-      mapRoute('get', '/api/docs', false),
-      mapRoute('GET', '/api/docs/{docId}', false),
-      mapRoute('delete', '/api/docs/{docId}', true),
-      mapRoute('POST', '/api/docs/', true),
-    ])
+    assert.deepEqual(planeOpenapiRoutesOf(plane), [], 'no published doc: nothing to seed')
+    const rows = [
+      specRow('delete', '/api/docs/{docId}'),
+      specRow('POST', '/api/docs/'),
+      specRow('get', '/api/docs'),
+      specRow('GET', '/api/docs/{docId}'),
+    ]
+    writeFileSync(join(plane, OPENAPI_ROUTES_DOC), rows.map(r => `${JSON.stringify(r)}\n`).join(''))
+    assert.deepEqual(planeOpenapiRoutesOf(plane), rows, 'the published rows read back verbatim')
+    ledger.seedDeclaredRoutes(planeOpenapiRoutesOf(plane))
     assert.deepEqual(ledger.probeCoverage().unprobedRoutes, [
       'DELETE /api/docs/{docId}',
       'POST /api/docs',
       'GET /api/docs',
       'GET /api/docs/{docId}',
     ])
-    assert.equal(counts.get('route_ledger.repo_map_seeded'), 4)
+    assert.equal(counts.get('route_ledger.declared_routes_seeded'), 4)
     ledger.settleProve(prove('DELETE /api/docs/7'))
     void ledger.foldExplore({
       workerId: 'w1',
@@ -249,7 +259,7 @@ describe('SwarmRouteLedger repo-map seeding', () => {
     assert.deepEqual(ledger.coverage().unprobedRoutes, ['POST /api/docs', 'GET /api/docs'])
   })
 
-  it('a probe under a mounted context path covers the prefix-stripped repo-map route, never a map-spelled prefix', () => {
+  it('a probe under a mounted context path covers the prefix-stripped declared route, never a spec-spelled prefix', () => {
     const counts = new Map<string, number>()
     const ledger = new SwarmRouteLedger({
       target: TARGET,
@@ -257,11 +267,11 @@ describe('SwarmRouteLedger repo-map seeding', () => {
       personas: PERSONAS,
       onAnomaly: () => {},
     })
-    ledger.seedRepoMapRoutes([
-      mapRoute('GET', '/api/v1/items/:id', false),
-      mapRoute('GET', '/users/{userId}', false),
-      mapRoute('GET', '/admin/users/{userId}', false),
-      mapRoute('GET', '/{slug}', false),
+    ledger.seedDeclaredRoutes([
+      specRow('GET', '/api/v1/items/:id'),
+      specRow('GET', '/users/{userId}'),
+      specRow('GET', '/admin/users/{userId}'),
+      specRow('GET', '/{slug}'),
     ])
     void ledger.foldExplore({
       workerId: 'w1',
@@ -276,7 +286,7 @@ describe('SwarmRouteLedger repo-map seeding', () => {
     })
     assert.deepEqual(
       ledger.probeCoverage().unprobedRoutes,
-      // `/admin` is a prefix the map itself spells (a route segment, not a stripped mount) and a bare `/{id}` suffix
+      // `/admin` is a prefix the spec itself spells (a route segment, not a stripped mount) and a bare `/{id}` suffix
       // never matches: both stay unprobed.
       ['GET /users/{userId}', 'GET /{slug}'],
     )

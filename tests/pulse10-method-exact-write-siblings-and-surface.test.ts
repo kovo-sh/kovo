@@ -22,7 +22,6 @@ import {
 } from '../src/server/core/coverage/obligation-priority.ts'
 import type { ExploreScriptExchange } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { proveDispositionOf } from '../src/server/engine/coding-swarm/prove-rejection-disposition.ts'
-import type { RepoMapRoute } from '../src/server/engine/coding-swarm/repo-map/repo-map-types.ts'
 import { unprobedWriteRoutesOf } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
 import {
   RootOrchestrator,
@@ -39,14 +38,7 @@ after(() => {
   for (const p of planes) rmSync(p, { recursive: true, force: true })
 })
 
-const route = (method: string, path: string): RepoMapRoute => ({
-  method,
-  path,
-  handler: { file: 'src/a.ts', line: 1 },
-  guards: [],
-  stateChanging: method !== 'GET',
-  principalScope: 'tenant',
-})
+const route = (method: string, pathTemplate: string) => ({ method, pathTemplate })
 
 let seq = 0
 const ex = (
@@ -118,7 +110,7 @@ describe('(a) a read prove never retires the state-changing methods on the same 
 
   test('unprobedWriteRoutes keeps DELETE and PATCH after the GET item prove', () => {
     const { ledger, fold } = ledgerOf()
-    ledger.seedRepoMapRoutes([
+    ledger.seedDeclaredRoutes([
       route('DELETE', '/api/items/{itemId}'),
       route('PATCH', '/api/items/{itemId}'),
     ])
@@ -136,7 +128,7 @@ describe('(a) a read prove never retires the state-changing methods on the same 
 describe('(b) per-method live-2xx write siblings', () => {
   test('a sent POST never silences DELETE / PATCH; a read-only view has no row', () => {
     const { ledger, fold } = ledgerOf()
-    ledger.seedRepoMapRoutes([
+    ledger.seedDeclaredRoutes([
       route('POST', '/api/items'),
       route('DELETE', '/api/items/{itemId}'),
       route('PATCH', '/api/items/{itemId}'),
@@ -218,7 +210,7 @@ const letters = (i: number): string =>
 describe('(c) the signal-dense wait_for_workers surface', () => {
   const seeded = () => {
     const { ledger, fold } = ledgerOf()
-    ledger.seedRepoMapRoutes([
+    ledger.seedDeclaredRoutes([
       route('POST', '/api/audit'),
       route('POST', '/api/items'),
       route('DELETE', '/api/items/{itemId}'),

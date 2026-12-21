@@ -51,8 +51,6 @@ import {
   SHARED_PLANE_README_FILE,
 } from './shared-plane-readme.ts'
 import type { SwarmSharedFact } from './swarm-board.ts'
-import { renderRepoMapCardSection } from './repo-map/repo-map-prompt.ts'
-import type { RepoMapOutcome } from './repo-map/repo-map-types.ts'
 
 /** Plane file holding the raw observed runtime surface. */
 export const OBSERVED_SURFACE_FILE = 'observed-surface.jsonl'
@@ -238,8 +236,6 @@ export interface RootOrientationCardInput {
   readonly planeHostDir: string
   readonly observed: readonly ObservedSurfaceLine[]
   readonly floorSummary: string
-  /** The settled Turn-0 repo-map recon (white-box cards render its counts-only line; black-box cards never do). */
-  readonly repoMap: RepoMapOutcome
   /** The registered opening ceiling the card renders within (`resolveSwarmSessionBriefMaxBytes`). */
   readonly maxBytes: number
 }
@@ -257,8 +253,7 @@ export interface RootOrientationCard {
  * The Root's Turn-0 orientation card (c90 M3): pure structural facts the Root slices areas from, rendered ONCE at boot
  * into its brief (so every checkpoint reset re-delivers it verbatim): the host floor result, the observed surface by
  * canonical API namespace and (white-box) the plane docs' structural counts (`files`, `declared_routes`), the head of
- * the `$0` repo topology digest and the Turn-0 repo map's counts-only line (`renderRepoMapCardSection`: never its rows,
- * so no single class anchors Turn 0). The namespace and digest sections share
+ * the `$0` repo topology digest. The namespace and digest sections share
  * `maxBytes` via `proportionalByteShares`; dropped lines are counted and point at the full doc. `seed-manifest.json`
  * never renders.
  */
@@ -272,13 +267,12 @@ export function buildRootOrientationCard(i: RootOrientationCardInput): RootOrien
       ? ''
       : `Structural counts: files=${renderRows(planeDocRows(i.planeHostDir, REPO_FILES_DOC, null))} ` +
         `declared_routes=${renderRows(planeDocRows(i.planeHostDir, STRUCTURAL_INDEX_DOC, 'route'))}`
-  const leads = i.repoTree === null ? '' : renderRepoMapCardSection(i.repoMap)
   const treeTitle = `Repository topology (${REPO_TREE_DOC} head):`
   // The walk's digest: the same bytes `publishRepoTree` puts on the plane for workers to read.
   const repoTree = i.repoTree
   const treeLines = repoTree === null ? [] : repoTree.split('\n').filter(l => l.trim() !== '')
   const fixedBytes =
-    Buffer.byteLength([title, floor, counts, leads].filter(Boolean).join('\n'), 'utf8') + 1
+    Buffer.byteLength([title, floor, counts].filter(Boolean).join('\n'), 'utf8') + 1
   const reserve = (sectionTitle: string, doc: string): number =>
     Buffer.byteLength(`${sectionTitle}\n${doc}`, 'utf8') + CARD_OMISSION_RESERVE_BYTES
   const sections = [
@@ -305,7 +299,7 @@ export function buildRootOrientationCard(i: RootOrientationCardInput): RootOrien
   })
   const [prefixSection = '', treeSection = ''] = rendered
   const topology = [counts, treeSection].filter(Boolean).join('\n')
-  const text = [title, floor, prefixSection, topology, leads].filter(Boolean).join('\n')
+  const text = [title, floor, prefixSection, topology].filter(Boolean).join('\n')
   return {
     text,
     bytes: Buffer.byteLength(text, 'utf8'),

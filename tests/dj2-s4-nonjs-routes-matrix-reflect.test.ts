@@ -1,6 +1,6 @@
 /**
  * DJ-2 S4 (< 5s, hermetic):
- *   (a) (retired) the route-IR walk is declared-spec only; source navigation is the agent's (`rg`, Turn-0 repo map);
+ *   (a) (retired) the route-IR walk is declared-spec only; source navigation is the agent's (`rg`, warm repo plane);
  *   (b) a designed role-partitioned `status_split` (each attested role one answer, denials 401 / 403) posts no board
  *       lead, while a same-role cross-tenant split, an anonymous 2xx, and a 404 split still do;
  *   (c) the live doctrine reads every stratum through the v2 `kovo.users.all` idiom (never the purged v1

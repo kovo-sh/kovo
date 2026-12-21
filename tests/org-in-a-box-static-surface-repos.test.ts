@@ -68,7 +68,7 @@ test('session.static_surface.built indexes >= 3 seeded org repos and clears the 
     `reposIndexed=${String(built.reposIndexed)}`,
   )
   // Multi-repo starvation resistance: every route-bearing repo's declared spec is indexed. OpenAPI-less code-only repos
-  // carry no declared spec: source reading is the agent's (Turn-0 repo map), never a host static walk.
+  // carry no declared spec: source reading is the agent's (warm repo plane), never a host static walk.
   const declared = seed.ALL_REPOS.filter(r => !seed.CODE_ONLY_REPOS.includes(r)).length
   assert.ok(Number(built.reposIndexed) >= declared, `reposIndexed=${String(built.reposIndexed)}`)
   assert.equal(built.routeIrRecords, declared)

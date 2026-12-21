@@ -21,7 +21,6 @@ import { ROOT_TERMINAL_DISPOSITIONS } from './coordinator-tool-surface.ts'
 import { ROOT_FOOTER_KEYS, type RootFooterKey } from './host-facts.ts'
 import { renderPersonaAuth401Counts, type PersonaSendTally } from './persona-auth-401-rate.ts'
 import { renderPersonaExchanges, type PersonaExchangeCount } from './persona-exchange-coverage.ts'
-import type { RepoMapFailReason } from './repo-map/repo-map-types.ts'
 import type { RunSharedPlane } from './run-artifacts.ts'
 import type { SourceModulesProgress } from './root-orchestration.ts'
 import { proveDispositionOf, type ProveDisposition } from './prove-rejection-disposition.ts'
@@ -165,8 +164,6 @@ export interface RootFooterFacts {
   readonly boardLeadsUnclaimed: number
   readonly tier0Open: number
   readonly sourceModules: SourceModulesProgress
-  /** Why the Turn-0 repo-map recon failed (`repo_map`, e.g. `empty_routes`; `null`: published, skipped or unbound). */
-  readonly repoMapFailure: RepoMapFailReason | null
   /** Route families observed on the wire that no settled prove named (`SwarmRouteLedger.unprobedRouteFamilies`). */
   readonly unprobedRouteFamilies: number
   /** `RouteCoverageFacts.unprovedLive2xxOps` rows (`unproved_2xx_ops`). */
@@ -257,7 +254,7 @@ const counted = (key: RootFooterKey, n: number): RootFooterSegment[] =>
 
 /**
  * The footer's segments in render order. Elided segments (`transport_error_unresolved`, `reject_split`, `status_403`,
- * `board_leads_unclaimed`, `repo_map`, `unprobed_route_families`, `unproved_2xx_ops`, `untested_strata_ops`,
+ * `board_leads_unclaimed`, `unprobed_route_families`, `unproved_2xx_ops`, `untested_strata_ops`,
  * `unprobed_routes`, `unprobed_write_routes`, `notfound_only_routes`, `no_write_sibling`, `prove_thrash_max`) are lossless `0`s / `none` (`route_coverage` is elided with all of
  * them, or before the first spill); `dirs_touched` is elided with no tracked directory (`0/0`, a black-box run).
  */
@@ -297,9 +294,6 @@ function rootFooterSegments(f: RootFooterFacts): RootFooterSegment[] {
     ...(dirsTotal === 0
       ? []
       : [{ key: 'dirs_touched' as const, text: `dirs_touched=${dirsTouched}/${dirsTotal}` }]),
-    ...(f.repoMapFailure === null
-      ? []
-      : [{ key: 'repo_map' as const, text: `repo_map=${f.repoMapFailure}` }]),
     ...counted('unprobed_route_families', f.unprobedRouteFamilies),
     ...counted('unproved_2xx_ops', f.unproved2xxOps),
     ...counted('untested_strata_ops', f.untestedStrataOps),

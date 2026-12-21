@@ -3,8 +3,7 @@
  *   - a kernel `missing_role_restriction_premise` whose `role_premise_gap` fact shows the restriction was never checked
  *     (zero denial witnesses, or an auto-guard miss) stays an `open` (retryable) obligation; it retires to
  *     `not_applicable` only when restriction evidence was checked and absent;
- *   - the Turn-0 repo-map prompt no longer tells the recon to drop routes in favour of summaries, and the swarm session
- *     prompt token pins still hold;
+ *   - the swarm session prompt token pins still hold;
  *   - a `settlement_phase_ended` rejection carries the clock's `end` and the bounding `budgetKind` as durable typed
  *     facts (a `control_or_budget_gap` witness), not only in the hint prose.
  *
@@ -17,7 +16,6 @@ import {
   rolePremiseGapKeptOpen,
   type ProveOutcomeEvidence,
 } from '../src/server/core/coverage/prove-outcome-classifier.ts'
-import { renderRepoMapSystemPrompt } from '../src/server/engine/coding-swarm/repo-map/repo-map-prompt.ts'
 import {
   ProveSettlementPhaseEndedError,
   type SettlementPhaseBudget,
@@ -87,17 +85,7 @@ describe('kernel role-premise miss: retire only checked evidence', () => {
   })
 })
 
-describe('Turn-0 repo-map prompt keeps the full route inventory', () => {
-  it('no longer discourages exhaustive route lists', () => {
-    const prompt = renderRepoMapSystemPrompt()
-    assert.equal(prompt.includes('over exhaustive route lists'), false)
-    assert.ok(prompt.includes('route you found'), 'asks for every discovered route')
-    assert.ok(
-      prompt.includes('state-changing/sensitive routes'),
-      'state-changing routes stay first',
-    )
-  })
-
+describe('session prompt token pins', () => {
   it('session prompt token pins still PASS', () => {
     const { ok, violations } = checkSessionPromptTokenBudget()
     assert.equal(ok, true, violations.join('\n'))

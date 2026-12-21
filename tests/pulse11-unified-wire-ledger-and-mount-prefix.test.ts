@@ -5,8 +5,8 @@
  *       included) as plain sightings: the anonymous redirect-followed `200` surfaces in `unprovedLive2xxOps`, while only
  *       the settled target operation is retired (never the incidental hops);
  *   (b) `inferDominantMountPrefix`: one strictly dominant prefix with >= 3 matches, `null` on a tie, on fewer than 3
- *       matches, and when a repo-map route itself spells the prefix;
- *   (c) unprobed repo-map routes are listed under the inferred live mount, deduplicated against the mounted wire
+ *       matches, and when a declared-spec route itself spells the prefix;
+ *   (c) unprobed declared-spec routes are listed under the inferred live mount, deduplicated against the mounted wire
  *       spelling of the same operation, in `unprobedRoutes` and `unprobedWriteRoutes`.
  */
 import assert from 'node:assert/strict'
@@ -17,7 +17,6 @@ import { after, describe, test } from 'node:test'
 
 import type { ProofScriptTimelineExchange } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { proveDispositionOf } from '../src/server/engine/coding-swarm/prove-rejection-disposition.ts'
-import type { RepoMapRoute } from '../src/server/engine/coding-swarm/repo-map/repo-map-types.ts'
 import { unprobedWriteRoutesOf } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
 import { inferDominantMountPrefix } from '../src/server/engine/coding-swarm/route-mount-prefix.ts'
 import { SwarmRouteLedger } from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
@@ -27,14 +26,7 @@ after(() => {
   for (const d of dirs) rmSync(d, { recursive: true, force: true })
 })
 
-const route = (method: string, path: string): RepoMapRoute => ({
-  method,
-  path,
-  handler: { file: 'src/a.ts', line: 1 },
-  guards: [],
-  stateChanging: method !== 'GET',
-  principalScope: 'tenant',
-})
+const route = (method: string, pathTemplate: string) => ({ method, pathTemplate })
 
 function ledgerOf() {
   const counters = new Map<string, number>()
@@ -156,20 +148,20 @@ describe('inferDominantMountPrefix', () => {
     assert.equal(inferDominantMountPrefix(mounted, MAP), null)
   })
 
-  test('a prefix a repo-map route spells itself is null', () => {
+  test('a prefix a declared-spec route spells itself is null', () => {
     const map = new Set([...MAP, 'GET /ctx/health'])
     const mounted = ['GET /ctx/api/v1/items', 'GET /ctx/api/v1/items/{id}', 'GET /ctx/api/v1/users']
     assert.equal(inferDominantMountPrefix(mounted, map), null)
   })
 })
 
-describe('repo-map routes are projected onto the inferred live mount', () => {
+describe('declared-spec routes are projected onto the inferred live mount', () => {
   const thrash = { untouchedDirs: [], thrashRoutes: [] }
 
   test('unprobedRoutes / unprobedWriteRoutes list each operation once, under the mount', () => {
     const { ledger } = ledgerOf()
-    ledger.seedRepoMapRoutes([...MAP].map(op => route(...(op.split(' ') as [string, string]))))
-    // The wire / served spelling under `/ctx`: three mounted read operations (one of them duplicating a map route).
+    ledger.seedDeclaredRoutes([...MAP].map(op => route(...(op.split(' ') as [string, string]))))
+    // The wire / served spelling under `/ctx`: three mounted read operations (one of them duplicating a declared route).
     foldWireIndex(ledger, [
       'GET /ctx/api/v1/items',
       'GET /ctx/api/v1/items/1',
@@ -194,9 +186,9 @@ describe('repo-map routes are projected onto the inferred live mount', () => {
     ])
   })
 
-  test('no dominant mount: repo-map spellings pass through unchanged', () => {
+  test('no dominant mount: declared-spec spellings pass through unchanged', () => {
     const { ledger } = ledgerOf()
-    ledger.seedRepoMapRoutes([...MAP].map(op => route(...(op.split(' ') as [string, string]))))
+    ledger.seedDeclaredRoutes([...MAP].map(op => route(...(op.split(' ') as [string, string]))))
     foldWireIndex(ledger, ['GET /ctx/api/v1/items'])
     const { unprobedRoutes } = ledger.coverage()
     assert.ok(unprobedRoutes.includes('POST /api/v1/users'))
@@ -206,7 +198,7 @@ describe('repo-map routes are projected onto the inferred live mount', () => {
 
   test('a mounted explored route covers its live sibling projection', () => {
     const { ledger } = ledgerOf()
-    ledger.seedRepoMapRoutes([...MAP].map(op => route(...(op.split(' ') as [string, string]))))
+    ledger.seedDeclaredRoutes([...MAP].map(op => route(...(op.split(' ') as [string, string]))))
     foldWireIndex(ledger, ['GET /ctx/api/v1/items', 'GET /ctx/api/v1/users'])
     ledger.foldProveSightings('root', 'prove-r1', [
       hop('x1', 'alice', 'GET', '/ctx/api/v1/items/9', 200),

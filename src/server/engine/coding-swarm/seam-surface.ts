@@ -25,6 +25,7 @@
  *
  * The plane's lifetime (allocation, run-scratch residency, cleanup) is owned by the seam sandbox, not this binding.
  */
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { KovoScanRuntime, RuntimeSurfaceSnapshot } from '../../core/ports/kovo-scan-runtime.ts'
 import {
@@ -118,6 +119,24 @@ export function writeSurfaceTopologyDocs(
     r => `${JSON.stringify(projectRow(openapiRouteRow(r)))}\n`,
   )
   writeFileAtomic(join(outDir, OPENAPI_ROUTES_DOC), rows.join(''), SHARED_FILE_MODE)
+}
+
+/**
+ * The plane's published `openapi-routes.jsonl` rows (`[]` when the run plane holds none: a black-box run or a spec-less
+ * repo before any served spec was folded). A host-written row that fails to parse throws (never silently skipped).
+ */
+export function planeOpenapiRoutesOf(planeHostDir: string): OpenapiRouteRow[] {
+  let text: string
+  try {
+    text = readFileSync(join(planeHostDir, OPENAPI_ROUTES_DOC), 'utf8')
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return []
+    throw err
+  }
+  return text
+    .split('\n')
+    .filter(line => line !== '')
+    .map(line => JSON.parse(line) as OpenapiRouteRow)
 }
 
 /** Secret-free surface walk telemetry (topology + advisory declared-spec routes). */

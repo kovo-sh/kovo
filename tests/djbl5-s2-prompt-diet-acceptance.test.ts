@@ -155,7 +155,6 @@ const fullFacts: RootFooterFacts = {
   boardLeadsUnclaimed: 2,
   tier0Open: 3,
   sourceModules: { inspected: 1, total: 4, dirsTouched: 1, dirsTotal: 2 },
-  repoMapFailure: 'empty_routes',
   unprobedRouteFamilies: 1,
   unproved2xxOps: 2,
   untestedStrataOps: 1,
