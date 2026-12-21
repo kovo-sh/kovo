@@ -318,7 +318,8 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
         vaultCookies: s.vaultCookies,
         eligibleJarEntries,
       })
-      if (refusal !== null) hop.deny(`Host cookie slot swap refused: ${refusal}; no request was sent.`)
+      if (refusal !== null)
+        hop.deny(`Host cookie slot swap refused: ${refusal}; no request was sent.`)
       // In-place `Map.set` keeps the pair's slot, so the `Cookie` bytes differ from the jar's in that value alone.
       binding.mergedCookies.set(req.hostCookieSlotSwap.name, req.hostCookieSlotSwap.value)
     }

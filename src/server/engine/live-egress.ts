@@ -86,7 +86,10 @@ import {
   requestBodyTextView,
 } from './live-wire-body.ts'
 import { attestBinaryUpload } from '../verify/coding-prove/support/binary-upload-attestation.ts'
-import { hostCookieSlotSwapBrokerFields, roundSessionBrokerHandle } from '../broker-session-isolation.ts'
+import {
+  hostCookieSlotSwapBrokerFields,
+  roundSessionBrokerHandle,
+} from '../broker-session-isolation.ts'
 import { currentWireSecrets } from '../boundary/transport/broker-exact-wire-view.ts'
 import type { PersonaObjectLedger } from './persona-object-ledger.ts'
 import type { GridPrincipal } from './proxy-grid.ts'
@@ -105,7 +108,10 @@ import type { OriginDispatch } from '../verify/coding-prove/prove-origin-dispatc
 import { sendRecordedWsConversation, wsHostHooksOf } from '../verify/coding-prove/prove-ws-fact.ts'
 import type { WsHostHooks } from '../verify/coding-prove/prove-ws-fact.ts'
 import { bodyTruncatedMark } from '../verify/coding-prove/prove-web-response.ts'
-import type { RuntimeHostCookieSlotSwap, RuntimeRoundCaller } from '../core/ports/kovo-scan-runtime.ts'
+import type {
+  RuntimeHostCookieSlotSwap,
+  RuntimeRoundCaller,
+} from '../core/ports/kovo-scan-runtime.ts'
 import { workerAssignmentIdOf } from './coding-swarm/seam-worker-identity.ts'
 
 export { sessionExpiredOf } from './live-egress-witness-fields.ts'

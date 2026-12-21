@@ -18,7 +18,11 @@ import {
   type BooleanPairBaselineGap,
 } from './prove-byte-parity.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
-import { dispatchExchange, dispatchPreparedExchange, prepareExchange } from './prove-host-dispatch.ts'
+import {
+  dispatchExchange,
+  dispatchPreparedExchange,
+  prepareExchange,
+} from './prove-host-dispatch.ts'
 import type { ResolveQueryDiffArmsResult } from './prove-query-diff-arms.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'

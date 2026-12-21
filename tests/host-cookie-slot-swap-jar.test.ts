@@ -27,10 +27,7 @@ import type {
   HostWireAuthCustody,
   WireBindingHmac,
 } from '../src/server/core/ports/kernel-host-ports.ts'
-import type {
-  HostExchangeFact,
-  HostExchangeTiming,
-} from '../src/server/host-fact-log.ts'
+import type { HostExchangeFact, HostExchangeTiming } from '../src/server/host-fact-log.ts'
 import {
   projectAntiAbuseWireParityFacts,
   type ProjectAntiAbuseWireParityInput,
@@ -217,9 +214,12 @@ describe('host cookie slot swap on a frozen jar fork', () => {
     const h = harness()
     try {
       await seededSource(h.send)
-      await assert.rejects(h.send('/me', { session: SOURCE, headers: { Cookie: 'sid=forged-1' } }), {
-        reasonCode: 'forbidden_header',
-      })
+      await assert.rejects(
+        h.send('/me', { session: SOURCE, headers: { Cookie: 'sid=forged-1' } }),
+        {
+          reasonCode: 'forbidden_header',
+        },
+      )
     } finally {
       h.close()
     }
