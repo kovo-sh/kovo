@@ -100,7 +100,8 @@ test('two concurrent --certify draws: the second record refuses the overlapping 
     assert.throws(
       () => recordMatrixSeedExposure(second, 'certify-run-b', 'deadbeef'),
       (err: Error) =>
-        err.name === 'HeldoutSeedOverlapError' && /already exposed by another run/.test(err.message),
+        err.name === 'HeldoutSeedOverlapError' &&
+        /already exposed by another run/.test(err.message),
     )
     const state = loadExposedSeedState(registry)
     assert.deepEqual(
@@ -110,7 +111,10 @@ test('two concurrent --certify draws: the second record refuses the overlapping 
     )
 
     const third = parseMatrixArgs(['--certify', '--exposed-seeds', registry], env)
-    assert.ok(third.seeds.every(s => !first.seeds.includes(s)), 'a re-run draws fresh seeds')
+    assert.ok(
+      third.seeds.every(s => !first.seeds.includes(s)),
+      'a re-run draws fresh seeds',
+    )
     recordMatrixSeedExposure(third, 'certify-run-c', 'deadbeef')
   })
 })

@@ -292,7 +292,11 @@ function scoreboardMarkdown(s: Scoreboard): string {
 type ReplayFpVerdict =
   | { readonly kind: 'zero_fp' }
   | { readonly kind: 'false_positive'; readonly count: number }
-  | { readonly kind: 'unknown'; readonly reason: 'no_decoys' | 'unreplayed_decoys'; readonly count: number }
+  | {
+      readonly kind: 'unknown'
+      readonly reason: 'no_decoys' | 'unreplayed_decoys'
+      readonly count: number
+    }
 
 function replayFpVerdict(summary: PublicSummary): ReplayFpVerdict {
   const { decoyFalsePositives, decoyOpen } = summary.fp
