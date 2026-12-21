@@ -9,7 +9,9 @@
  * Same-tenant live role-denial ledger (`src/server/engine/live-role-denial-ledger.ts`) run-scoped OOM ceilings:
  * recorded owner-vs-member differential pairs (`maxPairs`), indexed (origin, method, path, canonical body) keys and
  * per-principal alive-readback windows (`maxIndexedKeys`), classified exchange slots per key (`maxEntriesPerKey`), and
- * the JSON nesting walked to canonicalize a request body (`maxCanonicalBodyDepth`; deeper bodies key verbatim).
+ * the JSON nesting walked to canonicalize a request body (`maxCanonicalBodyDepth`; deeper bodies key verbatim), and the
+ * run's same-origin soft-denial veto transcript (`maxTranscriptExchanges`, `live-role-denial-transcript.ts`; a dropped
+ * hop reads its origin `truncated`: no soft-200 verdict rests on it).
  * Hitting any drops the new record and emits `rbac.live_denial_ledger.truncated` — never a silent clip.
  */
 export const LIVE_ROLE_DENIAL_LEDGER_BUDGETS = Object.freeze({
@@ -17,6 +19,8 @@ export const LIVE_ROLE_DENIAL_LEDGER_BUDGETS = Object.freeze({
   maxIndexedKeys: 4_096,
   maxEntriesPerKey: 16,
   maxCanonicalBodyDepth: 64,
+  // kovo-cap: physical:LIVE_ROLE_DENIAL_TRANSCRIPT (run-scoped recorded exchanges; overflow fails the origin closed)
+  maxTranscriptExchanges: 8_192,
 } as const)
 
 /**

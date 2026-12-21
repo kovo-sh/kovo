@@ -103,15 +103,31 @@ export type ProveRoleWitnesses = (filter?: {
 }) => readonly LiveDynamicDenialWitness[]
 
 /**
- * The run's live role-denial ledger: `bound` reads host-recorded same-tenant denial witnesses and the ledger's attested
- * custody-anchored alive probe target for `(credKey, origin)` (`null` when none was observed); `unavailable` means an
- * RBAC round settles only on its declared role premise (no silent empty-ledger fallback).
+ * DJ-SDR S2: every exchange the ledger recorded on one origin (anonymous and tenantless hops included, host order), the
+ * veto transcript a soft-200 differential reads whole. `truncated`: some body on that origin was cut or the transcript
+ * ceiling dropped a hop (no soft verdict may rest on it: fail closed). `backfilled` names the Phase-0 hops the round's
+ * fact log never sequenced: they still veto, never corroborate.
+ */
+export type SameOriginTranscript =
+  | {
+      readonly kind: 'complete'
+      readonly exchanges: readonly RecordedRequestExchange[]
+      readonly backfilled: ReadonlySet<string>
+    }
+  | { readonly kind: 'truncated' }
+
+/**
+ * The run's live role-denial ledger: `bound` reads host-recorded same-tenant denial witnesses, the ledger's attested
+ * custody-anchored alive probe target for `(credKey, origin)` (`null` when none was observed) and the complete
+ * same-origin transcript; `unavailable` means an RBAC round settles only on its declared role premise (no silent
+ * empty-ledger fallback).
  */
 export type ProveRoleWitnessPort =
   | {
       readonly kind: 'bound'
       readonly witnesses: ProveRoleWitnesses
       readonly aliveProbeTarget: (credKey: string, origin: string) => string | null
+      readonly sameOriginExchanges: (origin: string) => SameOriginTranscript
       /** n14 ledger order of a witness exchange the ledger minted (`null` for any other object: unstamped). */
       readonly dispatchOrderOf: (exchange: RecordedRequestExchange) => WitnessDispatchOrder | null
     }

@@ -91,7 +91,11 @@ const probe: IntraTenantRbacExchange = {
 
 /** The prove host's wiring (`resolveProbeLivePremise`): rank relative to the probe from the whole-ledger rank port. */
 function resolve(witnesses: readonly LiveDynamicDenialWitness[]) {
-  const order = createPersonaRankPort({ roleOf: p => DECLARED[p]?.role ?? null, witnesses })
+  const order = createPersonaRankPort({
+    roleOf: p => DECLARED[p]?.role ?? null,
+    witnesses,
+    verifiedSoftWitnesses: [],
+  })
   return resolveLiveDynamicRolePremise({
     probe,
     probeReq: decodeProtocolRequest({

@@ -216,11 +216,16 @@ test('PersonaRankPort exposes only outranks; rule-4 coverage gap keeps an undecl
     memberExchange: { persona: member },
   })
   const base = [real('rev', 'guest', '/api/a'), real('guest', 'viewer', '/api/b')]
-  const port = createPersonaRankPort({ roleOf: p => roles[p] ?? null, witnesses: base })
+  const port = createPersonaRankPort({
+    roleOf: p => roles[p] ?? null,
+    witnesses: base,
+    verifiedSoftWitnesses: [],
+  })
   assert.deepEqual(Object.keys(port), ['outranks'])
   assert.equal(port.outranks('rev', 'guest', 'acme'), false)
   assert.equal(port.outranks('rev', 'rev', 'acme'), false)
   const probed = createPersonaRankPort({
+    verifiedSoftWitnesses: [],
     roleOf: p => roles[p] ?? null,
     witnesses: [...base, real('rev', 'viewer', '/api/b')],
   })

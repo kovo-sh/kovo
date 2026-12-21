@@ -35,6 +35,7 @@ const bidirectionalSoft = (a: string, b: string, path: string): PersonaDenialWit
 describe('persona order: soft corroboration never cancels real denial dominance', () => {
   it('bidirectional soft pairs leave a real asymmetric 403 pair ordering owner over guest', () => {
     const port = createPersonaRankPort({
+      verifiedSoftWitnesses: [],
       roleOf,
       witnesses: [
         real('owner', 'guest', '/api/settings'),
@@ -47,6 +48,7 @@ describe('persona order: soft corroboration never cancels real denial dominance'
 
   it('soft pairs alone never promote, nor feed the opaque-side coverage check', () => {
     const softOnly = createPersonaRankPort({
+      verifiedSoftWitnesses: [],
       roleOf,
       witnesses: bidirectionalSoft('owner', 'guest', '/api/docs/1'),
     })
@@ -54,6 +56,7 @@ describe('persona order: soft corroboration never cancels real denial dominance'
     assert.equal(softOnly.outranks('guest', 'owner', TENANT), false)
     // Opaque `rev`: a soft guest-side allow must not count as guest coverage rev lacks, nor as rev coverage.
     const opaque = createPersonaRankPort({
+      verifiedSoftWitnesses: [],
       roleOf,
       witnesses: [real('rev', 'guest', '/api/a'), ...bidirectionalSoft('guest', 'rev', '/api/b')],
     })
@@ -63,6 +66,7 @@ describe('persona order: soft corroboration never cancels real denial dominance'
 
   it('genuinely mutual REAL denials still veto dominance in both directions', () => {
     const port = createPersonaRankPort({
+      verifiedSoftWitnesses: [],
       roleOf,
       witnesses: [
         real('owner', 'guest', '/api/settings'),

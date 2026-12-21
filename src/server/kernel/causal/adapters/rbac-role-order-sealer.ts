@@ -8,7 +8,11 @@
  *     object elided (`../../support/request-subject-ids.ts`; a non-REST operation is `unobserved`: its object never
  *     sits in the address, so no peer witness ever discharges there and the veto stays off);
  *   - `persona` / `tenant`: the host-attested canonical actor and its host-resolved tenant;
- *   - `ledger`: every exchange of the transcript (`truncated` when the seal refuses any one of them).
+ *   - `ledger`: every exchange of the transcript (`truncated` when the seal refuses any one of them);
+ *   - `separatingSoftForbidden` / `softTemplated` (DJ-SDR S2): the ONE soft-denial differential
+ *     (`assessSealedViewSoftDenial`) read through this port's own sealed view, persona-only (the actor's persona is
+ *     the only non-veto principal, the superior's the only replay one; no role name and no rank ever enters), bounded by
+ *     the witness probe; `forbidden` stays the wire `403` alone.
  *
  * `sealWireRoleOrderDominance` is the sealer's one production query: it searches the transcript for role-order witnesses
  * between the probe's actor and the holders of the required role. An `equal_tier_peer` witness ON THE PROBE'S OPERATION
@@ -17,14 +21,20 @@
  * it removes a confirmation, never adds one). A global or scoped capability dominance of a holder over the actor, with
  * the probe as its probe and a pre-probe separating pair bound to an object a third persona minted, is wire proof the
  * actor IS below (positive polarity), and only ever counts when no holder refutes. Every unreadable reading leaves its
- * witness undischarged.
+ * witness undischarged. A separating pair is proposed on either denial basis: a wire `403`, or a soft-200 refusal the
+ * differential proves (both polarities; the judge re-proves it bounded by the witness probe).
  */
 import { isStateChangingMethod } from '../../../core/http/method-semantics.ts'
 import type { FactExchange } from '../../fact-graph/types.ts'
 import { sealLiveEvidenceView } from '../../evidence-view/seal.ts'
+import { isHttp2xx } from '../../fact-graph/predicates.ts'
 import type { EvidenceView } from '../../evidence-view/types.ts'
 import { evaluateObligationTree, need } from '../../primitives/obligation-core.ts'
 import { hostTenantHandle } from '../../support/entity-handle.ts'
+import {
+  assessSealedViewSoftDenial,
+  sealedViewTemplate,
+} from '../../support/rbac-wire-soft-denial.ts'
 import {
   operationAt,
   requestSubject,
@@ -40,9 +50,11 @@ import {
 } from '../../support/typed-outcome.ts'
 import {
   judgeRoleOrderWitness,
+  type ActorDeniedBasis,
   type CoveragePair,
   type RoleOrderPort,
   type RoleOrderWitnessKind,
+  type SoftDenialReading,
 } from '../role-order-witness.ts'
 
 const SAME_SURFACE = need(
@@ -55,6 +67,15 @@ interface SealedRoleOrder {
   readonly port: RoleOrderPort<CustodyArm>
   /** Whether `arm` and `probe` are one handler on one surface (`arm`'s bound subject slots blanked in both). */
   readonly sameOperation: (arm: CustodyArm, probe: CustodyArm) => boolean
+  /**
+   * Search-only prefilter: whether the soft template `actorDenied` carries is provable before `probe` against the
+   * superior's persona on one representative receipt (it only withholds proposals; the judge re-proves every pair).
+   */
+  readonly softBefore: (
+    actorDenied: CustodyArm,
+    superiorServed: CustodyArm,
+    probe: CustodyArm,
+  ) => boolean
 }
 
 /** The sealed port over `arms` (host order) of one projection's `view`. */
@@ -84,24 +105,39 @@ function sealPort(view: EvidenceView, arms: readonly CustodyArm[]): SealedRoleOr
     const s = subjectOf(arm)
     return s.kind === 'bound' && operationAt(rows[rowOf(probe)]!, s.positions) === s.operation
   }
+  const requestBytes: RoleOrderPort<CustodyArm>['requestBytes'] = a => {
+    const raw = view.rawBodyText(a.ref, 'request')
+    const body = !('kind' in raw)
+      ? view.read(raw)
+      : raw.suffix === 'envelope_absent'
+        ? null
+        : undefined
+    if (body === undefined) return { kind: 'unobserved' }
+    const key = JSON.stringify([a.fact.method.toUpperCase(), a.fact.pathAndQuery, body])
+    return { kind: 'bytes', key }
+  }
+  // One outcome fold per arm (the view and arms are immutable): every witness judgement re-reads the same arms.
+  const outcomes = new Map<string, ReturnType<typeof foldSealedOutcome>>()
+  const outcomeOf = (a: CustodyArm): ReturnType<typeof foldSealedOutcome> => {
+    const hit = outcomes.get(a.fact.exchangeId)
+    if (hit) return hit
+    const o = foldSealedOutcome(view, a.ref)
+    outcomes.set(a.fact.exchangeId, o)
+    return o
+  }
+  const served = (a: CustodyArm): boolean => outcomeAdmits(outcomeOf(a), 'ok', 'credit')
+  const soft = softReadings(view, arms, requestBytes, served)
   const port: RoleOrderPort<CustodyArm> = {
     view,
-    served: a => outcomeAdmits(foldSealedOutcome(view, a.ref), 'ok', 'credit'),
+    served,
     forbidden: a => {
-      const o = foldSealedOutcome(view, a.ref)
+      const o = outcomeOf(a)
       return o.kind === 'denied' && o.basis === 'wire_status' && o.outcome.kind === 'forbidden'
     },
-    requestBytes: a => {
-      const raw = view.rawBodyText(a.ref, 'request')
-      const body = !('kind' in raw)
-        ? view.read(raw)
-        : raw.suffix === 'envelope_absent'
-          ? null
-          : undefined
-      if (body === undefined) return { kind: 'unobserved' }
-      const key = JSON.stringify([a.fact.method.toUpperCase(), a.fact.pathAndQuery, body])
-      return { kind: 'bytes', key }
-    },
+    separatingSoftForbidden: (actorDenied, superiorServed, probe) =>
+      soft.reading(actorDenied, superiorServed, probe),
+    softTemplated: soft.templated,
+    requestBytes,
     operation: a => {
       const s = a.fact.transport === 'rest' ? subjectOf(a) : null
       return s?.kind === 'bound' ? { kind: 'key', key: s.operation } : { kind: 'unobserved' }
@@ -125,7 +161,135 @@ function sealPort(view: EvidenceView, arms: readonly CustodyArm[]): SealedRoleOr
     ledger: { kind: 'complete', arms },
     writes: arms.filter(a => isStateChangingMethod(a.fact.method)).map(a => a.fact.exchangeId),
   }
-  return { view, port, sameOperation }
+  return { view, port, sameOperation, softBefore: soft.before }
+}
+
+/** The host-attested persona of an arm's sender (`null`: anonymous or unattested). */
+const personaOf = (f: FactExchange): string | null => (f.isAnonymous ? null : f.canonicalActor)
+
+/**
+ * The port's soft-200 readings over one sealed view (memoized per arm triple; the view and arms are immutable):
+ * `reading` runs the one differential with `denied`'s persona the only non-veto principal and `replay`'s the only
+ * replay one, bounded by `cutoff`; `templated` is an arm whose (persona, skeleton) is a proven refusal template.
+ */
+function softReadings(
+  view: EvidenceView,
+  arms: readonly CustodyArm[],
+  requestBytes: RoleOrderPort<CustodyArm>['requestBytes'],
+  served: (a: CustodyArm) => boolean,
+) {
+  const facts = arms.map(a => a.fact)
+  const byId = new Map(arms.map(a => [a.fact.exchangeId, a] as const))
+  const memo = new Map<string, SoftDenialReading<CustodyArm>>()
+  const reading = (
+    denied: CustodyArm,
+    replay: CustodyArm,
+    cutoff: CustodyArm | null,
+  ): SoftDenialReading<CustodyArm> => {
+    const ids = [denied, replay, cutoff].map(a => a?.fact.exchangeId ?? null)
+    const key = JSON.stringify(ids)
+    const hit = memo.get(key)
+    if (hit) return hit
+    const [low, high] = [personaOf(denied.fact), personaOf(replay.fact)]
+    const v =
+      low === null || high === null || low === high
+        ? ({ ok: false, code: 'soft_denial_candidate_ineligible' } as const)
+        : assessSealedViewSoftDenial(denied.fact, replay.fact, facts, {
+            view,
+            cutoff: cutoff?.ref ?? null,
+            principalOf: f => personaOf(f) ?? '',
+            vetoPrincipal: f => personaOf(f) !== low,
+            replayPrincipal: f => personaOf(f) === high,
+          })
+    const out: SoftDenialReading<CustodyArm> = v.ok
+      ? {
+          kind: 'soft_denied',
+          skeleton: v.skeleton,
+          corroborating: v.corroboratingIds.flatMap(i => byId.get(i) ?? []),
+        }
+      : { kind: 'not_soft', code: v.code }
+    memo.set(key, out)
+    return out
+  }
+  const byBytes = new Map<string, CustodyArm[]>()
+  // One skeleton read per arm: each 2xx skeleton's senders and each (persona, skeleton)'s distinct requests. These are
+  // necessary conditions of the differential (a template no other sender's 2xx carries, received on >= 2 distinct
+  // requests), so only a real candidate pays for the full transcript judgement.
+  const skeletonOf = new Map<string, string>()
+  const senders = new Map<string, Set<string | null>>()
+  const requests = new Map<string, Set<string>>()
+  for (const a of arms) {
+    const k = requestBytes(a)
+    if (k.kind === 'bytes') byBytes.set(k.key, [...(byBytes.get(k.key) ?? []), a])
+    const sk = isHttp2xx(a.fact.status) ? sealedViewTemplate(view, a.ref) : null
+    if (sk === null) continue
+    skeletonOf.set(a.fact.exchangeId, sk)
+    const who = personaOf(a.fact)
+    senders.set(sk, (senders.get(sk) ?? new Set()).add(who))
+    const rk = JSON.stringify([who, sk])
+    requests.set(
+      rk,
+      (requests.get(rk) ?? new Set()).add(k.kind === 'bytes' ? k.key : a.fact.exchangeId),
+    )
+  }
+  const candidate = (sk: string, mine: string): boolean =>
+    senders.get(sk)?.size === 1 && (requests.get(JSON.stringify([mine, sk]))?.size ?? 0) >= 2
+  // Template identity: a (persona, skeleton) is a proven refusal template once ONE of its receipts is proven against a
+  // distinct persona's served exact-bytes mirror (one judgement per replay persona: the differential reads every
+  // receipt of the skeleton itself, so every receipt carries the proven template).
+  const provenMemo = new Map<string, boolean>()
+  const proven = (mine: string, sk: string): boolean => {
+    const key = JSON.stringify([mine, sk])
+    const hit = provenMemo.get(key)
+    if (hit !== undefined) return hit
+    const tried = new Set<string>()
+    let out = false
+    for (const a of arms) {
+      if (out) break
+      if (personaOf(a.fact) !== mine || skeletonOf.get(a.fact.exchangeId) !== sk) continue
+      const k = requestBytes(a)
+      for (const r of k.kind === 'bytes' ? (byBytes.get(k.key) ?? []) : []) {
+        const high = personaOf(r.fact)
+        if (high === null || high === mine || tried.has(high) || !served(r)) continue
+        tried.add(high)
+        if (reading(a, r, null).kind === 'soft_denied') {
+          out = true
+          break
+        }
+      }
+    }
+    provenMemo.set(key, out)
+    return out
+  }
+  const templated = (a: CustodyArm): boolean => {
+    const sk = skeletonOf.get(a.fact.exchangeId),
+      mine = personaOf(a.fact)
+    return sk !== undefined && mine !== null && candidate(sk, mine) && proven(mine, sk)
+  }
+  // The template bounded by one probe, read on its first receipt the superior's persona mirrors (search prefilter).
+  const beforeMemo = new Map<string, boolean>()
+  const before = (denied: CustodyArm, replay: CustodyArm, probe: CustodyArm): boolean => {
+    const [mine, high] = [personaOf(denied.fact), personaOf(replay.fact)]
+    const sk = skeletonOf.get(denied.fact.exchangeId)
+    if (mine === null || high === null || sk === undefined) return false
+    const key = JSON.stringify([mine, sk, high, probe.fact.exchangeId])
+    const hit = beforeMemo.get(key)
+    if (hit !== undefined) return hit
+    let out = false
+    for (const a of arms) {
+      if (personaOf(a.fact) !== mine || skeletonOf.get(a.fact.exchangeId) !== sk) continue
+      const k = requestBytes(a)
+      const r = (k.kind === 'bytes' ? (byBytes.get(k.key) ?? []) : []).find(
+        x => personaOf(x.fact) === high && served(x),
+      )
+      if (r === undefined) continue
+      out = reading(a, r, probe).kind === 'soft_denied'
+      break
+    }
+    beforeMemo.set(key, out)
+    return out
+  }
+  return { reading, templated, before }
 }
 
 /** One sealed transcript around the probe: the port, the complete ledger and the probe's own arm. */
@@ -163,7 +327,7 @@ function equalTierPeer(t: SealedTranscript, holder: string): boolean {
   const { port, sameOperation } = t
   const own = (mine: readonly CustodyArm[]) =>
     mine.filter(
-      a => port.served(a) && sameOperation(a, t.probe) && port.objectId(a).kind === 'bound',
+      a => admitted(port, a) && sameOperation(a, t.probe) && port.objectId(a).kind === 'bound',
     )
   const denied = (mine: readonly CustodyArm[]) =>
     mine.filter(a => port.forbidden(a) && port.objectId(a).kind === 'bound')
@@ -193,6 +357,10 @@ type DominanceKind = Extract<
   'global_capability_dominance' | 'scoped_capability_dominance'
 >
 
+/** Served on the wire AND never a soft refusal template (the judge's own `admitted`). */
+const admitted = (port: RoleOrderPort<CustodyArm>, a: CustodyArm): boolean =>
+  port.served(a) && !port.softTemplated(a)
+
 /** Each persona arm whose request bytes the seal read whole, keyed by those bytes (an unreadable arm is never a mirror). */
 function byRequest(port: RoleOrderPort<CustodyArm>, arms: readonly CustodyArm[]) {
   const out = new Map<string, CustodyArm[]>()
@@ -209,8 +377,9 @@ function byRequest(port: RoleOrderPort<CustodyArm>, arms: readonly CustodyArm[])
 /**
  * Whether some `global_capability_dominance` or `scoped_capability_dominance` witness discharges `superior` over
  * `inferior` with one of `probes` (served `inferior` arms) as its probe. `separating` admits the separating pair
- * (superior served, inferior forbidden on one exact request). Every candidate is judged by `judgeRoleOrderWitness`; the
- * search only proposes arms, so an unmet obligation leaves the order undischarged.
+ * (superior served, inferior denied on one exact request: a wire `403`, or a soft-200 refusal template). Every candidate
+ * is judged by `judgeRoleOrderWitness`; the search only proposes arms, so an unmet obligation leaves the order
+ * undischarged.
  */
 function capabilityDominance(
   t: SealedTranscript,
@@ -222,23 +391,40 @@ function capabilityDominance(
   const { port } = t
   const [sup, inf] = [armsOf(t, superior), armsOf(t, inferior)]
   const mirrors = byRequest(port, sup)
-  const pairs: { readonly superiorServed: CustodyArm; readonly actorDenied: CustodyArm }[] = []
-  for (const actorDenied of inf.filter(port.forbidden))
+  const pairs: {
+    readonly superiorServed: CustodyArm
+    readonly actorDenied: CustodyArm
+    readonly actorDeniedBasis: ActorDeniedBasis
+  }[] = []
+  const denials = inf.flatMap((a): (readonly [CustodyArm, ActorDeniedBasis])[] =>
+    port.forbidden(a)
+      ? [[a, 'wire_403'] as const]
+      : port.softTemplated(a)
+        ? [[a, 'soft_200'] as const]
+        : [],
+  )
+  for (const [actorDenied, actorDeniedBasis] of denials)
     for (const superiorServed of mirrors(actorDenied))
-      if (port.served(superiorServed) && separating(superiorServed, actorDenied))
-        pairs.push({ superiorServed, actorDenied })
+      if (admitted(port, superiorServed) && separating(superiorServed, actorDenied))
+        pairs.push({ superiorServed, actorDenied, actorDeniedBasis })
   if (pairs.length === 0) return null
   // Global: every inferior arm it was not forbidden on, mirrored by the superior (served wherever it was served).
   const coverage: CoveragePair<CustodyArm>[] = []
   for (const a of inf.filter(x => !port.forbidden(x))) {
     const m = mirrors(a).filter(s => !port.forbidden(s))
-    const pick = port.served(a) ? m.find(port.served) : m[0]
+    const pick = port.served(a) ? m.find(s => admitted(port, s)) : m[0]
     if (pick === undefined) break
     coverage.push({ actor: a, superior: pick })
   }
+  /** A soft pair is proposed only where its template is provable before the probe (the judge re-proves it). */
+  const pairsFor = (probe: CustodyArm) =>
+    pairs.filter(
+      x =>
+        x.actorDeniedBasis === 'wire_403' || t.softBefore(x.actorDenied, x.superiorServed, probe),
+    )
   if (coverage.length === inf.filter(x => !port.forbidden(x)).length)
     for (const probe of probes)
-      for (const pair of pairs) {
+      for (const pair of pairsFor(probe)) {
         const witness = { kind: 'global_capability_dominance', probe, coverage, ...pair } as const
         if (judgeRoleOrderWitness(port, witness).ok) return witness.kind
       }
@@ -253,8 +439,8 @@ function capabilityDominance(
         o.minter.fact.exchangeId === scope.minter.fact.exchangeId
       )
     }
-    for (const superiorProbe of mirrors(probe).filter(port.served))
-      for (const pair of pairs.filter(x => onScope(x.actorDenied))) {
+    for (const superiorProbe of mirrors(probe).filter(s => admitted(port, s)))
+      for (const pair of pairsFor(probe).filter(x => onScope(x.actorDenied))) {
         const witness = {
           kind: 'scoped_capability_dominance',
           probe,

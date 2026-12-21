@@ -39,6 +39,8 @@ import {
   type SoftCandidate,
 } from './live-role-denial-classify.ts'
 import { MarkupAliveObserver } from './live-role-denial-markup-alive.ts'
+import { SameOriginTranscriptLog } from './live-role-denial-transcript.ts'
+import type { SameOriginTranscript } from '../verify/coding-prove/prove-host-ports.ts'
 
 export { personaCustodyIdentifiers } from '../boundary/auth/vault-auth-custody-facts.ts'
 
@@ -149,6 +151,8 @@ export class LiveRoleDenialLedger {
   private readonly softCandidates: SoftCandidate[] = []
   /** Soft identity -> its LATEST `softCandidates` index (same-shape re-witnesses append; a shape change never does). */
   private readonly softAt = new Map<string, number>()
+  /** DJ-SDR S2: every fed exchange per origin (anonymous / tenantless included): the soft-200 veto transcript. */
+  private readonly transcript: SameOriginTranscriptLog
   /** n14 host order of every witness snapshot this ledger minted (dies with the snapshot). */
   private readonly snapshotOrder = new WeakMap<
     RecordedRequestExchange,
@@ -163,6 +167,7 @@ export class LiveRoleDenialLedger {
     this.identities = new PersonaLoginIdentities(opts.custodyOf, truncated)
     this.windows = new LiveDenialAliveWindows(truncated)
     this.markup = new MarkupAliveObserver(k => this.identities.custodyFor(k), truncated)
+    this.transcript = new SameOriginTranscriptLog(truncated)
   }
 
   /** Host order stamp: read synchronously when a request is handed to the transport (feeds `dispatchedAfter`). */
@@ -190,6 +195,11 @@ export class LiveRoleDenialLedger {
    */
   pairs(): readonly LiveRoleDenialPair[] {
     return Object.freeze(this.latestRolePairs())
+  }
+
+  /** DJ-SDR S2: every exchange fed on `origin` in host order, or `truncated` (a cut body / dropped hop: fail closed). */
+  sameOriginExchanges(origin: string): SameOriginTranscript {
+    return this.transcript.transcript(origin)
   }
 
   /** Observed custody-anchored GET endpoint for `(credKey, origin)` (re-checks session liveness post-denial). */
@@ -285,6 +295,7 @@ export class LiveRoleDenialLedger {
   }
 
   recordExchange(ex: LiveRoleDenialExchange): void {
+    this.transcript.record(ex)
     const c = this.classify(ex)
     if (!c) return
     const slot = this.index.get(c.key) ?? []
@@ -323,6 +334,7 @@ export class LiveRoleDenialLedger {
     this.identities.dispose()
     this.windows.dispose()
     this.markup.dispose()
+    this.transcript.dispose()
   }
 
   /** Decode once (bodies dropped after this call); `null` = never indexable (anonymous, tenantless, or no differential side). */

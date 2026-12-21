@@ -87,6 +87,7 @@ function ledgerPort(
     aliveProbeTarget: (credKey, origin) =>
       credKey === 'member' && origin === ORIGIN ? SELF : null,
     dispatchOrderOf: () => null,
+    sameOriginExchanges: () => ({ kind: 'truncated' }),
   }
 }
 

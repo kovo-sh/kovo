@@ -55,6 +55,7 @@ const witness = (owner: string, member: string, path: string): PersonaDenialWitn
 describe('persona order: sibling ledger witnesses never demote a declared-consistent pair', () => {
   it('an unrelated sibling member-over-viewer witness leaves admin outranking member', () => {
     const port = createPersonaRankPort({
+      verifiedSoftWitnesses: [],
       roleOf,
       witnesses: [
         witness('admin', 'member', '/api/a'),
@@ -70,6 +71,7 @@ describe('persona order: sibling ledger witnesses never demote a declared-consis
 
   it('a direct same-operation counterexample (admin denied, member allowed) still vetoes', () => {
     const port = createPersonaRankPort({
+      verifiedSoftWitnesses: [],
       roleOf,
       witnesses: [witness('admin', 'member', '/api/a'), witness('member', 'admin', '/api/a')],
     })
@@ -79,16 +81,22 @@ describe('persona order: sibling ledger witnesses never demote a declared-consis
 
   it('declared order still vetoes and never promotes; opaque roles keep the coverage check', () => {
     assert.equal(
-      createPersonaRankPort({ roleOf, witnesses: [] }).outranks('admin', 'member', TENANT),
+      createPersonaRankPort({
+        roleOf,
+        witnesses: [],
+        verifiedSoftWitnesses: [],
+      }).outranks('admin', 'member', TENANT),
       false,
     )
     const inverted = createPersonaRankPort({
+      verifiedSoftWitnesses: [],
       roleOf,
       witnesses: [witness('member', 'admin', '/api/a')],
     })
     assert.equal(inverted.outranks('member', 'admin', TENANT), false, 'declared veto')
     const opaque = (p: string) => (p === 'rev' ? 'clinical_reviewer' : roleOf(p))
     const unprobed = createPersonaRankPort({
+      verifiedSoftWitnesses: [],
       roleOf: opaque,
       witnesses: [witness('rev', 'member', '/api/a'), witness('member', 'viewer', '/api/b')],
     })

@@ -9,6 +9,8 @@
  *                                 attested fingerprint + auth generation) whose ids the round's fact log never holds, so
  *                                 the prove host's fact-log merge refuses them (`unsequenced`); `dispatchOrderOf` stays
  *                                 the ledger's own order and never vouches for a backfilled hop's host position.
+ *                                 DJ-SDR S2: `sameOriginExchanges` is the ledger's complete per-origin veto transcript
+ *                                 (backfilled hops named veto-only; a cut body or dropped hop reads `truncated`).
  *   - `seamKernelSnapshotPort` -> the run's KIS store as the prove host's kernel-snapshot tap (every family the port
  *                                 exposes), bounded by the caller's registered `KIS_RUN_STORAGE_CEILING_BYTES`
  *                                 (`run-safety-budgets.ts`), plus the run's emit-time `VerifyResultLinkage` ledger
@@ -41,7 +43,7 @@ import type { VerifySettlementSource } from './swarm-floor.ts'
 /** The ledger surface the role-witness port reads (the run's `LiveRoleDenialLedger`). */
 type RoleWitnessLedger = Pick<
   LiveRoleDenialLedger,
-  'witnesses' | 'aliveProbeTarget' | 'dispatchOrderOf'
+  'witnesses' | 'aliveProbeTarget' | 'dispatchOrderOf' | 'sameOriginExchanges'
 >
 
 export function createRoleWitnessPort(ledger: RoleWitnessLedger | null): ProveRoleWitnessPort {
@@ -51,6 +53,7 @@ export function createRoleWitnessPort(ledger: RoleWitnessLedger | null): ProveRo
     witnesses: filter => ledger.witnesses(filter),
     aliveProbeTarget: (credKey, origin) => ledger.aliveProbeTarget(credKey, origin),
     dispatchOrderOf: ex => ledger.dispatchOrderOf(ex),
+    sameOriginExchanges: origin => ledger.sameOriginExchanges(origin),
   }
 }
 
