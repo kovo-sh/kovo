@@ -174,60 +174,33 @@ export function hasDestructiveActionToken(value: string): boolean {
     )
 }
 
-/** Non-verb route subjects (financial, external comms, privilege/credentials, uploads) a host-wide lease never covers. */
-const HIGH_RISK_PATH_SUBJECTS = new Set([
-  // Billing / financial / external payments
-  'billing',
-  'payment',
-  'payments',
-  'checkout',
-  'stripe',
-  'invoice',
-  'invoices',
-  // External communications / webhooks / third-party integrations
-  'email',
-  'emails',
-  'mail',
-  'sendgrid',
-  'sms',
-  'webhook',
-  'webhooks',
-  'github',
-  'gitlab',
-  'bitbucket',
-  'invite',
-  'invites',
-  'invitation',
-  'invitations',
-  // Privilege / credentials / admin
-  'admin',
-  'superadmin',
-  'iam',
-  'rbac',
-  'role',
-  'roles',
-  'permission',
-  'permissions',
-  'privilege',
-  'privileges',
-  'acl',
-  'acls',
-  'apikey',
-  'apikeys',
-  'credential',
-  'credentials',
-  'secret',
-  'secrets',
-  'oauth',
-  'password',
-  'passwd',
-  'mfa',
-  '2fa',
-  'sso',
-  // Uploads
-  'upload',
-  'uploads',
-  'import',
+/**
+ * Non-verb route subjects a host-wide lease never covers, grouped by the risk they name. Route segments are judged
+ * against every group; request-carrier keys only against the groups whose mere presence as a field changes authority
+ * (`privilege`, `outbound_callback`): a `password` / `email` / file field is how ordinary sign-in and profile writes
+ * carry their data, while a route named for it is the credential/comms/upload surface itself.
+ */
+const HIGH_RISK_SUBJECT_GROUPS = {
+  financial: ['billing', 'payment', 'payments', 'checkout', 'stripe', 'invoice', 'invoices'],
+  outbound_callback: ['webhook', 'webhooks'],
+  external_comms: [
+    'email', 'emails', 'mail', 'sendgrid', 'sms', 'github', 'gitlab', 'bitbucket',
+    'invite', 'invites', 'invitation', 'invitations',
+  ],
+  privilege: [
+    'admin', 'superadmin', 'iam', 'rbac', 'role', 'roles', 'permission', 'permissions', 'privilege', 'privileges',
+    'acl', 'acls',
+  ],
+  credentials: [
+    'apikey', 'apikeys', 'credential', 'credentials', 'secret', 'secrets', 'oauth', 'password', 'passwd', 'mfa',
+    '2fa', 'sso',
+  ],
+  uploads: ['upload', 'uploads', 'import'],
+} as const satisfies Readonly<Record<string, readonly string[]>>
+const HIGH_RISK_PATH_SUBJECTS: ReadonlySet<string> = new Set(Object.values(HIGH_RISK_SUBJECT_GROUPS).flat())
+const HIGH_RISK_CARRIER_KEY_SUBJECTS: ReadonlySet<string> = new Set([
+  ...HIGH_RISK_SUBJECT_GROUPS.privilege,
+  ...HIGH_RISK_SUBJECT_GROUPS.outbound_callback,
 ])
 
 /**
@@ -303,20 +276,20 @@ export function isHighRiskOrExternalMutationPath(pathAndQuery: string): boolean 
 }
 
 /**
- * A request-carrier key (JSON body, form, or query; `order[action]`, `user.role`) names the subject a write touches
- * exactly as a route segment does (`PATCH /users/7 {"role":...}` ~ `PATCH /users/7/role`), so it is judged by the same
- * destructive-verb and route-subject sets as {@link isHighRiskOrExternalMutationPath}. Like destructive stems, a
- * single-case key segment has no word boundaries (`isadmin`, `webhookurl`), so a leading or trailing subject fails closed.
+ * A request-carrier key (JSON body, form, or query; `order[action]`, `user.role`) that names a destructive verb or an
+ * authority subject (`PATCH /users/7 {"role":...}` ~ `PATCH /users/7/role`), judged by the same verb set and the
+ * carrier subset of the route subjects ({@link HIGH_RISK_SUBJECT_GROUPS}). Like destructive stems, a single-case key
+ * segment has no word boundaries (`isadmin`, `webhookurl`), so a leading or trailing subject fails closed.
  */
 export function isHighRiskCarrierKey(key: string): boolean {
   if (hasDestructiveActionToken(key)) return true
-  if (pathSubjectTokens(key).some(token => HIGH_RISK_PATH_SUBJECTS.has(token))) return true
+  if (pathSubjectTokens(key).some(token => HIGH_RISK_CARRIER_KEY_SUBJECTS.has(token))) return true
   return key
     .split(/[^A-Za-z0-9]+/)
     .filter(segment => segment === segment.toLowerCase() || segment === segment.toUpperCase())
     .map(segment => segment.toLowerCase())
     .some(segment =>
-      [...HIGH_RISK_PATH_SUBJECTS].some(
+      [...HIGH_RISK_CARRIER_KEY_SUBJECTS].some(
         subject => segment.startsWith(subject) || segment.endsWith(subject),
       ),
     )

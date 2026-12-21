@@ -179,7 +179,7 @@ describe('R2 L11 P0-1: Tier-3 grants are scoped to one assignment + header set',
 })
 
 describe('lease carrier keys share the route-subject gate (no second key vocabulary)', () => {
-  test('privilege, money and credential keys refuse a host lease in every key spelling', () => {
+  test('privilege, money-movement and callback keys refuse a host lease in every key spelling', () => {
     for (const key of [
       'role',
       'isAdmin',
@@ -193,7 +193,7 @@ describe('lease carrier keys share the route-subject gate (no second key vocabul
       'webhookurl',
       'user.permissions',
       'user[role]',
-      'password',
+      'deleteAccount',
     ]) {
       const res = hostLease(JSON.stringify({ [key]: 'x' }))
       assert.equal(res.eligible, false, key)
@@ -213,5 +213,10 @@ describe('lease carrier keys share the route-subject gate (no second key vocabul
   test('clean twin: ordinary content keys stay lease-eligible', () => {
     const clean = hostLease('{"title":"hello","body":"text","tags":["a"],"meta":{"color":"red"}}')
     assert.equal(clean.eligible, true, clean.reason ?? '')
+  })
+
+  test('sign-in and profile fields stay lease-eligible: only the route names the credential/comms surface', () => {
+    const login = hostLease('{"account":"alice","password":"x","email":"a@app-a.test"}')
+    assert.equal(login.eligible, true, login.reason ?? '')
   })
 })
