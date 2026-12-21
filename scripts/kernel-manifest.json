@@ -62,6 +62,7 @@
     "src/server/kernel/causal/credential-custody.ts",
     "src/server/kernel/causal/cross-tenant-control-helpers.ts",
     "src/server/kernel/causal/cross-tenant-control.ts",
+    "src/server/kernel/causal/db-row-actor-reach.ts",
     "src/server/kernel/causal/db-row-diff-controls.ts",
     "src/server/kernel/causal/db-row-diff-evaluation.ts",
     "src/server/kernel/causal/db-row-diff-parties.ts",
@@ -70,6 +71,7 @@
     "src/server/kernel/causal/db-row-diff-stage.ts",
     "src/server/kernel/causal/db-row-diff-types.ts",
     "src/server/kernel/causal/db-row-ownership.ts",
+    "src/server/kernel/causal/db-row-prior-replay.ts",
     "src/server/kernel/causal/db-row-read-stage.ts",
     "src/server/kernel/causal/db-row-scope-rebase.ts",
     "src/server/kernel/causal/delta-witness.ts",
@@ -1685,6 +1687,14 @@
       ]
     },
     {
+      "file": "src/server/kernel/causal/db-row-actor-reach.ts",
+      "reasons": [
+        "kernel_directory"
+      ],
+      "matchedExports": [],
+      "reachableFrom": []
+    },
+    {
       "file": "src/server/kernel/causal/db-row-diff-controls.ts",
       "reasons": [
         "kernel_directory"
@@ -1751,6 +1761,14 @@
     },
     {
       "file": "src/server/kernel/causal/db-row-ownership.ts",
+      "reasons": [
+        "kernel_directory"
+      ],
+      "matchedExports": [],
+      "reachableFrom": []
+    },
+    {
+      "file": "src/server/kernel/causal/db-row-prior-replay.ts",
       "reasons": [
         "kernel_directory"
       ],

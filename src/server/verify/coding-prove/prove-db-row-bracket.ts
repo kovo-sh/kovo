@@ -35,6 +35,7 @@ import type {
 import {
   FRESH_TENANTS_UNATTESTED,
   hostPlantedRowCustodyOf,
+  liveOwnershipProofOf,
   type DbRowGrantPremise,
 } from '../../kernel/support/tenancy-grant-provenance.ts'
 import { probeAddressSlot } from '../../kernel/causal/db-row-diff-request-values.ts'
@@ -176,10 +177,13 @@ export function livePremiseOf(
   const custody = row?.owner
   if (custody?.kind !== 'owned' || norm(custody.principal) !== owner.principal)
     return hostPlantedRowCustodyOf(null)
-  const proof = READ_PLANES.get(first)?.ownerProofs.get(rowKey(target))
+  const walked = READ_PLANES.get(first)?.ownerProofs.get(rowKey(target))
   // An identity row carries no fresh-tenant attestation: no row-bound premise is minted from it.
-  if (proof === undefined || proof.kind === 'identity_row') return hostPlantedRowCustodyOf(null)
-  const fkParents = ownerFkParentsOf(proof)
+  if (walked === undefined || walked.kind === 'identity_row') return hostPlantedRowCustodyOf(null)
+  // The kernel reads the walk hop by hop: the direct parents as one hop, a walked lineage one row per hop.
+  const proof = liveOwnershipProofOf(
+    walked.kind === 'multihop_fk_walk' ? walked.lineage.map(r => [r]) : [ownerFkParentsOf(walked)],
+  )
   const foreign = new Set(
     plantedPersonasOf(core)
       .filter(p => p.tenant !== owner.tenant)
@@ -191,13 +195,13 @@ export function livePremiseOf(
       ),
   )
   // Every vetted ancestor (a walked lineage's intermediate containers included) is checked against foreign custody.
-  const foreignParent = proofRowsOf(proof).some(e => foreign.has(rowKey(e)))
+  const foreignParent = proofRowsOf(walked).some(e => foreign.has(rowKey(e)))
   return hostPlantedRowCustodyOf({
     table: target.table,
     pk: target.pk,
     epochId: first.epochId,
     ownerFkWalk: 'owned',
-    fkParents,
+    proof,
     foreignParent,
   })
 }

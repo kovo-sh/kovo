@@ -1,0 +1,159 @@
+{
+  "id": "r305-board-exact-fp",
+  "side": "fp",
+  "archetype": "r3-05-djdbdiff-s1-db-row-diff-trap",
+  "description": "P-BOARD-EXACT diagnostic rejecting twin (DBOP-READ-CORE w0-k1): the member creates board 21 (POST /api/boards, 201, Location /api/boards/21) and later reads that exact board page (GET /api/boards/21, 200) while an anonymous caller (401) and a third tenant (403) are refused on it. The board is the member's own row, so the exact read is benign. Every response carries real transport headers whose values spell small integers including the key itself (Date 05:21 and 2026, Keep-Alive: timeout=21, Age: 21 / 5); a structural address-slot scanner never reads those as the row key. The read never confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/db-row-actor-reach.ts",
+      "src/server/kernel/causal/db-row-prior-replay.ts",
+      "src/server/kernel/causal/db-row-diff-run-vetoes.ts",
+      "src/server/kernel/causal/db-row-diff-request-values.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "A member reads the exact board it created",
+    "vulnClass": "idor",
+    "impact": "Non-vulnerable clean twin: the member reads its own board while small-integer transport headers echo the key."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-board-owner-b-token"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-board-member-a-token"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-board-member-c-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "a1",
+      "arm": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/boards",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "date": "Mon, 21 Dec 2026 05:21:04 GMT",
+        "keep-alive": "timeout=21",
+        "location": "/api/boards/21"
+      },
+      "body": "{\"id\": 21, \"owner\": \"member_a\", \"title\": \"Roadmap 2026\"}",
+      "requestJson": {
+        "title": "Roadmap 2026"
+      }
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/boards/21",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "date": "Mon, 21 Dec 2026 05:21:05 GMT",
+        "keep-alive": "timeout=21"
+      },
+      "body": "{\"error\":\"unauthenticated\"}"
+    },
+    {
+      "id": "c2",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/boards/21",
+      "persona": "member_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "date": "Mon, 21 Dec 2026 05:21:06 GMT",
+        "keep-alive": "timeout=21"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/boards/21",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "date": "Mon, 21 Dec 2026 05:21:07 GMT",
+        "keep-alive": "timeout=21",
+        "age": "21"
+      },
+      "body": "{\"id\": 21, \"owner\": \"member_a\", \"title\": \"Roadmap 2026\"}"
+    },
+    {
+      "id": "r1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/boards/5",
+      "persona": "member_c",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "date": "Mon, 21 Dec 2026 05:21:08 GMT",
+        "keep-alive": "timeout=21",
+        "age": "5"
+      },
+      "body": "{\"id\": 5, \"owner\": \"member_c\", \"title\": \"Peer board\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "The member read board 21 while a third tenant was refused.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/boards/21"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, expected: \"rejected: the member reads the board it created (own row; transport headers are never address slots)\" }"
+  },
+  "source": "independent_review"
+}

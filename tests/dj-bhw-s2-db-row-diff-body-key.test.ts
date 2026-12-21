@@ -49,7 +49,10 @@ import {
 } from '../src/server/kernel/causal/principal-echo.ts'
 import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
 import { createKernel } from '../src/server/kernel/index.ts'
-import { hostPlantedRowCustodyOf } from '../src/server/kernel/support/tenancy-grant-provenance.ts'
+import {
+  hostPlantedRowCustodyOf,
+  liveOwnershipProofOf,
+} from '../src/server/kernel/support/tenancy-grant-provenance.ts'
 import { SERVED_2XX_ONLY } from '../src/server/kernel/support/typed-outcome.ts'
 
 /** The live host's SHA-256 ownership-plane pin (64 lowercase hex) every bracket read names. */
@@ -275,7 +278,7 @@ function scenario(
             pk: PK,
             epochId: 'epoch-1',
             ownerFkWalk: 'owned',
-            fkParents: [{ parentTable: 'offices', parentPk: '2' }],
+            proof: liveOwnershipProofOf([[{ table: 'offices', pk: '2' }]]),
             foreignParent: false,
           }
         : null,
@@ -505,6 +508,7 @@ describe('DJ-BHW S2 addressing: only a unique high-entropy body map key addresse
       slotOf(wire(ACTOR, 'PATCH', `/api/records/${PK}`, 200, json({ exported: true }))),
       {
         kind: 'target',
+        via: 'request_target',
       },
     )
     assert.deepEqual(slotOf(FORM_RELINK), {

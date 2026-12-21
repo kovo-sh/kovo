@@ -18,7 +18,10 @@ import type { CrossTenantDeltaRequest } from '../../src/server/kernel/causal/ada
 import type { DbRowBracket } from '../../src/server/kernel/causal/db-row-diff-types.ts'
 import type { RawFactExchangeInput } from '../../src/server/kernel/fact-graph/types.ts'
 import { createKernel } from '../../src/server/kernel/index.ts'
-import { hostPlantedRowCustodyOf } from '../../src/server/kernel/support/tenancy-grant-provenance.ts'
+import {
+  hostPlantedRowCustodyOf,
+  liveOwnershipProofOf,
+} from '../../src/server/kernel/support/tenancy-grant-provenance.ts'
 
 export const KEY = 'dj-dbop-s1-test-host-signing-key'
 const ORIGIN = 'https://app.example.test'
@@ -302,7 +305,7 @@ export function bracketScenario(o: BracketScenario = {}): {
           pk,
           epochId: 'epoch-1',
           ownerFkWalk: 'owned',
-          fkParents: [{ parentTable: 'projects', parentPk: PROJECT_PK }],
+          proof: liveOwnershipProofOf([[{ table: 'projects', pk: PROJECT_PK }]]),
           foreignParent: false,
         },
   )

@@ -32,7 +32,10 @@ import type {
 } from '../src/server/kernel/causal/db-row-diff-types.ts'
 import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
 import { createKernel } from '../src/server/kernel/index.ts'
-import { hostPlantedRowCustodyOf } from '../src/server/kernel/support/tenancy-grant-provenance.ts'
+import {
+  hostPlantedRowCustodyOf,
+  liveOwnershipProofOf,
+} from '../src/server/kernel/support/tenancy-grant-provenance.ts'
 import { DB_ROW_DIFF_REJECT_CODES } from '../src/server/verify/leads/reject-codes/db-row-diff.ts'
 import { ORACLE_REJECT_CODE_REGISTRIES } from '../src/server/verify/leads/reject-codes/registry.ts'
 
@@ -169,7 +172,7 @@ const plantedRow = (pk: string = PK, epochId = 'epoch-1', table = 'records') =>
     pk,
     epochId,
     ownerFkWalk: 'owned',
-    fkParents: [{ parentTable: 'offices', parentPk: '2' }],
+    proof: liveOwnershipProofOf([[{ table: 'offices', pk: '2' }]]),
     foreignParent: false,
   })
 
@@ -934,7 +937,7 @@ describe('DJ-DBDIFF S4: planted-row premise, key disambiguation and case-normali
     const shared = hostPlantedRowCustodyOf({
       ...bind,
       ownerFkWalk: 'owned',
-      fkParents: [{ parentTable: 'offices', parentPk: '2' }],
+      proof: liveOwnershipProofOf([[{ table: 'offices', pk: '2' }]]),
       foreignParent: true,
     })
     assert.equal(shared, UNATTESTED)
@@ -942,7 +945,7 @@ describe('DJ-DBDIFF S4: planted-row premise, key disambiguation and case-normali
       hostPlantedRowCustodyOf({
         ...bind,
         ownerFkWalk: 'owned',
-        fkParents: [],
+        proof: liveOwnershipProofOf([]),
         foreignParent: false,
       }),
       UNATTESTED,

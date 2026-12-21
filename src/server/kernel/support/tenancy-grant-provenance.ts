@@ -101,9 +101,10 @@ export function isHostFreshTenantAttestation(a: unknown): a is HostFreshTenantAt
 /**
  * DJ-DBDIFF G3: the host's planted-row custody of a DB row-diff bracket's judged row, the row-scoped premise a stage
  * credit stands on when no fresh-tenant attestation exists. The host releases it only for a row its own lab plant
- * sealed as the owner's custody (`ownerFkWalk: 'owned'` under at least one declared owner FK parent) whose FK parents
- * no other tenant's sealed custody row shares: the row exists because the host planted it under the owner's own
- * anchors, so no row-level share predates it and no tenant link through its planted parents reaches the actor. The
+ * sealed as the owner's custody (`ownerFkWalk: 'owned'` under a walked owner FK lineage, `LiveOwnershipProof`) whose
+ * walked ancestors no other tenant's sealed custody row shares: the row exists because the host planted it under the
+ * owner's own anchors, so no row-level share predates it and no tenant link through its planted parents reaches the
+ * actor. The
  * kernel still vetoes the credit when the actor already reads the row on the sealed wire (`actor_reads_row`).
  * DJ-DBDIFF S8: the seal is row-bound: it names the planted row (`table`, `pk`) and the bracket's snapshot epoch, and
  * the sealer requires them to be the bracket's own target and `s0` epoch (custody minted for row X never speaks for
@@ -140,25 +141,84 @@ class PlantedRowSeal {
   }
 }
 
-/** The judged row's sealed plant custody as the host attests it (`foreignParent`: another tenant shares a parent). */
+/** One walked FK ancestor of the judged row (a declared owner FK parent, or a parent of one, on the host's live walk). */
+export interface OwnerAncestor {
+  readonly table: string
+  readonly pk: string
+}
+type WalkHop = readonly [OwnerAncestor, ...OwnerAncestor[]]
+/**
+ * DBOP M3: the live owner FK walk the host proved for the judged row, hop by hop from the row toward the owner's
+ * anchors: `direct_owner_fk` (hop 1 reached an owner anchor) or `multihop_fk_walk` (`>= 2` hops, every intermediate
+ * ancestor kept). A persona's own identity row is an anchor, not a walked row: it has no hop and mints no proof.
+ */
+export type LiveOwnershipProof =
+  | { readonly kind: 'direct_owner_fk'; readonly parents: WalkHop }
+  | {
+      readonly kind: 'multihop_fk_walk'
+      readonly lineage: readonly [WalkHop, WalkHop, ...WalkHop[]]
+    }
+
+/** The proof of a walk given hop by hop (`null`: no hop, or a hop that reached no ancestor). */
+export function liveOwnershipProofOf(
+  walk: readonly (readonly OwnerAncestor[])[],
+): LiveOwnershipProof | null {
+  const hops: WalkHop[] = []
+  for (const h of walk) {
+    const [first, ...rest] = h
+    if (first === undefined) return null
+    hops.push(
+      Object.freeze(
+        [first, ...rest].map(a => Object.freeze({ table: a.table, pk: a.pk })),
+      ) as WalkHop,
+    )
+  }
+  const [one, two, ...more] = hops
+  if (one === undefined) return null
+  if (two === undefined) return Object.freeze({ kind: 'direct_owner_fk', parents: one })
+  const lineage: readonly [WalkHop, WalkHop, ...WalkHop[]] = Object.freeze([
+    one,
+    two,
+    ...more,
+  ] as const)
+  return Object.freeze({ kind: 'multihop_fk_walk', lineage })
+}
+
+/** Every ancestor the walk reached, intermediate hops included. */
+export function ownerAncestorsOf(proof: LiveOwnershipProof): readonly OwnerAncestor[] {
+  switch (proof.kind) {
+    case 'direct_owner_fk':
+      return proof.parents
+    case 'multihop_fk_walk':
+      return proof.lineage.flat()
+    default: {
+      const unreachable: never = proof
+      throw new TypeError(`unknown ownership proof ${JSON.stringify(unreachable)}`)
+    }
+  }
+}
+
+/** The judged row's sealed plant custody as the host attests it (`foreignParent`: another tenant shares an ancestor). */
 export interface PlantedRowCustodyClaim {
   readonly table: string
   readonly pk: string
   /** The bracket's snapshot epoch (`HostDbRowSnapshotFact.epochId`) the premise is minted for. */
   readonly epochId: string
   readonly ownerFkWalk: 'owned' | 'owner_fk_foreign'
-  readonly fkParents: readonly unknown[]
+  /** The live walk (`null`: none, e.g. the owner's own identity row): no walk, no custody. */
+  readonly proof: LiveOwnershipProof | null
+  /** Another tenant's sealed custody shares ANY walked ancestor (every intermediate hop, not hop 1 alone). */
   readonly foreignParent: boolean
 }
 
-/** The host producer: the row-bound sealed premise for an owned planted row under unshared owner parents, else unattested. */
+/**
+ * The host producer: the row-bound sealed premise for an owned planted row under an unshared walked lineage, else
+ * unattested. A walk that names the judged row itself as an ancestor (a cycle, or an identity row) never attests.
+ */
 export function hostPlantedRowCustodyOf(row: PlantedRowCustodyClaim | null): DbRowGrantPremise {
-  if (
-    row === null ||
-    row.ownerFkWalk !== 'owned' ||
-    row.fkParents.length === 0 ||
-    row.foreignParent
-  )
+  if (row === null || row.ownerFkWalk !== 'owned' || row.proof === null || row.foreignParent)
+    return DB_ROW_GRANT_UNATTESTED
+  if (ownerAncestorsOf(row.proof).some(a => a.table === row.table && a.pk === row.pk))
     return DB_ROW_GRANT_UNATTESTED
   const seal = new PlantedRowSeal(row.table, row.pk, row.epochId)
   return isHostPlantedRowCustody(seal) ? seal : DB_ROW_GRANT_UNATTESTED
