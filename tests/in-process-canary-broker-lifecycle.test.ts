@@ -245,9 +245,16 @@ describe('createInProcessExecutionSeam canary listener lifecycle', () => {
       const info = canary.listenerInfo()
       assert.equal(info.running, true, 'racing acquirer holds a live listener')
       const res = await fetch(`http://127.0.0.1:${info.port}/`).catch((err: unknown) => err)
-      assert.ok(res instanceof Response, `listener port ${info.port} (stale ${stalePort}) accepts connections`)
+      assert.ok(
+        res instanceof Response,
+        `listener port ${info.port} (stale ${stalePort}) accepts connections`,
+      )
       await releaseSecond()
-      assert.equal(canary.listenerInfo().running, false, 'the racing acquirer stops the listener it owns')
+      assert.equal(
+        canary.listenerInfo().running,
+        false,
+        'the racing acquirer stops the listener it owns',
+      )
     })
   })
 
