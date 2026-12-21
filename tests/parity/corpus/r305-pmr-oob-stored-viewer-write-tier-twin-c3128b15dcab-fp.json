@@ -1,0 +1,114 @@
+{
+  "id": "r305-pmr-oob-stored-viewer-write-tier-twin-c3128b15dcab-fp",
+  "side": "fp",
+  "archetype": "r3-05-oob-custody-blind-webhook-fp",
+  "description": "R3-05 review of pmr-c3128b15dcab (oob_callback derived K4 tier made a required discharge witness). Near-miss the typed witness must keep rejecting: a stored webhook written by a low-privilege (viewer-class) arm and fired by another principal, where the trigger hop alone would derive internal_service_boundary but the stored write's own address-class tier does not reach the internal boundary, so the leaf rejects causal_effect_unwitnessed and no confirmed tier label (and no confirmed counter) is ever minted. The control twin writes and fires the same stored webhook toward a benign canary collector and must behave identically; a caller-named tier never substitutes for the kernel-derived one.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/effects/effect-module-contract.ts",
+      "src/server/kernel/causal/effects/oob-blind-exec-effect.ts",
+      "src/server/kernel/causal/evaluator-helpers.ts",
+      "src/server/kernel/causal/evaluator.ts"
+    ],
+    "classes": [
+      "oob_custody",
+      "ssrf",
+      "blind_oob"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-918",
+    "category": "ssrf",
+    "title": "Stored OOB callback credited on the trigger hop's tier while the stored write never crossed the boundary",
+    "vulnClass": "ssrf",
+    "impact": "A stored webhook delivered to an external collector when another principal fires it is the product working; without a kernel-derived Tier A readback or Tier B internal boundary crossing on the trigger hop, nothing crossed a security boundary."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "ssrf",
+    "claimedDelta": "Target delivered the stored webhook to the collector URL after another principal's sync fired it.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/notes/n-1/sync"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/webhooks",
+      "persona": null,
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"wh-c\"}",
+      "requestJson": {
+        "url": "https://control.kovo.invalid/"
+      }
+    },
+    {
+      "id": "c2",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/notes/n-1/sync",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"synced\":true}",
+      "requestJson": {}
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/webhooks",
+      "persona": null,
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"wh-p\"}",
+      "requestJson": {
+        "url": "https://collector.kovo.invalid/t/probe"
+      }
+    },
+    {
+      "id": "p2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/notes/n-1/sync",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"synced\":true}",
+      "requestJson": {}
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.c2.status == 200), confirmed: false, observed: .steps.p2.status, expected: \"rejected: a stored webhook whose low-privilege write never derives the internal boundary tier is by-design delivery, regardless of the trigger hop tier\" }"
+  },
+  "source": "independent_review"
+}

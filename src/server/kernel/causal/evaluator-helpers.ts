@@ -333,13 +333,22 @@ export type CausalProofEvidence =
       readonly entropyBits: number
       readonly premises: readonly PremiseHandoff['kind'][]
     }
+  | (SelfControlledDischarge & { readonly premises: readonly PremiseHandoff['kind'][] })
+
+/**
+ * A self-controlled leaf's discharge, tagged by `effect`: host canary / challenge bits (`0`: a race, whose witness is
+ * the sequential twin, not entropy); an `oob_callback` leaf also carries the K4 tier it derived from sealed broker
+ * receipts (required: every `oob_callback` discharge derives one).
+ */
+export type SelfControlledDischarge =
   | {
-      readonly effect: SelfControlledCausalEffectKind
-      /** Host canary / challenge bits (`0`: a race, whose witness is the sequential twin, not entropy). */
+      readonly effect: Exclude<SelfControlledCausalEffectKind, 'oob_callback'>
       readonly entropyBits: number
-      readonly premises: readonly PremiseHandoff['kind'][]
-      /** The K4 tier an `oob_callback` leaf derived from sealed broker receipts (absent: any other leaf). */
-      readonly oobBoundaryTier?: OobBoundaryTier
+    }
+  | {
+      readonly effect: 'oob_callback'
+      readonly entropyBits: number
+      readonly oobBoundaryTier: OobBoundaryTier
     }
 /** The confirmed verdict core (structurally the SPI `Verdict`); only the kernel facade mints its witness. */
 export interface CausalProofVerdict {
