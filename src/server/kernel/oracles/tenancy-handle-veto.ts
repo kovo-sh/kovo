@@ -1118,9 +1118,11 @@ function siblingSlotToken(
     bodyNamesShort,
     deniedOrNotFound: g => isDeniedOrNotFoundFact(g),
     sameOperation: (p, g) => bindEvidence([operationRequirement(p, g)]).bound,
+    // Fix-forward of QA c60-6ed8a9dd98: never `wireJson` (`undefined` on a repeated key), so a stringified container repeating a
+    // key stays a container (fail closed: its canary is no sibling-owned mark).
     jsonContainer: t => {
-      const p = wireJson(t)
-      return !!p && typeof p === 'object'
+      const p = asJson(t)
+      return repeatsJsonKey(t) || (!!p && typeof p === 'object')
     },
   }
   return siblingReadSlotToken(
