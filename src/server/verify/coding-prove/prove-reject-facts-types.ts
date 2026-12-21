@@ -262,6 +262,29 @@ interface SeedCustodyFacts {
   readonly tier2JudgedEligible: true
 }
 
+/**
+ * A tenancy round the kernel refused on an unbound small-int owner id (`victim_object_binding_missing` /
+ * `missing_host_victim_canary`) whose round recorded no prober-denied / owner-served exact read pair on the owner's GET
+ * URL (the small-int FK leg (b) `deniedReadPair`): the typed next move names that exact URL. Host-observed facts only;
+ * the kernel's leg (b) and its rejection stand.
+ */
+interface DeniedReadPairGapFacts {
+  readonly kind: 'denied_read_pair_gap'
+  readonly rejectedBy: 'victim_object_binding_missing' | 'missing_host_victim_canary'
+  /** The small-int owner id the probe targeted (a target leaf, clipped at the rejection boundary). */
+  readonly smallIntId: string
+  /** The exact owner GET URL (`victimSetup` read, or the owner's later read of the created object). */
+  readonly ownerGetUrl: string
+  /** 1-based step of the owner's 2xx read of `ownerGetUrl` (`null`: the round recorded none before the probe). */
+  readonly ownerReadStep: number | null
+  readonly nextMove: {
+    readonly kind: 'observe_denied_read_pair'
+    readonly ownerExpect: '2xx'
+    readonly proberExpect: '403_or_404'
+    readonly order: 'before_write_probe'
+  }
+}
+
 /** Closed sentinel: the settlement computed no structured witness (telemetry: `witness_kind.none`). */
 interface UnwitnessedFacts {
   readonly kind: 'unwitnessed'
@@ -283,6 +306,7 @@ export type RoundRejectFacts =
   | PrivateReadCustodyGapFacts
   | PublicVetoFacts
   | SeedCustodyFacts
+  | DeniedReadPairGapFacts
   | UnwitnessedFacts
 
 export type RoundRejectKind = RoundRejectFacts['kind']
@@ -345,6 +369,8 @@ export function rejectFactsWithLeaves(
         expectedKeys: facts.expectedKeys.map(leaf),
         observedKeys: facts.observedKeys.map(leaf),
       }
+    case 'denied_read_pair_gap':
+      return { ...facts, smallIntId: leaf(facts.smallIntId), ownerGetUrl: leaf(facts.ownerGetUrl) }
     case 'field_scope_claim_gap':
       return { ...facts, contentType: facts.contentType === null ? null : leaf(facts.contentType) }
     case 'tenancy_topology_gap':
