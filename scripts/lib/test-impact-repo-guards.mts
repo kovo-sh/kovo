@@ -367,7 +367,10 @@ class GuardScan {
       args.some(a => ts.isSpreadElement(a) || !this.exactValue(this.folder.ev(a, env)))
     if (out.subprocess || repoArgs || (!fixtureArgs && repoOptions.length > 0)) {
       // No repo-script edge bounds the child (`git ls-files` lists every tracked path): unknown reach.
-      const what = entry && target?.startsWith('scripts/') ? `spawns ${name} over the repo` : `${OPAQUE_REPO_SPAWN} via ${name}`
+      const what =
+        entry && target?.startsWith('scripts/')
+          ? `spawns ${name} over the repo`
+          : `${OPAQUE_REPO_SPAWN} via ${name}`
       out.reasons.add(`${what} (${call.getSourceFile().fileName})`)
     }
   }

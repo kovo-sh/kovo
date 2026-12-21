@@ -18,8 +18,7 @@ import { T, write } from './helpers/test-impact-fixture.ts'
 
 type After = { after: (fn: () => void) => void }
 
-const ROOT_DECL =
-  "import { join } from 'node:path'\nconst ROOT = join(import.meta.dirname, '..')\n"
+const ROOT_DECL = "import { join } from 'node:path'\nconst ROOT = join(import.meta.dirname, '..')\n"
 const LS_FILES = "execFileSync('git', ['ls-files', '-z'], { cwd, encoding: 'utf8' }).split('\\0')"
 const TRACKED_READERS = [
   'tests/lists-tracked.test.ts',
@@ -41,7 +40,11 @@ function fixture(t: After): string {
   const helper = `${exec}export function trackedPaths(cwd: string): string[] {\n  return ${LS_FILES}\n}\n`
   write(root, 'tests/helpers/tracked.ts', helper)
   write(root, 'scripts/lib/tracked.mts', helper)
-  write(root, 'tests/lists-tracked.test.ts', T(`${exec}${ROOT_DECL}const cwd = ROOT\nvoid ${LS_FILES}`))
+  write(
+    root,
+    'tests/lists-tracked.test.ts',
+    T(`${exec}${ROOT_DECL}const cwd = ROOT\nvoid ${LS_FILES}`),
+  )
   write(
     root,
     'tests/tracked-via-tests-helper.test.ts',
@@ -50,7 +53,9 @@ function fixture(t: After): string {
   write(
     root,
     'tests/tracked-via-scripts-helper.test.ts',
-    T(`import { trackedPaths } from '../scripts/lib/tracked.mts'\n${ROOT_DECL}void trackedPaths(ROOT)`),
+    T(
+      `import { trackedPaths } from '../scripts/lib/tracked.mts'\n${ROOT_DECL}void trackedPaths(ROOT)`,
+    ),
   )
   write(
     root,
@@ -88,13 +93,25 @@ function scanOf(t: After, root: string): RepoGuardScan {
 test('tests reading the tracked-file list are guards of unbounded reach; controls stay bounded', t => {
   const scan = scanOf(t, fixture(t))
   for (const reader of TRACKED_READERS) {
-    assert.ok(scan.tests.includes(reader), `${reader} is a guard: ${JSON.stringify(scan.entries[reader])}`)
+    assert.ok(
+      scan.tests.includes(reader),
+      `${reader} is a guard: ${JSON.stringify(scan.entries[reader])}`,
+    )
     assert.ok(scan.unboundedReach.includes(reader), `${reader} has unbounded reach`)
   }
   assert.deepEqual(scan.unboundedReach, TRACKED_READERS)
-  assert.ok(!scan.tests.includes('tests/fixture-ls.test.ts'), 'a temp-repo ls-files reads no repo path')
-  assert.ok(!scan.tests.includes('tests/reads-file.test.ts'), 'an exact read is an edge, not a guard')
-  assert.ok(scan.tests.includes('tests/runs-script.test.ts'), 'a script spawned over the repo is a guard')
+  assert.ok(
+    !scan.tests.includes('tests/fixture-ls.test.ts'),
+    'a temp-repo ls-files reads no repo path',
+  )
+  assert.ok(
+    !scan.tests.includes('tests/reads-file.test.ts'),
+    'an exact read is an edge, not a guard',
+  )
+  assert.ok(
+    scan.tests.includes('tests/runs-script.test.ts'),
+    'a script spawned over the repo is a guard',
+  )
   assert.deepEqual(scan.edges.get('tests/runs-script.test.ts'), [['scripts/check.mts', 'import']])
 })
 
@@ -105,6 +122,11 @@ test('pre-enqueue matched-guard floor: a stray root "-c" selects every tracked-l
   const graphs = { ...importGraphSession(), guards: () => scan }
   const matched = matchedGuardTests(root, { changed: ['-c'], mainChanged: [] }, new Set(), graphs)
   assert.deepEqual(matched.tests, TRACKED_READERS, matched.why)
-  const viaEdge = matchedGuardTests(root, { changed: ['scripts/check.mts'], mainChanged: [] }, new Set(), graphs)
+  const viaEdge = matchedGuardTests(
+    root,
+    { changed: ['scripts/check.mts'], mainChanged: [] },
+    new Set(),
+    graphs,
+  )
   assert.ok(viaEdge.tests.includes('tests/runs-script.test.ts'), viaEdge.why)
 })
