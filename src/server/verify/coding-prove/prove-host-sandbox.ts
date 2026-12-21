@@ -141,7 +141,6 @@ import { roundUserPages } from './prove-playwright-page.ts'
 import { openPlaywrightRoundRecorder } from './prove-playwright-round-recorder.ts'
 import { assertNoStringifiedPathSegment } from './prove-url-literal-segments.ts'
 import { appendChainHop, bindChainValueFromHop, declareRoundChain } from './prove-chain-ledger.ts'
-import { runInFork } from './prove-fork-chain.ts'
 import { openRoundAuthHandshake } from './prove-auth-handshake-round.ts'
 import { openRoundAuthJars } from './prove-auth-jar-transition.ts'
 
@@ -674,13 +673,6 @@ export function openRoundSandbox(
       bindChainValueFromHop(state, ex, pointer, options, {
         maskMinted: t => scrubMintedSecretsFromBody(t, state),
       }),
-    fork: (fn: unknown) =>
-      runInFork(
-        state,
-        fn,
-        f => callScript(f, []).then(unboxRealmValue),
-        (name, delta) => core.onCounter?.(name, delta),
-      ),
     browser: roundBrowserApi(core.browser, op => callGate(op), io, {
       origin: core.targetOrigin,
       origins: core.allowedOrigins,

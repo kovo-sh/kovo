@@ -40,12 +40,7 @@ export type ChainLedger =
   | { readonly kind: 'declared'; readonly edges: readonly ChainEdgeIntent[] }
 
 /** Why the host did not put an ablation control on the wire. */
-export type AblationNotSentReason =
-  | 'egress_refused'
-  | 'deadline_exceeded'
-  | 'handle_unresolved'
-  /** Under `kovo.fork()`, the fork universe could not check out the decoy's sibling fork. */
-  | 'fork_unavailable'
+export type AblationNotSentReason = 'egress_refused' | 'deadline_exceeded' | 'handle_unresolved'
 
 /** Ablation control that reached the wire: the consumer request re-sent with `ablatedWith` in place of the value. */
 export interface SentAblation {
@@ -132,59 +127,3 @@ export interface ResolvedBrowserPivot {
   /** Recorded `HostBrowserTrace` ids (the bound navigations' ids) of declared viewer personas. */
   readonly traceIds: readonly string[]
 }
-
-/** One structural field of a sealed SMTP / webhook envelope, named by the agent: a MIME header, or a body pointer. */
-export type EnvelopeField =
-  | { readonly kind: 'header'; readonly name: string }
-  | { readonly kind: 'body'; readonly pointer: readonly string[] }
-
-/**
- * The host-sealed physical plane a `kovo.bindFromHop` value was read from (`prove-fork-chain.ts`), always by a
- * structural address the agent named (JSON pointer, MIME header / body field, DB table + pk + column, CSS selector):
- *   - `http_response`: the producing hop's own 2xx JSON body or created-object `Location`;
- *   - `smtp_envelope`: a mail / webhook the host's inbox sealed after the hop (cited by its run fact log OOB event);
- *   - `db_snapshot`: a cell of a host DB row snapshot read after the hop (host custody only: no attacker reads it);
- *   - `browser_dom`: an element of a `kovo.browser` navigation's captured document (cited by its browser trace).
- */
-export type HopPlaneSource =
-  | { readonly kind: 'http_response'; readonly from: 'body' | 'location' }
-  | {
-      readonly kind: 'smtp_envelope'
-      readonly envelopeId: string
-      readonly oobEventId: string
-      readonly field: EnvelopeField
-    }
-  | {
-      readonly kind: 'db_snapshot'
-      readonly snapshotId: string
-      readonly table: string
-      readonly pk: string
-      readonly column: string
-    }
-  | {
-      readonly kind: 'browser_dom'
-      readonly navigationId: string
-      readonly browserTraceId: string
-      readonly selector: string
-      readonly attribute: string | null
-    }
-
-/**
- * Who observed a plane value, as host custody attests it: the persona whose sink received it (the producing hop's
- * actor, the recipient mailbox's persona, the navigating browser's persona), or only the host itself (a DB read).
- */
-export type HopPlaneObserver =
-  | { readonly kind: 'persona'; readonly personaId: string }
-  | { readonly kind: 'host_only' }
-
-/**
- * Fork scope of a settled chain (`prove-fork-chain.ts`): every hop on the base universe, or every hop inside one
- * `kovo.fork()` probe fork with each edge's ablation decoy on its own sibling fork (never the probe's fork).
- */
-export type ForkScopedChainProvenance =
-  | { readonly kind: 'unforked' }
-  | {
-      readonly kind: 'forked'
-      readonly probeForkId: string
-      readonly ablationForkIds: readonly string[]
-    }

@@ -35,12 +35,6 @@
  * host-attested `auth-handshake:*` personas), the terminal data class and the archetype are derived in
  * `prove-chain-archetypes.ts`.
  *
- * Cross-plane values and forks (P8B, `prove-fork-chain.ts`): a value bound from a sealed SMTP envelope or DOM capture
- * binds from its own `webhook` / `browser` receipt hop (the cited OOB event / browser trace carries its digest); a DB
- * snapshot value, an unobserved or privileged-observed plane, an unrecorded or out-of-order capture, hops straddling
- * `kovo.fork()` scopes and a decoy that shared the probe's fork all refuse before the kernel. The self-grant check
- * treats a plane value's observer as its producer.
- *
  * Settlement invariants: a round without a declared chain returns the single-hop result itself (same reference); a
  * composite of another class (refusal, rejection or a confirmation of a mismatched class) or whose terminal consumed a
  * value the terminal actor itself produced (self-grant) never settles the caller's oracle (it only annotates a rejected
@@ -64,21 +58,13 @@ import {
   compositeGradeOf,
   isAcceptedWrite,
   pivotHopOf,
-  planeObserverRefusalOf,
   type ChainCallerClass,
   type DeclaredRoundChain,
 } from './prove-chain-archetypes.ts'
 import { chainAblationActorOf } from './prove-chain-ablation.ts'
 import { HostFactLog } from '../../host-fact-log.ts'
-import { hostSpanOf, type HostSpanStamp } from '../../kernel/support/host-order.ts'
+import { hostSpanOf } from '../../kernel/support/host-order.ts'
 import { mintExchangeId } from '../../core/ids/custody-ids.ts'
-import {
-  forkProvenanceOf,
-  planeHopsOf,
-  type ForkRefusalCode,
-  type PlaneHops,
-  type PlaneRefusalCode,
-} from './prove-fork-chain.ts'
 import type {
   AblationOutcome,
   BuildableChainEdge,
@@ -86,7 +72,6 @@ import type {
   ChainEdge,
   ChainEdgeIntent,
   ChainSettlementOutcome,
-  ForkScopedChainProvenance,
   NotSentAblation,
   ObservedChainEdge,
   ResolvedBrowserPivot,
@@ -96,11 +81,7 @@ import { evidenceFactLog } from './prove-host-ports.ts'
 import { declaredPersonaPrivilege } from './prove-persona-privilege.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
-import {
-  chainBrowserPivotOf,
-  hopRequestCarries,
-  type ChainBrowserPivot,
-} from './prove-chain-ledger.ts'
+import { chainBrowserPivotOf, type ChainBrowserPivot } from './prove-chain-ledger.ts'
 import { resolveTerminalContract } from '../../v8-oracle-hydrate.ts'
 import { assertNever } from '../../run-status.ts'
 import type { CompositeGradeInput } from '../composite-grade.ts'
@@ -129,17 +110,12 @@ type ChainReceiptRefusalCode =
   | 'chain_async_pivot_foreign_frame'
   | 'chain_async_pivot_viewer_undeclared'
   | 'chain_universal_class_unresolved'
-  | PlaneRefusalCode
-  | ForkRefusalCode
 
 /** Kernel-judged composite of one round: the receipt, the kernel verdict and the host grade facts of the chain. */
 interface ChainReceiptSettlement {
   readonly receipt: CompositeProofReceipt
   readonly verification: CompositeReceiptVerification
   readonly grade: CompositeGradeInput
-  /** Receipt hop id -> the persona that acted (exchange hop) or observed (cross-plane hop) it. */
-  readonly hopActors: ReadonlyMap<string, string>
-  readonly fork: ForkScopedChainProvenance
 }
 
 /** A kernel-confirmed composite of the caller's class that settled its round (read by the seam's persistence). */
@@ -262,14 +238,6 @@ function chainSettlementOf(edges: readonly ObservedChainEdge[]): ChainSettlement
 
 const hopIdOf = (step: number): string => `hop${step}`
 
-/** A recorded exchange's host clock span in the run fact log (`unstamped` without a windowed timing). */
-const runLogSpanOf =
-  (runLog: HostFactLog) =>
-  (id: string): HostSpanStamp => {
-    const t = runLog.getExchangeTiming(id)
-    return t?.kind === 'windowed' ? hostSpanOf(t.startedAtMs, t.endedAtMs) : 'unstamped'
-  }
-
 /** The chain's browser pivot over the run fact log: none, refused, or its recorded traces (declared viewers only). */
 function resolveBrowserPivot(
   core: ProveHostCore,
@@ -279,7 +247,12 @@ function resolveBrowserPivot(
   | { readonly kind: 'none' }
   | { readonly kind: 'refused'; readonly outcome: ChainReceiptOutcome }
   | { readonly kind: 'bound'; readonly pivot: ResolvedBrowserPivot } {
-  const pivot = chainBrowserPivotOf(state, { spanOf: runLogSpanOf(runLog) })
+  const pivot = chainBrowserPivotOf(state, {
+    spanOf: id => {
+      const t = runLog.getExchangeTiming(id)
+      return t?.kind === 'windowed' ? hostSpanOf(t.startedAtMs, t.endedAtMs) : 'unstamped'
+    },
+  })
   if (pivot.kind === 'none') return pivot
   if (pivot.kind === 'refused')
     return { kind: 'refused', outcome: refused(pivot.code, pivot.detail) }
@@ -313,7 +286,7 @@ function resolveBrowserPivot(
 
 /**
  * The receipt of a buildable chain: digest-only value edges, decoys as the terminal's pre-chain controls; a bound
- * browser pivot appends its browser hop as the terminal; cross-plane hops (`planes`) follow every other hop.
+ * browser pivot appends its browser hop as the terminal.
  */
 function compositeReceiptOf(
   state: RoundState,
@@ -323,7 +296,6 @@ function compositeReceiptOf(
   edges: readonly BuildableChainEdge[],
   cryptoEdges: readonly CausalEdgeBinding[],
   pivot: ResolvedBrowserPivot | null,
-  planes: PlaneHops,
 ): CompositeProofReceipt {
   const hops: HopReceipt[] = hopExchanges.map((ex, step) => ({
     hopId: hopIdOf(step),
@@ -337,9 +309,8 @@ function compositeReceiptOf(
     consumedCapabilities: [],
   }))
   const causalEdges: CausalEdgeBinding[] = [
-    ...edges.map(edge => chainValueEdgeOf(state, chain, hopExchanges, edge, planes.hopIdOfValue)),
+    ...edges.map(edge => chainValueEdgeOf(state, chain, hopExchanges, edge)),
     ...cryptoEdges,
-    ...planes.edges,
   ]
   const terminal = hopExchanges.at(-1)!
   const controls = [...new Set(edges.map(e => String(e.ablation.exchange)))]
@@ -349,7 +320,7 @@ function compositeReceiptOf(
     return {
       chainId: `chain:${state.session}`,
       terminalVulnClass: browserClass ? callerClass : PIVOT_TERMINAL_VULN_CLASS,
-      hops: [...hops, hop, ...planes.hops],
+      hops: [...hops, hop],
       causalEdges: [...causalEdges, edge],
       terminalImpact: {
         terminalHopId: hop.hopId,
@@ -365,7 +336,7 @@ function compositeReceiptOf(
   return {
     chainId: `chain:${state.session}`,
     terminalVulnClass: callerClass,
-    hops: [...hops, ...planes.hops],
+    hops,
     causalEdges,
     terminalImpact: {
       terminalHopId: hopIdOf(hopExchanges.length - 1),
@@ -462,46 +433,8 @@ function settleDeclaredChain(
     return refused(settlement.code, where)
   }
   const edges = settlement.edges
+  const receipt = compositeReceiptOf(state, callerClass, chain, hops, edges, cryptoEdges, pivot)
   const decoyIds = new Set(settlement.edges.map(e => String(e.ablation.exchange)))
-  const fork = forkProvenanceOf(state.fork.scopes, chain.hops.map(String), [...decoyIds])
-  if (fork.kind === 'refused') return refused(fork.code, fork.detail)
-  const planes = planeHopsOf({
-    runLog,
-    values: chain.values.filter(v => edges.some(e => e.intent.value === v.handle)),
-    firstStep: hops.length + (pivot === null ? 0 : 1),
-    targetOrigin: core.targetOrigin,
-    hopIdOf,
-    chainHopIdOf: id => {
-      const step = chain.hops.findIndex(h => String(h) === id)
-      return step < 0 ? null : hopIdOf(step)
-    },
-    requestCarries: (id, correlationId) => {
-      const ex = byId.get(id)
-      return ex !== undefined && hopRequestCarries(ex, correlationId)
-    },
-    spanOf: runLogSpanOf(runLog),
-    observerRefusal: persona =>
-      planeObserverRefusalOf(
-        core,
-        persona,
-        hops.map(ex => ex.actorPersona),
-      ),
-  })
-  if (planes.kind === 'refused') return refused(planes.code, planes.detail)
-  const receipt = compositeReceiptOf(
-    state,
-    callerClass,
-    chain,
-    hops,
-    edges,
-    cryptoEdges,
-    pivot,
-    planes.planes,
-  )
-  const hopActors = new Map([
-    ...hops.map((ex, step) => [hopIdOf(step), ex.actorPersona] as const),
-    ...planes.planes.observerOfHop,
-  ])
   const taintedIds = new Set([
     ...decoyIds,
     ...state.exchanges.filter(isAcceptedWrite).map(ex => ex.exchangeId),
@@ -554,8 +487,7 @@ function settleDeclaredChain(
     hopSurfaces: receipt.hops.map(h => h.surface),
     verification: judged,
   })
-  const settled = { receipt, verification: judged, grade, hopActors, fork: fork.provenance }
-  return { kind: 'settled', settlement: settled }
+  return { kind: 'settled', settlement: { receipt, verification: judged, grade } }
 }
 
 /**
@@ -576,7 +508,7 @@ function compositeRoundResult(
         ...receipt.terminalImpact.preChainControlExchangeIds,
       ]),
     ],
-    oobEventIds: [...new Set(receipt.hops.flatMap(h => h.oobEventIds))],
+    oobEventIds: [],
   })
   CONFIRMED_COMPOSITE_OF_ROUND.set(record, settlement)
   return {
@@ -590,23 +522,18 @@ function compositeRoundResult(
 
 /**
  * A value the terminal hop consumed was produced in the terminal actor's own session (persona identity of the two
- * recorded exchanges, or of the persona that observed a cross-plane value: its own mailbox or browser): an actor's own
- * signed link, form token or nonce is no grant, so such a composite never settles.
+ * recorded exchanges): an actor's own signed link, form token or nonce is no grant, so such a composite never settles.
  */
-function selfGrantedTerminal(state: RoundState, settlement: ChainReceiptSettlement): boolean {
-  const { receipt, hopActors } = settlement
+function selfGrantedTerminal(state: RoundState, receipt: CompositeProofReceipt): boolean {
   const terminal = receipt.terminalImpact.terminalExchangeId
   if (terminal === undefined) return false
   const actorOf = new Map(state.exchanges.map(ex => [ex.exchangeId, ex.actorPersona] as const))
-  const terminalActor = actorOf.get(terminal)
+  const hopExchange = new Map(receipt.hops.map(h => [h.hopId, h.exchangeIds[0]] as const))
   const terminalHop = receipt.terminalImpact.terminalHopId
   return receipt.causalEdges.some(e => {
     if (e.kind === 'async_pivot_binding' || e.toHopId !== terminalHop) return false
-    const source =
-      e.kind === 'value_binding' && e.sourceExchangeId !== undefined
-        ? actorOf.get(e.sourceExchangeId)
-        : hopActors.get(e.fromHopId)
-    return source !== undefined && source === terminalActor
+    const source = e.kind === 'value_binding' ? e.sourceExchangeId : hopExchange.get(e.fromHopId)
+    return source !== undefined && actorOf.get(source) === actorOf.get(terminal)
   })
 }
 
@@ -648,7 +575,7 @@ function judgeChainUnder(
       `${oracle} (kernel class ${kernelClass}): the round verdict is the single-hop settlement of that oracle`
     return { kind: 'unsettled', line }
   }
-  if (selfGrantedTerminal(state, outcome.settlement)) {
+  if (selfGrantedTerminal(state, outcome.settlement.receipt)) {
     count(`${CHAIN_RECEIPT_SETTLED_COUNTER}.self_granted`)
     const line =
       'chain receipt kernel-confirmed, but a value the terminal hop consumed was produced by the terminal actor ' +
@@ -656,7 +583,6 @@ function judgeChainUnder(
     return { kind: 'unsettled', line }
   }
   count(`${CHAIN_RECEIPT_SETTLED_COUNTER}.oracle_settled`)
-  if (outcome.settlement.fork.kind === 'forked') count(`${CHAIN_RECEIPT_SETTLED_COUNTER}.forked`)
   return { kind: 'settled', settlement: outcome.settlement }
 }
 
