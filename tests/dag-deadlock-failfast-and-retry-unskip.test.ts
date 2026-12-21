@@ -15,6 +15,9 @@
  *   6. the revert scan costs O(N + M) git reads for N tickets against M revert commits, never N x M (the 2026-12-20
  *      merge-train consumer hang): one revert-history read per main head, 40 tickets below 40x one ticket, a warm
  *      pass rereading no revert commit, and one shared GitRun per repo (counting GitRun; structural invariants only).
+ *   7. a merged branch whose ref housekeeping GC deleted still reads as landed to `branchLandedOnMainline` from its
+ *      mainline `Merge <branch>` commit (QA 0c835546a), so `overdue --check-git` still fires; no merge evidence is
+ *      `unknown`, a sibling's merge never stands in, and a reverted landing stays not landed.
  */
 import { after, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
@@ -578,6 +581,85 @@ describe('a partial Revert-of: revert keeps the landing landed (QA 558fcd95b def
       s.lines.some(l => l.includes(`SIGNOFF_PENDING room=room-p milestone=m unlanded=${BRANCH}`)),
     )
     assert.equal(ledgerCli(r, 'overdue', '--check-git', '--repo', r.dir), 'no overdue sign-offs\n')
+  })
+})
+
+describe('branchLandedOnMainline after housekeeping GC deleted the branch ref (QA 0c835546a)', () => {
+  const where = (dir: string, branch: string, baseSha: string) => ({ repoRoot: dir, branch, baseSha })
+  const gc = (dir: string, branch: string) => git(dir, 'branch', '-D', branch)
+
+  it('a branch merged into main whose ref was then deleted reads as landed', () => {
+    const dir = revertRepo()
+    const baseSha = git(dir, 'rev-parse', 'HEAD')
+    mergeShaOnMain(dir, 'agents/gc-a')
+    const tip = git(dir, 'rev-parse', 'refs/heads/agents/gc-a')
+    gc(dir, 'agents/gc-a')
+    assert.equal(git(dir, 'branch', '--list', 'agents/gc-a'), '')
+    assert.deepEqual(branchLandedOnMainline(where(dir, 'agents/gc-a', baseSha)), {
+      kind: 'landed',
+      ref: 'refs/heads/main',
+      tip,
+    })
+  })
+
+  it('a deleted ref with no merge evidence is unknown, never landed', () => {
+    const dir = revertRepo()
+    const baseSha = git(dir, 'rev-parse', 'HEAD')
+    git(dir, 'checkout', '-q', '-b', 'agents/gc-b')
+    writeFileSync(join(dir, 'b.txt'), 'b\n')
+    git(dir, 'add', '.')
+    git(dir, 'commit', '-q', '-m', 'work')
+    git(dir, 'checkout', '-q', 'main')
+    gc(dir, 'agents/gc-b')
+    assert.deepEqual(branchLandedOnMainline(where(dir, 'agents/gc-b', baseSha)), {
+      kind: 'unknown',
+      reason: 'ref_gone_no_merge_evidence',
+    })
+  })
+
+  it("a sibling's merge (agents/gc-c-r2) never stands in for the deleted agents/gc-c", () => {
+    const dir = revertRepo()
+    const baseSha = git(dir, 'rev-parse', 'HEAD')
+    mergeShaOnMain(dir, 'agents/gc-c-r2')
+    gc(dir, 'agents/gc-c-r2')
+    assert.equal(branchLandedOnMainline(where(dir, 'agents/gc-c', baseSha)).kind, 'unknown')
+  })
+
+  it('a landing older than the base (reused stream name) is not this work', () => {
+    const dir = revertRepo()
+    mergeShaOnMain(dir, 'agents/gc-d')
+    gc(dir, 'agents/gc-d')
+    const baseSha = git(dir, 'rev-parse', 'HEAD')
+    assert.equal(branchLandedOnMainline(where(dir, 'agents/gc-d', baseSha)).kind, 'unknown')
+  })
+
+  it('a reverted landing stays not landed after the ref is gone', () => {
+    const dir = revertRepo()
+    const baseSha = git(dir, 'rev-parse', 'HEAD')
+    revert(dir, mergeShaOnMain(dir, 'agents/gc-e'))
+    gc(dir, 'agents/gc-e')
+    assert.deepEqual(branchLandedOnMainline(where(dir, 'agents/gc-e', baseSha)), {
+      kind: 'not_landed',
+      reason: 'reverted_on_mainline',
+    })
+  })
+
+  it('overdue --check-git (real process) surfaces the open milestone after branch GC', () => {
+    const dir = revertRepo()
+    const base = git(dir, 'rev-parse', 'HEAD')
+    const cli = fileURLToPath(new URL('../scripts/pending-signoffs.mts', import.meta.url))
+    const ledger = join(dir, '.ledger', 'pending-signoffs.jsonl')
+    const env = { PATH: process.env.PATH ?? '', HOME: dir, KOVO_PENDING_SIGNOFFS_PATH: ledger }
+    const run = (...args: string[]) =>
+      execFileSync(process.execPath, [cli, ...args], { env, encoding: 'utf8' })
+    run('register', '--room', 'gc-room', '--milestone', 'm', '--branches', 'agents/gc-f', '--base', base)
+    assert.equal(run('overdue', '--check-git', '--repo', dir), 'no overdue sign-offs\n')
+    mergeShaOnMain(dir, 'agents/gc-f')
+    gc(dir, 'agents/gc-f')
+    assert.match(
+      run('overdue', '--check-git', '--repo', dir),
+      /^OVERDUE reason=branches_landed open {2}room=gc-room {2}milestone=m/,
+    )
   })
 })
 
