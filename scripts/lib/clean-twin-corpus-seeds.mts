@@ -54,7 +54,9 @@ function claimsRelationalBoundary(request: unknown): boolean {
 const isCausalRequest = (v: unknown): v is CausalProofRequest =>
   isRec(v) && typeof v.family === 'string' && Array.isArray(v.ledger)
 const causalOf = (s: FuzzSubject): CausalProofRequest | null =>
-  s.kind === 'kis' && isRec(s.snapshot) && isCausalRequest(s.snapshot.causal) ? s.snapshot.causal : null
+  s.kind === 'kis' && isRec(s.snapshot) && isCausalRequest(s.snapshot.causal)
+    ? s.snapshot.causal
+    : null
 
 /** A kernel throw on a mutant is a fail-closed non-confirmation, surfaced in `rejectedBy`. */
 function guarded(run: () => FuzzVerdict): FuzzVerdict {

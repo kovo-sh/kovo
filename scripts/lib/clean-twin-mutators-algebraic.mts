@@ -215,12 +215,10 @@ function cut(ex: Rec): Rec {
 function truncateSecondaryResponseBody(s: FuzzSubject): MutationResult {
   const roles = rolesOf(s)
   const index = indexOf(s)
-  const id = [roles.after, roles.before].find(x => {
-    const b = x === null || x === roles.probe ? undefined : index.get(x)?.responseBody
-    return typeof b === 'string' && b.length > 1
-  })
-  if (id === undefined || id === null)
-    return skip('no secondary (readback / before-read) response body')
+  const id = roles.after
+  const body = id === null || id === roles.probe ? undefined : index.get(id)?.responseBody
+  if (id === null || typeof body !== 'string' || body.length <= 1)
+    return skip('no write-delta readback response body')
   return done(
     s,
     patchExchanges(subjectRoot(s), ex => (ex.exchangeId === id ? cut(ex) : null)),

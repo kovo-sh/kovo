@@ -70,7 +70,9 @@ export function enumerateCells(): ModelCell[] {
     A.role.flatMap(role =>
       A.owner.flatMap(owner =>
         A.grant.flatMap(grant =>
-          A.wire.flatMap(wire => A.order.map(order => ({ tenant, role, owner, grant, wire, order }))),
+          A.wire.flatMap(wire =>
+            A.order.map(order => ({ tenant, role, owner, grant, wire, order })),
+          ),
         ),
       ),
     ),

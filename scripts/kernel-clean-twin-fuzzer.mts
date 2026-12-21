@@ -248,7 +248,9 @@ export async function main(argv: readonly string[], io: FuzzerIo): Promise<numbe
     return 1
   }
   if (model !== null && model.checked === 0) {
-    io.stderr(`kernel-clean-twin-fuzzer: VACUOUS model check: ${model.seeds} seed(s), 0 realized must-reject cells\n`)
+    io.stderr(
+      `kernel-clean-twin-fuzzer: VACUOUS model check: ${model.seeds} seed(s), 0 realized must-reject cells\n`,
+    )
     return 2
   }
   if (report.appliedCount === 0) {
