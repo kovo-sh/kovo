@@ -530,7 +530,13 @@ export async function settleProveIntraTenantRbac(
   const namedAnchor = cliAnchor ?? scriptAnchor
   const arms =
     !premise && tenant
-      ? await completeRbacCausalArms(deps, probe, exchanges, tenant, order.outranks)
+      ? await completeRbacCausalArms(
+          deps,
+          probe,
+          exchanges,
+          tenant,
+          () => settlementPersonaOrder(deps).outranks,
+        )
       : null
   // Kernel `seq` by host fact-log position once ledger witnesses join the round (else the round's own seqs).
   const live = arms?.live ?? null
