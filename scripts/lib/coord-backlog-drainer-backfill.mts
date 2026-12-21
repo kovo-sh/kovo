@@ -6,30 +6,31 @@
  *
  *   - the merge train holds <= `maxMergeQueueDepth` tickets ahead of main (it yields the moment the train is deeper);
  *   - live cluster headroom, the mean pool-headroom `effectiveFreeRatio` of the online non-interactive nodes from the
- *     tick's single pool-scheduler probe with every live lease folded in, is above 40%.
+ *     tick's single pool-scheduler probe with every live lease and every starting (unleased) wave folded in, is
+ *     above 40%.
  *
  * planWave keeps its own guarantees for the pass: lease-disjoint files, live per-node admission, red main / stalled
  * train blocks. The drainer dispatches direct-to-main slices only (never `--target-branch`), so a backfill row never
  * opens a cutover (the coordinator's Cutover WIP <= 2 is untouched).
  */
 import type { ProbedNode } from './coord-backlog-drainer-capacity.mts'
-import type { LedgerLease } from './pool-leases.mjs'
 
 const headroom = (await import(new URL('./pool-headroom.mjs', import.meta.url).href)) as {
   computeHeadroom(node: ProbedNode, inflight?: object): { effectiveFreeRatio: number }
-  leaseInflight(leases: readonly LedgerLease[], now: number): Record<string, object>
 }
 
 /** MAXIMIZE-FLEET-SATURATION a: backfill only while more than this share of the cluster is free. */
 export const BACKFILL_HEADROOM_RATIO = 0.4
 
-/** Mean live `effectiveFreeRatio` over online non-interactive nodes; null when no such node answered the probe. */
+/**
+ * Mean live `effectiveFreeRatio` over online non-interactive nodes; null when no such node answered the probe.
+ * `inflight` is `liveInflight` (capacity module): live leases plus the starting waves this drainer already dispatched,
+ * so a wave a higher lane started earlier in the same tick (not leased yet) counts against the backfill headroom.
+ */
 export function clusterHeadroomRatio(
   nodes: readonly ProbedNode[],
-  leases: readonly LedgerLease[],
-  now: number,
+  inflight: Readonly<Record<string, object>>,
 ): number | null {
-  const inflight = headroom.leaseInflight(leases, now)
   const ratios = nodes
     .filter(node => node.online && node.interactive !== true)
     .map(node => headroom.computeHeadroom(node, inflight[node.name]).effectiveFreeRatio)
