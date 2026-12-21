@@ -91,7 +91,9 @@ function drawPairs(template: string, control: string): [[string, string], [strin
     const clear =
       new Set(text).size === 4 &&
       products[0] !== products[1] &&
-      !text.some(o => template.includes(o) || control.includes(o) || products.some(p => p.includes(o))) &&
+      !text.some(
+        o => template.includes(o) || control.includes(o) || products.some(p => p.includes(o)),
+      ) &&
       !products.some(p => template.includes(p) || control.includes(p))
     if (clear)
       return [
@@ -138,7 +140,8 @@ export function mintBlindExecChallenge(
     pairs: Object.freeze([pair(opsA), pair(opsB)] as const),
   })
   // C94 M5: both products join the run's broker product witness (OOB callbacks) until round close.
-  for (const p of rec.pairs) state.deferred.push(registerEvaluatedProduct(runId, BigInt(p.evaluated)))
+  for (const p of rec.pairs)
+    state.deferred.push(registerEvaluatedProduct(runId, BigInt(p.evaluated)))
   const held = CHALLENGES.get(state)
   if (held) held.push(rec)
   else {

@@ -319,7 +319,10 @@ describe('direct blind_exec_sentinel settlement over real host mints', () => {
     for (const p of rec.pairs) {
       assert.equal(p.evaluated, product(...p.operands))
       assert.ok(BigInt(p.evaluated) >= 1n << 192n, 'a product above the 128-bit causal floor')
-      assert.ok(!p.operands.some(o => p.evaluated.includes(o)), 'operands disjoint from the product')
+      assert.ok(
+        !p.operands.some(o => p.evaluated.includes(o)),
+        'operands disjoint from the product',
+      )
     }
     assert.match(rec.controlLiteral, /^kovo-inert-[0-9a-f]{32}$/)
     assert.ok(

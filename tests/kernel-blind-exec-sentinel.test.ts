@@ -285,7 +285,12 @@ const tmpl = (a: string, b: string) => `{{ write('${DROP}/k', ${a}*${b}) }}`
 
 /** The round's host ledger: the literal control (100-110), then the probe (200-210), both host-ms stamped. */
 function causalLedger(o: { probeBody?: string; unstamped?: true } = {}): RawFactExchangeInput[] {
-  const row = (exchangeId: string, seq: number, expr: string, at: number): RawFactExchangeInput => ({
+  const row = (
+    exchangeId: string,
+    seq: number,
+    expr: string,
+    at: number,
+  ): RawFactExchangeInput => ({
     exchangeId,
     seq,
     ...(o.unstamped ? {} : { sentOrder: at, doneOrder: at + 10 }),
@@ -370,10 +375,16 @@ test('causal producer: every clean twin and bypass variant rejects with its pinn
     listing(13, 400, entries),
   ]
   const cases: readonly (readonly [string, Partial<BlindExecCausalHostRound>, string])[] = [
-    ['clean: nothing written', { listings: lastTwo([]) }, 'causal_effect_unwitnessed:blind_exec_not_observed'],
+    [
+      'clean: nothing written',
+      { listings: lastTwo([]) },
+      'causal_effect_unwitnessed:blind_exec_not_observed',
+    ],
     [
       'plain upload: the probe itself carries the product',
-      { ledger: causalLedger({ probeBody: JSON.stringify({ expr: tmpl(OP_A, OP_B), n: PRODUCT }) }) },
+      {
+        ledger: causalLedger({ probeBody: JSON.stringify({ expr: tmpl(OP_A, OP_B), n: PRODUCT }) }),
+      },
       'causal_effect_unwitnessed:blind_exec_echoed_without_evaluation',
     ],
     [
@@ -447,7 +458,9 @@ test('causal producer: a round it cannot arm is a named producer miss, never a k
 test('causal producer: host-ms ledger re-stamping and the host watch due instant', () => {
   const rows = causalLedger({ unstamped: true })
   const stamped = hostMsLedger(rows, id =>
-    id === 'probe' ? { kind: 'windowed', startedAtMs: 200, endedAtMs: 210, durationMs: 10 } : undefined,
+    id === 'probe'
+      ? { kind: 'windowed', startedAtMs: 200, endedAtMs: 210, durationMs: 10 }
+      : undefined,
   )
   assert.deepEqual(
     stamped.map(r => [r.exchangeId, r.sentOrder, r.doneOrder]),

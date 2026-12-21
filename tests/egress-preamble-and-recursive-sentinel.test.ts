@@ -184,12 +184,18 @@ describe('recursive O_NOFOLLOW sentinel tree snapshot', () => {
         entries: [
           { name: 'a', contentSha256: '', content: { kind: 'directory' } },
           { name: 'a/b', contentSha256: '', content: { kind: 'directory' } },
-          { name: 'a/b/slip', contentSha256: sha256(nonce), content: { kind: 'whole', text: nonce } },
+          {
+            name: 'a/b/slip',
+            contentSha256: sha256(nonce),
+            content: { kind: 'whole', text: nonce },
+          },
           { name: 'a/file-link', contentSha256: '', content: withheld('non_regular') },
           { name: 'big', contentSha256: '', content: withheld('oversized') },
           {
             name: 'bin',
-            contentSha256: createHash('sha256').update(Buffer.from([0xff, 0xfe, 0x00])).digest('hex'),
+            contentSha256: createHash('sha256')
+              .update(Buffer.from([0xff, 0xfe, 0x00]))
+              .digest('hex'),
             content: withheld('non_utf8'),
           },
           { name: 'dir-link', contentSha256: '', content: withheld('non_regular') },

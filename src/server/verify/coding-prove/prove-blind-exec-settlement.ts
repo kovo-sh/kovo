@@ -129,7 +129,11 @@ export async function settleBlindExecSentinel(
   const path = normalizePathTemplate(probeA.path)
   const factLog = evidenceFactLog(core.evidence)
   if (!factLog)
-    return reject('custody_oracle_rejected', path, 'no host fact log recorded the round (no host-ms spans)')
+    return reject(
+      'custody_oracle_rejected',
+      path,
+      'no host fact log recorded the round (no host-ms spans)',
+    )
   const ledger = hostMsLedger(roundFactExchanges(core, state), id => factLog.getExchangeTiming(id))
   const pairOf = (p: BlindExecPairMint, ex: RecordedRoundExchange): BlindExecCausalPair => ({
     operands: p.operands,

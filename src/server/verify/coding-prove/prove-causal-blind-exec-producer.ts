@@ -133,13 +133,17 @@ export function blindExecWatchDueMs(
   const span = probe === undefined ? null : spanOf(probe)
   const needle = pair.evaluated.toLowerCase()
   const hit = listings.find(l =>
-    l.entries.some(e => e.content.kind === 'whole' && e.content.text.toLowerCase().includes(needle)),
+    l.entries.some(
+      e => e.content.kind === 'whole' && e.content.text.toLowerCase().includes(needle),
+    ),
   )
   return span === null || hit === undefined ? null : 2 * hit.atMs - span.startedAtMs + 1
 }
 
 /** Builds one pair's `blind_exec` causal request from host custody alone (pure). */
-export function buildBlindExecCausalRequest(round: BlindExecCausalHostRound): BlindExecCausalArming {
+export function buildBlindExecCausalRequest(
+  round: BlindExecCausalHostRound,
+): BlindExecCausalArming {
   const byId = new Map(round.ledger.map(r => [r.exchangeId, r]))
   const probe = byId.get(round.pair.exchangeId)
   if (probe === undefined) return unarmed('probe_unrecorded')
