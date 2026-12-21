@@ -42,7 +42,7 @@ test('a raw id never collides with a sha256 digest or a codec sentinel', () => {
   assert.equal(opIdOf(), 'gql:persisted:invalid')
   assert.equal(opIdOf('unknown'), 'gql:persisted:raw:unknown')
   assert.equal(opIdOf('invalid'), 'gql:persisted:raw:invalid')
-  assert.equal(opIdOf('INVALID'), 'gql:persisted:raw:invalid')
+  assert.equal(opIdOf('INVALID'), 'gql:persisted:raw:INVALID')
   assert.notEqual(opIdOf(`${sha}x`), opIdOf(sha))
   for (const id of ['a|b', 'a,b', 'a:b', 'x]:overflow', 'y,+overflow', 'gql:truncated']) {
     const op = opIdOf(id)
@@ -71,7 +71,18 @@ test('a client id spelled like a sentinel never binds to the hashless extension 
   assert.notEqual(literal.persistedHash, hashless.persistedHash)
   assert.notEqual(literal.canonicalSignature, hashless.canonicalSignature)
   assert.notEqual(slot('a').canonicalSignature, slot('b').canonicalSignature)
-  assert.equal(slot('a').canonicalSignature, slot('A').canonicalSignature)
+  assert.notEqual(slot('a').canonicalSignature, slot('A').canonicalSignature)
+})
+
+test('a persisted id keeps its exact spelling: case or whitespace variants never alias one opId', () => {
+  const sha = 'c'.repeat(64)
+  assert.notEqual(opIdOf('NotesCreate-Q2xp'), opIdOf('notescreate-q2xp'))
+  assert.notEqual(opIdOf(' notes-create'), opIdOf('notes-create'))
+  assert.notEqual(opIdOf(sha.toUpperCase()), opIdOf(sha))
+  assert.notEqual(opIdOf(` ${sha}`), opIdOf(sha))
+  assert.equal(opIdOf(sha), `gql:persisted:${sha}`)
+  // A blank id stays the opaque hashless sentinel (never binds).
+  assert.equal(opIdOf('  '), 'gql:persisted:invalid')
 })
 
 // JSON.parse turns a `\ud800` escape into a lone-surrogate string; `encodeURIComponent` would throw URIError on it.

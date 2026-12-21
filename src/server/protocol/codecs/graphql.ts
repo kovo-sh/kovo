@@ -114,8 +114,9 @@ function envelopeOf(raw: unknown): GqlEnvelope | null {
 
 function persistedIdOf(pq: Record<string, unknown> | undefined, hash: unknown): PersistedId {
   if (pq === undefined) return { kind: 'none' }
-  const id = typeof hash === 'string' ? hash.trim().toLowerCase() : ''
-  if (id.length === 0) return { kind: 'hashless' }
+  // Verbatim: a server keys a persisted id by its exact spelling, so case-folding or trimming would alias distinct ids.
+  const id = typeof hash === 'string' ? hash : ''
+  if (id.trim().length === 0) return { kind: 'hashless' }
   if (SHA256_RE.test(id)) return { kind: 'sha256', id }
   return id.isWellFormed() ? { kind: 'text', id } : { kind: 'ill_formed', id }
 }
