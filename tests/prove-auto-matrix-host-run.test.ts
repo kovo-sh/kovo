@@ -197,13 +197,15 @@ describe('a) vulnerable twin: the host sweeps planted rows and confirms ONE root
     assert.equal(out.reasonCode, 'kernel_confirmed')
     assert.deepEqual([...new Set(app.hits.map(h => h.method))], ['GET'])
     assert.equal(sweeps, 2, 'both proof rounds swept')
-    // 2 planted rows x 2 other personas (bob, carol), all leaking: one root cause per sweep.
-    assert.equal(counter('cells_probed'), 4 * sweeps)
+    // The first planted row x 2 other personas (bob, carol), both leaking: its same-endpoint representative confirms
+    // and commits the sweep (`adoption_committed`), so the second planted row is never probed.
+    assert.equal(counter('cells_probed'), 2 * sweeps)
     assert.equal(counter('root_cause_groups'), sweeps)
     assert.equal(counter('confirmed'), sweeps)
     assert.equal(counter('adopted'), sweeps)
+    assert.equal(counter('truncated.adoption_committed'), sweeps)
     const probedRows = new Set(app.hits.filter(h => h.persona === 'carol').map(h => h.path))
-    assert.deepEqual([...probedRows].sort(), TWO_ROWS.map(id => `/api/records/${id}`).sort())
+    assert.deepEqual([...probedRows], [`/api/records/${TWO_ROWS[0]}`])
   })
 
   it('a proof that confirms on its own is untouched: no sweep hop in either round', async t => {
