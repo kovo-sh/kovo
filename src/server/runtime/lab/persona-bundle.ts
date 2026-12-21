@@ -14,6 +14,7 @@ import {
   httpHeaderNameSchema,
   personaHandle,
   personaLoginConfigSchema,
+  personaPlatformScopeSchema,
   personaPrivilegeSchema,
   scopedAssetOrigin,
   shortText,
@@ -52,6 +53,8 @@ interface PersonaBundleEntryBase {
   roleLabel: string
   tenantRef: string | null
   privilege: PersonaPrivilege | null
+  /** Operator-declared platform-wide (cross-tenant by design) scope; absent = undeclared (`Persona.platformScope`). */
+  platformScope?: boolean
   originAllowlist: string[]
   /** Static credential, or the login password / imported cookie-token for `login` personas. */
   secret: string
@@ -91,6 +94,7 @@ const entryBaseShape = {
   roleLabel: shortText.optional(),
   tenantRef: nullableTrimmed,
   privilege: personaPrivilegeSchema,
+  platformScope: personaPlatformScopeSchema,
   originAllowlist: z.array(scopedAssetOrigin).min(1),
   secret: z.string().trim().min(1),
   canaryMarkers: z.array(shortText).optional(),
@@ -234,6 +238,7 @@ function parseEntry(filePath: string, index: number, raw: unknown): PersonaBundl
     roleLabel: entry.roleLabel ?? entry.handle,
     tenantRef: entry.tenantRef ?? null,
     privilege: entry.privilege ?? null,
+    ...(entry.platformScope !== undefined ? { platformScope: entry.platformScope } : {}),
     originAllowlist: entry.originAllowlist,
     secret: entry.secret,
     canaryMarkers: entry.canaryMarkers ?? [],

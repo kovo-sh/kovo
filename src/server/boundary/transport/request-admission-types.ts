@@ -156,6 +156,8 @@ export interface AdmissionRequest {
   isRedeemedToken?: ((tokenDigestSha256: string) => boolean) | undefined
   runId?: string | undefined
   assignmentId?: string | undefined
+  /** Host-only hop custody forwarded into the Tier-3 approval context (local-lab recon guard). */
+  hopCustody?: StateChangeApprovalContext['hopCustody']
 }
 
 export interface AdmissionDecision {
