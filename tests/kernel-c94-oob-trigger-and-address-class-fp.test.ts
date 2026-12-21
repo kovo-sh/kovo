@@ -131,7 +131,10 @@ describe('C94-W1-K2 oob_custody: stored-trigger windows are kernel-verified (@ke
     const createEnd = input.probe.endedAtMs
     // A trigger sent at (or while) the create completes stored nothing yet.
     for (const startedAtMs of [createEnd, createEnd - 1])
-      assert.equal(settle({ ...pt, startedAtMs, endedAtMs: createEnd + 100 }), 'trigger_precedes_store')
+      assert.equal(
+        settle({ ...pt, startedAtMs, endedAtMs: createEnd + 100 }),
+        'trigger_precedes_store',
+      )
     // A probe callback at or before the trigger send instant is a create-time fetch, not the trigger.
     assert.equal(settle(pt, pt.startedAtMs - 1), 'oob_pre_trigger_hit')
     assert.equal(settle(pt, pt.startedAtMs), 'oob_pre_trigger_hit')

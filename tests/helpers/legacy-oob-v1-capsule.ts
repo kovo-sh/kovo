@@ -31,11 +31,11 @@ function tokensOf(input: OobBoundaryPinInput): string[] {
   }
   for (const t of input.consumedTokens ?? []) add(t)
   const b = input.boundary
-  if (isRec(b)) {
-    if (isRec(b.readback)) add(b.readback.receipt.token)
+  if (b) {
+    if (b.readback) add(b.readback.receipt.token)
     for (const r of b.imdsReceipts ?? []) add(r.token)
     const d = b.directInternalControl
-    if (isRec(d)) {
+    if (d) {
       add(d.sentinelToken)
       for (const r of d.listenerReceipts) add(r.token)
     }
@@ -49,7 +49,13 @@ const issuedAtOf = (token: string): number | null => {
   return Number.isSafeInteger(at) ? at : null
 }
 
-const verify = (token: string, runNonce: string, arm: Pick<Arm, 'exchangeId' | 'origin'>, key: unknown, at: number) =>
+const verify = (
+  token: string,
+  runNonce: string,
+  arm: Pick<Arm, 'exchangeId' | 'origin'>,
+  key: unknown,
+  at: number,
+) =>
   verifySignedOobCustodyToken(token, {
     runNonce,
     probeExchangeId: arm.exchangeId,
@@ -73,7 +79,13 @@ function sealMacCustody(input: OobBoundaryPinInput): LegacyOobCustodyCapsule {
       : { kind: 'unsigned', token }
   })
   const probe = `${OOB_TOKEN_SCHEME}.${'0'.repeat(13)}.${'A'.repeat(43)}`
-  const keyCode = verify(probe, 'kis-key-class', { exchangeId: 'kis-key-class', origin: 'http://kis-key-class.invalid' }, hmacKey, 0)
+  const keyCode = verify(
+    probe,
+    'kis-key-class',
+    { exchangeId: 'kis-key-class', origin: 'http://kis-key-class.invalid' },
+    hmacKey,
+    0,
+  )
   const keyClass = keyCode.reasonCode === 'oob_weak_key' ? 'weak' : 'strong'
   return { ...rest, macCustody: { keyClass, verdicts } }
 }
@@ -101,7 +113,12 @@ export function legacyOobCapsule(
     },
     canaries: [],
     policyPremise: null,
-    verdict: { confirmed: verdict.confirmed, reasonCode, rejectedBy: reasonCode, reason: 'recorded' },
+    verdict: {
+      confirmed: verdict.confirmed,
+      reasonCode,
+      rejectedBy: reasonCode,
+      reason: 'recorded',
+    },
     oobCustody: sealMacCustody(input),
   }
 }
