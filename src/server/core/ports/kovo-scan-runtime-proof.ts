@@ -111,7 +111,15 @@ export interface ProofScriptInput {
   readonly parentReceiptIds?: readonly string[]
   /** C93 M1: host-stamped caller of both rounds (worker-scoped leases + jars). Absent => `run_session`. */
   readonly caller?: RuntimeRoundCaller
+  /**
+   * Host-stamped provenance of a host-authored proof (`prove-explore-auto-matrix.ts`): `explore_auto_matrix` = an
+   * explore row's owner readback the host authored itself. Absent: a caller-authored script (`--prove`, floor).
+   */
+  readonly settlementSource?: ProofSettlementSource
 }
+
+/** A host-authored proof's provenance: today only the explore auto-matrix row proof (`ProofScriptInput`). */
+export type ProofSettlementSource = 'explore_auto_matrix'
 
 /** `failedStage` of a `dryRun` outcome: the static preflight checklist only (no round, never a coverage attempt). */
 export const PROVE_DRY_RUN_STAGE = 'dry_run'
@@ -158,6 +166,8 @@ export interface ProofScriptOutcome {
   readonly oracle: string
   readonly round: 1 | 2
   readonly pathTemplate?: string
+  /** Confirmed only: the decisive receipt probe's method (`null`: none cited), the method-exact board subject. */
+  readonly probeMethod?: string | null
   readonly failedStage?: string
   readonly reasonCode?: string
   readonly errorClass?: ProofScriptErrorClass

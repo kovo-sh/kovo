@@ -471,12 +471,16 @@ export interface DbRowDiffBracketArgs {
 }
 
 /**
- * Who authored the bracketed probe: a `kovo.*` call site stamped it (`script_authored`), else a host path recorded it
- * (`host_autonomous_replay`: an auto-armer / matrix replay). The read can only REFUSE an arming (fail closed): a probe
- * mis-read as host-authored loses a row-disappearance credit, never gains one.
+ * Who authored the bracketed probe: a host-authored proof (`settlementSource`, the explore auto-matrix: its script's
+ * `kovo.*` frames are the host's own) or a host path that recorded it unstamped (an auto-armer replay) is
+ * `host_autonomous_replay`; else a `kovo.*` call site of the caller's script stamped it (`script_authored`). The read
+ * can only REFUSE an arming (fail closed): a probe mis-read as host-authored loses a row-disappearance credit, never
+ * gains one.
  */
-const probeAuthorshipOf = (probe: RecordedProveExchange): AutoReplayAuthorship =>
-  scriptFrameOf(probe).kind === 'unstamped' ? 'host_autonomous_replay' : 'script_authored'
+const probeAuthorshipOf = (state: RoundState, probe: RecordedProveExchange): AutoReplayAuthorship =>
+  state.settlementSource === 'explore_auto_matrix' || scriptFrameOf(probe).kind === 'unstamped'
+    ? 'host_autonomous_replay'
+    : 'script_authored'
 
 /** The target row as the round's `phase` snapshot read it (`null`: no whole capture, or the row read absent). */
 function bracketTargetRowOf(state: RoundState, phase: DbBracketPhase, target: DbRowTarget) {
@@ -511,7 +515,7 @@ export async function armDbRowDiffRequest(
   await captureRoundDbSnapshot(core, state, 's2PostProbe', signal)
   // CE-7: an autonomous replay never seals a row disappearance (a background job may have deleted it in the window).
   const window = checkAutoReplayDbDiffWindow({
-    authorship: probeAuthorshipOf(probe),
+    authorship: probeAuthorshipOf(state, probe),
     before: bracketTargetRowOf(state, 's1PreProbe', scope.target),
     after: bracketTargetRowOf(state, 's2PostProbe', scope.target),
   })

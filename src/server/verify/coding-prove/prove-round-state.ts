@@ -7,6 +7,7 @@ import type {
   ProofScriptErrorClass,
   ProofScriptInput,
   ProofScriptOutcomeAdt,
+  ProofSettlementSource,
   ProveAutoMatrixReading,
   RuntimeBrowserAttestedCallback,
   RuntimeBrowserPriorNonceCalls,
@@ -264,6 +265,8 @@ export interface RoundState {
   readonly settlementIntent: RoundSettlementIntent
   /** Broker Retry-After policy of every hop of the round (`raw_429`: a rate-limit route's proof round). */
   readonly retryAfter: RoundRetryAfterPolicy
+  /** The proof's host-stamped provenance (`ProofScriptInput.settlementSource`; absent: a caller-authored script). */
+  readonly settlementSource?: ProofSettlementSource
   /** DJ-DBDIFF: the round's host DB row-diff bracket around its write probe (`prove-db-row-bracket.ts`). */
   readonly dbRowSnapshots: RoundDbSnapshotLedger
 }

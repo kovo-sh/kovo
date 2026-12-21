@@ -136,7 +136,7 @@ export interface SwarmBoardReceiptPlane {
 export function agenticConfirmationOf(
   board: { readonly takeHostProof: (receiptId: string) => HostConfirmedProof | null },
   workerId: string,
-  c: { readonly oracle: string; readonly subject: string; readonly receiptId: string },
+  c: { readonly oracle: string; readonly subject: string | null; readonly receiptId: string },
   script: string,
 ): SwarmConfirmationInput {
   const published = board.takeHostProof(c.receiptId)

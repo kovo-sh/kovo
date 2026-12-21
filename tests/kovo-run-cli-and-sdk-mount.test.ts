@@ -90,7 +90,7 @@ describe('kovo-run --args / --dry-run grammar', () => {
       [['--args', 'null'], /got null/],
       [['--args', '{bad'], /not valid JSON/],
       [['--prove', 'bola', '--dry-run=yes'], /--dry-run takes no value/],
-      [['--dry-run'], /--dry-run is only valid with --prove/],
+      [['--dry-run'], /--dry-run is only valid in proof mode \(--oracle <o>/],
       [['--prove', 'bola', '--dry-run', '--dry-run'], /given twice/],
     ] as const) {
       const out = parseKovoRunArgv(argv)

@@ -20,7 +20,12 @@
  *   4. destructive `DELETE`: no row, 0 replay requests, row intact;
  *   5. clean read twin: `confirmed === false` with the exact non-generic reason code and no fact (0 FP);
  *   6. an unconfirmed cross-user `2xx` leak cell: the exact `UnconfirmedCrossPrincipalFact` inline and in
- *      `route-coverage.json` (read back intact), and nowhere else.
+ *      `route-coverage.json` (read back intact), and nowhere else; 6b. one template on two origins keeps two facts
+ *      (origin-less on the run target, origin-prefixed elsewhere: the route ledger's keys);
+ *   G2 typed provenance (`settlementSource: 'explore_auto_matrix'`, host-stamped): G5. only a host-stamped owner readback
+ *      carries the sweep's `auto_matrix_no_wire_leak` (an agent-authored one keeps `missing_host_victim_canary`);
+ *      CE-7. a background job deleting the target row between `s1` and `s2` under a host-authored no-op write leaves
+ *      the bracket unarmed `db_row_diff_probe_window_unwitnessed` (a caller-authored script is judged by its frames).
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
@@ -252,7 +257,10 @@ const BOUND_SESSION_CUSTODY: ProveSessionEndingRoundPort = {
   addressesSharedPrincipal: () => false,
 }
 
-async function rig(t: Pick<TestContext, 'after'>, twin: Twin) {
+/** A lab background job run off the wire right before host DB snapshot `n` (0-based, run-wide) is read. */
+type BackgroundJob = (n: number, file: string) => void
+
+async function rig(t: Pick<TestContext, 'after'>, twin: Twin, backgroundJob?: BackgroundJob) {
   const file = seedDb()
   const app = await startApp(t, file, twin)
   const { origin } = app
@@ -283,6 +291,7 @@ async function rig(t: Pick<TestContext, 'after'>, twin: Twin) {
       : {
           kind: 'bound',
           capture: async (targets, ownership, signal) => {
+            backgroundJob?.(snapshots, file)
             // A lab fixture reset before each bracket's `s0` (off the wire): every round re-proves from the seed.
             if (snapshots % 4 === 0) {
               const db = new DatabaseSync(file)
@@ -391,9 +400,9 @@ describe('DJ-WRM S2: physical-effect wire replay matrix over the vulnerable twin
       text.split('\n').some(l => l.startsWith('[auto-matrix-confirmed] GET ')),
       text,
     )
-    const facts = extractUnconfirmedCrossPrincipalFacts(out.autoMatrix!, 'w1')
+    const facts = extractUnconfirmedCrossPrincipalFacts(out.autoMatrix!, 'w1', r.app.origin)
     assert.deepEqual(facts, [])
-    const [line] = formatHostAutoProveLines(out.autoMatrix!, facts)
+    const [line] = formatHostAutoProveLines(out.autoMatrix!, facts, r.app.origin)
     assert.match(line ?? '', /^\[host auto-prove\] CONFIRMED GET \/api\/records\/\S+ receipt=\S+$/)
     // Settled once: a second read of the same (tenant, method, path shape) is never re-listed.
     const again = await r.explore(`await kovo.http('bob', '${VICTIM}')`)
@@ -486,18 +495,21 @@ describe('DJ-WRM S2: clean twins (strict 0 confirmations, exact reasons)', () =>
       row.verdict.kind === 'rejected' && row.verdict.reasonCode,
       'auto_matrix_no_wire_leak',
     )
-    assert.deepEqual(extractUnconfirmedCrossPrincipalFacts(out.autoMatrix!, 'w1'), [])
+    assert.deepEqual(extractUnconfirmedCrossPrincipalFacts(out.autoMatrix!, 'w1', r.app.origin), [])
   })
 })
 
 describe('DJ-WRM S2: Option C raw cross-user 2xx facts', () => {
+  /** Synthetic fill: the run's target origin and a second in-scope origin serving the same route template. */
+  const TARGET = 'http://127.0.0.1:1'
+  const OTHER = 'http://127.0.0.1:2'
   it('6. an unconfirmed served cross-tenant read -> exact fact inline and in route-coverage.json', () => {
     // Synthetic fill: a settled `canary_bytes` row whose sweep served alice a `2xx` the kernel did not confirm.
     const reason = 'causal_boundary_uncontrolled'
     const row: ExploreAutoMatrixRow = {
       owner: 'bob',
-      url: `http://127.0.0.1:1${VICTIM}`,
-      endpoint: `GET http://127.0.0.1:1${VICTIM}`,
+      url: `${TARGET}${VICTIM}`,
+      endpoint: `GET ${TARGET}${VICTIM}`,
       replay: { trigger: 'canary_bytes' },
       verdict: {
         kind: 'rejected',
@@ -511,7 +523,7 @@ describe('DJ-WRM S2: Option C raw cross-user 2xx facts', () => {
       },
     }
     const rows = [row]
-    const facts = extractUnconfirmedCrossPrincipalFacts(rows, 'w1')
+    const facts = extractUnconfirmedCrossPrincipalFacts(rows, 'w1', TARGET)
     assert.equal(facts.length, 1, JSON.stringify(row.verdict))
     const fact = facts[0]!
     assert.equal(fact.method, 'GET')
@@ -534,12 +546,12 @@ describe('DJ-WRM S2: Option C raw cross-user 2xx facts', () => {
       },
     )
     // Inline: one compact structured JSON line.
-    const lines = formatHostAutoProveLines(rows, facts)
+    const lines = formatHostAutoProveLines(rows, facts, TARGET)
     assert.deepEqual(lines, [
       `[host auto-prove] ${JSON.stringify({ unconfirmedCrossPrincipal2xx: facts })}`,
     ])
     // route-coverage.json: written by the production writer, read back from disk intact.
-    const ledger = new UnconfirmedCrossPrincipalLedger()
+    const ledger = new UnconfirmedCrossPrincipalLedger(TARGET)
     ledger.fold(rows, facts)
     const hostDir = mkdtempSync(join(dir, 'plane-'))
     const spill: RouteCoverageSpill = {
@@ -564,5 +576,99 @@ describe('DJ-WRM S2: Option C raw cross-user 2xx facts', () => {
       [],
     )
     assert.deepEqual(ledger.facts(), [])
+  })
+
+  it('6b. multi-origin: one template on two origins keeps two facts, keyed like the route ledger', () => {
+    const leak = (origin: string): ExploreAutoMatrixRow => ({
+      owner: 'bob',
+      url: `${origin}${VICTIM}`,
+      endpoint: `GET ${origin}${VICTIM}`,
+      replay: { trigger: 'canary_bytes' },
+      verdict: {
+        kind: 'rejected',
+        oracle: 'tenancy_canary',
+        reasonCode: 'probe_not_2xx',
+        witness: { kind: 'wire_leak_unconfirmed', note: 'synthetic' },
+        leakCells: [
+          { persona: 'alice', status: 200, kernelToken: 'rejected', reasonCode: 'probe_not_2xx' },
+        ],
+      },
+    })
+    const rows = [leak(TARGET), leak(OTHER)]
+    const facts = extractUnconfirmedCrossPrincipalFacts(rows, 'w1', TARGET)
+    // The run target's route stays origin-less; the other origin's keeps its prefix (never one collided fact).
+    const routes = facts.map(f => f.route)
+    assert.equal(routes.length, 2, JSON.stringify(facts))
+    assert.ok(routes[0]!.startsWith('/api/records/'), routes[0])
+    assert.equal(routes[1], `${OTHER}${routes[0]}`)
+    // A registered kernel reject code survives the closed-registry check verbatim.
+    assert.deepEqual(
+      facts.map(f => f.kernelRejectReason),
+      ['probe_not_2xx', 'probe_not_2xx'],
+    )
+    const ledger = new UnconfirmedCrossPrincipalLedger(TARGET)
+    ledger.fold(rows, facts)
+    assert.equal(ledger.facts().length, 2)
+    const hostDir = mkdtempSync(join(dir, 'plane-multi-'))
+    const spill = { unconfirmedCrossPrincipal2xx: ledger.facts() } as unknown as RouteCoverageSpill
+    writeRouteCoverage({ hostDir, mountedAt: '/kovo-shared' }, spill)
+    const read = JSON.parse(
+      readFileSync(join(hostDir, ROUTE_COVERAGE_FILE), 'utf8'),
+    ) as RouteCoverageSpill
+    assert.deepEqual(read.unconfirmedCrossPrincipal2xx, facts)
+    // The other origin's confirmation retires only its own fact.
+    const confirmed = { kind: 'confirmed', oracle: 'tenancy_canary', receiptId: 'x' } as const
+    ledger.fold([{ ...leak(OTHER), verdict: confirmed }], [])
+    assert.deepEqual(ledger.facts(), [facts[0]])
+    const [line] = formatHostAutoProveLines([{ ...leak(OTHER), verdict: confirmed }], [], TARGET)
+    assert.equal(line, `[host auto-prove] CONFIRMED GET ${routes[1]} receipt=x`)
+  })
+})
+
+describe('DJ-WRM G2: typed host provenance (`settlementSource`) on real rounds', () => {
+  /** The explore auto-matrix row proof's exact script (`prove-explore-auto-matrix.ts` `proofInputOf`). */
+  const OWNER_READBACK = `kovo.bind({ victimSetup: await kovo.http('bob', '${VICTIM}') })`
+
+  it('G5: only a host-stamped owner readback carries the sweep verdict; an agent-authored one keeps its own', async t => {
+    const r = await rig(t, 'clean')
+    const read = { oracle: 'tenancy_canary', mode: 'read', script: OWNER_READBACK } as const
+    const agent = await r.host.runProofScript(read)
+    assert.equal(agent.confirmed, false)
+    assert.equal(agent.reasonCode, 'missing_host_victim_canary', JSON.stringify(agent))
+    const hosted = await r.host.runProofScript({ ...read, settlementSource: 'explore_auto_matrix' })
+    assert.equal(hosted.confirmed, false)
+    assert.equal(hosted.reasonCode, 'auto_matrix_no_wire_leak', JSON.stringify(hosted))
+  })
+
+  it('CE-7: a background job deletes the target row between s1 and s2 under a host-authored no-op write', async t => {
+    // Snapshot 2 is the bracket's `s2PostProbe` (`s0PreControl`, `s1PreProbe`, then the probe, then `s2`).
+    const deleteVictimBeforeS2: BackgroundJob = (n, file) => {
+      if (n !== 2) return
+      const db = new DatabaseSync(file)
+      db.exec(`DELETE FROM records WHERE id = '${ROWS.victim}'`)
+      db.close()
+    }
+    const script = `await kovo.http('alice', '/api/records/${ROWS.alice}')
+      await kovo.diff({ probe: () => kovo.http('alice', { method: 'PATCH', url: '${VICTIM}', json: { status: 200 } }) })`
+    const write = { oracle: 'tenancy_canary', mode: 'write', script } as const
+    const window = 'causal_write.unarmed.db_row_diff_probe_window_unwitnessed'
+    const hosted = await rig(t, 'silent_200', deleteVictimBeforeS2)
+    const out = await hosted.host.runProofScript({
+      ...write,
+      settlementSource: 'explore_auto_matrix',
+    })
+    const dump = JSON.stringify({ out, counters: [...hosted.counters] })
+    assert.equal(hosted.counter('db_row_bracket.opened'), 1, dump)
+    assert.equal(rowOf(hosted.file, ROWS.victim), undefined, dump)
+    assert.equal(out.confirmed, false, dump)
+    assert.equal(out.reasonCode, 'causal_write_unarmed', dump)
+    assert.ok(String(out.hint).includes('db_row_diff_probe_window_unwitnessed'), dump)
+    assert.equal(hosted.counter(window), 1, dump)
+    assert.equal(hosted.counter('db_row_bracket.armed'), 0, dump)
+    // The same script authored by a caller is judged by its own stamped frames: the CE-7 refusal never fires.
+    const authored = await rig(t, 'silent_200', deleteVictimBeforeS2)
+    const own = await authored.host.runProofScript(write)
+    assert.equal(authored.counter(window), 0, JSON.stringify([...authored.counters]))
+    assert.equal(own.confirmed, false, JSON.stringify(own))
   })
 })

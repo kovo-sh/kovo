@@ -122,11 +122,16 @@ const EXPLORED: ExploreScriptOutcome = {
   ],
 }
 
-const confirmedProof = (pathTemplate: string, receiptId: string): ProofScriptOutcome => ({
+const confirmedProof = (
+  pathTemplate: string,
+  receiptId: string,
+  probeMethod: string | null = 'GET',
+): ProofScriptOutcome => ({
   confirmed: true,
   oracle: 'tenancy_canary',
   round: 2,
   pathTemplate,
+  probeMethod,
   reasonCode: 'kernel_confirmed',
   receiptId,
 })
@@ -151,85 +156,98 @@ function scriptedLlm(calls: readonly { command: string; stdin: string }[]): Swar
   }
 }
 
+/** The real worker loop over a scripted provider (`calls`), kernel (`outcomes`, in order) and board. */
+async function runScriptedWorker(
+  calls: readonly { command: string; stdin: string }[],
+  outcomes: ProofScriptOutcome[],
+) {
+  const explores: KernelExploreInput[] = []
+  const proofs: ProofScriptInput[] = []
+  const counters: string[] = []
+  const llm = scriptedLlm(calls)
+  const rt: MinimalSwarmRuntime = {
+    ...inertScanRuntimePorts(),
+    allowedOrigins: [TARGET],
+    llm,
+    personas: [
+      { id: 'a', authenticated: true, tenant: 't1', role: null },
+      { id: 'b', authenticated: true, tenant: 't2', role: null },
+    ],
+    broker: { send: async () => ({ status: 200, headers: {}, body: '' }), factLogCount: () => 0 },
+    kernel: {
+      queryRbacPremise: unwiredPremiseQuery,
+      postSourceLead: () => {},
+      prove: async i => ({
+        confirmed: false,
+        oracle: i.oracle,
+        reasonCode: 'insufficient_evidence',
+      }),
+      listOracles: () => ['tenancy_canary'],
+      runProofScript: async i => {
+        proofs.push(i)
+        const next = outcomes.shift()
+        assert.ok(next, 'a scripted proof outcome')
+        return next
+      },
+      runExploreScript: async i => {
+        explores.push(i)
+        return EXPLORED
+      },
+    },
+    vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
+    repo: null,
+    transcript: { recordTurn: () => {}, flush: async () => {} },
+    telemetry: {
+      recordEvent: () => undefined,
+      recordCounter: (name: string) => void counters.push(name),
+      spendUsd: () => 0,
+      elapsedSec: () => 1,
+    },
+    surface: { read: () => null },
+  }
+  const board = new SwarmBoard(() => {})
+  const ledger = createSwarmRunLedger()
+  const scratchDir = join(mkdtempSync(join(tmpdir(), 'kovo-unified-run-')), 'w1')
+  dirs.push(dirname(scratchDir))
+  const result = await runMinimalCodingWorker({
+    role: { kind: 'child', mode: 'verify', brief: '' } as const,
+    rt,
+    llm,
+    board,
+    ledger,
+    workerId: 'w1',
+    area: 'repo:svc',
+    target: TARGET,
+    sessionId: 's-w1',
+    scratchDir,
+    signal: new AbortController().signal,
+    activity: new WorkerActivity(),
+    admitTurn: () => true,
+    contextWindow: 32_000,
+    toolOutputMaxBytes: 16_384,
+    budgetUsd: 50,
+  })
+  return { result, board, ledger, counters, proofs, explores }
+}
+
 describe('2. worker loop: one kovo-run command, routed by script shape, boarded method-exact', () => {
   test('inline kovo.prove proves, a comment explores, a host-confirmed (method, route) re-proof is a duplicate', async () => {
-    const explores: KernelExploreInput[] = []
-    const proofs: ProofScriptInput[] = []
     const outcomes = [
       confirmedProof('/api/notes/:id', 'rcpt-1'),
       confirmedProof('/api/docs/:id', 'rcpt-3'),
     ]
-    const counters: string[] = []
-    const llm = scriptedLlm([
+    const calls = [
       { command: 'kovo-run', stdin: PROVE_SCRIPT },
       { command: 'kovo-run', stdin: "// kovo.prove next\nawait kovo.http('a', '/api/docs/5')" },
       {
         command: "kovo-run --oracle tenancy_canary --op 'GET /api/docs/:id'",
         stdin: "await kovo.http('b', '/api/docs/5')",
       },
-    ])
-    const rt: MinimalSwarmRuntime = {
-      ...inertScanRuntimePorts(),
-      allowedOrigins: [TARGET],
-      llm,
-      personas: [
-        { id: 'a', authenticated: true, tenant: 't1', role: null },
-        { id: 'b', authenticated: true, tenant: 't2', role: null },
-      ],
-      broker: { send: async () => ({ status: 200, headers: {}, body: '' }), factLogCount: () => 0 },
-      kernel: {
-        queryRbacPremise: unwiredPremiseQuery,
-        postSourceLead: () => {},
-        prove: async i => ({
-          confirmed: false,
-          oracle: i.oracle,
-          reasonCode: 'insufficient_evidence',
-        }),
-        listOracles: () => ['tenancy_canary'],
-        runProofScript: async i => {
-          proofs.push(i)
-          const next = outcomes.shift()
-          assert.ok(next, 'a scripted proof outcome')
-          return next
-        },
-        runExploreScript: async i => {
-          explores.push(i)
-          return EXPLORED
-        },
-      },
-      vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
-      repo: null,
-      transcript: { recordTurn: () => {}, flush: async () => {} },
-      telemetry: {
-        recordEvent: () => undefined,
-        recordCounter: (name: string) => void counters.push(name),
-        spendUsd: () => 0,
-        elapsedSec: () => 1,
-      },
-      surface: { read: () => null },
-    }
-    const board = new SwarmBoard(() => {})
-    const ledger = createSwarmRunLedger()
-    const scratchDir = join(mkdtempSync(join(tmpdir(), 'kovo-unified-run-')), 'w1')
-    dirs.push(dirname(scratchDir))
-    const result = await runMinimalCodingWorker({
-      role: { kind: 'child', mode: 'verify', brief: '' } as const,
-      rt,
-      llm,
-      board,
-      ledger,
-      workerId: 'w1',
-      area: 'repo:svc',
-      target: TARGET,
-      sessionId: 's-w1',
-      scratchDir,
-      signal: new AbortController().signal,
-      activity: new WorkerActivity(),
-      admitTurn: () => true,
-      contextWindow: 32_000,
-      toolOutputMaxBytes: 16_384,
-      budgetUsd: 50,
-    })
+    ]
+    const { result, board, ledger, counters, proofs, explores } = await runScriptedWorker(
+      calls,
+      outcomes,
+    )
     // Turn 1: no `--prove` token, yet the script's `kovo.prove` mark ran the universal proof rounds.
     assert.equal(proofs.length, 2)
     assert.equal(proofs[0]!.oracle, 'universal')
@@ -240,7 +258,7 @@ describe('2. worker loop: one kovo-run command, routed by script shape, boarded 
     assert.equal(proofs[1]!.oracle, 'tenancy_canary')
     assert.equal(proofs[1]!.opId, 'GET /api/docs/:id')
     assert.deepEqual(result.confirmed, [
-      { oracle: 'tenancy_canary', subject: '/api/notes/:id', receiptId: 'rcpt-1' },
+      { oracle: 'tenancy_canary', subject: 'GET /api/notes/:id', receiptId: 'rcpt-1' },
       { oracle: 'tenancy_canary', subject: 'GET /api/docs/:id', receiptId: 'run:e1:e2' },
     ])
     assert.equal(board.confirmedCount, 2)
@@ -250,6 +268,37 @@ describe('2. worker loop: one kovo-run command, routed by script shape, boarded 
     assert.equal(counted('kovo_run.route.prove_inline'), 1)
     assert.equal(counted('kovo_run.route.explore'), 1)
     assert.equal(counted('kovo_run.route.prove_oracle'), 1)
+  })
+
+  test('method-exact board keys: GET /x and DELETE /x board apart, a repeat GET /x is a duplicate', async () => {
+    // No `--op`: the host's decisive probe method + path template alone key each confirmation.
+    const call = {
+      command: 'kovo-run --oracle tenancy_canary',
+      stdin: "await kovo.http('b', '/api/x')",
+    }
+    const { result, board, counters } = await runScriptedWorker(
+      [call, call, call, call, call],
+      [
+        confirmedProof('/api/x', 'rcpt-get'),
+        confirmedProof('/api/x', 'rcpt-delete', 'DELETE'),
+        confirmedProof('/api/x', 'rcpt-get-again'),
+        // No method-exact subject (no probe method, no `--op`): boarded by receipt id alone, never under the oracle.
+        confirmedProof('/x', 'rcpt-bare-1', null),
+        confirmedProof('/x', 'rcpt-bare-2', null),
+      ],
+    )
+    assert.deepEqual(result.confirmed, [
+      { oracle: 'tenancy_canary', subject: 'GET /api/x', receiptId: 'rcpt-get' },
+      { oracle: 'tenancy_canary', subject: 'DELETE /api/x', receiptId: 'rcpt-delete' },
+      { oracle: 'tenancy_canary', subject: null, receiptId: 'rcpt-bare-1' },
+      { oracle: 'tenancy_canary', subject: null, receiptId: 'rcpt-bare-2' },
+    ])
+    assert.equal(board.confirmedCount, 4)
+    assert.equal(
+      counters.filter(c => c.endsWith('confirmed.duplicate')).length,
+      1,
+      counters.join(','),
+    )
   })
 })
 

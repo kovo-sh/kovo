@@ -759,7 +759,6 @@ export class CodingProveHost {
         cleanupRows(attempt1, attempt2),
       )
     }
-
     this.core.onCounter?.('coding_prove.confirmed')
     decisive.probe = receiptProbeExchangeIdOf(attempt2.exchanges, r2.receipt)
     const resolvedPath = r2.pathTemplate ?? r1.pathTemplate
@@ -770,6 +769,7 @@ export class CodingProveHost {
         oracle: verdictOracleOf(input.oracle, r2),
         round: 2,
         ...(resolvedPath !== undefined ? { pathTemplate: resolvedPath } : {}),
+        probeMethod: attempt2.exchanges.find(e => e.exchangeId === decisive.probe)?.method ?? null,
         reasonCode: r2.reasonCode,
         // Same id scheme as the adapter's exchange-evidence `prove` receipts: `<runId>:<exchangeIds>`.
         receiptId: `${this.core.runId}:${[...new Set(receiptExchangeIds)].join('+')}`,

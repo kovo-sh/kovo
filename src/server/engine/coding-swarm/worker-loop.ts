@@ -19,8 +19,8 @@ import type {
   ExploreScriptExchange,
   ExploreScriptOutcome,
   KovoScanRuntime,
-  ProofScriptOutcome,
 } from '../../core/ports/kovo-scan-runtime.ts'
+import type { ProofScriptOutcome } from '../../core/ports/kovo-scan-runtime-proof.ts'
 import {
   createTurnProgress,
   isRunRefusal,
@@ -32,7 +32,7 @@ import {
   autoRefusedThenDoneConfirmationsOf,
   exploreAutoMatrixConfirmationsOf,
 } from './host-confirmation-boarding.ts'
-import { renderSwarmBoardEvent, type SwarmBoard } from './swarm-board.ts'
+import { leadRouteOf, renderSwarmBoardEvent, type SwarmBoard } from './swarm-board.ts'
 import * as role from './root-session.ts'
 import { PREFIX_CACHE_HIT_TURNS_COUNTER } from './types.ts'
 import { buildWorkerSystemPrompt, modelRoleOf, sessionKindOf } from './swarm-prompt-doctrine.ts'
@@ -121,12 +121,20 @@ export function createSwarmRunLedger(): SwarmRunLedger {
   return { ...emptySendTally(), turns: 0, ok2xxOps: new Set(), confirmedByOracle: {}, shell }
 }
 
-/** One kernel-settled confirmation a worker scored (receipt-bearing; `subject` = the proved op / path, else oracle). */
+/** One kernel-settled confirmation a worker scored (receipt-bearing; `subject`: its method-exact operation, or `null`). */
 export interface MinimalConfirmation {
   readonly oracle: string
-  readonly subject: string
+  readonly subject: string | null
   readonly receiptId: string
 }
+
+/**
+ * A confirmed proof's method-exact board subject: the host's `<probe METHOD> <path template>`, else a `METHOD /path`
+ * `--op`; `null` when neither is method-exact (the board then dedupes by receipt id alone, never `GET /x` vs `DELETE /x`).
+ */
+const provedOperationOf = (o: ProofScriptOutcome, op: string | undefined): string | null =>
+  (o.probeMethod && o.pathTemplate ? leadRouteOf(`${o.probeMethod} ${o.pathTemplate}`) : null) ??
+  (op === undefined ? null : leadRouteOf(op))
 
 /** The host notice appended after a reply the provider truncated at its output-token ceiling (`finishReason: length`). */
 const LENGTH_CONTINUATION_NOTICE =
@@ -667,10 +675,8 @@ class MinimalCodingWorker {
     } else if (r.confirmed && outcome.receiptId) {
       // A universal proof (bare `--prove`) boards the one oracle its set settlement confirmed.
       const settled = isUniversalProveOracle(oracle) ? outcome.oracle : oracle
-      this.boardConfirmation(
-        { oracle: settled, subject: target ?? settled, receiptId: outcome.receiptId },
-        script,
-      )
+      const subject = provedOperationOf(outcome, args.op)
+      this.boardConfirmation({ oracle: settled, subject, receiptId: outcome.receiptId }, script)
     }
     this.boardAutoRefusedThenDone(outcome, script)
     if (r.diagnostics) rt.telemetry.recordCounter('coding_prove.rejection_diagnostics_emitted')
