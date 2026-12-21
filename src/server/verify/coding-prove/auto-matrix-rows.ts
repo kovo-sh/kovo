@@ -230,29 +230,79 @@ function foreignSeedHolderOf(
   return null
 }
 
-/** Run-wide `(owner tenant, endpoint)` keys the owner-first recovery already listed (released with the prove host). */
+/** Run-wide `(owner, owner tenant, endpoint)` keys the owner-first recovery already listed (released with the prove host). */
 const RECOVERY_LISTED = new WeakMap<ProveHostCore, Set<string>>()
+
+/** An owner's sealed `db_plant_custody` marker plaintexts (the planted rows its re-read can admit). */
+const sealedMarkersOf = (
+  personas: readonly CodingProvePersonaInfo[],
+  p: CodingProvePersonaInfo,
+): readonly string[] =>
+  ownerPlantedMarkers(personas, p.id)
+    .filter(m => m.origin.kind === 'db_plant_custody')
+    .map(m => m.plaintext)
+
+/**
+ * The recovery owners: every authenticated named-tenant planted owner (never `recon_only` or platform scope) whose
+ * sealed markers are not all already held by an earlier owner of its tenant (a second same-tenant persona carrying
+ * distinct planted rows is its own owner, never truncated to the tenant's first).
+ */
+function recoveryOwnersOf(personas: readonly CodingProvePersonaInfo[]): CodingProvePersonaInfo[] {
+  const covered = new Map<string, Set<string>>()
+  const owners: CodingProvePersonaInfo[] = []
+  for (const p of personas) {
+    if (!p.authenticated || !isNamedTenant(p.tenant)) continue
+    if (personaCustodyOf(p) === 'recon_only' || holdsPlatformScope(p)) continue
+    const markers = sealedMarkersOf(personas, p)
+    let seen = covered.get(norm(p.tenant))
+    if (seen === undefined) covered.set(norm(p.tenant), (seen = new Set()))
+    if (markers.every(m => seen.has(m))) continue
+    for (const m of markers) seen.add(m)
+    owners.push(p)
+  }
+  return owners
+}
+
+/**
+ * The request line `owner` re-reads for a served safe read: as-is unless a path segment names another round tenant
+ * (attested runtime value, never a wordlist) and none names the owner's own; then the one foreign tenant segment is
+ * rewritten to the owner's tenant (a foreign-tenant URL re-read by the owner is never a planted readback, its row
+ * always `row_unadmitted`). Several distinct foreign tenants in one path stay ambiguous: no row (`null`).
+ */
+function ownerScopedTarget(
+  e: Pick<PlantedReadbackExchange, 'path' | 'pathAndQuery'>,
+  owner: CodingProvePersonaInfo,
+  tenants: ReadonlySet<string>,
+): { readonly path: string; readonly pathAndQuery: string } | null {
+  const own = norm(owner.tenant)
+  const segments = e.path.split('/')
+  const named = segments.map(s => norm(s)).filter(s => tenants.has(s))
+  if (named.length === 0 || named.includes(own)) return e
+  if (new Set(named).size > 1) return null
+  const path = segments
+    .map(s => (tenants.has(norm(s)) ? encodeURIComponent(owner.tenant ?? '') : s))
+    .join('/')
+  const tail = e.pathAndQuery.startsWith(e.path) ? e.pathAndQuery.slice(e.path.length) : null
+  return tail === null ? null : { path, pathAndQuery: `${path}${tail}` }
+}
 
 /**
  * Owner-first readback recovery of a read round with no planted row (`no_planted_readback`): every distinct served
- * safe read of the round becomes ONE row per planted tenant, owned by that tenant's first sealed planted owner
- * (`plantedRowCountOf > 0`; authenticated, never `recon_only` or platform scope) that did not read the request line
- * itself, once per run per owner tenant + endpoint (a replay round re-lists its first round's rows). Every eligible row
- * is listed; only rows inside the worst-case sweep allowance enter the run-wide dedup (a row past it is the sweep's
- * counted `allowance_exhausted` truncation and stays open for a later round). The matrix's owner-first admission (`runPlantedReadRow`) sends no probe unless the owner's
- * re-read returns its sealed marker, so a row is never a claim by itself.
+ * safe read of the round becomes ONE row per recovery owner (`recoveryOwnersOf`: each planted tenant's sealed planted
+ * owners with distinct markers) that did not read the owner-scoped request line itself (`ownerScopedTarget`: another
+ * tenant's URL is rewritten to the owner's tenant, never queued foreign), once per run per owner + endpoint (a replay
+ * round re-lists its first round's rows). Every eligible row is listed; only rows inside the worst-case sweep allowance
+ * enter the run-wide dedup (a row past it is the sweep's counted `allowance_exhausted` truncation and stays open for a
+ * later round). The matrix's owner-first admission (`runPlantedReadRow`) sends no probe unless the owner's re-read
+ * returns its sealed marker, so a row is never a claim by itself.
  */
 export function ownerReadbackRecoveryRowsOf(
   core: ProveHostCore,
   state: RoundState,
 ): readonly PlantedRow[] {
   const personas = roundPersonasOf(core, state)
-  const owners = new Map<string, CodingProvePersonaInfo>()
-  for (const p of personas) {
-    if (!p.authenticated || !isNamedTenant(p.tenant) || owners.has(norm(p.tenant))) continue
-    if (personaCustodyOf(p) === 'recon_only' || holdsPlatformScope(p)) continue
-    if (plantedRowCountOf(personas, p) > 0) owners.set(norm(p.tenant), p)
-  }
+  const owners = recoveryOwnersOf(personas)
+  const tenants = new Set(personas.map(p => norm(p.tenant)).filter(isNamedTenant))
   let listed = RECOVERY_LISTED.get(core)
   if (listed === undefined) RECOVERY_LISTED.set(core, (listed = new Set()))
   // A replay round (`round: 2`) re-derives its first round's rows: the run-wide dedup never starves a replay.
@@ -263,20 +313,24 @@ export function ownerReadbackRecoveryRowsOf(
   let cost = 0
   for (const e of state.exchanges) {
     if (!isServedSafeRead(core, personas, e)) continue
-    const endpoint = endpointKey(e)
-    for (const owner of owners.values()) {
+    for (const owner of owners) {
+      const target = ownerScopedTarget(e, owner, tenants)
+      if (target === null) continue
+      const line = { ...e, ...target, actorPersona: owner.id }
+      const endpoint = endpointKey(line)
       const sweepKey = sweepKeyOf(owner.tenant, endpoint)
-      if (dedup && (listed.has(sweepKey) || thisRound.has(sweepKey))) continue
-      if (read.has(rowKeyOf({ ...e, actorPersona: owner.id }))) continue
+      const ownerKey = `${norm(owner.id)}\u0000${sweepKey}`
+      if (dedup && (listed.has(ownerKey) || thisRound.has(ownerKey))) continue
+      if (read.has(rowKeyOf(line))) continue
       const probes = sweepProbesOf(core, state, owner)
       if (probes.length === 0) continue
       // Every eligible row is listed: the sweep's own allowance stop (`allowance_exhausted`) counts and names the rows
       // past it (`coding_prove.auto_matrix.truncated.*`), never a silent pre-trim read as a complete clean sweep. Only
       // rows inside the worst-case allowance enter the run-wide dedup: a row past it stays open for a later round.
       cost += matrixRowCost(probes.length)
-      thisRound.add(sweepKey)
-      if (dedup && cost <= AUTO_MATRIX_ROUND_MAX_REQUESTS) listed.add(sweepKey)
-      const url = `${e.origin}${e.pathAndQuery}`
+      thisRound.add(ownerKey)
+      if (dedup && cost <= AUTO_MATRIX_ROUND_MAX_REQUESTS) listed.add(ownerKey)
+      const url = `${e.origin}${target.pathAndQuery}`
       rows.push({
         owner: owner.id,
         method: e.method.toUpperCase(),

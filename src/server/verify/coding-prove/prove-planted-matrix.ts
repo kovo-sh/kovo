@@ -62,9 +62,19 @@ export interface PlantedMatrixCell {
   readonly control: RecordedProveExchange | null
 }
 
+/**
+ * Why a row's owner-first admission sent no probe (counted `row_unadmitted.<reason>`): the owner holds no planted
+ * marker, its re-read was not `2xx`, served none of its markers, or is an ineligible owner readback.
+ */
+type RowUnadmittedReason =
+  | 'no_owner_markers'
+  | 'owner_non_2xx'
+  | 'not_planted_readback'
+  | IneligibleOwnerReadback
+
 /** One row's matrix: the owner re-read failed admission (no probe sent), or every probe persona's cell. */
 export type PlantedMatrixRowResult =
-  | { readonly kind: 'unadmitted' }
+  | { readonly kind: 'unadmitted'; readonly reason: RowUnadmittedReason }
   | { readonly kind: 'cells'; readonly cells: readonly PlantedMatrixCell[] }
 
 /**
@@ -245,12 +255,22 @@ export async function runPlantedReadRow(
 ): Promise<PlantedMatrixRowResult> {
   const personas = roundPersonasOf(core, state)
   const ownerMarkers = ownerPlantedMarkers(personas, row.owner)
-  if (ownerMarkers.length === 0) return { kind: 'unadmitted' }
+  if (ownerMarkers.length === 0) return { kind: 'unadmitted', reason: 'no_owner_markers' }
   const send = (persona: string, role: 'victimSetup' | 'probe') =>
     dispatchExchange(core, state, persona, { method: row.method, url: row.url, role }, false)
   const owner = await send(row.owner, 'victimSetup')
+  if (!isHttp2xx(owner.status)) return { kind: 'unadmitted', reason: 'owner_non_2xx' }
   const admission = ownerReadbackAdmission(ownerMarkers, owner)
-  if (admission.kind !== 'admissible') return { kind: 'unadmitted' }
+  switch (admission.kind) {
+    case 'not_planted_readback':
+      return { kind: 'unadmitted', reason: 'not_planted_readback' }
+    case 'ineligible':
+      return { kind: 'unadmitted', reason: admission.reason }
+    case 'admissible':
+      break
+    default:
+      return assertNever(admission, 'OwnerReadbackAdmission')
+  }
   const markers = admission.markers
   const probes: Array<{ readonly persona: string; readonly probe: RecordedProveExchange }> = []
   for (const persona of row.probes) probes.push({ persona, probe: await send(persona, 'probe') })
