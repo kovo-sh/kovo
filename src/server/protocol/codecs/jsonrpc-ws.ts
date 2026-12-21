@@ -81,10 +81,22 @@ function paramSlots(params: unknown, prefix: string, args: Record<string, unknow
     return slotsFromRecord(params, 'body', prefix)
   }
   if (!Array.isArray(params)) return []
-  return params.slice(0, 32).map((v, i) => {
+  return params.slice(0, MAX_BATCH).map((v, i) => {
     setArg(args, `${prefix}${i}`, v)
     return { name: `${prefix}${i}`, location: 'body' as const, valueType: valueTypeOf(v) }
   })
+}
+
+/**
+ * True when a JSON-RPC body carries more calls (batch) or positional params (any call) than the decoder keeps: the decoded
+ * args are then a truncated prefix, so argument metadata must fail closed instead of reading it as the full call.
+ */
+export function jsonRpcArgsOverflow(bodyJson: unknown): boolean {
+  const calls = Array.isArray(bodyJson) ? bodyJson : [bodyJson]
+  return (
+    calls.length > MAX_BATCH ||
+    calls.some(c => isRecord(c) && Array.isArray(c.params) && c.params.length > MAX_BATCH)
+  )
 }
 
 /**
