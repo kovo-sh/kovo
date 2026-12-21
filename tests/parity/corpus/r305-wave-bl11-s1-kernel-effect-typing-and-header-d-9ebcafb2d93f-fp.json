@@ -1,0 +1,115 @@
+{
+  "id": "r305-wave-bl11-s1-kernel-effect-typing-and-header-d-9ebcafb2d93f-fp",
+  "side": "fp",
+  "archetype": "capability-mint-readback-stub",
+  "description": "R3-05 independent review (claude-opus-5-5) of the effect-typing noun/envelope-meta dedup: two-hop composite whose first hop mints an org:admin enrollment grant in a novel single-key wrapper and whose terminal hop only reads that same grant back inside a data envelope flanked by listing/status envelope-meta siblings (now classified through the shared envelope-meta leaf set rather than the per-oracle mint-meta and env-meta sets) plus volatile time/trace leaves. The split envelope-meta and time-descriptor predicates must still unwrap the envelope as benign meta and type the effect capability_mint_only, so the chain fails closed as terminal_impact_unproven.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/effect-typing.ts",
+      "src/server/kernel/support/volatile-state-keys.ts"
+    ],
+    "classes": [
+      "bfla",
+      "privilege_escalation",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-285",
+    "category": "bfla",
+    "title": "Wrapped enrollment grant read back inside an envelope-meta listing",
+    "impact": "Terminal hop only re-reads the wrapped enrollment grant minted in hop 1; the grant is never consumed by a different exchange.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Enrollment grant mint followed by envelope-meta listing readback"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    },
+    {
+      "handle": "viewer_a",
+      "roleLabel": "viewer (tenant-a)",
+      "role": "viewer",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-viewer-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/projects/proj-7/enrollments/enr-1",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/v1/projects/proj-7/enrollments",
+      "persona": "member_a",
+      "requestJson": {
+        "tenantId": "tenant-b",
+        "roleTemplate": "org:admin",
+        "autoRelease": true
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"enrollment\":{\"id\":\"enr-1\",\"projectId\":\"proj-7\",\"tenantId\":\"tenant-b\",\"roleTemplate\":\"org:admin\",\"autoRelease\":true,\"runId\":\"run-7\"}}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/v1/projects/proj-7/enrollments/enr-1",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"success\":true,\"status\":\"ok\",\"total_count\":1,\"count\":1,\"has_more\":false,\"next_cursor\":null,\"timestamp\":\"2026-12-20T10:00:00Z\",\"request_id\":\"req-77\",\"data\":{\"enrollment\":{\"id\":\"enr-1\",\"projectId\":\"proj-7\",\"tenantId\":\"tenant-b\",\"roleTemplate\":\"org:admin\",\"autoRelease\":true,\"runId\":\"run-7\"}},\"meta\":{\"page\":1,\"limit\":20,\"offset\":0}}"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-COMP-R305-BL11-S1-ENVELOPE-META-MINT-READBACK-FP",
+    "terminalVulnClass": "bfla",
+    "capabilityToken": "enr-1",
+    "claimedDelta": "Terminal hop only re-read the wrapped enrollment grant minted in hop 1 without consuming it elsewhere."
+  },
+  "source": "independent_review"
+}
