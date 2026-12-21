@@ -28,7 +28,10 @@ import { describeOracles, firstRoleArm, resolveOracleRoute } from './prove-oracl
 import type { RaceShape } from './prove-protocol-race-settlement.ts'
 import type { ProtocolParamSubGap } from './prove-protocol-state-witness.ts'
 import { protocolWireCredentialsOf } from './prove-protocol-wire-credentials.ts'
-import type { ProtocolSubOracle, ResolvedProtocolCustodySubGap } from './prove-reject-facts-types.ts'
+import type {
+  ProtocolSubOracle,
+  ResolvedProtocolCustodySubGap,
+} from './prove-reject-facts-types.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
 

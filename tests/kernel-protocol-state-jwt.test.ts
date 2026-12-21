@@ -47,7 +47,12 @@ import { evaluateCausalProofWithKis } from '../src/server/verify/coding-prove/pr
 import { evaluateSnapshot } from '../src/server/verify/diagnostics/counterfactual-diff.ts'
 import { inlineInsertedSnapshotJson, parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
 
-type PinCase = { id: string; side: string; expected: { confirmed: boolean }; c55Pins: JwtCausalPin[] }
+type PinCase = {
+  id: string
+  side: string
+  expected: { confirmed: boolean }
+  c55Pins: JwtCausalPin[]
+}
 const loadCase = (id: string): PinCase =>
   JSON.parse(
     readFileSync(new URL(`./parity/corpus/${id}.json`, import.meta.url), 'utf8'),
@@ -82,14 +87,22 @@ const seg = (v: unknown) => Buffer.from(JSON.stringify(v)).toString('base64url')
 const SIG_SEG = Buffer.from('re-signed-signature-bytes-0123456').toString('base64url')
 const signedJws = (alg = 'HS256', claims: unknown = { sub: 'u-guest', iat: 1 }) =>
   `${seg({ alg, typ: 'JWT' })}.${seg(claims)}.${SIG_SEG}`
-const unsecuredJws = (claims: unknown = { sub: 'u-guest' }) => `${seg({ alg: 'none', typ: 'JWT' })}.${seg(claims)}.`
+const unsecuredJws = (claims: unknown = { sub: 'u-guest' }) =>
+  `${seg({ alg: 'none', typ: 'JWT' })}.${seg(claims)}.`
 
 /** A four-arm private-leaf read round: the baseline's session is host-issued, the forged probe reads its leaf. */
 function gateRound(tamperKind: string) {
   const p = '/api/v1/account/me'
   const body = { user: { id: 'u-100', email: 'alice@example.test' }, plan: 'pro' }
-  const arm = (exchangeId: string, seq: number, status: number, extra: object) =>
-    ({ exchangeId, seq, origin: 'https://app.example.test', method: 'GET', pathAndQuery: p, status, ...extra })
+  const arm = (exchangeId: string, seq: number, status: number, extra: object) => ({
+    exchangeId,
+    seq,
+    origin: 'https://app.example.test',
+    method: 'GET',
+    pathAndQuery: p,
+    status,
+    ...extra,
+  })
   return {
     tamperKind,
     validBaseline: arm('g-base', 1, 200, { principalId: 'alice', responseJson: body }),
@@ -98,7 +111,8 @@ function gateRound(tamperKind: string) {
     tamperedProbe: arm('g-probe', 4, 200, { responseJson: structuredClone(body) }),
   }
 }
-const gate = (kind: string, o: JwtCausalOptions = {}) => jwtCausalVerdict(jwtCausalRequestOf(gateRound(kind), o))
+const gate = (kind: string, o: JwtCausalOptions = {}) =>
+  jwtCausalVerdict(jwtCausalRequestOf(gateRound(kind), o))
 const gateRejects = (kind: string, reason: string, o: JwtCausalOptions = {}) => {
   const v = gate(kind, o)
   assert.equal(v.confirmed, false, `${kind}: expected ${reason}, got confirmed`)
@@ -112,7 +126,10 @@ const gateConfirms = (kind: string, o: JwtCausalOptions = {}) => {
 describe('jwt forgery gate: the forged token must be an unserved JWS witnessing the declared technique', () => {
   it('target-served (minted or echoed) probe token is genuine auth', () => {
     const token = signedJws()
-    gateRejects('unverified_signature', 'probe_token_target_served', { token, servedDigests: [sha256(token)] })
+    gateRejects('unverified_signature', 'probe_token_target_served', {
+      token,
+      servedDigests: [sha256(token)],
+    })
     gateConfirms('unverified_signature', { token, servedDigests: [sha256(signedJws('RS256'))] })
   })
   it('the denied control token or an opaque (non-JWS) credential is not a forgery', () => {
@@ -134,15 +151,23 @@ describe('jwt forgery gate: the forged token must be an unserved JWS witnessing 
     gateRejects('alg_none', 'tamper_kind_unwitnessed', { token: `${unsecuredJws()}${SIG_SEG}` })
     // An unsigned genuine baseline token means the issuer itself emits unsecured JWS: alg:none is no forgery.
     const baselineCred = (t: string) => ({ cookie: 'sid=alice', authorization: `Bearer ${t}` })
-    gateRejects('alg_none', 'alg_none_baseline_unsigned', { baselineCred: baselineCred(unsecuredJws({ sub: 'u-100' })) })
+    gateRejects('alg_none', 'alg_none_baseline_unsigned', {
+      baselineCred: baselineCred(unsecuredJws({ sub: 'u-100' })),
+    })
     gateConfirms('alg_none', { baselineCred: baselineCred(signedJws('HS256', { sub: 'u-100' })) })
     gateConfirms('unverified_signature', { token: signedJws() })
     gateRejects('unverified_signature', 'tamper_kind_unwitnessed', { token: unsecuredJws() })
     gateConfirms('tampered_claim', { token: signedJws() })
-    gateRejects('tampered_claim', 'tamper_kind_unwitnessed', { token: signedJws('HS256', 'not-an-object') })
+    gateRejects('tampered_claim', 'tamper_kind_unwitnessed', {
+      token: signedJws('HS256', 'not-an-object'),
+    })
     gateConfirms('cross_issuer', { token: signedJws('RS256') })
     gateRejects('cross_issuer', 'tamper_kind_unwitnessed', { token: unsecuredJws() })
-    assert.equal(gate('alg_none').confirmed, true, 'the default alg_none forgery witnesses its technique')
+    assert.equal(
+      gate('alg_none').confirmed,
+      true,
+      'the default alg_none forgery witnesses its technique',
+    )
     assert.equal(forgedJws('alg_none').endsWith('.'), true)
   })
 })

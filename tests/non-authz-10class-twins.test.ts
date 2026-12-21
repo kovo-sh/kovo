@@ -491,7 +491,13 @@ describe('non-authz protocol-state twins: jwt / csrf / race / mass assignment (@
       const invalidControl = protocolArm(await call('garbage.token.x'), { principalId: null })
       const tamperedProbe = protocolArm(await call(forged), { principalId: null })
       const unauthControl = protocolArm(await send('GET', `/${fam}/me`), { principalId: null })
-      const round = { tamperKind: 'alg_none', validBaseline, invalidControl, unauthControl, tamperedProbe }
+      const round = {
+        tamperKind: 'alg_none',
+        validBaseline,
+        invalidControl,
+        unauthControl,
+        tamperedProbe,
+      }
       // The loopback served these exact arms; the causal ledger cites the forged token the probe really carried.
       const v = jwtCausalVerdict(jwtCausalRequestOf(round, { token: forged }))
       assert.equal(v.confirmed, fam === 'v', `jwt_oauth/${fam}: ${String(v.rejectedBy)}`)

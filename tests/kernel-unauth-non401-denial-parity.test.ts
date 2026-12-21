@@ -17,7 +17,11 @@ import {
   evaluateCsrfBypass,
   evaluateStepUpFactorBypass,
 } from '../src/server/kernel/oracles/protocol-state.ts'
-import { jwtCausalRequestOf, jwtCausalVerdict, type LegacyJwtRound } from './helpers/jwt-causal-pin.ts'
+import {
+  jwtCausalRequestOf,
+  jwtCausalVerdict,
+  type LegacyJwtRound,
+} from './helpers/jwt-causal-pin.ts'
 import { unauthControlDenied } from '../src/server/kernel/support/unauth-denial-parity.ts'
 
 type Arm = Record<string, unknown> & { exchangeId: string; seq: number }
@@ -355,10 +359,7 @@ describe('FIX-UNAUTH-NON401-DENIAL: parity-proven non-401 anonymous denial', () 
   })
 
   it('FP — the denial leaks reference output (jwt baseline leaf, step-up probe number)', () => {
-    rejects(
-      jwtVerdict(jwt({ responseBody: 'trace: alice@example.test' })),
-      FAMILIES[3]!.code,
-    )
+    rejects(jwtVerdict(jwt({ responseBody: 'trace: alice@example.test' })), FAMILIES[3]!.code)
     const sp = stepUp({
       responseHeaders: JSON_RES,
       responseBody: '{"error":"boom","n":4242}',
@@ -750,9 +751,7 @@ describe('FIX-UNAUTH-NON401-DENIAL: parity-proven non-401 anonymous denial', () 
     )
     // 8. 304 Not Modified, same-host scheme canonicalization on /auth/ path, and cross-origin non-OAuth /login reject.
     rejects(
-      jwtVerdict(
-        jwt({ status: 304, responseHeaders: { location: '/login' }, responseBody: '' }),
-      ),
+      jwtVerdict(jwt({ status: 304, responseHeaders: { location: '/login' }, responseBody: '' })),
       'causal_effect_unwitnessed:private_leaf_unwitnessed',
     )
     rejects(

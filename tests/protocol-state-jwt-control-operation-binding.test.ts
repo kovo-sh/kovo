@@ -9,13 +9,18 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { ProtocolExchange } from '../src/server/kernel/oracles/protocol-state.ts'
-import { jwtCausalRequestOf, jwtCausalVerdict, type LegacyJwtRound } from './helpers/jwt-causal-pin.ts'
+import {
+  jwtCausalRequestOf,
+  jwtCausalVerdict,
+  type LegacyJwtRound,
+} from './helpers/jwt-causal-pin.ts'
 
 type JwtRound = { tamperKind: string } & Record<
   'validBaseline' | 'invalidControl' | 'unauthControl' | 'tamperedProbe',
   ProtocolExchange
 >
-const evaluate = (i: JwtRound) => jwtCausalVerdict(jwtCausalRequestOf(i as unknown as LegacyJwtRound))
+const evaluate = (i: JwtRound) =>
+  jwtCausalVerdict(jwtCausalRequestOf(i as unknown as LegacyJwtRound))
 
 const ORIGIN = 'https://app.example.test'
 const PUBLIC_OP = { query: 'query Catalog { catalog { items { id name } total } }' }

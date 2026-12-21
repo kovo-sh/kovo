@@ -32,7 +32,8 @@ export const GARBAGE_TOKEN = 'kovo-invalid-jws-control'
 
 /** A forged compact JWS witnessing `kind` (`alg_none`: unsecured; otherwise re-signed with a foreign issuer claim). */
 export function forgedJws(kind: string): string {
-  if (kind === 'alg_none') return `${b64u({ alg: 'none', typ: 'JWT' })}.${b64u({ sub: 'u-guest' })}.`
+  if (kind === 'alg_none')
+    return `${b64u({ alg: 'none', typ: 'JWT' })}.${b64u({ sub: 'u-guest' })}.`
   const claims = { sub: 'u-guest', iss: 'https://idp-b.example.test' }
   return `${b64u({ alg: 'HS256', typ: 'JWT' })}.${b64u(claims)}.${SIG}`
 }
@@ -49,7 +50,11 @@ function custodyOf(h: Record<string, string>) {
     .map(c => c.trim())
     .filter(c => c !== '')
     .map(c => [c.slice(0, c.indexOf('=')), c.slice(c.indexOf('=') + 1)] as const)
-  const atoms: object[] = cookies.map(([name, v]) => ({ carrier: 'cookie', name, valueHmac: hmac(v) }))
+  const atoms: object[] = cookies.map(([name, v]) => ({
+    carrier: 'cookie',
+    name,
+    valueHmac: hmac(v),
+  }))
   if (l['authorization'] !== undefined)
     atoms.push({ carrier: 'header', name: 'authorization', valueHmac: hmac(l['authorization']) })
   const sid = cookies.find(([n]) => n === 'sid')?.[1]
@@ -73,7 +78,10 @@ function headersOf(a: LegacyJwtArm, cred: Record<string, string>): Record<string
   const own = Object.entries((a['requestHeaders'] as Json | undefined) ?? {}).filter(
     ([k]) => k.toLowerCase() !== 'authorization',
   )
-  return { accept: 'application/json', ...cred, ...Object.fromEntries(own) } as Record<string, string>
+  return { accept: 'application/json', ...cred, ...Object.fromEntries(own) } as Record<
+    string,
+    string
+  >
 }
 
 function exchangeOf(a: LegacyJwtArm, seq: number, requestHeaders: Record<string, string>) {
@@ -96,7 +104,8 @@ function exchangeOf(a: LegacyJwtArm, seq: number, requestHeaders: Record<string,
     requestHeaders,
     // A pre-parsed legacy `requestJson` is the arm's raw JSON wire body.
     requestBody:
-      a['requestBody'] ?? (a['requestJson'] === undefined ? null : JSON.stringify(a['requestJson'])),
+      a['requestBody'] ??
+      (a['requestJson'] === undefined ? null : JSON.stringify(a['requestJson'])),
     responseHeaders: a['responseHeaders'] ?? { 'content-type': 'application/json' },
     responseBody,
   }
@@ -116,13 +125,20 @@ export function jwtCausalRequestOf(
   input: LegacyJwtRound,
   o: JwtCausalOptions = {},
 ): JwtOauthBypassCausalRequest {
-  const [b, c, u, p] = [input.validBaseline, input.invalidControl, input.unauthControl, input.tamperedProbe]
+  const [b, c, u, p] = [
+    input.validBaseline,
+    input.invalidControl,
+    input.unauthControl,
+    input.tamperedProbe,
+  ]
   if (!b || !c || !u || !p) throw new TypeError('jwtCausalRequestOf: every legacy arm is required')
   const token = o.token ?? forgedJws(input.tamperKind)
   const persona = (a: LegacyJwtArm): Record<string, string> =>
     a['principalId'] ? { cookie: `sid=${String(a['principalId'])}` } : {}
   const presents = (a: LegacyJwtArm) =>
-    Object.keys((a['requestHeaders'] as Json | undefined) ?? {}).some(k => k.toLowerCase() === 'authorization')
+    Object.keys((a['requestHeaders'] as Json | undefined) ?? {}).some(
+      k => k.toLowerCase() === 'authorization',
+    )
   const bAuth = lower((b['requestHeaders'] as Json | undefined) ?? {})['authorization']
   const cAuth = lower((c['requestHeaders'] as Json | undefined) ?? {})['authorization']
   const baselineCred = o.baselineCred ?? { cookie: `sid=${String(b['principalId'] ?? 'alice')}` }
@@ -203,7 +219,8 @@ export const isJwtCausalPin = (p: { readonly oracle: string }): p is JwtCausalPi
   p.oracle === 'jwt_oauth_bypass'
 
 /** Judges a corpus pin's stored causal request on the kernel. */
-export const jwtCausalPinVerdict = (p: JwtCausalPin): JwtCausalVerdict => jwtCausalVerdict(p.request)
+export const jwtCausalPinVerdict = (p: JwtCausalPin): JwtCausalVerdict =>
+  jwtCausalVerdict(p.request)
 
 /**
  * `request` re-forged with a fresh JWS of its own technique the target never served (and the baseline's bearer, if any,
@@ -217,12 +234,20 @@ export function reforged(request: unknown): JwtOauthBypassCausalRequest {
     forgery: Json & { technique: string }
   }
   const token = forgedJws(r.forgery.technique)
-  const reheader = (ex: Json, h: Record<string, string>) => ({ ...ex, requestHeaders: h, wireAuthCustody: custodyOf(h) })
+  const reheader = (ex: Json, h: Record<string, string>) => ({
+    ...ex,
+    requestHeaders: h,
+    wireAuthCustody: custodyOf(h),
+  })
   r.ledger = r.ledger.map(ex => {
     const h = ex['requestHeaders'] as Record<string, string>
-    if (ex['exchangeId'] === r.probe) return reheader(ex, { ...h, authorization: `Bearer ${token}` })
+    if (ex['exchangeId'] === r.probe)
+      return reheader(ex, { ...h, authorization: `Bearer ${token}` })
     if (ex['exchangeId'] !== r.effect.baseline) return ex
-    return reheader(ex, Object.fromEntries(Object.entries(h).filter(([k]) => k.toLowerCase() !== 'authorization')))
+    return reheader(
+      ex,
+      Object.fromEntries(Object.entries(h).filter(([k]) => k.toLowerCase() !== 'authorization')),
+    )
   })
   r['forgery'] = { ...r.forgery, token, custody: { kind: 'served_jws_digests', digests: [] } }
   return r as unknown as JwtOauthBypassCausalRequest

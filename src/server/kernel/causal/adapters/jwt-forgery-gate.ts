@@ -171,7 +171,10 @@ function techniqueGap(
 }
 
 /** An arm's sealed planes as an `unauthControlDenied` exchange (`null`: a lossy, truncated or unobserved body). */
-function sealExchangeOf(p: FactEvidenceProjection, arm: CustodyArm): ProtocolStateSealExchange | null {
+function sealExchangeOf(
+  p: FactEvidenceProjection,
+  arm: CustodyArm,
+): ProtocolStateSealExchange | null {
   const requestBody = sealedBodyText(p.view, arm.ref, 'request')
   const responseBody = sealedBodyText(p.view, arm.ref, 'response')
   if (requestBody === null || responseBody === null) return null

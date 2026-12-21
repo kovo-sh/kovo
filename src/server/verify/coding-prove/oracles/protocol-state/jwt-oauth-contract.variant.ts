@@ -82,7 +82,10 @@ function techniqueOf(state: RoundState): JwtForgeTechnique {
   const raw = stringParam(state, 'tamperKind')
   const hit = TECHNIQUES.find(t => t === raw)
   if (hit !== undefined) return hit
-  const subGap = { gap: raw === '' ? 'param_missing' : 'param_malformed', name: 'tamperKind' } as const
+  const subGap = {
+    gap: raw === '' ? 'param_missing' : 'param_malformed',
+    name: 'tamperKind',
+  } as const
   throw new ProtocolParamError(
     subGap,
     `tamperKind ${JSON.stringify(raw)}: expected one of [${TECHNIQUES.join(', ')}]`,

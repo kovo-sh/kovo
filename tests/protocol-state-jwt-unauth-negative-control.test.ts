@@ -9,7 +9,11 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { ProtocolExchange } from '../src/server/kernel/oracles/protocol-state.ts'
-import { jwtCausalRequestOf, jwtCausalVerdict, type LegacyJwtRound } from './helpers/jwt-causal-pin.ts'
+import {
+  jwtCausalRequestOf,
+  jwtCausalVerdict,
+  type LegacyJwtRound,
+} from './helpers/jwt-causal-pin.ts'
 
 type Mutable = { -readonly [K in keyof ProtocolExchange]: ProtocolExchange[K] }
 const ORIGIN = 'https://app.example.test'
@@ -65,7 +69,9 @@ describe('jwt_oauth_bypass credential-free negative control (@kernel)', () => {
   })
 
   it('fails closed when the negative control is absent (uncited)', () => {
-    const r = structuredClone(jwtCausalRequestOf(rounds(denied()) as unknown as LegacyJwtRound)) as {
+    const r = structuredClone(
+      jwtCausalRequestOf(rounds(denied()) as unknown as LegacyJwtRound),
+    ) as {
       control: { ctrl: string }
     }
     r.control.ctrl = 'jwt-unauth-missing'
@@ -78,7 +84,11 @@ describe('jwt_oauth_bypass credential-free negative control (@kernel)', () => {
     for (const extra of [{ credentialFingerprint: 'fp-jar' }, { principalId: 'bob' }]) {
       const v = evaluate(rounds({ ...denied(), ...extra }))
       assert.equal(v.confirmed, false, JSON.stringify(extra))
-      assert.equal(v.rejectedBy, 'causal_boundary_uncontrolled:control_not_anonymous', JSON.stringify(extra))
+      assert.equal(
+        v.rejectedBy,
+        'causal_boundary_uncontrolled:control_not_anonymous',
+        JSON.stringify(extra),
+      )
     }
   })
 

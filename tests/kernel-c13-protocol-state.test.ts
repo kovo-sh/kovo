@@ -312,7 +312,9 @@ describe('c13 protocol-state corpus pins (@kernel)', () => {
   it('every FP pin rejects with its pinned rejectedBy and every clean twin confirms', () => {
     for (const c of cases) {
       for (const p of c.c13Pins) {
-        const v = isJwtCausalPin(p) ? jwtCausalPinVerdict(p) : evaluateProtocolStateOracle(p as never)
+        const v = isJwtCausalPin(p)
+          ? jwtCausalPinVerdict(p)
+          : evaluateProtocolStateOracle(p as never)
         if (p.side === 'tp')
           assert.equal(v.confirmed, true, `${c.id}/${p.id}: ${v.rejectedBy} ${v.reason}`)
         else assert.equal(v.rejectedBy, p.expectedRejectedBy, `${c.id}/${p.id}: ${v.reason}`)
@@ -384,7 +386,9 @@ describe('jwt_oauth_bypass on the causal kernel (@kernel)', () => {
     a.invalidControl.pathAndQuery = '/api/v1/other'
     jwtRejects(a, 'invalid_control_unbound')
     jwtRejects(jwtBase(), 'baseline_not_host_issued', { baselineCred: {} })
-    jwtRejects({ ...jwtBase(), tamperKind: 'guess' }, 'technique_unknown', { token: forgedJws('x') })
+    jwtRejects({ ...jwtBase(), tamperKind: 'guess' }, 'technique_unknown', {
+      token: forgedJws('x'),
+    })
     jwtRequestRejects(r => (r.control.ctrl = 'jwt-missing'), 'arm_uncited')
     jwtRequestRejects(r => (r.forgery.invalidControl = r.probe), 'invalid_control_unsealed')
   })
@@ -722,7 +726,8 @@ describe('protocol-state purity (@kernel)', () => {
   it('fails closed (never throws) on null / garbage input', () => {
     for (const fn of Object.values(EVALUATORS)) {
       if (fn === 'causal') continue // the typed causal facade: covered by the arm-citation refusals above
-      for (const bad of [null, undefined, {}, { exchanges: 'x' }]) assert.equal(fn(bad).confirmed, false)
+      for (const bad of [null, undefined, {}, { exchanges: 'x' }])
+        assert.equal(fn(bad).confirmed, false)
     }
   })
   it('dispatches every sub-oracle through evaluateProtocolStateOracle and rejects unknown ones', () => {
