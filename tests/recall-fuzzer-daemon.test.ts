@@ -420,6 +420,12 @@ describe('c103-recall-fuzzer-daemon (real process)', () => {
     }
     busyWith(holder(process.pid, bootIdentity(process.pid)))
     busyWith(holder(1, { host: `${hostname()}-other`, bootId: null, pidStart: null }))
+    // Legacy pre-upgrade `host:pid` records: a live local holder and another host's holder both stay busy.
+    busyWith(`${hostname()}:${process.pid}`)
+    busyWith(`${hostname()}-other:1`)
+    // An unparseable holder record (no provable PID, e.g. a colon-bearing host) is never taken over (fail closed).
+    busyWith(`fe80::1:${process.pid}`)
+    busyWith('not-a-lock-record')
     assert.ok(!existsSync(join(b.state, 'coord-backlog.jsonl')))
     if (bootIdentity(process.pid).pidStart !== null) {
       // Power cut: the recorded PID is live again but names another process (another start time): reclaimed.
