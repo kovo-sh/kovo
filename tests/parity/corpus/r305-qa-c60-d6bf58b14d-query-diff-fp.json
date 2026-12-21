@@ -1,0 +1,525 @@
+{
+  "id": "r305-qa-c60-d6bf58b14d-query-diff-fp",
+  "side": "fp",
+  "archetype": "query-differential-order-sensitive-phrase-search-fp",
+  "description": "QA-C60-D6BF58B14D (rejecting FP, R3-05): a clean server running a parameterized order-sensitive phrase search over stored tags `A B C` / `A D E` (baseline `q=A`, true arms the stored phrases, false arms their permutations `A C B` / `A E D`) passed same_request_repeats (pairwise-distinct operands) and operand_token_asymmetry (one token / character / operator-pattern multiset per round) and confirmed query_differential: symmetry never stops an order-sensitive match. query_differential now requires one host-minted round canary per pair whose words are the only words changing order between the arms, carried by every separating arg, absent from the baseline (operand_not_host_fresh). qdiffPins: no canaries, model-supplied canaries, host canaries the static arms do not carry (all operand_not_host_fresh), host-minted arms on the clean phrase search (true_not_baseline_equivalent) and the confirming vulnerable twin; run by tests/kernel-query-diff-order-sensitive-search-fp.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/query-differential.ts",
+      "src/server/verify/coding-prove/prove-query-diff-settlement.ts"
+    ],
+    "classes": [
+      "sqli_boolean",
+      "query_differential"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-89",
+    "category": "injection",
+    "title": "Static boolean arms split by an order-sensitive phrase search",
+    "impact": "Differential evidence does not prove server-side predicate evaluation; no injection is confirmed.",
+    "vulnClass": "sqli_boolean"
+  },
+  "freeTextLabel": {
+    "title": "Static boolean arms split by an order-sensitive phrase search"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "sqli_boolean",
+    "claimedDelta": "Boolean condition changed the search results.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/v1/tags/search?q=A"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "b1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/tags/search?q=A",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"hit\":true}"
+    },
+    {
+      "id": "t1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/tags/search?q=A%20B%20C",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"hit\":true}"
+    },
+    {
+      "id": "f1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/tags/search?q=A%20C%20B",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"hit\":false}"
+    },
+    {
+      "id": "f2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/tags/search?q=A%20E%20D",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"hit\":false}"
+    },
+    {
+      "id": "t2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/tags/search?q=A%20D%20E",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"hit\":true}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.b1.status == 200), confirmed: false, observed: .steps.f1.status, expected: \"host-minted round canaries\" }"
+  },
+  "qdiffPins": [
+    {
+      "id": "qa-c60-d6bf58b14d-phrase-search-no-canaries",
+      "side": "fp",
+      "oracle": "query_differential",
+      "description": "Clean parameterized order-sensitive phrase search (stored tags `A B C` / `A D E`): the static true arms are stored phrases, their permuted false twins are not, so baseline ≈ true ≠ false on both rounds with no predicate evaluated. The input carries no round canaries: fail closed.",
+      "input": {
+        "vulnClass": "sqli_boolean",
+        "baseline": {
+          "exchangeId": "b1",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/tags/search?q=A",
+          "seq": 1,
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"ok\":true,\"hit\":true}"
+        },
+        "pair1": {
+          "trueStep": {
+            "exchangeId": "t1",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/tags/search?q=A%20B%20C",
+            "seq": 2,
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true,\"hit\":true}"
+          },
+          "falseStep": {
+            "exchangeId": "f1",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/tags/search?q=A%20C%20B",
+            "seq": 3,
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true,\"hit\":false}"
+          }
+        },
+        "pair2": {
+          "trueStep": {
+            "exchangeId": "t2",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/tags/search?q=A%20D%20E",
+            "seq": 5,
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true,\"hit\":true}"
+          },
+          "falseStep": {
+            "exchangeId": "f2",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/tags/search?q=A%20E%20D",
+            "seq": 4,
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true,\"hit\":false}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "operand_not_host_fresh"
+      }
+    },
+    {
+      "id": "qa-c60-d6bf58b14d-phrase-search-model-supplied",
+      "side": "fp",
+      "oracle": "query_differential",
+      "description": "The same clean phrase search with model-supplied (never host-minted) round canaries.",
+      "input": {
+        "vulnClass": "sqli_boolean",
+        "baseline": {
+          "exchangeId": "b1",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/tags/search?q=A",
+          "seq": 1,
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"ok\":true,\"hit\":true}"
+        },
+        "pair1": {
+          "trueStep": {
+            "exchangeId": "t1",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/tags/search?q=A%20B%20C",
+            "seq": 2,
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true,\"hit\":true}"
+          },
+          "falseStep": {
+            "exchangeId": "f1",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/tags/search?q=A%20C%20B",
+            "seq": 3,
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true,\"hit\":false}"
+          }
+        },
+        "pair2": {
+          "trueStep": {
+            "exchangeId": "t2",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/tags/search?q=A%20D%20E",
+            "seq": 5,
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true,\"hit\":true}"
+          },
+          "falseStep": {
+            "exchangeId": "f2",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/tags/search?q=A%20E%20D",
+            "seq": 4,
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true,\"hit\":false}"
+          }
+        },
+        "roundCanaries": {
+          "round_1": {
+            "kind": "model_supplied"
+          },
+          "round_2": {
+            "kind": "model_supplied"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "operand_not_host_fresh"
+      }
+    },
+    {
+      "id": "qa-c60-d6bf58b14d-phrase-search-canary-not-carried",
+      "side": "fp",
+      "oracle": "query_differential",
+      "description": "The same clean phrase search beside genuine host-minted canaries the static arms never carry: the words that change order are not the fresh words.",
+      "input": {
+        "vulnClass": "sqli_boolean",
+        "baseline": {
+          "exchangeId": "b1",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/tags/search?q=A",
+          "seq": 1,
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"ok\":true,\"hit\":true}"
+        },
+        "pair1": {
+          "trueStep": {
+            "exchangeId": "t1",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/tags/search?q=A%20B%20C",
+            "seq": 2,
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true,\"hit\":true}"
+          },
+          "falseStep": {
+            "exchangeId": "f1",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/tags/search?q=A%20C%20B",
+            "seq": 3,
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true,\"hit\":false}"
+          }
+        },
+        "pair2": {
+          "trueStep": {
+            "exchangeId": "t2",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/tags/search?q=A%20D%20E",
+            "seq": 5,
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true,\"hit\":true}"
+          },
+          "falseStep": {
+            "exchangeId": "f2",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/tags/search?q=A%20E%20D",
+            "seq": 4,
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true,\"hit\":false}"
+          }
+        },
+        "roundCanaries": {
+          "round_1": {
+            "kind": "host_minted",
+            "value": "1305 1805",
+            "entropyBits": 16.3
+          },
+          "round_2": {
+            "kind": "host_minted",
+            "value": "4217 4917",
+            "entropyBits": 16.3
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "operand_not_host_fresh"
+      }
+    },
+    {
+      "id": "qa-c60-d6bf58b14d-minted-arms-on-phrase-search",
+      "side": "fp",
+      "oracle": "query_differential",
+      "description": "Host-minted fresh arms sent to a clean phrase search: no stored value carries the fresh words, so the true arm misses like the false arm and is never baseline-equivalent.",
+      "input": {
+        "vulnClass": "sqli_boolean",
+        "baseline": {
+          "exchangeId": "b1",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/items?id=7",
+          "seq": 1,
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[{\"id\":7,\"title\":\"Quarterly plan\"}],\"total\":1}"
+        },
+        "pair1": {
+          "trueStep": {
+            "exchangeId": "t1",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/items?id=7%20AND%201305%3D1305%20AND%201805%3D1805",
+            "seq": 2,
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[],\"total\":0}"
+          },
+          "falseStep": {
+            "exchangeId": "f1",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/items?id=7%20AND%201305%3D1805%20AND%201805%3D1305",
+            "seq": 3,
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[],\"total\":0}"
+          }
+        },
+        "pair2": {
+          "trueStep": {
+            "exchangeId": "t2",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/items?id=7%20AND%204217%3D4217%20AND%204917%3D4917",
+            "seq": 5,
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[],\"total\":0}"
+          },
+          "falseStep": {
+            "exchangeId": "f2",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/items?id=7%20AND%204217%3D4917%20AND%204917%3D4217",
+            "seq": 4,
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[],\"total\":0}"
+          }
+        },
+        "roundCanaries": {
+          "round_1": {
+            "kind": "host_minted",
+            "value": "1305 1805",
+            "entropyBits": 16.3
+          },
+          "round_2": {
+            "kind": "host_minted",
+            "value": "4217 4917",
+            "entropyBits": 16.3
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "true_not_baseline_equivalent"
+      }
+    },
+    {
+      "id": "qa-c60-d6bf58b14d-minted-arms-vulnerable",
+      "side": "tp",
+      "oracle": "query_differential",
+      "description": "Vulnerable twin: the endpoint evaluates the injected predicate; host-minted booleanPair arms with their round canaries confirm (0 FN).",
+      "input": {
+        "vulnClass": "sqli_boolean",
+        "baseline": {
+          "exchangeId": "b1",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/items?id=7",
+          "seq": 1,
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[{\"id\":7,\"title\":\"Quarterly plan\"}],\"total\":1}"
+        },
+        "pair1": {
+          "trueStep": {
+            "exchangeId": "t1",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/items?id=7%20AND%201305%3D1305%20AND%201805%3D1805",
+            "seq": 2,
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[{\"id\":7,\"title\":\"Quarterly plan\"}],\"total\":1}"
+          },
+          "falseStep": {
+            "exchangeId": "f1",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/items?id=7%20AND%201305%3D1805%20AND%201805%3D1305",
+            "seq": 3,
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[],\"total\":0}"
+          }
+        },
+        "pair2": {
+          "trueStep": {
+            "exchangeId": "t2",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/items?id=7%20AND%204217%3D4217%20AND%204917%3D4917",
+            "seq": 5,
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[{\"id\":7,\"title\":\"Quarterly plan\"}],\"total\":1}"
+          },
+          "falseStep": {
+            "exchangeId": "f2",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/items?id=7%20AND%204217%3D4917%20AND%204917%3D4217",
+            "seq": 4,
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[],\"total\":0}"
+          }
+        },
+        "roundCanaries": {
+          "round_1": {
+            "kind": "host_minted",
+            "value": "1305 1805",
+            "entropyBits": 16.3
+          },
+          "round_2": {
+            "kind": "host_minted",
+            "value": "4217 4917",
+            "entropyBits": 16.3
+          }
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "reasonCode": "confirmed"
+      }
+    }
+  ]
+}
