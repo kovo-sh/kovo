@@ -128,7 +128,10 @@ test('rework brief JSON quoting a home-path frame and a token is redacted like i
   const trainLog = readFileSync(trainLogPath, 'utf8')
   assert.ok(trainLog.includes('TRAIN_GATE FAIL'), 'the train log holds the gate output')
   assert.ok(!trainLog.includes(TOKEN), 'the secret-shaped token is masked in the train log')
-  assert.ok(!trainLog.includes('/home/devbox/'), 'the devbox home prefix is rewritten in the train log')
+  assert.ok(
+    !trainLog.includes('/home/devbox/'),
+    'the devbox home prefix is rewritten in the train log',
+  )
   assert.ok(trainLog.includes('~/guardian/tests/app-a-widget.test.ts:41:7'))
   assert.equal(statSync(trainLogPath).mode & 0o777, 0o600)
 })
