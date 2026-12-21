@@ -28,6 +28,7 @@ import { computeV9RunHardStop } from '../src/server/engine/live-adapters.ts'
 import { projectReposDir } from '../src/server/remediation/github-connector.ts'
 import { assertLocalLabAllowed, getSharedLabRunner, LabRunner } from '../src/server/lab-runner.ts'
 import { acquireScanFsSentinel, type ScanFsSentinel } from '../src/server/runtime/lab/lab-fs-sentinel-handoff.ts'
+import { LAB_SENSORS_FILE_ENV, openLabSensorsHandoff, type LabSensorsHandoff } from '../src/server/runtime/lab/lab-sensors-handoff.ts'
 import { createProjectPersona } from '../src/server/boundary/custody/vault.ts'
 import { exportReportMarkdown } from '../src/server/report-export.ts'
 import { exportReportSarif } from '../src/server/sarif-export.ts'
@@ -446,6 +447,7 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
   let auditorRunId: string | null = null
   let provisionedRunId: string | null = null
   let scanSentinel: ScanFsSentinel | undefined
+  let sensorsHandoff: LabSensorsHandoff = { kind: 'unset' }
   // `kill -USR2 <pid>`: one structured stderr diagnostic (run id, stage, phase, handles, JS stack); never exits.
   const diag: CliDiagnosticState = { runId: null, stage: 'setup', runPhase: null, runStatus: null }
   const uninstallSignalReport = installCliSignalReport(diag)
@@ -460,6 +462,13 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
       bootLab: shouldBootLab, origins: validatedOrigins, baseDir: tmpdir(), env: process.env, runner: labRunner,
     })
     if (scanSentinel.refused) console.error(`[kovo] FS sentinel hand-off refused (${scanSentinel.refused}).`)
+    // External `--local-lab --origin` stack: its SMTP / webhook sinks bind host-side from a 0600 descriptor hand-off.
+    const attachOrigin = opts.localLab && validatedOrigins.length > 0 && !shouldBootLab && !opts.seedManifestDir
+    if (!attachOrigin && process.env[LAB_SENSORS_FILE_ENV]?.trim())
+      throw new Error(`${LAB_SENSORS_FILE_ENV} needs --local-lab --origin <url> without --seed-manifest or a booted lab.`)
+    sensorsHandoff = await openLabSensorsHandoff({
+      origins: validatedOrigins, env: process.env, workBaseDir: dataDir, signal: AbortSignal.timeout(discoveryMs),
+    })
     const labPort = opts.labPort ?? CLI_DEFAULT_LAB_PORT
     const labBoot = resolveOperatorLabBoot({}, opts.timeoutSec * 1000)
     const labConfig = {
@@ -549,6 +558,7 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
       workerMaxTurns: defaultWorkerMaxTurns,
     })
     scanSentinel.attach(runId)
+    if (sensorsHandoff.kind === 'opened') await labRunner.bindExternalServices(runId, sensorsHandoff.binding)
     if (labHandle) labRunner.adoptLabTarget(runId, labHandle.runId) // `kovo.targetLogs` reads the CLI-booted lab directly
     diag.runId = runId
     diag.stage = 'scan'
@@ -684,6 +694,7 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
     if (auditorRunId) disarmRunCodeAuditorBackend(auditorRunId)
     if (provisionedRunId) forgetLabProvisioning(provisionedRunId)
     await closeLabSeed().catch(warnRecoveryFailure('Seed fixture restore'))
+    if (sensorsHandoff.kind === 'opened') await sensorsHandoff.close().catch(warnRecoveryFailure('Lab sensors close'))
     await engine.stop().catch(() => undefined)
     await labRunner.stopAll().catch(() => undefined)
     scanSentinel?.release()
