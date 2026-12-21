@@ -12,6 +12,7 @@
  * immediately applied to a path literal: `app.get("/x"`, `#[get("/x")]`, `@GetMapping("/x")`, `Route::post('/x'`,
  * `get '/x'`), bare path-literal call arguments (`HandleFunc("/x"`) (no directory-name vocabulary).
  */
+import { isHttpOperationMethodKey } from '../http/openapi-document.ts'
 import { resolveDataAccessObligationScanBudgets } from '../../run-safety-budgets.ts'
 import type { DataAccessObligationScanBudgets } from '../../run-safety-budgets.ts'
 
@@ -148,18 +149,13 @@ const POLYGLOT_EXTRA_SKIP_DIRS: ReadonlySet<string> = new Set(
   Object.keys(POLYGLOT_EXTRA_SKIP_DIR_TABLE),
 )
 
-/** HTTP-method tokens (case-insensitive, optionally `*Mapping`) that register a route when applied to a path literal. */
-const ROUTE_METHOD_TOKENS: Readonly<Record<string, true>> = {
-  get: true,
-  post: true,
-  put: true,
-  patch: true,
-  delete: true,
-  head: true,
-  options: true,
-  any: true,
-  all: true,
-}
+/**
+ * Route registration words (case-insensitive, optionally `*Mapping`): every HTTP operation method of the shared
+ * `isHttpOperationMethodKey` table (incl. `trace` / `query`) plus the every-method wildcards `any` / `all`.
+ */
+const ROUTE_WILDCARD_METHOD_TOKENS: Readonly<Record<string, true>> = { any: true, all: true }
+const isRouteMethodToken = (word: string): boolean =>
+  isHttpOperationMethodKey(word) || Object.hasOwn(ROUTE_WILDCARD_METHOD_TOKENS, word)
 const MAPPING_SUFFIX = 'mapping'
 
 const isSpace = (ch: string): boolean => ch !== '' && ch.trim() === ''
@@ -168,8 +164,14 @@ const isAsciiDigit = (ch: string): boolean => ch >= '0' && ch <= '9'
 const isIdentStart = (ch: string): boolean => isAsciiLetter(ch) || ch === '_'
 const isWordChar = (ch: string): boolean => isIdentStart(ch) || isAsciiDigit(ch)
 const isQuote = (ch: string): boolean => ch === '"' || ch === "'" || ch === '`'
-/** Path-literal body characters after the leading `/` (`\w`, `-`, `.`, `:`, `{}`, `<>`, `[]`, `*`, `/`). */
-const isPathLiteralChar = (ch: string): boolean => isWordChar(ch) || '-.:{}<>[]*/'.includes(ch)
+/**
+ * Path-literal body characters after the leading `/`: the RFC 3986 path / query characters (unreserved, sub-delims,
+ * `:` `@` `/` `%` `?` `#`) plus the route-template punctuation routers carry (`{}` `<>` `[]` `|` `^` `\\`), so an
+ * optional parameter (`/users/{id?}`, `/users/:id?`), a constrained one (`/:id(\\d+)`) or an interpolated one
+ * (`/users/#{id}`) is never dropped from the frontier. Whitespace and quotes still end the literal.
+ */
+const PATH_LITERAL_PUNCTUATION = "-._~!$&()*+,;=:@/%?#{}<>[]|^\\"
+const isPathLiteralChar = (ch: string): boolean => isWordChar(ch) || PATH_LITERAL_PUNCTUATION.includes(ch)
 
 interface PathLiteral {
   /** Index of the opening quote. */
@@ -236,7 +238,7 @@ function routeRegistrationStart(text: string, open: number): number {
   if (wordStart > i) return -1
   const word = text.slice(wordStart, i + 1).toLowerCase()
   const method = word.endsWith(MAPPING_SUFFIX) ? word.slice(0, -MAPPING_SUFFIX.length) : ''
-  return Object.hasOwn(ROUTE_METHOD_TOKENS, word) || Object.hasOwn(ROUTE_METHOD_TOKENS, method)
+  return isRouteMethodToken(word) || (method !== '' && isRouteMethodToken(method))
     ? wordStart
     : -1
 }

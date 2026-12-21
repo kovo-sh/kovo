@@ -70,7 +70,17 @@ export type StaticWorkspaceWalkStats =
       readonly enumerationCapped: boolean
       /** Cause-coded counts of directories, entries, or `.gitignore` files the enumeration could not read. */
       readonly unreadable: Readonly<Record<string, number>>
+      /** Eligible files over `maxFileBytes`: never listed nor cached (a per-file ceiling hit, never a silent drop). */
+      readonly oversizeSkipped: number
+      /**
+       * Cause-coded counts of selected `retainSource` files absent from `sourceByPath` (`total_bytes`: the cumulative
+       * byte budget was spent; `unreadable`: the safe read refused it), so a consumer's dropped operations are visible.
+       */
+      readonly retainedUncached: Readonly<Record<RetainedUncachedCause, number>>
     }
+
+/** Why a selected `retainSource` file is missing from the source cache. */
+type RetainedUncachedCause = 'total_bytes' | 'unreadable'
 
 export interface StaticWorkspaceSnapshot {
   readonly reposDir: string
@@ -241,6 +251,8 @@ function collectWorkspaceSnapshotInputs(
   const inferredMountedRepos = new Set<string>()
   let filesScanned = 0
   let bytesRead = 0
+  let oversizeSkipped = 0
+  const retainedUncached: Record<RetainedUncachedCause, number> = { total_bytes: 0, unreadable: 0 }
 
   const checkAbort = () => {
     if (options.signal?.aborted) throw new UntrustedComputeAbortedError()
@@ -259,7 +271,12 @@ function collectWorkspaceSnapshotInputs(
       }
       return true
     },
-    includeFile: (_name, rel, size) => !isSecretWorkspacePath(rel) && size <= maxFileBytes,
+    includeFile: (_name, rel, size) => {
+      if (isSecretWorkspacePath(rel)) return false
+      if (size <= maxFileBytes) return true
+      oversizeSkipped += 1
+      return false
+    },
   })
   const selection = selectWorkspaceFiles(enumerated.entries, maxFiles)
 
@@ -269,15 +286,23 @@ function collectWorkspaceSnapshotInputs(
     filesScanned += 1
 
     // Listed but not cached (another parser family, or over the byte budget): a content sniff alone keeps binaries out.
-    if (!options.retainSource(rel) || bytesRead + entry.size > maxTotalBytes) {
+    const retained = options.retainSource(rel)
+    if (!retained || bytesRead + entry.size > maxTotalBytes) {
+      if (retained) retainedUncached.total_bytes += 1
       if (sniffsAsText(full)) files.push(rel)
       continue
     }
 
     const read = readSafeUtf8RegularFile(full, maxFileBytes)
-    if (read === null) continue
+    if (read === null) {
+      retainedUncached.unreadable += 1
+      continue
+    }
     files.push(rel)
-    if (bytesRead + read.bytes > maxTotalBytes) continue
+    if (bytesRead + read.bytes > maxTotalBytes) {
+      retainedUncached.total_bytes += 1
+      continue
+    }
     bytesRead += read.bytes
     sourceEntries.push([rel, read.content])
   }
@@ -306,6 +331,8 @@ function collectWorkspaceSnapshotInputs(
         maxFiles,
         enumerationCapped: enumerated.enumerationCapped,
         unreadable: Object.freeze({ ...enumerated.unreadable }),
+        oversizeSkipped,
+        retainedUncached: Object.freeze(retainedUncached),
       } as const),
     },
   }
