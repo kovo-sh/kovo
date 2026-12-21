@@ -329,7 +329,7 @@ test('kovo inspect <query> --json: real-process JSON contract, zero file mutatio
   assert.equal(exported.stdout, '')
   assert.match(
     exported.stderr,
-    /unknown subcommand "export" \(expected summary\|timeline\|turn\|tool-call\|why\|exchange\|diff\|serve\)/,
+    /unknown subcommand "export" \(expected runs\|summary\|timeline\|turn\|tool-call\|why\|exchange\|diff\|serve\)/,
   )
 
   assert.deepEqual(fileStates(f.dataDir), before, 'inspect queries never write the data dir')
@@ -485,7 +485,7 @@ test('kovo inspect serve: 127.0.0.1-only read-only API with capabilities and in-
     path: overlayPath,
     keys: Object.keys(ANNOTATION),
   })
-  assert.deepEqual(capsBody.scratch, { kind: 'scratch', dir: f.scratchDir })
+  assert.deepEqual(capsBody.scratch, { kind: 'scratch', roots: [f.scratchDir] })
 
   const page = await rawGet(url, '/', host)
   assert.equal(page.status, 200)

@@ -31,10 +31,10 @@ it('the real explore call sidecar links tool_call rounds and marks relayed round
   writeFileSync(join(scratch.exploreDir, 'r1-e1.meta.json'), JSON.stringify({ exchangeId: 'ex-1' }))
   writeFileSync(join(scratch.exploreDir, 'r2-e1.meta.json'), JSON.stringify({ exchangeId: 'ex-2' }))
 
-  const joins = readScratchJoins({ kind: 'scratch', dir })
+  const joins = readScratchJoins({ kind: 'scratch', roots: [dir] })
   assert.deepEqual(joins.rounds, [
-    { kind: 'linked', round: 1, toolCallId: 'call-7', exchangeIds: ['ex-1'] },
-    { kind: 'relayed', round: 2, exchangeIds: ['ex-2'] },
+    { kind: 'linked', scratchRoot: dir, round: 1, toolCallId: 'call-7', exchangeIds: ['ex-1'] },
+    { kind: 'relayed', scratchRoot: dir, round: 2, exchangeIds: ['ex-2'] },
   ])
   const call = joinToolCall({ kind: 'absent', path: '' }, joins, 'call-7')
   assert.deepEqual(

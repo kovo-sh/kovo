@@ -19,9 +19,12 @@ import type {
   ExchangeRecord,
   JsonColumn,
   Lookup,
+  RunListing,
   RunSummary,
   RunWorker,
   TimelineEvent,
+  TimelineFilter,
+  WhyFilter,
 } from './types.ts'
 
 /** Host path of a data dir's run DB. */
@@ -74,6 +77,24 @@ const countOf = (db: DatabaseSync, table: string, runId: string): number =>
     ? int((db.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE run_id = ?`).get(runId) as Row).n)
     : 0
 
+/** Every run of the data dir, newest first (`created_at` desc, id desc as the tiebreak). */
+export function readRuns(db: DatabaseSync): RunListing[] {
+  if (!hasTable(db, 'runs')) return []
+  const rows = db
+    .prepare('SELECT id, status, phase, goal, created_at FROM runs ORDER BY created_at DESC, id DESC')
+    .all() as Row[]
+  return rows.map(r => ({
+    runId: text(r.id),
+    status: text(r.status),
+    phase: text(r.phase),
+    goal: text(r.goal),
+    createdAt: int(r.created_at),
+  }))
+}
+
+/** SQLite `LIMIT` operand: `-1` is SQLite's "no limit". */
+const sqlLimit = (limit: number | null): number => limit ?? -1
+
 export function readRunWorkers(db: DatabaseSync, runId: string): RunWorker[] {
   const rows = db
     .prepare(`SELECT id, session_id, title, phase, status, turns_used, requests_used, created_at
@@ -120,13 +141,27 @@ export function readRunSummary(db: DatabaseSync, runId: string): Lookup<RunSumma
   }
 }
 
-/** Every event of the run in insertion order, detail verbatim. */
-export function readTimeline(db: DatabaseSync, runId: string): TimelineEvent[] {
+/** The run's events in insertion order (detail verbatim), filtered in SQL by `filter`. */
+export function readTimeline(
+  db: DatabaseSync,
+  runId: string,
+  filter: TimelineFilter,
+): TimelineEvent[] {
+  const where = ['run_id = ?']
+  const params: Array<string | number> = [runId]
+  if (filter.kind !== null) {
+    where.push('kind = ?')
+    params.push(filter.kind)
+  }
+  if (filter.afterId !== null) {
+    where.push('id > ?')
+    params.push(filter.afterId)
+  }
   const rows = db
     .prepare(
-      'SELECT id, kind, message, detail, created_at FROM events WHERE run_id = ? ORDER BY id',
+      `SELECT id, kind, message, detail, created_at FROM events WHERE ${where.join(' AND ')} ORDER BY id LIMIT ?`,
     )
-    .all(runId) as Row[]
+    .all(...params, sqlLimit(filter.limit)) as Row[]
   return rows.map(r => ({
     id: int(r.id),
     kind: text(r.kind),
@@ -172,17 +207,38 @@ export function readExchange(
 /**
  * The run's kernel-input snapshots in attempt order, decoded exactly as `scripts/kovo-why.ts` does
  * (`readKernelInputSnapshot` over the run's `kis_exchanges` resolver); rows it refuses are counted as `invalid`.
+ * `filter` selects rows in SQL (`oracle` exact, `op_id` substring, first `limit`) before any row is decoded;
+ * `matchedRows` counts every row the oracle / op constraints match, before `limit`.
  */
 export function readKisSnapshots(
   db: DatabaseSync,
   runId: string,
-): { snapshots: KernelInputSnapshotV1[]; invalid: number } {
-  if (!hasTable(db, 'kernel_input_snapshots')) return { snapshots: [], invalid: 0 }
+  filter: WhyFilter,
+): { snapshots: KernelInputSnapshotV1[]; invalid: number; matchedRows: number } {
+  if (!hasTable(db, 'kernel_input_snapshots')) return { snapshots: [], invalid: 0, matchedRows: 0 }
+  const where = ['run_id = ?']
+  const params: string[] = [runId]
+  if (filter.oracle !== null) {
+    where.push('oracle = ?')
+    params.push(filter.oracle)
+  }
+  if (filter.opSubstring !== null) {
+    where.push('instr(op_id, ?) > 0')
+    params.push(filter.opSubstring)
+  }
+  const clause = where.join(' AND ')
+  const matchedRows = int(
+    (
+      db
+        .prepare(`SELECT COUNT(*) AS n FROM kernel_input_snapshots WHERE ${clause}`)
+        .get(...params) as Row
+    ).n,
+  )
   const rows = db
     .prepare(
-      'SELECT snapshot_json AS j FROM kernel_input_snapshots WHERE run_id = ? ORDER BY attempt_index',
+      `SELECT snapshot_json AS j FROM kernel_input_snapshots WHERE ${clause} ORDER BY attempt_index LIMIT ?`,
     )
-    .all(runId) as Row[]
+    .all(...params, sqlLimit(filter.limit)) as Row[]
   const exchanges = sqliteKisExchangeResolvers(db)(runId)
   const snapshots: KernelInputSnapshotV1[] = []
   let invalid = 0
@@ -191,7 +247,7 @@ export function readKisSnapshots(
     if (read.ok) snapshots.push(read.snapshot)
     else invalid++
   }
-  return { snapshots, invalid }
+  return { snapshots, invalid, matchedRows }
 }
 
 // ------------------------------------------------------------------------------------------------

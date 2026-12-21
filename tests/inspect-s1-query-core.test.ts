@@ -318,6 +318,7 @@ interface Harness {
   readonly dir: string
   readonly dataDir: string
   readonly scratch: ScratchScope
+  readonly scratchDir: string
   readonly runId: string
   readonly workerId: string
   readonly sessionId: NonNullable<ReturnType<typeof parseSessionId>>
@@ -383,7 +384,8 @@ function harness(t: { after(fn: () => void): void }): Harness {
   return {
     dir,
     dataDir,
-    scratch: { kind: 'scratch', dir: scratchDir },
+    scratch: { kind: 'scratch', roots: [scratchDir] },
+    scratchDir,
     runId,
     workerId,
     sessionId,
@@ -469,7 +471,7 @@ test('readWorkerSession delegates to session-query and keeps its clipped, redact
 
 test('why: SessionQuery.why matches scripts/kovo-why.ts --json and a direct analyzeCounterfactuals call', async t => {
   const h = harness(t)
-  const why = createSessionQuery(h.dataDir).why(h.runId)
+  const why = createSessionQuery(h.dataDir).why(h.runId, { oracle: null, opSubstring: null, limit: null })
   assert.equal(why.snapshots, 4)
   assert.equal(why.invalidSnapshots, 0)
   assert.equal(why.analysis.totalRejected, 3)
@@ -519,16 +521,24 @@ test('joins: call / visit sidecars resolve fully when present and fall back when
   const exA = sq.exchange(h.runId, 'ex-a', h.scratch)
   assert.equal(exA.record.kind, 'found')
   assert.deepEqual(exA.rounds, [
-    { kind: 'linked', round: 1, toolCallId: 'call-1', exchangeIds: ['ex-a', 'ex-b'] },
+    {
+      kind: 'linked',
+      scratchRoot: h.scratchDir,
+      round: 1,
+      toolCallId: 'call-1',
+      exchangeIds: ['ex-a', 'ex-b'],
+    },
   ])
   assert.deepEqual(exA.visits, [
-    { kind: 'linked', visitId: 'v1', frames: 2, exchangeIds: ['ex-a'] },
+    { kind: 'linked', scratchRoot: h.scratchDir, visitId: 'v1', frames: 2, exchangeIds: ['ex-a'] },
   ])
 
   // r2 has no call sidecar: the round still resolves to its archived exchange.
   const exC = sq.exchange(h.runId, 'ex-c', h.scratch)
   assert.equal(exC.record.kind, 'not_found')
-  assert.deepEqual(exC.rounds, [{ kind: 'call_sidecar_absent', round: 2, exchangeIds: ['ex-c'] }])
+  assert.deepEqual(exC.rounds, [
+    { kind: 'call_sidecar_absent', scratchRoot: h.scratchDir, round: 2, exchangeIds: ['ex-c'] },
+  ])
   assert.deepEqual(exC.visits, [])
 
   const call = sq.toolCall(h.sessionId, h.scratch, 'call-1')
@@ -547,6 +557,7 @@ test('joins: call / visit sidecars resolve fully when present and fall back when
   assert.deepEqual(sq.exchange(h.runId, 'ex-d', h.scratch).rounds, [
     {
       kind: 'call_sidecar_invalid',
+      scratchRoot: h.scratchDir,
       round: 3,
       exchangeIds: ['ex-d'],
       reason: 'missing sessionId',
@@ -555,13 +566,12 @@ test('joins: call / visit sidecars resolve fully when present and fall back when
   assert.deepEqual(sq.toolCall(h.sessionId, h.scratch, 'call-2').rounds, [])
 
   // Visit without a meta sidecar falls back to its frame count; DB-only scope reads no scratch.
-  assert.equal(h.scratch.kind, 'scratch')
-  const scratchDir = h.scratch.kind === 'scratch' ? h.scratch.dir : ''
+  const scratchDir = h.scratchDir
   rmSync(join(scratchDir, 'browser', 'v1.meta.json'))
   rmSync(join(scratchDir, 'exchanges', 'r1.call.json'))
   const fallback = sq.exchange(h.runId, 'ex-a', h.scratch)
   assert.deepEqual(fallback.rounds, [
-    { kind: 'call_sidecar_absent', round: 1, exchangeIds: ['ex-a', 'ex-b'] },
+    { kind: 'call_sidecar_absent', scratchRoot: scratchDir, round: 1, exchangeIds: ['ex-a', 'ex-b'] },
   ])
   assert.deepEqual(fallback.visits, [])
   const noCall = sq.toolCall(h.sessionId, h.scratch, 'call-1')
@@ -606,15 +616,21 @@ test('writer -> reader: real explore + browser sidecar writers resolve through S
   const relayedVisit = openBrowserScratchVisit(target, { scrub: text => text })
   relayedVisit.close(['ex-b'])
 
-  const scope: ScratchScope = { kind: 'scratch', dir: scratchDir }
+  const scope: ScratchScope = { kind: 'scratch', roots: [scratchDir] }
   const sq = createSessionQuery(h.dataDir)
   const ex = sq.exchange(h.runId, 'ex-a', scope)
   assert.equal(ex.record.kind, 'found')
   assert.deepEqual(ex.rounds, [
-    { kind: 'linked', round: 1, toolCallId: 'call-1', exchangeIds: ['ex-a'] },
+    { kind: 'linked', scratchRoot: scratchDir, round: 1, toolCallId: 'call-1', exchangeIds: ['ex-a'] },
   ])
   assert.deepEqual(ex.visits, [
-    { kind: 'linked', visitId: linkedVisit.visitId, frames: 0, exchangeIds: ['ex-a'] },
+    {
+      kind: 'linked',
+      scratchRoot: scratchDir,
+      visitId: linkedVisit.visitId,
+      frames: 0,
+      exchangeIds: ['ex-a'],
+    },
   ])
 
   const call = sq.toolCall(h.sessionId, scope, 'call-1')
@@ -630,7 +646,7 @@ test('writer -> reader: real explore + browser sidecar writers resolve through S
   )
   // The relayed round (no provider call id) attributes neither itself nor its visit to any tool call.
   assert.deepEqual(sq.exchange(h.runId, 'ex-b', scope).rounds, [
-    { kind: 'relayed', round: 2, exchangeIds: ['ex-b'] },
+    { kind: 'relayed', scratchRoot: scratchDir, round: 2, exchangeIds: ['ex-b'] },
   ])
   const unknown = sq.toolCall(h.sessionId, scope, 'call-unknown')
   assert.deepEqual([unknown.turn.kind, unknown.rounds, unknown.visits], ['not_found', [], []])
@@ -650,7 +666,7 @@ test('summary / timeline / diff read the run DB verbatim', t => {
     assert.deepEqual(summary.value.counts.kisByOutcome, { confirmed: 1, rejected: 3 })
   }
   assert.equal(sq.summary('no-such-run').kind, 'not_found')
-  const timeline = sq.timeline(h.runId)
+  const timeline = sq.timeline(h.runId, { kind: null, afterId: null, limit: null })
   assert.deepEqual(
     timeline.map(e => e.id),
     [...timeline.map(e => e.id)].sort((a, b) => a - b),
@@ -690,10 +706,10 @@ test('read-only: no query creates -wal / -shm files or changes either SQLite fil
   sq.turn(h.sessionId, 1)
   sq.toolCall(h.sessionId, h.scratch, 'call-1')
   sq.summary(h.runId)
-  sq.timeline(h.runId)
+  sq.timeline(h.runId, { kind: null, afterId: null, limit: null })
   sq.exchange(h.runId, 'ex-a', h.scratch)
   sq.diff(h.runId, 'ex-a', 'ex-b')
-  sq.why(h.runId)
+  sq.why(h.runId, { oracle: null, opSubstring: null, limit: null })
   assert.deepEqual(listing(), before)
   assert.deepEqual([statSync(sessionPath).mtimeMs, statSync(runPath).mtimeMs], mtimes)
 })

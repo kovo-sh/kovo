@@ -13,18 +13,21 @@ import {
   readScratchJoins,
   whyForRun,
 } from './joins.ts'
-import { readExchange, readRunSummary, readTimeline, withRunDb } from './run-db.ts'
+import { readExchange, readRuns, readRunSummary, readTimeline, withRunDb } from './run-db.ts'
 import { readSessionDb } from './session-db.ts'
 import type {
   ExchangeDiff,
   ExchangeJoin,
   Lookup,
+  RunListing,
   RunSummary,
   ScratchScope,
   SessionRead,
   TimelineEvent,
+  TimelineFilter,
   ToolCallJoin,
   TurnLookup,
+  WhyFilter,
   WhyResult,
 } from './types.ts'
 
@@ -32,8 +35,11 @@ export type * from './types.ts'
 export { SessionDbUnreadableError } from './session-db.ts'
 
 export interface SessionQuery {
+  /** Every run of the data dir, newest first (`kovo inspect runs`, `/api/inspect/runs`). */
+  runs(): RunListing[]
   summary(runId: string): Lookup<RunSummary>
-  timeline(runId: string): TimelineEvent[]
+  /** The run's events in insertion order, filtered in SQL (`kind`, exclusive `afterId`, first `limit`). */
+  timeline(runId: string, filter: TimelineFilter): TimelineEvent[]
   /** Every turn of one worker session, unclipped. */
   session(sessionId: SessionId): SessionRead
   /** Turn `turn` (1-based, commit order) of one worker session. */
@@ -47,15 +53,19 @@ export interface SessionQuery {
   exchange(runId: string, exchangeId: string, scratch: ScratchScope): ExchangeJoin
   /** Field-level differential `a` -> `b`; `not_found` names the first id that does not resolve. */
   diff(runId: string, a: string, b: string): Lookup<ExchangeDiff>
-  /** Counterfactual `why` over the run's kernel-input snapshots (`scripts/kovo-why.ts` semantics). */
-  why(runId: string): WhyResult
+  /**
+   * Counterfactual `why` over the run's kernel-input snapshots (`scripts/kovo-why.ts` semantics), restricted to the rows
+   * `filter` selects BEFORE any counterfactual evaluation runs.
+   */
+  why(runId: string, filter: WhyFilter): WhyResult
 }
 
 export function createSessionQuery(dataDir: string): SessionQuery {
   const session = (sessionId: SessionId): SessionRead => readSessionDb(dataDir, sessionId)
   return {
+    runs: () => withRunDb(dataDir, readRuns),
     summary: runId => withRunDb(dataDir, db => readRunSummary(db, runId)),
-    timeline: runId => withRunDb(dataDir, db => readTimeline(db, runId)),
+    timeline: (runId, filter) => withRunDb(dataDir, db => readTimeline(db, runId, filter)),
     session,
     turn(sessionId, turn) {
       const read = session(sessionId)
@@ -80,6 +90,6 @@ export function createSessionQuery(dataDir: string): SessionQuery {
           ? rb
           : { kind: 'found', value: diffExchanges(ra.value, rb.value) }
       }),
-    why: runId => withRunDb(dataDir, db => whyForRun(db, runId)),
+    why: (runId, filter) => withRunDb(dataDir, db => whyForRun(db, runId, filter)),
   }
 }
