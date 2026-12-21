@@ -4,7 +4,9 @@
  * non-authz custody kernel. The script's own return value is never consulted.
  */
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
+import { unicodeTokens } from '../../core/text/unicode-tokens.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
+import type { QuotientCanary } from '../../kernel/causal/effects/observational-quotient-effect.ts'
 import type { QueryDiffVulnClass } from '../../kernel/oracles/query-differential.ts'
 import {
   dispatchNonAuthzCustody,
@@ -32,6 +34,41 @@ const QUERY_DIFF_CLASSES = {
   sqli_error: true,
   nosqli: true,
 } as const satisfies Record<QueryDiffVulnClass, true>
+
+/**
+ * Entropy of one host `booleanPair` draw (`buildBooleanPairChallengeBase`: operands `lead x tail` / `lead y tail` over
+ * lead 1-9, x 0-9, y != x, a two-digit tail = 81,000 equiprobable draws).
+ */
+const BOOLEAN_PAIR_DRAW_BITS = Math.log2(9 * 10 * 9 * 100)
+const MODEL_SUPPLIED: QuotientCanary = Object.freeze({ kind: 'model_supplied' })
+
+/** The words whose position differs between a minted true / false operand (`a a b b` / `a b b a` -> `a b`). */
+function mintedCanary(trueText: string, falseText: string, entropyBits: number): QuotientCanary {
+  const [t, f] = [unicodeTokens(trueText), unicodeTokens(falseText)]
+  const words = t.length === f.length ? [...new Set(t.filter((w, i) => w !== f[i]))] : []
+  return words.length > 0
+    ? { kind: 'host_minted', value: words.join(' '), entropyBits }
+    : MODEL_SUPPLIED
+}
+
+/**
+ * QA-C60-D6BF58B14D: a round's canary is the host record whose minted handles its true / false arms carry (the latest
+ * such mint: replays mint fresh records); arms carrying no host record are `model_supplied`, which the kernel rejects.
+ */
+function roundCanaryOf(
+  state: RoundState,
+  t: RecordedRoundExchange,
+  f: RecordedRoundExchange,
+): QuotientCanary {
+  const carries = (e: RecordedRoundExchange, ...hs: string[]) =>
+    hs.some(h => e.usedHandles.includes(h))
+  const bp = state.booleanPairs.findLast(r => carries(t, r.trueHandle) && carries(f, r.falseHandle))
+  if (bp) return mintedCanary(bp.pair.trueSuffix, bp.pair.falseSuffix, BOOLEAN_PAIR_DRAW_BITS)
+  const ops = state.booleanOperands.findLast(
+    r => carries(t, r.aHandle, r.bEqualHandle) && carries(f, r.aHandle, r.bUnequalHandle),
+  )
+  return ops ? mintedCanary(ops.bEqualValue, ops.bUnequalValue, ops.entropyBits) : MODEL_SUPPLIED
+}
 
 export async function settleQueryDifferential(
   core: ProveHostCore,
@@ -70,7 +107,11 @@ export async function settleQueryDifferential(
   const settleArms = (arms: readonly RecordedRoundExchange[]): NonAuthzCustodyOutcome => {
     const [t1, f1, t2, f2] = arms.map(toOutcomeOracleExchange)
     const pair = (t: typeof t1, f: typeof f1) => ({ trueStep: t!, falseStep: f! })
-    const input = { vulnClass, baseline, pair1: pair(t1, f1), pair2: pair(t2, f2) }
+    const roundCanaries = {
+      round_1: roundCanaryOf(state, arms[0]!, arms[1]!),
+      round_2: roundCanaryOf(state, arms[2]!, arms[3]!),
+    }
+    const input = { vulnClass, baseline, pair1: pair(t1, f1), pair2: pair(t2, f2), roundCanaries }
     return dispatchNonAuthzCustody({ family: 'query_differential', input })
   }
   let arms = [trueEx, falseEx, pair2.trueEx, pair2.falseEx]

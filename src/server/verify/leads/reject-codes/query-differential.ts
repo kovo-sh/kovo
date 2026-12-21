@@ -9,6 +9,9 @@ export const QUERY_DIFFERENTIAL_REJECT_CODES: OracleRejectCodes = {
     same_request_repeats: 'flash_suppliable',
     // Arms carry different word-token multisets (a token search ranks them apart): re-mint a token-symmetric pair.
     operand_token_asymmetry: 'flash_suppliable',
+    // QA-C60-D6BF58B14D: a round's separating operands are not host-minted canaries: re-send with booleanPair /
+    // booleanOperands handles (the host replays its own fresh second pair).
+    operand_not_host_fresh: 'flash_suppliable',
     // QA-B5CBADA71 n3: a response that repeats a JSON key has two readings: missing evidence, never a refutation.
     response_duplicate_key: 'inconclusive',
   },

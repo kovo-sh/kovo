@@ -71,6 +71,8 @@ export interface BooleanOperandsMintRecord {
   readonly aValue: string
   readonly bEqualValue: string
   readonly bUnequalValue: string
+  /** Host-attested entropy of the two fresh words (the `query_differential` round canary, QA-C60-D6BF58B14D). */
+  readonly entropyBits: number
 }
 
 interface MaskedPart {
@@ -489,17 +491,28 @@ export function swapHandleMap(
   return pairs.reduce((out, [from, to]) => out.split(from).join(to), text)
 }
 
-/** `shape`: an earlier operand whose letter / digit layout this one copies (pattern-symmetric `x.y` / `y.x` arms). */
-function randomOperandValue(format: BooleanOperandFormat, shape?: string): string {
-  if (format === 'numeric') return String(randomInt(100_000, 999_999))
+/** A fresh operand word and the entropy (bits) of the draw that produced it. */
+interface FreshWord {
+  readonly value: string
+  readonly bits: number
+}
+
+/**
+ * `shape`: an earlier operand whose letter / digit layout this one copies (pattern-symmetric `x.y` / `y.x` arms).
+ * Bits count a uniform draw per position (a byte mod 10 / 26 / 36 loses under 0.01 bits a char; the sum is floored).
+ */
+function randomOperandValue(format: BooleanOperandFormat, shape?: string): FreshWord {
+  if (format === 'numeric') return { value: String(randomInt(100_000, 999_999)), bits: Math.log2(899_999) }
   const bytes = randomBytes(8)
   let out = ALNUM_LEAD[bytes[0]! % ALNUM_LEAD.length]!
+  let bits = Math.log2(ALNUM_LEAD.length)
   for (let i = 1; i < bytes.length; i += 1) {
     const alphabet =
       shape === undefined ? ALNUM_BODY : /\d/.test(shape[i] ?? '') ? '0123456789' : ALNUM_LEAD
     out += alphabet[bytes[i]! % alphabet.length]!
+    bits += Math.log2(alphabet.length)
   }
-  return out
+  return { value: out, bits }
 }
 
 /**
@@ -514,23 +527,24 @@ export function mintBooleanOperands(
   format: BooleanOperandFormat,
   mintHandle: (plaintext: string) => string,
 ): BooleanOperandsMintRecord {
-  const nextFresh = (exclude?: string): string => {
+  const nextFresh = (exclude?: string): FreshWord => {
     for (let i = 0; i < 64; i += 1) {
       const candidate = randomOperandValue(format, exclude)
-      if (candidate !== exclude && !usedPlaintexts.has(candidate)) {
-        usedPlaintexts.add(candidate)
+      if (candidate.value !== exclude && !usedPlaintexts.has(candidate.value)) {
+        usedPlaintexts.add(candidate.value)
         return candidate
       }
     }
-    const fallback =
+    const fallback: FreshWord =
       format === 'numeric'
-        ? String(randomInt(1_000_000, 9_999_999))
-        : `k${randomBytes(4).toString('hex')}`
-    usedPlaintexts.add(fallback)
+        ? { value: String(randomInt(1_000_000, 9_999_999)), bits: Math.log2(8_999_999) }
+        : { value: `k${randomBytes(4).toString('hex')}`, bits: 32 }
+    usedPlaintexts.add(fallback.value)
     return fallback
   }
-  const x = nextFresh()
-  const y = nextFresh(x)
+  const xw = nextFresh()
+  const yw = nextFresh(xw.value)
+  const [x, y] = [xw.value, yw.value]
   const aValue = `${x}.${y}`
   const bUnequalValue = `${y}.${x}`
   usedPlaintexts.add(aValue).add(bUnequalValue)
@@ -543,6 +557,7 @@ export function mintBooleanOperands(
     aValue,
     bEqualValue: aValue,
     bUnequalValue,
+    entropyBits: Math.floor(xw.bits + yw.bits),
   }
 }
 
