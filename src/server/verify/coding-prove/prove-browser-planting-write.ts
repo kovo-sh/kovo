@@ -15,7 +15,7 @@
 import { exchangeIsPostRedirectGet } from '../../kernel/support/typed-outcome.ts'
 import { assertNever } from '../../run-status.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
-import { decodedRequestOf, isHttp2xx } from './prove-request-targets.ts'
+import { decodedRequestOf, isHttp2xx, pathSegmentsOf } from './prove-request-targets.ts'
 
 /** How the planting write committed on the wire. */
 export type PlantingWriteCommit = 'accepted_2xx' | 'post_redirect_get'
@@ -80,15 +80,27 @@ export function bindPlantingWriteViewer(
   }
 }
 
+const resourceSegmentsOf = (path: string): string[] => pathSegmentsOf(path).filter(s => s !== '')
+
+/** The write path equals the read-back path or extends it segment-wise (an action on the read resource). */
+function writeActsOnReadResource(writePath: string, readPath: string): boolean {
+  const write = resourceSegmentsOf(writePath)
+  const read = resourceSegmentsOf(readPath)
+  return read.length <= write.length && read.every((s, i) => write[i] === s)
+}
+
 /**
  * The planting writes that ORIGINATE the minted nonce, in ledger order (the attribution set for the one-writer check).
  *
  * A handle-carrying write by actor X is a read-back echo, not an independent plant, when an earlier originating write
  * by a distinct actor Y exists and, strictly between the two on the host ledger, an exchange of X that did NOT carry
  * the handle received a response body holding the nonce under a credential other than Y's: the server already served
- * Y's stored nonce to X, so X re-submitted server-held content (a form round-tripping a stored field). Without that
- * host-observed read-back (a self-plant, a reflected echo, a shared session, a clipped body), X's write stays an
- * originator and several originating actors still fail closed (`browser_exec_write_actor_ambiguous`).
+ * Y's stored nonce to X, so X re-submitted server-held content (a form round-tripping a stored field). The read-back
+ * binds only a write to the resource that served the nonce: same origin, and the write path equals the read-back path
+ * or extends it segment-wise (an action on that resource). A write elsewhere, including a shorter collection path that
+ * may create a fresh record, is X's own plant, which a later X render may execute instead of Y's (escaped) stored copy. Without that bound host-observed read-back (a self-plant elsewhere, a reflected
+ * echo, a shared session, a clipped body), X's write stays an originator and several originating actors still fail
+ * closed (`browser_exec_write_actor_ambiguous`).
  */
 export function originatingPlantingWrites(
   exchanges: readonly RecordedProveExchange[],
@@ -101,7 +113,7 @@ export function originatingPlantingWrites(
   for (const write of writes) {
     const at = indexOf.get(write.exchange.exchangeId)
     if (at === undefined) return writes
-    const actor = write.exchange.actorPersona
+    const { actorPersona: actor, origin, path } = write.exchange
     const echoes = originators.some(
       o =>
         o.write.exchange.actorPersona !== actor &&
@@ -110,6 +122,8 @@ export function originatingPlantingWrites(
           .some(
             r =>
               r.actorPersona === actor &&
+              r.origin === origin &&
+              writeActsOnReadResource(path, r.path) &&
               r.credentialFingerprint !== o.write.exchange.credentialFingerprint &&
               !r.usedHandles.includes(mint.handle) &&
               r.responseBody.includes(mint.nonce),
