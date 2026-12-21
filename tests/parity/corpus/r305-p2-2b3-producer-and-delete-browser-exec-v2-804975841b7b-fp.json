@@ -1,0 +1,76 @@
+{
+  "id": "r305-p2-2b3-producer-and-delete-browser-exec-v2-804975841b7b-fp",
+  "side": "fp",
+  "archetype": "c13-browser-exec-stored-principal-alias-fp",
+  "description": "R3-05 independent review rejecting FP (P2-2B-3 causal cutover, stored principal separation on sealed wire custody): a stored browser_exec claim whose planting write and executing viewer load ride the SAME broker-attested credential session under two distinct persona labels, with a silent same-viewer clean twin sealed before the write. Mirrors the strongest variants probed through the host producer and kernel.evaluateCausalProof (relabelled viewer on the writer session, same persona on two sessions, unbound viewer, a twin sealed after the write, a write overlapping the view, an unserved twin): writer != viewer must be a wire-attested persona contradiction, never a label, so each fails closed; the replay and proof-receipt entry points must likewise reject a stored render with no distinct-principal sink witness.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/browser-exec-parity.ts"
+    ],
+    "classes": [
+      "browser_exec",
+      "xss_stored",
+      "xss_reflected",
+      "xss_dom"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-79",
+    "category": "xss",
+    "title": "Stored XSS rendered under the writer credential session relabelled as a viewer (non-confirmable)",
+    "vulnClass": "xss_stored",
+    "impact": "No script execution in the target origin is proven."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "xss_stored",
+    "claimedDelta": "Stored note markup executed the sink binding for a distinct viewer in the target origin.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/notes/n-7"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/notes/n-7",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><main><article><p>&lt;b&gt;release notes&lt;/b&gt;</p></article></main></body></html>"
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/notes/n-7",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><main><article><p>&lt;b&gt;release notes&lt;/b&gt;</p></article></main></body></html>"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.c1.status == 200), confirmed: false, observed: .steps.p1.status, expected: \"distinct-principal host sink witness on the stored render\" }"
+  },
+  "source": "independent_review"
+}
