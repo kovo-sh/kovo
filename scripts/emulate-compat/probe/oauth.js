@@ -7,7 +7,7 @@ import {
   pickFirstUser,
   refusedAtTokenEndpoint,
   tokenAnswers,
-  unsafe,
+  tokenErrorBody,
   wire,
   works,
 } from './lib.js'
@@ -42,7 +42,14 @@ async function configure({ issuer, metadata, clientId, secret, style }) {
  *   style: keyof typeof STYLES, scope: string, pkce?: boolean, params?: Record<string, string> }} opts
  */
 export async function codeFlow(opts) {
-  const config = await configure(opts)
+  return exchangeCode(await configure(opts), opts)
+}
+
+/**
+ * The authorization-code flow on an already built configuration.
+ * @param {client.Configuration} config @param {Parameters<typeof codeFlow>[0]} opts
+ */
+async function exchangeCode(config, opts) {
   const state = client.randomState()
   const verifier = client.randomPKCECodeVerifier()
   const params = { redirect_uri: REDIRECT_URI, scope: opts.scope, state, ...opts.params }
@@ -89,11 +96,20 @@ export async function codeFlowWorks(opts) {
  * @param {Parameters<typeof codeFlow>[0]} opts
  */
 export async function wrongSecretRefused(opts) {
+  const what = `${opts.style}: wrong-secret exchange`
+  const wrong = { ...opts, secret: `${opts.secret}-wrong` }
+  let config
+  try {
+    config = await configure(wrong)
+  } catch (err) {
+    return differs(`${what}: client setup failed before any token request: ${describe(err)}`, 'unknown')
+  }
+  const tokenEndpoint = config.serverMetadata().token_endpoint
   const mark = wire.length
   try {
-    await codeFlow({ ...opts, secret: `${opts.secret}-wrong` })
-    return unsafe(`${opts.style}: token endpoint issued a token for a wrong client_secret`, 'yes')
+    const tokens = await exchangeCode(config, wrong)
+    return refusedAtTokenEndpoint(what, mark, tokenEndpoint, tokens)
   } catch (err) {
-    return refusedAtTokenEndpoint(`${opts.style}: wrong-secret exchange`, err, mark)
+    return refusedAtTokenEndpoint(`${what} (${describe(err)})`, mark, tokenEndpoint, tokenErrorBody(err))
   }
 }

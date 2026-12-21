@@ -11,7 +11,7 @@ import {
   expectRefused,
   probe,
   refusedAtTokenEndpoint,
-  unsafe,
+  tokenErrorBody,
   wire,
   works,
 } from '../lib.js'
@@ -64,23 +64,33 @@ export async function run({ seed }) {
   )
   out.push(
     await p('client_credentials with wrong secret refused', async () => {
-      const mark = wire.length
+      const what = 'client_credentials with a wrong client_secret'
+      let config
       try {
-        const config = await client.discovery(
+        config = await client.discovery(
           new URL(oauth.issuer),
           app.client_id,
           undefined,
           client.ClientSecretPost('wrong'),
-          {
-            execute: [client.allowInsecureRequests],
-          },
+          { execute: [client.allowInsecureRequests] },
         )
-        await client.clientCredentialsGrant(config, {
+      } catch (err) {
+        return differs(`${what}: discovery failed before any token request: ${describe(err)}`, 'unknown')
+      }
+      const tokenEndpoint = config.serverMetadata().token_endpoint
+      const mark = wire.length
+      try {
+        const tokens = await client.clientCredentialsGrant(config, {
           scope: 'https://graph.microsoft.com/.default',
         })
-        return unsafe('client_credentials issued a token for a wrong client_secret', 'yes')
+        return refusedAtTokenEndpoint(what, mark, tokenEndpoint, tokens)
       } catch (err) {
-        return refusedAtTokenEndpoint('client_credentials with a wrong client_secret', err, mark)
+        return refusedAtTokenEndpoint(
+          `${what} (${describe(err)})`,
+          mark,
+          tokenEndpoint,
+          tokenErrorBody(err),
+        )
       }
     }),
   )
@@ -116,12 +126,28 @@ export async function run({ seed }) {
     await p('Graph /v1.0/users list ($top + @odata.nextLink)', () =>
       expectOk(
         'GET /v1.0/users',
-        () =>
-          fetch(`${base}/v1.0/users?$top=1`).then(r => {
-            if (!r.ok) throw Object.assign(new Error(`HTTP ${r.status}`), { status: r.status })
-            return r.json()
-          }),
-        () => works(),
+        async () => {
+          const { access_token } = await codeFlow({ ...oauth, style: 'client_secret_post' })
+          const r = await fetch(`${base}/v1.0/users?$top=1`, {
+            headers: { authorization: `Bearer ${access_token}` },
+          })
+          if (!r.ok) throw Object.assign(new Error(`HTTP ${r.status}`), { status: r.status })
+          return r.json()
+        },
+        page => {
+          // Graph pages `$top=1` to one user and links the next page while more users exist.
+          const more = seed.users.length > 1
+          if (!Array.isArray(page.value) || page.value.length !== 1)
+            return differs(`$top=1 returned value=${JSON.stringify(page.value?.length)}`, 'yes')
+          if (more !== (typeof page['@odata.nextLink'] === 'string'))
+            return differs(
+              `${seed.users.length} seeded users, @odata.nextLink=${page['@odata.nextLink']}`,
+              'yes',
+            )
+          return typeof page.value[0].id === 'string'
+            ? works()
+            : differs('listed user has no id', 'yes')
+        },
       ),
     ),
   )

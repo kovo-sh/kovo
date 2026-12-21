@@ -6,7 +6,7 @@ import { createServer } from 'node:http'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { describe, differs, emulateUrl, RECEIVER_PORT } from './lib.js'
+import { describe, differs, emulateUrl, probed, RECEIVER_PORT } from './lib.js'
 
 const HERE = import.meta.dirname
 const READY_TIMEOUT_MS = 60_000
@@ -75,12 +75,15 @@ for (const file of modules) {
   const mod = await import(join(HERE, 'services', file))
   if (!services.includes(mod.service)) continue
   console.error(`[probe] ${mod.service}`)
+  const before = probed.length
   try {
     records.push(
       ...(await mod.run({ seed: seed[mod.service], tokens: seed.tokens, waitForDelivery })),
     )
   } catch (err) {
-    // A probe module's own setup failed: record it as a visible result row, never drop the service.
+    // A probe module threw outside `probe()`: keep the rows it already recorded (an `unsafe` row must never vanish),
+    // then record the throw as a visible result row, never drop the service.
+    records.push(...probed.slice(before))
     records.push({
       service: mod.service,
       call: 'probe module setup',
