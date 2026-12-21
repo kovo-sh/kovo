@@ -170,8 +170,9 @@ const isQuote = (ch: string): boolean => ch === '"' || ch === "'" || ch === '`'
  * optional parameter (`/users/{id?}`, `/users/:id?`), a constrained one (`/:id(\\d+)`) or an interpolated one
  * (`/users/#{id}`) is never dropped from the frontier. Whitespace and quotes still end the literal.
  */
-const PATH_LITERAL_PUNCTUATION = "-._~!$&()*+,;=:@/%?#{}<>[]|^\\"
-const isPathLiteralChar = (ch: string): boolean => isWordChar(ch) || PATH_LITERAL_PUNCTUATION.includes(ch)
+const PATH_LITERAL_PUNCTUATION = '-._~!$&()*+,;=:@/%?#{}<>[]|^\\'
+const isPathLiteralChar = (ch: string): boolean =>
+  isWordChar(ch) || PATH_LITERAL_PUNCTUATION.includes(ch)
 
 interface PathLiteral {
   /** Index of the opening quote. */
@@ -238,9 +239,7 @@ function routeRegistrationStart(text: string, open: number): number {
   if (wordStart > i) return -1
   const word = text.slice(wordStart, i + 1).toLowerCase()
   const method = word.endsWith(MAPPING_SUFFIX) ? word.slice(0, -MAPPING_SUFFIX.length) : ''
-  return isRouteMethodToken(word) || (method !== '' && isRouteMethodToken(method))
-    ? wordStart
-    : -1
+  return isRouteMethodToken(word) || (method !== '' && isRouteMethodToken(method)) ? wordStart : -1
 }
 
 /** Non-overlapping, leftmost-first count of literals whose `startOf` shape matches (a later match never reuses text). */

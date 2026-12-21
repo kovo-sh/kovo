@@ -14,18 +14,29 @@ import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import type { SourceWalkPort } from '../src/server/core/coverage/source-map-frontier.ts'
 import { indexSourceModules } from '../src/server/core/coverage/source-map-frontier.ts'
-import { isHttpOperationMethodKey, isOpenApiDocument } from '../src/server/core/http/openapi-document.ts'
+import {
+  isHttpOperationMethodKey,
+  isOpenApiDocument,
+} from '../src/server/core/http/openapi-document.ts'
 import { declaredSpecDocumentOperations } from '../src/server/discovery/graph/world-graph-openapi.ts'
 import { parseJsonOrYaml } from '../src/server/discovery/providers/phase0/surface-parsers.ts'
 import { buildStaticWorkspaceSnapshot } from '../src/server/static-workspace-snapshot.ts'
 
 const ops = (doc: Record<string, unknown>): string[] =>
-  declaredSpecDocumentOperations(doc).map(op => `${op.method} ${op.routePath}`).sort()
+  declaredSpecDocumentOperations(doc)
+    .map(op => `${op.method} ${op.routePath}`)
+    .sort()
 
 describe('dropped-operations: openapi-document version shape', () => {
   it('an unquoted YAML `swagger: 2.0` document is a spec and its operations survive', () => {
-    const doc = parseJsonOrYaml('swagger: 2.0\nbasePath: /api\npaths:\n  /items:\n    get:\n      responses: {}\n')
-    assert.equal((doc as Record<string, unknown>).swagger, 2, 'YAML 1.2 parses the bare version as a number')
+    const doc = parseJsonOrYaml(
+      'swagger: 2.0\nbasePath: /api\npaths:\n  /items:\n    get:\n      responses: {}\n',
+    )
+    assert.equal(
+      (doc as Record<string, unknown>).swagger,
+      2,
+      'YAML 1.2 parses the bare version as a number',
+    )
     assert.ok(isOpenApiDocument(doc))
     assert.deepEqual(ops(doc), ['GET /api/items'])
   })
@@ -46,7 +57,10 @@ describe('dropped-operations: openapi-document version shape', () => {
 
 describe('dropped-operations: world-graph-openapi declared operations', () => {
   it('keeps `trace` and OpenAPI 3.2 `query` operations', () => {
-    const doc = { openapi: '3.2.0', paths: { '/search': { query: {}, trace: {}, get: {}, summary: 'x', parameters: [] } } }
+    const doc = {
+      openapi: '3.2.0',
+      paths: { '/search': { query: {}, trace: {}, get: {}, summary: 'x', parameters: [] } },
+    }
     assert.deepEqual(ops(doc), ['GET /search', 'QUERY /search', 'TRACE /search'])
   })
 
@@ -60,7 +74,11 @@ describe('dropped-operations: world-graph-openapi declared operations', () => {
           Order: {
             parameters: [{ name: 'id', in: 'path' }],
             get: {},
-            delete: { requestBody: { content: { 'application/json': { schema: { properties: { reason: {} } } } } } },
+            delete: {
+              requestBody: {
+                content: { 'application/json': { schema: { properties: { reason: {} } } } },
+              },
+            },
           },
         },
       },
@@ -75,22 +93,39 @@ describe('dropped-operations: world-graph-openapi declared operations', () => {
     const doc = { openapi: '3.1.0', paths: { '/x': { $ref: '#/components/pathItems/Missing' } } }
     assert.deepEqual(ops(doc), [])
     assert.equal(isHttpOperationMethodKey('parameters'), false)
-    assert.equal(isHttpOperationMethodKey('GET'), false, 'the table is the lower-case document spelling')
+    assert.equal(
+      isHttpOperationMethodKey('GET'),
+      false,
+      'the table is the lower-case document spelling',
+    )
   })
 })
 
 describe('dropped-operations: source-map frontier route literals', () => {
-  const walkOf = (files: Record<string, string>): SourceWalkPort => () => ({
-    files: Object.entries(files).map(([rel, text]) => ({ rel, ext: rel.slice(rel.lastIndexOf('.')), text })),
-    truncated: false,
-    oversizeSkipped: 0,
-  })
+  const walkOf =
+    (files: Record<string, string>): SourceWalkPort =>
+    () => ({
+      files: Object.entries(files).map(([rel, text]) => ({
+        rel,
+        ext: rel.slice(rel.lastIndexOf('.')),
+        text,
+      })),
+      truncated: false,
+      oversizeSkipped: 0,
+    })
   const rank = (text: string, rel = 'routes.php') =>
     indexSourceModules('/repo', walkOf({ [rel]: text })).modules.find(m => m.rel === rel)
 
   it('counts optional / constrained / interpolated parameter literals as route registrations', () => {
-    assert.equal(rank("Route::get('/users/{id?}', [UserController::class, 'show']);")?.routeRegistrations, 1)
-    assert.equal(rank("app.get('/users/:id?', show)\napp.put('/users/:id(\\\\d+)', save)", 'r.js')?.routeRegistrations, 2)
+    assert.equal(
+      rank("Route::get('/users/{id?}', [UserController::class, 'show']);")?.routeRegistrations,
+      1,
+    )
+    assert.equal(
+      rank("app.get('/users/:id?', show)\napp.put('/users/:id(\\\\d+)', save)", 'r.js')
+        ?.routeRegistrations,
+      2,
+    )
     assert.equal(rank('get "/users/#{prefix}/items" do\nend', 'r.rb')?.routeRegistrations, 1)
   })
 
@@ -123,11 +158,22 @@ describe('dropped-operations: static workspace snapshot telemetry', () => {
       const stats = snapshot.walkStats
       assert.equal(stats.kind, 'walked')
       if (stats.kind !== 'walked') return
-      assert.equal(stats.oversizeSkipped, 1, 'the >maxFileBytes schema is reported, not silently absent')
-      assert.equal(stats.retainedUncached.total_bytes, 1, 'one of the two retained schemas exceeded the byte budget')
+      assert.equal(
+        stats.oversizeSkipped,
+        1,
+        'the >maxFileBytes schema is reported, not silently absent',
+      )
+      assert.equal(
+        stats.retainedUncached.total_bytes,
+        1,
+        'one of the two retained schemas exceeded the byte budget',
+      )
       assert.equal(stats.retainedUncached.unreadable, 0)
       assert.equal(snapshot.sourceByPath.size, 1)
-      assert.ok(snapshot.files.includes('acme/app-a/a.graphql') && snapshot.files.includes('acme/app-a/b.graphql'))
+      assert.ok(
+        snapshot.files.includes('acme/app-a/a.graphql') &&
+          snapshot.files.includes('acme/app-a/b.graphql'),
+      )
       assert.ok(!snapshot.files.includes('acme/app-a/big.graphql'))
     } finally {
       rmSync(reposDir, { recursive: true, force: true })
