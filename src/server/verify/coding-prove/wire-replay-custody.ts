@@ -121,7 +121,10 @@ export function evaluateAutoReplayCustody(
       kind: 'refused',
       reason: lease.code === undefined ? 'lease_ineligible' : `lease_${lease.code}`,
     }
-  return { kind: 'admitted', replay: disposableDelete ? 'disposable_delete' : 'nondestructive_write' }
+  return {
+    kind: 'admitted',
+    replay: disposableDelete ? 'disposable_delete' : 'nondestructive_write',
+  }
 }
 
 /** The `peerOwn` witness of a disposable target (`null`: a recorded row, whose `DELETE` the lease refuses). */

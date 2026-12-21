@@ -253,6 +253,11 @@ describe('P5A secondary-FK swap: ONLY the declared parent edge value is remapped
     assert.deepEqual(out.refused, ['fk_edge_undeclared'])
   })
 
+  it('clean twin: a JSON body with a repeated key carries no FK leaf slot (lossless decode, fail closed)', () => {
+    const body = `{"project":"${PARENT.alice}","project":"${PARENT.alice}","title":"${CANARY}"}`
+    assert.deepEqual(plan({ wire: [write('POST', '/api/tasks', body)] }), { rows: [], refused: [] })
+  })
+
   it('clean twin: an ambiguous address (parent value repeated in path and body) is no candidate', () => {
     const out = plan({
       wire: [

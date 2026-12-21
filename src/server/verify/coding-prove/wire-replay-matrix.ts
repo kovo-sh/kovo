@@ -260,7 +260,11 @@ export function collectPhysicalEffectRows(
   })
   const rows: ExploreAutoMatrixRow[] = []
   let spent = 0
-  for (const { row, cost } of [...planted, ...extra, ...writeReplayListings(core, state, wire, swept, listed)]) {
+  for (const { row, cost } of [
+    ...planted,
+    ...extra,
+    ...writeReplayListings(core, state, wire, swept, listed),
+  ]) {
     if (spent > 0 && spent + cost > AUTO_MATRIX_ROUND_MAX_REQUESTS) {
       core.onCounter?.('coding_prove.explore_auto_matrix.deferred')
       rows.push({ ...row, verdict: { kind: 'deferred', reason: 'allowance_exhausted' } })

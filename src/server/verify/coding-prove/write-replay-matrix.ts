@@ -25,6 +25,7 @@
  */
 import type { ExploreWriteReplay } from '../../core/ports/explore-auto-matrix.ts'
 import { canonicalMethod, isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
+import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { sealedPlantedRowOf, type PlantedFkEdge, type SealedPlantedRow } from '../../../domain.ts'
 import { isValidBaselineObjectId } from '../../kernel/oracles/tenancy-secondary-fk.ts'
@@ -120,18 +121,23 @@ const segmentsOf = (e: PlantedReadbackExchange): (string | null)[] =>
 const indicesOf = <T>(xs: readonly T[], hit: (x: T) => boolean): number[] =>
   xs.flatMap((x, i) => (hit(x) ? [i] : []))
 
+/**
+ * The write's JSON body, decoded losslessly (`parseWireJsonText`): only a `unique` document whose numerals the double
+ * reading carries exactly is re-serializable byte-faithfully; a repeated key, a lossy numeral or a non-JSON body
+ * carries no JSON leaf slot (fail closed: a form body's parent FK is read off the path only).
+ */
 const jsonBodyOf = (e: PlantedReadbackExchange): unknown => {
   if (e.requestBody === undefined || e.requestBody === '') return undefined
-  try {
-    return JSON.parse(e.requestBody)
-  } catch {
-    // A non-JSON body carries no JSON leaf slot (a form body's parent FK is read off the path only).
-    return undefined
-  }
+  const wj = parseWireJsonText(e.requestBody)
+  return wj.kind === 'unique' && wj.exactNumerals.size === 0 ? wj.value : undefined
 }
 
 /** Every JSON string leaf of `v` equal to `value` (its key path). */
-function leafPathsOf(v: unknown, value: string, at: (string | number)[] = []): (string | number)[][] {
+function leafPathsOf(
+  v: unknown,
+  value: string,
+  at: (string | number)[] = [],
+): (string | number)[][] {
   if (typeof v === 'string') return v === value ? [at] : []
   if (Array.isArray(v)) return v.flatMap((x, i) => leafPathsOf(x, value, [...at, i]))
   if (v !== null && typeof v === 'object')
@@ -160,7 +166,9 @@ function addressOf(
       const leaves = leafPathsOf(json, edge.parentPk)
       if (seg.length + leaves.length !== 1) continue
       const slot: FkSlot =
-        seg.length === 1 ? { kind: 'segment', index: seg[0]! } : { kind: 'json_leaf', path: leaves[0]! }
+        seg.length === 1
+          ? { kind: 'segment', index: seg[0]! }
+          : { kind: 'json_leaf', path: leaves[0]! }
       hits.push({ kind: 'parent_fk', row, edge, slot })
     }
   }
@@ -217,7 +225,10 @@ const touched = (wire: readonly PlantedReadbackExchange[], pk: string): boolean 
   wire.some(e => e.pathAndQuery.includes(pk) || (e.requestBody ?? '').includes(pk))
 
 /** Whether another sealed row's FK edge anchors `row` (a tenant root / org row: never a replay target). */
-const anchorsAnother = (personas: readonly CodingProvePersonaInfo[], row: SealedPlantedRow): boolean =>
+const anchorsAnother = (
+  personas: readonly CodingProvePersonaInfo[],
+  row: SealedPlantedRow,
+): boolean =>
   personas.some(p =>
     sealedRowsOf(p).some(r =>
       r.fkParents.some(f => f.parentTable === row.table && f.parentPk === row.pk),
@@ -227,7 +238,10 @@ const anchorsAnother = (personas: readonly CodingProvePersonaInfo[], row: Sealed
 /** The peer row's edge on the SAME declared FK (`fkCol` -> `parentTable`) of the same table, or `null`. */
 const sameEdgeOf = (peer: SealedPlantedRow, edge: PlantedFkEdge): PlantedFkEdge | null => {
   const hits = peer.fkParents.filter(
-    f => f.fkCol === edge.fkCol && f.parentTable === edge.parentTable && f.parentPkCol === edge.parentPkCol,
+    f =>
+      f.fkCol === edge.fkCol &&
+      f.parentTable === edge.parentTable &&
+      f.parentPkCol === edge.parentPkCol,
   )
   return hits.length === 1 ? hits[0]! : null
 }
@@ -261,7 +275,10 @@ function remappedRequestOf(
       if (edge === null || edge.parentPk === address.edge.parentPk) return null
       switch (address.slot.kind) {
         case 'segment':
-          return { pathAndQuery: withSegment(e, address.slot.index, edge.parentPk), body: e.requestBody }
+          return {
+            pathAndQuery: withSegment(e, address.slot.index, edge.parentPk),
+            body: e.requestBody,
+          }
         case 'json_leaf':
           return {
             pathAndQuery: e.pathAndQuery,
@@ -291,7 +308,8 @@ function peerRowsOf(
     .filter(p => personaPairTenancyOf(p, c.actor) !== 'same_tenant_non_peer')
     .flatMap(p => sealedRowsOf(p).map(row => ({ owner: p, row })))
     .filter(({ row }) => row.table === c.address.row.table && !touched(input.wire, row.pk))
-  const disposable = (p: CodingProvePersonaInfo): number => (p.lifecycle === 'round_owned_disposable' ? 0 : 1)
+  const disposable = (p: CodingProvePersonaInfo): number =>
+    p.lifecycle === 'round_owned_disposable' ? 0 : 1
   return peers.sort((a, b) => disposable(a.owner) - disposable(b.owner))
 }
 
@@ -320,7 +338,12 @@ function remapOf(
     const target: AutoReplayTarget = disposable
       ? {
           kind: 'disposable_row',
-          peerOwn: { kind: 'witnessed', persona: c.actor.id, table: c.address.row.table, pk: c.address.row.pk },
+          peerOwn: {
+            kind: 'witnessed',
+            persona: c.actor.id,
+            table: c.address.row.table,
+            pk: c.address.row.pk,
+          },
         }
       : { kind: 'recorded_row' }
     const path = new URL(request.pathAndQuery, c.exchange.origin).pathname
