@@ -570,10 +570,9 @@ export async function runSpeculativeBatches(
     const tree = io.treeOf(o.repo, built.tip)
     log(`${tag} on=${onSha} tip=${built.tip} branches=${branches.join(',')}`)
     const gateStartedAt = Date.now()
-    // A speculative batch gates the union of its members' own selections (a critical stacked gate: its default).
+    // A stacked gate (k > 0) gates the union of its members' own selections; the head gate (k = 0): its default.
     const members = { k, onSha, gateTip: built.tip, members: built.included }
-    const request = k > 0 ? memberUnionRequest(members, io.selectMember, log) : null
-    const result = Promise.resolve(request ?? DEFAULT_SHARD_REQUEST)
+    const result = memberUnionRequest(members, io.selectMember, log)
       .then(shardRequest =>
         io.gate({
           baseSha: onSha,

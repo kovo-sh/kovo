@@ -47,7 +47,6 @@ import {
   type WorktreeSection,
   isHeldBranch,
   parseWorktreePorcelain,
-  pidAlive,
   readLiveRegistry,
   runWorktreeGc,
   scanProcesses,
@@ -56,7 +55,7 @@ import {
 import { workerLogsDir } from './lib/housekeeping-throttle.mts'
 import { type JsonlRotation, rotateJsonl } from './lib/jsonl-rotation.mts'
 import { DISPATCH_REJECTIONS_FILE } from './lib/dispatch-rejection-ledger.mts'
-import { ownerAlive } from './lib/boot-safe-lock.mts'
+import { ownerAlive, parseBootIdentity } from './lib/boot-safe-lock.mts'
 import { readDagRunMeta } from './lib/kovo-dispatch-dag-inbox.mts'
 import {
   resolveKovoStateDir,
@@ -117,7 +116,8 @@ function queueHolders(queueDir: string): Holder[] {
     .map(e => ({ key: `queue:${e.branch}`, worktree: null, branch: e.branch }))
 }
 
-/** `dispatch-jobs/<stream>.json` (kovo-dispatch-resume.mts): a running record or a live dispatcher pid holds. */
+/** `dispatch-jobs/<stream>.json` (kovo-dispatch-resume.mts): a running record or a live dispatcher holds (boot-safe
+ * owner; a reused PID never holds). */
 function dispatchJobHolders(stateRoot: string): Holder[] {
   const dir = join(stateRoot, 'dispatch-jobs')
   const out: Holder[] = []
@@ -131,7 +131,7 @@ function dispatchJobHolders(stateRoot: string): Holder[] {
       Number.isInteger(r.pid) &&
       typeof state?.kind === 'string'
     if (!shaped) throw new Error(`dispatch-jobs/${name}: malformed record`)
-    if (state?.kind !== 'running' && !pidAlive(r.pid)) continue
+    if (state?.kind !== 'running' && !ownerAlive(r.pid, parseBootIdentity(r.owner))) continue
     const worktree = canonicalPath(r.worktreePath as string)
     out.push({ key: `dispatch-job:${name}`, worktree, branch: r.branch as string })
   }

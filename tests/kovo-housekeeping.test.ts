@@ -30,7 +30,11 @@ const q = await import(lib('merge-train-queue.mjs'))
 const { appendDispatchRejection } = await import(lib('dispatch-rejection-ledger.mts'))
 const { readDispatchRejections } = await import(lib('merge-queue-silent-failures.mts'))
 const { scheduleHousekeeping } = await import(lib('housekeeping-throttle.mts'))
+const { bootIdentity } = await import(lib('boot-safe-lock.mts'))
 
+const BOOT_ID = {
+  skip: existsSync('/proc/sys/kernel/random/boot_id') ? false : 'needs /proc boot_id',
+}
 const DAY_S = 86_400
 const nowS = Math.floor(Date.now() / 1000)
 const gitDate = (daysAgo: number) => `@${nowS - daysAgo * DAY_S} +0000`
@@ -329,5 +333,37 @@ test('the kovo-dispatch throttle spawns one detached --apply run per interval', 
     hermetic.kind,
     'hermetic',
     'a test runner without its own state dir never triggers housekeeping',
+  )
+})
+
+test('S5: kovo-housekeeping keeps a live dispatcher job, never a reused-PID one', BOOT_ID, t => {
+  const fx = fixture(t)
+  const { root, repo, state } = fx
+  mkdirSync(join(state, 'dispatch-jobs'))
+  const peer = process.ppid // the live `node --test` runner
+  const id = bootIdentity(peer)
+  const job = (stream: string, owner: object) => {
+    git(repo, ['branch', `agents/${stream}`])
+    writeFileSync(
+      join(state, 'dispatch-jobs', `${stream}.json`),
+      JSON.stringify({
+        ...{ schema: 'kovo.dispatch-job/v1', stream, branch: `agents/${stream}`, pid: peer, owner },
+        ...{ worktreePath: join(root, 'worktrees', stream), session: null, node: null },
+        state: { kind: 'landed' },
+        ...{ startedAt: new Date().toISOString(), updatedAt: new Date().toISOString() },
+      }),
+    )
+  }
+  job('live-owner', id)
+  job('rebooted-owner', { ...id, bootId: 'old-boot' })
+  const r = run(fx, ['--dry-run'])
+  assert.equal(r.code, 0, r.stderr + JSON.stringify(r.report.errors))
+  const plan = r.report.branches.plan as { branch: string; action: string; reasons: string[] }[]
+  const of = (b: string) => plan.find(e => e.branch === b)
+  assert.deepEqual(of('agents/live-owner')?.reasons, ['live-holder'])
+  assert.equal(
+    of('agents/rebooted-owner')?.action,
+    'prune',
+    'a pre-reboot dispatcher holds nothing',
   )
 })

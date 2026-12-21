@@ -54,7 +54,12 @@ import { assertNever } from './merge-infra-verdict.mts'
 import { type StreamLiveWork, streamLiveWork } from './kovo-dispatch-lease-queue.mts'
 import { queuePath, readQueue } from './merge-train-queue.mjs'
 import { STREAM_BRANCH_PREFIX, streamKeyOf } from './merge-train-stream-key.mts'
-import { pidAlive } from './pid-claim.mts'
+import {
+  type BootIdentity,
+  bootIdentity,
+  ownerAlive,
+  parseBootIdentity,
+} from './boot-safe-lock.mts'
 import {
   type RemoteSessionPorts,
   WORKER_SESSION_ENV,
@@ -84,6 +89,8 @@ interface DispatchJobRecord {
   readonly stream: string
   readonly branch: string
   readonly pid: number
+  /** bootIdentity(pid); null = a pre-boot-id record (PID probe only). */
+  readonly owner: BootIdentity | null
   readonly worktreePath: string
   /** null: the last worker kept no session (a codex / agy backend, an older remote worker-exec, or it never spawned). */
   readonly session: WorkerSessionFacts | null
@@ -138,7 +145,7 @@ function readJobRecord(stream: string, env: Env): LedgerRead {
       typeof r.startedAt === 'string' &&
       r.state?.kind
     return shaped
-      ? { kind: 'ok', record: r as DispatchJobRecord }
+      ? { kind: 'ok', record: { ...r, owner: parseBootIdentity(r.owner) } as DispatchJobRecord }
       : { kind: 'unreadable', why: 'off-schema record' }
   } catch (err) {
     return { kind: 'unreadable', why: errText(err) }
@@ -339,7 +346,7 @@ export function createWorkerSessionTracker(deps: {
   // fallback re-dispatch) or its dispatcher died unsettled (kill -9). A live foreign owner keeps it.
   const dropSupersededTranscript = (stream: string, prior: LedgerRead) => {
     if (prior.kind !== 'ok' || !prior.record.session) return
-    if (prior.record.pid === process.pid || !pidAlive(prior.record.pid))
+    if (prior.record.pid === process.pid || !ownerAlive(prior.record.pid, prior.record.owner))
       dropSession(stream, prior.record.session)
   }
   const settleOne = (stream: string, t: Tracked, root: string | null) => {
@@ -428,6 +435,7 @@ export function createWorkerSessionTracker(deps: {
             stream: j.stream,
             branch,
             pid: process.pid,
+            owner: bootIdentity(process.pid),
             worktreePath: j.local.worktree,
             session: keep,
             node: keep?.node ?? null,
@@ -598,7 +606,7 @@ async function producerLiveness(
   deps: ProducerDeps,
   w: ProducerWaiter,
 ): Promise<ProducerLiveness> {
-  if (pidAlive(record.pid)) return { kind: 'ledger-pid', pid: record.pid }
+  if (ownerAlive(record.pid, record.owner)) return { kind: 'ledger-pid', pid: record.pid }
   const onUndecodable = (file: string, why: string) =>
     w.say(`${PRE} AFTER_BRANCH_PARKED_ENTRY_UNDECODABLE file=${file} reason=${JSON.stringify(why)}`)
   return streamLiveWork(stream, {

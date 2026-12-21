@@ -8,9 +8,11 @@
  * the union (merge-batch-shard-request.mts: the tip selection restricted to it; its PASS owes the post-merge full
  * sweep, which still runs all parity as the safety net).
  *
- * Fail closed to today's whole-diff selection (DEFAULT_SHARD_REQUEST): a one-member batch (its own selection IS the
- * whole diff's), any member whose plan is the `full` lane, any member whose own diff or plan cannot be computed, or an
- * empty union. Every speculative gate logs ONE `SPECULATIVE_MEMBER_UNION` line: per-member counts + union count.
+ * The head gate (k = 0, built on main) keeps today's whole-diff selection (DEFAULT_SHARD_REQUEST). A stacked gate
+ * (k > 0) always uses its members' union, a one-member batch included: its whole-diff default diffs from
+ * `merge-base(main, tip)` and so would also cover every earlier speculative member's files. Fail closed to the default
+ * when any member's plan is the `full` lane, any member's own diff or plan cannot be computed, or the union is empty.
+ * Every speculative gate logs ONE `SPECULATIVE_MEMBER_UNION` line: per-member counts + union count.
  */
 import { gitVerdict, trainGit } from './merge-infra-git.mts'
 import { assertNever } from './merge-infra-verdict.mts'
@@ -66,8 +68,8 @@ export async function memberUnionRequest(
   log: (line: string) => void,
 ): Promise<ShardRequest> {
   const head = `SPECULATIVE_MEMBER_UNION gate=${at.k} on=${at.onSha} tip=${at.gateTip}`
-  if (at.members.length < 2) {
-    log(`${head} members=${at.members.length} request=default reason=single_member`)
+  if (at.k === 0) {
+    log(`${head} members=${at.members.length} request=default reason=head_gate`)
     return DEFAULT_SHARD_REQUEST
   }
   const picks = await Promise.all(

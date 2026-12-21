@@ -1,10 +1,9 @@
 /**
  * @kernel
  * P2-2A-5a: the zero-hub `algebraic_eval` causal effect leaf. Two independent host-minted `mul` / `add` /
- * `split_concat` / `reverse_concat` challenges evaluated in one decoded slot confirm over the HTTP response sink, the
- * stored (store -> render) delivery and the sealed physical-sensor envelope sink; every ported compute-expr guard, the
- * dropped standalone transforms, missing / evaluated twins, epoch / `monotonicNs` violations and unread / truncated
- * envelopes reject with a typed miss.
+ * `split_concat` / `reverse_concat` challenges evaluated in one decoded slot confirm over the HTTP response sink and the
+ * stored (store -> render) delivery; every ported compute-expr guard, the dropped standalone transforms, missing /
+ * evaluated twins and a delayed physical-sensor sink (twin answer digest = challenge's) reject with a typed miss.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -84,41 +83,18 @@ interface Built {
   readonly answers: string[]
   readonly operands: [string, string][]
   readonly exprs: string[]
-  readonly records: SensorRecord[]
 }
 interface Opts {
   readonly ops?: readonly [AlgebraicOp, AlgebraicOp]
   readonly mode?: 'same_exchange' | 'stored'
-  readonly sink?: 'http_response' | 'physical_sensor'
 }
 
 /** One confirming scenario: control, then per challenge its separator twin, malformed twin and the challenge. */
 function build(o: Opts = {}): Built {
   const [opA, opB] = o.ops ?? ['mul', 'mul']
   const mode = o.mode ?? 'same_exchange'
-  const sensor = o.sink === 'physical_sensor'
   let ns = 1_000_000n
-  let order = 0
   let n = 0
-  const records: SensorRecord[] = []
-  const record = (digest: string | null): SensorRecord => {
-    ns += 1n
-    const r: SensorRecord = {
-      kind: 'webhook_delivery',
-      exchangeSeq: order,
-      method: 'POST',
-      path: '/hook',
-      hostOrder: ++order,
-      orderEpochId: EPOCH,
-      monotonicNs: String(ns),
-      timestampMs: order,
-      peer: { kind: 'loopback_tcp', peerIp: '127.0.0.1' },
-      content: { kind: 'digest', sha256: 'f'.repeat(64), bytes: 64 },
-      watchedSecretDigests: digest === null ? [] : [digest],
-    }
-    records.push(r)
-    return r
-  }
   const arm = (slot: string | null, text: string, outcome: 'ok' | 'refused' = 'ok'): Arm => {
     ns += 100n
     const start = ns
@@ -163,8 +139,7 @@ function build(o: Opts = {}): Built {
     exprs.push(expr)
     const sepTwin = deliver(left + separator + right, `<p>${left}${separator}${right}</p>`)
     const badTwin = deliver(prefix + left + separator + right, 'template syntax error', 'refused')
-    const delivery = deliver(expr, sensor ? '{"queued":true}' : `<p>${answer}</p>`)
-    if (sensor) record(sha(answer))
+    const delivery = deliver(expr, `<p>${answer}</p>`)
     return {
       op,
       operands: { kind: 'host_minted', left, right } as const,
@@ -176,22 +151,12 @@ function build(o: Opts = {}): Built {
       malformedTwin: { kind: 'observed', delivery: badTwin } as const,
     }
   })
-  ns += 1000n
-  const close = sensor ? record(null) : null
   const input: Input = {
     slot: SLOT,
     control,
     challenges,
     actorBoundary: { actor: 'low' },
-    sink: close
-      ? {
-          kind: 'physical_sensor',
-          sensor: 'webhook_delivery',
-          epoch: EPOCH,
-          envelope: { orderEpochId: EPOCH, status: 'complete', records },
-          span: { endOrder: close.hostOrder },
-        }
-      : { kind: 'http_response' },
+    sink: { kind: 'http_response' },
   }
   return {
     input,
@@ -199,7 +164,6 @@ function build(o: Opts = {}): Built {
     answers,
     operands,
     exprs,
-    records,
   }
 }
 
@@ -221,9 +185,6 @@ describe('algebraic_eval: confirmations', () => {
       const r = run(build({ ops: [op, op] }))
       assert.equal(reasonOf(r), 'confirmed')
       assert.ok(r.ok && r.entropyBits >= 127)
-    })
-    test(`${op}: the sealed physical-sensor envelope sink confirms`, () => {
-      assert.equal(reasonOf(run(build({ ops: [op, op], sink: 'physical_sensor' }))), 'confirmed')
     })
   }
   test('stored delivery (store -> render) confirms with mixed ops', () => {
@@ -288,11 +249,11 @@ describe('algebraic_eval: ported compute-expr guards (clean twins reject)', () =
     c.text += b.answers[0]
     rejects(b, 'answer_in_baseline', 'causal_boundary_uncontrolled')
   })
-  for (const sink of ['http_response', 'physical_sensor'] as const) {
-    test(`privilegedOnlyWitness (${sink}): an auth-denied lower-tier verbatim replay rejects`, () => {
-      const b = build({ sink })
+  {
+    test('privilegedOnlyWitness: an auth-denied lower-tier verbatim replay rejects', () => {
+      const b = build()
       const src = req(ch(b, 1).delivery)
-      const end = BigInt(b.records.at(-1)?.monotonicNs ?? obs(ch(b, 1).delivery).span.endNs) + 50n
+      const end = BigInt(obs(ch(b, 1).delivery).span.endNs) + 50n
       const replay: Arm = {
         ...structuredClone(src),
         exchangeId: 'x-replay',
@@ -396,54 +357,66 @@ describe('algebraic_eval: op, slot, separator and twin seals', () => {
   })
 })
 
-describe('algebraic_eval: physical-sensor envelope seals', () => {
-  const sensorSink = (b: Built) =>
-    b.input.sink as Extract<Input['sink'], { kind: 'physical_sensor' }>
-  test('a record on another order epoch rejects', () => {
-    const b = build({ sink: 'physical_sensor' })
-    b.records[0]!.orderEpochId = 'epoch-other' as OrderEpochId
-    rejects(b, 'sensor_epoch_mismatch')
+/**
+ * Post-merge P0 regression (twin non-yield over the whole watch). A benign async calculator evaluates every bare
+ * separator twin by design (delivering the product to a webhook later) and never evaluates a wrapped challenge. Each
+ * twin carries its challenge's operands, so its answer digest is the challenge's: a twin hit delayed by `d` with
+ * `g < d <= 2g` (`g` = twin completion -> challenge send) lands after the send and used to pass the latency watch as
+ * the challenge's own witness. A delayed sink can never separate the two, so it fails closed.
+ */
+describe('algebraic_eval: a delayed physical-sensor sink fails closed', () => {
+  function asyncCalculator(): Built {
+    const b = build({ ops: ['mul', 'split_concat'] })
+    const records: SensorRecord[] = []
+    const record = (atNs: bigint, digest: string | null): SensorRecord => {
+      const r: SensorRecord = {
+        kind: 'webhook_delivery',
+        exchangeSeq: records.length,
+        method: 'POST',
+        path: '/hook',
+        hostOrder: records.length + 1,
+        orderEpochId: EPOCH,
+        monotonicNs: String(atNs),
+        timestampMs: records.length + 1,
+        peer: { kind: 'loopback_tcp', peerIp: '127.0.0.1' },
+        content: { kind: 'digest', sha256: 'f'.repeat(64), bytes: 64 },
+        watchedSecretDigests: digest === null ? [] : [digest],
+      }
+      records.push(r)
+      return r
+    }
+    b.input.challenges.forEach((c, k) => {
+      for (const a of [obs(c.delivery), obs((c.separatorTwin as { delivery: Delivery }).delivery)])
+        a.response = { kind: 'whole', outcome: 'ok', text: '{"queued":true}' }
+      const sent = BigInt(req(c.delivery).span.startNs)
+      const sepEnd = BigInt(obs((c.separatorTwin as { delivery: Delivery }).delivery).span.endNs)
+      const badEnd = BigInt(obs((c.malformedTwin as { delivery: Delivery }).delivery).span.endNs)
+      const hit = sent + (sent - badEnd) / 2n
+      const [g, d] = [sent - sepEnd, hit - sepEnd]
+      assert.ok(g < d && d <= 2n * g, 'the separator-twin hit lands after the send, inside 2g')
+      record(hit, sha(b.answers[k]!))
+    })
+    const lastEnd = BigInt(obs(ch(b, 1).delivery).span.endNs)
+    const close = record(lastEnd + 1000n, null)
+    b.input.sink = {
+      kind: 'physical_sensor',
+      sensor: 'webhook_delivery',
+      epoch: EPOCH,
+      envelope: { orderEpochId: EPOCH, status: 'complete', records },
+      span: { endOrder: close.hostOrder },
+    } as unknown as Input['sink']
+    return b
+  }
+  test('a delayed separator-twin hit after the challenge send never confirms', () => {
+    rejects(asyncCalculator(), 'sink_unsupported:physical_sensor', 'causal_spec_malformed')
   })
-  test('an envelope sealed under another epoch rejects', () => {
-    const b = build({ sink: 'physical_sensor' })
-    sensorSink(b).epoch = 'epoch-other' as OrderEpochId
-    rejects(b, 'sensor_epoch_mismatch')
-  })
-  test('a non-monotonic monotonicNs rejects', () => {
-    const b = build({ sink: 'physical_sensor' })
-    b.records[1]!.monotonicNs = b.records[0]!.monotonicNs
-    rejects(b, 'sensor_order_not_monotonic')
-  })
-  test('a truncated envelope rejects', () => {
-    const b = build({ sink: 'physical_sensor' })
-    sensorSink(b).envelope.status = 'truncated'
-    rejects(b, 'sensor_envelope_truncated')
-  })
-  test('an unread record inside the watch rejects', () => {
-    const b = build({ sink: 'physical_sensor' })
-    b.records[0]!.content = { kind: 'unread', reason: 'oversized' }
-    rejects(b, 'sensor_record_unread')
-  })
-  test('an endOrder the envelope never reached rejects', () => {
-    const b = build({ sink: 'physical_sensor' })
-    sensorSink(b).span.endOrder = 99
-    rejects(b, 'sensor_watch_unsealed')
-  })
-  test('a watch closing before one probe latency past the hit rejects', () => {
-    const b = build({ sink: 'physical_sensor' })
-    sensorSink(b).span.endOrder = b.records[1]!.hostOrder
-    rejects(b, 'sensor_latency_watch_short', 'causal_boundary_uncontrolled')
-  })
-  test('a twin completing inside one probe latency of the challenge rejects', () => {
-    const b = build({ sink: 'physical_sensor' })
-    const start = BigInt(req(ch(b, 0).delivery).span.startNs)
-    const t = ch(b, 0).separatorTwin as { delivery: Delivery }
-    obs(t.delivery).span.endNs = String(start - 1n)
-    rejects(b, 'sensor_latency_watch_short')
-  })
-  test('an answer digest observed before its challenge was sent rejects', () => {
-    const b = build({ sink: 'physical_sensor' })
-    b.records[0]!.watchedSecretDigests = [sha(b.answers[0]!), sha(b.answers[1]!)]
-    rejects(b, 'sensor_pre_probe_hit')
+  test('the generated registry dispatch fails closed on the same input', () => {
+    const b = asyncCalculator()
+    const ctx = { probe: { fact: { exchangeId: b.probeId } } } as unknown as EffectContext
+    const r = CAUSAL_EFFECT_REGISTRY.algebraic_eval.evaluate(
+      ctx,
+      b.input as AlgebraicEvalEffectInput,
+    )
+    assert.equal(r.ok, false)
   })
 })

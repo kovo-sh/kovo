@@ -8,14 +8,16 @@
  * paths that differ. No count cap: the pool grows to the peak number of concurrent reviews, and a new worktree is
  * made only when none is idle.
  *
- * Claim: `<pool>/<name>.claim` created with O_EXCL (`wx`) holds `OWNER_TAG<pid>`; no claim file = idle. Release
+ * Claim: `<pool>/<name>.claim` created with O_EXCL (`wx`) holds `ownerRecord(OWNER_TAG)` (`OWNER_TAG<pid> host=… boot=…
+ * start=…`); no claim file = idle. Release
  * unlinks it and keeps the worktree. Fresh-checkout semantics hold on every acquire: the worktree must be its own
  * git top level, the switch and clean must succeed, `HEAD` must equal the resolved head commit, and
  * `git status --porcelain --ignored --untracked-files=all` must be empty. Any fault discards that worktree
  * (`worktree remove -f -f`, rm, prune) and the next candidate or a fresh one is tried; a dirty tree is never
- * returned. Dead-owner claims are released like merge-infra-temp-worktree.mts's sweep: a claim whose owner pid is
- * dead, on a worktree no live process has as its cwd, is discarded (worktree + claim). Ownership is by pid only: no
- * age or TTL threshold, and nothing is ever killed.
+ * returned. Dead-owner claims are released like merge-infra-temp-worktree.mts's sweep: a claim whose owner is dead
+ * (boot-safe-lock.mts `ownerAlive`: gone PID, another boot, a reused PID; a legacy `OWNER_TAG<pid>` claim keeps the
+ * PID probe), on a worktree no live process has as its cwd, is discarded (worktree + claim). Ownership is by owner
+ * identity only: no age or TTL threshold, and nothing is ever killed.
  */
 import { spawnSync } from 'node:child_process'
 import {
@@ -33,7 +35,8 @@ import {
 } from 'node:fs'
 import { join, sep } from 'node:path'
 import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
-import { liveCwds, pidAlive } from './merge-infra-temp-worktree.mts'
+import { ownerAlive } from './boot-safe-lock.mts'
+import { liveCwds, ownerRecord, parseOwnerRecord } from './merge-infra-temp-worktree.mts'
 
 type Env = Record<string, string | undefined>
 declare const claimBrand: unique symbol
@@ -99,15 +102,15 @@ function claim(wt: string): boolean {
     throw err
   }
   try {
-    writeSync(fd, `${OWNER_TAG}${process.pid}\n`)
+    writeSync(fd, `${ownerRecord(OWNER_TAG)}\n`)
   } finally {
     closeSync(fd)
   }
   return true
 }
 
-/** The claim's owner pid; null for an unreadable / foreign claim file (kept: no proof the owner is gone). */
-function claimOwner(wt: string): number | null {
+/** The claim's owner; null for an unreadable / foreign claim file (kept: no proof the owner is gone). */
+function claimOwner(wt: string): ReturnType<typeof parseOwnerRecord> {
   let text: string
   try {
     text = readFileSync(claimPath(wt), 'utf8').trim()
@@ -115,9 +118,7 @@ function claimOwner(wt: string): number | null {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null
     throw err
   }
-  if (!text.startsWith(OWNER_TAG)) return null
-  const pid = Number(text.slice(OWNER_TAG.length))
-  return Number.isSafeInteger(pid) && pid > 0 ? pid : null
+  return parseOwnerRecord(text, OWNER_TAG)
 }
 
 /**
@@ -156,8 +157,8 @@ function sweep(repo: string, pool: string, listed: readonly string[], env: Env):
   const claims = readdirSync(pool).filter(n => n.startsWith(NAME_PREFIX) && n.endsWith(CLAIM_EXT))
   for (const c of claims) {
     const wt = join(pool, c.slice(0, -CLAIM_EXT.length))
-    const pid = claimOwner(wt)
-    if (pid === null || pidAlive(pid) || busy(wt)) continue
+    const owner = claimOwner(wt)
+    if (owner === null || ownerAlive(owner.pid, owner.id) || busy(wt)) continue
     if (listed.includes(wt) || existsSync(wt)) discard(repo, wt, env)
     else rmSync(claimPath(wt), { force: true })
   }

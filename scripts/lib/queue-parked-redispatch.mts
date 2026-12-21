@@ -23,6 +23,7 @@
  */
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { type BootIdentity, bootIdentity, parseBootIdentity, sameOwner } from './boot-safe-lock.mts'
 import { streamKeyOf } from './merge-train-stream-key.mts'
 
 interface ParkedEntry {
@@ -33,6 +34,8 @@ interface ParkedEntry {
   readonly waitsOn: readonly string[]
   /** Epoch ms of the park (the mutual-park order). */
   readonly parkedAt: number
+  /** bootIdentity(pid), stamped at registration; null = a pre-boot-id entry (PID probe only). */
+  readonly owner: BootIdentity | null
 }
 
 const parkedDir = (stateDir: string) => join(stateDir, '.queue-parked')
@@ -76,7 +79,10 @@ function readEntry(file: string, pid: number, key: string): EntryRead {
     return { kind: 'undecodable', why: 'legacy or malformed entry (no waitsOn / parkedAt)' }
   return {
     kind: 'entry',
-    entry: { pid, streams: r.streams, waitsOn: r.waitsOn, parkedAt: r.parkedAt },
+    entry: {
+      ...{ pid, streams: r.streams, waitsOn: r.waitsOn, parkedAt: r.parkedAt },
+      owner: parseBootIdentity(r.owner),
+    },
   }
 }
 
@@ -95,10 +101,10 @@ const parkedBefore = (a: ParkedEntry, b: ParkedEntry) =>
 const mutualPark = (entry: ParkedEntry, key: string) =>
   entry.streams.some(s => streamKeyOf(s) === key) && entry.waitsOn.some(s => streamKeyOf(s) === key)
 
-/** Publish this dispatcher's parked streams; the returned release removes the entry (idempotent). */
+/** Publish this dispatcher's parked streams (stamped with its boot-safe owner); the release removes it (idempotent). */
 export function registerParkedRedispatch(
   stateDir: string,
-  entry: ParkedEntry,
+  entry: Omit<ParkedEntry, 'owner'>,
 ): { release: () => void } {
   if (!entry.streams.length) return { release: () => {} }
   const dir = parkedDir(stateDir)
@@ -106,14 +112,16 @@ export function registerParkedRedispatch(
   const own = join(dir, `${entry.pid}.json`)
   const tmp = `${own}.tmp`
   const { pid, streams, waitsOn, parkedAt } = entry
-  writeFileSync(tmp, JSON.stringify({ pid, streams, waitsOn, parkedAt }), { mode: 0o600 })
+  const owner = bootIdentity(pid)
+  writeFileSync(tmp, JSON.stringify({ pid, streams, waitsOn, parkedAt, owner }), { mode: 0o600 })
   renameSync(tmp, own)
   return { release: () => rmSync(own, { force: true }) }
 }
 
 /**
  * Pid of a live OTHER dispatcher parked (or past its park) for `stream` that holds this waiter, else null. Per entry, in
- * order: a dead pid (from the file name) is pruned unread; an entry naming another stream is ignored; a live
+ * order: a dead pid (from the file name) is pruned unread, a decoded entry whose boot-safe owner proves its pid reused
+ * is pruned; an entry naming another stream is ignored; a live
  * unreadable, unparseable, pid-mismatched or legacy entry is reported through `onUndecodable` and holds (fail closed:
  * it cannot be proven not to be a re-dispatch of `stream`). A file not named `<pid>.json` is never written by
  * `registerParkedRedispatch` and has no pid to check: it is reported only. A decoded mutual park holds only when it
@@ -166,6 +174,11 @@ export function parkedRedispatchPid(
         if (pid !== selfPid) foreign.push({ pid, tie: null })
         continue
       case 'entry':
+        // A live pid whose recorded owner proves it reused (another boot, another start time) is a dead entry.
+        if (pid !== selfPid && !sameOwner(pid, read.entry.owner)) {
+          rmSync(file, { force: true })
+          continue
+        }
         if (pid === selfPid) self = read.entry
         else foreign.push({ pid, tie: read.entry })
         continue

@@ -11,6 +11,7 @@ import {
 import { randomBytes } from 'node:crypto'
 import { availableParallelism, hostname } from 'node:os'
 import { dirname, join } from 'node:path'
+import { bootIdentity, ownerAlive, parseBootIdentityText } from './boot-safe-lock.mts'
 import { WORKTREE_DEP_LINKS } from './link-worktree-deps.mts'
 import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 
@@ -49,17 +50,13 @@ interface GateSlot {
   release: () => void
 }
 
-function ownerAlive(owner: string): boolean {
-  const [host, pidText] = owner.trim().split('\t')
+/** Is the lock's holder alive? Same-host owners are judged by boot-safe-lock.mts `ownerAlive` (PID reuse safe). */
+function lockHolderAlive(owner: string): boolean {
+  const [host, pidText, , identity] = owner.trim().split('\t')
   const pid = Number(pidText)
   // Another host (shared home) or an unreadable owner: never take over, the slot is busy.
   if (host !== hostname() || !Number.isInteger(pid) || pid <= 0) return true
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (err) {
-    return (err as NodeJS.ErrnoException).code !== 'ESRCH'
-  }
+  return ownerAlive(pid, parseBootIdentityText(identity))
 }
 
 const nonce = () => randomBytes(9).toString('hex')
@@ -76,11 +73,12 @@ function readOwner(lock: string): string | null {
 
 /**
  * Atomic acquire: rename a fully written owner dir onto the lock path (fails while the lock is held). The owner
- * record `<host>\t<pid>\t<holder token>` is this acquisition's identity; returns it, or null while held.
+ * record `<host>\t<pid>\t<holder token>\t<boot identity JSON>` is this acquisition's identity; returns it, or null
+ * while held.
  */
 function tryLock(lock: string): string | null {
   const staged = `${lock}.${process.pid}.${nonce()}`
-  const owner = `${hostname()}\t${process.pid}\t${nonce()}\n`
+  const owner = `${hostname()}\t${process.pid}\t${nonce()}\t${JSON.stringify(bootIdentity(process.pid))}\n`
   mkdirSync(staged)
   writeFileSync(join(staged, 'owner'), owner)
   try {
@@ -104,7 +102,7 @@ function tryLock(lock: string): string | null {
  */
 function reclaimIfStale(lock: string): boolean {
   const stale = readOwner(lock)
-  if (stale === null || ownerAlive(stale)) return false
+  if (stale === null || lockHolderAlive(stale)) return false
   const mutex = `${lock}.reclaim`
   try {
     mkdirSync(mutex)

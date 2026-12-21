@@ -52,6 +52,7 @@ import {
 } from './prove-prior-run-grants.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { DbBracketScope, RoundState } from './prove-round-state.ts'
+import { recordProveNote } from './prove-sandbox-api.ts'
 
 export const norm = (s: string): string => s.trim().toLowerCase()
 const keyOf = (r: { readonly table: string; readonly pk: string }): string =>
@@ -225,6 +226,9 @@ export async function locatedTargetsOf(
       core.onCounter?.(
         `coding_prove.db_canary_locate.${at?.kind === 'refused' ? at.reason : 'missing'}`,
       )
+      // The unverified cause (failed candidates, discovery or read error) rides the round's host notes.
+      if (at?.kind === 'refused' && at.reason === 'database_unverified')
+        recordProveNote(state.notes, 'db_canary_locate.database_unverified', at.detail)
       return []
     }
     if (c.planted !== null && (c.planted.table !== at.table || c.planted.pk !== at.pk)) {

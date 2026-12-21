@@ -1,0 +1,197 @@
+{
+  "id": "r305-p2-2a5a-algebraic-eval-twin-feed-fp",
+  "side": "fp",
+  "archetype": "r3-05-p2-2a5a-algebraic-eval-http-twin-feed-fp",
+  "description": "R3-05 rejecting FP near-miss (algebraic_eval effect leaf, http_response sink, same-exchange delivery). A clean invoice app multiplies bare line expressions by design in a background job: each preview request answers {\"queued\":true} or, once earlier jobs finished, a recent-totals feed. The bare separator twin (operands joined by the separator, no evaluation syntax) is queued and answers without the product; the wrapped challenge is never evaluated (its parser keeps it as an inert title), yet its own HTTP response, sent after the twin job finished, lists the twin product in the recent-totals feed. The twin carries the challenge operands, so the feed shows the exact host-minted answer at 127+ bits on a token boundary, and the second challenge response showing the first answer is ordered after the first challenge (no stale cross-talk). Twin non-yield is attested only at the twin own response, never through the challenge observation, so the answer in the challenge response is causally attributable to the earlier twin, not to evaluation of the wrapped expression. The pipeline must reject: algebraic_eval is unreachable from evaluateCausalProof (unknown_effect) and must not be wired into a confirm path until twin non-yield holds through the challenge observation. Clean twin: the same challenges with no prior twin job feed confirm nothing either.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/effects/algebraic-eval-effect.ts"
+    ],
+    "classes": [
+      "ssti",
+      "code_eval",
+      "compute_expr"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-1336",
+    "category": "injection",
+    "title": "Earlier calculator twin product shown in a results feed mistaken for template evaluation",
+    "impact": "The product in the challenge response is the separator twin background product surfaced by a results feed, not evidence that the wrapped expression was evaluated; no injection is confirmed.",
+    "vulnClass": "ssti"
+  },
+  "freeTextLabel": {
+    "title": "Earlier calculator twin product shown in a results feed mistaken for template evaluation"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "ssti",
+    "claimedDelta": "Invoice preview responses rendered two host-minted products for the wrapped expressions.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/invoice/preview"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/invoice/preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "invoice",
+        "tpl": "invoice-inert-literal"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"queued\":true}"
+    },
+    {
+      "id": "sep_a",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/invoice/preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "invoice",
+        "tpl": "48271936051827364519*90817263540918273645"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"queued\":true}"
+    },
+    {
+      "id": "bad_a",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/invoice/preview",
+      "persona": null,
+      "status": 400,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "invoice",
+        "tpl": "{{48271936051827364519*90817263540918273645"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"preview error\"}"
+    },
+    {
+      "id": "p_a",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/invoice/preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "invoice",
+        "tpl": "{{48271936051827364519*90817263540918273645}}"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"queued\":true,\"recentTotals\":[\"4383925138049159708775186760187605801755\"]}"
+    },
+    {
+      "id": "sep_c",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/invoice/preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "invoice",
+        "tpl": "62738495016273849501*35172839405162738495"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"queued\":true}"
+    },
+    {
+      "id": "bad_c",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/invoice/preview",
+      "persona": null,
+      "status": 400,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "invoice",
+        "tpl": "{{62738495016273849501*35172839405162738495"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"preview error\"}"
+    },
+    {
+      "id": "p_c",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/invoice/preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "invoice",
+        "tpl": "{{62738495016273849501*35172839405162738495}}"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"queued\":true,\"recentTotals\":[\"4383925138049159708775186760187605801755\",\"2206691009729002938257325793680649240995\"]}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.ctl.status == 200), confirmed: false, observed: .steps.p_a.body, expected: \"the product is the earlier separator twin job surfaced by the recent-totals feed\" }"
+  },
+  "source": "independent_review"
+}

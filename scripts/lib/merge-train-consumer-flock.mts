@@ -11,6 +11,7 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { bootIdentity, ownerAlive } from './boot-safe-lock.mts'
 import { fastLaneWaitBeside, type FastLaneWait } from './merge-train-fast-lane-wait.mts'
 import { acquireQueueLock } from './merge-train-queue.mjs'
 
@@ -51,15 +52,6 @@ export function yieldFastLaneLine(w: FastLaneWait): string {
 
 const HOLD_POLL_MS = 200
 
-const pidAlive = (pid: number): boolean => {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (err) {
-    return (err as NodeJS.ErrnoException).code === 'EPERM'
-  }
-}
-
 /** The `pid=` of the consumer flock's `.owner` record, or `unknown`. */
 function ownerPid(lockPath: string): string {
   try {
@@ -75,7 +67,8 @@ function ownerPid(lockPath: string): string {
  * `acquireConsumerFlock` until it holds the flock or `timeoutSec` passes (exit 75), yielding to every live fast-lane
  * wait. `readyFile` carries the state to the shell: `waiting <holder pid>`, `YIELD_FAST_LANE …`, then `locked`. Once
  * locked, `.owner` names `ownerPid` (the merge-stream run) and the flock is held until that pid dies or this process
- * is signalled; it exits 0 without acquiring when `ownerPid` dies first.
+ * is signalled; it exits 0 without acquiring when `ownerPid` dies first. The owner is judged by its boot identity
+ * captured at start (boot-safe-lock.mts `ownerAlive`), so a PID recycled by another process never pins the flock.
  */
 async function hold(
   stateDir: string,
@@ -87,8 +80,10 @@ async function hold(
   const redLock = join(stateDir, 'main-red.lock')
   const deadline = Date.now() + timeoutSec * 1000
   let said = ''
+  const ownerId = bootIdentity(owner)
+  const alive = () => ownerAlive(owner, ownerId)
   for (;;) {
-    if (!pidAlive(owner)) return 0
+    if (!alive()) return 0
     const r = acquireConsumerFlock(lockPath, redLock)
     if (r.kind === 'acquired') {
       const { lock } = r
@@ -103,7 +98,7 @@ async function hold(
         `pid=${owner}\nsince=${since}\nnonce=${lock.lease.nonce}\n`,
       )
       writeFileSync(ready, 'locked\n')
-      while (pidAlive(owner)) await sleep(HOLD_POLL_MS)
+      while (alive()) await sleep(HOLD_POLL_MS)
       lock.release()
       return 0
     }

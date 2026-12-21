@@ -8,8 +8,9 @@
  *     registered `DB_ROW_SNAPSHOT_MAX_ROWS` ceiling (`truncated`, fail closed);
  *   - `classifyFrontierSiblings` (G4): same-table frontier siblings carry live `custodyOf` custody (owned / foreign /
  *     unproven, never assumed), and a multi-target capture never erases it with another target's unclassified copy;
- *   - the bound port: an unreadable sibling database refuses a capture AND a locate no verified database answers as
- *     `database_unverified` (CE-5, per-database since PULSE13 S3); a duplicate canary copy refuses the locate as
+ *   - the bound port: an unreadable sibling database refuses a capture no verified database answers as
+ *     `database_unverified` (CE-5, per-database since PULSE13 S3), while a locate keeps the verified databases'
+ *     `row_absent` (WAVE1 F4); a duplicate canary copy refuses the locate as
  *     `row_ambiguous` (CE-12); one copy names the row.
  * Synthetic names only (`notes`, `alice` / `bob` / `carol`).
  */
@@ -265,7 +266,7 @@ describe('classifyRowWithFrontier', () => {
 })
 
 describe('bound lab DB snapshot port', () => {
-  it('CE-5: an unreadable sibling database refuses reads no verified database answers as database_unverified', async () => {
+  it('CE-5: an unreadable sibling database refuses captures no verified database answers as database_unverified', async () => {
     const junk = join(dir, `sidecar-${++seq}.sqlite`)
     writeFileSync(junk, 'not a database')
     const port = boundPort([conn(seedDb()), conn(junk, 'lab-sidecar')])
@@ -273,8 +274,9 @@ describe('bound lab DB snapshot port', () => {
     const cap = await port.capture([{ table: 'invoices', pk: '1', owner: BOB }], ctx, signal())
     assert.equal(cap.capture.kind, 'refused')
     assert.match(JSON.stringify(cap.capture), /database_unverified/)
+    // A refused location arms nothing either way: the verified database's own answer is kept (`row_absent`).
     const loc = await port.locate([{ owner: 'bob', plaintext: marker() }], ctx, signal())
-    assert.deepEqual(loc, [{ kind: 'refused', reason: 'database_unverified' }])
+    assert.deepEqual(loc, [{ kind: 'refused', reason: 'row_absent' }])
     assert.deepEqual(await port.locate([{ owner: 'bob', plaintext: M.bob }], ctx, signal()), [
       { kind: 'row', table: 'notes', pk: '1' },
     ])

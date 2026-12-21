@@ -76,6 +76,17 @@ export function parseBootIdentity(v: unknown): BootIdentity | null {
   return { host: o.host, bootId: o.bootId, pidStart: o.pidStart }
 }
 
+/** A stored identity serialized as JSON text (one field of a text owner record); null when absent or malformed. */
+export function parseBootIdentityText(text: string | undefined): BootIdentity | null {
+  if (text === undefined) return null
+  try {
+    return parseBootIdentity(JSON.parse(text))
+  } catch (err) {
+    if (!(err instanceof SyntaxError)) throw err
+    return null
+  }
+}
+
 /**
  * Is the owner `pid` (recorded with `id`) still the live process it was? False when the PID is gone, the record
  * names another boot of this host, or the PID now carries another start time (reused). A record of another host

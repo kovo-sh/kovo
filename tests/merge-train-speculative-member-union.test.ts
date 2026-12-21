@@ -1,8 +1,8 @@
 /**
  * PARITY-PIN-SCOPE b: a speculative batch gate runs the union of each member's own selection (a `residual` request),
  * so a parity-pin member's kernel-metadata route (the always-on parity set) never rides along for a scripts-only
- * member of the same batch. A FULL member, an unplannable member or a one-member batch keeps today's whole-diff
- * selection (DEFAULT_SHARD_REQUEST). `memberSelector` diffs each member from merge-base(onSha, member) in a real repo.
+ * member of the same batch. A FULL member, an unplannable member, an empty union or the head gate (k = 0) keeps
+ * today's whole-diff selection (DEFAULT_SHARD_REQUEST); a one-member stacked gate uses its own selection. `memberSelector` diffs each member from merge-base(onSha, member) in a real repo.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -213,7 +213,40 @@ test('an unplannable or throwing member falls back to the whole-diff selection',
   }
 })
 
-test('a one-member batch and an empty union keep the whole-diff selection', async () => {
+test('a one-member stacked gate (k = 1) uses its own selection; the head gate (k = 0) keeps the default', async () => {
+  const logs: string[] = []
+  const asked: number[] = []
+  const own: SelectMember = async at => {
+    asked.push(1)
+    return at.member.name === SCRIPTS
+      ? { kind: 'selected', files: SCRIPTS_TESTS, absent: 0 }
+      : { kind: 'unavailable', reason: 'unexpected member' }
+  }
+  const one = { k: 1, onSha: 'on', gateTip: 'tip', members: [{ name: SCRIPTS, sha: 'b' }] }
+  assert.deepEqual(await memberUnionRequest(one, own, l => void logs.push(l)), {
+    kind: 'residual',
+    files: [...SCRIPTS_TESTS].sort(),
+  } satisfies ShardRequest)
+  assert.deepEqual(
+    await memberUnionRequest({ ...one, k: 0 }, own, l => void logs.push(l)),
+    DEFAULT_SHARD_REQUEST,
+  )
+  assert.equal(asked.length, 1, 'the head gate never plans its members')
+  assert.equal(logs.length, 2)
+  assert.match(
+    logs[0]!,
+    new RegExp(
+      `^SPECULATIVE_MEMBER_UNION gate=1 .* members=${SCRIPTS}:2 union=2 request=residual$`,
+    ),
+  )
+  assert.match(
+    logs[1]!,
+    /^SPECULATIVE_MEMBER_UNION gate=0 .* members=1 request=default reason=head_gate$/,
+  )
+  for (const l of logs) assert.doesNotMatch(l, /single_member/)
+})
+
+test('an empty union keeps the whole-diff selection (one member or two)', async () => {
   const logs: string[] = []
   const none: SelectMember = async () => ({ kind: 'selected', files: [], absent: 0 })
   const one = { k: 2, onSha: 'on', gateTip: 'tip', members: [{ name: SCRIPTS, sha: 'b' }] }
@@ -226,7 +259,10 @@ test('a one-member batch and an empty union keep the whole-diff selection', asyn
     await memberUnionRequest(two, none, l => void logs.push(l)),
     DEFAULT_SHARD_REQUEST,
   )
-  assert.match(logs[0]!, /members=1 request=default reason=single_member$/)
+  assert.match(
+    logs[0]!,
+    new RegExp(` members=${SCRIPTS}:0 union=0 request=default reason=empty_union$`),
+  )
   assert.match(logs[1]!, /union=0 request=default reason=empty_union$/)
 })
 
