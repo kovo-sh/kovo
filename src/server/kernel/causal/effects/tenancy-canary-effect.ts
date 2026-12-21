@@ -23,7 +23,6 @@ import { all, evaluateObligationTree, need, quiet } from '../../primitives/oblig
 import type { ObligationUnsat } from '../../primitives/obligation-types.ts'
 import type { HostCanaryPurpose } from '../../support/formatted-canary-custody.ts'
 import { isPrefixedSeedCanary } from '../../support/formatted-canary-custody.ts'
-import { hostOrderOf } from '../../support/host-window.ts'
 import {
   assessTenantBoundaryRelation,
   proberScopeReject,
@@ -185,8 +184,9 @@ const ownedBy = (m: TenancyCanaryMint, arm: CustodyArm): boolean =>
   normStr(m.ownerPersona) !== '' &&
   normStr(m.ownerPersona) === normStr(arm.fact.actorPersona) &&
   normStr(m.ownerTenant) === normStr(arm.fact.tenant)
+/** The sealed stamp: the fact builder validates `sent < done` (a malformed / one-sided stamp seals as `null`). */
 const stamped = (arm: CustodyArm): boolean =>
-  hostOrderOf(arm.fact.hostOrder?.sent, arm.fact.hostOrder?.done) !== null
+  arm.fact.hostOrder !== null && arm.fact.hostOrder.sent < arm.fact.hostOrder.done
 /** Exact raw-wire bytes of a whole response carry `needle` (credit polarity: an unread body never does). */
 function bodyCarries(p: FactEvidenceProjection, arm: CustodyArm, needle: string): boolean {
   const body = p.view.rawBodyText(arm.ref, 'response')
@@ -261,12 +261,11 @@ export function evaluateTenancyCanaryEffect(
   const scope = proberScopeReject(prober, pool.map(actorOf))
   if (scope !== null) return uncontrolled(scope)
   if (e.priorRunGrants.some(g => !wireDenied(p, g))) return uncontrolled('prior_run_grant')
-  const arms: Record<string, string> = {
+  const arms = {
     anchor: e.anchor.fact.exchangeId,
     probe: e.probe.fact.exchangeId,
     anon: e.anonControl.fact.exchangeId,
     close: close.fact.exchangeId,
-    ...(before === null ? {} : { before: before.fact.exchangeId }),
   }
   const grants = e.window.filter(arm => mayGrant(p, arm)).map(arm => arm.fact.exchangeId)
   const boundary = evaluateObligationTree(BOUNDARY, p.view, { arms, groups: { grants } })
@@ -292,16 +291,14 @@ export function evaluateTenancyCanaryEffect(
     )
   )
     return unwitnessed('seed_reflected')
-  const trees =
-    m.kind === 'read'
-      ? [READ_EFFECT]
-      : m.before === null
-        ? [WRITE_EFFECT]
-        : [WRITE_EFFECT, WRITE_BEFORE]
-  for (const tree of trees) {
-    const r = evaluateObligationTree(tree, p.view, { arms, groups: {} })
-    if (!r.ok)
-      return Object.freeze({ ok: false, rejectCode: 'causal_effect_unwitnessed', unsat: r })
+  const tree = m.kind === 'read' ? READ_EFFECT : WRITE_EFFECT
+  const r = evaluateObligationTree(tree, p.view, { arms, groups: {} })
+  if (!r.ok) return Object.freeze({ ok: false, rejectCode: 'causal_effect_unwitnessed', unsat: r })
+  if (before !== null) {
+    const ctx = { arms: { ...arms, before: before.fact.exchangeId }, groups: {} }
+    const b = evaluateObligationTree(WRITE_BEFORE, p.view, ctx)
+    if (!b.ok)
+      return Object.freeze({ ok: false, rejectCode: 'causal_effect_unwitnessed', unsat: b })
   }
   const effect = m.kind === 'read' ? readMiss(p, e) : writeMiss(p, e, m, [...cited, ...e.window])
   return effect ?? Object.freeze({ ok: true, entropyBits: bits })
