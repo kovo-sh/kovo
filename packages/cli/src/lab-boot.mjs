@@ -74,7 +74,7 @@ import {
   withoutOverriddenVendorKeys,
 } from './lab-repo-config.mjs'
 import { listRepoFiles, repoTar } from './lab-repo-copy.mjs'
-import { checkVendorFakes, fakeVendorRoutes, settleLabVendors } from './lab-vendors.mjs'
+import { checkVendorFakes, fakedVendorHosts, fakeVendorRoutes, settleLabVendors } from './lab-vendors.mjs'
 import { RpcError, rpcCall } from './rpc.mjs'
 import { parseComposePs, resolveStackConfig, runCompose, runStackDocker } from './stack.mjs'
 
@@ -503,8 +503,10 @@ async function bootLab(ctx, input, secrets, egress) {
   if (plan.kind === 'failed') return failed(builds.length > 0 ? 'build' : 'start', 'kovo', [], plan.reason)
   const gateDeadline = ctx.now() + LAB_BOOT_WAIT_MS
   const net = plan.subnets.build
-  const gate =
-    builds.length === 0 ? null : await startLabBuild(ctx, engine, { project, externalServices, net, deadline: gateDeadline })
+  const fakedHosts = await fakedVendorHosts(vendors.vendors)
+  const gate = builds.length === 0 ? null : await startLabBuild(ctx, engine, {
+    project, externalServices, fakedHosts: fakedHosts.map(f => f.host), net, deadline: gateDeadline,
+  })
   if (gate?.kind === 'failed') return failed('build', 'kovo', [], gate.reason)
   let buildReport = /** @type {EgressReport | null} */ (null)
   try {
@@ -517,8 +519,9 @@ async function bootLab(ctx, input, secrets, egress) {
         if (oom.kind === 'out_of_memory') return failed('build', oom.fixBy, services, oom.hint)
         // A registry host Kovo's build list misses is Kovo's to fix: read what the gate blocked first.
         buildReport = gate === null ? null : await stopLabBuild(engine, gate)
-        const blocks = buildReport === null ? null : diagnoseBuildBlocks(buildReport, name)
-        if (blocks?.kind === 'registry_blocked') return failed('build', 'kovo', services, blocks.hint)
+        const blocks = buildReport === null ? null : diagnoseBuildBlocks(buildReport, name, fakedHosts)
+        if (blocks !== null && blocks.kind !== 'none')
+          return failed('build', blocks.kind === 'registry_blocked' ? 'kovo' : 'compose_file', services, blocks.hint)
         const hint = `Building ${name} failed. Fix ${shown} (or the Dockerfile it builds) using the log tail, then retry.`
         return failed('build', 'compose_file', services, hint)
       }
@@ -632,12 +635,11 @@ async function bootLab(ctx, input, secrets, egress) {
   }
 }
 
-/** Healthy/unhealthy per service from `compose ps`. @returns {LabService[]} */
+/** Healthy/unhealthy per service from `compose ps`; a one-shot (Kovo's `kovo-trust`, a migration) that exited 0 is done.
+ * @returns {LabService[]} */
 export function readyServices(states) {
-  return states.map(s => ({
-    name: s.service,
-    healthy: s.state === 'running' && (s.health === '' || s.health === 'healthy'),
-  }))
+  const done = s => s.state === 'exited' && s.exitCode === 0
+  return states.map(s => ({ name: s.service, healthy: (s.state === 'running' && (s.health === '' || s.health === 'healthy')) || done(s) }))
 }
 
 /** @returns {Promise<ReturnType<typeof parseComposePs>>} */
