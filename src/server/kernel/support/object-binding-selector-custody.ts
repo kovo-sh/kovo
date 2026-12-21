@@ -532,8 +532,7 @@ function swappedInt(p: AddressSlot, x: AddressSlot, key: string): string | null 
   const head = p.exact.slice(0, at),
     tail = p.exact.slice(at + key.length),
     v = x.exact
-  if (v.length <= head.length + tail.length || !v.startsWith(head) || !v.endsWith(tail))
-    return null
+  if (v.length <= head.length + tail.length || !v.startsWith(head) || !v.endsWith(tail)) return null
   const swapped = v.slice(head.length, v.length - tail.length)
   return isDecimalIntKey(swapped) && swapped !== key ? swapped : null
 }
@@ -551,11 +550,7 @@ function swappedInt(p: AddressSlot, x: AddressSlot, key: string): string | null 
  *      the third-tenant differential (`queryPkWitnesses`) already bound before this proof runs.
  * Leg 2 alone never binds: a shared directory or an ignored parameter answers every tenant alike.
  */
-function querySwapProof(
-  c: SelectorCustodyInput,
-  sel: Selection,
-  anchor: BindingExchange,
-): boolean {
+function querySwapProof(c: SelectorCustodyInput, sel: Selection, anchor: BindingExchange): boolean {
   const { view, ledger, probe, node, canary } = c
   const method = probe.request.method
   if (c.provenance.kind !== 'owner_wire_mint' || sel.slot.carrier.plane !== 'query') return false
@@ -579,7 +574,8 @@ function querySwapProof(
     (surelyBefore(view, a, m) && surelyBefore(view, b, m))
   const quiet = (x: BindingExchange): boolean =>
     ledger.every(
-      m => isReplaySafeReadMethod(m.request.method) || m.origin !== probe.origin || both(x, probe, m),
+      m =>
+        isReplaySafeReadMethod(m.request.method) || m.origin !== probe.origin || both(x, probe, m),
     )
   const fresh = (x: BindingExchange, v: string): boolean =>
     ledger.every(o => responseShowsKey(view, o, v) === 'absent') ||

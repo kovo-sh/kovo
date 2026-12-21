@@ -130,7 +130,10 @@ const TOKEN = (v: string): string => `/123/directory?q=id%20${v}`
 const WHOLE = (v: string): string => `/tasks/new?copy_task=${v}`
 
 /** The selector custody of exchange `probe` (default: the last) over the owner's mint at `mint` (default: `k0`). */
-function custody(arms: readonly Arm[], at: { probe?: number; mint?: number } = {}): SelectorCustody {
+function custody(
+  arms: readonly Arm[],
+  at: { probe?: number; mint?: number } = {},
+): SelectorCustody {
   const { view, ledger } = seal(arms)
   return wireSelectorCustody({
     view,
