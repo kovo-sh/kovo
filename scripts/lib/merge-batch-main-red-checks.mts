@@ -25,6 +25,7 @@ import { join } from 'node:path'
 import { resolveMergeGateHangBudget } from '../../src/server/core/budgets/run-safety-budgets-merge-gate.ts'
 import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import { linkWorktreeDeps } from './link-worktree-deps.mts'
+import { spawnGit } from './merge-batch-base-rerun-io.mts'
 import type { BaseRerunPoolIo } from './merge-batch-main-red.mts'
 import {
   type InfraVerdict,
@@ -241,7 +242,7 @@ async function runOnPoolNode(
 /** Re-run `phases` on `baseSha` through the base's own gate registry: here, or on a pool node when `local` is parked. */
 export function makeRerunChecksOnBase(io: BaseRerunPoolIo): RerunChecksOnBase {
   return async ({ repo, baseSha, phases }) => {
-    if (git(repo, ['cat-file', '-e', `${baseSha}^{commit}`]).status !== 0)
+    if (io.git(repo, ['cat-file', '-e', `${baseSha}^{commit}`], '').status !== 0)
       return inconclusive('setup', `base ${baseSha} is not a commit of ${repo}`)
     const cmd = baseChecksCmd(baseSha, phases, checksWallMs())
     const { isLocalNodeDisabled } = await import('./post-job-remote-offload.mts')
@@ -262,6 +263,7 @@ export function makeRerunChecksOnBase(io: BaseRerunPoolIo): RerunChecksOnBase {
 
 /** The production base check re-run: the real pool-scheduler transport (loaded lazily), routing lines on stderr. */
 export const rerunChecksOnBase: RerunChecksOnBase = makeRerunChecksOnBase({
+  git: spawnGit,
   scheduler: async () => (await import('./post-job-remote-offload.mts')).spawnPoolScheduler,
   say: line => process.stderr.write(`${line}\n`),
 })
