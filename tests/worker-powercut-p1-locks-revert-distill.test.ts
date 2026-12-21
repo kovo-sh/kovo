@@ -326,6 +326,25 @@ test('G9: dag-run readers drop a run whose owner PID was recorded on another boo
   assert.deepEqual(stragglers.sort(), ['legacy', 'live'])
 })
 
+test('the straggler scan skips an abandoned DAG-run folder; a live-owner unreadable one fails closed', onLinux, t => {
+  const runs = tmp(t, 'straggler-unreadable')
+  const at = (pid: number) => join(runs, `20261221T120000-${pid}-ab12`)
+  mkdirSync(at(deadPid()))
+  const scan = () =>
+    scanCriticalPathStragglers({
+      dagRunsDir: runs,
+      registryRows: [],
+      nowMs: Date.now(),
+      isAlive: ownerAlive,
+      stragglerThresholdMs: 60_000,
+    })
+  assert.deepEqual(scan(), [], 'abandoned (no meta.json, owner dead): skipped')
+  mkdirSync(at(livePeer().pid))
+  assert.throws(scan, /no meta\.json \(owner=run-id\)/, 'a missing meta.json no longer hides a live owner')
+  writeFileSync(join(at(livePeer().pid), 'meta.json'), '{"version":1,')
+  assert.throws(scan, /unreadable meta\.json/)
+})
+
 test(
   'G9: fleet snapshot, registry reaper and pool leases drop owners from another boot',
   onLinux,
