@@ -10,7 +10,7 @@
  *
  * Ranking is structural only (no semantic word lists): route-registration call shapes (an HTTP method token
  * immediately applied to a path literal: `app.get("/x"`, `#[get("/x")]`, `@GetMapping("/x")`, `Route::post('/x'`,
- * `get '/x'`), bare path-literal call arguments (`HandleFunc("/x"`), and the shared server-first walk tier.
+ * `get '/x'`), bare path-literal call arguments (`HandleFunc("/x"`) (no directory-name vocabulary).
  */
 import { resolveDataAccessObligationScanBudgets } from '../../run-safety-budgets.ts'
 import type { DataAccessObligationScanBudgets } from '../../run-safety-budgets.ts'
@@ -35,9 +35,6 @@ export type SourceWalkPort = (
   opts: { readonly exts: ReadonlySet<string>; readonly extraSkipDirs: ReadonlySet<string> },
 ) => SourceWalkResult
 
-/** Structural mirror of `repoWalkPriority` (0 = server tier, 1 = neutral, 2 = client/docs tier). */
-export type WalkTierPort = (name: string) => 0 | 1 | 2
-
 export interface SourceModuleRank {
   readonly rel: string
   readonly ext: string
@@ -46,8 +43,6 @@ export interface SourceModuleRank {
   readonly routeRegistrations: number
   /** Call arguments that are path literals (`fn("/x"`), including route registrations. */
   readonly pathLiteralCalls: number
-  /** Best (lowest) walk tier over the module's directory segments and file stem. */
-  readonly walkTier: 0 | 1 | 2
 }
 
 export interface SourceModuleIndex {
@@ -156,13 +151,6 @@ const countMatches = (re: RegExp, text: string): number => {
   return n
 }
 
-function bestWalkTier(rel: string, tierOf: WalkTierPort): 0 | 1 | 2 {
-  const parts = rel.split('/')
-  const stem = parts[parts.length - 1]!.replace(/\.[^.]+$/, '')
-  const tiers = [...parts.slice(0, -1), stem].map(tierOf)
-  return tiers.includes(0) ? 0 : tiers.includes(1) ? 1 : 2
-}
-
 /**
  * Index and rank every source module in `repoDir`, independent of framework. Walk ceilings come from the shared
  * repo-walk budget (`resolveDataAccessObligationScanBudgets`); truncation is reported, never silent.
@@ -170,7 +158,6 @@ function bestWalkTier(rel: string, tierOf: WalkTierPort): 0 | 1 | 2 {
 export function indexSourceModules(
   repoDir: string,
   walk: SourceWalkPort,
-  tierOf: WalkTierPort,
   budgets: DataAccessObligationScanBudgets = resolveDataAccessObligationScanBudgets(),
 ): SourceModuleIndex {
   const result = walk(repoDir, budgets, {
@@ -182,9 +169,8 @@ export function indexSourceModules(
     languages[file.ext] = (languages[file.ext] ?? 0) + 1
     const routeRegistrations = countMatches(ROUTE_REGISTRATION_RE, file.text)
     const pathLiteralCalls = countMatches(PATH_LITERAL_CALL_RE, file.text)
-    const walkTier = bestWalkTier(file.rel, tierOf)
-    const score = routeRegistrations * 4 + pathLiteralCalls + (2 - walkTier) * 2
-    return { rel: file.rel, ext: file.ext, score, routeRegistrations, pathLiteralCalls, walkTier }
+    const score = routeRegistrations * 4 + pathLiteralCalls
+    return { rel: file.rel, ext: file.ext, score, routeRegistrations, pathLiteralCalls }
   })
   modules.sort((a, b) => b.score - a.score || (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0))
   return {

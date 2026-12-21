@@ -34,7 +34,7 @@ import type {
   RuntimeSurfaceTemplateSource,
   RuntimeWireTemplate,
 } from '../core/ports/kovo-scan-runtime.ts'
-import { buildRepoSourceIndex, repoWalkPriority } from '../discovery/repo-walk.ts'
+import { buildRepoSourceIndex } from '../discovery/repo-walk.ts'
 import type { RepoTopologyTelemetry } from '../discovery/repo-topology.ts'
 import {
   buildSurfaceTopology,
@@ -268,7 +268,7 @@ function projectSourceModules(
   repoDir: string,
   write: (name: string, doc: unknown) => void,
 ): SourceModulesProjection {
-  const index = indexSourceModules(repoDir, buildRepoSourceIndex, repoWalkPriority)
+  const index = indexSourceModules(repoDir, buildRepoSourceIndex)
   write('source-modules.json', { schema: SURFACE_SCHEMA, advisory: true, ...index })
   return {
     modules: index.modules.length,

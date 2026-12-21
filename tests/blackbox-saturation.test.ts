@@ -9,7 +9,7 @@ import {
   chao1LowerBound,
 } from '../src/server/core/coverage/blackbox-saturation.ts'
 import { indexSourceModules } from '../src/server/core/coverage/source-map-frontier.ts'
-import { buildRepoSourceIndex, repoWalkPriority } from '../src/server/discovery/repo-walk.ts'
+import { buildRepoSourceIndex } from '../src/server/discovery/repo-walk.ts'
 import { extractResponseDiscoveryEdges } from '../src/server/discovery/blackbox/response-frontier-extractor.ts'
 
 const ORIGIN = 'https://app.test'
@@ -275,7 +275,7 @@ describe('indexSourceModules (language-agnostic $0 source frontier)', () => {
       write(root, 'tests/api.rs', '#[get("/test-only")] fn t() {}\n')
       write(root, 'node_modules/pkg/index.js', 'app.get("/vendored", h)\n')
 
-      const index = indexSourceModules(root, buildRepoSourceIndex, repoWalkPriority)
+      const index = indexSourceModules(root, buildRepoSourceIndex)
       const rels = index.modules.map(m => m.rel)
       assert.deepEqual([...rels].sort(), [
         'src/handlers/orders.rs',
@@ -300,10 +300,10 @@ describe('indexSourceModules (language-agnostic $0 source frontier)', () => {
       write(root, 'cmd/server.go', 'mux.HandleFunc("/healthz", h)\n')
       write(root, 'web/Controller.cs', '[HttpGet] public void X() {}\n')
       write(root, 'lib/helpers.php', '<?php function f() {}\n')
-      const full = indexSourceModules(root, buildRepoSourceIndex, repoWalkPriority)
+      const full = indexSourceModules(root, buildRepoSourceIndex)
       assert.equal(full.filesScanned, 4)
       assert.equal(full.modules[0]!.rel, 'app/routes.rb')
-      const cut = indexSourceModules(root, buildRepoSourceIndex, repoWalkPriority, {
+      const cut = indexSourceModules(root, buildRepoSourceIndex, {
         maxFiles: 1,
         maxFileBytes: 1_000_000,
         maxTotalBytes: 10_000_000,

@@ -232,7 +232,7 @@ export const normalizeRel = (p: string): string => p.replaceAll('\\', '/').repla
 
 export function moduleTier(m: SourceModuleRank): ObligationTier {
   if (m.routeRegistrations > 0) return 0
-  return m.pathLiteralCalls > 0 || m.walkTier === 0 ? 1 : 2
+  return m.pathLiteralCalls > 0 ? 1 : 2
 }
 
 export const isTerminalOutcome = (o: ObligationOutcome): boolean =>

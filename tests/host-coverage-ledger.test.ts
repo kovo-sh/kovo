@@ -124,7 +124,6 @@ describe('framework-blind-spot falsifier: 0 AST routes on a white-box scan', () 
   const index = indexSourceModules(
     '/repo',
     () => ({ files, truncated: false, oversizeSkipped: 0 }),
-    name => (name === 'server' ? 0 : name === 'docs' ? 2 : 1),
   )
 
   test('uninspected handler modules block a premature exit; passive inspection earns convergence', () => {
@@ -408,7 +407,6 @@ describe('--resume-run snapshot falsifier', () => {
         score: 6,
         routeRegistrations: 1,
         pathLiteralCalls: 1,
-        walkTier: 1,
       },
     ])
     ledger.observeDiscoveryEdges([
