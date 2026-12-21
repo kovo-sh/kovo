@@ -157,11 +157,16 @@ export function noteLifecycleWarning(
   // kovo-cap: render:lifecycle-warning-event-summary-line
   const reason = (error instanceof Error ? error.message : String(error)).slice(0, 240)
   try {
-    storage.event(runId, 'planner.lifecycle_warning', `Planner lifecycle hook "${hook}" failed: ${reason}`, {
-      hook,
-      error: reason,
-      ...extra,
-    })
+    storage.event(
+      runId,
+      'planner.lifecycle_warning',
+      `Planner lifecycle hook "${hook}" failed: ${reason}`,
+      {
+        hook,
+        error: reason,
+        ...extra,
+      },
+    )
   } catch {
     /* run may already be deleted */
   }

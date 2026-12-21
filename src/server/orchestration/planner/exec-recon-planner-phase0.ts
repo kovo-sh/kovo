@@ -111,12 +111,7 @@ export async function runPhase0InWorker(
         })
         const applied =
           subResult.queriedApexes.length > 0
-            ? applyDiscoveredSubdomainsToRun(
-                host.storage,
-                freshRun.id,
-                subResult,
-                approvedOrigins,
-              )
+            ? applyDiscoveredSubdomainsToRun(host.storage, freshRun.id, subResult, approvedOrigins)
             : { admitted: [] }
         if (applied.admitted.length > 0) {
           for (const cand of applied.admitted) {
@@ -146,9 +141,7 @@ export async function runPhase0InWorker(
           vulnClass: 'dom-xss',
           required: freshRun.capabilityTier < 2 ? 'tier>=2' : 'browser_available',
           observed:
-            freshRun.capabilityTier < 2
-              ? `tier=${freshRun.capabilityTier}`
-              : 'browser=unavailable',
+            freshRun.capabilityTier < 2 ? `tier=${freshRun.capabilityTier}` : 'browser=unavailable',
           method: 'GET',
           route: '*',
           skippedCount: Math.max(1, approvedOrigins.size),

@@ -29,7 +29,11 @@ export { prioritizePhase0Origins, sortPersonasLowPrivFirst } from './exec-recon-
 export class ExecReconPlanner {
   private readonly state: PlannerRunState = createPlannerRunState()
 
-  constructor(private readonly host: ExecReconPlannerHost) {}
+  private readonly host: ExecReconPlannerHost
+
+  constructor(host: ExecReconPlannerHost) {
+    this.host = host
+  }
 
   /** Single-call eviction of all per-run planner state for `runId`. */
   clearRunState(runId: string): void {
@@ -59,9 +63,17 @@ export class ExecReconPlanner {
   needsPhase0BeforeV9(run: Run): boolean {
     const storage = this.host.storage
     if (run.phase0CompletedAt || run.capabilityTier === 0) return false
-    const mapped = (origin?: string) => endpointSources.some(source => source !== 'surface_probe' && storage.listEndpoints(run.id, { source, ...(origin ? { origin } : {}), limit: 1 }).length > 0)
+    const mapped = (origin?: string) =>
+      endpointSources.some(
+        source =>
+          source !== 'surface_probe' &&
+          storage.listEndpoints(run.id, { source, ...(origin ? { origin } : {}), limit: 1 }).length > 0,
+      )
     if (!mapped()) return true
-    return [...resolveRunPersonas(storage, run.projectId, run.approvedPersonaIds).values()].some(p => p.originAllowlist.some(o => !mapped(o) && run.candidates.some(c => c.origin === o && run.approved.includes(c.id))))
+    const approvedOrigin = (o: string) => run.candidates.some(c => c.origin === o && run.approved.includes(c.id))
+    return [...resolveRunPersonas(storage, run.projectId, run.approvedPersonaIds).values()].some(p =>
+      p.originAllowlist.some(o => !mapped(o) && approvedOrigin(o)),
+    )
   }
 
   /** Phase-0 surface discovery (`runPhase0InWorker`); without `ctx` it claims its own `threat_model` worker. */
@@ -82,7 +94,8 @@ export class ExecReconPlanner {
     try {
       const { grant, secrets } = host.buildGrant(job, freshRun, approvedOrigins)
       const { reposDir } = host.projectReposMount(freshRun.projectId)
-      const outcome = await runPhase0InWorker(host, this.state, freshRun, task, { job, claimed, approvedOrigins, approvedAssets, reposDir, grant, secrets })
+      const ctx = { job, claimed, approvedOrigins, approvedAssets, reposDir, grant, secrets }
+      const outcome = await runPhase0InWorker(host, this.state, freshRun, task, ctx)
       if (host.storage.worker(claimed.id).status !== 'running') return
       const latest = host.storage.run(freshRun.id)
       const endpoints = host.storage.listEndpoints(freshRun.id, { limit: 250 }).length
