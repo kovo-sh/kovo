@@ -30,6 +30,11 @@
  */
 import { dialectOf } from './db-plant-dialects.ts'
 import {
+  authEnv,
+  createPersistentReadRunner,
+  type DbReadSessionSpawner,
+} from './db-plant-read-session.ts'
+import {
   canaryCellSql,
   canaryFormatOf,
   columnRefusal,
@@ -83,6 +88,8 @@ export type DbConnection =
  */
 export interface DbPlantExecutor {
   run(argv: readonly string[], signal: AbortSignal): Promise<string>
+  /** Persistent read sessions (`db-plant-read-session.ts`); absent -> every read is a one-shot `run`. */
+  readonly readSession?: DbReadSessionSpawner
 }
 
 export interface DbForeignKey {
@@ -351,18 +358,25 @@ export function sqlRunner(
     assertSandboxRuleArgv(argv, 'lab')
     return executor.run(argv, signal)
   }
-  if (conn.engine !== 'sqlite') return (sql, _access, signal) => exec(engineArgv(conn, sql), signal)
+  if (conn.engine !== 'sqlite')
+    return createPersistentReadRunner(conn, executor, (sql, _a, signal) =>
+      exec(engineArgv(conn, sql), signal),
+    )
   let ladder: SqliteLadderState = { kind: 'fast_path' }
   // Until one fast-path exec succeeds or the ladder resolves, ONE exec probes the client and concurrent execs wait on
   // it, so parallel reads never resolve the ladder several times.
   let fastPathProven = false
   let probing: Promise<void> | null = null
+  const cli = createPersistentReadRunner(conn, executor, (sql, access, signal) =>
+    exec(sqliteClientArgv(conn, { kind: 'sqlite3_cli' }, sql, access), signal),
+  )
   const once = async (sql: string, access: SqliteAccess, signal: AbortSignal): Promise<string> => {
     if (ladder.kind === 'resolved')
-      return exec(sqliteClientArgv(conn, ladder.client, sql, access), signal)
-    const fast = sqliteClientArgv(conn, { kind: 'sqlite3_cli' }, sql, access)
+      return ladder.client.kind === 'sqlite3_cli'
+        ? cli(sql, access, signal)
+        : exec(sqliteClientArgv(conn, ladder.client, sql, access), signal)
     try {
-      const out = await exec(fast, signal)
+      const out = await cli(sql, access, signal)
       fastPathProven = true
       return out
     } catch (err) {
@@ -386,17 +400,6 @@ export function sqlRunner(
     const clear = (): void => void (probing = null)
     probing = probe.then(clear, clear)
     return probe
-  }
-}
-
-function authEnv(auth: DbClientAuth, envName: string): string[] {
-  switch (auth.kind) {
-    case 'container_local':
-      return []
-    case 'password_env':
-      return ['--env', `${envName}=${auth.password}`]
-    default:
-      return assertNever(auth)
   }
 }
 
