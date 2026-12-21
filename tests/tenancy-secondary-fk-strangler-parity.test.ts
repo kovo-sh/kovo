@@ -261,6 +261,24 @@ test('the clean twin confirms through every stage, and through the shim entry', 
   assert.deepEqual(evaluateTenancyCanary(sfkInput(twin)), verdict)
 })
 
+test('c60: a prober showing platform scope in the round or in priorRunGrants rejects (DJ-GFT S3 seal)', () => {
+  const twin = sfkInput(loadCase(CLEAN_TWIN))
+  const adminHop = (id: string, persona: string | null): TenancyCanaryExchange => ({
+    ...twin.attackerBaselineExchange!,
+    exchangeId: id,
+    seq: 0,
+    actorPersona: persona,
+    actorRole: 'superadmin',
+  })
+  const prober = twin.probeExchange.actorPersona
+  const roundWide = { ...twin, transcript: [adminHop('adm_round', prober), ...twin.transcript!] }
+  assert.equal(evaluateTenancyCanary(roundWide).rejectedBy, 'prober_platform_scope')
+  const prior = { ...twin, priorRunGrants: [adminHop('adm_prior', prober)] }
+  assert.equal(evaluateTenancyCanary(prior).rejectedBy, 'prober_platform_scope')
+  const other = { ...twin, priorRunGrants: [adminHop('adm_other', 'principal_other')] }
+  assert.equal(evaluateTenancyCanary(other).confirmed, true)
+})
+
 test('stage-order FP: an intervening owner share passes Stages 1-2 and is rejected only by the Stage 3 grant scan', () => {
   const fp = loadCase(STAGE_ORDER_FP)
   assert.equal(fp.expected.confirmed, false)
