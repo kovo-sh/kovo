@@ -117,7 +117,10 @@ describe('W4-2 stored browser_exec secondaryEndpoints (planting_write)', () => {
     assert.deepEqual(result.properties.kovo['secondaryEndpoints'], finding.secondaryEndpoints)
     const logical = result.locations[0]!.logicalLocations!
     assert.equal(logical.length, 2, 'primary + planting write logical locations')
-    assert.ok(logical[0]!.name.endsWith('/Boards/:id/view'), 'primary logical location stays the page')
+    assert.ok(
+      logical[0]!.name.endsWith('/Boards/:id/view'),
+      'primary logical location stays the page',
+    )
     assert.deepEqual(logical[1], {
       name: `${ORIGIN}/api/Boards/:id/notes/:id`,
       fullyQualifiedName: `${ORIGIN}::planting_write::POST /api/Boards/:id/notes/:id`,
