@@ -37,6 +37,7 @@ import { readSource, spawnSources } from './lib/fleet-saturation-sources.mts'
 import type { FleetCheckDeps } from './lib/fleet-saturation-sources.mts'
 import type { PinoMsg } from './lib/pino-msg.mts'
 import { loadPoolConfig } from './lib/pool-registry.mts'
+import { ownerAlive } from './lib/boot-safe-lock.mts'
 import {
   liveDispatchDeclares,
   liveDispatchOwners,
@@ -457,13 +458,8 @@ function runningDrainer(stateDir: string) {
   const raw = readFileSync(path, 'utf8').trim()
   if (!/^[1-9]\d*$/.test(raw)) throw new Error(`${path}: invalid PID ${JSON.stringify(raw)}`)
   const pid = Number(raw)
-  try {
-    process.kill(pid, 0)
-  } catch (err) {
-    const code = (err as NodeJS.ErrnoException).code
-    if (code === 'ESRCH') return absent(`drainer daemon PID ${pid} is not running`)
-    if (code !== 'EPERM') throw err
-  }
+  // The PID file records no boot identity: the PID probe, then /proc cmdline below catches a reused PID.
+  if (!ownerAlive(pid, null)) return absent(`drainer daemon PID ${pid} is not running`)
   const cmdline = `/proc/${pid}/cmdline`
   if (existsSync(cmdline) && !readFileSync(cmdline, 'utf8').includes(basename(DRAINER_SCRIPT)))
     return absent(`PID ${pid} from ${DRAINER_PID_FILE} is not a coord-backlog-drainer`)

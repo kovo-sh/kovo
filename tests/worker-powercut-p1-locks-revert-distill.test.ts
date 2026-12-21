@@ -26,6 +26,7 @@ import { scanCriticalPathStragglers } from '../scripts/lib/velocity-watchdog-str
 import { createRepoContext } from '../scripts/check-repo-invariants.mts'
 import * as dagInbox from '../scripts/lib/kovo-dispatch-dag-inbox.mts'
 import { findConflictingActiveLeases } from '../scripts/lib/kovo-dispatch-lease-queue.mts'
+import { readLeaseSnapshot } from '../scripts/lib/pool-leases.mjs'
 import * as priority from '../scripts/lib/pool-scheduler-priority.mts'
 import { invariant as pidInvariant } from '../scripts/static-invariants/no-bare-pid-liveness.mts'
 import { inconclusive } from '../scripts/lib/merge-infra-verdict.mts'
@@ -294,6 +295,71 @@ test('G9: dag-run readers drop a run whose owner PID was recorded on another boo
   }).map(s => s.job)
   assert.deepEqual(stragglers.sort(), ['legacy', 'live'])
 })
+
+test(
+  'G9: fleet snapshot, registry reaper and pool leases drop owners from another boot',
+  onLinux,
+  t => {
+    const state = tmp(t, 'fleet-owners')
+    const peer = livePeer()
+    const id = bootIdentity(peer.pid)
+    const owners: Record<string, unknown> = {
+      live: id,
+      legacy: undefined,
+      rebooted: { ...id, bootId: 'old-boot' },
+      reused: { ...id, pidStart: '1' },
+    }
+    const node = (args: string[]) =>
+      spawnSync(process.execPath, args, { cwd: ROOT, encoding: 'utf8', env: { ...process.env } })
+
+    // fleet-snapshot (real CLI): a DAG run whose dispatcher PID was recycled is stale, not live.
+    for (const [runId, owner] of Object.entries(owners)) {
+      mkdirSync(join(state, 'dag-runs', runId), { recursive: true })
+      const meta = { version: 1, runId, pid: peer.pid, owner, closed: false, nodes: [] }
+      writeFileSync(join(state, 'dag-runs', runId, 'meta.json'), JSON.stringify(meta))
+    }
+    const snap = node(['scripts/fleet-snapshot.mts', '--json', '--no-radar', '--state-dir', state])
+    const runs = JSON.parse(snap.stdout).dag.runs as { runId: string; state: string }[]
+    const dagState = Object.fromEntries(runs.map(r => [r.runId, r.state]))
+    assert.deepEqual(dagState, { legacy: 'live', live: 'live', rebooted: 'stale', reused: 'stale' })
+
+    // reap-stale-leases (real CLI): a local worker row on a recycled PID is reaped.
+    const registry = join(state, 'worker-registry.json')
+    const workers = Object.fromEntries(
+      Object.entries(owners).map(([k, owner]) => [
+        k,
+        { pid: peer.pid, owner, host: hostname(), status: 'running' },
+      ]),
+    )
+    writeFileSync(registry, JSON.stringify({ workers }))
+    const reap = node(['scripts/reap-stale-leases.mts', '--json', '--registry', registry])
+    assert.equal(reap.status, 0, reap.stderr)
+    const plan = JSON.parse(reap.stdout) as { reaped: string[]; kept: string[] }
+    assert.deepEqual(
+      [plan.reaped.sort(), plan.kept.sort()],
+      [
+        ['rebooted', 'reused'],
+        ['legacy', 'live'],
+      ],
+    )
+
+    // pool-leases: a lease whose owner PID was recycled after a reboot is pruned on read.
+    const ledger = join(state, 'pool-leases.json')
+    const now = Date.now()
+    const leases = Object.entries(owners).map(([leaseId, owner]) => ({
+      id: leaseId,
+      pid: peer.pid,
+      owner,
+      node: 'n1',
+      jobKind: 'generic',
+      startedAt: now,
+      expiresAt: now + 60_000,
+    }))
+    writeFileSync(ledger, JSON.stringify({ version: 2, leases, lastPlacedAt: {} }))
+    const live = readLeaseSnapshot({ path: ledger, now }).leases.map(l => l.id)
+    assert.deepEqual([...live].sort(), ['legacy', 'live'])
+  },
+)
 
 test(
   'G9: merge-lock CLI reaps an owner whose live PID was recorded on another boot',

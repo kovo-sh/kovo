@@ -629,7 +629,6 @@ async function refreshNorthStar(opts, stateDir, repoDir) {
       mergeSubjects: merges ? merges.split('\n') : [],
       head,
       now: Date.now(),
-      pidAlive,
       // syncNorthStar already skipped an unchanged base board; the recall splice re-checks the final text.
       writeFileAtomic: (file, text) => {
         const next = withRealWorldRecall(text, recall, orgBench, gate0)
