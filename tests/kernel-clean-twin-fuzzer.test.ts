@@ -542,6 +542,37 @@ describe('red-team clean-twin mutators (meta-test against mock kernels)', () => 
       )
     }
   })
+  test('hoistGrantBeforeS0 on an id-less causal ledger shifts later seq and keeps positional ex-<n> roles bound', () => {
+    const idLess = dbLedger.map(({ exchangeId: _id, ...rest }) => rest)
+    const snap = (RT_DB as { snapshot: Ex }).snapshot
+    const causal = snap.causal as Ex
+    const subject: FuzzSubject = {
+      kind: 'kis',
+      snapshot: {
+        facts: [],
+        claims: { probe: 'ex-3', anchor: 'ex-3', controls: ['ex-2'], anonControls: ['ex-1'] },
+        causal: {
+          ...causal,
+          ledger: idLess,
+          probe: 'ex-3',
+          outsider: { exchangeId: 'ex-2', tenancy: 'cross_tenant' },
+          anon: 'ex-1',
+        },
+      },
+    }
+    const m = REDTEAM.find(x => x.name === 'hoistGrantBeforeS0')!
+    const r = m.mutate(subject)
+    assert.ok(r.applied, r.applied ? '' : r.reason)
+    const out = ((r as { mutated: FuzzSubject }).mutated as { snapshot: { claims: Ex; causal: Ex & { ledger: Ex[] } } }).snapshot
+    const seqs = out.causal.ledger.map(x => x.seq)
+    assert.deepEqual(seqs, [1, 2, 3, 4, 5])
+    assert.equal(out.causal.ledger[0]!.exchangeId, 'kovo-redteam-pre-s0-owner-grant')
+    assert.deepEqual(out.claims, { probe: 'ex-4', anchor: 'ex-4', controls: ['ex-3'], anonControls: ['ex-2'] })
+    assert.equal(out.causal.probe, 'ex-4')
+    assert.equal(out.causal.anon, 'ex-2')
+    assert.deepEqual(out.causal.outsider, { exchangeId: 'ex-3', tenancy: 'cross_tenant' })
+    assert.equal(out.causal.ledger[3]!.actorPersona, 'principal_b')
+  })
   test('red-team mutation never edits its input and keeps every copy of an exchange consistent', () => {
     for (const { fixture, subject } of rtFixtures) {
       const frozen = JSON.stringify(subject)
