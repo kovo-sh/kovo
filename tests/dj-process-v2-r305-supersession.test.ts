@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
@@ -227,6 +227,32 @@ test('negative pin 3 (pmr-297a9749a462): a later landing touching the same kerne
     old.closeFailures.join('\n'),
   )
   assert.equal(r.failOnPending().status, 1)
+})
+
+test('pmr-a2fddd406348: a live legacy `pid:timestamp` dispatch-lock holder keeps the dispatcher busy', async t => {
+  // An older-checkout dispatcher writes `<pid>:<at>` into the shared state-dir lock. It names a live PID, so a newer
+  // dispatcher must return busy and leave the lock in place, never reclaim it and run a second review fan-out.
+  const r = makeRepo(t)
+  r.land([KA], OLD)
+  const head = spawnSync('git', ['rev-parse', 'HEAD'], {
+    cwd: r.repo,
+    encoding: 'utf8',
+  }).stdout.trim()
+  const stateDir = join(r.repo, '..', 'orch')
+  mkdirSync(stateDir, { recursive: true })
+  const lock = join(stateDir, 'kernel-post-merge-review.lock')
+  const legacy = `${process.pid}:1700000000000`
+  writeFileSync(lock, legacy)
+  const outcomes = await dispatchKernelPostReviews({
+    repoDir: r.repo,
+    stateDir,
+    landingSha: head,
+    dryRun: false,
+    env: r.env,
+    say: () => {},
+  })
+  assert.deepEqual(outcomes, [{ kind: 'busy' }])
+  assert.equal(readFileSync(lock, 'utf8'), legacy, 'the live legacy holder keeps its lock')
 })
 
 const finding = (over: Partial<RedblueFinding>): RedblueFinding => ({
