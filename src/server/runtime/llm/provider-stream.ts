@@ -7,9 +7,9 @@ import type { ProviderSettings } from '../../../domain.ts'
 import { redactSecrets } from '../../boundary/egress/sanitizer.ts'
 import { isSensitiveCredentialKey, type NamedSecret } from '../../redact.ts'
 import {
-  CONTENT_BLOCK_TYPES,
-  STRUCTURED_ITEM_TYPES,
   createInboundScrubHooks,
+  isContentBlockType,
+  isStructuredItemType,
   isData,
   prepareDeltas,
   readFrame,
@@ -201,12 +201,12 @@ export function sanitizeProviderValue(
   const preparedForRec = prepared.get(record)
 
   // 1. Direct content block (e.g. `thinking`, `text`, `output_text`, `tool_use`, `tool_result`, `redacted_thinking`).
-  if (recordType && CONTENT_BLOCK_TYPES.has(recordType)) {
+  if (recordType && isContentBlockType(recordType)) {
     return scrubContentBlock(record, hooks)
   }
 
   // 2. Direct structured item (e.g. `message`, `function_call`, `custom_tool_call`, `reasoning`).
-  if (recordType && STRUCTURED_ITEM_TYPES.has(recordType)) {
+  if (recordType && isStructuredItemType(recordType)) {
     return scrubStructuredItem(record, hooks)
   }
 
