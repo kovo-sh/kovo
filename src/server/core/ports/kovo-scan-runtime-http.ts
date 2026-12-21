@@ -83,10 +83,15 @@ export interface RuntimeHttpRequest {
   readonly forkDial?: RuntimeForkDial
 }
 
-/** One host-checked-out lab fork universe a hop dials: its host-minted id and its literal loopback forwarder origin. */
+/**
+ * One host-checked-out lab fork universe a hop dials: its host-minted id, its literal loopback forwarder origin, and the
+ * one canonical target origin that forwarder serves (the fork copies only the target's primary container): a hop to
+ * any other origin never rides this dial.
+ */
 export interface RuntimeForkDial {
   readonly forkId: string
   readonly loopbackOrigin: string
+  readonly canonicalOrigin: string
 }
 
 /** DJ-AFL S2.5: one jar cookie's host-minted stand-in value, sent in that cookie's own `Cookie` pair slot. */

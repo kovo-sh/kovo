@@ -367,7 +367,7 @@ async function prepareHop(
     ...{ ...resolved, resolvedHeaders: vault.headers, resolvedBody: vault.body },
     ...{ vaultSecrets: vault.secrets, disableAutoReauth: rideFrozen },
     wireArm: 'hop' as const,
-    dial: roundHopDialOf(state),
+    dial: roundHopDialOf(state, resolvedUrl.origin),
     plant: hopPlantOf(state.canaries, urlHandles, usedHandles),
     sessionKey: state.personaSessionOf(persona),
     hopRole: role,
