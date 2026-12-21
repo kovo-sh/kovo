@@ -24,6 +24,7 @@ import {
   classifyKernelRejectCode,
   isKernelRefutation,
 } from '../src/server/verify/leads/reject-lattice.ts'
+import { qdiffPinInput, withHostCanaries } from './helpers/query-diff-canaries.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CASE = 'r305-qdiff-trigram-token-cardinality-fp'
@@ -70,7 +71,7 @@ function mintedRound(style: 'numeric' | 'single_quote' | 'double_quote', breakou
   const [p1, p2] = [mint(`${style}-r1`), mint(`${style}-r2`)]
   return {
     pairs: [p1, p2],
-    input: {
+    input: withHostCanaries({
       vulnClass: 'sqli_boolean',
       baseline: arm('b1', 1, base, true),
       pair1: {
@@ -81,9 +82,10 @@ function mintedRound(style: 'numeric' | 'single_quote' | 'double_quote', breakou
         trueStep: arm('t2', 5, p2.trueValue, true),
         falseStep: arm('f2', 4, p2.falseValue, false),
       },
-    } satisfies QueryDiffInput,
+    } satisfies Omit<QueryDiffInput, 'roundCanaries'>),
   }
 }
+const pinInput = qdiffPinInput
 const sortedTokens = (s: string) => JSON.stringify(unicodeTokens(s).sort())
 
 describe('query_differential operand token asymmetry (@kernel)', () => {
@@ -96,7 +98,7 @@ describe('query_differential operand token asymmetry (@kernel)', () => {
       corpus.qdiffPins.some(p => p.side === 'fp') && corpus.qdiffPins.some(p => p.side === 'tp'),
     )
     for (const p of corpus.qdiffPins) {
-      const v = evaluateQueryDifferentialOracle(p.input)
+      const v = evaluateQueryDifferentialOracle(pinInput(p))
       assert.equal(v.confirmed, p.expected.confirmed, `${p.id}: ${v.reasonCode}`)
       assert.equal(v.reasonCode, p.expected.reasonCode, p.id)
       assert.equal(v.rejectedBy, v.confirmed ? null : v.reasonCode)
@@ -233,7 +235,7 @@ describe('query_differential operand token asymmetry (@kernel)', () => {
     assert.equal(review.id, id)
     assert.equal(review.expected.confirmed, false)
     for (const p of review.qdiffPins) {
-      const v = evaluateQueryDifferentialOracle(p.input)
+      const v = evaluateQueryDifferentialOracle(pinInput(p))
       assert.equal(v.confirmed, p.expected.confirmed, `${p.id}: ${v.reasonCode}`)
       assert.equal(v.reasonCode, p.expected.reasonCode, p.id)
     }
@@ -248,7 +250,7 @@ describe('query_differential operand token asymmetry (@kernel)', () => {
     assert.equal(review.expected.confirmed, false)
     assert.ok(review.qdiffPins.filter(p => p.side === 'fp').length >= 3)
     for (const p of review.qdiffPins) {
-      const v = evaluateQueryDifferentialOracle(p.input)
+      const v = evaluateQueryDifferentialOracle(pinInput(p))
       assert.equal(v.confirmed, p.expected.confirmed, `${p.id}: ${v.reasonCode}`)
       assert.equal(v.reasonCode, p.expected.reasonCode, p.id)
     }
@@ -267,7 +269,7 @@ describe('query_differential operand token asymmetry (@kernel)', () => {
     assert.equal(review.expected.confirmed, false)
     assert.ok(review.qdiffPins.some(p => p.side === 'tp' && p.expected.confirmed))
     for (const p of review.qdiffPins) {
-      const v = evaluateQueryDifferentialOracle(p.input)
+      const v = evaluateQueryDifferentialOracle(pinInput(p))
       assert.equal(v.confirmed, p.expected.confirmed, `${p.id}: ${v.reasonCode}`)
       assert.equal(v.reasonCode, p.expected.reasonCode, p.id)
     }

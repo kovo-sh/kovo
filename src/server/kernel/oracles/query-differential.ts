@@ -31,6 +31,10 @@ import {
   unicodeTokens,
   type DriftRead,
 } from '../../core/text/unicode-tokens.ts'
+import type {
+  QuotientCanary,
+  RoundCanaries,
+} from '../causal/effects/observational-quotient-effect.ts'
 
 export type QueryDiffVulnClass = 'sqli_boolean' | 'sqli_error' | 'nosqli'
 
@@ -52,6 +56,8 @@ export interface QueryDiffInput {
   readonly baseline: QueryDiffExchange
   readonly pair1: QueryDiffPair
   readonly pair2: QueryDiffPair
+  /** QA-C60-D6BF58B14D: the host-minted operand words of each round (`round_1` = `pair1`); see `operandNotHostFresh`. */
+  readonly roundCanaries: RoundCanaries
 }
 
 /** Reason code (machine contract) -> fixed human-facing reason. */
@@ -74,6 +80,8 @@ const REASONS = {
     'an operand separating the true and false arms recurs across arms (each round needs freshly minted operands)',
   operand_token_asymmetry:
     'true and false arms differ in word-token, character or operator-pattern multisets (a search or input filter splits them)',
+  operand_not_host_fresh:
+    'a round lacks a distinct host-minted canary (>= 16 bits) carried by every arg that separates its arms, absent from the baseline, and the only words whose order differs between them',
   true_arm_replays_baseline: 'true arm replays the baseline request (no injected predicate)',
   intentional_query_dsl_slot: 'baseline carrier is absent, ambiguous, or a query-DSL expression',
   baseline_error: 'baseline outcome is error / non-2xx / error envelope',
@@ -434,6 +442,19 @@ function pushSymmetry(into: string[][], value: string): void {
   })
 }
 
+const BODY_GROUP = '\u0000body'
+
+/** A body the REST decoder turns into no arg leaves, as one opaque group text; `undefined` = none, null over cap. */
+function opaqueBody(e: OperandRequest): string | undefined | null {
+  const text = e.body ?? ''
+  if (!text) return undefined
+  const withBody = wireArgLeaves(e)
+  const bare = wireArgLeaves({ ...e, body: undefined })
+  if (!withBody || !bare) return null
+  const rest = decodeProtocolRequest(protocolRequest(e)).transport === 'rest'
+  return !rest || withBody.length === bare.length ? text : undefined
+}
+
 /**
  * Group -> sorted word-token, character and operator-pattern multisets of its concrete values. A body the REST
  * decoder does not turn into arg leaves (opaque text / XML, or a non-REST envelope such as a GraphQL document with
@@ -452,16 +473,11 @@ function tokenPlane(
     return fresh
   }
   for (const l of leaves) pushSymmetry(sample(l.group), l.value)
-  const text = e.body ?? ''
-  if (text) {
-    const withBody = wireArgLeaves(e)
-    const bare = wireArgLeaves({ ...e, body: undefined })
-    if (!withBody || !bare) return null
-    const rest = decodeProtocolRequest(protocolRequest(e)).transport === 'rest'
-    if (!rest || withBody.length === bare.length) {
-      byGroup.delete('\u0000body')
-      pushSymmetry(sample('\u0000body'), text)
-    }
+  const text = opaqueBody(e)
+  if (text === null) return null
+  if (text !== undefined) {
+    byGroup.delete(BODY_GROUP)
+    pushSymmetry(sample(BODY_GROUP), text)
   }
   return new Map([...byGroup].map(([g, ms]) => [g, JSON.stringify(ms.map(m => [...m].sort()))]))
 }
@@ -484,6 +500,70 @@ function operandTokenAsymmetric(
   return [...new Set([...tp.keys(), ...fp.keys()])].some(
     g => (tp.get(g) ?? '[[],[],[]]') !== (fp.get(g) ?? '[[],[],[]]'),
   )
+}
+
+/**
+ * Per-round floor on the host-attested canary entropy: the weakest host mint (`booleanPair`, four-digit operands over
+ * 81,000 draws) clears it. Both rounds draw independently, so a clean store must already carry two fresh draws in the
+ * true arms' order (<= 2^-32 per stored phrase) for an order-sensitive match to split the arms.
+ */
+const ROUND_CANARY_FLOOR_BITS = 16
+
+/** Group -> its concrete wire value (siblings JSON-encoded) and in-order word tokens (`\u0000` between siblings). */
+type OrderedGroups = ReadonlyMap<
+  string,
+  { readonly raw: string; readonly tokens: readonly string[] }
+>
+
+function orderedGroups(e: OperandRequest, leaves: readonly ConcreteLeaf[]): OrderedGroups | null {
+  const tokens = new Map<string, string[]>()
+  for (const l of leaves) {
+    const got = tokens.get(l.group)
+    if (got) got.push('\u0000', ...unicodeTokens(l.value))
+    else tokens.set(l.group, unicodeTokens(l.value))
+  }
+  const out = new Map(
+    [...encodeGroups(leaves)].map(([g, raw]) => [g, { raw, tokens: tokens.get(g)! }]),
+  )
+  const body = opaqueBody(e)
+  if (body === null) return null
+  if (body !== undefined) out.set(BODY_GROUP, { raw: body, tokens: unicodeTokens(body) })
+  return out
+}
+
+/**
+ * QA-C60-D6BF58B14D: symmetry never stops an order-sensitive match (a phrase / substring search over `q w1 w2` vs
+ * `q w2 w1` with `w1 w2` stored), so `true ≈ baseline`, `true ≠ false` holds with no predicate evaluated. Each round
+ * needs its own host-minted canary (entropy >= the floor, words disjoint from the other round's and from every baseline
+ * token) such that every arg group separating the round's arms carries each canary word on both arms and the two arms'
+ * token sequences agree once canary words are masked: only fresh words no stored value carries change order, which
+ * leaves evaluation as the one thing that can split the arms. Missing / model-supplied canaries fail closed.
+ */
+function operandNotHostFresh(
+  base: OrderedGroups,
+  rounds: readonly (readonly [OrderedGroups, OrderedGroups, QuotientCanary | undefined])[],
+): boolean {
+  const baseTokens = new Set([...base.values()].flatMap(g => g.tokens))
+  const seen = new Set<string>()
+  for (const [t, f, c] of rounds) {
+    if (c?.kind !== 'host_minted' || !nonEmpty(c.value)) return true
+    if (!(c.entropyBits >= ROUND_CANARY_FLOOR_BITS)) return true
+    const fresh = new Set(unicodeTokens(c.value))
+    if (fresh.size === 0 || [...fresh].some(w => baseTokens.has(w) || seen.has(w))) return true
+    for (const w of fresh) seen.add(w)
+    const masked = (ts: readonly string[]): string =>
+      JSON.stringify(ts.map(w => (fresh.has(w) ? '' : w)))
+    const separating = [...new Set([...t.keys(), ...f.keys()])].filter(
+      g => t.get(g)?.raw !== f.get(g)?.raw,
+    )
+    if (separating.length === 0) return true
+    for (const g of separating) {
+      const [tg, fg] = [t.get(g)?.tokens ?? [], f.get(g)?.tokens ?? []]
+      if ([...fresh].some(w => !tg.includes(w) || !fg.includes(w)) || masked(tg) !== masked(fg))
+        return true
+    }
+  }
+  return false
 }
 
 const QD_EPOCH: TimelineEpoch = Object.freeze({ id: 'query-differential-arms' })
@@ -687,5 +767,15 @@ export function evaluateQueryDifferentialOracle(input: QueryDiffInput): QueryDif
     return no('operand_token_asymmetry', p1.falseStep)
   if (operandTokenAsymmetric(rq(p2.trueStep), rq(p2.falseStep), ct2, cf2))
     return no('operand_token_asymmetry', p2.falseStep)
+  const og = all.map((e, i) => orderedGroups(rq(e), [cb, ct1, cf1, ct2, cf2][i]!))
+  if (!og.every(g => g !== null)) return no('input_over_cap', base)
+  const rc: Partial<RoundCanaries> = input.roundCanaries ?? {}
+  if (
+    operandNotHostFresh(og[0]!, [
+      [og[1]!, og[2]!, rc.round_1],
+      [og[3]!, og[4]!, rc.round_2],
+    ])
+  )
+    return no('operand_not_host_fresh', p2.trueStep)
   return verdict('confirmed', p2.falseStep.exchangeId, vc)
 }

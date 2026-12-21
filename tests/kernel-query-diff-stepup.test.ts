@@ -12,6 +12,7 @@ import {
   type StepUpArm,
   type StepUpFactorBypassInput,
 } from '../src/server/kernel/oracles/protocol-state.ts'
+import { MODEL_SUPPLIED_CANARIES } from './helpers/query-diff-canaries.ts'
 
 interface NegativeControl {
   id: string
@@ -84,6 +85,7 @@ function queryVerdict(control: QueryControl) {
       trueStep: exchange('second-control', 4, '2026-12-12', rows),
       falseStep: exchange('second-variant', 3, 'unavailable', alternate, control.falseStatus),
     },
+    roundCanaries: MODEL_SUPPLIED_CANARIES,
   })
 }
 

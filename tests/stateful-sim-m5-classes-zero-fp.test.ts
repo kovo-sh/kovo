@@ -49,6 +49,7 @@ import {
   type StatefulModel,
   type StepContext,
 } from './sim/stateful-sim.ts'
+import { withHostCanaries } from './helpers/query-diff-canaries.ts'
 
 const ORIGIN = 'https://app.m5.test'
 const EVIL = 'https://evil.m5.test'
@@ -1153,12 +1154,13 @@ function queryProbe(w: FWorld, ctx: StepContext): void {
   const [t1, f1, t2, f2] = nestTrueFirst ? [x1, y1, x2, y2] : [y1, x1, y2, x2]
   const qx = (x: Rx) => ({ ...x, origin: ORIGIN })
   w.pending.push(() => {
-    const input = {
+    // Clean world with host-minted round canaries: zero FP must hold before the freshness check.
+    const input = withHostCanaries({
       vulnClass,
       baseline: qx(baseline),
       pair1: { trueStep: qx(t1), falseStep: qx(f1) },
       pair2: { trueStep: qx(t2), falseStep: qx(f2) },
-    }
+    })
     const v = dispatchNonAuthzCustody({ family: 'query_differential', input })
     tally(w.tallies, 'query_differential', v, FILE_INV, () => `${mode} ${vulnClass}`)
   })

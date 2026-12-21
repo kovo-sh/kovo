@@ -22,6 +22,7 @@ import {
 } from '../src/server/kernel/oracles/query-differential.ts'
 import { dispatchNonAuthzCustody } from '../src/server/verify/inline/non-authz-dispatch.ts'
 import { nestedArmSeq } from './helpers/query-diff-send-order.ts'
+import { MODEL_SUPPLIED_CANARIES, withHostCanaries } from './helpers/query-diff-canaries.ts'
 
 // ===== compute-expr (BH6-02) =====
 
@@ -217,6 +218,7 @@ function headerCarriedInput(
       trueStep: qx('t2', { 'X-Filter': 'alpha pred-true' }, ROWS),
       falseStep: qx('f2', { 'X-Filter': 'alpha pred-false' }, EMPTY),
     },
+    roundCanaries: MODEL_SUPPLIED_CANARIES,
   }
 }
 
@@ -245,12 +247,12 @@ function freshOperandInput(
   falseStatus = 200,
 ): QueryDiffInput {
   const { baseline, trueArms, falseArms } = freshOperandArms(falseBody, falseStatus)
-  return {
+  return withHostCanaries({
     vulnClass,
     baseline,
     pair1: { trueStep: trueArms[0]!, falseStep: falseArms[0]! },
     pair2: { trueStep: trueArms[1]!, falseStep: falseArms[1]! },
-  }
+  })
 }
 
 describe('BH6-04 query-differential header-carried arms and sqli_error routing', () => {
@@ -259,6 +261,13 @@ describe('BH6-04 query-differential header-carried arms and sqli_error routing',
       const v = evaluateQueryDifferentialOracle(freshOperandInput(vc))
       assert.equal(v.reasonCode, 'confirmed', vc)
       assert.equal(v.confirmed, true)
+      // QA-C60-D6BF58B14D: the same arms without the host's round canaries are unminted operands (fail closed).
+      const unminted = { ...freshOperandInput(vc), roundCanaries: MODEL_SUPPLIED_CANARIES }
+      assert.equal(
+        evaluateQueryDifferentialOracle(unminted).reasonCode,
+        'operand_not_host_fresh',
+        vc,
+      )
     }
   })
 
@@ -295,6 +304,7 @@ describe('BH6-04 query-differential header-carried arms and sqli_error routing',
         trueStep: qx('t2', { 'X-Filter': 'beta' }, ROWS),
         falseStep: qx('f2', { 'X-Filter': 'beta' }, EMPTY),
       },
+      roundCanaries: MODEL_SUPPLIED_CANARIES,
     })
     assert.equal(v.confirmed, false)
     assert.equal(v.reasonCode, 'same_request_arms')
@@ -309,6 +319,7 @@ describe('BH6-04 query-differential header-carried arms and sqli_error routing',
       baseline: base,
       pair1: { trueStep: t('t1'), falseStep: f('f1') },
       pair2: { trueStep: t('t2'), falseStep: f('f2') },
+      roundCanaries: MODEL_SUPPLIED_CANARIES,
     })
     assert.equal(v.confirmed, false)
     // X-Filter never differs between the true arm and the baseline, so it is not a predicate carrier: with the
@@ -332,6 +343,7 @@ describe('BH6-04 query-differential header-carried arms and sqli_error routing',
         baseline: at(0, 'b', ROWS),
         pair1: { trueStep: at(1, 't1', ROWS), falseStep: at(2, 'f1', EMPTY) },
         pair2: { trueStep: at(3, 't2', ROWS), falseStep: at(4, 'f2', EMPTY) },
+        roundCanaries: MODEL_SUPPLIED_CANARIES,
       })
       assert.equal(v.confirmed, false, label)
       assert.equal(v.reasonCode, 'same_request_arms', label)

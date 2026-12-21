@@ -21,6 +21,7 @@ import {
   type QueryDiffInput,
 } from '../src/server/kernel/oracles/query-differential.ts'
 import { nestedArmSeq } from './helpers/query-diff-send-order.ts'
+import { withHostCanaries } from './helpers/query-diff-canaries.ts'
 
 const HTML = { 'content-type': 'text/html; charset=utf-8' }
 const JSON_H = { 'content-type': 'application/json' }
@@ -44,12 +45,12 @@ const qd = (
   html = false,
 ): QueryDiffInput => {
   const [b, t1, f1, t2, f2] = bodies
-  return {
+  return withHostCanaries({
     vulnClass: 'sqli_boolean',
     baseline: qx('base', b, html),
     pair1: { trueStep: qx('t1', t1, html), falseStep: qx('f1', f1, html) },
     pair2: { trueStep: qx('t2', t2, html), falseStep: qx('f2', f2, html) },
-  }
+  })
 }
 const qdCode = (bodies: Parameters<typeof qd>[0], html = false): string =>
   evaluateQueryDifferentialOracle(qd(bodies, html)).reasonCode

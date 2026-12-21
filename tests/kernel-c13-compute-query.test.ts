@@ -20,6 +20,7 @@ import {
   type QueryDiffInput,
 } from '../src/server/kernel/oracles/query-differential.ts'
 import { nestedArmSeq } from './helpers/query-diff-send-order.ts'
+import { withHostCanaries } from './helpers/query-diff-canaries.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CORPUS_DIR = join(ROOT, 'tests', 'parity', 'corpus')
@@ -53,7 +54,10 @@ const COMPUTE_EXPR_WIRE = 'src/server/kernel/support/compute-expr-wire.ts'
 const run = (p: Pin) =>
   p.oracle === 'compute_expr'
     ? evaluateComputeExprOracle(p.input as ComputeExprInput)
-    : evaluateQueryDifferentialOracle(p.input as QueryDiffInput)
+    : evaluateQueryDifferentialOracle(
+        // QA-C60-D6BF58B14D: a positive twin models host-minted operands, so it carries the host's round canaries.
+        p.side === 'tp' ? withHostCanaries(p.input as QueryDiffInput) : (p.input as QueryDiffInput),
+      )
 
 describe('c13 compute/query corpus pins (@kernel)', () => {
   it('pins rejecting cases and confirms twins for evidence types that can stand alone', () => {
@@ -310,18 +314,19 @@ const qd = (
     t2?: QueryDiffExchange
     f2?: QueryDiffExchange
   } = {},
-): QueryDiffInput => ({
-  vulnClass: o.vc ?? 'sqli_boolean',
-  baseline: o.b ?? qx('base', 'b', body([item], 1)),
-  pair1: {
-    trueStep: o.t1 ?? qx('t1', 't1', body([item], 2)),
-    falseStep: o.f1 ?? qx('f1', 'f1', body([], 3)),
-  },
-  pair2: {
-    trueStep: o.t2 ?? qx('t2', 't2', body([item], 4)),
-    falseStep: o.f2 ?? qx('f2', 'f2', body([], 5)),
-  },
-})
+): QueryDiffInput =>
+  withHostCanaries({
+    vulnClass: o.vc ?? 'sqli_boolean',
+    baseline: o.b ?? qx('base', 'b', body([item], 1)),
+    pair1: {
+      trueStep: o.t1 ?? qx('t1', 't1', body([item], 2)),
+      falseStep: o.f1 ?? qx('f1', 'f1', body([], 3)),
+    },
+    pair2: {
+      trueStep: o.t2 ?? qx('t2', 't2', body([item], 4)),
+      falseStep: o.f2 ?? qx('f2', 'f2', body([], 5)),
+    },
+  })
 const qdCode = (o: Parameters<typeof qd>[0]) => evaluateQueryDifferentialOracle(qd(o)).reasonCode
 
 describe('query_differential oracle guards (@kernel)', () => {
@@ -440,6 +445,8 @@ describe('c13 oracle purity (@kernel)', () => {
         '../support/evidence-binding.ts', // C-BIND-2: arms bind the baseline's decoded operation
         '../wire-leaves.ts',
         '../../core/text/unicode-tokens.ts',
+        // QA-C60-D6BF58B14D: the host-minted round canary ADT (type-only)
+        '../causal/effects/observational-quotient-effect.ts',
       ],
     }
     for (const f of [...Object.values(COVER), COMPUTE_EXPR_WIRE]) {

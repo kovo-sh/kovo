@@ -40,6 +40,7 @@ import {
   type RoundState,
 } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { qdiffPinInput, withHostCanaries } from './helpers/query-diff-canaries.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CASE = 'r305-distilled-v4-quote-frame-asymmetry-fp'
@@ -83,18 +84,19 @@ const round = (
   p1: Pair,
   p2: Pair,
   body: (v: string, truth: boolean | null) => string,
-): QueryDiffInput => ({
-  vulnClass: 'sqli_boolean',
-  baseline: arm('b1', 1, '7', body('7', null)),
-  pair1: {
-    trueStep: arm('t1', 2, p1.trueValue, body(p1.trueValue, true)),
-    falseStep: arm('f1', 3, p1.falseValue, body(p1.falseValue, false)),
-  },
-  pair2: {
-    trueStep: arm('t2', 5, p2.trueValue, body(p2.trueValue, true)),
-    falseStep: arm('f2', 4, p2.falseValue, body(p2.falseValue, false)),
-  },
-})
+): QueryDiffInput =>
+  withHostCanaries({
+    vulnClass: 'sqli_boolean',
+    baseline: arm('b1', 1, '7', body('7', null)),
+    pair1: {
+      trueStep: arm('t1', 2, p1.trueValue, body(p1.trueValue, true)),
+      falseStep: arm('f1', 3, p1.falseValue, body(p1.falseValue, false)),
+    },
+    pair2: {
+      trueStep: arm('t2', 5, p2.trueValue, body(p2.trueValue, true)),
+      falseStep: arm('f2', 4, p2.falseValue, body(p2.falseValue, false)),
+    },
+  })
 
 describe('distilled v4 boolean-differential comment-free quote-balanced frame (@kernel)', () => {
   it('mints quote-balanced, comment-free, pattern-symmetric arms that pass the host shape check', () => {
@@ -213,7 +215,7 @@ describe('distilled v4 boolean-differential comment-free quote-balanced frame (@
     assert.ok(c.covers.files.includes('src/server/proof-kernel/boolean-differential.ts'))
     assert.equal(readPin<{ id: string }>('pin-signatures').id, CASE)
     for (const p of c.qdiffPins) {
-      const v = evaluateQueryDifferentialOracle(p.input)
+      const v = evaluateQueryDifferentialOracle(qdiffPinInput(p))
       assert.equal(v.confirmed, p.expected.confirmed, p.id)
       assert.equal(v.reasonCode, p.expected.reasonCode, p.id)
     }
@@ -500,7 +502,7 @@ describe('quote-balanced frame independent review pin', () => {
       assert.equal(verifyHostBooleanPairShape(p).ok, true)
     }
     for (const p of c.qdiffPins) {
-      const v = evaluateQueryDifferentialOracle(p.input)
+      const v = evaluateQueryDifferentialOracle(qdiffPinInput(p))
       assert.equal(v.confirmed, p.expected.confirmed, p.id)
       assert.equal(v.reasonCode, p.expected.reasonCode, p.id)
     }

@@ -65,6 +65,7 @@ import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import { nestedArmSeq } from './helpers/query-diff-send-order.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 import { withWireRoleOrder } from './helpers/rbac-wire-role-order.ts'
+import { MODEL_SUPPLIED_CANARIES } from './helpers/query-diff-canaries.ts'
 
 const kernel = createKernel()
 const ORIGIN = 'http://127.0.0.1:4400'
@@ -396,6 +397,7 @@ const searchDifferential = (baselineTerm: string, baselineRows: number): QueryDi
   baseline: search('base', baselineTerm, baselineRows),
   pair1: { trueStep: search('t1', 'alpha', 2), falseStep: search('f1', 'beta', 0) },
   pair2: { trueStep: search('t2', 'alpha', 2), falseStep: search('f2', 'beta', 0) },
+  roundCanaries: MODEL_SUPPLIED_CANARIES,
 })
 
 test('#1 query_differential: two plain search terms with different row counts are rejected (no base-parity pair)', () => {

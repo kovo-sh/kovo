@@ -11,6 +11,7 @@ import {
   evaluateQueryDifferentialOracle,
   type QueryDiffExchange,
 } from '../src/server/kernel/oracles/query-differential.ts'
+import { MODEL_SUPPLIED_CANARIES } from './helpers/query-diff-canaries.ts'
 
 const owner = {
   handle: 'owner_a',
@@ -169,6 +170,7 @@ test('a repeatable server error without independent semantic evidence rejects', 
       trueStep: exchange('accepted2', `d${quote.repeat(2)}`, 5),
       falseStep: exchange('refused2', `c${quote}`, 4, 500),
     },
+    roundCanaries: MODEL_SUPPLIED_CANARIES,
   } as const
   const verdict = evaluateQueryDifferentialOracle(input)
   assert.equal(verdict.confirmed, false)
