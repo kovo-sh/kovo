@@ -430,7 +430,8 @@ describe('LabRunner -> LiveRunSession -> bindLiveSeamCrossSiteOrigin resolver wi
         runner.bindExternalServices('run-ext-b', {
           endpoints: runEndpoints,
           canonical: [{ service: 'oidc', origin: 'http://idp.example.com:8080' }],
-          attachSensors: () => Promise.reject(new Error('a refused binding never attaches sensors')),
+          attachSensors: () =>
+            Promise.reject(new Error('a refused binding never attaches sensors')),
           close: () => runHost.close(),
         }),
         /not an allowlisted lab external alias/,

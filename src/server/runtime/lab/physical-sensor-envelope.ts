@@ -127,7 +127,9 @@ export class LabPhysicalSensorJournal {
    */
   recordSensorGap(lost: number): void {
     if (!Number.isSafeInteger(lost) || lost < 1)
-      throw new Error(`physical sensor journal: a sensor gap must lose >= 1 observation (got ${lost})`)
+      throw new Error(
+        `physical sensor journal: a sensor gap must lose >= 1 observation (got ${lost})`,
+      )
     this.#sensorGaps += lost
   }
 

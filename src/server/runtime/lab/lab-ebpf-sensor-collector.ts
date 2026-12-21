@@ -25,10 +25,7 @@ import { connect, type Socket } from 'node:net'
 import { z } from 'zod'
 import { resolveLabContainerCgroup, type LabCgroupV2Id } from './lab-cgroup-resolver.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
-import type {
-  LabPhysicalSensorJournal,
-  LabSensorPeer,
-} from './physical-sensor-envelope.ts'
+import type { LabPhysicalSensorJournal, LabSensorPeer } from './physical-sensor-envelope.ts'
 
 /** The `kovo-sensor-bpf.service` socket (`RuntimeDirectory=kovo-sensor-bpf`). */
 export const KOVO_SENSOR_BPF_SOCKET_PATH = '/run/kovo-sensor-bpf/sensor.sock'
@@ -94,7 +91,9 @@ const isCanonicalU64 = (raw: string): boolean => {
   }
   return BigInt(raw) <= 0xffff_ffff_ffff_ffffn
 }
-const cgroupIdSchema = z.string().refine(isCanonicalU64, 'cgroup id must be a canonical decimal u64')
+const cgroupIdSchema = z
+  .string()
+  .refine(isCanonicalU64, 'cgroup id must be a canonical decimal u64')
 const v = z.literal(1)
 const frameSchema = z.discriminatedUnion('type', [
   z.strictObject({ v, type: z.literal('subscribed'), cgroupIds: z.array(cgroupIdSchema) }),
@@ -199,7 +198,9 @@ export class LabEbpfSensorCollector {
       const socket = connect({ path: target.socketPath })
       let buffered = Buffer.alloc(0)
       const settle = (
-        outcome: { kind: 'acked'; socket: Socket; rest: Buffer } | { kind: 'absent'; detail: string },
+        outcome:
+          | { kind: 'acked'; socket: Socket; rest: Buffer }
+          | { kind: 'absent'; detail: string },
       ): void => {
         socket.pause()
         socket.removeAllListeners()
@@ -239,9 +240,14 @@ export class LabEbpfSensorCollector {
             }
           })(),
         )
-        const got = parsed.success && parsed.data.type === 'subscribed' ? [...parsed.data.cgroupIds].sort() : null
+        const got =
+          parsed.success && parsed.data.type === 'subscribed'
+            ? [...parsed.data.cgroupIds].sort()
+            : null
         if (got === null || got.length !== want.length || got.some((id, i) => id !== want[i]))
-          return fail(new Error('kovo-sensor-bpf: the subscribe ack does not name the requested cgroup set'))
+          return fail(
+            new Error('kovo-sensor-bpf: the subscribe ack does not name the requested cgroup set'),
+          )
         settle({ kind: 'acked', socket, rest: buffered.subarray(nl + 1) })
       })
     })
@@ -347,14 +353,22 @@ export class LabEbpfSensorCollector {
 
   #execve(frame: Extract<EventFrame, { type: 'execve' }>): void {
     const filename = Buffer.from(frame.filename, 'base64')
-    const parts = [filename, ...frame.argv.flatMap(arg => [Buffer.of(0), Buffer.from(arg, 'base64')])]
+    const parts = [
+      filename,
+      ...frame.argv.flatMap(arg => [Buffer.of(0), Buffer.from(arg, 'base64')]),
+    ]
     const bytes = Buffer.concat(parts)
     if (this.#journal.watchedSecretDigestsIn(bytes).length === 0)
       return this.#unwatched(frame.truncated)
     const canaryDigest = this.#journal.watchedSecretDigestsIn(filename)[0] ?? null
     this.#appended(
       this.#journal.record(
-        { kind: 'host_exec_observer', peer: HOST_OBSERVER, pathConfinement: 'not_path_hook', canaryDigest },
+        {
+          kind: 'host_exec_observer',
+          peer: HOST_OBSERVER,
+          pathConfinement: 'not_path_hook',
+          canaryDigest,
+        },
         { kind: 'bytes', bytes },
       ),
     )
@@ -411,9 +425,17 @@ export async function attachLabEbpfSensors(
   target: LabEbpfSensorTarget,
 ): Promise<LabEbpfAttachment> {
   if (process.platform !== 'linux')
-    return { kind: 'unavailable', reason: 'non_linux', detail: `host platform is ${process.platform}` }
+    return {
+      kind: 'unavailable',
+      reason: 'non_linux',
+      detail: `host platform is ${process.platform}`,
+    }
   if (target.containers.length === 0)
-    return { kind: 'unavailable', reason: 'cgroup_unmapped', detail: 'no target containers to watch' }
+    return {
+      kind: 'unavailable',
+      reason: 'cgroup_unmapped',
+      detail: 'no target containers to watch',
+    }
   const cgroupIds: LabCgroupV2Id[] = []
   for (const container of target.containers) {
     const resolved = await resolveLabContainerCgroup(target.docker, container, target.signal)

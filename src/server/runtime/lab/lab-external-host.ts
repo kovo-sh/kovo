@@ -263,7 +263,8 @@ export class LabExternalServicesHost {
    * host `unavailable` (reported, never thrown); a second attach throws.
    */
   async attachEbpfSensors(target: Omit<LabEbpfSensorTarget, 'frameBudgetBytes'>): Promise<void> {
-    if (this.#ebpf.kind !== 'detached') throw new Error('lab external host: eBPF sensors already attached')
+    if (this.#ebpf.kind !== 'detached')
+      throw new Error('lab external host: eBPF sensors already attached')
     this.#ebpf = await attachLabEbpfSensors(this.sensors, {
       ...target,
       frameBudgetBytes: this.#seed.captureBudgetBytes,

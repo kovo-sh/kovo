@@ -84,7 +84,10 @@ export async function resolveLabContainerCgroup(
   }
   const cgroupPath = unifiedCgroupPath(procCgroup)
   if (cgroupPath === null)
-    return unmapped('cgroup_v1_or_hybrid', `pid ${pid} is not in a single unified cgroup-v2 hierarchy`)
+    return unmapped(
+      'cgroup_v1_or_hybrid',
+      `pid ${pid} is not in a single unified cgroup-v2 hierarchy`,
+    )
   let ino: bigint
   try {
     ino = (await stat(posix.join(CGROUP2_ROOT, cgroupPath), { bigint: true })).ino
