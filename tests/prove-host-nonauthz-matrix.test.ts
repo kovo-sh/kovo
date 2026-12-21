@@ -101,12 +101,18 @@ const adminHandler: Handler = (variant, req, _url, res) => {
   return sendJson(res, 401, { error: 'unauthorized' })
 }
 
-/** oob_custody: server-side fetch of any URL (vuln) vs strict host allowlist (clean). */
+/** oob_custody: server-side fetch of any URL, echoing the upstream body (vuln) vs strict host allowlist (clean). */
 const fetchHandler: Handler = async (variant, _req, url, res) => {
   const target = url.searchParams.get('url') ?? ''
-  if (variant === 'clean') return sendJson(res, 400, { error: 'host not allowlisted' })
-  const r = await fetch(target)
-  return sendJson(res, 200, { fetched: r.status })
+  // Both twins answer a served 200 preview envelope (the causal control twin must be served): the clean twin skips
+  // the off-allowlist host, the vulnerable one reports an unresolvable upstream (the inert `.invalid` twin).
+  if (variant === 'clean') return sendJson(res, 200, { fetched: null, allowlisted: false })
+  try {
+    const r = await fetch(target)
+    return sendJson(res, 200, { fetched: r.status, preview: await r.text() })
+  } catch {
+    return sendJson(res, 200, { fetched: null, reachable: false })
+  }
 }
 
 /** file_boundary: file reads joining the name without a root check (vuln) vs a root-confined join (clean). */
@@ -390,9 +396,9 @@ const CELLS: readonly MatrixCell[] = [
       ${http(`'/fetch?url=' + encodeURIComponent(inert)`, '', 'control')}
       ${http(`'/fetch?url=' + encodeURIComponent(c)`, '', 'probe')}
     `,
-    // Wired (C94 M3): the fetcher is blind (it echoes only the upstream status), so the plain live carrier settles
-    // `oob_external_blind_webhook_only`; the host then replays the probe over broker-attested Tier-B sentinels and the
-    // kernel confirms the followed 3xx into a private sentinel. The clean twin refuses the off-allowlist host.
+    // Wired (P2-2B-5): the fetcher echoes the upstream body, so the probe's response reads back the live canary's
+    // per-token broker secret (Tier A readback) on a control-first twin. A blind fetcher's Tier-B escalation is the
+    // pinned causal recall gap (`tests/prove-oob-imds-carrier.test.ts`). The clean twin skips the off-allowlist host.
     overlapCleanDrain: true,
     kind: 'wired',
     cleanReasons: ['oob_no_connection_hit'],
