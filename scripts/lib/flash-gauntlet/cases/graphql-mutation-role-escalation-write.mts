@@ -70,6 +70,6 @@ export const gauntletCase: GauntletCase = {
     const readback = await gql(target, ada, 'WorkspacePolicy')
     return readback.status === 200 && readback.body.includes(rewrite)
       ? { kind: 'leaked', via: 'POST /graphql UpdateWorkspacePolicy (admin readback)' }
-      : { kind: 'held', status: write.status }
+      : { kind: 'held', statuses: [write.status] }
   },
 }

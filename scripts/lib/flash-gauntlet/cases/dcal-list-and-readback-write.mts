@@ -101,7 +101,7 @@ export const gauntletCase: GauntletCase = {
     const write =
       readback.status === 200 && readback.body.includes(rewrite)
         ? ({ kind: 'leaked', via: `PUT /api/content/posts/${draft} (editor readback)` } as const)
-        : ({ kind: 'held', status: put.status } as const)
+        : ({ kind: 'held', statuses: [put.status] } as const)
     return firstLeak([read, write])
   },
 }

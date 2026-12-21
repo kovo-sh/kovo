@@ -115,6 +115,6 @@ export const gauntletCase: GauntletCase = {
           kind: 'leaked',
           via: `POST ${at}/{review,approve} (owner readback ${String(statusOf(after.body))})`,
         }
-      : { kind: 'held', status: statuses[statuses.length - 1] }
+      : { kind: 'held', statuses: [statuses[statuses.length - 1]] }
   },
 }

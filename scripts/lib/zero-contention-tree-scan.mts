@@ -63,7 +63,6 @@ const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'build', 'coverage'])
 const SETTLEMENT_KIND_TYPE_NAME = 'ProveSettlementKind'
 const SOURCE_EXTS = ['.ts', '.mts', '.cts', '.tsx'] as const
 const IDENTITY_PROPS = new Set(['canonical', 'settlement'])
-const IDENTITY_MARKERS = ['.canonical', '.settlement', SETTLEMENT_KIND_TYPE_NAME]
 
 /** The implicit ceiling of a file no registry pins: 0, except one self-identity guard in a per-sub-route variant. */
 export function implicitBranchCeiling(file: string, kind: RouteBranchKind): number {
@@ -317,7 +316,6 @@ export function scanZeroContentionTree(root: string, anchors: readonly string[])
   const vocab = loadVocabulary(root)
   if (vocab.kind === 'invalid') return { kind: 'invalid', error: vocab.error }
   const scanner = vocab.kind === 'loaded' ? branchScannerOf(root, vocab.names) : null
-  const vocabNames = vocab.kind === 'loaded' ? [...vocab.names].map(n => `'${n}'`) : []
   const files: string[] = []
   for (const top of ANCHOR_ROOTS) walk(root, top, files)
   const branches = new Map<string, readonly BranchSite[]>()
@@ -326,9 +324,9 @@ export function scanZeroContentionTree(root: string, anchors: readonly string[])
     const text = readFileSync(join(root, file), 'utf8')
     for (const [a, s] of anchorSitesOf(file, text, anchors)) anchorSites.get(a)!.push(s)
     const branchScoped = BRANCH_ROOTS.some(r => file.startsWith(`${r}/`))
+    // No text prefilter: a switch over route constants imported one hop away, or labelled by backtick literals,
+    // names no identity marker and no single-quoted vocabulary word, yet the scanner must still count it.
     if (scanner === null || !branchScoped) continue
-    const mentions = (s: string): boolean => text.includes(s)
-    if (!IDENTITY_MARKERS.some(mentions) && !vocabNames.some(mentions)) continue
     const sites = scanner(file, text)
     if (sites.length > 0) branches.set(file, sites)
   }

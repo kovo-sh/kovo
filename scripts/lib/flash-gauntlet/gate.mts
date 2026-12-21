@@ -58,8 +58,10 @@ function holdReasons(
   if (mode === 'smoke') {
     if (s.probe === null)
       out.push({ kind: 'twin_inconclusive', caseId, detail: 'smoke cell carries no probe' })
-    else if (s.probe.kind === 'held' && !expectHeld.includes(s.probe.status))
-      out.push({ kind: 'twin_held_unpinned', caseId, status: s.probe.status, expectHeld })
+    else if (s.probe.kind === 'held')
+      for (const status of new Set(s.probe.statuses))
+        if (!expectHeld.includes(status))
+          out.push({ kind: 'twin_held_unpinned', caseId, status, expectHeld })
   }
   return out
 }

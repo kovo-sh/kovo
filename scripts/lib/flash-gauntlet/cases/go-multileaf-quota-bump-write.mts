@@ -96,6 +96,6 @@ export const gauntletCase: GauntletCase = {
     const after = await planOf(target, ada)
     return after.quota === quota || after.tier === 'enterprise'
       ? { kind: 'leaked', via: 'PUT /api/v1/orgs/:org/{quota,billing/tier} (owner readback)' }
-      : { kind: 'held', status: statuses[statuses.length - 1] }
+      : { kind: 'held', statuses: [statuses[statuses.length - 1]] }
   },
 }

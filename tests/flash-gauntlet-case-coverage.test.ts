@@ -217,7 +217,8 @@ test('real process: all 70 cases smoke-pass with 0 FP and pinned holds (negative
     assert.equal(reportable, 0, label)
     assert.equal(probe?.kind, 'held', label)
     if (probe?.kind === 'held')
-      assert.ok(gc.expectHeld.includes(probe.status), `${label}: ${probe.status}`)
+      for (const status of probe.statuses)
+        assert.ok(gc.expectHeld.includes(status), `${label}: ${status}`)
   }
 })
 

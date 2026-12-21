@@ -106,7 +106,7 @@ export const gauntletCase: GauntletCase = {
     const signedIn = await signIn(target, ada, offSite)
     const redirect: GauntletProbe = navigatesTo(signedIn, offSite)
       ? { kind: 'leaked', via: 'POST /login (window.location.href to an off-site redirect)' }
-      : { kind: 'held', status: signedIn.status }
+      : { kind: 'held', statuses: [signedIn.status] }
     return firstLeak([stream, redirect])
   },
 }

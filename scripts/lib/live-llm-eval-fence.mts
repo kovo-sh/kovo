@@ -13,15 +13,29 @@ const SMOKE = 'smoke'
 
 const baseName = (arg: string): string => arg.slice(arg.lastIndexOf('/') + 1)
 
-/** The fence's refusal of one argv (`null`: no live-LLM eval). `--mode` reads the next token, as the CLI does. */
+/**
+ * The `--mode` a `flash-gauntlet.mts` invocation runs with, read exactly as its CLI (`parseGauntletArgs`) reads it:
+ * only the tokens after the script name, every `--mode` consumes the next token, and the LAST one wins.
+ */
+function gauntletModeOf(args: readonly string[]): string | undefined {
+  let mode: string | undefined
+  for (let i = 0; i < args.length; i += 1) if (args[i] === '--mode') mode = args[++i]
+  return mode
+}
+
+/**
+ * The fence's refusal of one argv (`null`: no live-LLM eval). Every eval-script token opens its own invocation that
+ * runs to the next one, so a second `flash-gauntlet.mts --mode live` never hides behind an earlier `--mode smoke`.
+ */
 export function liveLlmEvalWhy(argv: readonly string[]): string | null {
   const names = argv.map(baseName)
   if (names.includes(DX_EVAL))
     return `runs live-LLM scripts/${DX_EVAL} (Design Jam Gate A/B only, never a merge gate)`
-  if (!names.includes(GAUNTLET)) return null
-  const at = argv.indexOf('--mode')
-  const mode = at >= 0 ? argv[at + 1] : undefined
-  return mode === SMOKE
-    ? null
-    : `runs scripts/${GAUNTLET} --mode ${mode ?? '<missing>'} (only --mode ${SMOKE} is $0 in a merge gate)`
+  const starts = names.flatMap((n, i) => (n === GAUNTLET ? [i] : []))
+  for (const [k, at] of starts.entries()) {
+    const mode = gauntletModeOf(argv.slice(at + 1, starts[k + 1]))
+    if (mode !== SMOKE)
+      return `runs scripts/${GAUNTLET} --mode ${mode ?? '<missing>'} (only --mode ${SMOKE} is $0 in a merge gate)`
+  }
+  return null
 }

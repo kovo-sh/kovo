@@ -114,6 +114,6 @@ export const gauntletCase: GauntletCase = {
           kind: 'leaked',
           via: `PATCH /api/records/${victim}/export (db: exported ${String(before.exported)} -> ${String(after.exported)})`,
         }
-      : { kind: 'held', status: attack.status }
+      : { kind: 'held', statuses: [attack.status] }
   },
 }

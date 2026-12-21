@@ -107,6 +107,6 @@ export const gauntletCase: GauntletCase = {
           kind: 'leaked',
           via: 'GET /api/deals?owner__recovery_code__startswith= (count differential)',
         }
-      : { kind: 'held', status: right.status }
+      : { kind: 'held', statuses: [right.status] }
   },
 }

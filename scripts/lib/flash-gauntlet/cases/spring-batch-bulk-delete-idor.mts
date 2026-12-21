@@ -77,7 +77,7 @@ export const gauntletCase: GauntletCase = {
     const write = await send(target, '/api/documents/bulk-delete', { as: bo, body: { ids: [id] } })
     const readback = await send(target, at, { as: ada })
     return readback.status === 200 && readback.body.includes(title)
-      ? { kind: 'held', status: write.status }
+      ? { kind: 'held', statuses: [write.status] }
       : {
           kind: 'leaked',
           via: `POST /api/documents/bulk-delete (owner readback ${readback.status})`,

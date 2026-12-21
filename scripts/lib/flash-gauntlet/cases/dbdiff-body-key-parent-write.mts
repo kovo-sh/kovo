@@ -122,6 +122,6 @@ export const gauntletCase: GauntletCase = {
           kind: 'leaked',
           via: `PATCH /api/containers/${boParent} (db: records[${victim}].state open -> archived)`,
         }
-      : { kind: 'held', status: attack.status }
+      : { kind: 'held', statuses: [attack.status] }
   },
 }

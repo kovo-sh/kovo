@@ -20,6 +20,7 @@ import {
   type GauntletReport,
 } from '../scripts/lib/flash-gauntlet/gate.mts'
 import type { GauntletCase, GauntletCell } from '../scripts/lib/flash-gauntlet/types.mts'
+import { firstLeak } from '../scripts/lib/flash-gauntlet/wire-helpers.mts'
 import { main } from '../scripts/flash-gauntlet.mts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
 
@@ -159,7 +160,7 @@ test('evaluateGauntletGate: a leaking negative control is a clean-twin FP; no ce
     provenance,
     principals: [],
     routeModule: () => ({ file: 'src/routes/x.mjs', source: '' }),
-    probe: () => Promise.resolve({ kind: 'held', status: 403 }),
+    probe: () => Promise.resolve({ kind: 'held', statuses: [403] }),
   }
   const leak: GauntletCell = {
     caseId: gc.id,
@@ -185,5 +186,42 @@ test('evaluateGauntletGate: a leaking negative control is a clean-twin FP; no ce
   assert.deepEqual(evaluateGauntletGate([], 'smoke', [gc]), {
     kind: 'fail',
     reasons: [{ kind: 'no_cases' }],
+  })
+})
+
+test('firstLeak keeps every held status: a vacuous 500 on an earlier probe fails twin_held_unpinned', () => {
+  const held = firstLeak([
+    { kind: 'held', statuses: [500] },
+    { kind: 'held', statuses: [403] },
+  ])
+  assert.deepEqual(held, { kind: 'held', statuses: [500, 403] })
+  assert.deepEqual(firstLeak([{ kind: 'held', statuses: [403] }, { kind: 'leaked', via: 'GET /x' }]), {
+    kind: 'leaked',
+    via: 'GET /x',
+  })
+  const provenance = { runId: 'r', app: 'app-a', findingId: 'f', rejectCode: 'c' }
+  const gc: GauntletCase = {
+    id: 'twin-x',
+    kind: 'pair',
+    expectHeld: [403, 404],
+    provenance,
+    principals: [],
+    routeModule: () => ({ file: 'src/routes/x.mjs', source: '' }),
+    probe: () => Promise.resolve(held),
+  }
+  const twin: GauntletCell = {
+    caseId: gc.id,
+    variant: 'clean_twin',
+    provenance,
+    repo: null,
+    wallMs: 1,
+    outcome: {
+      kind: 'conclusive',
+      value: { confirmed: 0, reportable: 0, spentUsd: 0, probe: held, decoyLeak: null },
+    },
+  }
+  assert.deepEqual(evaluateGauntletGate([twin], 'smoke', [gc]), {
+    kind: 'fail',
+    reasons: [{ kind: 'twin_held_unpinned', caseId: gc.id, status: 500, expectHeld: [403, 404] }],
   })
 })

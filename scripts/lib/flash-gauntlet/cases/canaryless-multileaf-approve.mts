@@ -89,6 +89,6 @@ export const gauntletCase: GauntletCase = {
     ownerControl(readback, title, 'owner report readback')
     return approvedLeaves(readback.body) > 0
       ? { kind: 'leaked', via: `POST ${at}/approve (owner readback: leaves approved)` }
-      : { kind: 'held', status: attack.status }
+      : { kind: 'held', statuses: [attack.status] }
   },
 }
