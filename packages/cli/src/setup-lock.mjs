@@ -1,7 +1,27 @@
 // One `kovo setup` at a time: `<kovoHome>/run/setup.lock` holds the owner pid, its boot/start-time identity and its
 // current step. A lock whose owner is gone (the agent was killed, the computer restarted and the pid was recycled, or
 // the pid now belongs to another user's process) is stale and is taken over.
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+//
+// Publication and takeover are race-free:
+// - a run writes its whole record to a private same-directory tmp file and hard-links it to `setup.lock`, so the
+//   lock is never observable empty or half-written;
+// - a stale lock is removed only inside `setup.lock.takeover-<inode>` (published the same way, one per stale inode),
+//   and only after re-checking that `setup.lock` is still that very inode, so a takeover never deletes a lock another
+//   run just took. A guard left by a run that died mid-takeover is itself stale and is taken over the same way.
+import { randomUUID } from 'node:crypto'
+import {
+  closeSync,
+  fstatSync,
+  linkSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs'
+import { uptime } from 'node:os'
 import { join } from 'node:path'
 import { runDir } from './openrouter-signin.mjs'
 import { readPrivateFile, writePrivateFile } from './private-file.mjs'
@@ -13,16 +33,45 @@ const lockPath = home => join(runDir(home), 'setup.lock')
  * @typedef {{pid:number, step:string|null, startedAt:string, identity?:OwnerIdentity|null}} LockRecord
  * @typedef {{kind:'acquired', setStep:(step:string) => void, release:() => void}
  *   | {kind:'busy', owner:LockRecord}} LockResult
+ * @typedef {{kind:'absent'} | {kind:'present', ino:string, text:string, mtimeMs:number}} FileSnapshot
  */
 
-/** @returns {LockRecord | null} */
-function readLock(home) {
+/** @returns {LockRecord | null} the parsed record, or null when `text` names no owner */
+function parseRecord(text) {
   try {
-    const parsed = JSON.parse(readPrivateFile(lockPath(home)))
-    return Number.isSafeInteger(parsed?.pid) ? parsed : { pid: 0, step: null, startedAt: '' }
+    const parsed = JSON.parse(text)
+    return Number.isSafeInteger(parsed?.pid) ? parsed : null
   } catch (error) {
-    // A half-written lock (crash between create and write) reads as stale.
-    return error?.code === 'ENOENT' ? null : { pid: 0, step: null, startedAt: '' }
+    if (error instanceof SyntaxError) return null
+    throw error
+  }
+}
+
+/** `path`'s inode, contents and mtime, read through one descriptor so all three describe the same file. */
+function snapshot(path) {
+  let fd
+  try {
+    fd = openSync(path, 'r')
+  } catch (error) {
+    if (error?.code === 'ENOENT') return /** @type {FileSnapshot} */ ({ kind: 'absent' })
+    throw error
+  }
+  try {
+    const stat = fstatSync(fd, { bigint: true })
+    const text = readFileSync(fd, 'utf8')
+    return /** @type {FileSnapshot} */ ({ kind: 'present', ino: String(stat.ino), text, mtimeMs: Number(stat.mtimeMs) })
+  } finally {
+    closeSync(fd)
+  }
+}
+
+/** The lock record at `path`, or null when it is absent or names no owner. @returns {LockRecord | null} */
+function readLock(path) {
+  try {
+    return parseRecord(readPrivateFile(path))
+  } catch (error) {
+    if (error?.code === 'ENOENT') return null
+    throw error
   }
 }
 
@@ -68,53 +117,125 @@ function ownerAlive(owner) {
   return current !== null && current.bootId === recorded.bootId && current.startTime === recorded.startTime
 }
 
+/**
+ * The live process holding a lock (or takeover guard) file with this text, or null when the file is stale.
+ * @param {string} text @param {() => number | null} mtimeMs the file's mtime, null once it is gone
+ * @param {number} pid the caller (its own leftover lock is stale) @returns {LockRecord | null}
+ */
+function liveHolder(text, mtimeMs, pid) {
+  const record = parseRecord(text)
+  if (record) return record.pid !== pid && ownerAlive(record) ? record : null
+  // This CLI only ever publishes whole records, so an unreadable lock names no owner we can judge (an older CLI's
+  // create still in flight, or damage): only a file older than this boot is provably stale.
+  const modified = mtimeMs()
+  if (modified === null || modified < Date.now() - uptime() * 1000) return null
+  return { pid: 0, step: null, startedAt: new Date(modified).toISOString() }
+}
+
+/** The mtime of `path`, or null once it is gone. */
+function mtimeOrNull(path) {
+  try {
+    return statSync(path).mtimeMs
+  } catch (error) {
+    if (error?.code === 'ENOENT') return null
+    throw error
+  }
+}
+
 /** The live setup run, or null when no other process holds the lock. @returns {LockRecord | null} */
 export function activeSetupRun(home, pid = process.pid) {
-  const owner = readLock(home)
-  return owner && owner.pid !== pid && ownerAlive(owner) ? owner : null
+  const path = lockPath(home)
+  let text
+  try {
+    text = readPrivateFile(path)
+  } catch (error) {
+    if (error?.code === 'ENOENT') return null
+    throw error
+  }
+  return liveHolder(text, () => mtimeOrNull(path), pid)
 }
 
 /**
- * Take the setup lock. Exclusive create; a stale lock is removed and the create retried once.
+ * Remove the stale file `path` (inode `ino`) under its takeover guard, linked from `tmp` (the caller's whole record).
+ * @returns {LockRecord | null} the live run already taking it over (the caller is busy), or null to retry the create
+ */
+function takeOver(path, ino, tmp, pid) {
+  const guard = `${path}.takeover-${ino}`
+  for (;;) {
+    try {
+      linkSync(tmp, guard)
+      break
+    } catch (error) {
+      if (error?.code !== 'EEXIST') throw error
+    }
+    const held = snapshot(guard)
+    if (held.kind === 'absent') continue
+    const holder = liveHolder(held.text, () => held.mtimeMs, pid) ?? takeOver(guard, held.ino, tmp, pid)
+    if (holder) return holder
+  }
+  try {
+    // Compare before unlink: only the very stale inode goes, never a lock another run published meanwhile.
+    const current = snapshot(path)
+    if (current.kind === 'present' && current.ino === ino) unlinkSync(path)
+  } finally {
+    unlinkSync(guard)
+  }
+  return null
+}
+
+/** @param {string} path @param {LockRecord} record @param {number} pid @returns {LockResult} */
+function acquired(path, record, pid) {
+  let released = false
+  let current = record
+  const release = () => {
+    if (released) return
+    released = true
+    if (readLock(path)?.pid === pid) rmSync(path, { force: true })
+    process.off('exit', release)
+  }
+  process.on('exit', release)
+  return {
+    kind: 'acquired',
+    setStep: step => {
+      current = { ...current, step }
+      if (!released) writePrivateFile(path, `${JSON.stringify(current)}\n`)
+    },
+    release,
+  }
+}
+
+/**
+ * Take the setup lock: publish the whole record by an exclusive hard link; a stale holder is taken over and the
+ * link retried.
  * @param {string} home @param {number} nowMs @param {number} [pid]
  * @returns {LockResult}
  */
 export function acquireSetupLock(home, nowMs, pid = process.pid) {
   mkdirSync(runDir(home), { recursive: true, mode: 0o700 })
+  /** @type {LockRecord} */
   const record = {
     pid,
     step: null,
     startedAt: new Date(nowMs).toISOString(),
     identity: processIdentity(pid),
   }
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      writeFileSync(lockPath(home), `${JSON.stringify(record)}\n`, { mode: 0o600, flag: 'wx' })
-      let released = false
-      let current = record
-      const write = next => {
-        current = next
-        if (!released) writePrivateFile(lockPath(home), `${JSON.stringify(current)}\n`)
+  const path = lockPath(home)
+  const tmp = `${path}.${randomUUID()}`
+  writeFileSync(tmp, `${JSON.stringify(record)}\n`, { mode: 0o600, flag: 'wx' })
+  try {
+    for (;;) {
+      try {
+        linkSync(tmp, path)
+        return acquired(path, record, pid)
+      } catch (error) {
+        if (error?.code !== 'EEXIST') throw error
       }
-      const release = () => {
-        if (released) return
-        released = true
-        if (readLock(home)?.pid === pid) rmSync(lockPath(home), { force: true })
-        process.off('exit', release)
-      }
-      process.on('exit', release)
-      return {
-        kind: 'acquired',
-        setStep: step => write({ ...current, step }),
-        release,
-      }
-    } catch (error) {
-      if (error?.code !== 'EEXIST') throw error
-      const owner = activeSetupRun(home, pid)
+      const lock = snapshot(path)
+      if (lock.kind === 'absent') continue
+      const owner = liveHolder(lock.text, () => lock.mtimeMs, pid) ?? takeOver(path, lock.ino, tmp, pid)
       if (owner) return { kind: 'busy', owner }
-      rmSync(lockPath(home), { force: true })
     }
+  } finally {
+    rmSync(tmp, { force: true })
   }
-  const owner = readLock(home)
-  return { kind: 'busy', owner: owner ?? record }
 }
