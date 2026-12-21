@@ -469,7 +469,10 @@ test('boot: a failed build still reports what the build gate blocked in the lab_
   ])
   const data = jobs.labData(result)
   assert.deepEqual(data.blockedHosts, result.blockedHosts)
-  assert.match(data.blockedSummary, /^The boot failed at its build stage, and Kovo's egress gate had blocked cdn\.tracker\.example/)
+  assert.match(
+    data.blockedSummary,
+    /^The boot failed at its build stage, and Kovo's egress gate had blocked cdn\.tracker\.example/,
+  )
   assert.match(data.blockedSummary, /One of them may be why/)
 })
 
@@ -827,7 +830,11 @@ test('boot: when buildx cannot set up the sealed builder, the boot fails with a 
     result.hint,
     /could not set up its lab builder \(`docker buildx create`\): ERROR: unknown flag: --buildkitd-config\./,
   )
-  assert.doesNotMatch(result.hint, /install/i, 'buildx is installed, so nobody is told to install it')
+  assert.doesNotMatch(
+    result.hint,
+    /install/i,
+    'buildx is installed, so nobody is told to install it',
+  )
   assert.deepEqual(result.services, [
     { name: 'kovo-builder', healthy: false, logTail: ['ERROR: unknown flag: --buildkitd-config'] },
   ])
