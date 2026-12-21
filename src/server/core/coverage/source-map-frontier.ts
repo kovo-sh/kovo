@@ -165,7 +165,7 @@ const isIdentStart = (ch: string): boolean => isAsciiLetter(ch) || ch === '_'
 const isWordChar = (ch: string): boolean => isIdentStart(ch) || isAsciiDigit(ch)
 const isQuote = (ch: string): boolean => ch === '"' || ch === "'" || ch === '`'
 /**
- * Path-literal body characters after the leading `/`: the RFC 3986 path / query characters (unreserved, sub-delims,
+ * Path-literal body characters: the RFC 3986 path / query characters (unreserved, sub-delims,
  * `:` `@` `/` `%` `?` `#`) plus the route-template punctuation routers carry (`{}` `<>` `[]` `|` `^` `\\`), so an
  * optional parameter (`/users/{id?}`, `/users/:id?`), a constrained one (`/:id(\\d+)`) or an interpolated one
  * (`/users/#{id}`) is never dropped from the frontier. Whitespace and quotes still end the literal.
@@ -181,14 +181,41 @@ interface PathLiteral {
   readonly end: number
 }
 
-/** Every quoted path literal (`"/x"`, `'/x/:id'`, `` `/x` ``; open and close quote may differ), in source order. */
+/** Route-parameter openers a relative route template may start with (`':id'`, `"{id}"`, `'<int:pk>'`). */
+const ROUTE_PARAM_OPENERS = ':{<'
+const isRelativeRouteStart = (ch: string): boolean => isWordChar(ch) || ROUTE_PARAM_OPENERS.includes(ch)
+
+/**
+ * Index just past the closing quote of a path literal whose body starts at `from`, or `-1`: the body is a maximal run of
+ * path-literal characters that the matching shape closes with a quote. A leading-slash body (`"/x"`) always qualifies;
+ * a slashless relative body (`'api/users/<int:pk>/'`, `':id'`, `"{id}"`) qualifies only when it carries route-template
+ * structure, a `/` segment separator or a leading route-parameter opener, so a plain word (`get('id')`) never does.
+ */
+function pathLiteralEnd(text: string, from: number): number {
+  const first = text[from]
+  if (first === undefined || !(first === '/' || isRelativeRouteStart(first))) return -1
+  let j = from + 1
+  let segmented = first === '/'
+  while (j < text.length && isPathLiteralChar(text[j]!)) {
+    if (text[j] === '/') segmented = true
+    j += 1
+  }
+  if (j >= text.length || !isQuote(text[j]!)) return -1
+  return segmented || ROUTE_PARAM_OPENERS.includes(first) ? j + 1 : -1
+}
+
+/**
+ * Every quoted path literal (`"/x"`, `'/x/:id'`, `` `/x` ``, relative `'x/:id'` / `':id'`; open and close quote may
+ * differ), in source order; a matched literal's closing quote never reopens another literal.
+ */
 function pathLiterals(text: string): PathLiteral[] {
   const out: PathLiteral[] = []
   for (let i = 0; i + 1 < text.length; i += 1) {
-    if (!isQuote(text[i]!) || text[i + 1] !== '/') continue
-    let j = i + 2
-    while (j < text.length && isPathLiteralChar(text[j]!)) j += 1
-    if (j < text.length && isQuote(text[j]!)) out.push({ open: i, end: j + 1 })
+    if (!isQuote(text[i]!)) continue
+    const end = pathLiteralEnd(text, i + 1)
+    if (end < 0) continue
+    out.push({ open: i, end })
+    i = end - 1
   }
   return out
 }
