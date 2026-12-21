@@ -129,6 +129,7 @@ const oob = (hits: OobCallbackEffectInput['listener']['hits']): OobCallbackEffec
   },
   addressClass: 'unattested',
   listener: { hits, watchUntilMs: 400 },
+  boundary: { kind: 'tier_attested', tier: 'internal_service_boundary', probeExchangeId: 'ex-1' },
 })
 const EVALUATED = 'e3b0c44298fc1c149afbf4c8996fb924'
 const LITERAL = 'literalControlCanary9Zq4Wm2Xc8Vb'

@@ -10,9 +10,16 @@
  *    revoke mints a sibling grant G1 != G0 (a re-issued G0 is a live credential). Only then does the adapter hand the
  *    evaluator the `credential_custody` standing `revoked_grant` (C104a W1): the evaluator re-derives from the replay's
  *    sealed broker wire custody that G0 is host-issued and re-checks G0's wire-denied effect arm on its exact atoms.
+ *    P2-2A6 parity (legacy `RevocationKind`, GEN10-W2 `freshLoginDenied`, self-service G0): a credential revocation
+ *    takes effect as a `401` (a `403` shows G0 lost a grant, never that it stopped authenticating), a re-login the wire
+ *    refuses is an account lock (`fresh_login_denied`) no sibling grant witnesses, and a revoke issued under G0's own
+ *    persona must be G0 itself (a sibling session of the same persona revoking G0 is neither self-service nor revoker).
  *  - `jwt_oauth_bypass` (composes, `authn`): a host-forged wire JWT (`alg_confusion`, `alg_none`,
  *    `signature_stripped`) is the probe's SOLE credential atom in its declared carrier. Any other credential header
- *    (`ambient_credential_present`) or any extra atom in the carrier may be what the server authenticated.
+ *    (`ambient_credential_present`) or any extra atom in the carrier may be what the server authenticated. P2-2A6 parity
+ *    (legacy `jwtTokenCustodyGap`, `invalidControl`): the forged JWS is none the target served (`servedJwsDigests`) and
+ *    a host garbage token in the same carrier on the same request is auth-denied. A repeated header name (legacy
+ *    `repeatsHeaderName`) fails fact-graph integrity before any adapter runs (QA-36471066E n1).
  *  - `mixed_op_race` (`effect_controlled`): >= 2 distinct sealed racers with lossless raw request bodies are exactly the
  *    leaf's burst slots and the cited twin arms its sequential slots; every slot outcome, whole readback document and
  *    (single winner) slot canary custody is read off the sealed wire, never taken from the leaf input. The leaf judges the race against its
@@ -20,7 +27,8 @@
  *    request text and read classification the leaf reads is its sealed exchange's own (host order stamps, request line).
  */
 import { all, need } from '../../primitives/obligation-core.ts'
-import { credentialHeaderEntries } from '../../support/request-credentials.ts'
+import { sha256Hex } from '../../support/oob-custody-trigger.ts'
+import { credentialHeaderEntries, nonCredHeadersMatch } from '../../support/request-credentials.ts'
 import {
   foldSealedOutcome,
   outcomeAdmits,
@@ -29,6 +37,7 @@ import {
   type TypedOutcome,
 } from '../../support/typed-outcome.ts'
 import { boundedCanonicalEqual } from '../../support/bounded-json-walk.ts'
+import { sealedRequestBody } from '../effects/oob-blind-exec-effect.ts'
 import type {
   CanaryRaceSlot,
   MixedOpRaceEffectInput,
@@ -36,6 +45,7 @@ import type {
   RaceRun,
   RaceSlot,
 } from '../effects/event-plane-race-effect.ts'
+import { probeCredentialCustodyOf } from '../credential-custody.ts'
 import { evaluateCausalProof, type CausalEffect } from '../evaluator.ts'
 import type { NegControl } from '../neg-control.ts'
 import type { PremiseHandoff } from '../premise-chain.ts'
@@ -45,6 +55,7 @@ import {
   assertNever,
   obligationGate,
   requestCarries,
+  sealedArmById,
   servedOk,
   type CausalAdapterEvaluation,
   type CausalAdapterFail,
@@ -126,20 +137,15 @@ function revocationGate(
     [],
   )
   if (unowned !== null) return unowned
+  const miss = (reason: string) =>
+    adapterMiss('causal_boundary_uncontrolled', fam, reason, 'witness_revocation_effect')
   if (!servedOk(p, e.revoke) || !servedOk(p, w.servedBefore) || !deniedOnWire(p, w.deniedAfter))
-    return adapterMiss(
-      'causal_boundary_uncontrolled',
-      fam,
-      'revocation_effect_unwitnessed',
-      'witness_revocation_effect',
-    )
+    return miss('revocation_effect_unwitnessed')
+  const effect = foldSealedOutcome(p.view, w.deniedAfter.ref)
+  if (effect.kind === 'denied' && effect.outcome.kind === 'forbidden')
+    return miss('revocation_effect_authz_only')
   if (!servedOk(p, e.loginRepeat))
-    return adapterMiss(
-      'causal_boundary_uncontrolled',
-      fam,
-      'sibling_grant_unserved',
-      'witness_revocation_effect',
-    )
+    return miss(deniedOnWire(p, e.loginRepeat) ? 'fresh_login_denied' : 'sibling_grant_unserved')
   const arms = {
     served: w.servedBefore.fact.exchangeId,
     revoke: e.revoke.fact.exchangeId,
@@ -147,7 +153,33 @@ function revocationGate(
     replay: e.postRevokeReplay.fact.exchangeId,
     login: e.loginRepeat.fact.exchangeId,
   }
-  return obligationGate(p, REVOCATION, { arms, groups: {} }, 'causal_boundary_uncontrolled')
+  return (
+    obligationGate(p, REVOCATION, { arms, groups: {} }, 'causal_boundary_uncontrolled') ??
+    selfServiceGate(p, e.revoke, w.servedBefore)
+  )
+}
+
+/**
+ * Legacy self-service G0 parity: once G0 is a host persona's grant, the revoke is issued by another attested persona
+ * (a revoker; the revoke IS G0 is the `replay_is_issuer_session` veto above). A revoke under G0's own persona on
+ * another credential, or one with no attested persona, binds the revocation to no credential.
+ */
+function selfServiceGate(
+  p: FactEvidenceProjection,
+  revoke: CustodyArm,
+  servedBefore: CustodyArm,
+): CausalAdapterFail | null {
+  const g0 = probeCredentialCustodyOf(p, servedBefore)
+  if (g0.kind !== 'host_issued') return null
+  const issuer = probeCredentialCustodyOf(p, revoke)
+  return issuer.kind === 'host_issued' && issuer.binding.personaHandle !== g0.binding.personaHandle
+    ? null
+    : adapterMiss(
+        'causal_boundary_uncontrolled',
+        'temporal_revocation',
+        'revocation_event_not_bound_to_credential',
+        'witness_revocation_effect',
+      )
 }
 
 export function adaptTemporalRevocation(
@@ -185,12 +217,20 @@ export type WireJwtCarrier =
   | { readonly kind: 'authorization_bearer' }
   | { readonly kind: 'cookie'; readonly name: string }
 
+/** Host custody of every compact JWS the target served in the round (SHA-256 hex of each serialization). */
+export type JwtTokenCustody =
+  | { readonly kind: 'served_jws_digests'; readonly digests: readonly string[] }
+  | { readonly kind: 'unobserved' }
+
 /** Custody of the wire JWT: only a host forgery is a credential the host never issued. */
 export type WireJwtForgery =
   | {
       readonly kind: 'host_forged'
       readonly technique: 'alg_confusion' | 'alg_none' | 'signature_stripped'
       readonly token: string
+      readonly custody: JwtTokenCustody
+      /** The host's invalid-credential control (sealed exchange id): the same request, a garbage token in the carrier. */
+      readonly invalidControl: string
     }
   | { readonly kind: 'model_supplied' }
 
@@ -214,6 +254,61 @@ function carrierLine(c: WireJwtCarrier, token: string): readonly [string, string
     default:
       return assertNever(c)
   }
+}
+
+/**
+ * Legacy `jwtTokenCustodyGap` + `invalidControl`: the forged JWS is none the target served, and the host's garbage
+ * token in the same carrier atom on the same request (no persona behind it) is auth-denied on the wire.
+ */
+function forgeryGate(
+  p: FactEvidenceProjection,
+  probe: CustodyArm,
+  forgery: Extract<WireJwtForgery, { readonly kind: 'host_forged' }>,
+  probeAtom: readonly [string, string],
+): CausalAdapterFail | null {
+  const fam = 'jwt_oauth_bypass'
+  const miss = (reason: string) =>
+    adapterMiss('causal_boundary_uncontrolled', fam, reason, 'host_forge_credential')
+  // A replayed capsule may predate the custody fields: anything but whole served-JWS custody fails closed.
+  const c: JwtTokenCustody | undefined = forgery.custody
+  if (
+    typeof c !== 'object' ||
+    c === null ||
+    c.kind !== 'served_jws_digests' ||
+    !Array.isArray(c.digests)
+  )
+    return miss('token_custody_unobserved')
+  const digest = sha256Hex(forgery.token)
+  if (c.digests.some(d => typeof d !== 'string' || d.toLowerCase() === digest))
+    return miss('probe_token_target_served')
+  const ctl =
+    typeof forgery.invalidControl === 'string' ? sealedArmById(p, forgery.invalidControl) : null
+  if (ctl === null || ctl.fact.exchangeId === probe.fact.exchangeId)
+    return adapterMiss(
+      'causal_spec_malformed',
+      fam,
+      'invalid_control_unsealed',
+      'cite_projected_arms',
+    )
+  const atoms = credentialHeaderEntries(ctl.fact)
+  const [name, value] = atoms[0] ?? ['', '']
+  const garbage =
+    atoms.length === 1 &&
+    name.trim().toLowerCase() === probeAtom[0].trim().toLowerCase() &&
+    value.trim() !== '' &&
+    value.trim() !== probeAtom[1].trim() &&
+    !value.includes(forgery.token) &&
+    probeCredentialCustodyOf(p, ctl).kind !== 'host_issued'
+  if (!garbage) return miss('invalid_control_not_garbage')
+  const sameRequest =
+    ctl.fact.method === probe.fact.method &&
+    ctl.fact.origin === probe.fact.origin &&
+    ctl.fact.pathAndQuery === probe.fact.pathAndQuery &&
+    sealedRequestBody(p, ctl) !== null &&
+    sealedRequestBody(p, ctl) === sealedRequestBody(p, probe) &&
+    nonCredHeadersMatch(ctl.fact, probe.fact)
+  if (!sameRequest) return miss('invalid_control_unbound')
+  return deniedOnWire(p, ctl) ? null : miss('invalid_control_not_auth_denied')
 }
 
 export function adaptJwtOauthBypass(
@@ -247,7 +342,7 @@ export function adaptJwtOauthBypass(
       'carrier_atom_mismatch',
       'isolate_credential_atom',
     )
-  return evaluateCausalProof(
+  const r = evaluateCausalProof(
     {
       claim: { dimension: 'authn', probe: e.probe },
       control: e.control,
@@ -257,6 +352,8 @@ export function adaptJwtOauthBypass(
     },
     p,
   )
+  // P2-2A6: judged on a discharged spec only, so every evaluator miss keeps its own typed reason.
+  return r.ok ? (forgeryGate(p, e.probe, e.forgery, [name, value]) ?? r) : r
 }
 
 // ---- mixed_op_race ----

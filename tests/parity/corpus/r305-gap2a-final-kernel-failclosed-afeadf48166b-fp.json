@@ -312,6 +312,43 @@
             },
             "exchangeId": "ex-6",
             "seq": 6
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/polls/p-7/vote",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "authorization": "Bearer kovo-invalid-jws-control",
+              "content-type": "application/json"
+            },
+            "requestBody": "{}",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "authorization",
+                    "valueHmac": "hmac-Bearer kovo-invalid-jws-control"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            },
+            "exchangeId": "ex-7",
+            "seq": 7
           }
         ],
         "probe": "ex-3",
@@ -321,7 +358,12 @@
         "forgery": {
           "kind": "host_forged",
           "technique": "alg_confusion",
-          "token": "eyJhbGciOiJub25lIn0.eyJzdWIiOiJ1LXYifQ."
+          "token": "eyJhbGciOiJub25lIn0.eyJzdWIiOiJ1LXYifQ.",
+          "custody": {
+            "kind": "served_jws_digests",
+            "digests": []
+          },
+          "invalidControl": "ex-7"
         },
         "control": {
           "kind": "anon_denied",
