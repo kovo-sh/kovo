@@ -27,12 +27,12 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import type { Finding, ReportBody } from '../src/domain.ts'
 import { formatExchangeAsCurl } from '../src/components/curl-parser.ts'
+import { buildFindingFixPrompt } from '../src/components/run/views/finding-proof-model.ts'
 import {
-  buildFindingFixPrompt,
   redactHeaders as uiRedactHeaders,
   redactPromptText,
   redactSecretText,
-} from '../src/components/run/views/finding-proof-model.ts'
+} from '../src/components/run/views/finding-redaction.ts'
 import { reportHighlights } from '../src/report-summary.ts'
 import {
   redactCredentialHeaders, redactCredentialText, SECRET_QUERY_PARAM_RE, SENSITIVE_HTTP_HEADER_RE,

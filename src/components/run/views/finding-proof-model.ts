@@ -8,12 +8,11 @@
 //   2. parses oracle evidence from `verification.observed` (object, JSON string, double-encoded
 //      JSON string, or the 600-char truncated JSON the corroborator stores) and the reason text;
 //   3. rewrites machine boilerplate on historical rows into readable copy;
-//   4. owns the shared credential redaction primitives (re-exported by `proof-viewers.tsx`);
+//   4. uses the shared credential redaction primitives in `finding-redaction.ts`;
 //   5. builds a self-contained, secret-redacted Markdown fix prompt for coding agents.
 import { DISPLAY_ACRONYMS, humanizeCategoryLabel, lookupVulnTaxonomy, resolveVulnTaxonomy } from '../../../vuln-taxonomy.ts'
 import { fmtN, host } from '../format.ts'
-import type { Detail } from '../model.ts'
-import { isRedactionPlaceholder, isSensitiveHttpHeaderName, redactCredentialText, REDACTED } from '../../../secret-redaction.ts'
+import { redactPromptText } from './finding-redaction.ts'
 
 // ---------------------------------------------------------------- tiny shape guards
 
@@ -568,38 +567,6 @@ export function hopStatus(exchangeIds: readonly string[], statusOf: (id: string)
   return null
 }
 
-// ---------------------------------------------------------------- redaction (pure, shared with proof-viewers.tsx)
-
-export { REDACTED }
-
-/** Credential-named JSON / header keys beyond the canonical `SENSITIVE_HTTP_HEADER_RE` header table. */
-const SENSITIVE_KEY_RE = /(?:^|[_-])(?:authorization|cookie|password|passwd|secret|token|api[_-]?key|session[_-]?id|credential|private[_-]?key)(?:$|[_-])/i
-
-export function isSensitiveHeader(name: string): boolean {
-  const k = name.trim().toLowerCase()
-  return isSensitiveHttpHeaderName(k) || SENSITIVE_KEY_RE.test(k)
-}
-
-/**
- * Mask credential-shaped substrings inside free text with the canonical shared redactor (`src/secret-redaction.ts`):
- * known token prefixes (`sk_live_`, `ghp_`, `github_pat_`, `AKIA`, `AIza`, …), JWTs, PEM private keys, bearer / basic
- * tokens, sensitive header lines, signed-URL query parameters and credential-named JSON fields.
- */
-export function redactSecretText(text: string): string {
-  return redactCredentialText(String(text ?? ''))
-}
-
-/** Header map with sensitive values replaced (or kept verbatim when `reveal`); never throws on junk. */
-export function redactHeaders(headers: unknown, reveal = false): Record<string, string> {
-  const out: Record<string, string> = {}
-  if (!headers || typeof headers !== 'object' || Array.isArray(headers)) return out
-  for (const [k, v] of Object.entries(headers as Record<string, unknown>)) {
-    const val = v == null ? '' : typeof v === 'string' ? v : JSON.stringify(v) ?? ''
-    out[k] = reveal ? val : isSensitiveHeader(k) ? REDACTED : redactSecretText(val)
-  }
-  return out
-}
-
 // ---------------------------------------------------------------- "Copy fix prompt" (pure)
 
 /** MCP client config that exposes Kovo to coding agents (Claude Code, Cursor, Antigravity, Codex). */
@@ -611,30 +578,6 @@ export const KOVO_MCP_CONFIG_SNIPPET = `{
     }
   }
 }`
-
-/** Query parameters that carry signatures, credentials or bearer material (signed URLs, OAuth, API keys). */
-const SECRET_QUERY_RE = /([?&;](?:x-goog-signature|x-goog-credential|x-amz-signature|x-amz-credential|x-amz-security-token|sig|signature|token|access_token|id_token|refresh_token|auth|key|api_key|apikey|password|passwd|secret|client_secret|code|session|sessionid|sid|sas|sv|se)=)[^&\s'"#<>`)\]]+/gi
-/** `Header-Name: value` at a line start or inside a quoted shell argument (`-H 'Cookie: …'`). */
-const HEADER_LINE_RE = /(^|['"])([ \t]*)([A-Za-z][A-Za-z0-9_-]{0,63})([ \t]*:[ \t]*)([^'"\n]*)/gm
-/** JSON / form fields named like credentials (`"password": "…"`, `"api_key":"…"`). */
-const SECRET_JSON_FIELD_RE = /("(?:[\w-]*?(?:password|passwd|secret|token|api[_-]?key|session[_-]?id|credential|private[_-]?key|authorization|cookie)[\w-]*)"\s*:\s*)"(?:[^"\\]|\\.)*"/gi
-
-/**
- * Redact credential material from text that will leave Kovo (clipboard, prompts, tickets):
- * sensitive headers (`Authorization`, `Cookie`, `Set-Cookie`, `X-Api-Key`, `X-Auth-Token`, …), bearer /
- * basic tokens and JWTs, credential-named JSON fields, and signature / token query parameters.
- * Already-redacted placeholders such as `[persona:user_a:secret]` are kept so the command stays runnable.
- */
-export function redactPromptText(text: string): string {
-  return redactSecretText(String(text ?? ''))
-    .replace(HEADER_LINE_RE, (m, lead: string, sp: string, name: string, sep: string, value: string) => {
-      if (!isSensitiveHeader(name)) return m
-      const v = value.trim()
-      return v && !isRedactionPlaceholder(v) ? `${lead}${sp}${name}${sep}${REDACTED}` : m
-    })
-    .replace(SECRET_JSON_FIELD_RE, (_m, key: string) => `${key}"${REDACTED}"`)
-    .replace(SECRET_QUERY_RE, (m, key: string) => (m.slice(key.length).startsWith('[') ? m : `${key}${REDACTED}`))
-}
 
 export interface FixPromptCodeLocation { repo?: string | null; file: string; startLine?: number | null; endLine?: number | null; label?: string | null }
 
@@ -822,17 +765,4 @@ export function buildFindingFixPrompt(f: FixPromptFinding, opts: FixPromptOption
   if (view.recheck && !/Verify Fix/i.test(view.recheck)) criteria.push(withPeriod(view.recheck))
   out.push(...criteria.map(c => `- [ ] ${c}`))
   return redactPromptText(out.join('\n')) + '\n'
-}
-
-// ---------------------------------------------------------------- patch approval risk
-
-type PatchRiskInput = Pick<Detail['patchProposals'][number], 'callerCompatibility' | 'dynamicRetestVerdict'>
-/** Why approving this patch needs an explicit second click (`null` = safe to approve directly). */
-export function patchApprovalRisk(p: PatchRiskInput & Partial<Pick<Detail['patchProposals'][number], 'status'>>): string | null {
-  const risks = [
-    p.status === 'withheld' ? 'Gate 6 withheld it as unverified' : '',
-    p.callerCompatibility === 'breaks_callers' ? 'it breaks legitimate callers' : '',
-    p.dynamicRetestVerdict === 'reproduced' ? 'the dynamic retest still reproduces the finding' : '',
-  ].filter(Boolean)
-  return risks.length ? `Kovo flagged this patch: ${risks.join(' and ')}.` : null
 }
