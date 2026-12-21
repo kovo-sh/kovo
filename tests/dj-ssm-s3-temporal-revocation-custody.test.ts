@@ -25,6 +25,7 @@ import { describe, test, type TestContext } from 'node:test'
 import { PersonaAuthCustody } from '../src/server/boundary/transport/persona-auth-custody.ts'
 import { isUpstreamLoginSessionKey } from '../src/server/broker-session-isolation.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
+import { brokerBearerCustody } from './helpers/broker-bearer-wire-auth-custody.ts'
 import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import {
@@ -182,6 +183,7 @@ async function proveRound(
   const app = await serveApp(t, twin)
   const counters: string[] = []
   const factLog = new HostFactLog()
+  const wireAuthCustodyOf = brokerBearerCustody('s3')
   const custody = attestedCustody(app.origin)
   /** `(persona, upstream-login session)` -> its minted bearer suffix: every fresh login is a new credential. */
   const logins = new Map<string, string>()
@@ -234,6 +236,13 @@ async function proveRound(
       rawResponseBody: body,
       actor: anon ? null : persona,
       actorTenant: anon ? null : TENANT,
+      // Live `recordV9Exchange` custody: the sealed broker wire-auth atoms, persona bound only on a persona hop.
+      wireAuthCustody: wireAuthCustodyOf({
+        persona: anon ? null : persona,
+        headers,
+        url,
+        response: res.headers,
+      }),
     })
     const wire = anon
       ? {}

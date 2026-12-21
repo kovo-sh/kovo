@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
+import { brokerBearerCustody } from './helpers/broker-bearer-wire-auth-custody.ts'
 import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import {
@@ -297,6 +298,7 @@ async function proveSelfGrant(t: TestContext, binds: boolean | 'principal_only',
   const origin = await serveApp(t, binds, roles)
   const counters: string[] = []
   const factLog = new HostFactLog()
+  const wireAuthCustodyOf = brokerBearerCustody('c2')
   let seq = 0
   const send: CodingProveHostOptions['send'] = async (persona, req, signal) => {
     const anon = persona === 'anonymous'
@@ -323,6 +325,13 @@ async function proveSelfGrant(t: TestContext, binds: boolean | 'principal_only',
       rawResponseBody: body,
       actor: anon ? null : persona,
       actorTenant: PERSONAS.find(p => p.id === persona)?.tenant ?? null,
+      // Live `recordV9Exchange` custody: the sealed broker wire-auth atoms, persona bound only on a persona hop.
+      wireAuthCustody: wireAuthCustodyOf({
+        persona: anon ? null : persona,
+        headers,
+        url,
+        response: res.headers,
+      }),
     })
     const wire = anon
       ? {}

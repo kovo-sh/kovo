@@ -2,7 +2,8 @@
  * PGT-E4: the causal `temporal_revocation` host producer assembles a `TemporalRevocationCausalRequest` from a round's
  * recorded role arms that the untouched `createKernel().evaluateCausalProof` confirms, and every clean twin (the replay
  * is the issuer's own session, the re-login reissued the revoked grant, a read replay, an ambiguous mint) is refused:
- * by the kernel, or by the producer before any request is armed.
+ * by the kernel, or by the producer before any request is armed. 2B-Pre-4k: the producer arms typed writes only (a read
+ * replay stays `not_applicable` there); a cited `read_replay_post_revoke` settles on the live kernel path.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -12,7 +13,7 @@ import type {
   WireBindingHmac,
 } from '../src/server/core/ports/kernel-host-ports.ts'
 import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
-import { createKernel } from '../src/server/kernel/index.ts'
+import { createKernel, type TemporalRevocationCausalRequest } from '../src/server/kernel/index.ts'
 import {
   buildTemporalRevocationCausalRequest,
   type TemporalCausalArms,
@@ -198,6 +199,58 @@ function armed(t: Twin = {}) {
 }
 
 /** The rejecting obligation's code (an obligation UNSAT) or the primitive / adapter reason. */
+/** `req` with its effect swapped for G0's cited replay of its own pre-revoke read (`read_replay_post_revoke`). */
+function readReplayOf(
+  req: TemporalRevocationCausalRequest,
+  ownBefore: string,
+  replay: string,
+): TemporalRevocationCausalRequest {
+  const effect = { kind: 'read_replay_post_revoke', ownBefore, replay, otherWrites: [] } as const
+  return { ...req, postRevokeReplay: replay, effect }
+}
+
+const getMe = (who: string, status: number): Spec => ({
+  who,
+  method: 'GET',
+  path: '/api/me',
+  status,
+  res: status === 200 ? { id: 'u-v' } : { error: 'unauthorized' },
+})
+/**
+ * ex-1 g0 reads `/api/me` (effect surface), ex-2 g0 reads its own note, ex-3 admin revokes g0, ex-4 g0 refused
+ * `/api/me`, ex-5 re-login g1 served, ex-6 anonymous twin of the note read denied, ex-7 g0 replays the note read.
+ */
+function readRound(custody = true): TemporalRevocationCausalRequest {
+  const xs = recorded([
+    getMe('g0', 200),
+    getNote('g0', 200),
+    {
+      who: 'admin',
+      method: 'POST',
+      path: '/api/sessions/revoke',
+      status: 200,
+      body: { session: 'g0' },
+      res: { ok: true },
+    },
+    getMe('g0', 401),
+    getMe('g1', 200),
+    { ...getNote('g0', 401), who: null },
+    getNote('g0', 200),
+  ])
+  const base: TemporalRevocationCausalRequest = {
+    family: 'temporal_revocation',
+    revoke: 'ex-3',
+    effectWitness: { kind: 'served_then_denied', servedBefore: 'ex-1', deniedAfter: 'ex-4' },
+    postRevokeReplay: 'ex-7',
+    revocationScope: { kind: 'credential_revoke', revocation: 'token_revoke', loginRepeat: 'ex-5' },
+    control: { kind: 'anon_denied', ctrl: 'ex-6' },
+    effect: { kind: 'read_replay_post_revoke', ownBefore: 'ex-2', replay: 'ex-7', otherWrites: [] },
+    premises: [],
+    ledger: ledgerOf(xs, custody),
+  }
+  return readReplayOf(base, 'ex-2', 'ex-7')
+}
+
 const missOf = (u: object): string =>
   'cause' in u
     ? String((u as { readonly code?: unknown }).code)
@@ -243,11 +296,36 @@ describe('prove-causal-temporal-producer', () => {
     assert.equal(missOf(r.unsat), 'probe_credential_unattested')
   })
 
-  test('a read replay carries no bounded effect: never armed', () => {
+  test('a read replay carries no typed delta: the producer never arms it (not_applicable)', () => {
     const r = round({ replay: 'read' })
     assert.deepEqual(buildTemporalRevocationCausalRequest(r.round, r.arms), {
       kind: 'not_applicable',
     })
+  })
+
+  test('2B-Pre-4k clean twin: the same read round cited as read_replay_post_revoke is refused by the kernel', () => {
+    // The effect witness denied G0 the very read it replays (ex-4 / ex-8 on one surface): a contradictory wire.
+    const r = round({ replay: 'read' })
+    const read = readReplayOf({ ...armed(), ledger: r.round.ledger }, 'ex-2', 'ex-8')
+    const v = kernel.evaluateCausalProof(read)
+    assert.equal(v.ok, false, JSON.stringify(v))
+    assert.ok(!v.ok)
+    assert.equal(v.rejectCode, 'causal_boundary_uncontrolled')
+    assert.equal(missOf(v.unsat), 'revocation_effect_on_replayed_surface')
+  })
+
+  test('2B-Pre-4k vulnerable twin: a revoked G0 replays its own read on the live read_replay_post_revoke path', () => {
+    const v = kernel.evaluateCausalProof(readRound())
+    assert.equal(v.ok, true, JSON.stringify(v))
+    assert.ok(v.ok && v.confirmed)
+    assert.equal(v.evidence.effect, 'read_replay_post_revoke')
+  })
+
+  test('2B-Pre-4k clean twin: an unattested ledger never confirms the read replay', () => {
+    const v = kernel.evaluateCausalProof(readRound(false))
+    assert.equal(v.ok, false, JSON.stringify(v))
+    assert.ok(!v.ok)
+    assert.equal(missOf(v.unsat), 'probe_credential_unattested')
   })
 
   test('two round mints the replay carries are ambiguous: never armed', () => {

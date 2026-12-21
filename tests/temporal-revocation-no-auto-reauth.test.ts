@@ -16,6 +16,7 @@ import type { Grant, PublicAddress } from '../src/server/boundary/transport/brok
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { createSeamSend } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
 import { toBrokerRequest, type V9EngineHttpRequest } from '../src/server/engine/live-egress.ts'
+import { factActorWitnessOf } from '../src/server/engine/live-egress-witness-fields.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { gate6ProveRetestDeps } from '../src/server/remediation/patch-workflow-gate6-prove.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
@@ -104,6 +105,10 @@ function seamProveSend(
     const { brokerReq } = toBrokerRequest(ctx as never, wire, () => {})
     const res = await broker.executeHttp(brokerReq, grant, AbortSignal.timeout(5_000))
     const exchangeId = `${runId}:x${++seq}`
+    const principal = wire.principalId ?? null
+    const persona = principal === null ? undefined : grant.personas?.get(principal)
+    const usePersona = persona !== undefined
+    assert.ok(res.wireAuth, `broker projected no wireAuthCustody for ${exchangeId}`)
     const custody = wire.hostCustody?.({
       exchangeId,
       origin: res.origin,
@@ -122,7 +127,9 @@ function seamProveSend(
       rawRequestBody: wire.body ?? null,
       responseHeaders: res.respHeaders,
       rawResponseBody: res.body,
-      actor: wire.principalId ?? null,
+      // Live `recordV9Exchange` custody: the broker-projected sealed `wireAuthCustody` (run-scoped HMAC atoms, persona
+      // bound only on a persona hop) and the actor witness ride every recorded fact.
+      ...factActorWitnessOf(usePersona ? principal : null, persona, usePersona, res),
       durationMs: res.durationMs,
     })
     // Live egress forwards the broker's persona-credential attestation (the temporal settlement binds to it).
