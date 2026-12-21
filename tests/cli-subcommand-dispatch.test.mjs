@@ -231,7 +231,8 @@ test('a relative --login-url is a plain usage message with an absolute example',
     env.data.message,
     /--login-url must be the sign-in page's absolute URL \(got "\/login"\)/,
   )
-  assert.match(env.data.message, /--login-url http:\/\/web:3000\/account\/login/)
+  assert.match(env.data.message, /--login-url <origin>\/account\/login/)
+  assert.match(env.data.message, /data\.origin of kovo lab boot --json/)
 })
 
 test('a failed persona test reports the observation and blames the secret only on an explicit refusal', async t => {
