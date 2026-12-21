@@ -28,6 +28,7 @@ import {
   strictlyBeforeByHostOrder,
   type HostSpanStamp,
 } from '../../kernel/support/host-order.ts'
+import { asJson, repeatsJsonKey } from '../../kernel/support/json-leaves.ts'
 import { getJsonAtPath } from '../../protocol/slot-codec-framings.ts'
 import { parseProveJsonPath } from './oracle-spec-registry.ts'
 import type {
@@ -272,33 +273,35 @@ const scalarOf = (leaf: unknown): string =>
       ? String(leaf)
       : ''
 
-/** Group `[name, value]` pairs into an object; a repeated name becomes an array (no pair dropped). */
-function groupedPairs(
-  pairs: Iterable<readonly [string, string]>,
-): Record<string, string | string[]> {
-  const out: Record<string, string | string[]> = {}
+/** Group `[name, value]` pairs by name; a repeated name becomes an array (no pair dropped, never a scalar). */
+function groupedPairs(pairs: Iterable<readonly [string, string]>): Map<string, string | string[]> {
+  const out = new Map<string, string | string[]>()
   for (const [name, value] of pairs) {
-    const prior = out[name]
-    out[name] = prior === undefined ? value : [...(Array.isArray(prior) ? prior : [prior]), value]
+    const prior = out.get(name)
+    out.set(name, prior === undefined ? value : [...(Array.isArray(prior) ? prior : [prior]), value])
   }
   return out
 }
 
-/** An envelope body as a pointer document: JSON (`application/json`, `+json`), form-encoded, else its text. */
+/**
+ * An envelope body as a pointer document: JSON (`application/json`, `+json`; a repeated key or unparseable body fails
+ * closed), form-encoded (a repeated name is an array, never one scalar), else its text.
+ */
 function envelopeBodyOf(capture: SealedEnvelopeCapture): unknown {
   const mediaType = (capture.contentType.split(';')[0] ?? '').trim().toLowerCase()
   if (mediaType === 'application/json' || mediaType.endsWith('+json')) {
-    try {
-      return JSON.parse(capture.body) as unknown
-    } catch {
+    const doc = asJson(capture.body)
+    if (doc === undefined || repeatsJsonKey(capture.body)) {
       throw misuse(
-        `kovo.bindFromHop: envelope ${capture.envelopeId} declares ${mediaType} but its body is not JSON`,
+        `kovo.bindFromHop: envelope ${capture.envelopeId} declares ${mediaType} but its body is not one ` +
+          'unambiguous JSON object or array',
         KOVO_BIND_PLANE_USAGE,
       )
     }
+    return doc
   }
   if (mediaType === 'application/x-www-form-urlencoded')
-    return groupedPairs(new URLSearchParams(capture.body))
+    return Object.fromEntries(groupedPairs(new URLSearchParams(capture.body)))
   return capture.body
 }
 
@@ -348,7 +351,7 @@ function readEnvelope(
   }
   const leaf =
     field.kind === 'header'
-      ? headers[field.name]
+      ? headers.get(field.name)
       : getJsonAtPath(envelopeBodyOf(capture), field.pointer)
   const observer: HopPlaneObserver =
     capture.recipientPersona === null

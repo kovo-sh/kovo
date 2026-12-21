@@ -224,12 +224,28 @@ function harness(
   }
   state.planeCaptures = { kind: 'attached', port: capturePort }
   if (opts.universe)
-    state.fork = { universe: { kind: 'attached', port: opts.universe.port }, active: { kind: 'none' }, scopes: [] }
+    state.fork = {
+      universe: { kind: 'attached', port: opts.universe.port },
+      active: { kind: 'none' },
+      scopes: [],
+    }
   const vmContext = opened.vmContext
-  const kovo = (vmContext as unknown as { kovo: { fork: (fn: () => unknown) => Promise<unknown> } }).kovo
+  const kovo = (vmContext as unknown as { kovo: { fork: (fn: () => unknown) => Promise<unknown> } })
+    .kovo
   // The host-minted inbox address a mail-triggering request names (the sealed delivery carries it back).
   const inbox = `inbox-${randomBytes(8).toString('hex')}`
-  return { core, state, kovo, vmContext, counters, composites, factLog, envelopes, universeOf, inbox }
+  return {
+    core,
+    state,
+    kovo,
+    vmContext,
+    counters,
+    composites,
+    factLog,
+    envelopes,
+    universeOf,
+    inbox,
+  }
 }
 
 type Harness = ReturnType<typeof harness>
@@ -239,7 +255,10 @@ const has = (h: Harness, name: string): boolean => h.counters.includes(name)
 /** `producer` triggers a mailed token (no token in its HTTP response); `consumer` redeems the sealed envelope's value. */
 async function runMailChain(h: Harness, consumer: string, producer = 'anonymous') {
   declareRoundChain(h.state, [], () => {})
-  const mail = await dispatchExchange(h.core, h.state, producer, { url: `/mail-token?to=${h.inbox}`, method: 'GET' })
+  const mail = await dispatchExchange(h.core, h.state, producer, {
+    url: `/mail-token?to=${h.inbox}`,
+    method: 'GET',
+  })
   appendChainHop(h.state, mail)
   const envelope = [...h.envelopes.keys()].at(-1)!
   const token = bindChainValueFromHop(
@@ -275,7 +294,8 @@ describe('P8B cross-plane SMTP -> HTTP', () => {
     assert.equal(edge?.fromHopId, webhook.hopId)
     const pivot = chain.receipt.causalEdges.find(e => e.kind === 'async_pivot_binding')
     assert.equal(pivot?.toHopId, webhook.hopId, 'the causing hop pivots to its envelope hop')
-    const cited = (out.receipt as { readonly oobEventIds?: readonly string[] } | undefined)?.oobEventIds
+    const cited = (out.receipt as { readonly oobEventIds?: readonly string[] } | undefined)
+      ?.oobEventIds
     assert.ok(cited?.includes(webhook.oobEventIds[0]!))
     // A plane value names no terminal owner and never derives `email_write` from an envelope alone.
     assert.equal(chain.grade.archetype.kind, 'direct')
@@ -288,9 +308,15 @@ describe('P8B cross-plane SMTP -> HTTP', () => {
     const h = harness('denied')
     const { mail, token } = await runMailChain(h, 'alice')
     const envelope = [...h.envelopes.keys()].at(-1)!
-    const again = bindChainValueFromHop(h.state, mail, '/body/link/token', { from: 'smtp', envelope }, {
-      maskMinted: t => t,
-    })
+    const again = bindChainValueFromHop(
+      h.state,
+      mail,
+      '/body/link/token',
+      { from: 'smtp', envelope },
+      {
+        maskMinted: t => t,
+      },
+    )
     assert.equal(again, token)
   })
 
@@ -307,7 +333,10 @@ describe('P8B cross-plane SMTP -> HTTP', () => {
     await runMailChain(h, 'alice')
     const out = settleChainReceipt(h.core, h.state, REJECTED, 'bfla')
     assert.equal(out.confirmed, false)
-    assert.ok(has(h, 'coding_prove.chain_receipt_refused.chain_plane_observer_refused'), out.hint ?? '')
+    assert.ok(
+      has(h, 'coding_prove.chain_receipt_refused.chain_plane_observer_refused'),
+      out.hint ?? '',
+    )
     assert.equal(h.composites.length, 0)
   })
 
@@ -333,12 +362,22 @@ describe('P8B cross-plane SMTP -> HTTP', () => {
     const h = harness('denied')
     h.state.planeCaptures = { kind: 'detached', reason: 'no capture plane' }
     declareRoundChain(h.state, [], () => {})
-    const mail = await dispatchExchange(h.core, h.state, 'anonymous', { url: `/mail-token?to=${h.inbox}`, method: 'GET' })
+    const mail = await dispatchExchange(h.core, h.state, 'anonymous', {
+      url: `/mail-token?to=${h.inbox}`,
+      method: 'GET',
+    })
     appendChainHop(h.state, mail)
     assert.throws(
-      () => bindChainValueFromHop(h.state, mail, '/headers/x-reset-token', { from: 'smtp', envelope: 'env-1' }, {
-        maskMinted: t => t,
-      }),
+      () =>
+        bindChainValueFromHop(
+          h.state,
+          mail,
+          '/headers/x-reset-token',
+          { from: 'smtp', envelope: 'env-1' },
+          {
+            maskMinted: t => t,
+          },
+        ),
       /plane_capture_unavailable/,
     )
   })
@@ -352,7 +391,9 @@ function dbSnapshot(token: string): HostDbRowSnapshotFact {
       pk: '1',
       presence: 'present' as const,
       owner: { kind: 'no_owner_fk' as const },
-      cells: [{ column: 'value', valueClass: 'text', value: { kind: 'text' as const, spelling: token } }],
+      cells: [
+        { column: 'value', valueClass: 'text', value: { kind: 'text' as const, spelling: token } },
+      ],
     },
   ]
   return {
@@ -372,17 +413,29 @@ describe('P8B cross-plane DB snapshot -> HTTP', () => {
     it(`${act === 'denied' ? 'vulnerable' : 'clean twin'}: a host-only DB cell refuses before the kernel`, async () => {
       const h = harness(act)
       declareRoundChain(h.state, [], () => {})
-      const mail = await dispatchExchange(h.core, h.state, 'anonymous', { url: `/mail-token?to=${h.inbox}`, method: 'GET' })
+      const mail = await dispatchExchange(h.core, h.state, 'anonymous', {
+        url: `/mail-token?to=${h.inbox}`,
+        method: 'GET',
+      })
       appendChainHop(h.state, mail)
       const issuedToken = h.envelopes.values().next().value!.headers[0]![1]
       ;(h.state.dbRowSnapshots.snapshots as { phase: string; fact: HostDbRowSnapshotFact }[]).push({
         phase: 's2PostProbe',
         fact: dbSnapshot(issuedToken),
       })
-      const token = bindChainValueFromHop(h.state, mail, '/tokens/1/value', { from: 'db', phase: 's2PostProbe' }, {
-        maskMinted: t => t,
+      const token = bindChainValueFromHop(
+        h.state,
+        mail,
+        '/tokens/1/value',
+        { from: 'db', phase: 's2PostProbe' },
+        {
+          maskMinted: t => t,
+        },
+      )
+      const act2 = await dispatchExchange(h.core, h.state, 'alice', {
+        url: `/act?token=${token}`,
+        method: 'GET',
       })
-      const act2 = await dispatchExchange(h.core, h.state, 'alice', { url: `/act?token=${token}`, method: 'GET' })
       appendChainHop(h.state, act2)
       const out = settleChainReceipt(h.core, h.state, REJECTED, 'bfla')
       assert.equal(out.confirmed, false)
@@ -414,7 +467,11 @@ describe('P8B kovo.fork()', () => {
       return 'done'
     })
     assert.equal(result, 'done')
-    assert.equal(u.universes.get('base')!.wiped, false, 'the base universe never sees the destructive step')
+    assert.equal(
+      u.universes.get('base')!.wiped,
+      false,
+      'the base universe never sees the destructive step',
+    )
     assert.equal(u.routeDepth(), 1, 'every fork was disposed')
     const scopes = h.state.fork.scopes
     const probe = scopes.filter(s => s.role === 'probe')
@@ -423,7 +480,11 @@ describe('P8B kovo.fork()', () => {
     const probeFork = probe[0]!.forkId
     assert.ok(probe.every(s => s.forkId === probeFork))
     assert.notEqual(ablation[0]!.forkId, probeFork)
-    assert.equal(u.universes.get(ablation[0]!.forkId)!.parent, probeFork, 'the decoy forks the probe fork state')
+    assert.equal(
+      u.universes.get(ablation[0]!.forkId)!.parent,
+      probeFork,
+      'the decoy forks the probe fork state',
+    )
     assert.equal(h.universeOf.get(ablation[0]!.exchangeId), ablation[0]!.forkId)
     assert.equal(u.universes.get(probeFork)!.wiped, true)
     assert.deepEqual(new Set(u.disposed), new Set([probeFork, ablation[0]!.forkId]))
@@ -456,14 +517,26 @@ describe('P8B kovo.fork()', () => {
     const u = forkUniverse()
     const h = harness('denied', { universe: u })
     declareRoundChain(h.state, [], () => {})
-    const mail = await dispatchExchange(h.core, h.state, 'anonymous', { url: `/mail-token?to=${h.inbox}`, method: 'GET' })
+    const mail = await dispatchExchange(h.core, h.state, 'anonymous', {
+      url: `/mail-token?to=${h.inbox}`,
+      method: 'GET',
+    })
     appendChainHop(h.state, mail)
     const envelope = [...h.envelopes.keys()].at(-1)!
-    const token = bindChainValueFromHop(h.state, mail, '/headers/x-reset-token', { from: 'smtp', envelope }, {
-      maskMinted: t => t,
-    })
+    const token = bindChainValueFromHop(
+      h.state,
+      mail,
+      '/headers/x-reset-token',
+      { from: 'smtp', envelope },
+      {
+        maskMinted: t => t,
+      },
+    )
     await h.kovo.fork(async () => {
-      const act = await dispatchExchange(h.core, h.state, 'alice', { url: `/act?token=${token}`, method: 'GET' })
+      const act = await dispatchExchange(h.core, h.state, 'alice', {
+        url: `/act?token=${token}`,
+        method: 'GET',
+      })
       appendChainHop(h.state, act)
     })
     const out = settleChainReceipt(h.core, h.state, REJECTED, 'bfla')
