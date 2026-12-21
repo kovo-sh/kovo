@@ -48,6 +48,7 @@
  * undeclared (custom-role) ranks, where the ranked `same_tenant` preamble refuses an equal-rank pair; the
  * `resource_scoped_rbac` mode (equal-role pairs that each dominate the other) compiles with it, not the ranked one.
  * The PULSE4 step_up_bypass `effect` param summary listing every legal effect value re-pinned protocol_state.
+ * The PULSE9 step_up_bypass `effect` summary naming the in_session / session_elevation contracts re-pinned it again.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -80,7 +81,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:anti_abuse_parity', '603097619b6d8287'],
   ['route:signed_url_upload_policy', '54c9602928aa9c8b'],
   ['route:egress_exfil', 'fc4a3dca9290be07'],
-  ['route:protocol_state', '3c59b369fee772ce'],
+  ['route:protocol_state', '98368783ff9671c9'],
   ['route:forced_session_invalidation', 'a5fb02e7a8cb8c2e'],
   ['route:credential_redemption', '8e8447e66c4837ba'],
   ['route:timing_dose', '5c2fb7ffa76fa1e4'],

@@ -71,7 +71,7 @@ import {
 } from './prove-round-state.ts'
 import { completeTenancyCausalArms } from './prove-causal-arm-broker.ts'
 import {
-  COMMAND_ENVELOPE_WRITE_MISSES,
+  isCommandEnvelopeWriteMiss,
   settleBracketedDbRowDiff,
 } from './prove-canaryless-write-settlement.ts'
 import {
@@ -345,7 +345,7 @@ export async function settleTenancy(
   if (
     (mode === 'write' || mode === 'delete') &&
     !result.confirmed &&
-    COMMAND_ENVELOPE_WRITE_MISSES.has(verdict.rejectedBy ?? '')
+    isCommandEnvelopeWriteMiss(verdict.rejectedBy)
   ) {
     const db = await settleBracketedDbRowDiff(core, state, probe, pathTemplate, mode)
     if (db?.kind === 'settled') return db.result

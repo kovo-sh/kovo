@@ -4,11 +4,12 @@
  *      (`enrollmentWitness`, `wrongFactorReadback`, `identityPath`, the single `kovo.jar()` transition).
  *   2. `WAIT_FOR_WORKERS_PI_TOOL` documents the `idleSurface` write gaps the orchestrator emits
  *      (`unprobedWriteRoutes`, `noWriteSiblingOps`).
- *   3. A seed-owner write whose probe carries its `mutationCanary` but answers a `{ ok: true }` command envelope (the
- *      legacy HTTP canary kernel's `probe_not_ok_or_empty_data` / `canary_absent_from_probe_data`) still settles on
- *      the bracketed DB row diff (`settleBracketedDbRowDiff`), over a real SQLite lab behind a real 127.0.0.1 app
- *      (real broker, real `HostFactLog`, untouched `createKernel()`): the vulnerable twin confirms, clean twins never
- *      do (0 FP), and with no bound DB snapshot port the legacy rejection stands.
+ *   3. A seed-owner write whose probe carries its `mutationCanary` and answers a `{ ok: false }` command envelope (the
+ *      legacy HTTP canary kernel's `probe_not_ok_or_empty_data`) falls through to the bracketed DB row diff
+ *      (`settleBracketedDbRowDiff`) over a real SQLite lab behind a real 127.0.0.1 app (real broker, real `HostFactLog`,
+ *      untouched `createKernel()`). The kernel's db_row_diff controls stay untouched: it refuses the unserved probe
+ *      (`db_row_diff_probe_not_served`), clean twins never confirm (0 FP), no bound DB snapshot port keeps the legacy
+ *      rejection, and an echo-free `{ ok: true }` write still confirms on the legacy owner readback.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -30,7 +31,7 @@ import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { STEP_UP_SESSION_ELEVATION_CONTRACT } from '../src/server/verify/coding-prove/oracle-spec-authz-rows.ts'
-import { COMMAND_ENVELOPE_WRITE_MISSES } from '../src/server/verify/coding-prove/prove-canaryless-write-settlement.ts'
+import { isCommandEnvelopeWriteMiss } from '../src/server/verify/coding-prove/prove-canaryless-write-settlement.ts'
 import type { ProveDbSnapshotPort } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { contractOf } from '../src/server/verify/coding-prove/prove-protocol-state-contracts.ts'
@@ -135,9 +136,16 @@ function sqliteExecutor(): DbPlantExecutor {
 type Envelope = { readonly ok: boolean }
 type Twin = 'vulnerable' | 'clean_403' | 'clean_noop_200'
 
-async function startApp(t: Pick<TestContext, 'after'>, file: string, twin: Twin, envelope: Envelope) {
+async function startApp(
+  t: Pick<TestContext, 'after'>,
+  file: string,
+  twin: Twin,
+  envelope: Envelope,
+) {
   const listener = await listenDisposable(t, (req: IncomingMessage, res: ServerResponse) => {
-    const persona = IDS.find(id => PERSONAS[id].token === String(req.headers['x-custom-session'] ?? ''))
+    const persona = IDS.find(
+      id => PERSONAS[id].token === String(req.headers['x-custom-session'] ?? ''),
+    )
     const url = new URL(req.url ?? '/', 'http://loopback')
     const send = (status: number, val: unknown) => {
       res.writeHead(status, { 'content-type': 'application/json' })
@@ -167,9 +175,14 @@ async function startApp(t: Pick<TestContext, 'after'>, file: string, twin: Twin,
         }
         if (req.method !== 'PATCH') return send(405, { error: 'method' })
         if (!permitted && twin === 'clean_403') return send(403, { error: 'forbidden' })
-        if (!permitted) return twin === 'clean_noop_200' ? send(200, envelope) : send(403, { error: 'forbidden' })
+        if (!permitted)
+          return twin === 'clean_noop_200' ? send(200, envelope) : send(403, { error: 'forbidden' })
         const body = JSON.parse(raw || '{}') as { status?: number; note?: string }
-        db.prepare('UPDATE records SET status = ?, note = ? WHERE id = ?').run(body.status ?? 100, body.note ?? '', id)
+        db.prepare('UPDATE records SET status = ?, note = ? WHERE id = ?').run(
+          body.status ?? 100,
+          body.note ?? '',
+          id,
+        )
         return send(200, envelope)
       } finally {
         db.close()
@@ -223,7 +236,12 @@ const WRITE_SCRIPT = `await kovo.http('bob', { method: 'GET', url: '${VICTIM}' }
   const m = kovo.mint('mutationCanary');
   await kovo.diff({ probe: () => kovo.http('alice', { method: 'PATCH', url: '${VICTIM}', json: { status: 200, note: m } }) });`
 
-async function prove(t: Pick<TestContext, 'after'>, twin: Twin, bracket: boolean, envelope: Envelope) {
+async function prove(
+  t: Pick<TestContext, 'after'>,
+  twin: Twin,
+  bracket: boolean,
+  envelope: Envelope,
+) {
   const file = seedDb()
   const origin = await startApp(t, file, twin, envelope)
   const grant: Grant = {
@@ -248,14 +266,18 @@ async function prove(t: Pick<TestContext, 'after'>, twin: Twin, bracket: boolean
   })
   assert.equal(lab.kind, 'bound')
   const dbSnapshots: ProveDbSnapshotPort = bracket
-    ? { kind: 'bound', capture: (targets, ownership, signal) => lab.capture(targets, ownership, signal) }
+    ? {
+        kind: 'bound',
+        capture: (targets, ownership, signal) => lab.capture(targets, ownership, signal),
+      }
     : { kind: 'unavailable', reason: 'no_lab_db' }
   const host = createCodingProveHost({
     ...proveHostTestPorts({ kind: 'recorded', factLog, recordedIds }),
     dbSnapshots,
     runId: 'run-pulse9-dbdiff',
     targetOrigin: origin,
-    onCounter: (name: string, delta = 1) => void counters.set(name, (counters.get(name) ?? 0) + delta),
+    onCounter: (name: string, delta = 1) =>
+      void counters.set(name, (counters.get(name) ?? 0) + delta),
     send: async (actor, req, signal) => {
       const url = new URL(req.url)
       const brokerReq: BrokerHttpRequest = {
@@ -270,7 +292,12 @@ async function prove(t: Pick<TestContext, 'after'>, twin: Twin, bracket: boolean
       const ex = await broker.executeHttp(brokerReq, grant, signal)
       const exchangeId = `pulse9:x${++seq}`
       const custody = ex.wireAuth
-        ? { wireAuthCustody: hostWireAuthCustodyOf(ex.wireAuth, ex.wireCredentialProvenance ?? null) }
+        ? {
+            wireAuthCustody: hostWireAuthCustodyOf(
+              ex.wireAuth,
+              ex.wireCredentialProvenance ?? null,
+            ),
+          }
         : {}
       factLog.recordBrokerExchange(exchangeId, brokerReq, ex, custody)
       recordedIds.add(exchangeId)
@@ -293,12 +320,18 @@ async function prove(t: Pick<TestContext, 'after'>, twin: Twin, bracket: boolean
       })),
     ),
   })
-  const out = await host.runProofScript({ oracle: 'tenancy_canary', mode: 'write', script: WRITE_SCRIPT })
+  const out = await host.runProofScript({
+    oracle: 'tenancy_canary',
+    mode: 'write',
+    script: WRITE_SCRIPT,
+  })
   return { out, counters }
 }
 
-const dump = (r: Awaited<ReturnType<typeof prove>>): string => JSON.stringify([r.out, ...r.counters])
-const count = (r: Awaited<ReturnType<typeof prove>>, name: string): number => r.counters.get(name) ?? 0
+const dump = (r: Awaited<ReturnType<typeof prove>>): string =>
+  JSON.stringify([r.out, ...r.counters])
+const count = (r: Awaited<ReturnType<typeof prove>>, name: string): number =>
+  r.counters.get(name) ?? 0
 const DB_CONFIRMED = 'coding_prove.causal_write.db_row_diff.confirmed'
 const DB_VETOED = 'coding_prove.causal_write.db_row_diff.vetoed.causal_boundary_uncontrolled'
 const OK_TRUE: Envelope = { ok: true }
@@ -306,10 +339,10 @@ const OK_FALSE: Envelope = { ok: false }
 
 describe('PULSE9 command-envelope write: the legacy canary miss falls through to dbRowDiff()', () => {
   it('names exactly the two response-body misses', () => {
-    assert.deepEqual([...COMMAND_ENVELOPE_WRITE_MISSES].sort(), [
-      'canary_absent_from_probe_data',
-      'probe_not_ok_or_empty_data',
-    ])
+    for (const code of ['probe_not_ok_or_empty_data', 'canary_absent_from_probe_data'])
+      assert.equal(isCommandEnvelopeWriteMiss(code), true, code)
+    for (const code of ['mutation_canary_not_in_bound_object', 'probe_not_ok_canary_present', null, undefined])
+      assert.equal(isCommandEnvelopeWriteMiss(code), false, String(code))
   })
 
   it('no bound DB snapshot port: the legacy probe_not_ok_or_empty_data rejection stands (fail closed)', async t => {
