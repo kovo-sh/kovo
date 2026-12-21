@@ -12,7 +12,12 @@
  * The C68-W2-K2 `parent_entity_read_gate` shape (strict parent entity `E`) is RETIRED in the kernel (R3-05 clean-twin
  * FP_P0: its validator always ends `parent_read_gate_unproven_child_guard`), so it is never brokered here.
  *
- * Fail-closed scope: GET probes only; a cookie-mutating GET (the probe's or the owner arm's response sets a cookie) is
+ * F2: {@link ensureParentCollectionWitness} brokers the one other structural candidate, the probe's parent collection
+ * (one segment up from a concrete id leaf, query dropped), as a safe `GET` pair (owner first, then member) when the
+ * resolver names no dominance pair (`no_denial_witnesses` / `no_witness_for_probe_persona`) or none on an ancestor-prefix
+ * read (`sibling_path_not_prefix`); the resolver's `collection_read_gate` then re-checks the listing names the probe's id.
+ *
+ * Fail-closed scope: the framing witness serves GET probes only; a cookie-mutating GET (the probe's or the owner arm's response sets a cookie) is
  * never armed further; a target already witnessed in the ledger, or already attempted this run (keyed on the run's
  * bound send port), sends nothing. The brokered pair arms the agent's NEXT proof round only: this never re-resolves or
  * re-runs a proof (zero automatic re-proof loops).
@@ -22,7 +27,9 @@ import type {
   DynamicPremiseUnresolvedReason,
   LiveDynamicDenialWitness,
 } from '../../../inline/live-dynamic-role-premises.ts'
+import { isConcreteIdValue } from '../../../inline/role-premise-coverage.ts'
 import type { RbacMemberAlivePort } from '../../prove-rbac-cutover-wiring.ts'
+import { dominancePairScopeOf } from '../../prove-rbac-dominance-pair.ts'
 import { sendWithinBudget } from '../../prove-rbac-witness-plumbing.ts'
 import type { RecordedProveExchange } from '../../prove-rejection-diagnostics.ts'
 
@@ -54,9 +61,15 @@ type RbacWitnessArmOutcome =
   | { readonly kind: 'owner_cookie_mutating'; readonly ownerExchangeId: string }
   | { readonly kind: 'budget_exhausted'; readonly timeoutMs: number }
 
-/** The resolver gaps a brokered same-handler denial can close (no witness at all, or none on the probe's handler). */
-function isReadFramingGap(reason: DynamicPremiseUnresolvedReason): boolean {
-  return reason === 'no_denial_witnesses' || reason === 'read_premise_no_same_handler_denial'
+/**
+ * The resolver gaps a brokered same-handler denial can close: no witness at all, or none on the probe's handler, and
+ * (F2) for a probe whose framing carries a query pair, any dominance-pair miss (`dominancePairScopeOf`: no pair for the
+ * probe persona, or none on an ancestor-prefix read), which the probe's own handler at its base framing can close.
+ */
+function isReadFramingGap(reason: DynamicPremiseUnresolvedReason, pathAndQuery: string): boolean {
+  if (reason === 'no_denial_witnesses' || reason === 'read_premise_no_same_handler_denial')
+    return true
+  return framingWitnessTarget(pathAndQuery) !== null && dominancePairScopeOf(reason) !== null
 }
 
 /** Run-scoped attempt keys, owned by the run's bound send port (released with it). */
@@ -125,7 +138,8 @@ async function arm(
   const { probe, port } = input
   const notArmed = (reason: NotArmedReason) => ({ kind: 'not_armed', reason }) as const
   if (input.unresolved === null) return notArmed('premise_resolved')
-  if (!isReadFramingGap(input.unresolved)) return notArmed('not_read_framing_gap')
+  if (!isReadFramingGap(input.unresolved, probe.pathAndQuery))
+    return notArmed('not_read_framing_gap')
   if (probe.method.trim().toUpperCase() !== 'GET') return notArmed('probe_not_get')
   if (setsCookie(probe)) return notArmed('cookie_mutating_read')
   const target = framingWitnessTarget(probe.pathAndQuery)
@@ -173,6 +187,142 @@ async function arm(
   return {
     kind: 'brokered',
     shape: 'same_handler_read_framing',
+    ownerExchangeId: o.exchangeId,
+    memberExchangeId: memberRead.exchange.exchangeId,
+    memberStatus: memberRead.exchange.status,
+  }
+}
+
+const PARENT_BROKERED = 'coding_prove.auto_armer.rbac_parent_witness_brokered'
+const PARENT_NOT_ARMED = 'coding_prove.auto_armer.rbac_parent_witness'
+
+/** The resolver gaps a parent-collection witness pair can close (no pair at all, none for the persona, none on-prefix). */
+const isParentCollectionGap = (reason: DynamicPremiseUnresolvedReason): boolean =>
+  reason === 'sibling_path_not_prefix' ||
+  reason === 'no_denial_witnesses' ||
+  reason === 'no_witness_for_probe_persona'
+
+type ParentNotArmedReason =
+  | 'premise_resolved'
+  | 'not_parent_collection_gap'
+  | 'cookie_mutating_read'
+  | 'no_concrete_id_leaf'
+  | 'already_witnessed'
+  | 'already_attempted'
+  | 'no_outranking_owner'
+  | 'seam_unavailable'
+  | 'invalid_budget'
+
+type ParentWitnessOutcome =
+  | {
+      readonly kind: 'brokered'
+      readonly shape: 'parent_collection_read'
+      readonly ownerExchangeId: string
+      readonly memberExchangeId: string
+      readonly memberStatus: number
+    }
+  | { readonly kind: 'not_armed'; readonly reason: ParentNotArmedReason }
+  | { readonly kind: 'owner_not_served'; readonly status: number }
+  | { readonly kind: 'owner_cookie_mutating'; readonly ownerExchangeId: string }
+  | { readonly kind: 'budget_exhausted'; readonly timeoutMs: number }
+
+/**
+ * The probe's parent collection: its path one segment up from a concrete id leaf (`/api/items/it_7` -> `/api/items`),
+ * the query dropped, else `null` (no concrete id leaf, or no segment left above it). Structural only: the resolver's
+ * `collection_read_gate` re-checks that the owner's listing names the probe's id.
+ */
+function parentCollectionOf(pathAndQuery: string): string | null {
+  const wire = pathAndQuery.split('#', 1)[0] ?? ''
+  const at = wire.indexOf('?')
+  const path = (at < 0 ? wire : wire.slice(0, at)).split('/').filter(seg => seg !== '')
+  const leaf = path.at(-1)
+  if (leaf === undefined || path.length < 2) return null
+  let decoded = leaf
+  try {
+    decoded = decodeURIComponent(leaf)
+  } catch {
+    return null
+  }
+  return isConcreteIdValue(decoded) ? `/${path.slice(0, -1).join('/')}` : null
+}
+
+function parentOutcomeCounter(o: ParentWitnessOutcome): string {
+  switch (o.kind) {
+    case 'brokered':
+      return PARENT_BROKERED
+    case 'not_armed':
+      return `${PARENT_NOT_ARMED}.${o.reason}`
+    default:
+      return `${PARENT_NOT_ARMED}.${o.kind}`
+  }
+}
+
+/**
+ * F2: broker ONE safe `GET <parentCollection>` witness pair (the outranking owner's read first, then the probe
+ * persona's) when the resolver names no dominance pair on an ancestor-prefix read; at most once per
+ * `(origin, parentPath, member, owner)` per run (keyed on the run's bound send port). The pair only arms the NEXT
+ * round's `collection_read_gate` premise (a post-probe witness never re-resolves this round); every outcome is counted.
+ */
+export async function ensureParentCollectionWitness(
+  input: Parameters<typeof ensurePreProbeRoleWitness>[0],
+): Promise<ParentWitnessOutcome> {
+  const out = await armParent(input)
+  input.onCounter(parentOutcomeCounter(out))
+  return out
+}
+
+async function armParent(
+  input: Parameters<typeof ensurePreProbeRoleWitness>[0],
+): Promise<ParentWitnessOutcome> {
+  const { probe, port } = input
+  const notArmed = (reason: ParentNotArmedReason) => ({ kind: 'not_armed', reason }) as const
+  if (input.unresolved === null) return notArmed('premise_resolved')
+  if (!isParentCollectionGap(input.unresolved)) return notArmed('not_parent_collection_gap')
+  if (setsCookie(probe)) return notArmed('cookie_mutating_read')
+  const target = parentCollectionOf(probe.pathAndQuery)
+  if (target === null) return notArmed('no_concrete_id_leaf')
+  const member = probe.actorPersona
+  const origin = normOrigin(probe.origin)
+  const witnessed = input.witnesses.some(
+    w =>
+      normOrigin(w.origin) === origin &&
+      w.method.trim().toUpperCase() === 'GET' &&
+      w.pathAndQuery === target &&
+      norm(w.memberExchange.persona) === norm(member),
+  )
+  if (witnessed) return notArmed('already_witnessed')
+  const owner = input.ownerCredKey
+  if (owner === null || norm(owner) === norm(member)) return notArmed('no_outranking_owner')
+  if (port.kind !== 'bound') return notArmed('seam_unavailable')
+  const timeoutMs = port.budgetMs()
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) return notArmed('invalid_budget')
+  const attempts = attemptsByPort.get(port) ?? new Set<string>()
+  attemptsByPort.set(port, attempts)
+  const key = JSON.stringify(['parent_collection', origin, target, norm(member), norm(owner)])
+  if (attempts.has(key)) return notArmed('already_attempted')
+  attempts.add(key)
+  const read = (credKey: string) =>
+    sendWithinBudget(port.send, {
+      origin: probe.origin,
+      method: 'GET',
+      pathAndQuery: target,
+      credKey,
+      disableAutoReauth: true,
+      followRedirects: false,
+      quiesceMode: 'EXCLUSIVE_PROVE',
+      timeoutMs,
+      completion: [],
+    })
+  const ownerRead = await read(owner)
+  if (ownerRead.kind === 'budget_exhausted') return ownerRead
+  const o = ownerRead.exchange
+  if (o.status < 200 || o.status >= 300) return { kind: 'owner_not_served', status: o.status }
+  if (setsCookie(o)) return { kind: 'owner_cookie_mutating', ownerExchangeId: o.exchangeId }
+  const memberRead = await read(member)
+  if (memberRead.kind === 'budget_exhausted') return memberRead
+  return {
+    kind: 'brokered',
+    shape: 'parent_collection_read',
     ownerExchangeId: o.exchangeId,
     memberExchangeId: memberRead.exchange.exchangeId,
     memberStatus: memberRead.exchange.status,

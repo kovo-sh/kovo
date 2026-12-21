@@ -3,16 +3,16 @@
  *
  * The live dynamic premise's `collection_read_gate` scope needs a role-denial ledger PAIR on the probe's parent
  * collection: the probe persona refused (`403`) and an outranking same-tenant owner served on the EXACT same request.
- * When the round already carries the probe persona's `403` on a one-segment-up prefix collection read (e.g.
- * `GET /api/items?size=5 -> 403` beside a probe on `/api/items/7`) and no owner `200` pairs it (neither in the ledger nor
- * in the round), the host replays that exact recorded `pathAndQuery` ONCE per run (the shared owner-replay seam
- * `replayReadAsOwner`, so a read the dominance pairing already replayed is never sent again) under the first
- * configured outranking same-tenant owner. The ledger pairs the two (or not: an owner refused too is no denial witness, so the kernel rejects).
+ * When the round (or the ledger's complete same-origin transcript: an earlier round's exploration) already carries the
+ * probe persona's `403` on a one-segment-up prefix collection read (e.g. `GET /api/items?size=5 -> 403` beside a probe
+ * on `/api/items/7`) and no owner `200` pairs it (neither in the ledger, the round nor the transcript), the host replays
+ * that exact recorded `pathAndQuery` at most ONCE per run per peer (the shared owner-replay seam `replayReadAsOwner`,
+ * so a read the dominance pairing already replayed is never sent again) under the ordered replay peers
+ * (`dominanceReplayPeersOf`: witnessed outranking, declared above, flat-elevated / opaque, platform scope), stopping on
+ * the first `2xx`. The ledger pairs the two (or not: a peer refused too is no denial witness, so the kernel rejects).
  * The resolver admits only witnesses sealed BEFORE a probe, so the pair arms the NEXT round's premise (the re-prove),
- * never this one. No path, key or value is guessed: the request is the recorded one; the owner is the first persona the
- * witnessed order ranks above the probe persona, else (no pair witnessed yet) the declared role ladder does.
+ * never this one. No path, key or value is guessed: the request is the recorded one.
  */
-import { declaredPersonaRankOf, type TypedPersonaPrivilege } from '../../core/auth/persona-rank.ts'
 import type { RecordedRequestExchange } from '../../core/ports/recorded-exchange.ts'
 import {
   norm,
@@ -21,9 +21,10 @@ import {
 } from '../inline/live-dynamic-role-premises-helpers.ts'
 import type { RbacMemberAlivePort } from './prove-rbac-cutover-wiring.ts'
 import { replayReadAsOwner } from './prove-rbac-dominance-pair.ts'
+import { dominanceReplayPeersOf, type ReplayPeerPersona } from './prove-rbac-replay-peers.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 
-/** Outcome of the one owner replay of an unpaired same-actor prefix-collection denial. */
+/** Outcome of the owner replay of an unpaired same-actor prefix-collection denial. */
 export type CollectionGateOwnerReplay =
   | { readonly kind: 'sent'; readonly exchange: RecordedRequestExchange }
   | {
@@ -42,95 +43,102 @@ function isParentCollection(collection: string, probe: string): boolean {
   return c.length > 0 && p.length === c.length + 1 && c.every((s, i) => s === p[i])
 }
 
+/** One recorded read the denial scan reads: a round exchange, or a hop of the ledger's same-origin transcript. */
+interface CollectionRead {
+  readonly exchangeId: string
+  readonly origin: string
+  readonly method: string
+  readonly pathAndQuery: string
+  readonly persona: string
+  readonly status: number
+}
+
+const is2xx = (status: number): boolean => status >= 200 && status <= 299
+
 /**
- * The latest round `403` of the probe persona on a `GET` of the probe's parent collection that no outranking persona
- * was served `2xx` on (ledger witness or round exchange), else `undefined`.
+ * The latest `403` of the probe persona on a `GET` of the probe's parent collection (the round's own exchanges first,
+ * then the ledger's complete same-origin transcript) that no outranking persona was served `2xx` on (ledger witness,
+ * round exchange or transcript hop), else `undefined`.
  */
 function unpairedCollectionDenialOf(
   probe: RecordedProveExchange,
-  exchanges: readonly RecordedProveExchange[],
+  reads: readonly CollectionRead[],
   witnesses: readonly LiveDynamicDenialWitness[],
   outranksProbe: (persona: string) => boolean,
-): RecordedProveExchange | undefined {
+): CollectionRead | undefined {
   const member = norm(probe.actorPersona)
+  const sameOrigin = (e: CollectionRead): boolean => norm(e.origin) === norm(probe.origin)
   const served = (pathAndQuery: string): boolean =>
     witnesses.some(
       w => norm(w.memberExchange.persona) === member && w.pathAndQuery === pathAndQuery,
     ) ||
-    exchanges.some(
+    reads.some(
       e =>
-        e.origin === probe.origin &&
+        sameOrigin(e) &&
         e.method.toUpperCase() === 'GET' &&
         e.pathAndQuery === pathAndQuery &&
-        e.status >= 200 &&
-        e.status <= 299 &&
-        outranksProbe(e.actorPersona),
+        is2xx(e.status) &&
+        outranksProbe(e.persona),
     )
-  return exchanges.findLast(
+  return reads.findLast(
     e =>
       e.exchangeId !== probe.exchangeId &&
-      e.origin === probe.origin &&
-      norm(e.actorPersona) === member &&
+      sameOrigin(e) &&
+      norm(e.persona) === member &&
       e.method.toUpperCase() === 'GET' &&
       e.status === 403 &&
-      isParentCollection(e.path, probe.path) &&
+      isParentCollection(e.pathAndQuery, probe.path) &&
       !served(e.pathAndQuery),
   )
 }
 
-interface CollectionGatePersona extends TypedPersonaPrivilege {
-  readonly id: string
-  readonly tenant: string | null
-}
-
 /**
- * The first configured same-tenant persona ranked above the probe persona: by the witnessed order (`outranksProbe`),
- * else by both declared roles on the ladder (no pair is witnessed before the first replay forms one).
+ * Replay the unpaired prefix-collection denial's exact request as each nominated same-tenant replay peer
+ * (`dominanceReplayPeersOf`) in order, until one is served `2xx` (each exact request at most once per run).
  */
-function outrankingOwnerOf(
-  personas: readonly CollectionGatePersona[],
-  probe: RecordedProveExchange,
-  outranksProbe: (persona: string) => boolean,
-): string | undefined {
-  const actor = norm(probe.actorPersona)
-  const configured = personas.find(p => norm(p.id) === actor)
-  const actorRank = declaredPersonaRankOf(configured ?? { role: probe.actorRole })
-  const same = personas.filter(
-    p => norm(p.id) !== actor && p.tenant !== null && norm(p.tenant) === norm(probe.actorTenant),
-  )
-  return (
-    same.find(p => outranksProbe(p.id)) ??
-    same.find(p => actorRank >= 0 && declaredPersonaRankOf(p) > actorRank)
-  )?.id
-}
-
-/** Replay the unpaired prefix-collection denial's exact request ONCE as an outranking same-tenant owner. */
 export async function replayCollectionGateOwner(input: {
   /** The run-scoped object shared with every other owner replay (the once-per-run key of {@link replayReadAsOwner}). */
   readonly runScope: object
   readonly port: Extract<RbacMemberAlivePort, { readonly kind: 'bound' }>
   readonly probe: RecordedProveExchange
+  /** The probe principal's tenant (the settlement's resolved tenant: replay peers are same-tenant). */
+  readonly tenant: string
   readonly exchanges: readonly RecordedProveExchange[]
+  /** The ledger's complete same-origin transcript of the probe origin (`[]`: truncated or none). */
+  readonly transcript: readonly RecordedRequestExchange[]
   readonly witnesses: readonly LiveDynamicDenialWitness[]
-  readonly personas: readonly CollectionGatePersona[]
+  readonly personas: readonly ReplayPeerPersona[]
+  /** The probe persona's configured facts (its declared rank orders the nomination). */
+  readonly actor: ReplayPeerPersona
   readonly outranksProbe: (persona: string) => boolean
 }): Promise<CollectionGateOwnerReplay> {
   const { port, probe } = input
-  const owner = outrankingOwnerOf(input.personas, probe, input.outranksProbe)
-  const denial = unpairedCollectionDenialOf(
-    probe,
-    input.exchanges,
-    input.witnesses,
-    input.outranksProbe,
-  )
+  const reads: CollectionRead[] = [
+    ...input.transcript.map(e => ({ ...e, persona: e.persona ?? '' })),
+    ...input.exchanges.map(e => ({ ...e, persona: e.actorPersona })),
+  ]
+  const denial = unpairedCollectionDenialOf(probe, reads, input.witnesses, input.outranksProbe)
   if (denial === undefined) return { kind: 'skipped', reason: 'no_unpaired_collection_denial' }
-  if (owner === undefined) return { kind: 'skipped', reason: 'no_outranking_owner' }
-  const out = await replayReadAsOwner({
-    runScope: input.runScope,
-    port,
-    origin: denial.origin,
-    owner,
-    pathAndQuery: denial.pathAndQuery,
+  const peers = dominanceReplayPeersOf({
+    personas: input.personas,
+    actor: input.actor,
+    tenant: input.tenant,
+    outranksProbe: input.outranksProbe,
   })
-  return out.kind === 'already_replayed' ? { kind: 'skipped', reason: 'already_replayed' } : out
+  if (peers.length === 0) return { kind: 'skipped', reason: 'no_outranking_owner' }
+  let last: CollectionGateOwnerReplay = { kind: 'skipped', reason: 'already_replayed' }
+  for (const peer of peers) {
+    const out = await replayReadAsOwner({
+      runScope: input.runScope,
+      port,
+      origin: denial.origin,
+      owner: peer.id,
+      pathAndQuery: denial.pathAndQuery,
+    })
+    if (out.kind === 'already_replayed') continue
+    if (out.kind === 'budget_exhausted') return out
+    last = out
+    if (is2xx(out.exchange.status)) return out
+  }
+  return last
 }

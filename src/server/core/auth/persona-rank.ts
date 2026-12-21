@@ -21,6 +21,7 @@
 
 import type { PersonaPrivilege } from '../../../domain/persona.ts'
 import {
+  ADMIN_RANK,
   canonicalRole,
   declaredRoleToken,
   isPlatformScopeToken,
@@ -129,7 +130,9 @@ const norm = (s: string | null | undefined): string => (s ?? '').trim().toLowerC
  *      forward `403` witness backs; any hard reverse denial (401 / 403 / typed / unknown status) still vetoes;
  *   3. both declared: the declared ladder must agree (B ranking equal to or above A vetoes: `member` vs `member`
  *      behind a feature flag is never an order); an opaque role off the closed ladder (`manager`) orders like an
- *      undeclared side (4). One ladder has no horizontal capability, so NO run-wide coverage
+ *      undeclared side (4), and so does a FLAT elevated pair (both `>= admin` on the ladder, yet distinct configured
+ *      role labels: `ROLE_SUPER_ADMIN` vs `ROLE_ADMIN` both vaulted `admin`): the ladder cannot tell them apart, so
+ *      only the wire Rules 1, 2 and 4 order them (an equal sub-admin tier still never orders). One ladder has no horizontal capability, so NO run-wide coverage
  *      comparison applies: a sibling worker's unrelated exclusive-allow witness of B (e.g. B allowed where a viewer
  *      was denied on a route A never visited) never demotes A — only a direct A-denied / B-allowed pair (2) does;
  *   4. an undeclared side (never vetoes nor promotes by name): every operation B was witnessed exclusively allowed on,
@@ -141,6 +144,8 @@ const norm = (s: string | null | undefined): string => (s ?? '').trim().toLowerC
  */
 export function createPersonaRankPort(input: {
   readonly roleOf: (persona: string) => string | null
+  /** The persona's configured role label as written (`null`: none); only splits a flat elevated ladder tier. */
+  readonly rawRoleOf: (persona: string) => string | null
   readonly witnesses: readonly PersonaDenialWitness[]
   readonly verifiedSoftWitnesses: readonly VerifiedSoftWitness[]
 }): PersonaRankPort {
@@ -170,16 +175,24 @@ export function createPersonaRankPort(input: {
     const k = holderKey(w.tenant, owner)
     ;(allowedOps.get(k) ?? allowedOps.set(k, new Set()).get(k)!).add(opKey(w))
   }
+  /** Two configured role labels that are both present and distinct (case / whitespace folded). */
+  const distinctLabels = (a: string, b: string): boolean => {
+    const la = norm(input.rawRoleOf(a)),
+      lb = norm(input.rawRoleOf(b))
+    return la !== '' && lb !== '' && la !== lb
+  }
   /**
-   * Declared ladder order of the pair: both declared -> whether A ranks strictly above B, else `null` (an opaque side:
-   * behavioral Rules 1, 2 and 4 decide).
+   * Declared ladder order of the pair: both declared -> whether A ranks strictly above B, else `null` (an opaque side,
+   * or a flat elevated tier with distinct labels: behavioral Rules 1, 2 and 4 decide).
    */
   const declaredAbove = (a: string, b: string): boolean | null => {
     const roleA = input.roleOf(a),
       roleB = input.roleOf(b)
     const ra = rankRole(roleA),
       rb = rankRole(roleB)
-    return ra >= 0 && rb >= 0 ? ra > rb : null
+    if (ra < 0 || rb < 0) return null
+    if (ra === rb && ra >= ADMIN_RANK && distinctLabels(a, b)) return null
+    return ra > rb
   }
   /** Rule 4: A covers B iff B has no witnessed exclusive allow A lacks (WF-11: unprobed never orders). */
   const covers = (tenant: string | null, a: string, b: string): boolean => {
