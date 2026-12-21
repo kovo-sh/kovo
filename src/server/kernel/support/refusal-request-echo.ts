@@ -16,6 +16,7 @@ import {
   type ResponseEnvelope,
   wireRefusalStanding,
 } from './clean-wire-refusal.ts'
+import { asJson, repeatsJsonKey } from './json-leaves.ts'
 import { respHdr } from './tenancy-static-media.ts'
 import { safeReadGrantVerb } from './tenancy-visibility-helpers.ts'
 import {
@@ -65,23 +66,23 @@ const carriesResult = (n: unknown): boolean =>
       typeof n === 'object' &&
       ((n as { data?: unknown }).data != null || (n as { result?: unknown }).result != null)
 
-/** Whether the response may carry a top-level `data` / `result` (pre-parsed record or raw wire text; unparseable JSON-like
- * text, a JSON content type or any raw `"data"` / `"result"` spelling in an unparseable body fails closed). */
+/** Whether the response may carry a top-level `data` / `result` (pre-parsed record or raw wire text). A repeated JSON key
+ * (a first-wins reader may see a shadowed `data`), unparseable JSON-like text, a JSON content type or any raw `"data"` /
+ * `"result"` spelling in an unparseable body fails closed. */
 function mayCarryResult(f: FactExchange, rawResp: string): boolean {
   if (carriesResult(f.responseJson)) return true
   const text = rawResp.trim()
   if (text === '') return false
-  try {
-    return carriesResult(JSON.parse(text) as unknown)
-  } catch {
-    return (
-      text.startsWith('{') ||
-      text.startsWith('[') ||
-      text.includes('"data"') ||
-      text.includes('"result"') ||
-      respHdr(f, 'content-type').some(v => v.toLowerCase().includes('json'))
-    )
-  }
+  if (repeatsJsonKey(text)) return true
+  const json = asJson(text)
+  if (json !== undefined) return carriesResult(json)
+  return (
+    text.startsWith('{') ||
+    text.startsWith('[') ||
+    text.includes('"data"') ||
+    text.includes('"result"') ||
+    respHdr(f, 'content-type').some(v => v.toLowerCase().includes('json'))
+  )
 }
 
 /**

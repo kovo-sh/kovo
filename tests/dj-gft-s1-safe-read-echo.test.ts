@@ -116,7 +116,7 @@ describe('unit: safeReadRefusalEcho guards and refusalIssuerReading standing', (
       ['POST', { method: 'POST' }],
       ['verb override', { path: '/api/clients?_method=DELETE&orderBy=1' }],
       ['share flag', {}, 'complete', true],
-      ['cut', {}, 'cut'],
+      ['cut', {}, 'truncated'],
       ['lossy', {}, 'pre_parsed_lossy'],
       ['unobserved', {}, 'unobserved'],
       ['location', { responseHeaders: { ...JSON_HDR, location: '/login' } }],
@@ -125,6 +125,10 @@ describe('unit: safeReadRefusalEcho guards and refusalIssuerReading standing', (
       ['array data', { responseJson: [{ errors: [] }, { data: 'x' }] }],
       ['bad json', { responseBody: '{"errors":[', responseJson: undefined }],
       ['json ct garbage', { responseBody: 'nope', responseJson: undefined }],
+      [
+        'shadowed data',
+        { responseBody: '{"data":{"k":"v"},"data":null}', responseJson: { data: null } },
+      ],
     ]
     for (const [label, o, env, share] of cases) assert.equal(echoOf(o, env, share), null, label)
     // Control: a plain-text refusal page (no JSON content type) still echoes.
@@ -145,8 +149,8 @@ describe('unit: safeReadRefusalEcho guards and refusalIssuerReading standing', (
         { status: 400, responseHeaders: { ...JSON_HDR, [BROKER_CUT_MARK_HEADER]: '1' } },
         'complete',
       ],
-      [{ status: 400 }, 'cut'],
-      [{ status: 403 }, 'cut'],
+      [{ status: 400 }, 'truncated'],
+      [{ status: 403 }, 'truncated'],
       [{ status: 403 }, 'complete'],
       [{ status: 409 }, 'complete'],
       [{ status: 403, method: 'POST' }, 'complete'],
