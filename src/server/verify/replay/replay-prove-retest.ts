@@ -14,10 +14,7 @@ import { declaredParentTenantOf, httpMethods, type HttpMethod } from '../../../d
 import { replayAssertionOutcomeSchema } from '../../../replay-spec.ts'
 import type { BrokerExchangeResult, Grant } from '../../boundary/transport/broker.ts'
 import type { BrokerHttpRequest } from '../../boundary/transport/broker-types.ts'
-import {
-  hostCookieSlotSwapBrokerFields,
-  roundSessionBrokerHandle,
-} from '../../broker-session-isolation.ts'
+import { roundSessionBrokerHandle } from '../../broker-session-isolation.ts'
 import { resolveWhiteBoxRepoRoot } from '../../core/fs/white-box-repo-root.ts'
 import type { RuntimeHttpRequest, RuntimeHttpResponse } from '../../core/ports/kovo-scan-runtime.ts'
 import type { HostFactLog } from '../../host-fact-log.ts'
@@ -138,7 +135,6 @@ function brokerProveSend(
         ...(req.body !== undefined ? { body: req.body } : {}),
         ...(req.bodyBase64 !== undefined ? { bodyBase64: req.bodyBase64 } : {}),
         ...(req.session !== undefined ? { session: roundSessionBrokerHandle(req.session) } : {}),
-        ...hostCookieSlotSwapBrokerFields(req.hostCookieSlotSwap),
         ...(credentialed ? { persona } : {}),
         followRedirects: false,
         ...(params.runId ? { runId: params.runId } : {}),

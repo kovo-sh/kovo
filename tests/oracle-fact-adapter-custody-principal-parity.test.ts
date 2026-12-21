@@ -70,7 +70,6 @@ function record(log: HostFactLog, custody: BrokerWireAuthCustody, h: Hop): void 
     jar: { kind: 'other' },
     callerAuthHeaderNames: [],
     authMutated: false,
-    hostCookieSlotSwapped: false,
     vault: vaultCredentialValuesOf({
       includePersona: true,
       personaHandle: h.persona,

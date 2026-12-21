@@ -62,7 +62,6 @@ function brokerResult(
     jar: { kind: 'other' },
     callerAuthHeaderNames: [],
     authMutated: false,
-    hostCookieSlotSwapped: false,
     // The persona vault put the authorization header and the `sid` cookie on the wire (PGI M2 per-atom stamp).
     vault: personaHandle
       ? {

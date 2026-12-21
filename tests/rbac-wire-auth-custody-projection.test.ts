@@ -68,7 +68,6 @@ function recordPersonaHop(
     jar: { kind: 'other' },
     callerAuthHeaderNames: [],
     authMutated: false,
-    hostCookieSlotSwapped: false,
     vault: {
       kind: 'persona_vault',
       personaHandle: persona,

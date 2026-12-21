@@ -5,7 +5,6 @@ import { getPrincipalCustodyStore } from './boundary/custody/principal.ts'
 import { isTrustworthyCookieOrigin } from './boundary/custody/vault-bundle.ts'
 import { cookiePathMatches, type StoredCookieHostScope, storedCookieHostAdmits } from './core/http/cookie-scope.ts'
 import type { NamedSecret } from './redact.ts'
-import type { RuntimeHostCookieSlotSwap } from './core/ports/kovo-scan-runtime-http.ts'
 import type { BoundaryStore as Store } from './core/ports/boundary-storage.ts'
 import { classifyPrincipalBinding, samePrincipal, sessionScopeKey, sessionScopeOf } from './core/auth/principal-binding.ts'
 import type { PrincipalBinding } from './core/auth/principal-binding.ts'
@@ -221,22 +220,6 @@ export function roundSessionBrokerHandle(sessionKey: string): string {
   if (ephemeral !== null) return ephemeralJarBrokerHandle(sessionKey, ephemeral)
   // A frozen readback jar key already is a broker handle (`roundReadbackJarSessionKey`).
   return sessionScopeOf(sessionKey)?.kind === 'frozen_jar' ? sessionKey : roundJarSessionHandle(sessionKey)
-}
-
-/**
- * DJ-AFL S2.5: the broker fields of a prove hop's host cookie slot swap (`{}`: none), its frozen fork source mapped
- * onto the same broker handle as the source hop's own session ({@link roundSessionBrokerHandle}). Every prove transport
- * (live seam, Verify-Fix replay retest, Gate-6 retest) maps it here.
- */
-export function hostCookieSlotSwapBrokerFields(swap: RuntimeHostCookieSlotSwap | undefined): {
-  readonly hostCookieSlotSwap?: { readonly name: string; readonly value: string }
-  readonly frozenForkFromJarId?: string
-} {
-  if (swap === undefined) return {}
-  return {
-    hostCookieSlotSwap: { name: swap.name, value: swap.value },
-    frozenForkFromJarId: roundSessionBrokerHandle(swap.frozenForkFromSession),
-  }
 }
 
 /**

@@ -479,7 +479,6 @@ describe('DJ-7 S2 settlement disjointness filter', () => {
       jar: { kind: 'round_ephemeral', session: CONTROL },
       callerAuthHeaderNames: [],
       authMutated: false,
-      hostCookieSlotSwapped: false,
       ...over,
     })
     const record = (exchangeId: string, actor: string | null, input: WireAuthCustodyInput) =>

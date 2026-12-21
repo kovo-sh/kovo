@@ -103,12 +103,6 @@ export interface BrowserRequestInitiator {
   readonly resourceType: 'fetch' | 'xhr'
 }
 
-/** DJ-AFL S2.5: one jar cookie's host-minted stand-in value, sent in that cookie's own `Cookie` pair slot. */
-export interface HostCookieSlotSwap {
-  readonly name: string
-  readonly value: string
-}
-
 export interface BrokerHttpRequest {
   origin: string
   method: HttpMethod
@@ -125,16 +119,6 @@ export interface BrokerHttpRequest {
   sessionGroupRole?: 'setup' | 'control' | 'probe' | 'cleanup'
   /** Host-only `kovo.diff` page jar fork of this round session label (`JarKeyScope.forkFromRound`; no isolated login). */
   forkFromRound?: string
-  /**
-   * DJ-AFL S2.5 host-only (same trust tier as `forkFromRound`; never on the caller plane): the hop's `Cookie` pair of one
-   * jar cookie is sent with a host-minted stand-in value in its own slot (`bindHopCookies`); never written to the jar.
-   */
-  hostCookieSlotSwap?: HostCookieSlotSwap
-  /**
-   * DJ-AFL S2.5 host-only: a `frozen_jar` session whose jar is a clone of this source session label's existing jar on
-   * first use (keyed by that source; no baseline fallback). It never absorbs a response `Set-Cookie`.
-   */
-  frozenForkFromJarId?: string
   csrfBind?: CsrfBind
   /**
    * Host-only (set by the browser wire tap, never by a proof script or agent replay): the request was issued by the

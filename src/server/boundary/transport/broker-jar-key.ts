@@ -66,13 +66,8 @@ export function resolveJarKey(
   const assignmentId = req.assignmentId ?? 'default'
   const groupRole = req.sessionGroupRole ?? 'default'
   // A round fork never shares a key with a verification-group jar of the same role and session label.
-  // A frozen fork is keyed by its source, so one frozen session never serves a clone of another source's jar.
   const role =
-    req.frozenForkFromJarId !== undefined
-      ? `${groupRole}@frozen-fork:${req.frozenForkFromJarId}`
-      : req.forkFromRound === undefined
-        ? groupRole
-        : `${groupRole}@fork:${req.forkFromRound}`
+    req.forkFromRound === undefined ? groupRole : `${groupRole}@fork:${req.forkFromRound}`
   const persona = req.persona ?? req.personaHandle
   const session = req.session
   const runScoped =

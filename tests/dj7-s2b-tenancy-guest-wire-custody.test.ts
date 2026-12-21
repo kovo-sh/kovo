@@ -432,7 +432,6 @@ function hopInput(over: Partial<WireAuthCustodyInput>): WireAuthCustodyInput {
     jar: { kind: 'round_ephemeral', session: CONTROL },
     callerAuthHeaderNames: [],
     authMutated: false,
-    hostCookieSlotSwapped: false,
     ...over,
   }
 }
