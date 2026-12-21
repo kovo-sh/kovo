@@ -269,7 +269,11 @@ test('a pending re-check whose live PID carries a foreign boot identity (reused)
     })
   // Control: the same live PID with its own recorded identity keeps the ticket parked.
   pend(live)
-  assert.equal(q.claimableCount(file), 1, 'a live owner parks the ticket (only the verified one is claimable)')
+  assert.equal(
+    q.claimableCount(file),
+    1,
+    'a live owner parks the ticket (only the verified one is claimable)',
+  )
   assert.equal(factOf(file, branches[0]!), 'recheck_pending')
   // The PID is live but now names another process (another start time): the crashed owner is dead.
   pend({ ...live, pidStart: String(Number(live.pidStart ?? '0') + 1) })

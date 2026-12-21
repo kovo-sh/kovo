@@ -312,9 +312,11 @@ export function withQueue(file, mutate) {
  * fact's recorded `owner` identity (a reused PID reads dead); a legacy owner-less fact or pre-boot-id claim keeps the
  * bare PID probe.
  */
-const pidAliveIn = entries => (pid, owner = null) =>
-  ownerAlive(pid, owner) &&
-  entries.every(e => e.claimedBy !== pid || ownerAlive(pid, parseBootIdentity(e.claimOwner)))
+const pidAliveIn =
+  entries =>
+  (pid, owner = null) =>
+    ownerAlive(pid, owner) &&
+    entries.every(e => e.claimedBy !== pid || ownerAlive(pid, parseBootIdentity(e.claimOwner)))
 
 /**
  * Upsert a ticket. Same branch + same SHA is idempotent (a `failed` ticket stays failed while both the branch
