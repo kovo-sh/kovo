@@ -81,7 +81,7 @@ import { plannedShardedGate } from './lib/merge-tip-plan.mts'
 import { MAIN_RED_UNKNOWN, createMainRedClassifier, openFlakyTests, rerunTestsOnBase, writeMainRedLock, rerunChecksOnBase }
   from './lib/merge-batch-main-red.mts'
 import { makeRemoteRerunOnBase } from './lib/merge-batch-remote-rerun.mts'
-import { spawnGit } from './lib/merge-batch-base-rerun-io.mts'
+import { probeBaseFiles, spawnGit } from './lib/merge-batch-base-rerun-io.mts'
 import { startDetachedProbe } from './lib/gate-worker-health.mts'
 import { createGateHealthRecorder } from './lib/gate-worker-health-evidence.mts'
 import { createFlakyTracker } from './lib/merge-batch-flaky.mts'
@@ -273,7 +273,7 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
   const health = createGateHealthRecorder({ stateDir: opts.stateDir, dryRun: opts.dryRun, now, say, nodes: () => loadPoolConfig() })
   const rerunOnBase = deps.rerunOnBase || makeRemoteRerunOnBase({ pickHosts: soloHosts, runRemoteJob, local: rerunTestsOnBase, say,
     observe: (o) => health.rerun(o),
-    git: spawnGit }) // tri-state base probe: a git fault is inconclusive, never "absent on base"
+    probe: (r, sha, files) => probeBaseFiles(spawnGit, r, sha, files) }) // a git fault is inconclusive, never absent
   // Red = N/N on base (red-revert's probe count) and no open FLAKY ledger record; else normal flaky handling, no lock.
   const mainRed = createMainRedClassifier({ repo, rerunOnBase, say, isKernelTest,
     openFlakyTests: () => openFlakyTests(opts.stateDir), rerunChecksOnBase: deps.rerunChecksOnBase || rerunChecksOnBase })

@@ -63,7 +63,7 @@ import {
   rerunTestsOnBase,
 } from './merge-batch-main-red.mts'
 import { makeRemoteRerunOnBase, type RunRemoteJob } from './merge-batch-remote-rerun.mts'
-import { spawnGit } from './merge-batch-base-rerun-io.mts'
+import { conclusive } from './merge-infra-verdict.mts'
 import { mergeLockWaitSec } from './merge-batch-build-cache.mts'
 import { gitVerdict, trainGit } from './merge-infra-git.mts'
 import { type LandingRow, landRevertBranch } from './merge-train-red-revert-landing.mts'
@@ -640,7 +640,8 @@ async function placedBaseRerun(
     pickHosts: opts.remoteGate === 'local' ? async () => null : defaultSoloFanoutHosts,
     runRemoteJob,
     local: rerunTestsOnBase,
-    git: spawnGit,
+    // `tracked` throws FailClosed on a git fault (git_exit / inconclusive): never "absent on base".
+    probe: (repo, sha, files) => conclusive(files.filter(f => tracked(repo, sha, f))),
     say: io.log,
     observe: () => {},
   })

@@ -1,12 +1,16 @@
 /**
- * makeRemoteRerunOnBase's base probe is merge-batch-base-rerun-io's tri-state `probeBaseFiles`: a git fault (spawn
+ * makeRemoteRerunOnBase's base probe (production: merge-batch-base-rerun-io's tri-state `probeBaseFiles`): a git fault (spawn
  * error, signal, unexpected status, short reply) or a base sha that is not a commit locally is inconclusive, never
  * "absent on base" (a conclusive clean re-run that ran nothing, which blames a real main-red on the branch); a real
  * absence keeps the conclusive-clean result; a present file proceeds to the remote re-run.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import type { GitRun, GitRunResult } from '../scripts/lib/merge-batch-base-rerun-io.mts'
+import {
+  type GitRun,
+  type GitRunResult,
+  probeBaseFiles,
+} from '../scripts/lib/merge-batch-base-rerun-io.mts'
 import type { BaseRerun } from '../scripts/lib/merge-batch-main-red.mts'
 import { makeRemoteRerunOnBase } from '../scripts/lib/merge-batch-remote-rerun.mts'
 
@@ -38,7 +42,7 @@ async function rerun(git: GitRun, hosts: readonly string[] = ['n1']) {
       local.push('local')
       return { kind: 'conclusive', value: {} }
     },
-    git,
+    probe: (repo, sha, files) => probeBaseFiles(git, repo, sha, files),
     say: () => {},
     observe: o => observed.push(o.host),
   })

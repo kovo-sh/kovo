@@ -90,7 +90,10 @@ export function probeBaseFiles(
   const commit = git(repo, ['cat-file', '-e', `${baseSha}^{commit}`], '')
   const exit = spawnSyncExit(commit)
   if (exit.kind !== 'exited' || exit.code !== 0)
-    return inconclusive('setup', `base ${baseSha} is not a commit of ${repo}: ${commit.stderr.trim()}`)
+    return inconclusive(
+      'setup',
+      `base ${baseSha} is not a commit of ${repo}: ${commit.stderr.trim()}`,
+    )
   return probeFilesOnBase(git, repo, baseSha, files)
 }
 

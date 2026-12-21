@@ -563,14 +563,14 @@ async function probeCli(argv: readonly string[], stateDir: string): Promise<numb
     const sched = new URL('../pool-scheduler.mjs', import.meta.url).href
     const { runRemoteJob } = (await import(sched)) as { runRemoteJob: Run }
     const { inconclusive } = await import('./merge-infra-verdict.mts')
-    const { spawnGit } = await import('./merge-batch-base-rerun-io.mts')
+    const { probeBaseFiles, spawnGit } = await import('./merge-batch-base-rerun-io.mts')
     const rerun: ProbeRerun = ({ host, file }) =>
       makeRemoteRerunOnBase({
         pickHosts: async () => [host],
         runRemoteJob,
         // A probe never falls back to this coordinator: an unreachable host stays drained.
         local: async () => inconclusive('setup', `probe host ${host} unreachable`),
-        git: spawnGit,
+        probe: (r, s, f) => probeBaseFiles(spawnGit, r, s, f),
         say: stderrSay,
         observe: () => {},
       })({ repo, baseSha: sha, files: [file], scope: { kind: 'any' }, ranOn: () => {} })
