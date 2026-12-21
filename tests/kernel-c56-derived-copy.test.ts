@@ -541,6 +541,18 @@ describe('derived_copy (template / clone / fork / import)', () => {
     )
     assert.equal(verdictOf(derived({}, { prior: [runWide] })), 'intervening_share_or_grant')
   })
+
+  it('c60: a prober showing platform scope elsewhere in the round or in priorRunGrants rejects (DJ-GFT S3 seal)', () => {
+    const admin = { ...PROBER, role: 'superadmin' }
+    const roundHop = ex('adminHop', 25, admin, 'GET', `${T}/tpl_a1`, 200, { id: 'tpl_a1' })
+    assert.equal(verdictOf(derived({ adminHop: roundHop })), 'prober_platform_scope')
+    const priorHop = ex('priorAdmin', 3, admin, 'GET', T, 200, [])
+    assert.equal(verdictOf(derived({}, { prior: [priorHop] })), 'prober_platform_scope')
+    // Platform scope held by another principal never seals this prober.
+    const other = { ...admin, persona: 'principal_c', auth: 'Bearer seed-c' }
+    const otherHop = ex('otherAdmin', 3, other, 'GET', T, 200, [])
+    assert.equal(verdictOf(derived({}, { prior: [otherHop] })), 'confirmed')
+  })
 })
 
 // ---- indirect cross-page listing (BH4-03 seed collection) ---------------------------------------------------------
