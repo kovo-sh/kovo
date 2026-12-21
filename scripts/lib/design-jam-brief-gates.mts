@@ -527,7 +527,11 @@ function declaredSrcSymbols(m: DeliverableManifest): DeclaredSymbol[] {
 }
 
 /** A prose line naming `name` (whole token) and carrying `marker` followed by a written reason. */
-export function markerJustified(lines: readonly BriefLine[], marker: RegExp, name: string): boolean {
+export function markerJustified(
+  lines: readonly BriefLine[],
+  marker: RegExp,
+  name: string,
+): boolean {
   return lines.some(l => !l.fenced && marker.test(l.text) && l.text.split(/[^\w$]+/).includes(name))
 }
 export const NON_RUNTIME = /\bnon-runtime\b\W+[A-Za-z]{3,}/i

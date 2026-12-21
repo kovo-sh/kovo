@@ -632,7 +632,13 @@ describe('DJ_PRODUCTION_CALLER_SELF_FILE: caller rules reaching only the declari
     assert.deepEqual(ids(plain([exp, pc(`./${SEAL}`)])), ['DJ_PRODUCTION_CALLER_SELF_FILE'])
     const brace = SEAL.replace(/\.ts$/, '.{ts,mts}')
     assert.deepEqual(ids(plain([exp, pc(brace)])), ['DJ_PRODUCTION_CALLER_SELF_FILE'])
-    const mem = { kind: 'member_caller', file: SEAL, container: 'Seal', name: 'gap', callerGlob: SEAL }
+    const mem = {
+      kind: 'member_caller',
+      file: SEAL,
+      container: 'Seal',
+      name: 'gap',
+      callerGlob: SEAL,
+    }
     assert.deepEqual(ids(plain([mem])), ['DJ_PRODUCTION_CALLER_SELF_FILE'])
     const r = lintDispatchJobs([{ stream: 'feat-seal', promptFile: 'b.md' }], {
       allowAll: true,
@@ -661,11 +667,15 @@ describe('DJ_PRODUCTION_CALLER_SELF_FILE: caller rules reaching only the declari
   it('real CLI rejects the self-file brief', () => {
     const file = join(tmp(), 'brief.md')
     writeFileSync(file, plain([exp, pc(SEAL)]))
-    const r = spawnSync(process.execPath, [join(REPO_ROOT, 'scripts/check-worker-brief.mjs'), file], {
-      encoding: 'utf8',
-      env: { ...process.env, HOME: tmp() },
-      timeout: 30_000,
-    })
+    const r = spawnSync(
+      process.execPath,
+      [join(REPO_ROOT, 'scripts/check-worker-brief.mjs'), file],
+      {
+        encoding: 'utf8',
+        env: { ...process.env, HOME: tmp() },
+        timeout: 30_000,
+      },
+    )
     assert.equal(r.status, 1, r.stderr)
     assert.match(r.stderr, /\[DJ_PRODUCTION_CALLER_SELF_FILE\]/)
   })
