@@ -1,7 +1,7 @@
 /**
  * The merge gate's static ratchets on the pre-enqueue merged tree, in parallel with its typecheck. The check list is
  * worker-gate.sh's own registry (`--print-static-checks --with-unwired`, the same specs the gate launches), so the
- * two cannot drift. Like the gate (`scripts/lib/gate-static.sh`), STATIC_LANE_CONCURRENCY parallel
+ * two cannot drift. The gate's strict-scope phase runs beside the lanes (pre-enqueue-strict-scope.mts). Like the gate (`scripts/lib/gate-static.sh`), STATIC_LANE_CONCURRENCY parallel
  * `scripts/run-static-checks.ts --shard k/n` lanes run them, each on its own shared per-tree program cache, split by the
  * runner's one longest-first partitioner (`static-check-lanes.mts`), beside one parse of the branch's changed scripts
  * through the node-local gate daemon (`gate-daemon-client.mts`: warm blob ASTs, its own cold fallback on liveness
@@ -51,6 +51,7 @@ import {
 } from './merge-infra-verdict.mts'
 import type { PreEnqueueFailure } from './pre-enqueue-check.mts'
 import { openGateMemo, staticMemoCheck } from './gate-memo.mts'
+import * as strictScope from './pre-enqueue-strict-scope.mts'
 import { selectPreEnqueueTests } from './preflight-test-select.ts'
 import type { ImportGraphSession } from './test-impact.ts'
 import {
@@ -344,25 +345,30 @@ function daemonParseRequest(
 }
 
 /**
- * Launch the static ratchets of the checkout `wt`: the `--shard k/n` runner lanes, plus the gate-daemon parse of the
+ * Launch the static ratchets of the checkout `wt`: the `--shard k/n` runner lanes, the gate's strict-scope phase when
+ * `plan.strictScope()` (the gate plan's skip rule, read only when the phase is due; pre-enqueue-strict-scope.mts), plus the gate-daemon parse of the
  * changed scripts. Returns null when there is nothing to run: operator opt-out, a tree without worker-gate.sh
- * (test-only repos; the real gate cannot run there either), an empty registry, or every check memoized on the tree.
+ * (test-only repos; the real gate cannot run there either), or every check empty / memoized on the tree.
  */
 export function startPreEnqueueStaticRatchets(
   wt: string,
   main: string,
   env: Env,
   run: Run,
+  plan: { strictScope: () => boolean },
 ): InfraVerdict<StaticRatchetRun | null> {
   if (!preEnqueueStaticRatchetsEnabled(env) || !existsSync(join(wt, GATE))) return conclusive(null)
   const registry = preEnqueueStaticSpecs(wt, main, run)
-  if (registry.kind === 'inconclusive' || registry.value.length === 0)
-    return registry.kind === 'inconclusive' ? registry : conclusive(null)
+  if (registry.kind === 'inconclusive') return registry
   // Content-addressed memo: a check that already passed on this exact tree (and base, for a base reader) is not re-run.
   const memo = openGateMemo(wt, main, env)
   const memoKind = (s: StaticCheckSpec) => staticMemoCheck(wt, s)
   const specs = registry.value.filter(s => !memo?.hit(memoKind(s)))
-  if (specs.length === 0) return conclusive(null)
+  const strict =
+    strictScope.strictScopeShipped(wt) &&
+    !memo?.hit(strictScope.STRICT_SCOPE_MEMO) &&
+    plan.strictScope()
+  if (specs.length === 0 && !strict) return conclusive(null)
   const parse = existsSync(DAEMON_CLIENT) ? daemonParseRequest(wt, main, run) : null
   if (parse?.kind === 'inconclusive') return parse
   const request = parse?.value.paths.length ? parse.value : null
@@ -391,8 +397,10 @@ export function startPreEnqueueStaticRatchets(
   // Sibling lanes share one log dir: each check's files carry its registry index (`static-<i>.rc`).
   const logs = join(root, 'logs')
   const n = Math.min(STATIC_LANE_CONCURRENCY, specs.length)
-  const laneOf = staticCheckLanes(specs, n)
-  const longestLane = Math.max(...laneOf.map(k => laneOf.filter(l => l === k).length))
+  const laneOf = n ? staticCheckLanes(specs, n) : []
+  const laneLen = laneOf.map(k => laneOf.filter(l => l === k).length)
+  // The strict-scope phase runs beside the lanes as one more sequence of its own checks.
+  const longestLane = Math.max(0, ...laneLen, strict ? strictScope.STRICT_SCOPE_CHECK_UNITS : 0)
   // Derived, not invented: a lane runs its checks sequentially, each bounded by CHECK_TIMEOUT_MS; one more unit covers
   // runner boot and the daemon parse beside the lanes.
   const budgetMs = (longestLane + 1) * CHECK_TIMEOUT_MS
@@ -412,6 +420,8 @@ export function startPreEnqueueStaticRatchets(
     const argv = [process.execPath, DAEMON_CLIENT, '--repo', wt, '--tree', request.tree, ...paths]
     steps.push({ dir: join(root, 'daemon'), argv })
   }
+  const strictDir = join(root, 'strict-scope')
+  if (strict) steps.push({ dir: strictDir, argv: strictScope.strictScopeArgv() })
   for (const step of steps) {
     mkdirSync(step.dir, { recursive: true })
     const pid = launch(wt, step.dir, step.argv, signal, { ...env, KOVO_GATE_BASE_REF: main })
@@ -422,17 +432,20 @@ export function startPreEnqueueStaticRatchets(
     launches.push({ dir: step.dir, pid })
   }
   return conclusive({
-    checks: specs.length,
+    checks: specs.length + Number(strict),
     cancel,
     settle: () => {
       try {
         const settled = settleLaunches(signal!, launches.length, deadline, budgetMs, () => [
           settleLanes(lanes, logs, specs, laneOf),
           request ? settleDaemonParse(join(root, 'daemon'), request) : conclusive([]),
+          strict ? strictScope.settleStrictScope(strictDir) : conclusive([]),
         ])
         // Only a clean PASS of the whole run is memoized (a failing or inconclusive run records nothing).
-        if (settled.kind === 'conclusive' && settled.value === null)
+        if (settled.kind === 'conclusive' && settled.value === null) {
           for (const s of specs) memo?.pass(memoKind(s))
+          if (strict) memo?.pass(strictScope.STRICT_SCOPE_MEMO)
+        }
         return settled
       } finally {
         cancel()
@@ -593,7 +606,7 @@ function settleDaemonParse(
 function staticFailure(failed: readonly CheckFailure[]) {
   const unwired = failed.some(f => specId(f.spec) === UNWIRED_CHECK_ID)
   const sections = failed.flatMap(f => [
-    `== ${f.spec.label} (node ${[f.spec.script, ...f.spec.args].join(' ')})`,
+    `== ${f.spec.label} (${f.spec.script.endsWith('.sh') ? 'bash' : 'node'} ${[f.spec.script, ...f.spec.args].join(' ')})`,
     ...tail(f.output),
   ])
   const first = failed.find(f => specId(f.spec) === UNWIRED_CHECK_ID) ?? failed[0]!
@@ -737,7 +750,10 @@ function selfCheckMain(argv: readonly string[], env: Env): number {
     return INFRA_FAULT_EXIT
   }
   const runEnv = untracked.stdout.trim() ? { ...childEnv, KOVO_GATE_NO_MEMO: '1' } : childEnv
-  const started = startPreEnqueueStaticRatchets(root, base, runEnv, run)
+  // The worker's checkout always runs the strict-scope phase: the gate plan only ever skips it, never adds it.
+  const started = startPreEnqueueStaticRatchets(root, base, runEnv, run, {
+    strictScope: () => true,
+  })
   const settled =
     started.kind === 'inconclusive' ? started : (started.value?.settle() ?? conclusive(null))
   const checks = started.kind === 'conclusive' ? (started.value?.checks ?? 0) : 0

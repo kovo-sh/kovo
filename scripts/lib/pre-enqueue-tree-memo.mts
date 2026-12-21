@@ -19,7 +19,7 @@ import type { PreEnqueueDeps, PreEnqueueResult, PreEnqueueStats } from './pre-en
 import { addPhaseMs } from './pre-enqueue-phase-ms.mts'
 import { startPreEnqueueStaticRatchets } from './pre-enqueue-static-ratchets.mts'
 import { GATE_TSC_MEMO, openGateMemo } from './gate-memo.mts'
-import { checkMergedTree, proofGtReplay } from './pre-enqueue-tree-check.mts'
+import { checkMergedTree, gateLane, proofGtReplay } from './pre-enqueue-tree-check.mts'
 
 type Stats = (selected: number, deferredBuild: number, selection: string) => PreEnqueueStats
 type TreeDeps = Parameters<typeof checkMergedTree>[3]
@@ -51,7 +51,10 @@ export function memoCheckMergedTree(
   const { NODE_TEST_CONTEXT: _parent, ...env } = ensureKovoTmpEnv(deps.env ?? process.env)
   const spawn = deps.spawnSync ?? (spawnSync as NonNullable<PreEnqueueDeps['spawnSync']>)
   const staticStart = performance.now()
-  const statics = seams.statics(wt, prep.main, env, preEnqueueCommand(wt, env, spawn))
+  const run = preEnqueueCommand(wt, env, spawn)
+  // The gate plan's strict-scope skip rule, as in checkMergedTree (no plan runs it: fail closed); read only when due.
+  const strictScope = () => gateLane(prep.main, run)?.runStrictScope ?? true
+  const statics = seams.statics(wt, prep.main, env, run, { strictScope })
   if (statics.kind === 'inconclusive') return statics
   const settled = statics.value?.settle() ?? conclusive(null)
   if (settled.kind === 'inconclusive') return settled

@@ -25,7 +25,9 @@
 #      --allow-override: a valid .kovo/gate-override.json receipt passes) when $KOVO_WORKER_BRIEF names
 #      the dispatched brief (kovo-dispatch worker-exec exports it; a cutover-shaped $KOVO_WORKER_STREAM requires one);
 #   7. the pre-enqueue static ratchets (scripts/lib/pre-enqueue-static-ratchets.mts: worker-gate.sh's own registry,
-#      diff-scoped by --base, minus its pre-enqueue skips), launched after oxfmt beside steps 2-5, reported last;
+#      diff-scoped by --base, minus its pre-enqueue skips) plus the gate's strict-scope phase over the worktree
+#      (scripts/lib/gate-strict-scope.sh: check-strict-scope.ts + check-no-new-mjs.mts, untracked files included),
+#      launched after oxfmt beside steps 2-5, reported last;
 #   8. worktree-root hygiene: fails naming every untracked, non-ignored file the run itself created at the worktree
 #      root (a test shim treating argv words as file names in its cwd), compared against a snapshot taken at start.
 #
@@ -52,7 +54,7 @@ while (($#)); do
     --base)
       [[ $# -ge 2 ]] || { echo "worker-self-check: --base needs a ref" >&2; exit 2; }
       BASE="$2"; shift ;;
-    -h|--help) sed -n '2,44p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,46p' "$0"; exit 0 ;;
     *) echo "worker-self-check: unknown argument: $1" >&2; exit 2 ;;
   esac
   shift

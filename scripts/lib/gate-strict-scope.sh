@@ -26,6 +26,17 @@
 # Fail closed: every input below is REQUIRED. A deleted baseline/tsconfig/checker is a FAIL line, never a silent skip.
 #
 # Interface: strict_scope_missing_inputs, strict_scope_launch [<tsc-pid>], strict_scope_report.
+#
+# Standalone entry (`bash scripts/lib/gate-strict-scope.sh`, cwd = the checkout root): the same strict_scope_job (seed,
+# both checks, then the host seed refresh on PASS) for pre-enqueue and scripts/worker-self-check.sh
+# (pre-enqueue-strict-scope.mts launches it). Exit 0 = PASS, 1 = FAIL; any other exit (a kill) names no verdict.
+
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  set -uo pipefail
+  STRICT_SCOPE_STANDALONE=1
+  ROOT="$(pwd -P)"
+  TSC_CACHE_DIR="${KOVO_TSC_CACHE_DIR:-${HOME}/.cache/kovo}"
+fi
 
 STRICT_SCOPE_CACHE_FILE="${KOVO_STRICT_CACHE_FILE:-${TSC_CACHE_DIR:-${HOME}/.cache/kovo}/strict.tsbuildinfo}"
 STRICT_SCOPE_LOCAL="${ROOT}/.kovo/tsc-strict.tsbuildinfo"
@@ -91,12 +102,23 @@ strict_scope_seed() {
   for pair in "${STRICT_SCOPE_SEED_PAIRS[@]}"; do strict_scope_seed_lane "${pair%%|*}" "${pair#*|}"; done
 }
 
+tsc_buildinfo_valid() {
+  [[ -s "$1" ]] || return 1
+  node -e '
+    const fs = require("node:fs");
+    const d = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+    if (!d || typeof d !== "object" || !Array.isArray(d.fileNames) || d.fileNames.length === 0
+        || typeof d.version !== "string" || d.version.length === 0) process.exit(1);
+  ' "$1" 2>/dev/null
+}
+
 strict_scope_job() {
   local tsc_pid="${1:-}"
   if (( STRICT_SCOPE_SERIAL == 1 )) && [[ -n "$tsc_pid" ]]; then
     while kill -0 "$tsc_pid" 2>/dev/null; do sleep 0.2; done
   fi
-  echo "strict-scope: ${STRICT_SCOPE_WHY}"
+  # Standalone runs print no plan line: a failure's first output line is its checker's own headline.
+  [[ -z "$STRICT_SCOPE_WHY" ]] || echo "strict-scope: ${STRICT_SCOPE_WHY}"
   local missing
   missing="$(strict_scope_missing_inputs)"
   if [[ -n "$missing" ]]; then
@@ -145,3 +167,10 @@ strict_scope_report() {
     strict_scope_promote
   fi
 }
+
+if (( ${STRICT_SCOPE_STANDALONE:-0} == 1 )); then
+  STRICT_SCOPE_WHY=""
+  strict_scope_job || exit 1
+  strict_scope_promote
+  exit 0
+fi

@@ -1200,16 +1200,6 @@ if [[ -n "$SHARD_BATCH_TOKEN" ]] && ! source scripts/lib/gate-shard-stream.sh; t
   echo "worker-gate: --shard-batches needs scripts/lib/gate-shard-stream.sh (missing / unreadable)" >&2; exit 2
 fi
 
-tsc_buildinfo_valid() {
-  [[ -s "$1" ]] || return 1
-  node -e '
-    const fs = require("node:fs");
-    const d = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
-    if (!d || typeof d !== "object" || !Array.isArray(d.fileNames) || d.fileNames.length === 0
-        || typeof d.version !== "string" || d.version.length === 0) process.exit(1);
-  ' "$1" 2>/dev/null
-}
-
 run_typecheck_incremental() {
   # Apply the heap override to tsc's process group only.
   [[ -z "$GATE_TSC_HEAP_MB" ]] || export NODE_OPTIONS="${NODE_OPTIONS:+${NODE_OPTIONS} }--max-old-space-size=${GATE_TSC_HEAP_MB}"
