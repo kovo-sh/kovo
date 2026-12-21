@@ -12,7 +12,11 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { createServer, type IncomingHttpHeaders } from 'node:http'
-import { createServer as createH2Server, type ServerHttp2Session } from 'node:http2'
+import {
+  createServer as createH2Server,
+  type ServerHttp2Session,
+  type ServerHttp2Stream,
+} from 'node:http2'
 import { connect as netConnect, type AddressInfo } from 'node:net'
 import { after, before, describe, test } from 'node:test'
 import { classifyBrowserHttpRequest } from '../src/server/boundary/browser/scoped-browser-request-policy.ts'
@@ -313,7 +317,7 @@ test('H2 session-refresh retry reuses the admitted request: consuming admission 
     sessions.add(s)
     s.once('close', () => sessions.delete(s))
   })
-  h2.on('stream', (stream, headers) => {
+  h2.on('stream', (stream: ServerHttp2Stream, headers) => {
     wireHits += 1
     const fresh = reauthCalls > 0 && headers.authorization === `Bearer ${token}`
     stream.respond({ ':status': fresh ? 200 : 403, 'content-type': 'application/json' })
