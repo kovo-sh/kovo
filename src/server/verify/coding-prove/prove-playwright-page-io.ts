@@ -79,6 +79,11 @@ export interface FillTarget {
 export interface PageIo {
   readonly text: (v: unknown, what: string) => string
   readonly textOrRegExp: (v: unknown, what: string) => string | RegExp
+  /**
+   * A url matcher's string form (handles -> plaintext), or for a `RegExp` a host-side test of the MASKED url: a
+   * pattern never runs against minted plaintext, so it is no yes/no oracle on it (every url read is masked too).
+   */
+  readonly urlMatcher: (v: unknown, what: string) => string | ((url: string) => boolean)
   readonly url: (v: unknown, usage: string) => string
   /** One `fill`: `run(value, transcript)` types `value` (secret-substituted) and records `transcript` (labelled). */
   readonly fill: (
@@ -99,6 +104,23 @@ export interface PageIo {
 }
 
 const originOf = (url: string): string => URL.parse(url)?.origin ?? 'null'
+
+const hostGetter = (key: 'source' | 'flags') => {
+  const get = Object.getOwnPropertyDescriptor(RegExp.prototype, key)?.get
+  if (get === undefined) throw new Error(`RegExp.prototype.${key} getter missing`)
+  return get
+}
+const [SOURCE_OF, FLAGS_OF] = [hostGetter('source'), hostGetter('flags')]
+
+/**
+ * A host-realm copy of a (script-realm) `RegExp`, read through the host's own intrinsic getters on its internal slots:
+ * no script-overridden `exec` / `source` / `flags` runs host-side, and a `g` / `y` flag's `lastIndex` never carries
+ * between tests (Playwright tests each url afresh).
+ */
+const hostRegExp = (re: RegExp): RegExp => {
+  const flags = (Reflect.apply(FLAGS_OF, re, []) as string).replace(/[gy]/g, '')
+  return new RegExp(Reflect.apply(SOURCE_OF, re, []) as string, flags)
+}
 
 export function pageIoOf(deps: PageIoDeps): PageIo {
   const scope: BrowserUrlScope = {
@@ -152,6 +174,11 @@ export function pageIoOf(deps: PageIoDeps): PageIo {
   return {
     text,
     textOrRegExp: (v, what) => (isRegExp(v) ? v : text(v, what)),
+    urlMatcher: (v, what) => {
+      if (!isRegExp(v)) return text(v, what)
+      const re = hostRegExp(v)
+      return url => re.test(mask(url))
+    },
     url: (v, usage) => {
       const href = deps.custody.resolveUrl(scopedBrowserHref(v, scope, usage))
       if (holdsSecretPlaceholder(deps.secrets, href))

@@ -333,21 +333,29 @@ function dialogOf(d: ObservedDialog, io: PageIo, site: ActionSite) {
 
 function waitForUrlOf(live: ScopedLivePage, raw: unknown, o: unknown, io: PageIo): Promise<void> {
   const options = navigationOf(o, 'waitForURL')
-  if (typeof raw !== 'function')
-    return live.waitForURL(io.textOrRegExp(raw, 'waitForURL url'), options)
+  if (typeof raw !== 'function') {
+    const m = io.urlMatcher(raw, 'waitForURL url')
+    return live.waitForURL(typeof m === 'string' ? m : url => m(url.href), options)
+  }
   const fn = raw as (...a: unknown[]) => unknown
   const test = async (url: URL) => truthy(await io.callScript(fn, [url]))
   return waitForUrlPredicate({ live, test, mask: io.mask, options })
 }
 
 function responseMatcherOf(raw: unknown, io: PageIo): LiveResponseMatcher {
-  if (typeof raw !== 'function') return io.textOrRegExp(raw, 'waitForResponse url')
+  if (typeof raw !== 'function') {
+    const m = io.urlMatcher(raw, 'waitForResponse url')
+    return typeof m === 'string' ? m : r => m(r.url)
+  }
   const fn = raw as (...a: unknown[]) => unknown
   return async r => truthy(await io.callScript(fn, [responseOf(r, io)]))
 }
 
 function requestMatcherOf(raw: unknown, io: PageIo): LiveRequestMatcher {
-  if (typeof raw !== 'function') return io.textOrRegExp(raw, 'waitForRequest url')
+  if (typeof raw !== 'function') {
+    const m = io.urlMatcher(raw, 'waitForRequest url')
+    return typeof m === 'string' ? m : r => m(r.url())
+  }
   const fn = raw as (...a: unknown[]) => unknown
   return async r => truthy(await io.callScript(fn, [requestOf(r, io)]))
 }
