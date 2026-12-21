@@ -144,22 +144,31 @@ export function readProtectedPathspecDiff(
   return out
 }
 
-// Base resolution uses soft probes only: an unresolvable ref means "no base" (documented fallbacks), never an empty diff.
+/**
+ * Base resolution fails closed (`GateGitReadError` -> GATE_GIT_READ_FAILED_EXIT): an unreadable HEAD (git refusing the
+ * checkout, e.g. dubious ownership) or an explicit/CI base that does not resolve never reads as "0 commits ahead" or
+ * narrows the range to HEAD~1..HEAD. Soft probes remain only for the implicit auto-base candidates (local `main`,
+ * `origin/main`, upstream), whose absence documentedly means "no base".
+ */
 export function resolveCommitBaseRef(rootDir: string, explicitBase?: string | null, checkHead?: boolean): string | null {
   const probe = (args: string[]): string | null => {
     const res = gateGitProbe(rootDir, args)
     return res.ok && res.stdout.trim() ? res.stdout.trim() : null
   }
-  const headSha = probe(['rev-parse', 'HEAD'])
-  if (!headSha) return null
+  const read = (args: string[]): string => {
+    const out = gateGitRead(rootDir, args).trim()
+    if (!out) throw new GateGitReadError(args, 'empty output')
+    return out
+  }
+  const headSha = read(['rev-parse', '--verify', 'HEAD^{commit}'])
   const parent = () => probe(['rev-parse', '--verify', 'HEAD~1^{commit}'])
 
   const candidateBase = (explicitBase ?? process.env.KOVO_CONTRACT_BASE ?? '').trim()
   if (candidateBase) {
     if (ZERO_SHA_RE.test(candidateBase)) return parent()
-    const resolved = probe(['rev-parse', '--verify', `${candidateBase}^{commit}`])
-    // Unresolvable CI base (e.g. shallow clone / force-pushed before SHA): fall back cleanly to HEAD~1 if present.
-    if (!resolved) return parent()
+    // Unresolvable explicit/CI base (unfetched ref, shallow clone, force-pushed SHA) fails closed: falling back to
+    // HEAD~1 would silently skip every earlier commit of the branch.
+    const resolved = read(['rev-parse', '--verify', `${candidateBase}^{commit}`])
     if (resolved === headSha) return null
     const mb = probe(['merge-base', resolved, headSha])
     if (mb) return mb === headSha ? null : mb

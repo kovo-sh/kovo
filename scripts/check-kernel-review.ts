@@ -587,16 +587,18 @@ export function checkKernelReviewRepo(opts: CheckKernelReviewRepoOptions = {}): 
   const startedAt = performance.now()
   const rootDir = resolve(opts.rootDir ?? REPO_ROOT)
   const requestedBase = opts.baseRef ?? 'HEAD~1'
-  const baseRef = resolveCommitBaseRef(rootDir, requestedBase, true)
   let manifest: KernelManifestInfo
   let protectedFiles: ReadonlySet<string>
   let baseManifestFiles: ReadonlySet<string> | null = null
+  let baseRef: string | null = null
   try {
+    // Loaded before base resolution: unknown kernel membership fails closed even when git reads fault.
     manifest = loadConfirmationKernelManifest(rootDir, { manifestPath: opts.manifestPath ?? null })
     if (opts.widen?.length) {
       const extra = parseKernelManifestText(JSON.stringify({ version: 1, files: opts.widen }), '--widen')
       manifest = { ...manifest, files: new Set([...manifest.files, ...extra]) }
     }
+    baseRef = resolveCommitBaseRef(rootDir, requestedBase, true)
     // Union with the base ref's committed manifest: a branch cannot drop a file from the manifest
     // and edit it in the same range without review.
     baseManifestFiles = baseRef ? readKernelManifestAtGitRef(rootDir, baseRef) : null
