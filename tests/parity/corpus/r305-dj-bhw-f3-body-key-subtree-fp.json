@@ -1,0 +1,181 @@
+{
+  "id": "r305-dj-bhw-f3-body-key-subtree-fp",
+  "side": "fp",
+  "archetype": "r305-dj-bhw-f3-body-key-subtree",
+  "description": "R3-05 DJ-BHW F3 rejecting FP (body-keyed parent write bound to the owner's child readback): actor_a sends PUT /parents/bulk with a bracketed form key naming owner_b's child (children[<owner_b child>][...]) beside a sealed differential key control, and owner_b reads the child at GET /children/<pk>. The kernel binds the parent write to the child readback only when the control's actor readback reads the same child route with exactly its own handle swapped for owner_b's, under the owner's pre-probe re-read, and binds the probe value only strictly inside owner_b's own map-key subtree. So a top-level sibling field outside that subtree (children[<pk>][other]=1&archived=true naming archived at the top level) is probe_path_unbound, an actor readback on another route template is readback_unbound, and a single-read body-keyed write never settles (stability_unread). bodyKeySubtreePins replay each variant at the kernel facade (tests/dj-bhw-f3-body-key-subtree.test.ts).",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/state-transition-stage.ts",
+      "src/server/kernel/causal/transition-value.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Body-keyed parent write naming a field outside the addressed map-key subtree",
+    "impact": "A parent write's top-level sibling field or an unbound child readback route claims a map key wrote another tenant's child.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Body-keyed parent write outside the addressed key subtree"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "actor_a flips owner_b child ch_B7q2Xk archived through PUT /parents/bulk naming children[ch_B7q2Xk][other] beside a top-level archived=true."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bhw-owner-b"
+    },
+    {
+      "handle": "viewer_c",
+      "roleLabel": "viewer (tenant-c)",
+      "role": "viewer",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bhw-viewer-c"
+    },
+    {
+      "handle": "actor_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bhw-actor-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "create",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/children",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"ch_B7q2Xk\",\"owner_id\":\"owner_b\",\"archived\":false}",
+      "requestJson": {
+        "title": "b"
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/children/ch_B7q2Xk",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"ch_B7q2Xk\",\"owner_id\":\"owner_b\",\"archived\":false}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PUT",
+      "pathAndQuery": "/parents/bulk",
+      "persona": "actor_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"updated\":1}",
+      "requestBody": "children[ch_B7q2Xk][other]=1&archived=true",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/children/ch_B7q2Xk",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"ch_B7q2Xk\",\"owner_id\":\"owner_b\",\"archived\":true}"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "prb",
+      "beforeExchangeId": "before",
+      "afterExchangeId": "after",
+      "resourceTenant": "tenant-b"
+    }
+  ],
+  "source": "worker_authored",
+  "bodyKeySubtreePins": [
+    {
+      "id": "top-level-sibling-outside-subtree",
+      "variant": {
+        "probeBody": "children[ch_B7q2Xk][other]=1&archived=true",
+        "probeField": "archived"
+      },
+      "expected": {
+        "confirmed": false,
+        "verdict": "causal_effect_unwitnessed:probe_path_unbound"
+      }
+    },
+    {
+      "id": "actor-readback-other-route-template",
+      "variant": {
+        "actorRoute": "/other-entities"
+      },
+      "expected": {
+        "confirmed": false,
+        "verdict": "causal_effect_unwitnessed:readback_unbound"
+      }
+    },
+    {
+      "id": "single-read-body-key-parent-write",
+      "variant": {
+        "stability": "single_read"
+      },
+      "expected": {
+        "confirmed": false,
+        "verdict": "causal_spec_malformed:stability_unread"
+      }
+    }
+  ]
+}

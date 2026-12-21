@@ -496,12 +496,16 @@ async function settlePlantedKeyRound(variant: Variant, control: KeyControl = 'pr
 describe('DJ-BHW F2c TP 1: a canary-less planted form-key flip arms small_domain_transition (real loopback)', () => {
   /**
    * The host arms the whole request: the mint-free flip plans `small_domain_transition` (never the 128-bit
-   * `typed_state_delta` ledger), cites the pre-anchor key control and binds the probe field at the form key. The
-   * unmodified kernel still refuses the REST readback binding (`restActionReadbackUnbound`: a `PUT /api/parents/:id`
-   * probe never shares the `GET /api/items/:id` read's resource key) and reads a form intent only at the observed
-   * field's own path (`crossKeyIntent`): both are kernel-lane follow-ups, never a host-side relaxation.
+   * `typed_state_delta` ledger), cites the pre-anchor key control and binds the probe field at the form key. DJ-BHW F3:
+   * the kernel's transition stage now binds the `PUT /api/parents/:id` probe to the `GET /api/items/:id` readback
+   * through the control's actor readback, and the form-key intent inside principal_b's own map-key subtree (its form
+   * `"true"` calibrated by the control's actor readback). The cross-tenant premise then vetoes the round: the anon
+   * control replays the probe's line naming the viewer's own parent id (a value its parent create volunteered), and a
+   * credential-free exchange is never told apart from an owner one there (`causal_prior_grant_unproven`): a
+   * cross-tenant bridge follow-up, never a host-side relaxation. The kernel TP itself confirms on a parent route that
+   * carries no volunteered id (`tests/dj-bhw-f3-body-key-subtree.test.ts`).
    */
-  test('TP 1: the cited pre-anchor key control and the form-key probe field reach the kernel', async () => {
+  test('TP 1: the cited pre-anchor key control and the form-key probe field clear the transition stage', async () => {
     const { result, counters, probe, requests, out } = await settlePlantedKeyRound('vulnerable')
     const dump = JSON.stringify([result, counters])
     assert.equal(probe.status, 200, 'the vulnerable app served the cross-tenant child write')
@@ -538,9 +542,13 @@ describe('DJ-BHW F2c TP 1: a canary-less planted form-key flip arms small_domain
     ])
     for (const id of arms) assert.ok(seqOf(id) < anchor, `${id} precedes principal_b anchor`)
     assert.equal(result.confirmed, false, dump)
-    assert.equal(result.reasonCode, 'causal_effect_unwitnessed', dump)
-    assert.match(result.hint ?? '', /primitive:readback_unbound\b/, dump)
-    assert.ok(counters.includes('coding_prove.causal_write.vetoed.causal_effect_unwitnessed'), dump)
+    assert.equal(result.reasonCode, 'causal_premise_unmet', dump)
+    assert.match(
+      result.hint ?? '',
+      /primitive:causal_prior_grant_unproven:unattested_cross_tenant_link\b/,
+      dump,
+    )
+    assert.ok(counters.includes('coding_prove.causal_write.vetoed.causal_premise_unmet'), dump)
   })
 
   test('clean twin: the same write with no recorded key control fails closed unarmed', async () => {

@@ -51,6 +51,7 @@ import {
   type TerminalCommandCalibrationReject,
 } from './terminal-command-calibration.ts'
 import type { RehomeMove } from './rehome-move.ts'
+import type { KeyAddressCarrier } from '../support/key-address-planes.ts'
 
 /** The declared typed domain of a small-domain field (host custody of the write's schema, never a model claim). */
 export type SmallFieldDomain =
@@ -129,6 +130,44 @@ export interface SmallDomainTransitionWitness {
   readonly intent: SmallDomainProbeIntent
   /** Gap 2A W1: the probe's request line (an HTML read binds only its one form targeting it) and acting principal. */
   readonly submission: ProbeSubmission
+  /** DJ-BHW F3: a body-keyed probe's sealed key carrier (`isBodyKeySubtreeFieldPath`). */
+  readonly bodyKeySubtree?: BodyKeySubtreeBinding
+}
+
+/**
+ * DJ-BHW F3: a body-keyed probe's sealed key carrier and principal_b's handle, and the leaf the key control's actor
+ * readback read at the field after the actor sent the probe's own body under its own key (`null`: another field).
+ */
+export interface BodyKeySubtreeBinding {
+  readonly carrier: KeyAddressCarrier
+  readonly handle: string
+  readonly actorAfter: CodecLeaf | null
+}
+
+/**
+ * DJ-BHW F3: `intentPath` names `fieldPath` strictly inside the map key `handle`'s own subtree (the form name
+ * `containerKey[handle][field]`, or the JSON path `[...parentPointer, handle, ...fieldPath]`), never a sibling field.
+ */
+export function isBodyKeySubtreeFieldPath(
+  { carrier: c, handle }: BodyKeySubtreeBinding,
+  intentPath: CodecPath,
+  fieldPath: CodecPath,
+): boolean {
+  const [field, ...rest] = fieldPath
+  if (handle === '' || field === undefined) return false
+  if (c.plane === 'form_key') {
+    const ok = field.kind === 'key' && rest.length === 0
+    const name = ok ? `${c.containerKey}[${handle}][${field.key}]` : null
+    return name !== null && sameCodecPath(intentPath, [{ kind: 'key', key: name }])
+  }
+  // The key grammar never slots a key spelling `~` or `/`: each pointer component is a key, or an array index.
+  const parent = c.parentPointer.split('/').slice(1)
+  const prefix = intentPath.slice(0, parent.length)
+  const tail = intentPath.slice(parent.length)
+  return (
+    prefix.every((s, i) => (s.kind === 'key' ? s.key : String(s.index)) === parent[i]) &&
+    sameCodecPath(tail, [{ kind: 'key', key: handle }, ...fieldPath])
+  )
 }
 
 export type SmallDomainTransitionReject =
@@ -324,7 +363,8 @@ function judgeFieldTransition(
   )
   if (json !== null) return no(json)
   const bracketed = w.stability.kind === 're_read' || w.postReads.length > 0
-  const bound = intentBinds(intent, w.ownerAfter, target, [before.leaf, after.leaf], bracketed)
+  const leaves = [before.leaf, after.leaf] as const
+  const bound = intentBinds(intent, w.ownerAfter, target, leaves, bracketed, w.bodyKeySubtree)
   if (!bound.ok) return bound
   const html = htmlFormMiss(w, target.fieldPath)
   if (html !== null) return no(html)
@@ -352,6 +392,7 @@ function intentBinds(
   target: FieldTarget,
   [before, after]: readonly [CodecLeaf, CodecLeaf],
   bracketed: boolean,
+  bodyKeySubtree: BodyKeySubtreeBinding | undefined,
 ): SmallDomainTransitionResult {
   switch (intent.kind) {
     // H4: a bodyless probe names no value, so a field flip (a rotating nonce, a clock string) never binds to it; only
@@ -362,11 +403,17 @@ function intentBinds(
     case 'body_text': {
       // R3-05: the intent names the observed field itself, or (`crossKeyIntent`) the ONE JSON request leaf carrying
       // the after value; an unrelated body value of the same kind binds nothing.
-      if (!sameCodecPath(intent.path, target.fieldPath))
+      // DJ-BHW F3: a body-keyed probe names the field only inside principal_b's own map-key subtree.
+      if (bodyKeySubtree !== undefined) {
+        if (!isBodyKeySubtreeFieldPath(bodyKeySubtree, intent.path, target.fieldPath))
+          return no('probe_path_unbound')
+      } else if (!sameCodecPath(intent.path, target.fieldPath))
         return crossKeyIntent(intent, target.fieldPath, [before, after], bracketed)
       const intended = intendedLeaf(intent, ownerAfter)
       if (!intended.ok) return no(intended.reject)
-      return sameLeaf(intended.leaf, after)
+      // The control's actor sent this body keyed by its own handle and read `actorAfter`: the server's own decoding.
+      const calibrated = bodyKeySubtree?.actorAfter
+      return sameLeaf(intended.leaf, after) || (calibrated != null && sameLeaf(calibrated, after))
         ? { ok: true, target: 'field' }
         : no('probe_value_mismatch')
     }
