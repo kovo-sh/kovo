@@ -5,10 +5,7 @@
  * the mandatory anonymous control replay (a `kovo.ws` probe's stream controls: `prove-stream-controls.ts`).
  */
 import { setTimeout as delay } from 'node:timers/promises'
-import type {
-  RuntimeHostCookieSlotSwap,
-  RuntimeHttpResponse,
-} from '../../core/ports/kovo-scan-runtime-http.ts'
+import type { RuntimeHttpResponse } from '../../core/ports/kovo-scan-runtime-http.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { asRawCallerHeaders } from '../../core/http/header-planes.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
@@ -218,10 +215,6 @@ export interface PreparedExchange {
   readonly sessionKey: string
   /** The hop's settlement tag at send time: a host arm's own tag, or `probe` on a claimed `kovo.diff` probe hop. */
   readonly hopRole: string | undefined
-  /** DJ-AFL S2.5: the host control replay's cookie slot swap on a frozen jar fork (`none`: every other hop). */
-  readonly cookieSlotSwap:
-    | { readonly kind: 'none' }
-    | { readonly kind: 'host_swap'; readonly swap: RuntimeHostCookieSlotSwap }
 }
 
 /**
@@ -397,7 +390,6 @@ async function prepareHop(
     plant: hopPlantOf(state.canaries, urlHandles, usedHandles),
     sessionKey: state.personaSessionOf(persona),
     hopRole: role,
-    cookieSlotSwap: { kind: 'none' },
   }
 }
 
@@ -467,9 +459,6 @@ async function sendAdmittedExchange(
           ...(admission.kind === 'round_lease' ? { leaseToken: admission.leaseToken } : {}),
           // This round's host canary ledger so far: the egress attests these inside binary upload bytes.
           roundMints: state.canaries.map(c => c.plaintext),
-          ...(p.cookieSlotSwap.kind === 'host_swap'
-            ? { hostCookieSlotSwap: p.cookieSlotSwap.swap }
-            : {}),
         },
         p.signal,
         // Explore rounds carry zero custody: no stamp is ever minted on the process host oracle.

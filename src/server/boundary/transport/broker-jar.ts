@@ -30,8 +30,7 @@ import {
   stampCsrfPair,
   workerCsrfHandle,
 } from './broker-jar-csrf.ts'
-import { BrokerDenied, type BrokerHttpRequest, normalizeRunKey } from './broker-types.ts'
-import { sessionScopeOf } from '../../core/auth/principal-binding.ts'
+import { type BrokerHttpRequest, normalizeRunKey } from './broker-types.ts'
 import { invokeBrokerReauth, reauthSurface } from './broker-reauth-recovery.ts'
 import { cookieDomainMatchesHost, storedCookieHostAdmits } from '../../core/http/cookie-scope.ts'
 import type { Grant, JarKeyScope } from './broker.ts'
@@ -258,22 +257,13 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
             },
             grant,
           ).jarKey
-    const frozenSourceKey = this.frozenForkSourceKey(req, grant)
     const seedKeys =
-      frozenSourceKey !== null
-        ? [frozenSourceKey]
-        : forkParentKey !== null
-          ? [forkParentKey, baseKey]
-          : role === 'control' || role === 'probe'
-            ? [resolveJarKey({ ...req, sessionGroupRole: 'setup' }, grant).jarKey]
-            : [roundBaseKey]
+      forkParentKey !== null
+        ? [forkParentKey, baseKey]
+        : role === 'control' || role === 'probe'
+          ? [resolveJarKey({ ...req, sessionGroupRole: 'setup' }, grant).jarKey]
+          : [roundBaseKey]
     const seed = seedKeys.flatMap(k => (k === null ? [] : (this.sessionJars.get(k) ?? []))).at(0)
-    // A frozen fork clones its source's live jar only: no source jar, no fork (never a baseline stand-in).
-    if (frozenSourceKey !== null && seed === undefined && !this.sessionJars.has(jarKey))
-      throw new BrokerDenied(
-        'Frozen jar fork refused: its source session has no jar to clone.',
-        'exchange_hop_refused',
-      )
     const policy = resolveJarPolicy({
       ...{ resolved, existing: this.sessionJars.get(jarKey), seed },
       sessionLabel: req.session !== undefined,
@@ -460,23 +450,6 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
       this.writeJarCsrfSlot(handle, key, token, bindOpts, raw)
     }
     bumpJarIncarnation(this.lineageRegistry, base.runId, base) // the baseline's session+CSRF pair moved as one unit
-  }
-
-  /**
-   * DJ-AFL S2.5: the source jar key of a `frozenForkFromJarId` hop (`null`: no frozen fork). The hop's own session must
-   * be a `frozen_jar` scope (its jar then never absorbs a response `Set-Cookie`), else the hop is refused.
-   */
-  private frozenForkSourceKey(req: BrokerHttpRequest, grant: Grant): string | null {
-    const source = req.frozenForkFromJarId
-    if (source === undefined) return null
-    if (sessionScopeOf(req.session)?.kind !== 'frozen_jar' || source === req.session)
-      throw new BrokerDenied(
-        'Frozen jar fork refused: the hop must ride its own frozen_jar session.',
-        'exchange_hop_refused',
-      )
-    const parent = { ...req, sessionGroupRole: undefined, forkFromRound: undefined }
-    return resolveJarKey({ ...parent, frozenForkFromJarId: undefined, session: source }, grant)
-      .jarKey
   }
 
   /**
