@@ -13,7 +13,8 @@ import {
   straddlesUpstreamWindow,
   summarizeCtrlRejectReasons,
 } from '../../composite-terminal.ts'
-import { foldStatus, outcomeIsAblationDenial } from '../support/typed-outcome.ts'
+import { addressesClaimObject } from './composite-terminal-2.ts'
+import { foldStatus, outcomeIsAblationDenial, outcomeIsNotFound } from '../support/typed-outcome.ts'
 import { isMissingAuthenticationLabel } from '../causal/anon-create-entitlement.ts'
 import { type ReplayGate, verifyFreshCleanReplay } from './composite-clean-replay.ts'
 import {
@@ -529,8 +530,16 @@ export function selectTerminalControl(
         (!c.termEx || (!c.sameCredAl(ctrl, c.termEx) && !sameTenantPeer)))
     )
       return false
+    // QA-P1 c60-ae7d119643: a dot-segment spelling binds only as an explicit 401/403 auth denial on the same object
+    // (entity id, request plane, body args); a non-normalizing server's 404 on that spelling is no denied control.
+    const termEid = c.termEx?.entityId?.trim() ?? '',
+      ctrlEid = ctrl.entityId?.trim() ?? ''
     const dotNorm = Boolean(
       c.termEx &&
+      !outcomeIsNotFound(foldStatus(ctrl.step.status)) &&
+      isHttpAuthDenied(effSt) &&
+      !(termEid && ctrlEid && termEid.toLowerCase() !== ctrlEid.toLowerCase()) &&
+      addressesClaimObject(ctrl, c.termEx, termEid || ctrlEid) &&
       originsAgree(ctrl, c.termEx) &&
       protocolOperationsAgree(cReq!, termReq!, ctrl, c.termEx) &&
       ctrl.step.method.toUpperCase() === c.termEx.step.method.toUpperCase() &&

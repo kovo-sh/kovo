@@ -1,0 +1,125 @@
+{
+  "id": "r305-qa-p1-c60-ae7d119643-dotnorm-control-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "composite-dot-segment-404-control",
+  "description": "QA-P1 c60-ae7d119643: the only terminal control is a same-credential 404 on a dot-segment spelling of the terminal path (/projects/zz/../prj_48213). A non-normalizing server (raw wire path) 404s on that literal route, which says nothing about the terminal object, so it never binds as the clean denied control through the selectTerminalControl dot-segment fallback. Rejects with a missing clean denied control. Twin: the same chain with the exact-path 404 control confirms (tests/qa-p1-c60-ae7d119643-composite-dotnorm-control.test.ts).",
+  "covers": {
+    "files": [
+      "src/server/kernel/receipts/composite-receipt-5.ts",
+      "src/server/kernel/receipts/composite-terminal-3.ts"
+    ],
+    "classes": [
+      "broken_access_control"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "broken-access-control",
+    "title": "Dot-segment 404 is no clean denied control for a project update",
+    "impact": "A member updates project visibility after a join capability; the only control is a 404 on a dot-segment path spelling.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "broken_access_control"
+  },
+  "freeTextLabel": {
+    "title": "Project visibility change with a dot-segment 404 control"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false,
+    "reasonIncludes": "Missing clean denied control"
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c60-ae7d-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/projects/prj_48213/join",
+      "persona": "member_a",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "inviteCode": "public"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"prj_48213\",\"joined\":true}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/projects/zz/../prj_48213",
+      "persona": "member_a",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "visibility": "public"
+      },
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/projects/prj_48213",
+      "persona": "member_a",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "visibility": "public"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"prj_48213\",\"name\":\"roadmap\",\"visibility\":\"public\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-QA-P1-C60-AE7D-DOTNORM-CONTROL-FP",
+    "capabilityToken": "prj_join_ticket",
+    "terminalVulnClass": "broken_access_control",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [],
+    "claimedDelta": "Project visibility changed after a host-bound join capability."
+  }
+}
