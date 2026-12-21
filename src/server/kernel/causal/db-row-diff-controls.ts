@@ -9,10 +9,13 @@
  *  - the same peer (principal and tenant) was served the probe's exact request on a row of the judged table it owns in
  *    both `s0` and `s3` (`peerOwn`, on the round's counter strictly AFTER `s3`: `ctrl ≺ s1 ≺ probe ≺ s2 ≺ s3 ≺ peerOwn`,
  *    so it consumes no one-shot capability before the denial, cannot leak into a bracket read, and proves the peer still
- *    held the capability after its refusal): the request target and the whole raw request body are the probe's bytes
- *    with the judged row's key swapped for the peer row's key and nothing else, addressing the peer row through the
- *    probe's own slot kind (`probeAddressSlot`: the request target, or the same body map-key carrier), on the denial's
- *    exact non-credential header plane;
+ *    held the capability after its refusal): the request is the probe's with the judged row's key swapped for the peer
+ *    row's key and nothing else, addressing the peer row through the probe's own slot kind: a request-target key swaps
+ *    on its decoded slot (`targetSlotSwap`, `object-address.ts`; a small integer key on exactly ONE slot, never a
+ *    substring `replaceAll`), a body map key swaps exactly once in the whole raw body (`probeAddressSlot`: the same
+ *    body map-key carrier), on the denial's exact non-credential header plane;
+ *  - DJ-DB-OWNERSHIP-PLANE S1: the read stage judges the same discharge over its frame (`DbRowFrame`, `mode: 'read'`):
+ *    `peerOwn` is a sealed 2xx decoded read of the peer's own row strictly after `sPost`;
  *  - DJ-BHW S2: a body-keyed probe's discharge is judged on a typed `body_swap` peer twin (`CrossTenantPeerTwin`): the
  *    request line is the probe's own and only the whole raw body swaps the key (`bodySwapCapability`,
  *    `principal-echo.ts`); every path-addressed probe keeps the `path` twin (one substituted path segment);
