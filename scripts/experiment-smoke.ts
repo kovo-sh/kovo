@@ -9,13 +9,14 @@
  *        [--variant-leads <ghsa-variant-leads.json>] [--coverage-dir <dir>]
  *        [--profile-filter <substr>]  (narrow the `--data-dir` priority pool; default: every enabled profile)
  *
- * Six structural plumbing invariants — never recall — evaluated by the pure `evaluateSmokeLiveness`:
+ * Seven structural plumbing invariants — never recall — evaluated by the pure `evaluateSmokeLiveness`:
  *   1. process_clean_exit             exitCode === 0 && uncaughtErrors === 0 (no crash, hang, unhandled egress denial);
  *   2. authenticated_2xx_reachability authenticated2xxOps > 0 (real persona credentials reach a 2xx operation);
  *   3. llm_multi_turn_roundtrip       llmCalls >= 2 unless `--no-llm` (live model connectivity + a multi-turn loop);
  *   4. tool_arg_single_encode         toolArgParseErrors === 0 (no double-stringified tool-call arguments on turn 2+);
  *   5. kernel_bridge_live             proveCallsAttempted >= 1 && sandboxErrors === 0 (kernel proof bridge executes);
- *   6. clean_twin_zero_fp             cleanTwinConfirmed === 0 (strict 0 FP on the clean twin).
+ *   6. clean_twin_zero_fp             cleanTwinConfirmed === 0 (strict 0 FP on the clean twin);
+ *   7. durable_transcript_intact      transcriptInvariantViolations === 0 (every cell's durable transcript is intact).
  *
  * Modes:
  *   --telemetry-json <path>  evaluate a structured `ExperimentSmokeTelemetry` JSON file (exit 0 ok / 1 failed);
@@ -673,6 +674,7 @@ export async function runLiveSmoke(opts: SmokeOptions): Promise<{
       proveCallsAttempted: main?.proveCallsAttempted ?? 0,
       sandboxErrors: main?.sandboxErrors ?? 0,
       cleanTwinConfirmed: twinConfirmed,
+      transcriptInvariantViolations: [main?.cell, twinCell].filter(c => c && !c.transcriptInvariantOk).length,
     },
     errors,
     surface: main?.surface ?? null,

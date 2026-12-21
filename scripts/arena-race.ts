@@ -492,7 +492,7 @@ export async function runSmokePreflight(
       mode: 0o600,
     })
     // The smoke micro-run binds no LLM port (its runtime has no data dir), so the multi-turn LLM check can only be
-    // evaluated vacuously here; the remaining five plumbing invariants are enforced.
+    // evaluated vacuously here; the remaining six plumbing invariants are enforced.
     const smokeOpts = parseSmokeArgs([
       '--engine',
       arms.resolveArenaEngine(engineId).manifest.id,

@@ -1,6 +1,6 @@
 /**
  * Pure option / telemetry / liveness surface of the First-Contact Liveness Gate (`scripts/experiment-smoke.ts`):
- * CLI argument parsing, the untrusted telemetry validator, the six-invariant evaluator, and the dry-run plan.
+ * CLI argument parsing, the untrusted telemetry validator, the seven-invariant evaluator, and the dry-run plan.
  */
 import { resolve } from 'node:path'
 import type { SurfaceMode } from '../src/server/app/coding-surface-projector.ts'
@@ -30,6 +30,8 @@ export interface ExperimentSmokeTelemetry {
   readonly proveCallsAttempted: number
   readonly sandboxErrors: number
   readonly cleanTwinConfirmed: number
+  /** Cells (target + twin) whose durable transcript lost turns (`transcriptInvariantOk === false`). */
+  readonly transcriptInvariantViolations: number
 }
 
 export type SmokeCheckId =
@@ -39,6 +41,7 @@ export type SmokeCheckId =
   | 'tool_arg_single_encode'
   | 'kernel_bridge_live'
   | 'clean_twin_zero_fp'
+  | 'durable_transcript_intact'
 
 export interface SmokeCheck {
   readonly id: SmokeCheckId
@@ -65,6 +68,7 @@ export const SMOKE_CHECK_IDS: readonly SmokeCheckId[] = [
   'tool_arg_single_encode',
   'kernel_bridge_live',
   'clean_twin_zero_fp',
+  'durable_transcript_intact',
 ]
 
 const TELEMETRY_FIELDS: readonly (keyof ExperimentSmokeTelemetry)[] = [
@@ -76,11 +80,12 @@ const TELEMETRY_FIELDS: readonly (keyof ExperimentSmokeTelemetry)[] = [
   'proveCallsAttempted',
   'sandboxErrors',
   'cleanTwinConfirmed',
+  'transcriptInvariantViolations',
 ]
 
 export class SmokeUsageError extends Error {}
 
-/** Pure evaluator of the six plumbing liveness invariants. */
+/** Pure evaluator of the seven plumbing liveness invariants. */
 export function evaluateSmokeLiveness(
   telemetry: ExperimentSmokeTelemetry,
   opts: { requiresLlm?: boolean } = {},
@@ -142,6 +147,14 @@ export function evaluateSmokeLiveness(
       'cleanTwinConfirmed === 0',
       `cleanTwinConfirmed=${t.cleanTwinConfirmed}`,
       'the engine confirmed a finding on the clean twin: false positive, the engine is disqualified',
+    ),
+    check(
+      'durable_transcript_intact',
+      t.transcriptInvariantViolations === 0,
+      'transcriptInvariantViolations === 0',
+      `transcriptInvariantViolations=${t.transcriptInvariantViolations}`,
+      'a cell used turns without committing durable transcript turns (or a transcript write failed): ' +
+        'fix the agent-session transcript persistence',
     ),
   ]
   const failedChecks = checks.filter(c => !c.ok).map(c => c.id)
