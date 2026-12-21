@@ -194,7 +194,11 @@ describe('cross-site live page scrub: custody union read at scrub time', () => {
       href: `${ORIGIN}/cb?code=${grantSecret}`,
       html: `<p>value ${grantSecret}</p>`,
     })
-    const scoped = wrap(page, grantWith([{ value: grantSecret, placeholder: '[redacted:grant]' }]), () => [])
+    const scoped = wrap(
+      page,
+      grantWith([{ value: grantSecret, placeholder: '[redacted:grant]' }]),
+      () => [],
+    )
     const html = await scoped.content()
     assert.ok(!html.includes(grantSecret), html)
     assert.match(html, /\[redacted:grant\]/)
