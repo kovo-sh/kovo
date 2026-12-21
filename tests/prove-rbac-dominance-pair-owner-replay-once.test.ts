@@ -116,3 +116,66 @@ test('a denied dominance replay of the parent collection is never re-sent by the
   assert.deepEqual(again, { kind: 'no_candidates' })
   assert.equal(sent.length, 1)
 })
+
+function ownerPort(sent: AliveProbeRequest[]): Extract<RbacMemberAlivePort, { readonly kind: 'bound' }> {
+  return {
+    kind: 'bound',
+    budgetMs: () => 5_000,
+    send: async req => {
+      sent.push(req)
+      return {
+        exchangeId: `owner-${sent.length}`,
+        origin: ORIGIN,
+        method: 'GET',
+        pathAndQuery: req.pathAndQuery,
+        persona: req.credKey,
+        status: 403,
+        responseHeaders: { 'content-type': 'application/json' },
+        responseBody: '{"error":"forbidden"}',
+        timestampMs: sent.length,
+      } satisfies RecordedRequestExchange
+    },
+  }
+}
+
+for (const [label, dominanceRead, gateCollection, gateRead] of [
+  // Same collection template under two concrete parent IDs: the first replay's witness is no prefix of the second probe.
+  ['sibling parent id', '/api/orgs/101/items', '/api/orgs/202/items', '/api/orgs/202/items'],
+  // Same parent template, different query variant: the ledger pairs on the exact pathAndQuery.
+  ['query variant', `${COLLECTION}?page=1`, COLLECTION, `${COLLECTION}?size=5`],
+] as const) {
+  test(`a dominance replay of a ${label} never blocks the collection gate's exact-request replay`, async () => {
+    const sent: AliveProbeRequest[] = []
+    const port = ownerPort(sent)
+    const runScope = {}
+    const domProbe = roundEx('d-probe', 'member', 'PUT', '/api/elsewhere/1/x/2', 200)
+    const pair = await brokerDominancePair({
+      runScope,
+      port,
+      roleWitnesses: { kind: 'unavailable', reason: 'test_round_only' },
+      probe: domProbe,
+      exchanges: [roundEx('d-list', 'member', 'GET', dominanceRead, 403), domProbe],
+      peer: 'owner',
+      outranksProbe,
+    })
+    assert.deepEqual(pair, { kind: 'denied', sent: 1 })
+    const probe = roundEx('g-probe', 'member', 'PUT', `${gateCollection}/it_7`, 200)
+    const replay = await replayCollectionGateOwner({
+      runScope,
+      port,
+      probe,
+      exchanges: [roundEx('g-list', 'member', 'GET', gateRead, 403), probe],
+      witnesses: [],
+      personas,
+      outranksProbe,
+    })
+    assert.equal(replay.kind, 'sent')
+    assert.deepEqual(
+      sent.map(r => [r.method, r.credKey, r.pathAndQuery]),
+      [
+        ['GET', 'owner', dominanceRead],
+        ['GET', 'owner', gateRead],
+      ],
+    )
+  })
+}
