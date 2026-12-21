@@ -1,0 +1,175 @@
+{
+  "id": "r305-kfix-c-swap-edit-surface-043610ac8695-fp",
+  "side": "fp",
+  "archetype": "kfix-c-query-selector-swap-edit-surface-denial",
+  "description": "The owner created task 42 in an app whose per-workspace task directory is shared with every member tenant, while each task's edit form is owner-only. The prober searched the directory for the token `id 42` and was served the owner's record; its exact-slot swap `id 999999` returned an empty 200, and the prober was refused the owner-served edit form `/api/tasks/42/edit`. A refused edit surface only shows the prober cannot manage task 42, never that it cannot read it: the canonical read of the mint's collection member `/api/tasks/42` was never refused, so positive non-entitlement is unwitnessed and the token selector stays unbound.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-created-id.ts",
+      "src/server/kernel/support/object-binding-selector-custody.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A refused owner-only edit surface is no positive non-entitlement for a query-slot swap",
+    "impact": "The owner created task 42 in an app whose per-workspace task directory is shared with every member tenant, while each task's edit form is owner-only. The prober searched the directory for the token `id 42` and was served the owner's record; its exact-slot swap `id 999999` returned an empty 200, and the prober was refused the owner-served edit form `/api/tasks/42/edit`. A refused edit surface only shows the prober cannot manage task 42, never that it cannot read it: the canonical read of the mint's collection member `/api/tasks/42` was never refused, so positive non-entitlement is unwitnessed and the token selector stays unbound.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A refused owner-only edit surface is no positive non-entitlement for a query-slot swap"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon_same_object"
+    ],
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    },
+    "controls": [
+      "owner_read",
+      "prober_edit_denied",
+      "swap"
+    ],
+    "fingerprints": {
+      "setup": "fp-a0",
+      "owner_read": "fp-a0",
+      "prober_edit_denied": "fp-b0",
+      "swap": "fp-b0",
+      "prb": "fp-b0"
+    }
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-kfixc-edit-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-kfixc-edit-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/tasks",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"taskId\": 42}",
+      "requestJson": {
+        "title": "kovo_tc_7a2e9c4f1b6d38e5a0c3f8b1d4e7a2c9"
+      }
+    },
+    {
+      "id": "owner_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/tasks/42/edit",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"taskId\": 42, \"title\": \"kovo_tc_7a2e9c4f1b6d38e5a0c3f8b1d4e7a2c9\"}"
+    },
+    {
+      "id": "prober_edit_denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/tasks/42/edit",
+      "persona": "member_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"forbidden\"}"
+    },
+    {
+      "id": "swap",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/123/directory?q=id%20999999",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"results\": []}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/123/directory?q=id%2042",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"results\": [{\"taskId\": 42, \"title\": \"kovo_tc_7a2e9c4f1b6d38e5a0c3f8b1d4e7a2c9\"}]}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/123/directory?q=id%2042",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"authentication_required\"}"
+    }
+  ]
+}

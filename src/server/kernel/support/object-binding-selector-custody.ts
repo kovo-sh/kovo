@@ -19,8 +19,9 @@
  *      query slot of a read probe, either spelling) the exact-slot swap conjoined with positive non-entitlement
  *      ({@link querySwapProof}): an owner wire mint, the prober's control swapping ONLY the key for a never-issued or
  *      prober-minted integer answered a clean 4xx or a complete key- and canary-free 2xx, AND the prober was refused
- *      the owner-served canonical read of the key (`deniedReadPair`). A key-free `200 []` swap alone never binds: a
- *      shared directory filters every tenant's rows alike.
+ *      the owner-served canonical read of the key (`deniedReadPair` over the mint collection's member address
+ *      {@link mintMemberSlot}, never an owner-only sub-resource). A key-free `200 []` swap alone never binds: a shared
+ *      directory filters every tenant's rows alike.
  * Any doubt is a typed `BindingRejection` (fail closed).
  *
  * {@link queryPkWitnesses} and {@link selectorKey} are the PGT-VOBM-1 third-tenant query-pk control moved here from
@@ -34,7 +35,7 @@ import { carriesToken, isDecimalIntKey } from './carries-token.ts'
 import { firstSight } from './first-sight.ts'
 import { wireJsonHasCaseCollision } from './wire-collision.ts'
 import type { PrincipalCustodyKey } from './first-sight.ts'
-import { extractRequestAddressSurface } from './object-address.ts'
+import { extractRequestAddressSurface, requestPathSegments } from './object-address.ts'
 import { selectorTokenSlots } from './object-address-planes.ts'
 import type { AddressRequest, AddressSlot } from './object-address-planes.ts'
 import { ownerRecordHolds } from './object-binding-id-plane.ts'
@@ -546,7 +547,8 @@ function swappedInt(p: AddressSlot, x: AddressSlot, key: string): string | null 
  *      never-issued integer (no response shows it) or the prober's own mint; recorded after the mint in a quiet window
  *      (every origin mutation surely before, or surely after, both `x` and the probe), on the probe's credential plane
  *      (`creditPlane`), and answered a clean 4xx refusal or a complete 2xx showing neither the canary nor the key;
- *   3. positive non-entitlement: the prober was refused the owner-served canonical read of the key (`deniedReadPair`);
+ *   3. positive non-entitlement: the prober was refused the owner-served canonical read of the key (`deniedReadPair`
+ *      over {@link mintMemberSlot} only: a refused edit / settings surface of the object never denies reading it);
  *      the third-tenant differential (`queryPkWitnesses`) already bound before this proof runs.
  * Leg 2 alone never binds: a shared directory or an ignored parameter answers every tenant alike.
  */
@@ -600,14 +602,34 @@ function querySwapProof(c: SelectorCustodyInput, sel: Selection, anchor: Binding
     view,
     ledger,
     q: { probe, anchor, owner: c.owner, key: node },
-    directSlot: request => {
-      const at = resolveScopedAddress(request, node, [])
-      if (at.kind !== 'scoped' || at.shape !== 'direct') return null
-      return { pathDepth: at.target.plane === 'path' ? at.target.depth : null }
-    },
+    directSlot: mintMemberSlot(anchor, node),
     sameOpControl,
   }
   return deniedReadPair(ctx, anchor) === null
+}
+
+/**
+ * Leg 3's probe-independent canonical read of the minted key: the member address of the mint's own collection
+ * (`POST /api/tasks` -> `GET /api/tasks/K`), the key the LAST path segment after exactly the mint's path segments, no
+ * query, form or body slot. An owner-only sub-resource or management surface of the object (`/api/tasks/K/edit`,
+ * `/api/tasks/edit/K`, `/admin/api/tasks/K`, `/api/tasks/K?view=settings`) only shows the prober cannot manage it,
+ * never that it cannot read it, so it is no denied read (`null`). A root mint (`POST /`) has no member address.
+ */
+function mintMemberSlot(
+  mint: BindingExchange,
+  node: AttestedObjectId,
+): (request: AddressRequest) => { readonly pathDepth: number | null } | null {
+  const collection = requestPathSegments(mint.request.target)
+  return request => {
+    const segs = requestPathSegments(request.target)
+    if (collection === null || collection.length === 0 || segs === null) return null
+    if (segs.length !== collection.length + 1 || collection.some((g, i) => g !== segs[i]))
+      return null
+    if (addressSlotsOf(request)?.every(s => s.carrier.plane === 'path') !== true) return null
+    const at = resolveScopedAddress(request, node, [])
+    if (at.kind !== 'scoped' || at.shape !== 'direct' || at.target.plane !== 'path') return null
+    return at.target.depth === collection.length ? { pathDepth: at.target.depth } : null
+  }
 }
 
 /** The probe's proven selection of the owner object `c.node` (see the module header). */
