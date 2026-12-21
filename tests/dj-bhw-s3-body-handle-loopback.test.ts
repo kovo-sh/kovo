@@ -1,5 +1,5 @@
 /**
- * DJ-BHW S3: real 127.0.0.1 loopback spec of the host body-key handle wiring (no Docker, in-process `node:http`).
+ * DJ-BHW S3 / F2b: real 127.0.0.1 loopback spec of the host body-key handle wiring (no Docker, in-process `node:http`).
  * Every exchange below is a real HTTP round trip to a synthetic `app-a` (`items`, `parents`, `records`, `orders`)
  * recorded verbatim as a `RecordedProveExchange`; the production producers then run on it:
  *  - `settleCanarylessCausalWrite` (-> `armCausalTenancyDelta` -> `entityPathOf` / `addressedHandlesOf` -> the pure
@@ -13,6 +13,11 @@
  *  - DJ-BHW F2 (P0-2): the real prove host, broker, `HostFactLog` and a real SQLite lab snapshot port: a planted
  *    map-key row whose causal arming misses falls through to the kernel's DB row-diff stage (`dbRowDiff()`), never an
  *    unarmed exit; the tenant-scoped twin's `403` never confirms there.
+ *  - DJ-BHW F2b: a planted item named only at a form map key, whose actor ran the CONTROL_FIRST differential key
+ *    control before principal_b's anchor, arms with the host-cited `CitedBodyKeyAddressControl`
+ *    (`buildBodyKeyAddressControl`) and reaches the kernel; a blind JSON map-key write
+ *    (`{"records":{"<principal_b_pk>":{"assignee_id":"<uuid>"}}}`) through a shared container confirms end to end on
+ *    the DB row-diff plane beside its `body_swap` peer twin; each tenant-scoped twin fails closed at its own reject.
  */
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
@@ -75,8 +80,8 @@ const newId = (): string => `it${randomBytes(12).toString('hex')}`
  * `PUT /api/parents/:id` (`children[<item>][archived]`) write. The vulnerable app lets tenant `t-a` write any item (a
  * mis-scoped grant); tenant `t-c` and anonymous callers are refused. The clean twin scopes every write to the owner.
  */
-function appA(variant: Variant) {
-  const items = new Map<string, Item>()
+function appA(variant: Variant, seeded: readonly Item[] = []) {
+  const items = new Map<string, Item>(seeded.map(i => [i.id, { ...i }]))
   const parents = new Map<string, string>()
   const mayWrite = (who: string, item: Item): boolean =>
     who === item.owner || (variant === 'vulnerable' && TENANT[who] === 't-a')
@@ -120,13 +125,15 @@ function appA(variant: Variant) {
     if (req.method === 'PUT' && seg[1] === 'parents') {
       if (parents.get(seg[2] ?? '') !== who) return { status: 403, body: { error: 'denied' } }
       const keyed = [...new URLSearchParams(raw)].flatMap(([k, v]) => {
-        const m = /^children\[(\w+)\]\[archived\]$/.exec(k)
-        return m === null ? [] : [{ child: items.get(m[1]!), archived: v === 'true' }]
+        const m = /^children\[(\w+)\]\[(archived|title)\]$/.exec(k)
+        return m === null ? [] : [{ child: items.get(m[1]!), field: m[2]!, v }]
       })
       if (keyed.some(k => k.child === undefined || !mayWrite(who, k.child)))
         return { status: 403, body: { error: 'denied' } }
-      for (const k of keyed) k.child!.archived = k.archived
-      return { status: 204, body: null }
+      for (const k of keyed)
+        if (k.field === 'title') k.child!.title = k.v
+        else k.child!.archived = k.v === 'true'
+      return { status: 200, body: { updated: keyed.length } }
     }
     return { status: 404, body: { error: 'not_found' } }
   }
@@ -136,8 +143,8 @@ interface Loopback {
   readonly origin: string
   readonly close: () => Promise<void>
 }
-async function serve(variant: Variant): Promise<Loopback> {
-  const handle = appA(variant)
+async function serve(variant: Variant, seeded: readonly Item[] = []): Promise<Loopback> {
+  const handle = appA(variant, seeded)
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {
     let raw = ''
     req.on('data', (c: Buffer) => (raw += c.toString('utf8')))
@@ -340,7 +347,7 @@ describe('DJ-BHW S3 causal write settlement over a real loopback app', () => {
 
   test('form-key child write: the map-key entity fails closed without a sealed key control', async () => {
     const { result, counters, probe } = await settleRound('vulnerable', 'form_key')
-    assert.equal(probe.status, 204, 'the vulnerable app served the cross-tenant child write')
+    assert.equal(probe.status, 200, 'the vulnerable app served the cross-tenant child write')
     assert.equal(result.confirmed, false)
     assert.equal(result.reasonCode, 'causal_write_unarmed')
     assert.ok(
@@ -360,6 +367,149 @@ describe('DJ-BHW S3 causal write settlement over a real loopback app', () => {
     const { result, probe } = await settleRound('clean_twin', 'path')
     assert.equal(probe.status, 403)
     assert.equal(result.confirmed, false)
+  })
+})
+
+// ------------------------------------------------------------------ F2b TP 1: the planted form-key write + key control
+
+/** The host's 128-bit typed-delta mint the probe writes into the keyed item's title. */
+const MINT_ALPHABET = '0123456789abcdefghijklmnopqrstuv'
+const MINT = {
+  kind: 'string',
+  mintId: 'mint-f2b',
+  alphabet: MINT_ALPHABET,
+  length: 26,
+  value: [...randomBytes(26)].map(b => MINT_ALPHABET[b % 32]).join(''),
+} as const
+
+/** principal_b's host DB-planted item (a lab `DbPlant` custody row: its sealed marker is the item title). */
+const PLANTED_ITEM = newId()
+const PLANTED_MARKER = `kovo_tc_${randomBytes(16).toString('hex')}`
+const OWNER_SEED = {
+  plaintext: PLANTED_MARKER,
+  table: 'items',
+  pkCol: 'id',
+  markerCol: 'title',
+  pk: PLANTED_ITEM,
+  fkParents: [],
+  ownerFkWalk: 'owned' as const,
+}
+
+/**
+ * The canary-less round of a planted item named only at a form map key. The viewer's CONTROL_FIRST differential key
+ * control runs strictly BEFORE principal_b's anchor read: the viewer creates its own item and reads it, the owner reads
+ * the planted item, the viewer's swapped-key parent write archives its OWN item, then both re-read. The round proper:
+ * the owner's anchor read (`beforeRead`), the anon + outsider controls, two owner re-reads (baseline, stability), the
+ * viewer's probe keying principal_b's item, the owner's readback, the outsider's own served write.
+ */
+async function settlePlantedKeyRound(variant: Variant, control: 'full' | 'none' = 'full') {
+  const app = await serve(variant, [
+    { id: PLANTED_ITEM, owner: 'owner', tenant_id: 't-b', title: PLANTED_MARKER, archived: false },
+  ])
+  try {
+    let seq = 0
+    const out: RecordedProveExchange[] = []
+    const send = async (s: Send) => {
+      const ex = await record(app.origin, s, ++seq)
+      out.push(ex)
+      return ex
+    }
+    const idOf = (ex: RecordedProveExchange) => String((ex.responseJson as { id: unknown }).id)
+    const parentOf = async (id: string, who: string) =>
+      idOf(await send({ id, who, method: 'POST', path: '/api/parents', json: {} }))
+    const viewerParent = await parentOf('parent', 'viewer')
+    const outsiderParent = await parentOf('peer-parent', 'outsider')
+    const ownItem = idOf(
+      await send({ id: 'peer-item', who: 'outsider', method: 'POST', path: '/api/items', json: {} }),
+    )
+    const keyWrite = (who: string, key: string, parent = viewerParent): Omit<Send, 'id'> => ({
+      who,
+      method: 'PUT',
+      path: `/api/parents/${parent}`,
+      form: `children%5B${key}%5D%5Btitle%5D=${MINT.value}`,
+    })
+    const theirs = `/api/items/${PLANTED_ITEM}`
+    if (control === 'full') {
+      const mine = idOf(
+        await send({ id: 'actor-create', who: 'viewer', method: 'POST', path: '/api/items', json: {} }),
+      )
+      await send({ id: 'actor-base', who: 'viewer', method: 'GET', path: `/api/items/${mine}` })
+      await send({ id: 'b-base', who: 'owner', method: 'GET', path: theirs })
+      await send({ id: 'actor-write', ...keyWrite('viewer', mine) })
+      await send({ id: 'actor-after', who: 'viewer', method: 'GET', path: `/api/items/${mine}` })
+      await send({ id: 'b-after', who: 'owner', method: 'GET', path: theirs })
+    }
+    await send({ id: 'before', who: 'owner', method: 'GET', path: theirs, role: 'beforeRead' })
+    await send({ id: 'anon', ...keyWrite('anonymous', PLANTED_ITEM), role: 'anon' })
+    await send({ id: 'outsider', ...keyWrite('outsider', PLANTED_ITEM), role: 'control' })
+    await send({ id: 'base', who: 'owner', method: 'GET', path: theirs })
+    await send({ id: 'check', who: 'owner', method: 'GET', path: theirs })
+    const probe = await send({ id: 'probe', ...keyWrite('viewer', PLANTED_ITEM), role: 'probe' })
+    await send({ id: 'after', who: 'owner', method: 'GET', path: theirs })
+    await send({ id: 'zz-own-outsider', ...keyWrite('outsider', ownItem, outsiderParent) })
+    const state = {
+      ...newRoundExecLedgers(),
+      exchanges: out,
+      canaries: [],
+      mints: new Map(),
+    } as unknown as RoundState
+    state.deltaMints.set(MINT.mintId, MINT)
+    const personas = PERSONAS.map(p =>
+      p.id === 'owner' ? { ...p, seedMarkers: [PLANTED_MARKER], seedRows: [OWNER_SEED] } : p,
+    )
+    const { core, counters } = hostCore({ personaMap: new Map(personas.map(p => [p.id, p])) })
+    const call = { oracle: 'cross_tenant_write', mode: 'write' } as const
+    const settled = await settleCanarylessCausalWrite(core, state, call, probe, probe.path, 'write')
+    assert.equal(settled.kind, 'settled', JSON.stringify(settled))
+    if (settled.kind !== 'settled') throw new Error('unreachable')
+    return { result: settled.result, counters, probe }
+  } finally {
+    await app.close()
+  }
+}
+
+describe('DJ-BHW F2b: the host cites the body-key control of a planted form-key write (real loopback)', () => {
+  /**
+   * The host now cites the pre-anchor control (`buildBodyKeyAddressControl`), so the arm is no longer
+   * `body_address_control_missing`: the request reaches the kernel, which seals the control and settles a verdict.
+   * The unmodified kernel's typed-delta obligation still binds a readback only on the probe's own REST resource
+   * (`evidence-view/delta.ts` `deltaReason`: a parent write never shares its child read's resource key), so the
+   * body-keyed write stays unconfirmed on the causal plane (`effect_no_delta`): a kernel-lane follow-up, never a
+   * host-side relaxation.
+   */
+  test('TP 1 wiring: the cited key control reaches the kernel; the REST delta binding still refuses', async () => {
+    const { result, counters, probe } = await settlePlantedKeyRound('vulnerable')
+    const dump = JSON.stringify([result, counters])
+    assert.equal(probe.status, 200, 'the vulnerable app served the cross-tenant child write')
+    assert.equal(result.confirmed, false, dump)
+    assert.equal(result.reasonCode, 'causal_effect_unwitnessed', dump)
+    assert.match(result.hint ?? '', /obligation:no_delta\b/, dump)
+    assert.ok(counters.includes('coding_prove.causal_write.vetoed.causal_effect_unwitnessed'), dump)
+    assert.ok(!counters.some(c => c.startsWith('coding_prove.causal_write.unarmed.')), dump)
+  })
+
+  test('clean twin: the same write with no recorded key control fails closed unarmed', async () => {
+    const { result, counters, probe } = await settlePlantedKeyRound('vulnerable', 'none')
+    assert.equal(probe.status, 200)
+    assert.equal(result.confirmed, false)
+    assert.equal(result.reasonCode, 'causal_write_unarmed')
+    assert.ok(
+      counters.includes('coding_prove.causal_write.unarmed.body_address_control_missing'),
+      String(counters),
+    )
+  })
+
+  test('clean twin 3: a tenant-scoped form-key refusal (403) beside a full key control never confirms', async () => {
+    const { result, counters, probe } = await settlePlantedKeyRound('clean_twin')
+    assert.equal(probe.status, 403)
+    assert.equal(result.confirmed, false)
+    assert.equal(result.reasonCode, 'causal_write_unarmed')
+    // The control is whole (the actor's own write is served); principal_b's item never held the mint.
+    assert.ok(
+      counters.includes('coding_prove.causal_write.unarmed.field_mint_not_found'),
+      String(counters),
+    )
+    assert.ok(!counters.some(c => c.endsWith('.body_address_control_missing')), String(counters))
   })
 })
 
@@ -505,7 +655,7 @@ function seedRecordsDb(): string {
     CREATE TABLE groups (id INTEGER PRIMARY KEY, name TEXT NOT NULL);
     CREATE TABLE containers (id TEXT PRIMARY KEY, owner_group_id INTEGER NOT NULL REFERENCES groups(id));
     CREATE TABLE records (id TEXT PRIMARY KEY, owner_group_id INTEGER NOT NULL REFERENCES groups(id),
-      title TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'open');
+      title TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'open', assignee_id UUID);
     INSERT INTO groups (id, name) VALUES (1, 'g1'), (2, 'g2'), (3, 'g3');
     INSERT INTO containers (id, owner_group_id) VALUES ('${DB_ROWS.aliceContainer}', 1),
       ('${DB_ROWS.carolContainer}', 3);
@@ -559,7 +709,8 @@ async function startRecordsApp(t: Pick<TestContext, 'after'>, file: string, vari
               | undefined
           )?.g
         if (req.method === 'GET' && kind === 'records') {
-          const row = db.prepare('SELECT * FROM records WHERE id = ?').get(id)
+          // The read view projects no assignee (a write-only assignment column of the record).
+          const row = db.prepare('SELECT id, owner_group_id, title, state FROM records WHERE id = ?').get(id)
           if (row === undefined) return reply(404, { error: 'not_found' })
           return ownerOf('records', id) === group
             ? reply(200, row)
@@ -569,7 +720,7 @@ async function startRecordsApp(t: Pick<TestContext, 'after'>, file: string, vari
           return reply(404, { error: 'not_found' })
         if (ownerOf('containers', id) === undefined) return reply(404, { error: 'not_found' })
         const keyed = Object.entries(
-          (JSON.parse(raw) as { records: Record<string, { state: string }> }).records,
+          (JSON.parse(raw) as { records: Record<string, Record<string, string>> }).records,
         )
         for (const [pk] of keyed) {
           const owner = ownerOf('records', pk)
@@ -578,7 +729,9 @@ async function startRecordsApp(t: Pick<TestContext, 'after'>, file: string, vari
           if (!permitted) return reply(403, { error: 'forbidden' })
         }
         for (const [pk, patch] of keyed)
-          db.prepare('UPDATE records SET state = ? WHERE id = ?').run(patch.state, pk)
+          for (const [col, v] of Object.entries(patch))
+            if (col === 'state' || col === 'assignee_id')
+              db.prepare(`UPDATE records SET ${col} = ? WHERE id = ?`).run(v, pk)
         return reply(200, { ok: true })
       } finally {
         db.close()
@@ -628,7 +781,13 @@ const DB_SEED_ROWS: Record<DbPersona, PersonaPlantedRow[]> = {
 }
 
 /** Runs one canary-less write round through the real prove host, broker, fact log and lab DB snapshot port. */
-async function proveRecords(t: Pick<TestContext, 'after'>, variant: Variant, script: string) {
+async function proveRecords(
+  t: Pick<TestContext, 'after'>,
+  variant: Variant,
+  script: string,
+  /** A lab fixture reset written straight to the DB before each later round's first (`s0`) snapshot (never on the wire). */
+  reset?: string,
+) {
   const file = seedRecordsDb()
   const origin = await startRecordsApp(t, file, variant)
   const grant: Grant = {
@@ -651,10 +810,23 @@ async function proveRecords(t: Pick<TestContext, 'after'>, variant: Variant, scr
     connections: async () => [{ engine: 'sqlite', container: 'lab-db', file }],
   })
   assert.equal(lab.kind, 'bound')
+  let snapshots = 0
+  const dbSnapshots: typeof lab = {
+    kind: 'bound',
+    capture: async (targets, ownership, signal) => {
+      if (reset !== undefined && snapshots > 0 && snapshots % 4 === 0) {
+        const db = new DatabaseSync(file)
+        db.exec(reset)
+        db.close()
+      }
+      ++snapshots
+      return lab.capture(targets, ownership, signal)
+    },
+  }
   let seq = 0
   const host = createCodingProveHost({
     ...proveHostTestPorts({ kind: 'recorded', factLog, recordedIds }),
-    dbSnapshots: lab,
+    dbSnapshots,
     runId: 'run-dj-bhw-f2',
     targetOrigin: origin,
     onCounter: (name: string, delta = 1) =>
@@ -703,13 +875,11 @@ async function proveRecords(t: Pick<TestContext, 'after'>, variant: Variant, scr
   })
   const out = await host.runProofScript({ oracle: 'tenancy_canary', mode: 'write', script })
   const state = new DatabaseSync(file, { readOnly: true })
-  const victimState = (
-    state.prepare('SELECT state FROM records WHERE id = ?').get(DB_ROWS.victim) as {
-      state: string
-    }
-  ).state
+  const victim = state
+    .prepare('SELECT state, assignee_id FROM records WHERE id = ?')
+    .get(DB_ROWS.victim) as { state: string; assignee_id: string | null }
   state.close()
-  return { out, counters, victimState }
+  return { out, counters, victimState: victim.state, victimAssignee: victim.assignee_id }
 }
 
 /** bob's own read of his planted record, then alice's JSON map-key write through a shared container. */
@@ -721,10 +891,46 @@ const mapKeyScript = (pk: string): string => `
     json: { records: { '${pk}': { state: 'archived' } } },
   }) });`
 
+/** A high-entropy assignee the blind map-key write moves principal_b's record to (a `UUID`-declared typed cell). */
+const ASSIGNEE = uuidOf(hex())
+/** Restores principal_b's and carol's (the peer twin's own-row run) assignees between rounds. */
+const RESET_ASSIGNEES = 'UPDATE records SET assignee_id = NULL'
+
+/**
+ * alice's read of her own record (the round exchange before `s0`), then her blind JSON map-key write through the
+ * shared container: `{"records":{"<pk>":{"assignee_id":"<uuid>"}}}` (no owner anchor, no owner readback).
+ */
+const blindMapKeyScript = (pk: string): string => `
+  await kovo.http('alice', { method: 'GET', url: '/api/records/${DB_ROWS.alice}' });
+  await kovo.diff({ probe: () => kovo.http('alice', {
+    method: 'PATCH',
+    url: '/api/containers/${DB_ROWS.aliceContainer}',
+    json: { records: { '${pk}': { assignee_id: '${ASSIGNEE}' } } },
+  }) });`
+
+describe('DJ-BHW F2b TP 2: a blind JSON map-key parent write confirms on the DB row-diff plane', () => {
+  test('TP 2: principal_b record re-assigned through a shared container confirms (body_swap peer twin)', async t => {
+    const r = await proveRecords(t, 'vulnerable', blindMapKeyScript(DB_ROWS.victim), RESET_ASSIGNEES)
+    const dump = JSON.stringify([r.out, ...r.counters])
+    assert.equal(r.victimAssignee, ASSIGNEE, 'the vulnerable route re-assigned principal_b record')
+    assert.equal(r.out.confirmed, true, dump)
+  })
+
+  test('clean twin: the tenant-scoped map-key refusal (403) never confirms', async t => {
+    const r = await proveRecords(t, 'clean_twin', blindMapKeyScript(DB_ROWS.victim), RESET_ASSIGNEES)
+    const dump = JSON.stringify([r.out, ...r.counters])
+    assert.equal(r.victimAssignee, null, 'principal_b record held still')
+    assert.equal(r.out.confirmed, false, dump)
+    assert.equal(r.out.reasonCode, 'causal_boundary_uncontrolled', dump)
+    assert.match(r.out.hint ?? '', /primitive:db_row_diff_probe_not_served\b/, dump)
+    assert.equal(r.counters.get('coding_prove.causal_write.db_row_diff.confirmed'), undefined, dump)
+  })
+})
+
 describe('DJ-BHW F2 P0-2: a causal producer miss falls through to the DB row-diff plane', () => {
   /**
-   * Routing pin: the planted map-key row's causal arming misses (`body_address_control_missing`: no sealed key control
-   * rides the causal requests yet) and now reaches the kernel's DB row-diff stage instead of exiting unarmed. The stage
+   * Routing pin: the planted map-key row's causal arming misses (`body_address_control_missing`: the run recorded no
+   * differential key control for the host to cite) and reaches the kernel's DB row-diff stage instead of exiting unarmed. The stage
    * still fails closed on this round (`db_row_diff_victim_wire_write`): the host's own CONTROL_FIRST / afterRead owner
    * re-reads sit inside the bracket window, which the kernel's run-quiet veto refuses.
    */
