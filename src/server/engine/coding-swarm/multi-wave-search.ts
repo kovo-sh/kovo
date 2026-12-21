@@ -10,9 +10,10 @@
  * on its first turn.
  *
  * No wave count, turn or phase cap: the search ends only on the run's own stop (budget / window / abort), an empty
- * residual frontier, a Root exit without an accepted finish, or the structural progress invariant (a wave that
- * shrank no residual frontier and added no confirmation gets no successor: the frontier is finite, so an unbounded
- * budget with no deadline still terminates).
+ * residual frontier, a Root exit without an accepted finish, or the progress invariant (`waveProgressed`): wave 1's
+ * non-empty residual frontier is work it discovered or left open for wave 2; a later wave gets a successor only when
+ * it added a confirmation, shrank the residual frontier or surfaced new unproved live-2xx ops (a rejected prove is
+ * activity, not progress: counting it would relaunch waves until the run's own stop).
  */
 import type { TerminalDisposition } from '../../core/ports/kovo-scan-runtime.ts'
 import type { ProofProximityFacts } from './proof-proximity.ts'
@@ -71,6 +72,20 @@ export type WaveDecision =
 export const waveWorkerId = (rootId: string, wave: number): string =>
   wave === 1 ? rootId : `${rootId}.w${wave}`
 
+/**
+ * Did wave `finishedWave` progress? Wave 1 opens before any exploration, so its non-empty residual frontier (checked
+ * by the caller) is progress. A later wave progressed iff it added a confirmation, shrank the residual frontier, or
+ * surfaced new unproved live-2xx ops.
+ */
+function waveProgressed(finishedWave: number, start: WaveSnapshot, end: WaveSnapshot): boolean {
+  if (finishedWave === 1) return residualTotal(end.residual) > 0
+  return (
+    end.confirmed > start.confirmed ||
+    residualTotal(end.residual) < residualTotal(start.residual) ||
+    end.residual.unprovedLive2xxOps > start.residual.unprovedLive2xxOps
+  )
+}
+
 /** Pure next-wave decision at the end of wave `finishedWave` (its `start` and `end` snapshots). */
 export function nextWaveDecision(i: {
   readonly rootId: string
@@ -87,9 +102,7 @@ export function nextWaveDecision(i: {
   if (end.budgetLeftUsd !== null && !(end.budgetLeftUsd > 0)) return settle('budget_spent')
   if (end.secondsLeft !== null && !(end.secondsLeft > 0)) return settle('window_spent')
   if (residualTotal(end.residual) === 0) return settle('frontier_empty')
-  const progressed =
-    residualTotal(end.residual) < residualTotal(start.residual) || end.confirmed > start.confirmed
-  if (!progressed) return settle('no_progress')
+  if (!waveProgressed(i.finishedWave, start, end)) return settle('no_progress')
   const wave = i.finishedWave + 1
   return { kind: 'launch', wave, workerId: waveWorkerId(i.rootId, wave) }
 }
