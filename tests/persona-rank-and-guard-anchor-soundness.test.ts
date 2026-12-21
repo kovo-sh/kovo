@@ -17,6 +17,7 @@ import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-h
 import type { ProveGuardAnchorPort } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { createPersonaRankPort, rankRole } from '../src/server/core/auth/persona-rank.ts'
 import type { ProofScriptInput } from '../src/server/core/ports/kovo-scan-runtime.ts'
+import { createSeamSend } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
 
 const disposers: Array<() => Promise<void> | void> = []
 after(async () => {
@@ -182,12 +183,27 @@ describe('intra_tenant_rbac named guard anchors (prove host over a stubbed guard
       },
     })
     disposers.push(() => rt.dispose())
+    // The production prove host sends through the seam's `proveSend` (`isolated_prove` custody): the agent's shared
+    // `broker.send` is a `shared_explore` hop whose destructive local-lab write the recon guard refuses.
+    const { proveSend } = createSeamSend(
+      {
+        runId: rt.runId,
+        seam: rt.cell.seam,
+        counters: new Map(),
+        refusals: new Map(),
+        visited: new Set(),
+        bump: () => {},
+      },
+      new Map(rt.personas.map(p => [p.id, p.tenant ?? null] as const)),
+      () => {},
+      rt.cell.seam.v9Transport!,
+    )
     const host = createCodingProveHost({
       ...proveHostTestPorts(),
       guardAnchors: GUARD_PORT,
       runId: 'persona-rank-guard-anchor',
       targetOrigin: origin,
-      send: rt.broker.send,
+      send: proveSend,
       personas: rt.personas.map(p => ({ ...p, routingHeaders: {} })),
     })
     const prove = (input: Omit<ProofScriptInput, 'oracle'>) =>
