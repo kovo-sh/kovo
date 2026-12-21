@@ -14,7 +14,11 @@ import { extractStaticSdlRoutes } from '../src/server/discovery/providers/phase0
 import { parseGraphqlSdlOperations } from '../src/server/discovery/route-ir/graphql-sdl.ts'
 
 const rootOps = (sdl: string): Array<{ type: string; field: string; line: number }> =>
-  parseGraphqlSdlOperations(sdl, 'schema.gql').map(({ type, field, line }) => ({ type, field, line }))
+  parseGraphqlSdlOperations(sdl, 'schema.gql').map(({ type, field, line }) => ({
+    type,
+    field,
+    line,
+  }))
 
 const EMITTED_SCHEMA = [
   '# ------------------------------------------------------',
@@ -96,7 +100,10 @@ test('repeated SDL root fields keep the first declaration only', t => {
   mkdirSync(join(dir, 'app-a'), { recursive: true })
   const sdl = 'type Query {\n  me: User\n}\nextend type Query {\n  me: User\n  other: User\n}\n'
   writeFileSync(join(dir, 'app-a', 'schema.graphql'), sdl, 'utf8')
-  const ops = extractStaticSdlRoutes(dir).routes.map(r => [r.pathTemplate, r.codeLocation.startLine])
+  const ops = extractStaticSdlRoutes(dir).routes.map(r => [
+    r.pathTemplate,
+    r.codeLocation.startLine,
+  ])
   assert.deepEqual(ops, [
     ['/graphql', 1],
     ['/graphql#gql:query:me', 2],

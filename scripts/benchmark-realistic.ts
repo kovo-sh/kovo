@@ -144,9 +144,6 @@ export {
 export async function runCell(args: RealisticArgs, app: AppName, seed: number, log: (line: string) => void): Promise<CellResult> {
   const startedAt = nowMs()
   const slug = cellSlug(app, seed, args.mode)
-  // The deterministic engine reads the switch from the environment (same mechanism as
-  // KOVO_DETERMINISTIC_ENGINE). Record the effective value in cell meta and scorecard JSON.
-  else process.env.KOVO_CONVENTIONAL_WORDLIST = '0'
   const cellCount = cellKeys(args).length
   // --no-llm must never inherit a model-enabled data dir: use an isolated deterministic store.
   // --synth likewise needs a fresh data dir whose only profile is the ephemeral loopback Synth-LLM.

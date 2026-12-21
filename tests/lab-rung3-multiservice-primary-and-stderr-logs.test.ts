@@ -124,7 +124,10 @@ describe('multi-service primary selection is structural (no image / port / name 
       '',
     ].join('\n')
     assert.equal(stack(yaml).primaryService.name, 'db')
-    const pinned = resolveLabStackServices({ labConfig: { enabled: true, internalPort: 6379 }, composeYaml: yaml })
+    const pinned = resolveLabStackServices({
+      labConfig: { enabled: true, internalPort: 6379 },
+      composeYaml: yaml,
+    })
     assert.equal(pinned.primaryService.name, 'cache')
   })
 })

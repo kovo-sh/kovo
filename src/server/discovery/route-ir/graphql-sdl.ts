@@ -93,7 +93,8 @@ export function parseGraphqlSdlOperations(text: string, file: string): GraphqlSd
     if (ch === '\n') line += 1
     if (isNameStart(ch)) {
       const word = readName()
-      if (prevWord === 'type' && ROOT_TYPES.has(word)) pendingRoot = word as GraphqlSdlOperation['type']
+      if (prevWord === 'type' && ROOT_TYPES.has(word))
+        pendingRoot = word as GraphqlSdlOperation['type']
       else if (DEFINITION_KEYWORDS.has(word)) pendingRoot = undefined
       prevWord = word
       continue

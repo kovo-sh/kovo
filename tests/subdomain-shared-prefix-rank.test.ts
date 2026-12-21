@@ -25,7 +25,11 @@ test('100 CT hosts: shallow hosts outrank deeper ones under the 80-host cap, ind
   const kept = rankAndCapCandidates(hosts, APEX, 80)
   assert.equal(kept.length, 80)
   for (const h of deep) assert.ok(!kept.includes(h), `${h} ranks below every one-label host`)
-  assert.equal(subdomainPrefixScore('graphql'), subdomainPrefixScore('zz'), 'no first-label vocabulary')
+  assert.equal(
+    subdomainPrefixScore('graphql'),
+    subdomainPrefixScore('zz'),
+    'no first-label vocabulary',
+  )
   assert.ok(subdomainPrefixScore('a') > subdomainPrefixScore('a.b'))
 })
 

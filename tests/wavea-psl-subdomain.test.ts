@@ -325,13 +325,13 @@ test('canonical PSL-backed registrableApex and rankScopeAssets handle .co.uk, .c
   const ranked = rankScopeAssets(candidates, ['https://app.acme.co.uk'])
   const ids = ranked.map(r => r.asset.id)
 
-  // Seed first, then exact apex, then Tier-1 api (depth 1), then deep Tier-1 v2.api (depth 2) / Tier-2 staging,
-  // then noisy sprawl, and foreign/third-party last
+  // Seed first, then exact apex, then one-label hosts (shortest first), then deeper hosts (structural depth only, no
+  // first-label vocabulary), and foreign/third-party last
   assert.equal(ids[0], 'c-seed')
   assert.equal(ids[1], 'c-apex')
   assert.equal(ids[2], 'c-api')
   assert.ok(ids.indexOf('c-api') < ids.indexOf('c-deep'), 'shallow api.acme.co.uk must outrank nested v2.api.acme.co.uk')
-  assert.ok(ids.indexOf('c-staging') < ids.indexOf('c-sprawl'), 'staging must outrank pr-42 preview sprawl')
+  assert.ok(ids.indexOf('c-staging') < ids.indexOf('c-deep'), 'one-label staging must outrank nested v2.api')
   assert.ok(ids.indexOf('c-sprawl') < ids.indexOf('c-3p'), 'first-party sprawl must outrank third-party CNAME')
 
   // Verify PSL-relative depth parity between .co.uk and .com

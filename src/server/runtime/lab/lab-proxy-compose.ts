@@ -315,7 +315,8 @@ export function assertLabNamedVolumesUnshared(services: readonly LabServiceSpec[
 
 /** A service that declares an HTTP surface: a pinned health path or a compose healthcheck that probes an HTTP URL. */
 const declaresHttpSurface = (service: LabServiceSpec): boolean =>
-  service.healthPath !== undefined || deriveHealthPathFromHealthcheck(service.healthcheck) !== undefined
+  service.healthPath !== undefined ||
+  deriveHealthPathFromHealthcheck(service.healthcheck) !== undefined
 
 /**
  * Structural primary-service choice (no image, port or service-name tables): the only service, else the one listening
