@@ -33,8 +33,10 @@ export interface WorkerPrefixFork {
 }
 
 /** The frozen head of a provider request: its leading system message (the run-constant worker system prompt). */
-const requestHeadOf = (messages: readonly SwarmLlmMessage[]): readonly ContextMessage[] =>
-  messages.slice(0, 1).map(m => ({ role: m.role, content: m.content ?? '' }))
+function requestHeadOf(messages: readonly SwarmLlmMessage[]): readonly ContextMessage[] {
+  const head = messages[0]
+  return head === undefined ? [] : [{ role: head.role, content: head.content ?? '' }]
+}
 
 /**
  * Verify one sibling request head over the group's KV prefix through `guard` (one branch key per group, `turn` = the
