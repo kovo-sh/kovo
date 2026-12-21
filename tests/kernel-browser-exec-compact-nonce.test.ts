@@ -166,13 +166,17 @@ describe('browser_exec compact nonce through the causal parity gate (@kernel)', 
     ],
   }).exchanges
   assert.ok(frameLoad)
+  // A reflected probe: its clean twin is a second visit of the same page (its own sealed document load id).
+  const twinLoad = { ...frameLoad, exchangeId: 'ex-0' }
+  const loads = { frameLoad: frameLoad.exchangeId, twinLoad: twinLoad.exchangeId }
   const gate = (nonce: string, channel: string, mintedByHost: boolean) => {
-    const c = browserSinkCustody(ORIGIN, '/search', { kind: 'reflected' })
+    const c = browserSinkCustody(ORIGIN, '/search', loads, { kind: 'reflected' })
     const probe = {
       ...c.probe,
       witnesses: c.probe.witnesses.map(w => ({ ...w, nonce, context: channel })),
     }
-    const r = browserSinkGate({ ...c, mint: { nonce, mintedByHost }, probe }, frameLoad, null)
+    const custody = { ...c, mint: { nonce, mintedByHost }, probe }
+    const r = browserSinkGate(custody, { frameLoad, twinLoad, write: null })
     return r === null ? 'admitted' : r.unsat.reason
   }
 

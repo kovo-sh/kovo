@@ -38,7 +38,7 @@ import {
 import type { ProveOobCallback } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { withPeerSelfSuccess } from './helpers/peer-forgery-plane.ts'
 import { imdsTierCustody } from './helpers/oob-imds-tier-custody.ts'
-import { browserSinkCustody } from './helpers/browser-sink-custody.ts'
+import { browserSinkCustody, SINK_NONCE } from './helpers/browser-sink-custody.ts'
 
 const RUN = 'run-c100-canary-128b'
 const HEX_DIGITS = TYPED_STATE_DELTA_ENTROPY_BAR_BITS / 4
@@ -373,7 +373,8 @@ const patchNote = (who: string, status: number): Raw => ({
   method: 'PATCH',
   pathAndQuery: NOTE,
   requestHeaders: { ...plane(who), 'content-type': 'application/json' },
-  requestBody: JSON.stringify({ code: MINT }),
+  // c60-79499b0bb3: every write plants the host sink nonce beside the delta mint (the nonce the witness fires).
+  requestBody: JSON.stringify({ code: MINT, note: SINK_NONCE }),
   ...jsonRes(status, status === 200 ? { id: 'n-1', code: MINT } : { error: 'denied' }),
 })
 
@@ -455,7 +456,7 @@ function browserEvidence(frame: 'app_origin' | 'opaque_origin') {
       runtimeOrigin: APP,
       cleanTwin: { kind: 'silent', frameLoad: 'ex-3' },
     },
-    sinkCustody: browserSinkCustody(APP, '/notes/n-1'),
+    sinkCustody: browserSinkCustody(APP, '/notes/n-1', { frameLoad: 'ex-7', twinLoad: 'ex-3' }),
     premises: [],
   }
   return { p, spec, e }

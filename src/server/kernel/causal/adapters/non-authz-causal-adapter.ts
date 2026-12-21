@@ -319,13 +319,13 @@ const CLEAN_TWIN = all(
   ),
 )
 
-/** P2-2A6: runtime origin and silent clean twin of an app-origin execution (each only vetoes). */
+/** P2-2A6: runtime origin and silent clean twin of an app-origin execution (each only vetoes; else the sealed twin). */
 function executionGate(
   p: FactEvidenceProjection,
   probe: CustodyArm,
   frameLoad: CustodyArm,
   nonce: Extract<NonceDisposition, { readonly kind: 'settled_prior' }>,
-): CausalAdapterFail | null {
+): CausalAdapterFail | { readonly twin: CustodyArm } {
   const fam = 'browser_exec'
   const miss = (code: CausalRejectCode, reason: string, move: CausalAdapterMove) =>
     adapterMiss(code, fam, reason, move)
@@ -351,7 +351,9 @@ function executionGate(
     probe: probe.fact.exchangeId,
     frame: frameLoad.fact.exchangeId,
   }
-  return obligationGate(p, CLEAN_TWIN, { arms, groups: {} }, 'causal_boundary_uncontrolled')
+  return (
+    obligationGate(p, CLEAN_TWIN, { arms, groups: {} }, 'causal_boundary_uncontrolled') ?? { twin }
+  )
 }
 
 export function adaptBrowserExec<D extends BoundaryDimension>(
@@ -399,11 +401,10 @@ export function adaptBrowserExec<D extends BoundaryDimension>(
   // P2-2A6: judged on a discharged sink only, so every evaluator miss keeps its own typed reason.
   if (!r.ok) return r
   const load = e.frame.frameLoad
-  return (
-    executionGate(p, probe, load, e.nonce) ??
-    browserSinkGate(e.sinkCustody, load.fact, probe.fact) ??
-    r
-  )
+  const exec = executionGate(p, probe, load, e.nonce)
+  if (!('twin' in exec)) return exec
+  const write = { fact: probe.fact, carries: (t: string) => requestCarries(p, probe, t) }
+  return browserSinkGate(e.sinkCustody, { frameLoad: load.fact, twinLoad: exec.twin.fact, write }) ?? r
 }
 
 // ---- oob_custody ----

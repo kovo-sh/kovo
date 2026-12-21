@@ -42,7 +42,7 @@ import {
   KIS_CAUSAL_SCHEMA_VERSION,
 } from '../src/server/verify/replay/kis-causal-capsule.ts'
 import { imdsTierCustody } from './helpers/oob-imds-tier-custody.ts'
-import { browserSinkCustody } from './helpers/browser-sink-custody.ts'
+import { browserSinkCustody, SINK_NONCE } from './helpers/browser-sink-custody.ts'
 
 const kernel = createKernel()
 const ORIGIN = 'https://app.example.test'
@@ -125,7 +125,8 @@ const patchNote = (who: string | null, status: number): Raw => ({
   method: 'PATCH',
   pathAndQuery: NOTE,
   requestHeaders: { ...plane(who), 'content-type': 'application/json' },
-  requestBody: JSON.stringify({ code: MINT }),
+  // c60-79499b0bb3: every write plants the host sink nonce beside the delta mint (the nonce the witness fires).
+  requestBody: JSON.stringify({ code: MINT, note: SINK_NONCE }),
   ...jsonRes(status, status === 200 ? { id: 'n-1', code: MINT } : { error: 'denied' }),
 })
 const frameLoad = (who: string): Raw => ({
@@ -220,7 +221,7 @@ const browserExec = (frameBy = 'owner') =>
       runtimeOrigin: ORIGIN,
       cleanTwin: { kind: 'silent', frameLoad: CLEAN_TWIN },
     },
-    sinkCustody: browserSinkCustody(ORIGIN, '/notes/n-1'),
+    sinkCustody: browserSinkCustody(ORIGIN, '/notes/n-1', { frameLoad: id(6), twinLoad: CLEAN_TWIN }),
     premises: [],
   }) satisfies CausalProofRequest
 const intraBoundary = {

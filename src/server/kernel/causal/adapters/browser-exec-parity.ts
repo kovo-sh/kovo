@@ -11,7 +11,9 @@
  *    document), and one frame renders the probe page;
  *  - execution: reflected carries the nonce on the navigation, stored never does; clean twin installed, silent, inert;
  *  - stored writer: `low`, or `anon` whose sealed write carried zero broker credential atoms (never `privileged` /
- *    `undeclared`).
+ *    `undeclared`); the sealed write's request carries the witnessed sink nonce verbatim (`c60-79499b0bb3`);
+ *  - load binding: each navigation's host-recorded document load is the sealed arm cited for it (probe: the executing
+ *    frame load, twin: the clean-twin load), so the Playwright custody and the sealed arms describe one page visit.
  */
 import type { FactExchange } from '../../fact-graph/types.ts'
 import { pageOfHttpUrl, pageRoute } from '../../support/browser-page-route.ts'
@@ -38,6 +40,8 @@ export interface BrowserExecutingContext {
 /** One host-driven browser navigation with the sink binding (possibly) installed. */
 export interface BrowserNavigation {
   readonly navigationId: string
+  /** Host WireTap custody: the sealed exchange id of this navigation's top-level document load. */
+  readonly frameLoad: string
   readonly startedAtMs: number
   readonly endedAtMs: number
   readonly bindingInstalled: boolean
@@ -97,6 +101,7 @@ const uncontrolled = (reason: string) => miss('causal_boundary_uncontrolled', re
 const okMs = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v > 0
 const navShapeOk = (v: Partial<BrowserNavigation> | null): v is BrowserNavigation =>
   typeof v?.navigationId === 'string' &&
+  typeof v.frameLoad === 'string' &&
   okMs(v.startedAtMs) &&
   okMs(v.endedAtMs) &&
   v.endedAtMs >= v.startedAtMs &&
@@ -150,13 +155,25 @@ function contextGate(nav: BrowserNavigation, frameLoad: FactExchange): BrowserPa
   return onPage ? null : unwitnessed('executing_frame_off_page')
 }
 
+/** The sealed stored write and its sealed request planes' verbatim host-token test (target, header value, raw body). */
+export interface SealedSinkWrite {
+  readonly fact: FactExchange
+  readonly carries: (token: string) => boolean
+}
+
+/** The sealed arms the custody is judged against (`write`: stored only). */
+export interface SealedSinkArms {
+  readonly frameLoad: FactExchange
+  readonly twinLoad: FactExchange
+  readonly write: SealedSinkWrite | null
+}
+
 /** Broker custody attests the sealed write carried zero credential atoms and bound no persona. */
-const credentialFree = (write: FactExchange | null): boolean =>
-  write !== null &&
+const credentialFree = (write: FactExchange): boolean =>
   write.wireAuthCustody !== null &&
   write.wireAuthCustody.wireCredentialAtoms.length === 0 &&
   write.wireAuthCustody.hostPersonaBinding.kind === 'unbound'
-type WriterGate = (write: FactExchange | null) => BrowserParityFail | null
+type WriterGate = (write: FactExchange) => BrowserParityFail | null
 const undeclared: WriterGate = () => uncontrolled('xss_stored_writer_undeclared')
 /** Exhaustive host-declared writer privilege gate (a declared `low` or a wire-attested credential-free writer). */
 const WRITER_GATE: { readonly [K in BrowserWriterPrivilege]: WriterGate } = {
@@ -169,9 +186,9 @@ const WRITER_GATE: { readonly [K in BrowserWriterPrivilege]: WriterGate } = {
  * The execution arm's navigation payload and, stored only, the host-declared writer privilege. Only a stored execution
  * cites a sealed write (a reflected / DOM probe is the same principal's navigation, never a stored-write boundary).
  */
-function armGate(c: BrowserSinkCustody, write: FactExchange | null): BrowserParityFail | null {
+function armGate(c: BrowserSinkCustody, write: SealedSinkWrite | null): BrowserParityFail | null {
   const x: BrowserExecution = c.execution
-  if ((x.kind === 'stored') !== (write !== null))
+  if (x.kind !== 'stored' && write !== null)
     return miss('causal_spec_malformed', 'execution_write_mismatch')
   switch (x.kind) {
     case 'reflected':
@@ -179,23 +196,24 @@ function armGate(c: BrowserSinkCustody, write: FactExchange | null): BrowserPari
     case 'dom':
       return null
     case 'stored':
+      if (write === null) return miss('causal_spec_malformed', 'execution_write_mismatch')
       if (c.probe.carriesNonce) return unwitnessed('stored_render_carries_payload')
+      // c60-79499b0bb3: the witnessed nonce is the one the sealed write planted, never an unrelated host mint.
+      if (!write.carries(c.mint.nonce)) return unwitnessed('stored_write_lacks_sink_nonce')
       // A replayed capsule's unknown privilege reads as `undeclared` (own keys only: never a prototype member).
-      return (Object.hasOwn(WRITER_GATE, x.writer) ? WRITER_GATE[x.writer] : undeclared)(write)
+      return (Object.hasOwn(WRITER_GATE, x.writer) ? WRITER_GATE[x.writer] : undeclared)(write.fact)
     default:
       return assertNever(x)
   }
 }
 
 /**
- * Veto-only `browser_exec` sink custody gate over the probe's sealed executing frame load (and, stored, the sealed
- * write). `null` only when every legacy witness-model guard holds; the evaluator discharge still decides.
+ * Veto-only `browser_exec` sink custody gate over the probe's sealed executing frame load, the sealed clean-twin load
+ * (and, stored, the sealed write). `null` only when every legacy witness-model guard holds; the evaluator discharge still
+ * decides.
  */
-export function browserSinkGate(
-  c: BrowserSinkCustody,
-  frameLoad: FactExchange,
-  write: FactExchange | null,
-): BrowserParityFail | null {
+export function browserSinkGate(c: BrowserSinkCustody, arms: SealedSinkArms): BrowserParityFail | null {
+  const { frameLoad, twinLoad, write } = arms
   if (typeof c !== 'object' || c === null || typeof c.mint !== 'object' || c.mint === null)
     return unwitnessed('sink_custody_malformed')
   const tier = sinkNonceTier(c.mint.nonce)
@@ -206,6 +224,7 @@ export function browserSinkGate(
   const origin = normalizeHttpOrigin(frameLoad.origin)
   if (!navShapeOk(probe) || !navShapeOk(twin) || origin === null || typeof c.execution !== 'object')
     return unwitnessed('sink_custody_malformed')
+  if (probe.frameLoad !== frameLoad.exchangeId) return unwitnessed('probe_frame_load_unbound')
   if (!probe.bindingInstalled) return unwitnessed('probe_binding_absent')
   if (!probe.bindingInvoked || probe.witnesses.length === 0)
     return unwitnessed('binding_not_invoked')
@@ -219,9 +238,9 @@ export function browserSinkGate(
   if (twin.navigationId === probe.navigationId) return uncontrolled('clean_twin_not_independent')
   if (!twin.bindingInstalled) return uncontrolled('clean_twin_binding_absent')
   if (twin.carriesNonce) return uncontrolled('clean_twin_injected')
-  return twin.bindingInvoked || twin.witnesses.length !== 0
-    ? uncontrolled('clean_twin_fired')
-    : null
+  if (twin.bindingInvoked || twin.witnesses.length !== 0) return uncontrolled('clean_twin_fired')
+  // c60-79499b0bb3: the silent Playwright twin is the visit whose document load is the sealed clean-twin arm.
+  return twin.frameLoad === twinLoad.exchangeId ? null : uncontrolled('clean_twin_load_unbound')
 }
 
 /**
