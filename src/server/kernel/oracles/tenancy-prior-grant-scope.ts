@@ -399,7 +399,7 @@ function outsideGrantVetoes(
     (fp !== null && ex.credentialFingerprint === fp)
   )
     return true
-  if (inertOutsideHop(ex, f, ctx(), grantRedeemed)) return false
+  if (inertOutsideHop(ex, f, ctx())) return false
   if (normStr(ex.actorTenant) !== normStr(owner))
     return TPR.thirdPartyReachOf(ex, f, ctx()).kind === 'reaches'
   return grantReachesProof(ex, f, ctx())
