@@ -176,27 +176,25 @@ export function reviewerRouteConfig(env: NodeJS.ProcessEnv): ReviewerRouteConfig
 }
 
 /**
- * The error row fields of a replay child that ledgered no outcome for `reviewId`. Exit 0 without an outcome is the
- * typed `REPLAY_CHILD_NO_OUTCOME` fault (the child ran but never wrote this id's row: a wrong lane, never a review
- * result), replayable `transport_failed`; a non-zero exit is the child's own `review_failed`; a spawn / crash / kill
- * is transport.
+ * The error row fields of a replay child that ledgered no outcome for `reviewId`; every case is a replayable
+ * `transport_failed` fault, never a review outcome. Exit 0 without an outcome is the typed `REPLAY_CHILD_NO_OUTCOME`
+ * fault (the child ran but never wrote this id's row: a wrong lane). A non-zero exit without an outcome is a crash
+ * before the review ran (runPostMergeReview always ledgers its own outcome, so only an uncaught throw / import failure
+ * exit 1 or the range child's top-level catch exit 2 ends with no row). A spawn failure / signal / timeout is transport.
  */
 export function noOutcomeError(
   reviewId: string,
   exit: ChildExit,
 ): { readonly reason: string; readonly errorClass: ReviewErrorClass } {
   return foldInfraVerdict<number, { reason: string; errorClass: ReviewErrorClass }>(
-    childVerdict(exit, 'replay child', code => code),
+    childVerdict(exit, 'replay child', code => (code === 0 ? code : null)),
     {
-      conclusive: code =>
-        code === 0
-          ? {
-              reason: `REPLAY_CHILD_NO_OUTCOME id=${reviewId}: replay child exit 0 without an outcome for ${reviewId}`,
-              errorClass: 'transport_failed',
-            }
-          : { reason: `replay child exit ${code} without an outcome`, errorClass: 'review_failed' },
+      conclusive: () => ({
+        reason: `REPLAY_CHILD_NO_OUTCOME id=${reviewId}: replay child exit 0 without an outcome for ${reviewId}`,
+        errorClass: 'transport_failed',
+      }),
       inconclusive: (_fault, detail) => ({
-        reason: `${detail} without an outcome`,
+        reason: `${detail}: crashed before ledgering an outcome for ${reviewId}`,
         errorClass: 'transport_failed',
       }),
     },
