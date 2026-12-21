@@ -11,7 +11,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
-import { DEFAULT_SHARD_REQUEST, type ShardRequest } from '../scripts/lib/merge-batch-shard-request.mts'
+import {
+  DEFAULT_SHARD_REQUEST,
+  type ShardRequest,
+} from '../scripts/lib/merge-batch-shard-request.mts'
 import type { TipPlans } from '../scripts/lib/merge-tip-plan.mts'
 import type { ShardedGateRequest } from '../scripts/lib/remote-sharded-gate.mts'
 import { dataFileRoute } from '../scripts/lib/test-impact.ts'
@@ -33,12 +36,17 @@ import {
 const PIN = 'agents/r305-close-pin'
 const SCRIPTS = 'agents/train-scripts'
 const pinRoute = dataFileRoute('tests/parity/corpus/synthetic-member-union-pin.json')
-const SCRIPTS_TESTS = ['tests/merge-train-plans-append.test.ts', 'tests/merge-train-raw-git-widen.test.ts']
+/** The pin route's always-on parity set (empty when the path is not a kernel-metadata route: the first test fails). */
+const pinTests = pinRoute?.mode === 'kernel-metadata' ? pinRoute.tests : []
+const SCRIPTS_TESTS = [
+  'tests/merge-train-plans-append.test.ts',
+  'tests/merge-train-raw-git-widen.test.ts',
+]
 
 test('the pin path is a kernel-metadata route (the always-on parity set this lane scopes away)', () => {
   assert.equal(pinRoute?.mode, 'kernel-metadata')
-  assert.ok(pinRoute.tests.length > 0)
-  for (const f of SCRIPTS_TESTS) assert.ok(!pinRoute.tests.includes(f), f)
+  assert.ok(pinTests.length > 0)
+  for (const f of SCRIPTS_TESTS) assert.ok(!pinTests.includes(f), f)
 })
 
 /**
@@ -49,7 +57,10 @@ async function runPipeline(t: TestContext, select: SelectMember) {
   const stateDir = mkdtempSync(join(tmpdir(), 'kovo-spec-member-union-'))
   t.after(() => rmSync(stateDir, { recursive: true, force: true }))
   const logs: string[] = []
-  const claim = (branch: string): QueueClaim => ({ branch, sha: branch.length.toString(16).repeat(40) })
+  const claim = (branch: string): QueueClaim => ({
+    branch,
+    sha: branch.length.toString(16).repeat(40),
+  })
   const batches: QueueClaim[][] = [[claim('agents/head')], [claim(PIN), claim(SCRIPTS)]]
   const specGates: GateRequest[] = []
   const asked: string[] = []
@@ -127,7 +138,6 @@ const byMember =
     answers[at.member.name] ?? { kind: 'unavailable', reason: `no answer for ${at.member.name}` }
 
 test('spec-2 behind a pin member gates the union of the pin and scripts members own selections', async t => {
-  const pinTests = pinRoute!.tests
   const r = await runPipeline(
     t,
     byMember({
@@ -138,14 +148,23 @@ test('spec-2 behind a pin member gates the union of the pin and scripts members 
   assert.equal(r.specGates.length, 1, r.logs.join('\n'))
   const [spec] = r.specGates
   assert.deepEqual(spec!.branches, [PIN, SCRIPTS])
-  const want: ShardRequest = { kind: 'residual', files: [...new Set([...pinTests, ...SCRIPTS_TESTS])].sort() }
+  const want: ShardRequest = {
+    kind: 'residual',
+    files: [...new Set([...pinTests, ...SCRIPTS_TESTS])].sort(),
+  }
   assert.deepEqual(spec!.shardRequest, want)
   // Each member is planned against the gate's own base (the head candidate) and tip.
   const tip = `tip-agents/head+${PIN}+${SCRIPTS}`
-  assert.deepEqual(r.asked, [`${PIN}@tip-agents/head->${tip}`, `${SCRIPTS}@tip-agents/head->${tip}`])
+  assert.deepEqual(r.asked, [
+    `${PIN}@tip-agents/head->${tip}`,
+    `${SCRIPTS}@tip-agents/head->${tip}`,
+  ])
   const line = r.logs.find(l => l.startsWith('SPECULATIVE_MEMBER_UNION gate=2 '))
   assert.ok(line, r.logs.join('\n'))
-  assert.match(line, new RegExp(` members=${PIN}:${pinTests.length},${SCRIPTS}:${SCRIPTS_TESTS.length} `))
+  assert.match(
+    line,
+    new RegExp(` members=${PIN}:${pinTests.length},${SCRIPTS}:${SCRIPTS_TESTS.length} `),
+  )
   assert.match(line, new RegExp(` union=${want.files.length} request=residual$`))
 })
 
@@ -153,7 +172,10 @@ test('a FULL member falls back to the whole-diff selection (logged with the reas
   const r = await runPipeline(
     t,
     byMember({
-      [PIN]: { kind: 'full', reason: 'touches code/config path: scripts/worker-gate.sh (hard-protected)' },
+      [PIN]: {
+        kind: 'full',
+        reason: 'touches code/config path: scripts/worker-gate.sh (hard-protected)',
+      },
       [SCRIPTS]: { kind: 'selected', files: SCRIPTS_TESTS, absent: 0 },
     }),
   )
@@ -161,17 +183,31 @@ test('a FULL member falls back to the whole-diff selection (logged with the reas
   assert.deepEqual(r.specGates[0]!.shardRequest, DEFAULT_SHARD_REQUEST)
   const line = r.logs.find(l => l.startsWith('SPECULATIVE_MEMBER_UNION gate=2 '))
   assert.ok(line, r.logs.join('\n'))
-  assert.match(line, new RegExp(` members=${PIN}:FULL,${SCRIPTS}:2 request=default reason=member_full:${PIN} `))
+  assert.match(
+    line,
+    new RegExp(` members=${PIN}:FULL,${SCRIPTS}:2 request=default reason=member_full:${PIN} `),
+  )
 })
 
 test('an unplannable or throwing member falls back to the whole-diff selection', async () => {
-  const at = { k: 3, onSha: 'on', gateTip: 'tip', members: [{ name: PIN, sha: 'a' }, { name: SCRIPTS, sha: 'b' }] }
+  const at = {
+    k: 3,
+    onSha: 'on',
+    gateTip: 'tip',
+    members: [
+      { name: PIN, sha: 'a' },
+      { name: SCRIPTS, sha: 'b' },
+    ],
+  }
   for (const select of [
     byMember({ [PIN]: { kind: 'selected', files: SCRIPTS_TESTS, absent: 0 } }),
     async () => Promise.reject(new Error('plan worktree vanished')),
   ] satisfies SelectMember[]) {
     const logs: string[] = []
-    assert.deepEqual(await memberUnionRequest(at, select, l => void logs.push(l)), DEFAULT_SHARD_REQUEST)
+    assert.deepEqual(
+      await memberUnionRequest(at, select, l => void logs.push(l)),
+      DEFAULT_SHARD_REQUEST,
+    )
     assert.equal(logs.length, 1)
     assert.match(logs[0]!, /request=default reason=member_unavailable:/)
   }
@@ -181,9 +217,15 @@ test('a one-member batch and an empty union keep the whole-diff selection', asyn
   const logs: string[] = []
   const none: SelectMember = async () => ({ kind: 'selected', files: [], absent: 0 })
   const one = { k: 2, onSha: 'on', gateTip: 'tip', members: [{ name: SCRIPTS, sha: 'b' }] }
-  assert.deepEqual(await memberUnionRequest(one, none, l => void logs.push(l)), DEFAULT_SHARD_REQUEST)
+  assert.deepEqual(
+    await memberUnionRequest(one, none, l => void logs.push(l)),
+    DEFAULT_SHARD_REQUEST,
+  )
   const two = { ...one, members: [...one.members, { name: PIN, sha: 'a' }] }
-  assert.deepEqual(await memberUnionRequest(two, none, l => void logs.push(l)), DEFAULT_SHARD_REQUEST)
+  assert.deepEqual(
+    await memberUnionRequest(two, none, l => void logs.push(l)),
+    DEFAULT_SHARD_REQUEST,
+  )
   assert.match(logs[0]!, /members=1 request=default reason=single_member$/)
   assert.match(logs[1]!, /union=0 request=default reason=empty_union$/)
 })

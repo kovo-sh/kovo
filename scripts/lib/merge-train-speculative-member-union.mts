@@ -145,7 +145,11 @@ export function memberSelector(tipPlans: TipPlans, repo: string, baseRef: string
       case 'selected': {
         if (sel.lane === 'full') return { kind: 'full', reason: sel.reason }
         const ls = gitVerdict(
-          trainGit(repo, ['ls-tree', '-r', '-z', '--name-only', gateTip, '--', 'tests'], process.env),
+          trainGit(
+            repo,
+            ['ls-tree', '-r', '-z', '--name-only', gateTip, '--', 'tests'],
+            process.env,
+          ),
           'git ls-tree',
           [0],
         )
