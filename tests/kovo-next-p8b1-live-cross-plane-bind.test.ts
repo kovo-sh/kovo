@@ -175,7 +175,17 @@ function harness(opts: HarnessOptions) {
     onCounter: name => counters.push(name),
     send: recording.send,
   })
-  const { state } = openRoundSandbox(core, 1, 1, { args: {} }, new Set(), new Map(), [], PROOF_ROUND_IO, null)
+  const { state } = openRoundSandbox(
+    core,
+    1,
+    1,
+    { args: {} },
+    new Set(),
+    new Map(),
+    [],
+    PROOF_ROUND_IO,
+    null,
+  )
   const mint = roundMintApi(core, state, new Set(), undefined) as unknown as {
     canary: (o: { format: string }) => string
   }
