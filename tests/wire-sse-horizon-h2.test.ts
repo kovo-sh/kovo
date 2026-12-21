@@ -21,6 +21,8 @@ import type { AddressInfo, Socket } from 'node:net'
 import { test, type TestContext } from 'node:test'
 import { egressHttp2 } from '../src/server/boundary/egress/gateway.ts'
 import { defaultWsTransport } from '../src/server/boundary/transport/broker-ws.ts'
+import { wsScriptStop } from '../src/server/boundary/transport/broker-ws-frame-horizon.ts'
+import { BrokerWsSession } from '../src/server/boundary/transport/broker-ws-session.ts'
 import { SseStreamParser } from '../src/server/core/http/sse-parser.ts'
 import { streamHorizonAttestsAbsence } from '../src/server/core/http/stream-horizon.ts'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
@@ -206,6 +208,31 @@ test(
     assert.equal(res.connected, true)
     assert.equal(res.error, null)
     assert.equal(res.captureTruncated, true)
+  },
+)
+
+test(
+  'WS: the stop follows the bound that ended the wait, never a post-wait clock read (an early timer is still a cut)',
+  TEST_OPTS,
+  async t => {
+    const url = await wsServer(t, [])
+    const opts = wsOptions(3)
+    const session = await BrokerWsSession.open(url, LOOPBACK, {
+      session: { ...opts, maxBufferedBytes: opts.maxBytes, signal: AbortSignal.timeout(5_000) },
+      maxLoggedFrames: 6,
+      live: opts.live,
+    })
+    t.after(() => session.close())
+    assert.equal(session.isOpen, true)
+    // The clock still shows time left (as when a deadline timer fires a few ms early): a deadline-bounded wait stays a cut.
+    const endsAt = Date.now() + 60_000
+    const signal = new AbortController().signal
+    assert.equal(
+      await wsScriptStop(session, { kind: 'deadline' }, endsAt, signal),
+      'duration_window',
+    )
+    // Clean twin: a full quiet window inside the deadline is the only settle.
+    assert.equal(await wsScriptStop(session, { kind: 'full_quiet_window' }, endsAt, signal), 'eof')
   },
 )
 
