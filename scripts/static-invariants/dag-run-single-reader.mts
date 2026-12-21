@@ -66,7 +66,10 @@ function violations(sf: ts.SourceFile): string[] {
       if (n.text === RAW_READ) at(n, `${RAW_READ} referenced outside ${READER} (use readDagRuns)`)
       if (DAG_RUNS_IDENTIFIERS.has(n.text)) namesDagRuns = true
     }
-    if ((ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n)) && n.text.includes(DAG_RUNS))
+    if (
+      (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n)) &&
+      n.text.includes(DAG_RUNS)
+    )
       namesDagRuns = true
     if (ts.isTemplateExpression(n) && n.getText(sf).includes(DAG_RUNS)) namesDagRuns = true
     if (isMetaPath(n) && !isDirectWrite(n)) metaPaths.push(n)

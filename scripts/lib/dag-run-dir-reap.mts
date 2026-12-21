@@ -57,9 +57,9 @@ export function removeDagRunDir(root: string, name: string): boolean {
 
 /** Finish removing a `.trash-*` dir a killed pruner left behind (a no-op for any other name). */
 function sweepDagRunTrash(root: string, name: string): void {
-  if (name.startsWith(DAG_RUN_TRASH_PREFIX)) rmSync(join(root, name), { recursive: true, force: true })
+  if (name.startsWith(DAG_RUN_TRASH_PREFIX))
+    rmSync(join(root, name), { recursive: true, force: true })
 }
-
 
 /** A DAG node as `meta.json` records it (and as append validation sees the live DAG). */
 export interface LiveNode {
@@ -162,7 +162,11 @@ type UnreadableRunOwner =
   | { readonly kind: 'abandoned'; readonly source: OwnerSource }
 
 /** Judge the writer a run-id-named unreadable dir still records (see the module header). */
-function unreadableRunOwner(dir: string, runIdPid: number, isPidAlive: OwnerAlive): UnreadableRunOwner {
+function unreadableRunOwner(
+  dir: string,
+  runIdPid: number,
+  isPidAlive: OwnerAlive,
+): UnreadableRunOwner {
   let text: string | null = null
   try {
     text = readFileSync(join(dir, 'meta.json'), 'utf8')
@@ -254,9 +258,7 @@ export function readDagRuns(root: string, isPidAlive: OwnerAlive): DagRunEntry[]
 }
 
 /** The readable descriptors of unclosed runs whose dispatcher is still live (unreadable entries handled by the caller). */
-export const isLiveOpenRun = (
-  e: DagRunEntry,
-): e is Extract<DagRunEntry, { kind: 'readable' }> =>
+export const isLiveOpenRun = (e: DagRunEntry): e is Extract<DagRunEntry, { kind: 'readable' }> =>
   e.kind === 'readable' && e.ownerLive && !e.meta.closed
 
 interface PruneOptions {
@@ -276,11 +278,15 @@ export function pruneStaleDagRuns(root: string, { now, say, retentionMs }: Prune
     const { name } = e
     switch (e.kind) {
       case 'unjudgeable':
-        say(`${PRE} DAG_RUN_PRUNE_SKIP run_id=${name} reason=${JSON.stringify(e.why)} owner=${e.source}`)
+        say(
+          `${PRE} DAG_RUN_PRUNE_SKIP run_id=${name} reason=${JSON.stringify(e.why)} owner=${e.source}`,
+        )
         break
       case 'abandoned':
         if (removeDagRunDir(root, name))
-          say(`${PRE} DAG_RUN_PRUNED run_id=${name} reason=${JSON.stringify(e.why)} owner=${e.source}`)
+          say(
+            `${PRE} DAG_RUN_PRUNED run_id=${name} reason=${JSON.stringify(e.why)} owner=${e.source}`,
+          )
         break
       case 'readable': {
         const expired = e.meta.closed && now - (e.meta.closedTs ?? 0) > retentionMs
@@ -337,7 +343,8 @@ export function scanLiveDagRuns(stateDir: string, isPidAlive: OwnerAlive): LiveR
         if (!e.ownerLive) {
           if (removeDagRunDir(stateDir, runId))
             out.pruned.push({ runId, reason: `dead-pid pid=${meta.pid}` })
-        } else if (!meta.closed) out.runs.push({ runId: meta.runId, pid: meta.pid, nodes: meta.nodes })
+        } else if (!meta.closed)
+          out.runs.push({ runId: meta.runId, pid: meta.pid, nodes: meta.nodes })
         break
       }
       default:

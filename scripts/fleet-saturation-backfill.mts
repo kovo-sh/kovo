@@ -253,7 +253,8 @@ function isRecord(v: unknown): v is Record<string, unknown> {
 function readLiveDagLeases(dir: string): string[] {
   const leases: string[] = []
   for (const e of readDagRuns(dir, ownerAlive)) {
-    if (e.kind === 'unjudgeable') throw new Error(`${join(dir, e.name)}: ${e.why} (owner=${e.source})`)
+    if (e.kind === 'unjudgeable')
+      throw new Error(`${join(dir, e.name)}: ${e.why} (owner=${e.source})`)
     if (!isLiveOpenRun(e)) continue
     for (const node of e.meta.nodes)
       if (DAG_BUSY.has(node.status) && !DAG_READ_ONLY_MODES.has(node.mode ?? ''))
