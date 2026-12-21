@@ -541,6 +541,14 @@ export function computeImpactedTests(
         dirRootTests.add(r)
       }
     }
+    // An added corpus case is observed by every walker of its directory (corpus-wide fuzzers and shadow-parity
+    // suites name no case), like any data file: seed them all; only the non-owning parity shards drop below.
+    for (const f of addedRoutes?.keys() ?? [])
+      for (const refs of [graph.preciseDirRefs, graph.dirRefs, graph.runtimeDirRefs])
+        for (const r of dirObservers(f, refs)) {
+          seeds.add(r)
+          dirRootTests.add(r)
+        }
     const guards = new Set(guardTests)
     // kernel-core: every test importing ANY kernel file (directly or via tests/** helpers) + tagged/named core suites.
     const kernelImporters = new Set<string>()
@@ -575,7 +583,9 @@ export function computeImpactedTests(
     const hit = narrowClosureTests(root, graph, changed, changeBase, seeds, s =>
       reverseReach(reachScope, s),
     )
-    const closureTests = [...hit].filter(f => universeSet.has(f)).sort() // symbol-level barrels
+    const partitioned =
+      addedCorpus?.kind === 'added-only' ? addedCorpus.partitionedShards : new Set<string>()
+    const closureTests = [...hit].filter(f => universeSet.has(f) && !partitioned.has(f)).sort() // symbol-level barrels
     const { tests: opaqueTests, sources: opaqueSources } = opaqueSelection(reachScope, graph)
     const impacted = new Set([...closureTests, ...opaqueTests].filter(t => !alwaysOnSet.has(t)))
     const maxRatio =

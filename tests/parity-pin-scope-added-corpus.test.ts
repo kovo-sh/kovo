@@ -34,6 +34,8 @@ const NEW_CASE = 'tests/parity/corpus/new-case-fp.json'
 const BASE_CASE = 'tests/parity/corpus/base-case-fp.json'
 const PIN_SIG = 'tests/parity/pin-signatures/base-case-fp.json'
 const KERNEL = 'src/server/kernel/core.ts'
+const FUZZER = 'tests/corpus-walker-fuzzer.test.ts'
+const SHADOW = 'tests/corpus-walker-shadow.test.ts'
 
 function write(root: string, rel: string, content: string): void {
   mkdirSync(dirname(join(root, rel)), { recursive: true })
@@ -74,6 +76,9 @@ function fixture(t: { after: (fn: () => void) => void }): string {
   )
   const readsCorpus = T("import { cases } from './helpers/parity.ts'\nvoid cases")
   for (const f of [...ALL_SHARDS, ...GUARDS]) write(root, f, readsCorpus)
+  // Corpus-wide walkers naming no case (a tamper fuzzer, a shadow-parity suite reading an ancestor directory).
+  write(root, FUZZER, T("import { readdirSync } from 'node:fs'\nvoid readdirSync('tests/parity/corpus')"))
+  write(root, SHADOW, T("import { join } from 'node:path'\nvoid join('tests/parity', 'corpus')"))
   write(root, 'tests/names-case-stem.test.ts', T("export const id = 'new-case-fp'"))
   write(root, 'tests/names-oracle.test.ts', T("export const oracle = 'fixture-oracle-x'"))
   for (let i = 0; i < 10; i++) write(root, `tests/unrelated-${i}.test.ts`, T(''))
@@ -116,7 +121,13 @@ describe('PARITY-PIN-SCOPE: added-only corpus cases select their owning shard', 
     assert.equal(r.mode, 'scoped', r.reason)
     const own = shardFile(parityShardOf('new-case-fp.json', SHARDS))
     assert.deepEqual(shardsOf(r.selectedTests), [own], r.reason)
-    for (const g of [...GUARDS, 'tests/names-case-stem.test.ts', 'tests/names-oracle.test.ts'])
+    for (const g of [
+      ...GUARDS,
+      FUZZER,
+      SHADOW,
+      'tests/names-case-stem.test.ts',
+      'tests/names-oracle.test.ts',
+    ])
       assert.ok(r.selectedTests.includes(g), `${g} selected: ${r.selectedTests.join(', ')}`)
     for (const skip of ['tests/unrelated-0.test.ts', 'tests/kernel-core.test.ts'])
       assert.ok(!r.selectedTests.includes(skip), `${skip} not selected`)
@@ -127,6 +138,8 @@ describe('PARITY-PIN-SCOPE: added-only corpus cases select their owning shard', 
     const sel = selectMergeGateTests(root, [NEW_CASE], 'HEAD')
     assert.equal(sel.kind, 'graph', sel.reason)
     assert.deepEqual(sel.kind === 'graph' ? shardsOf(sel.selectedTests) : [], [own])
+    for (const walker of [FUZZER, SHADOW])
+      assert.ok(sel.kind === 'graph' && sel.selectedTests.includes(walker), `${walker}: ${sel.reason}`)
   })
 
   test('a modified existing case keeps every shard and the index pin', t => {
