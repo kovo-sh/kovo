@@ -44,7 +44,8 @@ import { newHardenedBrowserContext } from '../browser/launch.ts'
 import { detectInteractiveProxyResponseError } from './browser-session-auth-interactive.ts'
 import { resolveAuthOriginPolicy } from './auth-origin-policy.ts'
 import { createAuthWireObserver } from './auth-wire-observer.ts'
-import { deriveSignInOperation, signInCustodyManifest } from './observed-sign-in-operation.ts'
+import { captureCustodyManifest } from './observed-custody-manifest.ts'
+import { deriveSignInOperation } from './observed-sign-in-operation.ts'
 
 /** One-time-code input by its HTML autofill token / OTP field name (never by label copy). */
 const OTP_INPUT = 'input[autocomplete="one-time-code"], input[name*="otp" i]'
@@ -343,15 +344,15 @@ export async function browserLoginStrategy(
     }
     // Value-flow sign-in custody: the capture exchange that carried the vault password into a consumed credential.
     const capture = await observer.settleCustody()
-    const signIn = deriveSignInOperation(capture.exchanges, password, persona.handle)
+    const signIn = deriveSignInOperation(capture.exchanges, password)
     console.info(
       JSON.stringify({
         type: 'auth.sign_in_operation.derived',
         persona: persona.handle,
-        ...(signIn.kind === 'ok' ? { target: signIn.op.target } : { refused: signIn.reason }),
+        ...(signIn.kind === 'ok' ? { target: signIn.target } : { refused: signIn.reason }),
       }),
     )
-    session.custodyManifest = signInCustodyManifest(capture, signIn)
+    session.custodyManifest = captureCustodyManifest(capture)
     deps.finishSession(persona.sessionPath, session, persist)
     const claims = session.headerType === 'bearer' ? decodeJwtPayload(session.value) : null
     return {
