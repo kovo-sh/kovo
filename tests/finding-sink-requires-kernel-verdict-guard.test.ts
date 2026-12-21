@@ -55,8 +55,9 @@ const FINDING_ROW_WRITERS: ReadonlyMap<string, string> = new Map([
 /** `file#function` sites (besides the sink and `.confirm(...)` arguments) allowed to spell `status: 'confirmed'`. */
 const CONFIRMED_LITERAL_SITES: ReadonlyMap<string, string> = new Map([
   [
-    'src/server/verify/inline/exec-verify-finding-store.ts#persistOobReceiptFinding',
-    'witness-gated: OobReceiptFindingInput.verification is KernelConfirmedVerdict (runtime-checked)',
+    'src/server/verify/inline/exec-verify-finding-store.ts#writeOobReceiptConfirm',
+    'witness-gated: module-private transactional body of persistOobReceiptFinding, reached only after its ' +
+      'KernelConfirmedVerdict runtime check (OobReceiptFindingInput.verification)',
   ],
   [
     'src/server/oracle-spec.ts#evaluateProofPromotion',

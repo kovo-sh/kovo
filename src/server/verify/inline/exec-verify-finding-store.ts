@@ -299,6 +299,36 @@ export function persistOobReceiptFinding(
   )
   if (!asset) return false
   const template = receiptFindingTemplate(input.vulnClass, input.origin, input.param)
+  // One store transaction for the duplicate guard plus every confirm write (artifact, `oob.receipt_confirmed` event,
+  // replay-spec proof, finding row): the promotion outbox retries on any throw, so a partial confirm must roll back
+  // whole instead of leaving a confirmed spec proof without its finding (or a duplicate artifact/event per retry).
+  const committed = storage.transaction(
+    () => writeOobReceiptConfirm(storage, run, input, asset.id, template),
+    { behavior: 'immediate' },
+  )
+  if (!committed) return false
+  try {
+    storage.upsertCoverageEntry(run, committed.assignmentId, {
+      origin: input.origin,
+      category: template.coverageCategory,
+      status: 'reported',
+      summary: `Confirmed async ${input.vulnClass.toUpperCase()} via ProofReceipt ${input.subscriptionId}`,
+      linkedFindingId: committed.findingId,
+    })
+  } catch {
+    /* metrics/coverage are best-effort */
+  }
+  return true
+}
+
+/** The atomic body of `persistOobReceiptFinding`; `null` when the callback confirms nothing (no write happened). */
+function writeOobReceiptConfirm(
+  storage: Store,
+  run: Run,
+  input: OobReceiptFindingInput,
+  assetId: string,
+  template: ReturnType<typeof receiptFindingTemplate>,
+): { findingId: string; assignmentId: string } | null {
   const rows = storage.db
     .select()
     .from(findings)
@@ -311,12 +341,12 @@ export function persistOobReceiptFinding(
       row.finding.cwe === template.cwe &&
       (row.finding.status === 'confirmed' || row.finding.status === 'static_verified'),
   )
-  if (duplicate) return false
+  if (duplicate) return null
 
   const assignment =
     storage.workerList(run.id).find(worker => worker.id === input.carrier.assignmentId) ??
     storage.workerList(run.id)[0]
-  if (!assignment) return false
+  if (!assignment) return null
   // H-18 step 7: Select the replay spec strictly by structured fields (origin + oobSubscriptionId /
   // carrierExchangeId), never by substring-scanning `JSON.stringify(row.spec)`. A spec read failure throws to the
   // caller's promotion outbox (retried) before any write: erasing it would confirm a spec-free finding that then
@@ -432,11 +462,11 @@ export function persistOobReceiptFinding(
       verdict: 'confirmed',
       receipt: receiptRow,
     })
-    storage.upsertChainFinding(run, asset.id, finding, specRow.id, specRow.sourceOrigins)
+    storage.upsertChainFinding(run, assetId, finding, specRow.id, specRow.sourceOrigins)
   } else {
     storage.upsertFindingRecord({
       runId: run.id,
-      assetId: asset.id,
+      assetId,
       goalRevision: run.goalRevision,
       findingId,
       existingId: existing?.id ?? null,
@@ -451,16 +481,5 @@ export function persistOobReceiptFinding(
       finding,
     })
   }
-  try {
-    storage.upsertCoverageEntry(run, assignment.id, {
-      origin: input.origin,
-      category: template.coverageCategory,
-      status: 'reported',
-      summary: `Confirmed async ${input.vulnClass.toUpperCase()} via ProofReceipt ${input.subscriptionId}`,
-      linkedFindingId: findingId,
-    })
-  } catch {
-    /* metrics/coverage are best-effort */
-  }
-  return true
+  return { findingId, assignmentId: assignment.id }
 }
