@@ -95,6 +95,23 @@ test('@kernel server-minted ids: an id echoed from a repeated JSON key or a form
   assert.deepEqual(minted(formJson('ent_7731a'), FORM), [])
 })
 
+test('@kernel server-minted ids: an unreadable (truncated) request body mints nothing, even for an id it may echo', () => {
+  const resp = { id: 'ent_7731a', status: 'ok' }
+  const big = JSON.stringify({
+    id: 'ent_7731a',
+    ids: Array.from({ length: 5000 }, (_, i) => `x${i}`),
+  })
+  const cut = entry(big, JSON_CT, resp, 'POST', '/api/v1/items')
+  assert.equal(reflectedRequestTokensOf(cut).kind, 'unreadable')
+  assert.deepEqual([...collectServerMintedEntityIds([cut])], [], 'unreadable request: fail closed')
+  const twin = entry(JSON.stringify({ name: 'n' }), JSON_CT, resp, 'POST', '/api/v1/items')
+  assert.deepEqual(
+    [...collectServerMintedEntityIds([twin])],
+    ['ent_7731a'],
+    'readable clean twin still mints',
+  )
+})
+
 test('@kernel reflected request tokens: an unreadable body is a typed unreadable branch (never an empty marker set) even when path has a tenant', () => {
   const big = JSON.stringify({ ids: Array.from({ length: 5000 }, (_, i) => `x${i}`) })
   const e = entry(big, JSON_CT, { tenantId: 'org-victim' })
