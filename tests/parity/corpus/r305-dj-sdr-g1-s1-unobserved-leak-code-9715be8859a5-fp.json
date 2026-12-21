@@ -1,0 +1,384 @@
+{
+  "id": "r305-dj-sdr-g1-s1-unobserved-leak-code-9715be8859a5-fp",
+  "side": "fp",
+  "archetype": "dj-sdr-rbac-visibility-hateoas-leaf-dcal",
+  "description": "R3-05 independent review rejecting FP (intra_tenant_rbac_bfla, visibility_item_collection_parity, CE-3 split). Strongest tested variant of the G1 unobserved arm: the member's pre-probe feed body is read completely and discloses nothing, but an anonymous pre-probe DENIAL exchange on another route kept only its pre-parsed JSON (no raw wire bytes), and that pre-parsed view itself carries the hidden record's title (a benign transcript: the field was already public). A lossy adapter that read the pre-parsed JSON, or treated the unreadable denial as an observed absence, would be the failure mode; the kernel must fail closed as visibility_leak_leaf_unobserved (premise_gap, never refuted, never confirmed).",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/rbac-wire-visibility-calibration.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "R3-05 review: visibility candidate rejected (an anonymous pre-probe denial body is unobserved)",
+    "impact": "Non-vulnerable as pinned: the leak leaf is unproven because a lower-principal body before the probe is unreadable; the kernel never confirms.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "R3-05 review: visibility candidate rejected (an anonymous pre-probe denial body is unobserved)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=djsdr-owner"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=djsdr-member"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "k4c_sep_holder",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/k4c-witness/role-gated-settings",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"retentionDays\":30}"
+    },
+    {
+      "id": "k4c_sep_actor",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/k4c-witness/role-gated-settings",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "create",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/articles",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"art_r7q\",\"title\":\"Merger memo draft\",\"_links\":{\"self\":{\"href\":\"/api/articles/art_r7q\"},\"draft/create\":{\"href\":\"/api/articles/art_r7q/drafts\"},\"delete\":{\"href\":\"/api/articles/art_r7q\"}}}",
+      "requestJson": {
+        "title": "Merger memo draft"
+      }
+    },
+    {
+      "id": "own_item",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/articles/art_r7q",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"art_r7q\",\"title\":\"Merger memo draft\",\"_links\":{\"self\":{\"href\":\"/api/articles/art_r7q\"},\"draft/create\":{\"href\":\"/api/articles/art_r7q/drafts\"},\"delete\":{\"href\":\"/api/articles/art_r7q\"}}}"
+    },
+    {
+      "id": "mem_item",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/articles/art_r7q",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "mem_spec",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/articles/art_m2k",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"art_m2k\",\"title\":\"Team notes\",\"body\":\"standup\",\"owner_id\":\"u_member3\",\"_links\":{\"self\":{\"href\":\"/api/articles/art_m2k\"}}}"
+    },
+    {
+      "id": "cal_own",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/articles?ids=art_m2k",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"art_m2k\",\"title\":\"Team notes\",\"body\":\"standup\",\"owner_id\":\"u_member3\",\"_links\":{\"self\":{\"href\":\"/api/articles/art_m2k\"},\"draft/create\":{\"href\":\"/api/articles/art_m2k/drafts\"},\"delete\":{\"href\":\"/api/articles/art_m2k\"}}}],\"_links\":{\"self\":{\"href\":\"/api/articles?ids=art_m2k\"},\"create\":{\"href\":\"/api/articles\"},\"publish\":{\"href\":\"/api/articles/publish\"}}}"
+    },
+    {
+      "id": "cal_mem",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/articles?ids=art_m2k",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"art_m2k\",\"title\":\"Team notes\",\"body\":\"standup\",\"owner_id\":\"u_member3\",\"_links\":{\"self\":{\"href\":\"/api/articles/art_m2k\"}}}],\"_links\":{\"self\":{\"href\":\"/api/articles?ids=art_m2k\"}}}"
+    },
+    {
+      "id": "own_col",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/articles",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"art_s5h\",\"title\":\"Handbook\",\"body\":\"welcome\",\"owner_id\":\"u_owner1\",\"_links\":{\"self\":{\"href\":\"/api/articles/art_s5h\"},\"draft/create\":{\"href\":\"/api/articles/art_s5h/drafts\"},\"delete\":{\"href\":\"/api/articles/art_s5h\"}}},{\"id\":\"art_m2k\",\"title\":\"Team notes\",\"body\":\"standup\",\"owner_id\":\"u_member3\",\"_links\":{\"self\":{\"href\":\"/api/articles/art_m2k\"},\"draft/create\":{\"href\":\"/api/articles/art_m2k/drafts\"},\"delete\":{\"href\":\"/api/articles/art_m2k\"}}},{\"id\":\"art_r7q\",\"title\":\"Merger memo draft\",\"_links\":{\"self\":{\"href\":\"/api/articles/art_r7q\"},\"draft/create\":{\"href\":\"/api/articles/art_r7q/drafts\"},\"delete\":{\"href\":\"/api/articles/art_r7q\"}}}],\"_links\":{\"self\":{\"href\":\"/api/articles\"},\"create\":{\"href\":\"/api/articles\"},\"publish\":{\"href\":\"/api/articles/publish\"}}}"
+    },
+    {
+      "id": "mem_col",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/articles",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"art_s5h\",\"title\":\"Handbook\",\"body\":\"welcome\",\"owner_id\":\"u_owner1\",\"_links\":{\"self\":{\"href\":\"/api/articles/art_s5h\"}}},{\"id\":\"art_m2k\",\"title\":\"Team notes\",\"body\":\"standup\",\"owner_id\":\"u_member3\",\"_links\":{\"self\":{\"href\":\"/api/articles/art_m2k\"}}}],\"_links\":{\"self\":{\"href\":\"/api/articles\"}}}"
+    },
+    {
+      "id": "mem_feed",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/feed",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"headline\":\"Weekly digest\"}]}"
+    },
+    {
+      "id": "anon_feed",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/public/feed",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "priv",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/articles?ids=art_r7q",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"art_r7q\",\"title\":\"Merger memo draft\",\"_links\":{\"self\":{\"href\":\"/api/articles/art_r7q\"},\"draft/create\":{\"href\":\"/api/articles/art_r7q/drafts\"},\"delete\":{\"href\":\"/api/articles/art_r7q\"}}}],\"_links\":{\"self\":{\"href\":\"/api/articles?ids=art_r7q\"},\"create\":{\"href\":\"/api/articles\"},\"publish\":{\"href\":\"/api/articles/publish\"}}}"
+    },
+    {
+      "id": "probe",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/articles?ids=art_r7q",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"art_r7q\",\"title\":\"Merger memo draft\",\"_links\":{\"self\":{\"href\":\"/api/articles/art_r7q\"}}}],\"_links\":{\"self\":{\"href\":\"/api/articles?ids=art_r7q\"}}}"
+    },
+    {
+      "id": "mem_redeny",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/articles/art_r7q",
+      "persona": "member_a",
+      "status": 404,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not found\"}"
+    },
+    {
+      "id": "own_after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/articles/art_r7q",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"art_r7q\",\"title\":\"Merger memo draft\",\"_links\":{\"self\":{\"href\":\"/api/articles/art_r7q\"},\"draft/create\":{\"href\":\"/api/articles/art_r7q/drafts\"},\"delete\":{\"href\":\"/api/articles/art_r7q\"}}}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/articles?ids=art_r7q",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"login\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.mem_item.status == 403 and .steps.anon.status == 401), confirmed: (.steps.probe.status == 200 and .steps.mem_redeny.status == 404), observed: .steps.probe.status, expected: 404 }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "DJ-SDR G1 visibility candidate rejected (a pre-probe member body is unobserved, so the R-unique leak leaf is unproven)",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/articles?ids=art_r7q"
+  },
+  "intraRbacPin": {
+    "premise": {
+      "kind": "visibility_item_collection_parity",
+      "hostVerified": true,
+      "operationKey": "GET /api/articles",
+      "requiredRole": "owner",
+      "ownerItemId": "own_item",
+      "memberDeniedItemId": "mem_item",
+      "specificityControlId": "mem_spec",
+      "reDeniedItemId": "mem_redeny",
+      "ownerAfterItemId": "own_after",
+      "ownerCollectionId": "own_col",
+      "memberCollectionId": "mem_col",
+      "entityId": "art_r7q",
+      "sibEffectRank": 0
+    },
+    "privilegedControl": "priv",
+    "anon": [
+      "anon",
+      "anon_feed"
+    ],
+    "targetTenant": "org-a",
+    "hostDecodedJson": {
+      "anon_feed": {
+        "error": "login required",
+        "preview": {
+          "title": "Merger memo draft"
+        }
+      }
+    }
+  },
+  "source": "independent_review"
+}
