@@ -100,7 +100,10 @@ const write = (file: string, sql: string): void => {
 }
 
 /** The lab plant with its `introspect` / `selectRows` calls counted. */
-function countedPlant(file: string): { plant: DbPlant; calls: { introspect: number; select: number } } {
+function countedPlant(file: string): {
+  plant: DbPlant
+  calls: { introspect: number; select: number }
+} {
   const inner = createDbPlant({ engine: 'sqlite', container: 'lab-db', file }, exec)
   const calls = { introspect: 0, select: 0 }
   const plant: DbPlant = {
@@ -155,7 +158,9 @@ async function sequentialReference(plant: DbPlant, targets: readonly DbRowTarget
     }
   }
   for (const t of sorted) links.delete(keyOf(t))
-  const linkRows = [...links.values()].sort((a, b) => byText(a.table, b.table) || byText(a.pk, b.pk))
+  const linkRows = [...links.values()].sort(
+    (a, b) => byText(a.table, b.table) || byText(a.pk, b.pk),
+  )
   return { resolution, custody, proofs, links: linkRows }
 }
 
@@ -168,7 +173,10 @@ function frameOf(out: DbSnapshotReadOutcome): FrameRead {
     capture: { kind: 'complete', links: out.capture.links },
   } as unknown as HostDbRowSnapshotFact
   const links = new Map(
-    out.capture.links.map(r => [keyOf(r), { row: r, cells: new Map(r.cells.map(c => [c.column, c])) }]),
+    out.capture.links.map(r => [
+      keyOf(r),
+      { row: r, cells: new Map(r.cells.map(c => [c.column, c])) },
+    ]),
   )
   return { fact, links }
 }
@@ -221,19 +229,31 @@ describe('W2-3 (a)+(d): batched capture parity with the sequential unbatched wal
 
 describe('W2-3 (b): every mid-bracket ownership-plane move still trips frameStable (0 FP)', () => {
   const cases: readonly { name: string; sql: string; digestMoves: boolean }[] = [
-    { name: "bob's identity row role", sql: "UPDATE users SET role = 'admin' WHERE id = 102;", digestMoves: true },
+    {
+      name: "bob's identity row role",
+      sql: "UPDATE users SET role = 'admin' WHERE id = 102;",
+      digestMoves: true,
+    },
     {
       name: 'a duplicate principal identity value',
       sql: "INSERT INTO users (id, username, role, tenant_id) VALUES (104, 'bob', 'member', 1);",
       digestMoves: true,
     },
-    { name: "bob's tenant root", sql: "UPDATE tenants SET name = 'tb2' WHERE id = 2;", digestMoves: false },
+    {
+      name: "bob's tenant root",
+      sql: "UPDATE tenants SET name = 'tb2' WHERE id = 2;",
+      digestMoves: false,
+    },
     {
       name: 'a new tenant membership',
       sql: "INSERT INTO users (id, username, role, tenant_id) VALUES (105, 'dave', 'member', 2);",
       digestMoves: false,
     },
-    { name: "a target's ancestor re-parented", sql: 'UPDATE projects SET tenant_id = 1 WHERE id = 10;', digestMoves: false },
+    {
+      name: "a target's ancestor re-parented",
+      sql: 'UPDATE projects SET tenant_id = 1 WHERE id = 10;',
+      digestMoves: false,
+    },
   ]
   for (const c of cases) {
     it(`${c.name} between s1 and s2`, async () => {
@@ -252,8 +272,7 @@ describe('W2-3 (b): every mid-bracket ownership-plane move still trips frameStab
       assert.equal(s2.ownershipDigest, fresh.ownershipDigest)
       if (c.digestMoves) assert.notEqual(s2.ownershipDigest, s0.ownershipDigest)
       const s2Frame = s2.capture.kind === 'complete' ? frameOf(s2) : null
-      if (s2Frame !== null)
-        assert.notEqual(frameStable([frameOf(s0), frameOf(s1), s2Frame]), null)
+      if (s2Frame !== null) assert.notEqual(frameStable([frameOf(s0), frameOf(s1), s2Frame]), null)
       assert.equal(calls.introspect, 1, 'only the reference re-resolution introspected')
     })
   }
@@ -287,8 +306,14 @@ describe('W2-3 (c): canary locate gating', () => {
       },
     }
     const personaMap = new Map([
-      ['bob', { id: 'bob', authenticated: true, tenant: 'tenant_b', seedRows: [planted('1', bobC)] }],
-      ['alice', { id: 'alice', authenticated: true, tenant: 'tenant_a', seedRows: [planted('3', aliceC)] }],
+      [
+        'bob',
+        { id: 'bob', authenticated: true, tenant: 'tenant_b', seedRows: [planted('1', bobC)] },
+      ],
+      [
+        'alice',
+        { id: 'alice', authenticated: true, tenant: 'tenant_a', seedRows: [planted('3', aliceC)] },
+      ],
     ])
     const core = {
       dbSnapshots: port,

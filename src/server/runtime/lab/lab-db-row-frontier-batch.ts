@@ -16,7 +16,11 @@ import type { DbRowObservation, RowOwnerCustody } from '../../host-db-snapshot-l
 import type { DbPlant, DbRowSelect, DbRowSelectOutcome, DbSchemaGraph } from './db-plant.ts'
 import { singlePkOf } from './db-plant-reads.ts'
 import { classifyRowWithFrontier, type FrontierClassification } from './lab-db-row-frontier.ts'
-import type { LiveOwnershipProof, LiveOwnershipResolution, OwnedRowTarget } from './lab-db-row-ownership.ts'
+import type {
+  LiveOwnershipProof,
+  LiveOwnershipResolution,
+  OwnedRowTarget,
+} from './lab-db-row-ownership.ts'
 import { rowKey } from './lab-db-seed-adoption-fk-walk.ts'
 
 /** One keyed target row as a capture read it whole (`values`: `null` when the key matched no row). */
@@ -37,7 +41,8 @@ export type Classified =
   | { readonly kind: 'truncated'; readonly cause: 'row_ceiling' | 'cell_ceiling' }
 
 const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
-const selectKey = (r: DbRowSelect): string => JSON.stringify([r.table, r.keyColumn, r.key, r.columns])
+const selectKey = (r: DbRowSelect): string =>
+  JSON.stringify([r.table, r.keyColumn, r.key, r.columns])
 
 interface Waiting {
   readonly req: DbRowSelect
@@ -59,25 +64,30 @@ function coalescingPlant(plant: DbPlant, seeded: ReadonlyMap<string, DbRowSelect
     const batches = [...pending]
     pending.clear()
     for (const [signal, waiting] of batches) {
-      plant.selectRows(
-        waiting.map(w => w.req),
-        signal,
-      ).then(
-        outs => {
-          if (outs.length !== waiting.length) {
-            const err = new Error('row ownership: select count mismatch')
+      plant
+        .selectRows(
+          waiting.map(w => w.req),
+          signal,
+        )
+        .then(
+          outs => {
+            if (outs.length !== waiting.length) {
+              const err = new Error('row ownership: select count mismatch')
+              for (const w of waiting) w.reject(err)
+              return
+            }
+            for (const [i, w] of waiting.entries()) w.resolve(outs[i]!)
+          },
+          (err: unknown) => {
             for (const w of waiting) w.reject(err)
-            return
-          }
-          for (const [i, w] of waiting.entries()) w.resolve(outs[i]!)
-        },
-        (err: unknown) => {
-          for (const w of waiting) w.reject(err)
-        },
-      )
+          },
+        )
     }
   }
-  const selectRows = (reqs: readonly DbRowSelect[], signal: AbortSignal): Promise<DbRowSelectOutcome[]> =>
+  const selectRows = (
+    reqs: readonly DbRowSelect[],
+    signal: AbortSignal,
+  ): Promise<DbRowSelectOutcome[]> =>
     Promise.all(
       reqs.map(req => {
         const key = selectKey(req)
@@ -108,7 +118,10 @@ function coalescingPlant(plant: DbPlant, seeded: ReadonlyMap<string, DbRowSelect
 }
 
 /** The capture's own whole-row reads as the frontier walk would request them (keyed by `selectKey`). */
-function seedsOf(graph: DbSchemaGraph, located: readonly Located[]): Map<string, DbRowSelectOutcome> {
+function seedsOf(
+  graph: DbSchemaGraph,
+  located: readonly Located[],
+): Map<string, DbRowSelectOutcome> {
   const seeds = new Map<string, DbRowSelectOutcome>()
   for (const l of located) {
     const keyColumn = singlePkOf(graph, l.target.table)
@@ -140,11 +153,10 @@ export async function classifyLocated(
 ): Promise<Classified> {
   const reads = coalescingPlant(plant, seedsOf(resolution.graph, located))
   const settled = await Promise.allSettled(
-    located.map(
-      (l): Promise<FrontierClassification | null> =>
-        l.values === null
-          ? Promise.resolve(null)
-          : classifyRowWithFrontier(reads, l.target, resolution, signal),
+    located.map((l): Promise<FrontierClassification | null> =>
+      l.values === null
+        ? Promise.resolve(null)
+        : classifyRowWithFrontier(reads, l.target, resolution, signal),
     ),
   )
   const custody: (RowOwnerCustody | null)[] = located.map(() => null)
