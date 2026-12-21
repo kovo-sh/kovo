@@ -87,7 +87,10 @@ export type SettlementTransportRejection =
   | (SettlementRejection<'settlement_phase_ended'> & {
       readonly errorClass: 'sandbox_timeout'
       /** The durable sub-cause: the clock's `end` and the bounding `budgetKind` (never only the hint prose). */
-      readonly facts: { readonly kind: 'control_or_budget_gap'; readonly gap: SettlementPhaseEndedGap }
+      readonly facts: {
+        readonly kind: 'control_or_budget_gap'
+        readonly gap: SettlementPhaseEndedGap
+      }
     })
 
 /**

@@ -39,7 +39,12 @@ const premiseMiss = (
         rejectionFacts: {
           witness: {
             kind: 'typed_fact',
-            fact: { kind: 'role_premise_gap', probeMethod: 'POST', probePath: '/api/items', ...fact },
+            fact: {
+              kind: 'role_premise_gap',
+              probeMethod: 'POST',
+              probePath: '/api/items',
+              ...fact,
+            },
           },
         } as ProveOutcomeEvidence['rejectionFacts'],
       }),
@@ -87,7 +92,10 @@ describe('Turn-0 repo-map prompt keeps the full route inventory', () => {
     const prompt = renderRepoMapSystemPrompt()
     assert.equal(prompt.includes('over exhaustive route lists'), false)
     assert.ok(prompt.includes('route you found'), 'asks for every discovered route')
-    assert.ok(prompt.includes('state-changing/sensitive routes'), 'state-changing routes stay first')
+    assert.ok(
+      prompt.includes('state-changing/sensitive routes'),
+      'state-changing routes stay first',
+    )
   })
 
   it('session prompt token pins still PASS', () => {
