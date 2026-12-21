@@ -410,7 +410,8 @@ function boundSummaryOf(s: KernelInputSnapshotV1): BoundRowSummary | null {
     probeLivePrg: isLivePrgProbe(probe, anon),
     witness,
     probeTarget: exactTargetKey(op, probe.path),
-    anonServedTargets: anon.flatMap(f => {
+    // Any sealed anonymous serve in the capsule marks its own exact target public, whichever operation it probed.
+    anonServedTargets: s.facts.filter(isAnon).flatMap(f => {
       const fop = f === probe || sameOp.includes(f) ? op : operationOf(f, s)
       return fop !== null && servesAnonData(f) ? [exactTargetKey(fop, f.path)] : []
     }),
