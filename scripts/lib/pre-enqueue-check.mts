@@ -540,7 +540,10 @@ export function runPreEnqueueTreeCli(
   // A shard-1 list and `--files-stream` are routed to pre-enqueue-shard-run.mts before this entry.
   if (tests === null || bad || preEnqueueShardCliMode(argv) || argv.includes('--files-stream'))
     return 2
-  const diff = tests ? null : forkDiff(defaultGit, io.cwd, main, tip)
+  // Every merged-tree role but the test-only shard needs the real changed files: the kernel-lane gates (Proof-GT
+  // replay, clean-twin fuzz, parity pins) key on them, a checks-only or pinned run included; only the test scope
+  // ignores the diff when a list is given.
+  const diff = testOnly ? null : forkDiff(defaultGit, io.cwd, main, tip)
   const changedFiles = diff?.changed ?? []
   const checksPassed = (tsc: string) => io.out(CHECKS_PASSED_MARKER + tsc)
   const shard = testOnly

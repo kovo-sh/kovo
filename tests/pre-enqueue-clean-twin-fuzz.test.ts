@@ -7,8 +7,10 @@
  * - base-pinned grader `extraBasePaths`: the base's helper is what the base grader reads, never the candidate's;
  * - `PRE_ENQUEUE_CLEAN_TWIN_FUZZ`: a scratch repo whose base fuzzer exits as told (0 pass, 1 / 2 `static`, 75 / 3
  *   inconclusive), a non-kernel diff runs nothing, and the real base-pinned fuzzer passes this checkout's kernel;
- * - the R3-05 `Mutator-family:` closed loop: a kernel P0 fix (trailer or `agents/fix-p0-kernel-r305-*` ref) passes
- *   with a registered mutator trailer or a mutator diff and fails closed without (or with an unknown name).
+ * - the R3-05 `Mutator-family:` closed loop: a kernel P0 fix (a `Fixes-kernel-review:` trailer or a `Fixes-post-merge:`
+ *   kernel P0 id) passes with a registered mutator trailer or a mutator diff and fails closed without (or with an
+ *   unknown name); a host branch ref is never consulted (pmr-3bee25ff84d1: a pool node holds no such ref);
+ * - a property worker that cannot start exits the real CLI 75 (inconclusive), never 2 / `static` (pmr-2070c21535ae).
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -27,6 +29,7 @@ import {
   CLEAN_TWIN_FUZZ_TAG,
   cleanTwinFuzzFailure,
 } from '../scripts/lib/pre-enqueue-clean-twin-fuzz.mts'
+import { kernelP0Id } from '../scripts/lib/post-merge-p0-id.mts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 
@@ -100,6 +103,29 @@ test('bad --worlds / --seed values exit 2', () => {
     assert.equal(r.status, 2, `${args.join(' ')}: ${r.stderr}`)
     assert.match(r.stderr, /needs an integer/)
   }
+})
+
+test('a property worker that cannot start exits the real CLI 75 (inconclusive), never 2', () => {
+  const preload = join(root, 'worker-crash.mjs')
+  writeFileSync(
+    preload,
+    "import { isMainThread } from 'node:worker_threads'\n" +
+      "if (!isMainThread) throw new Error('injected worker init fault')\n",
+  )
+  const r = spawnSync(
+    process.execPath,
+    [
+      '--import',
+      preload,
+      join('scripts', 'kernel-clean-twin-fuzzer.mts'),
+      '--fast',
+      '--worlds',
+      '16',
+    ],
+    { cwd: REPO, env: baseEnv, encoding: 'utf8' },
+  )
+  assert.equal(r.status, 75, r.stderr)
+  assert.match(r.stderr, /property worlds: injected worker init fault/)
 })
 
 /** A scratch repo whose `main` holds a stub base fuzzer reading a base helper and the candidate kernel. */
@@ -254,12 +280,19 @@ test('R3-05 closed loop: a kernel P0 fix must link a registered mutator, else it
     unknown.verdict.kind === 'conclusive' ? (unknown.verdict.value?.firstError ?? '') : '',
     /unknown: notARealMutator/,
   )
+  // Placement parity: the verdict reads commit content only, so a host-held fix ref changes nothing.
   const ref = 'refs/heads/agents/fix-p0-kernel-r305-sample'
-  const byRef = gate(mergedTree('by-ref', 'fix kernel FP without trailer', [], ref), 0)
+  const byRef = gate(mergedTree('by-ref', 'kernel change without trailer', [], ref), 0)
+  assert.deepEqual(byRef.verdict, { kind: 'conclusive', value: null })
+  // The dispatcher's kernel P0 fix-forward trailer identifies the fix on any node.
+  const kernelP0 = kernelP0Id('review-sample-01', { file: 'f.ts', line: 1, edge: 'e', proof: 'p' })
+  const pmr = gate(mergedTree('by-pmr', `fix\n\nFixes-post-merge: ${kernelP0}`), 0)
   assert.match(
-    byRef.verdict.kind === 'conclusive' ? (byRef.verdict.value?.firstError ?? '') : '',
-    /kernel P0 fix \(refs\/heads\/agents\/fix-p0-kernel-r305-sample\)/,
+    pmr.verdict.kind === 'conclusive' ? (pmr.verdict.value?.firstError ?? '') : '',
+    new RegExp(`kernel P0 fix \\(Fixes-post-merge: ${kernelP0}\\).*\\(none given\\)`),
   )
+  const nonKernel = gate(mergedTree('by-pmr-8rule', 'fix\n\nFixes-post-merge: pmr-0123456789ab'), 0)
+  assert.deepEqual(nonKernel.verdict, { kind: 'conclusive', value: null })
 
   const linked = gate(mergedTree('linked', `fix\n\n${fix}\nMutator-family: markBodyCut`), 0)
   assert.deepEqual(linked.verdict, { kind: 'conclusive', value: null })

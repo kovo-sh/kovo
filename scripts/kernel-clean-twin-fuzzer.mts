@@ -26,6 +26,7 @@
  * Exit 2: usage / fixture-load / unscoreable twin-cell error, or a vacuous run: zero applied mutants overall or on
  * the twin-cell scenario seeds, or a model / DB-frame / lifecycle lane that realized nothing (or left an axis value
  * or invariant unrealized where one is required); see `settleFuzzerRun`.
+ * Exit 75 (`INFRA_FAULT_EXIT`): a property worker crashed or exited without a report — no verdict, never a blame.
  *
  * Flags: `--input <path>` (KIS snapshot or `{ oracle, vulnerable: { input } }` case JSON), `--no-scenarios` (only
  * `--input` subjects: no scenario, corpus or model seeds), `--fast` (corpus seeds + model checker, no twin cells),
@@ -72,6 +73,7 @@ import {
   type ModelReport,
 } from './lib/clean-twin-model-checker.mts'
 import { assertLocalHeavyAllowed } from './lib/forbid-local-heavy.mts'
+import { INFRA_FAULT_EXIT } from './lib/merge-infra-verdict.mts'
 
 const SCENARIOS_REL = 'tests/parity/tp-scenarios'
 const REPO = resolve(import.meta.dirname, '..')
@@ -258,7 +260,7 @@ export async function main(argv: readonly string[], io: FuzzerIo): Promise<numbe
     fixtures = inputFixtures(args)
     if (args.scenarios) {
       const corpus = loadAllCorpusSeeds(REPO)
-      // The property worlds run on the worker pool while this thread model-checks and fuzzes (a crash: exit 2).
+      // The property worlds run on the worker pool while this thread model-checks and fuzzes (a crash: exit 75).
       worlds =
         args.worlds > 0
           ? runPropertyWorlds(corpus.causal, { worlds: args.worlds, seed: args.seed })
@@ -285,10 +287,12 @@ export async function main(argv: readonly string[], io: FuzzerIo): Promise<numbe
   try {
     property = await worlds
   } catch (err) {
+    // A rejected pool is a harness / infra fault (a worker that cannot start or exits without a report): every kernel
+    // call inside a worker is guarded and an unloadable `src` already failed above, so it names no verdict -> 75.
     io.stderr(
       `kernel-clean-twin-fuzzer: property worlds: ${err instanceof Error ? err.message : String(err)}\n`,
     )
-    return 2
+    return INFRA_FAULT_EXIT
   }
   const report = { ...fuzzed, skippedBaselines: [...misses, ...fuzzed.skippedBaselines] }
   const elapsedMs = Math.round(performance.now() - started)
