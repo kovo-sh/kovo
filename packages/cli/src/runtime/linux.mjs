@@ -231,8 +231,18 @@ const PODMAN_NOTE =
   'Podman is installed but Kovo cannot use it yet (it rejects Kovo\'s seccomp profile); Kovo installs rootless Docker side by side.'
 
 /**
+ * `docker buildx version` through Kovo's managed client (client-only: no engine needed). True only when the plugin
+ * file is present AND runs, so a truncated or wrong-arch plugin counts as missing.
+ * @param {RuntimeCtx} ctx @param {ReturnType<typeof linuxPaths>} p
+ */
+async function buildxWorks(ctx, p) {
+  const [cmd, ...base] = managedDocker(p)
+  return (await run(ctx, cmd, [...base, 'buildx', 'version'])).code === 0
+}
+
+/**
  * @typedef {Ready
- *   | { kind: 'needs_compose', engine: Ready['engine'], endpoint: string | null, client: string }
+ *   | { kind: 'needs_compose' | 'needs_buildx', engine: Ready['engine'], endpoint: string | null, client: string }
  *   | { kind: 'stopped' }
  *   | { kind: 'absent', podman: boolean }
  *   | { kind: 'blocked', reason: string, remediation: Remediation[] }} Probe
@@ -261,10 +271,13 @@ async function probe(ctx) {
       const env = engineEnv(ctx, endpoint)
       if ((await run(ctx, cmd, [...base, 'info', '--format', '{{.ServerVersion}}'], env)).code !== 0) continue
       ctx.log(`linux runtime: ${engine} engine answers via ${endpoint ?? 'CLI default endpoint'}`)
-      if ((await run(ctx, cmd, [...base, 'compose', 'version'], env)).code === 0)
-        return ready(engine, endpoint, clientArgv(p, client))
-      if (await exists(ctx, p.compose)) return ready(engine, endpoint, clientArgv(p, client), pinnedCompose(p, client))
-      return { kind: 'needs_compose', engine, endpoint, client }
+      const composeWorks = (await run(ctx, cmd, [...base, 'compose', 'version'], env)).code === 0
+      if (!composeWorks && !(await exists(ctx, p.compose))) return { kind: 'needs_compose', engine, endpoint, client }
+      // Kovo's own client must also build: lab boot runs `docker buildx` through it (`lab-build.mjs`).
+      if (client === p.docker && !(await buildxWorks(ctx, p))) return { kind: 'needs_buildx', engine, endpoint, client }
+      return composeWorks
+        ? ready(engine, endpoint, clientArgv(p, client))
+        : ready(engine, endpoint, clientArgv(p, client), pinnedCompose(p, client))
     }
   }
   if ((await readOrNull(ctx, p.manifest)) !== null) return { kind: 'stopped' }
@@ -286,10 +299,12 @@ async function describe(ctx, found) {
     case 'blocked':
       return found
     case 'needs_compose':
+    case 'needs_buildx':
     case 'stopped':
     case 'absent': {
       // Report every one-time root step up front, before any download or engine start.
-      const fixes = found.kind === 'needs_compose' ? await chromiumFix(ctx) : await hostFixes(ctx, await identity(ctx))
+      const engineRuns = found.kind === 'needs_compose' || found.kind === 'needs_buildx'
+      const fixes = engineRuns ? await chromiumFix(ctx) : await hostFixes(ctx, await identity(ctx))
       if (fixes.kind === 'blocked') return fixes
       const plan = missingPlan(found)
       if (fixes.lines.length === 0) return { kind: 'missing', plan }
@@ -300,11 +315,13 @@ async function describe(ctx, found) {
   }
 }
 
-/** @param {Extract<Probe, { kind: 'needs_compose' | 'stopped' | 'absent' }>} found */
+/** @param {Extract<Probe, { kind: 'needs_compose' | 'needs_buildx' | 'stopped' | 'absent' }>} found */
 function missingPlan(found) {
   switch (found.kind) {
     case 'needs_compose':
       return `Docker works but has no compose; Kovo will install docker compose v${COMPOSE_VERSION}.`
+    case 'needs_buildx':
+      return `Kovo's docker buildx plugin is missing or does not run; Kovo will reinstall docker buildx v${BUILDX_VERSION}.`
     case 'stopped':
       return 'Kovo\'s rootless Docker is installed but not running; Kovo will start it.'
     case 'absent': {
@@ -353,8 +370,10 @@ export async function ensureRunning(ctx) {
   const endpoint = `unix://${join(started.xdg, 'docker.sock')}`
   const how = alive && recorded === current ? `found dockerd pid ${pid}` : `started dockerd (${started.mode})`
   ctx.log(`linux runtime: ensureRunning ${how}; waiting for ${endpoint}`)
-  if (await waitForEngine(ctx, endpoint)) return ready('kovo-rootless-docker', endpoint, managedDocker(p))
-  return engineDidNotStart(ctx, ident, started.mode)
+  if (!(await waitForEngine(ctx, endpoint))) return engineDidNotStart(ctx, ident, started.mode)
+  if (!(await buildxWorks(ctx, p)))
+    return describe(ctx, { kind: 'needs_buildx', engine: 'kovo-rootless-docker', endpoint, client: p.docker })
+  return ready('kovo-rootless-docker', endpoint, managedDocker(p))
 }
 
 /** The background dockerd's recorded runtime dir. @returns {Promise<string | null>} */
@@ -590,11 +609,15 @@ export function kovoClientsReady(home, engine, dockerHost) {
   return { kind: 'ready', engine, dockerHost, dockerArgv: args => [...docker, ...args], composeArgv }
 }
 
-/** @param {RuntimeCtx} ctx */
+/**
+ * Kovo's pinned clients are installed AND its buildx plugin runs (`docker buildx version` through the managed client),
+ * so a broken plugin sends setup back to {@link installClients}.
+ * @param {RuntimeCtx} ctx
+ */
 export async function clientsInstalled(ctx) {
   const p = linuxPaths(ctx.homedir)
   for (const path of [p.docker, p.compose, p.buildx]) if (!(await exists(ctx, path))) return false
-  return true
+  return buildxWorks(ctx, p)
 }
 
 /**
@@ -799,23 +822,23 @@ async function engineLogTail(ctx, mode) {
 async function installWith(ctx, pinTable) {
   const found = await probe(ctx)
   if (found.kind === 'blocked') return found
-  if (found.kind === 'ready' || found.kind === 'needs_compose') {
+  if (found.kind === 'ready' || found.kind === 'needs_compose' || found.kind === 'needs_buildx') {
     const chromium = await chromiumFix(ctx)
     if (chromium.lines.length > 0) return needsHuman(ctx, chromium.reasons, chromium.lines)
-    if (found.kind === 'ready' && found.engine === 'kovo-rootless-docker' && !(await exists(ctx, linuxPaths(ctx.homedir).buildx))) {
-      // An engine Kovo installed before it pinned buildx: add only the plugin.
-      const arch = /** @type {'x86_64' | 'aarch64'} */ (await linuxArch(ctx))
-      await installBuildx(ctx, { arch, ...pinTable[arch] })
-    }
     if (found.kind === 'ready') return found
   }
   const p = linuxPaths(ctx.homedir)
   const arch = /** @type {'x86_64' | 'aarch64'} */ (await linuxArch(ctx))
   const pins = { arch, ...pinTable[arch] }
-  if (found.kind === 'needs_compose') {
-    // A working engine without compose: add only Kovo's pinned compose binary.
-    await installBinaries(ctx, pins, { engine: false })
-    return ready(found.engine, found.endpoint, clientArgv(p, found.client), pinnedCompose(p, found.client))
+  if (found.kind === 'needs_compose' || found.kind === 'needs_buildx') {
+    // A working engine without compose: add only Kovo's pinned compose binary. Kovo's own client also needs a buildx
+    // that runs (an engine installed before Kovo pinned buildx, or a broken plugin): reinstall only the plugin.
+    if (found.kind === 'needs_compose') await installBinaries(ctx, pins, { engine: false })
+    const buildx = found.client === p.docker ? await repairBuildx(ctx, p, pins) : null
+    if (buildx !== null) return buildx
+    return found.kind === 'needs_compose'
+      ? ready(found.engine, found.endpoint, clientArgv(p, found.client), pinnedCompose(p, found.client))
+      : ready(found.engine, found.endpoint, clientArgv(p, found.client))
   }
   const ident = await identity(ctx)
   const fixes = await hostFixes(ctx, ident)
@@ -829,8 +852,25 @@ async function installWith(ctx, pinTable) {
   const { mode, xdg } = await startEngine(ctx, ident)
   const endpoint = `unix://${join(xdg, 'docker.sock')}`
   ctx.log(`linux runtime: dockerd started (${mode}); waiting for ${endpoint}`)
-  if (await waitForEngine(ctx, endpoint)) return ready('kovo-rootless-docker', endpoint, managedDocker(p))
-  return engineDidNotStart(ctx, ident, mode)
+  if (!(await waitForEngine(ctx, endpoint))) return engineDidNotStart(ctx, ident, mode)
+  return (await repairBuildx(ctx, p, pins)) ?? ready('kovo-rootless-docker', endpoint, managedDocker(p))
+}
+
+/**
+ * Reinstall Kovo's pinned buildx plugin when `docker buildx version` fails through Kovo's client (an engine installed
+ * before Kovo pinned buildx, or a broken plugin). @returns {Promise<Extract<InstallResult, { kind: 'blocked' }> | null>}
+ *   null when buildx runs
+ * @param {RuntimeCtx} ctx @param {ReturnType<typeof linuxPaths>} p @param {ArtifactPins & { arch: string }} pins
+ */
+async function repairBuildx(ctx, p, pins) {
+  if (await buildxWorks(ctx, p)) return null
+  await installBuildx(ctx, pins)
+  if (await buildxWorks(ctx, p)) return null
+  return {
+    kind: 'blocked',
+    reason: `Kovo reinstalled its docker buildx v${BUILDX_VERSION} plugin (${p.buildx}) but \`docker buildx version\` still fails.`,
+    remediation: [{ title: 'Re-run setup to repair the sandbox', command: RESUME_COMMAND }],
+  }
 }
 
 /** @returns {Promise<Extract<InstallResult, { kind: 'needs_human' | 'blocked' }>>} */

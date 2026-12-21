@@ -295,7 +295,7 @@ test('kovo lab vendor and kovo lab boot --json speak kovo.agent/v1', async t => 
   assert.equal(booted.envelope?.status, 'ok')
   assert.match(
     booted.data.message,
-    /Stripe faked; subscriptions not tested\. Routed inside the lab: api\.stripe\.com -> Kovo fake Stripe\.$/,
+    /Stripe faked; subscriptions not tested\. Routed inside the lab: api\.stripe\.com -> Kovo fake Stripe\. Lab folder: /,
   )
   assert.deepEqual(booted.data.vendors, [report])
 })

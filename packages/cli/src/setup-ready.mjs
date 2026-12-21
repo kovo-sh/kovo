@@ -2,6 +2,7 @@
 // no one-time sign-in link is spent. The dashboard is offered once, as optional; when the user asks for it the agent
 // runs `kovo login --json` for a fresh link. Over SSH the exact `ssh -N -L ...` command also waits in
 // `data.forwardCommand`.
+import { readFileSync } from 'node:fs'
 import { userInfo } from 'node:os'
 import { BUDGET_PRESETS, LAB_DEFAULT_BUDGET_PRESET } from './live-target.mjs'
 import { creditBelowCap } from './model-credit.mjs'
@@ -15,18 +16,45 @@ export const LOGIN = 'kovo login --json'
 export const FIRST_SCAN = 'kovo persona list --json'
 
 /**
+ * This machine's IPv4 default gateways, from Linux `/proc/net/route` (gateway in host byte order; Kovo's Linux
+ * runtimes are little-endian x86_64/aarch64). Other systems have no such file and report none.
+ * @returns {string[]}
+ */
+function defaultGateways() {
+  let text
+  try {
+    text = readFileSync('/proc/net/route', 'utf8')
+  } catch (error) {
+    if (error?.code === 'ENOENT' || error?.code === 'EACCES') return []
+    throw error
+  }
+  return text.split('\n').slice(1).flatMap(line => {
+    const [, destination, gateway] = line.trim().split(/\s+/)
+    if (destination !== '00000000' || !/^[0-9A-Fa-f]{8}$/.test(gateway ?? '') || /^0+$/.test(gateway)) return []
+    return [(gateway.match(/../g) ?? []).map(hex => parseInt(hex, 16)).reverse().join('.')]
+  })
+}
+
+/**
  * The SSH port-forward command, built from facts this machine has. `SSH_CONNECTION` is
- * `<client-ip> <client-port> <server-ip> <server-port>`; fields 3 and 4 name the address the user dialed.
+ * `<client-ip> <client-port> <server-ip> <server-port>`; fields 3 and 4 name the address the user dialed, unless the
+ * connection came in from this machine's own default gateway: then a NAT port forward (a VM's user network, a router)
+ * sits between, fields 3 and 4 are the inside address the user's computer cannot reach, and the host is a placeholder.
  * @param {Record<string, string | undefined>} env
  * @param {string} user the login user on this server
  * @param {string} port the dashboard port on this server (also the local port: sign-in only accepts that origin)
+ * @param {string[]} [gateways] this machine's default gateways (read from the system when omitted)
  * @returns {{ kind: 'known', command: string, host: string }
+ *   | { kind: 'behind_nat', command: string, insideHost: string }
  *   | { kind: 'unknown_host', command: string }}
  */
-export function sshForwardCommand(env, user, port) {
+export function sshForwardCommand(env, user, port, gateways = defaultGateways()) {
   const fields = String(env.SSH_CONNECTION ?? '').trim().split(/\s+/)
   const forward = `ssh -N -L ${port}:127.0.0.1:${port}`
-  if (fields.length !== 4 || !fields[2]) return { kind: 'unknown_host', command: `${forward} ${user}@<your-ssh-host>` }
+  const placeholder = `${forward} ${user}@<your-ssh-host>`
+  if (fields.length !== 4 || !fields[2]) return { kind: 'unknown_host', command: placeholder }
+  if (gateways.includes(fields[0].replace(/^::ffff:/i, '')))
+    return { kind: 'behind_nat', command: placeholder, insideHost: fields[2] }
   const address = fields[2].includes(':') ? `[${fields[2]}]` : fields[2]
   const sshPort = fields[3] === '22' ? '' : ` -p ${fields[3]}`
   return { kind: 'known', command: `${forward}${sshPort} ${user}@${address}`, host: address }
@@ -44,10 +72,14 @@ export function remoteDashboardSteps(env, dashboardUrl, user = userInfo().userna
   const dashboard = new URL(dashboardUrl)
   const port = dashboard.port || (dashboard.protocol === 'https:' ? '443' : '80')
   const fwd = sshForwardCommand(env, user, port)
-  const hostNote = fwd.kind === 'known'
-    ? ` If ${fwd.host} is not the address you use to SSH in (NAT, jump host, an ~/.ssh/config alias), use your usual` +
-      ' SSH host instead.'
-    : ' Replace <your-ssh-host> with the host you use to SSH in.'
+  const hostNote =
+    fwd.kind === 'known'
+      ? ` If ${fwd.host} is not the address you use to SSH in (NAT, jump host, an ~/.ssh/config alias), use your usual` +
+        ' SSH host instead.'
+      : fwd.kind === 'behind_nat'
+        ? ` Replace <your-ssh-host> with the host (and -p port) you use to SSH in: this server is behind NAT, so its own` +
+          ` address ${fwd.insideHost} is not reachable from your computer.`
+        : ' Replace <your-ssh-host> with the host you use to SSH in.'
   const message =
     `This is a remote (SSH) session: the dashboard (${dashboard.origin}) runs on this server. ` +
     `(1) On YOUR OWN COMPUTER, in a new terminal, run \`${fwd.command}\` and leave it running.${hostNote} ` +

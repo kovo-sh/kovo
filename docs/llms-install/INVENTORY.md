@@ -91,6 +91,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - S2-25 [cli:openrouter-auth.mjs] OpenRouter rejected the key: sign in again or use another key. «OpenRouter rejected that key; sign in again or paste a different key.»
 - S2-26 [ref:troubleshooting] A user's own key goes in through stdin. «`kovo setup --json --key-stdin` reads it from stdin»
 - S2-27 [core] Low credit: setup continues; tell the user the warning and its link. «`model_credit_low`» «only a scan needs credit»
+- S2-42 [core] The text lives in `data.message`; the envelope has no top-level `message`. «`data.message` carries the situational steps» «the envelope has no top-level `message`»
 - S2-28 [cli:openrouter-auth.mjs] Per-cause fixes for low credit. «Add credit on OpenRouter at » «or run kovo setup --json --model-key and choose a higher limit when you approve Kovo.»
 - S2-29 [ref:troubleshooting] Kovo re-checks credit and clears the warning. «clears the warning once the key can pay»
 - S2-30 [core] Add the key later. «`kovo setup --json --skip-model-key`»
@@ -98,7 +99,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - S2-32 [core] Setup already running: do not start another. «`already_running`» «Do not start another»
 - S2-33 [core] Restart now or later. «Restart now, or later; Kovo will pick up where it left off.»
 - S2-34 [core] Virtualization off in firmware. «Hardware virtualization is turned off.» «Kovo cannot do this for the user.»
-- S2-35 [core] Use `message` for unlisted cases. «Use `message` for any case not listed here.»
+- S2-35 [core] Use `data.message` for unlisted cases. «Use `data.message` for any case not listed here.»
 - S2-36 [core] What the user will see during setup. «at most one admin dialog (Windows only)»
 - S2-37 [core] Relay the reused-sandbox notice. «`data.runtimeNotice`» «`~/.colima`»
 - S2-38 [ref:troubleshooting] What each setup step does. «`preflight`: checks the OS, disk space and virtualization support.» «boots a Colima VM (profile `kovo`)»
@@ -185,7 +186,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - BT-03 [core] Boot the lab. «kovo lab boot --json»
 - BT-04 [ref:lab-file] What a boot does (name, project, code copy, local-lab consent). «`KOVO_ALLOW_LOCAL_LAB=1`» «never `.git` or ignored build output»
 - BT-05 [core] Do not edit the lab file during a boot. «Do not edit the lab file while a boot is running.»
-- BT-06 [core] On failure read stage, fixBy, message and logs. «read `data.stage`, `data.fixBy`, `message` and `data.logs`»
+- BT-06 [core] On failure read stage, fixBy, message and logs. «read `data.stage`, `data.fixBy`, `data.message` and `data.logs`»
 - BT-07 [ref:lab-file] What each `fixBy` means. «an app listening on `127.0.0.1` instead of `0.0.0.0`»
 - BT-08 [cli:lab-boot.mjs] The unreachable-app message compares the two addresses. «inside Kovo, but »
 - BT-09 [cli:lab-boot-diagnostics.mjs] Out of memory: fixes in order. «Fixes, in order: 1) make the lab build lighter»
@@ -242,6 +243,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - S5-02 [core] Tell the user Kovo is installed. «"Kovo is installed and your app is running in its lab."»
 - S5-03 [core] Tell the spend cap and how to change it. «"Kovo will spend at most $25 on OpenRouter for this scan; say quick ($10) or deep ($50) to change it."» «`--budget quick|standard|deep`» «`--budget-usd <n>`»
 - S5-04 [core] The dashboard budget chips. «pick the matching `$10`, `$25` or `$50` budget chip»
+- S5-20 [core] Credit below the scan cap: the scan still starts; tell the user the warning and let them choose. «`model_credit_below_cap`» «the scan still starts and stops when credit runs out»
 - S5-05 [core] Set up and test the accounts (test-accounts page). «**read** https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/test-accounts.md» «`kovo persona test <handle> --json`»
 - S5-06 [core] Run the first scan with every account. «`kovo scan --persona ada --persona alice --persona bob --json`»
 - S5-07 [core] Never mention approval questions before a lab scan. «Do not mention approval questions to the user before a lab scan» «Kovo approves the lab's risky requests itself.»
@@ -251,7 +253,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - S5-11 [core] The scan reports the budget. «`data.budget`»
 - S5-12 [ref:troubleshooting] The files written to `.kovo/runs/<run-id>/`. «`findings.sarif` (SARIF 2.1.0)»
 - S5-13 [ref:troubleshooting] Re-export a run, with `--repo` when skipped. «`kovo runs export <run-id> --json`» «add `--repo <path>` when `data.export.kind` is `skipped`»
-- S5-14 [core] When a scan stops: relay word for word, never decide for the user. «relay `message` to the user word for word and wait for their own answer» «never approve a step or raise a budget on your own»
+- S5-14 [core] When a scan stops: relay word for word, never decide for the user. «relay `data.message` to the user word for word and wait for their own answer» «never approve a step or raise a budget on your own»
 - S5-15 [cli:run-hold.mjs] The hold's commands (raise the cap, resume, stop keeping findings). «If the user agrees to the higher cap» «Stop the run (keeps its findings)»
 - S5-16 [core] Dashboard only on request, via `kovo login`. «Setup never opens the dashboard» «run `kovo login --json`» «Never say the dashboard is open»
 - S5-17 [ref:troubleshooting] Remote dashboard port-forward steps. «`data.forwardCommand`» «use your usual SSH host instead» «never suggest a third-party tunnel service»
