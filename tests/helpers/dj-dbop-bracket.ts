@@ -15,7 +15,7 @@ import {
   type RowOwnerCustody,
 } from '../../src/server/host-db-snapshot-log.ts'
 import type { CrossTenantDeltaRequest } from '../../src/server/kernel/causal/adapters/authz-causal-bridge.ts'
-import type { DbRowBracket } from '../../src/server/kernel/causal/db-row-diff-types.ts'
+import type { DbRowBracket, HostCanary } from '../../src/server/kernel/causal/db-row-diff-types.ts'
 import type { RawFactExchangeInput } from '../../src/server/kernel/fact-graph/types.ts'
 import { createKernel } from '../../src/server/kernel/index.ts'
 import {
@@ -317,8 +317,16 @@ export function bracketScenario(o: BracketScenario = {}): {
   }
   const bracket: DbRowBracket =
     mode === 'read'
-      ? { kind: 'db_row_read', canary, sPre: get('sPre'), sPost: get('sPost'), ...shared }
+      ? // A fixture may plant a sub-floor canary on purpose: the stage's own entropy judge must refuse it.
+        {
+          kind: 'db_row_read',
+          canary: canary as HostCanary,
+          sPre: get('sPre'),
+          sPost: get('sPost'),
+          ...shared,
+        }
       : {
+          kind: 'db_row_diff',
           targetTable: table,
           targetPk: pk,
           s0PreControl: get('s0'),

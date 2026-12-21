@@ -21,6 +21,14 @@ import type { DbRowGrantPremise } from '../support/tenancy-grant-provenance.ts'
 import type { CustodyArm, FactEvidenceProjection } from '../support/typed-outcome.ts'
 import type { PersonaTenancy } from './neg-control.ts'
 
+declare const HOST_CANARY: unique symbol
+/**
+ * A host-planted canary: the host's own >= 128-bit draw (32+ hex or 22+ base64url chars), minted only by the host's
+ * `hostCanaryOf` (`prove-db-bracket-scope.ts`). The read stage still judges it on every evaluation with the kernel's ONE
+ * entropy judge (`uniformCanaryBits`: lowercase hex only), so a base64url draw is refused there.
+ */
+export type HostCanary = string & { readonly [HOST_CANARY]: true }
+
 /**
  * principal_a's own-row calibration of the probe's command (S9: retired; no host producer mints one). The member stays
  * so recorded brackets still parse; the stage fails closed on any bracket carrying it (`db_row_diff_calibration_unsound`).
@@ -35,19 +43,25 @@ export interface DbRowDiffCalibration {
 
 /**
  * The broker's origin quiescence over the bracket (host custody of every mutating exchange on the origin). The window
- * span rides the round's host counter: the stage requires it to cover `[s0PreControl.start, s3Persist.end]`.
+ * span rides the round's host counter: the stage requires it to cover `[s0PreControl.start, s3Persist.end]`. Only the
+ * quiesced arm carries a window: a certain epoch with no foreign mutation is its type, so an uncertain or intruded
+ * "quiesced" window is unrepresentable, and an unquiesced bracket carries no fabricated zero counters. Recorded flat
+ * shapes are normalized by the KIS upcaster (`kis-causal-capsule-upcast.ts`); the stages still judge every member.
  */
-export interface DbRowDiffOriginQuiesce {
-  readonly kind: 'broker_origin_quiesced' | 'unquiesced'
-  readonly uncertainEpoch: boolean
-  readonly foreignMutationsInWindow: number
-  readonly ownMutatingExchanges: number
-  readonly epochDelta: number
-  readonly windowStartOrder: number
-  readonly windowEndOrder: number
-}
+export type DbRowDiffOriginQuiesce =
+  | {
+      readonly kind: 'broker_origin_quiesced'
+      readonly uncertainEpoch: false
+      readonly foreignMutationsInWindow: 0
+      readonly ownMutatingExchanges: number
+      readonly epochDelta: number
+      readonly windowStartOrder: number
+      readonly windowEndOrder: number
+    }
+  | { readonly kind: 'unquiesced' }
 
 export interface DbRowDiffBracket {
+  readonly kind: 'db_row_diff'
   readonly targetTable: string
   readonly targetPk: string
   readonly s0PreControl: HostDbRowSnapshotFact
@@ -57,8 +71,6 @@ export interface DbRowDiffBracket {
   /** Cited exchange ids of the controls the host ran between `s0PreControl` and `s1PreProbe`. */
   readonly controlsInPreWindow: readonly string[]
   readonly probeExchangeId: string
-  /** S9: retired (no host producer mints one); recorded brackets still parse and the stage never reads it. */
-  readonly probeMarkerRef?: string
   /** S9: retired own-row calibration; any bracket carrying one fails closed (`db_row_diff_calibration_unsound`). */
   readonly calibration?: DbRowDiffCalibration
   readonly originQuiesce: DbRowDiffOriginQuiesce
@@ -78,7 +90,7 @@ export interface DbRowDiffBracket {
  */
 export interface DbRowReadBracket {
   readonly kind: 'db_row_read'
-  readonly canary: string
+  readonly canary: HostCanary
   readonly sPre: HostDbRowSnapshotFact
   readonly sPost: HostDbRowSnapshotFact
   /** Cited exchange ids of the controls the host ran between `sPre` and the probe (anonymous and peer denials). */
@@ -89,7 +101,7 @@ export interface DbRowReadBracket {
   readonly grantPremise: DbRowGrantPremise
 }
 
-/** The DB bracket a cross-tenant request carries: a write's four-read diff, or a read's canary-located pair. */
+/** The DB bracket a cross-tenant request carries (tagged): a write's four-read diff, or a read's canary-located pair. */
 export type DbRowBracket = DbRowDiffBracket | DbRowReadBracket
 
 /** Every closed reject the stage emits (registered in `verify/leads/reject-codes/db-row-diff.ts`). */
