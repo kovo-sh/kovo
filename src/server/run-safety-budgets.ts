@@ -411,16 +411,6 @@ export const PROVE_SETTLE_POLL_INTERVAL_MS = 250
 // MAX_LATTICE_PRINCIPALS (64 principals per tenant closure). Past either ceiling the lattice is a typed `unobserved`
 // result that every reader hard-rejects (`capability_lattice_unobserved`, inconclusive), never an empty lattice that
 // silently credits nothing and vetoes nothing (pinned by `tests/kernel-capability-lattice-unobserved.test.ts`).
-/** Per-run active session-jar cap (replaces the broker-jar literal `12`; raising the hard ceiling needs sign-off). */
-const ORIGIN_ISOLATION_BUDGET_DEFAULTS = { maxActiveJarsPerRun: 12 } as const
-const ORIGIN_ISOLATION_BUDGET_HARD_CEILINGS = { maxActiveJarsPerRun: 12 } as const
-const ORIGIN_ISOLATION_BUDGET_ENV_KEYS = { maxActiveJarsPerRun: 'KOVO_MAX_ACTIVE_JARS_PER_RUN' } as const
-/** explicit > `KOVO_MAX_ACTIVE_JARS_PER_RUN` > default, clamped to the hard ceiling. */
-export function resolveMaxActiveJarsPerRun(explicit?: number, env?: Readonly<Record<string, string | undefined>>): number {
-  const key = 'maxActiveJarsPerRun'
-  const [fallback, hard] = [ORIGIN_ISOLATION_BUDGET_DEFAULTS[key], ORIGIN_ISOLATION_BUDGET_HARD_CEILINGS[key]]
-  return resolveBoundedBudgetCap(explicit, ORIGIN_ISOLATION_BUDGET_ENV_KEYS[key], fallback, hard, env)
-}
 
 // ---- Target-origin restart grace (`boundary/transport/origin-recovery-probe.ts`, `coding-swarm/origin-liveness.ts`) ----
 /**
