@@ -137,6 +137,14 @@ describe('dropped-operations: source-map frontier route literals', () => {
   it('still refuses non-path strings and non-method words', () => {
     assert.equal(rank('log.info("/ not a path")', 'r.ts')?.routeRegistrations, 0)
     assert.equal(rank('mapping("/x")', 'r.ts')?.routeRegistrations, 0)
+    assert.equal(rank("headers.get('content-type')\nmap.get('id')", 'r.ts')?.routeRegistrations, 0)
+    assert.equal(rank("t('greeting')\nrequire('./util')", 'r.ts')?.pathLiteralCalls, 0)
+  })
+
+  it('counts slashless relative route templates (segment separator or leading route parameter)', () => {
+    assert.equal(rank("@Get(':id')\n@Put('{id}')", 'c.ts')?.routeRegistrations, 2)
+    assert.equal(rank("get 'users/:id', to: 'u#show'", 'r.rb')?.routeRegistrations, 1)
+    assert.equal(rank("path('api/users/<int:pk>/', view)", 'urls.py')?.pathLiteralCalls, 1)
   })
 })
 
