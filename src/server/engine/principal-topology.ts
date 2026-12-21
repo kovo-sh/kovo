@@ -123,11 +123,16 @@ export function buildParentTenantMap(
   for (const n of nodes) if (!n.anonymous && isRealTenant(n.tenant)) add(n.tenant, n.parentTenant)
   for (const [tenant, parents] of Object.entries(extraParents ?? {}))
     for (const parent of typeof parents === 'string' ? [parents] : parents) add(tenant, parent)
-  return new Map([...candidates].map(([tenant, set]) => [tenant, Object.freeze([...set].sort(cmpStr))]))
+  return new Map(
+    [...candidates].map(([tenant, set]) => [tenant, Object.freeze([...set].sort(cmpStr))]),
+  )
 }
 
 /** Every ancestor reachable over ALL declared parents, breadth-first; the visited set terminates cycles fail-closed. */
-function ancestorChain(tenant: string, parentsOf: ReadonlyMap<string, readonly string[]>): string[] {
+function ancestorChain(
+  tenant: string,
+  parentsOf: ReadonlyMap<string, readonly string[]>,
+): string[] {
   const chain: string[] = [],
     seen = new Set<string>([tenant])
   for (let i = -1; i < chain.length; i += 1) {

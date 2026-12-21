@@ -27,7 +27,15 @@ export function listStoredProjectPersonas(
     .where(and(eq(personas.projectId, projectId), eq(personas.workspaceId, storage.workspace.id)))
     .all()
     .map(
-      ({ credentialId: _omit, workspaceId: _ws, loginConfig, tenantRef, parentTenantRef, privilege, ...pub }) => ({
+      ({
+        credentialId: _omit,
+        workspaceId: _ws,
+        loginConfig,
+        tenantRef,
+        parentTenantRef,
+        privilege,
+        ...pub
+      }) => ({
         ...pub,
         tenantRef: tenantRef ?? null,
         parentTenantRef: parentTenantRef ?? null,

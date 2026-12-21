@@ -300,7 +300,9 @@ test('confirmed proof script persists its artifact, retests reproduced -> fixed 
     ...artifact,
     roleBindings: {
       ...artifact.roleBindings,
-      personas: artifact.roleBindings.personas.map((b, i) => (i === 0 ? { ...b, parentTenant: 'hq-z' } : b)),
+      personas: artifact.roleBindings.personas.map((b, i) =>
+        i === 0 ? { ...b, parentTenant: 'hq-z' } : b,
+      ),
     },
   })
   assert.equal(reparented.roleBindings.personas[0]?.parentTenant, 'hq-z', 'the binding round-trips')

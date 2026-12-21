@@ -191,7 +191,9 @@ function parseRoleBindings(v: unknown): ProveArtifactRoleBindings {
       return fail('prove_artifact_field_invalid', `roleBindings.personas[${i}] is malformed`)
     }
     const parentTenant =
-      p['parentTenant'] === undefined ? null : nullableString(p['parentTenant'], `roleBindings.personas[${i}].parentTenant`)
+      p['parentTenant'] === undefined
+        ? null
+        : nullableString(p['parentTenant'], `roleBindings.personas[${i}].parentTenant`)
     return {
       id: p['id'],
       tenant: nullableString(p['tenant'], `roleBindings.personas[${i}].tenant`),

@@ -139,11 +139,13 @@ describe('DJ-GFT S2 parent-tenant producer', () => {
           authKind: 'cookie',
           ...extra,
         } as never)
-      const parent = () => resolveRunPersonas(storage, projectId, [id]).get('branch_b')?.parentTenantRef
+      const parent = () =>
+        resolveRunPersonas(storage, projectId, [id]).get('branch_b')?.parentTenantRef
       update({ parentTenantRef: 'hq-z' })
       assert.equal(parent(), 'hq-z')
       assert.equal(
-        provePersonasOfGrant({ personas: resolveRunPersonas(storage, projectId, [id]) })[0]?.parentTenant,
+        provePersonasOfGrant({ personas: resolveRunPersonas(storage, projectId, [id]) })[0]
+          ?.parentTenant,
         'hq-z',
       )
       update({})
@@ -162,10 +164,10 @@ describe('DJ-GFT S2 parent-tenant producer', () => {
       node('b3', 'branch-b', 'branch-b'), // self-link dropped
     ])
     assert.deepEqual(map.get('branch-b'), ['hq-a', 'hq-z'])
-    assert.deepEqual(buildParentTenantMap([], { 'branch-b': ['hq-a', 'hq-z'], x: 'y' }).get('branch-b'), [
-      'hq-a',
-      'hq-z',
-    ])
+    assert.deepEqual(
+      buildParentTenantMap([], { 'branch-b': ['hq-a', 'hq-z'], x: 'y' }).get('branch-b'),
+      ['hq-a', 'hq-z'],
+    )
 
     const persona = (p: string, tenant: string, parentTenant?: string) => ({
       persona: p,

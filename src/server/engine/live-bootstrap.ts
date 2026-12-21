@@ -2,7 +2,11 @@
  * C17 Live Bootstrap Helpers — Phase-0 route/catalog/SDL merging, principal scope projection,
  * and shared `LiveRunGraph` / `LiveRunSession` contracts (split from `live-adapters.ts` to keep every module <= 500L).
  */
-import { declaredParentTenantOf, type HttpMethod, type RunCoverageOpenObligation } from '../../domain.ts'
+import {
+  declaredParentTenantOf,
+  type HttpMethod,
+  type RunCoverageOpenObligation,
+} from '../../domain.ts'
 import type { PostWorkerAdjudicator } from '../core/ports/post-worker-adjudicator.ts'
 import type { PersonaAuthManager } from '../boundary/auth/persona-auth.ts'
 import type { ScopedBrowser } from '../boundary/browser/scoped-browser.ts'
