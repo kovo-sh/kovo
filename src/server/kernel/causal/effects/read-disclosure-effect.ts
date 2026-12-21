@@ -49,6 +49,7 @@ import {
   type PrivateReadWire,
   type ProjectionDisclosureTarget,
 } from './private-read-custody.ts'
+import { decodeComponentOrNull } from '../../wire-leaves.ts'
 
 // Kernel-local mirror of the registered soundness bar (`run-safety-budgets.ts` `TYPED_STATE_DELTA_ENTROPY_BAR_BITS`):
 // a minted secret matches by chance with probability `2^-bits`, the same bar a typed state delta meets.
@@ -231,12 +232,7 @@ export function documentOf(p: FactEvidenceProjection, arm: CustodyArm): CodecDoc
 function textCarries(text: string, needle: string): boolean | null {
   if (text.includes(needle)) return true
   if (!text.includes('%')) return false
-  try {
-    return decodeURIComponent(text).includes(needle)
-  } catch (err) {
-    if (err instanceof URIError) return null
-    throw err
-  }
+  return decodeComponentOrNull(text)?.includes(needle) ?? null
 }
 
 /** Whether any key or scalar of a decoded JSON tree spells `needle` (a JSON `\u` escape is decoded here). */

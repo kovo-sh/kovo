@@ -626,6 +626,6 @@ export function adaptSensitiveDisclosure<D extends BoundaryDimension>(
   )
 }
 
-function assertNever(x: never): never {
+export function assertNever(x: never): never {
   throw new TypeError(`unknown causal adapter arm ${JSON.stringify(x)}`)
 }

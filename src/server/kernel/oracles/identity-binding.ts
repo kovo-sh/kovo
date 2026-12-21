@@ -32,7 +32,7 @@ import {
   requestWireJson,
   type SealedOutcome,
 } from '../support/typed-outcome.ts'
-import { MAX_WIRE_BODY_CHARS } from '../wire-leaves.ts'
+import { MAX_WIRE_BODY_CHARS, sealedBodyText } from '../wire-leaves.ts'
 
 export interface IdentityBindingClaim {
   readonly canary: string
@@ -181,15 +181,6 @@ const JSON_SHAPED_RE = /^\s*[[{]/
 /** The fact graph's own raw-wire request decode (same ceiling), so a sealed body reads as the builder decoded it. */
 const wireJson = (text: string): unknown =>
   requestWireJson(readRequestWireBody(text, undefined), MAX_WIRE_BODY_CHARS)
-const bodyOrNull = (
-  view: EvidenceView,
-  ref: AttestedExchangeRef,
-  plane: 'request' | 'response',
-) => {
-  const t = view.rawBodyText(ref, plane)
-  if (!('kind' in t)) return view.read(t)
-  return t.suffix === 'envelope_absent' ? '' : null
-}
 /** Seals `exchanges` (`null` when the seal refuses them: an empty, duplicate or unsequenced exchange id). */
 function custodyView(exchanges: readonly FactExchange[]): Custody | null {
   let view: EvidenceView
@@ -210,8 +201,8 @@ function custodyView(exchanges: readonly FactExchange[]): Custody | null {
     const ref = view.ref(ex.exchangeId)
     if ('kind' in ref) continue
     refs.set(ex, ref)
-    const req = bodyOrNull(view, ref, 'request'),
-      res = bodyOrNull(view, ref, 'response'),
+    const req = sealedBodyText(view, ref, 'request'),
+      res = sealedBodyText(view, ref, 'response'),
       json = view.responseJson(ref)
     const reqJson = req ? wireJson(req) : undefined
     const resJson = res !== null && !('kind' in json) ? view.read(json) : undefined

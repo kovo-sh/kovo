@@ -31,7 +31,7 @@ import { creditReading, parseWireJsonText } from '../../core/json/wire-json.ts'
 import { principalCredIdentity, principalCredParity } from './request-credentials.ts'
 import { isNamedTenant } from './tenant-identity.ts'
 import { sameConcreteTarget } from './tenancy-visibility-helpers.ts'
-import { walkJsonLeaves } from '../wire-leaves.ts'
+import { sealedBodyText, walkJsonLeaves } from '../wire-leaves.ts'
 
 /** One owner canary, its host-chosen permutation decoy and the sealed index permutation (`decoy[j] = canary[p[j]]`). */
 export interface MembershipPair {
@@ -142,17 +142,13 @@ const placedBefore = (v: EvidenceView, a: FactExchange, b: FactExchange): boolea
 /** Whole sealed response body (`''`: none sent); `null`: unobservable (cut, lossy or unadmitted). */
 function responseText(v: EvidenceView, f: FactExchange): string | null {
   const r = v.ref(f.exchangeId)
-  if ('kind' in r) return null
-  const t = v.rawBodyText(r, 'response')
-  if (!('kind' in t)) return v.read(t)
-  return t.suffix === 'envelope_absent' ? '' : null
+  return 'kind' in r ? null : sealedBodyText(v, r, 'response')
 }
 /** Request target + sealed raw body (`withHeaders`: + every header); `null` when the body is unobservable. */
 function requestText(v: EvidenceView, f: FactExchange, withHeaders: boolean): string | null {
   const r = v.ref(f.exchangeId)
-  const t = 'kind' in r ? null : v.rawBodyText(r, 'request')
-  if (t === null || ('kind' in t && t.suffix !== 'envelope_absent')) return null
-  const body = 'kind' in t ? '' : v.read(t)
+  const body = 'kind' in r ? null : sealedBodyText(v, r, 'request')
+  if (body === null) return null
   const hdrs = Object.entries(f.requestHeaders).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
   return `${f.method} ${f.origin}${f.pathAndQuery}\n${withHeaders ? JSON.stringify(hdrs) : ''}\n${body}`
 }
