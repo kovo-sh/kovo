@@ -466,7 +466,15 @@ describe('clean-world kernel proving ground ($0 LLM, real confirmation kernel)',
     assert.deepEqual(unvisited, [], 'every transition explored')
     // Non-vacuity: each oracle reaches >= 2 distinct vetoes (a shape-level binder failure collapses).
     for (const [o, set] of codes) assert.ok(set.size >= 2, `${o} under-explored: ${[...set]}`)
-    assert.ok([...codes.values()].reduce((n, s) => n + s.size, 0) >= 12, 'kernel veto diversity')
+    // 2B-Pre-4t: `temporal_revocation` settles on the causal kernel path; every clean replay is wire-denied, so it must
+    // reach the enforced-revocation veto (`probe_not_served`) and the in-flight one (`revocation_effect_unwitnessed`).
+    const revocation = [...codes.get('temporal_revocation')!]
+    for (const veto of ['probe_not_served', 'revocation_effect_unwitnessed'])
+      assert.ok(
+        revocation.includes(veto),
+        `temporal_revocation never reached ${veto}: ${revocation}`,
+      )
+    assert.ok([...codes.values()].reduce((n, s) => n + s.size, 0) >= 11, 'kernel veto diversity')
   })
 
   it('liveness: every flawed twin confirms; its clean twin never confirms under any encoding', () => {

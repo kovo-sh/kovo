@@ -7,9 +7,13 @@ import { decodeNextFlightPayload } from '../../src/server/core/http/next-flight.
 import { buildEvidenceFactGraph, createKernel } from '../../src/server/kernel/index.ts'
 import { createHostVerifiedExchangeWitness } from '../../src/server/kernel/index.ts'
 import { evaluateStepUpFactorBypass as stepUp } from '../../src/server/kernel/index.ts'
-import { evaluateTemporalRevocation as revocation } from '../../src/server/kernel/index.ts'
 import { sealWitnessedWireExchange } from '../../src/server/kernel/wire-leaves.ts'
 import { decodeProtocolResponse } from '../../src/server/protocol/operation-ir.ts'
+import {
+  settleTemporalCausal as revocation,
+  temporalLedger,
+  temporalReadReplayRequest,
+} from '../helpers/temporal-causal-request.ts'
 import { ORIGIN, PERSONAS, ROUTE_WORDS } from './clean-world-reference-app.ts'
 import type { CleanExchange, CleanWorld, PersonaId } from './clean-world-reference-app.ts'
 const ENC_REST = ['plain', 'benign_envelope', 'soft_200', 'redirect_3xx', 'masked_tokens'] as const
@@ -205,7 +209,18 @@ function bindStepUp(wire: readonly WireExchange[], out: BoundCase[]) {
     out.push({ oracle: 'step_up_bypass', arms: idsOf([wrong, unauth, pre, probe, post]), input })
   }
 }
+/**
+ * `temporal_revocation` on the causal kernel path: the baseline read is G0's own pre-revoke read, the replay its
+ * post-revoke `read_replay_post_revoke`, the anonymous twin the control, and a served-then-denied pair of the same
+ * binding on another read route the effect witness, all cited over the transcript's broker-custody-sealed ledger.
+ */
 function bindRevocations(facts: WorldFacts, wire: readonly WireExchange[], out: BoundCase[]) {
+  let ledger: ReturnType<typeof temporalLedger> | undefined
+  const sealedLedger = () =>
+    (ledger ??= temporalLedger(
+      'clean-world',
+      wire.map(w => ({ ...w, requestBody: w.requestBody ?? null })),
+    ))
   for (const rev of facts.revocations) {
     const bound = (w: WireExchange) => w.credentialFingerprint === rev.fp
     const reads = wire.filter(w => bound(w) && w.seq < rev.seq && w.src.method === 'GET')
@@ -226,18 +241,21 @@ function bindRevocations(facts: WorldFacts, wire: readonly WireExchange[], out: 
       })
     const [before, after] = pairs.findLast(([, x]) => x) ?? []
     const effect = before && after ? [before, after] : []
-    const kind = { mode: 'same_surface_reuse', revocationKind: rev.kind }
-    const fp = { revokedCredentialFingerprint: rev.fp }
     const arms = { baselineAuthRead: base, revocationEvent: event, postRevokeReplay: replay }
     const all = { ...arms, anonControl: anon }
-    const sealed = Object.fromEntries(Object.entries(all).map(([k, w]) => [k, toWitnessed(w)]))
-    const [b, a] = effect.map(toWitnessed)
-    const revocationEffect = b && a ? { before: b, after: a } : null
-    const input = { ...kind, ...fp, ...sealed, revocationEffect }
+    const request = temporalReadReplayRequest(sealedLedger(), {
+      revocation: rev.kind,
+      revoke: event.exchangeId,
+      ownBefore: base.exchangeId,
+      replay: replay.exchangeId,
+      anonControl: anon.exchangeId,
+      effect:
+        before && after ? { servedBefore: before.exchangeId, deniedAfter: after.exchangeId } : null,
+    })
     out.push({
       oracle: 'temporal_revocation',
       arms: idsOf([...Object.values(all), ...effect]),
-      input,
+      input: request,
     })
   }
 }

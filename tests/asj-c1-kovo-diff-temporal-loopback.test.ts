@@ -20,6 +20,7 @@ import type { Grant, PublicAddress } from '../src/server/boundary/transport/brok
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { createSeamSend } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
 import { toBrokerRequest, type V9EngineHttpRequest } from '../src/server/engine/live-egress.ts'
+import { factActorWitnessOf } from '../src/server/engine/live-egress-witness-fields.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import type { CodingProveHostOptions } from '../src/server/verify/coding-prove/prove-host.ts'
@@ -113,6 +114,10 @@ function seamProveSend(runId: string, broker: RequestBroker, grant: Grant, factL
     const { brokerReq } = toBrokerRequest(ctx as never, wire, () => {})
     const res = await broker.executeHttp(brokerReq, grant, AbortSignal.timeout(5_000))
     const exchangeId = `${runId}:x${++seq}`
+    const principal = wire.principalId ?? null
+    const persona = principal === null ? undefined : grant.personas?.get(principal)
+    const usePersona = persona !== undefined
+    assert.ok(res.wireAuth, `broker projected no wireAuthCustody for ${exchangeId}`)
     const custody = wire.hostCustody?.({
       exchangeId,
       origin: res.origin,
@@ -131,7 +136,9 @@ function seamProveSend(runId: string, broker: RequestBroker, grant: Grant, factL
       rawRequestBody: wire.body ?? null,
       responseHeaders: res.respHeaders,
       rawResponseBody: res.body,
-      actor: wire.principalId ?? null,
+      // Live `recordV9Exchange` custody: the broker-projected sealed `wireAuthCustody` (run-scoped HMAC atoms, persona
+      // bound only on a persona hop) and the actor witness ride every recorded fact.
+      ...factActorWitnessOf(usePersona ? principal : null, persona, usePersona, res),
       durationMs: res.durationMs,
     })
     const attested = responseCredentialAttestationOf(res)
@@ -251,6 +258,11 @@ describe('ASJ-C1 kovo.diff temporal_revocation on a real broker loopback host', 
     assert.ok(r.counters.includes('coding_prove.temporal_revocation.diff.ordered_replay'))
     assert.equal(r.probeFact?.method, 'POST', 'the decisive probe is the kovo.diff probe')
     assert.equal(r.probeFact?.pathAndQuery, '/logout')
+    assert.equal(
+      r.probeFact?.wireAuthCustody?.hostPersonaBinding.kind,
+      'persona',
+      'sealed broker custody',
+    )
   })
 
   test('temporal_diff_clean_twin: the enforced logout is the real 401 -> rejected (0 FP)', async () => {
@@ -279,6 +291,11 @@ describe('ASJ-C1 P0: tag-free temporal_revocation auto-reauth cutoff and receipt
     assert.ok(r.counters.includes('coding_prove.temporal_revocation.auto_reauth_disabled'))
     assert.equal(r.probeFact?.method, 'POST', 'never the round tail (the replay)')
     assert.equal(r.probeFact?.pathAndQuery, '/logout')
+    assert.equal(
+      r.probeFact?.wireAuthCustody?.hostPersonaBinding.kind,
+      'persona',
+      'sealed broker custody',
+    )
   })
 
   test('temporal_tagless_reauth_clean_twin: post-logout hops see the real 401 -> rejected (0 FP)', async () => {
