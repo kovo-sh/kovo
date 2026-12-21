@@ -41,7 +41,9 @@ import { custodyWitness, isOpaqueCustodyValue, mintLedger } from '../support/cus
 import { projectCustodyView } from '../support/custody-view.ts'
 import { repeatsJsonKey } from '../support/json-leaves.ts'
 import {
+  credentialAtomContrast,
   credentialHeaderEntries,
+  credentialValueAtoms,
   repeatsHeaderName,
   type HeaderPlane,
 } from '../support/request-credentials.ts'
@@ -192,6 +194,22 @@ const before = (a: ClockArm, b: ClockArm): boolean =>
 /** The plane provably carries `needle` (an exhausted decode never witnesses presence). */
 const carries = (plane: string, needle: string): boolean =>
   custodyWitness([plane], needle, 'presence')
+
+/**
+ * c60-f31d4393fd: the seed plane may share a credential with an attacker plane. An anonymous seed shares none; any
+ * other seed is a distinct principal only when its credential atoms share no value with the attacker's
+ * (`credentialAtomContrast` `disjoint`): one shared session cookie beside an extra jar cookie, or an unparseable plane,
+ * fails closed.
+ */
+const mayShareCredential = (attacker: HeaderPlane, seed: HeaderPlane): boolean => {
+  const seedEntries = credentialHeaderEntries(seed)
+  if (seedEntries.length === 0) return false
+  const contrast = credentialAtomContrast(
+    credentialValueAtoms(credentialHeaderEntries(attacker)),
+    credentialValueAtoms(seedEntries),
+  )
+  return contrast !== 'disjoint'
+}
 
 export function assessEgressExfil(input: EgressExfilInput): EgressExfilVerdict {
   const { probe, control, attackerActorId: attacker, victimActorId: victim } = input
@@ -401,11 +419,7 @@ export function assessEgressExfil(input: EgressExfilInput): EgressExfilVerdict {
     const seedWire = parseWireRequest(e.wire, e.request.origin)
     if (seedWire === null) return false
     const seedPlanes = [planeOf(e.request.requestHeaders), planeOf(seedWire.requestHeaders)]
-    return !attackerCredPlanes.some(ap =>
-      seedPlanes.some(
-        sp => bindEvidence([{ dimension: 'principal', claim: ap, citation: sp }]).bound,
-      ),
-    )
+    return !attackerCredPlanes.some(ap => seedPlanes.some(sp => mayShareCredential(ap, sp)))
   })
   if (!seeded)
     return no(
