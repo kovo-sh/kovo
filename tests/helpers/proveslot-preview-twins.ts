@@ -25,7 +25,9 @@ export const PREVIEW_PROJECTS: Readonly<Record<string, readonly string[]>> = {
 }
 
 const render = (t: string): string =>
-  t.replace(/\{\{\s*(\d+)\s*\*\s*(\d+)\s*\}\}/g, (_m, a: string, b: string) => String(BigInt(a) * BigInt(b)))
+  t.replace(/\{\{\s*(\d+)\s*\*\s*(\d+)\s*\}\}/g, (_m, a: string, b: string) =>
+    String(BigInt(a) * BigInt(b)),
+  )
 
 export function previewApp(twin: PreviewTwin) {
   return ({ actor, method, url, json }: FixtureRequest): FixtureReply => {

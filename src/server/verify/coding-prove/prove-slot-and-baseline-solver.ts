@@ -129,7 +129,8 @@ const uniqueJsonOf = (text: string): { readonly value: unknown } | null =>
 
 /** The persona id a script names: the id string itself, or a `kovo.user('<id>')` user's `id` (`null`: neither). */
 function personaIdOf(raw: unknown): string | null {
-  const id = isRecord(raw) && !Object.hasOwn(raw, 'url') && !Object.hasOwn(raw, 'path') ? raw['id'] : raw
+  const id =
+    isRecord(raw) && !Object.hasOwn(raw, 'url') && !Object.hasOwn(raw, 'path') ? raw['id'] : raw
   return typeof id === 'string' && id.length > 0 ? id : null
 }
 
