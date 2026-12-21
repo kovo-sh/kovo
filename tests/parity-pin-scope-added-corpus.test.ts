@@ -77,7 +77,11 @@ function fixture(t: { after: (fn: () => void) => void }): string {
   const readsCorpus = T("import { cases } from './helpers/parity.ts'\nvoid cases")
   for (const f of [...ALL_SHARDS, ...GUARDS]) write(root, f, readsCorpus)
   // Corpus-wide walkers naming no case (a tamper fuzzer, a shadow-parity suite reading an ancestor directory).
-  write(root, FUZZER, T("import { readdirSync } from 'node:fs'\nvoid readdirSync('tests/parity/corpus')"))
+  write(
+    root,
+    FUZZER,
+    T("import { readdirSync } from 'node:fs'\nvoid readdirSync('tests/parity/corpus')"),
+  )
   write(root, SHADOW, T("import { join } from 'node:path'\nvoid join('tests/parity', 'corpus')"))
   write(root, 'tests/names-case-stem.test.ts', T("export const id = 'new-case-fp'"))
   write(root, 'tests/names-oracle.test.ts', T("export const oracle = 'fixture-oracle-x'"))
@@ -139,7 +143,10 @@ describe('PARITY-PIN-SCOPE: added-only corpus cases select their owning shard', 
     assert.equal(sel.kind, 'graph', sel.reason)
     assert.deepEqual(sel.kind === 'graph' ? shardsOf(sel.selectedTests) : [], [own])
     for (const walker of [FUZZER, SHADOW])
-      assert.ok(sel.kind === 'graph' && sel.selectedTests.includes(walker), `${walker}: ${sel.reason}`)
+      assert.ok(
+        sel.kind === 'graph' && sel.selectedTests.includes(walker),
+        `${walker}: ${sel.reason}`,
+      )
   })
 
   test('a modified existing case keeps every shard and the index pin', t => {
