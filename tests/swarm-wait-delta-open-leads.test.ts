@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
+import { RefusedWriteFrontier } from '../src/server/engine/coding-swarm/refused-write-lead.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import type { SwarmLlmPort } from '../src/server/engine/coding-swarm/swarm-llm-types.ts'
 import { SwarmWorkerPool } from '../src/server/engine/coding-swarm/swarm-worker-loop.ts'
@@ -32,6 +33,7 @@ function idlePool() {
     rt,
     llm,
     board,
+    refusedWrites: new RefusedWriteFrontier(),
     ledger: createSwarmRunLedger(),
     target: 'http://127.0.0.1:9/',
     sessionPrefix: 'wait-delta-test',

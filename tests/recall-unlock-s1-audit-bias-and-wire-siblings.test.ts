@@ -4,8 +4,8 @@
  *   (a) the Root brief's white-box lane roles name every Critical / High audit class (not authorization only) while the
  *       KV-shared session prompts stay at their pinned token counts;
  *   (b) on a spec-less app (no discovered unsent route) a live-`2xx` `GET /:id` with no write sent on its shape is a
- *       raw `observed_read_only_id_route` gap (counted by `no_write_sibling`, an `observed` V_QED radar unit); a write
- *       sent on the shape, or a discovered unsent route, keeps it off;
+ *       raw `observed_read_only_id_route` gap (counted by `no_write_sibling`, an `observed` V_QED radar unit); an
+ *       update AND a delete sent on the shape, or a discovered unsent route, keeps it off;
  *   (c) the orientation card names `declared_routes=0` as "no static spec";
  *   (d) a `shared_recon_destructive_refused` refusal on a swarm worker's hop records an open, route-anchored board lead
  *       (`method`, `routeShape`); any other refusal records nothing.
@@ -28,7 +28,10 @@ import {
 } from '../src/server/engine/coding-swarm/broker-refusal.ts'
 import { renderRootBrief } from '../src/server/engine/coding-swarm/coordinator-prompts.ts'
 import { proofProximityRadar } from '../src/server/engine/coding-swarm/proof-proximity.ts'
-import { refusedWriteLeadSink } from '../src/server/engine/coding-swarm/refused-write-lead.ts'
+import {
+  RefusedWriteFrontier,
+  refusedWriteLeadSink,
+} from '../src/server/engine/coding-swarm/refused-write-lead.ts'
 import {
   noWriteSiblingOpCount,
   observedReadOnlyIdRoutesOf,
@@ -124,8 +127,12 @@ describe('(b) wire-observed read-only id routes (spec-less)', () => {
     assert.equal(unit?.vQed, 0.5)
   })
 
-  test('a write sent on the id shape keeps the route off the fact', () => {
-    const ledger = ledgerOver([ex('GET', '/api/notes/7', 200), ex('PATCH', '/api/notes/8', 403)])
+  test('an update and a delete sent on the id shape keep the route off the fact', () => {
+    const ledger = ledgerOver([
+      ex('GET', '/api/notes/7', 200),
+      ex('PATCH', '/api/notes/8', 403),
+      ex('DELETE', '/api/notes/9', 403),
+    ])
     assert.deepEqual(observedReadOnlyIdRoutesOf(ledger.coverage()), [])
   })
 
@@ -170,7 +177,9 @@ describe('(d) shared-recon destructive refusal -> open board obligation', () => 
     workerId: 'w2',
     signal: new AbortController().signal,
     lane: { kind: 'shared_fallback', reason: 'no_tenant_pair' },
-    refusedWrites: refusedWriteLeadSink(board, 'w2', n => void counters.push(n)),
+    refusedWrites: refusedWriteLeadSink(board, new RefusedWriteFrontier(), 'w2', n =>
+      void counters.push(n),
+    ),
   })
   const origin = 'http://127.0.0.1:4013'
 

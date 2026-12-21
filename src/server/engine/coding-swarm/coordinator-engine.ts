@@ -76,8 +76,10 @@ import {
   coverageFactsOf,
   UNTRACKED_COVERAGE_FACTS,
   untrackedCoverageFacts,
+  withRefusedWriteFrontier,
   type CoverageFacts,
 } from './root-coverage-frontier.ts'
+import { RefusedWriteFrontier } from './refused-write-lead.ts'
 import { callerWorkerIdOf } from './seam-worker-identity.ts'
 import { planeOpenapiRoutesOf } from './seam-surface.ts'
 import {
@@ -184,6 +186,8 @@ interface AgenticContext {
   readonly provesRun: { authz: number; nonAuthz: number }
   /** The host coverage ledger's frontier facts; `null` when the runtime tracks none. */
   readonly coverageFacts: CoverageFacts | null
+  /** Refused shared-explore writes still owed an isolated round (Tier-0 rows appended to the coverage frontier). */
+  readonly refusedWrites: RefusedWriteFrontier
   /** Settlement facts the agentic phase measures before its scratch is released (read by the host summary). */
   readonly settlement: { wireIndexFrames: number }
   /** The board's durable `shared-facts.jsonl` mirror, bound to the run plane once the Root's scratch exists. */
@@ -305,6 +309,7 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
         routeLedger.settleProve(disposition) // run-wide `settledOps`
         // The round's recorded hops (redirect-followed included) are sightings only, never a settled operation.
         routeLedger.foldProveSightings(workerId, `prove-r${outcome.round}`, outcome.timeline ?? [])
+        ctx.refusedWrites.settleProveHops(outcome.timeline ?? []) // an isolated round's method-exact send
         thrash.settle(disposition)
         rejectClasses.settle(outcome, { input, workerId })
         return outcome
@@ -357,6 +362,7 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
       rt: art,
       llm,
       board: ctx.board,
+      refusedWrites: ctx.refusedWrites,
       ledger: ctx.ledger,
       target: cfg.target,
       sessionPrefix: srt.runId ?? CODING_SWARM_COORDINATOR_ID,
@@ -375,7 +381,8 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
       now: ctx.now,
     })
     pool = p
-    const coverage = ctx.coverageFacts ?? untrackedCoverageFacts(counter)
+    const tracked = ctx.coverageFacts ?? untrackedCoverageFacts(counter)
+    const coverage = withRefusedWriteFrontier(tracked, ctx.refusedWrites)
     const orchestrator = new RootOrchestrator({
       cfg,
       board: ctx.board,
@@ -534,11 +541,10 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
 /** The engine's terminal facts for the host summary (a frontier read failure propagates to the summary's guard). */
 function terminalFacts(
   provesRun: { readonly authz: number; readonly nonAuthz: number },
-  coverage: CoverageFacts | null,
+  facts: CoverageFacts,
   authNotes: PersonaAuthNotesBinding,
   settlement: { readonly wireIndexFrames: number },
 ): HostRunTerminalFacts {
-  const facts = coverage ?? UNTRACKED_COVERAGE_FACTS
   return {
     provesAuthz: provesRun.authz,
     provesNonAuthz: provesRun.nonAuthz,
@@ -639,6 +645,7 @@ async function runCodingSwarmCoordinator(
   else cfg.signal?.addEventListener('abort', upstreamAbort, { once: true })
   const provesRun = { authz: 0, nonAuthz: 0 }
   const coverageFacts = coverageFactsOf(srt)
+  const refusedWrites = new RefusedWriteFrontier()
   const settlement = { wireIndexFrames: 0 }
   let bodyCompleted = false
   let summaryError: unknown = null
@@ -700,7 +707,8 @@ async function runCodingSwarmCoordinator(
     else {
       const shared = { srt, cfg, llm, board, ledger, gate, failures, floorSummary, counter, now }
       const live = { liveness: liveness.monitor, factMirror, receiptCapsules, seed }
-      agentic = await runAgentic({ ...shared, ...live, provesRun, coverageFacts, settlement })
+      const coverage = { coverageFacts, refusedWrites }
+      agentic = await runAgentic({ ...shared, ...live, provesRun, ...coverage, settlement })
     }
     await seed
     failures.push(...reconcileBoardLedger(board, ledger))
@@ -729,7 +737,8 @@ async function runCodingSwarmCoordinator(
     gate.dispose() // teardown, never a trip (no `stop_gate.run_end`)
     // The host summary runs BEFORE the transcript flush, so a flush error never skips it (or the cleanup below).
     try {
-      const terminal = terminalFacts(provesRun, coverageFacts, authNotes, settlement)
+      const coverage = withRefusedWriteFrontier(coverageFacts ?? UNTRACKED_COVERAGE_FACTS, refusedWrites)
+      const terminal = terminalFacts(provesRun, coverage, authNotes, settlement)
       facts.emitHostSummary(hostRt.telemetry, {
         distinct2xxOps: ledger.ok2xxOps.size,
         stopReason,

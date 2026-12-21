@@ -63,28 +63,37 @@ interface ObservedRouteEntry {
   readonly sightings: ReadonlyMap<string, { readonly status: number }>
 }
 
+/** The id-route write method classes whose wire send retires a spec-less read-only id route (update and delete). */
+const ID_WRITE_CLASSES: readonly (readonly string[])[] = [['PUT', 'PATCH'], ['DELETE']]
+
 /**
- * RECALL-UNLOCK S1: the spec-less write-sibling fact (`observed_read_only_id_routes`). With no discovered write route
- * (no spec / wire-index write), the method-exact join above is vacuous, so the raw wire fact is every live-`2xx` `GET` on
- * an object-id shape (`{id}` segment, the canonical route normalizer's fold) on which no explore round nor prove sent
- * any state-changing method: one row per shape, ledger order. Raw method + status + shape only, never a gate.
+ * RECALL-UNLOCK S1 + W3-2: the spec-less write-sibling fact (`observed_read_only_id_routes`). With no discovered write
+ * route (no spec / wire-index write), the method-exact join above is vacuous, so the raw wire fact is every live-`2xx`
+ * `GET` on an object-id shape (`{id}` segment, the canonical route normalizer's fold) whose shape no prove named a
+ * state-changing op on and on which explore rounds have not yet sent BOTH an update (`PUT` / `PATCH`) and a `DELETE`
+ * (any status): method-exact, so a refused `PATCH` never silences an unsent `DELETE`. One row per shape, ledger order.
  */
 export function observedReadOnlyIdRoutesOf(
   routes: Iterable<ObservedRouteEntry>,
   provedOps: Iterable<string>,
 ): ObservedReadOnlyIdRouteGap[] {
   const entries = [...routes]
-  const written = new Set([
-    ...entries
-      .filter(e => isStateChangingMethod(e.method))
-      .map(e => normalizeRouteShape(e.pathTemplate)),
-    ...[...provedOps].filter(isStateChangingOp).map(opShapeOf),
-  ])
+  const proved = new Set([...provedOps].filter(isStateChangingOp).map(opShapeOf))
+  const sentMethods = new Map<string, Set<string>>()
+  for (const e of entries) {
+    if (!isStateChangingMethod(e.method)) continue
+    const shape = normalizeRouteShape(e.pathTemplate)
+    sentMethods.set(shape, (sentMethods.get(shape) ?? new Set()).add(e.method))
+  }
+  const covered = (shape: string): boolean => {
+    const sent = sentMethods.get(shape)
+    return proved.has(shape) || ID_WRITE_CLASSES.every(c => c.some(m => sent?.has(m) === true))
+  }
   const seen = new Set<string>()
   const out: ObservedReadOnlyIdRouteGap[] = []
   for (const e of entries) {
     const shape = normalizeRouteShape(e.pathTemplate)
-    if (e.method !== 'GET' || seen.has(shape) || written.has(shape)) continue
+    if (e.method !== 'GET' || seen.has(shape) || covered(shape)) continue
     if (!shape.split('/').includes('{id}')) continue
     if (![...e.sightings.values()].some(s => s.status >= 200 && s.status < 300)) continue
     seen.add(shape)
