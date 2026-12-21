@@ -606,3 +606,77 @@ describe('DJ-PROCESS-V4 S1: end-to-end chain test, single-source codec audit, 3-
     assert.match(String((r.findings[0] as { replacement?: string }).replacement), />= 3 concrete/)
   })
 })
+
+describe('DJ_PRODUCTION_CALLER_SELF_FILE: caller rules reaching only the declaring file', () => {
+  const SEAL = 'src/server/kernel/evidence-view/seal.ts'
+  const exp = { kind: 'export', file: SEAL, name: 'probeGap' }
+  const pc = (callerGlob?: string) => ({
+    kind: 'production_caller',
+    file: SEAL,
+    export: 'probeGap',
+    ...(callerGlob === undefined ? {} : { callerGlob }),
+  })
+  const plain = (rules: unknown[], extra = '') =>
+    `# Stream: feat-seal\n\n## Goal\nship it\n\n${extra}\n\n${deliverable({ must_exist: rules })}\n`
+  const ids = (text: string) => lintWorkerBrief(text).findings.map(f => f.id)
+  const selfFanOut = [
+    '## Caller Fan-Out Table',
+    '',
+    '| caller | file | stream |',
+    '| --- | --- | --- |',
+    `| sealLineage -> probeGap | \`${SEAL}\` | s1 |`,
+  ].join('\n')
+
+  it('(a) rejects a callerGlob equal to the declaring file (and a glob matching only that file)', () => {
+    assert.deepEqual(ids(plain([exp, pc(SEAL)])), ['DJ_PRODUCTION_CALLER_SELF_FILE'])
+    assert.deepEqual(ids(plain([exp, pc(`./${SEAL}`)])), ['DJ_PRODUCTION_CALLER_SELF_FILE'])
+    const brace = SEAL.replace(/\.ts$/, '.{ts,mts}')
+    assert.deepEqual(ids(plain([exp, pc(brace)])), ['DJ_PRODUCTION_CALLER_SELF_FILE'])
+    const mem = {
+      kind: 'member_caller',
+      file: SEAL,
+      container: 'Seal',
+      name: 'gap',
+      callerGlob: SEAL,
+    }
+    assert.deepEqual(ids(plain([mem])), ['DJ_PRODUCTION_CALLER_SELF_FILE'])
+    const r = lintDispatchJobs([{ stream: 'feat-seal', promptFile: 'b.md' }], {
+      allowAll: true,
+      readFile: () => plain([exp, pc(SEAL)]),
+    })
+    assert.equal(r.jobs[0]?.status, 'fail', 'unwaivable at dispatch')
+  })
+
+  it('(b) rejects a Caller Fan-Out Table whose only caller row is the declaring file', () => {
+    assert.deepEqual(ids(plain([exp, pc()], selfFanOut)), ['DJ_PRODUCTION_CALLER_SELF_FILE'])
+  })
+
+  it('(c) accepts the same rules with a "non-runtime — reason" line', () => {
+    const why = '`probeGap`: non-runtime — read only by sealLineage in the same module'
+    assert.deepEqual(ids(plain([exp, pc(SEAL)], why)), [])
+    assert.deepEqual(ids(plain([exp, pc()], `${selfFanOut}\n\n${why}`)), [])
+  })
+
+  it('(d) accepts a real external caller glob or fan-out row', () => {
+    assert.deepEqual(ids(plain([exp, pc()])), [])
+    assert.deepEqual(ids(plain([exp, pc('src/server/verify/**/*.ts')])), [])
+    const external = `${selfFanOut}\n| prove -> probeGap | \`src/server/verify/prove.ts\` | s1 |`
+    assert.deepEqual(ids(plain([exp, pc()], external)), [])
+  })
+
+  it('real CLI rejects the self-file brief', () => {
+    const file = join(tmp(), 'brief.md')
+    writeFileSync(file, plain([exp, pc(SEAL)]))
+    const r = spawnSync(
+      process.execPath,
+      [join(REPO_ROOT, 'scripts/check-worker-brief.mjs'), file],
+      {
+        encoding: 'utf8',
+        env: { ...process.env, HOME: tmp() },
+        timeout: 30_000,
+      },
+    )
+    assert.equal(r.status, 1, r.stderr)
+    assert.match(r.stderr, /\[DJ_PRODUCTION_CALLER_SELF_FILE\]/)
+  })
+})

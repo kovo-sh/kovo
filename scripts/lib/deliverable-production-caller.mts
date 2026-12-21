@@ -155,7 +155,7 @@ export function exportedNames(api: TsApi, sf: ts.SourceFile): Set<string> {
   return out
 }
 
-const SOURCE_EXT = /\.(?:[cm]?[jt]sx?)$/
+export const SOURCE_EXT = /\.(?:[cm]?[jt]sx?)$/
 const TEST_BASENAME = /\.(?:test|spec)\.[cm]?[jt]sx?$/
 const JS_TO_TS: Readonly<Record<string, string>> = {
   '.js': '.ts',
@@ -165,7 +165,7 @@ const JS_TO_TS: Readonly<Record<string, string>> = {
 }
 const RESOLVE_EXTS = ['.ts', '.tsx', '.mts', '.cts', '.js', '.mjs', '.cjs', '.jsx']
 
-function isTestPath(rel: string): boolean {
+export function isTestPath(rel: string): boolean {
   const segs = rel.split('/')
   return (
     segs.includes('tests') || segs.includes('__tests__') || TEST_BASENAME.test(segs.at(-1) ?? '')
