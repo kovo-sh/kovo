@@ -9,6 +9,9 @@
  * `prove-planted-matrix.ts`): owner-first admission, every other authenticated persona as probe, the host's anonymous
  * replay as the negative control. The sweep:
  *
+ * - with no planted readback on the round, lists owner-first recovery rows (`ownerReadbackRecoveryRowsOf`: one sealed
+ *   planted owner per tenant re-reads each served safe read of the round, once per run per owner tenant + endpoint);
+ *   the matrix's owner-first admission sends no probe unless that re-read returns the owner's sealed marker;
  * - is strictly read-only: every hop replays the row's own custody-admitted safe read method (`evaluateAutoReplayCustody`
  *   `safe_read`; the anonymous control replays the probe's method);
  * - spends its own allowance (`AUTO_MATRIX_ROUND_MAX_REQUESTS`), never the script's, and short-circuits on the round's
@@ -46,7 +49,7 @@ import type { CodingProvePersonaInfo, ProveHostCore } from './prove-host-core.ts
 import { declaredPersonaPrivilege, declaredPersonaRank } from './prove-persona-privilege.ts'
 import { roundPersonasOf } from './prove-host-persona-sessions.ts'
 import {
-  ownerPlantedMarkers,
+  plantedRowCountOf,
   runPlantedReadRow,
   type PlantedMatrixCellStatus,
 } from './prove-planted-matrix.ts'
@@ -64,7 +67,13 @@ import {
 import { ProveSandboxApiMisuseError, recordProveNote } from './prove-sandbox-api.ts'
 import { ProveSettlementPhaseEndedError } from './prove-settlement-clock.ts'
 import type { AnonControlCall } from './auto-armer/plan.ts'
-import { endpointKey, matrixRowCost, plantedRowsOf, type PlantedRow } from './auto-matrix-rows.ts'
+import {
+  endpointKey,
+  matrixRowCost,
+  ownerReadbackRecoveryRowsOf,
+  plantedRowsOf,
+  type PlantedRow,
+} from './auto-matrix-rows.ts'
 
 export { sweepProbesOf } from './auto-matrix-rows.ts'
 export { holdsPlatformScope } from './wire-replay-custody.ts'
@@ -547,7 +556,8 @@ const PLANTED_ANCHOR_NOTE_LABEL = 'auto_matrix_planted'
 
 /**
  * A round rejected for a missing owner anchor that read no planted row: one structured host-fact line naming the
- * round's planted owners, how many sealed `db_plant_custody` markers each holds and the planted form that binds one,
+ * round's planted owners, how many sealed `db_plant_custody` markers each holds (`plantedRowCountOf`), the personas
+ * holding none (`fresh_mint=`: they need a fresh owner mint) and the planted form that binds one,
  * so the next round reads an existing planted row instead of inventing an unsealed marker. Marker plaintext is never printed: an
  * agent that echoes an owner marker under another persona poisons it (`marker_sent_by_non_owner`) for the whole run.
  */
@@ -558,19 +568,20 @@ function notePlantedAnchors(
   personas: readonly CodingProvePersonaInfo[],
 ): void {
   if (settled.reasonCode !== NO_VICTIM_ANCHOR) return
-  const owners = personas.flatMap(p => {
-    // Only sealed host custody binds an owner anchor: an `unattested_read_seed` marker never earns a planted hint.
-    const count = ownerPlantedMarkers(personas, p.id).filter(
-      m => m.origin.kind === 'db_plant_custody',
-    ).length
-    return count > 0 ? [`${p.id} markers=${count}`] : []
-  })
+  // Only sealed host custody binds an owner anchor: an `unattested_read_seed` marker never earns a planted hint.
+  const counted = personas
+    .filter(p => p.authenticated)
+    .map(p => ({ id: p.id, count: plantedRowCountOf(personas, p) }))
+  const owners = counted.flatMap(p => (p.count > 0 ? [`${p.id} markers=${p.count}`] : []))
   if (owners.length === 0) return
+  // Personas with no sealed planted row (`kovo.personas[i].plantedRowCount === 0`) need a fresh owner mint.
+  const fresh = counted.flatMap(p => (p.count === 0 ? [p.id] : []))
   core.onCounter?.('coding_prove.auto_matrix.planted_anchor_hint')
   recordProveNote(
     state.notes,
     PLANTED_ANCHOR_NOTE_LABEL,
     `owner_readback=absent planted_owners=${owners.join('; ')} ` +
+      `fresh_mint=${fresh.join(',') || 'none'} ` +
       'bind=owner GET returning its planted row(s) (kovo.bind({ victimSetup: res }), marker never sent) before the probe ' +
       'form=await owner.fetch(url) (kovo.users; the host auto-matrix probes every other persona)',
   )
@@ -597,11 +608,14 @@ export async function runAutoMatrixSweep(
   const scan = plantedRowsOf(core, state)
   for (const { reason } of scan.ineligible.values())
     core.onCounter?.(`coding_prove.auto_matrix.readback_ineligible.${reason}`)
-  const planted = scan.rows
+  // No planted readback: one planted owner per tenant re-reads the round's served safe reads (owner-first admission).
+  const planted = scan.rows.length > 0 ? scan.rows : ownerReadbackRecoveryRowsOf(core, state)
   if (planted.length === 0) {
     notePlantedAnchors(core, state, settled, personas)
     return skipped(core, 'no_planted_readback')
   }
+  if (scan.rows.length === 0)
+    core.onCounter?.('coding_prove.auto_matrix.owner_readback_recovery', planted.length)
   const rows = planted.filter(r => r.probes.length > 0)
   if (rows.length === 0) return skipped(core, 'no_probe_persona')
   core.onCounter?.('coding_prove.auto_matrix.triggered')

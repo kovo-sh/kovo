@@ -367,6 +367,7 @@ const PERSONA_VIEWS = [
     label: null,
     custody: 'shared_any',
     exploreSendable: true,
+    plantedRowCount: 0,
   },
   {
     id: 'bob',
@@ -377,10 +378,11 @@ const PERSONA_VIEWS = [
     label: null,
     custody: 'shared_any',
     exploreSendable: true,
+    plantedRowCount: 0,
   },
   {
     ...({ id: 'anonymous', tenant: null, role: null, authenticated: false, rank: null } as const),
-    ...({ label: null, custody: 'shared_any', exploreSendable: true } as const),
+    ...({ label: null, custody: 'shared_any', exploreSendable: true, plantedRowCount: 0 } as const),
   },
 ] as const
 

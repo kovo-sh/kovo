@@ -6,9 +6,9 @@
  *   last explore round closed (`recordPhysicalEffectCandidate`: explore egress `live-egress.ts`, browser wire tap
  *   `live-browser-visit-recorder.ts`), one per `(actor, METHOD, origin + path template)`;
  * - the trigger is a PHYSICAL effect only, never a URL, asset or route-name heuristic: `canary_bytes`, the response
- *   carries a host-planted owner canary: an owner's own planted readback (`admitMatrixRows`, the proof sweep's own
- *   admission), or another tenant's read of a high-entropy planted seed (`foreignSeedHoldersOf`), listed as its
- *   holder's readback of the same route;
+ *   carries a host-planted owner canary: an owner's own planted readback, or another tenant's read of a high-entropy
+ *   planted seed listed as its holder's readback of the same route (both `admitMatrixRows`, the proof sweep's own
+ *   admission);
  * - no owner-write replay row on the SAME row: a prober's replay of an owner's captured write on the row the owner's
  *   served write touched can never confirm (the kernel's run-level veto, `db_row_diff_victim_wire_write`; an owner's
  *   write re-addressed to a sibling row vetoes too). An actor's write re-addressed to another principal's UNTOUCHED
@@ -20,27 +20,18 @@
  *   (`ExploreReplayLedger`, marked by the run seam's settlement), so a row the stop gate left unsettled is re-offered.
  */
 import type { ExploreAutoMatrixRow } from '../../core/ports/explore-auto-matrix.ts'
-import { canonicalMethod, isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
+import { canonicalMethod } from '../../core/http/method-semantics.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import type { HostExchangeFact, HostFactLog } from '../../host-fact-log.ts'
 import { AUTO_MATRIX_ROUND_MAX_REQUESTS } from '../../run-safety-budgets.ts'
 import { factCredentialCustodyOf, factCredentialFingerprintOf } from '../fact-credential-custody.ts'
 import { norm } from '../inline/live-tenancy-baseline-helpers.ts'
-import {
-  admitMatrixRows,
-  endpointKey,
-  matrixRowCost,
-  sessionVetoOf,
-  sweepKeyOf,
-  sweepProbesOf,
-} from './auto-matrix-rows.ts'
-import { foreignSeedHoldersOf } from './prove-explore-foreign-canary.ts'
+import { admitMatrixRows, matrixRowCost, sessionVetoOf, sweepKeyOf } from './auto-matrix-rows.ts'
 import { isHttp2xx } from './prove-request-targets.ts'
 import type { CodingProvePersonaInfo, ProveHostCore } from './prove-host-core.ts'
 import { roundPersonasOf } from './prove-host-persona-sessions.ts'
 import type { PlantedReadbackExchange } from './prove-db-plant-binding.ts'
 import type { RoundState } from './prove-round-state.ts'
-import { evaluateAutoReplayCustody } from './wire-replay-custody.ts'
 import { planWriteReplays } from './write-replay-matrix.ts'
 
 /** The wire tap a captured live hop came from (the explore round's own exchanges are read off its state). */
@@ -150,45 +141,6 @@ interface MatrixListing {
   readonly cost: number
 }
 
-const urlOf = (e: Pick<PlantedReadbackExchange, 'origin' | 'pathAndQuery'>): string =>
-  `${e.origin}${e.pathAndQuery}`
-
-/**
- * `canary_bytes` rows of a cross-tenant read: a safe-read `2xx` serving another tenant's high-entropy planted seed is
- * listed as its holder's readback of the same request line (the proof sweep re-reads it as the holder and probes every
- * other persona, the reader included).
- */
-function foreignSeedListings(
-  core: ProveHostCore,
-  state: RoundState,
-  wire: readonly PlantedReadbackExchange[],
-): MatrixListing[] {
-  const personas = roundPersonasOf(core, state)
-  const listings: MatrixListing[] = []
-  for (const e of wire) {
-    if (!isReplaySafeReadMethod(e.method) || !isHttp2xx(e.status)) continue
-    const custody = evaluateAutoReplayCustody({
-      request: e,
-      sessionVeto: () => sessionVetoOf(core, personas, e),
-    })
-    if (custody.kind !== 'admitted') continue
-    for (const id of foreignSeedHoldersOf(e, core.personaMap.values())) {
-      const holder = core.personaMap.get(id)
-      if (holder === undefined) continue
-      const probes = sweepProbesOf(core, state, holder).length
-      if (probes === 0) continue
-      const endpoint = endpointKey(e)
-      listings.push({
-        sweepKey: sweepKeyOf(holder.tenant, endpoint),
-        cost: matrixRowCost(probes),
-        row: { owner: holder.id, url: urlOf(e), endpoint, replay: { trigger: 'canary_bytes' } },
-      })
-      break
-    }
-  }
-  return listings
-}
-
 /**
  * `write_replay` rows of the round's live `2xx` writes on their actor's own sealed rows (`planWriteReplays`), each
  * refusal counted (`coding_prove.explore_auto_matrix.write_replay_refused.<reason>`), minus settled / listed keys.
@@ -234,8 +186,8 @@ function writeReplayListings(
 }
 
 /**
- * Every physical-effect row of an explore round (module doc), in wire order: the planted owner readbacks, then the
- * foreign planted-seed reads, then the remapped write replays; each owner tenant + endpoint once, minus the settled ones
+ * Every physical-effect row of an explore round (module doc), in wire order: the planted owner readbacks and foreign
+ * planted-seed reads, then the remapped write replays; each owner tenant + endpoint once, minus the settled ones
  * (`coding_prove.explore_auto_matrix.deduplicated`). A row is `pending` while the round's allowance holds
  * (`AUTO_MATRIX_ROUND_MAX_REQUESTS` over each row's worst-case proof-round sends), else `deferred` (unsettled,
  * re-offered by a later explore round).
@@ -252,20 +204,10 @@ export function collectPhysicalEffectRows(
     row: { owner: r.owner, url: r.url, endpoint: r.endpoint, replay: { trigger: 'canary_bytes' } },
   }))
   const listed = new Set(planted.map(l => l.sweepKey))
-  const extra = foreignSeedListings(core, state, wire).filter(l => {
-    if (listed.has(l.sweepKey)) return false
-    if (swept.has(l.sweepKey)) {
-      core.onCounter?.('coding_prove.explore_auto_matrix.deduplicated')
-      return false
-    }
-    listed.add(l.sweepKey)
-    return true
-  })
   const rows: ExploreAutoMatrixRow[] = []
   let spent = 0
   for (const { row, cost } of [
     ...planted,
-    ...extra,
     ...writeReplayListings(core, state, wire, swept, listed),
   ]) {
     if (spent > 0 && spent + cost > AUTO_MATRIX_ROUND_MAX_REQUESTS) {

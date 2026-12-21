@@ -223,7 +223,8 @@ describe('e) the planted-anchor note never prints an owner marker', () => {
     const out = await host.runProofScript({
       oracle: 'tenancy_canary',
       mode: 'read',
-      script: `await kovo.diff({ probe: () => kovo.http('bob', { url: '/api/projects/7731' }) })`,
+      // A served probe read is a foreign-seed / owner-first recovery row: a 404 probe leaves no planted readback.
+      script: `await kovo.diff({ probe: () => kovo.http('bob', { url: '/api/missing' }) })`,
     })
     assert.equal(out.reasonCode, 'missing_host_victim_canary', JSON.stringify(out))
     assert.equal(counter('coding_prove.auto_matrix.planted_anchor_hint'), 1)

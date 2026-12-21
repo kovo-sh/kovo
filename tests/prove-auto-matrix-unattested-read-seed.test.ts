@@ -240,7 +240,8 @@ describe('kovo-db-plant --adopt-bundle-markers -> explore auto-matrix -> untouch
 })
 
 describe('5) notePlantedAnchors counts sealed db_plant_custody markers only', () => {
-  const PROBE_ONLY = `await kovo.diff({ probe: () => kovo.http('bob', { url: '/api/notes/7301' }) })`
+  // A served probe read of a sealed row is a foreign-seed / owner-first recovery row: a 404 probe reads no planted row.
+  const PROBE_ONLY = `await kovo.diff({ probe: () => kovo.http('bob', { url: '/api/notes/9999' }) })`
   const SEALED_ROW: PersonaPlantedRow = {
     plaintext: ALICE_MARKER,
     table: 'notes',

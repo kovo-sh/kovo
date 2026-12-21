@@ -516,6 +516,7 @@ function usersOf(core: ProveHostCore, state: RoundState, tap: LiveRoundTap) {
     label: null,
     custody: 'shared_any' as const,
     exploreSendable: true,
+    plantedRowCount: 0,
   })
   const http = async (who: unknown, url: unknown): Promise<unknown> => {
     const path = String(url)

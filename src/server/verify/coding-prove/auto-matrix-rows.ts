@@ -9,6 +9,8 @@
  *   hand-typed sweep method): a replay-safe read is a sweep row; a custody refusal is `custody_<reason>`, and a
  *   lease-eligible non-destructive write readback is `write_replay_unbrokered` (the planted read matrix brokers reads
  *   only), counted, never swept;
+ * - a custody-admitted safe-read `2xx` serving another tenant's high-entropy planted seed (`foreignSeedHoldersOf`) is
+ *   one row of its sealed holder (the matrix's owner-first re-read admits it before any probe is sent);
  * - its probes are every other authenticated named-tenant persona the autonomous probe admission accepts
  *   (`admitAutoReplayProbe`) minus same-tenant non-peers (`personaPairTenancyOf`: tier visibility no peer claim
  *   confirms).
@@ -22,14 +24,20 @@ import { roundPersonasOf } from './prove-host-persona-sessions.ts'
 import {
   ownerPlantedMarkers,
   ownerReadbackAdmission,
+  plantedRowCountOf,
   type IneligibleOwnerReadback,
 } from './prove-planted-matrix.ts'
+import { foreignSeedHoldersOf } from './prove-explore-foreign-canary.ts'
+import { isHttp2xx } from './prove-request-targets.ts'
+import { personaCustodyOf } from './support/boot-persona-custody.ts'
+import { AUTO_MATRIX_ROUND_MAX_REQUESTS } from '../../run-safety-budgets.ts'
 import type { PlantedReadbackExchange } from './prove-db-plant-binding.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
 import {
   admitAutoReplayProbe,
   evaluateAutoReplayCustody,
+  holdsPlatformScope,
   type AutoReplayCustodyRefusal,
   type AutoReplaySessionVeto,
 } from './wire-replay-custody.ts'
@@ -156,7 +164,26 @@ export function plantedRowsOf(
     string,
     { readonly sweepKey: string; readonly reason: IneligibleReadback }
   >()
+  const add = (owner: CodingProvePersonaInfo, e: PlantedReadbackExchange, key: string) => {
+    const endpoint = endpointKey(e)
+    const sweepKey = sweepKeyOf(owner.tenant, endpoint)
+    const probes = sweepProbesOf(core, state, owner)
+    const url = `${e.origin}${e.pathAndQuery}`
+    rows.set(key, {
+      owner: owner.id,
+      method: e.method.toUpperCase(),
+      url,
+      endpoint,
+      sweepKey,
+      probes,
+    })
+  }
   for (const e of exchanges) {
+    // A holder's own readback of the line counted ineligible keeps it unswept (never re-admitted foreign).
+    const holder = foreignSeedHolderOf(core, state, personas, e)
+    const foreignKey = holder === null ? '' : rowKeyOf({ ...e, actorPersona: holder.id })
+    if (holder !== null && !rows.has(foreignKey) && !ineligible.has(foreignKey))
+      add(holder, e, foreignKey)
     const owner = core.personaMap.get(e.actorPersona)
     if (owner === undefined) continue
     const key = rowKeyOf(e)
@@ -172,18 +199,90 @@ export function plantedRowsOf(
       continue
     }
     ineligible.delete(key)
-    const probes = sweepProbesOf(core, state, owner)
-    const url = `${e.origin}${e.pathAndQuery}`
-    rows.set(key, {
-      owner: owner.id,
-      method: e.method.toUpperCase(),
-      url,
-      endpoint,
-      sweepKey,
-      probes,
-    })
+    add(owner, e, key)
   }
   return { rows: [...rows.values()], ineligible }
+}
+
+/** A replay-safe read the autonomous custody admits (`safe_read`) that the target served (`2xx`). */
+const isServedSafeRead = (
+  core: ProveHostCore,
+  personas: readonly CodingProvePersonaInfo[],
+  e: PlantedReadbackExchange,
+): boolean => isHttp2xx(e.status) && custodyIneligibility(core, personas, e) === null
+
+/**
+ * The foreign-seed holder of a served safe read (`foreignSeedHoldersOf`: another tenant's high-entropy planted seed in
+ * the response, unechoed): its first holder with a sealed planted row (`plantedRowCountOf`) and a sweep probe, else null.
+ */
+function foreignSeedHolderOf(
+  core: ProveHostCore,
+  state: RoundState,
+  personas: readonly CodingProvePersonaInfo[],
+  e: PlantedReadbackExchange,
+): CodingProvePersonaInfo | null {
+  if (!isServedSafeRead(core, personas, e)) return null
+  for (const id of foreignSeedHoldersOf(e, core.personaMap.values())) {
+    const holder = core.personaMap.get(id)
+    if (holder === undefined || plantedRowCountOf(personas, holder) === 0) continue
+    if (sweepProbesOf(core, state, holder).length > 0) return holder
+  }
+  return null
+}
+
+/** Run-wide `(owner tenant, endpoint)` keys the owner-first recovery already listed (released with the prove host). */
+const RECOVERY_LISTED = new WeakMap<ProveHostCore, Set<string>>()
+
+/**
+ * Owner-first readback recovery of a read round with no planted row (`no_planted_readback`): every distinct served
+ * safe read of the round becomes ONE row per planted tenant, owned by that tenant's first sealed planted owner
+ * (`plantedRowCountOf > 0`; authenticated, never `recon_only` or platform scope) that did not read the request line
+ * itself, once per run per owner tenant + endpoint (a replay round re-lists its first round's rows), listed while the sweep allowance holds (an unlisted row stays
+ * open for a later round). The matrix's owner-first admission (`runPlantedReadRow`) sends no probe unless the owner's
+ * re-read returns its sealed marker, so a row is never a claim by itself.
+ */
+export function ownerReadbackRecoveryRowsOf(
+  core: ProveHostCore,
+  state: RoundState,
+): readonly PlantedRow[] {
+  const personas = roundPersonasOf(core, state)
+  const owners = new Map<string, CodingProvePersonaInfo>()
+  for (const p of personas) {
+    if (!p.authenticated || !isNamedTenant(p.tenant) || owners.has(norm(p.tenant))) continue
+    if (personaCustodyOf(p) === 'recon_only' || holdsPlatformScope(p)) continue
+    if (plantedRowCountOf(personas, p) > 0) owners.set(norm(p.tenant), p)
+  }
+  let listed = RECOVERY_LISTED.get(core)
+  if (listed === undefined) RECOVERY_LISTED.set(core, (listed = new Set()))
+  // A replay round (`round: 2`) re-derives its first round's rows: the run-wide dedup never starves a replay.
+  const dedup = state.round !== 2
+  const read = new Set(state.exchanges.map(e => rowKeyOf(e)))
+  const rows: PlantedRow[] = []
+  let cost = 0
+  for (const e of state.exchanges) {
+    if (!isServedSafeRead(core, personas, e)) continue
+    const endpoint = endpointKey(e)
+    for (const owner of owners.values()) {
+      const sweepKey = sweepKeyOf(owner.tenant, endpoint)
+      if ((dedup && listed.has(sweepKey)) || read.has(rowKeyOf({ ...e, actorPersona: owner.id })))
+        continue
+      const probes = sweepProbesOf(core, state, owner)
+      if (probes.length === 0) continue
+      if (cost + matrixRowCost(probes.length) > AUTO_MATRIX_ROUND_MAX_REQUESTS) return rows
+      cost += matrixRowCost(probes.length)
+      if (dedup) listed.add(sweepKey)
+      const url = `${e.origin}${e.pathAndQuery}`
+      rows.push({
+        owner: owner.id,
+        method: e.method.toUpperCase(),
+        url,
+        endpoint,
+        sweepKey,
+        probes,
+      })
+    }
+  }
+  return rows
 }
 
 /** An explore round's planted row the host settles through a two-round proof (`prove-explore-auto-matrix.ts`). */

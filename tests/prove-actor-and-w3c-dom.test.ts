@@ -50,7 +50,7 @@ const view = (
   authenticated = true,
 ): SandboxPersonaView => ({
   ...{ id, tenant, role: null, authenticated, rank, label: null },
-  ...{ custody: 'shared_any', exploreSendable: true },
+  ...{ custody: 'shared_any', exploreSendable: true, plantedRowCount: 0 },
 })
 
 function realm() {

@@ -311,6 +311,7 @@ export function kovoUsersApi(deps: KovoUsersDeps): KovoUsers {
       label: view.label,
       custody: view.custody,
       exploreSendable: view.exploreSendable,
+      plantedRowCount: view.plantedRowCount,
       fetch: (url: unknown, init?: unknown) => userFetch(deps, view.id, url, init),
       secret: (slot: unknown) => deps.secret(view.id, slot),
       newPage: async (options?: unknown) =>
