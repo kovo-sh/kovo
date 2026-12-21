@@ -6,8 +6,8 @@
  * (`prove-auto-matrix.ts`) admits. The host lists those rows on the explore outcome; the run seam settles each through
  * its ONE two-round proof path, never a second settlement:
  *
- * - host (`withExploreAutoMatrixRows`): the sweep's own row admission (`explorePlantedRowsOf`: one or more owner
- *   markers in the response, none echoed in the request, `GET` only), deduplicated run-wide by `GET <origin><path template>`; rows past the round's
+ * - host (`withExploreAutoMatrixRows`): the sweep's own row admission (`admitMatrixRows`: one or more owner
+ *   markers in the response, none echoed in the request, a custody-admitted safe read), deduplicated run-wide by `<METHOD> <origin><path template>`; rows past the round's
  *   request allowance (`AUTO_MATRIX_ROUND_MAX_REQUESTS`, the sweep's worst-case row estimate) stay `deferred` and unswept;
  * - seam (`settleExploreAutoMatrix`): one host-authored `tenancy_canary` read proof per pending row (the owner readback
  *   only). Each round's own settlement rejects (no probe), the proof-round auto-matrix sweeps every other persona plus
@@ -25,18 +25,12 @@ import type {
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { AUTO_MATRIX_ROUND_MAX_REQUESTS } from '../../run-safety-budgets.ts'
 import { assertNever } from '../../run-status.ts'
-import { explorePlantedRowsOf } from './prove-auto-matrix.ts'
+import { admitMatrixRows, matrixRowCost } from './auto-matrix-rows.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { RoundState } from './prove-round-state.ts'
 
 /** The oracle + mode every explore auto-matrix row settles under (the read matrix's own `tenancy_canary` read). */
 const AUTO_MATRIX_PROOF = { oracle: 'tenancy_canary', mode: 'read' } as const
-
-/**
- * The host code of a read round the auto-matrix swept completely with no wire leak (`settleWithAutoMatrix`): nothing
- * reached the kernel, a clean pre-kernel sweep, never a refutation or a missing-owner-anchor glue failure.
- */
-export const AUTO_MATRIX_NO_WIRE_LEAK = 'auto_matrix_no_wire_leak'
 
 /** The `kovo-run` prove line that replays explore round `id` (its owner readback re-triggers the proof sweep). */
 export const exploreAutoMatrixReplayOf = (id: string): string =>
@@ -55,10 +49,10 @@ export function withExploreAutoMatrixRows(
   if (state === undefined) return out
   const rows: ExploreAutoMatrixRow[] = []
   let spent = 0
-  for (const row of explorePlantedRowsOf(core, state, swept)) {
+  for (const row of admitMatrixRows(core, state, swept)) {
     const { owner, url, endpoint } = row
-    // Worst case of one row in one proof round (the sweep's own estimate): owner admission + every probe + a control.
-    const cost = row.probes + 2
+    // Worst case of one row in one proof round: the sweep's own estimate.
+    const cost = matrixRowCost(row.probes)
     if (spent > 0 && spent + cost > AUTO_MATRIX_ROUND_MAX_REQUESTS) {
       core.onCounter?.('coding_prove.explore_auto_matrix.deferred')
       rows.push({

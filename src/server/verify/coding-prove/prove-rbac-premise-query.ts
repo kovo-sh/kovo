@@ -106,7 +106,8 @@ function verifiedSoftWitnesses(
   witnesses: readonly LiveDynamicDenialWitness[],
 ): readonly VerifiedSoftWitness[] {
   if (port.kind !== 'bound') return []
-  const soft = witnesses.filter(w => !isDenialWitness(w))
+  // Only a soft-200 candidate is proved here (a witness `isDenialWitness` refuses for its status is never a soft one).
+  const soft = witnesses.filter(w => w.softCorroboration !== undefined)
   const transcripts = new Map<string, Extract<SameOriginTranscript, { kind: 'complete' }>>()
   for (const w of soft) {
     if (transcripts.has(w.origin)) continue

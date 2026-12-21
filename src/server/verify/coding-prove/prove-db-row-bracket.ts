@@ -77,6 +77,12 @@ import { canonicalPersonaId } from './persona-aliases.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import type { DbBracketPhase, DbBracketScope, RoundState } from './prove-round-state.ts'
 import { liveTenantOf, thirdTenantPeerOf } from './support/prove-armer-helpers.ts'
+import { scriptFrameOf } from './unsat-callsite-table.ts'
+import {
+  checkAutoReplayDbDiffWindow,
+  presentRowOf,
+  type AutoReplayAuthorship,
+} from './wire-replay-custody.ts'
 
 const PHASES: readonly DbBracketPhase[] = ['s0PreControl', 's1PreProbe', 's2PostProbe', 's3Persist']
 
@@ -541,6 +547,21 @@ function originQuiesceOf(
 }
 
 /**
+ * Who authored the bracketed probe: a `kovo.*` call site stamped it (`script_authored`), else a host path recorded it
+ * (`host_autonomous_replay`: an auto-armer / matrix replay). The read can only REFUSE an arming (fail closed): a probe
+ * mis-read as host-authored loses a row-disappearance credit, never gains one.
+ */
+const probeAuthorshipOf = (probe: RecordedProveExchange): AutoReplayAuthorship =>
+  scriptFrameOf(probe).kind === 'unstamped' ? 'host_autonomous_replay' : 'script_authored'
+
+/** The target row as the round's `phase` snapshot read it (`null`: no whole capture, or the row read absent). */
+function bracketTargetRowOf(state: RoundState, phase: DbBracketPhase, target: DbRowTarget) {
+  const capture = state.dbRowSnapshots.snapshots.find(s => s.phase === phase)?.fact.capture
+  if (capture?.kind !== 'complete') return null
+  return presentRowOf(capture.rows.find(r => r.table === target.table && r.pk === target.pk))
+}
+
+/**
  * Arm the round's DB row-diff claim on `probe` (module doc): reads `s2PostProbe` (when the probe's dispatch did not)
  * and `s3Persist`, cites every round exchange strictly inside `(s0, s1)` as a control, and seals the request on the
  * round's own host axis (the prior run rides `runWide`, unstamped on that axis, with its host-attested tenant).
@@ -564,6 +585,13 @@ export async function armDbRowDiffRequest(
     return { kind: 'unarmed', reason: 'db_bracket_probe_unbracketed' }
   const signal = effectiveRoundSignal(state.signal)
   await captureRoundDbSnapshot(core, state, 's2PostProbe', signal)
+  // CE-7: an autonomous replay never seals a row disappearance (a background job may have deleted it in the window).
+  const window = checkAutoReplayDbDiffWindow({
+    authorship: probeAuthorshipOf(probe),
+    before: bracketTargetRowOf(state, 's1PreProbe', scope.target),
+    after: bracketTargetRowOf(state, 's2PostProbe', scope.target),
+  })
+  if (window.kind === 'refused') return { kind: 'unarmed', reason: window.reason }
   await captureRoundDbSnapshot(core, state, 's3Persist', signal)
   await sendPeerOwnRun(core, state, scope.target, (name, delta) => core.onCounter?.(name, delta))
   const controls = state.exchanges.filter(e => {

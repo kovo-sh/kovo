@@ -54,11 +54,23 @@ export interface PersonaDenialWitness {
 }
 
 /**
- * A REAL denial witness: an unproven soft-200 `softCorroboration` candidate (no denial observed) is quarantined, so it
- * neither orders personas nor counts toward a settlement's `denialWitnessCount`.
+ * The member-side wire statuses a hard denial witness may carry (CE-11 allowlist): a redirect (3xx: a soft, context-
+ * dependent landing the ordering rules weigh separately) or a client refusal (4xx). A 2xx member side observed no
+ * denial, and a 1xx / 5xx is no answer about authority: neither is ever a denial, however the witness is labelled.
  */
-export const isDenialWitness = (w: Pick<PersonaDenialWitness, 'softCorroboration'>): boolean =>
-  w.softCorroboration === undefined
+const isDenialStatus = (status: number): boolean => status >= 300 && status < 500
+
+/**
+ * A REAL denial witness, by explicit allowlist: no unproven soft-200 `softCorroboration` candidate (quarantined: it
+ * neither orders personas nor counts toward a settlement's `denialWitnessCount`), AND a member side whose status is an
+ * allowlisted denial (`isDenialStatus`) or unrecorded (unknown, ordered as a hard denial: fail closed, see
+ * `PersonaDenialWitness.memberExchange`).
+ */
+export const isDenialWitness = (
+  w: Pick<PersonaDenialWitness, 'softCorroboration' | 'memberExchange'>,
+): boolean =>
+  w.softCorroboration === undefined &&
+  (w.memberExchange.status === undefined || isDenialStatus(w.memberExchange.status))
 
 /**
  * DJ-SDR S2: a soft-200 pair the host PROVED (`assessSoftDenial` over the complete same-origin transcript, the member's

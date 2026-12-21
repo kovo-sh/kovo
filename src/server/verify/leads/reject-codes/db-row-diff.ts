@@ -38,9 +38,18 @@ const KERNEL = {
   db_row_diff_actor_principal_value: 'flash_suppliable',
 } as const satisfies Record<DbRowDiffRejectCode, NonRefutedRejectClass>
 
+/**
+ * DJ-WIRE-REPLAY-MATRIX S1 host stage (`wire-replay-custody.ts` `checkAutoReplayDbDiffWindow`): an autonomous host replay
+ * whose bracket saw the target row disappear is never armed (a background job inside the window looks the same, CE-7);
+ * a script-authored probe in a fresh quiesced bracket can re-witness it.
+ */
+const HOST = {
+  db_row_diff_probe_window_unwitnessed: 'flash_suppliable',
+} as const satisfies Record<string, NonRefutedRejectClass>
+
 export const DB_ROW_DIFF_REJECT_CODES: OracleRejectCodes = {
   registry: 'db-row-diff',
   kernel: KERNEL,
-  host: {},
+  host: HOST,
   refuted: {},
 }

@@ -24,9 +24,10 @@
 import { existsSync } from 'node:fs'
 import { join, posix } from 'node:path'
 import { WIRE_INDEX_FILE } from '../../boundary/browser/har-scratch-sink.ts'
-import type {
-  ExploreAutoMatrixRow,
-  ExploreAutoMatrixWitness,
+import {
+  AUTO_MATRIX_NO_WIRE_LEAK,
+  type ExploreAutoMatrixRow,
+  type ExploreAutoMatrixWitness,
 } from '../../core/ports/explore-auto-matrix.ts'
 import type {
   AutoRefusedThenDoneRow,
@@ -34,10 +35,7 @@ import type {
   RoundHarArtifact,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { assertNever } from '../../run-status.ts'
-import {
-  AUTO_MATRIX_NO_WIRE_LEAK,
-  exploreAutoMatrixReplayOf,
-} from '../../verify/coding-prove/prove-explore-auto-matrix.ts'
+import { exploreAutoMatrixReplayOf } from '../../verify/coding-prove/prove-explore-auto-matrix.ts'
 import type { ProveExploreExchange } from '../../verify/coding-prove/prove-explore.ts'
 import {
   SHARED_BUNDLES_INDEX_FILE,

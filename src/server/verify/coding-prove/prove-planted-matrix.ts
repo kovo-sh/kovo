@@ -1,7 +1,8 @@
 /**
  * The host's read-only planted-row matrix of ONE owner readback (`layer: verify`; wire summaries only, the untouched
  * kernel judges every claim). Its one caller is the host auto-matrix sweep (`prove-auto-matrix.ts`); it is never a
- * script SDK member, so every hop is a plain host-sent `GET` recorded on the round like any `user.fetch`.
+ * script SDK member, so every hop is a plain host-sent replay of the row's own replay-safe read method (custody admitted
+ * by `evaluateAutoReplayCustody` as `safe_read`), recorded on the round like any `user.fetch`.
  *
  * 1. Owner-first admission: the owner persona re-reads the row (`role: 'victimSetup'`). The row is admitted only when
  *    that readback is the binder's own planted-seed owner readback (`isPlantedOwnerReadback`: tenant-attributed owner,
@@ -20,6 +21,7 @@ import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
 import {
   bindDbPlantedCanaryToOwnerReadback,
   isPlantedOwnerReadback,
+  isUnattestedOwnerReadback,
   markerSentByNonOwner,
   originProvenanceOf,
   plantedRowSlotOf,
@@ -33,7 +35,7 @@ import { dispatchExchange } from './prove-host-dispatch.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
 import { roundPersonasOf } from './prove-host-persona-sessions.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
-import { isHttp2xx, isTenantAttributedActor } from './prove-request-targets.ts'
+import { isHttp2xx } from './prove-request-targets.ts'
 import type { RoundState } from './prove-round-state.ts'
 import { armPlannedAnonReplay } from './prove-neg-control-planner.ts'
 import type { AnonControlCall } from './auto-armer/plan.ts'
@@ -64,15 +66,16 @@ export type PlantedMatrixRowResult =
   | { readonly kind: 'unadmitted' }
   | { readonly kind: 'cells'; readonly cells: readonly PlantedMatrixCell[] }
 
-/** One planted row the host sweeps: its owner persona, the readback url and the probe personas. */
+/**
+ * One planted row the host sweeps: its owner persona, the owner readback's own replay-safe read method (custody admitted
+ * as `safe_read`), the readback url and the probe personas.
+ */
 export interface PlantedMatrixRowSpec {
   readonly owner: string
+  readonly method: string
   readonly url: string
   readonly probes: readonly string[]
 }
-
-/** The one method every hop sends (a planted readback is a GET; `HEAD` carries no body to read a marker from). */
-const PLANTED_READ_METHOD = 'GET'
 
 /** The owner's planted markers: its grant seed markers registered by its own tenant only (owner-exclusive). */
 export function ownerPlantedMarkers(
@@ -92,17 +95,35 @@ export function ownerPlantedMarkers(
 }
 
 /**
- * The owner markers an owner readback admits: the binder's own readback predicate decides (an owner page listing
- * several owned rows admits each), an unattributed / non-2xx owner or an echoed owner marker admits none.
+ * Why an owner readback is no planted row: an owner marker echoed in its request, or (`unattested_read_seed`) the owner
+ * read back its seed marker but no host `DbPlant` custody attests the object is owner-exclusive (C106 origin custody).
  */
-function admittedMarkers(
-  ex: RecordedProveExchange,
+export type IneligibleOwnerReadback = 'marker_echoed_in_request' | 'unattested_read_seed'
+
+/** The planted matrix's owner admission of one recorded readback: its admitted markers, or why it admits none. */
+export type OwnerReadbackAdmission =
+  | { readonly kind: 'admissible'; readonly markers: readonly PlantedSeedMarker[] }
+  | { readonly kind: 'not_planted_readback' }
+  | { readonly kind: 'ineligible'; readonly reason: IneligibleOwnerReadback }
+
+/**
+ * The ONE owner admission of a readback (the sweep's row scan and the matrix's own owner re-read alike): one or more
+ * owner markers the binder's readback predicate binds (an owner page listing several owned rows admits each), and no
+ * owner marker echoed in the request. An owner readback of custody-less markers only is `unattested_read_seed`.
+ */
+export function ownerReadbackAdmission(
   markers: readonly PlantedSeedMarker[],
-): readonly PlantedSeedMarker[] {
-  if (!isTenantAttributedActor(ex) || ex.credentialFingerprint === null) return []
-  if (!isHttp2xx(ex.status)) return []
-  if (markers.some(m => requestCarriesMarker(ex, m.plaintext))) return []
-  return markers.filter(m => ex.responseBody.includes(m.plaintext) && isPlantedOwnerReadback(m, ex))
+  e: RecordedProveExchange,
+): OwnerReadbackAdmission {
+  const seen = markers.filter(m => e.responseBody.includes(m.plaintext))
+  const admitted = seen.filter(m => isPlantedOwnerReadback(m, e))
+  if (admitted.length === 0)
+    return seen.some(m => isUnattestedOwnerReadback(m, e))
+      ? { kind: 'ineligible', reason: 'unattested_read_seed' }
+      : { kind: 'not_planted_readback' }
+  if (markers.some(m => requestCarriesMarker(e, m.plaintext)))
+    return { kind: 'ineligible', reason: 'marker_echoed_in_request' }
+  return { kind: 'admissible', markers: admitted }
 }
 
 /**
@@ -199,7 +220,7 @@ async function anonymousControlOf(
 
 /**
  * One planted row's matrix on the round: the owner re-read admits it, then every probe persona reads it and the host's
- * anonymous replay follows as the one negative control. Every hop is a host `GET` through `dispatchExchange`.
+ * anonymous replay follows as the one negative control. Every hop replays the row's read method through `dispatchExchange`.
  */
 export async function runPlantedReadRow(
   core: ProveHostCore,
@@ -215,12 +236,13 @@ export async function runPlantedReadRow(
       core,
       state,
       persona,
-      { method: PLANTED_READ_METHOD, url: row.url, role },
+      { method: row.method, url: row.url, role },
       false,
     )
   const owner = await send(row.owner, 'victimSetup')
-  const markers = admittedMarkers(owner, ownerMarkers)
-  if (markers.length === 0) return { kind: 'unadmitted' }
+  const admission = ownerReadbackAdmission(ownerMarkers, owner)
+  if (admission.kind !== 'admissible') return { kind: 'unadmitted' }
+  const markers = admission.markers
   const probes: Array<{ readonly persona: string; readonly probe: RecordedProveExchange }> = []
   for (const persona of row.probes) probes.push({ persona, probe: await send(persona, 'probe') })
   if (probes.length === 0) return { kind: 'cells', cells: [] }

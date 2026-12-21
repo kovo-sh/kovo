@@ -35,6 +35,9 @@ import { hostReasonCodeOf, type RoundState } from '../prove-round-state.ts'
 import { proveOperationKeyOf } from '../prove-tenant-choreography.ts'
 import { assertNever } from '../../../run-status.ts'
 import { replayProveWireBody } from '../prove-wire-body.ts'
+import { declaredPersonaRank } from '../prove-persona-privilege.ts'
+import { holdsPlatformScope } from '../wire-replay-custody.ts'
+import { personaCustodyOf } from './boot-persona-custody.ts'
 import {
   armPeerForgeryPlane,
   settlePeerHopCustody,
@@ -70,15 +73,21 @@ export function liveTenantOf(personaMap: PeerCustodyMap, persona: string): strin
   return info.tenant === null || info.tenant === '' ? null : info.tenant
 }
 
-/** The host-custodied role of a configured persona (`null`: none declared, or not configured). */
-const custodiedRoleOf = (personaMap: PeerCustodyMap, persona: string): string | null =>
-  (personaMap.get(persona) ?? personaMap.get(canonicalPersonaId(persona)))?.role ?? null
+/** The configured persona info of `persona` (by id, else by canonical alias). */
+const custodiedPersonaOf = (
+  personaMap: PeerCustodyMap,
+  persona: string,
+): CodingProvePersonaInfo | undefined =>
+  personaMap.get(persona) ?? personaMap.get(canonicalPersonaId(persona))
 
 /**
- * The third-tenant peer: a live persona of a tenant that is neither `ownerTenant` nor `proberTenant`, preferring one
- * whose host-custodied role EQUALS the prober's (an equal-rank isolated peer: tenancy is the only axis the control
- * varies, so a higher-ranked peer's grant never stands in for the outsider), then lexicographically first. Role values
- * are compared for equality only, never classified by name.
+ * The third-tenant peer: a live persona of a tenant that is neither `ownerTenant` nor `proberTenant`, never a
+ * `recon_only` seat nor a declared platform-scope principal (`holdsPlatformScope`: its read is instance-wide authority,
+ * never an outsider), and never one whose declared rank sits strictly BELOW the prober's declared rank (its denial may
+ * be a role gate, never a tenancy boundary; an undeclared side never orders the pair). Among those, one whose
+ * host-custodied role EQUALS the prober's is preferred (an equal-rank isolated peer: tenancy is the only axis the
+ * control varies), then lexicographically first. Role values are compared for equality / declared rank only, never
+ * classified by name.
  */
 export function thirdTenantPeerOf(
   personaMap: PeerCustodyMap,
@@ -86,14 +95,21 @@ export function thirdTenantPeerOf(
   proberTenant: string,
   prober: string,
 ): string | null {
-  const isThird = (id: string): boolean => {
+  const proberInfo = custodiedPersonaOf(personaMap, prober)
+  const proberRole = proberInfo?.role ?? null
+  const proberRank = proberInfo === undefined ? null : declaredPersonaRank(proberInfo)
+  const admits = (id: string): boolean => {
     const tenant = liveTenantOf(personaMap, id)
-    return tenant !== null && tenant !== ownerTenant && tenant !== proberTenant
+    const info = custodiedPersonaOf(personaMap, id)
+    if (tenant === null || info === undefined) return false
+    if (tenant === ownerTenant || tenant === proberTenant) return false
+    if (personaCustodyOf(info) === 'recon_only' || holdsPlatformScope(info)) return false
+    const rank = declaredPersonaRank(info)
+    return proberRank === null || rank === null || rank >= proberRank
   }
-  const proberRole = custodiedRoleOf(personaMap, prober)
   const equalRank = (id: string): number =>
-    proberRole !== null && custodiedRoleOf(personaMap, id) === proberRole ? 0 : 1
-  const peers = [...personaMap.keys()].filter(isThird).sort()
+    proberRole !== null && custodiedPersonaOf(personaMap, id)?.role === proberRole ? 0 : 1
+  const peers = [...personaMap.keys()].filter(admits).sort()
   return peers.sort((a, b) => equalRank(a) - equalRank(b))[0] ?? null
 }
 

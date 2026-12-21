@@ -54,10 +54,8 @@ import {
   resolveOracleRoute,
   type CodingProvePersonaInfo,
 } from '../../verify/coding-prove/index.ts'
-import {
-  AUTO_MATRIX_NO_WIRE_LEAK,
-  settleExploreAutoMatrix,
-} from '../../verify/coding-prove/prove-explore-auto-matrix.ts'
+import { AUTO_MATRIX_NO_WIRE_LEAK } from '../../core/ports/explore-auto-matrix.ts'
+import { settleExploreAutoMatrix } from '../../verify/coding-prove/prove-explore-auto-matrix.ts'
 import { persistAutoRefusedThenDone } from '../../verify/coding-prove/prove-auto-refused-then-done.ts'
 import type { CodingProveHostOptions } from '../../verify/coding-prove/prove-host.ts'
 import {

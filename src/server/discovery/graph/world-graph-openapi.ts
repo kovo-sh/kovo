@@ -200,13 +200,29 @@ export interface DeclaredSpecDocumentOperation {
   readonly securitySchemes: readonly string[]
 }
 
+/**
+ * RFC 3986 path characters a declared `paths` key may carry: unreserved, sub-delims, `:` `@` `/`, percent escapes, the
+ * OpenAPI `{name}` template braces and the `?` / `#` of a multiplexed key. A structural character class, no vocabulary.
+ */
+const DECLARED_PATH_KEY_RE = /^\/[A-Za-z0-9\-._~!$&'()*+,;=:@/%{}?#]*$/
+
+/**
+ * CE-10: a declared (repo or runtime-served, hence untrusted) `paths` key is a route only when it is a well-formed path
+ * template (`DECLARED_PATH_KEY_RE`). A key carrying control characters, whitespace, markup / tag brackets, quotes or
+ * non-ASCII is refused whole, never stripped into a route, so a spec key can never render as a host notice line or a
+ * synthetic tag in a model-facing surface.
+ */
+export function isDeclaredRoutePathKey(rawPath: string): boolean {
+  return DECLARED_PATH_KEY_RE.test(rawPath)
+}
+
 /** Declared operations of ONE parsed OpenAPI / Swagger document (same `$ref` / body-key primitives as the catalog). */
 export function declaredSpecDocumentOperations(root: Record<string, unknown>): DeclaredSpecDocumentOperation[] {
   const out: DeclaredSpecDocumentOperation[] = []
   const { basePrefix } = resolveOpenApiServerMount(root)
   for (const [rawPath, rawItem] of Object.entries(asRecord(root.paths) ?? {})) {
     const pathItem = asRecord(rawItem)
-    if (!rawPath.startsWith('/') || !pathItem) continue
+    if (!isDeclaredRoutePathKey(rawPath) || !pathItem) continue
     const routePath = joinOpenApiBasePrefix(basePrefix, rawPath)
     for (const [rawMethod, rawOp] of Object.entries(pathItem)) {
       const method = rawMethod.toUpperCase()

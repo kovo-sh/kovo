@@ -3,13 +3,14 @@
  * (`layer: verify`; selection + scheduling only, the untouched kernel judges).
  *
  * After an access-control round's own settlement did NOT confirm (a confirmed round, and its replay round, never see
- * a sweep hop), every GET exchange of the round that is a planted-seed owner
- * readback (`isPlantedOwnerReadback`: an owner persona's 2xx response carrying one or more of its owner-exclusive grant
- * seed markers, none echoed) is one planted row. Each row rides the host planted-read matrix (`runPlantedReadRow`,
+ * a sweep hop), every exchange of the round that is a planted-seed owner readback (`isPlantedOwnerReadback`: an owner
+ * persona's 2xx response carrying one or more of its owner-exclusive grant seed markers, none echoed) and that the
+ * autonomous replay custody admits as a safe read (`auto-matrix-rows.ts` `plantedRowsOf`) is one planted row. Each row rides the host planted-read matrix (`runPlantedReadRow`,
  * `prove-planted-matrix.ts`): owner-first admission, every other authenticated persona as probe, the host's anonymous
  * replay as the negative control. The sweep:
  *
- * - is strictly read-only: the host arm forces `GET` on every hop (the anonymous control replays the probe's method);
+ * - is strictly read-only: every hop replays the row's own custody-admitted safe read method (`evaluateAutoReplayCustody`
+ *   `safe_read`; the anonymous control replays the probe's method);
  * - spends its own allowance (`AUTO_MATRIX_ROUND_MAX_REQUESTS`), never the script's, and short-circuits on the round's
  *   host-phase abort signal or the first transport refusal (`BROKER_CIRCUIT_OPEN`, `origin_quarantined`, ...);
  * - selects a row with the planted matrix's own owner admission (one or more bindable owner markers in the response,
@@ -35,21 +36,12 @@
  *   follows it), so the untouched kernel judges the peer's own collection (a shared team listing refutes the claim).
  */
 import type { ProveAutoMatrixReading } from '../../core/ports/kovo-scan-runtime.ts'
-import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { assertNever } from '../../run-status.ts'
 import { settleMatrixRepresentative } from './auto-armer/families/matrix-and-reanchor.ts'
 import { AUTO_MATRIX_ROUND_MAX_REQUESTS } from '../../run-safety-budgets.ts'
 import { isNamedTenant, norm } from '../inline/live-tenancy-baseline-helpers.ts'
-import {
-  isPlantedOwnerReadback,
-  isUnattestedOwnerReadback,
-  requestCarriesMarker,
-  type PlantedSeedMarker,
-} from './prove-db-plant-binding.ts'
 import type { CodingProvePersonaInfo, ProveHostCore } from './prove-host-core.ts'
-import { personaPairTenancyOf } from './prove-grant-seed-binding.ts'
 import { declaredPersonaPrivilege, declaredPersonaRank } from './prove-persona-privilege.ts'
-import { isPlatformScopeRole } from '../../core/auth/declared-role-rank.ts'
 import { roundPersonasOf } from './prove-host-persona-sessions.ts'
 import {
   ownerPlantedMarkers,
@@ -69,11 +61,12 @@ import {
 } from './prove-round-state.ts'
 import { ProveSandboxApiMisuseError, recordProveNote } from './prove-sandbox-api.ts'
 import type { AnonControlCall } from './auto-armer/plan.ts'
+import { endpointKey, matrixRowCost, plantedRowsOf, type PlantedRow } from './auto-matrix-rows.ts'
 
-/** The ONE method the sweep sends (a planted readback is a GET; `HEAD` carries no body to read a marker from). */
-const SWEEP_METHOD = 'GET'
+export { sweepProbesOf } from './auto-matrix-rows.ts'
+export { holdsPlatformScope } from './wire-replay-custody.ts'
+
 const NOTE_LABEL = 'auto_matrix'
-/** The top tenant-scoped declared rank (the canonical ladder's `owner` tier); a rank above it is platform-global. */
 /** The planted matrix's closed cell summary (`prove-planted-matrix.ts`), the root-cause outcome of a cell. */
 type CellOutcome = PlantedMatrixCellStatus
 
@@ -123,17 +116,6 @@ export type AutoMatrixSweep =
       readonly reading: ProveAutoMatrixReading
     }
 
-interface PlantedRow {
-  readonly owner: string
-  readonly url: string
-  /** `GET <origin><normalized path template>` of the owner readback. */
-  readonly endpoint: string
-  /** The run-wide dedup key: the owner's tenant + `endpoint` (one tenant's sweep never covers another's rows). */
-  readonly sweepKey: string
-  /** The row's sweep probes: every other tenant persona the owner's read is not tier visibility to. */
-  readonly probes: readonly string[]
-}
-
 interface SweepCell {
   readonly persona: string
   readonly rowUrl: string
@@ -171,110 +153,6 @@ const OUTRANKING_UNWITNESSED = 'outranking_tenant_unwitnessed'
 
 /** Clean client refusals: the server answered the prober and withheld the row (never a 5xx / transport failure). */
 const CLEAN_REFUSAL_STATUSES: ReadonlySet<number> = new Set([401, 403, 404])
-
-const endpointKey = (e: Pick<RecordedProveExchange, 'method' | 'origin' | 'path'>): string =>
-  `${e.method.toUpperCase()} ${e.origin}${normalizePathTemplate(e.path)}`
-
-/** One planted row: its owner persona and exact request line. */
-const rowKeyOf = (
-  e: Pick<RecordedProveExchange, 'actorPersona' | 'method' | 'origin' | 'pathAndQuery'>,
-): string => `${norm(e.actorPersona)}\u0000${e.method.toUpperCase()} ${e.origin}${e.pathAndQuery}`
-
-/**
- * Why a recorded owner readback is no sweep row: the planted form's admission reason a re-read would hit again.
- * `unattested_read_seed`: the owner read back its seed marker, but no host `DbPlant` custody attests the object is
- * owner-exclusive (C106 origin custody), so the row is never swept, only counted.
- */
-type IneligibleReadback = 'marker_echoed_in_request' | 'unattested_read_seed'
-
-/**
- * The planted matrix's owner admission (`prove-planted-matrix.ts`) over a recorded readback: one or more
- * owner markers in the response bound by the binder's readback predicate (an owner page listing several owned rows),
- * and no owner marker echoed in the request. An owner readback of custody-less markers only is `unattested_read_seed`.
- */
-function readbackEligibility(
-  markers: readonly PlantedSeedMarker[],
-  e: RecordedProveExchange,
-):
-  | { readonly kind: 'admissible' }
-  | { readonly kind: 'not_planted_readback' }
-  | { readonly kind: 'ineligible'; readonly reason: IneligibleReadback } {
-  const seen = markers.filter(m => e.responseBody.includes(m.plaintext))
-  if (!seen.some(m => isPlantedOwnerReadback(m, e)))
-    return seen.some(m => isUnattestedOwnerReadback(m, e))
-      ? { kind: 'ineligible', reason: 'unattested_read_seed' }
-      : { kind: 'not_planted_readback' }
-  if (markers.some(m => requestCarriesMarker(e, m.plaintext)))
-    return { kind: 'ineligible', reason: 'marker_echoed_in_request' }
-  return { kind: 'admissible' }
-}
-
-/**
- * Whether `p` holds declared platform scope (`isPlatformScopeRole`: the one platform-scope role rule the tenancy
- * kernel's `prober_platform_scope` reject reads): its cross-tenant read is declared instance-wide authority, never a
- * leak claim, so it is never a probe. A tenant-scoped admin / owner of another tenant is no platform scope, so a sibling
- * tenant's cross-tenant read stays a probe.
- */
-export const holdsPlatformScope = (p: CodingProvePersonaInfo): boolean =>
-  p.authenticated && isPlatformScopeRole(p.role)
-
-/**
- * The sweep's probe personas of `owner`: every other authenticated named-tenant persona of this round minus
- * same-tenant non-peers (`personaPairTenancyOf`: their read is tier visibility no peer claim confirms; a same-tenant
- * outranking admin is one) and minus platform-scope personas (`holdsPlatformScope`).
- */
-export const sweepProbesOf = (
-  core: ProveHostCore,
-  state: RoundState,
-  owner: CodingProvePersonaInfo,
-): readonly string[] =>
-  roundPersonasOf(core, state)
-    .filter(p => p.id !== owner.id && p.authenticated && isNamedTenant(p.tenant))
-    .filter(p => personaPairTenancyOf(owner, p) !== 'same_tenant_non_peer')
-    .filter(p => !holdsPlatformScope(p))
-    .map(p => p.id)
-
-/** A round's planted-row scan: the admitted rows, and (row key ->) every readback no row of its key admitted. */
-interface PlantedRowScan {
-  readonly rows: readonly PlantedRow[]
-  readonly ineligible: ReadonlyMap<
-    string,
-    { readonly sweepKey: string; readonly reason: IneligibleReadback }
-  >
-}
-
-/**
- * The round's planted rows: distinct owner GET readbacks the planted matrix would admit, each probed by every sweep
- * probe persona. Eligibility telemetry is the caller's (each counts its own).
- */
-function plantedRowsOf(core: ProveHostCore, state: RoundState): PlantedRowScan {
-  const personas = roundPersonasOf(core, state)
-  const rows = new Map<string, PlantedRow>()
-  const ineligible = new Map<
-    string,
-    { readonly sweepKey: string; readonly reason: IneligibleReadback }
-  >()
-  for (const e of state.exchanges) {
-    if (e.method.toUpperCase() !== SWEEP_METHOD) continue
-    const owner = core.personaMap.get(e.actorPersona)
-    if (owner === undefined) continue
-    const key = rowKeyOf(e)
-    if (rows.has(key)) continue
-    const endpoint = endpointKey(e)
-    const sweepKey = `${norm(owner.tenant)}\u0000${endpoint}`
-    const eligibility = readbackEligibility(ownerPlantedMarkers(personas, owner.id), e)
-    if (eligibility.kind === 'not_planted_readback') continue
-    if (eligibility.kind === 'ineligible') {
-      ineligible.set(key, { sweepKey, reason: eligibility.reason })
-      continue
-    }
-    ineligible.delete(key)
-    const probes = sweepProbesOf(core, state, owner)
-    const url = `${e.origin}${e.pathAndQuery}`
-    rows.set(key, { owner: owner.id, url, endpoint, sweepKey, probes })
-  }
-  return { rows: [...rows.values()], ineligible }
-}
 
 /**
  * A representative's transcript plan: a cross-tenant leak settles its recorded cell; a same-tenant peer leak replays
@@ -336,14 +214,10 @@ async function brokerPeerIsolationHops(
   cell: SweepCell,
   plan: Extract<RepresentativePlan, { readonly kind: 'peer_isolation' }>,
 ): Promise<void> {
-  const persona = cell.probe.actorPersona
-  await dispatchExchange(core, sub, persona, {
-    method: SWEEP_METHOD,
-    url: plan.parentUrl,
-    role: 'attackerBaseline',
-  })
-  const probeUrl = plan.probeUrl
-  await dispatchExchange(core, sub, persona, { method: SWEEP_METHOD, url: probeUrl, role: 'probe' })
+  // The row's own custody-admitted safe read method (the probe replayed it): never a hand-typed sweep method.
+  const { actorPersona: persona, method } = cell.probe
+  await dispatchExchange(core, sub, persona, { method, url: plan.parentUrl, role: 'attackerBaseline' })
+  await dispatchExchange(core, sub, persona, { method, url: plan.probeUrl, role: 'probe' })
   core.onCounter?.('coding_prove.auto_matrix.peer_baseline.brokered')
 }
 
@@ -597,8 +471,8 @@ const skipped = (core: ProveHostCore, reason: AutoMatrixSkipReason): AutoMatrixS
   return { kind: 'skipped' }
 }
 
-/** The tenancy reject a round gets when no owner anchor bound (`missingOwnerCanaryDiagnostic`). */
-const NO_VICTIM_ANCHOR = 'missing_host_victim_canary' satisfies MissingOwnerCanaryCode
+/** The tenancy reject a round gets when no owner anchor bound (`missingOwnerCanaryDiagnostic`); adoption reads it too. */
+export const NO_VICTIM_ANCHOR = 'missing_host_victim_canary' satisfies MissingOwnerCanaryCode
 const PLANTED_ANCHOR_NOTE_LABEL = 'auto_matrix_planted'
 
 /**
@@ -668,8 +542,7 @@ export async function runAutoMatrixSweep(
   let stop: AutoMatrixStop = { kind: 'complete' }
   for (const [i, row] of rows.entries()) {
     const unsweptRows = rows.length - i
-    // Worst case of one row: owner admission + every probe + one anonymous control.
-    if (sent() + row.probes.length + 2 > AUTO_MATRIX_ROUND_MAX_REQUESTS) {
+    if (sent() + matrixRowCost(row.probes.length) > AUTO_MATRIX_ROUND_MAX_REQUESTS) {
       stop = { kind: 'allowance_exhausted', unsweptRows }
       break
     }
@@ -706,54 +579,4 @@ export async function runAutoMatrixSweep(
   const wire = leakGroups > 0 ? 'wire_leak' : clean ? 'no_wire_leak' : 'inconclusive'
   const clipped = clipUtf8(summary, PROVE_SCRIPT_IO_BUDGETS.consoleLineBytes).text
   return { kind: 'swept', confirmed, rejected, reading: { wire, summary: clipped } }
-}
-
-/** An explore round's planted row the host settles through a two-round proof (`prove-explore-auto-matrix.ts`). */
-export interface ExplorePlantedRow {
-  readonly owner: string
-  readonly url: string
-  readonly endpoint: string
-  /** The run-wide dedup key (owner tenant + `endpoint`) the run ledger records once the row is swept. */
-  readonly sweepKey: string
-  /** The sweep's probe personas of the row (every other named-tenant persona). */
-  readonly probes: number
-}
-
-/**
- * The explore round's admitted planted owner readbacks (the proof sweep's own row admission), minus the rows no other
- * persona could probe, and every row whose endpoint
- * the run already swept or the round already listed (keyed by owner tenant + endpoint) (`coding_prove.explore_auto_matrix.deduplicated`). Eligibility
- * telemetry is the explore round's own (`coding_prove.explore_auto_matrix.readback_ineligible.<reason>`), once per
- * `(endpoint, reason)` the round neither listed nor the run swept, never a proof sweep's counter re-counted.
- */
-export function explorePlantedRowsOf(
-  core: ProveHostCore,
-  state: RoundState,
-  swept: ReadonlySet<string>,
-): readonly ExplorePlantedRow[] {
-  const scan = plantedRowsOf(core, state)
-  const listed = new Set<string>()
-  const rows: ExplorePlantedRow[] = []
-  for (const r of scan.rows) {
-    if (r.probes.length === 0) continue
-    if (swept.has(r.sweepKey) || listed.has(r.sweepKey)) {
-      core.onCounter?.('coding_prove.explore_auto_matrix.deduplicated')
-      continue
-    }
-    listed.add(r.sweepKey)
-    rows.push({
-      owner: r.owner,
-      url: r.url,
-      endpoint: r.endpoint,
-      sweepKey: r.sweepKey,
-      probes: r.probes.length,
-    })
-  }
-  const ineligible = new Map<string, IneligibleReadback>()
-  for (const { sweepKey, reason } of scan.ineligible.values())
-    if (!swept.has(sweepKey) && !listed.has(sweepKey))
-      ineligible.set(`${sweepKey} ${reason}`, reason)
-  for (const reason of ineligible.values())
-    core.onCounter?.(`coding_prove.explore_auto_matrix.readback_ineligible.${reason}`)
-  return rows
 }

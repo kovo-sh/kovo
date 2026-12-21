@@ -1,3 +1,34 @@
+import type { RejectReasonCode } from './reject-reason-codes.ts'
+
+/**
+ * The host code of a read round the auto-matrix swept completely with no wire leak (`settleWithAutoMatrix`): nothing
+ * reached the kernel, a clean pre-kernel sweep, never a refutation or a missing-owner-anchor glue failure. It lives on
+ * the port so the verify settlement, the explore seam and the engine read one literal (no verify -> explore edge).
+ */
+export const AUTO_MATRIX_NO_WIRE_LEAK = 'auto_matrix_no_wire_leak'
+
+/** What armed an auto-matrix cell: planted canary bytes in a readback, or a host DB row target (DJ-DBDIFF). */
+export type AutoMatrixTriggerKind = 'canary_bytes' | 'db_row_target'
+
+/** One persona's cell of an auto-matrix row: its wire status and the kernel's token on it (Stream S2 reader). */
+export interface AutoMatrixLeakCell {
+  readonly persona: string
+  readonly status: number
+  readonly kernelToken: 'confirmed' | 'rejected' | 'unsettled'
+  readonly reasonCode: RejectReasonCode | 'unknown'
+}
+
+/** A cross-principal replay the wire served yet the kernel did not confirm (Stream S2 route-ledger reader). */
+export interface UnconfirmedCrossPrincipalFact {
+  readonly method: string
+  readonly route: string
+  readonly caller: string
+  readonly replayPersona: string
+  readonly status: number
+  readonly kernelRejectReason: RejectReasonCode | 'unknown'
+  readonly trigger: AutoMatrixTriggerKind
+}
+
 /**
  * One admitted planted owner `GET` readback of an explore round, run-deduplicated by `endpoint`. The host emits it
  * `pending` (or `deferred`: past the round's sweep allowance, re-offered by a later explore read); the run seam settles
