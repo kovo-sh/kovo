@@ -1057,6 +1057,8 @@ const openWarmPool = () => (warmPool ??= warmMod.createWarmRunnerPool({
 // Host history is keyed by default-suite paths; --tests-dir children stay at weight 1.
 const testWeight = file =>
   (isDefaultTestsDir && flakeMod?.testSlotWeight({ cpuMs: cpuHistory.get(file), wallMs: wallHistory.get(file) })) || 1
+// Nested parallel work inside a test child (a nested runner, resolveFastTestJobs) sizes to the slots the child holds.
+const testChildJobsEnv = file => flakeMod?.testChildJobsEnv(testWeight(file)) ?? {}
 // `host` (lib/flake-ledger-sink.mts FlakeRowHost via run-fast-tests.mjs sampleFlakeRowHost): this host, its load1 when
 // the child finished, and the child's slot wait / host-wide slots held / slot total at spawn -- the block every
 // flake-ledger row of this file carries. A checkout without the helper writes no flake rows, so `host` is null there.
@@ -1527,7 +1529,7 @@ function runOneRaw(file, attempt) {
   const tapPath = join(sandboxDir, 'r.tap')
   const uiFile = isUiTierFile(file)
   const stateDir = freshSuiteState()
-  const extraEnv = suiteStateEnv(stateDir)
+  const extraEnv = { ...suiteStateEnv(stateDir), ...testChildJobsEnv(file) }
   if (compileCacheDir) extraEnv.NODE_COMPILE_CACHE = compileCacheDir
   if (!uiFile && !allowBackendChromium) extraEnv.PLAYWRIGHT_BROWSERS_PATH = NO_CHROMIUM_SENTINEL
   // A runner nested inside a backend suite inherits the sentinel; UI suites must still find Chromium.
@@ -1603,7 +1605,7 @@ const warmPasses = r => r !== null && r.ok && r.missingQuarantined.length === 0
 async function runWarmUnit(unit, slot) {
   const file = unit.files[0]
   const stateDir = freshSuiteState()
-  const extraEnv = suiteStateEnv(stateDir)
+  const extraEnv = { ...suiteStateEnv(stateDir), ...testChildJobsEnv(file) }
   if (compileCacheDir) extraEnv.NODE_COMPILE_CACHE = compileCacheDir
   if (!allowBackendChromium) extraEnv.PLAYWRIGHT_BROWSERS_PATH = NO_CHROMIUM_SENTINEL
   // GATE-CACHE S2b-3: a warm file is one traced shadow unit of its runner process (lib/fast-test-warm-units.mts).

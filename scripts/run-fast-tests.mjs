@@ -292,6 +292,17 @@ export function testSlotWeight({ cpuMs, wallMs } = {}) {
   return Math.min(TEST_SLOT_HEAVY_CORES, Math.max(1, Math.round(cpuMs / wallMs)))
 }
 
+/**
+ * Env one test child carries so the parallel work nested inside it (a nested `run-fast-tests.sh`, or
+ * `resolveFastTestJobs` in `lib/preflight-test-select.ts`) sizes itself to the `weight` host slots the child holds,
+ * never to the whole host: `KOVO_FAST_TEST_JOBS` and `KOVO_TEST_CONCURRENCY` both = `weight` (an integer >= 1, else 1).
+ * A test asserting the adaptive default clears both. Pure.
+ */
+export function testChildJobsEnv(weight) {
+  const jobs = String(Number.isInteger(weight) && weight >= 1 ? weight : 1)
+  return { KOVO_FAST_TEST_JOBS: jobs, KOVO_TEST_CONCURRENCY: jobs }
+}
+
 const SLOT_FILE_RE = /^slot-(\d+)$/
 
 /**
