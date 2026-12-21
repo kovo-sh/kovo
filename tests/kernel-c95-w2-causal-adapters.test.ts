@@ -479,7 +479,11 @@ describe('oob_custody: oob_callback leaf over a sealed canary-carrying probe', (
         },
         addressClass: 'unattested',
         listener: { hits, watchUntilMs: 400 },
-        boundary: { kind: 'tier_attested', tier: 'internal_service_boundary', probeExchangeId: s.ids[1]! },
+        boundary: {
+          kind: 'tier_attested',
+          tier: 'internal_service_boundary',
+          probeExchangeId: s.ids[1]!,
+        },
       },
       controlTwin: { kind: 'direct_trigger', trigger: s.arms[0]! },
       premises: [],

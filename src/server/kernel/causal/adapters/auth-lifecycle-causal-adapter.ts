@@ -37,6 +37,7 @@ import {
   type TypedOutcome,
 } from '../../support/typed-outcome.ts'
 import { boundedCanonicalEqual } from '../../support/bounded-json-walk.ts'
+import { sealedRequestBody } from '../effects/oob-blind-exec-effect.ts'
 import type {
   CanaryRaceSlot,
   MixedOpRaceEffectInput,
@@ -171,8 +172,7 @@ function selfServiceGate(
   const g0 = probeCredentialCustodyOf(p, servedBefore)
   if (g0.kind !== 'host_issued') return null
   const issuer = probeCredentialCustodyOf(p, revoke)
-  return issuer.kind === 'host_issued' &&
-    issuer.binding.personaHandle !== g0.binding.personaHandle
+  return issuer.kind === 'host_issued' && issuer.binding.personaHandle !== g0.binding.personaHandle
     ? null
     : adapterMiss(
         'causal_boundary_uncontrolled',
@@ -271,14 +271,25 @@ function forgeryGate(
     adapterMiss('causal_boundary_uncontrolled', fam, reason, 'host_forge_credential')
   // A replayed capsule may predate the custody fields: anything but whole served-JWS custody fails closed.
   const c: JwtTokenCustody | undefined = forgery.custody
-  if (typeof c !== 'object' || c === null || c.kind !== 'served_jws_digests' || !Array.isArray(c.digests))
+  if (
+    typeof c !== 'object' ||
+    c === null ||
+    c.kind !== 'served_jws_digests' ||
+    !Array.isArray(c.digests)
+  )
     return miss('token_custody_unobserved')
   const digest = sha256Hex(forgery.token)
   if (c.digests.some(d => typeof d !== 'string' || d.toLowerCase() === digest))
     return miss('probe_token_target_served')
-  const ctl = typeof forgery.invalidControl === 'string' ? sealedArmById(p, forgery.invalidControl) : null
+  const ctl =
+    typeof forgery.invalidControl === 'string' ? sealedArmById(p, forgery.invalidControl) : null
   if (ctl === null || ctl.fact.exchangeId === probe.fact.exchangeId)
-    return adapterMiss('causal_spec_malformed', fam, 'invalid_control_unsealed', 'cite_projected_arms')
+    return adapterMiss(
+      'causal_spec_malformed',
+      fam,
+      'invalid_control_unsealed',
+      'cite_projected_arms',
+    )
   const atoms = credentialHeaderEntries(ctl.fact)
   const [name, value] = atoms[0] ?? ['', '']
   const garbage =
@@ -293,7 +304,8 @@ function forgeryGate(
     ctl.fact.method === probe.fact.method &&
     ctl.fact.origin === probe.fact.origin &&
     ctl.fact.pathAndQuery === probe.fact.pathAndQuery &&
-    ctl.fact.requestBody === probe.fact.requestBody &&
+    sealedRequestBody(p, ctl) !== null &&
+    sealedRequestBody(p, ctl) === sealedRequestBody(p, probe) &&
     nonCredHeadersMatch(ctl.fact, probe.fact)
   if (!sameRequest) return miss('invalid_control_unbound')
   return deniedOnWire(p, ctl) ? null : miss('invalid_control_not_auth_denied')

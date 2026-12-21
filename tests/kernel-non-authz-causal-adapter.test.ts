@@ -157,7 +157,11 @@ function direct(o: DirectOpts = {}) {
     },
     addressClass: 'unattested',
     listener: { hits: o.hits ?? [hit(PROBE_TOKEN, 230)], watchUntilMs: o.watchUntilMs ?? 400 },
-    boundary: { kind: 'tier_attested', tier: 'internal_service_boundary', probeExchangeId: 'probe' },
+    boundary: {
+      kind: 'tier_attested',
+      tier: 'internal_service_boundary',
+      probeExchangeId: 'probe',
+    },
   }
   const e: OobCustodyEvidence = {
     family: 'oob_custody',

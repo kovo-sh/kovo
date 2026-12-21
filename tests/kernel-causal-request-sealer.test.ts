@@ -463,7 +463,11 @@ function blindExec(observed = true) {
   // Each row is sealed with the host stamps its leaf span declares (QA-05f8bdf44 sealed-span binding).
   const ledger = ledgerOf([
     stamped(post('attacker', '/api/render', { template: LITERAL }), 100, 110),
-    stamped(post('attacker', '/api/render', { template: `{{slot(${FRAG_A},${FRAG_B})}}` }), 200, 210),
+    stamped(
+      post('attacker', '/api/render', { template: `{{slot(${FRAG_A},${FRAG_B})}}` }),
+      200,
+      210,
+    ),
   ])
   return {
     family: 'blind_exec',
@@ -612,7 +616,9 @@ function jwtOauthBypass(ambient: boolean = false) {
     ? plane('victim', { authorization: `Bearer ${FORGED}` })
     : plane(null, { authorization: `Bearer ${FORGED}` })
   // P2-2A6: the host's garbage bearer on the same vote, auth-denied (the invalid-credential control), recorded last.
-  const d = authnDose([], headers, [vote(plane(null, { authorization: 'Bearer kovo-invalid-jws' }), 401)])
+  const d = authnDose([], headers, [
+    vote(plane(null, { authorization: 'Bearer kovo-invalid-jws' }), 401),
+  ])
   return {
     family: 'jwt_oauth_bypass',
     ledger: d.ledger,

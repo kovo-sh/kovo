@@ -49,7 +49,11 @@ const direct = (over: Partial<OobCallbackEffectInput> = {}): OobCallbackEffectIn
   },
   addressClass: 'unattested',
   listener: { hits: [hit(PROBE_TOKEN, 205)], watchUntilMs: 400 },
-  boundary: { kind: 'tier_attested', tier: 'internal_service_boundary', probeExchangeId: 'px-trigger' },
+  boundary: {
+    kind: 'tier_attested',
+    tier: 'internal_service_boundary',
+    probeExchangeId: 'px-trigger',
+  },
   ...over,
 })
 const stored = (over: Partial<OobCallbackEffectInput> = {}): OobCallbackEffectInput => ({

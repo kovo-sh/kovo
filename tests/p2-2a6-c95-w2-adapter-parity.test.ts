@@ -156,7 +156,11 @@ const minted = (value: string) => ({ kind: 'host_minted', value, entropyBits: 12
  */
 function repeatedHeaderUnsealed(req: CausalProofRequest, probe: string): void {
   const kernel = createKernel()
-  assert.equal(kernel.evaluateCausalProof(req).ok, true, JSON.stringify(kernel.evaluateCausalProof(req)))
+  assert.equal(
+    kernel.evaluateCausalProof(req).ok,
+    true,
+    JSON.stringify(kernel.evaluateCausalProof(req)),
+  )
   const ledger = req.ledger.map(row =>
     row.exchangeId === probe
       ? { ...row, requestHeaders: { ...row.requestHeaders, 'x-mode': 'a', 'X-Mode': 'b' } }
@@ -219,7 +223,11 @@ describe('P2-2A6 oob_callback: OobBoundaryTier on direct triggers', () => {
       assert.equal(r.unsat.reason, 'oob_external_blind_webhook_only')
     }
     veto({ kind: 'external_blind' })
-    veto({ kind: 'tier_attested', tier: 'internal_service_boundary', probeExchangeId: 'cx-trigger' })
+    veto({
+      kind: 'tier_attested',
+      tier: 'internal_service_boundary',
+      probeExchangeId: 'cx-trigger',
+    })
     veto({ kind: 'tier_attested', tier: 'by_design_webhook', probeExchangeId: 'px-trigger' })
     veto(undefined)
   })
@@ -231,7 +239,11 @@ describe('P2-2A6 blind_exec: legacy sentinel slot / grammar vetoes on adaptBlind
   const EVALUATED = 'e3b0c44298fc1c149afbf4c8996fb924'
   const [A, B] = ['opA5f1d2c9', 'opB77a9e04']
   const LITERAL = 'literalControlCanary9Zq4Wm2Xc8Vb'
-  const render = (body: unknown, path = '/api/render', extra: Record<string, string> = {}): Raw => ({
+  const render = (
+    body: unknown,
+    path = '/api/render',
+    extra: Record<string, string> = {},
+  ): Raw => ({
     method: 'POST',
     pathAndQuery: path,
     requestHeaders: { ...plane('attacker', extra), 'content-type': 'application/json' },
@@ -367,7 +379,11 @@ describe('P2-2A6 browser_exec: runtimeOrigin, cleanTwin and privileged-writer ve
   })
   type Nonce = Extract<BrowserExecEvidence<'cross_tenant'>['nonce'], { kind: 'settled_prior' }>
   /** Owner create, baseline, `early` (the twin's slot), peer denied, attacker write, readback, frame, `late`. */
-  const browser = (o: { early?: Raw[]; late?: Raw[]; tenancy?: 'cross_tenant' | 'same_tenant' }) => {
+  const browser = (o: {
+    early?: Raw[]
+    late?: Raw[]
+    tenancy?: 'cross_tenant' | 'same_tenant'
+  }) => {
     const early = o.early ?? [frameLoad('owner')]
     const k = early.length
     const s = seal([
@@ -440,7 +456,11 @@ describe('P2-2A6 browser_exec: runtimeOrigin, cleanTwin and privileged-writer ve
     const run = (runtimeOrigin: string) =>
       adaptBrowserExec({ ...e, nonce: { ...nonce, runtimeOrigin } }, s.p)
     rejected(run('null'), 'causal_effect_unwitnessed', 'runtime_origin_opaque')
-    rejected(run('https://cdn.example.test'), 'causal_effect_unwitnessed', 'runtime_origin_mismatch')
+    rejected(
+      run('https://cdn.example.test'),
+      'causal_effect_unwitnessed',
+      'runtime_origin_mismatch',
+    )
   })
 
   test('FP clean twin: fired, missing, unsealed, or loaded after the probe write', () => {
@@ -449,7 +469,11 @@ describe('P2-2A6 browser_exec: runtimeOrigin, cleanTwin and privileged-writer ve
       adaptBrowserExec({ ...e, nonce: { ...nonce, cleanTwin } }, s.p)
     rejected(run({ kind: 'fired' }), 'causal_boundary_uncontrolled', 'clean_twin_fired')
     rejected(run({ kind: 'missing' }), 'causal_boundary_uncontrolled', 'clean_twin_missing')
-    rejected(run({ kind: 'silent', frameLoad: 'ex-99' }), 'causal_spec_malformed', 'clean_twin_unsealed')
+    rejected(
+      run({ kind: 'silent', frameLoad: 'ex-99' }),
+      'causal_spec_malformed',
+      'clean_twin_unsealed',
+    )
     const late = browser({ early: [], late: [frameLoad('owner')] })
     const twin = { kind: 'silent', frameLoad: late.s.ids[6]! } as const
     rejected(
@@ -466,7 +490,11 @@ describe('P2-2A6 browser_exec: runtimeOrigin, cleanTwin and privileged-writer ve
 
   test('FP privileged writer: host custody puts the writer inside the owner tenant', () => {
     const { s, e } = browser({ tenancy: 'same_tenant' })
-    rejected(adaptBrowserExec(e, s.p), 'causal_boundary_uncontrolled', 'xss_stored_privileged_writer')
+    rejected(
+      adaptBrowserExec(e, s.p),
+      'causal_boundary_uncontrolled',
+      'xss_stored_privileged_writer',
+    )
   })
 })
 
@@ -531,7 +559,12 @@ describe('P2-2A6 temporal_revocation: RevocationKind 401, fresh login, self-serv
     ...jsonRes(status, status === 200 ? { id: 'n-1', code: '0' } : { error: 'unauthorized' }),
   })
   const revocation = (
-    o: { revoker?: string; deniedStatus?: number; loginStatus?: number; personas?: Record<string, string> } = {},
+    o: {
+      revoker?: string
+      deniedStatus?: number
+      loginStatus?: number
+      personas?: Record<string, string>
+    } = {},
   ) => {
     const revoke: Raw = {
       method: 'POST',
@@ -548,11 +581,20 @@ describe('P2-2A6 temporal_revocation: RevocationKind 401, fresh login, self-serv
     }
     const prefix = [getNoteAs('g0', 200), revoke, getNoteAs('g0', o.deniedStatus ?? 401), login]
     const personas = o.personas ?? {}
-    const { s, effect, control, probe } = authnDose(prefix, plane('g0'), [], sid => personas[sid] ?? sid)
+    const { s, effect, control, probe } = authnDose(
+      prefix,
+      plane('g0'),
+      [],
+      sid => personas[sid] ?? sid,
+    )
     const e: TemporalRevocationEvidence = {
       family: 'temporal_revocation',
       revoke: s.arms[1]!,
-      effectWitness: { kind: 'served_then_denied', servedBefore: s.arms[0]!, deniedAfter: s.arms[2]! },
+      effectWitness: {
+        kind: 'served_then_denied',
+        servedBefore: s.arms[0]!,
+        deniedAfter: s.arms[2]!,
+      },
       postRevokeReplay: probe,
       loginRepeat: s.arms[3]!,
       control,
@@ -569,7 +611,11 @@ describe('P2-2A6 temporal_revocation: RevocationKind 401, fresh login, self-serv
 
   test('FP RevocationKind: a 403 effect shows a lost grant, never a revoked credential', () => {
     const { s, e } = revocation({ deniedStatus: 403 })
-    rejected(adaptTemporalRevocation(e, s.p), 'causal_boundary_uncontrolled', 'revocation_effect_authz_only')
+    rejected(
+      adaptTemporalRevocation(e, s.p),
+      'causal_boundary_uncontrolled',
+      'revocation_effect_authz_only',
+    )
   })
 
   test('FP GEN10-W2: a refused fresh login is an account lock no sibling grant witnesses', () => {
@@ -578,7 +624,10 @@ describe('P2-2A6 temporal_revocation: RevocationKind 401, fresh login, self-serv
   })
 
   test("FP self-service: a sibling session of G0's own persona revoking G0 binds no credential", () => {
-    const { s, e } = revocation({ revoker: 'g0-other-device', personas: { 'g0-other-device': 'g0' } })
+    const { s, e } = revocation({
+      revoker: 'g0-other-device',
+      personas: { 'g0-other-device': 'g0' },
+    })
     rejected(
       adaptTemporalRevocation(e, s.p),
       'causal_boundary_uncontrolled',
@@ -627,16 +676,31 @@ describe('P2-2A6 jwt_oauth_bypass: token custody, invalid control and repeated h
       adaptJwtOauthBypass({ ...e, forgery: { ...forgery, custody } }, s.p)
     const served = { kind: 'served_jws_digests', digests: [sha(FORGED).toUpperCase()] } as const
     rejected(run(served), 'causal_boundary_uncontrolled', 'probe_token_target_served')
-    rejected(run({ kind: 'unobserved' }), 'causal_boundary_uncontrolled', 'token_custody_unobserved')
+    rejected(
+      run({ kind: 'unobserved' }),
+      'causal_boundary_uncontrolled',
+      'token_custody_unobserved',
+    )
   })
 
   test('FP invalidControl: served (an open endpoint), not garbage, unbound, or unsealed', () => {
     const open = jwt({ invalid: vote(plane(null, { authorization: GARBAGE }), 200) })
-    rejected(adaptJwtOauthBypass(open.e, open.s.p), 'causal_boundary_uncontrolled', 'invalid_control_not_auth_denied')
+    rejected(
+      adaptJwtOauthBypass(open.e, open.s.p),
+      'causal_boundary_uncontrolled',
+      'invalid_control_not_auth_denied',
+    )
     const echo = jwt({ invalid: vote(plane(null, { authorization: `Bearer ${FORGED}x` }), 401) })
-    rejected(adaptJwtOauthBypass(echo.e, echo.s.p), 'causal_boundary_uncontrolled', 'invalid_control_not_garbage')
+    rejected(
+      adaptJwtOauthBypass(echo.e, echo.s.p),
+      'causal_boundary_uncontrolled',
+      'invalid_control_not_garbage',
+    )
     const elsewhere = jwt({
-      invalid: { ...vote(plane(null, { authorization: GARBAGE }), 401), pathAndQuery: '/api/admin' },
+      invalid: {
+        ...vote(plane(null, { authorization: GARBAGE }), 401),
+        pathAndQuery: '/api/admin',
+      },
     })
     rejected(
       adaptJwtOauthBypass(elsewhere.e, elsewhere.s.p),
@@ -645,7 +709,11 @@ describe('P2-2A6 jwt_oauth_bypass: token custody, invalid control and repeated h
     )
     const { s, e, forgery } = jwt()
     const unsealed = { ...e, forgery: { ...forgery, invalidControl: e.probe.fact.exchangeId } }
-    rejected(adaptJwtOauthBypass(unsealed, s.p), 'causal_spec_malformed', 'invalid_control_unsealed')
+    rejected(
+      adaptJwtOauthBypass(unsealed, s.p),
+      'causal_spec_malformed',
+      'invalid_control_unsealed',
+    )
   })
 
   test('FP repeatsHeaderName: a case-folded duplicate header on the probe fails graph integrity', () => {
@@ -654,7 +722,9 @@ describe('P2-2A6 jwt_oauth_bypass: token custody, invalid control and repeated h
     const raws = [
       vote(plane(null), 401),
       tally(10),
-      ...Array.from({ length: DOSE }, () => vote(plane(null, { authorization: `Bearer ${FORGED}` }), 200)),
+      ...Array.from({ length: DOSE }, () =>
+        vote(plane(null, { authorization: `Bearer ${FORGED}` }), 200),
+      ),
       tally(10 + DOSE),
       vote(plane(null, { authorization: GARBAGE }), 401),
     ]

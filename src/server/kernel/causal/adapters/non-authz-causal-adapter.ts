@@ -297,7 +297,12 @@ const framedMiss = (
   frame: ExecutingFrameAttestation,
 ): CausalAdapterFail =>
   frameGate(p, probe, observer, frame) ??
-  adapterMiss('causal_effect_unwitnessed', 'browser_exec', 'frame_origin_opaque', 'attest_executing_frame')
+  adapterMiss(
+    'causal_effect_unwitnessed',
+    'browser_exec',
+    'frame_origin_opaque',
+    'attest_executing_frame',
+  )
 
 const CLEAN_TWIN = all(
   need({ kind: 'before', a: 'twin', b: 'probe' }, 'clean_twin_after_sink_write'),
@@ -343,7 +348,8 @@ function executionGate(
       : miss('causal_effect_unwitnessed', 'runtime_origin_mismatch', 'attest_executing_frame')
   // A replayed capsule may predate the clean-twin field: anything but a silent twin naming a sealed load fails closed.
   const t: BrowserCleanTwin | undefined = nonce.cleanTwin
-  if (typeof t !== 'object' || t === null) return miss('causal_boundary_uncontrolled', 'clean_twin_missing', 'attest_executing_frame')
+  if (typeof t !== 'object' || t === null)
+    return miss('causal_boundary_uncontrolled', 'clean_twin_missing', 'attest_executing_frame')
   if (t.kind !== 'silent')
     return t.kind === 'fired'
       ? miss('causal_boundary_uncontrolled', 'clean_twin_fired', 'attest_executing_frame')
@@ -664,7 +670,12 @@ function slotGate(
   const fam = 'blind_exec'
   const expr = blindExecSlotExpression(p, e.probe, e.literalControl, fragments, literal)
   if (expr === null)
-    return adapterMiss('causal_boundary_uncontrolled', fam, 'operand_outside_expr', 'bind_host_token')
+    return adapterMiss(
+      'causal_boundary_uncontrolled',
+      fam,
+      'operand_outside_expr',
+      'bind_host_token',
+    )
   return bareArithmetic(expr, fragments)
     ? adapterMiss('causal_boundary_uncontrolled', fam, 'bare_arithmetic', 'bind_host_token')
     : null

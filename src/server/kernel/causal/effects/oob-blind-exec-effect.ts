@@ -89,7 +89,11 @@ export type OobBoundaryTier =
   | 'internal_redirect_boundary'
 /** Host boundary custody of the probe's callback: a tier bound to the probe trigger, or blind external custody. */
 export type OobBoundaryAttestation =
-  | { readonly kind: 'tier_attested'; readonly tier: OobBoundaryTier; readonly probeExchangeId: string }
+  | {
+      readonly kind: 'tier_attested'
+      readonly tier: OobBoundaryTier
+      readonly probeExchangeId: string
+    }
   | { readonly kind: 'external_blind' }
 
 export interface OobCallbackEffectInput {
@@ -465,14 +469,21 @@ interface SlotPlanes {
   readonly body: string
   readonly headers: ReadonlyMap<string, string>
 }
-function slotPlanes(p: FactEvidenceProjection, arm: CustodyArm): SlotPlanes | null {
+/** The arm's sealed raw request body (`''`: none sent; `null`: lossy / unobserved, which fails closed). */
+export function sealedRequestBody(p: FactEvidenceProjection, arm: CustodyArm): string | null {
   const raw = p.view.rawBodyText(arm.ref, 'request')
-  const body = 'kind' in raw ? (raw.suffix === 'envelope_absent' ? '' : null) : p.view.read(raw)
+  return 'kind' in raw ? (raw.suffix === 'envelope_absent' ? '' : null) : p.view.read(raw)
+}
+function slotPlanes(p: FactEvidenceProjection, arm: CustodyArm): SlotPlanes | null {
+  const body = sealedRequestBody(p, arm)
   if (body === null) return null
   const headers = new Map<string, string>()
   for (const [k, v] of Object.entries(arm.fact.requestHeaders)) {
     const name = k.trim().toLowerCase()
-    if (name !== '' && !isVolatileTransportHeader(name)) headers.set(name, v.trim())
+    if (name === '' || isVolatileTransportHeader(name)) continue
+    // A repeated case-folded name has no one plane to compare (legacy `repeatsHeaderName`): fail closed.
+    if (headers.has(name)) return null
+    headers.set(name, v.trim())
   }
   return { target: arm.fact.pathAndQuery, body, headers }
 }
@@ -482,7 +493,8 @@ function slotFill(probe: string, ctl: string, literal: string): string | null {
   const at = ctl.indexOf(literal)
   if (at < 0 || ctl.includes(literal, at + 1)) return null
   const [pre, suf] = [ctl.slice(0, at), ctl.slice(at + literal.length)]
-  const fits = probe.length >= pre.length + suf.length && probe.startsWith(pre) && probe.endsWith(suf)
+  const fits =
+    probe.length >= pre.length + suf.length && probe.startsWith(pre) && probe.endsWith(suf)
   return fits ? probe.slice(pre.length, probe.length - suf.length) : null
 }
 
@@ -524,10 +536,10 @@ export function blindExecSlotExpression(
 }
 
 /** Bare calculator / formula charset (the legacy sentinel's), besides alphanumerics and whitespace. */
-const CALC_PUNCT = "+-*/%^().,=![]:'\"|~"
-const ARRAY_CONST_PUNCT = ".,;'\"!-"
-const INFIX_BEFORE = ").%]'\"}"
-const INFIX_AFTER = "(.+-['\"{"
+const CALC_PUNCT = '+-*/%^().,=![]:\'"|~'
+const ARRAY_CONST_PUNCT = '.,;\'"!-'
+const INFIX_BEFORE = ').%]\'"}'
+const INFIX_AFTER = '(.+-[\'"{'
 const HEX_CHARS = '0123456789abcdefABCDEF'
 const isAlnum = (c: string): boolean =>
   (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
@@ -549,13 +561,17 @@ function calcEscape(t: string, i: number): number {
  * infix comparisons; every divergence admits MORE text as grammar, so the veto never weakens).
  */
 function calculatorGrammar(t: string): boolean {
-  for (let i = 0; i < t.length; ) {
+  for (let i = 0; i < t.length;) {
     const c = t[i]!
     if (isAlnum(c) || isBlank(c) || CALC_PUNCT.includes(c)) i += 1
     else if (c === '\\' && calcEscape(t, i) > 0) i += calcEscape(t, i)
     else if (c === '{') {
       let j = i + 1
-      while (j < t.length && (isAlnum(t[j]!) || isBlank(t[j]!) || ARRAY_CONST_PUNCT.includes(t[j]!))) j += 1
+      while (
+        j < t.length &&
+        (isAlnum(t[j]!) || isBlank(t[j]!) || ARRAY_CONST_PUNCT.includes(t[j]!))
+      )
+        j += 1
       if (t[j] !== '}') return false
       i = j + 1
     } else if (c === '<' || c === '>') {
