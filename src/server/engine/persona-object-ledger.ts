@@ -134,15 +134,24 @@ function operationStemKind(ident: string): string | null {
   return entityKindFromKey(/^[a-z][a-z0-9]*([A-Z][A-Za-z0-9]*)$/.exec(ident)?.[1] ?? ident)
 }
 
-/** Multiplexed opId prefix (`gql:mutation:`, `graphql:`, `trpc:`, `jsonrpc:`, `msg:`) + operation-type words naming no entity. */
-const OP_ID_PREFIX_RE = /^(?:gql|graphql|trpc|jsonrpc|msg|next-action)(?::(?:query|mutation|subscription))?:/i
+/**
+ * Body of one host-minted operation id `<protocol>:<body>` (`gql:mutation:createX`, `trpc:post.get`,
+ * `ns:/chat|event:message`): the head before the first `:` is the codec's protocol tag and never names an entity,
+ * for every codec alike (no protocol list); op-type words left in the body are dropped per part
+ * ({@link procedureEntityKind}).
+ */
+function opIdBody(opId: string): string {
+  const trimmed = opId.trim()
+  const colon = trimmed.indexOf(':')
+  return colon > 0 ? trimmed.slice(colon + 1) : trimmed
+}
 /**
  * Entity named by one procedure / operation: a namespaced procedure names its innermost router namespace
  * (`invoice.get`, `admin.users.list` -> `user`); a bare one names its operation stem (`createInvoice`,
  * `Mutation.createInvoice` -> `invoice`; GraphQL root operation types and persisted hashes name nothing).
  */
 function procedureEntityKind(proc: string): string | null {
-  const parts = proc.trim().replace(OP_ID_PREFIX_RE, '').split(/[./:]/)
+  const parts = proc.trim().split(/[./:]/)
     .filter(part => part !== '' && !isOpTypeWord(part) && !/^[0-9a-f]{16,}$/i.test(part))
   const namespace = parts.length >= 2 ? parts[parts.length - 2]! : null
   if (namespace) return entityKindFromKey(namespace)
@@ -174,15 +183,18 @@ function entityKindFromPath(path?: string): string | null {
  * `[post, user]`, `gql:batch:[gql:mutation:createX|gql:query:y]` -> `[x, y]`; persisted / truncated ids name none.
  */
 export function entityKindsFromOpId(opId?: string): string[] {
-  const bare = opId?.trim().replace(OP_ID_PREFIX_RE, '') ?? ''
+  const bare = opIdBody(opId ?? '')
   if (!bare || /^(?:persisted|truncated)\b/i.test(bare)) return []
-  const procs = bare.replace(/^batch:\[?/i, '').replace(/\]?(?::overflow)?$/i, '').split(/[,|]/)
-  return procs.map(procedureEntityKind).filter((k): k is string => k !== null)
+  // A bracketed batch lists full member opIds; a `|` member after the first is a nested full opId (`msg:<t>|gql:<op>`).
+  const bracketed = bare.toLowerCase().startsWith('batch:[')
+  const members = bare.replace(/^batch:\[?/i, '').replace(/\]?(?::overflow)?$/i, '').split('|')
+  const bodies = members.map((member, i) => (bracketed || i > 0 ? opIdBody(member) : member))
+  return bodies.flatMap(body => body.split(',')).map(procedureEntityKind).filter((k): k is string => k !== null)
 }
 
 /** Entity named by an operation id; a batch names one only when it carries a single procedure (`trpc:batch:post.create`). */
 function entityKindFromOpId(opId?: string): string | null {
-  const bare = opId?.trim().replace(OP_ID_PREFIX_RE, '') ?? ''
+  const bare = opIdBody(opId ?? '')
   if (/^batch:/i.test(bare) && /[,|]/.test(bare)) return null
   return entityKindsFromOpId(opId)[0] ?? null
 }
