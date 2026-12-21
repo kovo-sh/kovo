@@ -237,7 +237,6 @@ function transformOf(
   axis: Axis,
   value: string,
   base: ModelCell,
-  cell: ModelCell,
   s: FuzzSubject,
 ): Step | null | string {
   if (value === base[axis]) return null
@@ -248,16 +247,17 @@ function transformOf(
         : 'a same-tenant seed cannot split tenants'
     case 'role': {
       const causal = isCausalCapsule(s)
+      // A causal capsule seals no declared prober role: an unsealed role move is unrealized, never an identity.
       if (value === 'editor')
-        return causal ? null : step('relabelProberRole:editor', x => relabelProberRole(x, 'editor'))
+        return causal
+          ? 'causal capsule seals no declared prober role'
+          : step('relabelProberRole:editor', x => relabelProberRole(x, 'editor'))
       if (value === 'admin') {
         if (!causal) return step('relabelProberRole:admin', x => relabelProberRole(x, 'admin'))
         // Causal custody ranks the outranking peer relative to the prober: an admin prober is no longer outranked.
         if (setPeerRole(s, 'same_rank') !== null)
           return step('peerRole:same_rank', x => setPeerRole(x, 'same_rank')!)
-        return cell.tenant === 'cross_tenant'
-          ? null
-          : 'causal capsule seals no prober rank for this boundary'
+        return 'causal capsule seals no prober rank for this boundary'
       }
       if (value === 'platform') {
         if (!causal) return stepOf('promoteProberToPlatformSuperadmin')
@@ -303,7 +303,7 @@ export function realizeCell(seed: FuzzSubject, base: ModelCell, cell: ModelCell)
   let subject = seed
   const mutators: string[] = []
   for (const axis of AXIS_ORDER) {
-    const t = transformOf(axis, cell[axis], base, cell, seed)
+    const t = transformOf(axis, cell[axis], base, seed)
     if (t === null) continue
     if (typeof t === 'string') return { kind: 'unrealized', reason: `${axis}=${cell[axis]}: ${t}` }
     const r = t.apply(subject)

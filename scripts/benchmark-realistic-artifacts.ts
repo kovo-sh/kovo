@@ -112,6 +112,8 @@ export function writeRealisticCellLedgerRow(input: {
   observedEffectiveConfig: boolean
   inert: boolean
   conventionalWordlist: boolean
+  /** A `--synth` cell: a scripted Synth-LLM served the model, so the row is never reportable or promoted. */
+  synth: boolean
   durationMs: number
   workerImageId?: string | null
   workerSourceHash?: string | null
@@ -124,6 +126,8 @@ export function writeRealisticCellLedgerRow(input: {
   repoRoot?: string
 }): { perRunPath: string | null; row: LedgerRow | null } {
   if (input.noLedger) return { perRunPath: null, row: null }
+  if (input.synth && input.promoteLedgerPath)
+    throw new Error('a --synth (scripted Synth-LLM) cell is never promoted to a committed ledger')
   const card = input.scorecard
   const graded = card as typeof card & { validUnplantedCount?: number }
   const siteOutcomes: Record<string, string> = {}
@@ -132,6 +136,7 @@ export function writeRealisticCellLedgerRow(input: {
   const notes: string[] = []
   if (missingObserved) notes.push('missing_observed_effective_config')
   if (input.opaqueLabels) notes.push('opaque_labels')
+  if (input.synth) notes.push('synth_llm')
   const row = buildLedgerRow({
     cell: card as unknown as Record<string, unknown>,
     readMeta: {
@@ -159,7 +164,7 @@ export function writeRealisticCellLedgerRow(input: {
     seed: input.seed,
     repeat: 1,
     certifying: false,
-    reportable: !input.conventionalWordlist && !input.inert && !missingObserved,
+    reportable: !input.conventionalWordlist && !input.inert && !missingObserved && !input.synth,
     validUnplantedCount: graded.validUnplantedCount ?? 0,
     costUsd: card.totalCostUsd,
     durationMs: input.durationMs,
@@ -354,8 +359,10 @@ export function writeCellArtifacts(input: {
   metaRec.workerImageId = workerImage?.imageId ?? effectiveConfig?.workerImageId ?? null
   metaRec.workerSourceHash = workerImage?.sourceHash ?? effectiveConfig?.workerSourceHash ?? null
   metaRec.sdkVersion = effectiveConfig?.sdkVersion ?? VERIFY_RPC_SDK_VERSION
-  metaRec.status = meta.inert || !cfgResolved.observed ? 'INVALID' : 'VALID'
-  metaRec.reportable = !args.conventionalWordlist && !meta.inert && cfgResolved.observed
+  // A --synth cell ran a scripted Synth-LLM, not a real model: never a VALID, reportable benchmark cell.
+  const synth = args.synth !== undefined
+  metaRec.status = meta.inert || !cfgResolved.observed || synth ? 'INVALID' : 'VALID'
+  metaRec.reportable = !args.conventionalWordlist && !meta.inert && cfgResolved.observed && !synth
   const synthTelemetry = synthSession?.snapshot({
     runStatus: wait.status,
     ...synthRunTurnOutcome(storage, runId),
@@ -405,6 +412,7 @@ export function writeCellArtifacts(input: {
       observedEffectiveConfig: cfgResolved.observed,
       inert: meta.inert,
       conventionalWordlist: args.conventionalWordlist,
+      synth,
       durationMs: endedAt - startedAt,
       workerImageId: workerImage?.imageId ?? effectiveConfig?.workerImageId ?? null,
       workerSourceHash: workerImage?.sourceHash ?? effectiveConfig?.workerSourceHash ?? null,
