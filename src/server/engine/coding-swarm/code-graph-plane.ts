@@ -79,10 +79,18 @@ export function readCodeGraphSummary(planeHostDir: string): string | null {
   return existsSync(path) ? readFileSync(path, 'utf8') : null
 }
 
+/** Child turn-1 header above the inlined summary (live Flash ablation: 0/4 -> 8/8 turn-1 `kovo-graph` activation). */
+const CHILD_TURN1_HEADER =
+  'Code graph READY (inline below — do NOT cat code-graph.md). Start THIS turn by running 1-2 `kovo-graph` queries ' +
+  'in bash (e.g. `kovo-graph subclasses <Base>`, `kovo-graph symbols <fn>`, ' +
+  '`kovo-graph decorated <Dec> --without <Guard>`, `kovo-graph callers <sym> --depth 3`) to map your area before ' +
+  '`ls`/`rg`:'
+
 /**
- * The opening turn's `kovo-graph` facts (`''` while the plane holds no ready graph): the one-line pointer, plus — for
- * child workers — the compact summary inlined verbatim, so a child sees concrete repo symbols and ready-to-run
- * `kovo-graph` commands on turn 1. The Root keeps the pointer alone (its orientation card already carries the summary).
+ * The opening turn's `kovo-graph` facts (`''` while the plane holds no ready graph): the one-line pointer for the
+ * Root, or — for child workers — a turn-1 imperative header plus the compact summary inlined verbatim, so a child
+ * sees concrete repo symbols and ready-to-run `kovo-graph` commands on turn 1. The Root keeps the pointer alone (its
+ * orientation card already carries the summary).
  */
 export function codeGraphOpeningLine(plane: RunSharedPlane, kind: SwarmSessionKind): string {
   const summary = readCodeGraphSummary(plane.hostDir)
@@ -96,7 +104,7 @@ export function codeGraphOpeningLine(plane: RunSharedPlane, kind: SwarmSessionKi
       return pointer
     case 'child_audit':
     case 'child_verify':
-      return `${pointer}\n${summary.trimEnd()}`
+      return `${CHILD_TURN1_HEADER}\n${summary.trimEnd()}`
     default:
       return assertNever(kind, 'SwarmSessionKind')
   }

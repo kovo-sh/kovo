@@ -169,17 +169,26 @@ describe('opening turn: children see the code graph inline, the Root keeps the p
       [],
     )
 
-  it('child_audit / child_verify inline the compact code-graph.md', () => {
+  it('child_audit / child_verify open with the turn-1 kovo-graph imperative above the inline code-graph.md', () => {
     for (const kind of ['child_audit', 'child_verify'] as const) {
       const text = turn(kind)
-      assert.match(text, /^Code graph: kovo-graph overview .*\/kovo-shared\/code-graph\.md$/m, kind)
-      assert.ok(text.includes(summary.trimEnd()), kind)
+      const header =
+        'Code graph READY (inline below — do NOT cat code-graph.md). Start THIS turn by running 1-2 `kovo-graph` ' +
+        'queries in bash (e.g. `kovo-graph subclasses <Base>`, `kovo-graph symbols <fn>`, ' +
+        '`kovo-graph decorated <Dec> --without <Guard>`, `kovo-graph callers <sym> --depth 3`) to map your area ' +
+        'before `ls`/`rg`:'
+      const line = codeGraphOpeningLine(plane, kind)
+      assert.equal(line, `${header}\n${summary.trimEnd()}`, kind)
+      assert.ok(text.includes(line), kind)
+      assert.doesNotMatch(text, /^Code graph: kovo-graph overview/m, kind)
     }
   })
 
   it('the Root keeps the one-line pointer (its orientation card carries the summary)', () => {
     const line = codeGraphOpeningLine(plane, 'root')
     assert.equal(line.split('\n').length, 1)
+    assert.match(line, /^Code graph: kovo-graph overview .*\/kovo-shared\/code-graph\.md$/)
+    assert.ok(!line.includes('Code graph READY'))
     assert.ok(!turn('root').includes('# code graph ·'))
   })
 })
