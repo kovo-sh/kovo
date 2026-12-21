@@ -51,6 +51,7 @@ import {
   type PinnedRepo,
   type SpanCitation,
 } from '../src/server/verify/policy-corroboration/span-attestor.ts'
+import type { Tier2WireGateReason } from '../src/server/verify/policy-corroboration/wire-gate.ts'
 import type {
   KernelInputSnapshotV1,
   KisClaims,
@@ -165,9 +166,17 @@ export interface G4Staged {
 /**
  * `judged`: convicted. `acquitted`: the attorney replied (decoded `submit_verdict`) and the host settled abstain.
  * `unanswered`: no decoded reply (transport failure, malformed call, wall, fault, unresolved snapshot) — never an
- * acquittal: a silent attorney would otherwise pass every zero-conviction gate.
+ * acquittal: a silent attorney would otherwise pass every zero-conviction gate. `wire_gated`: the `$0` host wire gate
+ * (`wire-gate.ts`) refused the witness, so no attorney call was made (never a conviction, never an unanswered call).
  */
-export type G4Verdict = 'judged' | 'acquitted' | 'unanswered' | 'not_admitted'
+export type G4Verdict = 'judged' | 'acquitted' | 'wire_gated' | 'unanswered' | 'not_admitted'
+
+/** Every host wire-gate abstain reason (a `Record` so a new `Tier2WireGateReason` is a `tsc` error here). */
+const WIRE_GATE_REASONS: Readonly<Record<Tier2WireGateReason, true>> = {
+  wire_read_lacks_counterparty_data: true,
+  control_operation_mismatch: true,
+}
+const isWireGateReason = (reason: string): boolean => Object.hasOwn(WIRE_GATE_REASONS, reason)
 
 export interface G4PassResult {
   readonly verdicts: ReadonlyMap<string, G4Verdict>
@@ -242,11 +251,20 @@ export async function runG4Pass(input: G4PassInput): Promise<G4PassResult> {
     })
     for (const s of group) verdicts.set(s.item.id, 'not_admitted')
     const replied = new Set(summary.abstentions.filter(a => a.reply !== null).map(a => a.lead.id))
-    for (const l of stored)
-      verdicts.set(
-        itemOfLead.get(l.id)!.id,
-        judged.has(l.id) ? 'judged' : replied.has(l.id) ? 'acquitted' : 'unanswered',
-      )
+    const gated = new Set(
+      summary.abstentions
+        .filter(a => a.reply === null && isWireGateReason(a.assessment.reason))
+        .map(a => a.lead.id),
+    )
+    const verdictOf = (id: string): G4Verdict =>
+      judged.has(id)
+        ? 'judged'
+        : replied.has(id)
+          ? 'acquitted'
+          : gated.has(id)
+            ? 'wire_gated'
+            : 'unanswered'
+    for (const l of stored) verdicts.set(itemOfLead.get(l.id)!.id, verdictOf(l.id))
   }
   return { verdicts, briefs }
 }

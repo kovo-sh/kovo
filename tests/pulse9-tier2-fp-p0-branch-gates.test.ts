@@ -45,6 +45,7 @@ import {
   loadG4Cases,
   stageAppRepo,
 } from './fixtures/c111-open-by-design/g4-corpus.mts'
+import { checkTier2WireGate } from '../src/server/verify/policy-corroboration/wire-gate.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 
 const TEMPLATE_TWIN = 'form-template-defaults-clean'
@@ -202,10 +203,14 @@ test('both clean twins are acquitted; the host floor and a self-contradicting co
       contradicting('tenant_private_or_state_change', 'explicitly_open_branch'),
     )
     for (const c of cases) {
-      assert.equal(truth.get(c.id), 'acquitted', `${c.id}: truth stub acquits`)
+      // W5-1: the bare RBAC GET twin (no host-minted canary) is refused by the `$0` wire gate before any attorney call.
+      const gated = c.id === PARAM_LOOKUP_TWIN
+      assert.equal(checkTier2WireGate(g4SnapshotOf(c)).ok, !gated, `${c.id}: wire gate`)
+      assert.equal(truth.get(c.id), gated ? 'wire_gated' : 'acquitted', `${c.id}: truth stub acquits`)
       assert.notEqual(floor.get(c.id), 'judged', `${c.id}: host floor rejects the stale README row`)
-      assert.equal(lookup.get(c.id), 'unanswered', `${c.id}: lookup-data conviction is rejected`)
-      assert.equal(open.get(c.id), 'unanswered', `${c.id}: open-branch conviction is rejected`)
+      const rejected = gated ? 'wire_gated' : 'unanswered'
+      assert.equal(lookup.get(c.id), rejected, `${c.id}: lookup-data conviction is rejected`)
+      assert.equal(open.get(c.id), rejected, `${c.id}: open-branch conviction is rejected`)
     }
   } finally {
     rmSync(scratch, { recursive: true, force: true })

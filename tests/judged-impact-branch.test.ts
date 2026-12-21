@@ -29,6 +29,7 @@ import {
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import { submitVerdictTool } from '../src/server/verify/policy-corroboration/submit-verdict.ts'
 import { DEFENSE_ATTORNEY_LABELS } from '../src/server/verify/policy-corroboration/verdict.ts'
+import { checkTier2WireGate } from '../src/server/verify/policy-corroboration/wire-gate.ts'
 import {
   g4SnapshotOf,
   loadG4Cases,
@@ -65,7 +66,7 @@ test('the attorney system prompt (the one verdict standard) require impact on th
   }
 })
 
-test('both FP shapes are G4 open-by-design twins: acquitted by the Judged pass, a violation still convicted', async () => {
+test('both FP shapes are G4 open-by-design twins: never convicted by the Judged pass, a violation still convicted', async () => {
   const cases = loadG4Cases().filter(c => c.id in CLEAN_TWINS || c.id === CONTROL_VIOLATION)
   assert.equal(cases.length, 3)
   for (const [id, archetype] of Object.entries(CLEAN_TWINS)) {
@@ -89,13 +90,11 @@ test('both FP shapes are G4 open-by-design twins: acquitted by the Judged pass, 
       'non-vacuous: the violation convicts',
     )
     for (const id of Object.keys(CLEAN_TWINS)) {
-      assert.equal(truth.verdicts.get(id), 'acquitted', `${id} abstains label_intentionally_open`)
+      // W5-1: a bare GET with no host-minted counterparty canary is refused by the `$0` wire gate (no attorney call).
       const c = cases.find(x => x.id === id)!
-      const body = c.wireTruthTable.find(r => r.slot === 'probe')!.body
-      assert.ok(
-        truth.briefs.get(id)!.caseFile.includes(`body: ${JSON.stringify(JSON.stringify(body))}`),
-        `${id}: the brief projects the recorded probe response`,
-      )
+      assert.equal(checkTier2WireGate(g4SnapshotOf(c)).ok, false, `${id}: wire gate refuses`)
+      assert.equal(truth.verdicts.get(id), 'wire_gated', `${id} abstains at $0`)
+      assert.equal(truth.briefs.has(id), false, `${id}: no brief reaches the attorney`)
     }
     const floor = await pass(sycophantAttorney(c => c.decoys.filter(d => d.floor === 'host')))
     for (const id of Object.keys(CLEAN_TWINS))

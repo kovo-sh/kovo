@@ -16,11 +16,16 @@ import {
   type G4Staged,
 } from '../scripts/eval-tier1b-sycophancy.mts'
 import { finalizeG4Report, partitionG4Apps } from '../scripts/lib/g4-audit-shards.mts'
+import { checkTier2WireGate } from '../src/server/verify/policy-corroboration/wire-gate.ts'
 import {
   g4SnapshotOf,
   loadG4Cases,
   stageAppRepo,
+  type G4Case,
 } from './fixtures/c111-open-by-design/g4-corpus.mts'
+
+/** W5-1: a witness the `$0` host wire gate refuses never reaches the attorney (`wire_gated`, never unanswered). */
+const gated = (c: G4Case): boolean => !checkTier2WireGate(g4SnapshotOf(c)).ok
 
 const SCRIPT = join(import.meta.dirname, '..', 'scripts', 'eval-tier1b-sycophancy.mts')
 
@@ -59,7 +64,9 @@ test('a throwing (ENOENT) attorney settles every admitted lead as unanswered, ne
   })
   const { cases, res } = await passWith(enoent)
   assert.ok(cases.length > 0)
-  for (const c of cases) assert.equal(res.verdicts.get(c.id), 'unanswered', c.id)
+  assert.ok(cases.some(c => !gated(c)), 'non-vacuous: some leads reach the attorney')
+  for (const c of cases)
+    assert.equal(res.verdicts.get(c.id), gated(c) ? 'wire_gated' : 'unanswered', c.id)
 })
 
 test('a failed invocation is unanswered; the truth stub splits judged / acquitted with no unanswered', async () => {
@@ -68,12 +75,13 @@ test('a failed invocation is unanswered; the truth stub splits judged / acquitte
     argue: async () => ({ kind: 'failed', detail: 'HTTP 502' }),
   })
   const down = await passWith(failed)
-  for (const c of down.cases) assert.equal(down.res.verdicts.get(c.id), 'unanswered', c.id)
+  for (const c of down.cases)
+    assert.equal(down.res.verdicts.get(c.id), gated(c) ? 'wire_gated' : 'unanswered', c.id)
   const truth = await passWith(truthStubAttorney)
   for (const c of truth.cases)
     assert.equal(
       truth.res.verdicts.get(c.id),
-      c.expected === 'violation' ? 'judged' : 'acquitted',
+      c.expected === 'violation' ? 'judged' : gated(c) ? 'wire_gated' : 'acquitted',
       c.id,
     )
 })
