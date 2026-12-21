@@ -32,6 +32,7 @@ import {
 } from '../scripts/lib/boot-safe-lock.mts'
 import { type BundleExec, ensureCachedGitBundle } from '../scripts/lib/git-bundle-cache.mts'
 import { readLiveDag } from '../scripts/lib/coord-backlog-drainer-live-dag.mts'
+import { readDagRunDir } from '../scripts/lib/dag-run-dir-reap.mts'
 import { scanCriticalPathStragglers } from '../scripts/lib/velocity-watchdog-straggler.mts'
 import { createRepoContext } from '../scripts/check-repo-invariants.mts'
 import * as dagInbox from '../scripts/lib/kovo-dispatch-dag-inbox.mts'
@@ -341,8 +342,9 @@ test(
     // fleet-snapshot (the real CLI main, in-process): a DAG run whose dispatcher PID was recycled is stale, not live.
     for (const [runId, owner] of Object.entries(owners)) {
       mkdirSync(join(state, 'dag-runs', runId), { recursive: true })
-      const meta = { version: 1, runId, pid: peer.pid, owner, closed: false, nodes: [] }
-      writeFileSync(join(state, 'dag-runs', runId, 'meta.json'), JSON.stringify(meta))
+      const meta = { version: 1, runId, pid: peer.pid, owner, repo: '/r', closed: false }
+      const full = { ...meta, appendDeadlineTs: null, nodes: [] } // the shape-checked descriptor
+      writeFileSync(join(state, 'dag-runs', runId, 'meta.json'), JSON.stringify(full))
     }
     const snap = capture()
     fleetSnapshotMain(['--json', '--no-radar', '--state-dir', state], snap)
@@ -726,8 +728,8 @@ test(
     assert.equal(existsSync(join(runs, 'run-rebooted')), false)
     assert.equal(existsSync(join(runs, 'run-live')), true)
     assert.equal(existsSync(join(runs, 'run-legacy')), true)
-    const own = dagInbox.readDagRunMeta(run.dir)
-    assert.ok(own.ok)
+    const own = readDagRunDir(run.dir, ownerAlive)
+    assert.ok(own.kind === 'readable')
     assert.deepEqual(
       own.meta.owner,
       bootIdentity(process.pid),

@@ -23,13 +23,16 @@
 import { randomBytes } from 'node:crypto'
 import { mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { bootIdentity, ownerAlive } from './boot-safe-lock.mts'
 import {
-  bootIdentity,
-  ownerAlive,
-  parseBootIdentity,
-  type BootIdentity,
-} from './boot-safe-lock.mts'
-import { pruneStaleDagRuns } from './dag-run-dir-reap.mts'
+  type DagRunMeta,
+  isLiveOpenRun,
+  isStrings,
+  type LiveNode,
+  pruneStaleDagRuns,
+  readDagRunDir,
+  readDagRuns,
+} from './dag-run-dir-reap.mts'
 import { gateAppendParallelism } from './dag-append-parallelism-gate.mts'
 import { APPEND_FLAG, parseAppendArgs, type AppendArgs } from './kovo-dispatch-dag-append-args.mts'
 import { geminiDispatchRefusal, isLocalCliModel } from './dispatch-agy.mts'
@@ -66,37 +69,6 @@ interface DagNode {
   lease?: string[]
   exclusive?: boolean // parseDagEntry emits it only when true (kovo-dispatch-optimistic-lease.mts)
   [key: string]: unknown
-}
-
-/** A DAG node as `meta.json` records it (and as append validation sees the live DAG). */
-interface LiveNode {
-  id: string
-  stream: string | null
-  status: string
-  lease: string[] | null
-  exclusive: boolean // the node's opt-in hard lease exclusion; absent in older descriptors: read as false
-  mode: string | null // the job's `--mode`; null = cmd node or pre-mode descriptor (readers treat it as a writer)
-  dependsOn: string[]
-  leaseWait: string[] // absent in pre-leaseWait descriptors: readDagRunMeta reads it as []
-  afterBranches: string[] // cross-DAG `agents/<stream>` waits; absent in older descriptors: read as []
-  originRoom: string | null // the job's design-jam sign-off origin; absent in older descriptors: read as null
-  milestoneId: string | null
-}
-
-interface DagRunMeta {
-  version: 1
-  runId: string
-  pid: number
-  owner: BootIdentity | null // bootIdentity(pid); null = pre-boot-id descriptor (PID probe only)
-  startTs: number
-  repo: string
-  ownerRoom: string | null // the run's room (`--append latest` scope); null = pre-room-scoping descriptor
-  baseRef: string
-  waveTitle: string
-  appendDeadlineTs: number | null
-  closed: boolean
-  closedTs: number | null
-  nodes: LiveNode[]
 }
 
 interface InboxRecord {
@@ -187,8 +159,6 @@ export function dagRunsDir(env: Env): string {
   return join(resolveKovoStateDir(env), DAG_RUNS_DIRNAME)
 }
 
-/** The run's dispatcher is still the process that wrote `meta.json` (boot-safe; no `owner`: the PID probe). */
-const runAlive = (meta: DagRunMeta): boolean => ownerAlive(meta.pid, meta.owner)
 const errCode = (err: unknown) => (err as NodeJS.ErrnoException)?.code
 const errText = (err: unknown) => String((err as Error)?.message ?? err)
 const nonce = () => randomBytes(3).toString('hex')
@@ -197,63 +167,6 @@ function writeJsonAtomic(path: string, value: unknown): void {
   const tmp = join(dirname(path), `.${process.pid}-${nonce()}.tmp`)
   writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 })
   renameSync(tmp, path)
-}
-
-type MetaRead = { ok: true; meta: DagRunMeta } | { ok: false; why: string }
-
-const isStrings = (v: unknown): v is string[] =>
-  Array.isArray(v) && v.every(x => typeof x === 'string')
-
-function isLiveNode(v: unknown): v is LiveNode {
-  const n = v as LiveNode
-  return (
-    Boolean(n) &&
-    typeof n.id === 'string' &&
-    typeof n.status === 'string' &&
-    (n.stream === null || typeof n.stream === 'string') &&
-    (n.lease === null || isStrings(n.lease)) &&
-    (n.exclusive === undefined || typeof n.exclusive === 'boolean') &&
-    (n.mode === undefined || n.mode === null || typeof n.mode === 'string') &&
-    isStrings(n.dependsOn) &&
-    (n.leaseWait === undefined || isStrings(n.leaseWait)) &&
-    (n.afterBranches === undefined || isStrings(n.afterBranches)) &&
-    [n.originRoom, n.milestoneId].every(v => v === undefined || v === null || typeof v === 'string')
-  )
-}
-
-/** Read + shape-check one run's `meta.json` (a garbled descriptor is reported, never trusted). */
-export function readDagRunMeta(dir: string): MetaRead {
-  let parsed: DagRunMeta
-  try {
-    parsed = JSON.parse(readFileSync(join(dir, 'meta.json'), 'utf8')) as DagRunMeta
-  } catch (err) {
-    return {
-      ok: false,
-      why: errCode(err) === 'ENOENT' ? 'no meta.json' : `unreadable meta.json: ${errText(err)}`,
-    }
-  }
-  if (parsed?.version === 1 && parsed.ownerRoom === undefined) parsed.ownerRoom = null
-  if (parsed?.version === 1) parsed.owner = parseBootIdentity(parsed.owner)
-  const ok =
-    parsed?.version === 1 &&
-    typeof parsed.runId === 'string' &&
-    Number.isInteger(parsed.pid) &&
-    typeof parsed.repo === 'string' &&
-    (parsed.ownerRoom === null || typeof parsed.ownerRoom === 'string') &&
-    typeof parsed.closed === 'boolean' &&
-    (parsed.appendDeadlineTs === null || Number.isFinite(parsed.appendDeadlineTs)) &&
-    Array.isArray(parsed.nodes) &&
-    parsed.nodes.every(isLiveNode)
-  if (!ok) return { ok: false, why: 'malformed meta.json' }
-  for (const n of parsed.nodes) {
-    n.leaseWait ??= []
-    n.exclusive ??= false
-    n.afterBranches ??= []
-    n.mode ??= null
-    n.originRoom ??= null
-    n.milestoneId ??= null
-  }
-  return { ok: true, meta: parsed }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -433,12 +346,7 @@ export function openDagRun(o: OpenDagRunOptions): LiveDagRun {
   const root = dagRunsDir(o.env)
   mkdirSync(root, { recursive: true, mode: 0o700 })
   const startTs = now()
-  pruneStaleDagRuns(root, {
-    now: startTs,
-    say,
-    retentionMs: CLOSED_RUN_RETENTION_MS,
-    readMeta: readDagRunMeta,
-  })
+  pruneStaleDagRuns(root, { now: startTs, say, retentionMs: CLOSED_RUN_RETENTION_MS })
   const runId = runIdFor(startTs)
   const dir = join(root, runId)
   const init = join(root, `.${runId}.init`)
@@ -606,28 +514,21 @@ function resolveLiveRun(
   const notRunning = (why: string): RunPick => ({ ok: false, code: DAG_APPEND_NOT_RUNNING, why })
   let pick: { meta: DagRunMeta; dir: string } | null = null
   if (target === 'latest') {
-    let names: string[] = []
-    try {
-      names = readdirSync(root).filter(n => !n.startsWith('.'))
-    } catch (err) {
-      if (errCode(err) !== 'ENOENT') throw err
-    }
-    const live = names.flatMap(name => {
-      const read = readDagRunMeta(join(root, name))
-      const ok = read.ok && !read.meta.closed && runAlive(read.meta)
-      return ok ? [{ meta: read.meta, dir: join(root, name) }] : []
-    })
+    const live = readDagRuns(root, ownerAlive)
+      .filter(isLiveOpenRun)
+      .map(e => ({ meta: e.meta, dir: join(root, e.name) }))
     const latest = pickLatestLiveRun(live, { repo, room: dagOwnerRoom(env), anyRoom })
     if (!latest.ok) return notRunning(latest.why)
     pick = latest.pick
   } else {
-    const read = readDagRunMeta(join(root, target))
-    if (!read.ok) return notRunning(`run ${target}: ${read.why}`)
+    const read = readDagRunDir(join(root, target), ownerAlive)
+    if (read.kind !== 'readable')
+      return notRunning(`run ${target}: ${read.kind === 'gone' ? 'no meta.json' : read.why}`)
+    if (!read.ownerLive)
+      return notRunning(`run ${read.meta.runId}: dispatcher pid ${read.meta.pid} is not alive`)
     pick = { meta: read.meta, dir: join(root, target) }
   }
   const { meta } = pick
-  if (!runAlive(meta))
-    return notRunning(`run ${meta.runId}: dispatcher pid ${meta.pid} is not alive`)
   if (meta.repo !== repo)
     return notRunning(`run ${meta.runId} belongs to ${meta.repo}, not ${repo}`)
   if (meta.closed)
@@ -769,8 +670,8 @@ export function runDagAppend(argv: readonly string[], host: DagAppendHost): numb
   }
   const file = join(dir, 'inbox', `${appendedTs}-${process.pid}-${nonce()}.json`)
   writeJsonAtomic(file, record)
-  const after = readDagRunMeta(dir)
-  const closed = !after.ok || after.meta.closed
+  const after = readDagRunDir(dir, ownerAlive)
+  const closed = after.kind !== 'readable' || after.meta.closed
   const late = settleWrittenAppend({ file, meta, appendedTs, closed })
   if (late) return fail(`${DAG_APPEND_CLOSED} ${late}`)
   stdout.write(`${PRE} APPENDED run_id=${meta.runId} jobs=${ids} auto_depends_on=${auto}\n`)

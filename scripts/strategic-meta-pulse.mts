@@ -36,14 +36,15 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
-  readdirSync,
   renameSync,
   writeFileSync,
 } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { dagRunsDir, readDagRunMeta } from './lib/kovo-dispatch-dag-inbox.mts'
+import { ownerAlive } from './lib/boot-safe-lock.mts'
+import { readDagRuns } from './lib/dag-run-dir-reap.mts'
+import { dagRunsDir } from './lib/kovo-dispatch-dag-inbox.mts'
 import { resolveKovoStateDir } from './lib/kovo-state-dir.mts'
 import { queuePath } from './lib/merge-train-queue.mjs'
 
@@ -558,17 +559,13 @@ function collectQueue(env: NodeJS.ProcessEnv): QueueEntryFacts[] | null {
 }
 
 function collectDagRuns(env: NodeJS.ProcessEnv): { runs: DagRunFacts[]; garbled: string[] } {
-  const dir = dagRunsDir(env)
-  if (!existsSync(dir)) return { runs: [], garbled: [] }
   const runs: DagRunFacts[] = []
   const garbled: string[] = []
-  for (const name of readdirSync(dir)) {
-    const read = readDagRunMeta(join(dir, name))
-    if (!read.ok) {
-      garbled.push(`${name}: ${read.why}`)
-      continue
-    }
-    const m = read.meta
+  // An abandoned run dir (unreadable, owner dead) is skipped; one whose owner may be live is reported.
+  for (const e of readDagRuns(dagRunsDir(env), ownerAlive)) {
+    if (e.kind === 'unjudgeable') garbled.push(`${e.name}: ${e.why}`)
+    if (e.kind !== 'readable') continue
+    const m = e.meta
     runs.push({
       runId: m.runId,
       startTs: m.startTs,

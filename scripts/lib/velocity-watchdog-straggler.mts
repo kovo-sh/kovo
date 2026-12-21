@@ -11,15 +11,15 @@
  * `active` (kovo-dispatch-dag-inbox `statusOf`). Transitive: a waiter's waiters are blocked by the same straggler.
  * A job with no attested start time is never flagged (no evidence, no finding).
  *
- * `scanCriticalPathStragglers` is the watchdog's reader: live (`!closed`, owner pid alive) runs from
- * `<state>/dag-runs/<run>/meta.json` (shape-checked by `readDagRunMeta`), enriched with `startedAt` from the worker
- * registry row of the job's stream and `lastCommitAt` from that worker worktree's `HEAD` committer time.
+ * `scanCriticalPathStragglers` is the watchdog's reader: live (`!closed`, boot-safe owner alive) runs from
+ * `<state>/dag-runs` (dag-run-dir-reap.mts `readDagRuns`), enriched with `startedAt` from the worker registry row of
+ * the job's stream and `lastCommitAt` from that worker worktree's `HEAD` committer time. An abandoned run dir
+ * (unreadable, owner dead) is skipped; an unreadable one whose owner may be live fails the scan closed.
  */
 import { spawnSync } from 'node:child_process'
-import { lstatSync, readdirSync } from 'node:fs'
-import { join } from 'node:path'
-import { type BootIdentity, sameOwner } from './boot-safe-lock.mts'
-import { readDagRunMeta } from './kovo-dispatch-dag-inbox.mts'
+import { lstatSync } from 'node:fs'
+import type { BootIdentity } from './boot-safe-lock.mts'
+import { isLiveOpenRun, readDagRuns } from './dag-run-dir-reap.mts'
 import { branchCandidates } from './kovo-dispatch-lease-queue.mts'
 
 /** Default straggler trip point: 25 minutes without a commit on a job others wait for. */
@@ -198,28 +198,15 @@ export function gitHeadCommitMs(worktree: string): number | null {
 
 /** Live DAG runs under `dagRunsDir`, enriched from the registry, mapped to watchdog signals. */
 export function scanCriticalPathStragglers(o: StragglerScanOptions): CriticalPathStragglerSignal[] {
-  let names: string[]
-  try {
-    names = readdirSync(o.dagRunsDir).sort()
-  } catch (err) {
-    if (missing(err)) return []
-    throw err
-  }
   const probe = o.commitProbe ?? gitHeadCommitMs
   const rowByStream = new Map(
     o.registryRows.filter(r => r.status === 'running' && r.stream).map(r => [r.stream!, r]),
   )
   const runs: StragglerDagRun[] = []
-  for (const name of names) {
-    if (name.startsWith('.')) continue // mid-init (published by rename)
-    const read = readDagRunMeta(join(o.dagRunsDir, name))
-    if (!read.ok) {
-      if (read.why === 'no meta.json') continue
-      throw new Error(`dag run ${name}: ${read.why}`)
-    }
-    const { meta } = read
-    if (meta.closed || !o.isAlive(meta.pid, meta.owner) || !sameOwner(meta.pid, meta.owner))
-      continue // boot-safe
+  for (const e of readDagRuns(o.dagRunsDir, o.isAlive)) {
+    if (e.kind === 'unjudgeable') throw new Error(`dag run ${e.name}: ${e.why} (owner=${e.source})`)
+    if (!isLiveOpenRun(e)) continue
+    const { meta } = e
     const nodes = meta.nodes.map(n => {
       const row = n.status === RUNNING && n.stream ? rowByStream.get(n.stream) : undefined
       if (!row) return n
