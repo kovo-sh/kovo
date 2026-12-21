@@ -204,8 +204,16 @@ export function readKernelManifestAtGitRef(
   ref: string,
 ): ReadonlySet<string> | null {
   const label = `${ref}:${KERNEL_MANIFEST_REL_PATH}`
-  const commit = gitReadOrThrow(rootDir, ['rev-parse', '--verify', '--end-of-options', `${ref}^{commit}`], label).trim()
-  const entry = gitReadOrThrow(rootDir, ['ls-tree', '-z', commit, '--', KERNEL_MANIFEST_REL_PATH], label)
+  const commit = gitReadOrThrow(
+    rootDir,
+    ['rev-parse', '--verify', '--end-of-options', `${ref}^{commit}`],
+    label,
+  ).trim()
+  const entry = gitReadOrThrow(
+    rootDir,
+    ['ls-tree', '-z', commit, '--', KERNEL_MANIFEST_REL_PATH],
+    label,
+  )
   const row = entry.split('\0').find(r => r.endsWith(`\t${KERNEL_MANIFEST_REL_PATH}`))
   if (row === undefined) return null
   if (row.split(' ')[1] !== 'blob') throw new KernelManifestError(label, `not a blob: ${row}`)

@@ -95,7 +95,10 @@ test('KERNEL_TEST_RE suite: confirmed true -> false flip fails without trailer, 
 test('a Verdict-flip trailer authorizes only the pins whose case ids it names', t => {
   const r = makeRepo(t)
   mkdirSync(join(r.root, 'tests/parity/corpus'), { recursive: true })
-  writeFileSync(join(r.root, 'tests/parity/corpus/pin-a.json'), '{"id":"pin-a","verdict":"rejected"}\n')
+  writeFileSync(
+    join(r.root, 'tests/parity/corpus/pin-a.json'),
+    '{"id":"pin-a","verdict":"rejected"}\n',
+  )
   r.git('add', '.')
   r.git('commit', '-q', '-m', 'add pin-a')
   r.rebase()
@@ -115,7 +118,13 @@ test('a Verdict-flip trailer authorizes only the pins whose case ids it names', 
   const partial = r.run()
   assert.equal(partial.status, 1)
   assert.deepEqual(partial.json.unauthorizedPins, ['tests/parity/corpus/pin-a.json'])
-  r.git('commit', '-q', '--allow-empty', '-m', 'docs\n\nVerdict-flip: unrelated,pin-a corpus pin now confirms')
+  r.git(
+    'commit',
+    '-q',
+    '--allow-empty',
+    '-m',
+    'docs\n\nVerdict-flip: unrelated,pin-a corpus pin now confirms',
+  )
   const named = r.run()
   assert.equal(named.status, 0)
   assert.deepEqual(named.json.unauthorizedPins, [])

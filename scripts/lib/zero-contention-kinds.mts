@@ -82,8 +82,11 @@ async function checkKind(
   const checked = { id: kind.id, status: 'checked', generator: kind.generator } as const
   if (!existsSync(join(root, kind.generator))) {
     const orphans = [kind.discoveryRoot, ...kind.outputs].filter(p => existsSync(join(root, p)))
-    if (orphans.length === 0) return { id: kind.id, status: 'not_shipped', generator: kind.generator }
-    const errors = orphans.map(p => `${kind.generator} is missing but ${p} exists (generated index unverifiable)`)
+    if (orphans.length === 0)
+      return { id: kind.id, status: 'not_shipped', generator: kind.generator }
+    const errors = orphans.map(
+      p => `${kind.generator} is missing but ${p} exists (generated index unverifiable)`,
+    )
     return { ...checked, check: { kind: 'invalid', errors } }
   }
   const mod: unknown = await import(pathToFileURL(join(OWN_REPO_ROOT, kind.generator)).href)

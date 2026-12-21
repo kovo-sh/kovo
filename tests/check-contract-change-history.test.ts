@@ -25,7 +25,12 @@ import {
   loadRepoMoveLedger,
   resolveCanonicalPath,
 } from '../scripts/lib/path-aliases.ts'
-import { loadKernelManifestStrict } from '../scripts/kernel-manifest-membership.ts'
+import {
+  KERNEL_MANIFEST_REL_PATH,
+  KernelManifestError,
+  loadKernelManifestStrict,
+  readKernelManifestAtGitRef,
+} from '../scripts/kernel-manifest-membership.ts'
 import {
   checkKernelManifestFreshness,
   generateKernelManifest,
@@ -652,4 +657,35 @@ test('R3-04 manifest freshness: scripts/kernel-manifest.json matches ts.Program 
   const cliFail = await cliFailRun
   assert.equal(cliFail.status, 1)
   assert.ok(cliFail.stderr.includes('src/server/new-oracle.ts'))
+})
+
+test('readKernelManifestAtGitRef: absent manifest is null, bad ref and non-repo throw, present parses', t => {
+  const repo = mkdtempSync(join(tmpdir(), 'km-at-ref-'))
+  t.after(() => rmSync(repo, { recursive: true, force: true }))
+  const git = (...args: string[]) =>
+    execFileSync(
+      'git',
+      ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args],
+      {
+        cwd: repo,
+        encoding: 'utf8',
+      },
+    ).trim()
+  git('init', '-q', '-b', 'main')
+  writeFileSync(join(repo, 'README'), 'x\n')
+  git('add', '.')
+  git('commit', '-q', '-m', 'init')
+  assert.equal(readKernelManifestAtGitRef(repo, 'HEAD'), null)
+  assert.throws(() => readKernelManifestAtGitRef(repo, 'no-such-ref'), KernelManifestError)
+  const notRepo = mkdtempSync(join(tmpdir(), 'km-not-repo-'))
+  t.after(() => rmSync(notRepo, { recursive: true, force: true }))
+  assert.throws(() => readKernelManifestAtGitRef(notRepo, 'HEAD'), KernelManifestError)
+  mkdirSync(join(repo, 'scripts'))
+  writeFileSync(
+    join(repo, KERNEL_MANIFEST_REL_PATH),
+    JSON.stringify({ version: 1, files: ['src/k.ts'] }),
+  )
+  git('add', '.')
+  git('commit', '-q', '-m', 'manifest')
+  assert.deepEqual([...(readKernelManifestAtGitRef(repo, 'HEAD') ?? [])], ['src/k.ts'])
 })
