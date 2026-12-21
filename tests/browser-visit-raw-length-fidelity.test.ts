@@ -109,7 +109,7 @@ async function visitHarness(t: TestContext, page: string) {
       persisted.push(x)
       return `ex_${persisted.length}`
     },
-    recordLedger: ex => ledger.push(ex),
+    roleDenialLedger: { recordExchange: ex => ledger.push(ex), markOriginTruncated: () => {} },
     pageExclusive: () => false,
   })
   const exchangeIds: string[] = []
@@ -179,7 +179,12 @@ describe('rendered-visit host facts keep the wire body length', () => {
       kind: 'complete',
       wireBytes: Buffer.byteLength(page),
     })
-    assert.equal(ledger.length, 0, 'anonymous visits never feed the role-denial ledger')
+    // DJ-SDR S2: a fact-stamped anonymous visit rides the ledger's same-origin veto transcript (never pair evidence).
+    assert.deepEqual(
+      ledger.map(x => [x.credKey ?? null, x.factLogSeq, x.responseBody]),
+      [[null, fact.seq, page]],
+      'the anonymous visit reaches the veto transcript with its host seq and wire bytes',
+    )
 
     // LLM-facing planes stay redacted: the persisted exchange and the wire-tap record never carry the raw token.
     assert.ok(!JSON.stringify(persisted).includes(TOKEN))
@@ -194,7 +199,7 @@ describe('rendered-visit host facts keep the wire body length', () => {
       count: () => undefined,
       factLog,
       persist: () => 'ex_again',
-      recordLedger: () => undefined,
+      roleDenialLedger: { recordExchange: () => {}, markOriginTruncated: () => {} },
       pageExclusive: () => false,
     })
     again.record(persisted[0]!)

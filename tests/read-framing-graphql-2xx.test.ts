@@ -33,6 +33,7 @@ import {
   type DenialReplay,
 } from '../src/server/verify/coding-prove/prove-rbac-witness-plumbing.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
+import { noSameOriginHops } from './helpers/same-origin-transcript.ts'
 
 const ORIGIN = 'http://127.0.0.1'
 const GQL = '/graphql'
@@ -202,6 +203,7 @@ function resolve(o: Opts = {}) {
         ? { role: 'owner', roleRank: 1, tenant: 'org-a' }
         : { role: 'member', roleRank: 0, tenant: 'org-a' },
     probeRank: 0,
+    sameOriginExchanges: noSameOriginHops,
     tenant: 'org-a',
   })
   return { t, out }

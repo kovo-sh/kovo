@@ -32,6 +32,7 @@ import type { RecordedRequestExchange } from '../src/server/core/ports/recorded-
 import { resolveLiveVisibilityItemCollectionPremise } from '../src/server/verify/inline/live-dynamic-read-premises.ts'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import { controlExchangesFor } from '../src/server/verify/coding-prove/prove-rbac-cutover-wiring.ts'
+import { noSameOriginHops } from './helpers/same-origin-transcript.ts'
 
 const O = 'http://127.0.0.1'
 const TENANT = 'org-a'
@@ -503,6 +504,7 @@ test('DJ-VIS live: a ledger 404 pairs only as visibility_not_found and resolves 
     witnesses,
     roleOf,
     probeRank: 1,
+    sameOriginExchanges: noSameOriginHops,
     tenant: TENANT,
   })
   assert.equal(read.unresolved, null, String(read.unresolved))
@@ -525,6 +527,7 @@ test('DJ-VIS live: a ledger 404 pairs only as visibility_not_found and resolves 
     witnesses,
     roleOf,
     probeRank: 1,
+    sameOriginExchanges: noSameOriginHops,
     tenant: TENANT,
   })
   assert.equal(res.premise, null)
@@ -539,6 +542,7 @@ test('DJ-VIS live causal order: an in-round item refusal after the probe never r
     witnesses: visLedgerWitnesses(input),
     roleOf: visRoleOf,
     probeRank: 1,
+    sameOriginExchanges: noSameOriginHops,
     tenant: TENANT,
   }
   // The refusal witness lies after the probe, so the visibility leg has no witness to pair at all.
@@ -617,6 +621,7 @@ test('DJ-VIS live Tier 1: an owner page whose one form posts to the probe resolv
       witnesses: [witness],
       roleOf,
       probeRank: 1,
+      sameOriginExchanges: noSameOriginHops,
       tenant: TENANT,
     })
   const res = resolve(g.probeExchange)

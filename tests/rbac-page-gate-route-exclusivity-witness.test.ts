@@ -13,6 +13,7 @@ import {
   type LiveDynamicDenialWitness,
 } from '../src/server/verify/inline/live-dynamic-role-premises.ts'
 import { isCleanEmptyQueryGet } from '../src/server/verify/inline/live-tenancy-baseline-helpers.ts'
+import { noSameOriginHops } from './helpers/same-origin-transcript.ts'
 
 const ORIGIN = 'http://127.0.0.1:4100'
 const PAGE = '/admin/settings'
@@ -90,6 +91,7 @@ const resolve = (w: LiveDynamicDenialWitness) =>
           ? { role: 'member', roleRank: 1, tenant: 'tenant-a' }
           : undefined,
     probeRank: 1,
+    sameOriginExchanges: noSameOriginHops,
     tenant: 'tenant-a',
   })
 

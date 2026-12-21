@@ -14,6 +14,7 @@ import type {
   ResolveDynamicPremiseInput,
 } from '../src/server/verify/inline/live-dynamic-role-premises.ts'
 import { provenSoftDenial } from '../src/server/verify/inline/live-dynamic-soft-denial-proof.ts'
+import { noSameOriginHops } from './helpers/same-origin-transcript.ts'
 
 const O = 'http://127.0.0.1'
 const TENANT = 'org-a'
@@ -54,6 +55,7 @@ const input: ResolveDynamicPremiseInput = {
     return rank === undefined ? undefined : { role: p ?? null, roleRank: rank, tenant: TENANT }
   },
   probeRank: 1,
+  sameOriginExchanges: noSameOriginHops,
   tenant: TENANT,
 }
 
@@ -85,7 +87,6 @@ test('soft-200 pre-filter: a stable member refusal template the owner never rece
   const v = provenSoftDenial(
     witnessOf(ex('member', '/api/projects/p_9', REFUSAL('r-1111aaaa'))),
     input,
-    TENANT,
   )
   assert.equal(v.ok, true)
 })
@@ -96,7 +97,7 @@ test('soft-200 pre-filter: a codec-attested Server Action auth redirect on a 2xx
     requestHeaders: { 'next-action': ACTION_ID },
     responseHeaders: { 'x-action-redirect': '/login' },
   })
-  assert.deepEqual(provenSoftDenial(witnessOf(member), input, TENANT), {
+  assert.deepEqual(provenSoftDenial(witnessOf(member), input), {
     ok: false,
     code: 'soft_denial_candidate_ineligible',
   })
@@ -106,7 +107,7 @@ test('soft-200 pre-filter: a bare 2xx `Location` header is no codec redirect (th
   const member = ex('member', '/api/projects/p_9', REFUSAL('r-1111aaaa'), {
     responseHeaders: { location: '/api/projects/p_9' },
   })
-  assert.equal(provenSoftDenial(witnessOf(member), input, TENANT).ok, true)
+  assert.equal(provenSoftDenial(witnessOf(member), input).ok, true)
 })
 
 test('parseJsonSafe: header-less Flight bodies are framed by readFlightRows; unframed lines stay undefined', () => {

@@ -46,6 +46,7 @@ import {
   jsonLeafDiffPaths,
 } from '../src/server/kernel/support/rbac-wire-visibility-calibration.ts'
 import type { DynamicPremiseContext } from '../src/server/kernel/support/rbac-wire-principal.ts'
+import { noSameOriginHops } from './helpers/same-origin-transcript.ts'
 
 const O = 'http://127.0.0.1'
 const TENANT = 'org-a'
@@ -774,6 +775,7 @@ function liveChain(run: readonly Ex[]) {
           ? { role: 'member', roleRank: 1, tenant: TENANT }
           : undefined,
     probeRank: 1,
+    sameOriginExchanges: noSameOriginHops,
     tenant: TENANT,
   }
   const vis = resolveLiveVisibilityItemCollectionPremise(live)

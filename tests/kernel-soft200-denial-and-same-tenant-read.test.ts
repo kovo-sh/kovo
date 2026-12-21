@@ -456,6 +456,7 @@ function hostSpine(memberRes: (ref: string) => unknown, ownerExtra?: unknown) {
     witnesses: ledger.witnesses({ origin: O, tenant: TENANT }),
     roleOf,
     probeRank: 1,
+    sameOriginExchanges: o => ledger.sameOriginExchanges(o),
     tenant: TENANT,
   })
   return { ledger, resolved, k, alive }

@@ -15,6 +15,7 @@ import {
 import type { IntraTenantRbacExchange } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import { resolveLiveDynamicRolePremise } from '../src/server/verify/inline/live-dynamic-role-premises.ts'
+import { noSameOriginHops } from './helpers/same-origin-transcript.ts'
 
 const O = 'http://127.0.0.1:4010'
 const TENANT = 'org-a'
@@ -95,6 +96,7 @@ test('FP: member anti-forgery 403 + owner 2xx + member valid-token 2xx never yie
           ? { role: 'member', roleRank: 1, tenant: TENANT }
           : undefined,
     probeRank: 1,
+    sameOriginExchanges: noSameOriginHops,
     tenant: TENANT,
   })
   assert.equal(resolved.premise, null)

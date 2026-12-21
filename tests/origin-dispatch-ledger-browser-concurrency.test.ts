@@ -123,7 +123,7 @@ function browserRun() {
     count: name => counters.push(name),
     factLog: log,
     persist: () => `page_${(n += 1)}`,
-    recordLedger: () => undefined,
+    roleDenialLedger: { recordExchange: () => {}, markOriginTruncated: () => {} },
     pageExclusive: () => false,
   })
   // A scoped-browser grant spreads the run grant: the hop carries the same scope object.

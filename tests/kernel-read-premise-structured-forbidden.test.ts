@@ -24,6 +24,7 @@ import { resolveLiveReadFramingPremise } from '../src/server/verify/inline/live-
 import type { LiveDynamicDenialWitness } from '../src/server/verify/inline/live-dynamic-role-premises.ts'
 import { withWireText } from './helpers/wire-text-fixtures.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
+import { noSameOriginHops } from './helpers/same-origin-transcript.ts'
 
 const ORIGIN = 'http://127.0.0.1'
 const JSON_CT = { 'content-type': 'application/json' }
@@ -191,6 +192,7 @@ function resolverInput(k: IntraTenantRbacInput, ownerId: string, path: string) {
         ? { role: 'owner', roleRank: 1, tenant: 'org-a' }
         : { role: 'member', roleRank: 0, tenant: 'org-a' },
     probeRank: 0,
+    sameOriginExchanges: noSameOriginHops,
     tenant: 'org-a',
   }
 }

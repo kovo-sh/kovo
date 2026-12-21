@@ -7,7 +7,11 @@
  * broker-attested `credentialFingerprint` and the C47 `authGeneration` / `wireSeq` of each frame's persisted hop:
  *
  *   - a frame whose hop lacks any of the three attestations, is anonymous, has no tenant, or carries a truncated path /
- *     request / response body is dropped (counted by reason; never guessed);
+ *     request / response body is dropped from pairing (counted by reason; never guessed);
+ *   - DJ-SDR S2: no dropped hop silently vanishes from its origin's same-origin veto transcript: an untruncated
+ *     anonymous / tenantless frame with a host exchange id is recorded veto-only (`recordVetoOnly`: `backfilled`, it
+ *     vetoes a soft-200 template and never credits); every other dropped frame marks its origin `truncated`
+ *     (`markOriginTruncated`: no soft verdict rests on that origin);
  *   - per principal only its LATEST attested auth generation is admitted, and only when that generation names ONE
  *     fingerprint (a superseded generation, or two fingerprints in one generation, never reaches the ledger);
  *   - admitted frames are fed in C47 `wireSeq` order with the fingerprint as their session generation (the live feed's
@@ -65,11 +69,29 @@ interface Phase0LedgerExchange {
   readonly sessionGeneration: string
 }
 
+/** An untruncated anonymous / tenantless Phase-0 hop, recorded into the same-origin veto transcript only. */
+interface Phase0VetoOnlyExchange {
+  readonly exchangeId: string
+  readonly origin: string
+  readonly method: string
+  readonly pathAndQuery: string
+  readonly status: number
+  readonly credKey: string
+  readonly tenant: null
+  readonly dispatchedAfter: 0
+  readonly requestHeaders: Readonly<Record<string, string>>
+  readonly requestBody: string | null
+  readonly responseHeaders: Readonly<Record<string, string>>
+  readonly responseBody: string | null
+}
+
 /** The run's live role-denial ledger surface the backfill writes to. */
 interface Phase0LedgerSink {
   dispatchOrder(): number
   readonly pairsRecorded: number
   recordExchange(ex: Phase0LedgerExchange): void
+  recordVetoOnly(ex: Phase0VetoOnlyExchange): void
+  markOriginTruncated(origin: string): void
 }
 
 type Phase0BackfillDropReason =
@@ -90,6 +112,10 @@ type Phase0BackfillOutcome =
       readonly pairsRecorded: number
       readonly principals: number
       readonly dropped: Readonly<Partial<Record<Phase0BackfillDropReason, number>>>
+      /** Dropped anonymous / tenantless frames recorded veto-only into the same-origin transcript. */
+      readonly vetoOnly: number
+      /** Distinct origins a dropped frame marked `truncated` (no soft-200 verdict rests on them). */
+      readonly originsTruncated: number
     }
   | { readonly kind: 'refused'; readonly reason: 'ledger_not_fresh'; readonly frames: number }
 
@@ -129,8 +155,32 @@ function bindFrame(
   return { frame, exchangeId, credKey, tenant, fingerprint, authGeneration: gen, wireSeq: seq }
 }
 
+/**
+ * The veto-only transcript hop of an anonymous / tenantless frame, or `null` when it cannot ride whole (a truncated path
+ * or body may hide the refuting receipt; no host exchange id leaves it unidentifiable): its origin is then cut.
+ */
+function vetoOnlyOf(frame: Phase0CapturedFrame): Phase0VetoOnlyExchange | null {
+  const exchangeId = frame.hostExchangeId?.trim() ?? ''
+  if (!exchangeId || frame.pathTruncated || frame.requestBodyTruncated || frame.responseBodyTruncated)
+    return null
+  return {
+    exchangeId,
+    origin: frame.origin,
+    method: frame.method,
+    pathAndQuery: frame.pathAndQuery,
+    status: frame.status,
+    credKey: frame.persona.trim(),
+    tenant: null,
+    dispatchedAfter: 0,
+    requestHeaders: frame.requestHeaders,
+    requestBody: frame.rawRequestBody,
+    responseHeaders: frame.responseHeaders,
+    responseBody: frame.rawResponseBody,
+  }
+}
+
 /** Per principal: its latest attested generation, admitted only when that generation names exactly one fingerprint. */
-function admitGenerations(bound: readonly Bound[], drop: (r: Phase0BackfillDropReason) => void) {
+function admitGenerations(bound: readonly Bound[], drop: (b: Bound, r: Phase0BackfillDropReason) => void) {
   const latest = new Map<string, number>()
   for (const b of bound)
     latest.set(b.credKey, Math.max(latest.get(b.credKey) ?? -1, b.authGeneration))
@@ -142,8 +192,8 @@ function admitGenerations(bound: readonly Bound[], drop: (r: Phase0BackfillDropR
   }
   const admitted: Bound[] = []
   for (const b of bound) {
-    if (b.authGeneration !== latest.get(b.credKey)) drop('superseded_generation')
-    else if ((prints.get(b.credKey)?.size ?? 0) !== 1) drop('generation_fingerprint_ambiguous')
+    if (b.authGeneration !== latest.get(b.credKey)) drop(b, 'superseded_generation')
+    else if ((prints.get(b.credKey)?.size ?? 0) !== 1) drop(b, 'generation_fingerprint_ambiguous')
     else admitted.push(b)
   }
   return admitted.sort((a, b) => a.wireSeq - b.wireSeq)
@@ -165,21 +215,29 @@ export function backfillRoleDenialLedgerFromPhase0(input: {
 }): Phase0BackfillOutcome {
   const { ledger, frames } = input
   if (ledger.dispatchOrder() !== 0) {
+    // A refused backfill records none of its frames: each frame's origin may now miss a refuting receipt (cut).
+    for (const origin of new Set(frames.map(f => f.origin))) ledger.markOriginTruncated(origin)
     const refused = { kind: 'refused', reason: 'ledger_not_fresh', frames: frames.length } as const
     input.emit(PHASE0_ROLE_DENIAL_BACKFILLED, refused)
     return refused
   }
   const dropped: Partial<Record<Phase0BackfillDropReason, number>> = {}
-  const drop = (r: Phase0BackfillDropReason): void => {
+  const cutOrigins = new Set<string>()
+  const vetoOnly: Phase0VetoOnlyExchange[] = []
+  // Every dropped frame either rides the veto transcript (an untruncated anonymous / tenantless hop) or cuts its origin.
+  const drop = (frame: Phase0CapturedFrame, r: Phase0BackfillDropReason): void => {
     dropped[r] = (dropped[r] ?? 0) + 1
+    const veto = r === 'no_principal' || r === 'no_tenant' ? vetoOnlyOf(frame) : null
+    if (veto) vetoOnly.push(veto)
+    else cutOrigins.add(frame.origin)
   }
   const bound: Bound[] = []
   for (const frame of frames) {
     const b = bindFrame(frame, input.tenantOf, input.attestationOf)
-    if (typeof b === 'string') drop(b)
+    if (typeof b === 'string') drop(frame, b)
     else bound.push(b)
   }
-  const admitted = admitGenerations(bound, drop)
+  const admitted = admitGenerations(bound, (b, r) => drop(b.frame, r))
   const before = ledger.pairsRecorded
   for (const b of admitted) {
     const f = b.frame
@@ -199,12 +257,16 @@ export function backfillRoleDenialLedgerFromPhase0(input: {
       sessionGeneration: b.fingerprint,
     })
   }
+  for (const v of vetoOnly) ledger.recordVetoOnly(v)
+  for (const origin of cutOrigins) ledger.markOriginTruncated(origin)
   const outcome: Phase0BackfillOutcome = {
     kind: 'backfilled',
     fed: admitted.length,
     pairsRecorded: ledger.pairsRecorded - before,
     principals: new Set(admitted.map(b => b.credKey)).size,
     dropped: Object.freeze({ ...dropped }),
+    vetoOnly: vetoOnly.length,
+    originsTruncated: cutOrigins.size,
   }
   input.emit(PHASE0_ROLE_DENIAL_BACKFILLED, outcome)
   return outcome

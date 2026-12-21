@@ -35,6 +35,7 @@ import {
 } from '../src/server/verify/inline/live-dynamic-role-premises.ts'
 import { withWireText } from './helpers/wire-text-fixtures.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
+import { noSameOriginHops } from './helpers/same-origin-transcript.ts'
 
 const ORIGIN = 'http://127.0.0.1'
 const OWNER_HDR = { cookie: 'sid=c68w2-owner' }
@@ -1052,6 +1053,7 @@ test('c68-h2 resolver (retired parent gate): a parent-route denial resolves no r
         ? { role: 'owner', roleRank: 1, tenant: 'org-a' }
         : { role: 'member', roleRank: 0, tenant: 'org-a' },
     probeRank: 0,
+    sameOriginExchanges: noSameOriginHops,
     tenant: 'org-a',
   })
   // A parent-route denial is no same-handler framing witness of the child read: no premise, no wire probes.
@@ -1130,6 +1132,7 @@ test('c68-h3 resolver: a hard wire-403 witness leads a fresher 401 one (then the
             ? { role: 'member', roleRank: 1, tenant: 'org-a' }
             : undefined,
       probeRank: 1,
+      sameOriginExchanges: noSameOriginHops,
       tenant: 'org-a',
     })
     assert.equal(

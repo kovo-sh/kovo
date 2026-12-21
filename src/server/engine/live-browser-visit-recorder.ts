@@ -4,7 +4,7 @@
  * run's ONE host fact log (as every `kovo.get` hop does in `live-egress.ts`), so the attested browser ledger feed gets
  * the visit's real host `factLogSeq` on the same monotonic timeline as broker probes. A hop whose request body
  * projection is absent or clipped is never a host fact (its request plane is unattested): it stays storage-only and
- * the ledger feed drops and counts it. Host custody planes (fact log, ledger) read the wire tap's pre-redaction
+ * the ledger feed drops and counts it, and marks its origin's same-origin veto transcript cut (DJ-SDR S2). Host custody planes (fact log, ledger) read the wire tap's pre-redaction
  * capture, as `live-egress.ts` does: a redacted body never matches the wire `Content-Length` (`declared_length_mismatch`).
  *
  * EP-W0 M4a: the recorder binds the run's browser dispatch opener (`wire-tap-dispatch-span.ts`), so every in-scope hop
@@ -36,8 +36,7 @@ import {
   recordFactCredentialCustody,
 } from '../verify/fact-credential-custody.ts'
 import type { ClosedWorldPageExclusivity } from './live-page-exclusivity.ts'
-import { createAttestedBrowserLedgerFeed } from './live-role-denial-alive.ts'
-import type { LiveRoleDenialExchange } from './live-role-denial-ledger.ts'
+import { createAttestedBrowserLedgerFeed, type BrowserLedgerSink } from './live-role-denial-alive.ts'
 
 export interface BrowserVisitRecorderDeps {
   /** `scopePolicy`: the run scope object the wire tap's hops resolve this run's dispatch opener by. */
@@ -45,7 +44,8 @@ export interface BrowserVisitRecorderDeps {
   readonly factLog: HostFactLog
   /** The run's canonical exchange recorder; returns the persisted exchange id. */
   readonly persist: (exchange: BrokerExchangeResult) => string
-  readonly recordLedger: (ex: LiveRoleDenialExchange) => void
+  /** The run's live role-denial ledger: attested visits record; a dropped visit cuts its origin's veto transcript. */
+  readonly roleDenialLedger: BrowserLedgerSink
   readonly pageExclusive: ClosedWorldPageExclusivity
   /** The run's seam counter sink (`dispatch_ledger.browser_dispatch_opened` per opened pre-send span). */
   readonly count: (name: SeamCounter) => void
@@ -62,13 +62,13 @@ const BROWSER_DISPATCH_UNADMITTED_COUNTER =
 export interface BrowserVisitRecorder {
   /** `bindLiveSeamBrowser`'s `onExchange`: persist, stamp in the fact log, feed the ledger; returns the exchange id. */
   record(exchange: BrokerExchangeResult): string
-  /** Persona visits dropped from the ledger as unattested (no wire-tap fingerprint or no host fact-log stamp). */
+  /** Visits dropped from the ledger as unattested (no wire-tap fingerprint or no host fact-log stamp); each cuts its origin. */
   readonly dropped: number
 }
 
 export function createBrowserVisitRecorder(deps: BrowserVisitRecorderDeps): BrowserVisitRecorder {
   const { grant, factLog, pageExclusive } = deps
-  const feed = createAttestedBrowserLedgerFeed(deps.recordLedger)
+  const feed = createAttestedBrowserLedgerFeed(deps.roleDenialLedger)
   const ledger = originDispatchLedgerOf(factLog)
   // The ledger dispatch behind each span the wire tap opened (it holds the span; only this recorder closes it).
   const opened = new WeakMap<BrowserDispatchSpan, OriginDispatch>()

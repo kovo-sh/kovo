@@ -126,7 +126,7 @@ test('a null generation backs 403 / typed denials only (aliveSameGeneration fals
 
 test('browser visits feed the ledger only when wire-tap attested and fact-log stamped', () => {
   const ledger = vaultLedger()
-  const feed = createAttestedBrowserLedgerFeed(x => ledger.recordExchange(x))
+  const feed = createAttestedBrowserLedgerFeed(ledger)
   const visit = (over: Partial<BrowserVisitEvidence>, credKey: string | null, status = 200) => ({
     // A dispatch-stamped visit (sent after every prior hop completed).
     exchange: {

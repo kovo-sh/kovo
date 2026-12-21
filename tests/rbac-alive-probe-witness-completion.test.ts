@@ -23,6 +23,7 @@ import {
   resolveLiveDynamicRolePremise,
   type LiveDynamicDenialWitness,
 } from '../src/server/verify/inline/live-dynamic-role-premises.ts'
+import { noSameOriginHops } from './helpers/same-origin-transcript.ts'
 
 const ORIGIN = 'http://127.0.0.1:4188'
 const PARENT = '/api/projects/prj_4c1e9a'
@@ -245,6 +246,7 @@ function resolveGate(round: readonly IntraTenantRbacExchange[]) {
           ? { role: 'member', roleRank: 0, tenant: 'tenant-a' }
           : undefined,
     probeRank: 0,
+    sameOriginExchanges: noSameOriginHops,
     tenant: 'tenant-a',
   })
 }

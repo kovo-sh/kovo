@@ -26,6 +26,7 @@ import {
 } from '../src/server/verify/inline/live-dynamic-role-premises.ts'
 import { inputWithWireText, withWireText } from './helpers/wire-text-fixtures.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
+import { noSameOriginHops } from './helpers/same-origin-transcript.ts'
 
 const ORIGIN = 'http://127.0.0.1'
 const JSON_CT = { 'content-type': 'application/json' }
@@ -351,6 +352,7 @@ const hostResolve = (w: LiveDynamicDenialWitness) =>
           ? { role: 'member', roleRank: 1, tenant: 'tenant-a' }
           : undefined,
     probeRank: 1,
+    sameOriginExchanges: noSameOriginHops,
     tenant: 'tenant-a',
   })
 

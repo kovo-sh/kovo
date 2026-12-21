@@ -27,7 +27,7 @@ import {
   type LiveDynamicDenialWitness,
 } from '../inline/live-dynamic-role-premises.ts'
 import { queryPairsOfPathAndQuery, toRbacExchange } from './prove-exchange-views.ts'
-import type { ProveRoleWitnessPort } from './prove-host-ports.ts'
+import type { ProveRoleWitnessPort, SameOriginTranscript } from './prove-host-ports.ts'
 import {
   preRoundHostOrder,
   preRoundShift,
@@ -160,12 +160,16 @@ export function controlExchangesFor<E extends { readonly exchangeId: string }>(
 
 /**
  * The live dynamic premise of `probe` from the ledger `witnesses` before it in host fact-log order (the kernel
- * transcript's order), ranked relative to the probe persona (rank 0).
+ * transcript's order), ranked relative to the probe persona (rank 0). `ledger` is the bound role-witness port's
+ * complete same-origin transcript (DJ-SDR S2: every soft-200 proof vetoes over it).
  */
 export function resolveProbeLivePremise(
   probe: RecordedProveExchange,
   exchanges: readonly RecordedProveExchange[],
-  witnesses: readonly LiveDynamicDenialWitness[],
+  ledger: {
+    readonly witnesses: readonly LiveDynamicDenialWitness[]
+    readonly sameOriginExchanges: (origin: string) => SameOriginTranscript
+  },
   tenant: string,
   host: Pick<RbacWitnessAttribution, 'personaInfoOf'> & {
     readonly factLogSeqOf: (exchangeId: string) => number | null
@@ -173,7 +177,7 @@ export function resolveProbeLivePremise(
   outranks: (persona: string, than: string, tenant: string | null) => boolean,
 ): DynamicPremiseOutcome {
   const { personaInfoOf } = host
-  const before = witnessesBeforeProbe(witnesses, probe.exchangeId, host.factLogSeqOf)
+  const before = witnessesBeforeProbe(ledger.witnesses, probe.exchangeId, host.factLogSeqOf)
   return resolveLiveDynamicRolePremise({
     probe: toRbacExchange(probe),
     probeReq: decodeProtocolRequest({
@@ -198,6 +202,7 @@ export function resolveProbeLivePremise(
     },
     probeRank: 0,
     tenant,
+    sameOriginExchanges: ledger.sameOriginExchanges,
   })
 }
 
