@@ -75,8 +75,15 @@ test('a malformed run fails closed instead of producing a partial table', () => 
   assert.throws(() => parseRun(bad), /records\[3\]\.result\.kind/)
 })
 
+/** A rendered table with its column padding stripped (`| a | b |`, empty cells as `|  |`). */
+const unpadded = md =>
+  md
+    .replace(/(\S) +\|/g, '$1 |')
+    .replace(/\| +(\S)/g, '| $1')
+    .replace(/\| +(?=\|)/g, '|  ')
+
 test('the table lists the three known pressure-test gaps as differs, missing or unsafe', () => {
-  const md = renderMarkdown(parseRun(recorded()))
+  const md = unpadded(renderMarkdown(parseRun(recorded())))
   const row = (service, call) =>
     md.split('\n').find(line => line.startsWith(`| ${service} | ${cell(call)} |`))
   assert.match(
@@ -127,8 +134,8 @@ test('table cells stay on one line and never break the column layout', () => {
   })
   const row = renderMarkdown(run)
     .split('\n')
-    .find(line => line.startsWith('| x | a'))
-  assert.equal(row, '| x | a\\|b | differs | p \\| q r | unknown |')
+    .find(line => /^\| x +\| a/.test(line))
+  assert.equal(row?.replace(/ +/g, ' '), '| x | a\\|b | differs | p \\| q r | unknown |')
   assert.deepEqual(describeResult({ kind: 'works' }), { detail: '', fixable: '' })
 })
 

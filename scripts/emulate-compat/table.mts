@@ -156,6 +156,24 @@ export function cell(text: string): string {
   return text.replace(/\s+/g, ' ').replaceAll('|', '\\|').trim()
 }
 
+type Align = 'left' | 'right'
+
+/**
+ * A Markdown table in the padded layout oxfmt writes, so the generated doc survives the repo's auto-format pass
+ * byte-for-byte.
+ */
+export function table(header: readonly string[], align: readonly Align[], rows: readonly string[][]): string[] {
+  const width = (text: string): number => [...text].length
+  const widths = header.map((h, i) => Math.max(3, width(h), ...rows.map(r => width(r[i]!))))
+  const pad = (text: string, i: number): string => {
+    const fill = ' '.repeat(widths[i]! - width(text))
+    return align[i] === 'right' ? fill + text : text + fill
+  }
+  const line = (cells: readonly string[]): string => `| ${cells.map(pad).join(' | ')} |`
+  const rule = widths.map((w, i) => (align[i] === 'right' ? `${'-'.repeat(w - 1)}:` : '-'.repeat(w)))
+  return [line(header), `| ${rule.join(' | ')} |`, ...rows.map(line)]
+}
+
 /** Render `docs/emulate-compat.md` from a probe run. Deterministic for a given run. */
 export function renderMarkdown(run: ProbeRun): string {
   const counts = countsByService(run)
@@ -179,36 +197,30 @@ export function renderMarkdown(run: ProbeRun): string {
     '',
     '## Summary',
     '',
-    '| Service | works | differs | missing | unsafe |',
-    '| --- | ---: | ---: | ---: | ---: |',
   ]
+  const summary: string[][] = []
   const total: ServiceCounts = { works: 0, differs: 0, missing: 0, unsafe: 0 }
   for (const service of services) {
     const c = counts.get(service)!
     for (const kind of RESULT_KINDS) total[kind] += c[kind]
-    lines.push(`| ${cell(service)} | ${c.works} | ${c.differs} | ${c.missing} | ${c.unsafe} |`)
+    summary.push([cell(service), ...RESULT_KINDS.map(kind => String(c[kind]))])
   }
-  lines.push(
-    `| **total** | ${total.works} | ${total.differs} | ${total.missing} | ${total.unsafe} |`,
-    '',
-  )
-  lines.push(
-    '## Results',
-    '',
-    '| Service | Call | Result | Detail | Fixable by translation? |',
-    '| --- | --- | --- | --- | --- |',
-  )
+  summary.push(['**total**', ...RESULT_KINDS.map(kind => String(total[kind]))])
+  const right: Align[] = ['left', 'right', 'right', 'right', 'right']
+  lines.push(...table(['Service', ...RESULT_KINDS], right, summary), '', '## Results', '')
+  const results: string[][] = []
   for (const service of services) {
     for (const record of run.records.filter(r => r.service === service)) {
       const { detail, fixable } = describeResult(record.result)
-      lines.push(
-        `| ${cell(service)} | ${cell(record.call)} | ${record.result.kind} | ${cell(detail)} | ${fixable} |`,
-      )
+      results.push([cell(service), cell(record.call), record.result.kind, cell(detail), fixable])
     }
   }
-  lines.push('', '## Client libraries', '', '| Package | Version |', '| --- | --- |')
-  for (const [name, version] of Object.entries(run.clients).sort(([a], [b]) => a.localeCompare(b)))
-    lines.push(`| \`${cell(name)}\` | ${cell(version)} |`)
-  lines.push('')
+  const resultsHeader = ['Service', 'Call', 'Result', 'Detail', 'Fixable by translation?']
+  lines.push(...table(resultsHeader, resultsHeader.map((): Align => 'left'), results))
+  lines.push('', '## Client libraries', '')
+  const clients = Object.entries(run.clients)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([name, version]) => [`\`${cell(name)}\``, cell(version)])
+  lines.push(...table(['Package', 'Version'], ['left', 'left'], clients), '')
   return lines.join('\n')
 }
