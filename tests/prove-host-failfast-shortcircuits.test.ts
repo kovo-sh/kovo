@@ -203,7 +203,7 @@ describe('SC-4 dry quiesce eligibility (pure kernel, boolean gate only)', () => 
   it('replays when a quiet wire would flip the race reject to confirmed (eligible)', () => {
     const { kernel, judged } = windowKernel(true)
     const evaluations = settleTapped(kernel, racedInput(2))
-    assert.equal(dryQuiesceEligibilityOf(kernel, evaluations), 'eligible')
+    assert.equal(dryQuiesceEligibilityOf(kernel, { tenancy: evaluations, causal: [] }), 'eligible')
     const quiet = judged.at(-1)!.originQuiesceProof
     assert.deepEqual(quiet, {
       ...racedInput(2).originQuiesceProof,
@@ -215,17 +215,17 @@ describe('SC-4 dry quiesce eligibility (pure kernel, boolean gate only)', () => 
   it('skips the replay when the round would still reject on a quiet wire (ineligible)', () => {
     const { kernel } = windowKernel(false)
     const evaluations = settleTapped(kernel, racedInput(1))
-    assert.equal(dryQuiesceEligibilityOf(kernel, evaluations), 'ineligible')
+    assert.equal(dryQuiesceEligibilityOf(kernel, { tenancy: evaluations, causal: [] }), 'ineligible')
   })
 
   it('a race settled with no tenancy kernel input stays unprobed (the replay runs as before)', () => {
     const { kernel } = windowKernel(false)
     const evaluations = settleTapped(kernel, racedInput(0))
     assert.equal(
-      dryQuiesceEligibilityOf(kernel, evaluations),
+      dryQuiesceEligibilityOf(kernel, { tenancy: evaluations, causal: [] }),
       'unprobed',
       'non-race rejects never probe',
     )
-    assert.equal(dryQuiesceEligibilityOf(kernel, []), 'unprobed')
+    assert.equal(dryQuiesceEligibilityOf(kernel, { tenancy: [], causal: [] }), 'unprobed')
   })
 })

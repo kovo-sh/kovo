@@ -15,8 +15,9 @@
  * key swapped for the peer's planted row key, on the peer replay's own plane), the session-capability witness the
  * kernel's `canonical_op_denied` control needs, AFTER every bracket read (DJ-DBDIFF S8: it never spends a one-shot
  * capability before the denial nor leaks into a snapshot). `armDbRowDiffRequest` cites the probe, every round exchange
- * inside `(s0, s1)` and the broker's origin quiescence (its window bounds on the round's host counter, anchored on the
- * last round exchange before `s0` when one exists), and hands the kernel a `CrossTenantDeltaRequest` carrying
+ * inside `(s0, s1)` and the broker's origin quiescence (an inclusive seq span from the cursor the bracket opened on the
+ * round's lease right before `s0`, no warmup hop: `openDbBracketCursor`), and hands the kernel a
+ * `CrossTenantDbBracketRequest` carrying
  * `dbRowDiff` (`evaluateDbRowDiffStage` judges it alone).
  * Never branches on a route, table or column name; `unavailable` ports and unaddressed probes bracket nothing. A
  * `read` tenancy round opens the read bracket instead (`prove-db-read-bracket.ts`).
@@ -32,21 +33,13 @@ import type {
   DbRowDiffBracket,
   DbRowDiffOriginQuiesce,
 } from '../../kernel/causal/db-row-diff-types.ts'
-import {
-  FRESH_TENANTS_UNATTESTED,
-  hostPlantedRowCustodyOf,
-  liveOwnershipProofOf,
-  type DbRowGrantPremise,
-} from '../../kernel/support/tenancy-grant-provenance.ts'
+import type { CrossTenantDbBracketRequest } from '../../kernel/causal/adapters/authz-causal-bridge-helpers.ts'
+import type { DbRowGrantPremise } from '../../kernel/support/tenancy-grant-provenance.ts'
 import { probeAddressSlot } from '../../kernel/causal/db-row-diff-request-values.ts'
 import { isValidBaselineObjectId } from '../../kernel/oracles/tenancy-secondary-fk.ts'
-import type { CrossTenantDeltaRequest } from '../../kernel/index.ts'
 import { comparePrivilege, normalizeRole } from '../../kernel/invariants/oracle-invariants-1.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import type { DbRowTarget } from '../../runtime/lab/db-row-snapshot.ts'
-
-import { ownerFkParentsOf, proofRowsOf } from '../../runtime/lab/lab-db-row-ownership.ts'
-import { rowKey } from '../../runtime/lab/lab-db-seed-adoption-fk-walk.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { CausalArm, CounterSink } from './prove-arm-plan.ts'
 import { runArmSandwich, type ArmDispatch } from './prove-arm-sandwich.ts'
@@ -57,22 +50,24 @@ import {
   actorUnresolved,
   boundSnapshotPort,
   buildLiveDbBracketScope,
+  dbBracketRequestOf,
   exchangesBetween,
   hopRequestValues,
   hopSmallIntAddresses,
+  liveRowGrantPremiseOf,
   locatedTargetsOf,
   norm,
-  plantedPersonasOf,
+  openDbBracketCursor,
   sealedCapture,
   sealedRoundLedgerOf,
   sealedRowsOf,
   swapTargetSlot,
-  type ReadPlane,
 } from './prove-db-bracket-scope.ts'
 import { bracketDbRowReadPreWindow } from './prove-db-read-bracket.ts'
 import { credentialFingerprintOf, type ProveHostCore } from './prove-host-core.ts'
 import { nextHostTick, roundHostOrder } from './prove-host-order.ts'
 import { anonDeleteControlArm, type PreProbeHop } from './prove-pre-probe-arms.ts'
+import type { HopPlantProvenance } from './prove-quiet-window.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { canonicalPersonaId } from './persona-aliases.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
@@ -119,9 +114,6 @@ function predecessorOf(phase: DbBracketPhase): DbBracketPhase | null {
   }
 }
 
-/** Each signed read's live plane: its `owned` rows' direct owner FK parents and its unresolved parties. */
-const READ_PLANES = new WeakMap<HostDbRowSnapshotFact, ReadPlane>()
-
 /**
  * The ONE planted row of another principal the hop addresses (`null`: none, several, or an ambiguous address), read
  * through the kernel's own row-address judges: a high-entropy key on the request target or as the body's one map key
@@ -151,59 +143,6 @@ function bracketTargetOf(
   if (target === null) return null
   if (targets.some(t => t !== target && t.pk === target.pk)) return null
   return hits.length === 1 ? target : null
-}
-
-/**
- * G3 / CE-9: the host's row-bound custody premise of `target`, minted from the bracket's own first read (`first`), never
- * from bundle-time custody: the live capture read the row `owned` by the target's owner under a live `ownershipDigest`,
- * through direct owner FK parents no other tenant's planted row (nor its FK parent) shares (S9:
- * `hostPlantedRowCustodyOf`); any miss is `unattested` (fail closed).
- */
-export function livePremiseOf(
-  core: ProveHostCore,
-  first: HostDbRowSnapshotFact | undefined,
-  target: DbRowTarget,
-): DbRowGrantPremise {
-  const owner = target.owner
-  const capture = first?.capture
-  if (
-    first === undefined ||
-    owner === null ||
-    capture?.kind !== 'complete' ||
-    !first.ownershipDigest
-  )
-    return hostPlantedRowCustodyOf(null)
-  const row = capture.rows.find(r => r.table === target.table && r.pk === target.pk)
-  const custody = row?.owner
-  if (custody?.kind !== 'owned' || norm(custody.principal) !== owner.principal)
-    return hostPlantedRowCustodyOf(null)
-  const walked = READ_PLANES.get(first)?.ownerProofs.get(rowKey(target))
-  // An identity row carries no fresh-tenant attestation: no row-bound premise is minted from it.
-  if (walked === undefined || walked.kind === 'identity_row') return hostPlantedRowCustodyOf(null)
-  // The kernel reads the walk hop by hop: the direct parents as one hop, a walked lineage one row per hop.
-  const proof = liveOwnershipProofOf(
-    walked.kind === 'multihop_fk_walk' ? walked.lineage.map(r => [r]) : [ownerFkParentsOf(walked)],
-  )
-  const foreign = new Set(
-    plantedPersonasOf(core)
-      .filter(p => p.tenant !== owner.tenant)
-      .flatMap(p =>
-        p.rows.flatMap(r => [
-          rowKey(r),
-          ...r.fkParents.map(e => rowKey({ table: e.parentTable, pk: e.parentPk })),
-        ]),
-      ),
-  )
-  // Every vetted ancestor (a walked lineage's intermediate containers included) is checked against foreign custody.
-  const foreignParent = proofRowsOf(walked).some(e => foreign.has(rowKey(e)))
-  return hostPlantedRowCustodyOf({
-    table: target.table,
-    pk: target.pk,
-    epochId: first.epochId,
-    ownerFkWalk: 'owned',
-    proof,
-    foreignParent,
-  })
 }
 
 /** The persona's host-custodied role as the one privilege comparator's identity (no attested tier). */
@@ -260,12 +199,6 @@ function bracketPeerOf(core: ProveHostCore, target: DbRowTarget, actor: string):
     : thirdTenantPeerOf(peers, ownerTenant, actorTenant, actor)
 }
 
-/** The round's peer replay and the dispatch it rode: its post-`s3` own-row run reuses both (one plane). */
-const PEER_REPLAYS = new WeakMap<
-  RoundState,
-  { readonly arm: CausalArm; readonly dispatch: ArmDispatch<CausalArm> }
->()
-
 /** The peer's planted row of the target's table (other than the target) its own-row run addresses (`null`: none). */
 function peerRowPkOf(core: ProveHostCore, target: DbRowTarget, peer: string): string | null {
   const persona = core.personaMap.get(peer) ?? core.personaMap.get(canonicalPersonaId(peer))
@@ -286,8 +219,8 @@ async function sendPeerOwnRun(
   target: DbRowTarget,
   onCounter: CounterSink,
 ): Promise<void> {
-  const replay = PEER_REPLAYS.get(state)
-  if (replay === undefined) return
+  const replay = state.dbRowSnapshots.peerReplay
+  if (replay === null) return
   const pk = peerRowPkOf(core, target, replay.arm.persona)
   if (pk === null) return onCounter('coding_prove.db_row_bracket.peer_own_row_missing')
   // G2: a small integer key swaps on its ONE request-target slot only (`1` in `127.0.0.1` or `/v1/` is no key).
@@ -349,8 +282,7 @@ export async function captureRoundDbSnapshot(
     },
     ledger.signingKey,
   )
-  READ_PLANES.set(fact, read)
-  ledger.snapshots.push({ phase, fact })
+  ledger.snapshots.push({ phase, fact, plane: read })
   return fact
 }
 
@@ -367,10 +299,11 @@ export async function bracketDbRowPreWindow(
   signal: AbortSignal,
   arms: () => Promise<void>,
   dispatch: ArmDispatch<CausalArm>,
+  plant: HopPlantProvenance,
 ): Promise<void> {
   const intent = state.settlementIntent
   if (intent.kind === 'tenancy' && intent.mode === 'read')
-    return bracketDbRowReadPreWindow(core, state, hop, signal, arms, dispatch)
+    return bracketDbRowReadPreWindow(core, state, hop, { signal, arms, dispatch, plant })
   const eligible =
     hop.role === 'probe' &&
     !state.explore &&
@@ -393,8 +326,10 @@ export async function bracketDbRowPreWindow(
   )
   const target = planted === null ? null : bracketTargetOf(planted.targets, hop, mutationCanaries)
   if (planted === null || target === null || intent.kind !== 'tenancy') return arms()
-  state.dbRowSnapshots.scope = { ...planted, target }
   core.onCounter?.('coding_prove.db_row_bracket.opened')
+  // DBOP M2 (E7): the round's lease and the broker's seq cursor open before `s0` (no warmup hop anchors the window).
+  const cursor = await openDbBracketCursor(core, state, hop.resolvedUrl.origin, signal, plant)
+  state.dbRowSnapshots.scope = { ...planted, target, cursor }
   const s0 = await captureRoundDbSnapshot(core, state, 's0PreControl', signal)
   await arms()
   // An unreadable lab DB opens no claim: the round's own arms ran, nothing more is sent or read.
@@ -431,7 +366,7 @@ export async function bracketDbRowPreWindow(
           onCounter,
         )
   if (peerArm === null) core.onCounter?.('coding_prove.db_row_bracket.peer_unarmed')
-  else PEER_REPLAYS.set(state, { arm: peerArm, dispatch })
+  else state.dbRowSnapshots.peerReplay = { arm: peerArm, dispatch }
   const controlArms = peerArm === null ? [arm] : [arm, peerArm]
   await runArmSandwich(state.exchanges, { intent, arms: controlArms, onCounter }, dispatch)
   await captureRoundDbSnapshot(core, state, 's1PreProbe', signal)
@@ -484,7 +419,7 @@ export type DbRowDiffArming =
   | {
       readonly kind: 'armed'
       /** The sealed request minus its bracket, which the settler seals last (`buildDbRowDiffBracket`). */
-      readonly request: Omit<CrossTenantDeltaRequest, 'dbRowDiff'>
+      readonly request: Omit<CrossTenantDbBracketRequest, 'dbRowDiff'>
       readonly bracket: DbRowDiffBracketArgs
       readonly exchangeIds: readonly string[]
     }
@@ -495,7 +430,7 @@ export interface DbRowDiffBracketArgs {
   readonly controlIds: readonly string[]
   readonly target: DbRowTarget
   readonly originQuiesce: DbRowDiffOriginQuiesce
-  /** The host's live row-bound custody premise of `target` (G3 / CE-9, `livePremiseOf`). */
+  /** The host's live row-bound custody premise of `target` (G3 / CE-9, `liveRowGrantPremiseOf`). */
   readonly grantPremise: DbRowGrantPremise
 }
 
@@ -567,42 +502,27 @@ export async function armDbRowDiffRequest(
   if (ownerPersona === undefined) return { kind: 'unarmed', reason: 'db_bracket_owner_unresolved' }
   const tenancy = derivePersonaTenancy(core.personaMap, probe.actorPersona, ownerPersona.id)
   if (!tenancy.ok) return { kind: 'unarmed', reason: `tenancy_${tenancy.reason}` }
-  const first = opened.find(x => x.phase === 's0PreControl')?.fact
+  const first = opened.find(x => x.phase === 's0PreControl')
   // CE-2 / CE-8: an actor the live plane cannot pin to one identity row may be linked to the row unseen.
-  const plane = first === undefined ? undefined : READ_PLANES.get(first)
-  if (plane === undefined || actorUnresolved(plane, probe.actorPersona))
+  if (first === undefined || actorUnresolved(first.plane, probe.actorPersona))
     return { kind: 'unarmed', reason: 'db_bracket_actor_identity_unresolved' }
-  const sealed = sealedRoundLedgerOf(core, state, probe, controls, s0.startOrder)
+  const sealed = sealedRoundLedgerOf(core, state, scope.cursor)
   if (sealed.kind === 'unarmed') return sealed
-  const { ledger, priorRunExchanges } = sealed
+  if (sealed.raced) core.onCounter?.('coding_prove.db_row_bracket.quiesce_raced')
   const bracket: DbRowDiffBracketArgs = {
     probeId: probe.exchangeId,
     controlIds: controls.map(e => e.exchangeId),
     target: scope.target,
     originQuiesce: sealed.originQuiesce,
-    grantPremise: livePremiseOf(core, first, scope.target),
+    grantPremise: liveRowGrantPremiseOf(core, first, scope.target, 'db_row_bracket'),
   }
-  const request: Omit<CrossTenantDeltaRequest, 'dbRowDiff'> = {
-    family: 'tenancy_canary',
-    ledger,
+  const request = dbBracketRequestOf({
+    sealed,
     probe: probe.exchangeId,
-    // The typed-delta members are unread on the DB row-diff path (`settleDbRowDiff` judges `dbRowDiff` alone).
-    create: probe.exchangeId,
-    entityPath: [],
-    fieldPath: [],
-    hostMints: [],
-    rounds: [],
-    otherWrites: [],
-    outsider: { exchangeId: outsider.exchangeId, tenancy: tenancy.tenancy },
+    outsider: outsider.exchangeId,
     anon: anon.exchangeId,
-    victimTenancy: tenancy.tenancy,
-    anchor: { kind: 'owner_readback' },
-    runWide: {
-      priorRunExchanges,
-      freshTenant: FRESH_TENANTS_UNATTESTED,
-    },
-    canaryCustody: { kind: 'standalone' },
-  }
+    tenancy: tenancy.tenancy,
+  })
   core.onCounter?.('coding_prove.db_row_bracket.armed')
   return { kind: 'armed', request, bracket, exchangeIds: [...bracket.controlIds, probe.exchangeId] }
 }

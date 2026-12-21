@@ -63,6 +63,7 @@ import { nextHostTick } from './prove-host-order.ts'
 import { brokerPreProbeArms } from './prove-pre-probe-arms.ts'
 import { brokerControlFirstWriteArms } from './prove-control-first-arms.ts'
 import { bracketDbRowPreWindow } from './prove-db-row-bracket.ts'
+import { UNPLANTED_HOP } from './prove-quiet-window.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import { scrubMintedSecretsFromBody, type RoundState } from './prove-round-state.ts'
 import { parseStructuredProveResponse } from './prove-sandbox-api.ts'
@@ -152,7 +153,8 @@ async function beforeProbePageHop(
     await brokerPreProbeArms(core, state, pre, control)
     await brokerControlFirstWriteArms(core, state, pre, hostControlFirstDispatch(core, state))
   }
-  await bracketDbRowPreWindow(core, state, pre, effectiveRoundSignal(state.signal), arms, control)
+  const signal = effectiveRoundSignal(state.signal)
+  await bracketDbRowPreWindow(core, state, pre, signal, arms, control, UNPLANTED_HOP)
 }
 
 /** The round tap every live page of `state` binds (`jar: 'round'`). */

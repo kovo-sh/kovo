@@ -27,7 +27,11 @@ import { assertNever } from '../../run-status.ts'
 import type { BoundKernel } from '../../kernel/index.ts'
 import type { IsolationClaim } from './oracle-spec-row-helpers.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
-import type { TappedTenancyEvaluation } from './prove-settlement-tenancy-tap.ts'
+import {
+  DB_ROW_QUIESCE_RACE_REJECT,
+  dbRowQuiesceRacesOf,
+  type SettlementTap,
+} from './prove-settlement-tenancy-tap.ts'
 import type { ProveCanaryMint } from './prove-tenant-choreography.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
 import { isUniversalProveOracle } from './kovo-run-grammar.ts'
@@ -227,13 +231,18 @@ export function releaseQuietWindow(core: ProveHostCore, session: string): boolea
   return window?.outcome.kind === 'pending'
 }
 
-/** Settlement: mark the round session when its window settled the quiet-window race reject. */
+/**
+ * Settlement: mark the round session when its window settled a quiet-window race reject: the tenancy window's
+ * {@link QUIET_WINDOW_RACE_REJECT}, or (DBOP M2, E10) a DB bracket's `db_row_diff_origin_not_quiesced` on a seq span
+ * the host saw a foreign writer (or a yielded hold) race (the DB settler passes `null` for any other unquiesced span).
+ */
 export function noteQuietWindowRace(
   core: ProveHostCore,
   session: string,
   reject: string | null,
 ): void {
-  if (reject === QUIET_WINDOW_RACE_REJECT) core.quietWindowRaces.add(session)
+  if (reject === QUIET_WINDOW_RACE_REJECT || reject === DB_ROW_QUIESCE_RACE_REJECT)
+    core.quietWindowRaces.add(session)
 }
 
 /** Round end: whether the session's window hit the race (the mark is dropped, bounded by live rounds). */
@@ -284,19 +293,40 @@ export function roundQuiesceWindowOf(
 }
 
 /**
+ * A synthetic quiet broker window over every host tick (zero foreign mutations, epoch span = own mutations): the dry
+ * check's stand-in for a raced DB bracket's `unquiesced` span (the kernel's other judgments stay untouched).
+ */
+const QUIET_DB_WINDOW = Object.freeze({
+  kind: 'broker_origin_quiesced',
+  uncertainEpoch: false,
+  foreignMutationsInWindow: 0,
+  ownMutatingExchanges: 0,
+  epochDelta: 0,
+  windowStartOrder: 0,
+  windowEndOrder: Number.MAX_SAFE_INTEGER,
+} as const)
+
+/**
  * Whether replaying a quiet-window race round over real HTTP could possibly confirm (C96 M3 SC-4): every tenancy kernel
- * evaluation of the round that rejected exactly {@link QUIET_WINDOW_RACE_REJECT} is re-judged in memory by the same
- * pure kernel on a synthetic clean window (zero foreign mutations, epoch span = the worker's own mutations). A pure
- * eligibility gate, never a verdict: its kernel results are discarded (no KIS tap, no receipt), and only a round whose
- * every race evaluation would STILL reject on a quiet wire skips the replay (`ineligible`). `unprobed`: the race was
- * settled where no tenancy kernel input exists (an RBAC / self-grant host window check), so the replay runs as before.
+ * evaluation of the round that rejected exactly {@link QUIET_WINDOW_RACE_REJECT}, and (DBOP M2, E10) every DB-bracket
+ * causal evaluation rejected `db_row_diff_origin_not_quiesced`, is re-judged in memory by the same pure kernel on a
+ * synthetic clean window (zero foreign mutations, epoch span = the worker's own mutations). A pure eligibility gate,
+ * never a verdict: its kernel results are discarded (no KIS tap, no receipt), and only a round whose every race
+ * evaluation would STILL reject on a quiet wire skips the replay (`ineligible`). `unprobed`: the race was settled where
+ * no kernel input exists (an RBAC / self-grant host window check), so the replay runs as before.
  */
 export function dryQuiesceEligibilityOf(
   kernel: BoundKernel,
-  evaluations: readonly TappedTenancyEvaluation[],
+  tap: Pick<SettlementTap, 'tenancy' | 'causal'>,
 ): 'eligible' | 'ineligible' | 'unprobed' {
   let raced = 0
-  for (const { input, verdict } of evaluations) {
+  for (const { request } of dbRowQuiesceRacesOf({ tenancy: [], causal: tap.causal })) {
+    if (!('dbRowDiff' in request) || request.dbRowDiff === undefined) continue
+    raced += 1
+    const dbRowDiff = { ...request.dbRowDiff, originQuiesce: QUIET_DB_WINDOW }
+    if (kernel.evaluateCausalProof({ ...request, dbRowDiff }).ok) return 'eligible'
+  }
+  for (const { input, verdict } of tap.tenancy) {
     const proof = input.originQuiesceProof
     if (verdict.confirmed || verdict.rejectedBy !== QUIET_WINDOW_RACE_REJECT) continue
     if (proof?.kind !== 'broker_origin_quiesced') continue

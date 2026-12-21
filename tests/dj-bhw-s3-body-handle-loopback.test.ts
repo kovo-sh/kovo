@@ -46,6 +46,7 @@ import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-h
 import { settleCanarylessCausalWrite } from '../src/server/verify/coding-prove/prove-canaryless-write-settlement.ts'
 import { uniqueFormProbeFieldPath } from '../src/server/verify/coding-prove/prove-causal-small-domain-producer.ts'
 import { bracketDbRowPreWindow } from '../src/server/verify/coding-prove/prove-db-row-bracket.ts'
+import { UNPLANTED_HOP } from '../src/server/verify/coding-prove/prove-quiet-window.ts'
 import type {
   CodingProvePersonaInfo,
   ProveHostCore,
@@ -647,6 +648,8 @@ async function bracketTarget(hop: PreProbeHop): Promise<string | null> {
   ]
   const { core } = hostCore({
     personaMap: new Map(personas.map(p => [p.id, p])),
+    // No approved origin: the bracket's lease admission is the broker's own per-hop lease (nothing held).
+    allowedOrigins: new Set(),
     dbSnapshots: {
       kind: 'bound',
       capture: async () => ({
@@ -671,7 +674,7 @@ async function bracketTarget(hop: PreProbeHop): Promise<string | null> {
   const signal = AbortSignal.timeout(5000)
   await bracketDbRowPreWindow(core, state, hop, signal, async () => void ran++, (async () => {
     throw new Error('no arm is dispatched before a complete s0')
-  }) as never)
+  }) as never, UNPLANTED_HOP)
   assert.equal(ran, 1, 'the round own arms always run')
   return state.dbRowSnapshots.scope?.target.pk ?? null
 }

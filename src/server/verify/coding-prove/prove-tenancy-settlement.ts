@@ -70,7 +70,7 @@ import {
   type RoundState,
 } from './prove-round-state.ts'
 import { completeTenancyCausalArms } from './prove-causal-arm-broker.ts'
-import { settleBracketedDbRowRead } from './prove-db-read-bracket.ts'
+import { settleBracketedDbRowRead, settleOpenDbRowRead } from './prove-db-read-bracket.ts'
 import {
   isCommandEnvelopeWriteMiss,
   settleBracketedDbRowDiff,
@@ -123,9 +123,12 @@ export function readSeedLane(
 
 /**
  * The cross-tenant canary claim (`oracles/tenancy.settle.ts` arm), bound and judged by the untouched kernel.
- * DJ-DB-OWNERSHIP-PLANE S2: a `read` claim the HTTP canary kernel does not confirm still settles on the host's DB read
- * bracket opened around the probe, or around the host's replay of a `kovo.bind` probe (`settleBracketedDbRowRead`: the
- * DB proves ownership, the wire proves non-entitlement); its miss or an unarmed bracket leaves the HTTP settlement standing verbatim (KIS captured by both).
+ * DJ-DB-OWNERSHIP-PLANE S2: a `read` claim also settles on the host's DB read bracket (the DB proves ownership, the
+ * wire proves non-entitlement). DBOP M2 (E9): a bracket ALREADY open around the probe settles first
+ * (`settleOpenDbRowRead`), before the HTTP canary settlement sends any post-probe fallback leg; a confirmed bracket is
+ * the round's verdict. Otherwise the HTTP settlement runs, and a `read` claim it does not confirm still settles on the
+ * host's replay of a `kovo.bind` probe (`settleBracketedDbRowRead`, G5b: strictly post-fallback, so the replay never
+ * duplicates the settlement's one `probe`). A bracket miss leaves the HTTP settlement standing verbatim (KIS by both).
  */
 export async function settleTenancy(
   core: ProveHostCore,
@@ -133,13 +136,21 @@ export async function settleTenancy(
   input: ProofScriptInput,
   reanchor: FreshReanchorPolicy,
 ): Promise<RoundExecutionResult> {
-  const result = await settleTenancyCanary(core, state, input, reanchor)
-  if ((input.mode ?? 'read') !== 'read' || result.confirmed) return result
+  const read = (input.mode ?? 'read') === 'read'
   const pathTemplate = inferPathTemplate(input, state.exchanges)
-  // G5b: the round's ONE bound probe (a `kovo.bind` read no bracket opened around is replayed inside one).
-  const probes = state.exchanges.filter(e => e.roleTag === 'probe')
-  const probe = probes.length === 1 ? probes[0]! : null
-  const db = await settleBracketedDbRowRead({ core, state, pathTemplate, probe })
+  // The round's ONE bound probe (a `kovo.bind` read no bracket opened around is replayed inside one).
+  const probeOfRound = () => {
+    const probes = state.exchanges.filter(e => e.roleTag === 'probe')
+    return probes.length === 1 ? probes[0]! : null
+  }
+  if (read && state.dbRowSnapshots.read !== null) {
+    core.onCounter?.('coding_prove.db_row_read.settled_open_first')
+    const open = await settleOpenDbRowRead({ core, state, pathTemplate, probe: probeOfRound() })
+    if (open.kind === 'confirmed') return open.result
+  }
+  const result = await settleTenancyCanary(core, state, input, reanchor)
+  if (!read || result.confirmed) return result
+  const db = await settleBracketedDbRowRead({ core, state, pathTemplate, probe: probeOfRound() })
   return db.kind === 'confirmed' ? db.result : result
 }
 

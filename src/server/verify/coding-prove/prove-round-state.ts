@@ -19,6 +19,12 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import type { HostDbRowSnapshotFact } from '../../host-db-snapshot-log.ts'
 import type { DbRowTarget, DbSnapshotOwnershipContext } from '../../runtime/lab/db-row-snapshot.ts'
+import type {
+  DbBracketQuiesceCursor,
+  DbPeerReplay,
+  ReadPlane,
+} from './prove-db-bracket-scope.ts'
+import type { ReadBracketState, ReplayLocated } from './prove-db-read-bracket.ts'
 import type { HostDeltaMint } from '../../kernel/causal/delta-witness.ts'
 import type { TenancyCanaryVerdict } from '../../kernel/index.ts'
 import type { KernelCitations } from '../../kernel/support/kernel-citations.ts'
@@ -290,14 +296,30 @@ export interface DbBracketScope {
   readonly target: DbRowTarget
   readonly targets: readonly DbRowTarget[]
   readonly ownership: DbSnapshotOwnershipContext
+  /** The broker seq cursor opened on the round's lease right before `s0PreControl` (DBOP M2). */
+  readonly cursor: DbBracketQuiesceCursor
 }
 
-/** The round's DB snapshot ledger: per-round HMAC key and epoch, the bracket's scope (`null`: none opened), its reads. */
+/**
+ * The round's DB snapshot ledger: per-round HMAC key and epoch, the write bracket's scope (`null`: none opened), its
+ * signed reads (each beside the live plane it was read under) and its peer replay, and the read bracket
+ * (`prove-db-read-bracket.ts`) with a pending G5b replay's own locate. Round-scoped: it dies with its `RoundState`.
+ */
 export interface RoundDbSnapshotLedger {
   readonly epochId: string
   readonly signingKey: string
   scope: DbBracketScope | null
-  readonly snapshots: { readonly phase: DbBracketPhase; readonly fact: HostDbRowSnapshotFact }[]
+  readonly snapshots: {
+    readonly phase: DbBracketPhase
+    readonly fact: HostDbRowSnapshotFact
+    readonly plane: ReadPlane
+  }[]
+  /** The write bracket's third-tenant peer replay and the dispatch it rode (`null`: none armed). */
+  peerReplay: DbPeerReplay | null
+  /** The round's read bracket (`null`: none opened). */
+  read: ReadBracketState | null
+  /** A G5b replay's own locate, consumed by the pre-window its dispatch opens (`null`: no replay in flight). */
+  replayLocated: ReplayLocated | null
 }
 
 /** Fresh, empty round-scoped browser-exec / websocket / proof-chain ledgers (spread into every new `RoundState`). */
@@ -323,6 +345,9 @@ export const newRoundExecLedgers = (): Pick<
     signingKey: randomBytes(32).toString('hex'),
     scope: null,
     snapshots: [],
+    peerReplay: null,
+    read: null,
+    replayLocated: null,
   },
   fork: newRoundForkLedger(),
 })

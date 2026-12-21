@@ -65,13 +65,9 @@ import {
   personaInfoOf,
   type ProveHostCore,
 } from './prove-host-core.ts'
-import { brokerPreProbeArms } from './prove-pre-probe-arms.ts'
-import { bracketDbRowPreWindow, captureRoundDbSnapshot } from './prove-db-row-bracket.ts'
+import { brokerHopPreWindow, sealDbBracketOnProbeArrival } from './prove-host-dispatch-db.ts'
 import { claimDiffProbeHop } from './prove-diff.ts'
-import {
-  brokerControlFirstWriteArms,
-  type ControlFirstDispatch,
-} from './prove-control-first-arms.ts'
+import type { ControlFirstDispatch } from './prove-control-first-arms.ts'
 import {
   captureRenderSweepTwinsBeforeWrite,
   roundRenderSweepOf,
@@ -152,8 +148,7 @@ export async function dispatchPreparedExchange(
     throw proveSendFailureOf(err, 'http')
   }
   const recorded = recordPreparedExchange(core, state, prepared, sent)
-  if (prepared.hopRole === 'probe')
-    await captureRoundDbSnapshot(core, state, 's2PostProbe', prepared.signal)
+  await sealDbBracketOnProbeArrival(core, state, prepared, recorded)
   return recorded
 }
 
@@ -335,15 +330,10 @@ async function prepareHop(
   // C105 W0: the round's anonymous control jar is warmed before the round's first window opens on the origin.
   await acquireSurfaceCsrfPreWindow(core, state, hop)
   // Every pre-probe anonymous arm rides the round's isolated `control` jar (never the round jar: its replay would
-  // present only the prober's foreign anti-forgery plane, whose token refusal is no anonymous denial).
-  // DJ-DBDIFF: a bound lab DB brackets the pre-probe arms with `s0PreControl` / `s1PreProbe` snapshots.
-  const arms = async (): Promise<void> => {
-    await brokerPreProbeArms(core, state, pre, hostPreProbeArmDispatch(core, state, 'round'))
-    await brokerControlFirstWriteArms(core, state, pre, hostControlFirstDispatch(core, state))
-  }
-  // DJ-DBDIFF G1: the bracket's own anonymous replay rides the control jar, its third-tenant peer replay the round's.
-  const bracketArms = hostPreProbeArmDispatch(core, state, 'round')
-  await bracketDbRowPreWindow(core, state, pre, signal, arms, bracketArms)
+  // present only the prober's foreign anti-forgery plane, whose token refusal is no anonymous denial), inside a bound
+  // lab DB's bracket pre-window (`prove-host-dispatch-db.ts`).
+  const plant = hopPlantOf(state.canaries, urlHandles, usedHandles)
+  await brokerHopPreWindow(core, state, pre, signal, plant)
   // C94 M1: `principal_b`'s clean twins render BEFORE a sink-nonce-carrying write reaches the wire.
   await captureRenderSweepTwinsBeforeWrite(state, { ...pre, usedHandles }, () =>
     roundRenderSweepOf(core, state),
@@ -368,7 +358,7 @@ async function prepareHop(
     ...{ vaultSecrets: vault.secrets, disableAutoReauth: rideFrozen },
     wireArm: 'hop' as const,
     dial: roundHopDialOf(state, resolvedUrl.origin),
-    plant: hopPlantOf(state.canaries, urlHandles, usedHandles),
+    plant,
     sessionKey: state.personaSessionOf(persona),
     hopRole: role,
     hostCookieCustody: { kind: 'none' },

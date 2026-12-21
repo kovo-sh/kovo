@@ -270,7 +270,7 @@ async function runIsolatedRound(
       countShortCircuit(core, round, 'lazy_quiesce_unacquired')
     releaseRoundQuiesce(core, state.session)
     roundOut.quietWindowRace = takeQuietWindowRace(core, state.session)
-      ? dryQuiesceEligibilityOf(core.kernel, settlementTap.tenancy)
+      ? dryQuiesceEligibilityOf(core.kernel, settlementTap)
       : 'none'
     // DBOP M2: a DB-bracket settlement the kernel rejected on a seq-span race (the replay's observable input).
     if (dbRowQuiesceRacesOf(settlementTap).length > 0)
