@@ -106,7 +106,12 @@ describe('clean-twin fuzzer vacuity gates (QA P1 infra-e67052aa92)', () => {
   test('proof 2: a lifecycle lane with 0 checked or one unrealized invariant is VACUOUS, not OK', () => {
     const none = settle({
       ...clean,
-      lifecycle: { ...lifecycle, checked: 0, unrealized: 9, unrealizedInvariants: ['false_arm_400'] },
+      lifecycle: {
+        ...lifecycle,
+        checked: 0,
+        unrealized: 9,
+        unrealizedInvariants: ['false_arm_400'],
+      },
     })
     assert.equal(none.status, 2, none.stdout)
     assert.match(none.stderr, /VACUOUS lifecycle check: 3 seed\(s\), 0 checked/)
@@ -122,7 +127,10 @@ describe('clean-twin fuzzer vacuity gates (QA P1 infra-e67052aa92)', () => {
     const corpusOnly = fuzz([{ fixture: CORPUS, mutator: 'swap403To401', rejectedBy: 'x' }])
     const r = settle({ ...clean, report: corpusOnly })
     assert.equal(r.status, 2, r.stdout)
-    assert.match(r.stderr, /VACUOUS scenario lane: 1 confirmed twin-cell seed\(s\), 0 applied mutants/)
+    assert.match(
+      r.stderr,
+      /VACUOUS scenario lane: 1 confirmed twin-cell seed\(s\), 0 applied mutants/,
+    )
     const noSeeds = settle({ ...clean, report: corpusOnly, scenarioSeeds: [] })
     assert.equal(noSeeds.status, 2, noSeeds.stdout)
     // `--fast` (scenarioSeeds: null) never runs the twin-cell lane, so corpus seeds alone are its full fuzz.

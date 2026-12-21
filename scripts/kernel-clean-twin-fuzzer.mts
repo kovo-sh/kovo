@@ -249,7 +249,10 @@ export async function main(argv: readonly string[], io: FuzzerIo): Promise<numbe
   const fuzzed = fuzzCleanTwins(fixtures, evaluate)
   const report = { ...fuzzed, skippedBaselines: [...misses, ...fuzzed.skippedBaselines] }
   const elapsedMs = Math.round(performance.now() - started)
-  return settleFuzzerRun({ report, model, dbFrame, lifecycle, scenarioSeeds, elapsedMs, json: args.json }, io)
+  return settleFuzzerRun(
+    { report, model, dbFrame, lifecycle, scenarioSeeds, elapsedMs, json: args.json },
+    io,
+  )
 }
 
 /** Everything one fuzzer run measured; `null` sub-reports are lanes the flags turned off. */
@@ -333,7 +336,10 @@ export function settleFuzzerRun(run: FuzzerRun, io: FuzzerIo): number {
     )
     return 2
   }
-  if (lifecycle !== null && (lifecycle.checked === 0 || lifecycle.unrealizedInvariants.length > 0)) {
+  if (
+    lifecycle !== null &&
+    (lifecycle.checked === 0 || lifecycle.unrealizedInvariants.length > 0)
+  ) {
     io.stderr(
       `kernel-clean-twin-fuzzer: VACUOUS lifecycle check: ${lifecycle.seeds} seed(s), ${lifecycle.checked} ` +
         `checked, unrealized invariant(s) [${lifecycle.unrealizedInvariants.join(',')}]\n`,
@@ -373,7 +379,6 @@ export function settleFuzzerRun(run: FuzzerRun, io: FuzzerIo): number {
   else io.stdout(summary)
   return 0
 }
-
 
 if (import.meta.main) {
   // LOCAL_DISABLED_FORBID_HEAVY: exit 75 where the pool parks `local`; `--fast` is pure in-process replay (no seam pool).
