@@ -129,6 +129,11 @@ export interface ResolvedPersona {
   headerName: string | null
   loginConfig?: PersonaLoginConfig | null
   livenessCalibration?: BrowserLivenessCalibration
+  /**
+   * Login-capture custody (`deriveObservedAuthCustodyFacts` input): a captured browser bundle's manifest, else the
+   * host credential login's minted-session manifest. Absent = no login capture proved any minter.
+   */
+  custodyManifest?: ObservedCustodyManifest
   credentialId?: string
   secret: string
   canaryMarkers: string[]

@@ -25,6 +25,7 @@ import {
   sanitizeHeadersByOrigin,
 } from './vault-bundle.ts'
 import { readVerifiedSecretFile, readVerifiedSessionFile } from './vault-credential-files.ts'
+import { CUSTODY_MANIFEST } from './custody-manifest-schema.ts'
 import {
   bundleSecrets,
   createSecretNeedleBuilder,
@@ -43,29 +44,6 @@ const LIVENESS_CALIBRATION = z.object({
   authenticatedBodyFp: BODY_FP,
   loginShellFp: BODY_FP.optional(),
   spaCatchallFp: BODY_FP.optional(),
-})
-
-const CUSTODY_ORIGIN = z
-  .string()
-  .refine(value => URL.canParse(value) && new URL(value).origin === value)
-const CUSTODY_MANIFEST = z.strictObject({
-  v: z.literal(1),
-  capturedAt: z.number().int().nonnegative(),
-  refreshTuples: z.array(
-    z.strictObject({
-      origin: CUSTODY_ORIGIN,
-      method: z.string().regex(/^[A-Z]+$/),
-      path: z.string().startsWith('/'),
-    }),
-  ),
-  expRefresh: z
-    .strictObject({
-      issuedAtMs: z.number().int().nonnegative(),
-      expiresAtMs: z.number().int().positive(),
-      refreshAtMs: z.number().int().nonnegative(),
-    })
-    .optional(),
-  truncated: z.boolean(),
 })
 
 /** Validate and sanitize an untrusted Playwright `storageState` object. */

@@ -80,6 +80,23 @@ export function deriveVaultAuthCustodyFacts(
 }
 
 /**
+ * The run's ONE custody fact set: the vault-resolved personas' own custody unioned with every login-capture fact
+ * (`deriveObservedAuthCustodyFacts` over each persona's persisted custody manifest), so a browser-login persona's
+ * value-flow sign-in target and traced minters reach `verifiedLoginTargets`. Re-frozen (validated, deduped, sorted).
+ */
+export function mergeAuthCustodyFacts(
+  facts: readonly ObservedAuthCustodyFacts[],
+): ObservedAuthCustodyFacts {
+  return freezeObservedAuthCustodyFacts({
+    verifiedLoginTargets: facts.flatMap(f => f.verifiedLoginTargets),
+    idpOrigins: facts.flatMap(f => f.idpOrigins),
+    attestedPrincipalValues: facts.flatMap(f => f.attestedPrincipalValues),
+    authLifecycleNamespaces: facts.flatMap(f => f.authLifecycleNamespaces),
+    publicRoutes: facts.flatMap(f => f.publicRoutes),
+  })
+}
+
+/**
  * C50: custody identifiers carried by vault credentials: the login identifier plus the RFC 7519 `sub` of each JWT
  * credential value (an optional `Bearer ` scheme is stripped). Opaque credentials attest no identity.
  */

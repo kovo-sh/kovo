@@ -98,6 +98,9 @@ export interface PlaywrightFormPage {
   url(): string
   locator(selector: string): PlaywrightFormLocator
   frames?(): Array<{ url(): string }>
+  mainFrame?(): unknown
+  /** Playwright page events: the auth wire observer records `response` custody exchanges through it. */
+  on?(event: string, listener: (...args: unknown[]) => void): void
   evaluate<T>(fn: () => T | Promise<T>): Promise<T>
   close(): Promise<void>
 }

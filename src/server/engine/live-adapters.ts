@@ -37,7 +37,9 @@ import {
 import {
   deriveVaultAuthCustodyFacts,
   deriveVaultProberIdentities,
+  mergeAuthCustodyFacts,
 } from '../boundary/auth/vault-auth-custody-facts.ts'
+import { deriveObservedAuthCustodyFacts } from '../boundary/auth/observed-custody-manifest.ts'
 import { bindProberIdentityPort } from '../verify/fact-log-prober-identity.ts'
 import {
   bindLiveSeamBrowser,
@@ -267,8 +269,16 @@ export function buildV9LiveSeam(
       droppedSeedMarkers,
     })
   // The run's ONE fact log binds the operator's vault login custody (custody-gated oracles settle on it).
+  // Browser-login personas add their login-capture custody (traced minters + value-flow sign-in target).
+  const grantPersonas = grant.personas ?? new Map()
+  const loginCaptureFacts = [...grantPersonas.values()].map(persona =>
+    deriveObservedAuthCustodyFacts({ manifest: persona.custodyManifest ?? null, exchanges: [] }),
+  )
   const factLog = createHostFactLog({
-    authCustodyFacts: deriveVaultAuthCustodyFacts(grant.personas ?? new Map()),
+    authCustodyFacts: mergeAuthCustodyFacts([
+      deriveVaultAuthCustodyFacts(grantPersonas),
+      ...loginCaptureFacts,
+    ]),
   })
   // PGI M3 (E2): the same vault custody per persona, bound beside the log as its prober identity port.
   bindProberIdentityPort(factLog, deriveVaultProberIdentities(grant.personas ?? new Map()))
