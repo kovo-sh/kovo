@@ -65,13 +65,13 @@ export const isDenialWitness = (w: Pick<PersonaDenialWitness, 'softCorroboration
  * persona the only non-veto principal and the owner's the only replay one): it orders exactly like a hard denial.
  * `softVerified` names the differential's template skeleton and every corroborating exchange id.
  */
-export interface VerifiedSoftWitness extends PersonaDenialWitness {
+export interface VerifiedSoftWitness extends Omit<PersonaDenialWitness, 'softCorroboration'> {
   readonly softCorroboration?: undefined
   readonly softVerified: { readonly skeleton: string; readonly corroboratingIds: readonly string[] }
 }
 
 /** A member side that was only redirected (3xx, no 401 / 403 / typed denial): a soft, context-dependent witness. */
-const isRedirectOnly = (w: PersonaDenialWitness): boolean => {
+const isRedirectOnly = (w: Omit<PersonaDenialWitness, 'softCorroboration'>): boolean => {
   const s = w.memberExchange.status
   return s !== undefined && s >= 300 && s < 400
 }
@@ -109,7 +109,7 @@ export function createPersonaRankPort(input: {
 }): PersonaRankPort {
   const pairKey = (tenant: string | null, a: string, b: string): string =>
     JSON.stringify([norm(tenant), norm(a), norm(b)])
-  const opKey = (w: PersonaDenialWitness): string =>
+  const opKey = (w: Omit<PersonaDenialWitness, 'softCorroboration'>): string =>
     JSON.stringify([norm(w.origin), w.method.trim().toUpperCase(), w.pathAndQuery])
   const holderKey = (tenant: string | null, persona: string): string =>
     JSON.stringify([norm(tenant), norm(persona)])
@@ -118,7 +118,11 @@ export function createPersonaRankPort(input: {
     forbidden = new Set<string>()
   /** Operations a persona was witnessed allowed on (as the 2xx side), keyed by tenant + persona. */
   const allowedOps = new Map<string, Set<string>>()
-  for (const w of [...input.witnesses.filter(isDenialWitness), ...input.verifiedSoftWitnesses]) {
+  const ordering: readonly Omit<PersonaDenialWitness, 'softCorroboration'>[] = [
+    ...input.witnesses.filter(isDenialWitness),
+    ...input.verifiedSoftWitnesses,
+  ]
+  for (const w of ordering) {
     const owner = w.ownerExchange.persona,
       member = w.memberExchange.persona
     if (!owner || !member) continue
