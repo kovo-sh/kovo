@@ -6,7 +6,6 @@
  *
  * The gates check markdown STRUCTURE of the brief (sections, fences, tables, artifact tokens), never the meaning of
  * the design. Each failure carries the exact text the author must add (`replacement`):
- *
  *   DJ_GATE0_EVIDENCE_MISSING    a `Gate 0` heading whose section cites a raw evidence anchor (UUID, git SHA,
  *                                `KIS` row id, or cassette path/id)
  *   DJ_HUB_AUDIT_MISSING         inside Gate 0: a `>700`-line hub-file audit line followed by a list/table of hub
@@ -32,16 +31,15 @@
  *                                seam dir (`SEAM_DIRS`) without an `End-to-End Chain Test` heading / line naming a
  *                                non-test `src/` / `worker/` producer entrypoint path (hand-built ledgers and
  *                                `() => []` adapter stubs name none), or a `--skip-e2e-chain <justification>` line
- *   DJ_SINGLE_SOURCE_CODEC_AUDIT_MISSING
- *                                a scope path whose lowercase text carries a codec token (`CODEC_PATH_TOKENS`: parser,
- *                                classifier, hint predicate, route/spec converter) without a `Single-Source Codec
- *                                Audit` heading / line naming the authoritative helper (backticked symbol, or a path
- *                                resolving to an existing `src/` / `scripts/` file)
- *                                reused or deleted in the same stream
+ *   DJ_SINGLE_SOURCE_CODEC_AUDIT_MISSING a scope path whose lowercase text carries a codec token (`CODEC_PATH_TOKENS`:
+ *                                parser, classifier, hint predicate, route/spec converter) without a `Single-Source
+ *                                Codec Audit` heading / line naming the authoritative helper reused or deleted in the
+ *                                same stream (backticked symbol, or a path resolving to an existing src/scripts file)
  *   DJ_KERNEL_INPUT_HOST_CALLER_MISSING
  *                                a `must_exist` `export` / `member` rule on a `src/server/kernel/**` file whose paired
  *                                `production_caller` / `member_caller` rules exist but none is rooted under a host dir
  *                                (`HOST_CALLER_DIRS`), without a "`<name>`: kernel-internal-only — <why>" line
+ *   DJ_FOLLOWUP_VETO_TRACE_MISSING / DJ_SERIALIZATION_ROUNDTRIP_MISSING  lib/brief-followup-and-roundtrip-gates.mts
  *   DELIVERABLE_VACUOUS_ON_BASE  (`vacuousDeliverableFinding`) every `must_exist` AND `must_not_exist` rule already
  *                                holds on the base checkout: the manifest pins nothing the stream ships
  *
@@ -78,6 +76,8 @@ export const DESIGN_JAM_GATE_CODES = Object.freeze([
   'DJ_KERNEL_INPUT_HOST_CALLER_MISSING',
   'DJ_E2E_CHAIN_TEST_MISSING',
   'DJ_SINGLE_SOURCE_CODEC_AUDIT_MISSING',
+  'DJ_FOLLOWUP_VETO_TRACE_MISSING',
+  'DJ_SERIALIZATION_ROUNDTRIP_MISSING',
   'DELIVERABLE_VACUOUS_ON_BASE',
   'LEASE_REGENERATED_BASELINE',
   'DJ_POST_MERGE_TRAILER_DRIFT',
@@ -397,7 +397,7 @@ function skipJustified(lines: readonly BriefLine[], flag: string): boolean {
  * A labelled heading whose section (or a labelled prose / list line itself) satisfies `ok`. Fenced lines never count,
  * so a pasted example block cannot stand in for the stream's own section.
  */
-function labelledEvidence(
+export function labelledEvidence(
   lines: readonly BriefLine[],
   label: RegExp,
   ok: (text: string) => boolean,
@@ -629,7 +629,7 @@ function rowPathTokens(rows: readonly BriefLine[]): string[] {
  * Deliverable Check `must_exist` paths plus the `Caller Fan-Out Table` rows. The parser-filled default `callerGlob`
  * (`src/**\/*.ts`) names no stream path and is skipped.
  */
-function scopeTokens(lines: readonly BriefLine[], brief: string): string[] {
+export function scopeTokens(lines: readonly BriefLine[], brief: string): string[] {
   if (lines.some(l => headingLevel(l) > 0 && /\blease\b/i.test(l.text))) return leaseTokens(lines)
   const parsed = parseDeliverableCheck(brief)
   const manifestPaths =
