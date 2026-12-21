@@ -51,7 +51,8 @@ export const NO_REDEEMED_TOKEN_BROKER: ProveRedeemedTokenPort = Object.freeze({
  * `credential_redemption` roles whose response mints the credential the round replays; an untagged exchange (a script
  * request not yet bound to any slot) is a redemption candidate too, any other tag is not.
  */
-const isRedemptionRole = (roleTag: string): boolean => roleTag === 'redeem' || roleTag === 'ownRedeem'
+const isRedemptionRole = (roleTag: string): boolean =>
+  roleTag === 'redeem' || roleTag === 'ownRedeem'
 
 /**
  * `credentialPath \0 exchangeId` pairs already read per round (keyed by the round's own bindings object, shared by its

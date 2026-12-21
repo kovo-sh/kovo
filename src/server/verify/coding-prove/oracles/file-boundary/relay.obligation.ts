@@ -73,8 +73,7 @@ export function relayFileBoundary(
 ): RoundExecutionResult {
   const pathTemplate = normalizePathTemplate(variant.path)
   if (!v.confirmed) {
-    const facts =
-      readFacts && v.rejectedBy && isReadMiss(v.rejectedBy) ? readFacts() : null
+    const facts = readFacts && v.rejectedBy && isReadMiss(v.rejectedBy) ? readFacts() : null
     const fix =
       facts ??
       ((v.rejectedBy && FILE_BOUNDARY_FIX[v.rejectedBy]) ||

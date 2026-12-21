@@ -44,7 +44,9 @@ export function selectCsrfControl<E extends ControlCandidate>(
 ): CsrfControlSelection<E> {
   const aliases = mode.roleAliases['control'] ?? []
   const controls = exchanges
-    .filter(e => e.roleTag !== undefined && (e.roleTag === 'control' || aliases.includes(e.roleTag)))
+    .filter(
+      e => e.roleTag !== undefined && (e.roleTag === 'control' || aliases.includes(e.roleTag)),
+    )
     .sort((a, b) => a.seq - b.seq)
   if (probe === undefined || controls.length <= 1) return { control: controls[0], refusal: null }
   const sameOp = controls.filter(c => sameMethod(c, probe))

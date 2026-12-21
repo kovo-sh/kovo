@@ -361,7 +361,17 @@ export function agentProofAttribution(vulnClass: string): {
 /** v6 Phase 1: map a deterministic probe class to the specialist category it best belongs to. */
 /** Canary-purpose variant segments (`ssrf:http`, `xxe:general_entity`): never an SSRF param name. */
 const OOB_PURPOSE_VARIANTS: Readonly<
-  Record<'http' | 'dns' | 'header' | 'custom' | 'general_entity' | 'param_entity' | 'svg_dtd' | 'prove_oob', true>
+  Record<
+    | 'http'
+    | 'dns'
+    | 'header'
+    | 'custom'
+    | 'general_entity'
+    | 'param_entity'
+    | 'svg_dtd'
+    | 'prove_oob',
+    true
+  >
 > = {
   http: true,
   dns: true,

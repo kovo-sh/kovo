@@ -251,7 +251,8 @@ const V8_CONTROL_TAGS: ReadonlySet<string> = new Set(
       : [],
   ),
 )
-const isControlTag = (roleTag: string): boolean => roleTag === 'control' || V8_CONTROL_TAGS.has(roleTag)
+const isControlTag = (roleTag: string): boolean =>
+  roleTag === 'control' || V8_CONTROL_TAGS.has(roleTag)
 
 const isHttp2xx = (status: number): boolean => status >= 200 && status < 300
 

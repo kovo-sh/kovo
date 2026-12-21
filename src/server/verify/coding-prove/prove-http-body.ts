@@ -51,7 +51,12 @@ export class ProveHttpBodyError extends TypeError {
 
 const TEXT_KEYS = ['value', 'content'] as const
 const BYTE_KEYS = ['base64', 'contentBase64'] as const
-type PartKey = 'name' | (typeof TEXT_KEYS)[number] | (typeof BYTE_KEYS)[number] | 'filename' | 'contentType'
+type PartKey =
+  | 'name'
+  | (typeof TEXT_KEYS)[number]
+  | (typeof BYTE_KEYS)[number]
+  | 'filename'
+  | 'contentType'
 const PART_KEYS: Readonly<Record<PartKey, true>> = {
   name: true,
   value: true,

@@ -373,7 +373,9 @@ export function kovoFetchPageBundles(
         KOVO_FETCH_PAGE_BUNDLES_USAGE,
       )
     }
-    const unknownKeys = opts ? Object.keys(opts).filter(k => !Object.hasOwn(PAGE_BUNDLE_OPTION_KEYS, k)) : []
+    const unknownKeys = opts
+      ? Object.keys(opts).filter(k => !Object.hasOwn(PAGE_BUNDLE_OPTION_KEYS, k))
+      : []
     if (unknownKeys.length > 0) {
       throw new ProveSandboxApiMisuseError(
         `kovo.fetchPageBundles: unknown opts key(s) ${unknownKeys.join(', ')}; valid keys: ` +
