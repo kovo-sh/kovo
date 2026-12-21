@@ -8,6 +8,7 @@
  *  - reflected: the probe load's sealed request target or raw body (a plane another origin can force a victim's
  *    navigation to send; never only a header) carries the nonce verbatim (the host `carriesNonce` flag alone never
  *    attests delivery); a DOM execution may ride a fragment the wire never sees, so it binds no request plane;
+ *  - sole delivery: no other sealed exchange carries (or may carry) the nonce, save a read sealed after the probe load;
  *  - Playwright custody: the veto-only `browserSinkGate` (`../adapters/browser-exec-parity.ts`) with no stored write, so
  *    the `c56-h2` nonce tier / channel, binding installed + invoked, in-window witness from the frame's origin, the
  *    `gen10-w1` / `peel4` executing contexts (`about:srcdoc`, sandboxed, off-page and cross-origin frames reject) and the
@@ -100,6 +101,28 @@ function forceableCarries(p: FactEvidenceProjection, arm: CustodyArm, token: str
   if (arm.fact.pathAndQuery.includes(token)) return true
   const body = p.view.rawBodyText(arm.ref, 'request')
   return !('kind' in body) && p.view.read(body).includes(token)
+}
+
+/**
+ * Direct navigation: the probe load must be the sink nonce's sole sealed delivery. Any other projected exchange (an
+ * unprojectable one included) that carries, may carry or cannot be read for the nonce is an alternate planting path (a
+ * stored write the `reflected` / `dom` label would launder past the privileged-writer veto), unless the host seals it
+ * strictly after the probe load as a decoded read (the probe page's own subresource echoing its URL never plants).
+ */
+function nonceDeliveredOffProbe(
+  p: FactEvidenceProjection,
+  probe: CustodyArm,
+  nonce: string,
+): boolean {
+  return p.facts.some(fact => {
+    if (fact.exchangeId === probe.fact.exchangeId) return false
+    const arm = p.arm(fact)
+    if (arm === null) return true
+    if (requestCarries(p, arm, nonce) === false) return false
+    const op = p.view.decodedOperation(arm.ref)
+    const laterRead = op.ok && op.value.isReadOperation
+    return !(laterRead && p.view.order(probe.ref, arm.ref) === 'before')
+  })
 }
 
 /** 3k3: the clean twin is the viewer's own visit before the write, and the write precedes the executing view. */
@@ -210,6 +233,8 @@ function evaluateBrowserSinkEffect(
     if (stored !== null) return stored
   } else if (c.execution.kind === 'reflected' && !forceableCarries(p, probe, nonce))
     return miss('causal_effect_unwitnessed', 'reflected_load_lacks_payload')
+  else if (nonceDeliveredOffProbe(p, probe, nonce))
+    return miss('causal_effect_unwitnessed', 'sink_nonce_delivered_off_probe')
   return Object.freeze({ ok: true, entropyBits: nonce.length * 6 })
 }
 
