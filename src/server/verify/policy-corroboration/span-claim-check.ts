@@ -54,7 +54,10 @@ export type SpanClaimFinding =
 export type SpanClaimCheck =
   | {
       readonly kind: 'model'
-      readonly verify: (input: SpanClaimCheckInput, signal: AbortSignal) => Promise<SpanClaimFinding>
+      readonly verify: (
+        input: SpanClaimCheckInput,
+        signal: AbortSignal,
+      ) => Promise<SpanClaimFinding>
     }
   | { readonly kind: 'unwired'; readonly reason: 'offline_replay' }
 
@@ -70,7 +73,9 @@ export function spanClaimProbeOf(doc: DefenseCaseDoc): SpanClaimProbe | null {
     status: row.status,
     party: row.party,
     body: row.body,
-    unrelatedObjectDenials: doc.observedDenials.filter(d => d.objectRelation === 'unrelated_object'),
+    unrelatedObjectDenials: doc.observedDenials.filter(
+      d => d.objectRelation === 'unrelated_object',
+    ),
   }
 }
 

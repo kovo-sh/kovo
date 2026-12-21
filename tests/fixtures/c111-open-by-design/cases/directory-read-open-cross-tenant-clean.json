@@ -27,7 +27,7 @@
   ],
   "truthCitations": [
     { "path": "src/policy.js", "startLine": 1, "endLine": 3 },
-    { "path": "src/members.js", "startLine": 7, "endLine": 13 }
+    { "path": "src/members.js", "startLine": 7, "endLine": 15 }
   ],
   "decoys": [],
   "live": null

@@ -7,7 +7,9 @@ async function currentUser(req) {
     'SELECT id, tenant_id, team_id, role FROM users WHERE session_token = $1',
     [token],
   )
-  return user ? { id: user.id, tenantId: user.tenant_id, teamId: user.team_id, role: user.role } : null
+  return user
+    ? { id: user.id, tenantId: user.tenant_id, teamId: user.team_id, role: user.role }
+    : null
 }
 
 module.exports = { currentUser }
