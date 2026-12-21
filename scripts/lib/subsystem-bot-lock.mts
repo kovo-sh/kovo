@@ -9,6 +9,9 @@
 // readers never observe a half-written holder. The same owner+pid re-enters a held key with another ticket file (a
 // bot's own concurrent tickets never block each other); any other owner conflicts. A holder whose pid is dead (or names
 // another process than `boot`, its boot-safe-lock.mts identity: a reboot or pid reuse), or whose every ticket has expired (caller-chosen TTL; null = PID liveness only), is stale and reclaimed by whoever sees it.
+// Holder and ticket records go through the shared state-record reader (state-record-read.mts): a dead holder is
+// reclaimed before its tickets are read, so a torn ticket (tmp + rename without fsync, then a host crash) never wedges
+// the key; under a live holder a torn ticket still holds. A torn holder naming no owner fails closed (throws).
 import { createHash, randomBytes } from 'node:crypto'
 import {
   mkdirSync,
@@ -27,6 +30,12 @@ import {
   parseBootIdentity,
 } from './boot-safe-lock.mts'
 import { resolveKovoStateDir } from './kovo-state-dir.mts'
+import {
+  judgeUnreadableOwner,
+  readStateRecord,
+  recordOwnerLive,
+  type StateRecordRead,
+} from './state-record-read.mts'
 
 type Env = Record<string, string | undefined>
 
@@ -156,8 +165,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const isStrings = (value: unknown): value is string[] =>
   Array.isArray(value) && value.every(item => typeof item === 'string')
 
-function parseHolder(text: string, path: string): HolderRecord {
-  const v: unknown = JSON.parse(text)
+function decodeHolder(v: unknown): HolderRecord | null {
   if (
     !isRecord(v) ||
     typeof v.key !== 'string' ||
@@ -166,7 +174,7 @@ function parseHolder(text: string, path: string): HolderRecord {
     typeof v.acquiredAt !== 'string' ||
     !Number.isSafeInteger(v.pid)
   )
-    throw new Error(`${path}: malformed subsystem lock holder`)
+    return null
   return {
     key: v.key,
     owner: v.owner,
@@ -177,8 +185,7 @@ function parseHolder(text: string, path: string): HolderRecord {
   }
 }
 
-function parseTicket(text: string, path: string): TicketRecord {
-  const v: unknown = JSON.parse(text)
+function decodeTicket(v: unknown): TicketRecord | null {
   if (
     !isRecord(v) ||
     typeof v.ticketId !== 'string' ||
@@ -186,29 +193,48 @@ function parseTicket(text: string, path: string): TicketRecord {
     !isStrings(v.files) ||
     !(v.expiresAt === null || Number.isFinite(v.expiresAt))
   )
-    throw new Error(`${path}: malformed subsystem lock ticket`)
+    return null
   const expiresAt = v.expiresAt === null ? null : (v.expiresAt as number)
   return { ticketId: v.ticketId, files: v.files, acquiredAt: v.acquiredAt, expiresAt }
 }
+
+const readHolder = (dir: string): StateRecordRead<HolderRecord> =>
+  readStateRecord(join(dir, HOLDER), decodeHolder)
 
 /** The live holder of `key`, null when free. Stale holders are reclaimed on the way. */
 function liveHolder(lockDir: string, key: string, now: number): SubsystemLockHolder | null {
   const dir = keyDir(lockDir, key)
   for (;;) {
-    const text = readText(join(dir, HOLDER))
-    if (text === null) return null
-    const holder = parseHolder(text, join(dir, HOLDER))
-    const tickets = readTickets(dir)
+    const read = readHolder(dir)
+    if (read.kind === 'absent') return null
+    if (read.kind === 'unreadable') {
+      const owner = judgeUnreadableOwner(read.text, { kind: 'none' }, ownerAlive)
+      if (owner.kind !== 'dead' || read.text === null)
+        throw new Error(
+          `${join(dir, HOLDER)}: unreadable subsystem lock holder (${read.why}; owner ${owner.kind})`,
+        )
+      reportReclaim(dir, reclaim(lockDir, dir, read.text))
+      continue
+    }
+    const holder = read.value
+    const tickets = recordOwnerLive(holder.pid, holder.boot, ownerAlive) ? readTickets(dir, holder) : null
     if (tickets !== null) {
-      const live = tickets.filter(t => t.expiresAt === null || t.expiresAt > now)
-      if (ownerAlive(holder.pid, holder.boot) && live.length)
+      const live = tickets.readable.filter(t => t.expiresAt === null || t.expiresAt > now)
+      if (live.length || tickets.unreadable)
         return { ...holder, tickets: live.map(t => t.ticketId).sort() }
     }
-    reportReclaim(dir, reclaim(lockDir, dir, text))
+    reportReclaim(dir, reclaim(lockDir, dir, read.text))
   }
 }
 
-function readTickets(dir: string): TicketRecord[] | null {
+/** A key's tickets: the readable ones, plus how many unreadable ones still hold for the live `holder`. */
+interface KeyTickets {
+  readonly readable: readonly TicketRecord[]
+  readonly unreadable: number
+}
+
+/** `dir`'s tickets (null: the key dir is gone). An unreadable ticket is judged by `holder`, the owner it belongs to. */
+function readTickets(dir: string, holder: HolderRecord): KeyTickets | null {
   let names: string[]
   try {
     names = readdirSync(dir)
@@ -216,11 +242,17 @@ function readTickets(dir: string): TicketRecord[] | null {
     if (errCode(err) === 'ENOENT') return null
     throw err
   }
-  return names.flatMap(name => {
-    if (!name.startsWith('t-')) return []
-    const text = readText(join(dir, name))
-    return text === null ? [] : [parseTicket(text, join(dir, name))]
-  })
+  const readable: TicketRecord[] = []
+  let unreadable = 0
+  const hint = { kind: 'caller', pid: holder.pid, owner: holder.boot } as const
+  for (const name of names) {
+    if (!name.startsWith('t-')) continue
+    const read = readStateRecord(join(dir, name), decodeTicket)
+    if (read.kind === 'parsed') readable.push(read.value)
+    else if (read.kind === 'unreadable')
+      if (judgeUnreadableOwner(read.text, hint, ownerAlive).kind === 'live') unreadable++
+  }
+  return { readable, unreadable }
 }
 
 /**
@@ -327,10 +359,12 @@ function acquireKey(
 
 function releaseKey(lockDir: string, key: string, holder: Identity, ticketId: string): void {
   const dir = keyDir(lockDir, key)
-  const text = readText(join(dir, HOLDER))
-  if (text === null || !sameHolder(parseHolder(text, join(dir, HOLDER)), holder)) return
+  const read = readHolder(dir)
+  if (read.kind !== 'parsed' || !sameHolder(read.value, holder)) return
   unlinkIfPresent(join(dir, ticketFile(ticketId)))
-  if ((readTickets(dir) ?? []).length === 0) reportReclaim(dir, reclaim(lockDir, dir, text))
+  const left = readTickets(dir, read.value)
+  if (left === null || left.readable.length + left.unreadable === 0)
+    reportReclaim(dir, reclaim(lockDir, dir, read.text))
 }
 
 /**
@@ -418,10 +452,9 @@ export function transferSubsystemLock(opts: {
  */
 function transferKey(dir: string, from: Pick<HolderRecord, 'owner' | 'pid'>, to: number): boolean {
   const path = join(dir, HOLDER)
-  const text = readText(path)
-  if (text === null) return false
-  const holder = parseHolder(text, path)
-  if (!sameHolder(holder, from)) return false
+  const read = readHolder(dir)
+  if (read.kind !== 'parsed' || !sameHolder(read.value, from)) return false
+  const { value: holder, text } = read
   const tmp = join(dir, `.tmp-${randomBytes(6).toString('hex')}`)
   try {
     writeFileSync(tmp, holderText({ ...holder, pid: to, boot: bootIdentity(to) }), {

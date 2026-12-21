@@ -8,21 +8,30 @@
  * Exactly one of two colliding dispatchers proceeds; the other keeps waiting until the winner releases (dispatch-wide
  * claims on exit, per-node exclusive claims the instant the node terminates) or its pid is dead (pruned on sight): gone,
  * or reused by another process (the reservation's boot-safe `owner`, scripts/lib/boot-safe-lock.mts; a reservation
- * written before it is judged by the pid probe alone).
+ * written before it is judged by the pid probe alone). Reservations are read through the shared state-record reader
+ * (scripts/lib/state-record-read.mts): a torn or zero-length reservation (a host crash after tmp + rename) is judged by
+ * the writer its file name embeds (`<pid>.`), so a dead writer's record is pruned and a live one still blocks, and an
+ * unreadable record naming no writer blocks (fail closed) instead of throwing on every later check.
  * `queueClaimBlocker` is the read-only check of a non-exclusive DAG node against live exclusive claims. The
  * `.`-prefixed directory is skipped by the run-descriptor scan.
  */
-import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   type BootIdentity,
   bootIdentity,
   type OwnerAlive,
   parseBootIdentity,
-  sameOwner,
 } from './boot-safe-lock.mts'
+import { assertNever } from './merge-infra-verdict.mts'
 import { acquirePidLock, releasePidLock } from './pid-claim.mts'
 import { streamKeyOf } from './merge-train-stream-key.mts'
+import {
+  judgeUnreadableOwner,
+  readStateRecord,
+  recordOwnerLive,
+  type StateRecordRead,
+} from './state-record-read.mts'
 
 export interface QueueReservation {
   readonly streams: readonly string[]
@@ -46,16 +55,18 @@ type Overlap = (a: string, b: string) => boolean
 const claimsDir = (stateDir: string) => join(stateDir, '.queue-claims')
 
 const KEY_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
+/** `<pid>.<key>.json`: the writer pid every reservation file name embeds. */
+const CLAIM_PID_RE = /^([1-9]\d*)\./
 
-/** A pre-optimistic reservation (no `exclusive` field) held its files exclusively: read it that way. */
-function readReservation(file: string): StoredReservation {
-  const r = JSON.parse(readFileSync(file, 'utf8')) as Partial<StoredReservation>
-  const strings = (v: unknown) => Array.isArray(v) && v.every(s => typeof s === 'string')
+const isStrings = (v: unknown) => Array.isArray(v) && v.every(s => typeof s === 'string')
+
+/** A pre-optimistic reservation (no `exclusive` field) held its files exclusively: read it that way. Off-shape: null. */
+function decodeReservation(v: unknown): StoredReservation | null {
+  const r = v as Partial<StoredReservation> | null
   const exclusive = r?.exclusive ?? true
-  if (!Number.isInteger(r?.pid) || !strings(r.streams) || !strings(r.files))
-    throw new Error(`queue reservation ${file} is malformed`)
-  if (typeof exclusive !== 'boolean') throw new Error(`queue reservation ${file} is malformed`)
-  return { ...(r as StoredReservation), exclusive, owner: parseBootIdentity(r.owner) }
+  if (!Number.isInteger(r?.pid) || !isStrings(r?.streams) || !isStrings(r?.files)) return null
+  if (typeof exclusive !== 'boolean') return null
+  return { ...(r as StoredReservation), exclusive, owner: parseBootIdentity(r?.owner) }
 }
 
 function overlapWhy(
@@ -71,31 +82,59 @@ function overlapWhy(
   return files.length ? `claim:${other.pid}(${files.join(',')})` : null
 }
 
-/** A reservation released between readdir and read (the read-only check holds no mutex) is gone, not malformed. */
-function readLiveReservation(file: string): StoredReservation | null {
-  try {
-    return readReservation(file)
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return null
-    throw err
-  }
-}
-
 type ClaimDeps = { pid: number; isPidAlive: OwnerAlive; overlap: Overlap }
+
+/**
+ * The block reason of an unreadable reservation, or null once it is pruned: a writer proven dead (or this very pid,
+ * which never tears its own record) frees it; a live writer, or a file name naming none, blocks (fail closed).
+ */
+function unreadableWhy(
+  file: string,
+  name: string,
+  read: Extract<StateRecordRead<StoredReservation>, { kind: 'unreadable' }>,
+  deps: ClaimDeps,
+): string | null {
+  const m = CLAIM_PID_RE.exec(name)
+  const pid = m === null ? null : Number(m[1])
+  const hint = pid === null ? ({ kind: 'none' } as const) : ({ kind: 'file-name', pid } as const)
+  const owner =
+    pid === deps.pid ? null : judgeUnreadableOwner(read.text, hint, deps.isPidAlive)
+  if (owner === null || owner.kind === 'dead') {
+    rmSync(file, { force: true })
+    return null
+  }
+  return `claim:${name}(${owner.kind === 'live' ? 'unreadable' : 'unjudgeable'}:${read.why})`
+}
 
 /** First live foreign reservation colliding with `mine` (dead holders pruned), or null. */
 function firstCollision(dir: string, mine: QueueReservation, deps: ClaimDeps): string | null {
   for (const name of readdirSync(dir)) {
     if (!name.endsWith('.json')) continue
     const file = join(dir, name)
-    const other = readLiveReservation(file)
-    if (other === null || other.pid === deps.pid) continue
-    if (!deps.isPidAlive(other.pid, other.owner) || !sameOwner(other.pid, other.owner)) {
-      rmSync(file, { force: true })
-      continue
+    // A reservation released between readdir and read (the read-only check holds no mutex) is absent, not torn.
+    const read = readStateRecord(file, decodeReservation)
+    switch (read.kind) {
+      case 'absent':
+        continue
+      case 'unreadable': {
+        const why = unreadableWhy(file, name, read, deps)
+        if (why) return why
+        continue
+      }
+      case 'parsed': {
+        const other = read.value
+        if (other.pid === deps.pid) continue
+        if (!recordOwnerLive(other.pid, other.owner, deps.isPidAlive)) {
+          rmSync(file, { force: true })
+          continue
+        }
+        const why = overlapWhy(mine, other, deps.overlap)
+        if (why) return why
+        continue
+      }
+      default:
+        assertNever(read)
     }
-    const why = overlapWhy(mine, other, deps.overlap)
-    if (why) return why
   }
   return null
 }

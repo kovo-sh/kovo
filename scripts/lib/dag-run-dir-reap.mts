@@ -16,21 +16,20 @@
  * record: PID probe only, so a live or reused PID keeps it busy). A dir whose recorded writer may be live is
  * `unjudgeable` (readers fail closed); a dir with no readable owner and no live writer is `abandoned` (readers skip it,
  * the pruner removes it). An unreadable entry not named like a run id records no writer this module can judge: it is
- * `unjudgeable` (fail closed), never removed.
+ * `unjudgeable` (fail closed), never removed. The read and that owner judgment are the shared state-record primitive
+ * (`readStateRecord` / `judgeUnreadableOwner` / `recordOwnerLive`, scripts/lib/state-record-read.mts).
  */
 import { randomBytes } from 'node:crypto'
-import { existsSync, readFileSync, readdirSync, renameSync, rmSync } from 'node:fs'
+import { existsSync, readdirSync, renameSync, rmSync } from 'node:fs'
 import { basename, join } from 'node:path'
-import {
-  type BootIdentity,
-  legacyPidOnlyAlive,
-  ownerAlive,
-  type OwnerAlive,
-  parseBootIdentity,
-  parseOwnerRecord,
-  sameOwner,
-} from './boot-safe-lock.mts'
+import { type BootIdentity, ownerAlive, type OwnerAlive, parseBootIdentity } from './boot-safe-lock.mts'
 import { assertNever } from './merge-infra-verdict.mts'
+import {
+  judgeUnreadableOwner,
+  readStateRecord,
+  recordOwnerLive,
+  type WriterSource,
+} from './state-record-read.mts'
 
 /** Dot-prefixed (every run scan skips dot names): a run dir renamed here is already gone from the scan set. */
 const DAG_RUN_TRASH_PREFIX = '.trash-'
@@ -40,7 +39,6 @@ const RUN_ID_RE = /^\d{8}T\d{6}-([1-9]\d*)-[0-9a-f]+$/
 
 const PRE = '[kovo-dispatch]'
 const errCode = (err: unknown) => (err as NodeJS.ErrnoException)?.code
-const errText = (err: unknown) => String((err as Error)?.message ?? err)
 
 /** Rename `root/name` out of the scan set, then delete it; false when it was already gone (a concurrent pruner). */
 export function removeDagRunDir(root: string, name: string): boolean {
@@ -93,7 +91,9 @@ export interface DagRunMeta {
   nodes: LiveNode[]
 }
 
-type MetaRead = { ok: true; meta: DagRunMeta } | { ok: false; why: string }
+type MetaRead =
+  | { ok: true; meta: DagRunMeta }
+  | { ok: false; why: string; text: string | null }
 
 export const isStrings = (v: unknown): v is string[] =>
   Array.isArray(v) && v.every(x => typeof x === 'string')
@@ -115,21 +115,9 @@ function isLiveNode(v: unknown): v is LiveNode {
   )
 }
 
-/**
- * Read + shape-check one run's `meta.json` (a garbled descriptor is reported, never trusted). Private: every reader
- * goes through `readDagRunDir` / `readDagRuns`, which judge an unreadable dir by its recorded owner
- * (static-invariants/dag-run-single-reader.mts).
- */
-function readDagRunMeta(dir: string): MetaRead {
-  let parsed: DagRunMeta
-  try {
-    parsed = JSON.parse(readFileSync(join(dir, 'meta.json'), 'utf8')) as DagRunMeta
-  } catch (err) {
-    return {
-      ok: false,
-      why: errCode(err) === 'ENOENT' ? 'no meta.json' : `unreadable meta.json: ${errText(err)}`,
-    }
-  }
+/** A parsed `meta.json` value as a typed descriptor, or null when it is off-shape (defaults filled for older fields). */
+function decodeDagRunMeta(value: unknown): DagRunMeta | null {
+  const parsed = value as DagRunMeta | null
   if (parsed?.version === 1 && parsed.ownerRoom === undefined) parsed.ownerRoom = null
   if (parsed?.version === 1) parsed.owner = parseBootIdentity(parsed.owner)
   const ok =
@@ -142,7 +130,7 @@ function readDagRunMeta(dir: string): MetaRead {
     (parsed.appendDeadlineTs === null || Number.isFinite(parsed.appendDeadlineTs)) &&
     Array.isArray(parsed.nodes) &&
     parsed.nodes.every(isLiveNode)
-  if (!ok) return { ok: false, why: 'malformed meta.json' }
+  if (!ok) return null
   for (const n of parsed.nodes) {
     n.leaseWait ??= []
     n.exclusive ??= false
@@ -151,36 +139,44 @@ function readDagRunMeta(dir: string): MetaRead {
     n.originRoom ??= null
     n.milestoneId ??= null
   }
-  return { ok: true, meta: parsed }
+  return parsed
+}
+
+/**
+ * Read + shape-check one run's `meta.json` through the shared state-record reader (a garbled descriptor is reported,
+ * never trusted). Private: every reader goes through `readDagRunDir` / `readDagRuns`, which judge an unreadable dir by
+ * its recorded owner (static-invariants/dag-run-single-reader.mts).
+ */
+function readDagRunMeta(dir: string): MetaRead {
+  const read = readStateRecord(join(dir, 'meta.json'), decodeDagRunMeta)
+  switch (read.kind) {
+    case 'parsed':
+      return { ok: true, meta: read.value }
+    case 'absent':
+      return { ok: false, why: 'no meta.json', text: null }
+    case 'unreadable': {
+      const why = read.why === 'malformed' ? 'malformed meta.json' : `unreadable meta.json: ${read.why}`
+      return { ok: false, why, text: read.text }
+    }
+    default:
+      return assertNever(read)
+  }
 }
 
 type OwnerSource = 'meta.json' | 'run-id'
 
-/** Who may still write an unreadable run dir: `live` keeps it busy; `abandoned` names no live writer. */
-type UnreadableRunOwner =
-  | { readonly kind: 'live'; readonly source: OwnerSource }
-  | { readonly kind: 'abandoned'; readonly source: OwnerSource }
-
-/** Judge the writer a run-id-named unreadable dir still records (see the module header). */
-function unreadableRunOwner(
-  dir: string,
-  runIdPid: number,
-  isPidAlive: OwnerAlive,
-): UnreadableRunOwner {
-  let text: string | null = null
-  try {
-    text = readFileSync(join(dir, 'meta.json'), 'utf8')
-  } catch (err) {
-    // No meta.json (half-deleted) or a non-dir entry: no owner record here, the run id's PID decides.
-    if (errCode(err) !== 'ENOENT' && errCode(err) !== 'ENOTDIR' && errCode(err) !== 'EISDIR')
-      throw err
+/** Where the shared judgment found an unreadable run dir's writer, in this module's report vocabulary. */
+function ownerSource(source: WriterSource): OwnerSource {
+  switch (source) {
+    case 'record':
+      return 'meta.json'
+    case 'file-name':
+      return 'run-id'
+    case 'caller':
+      throw new Error('dag-run-dir-reap: a run dir has no caller-supplied owner')
+    default:
+      return assertNever(source)
   }
-  const rec = text === null ? null : parseOwnerRecord(text)
-  if (rec !== null) {
-    const live = isPidAlive(rec.pid, rec.owner) && sameOwner(rec.pid, rec.owner)
-    return { kind: live ? 'live' : 'abandoned', source: 'meta.json' }
-  }
-  return { kind: legacyPidOnlyAlive(runIdPid) ? 'live' : 'abandoned', source: 'run-id' }
 }
 
 /**
@@ -220,17 +216,23 @@ export function readDagRunDir(dir: string, isPidAlive: OwnerAlive): DagRunRead {
   const read = readDagRunMeta(dir)
   if (read.ok) {
     const { pid, owner } = read.meta
-    const ownerLive = isPidAlive(pid, owner) && sameOwner(pid, owner)
-    return { kind: 'readable', name, meta: read.meta, ownerLive }
+    return { kind: 'readable', name, meta: read.meta, ownerLive: recordOwnerLive(pid, owner, isPidAlive) }
   }
   const { why } = read
   if (!existsSync(dir)) return { kind: 'gone', name }
   const m = RUN_ID_RE.exec(name)
   if (m === null) return { kind: 'unjudgeable', name, why, source: 'foreign-name' }
-  const owner = unreadableRunOwner(dir, Number(m[1]), isPidAlive)
-  return owner.kind === 'live'
-    ? { kind: 'unjudgeable', name, why, source: owner.source }
-    : { kind: 'abandoned', name, why, source: owner.source }
+  const owner = judgeUnreadableOwner(read.text, { kind: 'file-name', pid: Number(m[1]) }, isPidAlive)
+  switch (owner.kind) {
+    case 'live':
+      return { kind: 'unjudgeable', name, why, source: ownerSource(owner.source) }
+    case 'dead':
+      return { kind: 'abandoned', name, why, source: ownerSource(owner.source) }
+    case 'unjudgeable':
+      throw new Error('dag-run-dir-reap: a run-id hint always names a writer')
+    default:
+      return assertNever(owner)
+  }
 }
 
 /** Every entry name under `root`, sorted; a missing `root` holds none. */

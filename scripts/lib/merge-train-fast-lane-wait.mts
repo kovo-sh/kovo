@@ -9,7 +9,7 @@
  * signal action is back and a SIGTERM still kills a fast lane blocked in a synchronous merge-batch at once (the kernel
  * then releases the fd flock). `--status` shows the live wait.
  */
-import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import {
   type BootIdentity,
@@ -17,6 +17,7 @@ import {
   ownerAlive,
   parseBootIdentity,
 } from './boot-safe-lock.mts'
+import { readStateRecord } from './state-record-read.mts'
 
 const WAIT_FILE = 'fast-lane-wait.json'
 const WAIT_SCHEMA = 'kovo.merge-train.fast-lane-wait/v1'
@@ -58,17 +59,24 @@ export function writeFastLaneWait(
   renameSync(tmp, file)
 }
 
-/** The live wait marker, or null (absent, foreign schema, or its owner is gone / of another boot / a reused pid). */
+const decodeWait = (v: unknown): FastLaneWait | null => {
+  const raw = v as (Omit<FastLaneWait, 'owner'> & { owner?: unknown }) | null
+  if (raw?.schema !== WAIT_SCHEMA || !Number.isInteger(raw.pid)) return null
+  return { ...raw, owner: parseBootIdentity(raw.owner) }
+}
+
+/**
+ * The live wait marker, or null (absent, foreign schema, or its owner is gone / of another boot / a reused pid). Read
+ * through the shared state-record reader: a torn marker (a host crash after tmp + rename) is no live wait either (the
+ * marker is advisory, so ignoring it only delays a fast lane; its writer rewrites it on its next publish).
+ */
 export function readFastLaneWait(
   stateDir: string,
   alive: (pid: number, owner: BootIdentity | null) => boolean = ownerAlive,
 ): FastLaneWait | null {
-  const file = fastLaneWaitPath(stateDir)
-  const text = readIfPresent(file)
-  if (text === null) return null
-  const raw = JSON.parse(text) as (Omit<FastLaneWait, 'owner'> & { owner?: unknown }) | null
-  if (raw?.schema !== WAIT_SCHEMA || !Number.isInteger(raw.pid)) return null
-  const rec: FastLaneWait = { ...raw, owner: parseBootIdentity(raw.owner) }
+  const read = readStateRecord(fastLaneWaitPath(stateDir), decodeWait)
+  if (read.kind !== 'parsed') return null
+  const rec = read.value
   return alive(rec.pid, rec.owner) ? rec : null
 }
 
@@ -79,16 +87,6 @@ export function readFastLaneWait(
  */
 export function fastLaneWaitBeside(redLockPath: string): FastLaneWait | null {
   return readFastLaneWait(dirname(redLockPath))
-}
-
-/** The file's text, or null when it is absent (a single read: no exists-then-read race with a concurrent unlink). */
-function readIfPresent(file: string): string | null {
-  try {
-    return readFileSync(file, 'utf8')
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null
-    throw err
-  }
 }
 
 /**
