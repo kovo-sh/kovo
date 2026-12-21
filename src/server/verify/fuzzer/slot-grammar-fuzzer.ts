@@ -48,7 +48,7 @@ type GrammarSymbol =
   | { readonly kind: 'terminal'; readonly text: string }
   | { readonly kind: 'nonterminal'; readonly name: string }
 
-interface CompiledGrammar {
+export interface CompiledGrammar {
   readonly start: string
   readonly rules: ReadonlyMap<string, readonly (readonly GrammarSymbol[])[]>
   /** Minimal derivation depth per nonterminal (finite for every rule of an accepted grammar). */
@@ -131,7 +131,7 @@ export function compileGrammar(
 }
 
 /** Derivation tree: one chosen expansion per nonterminal, terminals as leaves. */
-interface DerivationNode {
+export interface DerivationNode {
   readonly rule: string
   readonly children: readonly (DerivationNode | string)[]
 }
@@ -162,7 +162,7 @@ function expansionDepth(g: CompiledGrammar, symbols: readonly GrammarSymbol[]): 
 }
 
 /** Uniform expansion choice among the expansions still derivable within the remaining depth. */
-function derive(g: CompiledGrammar, rule: string, remaining: number, rng: Rng): DerivationNode {
+export function derive(g: CompiledGrammar, rule: string, remaining: number, rng: Rng): DerivationNode {
   const viable = g.rules.get(rule)!.filter(e => expansionDepth(g, e) <= remaining)
   const symbols = pick(rng, viable)
   return {
@@ -173,12 +173,12 @@ function derive(g: CompiledGrammar, rule: string, remaining: number, rng: Rng): 
   }
 }
 
-function derivationText(node: DerivationNode): string {
+export function derivationText(node: DerivationNode): string {
   return node.children.map(c => (typeof c === 'string' ? c : derivationText(c))).join('')
 }
 
 /** Grammar-aware mutation: regenerate one uniformly chosen subtree from its own rule at its own depth. */
-function mutate(
+export function mutate(
   g: CompiledGrammar,
   root: DerivationNode,
   maxDepth: number,
@@ -225,11 +225,11 @@ export interface ResponseFingerprint {
   readonly serverLog: string
 }
 
-const shortHash = (text: string): string =>
+export const shortHash = (text: string): string =>
   createHash('sha256').update(text).digest('hex').slice(0, 12)
 
 /** Collapse every ASCII digit run to one `0` so ids, counters and timestamps never mint a new fingerprint. */
-function collapseDigits(text: string): string {
+export function collapseDigits(text: string): string {
   let out = ''
   for (let i = 0; i < text.length; i += 1) {
     const digit = text[i]! >= '0' && text[i]! <= '9'
@@ -263,7 +263,7 @@ function bodyShapeOf(body: string): string {
 }
 
 /** Remove verbatim and JSON-escaped reflections of the sent input so echoing targets do not fake novelty. */
-function neutralizeReflection(body: string, reflected: string): string {
+export function neutralizeReflection(body: string, reflected: string): string {
   if (reflected === '') return body
   const escaped = JSON.stringify(reflected).slice(1, -1)
   const once = body.split(reflected).join('')
@@ -402,7 +402,7 @@ export type ExploreGrammarResult =
       readonly reason: ExploreHaltReason | { readonly kind: 'budget_exhausted' }
     }
 
-type SendResult =
+export type SendResult =
   | { readonly kind: 'observed'; readonly observation: FuzzObservation }
   | { readonly kind: 'budget_exhausted' }
   | { readonly kind: 'halted'; readonly reason: ExploreHaltReason }
@@ -426,7 +426,7 @@ function coerceToSlotType(original: SlotValue | undefined, text: string): SlotVa
  * active budget. Any halt (open circuit, transport failure, unreplayable answer) latches: every later send — ddmin
  * compaction included — returns the same halt without touching the origin.
  */
-function createPacedSender(ports: FuzzPorts, configuredRps: number, signal: AbortSignal) {
+export function createPacedSender(ports: FuzzPorts, configuredRps: number, signal: AbortSignal) {
   const d = TARGET_LOAD_POLICY_DEFAULTS
   let adaptiveRps = configuredRps
   let lastStepAt = ports.now()

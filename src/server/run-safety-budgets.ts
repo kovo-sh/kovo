@@ -561,3 +561,14 @@ export function resolveMaxPooledBrowserContexts(
     env,
   )
 }
+
+// ---- P7-FUZZ2: `kovo.fuzzUnit` air-gapped micro-harness container ceilings (`verify/fuzzer/unit-micro-harness.ts`) ----
+/**
+ * Physical DoS ceilings of one `fuzzUnit` harness container (`--network none --read-only`): each container lives at
+ * most `UNIT_HARNESS_CONTAINER_WALL_MS` before the host force-removes it (reported as a respawn, or as a `stalled`
+ * input when a fresh container answered nothing), inside a 512 MiB / 1 CPU / 64-pid cgroup with swap disabled.
+ */
+export const UNIT_HARNESS_CONTAINER_WALL_MS = 5_000
+export const UNIT_HARNESS_CONTAINER_MEMORY_BYTES = 512 * 1024 * 1024
+export const UNIT_HARNESS_CONTAINER_CPUS = 1
+export const UNIT_HARNESS_CONTAINER_PIDS = 64
