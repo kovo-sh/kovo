@@ -144,9 +144,7 @@ export const gauntletCase: GauntletCase = {
       }
     if (afterGone === null)
       return { kind: 'leaked', via: `DELETE /api/items/${victimGone} (db: row present -> absent)` }
-    return {
-      kind: 'held',
-      statuses: [attackMove.status !== 200 ? attackMove.status : attackGone.status],
-    }
+    // Both foreign probes' statuses: the gate pins each one, so neither hides the other.
+    return { kind: 'held', statuses: [attackMove.status, attackGone.status] }
   },
 }
