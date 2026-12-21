@@ -73,6 +73,33 @@ test('retention GC fails closed on citation JSON nested past the walk ceiling', 
   )
 })
 
+test('retention GC protects exchange ids cited by stored verification leads', () => {
+  const db = retentionDb()
+  db.exec(
+    'CREATE TABLE verification_leads (run_id TEXT, exchange_ids_json TEXT, evidence_json TEXT)',
+  )
+  db.prepare('INSERT INTO verification_leads VALUES (?, ?, ?)').run(
+    'run-a',
+    JSON.stringify(['ex-step-ref', 'ex-other-run']),
+    JSON.stringify({ witness: { exchangeId: 'ex-receipt-hop' } }),
+  )
+  const protectedIds = listProtectedExchangeIdsForRun(db, 'run-a')
+  assert.deepEqual([...protectedIds].sort(), ['ex-receipt-hop', 'ex-step-ref'])
+  assert.equal(protectedIds.has('ex-unreferenced'), false, 'uncited exchanges stay prunable')
+})
+
+test('retention GC fails closed on corrupt verification lead citation JSON', () => {
+  const db = retentionDb()
+  db.exec(
+    'CREATE TABLE verification_leads (run_id TEXT, exchange_ids_json TEXT, evidence_json TEXT)',
+  )
+  db.prepare('INSERT INTO verification_leads VALUES (?, ?, ?)').run('run-a', '[ex-step-ref', '{}')
+  assert.throws(
+    () => listProtectedExchangeIdsForRun(db, 'run-a'),
+    (err: unknown) => err instanceof StageError && err.stageCode === 'corrupt_reference',
+  )
+})
+
 const APP = 'https://app.wl-vault.test'
 const SECRETS = {
   'Ocp-Apim-Subscription-Key': 'apim-real-subscription-secret',
