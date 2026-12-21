@@ -53,7 +53,10 @@ test('greening prompts quoting a home-path frame and a token are written masked 
     assert.ok(!text.includes(TOKEN), `${name}: the secret-shaped token is masked`)
     assert.ok(text.includes('[redacted]'), `${name}: the token line is still quoted`)
     assert.ok(!text.includes(homeRoot), `${name}: the home prefix is rewritten`)
-    assert.ok(text.includes('~/guardian/tests/app-a-widget.test.ts:41:7'), `${name}: frame stays readable`)
+    assert.ok(
+      text.includes('~/guardian/tests/app-a-widget.test.ts:41:7'),
+      `${name}: frame stays readable`,
+    )
     assert.equal(statSync(file).mode & 0o777, 0o600)
     assert.ok(!lintIds(file).includes('hardcoded-home-repo-path'))
   }

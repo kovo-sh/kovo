@@ -8,13 +8,20 @@ import { mkdirSync, readdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { writeGeneratedBrief } from './log-redact.mts'
 
-export function saveTrainLog(dir: string, output: string, label: string, keep: number, now = new Date()): string {
+export function saveTrainLog(
+  dir: string,
+  output: string,
+  label: string,
+  keep: number,
+  now = new Date(),
+): string {
   mkdirSync(dir, { recursive: true })
   const file = join(dir, `${now.toISOString().replace(/[:.]/g, '-')}-${label}.log`)
   writeGeneratedBrief(file, output)
   const logs = readdirSync(dir)
     .filter(f => f.endsWith('.log'))
     .sort()
-  for (const old of logs.slice(0, Math.max(0, logs.length - keep))) rmSync(join(dir, old), { force: true })
+  for (const old of logs.slice(0, Math.max(0, logs.length - keep)))
+    rmSync(join(dir, old), { force: true })
   return file
 }

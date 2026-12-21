@@ -3,7 +3,8 @@
  * path printed and handed to workers) was written unredacted beside the redacted `.md`. Real process:
  * `merge-queue-daemon.mjs --once` on a temp repo with a fake merge command whose gate log quotes a devbox home-path
  * frame and a secret-shaped token; both brief files come out masked and mode 0o600. The static half is
- * scripts/static-invariants/generated-brief-writer.mts (atomic JSON writers on brief / rework targets).
+ * scripts/static-invariants/generated-brief-writer.mts (atomic JSON writers on brief / rework targets). The
+ * `trainLog` the brief points at (merge-queue-train-log.mts) is redacted and mode 0o600 too (bug hunt d73a24064).
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -17,7 +18,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -109,7 +110,7 @@ test('rework brief JSON quoting a home-path frame and a token is redacted like i
 
   const jsonFile = join(briefs, 'agents-redact-x.json')
   const raw = readFileSync(jsonFile, 'utf8')
-  const brief = JSON.parse(raw) as { branch: string; errorLines: string[] }
+  const brief = JSON.parse(raw) as { branch: string; errorLines: string[]; trainLog: string }
   assert.equal(brief.branch, BRANCH)
   assert.ok(brief.errorLines.length > 0, 'fixture reached errorLines')
   assert.ok(!raw.includes(TOKEN), 'the secret-shaped token is masked in the JSON')
@@ -120,4 +121,14 @@ test('rework brief JSON quoting a home-path frame and a token is redacted like i
 
   const md = readFileSync(join(briefs, 'agents-redact-x.md'), 'utf8')
   assert.ok(!md.includes(TOKEN) && !md.includes('/home/devbox/'), 'the .md twin stays redacted')
+
+  // The raw train log the brief hands to workers as `trainLog` (saveTrainLog, d73a24064 item 4) is redacted too.
+  // The pointer itself is redacted to the portable `~/` form; expand it like a worker's shell would.
+  const trainLogPath = brief.trainLog.replace(/^~\//, `${homedir()}/`)
+  const trainLog = readFileSync(trainLogPath, 'utf8')
+  assert.ok(trainLog.includes('TRAIN_GATE FAIL'), 'the train log holds the gate output')
+  assert.ok(!trainLog.includes(TOKEN), 'the secret-shaped token is masked in the train log')
+  assert.ok(!trainLog.includes('/home/devbox/'), 'the devbox home prefix is rewritten in the train log')
+  assert.ok(trainLog.includes('~/guardian/tests/app-a-widget.test.ts:41:7'))
+  assert.equal(statSync(trainLogPath).mode & 0o777, 0o600)
 })

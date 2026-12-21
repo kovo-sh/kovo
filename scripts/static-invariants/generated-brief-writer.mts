@@ -51,7 +51,9 @@ const isBriefTarget = (node: ts.Node, briefBound: ReadonlySet<string>): boolean 
     ts.isTemplateTail(node)
   )
     return node.text.endsWith(PROMPT_PATH_SUFFIX)
-  return !ts.isFunctionLike(node) && ts.forEachChild(node, n => isBriefTarget(n, briefBound)) === true
+  return (
+    !ts.isFunctionLike(node) && ts.forEachChild(node, n => isBriefTarget(n, briefBound)) === true
+  )
 }
 
 /** Element bindings this node introduces over a prompt / brief collection (for-of element, iterating callback). */
@@ -89,7 +91,12 @@ export const invariant: RepoInvariant = {
         if (ts.isCallExpression(node)) {
           const name = calleeName(node.expression)
           const target = node.arguments[0]
-          if (name !== null && WRITERS.has(name) && target !== undefined && isBriefTarget(target, briefBound)) {
+          if (
+            name !== null &&
+            WRITERS.has(name) &&
+            target !== undefined &&
+            isBriefTarget(target, briefBound)
+          ) {
             const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1
             out.push(
               `${file}:${line}: ${name}(${target.getText(sf)}, ..) writes a generated brief unredacted; ` +
@@ -116,8 +123,8 @@ export const invariant: RepoInvariant = {
         'writeGeneratedBriefJson(join(p.briefs, `${slug}.json`), brief)',
         "writeJsonAtomic(join(dir, 'merge-queue-state.json'), state)",
         'for (const p of built.prompts) writeGeneratedBrief(join(dir, p.name), p.text)',
-        "for (const row of rows) writeFileSync(join(dir, row.name), row.text, { mode: 0o600 })",
-        "logs.forEach((l) => writeFileSync(join(dir, l.name), l.text))",
+        'for (const row of rows) writeFileSync(join(dir, row.name), row.text, { mode: 0o600 })',
+        'logs.forEach((l) => writeFileSync(join(dir, l.name), l.text))',
         '',
       ].join('\n'),
     },
