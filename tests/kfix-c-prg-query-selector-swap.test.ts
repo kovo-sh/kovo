@@ -189,7 +189,11 @@ describe('W5-3 PRG query selector swap', () => {
         const spec = { name: 'x', at, denied: landing, swap: EMPTY, landing }
         assert.equal(verdict(capsule(spec)), UNBOUND, `${spelling} ${word}`)
         // The owner served the id-terminal read too: only the prober's refusal of it is the denial.
-        assert.equal(verdict(capsule({ ...spec, ownerRead: READ })), UNBOUND, `${spelling} ${word} +own`)
+        assert.equal(
+          verdict(capsule({ ...spec, ownerRead: READ })),
+          UNBOUND,
+          `${spelling} ${word} +own`,
+        )
       }
     assert.equal(verdict(pinned('management-landing-ee263dcd84dd')), UNBOUND)
   })
