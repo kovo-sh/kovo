@@ -22,7 +22,7 @@ import { canonicalMethod } from '../../core/http/method-semantics.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 
 /** The host note label every auto-prove line rides on the explore round (`notes:` in text and JSON output). */
-export const HOST_AUTO_PROVE_NOTE = 'host.auto_prove'
+const HOST_AUTO_PROVE_NOTE = 'host.auto_prove'
 
 /** `<METHOD> <origin><template>` -> its method and origin-less normalized route template (`null`: malformed). */
 function routeOf(endpoint: string): { readonly method: string; readonly route: string } | null {

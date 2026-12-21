@@ -393,6 +393,24 @@ describe('DJ-WRM S2: physical-effect wire replay matrix over the vulnerable twin
     assert.ok(r.counter('explore_auto_matrix.deduplicated') >= 1)
   })
 
+  it('1b. dedup at settlement: a row the stop gate refused stays unsettled and the next round re-offers it', async t => {
+    const r = await rig(t, 'vulnerable')
+    let refused = 0
+    const gated = await settleExploreAutoMatrix(
+      await r.host.runExploreScript({ script: `await kovo.http('bob', '${VICTIM}')` }),
+      { kind: 'gated', admit: () => false },
+      () => assert.fail('a refused row is never proved'),
+      () => (refused += 1),
+      r.host.exploreReplay,
+    )
+    assert.equal(refused, 1)
+    assert.equal(onlyRow(gated).verdict.kind, 'pending')
+    assert.equal(r.host.exploreReplay.settledKeys.size, 0)
+    const again = await r.explore(`await kovo.http('bob', '${VICTIM}')`)
+    assert.equal(onlyRow(again).verdict.kind, 'confirmed')
+    assert.equal(r.host.exploreReplay.settledKeys.size, 1)
+  })
+
   it('2. read TP via the browser wire tap: a captured rendered-visit 2xx is listed and confirmed', async t => {
     const r = await rig(t, 'vulnerable')
     let n = 0
