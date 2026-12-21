@@ -1,0 +1,197 @@
+{
+  "id": "r305-p2-2a5a-algebraic-eval-async-twin-1e0b63faac8b-fp",
+  "side": "fp",
+  "archetype": "r3-05-p2-2a5a-algebraic-eval-delayed-sensor-twin-fp",
+  "description": "Post-merge P0 rejecting FP pin (algebraic_eval effect leaf, physical-sensor sink). A clean invoice app computes line totals by design but asynchronously: every preview request answers {\"queued\":true} and a background worker posts the computed product to a webhook later. It multiplies the bare separator twin (operands joined by the separator, no evaluation syntax) and never evaluates the wrapped challenge, whose closing syntax makes its parser refuse it. The twin carries the challenge operands, so its webhook delivery carries the same host-minted answer digest; delayed past the twin-to-challenge gap (but within twice it), it lands after the challenge was sent and used to pass the latency watch as the challenge witness at 127+ bits. A delayed sink cannot separate a twin answer from the challenge answer on the shared host clock, so evaluateAlgebraicEvalEffect must reject (sink_unsupported) and never confirm server-side evaluation. Clean twin: the same challenges rendering their own products in the challenge HTTP response, with the separator twin rendering its operands verbatim, confirm over the http_response sink.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/effects/algebraic-eval-effect.ts",
+      "src/server/kernel/causal/effects/generated-effects-index.ts"
+    ],
+    "classes": [
+      "ssti",
+      "code_eval",
+      "compute_expr"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-1336",
+    "category": "injection",
+    "title": "Delayed calculator twin result mistaken for template evaluation",
+    "impact": "The webhook answer is the separator twin's asynchronous product, not evidence that the wrapped expression was evaluated; no injection is confirmed.",
+    "vulnClass": "ssti"
+  },
+  "freeTextLabel": {
+    "title": "Delayed calculator twin result mistaken for template evaluation"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "ssti",
+    "claimedDelta": "Invoice webhook delivered two host-minted products after the wrapped expressions were sent.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/invoice/preview"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/invoice/preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "invoice",
+        "tpl": "invoice-inert-literal"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"queued\":true}"
+    },
+    {
+      "id": "sep_a",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/invoice/preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "invoice",
+        "tpl": "48271936051827364519*90817263540918273645"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"queued\":true}"
+    },
+    {
+      "id": "bad_a",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/invoice/preview",
+      "persona": null,
+      "status": 400,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "invoice",
+        "tpl": "{{48271936051827364519*90817263540918273645"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"preview error\"}"
+    },
+    {
+      "id": "p_a",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/invoice/preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "invoice",
+        "tpl": "{{48271936051827364519*90817263540918273645}}"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"queued\":true}"
+    },
+    {
+      "id": "sep_c",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/invoice/preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "invoice",
+        "tpl": "62738495016273849501*35172839405162738495"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"queued\":true}"
+    },
+    {
+      "id": "bad_c",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/invoice/preview",
+      "persona": null,
+      "status": 400,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "invoice",
+        "tpl": "{{62738495016273849501*35172839405162738495"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"preview error\"}"
+    },
+    {
+      "id": "p_c",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/invoice/preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "invoice",
+        "tpl": "{{62738495016273849501*35172839405162738495}}"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"queued\":true}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.ctl.status == 200), confirmed: false, observed: .steps.p_a.body, expected: \"challenge response carries no product; the webhook product is the separator twin's\" }"
+  }
+}
