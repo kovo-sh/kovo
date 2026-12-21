@@ -230,18 +230,17 @@ describe('Deliverable Check production_caller rule', () => {
     assert.match(f!.detail, /only test callers: src\/widget\.test\.ts:2/)
   })
 
-  it('fails on import-only, type-only and unexported symbols', async () => {
+  it('fails on import-only, type-only value and unexported symbols; type exports count type imports', async () => {
     const dir = writeTree({
       'src/widget.ts': EXPORTER,
       'src/a.ts': "import { mintWidget } from './widget.ts'\nexport const z = 1\n",
       'src/b.ts':
         "import type { WidgetT } from './widget.ts'\nexport const w: WidgetT = { a: 1 }\n",
+      'src/c.ts':
+        "import type { mintWidget } from './widget.ts'\nexport let m: typeof mintWidget | null = null\n",
     })
     assert.match((await evalRules(dir, [PC_RULE]))[0]!.detail, /no production caller/)
-    assert.match(
-      (await evalRules(dir, [{ ...PC_RULE, export: 'WidgetT' }]))[0]!.detail,
-      /no production caller/,
-    )
+    assert.deepEqual(await evalRules(dir, [{ ...PC_RULE, export: 'WidgetT' }]), [])
     const unexported = writeTree({
       'src/widget.ts': 'function mintWidget() {}\nmintWidget()\n',
       'src/a.ts': "import { mintWidget } from './widget.ts'\nmintWidget()\n",

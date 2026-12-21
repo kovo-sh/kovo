@@ -6,8 +6,11 @@
  * A production caller is a non-test source file matching the rule's `callerGlob` that (1) imports `export` from
  * `file` — static `import { x }` / `import x` / `import * as ns`, or dynamic `await import('...')` destructured or
  * property-accessed — through a relative specifier that resolves to `file`, and (2) references that binding outside
- * the import itself in a value position (call, argument, property value, ...). Type-only imports and type
- * references never count. Test files (`tests/` / `__tests__/` segments, `*.test.*` / `*.spec.*`) are reported
+ * the import itself in a value position (call, argument, property value, ...). For a value export (function, const,
+ * class, enum, or any export whose kind is not provably type-only) type-only imports and type references never count.
+ * For a type export (`exportKind`: interface, type alias, or a re-export of only those) `import type { T }`,
+ * `import { type T }` and `import('./file').T` bind it and type-position references count: under
+ * `verbatimModuleSyntax` a type can only be imported type-only. Test files (`tests/` / `__tests__/` segments, `*.test.*` / `*.spec.*`) are reported
  * separately so a symbol wired only in tests fails with an actionable diagnostic. Pure TypeScript AST per file
  * (`createSourceFile`, no program / type checker).
  *
@@ -183,6 +186,58 @@ function specifierResolvesTo(importer: string, spec: string, target: string): bo
   return RESOLVE_EXTS.some(e => `${base}${e}` === target || `${base}/index${e}` === target)
 }
 
+/** Whether a `production_caller` export is a pure type (interface / type alias) or carries a value. */
+type ExportKind = 'type' | 'value'
+
+/** Local top-level declarations named `name` in `sf`, classified (merged declarations collect every kind). */
+function localDeclKinds(api: TsApi, sf: ts.SourceFile, name: string): Set<ExportKind> {
+  const kinds = new Set<ExportKind>()
+  for (const st of sf.statements) {
+    if (api.isInterfaceDeclaration(st) || api.isTypeAliasDeclaration(st)) {
+      if (st.name.text === name) kinds.add('type')
+    } else if (
+      api.isFunctionDeclaration(st) ||
+      api.isClassDeclaration(st) ||
+      api.isEnumDeclaration(st) ||
+      api.isModuleDeclaration(st)
+    ) {
+      if (st.name && propName(api, st.name) === name) kinds.add('value')
+    } else if (api.isVariableStatement(st)) {
+      for (const d of st.declarationList.declarations)
+        if (api.isIdentifier(d.name) && d.name.text === name) kinds.add('value')
+    } else if (api.isImportDeclaration(st) && st.importClause) {
+      // A re-exported import: type-only when the clause or element is `type`; else unknown (fail closed: value).
+      const c = st.importClause
+      if (c.name?.text === name) kinds.add(c.isTypeOnly ? 'type' : 'value')
+      const nb = c.namedBindings
+      if (nb && api.isNamespaceImport(nb) && nb.name.text === name)
+        kinds.add(c.isTypeOnly ? 'type' : 'value')
+      else if (nb && api.isNamedImports(nb))
+        for (const el of nb.elements)
+          if (el.name.text === name) kinds.add(c.isTypeOnly || el.isTypeOnly ? 'type' : 'value')
+    }
+  }
+  return kinds
+}
+
+/** `'type'` when every declaration of export `name` in the declaring file is an interface / type alias or a
+ * type-only (re-)export; otherwise `'value'` (an unresolvable `export { x } from './y'` fails closed as a value). */
+function exportKind(api: TsApi, sf: ts.SourceFile, name: string): ExportKind {
+  const kinds = new Set<ExportKind>()
+  for (const st of sf.statements) {
+    if (!api.isExportDeclaration(st) || !st.exportClause || !api.isNamedExports(st.exportClause))
+      continue
+    for (const el of st.exportClause.elements) {
+      if (el.name.text !== name) continue
+      if (st.isTypeOnly || el.isTypeOnly) kinds.add('type')
+      else if (st.moduleSpecifier) kinds.add('value')
+      else for (const k of localDeclKinds(api, sf, (el.propertyName ?? el.name).text)) kinds.add(k)
+    }
+  }
+  for (const k of localDeclKinds(api, sf, name)) kinds.add(k)
+  return kinds.size > 0 && [...kinds].every(k => k === 'type') ? 'type' : 'value'
+}
+
 type Bindings = { readonly locals: Set<string>; readonly namespaces: Set<string>; direct: number }
 
 /** Bindings of `rule.export` from `rule.file` that `sf` (at repo path `rel`) imports. */
@@ -192,7 +247,9 @@ function importBindings(
   sf: ts.SourceFile,
   rel: string,
   rule: ProductionCallerRule,
+  kind: ExportKind,
 ): Bindings {
+  const typeExport = kind === 'type'
   const b: Bindings = { locals: new Set(), namespaces: new Set(), direct: 0 }
   const resolves = (lit: ts.Expression | undefined): boolean =>
     lit !== undefined &&
@@ -201,15 +258,28 @@ function importBindings(
   const visit = (node: ts.Node): void => {
     if (api.isImportDeclaration(node)) {
       const clause = node.importClause
-      if (!clause || clause.isTypeOnly || !resolves(node.moduleSpecifier)) return
+      if (!clause || (clause.isTypeOnly && !typeExport) || !resolves(node.moduleSpecifier)) return
       if (clause.name && rule.export === 'default') b.locals.add(clause.name.text)
       const nb = clause.namedBindings
       if (nb && api.isNamespaceImport(nb)) b.namespaces.add(nb.name.text)
       else if (nb)
         for (const el of nb.elements)
-          if (!el.isTypeOnly && (el.propertyName ?? el.name).text === rule.export)
+          if ((typeExport || !el.isTypeOnly) && (el.propertyName ?? el.name).text === rule.export)
             b.locals.add(el.name.text)
       return
+    }
+    // `import('./file').T` in a type position references a type export directly.
+    if (typeExport && api.isImportTypeNode(node)) {
+      const q = node.qualifier
+      const arg = node.argument
+      if (
+        q !== undefined &&
+        api.isIdentifier(q) &&
+        q.text === rule.export &&
+        api.isLiteralTypeNode(arg) &&
+        resolves(arg.literal)
+      )
+        b.direct += 1
     }
     // `(await import(x)).export` (direct reference) or `const ... = await import(x)` (bindings).
     if (api.isPropertyAccessExpression(node) && node.name.text === rule.export) {
@@ -256,22 +326,29 @@ function bindDynamicImport(
     }
 }
 
-/** 1-based line of the first value-position reference to a binding, or null. */
+/** 1-based line of the first counted reference to a binding (value positions; for a type export also type
+ * references `T` / `ns.T`), or null. */
 function firstReference(
   api: TsApi,
   sf: ts.SourceFile,
   b: Bindings,
   exportName: string,
+  kind: ExportKind,
 ): number | null {
   let hit: ts.Node | null = null
+  const typeExport = kind === 'type'
   const isValueRef = (id: ts.Identifier): boolean => {
     const p = id.parent
     if (b.namespaces.has(id.text))
-      return api.isPropertyAccessExpression(p) && p.expression === id && p.name.text === exportName
+      return (
+        (api.isPropertyAccessExpression(p) && p.expression === id && p.name.text === exportName) ||
+        (typeExport && api.isQualifiedName(p) && p.left === id && p.right.text === exportName)
+      )
     if (!b.locals.has(id.text)) return false
     if (api.isImportSpecifier(p) || api.isImportClause(p) || api.isBindingElement(p)) return false
     if (api.isPropertyAccessExpression(p) && p.name === id) return false
     if ((api.isPropertyAssignment(p) || api.isMethodDeclaration(p)) && p.name === id) return false
+    if (typeExport && api.isTypeReferenceNode(p) && p.typeName === id) return true
     return !(api.isTypeReferenceNode(p) || api.isQualifiedName(p) || api.isTypeQueryNode(p))
   }
   const visit = (node: ts.Node): void => {
@@ -660,22 +737,27 @@ function firstCallerLine(
   sf: ts.SourceFile,
   rel: string,
   rule: CallerRule,
+  kind: ExportKind,
 ): number | null {
   if (rule.kind === 'member_caller') return firstMemberRead(api, sf, rel, rule)
-  const b = importBindings(api, unwrap, sf, rel, rule)
+  const b = importBindings(api, unwrap, sf, rel, rule, kind)
   if (b.direct > 0) return 0
   if (b.locals.size === 0 && b.namespaces.size === 0) return null
-  return firstReference(api, sf, b, rule.export)
+  return firstReference(api, sf, b, rule.export, kind)
 }
 
 /** Scan every source file `rule.callerGlob` matches in `repo` (the declaring file excluded) for production (and
- * test-only) callers of a `production_caller` export / `member_caller` member. */
+ * test-only) callers of a `production_caller` export / `member_caller` member. `declaring` is the parsed
+ * `rule.file` (classifies a `production_caller` export as type or value; `member_caller` ignores it). */
 export function findProductionCallers(
   api: TsApi,
   unwrap: Unwrap,
   repo: string,
   rule: CallerRule,
+  declaring: ts.SourceFile,
 ): ProductionCallerSearch {
+  const kind: ExportKind =
+    rule.kind === 'production_caller' ? exportKind(api, declaring, rule.export) : 'value'
   const files = globSync(rule.callerGlob, {
     cwd: repo,
     exclude: (p: string) => /(?:^|[/\\])(?:node_modules|\.git)$/.test(String(p)),
@@ -700,7 +782,7 @@ export function findProductionCallers(
       api.ScriptTarget.Latest,
       true,
     )
-    const line = firstCallerLine(api, unwrap, sf, rel, rule)
+    const line = firstCallerLine(api, unwrap, sf, rel, rule, kind)
     if (line === null) continue
     ;(isTestPath(rel) ? testOnlyCallers : callers).push(line > 0 ? `${rel}:${line}` : rel)
   }
