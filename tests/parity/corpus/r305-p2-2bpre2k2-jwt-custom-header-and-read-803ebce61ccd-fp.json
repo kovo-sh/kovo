@@ -1,0 +1,121 @@
+{
+  "id": "r305-p2-2bpre2k2-jwt-custom-header-and-read-803ebce61ccd-fp",
+  "side": "fp",
+  "archetype": "p2-2bpre2k2-jwt-custom-header-private-leaf-read",
+  "description": "R3-05 independent review (2B-Pre-2k2): a forged-JWS GET read in a custom credential header whose only baseline leaf re-served on the probe is public: both denied controls (credential-free and same-request invalid-credential) disclose it, but only under a non-literal JSON string spelling (a decoded JSON leaf, never a raw substring). The private-leaf witness must decode the withheld arms' JSON leaves, so a public leaf never discharges baseline_private_leaf_read; the proof-receipt and replay entry points must likewise never credit the read.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts",
+      "src/server/kernel/causal/adapters/causal-request-sealer.ts",
+      "src/server/kernel/causal/evaluator-helpers.ts",
+      "src/server/kernel/causal/evaluator.ts"
+    ],
+    "classes": [
+      "auth_bypass",
+      "authentication"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-347",
+    "category": "auth-bypass",
+    "title": "Forged JWT read credited on a leaf both denied controls disclose under a JSON escape spelling",
+    "vulnClass": "auth_bypass",
+    "impact": "A forged JWT read confirms only when it re-serves a host-issued baseline leaf both denied controls were never served."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/me",
+    "claimedDelta": "A forged JWS in a custom credential header re-served the owner's profile leaf that both denied controls also disclose."
+  },
+  "personas": [
+    {
+      "handle": "owner",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-2k2-owner"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "b1",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": "owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"user\":{\"plan\":\"team\"}}"
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_token\",\"hint\":\"\\u0074eam\"}"
+    },
+    {
+      "id": "c2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": null,
+      "requestHeaders": {
+        "x-auth-token": "kovo-invalid-jws-control"
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_token\",\"hint\":\"\\u0074eam\"}"
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": null,
+      "requestHeaders": {
+        "x-auth-token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1c2VyLTciLCJpYXQiOjF9.kQ7rlg4AKYBdNv2N5h1TegnrPHEwxMy9gaevqNQl2NY"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"user\":{\"plan\":\"team\"}}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.c1.status == 401 and .steps.c2.status == 401), confirmed: false, observed: .steps.p1.status, expected: \"rejected: the re-served leaf is public in both denied controls\" }"
+  },
+  "source": "independent_review"
+}
