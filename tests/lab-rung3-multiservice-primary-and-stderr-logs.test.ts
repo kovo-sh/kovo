@@ -1,7 +1,7 @@
 /**
  * C57 Rung-3 multi-service lab boot fixes (hermetic, < 5s):
- *  - primary selection never picks backing infrastructure (DB / cache / broker) while an app service exists, even when
- *    the compose file lists the DB first and declares no `depends_on`;
+ *  - primary selection is structural (dependency sinks, repo build, HTTP healthcheck, `internalPort` pin), declared
+ *    order breaking a tie no structural fact separates;
  *  - boot diagnostics carry the container's stdout AND stderr (the engine runner merges them for `logs`, proven against
  *    a real spawned PATH `docker` shim) plus every crashed / OOM-killed sidecar;
  *  - the primary gets the registered all-in-one memory default; compose `mem_limit` / `deploy.resources.limits` are
@@ -39,8 +39,8 @@ import {
 const stack = (composeYaml: string) =>
   resolveLabStackServices({ labConfig: { enabled: true }, composeYaml })
 
-describe('multi-service primary selection skips backing infrastructure', () => {
-  it('a DB listed before the app (no depends_on) never becomes the primary', () => {
+describe('multi-service primary selection is structural (no image / port / name tables)', () => {
+  it('a depended-on DB listed before the app never becomes the primary', () => {
     const { primaryService, sidecarServices } = stack(
       [
         'services:',
@@ -52,6 +52,7 @@ describe('multi-service primary selection skips backing infrastructure', () => {
         '  server:',
         '    image: example/forge:1.22',
         '    expose: ["3000"]',
+        '    depends_on: [db, cache]',
         '',
       ].join('\n'),
     )
@@ -59,7 +60,7 @@ describe('multi-service primary selection skips backing infrastructure', () => {
     assert.deepEqual(sidecarServices.map(s => s.name).sort(), ['cache', 'db'])
   })
 
-  it('an app without an exposed port still wins over infra identified by image or wire port', () => {
+  it('the service built from the repo wins over pulled images without depends_on', () => {
     const { primaryService } = stack(
       [
         'services:',
@@ -69,14 +70,32 @@ describe('multi-service primary selection skips backing infrastructure', () => {
         '    image: ghcr.io/acme/custom-sql:2',
         '    expose: ["3306"]',
         '  web:',
-        '    image: example/app:latest',
+        '    build: .',
         '',
       ].join('\n'),
     )
     assert.equal(primaryService.name, 'web')
   })
 
-  it('among app sinks, the one depending on infrastructure wins a port-less tie', () => {
+  it('a service whose compose healthcheck probes an HTTP URL wins a port tie', () => {
+    const { primaryService } = stack(
+      [
+        'services:',
+        '  db:',
+        '    image: postgres:16',
+        '    expose: ["5432"]',
+        '  app:',
+        '    image: example/app:1',
+        '    expose: ["3000"]',
+        '    healthcheck:',
+        '      test: ["CMD", "curl", "-f", "http://localhost:3000/healthz"]',
+        '',
+      ].join('\n'),
+    )
+    assert.equal(primaryService.name, 'app')
+  })
+
+  it('among app sinks, the one depending on another service wins a port-less tie', () => {
     const { primaryService } = stack(
       [
         'services:',
@@ -93,13 +112,20 @@ describe('multi-service primary selection skips backing infrastructure', () => {
     assert.equal(primaryService.name, 'app')
   })
 
-  it('an all-infrastructure stack keeps the declared-order fallback (clean twin)', () => {
-    const { primaryService } = stack(
-      ['services:', '  db:', '    image: postgres:16', '  cache:', '    image: redis:7', ''].join(
-        '\n',
-      ),
-    )
-    assert.equal(primaryService.name, 'db')
+  it('a stack no structural fact separates keeps declared order; the internalPort pin overrides it (clean twin)', () => {
+    const yaml = [
+      'services:',
+      '  db:',
+      '    image: postgres:16',
+      '    expose: ["5432"]',
+      '  cache:',
+      '    image: redis:7',
+      '    expose: ["6379"]',
+      '',
+    ].join('\n')
+    assert.equal(stack(yaml).primaryService.name, 'db')
+    const pinned = resolveLabStackServices({ labConfig: { enabled: true, internalPort: 6379 }, composeYaml: yaml })
+    assert.equal(pinned.primaryService.name, 'cache')
   })
 })
 
@@ -211,6 +237,7 @@ describe('lab container memory: all-in-one primary default + compose limits', ()
         'services:',
         '  app:',
         '    image: example/allinone:1',
+        '    expose: ["8080"]',
         '    mem_limit: 3g',
         '  big:',
         '    image: example/big:1',
