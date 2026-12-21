@@ -34,7 +34,11 @@ import { roundFactExchanges } from './prove-fact-exchange-views.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
 import { projectKernelExchange } from './prove-prior-run-grants.ts'
-import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
+import type {
+  BrowserAttestationRecord,
+  RoundExecutionResult,
+  RoundState,
+} from './prove-round-state.ts'
 import { confirmedSettlement, machineCode } from './prove-terminal-evidence.ts'
 
 /** The browser-execution classes the causal `browser_exec` family settles. */
@@ -229,12 +233,16 @@ export function buildBrowserExecCausalRequest(
   }
 }
 
+/** The sealed exchange id of a recorded navigation's WireTap top-level document load (`null`: none recorded). */
+export const sealedDocumentLoadOf = (rec: BrowserAttestationRecord): string | null =>
+  rec.documentLoad?.hops.at(-1)?.exchangeId ?? null
+
 /** The round's sealed causal custody: its fact ledger (every cited document load included) and the KIS-tapped kernel. */
 export interface BrowserExecCausalPort {
-  /** The round's ledger rows plus each named document load, in host order (an unrecorded id is never fabricated). */
+  /** The round's ledger rows plus each judged navigation's sealed document load, in host order (never fabricated). */
   readonly ledgerOf: (
     state: RoundState,
-    documentLoads: readonly string[],
+    navigations: readonly BrowserAttestationRecord[],
   ) => readonly RawFactExchangeInput[]
   readonly evaluate: (request: BrowserExecCausalRequest) => CausalProofFacadeResult
 }
@@ -247,12 +255,13 @@ export interface BrowserExecCausalPort {
  */
 export function hostBrowserExecCausalPort(core: ProveHostCore): BrowserExecCausalPort {
   return {
-    ledgerOf: (state, documentLoads) => {
+    ledgerOf: (state, navigations) => {
       const factLog = evidenceFactLog(core.evidence)
       if (factLog === undefined) return []
       const round = roundFactExchanges(core, state)
       const own = new Set(round.map(r => r.exchangeId))
-      const loads = [...new Set(documentLoads)].filter(id => !own.has(id))
+      const ids = navigations.map(sealedDocumentLoadOf).filter(id => id !== null)
+      const loads = [...new Set(ids)].filter(id => !own.has(id))
       const rows = [
         ...round,
         ...loads.flatMap(id => {

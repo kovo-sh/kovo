@@ -27,6 +27,7 @@ import {
   buildBrowserExecCausalRequest,
   quiesceBreached,
   relayBrowserExecCausal,
+  sealedDocumentLoadOf,
   type BrowserExecCausalPort,
   type CausalAttestedNavigation,
 } from './prove-causal-browser-exec-producer.ts'
@@ -342,7 +343,7 @@ function attestedNavigationOf(
       shortAlias: rec.shortAlias,
       priorNonceCalls: rec.priorNonceCalls,
     },
-    frameLoad: rec.documentLoad?.hops.at(-1)?.exchangeId ?? null,
+    frameLoad: sealedDocumentLoadOf(rec),
   }
 }
 
@@ -479,7 +480,6 @@ function judgeBrowserExecNavigations(
   const settled = browserExecVulnClassOf(vulnClass)
   if (settled === null) return reject('browser_exec_unsupported_class')
   const probeNav = attestedNavigationOf(probe, mint)
-  const loads = [probeNav.frameLoad, twinNav?.frameLoad ?? null].filter(id => id !== null)
   // Host mint-ledger attestation: `mint` is this round's own `state.browserExecNonces` record (a script-made or forged
   // nonce failed closed above), the sole fact under which the kernel admits a compact (>= 72-bit) nonce.
   const arming = buildBrowserExecCausalRequest({
@@ -494,7 +494,7 @@ function judgeBrowserExecNavigations(
             exchangeId: write.exchangeId,
             writer: writerPrivilegeOf(write.actorPersona, write.exchangeId),
           },
-    ledger: host.causal.ledgerOf(state, loads),
+    ledger: host.causal.ledgerOf(state, twin === null ? [probe] : [probe, twin]),
   })
   const path = probePage.pathTemplate
   if (arming.kind === 'unarmed') return reject(`browser_exec_${arming.reason}`, path)

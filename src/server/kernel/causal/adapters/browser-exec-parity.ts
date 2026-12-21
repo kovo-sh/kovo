@@ -199,8 +199,10 @@ function armGate(c: BrowserSinkCustody, write: SealedSinkWrite | null): BrowserP
       if (c.probe.carriesNonce) return unwitnessed('stored_render_carries_payload')
       // c60-79499b0bb3: the witnessed nonce is the one the sealed write planted, never an unrelated host mint.
       if (!write.carries(c.mint.nonce)) return unwitnessed('stored_write_lacks_sink_nonce')
-      // A replayed capsule's unknown privilege reads as `undeclared` (own keys only: never a prototype member).
-      return (Object.hasOwn(WRITER_GATE, x.writer) ? WRITER_GATE[x.writer] : undeclared)(write.fact)
+      // A replayed capsule's unknown privilege reads as `undeclared` (a string own key only: never a prototype member,
+      // never a non-string such as `['low']` that property-key coercion would read as `low`).
+      const known = typeof x.writer === 'string' && Object.hasOwn(WRITER_GATE, x.writer)
+      return (known ? WRITER_GATE[x.writer] : undeclared)(write.fact)
     default:
       return assertNever(x)
   }

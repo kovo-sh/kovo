@@ -23,6 +23,7 @@ import {
   settleBrowserExecRound,
 } from '../src/server/verify/coding-prove/prove-browser-exec-settlement.ts'
 import { unboundBrowserTraces } from './helpers/prove-browser-custody.ts'
+import { browserExecTestHost } from './helpers/browser-exec-causal-host.ts'
 import { ProveConsoleBuffer } from '../src/server/verify/coding-prove/prove-console.ts'
 import {
   applyProveBindCall,
@@ -144,13 +145,24 @@ function recorded(
 
 /** Real loopback POST of a comment; `handles` are the mint handles the request carried (host substitution). */
 async function plant(state: RoundState, text: string, handles: string[]): Promise<string> {
+  const body = JSON.stringify({ text })
   const res = await fetch(`${origin}/comments`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ text }),
+    body,
   })
-  const { id } = (await res.json()) as { id: string }
-  recorded(state, { path: '/comments', method: 'POST', status: res.status, usedHandles: handles })
+  const served = await res.text()
+  const { id } = JSON.parse(served) as { id: string }
+  recorded(state, {
+    path: '/comments',
+    method: 'POST',
+    status: res.status,
+    rawRequestBody: body,
+    requestBody: body,
+    responseHeaders: { 'content-type': res.headers.get('content-type') ?? '' },
+    responseBody: served,
+    usedHandles: handles,
+  })
   return id
 }
 
@@ -205,7 +217,13 @@ async function visit(
       url: `${origin}${path}`,
       finalUrl: `${origin}${path}`,
       status: res.status,
-      hops: [{ url: `${origin}${path}`, status: res.status }],
+      hops: [
+        {
+          url: `${origin}${path}`,
+          status: res.status,
+          exchangeId: `doc-${state.browserAttestations.length + 1}`,
+        },
+      ],
     },
     rejectedAttempts,
     shortAlias: { status: 'unattached' },
@@ -222,7 +240,7 @@ const settle = (state: RoundState) =>
     state,
     { oracle: 'xss_stored', script: '' },
     // `carol` is a second persona handle aliasing alice's credential session.
-    { runId: RUN_ID, targetOrigin: origin, credentialOf: p => `fp-${p === 'carol' ? 'alice' : p}` },
+    browserExecTestHost(p => `fp-${p === 'carol' ? 'alice' : p}`),
     // Every loopback writer is a declared low persona (the writer-privilege gate is pinned in its own suite).
     () => 'low',
   )
@@ -242,7 +260,6 @@ async function storedRound(
   const mint = mintBrowserExecNonce(state, RUN_ID, Date.now())
   // A forged round plants and arms its own script-made nonce: the payload executes, but no host mint backs it.
   const armed = opts.forge ? randomBytes(24).toString('base64url') : mint.nonce
-  const evil = await plant(state, payload(armed), opts.forge ? [] : [mint.handle])
   const twinText = opts.twinFires
     ? payload(armed)
     : opts.twinCallsForeignNonce
@@ -250,8 +267,10 @@ async function storedRound(
       : 'hello'
   const benign = await plant(state, twinText, [])
   const viewer = opts.viewer ?? 'bob'
-  await visit(state, `/comments/${evil}`, 'probe', armed, opts.probeFrame, viewer)
+  // The viewer's clean twin renders before the planting write (the causal stored view's host order).
   await visit(state, `/comments/${benign}`, 'control', armed, 'page', opts.twinViewer ?? viewer)
+  const evil = await plant(state, payload(armed), opts.forge ? [] : [mint.handle])
+  await visit(state, `/comments/${evil}`, 'probe', armed, opts.probeFrame, viewer)
   return state
 }
 
@@ -260,22 +279,37 @@ describe('browser_exec settlement (Rung-1 loopback, paired vulnerable / clean tw
     twin = 'vulnerable'
     const out = settle(await storedRound())
     assert.equal(out.confirmed, true, out.hint ?? out.reasonCode)
-    assert.equal(out.reasonCode, 'confirmed')
+    assert.equal(out.reasonCode, 'causal_proof_confirmed')
     assert.equal(out.pathTemplate, '/comments/:id')
-    assert.deepEqual(out.receipt?.['exchangeIds'], ['ex-1'])
+    assert.deepEqual(out.receipt?.['exchangeIds'], ['ex-2'])
+    assert.equal(out.receipt?.['causalFamily'], 'browser_exec')
+  })
+
+  it('rejects a stored clean twin rendered after the planting write (causal stored view order, 0 FP)', async () => {
+    twin = 'vulnerable'
+    const state = newState()
+    const mint = mintBrowserExecNonce(state, RUN_ID, Date.now())
+    const evil = await plant(state, payload(mint.nonce), [mint.handle])
+    const benign = await plant(state, 'hello', [])
+    await visit(state, `/comments/${evil}`, 'probe', mint.nonce)
+    await visit(state, `/comments/${benign}`, 'control', mint.nonce)
+    const out = settle(state)
+    assert.equal(out.confirmed, false)
+    assert.equal(out.reasonCode, 'clean_twin_after_sink_write')
+    assert.equal(out.failedStage, 'causal_boundary_uncontrolled')
   })
 
   it('rejects the HTML-escaped clean twin app (0 FP)', async () => {
     twin = 'clean'
     const out = settle(await storedRound())
     assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'xss_no_sink_witness')
+    assert.equal(out.reasonCode, 'binding_not_invoked')
   })
 
   it('rejects a forged (script-made) nonce even when the payload executes', async () => {
     twin = 'vulnerable'
     const state = await storedRound({ forge: true })
-    assert.notEqual(state.browserAttestations[0]?.callback, null, 'the forged payload did execute')
+    assert.notEqual(state.browserAttestations[1]?.callback, null, 'the forged payload did execute')
     const out = settle(state)
     assert.equal(out.confirmed, false)
     assert.equal(out.reasonCode, 'browser_exec_nonce_not_host_minted')
@@ -296,28 +330,28 @@ describe('browser_exec settlement (Rung-1 loopback, paired vulnerable / clean tw
     const mint = mintBrowserExecNonce(state, RUN_ID, Date.now())
     const id = await plant(state, payload(mint.nonce), [mint.handle])
     await visit(state, `/comments/${id}`, 'probe', mint.nonce)
-    assert.equal(settle(state).reasonCode, 'xss_missing_clean_twin')
+    assert.equal(settle(state).reasonCode, 'browser_exec_clean_twin_missing')
     const fired = settle(await storedRound({ twinFires: true }))
-    assert.equal(fired.reasonCode, 'xss_clean_twin_fired')
+    assert.equal(fired.reasonCode, 'clean_twin_fired')
   })
 
   it('relays the host binding counters: a clean twin calling the binding with a foreign nonce is invoked (0 FP)', async () => {
     twin = 'vulnerable'
     const state = await storedRound({ twinCallsForeignNonce: true })
-    const [probe, cleanTwin] = state.browserAttestations
+    const [cleanTwin, probe] = state.browserAttestations
     assert.equal(probe?.callbackCount, 1)
     assert.equal(probe?.rejectedAttempts, 0)
     assert.equal(cleanTwin?.callback, null)
     assert.equal(cleanTwin?.callbackCount, 0)
     assert.equal(cleanTwin?.rejectedAttempts, 1)
     // A fabricated `rejectedAttempts: 0` would read this twin as silent and confirm; the real count rejects it.
-    assert.equal(settle(state).reasonCode, 'xss_clean_twin_fired')
+    assert.equal(settle(state).reasonCode, 'clean_twin_fired')
   })
 
   it('fails closed when the probe callback carries no source-frame provenance', async () => {
     twin = 'vulnerable'
     const state = await storedRound({ probeFrame: 'no_provenance' })
-    assert.equal(state.browserAttestations[0]?.callbackCount, 1, 'the payload did execute')
+    assert.equal(state.browserAttestations[1]?.callbackCount, 1, 'the payload did execute')
     const out = settle(state)
     assert.equal(out.confirmed, false)
     assert.equal(out.reasonCode, 'browser_exec_callback_provenance_missing')
@@ -327,28 +361,28 @@ describe('browser_exec settlement (Rung-1 loopback, paired vulnerable / clean tw
     twin = 'vulnerable'
     const out = settle(await storedRound({ probeFrame: 'foreign_frame' }))
     assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'xss_origin_mismatch')
+    assert.equal(out.reasonCode, 'witness_origin_mismatch')
   })
 
   it('rejects a callback observed outside the probe navigation window', async () => {
     twin = 'vulnerable'
     const out = settle(await storedRound({ probeFrame: 'after_window' }))
     assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'xss_witness_out_of_navigation')
+    assert.equal(out.reasonCode, 'witness_out_of_navigation')
   })
 
   it('rejects the writer rendering its own stored content (self-render, 0 FP)', async () => {
     twin = 'vulnerable'
     const out = settle(await storedRound({ viewer: 'alice' }))
     assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'xss_stored_self_render')
+    assert.equal(out.reasonCode, 'frame_is_writer_self_render')
   })
 
-  it("reaches xss_stored_same_context when the viewer handle shares the writer's credential session", async () => {
+  it("rejects a viewer handle sharing the writer's credential session as a self-render (one principal)", async () => {
     twin = 'vulnerable'
     const out = settle(await storedRound({ viewer: 'carol' }))
     assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'xss_stored_same_context')
+    assert.equal(out.reasonCode, 'frame_is_writer_self_render')
   })
 
   it('rejects a viewer self-plant masked by a later writer request carrying the handle', async () => {
@@ -371,8 +405,9 @@ describe('browser_exec settlement (Rung-1 loopback, paired vulnerable / clean tw
   async function viewerResubmitRound(readBack: boolean) {
     const state = newState()
     const mint = mintBrowserExecNonce(state, RUN_ID, Date.now())
-    const evil = await plant(state, payload(mint.nonce), [mint.handle])
     const benign = await plant(state, 'hello', [])
+    await visit(state, `/comments/${benign}`, 'control', mint.nonce)
+    const evil = await plant(state, payload(mint.nonce), [mint.handle])
     const page = await (await fetch(`${origin}/comments/${evil}`)).text()
     const viewer = { actorPersona: 'bob', credentialFingerprint: 'fp-bob' }
     recorded(state, { path: `/comments/${evil}`, ...viewer, responseBody: readBack ? page : '' })
@@ -385,7 +420,6 @@ describe('browser_exec settlement (Rung-1 loopback, paired vulnerable / clean tw
       ...viewer,
     })
     await visit(state, `/comments/${evil}`, 'probe', mint.nonce)
-    await visit(state, `/comments/${benign}`, 'control', mint.nonce)
     return state
   }
 
@@ -393,7 +427,7 @@ describe('browser_exec settlement (Rung-1 loopback, paired vulnerable / clean tw
     twin = 'vulnerable'
     const out = settle(await viewerResubmitRound(true))
     assert.equal(out.confirmed, true, out.hint ?? out.reasonCode)
-    assert.deepEqual(out.receipt?.['exchangeIds'], ['ex-1'])
+    assert.deepEqual(out.receipt?.['exchangeIds'], ['ex-2'])
   })
 
   it('rejects a viewer PRG write of the nonce with no host-observed read-back as actor-ambiguous (0 FP)', async () => {
@@ -446,7 +480,7 @@ describe('browser_exec settlement (Rung-1 loopback, paired vulnerable / clean tw
     comments.set(id, payload(mint.nonce))
     await visit(state, `/comments/${id}`, 'probe', mint.nonce)
     await visit(state, `/comments/${await plant(state, 'hi', [])}`, 'control', mint.nonce)
-    assert.equal(settle(state).reasonCode, 'xss_stored_missing_write')
+    assert.equal(settle(state).reasonCode, 'browser_exec_stored_write_missing')
   })
 
   it('closes round sockets deterministically and rethrows close failures', () => {
@@ -521,7 +555,7 @@ describe('kovo.bind unified slots + params', () => {
   })
 })
 
-describe('browser_exec xss_no_sink_witness CDP initiator split (measurement only)', () => {
+describe('browser_exec binding_not_invoked CDP initiator split (measurement only)', () => {
   const CDN = 'https://cdn.fixture.test'
   /** A no-sink round whose probe navigation reports `probeFacts`; the control twin reports no refusals. */
   const noSinkHint = (probeFacts: RuntimeBrowserSubresources) => {
@@ -533,8 +567,10 @@ describe('browser_exec xss_no_sink_witness CDP initiator split (measurement only
       ['control', { documentBytes: 64, denied: [], pinned: [] }],
     ] as const) {
       const startedAtMs = Date.now()
+      // A reflected round: the probe navigation carries the minted nonce, the clean twin does not.
+      const page = `https://app.fixture.test/page${roleTag === 'probe' ? `?q=${mint.nonce}` : ''}`
       custody.recordNavigation({
-        navigatedUrls: ['https://app.fixture.test/page'],
+        navigatedUrls: [page],
         entry: 'visit',
         renderedMarkupCarriesNonce: false,
         stepsCarryNonce: false,
@@ -550,15 +586,21 @@ describe('browser_exec xss_no_sink_witness CDP initiator split (measurement only
         endedAtMs: startedAtMs + 1,
         priorExchangeCount: 0,
         subresources,
+        documentLoad: {
+          url: page,
+          finalUrl: page,
+          status: 200,
+          hops: [{ url: page, status: 200, exchangeId: `doc-${roleTag}` }],
+        },
       })
     }
     const out = settleBrowserExecRound(
       state,
       { oracle: 'xss_reflected', script: '' },
-      { runId: RUN_ID, targetOrigin: 'https://app.fixture.test', credentialOf: p => `fp-${p}` },
+      browserExecTestHost(p => `fp-${p}`),
     )
     assert.equal(out.confirmed, false, 'the initiator split never gates a verdict')
-    assert.equal(out.reasonCode, 'xss_no_sink_witness')
+    assert.equal(out.reasonCode, 'binding_not_invoked')
     return out.hint ?? ''
   }
 

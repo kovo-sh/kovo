@@ -1,0 +1,105 @@
+/**
+ * The one canonical `BrowserExecHost` test factory (P2-2B-3) for settlement unit tests that judge hand-built rounds
+ * without a run fact log. `causal.ledgerOf` SYNTHESIZES the sealed ledger the prove host's fact log would hold
+ * (labelled: test fill, never a recorded run): every round exchange, then each judged navigation's sealed WireTap
+ * document load (the fixture's last `documentLoad` hop `exchangeId`; a hop without one stays unsealed), each actor's
+ * broker wire-auth custody bound to its credential identity (`credentialOf`; `null` = a credential-free anonymous hop),
+ * in host order (a navigation sits after the `priorExchangeCount` exchanges that completed before it started).
+ * `causal.evaluate` is a fresh `createKernel().evaluateCausalProof` (no KIS store).
+ */
+import type {
+  HostWireAuthCustody,
+  WireBindingHmac,
+  WireCredentialAtom,
+} from '../../src/server/core/ports/kernel-host-ports.ts'
+import type { RawFactExchangeInput } from '../../src/server/kernel/fact-graph/types.ts'
+import { createKernel } from '../../src/server/kernel/index.ts'
+import type { BrowserExecHost } from '../../src/server/verify/coding-prove/prove-browser-exec-settlement.ts'
+import { sealedDocumentLoadOf } from '../../src/server/verify/coding-prove/prove-causal-browser-exec-producer.ts'
+import type { BrowserAttestationRecord } from '../../src/server/verify/coding-prove/prove-round-state.ts'
+
+const hmac = (v: string) => `hmac-${v}` as WireBindingHmac
+
+/** Broker wire-auth custody of an actor: its credential identity is its session atom, bound to its persona. */
+export function testWireAuthCustody(
+  credential: string | null,
+  persona: string | null,
+): RawFactExchangeInput['wireAuthCustody'] {
+  const atoms: WireCredentialAtom[] =
+    credential === null ? [] : [{ carrier: 'cookie', name: 'sid', valueHmac: hmac(credential) }]
+  const custody: HostWireAuthCustody = {
+    wireCredentialAtoms: atoms,
+    setCookieTransitions: [],
+    livenessAblatedAtomHmac: null,
+    hostPersonaBinding:
+      persona === null || atoms.length === 0
+        ? { kind: 'unbound' }
+        : { kind: 'persona', personaHandle: persona, atomHmacs: atoms.map(a => a.valueHmac) },
+  }
+  return { kind: 'projected', custody }
+}
+
+type Row = Omit<RawFactExchangeInput, 'seq'>
+
+function loadRow(rec: BrowserAttestationRecord, id: string, credential: string | null): Row | null {
+  const hop = rec.documentLoad?.hops.at(-1)
+  if (hop === undefined || !URL.canParse(hop.url)) return null
+  const url = new URL(hop.url)
+  return {
+    exchangeId: id,
+    origin: url.origin,
+    method: 'GET',
+    pathAndQuery: `${url.pathname}${url.search}`,
+    actorPersona: rec.persona,
+    requestHeaders: { ...(credential === null ? {} : { cookie: `sid=${credential}` }), accept: 'text/html' },
+    wireAuthCustody: testWireAuthCustody(credential, rec.persona),
+    status: hop.status,
+    responseHeaders: { 'content-type': 'text/html; charset=utf-8' },
+    responseBody: '<!doctype html><html><body><main>page</main></body></html>',
+  }
+}
+
+export function browserExecTestHost(
+  credentialOf: (persona: string) => string | null,
+): BrowserExecHost {
+  const kernel = createKernel()
+  return {
+    credentialOf,
+    causal: {
+      ledgerOf: (state, navigations) => {
+        const keyed: { readonly key: number; readonly row: Row }[] = state.exchanges.map((x, i) => ({
+          key: 2 * i + 1,
+          row: {
+            exchangeId: x.exchangeId,
+            origin: x.origin,
+            method: x.method,
+            pathAndQuery: x.pathAndQuery,
+            actorPersona: x.actorPersona,
+            requestHeaders: { ...x.requestHeaders },
+            wireAuthCustody: testWireAuthCustody(x.credentialFingerprint, x.actorPersona),
+            requestBody: x.rawRequestBody ?? x.requestBody ?? null,
+            status: x.status,
+            responseHeaders: { ...x.responseHeaders },
+            responseBody: x.responseBody,
+          },
+        }))
+        const own = new Set(keyed.map(k => k.row.exchangeId))
+        const ordered = [...navigations].sort((a, b) => a.startedAtMs - b.startedAtMs)
+        for (const rec of ordered) {
+          const id = sealedDocumentLoadOf(rec)
+          if (id === null || own.has(id)) continue
+          const row = loadRow(rec, id, credentialOf(rec.persona))
+          if (row === null) continue
+          own.add(id)
+          keyed.push({ key: 2 * rec.priorExchangeCount, row })
+        }
+        // Stable: navigations keep their start order among themselves.
+        return keyed
+          .map((k, i) => ({ ...k, i }))
+          .sort((a, b) => a.key - b.key || a.i - b.i)
+          .map(({ row }, i) => ({ ...row, seq: i + 1, sentOrder: 2 * i + 1, doneOrder: 2 * i + 2 }))
+      },
+      evaluate: request => kernel.evaluateCausalProof(request),
+    },
+  }
+}

@@ -2,7 +2,10 @@
 /**
  * Kernel zero-FP fortress for the C13 non-authz custody oracles `oob_custody` (`ssrf` / `xxe` / `blind_oob`) and
  * `browser_exec` (`xss_stored` / `xss_reflected` / `xss_dom`). Runs every `tests/parity/corpus/c13-fp-oob-xss-*.json`
- * `c13Pins` entry (rejecting FP variants + confirming clean twins) against the real oracle, plus edge-case guards.
+ * `c13Pins` entry (rejecting FP variants + confirming clean twins) against the real kernel, plus edge-case guards.
+ * P2-2B-3: the retired legacy `browser_exec` oracle's recorded pins are judged by the causal microkernel
+ * (`judgeLegacyBrowserPin`: the sealed request the prove host's producer would arm); FP pins still reject and TP
+ * twins still confirm (the legacy reason code names a retired oracle, so only the verdict is compared).
  */
 import assert from 'node:assert/strict'
 import { createHmac } from 'node:crypto'
@@ -11,18 +14,28 @@ import { dirname, join, resolve } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import {
-  evaluateBrowserExec,
-  type BrowserExecInput,
-} from '../src/server/kernel/oracles/browser-exec.ts'
-import {
   evaluateOobCustody,
   type OobCustodyInput,
 } from '../src/server/kernel/oracles/oob-custody.ts'
+import { judgeLegacyBrowserPin } from './helpers/browser-exec-legacy-pin.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CORPUS_DIR = join(ROOT, 'tests', 'parity', 'corpus')
 const OOB_FILE = 'src/server/kernel/oracles/oob-custody.ts'
-const XSS_FILE = 'src/server/kernel/oracles/browser-exec.ts'
+const XSS_FILE = 'src/server/kernel/causal/adapters/browser-exec-parity.ts'
+
+/** A recorded legacy `browser_exec` input (untyped JSON; the edge guards spread-override the fields they touch). */
+interface BrowserExecInput {
+  readonly vulnClass?: unknown
+  readonly sinkNonce: Record<string, unknown>
+  readonly probe: Record<string, unknown> & {
+    readonly witnesses: readonly Record<string, unknown>[]
+    readonly endedAtMs: number
+    readonly navigationId: string
+  }
+  readonly cleanTwin?: Record<string, unknown> | null
+  readonly [k: string]: unknown
+}
 
 type Pin =
   | {
@@ -60,8 +73,7 @@ const tpPin = <O extends Pin['oracle']>(oracle: O) => {
   assert.ok(p, `missing ${oracle} TP twin ${TWIN_IDS[oracle]}`)
   return structuredClone(p.input) as Extract<Pin, { oracle: O }>['input']
 }
-const runPin = (p: Pin) =>
-  p.oracle === 'oob_custody' ? evaluateOobCustody(p.input) : evaluateBrowserExec(p.input)
+const judge = (input: BrowserExecInput) => judgeLegacyBrowserPin(input)
 
 describe('c13 corpus pins (@kernel)', () => {
   it('ships >= 6 rejecting FP corpus cases, each with FP variants and a confirming clean twin', () => {
@@ -92,7 +104,12 @@ describe('c13 corpus pins (@kernel)', () => {
           `${c.id}: covers.files`,
         )
         assert.equal(p.expected.confirmed, p.side === 'tp', p.id)
-        const v = runPin(p)
+        if (p.oracle === 'browser_exec') {
+          const v = judge(p.input)
+          assert.equal(v.confirmed, p.expected.confirmed, `${p.id}: ${JSON.stringify(v.result)}`)
+          return
+        }
+        const v = evaluateOobCustody(p.input)
         assert.deepEqual(
           { confirmed: v.confirmed, reasonCode: v.reasonCode },
           p.expected,
@@ -216,24 +233,17 @@ describe('oob_custody edge guards (@kernel)', () => {
 })
 
 describe('browser_exec edge guards (@kernel)', () => {
+  const confirmed = (input: BrowserExecInput) => judge(input).confirmed
   it('confirms xss_dom without requiring the navigation to carry the payload', () => {
     const input = tpPin('browser_exec')
-    const v = evaluateBrowserExec({
-      ...input,
-      vulnClass: 'xss_dom',
-      probe: { ...input.probe, carriesNonce: false },
-    })
-    assert.equal(v.confirmed, true, v.reason)
+    const probe = { ...input.probe, carriesNonce: false }
+    assert.equal(confirmed({ ...input, vulnClass: 'xss_dom', probe }), true)
   })
 
   it('rejects reflected XSS whose navigation did not carry the payload', () => {
     const input = tpPin('browser_exec')
-    const v = evaluateBrowserExec({
-      ...input,
-      vulnClass: 'xss_reflected',
-      probe: { ...input.probe, carriesNonce: false },
-    })
-    assert.equal(v.reasonCode, 'xss_reflected_navigation_lacks_payload')
+    const probe = { ...input.probe, carriesNonce: false }
+    assert.equal(confirmed({ ...input, vulnClass: 'xss_reflected', probe }), false)
   })
 
   it('rejects weak or non-base64url sink nonces and unsupported classes', () => {
@@ -244,39 +254,20 @@ describe('browser_exec edge guards (@kernel)', () => {
       'c13SinkN0nce 7fQ2xLm9Rk4Tz8VbW3',
     ]) {
       const w = input.probe.witnesses.map(x => ({ ...x, nonce }))
-      const v = evaluateBrowserExec({
-        ...input,
-        sinkNonce: { ...input.sinkNonce, nonce },
-        probe: { ...input.probe, witnesses: w },
-      })
-      assert.equal(v.reasonCode, 'xss_weak_nonce', nonce)
+      const v = { ...input, sinkNonce: { ...input.sinkNonce, nonce }, probe: { ...input.probe, witnesses: w } }
+      assert.equal(confirmed(v), false, nonce)
     }
-    assert.equal(
-      evaluateBrowserExec({ ...input, vulnClass: 'ssrf' }).reasonCode,
-      'xss_unsupported_class',
-    )
-    assert.equal(
-      evaluateBrowserExec(undefined as unknown as BrowserExecInput).reasonCode,
-      'xss_unsupported_class',
-    )
+    assert.equal(confirmed({ ...input, vulnClass: 'ssrf' }), false)
+    assert.equal(judgeLegacyBrowserPin({}).confirmed, false)
   })
 
   it('rejects a witness outside the probe window, a probe on another origin, and a non-http target', () => {
     const input = tpPin('browser_exec')
     const w = input.probe.witnesses.map(x => ({ ...x, observedAtMs: input.probe.endedAtMs + 1 }))
-    assert.equal(
-      evaluateBrowserExec({ ...input, probe: { ...input.probe, witnesses: w } }).reasonCode,
-      'xss_witness_out_of_navigation',
-    )
+    assert.equal(confirmed({ ...input, probe: { ...input.probe, witnesses: w } }), false)
     const elsewhere = { ...input.probe, origin: 'https://other.example.test' }
-    assert.equal(
-      evaluateBrowserExec({ ...input, probe: elsewhere }).reasonCode,
-      'xss_malformed_input',
-    )
-    assert.equal(
-      evaluateBrowserExec({ ...input, targetOrigin: 'javascript:void(0)' }).reasonCode,
-      'xss_malformed_input',
-    )
+    assert.equal(confirmed({ ...input, probe: elsewhere }), false)
+    assert.equal(confirmed({ ...input, targetOrigin: 'javascript:void(0)' }), false)
   })
 
   it('confirms when one well-formed witness accompanies malformed ones, and is deterministic and non-mutating', () => {
@@ -291,28 +282,22 @@ describe('browser_exec edge guards (@kernel)', () => {
       ],
     }
     const snapshot = JSON.stringify(probe)
-    const v = evaluateBrowserExec({ ...input, probe })
-    assert.equal(v.confirmed, true, v.reason)
-    assert.deepEqual(evaluateBrowserExec({ ...input, probe }), v)
+    const v = judge({ ...input, probe })
+    assert.equal(v.confirmed, true, JSON.stringify(v.result))
+    assert.deepEqual(judge({ ...input, probe }), v)
     assert.equal(JSON.stringify(probe), snapshot)
   })
 
-  it('binds the clean twin to the target origin through bindEvidence (contradiction refutes; same origin confirms)', () => {
+  it('rejects a clean twin navigated on another origin (same origin confirms)', () => {
     const input = tpPin('browser_exec')
     const cleanTwin = { ...input.cleanTwin!, origin: 'https://other.example.test' }
-    assert.equal(
-      evaluateBrowserExec({ ...input, cleanTwin }).reasonCode,
-      'xss_clean_twin_origin_unbound',
-    )
-    assert.equal(evaluateBrowserExec(input).confirmed, true)
+    assert.equal(confirmed({ ...input, cleanTwin }), false)
+    assert.equal(confirmed(input), true)
   })
 
   it('rejects a clean twin that reuses the probe navigation id', () => {
     const input = tpPin('browser_exec')
     const cleanTwin = { ...input.cleanTwin!, navigationId: input.probe.navigationId }
-    assert.equal(
-      evaluateBrowserExec({ ...input, cleanTwin }).reasonCode,
-      'xss_clean_twin_not_same_page',
-    )
+    assert.equal(confirmed({ ...input, cleanTwin }), false)
   })
 })
