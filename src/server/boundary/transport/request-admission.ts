@@ -122,8 +122,16 @@ export interface AdmissionGrant {
  */
 export type StateChangeDecision =
   | { readonly kind: 'approved' }
-  | { readonly kind: 'denied'; readonly reason: 'shared_recon_destructive_refused'; readonly message: string }
-  | { readonly kind: 'denied'; readonly reason: 'tier3_approval_required'; readonly message: string }
+  | {
+      readonly kind: 'denied'
+      readonly reason: 'shared_recon_destructive_refused'
+      readonly message: string
+    }
+  | {
+      readonly kind: 'denied'
+      readonly reason: 'tier3_approval_required'
+      readonly message: string
+    }
 
 export const STATE_CHANGE_APPROVED: StateChangeDecision = Object.freeze({ kind: 'approved' })
 

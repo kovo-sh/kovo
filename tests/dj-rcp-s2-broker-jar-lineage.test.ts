@@ -417,7 +417,10 @@ describe('DJ-RCP S2 broker pipeline lineage', () => {
 
   test('FIX2: a non-read hop that is not a clean refusal moves the epoch; a clean-refusal write and a plain read do not', async () => {
     const h = harness((_url, n) => (n === 0 ? ok({}, 201) : n === 1 ? ok({}, 422) : ok()))
-    Object.assign(h.grant, { tier: 3, isStateChangeApproved: () => ({ kind: 'approved' as const }) })
+    Object.assign(h.grant, {
+      tier: 3,
+      isStateChangeApproved: () => ({ kind: 'approved' as const }),
+    })
     const post = (path: string) =>
       h.get(path, { method: 'POST', body: '{}', headers: { 'content-type': 'application/json' } })
     const write = attested(await post('/w'))

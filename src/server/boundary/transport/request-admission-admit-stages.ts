@@ -640,7 +640,9 @@ export function admitStateChange(
               return build(
                 'require_approval',
                 'approval_required',
-                request.redirectHop ? 'tier3_redirect_approval_required' : 'tier3_approval_required',
+                request.redirectHop
+                  ? 'tier3_redirect_approval_required'
+                  : 'tier3_approval_required',
                 request.redirectHop
                   ? `Approval required for state-changing redirect ${classification.effectiveMethod} ${canonical}.`
                   : decision.message,

@@ -84,33 +84,41 @@ describe('buildV9Grant local-lab state changes honour hopCustody', () => {
     const { approve, storage, runId } = labGrant(t)
     const rpcBody = '{"id":"org_1"}'
     assert.equal(
-      reasonOf(approve(LAB_ORIGIN, 'DELETE', '/api/entries/7', {
-        headers: {},
-        hopCustody: 'shared_explore',
-      })),
+      reasonOf(
+        approve(LAB_ORIGIN, 'DELETE', '/api/entries/7', {
+          headers: {},
+          hopCustody: 'shared_explore',
+        }),
+      ),
       'shared_recon_destructive_refused',
     )
     assert.equal(
-      reasonOf(approve(LAB_ORIGIN, 'POST', '/api/rpc/organisation.delete', {
-        body: rpcBody,
-        headers: JSON_HEADERS,
-        hopCustody: 'shared_explore',
-      })),
+      reasonOf(
+        approve(LAB_ORIGIN, 'POST', '/api/rpc/organisation.delete', {
+          body: rpcBody,
+          headers: JSON_HEADERS,
+          hopCustody: 'shared_explore',
+        }),
+      ),
       'shared_recon_destructive_refused',
     )
     assert.equal(
-      reasonOf(approve(LAB_ORIGIN, 'DELETE', '/api/entries/7', {
-        headers: {},
-        hopCustody: 'isolated_prove',
-      })),
+      reasonOf(
+        approve(LAB_ORIGIN, 'DELETE', '/api/entries/7', {
+          headers: {},
+          hopCustody: 'isolated_prove',
+        }),
+      ),
       'approved',
     )
     assert.equal(
-      reasonOf(approve(LAB_ORIGIN, 'POST', '/api/rpc/organisation.delete', {
-        body: rpcBody,
-        headers: JSON_HEADERS,
-        hopCustody: 'isolated_prove',
-      })),
+      reasonOf(
+        approve(LAB_ORIGIN, 'POST', '/api/rpc/organisation.delete', {
+          body: rpcBody,
+          headers: JSON_HEADERS,
+          hopCustody: 'isolated_prove',
+        }),
+      ),
       'approved',
     )
     const denials = storage.listApprovalRequests(runId).filter(a => a.status === 'denied')
@@ -120,11 +128,13 @@ describe('buildV9Grant local-lab state changes honour hopCustody', () => {
   test('a benign shared explore create stays approved', t => {
     const { approve } = labGrant(t)
     assert.equal(
-      reasonOf(approve(LAB_ORIGIN, 'POST', '/api/entries', {
-        body: '{"title":"canary"}',
-        headers: JSON_HEADERS,
-        hopCustody: 'shared_explore',
-      })),
+      reasonOf(
+        approve(LAB_ORIGIN, 'POST', '/api/entries', {
+          body: '{"title":"canary"}',
+          headers: JSON_HEADERS,
+          hopCustody: 'shared_explore',
+        }),
+      ),
       'approved',
     )
   })

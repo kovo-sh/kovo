@@ -7,7 +7,11 @@
 import assert from 'node:assert/strict'
 import { describe, it, type TestContext } from 'node:test'
 import type { StateChangeApprovalContext } from '../src/server/boundary/transport/approval-judge.ts'
-import { BrokerApprovalRequired, BrokerDenied, RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import {
+  BrokerApprovalRequired,
+  BrokerDenied,
+  RequestBroker,
+} from '../src/server/boundary/transport/broker.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import {
   RequestAdmissionEngine,
@@ -90,7 +94,12 @@ describe('PULSE17 typed shared-explore destructive refusal', () => {
 
     // Admission surfaces the exact typed reason + message as a deny (operator approval can never admit it).
     const decision = new RequestAdmissionEngine().admit(
-      { origin: LAB_ORIGIN, method: 'DELETE', pathAndQuery: '/api/entries/7', hopCustody: 'shared_explore' },
+      {
+        origin: LAB_ORIGIN,
+        method: 'DELETE',
+        pathAndQuery: '/api/entries/7',
+        hopCustody: 'shared_explore',
+      },
       grant,
     )
     assert.equal(decision.outcome, 'deny')
@@ -104,7 +113,12 @@ describe('PULSE17 typed shared-explore destructive refusal', () => {
     t.after(() => broker.closeTransport())
     await assert.rejects(
       broker.executeHttp(
-        { origin: LAB_ORIGIN, method: 'DELETE', pathAndQuery: '/api/entries/7', hopCustody: 'shared_explore' },
+        {
+          origin: LAB_ORIGIN,
+          method: 'DELETE',
+          pathAndQuery: '/api/entries/7',
+          hopCustody: 'shared_explore',
+        },
         grant,
         AbortSignal.timeout(4_000),
       ),
@@ -120,7 +134,12 @@ describe('PULSE17 typed shared-explore destructive refusal', () => {
 
   it('(a) the execution-grant approver returns the same typed refusal for a shared explore DELETE', t => {
     allowLocalLab(t)
-    const run = { id: 'run-exec', capabilityTier: 3, approvalPolicy: 'auto_review', scopeRevision: 1 } as unknown as Run
+    const run = {
+      id: 'run-exec',
+      capabilityTier: 3,
+      approvalPolicy: 'auto_review',
+      scopeRevision: 1,
+    } as unknown as Run
     const recorded: unknown[] = []
     const execCtx = {
       storage: {
@@ -133,19 +152,35 @@ describe('PULSE17 typed shared-explore destructive refusal', () => {
     const job = { assignment: { id: 'asg-exec', stepId: 'step-1' } } as unknown as Parameters<
       typeof grantStateChangeApprover
     >[1]
-    const project = { environment: 'local-lab' } as unknown as Parameters<typeof grantStateChangeApprover>[3]
+    const project = { environment: 'local-lab' } as unknown as Parameters<
+      typeof grantStateChangeApprover
+    >[3]
     const approve = grantStateChangeApprover(execCtx, job, run, project, true, () => [])
     assertProveHint(approve(LAB_ORIGIN, 'DELETE', '/api/entries/7', ctx('shared_explore')))
-    assert.equal(deniedReason(approve(LAB_ORIGIN, 'DELETE', '/api/entries/7', ctx('isolated_prove'))), 'approved')
-    assert.equal(recorded.length, 1, 'only the approved isolated prove hop is audited as a local-lab approval')
+    assert.equal(
+      deniedReason(approve(LAB_ORIGIN, 'DELETE', '/api/entries/7', ctx('isolated_prove'))),
+      'approved',
+    )
+    assert.equal(
+      recorded.length,
+      1,
+      'only the approved isolated prove hop is audited as a local-lab approval',
+    )
   })
 
   it('(b) an isolated prove round DELETE is admitted cleanly', t => {
     allowLocalLab(t)
     const { grant, approve } = v9Grant('local-lab', LAB_ORIGIN)
-    assert.deepEqual(approve(LAB_ORIGIN, 'DELETE', '/api/entries/7', ctx('isolated_prove')), { kind: 'approved' })
+    assert.deepEqual(approve(LAB_ORIGIN, 'DELETE', '/api/entries/7', ctx('isolated_prove')), {
+      kind: 'approved',
+    })
     const decision = new RequestAdmissionEngine().admit(
-      { origin: LAB_ORIGIN, method: 'DELETE', pathAndQuery: '/api/entries/7', hopCustody: 'isolated_prove' },
+      {
+        origin: LAB_ORIGIN,
+        method: 'DELETE',
+        pathAndQuery: '/api/entries/7',
+        hopCustody: 'isolated_prove',
+      },
       grant,
     )
     assert.equal(decision.outcome, 'allow')
@@ -159,7 +194,10 @@ describe('PULSE17 typed shared-explore destructive refusal', () => {
     assert.equal(events[0]?.meta.code, 'state_change_requires_approval')
 
     const engine = new RequestAdmissionEngine()
-    const decision = engine.admit({ origin: PUBLIC_ORIGIN, method: 'DELETE', pathAndQuery: '/api/entries/7' }, grant)
+    const decision = engine.admit(
+      { origin: PUBLIC_ORIGIN, method: 'DELETE', pathAndQuery: '/api/entries/7' },
+      grant,
+    )
     assert.equal(decision.outcome, 'require_approval')
     assert.equal(decision.reasonCode, 'approval_required')
     assert.equal(decision.matchedRule, 'tier3_approval_required')
@@ -167,7 +205,12 @@ describe('PULSE17 typed shared-explore destructive refusal', () => {
     assert.doesNotMatch(decision.reason, /kovo\.fork/)
 
     const redirect = engine.admit(
-      { origin: PUBLIC_ORIGIN, method: 'DELETE', pathAndQuery: '/api/entries/8', redirectHop: true },
+      {
+        origin: PUBLIC_ORIGIN,
+        method: 'DELETE',
+        pathAndQuery: '/api/entries/8',
+        redirectHop: true,
+      },
       grant,
     )
     assert.equal(redirect.outcome, 'require_approval')
@@ -175,7 +218,12 @@ describe('PULSE17 typed shared-explore destructive refusal', () => {
   })
 
   it('(c) a grant without an approver fails closed off-lab with the Tier-3 prompt', () => {
-    const grant: Grant = { tier: 3, allowLocalLab: false, canRead: o => o === PUBLIC_ORIGIN, audit: () => {} }
+    const grant: Grant = {
+      tier: 3,
+      allowLocalLab: false,
+      canRead: o => o === PUBLIC_ORIGIN,
+      audit: () => {},
+    }
     const decision = new RequestAdmissionEngine().admit(
       { origin: PUBLIC_ORIGIN, method: 'DELETE', pathAndQuery: '/api/entries/7' },
       grant,
