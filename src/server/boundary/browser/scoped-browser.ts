@@ -365,7 +365,9 @@ export class ScopedBrowser {
     try {
       const opening = AbortSignal.any([req.signal, owner.signal])
       releaseSlot = await this.acquireContextSlot(opening)
-      outcome = await openCrossSiteLiveOrigin({ ...req, signal: opening }, grant)
+      outcome = await openCrossSiteLiveOrigin({ ...req, signal: opening }, grant, () =>
+        this.broker.getRegisteredSecrets(),
+      )
     } catch (err) {
       untrack()
       throw err

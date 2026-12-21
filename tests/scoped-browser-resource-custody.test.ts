@@ -127,6 +127,7 @@ describe('cross-site origin sites (addendum b91d56d4b)', () => {
       openCrossSiteLiveOrigin(
         { targetOrigin: TARGET, upstreams: new Map(), signal: controller.signal },
         GRANT,
+        () => [],
         async () => {
           controller.abort(new Error('origin aborted'))
           for (let i = 0; i < 5; i++) await tick()

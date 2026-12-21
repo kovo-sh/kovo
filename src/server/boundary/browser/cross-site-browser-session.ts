@@ -15,6 +15,7 @@
  * - wire facts: the CDP witness (`cross-site-cdp-witness.ts`) records the cookie names Chromium itself attached.
  */
 import { randomBytes, randomUUID } from 'node:crypto'
+import type { NamedSecret } from '../../redact.ts'
 import type { ResolvedPersona } from '../custody/vault-types.ts'
 import type { VirtualUpstreamMap } from '../egress/gateway-virtual-upstream.ts'
 import { parseCookieHeaderPairs } from '../transport/broker-jar.ts'
@@ -657,6 +658,7 @@ export type CrossSiteLiveOriginOutcome =
 export async function openCrossSiteLiveOrigin(
   req: CrossSiteLiveOriginRequest,
   grant: Grant,
+  registeredSecrets: () => readonly NamedSecret[],
   launcher?: CrossSiteLauncher,
 ): Promise<CrossSiteLiveOriginOutcome> {
   assertBrowserTierEnabled(grant)
@@ -746,7 +748,7 @@ export async function openCrossSiteLiveOrigin(
     const channel = persona === null ? null : openCrossSiteChannel(grant, persona)
     const session = await openCrossSiteOriginPage({
       ...{ browser, server, grant, persona, seeds, sessionCookies, sessionKey },
-      ...{ originSignal: req.signal, pageSignal, forbidRouting },
+      ...{ originSignal: req.signal, pageSignal, forbidRouting, registeredSecrets },
       onClose: s => (openPages.delete(s), channel?.close(true)),
     }).catch((err: unknown) => {
       channel?.close(true)
