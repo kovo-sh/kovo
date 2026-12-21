@@ -399,12 +399,13 @@ describe('denied_read_pair_gap: a strict denial redirect counts beside 403 / 404
   })
 
   it('clean twin: a canonical, cross-origin or cookie-setting 302 still carries the next move', () => {
-    for (const headers of [
+    const cases: readonly Readonly<Record<string, string>>[] = [
       { location: '/fixture-a/projects/7/' },
       { location: 'http://other.invalid/fixture-a/projects/' },
       { location: '/fixture-a/projects/', 'set-cookie': 'sid=x' },
       { location: '/fixture-a/projects/?id=7' },
-    ])
+    ]
+    for (const headers of cases)
       assert.equal(factsWith(headers)?.kind, 'denied_read_pair_gap', JSON.stringify(headers))
   })
 })
