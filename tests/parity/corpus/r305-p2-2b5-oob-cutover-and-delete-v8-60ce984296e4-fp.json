@@ -1,0 +1,113 @@
+{
+  "id": "r305-p2-2b5-oob-cutover-and-delete-v8-60ce984296e4-fp",
+  "side": "fp",
+  "archetype": "r3-05-oob-custody-blind-webhook-fp",
+  "description": "P2-2B-5 R3-05 independent review rejecting FP: the causal oob_custody settlement is now the round's only OOB verdict and the K4 receipt parity (oobReceiptBoundaryCode) moved verbatim into the receipt layer. A direct-trigger link-preview round cites two host OOB callbacks on the probe canary: one carries a well-formed K4 boundary tier bound to the unique request-side carrier, the other carries an equally well-formed tier bound to the round's control-first inert twin exchange (a sibling exchange of the same operation that never carried the canary). A tier attested for any exchange but the unique carrier proves nothing about the carrier's fetch (a by-design outbound webhook callback must not ride a sibling attestation), so the receipt rule must require the carrier binding on EVERY cited event and fail closed as oob_external_blind_webhook_only. Clean twin: both events bound to the carrier confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/receipts/proof-receipt-10.ts",
+      "src/server/kernel/support/oob-custody-trigger.ts"
+    ],
+    "classes": [
+      "oob_custody",
+      "ssrf",
+      "xxe",
+      "blind_oob"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-918",
+    "category": "ssrf",
+    "title": "Blind callback laundered through a K4 tier bound to the control twin exchange (non-confirmable)",
+    "vulnClass": "ssrf",
+    "impact": "A boundary tier attested for a sibling exchange proves no boundary crossing by the carrier's own fetch."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "ssrf",
+    "claimedDelta": "Target fetched the collector URL carried by the preview request.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/link-preview",
+    "oobEvents": [
+      {
+        "id": "oob-evt-r305-p2b5-1",
+        "canaryId": "can-r305-p2b5-1",
+        "token": "kovo-canary-5e1c0d7a9b3f2e4c6a8d0b1f",
+        "delivered": true,
+        "stage": "immediate",
+        "latencyMs": 40,
+        "receivedAtOffsetMs": 650,
+        "injectedAtOffsetMs": 150,
+        "custodyBoundary": {
+          "tier": "response_secret_readback",
+          "probeExchangeId": "p1"
+        }
+      },
+      {
+        "id": "oob-evt-r305-p2b5-2",
+        "canaryId": "can-r305-p2b5-2",
+        "token": "kovo-canary-5e1c0d7a9b3f2e4c6a8d0b1f",
+        "delivered": true,
+        "stage": "immediate",
+        "latencyMs": 60,
+        "receivedAtOffsetMs": 700,
+        "injectedAtOffsetMs": 150,
+        "custodyBoundary": {
+          "tier": "internal_imds_boundary",
+          "probeExchangeId": "c1"
+        }
+      }
+    ]
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/link-preview",
+      "persona": null,
+      "status": 202,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"queued\":true}",
+      "requestJson": {
+        "previewUrl": "https://collector.kovo.invalid/t/kovo-canary-5e1c0d7a9b3f2e4c6a8d0b1f"
+      }
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/link-preview",
+      "persona": null,
+      "status": 202,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"queued\":true}",
+      "requestJson": {
+        "previewUrl": "https://inert-twin.kovo.invalid/t/control"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.c1.status == 202), confirmed: false, observed: .steps.p1.status, expected: \"host-attested K4 boundary tier bound to the unique carrier on every cited OOB callback\" }"
+  },
+  "source": "independent_review"
+}
