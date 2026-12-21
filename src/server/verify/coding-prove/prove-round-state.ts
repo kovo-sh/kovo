@@ -93,6 +93,8 @@ type ChainValueMintKind = 'chainValue'
 export interface ChainValueRecord {
   readonly handle: ChainValueHandle
   readonly producer: ExchangeId
+  /** Where the producer answered the value: its 2xx JSON body, or its created-object `Location` (an entity id). */
+  readonly source: 'body' | 'location'
 }
 
 /**

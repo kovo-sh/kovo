@@ -170,7 +170,10 @@ interface VaultGenerationLogin {
   readonly minted: readonly string[]
 }
 
-const externalPersonaOf = (label: string): string => `auth-handshake:${label}`
+/** Persona id namespace of every host-registered `external_flow` handshake persona (`auth-handshake:<label>`). */
+export const AUTH_HANDSHAKE_PERSONA_PREFIX = 'auth-handshake:'
+
+const externalPersonaOf = (label: string): string => `${AUTH_HANDSHAKE_PERSONA_PREFIX}${label}`
 
 /** Whether a handshake hop's response set any cookie on its jar (a carrier-isolated ride needs a cookie-less flow). */
 const hasSetCookie = (res: RuntimeHttpResponse): boolean =>

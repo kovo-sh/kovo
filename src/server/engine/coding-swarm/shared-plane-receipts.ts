@@ -183,6 +183,26 @@ interface CapsuleCalibration {
   readonly primitive: string
 }
 
+/** The run's confirmed primitives still below Critical: footholds a sibling may escalate with `kovo.chain`. */
+export interface UnescalatedFootholdSummary {
+  /** Distinct unescalated primitives. */
+  readonly count: number
+  /** Unescalated primitives in first-confirmed order. */
+  readonly primitives: readonly string[]
+}
+
+/**
+ * The footholds of a run's confirmed rows: every primitive confirmed below Critical (or uncalibrated) for which no row
+ * of the same primitive graded Critical yet, distinct, in first-confirmed order.
+ */
+export function unescalatedFootholds(
+  rows: readonly Pick<CapsuleCalibration, 'severity' | 'primitive'>[],
+): UnescalatedFootholdSummary {
+  const escalated = new Set(rows.filter(r => r.severity === 'critical').map(r => r.primitive))
+  const primitives = [...new Set(rows.map(r => r.primitive))].filter(p => !escalated.has(p))
+  return { count: primitives.length, primitives }
+}
+
 function calibrationOf(input: SwarmConfirmationInput): CapsuleCalibration {
   switch (input.kind) {
     case 'floor':
@@ -246,6 +266,8 @@ export class SharedReceiptCapsules implements SwarmBoardReceiptPlane {
   private plane: RunSharedPlane | null = null
   private readonly held: PreparedCapsule[] = []
   private readonly proofs = new Map<string, HostConfirmedProof>()
+  /** Every confirmed row's calibration this run (board order): the capsules' `unescalatedFootholds` input. */
+  private readonly confirmed: CapsuleCalibration[] = []
   private readonly secrets: readonly NamedSecret[]
   private readonly count: (name: string, delta?: number) => void
   private readonly unsubscribe: () => void
@@ -293,6 +315,7 @@ export class SharedReceiptCapsules implements SwarmBoardReceiptPlane {
     this.plane = null
     this.held.length = 0
     this.proofs.clear()
+    this.confirmed.length = 0
   }
 
   private prepare(
@@ -307,6 +330,7 @@ export class SharedReceiptCapsules implements SwarmBoardReceiptPlane {
       return { kind: 'withheld', reason: 'receipt_id_unsafe' }
     const file = `${RECEIPT_CAPSULES_SUBDIR}/${encodeURIComponent(input.receiptId)}.json`
     const calibration = calibrationOf(input)
+    this.confirmed.push(calibration)
     const head = {
       seq,
       receiptId: input.receiptId,
@@ -318,7 +342,10 @@ export class SharedReceiptCapsules implements SwarmBoardReceiptPlane {
       cvssScore: calibration.cvssScore,
       primitive: calibration.primitive,
     }
-    const capsuleJson = `${JSON.stringify(scrubLeaves({ ...head, proof: proofOf(input) }, this.secrets), null, 2)}\n`
+    // A sibling reading this capsule sees which confirmed primitives are still footholds below Critical.
+    const footholds = unescalatedFootholds(this.confirmed)
+    const capsuleBody = { ...head, unescalatedFootholds: footholds, proof: proofOf(input) }
+    const capsuleJson = `${JSON.stringify(scrubLeaves(capsuleBody, this.secrets), null, 2)}\n`
     const indexLine = JSON.stringify(
       scrubLeaves({ ...head, capsule: `${KOVO_SHARED_DIR}/${file}` }, this.secrets),
     )

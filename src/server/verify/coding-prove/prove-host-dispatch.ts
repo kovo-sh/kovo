@@ -173,7 +173,8 @@ export async function dispatchPreparedExchange(
           throw proveSendFailureOf(err, 'http')
         })
         admission = decoySent.admission
-        return recordPreparedExchange(core, state, decoy, decoySent.sent).exchangeId
+        const ledger: PreparedExchange = { ...decoy, persona: d.ledgerActor }
+        return recordPreparedExchange(core, state, ledger, decoySent.sent).exchangeId
       },
       (name, delta) => core.onCounter?.(name, delta),
     )

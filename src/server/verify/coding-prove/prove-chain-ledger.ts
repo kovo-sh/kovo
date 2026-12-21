@@ -264,7 +264,8 @@ export function bindChainValueFromHop(
       KOVO_BIND_FROM_HOP_USAGE,
     )
   }
-  const doc = hopDocumentOf(ex, bindSourceOf(rawOptions))
+  const source = bindSourceOf(rawOptions)
+  const doc = hopDocumentOf(ex, source)
   let segs: readonly string[]
   try {
     segs = parseProveJsonPath(rawPointer as string | readonly string[])
@@ -313,7 +314,7 @@ export function bindChainValueFromHop(
   }
   const handle = mintChainValueHandle(value)
   state.mints.set(handle, { handle, kind: 'chainValue', plaintext: value })
-  chain.values.push({ handle, producer: id })
+  chain.values.push({ handle, producer: id, source })
   return handle
 }
 

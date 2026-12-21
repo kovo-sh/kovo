@@ -26,15 +26,14 @@
  * escaped or CSP-blocked visit rejects).
  *
  * Caller class (c82 W2): the receipt's terminal class is the kernel class of the oracle the caller named (route kernel
- * vulnClass, else the exact id); only a browser pivot whose caller class has no browser terminal contract keeps the
+ * vulnClass, else the exact id; a universal round: its settled / candidate underlying oracles, never `universal`,
+ * `prove-chain-archetypes.ts`); only a browser pivot whose caller class has no browser terminal contract keeps the
  * pivot's own class (`xss_stored`). A kernel-confirmed composite settles the round ONLY when the kernel-verified
  * terminal class IS the caller's class: the round then confirms with a composite receipt record whose
- * `ConfirmedChainComposite` (receipt, kernel verdict and a `CompositeGradeInput` built strictly from host facts) only
- * this module can attach (`confirmedChainCompositeOf`). Grade facts: the acting principal is the terminal hop's actor
- * (a pivot: the planting hop's), personas carry their fact-log `actorTenant` and declared tier (`unauthenticated` only
- * when the broker wire record proves no credential), the terminal owner is the one distinct producer of the value the
- * terminal hop consumed (a pivot: the single trace-attested `actorPersona` viewer), and the data class is `metadata`
- * (no chain hop attests sensitive data).
+ * `ConfirmedChainComposite` (receipt, kernel verdict and a `CompositeGradeInput` built strictly from host facts by
+ * `compositeGradeOf`) only this module can attach (`confirmedChainCompositeOf`). Causal edges, chain actors (incl.
+ * host-attested `auth-handshake:*` personas), the terminal data class and the archetype are derived in
+ * `prove-chain-archetypes.ts`.
  *
  * Settlement invariants: a round without a declared chain returns the single-hop result itself (same reference); a
  * composite of another class (refusal, rejection or a confirmation of a mismatched class) or whose terminal consumed a
@@ -51,17 +50,31 @@ import {
   type HopReceipt,
   type HostTranscriptEntry,
 } from '../../composite-receipt.ts'
+import {
+  chainActorAdmissionOf,
+  chainCallerClassesOf,
+  chainCryptoEdgesOf,
+  chainValueEdgeOf,
+  compositeGradeOf,
+  isAcceptedWrite,
+  pivotHopOf,
+  type ChainCallerClass,
+  type DeclaredRoundChain,
+} from './prove-chain-archetypes.ts'
+import { chainAblationActorOf } from './prove-chain-ablation.ts'
 import { HostFactLog } from '../../host-fact-log.ts'
 import { hostSpanOf } from '../../kernel/support/host-order.ts'
 import { mintExchangeId } from '../../core/ids/custody-ids.ts'
 import type {
   AblationOutcome,
   BuildableChainEdge,
+  ChainActorAdmission,
   ChainEdge,
   ChainEdgeIntent,
   ChainSettlementOutcome,
   NotSentAblation,
   ObservedChainEdge,
+  ResolvedBrowserPivot,
 } from './prove-chain-types.ts'
 import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
@@ -69,11 +82,9 @@ import { declaredPersonaPrivilege } from './prove-persona-privilege.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
 import { chainBrowserPivotOf, type ChainBrowserPivot } from './prove-chain-ledger.ts'
-import { resolveOracleRoute, settlementOracleName } from './prove-oracle-routing.ts'
 import { resolveTerminalContract } from '../../v8-oracle-hydrate.ts'
 import { assertNever } from '../../run-status.ts'
-import type { CompositeGradeInput, CompositeHostPersona } from '../composite-grade.ts'
-import type { CvssActorTier } from '../cvss-v31.ts'
+import type { CompositeGradeInput } from '../composite-grade.ts'
 
 /** Live counter: a declared chain reached the kernel composite verifier (`.confirmed` / `.rejected.<stage>`). */
 const CHAIN_RECEIPT_SETTLED_COUNTER = 'coding_prove.chain_receipt_settled'
@@ -98,9 +109,7 @@ type ChainReceiptRefusalCode =
   | 'chain_async_pivot_trace_unrecorded'
   | 'chain_async_pivot_foreign_frame'
   | 'chain_async_pivot_viewer_undeclared'
-
-/** The declared round chain. */
-type DeclaredRoundChain = Extract<RoundState['chain'], { readonly kind: 'declared' }>
+  | 'chain_universal_class_unresolved'
 
 /** Kernel-judged composite of one round: the receipt, the kernel verdict and the host grade facts of the chain. */
 interface ChainReceiptSettlement {
@@ -125,12 +134,6 @@ export function confirmedChainCompositeOf(
   round: Readonly<Record<string, unknown>> | null,
 ): ConfirmedChainComposite | null {
   return round === null ? null : (CONFIRMED_COMPOSITE_OF_ROUND.get(round) ?? null)
-}
-
-/** The kernel class of the caller's oracle: its route's kernel vulnClass, else the (near-miss mapped) exact id. */
-function callerKernelClassOf(oracle: string): string {
-  const named = settlementOracleName(oracle)
-  return (resolveOracleRoute(named)?.kernelVulnClass ?? named).trim().toLowerCase()
 }
 
 type ChainReceiptOutcome =
@@ -166,7 +169,8 @@ function decoySwapOf(
   consumer: RecordedProveExchange,
   chainHandles: readonly string[],
 ): ReadonlyMap<string, string> | null {
-  if (decoy.seq >= consumer.seq || decoy.actorPersona !== consumer.actorPersona) return null
+  const actors = [consumer.actorPersona, chainAblationActorOf(consumer.actorPersona, false)]
+  if (decoy.seq >= consumer.seq || !actors.includes(decoy.actorPersona)) return null
   if (decoy.method !== consumer.method || decoy.usedHandles.length !== chainHandles.length)
     return null
   const decoyOrder = occurrenceOrder(rawTextOf(decoy), decoy.usedHandles)
@@ -188,7 +192,6 @@ function decoySwapOf(
 
 /** The observed edge of `intent`: its consumer exchange and the ablation outcome the round's record attests. */
 function observedEdgeOf(
-  core: ProveHostCore,
   chain: DeclaredRoundChain,
   intent: ChainEdgeIntent,
   byId: ReadonlyMap<string, RecordedProveExchange>,
@@ -215,12 +218,7 @@ function observedEdgeOf(
           exchange: mintExchangeId(paired.d.exchangeId),
           ablatedWith: ablatedWith as typeof intent.value,
         }
-      : {
-          kind: 'not_sent',
-          reason: personaInfoOf(core, consumer.actorPersona).authenticated
-            ? 'handle_unresolved'
-            : 'egress_refused',
-        }
+      : { kind: 'not_sent', reason: 'handle_unresolved' }
   return { intent, consumer: consumerId, ablation }
 }
 
@@ -239,16 +237,6 @@ function chainSettlementOf(edges: readonly ObservedChainEdge[]): ChainSettlement
 }
 
 const hopIdOf = (step: number): string => `hop${step}`
-
-/** A bound browser pivot resolved against the run fact log: its recorded trace ids and planted nonce digest. */
-interface ResolvedBrowserPivot {
-  readonly sourceStep: number
-  /** `sha256:<hex>` of the planted nonce: the correlation the projected traces carry. */
-  readonly digest: string
-  readonly origin: string
-  /** Recorded `HostBrowserTrace` ids (the bound navigations' ids) of declared viewer personas. */
-  readonly traceIds: readonly string[]
-}
 
 /** The chain's browser pivot over the run fact log: none, refused, or its recorded traces (declared viewers only). */
 function resolveBrowserPivot(
@@ -296,33 +284,6 @@ function resolveBrowserPivot(
   }
 }
 
-/** The browser hop and its `async_pivot_binding/browser_trace` edge (appended after the exchange hops). */
-function pivotHopOf(
-  pivot: ResolvedBrowserPivot,
-  step: number,
-): { readonly hop: HopReceipt; readonly edge: CausalEdgeBinding } {
-  return {
-    hop: {
-      hopId: hopIdOf(step),
-      surface: 'browser',
-      target: { origin: pivot.origin },
-      exchangeIds: [],
-      oobEventIds: [],
-      browserTraceIds: [...pivot.traceIds],
-      claimedDelta: `host-recorded armed browser navigation(s) of a distinct viewer after chain hop ${pivot.sourceStep}`,
-      producedCapabilities: [],
-      consumedCapabilities: [],
-    },
-    edge: {
-      kind: 'async_pivot_binding',
-      fromHopId: hopIdOf(pivot.sourceStep),
-      toHopId: hopIdOf(step),
-      correlationId: pivot.digest,
-      channel: 'browser_trace',
-    },
-  }
-}
-
 /**
  * The receipt of a buildable chain: digest-only value edges, decoys as the terminal's pre-chain controls; a bound
  * browser pivot appends its browser hop as the terminal.
@@ -333,6 +294,7 @@ function compositeReceiptOf(
   chain: DeclaredRoundChain,
   hopExchanges: readonly RecordedProveExchange[],
   edges: readonly BuildableChainEdge[],
+  cryptoEdges: readonly CausalEdgeBinding[],
   pivot: ResolvedBrowserPivot | null,
 ): CompositeProofReceipt {
   const hops: HopReceipt[] = hopExchanges.map((ex, step) => ({
@@ -346,14 +308,10 @@ function compositeReceiptOf(
     producedCapabilities: [],
     consumedCapabilities: [],
   }))
-  const causalEdges: CausalEdgeBinding[] = edges.map(edge => ({
-    kind: 'value_binding',
-    fromHopId: hopIdOf(chain.hops.indexOf(edge.intent.producer)),
-    toHopId: hopIdOf(edge.intent.consumerStep),
-    valueDigest: sha256Hex(state.mints.get(edge.intent.value)!.plaintext),
-    sourceExchangeId: edge.intent.producer,
-    targetExchangeId: edge.consumer,
-  }))
+  const causalEdges: CausalEdgeBinding[] = [
+    ...edges.map(edge => chainValueEdgeOf(state, chain, hopExchanges, edge)),
+    ...cryptoEdges,
+  ]
   const terminal = hopExchanges.at(-1)!
   const controls = [...new Set(edges.map(e => String(e.ablation.exchange)))]
   if (pivot !== null) {
@@ -391,14 +349,11 @@ function compositeReceiptOf(
   }
 }
 
-/** An accepted (2xx) non-GET exchange: a session-mutating write the kernel taints `cleanSession: false`. */
-const isAcceptedWrite = (ex: RecordedProveExchange): boolean =>
-  ex.method.toUpperCase() !== 'GET' && ex.status >= 200 && ex.status < 300
-
 /**
  * The composite-scoped copy of the run fact log. Taint only: the decoys become `arm: 'control'`, and every `tainted`
  * entry (decoys + accepted round writes) `cleanSession: false`; a pivot's planting hop gains its planted nonce's digest
- * (`correlations`: the host substituted that nonce into the hop's request). A re-stamped entry drops its stale
+ * (`correlations`: the host substituted that nonce into the hop's request), and a state-transition producer the entity
+ * its custodied created `Location` named (`entities`, never over an existing stamp). A re-stamped entry drops its stale
  * signature; every other entry is passed through untouched (a host stamp never attests `cleanSession: true`).
  */
 function compositeFactLogOf(
@@ -407,6 +362,7 @@ function compositeFactLogOf(
   taintedIds: ReadonlySet<string>,
   decoyIds: ReadonlySet<string>,
   correlations: ReadonlyMap<string, string>,
+  entities: ReadonlyMap<string, string>,
 ): HostFactLog {
   const transcript = runLog.toHostSignedTranscript({
     armOverrides: new Map([...decoyIds].map(id => [id, 'control' as const])),
@@ -414,125 +370,19 @@ function compositeFactLogOf(
   const entries = (transcript.entries ?? []).map((entry): HostTranscriptEntry => {
     const tainted = taintedIds.has(entry.exchangeId)
     const digest = correlations.get(entry.exchangeId)
-    if (!tainted && digest === undefined) return entry
+    const entity = entry.entityId === undefined ? entities.get(entry.exchangeId) : undefined
+    if (!tainted && digest === undefined && entity === undefined) return entry
     const { hostSignature: _stale, ...unsigned } = entry
     return {
       ...unsigned,
       ...(tainted ? { cleanSession: false } : {}),
+      ...(entity === undefined ? {} : { entityId: entity }),
       ...(digest === undefined
         ? {}
         : { correlationIds: [...new Set([...(entry.correlationIds ?? []), digest])] }),
     }
   })
   return HostFactLog.fromTranscript({ ...transcript, entries }, { runId })
-}
-
-/**
- * CVSS tier of a chain persona from its declared privilege. A declared-anonymous actor is `unauthenticated` only when
- * its recorded exchange's broker wire record proves no credential; missing provenance fails closed to `low_privilege`.
- */
-function chainActorTierOf(
-  core: ProveHostCore,
-  runLog: HostFactLog,
-  persona: string,
-  exchangeId: string | null,
-): CvssActorTier {
-  const privilege = declaredPersonaPrivilege(personaInfoOf(core, persona))
-  switch (privilege) {
-    case 'anon': {
-      const wire =
-        exchangeId === null ? undefined : runLog.getExchange(exchangeId)?.wireCredentialProvenance
-      return wire !== undefined && !wire.authenticated && wire.source === 'none'
-        ? 'unauthenticated'
-        : 'low_privilege'
-    }
-    case 'privileged':
-      return 'high_privilege'
-    case 'low':
-    case 'undeclared':
-      return 'low_privilege'
-    default:
-      return assertNever(privilege, 'chain persona privilege')
-  }
-}
-
-/** The host persona of a recorded exchange's actor: declared tier + the fact log's host-stamped `actorTenant`. */
-function exchangePersonaOf(
-  core: ProveHostCore,
-  runLog: HostFactLog,
-  ex: RecordedProveExchange,
-): CompositeHostPersona {
-  return {
-    personaId: ex.actorPersona,
-    tier: chainActorTierOf(core, runLog, ex.actorPersona, ex.exchangeId),
-    tenant: runLog.getExchange(ex.exchangeId)?.actorTenant ?? null,
-  }
-}
-
-/** The single trace-attested viewer (`HostBrowserTrace.actorPersona`) of a pivot, else `null` (none or ambiguous). */
-function pivotViewerOf(
-  core: ProveHostCore,
-  runLog: HostFactLog,
-  pivot: ResolvedBrowserPivot,
-): CompositeHostPersona | null {
-  const viewers = new Set(pivot.traceIds.map(id => runLog.getBrowserTrace(id)?.actorPersona))
-  const [only] = viewers
-  if (viewers.size !== 1 || typeof only !== 'string' || only.length === 0) return null
-  const tier = chainActorTierOf(core, runLog, only, null)
-  return { personaId: only, tier, tenant: personaInfoOf(core, only).tenant }
-}
-
-/**
- * The `gradeComposite` input of a judged chain, strictly from host facts. A value chain's acting principal is the
- * terminal hop's actor and its terminal owner the one distinct producer of a value the terminal hop consumed (several
- * distinct producers: none); a pivot's acting principal is the planting hop's actor and the trace-attested viewer is
- * both the terminal owner and the executing browser.
- */
-function compositeGradeOf(
-  core: ProveHostCore,
-  runLog: HostFactLog,
-  judged: {
-    readonly chain: DeclaredRoundChain
-    readonly hops: readonly RecordedProveExchange[]
-    readonly edges: readonly BuildableChainEdge[]
-    readonly pivot: ResolvedBrowserPivot | null
-    readonly receipt: CompositeProofReceipt
-    readonly verification: CompositeReceiptVerification
-  },
-): CompositeGradeInput {
-  const { chain, hops, pivot } = judged
-  const base = {
-    verification: judged.verification,
-    hopSurfaces: judged.receipt.hops.map(h => h.surface),
-    terminalDataClass: 'metadata' as const,
-    availability: 'none' as const,
-  }
-  if (pivot !== null) {
-    const viewer = pivotViewerOf(core, runLog, pivot)
-    return {
-      ...base,
-      terminalMethod: 'GET',
-      attacker: exchangePersonaOf(core, runLog, hops[pivot.sourceStep]!),
-      terminalOwner: viewer,
-      archetype: { kind: 'stored_markup', executingBrowser: viewer },
-    }
-  }
-  const terminal = hops.at(-1)!
-  const producers = new Map<string, RecordedProveExchange>()
-  for (const { intent } of judged.edges) {
-    const producer = hops[chain.hops.indexOf(intent.producer)]
-    if (intent.consumerStep !== hops.length - 1 || producer === undefined) continue
-    if (producer.actorPersona !== terminal.actorPersona)
-      producers.set(producer.actorPersona, producer)
-  }
-  const [owner] = producers.values()
-  return {
-    ...base,
-    terminalMethod: terminal.method,
-    attacker: exchangePersonaOf(core, runLog, terminal),
-    terminalOwner: producers.size === 1 && owner ? exchangePersonaOf(core, runLog, owner) : null,
-    archetype: { kind: 'direct' },
-  }
 }
 
 /** Settle the round's declared chain through the kernel composite verifier (refusals never reach the kernel). */
@@ -548,27 +398,30 @@ function settleDeclaredChain(
   const resolved = resolveBrowserPivot(core, state, runLog)
   if (resolved.kind === 'refused') return resolved.outcome
   const pivot = resolved.kind === 'bound' ? resolved.pivot : null
-  if (chain.edges.length === 0 && pivot === null) {
-    const detail = 'no kovo.hop carried a kovo.bindFromHop value or planted a browserExecNonce'
-    return refused('chain_edges_empty', detail)
-  }
   const byId = new Map(state.exchanges.map(ex => [ex.exchangeId, ex] as const))
   const hopExchanges = chain.hops.map(id => byId.get(id))
   if (hopExchanges.some(ex => ex === undefined))
     return refused('chain_hop_unrecorded', 'a chain hop is not a recorded exchange of the round')
   const hops = hopExchanges as RecordedProveExchange[]
-  const attackerIds = new Set<string>()
-  for (const ex of hops) {
-    const privilege = declaredPersonaPrivilege(personaInfoOf(core, ex.actorPersona))
-    if (privilege !== 'anon' && privilege !== 'low') {
-      return refused('chain_actor_privileged', `hop actor ${ex.actorPersona} is ${privilege}`)
-    }
-    if (privilege === 'low') attackerIds.add(ex.actorPersona)
+  const cryptoEdges = chainCryptoEdgesOf(runLog, hops)
+  if (chain.edges.length === 0 && pivot === null && cryptoEdges.length === 0) {
+    const detail = 'no kovo.hop carried a kovo.bindFromHop value or planted a browserExecNonce'
+    return refused('chain_edges_empty', detail)
   }
+  // A chain proves what a non-privileged actor reaches: anon, low, or a host-attested handshake persona only.
+  const admissions: ChainActorAdmission[] = []
+  for (const ex of hops) {
+    const admission = chainActorAdmissionOf(core, runLog, ex)
+    if (admission.kind === 'refused') return refused('chain_actor_privileged', admission.why)
+    admissions.push(admission)
+  }
+  const attackerIds = new Set(
+    hops.filter((_, i) => admissions[i]!.kind !== 'anon').map(ex => ex.actorPersona),
+  )
   const decoys = state.exchanges.filter(
     ex => runLog.getExchange(ex.exchangeId)?.replayAttempt === 'ablation_control',
   )
-  const observed = chain.edges.map(intent => observedEdgeOf(core, chain, intent, byId, decoys))
+  const observed = chain.edges.map(intent => observedEdgeOf(chain, intent, byId, decoys))
   if (observed.some(e => e === null))
     return refused('chain_hop_unrecorded', 'a chain edge names no recorded consumer hop')
   const settlement = chainSettlementOf(observed as ObservedChainEdge[])
@@ -579,7 +432,8 @@ function settleDeclaredChain(
         : 'no chain declared'
     return refused(settlement.code, where)
   }
-  const receipt = compositeReceiptOf(state, callerClass, chain, hops, settlement.edges, pivot)
+  const edges = settlement.edges
+  const receipt = compositeReceiptOf(state, callerClass, chain, hops, edges, cryptoEdges, pivot)
   const decoyIds = new Set(settlement.edges.map(e => String(e.ablation.exchange)))
   const taintedIds = new Set([
     ...decoyIds,
@@ -588,10 +442,25 @@ function settleDeclaredChain(
   const correlations = new Map(
     pivot === null ? [] : [[String(chain.hops[pivot.sourceStep]), pivot.digest] as const],
   )
-  const scoped = compositeFactLogOf(runLog, core.runId, taintedIds, decoyIds, correlations)
+  const hopExchange = new Map(receipt.hops.map(h => [h.hopId, String(h.exchangeIds[0])] as const))
+  const entities = new Map(
+    receipt.causalEdges.flatMap(e =>
+      e.kind === 'state_transition_binding'
+        ? [[hopExchange.get(e.fromHopId)!, e.entityId] as const]
+        : [],
+    ),
+  )
+  const scoped = compositeFactLogOf(
+    runLog,
+    core.runId,
+    taintedIds,
+    decoyIds,
+    correlations,
+    entities,
+  )
   const attackers = [...attackerIds]
   const forbidden = [...core.personaMap.values()]
-    .filter(p => !['anon', 'low'].includes(declaredPersonaPrivilege(p)))
+    .filter(p => !['anon', 'low'].includes(declaredPersonaPrivilege(p)) && !attackerIds.has(p.id))
     .map(p => p.id)
   const res = core.kernel.evaluateTerminalOracle(
     scoped,
@@ -614,11 +483,8 @@ function settleDeclaredChain(
   }
   const judged = { ...verification, confirmed: res.confirmed && verification.confirmed }
   const grade = compositeGradeOf(core, runLog, {
-    chain,
-    hops,
-    edges: settlement.edges,
-    pivot,
-    receipt,
+    ...{ state, chain, hops, edges, admissions, pivot },
+    hopSurfaces: receipt.hops.map(h => h.surface),
     verification: judged,
   })
   return { kind: 'settled', settlement: { receipt, verification: judged, grade } }
@@ -662,23 +528,71 @@ function selfGrantedTerminal(state: RoundState, receipt: CompositeProofReceipt):
   const terminal = receipt.terminalImpact.terminalExchangeId
   if (terminal === undefined) return false
   const actorOf = new Map(state.exchanges.map(ex => [ex.exchangeId, ex.actorPersona] as const))
-  return receipt.causalEdges.some(
-    e =>
-      e.kind === 'value_binding' &&
-      e.targetExchangeId === terminal &&
-      e.sourceExchangeId !== undefined &&
-      actorOf.get(e.sourceExchangeId) === actorOf.get(terminal),
-  )
+  const hopExchange = new Map(receipt.hops.map(h => [h.hopId, h.exchangeIds[0]] as const))
+  const terminalHop = receipt.terminalImpact.terminalHopId
+  return receipt.causalEdges.some(e => {
+    if (e.kind === 'async_pivot_binding' || e.toHopId !== terminalHop) return false
+    const source = e.kind === 'value_binding' ? e.sourceExchangeId : hopExchange.get(e.fromHopId)
+    return source !== undefined && actorOf.get(source) === actorOf.get(terminal)
+  })
 }
 
 const withChainHint = (r: RoundExecutionResult, line: string): RoundExecutionResult =>
   r.confirmed ? r : { ...r, hint: r.hint ? `${r.hint}\n${line}` : line }
 
+/** One caller class's judgment of the round chain (counted; only `settled` may confirm the round). */
+type ChainClassJudgment =
+  | { readonly kind: 'refused'; readonly line: string }
+  | { readonly kind: 'unsettled'; readonly line: string }
+  | { readonly kind: 'settled'; readonly settlement: ChainReceiptSettlement }
+
+/** Judge the round chain under one caller class through the kernel composite verifier. */
+function judgeChainUnder(
+  core: ProveHostCore,
+  state: RoundState,
+  chain: DeclaredRoundChain,
+  caller: ChainCallerClass,
+): ChainClassJudgment {
+  const count = (name: string) => core.onCounter?.(name, 1)
+  const { oracle, kernelClass } = caller
+  const outcome = settleDeclaredChain(core, state, chain, kernelClass)
+  if (outcome.kind === 'refused') {
+    count(`${CHAIN_RECEIPT_REFUSED_COUNTER}.${outcome.code}`)
+    return { kind: 'refused', line: `chain receipt refused: ${outcome.code} (${outcome.detail})` }
+  }
+  const { verification } = outcome.settlement
+  count(CHAIN_RECEIPT_SETTLED_COUNTER)
+  if (verification.confirmed !== true) {
+    const stage = verification.failedStage ?? 'kernel'
+    count(`${CHAIN_RECEIPT_SETTLED_COUNTER}.rejected.${stage}`)
+    return { kind: 'unsettled', line: `chain receipt rejected at ${stage}: ${verification.reason}` }
+  }
+  count(`${CHAIN_RECEIPT_SETTLED_COUNTER}.confirmed`)
+  if (verification.terminalVulnClass !== kernelClass) {
+    count(`${CHAIN_RECEIPT_SETTLED_COUNTER}.class_mismatch`)
+    const line =
+      `chain receipt kernel-confirmed as a ${verification.terminalVulnClass} composite; it does not settle ` +
+      `${oracle} (kernel class ${kernelClass}): the round verdict is the single-hop settlement of that oracle`
+    return { kind: 'unsettled', line }
+  }
+  if (selfGrantedTerminal(state, outcome.settlement.receipt)) {
+    count(`${CHAIN_RECEIPT_SETTLED_COUNTER}.self_granted`)
+    const line =
+      'chain receipt kernel-confirmed, but a value the terminal hop consumed was produced by the terminal actor ' +
+      "itself (an actor's own token or link grants nothing): it does not settle the oracle"
+    return { kind: 'unsettled', line }
+  }
+  count(`${CHAIN_RECEIPT_SETTLED_COUNTER}.oracle_settled`)
+  return { kind: 'settled', settlement: outcome.settlement }
+}
+
 /**
  * The round result after composite chain settlement. Undeclared chain / explore round: `singleHop` itself. A
- * kernel-confirmed composite whose verified terminal class IS the caller's kernel class (`oracle`) settles the round
- * as a confirmed composite; every other composite outcome (refusal, rejection, or a confirmation of another class)
- * only annotates a rejected round's hint and is counted, never confirming or un-confirming the caller's oracle.
+ * kernel-confirmed composite whose verified terminal class IS the caller's kernel class settles the round as a
+ * confirmed composite; every other composite outcome (refusal, rejection, or a confirmation of another class) only
+ * annotates a rejected round's hint and is counted, never confirming or un-confirming the caller's oracle. A universal
+ * round (`kovo-run --prove`, no oracle) is judged under its settled / candidate underlying oracles' classes (never the
+ * literal `universal`) and settles only when exactly ONE class confirms (reported as that oracle's witness).
  */
 export function settleChainReceipt(
   core: ProveHostCore,
@@ -687,41 +601,41 @@ export function settleChainReceipt(
   oracle: string,
 ): RoundExecutionResult {
   if (state.explore || state.chain.kind === 'undeclared') return singleHop
-  const callerClass = callerKernelClassOf(oracle)
-  const outcome = settleDeclaredChain(core, state, state.chain, callerClass)
-  if (outcome.kind === 'refused') {
-    core.onCounter?.(`${CHAIN_RECEIPT_REFUSED_COUNTER}.${outcome.code}`, 1)
-    return withChainHint(singleHop, `chain receipt refused: ${outcome.code} (${outcome.detail})`)
+  const chain = state.chain
+  const classes = chainCallerClassesOf(oracle, singleHop)
+  switch (classes.kind) {
+    case 'declared': {
+      const judged = judgeChainUnder(core, state, chain, classes.caller)
+      return judged.kind === 'settled'
+        ? compositeRoundResult(singleHop, judged.settlement)
+        : withChainHint(singleHop, judged.line)
+    }
+    case 'universal': {
+      const judged = classes.callers.map(c => ({ c, j: judgeChainUnder(core, state, chain, c) }))
+      const settled = judged.filter(x => x.j.kind === 'settled')
+      const only = settled.length === 1 ? settled[0]! : null
+      if (only !== null && only.j.kind === 'settled') {
+        const witness = {
+          kind: 'settled',
+          oracle: only.c.oracle,
+          candidates: classes.candidates,
+        } as const
+        return { ...compositeRoundResult(singleHop, only.j.settlement), witness }
+      }
+      if (settled.length > 1)
+        core.onCounter?.(`${CHAIN_RECEIPT_SETTLED_COUNTER}.universal_ambiguous`, 1)
+      const lines = judged.map(
+        x => `${x.c.oracle}: ${x.j.kind === 'settled' ? 'confirmed' : x.j.line}`,
+      )
+      return withChainHint(singleHop, lines.join('\n'))
+    }
+    case 'unresolved':
+      core.onCounter?.(`${CHAIN_RECEIPT_REFUSED_COUNTER}.chain_universal_class_unresolved`, 1)
+      return withChainHint(
+        singleHop,
+        `chain receipt refused: chain_universal_class_unresolved (${classes.why})`,
+      )
+    default:
+      return assertNever(classes, 'chain caller classes')
   }
-  const { verification } = outcome.settlement
-  core.onCounter?.(CHAIN_RECEIPT_SETTLED_COUNTER, 1)
-  if (verification.confirmed !== true) {
-    core.onCounter?.(
-      `${CHAIN_RECEIPT_SETTLED_COUNTER}.rejected.${verification.failedStage ?? 'kernel'}`,
-      1,
-    )
-    return withChainHint(
-      singleHop,
-      `chain receipt rejected at ${verification.failedStage ?? 'kernel'}: ${verification.reason}`,
-    )
-  }
-  core.onCounter?.(`${CHAIN_RECEIPT_SETTLED_COUNTER}.confirmed`, 1)
-  if (verification.terminalVulnClass !== callerClass) {
-    core.onCounter?.(`${CHAIN_RECEIPT_SETTLED_COUNTER}.class_mismatch`, 1)
-    return withChainHint(
-      singleHop,
-      `chain receipt kernel-confirmed as a ${verification.terminalVulnClass} composite; it does not settle ` +
-        `${oracle} (kernel class ${callerClass}): the round verdict is the single-hop settlement of that oracle`,
-    )
-  }
-  if (selfGrantedTerminal(state, outcome.settlement.receipt)) {
-    core.onCounter?.(`${CHAIN_RECEIPT_SETTLED_COUNTER}.self_granted`, 1)
-    return withChainHint(
-      singleHop,
-      'chain receipt kernel-confirmed, but a value the terminal hop consumed was produced by the terminal actor ' +
-        "itself (an actor's own token or link grants nothing): it does not settle the oracle",
-    )
-  }
-  core.onCounter?.(`${CHAIN_RECEIPT_SETTLED_COUNTER}.oracle_settled`, 1)
-  return compositeRoundResult(singleHop, outcome.settlement)
 }

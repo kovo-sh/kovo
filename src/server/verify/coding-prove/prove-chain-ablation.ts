@@ -11,8 +11,10 @@
  * `usedHandles` are the decoy handles only (no canary attribution) and it rides its own role tag, so no settlement
  * reads it as a probe / setup / anonymous arm. It shares the round's session jar, so it is never `cleanSession`.
  *
- * A hop sent as an unauthenticated persona gets no decoy (`not_sent: egress_refused`, fail closed): an anonymous decoy
- * the target denies would sit beside the probe's same-operation anonymous controls.
+ * A hop sent as an unauthenticated persona gets its decoy too (an anonymous chain consumer is ablated like any other),
+ * strictly isolated from every anonymous control: the decoy rides the hop's own persona on the wire, but the round
+ * records it under the ledger actor {@link chainAblationActorOf} (`chain_ablation:<persona>`), so no settlement that
+ * selects anonymous controls by persona ever reads a decoy the target denied as one; only chain settlement pairs it.
  */
 import { randomInt } from 'node:crypto'
 import type { AblationNotSentReason, ChainValueHandle } from './prove-chain-types.ts'
@@ -38,6 +40,15 @@ const CHAIN_ABLATION_SENT_COUNTER = 'coding_prove.chain_ablation_sent'
 const CHAIN_ABLATION_NOT_SENT_COUNTER = 'coding_prove.chain_ablation_not_sent'
 /** Role tag of the decoy exchange: no oracle mode names it, so no settlement reads the decoy as one of its arms. */
 const CHAIN_ABLATION_ROLE = 'chain_ablation'
+
+/**
+ * The round ledger actor of a chain ablation decoy of `persona`'s hop: the persona itself for an authenticated hop (its
+ * own session sent it), `chain_ablation:<persona>` for an unauthenticated one (never the anonymous persona id, so no
+ * anonymous-control selection reads the decoy).
+ */
+export function chainAblationActorOf(persona: string, authenticated: boolean): string {
+  return authenticated ? persona : `${CHAIN_ABLATION_ROLE}:${persona}`
+}
 
 /** One hop's handle-bearing request pieces (the script's raw request, before mint substitution). */
 interface ProveRawWire {
@@ -84,8 +95,13 @@ interface ChainDecoySource {
   readonly usedHandles: ReadonlySet<string>
 }
 
-/** The decoy hop: the source's raw pieces with chain handles swapped for decoy handles, resolved for the wire. */
-interface ChainDecoyWire extends ChainDecoySource, ResolvedProveWire {}
+/**
+ * The decoy hop: the source's raw pieces with chain handles swapped for decoy handles, resolved for the wire, and the
+ * round ledger actor it is recorded under ({@link chainAblationActorOf}; the wire still rides the hop's persona).
+ */
+interface ChainDecoyWire extends ChainDecoySource, ResolvedProveWire {
+  readonly ledgerActor: string
+}
 
 /**
  * Sends and records the decoy hop; settles once its exchange is recorded (the resolved value is not read: the recorded
@@ -144,7 +160,7 @@ const swapHandles = (text: string, swaps: ReadonlyMap<string, string>): string =
 export async function sendChainDecoyFirst(
   state: RoundState,
   targetOrigin: string,
-  hop: ChainDecoySource & { readonly authenticated: boolean },
+  hop: ChainDecoySource & { readonly persona: string; readonly authenticated: boolean },
   send: ChainDecoySend,
   onCounter: (name: string, delta: number) => void,
 ): Promise<void> {
@@ -156,7 +172,6 @@ export async function sendChainDecoyFirst(
   const notSent = (reason: AblationNotSentReason): void => {
     onCounter(`${CHAIN_ABLATION_NOT_SENT_COUNTER}.${reason}`, 1)
   }
-  if (!hop.authenticated) return notSent('egress_refused')
   const swaps = new Map<ChainValueHandle, ChainValueHandle>()
   for (const handle of handles) {
     const decoy = synthesizeChainDecoy(state.mints.get(handle)!.plaintext)
@@ -181,6 +196,7 @@ export async function sendChainDecoyFirst(
     await send({
       ...resolved,
       ...{ rawReq, rawHeaders, rawBody, wireBody, usedHandles: new Set(swaps.values()) },
+      ledgerActor: chainAblationActorOf(hop.persona, hop.authenticated),
     })
   } catch (err) {
     if (!(err instanceof ProveHttpTransportError)) throw err

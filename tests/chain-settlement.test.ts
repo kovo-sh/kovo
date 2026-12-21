@@ -9,8 +9,8 @@
  *       is never asked;
  *   (c) a composite failure (kernel reject, or a host refusal) never un-confirms a confirmed single-hop result;
  *   (d) the receipt never carries a capability handle and no scoped fact an injected request digest;
- *   (e) refusals before the kernel: unbound fact log, an unauthenticated consumer (no decoy: `chain_ablation_unsent`),
- *       a declared chain with no carried value;
+ *   (e) refusals before the kernel: unbound fact log, a declared chain with no carried value; an unauthenticated
+ *       consumer is ablated (isolated decoy) and judged, never settling on a value its own anonymous actor produced;
  *   (f) the host never attests `cleanSession: true`: an accepted (2xx) write hop and the decoy are tainted
  *       `cleanSession: false`, so a write-consumer chain is rejected by the kernel's clean-replay gate.
  */
@@ -317,14 +317,16 @@ describe('settleChainReceipt', () => {
     assert.equal(h.composites.length, 0)
   })
 
-  it('(e) an unauthenticated consumer has no decoy: chain_ablation_unsent before the kernel', async () => {
+  it('(e) an unauthenticated consumer is ablated and judged, never settled on its own anon-produced value', async () => {
     const h = harness('denied')
     await runChain(h, 'anonymous')
     const out = settleChainReceipt(h.core, h.state, REJECTED, ORACLE)
     assert.equal(out.confirmed, false)
-    assert.match(out.hint ?? '', /chain receipt refused: chain_ablation_unsent/)
-    assert.ok(has(h, 'coding_prove.chain_receipt_refused.chain_ablation_unsent'))
-    assert.equal(h.composites.length, 0)
+    assert.ok(
+      !has(h, 'coding_prove.chain_receipt_refused.chain_ablation_unsent'),
+      h.counters.join(','),
+    )
+    assert.equal(h.composites.length, 1)
   })
 
   it('(e) a declared chain that carried no value is refused (chain_edges_empty)', async () => {

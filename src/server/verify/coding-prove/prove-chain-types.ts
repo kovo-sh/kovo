@@ -105,3 +105,25 @@ export interface EscalationView {
   /** Full per-edge records spilled to scratch; empty when there is nothing to spill. */
   readonly spillFiles: readonly ScopedScratchPath[]
 }
+
+/**
+ * Who may act a chain hop (`prove-chain-archetypes.ts` `chainActorAdmissionOf`): a declared anonymous or low persona,
+ * or a host-attested `user.loginAs` external-flow persona (`auth-handshake:<label>`: registered by the host's own
+ * handshake this run, its broker-attested wire credential IS the credential that handshake captured). Every other
+ * actor (privileged, undeclared, an unregistered or unattested handshake id) refuses the chain before the kernel.
+ */
+export type ChainActorAdmission =
+  | { readonly kind: 'anon' }
+  | { readonly kind: 'low' }
+  | { readonly kind: 'handshake_attested'; readonly principal: string | null }
+  | { readonly kind: 'refused'; readonly why: string }
+
+/** A bound browser pivot resolved against the run fact log: its recorded trace ids and planted nonce digest. */
+export interface ResolvedBrowserPivot {
+  readonly sourceStep: number
+  /** `sha256:<hex>` of the planted nonce: the correlation the projected traces carry. */
+  readonly digest: string
+  readonly origin: string
+  /** Recorded `HostBrowserTrace` ids (the bound navigations' ids) of declared viewer personas. */
+  readonly traceIds: readonly string[]
+}

@@ -193,7 +193,7 @@ describe('decoy-first chain value ablation', () => {
     assert.deepEqual(appendChainHop(h.state, real), { step: 1, edges: 1 })
   })
 
-  test('an unauthenticated hop gets no decoy and counts the unsent ablation', async () => {
+  test('an unauthenticated hop gets its decoy, recorded under the isolated chain_ablation ledger actor', async () => {
     const h = harness()
     const chain = await boundChain(h)
     await dispatchExchange(h.core, h.state, 'anonymous', {
@@ -201,9 +201,14 @@ describe('decoy-first chain value ablation', () => {
       method: 'POST',
       json: { token: chain },
     })
-    assert.equal(h.calls.length, 2, 'issue + real only')
-    assert.equal(h.counters.get('coding_prove.chain_ablation_not_sent.egress_refused'), 1)
-    assert.equal(h.counters.get('coding_prove.chain_ablation_sent'), undefined)
+    assert.equal(h.calls.length, 3, 'issue + decoy + real')
+    assert.equal(h.counters.get('coding_prove.chain_ablation_sent'), 1)
+    assert.equal(h.counters.get('coding_prove.chain_ablation_not_sent.egress_refused'), undefined)
+    const decoyEx = h.state.exchanges.at(-2)!
+    // Never the anonymous persona id: no anonymous-control selection reads the decoy.
+    assert.equal(decoyEx.actorPersona, 'chain_ablation:anonymous')
+    assert.equal(decoyEx.roleTag, 'chain_ablation')
+    assert.equal(h.state.exchanges.at(-1)!.actorPersona, 'anonymous')
   })
 
   test('(d) host-minted secret blanking is unchanged by the decoy mints', async () => {
