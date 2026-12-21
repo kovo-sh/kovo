@@ -141,7 +141,8 @@ export async function brokerDominancePair(input: {
   if (peer === null) return { kind: 'skipped', reason: 'no_outranking_peer' }
   const done = REPLAYED.get(input.runScope) ?? new Set<string>()
   REPLAYED.set(input.runScope, done)
-  const keyOf = (pq: string): string => JSON.stringify([norm(probe.origin), norm(peer), templateOf(pq)])
+  const keyOf = (pq: string): string =>
+    JSON.stringify([norm(probe.origin), norm(peer), templateOf(pq)])
   const candidates = dominanceCandidatesOf(
     observedReads(input.roleWitnesses, probe, input.exchanges),
     probe,

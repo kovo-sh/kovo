@@ -50,6 +50,9 @@ function roundEx(
     query: {},
     rawRequestUrl: path,
     rawRequestHeaders: {},
+    rawRequestBody: undefined,
+    requestBody: undefined,
+    requestJson: undefined,
     requestHeaders: { accept: 'application/json' },
     status,
     responseHeaders: { 'content-type': 'application/json' },
@@ -107,7 +110,13 @@ async function scenario(
     responseBody: denied,
   })
   for (const [method, path] of extraDenials)
-    live(`m-${method}-${path}`, 'member', { method, pathAndQuery: path, status: 403, requestBody: '{}', responseBody: denied })
+    live(`m-${method}-${path}`, 'member', {
+      method,
+      pathAndQuery: path,
+      status: 403,
+      requestBody: '{}',
+      responseBody: denied,
+    })
   live('m-entity', 'member', { status: 403, responseBody: denied })
   live('m-me', 'member', { pathAndQuery: '/api/me', responseBody: JSON.stringify(ME) })
   const probe = roundEx('r-probe', 'member', 'PUT', SETTINGS, 200, { ok: true }, 'probe')
@@ -129,7 +138,11 @@ async function scenario(
           sent.push(req)
           const id = `peer-${sent.length}`
           const responseBody = peerStatus === 200 ? JSON.stringify(RECORD) : denied
-          live(id, req.credKey, { pathAndQuery: req.pathAndQuery, status: peerStatus, responseBody })
+          live(id, req.credKey, {
+            pathAndQuery: req.pathAndQuery,
+            status: peerStatus,
+            responseBody,
+          })
           return {
             exchangeId: id,
             origin: ORIGIN,
@@ -155,7 +168,8 @@ async function scenario(
   return { out, sent, counters }
 }
 
-const pathsOf = (sent: readonly AliveProbeRequest[]) => sent.map(r => [r.method, r.credKey, r.pathAndQuery])
+const pathsOf = (sent: readonly AliveProbeRequest[]) =>
+  sent.map(r => [r.method, r.credKey, r.pathAndQuery])
 
 test('(a) a recorded read 403 replayed as the outranking peer pairs and resolves the live premise', async () => {
   const { out, sent, counters } = await scenario(200)
@@ -178,11 +192,15 @@ test('(b) clean twin: the peer is refused too -> no pair, the premise stays unre
 })
 
 test('(c) mutating-method 403s are never replayed', async () => {
-  const writes: [string, string][] = ['PUT', 'PATCH', 'DELETE'].map(m => [m, `/api/teams/${m.toLowerCase()}`])
+  const writes: [string, string][] = ['PUT', 'PATCH', 'DELETE'].map(m => [
+    m,
+    `/api/teams/${m.toLowerCase()}`,
+  ])
   const { sent } = await scenario(403, writes)
   assert.ok(sent.every(r => r.method === 'GET'))
   const replayed = new Set(sent.map(r => r.pathAndQuery))
-  for (const path of [`${ENTITY}/archive`, ...writes.map(([, p]) => p)]) assert.ok(!replayed.has(path), path)
+  for (const path of [`${ENTITY}/archive`, ...writes.map(([, p]) => p)])
+    assert.ok(!replayed.has(path), path)
 })
 
 test("(d) the probe's own target path is never replayed", async () => {
