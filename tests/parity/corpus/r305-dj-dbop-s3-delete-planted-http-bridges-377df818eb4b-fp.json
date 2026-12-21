@@ -1,0 +1,201 @@
+{
+  "id": "r305-dj-dbop-s3-delete-planted-http-bridges-377df818eb4b-fp",
+  "side": "fp",
+  "archetype": "r305-tenancy-canary-dj-dbop-s3",
+  "description": "R3-05 independent review of DJ-DBOP S3 (planted-row HTTP bridge deletion): tenant-A's owner updates a pre-existing host-planted row in place (303 back to the row page); the PRG landing and a second read render the canary; a named third tenant is refused the row page after the write; tenant-B reads the page and gets the canary; the anonymous read bounces to /login. The mint ledger carries the host custody carrier of the planted pk (path segment 3 of the mint request). With no intervening write and no foreign sighting, this is exactly the transcript the deleted dbPlantedInPlaceHtmlReadId bridge credited at the base. After S3 the DB ownership plane alone owns planted rows: HTTP-only evidence of a pre-existing row (never fresh, no owner FK custody) must not bind, so the claim rejects (victim_object_binding_missing) on both the replay and proof-receipt routes.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-created-id-html-read.ts",
+      "src/server/kernel/oracles/tenancy-created-id.ts",
+      "src/server/kernel/support/tenancy-html-response-plane.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A carried planted-row custody handle never anchors an in-place updated HTML row over HTTP evidence alone",
+    "impact": "Another tenant can read a private record by its id.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A carried planted-row custody handle never anchors an in-place updated HTML row over HTTP evidence alone"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.setup.status == 303 and .steps.deny.status == 403), confirmed: (.steps.prb.status == 200), expected: \"rejected: victim_object_binding_missing\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "rawRequestBodies": {
+      "setup": "_method=patch&record%5Bbio%5D=kovo_tc_6d2b8f4a1c7e3905d2b4f6a8c0e1d3f5"
+    },
+    "fingerprints": {
+      "setup": "fp-owner_a",
+      "landing": "fp-owner_a",
+      "read2": "fp-owner_a",
+      "deny": "fp-third_c",
+      "prb": "fp-member_b"
+    },
+    "plantedRow": {
+      "table": "records",
+      "pk": "5",
+      "carrier": {
+        "plane": "path",
+        "index": 3,
+        "terminal": false
+      }
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ],
+      "third_c": [
+        "third_c"
+      ]
+    }
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer s3-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer s3-member-b"
+    },
+    {
+      "handle": "third_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer s3-third-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/groups/tenant-a/records/5/update",
+      "persona": "owner_a",
+      "status": 303,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "location": "/groups/tenant-a/records/5"
+      },
+      "body": "",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      }
+    },
+    {
+      "id": "landing",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/groups/tenant-a/records/5",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><p class=\"flash\">Record updated.</p><h1>Record</h1><p>kovo_tc_6d2b8f4a1c7e3905d2b4f6a8c0e1d3f5</p></body></html>"
+    },
+    {
+      "id": "read2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/groups/tenant-a/records/5",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Record</h1><p>kovo_tc_6d2b8f4a1c7e3905d2b4f6a8c0e1d3f5</p></body></html>"
+    },
+    {
+      "id": "deny",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/groups/tenant-a/records/5",
+      "persona": "third_c",
+      "status": 403,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body>Forbidden</body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/groups/tenant-a/records/5",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Record</h1><p>kovo_tc_6d2b8f4a1c7e3905d2b4f6a8c0e1d3f5</p></body></html>"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/groups/tenant-a/records/5",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "location": "/login"
+      },
+      "body": ""
+    }
+  ],
+  "source": "independent_review"
+}
