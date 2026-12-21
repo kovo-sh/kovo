@@ -104,18 +104,24 @@ export interface TappedBodySource {
   postDataBuffer?(): Buffer | null
 }
 
-/** A request that declares a body (`content-type`, or a non-zero `content-length`) on a body-bearing method. */
+/**
+ * A request that declares a body on a body-bearing method: a non-zero (or malformed) `content-length`, or a
+ * `content-type` without a `content-length`. An explicit `content-length: 0` declares an empty body even beside a
+ * `content-type` (a legitimate empty-body POST / `fetch(url, { method: 'POST', headers })`).
+ */
 function declaresBody(method: string, headers: RawCallerHeaders): boolean {
   // A replay-safe read carries no body by RFC 9110 semantics (a stray body Chromium exposes is still forwarded).
   if (isReplaySafeReadMethod(method)) return false
+  let contentType = false
+  let length: number | null = null
   for (const [name, value] of Object.entries(headers)) {
     const lower = name.toLowerCase()
-    if (lower === 'content-type' && value.trim() !== '') return true
+    if (lower === 'content-type' && value.trim() !== '') contentType = true
     // A malformed length reads as declared (fail closed): `Number('')` is 0, `Number('x')` NaN.
-    const length = Number(value.trim())
-    if (lower === 'content-length' && (Number.isNaN(length) || length > 0)) return true
+    if (lower === 'content-length') length = Number(value.trim())
   }
-  return false
+  if (length !== null) return Number.isNaN(length) || length !== 0
+  return contentType
 }
 
 /**

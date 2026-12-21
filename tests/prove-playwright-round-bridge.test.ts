@@ -276,6 +276,16 @@ describe('WireTap B4/B5 bedrock', () => {
       tappedBodyOf('GET', H({ 'content-type': 'text/plain' }), { postData: () => null }).kind,
       'none',
     )
+    // An explicit zero length declares an empty body beside a content-type; without a length it stays declared.
+    const empty = { postData: () => null }
+    const typed = { 'content-type': 'application/json' }
+    assert.equal(tappedBodyOf('POST', H({ ...typed, 'Content-Length': '0' }), empty).kind, 'none')
+    assert.equal(tappedBodyOf('POST', H(typed), empty).kind, 'unavailable')
+    assert.equal(
+      tappedBodyOf('POST', H({ ...typed, 'content-length': 'x' }), empty).kind,
+      'unavailable',
+    )
+    assert.equal(tappedBodyOf('POST', H({ 'content-length': '5' }), empty).kind, 'unavailable')
   })
 
   test('TAP: the hop event carries the very admission object quiesceOf resolved', async () => {

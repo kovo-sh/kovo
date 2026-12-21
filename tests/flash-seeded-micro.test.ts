@@ -33,12 +33,24 @@ const tempDir = (prefix: string): string => {
   return d
 }
 
-/** A warm twin: 200 to everyone except the `sid=dead` session, which is answered 401. */
-async function twin(t: TestContext): Promise<string> {
+/**
+ * A warm twin: 200 to everyone except the `sid=dead` session (401) and the `sid=denied` session (403). A `gated` twin
+ * bounces every request without a `sid=live` / `sid=home` session to `/login` (302); `sid=home` lands on `/home`.
+ */
+async function twin(t: TestContext, gated = false): Promise<string> {
   const listener = await listenDisposable(
     t,
     (req, res) => {
-      res.statusCode = (req.headers.cookie ?? '').includes('sid=dead') ? 401 : 200
+      const cookie = req.headers.cookie ?? ''
+      if (cookie.includes('sid=dead')) res.statusCode = 401
+      else if (cookie.includes('sid=denied')) res.statusCode = 403
+      else if (cookie.includes('sid=home')) {
+        res.statusCode = 302
+        res.setHeader('location', '/home')
+      } else if (gated && !cookie.includes('sid=live')) {
+        res.statusCode = 302
+        res.setHeader('location', '/login')
+      } else res.statusCode = 200
       res.end('ok')
     },
     { host: '127.0.0.1' },
@@ -157,6 +169,21 @@ describe('flash-seeded-micro real process', { concurrency: true }, () => {
     assert.equal(run.code, 3, run.stderr)
     assert.match(run.stderr, /alice=401/)
     assert.doesNotMatch(run.stderr + JSON.stringify(run.report), /sid=dead/)
+  })
+
+  it('a 403 or an anonymous login bounce is a dead session; a 3xx elsewhere is live', async t => {
+    for (const [sid, gated, code, line] of [
+      ['denied', false, 3, /alice=403/],
+      ['bounced', true, 3, /alice=302/],
+      ['home', true, 0, /alice=302/],
+      ['live', true, 0, /alice=200/],
+    ] as const) {
+      const [origin, clean] = [await twin(t, gated), await twin(t, gated)]
+      const { cli } = stubCli(clean, 0)
+      const run = await runMicro(t, microArgs({ origin, clean, cli, sid }))
+      assert.equal(run.code, code, `${sid}: ${run.stderr}`)
+      assert.match(run.stderr, line)
+    }
   })
 
   it('a confirmed finding on the clean twin is a false positive: exit 1', async t => {

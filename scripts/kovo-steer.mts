@@ -303,11 +303,17 @@ export function listSteers(stream: string, auditPath: string, ports: SteerPorts)
       const inbox = existsSync(f.inboxPath) ? readFileSync(f.inboxPath, 'utf8') : ''
       status = inboxDeliveryStatus(inbox, readCursor(f.inboxPath))
     } else {
-      const cmd = `cat ${shellQuote(cursorPathFor(f.inboxPath))} 2>/dev/null; echo; cat ${shellQuote(f.inboxPath)} 2>/dev/null; true`
+      // A NUL separates the cursor (written with its own trailing newline) from the inbox bytes, so the inbox text
+      // keeps its exact byte offsets (an `echo` separator shifted them by one: the last delivered steer read pending).
+      const cmd = `cat ${shellQuote(cursorPathFor(f.inboxPath))} 2>/dev/null; printf '\\000'; cat ${shellQuote(f.inboxPath)} 2>/dev/null; true`
       const out = ssh(sshHostOf(f, ports.env), cmd, '', ports)
-      const nl = out.indexOf('\n')
-      const cursor = Number(out.slice(0, nl).trim() || '0')
-      status = inboxDeliveryStatus(out.slice(nl + 1), Number.isSafeInteger(cursor) ? cursor : 0)
+      const sep = out.indexOf('\0')
+      if (sep < 0) throw new Error(`kovo-steer: remote inbox listing has no cursor separator`)
+      const cursorText = out.slice(0, sep).trim()
+      const cursor = Number(cursorText || '0')
+      if (!Number.isSafeInteger(cursor) || cursor < 0)
+        throw new Error(`kovo-steer: corrupt remote cursor ${JSON.stringify(cursorText)}`)
+      status = inboxDeliveryStatus(out.slice(sep + 1), cursor)
     }
   }
   return records.map(r => ({ ...r, delivery: status.get(r.id) ?? 'unknown' }))
