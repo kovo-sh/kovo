@@ -128,7 +128,7 @@ const REDIRECTED_VISIT_HINT =
   BROWSER_EXEC_HINT
 
 /**
- * Host guidance appended to the kernel's relayed `xss_no_sink_witness` reason: nothing on the probe page called the
+ * Host guidance appended to the kernel's relayed `binding_not_invoked` reason: nothing on the probe page called the
  * binding, so either the variant input never contained the executing call or the target neutralised it.
  */
 const SINK_WITNESS_HINT =
@@ -139,7 +139,7 @@ const SINK_WITNESS_HINT =
   'check the other views that render the field.'
 
 /**
- * `xss_no_sink_witness` on a probe page whose own global shadowed the short alias: the host voided every alias call,
+ * `binding_not_invoked` on a probe page whose own global shadowed the short alias: the host voided every alias call,
  * so "never called" would be false whenever `voidedCalls > 0` (the variant input DID execute). Steer to the long binding.
  */
 function shadowedAliasHint(voidedCalls: number): string {
@@ -189,8 +189,13 @@ function kernelReasonHint(reason: string, probe: BrowserAttestationRecord): stri
   const alias = probe.shortAlias
   const next =
     alias.status === 'collided' ? shadowedAliasHint(alias.voidedCalls) : SINK_WITNESS_HINT
-  return `${next}${subresourceFacts(probe)}`
+  // Host-computed raw reflection: the nonce reached the probe page's live markup, yet nothing executed it.
+  const raw = probe.renderedMarkupCarriesNonce ? `${RAW_REFLECTION_FACT} ` : ''
+  return `${raw}${next}${subresourceFacts(probe)}`
 }
+
+const RAW_REFLECTION_FACT =
+  'rawReflection: the armed nonce rendered in the probe page live markup, but no executing context called the binding.'
 
 /** Mint the round's `browser_exec` sink nonce: 32 base64url chars (192 bits) under a substitution handle. */
 export function mintBrowserExecNonce(

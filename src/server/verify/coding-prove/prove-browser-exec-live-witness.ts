@@ -13,7 +13,7 @@
  * is chosen; else a tainted executing lease rejects before the kernel (`browser_exec_live_witness_self_tainted`:
  * a `page.route`, a nonce-carrying URL path / query / fragment, or a nonce-carrying typed value could have delivered
  * the nonce); else a same-principal executing lease reaches the untouched kernel, which rejects it
- * (`xss_stored_same_context` / `xss_stored_self_render`). The clean twin is the host's pre-write render of the same
+ * (`frame_is_writer_self_render`). The clean twin is the host's pre-write render of the same
  * document by the same viewer (`capturePrewriteTwins`), never a script-supplied URL.
  */
 import type { LiveNavCustody } from '../../boundary/browser/scoped-browser-live-page-types.ts'

@@ -17,6 +17,7 @@ import type {
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import type { ProveBrowserPort } from '../src/server/verify/coding-prove/prove-browser.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
+import { sealedLoad, sealedProveRun } from './helpers/browser-exec-causal-host.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { unexpectedRuntimeLivePage } from './helpers/live-page-test-fakes.ts'
 
@@ -47,6 +48,7 @@ function app() {
     }
     return { status: 404, headers: {}, body: '' }
   }
+  const run = sealedProveRun(send)
   const result = (persona: string, url: string, armed: string | undefined) => {
     const html = render(persona, url)
     const calls = [...html.matchAll(/__kovoAttestExecution\("([^"]*)"\)/g)].map(m => m[1])
@@ -87,7 +89,7 @@ function app() {
                     ]
                   : [],
             },
-      documentLoad: { url, finalUrl: url, status: 200, hops: [{ url, status: 200 }] },
+      documentLoad: sealedLoad(url, run.sealLoad(persona, url, 200, html)),
     }
     return out
   }
@@ -108,14 +110,14 @@ function app() {
     },
   }
   const host = createCodingProveHost({
-    ...proveHostTestPorts(),
+    ...proveHostTestPorts(run.evidence),
     runId: 'browser-session-set-input-files',
     targetOrigin: ORIGIN,
     personas: attestedPersonas([
       { id: 'alice', tenant: 't-a', role: 'member', authenticated: true, routingHeaders: {} },
       { id: 'bob', tenant: 't-a', role: 'member', authenticated: true, routingHeaders: {} },
     ]),
-    send,
+    send: run.send,
     browserPort: {
       kind: 'bound',
       forRound: () => browser,
@@ -210,9 +212,9 @@ describe('kovo.browser.session setInputFiles step (C107 W1)', () => {
       oracle: 'xss_stored',
       script: `
         const n = kovo.mint('browserExecNonce')
+        await kovo.browser.visit('bob', '/posts/1001', { attestationNonce: n, role: 'control' })
         const id = (await (await kovo.http('alice', '/posts', { method: 'POST', json: { text: ${PAYLOAD} } })).json()).id
-        await kovo.browser.visit('bob', '/posts/' + id, { attestationNonce: n, role: 'probe' })
-        await kovo.browser.visit('bob', '/posts/1001', { attestationNonce: n, role: 'control' })`,
+        await kovo.browser.visit('bob', '/posts/' + id, { attestationNonce: n, role: 'probe' })`,
     })
     assert.equal(out.confirmed, true, JSON.stringify(out))
   })

@@ -12,11 +12,16 @@ import type {
   WireBindingHmac,
   WireCredentialAtom,
 } from '../../src/server/core/ports/kernel-host-ports.ts'
+import { bindRecordedExchangeId } from '../../src/server/boundary/browser/wire-tap-document-load.ts'
+import type { BrokerExchangeResult } from '../../src/server/boundary/transport/broker.ts'
 import type { RawFactExchangeInput } from '../../src/server/kernel/fact-graph/types.ts'
 import { createKernel } from '../../src/server/kernel/index.ts'
 import type { BrowserExecHost } from '../../src/server/verify/coding-prove/prove-browser-exec-settlement.ts'
 import { sealedDocumentLoadOf } from '../../src/server/verify/coding-prove/prove-causal-browser-exec-producer.ts'
+import type { CodingProveHostOptions } from '../../src/server/verify/coding-prove/prove-host-core.ts'
+import { bindRecordedEvidence } from '../../src/server/verify/coding-prove/prove-host-ports.ts'
 import type { BrowserAttestationRecord } from '../../src/server/verify/coding-prove/prove-round-state.ts'
+import { createHostFactLog } from '../../src/server/verify/coding-prove/support/host-tenancy-helpers.ts'
 
 const hmac = (v: string) => `hmac-${v}` as WireBindingHmac
 
@@ -25,6 +30,10 @@ export function testWireAuthCustody(
   credential: string | null,
   persona: string | null,
 ): RawFactExchangeInput['wireAuthCustody'] {
+  return { kind: 'projected', custody: brokerCustodyOf(credential, persona) }
+}
+
+function brokerCustodyOf(credential: string | null, persona: string | null): HostWireAuthCustody {
   const atoms: WireCredentialAtom[] =
     credential === null ? [] : [{ carrier: 'cookie', name: 'sid', valueHmac: hmac(credential) }]
   const custody: HostWireAuthCustody = {
@@ -36,7 +45,7 @@ export function testWireAuthCustody(
         ? { kind: 'unbound' }
         : { kind: 'persona', personaHandle: persona, atomHmacs: atoms.map(a => a.valueHmac) },
   }
-  return { kind: 'projected', custody }
+  return custody
 }
 
 type Row = Omit<RawFactExchangeInput, 'seq'>
@@ -107,4 +116,92 @@ export function browserExecTestHost(
 /** A navigation's sealed WireTap document load (test fill): one served hop under its fact-log exchange id. */
 export function sealedLoad(url: string, exchangeId: string, status = 200) {
   return { url, finalUrl: url, status, hops: [{ url, status, exchangeId }] } as const
+}
+
+type ProveSend = CodingProveHostOptions['send']
+
+/**
+ * A real prove host's sealed run fact log (test fill of the broker WireTap): every `kovo.http` hop the wrapped `send`
+ * makes and every browser top-level document load `sealDocument` is handed is recorded with its actor's projected
+ * wire-auth custody (`credentialOf`) under a strictly increasing host-ms window, and the document's exchange id is bound
+ * so `documentLoadOf` seals its hop. Spread `evidence` into `proveHostTestPorts` and pass `send` to the host.
+ */
+export function sealedProveRun(
+  inner: ProveSend,
+  credentialOf: (persona: string) => string | null = p => `fp-${p}`,
+) {
+  const factLog = createHostFactLog()
+  let n = 0
+  let clock = 0
+  const record = (
+    persona: string | null,
+    hop: {
+      readonly method: string
+      readonly url: URL
+      readonly status: number
+      readonly requestHeaders: Readonly<Record<string, string>>
+      readonly body: string | null
+      readonly responseHeaders: Readonly<Record<string, string>>
+      readonly responseBody: string
+    },
+  ): string => {
+    const exchangeId = `wire:${++n}`
+    const startedAt = (clock = Math.max(Date.now(), clock + 1))
+    const endedAt = (clock = startedAt + 1)
+    const credential = persona === null ? null : credentialOf(persona)
+    factLog.recordExchange({
+      exchangeId,
+      method: hop.method.toUpperCase(),
+      url: hop.url.href,
+      origin: hop.url.origin,
+      pathAndQuery: `${hop.url.pathname}${hop.url.search}`,
+      status: hop.status,
+      requestHeaders: { ...hop.requestHeaders },
+      rawRequestBody: hop.body,
+      responseHeaders: { ...hop.responseHeaders },
+      rawResponseBody: hop.responseBody,
+      actor: persona,
+      wireAuthCustody: brokerCustodyOf(credential, persona),
+      startedAt,
+      endedAt,
+    })
+    return exchangeId
+  }
+  const send: ProveSend = async (persona, req, signal, custody) => {
+    const res = await inner(persona, req, signal, custody)
+    const body = typeof res.body === 'string' ? res.body : ''
+    const id = record(persona, {
+      method: req.method,
+      url: new URL(req.url),
+      status: res.status,
+      requestHeaders: req.headers,
+      body: typeof req.body === 'string' ? req.body : null,
+      responseHeaders: res.headers,
+      responseBody: body,
+    })
+    return { ...res, headers: { ...res.headers, 'x-kovo-exchange-id': id } }
+  }
+  const recording = bindRecordedEvidence(factLog, send)
+  /** Seal one browser top-level document GET of `url` by `persona` (its served HTML); returns its exchange id. */
+  const sealLoad = (persona: string | null, url: string, status: number, html: string): string =>
+    record(persona, {
+      method: 'GET',
+      url: new URL(url),
+      status,
+      requestHeaders: { accept: 'text/html' },
+      body: null,
+      responseHeaders: { 'content-type': 'text/html; charset=utf-8' },
+      responseBody: html,
+    })
+  return {
+    factLog,
+    evidence: recording.evidence,
+    send: recording.send,
+    sealLoad,
+    /** Seal one browser top-level document GET the persona's visit made (its served HTML body). */
+    sealDocument: (exchange: BrokerExchangeResult, persona: string | null, html: string): void => {
+      const url = `${exchange.origin}${exchange.pathAndQuery}`
+      bindRecordedExchangeId(exchange, sealLoad(persona, url, exchange.status, html))
+    },
+  }
 }

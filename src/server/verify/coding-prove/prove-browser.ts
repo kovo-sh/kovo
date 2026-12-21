@@ -89,7 +89,7 @@ export interface ProveBrowserVisitOptions {
 /**
  * One armed navigation as `kovo.browser` hands it to round custody: the attestation record plus the visit's passive
  * subresource gate facts (`null` when the port reported none), which the `browser_exec` settlement's
- * `xss_no_sink_witness` diagnostics name.
+ * `binding_not_invoked` diagnostics name.
  */
 export type ProveBrowserNavigation = Omit<BrowserAttestationRecord, 'navigationId'> & {
   readonly subresources: RuntimeBrowserSubresources | null

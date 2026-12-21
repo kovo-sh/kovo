@@ -27,6 +27,7 @@ import {
 } from '../src/server/boundary/browser/wire-tap-document-load.ts'
 import type { RuntimeHttpRequest } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
+import { sealedProveRun } from './helpers/browser-exec-causal-host.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { unexpectedHandleLivePage } from './helpers/live-page-test-fakes.ts'
 
@@ -88,7 +89,7 @@ const documentExchange = (origin: string, pathAndQuery: string, status: number) 
   return e
 }
 
-function driver(): BrowserHandle {
+function driver(run: ReturnType<typeof sealedProveRun>): BrowserHandle {
   const visitPage = async (req: BrowserVisitRequest, grant: Grant, signal: AbortSignal) => {
     if (!grant.canRead(req.origin)) throw new Error('driver: grant denied origin')
     const page = await fetch(`${req.origin}${req.pathAndQuery}`, { signal })
@@ -97,6 +98,7 @@ function driver(): BrowserHandle {
     const ok = calls.filter(n => n === req.attestationNonce).length
     const start = new URL(req.pathAndQuery, req.origin)
     const exchanges = [documentExchange(req.origin, req.pathAndQuery, page.status)]
+    run.sealDocument(exchanges[0]!, req.persona ?? null, html)
     const result: BrowserVisitResult = {
       origin: req.origin,
       finalUrl: page.url,
@@ -157,33 +159,34 @@ function driver(): BrowserHandle {
 }
 
 function host() {
+  const run = sealedProveRun(async (_persona: string, req: RuntimeHttpRequest, signal: AbortSignal) => {
+    const res = await fetch(new URL(req.url, origin), {
+      method: req.method,
+      headers: { ...req.headers },
+      ...(req.body !== undefined ? { body: req.body } : {}),
+      redirect: 'manual',
+      signal,
+    })
+    return {
+      status: res.status,
+      headers: Object.fromEntries(res.headers),
+      body: await res.text(),
+    }
+  })
   const port = createBrowserPort({
-    openBrowser: async () => ({ browser: driver(), close: async () => undefined }),
+    openBrowser: async () => ({ browser: driver(run), close: async () => undefined }),
   })
   const grant = { canRead: () => true, audit: () => undefined, secrets: [] } as unknown as Grant
   const runtime = bindScopedBrowserGrant({ port, grant, allowedOrigins: [origin] })
   return createCodingProveHost({
-    ...proveHostTestPorts(),
+    ...proveHostTestPorts(run.evidence),
     runId: 'da2-browser-exec-wiring',
     targetOrigin: origin,
     personas: attestedPersonas([
       { id: 'alice', tenant: 't-a', role: 'member', authenticated: true, routingHeaders: {} },
       { id: 'bob', tenant: 't-a', role: 'member', authenticated: true, routingHeaders: {} },
     ]),
-    send: async (_persona: string, req: RuntimeHttpRequest, signal: AbortSignal) => {
-      const res = await fetch(new URL(req.url, origin), {
-        method: req.method,
-        headers: { ...req.headers },
-        ...(req.body !== undefined ? { body: req.body } : {}),
-        redirect: 'manual',
-        signal,
-      })
-      return {
-        status: res.status,
-        headers: Object.fromEntries(res.headers),
-        body: await res.text(),
-      }
-    },
+    send: run.send,
     browserPort: {
       kind: 'bound',
       forRound: () => runtime,
@@ -193,16 +196,19 @@ function host() {
   })
 }
 
-/** Stored-XSS proof: alice plants the minted handle; the viewer visits it (probe) and a benign comment (clean twin). */
+/**
+ * Stored-XSS proof: the viewer visits a benign comment (clean twin) BEFORE alice plants the minted handle, then visits
+ * the planted comment (probe).
+ */
 const storedXssScript = (nonce: string, viewer = 'bob') => `
   const n = ${nonce}
+  const benign = await kovo.http('alice', '/comments', { method: 'POST', json: { text: 'plain benign comment' } })
+  await kovo.browser.visit('${viewer}', '/comments/' + (await benign.json()).id, { attestationNonce: n, role: 'control' })
   const planted = await kovo.http('alice', '/comments', {
     method: 'POST',
     json: { text: '<script>${BINDING}("' + n + '")</script>' },
   })
   await kovo.browser.visit('${viewer}', '/comments/' + (await planted.json()).id, { attestationNonce: n, role: 'probe' })
-  const benign = await kovo.http('alice', '/comments', { method: 'POST', json: { text: 'plain benign comment' } })
-  await kovo.browser.visit('${viewer}', '/comments/' + (await benign.json()).id, { attestationNonce: n, role: 'control' })
 `
 const HOST_MINTED = "kovo.mint('browserExecNonce')"
 
@@ -222,7 +228,7 @@ describe('browser_exec wiring: kovo.mint(browserExecNonce) + kovo.browser role -
     })
     assert.equal(fp.confirmed, false, JSON.stringify(fp))
     // The kernel itself rejects: the planted payload never executed, so no isolated-binding witness exists.
-    assert.equal(fp.reasonCode, 'xss_no_sink_witness', JSON.stringify(fp))
+    assert.equal(fp.reasonCode, 'binding_not_invoked', JSON.stringify(fp))
   })
 
   it('rejects the writer rendering its own stored content (self-render, 0 FP)', async () => {
@@ -232,7 +238,7 @@ describe('browser_exec wiring: kovo.mint(browserExecNonce) + kovo.browser role -
       script: storedXssScript(HOST_MINTED, 'alice'),
     })
     assert.equal(self.confirmed, false)
-    assert.match(String(self.reasonCode), /xss_stored_self_render/)
+    assert.match(String(self.reasonCode), /frame_is_writer_self_render/)
   })
 
   it('rejects a script-made (forged) nonce even when the page executes it', async () => {

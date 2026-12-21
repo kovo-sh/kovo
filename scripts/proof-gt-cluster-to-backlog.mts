@@ -127,7 +127,7 @@ const MODULE_BY_REASON: Readonly<Record<string, { module: string; mechanism: str
     module: 'src/server/verify/coding-prove/prove-rbac-settlement.ts',
     mechanism: 'RBAC role-restriction premise',
   },
-  xss_no_sink_witness: {
+  binding_not_invoked: {
     module: 'src/server/verify/coding-prove/prove-browser-exec-settlement.ts',
     mechanism: 'browser execution sink witness',
   },

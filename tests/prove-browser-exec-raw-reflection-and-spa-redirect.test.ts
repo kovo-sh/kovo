@@ -30,6 +30,7 @@ import {
 } from '../src/server/boundary/browser/wire-tap-document-load.ts'
 import type { RuntimeHttpRequest } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
+import { sealedProveRun } from './helpers/browser-exec-causal-host.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { unexpectedHandleLivePage } from './helpers/live-page-test-fakes.ts'
 
@@ -86,7 +87,7 @@ const bindingCalls = (html: string): string[] =>
   [...html.matchAll(/<script>__kovoAttestExecution\("([^"]*)"\)<\/script>/g)].map(m => m[1] ?? '')
 
 /** Loopback browser: `/spa/<id>` is client-side routed (pushState) to `/comments/<id>`; 302s are followed. */
-function driver(): BrowserHandle {
+function driver(run: ReturnType<typeof sealedProveRun>): BrowserHandle {
   const visitPage = async (req: BrowserVisitRequest, grant: Grant, signal: AbortSignal) => {
     if (!grant.canRead(req.origin)) throw new Error('driver: grant denied origin')
     const start = new URL(req.pathAndQuery, req.origin)
@@ -123,6 +124,12 @@ function driver(): BrowserHandle {
       }
     }
     const html = await page.text()
+    // Seal every brokered document hop: the rendered document serves `html`, a 3xx hop / pushState shell its own.
+    const shell = '<!doctype html><html><body><div id="app"></div></body></html>'
+    exchanges.forEach((e, i) => {
+      const last = i === exchanges.length - 1 && routed === start.pathname
+      run.sealDocument(e, req.persona ?? null, last ? html : e.status < 300 ? shell : '')
+    })
     const calls = req.attestationNonce ? bindingCalls(html) : []
     const ok = calls.filter(n => n === req.attestationNonce).length
     const frameUrl = frameOverride === null ? page.url : new URL(frameOverride, origin).href
@@ -185,33 +192,34 @@ function driver(): BrowserHandle {
 }
 
 function host() {
+  const run = sealedProveRun(async (_persona: string, req: RuntimeHttpRequest, signal: AbortSignal) => {
+    const res = await fetch(new URL(req.url, origin), {
+      method: req.method,
+      headers: { ...req.headers },
+      ...(req.body !== undefined ? { body: req.body } : {}),
+      redirect: 'manual',
+      signal,
+    })
+    return {
+      status: res.status,
+      headers: Object.fromEntries(res.headers),
+      body: await res.text(),
+    }
+  })
   const port = createBrowserPort({
-    openBrowser: async () => ({ browser: driver(), close: async () => undefined }),
+    openBrowser: async () => ({ browser: driver(run), close: async () => undefined }),
   })
   const grant = { canRead: () => true, audit: () => undefined, secrets: [] } as unknown as Grant
   const runtime = bindScopedBrowserGrant({ port, grant, allowedOrigins: [origin] })
   return createCodingProveHost({
-    ...proveHostTestPorts(),
+    ...proveHostTestPorts(run.evidence),
     runId: 'browser-exec-raw-reflection-spa',
     targetOrigin: origin,
     personas: attestedPersonas([
       { id: 'alice', tenant: 't-a', role: 'member', authenticated: true, routingHeaders: {} },
       { id: 'bob', tenant: 't-a', role: 'member', authenticated: true, routingHeaders: {} },
     ]),
-    send: async (_persona: string, req: RuntimeHttpRequest, signal: AbortSignal) => {
-      const res = await fetch(new URL(req.url, origin), {
-        method: req.method,
-        headers: { ...req.headers },
-        ...(req.body !== undefined ? { body: req.body } : {}),
-        redirect: 'manual',
-        signal,
-      })
-      return {
-        status: res.status,
-        headers: Object.fromEntries(res.headers),
-        body: await res.text(),
-      }
-    },
+    send: run.send,
     browserPort: {
       kind: 'bound',
       forRound: () => runtime,
@@ -221,12 +229,17 @@ function host() {
   })
 }
 
-/** alice stores `payload` (built from the minted nonce `n`) plus a benign comment. */
-const plant = (payload: string): string => `
+/**
+ * alice stores a benign comment that bob renders under `start` (the clean twin) BEFORE alice stores `payload` (built
+ * from the minted nonce `n`), which bob then renders (the probe).
+ */
+const round = (payload: string, start: string): string => `
   const n = kovo.mint('browserExecNonce')
   const payload = ${payload}
-  const planted = (await (await kovo.http('alice', '/comments', { method: 'POST', json: { text: payload } })).json()).id
   const benign = (await (await kovo.http('alice', '/comments', { method: 'POST', json: { text: 'plain benign comment' } })).json()).id
+  await kovo.browser.visit('bob', '${start}' + benign, { attestationNonce: n, role: 'control' })
+  const planted = (await (await kovo.http('alice', '/comments', { method: 'POST', json: { text: payload } })).json()).id
+  await kovo.browser.visit('bob', '${start}' + planted, { attestationNonce: n, role: 'probe' })
 `
 const EXECUTING = `'<script>${BINDING}("' + n + '")</script>'`
 /** Live markup carrying the nonce that never calls the sink binding. */
@@ -235,31 +248,28 @@ const INERT = `'<b data-n="' + n + '"></b>'`
 const prove = (script: string) => host().runProofScript({ oracle: 'xss_stored', script })
 
 describe('browser_exec raw reflection is a host-computed fact', () => {
-  const visits = (start: string) => `
-    await kovo.browser.visit('bob', '${start}' + planted, { attestationNonce: n, role: 'probe' })
-    await kovo.browser.visit('bob', '${start}' + benign, { attestationNonce: n, role: 'control' })`
 
-  it('payload in live markup without a sink call -> xss_raw_reflection_only', async () => {
+  it('payload in live markup without a sink call -> binding_not_invoked naming the raw reflection', async () => {
     twin = 'vulnerable'
     frameOverride = null
-    const out = await prove(`${plant(INERT)}${visits('/comments/')}`)
+    const out = await prove(round(INERT, '/comments/'))
     assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.equal(out.reasonCode, 'xss_raw_reflection_only', JSON.stringify(out))
+    assert.equal(out.reasonCode, 'binding_not_invoked', JSON.stringify(out))
+    assert.match(String(out.hint), /^[^\n]*rawReflection: /)
   })
 
-  it('the same payload escaped into a text node stays xss_no_sink_witness (no live markup)', async () => {
+  it('the same payload escaped into a text node stays binding_not_invoked (no live markup)', async () => {
     twin = 'clean'
     frameOverride = null
-    const out = await prove(`${plant(INERT)}${visits('/comments/')}`)
+    const out = await prove(round(INERT, '/comments/'))
     assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.equal(out.reasonCode, 'xss_no_sink_witness', JSON.stringify(out))
+    assert.equal(out.reasonCode, 'binding_not_invoked', JSON.stringify(out))
+    assert.doesNotMatch(String(out.hint), /rawReflection/)
   })
 })
 
 describe('single-visit redirect attributes the executing page to the attesting frame / final URL', () => {
-  const twinVisits = (start: string) => `${plant(EXECUTING)}
-      await kovo.browser.visit('bob', '${start}' + planted, { attestationNonce: n, role: 'probe' })
-      await kovo.browser.visit('bob', '${start}' + benign, { attestationNonce: n, role: 'control' })`
+  const twinVisits = (start: string) => round(EXECUTING, start)
 
   it('server 302: confirms on the vulnerable twin, never on the escaping clean twin (0 FP)', async () => {
     frameOverride = null
@@ -269,30 +279,28 @@ describe('single-visit redirect attributes the executing page to the attesting f
     twin = 'clean'
     const fp = await prove(twinVisits('/go/'))
     assert.equal(fp.confirmed, false, JSON.stringify(fp))
-    assert.equal(fp.reasonCode, 'xss_no_sink_witness', JSON.stringify(fp))
+    assert.equal(fp.reasonCode, 'binding_not_invoked', JSON.stringify(fp))
   })
 
-  // C55-K5 known FN: the twin's WireTap document is the `/spa/` shell, a different page template than the routed
+  // C55-K5 known FN: the probe's WireTap document is the `/spa/` shell, a different page than the routed
   // frame the payload executed in, so a pushState-routed visit fails closed (never unattributed, never confirmed).
-  it('client-side router: fails closed on the C55-K5 twin-document gate, never confirms on the clean twin', async () => {
+  it('client-side router: fails closed on the C55-K5 executing-frame gate, never confirms on the clean twin', async () => {
     frameOverride = null
     twin = 'vulnerable'
     const fn = await prove(twinVisits('/spa/'))
     assert.equal(fn.confirmed, false, JSON.stringify(fn))
-    assert.equal(fn.reasonCode, 'xss_clean_twin_document_mismatch', JSON.stringify(fn))
+    assert.equal(fn.reasonCode, 'executing_frame_off_page', JSON.stringify(fn))
     twin = 'clean'
     const fp = await prove(twinVisits('/spa/'))
     assert.equal(fp.confirmed, false, JSON.stringify(fp))
-    assert.equal(fp.reasonCode, 'xss_no_sink_witness', JSON.stringify(fp))
+    assert.equal(fp.reasonCode, 'binding_not_invoked', JSON.stringify(fp))
   })
 
   it('an attesting frame on neither visited page fails closed with a visit hint, not a steps hint', async () => {
     twin = 'vulnerable'
     frameOverride = '/elsewhere'
     try {
-      const out = await prove(`${plant(EXECUTING)}
-        await kovo.browser.visit('bob', '/spa/' + planted, { attestationNonce: n, role: 'probe' })
-        await kovo.browser.visit('bob', '/spa/' + benign, { attestationNonce: n, role: 'control' })`)
+      const out = await prove(round(EXECUTING, '/spa/'))
       assert.equal(out.confirmed, false, JSON.stringify(out))
       assert.match(String(out.reasonCode), /browser_exec_executing_page_unattributed/)
       const text = JSON.stringify(out)

@@ -49,7 +49,6 @@ const AUDITED_ABSENCE_REFUTATIONS: Readonly<Record<string, Audit>> = {
   'tenancy.canary_absent_after_read': 'observed_absence',
   'xff-ratelimit.missing_ratelimit_policy_quota': 'observed_absence',
   // Caller / script declaration or citation gap (never target evidence visibility).
-  'browser.xss_stored_missing_write': 'declaration_gap',
   'identity-binding.binding_missing': 'declaration_gap',
   'identity-binding.self_read_missing': 'declaration_gap',
   'rbac.readback_marker_missing_or_weak': 'declaration_gap',
@@ -67,9 +66,6 @@ const AUDITED_ABSENCE_REFUTATIONS: Readonly<Record<string, Audit>> = {
   'shared.redeem_missing_artifact': 'no_emitter',
   // At least one emission folds an unobserved / unrecorded reading into the refuted code; out of this lease, each is a
   // follow-up split stream (plan file). Ratchet: this list may only shrink.
-  'browser.xss_clean_twin_binding_absent': 'pending_split',
-  'browser.xss_probe_binding_absent': 'pending_split',
-  'browser.xss_stored_persona_missing': 'pending_split',
   'compute-expr.inert_control_missing': 'pending_split',
   'conservation.conservation_leaf_missing_or_non_numeric': 'pending_split',
   'file-boundary.sentinel_absent_from_variant': 'pending_split',

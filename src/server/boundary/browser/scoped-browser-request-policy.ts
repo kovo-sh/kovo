@@ -520,7 +520,7 @@ export interface PassiveSubresourceReference {
   readonly integrity: string | null
 }
 
-/** Host facts of one visit's passive subresource gate (`xss_no_sink_witness` diagnostics). */
+/** Host facts of one visit's passive subresource gate (`binding_not_invoked` diagnostics). */
 export type PassiveSubresourceReport = RuntimeBrowserSubresources
 
 /** Absolute fragment-free http(s) href of an attribute URL, or `null`. */

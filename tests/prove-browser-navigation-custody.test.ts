@@ -28,6 +28,7 @@ import {
 } from '../src/server/boundary/browser/wire-tap-document-load.ts'
 import type { RuntimeHttpRequest } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
+import { sealedProveRun } from './helpers/browser-exec-causal-host.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { unexpectedHandleLivePage } from './helpers/live-page-test-fakes.ts'
 
@@ -105,7 +106,7 @@ const documentExchange = (
   return e
 }
 
-function driver(): BrowserHandle {
+function driver(run: ReturnType<typeof sealedProveRun>): BrowserHandle {
   const visitPage = async (req: BrowserVisitRequest, grant: Grant, signal: AbortSignal) => {
     if (!grant.canRead(req.origin)) throw new Error('driver: grant denied origin')
     let at = new URL(req.pathAndQuery, req.origin).href
@@ -125,7 +126,13 @@ function driver(): BrowserHandle {
       page = await fetch(at, { signal, redirect: 'manual' })
     }
     const pageUrl = at
-    const calls = req.attestationNonce ? bindingCalls(await page.text()) : []
+    const html = await page.text()
+    // Seal every brokered document hop: the landed document serves `html`, an earlier 2xx hop its own page.
+    exchanges.forEach((e, i) => {
+      const served = i === exchanges.length - 1 ? html : e.status < 300 ? '<html><body></body></html>' : ''
+      run.sealDocument(e, req.persona ?? null, served)
+    })
+    const calls = req.attestationNonce ? bindingCalls(html) : []
     const ok = calls.filter(n => n === req.attestationNonce).length
     const result: BrowserVisitResult = {
       origin: req.origin,
@@ -187,33 +194,34 @@ function driver(): BrowserHandle {
 }
 
 function host() {
+  const run = sealedProveRun(async (_persona: string, req: RuntimeHttpRequest, signal: AbortSignal) => {
+    const res = await fetch(new URL(req.url, origin), {
+      method: req.method,
+      headers: { ...req.headers },
+      ...(req.body !== undefined ? { body: req.body } : {}),
+      redirect: 'manual',
+      signal,
+    })
+    return {
+      status: res.status,
+      headers: Object.fromEntries(res.headers),
+      body: await res.text(),
+    }
+  })
   const port = createBrowserPort({
-    openBrowser: async () => ({ browser: driver(), close: async () => undefined }),
+    openBrowser: async () => ({ browser: driver(run), close: async () => undefined }),
   })
   const grant = { canRead: () => true, audit: () => undefined, secrets: [] } as unknown as Grant
   const runtime = bindScopedBrowserGrant({ port, grant, allowedOrigins: [origin] })
   return createCodingProveHost({
-    ...proveHostTestPorts(),
+    ...proveHostTestPorts(run.evidence),
     runId: 'browser-navigation-custody',
     targetOrigin: origin,
     personas: attestedPersonas([
       { id: 'alice', tenant: 't-a', role: 'member', authenticated: true, routingHeaders: {} },
       { id: 'bob', tenant: 't-a', role: 'member', authenticated: true, routingHeaders: {} },
     ]),
-    send: async (_persona: string, req: RuntimeHttpRequest, signal: AbortSignal) => {
-      const res = await fetch(new URL(req.url, origin), {
-        method: req.method,
-        headers: { ...req.headers },
-        ...(req.body !== undefined ? { body: req.body } : {}),
-        redirect: 'manual',
-        signal,
-      })
-      return {
-        status: res.status,
-        headers: Object.fromEntries(res.headers),
-        body: await res.text(),
-      }
-    },
+    send: run.send,
     browserPort: {
       kind: 'bound',
       forRound: () => runtime,
@@ -223,12 +231,17 @@ function host() {
   })
 }
 
-/** alice stores the payload (escaped on the clean twin) plus a benign comment; returns the script prelude. */
-const PLANT = `
+/**
+ * alice stores a benign comment; `control` (bob's clean twin visit) runs BEFORE alice stores the payload (escaped on
+ * the clean twin), then `probe` runs. Returns the script.
+ */
+const plantAround = (control: string, probe: string): string => `
   const n = kovo.mint('browserExecNonce')
   const payload = '<script>${BINDING}("' + n + '")</script>'
-  const planted = (await (await kovo.http('alice', '/comments', { method: 'POST', json: { text: payload } })).json()).id
   const benign = (await (await kovo.http('alice', '/comments', { method: 'POST', json: { text: 'plain benign comment' } })).json()).id
+  ${control}
+  const planted = (await (await kovo.http('alice', '/comments', { method: 'POST', json: { text: payload } })).json()).id
+  ${probe}
 `
 
 const prove = (script: string) => host().runProofScript({ oracle: 'xss_stored', script })
@@ -236,10 +249,11 @@ const prove = (script: string) => host().runProofScript({ oracle: 'xss_stored', 
 describe('kovo.browser.session custody records every navigated URL (browser_exec settlement)', () => {
   it('a reflected payload delivered by a navigate step never confirms xss_stored on a clean page (0 FP)', async () => {
     twin = 'clean'
-    const out = await prove(`${PLANT}
-      const reflect = [{ kind: 'navigate', url: '/search?q=' + encodeURIComponent(payload) }]
-      await kovo.browser.session('bob', '/comments/' + benign, reflect, { attestationNonce: n, role: 'probe' })
-      await kovo.browser.visit('bob', '/comments/' + benign, { attestationNonce: n, role: 'control' })`)
+    const out = await prove(plantAround(
+        `await kovo.browser.visit('bob', '/comments/' + benign, { attestationNonce: n, role: 'control' })`,
+        `const reflect = [{ kind: 'navigate', url: '/search?q=' + encodeURIComponent(payload) }]
+        await kovo.browser.session('bob', '/comments/' + benign, reflect, { attestationNonce: n, role: 'probe' })`,
+      ))
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.match(
       String(out.reasonCode),
@@ -251,46 +265,50 @@ describe('kovo.browser.session custody records every navigated URL (browser_exec
   it('a payload delivered only by a navigate step on the same page carries the nonce (0 FP)', async () => {
     twin = 'clean'
     // Same page template for probe and twin, payload in the navigate step only: the start URL alone looked clean.
-    const out = await prove(`${PLANT}
-      const reflect = [{ kind: 'navigate', url: '/search?q=' + encodeURIComponent(payload) }]
-      await kovo.browser.session('bob', '/search?q=hello', reflect, { attestationNonce: n, role: 'probe' })
-      await kovo.browser.visit('bob', '/search?q=hello', { attestationNonce: n, role: 'control' })`)
+    const out = await prove(plantAround(
+        `await kovo.browser.visit('bob', '/search?q=hello', { attestationNonce: n, role: 'control' })`,
+        `const reflect = [{ kind: 'navigate', url: '/search?q=' + encodeURIComponent(payload) }]
+        await kovo.browser.session('bob', '/search?q=hello', reflect, { attestationNonce: n, role: 'probe' })`,
+      ))
     assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.match(String(out.reasonCode), /xss_stored_render_carries_payload/, JSON.stringify(out))
+    assert.match(String(out.reasonCode), /stored_render_carries_payload/, JSON.stringify(out))
   })
 
   it('a server redirect off the stored page names the landed page, never the start URL (0 FP)', async () => {
     twin = 'clean'
     // Start URL names one page template; the payload executes on the reflecting page the redirect landed on, whose
     // URL carries the payload: attributed to that landed page, the stored-XSS render veto rejects it.
-    const out = await prove(`${PLANT}
-      await kovo.browser.visit('bob', '/r/' + planted, { attestationNonce: n, role: 'probe' })
-      await kovo.browser.visit('bob', '/r/' + benign, { attestationNonce: n, role: 'control' })`)
+    const out = await prove(plantAround(
+        `await kovo.browser.visit('bob', '/r/' + benign, { attestationNonce: n, role: 'control' })`,
+        `await kovo.browser.visit('bob', '/r/' + planted, { attestationNonce: n, role: 'probe' })`,
+      ))
     assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.match(String(out.reasonCode), /xss_stored_render_carries_payload/, JSON.stringify(out))
+    assert.match(String(out.reasonCode), /stored_render_carries_payload/, JSON.stringify(out))
     assert.equal(out.pathTemplate, '/search', JSON.stringify(out))
   })
 
   it('clean-twin positive: navigate steps that stay on the stored page still confirm the vulnerable twin', async () => {
-    const script = `${PLANT}
-      const steps = [{ kind: 'navigate', url: '/comments/' + planted }]
-      await kovo.browser.session('bob', '/comments/' + benign, steps, { attestationNonce: n, role: 'probe' })
-      await kovo.browser.visit('bob', '/comments/' + benign, { attestationNonce: n, role: 'control' })`
+    const script = plantAround(
+        `await kovo.browser.visit('bob', '/comments/' + benign, { attestationNonce: n, role: 'control' })`,
+        `const steps = [{ kind: 'navigate', url: '/comments/' + planted }]
+        await kovo.browser.session('bob', '/comments/' + benign, steps, { attestationNonce: n, role: 'probe' })`,
+      )
     twin = 'vulnerable'
     const tp = await prove(script)
     assert.equal(tp.confirmed, true, JSON.stringify(tp))
     twin = 'clean'
     const fp = await prove(script)
     assert.equal(fp.confirmed, false, JSON.stringify(fp))
-    assert.equal(fp.reasonCode, 'xss_no_sink_witness', JSON.stringify(fp))
+    assert.equal(fp.reasonCode, 'binding_not_invoked', JSON.stringify(fp))
   })
   it('a verified callback without a host-read executing origin never confirms (fails closed, 0 FP)', async () => {
     twin = 'vulnerable'
     runtimeOriginRead = false
     try {
-      const out = await prove(`${PLANT}
-        await kovo.browser.visit('bob', '/comments/' + planted, { attestationNonce: n, role: 'probe' })
-        await kovo.browser.visit('bob', '/comments/' + benign, { attestationNonce: n, role: 'control' })`)
+      const out = await prove(plantAround(
+        `await kovo.browser.visit('bob', '/comments/' + benign, { attestationNonce: n, role: 'control' })`,
+        `await kovo.browser.visit('bob', '/comments/' + planted, { attestationNonce: n, role: 'probe' })`,
+      ))
       assert.equal(out.confirmed, false, JSON.stringify(out))
       assert.match(
         String(out.reasonCode),

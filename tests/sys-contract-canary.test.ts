@@ -46,7 +46,7 @@ import test, { after, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { runInContext } from 'node:vm'
 import ts from 'typescript-v6'
-import { browserExecTestHost } from './helpers/browser-exec-causal-host.ts'
+import { browserExecTestHost, sealedLoad } from './helpers/browser-exec-causal-host.ts'
 
 import { coordinatorInstructions } from '../src/server/runtime/agent/agent-prompts.ts'
 import {
@@ -1865,7 +1865,7 @@ test('Check 20: login-stage step-up requires a host-attested kovo.jar() transiti
   assert.equal(pending.rejectedBy, 'step_up_bypass_after_readback_not_ok')
 })
 
-test('Check 21: the browser_exec recipe and the xss_no_sink_witness hint name the executing attestation call', () => {
+test('Check 21: the browser_exec recipe and the binding_not_invoked hint name the executing attestation call', () => {
   const call = `${KOVO_EXECUTION_ATTESTATION_BINDING}(`
   const route = ORACLE_SPEC_REGISTRY.find(s => s.canonicalName === 'xss_stored')
   assert.ok(route?.kind === 'route', 'xss_stored is a registry route')
@@ -1892,7 +1892,8 @@ test('Check 21: the browser_exec recipe and the xss_no_sink_witness hint name th
   for (const [roleTag, q] of [['probe', mint.nonce], ['control', 'plain']] as const) {
     const startedAtMs = Date.now()
     recordBrowserAttestation(state, {
-      navigatedUrls: [`${origin}/search?q=${q}`], entry: 'visit', renderedMarkupCarriesNonce: false, stepsCarryNonce: false, persona: 'b',
+      navigatedUrls: [`${origin}/search?q=${q}`], documentLoad: sealedLoad(`${origin}/search?q=${q}`, `doc-${roleTag}`),
+      entry: 'visit', renderedMarkupCarriesNonce: false, stepsCarryNonce: false, persona: 'b',
       roleTag, attestationNonce: mint.nonce, callback: null, callbackCount: 0, rejectedAttempts: 0, startedAtMs,
       endedAtMs: startedAtMs + 1, priorExchangeCount: 0, shortAlias: { status: 'unattached' },
       priorNonceCalls: { settled: 0, unsettled: 0, latestSettledAtMs: null },

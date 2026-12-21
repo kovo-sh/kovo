@@ -55,23 +55,27 @@ export const BROWSER_REJECT_CODES: OracleRejectCodes = {
     stored_nonce_not_host_minted: 'integrity',
     // C55-K5: host custody gaps (callback tuples / declared writer privilege / viewer persona never attested).
     executing_context_unattested: 'integrity',
+    // The host attestor binding was never installed: an unobserved reading, never an application refutation.
+    probe_binding_absent: 'integrity',
+    clean_twin_binding_absent: 'integrity',
+    // A sealed write / twin load the wire never credits as served (e.g. a PRG `303` write folds to a redirect): the
+    // round is unproven, never a refutation of the sink.
+    stored_write_unserved: 'inconclusive',
+    clean_twin_unserved: 'inconclusive',
     xss_stored_writer_undeclared: 'flash_suppliable',
     viewer_not_attested_persona: 'flash_suppliable',
   },
   host: HOST,
   refuted: {
     binding_not_invoked: true,
-    probe_binding_absent: true,
     witness_not_isolated_binding: true,
     witness_origin_mismatch: true,
     witness_out_of_navigation: true,
     sink_nonce_weak: true,
     compact_nonce_not_host_minted: true,
     clean_twin_not_independent: true,
-    clean_twin_binding_absent: true,
     clean_twin_fired: true,
     clean_twin_injected: true,
-    clean_twin_unserved: true,
     clean_twin_load_carries_payload: true,
     // The clean twin rendered another page (origin / operation) than the one the variant input executed in.
     clean_twin_not_same_page: true,
@@ -82,7 +86,6 @@ export const BROWSER_REJECT_CODES: OracleRejectCodes = {
     reflected_load_lacks_payload: true,
     stored_render_carries_payload: true,
     stored_write_lacks_sink_nonce: true,
-    stored_write_unserved: true,
     anon_writer_credentialed: true,
     // C55-K5: privileged-role authoring of rendered HTML / SVG / template content is the feature, not XSS.
     xss_stored_privileged_writer: true,
