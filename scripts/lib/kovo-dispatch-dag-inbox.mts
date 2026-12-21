@@ -23,6 +23,12 @@
 import { randomBytes } from 'node:crypto'
 import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import {
+  bootIdentity,
+  ownerAlive,
+  parseBootIdentity,
+  type BootIdentity,
+} from './boot-safe-lock.mts'
 import { gateAppendParallelism } from './dag-append-parallelism-gate.mts'
 import { APPEND_FLAG, parseAppendArgs, type AppendArgs } from './kovo-dispatch-dag-append-args.mts'
 import { geminiDispatchRefusal, isLocalCliModel } from './dispatch-agy.mts'
@@ -80,6 +86,7 @@ interface DagRunMeta {
   version: 1
   runId: string
   pid: number
+  owner: BootIdentity | null // bootIdentity(pid); null = pre-boot-id descriptor (PID probe only)
   startTs: number
   repo: string
   ownerRoom: string | null // the run's room (`--append latest` scope); null = pre-room-scoping descriptor
@@ -179,16 +186,8 @@ export function dagRunsDir(env: Env): string {
   return join(resolveKovoStateDir(env), DAG_RUNS_DIRNAME)
 }
 
-function pidAlive(pid: number): boolean {
-  if (!Number.isInteger(pid) || pid <= 0) return false
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (err) {
-    return (err as NodeJS.ErrnoException).code === 'EPERM' // alive, owned by another user
-  }
-}
-
+/** The run's dispatcher is still the process that wrote `meta.json` (boot-safe; no `owner`: the PID probe). */
+const runAlive = (meta: DagRunMeta): boolean => ownerAlive(meta.pid, meta.owner)
 const errCode = (err: unknown) => (err as NodeJS.ErrnoException)?.code
 const errText = (err: unknown) => String((err as Error)?.message ?? err)
 const nonce = () => randomBytes(3).toString('hex')
@@ -233,6 +232,7 @@ export function readDagRunMeta(dir: string): MetaRead {
     }
   }
   if (parsed?.version === 1 && parsed.ownerRoom === undefined) parsed.ownerRoom = null
+  if (parsed?.version === 1) parsed.owner = parseBootIdentity(parsed.owner)
   const ok =
     parsed?.version === 1 &&
     typeof parsed.runId === 'string' &&
@@ -276,7 +276,7 @@ function pruneStaleDagRuns(
     }
     const { meta } = read
     const expired = meta.closed && now - (meta.closedTs ?? 0) > CLOSED_RUN_RETENTION_MS
-    const reason = !pidAlive(meta.pid) ? 'dead-pid' : expired ? 'closed' : null
+    const reason = !runAlive(meta) ? 'dead-pid' : expired ? 'closed' : null
     if (!reason) continue
     rmSync(join(root, name), { recursive: true, force: true })
     say(`${PRE} DAG_RUN_PRUNED run_id=${name} reason=${reason}`)
@@ -469,10 +469,11 @@ export function openDagRun(o: OpenDagRunOptions): LiveDagRun {
   mkdirSync(join(init, 'inbox'), { recursive: true, mode: 0o700 })
   mkdirSync(join(init, 'claimed'), { mode: 0o700 })
   const deadline = o.appendWindowSec > 0 ? startTs + o.appendWindowSec * 1000 : null
-  const head = { version: 1 as const, runId, pid: process.pid, startTs, baseRef: o.baseRef }
+  const head = { version: 1 as const, runId, pid: process.pid, owner: bootIdentity(process.pid) }
+  const when = { startTs, baseRef: o.baseRef }
   const tail = { repo: o.repo, waveTitle: o.waveTitle, appendDeadlineTs: deadline, closed: false }
   const room = { ownerRoom: dagOwnerRoom(o.env) } // `--append latest` resolves only same-room runs
-  const meta: DagRunMeta = { ...head, ...tail, ...room, closedTs: null, nodes: [] }
+  const meta: DagRunMeta = { ...head, ...when, ...tail, ...room, closedTs: null, nodes: [] }
   writeJsonAtomic(join(init, 'meta.json'), meta)
   renameSync(init, dir) // the descriptor appears complete or not at all
   const until = deadline === null ? 'off' : new Date(deadline).toISOString()
@@ -635,7 +636,7 @@ function resolveLiveRun(
     }
     const live = names.flatMap(name => {
       const read = readDagRunMeta(join(root, name))
-      const ok = read.ok && !read.meta.closed && pidAlive(read.meta.pid)
+      const ok = read.ok && !read.meta.closed && runAlive(read.meta)
       return ok ? [{ meta: read.meta, dir: join(root, name) }] : []
     })
     const latest = pickLatestLiveRun(live, { repo, room: dagOwnerRoom(env), anyRoom })
@@ -647,7 +648,7 @@ function resolveLiveRun(
     pick = { meta: read.meta, dir: join(root, target) }
   }
   const { meta } = pick
-  if (!pidAlive(meta.pid))
+  if (!runAlive(meta))
     return notRunning(`run ${meta.runId}: dispatcher pid ${meta.pid} is not alive`)
   if (meta.repo !== repo)
     return notRunning(`run ${meta.runId} belongs to ${meta.repo}, not ${repo}`)

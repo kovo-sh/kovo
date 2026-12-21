@@ -59,6 +59,7 @@ import { validateRelayRequest, type RelayRequest } from './lib/dispatch-from-nod
 import { RELAY_OUT_MAX_BYTES, formatGatewayOutLine } from './lib/dispatch-from-node.mts'
 import type { RelayRepoName } from './lib/dispatch-from-node.mts'
 import { APPEND_FLAG, dagRunsDir, readDagRunMeta } from './lib/kovo-dispatch-dag-inbox.mts'
+import { ownerAlive } from './lib/boot-safe-lock.mts'
 import { envLayoutPath } from './lib/pool-registry.mts'
 
 const SELF = fileURLToPath(import.meta.url)
@@ -76,16 +77,6 @@ type Env = Record<string, string | undefined>
 /** `~/.cache/kovo/node-dispatch` on the host (disk, never the RAM-backed /tmp). */
 export function nodeDispatchRoot(): string {
   return join(homedir(), '.cache', 'kovo', 'node-dispatch')
-}
-
-function pidAlive(pid: unknown): boolean {
-  if (typeof pid !== 'number' || !Number.isInteger(pid) || pid <= 0) return false
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (err) {
-    return (err as NodeJS.ErrnoException).code === 'EPERM'
-  }
 }
 
 function readJson(path: string): Record<string, unknown> | null {
@@ -107,8 +98,8 @@ function sweepRequestDirs(root: string, env: Env, say: (l: string) => void): voi
     let stale: boolean
     if (retain) {
       const meta = readDagRunMeta(join(dagRunsDir(env), String(retain.runId)))
-      stale = !meta.ok || !pidAlive(meta.meta.pid)
-    } else stale = !pidAlive(Number(name.split('-')[0]))
+      stale = !meta.ok || !ownerAlive(meta.meta.pid, meta.meta.owner)
+    } else stale = !ownerAlive(Number(name.split('-')[0]), null) // request dir name: no identity recorded
     if (!stale) continue
     rmSync(dir, { recursive: true, force: true })
     say(

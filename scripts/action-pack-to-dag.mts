@@ -33,6 +33,7 @@ import {
   type ActionPackItemV1,
   type ActionPackV1,
 } from './lib/action-pack-schema.mts'
+import { ownerAlive } from './lib/boot-safe-lock.mts'
 import { dagRunsDir, readDagRunMeta } from './lib/kovo-dispatch-dag-inbox.mts'
 
 interface BriefLintFinding {
@@ -284,15 +285,6 @@ function git(cwd: string, args: string[]): string {
   return r.stdout
 }
 
-function pidAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (err) {
-    return (err as NodeJS.ErrnoException).code === 'EPERM'
-  }
-}
-
 /** Pending/active leased nodes of this repo's live `--dag` runs; garbled descriptors are reported. */
 export function liveDagLeases(o: {
   env: NodeJS.ProcessEnv
@@ -310,7 +302,7 @@ export function liveDagLeases(o: {
       continue
     }
     const { meta } = read
-    if (meta.closed || meta.repo !== o.mainRepo || !pidAlive(meta.pid)) continue
+    if (meta.closed || meta.repo !== o.mainRepo || !ownerAlive(meta.pid, meta.owner)) continue
     for (const n of meta.nodes) {
       if (!LIVE_STATUSES.has(n.status) || !n.stream || !n.lease) continue
       out.push({ branch: branchOf(n.stream), stream: n.stream, lease: n.lease, runId: meta.runId })

@@ -5,11 +5,13 @@
  * reservations never pruned, a dead dispatcher's park holding release slots). Records carry `owner: bootIdentity(pid)`
  * and liveness is `ownerAlive` / `sameOwner` (scripts/lib/boot-safe-lock.mts).
  *
- * Detector (parser-only, whole scripts/ tree): a file that persists a pid record — a disk write call
- * (`writeFileSync`, `appendFileSync`, `createLockFile`, …) whose arguments carry an object literal with a `pid`
- * property, directly or through a variable it initializes — must not hold a bare `process.kill(<x>, 0)` liveness
- * probe. The two primitives that implement the probe are exempt:
- * scripts/lib/boot-safe-lock.mts and scripts/lib/file-lock.mts (`pidSignalable`). There are no other exceptions.
+ * Detector (parser-only, whole scripts/ tree), keyed on the liveness READ, never on how the record was written (a
+ * local atomic-write helper hides any write-side shape): a `process.kill(<x>, 0)` probe whose target is a `pid`
+ * property read off a record (`rec.pid`, `meta?.pid`, `entry['pid']`; `process.pid` is the caller itself) is a
+ * violation, and so is a call of a same-file probe wrapper (`function pidAlive(pid) { process.kill(pid, 0) … }`, an
+ * arrow bound to a const) with such a read in the probed parameter's slot (`pidAlive(meta.pid)`). The two primitives
+ * that implement the probe are exempt: scripts/lib/boot-safe-lock.mts and scripts/lib/file-lock.mts
+ * (`pidSignalable`). There are no other exceptions.
  */
 import ts from 'typescript-v6'
 import { unwrapExpression } from '../lib/ts-unwrap-expression.mts'
@@ -19,27 +21,8 @@ const EXEMPT: ReadonlySet<string> = new Set([
   'scripts/lib/boot-safe-lock.mts',
   'scripts/lib/file-lock.mts',
 ])
-/** Calls that put text on disk (node:fs and the repo's lock / atomic-write helpers). */
-const DISK_WRITERS: ReadonlySet<string> = new Set([
-  'writeFileSync',
-  'appendFileSync',
-  'writeFile',
-  'appendFile',
-  'createLockFile',
-  'replaceLockIf',
-  'atomicWriteJsonSync',
-  'writeFileAtomic',
-  'atomicWriteFile',
-])
 const SCRIPT_FILE = /\.(mjs|mts|js|ts)$/
 const DECL_FILE = /\.d\.m?ts$/
-
-const calleeName = (e: ts.Expression): string => {
-  const n = unwrapExpression(e)
-  if (ts.isIdentifier(n)) return n.text
-  if (ts.isPropertyAccessExpression(n)) return n.name.text
-  return ''
-}
 
 /** `process.kill(<x>, 0)`: the signal-0 existence probe. */
 function isBareKillProbe(n: ts.CallExpression): boolean {
@@ -53,60 +36,78 @@ function isBareKillProbe(n: ts.CallExpression): boolean {
   )
 }
 
-const isPidProperty = (p: ts.ObjectLiteralElementLike): boolean =>
-  (ts.isShorthandPropertyAssignment(p) && p.name.text === 'pid') ||
-  (ts.isPropertyAssignment(p) &&
-    (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name)) &&
-    p.name.text === 'pid')
-
-const containsPidRecord = (root: ts.Node): boolean => {
-  let found = false
-  const visit = (n: ts.Node): void => {
-    if (found) return
-    if (ts.isObjectLiteralExpression(n) && n.properties.some(isPidProperty)) found = true
-    else ts.forEachChild(n, visit)
-  }
-  visit(root)
-  return found
+/** `rec.pid` / `rec?.pid` / `rec['pid']`, wrappers peeled; `process.pid` (the caller itself) is no record read. */
+function isRecordPidRead(e: ts.Expression | undefined): boolean {
+  if (e === undefined) return false
+  const n = unwrapExpression(e)
+  const named =
+    (ts.isPropertyAccessExpression(n) && n.name.text === 'pid') ||
+    (ts.isElementAccessExpression(n) &&
+      ts.isStringLiteralLike(n.argumentExpression) &&
+      n.argumentExpression.text === 'pid')
+  if (!named) return false
+  const owner = unwrapExpression(n.expression)
+  return !(ts.isIdentifier(owner) && owner.text === 'process')
 }
 
-function identifiersIn(root: ts.Node, into: Set<string>): void {
+type FunctionLike = ts.FunctionDeclaration | ts.FunctionExpression | ts.ArrowFunction
+
+/** Index of the parameter `fn` hands to a bare `process.kill(<param>, 0)` probe, or -1. */
+function probedParamIndex(fn: FunctionLike): number {
+  const names = fn.parameters.map(p => (ts.isIdentifier(p.name) ? p.name.text : null))
+  let index = -1
   const visit = (n: ts.Node): void => {
-    if (ts.isIdentifier(n)) into.add(n.text)
-    ts.forEachChild(n, visit)
+    if (index >= 0) return
+    if (ts.isCallExpression(n) && isBareKillProbe(n)) {
+      const target = unwrapExpression(n.arguments[0]!)
+      if (ts.isIdentifier(target)) index = names.indexOf(target.text)
+    }
+    if (index < 0) ts.forEachChild(n, visit)
   }
-  visit(root)
+  if (fn.body) visit(fn.body)
+  return index
 }
 
-/**
- * `line: text` of each bare probe in `sf` when the file also persists a pid record, else none. A pid record is
- * persisted when a disk write's arguments hold an object literal with a `pid` property (`JSON.stringify({ pid })`),
- * or name a variable initialized with one (`const rec = { pid, … }; writeFileSync(f, JSON.stringify(rec))`).
- */
-function bareProbesInPidWriter(sf: ts.SourceFile): string[] {
-  const probes: string[] = []
-  const pidVars = new Set<string>()
-  const written = new Set<string>()
-  let writesPidLiteral = false
+/** Same-file probe wrappers: function name -> index of the parameter it probes with `kill(<param>, 0)`. */
+function probeWrappers(sf: ts.SourceFile): Map<string, number> {
+  const out = new Map<string, number>()
+  const note = (name: ts.Node | undefined, fn: FunctionLike): void => {
+    if (!name || !ts.isIdentifier(name)) return
+    const index = probedParamIndex(fn)
+    if (index >= 0) out.set(name.text, index)
+  }
   const visit = (n: ts.Node): void => {
-    if (ts.isCallExpression(n)) {
-      if (isBareKillProbe(n)) {
-        const line = sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1
-        probes.push(`${line}: ${n.getText(sf)}`)
-      } else if (DISK_WRITERS.has(calleeName(n.expression))) {
-        for (const a of n.arguments) {
-          if (containsPidRecord(a)) writesPidLiteral = true
-          identifiersIn(a, written)
-        }
-      }
-    } else if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer) {
-      if (containsPidRecord(n.initializer)) pidVars.add(n.name.text)
+    if (ts.isFunctionDeclaration(n)) note(n.name, n)
+    else if (ts.isVariableDeclaration(n) && n.initializer) {
+      const init = unwrapExpression(n.initializer)
+      if (ts.isArrowFunction(init) || ts.isFunctionExpression(init)) note(n.name, init)
     }
     ts.forEachChild(n, visit)
   }
   visit(sf)
-  const persists = writesPidLiteral || [...pidVars].some(v => written.has(v))
-  return persists ? probes : []
+  return out
+}
+
+/** `line: text` of each bare liveness probe of a record's pid in `sf` (direct, or through a same-file wrapper). */
+function recordPidProbes(sf: ts.SourceFile): string[] {
+  const wrappers = probeWrappers(sf)
+  const probes: string[] = []
+  const visit = (n: ts.Node): void => {
+    if (ts.isCallExpression(n)) {
+      const callee = unwrapExpression(n.expression)
+      const slot = ts.isIdentifier(callee) ? wrappers.get(callee.text) : undefined
+      const hit =
+        (isBareKillProbe(n) && isRecordPidRead(n.arguments[0])) ||
+        (slot !== undefined && isRecordPidRead(n.arguments[slot]))
+      if (hit) {
+        const line = sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1
+        probes.push(`${line}: ${n.getText(sf)}`)
+      }
+    }
+    ts.forEachChild(n, visit)
+  }
+  visit(sf)
+  return probes
 }
 
 function violations(ctx: RepoInvariantContext): string[] {
@@ -116,11 +117,11 @@ function violations(ctx: RepoInvariantContext): string[] {
     const src = ctx.read(rel)
     const hits =
       src.includes('process.kill(') && src.includes('pid')
-        ? bareProbesInPidWriter(ctx.sourceFile(rel))
+        ? recordPidProbes(ctx.sourceFile(rel))
         : []
     for (const hit of hits)
       out.push(
-        `${rel}:${hit} (this file persists a pid record: record owner: bootIdentity(pid) and judge it with ownerAlive)`,
+        `${rel}:${hit} (a persisted pid judged by a bare kill(pid, 0): record owner: bootIdentity(pid) and judge it with ownerAlive)`,
       )
   }
   return out
@@ -129,7 +130,7 @@ function violations(ctx: RepoInvariantContext): string[] {
 export const invariant: RepoInvariant = {
   id: 'no-bare-pid-liveness',
   description:
-    'a script that persists a pid record judges its liveness by the boot-safe owner identity, never a bare kill(pid, 0)',
+    'a pid read off a record is judged by its boot-safe owner identity (ownerAlive), never a bare kill(pid, 0)',
   check: violations,
   fixtures: {
     clean: {
@@ -153,6 +154,12 @@ export function probe(pid) {
     return false
   }
 }
+export function selfAlive() {
+  return probe(process.pid)
+}
+export function childAlive(pid) {
+  return probe(pid)
+}
 `,
       'scripts/lib/boot-safe-lock.mts': `import { writeFileSync } from 'node:fs'
 export function write(file, pid) {
@@ -164,6 +171,27 @@ export function signalable(pid) {
 `,
     },
     violating: {
+      'scripts/lib/run-meta.mts': `import { readFileSync, renameSync, writeFileSync } from 'node:fs'
+function writeJsonAtomic(path, value) {
+  writeFileSync(path + '.tmp', JSON.stringify(value))
+  renameSync(path + '.tmp', path)
+}
+export function open(file) {
+  writeJsonAtomic(file, { version: 1, pid: process.pid })
+}
+const pidAlive = pid => {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (err) {
+    return err.code === 'EPERM'
+  }
+}
+export function runLive(file) {
+  const meta = JSON.parse(readFileSync(file, 'utf8'))
+  return pidAlive(meta.pid)
+}
+`,
       'scripts/lib/holder.mts': `import { writeFileSync } from 'node:fs'
 export function claim(file) {
   writeFileSync(file, JSON.stringify({ pid: process.pid }))

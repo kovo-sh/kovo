@@ -26,6 +26,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { bootIdentity, ownerAlive, parseBootIdentity } from './boot-safe-lock.mts'
 import { resolveKovoStateDir } from './kovo-state-dir.mts'
 import {
   TICKET_PRIORITIES,
@@ -150,15 +151,6 @@ export function criticalWaiterKey(pid: number, jobKind: string): string {
   return `pick-${pid}.${jobKind}`
 }
 
-function pidAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (err) {
-    return (err as NodeJS.ErrnoException)?.code === 'EPERM'
-  }
-}
-
 const unlinkQuiet = (path: string): void => {
   try {
     unlinkSync(path)
@@ -167,7 +159,11 @@ const unlinkQuiet = (path: string): void => {
   }
 }
 
-/** The file board under `dir` (atomic writes; dead-pid entries pruned on read; unreadable entries skipped). */
+/**
+ * The file board under `dir` (atomic writes; unreadable entries skipped). Each entry is stamped on disk with
+ * `boot: bootIdentity(pid)` (the field run-batch-admission posts on the same board) and pruned on read once its pid
+ * is dead or reused after a reboot (`ownerAlive`); an entry without `boot` keeps the PID probe.
+ */
 export function fileBoard(dir: string): WaiterBoard {
   const pathOf = (key: string) => join(dir, `${key}.json`)
   return {
@@ -187,7 +183,9 @@ export function fileBoard(dir: string): WaiterBoard {
         } catch {
           continue // its owner dropped it meanwhile, or a foreign torn file: never a waiter
         }
-        if (Number.isInteger(entry?.pid) && !pidAlive(entry.pid)) unlinkQuiet(join(dir, name))
+        const boot = parseBootIdentity((entry as { boot?: unknown } | null)?.boot)
+        if (Number.isInteger(entry?.pid) && !ownerAlive(entry.pid, boot))
+          unlinkQuiet(join(dir, name))
         else out.push(entry)
       }
       return out
@@ -196,7 +194,9 @@ export function fileBoard(dir: string): WaiterBoard {
       mkdirSync(dir, { recursive: true, mode: 0o700 })
       const tmp = `${pathOf(key)}.${process.pid}.tmp`
       try {
-        writeFileSync(tmp, JSON.stringify(entry), { mode: 0o600 })
+        writeFileSync(tmp, JSON.stringify({ ...entry, boot: bootIdentity(entry.pid) }), {
+          mode: 0o600,
+        })
         renameSync(tmp, pathOf(key))
       } finally {
         rmSync(tmp, { force: true })

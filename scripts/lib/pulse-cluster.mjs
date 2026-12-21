@@ -35,6 +35,7 @@ import {
   readPoolEvents,
 } from './pool-events.mjs'
 import * as warmFarmTopology from './warm-farm-topology.mjs'
+import { pidAlive } from './worker-registry.mjs'
 
 /** Local processes that prove the room is working (incl. remote-only jobs driven from this host). */
 export const LIVENESS_PROC_RE = new RegExp(
@@ -66,15 +67,6 @@ export function countLivenessProcs(psText, selfPid = process.pid) {
     if (LIVENESS_PROC_RE.test(m[2])) n++
   }
   return n
-}
-
-const alive = pid => {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (e) {
-    return e?.code === 'EPERM'
-  }
 }
 
 /** Autonomous lease state + live-job counts (the former inline block of parallel-pulse.sh). */
@@ -135,7 +127,12 @@ export function computeLeaseLiveness({ stateDir, nowMs, procJobs = 0, poolLeases
   try {
     const reg = JSON.parse(readFileSync(join(stateDir, 'worker-registry.json'), 'utf8'))
     for (const w of Object.values(reg?.workers || {})) {
-      if (w?.status === 'running' && Number.isInteger(w.pid) && w.pid > 0 && alive(w.pid))
+      if (
+        w?.status === 'running' &&
+        Number.isInteger(w.pid) &&
+        w.pid > 0 &&
+        pidAlive(w.pid, w.owner)
+      )
         out.activeWorkers++
     }
   } catch (e) {
