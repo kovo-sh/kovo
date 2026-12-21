@@ -51,7 +51,10 @@ describe('v9 local-lab grant enforces the shared-explore recon refusal', () => {
     })
     const { grant, events } = labGrant()
     const approve = grant.isStateChangeApproved!
-    const ctx = (hopCustody: HopCustody, body: string | null = null): StateChangeApprovalContext => ({
+    const ctx = (
+      hopCustody: HopCustody,
+      body: string | null = null,
+    ): StateChangeApprovalContext => ({
       hopCustody,
       body,
       headers: body !== null ? { 'content-type': 'application/json' } : {},

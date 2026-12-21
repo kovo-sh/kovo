@@ -55,11 +55,16 @@ function authorizePublicStateChange(host: LiveRunGraph, f: Run, assignmentId: st
  * `shared_explore` hop's destructive write (typed `refusal`, emitted as an explicit event; never silent). */
 function authorizeLocalLabStateChange(host: LiveRunGraph, f: Run, assignmentId: string, secrets: readonly NamedSecret[],
   origin: string, method: string, pathAndQuery: string, c?: StateChangeApprovalContext): boolean {
-  const verdict = authorizeStateChange({ runId: f.id, origin, method, pathAndQuery, scopeRevision: f.scopeRevision, context: c ?? null, localLabAutoApproval: true })
-  if (verdict.refusal) {
+  const verdict = authorizeStateChange({
+    runId: f.id, origin, method, pathAndQuery, scopeRevision: f.scopeRevision, context: c ?? null, localLabAutoApproval: true,
+  })
+  const refusal = verdict.refusal
+  if (refusal) {
     const preview = redact(`${method.toUpperCase()} ${origin}${pathAndQuery}`, secrets).slice(0, 400)
-    host.storage.event(f.id, 'v9.state_change_denied', `v9 state change denied (${verdict.refusal.code}): ${preview}`, { assignmentId, origin, method: method.toUpperCase(),
-      path: redact(pathAndQuery, secrets).slice(0, 512), reason: verdict.refusal.code, code: verdict.refusal.code, eligibilityCode: verdict.refusal.eligibilityCode, detail: verdict.refusal.reason })
+    host.storage.event(f.id, 'v9.state_change_denied', `v9 state change denied (${refusal.code}): ${preview}`, {
+      assignmentId, origin, method: method.toUpperCase(), path: redact(pathAndQuery, secrets).slice(0, 512),
+      reason: refusal.code, code: refusal.code, eligibilityCode: refusal.eligibilityCode, detail: refusal.reason,
+    })
   }
   return verdict.approved
 }
