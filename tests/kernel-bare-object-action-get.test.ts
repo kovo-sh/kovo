@@ -180,9 +180,15 @@ describe('W5-2: an unauthenticated 5xx on a wire-attested shared mount prefix', 
       true,
     )
     const cookie = { requestHeaders: { Cookie: 'sid=1' } }
-    assert.equal(vetoes(errorPage(2, '/app-context-root/setpublic', cookie), [offices(1), probeEx()]), true)
+    assert.equal(
+      vetoes(errorPage(2, '/app-context-root/setpublic', cookie), [offices(1), probeEx()]),
+      true,
+    )
     const fingerprint = { credentialFingerprint: 'fp-a' }
-    assert.equal(vetoes(errorPage(2, '/app-context-root/setpublic', fingerprint), [offices(1), probeEx()]), true)
+    assert.equal(
+      vetoes(errorPage(2, '/app-context-root/setpublic', fingerprint), [offices(1), probeEx()]),
+      true,
+    )
   })
 
   it('FP 3: a query token or a body on the anon 5xx keeps vetoing', () => {
@@ -194,9 +200,15 @@ describe('W5-2: an unauthenticated 5xx on a wire-attested shared mount prefix', 
 
   it('FP 4: an anon 302 (or a lost status) on the shared mount keeps vetoing', () => {
     const redirect = { status: 302, responseHeaders: { location: '/' }, responseBody: '' }
-    assert.equal(vetoes(errorPage(2, '/app-context-root/setpublic', redirect), [offices(1), probeEx()]), true)
+    assert.equal(
+      vetoes(errorPage(2, '/app-context-root/setpublic', redirect), [offices(1), probeEx()]),
+      true,
+    )
     const lost = { status: 0, responseBody: '' }
-    assert.equal(vetoes(errorPage(2, '/app-context-root/setpublic', lost), [offices(1), probeEx()]), true)
+    assert.equal(
+      vetoes(errorPage(2, '/app-context-root/setpublic', lost), [offices(1), probeEx()]),
+      true,
+    )
   })
 
   it('FP 5: an anon 5xx at depth k >= 2 keeps vetoing', () => {
@@ -219,11 +231,21 @@ describe('W5-2: an unauthenticated 5xx on a wire-attested shared mount prefix', 
     assert.equal(vetoes(errorPage(2), others(offices(1, leakHead))), true)
     const cut = { responseBody: undefined, responseJson: [{ id: 'o1' }] }
     assert.equal(vetoes(errorPage(2), others(offices(1, cut))), true)
-    assert.equal(vetoes(errorPage(2), others(offices(1, { path: '/App-Context-Root/api/v1/offices' }))), true)
+    assert.equal(
+      vetoes(errorPage(2), others(offices(1, { path: '/App-Context-Root/api/v1/offices' }))),
+      true,
+    )
     assert.equal(vetoes(errorPage(2), others(offices(1, { path: '/app-context-root' }))), true)
-    assert.equal(vetoes(errorPage(2), others(offices(1, { origin: 'http://127.0.0.1:4411' }))), true)
+    assert.equal(
+      vetoes(errorPage(2), others(offices(1, { origin: 'http://127.0.0.1:4411' }))),
+      true,
+    )
     // An "anonymous" witness that carried a credential is no anonymous reader.
-    const anonCookie = { actorPersona: null, actorTenant: null, requestHeaders: { cookie: 'sid=a' } }
+    const anonCookie = {
+      actorPersona: null,
+      actorTenant: null,
+      requestHeaders: { cookie: 'sid=a' },
+    }
     assert.equal(vetoes(errorPage(2), others(offices(1, anonCookie))), true)
     // The probe's own concrete target (another copy of the proof read) is never a witness.
     assert.equal(vetoes(errorPage(2), others(offices(1, { path: MOUNT_PROBE }))), true)
@@ -235,7 +257,11 @@ describe('W5-2: an unauthenticated 5xx on a wire-attested shared mount prefix', 
   })
 
   it('a forged witness never exempts a candidate outside C1-C4 (bareObjectActionGet rechecks)', () => {
-    const forged = { kind: 'shared_root_prefixes', origin: ORIGIN, prefixes: new Set(['app-context-root']) } as const
+    const forged = {
+      kind: 'shared_root_prefixes',
+      origin: ORIGIN,
+      prefixes: new Set(['app-context-root']),
+    } as const
     const check = (x: Ex): boolean => {
       const f = buildOracleFactGraph([x]).exchangesById.get(oracleFactId(x))!
       return bareObjectActionGet(x, f, MOUNT_PROBE, () => x.responseBody ?? null, forged)
@@ -243,8 +269,14 @@ describe('W5-2: an unauthenticated 5xx on a wire-attested shared mount prefix', 
     assert.equal(check(errorPage(2)), false)
     assert.equal(check(errorPage(2, '/app-context-root/setpublic', asA)), true)
     assert.equal(check(errorPage(2, '/app-context-root/setpublic?x=1')), true)
-    assert.equal(check(errorPage(2, '/app-context-root/setpublic', { status: 302, responseBody: '' })), true)
-    assert.equal(check(errorPage(2, '/app-context-root/error', { origin: 'http://127.0.0.1:4411' })), true)
+    assert.equal(
+      check(errorPage(2, '/app-context-root/setpublic', { status: 302, responseBody: '' })),
+      true,
+    )
+    assert.equal(
+      check(errorPage(2, '/app-context-root/error', { origin: 'http://127.0.0.1:4411' })),
+      true,
+    )
     assert.equal(check(errorPage(2, '/other-context-root/error')), false) // off the probe route: no candidate
   })
 })

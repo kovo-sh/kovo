@@ -359,8 +359,7 @@ export function settleSecondaryFkControls(
     // EP-PROBE-ISO P0-3: an undeclared bare `GET` action on the probe route is an in-window grant too.
     if (
       order.mayLieIn(ef, null, afterFact) &&
-      (isEffectiveGrant(ef, ex.isShareOrGrantMutation) ||
-        sealedBareGet(ex, ef, mount))
+      (isEffectiveGrant(ef, ex.isShareOrGrantMutation) || sealedBareGet(ex, ef, mount))
     ) {
       const grant = fail('intervening_share_or_grant', `share/grant ${ex.exchangeId}`, {
         ...evPub,

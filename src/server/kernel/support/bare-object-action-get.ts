@@ -23,12 +23,15 @@ import { type OracleExchangeLike, oracleFactId } from '../fact-graph/oracle-fact
 import { isHttp2xx } from '../fact-graph/predicates.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import { wireHeaderValues } from '../wire-leaves.ts'
-import { idSeg, segsOf } from './tenancy-grant-scope-helpers.ts'
+import { isRefusedExchange } from './canonical-refusal.ts'
 import {
-  ambiguousTarget,
-  isDeniedOrNotFoundFact,
-  sameConcreteTarget,
-} from './tenancy-visibility-helpers.ts'
+  idSeg,
+  proofPool,
+  type ScopeCustody,
+  type ScopeInput,
+  segsOf,
+} from './tenancy-grant-scope-helpers.ts'
+import { ambiguousTarget, sameConcreteTarget } from './tenancy-visibility-helpers.ts'
 import { isAnonExchange, isNamedTenant, normStr } from './tenant-identity.ts'
 import { foldStatus, outcomeIsClientRejection, outcomeIsOk } from './typed-outcome.ts'
 
@@ -113,10 +116,10 @@ function unauthRootServerError(
 ): string | null {
   if (!credentialFree(ex, f) || ex.status !== f.status || foldStatus(f.status).kind !== 'error')
     return null
-  if (ex.path.includes('?') || f.pathAndQuery.includes('?') || Object.keys(ex.query ?? {}).length)
-    return null
-  if ((ex.requestBody ?? '') !== '' || (f.requestBody ?? '') !== '') return null
-  if (f.requestJson !== undefined && f.requestJson !== null) return null
+  // The fact's request-target carries the query record too; the body is read only through its seal.
+  if (ex.path.includes('?') || f.pathAndQuery.includes('?')) return null
+  const body = sealFactCustodyView([{ ...f, status: f.status ?? 0 }])?.requestPayload(f)
+  if (body?.kind !== 'none' && !(body?.kind === 'wire' && body.text === '')) return null
   const raw = rawSegs(ex.path),
     rawF = rawSegs(f.pathAndQuery),
     rawP = rawSegs(probePath),
@@ -154,7 +157,7 @@ export function sharedMountPrefixesOf<X extends OracleExchangeLike>(
     if (wf === null || segs === null || segs.length < 2 || segs[0] !== root) return false
     if (w === ev.probe || oracleFactId(w) === probeId || w === ex) return false
     if (normStr(w.origin) !== origin || normStr(wf.origin) !== origin) return false
-    if (!isHttp2xx(w.status) || !isHttp2xx(wf.status) || isDeniedOrNotFoundFact(wf)) return false
+    if (!isHttp2xx(w.status) || !isHttp2xx(wf.status) || isRefusedExchange(wf)) return false
     if (sameConcreteTarget(wf, pf)) return false
     if (!(isAnonExchange(w) ? credentialFree(w, wf) : isNamedTenant(t) && t !== owner)) return false
     const body = sealFactCustodyView([wf])?.responsePayload(wf)
@@ -244,4 +247,30 @@ export function sealedBareGet<X extends OracleExchangeLike>(
   const sealedResponse = (): string | null =>
     sealFactCustodyView([{ ...f, status: f.status ?? 0 }])?.responseText(f) ?? null
   return bareObjectActionGet(ex, f, ev.probe.path, sealedResponse, sharedMountPrefixesOf(ex, f, ev))
+}
+
+/**
+ * {@link bareObjectActionGet} for the scope oracles (`tenancy-prior-grant-scope.ts`): `ex` on the probe route, its
+ * response read through its own seal, and the W5-2 witness read over the proof pool plus run-wide grants in one sealed
+ * host order (`seal`, called only once `ex` itself is an unauthenticated root `5xx`).
+ */
+export function scopeBareGet(
+  i: ScopeInput & { readonly victimCanary?: string },
+  ex: OracleExchangeLike,
+  f: FactExchange,
+  owner: string | null,
+  seal: (exs: readonly OracleExchangeLike[]) => ScopeCustody,
+): boolean {
+  const pool = [...proofPool(i), ...(i.priorRunGrants ?? [])]
+  let cv: ScopeCustody | null = null
+  const order = (): ScopeCustody => (cv ??= seal([ex, i.probeExchange, ...pool]))
+  const mount = sharedMountPrefixesOf(ex, f, {
+    pool,
+    owner,
+    probe: i.probeExchange,
+    victimCanary: i.victimCanary,
+    fact: x => order().fact(x),
+    before: (a, b) => order().before(a, b),
+  })
+  return bareObjectActionGet(ex, f, i.probeExchange.path, () => seal([ex]).response(ex), mount)
 }
