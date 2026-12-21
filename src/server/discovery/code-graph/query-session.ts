@@ -85,7 +85,10 @@ export class QuerySession {
     return rowsOf(stmt.all(path, line), DEF)
   }
 
-  /** `path:line` -> enclosing def; `dir/` or `file` path prefix; `Owner.name` / qualname; plain name. */
+  /**
+   * `path:line` -> enclosing def; `dir/` or `file` path prefix; `Owner.name` / qualname; `\` / `::`
+   * namespace-qualified (separators -> `.`, then exact, last two segments, leaf name); plain name.
+   */
   resolveTarget(target: string): DefRow[] {
     const loc = parseGrepLine(target)
     if (loc && loc.path.length + 1 + String(loc.line).length === target.length) {
@@ -108,6 +111,17 @@ export class QuerySession {
     if (target.includes('.')) {
       const rows = q(`d.qualname = ? OR (d.owner || '.' || d.name) = ?`, target, target)
       if (rows.length > 0) return rows
+    }
+    if (target.includes('\\') || target.includes('::')) {
+      const segs = target.split('::').flatMap(p => p.split('\\')).filter(p => p.length > 0)
+      const dotted = segs.join('.')
+      const tail2 = segs.slice(-2).join('.')
+      for (const form of segs.length > 2 ? [dotted, tail2] : [dotted]) {
+        const rows = q(`d.qualname = ? OR (d.owner || '.' || d.name) = ?`, form, form)
+        if (rows.length > 0) return rows
+      }
+      const leaf = segs.at(-1)
+      if (leaf !== undefined) return q('d.name = ?', leaf)
     }
     return q('d.name = ?', target)
   }
