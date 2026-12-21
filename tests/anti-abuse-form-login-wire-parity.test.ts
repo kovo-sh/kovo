@@ -2,8 +2,9 @@
 /**
  * DJ-AFL S1 (R3-05) Wave-0 acceptance spec: `anti_abuse_parity` wire-proven failed-guess parity
  * (`kernel/support/anti-abuse-wire-parity.ts`). A synthetic HTML form login answers a wrong password with the `200`
- * login page: with host wire custody (twin pre/post controls, an ablation-proven session carrier, isolated burst jar)
- * the vulnerable app confirms, while the locked clean twin and every FP counterexample rejects with its exact code.
+ * login page: with host wire custody (twin pre/post controls, a session carrier ablation-proven live on BOTH controls,
+ * isolated burst jar) the vulnerable app confirms, while the locked clean twin, the fresh-but-dead post-control session
+ * and every FP counterexample rejects with its exact code. Binder-attached rotating anti-forgery tokens confirm.
  * Replays the `aflPins` of `tests/parity/corpus/r305-dj-afl-*.json` (each FP beside a confirming clean twin).
  */
 import assert from 'node:assert/strict'
@@ -22,9 +23,11 @@ import {
 import {
   aflCustody,
   aflInput,
+  POST_SESSION,
   PRE_SESSION,
   type AflMutation,
 } from './helpers/anti-abuse-form-login-fixture.ts'
+import { readbackPair } from './helpers/anti-abuse-negative-control.ts'
 
 type Input = Omit<AntiAbuseParityInput, 'authCustody'>
 const run = (input: Input) => evaluateAntiAbuseParity({ ...input, authCustody: aflCustody })
@@ -64,6 +67,7 @@ const FP_CODES: Readonly<Record<Exclude<AflMutation, 'vulnerable'>, string>> = {
   cross_tenant_split: 'anti_abuse_custody_tenant_unbound',
   intervening_reset: 'anti_abuse_interval_not_exclusive',
   unprimed_burst_jar: 'anti_abuse_preauth_stage_unproven',
+  dead_post_session: 'anti_abuse_carrier_not_session',
 }
 
 describe('anti_abuse_parity wire-proven failed-guess parity (@kernel)', () => {
@@ -121,6 +125,64 @@ describe('anti_abuse_parity wire-proven failed-guess parity (@kernel)', () => {
       { ...base, wireParity: { ...base.wireParity!, arms: { ...arms, 'guess-0': guessMint } } },
     ])
       assert.equal(run(input).rejectedBy, 'anti_abuse_carrier_not_session')
+  })
+
+  it('needs the post-burst readback bracket proving the post-control mint live, never the pre-control mint', () => {
+    const base = aflInput('vulnerable')
+    const tr = base.tokenReadback!
+    const onPre = readbackPair(
+      {
+        ...tr.readback,
+        requestHeaders: { cookie: `sid=${PRE_SESSION}` },
+      },
+      PRE_SESSION,
+      'token_bound',
+    )
+    const ignoring = readbackPair(tr.readback, POST_SESSION, 'token_ignoring')
+    // Host order: a readback sealed before the post-control never reads its minted session.
+    const early = { ...tr, readback: { ...tr.readback, seq: 19.5 } }
+    for (const tokenReadback of [null, { ...tr, livenessReplay: null }, onPre, ignoring, early])
+      assert.equal(run({ ...base, tokenReadback }).rejectedBy, 'anti_abuse_carrier_not_session')
+  })
+
+  it('confirms binder-attached rotating anti-forgery tokens; a caller-supplied token still rejects', () => {
+    const base = aflInput('vulnerable')
+    // The binder attaches each arm's own jar token (absent from the recorded caller body), attested by name only.
+    const binder = {
+      headerName: 'x-csrf-token',
+      mirroredCookie: null,
+      bodyFields: [{ name: '__RequestVerificationToken', kind: 'carrier' as const }],
+    }
+    const bound = (over: (id: string) => object = () => ({})) => ({
+      ...base.wireParity!,
+      arms: Object.fromEntries(
+        Object.entries(base.wireParity!.arms).map(([id, a]) => [
+          id,
+          { ...a, csrfWireBinding: binder, ...over(id) },
+        ]),
+      ),
+    })
+    const v = run({ ...base, wireParity: bound() })
+    assert.equal(v.confirmed, true, v.reason)
+    // The binder never overwrites a caller value: a token in the recorded body is the caller's (stale) one.
+    const withToken = <T extends { requestBody?: unknown }>(ex: T, i: number): T => ({
+      ...ex,
+      requestBody: `${String(ex.requestBody)}&__RequestVerificationToken=${String(i).padStart(32, 'a')}`,
+    })
+    const callerToken = {
+      ...base,
+      wireParity: bound(),
+      preControl: withToken(base.preControl!, 90),
+      validControl: withToken(base.validControl!, 91),
+      invalidBurst: base.invalidBurst.map(withToken),
+    }
+    assert.equal(run(callerToken).rejectedBy, 'anti_abuse_preauth_stage_unproven')
+    // The burst carried no binder token while both controls did: guesses may stop at the anti-forgery check.
+    const controlsOnly = bound(id => (id.startsWith('guess-') ? { csrfWireBinding: null } : {}))
+    assert.equal(
+      run({ ...base, wireParity: controlsOnly }).rejectedBy,
+      'anti_abuse_preauth_stage_unproven',
+    )
   })
 
   it('needs every guess on the post-control jar state, never one primed anchor for the burst', () => {
@@ -199,7 +261,7 @@ describe('anti_abuse_parity wire-proven failed-guess parity (@kernel)', () => {
   })
 
   it('replays the r305-dj-afl corpus pins, each FP beside a confirming clean twin', () => {
-    assert.equal(corpus.length, 10)
+    assert.equal(corpus.length, 12)
     for (const c of corpus) {
       assert.equal(c.side, 'fp', c.id)
       assert.ok(

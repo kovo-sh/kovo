@@ -55,6 +55,8 @@ export const ANTI_ABUSE_REJECT_CODES: OracleRejectCodes = {
     // claim: inconclusive, never a script fix (the script cannot supply the host's readback).
     anti_abuse_form_login_slot_unbound: 'flash_suppliable',
     anti_abuse_preflight_readback_failed: 'inconclusive',
+    // A drive send that failed in transport left the round incomplete: never judged, never a script fix.
+    anti_abuse_form_login_drive_transport_failed: 'inconclusive',
   },
   refuted: {
     // C-BIND-1 (anti_abuse_parity, runtime `anti_abuse_` prefix): burst and control DECODED to different operations, a

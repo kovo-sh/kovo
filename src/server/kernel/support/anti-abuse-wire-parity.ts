@@ -15,10 +15,13 @@
  *    same incarnation): each guess reached the stage the control passed (a fresh, unprimed jar never stands in).
  * 5. Twin controls: pre- and post-control send the same request (anti-forgery fields aside) and answer the same status,
  *    redirect target and minted / cleared cookie names (a step-up or pending-MFA answer after the burst differs).
- * 6. Session carrier: a cookie both controls mint afresh (distinct value HMACs) and no guess mints, proven a session
- *    carrier by ablation: a readback carrying the pre-control's minted value on a non-login, non-public route answers a
- *    substantive `ok`, the same request with only that value swapped answers a typed credential denial, and the
- *    byte-identical replay answers `ok` again. Provenance, never cookie-name spelling.
+ * 6. Session carrier: a cookie both controls mint afresh (distinct value HMACs and raw values) and no guess mints,
+ *    proven a session carrier by ablation on BOTH controls: a readback carrying the control's minted value on a
+ *    non-login, non-public route answers a substantive `ok`, the same request with only that value swapped answers a
+ *    typed credential denial, and the byte-identical replay answers `ok` again. The pre-control bracket proves the
+ *    route reads the carrier; the post-control bracket (the `tokenReadback`, host-ordered after the post-control)
+ *    proves the session the post-burst login minted is live, so a locked endpoint minting a fresh-but-dead session
+ *    never confirms. Provenance, never cookie-name spelling.
  *
  * Pure: no I/O, clock or randomness.
  */
@@ -86,6 +89,8 @@ export interface WireParityGateInput {
   readonly postControl: WireParityArm
   /** The pre-control session readback and its host ablation bracket, host-ordered after the pre-control (`null`: none). */
   readonly readback: ReadbackBracket | null
+  /** The post-control session readback (`tokenReadback`) and its bracket, host-ordered after the post-control (`null`: none). */
+  readonly postReadback: ReadbackBracket | null
 }
 export type WireParityGateResult =
   | { readonly ok: true; readonly carrier: string }
@@ -166,8 +171,8 @@ function hiddenFormFields(view: EvidenceView, ref: AttestedExchangeRef): Set<str
   return out
 }
 /** Every sealed request / response plane of the arms (a negative-control stand-in must be unseen on all of them). */
-function priorWire(view: EvidenceView, arms: readonly WireParityArm[]): string[] {
-  return arms.flatMap(({ ref }) => [
+function priorWire(view: EvidenceView, refs: readonly AttestedExchangeRef[]): string[] {
+  return refs.flatMap(ref => [
     ...(headerValues(view, ref, 'request', 'cookie') ?? []),
     ...(headerValues(view, ref, 'response', 'set-cookie') ?? []),
     ...(['request', 'response'] as const).flatMap(plane => {
@@ -189,14 +194,15 @@ function otherPlanes(view: EvidenceView, bracket: ReadbackBracket): string[] {
   ]
 }
 
-/** Ablation proves `name` (the value `minted` on the pre-control) is the session carrier the readback route reads. */
+/** Ablation proves `name` (the value `minted` on one control) is a live session carrier the bracket's route reads. */
 function carrierAblated(
   input: WireParityGateInput,
+  bracket: ReadbackBracket | null,
   name: string,
   minted: string,
-  pre: WireParityArm,
+  prior: readonly AttestedExchangeRef[],
 ): boolean {
-  const { view, readback: bracket, custody } = input
+  const { view, custody } = input
   if (!bracket) return false
   const { readback, negativeControl, livenessReplay } = bracket
   const route = readback.route
@@ -210,7 +216,6 @@ function carrierAblated(
   if (rbCookie?.length !== 1 || ncCookie?.length !== 1) return false
   const foreign = cookieValue(ncCookie, name, false)
   if (cookieValue(rbCookie, name, false) !== minted || foreign === null) return false
-  const arms = [pre, input.postControl, ...input.burst]
   return (
     controlFlipsToOk(view, readback.ref) &&
     negativeControlRefuses(
@@ -219,7 +224,7 @@ function carrierAblated(
       { name: 'cookie', header: rbCookie[0]!, token: minted },
       { name: 'cookie', header: ncCookie[0]!, token: foreign },
       otherPlanes(view, bracket),
-      priorWire(view, arms),
+      priorWire(view, prior),
     ) &&
     livenessReplaysReadback(view, bracket) &&
     controlFlipsToOk(view, livenessReplay.ref)
@@ -345,24 +350,40 @@ export function evaluateWireParityGate(input: WireParityGateInput): WireParityGa
     return own.length === 1 ? own[0]!.valueHmac : undefined
   }
   const preSetCookie = headerValues(view, pre.ref, 'response', 'set-cookie') ?? []
+  const postSetCookie = headerValues(view, post.ref, 'response', 'set-cookie') ?? []
+  const armRefs = [pre, post, ...burst].map(arm => arm.ref)
+  const preBracket = input.readback
+  // The post-control stand-in must also be unseen on the pre-control bracket (its minted value and its stand-in).
+  const postPrior = preBracket
+    ? [
+        ...armRefs,
+        ...[preBracket.readback, preBracket.negativeControl, preBracket.livenessReplay].map(
+          a => a.ref,
+        ),
+      ]
+    : armRefs
   const carrier = names(preFacts.setCookieTransitions, 'minted').find(name => {
     const a = mintedHmac(preFacts, name)
     const b = mintedHmac(postFacts, name)
-    const minted = cookieValue(preSetCookie, name, true)
+    const mintedPre = cookieValue(preSetCookie, name, true)
+    const mintedPost = cookieValue(postSetCookie, name, true)
     return (
       !burstMinted.has(name) &&
       a !== undefined &&
       b !== undefined &&
       a !== b &&
-      minted !== null &&
-      carrierAblated(input, name, minted, pre)
+      mintedPre !== null &&
+      mintedPost !== null &&
+      mintedPost !== mintedPre &&
+      carrierAblated(input, preBracket, name, mintedPre, armRefs) &&
+      carrierAblated(input, input.postReadback, name, mintedPost, postPrior)
     )
   })
   if (carrier === undefined)
     return mit(
       'carrier_not_session',
       'ablation_proven_session_carrier',
-      'No ablation-proven session carrier.',
+      'No session carrier ablation-proven live on both controls.',
     )
   return { ok: true, carrier }
 }

@@ -5,6 +5,11 @@
  * judges, on two fresh anonymous round-ephemeral jars, from the script's recorded `validControl` (the operation) and one
  * `invalidGuess` (which body field is the guessed credential):
  *
+ * 0. Jar priming, BEFORE the drive interval: one `GET` of the login target on each jar, as a browser loads a form
+ *    before submitting it, so the broker's CSRF binder holds that jar's own anti-forgery token (a rotating hidden input
+ *    and its cookie). The control's caller-supplied anti-forgery form fields (`classifyAntiForgeryFormField`, the
+ *    harvester's own classifier) are dropped from every drive request: the script's token is stale on a fresh jar, so
+ *    the binder attaches each arm's own jar token instead (host-attested in its `csrfWireBinding`).
  * 1. Pre-control: the valid control replayed verbatim on jar A (`closure`): a `3xx` that mints the session cookie.
  * 2. Pre-flight readback, BEFORE any guess: a `GET` of the pre-control's redirect target (never a login or public
  *    route) on jar A, then its cookie-ablation bracket (`sendCookieAblatedReadbackBracket`: a frozen-fork negative
@@ -15,13 +20,18 @@
  *    ONLY its credential field's value swapped for a host-minted shape-alike of the valid value (never the valid value),
  *    paced on a cadence measured from the pre-control's latency.
  * 4. Post-control: the valid control replayed verbatim on jar B, inside the burst cadence.
+ * 5. Post-burst readback: a `GET` of the post-control's redirect target on jar B, then the same cookie-ablation bracket
+ *    on the pre-flight carrier's value the post-control minted. Never judged here: the kernel requires it to prove the
+ *    post-burst session live (a locked endpoint minting a fresh-but-dead session never confirms).
  *
- * The drive judges nothing: the variant feeds the recorded arms to the untouched kernel.
+ * A transport failure on any drive send stops the drive (`transport_failed`, inconclusive). The drive judges nothing
+ * past the pre-flight: the variant feeds the recorded arms to the untouched kernel.
  */
 import { setTimeout as delay } from 'node:timers/promises'
 import { cookieHeaderPairs } from '../../boundary/custody/vault-secret-needles.ts'
 import { roundEphemeralJarSessionKey } from '../../broker-session-isolation.ts'
 import type { ObservedAuthCustodyFacts } from '../../core/http/auth-custody-facts.ts'
+import { classifyAntiForgeryFormField } from '../../core/http/credential-headers.ts'
 import { hasMediaType, headerCI } from '../../core/http/header-read.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import type { HostFactLog } from '../../host-fact-log.ts'
@@ -36,6 +46,7 @@ import type { ProveHostCore } from './prove-host-core.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
 import type { ProveHttpRequest } from './prove-sandbox-api.ts'
+import { ProveHttpTransportError } from './prove-transport-error.ts'
 
 /** The kernel's minimum distinct invalid guesses (`evaluateAntiAbuseParity`): the drive sends exactly this many. */
 const KERNEL_MIN_DISTINCT_GUESSES = 15
@@ -54,35 +65,60 @@ export interface FormLoginDriveInput {
   readonly guess: RecordedProveExchange
 }
 
+/** One session readback and its cookie-ablation bracket: recorded exchange ids, in host order. */
+export interface DriveReadbackBracket {
+  readonly readback: string
+  readonly negativeControl: string
+  readonly livenessReplay: string
+}
+
 export type FormLoginDriveResult =
   | {
       readonly kind: 'driven'
+      /** The jar priming `GET`s (one per drive jar, before the interval): jar-state seeds, never judged arms. */
+      readonly primes: readonly AntiAbuseDriveArm[]
       readonly preControl: AntiAbuseDriveArm
       readonly burst: readonly AntiAbuseDriveArm[]
       readonly postControl: AntiAbuseDriveArm
-      readonly readback: {
-        readonly readback: string
-        readonly negativeControl: string
-        readonly livenessReplay: string
-      }
+      readonly readback: DriveReadbackBracket
       /** Every round-owned host hop inside the pre -> post interval besides the arms (all ablation attempts). */
       readonly bracketArmIds: readonly string[]
+      /** The post-burst readback bracket on jar B (`null`: no private redirect, carried carrier or full bracket). */
+      readonly postReadback: DriveReadbackBracket | null
+      /** Every post-burst readback hop sent after the post-control landed (the kernel's `tokenReadback` arms). */
+      readonly postBracketArmIds: readonly string[]
     }
   /** Pre-flight stop: zero guesses were sent. */
   | { readonly kind: 'preflight_failed'; readonly reason: string }
   /** The script's guess and control differ in no single form / JSON credential field: nothing was sent. */
   | { readonly kind: 'slot_unbound'; readonly reason: string }
+  /** A drive send failed in transport: the round is incomplete and never judged (inconclusive). */
+  | { readonly kind: 'transport_failed'; readonly reason: string }
 
-/** The control body with its credential field's raw value slot: `with(v)` is the body carrying `v` there instead. */
+/**
+ * The control body the drive sends (caller anti-forgery fields dropped) and its credential field's raw value slot:
+ * `with(v)` is that body carrying `v` there instead.
+ */
 interface CredentialSlot {
+  readonly body: string
   readonly value: string
   readonly with: (value: string) => string
 }
 
-/** Drive one host form-login anti-abuse round (module doc). */
+/** Drive one host form-login anti-abuse round (module doc); a transport failure stops it as `transport_failed`. */
 export async function driveFormLoginAntiAbuseRound(
   params: FormLoginDriveInput,
 ): Promise<FormLoginDriveResult> {
+  try {
+    return await driveRound(params)
+  } catch (err: unknown) {
+    if (!(err instanceof ProveHttpTransportError)) throw err
+    params.core.onCounter?.('coding_prove.anti_abuse.form_login_drive.transport_failed')
+    return { kind: 'transport_failed', reason: err.message }
+  }
+}
+
+async function driveRound(params: FormLoginDriveInput): Promise<FormLoginDriveResult> {
   const { core, state, factLog, control } = params
   const count = (name: string) =>
     core.onCounter?.(`coding_prove.anti_abuse.form_login_drive.${name}`)
@@ -99,48 +135,27 @@ export async function driveFormLoginAntiAbuseRound(
     sessionKey,
     cookieCustody: { kind: 'none' },
   })
-  const verbatim = replayRequestOf(control, [])
+  const verbatim = { ...replayRequestOf(control, []), body: slot.body }
   const fail = (reason: string): FormLoginDriveResult => {
     count(`preflight_failed.${reason}`)
     return { kind: 'preflight_failed', reason }
+  }
+  const primes: AntiAbuseDriveArm[] = []
+  for (const jar of [jarA, jarB]) {
+    const primed = await send(
+      { method: 'GET', url: control.rawRequestUrl, headers: {} },
+      onJar(jar),
+    )
+    primes.push({ id: primed.exchangeId, jar })
   }
   await clockPastLandings(factLog, control.origin)
   const t0 = Date.now()
   const pre = await send(verbatim, onJar(jarA))
   const cadenceMs = CADENCE_LATENCY_MULTIPLE * (Date.now() - t0) + CADENCE_MARGIN_MS
-  const target = readbackTargetOf(pre, params.custody)
-  if (target === null) return fail('pre_control_not_a_private_redirect')
-  const minted = mintedCookiesOf(factLog, pre.exchangeId)
-  const readback = await send(
-    { method: 'GET', url: target, headers: {} },
-    { sessionKey: jarA, cookieCustody: { kind: 'raw_cookie' } },
-  )
-  if (!isOk(readback.status)) return fail('readback_not_ok')
-  const sentCookie = factLog.getExchange(readback.exchangeId)?.requestHeaders
-  const carried = new Set(
-    cookieHeaderPairs(headerCI(sentCookie, 'cookie'), false).map(p => p.trim()),
-  )
-  const bracketArmIds: string[] = [readback.exchangeId]
-  let bracket: { readonly negativeControl: string; readonly livenessReplay: string } | null = null
-  for (const carrier of minted) {
-    if (!carried.has(`${carrier.name}=${carrier.value}`)) continue
-    const ids = await sendCookieAblatedReadbackBracket({
-      core,
-      state,
-      readback,
-      carrier,
-      carrierJar: jarA,
-    })
-    for (const id of [ids.negativeControl, ids.livenessReplay])
-      if (id !== null) bracketArmIds.push(id)
-    if (ids.negativeControl === null || ids.livenessReplay === null) continue
-    const refused = statusOf(state, ids.negativeControl)
-    if ((refused === 401 || refused === 403) && isOk(statusOf(state, ids.livenessReplay))) {
-      bracket = { negativeControl: ids.negativeControl, livenessReplay: ids.livenessReplay }
-      break
-    }
-  }
-  if (bracket === null) return fail('no_ablation_refused_carrier')
+  const preflight = await sendSessionReadback(params, pre, jarA, null)
+  if (typeof preflight === 'string') return fail(preflight)
+  const { bracket, carrier } = preflight
+  if (bracket === null || carrier === null) return fail('no_ablation_refused_carrier')
   count('preflight_passed')
   const burst: AntiAbuseDriveArm[] = []
   let lastSentAt = 0
@@ -153,15 +168,81 @@ export async function driveFormLoginAntiAbuseRound(
   // The control rides inside the burst cadence (half a step after the last send), never before that guess landed.
   await delay(Math.max(0, lastSentAt + cadenceMs / 2 - Date.now()))
   const post = await send(verbatim, onJar(jarB))
+  // Never judged here: the kernel reads the post-burst bracket (a dead post-control session fails it).
+  const postRound = await sendSessionReadback(params, post, jarB, carrier)
   count('driven')
   return {
     kind: 'driven',
+    primes,
     preControl: { id: pre.exchangeId, jar: jarA },
     burst,
     postControl: { id: post.exchangeId, jar: jarB },
-    readback: { readback: readback.exchangeId, ...bracket },
-    bracketArmIds,
+    readback: bracket,
+    bracketArmIds: preflight.armIds,
+    postReadback: typeof postRound === 'string' ? null : postRound.bracket,
+    postBracketArmIds: typeof postRound === 'string' ? [] : postRound.armIds,
   }
+}
+
+/** One control's session readback round: the bracket (if any), its carrier name, and every hop it sent. */
+interface SessionReadbackRound {
+  readonly bracket: DriveReadbackBracket | null
+  readonly carrier: string | null
+  readonly armIds: readonly string[]
+}
+
+/**
+ * The session readback of `control` on `jar` (a `GET` of its private redirect target) and its cookie-ablation bracket
+ * (else the reason nothing was sent / a non-`ok` readback). `carrier === null` (pre-flight): the first minted cookie the
+ * readback carried whose swap the route refuses with `401` / `403` and whose liveness replay answers `2xx`. `carrier`
+ * named (post-burst): that cookie's value as this control minted it, bracketed once and never judged here.
+ */
+async function sendSessionReadback(
+  params: FormLoginDriveInput,
+  control: RecordedProveExchange,
+  jar: string,
+  carrier: string | null,
+): Promise<SessionReadbackRound | string> {
+  const { core, state, factLog } = params
+  const target = readbackTargetOf(control, params.custody)
+  if (target === null) return 'pre_control_not_a_private_redirect'
+  const minted = mintedCookiesOf(factLog, control.exchangeId)
+  const readback = await dispatchOnHostJar(
+    core,
+    state,
+    params.control.actorPersona,
+    { method: 'GET', url: target, headers: {} },
+    { sessionKey: jar, cookieCustody: { kind: 'raw_cookie' } },
+  )
+  const preflight = carrier === null
+  if (preflight && !isOk(readback.status)) return 'readback_not_ok'
+  const sentCookie = factLog.getExchange(readback.exchangeId)?.requestHeaders
+  const carried = new Set(
+    cookieHeaderPairs(headerCI(sentCookie, 'cookie'), false).map(p => p.trim()),
+  )
+  const armIds: string[] = [readback.exchangeId]
+  for (const c of minted) {
+    if ((!preflight && c.name !== carrier) || !carried.has(`${c.name}=${c.value}`)) continue
+    const ids = await sendCookieAblatedReadbackBracket({
+      core,
+      state,
+      readback,
+      carrier: c,
+      carrierJar: jar,
+    })
+    for (const id of [ids.negativeControl, ids.livenessReplay]) if (id !== null) armIds.push(id)
+    if (ids.negativeControl === null || ids.livenessReplay === null) continue
+    const bracket = {
+      readback: readback.exchangeId,
+      negativeControl: ids.negativeControl,
+      livenessReplay: ids.livenessReplay,
+    }
+    if (!preflight) return { bracket, carrier: c.name, armIds }
+    const refused = statusOf(state, ids.negativeControl)
+    if ((refused === 401 || refused === 403) && isOk(statusOf(state, ids.livenessReplay)))
+      return { bracket, carrier: c.name, armIds }
+  }
+  return { bracket: null, carrier: null, armIds }
 }
 
 /**
@@ -240,9 +321,24 @@ function credentialSlotOf(
   const other = guess.rawRequestBody
   if (body === undefined || other === undefined) return 'the control or guess carries no body'
   const headers = control.rawRequestHeaders
-  if (hasMediaType(headers, 'application/x-www-form-urlencoded')) return formSlot(body, other)
+  if (hasMediaType(headers, 'application/x-www-form-urlencoded'))
+    return formSlot(withoutCallerAntiForgery(body), withoutCallerAntiForgery(other))
   if (hasMediaType(headers, 'application/json')) return jsonSlot(body, other)
   return 'the control body is neither a form nor a JSON object'
+}
+
+/**
+ * The form body with every caller-supplied anti-forgery field dropped (raw segments kept verbatim otherwise): on a fresh
+ * drive jar the script's token is stale, so the broker's CSRF binder attaches the jar's own token in its place.
+ */
+function withoutCallerAntiForgery(body: string): string {
+  return body
+    .split('&')
+    .filter(segment => {
+      const [field] = new URLSearchParams(segment)
+      return field === undefined || classifyAntiForgeryFormField(field[0], field[1]) === null
+    })
+    .join('&')
 }
 
 function formSlot(body: string, other: string): CredentialSlot | string {
@@ -264,6 +360,7 @@ function formSlot(body: string, other: string): CredentialSlot | string {
   const eq = segments[at]!.indexOf('=')
   const rawKey = eq < 0 ? segments[at]! : segments[at]!.slice(0, eq)
   return {
+    body,
     value,
     with: v =>
       segments.map((s, i) => (i === at ? rawKey + '=' + encodeURIComponent(v) : s)).join('&'),
@@ -294,6 +391,7 @@ function jsonSlot(body: string, other: string): CredentialSlot | string {
   const at = body.indexOf(literal)
   if (at < 0 || body.indexOf(literal, at + 1) >= 0) return 'the credential value is not one literal'
   return {
+    body,
     value,
     with: v => body.slice(0, at) + JSON.stringify(v) + body.slice(at + literal.length),
   }

@@ -2,8 +2,10 @@
  * DJ-AFL S1 fixtures: a synthetic HTML form login (`app-a`) whose wrong-password answer is the `200` login page
  * re-rendered. The vulnerable app never locks: a valid pre-control mints a session cookie, a readback on a private
  * route reads it (its host ablation bracket refuses a swapped value), 15 failed guesses ride an isolated jar, and the
- * post-control twin mints a fresh session. `mutate` names the one wire change each FP counterexample makes
- * (`unprimed_burst_jar`: only the last guess rides the post-control's primed jar, the other 14 a fresh empty jar each).
+ * post-control twin mints a fresh session that its own post-burst readback (`tokenReadback`, same ablation bracket)
+ * reads live. Each mutation is ONE wire change from the vulnerable input that only its target guard reads (`unprimed_burst_jar`: only the last guess
+ * rides the post-control's primed jar, the other 14 a fresh empty jar each; `dead_post_session`: the locked endpoint
+ * still signs the post-control in with a fresh cookie, but that session is dead on the readback).
  */
 import { createHash } from 'node:crypto'
 import {
@@ -28,7 +30,7 @@ const PRINCIPAL = 'alice@example.test'
 const hex = (tag: string) => createHash('sha256').update(tag).digest('hex').slice(0, 32)
 const hmac = (tag: string) => `hmac:${hex(tag)}` as WireBindingHmac
 export const PRE_SESSION = hex('pre-session')
-const POST_SESSION = hex('post-session')
+export const POST_SESSION = hex('post-session')
 const FORM = 'application/x-www-form-urlencoded'
 const FAILED_PAGE =
   '<!doctype html><html><body><form method="post" action="/login">' +
@@ -58,6 +60,7 @@ export type AflMutation =
   | 'cross_tenant_split'
   | 'intervening_reset'
   | 'unprimed_burst_jar'
+  | 'dead_post_session'
 
 type Exchange = AntiAbuseExchange & { requestBody?: string }
 const login = (
@@ -115,60 +118,82 @@ const arm = (
   timingWindowed: true,
 })
 
+/** A `GET /account` session readback carrying `cookie=session`, sealed at host `seq` (`live`: the session reads). */
+const accountReadback = (
+  id: string,
+  seq: number,
+  ts: number,
+  cookie: string,
+  session: string,
+  live: boolean,
+): AntiAbuseExchange => ({
+  exchangeId: id,
+  seq,
+  origin: AFL_ORIGIN,
+  method: 'GET',
+  pathAndQuery: '/account',
+  status: live ? 200 : 401,
+  timestampMs: ts,
+  latencyMs: 40,
+  requestHeaders: { cookie: `${cookie}=${session}` },
+  responseHeaders: { 'content-type': 'application/json' },
+  responseBody: live ? `{"id":7,"email":"${PRINCIPAL}"}` : '{"error":"unauthenticated"}',
+})
+
 /** The full kernel input for one mutation of the synthetic form login. */
 export function aflInput(mutation: AflMutation): Omit<AntiAbuseParityInput, 'authCustody'> {
   const cookie = mutation === 'antiforgery_churn' ? 'af' : 'sid'
-  const pre = login('pre-control', 1, BASE_TS, form('correct-horse'), signedIn(cookie, PRE_SESSION))
-  const rb: AntiAbuseExchange = {
-    exchangeId: 'pre-readback',
-    seq: 2,
-    origin: AFL_ORIGIN,
-    method: 'GET',
-    pathAndQuery: '/account',
-    status: 200,
-    timestampMs: BASE_TS + 1000,
-    latencyMs: 40,
-    requestHeaders: { cookie: `${cookie}=${PRE_SESSION}` },
-    responseHeaders: { 'content-type': 'application/json' },
-    responseBody: `{"id":7,"email":"${PRINCIPAL}"}`,
-  }
+  const rb = accountReadback('pre-readback', 2, BASE_TS + 1000, cookie, PRE_SESSION, true)
   const route = mutation === 'antiforgery_churn' ? 'token_ignoring' : 'token_bound'
   const preControlReadback = readbackPair(rb, PRE_SESSION, route)
   const burstStart = BASE_TS + 10_000
-  const invalidBurst = Array.from({ length: 15 }, (_, i) => {
-    const extra = mutation === 'stale_csrf' ? `&csrf_token=${hex(`stale-${i}`)}` : ''
-    const ambient = mutation === 'ambient_session_on_burst'
-    return login(`guess-${i}`, 5 + i, burstStart + i * 1000, form(`wrong-${i}`, extra), {
-      requestHeaders: {
-        'content-type': mutation === 'wrong_content_type' ? 'text/plain' : FORM,
-        ...(ambient ? { cookie: `sid=${PRE_SESSION}` } : {}),
-      },
-    })
-  })
+  // `stale_csrf`: every arm carries a caller-supplied anti-forgery field the broker binder never attached (unique per
+  // arm, `csrfWireBinding` null): only the pre-auth stage guard reads it (pre / post differ only in that field).
+  const csrf = (tag: string) => (mutation === 'stale_csrf' ? `&csrf_token=${hex(tag)}` : '')
+  const pre = login(
+    'pre-control',
+    1,
+    BASE_TS,
+    form('correct-horse', csrf('pre')),
+    signedIn(cookie, PRE_SESSION),
+  )
+  const invalidBurst = Array.from({ length: 15 }, (_, i) =>
+    login(`guess-${i}`, 5 + i, burstStart + i * 1000, form(`wrong-${i}`, csrf(`stale-${i}`)), {
+      requestHeaders: { 'content-type': mutation === 'wrong_content_type' ? 'text/plain' : FORM },
+    }),
+  )
   const postOver: Partial<Exchange> =
     mutation === 'locked'
       ? { responseBody: LOCKED_PAGE }
       : mutation === 'step_up_challenge'
-        ? signedIn('mfa_pending', POST_SESSION, '/mfa/challenge')
+        ? signedIn(cookie, POST_SESSION, '/mfa/challenge')
         : signedIn(cookie, POST_SESSION)
-  const ctrlExtra = mutation === 'stale_csrf' ? `&csrf_token=${hex('fresh')}` : ''
   const validControl = login(
     'post-control',
     20,
     burstStart + 15_000,
-    form('correct-horse', ctrlExtra),
+    form('correct-horse', csrf('fresh')),
     postOver,
   )
+  // The post-burst session readback (`tokenReadback`) and its host ablation bracket, host-ordered after the
+  // post-control; a locked endpoint answers no private redirect, so the host sends none.
+  const postRb = accountReadback(
+    'post-readback',
+    21,
+    burstStart + 16_000,
+    cookie,
+    POST_SESSION,
+    mutation !== 'dead_post_session',
+  )
+  const tokenReadback = mutation === 'locked' ? null : readbackPair(postRb, POST_SESSION, route)
   const preArm = arm('pre-control', 'jar-pre', 1, [[cookie, 'pre-session']])
+  // `ambient_session_on_burst`: the burst and the post-control ride the pre-control's jar, its freshly minted session.
   const burstJar = mutation === 'ambient_session_on_burst' ? 'jar-pre' : 'jar-burst'
-  const postMint: [string, string][] =
-    mutation === 'locked'
-      ? []
-      : [[mutation === 'step_up_challenge' ? 'mfa_pending' : cookie, 'post-session']]
+  const postMint: [string, string][] = mutation === 'locked' ? [] : [[cookie, 'post-session']]
   const arms: Record<string, AntiAbuseArmWireCustody> = {
     [preArm.exchangeId]: preArm,
     'post-control': {
-      ...arm('post-control', 'jar-burst', 2, postMint),
+      ...arm('post-control', burstJar, 2, postMint),
       responseSetCookieHeaderTruncated: mutation === 'set_cookie_truncated',
     },
   }
@@ -182,7 +207,6 @@ export function aflInput(mutation: AflMutation): Omit<AntiAbuseParityInput, 'aut
       ...(mutation === 'wrong_content_type'
         ? { nonCookieContextHeaderDigest: hmac('context:text/plain') }
         : {}),
-      ...(mutation === 'ambient_session_on_burst' ? { wireCredentialAtomsCount: 1 } : {}),
       ...(mutation === 'cross_tenant_split' ? { actorTenant: 'tenant-b' } : {}),
     }
   }
@@ -190,5 +214,12 @@ export function aflInput(mutation: AflMutation): Omit<AntiAbuseParityInput, 'aut
     arms,
     intervalExclusive: mutation !== 'intervening_reset',
   }
-  return { invalidBurst, validControl, preControl: pre, preControlReadback, wireParity }
+  return {
+    invalidBurst,
+    validControl,
+    tokenReadback,
+    preControl: pre,
+    preControlReadback,
+    wireParity,
+  }
 }
