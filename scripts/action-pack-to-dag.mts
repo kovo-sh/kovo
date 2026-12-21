@@ -25,7 +25,7 @@
  * Exit 2 = usage error.
  */
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
@@ -34,7 +34,8 @@ import {
   type ActionPackV1,
 } from './lib/action-pack-schema.mts'
 import { ownerAlive } from './lib/boot-safe-lock.mts'
-import { dagRunsDir, readDagRunMeta } from './lib/kovo-dispatch-dag-inbox.mts'
+import { isLiveOpenRun, readDagRuns } from './lib/dag-run-dir-reap.mts'
+import { dagRunsDir } from './lib/kovo-dispatch-dag-inbox.mts'
 
 interface BriefLintFinding {
   id: string
@@ -285,24 +286,21 @@ function git(cwd: string, args: string[]): string {
   return r.stdout
 }
 
-/** Pending/active leased nodes of this repo's live `--dag` runs; garbled descriptors are reported. */
+/** Pending/active leased nodes of this repo's live `--dag` runs; a garbled descriptor whose owner may be live is
+ * reported (an abandoned one, owner dead, is skipped). */
 export function liveDagLeases(o: {
   env: NodeJS.ProcessEnv
   mainRepo: string
   warn: (s: string) => void
 }): ActiveLease[] {
-  const root = dagRunsDir(o.env)
-  if (!existsSync(root)) return []
   const out: ActiveLease[] = []
-  for (const name of readdirSync(root).sort()) {
-    if (name.startsWith('.')) continue
-    const read = readDagRunMeta(join(root, name))
-    if (!read.ok) {
-      o.warn(`dag-run ${name}: ${read.why} (skipped)`)
+  for (const e of readDagRuns(dagRunsDir(o.env), ownerAlive)) {
+    if (e.kind === 'unjudgeable') {
+      o.warn(`dag-run ${e.name}: ${e.why} (skipped)`)
       continue
     }
-    const { meta } = read
-    if (meta.closed || meta.repo !== o.mainRepo || !ownerAlive(meta.pid, meta.owner)) continue
+    if (!isLiveOpenRun(e) || e.meta.repo !== o.mainRepo) continue
+    const { meta } = e
     for (const n of meta.nodes) {
       if (!LIVE_STATUSES.has(n.status) || !n.stream || !n.lease) continue
       out.push({ branch: branchOf(n.stream), stream: n.stream, lease: n.lease, runId: meta.runId })

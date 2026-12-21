@@ -30,12 +30,13 @@
  * first-pass landing path. A checker FAIL, a gate failure, a second fault, or no resume wired keeps the node failed
  * (`DELIVERABLE_INFRA_SALVAGE_RETRY` tags it).
  */
-import { appendFileSync, mkdirSync, readdirSync } from 'node:fs'
+import { appendFileSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { DELIVERABLE_CHECK_INFRA_FAULT_DETAIL } from './host-deliverable-gate.mts'
 import type { GitRun } from './landed-on-main.mts'
 import { streamKeyOf } from './merge-train-stream-key.mts'
-import { type BootIdentity, ownerAlive } from './boot-safe-lock.mts'
+import { ownerAlive } from './boot-safe-lock.mts'
+import { isLiveOpenRun, readDagRuns } from './dag-run-dir-reap.mts'
 import { resolveKovoStateDir } from './kovo-state-dir.mts'
 
 type Env = Record<string, string | undefined>
@@ -124,18 +125,6 @@ export interface AfterBranchWaiter {
 
 interface InboxModule {
   dagRunsDir(env: Env): string
-  readDagRunMeta(dir: string):
-    | {
-        ok: true
-        meta: {
-          runId: string
-          pid: number
-          owner: BootIdentity | null
-          closed: boolean
-          nodes: { id: string; status: string; afterBranches: string[] }[]
-        }
-      }
-    | { ok: false; why: string }
 }
 
 /**
@@ -149,25 +138,13 @@ export async function afterBranchWaiters(
   const inbox = (await import(
     new URL('./kovo-dispatch-dag-inbox.mts', import.meta.url).href
   )) as InboxModule
-  const root = inbox.dagRunsDir(env)
-  let names: string[]
-  try {
-    names = readdirSync(root)
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return []
-    throw err
-  }
   const key = streamKeyOf(branch)
   const out: AfterBranchWaiter[] = []
-  for (const name of names) {
-    if (name.startsWith('.')) continue // mid-init descriptor
-    const read = inbox.readDagRunMeta(join(root, name))
-    if (!read.ok) {
-      say(`${PRE} DAG_EARLY_FAIL_RUN_UNREADABLE run=${name} why=${JSON.stringify(read.why)}`)
-      continue
-    }
-    const { meta } = read
-    if (meta.closed || !ownerAlive(meta.pid, meta.owner)) continue
+  for (const e of readDagRuns(inbox.dagRunsDir(env), ownerAlive)) {
+    if (e.kind === 'unjudgeable')
+      say(`${PRE} DAG_EARLY_FAIL_RUN_UNREADABLE run=${e.name} why=${JSON.stringify(e.why)}`)
+    if (!isLiveOpenRun(e)) continue // abandoned (owner dead), unreadable, closed or dead: no waiter
+    const { meta } = e
     for (const n of meta.nodes) {
       if (n.status !== 'pending') continue
       if (n.afterBranches.some(b => streamKeyOf(b) === key))

@@ -32,6 +32,7 @@ import {
 } from '../scripts/lib/boot-safe-lock.mts'
 import { type BundleExec, ensureCachedGitBundle } from '../scripts/lib/git-bundle-cache.mts'
 import { readLiveDag } from '../scripts/lib/coord-backlog-drainer-live-dag.mts'
+import { readDagRunDir } from '../scripts/lib/dag-run-dir-reap.mts'
 import { scanCriticalPathStragglers } from '../scripts/lib/velocity-watchdog-straggler.mts'
 import { createRepoContext } from '../scripts/check-repo-invariants.mts'
 import * as dagInbox from '../scripts/lib/kovo-dispatch-dag-inbox.mts'
@@ -326,6 +327,33 @@ test('G9: dag-run readers drop a run whose owner PID was recorded on another boo
 })
 
 test(
+  'the straggler scan skips an abandoned DAG-run folder; a live-owner unreadable one fails closed',
+  onLinux,
+  t => {
+    const runs = tmp(t, 'straggler-unreadable')
+    const at = (pid: number) => join(runs, `20261221T120000-${pid}-ab12`)
+    mkdirSync(at(deadPid()))
+    const scan = () =>
+      scanCriticalPathStragglers({
+        dagRunsDir: runs,
+        registryRows: [],
+        nowMs: Date.now(),
+        isAlive: ownerAlive,
+        stragglerThresholdMs: 60_000,
+      })
+    assert.deepEqual(scan(), [], 'abandoned (no meta.json, owner dead): skipped')
+    mkdirSync(at(livePeer().pid))
+    assert.throws(
+      scan,
+      /no meta\.json \(owner=run-id\)/,
+      'a missing meta.json no longer hides a live owner',
+    )
+    writeFileSync(join(at(livePeer().pid), 'meta.json'), '{"version":1,')
+    assert.throws(scan, /unreadable meta\.json/)
+  },
+)
+
+test(
   'G9: fleet snapshot, registry reaper and pool leases drop owners from another boot',
   onLinux,
   t => {
@@ -341,8 +369,9 @@ test(
     // fleet-snapshot (the real CLI main, in-process): a DAG run whose dispatcher PID was recycled is stale, not live.
     for (const [runId, owner] of Object.entries(owners)) {
       mkdirSync(join(state, 'dag-runs', runId), { recursive: true })
-      const meta = { version: 1, runId, pid: peer.pid, owner, closed: false, nodes: [] }
-      writeFileSync(join(state, 'dag-runs', runId, 'meta.json'), JSON.stringify(meta))
+      const meta = { version: 1, runId, pid: peer.pid, owner, repo: '/r', closed: false }
+      const full = { ...meta, appendDeadlineTs: null, nodes: [] } // the shape-checked descriptor
+      writeFileSync(join(state, 'dag-runs', runId, 'meta.json'), JSON.stringify(full))
     }
     const snap = capture()
     fleetSnapshotMain(['--json', '--no-radar', '--state-dir', state], snap)
@@ -726,8 +755,8 @@ test(
     assert.equal(existsSync(join(runs, 'run-rebooted')), false)
     assert.equal(existsSync(join(runs, 'run-live')), true)
     assert.equal(existsSync(join(runs, 'run-legacy')), true)
-    const own = dagInbox.readDagRunMeta(run.dir)
-    assert.ok(own.ok)
+    const own = readDagRunDir(run.dir, ownerAlive)
+    assert.ok(own.kind === 'readable')
     assert.deepEqual(
       own.meta.owner,
       bootIdentity(process.pid),

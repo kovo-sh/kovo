@@ -1,15 +1,14 @@
 import { closeSync, constants, fstatSync, openSync, opendirSync, readSync, statSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { renderFrictionMetric } from '../agent-friction-census.mts'
-import { ownerAlive, parseBootIdentity } from './boot-safe-lock.mts'
+import { ownerAlive } from './boot-safe-lock.mts'
+import { isLiveOpenRun, readDagRuns } from './dag-run-dir-reap.mts'
 import { BACKLOG_FILENAME, parseBacklogJsonl, summarizeBacklog } from './coord-backlog.mts'
 
 // Only read the live summaries and one level of metadata. Oversized inputs leave the last board intact.
 const BOARD_INPUT_BYTES = 256 * 1024
 const BACKLOG_BYTES = 1024 * 1024
 const QUEUE_BYTES = 8 * 1024 * 1024
-const DAG_META_BYTES = 64 * 1024
-const DAG_DIR_ENTRIES = 64
 const ADVISORY_DIR_ENTRIES = 1024
 const BUNDLE_NAME = /\b([\w.-]+)-KOVO-ADV-[\w-]+/g
 const APP_NAME = /^[\w][\w.-]*$/
@@ -278,35 +277,22 @@ function backlogCounts(stateDir: string) {
   }
 }
 
+/** Live runs via `readDagRuns`: an abandoned run dir (unreadable, owner dead) is skipped; one whose owner may be live
+ * fails the board closed (the last board stays intact). */
 function activeDags(stateDir: string) {
-  const dir = join(stateDir, 'dag-runs')
   const active: string[][] = []
   const runs: DagRun[] = []
-  for (const name of directories(dir, DAG_DIR_ENTRIES)) {
-    const meta = readJson(join(dir, name, 'meta.json'), DAG_META_BYTES)
-    if (meta === undefined) continue // The dispatcher can prune a run after the directory scan.
-    if (
-      !isObject(meta) ||
-      meta.version !== 1 ||
-      meta.runId !== name ||
-      typeof meta.closed !== 'boolean' ||
-      typeof meta.pid !== 'number' ||
-      !Number.isInteger(meta.pid) ||
-      !Array.isArray(meta.nodes)
-    ) {
-      throw new Error(`Invalid DAG metadata for ${name}`)
-    }
-    if (meta.closed || !ownerAlive(meta.pid, parseBootIdentity(meta.owner))) continue
+  for (const e of readDagRuns(join(stateDir, 'dag-runs'), ownerAlive)) {
+    const { name } = e
+    if (e.kind === 'unjudgeable') throw new Error(`Invalid DAG metadata for ${name}: ${e.why}`)
+    if (!isLiveOpenRun(e)) continue
+    const { meta } = e
+    if (meta.runId !== name) throw new Error(`Invalid DAG metadata for ${name}`)
     const statuses = new Map<string, number>()
-    const nodes: unknown[] = meta.nodes
     const run: DagRun = { name, nodes: [] }
-    for (const node of nodes) {
-      if (!isObject(node) || typeof node.status !== 'string')
-        throw new Error(`Invalid DAG node status for ${name}`)
-      if (node.stream !== undefined && typeof node.stream !== 'string')
-        throw new Error(`Invalid DAG node stream for ${name}`)
+    for (const node of meta.nodes) {
       statuses.set(node.status, (statuses.get(node.status) ?? 0) + 1)
-      run.nodes.push({ stream: node.stream ?? null, status: node.status })
+      run.nodes.push({ stream: node.stream, status: node.status })
     }
     runs.push(run)
     const progress = [...statuses]
@@ -314,7 +300,6 @@ function activeDags(stateDir: string) {
       .map(([status, count]) => `${count} ${status}`)
       .join(' · ')
     const title = meta.waveTitle || name
-    if (typeof title !== 'string') throw new Error(`Invalid DAG wave title for ${name}`)
     active.push([title, name, progress || 'No nodes yet'].map(plainCell))
   }
   return { rows: active, runs }

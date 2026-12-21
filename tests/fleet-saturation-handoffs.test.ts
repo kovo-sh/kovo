@@ -27,7 +27,8 @@ function fixture(t: TestContext, openBacklog: number) {
   )
   json('pool-leases.json', { version: 2, leases: [] })
   json('merge-train-queue.json', { schema: 'kovo.merge-train-queue/v1', entries: [] })
-  json('dag-runs/live/meta.json', { pid: process.pid, closed: false, nodes: [] })
+  const dagRun = { version: 1, runId: 'live', pid: process.pid, owner: null, repo: dir }
+  json('dag-runs/live/meta.json', { ...dagRun, closed: false, appendDeadlineTs: null, nodes: [] })
   json('recall-funnel-latest.json', { generatedAt: new Date().toISOString() })
   const row = (i: number) =>
     JSON.stringify({

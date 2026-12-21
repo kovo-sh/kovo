@@ -26,7 +26,7 @@
  */
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { resolveFleetPaths } from './fleet-snapshot.mts'
@@ -39,7 +39,7 @@ import {
 } from './lib/coord-backlog.mts'
 import type { BacklogInput, BacklogItem } from './lib/coord-backlog.mts'
 import { signalDrainerWake } from './lib/drainer-wake.mts'
-import { readDagRunMeta } from './lib/kovo-dispatch-dag-inbox.mts'
+import { isLiveOpenRun, readDagRuns } from './lib/dag-run-dir-reap.mts'
 import { readQueue } from './lib/merge-train-queue.mjs'
 import { ownerAlive } from './lib/boot-safe-lock.mts'
 
@@ -246,26 +246,17 @@ function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v)
 }
 
-/** File leases of busy write-mode jobs in live (open, owner alive) DAG runs. */
+/**
+ * File leases of busy write-mode jobs in live (open, owner alive) DAG runs. An abandoned run dir (unreadable, owner
+ * dead) is skipped; an unreadable one whose owner may be live could hide a busy lease, so the pass fails closed.
+ */
 function readLiveDagLeases(dir: string): string[] {
-  let names: string[]
-  try {
-    names = readdirSync(dir).sort()
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return []
-    throw err
-  }
   const leases: string[] = []
-  for (const name of names) {
-    if (name.startsWith('.')) continue // initialized run directories are published by rename
-    const path = join(dir, name)
-    const read = readDagRunMeta(path)
-    if (!read.ok) {
-      if (read.why === 'no meta.json' && !existsSync(path)) continue // pruned during the scan
-      throw new Error(`${path}: ${read.why}`)
-    }
-    if (read.meta.closed || !ownerAlive(read.meta.pid, read.meta.owner)) continue
-    for (const node of read.meta.nodes)
+  for (const e of readDagRuns(dir, ownerAlive)) {
+    if (e.kind === 'unjudgeable')
+      throw new Error(`${join(dir, e.name)}: ${e.why} (owner=${e.source})`)
+    if (!isLiveOpenRun(e)) continue
+    for (const node of e.meta.nodes)
       if (DAG_BUSY.has(node.status) && !DAG_READ_ONLY_MODES.has(node.mode ?? ''))
         leases.push(...(node.lease ?? []))
   }

@@ -257,6 +257,25 @@ test('an unreadable holder source or a busy lock keeps everything (fail closed)'
   assert.deepEqual(branches(fx.repo), ['agents/merged-old'])
 })
 
+test('an abandoned DAG-run folder holds no branch; a live-owner unreadable one keeps every branch', t => {
+  const fx = fixture(t)
+  git(fx.repo, ['branch', 'agents/merged-old'])
+  const runs = join(fx.state, 'dag-runs')
+  const gone = spawnSync(process.execPath, ['-e', 'console.log(process.pid)'], { encoding: 'utf8' })
+  mkdirSync(join(runs, `20261221T120000-${Number(gone.stdout)}-ab12`), { recursive: true })
+  const skipped = run(fx, ['--dry-run'])
+  assert.equal(skipped.code, 0, JSON.stringify(skipped.report.errors))
+  assert.equal(skipped.report.branches.plan[0].action, 'prune', 'abandoned (owner dead): skipped')
+
+  const busy = `20261221T120000-${process.pid}-cd34`
+  mkdirSync(join(runs, busy))
+  writeFileSync(join(runs, busy, 'meta.json'), '{"version":1,')
+  const closed = run(fx, ['--dry-run'])
+  assert.equal(closed.code, 1)
+  assert.deepEqual(closed.report.branches.plan[0].reasons, ['liveness-unknown'])
+  assert.ok(closed.report.errors.some((e: string) => e.includes(`dag-runs/${busy}`)))
+})
+
 test('oversized dispatch-rejections.jsonl rotates by rename keeping 2 archives; its reader still sees the window', t => {
   const fx = fixture(t)
   const ledger = join(fx.state, 'dispatch-rejections.jsonl')

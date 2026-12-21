@@ -284,7 +284,7 @@ export async function streamLiveWork(
   },
 ): Promise<StreamLiveWork> {
   const self: QueueWaiter = { pid: process.pid, nodeId: o.nodeId }
-  const busy = inFlightRun((await scanLiveDagRuns(o.stateDir, ownerAlive)).runs, stream, self)
+  const busy = inFlightRun(scanLiveDagRuns(o.stateDir, ownerAlive).runs, stream, self)
   if (busy) return { kind: 'in-flight', runId: busy.runId }
   const owner = await streamClaimOwner(stream, o.env)
   if (owner !== null) return { kind: 'claim-held', pid: owner }
@@ -334,7 +334,7 @@ export async function findConflictingActiveLeases(
   stateDir: string,
   isPidAlive: IsPidAlive = ownerAlive,
 ): Promise<ActiveLeaseConflict[]> {
-  return leaseConflicts((await scanLiveDagRuns(stateDir, isPidAlive)).runs, req).blocking
+  return leaseConflicts(scanLiveDagRuns(stateDir, isPidAlive).runs, req).blocking
 }
 
 /** The go-claim step once every other precondition cleared. */
@@ -422,7 +422,7 @@ export async function waitForQueuePreconditions(o: QueueWaitOptions): Promise<Qu
     )
   let blocked = false
   for (;;) {
-    const scan = await scanLiveDagRuns(o.stateDir, isPidAlive)
+    const scan = scanLiveDagRuns(o.stateDir, isPidAlive)
     for (const p of scan.pruned) o.log(`${PRE} DAG_RUN_PRUNED run_id=${p.runId} reason=${p.reason}`)
     // An unreadable descriptor may hide an in-flight node or a held lease: busy (fail closed), never skipped.
     for (const u of scan.unreadable)

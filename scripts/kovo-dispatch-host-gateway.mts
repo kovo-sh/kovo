@@ -58,7 +58,8 @@ import {
 import { validateRelayRequest, type RelayRequest } from './lib/dispatch-from-node.mts'
 import { RELAY_OUT_MAX_BYTES, formatGatewayOutLine } from './lib/dispatch-from-node.mts'
 import type { RelayRepoName } from './lib/dispatch-from-node.mts'
-import { APPEND_FLAG, dagRunsDir, readDagRunMeta } from './lib/kovo-dispatch-dag-inbox.mts'
+import { APPEND_FLAG, dagRunsDir } from './lib/kovo-dispatch-dag-inbox.mts'
+import { readDagRunDir } from './lib/dag-run-dir-reap.mts'
 import { ownerAlive } from './lib/boot-safe-lock.mts'
 import { envLayoutPath } from './lib/pool-registry.mts'
 import { writeFileAtomic } from './lib/atomic-write.mts'
@@ -116,8 +117,9 @@ function sweepRequestDirs(root: string, env: Env, say: (l: string) => void): voi
     let why: string | null
     switch (retain.kind) {
       case 'run': {
-        const meta = readDagRunMeta(join(dagRunsDir(env), retain.runId))
-        const live = meta.ok && ownerAlive(meta.meta.pid, meta.meta.owner)
+        // A run dir whose owner may be live (readable, or unreadable but unjudgeable) keeps its retained dir.
+        const run = readDagRunDir(join(dagRunsDir(env), retain.runId), ownerAlive)
+        const live = run.kind === 'unjudgeable' || (run.kind === 'readable' && run.ownerLive)
         why = live ? null : `run ${retain.runId} finished`
         break
       }

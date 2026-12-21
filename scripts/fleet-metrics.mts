@@ -27,6 +27,8 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
+import { ownerAlive } from './lib/boot-safe-lock.mts'
+import { readDagRuns } from './lib/dag-run-dir-reap.mts'
 import { resolveKovoStateDir } from './lib/kovo-state-dir.mts'
 import { preEnqueueVerdict } from './lib/merge-gate-phases.mts'
 
@@ -260,15 +262,6 @@ export function classifyJob(
   return { bucket: 'other', reason: job.status.split(/\s/, 1)[0] || exitStatus }
 }
 
-function readJson(path: string, warnings: string[]): unknown {
-  try {
-    return JSON.parse(readFileSync(path, 'utf8'))
-  } catch (err) {
-    warnings.push(`${path}: ${errText(err)}`)
-    return null
-  }
-}
-
 function listDir(dir: string, warnings: string[]): string[] {
   if (!existsSync(dir)) return []
   try {
@@ -281,24 +274,14 @@ function listDir(dir: string, warnings: string[]): string[] {
 
 function dagSummary(dir: string, sinceMs: number, warnings: string[]): FleetMetrics['dag'] {
   const out: FleetMetrics['dag'] = { runs: 0, nodes: {} }
-  for (const id of listDir(dir, warnings)) {
-    const metaPath = join(dir, id, 'meta.json')
-    if (!existsSync(metaPath)) continue
-    const meta = readJson(metaPath, warnings) as {
-      startTs?: number
-      closedTs?: number | null
-      nodes?: { status?: string }[]
-    } | null
-    if (!meta || !Array.isArray(meta.nodes) || typeof meta.startTs !== 'number') {
-      if (meta) warnings.push(`${metaPath}: malformed meta.json`)
-      continue
-    }
+  // `readDagRuns`: an abandoned run dir (unreadable, owner dead) is skipped; one whose owner may be live is warned.
+  for (const e of readDagRuns(dir, ownerAlive)) {
+    if (e.kind === 'unjudgeable') warnings.push(`${join(dir, e.name)}: ${e.why}`)
+    if (e.kind !== 'readable') continue
+    const { meta } = e
     if ((meta.closedTs ?? meta.startTs) < sinceMs) continue
     out.runs++
-    for (const n of meta.nodes) {
-      const s = typeof n.status === 'string' ? n.status : 'unknown'
-      out.nodes[s] = (out.nodes[s] ?? 0) + 1
-    }
+    for (const n of meta.nodes) out.nodes[n.status] = (out.nodes[n.status] ?? 0) + 1
   }
   return out
 }

@@ -33,7 +33,7 @@
  *      formatFleetSnapshot(snap)
  */
 import { spawnSync } from 'node:child_process'
-import { readFileSync, readdirSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -48,7 +48,8 @@ import { CAPACITY_PROBE_WINDOW_MS, readClusterCapacity } from './lib/cluster-cap
 import type { ClusterCapacity } from './lib/cluster-capacity.mts'
 import { defaultBacklogPath, parseBacklogJsonl, summarizeBacklog } from './lib/coord-backlog.mts'
 import type { BacklogSummary } from './lib/coord-backlog.mts'
-import { ownerAlive, parseBootIdentity } from './lib/boot-safe-lock.mts'
+import { ownerAlive } from './lib/boot-safe-lock.mts'
+import { readDagRuns } from './lib/dag-run-dir-reap.mts'
 import { resolveKovoStateDir, resolveKovoStatePath, suiteStateEnv } from './lib/kovo-state-dir.mts'
 import { parseRedLock, queuePath, readQueue } from './lib/merge-train-queue.mjs'
 import { readLeaseSnapshot } from './lib/pool-leases.mjs'
@@ -160,22 +161,6 @@ export interface FleetSnapshot {
   backlog: BacklogSection | null
   radar: BottleneckSummary | null
   errors: SectionError[]
-}
-interface DagMetaNode {
-  id?: unknown
-  stream?: unknown
-  status: string
-}
-interface DagMeta {
-  runId?: string
-  pid?: unknown
-  owner?: unknown
-  closed?: unknown
-  startTs?: unknown
-  waveTitle?: string
-  ownerRoom?: string
-  baseRef?: string
-  nodes?: unknown
 }
 type WaveEntry = {
   status?: unknown
@@ -338,39 +323,27 @@ function collectPool(
   }
 }
 
-function collectDag(dir: string, readFile: ReadFile): DagSection {
-  let ids: string[]
-  try {
-    ids = readdirSync(dir).sort()
-  } catch (err) {
-    if (isMissing(err)) return { runs: [], live: 0, stale: 0, closed: 0, nodeStatus: {} }
-    throw err
-  }
+/** `dag-runs` via `readDagRuns`: an abandoned run dir (unreadable, owner dead) is skipped; one whose owner may be
+ * live fails the section closed. */
+function collectDag(dir: string): DagSection {
   const runs: DagRun[] = []
-  for (const runId of ids) {
-    let meta: DagMeta
-    try {
-      meta = JSON.parse(readFile(join(dir, runId, 'meta.json')))
-    } catch (err) {
-      if (isMissing(err)) continue // a run dir mid-creation has no meta.json yet
-      throw new Error(`dag-runs/${runId}/meta.json: ${errText(err)}`)
-    }
-    const nodes: DagMetaNode[] = Array.isArray(meta.nodes) ? (meta.nodes as DagMetaNode[]) : []
+  for (const e of readDagRuns(dir, ownerAlive)) {
+    if (e.kind === 'unjudgeable')
+      throw new Error(`dag-runs/${e.name}/meta.json: ${e.why} (owner=${e.source})`)
+    if (e.kind === 'abandoned') continue
+    const { meta } = e
     const nodeStatus: Counts = {}
-    for (const n of nodes) nodeStatus[n.status] = (nodeStatus[n.status] ?? 0) + 1
-    const pid = typeof meta.pid === 'number' && Number.isInteger(meta.pid) ? meta.pid : null
-    // Boot-safe: a PID reused after a reboot (or on the same boot) no longer counts as the dispatcher.
-    const alive = pid !== null && ownerAlive(pid, parseBootIdentity(meta.owner))
+    for (const n of meta.nodes) nodeStatus[n.status] = (nodeStatus[n.status] ?? 0) + 1
     runs.push({
-      runId: meta.runId ?? runId,
-      state: meta.closed ? 'closed' : alive ? 'live' : 'stale',
-      pid: (meta.pid ?? null) as number | null,
+      runId: meta.runId,
+      state: meta.closed ? 'closed' : e.ownerLive ? 'live' : 'stale',
+      pid: meta.pid,
       startTs: meta.startTs ?? null,
       waveTitle: meta.waveTitle ?? null,
-      ownerRoom: meta.ownerRoom ?? null,
+      ownerRoom: meta.ownerRoom,
       baseRef: meta.baseRef ?? null,
       nodeStatus,
-      nodes: nodes.map(n => ({ id: n.id, stream: n.stream ?? null, status: n.status })),
+      nodes: meta.nodes.map(n => ({ id: n.id, stream: n.stream, status: n.status })),
     })
   }
   const live = runs.filter(r => r.state === 'live')
@@ -517,7 +490,7 @@ export function collectFleetSnapshot({
     git: section('git', () => collectGit(repoDir, exec)),
     redLock: section('redLock', () => collectRedLock(paths.redLock, readFile)),
     pool,
-    dag: section('dag', () => collectDag(paths.dagRuns, readFile)),
+    dag: section('dag', () => collectDag(paths.dagRuns)),
     train: section('train', () => collectTrain(paths.queue)),
     waves: section('waves', () => collectWaves(paths.waveLedger, readFile)),
     backlog,

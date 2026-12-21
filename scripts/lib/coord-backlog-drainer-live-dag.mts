@@ -4,12 +4,11 @@
  * coord-backlog row it claimed (by stream id); otherwise its lease stays unknown (null) and `planWave` holds back
  * only its own stream. Non-coding pool leases (merge-gate, kernel-review, ...) hold no files and never appear here.
  */
-import { lstatSync, readdirSync } from 'node:fs'
+import { lstatSync } from 'node:fs'
 import { join } from 'node:path'
 import type { CapacityDemand } from './coord-backlog-drainer-capacity.mts'
-import { readDagRunMeta } from './kovo-dispatch-dag-inbox.mts'
 import { ownerAlive } from './boot-safe-lock.mts'
-import { judgeUnreadableDagRun } from './dag-run-dir-reap.mts'
+import { readDagRuns } from './dag-run-dir-reap.mts'
 
 const { DAG_ABORTED, DAG_SKIPPED, parseLease } = (await import(
   new URL('./kovo-dispatch-dag.mjs', import.meta.url).href
@@ -56,27 +55,15 @@ export function readLiveDag(
   }
   const busyJobs: BusyJob[] = []
   const observed = new Map<number, Set<string>>()
-  let names: string[]
-  try {
-    names = readdirSync(dir).sort()
-  } catch (err) {
-    if (!missing(err)) throw err
-    names = []
-  }
-  for (const name of names) {
-    if (name.startsWith('.')) continue // The dispatcher publishes initialized run directories by rename.
-    const path = join(dir, name)
-    const read = readDagRunMeta(path)
-    if (!read.ok) {
-      // Judged by the writer it records (the reaper's rule): pruned mid-scan or abandoned is skipped (the dispatcher's
-      // next prune removes it); a possibly-live or unjudgeable writer may hide busy jobs, so fail closed.
-      const j = judgeUnreadableDagRun(dir, name, ownerAlive)
-      if (j.kind === 'gone' || j.kind === 'abandoned') continue
-      throw new Error(`${path}: ${read.why} (owner=${j.source})`)
-    }
-    const { pid, owner, closed, nodes } = read.meta
+  for (const e of readDagRuns(dir, ownerAlive)) {
+    const path = join(dir, e.name)
+    // Abandoned (unreadable, writer gone) is skipped: the dispatcher's next prune removes it. A possibly-live or
+    // unjudgeable writer may hide busy jobs, so fail closed.
+    if (e.kind === 'abandoned') continue
+    if (e.kind === 'unjudgeable') throw new Error(`${path}: ${e.why} (owner=${e.source})`)
+    const { pid, closed, nodes } = e.meta
     if (pid <= 0) throw new Error(`${path}: invalid DAG owner PID`)
-    if (closed || !ownerAlive(pid, owner)) continue
+    if (closed || !e.ownerLive) continue
     const streams = observed.get(pid) ?? new Set<string>()
     observed.set(pid, streams)
     for (const node of nodes) {

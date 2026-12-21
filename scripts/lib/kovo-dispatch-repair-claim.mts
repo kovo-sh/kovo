@@ -23,7 +23,7 @@
  * as repairable (no hard stop, no red main). Every other outcome logs AUTO_SALVAGE_REFUSED and keeps today's path.
  */
 import { spawnSync } from 'node:child_process'
-import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
@@ -46,6 +46,7 @@ import {
   ownerAlive,
   parseBootIdentity,
 } from './boot-safe-lock.mts'
+import { isLiveOpenRun, readDagRuns } from './dag-run-dir-reap.mts'
 import type { WaitTicket } from './merge-train-dag-wait.mts'
 import { followFreshMergeWait } from './merge-train-fresh-wait.mts'
 
@@ -315,28 +316,11 @@ export function needsMergeRepair(row: RepairRow, attempts: number): boolean {
 const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url))
 const LIVE_DAG_NODE_STATUSES: ReadonlySet<string> = new Set(['pending', 'active'])
 
-interface DagRunNode {
-  readonly stream: string | null
-  readonly status: string
-  readonly lease: readonly string[] | null
-}
-type DagRunRead =
-  | {
-      ok: true
-      meta: {
-        closed: boolean
-        pid: number
-        owner: BootIdentity | null
-        runId: string
-        nodes: DagRunNode[]
-      }
-    }
-  | { ok: false; why: string }
-
 /**
  * Production LeaseHolders for `self`: every pending / active node of a live (unclosed, boot-safe owner alive) `--dag` run
  * whose declared lease matches the file, plus the files other running registry workers hold in their worktrees
- * (`activeRegistryHolds`). Rows of `self.stream` never count. Any unreadable run descriptor or registry -> null.
+ * (`activeRegistryHolds`). Rows of `self.stream` never count. An abandoned run dir (unreadable, owner dead) holds
+ * nothing; an unreadable one whose owner may be live, or an unreadable registry -> null (fail closed).
  */
 function liveLeaseHolders(
   env: Env,
@@ -344,9 +328,8 @@ function liveLeaseHolders(
 ): LeaseHolders {
   return async files => {
     const lib = (rel: string) => import(sibling(rel))
-    const { dagRunsDir, readDagRunMeta } = (await lib('./kovo-dispatch-dag-inbox.mts')) as {
+    const { dagRunsDir } = (await lib('./kovo-dispatch-dag-inbox.mts')) as {
       dagRunsDir(env: Env): string
-      readDagRunMeta(dir: string): DagRunRead
     }
     const { fileInLease } = (await lib('./kovo-dispatch-greening.mjs')) as {
       fileInLease(file: string, lease: readonly string[]): boolean
@@ -362,13 +345,10 @@ function liveLeaseHolders(
     const registry = activeRegistryHolds({ repoRoot: REPO_ROOT, env, self, targetRef: 'main' })
     if (registry === null) return null
     const held = new Map<string, string[]>(files.map(f => [f, [...(registry.get(f) ?? [])]]))
-    const root = dagRunsDir(env)
-    for (const name of existsSync(root) ? readdirSync(root).sort() : []) {
-      if (name.startsWith('.')) continue
-      const read = readDagRunMeta(join(root, name))
-      if (!read.ok) return null
-      const { meta } = read
-      if (meta.closed || !ownerAlive(meta.pid, meta.owner)) continue
+    for (const e of readDagRuns(dagRunsDir(env), ownerAlive)) {
+      if (e.kind === 'unjudgeable') return null
+      if (!isLiveOpenRun(e)) continue
+      const { meta } = e
       for (const n of meta.nodes) {
         if (!LIVE_DAG_NODE_STATUSES.has(n.status) || !n.lease || n.stream === self.stream) continue
         for (const f of files) {
