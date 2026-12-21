@@ -14,7 +14,15 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
 
+import {
+  createBrowserSessionPersonaSchema,
+  updateBrowserSessionPersonaSchema,
+} from '../src/actions-auth-capture.ts'
 import { createPersona, declaredParentTenantOf } from '../src/domain.ts'
+import {
+  registerBrowserSessionPersonaFromAction,
+  updateBrowserSessionPersonaFromAction,
+} from '../src/server/boundary/auth/browser-session-auth-persona.ts'
 import {
   createProjectPersona,
   listProjectPersonas,
@@ -228,5 +236,60 @@ describe('DJ-GFT S2 parent-tenant producer', () => {
     assert.equal(declaredParentTenantOf('  '), null)
     assert.equal(declaredParentTenantOf(undefined), null)
     assert.equal(declaredParentTenantOf(' hq '), 'hq')
+  })
+
+  it('Browser Session personas declare, change and clear parentTenantRef through their action schemas', () => {
+    withStore((storage, projectId) => {
+      const storageState = {
+        cookies: [
+          {
+            name: 'sid',
+            value: 'fixture-browser-cookie-value-7311',
+            domain: 'app-a.example',
+            path: '/',
+            expires: -1,
+            httpOnly: true,
+            secure: true,
+            sameSite: 'Lax',
+          },
+        ],
+        origins: [],
+      }
+      const created = registerBrowserSessionPersonaFromAction(
+        storage,
+        createBrowserSessionPersonaSchema.parse({
+          requestId: randomUUID(),
+          projectId,
+          handle: 'branch_browser',
+          roleLabel: 'owner',
+          tenantRef: 'branch-b',
+          parentTenantRef: 'head-office',
+          privilege: 'owner',
+          originAllowlist: [ORIGIN],
+          storageState,
+        }),
+      )
+      const parentOf = () =>
+        resolveRunPersonas(storage, projectId, [created.id]).get('branch_browser')?.parentTenantRef
+      assert.equal(parentOf(), 'head-office', 'create path persists the declared parent')
+      const update = (extra: { parentTenantRef?: string | null }) =>
+        updateBrowserSessionPersonaFromAction(
+          storage,
+          updateBrowserSessionPersonaSchema.parse({
+            requestId: randomUUID(),
+            projectId,
+            personaId: created.id,
+            roleLabel: 'owner',
+            originAllowlist: [ORIGIN],
+            ...extra,
+          }),
+        )
+      update({})
+      assert.equal(parentOf(), 'head-office', 'omitted keeps the stored parent')
+      update({ parentTenantRef: 'hq-z' })
+      assert.equal(parentOf(), 'hq-z', 'edit path changes the parent')
+      update({ parentTenantRef: null })
+      assert.equal(parentOf(), null, 'explicit null clears the parent')
+    })
   })
 })
