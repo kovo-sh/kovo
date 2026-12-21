@@ -116,6 +116,11 @@ import {
 } from './prove-diff.ts'
 import { resolveBindSetup } from './prove-bind-setup.ts'
 import { kovoProveApi } from './prove-prove-api.ts'
+import {
+  kovoProveSlotApi,
+  kovoSolveBaselineApi,
+  type SlotSolverDeps,
+} from './prove-slot-and-baseline-solver.ts'
 import { protocolStateDiffAfterControl } from './oracles/protocol-state.settle.ts'
 import { crossSiteDiffResponseView, kovoCrossSiteApi } from './prove-cross-site.ts'
 import { enrolCrossSitePageExchanges } from './prove-cross-site-enrol.ts'
@@ -626,6 +631,22 @@ export function openRoundSandbox(
       enrol: pages => enrolCrossSitePageExchanges(core, state, pages),
     },
   }
+  const prove = kovoProveApi({
+    diff: diffDeps,
+    exchanges: () => state.exchanges,
+    record: call => state.proveCalls.push(call),
+  })
+  const bind = (raw: unknown) =>
+    bindRound(resolveBindSetup(raw, state.exchanges, diffDeps.isOwnerCanary))
+  const slotDeps: SlotSolverDeps = {
+    http,
+    exchanges: () => state.exchanges,
+    scrub,
+    mint,
+    bind,
+    prove,
+    onCounter: core.onCounter,
+  }
   const kovoApi = Object.freeze({
     round,
     args: Object.freeze({ ...(input.args ?? {}) }),
@@ -642,11 +663,9 @@ export function openRoundSandbox(
     users,
     user: kovoUserApi(users, reservedIds, name => core.onCounter?.(name)),
     diff: kovoDiffApi(diffDeps),
-    prove: kovoProveApi({
-      diff: diffDeps,
-      exchanges: () => state.exchanges,
-      record: call => state.proveCalls.push(call),
-    }),
+    prove,
+    solveBaseline: kovoSolveBaselineApi(slotDeps),
+    proveSlot: kovoProveSlotApi(slotDeps),
     crossSite: kovoCrossSiteApi({
       ...choreography,
       port: core.browser.kind === 'bound' ? core.browser.crossSite : core.browser,
@@ -664,8 +683,7 @@ export function openRoundSandbox(
     targetLogs: (opts?: unknown) => callGate(() => targetLogs(opts)),
     mint,
     ws: (...args: unknown[]) => callGate(() => runProveWebsocket(core, args, state)),
-    bind: (raw: unknown) =>
-      bindRound(resolveBindSetup(raw, state.exchanges, diffDeps.isOwnerCanary)),
+    bind,
     chain: (...args: unknown[]) =>
       declareRoundChain(state, args, (name, delta) => core.onCounter?.(name, delta)),
     hop: (ex: unknown) => appendChainHop(state, ex),
