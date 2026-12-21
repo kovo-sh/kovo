@@ -53,6 +53,12 @@ import {
   sealedRequestJson,
   withinCalibration,
 } from './rbac-wire-premise-kit.ts'
+import {
+  jsonLeafDiffPaths,
+  losslessJson,
+  type ValidatedPremiseCalibrationResult,
+  valueAt as jsonValueAt,
+} from './rbac-wire-visibility-calibration.ts'
 import { normStr } from './tenant-identity.ts'
 
 /** Attested strip / custody sets (case-folded values); empty sets strip nothing and prove no custody. */
@@ -640,6 +646,32 @@ export function readBflaReadbackParity(
   principals: PrincipalRelation,
 ): boolean {
   return readBflaParityArm(privFact, probeFact, graph, dcal, principals) !== 'mismatch'
+}
+/**
+ * DJ-SDR S1 Gate 2: the `visibility_item_collection_parity` leaf-diff read parity under the premise's single-source
+ * leaf `D_cal` (`deriveVisibilityCalibration`): both whole bodies decode losslessly (never `responseJson`), every
+ * leaf-granular difference lies in the body calibration, and the probe keeps substantive JSON outside it, body-wide and
+ * at its `R` row (outside the row calibration).
+ */
+export function readVisibilityLeafParity(
+  privFact: FactExchange,
+  probeFact: FactExchange,
+  graph: readonly FactExchange[],
+  cal: Extract<ValidatedPremiseCalibrationResult, { diff: 'leaf' }>,
+): boolean {
+  const v = sealFactCustodyView(graph)
+  const pj = v ? losslessJson(privFact, v) : undefined,
+    qj = v ? losslessJson(probeFact, v) : undefined
+  if (pj === undefined || qj === undefined) return false
+  const diff = jsonLeafDiffPaths(pj, qj),
+    row = jsonValueAt(qj, cal.rowPath)
+  return (
+    diff !== null &&
+    diff.every(p => withinCalibration(p, cal.dcal)) &&
+    hasSubstantiveJson(pruneCalibrated(qj, cal.dcal)) &&
+    row !== undefined &&
+    hasSubstantiveJson(pruneCalibrated(row, cal.rowCalibration))
+  )
 }
 /**
  * C88-W0-K1: which read-BFLA parity arm bound the pair (`binary`: exact sealed bytes; `structured`: JSON / markup

@@ -29,6 +29,7 @@ import {
   editsObservedFields,
   isBenignFieldOnlyPatch,
   readBflaReadbackParity,
+  readVisibilityLeafParity,
 } from '../support/rbac-wire-readback.ts'
 import {
   validatedPremiseCalibration,
@@ -375,13 +376,20 @@ function settleReadParity(
   const { input, graph, probeFact, principals, fail, evBase, anonControlId } = c
   if (!isSubstantiveSuccess(probeFact) && !probeFact.isMasked)
     return fail('probe_empty_data', 'probe data not substantive', { ...evBase, anonControlId })
-  // N3 + R3-05 K5: exact parity, or within the validated premise's own `D_cal` (P0 1accfb5fee7e).
+  // N3 + R3-05 K5: exact parity, or within the validated premise's own `D_cal` (P0 1accfb5fee7e); DJ-SDR S1: a
+  // visibility premise's leaf `D_cal` is the one its record parity derived (one source for both gates).
   const privFact = graph.exchangesById.get(oracleFactId(input.privilegedControlExchange!))!
-  const dcal = validatedPremiseCalibration(input.premise, c.transcript, graph, probeFact)
-  if (
-    probeFact.isMasked ||
-    !readBflaReadbackParity(privFact, probeFact, graph.exchanges, dcal, principals)
-  ) {
+  const cal = validatedPremiseCalibration(
+    input.premise,
+    c.dynCtx(c.requiredRole),
+    probeFact,
+    privFact,
+  )
+  const parity =
+    cal.diff === 'leaf'
+      ? readVisibilityLeafParity(privFact, probeFact, graph.exchanges, cal)
+      : readBflaReadbackParity(privFact, probeFact, graph.exchanges, cal.dcal, principals)
+  if (probeFact.isMasked || !parity) {
     return fail(
       'read_only_response_mismatch',
       'probe differs from privileged control (redaction?)',

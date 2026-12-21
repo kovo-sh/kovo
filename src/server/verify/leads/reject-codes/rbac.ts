@@ -81,6 +81,14 @@ export const RBAC_REJECT_CODES: OracleRejectCodes = {
     visibility_existence_unproven: 'flash_suppliable',
     visibility_no_specificity_control: 'flash_suppliable',
     visibility_no_post_probe_denial: 'flash_suppliable',
+    // DJ-SDR S1 leaf `D_cal`: a calibration pair off the probe's exact request plane, unsequenced, or straddled by a write
+    // is host-resuppliable (re-read `GET P?<k>=R_own` as both principals in order); a calibration that would widen
+    // over the row itself or a shared container never excuses a row difference: a premise gap.
+    visibility_calibration_request_plane_drift: 'flash_suppliable',
+    visibility_calibration_window_unordered: 'flash_suppliable',
+    visibility_calibration_window_intruded: 'flash_suppliable',
+    visibility_calibration_row_ancestor: 'premise_gap',
+    visibility_calibration_container_path: 'premise_gap',
     // DJ-VIS S1 server_page_gate: an owner-page form that does not bind the probe (ambiguous markup, off-router action,
     // fixed-control mismatch, member-rendered or principal-relative form) never proves the page gates the probe.
     page_gate_form_unbound: 'premise_gap',
@@ -157,6 +165,10 @@ export const RBAC_REJECT_CODES: OracleRejectCodes = {
     // DJ-VIS S1: the probe's R row is not the owner's whole record, or an anonymous caller is served R / the list.
     visibility_read_record_mismatch: true,
     visibility_public_operation_veto: true,
+    // DJ-SDR S1: inside `D_cal` the probe row is not the member's own-record template (a refusal stub), or outside it
+    // carries no `R`-unique leaf a lower principal was never served: no hidden record leaked.
+    visibility_calibrated_subtree_drift: true,
+    visibility_no_r_unique_leak_leaf: true,
     readback_field_not_premise_effect: true,
     readback_marker_missing_or_weak: true,
     readback_marker_not_observed: true,
