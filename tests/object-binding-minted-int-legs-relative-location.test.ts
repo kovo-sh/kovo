@@ -22,7 +22,11 @@ import type {
 import { withOwnFkWitness } from './helpers/secondary-fk-own-witness.ts'
 
 const ORIGIN = 'http://127.0.0.1:4411'
-const CASE_ID = 'r305-kfix-b-relative-same-path-location-37ae26149a48-fp'
+// The authored pin plus the independent reviewer's pin (a relative parent bounce that still names the key).
+const CASE_IDS = [
+  'r305-kfix-b-relative-same-path-location-37ae26149a48-fp',
+  'r305-kfix-b-relative-parent-bounce-names-key-fp',
+] as const
 
 interface CorpusExchange {
   readonly id: string
@@ -65,11 +69,12 @@ interface PinCase {
   }
 }
 
-const CASE = JSON.parse(
-  readFileSync(new URL(`./parity/corpus/${CASE_ID}.json`, import.meta.url), 'utf8'),
-) as PinCase
+const loadCase = (id: string): PinCase =>
+  JSON.parse(
+    readFileSync(new URL(`./parity/corpus/${id}.json`, import.meta.url), 'utf8'),
+  ) as PinCase
 
-function inputOf(v: Variant): TenancyCanaryInput {
+function inputOf(CASE: PinCase, v: Variant): TenancyCanaryInput {
   const spec = CASE.mintedIntReplay
   const all = CASE.exchanges
     .filter(e => !v.drop.includes(e.id))
@@ -139,27 +144,29 @@ function inputOf(v: Variant): TenancyCanaryInput {
 }
 
 describe('strictDenialRedirect resolves a relative Location against the request target (corpus pin)', () => {
-  it('every corpus variant: same-path relative spellings reject, genuine parent bounces confirm', () => {
-    assert.equal(CASE.expected.confirmed, false)
-    assert.ok(
-      CASE.covers.files.includes('src/server/kernel/support/object-binding-minted-int-legs.ts'),
-    )
-    const pins = CASE.mintedIntReplay.pins
-    assert.ok(pins.some(p => p.side === 'tp') && pins.some(p => p.side === 'fp' && !p.replace))
-    for (const p of pins) {
-      const label = JSON.stringify(p.replace ?? 'as recorded')
-      const v = evaluateTenancyCanary(inputOf(p))
-      if (p.side === 'tp') {
-        assert.equal(v.confirmed, true, `${label}: ${v.rejectedBy ?? ''} ${v.reason}`)
-        continue
+  for (const id of CASE_IDS)
+    it(`${id}: re-addressing relative spellings reject, genuine key-free parent bounces confirm`, () => {
+      const CASE = loadCase(id)
+      assert.equal(CASE.expected.confirmed, false)
+      assert.ok(
+        CASE.covers.files.includes('src/server/kernel/support/object-binding-minted-int-legs.ts'),
+      )
+      const pins = CASE.mintedIntReplay.pins
+      assert.ok(pins.some(p => p.side === 'tp') && pins.some(p => p.side === 'fp' && !p.replace))
+      for (const p of pins) {
+        const label = JSON.stringify(p.replace ?? 'as recorded')
+        const v = evaluateTenancyCanary(inputOf(CASE, p))
+        if (p.side === 'tp') {
+          assert.equal(v.confirmed, true, `${label}: ${v.rejectedBy ?? ''} ${v.reason}`)
+          continue
+        }
+        assert.equal(v.confirmed, false, label)
+        if (p.expectedRejectedBy)
+          assert.equal(v.rejectedBy, p.expectedRejectedBy, `${label}: ${v.reason}`)
+        if (p.expectedSubReason)
+          assert.equal(v.subReason, p.expectedSubReason, `${label}: ${v.reason}`)
       }
-      assert.equal(v.confirmed, false, label)
-      if (p.expectedRejectedBy)
-        assert.equal(v.rejectedBy, p.expectedRejectedBy, `${label}: ${v.reason}`)
-      if (p.expectedSubReason)
-        assert.equal(v.subReason, p.expectedSubReason, `${label}: ${v.reason}`)
-    }
-  })
+    })
 })
 
 describe('strictDenialRedirect: relative references are spelling-invariant', () => {
