@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { hermeticHostEnv } from './helpers/hermetic-host-env.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const BASELINE = 'scripts/unwired-baseline.json'
@@ -33,11 +34,19 @@ const doc = (rows: readonly Row[]) =>
   )}\n`
 
 function repo(t: TestContext, branchRows: readonly Row[], message: string) {
-  const dir = mkdtempSync(join(tmpdir(), 'unwired-ticket-gate-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const sandbox = mkdtempSync(join(tmpdir(), 'unwired-ticket-gate-'))
+  t.after(() => rmSync(sandbox, { recursive: true, force: true }))
+  // Ambient GIT_* (a hook's / gate's GIT_DIR) and KOVO_* never leak into the fixture repo or the spawned scripts.
+  const env = hermeticHostEnv(join(sandbox, 'host'), {
+    KOVO_GATE_BASE_REF: 'main',
+    KOVO_POOL_OFF: '1',
+  })
+  const dir = join(sandbox, 'repo')
+  mkdirSync(dir)
   const git = (...args: string[]) => {
     const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
       cwd: dir,
+      env,
       encoding: 'utf8',
     })
     assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`)
@@ -53,27 +62,16 @@ function repo(t: TestContext, branchRows: readonly Row[], message: string) {
   writeFileSync(join(dir, BASELINE), doc(branchRows))
   git('add', '-A')
   git('commit', '-q', '--allow-empty', '-m', message)
-  return { dir, base, tip: git('rev-parse', 'HEAD'), git }
+  return { dir, env, base, tip: git('rev-parse', 'HEAD'), git }
 }
 
-const env = (dir: string): NodeJS.ProcessEnv => {
-  const e: NodeJS.ProcessEnv = {
-    ...process.env,
-    KOVO_GATE_BASE_REF: 'main',
-    KOVO_STATE_DIR: join(dir, '.state'),
-    KOVO_POOL_OFF: '1',
-  }
-  delete e.NODE_TEST_CONTEXT
-  return e
-}
-
-function checkUnwired(dir: string, ...extra: string[]) {
-  const r = spawnSync(
+function checkUnwired(r: ReturnType<typeof repo>, ...extra: string[]) {
+  const p = spawnSync(
     process.execPath,
-    [join(ROOT, 'scripts/check-unwired.ts'), '--root', dir, ...extra],
-    { cwd: dir, env: env(dir), encoding: 'utf8' },
+    [join(ROOT, 'scripts/check-unwired.ts'), '--root', r.dir, ...extra],
+    { cwd: r.dir, env: r.env, encoding: 'utf8' },
   )
-  return { code: r.status, out: `${r.stdout}\n${r.stderr}` }
+  return { code: p.status, out: `${p.stdout}\n${p.stderr}` }
 }
 
 /** The merge-train generated reset CLI on base..tip with a no-op regen: the baseline at the normalized tip. */
@@ -87,7 +85,7 @@ function trainReset(r: ReturnType<typeof repo>) {
     {
       cwd: r.dir,
       env: {
-        ...env(r.dir),
+        ...r.env,
         KOVO_MANIFEST_UNWIRED_REGEN_CMD: JSON.stringify([process.execPath, '-e', '']),
       },
       encoding: 'utf8',
@@ -103,7 +101,7 @@ function trainReset(r: ReturnType<typeof repo>) {
 
 test('(a) a new ticketedAdditions row without an Allow-unwired-ticket trailer fails check-unwired', t => {
   const r = repo(t, [OLD, NEW], 'feat: park an export')
-  const res = checkUnwired(r.dir)
+  const res = checkUnwired(r)
   assert.equal(res.code, 1, res.out)
   assert.match(
     res.out,
@@ -111,7 +109,7 @@ test('(a) a new ticketedAdditions row without an Allow-unwired-ticket trailer fa
   )
   // A trailer naming a different ticket authorizes nothing.
   const other = repo(t, [OLD, NEW], 'feat: park\n\nAllow-unwired-ticket: T-OTHER')
-  assert.equal(checkUnwired(other.dir).code, 1)
+  assert.equal(checkUnwired(other).code, 1)
 })
 
 test('(a) the merge-train reset never carries an unauthorized new row onto the base copy', t => {
@@ -125,7 +123,7 @@ test('(a) the merge-train reset never carries an unauthorized new row onto the b
 
 test('(b) a matching Allow-unwired-ticket trailer admits the new row in both gates', t => {
   const msg = 'feat: park an export\n\nAllow-unwired-ticket: T-NEW\nCo-Authored-By: x <x@x>'
-  const res = checkUnwired(repo(t, [OLD, NEW], msg).dir)
+  const res = checkUnwired(repo(t, [OLD, NEW], msg))
   assert.doesNotMatch(res.out, /ticketedAdditions \+/)
   assert.equal(res.code, 0, res.out)
   const { keys } = trainReset(repo(t, [OLD, NEW], msg))
@@ -133,16 +131,13 @@ test('(b) a matching Allow-unwired-ticket trailer admits the new row in both gat
 })
 
 test('(b) the manual --allow-new-ticketed-addition opt-in admits the row without a trailer', t => {
-  const res = checkUnwired(
-    repo(t, [OLD, NEW], 'chore: manual').dir,
-    '--allow-new-ticketed-addition',
-  )
+  const res = checkUnwired(repo(t, [OLD, NEW], 'chore: manual'), '--allow-new-ticketed-addition')
   assert.equal(res.code, 0, res.out)
 })
 
 test('(c) base rows and prunes pass with zero friction', t => {
   for (const rows of [[OLD], []]) {
-    const res = checkUnwired(repo(t, rows, 'chore: touch baseline').dir)
+    const res = checkUnwired(repo(t, rows, 'chore: touch baseline'))
     assert.doesNotMatch(res.out, /baseline raised above/, res.out)
     assert.equal(res.code, 0, res.out)
   }
