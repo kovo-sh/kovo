@@ -27,7 +27,6 @@
     "src/server/kernel/oracles/query-differential.ts": 1,
     "src/server/kernel/oracles/resource-scoped-rbac.ts": 1,
     "src/server/kernel/oracles/signed-url-upload-policy.ts": 1,
-    "src/server/kernel/oracles/tenancy-handle-veto.ts": 2,
     "src/server/kernel/oracles/tenancy-sanitized-subset.ts": 1,
     "src/server/kernel/oracles/timing-dose.ts": 1,
     "src/server/kernel/support/compute-expr-wire.ts": 1,

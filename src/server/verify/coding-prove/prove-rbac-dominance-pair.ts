@@ -8,8 +8,11 @@
  * `HEAD`) `403` reads on the probe's origin, as `GET`, under the outranking peer, through the same bound broker send
  * seam every other RBAC liveness read uses: the host records the real wire exchange into the ledger, which pairs it
  * (or not: a peer refused too is no denial witness, so nothing is minted). Never a mutating method, never the probe's
- * own path; one replay per `(origin, peer, path template)` per run; candidates closest to the probe's path go first and
- * the replay stops on the first `2xx`. The candidate set is bounded by the ledger's registered transcript ceiling
+ * own path; one candidate per path template per pass, closest to the probe's path first, and the replay stops on the
+ * first `2xx`. {@link replayReadAsOwner} is the run's ONE owner-replay send seam: the `collection_read_gate` owner
+ * replay goes through it too, and its once-per-run key is the EXACT wire request (origin, owner, pathAndQuery), so no
+ * owner read is ever sent twice in a run and no distinct read is ever reported as already replayed.
+ * The candidate set is bounded by the ledger's registered transcript ceiling
  * (`LIVE_ROLE_DENIAL_LEDGER_BUDGETS.maxTranscriptExchanges`); each send runs under the seam's registered budget.
  */
 import type { RecordedRequestExchange } from '../../core/ports/recorded-exchange.ts'
@@ -18,7 +21,7 @@ import type { DynamicPremiseUnresolvedReason } from '../inline/live-dynamic-role
 import { norm, pathSegs } from '../inline/live-dynamic-role-premises-helpers.ts'
 import type { ProveRoleWitnessPort } from './prove-host-ports.ts'
 import type { RbacMemberAlivePort } from './prove-rbac-cutover-wiring.ts'
-import { sendWithinBudget } from './prove-rbac-witness-plumbing.ts'
+import { sendWithinBudget, type AliveProbeRequest } from './prove-rbac-witness-plumbing.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 
 /** The resolver's "no dominance pair for the probe persona" checks (a ledger pair is what each one lacks). */
@@ -42,8 +45,50 @@ export type DominancePairOutcome =
 export const dominancePairLabel = (o: DominancePairOutcome): string =>
   o.kind === 'skipped' ? `skipped.${o.reason}` : o.kind
 
-/** `(origin, peer, template)` replays already sent, keyed on the run-scoped object (disposes with the run). */
+/** Exact owner wire requests already sent, keyed on the run-scoped object (disposes with the run). */
 const REPLAYED = new WeakMap<object, Set<string>>()
+
+/** One owner replay through the shared seam: sent, already sent this run, or out of the seam's budget. */
+export type OwnerReplaySend =
+  | { readonly kind: 'sent'; readonly exchange: RecordedRequestExchange }
+  | { readonly kind: 'already_replayed' }
+  | { readonly kind: 'budget_exhausted'; readonly timeoutMs: number }
+
+/** The once-per-run key IS the wire request: derived from the very request object that is sent, never a template. */
+const sentRequestKey = (req: AliveProbeRequest): string =>
+  JSON.stringify([norm(req.origin), req.method, norm(req.credKey), req.pathAndQuery])
+
+/**
+ * Replay a recorded read as `GET` under the outranking `owner`, at most once per exact `(origin, owner, pathAndQuery)`
+ * per run (every RBAC owner replay goes through here, so the dedup set is shared across callers).
+ */
+export async function replayReadAsOwner(input: {
+  /** An object that lives exactly as long as the run (identity is the once-per-run key). */
+  readonly runScope: object
+  readonly port: Extract<RbacMemberAlivePort, { readonly kind: 'bound' }>
+  readonly origin: string
+  readonly owner: string
+  readonly pathAndQuery: string
+}): Promise<OwnerReplaySend> {
+  const { port, origin, owner, pathAndQuery } = input
+  const req: AliveProbeRequest = {
+    origin,
+    method: 'GET',
+    pathAndQuery,
+    credKey: owner,
+    disableAutoReauth: true,
+    followRedirects: false,
+    quiesceMode: 'EXCLUSIVE_PROVE',
+    timeoutMs: port.budgetMs(),
+    completion: [],
+  }
+  const done = REPLAYED.get(input.runScope) ?? new Set<string>()
+  REPLAYED.set(input.runScope, done)
+  const key = sentRequestKey(req)
+  if (done.has(key)) return { kind: 'already_replayed' }
+  done.add(key)
+  return sendWithinBudget(port.send, req)
+}
 
 interface ReadObservation {
   readonly origin: string
@@ -139,34 +184,25 @@ export async function brokerDominancePair(input: {
   const { port, probe, peer } = input
   if (port.kind !== 'bound') return { kind: 'skipped', reason: 'seam_unavailable' }
   if (peer === null) return { kind: 'skipped', reason: 'no_outranking_peer' }
-  const done = REPLAYED.get(input.runScope) ?? new Set<string>()
-  REPLAYED.set(input.runScope, done)
-  const keyOf = (pq: string): string =>
-    JSON.stringify([norm(probe.origin), norm(peer), templateOf(pq)])
   const candidates = dominanceCandidatesOf(
     observedReads(input.roleWitnesses, probe, input.exchanges),
     probe,
     input.outranksProbe,
-  ).filter(pq => !done.has(keyOf(pq)))
-  if (candidates.length === 0) return { kind: 'no_candidates' }
+  )
   let sent = 0
   for (const pathAndQuery of candidates) {
-    done.add(keyOf(pathAndQuery))
-    const out = await sendWithinBudget(port.send, {
+    const out = await replayReadAsOwner({
+      runScope: input.runScope,
+      port,
       origin: probe.origin,
-      method: 'GET',
+      owner: peer,
       pathAndQuery,
-      credKey: peer,
-      disableAutoReauth: true,
-      followRedirects: false,
-      quiesceMode: 'EXCLUSIVE_PROVE',
-      timeoutMs: port.budgetMs(),
-      completion: [],
     })
+    if (out.kind === 'already_replayed') continue
     if (out.kind === 'budget_exhausted') return out
     sent += 1
     if (out.exchange.status >= 200 && out.exchange.status <= 299)
       return { kind: 'paired', exchange: out.exchange }
   }
-  return { kind: 'denied', sent }
+  return sent === 0 ? { kind: 'no_candidates' } : { kind: 'denied', sent }
 }

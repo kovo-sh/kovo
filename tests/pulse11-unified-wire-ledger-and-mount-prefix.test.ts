@@ -77,7 +77,7 @@ const hop = (
   method: string,
   path: string,
   status: number,
-): ProofScriptTimelineExchange => ({ exchangeId, persona, method, path, status })
+): ProofScriptTimelineExchange => ({ exchangeId, persona, method, path, wireRoute: path, status })
 
 describe('foldProveSightings: prove hops are sightings, never settlements', () => {
   test('a redirect-followed anonymous 200 surfaces; only the settled target retires', () => {

@@ -620,8 +620,14 @@ export class SwarmRouteLedger {
     roundId: string,
     hops: readonly ProofScriptTimelineExchange[],
   ): void {
-    for (const { method: m, path, persona, status, exchangeId } of hops) {
-      const r = this.routeKeyOf(m, path)
+    // Keyed on the host-SENT route (`wireRoute`), never the script text: a mint handle in the script path would mint a
+    // phantom per-round route that never crossed the wire.
+    for (const { method: m, wireRoute, persona, status, exchangeId } of hops) {
+      if (wireRoute === null) {
+        this.counter('route_ledger.unaligned_prove_wire_route')
+        continue
+      }
+      const r = this.routeKeyOf(m, wireRoute)
       if (r === null) this.counter('route_ledger.unparsable_exchange_path')
       else this.sight(r.method, r.pathTemplate, { persona, status, workerId, roundId, exchangeId })
     }

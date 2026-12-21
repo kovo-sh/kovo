@@ -199,8 +199,9 @@ function leafVals(n: unknown, out: string[], d = 0): boolean {
  * closes (a recorder-clipped list), read as the {@link leafVals} tree `JSON.parse` would have given: each object becomes the list
  * of its member values (keys dropped, duplicate members all kept). String / number values, incl. one cut at the end, stay leaves; a
  * string in key position (after `{` / `,` in an object), cut or not, is a key. Any grammar deviation, a complete document or
- * trailing text returns `undefined`: the raw text is then tokenized whole (keys included), as before. */
-function clippedJsonTree(s: string): unknown[] | undefined {
+ * trailing text returns `undefined`: the raw text is then tokenized whole (keys included), as before. `whole` (QA c60-6ed8a9dd98)
+ * also reads a complete document so, unlike last-wins `JSON.parse`, every repeated-key member copy is kept. */
+function clippedJsonTree(s: string, whole = false): unknown[] | undefined {
   const WS = /[ \t\n\r]*/y,
     STR =
       /"((?:[^"\\\u0000-\u001f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*)("|(?:\\(?:u[0-9a-fA-F]{0,3})?)?$)/y,
@@ -216,7 +217,7 @@ function clippedJsonTree(s: string): unknown[] | undefined {
   for (;;) {
     i += at(WS, i)![0].length
     const top = stack.at(-1)
-    if (!top) return undefined // root closed: a complete document or trailing text
+    if (!top) return whole && i >= s.length ? root : undefined // root closed: a complete document or trailing text
     if (i >= s.length) return root
     const c = s[i]!
     if ((c === '}' || c === ']') && (c === '}') === top.obj && (want === 'next' || fresh)) {
@@ -237,7 +238,7 @@ function clippedJsonTree(s: string): unknown[] | undefined {
       // A closing quote, or the cut end of the text (a dangling escape there is dropped).
       const m = at(STR, i)
       if (!m) return undefined
-      if (want === 'value') top.v.push(JSON.parse(`"${m[1]!}"`) as string)
+      if (want === 'value') top.v.push((asJson(`["${m[1]!}"]`) as [string])[0])
       i += m[0].length
       want = want === 'key' ? 'colon' : 'next'
       continue
@@ -286,7 +287,7 @@ const noCtlNames = (s: string): string =>
     ),
   )
 /** Response value + header-value tokens (JSON keys incl. those of a clipped JSON prefix, header names, cookie flags skipped;
- * overflowing bodies count whole). `ctl` also skips HTML form-control names and `.`-split pieces (the issuer plane a key-only
+ * overflowing bodies and a wire text repeating a JSON key, whose last-wins `responseJson` drops the shadowed copy, count whole). `ctl` also skips HTML form-control names and `.`-split pieces (the issuer plane a key-only
  * redeemer token is matched against). */
 function respToks(
   cx: Custody,
@@ -301,12 +302,12 @@ function respToks(
     vals: string[] = []
   if (!(issuer && isFileMediaResponse(f))) {
     // The body is read only when it is tokenized: a stored-file download stays readable even when its envelope is cut. A
-    // cut JSON envelope whose captured prefix still parses is blind too (R3-05 review: its tail may issue any handle). C60: so is
-    // a body repeating a JSON key: the last-wins fold hides the shadowed copy, which may carry any handle.
+    // cut JSON envelope whose captured prefix still parses is blind too (R3-05 review: its tail may issue any handle).
     const raw = cx.resp(f)
-    if (raw === null || repeatsJsonKey(raw)) return null
-    const body = json ? f.responseJson : (clippedJsonTree(raw) ?? raw)
-    for (const v of leafVals(body, vals) ? vals : [json ? safeSerialize(body) : raw])
+    if (raw === null) return null
+    const parsed = json && !repeatsJsonKey(raw),
+      body = parsed ? f.responseJson : (clippedJsonTree(raw) ?? raw)
+    for (const v of leafVals(body, vals) ? vals : [parsed ? safeSerialize(body) : raw])
       for (const t of toks(ctl ? noCtlNames(unesc(v)) : unesc(v), false, dot)) out.add(t)
   }
   for (const v of hdrVals(f.responseHeaders)) for (const t of toks(v, false, dot)) out.add(t)
@@ -482,8 +483,9 @@ function bodyPlanes(cx: Custody, f: FactExchange): [string[], string[]] | null {
     })
     return [[rest.join(' ')], keys]
   }
+  // QA c60-6ed8a9dd98: a repeated JSON key's last-wins `json` drops the shadowed copy, so the whole wire text is a value.
   const j = req.json
-  if (j === null || typeof j !== 'object') return [[raw], []]
+  if (j === null || typeof j !== 'object' || repeatsJsonKey(raw)) return [[raw], []]
   const vals: string[] = [],
     keys: string[] = []
   return leafVals(j, vals) && jsonKeys(j, keys) ? [vals, keys] : [[safeSerialize(j)], []]
@@ -736,15 +738,18 @@ const slotCustody = (
   exOf: ReadonlyMap<FactExchange, TenancyCanaryExchange>,
 ): SlotCustody => ({
   reqText: f => cx.req(f)?.text ?? null,
-  // As `respToks` reads it: a cut / unsealable response is blind; a JSON body is its parsed tree, else the complete wire text.
-  respText: f =>
-    cx.resp(f) === null
+  // As `respToks` reads it: a cut / unsealable response is blind; a JSON body that repeats no key is its parsed tree, else the
+  // complete wire text.
+  respText: f => {
+    const raw = cx.resp(f)
+    return raw === null
       ? null
-      : f.responseJson !== undefined
+      : f.responseJson !== undefined && !repeatsJsonKey(raw)
         ? safeSerialize(f.responseJson)
         : cx.respLossy(f)
           ? null
-          : cx.resp(f),
+          : raw
+  },
   overridden: isMethodOverridden,
   isShare: f => exOf.get(f)?.isShareOrGrantMutation ?? !exOf.has(f),
 })
@@ -860,8 +865,6 @@ function principalBoundCreds(all: SeenEx, creds: readonly string[]): string[] {
  * any depth (`{"sessions":[]}`, `[]`; every array empty). The server handed the hop nothing, not even an acknowledgement value. An
  * unread / cut / non-JSON body, `{}`, any leaf (`true`, `null`, an id) or an over-deep tree fails closed. */
 function isEmptyCollectionRead(cx: Custody, ex: TenancyCanaryExchange, f: FactExchange): boolean {
-  // C60: a repeated JSON key fails closed (a last-wins fold may empty a collection an earlier copy filled).
-  const raw = cx.resp(f)
   let arrays = 0
   const bare = (v: unknown, d: number): boolean =>
     !!v &&
@@ -878,21 +881,15 @@ function isEmptyCollectionRead(cx: Custody, ex: TenancyCanaryExchange, f: FactEx
     !isDeniedOrNotFoundFact(f) &&
     !respHdr(f, 'set-cookie').length &&
     !respHdr(f, 'location').length &&
-    raw !== null &&
-    !repeatsJsonKey(raw) &&
-    bare(asJson(raw), 0) &&
+    bare(wireJson(cx.resp(f)), 0) &&
     arrays > 0
   )
 }
 /** R3-05 review: the JSON of a hop's own sealed response wire text, never its pre-parsed record (a body kept only pre-parsed is
- * blind, and a host decode of a framed non-JSON body may drop what the wire answered). Blind / empty / non-JSON => `undefined`. */
-function wireJson(raw: string | null): unknown {
-  try {
-    return raw ? (JSON.parse(raw) as unknown) : undefined
-  } catch {
-    return undefined
-  }
-}
+ * blind, and a host decode of a framed non-JSON body may drop what the wire answered). Blind / empty / non-JSON => `undefined`.
+ * QA c60-6ed8a9dd98: a text repeating a JSON key (`{"sessions":[{..}],"sessions":[]}`) has no single tree: `undefined` too. */
+const wireJson = (raw: string | null): unknown =>
+  raw && !repeatsJsonKey(raw) ? asJson(raw) : undefined
 /** FIX-C10V16-P0-1 (R3-05): the schema terms of principal_b {@link isSafeRead} issuer (an exploratory projection / sort read such
  * as `?fields=id,displayName`): tokens of the member NAMES of its own complete sealed wire JSON response (bounded walk) that
  * the response never returns as a value or header value. The read stored nothing and the server answered such a term only as
@@ -952,7 +949,10 @@ function publicBeforeIssue(
       return []
     const got = respToks(cx, f!, new Set()),
       text = cx.resp(f!)
-    return got && text !== null ? [{ at, got, text, origin: ex.origin }] : []
+    // QA c60-6ed8a9dd98: a repeated-key JSON text is no attested public sighting (fail closed: never exempts).
+    return got && text !== null && !repeatsJsonKey(text)
+      ? [{ at, got, text, origin: ex.origin }]
+      : []
   })
   if (!pre.length) return NO_PUBLIC
   // A blind request (`t` / `raw` null) may have sent any token or URL.
@@ -1219,7 +1219,9 @@ export function victimIssuedHandle(
   // By a host canary or a non-short `vid` only (R305-C10-CLIFF2 `notMarked`: a short-id bare token is no witness).
   const respPointsAtMark = (f: FactExchange, got: ReadonlySet<string>): boolean => {
     if (pointsAt(got)) return true
-    const raw = f.responseJson !== undefined ? safeSerialize(f.responseJson) : cx.resp(f)
+    const wire = cx.resp(f),
+      raw =
+        f.responseJson !== undefined && !repeatsJsonKey(wire) ? safeSerialize(f.responseJson) : wire
     return raw !== null && pointsAt(new Set(toks(unesc(raw))))
   }
   const respPointsAt = (f: FactExchange, got: ReadonlySet<string>): boolean =>
@@ -1386,8 +1388,11 @@ export function victimIssuedHandle(
   const respRawVals = (f: FactExchange): string[] => {
     const respRaw = cx.resp(f)
     if (respRaw === null) return []
-    const leaves: string[] = []
-    if (f.responseJson === undefined || !leafVals(f.responseJson, leaves)) leaves.push(respRaw)
+    // QA c60-6ed8a9dd98: a repeated JSON key reads every member copy (never the last-wins tree) beside the whole text.
+    const leaves: string[] = [],
+      dup = repeatsJsonKey(respRaw),
+      tree = dup ? clippedJsonTree(respRaw, true) : f.responseJson
+    if (tree === undefined || !leafVals(tree, leaves) || dup) leaves.push(respRaw)
     return [...leaves, ...hdrVals(f.responseHeaders)]
       .map(s => s.trim().toLowerCase())
       .filter(s => s.length >= 6)
@@ -1585,23 +1590,24 @@ export function victimIssuedHandle(
       ...(c.planes?.k ?? []),
       ...(ownRaw?.flatMap(s => extractMailboxes(unesc(s))) ?? []),
     ])
-    // C60: a blind candidate response (cut, repeated JSON key) may have relayed anything: every peer relays it.
-    const got = respToks(cx, c.at.f, new Set())
-    const fresh =
-      got &&
-      new Set(
-        [...got, ...respMailboxes(c.at.f), ...respRawVals(c.at.f)].filter(
-          t => !skip.has(t) && !own.has(t),
-        ),
-      )
-    const relayed = (d: { readonly toks: readonly string[] | null }) =>
-      !fresh || !d.toks || d.toks.some(t => fresh.has(t))
+    const fresh = new Set(
+      [
+        ...(respToks(cx, c.at.f, new Set()) ?? []),
+        ...respMailboxes(c.at.f),
+        ...respRawVals(c.at.f),
+      ].filter(t => !skip.has(t) && !own.has(t)),
+    )
     const relays =
       (c.replaySafe === 'credless' || c.credlessPub) &&
-      relayPeers.some(d => d.f !== c.at!.f && relayed(d))
+      relayPeers.some(d => d.f !== c.at!.f && (!d.toks || d.toks.some(t => fresh.has(t))))
     const slotRelays =
       c.slot !== null &&
-      relayPeers.some(d => d.f !== c.at!.f && mayFollow(cx, d.at, c.at!) && relayed(d))
+      relayPeers.some(
+        d =>
+          d.f !== c.at!.f &&
+          mayFollow(cx, d.at, c.at!) &&
+          (!d.toks || d.toks.some(t => fresh.has(t))),
+      )
     if (!relays && !slotRelays) return c
     return {
       ...c,

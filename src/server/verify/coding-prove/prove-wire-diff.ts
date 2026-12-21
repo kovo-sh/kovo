@@ -95,6 +95,20 @@ export function scriptPathOf(ex: RecordedProveExchange): string {
 }
 
 /**
+ * The pathname the host actually SENT, as a route shape safe to surface: every segment the host's egress substitution
+ * rewrote (a mint handle or a vault secret in the script URL) folds to `:id`, so neither a handle (a per-round phantom
+ * route) nor its plaintext ever leaves; `null` when the substitution changed the segment count (no sound alignment).
+ */
+export function wireRouteOf(ex: RecordedProveExchange): string | null {
+  const script = scriptPathOf(ex)
+  if (script === ex.path) return ex.path
+  const sent = ex.path.split('/')
+  const authored = script.split('/')
+  if (sent.length !== authored.length) return null
+  return sent.map((seg, i) => (seg === authored[i] ? seg : ':id')).join('/')
+}
+
+/**
  * Credential carriers of a request: the `Authorization` scheme token (only when a credential follows it, so a
  * bare token is never echoed) and the presence of a `Cookie` header. Values are never read beyond the scheme.
  */
