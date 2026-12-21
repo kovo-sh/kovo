@@ -2,7 +2,15 @@
 // fake is faked without asking; otherwise the user gets one question per vendor and answers with
 // `kovo lab vendor <name> --use fake|test|off`. Temp dirs only: no Docker, network or real home dir.
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
@@ -21,7 +29,8 @@ function repoWith(t, manifest) {
   const repo = mkdtempSync(join(tmpdir(), 'kovo-lab-vendors-'))
   t.after(() => rmSync(repo, { recursive: true, force: true }))
   mkdirSync(join(repo, '.kovo'))
-  if (manifest !== undefined) writeFileSync(join(repo, '.kovo', 'lab.json'), `${JSON.stringify(manifest)}\n`)
+  if (manifest !== undefined)
+    writeFileSync(join(repo, '.kovo', 'lab.json'), `${JSON.stringify(manifest)}\n`)
   return repo
 }
 const readManifest = repo => JSON.parse(readFileSync(join(repo, '.kovo', 'lab.json'), 'utf8'))
@@ -51,7 +60,10 @@ test('a vendor whose used features all work through the fake is faked silently a
 
 test('a used feature the fake lacks becomes one question per vendor, with a command per option', async t => {
   const manifest = {
-    vendors: { stripe: { uses: ['checkout_sessions', 'subscriptions'] }, slack: { uses: ['chat', 'events_api'] } },
+    vendors: {
+      stripe: { uses: ['checkout_sessions', 'subscriptions'] },
+      slack: { uses: ['chat', 'events_api'] },
+    },
   }
   const repo = repoWith(t, manifest)
   const asked = await vendors.settleLabVendors(repo)
@@ -64,17 +76,26 @@ test('a used feature the fake lacks becomes one question per vendor, with a comm
   assert.match(stripe.question, /lacks subscriptions \(no \/v1\/subscriptions\)/)
   assert.deepEqual(
     stripe.options.map(o => o.command),
-    ['kovo lab vendor stripe --use fake', 'kovo lab vendor stripe --use test', 'kovo lab vendor stripe --use off'],
+    [
+      'kovo lab vendor stripe --use fake',
+      'kovo lab vendor stripe --use test',
+      'kovo lab vendor stripe --use off',
+    ],
   )
   // Slack has no test-mode keys, so its question offers only the fake or off.
-  assert.deepEqual(slack.options.map(o => o.use), ['fake', 'off'])
+  assert.deepEqual(
+    slack.options.map(o => o.use),
+    ['fake', 'off'],
+  )
   // Nothing is recorded until the user answers.
   assert.deepEqual(readManifest(repo), manifest)
 })
 
 test('the user decision is reused on the next boot and the ready report names the untested features', async t => {
   const repo = repoWith(t, { vendors: { stripe: { uses: ['subscriptions', 'customers'] } } })
-  const chosen = await vendors.chooseVendor(repo, 'stripe', 'fake', () => assert.fail('no key prompt for fake'))
+  const chosen = await vendors.chooseVendor(repo, 'stripe', 'fake', () =>
+    assert.fail('no key prompt for fake'),
+  )
   assert.equal(chosen.kind, 'recorded')
   const settled = await vendors.settleLabVendors(repo)
   assert.equal(settled.kind, 'settled')
@@ -109,8 +130,14 @@ test('--use test refuses a live key and records nothing; a test key is saved to 
   if (process.platform !== 'win32') assert.equal(statSync(env).mode & 0o777, 0o600)
   assert.match(readFileSync(join(repo, '.kovo', '.gitignore'), 'utf8'), /^\.env$/m)
   const manifest = readManifest(repo)
-  assert.deepEqual(manifest.vendors.stripe, { uses: ['subscriptions'], use: 'test', decidedBy: 'user' })
-  assert.deepEqual(manifest.externalServices, [{ name: 'Stripe', host: 'api.stripe.com', mode: 'test' }])
+  assert.deepEqual(manifest.vendors.stripe, {
+    uses: ['subscriptions'],
+    use: 'test',
+    decidedBy: 'user',
+  })
+  assert.deepEqual(manifest.externalServices, [
+    { name: 'Stripe', host: 'api.stripe.com', mode: 'test' },
+  ])
 
   // Switching back to the fake closes the host again.
   await vendors.chooseVendor(repo, 'stripe', 'fake', () => assert.fail('no key prompt for fake'))
@@ -121,13 +148,19 @@ test('--use test refuses a live key and records nothing; a test key is saved to 
 })
 
 test('lab.json vendors that Kovo cannot fake, or unknown feature ids, are refused with the known ids', async t => {
-  const unknownVendor = await vendors.settleLabVendors(repoWith(t, { vendors: { maps: { uses: ['geocode'] } } }))
+  const unknownVendor = await vendors.settleLabVendors(
+    repoWith(t, { vendors: { maps: { uses: ['geocode'] } } }),
+  )
   assert.equal(unknownVendor.kind, 'invalid')
   assert.match(unknownVendor.reason, /no fake for "maps" \(it fakes clerk, github, slack, stripe\)/)
-  const typo = await vendors.settleLabVendors(repoWith(t, { vendors: { stripe: { uses: ['subscription'] } } }))
+  const typo = await vendors.settleLabVendors(
+    repoWith(t, { vendors: { stripe: { uses: ['subscription'] } } }),
+  )
   assert.equal(typo.kind, 'invalid')
   assert.match(typo.reason, /"subscription"; Stripe feature ids are customers, .*subscriptions/)
-  const half = await vendors.settleLabVendors(repoWith(t, { vendors: { stripe: { uses: ['customers'], use: 'fake' } } }))
+  const half = await vendors.settleLabVendors(
+    repoWith(t, { vendors: { stripe: { uses: ['customers'], use: 'fake' } } }),
+  )
   assert.match(half.reason, /needs both `use`/)
   assert.deepEqual(await vendors.settleLabVendors(repoWith(t)), { kind: 'settled', vendors: [] })
 })
@@ -139,7 +172,8 @@ test('every layer service file exports feature coverage with a gap for each miss
     const ids = spec.features.map(f => f.id)
     assert.equal(new Set(ids).size, ids.length, `${name} feature ids are unique`)
     assert.ok(ids.includes('other'), `${name} lists other`)
-    for (const f of spec.features) assert.ok(f.fake === 'works' || (f.fake === 'lacks' && f.gap.length > 0))
+    for (const f of spec.features)
+      assert.ok(f.fake === 'works' || (f.fake === 'lacks' && f.gap.length > 0))
   }
 })
 
@@ -177,7 +211,10 @@ test('kovo lab boot stops for the vendor question before touching the engine', a
 test('kovo lab vendor and kovo lab boot --json speak kovo.agent/v1', async t => {
   const h = harness(t)
   mkdirSync(join(h.repo, '.kovo'), { recursive: true })
-  writeFileSync(join(h.repo, '.kovo', 'lab.json'), JSON.stringify({ vendors: { stripe: { uses: ['subscriptions'] } } }))
+  writeFileSync(
+    join(h.repo, '.kovo', 'lab.json'),
+    JSON.stringify({ vendors: { stripe: { uses: ['subscriptions'] } } }),
+  )
   const args = ['lab', 'vendor', 'stripe', '--use', 'test', '--json', '--repo', h.repo]
 
   const live = await h.cli(args, { setup: { promptVendorKey: typed(`sk_live_${BODY}`) } })
@@ -185,7 +222,16 @@ test('kovo lab vendor and kovo lab boot --json speak kovo.agent/v1', async t => 
   assert.equal(live.code, 3)
   assert.ok(!live.stdout.includes(BODY))
 
-  const usage = await h.cli(['lab', 'vendor', 'stripe', '--use', 'maybe', '--json', '--repo', h.repo])
+  const usage = await h.cli([
+    'lab',
+    'vendor',
+    'stripe',
+    '--use',
+    'maybe',
+    '--json',
+    '--repo',
+    h.repo,
+  ])
   assert.equal(usage.envelope?.status, 'usage')
 
   const off = await h.cli(['lab', 'vendor', 'stripe', '--use', 'off', '--json', '--repo', h.repo])
@@ -201,13 +247,28 @@ test('kovo lab vendor and kovo lab boot --json speak kovo.agent/v1', async t => 
       options: [{ use: 'fake', text: 'fake', command: 'kovo lab vendor stripe --use fake' }],
     },
   ]
-  const asks = { kind: 'vendor_choice', reason: 'Kovo needs the user choice for stripe.', questions }
-  const human = await h.cli(['lab', 'boot', '--json', '--repo', h.repo], { setup: { labBoot: async () => asks } })
+  const asks = {
+    kind: 'vendor_choice',
+    reason: 'Kovo needs the user choice for stripe.',
+    questions,
+  }
+  const human = await h.cli(['lab', 'boot', '--json', '--repo', h.repo], {
+    setup: { labBoot: async () => asks },
+  })
   assert.equal(human.envelope?.status, 'needs_human')
   assert.deepEqual(human.data.vendorQuestions, questions)
-  assert.match(human.envelope.remediation[0].command, /^kovo lab vendor .*stripe --use fake .*--json$/)
+  assert.match(
+    human.envelope.remediation[0].command,
+    /^kovo lab vendor .*stripe --use fake .*--json$/,
+  )
 
-  const report = { vendor: 'stripe', use: 'fake', decidedBy: 'user', untested: ['subscriptions'], note: 'Stripe faked; subscriptions not tested' }
+  const report = {
+    vendor: 'stripe',
+    use: 'fake',
+    decidedBy: 'user',
+    untested: ['subscriptions'],
+    note: 'Stripe faked; subscriptions not tested',
+  }
   const ready = {
     kind: 'ready',
     origin: 'http://web:3000',
@@ -218,7 +279,9 @@ test('kovo lab vendor and kovo lab boot --json speak kovo.agent/v1', async t => 
     blockedHosts: [],
     vendors: [report],
   }
-  const booted = await h.cli(['lab', 'boot', '--json', '--repo', h.repo], { setup: { labBoot: async () => ready } })
+  const booted = await h.cli(['lab', 'boot', '--json', '--repo', h.repo], {
+    setup: { labBoot: async () => ready },
+  })
   assert.equal(booted.envelope?.status, 'ok')
   assert.match(booted.data.message, /Stripe faked; subscriptions not tested\.$/)
   assert.deepEqual(booted.data.vendors, [report])
@@ -226,6 +289,11 @@ test('kovo lab vendor and kovo lab boot --json speak kovo.agent/v1', async t => 
 
 test('install guide: the agent fills vendors uses, relays vendor questions and never picks test mode', () => {
   const guide = readFileSync(join(ROOT, 'docs', 'llms-install.md'), 'utf8')
-  for (const pin of ['"vendors"', 'data.vendorQuestions', 'kovo lab vendor <name> --use fake|test|off', 'Never pick test mode'])
+  for (const pin of [
+    '"vendors"',
+    'data.vendorQuestions',
+    'kovo lab vendor <name> --use fake|test|off',
+    'Never pick test mode',
+  ])
     assert.ok(guide.includes(pin), pin)
 })

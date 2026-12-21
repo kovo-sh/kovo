@@ -93,7 +93,7 @@ function readManifestObject(repo) {
  * @param {Record<string, any>} manifest @param {Map<string, VendorSpec>} catalog
  * @returns {{ kind: 'vendors', vendors: LabVendor[] } | { kind: 'invalid', reason: string }}
  */
-export function parseLabVendors(manifest, catalog) {
+function parseLabVendors(manifest, catalog) {
   const raw = manifest.vendors ?? {}
   const invalid = why => ({ kind: 'invalid', reason: `.kovo/lab.json ${why}. Fix it, then retry.` })
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return invalid('needs `vendors` to be an object')
@@ -230,7 +230,7 @@ function writeDecisions(repo, manifest, decisions) {
  * @param {VendorSpec} spec @param {string} key
  * @returns {{ kind: 'test' } | { kind: 'live', vendor: string } | { kind: 'not_test' }}
  */
-export function classifyVendorKey(spec, key) {
+function classifyVendorKey(spec, key) {
   const live = liveVendor(key)
   if (live !== null) return { kind: 'live', vendor: live }
   const prefix = spec.testKey?.prefixes.find(p => key.startsWith(p))
