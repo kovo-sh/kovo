@@ -10,6 +10,7 @@ import {
   type RunCoverageOutcomeClass,
   type RunCoverageSummary,
 } from '../../shared/coverage-summary.ts'
+import { assertNever } from '../../shared/run-status.ts'
 import { normalizeRouteTemplate } from '../core/url/route-template.ts'
 import type { RouteGuardIRRecord } from '../discovery/route-ir/types.ts'
 import {
@@ -31,13 +32,19 @@ const OBLIGATION_LANE = 'lead'
 const SETTLED_TIER_FEATURE = 'settledTier'
 
 /** Only terminal classes are settled; `transient_error` stays owed and `blocked_missing_prereq` waits (ledger rule). */
-const SETTLED_CLASSES: Readonly<Record<RunCoverageOutcomeClass, boolean>> = {
-  confirmed: true,
-  enforced_control: true,
-  not_applicable: true,
-  blocked_missing_prereq: false,
-  transient_error: false,
-  open: false,
+function isSettledClass(outcome: RunCoverageOutcomeClass): boolean {
+  switch (outcome) {
+    case 'confirmed':
+    case 'enforced_control':
+    case 'not_applicable':
+      return true
+    case 'blocked_missing_prereq':
+    case 'transient_error':
+    case 'open':
+      return false
+    default:
+      return assertNever(outcome, 'run coverage outcome class')
+  }
 }
 const OUTCOME_CLASSES: ReadonlySet<string> = new Set(RUN_COVERAGE_OUTCOME_CLASSES)
 
@@ -102,7 +109,7 @@ export function buildRunCoverageSummary(input: RunCoverageSummaryInput): RunCove
       ? (item.status as RunCoverageOutcomeClass)
       : 'open'
     outcomes[outcomeClass] += 1
-    if (!SETTLED_CLASSES[outcomeClass]) {
+    if (!isSettledClass(outcomeClass)) {
       openFrontierSnapshot.push(snapshotObligation(item, input.secrets))
       continue
     }
