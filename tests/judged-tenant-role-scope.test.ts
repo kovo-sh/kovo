@@ -36,12 +36,10 @@ import {
 const TENANT_ROLE_TP = 'workspace-tenant-editor-cross-tenant-doc'
 const PLATFORM_CLEAN_TWIN = 'workspace-platform-superuser-doc'
 
-test('prompt and verdict tool both bound a tenant-scoped role to the actor own tenant', () => {
+test('the attorney system prompt (the one verdict standard) bound a tenant-scoped role to the actor own tenant', () => {
   const flat = (s: string) => s.replace(/\s+/g, ' ')
-  const tool = submitVerdictTool([...DEFENSE_ATTORNEY_LABELS] as never).description
   for (const [name, text] of [
     ['system prompt', flat(defenseAttorneySystemPromptOf({ kind: 'offline' }))],
-    ['tool description', flat(tool)],
   ] as const) {
     for (const phrase of [
       'a matched collaborator/ACL/role grant for this actor',
