@@ -127,6 +127,18 @@ describe('ScopedBrowser documentLoad custody (real Chromium, loopback app)', () 
   const state = { spoofHits: 0 }
   const server = createServer(appHandler(state))
   const recorded: BrokerExchangeResult[] = []
+  const sealedIds = new Map<BrokerExchangeResult, string>()
+  let nextId = 0
+  /** The run recorder's sealed id of the one recorded exchange matching `(method, pathAndQuery, status)`. */
+  const sealedIdOf = (method: string, pathAndQuery: string, status: number): string => {
+    const hits = recorded.filter(
+      e => e.method === method && e.pathAndQuery === pathAndQuery && e.status === status,
+    )
+    assert.equal(hits.length, 1, `${method} ${pathAndQuery} ${status}`)
+    const id = sealedIds.get(hits[0]!)
+    assert.ok(id)
+    return id
+  }
   let origin = ''
   let scoped: ScopedBrowser | null = null
   let runtime: ScopedBrowserRuntime | null = null
@@ -149,7 +161,10 @@ describe('ScopedBrowser documentLoad custody (real Chromium, loopback app)', () 
     // The production composition: the run's recorder sees every raw (identity-live) brokered exchange.
     runtime = bindLiveSeamBrowser(scoped, grant, [origin], ex => {
       recorded.push(ex)
-      return `ex_${recorded.length}`
+      // Run-unique like the production recorder: never reused across visits.
+      const id = `ex_${++nextId}`
+      sealedIds.set(ex, id)
+      return id
     })
   })
   after(async () => {
@@ -175,7 +190,8 @@ describe('ScopedBrowser documentLoad custody (real Chromium, loopback app)', () 
       url: page,
       finalUrl: page,
       status: 200,
-      hops: [{ url: page, status: 200 }],
+      // The hop cites the sealed WireTap exchange the run recorder minted for the served document.
+      hops: [{ url: page, status: 200, exchangeId: sealedIdOf('GET', '/print/3', 200) }],
     })
     const v = twinVerdict(origin, page, r.documentLoad)
     assert.deepEqual(
@@ -199,7 +215,7 @@ describe('ScopedBrowser documentLoad custody (real Chromium, loopback app)', () 
       url: `${origin}/go`,
       finalUrl: `${origin}/go`,
       status: 302,
-      hops: [{ url: `${origin}/go`, status: 302 }],
+      hops: [{ url: `${origin}/go`, status: 302, exchangeId: sealedIdOf('GET', '/go', 302) }],
     })
     const v = twinVerdict(origin, `${origin}/print/3`, r.documentLoad)
     assert.equal(v.reasonCode, 'xss_clean_twin_document_unattested')
@@ -222,7 +238,12 @@ describe('ScopedBrowser documentLoad custody (real Chromium, loopback app)', () 
     const url = new URL(`${origin}/spoof`)
     const r = await visit('/spoof')
     assert.equal(r.documentLoad?.status, 404)
-    assert.deepEqual(r.documentLoad?.hops, [{ url: url.href, status: 404 }])
+    assert.deepEqual(r.documentLoad?.hops, [
+      { url: url.href, status: 404, exchangeId: sealedIdOf('GET', '/spoof', 404) },
+    ])
+    // The cited id is the document's own: never a same-URL 200 stand-in's.
+    const standInIds = recorded.filter(e => e.status === 200).map(e => sealedIds.get(e))
+    assert.ok(!standInIds.includes(r.documentLoad?.hops[0]?.exchangeId))
     assert.equal(
       twinVerdict(origin, url.href, r.documentLoad).reasonCode,
       'xss_clean_twin_document_unattested',

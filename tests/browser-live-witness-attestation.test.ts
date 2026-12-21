@@ -298,7 +298,7 @@ async function liveRound(
     await withLiveWitnessEntry(state, async (_p, _c, op) => op())(v, custody, async () => {
       lease.noteUrl(new URL(FEED))
       lease.noteScriptNavigation()
-      lease.noteRootDocument(FEED, 200)
+      lease.noteRootDocument(FEED, 200, null)
       lease.noteCommitted(FEED)
       attestor.execute()
       await taint(lease, mint.nonce)

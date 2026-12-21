@@ -19,7 +19,7 @@ import {
   awaitHydrationQuiesceAndCsp,
 } from './scoped-browser-hydration-csp.ts'
 import { HOP_LEASE_ONLY, installWireTap, isXhrRecord } from './wire-tap.ts'
-import { bindRootDocumentPage } from './wire-tap-document-load.ts'
+import { bindRecordedExchangeId, bindRootDocumentPage } from './wire-tap-document-load.ts'
 import { deniesOrigin } from './wire-tap-nav-ledger.ts'
 import { pageResponseOf } from './wire-tap-page-response.ts'
 import { peekVisitRawCustody } from './wire-tap-raw-custody.ts'
@@ -625,7 +625,11 @@ export async function runIsolatedVisit(
           if (ev.exchange && !ev.assetHydration) {
             exchanges.push(ev.exchange)
             const recordedId = req.onExchange?.(ev.exchange)
-            if (typeof recordedId === 'string' && recordedId) exchangeIds.push(recordedId)
+            if (typeof recordedId === 'string' && recordedId) {
+              exchangeIds.push(recordedId)
+              // The visit's `documentLoad` hops cite the sealed id of the exchange that served them.
+              bindRecordedExchangeId(ev.exchange, recordedId)
+            }
           }
           if (allRequests.length < 150) allRequests.push(rec)
           if ((!ev.exchange || !ev.assetHydration) && isXhrRecord(rec)) {

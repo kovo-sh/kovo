@@ -145,6 +145,11 @@ export interface RuntimeBrowserAttestedCallback {
 export interface RuntimeBrowserDocumentHop {
   readonly url: string
   readonly status: number
+  /**
+   * The run recorder's sealed id of the WireTap exchange that served this hop (the `exchangeRef` a causal producer
+   * cites); absent when the visit had no run recorder. Never fabricated: only a recorded exchange carries one.
+   */
+  readonly exchangeId?: string
 }
 
 /**

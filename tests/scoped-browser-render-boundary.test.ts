@@ -34,6 +34,7 @@ import { FakeCdpBrowserPage, type FakeFrameSpec } from './helpers/scoped-browser
 import { UNGUARDED_REQUESTS } from '../src/server/boundary/browser/wire-tap-request-guard.ts'
 import {
   bindDocumentNavigation,
+  bindRecordedExchangeId,
   documentLoadOf,
 } from '../src/server/boundary/browser/wire-tap-document-load.ts'
 import { unexpectedHandleLivePage } from './helpers/live-page-test-fakes.ts'
@@ -366,6 +367,44 @@ describe('scoped-browser grant projection', () => {
       documentLoadOf([], declared, s => s),
       undefined,
     )
+  })
+
+  test('each hop cites its sealed recorded exchange id; an unrecorded hop carries none (never fabricated)', () => {
+    const start = documentNav({ pathAndQuery: '/s', status: 302, respHeaders: { location: '/m' } })
+    const mid = documentNav({ pathAndQuery: '/m', status: 302, respHeaders: { location: '/e' } })
+    const end = documentNav({ pathAndQuery: '/e', status: 200 })
+    // A same-URL page fetch the recorder sealed never lends its id to the document hop.
+    const fetchSameUrl = exchange({ pathAndQuery: '/e', status: 200 })
+    bindRecordedExchangeId(fetchSameUrl, 'ex_fetch')
+    bindRecordedExchangeId(start, 'ex_start')
+    bindRecordedExchangeId(mid, '') // an empty recorder id binds nothing
+    bindRecordedExchangeId(end, 'ex_end')
+    const declared = { method: 'GET', url: new URL(`${APP}/s`) } as const
+    const r = documentLoadOf([fetchSameUrl, start, mid, end], declared, s => s)
+    assert.deepEqual(r?.hops, [
+      { url: `${APP}/s`, status: 302, exchangeId: 'ex_start' },
+      { url: `${APP}/m`, status: 302 },
+      { url: `${APP}/e`, status: 200, exchangeId: 'ex_end' },
+    ])
+    assert.ok(
+      !('exchangeId' in (r?.hops[1] ?? {})),
+      'unrecorded hop: the key is absent, not undefined-filled',
+    )
+  })
+
+  test('the grant scrub keeps each hop sealed exchange id verbatim', async () => {
+    const secretUrl = `${APP}/doc/sekret-token-0123456789`
+    const r = await grantRuntime({
+      documentLoad: {
+        url: secretUrl,
+        finalUrl: secretUrl,
+        status: 200,
+        hops: [{ url: secretUrl, status: 200, exchangeId: 'ex_42' }],
+      },
+    }).visitPage('owner', `${APP}/doc/x`, { requestGuard: UNGUARDED_REQUESTS })
+    assert.deepEqual(r.documentLoad?.hops, [
+      { url: `${APP}/doc/[tok]`, status: 200, exchangeId: 'ex_42' },
+    ])
   })
 
   test('the grant relays the visit documentLoad grant-scrubbed; a null load projects to no documentLoad', async () => {

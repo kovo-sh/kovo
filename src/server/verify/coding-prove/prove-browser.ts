@@ -41,6 +41,7 @@ import {
 import { KOVO_EXECUTION_ATTESTATION_BINDING } from '../../boundary/browser/scoped-browser.ts'
 import { maxBrowserTimeoutMs } from '../../boundary/browser/scoped-browser-visit-validation.ts'
 import { UNGUARDED_REQUESTS } from '../../boundary/browser/wire-tap-request-guard.ts'
+import { documentHopOf } from '../../boundary/browser/wire-tap-document-load.ts'
 import type { BrowserAttestationRecord } from './prove-round-state.ts'
 import { BrokerDenied } from '../../boundary/transport/broker-types.ts'
 import { assertNoForgedMintHandle, ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
@@ -372,7 +373,9 @@ function plainDocumentLoad(d: RuntimeBrowserDocumentLoad): RuntimeBrowserDocumen
     url: d.url,
     finalUrl: d.finalUrl,
     status: d.status,
-    hops: Object.freeze(d.hops.map(h => Object.freeze({ url: h.url, status: h.status }))),
+    hops: Object.freeze(
+      d.hops.map(h => Object.freeze(documentHopOf(h.url, h.status, h.exchangeId))),
+    ),
   })
 }
 

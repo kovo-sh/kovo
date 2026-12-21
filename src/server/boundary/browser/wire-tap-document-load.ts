@@ -34,6 +34,8 @@ export interface DeclaredDocumentRequest {
 }
 
 const topLevelNavigations = new WeakMap<BrokerExchangeResult, string>()
+/** The run recorder's sealed id of each recorded exchange (absent = never recorded). */
+const recordedExchangeIds = new WeakMap<BrokerExchangeResult, string>()
 /** Main frames of the pages bound as their context's root document (Playwright frames are identity-stable). */
 const rootDocumentFrames = new WeakSet<object>()
 
@@ -99,6 +101,23 @@ export function bindDocumentNavigation(
   }
 }
 
+/**
+ * Bind the run recorder's sealed id to the exchange it recorded, so a document hop the exchange served carries it. An
+ * empty id binds nothing (fail closed: an unrecorded exchange never gains an id).
+ */
+export function bindRecordedExchangeId(exchange: BrokerExchangeResult, exchangeId: string): void {
+  if (exchangeId !== '') recordedExchangeIds.set(exchange, exchangeId)
+}
+
+/** One document hop: the scrubbed URL, the status, and the sealed exchange id when one was recorded. */
+export function documentHopOf(
+  url: string,
+  status: number,
+  exchangeId: string | null | undefined,
+): RuntimeBrowserDocumentHop {
+  return exchangeId ? { url, status, exchangeId } : { url, status }
+}
+
 /** A brokered document hop's `Location` target (resolved like the WireTap's 3xx passthrough), else `null`. */
 function locationOf(hop: BrokerExchangeResult, hopUrl: URL): URL | null {
   const raw = Object.entries(hop.respHeaders).find(([k]) => k.toLowerCase() === 'location')?.[1]
@@ -140,7 +159,8 @@ export function documentLoadOf(
     )
     if (!hop) break
     used.add(hop)
-    hops.push({ url: scrub(`${hop.origin}${hop.pathAndQuery}`), status: hop.status })
+    const url = scrub(`${hop.origin}${hop.pathAndQuery}`)
+    hops.push(documentHopOf(url, hop.status, recordedExchangeIds.get(hop)))
     const redirect = hop.status >= 300 && hop.status < 400
     target = redirect ? locationOf(hop, target) : null
     method = redirectedMethod(expected, hop.status)
@@ -151,7 +171,7 @@ export function documentLoadOf(
   return { url: first.url, finalUrl: last.url, status: last.status, hops }
 }
 
-/** A visit's document load with every hop URL passed through `scrub` (statuses are host facts). */
+/** A visit's document load with every hop URL passed through `scrub` (statuses and exchange ids are host facts). */
 export function scrubDocumentLoad(
   load: RuntimeBrowserDocumentLoad,
   scrub: (text: string) => string,
@@ -160,6 +180,6 @@ export function scrubDocumentLoad(
     url: scrub(load.url),
     finalUrl: scrub(load.finalUrl),
     status: load.status,
-    hops: load.hops.map(h => ({ url: scrub(h.url), status: h.status })),
+    hops: load.hops.map(h => documentHopOf(scrub(h.url), h.status, h.exchangeId)),
   }
 }

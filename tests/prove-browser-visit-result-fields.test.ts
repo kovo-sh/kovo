@@ -55,8 +55,9 @@ function fullResult(url: string): RuntimeBrowserVisitResult {
       finalUrl: `${ORIGIN}/home`,
       status: 200,
       hops: [
+        // A recorded hop carries its sealed WireTap exchange id; an unrecorded one carries none.
         { url: `${ORIGIN}/start`, status: 302 },
-        { url: `${ORIGIN}/home`, status: 200 },
+        { url: `${ORIGIN}/home`, status: 200, exchangeId: 'ex_home' },
       ],
     },
   }
@@ -83,6 +84,8 @@ describe('kovo.browser visit result relay', () => {
     assert.deepEqual(r.documentLoad, expected.documentLoad)
     assert.deepEqual(r.c8Attestation, expected.c8Attestation)
     assert.ok(Object.isFrozen(r.documentLoad?.hops[0]))
+    assert.equal(r.documentLoad?.hops[1]?.exchangeId, 'ex_home')
+    assert.ok(!('exchangeId' in (r.documentLoad?.hops[0] ?? {})), 'an unrecorded hop gains no id')
     assert.ok(Object.isFrozen(r.c8Attestation?.callbacks[0]))
     assert.ok(!('har' in r), 'absent optional fields stay absent')
   })
