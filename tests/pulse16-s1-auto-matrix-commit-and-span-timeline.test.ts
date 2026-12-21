@@ -65,7 +65,10 @@ const confirmedAt = (pathTemplate: string): RoundExecutionResult => ({
   reasonCode: 'confirmed',
   receipt: { oracle: 'tenancy_canary', mode: 'read' },
 })
-const rejectedAt = (pathTemplate: string | undefined, reasonCode: string): RoundExecutionResult => ({
+const rejectedAt = (
+  pathTemplate: string | undefined,
+  reasonCode: string,
+): RoundExecutionResult => ({
   confirmed: false,
   pathTemplate,
   reasonCode,
@@ -383,7 +386,13 @@ describe('2: sweptVerdictOf adopts a kernel-confirmed receipt under its own path
 
   it('explore_auto_matrix + setup_rejected_non2xx on /api/records/undefined: the /api/notes/:id receipt stands verbatim', () => {
     const { core, counters } = counterCore()
-    const out = sweptVerdictOf(core, setupRefused, sweptOf([notes]), 'adopt_same_endpoint_read', true)
+    const out = sweptVerdictOf(
+      core,
+      setupRefused,
+      sweptOf([notes]),
+      'adopt_same_endpoint_read',
+      true,
+    )
     assert.equal(out, notes, 'the representative verbatim (its own template + kernel receipt)')
     assert.equal(out.pathTemplate, '/api/notes/:id', 'never re-labelled onto /api/records/:id')
     assert.deepEqual(out.receipt, { oracle: 'tenancy_canary', mode: 'read' })
@@ -409,7 +418,10 @@ describe('2: sweptVerdictOf adopts a kernel-confirmed receipt under its own path
   it('fails closed: two confirmed endpoints, an untemplated confirmation, an agent round, a non-anchor rejection', () => {
     const { core, counters } = counterCore()
     const two = sweptOf([notes, confirmedAt('/api/files/:id')])
-    assert.equal(sweptVerdictOf(core, setupRefused, two, 'adopt_same_endpoint_read', true), setupRefused)
+    assert.equal(
+      sweptVerdictOf(core, setupRefused, two, 'adopt_same_endpoint_read', true),
+      setupRefused,
+    )
     const untemplated = sweptOf([notes, { ...notes, pathTemplate: undefined }])
     assert.equal(
       sweptVerdictOf(core, setupRefused, untemplated, 'adopt_same_endpoint_read', true),
@@ -418,7 +430,10 @@ describe('2: sweptVerdictOf adopts a kernel-confirmed receipt under its own path
     assert.equal(counters.get('coding_prove.auto_matrix.own_endpoint_adoption_ambiguous'), 2)
     // An agent's own round (no host-authored provenance) never adopts another route's confirmation.
     const one = sweptOf([notes])
-    assert.equal(sweptVerdictOf(core, setupRefused, one, 'adopt_same_endpoint_read', false), setupRefused)
+    assert.equal(
+      sweptVerdictOf(core, setupRefused, one, 'adopt_same_endpoint_read', false),
+      setupRefused,
+    )
     // A round whose own settlement judged a claim (a real kernel rejection) keeps it.
     const judged = rejectedAt('/api/records/:id', 'control_also_served')
     assert.equal(sweptVerdictOf(core, judged, one, 'adopt_same_endpoint_read', true), judged)
@@ -447,10 +462,31 @@ const leadDoc: DefenseCaseDoc = {
   actor: P1,
   counterparty: P2,
   timeline: [
-    { step: 1, exchangeId: 'x1', method: 'GET', path: '/api/records/5', status: 200, diverged: null },
-    { step: 2, exchangeId: 'x2', method: 'GET', path: '/api/records/7', status: 404, diverged: null },
+    {
+      step: 1,
+      exchangeId: 'x1',
+      method: 'GET',
+      path: '/api/records/5',
+      status: 200,
+      diverged: null,
+    },
+    {
+      step: 2,
+      exchangeId: 'x2',
+      method: 'GET',
+      path: '/api/records/7',
+      status: 404,
+      diverged: null,
+    },
     { step: 3, exchangeId: 'x3', method: 'GET', path: '/api/records', status: 200, diverged: null },
-    { step: 4, exchangeId: 'x4', method: 'GET', path: '/api/records/5', status: 200, diverged: null },
+    {
+      step: 4,
+      exchangeId: 'x4',
+      method: 'GET',
+      path: '/api/records/5',
+      status: 200,
+      diverged: null,
+    },
   ],
   exchanges: [
     { step: 4, slot: 'probe', party: P1, status: 200, body: { kind: 'full', text: '{"id":5}' } },
@@ -534,7 +570,14 @@ describe('3: spanClaimProbeOf carries the host-recorded timeline and probed-obje
       ...leadDoc,
       timeline: [
         ...leadDoc.timeline,
-        { step: 9, exchangeId: 'x9', method: 'GET', path: '/api/records/9', status: 404, diverged: null },
+        {
+          step: 9,
+          exchangeId: 'x9',
+          method: 'GET',
+          path: '/api/records/9',
+          status: 404,
+          diverged: null,
+        },
       ],
     }
     assert.ok(!spanClaimProbeOf(extra)!.timeline.some(s => s.step === 9))

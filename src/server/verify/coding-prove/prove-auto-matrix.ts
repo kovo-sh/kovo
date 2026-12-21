@@ -421,7 +421,8 @@ export async function settleOpenGroups(
     const representative = representativeOf(s.core, groups, group)
     if (representative === null) continue
     if (s.sent() >= AUTO_MATRIX_ROUND_MAX_REQUESTS) return { kind: 'allowance_exhausted' }
-    if (effectiveRoundSignal(s.signal).aborted) return { kind: 'send_failed', code: 'round_aborted' }
+    if (effectiveRoundSignal(s.signal).aborted)
+      return { kind: 'send_failed', code: 'round_aborted' }
     let settled: RepresentativeOutcome
     try {
       settled = await s.settleOne(representative)
