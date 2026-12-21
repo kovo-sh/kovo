@@ -24,7 +24,9 @@ import {
 import type { EffectContext } from '../src/server/kernel/causal/effects/effect-module-contract.ts'
 import { CAUSAL_EFFECT_REGISTRY } from '../src/server/kernel/causal/effects/generated-effects-index.ts'
 
-type Draft<T> = { -readonly [K in keyof T]: Draft<T[K]> }
+type Draft<T> = T extends string | number | boolean | bigint | null
+  ? T
+  : { -readonly [K in keyof T]: Draft<T[K]> }
 type Input = Draft<AlgebraicEvalEffectInput>
 type Arm = Draft<EvalArm>
 type Delivery = Draft<EvalDelivery>
