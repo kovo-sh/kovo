@@ -11,7 +11,10 @@
  *     `ON_ERROR_STOP` / `-bail`, DB restart, missing CLI) or unexpected trailing bytes kill the child's process group
  *     and reset the slot, so no leftover byte ever reaches a later query; the next read spawns fresh;
  *   - the executor's `lifetimeSignal` (the run's lifetime) kills every session at once and refuses new ones, so warm
- *     snapshot restores (`DROP DATABASE`) never race a live client.
+ *     snapshot restores (`DROP DATABASE`) never race a live client;
+ *   - `releasePersistentReadSessionsForDatabase` lets a template clone of `(container, database)` (Postgres refuses
+ *     `CREATE DATABASE ... WITH TEMPLATE` while any session sits on the template) wait for every session on that
+ *     database, across executors, to go idle, then reaps its child; the next read respawns lazily.
  *
  * Writes never ride a session (`plant`, `insertOwned`, sequence floors and deletes stay one-shot `exec`), and an
  * executor without `readSession` (hermetic `{ run }` stubs, fork / startup executors) keeps every read one-shot. Every
@@ -162,6 +165,7 @@ class ReadSession {
   readonly #argv: readonly string[]
   readonly #engine: DbConnection['engine']
   readonly #spawner: DbReadSessionSpawner
+  readonly #idleWaiters: (() => void)[] = []
 
   constructor(
     argv: readonly string[],
@@ -217,22 +221,39 @@ class ReadSession {
   }
 
   #kill(live: Live): void {
-    live.dc
-      .killGroup('SIGKILL')
-      .then(() => live.stack.disposeAsync())
-      .catch((err: unknown) => teardownFailed.publish({ argv0: this.#argv[0], error: String(err) }))
+    reap(live).catch((err: unknown) =>
+      teardownFailed.publish({ argv0: this.#argv[0], error: String(err) }),
+    )
+  }
+
+  /**
+   * Wait until no query is queued or in flight, then reap the idle child (awaiting its process group's exit) and
+   * reset the slot, so the client's DB connection is gone when this resolves. A failed reap rejects (fail closed).
+   */
+  async release(): Promise<void> {
+    while (this.#live?.active != null || this.#queue.length > 0)
+      await new Promise<void>(resolve => this.#idleWaiters.push(resolve))
+    const live = this.#live
+    if (live === null) return
+    this.#live = null
+    await reap(live)
+  }
+
+  #notifyIdle(): void {
+    for (const wake of this.#idleWaiters.splice(0)) wake()
   }
 
   #shutdown(): void {
     const reason = this.#spawner.lifetimeSignal.reason as unknown
     for (const job of this.#queue.splice(0)) this.#settle(job, { ok: false, err: reason })
     this.#fail(reason)
+    this.#notifyIdle()
   }
 
   #pump(): void {
     if (this.#live?.active != null) return
     const job = this.#queue.shift()
-    if (job === undefined) return
+    if (job === undefined) return this.#notifyIdle()
     if (this.#spawner.lifetimeSignal.aborted)
       return this.#settle(job, { ok: false, err: this.#spawner.lifetimeSignal.reason })
     let live = this.#live
@@ -305,7 +326,53 @@ class ReadSession {
   }
 }
 
+const reap = (live: Live): Promise<void> =>
+  live.dc.killGroup('SIGKILL').then(() => live.stack.disposeAsync())
+
 const sessionsByExecutor = new WeakMap<DbReadSessionSpawner, Map<string, ReadSession>>()
+
+/** Every live session by the database it connects to, across executors; each leaves at its executor's lifetime end. */
+const sessionsByDatabase = new Map<string, Set<ReadSession>>()
+
+function databaseKey(conn: DbConnection): string {
+  switch (conn.engine) {
+    case 'postgres':
+    case 'mysql':
+    case 'mariadb':
+      return `${conn.container}\0${conn.database}`
+    case 'sqlite':
+      return `${conn.container}\0${conn.file}`
+    default:
+      return assertNever(conn)
+  }
+}
+
+function registerByDatabase(key: string, session: ReadSession, lifetime: AbortSignal): void {
+  let sessions = sessionsByDatabase.get(key)
+  if (sessions === undefined) {
+    sessions = new Set()
+    sessionsByDatabase.set(key, sessions)
+  }
+  sessions.add(session)
+  const owned = sessions
+  addAbortListener(lifetime, () => {
+    owned.delete(session)
+    if (owned.size === 0 && sessionsByDatabase.get(key) === owned) sessionsByDatabase.delete(key)
+  })
+}
+
+/**
+ * Wait for, then reap, every persistent read session (any executor) connected to `database` in `container`, so a
+ * template clone of it never meets an idle client connection; later reads on those sessions respawn lazily.
+ */
+export async function releasePersistentReadSessionsForDatabase(
+  container: string,
+  database: string,
+): Promise<void> {
+  const sessions = sessionsByDatabase.get(`${container}\0${database}`)
+  if (sessions === undefined) return
+  await Promise.all([...sessions].map(session => session.release()))
+}
 
 function sessionFor(conn: DbConnection, spawner: DbReadSessionSpawner): ReadSession {
   const argv = persistentReadArgv(conn)
@@ -321,7 +388,10 @@ function sessionFor(conn: DbConnection, spawner: DbReadSessionSpawner): ReadSess
   let session = sessions.get(key)
   if (session === undefined) {
     session = new ReadSession(argv, conn.engine, spawner)
-    if (!spawner.lifetimeSignal.aborted) sessions.set(key, session)
+    if (!spawner.lifetimeSignal.aborted) {
+      sessions.set(key, session)
+      registerByDatabase(databaseKey(conn), session, spawner.lifetimeSignal)
+    }
   }
   return session
 }
