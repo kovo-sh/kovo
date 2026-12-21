@@ -52,7 +52,6 @@
     "src/server/run-safety-budgets.ts::MAX_ZIP_EOCD_SCAN_BYTES",
     "src/server/run-safety-budgets.ts::WITNESS_FLIGHT_MAX_STRUCTURAL_NODES",
     "src/server/run-safety-budgets.ts::WITNESS_RESPONSE_MAX_JSON_LEAVES",
-    "src/server/run-safety-budgets.ts::resolveMaxActiveJarsPerRun",
     "src/server/runtime/lab/lab-ext-transport.ts::describeLabExtTransportError",
     "src/server/runtime/lab/lab-ext-transport.ts::openLabExtTransport",
     "src/server/runtime/lab/lab-external-sidecar.ts::bindExternalOobRelaySocket",
@@ -182,12 +181,6 @@
       "owner": "c54-w0-zip-tax",
       "ticket": "C54-K4-ZIP-EOCD-WIRING",
       "expires": "2026-12-25"
-    },
-    {
-      "key": "src/server/run-safety-budgets.ts::resolveMaxActiveJarsPerRun",
-      "owner": "c47-mwpi-w0-s1",
-      "ticket": "C47-MWPI-W1-BROKER-BARRIER-WIRING",
-      "expires": "2026-12-23"
     },
     {
       "key": "src/server/run-safety-budgets.ts::WITNESS_FLIGHT_MAX_STRUCTURAL_NODES",
