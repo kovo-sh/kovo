@@ -9,7 +9,15 @@
  * Static: consumer-flock-via-helper rejects a raw shell `flock` on the consumer lock and accepts the helper route.
  */
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -40,6 +48,16 @@ function stream(t: TestContext, waitSec: number) {
 const reason = (stdout: string): string =>
   (JSON.parse(stdout.trim().split('\n').pop() ?? '{}') as { reason?: string }).reason ?? ''
 
+/** A file's text, or '' when it is gone (the run removes its ready file once it holds the flock). */
+function readIfPresent(file: string): string {
+  try {
+    return readFileSync(file, 'utf8')
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return ''
+    throw err
+  }
+}
+
 const landed = (fx: MergeLockRepo): boolean => fx.mainSha() !== fx.baseSha
 
 test('a live fast-lane marker makes merge-stream yield the consumer flock: no gate, no landing', async t => {
@@ -63,18 +81,30 @@ test('a live fast-lane marker makes merge-stream yield the consumer flock: no ga
 })
 
 test('a fast lane that stops waiting hands the flock to the yielding merge-stream run, which lands', async t => {
-  const s = stream(t, 20)
-  writeFastLaneWait(s.state, { since: 'now', branches: ['agents/fast'], holderPid: null })
-  const run = s.run()
-  await sleep(800)
-  assert.equal(gateSaw(s.fx), null, 'no gate while the fast lane waits')
-  clearFastLaneWait(s.state)
+  const fx = makeMergeLockRepo(t)
+  const state = dirname(fx.lockDir)
+  t.after(() => clearFastLaneWait(state))
+  // A private TMPDIR: the run's consumer-flock `hold` ready file (`kovo-queue-lock.*`) is observable here, so the
+  // marker clears only once the run has actually yielded (its startup before the acquire takes seconds on a busy host).
+  const tmp = mkdtempSync(join(tmpdir(), 'merge-stream-yield-tmp-'))
+  t.after(() => rmSync(tmp, { recursive: true, force: true }))
+  writeFastLaneWait(state, { since: 'now', branches: ['agents/fast'], holderPid: null })
+  const run = runChild(t, fx, 'bash', fx.argv, { KOVO_MERGE_LOCK_WAIT_SEC: '60', TMPDIR: tmp })
+  let settled = false
+  void run.then(() => (settled = true))
+  const yielded = () =>
+    readdirSync(tmp).some(
+      f => f.startsWith('kovo-queue-lock.') && readIfPresent(join(tmp, f)).startsWith('YIELD_FAST_LANE'),
+    )
+  while (!yielded() && !settled) await sleep(50)
+  assert.equal(gateSaw(fx), null, 'no gate while the fast lane waits')
+  clearFastLaneWait(state)
   const r = await run
   const ctx = `exit=${r.code}\nstdout=${r.stdout}\nstderr=${r.stderr}`
   assert.match(`${r.stdout}${r.stderr}`, /YIELD_FAST_LANE/, ctx)
   assert.equal(mergeStatus(r.stdout), 'PASS', ctx)
   assert.equal(r.code, 0, ctx)
-  assert.equal(landed(s.fx), true, ctx)
+  assert.equal(landed(fx), true, ctx)
 })
 
 test('clean twin: no fast lane waits, merge-stream takes the consumer flock and lands', async t => {
