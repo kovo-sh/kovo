@@ -56,7 +56,12 @@ export function liveSettlementBrokerPorts(
   return {
     sendHop: (persona, req) => dispatchExchange(core, state, persona, req),
     mintDelta: () => {
-      const handle = roundMintApi(core, state, usedPlaintexts, mode)('mutationCanary', {
+      const handle = roundMintApi(
+        core,
+        state,
+        usedPlaintexts,
+        mode,
+      )('mutationCanary', {
         format: 'slug',
       })
       if (typeof handle !== 'string') throw new TypeError('mutationCanary mint returned no handle')
@@ -113,7 +118,10 @@ async function rebracket(
   state: RoundState,
   ports: SettlementBrokerPorts,
   tactic: string,
-  steps: (send: (persona: string, req: ProveHttpRequest) => Promise<RecordedProveExchange>, untagged: (ex: RecordedProveExchange) => void) => Promise<string | null>,
+  steps: (
+    send: (persona: string, req: ProveHttpRequest) => Promise<RecordedProveExchange>,
+    untagged: (ex: RecordedProveExchange) => void,
+  ) => Promise<string | null>,
 ): Promise<TacticDischarge> {
   RESENT.add(state)
   const undo: (() => void)[] = []
@@ -124,7 +132,8 @@ async function rebracket(
     return ex
   }
   const restore = (reason: string): TacticDischarge => {
-    for (const ex of recorded) if (state.exchanges.includes(ex) && ex.roleTag !== undefined) untag(state, ex)
+    for (const ex of recorded)
+      if (state.exchanges.includes(ex) && ex.roleTag !== undefined) untag(state, ex)
     for (const u of undo.reverse()) u()
     ports.onCounter(`${COUNTER}.${tactic}.restored`)
     return unavailable(reason)

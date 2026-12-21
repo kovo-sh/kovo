@@ -557,8 +557,16 @@ describe('(5) OpenGoal goals of typed reject facts', () => {
     }
     const live = { kind: 'live', brokers } as const
     for (const [initial, p, tactic] of [
-      [transitionGap('control_first_anon_missing'), plan('cross_tenant_write'), 'NeedFreshRebracket'],
-      [premiseGap('no_witness_for_probe_persona'), plan('intra_tenant_rbac'), 'NeedRoleDominanceWitness'],
+      [
+        transitionGap('control_first_anon_missing'),
+        plan('cross_tenant_write'),
+        'NeedFreshRebracket',
+      ],
+      [
+        premiseGap('no_witness_for_probe_persona'),
+        plan('intra_tenant_rbac'),
+        'NeedRoleDominanceWitness',
+      ],
     ] as const) {
       const table = settlementTacticTableOf(live, p)
       assert.equal(table[tactic].kind, 'broker')
@@ -571,12 +579,18 @@ describe('(5) OpenGoal goals of typed reject facts', () => {
         onCounter: n => void seen.push(n),
       })
       assert.equal(out.result.confirmed, true)
-      assert.deepEqual(seen, [`coding_prove.opengoal.discharged.${tactic}`, 'coding_prove.opengoal.end.qed'])
+      assert.deepEqual(seen, [
+        `coding_prove.opengoal.discharged.${tactic}`,
+        'coding_prove.opengoal.end.qed',
+      ])
       const shared = settlementTacticTableOf({ kind: 'shared_transcript' }, p)
       assert.deepEqual(shared[tactic], { kind: 'declined', reason: 'shared_transcript' })
     }
     assert.deepEqual(calls, ['rebracket', 'role'])
-    const declined = { ...plan('cross_tenant_write'), anonControl: { kind: 'declined', reason: 'x' } }
+    const declined = {
+      ...plan('cross_tenant_write'),
+      anonControl: { kind: 'declined', reason: 'x' },
+    }
     assert.deepEqual(settlementTacticTableOf(live, declined as AutoArmerPlan).NeedFreshRebracket, {
       kind: 'declined',
       reason: 'gate_declined',
@@ -713,7 +727,8 @@ async function startRecords(t: TestContext, twin: RebracketTwin) {
       const anonWrite = twin === 'anon_open' && req.method === 'PATCH'
       if (tenant === null && !anonWrite) return send(401, { error: 'unauthorized' })
       if (req.method === 'GET') return row.tenant === tenant ? send(200, row) : send(403, DENIED)
-      const allowed = anonWrite || row.tenant === tenant || (twin === 'vulnerable' && tenant === 't-b')
+      const allowed =
+        anonWrite || row.tenant === tenant || (twin === 'vulnerable' && tenant === 't-b')
       if (req.method !== 'PATCH' || !allowed) return send(403, DENIED)
       const next = { ...row, ...(JSON.parse(raw || '{}') as { title?: string }) }
       rows.set(String(row.id), next)
@@ -766,7 +781,16 @@ async function rebracketRound(t: TestContext, twin: RebracketTwin) {
     // The broker-attested request: the persona's session credential rides the recorded wire headers.
     const sent = { ...headers, ...(who === 'anonymous' ? {} : { cookie: `sid=${who}` }) }
     const ex = {
-      ...roundEx(origin, `x${(seq += 1)}`, who, method, path, res.status, JSON.parse(responseBody), role),
+      ...roundEx(
+        origin,
+        `x${(seq += 1)}`,
+        who,
+        method,
+        path,
+        res.status,
+        JSON.parse(responseBody),
+        role,
+      ),
       seq,
       rawRequestUrl: path,
       rawRequestHeaders: headers,
@@ -837,7 +861,8 @@ async function rebracketRound(t: TestContext, twin: RebracketTwin) {
     sendHop: async (persona, req) => {
       const url = new URL(req.url, origin)
       const json = req.body === undefined ? undefined : JSON.parse(req.body)
-      if (req.role !== 'probe') return send(persona, req.method ?? 'GET', url.pathname, json, req.role)
+      if (req.role !== 'probe')
+        return send(persona, req.method ?? 'GET', url.pathname, json, req.role)
       const hop: PreProbeHop = {
         persona,
         role: 'probe',
@@ -964,7 +989,7 @@ async function roleWitnessRound(t: TestContext, allowed: ReadonlySet<string>, me
       method: ex.method,
       pathAndQuery: ex.pathAndQuery,
       status: ex.status,
-      credKey: ex.persona,
+      credKey: ex.persona ?? null,
       tenant: TENANT,
       requestHeaders: { accept: 'application/json' },
       responseHeaders: { 'content-type': 'application/json' },
@@ -975,7 +1000,16 @@ async function roleWitnessRound(t: TestContext, allowed: ReadonlySet<string>, me
     })
   const roleWitnesses = createRoleWitnessPort(ledger)
   const wire: string[] = []
-  const probe = roundEx(origin, 'r-probe', 'member', method, '/api/reports/rep-42', 200, {}, 'probe')
+  const probe = roundEx(
+    origin,
+    'r-probe',
+    'member',
+    method,
+    '/api/reports/rep-42',
+    200,
+    {},
+    'probe',
+  )
   const exchanges: RecordedProveExchange[] = [probe]
   const state = { exchanges, explore: false } as unknown as RoundState
   const counters: string[] = []
@@ -987,7 +1021,16 @@ async function roleWitnessRound(t: TestContext, allowed: ReadonlySet<string>, me
       })
       const body: unknown = await res.json()
       wire.push(`${persona} ${req.method} ${req.url} ${res.status}`)
-      const ex = roundEx(origin, `r-${exchanges.length + 1}`, persona, req.method ?? 'GET', req.url, res.status, body, req.role)
+      const ex = roundEx(
+        origin,
+        `r-${exchanges.length + 1}`,
+        persona,
+        req.method ?? 'GET',
+        req.url,
+        res.status,
+        body,
+        req.role,
+      )
       exchanges.push(ex)
       return ex
     },
@@ -1002,7 +1045,10 @@ async function roleWitnessRound(t: TestContext, allowed: ReadonlySet<string>, me
     anonControl: { kind: 'declined', reason: 'kernel_consumes_no_anon_control' },
   } as unknown as AutoArmerPlan
   // The production table binds its broker (the ledger snapshot) before the settlement runs, as `settleDeclared` does.
-  const tactics = settlementTacticTableOf({ kind: 'live', brokers: settlementBrokersOf(state, ports) }, p)
+  const tactics = settlementTacticTableOf(
+    { kind: 'live', brokers: settlementBrokersOf(state, ports) },
+    p,
+  )
   // The settlement's own witness broker, after the probe (it arms the NEXT round in the legacy flow).
   const memberAlive = loopbackPort(origin, (req, ex) => {
     wire.push(`${req.credKey} ${req.method} ${req.pathAndQuery} ${ex.status}`)
@@ -1074,7 +1120,10 @@ describe('(8) NeedRoleDominanceWitness: the live broker on a real loopback app a
     })
     assert.equal(rejudged, 0)
     assert.deepEqual(wire, ['owner GET /api/reports 403'])
-    assert.deepEqual(exchanges.map(e => e.roleTag), ['probe'])
+    assert.deepEqual(
+      exchanges.map(e => e.roleTag),
+      ['probe'],
+    )
   })
 
   test('a write probe is never re-sent (never double-mutating)', async t => {
