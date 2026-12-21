@@ -350,7 +350,8 @@ export function assertSafeLabNamedVolumeMount(
   if (
     !SAFE_VOLUME_TARGET.test(mount.target) ||
     segments.some(segment => segment === '.' || segment === '..') ||
-    (Object.hasOwn(RESERVED_VOLUME_TARGET_ROOT, segments[0] ?? '') && !isWorkdirDataTarget(segments)) ||
+    (Object.hasOwn(RESERVED_VOLUME_TARGET_ROOT, segments[0] ?? '') &&
+      !isWorkdirDataTarget(segments)) ||
     (segments[0] === 'etc' &&
       (segments.length < 2 || Object.hasOwn(RESERVED_ETC_ENTRY, segments[1] ?? ''))) ||
     (segments[0] === 'var' && segments[1] === 'run')
