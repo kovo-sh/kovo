@@ -525,7 +525,7 @@ test("diagnoseBuildBlocks: only build-phase hosts under a registry domain are Ko
 
 const STRIPE_FAKED = { host: 'api.stripe.com', vendor: 'stripe', label: 'Stripe' }
 
-test('diagnoseBuildBlocks: a build blocked only on faked vendor hosts points to the guide on build-time vendor calls, naming the host', () => {
+test('diagnoseBuildBlocks: a build blocked on a faked vendor host points to the guide on build-time vendor calls, naming the host', () => {
   const report = hosts => ({
     blockedHosts: hosts.map(host => ({ host, phase: 'build', via: 'dns', count: 1 })),
     warnings: [],
@@ -535,23 +535,49 @@ test('diagnoseBuildBlocks: a build blocked only on faked vendor hosts points to 
   assert.deepEqual(hit.hosts, ['api.stripe.com'])
   assert.match(
     hit.hint,
-    /^Building web failed after Kovo's build egress gate blocked api\.stripe\.com: the build calls Stripe/,
+    /^Building web failed after Kovo's build egress gate blocked api\.stripe\.com: the build calls Stripe, which the lab fakes/,
   )
   assert.match(hit.hint, /"Faked vendor hosts \(transparent mode\)" section/)
-  // Another blocked host the lab calls itself is the lab's to list or avoid: no vendor-only diagnosis.
+  assert.doesNotMatch(hit.hint, /also blocked/)
+})
+
+test('diagnoseBuildBlocks: the faked-vendor hint still shows when a framework telemetry host is blocked too, naming both', () => {
+  const report = hosts => ({
+    blockedHosts: hosts.map(host => ({ host, phase: 'build', via: 'dns', count: 1 })),
+    warnings: [],
+  })
+  // A normal framework build also calls its telemetry host: the vendor hint must not vanish because of it.
+  const hit = egress.diagnoseBuildBlocks(
+    report(['telemetry.framework.example', 'api.stripe.com']),
+    'web',
+    [STRIPE_FAKED],
+  )
+  assert.equal(hit.kind, 'vendor_blocked')
+  assert.deepEqual(hit.hosts, ['api.stripe.com'])
+  assert.match(hit.hint, /blocked api\.stripe\.com: the build calls Stripe, which the lab fakes/)
+  assert.match(hit.hint, /The gate also blocked telemetry\.framework\.example: list each such host/)
+  assert.match(hit.hint, /"Faked vendor hosts \(transparent mode\)" section/)
+  // A runtime-phase block is not a build host.
   assert.deepEqual(
-    egress.diagnoseBuildBlocks(report(['api.stripe.com', 'cdn.tracker.example']), 'web', [
-      STRIPE_FAKED,
-    ]),
+    egress.diagnoseBuildBlocks(
+      {
+        blockedHosts: [{ host: 'api.stripe.com', phase: 'runtime', via: 'dns', count: 1 }],
+        warnings: [],
+      },
+      'web',
+      [STRIPE_FAKED],
+    ),
     { kind: 'none' },
   )
-  // A registry host Kovo misses stays Kovo's problem.
-  assert.equal(
-    egress.diagnoseBuildBlocks(report(['api.stripe.com', 'mirror.ubuntu.com']), 'web', [
-      STRIPE_FAKED,
-    ]).kind,
-    'registry_blocked',
+  // A registry host Kovo misses stays Kovo's problem, and the faked vendor host is still named.
+  const registry = egress.diagnoseBuildBlocks(
+    report(['api.stripe.com', 'mirror.ubuntu.com']),
+    'web',
+    [STRIPE_FAKED],
   )
+  assert.equal(registry.kind, 'registry_blocked')
+  assert.deepEqual(registry.hosts, ['mirror.ubuntu.com'])
+  assert.match(registry.hint, /The gate also blocked api\.stripe\.com: the build calls Stripe/)
 })
 
 test('startBuildGate: a faked vendor host is never allowed out during the build, even when externalServices lists it', async t => {
@@ -831,6 +857,79 @@ test('lab down removes the lab builder and its cache volume with the lab', async
   assert.ok(calls.includes(`buildx rm ${f.project}-build`))
   assert.ok(calls.includes(`volume rm -f buildx_buildkit_${f.project}-build0_state`))
   assert.ok(calls.includes(`ps -aq --filter label=sh.kovo.lab-build=${f.project}`))
+})
+
+test("lab down removes the volume a recreated database container mounts, the lab's labelled volumes and its CA, nothing else", async t => {
+  const f = fixture(t)
+  const caDir = join(f.home, 'labs', `${f.project}.ca`)
+  const otherCa = join(f.home, 'labs', 'kovo-lab-other-00000000.ca')
+  for (const dir of [caDir, otherCa]) {
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'ca-key.pem'), 'key')
+  }
+  const calls = []
+  const filter = `label=com.docker.compose.project=${f.project}`
+  const engine = {
+    kovoProject: 'kovo',
+    compose: async () => assert.fail('no compose'),
+    docker: async args => {
+      const cmd = args.join(' ')
+      calls.push(cmd)
+      if (cmd === `ps -aq --filter ${filter}`) return ok('db1\nweb1\n')
+      if (cmd === 'inspect --format {{json .Mounts}} db1 web1')
+        return ok(
+          // The recreated db mounts its first container's anonymous volume by name; web borrows an external volume.
+          `${JSON.stringify([
+            { Type: 'volume', Name: 'a1b2anon' },
+            { Type: 'volume', Name: `${f.project}_pgdata` },
+          ])}\n` +
+            `${JSON.stringify([
+              { Type: 'volume', Name: 'shared-uploads' },
+              { Type: 'bind', Source: '/src' },
+            ])}\n`,
+        )
+      if (cmd === `volume ls -q --filter ${filter}`) return ok(`${f.project}_pgdata\n`)
+      if (cmd === 'volume ls -q --filter dangling=true --filter label=com.docker.volume.anonymous')
+        return ok('a1b2anon\nsomeone-elses-anon\n')
+      return ok('')
+    },
+  }
+  const result = await lab.labDown(engine, f.home, f.project)
+  assert.equal(result.kind, 'down', JSON.stringify(result))
+  const mountsAt = calls.indexOf('inspect --format {{json .Mounts}} db1 web1')
+  const rmAt = calls.indexOf('rm -f -v db1 web1')
+  assert.ok(mountsAt !== -1 && mountsAt < rmAt, 'mounts are read before the containers go')
+  assert.deepEqual(
+    calls.filter(c => c.startsWith('volume rm -f ') && !c.includes('buildx_buildkit')),
+    [`volume rm -f a1b2anon ${f.project}_pgdata`],
+    "an external or another lab's volume is kept",
+  )
+  assert.equal(existsSync(caDir), false, 'the lab CA and its private key are deleted')
+  assert.equal(existsSync(otherCa), true, "another lab's CA stays")
+})
+
+test("lab down fails closed when it cannot read the lab containers' mounts", async t => {
+  const f = fixture(t)
+  const calls = []
+  const engine = {
+    kovoProject: 'kovo',
+    compose: async () => assert.fail('no compose'),
+    docker: async args => {
+      const cmd = args.join(' ')
+      calls.push(cmd)
+      if (cmd.startsWith('ps -aq --filter label=com.docker.compose.project=')) return ok('db1\n')
+      if (cmd.startsWith('inspect --format {{json .Mounts}}'))
+        return { code: 1, stdout: '', stderr: 'Error: no such object: db1\n' }
+      return ok('')
+    },
+  }
+  const result = await lab.labDown(engine, f.home, f.project)
+  assert.equal(result.kind, 'failed')
+  assert.match(
+    result.reason,
+    /could not read the lab's container mounts: Error: no such object: db1/i,
+  )
+  assert.ok(!calls.includes('rm -f -v db1'), 'nothing is removed before the volumes are known')
 })
 
 test('boot: a lab network may not set its own subnet, which Kovo fixes for the egress gate', async t => {

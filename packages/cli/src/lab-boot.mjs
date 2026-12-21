@@ -48,7 +48,8 @@ import {
   runtimeEgressReport,
 } from './lab-egress.mjs'
 import { removeLabBuilder, startLabBuild, stopLabBuild } from './lab-build.mjs'
-import { planTransparentMode } from './lab-ca.mjs'
+import { planTransparentMode, removeLabCa } from './lab-ca.mjs'
+import { labVolumes, mountedVolumes } from './lab-down-volumes.mjs'
 import { planLabSubnets, readHostRoutes } from './lab-dns.mjs'
 import { checkEmulateLab, probeEmulateCredentials } from './lab-emulate.mjs'
 import { aliasesOverride, entryTargets, settleEntry } from './lab-entry.mjs'
@@ -719,7 +720,7 @@ async function copyRepo(ctx, engine, id, repoDir, projectId) {
 
 /**
  * Remove one lab: detach the Kovo server from its networks, then delete every container, network and volume
- * labelled with the lab's compose project. Works from engine labels alone, so it never re-reads a compose file.
+ * labelled with the lab's compose project, the anonymous volumes its containers mounted, and the lab's CA. Works from engine labels alone, so it never re-reads a compose file.
  * @param {LabEngine} engine @param {string} home @param {string} project a `kovo-lab-*` compose project
  * @returns {Promise<LabDownResult>}
  */
@@ -743,21 +744,23 @@ export async function labDown(engine, home, project) {
   const builder = await removeLabBuilder(engine, project)
   if (builder.kind === 'failed') return { kind: 'failed', project, reason: builder.reason }
   const filter = `label=${PROJECT_LABEL}=${project}`
+  let mounted = /** @type {string[]} */ ([])
   for (const [what, list, remove] of [
     // The port relays first: they are not compose containers, and outliving the lab they keep its port open.
     ['port relay', ['ps', '-aq', '--filter', `label=${RELAY_LABEL}=${project}`], ['rm', '-f']],
     ['container', ['ps', '-aq', '--filter', filter], ['rm', '-f', '-v']],
     ['network', ['network', 'ls', '-q', '--filter', filter], ['network', 'rm']],
-    ['volume', ['volume', 'ls', '-q', '--filter', filter], ['volume', 'rm', '-f']],
+    ['volume', null, ['volume', 'rm', '-f']],
   ]) {
-    const found = await engine.docker(list)
-    if (found.code !== 0)
-      return {
-        kind: 'failed',
-        project,
-        reason: `Could not list the lab's ${what}s: ${lastLine(found)}`,
-      }
-    const ids = found.stdout.split(/\s+/).filter(Boolean)
+    // Volumes: the lab's labelled ones plus the anonymous ones its containers mounted (`lab-down-volumes.mjs`).
+    const found = list === null ? await labVolumes(engine, project, mounted) : await listIds(engine, list)
+    if (found.kind === 'failed') return { kind: 'failed', project, reason: `Could not list the lab's ${what}s: ${found.reason}` }
+    const ids = found.names
+    if (what === 'container') {
+      const mounts = await mountedVolumes(engine, ids)
+      if (mounts.kind === 'failed') return { kind: 'failed', project, reason: mounts.reason }
+      mounted = mounts.names
+    }
     if (ids.length === 0) continue
     const res = await engine.docker([...remove, ...ids])
     if (res.code !== 0)
@@ -769,7 +772,14 @@ export async function labDown(engine, home, project) {
     removed.push(`${ids.length} ${what}(s)`)
   }
   rmSync(recordPath(home, project), { force: true })
+  removeLabCa(home, project)
   return { kind: 'down', project, removed }
+}
+
+/** @param {LabEngine} engine @param {string[]} list a `docker … -q` listing @returns {Promise<import('./lab-down-volumes.mjs').VolumeNames>} */
+async function listIds(engine, list) {
+  const res = await engine.docker(list)
+  return res.code === 0 ? { kind: 'read', names: res.stdout.split(/\s+/).filter(Boolean) } : { kind: 'failed', reason: lastLine(res) }
 }
 
 /**

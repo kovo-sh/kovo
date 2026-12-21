@@ -11,7 +11,7 @@
 //   trust    only lab app services trust the CA (`lab-egress.mjs` mounts it there). Kovo's own server, scan browser and
 //            egress gate never do.
 import { createHash, createPrivateKey, generateKeyPairSync, randomBytes, sign, X509Certificate } from 'node:crypto'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { rootCertificates } from 'node:tls'
 import { writeFileDurable } from './durable-write.mjs'
@@ -204,6 +204,14 @@ function subjectSpan(der) {
 }
 
 const caDir = (home, project) => join(home, 'labs', `${project}.ca`)
+
+/**
+ * Delete the lab's CA folder, its private key included (`kovo lab down`); a later boot creates a new CA.
+ * @param {string} home Kovo home @param {string} project
+ */
+export function removeLabCa(home, project) {
+  rmSync(caDir(home, project), { recursive: true, force: true })
+}
 
 /**
  * The lab's CA, created on first use and kept while it is valid and its key matches.
