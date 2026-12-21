@@ -37,9 +37,10 @@ import net from 'node:net'
  * @typedef {'proxy' | 'dns' | 'tls' | 'http'} GateEntrance
  * @typedef {{ phase: 'build' | 'runtime', port: number, allow: string[], resolve: string[], dns: GateDns[],
  *   tls: GateForward | null, http: GateForward | null, relays: GateRelay[], fakes: GateFake[] }} GateConfig `allow`:
- *   every host the gate forwards to as itself; `fakes`: faked vendor hosts (also in `resolve`, never in `allow`); `resolve`: the outside names its DNS answers (a lab name that reaches the gate gets NXDOMAIN, unrecorded:
- *   Docker's resolver answers lab names where the lab file lets them be reached). Both hold lowercase host names
- *   without a trailing dot
+ *   every host the gate forwards to as itself; `fakes`: faked vendor hosts (also in `resolve`, never in `allow`);
+ *   `resolve`: the outside names its DNS answers (a lab name that reaches the gate gets NXDOMAIN, unrecorded: Docker's
+ *   resolver answers lab names where the lab file lets them be reached). All hold lowercase host names without a
+ *   trailing dot
  * @typedef {{ proxy: http.Server, relays: net.Server[], httpForward: http.Server | null, tlsForward: net.Server | null,
  *   dns: { udp: dgram.Socket, tcp: net.Server }[], close: () => Promise<void> }} Gate `dns`: per name server
  */

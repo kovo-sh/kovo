@@ -36,6 +36,7 @@ async function realGate(t, config) {
       tls: null,
       http: null,
       relays: [],
+      fakes: [],
       ...config,
     },
     line => lines.push(JSON.parse(line)),

@@ -425,7 +425,8 @@ export async function chooseVendor(repo, name, use, promptKey) {
     saveLabSecret(repo, testKey.env, key)
   }
   writeDecisions(repo, read.value, [{ vendor, use, by: 'user' }])
-  const saved = use === 'test' ? ` The key is in ${LAB_ENV_FILE} as ${testKey?.env}, and the lab may reach ${vendor.spec.hosts.join(', ')}.` : ''
+  const reach = vendor.spec.hosts.join(', ')
+  const saved = use === 'test' ? ` The key is in ${LAB_ENV_FILE} as ${testKey?.env}, and the lab may reach ${reach}.` : ''
   return { kind: 'recorded', message: `${label}: recorded "${use}".${saved}` }
 }
 
