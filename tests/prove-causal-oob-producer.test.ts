@@ -17,6 +17,7 @@ import { createKernel } from '../src/server/kernel/index.ts'
 import {
   brokerCanaryOf,
   buildOobCustodyCausalRequest,
+  oobCausalCounterOf,
   settleOobCustodyCausal,
   type OobCausalHostRound,
 } from '../src/server/verify/coding-prove/prove-causal-oob-producer.ts'
@@ -236,9 +237,9 @@ function settle(round: OobCausalHostRound) {
   if (arming.kind !== 'armed') throw new Error('unreachable')
   return settleOobCustodyCausal(untapped, arming)
 }
-/** The K4 tier a confirmed `effect_controlled` discharge surfaced (`null`: rejected, or no tier on the evidence). */
+/** The K4 tier a confirmed `oob_callback` discharge carries (`null`: rejected, or another leaf's evidence). */
 const tierOf = (r: ReturnType<typeof settle>) =>
-  r.ok && 'oobBoundaryTier' in r.evidence ? r.evidence.oobBoundaryTier : null
+  r.ok && r.evidence.effect === 'oob_callback' ? r.evidence.oobBoundaryTier : null
 function rejectReason(round: OobCausalHostRound): string {
   const result = settle(round)
   assert.equal(result.ok, false)
@@ -810,4 +811,68 @@ describe('P2-2B-Pre-5k3 live-round OOB parity (producer -> kernel), corpus-route
     // Same attested persona on both arms keeps binding the sealed principal axis.
     assert.equal(settle(loopbackRound({ boundary: imds })).ok, true)
   })
+})
+
+// ---- pmr-c3128b15dcab: the derived K4 tier is a required discharge witness the round counter reads ----
+
+const TIER_WITNESS_ROUTES = {
+  tp_direct_derived_tier: () => directRound(),
+  tp_stored_derived_tier: () => storedRound({ boundary: custody() }),
+  fp_direct_external_blind: () => directRound({ boundary: { kind: 'external_blind' } }),
+  fp_stored_caller_tier_attested: () =>
+    storedRound({
+      boundary: {
+        kind: 'tier_attested',
+        tier: 'internal_service_boundary',
+        probeExchangeId: 'ex-trigger',
+      } as unknown as OobBoundaryEvidence,
+    }),
+} as const
+
+describe('pmr-c3128b15dcab derived-tier witness (producer -> kernel -> counter), corpus-routed pins', () => {
+  const corpus = JSON.parse(
+    readFileSync(
+      new URL('./parity/corpus/pmr-oob-derived-tier-witness-c3128b15dcab-fp.json', import.meta.url),
+      'utf8',
+    ),
+  ) as {
+    readonly side: string
+    readonly expected: { readonly confirmed: boolean }
+    readonly covers: { readonly files: readonly string[] }
+    readonly sealedControlPins: readonly {
+      readonly id: string
+      readonly side: 'tp' | 'fp'
+      readonly route: keyof typeof TIER_WITNESS_ROUTES
+      readonly expected: {
+        readonly confirmed: boolean
+        readonly reason?: string
+        readonly oobBoundaryTier?: string
+        readonly counter: string
+      }
+    }[]
+  }
+
+  test('the case is a rejecting FP pin covering the witness seam and routing every route once', () => {
+    assert.equal(corpus.side, 'fp')
+    assert.equal(corpus.expected.confirmed, false)
+    for (const f of ['effect-module-contract.ts', 'oob-blind-exec-effect.ts'])
+      assert.ok(corpus.covers.files.includes(`src/server/kernel/causal/effects/${f}`), f)
+    const routes = corpus.sealedControlPins.map(p => p.route)
+    assert.deepEqual(new Set(routes), new Set(Object.keys(TIER_WITNESS_ROUTES)))
+    assert.equal(routes.length, new Set(routes).size)
+  })
+
+  for (const pin of corpus.sealedControlPins) {
+    test(`${pin.side}: ${pin.id}`, () => {
+      const round = TIER_WITNESS_ROUTES[pin.route]()
+      const result = settle(round)
+      const reason = result.ok
+        ? 'confirmed'
+        : `${result.rejectCode}:${'reason' in result.unsat ? result.unsat.reason : result.unsat.cause.kind}`
+      assert.equal(result.ok, pin.expected.confirmed, reason)
+      if (pin.expected.reason !== undefined) assert.equal(reason, pin.expected.reason)
+      assert.equal(tierOf(result), pin.expected.oobBoundaryTier ?? null)
+      assert.equal(oobCausalCounterOf(result, round.boundary.kind), pin.expected.counter)
+    })
+  }
 })

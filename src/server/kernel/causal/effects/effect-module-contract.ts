@@ -9,7 +9,6 @@
  * `CausalUnsat` shape (declared structurally here so no effect file imports `evaluator-helpers.ts`: no file cycle).
  */
 import type { CustodyArm, FactEvidenceProjection } from '../../support/typed-outcome.ts'
-import type { OobBoundaryTier } from '../adapters/oob-boundary-tier.ts'
 
 /** The sealed projection and the claim's probe arm every effect is judged on (a self-controlled leaf binds neither). */
 export interface EffectContext {
@@ -29,16 +28,15 @@ export type EffectRejectCode =
   | 'causal_boundary_uncontrolled'
   | 'causal_effect_unwitnessed'
 
+/** A discharge's module-specific witness beyond `entropyBits` (the default: none). */
+type NoEffectWitness = Readonly<Record<never, never>>
+
 /**
- * An effect leaf's pure verdict over one claim: host entropy on discharge (an `oob_callback` leaf also names the K4
- * boundary tier it derived), else its typed reject (`U`: its unsat).
+ * An effect leaf's pure verdict over one claim: host entropy plus the module's required witness `W` on discharge
+ * (e.g. the K4 boundary tier an `oob_callback` leaf derived), else its typed reject (`U`: its unsat).
  */
-export type EffectDischarge<U> =
-  | {
-      readonly ok: true
-      readonly entropyBits: number
-      readonly oobBoundaryTier?: OobBoundaryTier
-    }
+export type EffectDischarge<U, W extends object = NoEffectWitness> =
+  | ({ readonly ok: true; readonly entropyBits: number } & W)
   | { readonly ok: false; readonly rejectCode: EffectRejectCode; readonly unsat: U }
 
 /** One pure algebraic effect: `kind` tags the claim, `evaluate` is a deterministic function of the sealed facts. */
@@ -47,10 +45,11 @@ export interface PureEffectModule<
   C,
   U,
   B extends EffectBoundary = EffectBoundary,
+  W extends object = NoEffectWitness,
 > {
   readonly kind: K
   readonly boundary: B
-  readonly evaluate: (ctx: EffectContext, claim: C) => EffectDischarge<U>
+  readonly evaluate: (ctx: EffectContext, claim: C) => EffectDischarge<U, W>
 }
 
 /**
@@ -62,7 +61,8 @@ export function definePureEffectModule<
   C,
   U,
   const B extends EffectBoundary,
->(module: PureEffectModule<K, C, U, B>): PureEffectModule<K, C, U, B> {
+  W extends object = NoEffectWitness,
+>(module: PureEffectModule<K, C, U, B, W>): PureEffectModule<K, C, U, B, W> {
   const boundary: EffectBoundary = module.boundary
   switch (boundary) {
     case 'dimension':
@@ -82,6 +82,8 @@ type AnyEffectModule = PureEffectModule<string, never, unknown>
 export type EffectClaimOf<M> = M extends PureEffectModule<string, infer C, unknown> ? C : never
 export type EffectUnsatOf<M> = M extends PureEffectModule<string, never, infer U> ? U : never
 type EffectBoundaryOf<M> = M extends AnyEffectModule ? M['boundary'] : never
+type EffectWitnessOf<M> =
+  M extends PureEffectModule<string, never, unknown, EffectBoundary, infer W> ? W : never
 
 /** A kind-keyed registry, re-typed as a mapped type so a kind indexes its own module (correlated dispatch). */
 export type EffectRegistryOf<M> = {
@@ -89,7 +91,8 @@ export type EffectRegistryOf<M> = {
     K,
     EffectClaimOf<M[K]>,
     EffectUnsatOf<M[K]>,
-    EffectBoundaryOf<M[K]>
+    EffectBoundaryOf<M[K]>,
+    EffectWitnessOf<M[K]>
   >
 }
 
@@ -109,7 +112,7 @@ export function dischargeEffectClaim<M, K extends keyof M & string>(
   registry: EffectRegistryOf<M>,
   ctx: EffectContext,
   claim: { readonly kind: K; readonly input: EffectClaimOf<M[K]> },
-): EffectDischarge<EffectUnsatOf<M[K]>> {
+): EffectDischarge<EffectUnsatOf<M[K]>, EffectWitnessOf<M[K]>> {
   const module: EffectRegistryOf<M>[K] | undefined = registry[claim.kind]
   if (module === undefined || module.kind !== claim.kind)
     throw new TypeError(`unregistered causal effect ${JSON.stringify(claim.kind)}`)

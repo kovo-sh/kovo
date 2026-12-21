@@ -98,7 +98,7 @@ import {
   visibilityDenialArms,
   type SameTenantMiss,
 } from './visibility-entitlement.ts'
-import { dischargeEffectClaim, type EffectDischarge } from './effects/effect-module-contract.ts'
+import { dischargeEffectClaim } from './effects/effect-module-contract.ts'
 import { CAUSAL_EFFECT_REGISTRY } from './effects/generated-effects-index.ts'
 import type { RecordedPlanes } from './effects/oob-blind-exec-effect.ts'
 import {
@@ -126,6 +126,7 @@ import {
   type CausalEffect,
   type DimensionBoundedEffect,
   type SelfControlledCausalEffect,
+  type SelfControlledDischarge,
   type CausalEffectKind,
   type BoundedCausalEffectKind,
   type ActorEntitlementByDimension,
@@ -408,17 +409,24 @@ export function requestPlanesSealed(
 }
 
 /**
- * The self-controlled leaf's discharge (its own control included): `entropyBits` (plus an `oob_callback` leaf's
- * derived `oobBoundaryTier`), else the leaf's typed miss. Every such leaf is a discovered effect module
- * (`effects/generated-effects-index.ts`): no per-kind dispatch arm here.
+ * The self-controlled leaf's discharge (its own control included), tagged by its `effect`, else the leaf's typed miss.
+ * Every such leaf is a discovered effect module (`effects/generated-effects-index.ts`); the one `oob_callback` arm
+ * only narrows the claim so its module's required witness (the derived K4 `oobBoundaryTier`) types through.
  */
 function selfControlledStage(
   p: FactEvidenceProjection,
   probe: CustodyArm,
   effect: SelfControlledCausalEffect,
-): Fail | Extract<EffectDischarge<unknown>, { readonly ok: true }> {
-  const r = dischargeEffectClaim(CAUSAL_EFFECT_REGISTRY, { projection: p, probe }, effect)
-  return r.ok ? r : fail(r.rejectCode, r.unsat)
+): Fail | SelfControlledDischarge {
+  const ctx = { projection: p, probe }
+  if (effect.kind === 'oob_callback') {
+    const r = dischargeEffectClaim(CAUSAL_EFFECT_REGISTRY, ctx, effect)
+    return r.ok
+      ? { effect: effect.kind, entropyBits: r.entropyBits, oobBoundaryTier: r.oobBoundaryTier }
+      : fail(r.rejectCode, r.unsat)
+  }
+  const r = dischargeEffectClaim(CAUSAL_EFFECT_REGISTRY, ctx, effect)
+  return r.ok ? { effect: effect.kind, entropyBits: r.entropyBits } : fail(r.rejectCode, r.unsat)
 }
 
 /** The effect stage: `entropyBits` on discharge, else the stage's typed miss. */
@@ -782,12 +790,7 @@ function evaluateEffectControlled(
   if ('rejectCode' in effect) return effect
   const premise = premiseStage(p, probe.fact.exchangeId, spec.premises)
   if (premise !== null) return premise
-  return confirmed({
-    effect: spec.effect.kind,
-    entropyBits: effect.entropyBits,
-    premises: Object.freeze(spec.premises.map(h => h.kind)),
-    ...(effect.oobBoundaryTier === undefined ? {} : { oobBoundaryTier: effect.oobBoundaryTier }),
-  })
+  return confirmed({ ...effect, premises: Object.freeze(spec.premises.map(h => h.kind)) })
 }
 
 function confirmed(evidence: CausalProofEvidence): CausalProofEvaluation {

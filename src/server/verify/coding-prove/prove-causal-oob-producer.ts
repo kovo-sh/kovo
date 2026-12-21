@@ -294,12 +294,23 @@ export async function countRoundOobCausal(
   if (arming.kind === 'unarmed')
     return opts.onCounter?.(`coding_prove.oob.causal.unarmed.${arming.reason}`)
   const result = settleOobCustodyCausal(opts.causalCore, arming)
-  const boundary = arming.request.callback.boundary.kind
-  opts.onCounter?.(
-    result.ok
-      ? `coding_prove.oob.causal.confirmed.${boundary}`
-      : `coding_prove.oob.causal.rejected.${result.rejectCode}.${boundary}`,
-  )
+  opts.onCounter?.(oobCausalCounterOf(result, arming.request.callback.boundary.kind))
+}
+
+/**
+ * The settled round's counter. A confirmed `oob_callback` discharge is labelled by the K4 boundary tier the kernel
+ * derived from the sealed broker receipts (never the caller's boundary evidence kind); a reject by its code and the
+ * sealed boundary evidence kind it was judged on. A confirmed discharge on any other leaf is surfaced, never relabelled.
+ */
+export function oobCausalCounterOf(
+  result: CausalProofFacadeResult,
+  boundary: OobBoundaryEvidence['kind'],
+): string {
+  if (!result.ok) return `coding_prove.oob.causal.rejected.${result.rejectCode}.${boundary}`
+  const e = result.evidence
+  return e.effect === 'oob_callback'
+    ? `coding_prove.oob.causal.confirmed.${e.oobBoundaryTier}`
+    : `coding_prove.oob.causal.confirmed_unexpected_effect.${e.effect}`
 }
 
 /**

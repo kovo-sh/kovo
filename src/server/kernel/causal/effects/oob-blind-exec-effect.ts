@@ -704,7 +704,10 @@ function oobSealedOrderStage(
 export const oobCallbackEffectModule = definePureEffectModule({
   kind: 'oob_callback',
   boundary: 'effect_controlled',
-  evaluate: (ctx, input: OobCallbackEffectInput): EffectDischarge<EffectMiss> => {
+  evaluate: (
+    ctx,
+    input: OobCallbackEffectInput,
+  ): EffectDischarge<EffectMiss, { readonly oobBoundaryTier: OobBoundaryTier }> => {
     const r = evaluateOobCallbackEffect(input)
     if (!r.ok) return r
     const ordered = oobSealedOrderStage(ctx.projection, input)
