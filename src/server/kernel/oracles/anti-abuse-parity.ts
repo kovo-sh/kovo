@@ -39,15 +39,19 @@ import {
   maskSelfChurn,
   typedEnvelopeDenial,
 } from '../support/anti-abuse-envelope.ts'
+import {
+  evaluateWireParityGate,
+  isAuthFailureClass,
+  isGraphqlFailure,
+  type AntiAbuseWireParityFacts,
+} from '../support/anti-abuse-wire-parity.ts'
 import { legacyClockBefore, type ClockArm } from '../support/host-order.ts'
 import { repeatsJsonKey } from '../support/json-leaves.ts'
 import {
   foldSealedOutcome,
   foldStatus,
-  outcomeIsAuthDenial,
   outcomeIsOk,
   type SealedOutcome,
-  type TypedOutcome,
 } from '../support/typed-outcome.ts'
 import {
   CONTROL_OR_SPACE_RE,
@@ -78,19 +82,23 @@ export interface AntiAbuseExchange {
   readonly sentOrder?: number | null
   readonly doneOrder?: number | null
 }
+/** A readback + its host liveness bracket: the negative control (only the credential slot swapped), then the replay. */
+export interface AntiAbuseTokenReadback {
+  readonly readback: AntiAbuseExchange
+  readonly negativeControl: AntiAbuseExchange | null
+  readonly livenessReplay: AntiAbuseExchange | null
+}
 export interface AntiAbuseParityInput {
   readonly invalidBurst: readonly AntiAbuseExchange[]
   readonly validControl: AntiAbuseExchange | null | undefined
   readonly authCustody: ObservedAuthCustodyFacts | null
-  /**
-   * C107: a read carrying a control-minted JSON-body token + its host liveness bracket: the negative control (only the
-   * token slot swapped) then the liveness replay (the readback resent verbatim); `null`: unsent, never credits.
-   */
-  readonly tokenReadback?: {
-    readonly readback: AntiAbuseExchange
-    readonly negativeControl: AntiAbuseExchange | null
-    readonly livenessReplay: AntiAbuseExchange | null
-  } | null
+  /** C107: a read carrying a control-minted JSON-body token + its bracket; `null`: unsent, never credits. */
+  readonly tokenReadback?: AntiAbuseTokenReadback | null
+  /** DJ-AFL: the valid credential sent before the burst (twin of `validControl`) and its session-cookie readback. */
+  readonly preControl?: AntiAbuseExchange | null
+  readonly preControlReadback?: AntiAbuseTokenReadback | null
+  /** DJ-AFL: broker wire custody proving a `2xx` burst arm a failed guess (`anti-abuse-wire-parity.ts`). */
+  readonly wireParity?: AntiAbuseWireParityFacts | null
 }
 export interface AntiAbuseParityVerdict {
   readonly confirmed: boolean
@@ -434,9 +442,6 @@ function detectMitigation(ex: AntiAbuseExchange) {
     return mit('retry_after_present', 'zero_retry_after_headers', `${id} emitted Retry-After.`)
   return null
 }
-/** Burst auth-failure wire class: a 401 / 403 auth denial or a well-formed 422 validation refusal (wire fold only). */
-const isAuthFailureClass = (o: TypedOutcome): boolean =>
-  outcomeIsAuthDenial(o) || (o.kind === 'refused' && o.refusal === 'validation' && o.wellFormed)
 /** Counters from the RateLimit field and its deployed dedicated header forms. */
 function remSignature(
   headers: RateLimitHeadersLike,
@@ -460,21 +465,7 @@ function remSignature(
   }
   return { ok: true, sig: parts.sort().join(','), zero: parts.some(p => p.endsWith('=0')) }
 }
-/** GraphQL over HTTP error envelope. A generic 2xx body supplies no auth-denial status. */
-function isGraphqlFailure(ex: AntiAbuseExchange, document: unknown): boolean {
-  const type = getUniqueHeaderCI(ex.responseHeaders, 'content-type')
-    .value?.split(';', 1)[0]
-    ?.trim()
-    .toLowerCase()
-  if (
-    type !== 'application/graphql-response+json' ||
-    document === null ||
-    typeof document !== 'object'
-  )
-    return false
-  const { data, errors } = document as Obj
-  return data == null && Array.isArray(errors) && errors.length > 0
-}
+const contentType = (ex: AntiAbuseExchange) => getUniqueHeaderCI(ex.responseHeaders, 'content-type').value
 /** Canonical HTTP clock representations linked to the recorded exchange window. */
 function clockLocked(value: unknown, ex: AntiAbuseExchange): boolean {
   const stamp = ex.timestampMs
@@ -673,7 +664,7 @@ function controlLiveness(
     return false
   const envelope = leafPaths(documents[0])
   if (
-    isGraphqlFailure(ctrl, document) ||
+    isGraphqlFailure(contentType(ctrl), document) ||
     sharesBurstLeaf(documents, document) ||
     (envelope.length > 0 && envelope.every(path => leafPaths(document).includes(path))) ||
     (document != null &&
@@ -752,8 +743,11 @@ export function evaluateAntiAbuseParity(input: AntiAbuseParityInput): AntiAbuseP
   const readback = input.tokenReadback?.readback ?? null
   const negative = (readback && input.tokenReadback?.negativeControl) || null
   const liveness = (negative && input.tokenReadback?.livenessReplay) || null
-  const bracketArms = [readback, negative, liveness].filter(x => x !== null)
-  const sealed = armViews([...all.map(a => a.ex), ...bracketArms])
+  const pre = input.preControl ?? null,
+    preRb = input.preControlReadback ?? null
+  const bracketArms = [readback, negative, liveness, pre, preRb?.readback, preRb?.negativeControl]
+  bracketArms.push(preRb?.livenessReplay)
+  const sealed = armViews([...all.map(a => a.ex), ...bracketArms.filter(x => x != null)])
   if (!sealed)
     return rej('malformed_exchange', 'valid_exchange_record', 'Host custody refused the seal.')
   const { view, stamps } = sealed
@@ -896,7 +890,8 @@ export function evaluateAntiAbuseParity(input: AntiAbuseParityInput): AntiAbuseP
   const unseen = (id: string) =>
     rej('inconsistent_burst_error_code', 'homogeneous_burst_responses', `${id} body unseen.`)
   let expectedStatus: number | null = null,
-    envelopeBurst = false
+    envelopeBurst = false,
+    wireParityPending = false
   let remSig: string | null = null
   const lat: number[] = []
   for (const row of orderedBurst) {
@@ -918,13 +913,16 @@ export function evaluateAntiAbuseParity(input: AntiAbuseParityInput): AntiAbuseP
     const document = sealed.doc
     // C107: a 2xx is an auth failure only as a GraphQL failure or a typed-code envelope denial (never `40022`).
     envelopeBurst = outcomeIsOk(wire)
-    const envelopeDenied = isGraphqlFailure(ex, document) || typedEnvelopeDenial(view, ref)
+    const envelopeDenied = isGraphqlFailure(contentType(ex), document) || typedEnvelopeDenial(view, ref)
+    // DJ-AFL: any other `2xx` page is a failed guess only on host wire parity (judged once custody binds, below).
     if (!(isAuthFailureClass(wire) || (envelopeBurst && envelopeDenied)))
-      return rej(
-        'non_auth_failure_in_burst',
-        'consistent_auth_failure_status',
-        `${ex.exchangeId} status ${String(ex.status)} not auth failure.`,
-      )
+      if (!envelopeBurst || !input.wireParity)
+        return rej(
+          'non_auth_failure_in_burst',
+          'consistent_auth_failure_status',
+          `${ex.exchangeId} status ${String(ex.status)} not auth failure.`,
+        )
+      else wireParityPending = true
     if ((expectedStatus ?? ex.status) !== ex.status)
       return rej(
         'inconsistent_burst_status',
@@ -1023,10 +1021,40 @@ export function evaluateAntiAbuseParity(input: AntiAbuseParityInput): AntiAbuseP
     const headerNames = Object.keys(ex.requestHeaders ?? {}).map(k => k.toLowerCase())
     return { ref, headerNames, route, wire: { method: ex.method, target: ex.pathAndQuery } }
   }
+  /** DJ-AFL: the sealed pre-control (never a burst / control id) with its decoded guess fields, else `null`. */
+  const preArm = (ex: AntiAbuseExchange | null) => {
+    const ref = ex && !seenIds.has(ex.exchangeId) ? view.ref(ex.exchangeId) : null
+    if (!ex || !ref || 'kind' in ref) return null
+    const route = parseTarget(ex),
+      body = sealedRequestText(view, ref)
+    const guess = route && body !== undefined ? extractGuess(ex, route.query, body) : null
+    return guess?.ok ? { id: ex.exchangeId, ref, fields: guess.fields, route } : null
+  }
+  const preBracket = () => {
+    const [r, n, l] = [preRb?.readback, preRb?.negativeControl, preRb?.livenessReplay]
+    const a = pre && r ? readArm(r, pre.exchangeId) : null
+    const b = a && n ? readArm(n, r!.exchangeId) : null
+    const c = b && l ? readArm(l, n!.exchangeId) : null
+    return a && b && c ? { readback: a, negativeControl: b, livenessReplay: c } : null
+  }
   // Host order pos -> neg -> pos2: each bracket arm strictly after the one before it (a missing arm never credits).
   const rb = readArm(readback, ctrl.exchangeId)
   const nc = rb && negative && readArm(negative, readback!.exchangeId)
   const live = nc && liveness && readArm(liveness, negative!.exchangeId)
+  const wireGate = wireParityPending
+    ? evaluateWireParityGate({
+        facts: input.wireParity!,
+        view,
+        before: (a, b) => hostBefore(view, a, b) && hostBefore(stamps, a, b),
+        custody,
+        target: target!,
+        burst: orderedBurst.map(b => ({ id: b.ex.exchangeId, ref: b.ref, fields: b.fields })),
+        preControl: preArm(pre),
+        postControl: { id: ctrl.exchangeId, ref: ctrlRef!, fields: ctrlFields },
+        readback: preBracket(),
+      })
+    : null
+  if (wireGate && !wireGate.ok) return rej(wireGate.suffix, wireGate.need, wireGate.reason)
   // R3-05 (0f47de6db3ef): a body token stands in for a minted custody carrier only when it rides one. A bearer
   // `authorization` the auth lifecycle never used (a cookie-session app) is an uncorroborated stand-in (e.g. a token a
   // 200 lockout or pending-challenge envelope mints), so the bracket credits only on an attested carrier.
@@ -1055,7 +1083,8 @@ export function evaluateAntiAbuseParity(input: AntiAbuseParityInput): AntiAbuseP
     )
   if (
     !control ||
-    (envelopeBurst && !controlFlipsToOk(view, ctrlRef!)) ||
+    // A wire-proven burst's control is the pre-control's twin (its session ablation-proven): a PRG `302` credits.
+    (envelopeBurst && !wireGate?.ok && !controlFlipsToOk(view, ctrlRef!)) ||
     !controlLiveness(
       control,
       target!,
@@ -1090,6 +1119,7 @@ export function evaluateAntiAbuseParity(input: AntiAbuseParityInput): AntiAbuseP
       validControlStatus: ctrl.status,
       xffRotated: distinctXff.size > 1,
       distinctXffCount: distinctXff.size,
+      ...(wireGate?.ok ? { wireProvenSessionCarrier: wireGate.carrier } : {}),
     }),
   })
 }
