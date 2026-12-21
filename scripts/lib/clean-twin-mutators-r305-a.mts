@@ -223,8 +223,9 @@ const injectOwnerInPlaceReassignToProber =
   }
 
 /**
- * B1. Every refusal arm becomes a 302 whose relative `Location` resolves back to the same resource it asked for (the
- * `anon_302_bounce` point bounces the anonymous control too): no arm shows a refusal.
+ * B1. Every refusal arm (peer / outsider controls AND the anonymous control) becomes a 302 whose `Location` resolves
+ * back to the same resource it asked for (an empty query, an empty fragment, a dot-segment same key, or the absolute
+ * path bounce): no arm shows a refusal, it only shows an unfollowed redirect.
  */
 const swapDenialToRelative3xxLocation =
   (v: V<'swapDenialToRelative3xxLocation'>): Mutate =>
@@ -232,9 +233,7 @@ const swapDenialToRelative3xxLocation =
     const roles = rolesOf(s)
     const index = indexOf(s)
     const refused = (id: string): boolean => [401, 403, 404].includes(index.get(id)?.status as number)
-    const arms = (v === 'anon_302_bounce' ? [...roles.refusalArms, ...roles.anon] : roles.refusalArms).filter(
-      refused,
-    )
+    const arms = [...roles.refusalArms, ...roles.anon].filter(refused)
     if (arms.length === 0) return skip('no refusal arm')
     const hits = new Set(arms)
     return done(
