@@ -45,6 +45,9 @@ for (const family of Object.keys(GENERATED_CANDIDATE_ROLE_SLOTS))
   if (v8FamilySpecOf(family) === null || resolveOracleRoute(family) !== null)
     throw new Error(`prove-host-settlement: candidate ${family} is no unrouted kernel v8 family`)
 
+/** A declared round settles alone: no earlier universal candidate confirmed anything. */
+const NO_PRIOR_KERNEL: ReadonlySet<string> = new Set()
+
 export async function settleRound(
   core: ProveHostCore,
   state: RoundState,
@@ -54,7 +57,7 @@ export async function settleRound(
   if (state.bindings.explicit) core.onCounter?.('coding_prove.explicit_bindings.settled')
   const onCounter = (name: string, delta?: number) => core.onCounter?.(name, delta)
   if (!isUniversalProveOracle(called.oracle))
-    return settleDeclared(core, state, called, usedPlaintexts, onCounter)
+    return settleDeclared(core, state, called, usedPlaintexts, NO_PRIOR_KERNEL, onCounter)
   const facts = sealedRoundFactsOf(state, core.personaMap)
   // Per-candidate isolation: each candidate consumes its own copy of the round's used plaintexts.
   const plaintexts = new Map<string, Set<string>>()
@@ -65,14 +68,15 @@ export async function settleRound(
       const input = { ...called, oracle, ...(mode === undefined ? {} : { mode }) }
       const own = new Set(usedPlaintexts)
       plaintexts.set(oracle, own)
-      const declared = () => settleDeclared(core, state, input, own, onCounter)
+      const declared = (prior: ReadonlySet<string>) => () =>
+        settleDeclared(core, state, input, own, prior, onCounter)
       const slots = Object.hasOwn(GENERATED_CANDIDATE_ROLE_SLOTS, oracle)
         ? GENERATED_CANDIDATE_ROLE_SLOTS[oracle]!
         : null
-      const settle =
+      const settle = (prior: ReadonlySet<string>) =>
         slots === null
-          ? declared
-          : () => settleUnderRoleSlots(state.exchanges, facts.arms, slots, declared)
+          ? declared(prior)()
+          : settleUnderRoleSlots(state.exchanges, facts.arms, slots, declared(prior))
       return { oracle, settle }
     })
   const out = await settleUniversalSet(facts, candidates, onCounter)
@@ -88,6 +92,7 @@ function settleDeclared(
   state: RoundState,
   called: ProofScriptInput,
   usedPlaintexts: Set<string>,
+  priorKernelConfirmations: ReadonlySet<string>,
   onCounter: (name: string, delta?: number) => void,
 ): Promise<RoundExecutionResult> {
   const input = { ...called, oracle: settlementOracleName(called.oracle) }
@@ -97,7 +102,8 @@ function settleDeclared(
   const armed = armRouteSettlements(
     GENERATED_ROUTE_SETTLEMENTS,
     () => settleTerminalRound(core, state, input),
-    (settle, p) => settle({ core, state, input, usedPlaintexts, plan: p }),
+    (settle, p) =>
+      settle({ core, state, input, usedPlaintexts, priorKernelConfirmations, plan: p }),
     onCounter,
   )
   return dispatchArmedSettlement(plan, armed, onCounter)
