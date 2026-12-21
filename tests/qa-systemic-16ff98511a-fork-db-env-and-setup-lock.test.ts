@@ -80,6 +80,57 @@ test('jdbc:postgresql URLs and libpq conninfo strings are redirected to the fork
   assert.equal(implicit.env.URL, `postgres://app:pw@db/${FORK_DB}`)
 })
 
+test('stock postgres image compose env (POSTGRES_DB == POSTGRES_USER) forks without a false refusal', () => {
+  const compose = pgRewrite(
+    {
+      POSTGRES_DB: 'app',
+      POSTGRES_USER: 'app',
+      POSTGRES_PASSWORD: 'pw',
+      DATABASE_URL: 'postgresql://app:pw@db:5432/app',
+    },
+    SHARED,
+  )
+  assert.equal(compose.kind, 'rewritten')
+  if (compose.kind !== 'rewritten') return
+  assert.deepEqual(compose.env, {
+    POSTGRES_DB: FORK_DB,
+    POSTGRES_USER: 'app',
+    POSTGRES_PASSWORD: 'pw',
+    DATABASE_URL: `postgresql://app:pw@db:5432/${FORK_DB}`,
+  })
+  assert.deepEqual([...compose.keys].sort(), ['DATABASE_URL', 'POSTGRES_DB'])
+
+  // A password that equals the live DB name is a credential slot: preserved, never clobbered or refused.
+  const passwordIsDb = pgRewrite(
+    { POSTGRES_DB: 'app', POSTGRES_USER: 'app', POSTGRES_PASSWORD: 'app' },
+    SHARED,
+  )
+  assert.equal(passwordIsDb.kind, 'rewritten')
+  if (passwordIsDb.kind !== 'rewritten') return
+  assert.deepEqual(passwordIsDb.env, {
+    POSTGRES_DB: FORK_DB,
+    POSTGRES_USER: 'app',
+    POSTGRES_PASSWORD: 'app',
+  })
+
+  // The spec-exact slots never launder a residual live reference elsewhere.
+  for (const residual of [
+    'postgres+asyncpg://app:pw@db:5432/app',
+    'pgsql:host=db;port=5432;dbname=app',
+  ]) {
+    assert.deepEqual(
+      pgRewrite({ POSTGRES_DB: 'app', POSTGRES_USER: 'app', OTHER_DB_URL: residual }, SHARED),
+      { kind: 'refused', reason: 'db_env_unrewritable' },
+      residual,
+    )
+  }
+  // A free-form key holding the shared bare name stays ambiguous: refused.
+  assert.deepEqual(pgRewrite({ POSTGRES_DB: 'app', DB_NAME: 'app' }, SHARED), {
+    kind: 'refused',
+    reason: 'db_env_unrewritable',
+  })
+})
+
 test('an unrewritable live DB reference beside a rewritten key fails closed', () => {
   const rewritable = { DATABASE_URL: 'postgres://app:pw@db:5432/appdb' }
   for (const residual of [
