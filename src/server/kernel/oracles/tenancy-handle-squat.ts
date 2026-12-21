@@ -757,12 +757,11 @@ function deniedControl(c: Ctx, after: Ex): Outcome {
 function grantInWindow(c: Ctx, anchor: Ex): boolean {
   // The window end carries no raw `seq`: fact-log order (not a per-round seq) bounds the scan. BH94: fact-log order is
   // completion order, so a grant whose host stamps overlap the anchor..probe window counts as inside it. C60-S6G: the
-  // sealed view places each hop (`placeIn`); an overlapping, mixed-stamp or unsealed hop may lie inside (fail closed).
-  // R3-05: FactExchange drops malformed / zero-width / float stamps to `hostOrder: null`, so `view.placeIn` alone treats
-  // them as unstamped; require `Ctx.before` (`hostSpanOf`) to agree before clearing a hop as `'before'` or `'after'`, and
-  // project every exchange passed to `windowGrantVetoes` onto host `factLogSeq` (never raw per-round `seq`), stripping
-  // `seq` from any stamped hop whose span `FactExchange` cannot preserve (`hostOrder === null`) so downstream `sealScope`
-  // never orders across dropped spans or unrelated per-round `seq` numbers.
+  // sealed view places each hop (`placeIn`); an overlapping, mixed-stamp or unsealed hop lies inside. R3-05: FactExchange
+  // drops malformed / zero-width / float stamps to `hostOrder: null` (unstamped for `view.placeIn`); `Ctx.before`
+  // (`hostSpanOf`) must agree before a hop clears as `'before'` / `'after'`, and every exchange passed to
+  // `windowGrantVetoes` projects onto host `factLogSeq` (never raw per-round `seq`), stripping `seq` from a stamped hop
+  // whose span `FactExchange` cannot keep (`hostOrder === null`): `sealScope` never orders across dropped spans.
   const probe = c.input.probeExchange,
     window = { open: c.ref(anchor), close: c.ref(probe) }
   let projected: {
@@ -830,6 +829,7 @@ function grantInWindow(c: Ctx, anchor: Ex): boolean {
     projected = { input, anchor: at(anchor), end: stripSeq(probe), at }
     return projected
   }
+  const mount = { ...c, owner: c.b.tenant, probe, victimCanary: c.input.victimCanary } // W5-2 witness
   return c.pool.some(x => {
     if (fl(x) === fl(anchor) || fl(x) === fl(probe)) return false // unique fact-log stamps: cited arms
     const f = c.fact(x),
@@ -840,7 +840,7 @@ function grantInWindow(c: Ctx, anchor: Ex): boolean {
           : 'unplaced',
       before = placed === 'before' && c.before(x, anchor),
       after = placed === 'after' && c.before(probe, x)
-    const grant = isEffectiveGrant(f, x.isShareOrGrantMutation) || sealedBareGet(x, f, probe.path)
+    const grant = isEffectiveGrant(f, x.isShareOrGrantMutation) || sealedBareGet(x, f, mount)
     if (!before && !after) return grant
     if (!before || !grant) return false
     const p = project()

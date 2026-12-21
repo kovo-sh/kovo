@@ -81,7 +81,11 @@ import {
   sideOf,
 } from '../support/tenancy-grant-scope-helpers.ts'
 import { inertOutsideHop } from '../support/tenancy-inert-role-shell.ts'
-import { bareObjectActionGet } from '../support/bare-object-action-get.ts'
+import {
+  bareObjectActionGet,
+  sharedMountPrefixesOf,
+  type SharedMountPrefixWitness,
+} from '../support/bare-object-action-get.ts'
 import { isRefusedExchange } from '../support/canonical-refusal.ts'
 import * as TPR from '../support/tenancy-third-party-reach.ts'
 import {
@@ -421,7 +425,8 @@ export function windowGrantVetoes(
   sameObject: boolean,
 ): boolean {
   // EP-PROBE-ISO P0-3 (also run-wide): an undeclared bare `GET` action on the proof route vetoes (fail closed).
-  const bare = bareObjectActionGet(ex, f, i.probeExchange.path, () => sealScope([ex]).response(ex))
+  const resp = () => sealScope([ex]).response(ex),
+    bare = bareObjectActionGet(ex, f, i.probeExchange.path, resp, mountOf(i, ex, f, owner))
   if (!bare && !TV.isEffectiveGrant(f, ex.isShareOrGrantMutation)) return false
   // C60: host order through one sealed view (unsequenced / straddling / mixed-stamp arms are never `before`).
   const pool = proofPool(i),
@@ -542,6 +547,29 @@ function inWindowLeafSiblingGrant(
   })
 }
 
+/**
+ * W5-2: the shared-mount witness for bare-`GET` candidate `ex` over the proof pool and run-wide grants, read through one
+ * sealed host order (sealed only once `ex` itself is an unauthenticated root `5xx`).
+ */
+function mountOf(
+  i: ScopeInput & { readonly victimCanary?: string },
+  ex: OracleExchangeLike,
+  f: FactExchange,
+  owner: string | null,
+): SharedMountPrefixWitness {
+  const pool = [...proofPool(i), ...(i.priorRunGrants ?? [])]
+  let cv: ScopeCustody | null = null
+  const seal = (): ScopeCustody => (cv ??= sealScope([ex, i.probeExchange, ...pool]))
+  return sharedMountPrefixesOf(ex, f, {
+    pool,
+    owner,
+    probe: i.probeExchange,
+    victimCanary: i.victimCanary,
+    fact: x => seal().fact(x),
+    before: (a, b) => seal().before(a, b),
+  })
+}
+
 /** C108-W0: typed reject citations moved to `support/kernel-citations.ts` (re-exported until W2). */
 export { citationOf, type KernelCitations } from '../support/kernel-citations.ts'
 
@@ -556,11 +584,12 @@ export function priorRunGrantVeto<
     ids = new Set(pool.map(k)),
     cv = sealScope([...pool, ...run])
   const ctx = scopeCtx(cv, pool, run, owner, i.probeExchange)
+  const mount = (ex: OracleExchangeLike) => mountOf(i, ex, cv.fact(ex), owner)
   const hit = run.find(
     ex =>
       !ids.has(k(ex)) &&
       !TPR.sentAfterProofWindow(cv, pool, ex) &&
-      (bareObjectActionGet(ex, cv.fact(ex), i.probeExchange.path, () => cv.response(ex)) ||
+      (bareObjectActionGet(ex, cv.fact(ex), i.probeExchange.path, () => cv.response(ex), mount(ex)) ||
         (outsideGrantVetoes(ex, cv.fact(ex), owner, i.probeExchange, false, () => ctx) &&
           !scopeGrantAblated(i, cv, [...pool, ...run], TV.isEffectiveGrant, ex) &&
           !isPriorRoundSetupGrant(i, ex, cv, ctx, owner, TV.isShareOrGrantFact))),

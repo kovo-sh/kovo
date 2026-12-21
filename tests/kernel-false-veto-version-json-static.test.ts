@@ -51,7 +51,7 @@ function hit(path: string, over: Over = {}, probe = V1_PROBE): boolean {
     ...over,
   }
   const f = buildOracleFactGraph([x]).exchangesById.get(oracleFactId(x))!
-  return bareObjectActionGet(x, f, probe, () => x.responseBody ?? null)
+  return bareObjectActionGet(x, f, probe, () => x.responseBody ?? null, { kind: 'none' })
 }
 const listing = (j: unknown): Over => ({ responseJson: j, responseBody: JSON.stringify(j) })
 
