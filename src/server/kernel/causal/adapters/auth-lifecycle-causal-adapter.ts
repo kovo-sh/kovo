@@ -18,8 +18,9 @@
  *    (`own_read_after_revoke`: data first served after it was never G0's pre-revoke grant), under every gate above.
  *    2B-Pre-4k2 `RevocationScope` (JUDGE-TEMPORAL-REVOCATION-KINDS): `credential_revoke` is a strict 401 (GEN10-W2: the
  *    G0-minting login refused after the revoke on `password_reset` / `account_disable`, an id-free effect path on the
- *    latter); `grant_or_share_revoke` takes 401 / 403 / 404 beside a pre-grant 403 / 404 < the revoker's grant write <
- *    `servedBefore`, the target's ids named by grant, revoke and replay, and no `DELETE` of the target.
+ *    latter); `grant_or_share_revoke` takes 401 / 403 / 404 beside a pre-grant 403 / 404 of the replay's own request
+ *    < the revoker's grant write < `servedBefore`, the target's ids named by grant, revoke and replay, and no `DELETE`
+ *    of the target (G0 stays authenticated, so a sibling route any user may call never shows the grant unenforced).
  *  - `jwt_oauth_bypass` (composes, `authn`): a host-forged wire JWT (`alg_confusion`, `alg_none`,
  *    `signature_stripped`, or a legacy `JwtTamperKind` whose JOSE structure the token witnesses) is the probe's SOLE credential atom in its declared carrier. Any other credential header
  *    (`ambient_credential_present`) or any extra atom in the carrier may be what the server authenticated. P2-2A6 parity
@@ -196,7 +197,8 @@ const ACCOUNT_SCOPED = need(
 )
 
 const GRANT_WITNESS = all(
-  need({ kind: 'same', a: 'served', b: 'pre', axis: SAME_REQUEST }, 'pre_grant_control_not_bound'),
+  // A 403 / 404 effect leaves G0 authenticated: only a replay of the very request the grant unlocked is unenforced.
+  need({ kind: 'same', a: 'replay', b: 'pre', axis: SAME_REQUEST }, 'pre_grant_control_not_bound'),
   need({ kind: 'before', a: 'pre', b: 'grant' }, 'pre_grant_control_after_grant'),
   need({ kind: 'before', a: 'grant', b: 'served' }, 'grant_event_after_baseline'),
   need(
