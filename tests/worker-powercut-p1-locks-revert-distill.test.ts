@@ -158,7 +158,7 @@ test('G8: a node_lost probe during the bisect backs off and is re-attempted, nev
       return { ok: false, exitCode: 75, reason: 'node_lost', error: 'ssh 255; re-probe failed' }
     },
     local: async () => inconclusive('remote', 'local disabled; pool re-run faulted: node_lost'),
-    exists: () => true,
+    probe: (_repo, _sha, files) => ({ kind: 'conclusive', value: files }),
     say: () => {},
     observe: () => {},
   })

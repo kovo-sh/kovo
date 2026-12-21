@@ -19,7 +19,8 @@ import { afterEach, describe, it, type TestContext } from 'node:test'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import type { CanaryListenerOptions } from '../src/server/boundary/transport/canary-broker-types.ts'
 import { readCanaryRelayConfig } from '../src/server/core/config/index.ts'
-import { ExecutionRunLifecycle } from '../src/server/orchestration/execution-run-lifecycle.ts'
+import type { ExecutionContext } from '../src/server/orchestration/execution-contract.ts'
+import { startExecution } from '../src/server/orchestration/execution-run-lifecycle.ts'
 // Composition-root load (as in production): `store.ts` registers the OOB relay module that `start()` binds.
 import '../src/server/store.ts'
 import { AF_UNIX_RELAY_SOURCE } from '../src/server/storage/oob-relay-ip.ts'
@@ -64,13 +65,13 @@ function get(target: { socketPath: string } | { port: number }, path: string): P
 }
 
 interface LifecycleHarness {
-  readonly lifecycle: Pick<ExecutionRunLifecycle, 'start'>
+  readonly lifecycle: { start(): Promise<void> }
   readonly broker: CanaryBroker
   readonly listenerCalls: CanaryListenerOptions[]
   readonly schedulerWakes: () => number
 }
 
-/** The real `ExecutionRunLifecycle.start()` over a real broker; `safetyTimer` is pre-set so no scheduler timers run. */
+/** The real `startExecution(ctx)` over a real broker; `safetyTimer` is pre-set so no scheduler timers run. */
 function lifecycleHarness(t: TestContext): LifecycleHarness {
   const broker = new CanaryBroker({
     storage: {
@@ -89,23 +90,22 @@ function lifecycleHarness(t: TestContext): LifecycleHarness {
     return startListener(options)
   }
   let wakes = 0
-  const lifecycle: Pick<ExecutionRunLifecycle, 'start'> = Object.assign(
-    Object.create(ExecutionRunLifecycle.prototype),
-    {
-      storage: {
-        session: { ensureHighConcurrencyPragmas: () => {} },
-        onWake: () => {
-          wakes += 1
-          return () => {}
-        },
+  // Only the members `startExecution` reads before the (pre-empted) scheduler start; canary env keys are cleared.
+  const ctx = {
+    storage: {
+      session: { ensureHighConcurrencyPragmas: () => {} },
+      onWake: () => {
+        wakes += 1
+        return () => {}
       },
-      canaryBroker: broker,
-      releaseRejectionGuard: () => {},
-      safetyTimer: { sentinel: 'scheduler-not-under-test' },
-      isCanaryListenerConfigured: () => false,
-      isCanaryDnsConfigured: () => false,
     },
-  )
+    canaryBroker: broker,
+    releaseRejectionGuard: () => {},
+    safetyTimer: { sentinel: 'scheduler-not-under-test' },
+    startup: null,
+    stopped: false,
+  } as unknown as ExecutionContext
+  const lifecycle = { start: () => startExecution(ctx) }
   return { lifecycle, broker, listenerCalls, schedulerWakes: () => wakes }
 }
 
@@ -145,7 +145,7 @@ describe('KOVO_CANARY_RELAY_SOCKET config', () => {
   })
 })
 
-describe('ExecutionRunLifecycle.start() relay socket wiring', () => {
+describe('startExecution() relay socket wiring', () => {
   it('binds the attested AF_UNIX relay from config while TCP 127.0.0.1 stays source_not_allowlisted', async t => {
     const socketPath = join(scratchDir(t), 'relay.sock')
     process.env[KEY] = socketPath

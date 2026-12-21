@@ -1,8 +1,8 @@
 /**
- * `Execution` run-lifecycle layer: run actors and supervised tasks, liveness emission, run
- * disposal/deletion, scheduler start/stop, checkpoints and lifecycle/planner tracing.
+ * `Execution` run-lifecycle helpers: run actors and supervised tasks, liveness emission, run
+ * disposal/deletion, scheduler start/stop, canary listener configuration and floor/assignment metrics.
  */
-import { ExecutionContract } from './execution-contract.ts'
+import type { ExecutionContext } from './execution-contract.ts'
 import type { Run } from '../store.ts'
 import { settleTerminalBoardMembers } from './run-wallclock-helper.ts'
 import { emitRunLivenessViolations } from './execution-liveness.ts'
@@ -11,13 +11,12 @@ import {
   deriveRunActorState,
   drainTimedOutRunActor,
   installRunActorRejectionGuard,
-  isExecutionRunTrackedActive,
+  recordRunAssignmentMetrics,
+  recordRunFloorMetrics,
   resolveRunTenantId,
   teardownRunStaging,
   trackDetLeadFactForRun,
   type RunActorDisposeOptions,
-  type SpawnTaskOptions,
-  type SupervisedTask,
   type TerminalRunActorState,
 } from '../run-actor.ts'
 import type { RunDrainReport } from '../run-context.ts'
@@ -27,9 +26,10 @@ import { closeOwnedScopedBrowser, releaseScopedBrowserForRun } from './browser-l
 import { disposePrincipalCustodyStore } from '../boundary/custody/principal.ts'
 import { LinuxWorkerBackend } from '../runtime/sandbox/worker-backend.ts'
 import { isLocalLabAllowed, readCanaryRelayConfig } from '../core/config/index.ts'
+import { defaultRuntimeEnv } from '../core/fx/runtime-env.ts'
 import { probeAndCleanupStaleUnixSocket } from '../runtime/lab/lab-socket-dir.ts'
-import type { LabTargetHandle } from '../lab-runner.ts'
-import type { Execution, ExecutionCheckpoint } from '../execution.ts'
+import type { AssignmentThroughputMetrics } from './assignments/exec-dispatch.ts'
+import type { Execution } from '../execution.ts'
 import { resolve } from 'node:path'
 
 const EXECUTION_SINGLETON_SYMBOL = Symbol.for('kovo.execution')
@@ -37,574 +37,582 @@ export function getExecutionRegistry(): Map<string, Execution> {
   const g = globalThis as Record<symbol, Map<string, Execution> | undefined>
   return (g[EXECUTION_SINGLETON_SYMBOL] ??= new Map<string, Execution>())
 }
-function unregisterExecutionInstance(directory: string, exec: ExecutionRunLifecycle): void {
+function unregisterExecutionInstance(directory: string, exec: ExecutionContext): void {
   const key = resolve(directory)
   const reg = getExecutionRegistry()
   if (reg.get(key) === exec) reg.delete(key)
 }
 
-export abstract class ExecutionRunLifecycle extends ExecutionContract {
-  /** Wake-loop liveness: settle terminal-assignment roster members, then run the emit-only checker on the same live set. */
-  protected emitRunLiveness(run: Run): void {
-    const live = new Set(this.active.keys()),
-      emit = (id: string, k: string, m: string, d?: Record<string, unknown>) =>
-        this.safeEvent(id, k, m, d)
-    settleTerminalBoardMembers(this.board, run, live, emit)
-    emitRunLivenessViolations(this.storage, run, live, this.livenessEmittedByRun, emit)
+export function isCanaryDnsConfigured(): boolean {
+  return Boolean(
+    defaultRuntimeEnv().env.KOVO_CANARY_DNS_HOST ||
+    defaultRuntimeEnv().env.KOVO_CANARY_DNS_PORT ||
+    defaultRuntimeEnv().env.KOVO_CANARY_DNS_DOMAIN,
+  )
+}
+
+export function isCanaryListenerConfigured(): boolean {
+  return Boolean(
+    defaultRuntimeEnv().env.KOVO_CANARY_PUBLIC_URL ||
+    defaultRuntimeEnv().env.KOVO_CANARY_BASE_URL ||
+    defaultRuntimeEnv().env.KOVO_CANARY_PORT ||
+    defaultRuntimeEnv().env.KOVO_CANARY_ENABLE === '1' ||
+    isCanaryDnsConfigured(),
+  )
+}
+
+/** Wake-loop liveness: settle terminal-assignment roster members, then run the emit-only checker on the same live set. */
+export function emitRunLiveness(ctx: ExecutionContext, run: Run): void {
+  const live = new Set(ctx.active.keys()),
+    emit = (id: string, k: string, m: string, d?: Record<string, unknown>) =>
+      ctx.safeEvent(id, k, m, d)
+  settleTerminalBoardMembers(ctx.board, run, live, emit)
+  emitRunLivenessViolations(ctx.storage, run, live, ctx.livenessEmittedByRun, emit)
+}
+
+export function safeExecutionEvent(
+  ctx: Pick<ExecutionContext, 'storage'>,
+  runId: string,
+  kind: string,
+  message: string,
+  detail?: Record<string, unknown>,
+): void {
+  try {
+    ctx.storage.event(runId, kind, message, detail)
+  } catch {
+    /* telemetry is best-effort */
   }
+}
 
-  protected safeEvent(
-    runId: string,
-    kind: string,
-    message: string,
-    detail?: Record<string, unknown>,
-  ): void {
-    try {
-      this.storage.event(runId, kind, message, detail)
-    } catch {
-      /* telemetry is best-effort */
-    }
+export function runTenantId(
+  ctx: ExecutionContext,
+  run: Pick<Run, 'id' | 'projectId'>,
+): string | null {
+  return resolveRunTenantId(ctx.storage, run)
+}
+
+export function trackDetLeadConsumed(ctx: ExecutionContext, factId: string): void {
+  trackDetLeadFactForRun(ctx.storage, ctx.detLeadConsumedByRun, ctx.activeDetLeadRunId, factId)
+}
+
+export function trackMaintenance(ctx: ExecutionContext, task: Promise<unknown>): void {
+  const tracked = task
+    .catch(() => undefined)
+    .finally(() => {
+      ctx.maintenanceTasks.delete(tracked)
+    })
+  ctx.maintenanceTasks.add(tracked)
+}
+
+export function hasActiveRetest(ctx: ExecutionContext, runId: string): boolean {
+  for (const job of ctx.active.values()) {
+    if (job.assignment.runId === runId && job.assignment.phase === 'retest') return true
   }
+  return false
+}
 
-  /** Return the active `RunActor` for `runId`, if initialized. */
-  getRunActor(runId: string): RunActor | undefined {
-    return this.actors.get(runId)
-  }
+export function scheduleRunDisposal(
+  ctx: ExecutionContext,
+  runId: string,
+  terminalState: TerminalRunActorState,
+  reason: string,
+): Promise<RunDrainReport | null> {
+  recordRunCompletedTelemetry(ctx.storage, runId)
+  const p = ctx.disposeRun(runId, { terminalState, reason })
+  trackMaintenance(ctx, p)
+  return p
+}
 
-  protected runTenantId(run: Pick<Run, 'id' | 'projectId'>): string | null {
-    return resolveRunTenantId(this.storage, run)
-  }
-
-  protected trackDetLeadConsumed(factId: string): void {
-    trackDetLeadFactForRun(this.storage, this.detLeadConsumedByRun, this.activeDetLeadRunId, factId)
-  }
-
-  protected trackMaintenance(task: Promise<unknown>): void {
-    const tracked = task
-      .catch(() => undefined)
-      .finally(() => {
-        this.maintenanceTasks.delete(tracked)
-      })
-    this.maintenanceTasks.add(tracked)
-  }
-
-  protected hasActiveRetest(runId: string): boolean {
-    for (const job of this.active.values()) {
-      if (job.assignment.runId === runId && job.assignment.phase === 'retest') return true
-    }
-    return false
-  }
-
-  protected scheduleRunDisposal(
-    runId: string,
-    terminalState: TerminalRunActorState,
-    reason: string,
-  ): Promise<RunDrainReport | null> {
-    recordRunCompletedTelemetry(this.storage, runId)
-    const p = this.disposeRun(runId, { terminalState, reason })
-    this.trackMaintenance(p)
-    return p
-  }
-
-  /**
-   * Ensure a per-run `RunActor` + `RunContext` exists and owns structured resource disposal
-   * (staging cleanup, capability vault RAM+disk eviction, OOB unsubscribe, persona refreshers,
-   * lab target teardown, warm pool eviction, trace close, and timer cancellation).
-   */
-  protected ensureRunActor(runOrId: Run | string): RunActor {
-    const runId = typeof runOrId === 'string' ? runOrId : runOrId.id
-    const existing = this.actors.get(runId)
-    if (existing) {
-      if (
-        !existing.isDisposed &&
-        !existing.isTerminal &&
-        existing.state !== 'stopping' &&
-        !existing.signal.aborted
-      ) {
-        return existing
-      }
-      if (existing.context.isDisposed) {
-        this.actors.delete(runId)
-      } else {
-        if (!this.disposingRuns.has(runId) && !existing.isDraining) {
-          this.trackMaintenance(
-            this.scheduleRunDisposal(runId, 'canceled', 'dispose stale actor').finally(() =>
-              this.scheduleWake(),
-            ),
-          )
-        }
-        return existing
-      }
-    }
-
-    let run: Run | undefined = typeof runOrId === 'string' ? undefined : runOrId
-    if (!run) {
-      try {
-        run = this.storage.run(runId)
-      } catch {
-        run = undefined
-      }
-    }
-    const tenantId = run ? this.runTenantId(run) : null
-    const initialState = run ? deriveRunActorState(run) : 'queued'
-    const existingCtx = this.runtime.getRunContext(runId)
+/**
+ * Ensure a per-run `RunActor` + `RunContext` exists and owns structured resource disposal
+ * (staging cleanup, capability vault RAM+disk eviction, OOB unsubscribe, persona refreshers,
+ * lab target teardown, warm pool eviction, trace close, and timer cancellation).
+ */
+export function ensureRunActor(ctx: ExecutionContext, runOrId: Run | string): RunActor {
+  const runId = typeof runOrId === 'string' ? runOrId : runOrId.id
+  const existing = ctx.actors.get(runId)
+  if (existing) {
     if (
-      existingCtx &&
-      (existingCtx.isAborted || existingCtx.isDraining) &&
-      !existingCtx.isDisposed
+      !existing.isDisposed &&
+      !existing.isTerminal &&
+      existing.state !== 'stopping' &&
+      !existing.signal.aborted
     ) {
-      if (!this.disposingRuns.has(runId)) {
-        this.trackMaintenance(
-          this.scheduleRunDisposal(runId, 'canceled', 'dispose aborted context').finally(() =>
-            this.scheduleWake(),
-          ),
+      return existing
+    }
+    if (existing.context.isDisposed) {
+      ctx.actors.delete(runId)
+    } else {
+      if (!ctx.disposingRuns.has(runId) && !existing.isDraining) {
+        trackMaintenance(
+          ctx,
+          ctx
+            .scheduleRunDisposal(runId, 'canceled', 'dispose stale actor')
+            .finally(() => ctx.scheduleWake()),
         )
       }
-      return new RunActor({ context: existingCtx, initialState })
+      return existing
     }
-    const context =
-      existingCtx && !existingCtx.isDisposed
-        ? existingCtx
-        : this.runtime.createRunContext(runId, { tenantId })
-    const actor = new RunActor({ context, initialState })
-    deferRunCleanup(
-      runId,
-      'scoped-browser:release',
-      () => releaseScopedBrowserForRun(this.browser, runId),
-      { parentSignal: actor.signal },
-    ) // fx-2/fx-4: actor abort aborts the run scope's signal; ScopedBrowser contexts sit at the base of its LIFO stack
-    actor.registerResource('staging:teardown', () =>
-      teardownRunStaging({
-        runId,
-        storage: this.storage,
-        broker: this.broker,
-        stagingGrants: this.stagingGrants,
-        stagingTaggedMutations: this.stagingTaggedMutations,
-        stagingUntaggedSkipped: this.stagingUntaggedSkipped,
-        stagingCleaned: this.stagingCleaned,
-        stagingCreatedEntities: this.stagingCreatedEntities,
-      }),
-    )
-    actor.registerResource('capability-vault:evict', () => {
-      this.evictCapabilityVault(runId)
-    })
-    actor.registerResource('persona-auth:stop', () => {
-      this.personaAuth.stopRunRefreshers(runId, 'run')
-      this.runAuthStarted.delete(runId)
-      const inflight = this.runAuthInFlight.get(runId)
-      if (inflight) {
-        try {
-          inflight.abort()
-        } catch {
-          /* ignore */
-        }
-        this.runAuthInFlight.delete(runId)
+  }
+
+  let run: Run | undefined = typeof runOrId === 'string' ? undefined : runOrId
+  if (!run) {
+    try {
+      run = ctx.storage.run(runId)
+    } catch {
+      run = undefined
+    }
+  }
+  const tenantId = run ? runTenantId(ctx, run) : null
+  const initialState = run ? deriveRunActorState(run) : 'queued'
+  const existingCtx = ctx.runtime.getRunContext(runId)
+  if (existingCtx && (existingCtx.isAborted || existingCtx.isDraining) && !existingCtx.isDisposed) {
+    if (!ctx.disposingRuns.has(runId)) {
+      trackMaintenance(
+        ctx,
+        ctx
+          .scheduleRunDisposal(runId, 'canceled', 'dispose aborted context')
+          .finally(() => ctx.scheduleWake()),
+      )
+    }
+    return new RunActor({ context: existingCtx, initialState })
+  }
+  const context =
+    existingCtx && !existingCtx.isDisposed
+      ? existingCtx
+      : ctx.runtime.createRunContext(runId, { tenantId })
+  const actor = new RunActor({ context, initialState })
+  deferRunCleanup(
+    runId,
+    'scoped-browser:release',
+    () => releaseScopedBrowserForRun(ctx.browser, runId),
+    { parentSignal: actor.signal },
+  ) // fx-2/fx-4: actor abort aborts the run scope's signal; ScopedBrowser contexts sit at the base of its LIFO stack
+  actor.registerResource('staging:teardown', () =>
+    teardownRunStaging(stagingTeardownInput(ctx, runId)),
+  )
+  actor.registerResource('capability-vault:evict', () => {
+    evictCapabilityVault(ctx, runId)
+  })
+  actor.registerResource('persona-auth:stop', () => {
+    ctx.personaAuth.stopRunRefreshers(runId, 'run')
+    ctx.runAuthStarted.delete(runId)
+    const inflight = ctx.runAuthInFlight.get(runId)
+    if (inflight) {
+      try {
+        inflight.abort()
+      } catch {
+        /* ignore */
       }
-    })
-    actor.registerResource('lab:stop', {
-      holdIn: ['running', 'paused', 'budget_paused', 'waiting'],
-      dispose: () => this.stopRunLabTarget(runId),
-    })
-    const evictWarmPool = async (kind: string) => {
+      ctx.runAuthInFlight.delete(runId)
+    }
+  })
+  actor.registerResource('lab:stop', {
+    holdIn: ['running', 'paused', 'budget_paused', 'waiting'],
+    dispose: () => stopRunLabTarget(ctx, runId),
+  })
+  const evictWarmPool = async (kind: string) => {
+    await settleOrReportAsync(
+      runId,
+      kind,
+      async () => {
+        await ctx.backend.evictRunWarmPool?.(runId)
+      },
+      (id, k, m, d) => ctx.safeEvent(id, k, m, d),
+    )
+  }
+  actor.registerResource('warm-pool:evict', {
+    holdIn: ['running'],
+    suspend: () => evictWarmPool('warm_pool.suspend'),
+    dispose: () => evictWarmPool('warm_pool.evict'),
+  })
+  actor.registerResource('oob:canary-unsubscribe', {
+    holdIn: ['running', 'paused', 'budget_paused', 'waiting'],
+    dispose: () => {
+      try {
+        ctx.canaryBroker.unsubscribeRun(runId)
+      } catch {
+        /* ignore */
+      }
+    },
+  })
+  // `cleanupRunState` also purges broker jars + derived custody budgets (one teardown, never a second resource).
+  actor.registerResource('run-state:cleanup', async () => {
+    await ctx.cleanupRunState(runId, actor)
+  })
+
+  ctx.actors.set(runId, actor)
+  return actor
+}
+
+function stagingTeardownInput(
+  ctx: ExecutionContext,
+  runId: string,
+): Parameters<typeof teardownRunStaging>[0] {
+  return {
+    runId,
+    storage: ctx.storage,
+    broker: ctx.broker,
+    stagingGrants: ctx.stagingGrants,
+    stagingTaggedMutations: ctx.stagingTaggedMutations,
+    stagingUntaggedSkipped: ctx.stagingUntaggedSkipped,
+    stagingCleaned: ctx.stagingCleaned,
+    stagingCreatedEntities: ctx.stagingCreatedEntities,
+  }
+}
+
+export function evictCapabilityVault(ctx: ExecutionContext, runId: string): void {
+  ctx.capabilityVaults.delete(runId)
+  disposePrincipalCustodyStore(runId, ctx.storage.directory)
+}
+
+/**
+ * Deterministically abort + drain all supervised jobs and dispose the run's `RunContext`
+ * (evicting `capabilityVaults` RAM + disk, unsubscribing OOB, and releasing lab/auth resources).
+ */
+export function disposeRun(
+  ctx: ExecutionContext,
+  runId: string,
+  options: RunActorDisposeOptions = {},
+): Promise<RunDrainReport | null> {
+  const inflight = ctx.disposingRuns.get(runId)
+  if (inflight) return inflight
+  const work = (async () => {
+    const actor = ctx.actors.get(runId)
+    let report: RunDrainReport | null = null
+    if (actor) {
+      report = await actor.drainAndDispose(options)
+      if (ctx.actors.get(runId) === actor) ctx.actors.delete(runId)
+      if (report.tasksTimedOut > 0 && actor.activeTaskCount > 0)
+        ctx.timedOutActors.set(runId, actor)
+      else ctx.timedOutActors.delete(runId)
+    } else if (ctx.timedOutActors.has(runId)) {
+      report = await drainTimedOutRunActor(runId, ctx.timedOutActors, options.timeoutMs)
+    } else if (ctx.runtime.getRunContext(runId)) {
+      report = await ctx.runtime.disposeRunContext(runId, options.timeoutMs)
+    }
+    // A fresh actor drain already ran warm-pool / vault / run-state / OOB teardown in its LIFO scope (even on task
+    // timeout); only a no-actor run or an already-disposed actor's residual state needs the direct teardown below.
+    if (actor && report && !report.alreadyDisposed) return report
+    if (!actor) {
       await settleOrReportAsync(
         runId,
-        kind,
+        'warm_pool.evict',
         async () => {
-          await this.backend.evictRunWarmPool?.(runId)
+          await ctx.backend.evictRunWarmPool?.(runId)
         },
-        (id, k, m, d) => this.safeEvent(id, k, m, d),
+        (id, k, m, d) => ctx.safeEvent(id, k, m, d),
       )
     }
-    actor.registerResource('warm-pool:evict', {
-      holdIn: ['running'],
-      suspend: () => evictWarmPool('warm_pool.suspend'),
-      dispose: () => evictWarmPool('warm_pool.evict'),
-    })
-    actor.registerResource('oob:canary-unsubscribe', {
-      holdIn: ['running', 'paused', 'budget_paused', 'waiting'],
-      dispose: () => {
-        try {
-          this.canaryBroker.unsubscribeRun(runId)
-        } catch {
-          /* ignore */
-        }
-      },
-    })
-    // `cleanupRunState` also purges broker jars + derived custody budgets (one teardown, never a second resource).
-    actor.registerResource('run-state:cleanup', async () => {
-      await this.cleanupRunState(runId, actor)
-    })
-
-    this.actors.set(runId, actor)
-    return actor
-  }
-
-  /** Spawn a structured async job bound to the run's `RunActor` + `TaskSupervisor`. */
-  protected spawnRunTask<T = void>(
-    runId: string,
-    label: string,
-    fn: (signal: AbortSignal) => Promise<T> | T,
-    options?: SpawnTaskOptions,
-  ): SupervisedTask<T> {
-    return this.ensureRunActor(runId).spawn(label, fn, options)
-  }
-
-  /** Run a background action (e.g. subdomain discovery) supervised by `RunActor` + `TaskSupervisor`. */
-  runSupervisedBackgroundTask(
-    runId: string,
-    label: string,
-    fn: (signal: AbortSignal) => Promise<void>,
-  ): Promise<void> {
-    return this.spawnRunTask(runId, label, fn).promise.then(() => undefined)
-  }
-
-  /** True when `runId` has any tracked in-flight actor task, worker, planner, lane, or drain. */
-  isRunTrackedActive(runId: string): boolean {
-    return isExecutionRunTrackedActive(
-      runId,
-      this as unknown as Parameters<typeof isExecutionRunTrackedActive>[1],
-    )
-  }
-
-  protected evictCapabilityVault(runId: string): void {
-    this.capabilityVaults.delete(runId)
-    disposePrincipalCustodyStore(runId, this.storage.directory)
-  }
-
-  /**
-   * Deterministically abort + drain all supervised jobs and dispose the run's `RunContext`
-   * (evicting `capabilityVaults` RAM + disk, unsubscribing OOB, and releasing lab/auth resources).
-   */
-  disposeRun(runId: string, options: RunActorDisposeOptions = {}): Promise<RunDrainReport | null> {
-    const inflight = this.disposingRuns.get(runId)
-    if (inflight) return inflight
-    const work = (async () => {
-      const actor = this.actors.get(runId)
-      let report: RunDrainReport | null = null
-      if (actor) {
-        report = await actor.drainAndDispose(options)
-        if (this.actors.get(runId) === actor) this.actors.delete(runId)
-        if (report.tasksTimedOut > 0 && actor.activeTaskCount > 0)
-          this.timedOutActors.set(runId, actor)
-        else this.timedOutActors.delete(runId)
-      } else if (this.timedOutActors.has(runId)) {
-        report = await drainTimedOutRunActor(runId, this.timedOutActors, options.timeoutMs)
-      } else if (this.runtime.getRunContext(runId)) {
-        report = await this.runtime.disposeRunContext(runId, options.timeoutMs)
-      }
-      // A fresh actor drain already ran warm-pool / vault / run-state / OOB teardown in its LIFO scope (even on task
-      // timeout); only a no-actor run or an already-disposed actor's residual state needs the direct teardown below.
-      if (actor && report && !report.alreadyDisposed) return report
-      if (!actor) {
-        await settleOrReportAsync(
-          runId,
-          'warm_pool.evict',
-          async () => {
-            await this.backend.evictRunWarmPool?.(runId)
-          },
-          (id, k, m, d) => this.safeEvent(id, k, m, d),
-        )
-      }
-      this.evictCapabilityVault(runId)
-      await this.stopRunLabTarget(runId)
-      await this.cleanupRunState(runId)
-      try {
-        this.canaryBroker.unsubscribeRun(runId)
-      } catch {
-        /* ignore */
-      }
-      return report
-    })().finally(() => {
-      if (this.disposingRuns.get(runId) === work) this.disposingRuns.delete(runId)
-    })
-    this.disposingRuns.set(runId, work)
-    return work
-  }
-
-  /**
-   * R7 run-delete disposal (`DeleteExecutionControl.forgetDeletedRun`): drops the per-run state deliberately retained
-   * past `disposeRun` — the OOB drain summary and the verifier's OOB carriers, custody boundaries and promotion outbox.
-   * Called by the guarded run/project delete paths once the run's rows are gone; never on a live run.
-   */
-  forgetDeletedRun(runId: string): void {
-    this.lastOobDrain.delete(runId)
-    this.verifier.clearOobCarriers(runId)
-  }
-
-  /** The in-flight / settled `start()` (null when stopped): `start()` is idempotent and shares it. */
-  private startup: Promise<void> | null = null
-
-  /**
-   * Start the scheduler. Resolves once the OOB canary collector is bound: a `local-lab`-enabled process (operator
-   * opt-in) or an explicitly configured listener binds BEFORE the first wake, so no dispatched run ever mints an
-   * unreachable canary. The broker binds `KOVO_CANARY_HOST` / `KOVO_CANARY_PORT` / `KOVO_CANARY_PUBLIC_URL` when set,
-   * else strict loopback `127.0.0.1:0`. A local-lab bind failure rejects and never starts the scheduler (fail closed).
-   * `KOVO_CANARY_RELAY_SOCKET` also binds the attested AF_UNIX relay listener (`af_unix_relay`); an invalid value
-   * rejects before anything starts, and a live foreign holder of the path is a bind failure.
-   */
-  start(): Promise<void> {
-    if (this.startup) return this.startup
-    this.stopped = false
-    this.releaseRejectionGuard ??= installRunActorRejectionGuard()
+    evictCapabilityVault(ctx, runId)
+    await stopRunLabTarget(ctx, runId)
+    await ctx.cleanupRunState(runId)
     try {
-      this.storage.session.ensureHighConcurrencyPragmas()
+      ctx.canaryBroker.unsubscribeRun(runId)
     } catch {
-      /* pragmas are best-effort */
+      /* ignore */
     }
-    let relaySocketPath: string | null
-    try {
-      relaySocketPath = readCanaryRelayConfig().relaySocketPath
-    } catch (err) {
-      this.startup = Promise.reject(err instanceof Error ? err : new Error(String(err)))
-      return this.startup
-    }
-    const localLab = isLocalLabAllowed()
-    if (!localLab && !this.isCanaryListenerConfigured() && relaySocketPath === null) {
-      this.startScheduler()
-      this.startup = Promise.resolve()
-      return this.startup
-    }
-    this.startup = this.bindCanaryListeners(relaySocketPath).then(
-      () => this.startScheduler(),
-      (err: unknown) => {
-        const reason = err instanceof Error ? err.message : String(err)
-        if (localLab)
-          throw new Error(`local-lab OOB canary listener failed to bind: ${reason}`, {
-            cause: err,
-          })
-        console.error(`[kovo] configured OOB canary listener failed to bind: ${reason}`)
-        this.startScheduler()
-      },
-    )
-    return this.startup
-  }
+    return report
+  })().finally(() => {
+    if (ctx.disposingRuns.get(runId) === work) ctx.disposingRuns.delete(runId)
+  })
+  ctx.disposingRuns.set(runId, work)
+  return work
+}
 
-  /** Bind the canary listeners, first reclaiming a dead holder's stale relay socket (a live holder fails the bind). */
-  private async bindCanaryListeners(relaySocketPath: string | null): Promise<void> {
-    const enableDns = this.isCanaryDnsConfigured()
-    if (relaySocketPath === null) {
-      await this.canaryBroker.startListener({ enableDns })
-      return
-    }
-    const probe = await probeAndCleanupStaleUnixSocket(relaySocketPath)
-    if (probe.kind === 'live')
-      throw new Error(`OOB relay socket ${relaySocketPath} is held by another live listener`)
-    const { internalSentinel } = await this.canaryBroker.startListener({
-      enableDns,
-      relaySocketPath,
-    })
-    // The broker co-binds its internal sentinel beside the relay only on a verified private OS address (surfaced).
-    if (internalSentinel.kind === 'bound')
-      console.info(
-        `[kovo] canary_broker.internal_sentinel.co_bound_with_relay source=${internalSentinel.source} ` +
-          `address=${internalSentinel.address} tls=${internalSentinel.tls}`,
-      )
-    else
-      console.warn(
-        `[kovo] canary_broker.internal_sentinel.unavailable_with_relay reason=${internalSentinel.reason}`,
-      )
+/**
+ * Start the scheduler. Resolves once the OOB canary collector is bound: a `local-lab`-enabled process (operator
+ * opt-in) or an explicitly configured listener binds BEFORE the first wake, so no dispatched run ever mints an
+ * unreachable canary. The broker binds `KOVO_CANARY_HOST` / `KOVO_CANARY_PORT` / `KOVO_CANARY_PUBLIC_URL` when set,
+ * else strict loopback `127.0.0.1:0`. A local-lab bind failure rejects and never starts the scheduler (fail closed).
+ * `KOVO_CANARY_RELAY_SOCKET` also binds the attested AF_UNIX relay listener (`af_unix_relay`); an invalid value
+ * rejects before anything starts, and a live foreign holder of the path is a bind failure.
+ */
+export function startExecution(ctx: ExecutionContext): Promise<void> {
+  if (ctx.startup) return ctx.startup
+  ctx.stopped = false
+  ctx.releaseRejectionGuard ??= installRunActorRejectionGuard()
+  try {
+    ctx.storage.session.ensureHighConcurrencyPragmas()
+  } catch {
+    /* pragmas are best-effort */
   }
-
-  /** Wake subscription, safety / reclaim timers and the first wake (a stop that raced the bind starts nothing). */
-  private startScheduler(): void {
-    if (this.stopped || this.safetyTimer) return
-    this.unsubWake = this.storage.onWake(() => this.scheduleWake())
-    this.safetyTimer = setInterval(() => this.wake(), 2_000)
-    this.safetyTimer.unref()
-    const reclaim = () => {
-      void this.runtime
-        .reapStartupLabContainers({ labRunner: this.labRunner })
-        .catch(() => undefined)
-      if (this.backend instanceof LinuxWorkerBackend) {
-        void this.backend.reclaimInactive().catch(() => {
-          /* retry on next cycle */
+  let relaySocketPath: string | null
+  try {
+    relaySocketPath = readCanaryRelayConfig().relaySocketPath
+  } catch (err) {
+    ctx.startup = Promise.reject(err instanceof Error ? err : new Error(String(err)))
+    return ctx.startup
+  }
+  const localLab = isLocalLabAllowed()
+  if (!localLab && !isCanaryListenerConfigured() && relaySocketPath === null) {
+    startScheduler(ctx)
+    ctx.startup = Promise.resolve()
+    return ctx.startup
+  }
+  ctx.startup = bindCanaryListeners(ctx, relaySocketPath).then(
+    () => startScheduler(ctx),
+    (err: unknown) => {
+      const reason = err instanceof Error ? err.message : String(err)
+      if (localLab)
+        throw new Error(`local-lab OOB canary listener failed to bind: ${reason}`, {
+          cause: err,
         })
-      }
-    }
-    reclaim()
-    this.reclaimTimer = setInterval(reclaim, 30_000)
-    this.reclaimTimer.unref()
-    this.scheduleWake()
+      console.error(`[kovo] configured OOB canary listener failed to bind: ${reason}`)
+      startScheduler(ctx)
+    },
+  )
+  return ctx.startup
+}
+
+/** Bind the canary listeners, first reclaiming a dead holder's stale relay socket (a live holder fails the bind). */
+async function bindCanaryListeners(
+  ctx: ExecutionContext,
+  relaySocketPath: string | null,
+): Promise<void> {
+  const enableDns = isCanaryDnsConfigured()
+  if (relaySocketPath === null) {
+    await ctx.canaryBroker.startListener({ enableDns })
+    return
   }
+  const probe = await probeAndCleanupStaleUnixSocket(relaySocketPath)
+  if (probe.kind === 'live')
+    throw new Error(`OOB relay socket ${relaySocketPath} is held by another live listener`)
+  const { internalSentinel } = await ctx.canaryBroker.startListener({
+    enableDns,
+    relaySocketPath,
+  })
+  // The broker co-binds its internal sentinel beside the relay only on a verified private OS address (surfaced).
+  if (internalSentinel.kind === 'bound')
+    console.info(
+      `[kovo] canary_broker.internal_sentinel.co_bound_with_relay source=${internalSentinel.source} ` +
+        `address=${internalSentinel.address} tls=${internalSentinel.tls}`,
+    )
+  else
+    console.warn(
+      `[kovo] canary_broker.internal_sentinel.unavailable_with_relay reason=${internalSentinel.reason}`,
+    )
+}
 
-  /** Dispose and forget one assignment's persona session clones (cancel, re-grant, Gate-6 retest, stop). */
-  protected disposeWorkerSessionClones(assignmentId: string): void {
-    const tracked = this.workerSessionClones.get(assignmentId)
-    if (!tracked) return
-    this.workerSessionClones.delete(assignmentId)
-    for (const entry of tracked) entry.clone.dispose()
-  }
-
-  /** R7: dispose every persona session clone still tracked for `runId` (failed/aborted/reaped jobs). */
-  protected disposeRunWorkerSessionClones(runId: string): void {
-    for (const [assignmentId, tracked] of [...this.workerSessionClones]) {
-      if (tracked.some(entry => entry.runId === runId))
-        this.disposeWorkerSessionClones(assignmentId)
-    }
-  }
-
-  stop(): Promise<void> {
-    if (this.stopPromise) return this.stopPromise
-    this.stopPromise = this.performStop()
-    return this.stopPromise
-  }
-
-  private async performStop() {
-    this.stopped = true
-    this.startup = null
-    unregisterExecutionInstance(this.storage.directory, this)
-    this.unregisterRuntimeDisposer?.()
-    this.unregisterRuntimeDisposer = null
-    this.unsubKillSwitch?.()
-    this.unsubKillSwitch = null
-    try {
-      const runIds = new Set<string>([
-        ...[...this.active.values()].map(job => job.assignment.runId),
-        ...this.actors.keys(),
-        ...this.laneStartedAt.keys(),
-        ...this.laneWallByRun.keys(),
-        ...this.agenticFloorDispatchedAt.keys(),
-      ])
-      for (const runId of runIds) {
-        try {
-          this.recordFloorMetrics(runId, 'finalize')
-        } catch {
-          /* metrics are best-effort */
-        }
-        try {
-          this.recordAssignmentMetrics(runId, 'finalize')
-        } catch {
-          /* metrics are best-effort */
-        }
-      }
-    } catch {
-      /* store may be unavailable during teardown */
-    }
-
-    this.wakeScheduled = false
-    this.unsubWake?.()
-    this.unsubWake = undefined
-    if (this.safetyTimer) {
-      clearInterval(this.safetyTimer)
-      this.safetyTimer = undefined
-    }
-    if (this.reclaimTimer) {
-      clearInterval(this.reclaimTimer)
-      this.reclaimTimer = undefined
-    }
-
-    // Abort & drain every active RunActor + RunContext deterministically before clearing residual state.
-    const activeActors = [...this.actors.values()]
-    this.actors.clear()
-    await Promise.allSettled([
-      ...activeActors.map(actor =>
-        actor.drainAndDispose({ terminalState: 'canceled', reason: 'execution stopped' }),
-      ),
-      ...this.disposingRuns.values(),
-      ...this.maintenanceTasks,
-    ])
-    this.disposingRuns.clear()
-
-    // Tear down any remaining staging grants not covered by an actor.
-    for (const runId of [...this.stagingGrants.keys()]) {
-      await teardownRunStaging({
-        runId,
-        storage: this.storage,
-        broker: this.broker,
-        stagingGrants: this.stagingGrants,
-        stagingTaggedMutations: this.stagingTaggedMutations,
-        stagingUntaggedSkipped: this.stagingUntaggedSkipped,
-        stagingCleaned: this.stagingCleaned,
-        stagingCreatedEntities: this.stagingCreatedEntities,
+/** Wake subscription, safety / reclaim timers and the first wake (a stop that raced the bind starts nothing). */
+function startScheduler(ctx: ExecutionContext): void {
+  if (ctx.stopped || ctx.safetyTimer) return
+  ctx.unsubWake = ctx.storage.onWake(() => ctx.scheduleWake())
+  ctx.safetyTimer = setInterval(() => ctx.wake(), 2_000)
+  ctx.safetyTimer.unref()
+  const reclaim = () => {
+    void ctx.runtime.reapStartupLabContainers({ labRunner: ctx.labRunner }).catch(() => undefined)
+    if (ctx.backend instanceof LinuxWorkerBackend) {
+      void ctx.backend.reclaimInactive().catch(() => {
+        /* retry on next cycle */
       })
     }
+  }
+  reclaim()
+  ctx.reclaimTimer = setInterval(reclaim, 30_000)
+  ctx.reclaimTimer.unref()
+  ctx.scheduleWake()
+}
 
-    for (const job of this.active.values()) job.controller.abort()
-    for (const task of this.coordinator.values()) task.controller.abort()
-    for (const task of this.threatModeling.values()) task.controller.abort()
-    for (const task of this.plannerTasks.values()) task.controller.abort()
-    try {
-      await this.backend.closeWarmPool?.()
-    } catch {
-      /* teardown is best-effort */
-    }
-    await closeOwnedScopedBrowser(this.browser, this.ownsBrowser) // terminate pooled Chromium + EgressLoopbackProxy so the process can exit
-    for (const assignmentId of [...this.workerSessionClones.keys()])
-      this.disposeWorkerSessionClones(assignmentId)
-    for (const runId of [...this.capabilityVaults.keys()]) {
-      this.evictCapabilityVault(runId)
+/** Dispose and forget one assignment's persona session clones (cancel, re-grant, Gate-6 retest, stop). */
+export function disposeWorkerSessionClones(
+  ctx: Pick<ExecutionContext, 'workerSessionClones'>,
+  assignmentId: string,
+): void {
+  const tracked = ctx.workerSessionClones.get(assignmentId)
+  if (!tracked) return
+  ctx.workerSessionClones.delete(assignmentId)
+  for (const entry of tracked) entry.clone.dispose()
+}
+
+/** R7: dispose every persona session clone still tracked for `runId` (failed/aborted/reaped jobs). */
+export function disposeRunWorkerSessionClones(
+  ctx: Pick<ExecutionContext, 'workerSessionClones'>,
+  runId: string,
+): void {
+  for (const [assignmentId, tracked] of [...ctx.workerSessionClones]) {
+    if (tracked.some(entry => entry.runId === runId)) disposeWorkerSessionClones(ctx, assignmentId)
+  }
+}
+
+export function stopExecution(ctx: ExecutionContext): Promise<void> {
+  if (ctx.stopPromise) return ctx.stopPromise
+  ctx.stopPromise = performStop(ctx)
+  return ctx.stopPromise
+}
+
+async function performStop(ctx: ExecutionContext) {
+  ctx.stopped = true
+  ctx.startup = null
+  unregisterExecutionInstance(ctx.storage.directory, ctx)
+  ctx.unregisterRuntimeDisposer?.()
+  ctx.unregisterRuntimeDisposer = null
+  ctx.unsubKillSwitch?.()
+  ctx.unsubKillSwitch = null
+  try {
+    const runIds = new Set<string>([
+      ...[...ctx.active.values()].map(job => job.assignment.runId),
+      ...ctx.actors.keys(),
+      ...ctx.laneStartedAt.keys(),
+      ...ctx.laneWallByRun.keys(),
+      ...ctx.agenticFloorDispatchedAt.keys(),
+    ])
+    for (const runId of runIds) {
       try {
-        this.canaryBroker.unsubscribeRun(runId)
+        recordFloorMetrics(ctx, runId, 'finalize')
       } catch {
-        /* ignore */
+        /* metrics are best-effort */
+      }
+      try {
+        recordAssignmentMetrics(ctx, runId, 'finalize')
+      } catch {
+        /* metrics are best-effort */
       }
     }
-    const labRunIds = this.runState.runIds()
-    this.runState.clear({
-      onDetLeadConsumedIds: ids => {
-        for (const factId of ids) this.detLeadConsumed.delete(factId)
-      },
-    })
-    this.detLeadConsumed.clear()
-    this.warm.clear()
-    this.personaAuth.stopAll()
-    if (this.ownsLabRunner) {
-      await this.labRunner.stopAll().catch(() => undefined)
-    } else {
-      await Promise.allSettled(labRunIds.map(runId => this.stopRunLabTarget(runId)))
-    }
-    await this.canaryBroker.stopListener().catch(() => undefined)
-    const releaseGuard = this.releaseRejectionGuard
-    this.releaseRejectionGuard = null
+  } catch {
+    /* store may be unavailable during teardown */
+  }
+
+  ctx.wakeScheduled = false
+  ctx.unsubWake?.()
+  ctx.unsubWake = undefined
+  if (ctx.safetyTimer) {
+    clearInterval(ctx.safetyTimer)
+    ctx.safetyTimer = undefined
+  }
+  if (ctx.reclaimTimer) {
+    clearInterval(ctx.reclaimTimer)
+    ctx.reclaimTimer = undefined
+  }
+
+  // Abort & drain every active RunActor + RunContext deterministically before clearing residual state.
+  const activeActors = [...ctx.actors.values()]
+  ctx.actors.clear()
+  await Promise.allSettled([
+    ...activeActors.map(actor =>
+      actor.drainAndDispose({ terminalState: 'canceled', reason: 'execution stopped' }),
+    ),
+    ...ctx.disposingRuns.values(),
+    ...ctx.maintenanceTasks,
+  ])
+  ctx.disposingRuns.clear()
+
+  // Tear down any remaining staging grants not covered by an actor.
+  for (const runId of [...ctx.stagingGrants.keys()]) {
+    await teardownRunStaging(stagingTeardownInput(ctx, runId))
+  }
+
+  for (const job of ctx.active.values()) job.controller.abort()
+  for (const task of ctx.coordinator.values()) task.controller.abort()
+  for (const task of ctx.threatModeling.values()) task.controller.abort()
+  for (const task of ctx.plannerTasks.values()) task.controller.abort()
+  try {
+    await ctx.backend.closeWarmPool?.()
+  } catch {
+    /* teardown is best-effort */
+  }
+  await closeOwnedScopedBrowser(ctx.browser, ctx.ownsBrowser) // terminate pooled Chromium + EgressLoopbackProxy so the process can exit
+  for (const assignmentId of [...ctx.workerSessionClones.keys()])
+    disposeWorkerSessionClones(ctx, assignmentId)
+  for (const runId of [...ctx.capabilityVaults.keys()]) {
+    evictCapabilityVault(ctx, runId)
     try {
-      releaseGuard?.()
+      ctx.canaryBroker.unsubscribeRun(runId)
     } catch {
       /* ignore */
     }
   }
-
-  /** The run's live lab target; LabRunner's per-run record is the single source of truth (no shadow copy). */
-  getLabTargetHandle(runId: string): LabTargetHandle | undefined {
-    return this.labRunner.getTarget(runId)
+  const labRunIds = ctx.runState.runIds()
+  ctx.runState.clear({
+    onDetLeadConsumedIds: ids => {
+      for (const factId of ids) ctx.detLeadConsumed.delete(factId)
+    },
+  })
+  ctx.detLeadConsumed.clear()
+  ctx.warm.clear()
+  ctx.personaAuth.stopAll()
+  if (ctx.ownsLabRunner) {
+    await ctx.labRunner.stopAll().catch(() => undefined)
+  } else {
+    await Promise.allSettled(labRunIds.map(runId => stopRunLabTarget(ctx, runId)))
   }
-
-  /**
-   * Idempotent run-end lab teardown over LabRunner's per-run record. A boot in flight is left alone: its
-   * launcher re-checks run liveness after boot and stops the stack itself, so we never drop a launch profile mid-boot.
-   */
-  private async stopRunLabTarget(runId: string): Promise<void> {
-    if (this.labRunner.supervisor.isBooting(runId) || !this.labRunner.getTarget(runId)) return
-    await settleOrReportAsync(
-      runId,
-      'lab.stop',
-      () => this.labRunner.stopLabTarget(runId),
-      (id, k, m, d) => this.safeEvent(id, k, m, d),
-    )
+  await ctx.canaryBroker.stopListener().catch(() => undefined)
+  const releaseGuard = ctx.releaseRejectionGuard
+  ctx.releaseRejectionGuard = null
+  try {
+    releaseGuard?.()
+  } catch {
+    /* ignore */
   }
+}
 
-  /**
-   * Best-effort checkpoint notification. Checkpoints are boundary-only and must never run inside
-   * an open SQLite transaction (VACUUM INTO), so callers invoke this after their transaction.
-   */
-  private notifyCheckpoint(runId: string, checkpoint: ExecutionCheckpoint) {
-    // When Phase A deterministic floor is still in flight (e.g. overlapped with code_audit), defer
-    // `post-floor` until `startDeterministicLane` settles so snapshots capture completed floor.
-    if (checkpoint === 'post-floor' && this.agenticLaneJobs.has(runId)) return
-    if (!this.onCheckpoint) return
-    try {
-      this.onCheckpoint({ runId, checkpoint })
-    } catch {
-      /* snapshot capture is best-effort; never disturb the engine */
-    }
-  }
+/**
+ * Idempotent run-end lab teardown over LabRunner's per-run record. A boot in flight is left alone: its
+ * launcher re-checks run liveness after boot and stops the stack itself, so we never drop a launch profile mid-boot.
+ */
+async function stopRunLabTarget(ctx: ExecutionContext, runId: string): Promise<void> {
+  if (ctx.labRunner.supervisor.isBooting(runId) || !ctx.labRunner.getTarget(runId)) return
+  await settleOrReportAsync(
+    runId,
+    'lab.stop',
+    () => ctx.labRunner.stopLabTarget(runId),
+    (id, k, m, d) => ctx.safeEvent(id, k, m, d),
+  )
+}
 
-  protected scheduleWake() {
-    if (this.stopped || this.wakeScheduled) return
-    this.wakeScheduled = true
-    queueMicrotask(() => {
-      this.wakeScheduled = false
-      if (this.stopped) return
-      this.wake()
-    })
-  }
+export function scheduleWake(ctx: ExecutionContext): void {
+  if (ctx.stopped || ctx.wakeScheduled) return
+  ctx.wakeScheduled = true
+  queueMicrotask(() => {
+    ctx.wakeScheduled = false
+    if (ctx.stopped) return
+    ctx.wake()
+  })
+}
+
+export function recordFloorMetrics(ctx: ExecutionContext, runId: string, reason: string): void {
+  recordRunFloorMetrics(
+    {
+      storage: ctx.storage,
+      safeEvent: (id, kind, msg, detail) => ctx.safeEvent(id, kind, msg, detail),
+      laneStartedAt: ctx.laneStartedAt,
+      laneWallByRun: ctx.laneWallByRun,
+      agenticFloorStartedAt: ctx.agenticFloorStartedAt,
+      agenticFloorFinishedAt: ctx.agenticFloorFinishedAt,
+      agenticFloorDispatchedAt: ctx.agenticFloorDispatchedAt,
+      detLeadConsumed: ctx.detLeadConsumed,
+      detLeadConsumedByRun: ctx.detLeadConsumedByRun,
+      requestBudgetSnapshot: (id, floorReqs) => ctx.budgetTracker.snapshot(id, floorReqs),
+    },
+    runId,
+    reason,
+  )
+}
+
+export function recordAssignmentMetrics(
+  ctx: ExecutionContext,
+  runId: string,
+  reason: string,
+): AssignmentThroughputMetrics | null {
+  return recordRunAssignmentMetrics(
+    {
+      storage: ctx.storage,
+      backend: ctx.backend,
+      safeEvent: (id, kind, msg, detail) => ctx.safeEvent(id, kind, msg, detail),
+      assignmentWallByRun: ctx.assignmentWallByRun,
+      completedAssignmentWallByRun: ctx.completedAssignmentWallByRun,
+      turnLatencyByRun: ctx.turnLatencyByRun,
+      earlyExitTurnsSavedByRun: ctx.earlyExitTurnsSavedByRun,
+      providerStallTurnsByRun: ctx.providerStallTurnsByRun,
+      providerStallRetriesByRun: ctx.providerStallRetriesByRun,
+      providerStallTimeoutsByRun: ctx.providerStallTimeoutsByRun,
+      providerStallWallSavedByRun: ctx.providerStallWallSavedByRun,
+      warmPoolPolicyRotationsByRun: ctx.warmPoolPolicyRotationsByRun,
+      wallClockRotationsByRun: ctx.wallClockRotationsByRun,
+      proofObligationByRun: ctx.proofObligationByRun,
+      gapValidationByRun: ctx.gapValidationByRun,
+    },
+    runId,
+    reason,
+  )
 }

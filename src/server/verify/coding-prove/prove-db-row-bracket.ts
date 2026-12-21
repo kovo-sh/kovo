@@ -38,6 +38,7 @@ import {
   type DbRowGrantPremise,
 } from '../../kernel/support/tenancy-grant-provenance.ts'
 import { probeAddressSlot } from '../../kernel/causal/db-row-diff-request-values.ts'
+import { isValidBaselineObjectId } from '../../kernel/oracles/tenancy-secondary-fk.ts'
 import type { CrossTenantDeltaRequest } from '../../kernel/index.ts'
 import { comparePrivilege, normalizeRole } from '../../kernel/invariants/oracle-invariants-1.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
@@ -56,12 +57,14 @@ import {
   buildLiveDbBracketScope,
   exchangesBetween,
   hopRequestValues,
+  hopSmallIntAddresses,
   locatedTargetsOf,
   norm,
   plantedPersonasOf,
   sealedCapture,
   sealedRoundLedgerOf,
   sealedRowsOf,
+  swapTargetSlot,
   type ReadPlane,
 } from './prove-db-bracket-scope.ts'
 import { bracketDbRowReadPreWindow } from './prove-db-read-bracket.ts'
@@ -119,20 +122,28 @@ const READ_PLANES = new WeakMap<HostDbRowSnapshotFact, ReadPlane>()
 
 /**
  * The ONE planted row of another principal the hop addresses (`null`: none, several, or an ambiguous address), read
- * through the kernel's own row-address judge (`probeAddressSlot`: a high-entropy key on the request target or as the
- * body's one map key, never a value leaf or a small integer). G4: the address is disambiguated against EVERY planted
- * row before the actor's own rows are set aside, so a key the actor's row of another table shares (principal_a's
- * `tasks/<k>` beside principal_b's `projects/<k>`), or an address that also names an actor-owned or co-owned row, fails
- * closed instead of cross-binding to principal_b's row.
+ * through the kernel's own row-address judges: a high-entropy key on the request target or as the body's one map key
+ * (`probeAddressSlot`, never a value leaf), or (G2) a small integer key on exactly ONE decoded terminal request-target
+ * slot (`smallIntAddressSlot`) of a hop carrying a fresh round `mutationCanary` (the kernel credits a small-int write
+ * only on that canary's changed cell). G4: the address is disambiguated against EVERY planted row before the actor's own
+ * rows are set aside, so a key the actor's row of another table shares (principal_a's `tasks/<k>` beside principal_b's
+ * `projects/<k>`), or an address that also names an actor-owned or co-owned row, fails closed instead of cross-binding
+ * to principal_b's row.
  */
 function bracketTargetOf(
   targets: readonly DbRowTarget[],
   hop: Pick<PreProbeHop, 'persona' | 'method' | 'resolvedUrl' | 'resolvedHeaders' | 'resolvedBody'>,
+  mutationCanaries: readonly string[],
 ): DbRowTarget | null {
   const values = hopRequestValues(hop)
   if (values === null) return null
   const actor = norm(hop.persona)
-  const hits = targets.filter(t => probeAddressSlot(values, t.pk) !== null)
+  const carriesCanary = mutationCanaries.some(c => [...values.carried].some(v => v.includes(c)))
+  const addressed = (pk: string): boolean =>
+    isValidBaselineObjectId(pk)
+      ? probeAddressSlot(values, pk) !== null
+      : carriesCanary && hopSmallIntAddresses(hop, pk)
+  const hits = targets.filter(t => addressed(t.pk))
   const foreign = hits.filter(t => t.owner !== null && t.owner.principal !== actor)
   const target = foreign.length === 1 ? foreign[0]! : null
   if (target === null) return null
@@ -270,15 +281,18 @@ async function sendPeerOwnRun(
   if (replay === undefined) return
   const pk = peerRowPkOf(core, target, replay.arm.persona)
   if (pk === null) return onCounter('coding_prove.db_row_bracket.peer_own_row_missing')
+  // G2: a small integer key swaps on its ONE request-target slot only (`1` in `127.0.0.1` or `/v1/` is no key).
+  const high = isValidBaselineObjectId(target.pk)
   const swap = (v: string): string => v.replaceAll(target.pk, pk)
   const { request } = replay.arm
+  const body = request.body === undefined || !high ? request.body : swap(request.body)
   const arm: CausalArm = {
     ...replay.arm,
     placement: 'post_probe',
     request: {
       ...request,
-      url: swap(request.url),
-      ...(request.body === undefined ? {} : { body: swap(request.body) }),
+      url: high ? swap(request.url) : swapTargetSlot(request.url, target.pk, pk),
+      ...(body === undefined ? {} : { body }),
       role: 'peer_own',
     },
     demandKey: `${replay.arm.demandKey}\0peer_own\0${pk}`,
@@ -363,7 +377,10 @@ export async function bracketDbRowPreWindow(
         located.map(l => l.target),
       )
     : null
-  const target = planted === null ? null : bracketTargetOf(planted.targets, hop)
+  const mutationCanaries = state.canaries.flatMap(c =>
+    c.kind === 'mutationCanary' ? [c.plaintext] : [],
+  )
+  const target = planted === null ? null : bracketTargetOf(planted.targets, hop, mutationCanaries)
   if (planted === null || target === null || intent.kind !== 'tenancy') return arms()
   state.dbRowSnapshots.scope = { ...planted, target }
   core.onCounter?.('coding_prove.db_row_bracket.opened')

@@ -438,9 +438,12 @@ export function assessBusinessLogicImpact(input: ImpactInput): BusinessLogicAsse
         sameRoute(step, mutatingProbe),
     )
   // R2-C-7 / C-6 / BH68: another same-or-higher-rank, tenant-compatible principal's denial of the probe's exact request.
+  // C60-87266B: an unauthenticated (401) control is the server authenticating nobody, never a peer's authorization
+  // decision (same axis as `isBoundPeerDenial`).
   const peerDenial = (control: ImpactStep): boolean => {
     if (
       !control.actor.handle ||
+      foldStatus(control.status).kind === 'unauthenticated' ||
       sameImpactPrincipal(control, mutatingProbe) ||
       isUnknownDerivedPrincipal(control.actor) ||
       isUnknownDerivedPrincipal(mutatingProbe.actor)

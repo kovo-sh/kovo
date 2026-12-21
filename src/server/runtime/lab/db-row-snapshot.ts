@@ -302,13 +302,55 @@ export async function captureDbRowSnapshot(
   }
 }
 
+/** The host mint grammar's canary prefix (`db-plant-insert.ts`). */
+const CANARY_TOKEN_PREFIX = 'kovo_tc_'
+const CANARY_HEX = '0123456789abcdef'
+const CANARY_BASE64URL = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
+/** The host mint's 16-byte draw as lowercase hex (32 chars) or unpadded base64url (22 chars). */
+const HEX_DRAW_CHARS = 32
+const BASE64URL_DRAW_CHARS = 22
+/** A uniform 16-byte draw spans many code points (the kernel's distinct-code-point floor, `uniformCanaryBits`). */
+const DRAW_MIN_DISTINCT = 8
+
+/** `body` as a host 16-byte hex draw: 32+ lowercase hex over at least 8 distinct code points. */
+function isHexDraw(body: string): boolean {
+  const chars = [...body]
+  return (
+    chars.length >= HEX_DRAW_CHARS &&
+    new Set(chars).size >= DRAW_MIN_DISTINCT &&
+    chars.every(c => CANARY_HEX.includes(c))
+  )
+}
+
+/** `body` as a host 16-byte draw: hex, or 22+ base64url carrying a letter past `f` (a UUID's hex layout never is). */
+function isHostDraw(body: string): boolean {
+  if (isHexDraw(body)) return true
+  const chars = [...body]
+  const wide = chars.some(c => c !== '-' && c !== '_' && !CANARY_HEX.includes(c.toLowerCase()))
+  return (
+    wide &&
+    chars.length >= BASE64URL_DRAW_CHARS &&
+    new Set(chars).size >= DRAW_MIN_DISTINCT &&
+    chars.every(c => CANARY_BASE64URL.includes(c))
+  )
+}
+
 /**
- * The kernel token of a host canary plaintext: its lowercase-hex body (a `kovo_tc_<hex>` seed's tail, or a bare slug
- * draw), `null` when the plaintext carries no such body (the read stage judges only a uniform hex draw).
+ * The kernel token of a host canary plaintext (`db-plant-insert.ts` mint layouts): the 16-byte draw after a `kovo_tc_`
+ * prefix (`raw_token` hex, `bounded_text` base64url), an `email` canary's hex local part, a bare `slug` hex draw, or a
+ * legacy marker's hex tail after its last `_`; `null` when none is a whole draw (the kernel re-judges it,
+ * `uniformCanaryBits`). Only a prefixed body may be base64url: an unprefixed plaintext is never read as one draw.
  */
 export function canaryTokenOf(plaintext: string): string | null {
-  const body = plaintext.slice(plaintext.lastIndexOf('_') + 1)
-  return body.length > 0 && [...body].every(c => '0123456789abcdef'.includes(c)) ? body : null
+  if (plaintext.startsWith(CANARY_TOKEN_PREFIX)) {
+    const body = plaintext.slice(CANARY_TOKEN_PREFIX.length)
+    return isHostDraw(body) ? body : null
+  }
+  const at = plaintext.lastIndexOf('@')
+  const body = at > 0 ? plaintext.slice(0, at) : plaintext
+  if (isHexDraw(body)) return body
+  const tail = plaintext.slice(plaintext.lastIndexOf('_') + 1)
+  return at < 0 && isHexDraw(tail) ? tail : null
 }
 
 /** One located row's verdict for the canary's owner: `owned` live, or not (a copy / foreign row never narrows). */

@@ -36,7 +36,7 @@
 import { readFileSync } from 'node:fs'
 import {
   type GitRun,
-  probeFilesOnBase,
+  probeBaseFiles,
   rerunInLocalWorktree,
   spawnGit,
 } from './merge-batch-base-rerun-io.mts'
@@ -283,10 +283,8 @@ async function rerunOnPoolNode(
  */
 export function makeRerunTestsOnBase(io: BaseRerunPoolIo): RerunOnBase {
   return async ({ repo, baseSha, files, scope, ranOn }) => {
-    if (io.git(repo, ['cat-file', '-e', `${baseSha}^{commit}`], '').status !== 0)
-      return inconclusive('setup', `base ${baseSha} is not a commit of ${repo}`)
     // A probe fault is inconclusive: never "absent on base", which would read as a clean re-run of nothing.
-    const probe = probeFilesOnBase(io.git, repo, baseSha, files)
+    const probe = probeBaseFiles(io.git, repo, baseSha, files)
     if (probe.kind === 'inconclusive') return probe
     const present = probe.value
     if (!present.length) return conclusive<FailedCases>({})

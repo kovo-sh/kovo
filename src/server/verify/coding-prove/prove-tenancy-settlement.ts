@@ -88,6 +88,9 @@ import { roundHopCredentialCustody } from './prove-prior-run-grants.ts'
 import { roundQuiesceWindowOf } from './prove-quiet-window.ts'
 import { roundFirstSightOf, settlementAdoptedBindings } from './prove-auto-infer.ts'
 
+/** The kernel oracle + claim mode every auto-matrix representative settles through (the tenancy READ kernel). */
+export const AUTO_MATRIX_READ_KERNEL = { oracle: 'tenancy_canary', mode: 'read' } as const
+
 /** The auto-matrix representative settlement: the tenancy READ kernel path on its isolated cell transcript. */
 export const autoMatrixRead =
   (core: ProveHostCore, input: ProofScriptInput, usedPlaintexts: Set<string>) =>
@@ -95,7 +98,7 @@ export const autoMatrixRead =
     settleTenancy(
       core,
       sub,
-      { oracle: 'tenancy_canary', mode: 'read', script: input.script },
+      { ...AUTO_MATRIX_READ_KERNEL, script: input.script },
       { kind: 'enabled', usedPlaintexts },
     )
 

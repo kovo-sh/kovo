@@ -7,6 +7,7 @@
  * builders, role premises, fact logs and the rejection lead tap are host custody only.
  */
 import type { PersonaLifecycle, PersonaPlantedRow } from '../../../../domain.ts'
+import { personaCustodyIdentifiers } from '../../../boundary/auth/vault-auth-custody-facts.ts'
 import {
   personaRoutingHeaders,
   type PersonaRoutingAttestation,
@@ -144,6 +145,11 @@ export interface GrantProvePersonaAttestations {
   readonly routingHeaders: Readonly<Record<string, PersonaRoutingAttestation>>
   /** The vault lifecycle (`ResolvedPersona.lifecycle`): a `round_owned_disposable` persona is a pool user. */
   readonly lifecycle: PersonaLifecycle
+  /**
+   * The vault's non-secret custody identifiers (`personaCustodyIdentifiers`: login email, credential `sub`, Basic
+   * user-id, declared cookie principal) a live DB keys the persona's identity row by; never a credential value.
+   */
+  readonly dbIdentities: readonly string[]
 }
 
 /**
@@ -161,12 +167,28 @@ export function grantProvePersonaAttestationsOf(
     byHandle.set(m.ownerPersona, [...(byHandle.get(m.ownerPersona) ?? []), m.canary])
   return (id, tenant) => {
     const grant = personas?.get(id)
-    if (!grant) return { seedMarkers: [], seedRows: [], routingHeaders: {}, lifecycle: 'shared' }
+    if (!grant)
+      return {
+        seedMarkers: [],
+        seedRows: [],
+        routingHeaders: {},
+        lifecycle: 'shared',
+        dbIdentities: [],
+      }
     const seedMarkers = tenant && grant.handle ? (byHandle.get(grant.handle) ?? []) : []
     const seedRows = (grant.plantedRows ?? []).filter(r => seedMarkers.includes(r.plaintext))
     const lifecycle = grant.lifecycle ?? 'shared'
-    return { seedMarkers, seedRows, routingHeaders: personaRoutingHeaders(grant), lifecycle }
+    const routingHeaders = personaRoutingHeaders(grant)
+    const dbIdentities = personaCustodyIdentifiers(grant)
+    return { seedMarkers, seedRows, routingHeaders, lifecycle, dbIdentities }
   }
+}
+
+/** The `CodingProvePersonaInfo.dbIdentities` spread: only a persona the vault attests an identity for carries the key. */
+export function dbIdentitiesOf(dbIdentities: readonly string[]): {
+  readonly dbIdentities?: readonly string[]
+} {
+  return dbIdentities.length > 0 ? { dbIdentities } : {}
 }
 
 /**

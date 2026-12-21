@@ -19,7 +19,11 @@ import {
 import type { FactExchange } from '../fact-graph/types.ts'
 import { evaluateObligationTree, need, quiet, type ObligationResult } from '../primitives/index.ts'
 import { hasAmbiguousQuerySyntax, wireJsonHasCaseCollision } from '../support/capability-lattice.ts'
-import { binaryExportCarries } from '../support/response-leaves.ts'
+import {
+  binaryExportCarries,
+  binaryExportPresence,
+  namesToken,
+} from '../support/response-leaves.ts'
 import type {
   TenancyCanaryEvidence,
   TenancyCanaryExchange,
@@ -76,6 +80,22 @@ export function responseCanaryPresence(
 /** Veto polarity: a response the view cannot show whole may carry the canary (fail closed). */
 export const rawResponseContainsCanary = (ex: TenancyCanaryExchange, canary: string): boolean =>
   responseCanaryPresence(ex, canary) !== 'absent'
+/**
+ * Reject DIAGNOSTIC for a probe whose data view did not credit `canary` (both codes reject; never a veto or a credit).
+ * A raw view that cannot show the body whole (`unobserved`) is not evidence of an error envelope when host binary
+ * custody decoded the export whole and no text leaf carries the canary: that probe simply lacks the data. A cut,
+ * undecodable or binary-member export stays `unobserved` (the canary may hide there), so it keeps the envelope code.
+ */
+export function probeCanaryAbsenceCode(
+  ex: TenancyCanaryExchange,
+  canary: string,
+): 'canary_only_in_error_envelope' | 'canary_absent_from_probe_data' {
+  const raw = responseCanaryPresence(ex, canary)
+  const absent =
+    raw === 'absent' ||
+    (raw === 'unobserved' && binaryExportPresence(ex.responseBinary, canary) === 'absent')
+  return absent ? 'canary_absent_from_probe_data' : 'canary_only_in_error_envelope'
+}
 /**
  * Credit polarity of the exact data view (an unobservable non-JSON response never credits). A non-JSON body also credits
  * from a decoded ZIP / PDF export in host binary custody: its text leaves are document data, never an error envelope.
@@ -151,14 +171,6 @@ function isHtmlPage(f: FactExchange, text: string): boolean {
       .trimStart()
       .startsWith('<')
   )
-}
-/** Case-folded `token` bounded by non-letter / non-digit characters (a short tenant never matches inside an id or hex). */
-function namesToken(text: string, token: string): boolean {
-  const low = text.toLowerCase(),
-    word = (c: string | undefined): boolean => c !== undefined && /[\p{L}\p{N}]/u.test(c)
-  for (let at = low.indexOf(token); at >= 0; at = low.indexOf(token, at + 1))
-    if (!word(low[at - 1]) && !word(low[at + token.length])) return true
-  return false
 }
 /** The raw exchange carried a finite host `seq`: its fact key is `exchangeId#seq` (read without touching `seq`). */
 export const sequenced = (x: TenancyCanaryExchange): boolean => oracleFactId(x) !== x.exchangeId

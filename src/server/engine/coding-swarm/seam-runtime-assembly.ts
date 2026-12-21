@@ -32,6 +32,7 @@ import { rosterPersonasOf } from '../../verify/coding-prove/support/host-persona
 import { personaCustodyOf } from '../../verify/coding-prove/support/boot-persona-custody.ts'
 import { laneHopOf } from './seam-worker-identity.ts'
 import {
+  dbIdentitiesOf,
   disposableLifecycleOf,
   grantProvePersonaAttestationsOf,
 } from '../../verify/coding-prove/support/host-tenancy-helpers.ts'
@@ -129,7 +130,10 @@ export function resolvePersonas(seam: V9Option7ExecutionSeam): {
     const grant = grantPersonas?.get(id)
     // The operator's role label, sanitized ONCE here for both `kovo.personas` and `/kovo-shared/personas.json`.
     const label = personaLabelOf(grant?.roleLabel, [grant?.secret, ...(grant?.secretHistory ?? [])])
-    const { seedMarkers, seedRows, routingHeaders, lifecycle } = attestationsOf(id, tenant)
+    const { seedMarkers, seedRows, routingHeaders, lifecycle, dbIdentities } = attestationsOf(
+      id,
+      tenant,
+    )
     const parentTenant = declaredParentTenantOf(p?.parentTenantId)
     return {
       id,
@@ -142,6 +146,7 @@ export function resolvePersonas(seam: V9Option7ExecutionSeam): {
       ...(seedRows.length > 0 ? { seedRows } : {}),
       routingHeaders,
       ...disposableLifecycleOf(lifecycle),
+      ...dbIdentitiesOf(dbIdentities),
       // Recon custody (`sendablePersonasOf`): an explore round sends only as the lane the boot crawls as.
       ...(grant ? { custody: personaCustodyOf(grant) } : {}),
     }
