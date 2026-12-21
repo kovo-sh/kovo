@@ -363,8 +363,9 @@ test('Layer 1: hostile multi-origin black-box v9 run -> durable transcript -> Wo
   const probedOrigins = new Set(events.filter(e => e.kind === 'phase0.stage' && typeof e.detail.origin === 'string')
     .map(e => String(e.detail.origin)))
   assert.deepEqual([...probedOrigins].sort(), [...approvedOrigins].sort(), 'Phase-0 probes the root of each approved origin')
-  const edgeWalls = (phase0Discovery.edgeProtectedOrigins as Json[] | undefined ?? []).map(x => String(x.origin))
-  assert.deepEqual(edgeWalls, [waf], 'root-probe flags the edge-wall origin')
+  assert.equal(phase0Discovery.edgeProtectedOrigins, undefined, 'no edge-wall guess: reachability is the only Phase-0 verdict')
+  const deadHosts = (phase0Discovery.skippedDeadHosts as Json[] | undefined ?? []).map(x => String(x.origin))
+  assert.ok(!deadHosts.includes(waf), 'a uniformly walled origin still answered HTTP, so it stays reachable')
   const evTime = (kind: string): number => (storage!.client.prepare('SELECT MIN(created_at) AS t FROM events WHERE run_id = ? AND kind = ?').get(runId, kind) as { t: number | null }).t ?? NaN
   const phase0DoneAt = evTime('phase0.completed')
   const appHitsInPhase0 = origins.hits.app.filter((_, i) => origins.hits.appAt[i]! <= phase0DoneAt)

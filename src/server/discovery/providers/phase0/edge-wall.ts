@@ -7,11 +7,9 @@
  * carries its raw wire samples: the host never guesses an edge wall or a dead origin from a status code; the agent
  * reasons over the raw facts.
  *
- * `classifyOriginLiveness` is the legacy planner-quarantine verdict (uniform edge wall / origin-down dead host) kept
- * only for the out-of-lease quarantine consumers until W1-S3 retires them; every verdict carries the authoritative
- * `reachability` the host acts on. No vendor headers, cookies, body markers or host names.
+ * There is no second edge-wall / origin-down verdict: `classifyOriginReachability` is the only classifier. No vendor
+ * headers, cookies, body markers, status-code tables or host names.
  */
-import { classifyTargetLoadStatus } from '../../../target-load-policy.ts'
 
 /** One liveness sample: a broker response (wire facts only) or a transport failure (error class name only). */
 export type Phase0LivenessSample =
@@ -47,14 +45,7 @@ export type Phase0OriginReachability =
       readonly samples: readonly Phase0TransportErrorSample[]
     }
 
-/** Legacy planner-quarantine verdict (W1-S3 retires `dead` on 52x and `edge_wall`) + the authoritative reachability. */
-export type Phase0OriginLiveness = (
-  | { readonly kind: 'live' }
-  | { readonly kind: 'dead'; readonly reason: string }
-  | { readonly kind: 'edge_wall'; readonly reason: string; readonly status: number }
-) & { readonly reachability: Phase0OriginReachability }
-
-/** The minted transport-dead code when `reason` is one (`transport_error:<name>`), else `null` (e.g. `origin_down_http_502`). */
+/** The minted transport-dead code when `reason` is one (`transport_error:<name>`), else `null`. */
 export function phase0TransportDeadReason(reason: string): Phase0TransportDeadReason | null {
   return reason.startsWith(TRANSPORT_DEAD_REASON_PREFIX) &&
     reason.length > TRANSPORT_DEAD_REASON_PREFIX.length
@@ -66,7 +57,7 @@ export function phase0TransportDeadReason(reason: string): Phase0TransportDeadRe
  * Classify reachability from `samples` taken on `samplePaths` DISTINCT paths. `transport_dead` needs a full sample set
  * in which no path produced an HTTP response; fewer samples never yield a dead verdict.
  */
-function classifyOriginReachability(
+export function classifyOriginReachability(
   samples: readonly Phase0LivenessSample[],
   samplePaths: number,
 ): Phase0OriginReachability {
@@ -83,9 +74,6 @@ function classifyOriginReachability(
   }
 }
 
-/** RFC 9110 access-denial statuses (401 Unauthorized, 403 Forbidden, 407 Proxy Authentication Required). */
-const ACCESS_DENIAL_STATUSES: ReadonlySet<number> = new Set([401, 403, 407])
-
 /** True when the root alone already proves a live, unwalled origin (2xx served by the origin itself). */
 export function isSelfServedSuccess(origin: string, sample: Phase0LivenessSample): boolean {
   return (
@@ -94,51 +82,4 @@ export function isSelfServedSuccess(origin: string, sample: Phase0LivenessSample
     sample.status < 300 &&
     sample.finalOrigin === origin
   )
-}
-
-/** Classify `origin` from `samples` taken on `samplePaths` DISTINCT paths; fewer samples never yield a fact. */
-export function classifyOriginLiveness(
-  origin: string,
-  samples: readonly Phase0LivenessSample[],
-  samplePaths: number,
-): Phase0OriginLiveness {
-  const reachability = classifyOriginReachability(samples, samplePaths)
-  if (reachability.kind === 'transport_dead') {
-    return { kind: 'dead', reason: reachability.reason, reachability }
-  }
-  if (new Set(samples.map(s => s.path)).size < samplePaths) return { kind: 'live', reachability }
-  const dead = samples.every(
-    s => s.kind === 'transport_error' || classifyTargetLoadStatus(s.status) === 'origin_down',
-  )
-  const responses = reachability.samples
-  // A reachable origin's legacy code is never a transport-dead code, even when its last sample failed at the transport.
-  const lastResponse = responses[responses.length - 1]
-  if (dead && lastResponse) {
-    return { kind: 'dead', reason: `origin_down_http_${lastResponse.status}`, reachability }
-  }
-  if (responses.length !== samples.length) return { kind: 'live', reachability }
-  const first = responses[0]!
-  if (!responses.every(r => r.status === first.status)) return { kind: 'live', reachability }
-  const foreignFinal =
-    first.finalOrigin !== origin && responses.every(r => r.finalOrigin === first.finalOrigin)
-  if (foreignFinal) {
-    return {
-      kind: 'edge_wall',
-      reason: `edge_wall_foreign_final_origin_http_${first.status}`,
-      status: first.status,
-      reachability,
-    }
-  }
-  if (
-    ACCESS_DENIAL_STATUSES.has(first.status) &&
-    responses.every(r => r.bodySha256 === first.bodySha256)
-  ) {
-    return {
-      kind: 'edge_wall',
-      reason: `edge_wall_identical_body_http_${first.status}`,
-      status: first.status,
-      reachability,
-    }
-  }
-  return { kind: 'live', reachability }
 }
