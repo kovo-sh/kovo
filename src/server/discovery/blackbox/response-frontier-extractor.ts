@@ -57,30 +57,30 @@ export interface ResponseExchange {
   readonly body: string
 }
 
-const STATIC_ASSET_EXTS: ReadonlySet<string> = new Set([
-  'css',
-  'png',
-  'jpg',
-  'jpeg',
-  'gif',
-  'svg',
-  'ico',
-  'webp',
-  'avif',
-  'woff',
-  'woff2',
-  'ttf',
-  'otf',
-  'eot',
-  'map',
-  'mp4',
-  'webm',
-  'mp3',
-])
+const STATIC_ASSET_EXTS: Readonly<Record<string, true>> = {
+  'css': true,
+  'png': true,
+  'jpg': true,
+  'jpeg': true,
+  'gif': true,
+  'svg': true,
+  'ico': true,
+  'webp': true,
+  'avif': true,
+  'woff': true,
+  'woff2': true,
+  'ttf': true,
+  'otf': true,
+  'eot': true,
+  'map': true,
+  'mp4': true,
+  'webm': true,
+  'mp3': true,
+}
 
 const LINK_HEADER_RE = /<([^>]+)>/g
 const IDENT_RE = /^[A-Za-z_][A-Za-z0-9_]*$/
-const LINK_CONTAINER_KEYS: ReadonlySet<string> = new Set(['_links', 'links'])
+const LINK_CONTAINER_KEYS: Readonly<Record<string, true>> = {'_links': true, 'links': true}
 
 const headerValues = (headers: ResponseExchange['headers'], name: string): string[] => {
   const out: string[] = []
@@ -95,7 +95,7 @@ const headerValues = (headers: ResponseExchange['headers'], name: string): strin
 const isStaticAsset = (pathname: string): boolean => {
   const last = pathname.slice(pathname.lastIndexOf('/') + 1)
   const dot = last.lastIndexOf('.')
-  return dot > 0 && STATIC_ASSET_EXTS.has(last.slice(dot + 1).toLowerCase())
+  return dot > 0 && Object.hasOwn(STATIC_ASSET_EXTS, last.slice(dot + 1).toLowerCase())
 }
 
 interface UrlShape {
@@ -191,7 +191,7 @@ function mineJson(root: unknown, base: URL, sink: EdgeSink): void {
         })
         continue
       }
-      const childContainer = LINK_CONTAINER_KEYS.has(childKey)
+      const childContainer = Object.hasOwn(LINK_CONTAINER_KEYS, childKey)
       stack.push({
         value: child,
         inLinks: inLinks || childContainer,

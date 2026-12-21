@@ -41,14 +41,18 @@ export const DECLARED_SPEC_ROUTE_IR_BUDGET: RouteIRBudget = Object.freeze({
   maxFileBytes: DECLARED_SPEC_MAX_FILE_BYTES,
 })
 
-export const PRUNED_DIRS: ReadonlySet<string> = new Set([
-  'node_modules', '.git', '.next', '.turbo', '.nuxt', '.svelte-kit', '.vercel', 'dist', 'build', 'out', 'coverage',
-  '.cache', 'vendor', '__pycache__', '.venv', 'venv', 'site-packages',
-])
+const PRUNED_DIRS_TABLE: Readonly<Record<string, true>> = {
+  node_modules: true, '.git': true, '.next': true, '.turbo': true, '.nuxt': true, '.svelte-kit': true, '.vercel': true,
+  dist: true, build: true, out: true, coverage: true, '.cache': true, vendor: true, __pycache__: true, '.venv': true,
+  venv: true, 'site-packages': true,
+}
+export const PRUNED_DIRS: ReadonlySet<string> = new Set(Object.keys(PRUNED_DIRS_TABLE))
 /** Doc-site build output / fixture / mock trees: pruned on every source (walk, list, in-memory) before they consume budget. */
-export const NOISE_DIRS: ReadonlySet<string> = new Set([
-  '__fixtures__', '__mocks__', '__snapshots__', '.docusaurus', 'storybook-static', '.storybook',
-])
+const NOISE_DIRS_TABLE: Readonly<Record<string, true>> = {
+  __fixtures__: true, __mocks__: true, __snapshots__: true, '.docusaurus': true, 'storybook-static': true,
+  '.storybook': true,
+}
+export const NOISE_DIRS: ReadonlySet<string> = new Set(Object.keys(NOISE_DIRS_TABLE))
 
 export interface RouteIRWalkResult {
   readonly files: RouteIRSourceFile[]
@@ -67,7 +71,8 @@ const SPEC_VERSION_MARKER_RE = /(?:^|[{,\s])["']?(?:openapi|swagger)["']?\s*:\s*
 const retainsContent = (content: string): boolean => SPEC_VERSION_MARKER_RE.test(content)
 
 /** The ONE excluded-directory predicate of the disk walk, the listed read, and the in-memory selection. */
-const isExcludedDir = (name: string): boolean => PRUNED_DIRS.has(name) || NOISE_DIRS.has(name)
+const isExcludedDir = (name: string): boolean =>
+  Object.hasOwn(PRUNED_DIRS_TABLE, name) || Object.hasOwn(NOISE_DIRS_TABLE, name)
 const inExcludedDir = (path: string): boolean => path.split('/').some(isExcludedDir)
 
 function isRouteIRPath(path: string): boolean {

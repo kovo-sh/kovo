@@ -16,22 +16,22 @@ import {
   type StaticWorkspaceSnapshot,
 } from '../../../static-workspace-snapshot.ts'
 
-const SKIP_DIRS = new Set([
-  'node_modules',
-  '.git',
-  '.next',
-  'dist',
-  'build',
-  'out',
-  'coverage',
-  'vendor',
-  '__pycache__',
-  '.venv',
-  'venv',
-  'target',
-  '.gradle',
-  '.idea',
-])
+const SKIP_DIRS: Readonly<Record<string, true>> = {
+  'node_modules': true,
+  '.git': true,
+  '.next': true,
+  'dist': true,
+  'build': true,
+  'out': true,
+  'coverage': true,
+  'vendor': true,
+  '__pycache__': true,
+  '.venv': true,
+  'venv': true,
+  'target': true,
+  '.gradle': true,
+  '.idea': true,
+}
 
 const NO_FOLLOW = (fsConstants as { O_NOFOLLOW?: number }).O_NOFOLLOW ?? 0
 
@@ -109,7 +109,7 @@ export function walkRepoFiles(rootDir: string, maxFiles = PHASE0_REPO_WALK_MAX_F
     }
     for (const name of entries) {
       if (out.length >= maxFiles) break
-      if (SKIP_DIRS.has(name) || name.startsWith('.git')) continue
+      if (Object.hasOwn(SKIP_DIRS, name) || name.startsWith('.git')) continue
       const full = join(dir, name)
       let st
       try {

@@ -62,10 +62,11 @@ export function workspaceEnumerationCeiling(maxFiles: number): number {
   return Math.max(maxFiles, Math.min(scaled, WORKSPACE_ENUMERATION_MAX))
 }
 
-const PACKAGE_MANIFEST_NAMES: ReadonlySet<string> = new Set([
-  'package.json', 'pyproject.toml', 'setup.py', 'go.mod', 'pom.xml', 'build.gradle', 'build.gradle.kts',
-  'pipfile', 'gemfile', 'cargo.toml', 'composer.json', 'mix.exs',
-])
+const PACKAGE_MANIFEST_NAMES: Readonly<Record<string, true>> = {
+  'package.json': true, 'pyproject.toml': true, 'setup.py': true, 'go.mod': true, 'pom.xml': true, 'build.gradle': true,
+  'build.gradle.kts': true,
+  'pipfile': true, 'gemfile': true, 'cargo.toml': true, 'composer.json': true, 'mix.exs': true,
+}
 
 function isUnderRoot(rootReal: string, candidate: string): boolean {
   try {
@@ -130,7 +131,7 @@ export function enumerateWorkspaceFiles(rootReal: string, options: EnumerateWork
       else noteUnreadable(read.cause)
     }
     dirsListed += 1
-    const lane = names.some(name => PACKAGE_MANIFEST_NAMES.has(name.toLowerCase())) ? dirRel : current.lane
+    const lane = names.some(name => Object.hasOwn(PACKAGE_MANIFEST_NAMES, name.toLowerCase())) ? dirRel : current.lane
     const subdirs: Frame[] = []
     for (const name of names) {
       const full = join(current.dir, name)

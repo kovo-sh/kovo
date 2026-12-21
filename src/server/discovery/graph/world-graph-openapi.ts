@@ -7,7 +7,15 @@ import { type BodyParamLocation, bodyParamLocationOfMediaType } from '../../core
 // Structural spec test lives in core so remediation can share it without a discovery/graph import.
 export { isOpenApiDocument } from '../../core/http/openapi-document.ts'
 
-const HTTP_METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'])
+const HTTP_METHODS: Readonly<Record<string, true>> = {
+  GET: true,
+  POST: true,
+  PUT: true,
+  PATCH: true,
+  DELETE: true,
+  HEAD: true,
+  OPTIONS: true,
+}
 const MAX_BODY_KEYS_PER_OP = 10
 
 function cleanToken(value: string, max: number): string {
@@ -227,7 +235,7 @@ export function declaredSpecDocumentOperations(root: Record<string, unknown>): D
     for (const [rawMethod, rawOp] of Object.entries(pathItem)) {
       const method = rawMethod.toUpperCase()
       const op = asRecord(rawOp)
-      if (!HTTP_METHODS.has(method) || !op) continue
+      if (!Object.hasOwn(HTTP_METHODS, method) || !op) continue
       const params: DeclaredSpecParam[] = []
       for (const list of [pathItem.parameters, op.parameters]) {
         for (const item of Array.isArray(list) ? list : []) {
