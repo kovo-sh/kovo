@@ -210,9 +210,28 @@ export function loadExposedSeedState(
   return readStore(exposedPath, repoRoot).state
 }
 
+/**
+ * What a write does with entry seeds the registry already holds, decided under the store lock:
+ * - `'refuse'`: a fresh certify draw claims its seeds; any already-exposed seed means a concurrent run
+ *   drew (and will score) the same held-out worlds, so the write throws and records nothing.
+ * - `'dedupe'`: explicit `--seeds` and smoke re-records drop already-exposed seeds (no duplicate record).
+ */
+export type ExposureOverlap = 'refuse' | 'dedupe'
+
+/** Thrown by a `'refuse'` write whose seeds another run already exposed (nothing is written). */
+export class HeldoutSeedOverlapError extends Error {
+  override name = 'HeldoutSeedOverlapError'
+  constructor(seeds: readonly number[]) {
+    super(
+      `held-out seed(s) ${seeds.join(',')} were already exposed by another run (concurrent draw); ` +
+        'refusing to score them twice: re-run to draw fresh seeds',
+    )
+  }
+}
+
 /** Persist exposed held-out seeds and their highest HMAC index per certificate (locked, atomic). */
 export function recordExposedHeldoutSeeds(
-  entry: Omit<ExposedSeedRecord, 'recordedAt'> & { recordedAt?: string },
+  entry: Omit<ExposedSeedRecord, 'recordedAt'> & { recordedAt?: string; overlap: ExposureOverlap },
   exposedPath?: string,
   repoRoot: string = REPO_ROOT,
 ): ExposedSeedState {
@@ -222,6 +241,12 @@ export function recordExposedHeldoutSeeds(
     storePath,
     () => {
       const { state, persisted } = readStore(exposedPath, repoRoot)
+      // Check and append under one lock: an unlocked read before the write lets two runs claim one seed.
+      const overlapping = entry.seeds.filter(s => state.exposedSeeds.has(s))
+      if (overlapping.length > 0 && entry.overlap === 'refuse')
+        throw new HeldoutSeedOverlapError(overlapping)
+      const seeds = entry.seeds.filter(s => !state.exposedSeeds.has(s))
+      if (seeds.length === 0) return state
       const recordedAt = entry.recordedAt ?? new Date().toISOString()
       // Ledger-only legacy exposures migrate into the host store as a cursor-neutral record so they
       // survive the checkout (an explicit registry keeps only its own records; the union re-reads them).
@@ -249,7 +274,7 @@ export function recordExposedHeldoutSeeds(
         domain: entry.domain,
         startIndex: entry.startIndex,
         endIndex: entry.endIndex,
-        seeds: [...entry.seeds],
+        seeds,
         ...(entry.gitSha ? { gitSha: entry.gitSha } : {}),
       }
       persisted.records.push(record)

@@ -648,6 +648,7 @@ export function drawUnburnedHeldoutSeedsWithMeta(
             endIndex,
             seeds,
             ...(opts.gitSha ? { gitSha: opts.gitSha } : {}),
+            overlap: 'refuse',
           },
           opts.exposedPath,
           repoRoot,
