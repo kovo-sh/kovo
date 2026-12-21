@@ -30,11 +30,8 @@ import type { BrokerExchangeResult, Grant } from '../src/server/boundary/transpo
 import type { RuntimeBrowserDocumentLoad } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { normalizePathTemplate } from '../src/server/core/url/path-shape.ts'
 import { bindLiveSeamBrowser } from '../src/server/engine/live-seam-browser.ts'
-import {
-  evaluateBrowserExec,
-  type BrowserExecInput,
-} from '../src/server/kernel/oracles/browser-exec.ts'
 import { makeLabGrant } from './v4-tier-helpers.ts'
+import { judgeLegacyBrowserVerdict } from './helpers/browser-exec-legacy-pin.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -85,7 +82,7 @@ function twinVerdict(
     pathTemplate,
     bindingInstalled: true,
   }
-  const input: BrowserExecInput = {
+  const input = {
     vulnClass: 'xss_reflected',
     runId: 'run_doc_load',
     targetOrigin: origin,
@@ -120,7 +117,8 @@ function twinVerdict(
       documentLoad: load ? { finalUrl: load.finalUrl, status: load.status } : null,
     },
   }
-  return evaluateBrowserExec(input)
+  // P2-2B-3: judged by the causal microkernel through the corpus pin translator (the host producer's sealed request).
+  return judgeLegacyBrowserVerdict(input)
 }
 
 describe('ScopedBrowser documentLoad custody (real Chromium, loopback app)', () => {
@@ -194,10 +192,7 @@ describe('ScopedBrowser documentLoad custody (real Chromium, loopback app)', () 
       hops: [{ url: page, status: 200, exchangeId: sealedIdOf('GET', '/print/3', 200) }],
     })
     const v = twinVerdict(origin, page, r.documentLoad)
-    assert.deepEqual(
-      { confirmed: v.confirmed, reasonCode: v.reasonCode },
-      { confirmed: true, reasonCode: 'confirmed' },
-    )
+    assert.deepEqual(v, { confirmed: true })
   })
 
   test('a 302 follow-up Chromium loads outside the WireTap is never attested: only brokered hops count (0 FP)', async t => {
@@ -218,7 +213,8 @@ describe('ScopedBrowser documentLoad custody (real Chromium, loopback app)', () 
       hops: [{ url: `${origin}/go`, status: 302, exchangeId: sealedIdOf('GET', '/go', 302) }],
     })
     const v = twinVerdict(origin, `${origin}/print/3`, r.documentLoad)
-    assert.equal(v.reasonCode, 'xss_clean_twin_document_unattested')
+    // The twin's attested document (the brokered `/go` 302) is not the page it rendered: never armed, never credited.
+    assert.deepEqual(v, { confirmed: false, reasonCode: 'unarmed:twin_navigation_off_document' })
   })
 
   test('a 403 top-level document never attests a 2xx load: the clean twin is rejected (0 FP)', async t => {
@@ -226,10 +222,7 @@ describe('ScopedBrowser documentLoad custody (real Chromium, loopback app)', () 
     const r = await visit('/denied')
     assert.equal(r.documentLoad?.status, 403)
     const v = twinVerdict(origin, `${origin}/denied`, r.documentLoad)
-    assert.deepEqual(
-      { confirmed: v.confirmed, reasonCode: v.reasonCode },
-      { confirmed: false, reasonCode: 'xss_clean_twin_document_unattested' },
-    )
+    assert.deepEqual(v, { confirmed: false, reasonCode: 'clean_twin_unserved' })
   })
 
   test('a 200 page fetch and iframe load of the requested URL never stand in for its 404 document (0 FP)', async t => {
@@ -246,7 +239,7 @@ describe('ScopedBrowser documentLoad custody (real Chromium, loopback app)', () 
     assert.ok(!standInIds.includes(r.documentLoad?.hops[0]?.exchangeId))
     assert.equal(
       twinVerdict(origin, url.href, r.documentLoad).reasonCode,
-      'xss_clean_twin_document_unattested',
+      'clean_twin_unserved',
     )
     // Chromium really issued the stand-ins: 200 exchanges to the very same URL reached the broker.
     const sameUrl = recorded.filter(e => e.origin === url.origin && e.pathAndQuery === '/spoof')

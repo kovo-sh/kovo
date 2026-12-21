@@ -7,25 +7,18 @@
  *      (`parallelDelta <= serialDelta`), a shared state, and unbracketed readbacks reject (0 FP).
  *   3. `timing_dose`: host-carried trials settle under any registered linear mechanism; unregistered or empty
  *      mechanisms fail closed in the kernel.
- *   4. `browser_exec`: host-minted sink nonce + attested binding + clean twin are forwarded; a missing twin or a
- *      reflection-only probe rejects (0 FP).
+ * (`browser_exec` settles on the causal producer: `tests/prove-causal-browser-exec-producer.test.ts`.)
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { describe, it } from 'node:test'
-import type { BrowserExecutionAttestation } from '../src/server/boundary/browser/scoped-browser-types.ts'
 import {
   normalizeProveWsCall,
   planProveWebsocket,
   ProveWsRequestError,
 } from '../src/server/verify/coding-prove/prove-ws-external.ts'
 import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
-import type {
-  CustodyAttestedNavigation,
-  CustodyBrowserSinkCustody,
-  RaceStateCustody,
-} from '../src/server/verify/inline/non-authz-custody-observations.ts'
-import { attestedBrowserExecInput } from '../src/server/verify/inline/non-authz-custody-observations.ts'
+import type { RaceStateCustody } from '../src/server/verify/inline/non-authz-custody-observations.ts'
 import {
   dispatchNonAuthzCustody,
   serialTwinRaceCustodyRequest,
@@ -394,91 +387,5 @@ describe('timing_dose custody adapter', () => {
     assert.equal(run('').reasonCode, 'timing_dose_mechanism_unknown')
     assert.equal(run('mysql_benchmark').reasonCode, 'timing_dose_mechanism_unknown')
     assert.equal(run('timing').confirmed, false)
-  })
-})
-
-describe('browser_exec custody adapter', () => {
-  const NONCE = 'Kx7_q2Lm9Pz-R4tW8vYb3Nc'
-  const attestation = (calls: number, rejected = 0): BrowserExecutionAttestation => ({
-    nonce: NONCE,
-    bindingName: '__kovoSink',
-    verified: calls > 0,
-    callbackCount: calls,
-    rejectedAttempts: rejected,
-    shortAlias: { status: 'unattached' },
-    priorNonceCalls: { settled: 0, unsettled: 0, latestSettledAtMs: null },
-    attestedSinks: calls > 0 ? ['eval'] : [],
-    sinkTagsOmitted: 0,
-    frameOrigin: calls > 0 ? ORIGIN : null,
-    attestedAt: calls > 0 ? 5_050 : null,
-    callbacks: Array.from({ length: calls }, () => ({
-      frameUrl: `${ORIGIN}/search`,
-      runtimeOrigin: ORIGIN,
-      attestedAt: 5_050,
-      channel: 'isolated_binding',
-    })),
-  })
-  const nav = (
-    id: string,
-    at: number,
-    a: BrowserExecutionAttestation,
-  ): CustodyAttestedNavigation => ({
-    navigationId: id,
-    browserContextId: `ctx-${id}`,
-    persona: 'alice',
-    origin: ORIGIN,
-    pathTemplate: '/search',
-    startedAtMs: at,
-    endedAtMs: at + 100,
-    bindingInstalled: true,
-    carriesNonce: false,
-    attestation: a,
-    documentLoad: { finalUrl: `${ORIGIN}/search`, status: 200 },
-  })
-  const custody = (over: Partial<CustodyBrowserSinkCustody> = {}): CustodyBrowserSinkCustody => ({
-    runId: RUN_ID,
-    sinkNonce: NONCE,
-    probe: nav('nav-probe', 5_000, attestation(1)),
-    cleanTwin: nav('nav-twin', 6_000, attestation(0)),
-    write: null,
-    reflectedInMarkup: false,
-    ...over,
-  })
-  const run = (sinkCustody: CustodyBrowserSinkCustody) => {
-    const input = attestedBrowserExecInput({
-      runId: RUN_ID,
-      vulnClass: 'xss_dom',
-      targetOrigin: ORIGIN,
-      custody: sinkCustody,
-    })
-    const req = { family: 'browser_exec', input } as const
-    return { req, out: dispatchNonAuthzCustody(req) }
-  }
-
-  it('forwards the host-minted sink nonce, attested binding and clean twin and confirms', () => {
-    const { req, out } = run(custody())
-    assert.equal(req.family, 'browser_exec')
-    if (req.family !== 'browser_exec') return
-    assert.deepEqual(req.input.sinkNonce, { runId: RUN_ID, nonce: NONCE })
-    assert.equal(req.input.probe.bindingInstalled, true)
-    assert.equal(req.input.probe.witnesses[0]?.context, 'isolated_binding')
-    assert.equal(req.input.cleanTwin?.navigationId, 'nav-twin')
-    assert.equal(out.confirmed, true, out.reasonCode)
-    assert.equal(out.witnessId, 'nav-probe')
-  })
-
-  it('rejects a missing clean twin, reflection only, a firing twin and a foreign run (0 FP)', () => {
-    assert.equal(run(custody({ cleanTwin: null })).out.reasonCode, 'xss_missing_clean_twin')
-    const reflectedOnly = custody({
-      probe: nav('nav-probe', 5_000, attestation(0)),
-      reflectedInMarkup: true,
-    })
-    assert.equal(run(reflectedOnly).out.reasonCode, 'xss_raw_reflection_only')
-    // A forged (rejected) binding call is never a witness.
-    const forged = custody({ probe: nav('nav-probe', 5_000, attestation(0, 2)) })
-    assert.equal(run(forged).out.confirmed, false)
-    const firing = custody({ cleanTwin: nav('nav-twin', 6_000, attestation(1)) })
-    assert.equal(run(firing).out.reasonCode, 'xss_clean_twin_fired')
-    assert.equal(run(custody({ runId: 'other-run' })).out.reasonCode, 'xss_nonce_run_mismatch')
   })
 })
