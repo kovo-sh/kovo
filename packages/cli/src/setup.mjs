@@ -7,6 +7,7 @@ import { gitTopLevel, listCandidates, resolveChoice } from './app-pick.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { labDown, labProjectName, LAB_COMPOSE_FILE } from './lab-boot.mjs'
 import { labCommand, labScopedEmit, resolveLabRepo } from './lab-repo.mjs'
+import { askLabVendors } from './lab-vendors.mjs'
 import { connectOpenRouter, prepareOpenRouter, promptOpenRouterKey, saveOpenRouter } from './openrouter-auth.mjs'
 import {
   browserSignIn,
@@ -198,6 +199,7 @@ const setupDeps = {
   resolveChoice,
   gitTopLevel,
   labDown,
+  askLabVendors: repo => askLabVendors(repo, process.stderr),
   openBrowser,
   bootId,
   ask,
@@ -694,6 +696,9 @@ export async function cmdLabBoot(ctx, flags, overrides = {}) {
     if (source.kind === 'blocked')
       return emit('error', redactText(source.reason), {}, normalizeRemediation(source.remediation))
     const composeFile = flags['compose-file'] ?? LAB_COMPOSE_FILE
+    // In a terminal, vendor questions are asked here before the boot; an agent gets them in the envelope.
+    if (!flags.json && (overrides.interactive ?? Boolean(process.stdin.isTTY && process.stderr.isTTY)))
+      await deps.askLabVendors(repo)
     const projectId = labProjectId(state, repo)
     const task = {
       kind: 'lab_boot', repo, labRoot: source.path, source: source.kind, composeFile,
@@ -714,7 +719,7 @@ export async function cmdLabBoot(ctx, flags, overrides = {}) {
     const outcome = labOutcome(result, data)
     if (selectedRepo === repo && nextStep(state) === 'lab_boot')
       await runStep(home, 'lab_boot', () => outcome, ctx.now)
-    if (result.kind === 'needs_human')
+    if (result.kind === 'needs_human' || result.kind === 'vendor_choice')
       return emit('needs_human', result.reason, data, outcome.fixes)
     if (result.kind === 'failed' || result.kind === 'error') {
       if (!flags.json)
@@ -724,7 +729,8 @@ export async function cmdLabBoot(ctx, flags, overrides = {}) {
     }
     const opened = result.hostPorts.kind === 'ports' ? result.hostPorts.ports.filter(p => p.kind === 'forwarded') : []
     const local = opened.length ? ` Open it on this computer at ${opened.map(p => p.url).join(', ')}.` : ''
-    return emit('ok', `The lab is healthy and Kovo reaches it at ${data.origin}.${local}`, data, [
+    const vendors = result.vendors.map(v => ` ${v.note}.`).join('')
+    return emit('ok', `The lab is healthy and Kovo reaches it at ${data.origin}.${local}${vendors}`, data, [
       remediation('Continue setup'),
     ])
   })

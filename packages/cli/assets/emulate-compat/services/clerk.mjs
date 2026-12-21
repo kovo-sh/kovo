@@ -13,6 +13,25 @@ import { isObject, mediaType, replaceJson, successJson } from '../fix-json.mjs'
 
 export const service = 'clerk'
 
+/**
+ * What a lab's `.kovo/lab.json` `vendors.clerk.uses` can list, and whether each feature works through this layer
+ * (`docs/emulate-compat.md`, "With Kovo layer"); `other` is any call this list does not name.
+ */
+export const vendor = {
+  label: 'Clerk',
+  host: 'api.clerk.com',
+  testKey: { env: 'CLERK_SECRET_KEY', prefixes: ['sk_test_'] },
+  features: [
+    { id: 'users', fake: 'works' },
+    { id: 'organizations', fake: 'works' },
+    { id: 'oauth', fake: 'works' },
+    { id: 'session_tokens', fake: 'lacks', gap: 'minted session tokens fail verifyToken' },
+    { id: 'frontend_api', fake: 'lacks', gap: 'no Frontend API for the browser widgets' },
+    { id: 'webhooks', fake: 'lacks', gap: 'no Svix webhook delivery' },
+    { id: 'other', fake: 'lacks', gap: 'not checked against the fake' },
+  ],
+}
+
 /** Statuses whose answer carries no body (a Response refuses one). */
 const NULL_BODY = new Set([101, 204, 205, 304])
 

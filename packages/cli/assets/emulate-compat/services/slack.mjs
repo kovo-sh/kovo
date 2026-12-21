@@ -11,6 +11,25 @@ import {
 
 export const service = 'slack'
 
+/**
+ * What a lab's `.kovo/lab.json` `vendors.slack.uses` can list, and whether each feature works through this layer
+ * (`docs/emulate-compat.md`, "With Kovo layer"); `other` is any call this list does not name. Slack has no test-mode
+ * keys, so `testKey` is null.
+ */
+export const vendor = {
+  label: 'Slack',
+  host: 'slack.com',
+  testKey: null,
+  features: [
+    { id: 'chat', fake: 'works' },
+    { id: 'conversations', fake: 'works' },
+    { id: 'users', fake: 'works' },
+    { id: 'oauth', fake: 'works' },
+    { id: 'events_api', fake: 'lacks', gap: 'no Events API delivery to a request URL' },
+    { id: 'other', fake: 'lacks', gap: 'not checked against the fake' },
+  ],
+}
+
 /** Web API methods whose `Authorization` is OAuth client authentication and whose answer issues tokens. */
 const TOKEN_METHODS = new Set(['/api/oauth.v2.access', '/api/oauth.access', '/api/openid.connect.token'])
 

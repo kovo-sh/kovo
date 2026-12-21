@@ -450,6 +450,28 @@ real Clerk key in `.env`: set both keys explicitly in the lab file (build args a
 Restarting or recreating `emulate` resets all its data and tokens: sign every user in again afterwards. Do not
 rebuild or restart it while Kovo is scanning (`docker compose up --build app` recreates it too; add `--no-deps`).
 
+#### Vendor choice: fake, test mode or off
+
+For each vendor Kovo fakes (`github`, `stripe`, `slack`, `clerk`), list in `.kovo/lab.json` `"vendors"` the features
+the app code calls:
+
+```json
+{ "vendors": { "stripe": { "uses": ["checkout_sessions", "subscriptions"] } } }
+```
+
+Fill `uses` from the app code yourself; use `other` for a call no feature id names. If an id is wrong,
+`kovo lab boot --json` refuses the file and lists the vendor's feature ids. Leave out `use` and `decidedBy`: Kovo
+records them. When every listed feature works through Kovo's fake, the boot records `"use": "fake"` and does not ask;
+the ready message says so in one line (`Stripe: using Kovo fake; ask to use your test account instead`), and
+`data.vendors` lists each vendor with the features the lab does not test.
+
+Otherwise the boot answers `needs_human` with one question per vendor in `data.vendorQuestions`: Kovo's fake (and
+what it lacks), the vendor's test mode, or off, with a recommendation. Relay each question to the user as written
+and wait. Run the command of the option they pick, `kovo lab vendor <name> --use fake|test|off`, then boot again.
+Never pick test mode for the user, and never ask for a key in chat: `--use test` asks the user for the test key at a
+hidden prompt in their own terminal (it refuses live keys), saves it to `.kovo/.env` and lists the vendor host under
+`externalServices`, so the user runs that command themselves.
+
 #### Real services in test mode
 
 List every real host the lab app still calls in `.kovo/lab.json`. Keys go in `.kovo/.env` only:

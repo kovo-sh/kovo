@@ -276,8 +276,11 @@ function clerkHost(value) {
   return isHostName(host) ? host : null
 }
 
-/** The vendor whose live credential `value` looks like, or null. */
-function liveVendor(value) {
+/**
+ * The vendor whose live credential `value` looks like, or null (also refuses a live key typed at `kovo lab vendor`).
+ * @param {string} value @returns {string | null}
+ */
+export function liveVendor(value) {
   const clerk = clerkHost(value)
   if (clerk !== null) return isPublicDnsShape(clerk) ? `Clerk (${clerk})` : null
   for (const { vendor, prefixes, body } of LIVE_KEY_PREFIXES) {

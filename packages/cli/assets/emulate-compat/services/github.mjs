@@ -12,6 +12,27 @@ import { isObject, replaceJson, successJson } from '../fix-json.mjs'
 
 export const service = 'github'
 
+/**
+ * What a lab's `.kovo/lab.json` `vendors.github.uses` can list, and whether each feature works through this layer
+ * (`docs/emulate-compat.md`, "With Kovo layer"); `other` is any call this list does not name. GitHub has no
+ * test-mode keys, so `testKey` is null.
+ */
+export const vendor = {
+  label: 'GitHub',
+  host: 'api.github.com',
+  testKey: null,
+  features: [
+    { id: 'users', fake: 'works' },
+    { id: 'repos', fake: 'works' },
+    { id: 'issues', fake: 'works' },
+    { id: 'pulls', fake: 'works' },
+    { id: 'orgs', fake: 'works' },
+    { id: 'webhooks', fake: 'works' },
+    { id: 'oauth', fake: 'works' },
+    { id: 'other', fake: 'lacks', gap: 'not checked against the fake' },
+  ],
+}
+
 const TOKEN_PATH = '/login/oauth/access_token'
 const isTokenExchange = req => req.method === 'POST' && req.url.pathname === TOKEN_PATH
 

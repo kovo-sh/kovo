@@ -14,6 +14,32 @@ import { isObject, mediaType, replaceJson, successJson } from '../fix-json.mjs'
 export const service = 'stripe'
 
 /**
+ * What a lab's `.kovo/lab.json` `vendors.stripe.uses` can list, and whether each feature works through this layer
+ * (`docs/emulate-compat.md`, "With Kovo layer"). `kovo lab boot` fakes Stripe without asking when every listed feature
+ * works; `other` is any call this list does not name. `testKey`: the variable and documented prefixes of a test key.
+ */
+export const vendor = {
+  label: 'Stripe',
+  host: 'api.stripe.com',
+  testKey: { env: 'STRIPE_SECRET_KEY', prefixes: ['sk_test_', 'rk_test_'] },
+  features: [
+    { id: 'customers', fake: 'works' },
+    { id: 'payment_intents', fake: 'works' },
+    { id: 'checkout_sessions', fake: 'works' },
+    { id: 'one_time_prices', fake: 'works' },
+    { id: 'expand', fake: 'works' },
+    { id: 'customer_search', fake: 'lacks', gap: 'no GET /v1/customers/search' },
+    { id: 'recurring_prices', fake: 'lacks', gap: 'prices lose their recurring interval' },
+    { id: 'subscriptions', fake: 'lacks', gap: 'no /v1/subscriptions' },
+    { id: 'billing_portal', fake: 'lacks', gap: 'no POST /v1/billing_portal/sessions' },
+    { id: 'invoices', fake: 'lacks', gap: 'no GET /v1/invoices' },
+    { id: 'webhooks', fake: 'lacks', gap: 'no webhook endpoints; events fail stripe.webhooks.constructEvent' },
+    { id: 'test_clocks', fake: 'lacks', gap: 'no /v1/test_helpers/test_clocks' },
+    { id: 'other', fake: 'lacks', gap: 'not checked against the fake' },
+  ],
+}
+
+/**
  * Stripe ids name their resource in the prefix (`cus_...`); the retrieve path for each one Emulate serves.
  * @type {ReadonlyMap<string, string>}
  */

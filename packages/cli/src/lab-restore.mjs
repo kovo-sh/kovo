@@ -26,6 +26,7 @@ import {
 } from './lab-boot.mjs'
 import { runtimeEgressReport } from './lab-egress.mjs'
 import { readLabManifest, readLabSecrets, scrubLabSecrets } from './lab-repo-config.mjs'
+import { settleLabVendors } from './lab-vendors.mjs'
 
 /**
  * @typedef {import('./lab-network.mjs').LabEngine} LabEngine
@@ -102,15 +103,20 @@ export async function labRestore(ctx, input) {
   const manifest = readLabManifest(input.repo)
   if (manifest.kind === 'invalid')
     return { kind: 'failed', stage: 'validate', fixBy: 'compose_file', services: [], hint: manifest.reason, blockedHosts: [] }
-  const result = await restoreLab(ctx, input, manifest.externalServices)
+  const vendors = await settleLabVendors(input.repo)
+  if (vendors.kind === 'invalid')
+    return { kind: 'failed', stage: 'validate', fixBy: 'compose_file', services: [], hint: vendors.reason, blockedHosts: [] }
+  if (vendors.kind === 'ask') return { kind: 'vendor_choice', reason: vendors.reason, questions: vendors.questions }
+  const result = await restoreLab(ctx, input, manifest.externalServices, vendors.vendors)
   return scrubLabSecrets(result, readLabSecrets(input.repo))
 }
 
 /**
  * @param {Clock} ctx @param {LabRestoreInput} input
- * @param {import('./lab-repo-config.mjs').ExternalService[]} externalServices @returns {Promise<LabBootResult>}
+ * @param {import('./lab-repo-config.mjs').ExternalService[]} externalServices
+ * @param {import('./lab-vendors.mjs').VendorReport[]} vendors @returns {Promise<LabBootResult>}
  */
-async function restoreLab(ctx, input, externalServices) {
+async function restoreLab(ctx, input, externalServices, vendors) {
   const { engine } = input
   const project = labProjectName(input.repo)
   const record = readLabRecord(input.home, project)
@@ -159,5 +165,6 @@ async function restoreLab(ctx, input, externalServices) {
   // Committed vendor-key warnings belong to `kovo lab boot`, which reads the repo; a restart reuses the booted lab. The
   // restored lab runs the egress gate the boot recorded in its override.
   const { blockedHosts, warnings } = await runtimeEgressReport(lab)
-  return { kind: 'ready', origin: record.origin, projectId: record.projectId, services, externalServices, warnings, blockedHosts }
+  const { origin, projectId } = record
+  return { kind: 'ready', origin, projectId, services, externalServices, warnings, blockedHosts, vendors }
 }
