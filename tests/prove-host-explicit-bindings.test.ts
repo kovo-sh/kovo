@@ -377,7 +377,7 @@ describe('behavioral RBAC privilege order (no role-name cutoff)', () => {
   })
   const witness = (owner: string, member: string): LiveDynamicDenialWitness =>
     ({
-      kind: 'route_denial',
+      kind: 'operation_denial',
       origin: 'http://o',
       method: 'POST',
       pathAndQuery: '/api/x',
