@@ -1,5 +1,5 @@
 /**
- * DEAD-WITNESS-FIELDS (DJ-PROCESS-V4 stream 2): three parser-only bug classes over non-test `src/server/**` sources
+ * DEAD-WITNESS-FIELDS (DJ-PROCESS-V4 stream 2, V7 stream 2): four parser-only bug classes over non-test `src/server/**` sources
  * (detectors: `scripts/lib/dead-witness-field-check.mts`, read through the shared ctx; no TypeChecker program):
  *
  *   - DEAD_WITNESS_FIELD: an exported `*Witness*` / `*Custody*` function returns an object-literal property that no
@@ -11,6 +11,9 @@
  *     Under `src/server/kernel/**` it also flags an optional member of a `*Arm` / `*Input` / `*Context` interface or
  *     type literal typed as a sealed graph/view/ledger/custody fact (`EvidenceFactGraph`, `FactGraph`, `*Ledger`,
  *     `*View`, `*Custody*`): the kernel must not silently skip a proof leg when the host forgot to seal it.
+ *   - HOLLOW_BRANCH_WRAPPER: an exported `*Witness*` / `*Custody*` / `*Manifest*` function whose top-level
+ *     `if/else`, `if (c) return A; return B` tail or `switch` returns one identical non-literal expression from every
+ *     branch: a branch that looks like a decision but witnesses nothing.
  *
  * LEGACY_DEBT pins the hits on main when the rule landed by line-free fingerprint (shrink-only, in-module, never a
  * baseline JSON): an unpinned hit fails; a pin whose file still exists but whose hit is gone fails until the pin is
@@ -195,6 +198,10 @@ const CLEAN: FixtureFiles = {
   'src/server/kernel/oracles/anon-replay.ts':
     "import type { EvidenceFactGraph } from '../fact-graph/types.ts'\n" +
     'export interface AnonReplayArm {\n  readonly graph: EvidenceFactGraph\n  readonly note?: string\n}\n',
+  // Branches that witness distinct facts; identical literal returns are not hollow wrappers.
+  'src/server/verify/run-manifest.ts':
+    'export function runManifestOf(live: boolean, a: string, b: string) {\n  if (live) {\n    return a\n  } else {\n' +
+    '    return b\n  }\n}\nexport const isCustodyOpen = (k: string) => {\n  if (k) return true\n  return true\n}\n',
   // Test files are out of scope.
   'src/server/core/ports/probe-port.test.ts':
     'export interface FakeDeps {\n  onTick?: () => void\n}\n',
@@ -205,7 +212,8 @@ export const invariant: RepoInvariant = {
   description:
     'src/server: no unread *Witness*/*Custody* return property, no widened comparison against a literal outside ' +
     'its closed union, no optional function/Map/Set/mutable-record member on a *State/*Deps/*Port seam, no ' +
-    'optional sealed graph/view/ledger/custody member on a src/server/kernel *Arm/*Input/*Context',
+    'optional sealed graph/view/ledger/custody member on a src/server/kernel *Arm/*Input/*Context, no ' +
+    '*Witness*/*Custody*/*Manifest* branch returning one identical expression from every arm',
   check,
   fixtures: {
     clean: CLEAN,
@@ -221,6 +229,9 @@ export const invariant: RepoInvariant = {
       'src/server/kernel/oracles/anon-replay.ts':
         "import type { EvidenceFactGraph } from '../fact-graph/types.ts'\n" +
         'export interface AnonReplayArm {\n  readonly graph?: EvidenceFactGraph\n  readonly note?: string\n}\n',
+      'src/server/verify/run-manifest.ts':
+        'export function runManifestOf(live: boolean, a: string, b: string) {\n  if (live) {\n    return a /* live */\n' +
+        '  } else {\n    return a\n  }\n}\n',
     },
   },
 }
