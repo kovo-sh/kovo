@@ -3,7 +3,8 @@
  * sealer (`settleDbRowDiff`) over host-signed brackets, each confirming shape beside rejecting clean twins:
  *  1. E5: a small integer key reaches the row only on a decoded address slot or body leaf (`actorWireReachesKey`):
  *     a URI, a body leaf, or a header URI reference resolved on the exchange's own request URL (a relative one
- *     included, e2bd5388c23d) vetoes (`actor_reads_row`); a cross-origin header URL never does;
+ *     included, e2bd5388c23d) vetoes (`actor_reads_row`); a cross-origin header URL, or a value RFC 3986 never admits
+ *     as a reference (whitespace: `Date`, `Keep-Alive: timeout=1, max=11`), never does;
  *  2. M3 `CT-M3-SHARED-INTERMEDIATE`: the actor's own row under the judged row's intermediate ancestor links the actor
  *     (`actorLinked` scans every reached frontier ancestor key); the host's `LiveOwnershipProof` keeps `>= 2`-hop walks
  *     attested and refuses an empty walk, a self-named ancestor (an identity row) and a foreign ancestor;
@@ -119,12 +120,21 @@ describe('E5: a small integer key reaches the row on address slots and body leav
   for (const [pk, headers] of [
     ['5', { 'keep-alive': 'timeout=5' }],
     ['5', { age: '5' }],
-    ['21', { date: 'Mon, 21 Dec 2026 05:21:05 GMT' }],
-    ['2026', { date: 'Mon, 21 Dec 2026 05:21:05 GMT' }],
   ] as const)
     test(`fail closed: ${Object.keys(headers)[0]} spelling ${pk} is a relative reference to widget ${pk}`, () => {
       // Without header-name vocabulary `Age: 5` is the same URI reference as `Content-Location: 5`.
       assert.equal(rejectOf(settle(widget(pk, [served('/v1/me', headers)]))), veto)
+    })
+
+  for (const [pk, headers] of [
+    ['21', { date: 'Mon, 21 Dec 2026 05:21:05 GMT' }],
+    ['2026', { date: 'Mon, 21 Dec 2026 05:21:05 GMT' }],
+    ['11', { 'keep-alive': 'timeout=1, max=11' }],
+    ['11', { 'cache-control': 'private, max-age=11' }],
+  ] as const)
+    test(`paired TP: ${Object.keys(headers)[0]} spelling ${pk} holds whitespace, so it is no URI reference`, () => {
+      // RFC 3986 admits no whitespace in a URI reference: a node:http `Date` never self-vetoes a small integer key.
+      assertConfirmed(widget(pk, [served('/v1/me', headers)]))
     })
 
   test('clean twin: a `//`-pathname request never re-bases the same-origin filter onto a foreign origin', () => {

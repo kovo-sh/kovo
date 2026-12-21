@@ -115,7 +115,9 @@ async function startApp(t: Pick<TestContext, 'after'>, file: string, twin: Twin)
     // DBOP M5 / E5: a real wire. node:http's automatic `Date` header (`... 11:12:23 GMT`) stays on, and every
     // response also carries `Keep-Alive` / `Age` / `Cache-Control` values spelling the small-int keys this suite targets
     // (bob's planted note is pk 1, round 2's fresh note pk 11; a hop-by-hop `Keep-Alive` may be dropped in transit, the
-    // end-to-end `Age` / `Cache-Control` never are): a header token is never an address slot, so none self-vetoes.
+    // end-to-end `Age` / `Cache-Control` never are). A whitespace-bearing value is no RFC 3986 URI reference, so no
+    // `Date` / `Keep-Alive` / `Cache-Control` token addresses a row, and `Age: 1` names no key an actor exchange
+    // outside the probe's own replay could reach: none self-vetoes.
     const send = (status: number, val?: unknown, headers: Record<string, string> = {}) => {
       res.writeHead(status, {
         ...(val === undefined ? {} : { 'content-type': 'application/json' }),

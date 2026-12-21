@@ -8,9 +8,12 @@
  *    value spells, each URI reference (an RFC 8288 `<uri-reference>`, else the whole value) resolved against the
  *    exchange's own request URL and kept when same-origin. A relative reference addresses too (`Content-Location: 5`,
  *    `Location: ../notes/5`), and without header-name vocabulary `Age: 5` or `Keep-Alive: timeout=5` is the same
- *    relative reference, so it counts (fail closed). Only a cross-origin absolute URL names no row of this app; a
- *    reference that never resolves keeps its raw spelling. Cookies and `Set-Cookie` are the sender's credential, never
- *    an address.
+ *    relative reference, so it counts (fail closed). RFC 3986 grammar alone narrows it: a URI reference never holds
+ *    whitespace or a control character, so a value spelling one (`Date: Mon, 21 Dec 2026 05:21:05 GMT`,
+ *    `Keep-Alive: timeout=1, max=11`, `Cache-Control: private, max-age=11`) is no reference, read as its whole field
+ *    value (never the codec's `scheme params` remainder past the first space). Only a cross-origin
+ *    absolute URL names no row of this app; a reference that never resolves keeps its raw spelling. Cookies and
+ *    `Set-Cookie` are the sender's credential, never an address.
  * Fail closed: a side that is not whole reaches every key.
  */
 import type { CustodyArm } from '../support/typed-outcome.ts'
@@ -56,6 +59,15 @@ function headerReferences(value: string): readonly string[] {
   return refs
 }
 
+/** RFC 3986 admits no whitespace or control character (US-ASCII `0x00`-`0x20`, `0x7F`) in a URI reference. */
+function uriReferenceSyntax(ref: string): boolean {
+  for (let i = 0; i < ref.length; i++) {
+    const c = ref.charCodeAt(i)
+    if (c <= 0x20 || c === 0x7f) return false
+  }
+  return true
+}
+
 /** The raw and percent-decoded spellings of `parts`. */
 const spellings = (parts: readonly string[]): readonly string[] => [
   ...parts,
@@ -64,12 +76,14 @@ const spellings = (parts: readonly string[]): readonly string[] => [
 
 /**
  * The decoded path and query of every same-origin request target a header value spells: each URI reference resolved
- * against `request` (the exchange's own request URL), a cross-origin one dropped. A reference that does not resolve,
+ * against `request` (the exchange's own request URL), a cross-origin one dropped, and none for a spelling RFC 3986
+ * never admits as a reference (`uriReferenceSyntax`). A reference that does not resolve,
  * or any reference when the request URL does not parse, keeps its raw spelling (fail closed), bar an absolute URL with
  * an opaque origin (`mailto:`, `data:`), which no request targets.
  */
 function headerTargets(value: string, request: URL | null): readonly string[] {
   return headerReferences(value).flatMap(ref => {
+    if (!uriReferenceSyntax(ref)) return []
     const u = request === null ? URL.parse(ref) : URL.parse(ref, request)
     if (u === null) return spellings([ref])
     if (request === null ? u.origin === 'null' : u.origin !== request.origin) return []
@@ -88,14 +102,33 @@ function requestUrlOf(arm: CustodyArm): URL | null {
   return request !== null && request.origin === origin!.origin ? request : null
 }
 
-/** The readings of `v` through which it may address an object (module doc). */
-function addressReadings(v: WirePlaneValue, request: URL | null): readonly string[] {
+/**
+ * The whole field value of header reading `v` on `arm` (`v.value` itself when the fact records no such field, e.g. a
+ * `Set-Cookie` attribute). A header reference is spelled by its whole field value: the codec's second reading past
+ * the first space (RFC 9110 §11.4 `scheme params`) is a credential reading, never an address
+ * (`Keep-Alive: timeout=1, max=11` never addresses through `max=11`).
+ */
+function headerFieldOf(arm: CustodyArm, v: WirePlaneValue): string {
+  const fields = v.plane === 'request_header' ? arm.fact.requestHeaders : arm.fact.responseHeaders
+  return (
+    (fields !== null && fields !== undefined && Object.hasOwn(fields, v.key)
+      ? fields[v.key]
+      : undefined) ?? v.value
+  )
+}
+
+/** The readings of `v` on `arm` through which it may address an object (module doc). */
+function addressReadings(
+  arm: CustodyArm,
+  v: WirePlaneValue,
+  request: URL | null,
+): readonly string[] {
   const reach = reachOf(v.plane)
   switch (reach) {
     case 'leaf':
       return [v.value]
     case 'header':
-      return headerTargets(v.value, request)
+      return headerTargets(headerFieldOf(arm, v), request)
     case 'credential':
       return []
     default: {
@@ -111,7 +144,7 @@ export function smallIntAddressLeafMatches(arm: CustodyArm, pk: string): boolean
   if (w === null) return true
   const request = requestUrlOf(arm)
   return [...w.request, ...w.response].some(v =>
-    addressReadings(v, request).some(r => carriesToken(r, pk)),
+    addressReadings(arm, v, request).some(r => carriesToken(r, pk)),
   )
 }
 
