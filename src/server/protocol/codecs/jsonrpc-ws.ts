@@ -36,6 +36,7 @@ import {
   worstOutcome,
 } from './rest.ts'
 import { decodeWsArrayReplyFrame, wsArrayFrameArgs } from './ws-array-frame.ts'
+import { wsFrameEnvelopeFailure } from './ws-frame-outcome.ts'
 
 const MAX_BATCH = 32
 const METHOD_RE = /^[A-Za-z_][\w.:/-]{0,127}$/
@@ -506,6 +507,15 @@ const WS_TUPLE_MEMBERS = Object.freeze({
 function decodeWsReplyFrame(frame: unknown): CodecResponseDecode {
   if (Array.isArray(frame)) return decodeWsArrayReplyFrame(frame, WS_TUPLE_MEMBERS)
   if (!isRecord(frame)) return { outcome: 'error', hasSubstantiveData: false }
+  // A bare record reply reads as a top-level error envelope exactly as the same record as a tuple member does.
+  const env = wsFrameEnvelopeFailure(frame)
+  if (env) {
+    return {
+      outcome: env.outcome,
+      ...(env.outcome === 'denied' ? { denialReason: env.denialReason ?? 'ws_error' } : {}),
+      hasSubstantiveData: false,
+    }
+  }
   const type = frameType(frame) ?? ''
   // A frame type spelling an auth-denial table key (`SESSION_EXPIRED`, `error:unauthorized`) or a generic failure token
   // is an error frame; the denial kind is read off the code table, never an English rewrite of the type.
