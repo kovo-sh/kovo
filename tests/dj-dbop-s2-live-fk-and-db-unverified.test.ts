@@ -6,8 +6,9 @@
  *   - `classifyRowWithFrontier`: owner custody through the live FK walk, the grant frontier (a share row to an
  *     outsider, the owner FK ancestor), a site-wide row with no owner FK, an absent row, and a frontier past the
  *     registered `DB_ROW_SNAPSHOT_MAX_ROWS` ceiling (`truncated`, fail closed);
- *   - the bound port: an unreadable sibling database refuses every capture AND every locate as `database_unverified`
- *     (CE-5); a duplicate canary copy refuses the locate as `row_ambiguous` (CE-12); one copy names the row.
+ *   - the bound port: an unreadable sibling database refuses a capture AND a locate no verified database answers as
+ *     `database_unverified` (CE-5, per-database since PULSE13 S3); a duplicate canary copy refuses the locate as
+ *     `row_ambiguous` (CE-12); one copy names the row.
  * Synthetic names only (`notes`, `alice` / `bob` / `carol`).
  */
 import assert from 'node:assert/strict'
@@ -218,16 +219,19 @@ describe('classifyRowWithFrontier', () => {
 })
 
 describe('bound lab DB snapshot port', () => {
-  it('CE-5: an unreadable sibling database refuses capture and locate as database_unverified', async () => {
+  it('CE-5: an unreadable sibling database refuses reads no verified database answers as database_unverified', async () => {
     const junk = join(dir, `sidecar-${++seq}.sqlite`)
     writeFileSync(junk, 'not a database')
     const port = boundPort([conn(seedDb()), conn(junk, 'lab-sidecar')])
     const ctx = { personas: PERSONAS }
-    const cap = await port.capture([{ table: 'notes', pk: '1', owner: BOB }], ctx, signal())
+    const cap = await port.capture([{ table: 'invoices', pk: '1', owner: BOB }], ctx, signal())
     assert.equal(cap.capture.kind, 'refused')
     assert.match(JSON.stringify(cap.capture), /database_unverified/)
-    const loc = await port.locate([{ owner: 'bob', plaintext: M.bob }], ctx, signal())
+    const loc = await port.locate([{ owner: 'bob', plaintext: marker() }], ctx, signal())
     assert.deepEqual(loc, [{ kind: 'refused', reason: 'database_unverified' }])
+    assert.deepEqual(await port.locate([{ owner: 'bob', plaintext: M.bob }], ctx, signal()), [
+      { kind: 'row', table: 'notes', pk: '1' },
+    ])
   })
 
   it('locates a single canary copy, and refuses a duplicate copy as row_ambiguous (CE-12)', async () => {

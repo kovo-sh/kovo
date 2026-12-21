@@ -19,7 +19,10 @@
  *     its declared tenant `G` resolves a unique tenant-exclusive root of `T`: >= 2 personas of `G` hold `T` rows, the
  *     rows ALL of them hold are exactly one row `r_G`, and no row any of them holds (`r_G` or a personal one) is held by
  *     a persona outside `G`; each multi-row persona of `G` then anchors `r_G` (a team workspace beside personal ones). A
- *     lone persona (or a tenant-less one) never resolves this way: no intersection witness, it stays `shared`;
+ *     lone persona (or a tenant-less one) never resolves this way: no intersection witness, it stays `shared`; or
+ *     unless its rows split into ONE row no other tenant holds beside shared non-partitioning role rows that personas
+ *     of other tenants also hold, free-standing (no declared parent cell) and no persona's root (`roleGroupAnchors`):
+ *     the exclusive row anchors it;
  *   - the walk costs two batched engine reads (identity cells, hop-1 membership rows) plus one per hop depth.
  */
 import type {
@@ -256,6 +259,10 @@ function classify(
       intersected.add(`${at}\u0000${table}`)
     }
   }
+  for (const [at, root] of roleGroupAnchors(graph, resolved, reached, roots, proven)) {
+    roots[at]!.push(root)
+    intersected.add(`${at}\u0000${root.table}`)
+  }
   /** `at`'s rows of `table` all name its one promoted row of another proven root table; no other tenant holds any. */
   const nested = (at: number, table: string, own: Reach['rows']): boolean => {
     const tenant = tenantKey(resolved[at]!.persona)
@@ -282,6 +289,72 @@ function classify(
     return rootTable === undefined
       ? { kind: 'roots', roots: roots[at]! }
       : { kind: 'shared', rootTable }
+  })
+}
+
+/**
+ * Multi-row holders of proven root tables beside shared non-partitioning role rows (`[persona index, root row]`): a
+ * persona of a declared tenant, not yet anchored in a proven table `T`, whose `T` rows split into exactly ONE row no
+ * persona of another tenant key holds, and >= 1 role row a persona of another tenant key also holds. A role row must
+ * be free-standing (every declared parent FK cell NULL: it nests under no tenant) and no persona's root, and the
+ * exclusive row must name no root of another tenant's persona (both checked against every root and every candidate
+ * anchor, so a candidate only ever narrows another). The exclusive row follows the promotion rule: hop 1, or >= 2
+ * personas of the declared tenant hold it. Two exclusive rows, none, or a role row nested under (or itself) a root
+ * stay `shared` (fail closed); a role row is never anchored, so nothing is planted under it.
+ */
+function roleGroupAnchors(
+  graph: DbSchemaGraph,
+  resolved: readonly TenantRootWalkInput[],
+  reached: readonly ReadonlyMap<string, Reach>[],
+  roots: readonly (readonly DbRowRef[])[],
+  proven: readonly string[],
+): [number, DbRowRef][] {
+  const candidates: { at: number; root: DbRowRef; role: string[] }[] = []
+  for (const table of proven)
+    for (const [at, { persona }] of resolved.entries()) {
+      const own = reached[at]!.get(table)
+      if (persona.tenant === null || own === undefined || own.rows.size < 2) continue
+      if (roots[at]!.some(r => r.table === table)) continue
+      const tenant = tenantKey(persona)
+      const holders = (pk: string): number[] =>
+        resolved.flatMap((_, other) =>
+          reached[other]!.get(table)?.rows.has(pk) === true ? [other] : [],
+        )
+      const crossTenant = (pk: string): boolean =>
+        holders(pk).some(other => tenantKey(resolved[other]!.persona) !== tenant)
+      const pks = [...own.rows.keys()]
+      const [exclusive, ...more] = pks.filter(pk => !crossTenant(pk))
+      if (exclusive === undefined || more.length > 0) continue
+      const witnesses = holders(exclusive).filter(other => resolved[other]!.persona.tenant !== null)
+      if (own.depth === 1 || witnesses.length >= 2)
+        candidates.push({ at, root: { table, pk: exclusive }, role: pks.filter(crossTenant) })
+    }
+  const anchored = resolved.map((_, at) => [
+    ...roots[at]!,
+    ...candidates.flatMap(c => (c.at === at ? [c.root] : [])),
+  ])
+  const rowKey = (r: DbRowRef): string => JSON.stringify([r.table, r.pk])
+  const cellsOf = (at: number, r: DbRowRef) => reached[at]!.get(r.table)?.rows.get(r.pk)
+  /** Rows the declared parent FK cells of `at`'s reached row `r` name (`keyed`: the FK targets the parent's PK). */
+  const parentsOf = (at: number, r: DbRowRef): (DbRowRef & { readonly keyed: boolean })[] =>
+    (graph.tables.get(r.table)?.foreignKeys ?? []).flatMap(fk => {
+      const value = cellsOf(at, r)?.get(fk.column)
+      if (value === null || value === undefined) return []
+      const keyed = fk.refColumn === singlePk(graph.tables.get(fk.refTable))
+      return [{ table: fk.refTable, pk: value, keyed }]
+    })
+  return candidates.flatMap(({ at, root, role }): [number, DbRowRef][] => {
+    const tenant = tenantKey(resolved[at]!.persona)
+    const anyRoot = new Set(anchored.flat().map(rowKey))
+    const foreignRoot = new Set(
+      anchored.flatMap((rs, other) =>
+        tenantKey(resolved[other]!.persona) === tenant ? [] : rs.map(rowKey),
+      ),
+    )
+    const roleRows = role.map(pk => ({ table: root.table, pk }))
+    if (roleRows.some(r => anyRoot.has(rowKey(r)) || parentsOf(at, r).length > 0)) return []
+    if (parentsOf(at, root).some(p => !p.keyed || foreignRoot.has(rowKey(p)))) return []
+    return [[at, root]]
   })
 }
 
