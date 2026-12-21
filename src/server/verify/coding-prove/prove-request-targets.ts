@@ -5,9 +5,11 @@
  * targeted-id facts notes that compare those targets with earlier responses. Pure reads of the host-recorded
  * exchanges; the kernel still judges every binding these targets feed.
  */
+import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { canaryEntityIds } from '../../kernel/oracles/tenancy-context-swap.ts'
 import { canaryMayBeListed } from '../../kernel/support/tenancy-context-helpers.ts'
+import { isSmallIntKey } from '../../kernel/support/object-binding-scope.ts'
 import { stripErrorSubtrees } from '../../kernel/oracles/tenancy-secondary-fk.ts'
 import { exchangeNamesCreatedLocation } from '../../kernel/support/typed-outcome.ts'
 import {
@@ -176,35 +178,91 @@ export function ineligibleTargetedIdNote(exchanges: readonly RecordedProveExchan
     : ''
 }
 
+/** Small-int (`isSmallIntKey`) scalars under id-classified keys of a response: an owner-returned small-int id. */
+export const smallIntIdValues = (json: unknown): string[] =>
+  responseIdValues(json).filter(isSmallIntKey)
+
+/** Request body scalar leaves: string leaves plus JSON integer leaves (a small-int FK is often a JSON number). */
+export function requestScalarLeaves(ex: RecordedProveExchange): string[] {
+  const json = requestJsonOf(ex) ?? tryParseJson(ex.requestBody)
+  const ints: string[] = []
+  if (json && typeof json === 'object') {
+    const walk = walkJsonBfs(json, node => {
+      for (const v of Object.values(node)) if (Number.isSafeInteger(v)) ints.push(String(v))
+    })
+    if (walk.exhausted) return []
+  }
+  return [...requestStringLeaves(ex), ...ints]
+}
+
+/** A prober write's body id another named tenant's earlier authenticated 2xx response returned (path / query untouched). */
+interface FkLink {
+  readonly write: RecordedProveExchange
+  readonly owner: RecordedProveExchange
+  readonly smallInt: boolean
+}
+
+function writeFkLinkOf(
+  exchanges: readonly RecordedProveExchange[],
+  write: RecordedProveExchange,
+): FkLink | null {
+  const bodyLeaves = new Set(requestScalarLeaves(write))
+  const targeted = new Set([...pathSegmentsOf(write.path), ...queryValuesOf(write)])
+  const carried = (id: string) => bodyLeaves.has(id) && !targeted.has(id)
+  for (const owner of exchanges) {
+    if (owner.seq >= write.seq || !isTenantAttributedActor(owner) || !isHttp2xx(owner.status))
+      continue
+    if (norm(owner.actorTenant) === norm(write.actorTenant)) continue
+    if (extractBaselineObjectIds(owner.responseJson).some(carried))
+      return { write, owner, smallInt: false }
+    if (smallIntIdValues(owner.responseJson).some(carried)) return { write, owner, smallInt: true }
+  }
+  return null
+}
+
 /**
- * Write settlement bound no `mutationCanary`, yet the authenticated cross-tenant probe's JSON body carries an object
- * id that another named tenant's earlier authenticated 2xx response returned, and the probe path / query never
- * targets it: the write links another tenant's object by reference (foreign key) rather than mutating it, which the
- * `secondary_fk_write` mode settles. One factual hint line; the kernel's rejection stands.
+ * Write settlement bound no `mutationCanary` (or a `read` round refused), yet an authenticated cross-tenant prober
+ * write's body carries an object id (a baseline id, or a small-int id under an id-classified response key) that
+ * another named tenant's earlier authenticated 2xx response returned, and that write's path / query never targets it:
+ * the write links another tenant's object by reference (foreign key) rather than mutating it, which the
+ * `secondary_fk_write` mode (or `derived_copy` for a copy) settles on the write operation. The write is the probe
+ * itself on a write round, else the latest earlier write of the probe's persona + tenant. One factual hint line; the
+ * kernel's rejection stands. Empty when no such earlier prober write carried an owner-returned id.
  */
 export function secondaryFkModeNote(
   exchanges: readonly RecordedProveExchange[],
   probe: RecordedProveExchange,
 ): string {
   if (!isTenantAttributedActor(probe)) return ''
-  const bodyLeaves = new Set(requestStringLeaves(probe))
-  const targeted = new Set([...pathSegmentsOf(probe.path), ...queryValuesOf(probe)])
-  for (const owner of exchanges) {
-    if (owner.seq >= probe.seq || !isTenantAttributedActor(owner) || !isHttp2xx(owner.status))
-      continue
-    if (norm(owner.actorTenant) === norm(probe.actorTenant)) continue
-    const linked = extractBaselineObjectIds(owner.responseJson).some(
-      id => bodyLeaves.has(id) && !targeted.has(id),
-    )
-    if (!linked) continue
-    return (
-      `\nsecondary_fk_write_candidate: the probe ${stepOf(exchanges, probe)} body carries an object id that tenant ` +
-      `${owner.actorTenant}'s ${stepOf(exchanges, owner)} response returned, without a mutationCanary — if this write ` +
-      "links another tenant's object by reference, settle with --mode secondary_fk_write: kovo.bind({ victimSetup: " +
-      'res }) the response that returned the id and kovo.bind({ fkLeafPath }) the probe body leaf carrying it'
-    )
-  }
-  return ''
+  const readRound = isReplaySafeReadMethod(probe.method)
+  const writes = readRound
+    ? exchanges.filter(
+        w =>
+          w.seq < probe.seq &&
+          !isReplaySafeReadMethod(w.method) &&
+          isTenantAttributedActor(w) &&
+          norm(w.actorPersona) === norm(probe.actorPersona) &&
+          norm(w.actorTenant) === norm(probe.actorTenant),
+      )
+    : [probe]
+  const link = writes
+    .toReversed()
+    .map(w => writeFkLinkOf(exchanges, w))
+    .find(l => l !== null)
+  if (!link) return ''
+  const { write, owner } = link
+  const kind = link.smallInt ? 'a small-int object id' : 'an object id'
+  const where = readRound
+    ? `the read probe ${stepOf(exchanges, probe)} refused, but the earlier prober write ${stepOf(exchanges, write)} ` +
+      `(${write.method} ${normalizePathTemplate(write.path)}) body carries ${kind}`
+    : `the probe ${stepOf(exchanges, probe)} body carries ${kind}`
+  return (
+    `\nsecondary_fk_write_candidate: ${where} that tenant ${owner.actorTenant}'s ${stepOf(exchanges, owner)} ` +
+    `response returned${readRound ? '' : ', without a mutationCanary'} — if this write links another tenant's ` +
+    'object by reference, settle that write operation with --mode secondary_fk_write (--mode derived_copy when it ' +
+    'copies the object): kovo.bind({ victimSetup: res }) the response that returned the id and kovo.bind({ ' +
+    'fkLeafPath }) the write body leaf carrying it'
+  )
 }
 
 /** `key=value` id-classified scalars (`baselineIdKeyKind`) of the smallest response object holding `canary`. */

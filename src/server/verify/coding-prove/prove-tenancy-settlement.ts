@@ -62,7 +62,7 @@ import { isSeedVictimMint } from './prove-mint-formats.ts'
 import { ambiguousProbeTagRejection } from './prove-probe-tag.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import { rejectedSettlement } from './prove-terminal-evidence.ts'
-import { canaryReflectedNote } from './prove-request-targets.ts'
+import { canaryReflectedNote, secondaryFkModeNote } from './prove-request-targets.ts'
 import { priorRunGrantsOf, type ProveHostCore } from './prove-host-core.ts'
 import {
   inferPathTemplate,
@@ -369,10 +369,13 @@ async function settleTenancyCanary(
     const db = await settleBracketedDbRowDiff(core, state, probe, pathTemplate, mode)
     if (db?.kind === 'settled') return db.result
   }
+  // A refused read round whose prober earlier wrote an owner-returned id gets the write-operation FK steer.
   const stray =
-    result.confirmed || mode === 'read' || mutationMint
+    result.confirmed || mutationMint
       ? ''
-      : strayMutationCanaryNote(state.canaries, state.exchanges, probe, ownerTenant)
+      : mode === 'read'
+        ? secondaryFkModeNote(state.exchanges, probe)
+        : strayMutationCanaryNote(state.canaries, state.exchanges, probe, ownerTenant)
   const anchorDiag = verdict.rejectedBy
     ? TENANCY_ANCHOR_DIAG_COUNTERS.get(verdict.rejectedBy)
     : undefined
