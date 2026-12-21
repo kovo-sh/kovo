@@ -291,7 +291,7 @@ describe('fast-test warm executor', { concurrency: true }, () => {
     symlinkSync(join(REPO_ROOT, 'node_modules'), join(root, 'node_modules'), 'dir')
     writeFileSync(
       join(testsDir, 'pure.test.ts'),
-      `${HEAD}test('pure', () => { assert.equal(1, 1) })\n`,
+      `${HEAD}test('pure', () => { assert.deepEqual([${PENV}.KOVO_FAST_TEST_JOBS, ${PENV}.KOVO_TEST_CONCURRENCY], ['1', '1']) })\n`,
     )
     writeFileSync(
       join(testsDir, 'lab.test.ts'),
@@ -308,7 +308,7 @@ describe('fast-test warm executor', { concurrency: true }, () => {
     )
     writeFileSync(
       join(testsDir, 'pinned.test.ts'),
-      `// ${HDR}: pinned to its own process\n${HEAD}test('p', () => {})\n`,
+      `// ${HDR}: pinned to its own process\n${HEAD}test('p', () => { assert.deepEqual([${PENV}.KOVO_FAST_TEST_JOBS, ${PENV}.KOVO_TEST_CONCURRENCY], ['1', '1']) })\n`,
     )
     const q = join(dir, 'QUARANTINE.json')
     writeFileSync(q, JSON.stringify({ version: 2, maxQuarantinedCases: 0, entries: [] }))
@@ -334,6 +334,9 @@ describe('fast-test warm executor', { concurrency: true }, () => {
           KOVO_FAST_TEST_COMPILE_CACHE: '0',
           KOVO_NO_FLAKE_RETRY: '1',
           KOVO_CACHE_DIR: join(dir, 'kovo-cache'),
+          // Nested parallel work inside a test child sizes to its slot weight (1 here), never the parent's budget.
+          KOVO_FAST_TEST_JOBS: '7',
+          KOVO_TEST_CONCURRENCY: '7',
         },
         signal: t.signal,
       },
