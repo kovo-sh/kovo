@@ -86,7 +86,8 @@ export function acquirePidLock(
       // Our pid, but a foreign recorded owner (a reboot / pid wrap left the dead holder's identity): every other
       // claimant would judge this claim dead and reclaim it, so restamp it with our identity under the guard first.
       if (sameOwner(pid, holder.owner)) return true
-      if (replaceLockIf(paths.pidFile, cur => staleSelf(parseHolder(cur.text)), claimText(pid))) return true
+      if (replaceLockIf(paths.pidFile, cur => staleSelf(parseHolder(cur.text)), claimText(pid)))
+        return true
       continue
     }
     if (live(holder)) return false

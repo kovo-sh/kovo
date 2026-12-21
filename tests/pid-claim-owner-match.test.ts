@@ -20,7 +20,11 @@ function scratch(t: TestContext): { stateDir: string; pidFile: string } {
 /** Our pid recorded with a dead holder's identity: another boot and another start time. */
 const foreignOwner = (): BootIdentity => {
   const id = bootIdentity(process.pid)
-  return { ...id, bootId: `${id.bootId ?? 'boot'}-previous`, pidStart: `${Number(id.pidStart) + 1}` }
+  return {
+    ...id,
+    bootId: `${id.bootId ?? 'boot'}-previous`,
+    pidStart: `${Number(id.pidStart) + 1}`,
+  }
 }
 
 const recorded = (pidFile: string) =>
@@ -29,7 +33,11 @@ const recorded = (pidFile: string) =>
 test('a claim holding our pid with a foreign boot identity is restamped with ours on acquire', t => {
   const paths = scratch(t)
   writeFileSync(paths.pidFile, `${JSON.stringify({ pid: process.pid, owner: foreignOwner() })}\n`)
-  assert.equal(readLivePidLockHolder(paths.pidFile), null, 'precondition: others read the stale claim as dead')
+  assert.equal(
+    readLivePidLockHolder(paths.pidFile),
+    null,
+    'precondition: others read the stale claim as dead',
+  )
 
   assert.equal(acquirePidLock(paths), true)
   const rec = recorded(paths.pidFile)
