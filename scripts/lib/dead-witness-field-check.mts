@@ -8,7 +8,11 @@
  *    file-unique identifier or call whose declared type is a closed string-literal union that omits `'lit'`.
  *  - HOLLOW_BRANCH_WRAPPER: an exported `*Witness*` / `*Custody*` / `*Manifest*` function whose top-level
  *    `if/else`, `if (c) return A; return B` tail or `switch` (with `default`, no fallthrough) returns the same
- *    non-literal expression from every branch (printer-normalized text): the branch decides nothing.
+ *    non-literal expression from every branch (printer-normalized text): the branch decides nothing. It also flags
+ *    an exported `*TacticTable*` / `*BrokerTable*` / `*DispatchTable*` factory whose every returned table (object
+ *    literal or `new Map([[k, v], ..])`) maps every entry, through local `const`s and `?:` arms, to a static refusal
+ *    record (`{ kind: 'declined' | 'unsupported' | 'unavailable' | 'noop', ..literal fields }`): a dispatch table
+ *    that can never dispatch. Any opaque entry (call, spread, parameter, callback) counts as live (no false positive).
  *  (OPTIONAL_CONTROL_FIELD lives in the plugin itself.)
  */
 import ts from 'typescript-v6'
@@ -38,6 +42,7 @@ export interface SourceView {
 
 const WITNESS_NAME = /Witness|Custody/
 const HOLLOW_NAME = /Witness|Custody|Manifest/
+const TABLE_NAME = /TacticTable|BrokerTable|DispatchTable/
 const K = ts.SyntaxKind
 const EQUALITY = new Set([K.EqualsEqualsEqualsToken, K.ExclamationEqualsEqualsToken])
 
@@ -388,6 +393,125 @@ function hollowBranchWrappers(rel: string, sf: ts.SourceFile): DeadWitnessFindin
   return out
 }
 
+/** The `kind` tags of a record that refuses to dispatch (a table of only these can never run a broker). */
+const REFUSAL_KINDS: ReadonlySet<string> = new Set(['declined', 'unsupported', 'unavailable', 'noop'])
+
+const isStaticLiteral = (e: ts.Expression): boolean => {
+  const s = strip(e)
+  return (
+    ts.isStringLiteralLike(s) ||
+    ts.isNumericLiteral(s) ||
+    LITERAL_KINDS.has(s.kind) ||
+    (ts.isIdentifier(s) && s.text === 'undefined')
+  )
+}
+
+/** `{ kind: '<refusal>', ..only literal-valued fields }`: no callback, broker handle or computed value. */
+function isStaticRefusal(o: ts.ObjectLiteralExpression): boolean {
+  let refusal = false
+  for (const p of o.properties) {
+    if (!ts.isPropertyAssignment(p) || !isStaticLiteral(p.initializer)) return false
+    const v = strip(p.initializer)
+    if (nameText(p.name) === 'kind' && ts.isStringLiteralLike(v) && REFUSAL_KINDS.has(v.text))
+      refusal = true
+  }
+  return refusal
+}
+
+/** `const x = e` bindings among `statements` (the only aliases an entry value is resolved through). */
+function constsOf(statements: readonly ts.Statement[], into: Map<string, ts.Expression>): void {
+  for (const st of statements)
+    if (ts.isVariableStatement(st) && st.declarationList.flags & ts.NodeFlags.Const)
+      for (const d of st.declarationList.declarations)
+        if (ts.isIdentifier(d.name) && d.initializer) into.set(d.name.text, d.initializer)
+}
+
+/** Module-level then factory-body-level `const`s (a body binding shadows a module one of the same name). */
+function scopeConsts(sf: ts.SourceFile, body: ts.ConciseBody): ReadonlyMap<string, ts.Expression> {
+  const out = new Map<string, ts.Expression>()
+  constsOf(sf.statements, out)
+  if (ts.isBlock(body)) constsOf(body.statements, out)
+  return out
+}
+
+/** True when every value `e` can take (through `?:` arms and local `const`s) is a static refusal record. */
+function refusesOnly(
+  e: ts.Expression,
+  consts: ReadonlyMap<string, ts.Expression>,
+  seen: ReadonlySet<string>,
+): boolean {
+  const s = strip(e)
+  if (ts.isConditionalExpression(s))
+    return refusesOnly(s.whenTrue, consts, seen) && refusesOnly(s.whenFalse, consts, seen)
+  if (ts.isIdentifier(s)) {
+    const init = consts.get(s.text)
+    return init !== undefined && !seen.has(s.text) && refusesOnly(init, consts, new Set([...seen, s.text]))
+  }
+  return ts.isObjectLiteralExpression(s) && isStaticRefusal(s)
+}
+
+/** The entry values of a returned table (null: not a table literal, or an entry is not a plain key/value pair). */
+function tableEntries(e: ts.Expression): ts.Expression[] | null {
+  const s = strip(e)
+  if (ts.isObjectLiteralExpression(s)) {
+    const out: ts.Expression[] = []
+    for (const p of s.properties)
+      if (ts.isPropertyAssignment(p)) out.push(p.initializer)
+      else if (ts.isShorthandPropertyAssignment(p)) out.push(p.name)
+      else return null
+    return out
+  }
+  const arg = ts.isNewExpression(s) && ts.isIdentifier(s.expression) && s.expression.text === 'Map'
+    ? s.arguments?.[0]
+    : undefined
+  const list = arg && strip(arg)
+  if (list === undefined || !ts.isArrayLiteralExpression(list)) return null
+  const out: ts.Expression[] = []
+  for (const el of list.elements) {
+    const pair = strip(el as ts.Expression)
+    if (!ts.isArrayLiteralExpression(pair) || pair.elements.length !== 2) return null
+    out.push(pair.elements[1]!)
+  }
+  return out
+}
+
+/** The returned expressions of a factory body (concise body or `return e` outside nested functions/classes). */
+function returnedExpressions(body: ts.ConciseBody): ts.Expression[] {
+  if (!ts.isBlock(body)) return [body]
+  const out: ts.Expression[] = []
+  const visit = (n: ts.Node): void => {
+    if (ts.isFunctionLike(n) || ts.isClassLike(n)) return
+    if (ts.isReturnStatement(n) && n.expression !== undefined) out.push(n.expression)
+    n.forEachChild(visit)
+  }
+  body.forEachChild(visit)
+  return out
+}
+
+function hollowDispatchTables(rel: string, sf: ts.SourceFile): DeadWitnessFinding[] {
+  const out: DeadWitnessFinding[] = []
+  for (const [fn, body] of exportedFunctions(sf)) {
+    if (!TABLE_NAME.test(fn)) continue
+    const returns = returnedExpressions(body)
+    const tables = returns.map(tableEntries)
+    if (returns.length === 0 || tables.some(t => t === null || t.length === 0)) continue
+    const consts = scopeConsts(sf, body)
+    if (!tables.every(t => t!.every(v => refusesOnly(v, consts, new Set())))) continue
+    out.push(
+      finding(
+        'HOLLOW_BRANCH_WRAPPER',
+        rel,
+        lineOf(sf, returns[0]!),
+        `${fn}.table`,
+        `${fn}() returns a dispatch table whose every entry is a static refusal record ` +
+          `(${[...REFUSAL_KINDS].join(' | ')}) with no broker: the table dispatches nothing, ` +
+          'bind >= 1 live broker or drop the table',
+      ),
+    )
+  }
+  return out
+}
+
 // ---------------------------------------------------------------- entry
 
 /** The non-test `src/server/**` TypeScript sources of `view` (the scope of all four classes). */
@@ -407,6 +531,7 @@ export function deadWitnessFindings(
     const text = view.read(rel)
     if (text.includes('type ')) out.push(...unreachableLiterals(rel, view.sourceFile(rel)))
     if (HOLLOW_NAME.test(text)) out.push(...hollowBranchWrappers(rel, view.sourceFile(rel)))
+    if (TABLE_NAME.test(text)) out.push(...hollowDispatchTables(rel, view.sourceFile(rel)))
   }
   return out
 }
