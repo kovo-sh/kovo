@@ -1,6 +1,12 @@
 /** C101-W0-HEADROOM-EXTRACT: causal proof types and pure stage helpers moved verbatim from `evaluator.ts`. */
 import type { KernelConfirmedVerdict } from '../../../shared/brands.ts'
-import type { ObligationNextMove, ObligationUnsat } from '../primitives/obligation-types.ts'
+import type {
+  CausalDisposition,
+  ObligationNextMove,
+  ObligationUnsat,
+  RefutationKind,
+} from '../primitives/obligation-types.ts'
+import type { DbRowDiffRejectCode } from './db-row-diff-types.ts'
 import {
   foldSealedOutcome,
   outcomeAdmits,
@@ -751,6 +757,15 @@ export function anonMutationMiss(
   }
 }
 
+/** P2-2A2: every closed reject a causal proof fails with (the evaluator's stage codes and the DB row-diff stage's). */
+export type DispositionCode = CausalRejectCode | DbRowDiffRejectCode
+/** P2-2A2: the codes a positive host fact refutes (`RefutationKind`); a refutation is opt-in, every other an open goal. */
+type RefutationByCode = { readonly db_row_diff_row_owned_by_actor: 'actor_holds_target' }
+/** P2-2A2: the total derived `CausalDisposition` of every `DispositionCode` (never a verdict input). */
+export type CausalDispositionByCode = {
+  readonly [C in DispositionCode]: C extends keyof RefutationByCode ? 'refuted' : 'open_goal'
+}
+
 /*
  * Compile-time pins: the stage moves are injective and disjoint from the obligation IR's cause moves, so every
  * `unsat.nextMove` names exactly one re-witness action; the `ObligationDeltaChurn` arms stay the IR's (no regex arm).
@@ -773,4 +788,12 @@ type CausalNextMovePins = [
   // The role-entitlement leaf declares its custody literals locally (no file cycle); they are exactly the evaluator's.
   PinTrue<Exact<WithheldRoleOrder, PersonaRoleOrder>>,
   PinTrue<Exact<WithheldTenancy, PersonaTenancy>>,
+]
+/** P2-2A2 pins: refutations name real codes and use every `RefutationKind`; the map is a total record. */
+type CausalDispositionPins = [
+  PinTrue<Exact<keyof RefutationByCode & DispositionCode, keyof RefutationByCode>>,
+  PinTrue<Exact<RefutationByCode[keyof RefutationByCode], RefutationKind>>,
+  PinTrue<
+    CausalDispositionByCode extends Record<DispositionCode, CausalDisposition> ? true : false
+  >,
 ]
