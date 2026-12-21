@@ -24,10 +24,19 @@ import { learnBrowserEchoedCsrf } from './broker-exchange-cookie-stage.ts'
 import { bindCsrfCarrier, type CsrfCarrierBinding, type CsrfCarrierHop } from './broker-jar-csrf.ts'
 import type { Grant, RequestBroker } from './broker.ts'
 
-type H2InternalOptions = {
-  reauthAttempted?: boolean
-  refreshedPersonaHeaders?: Record<string, string>
-}
+type PreparedHttp = ReturnType<RequestBroker['prepareHttpRequest']>
+
+/**
+ * The session-refresh retry carries the hop's already-admitted request (H1 parity with `executePreparedHttp`): the
+ * retry never re-runs the static pre-flight or the consuming admission hooks (budget/rate charge, single-use approval).
+ */
+type H2InternalOptions =
+  | { kind: 'fresh' }
+  | {
+      kind: 'reauth_retry'
+      prepared: PreparedHttp
+      refreshedPersonaHeaders: Record<string, string> | undefined
+    }
 
 /** HTTP/2 layer of `RequestBroker`. */
 /**
@@ -137,7 +146,7 @@ export abstract class BrokerH2ExchangeBase extends BrokerExchangeStagesBase {
     req: BrokerHttpRequest,
     grant: Grant,
     signal: AbortSignal,
-    internalOptions: H2InternalOptions = {},
+    internalOptions: H2InternalOptions = { kind: 'fresh' },
   ): Promise<BrokerExchangeResult> {
     // W2-A: EXCHANGE_PIPELINE -> HOP_PIPELINE (single hop) -> h2 Transport -> PROJECTORS.
     const hooks = this.h2ExchangeHooks(req, grant, internalOptions)
@@ -203,7 +212,10 @@ export abstract class BrokerH2ExchangeBase extends BrokerExchangeStagesBase {
 
     const stages: ExchangeHooks['stages'] = {
       'request-admission': () => {
-        s.prepared = this.prepareHttpRequest(req, grant, { kind: 'http2' })
+        s.prepared =
+          internalOptions.kind === 'reauth_retry'
+            ? internalOptions.prepared
+            : this.prepareHttpRequest(req, grant, { kind: 'http2' })
       },
       'auth-mutation': async ctx => {
         await this.applyAuthMutationIfNeeded(s.prepared, req, grant, boundSignal(ctx))
@@ -227,7 +239,7 @@ export abstract class BrokerH2ExchangeBase extends BrokerExchangeStagesBase {
           s.initialOrigin,
           s.personaHandle,
           prepared.resolvedPersonaHeaders,
-          internalOptions.refreshedPersonaHeaders,
+          internalOptions.kind === 'reauth_retry' ? internalOptions.refreshedPersonaHeaders : undefined,
           s.extraSecrets,
         )
         s.personaHeaders = s.effectivePersona.personaHeaders
@@ -342,12 +354,13 @@ export abstract class BrokerH2ExchangeBase extends BrokerExchangeStagesBase {
           s,
           req,
           grant,
-          internalOptions.reauthAttempted,
+          internalOptions.kind === 'reauth_retry',
         )
         if (refreshed?.kind === 'recovered') {
           ctx.result = await this.executeHttp2Exchange(req, grant, ctx.request.signal, {
-            reauthAttempted: true,
-            ...(refreshed.rebuilt ? { refreshedPersonaHeaders: refreshed.rebuilt } : {}),
+            kind: 'reauth_retry',
+            prepared: { ...s.prepared, secrets: this.collectRequestSecrets(req, grant) },
+            refreshedPersonaHeaders: refreshed.rebuilt ?? undefined,
           })
           ctx.meta.shortCircuit = {
             by: 'session-refresh',
