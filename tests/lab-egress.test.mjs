@@ -504,7 +504,13 @@ test("diagnoseBuildBlocks: only build-phase hosts under a registry domain are Ko
     kind: 'none',
   })
   assert.deepEqual(
-    egress.diagnoseBuildBlocks(report([['notdocker.io', 'build'], ['files.npmjs.org', 'runtime']]), 'web'),
+    egress.diagnoseBuildBlocks(
+      report([
+        ['notdocker.io', 'build'],
+        ['files.npmjs.org', 'runtime'],
+      ]),
+      'web',
+    ),
     { kind: 'none' },
   )
   const hit = egress.diagnoseBuildBlocks(report([['mirror.ubuntu.com', 'build']]), 'api')
@@ -684,8 +690,16 @@ test('boot: when buildx cannot set up the sealed builder, the boot fails with a 
     /could not set up its lab builder: ERROR: unknown flag: --buildkitd-config/,
   )
   assert.match(result.hint, /never with open network access/)
-  assert.doesNotMatch(result.hint, /update Docker buildx/, 'buildx is not blamed for every setup failure')
-  assert.equal(existsSync(buildkitdConfigs[0].path), false, 'the config file is removed on failure too')
+  assert.doesNotMatch(
+    result.hint,
+    /update Docker buildx/,
+    'buildx is not blamed for every setup failure',
+  )
+  assert.equal(
+    existsSync(buildkitdConfigs[0].path),
+    false,
+    'the config file is removed on failure too',
+  )
   assert.ok(!calls.some(c => c[0] === 'compose' && c.includes('build')), 'nothing was built')
   assert.ok(!calls.some(c => c[0] === 'compose' && c.includes('up')), 'nothing was started')
   const tail = gateCalls.map(c => c.join(' ')).slice(-3)
@@ -732,7 +746,10 @@ test('boot: an empty ipam (Compose normalizes every network with `ipam: {}`) is 
 
 test('boot: a lab file may not take the lab CA service or volume names', async t => {
   for (const [take, refusal] of [
-    [f => (f.model.services['kovo-trust'] = { image: 'x', networks: { default: null } }), /uses the service name kovo-trust,/],
+    [
+      f => (f.model.services['kovo-trust'] = { image: 'x', networks: { default: null } }),
+      /uses the service name kovo-trust,/,
+    ],
     [f => (f.model.volumes = { 'kovo-trust-web': {} }), /uses the volume name kovo-trust-web,/],
   ]) {
     const f = fixture(t)
