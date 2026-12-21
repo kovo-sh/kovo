@@ -127,7 +127,12 @@ export function computeLeaseLiveness({ stateDir, nowMs, procJobs = 0, poolLeases
   try {
     const reg = JSON.parse(readFileSync(join(stateDir, 'worker-registry.json'), 'utf8'))
     for (const w of Object.values(reg?.workers || {})) {
-      if (w?.status === 'running' && Number.isInteger(w.pid) && w.pid > 0 && pidAlive(w.pid, w.owner))
+      if (
+        w?.status === 'running' &&
+        Number.isInteger(w.pid) &&
+        w.pid > 0 &&
+        pidAlive(w.pid, w.owner)
+      )
         out.activeWorkers++
     }
   } catch (e) {
