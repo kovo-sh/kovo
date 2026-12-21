@@ -197,6 +197,7 @@ function recordingHandlers(): { h: CodingSwarmToolHandlers; shells: string[][] }
   const h: CodingSwarmToolHandlers = {
     kovoRun: async () => unexpected(),
     kovoBoard: () => unexpected(),
+    kovoGraph: () => unexpected(),
     shell: async (_command, argv) => {
       shells.push(argv)
       return { exitCode: 0, text: 'ran' }

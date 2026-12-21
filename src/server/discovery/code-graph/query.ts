@@ -6,7 +6,7 @@
  * cycles without any hop ceiling. Ambiguous (unresolved) call names are reported on stderr as a frontier.
  */
 import { existsSync } from 'node:fs'
-import { DatabaseSync, type SQLOutputValue } from 'node:sqlite'
+import { constants, DatabaseSync, type SQLOutputValue } from 'node:sqlite'
 import { tierToRank } from './grammar-fields.ts'
 import { renderOverview } from './overview.ts'
 import {
@@ -407,6 +407,11 @@ export function runCodeGraphQuery(
   const db = new DatabaseSync(dbPath, { readOnly: true })
   try {
     db.exec('PRAGMA query_only = 1')
+    // `sql` is a raw passthrough: ATTACH would read any other SQLite file the host process can open (the host builtin
+    // serves this engine to sandboxed workers), so it is denied at the SQLite authorizer, never by parsing the text.
+    db.setAuthorizer(action =>
+      action === constants.SQLITE_ATTACH ? constants.SQLITE_DENY : constants.SQLITE_OK,
+    )
     const s = new QuerySession(db, opts)
     const code = cmd(s, args)
     return { code, stdout: s.out, stderr: s.err }

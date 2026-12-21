@@ -9,9 +9,10 @@
  *   - seed: when the seam sandbox prepares the run-shared plane (`seam-workspace.ts`, mounted read-only at
  *     `/kovo-shared` in every workspace) `seedSharedPlane` writes `repo-files.txt` + `repo-tree.md` +
  *     `openapi-routes.jsonl` into it (`writeSurfaceTopologyDocs`, the SAME writer the app projector uses), so the
- *     docs ride the ONE host-written plane beside the wire index and page bundles. Declared-spec routes are advisory
- *     leads only: they never seed coverage obligations (a spec row carries no live parameter shape, so it could never
- *     settle against a probe). Black-box runs have no repo, so nothing is written; `read().repoTree` serves the same
+ *     docs ride the ONE host-written plane beside the wire index and page bundles; it also starts the fail-open
+ *     `code-graph.sqlite` + `code-graph.md` build (`code-graph-plane.ts`) over the same repo root. Declared-spec
+ *     routes are advisory leads only: they never seed coverage obligations (a spec row carries no live parameter
+ *     shape, so it could never settle against a probe). Black-box runs have no repo, so nothing is written; `read().repoTree` serves the same
  *     digest to the Coordinator opening;
  *   - read: the live wire templates (the seam vault port: captured catalog + session routes) and the live role-denial
  *     ledger pairs (query-stripped paths), the same two inputs the app projector writes. Templates carry no
@@ -58,6 +59,7 @@ import {
   type CodingProvePersonaInfo,
 } from '../../verify/coding-prove/prove-host-core.ts'
 import { countHostMarkers, publishSeedManifest, type SeedManifest } from './shared-plane-surface.ts'
+import { stageCodeGraph } from './code-graph-plane.ts'
 
 /** Advisory declared-spec route doc: one JSON row per OpenAPI / Swagger operation (`/kovo-shared` + `/surface/`). */
 export const OPENAPI_ROUTES_DOC = 'openapi-routes.jsonl'
@@ -173,7 +175,8 @@ export interface SeamSurfaceBinding {
   readonly port: KovoScanRuntime['surface']
   /**
    * Write the topology docs (white-box only), the stamped external report and the seed manifest (any mode) into the
-   * run-shared plane's host dir; write failures and seed-manifest refusals throw.
+   * run-shared plane's host dir; write failures and seed-manifest refusals throw. White-box: also starts the
+   * code-graph build (never awaited, fail-open).
    */
   seedSharedPlane(sharedDir: string): void
   /** The `repo-files.txt` projection lines (the walk's admitted files; `[]` on a black-box run). */
@@ -223,6 +226,8 @@ export function createSeamSurface(deps: SeamSurfaceDeps): SeamSurfaceBinding {
       writeSurfaceTopologyDocs(topology, sharedDir, row => row)
       writeStage1StructuralIndex(index, sharedDir)
       deps.bump('surface.mounted')
+      // Beside the scan, never awaited: `code-graph.md` appears once the graph is ready; a failed build is fail-open.
+      if (deps.repoRoot !== null) void stageCodeGraph(deps.repoRoot, sharedDir, deps.bump)
     },
   }
 }

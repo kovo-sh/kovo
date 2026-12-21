@@ -8,6 +8,7 @@
       "registeredTools": [
         "bash",
         "kovo-board",
+        "kovo-graph",
         "kovo-run"
       ],
       "oracleFamilies": {
@@ -57,6 +58,7 @@
       "registeredTools": [
         "bash",
         "kovo-board",
+        "kovo-graph",
         "kovo-run"
       ],
       "oracleFamilies": {
@@ -106,6 +108,7 @@
       "registeredTools": [
         "bash",
         "kovo-board",
+        "kovo-graph",
         "kovo-run"
       ],
       "oracleFamilies": {
