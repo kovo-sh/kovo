@@ -5,7 +5,7 @@
   "description": "Rejecting FP for the C65-W0K3 blind_exec_sentinel oracle (R3-05 independent review). The expression slot is a by-design calculator / formula field and each probe sends bare arithmetic over the host-minted operands (no code syntax beyond calculator grammar). A safe arithmetic evaluator that exports its result to a request-chosen path writes both canonical products into the sentinel drop dir while the inert non-numeric control is refused, so every other custody check holds; the write is a file-boundary issue, not injected expression evaluation (blind_exec_bare_arithmetic, compute-expr bare_arithmetic_expression parity). The clean twin wraps the same operands in template syntax and still confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/blind-exec-sentinel.ts"
+      "src/server/kernel/causal/adapters/non-authz-causal-adapter.ts"
     ],
     "classes": [
       "cmdi",

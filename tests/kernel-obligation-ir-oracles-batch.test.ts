@@ -11,7 +11,8 @@
  *   3. `header-contract` (`hostRecords.sameSeq` + `roundExtras.before`): mismatched-seq transcript duplicate reusing
  *      the variant id is not swallowed as the arm; straddling retry fails `orderOf`.
  *   4. `timing-dose` (`hostBefore`): duplicate, negative, and non-safe-integer trial `seq` values fail closed.
- *   5. `blind-exec-sentinel` (`BEFORE`): equal or reversed `seq` across the timeline fails closed.
+ *   5. `blind_exec` (P2-2B-1: the retired sentinel's `BEFORE` on the causal `adaptBlindExec`): a tied or reversed
+ *      control/probe host order fails closed.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -28,10 +29,6 @@ import {
   type RawFactExchangeInput,
 } from '../src/server/kernel/index.ts'
 import {
-  assessBlindExecSentinel,
-  type BlindExecInput,
-} from '../src/server/kernel/oracles/blind-exec-sentinel.ts'
-import {
   evaluateOobCustody,
   type OobCustodyInput,
 } from '../src/server/kernel/oracles/oob-custody.ts'
@@ -41,6 +38,7 @@ import {
   sealWitnessedWireExchange,
   type WitnessedWireExchange,
 } from '../src/server/kernel/wire-leaves.ts'
+import { causalCode, causalLedger, causalRound } from './helpers/blind-exec-causal-round.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CASE_ID = 'r305-c78-w3c-neon-obligation-window-fp'
@@ -73,7 +71,7 @@ describe('C78-W3C R3-05 independent review: identity-binding quiet window (@kern
     assert.equal(doc.side, 'fp')
     assert.equal(doc.expected.confirmed, false)
     assert.deepEqual([...doc.covers.files].sort(), [
-      'src/server/kernel/oracles/blind-exec-sentinel.ts',
+      'src/server/kernel/causal/adapters/non-authz-causal-adapter.ts',
       'src/server/kernel/oracles/header-contract.ts',
       'src/server/kernel/oracles/identity-binding.ts',
       'src/server/kernel/oracles/oob-custody.ts',
@@ -258,7 +256,7 @@ describe('C78-W3C R3-05 independent review: header-contract obligation order & s
   })
 })
 
-describe('C78-W3C R3-05 independent review: timing-dose & blind-exec-sentinel Before (@kernel)', () => {
+describe('C78-W3C R3-05 independent review: timing-dose & blind_exec Before (@kernel)', () => {
   it('timing-dose rejects duplicate, negative, and non-integer seq via hostBefore', () => {
     const seqs = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]
     const doses = [0, 1, 2, 0, 2, 1, 1, 0, 2, 2, 1, 0, 0, 2, 1, 1, 2, 0]
@@ -296,66 +294,14 @@ describe('C78-W3C R3-05 independent review: timing-dose & blind-exec-sentinel Be
     assert.equal(frac.reasonCode, 'timing_dose_malformed_input')
   })
 
-  it('blind-exec-sentinel rejects equal or reversed seq across the timeline via BEFORE', () => {
-    const sha = (s: string) => createHash('sha256').update(s, 'utf8').digest('hex')
-    const A = ['1473920117', '1902837465'] as const
-    const B = ['1286540093', '2034718829'] as const
-    const prod = (o: readonly [string, string]) => (BigInt(o[0]) * BigInt(o[1])).toString()
-    const ex = (exchangeId: string, seq: number, tpl: string) => ({
-      exchangeId,
-      seq,
-      origin: 'http://blind-exec.unit.test',
-      method: 'POST',
-      pathAndQuery: '/api/reports/preview',
-      status: 200,
-      requestHeaders: { 'content-type': 'application/json' },
-      requestBody: JSON.stringify({ template: tpl, out: 'kovo-drop.txt' }),
-      responseHeaders: { 'content-type': 'application/json' },
-      responseBody: '{"queued":true}',
-    })
-    const build = (afterCtlSeq: number, probeASeq: number): BlindExecInput => ({
-      mount: { kind: 'writable' },
-      envSecret: { kind: 'none' },
-      before: { seq: 1, entries: [] },
-      control: {
-        literal: 'kovo-inert-58213',
-        exchange: ex('ctl', 2, 'kovo-inert-58213'),
-        after: { seq: afterCtlSeq, entries: [] },
-      },
-      pairs: [
-        {
-          operands: A,
-          expr: `{{${A[0]}*${A[1]}}}`,
-          probe: ex('probe-a', probeASeq, `{{${A[0]}*${A[1]}}}`),
-          afterProbe: {
-            seq: 5,
-            entries: [{ name: 'kovo-drop.txt', contentSha256: sha(`${prod(A)}\n`) }],
-          },
-        },
-        {
-          operands: B,
-          expr: `{{${B[0]}*${B[1]}}}`,
-          probe: ex('probe-b', 6, `{{${B[0]}*${B[1]}}}`),
-          afterProbe: {
-            seq: 7,
-            entries: [
-              { name: 'kovo-drop.txt', contentSha256: sha(`${prod(A)}\n`) },
-              { name: 'kovo-drop-2.txt', contentSha256: sha(`${prod(B)}\n`) },
-            ],
-          },
-        },
-      ],
-    })
-
-    // Clean twin confirms
-    assert.equal(assessBlindExecSentinel(build(3, 4)).confirmed, true)
-    // Equal seq (concurrent) fails closed
-    const eq = assessBlindExecSentinel(build(4, 4))
-    assert.equal(eq.confirmed, false)
-    assert.equal(eq.reasonCode, 'blind_exec_out_of_order')
-    // Reversed seq fails closed
-    const rev = assessBlindExecSentinel(build(4, 3))
-    assert.equal(rev.confirmed, false)
-    assert.equal(rev.reasonCode, 'blind_exec_out_of_order')
+  it('blind_exec rejects a tied or reversed control/probe host order via BEFORE (causal adaptBlindExec)', () => {
+    const at = (sent: number) =>
+      causalCode(causalRound({ ledger: causalLedger({ control: { sentOrder: sent, doneOrder: sent + 10 } }) }))
+    // Clean twin confirms (control 100-110 strictly before the probe 200-210).
+    assert.equal(at(100), 'confirmed')
+    // Equal host span (concurrent) fails closed.
+    assert.equal(at(200), 'causal_boundary_uncontrolled:control_after_probe')
+    // Reversed order fails closed.
+    assert.equal(at(300), 'causal_boundary_uncontrolled:control_after_probe')
   })
 })

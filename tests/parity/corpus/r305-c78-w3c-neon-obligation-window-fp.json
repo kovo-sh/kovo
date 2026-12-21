@@ -5,7 +5,7 @@
   "description": "C78-W3C R3-05 independent review rejecting FP covering all five obligation-IR migrated oracles (blind-exec-sentinel, header-contract, identity-binding, oob-custody, timing-dose). Pins near-miss boundary shapes on the identity-binding quiet(ctl, r, x) control-window obligation: (1) open-side straddle where an extra write completes before the control by completion seq yet its host span overlaps the control; (2) an unstamped extra write placed after the self-read by seq inside a stamped graph (legacy_host_window returns unplaced -> intruder); (3) a malformed equal-stamp extra write (sentOrder === doneOrder -> unplaced -> intruder); plus (4) a clean confirming twin where the write completes strictly before the control started.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/blind-exec-sentinel.ts",
+      "src/server/kernel/causal/adapters/non-authz-causal-adapter.ts",
       "src/server/kernel/oracles/header-contract.ts",
       "src/server/kernel/oracles/identity-binding.ts",
       "src/server/kernel/oracles/oob-custody.ts",

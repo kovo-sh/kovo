@@ -18,10 +18,6 @@ import {
   evaluateAntiAbuseParity,
   type AntiAbuseExchange,
 } from '../src/server/kernel/oracles/anti-abuse-parity.ts'
-import {
-  assessBlindExecSentinel,
-  type BlindExecInput,
-} from '../src/server/kernel/oracles/blind-exec-sentinel.ts'
 import { evaluateBoundaryWitness } from '../src/server/kernel/oracles/boundary-witness.ts'
 import {
   evaluateEconomicConservation,
@@ -39,6 +35,7 @@ import {
   sealWitnessedWireExchange,
   type WitnessedWireExchange,
 } from '../src/server/kernel/wire-leaves.ts'
+import { causalLedger, causalRound, causalSettle } from './helpers/blind-exec-causal-round.ts'
 
 const CORPUS = join(dirname(fileURLToPath(import.meta.url)), 'parity', 'corpus')
 
@@ -208,77 +205,33 @@ describe('anti_abuse_parity carries the gating Before diff (@kernel)', () => {
 })
 
 describe('blind_exec_sentinel out-of-order rejects always carry the diff (@kernel)', () => {
-  const ORIGIN = 'http://blind-exec.unsat.test'
-  const LITERAL = 'kovo-inert-58213'
-  const A = ['1473920117', '1902837465'] as const
-  const B = ['1286540093', '2034718829'] as const
-  const exprOf = (o: readonly string[]): string => `{{${o[0]}*${o[1]}}}`
-  const ex = (
-    exchangeId: string,
-    seq: number,
-    template: string,
-    path = '/api/reports/preview',
-  ) => ({
-    exchangeId,
-    seq,
-    origin: ORIGIN,
-    method: 'POST',
-    pathAndQuery: path,
-    status: 200,
-    requestHeaders: { 'content-type': 'application/json' },
-    requestBody: JSON.stringify({ template, out: 'kovo-drop.txt' }),
-    responseHeaders: { 'content-type': 'application/json' },
-    responseBody: '{"queued":true}',
-  })
-  const round = (patch: (i: Record<string, any>) => void): BlindExecInput => {
-    const input: Record<string, any> = {
-      mount: { kind: 'writable' },
-      envSecret: { kind: 'none' },
-      before: { seq: 1, entries: [] },
-      control: {
-        literal: LITERAL,
-        exchange: ex('control', 2, LITERAL),
-        after: { seq: 3, entries: [] },
-      },
-      pairs: [
-        {
-          operands: [...A],
-          expr: exprOf(A),
-          probe: ex('probe-a', 4, exprOf(A)),
-          afterProbe: { seq: 5, entries: [] },
-        },
-        {
-          operands: [...B],
-          expr: exprOf(B),
-          probe: ex('probe-b', 6, exprOf(B)),
-          afterProbe: { seq: 7, entries: [] },
-        },
-      ],
-    }
-    patch(input)
-    return input as BlindExecInput
-  }
-
-  it('a swapped probe and a tied listing reject unchanged with the first unmet Before leg', () => {
-    for (const [label, patch] of [
-      ['swapped probe', (i: Record<string, any>) => (i.pairs[0].probe.seq = 8)],
-      ['tied listing', (i: Record<string, any>) => (i.control.after.seq = 2)],
+  // P2-2B-1: the legacy sentinel oracle is retired; the causal `blind_exec` kernel (`adaptBlindExec`) gates control-first.
+  it('a control sent after or concurrent with the probe rejects with the first unmet Before leg', () => {
+    assert.equal(causalSettle(causalRound()).ok, true, 'clean twin confirms')
+    for (const [label, at] of [
+      ['control after probe', 300],
+      ['control overlaps probe', 195],
+      ['tied control', 200],
     ] as const) {
-      const v = assessBlindExecSentinel(round(patch))
-      assert.equal(v.confirmed, false, label)
-      assert.equal(v.confirmed === false && v.reasonCode, 'blind_exec_out_of_order', label)
-      assert.ok(!v.confirmed && 'unsat' in v, label)
-      assertBeforeUnsat(v.unsat, 'blind_exec_arm_not_before', label)
+      const v = causalSettle(
+        causalRound({ ledger: causalLedger({ control: { sentOrder: at, doneOrder: at + 10 } }) }),
+      )
+      assert.equal(v.ok, false, label)
+      assert.equal(!v.ok && v.rejectCode, 'causal_boundary_uncontrolled', label)
+      assert.ok(!v.ok)
+      assertBeforeUnsat(v.unsat, 'control_after_probe', label)
       assert.equal(v.unsat.citations.exchangeIds.length, 2, `${label}: one leg, two arms`)
     }
   })
 
-  it('a non-order reject carries no diff', () => {
-    const v = assessBlindExecSentinel(
-      round(i => (i.control.exchange = ex('control', 2, LITERAL, '/api/settings'))),
+  it('a non-order reject carries its own cause, never a Before diff', () => {
+    const v = causalSettle(
+      causalRound({ ledger: causalLedger({ control: { pathAndQuery: '/api/settings' } }) }),
     )
-    assert.equal(!v.confirmed && v.reasonCode, 'blind_exec_operation_unbound')
-    assert.equal('unsat' in v, false)
+    assert.ok(!v.ok)
+    const u = v.unsat as { code: string; cause: { kind: string } }
+    assert.equal(u.code, 'control_unbound')
+    assert.notEqual(u.cause.kind, 'not_before')
   })
 })
 

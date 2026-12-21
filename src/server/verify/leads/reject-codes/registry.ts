@@ -7,7 +7,6 @@
 import { ANTI_ABUSE_REJECT_CODES } from './anti-abuse.ts'
 import { APP_STATED_LIMITS_REJECT_CODES } from './app-stated-limits.ts'
 import { AUTH_STATE_MACHINE_REJECT_CODES } from './auth-state-machine.ts'
-import { BLIND_EXEC_REJECT_CODES } from './blind-exec.ts'
 import { BROWSER_CLICKJACKING_REJECT_CODES } from './browser-clickjacking.ts'
 import { BROWSER_CSRF_REJECT_CODES } from './browser-csrf.ts'
 import { BROWSER_SSO_REJECT_CODES } from './browser-sso.ts'
@@ -68,7 +67,6 @@ export const ORACLE_REJECT_CODE_REGISTRIES: readonly OracleRejectCodes[] = Objec
   ANTI_ABUSE_REJECT_CODES,
   APP_STATED_LIMITS_REJECT_CODES,
   AUTH_STATE_MACHINE_REJECT_CODES,
-  BLIND_EXEC_REJECT_CODES,
   BROWSER_REJECT_CODES,
   BROWSER_CLICKJACKING_REJECT_CODES,
   BROWSER_CSRF_REJECT_CODES,

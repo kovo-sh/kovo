@@ -5,7 +5,7 @@
   "description": "C78-W3C R3-05 independent review rejecting FP (identity_binding): C78-W3C moved the identity-binding control-window veto (mayLieIn) onto the obligation-IR quiet primitive. Near-miss on the window CLOSE side: a consent-free attacker write (follow the victim) completes after the self-read R, so completion seq alone places it outside the control..R window, but its host send/done span overlaps R (sent before R completed). An overlapping member is an intruder, never outside: the isolated control window must keep rejecting (attacker_write_in_control_window). The identityBinding block pins two overlapping shapes (write span encloses R; write sent inside R's span) plus a confirming TP twin whose follow write is sent strictly after R completed. A straddle-as-outside window fold (treating 'not before the close' as after it) flips both rejecting cases to confirmed.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/blind-exec-sentinel.ts",
+      "src/server/kernel/causal/adapters/non-authz-causal-adapter.ts",
       "src/server/kernel/oracles/header-contract.ts",
       "src/server/kernel/oracles/identity-binding.ts",
       "src/server/kernel/oracles/oob-custody.ts",

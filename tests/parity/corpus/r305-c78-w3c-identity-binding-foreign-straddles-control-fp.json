@@ -5,7 +5,7 @@
   "description": "C78-W3C R3-05 independent review (r3) rejecting FP (identity_binding): C78-W3C moved the open-ended control veto (mayLieIn(x, ctl, null), close = null) from foldPlacementForVeto(placeIn) onto !Before(x, ctl). Near-miss: a third-party read completes before the pre-binding control by completion seq, but its host send/done span overlaps the control span (sent before the control was sent, done after it was sent), or ends on the very tick the control is sent. It is not provably before the control, so it may lie after it and the oracle must reject foreign_activity_after_control. Clean twin: the third-party read completes strictly before every attacker act and the binding confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/blind-exec-sentinel.ts",
+      "src/server/kernel/causal/adapters/non-authz-causal-adapter.ts",
       "src/server/kernel/oracles/header-contract.ts",
       "src/server/kernel/oracles/identity-binding.ts",
       "src/server/kernel/oracles/oob-custody.ts",

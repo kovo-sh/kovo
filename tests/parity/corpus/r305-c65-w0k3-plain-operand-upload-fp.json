@@ -5,7 +5,7 @@
   "description": "Rejecting FP for the C65-W0K3 blind_exec_sentinel oracle. (a) The operands ride as sibling form fields and the declared expression spans the separator between them, so a benign multiply-and-export endpoint writes the product (operand custody: the expression never sits in the inert control slot). (b) Both probes upload the same product bytes verbatim as file content, so a plain upload endpoint writes a matching drop entry without evaluating anything.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/blind-exec-sentinel.ts"
+      "src/server/kernel/causal/adapters/non-authz-causal-adapter.ts"
     ],
     "classes": [
       "cmdi",
