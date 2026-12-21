@@ -16,7 +16,11 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { clearRedLockById, readRedLock, stampRedLock } from '../scripts/lib/main-red-lock-ownership.mts'
+import {
+  clearRedLockById,
+  readRedLock,
+  stampRedLock,
+} from '../scripts/lib/main-red-lock-ownership.mts'
 import { runQueuedDaemon } from '../scripts/lib/merge-queue-consumer.mts'
 import { enqueueBranch, queuePath, readQueue } from '../scripts/lib/merge-train-queue.mjs'
 import {
@@ -29,7 +33,8 @@ import type { WaivedGate } from '../scripts/lib/merge-train-red-revert-landing.m
 import { seedThisHostTrainRecord } from './helpers/merge-train-host-record.ts'
 
 const DAEMON = join(import.meta.dirname, '..', 'scripts', 'merge-queue-daemon.mjs')
-const RED_BODY = 'source=merge_batch_main_red\nsha=' + 'c'.repeat(40) + '\nfailed_tests=tests/x.test.ts\n'
+const RED_BODY =
+  'source=merge_batch_main_red\nsha=' + 'c'.repeat(40) + '\nfailed_tests=tests/x.test.ts\n'
 
 function fixture(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), 'kovo-red-fix-forward-'))
@@ -87,7 +92,11 @@ function fixture(t: TestContext) {
     enqueueBranch({ branch: name, sha, priority, nonKernel: true }, opts)
     return sha
   }
-  const ticket = (name: string) => readQueue(file).entries.find(e => e.branch === name)!
+  /** The queue's ticket (the queue stores more than the typed surface: `laneAdmission`). */
+  const ticket = (name: string) =>
+    readQueue(file).entries.find(e => e.branch === name)! as ReturnType<
+      typeof readQueue
+    >['entries'][number] & { readonly laneAdmission?: { readonly via?: { readonly kind: string } } }
   const lock = (body = RED_BODY) => {
     const r = stampRedLock(lockFile, body, 'create')
     assert.equal(r.outcome, 'created')
@@ -128,7 +137,10 @@ test('with a lock present, an emergency ticket is claimed alone with the lock-id
   f.enqueue('agents/high-a', 'high') // older, but not an emergency
   const token = f.lock()
   f.enqueue('agents/fix-a', 'critical') // admitted main_red: the lock is present
-  assert.equal((f.ticket('agents/fix-a').laneAdmission as { via: { kind: string } }).via.kind, 'main_red')
+  assert.equal(
+    f.ticket('agents/fix-a').laneAdmission?.via?.kind,
+    'main_red',
+  )
   const { d, calls, lines } = deps(f)
   const r = await attemptRedFixForward(d)
   assert.deepEqual(calls, [{ branch: 'agents/fix-a', token }])
@@ -138,7 +150,10 @@ test('with a lock present, an emergency ticket is claimed alone with the lock-id
   assert.equal(f.ticket('agents/high-a').state, 'queued', 'the high ticket stays queued')
   assert.equal(existsSync(f.lockFile), false, 'the landing cleared the validated lock')
   const line = lines.find(l => l.startsWith('RED_FIX_FORWARD '))
-  assert.match(line ?? '', new RegExp(`branch=agents/fix-a .*lock=${token} .*outcome=landed .*lock_cleared=true`))
+  assert.match(
+    line ?? '',
+    new RegExp(`branch=agents/fix-a .*lock=${token} .*outcome=landed .*lock_cleared=true`),
+  )
   assert.equal(redFixForwardStatusLine(readRedFixForwardRecord(f.state)), `  ${line}`)
 })
 
@@ -190,7 +205,10 @@ test('an operator hold is never waived, and a moved branch head is never landed'
   f.lock('reason=operator freeze\n') // no source=: only an operator lifts it
   f.enqueue('agents/fix-a', 'critical')
   const held = deps(f)
-  assert.deepEqual(await attemptRedFixForward(held.d), { kind: 'none', reason: 'lock_not_waivable' })
+  assert.deepEqual(await attemptRedFixForward(held.d), {
+    kind: 'none',
+    reason: 'lock_not_waivable',
+  })
   assert.deepEqual(held.calls, [])
   assert.equal(f.ticket('agents/fix-a').state, 'queued')
 
@@ -234,11 +252,15 @@ test('the standing consumer lands the fix-forward under the lock, then resumes t
       redLock: f.lockFile,
       standingFile: join(f.state, 'standing.json'),
       log: m => lines.push(m),
-      onRedLock: async () => assert.fail('the red-revert never runs once the fix-forward cleared the lock'),
-      onRedFixForward: abortSignal => attemptRedFixForward({ ...d, abortSignal, log: m => lines.push(m) }),
+      onRedLock: async () =>
+        assert.fail('the red-revert never runs once the fix-forward cleared the lock'),
+      onRedFixForward: abortSignal =>
+        attemptRedFixForward({ ...d, abortSignal, log: m => lines.push(m) }),
       runCycle: async () => {
         // The resumed train claims what is left: the high ticket, never claimed under the lock.
-        const left = readQueue(f.file).entries.filter(e => e.state === 'queued').map(e => e.branch)
+        const left = readQueue(f.file)
+          .entries.filter(e => e.state === 'queued')
+          .map(e => e.branch)
         cycles.push(left)
         abort.abort()
         return { code: 0, dequeued: 0 }
@@ -264,5 +286,8 @@ test('the real merge-queue-daemon.mjs --status reports the last RED_FIX_FORWARD 
     encoding: 'utf8',
   })
   assert.equal(r.status, 0, r.stderr)
-  assert.match(r.stdout, /^ {2}RED_FIX_FORWARD branch=agents\/fix-a .*outcome=failed status=GATE_FAILED/m)
+  assert.match(
+    r.stdout,
+    /^ {2}RED_FIX_FORWARD branch=agents\/fix-a .*outcome=failed status=GATE_FAILED/m,
+  )
 })

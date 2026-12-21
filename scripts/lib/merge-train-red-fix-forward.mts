@@ -21,11 +21,11 @@
  * One `RED_FIX_FORWARD branch=… lock=… outcome=…` line per attempt; the last attempt is ledgered in
  * `<gate state>/red-fix-forward.json` and reported by `merge-queue-daemon.mjs --status`.
  */
-import { spawnSync } from 'node:child_process'
 import { join } from 'node:path'
 import { writeFileAtomic } from './ci-heal-state.mts'
 import { readFileTextOrNull } from './file-lock.mts'
 import { ciHealMayWaiveRedLock, isRedLockToken, readRedLock } from './main-red-lock-ownership.mts'
+import { gitVerdict, trainGit } from './merge-infra-git.mts'
 import {
   applyBatchResults,
   criticalClaimable,
@@ -93,12 +93,19 @@ export type RedFixForwardAttempt =
 
 const short = (s: string) => s.slice(0, 12)
 
-function revParse(repo: string, ref: string): string {
-  const r = spawnSync('git', ['-C', repo, 'rev-parse', '--verify', '--quiet', `${ref}^{commit}`], {
-    encoding: 'utf8',
-  })
-  return r.status === 0 ? r.stdout.trim() : ''
+type RefRead =
+  | { readonly kind: 'sha'; readonly sha: string }
+  | { readonly kind: 'missing' }
+  | { readonly kind: 'fault'; readonly detail: string }
+
+/** `ref`'s commit through the train's git primitive: a git fault is never read as "missing" (or "moved"). */
+function readRef(repo: string, ref: string): RefRead {
+  const args = ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]
+  const v = gitVerdict(trainGit(repo, args, process.env), `rev-parse ${ref}`, [0, 1])
+  if (v.kind === 'infra_fault') return { kind: 'fault', detail: v.detail }
+  return v.code === 0 ? { kind: 'sha', sha: v.stdout.trim() } : { kind: 'missing' }
 }
+const shaOf = (r: RefRead) => (r.kind === 'sha' ? r.sha : '')
 
 /** The one log line of an attempt (also the `--status` line). */
 export function redFixForwardLine(rec: RedFixForwardRecord): string {
@@ -122,7 +129,11 @@ export function redFixForwardStatusLine(rec: RedFixForwardRecord | null): string
   return rec ? `  ${redFixForwardLine(rec)}` : null
 }
 
-type Settled = { readonly outcome: RedFixForwardOutcome; readonly status: string; readonly detail: string }
+type Settled = {
+  readonly outcome: RedFixForwardOutcome
+  readonly status: string
+  readonly detail: string
+}
 
 /** Settle the one claim from the gate's verdict (shared classifier); MAIN_RED fails it (see the module doc). */
 function settleGate(
@@ -142,7 +153,7 @@ function settleGate(
   }
   const s = applyBatchResults([claim], row ? [row] : [], {
     file: d.queueFile,
-    mainSha: revParse(d.repo, `refs/heads/${d.base}`),
+    mainSha: shaOf(readRef(d.repo, `refs/heads/${d.base}`)),
   })
   const outcome: RedFixForwardOutcome = s.landed.length
     ? 'landed'
@@ -165,11 +176,19 @@ async function landOne(
   const { branch, sha } = claim
   d.log(`RED_FIX_FORWARD_START branch=${branch} sha=${short(sha)} lock=${lock.token}`)
   let settled: Settled
-  const head = revParse(d.repo, `refs/heads/${branch}`)
-  if (head !== sha) {
+  const head = readRef(d.repo, `refs/heads/${branch}`)
+  if (head.kind === 'fault') {
+    // No verdict on the branch head: never gate it, never fail the ticket; the claim goes back.
+    releaseClaims([claim], { file: d.queueFile })
+    settled = { outcome: 'released', status: '', detail: head.detail }
+  } else if (head.kind === 'missing' || head.sha !== sha) {
     // The claim pins the ticket's sha; the gate child lands the branch's tip. Never land an unticketed head.
-    const detail = `branch head ${short(head) || '(missing)'} is not the ticketed ${short(sha)}; re-enqueue it`
-    markFailed(branch, sha, { file: d.queueFile, status: 'FAILED', reason: `RED_FIX_FORWARD: ${detail}` })
+    const detail = `branch head ${short(shaOf(head)) || '(missing)'} is not the ticketed ${short(sha)}; re-enqueue it`
+    markFailed(branch, sha, {
+      file: d.queueFile,
+      status: 'FAILED',
+      reason: `RED_FIX_FORWARD: ${detail}`,
+    })
     settled = { outcome: 'head_moved', status: '', detail }
   } else {
     let gate: WaivedGate | { readonly kind: 'threw'; readonly detail: string }
@@ -199,7 +218,8 @@ async function landOne(
 export async function attemptRedFixForward(d: RedFixForwardDeps): Promise<RedFixForwardAttempt> {
   const lock = readRedLock(d.lockFile)
   if (!lock) return { kind: 'none', reason: 'no_lock' }
-  if (!criticalClaimable(d.queueFile, 'emergency')) return { kind: 'none', reason: 'no_emergency_ticket' }
+  if (!criticalClaimable(d.queueFile, 'emergency'))
+    return { kind: 'none', reason: 'no_emergency_ticket' }
   if (!isRedLockToken(lock.token) || !ciHealMayWaiveRedLock(lock)) {
     d.log(
       `RED_FIX_FORWARD_SKIPPED lock=${lock.token} source=${lock.source || '-'} reason=lock_not_waivable ` +
@@ -220,7 +240,11 @@ export async function attemptRedFixForward(d: RedFixForwardDeps): Promise<RedFix
   }
   if (!rec) return { kind: 'none', reason: 'no_emergency_ticket' }
   d.log(redFixForwardLine(rec))
-  writeFileAtomic(join(d.stateDir, RED_FIX_FORWARD_RECORD_FILE), `${JSON.stringify(rec, null, 2)}\n`, 0o644)
+  writeFileAtomic(
+    join(d.stateDir, RED_FIX_FORWARD_RECORD_FILE),
+    `${JSON.stringify(rec, null, 2)}\n`,
+    0o644,
+  )
   return { kind: 'attempted', record: rec }
 }
 
