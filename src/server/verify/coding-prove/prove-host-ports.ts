@@ -374,3 +374,35 @@ export type ProveDbSnapshotPort = DbSnapshotPort
 export type ProvePlaneCapturePort =
   | { readonly kind: 'bound'; readonly port: LabExtPlaneCapturePort }
   | { readonly kind: 'unavailable'; readonly reason: string }
+
+/**
+ * One checked-out fork as the prove host sees it: the lab's `LabForkUniverse` structurally, declared here so the
+ * strict-scope prove host never imports the lab runtime (`lab-fork-router.ts` and its container launch graph).
+ */
+export interface ProveForkUniverse {
+  readonly forkId: string
+  /** The fork's host loopback forwarder origin (the physical dial; script URLs stay canonical). */
+  readonly origin: string
+  /** Tears the fork down (idempotent; rejects with every teardown failure). */
+  dispose(): Promise<void>
+}
+
+/** A run's fork source (`LabRunner.forkPortFor`, structurally): every call checks out one fresh fork of `S_0`. */
+interface ProveForkPort {
+  fork(
+    signal: AbortSignal,
+  ): Promise<
+    | { readonly kind: 'forked'; readonly fork: ProveForkUniverse }
+    | { readonly kind: 'unavailable'; readonly reason: string }
+  >
+}
+
+/**
+ * KOVO-NEXT-P5C: the run's lab fork universe (`LabRunner.forkPortFor`): every `fork(signal)` checks out a fresh copy of
+ * the booted target (its own primary on a DB fork of the frozen `S_0`, behind its own host loopback forwarder) a
+ * `kovo.fork` / `kovo.raceFork` round dials. `unavailable`: no lab (a retest, a read-only re-adjudication, an
+ * in-process cell): every fork request fails closed as `fork_unavailable`.
+ */
+export type ProveForkUniversePort =
+  | { readonly kind: 'bound'; readonly port: ProveForkPort }
+  | { readonly kind: 'unavailable'; readonly reason: string }

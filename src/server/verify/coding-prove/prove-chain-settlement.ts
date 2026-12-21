@@ -42,6 +42,7 @@
  * by a privileged or undeclared persona refuses before the kernel (a chain proves what a non-privileged actor reaches,
  * never an admin doing admin work).
  */
+import { chainForkScopeRefusalOf } from './prove-fork-universe.ts'
 import {
   sha256Hex,
   type CausalEdgeBinding,
@@ -116,6 +117,7 @@ type ChainReceiptRefusalCode =
   | 'chain_async_pivot_foreign_frame'
   | 'chain_async_pivot_viewer_undeclared'
   | 'chain_universal_class_unresolved'
+  | 'chain_fork_scope_split'
   | PlaneRefusalCode
 
 /** Kernel-judged composite of one round: the receipt, the kernel verdict and the host grade facts of the chain. */
@@ -452,6 +454,10 @@ function settleDeclaredChain(
     return refused(settlement.code, where)
   }
   const edges = settlement.edges
+  // P5C: every hop on the live target, or every hop on ONE kovo.fork() probe fork with each decoy on its own sibling.
+  const decoyOf = edges.map(e => String(e.ablation.exchange))
+  const forkSplit = chainForkScopeRefusalOf(state.fork.scopes, chain.hops.map(String), decoyOf)
+  if (forkSplit !== null) return refused('chain_fork_scope_split', forkSplit)
   const firstStep = hops.length + (pivot === null ? 0 : 1)
   const ports = chainPlaneBindPortsOf(core, state)
   const projected = planeProjectionOf({ state, chain, ports, hops, edges, firstStep, hopIdOf })

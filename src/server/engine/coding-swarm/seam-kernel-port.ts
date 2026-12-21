@@ -74,6 +74,7 @@ import type { ProveExchangeStamper } from '../../verify/coding-prove/prove-excha
 import type {
   ProveDbSnapshotPort,
   ProvePlaneCapturePort,
+  ProveForkUniversePort,
   ProveFsSentinelPort,
 } from '../../verify/coding-prove/prove-host-ports.ts'
 import type { V9Option7ExecutionSeam } from '../index.ts'
@@ -150,6 +151,8 @@ declare module '../index.ts' {
     readonly v9DbSnapshot: ProveDbSnapshotPort
     /** P8B-1: the run's lab ext SMTP / HTTP-sink capture planes (`LabRunner.extPlaneCapturesFor`; else `unavailable`). */
     readonly v9PlaneCaptures: ProvePlaneCapturePort
+    /** P5C: the run's lab fork universe (`LabRunner.forkPortFor`; else `unavailable`). */
+    readonly v9ForkUniverse: ProveForkUniversePort
   }
 }
 
@@ -177,6 +180,16 @@ function seamPlaneCapturePort(
   if (port === undefined) bump('kernel.plane_captures_undeclared')
   else bump(`kernel.plane_captures_${port.kind}`)
   return port ?? { kind: 'unavailable', reason: 'seam_plane_captures_undeclared' }
+}
+
+/** The prove host's fork universe for the seam's declared one (undeclared: counted + `unavailable`, fail closed). */
+function seamForkUniversePort(
+  seam: Pick<V9Option7ExecutionSeam, 'v9ForkUniverse'>,
+  bump: (name: string) => void,
+) {
+  const port: ProveForkUniversePort | undefined = seam.v9ForkUniverse
+  bump(port === undefined ? 'kernel.fork_universe_undeclared' : `kernel.fork_universe_${port.kind}`)
+  return port ?? ({ kind: 'unavailable', reason: 'seam_fork_universe_undeclared' } as const)
 }
 
 /** A live read of the bridge's counter sink: `live` while the bridge state carries one, else the named absence. */
@@ -350,6 +363,7 @@ export function createSeamKernelPort(
     targetLogs: seamLogsPort(st.seam, name => st.bump(name)),
     dbSnapshots: seamDbSnapshotPort(st.seam, name => st.bump(name)),
     planeCaptures: seamPlaneCapturePort(st.seam, name => st.bump(name)),
+    forkUniverse: seamForkUniversePort(st.seam, name => st.bump(name)),
     getRoleDenialWitnesses: createRoleWitnessPort(
       st.seam.swarmRuntime?.liveRoleDenialLedger ?? null,
     ),

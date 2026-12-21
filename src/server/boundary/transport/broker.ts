@@ -42,7 +42,7 @@ import { type GlobalKillSwitch } from '../../kill-switch.ts'
 import { extractTlsMetadata, type TransportConfig } from './transport.ts'
 import { requireExchangeResult } from './pipeline.ts'
 import type { BrokerPort, ExchangeCtx, ExchangeHooks, ExchangeRequest, PipelineTrace, Protocol } from './spi.ts'
-import { type GrantLoopbackOriginRemap, remapExchangeHooks } from './broker-origin-remap.ts'
+import { type GrantLoopbackOriginRemap, exchangeOriginRemapOf, remapExchangeHooks } from './broker-origin-remap.ts'
 import { acquireOriginWirePermit, type OriginBudgetBreakerConfig } from './origin-budget-breaker.ts'
 import { computeTokenWaitMs, refillTokenBucket } from './broker-admission-helpers.ts'
 import { resolveJarKey } from './broker-jar.ts'
@@ -375,7 +375,12 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
 
   /** The single exchange chokepoint (H1 / H2 / WS): a grant-scoped origin remap rewrites only its own wire hops. */
   protected override runPipeline(request: ExchangeRequest, hooks: ExchangeHooks, hopLimit: number): Promise<ExchangeCtx> {
-    const remap = request.grant.originRemap
+    let remap: GrantLoopbackOriginRemap | undefined // P5C: an h1 / h2 hop's own fork dial, else the grant's remap
+    try {
+      remap = request.protocol === 'ws' ? request.grant.originRemap : exchangeOriginRemapOf(request.grant.originRemap, request.http)
+    } catch (err) {
+      return Promise.reject(err)
+    }
     return super.runPipeline(request, remap ? remapExchangeHooks(hooks, remap) : hooks, hopLimit)
   }
 

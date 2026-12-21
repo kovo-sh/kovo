@@ -28,6 +28,7 @@ import { exchangeRoleCatalog } from './sdk-exchange-roles.ts'
 import { TYPED_MINT_SPECS, type SdkTypedMintSpec } from './sdk-typed-mints-spec.ts'
 import { CROSS_SITE_MEMBER } from './sdk-cross-site-spec.ts'
 import { TARGET_LOGS_MEMBER } from './sdk-logs-spec.ts'
+import { FORK_MEMBER, RACE_FORK_MEMBER } from './sdk-fork-spec.ts'
 import { PROVE_SLOT_MEMBER, SOLVE_BASELINE_MEMBER } from './sdk-prove-slot-spec.ts'
 import {
   KOVO_EVENT_SOURCE_DECLARATIONS,
@@ -408,6 +409,8 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     'KovoBrowser',
     'Rendered browser over the broker; rejects with `browser_unavailable` when the run has none.',
   ),
+  fork: FORK_MEMBER,
+  raceFork: RACE_FORK_MEMBER,
   crossSite: CROSS_SITE_MEMBER,
   targetLogs: TARGET_LOGS_MEMBER,
   diff: member(

@@ -7,6 +7,7 @@
  *
  * Lives under `tests/` (never `src/`): no production module may import a test factory.
  */
+import type { ProveForkUniversePort } from '../../src/server/verify/coding-prove/prove-host-ports.ts'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { maxRpsPerOriginCeiling } from '../../src/domain/primitives.ts'
@@ -65,6 +66,8 @@ export interface SeamScanRuntimeOptions {
   /** White-box: the repo is CoW-mounted under the run's `/repos` root; absent => black-box. */
   readonly repoDir?: string | null
   readonly fsSentinel?: SeamFsSentinelBinding
+  /** P5C: the cell's lab fork universe (`kovo.fork` / `kovo.raceFork`); absent => `unavailable`. */
+  readonly forkUniverse?: ProveForkUniversePort
   readonly seedTemplates?: readonly RuntimeWireTemplate[]
   readonly capabilityTier?: 0 | 1 | 2 | 3
   readonly goal?: string
@@ -228,6 +231,7 @@ export async function createSeamScanRuntimeOnHost(
       maxDurationMs: opts.maxDurationMs ?? 60_000,
       signal: new AbortController().signal,
       ...(opts.fsSentinel ? { fsSentinel: opts.fsSentinel } : {}),
+      ...(opts.forkUniverse ? { forkUniverse: opts.forkUniverse } : {}),
       ...(opts.seedTemplates ? { seedTemplates: opts.seedTemplates } : {}),
     })
   } catch (err) {

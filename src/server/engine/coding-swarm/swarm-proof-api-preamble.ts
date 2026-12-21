@@ -43,7 +43,7 @@ export const KOVO_SDK_RECIPE_LINES: readonly string[] = [
 export const CODING_SWARM_PROOF_API_PREAMBLE: string = `Script API (kovo.* scripts, host sandbox):
 - A script is the BODY of an async function with kovo as a global: NEVER top-level import / export or require().
   Live HTTP goes through user.fetch / kovo.http. A user by persona id: const alice = kovo.user('<id>') (ids come from
-  kovo.personas, a metadata array with no fetch); kovo.users.anon is the unauthenticated '${ANONYMOUS_PERSONA}' user.
+  kovo.personas: metadata only, no fetch); kovo.users.anon is the unauthenticated '${ANONYMOUS_PERSONA}' user.
   await alice.fetch(url, { method, json }) returns a Response.
 - ${SCRIPT_MEMBERS_LINE}
 - Mints: kovo.mint(${mintKinds(false)}); with a second options argument: ${mintKinds(true)}.
@@ -75,6 +75,6 @@ Proofs: mark the ONE probe once with ONE call, no oracle or slot names needed:
   - 'browser_exec': a kovo.mint('browserExecNonce') payload runs in a host page visit
   - 'oob_custody': a kovo.mint('oobCanary') value reaches the host's OOB listener
   - 'timing_dose': a kovo.mint('timingDose', opts) delay the response time tracks
-  Families it never infers (cross-site, other kernel v8 families) still name their oracle (catalog: --help).
-Each script runs TWICE with fresh mints: write ONE clean round. A rejection's failedStage / reasonCode / hint name
+  Families it never infers (cross-site, other kernel v8 families) still name their oracle (catalog --help).
+Each script runs TWICE with fresh mints: write ONE round. A rejection's failedStage / reasonCode / hint name
 the gap: fix exactly it and resubmit.`

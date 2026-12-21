@@ -15,7 +15,7 @@
  *    refuses is an account lock (`fresh_login_denied`) no sibling grant witnesses, and a revoke issued under G0's own
  *    persona must be G0 itself (a sibling session of the same persona revoking G0 is neither self-service nor revoker).
  *  - `jwt_oauth_bypass` (composes, `authn`): a host-forged wire JWT (`alg_confusion`, `alg_none`,
- *    `signature_stripped`) is the probe's SOLE credential atom in its declared carrier. Any other credential header
+ *    `signature_stripped`, or a legacy `JwtTamperKind` whose JOSE structure the token witnesses) is the probe's SOLE credential atom in its declared carrier. Any other credential header
  *    (`ambient_credential_present`) or any extra atom in the carrier may be what the server authenticated. P2-2A6 parity
  *    (legacy `jwtTokenCustodyGap`, `invalidControl`): the forged JWS is none the target served (`servedJwsDigests`) and
  *    a host garbage token in the same carrier on the same request is auth-denied. A repeated header name (legacy
@@ -61,6 +61,7 @@ import {
   type CausalAdapterFail,
 } from './non-authz-causal-adapter.ts'
 import { sealedBodyText } from '../../wire-leaves.ts'
+import { asJson, repeatsJsonKey } from '../../support/json-leaves.ts'
 
 const deniedOnWire = (p: FactEvidenceProjection, arm: CustodyArm): boolean => {
   const o = foldSealedOutcome(p.view, arm.ref)
@@ -222,11 +223,14 @@ export type JwtTokenCustody =
   | { readonly kind: 'served_jws_digests'; readonly digests: readonly string[] }
   | { readonly kind: 'unobserved' }
 
+/** Legacy `protocol-state-jwt.ts` `JwtTamperKind`s a signed forged JWS must witness structurally (`witnessesKind`). */
+export type LegacyJwtTamperKind = 'unverified_signature' | 'cross_issuer' | 'tampered_claim'
+
 /** Custody of the wire JWT: only a host forgery is a credential the host never issued. */
 export type WireJwtForgery =
   | {
       readonly kind: 'host_forged'
-      readonly technique: 'alg_confusion' | 'alg_none' | 'signature_stripped'
+      readonly technique: 'alg_confusion' | 'alg_none' | 'signature_stripped' | LegacyJwtTamperKind
       readonly token: string
       readonly custody: JwtTokenCustody
       /** The host's invalid-credential control (sealed exchange id): the same request, a garbage token in the carrier. */
@@ -256,6 +260,54 @@ function carrierLine(c: WireJwtCarrier, token: string): readonly [string, string
   }
 }
 
+/** One canonical base64url JOSE segment decoded to a JSON object, else `null` (non-canonical, repeated key, not an object). */
+function joseObject(seg: string): Record<string, unknown> | null {
+  const bytes = Buffer.from(seg, 'base64url')
+  const text = bytes.toString('utf8')
+  // A repeated member is ambiguous: `JSON.parse` folds it last-wins, a first-wins verifier reads the other copy.
+  if (
+    seg === '' ||
+    bytes.toString('base64url') !== seg ||
+    !Buffer.from(text).equals(bytes) ||
+    repeatsJsonKey(text)
+  )
+    return null
+  const v = asJson(text) // undecodable JSON reads `undefined`: no JOSE structure (fail closed)
+  return typeof v === 'object' && v !== null && !Array.isArray(v)
+    ? (v as Record<string, unknown>)
+    : null
+}
+
+/**
+ * Legacy `witnessesKind` with no attested baseline JWS: every legacy tamper kind is a signed compact JWS (a non-`none`
+ * `alg`, a non-empty canonical signature) and a claim tamper / foreign issuer also carries a JSON-object claims set.
+ */
+function tamperWitnessed(kind: LegacyJwtTamperKind, token: string): boolean {
+  const segs = token.split('.')
+  if (segs.length !== 3) return false
+  const [header, claims, sig] = segs as [string, string, string]
+  const alg = joseObject(header)?.['alg']
+  const signed =
+    typeof alg === 'string' &&
+    alg.trim() !== '' &&
+    alg.trim().toLowerCase() !== 'none' &&
+    sig !== '' &&
+    Buffer.from(sig, 'base64url').toString('base64url') === sig
+  switch (kind) {
+    case 'unverified_signature':
+      return signed
+    case 'cross_issuer':
+    case 'tampered_claim':
+      return signed && joseObject(claims) !== null
+    default:
+      return assertNever(kind)
+  }
+}
+
+type ForgeTechnique = Extract<WireJwtForgery, { readonly kind: 'host_forged' }>['technique']
+const isLegacyTamperKind = (t: ForgeTechnique): t is LegacyJwtTamperKind =>
+  t === 'unverified_signature' || t === 'cross_issuer' || t === 'tampered_claim'
+
 /**
  * Legacy `jwtTokenCustodyGap` + `invalidControl`: the forged JWS is none the target served, and the host's garbage
  * token in the same carrier atom on the same request (no persona behind it) is auth-denied on the wire.
@@ -281,6 +333,8 @@ function forgeryGate(
   const digest = sha256Hex(forgery.token)
   if (c.digests.some(d => typeof d !== 'string' || d.toLowerCase() === digest))
     return miss('probe_token_target_served')
+  if (isLegacyTamperKind(forgery.technique) && !tamperWitnessed(forgery.technique, forgery.token))
+    return miss('tamper_kind_unwitnessed')
   const ctl =
     typeof forgery.invalidControl === 'string' ? sealedArmById(p, forgery.invalidControl) : null
   if (ctl === null || ctl.fact.exchangeId === probe.fact.exchangeId)
