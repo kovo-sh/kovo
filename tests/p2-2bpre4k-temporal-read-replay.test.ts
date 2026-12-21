@@ -369,11 +369,13 @@ describe('P2-2B-Pre-4k read_replay_post_revoke: revoked G0 own-data read replay'
     revocation: 'logout',
     loginRepeat: null,
   })
-  for (const [tag, status, headers] of [
+  type Hdrs = Readonly<Record<string, string>>
+  const accepted: ReadonlyArray<readonly [string, number, Hdrs]> = [
     ['204', 204, {}],
     ['302 home', 302, { location: '/' }],
     ['303 dashboard', 303, { location: '/dashboard' }],
-  ] as const)
+  ]
+  for (const [tag, status, headers] of accepted)
     test(`TP self-logout: POST /api/logout -> ${tag} with the 401 witness confirms`, () => {
       const revokeAs = { method: 'POST', status, headers }
       const { s, e } = readReplay({ revoker: 'g0', revokeAs, scope: LOGOUT })
@@ -382,7 +384,7 @@ describe('P2-2B-Pre-4k read_replay_post_revoke: revoked G0 own-data read replay'
       assert.equal(r.confirmed, true)
     })
 
-  for (const [tag, method, status, headers] of [
+  const refused: ReadonlyArray<readonly [string, string, number, Hdrs]> = [
     ['302 login bounce', 'POST', 302, { location: '/login' }],
     ['302 back to its own path', 'POST', 302, { location: '/api/logout?error=csrf' }],
     ['302 return-to residue', 'POST', 302, { location: '/gate?next=/api/logout' }],
@@ -391,7 +393,8 @@ describe('P2-2B-Pre-4k read_replay_post_revoke: revoked G0 own-data read replay'
     ['200 empty', 'POST', 200, {}],
     ['GET 204', 'GET', 204, {}],
     ['GET 302', 'GET', 302, { location: '/' }],
-  ] as const)
+  ]
+  for (const [tag, method, status, headers] of refused)
     test(`FP revocation event: a ${tag} logout is no served revocation`, () => {
       const revokeAs = { method, status, headers }
       const { s, e } = readReplay({ revoker: 'g0', revokeAs, scope: LOGOUT })
@@ -651,7 +654,9 @@ describe('P2-2B-Pre-4k3: 204 / 302 logouts and self-logout parity through the se
     assert.equal(corpus.id, CASE)
     assert.equal(corpus.side, 'fp')
     assert.ok(
-      corpus.covers.files.includes('src/server/kernel/causal/adapters/temporal-revocation-adapter.ts'),
+      corpus.covers.files.includes(
+        'src/server/kernel/causal/adapters/temporal-revocation-adapter.ts',
+      ),
     )
     const fp = corpus.causalSealerPins.filter(p => p.side === 'fp')
     const reasons = new Set(fp.map(p => p.expected.reason))

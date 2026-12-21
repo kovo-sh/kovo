@@ -38,6 +38,8 @@ import {
   type CustodyArm,
   type FactEvidenceProjection,
 } from '../support/typed-outcome.ts'
+import { writeAck } from '../support/write-ack.ts'
+import { sealedBodyText } from '../wire-leaves.ts'
 
 /**
  * C104a W0-A2 (Edge E1): host custody of an authn probe's credential, read off the broker wire-auth custody of the
@@ -125,7 +127,7 @@ const rejected = (reason: CredentialCustodyReject): CredentialCustodyMiss =>
 /**
  * 2B-Pre-4k3 (legacy `temporal-revocation.ts` acknowledged event): the cited revocation is a served state-changing
  * request, read off the sealed wire. Its decoded operation is a write, and its sealed outcome is a substantive `2xx`, a
- * bodiless `204` (a logout that answers no content), or a non-login `302` / `303` Post-Redirect-Get bounce onto the
+ * bodiless `204` (RFC 9110 no-content framing, `writeAck`: a logout that answers nothing), or a non-login `302` / `303` Post-Redirect-Get bounce onto the
  * request's own origin that neither returns to the request's own path (a redirect back to the form is a refusal) nor
  * carries a return-to residue naming the request (a login bounce). A login / SSO sink is a sealed denial, never served;
  * `301` / `307` / `308` re-send the request elsewhere, so they never show THIS request was served. Never proves the
@@ -136,7 +138,11 @@ export function revocationEventServed(p: FactEvidenceProjection, revoke: Custody
   if (!op.ok || op.value.isReadOperation) return false
   const o = foldSealedOutcome(p.view, revoke.ref)
   if (outcomeAdmits(o, 'ok', 'credit')) return true
-  if (o.kind === 'ok') return o.payload === 'empty' && o.outcome.status === 204
+  if (o.kind === 'ok')
+    return (
+      o.payload === 'empty' &&
+      writeAck(revoke.fact, sealedBodyText(p.view, revoke.ref, 'response')).kind === 'no_content'
+    )
   if (o.kind !== 'other' || o.outcome.kind !== 'redirect') return false
   const raw = foldOutcome(revoke.fact)
   return (
