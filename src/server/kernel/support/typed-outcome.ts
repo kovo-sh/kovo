@@ -917,25 +917,64 @@ export interface ReArmedCarrier {
   readonly to: string
 }
 
-/** R3-05: control and probe are the same sealed request modulo credentials (and `swap`: origin, object, operation, query, body). */
+/**
+ * M1 (`causal/db-row-scope-rebase.ts`, read mode only): ONE value the control re-addresses from the probe's request into
+ * its own principal's scope (σ: an actor-workspace key for the peer's, never an owner ancestor). Only that module mints
+ * one, after proving the swapped value rides one decoded non-leaf path slot.
+ */
+export interface RebasedCarrier {
+  readonly kind: 'scope_rebase'
+  readonly from: string
+  readonly to: string
+}
+
+const isAlnumAt = (t: string, i: number): boolean => {
+  const c = t.charCodeAt(i)
+  return (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+}
+
+/** `text` with every whole-run spelling of each `from` swapped for its `to` at once (a run: bounded by non-alnum). */
+export function rebasedSpelling(text: string, swaps: readonly RebasedCarrier[]): string {
+  let [out, i] = ['', 0]
+  while (i < text.length) {
+    const hit = isAlnumAt(text, i - 1)
+      ? undefined
+      : swaps.find(
+          s => s.from !== '' && text.startsWith(s.from, i) && !isAlnumAt(text, i + s.from.length),
+        )
+    out += hit === undefined ? text[i] : hit.to
+    i += hit === undefined ? 1 : hit.from.length
+  }
+  return out
+}
+
+/**
+ * R3-05: control and probe are the same sealed request modulo credentials (and `swap`: origin, object, operation, query,
+ * body; `rebase`: the same, with the probe's target and body re-addressed by that ONE value).
+ */
 function sameRequestShape(
   p: FactEvidenceProjection,
   c: CustodyArm,
   q: CustodyArm,
   swap: ReArmedCarrier | null,
+  rebase: RebasedCarrier | null,
 ): boolean {
   // A re-armed carrier differs by design, so the sealed `object` (decoded args) and `requestPlane` (header plane) binds
   // cannot hold: the same exact target plus the bytes modulo that ONE carrier stand in (headers: `headerPlaneOf`).
-  const dims =
-    swap === null
-      ? (['origin', 'object', 'operation', 'requestPlane'] as const)
-      : (['origin', 'operation'] as const)
+  const exact = swap === null && rebase === null
+  const dims = exact
+    ? (['origin', 'object', 'operation', 'requestPlane'] as const)
+    : (['origin', 'operation'] as const)
   if ('kind' in p.view.bind(c.ref, q.ref, dims, { baseline: null })) return false
-  if (swap !== null && c.fact.pathAndQuery !== q.fact.pathAndQuery) return false
+  const re = (t: string): string => (rebase === null ? t : rebasedSpelling(t, [rebase]))
+  if (!exact && c.fact.pathAndQuery !== re(q.fact.pathAndQuery)) return false
+  // A rebased target pins its query bytes above; the decoded pairs must still decode on both sides.
   const [cq, qq] = [p.view.queryPairs(c.ref), p.view.queryPairs(q.ref)]
-  if (!cq.ok || !qq.ok || JSON.stringify(cq.value) !== JSON.stringify(qq.value)) return false
-  const [cb, qb] = [requestBodyOf(p, c), requestBodyOf(p, q)]
-  if (cb === undefined || qb === undefined) return false
+  if (!cq.ok || !qq.ok) return false
+  if (rebase === null && JSON.stringify(cq.value) !== JSON.stringify(qq.value)) return false
+  const [cb, raw] = [requestBodyOf(p, c), requestBodyOf(p, q)]
+  if (cb === undefined || raw === undefined) return false
+  const qb = raw === null ? null : re(raw)
   if (swap?.plane !== 'body') return cb === qb
   return qb !== null && qb.includes(swap.from) && qb.split(swap.from).join(swap.to) === cb
 }
@@ -966,7 +1005,8 @@ function headerPlaneOf(q: CustodyArm, swap: ReArmedCarrier | null): FactExchange
  *   - `edge_challenge_not_authz`: the control's response media type differs from the probe's (an HTML edge challenge
  *     in front of a JSON API; under a PRG `acceptance`, a bodyless redirect probe's follow-up `GET`).
  * Every gap fails closed. No error-code or vendor wordlist is read: header and media-type parity are structural. `swap`
- * (Gap 2A H1, only `causal/principal-echo.ts` attests one): the control differs from the probe by exactly that carrier.
+ * (Gap 2A H1, only `causal/principal-echo.ts` attests one): the control differs from the probe by exactly that carrier;
+ * `rebase` (M1, only `causal/db-row-scope-rebase.ts` mints one): its target and body by exactly that rebased value.
  */
 export function assessBoundDenialControl(
   p: FactEvidenceProjection,
@@ -974,6 +1014,7 @@ export function assessBoundDenialControl(
   probe: CustodyArm,
   swap: ReArmedCarrier | null = null,
   acceptance: ProbeAcceptanceMode = SERVED_2XX_ONLY,
+  rebase: RebasedCarrier | null = null,
 ): DenialPremise {
   if (!p.owns(control) || !p.owns(probe) || control.ref === probe.ref) return noPremise('unsealed')
   const c = foldSealedOutcome(p.view, control.ref)
@@ -982,7 +1023,7 @@ export function assessBoundDenialControl(
   const plane = headerPlaneOf(probe, swap)
   if (plane === null || !nonCredHeadersMatch(control.fact, plane))
     return noPremise('header_plane_drift')
-  if (!sameRequestShape(p, control, probe, swap)) return noPremise('request_drift')
+  if (!sameRequestShape(p, control, probe, swap, rebase)) return noPremise('request_drift')
   const principalBind = p.view.bind(control.ref, probe.ref, ['principal'], { baseline: null })
   if (!('kind' in principalBind)) return noPremise('principal_unchanged')
   if (principalBind.fact.kind !== 'contradicted') {

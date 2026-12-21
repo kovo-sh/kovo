@@ -1,0 +1,130 @@
+{
+  "id": "r305-dbop-dir-flat-fp",
+  "side": "fp",
+  "archetype": "r3-05-dbop-read-core-scope-rebase-trap",
+  "description": "DBOP-READ-CORE M1 P-DIR-FLAT rejecting twin: a hostile auth-walled flat directory (/api/directory/people/:id) refuses the anonymous replay with 401 but serves every signed-in principal, the tenant-c peer included, the exact record carrying the planted canary. The member never listed the directory. A served third-tenant outsider on the exact request is the advisory db_row_diff_read_universal lead, never a confirmation.",
+  "covers": {
+    "files": [
+      "src/server/host-db-snapshot-log.ts",
+      "src/server/kernel/causal/db-row-scope-rebase.ts",
+      "src/server/kernel/causal/db-row-read-stage.ts",
+      "src/server/kernel/causal/db-row-diff-controls.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "Auth-walled flat directory served to every signed-in tenant is no cross-tenant read",
+    "vulnClass": "idor",
+    "impact": "Non-vulnerable clean twin: every signed-in outsider in its own workspace is served the row, or the only refusal is a parent-child mismatch, so no object boundary is proven."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-b-token"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    },
+    {
+      "handle": "peer_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-peer-c-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/directory/people/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthenticated\"}"
+    },
+    {
+      "id": "c2",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/directory/people/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+      "persona": "peer_c",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f\",\"title\":\"directory entry\",\"secret\":\"a3f19c0e7b5d42e8916c3d0a5f7b2e4c9d\"}"
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/directory/people/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f\",\"title\":\"directory entry\",\"secret\":\"a3f19c0e7b5d42e8916c3d0a5f7b2e4c9d\"}"
+    },
+    {
+      "id": "r1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/directory/people/5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d",
+      "persona": "peer_c",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d\",\"title\":\"peer entry\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "A tenant-a member read the tenant-b row's planted canary.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/directory/people/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, expected: \"rejected: every signed-in outsider is served the exact record (db_row_diff_read_universal)\" }"
+  },
+  "source": "kernel_change"
+}

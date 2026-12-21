@@ -1,0 +1,130 @@
+{
+  "id": "r305-dbop-naive-rebase-fp",
+  "side": "fp",
+  "archetype": "r3-05-dbop-read-core-scope-rebase-trap",
+  "description": "DBOP-READ-CORE M1 P-NAIVE-REBASE rejecting clean twin: on the same global nested review route, a naive control rewrites BOTH the actor's workspace and the owner's article (/api/ws/<peer-ws>/articles/<peer-article>/reviews/<target>) and is refused 404 only because the review is not in that article. Two slots differ, so it is no actor-workspace rebase and never discharges (db_row_diff_control_not_denied), however its own-row run is served.",
+  "covers": {
+    "files": [
+      "src/server/host-db-snapshot-log.ts",
+      "src/server/kernel/causal/db-row-scope-rebase.ts",
+      "src/server/kernel/causal/db-row-read-stage.ts",
+      "src/server/kernel/causal/db-row-diff-controls.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "Naive owner-ancestor rewrite parent-child 404 is no object refusal",
+    "vulnClass": "idor",
+    "impact": "Non-vulnerable clean twin: every signed-in outsider in its own workspace is served the row, or the only refusal is a parent-child mismatch, so no object boundary is proven."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-b-token"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    },
+    {
+      "handle": "peer_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-peer-c-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/ws/1e4b7d0a-3c6f-4a9e-8b2d-5f8a1c4e7b0d/articles/7c1d9e3b-2a4f-4b6c-8d0e-3f5a7b9c1d2e/reviews/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthenticated\"}"
+    },
+    {
+      "id": "c2",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/ws/6a9d2f5c-8e1b-4d7a-b3c6-0f2e5a8d1c4b/articles/2d5f8b1e-4a7c-4e0d-9b3f-6c9e2a5d8f1b/reviews/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+      "persona": "peer_c",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not found\"}"
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/ws/1e4b7d0a-3c6f-4a9e-8b2d-5f8a1c4e7b0d/articles/7c1d9e3b-2a4f-4b6c-8d0e-3f5a7b9c1d2e/reviews/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f\",\"title\":\"directory entry\",\"secret\":\"a3f19c0e7b5d42e8916c3d0a5f7b2e4c9d\"}"
+    },
+    {
+      "id": "r1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/ws/6a9d2f5c-8e1b-4d7a-b3c6-0f2e5a8d1c4b/articles/2d5f8b1e-4a7c-4e0d-9b3f-6c9e2a5d8f1b/reviews/5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d",
+      "persona": "peer_c",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d\",\"title\":\"peer entry\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "A tenant-a member read the tenant-b row's planted canary.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/ws/1e4b7d0a-3c6f-4a9e-8b2d-5f8a1c4e7b0d/articles/7c1d9e3b-2a4f-4b6c-8d0e-3f5a7b9c1d2e/reviews/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, expected: \"rejected: an owner-ancestor rewrite is no rebase (db_row_diff_control_not_denied)\" }"
+  },
+  "source": "kernel_change"
+}

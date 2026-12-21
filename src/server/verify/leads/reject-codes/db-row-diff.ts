@@ -1,4 +1,4 @@
-import type { DbRowDiffRejectCode } from '../../../kernel/causal/db-row-diff-types.ts'
+import type { DbRowStageRejectCode } from '../../../kernel/causal/db-row-diff-evaluation.ts'
 import type { NonRefutedRejectClass, OracleRejectCodes } from './types.ts'
 
 /**
@@ -48,7 +48,9 @@ const KERNEL = {
   db_row_diff_anon_not_denied: 'flash_suppliable',
   db_row_diff_public_or_shared: 'flash_suppliable',
   db_row_diff_small_int_slot_unbound: 'flash_suppliable',
-} as const satisfies Record<DbRowDiffRejectCode, NonRefutedRejectClass>
+  // DBOP-READ-CORE M1: an advisory universal-read lead (every rebased outsider served the row); never refutes.
+  db_row_diff_read_universal: 'flash_suppliable',
+} as const satisfies Record<DbRowStageRejectCode, NonRefutedRejectClass>
 
 /**
  * DJ-WIRE-REPLAY-MATRIX S1 host stage (`wire-replay-custody.ts` `checkAutoReplayDbDiffWindow`): an autonomous host replay

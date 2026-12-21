@@ -15,8 +15,20 @@ import type {
 
 // ---- the stage's evaluation (one closed reject per guard; a confirm is the causal verdict core) ----
 
+/**
+ * DBOP-READ-CORE M1 (seam E4): the read stage's advisory lead, never a confirm. Every signed-in third-tenant outsider
+ * served the canary on the probe's exact request or its actor-workspace σ_ctrl rebase is a universal read (a directory
+ * an auth wall guards): the vulnerable app and its clean twin put the same transcript on the wire, so it stays a lead.
+ */
+export type DbRowReadLeadCode = 'db_row_diff_read_universal'
+/** Every closed reject a DB row stage emits (the write stage never emits the read lead). */
+export type DbRowStageRejectCode = DbRowDiffRejectCode | DbRowReadLeadCode
+export type DbRowStageOutcome =
+  | Extract<DbRowDiffStageOutcome, { readonly confirmed: true }>
+  | { readonly confirmed: false; readonly reasonCode: DbRowStageRejectCode }
+
 /** The causal stage each reject fails in (total: a new reject code cannot compile unclassified). */
-const STAGE_OF: Readonly<Record<DbRowDiffRejectCode, CausalRejectCode>> = Object.freeze({
+const STAGE_OF: Readonly<Record<DbRowStageRejectCode, CausalRejectCode>> = Object.freeze({
   db_row_diff_snapshot_truncated: 'causal_spec_malformed',
   db_row_diff_snapshot_unsigned: 'causal_spec_malformed',
   db_row_diff_snapshot_digest_mismatch: 'causal_spec_malformed',
@@ -53,12 +65,13 @@ const STAGE_OF: Readonly<Record<DbRowDiffRejectCode, CausalRejectCode>> = Object
   db_row_diff_anon_not_denied: 'causal_boundary_uncontrolled',
   db_row_diff_public_or_shared: 'causal_boundary_uncontrolled',
   db_row_diff_small_int_slot_unbound: 'causal_boundary_uncontrolled',
+  db_row_diff_read_universal: 'causal_boundary_uncontrolled',
   db_row_diff_read_not_revealed: 'causal_effect_unwitnessed',
   db_row_diff_canary_unlocated: 'causal_effect_unwitnessed',
 })
 
 /** The stage-level re-witness move of each causal stage (`CausalStageMoveByCode`). */
-function stageMiss(code: DbRowDiffRejectCode): CausalProofFail {
+function stageMiss(code: DbRowStageRejectCode): CausalProofFail {
   const stage = STAGE_OF[code]
   const base = {
     ok: false,
@@ -94,7 +107,7 @@ function stageMiss(code: DbRowDiffRejectCode): CausalProofFail {
  * The stage outcome as the causal evaluation: a reject is the stage's primitive miss whose `reason` is the closed
  * `db_row_diff_*` code; a credit is the cross-tenant causal verdict core (only the kernel facade mints its witness).
  */
-export function dbRowDiffEvaluation(outcome: DbRowDiffStageOutcome): CausalProofEvaluation {
+export function dbRowDiffEvaluation(outcome: DbRowStageOutcome): CausalProofEvaluation {
   if (!outcome.confirmed) return stageMiss(outcome.reasonCode)
   const verdict: CausalProofVerdict = Object.freeze({
     confirmed: true,

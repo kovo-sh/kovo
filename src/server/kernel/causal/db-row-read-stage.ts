@@ -15,9 +15,12 @@
  *  - addressing: a high-entropy key rides one request slot (`probeAddressSlot`); a small integer key rides exactly one
  *    decoded request-target slot and occurs as no other whole token (`/orgs/1/items/1` names two objects);
  *  - controls: a credential-free replay of the probe's exact request was denied before the probe; no outsider was
- *    served the exact request, nor any non-owner exchange before the probe carried the row's high-entropy key (a listing
- *    or share: the row is public or shared); and a third-tenant peer's bound denial of the probe's request discharges,
- *    its canary-free own-row read served strictly after `sPost` (`candidateDischarges` in read mode);
+ *    served the exact request or its actor-workspace σ_ctrl rebase (DBOP-READ-CORE M1, `db-row-scope-rebase.ts`: a
+ *    third-tenant one served the canary there is the advisory `db_row_diff_read_universal` lead, judged first), nor
+ *    any non-owner exchange before the probe carried the row's high-entropy key (a listing or share: the row is public
+ *    or shared); and a third-tenant peer's bound denial of the probe's request discharges,
+ *    its canary-free own-row read served strictly after `sPost` (`candidateDischarges` in read mode; on a
+ *    tenant-prefixed route the denial rides σ_ctrl and the own-row read σ_own, owner ancestors verbatim on σ_ctrl);
  *  - P2-2A4 (`P1-03`): a discharging peer shares every mailbox domain the actor and the owner share
  *    (`controlSharesPartyDomains`, write stage too): a domain-scoped grant admits a co-domain actor, so only a co-domain
  *    peer's denial rules it out;
@@ -35,7 +38,13 @@ import {
 import { isValidBaselineObjectId } from '../support/value-provenance.ts'
 import { isCleanClientRejection } from './adapters/authz-causal-bridge-helpers.ts'
 import { extractMailboxes } from '../support/wire-identity-floor.ts'
-import { candidateDischarges, type DischargeCandidate } from './db-row-diff-controls.ts'
+import {
+  candidateDischarges,
+  thirdTenant,
+  type DischargeCandidate,
+} from './db-row-diff-controls.ts'
+import type { DbRowStageOutcome, DbRowStageRejectCode } from './db-row-diff-evaluation.ts'
+import { scopeRebaseOf } from './db-row-scope-rebase.ts'
 import {
   byteReplay,
   foldedId,
@@ -64,12 +73,7 @@ import {
   type DbRowFrame,
   type OwnerCreateExemption,
 } from './db-row-diff-run-vetoes.ts'
-import type {
-  DbRowBracket,
-  DbRowDiffRejectCode,
-  DbRowDiffStageOutcome,
-  DbRowReadBracket,
-} from './db-row-diff-types.ts'
+import type { DbRowBracket, DbRowReadBracket } from './db-row-diff-types.ts'
 import {
   actorLinked,
   canaryTokensOf,
@@ -100,7 +104,7 @@ export interface DbRowReadStageInput {
 export const isDbRowReadBracket = (b: DbRowBracket): b is DbRowReadBracket =>
   'kind' in b && b.kind === 'db_row_read'
 
-const reject = (reasonCode: DbRowDiffRejectCode): DbRowDiffStageOutcome =>
+const reject = (reasonCode: DbRowStageRejectCode): DbRowStageOutcome =>
   Object.freeze({ confirmed: false, reasonCode })
 /** Where `arm`'s whole wire carries the canary (`null`: a side is not whole, so it may carry it). */
 function canaryOn(arm: CustodyArm, canary: string) {
@@ -129,18 +133,38 @@ function ordered(input: DbRowReadStageInput): boolean {
 
 /**
  * The wire's non-entitlement vetoes before any discharge (module doc): the pre-probe credential-free denial, an
- * outsider served the exact request, and a non-owner exchange before the probe carrying the canary or the row's key.
+ * outsider served the exact request (or, M1, its actor-workspace σ_ctrl rebase), and a non-owner exchange before the
+ * probe carrying the canary or the row's key. M1 (seam E4), right after the credential-free denial and before every
+ * other veto: a signed-in third-tenant outsider served the canary on the exact or rebased request is the advisory
+ * `db_row_diff_read_universal` lead, never a confirm.
  */
 function wireVeto(
   input: DbRowReadStageInput,
+  frame: DbRowFrame,
   parties: readonly Party[],
   pk: string,
-): DbRowDiffRejectCode | null {
+): DbRowStageRejectCode | null {
   const { p, probe, bracket } = input
+  const [owner, actor] = [parties[0]!, parties[1]!]
   const exact = (x: CustodyArm): boolean =>
     sameOperation(x, probe) &&
     x.fact.method === probe.fact.method &&
     x.fact.pathAndQuery === probe.fact.pathAndQuery
+  const outsider = (x: CustodyArm) => {
+    const who = thirdTenant(x, owner, actor)
+    const rebased = who !== null && !exact(x) && scopeRebaseOf(frame, x, actor, who) !== null
+    return { third: who !== null, addressed: exact(x) || rebased }
+  }
+  const universal = input.run.some(x => {
+    const o = outsider(x)
+    return (
+      x.fact.exchangeId !== probe.fact.exchangeId &&
+      o.third &&
+      o.addressed &&
+      foldSealedOutcome(p.view, x.ref).kind === 'ok' &&
+      canaryOn(x, bracket.canary)?.response === true
+    )
+  })
   const denied = (x: CustodyArm): boolean => {
     const o = foldSealedOutcome(p.view, x.ref)
     return (
@@ -150,6 +174,7 @@ function wireVeto(
   }
   if (!input.controls.some(c => c.fact.isAnonymous && exact(c) && denied(c)))
     return 'db_row_diff_anon_not_denied'
+  if (universal) return 'db_row_diff_read_universal'
   const roundIds = new Set(input.round.map(a => a.fact.exchangeId))
   const atProbe = armPlace(probe)
   for (const x of input.run) {
@@ -157,7 +182,7 @@ function wireVeto(
     const s = senderOf(x, parties)
     if (s.kind === 'party' && s.party.role === 'owner') continue
     const served = foldSealedOutcome(p.view, x.ref).kind === 'ok'
-    if (served && exact(x) && !(s.kind === 'party' && s.party.role === 'actor'))
+    if (served && outsider(x).addressed && !(s.kind === 'party' && s.party.role === 'actor'))
       return 'db_row_diff_control_not_denied'
     const inRound = roundIds.has(x.fact.exchangeId)
     if (inRound && before(atProbe, armPlace(x))) continue
@@ -210,7 +235,7 @@ export function controlSharesPartyDomains(s0: IndexedSnapshot, c: DischargeCandi
  * Judges one DB read bracket around a cross-tenant read probe. Pure and synchronous; every arm in `input` must be minted
  * by `input.p`. The first failing guard names the reject.
  */
-export function evaluateDbRowReadStage(input: DbRowReadStageInput): DbRowDiffStageOutcome {
+export function evaluateDbRowReadStage(input: DbRowReadStageInput): DbRowStageOutcome {
   const { p, probe, bracket: b } = input
   const v = verifyDbRowOwnership({
     slots: [
@@ -283,7 +308,7 @@ export function evaluateDbRowReadStage(input: DbRowReadStageInput): DbRowDiffSta
     slot = smallIntAddressSlot(p, probe, pk)
     if (slot === null) return reject('db_row_diff_small_int_slot_unbound')
   }
-  const veto = wireVeto(input, parties, pk)
+  const veto = wireVeto(input, frame, parties, pk)
   if (veto !== null) return reject(veto)
   const candidates = candidateDischarges(frame, owner, actor, slot).filter(c => {
     const own = canaryOn(c.d.peerOwn, b.canary)

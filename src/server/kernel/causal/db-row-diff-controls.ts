@@ -11,14 +11,16 @@
  *    so it consumes no one-shot capability before the denial, cannot leak into a bracket read, and proves the peer still
  *    held the capability after its refusal): the request is the probe's with the judged row's key swapped for the peer
  *    row's key and nothing else, addressing the peer row through the probe's own slot kind: a request-target key swaps
- *    on its decoded slot (`targetSlotSwap`, `object-address.ts`; a small integer key on exactly ONE slot, never a
- *    substring `replaceAll`), a body map key swaps exactly once in the whole raw body (`probeAddressSlot`: the same
+ *    on its decoded slot (`rebasedParity`, `db-row-scope-rebase.ts`; a small integer key on exactly ONE slot, never
+ *    a substring `replaceAll`), a body map key swaps exactly once in the whole raw body (`probeAddressSlot`: the same
  *    body map-key carrier), on the denial's exact non-credential header plane;
  *  - DJ-DB-OWNERSHIP-PLANE S1: the read stage judges the same discharge over its frame (`DbRowFrame`, `mode: 'read'`):
  *    `peerOwn` is a sealed 2xx decoded read of the peer's own row strictly after `sPost`;
  *  - DJ-BHW S2: a body-keyed probe's discharge is judged on a typed `body_swap` peer twin (`CrossTenantPeerTwin`): the
  *    request line is the probe's own and only the whole raw body swaps the key (`bodySwapCapability`,
  *    `principal-echo.ts`); every path-addressed probe keeps the `path` twin (one substituted path segment);
+ *  - DBOP-READ-CORE M1: a read-mode control off the probe's exact target discharges only as its actor-workspace σ_ctrl
+ *    rebase (`scopeRebaseOf`), its peer twin the σ_own rebase of the probe (`scope_rebase`, `db-row-scope-rebase.ts`);
  *  - S9: `peerOwn`'s wire mentions no other party (`crossMentions`: the judged row's key, the owner's or the actor's id,
  *    handle or mailbox). Every other exchange of the peer is judged by the one run veto (`runQuietVeto`).
  * The peer holds the operation's capability on its own object, so its refusal on the judged row is an object boundary.
@@ -32,6 +34,7 @@ import {
   SERVED_2XX_ONLY,
   type CustodyArm,
   type FactEvidenceProjection,
+  type RebasedCarrier,
 } from '../support/typed-outcome.ts'
 import { isValidBaselineObjectId } from '../support/value-provenance.ts'
 import { bodyText, isCleanClientRejection } from './adapters/authz-causal-bridge-helpers.ts'
@@ -49,7 +52,7 @@ import {
   type PartyRole,
 } from './db-row-diff-parties.ts'
 import { probeAddressSlot, type ProbeAddressSlot } from './db-row-diff-request-values.ts'
-import { addressSurfaceOf, smallIntAddressSlot } from './db-row-ownership.ts'
+import { ownRebaseOf, rebasedParity, scopeRebaseOf } from './db-row-scope-rebase.ts'
 import {
   armPlace,
   before,
@@ -86,7 +89,7 @@ function rankFloor(ctrl: CustodyArm, probe: CustodyArm): boolean {
 }
 
 /** `who` is an attested third tenant's principal: neither the owner's nor the actor's principal or tenant. */
-function thirdTenant(arm: CustodyArm, owner: Owner, actor: Owner): Owner | null {
+export function thirdTenant(arm: CustodyArm, owner: Owner, actor: Owner): Owner | null {
   const { canonicalActor, tenant, isAnonymous } = arm.fact
   if (isAnonymous || canonicalActor === null || tenant === null) return null
   const who = { principal: norm(canonicalActor), tenant: norm(tenant) }
@@ -182,53 +185,11 @@ function swapToken(
 }
 
 /**
- * The request-target swap (DJ-DB-OWNERSHIP-PLANE S1): `own`'s decoded path / query / body slots are `probe`'s, carrier
- * by carrier and value type by value type, with each slot spelled exactly `targetPk` spelled exactly `pk` and every
- * other slot and incidental key unchanged; a low-entropy key swaps on exactly ONE slot (`/orgs/1/items/1` names two
- * objects). The raw request target and body agree under the same token swap (never a substring `replaceAll`: `1` in
- * `/v1/` is no key).
- */
-function targetSlotSwap(
-  p: FactEvidenceProjection,
-  probe: CustodyArm,
-  own: CustodyArm,
-  targetPk: string,
-  pk: string,
-): boolean {
-  const [a, b] = [addressSurfaceOf(p, probe), addressSurfaceOf(p, own)]
-  if (a === null || b === null) return false
-  const valueSlots = (s: typeof a) => s.slots.filter(x => x.carrier.plane !== 'header')
-  const [sa, sb] = [valueSlots(a), valueSlots(b)]
-  if (sa.length !== sb.length || JSON.stringify(a.incidental) !== JSON.stringify(b.incidental))
-    return false
-  let swapped = 0
-  for (const [i, x] of sa.entries()) {
-    const y = sb[i]!
-    if (JSON.stringify(x.carrier) !== JSON.stringify(y.carrier) || x.valueType !== y.valueType)
-      return false
-    if (x.exact === targetPk) {
-      if (y.exact !== pk) return false
-      swapped += 1
-    } else if (x.exact !== y.exact) return false
-  }
-  if (swapped === 0) return false
-  // G1: a small integer key swaps on ONE slot, and the peer's own key binds `own`'s one slot alone (`/v7/items/7`
-  // names two objects): the same slot judge the stages hold the probe to (`smallIntAddressSlot`).
-  const small = !isValidBaselineObjectId(targetPk)
-  if (small && (swapped !== 1 || smallIntAddressSlot(p, own, pk) === null)) return false
-  const [probeBody, ownBody] = [bodyText(p, probe, 'request'), bodyText(p, own, 'request')]
-  if (probeBody === null || ownBody === null) return false
-  return (
-    sameOperation(own, probe) &&
-    swapToken(probe.fact.pathAndQuery, targetPk, pk).out === own.fact.pathAndQuery &&
-    swapToken(probeBody, targetPk, pk).out === ownBody
-  )
-}
-
-/**
- * `own` carries the probe's exact request with `targetPk` swapped for `pk` alone: the bound operation (the one
- * evidence-binding layer) on `ctrl`'s header plane and, beside it, a request-target slot swapped on its decoded slot
- * (`targetSlotSwap`), or a body map key the whole raw body swaps exactly once under an unchanged request target,
+ * `own` carries the probe's exact request with `targetPk` swapped for `pk` alone (or, M1, under the read stage's whole
+ * σ_own rebase): the bound operation (the one evidence-binding layer) on `ctrl`'s header plane and, beside it, every
+ * request-target slot swapped on its decoded slot (`rebasedParity`, `db-row-scope-rebase.ts`: a low-entropy key on
+ * exactly ONE slot, `/orgs/1/items/1` names two objects; the raw target and body agree under the same token swap, never
+ * a substring `replaceAll`), or a body map key the whole raw body swaps exactly once under an unchanged request target,
  * addressing `pk` through the probe's own body-key carrier (a lossy body is never parity).
  */
 function requestParity(
@@ -236,13 +197,18 @@ function requestParity(
   own: CustodyArm,
   probe: CustodyArm,
   ctrl: CustodyArm,
-  targets: { readonly targetPk: string; readonly pk: string; readonly slot: ProbeAddressSlot },
+  targets: {
+    readonly targetPk: string
+    readonly pk: string
+    readonly slot: ProbeAddressSlot
+    readonly sigma: readonly RebasedCarrier[]
+  },
 ): boolean {
-  const { targetPk, pk, slot } = targets
+  const { targetPk, pk, slot, sigma } = targets
   if (!sameOperation(own, probe) || !nonCredHeadersMatch(own.fact, ctrl.fact)) return false
   switch (slot.kind) {
     case 'target':
-      return targetSlotSwap(p, probe, own, targetPk, pk)
+      return rebasedParity(p, probe, own, sigma)
     case 'body_key': {
       const sameTarget =
         sameOperation(own, probe) && probe.fact.pathAndQuery === own.fact.pathAndQuery
@@ -262,13 +228,17 @@ function requestParity(
   }
 }
 
-/** The peer's served own-row run of the probe's exact request strictly after the bracket's last read, or `null`. */
+/**
+ * The peer's served own-row run of the probe's exact request (M1: under `rebase`'s σ_own) strictly after the bracket's
+ * last read, with the σ it rode, or `null`.
+ */
 function peerOwnOf(
   frame: DbRowFrame,
   ctrl: CustodyArm,
   who: Owner,
   slot: ProbeAddressSlot,
-): PeerDischarge | null {
+  rebase: RebasedCarrier | null,
+): { readonly d: PeerDischarge; readonly sigma: readonly RebasedCarrier[] } | null {
   const { p, probe } = frame
   const last = snapPlace(frame.last)
   const keys = ownedKeys([frame.first, frame.last], frame.targetTable, frame.targetPk, who, slot)
@@ -283,10 +253,13 @@ function peerOwnOf(
     if (f.canonicalActor === null || f.tenant === null || f.isAnonymous) continue
     if (norm(f.canonicalActor) !== who.principal || norm(f.tenant) !== who.tenant) continue
     if (!before(last, armPlace(own)) || !runsOp(own)) continue
-    const pk = keys.find(k =>
-      requestParity(p, own, probe, ctrl, { targetPk: frame.targetPk, pk: k, slot }),
-    )
-    if (pk !== undefined) return { ctrl, peerOwn: own, peerOwnPk: pk }
+    for (const pk of keys) {
+      const key = { kind: 'scope_rebase', from: frame.targetPk, to: pk } as const
+      const sigma = rebase === null ? [key] : ownRebaseOf(frame, rebase, pk)
+      if (sigma === null) continue
+      if (requestParity(p, own, probe, ctrl, { targetPk: frame.targetPk, pk, slot, sigma }))
+        return { d: { ctrl, peerOwn: own, peerOwnPk: pk }, sigma }
+    }
   }
   return null
 }
@@ -307,8 +280,13 @@ export function candidateDischarges(
   for (const ctrl of frame.controls) {
     const who = thirdTenant(ctrl, owner, actor)
     if (who === null || !deniedSameOperation(frame, ctrl) || !rankFloor(ctrl, frame.probe)) continue
-    const d = peerOwnOf(frame, ctrl, who, slot)
-    if (d === null) continue
+    // M1: a control off the probe's exact target is judged only as its actor-workspace σ_ctrl rebase (path slots).
+    const exact = ctrl.fact.pathAndQuery === frame.probe.fact.pathAndQuery
+    const rebase = exact || slot.kind !== 'target' ? null : scopeRebaseOf(frame, ctrl, actor, who)
+    if (!exact && rebase === null) continue
+    const found = peerOwnOf(frame, ctrl, who, slot, rebase)
+    if (found === null) continue
+    const { d, sigma } = found
     const peer: Party = { role: 'peer', ...who, ownPk: d.peerOwnPk }
     const parties: readonly Party[] = [
       { role: 'owner', ...owner },
@@ -327,7 +305,10 @@ export function candidateDischarges(
       peerOwn: d.peerOwn,
       tenancy: 'cross_tenant',
     } as const
-    const twin = peerTwinOf(slot, frame.targetPk, d.peerOwnPk)
+    const twin: CrossTenantPeerTwin =
+      rebase === null
+        ? peerTwinOf(slot, frame.targetPk, d.peerOwnPk)
+        : { kind: 'scope_rebase', ctrl: rebase, own: sigma }
     const verdict = classifyCrossTenantControl(frame.p, control, frame.probe, SERVED_2XX_ONLY, twin)
     if (verdict.kind === 'discharged') out.push({ d, parties, ids })
   }

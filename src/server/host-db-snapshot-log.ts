@@ -60,15 +60,28 @@ export interface DbRowObservation {
 }
 
 /**
+ * One catalog-declared foreign key of the captured scope (`table.column` references `refTable`'s primary key), read
+ * from the engine catalog, never a column-name guess. The kernel's scope rebase (`db-row-scope-rebase.ts`) walks them.
+ */
+export interface DbFkEdge {
+  readonly table: string
+  readonly column: string
+  readonly refTable: string
+}
+
+/**
  * A whole read (`complete`), or one that is not whole and carries no rows. `links` (when the host read it): the judged
  * row's grant frontier, i.e. the rows whose declared FKs point at it, its ancestor chain and the parties' identity
- * rows. Absent on a read that never walked the frontier; when present the capture digest covers it.
+ * rows. Absent on a read that never walked the frontier; when present the capture digest covers it. `fkEdges` (when the
+ * host read the catalog's declared FKs): HMAC-signed with the fact, outside the row digest, so a recorded capture
+ * without them verifies byte-for-byte as before; a reader that needs them fails closed on their absence.
  */
 export type DbSnapshotCapture =
   | {
       readonly kind: 'complete'
       readonly rows: readonly DbRowObservation[]
       readonly links?: readonly DbRowObservation[]
+      readonly fkEdges?: readonly DbFkEdge[]
       readonly rowCount: number
       readonly digest: string
     }
