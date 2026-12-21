@@ -17,6 +17,9 @@
  *    served the exact request, nor any non-owner exchange before the probe carried the row's high-entropy key (a listing
  *    or share: the row is public or shared); and a third-tenant peer's bound denial of the probe's request discharges,
  *    its canary-free own-row read served strictly after `sPost` (`candidateDischarges` in read mode);
+ *  - P2-2A4 (`P1-03`): a discharging peer shares every mailbox domain the actor and the owner share
+ *    (`controlSharesPartyDomains`, write stage too): a domain-scoped grant admits a co-domain actor, so only a co-domain
+ *    peer's denial rules it out;
  *  - the run is quiet around that discharge (`runQuietVeto`; the owner's one fresh canary-carrying create of the row is
  *    no grant) and the broker attests the origin quiesced over
  *    `[sPre, peerOwn]`.
@@ -30,10 +33,12 @@ import {
 } from '../support/typed-outcome.ts'
 import { isValidBaselineObjectId } from '../support/value-provenance.ts'
 import { isCleanClientRejection } from './adapters/authz-causal-bridge-helpers.ts'
-import { candidateDischarges } from './db-row-diff-controls.ts'
+import { extractMailboxes } from '../support/wire-identity-floor.ts'
+import { candidateDischarges, type DischargeCandidate } from './db-row-diff-controls.ts'
 import {
   byteReplay,
   foldedId,
+  holds,
   norm,
   partyIdentitiesOf,
   sameOperation,
@@ -173,6 +178,30 @@ function wireVeto(
   return null
 }
 
+/** The mailbox domains `ids` and the frontier identity rows `who` holds attest (host `s0` cells only, never the wire). */
+function attestedDomains(s0: IndexedSnapshot, who: Owner, mail: ReadonlySet<string>): Set<string> {
+  const held = [...s0.links.values()].filter(r => holds(r.row, who)).flatMap(textOf)
+  const boxes = [...mail, ...held].flatMap(extractMailboxes)
+  return new Set(boxes.map(m => norm(m.slice(m.lastIndexOf('@') + 1))).filter(d => d !== ''))
+}
+
+/**
+ * P2-2A4 (`P1-03`): the discharging peer shares EVERY mailbox domain the actor and the owner share (`domainsOf(actor) ∩
+ * domainsOf(owner) ⊆ domainsOf(peer)`). A domain-scoped grant (an org joined by mailbox domain) admits a co-domain
+ * actor legitimately; an out-of-domain peer's refusal never rules that grant out. Shared by the read and write stages.
+ */
+export function controlSharesPartyDomains(s0: IndexedSnapshot, c: DischargeCandidate): boolean {
+  const domains = (role: Party['role']): Set<string> | null => {
+    const [who, ids] = [c.parties.find(x => x.role === role), c.ids.get(role)]
+    return who === undefined || ids === undefined
+      ? null
+      : attestedDomains(s0, who, ids.ownMailboxes)
+  }
+  const [actor, owner, peer] = [domains('actor'), domains('owner'), domains('peer')]
+  if (actor === null || owner === null || peer === null) return false
+  return [...actor].every(d => !owner.has(d) || peer.has(d))
+}
+
 /**
  * Judges one DB read bracket around a cross-tenant read probe. Pure and synchronous; every arm in `input` must be minted
  * by `input.p`. The first failing guard names the reject.
@@ -254,7 +283,7 @@ export function evaluateDbRowReadStage(input: DbRowReadStageInput): DbRowDiffSta
   if (veto !== null) return reject(veto)
   const candidates = candidateDischarges(frame, owner, actor, slot).filter(c => {
     const own = canaryOn(c.d.peerOwn, b.canary)
-    return own !== null && !own.request && !own.response
+    return own !== null && !own.request && !own.response && controlSharesPartyDomains(pre, c)
   })
   if (candidates.length === 0) return reject('db_row_diff_control_not_denied')
   const roundIds = new Set(input.round.map(a => a.fact.exchangeId))

@@ -13,6 +13,7 @@ import {
   FRONTIER,
   owned,
   OWNER,
+  PEER,
   PROJECT_PK,
   reasonOf,
   row,
@@ -32,10 +33,17 @@ const MEMBERSHIP = row('project_members', 'pm-guest-7', owned(OWNER), {
 const OWNER_USER = row('users', 'u-owner-5', owned(OWNER), {
   email: ['text', 'owner@corp.example'],
 })
+/**
+ * P2-2A4 (`P1-03`): the discharging peer's identity row on the domain the actor and owner share (an out-of-domain
+ * peer's refusal never rules out a domain-scoped grant, so the paired TP needs a co-domain peer).
+ */
+const PEER_USER = row('users', 'u-peer-5', owned(PEER), {
+  email: ['text', 'peer@corp.example'],
+})
 
 describe('actorLinked: an actor membership in the grant frontier keyed by the actor user key', () => {
   test('paired TP: the actor identity row sits in the frontier but nothing reachable reaches it', () => {
-    assertConfirmed({ frontier: [...FRONTIER, OWNER_USER, ACTOR_USER] })
+    assertConfirmed({ frontier: [...FRONTIER, OWNER_USER, PEER_USER, ACTOR_USER] })
   })
 
   test('clean twin: a reachable membership keyed by the actor user-row key (read and write)', () => {
