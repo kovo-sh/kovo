@@ -492,7 +492,8 @@ export function deriveVisibilityCalibration(
  * CE-3: some string leaf of the owner's `R` record outside `rowCal` that the probe row carries verbatim, that is no
  * primary id, contains neither `rid` nor any probe request token, appears in no other owner-collection row, no owner
  * calibration row and no specificity-control response, and in no response (JSON leaf, markup leaf or raw text) of a
- * member or anonymous 2xx not provably after the probe. Any unreadable walk fails closed.
+ * member or anonymous exchange of ANY status (a denial body is served too) not provably after the probe. Any unreadable
+ * walk fails closed.
  */
 function rUniqueLeaf(
   rid: string,
@@ -518,7 +519,8 @@ function rUniqueLeaf(
   const known = new Set(others.map(l => normStr(String(l.value))))
   const lower: string[] = []
   for (const f of ctx.graph.exchanges) {
-    if (f.exchangeId === pf.exchangeId || !isHttp2xx(f.status) || v.before(pf, f)) continue
+    // Any status: a 403/404/5xx body served to a lower principal discloses its leaves as surely as a 2xx page.
+    if (f.exchangeId === pf.exchangeId || v.before(pf, f)) continue
     const isLower =
       f.isAnonymous ||
       principalCredParity(f, pf) === 'same' ||
