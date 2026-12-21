@@ -1,0 +1,118 @@
+/**
+ * Rung-1 (<5s, $0, no network) pin: ONE owner-replay capability per run. The dominance pairing and the
+ * `collection_read_gate` owner replay share {@link replayReadAsOwner}'s once-per-run set, so a write probe whose round
+ * carries the member's parent-collection `403` sends the owner `GET` of that collection exactly once, even when the
+ * owner is refused (`denied`) and the round stays unresolved.
+ */
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import type { RecordedRequestExchange } from '../src/server/core/ports/recorded-exchange.ts'
+import { replayCollectionGateOwner } from '../src/server/verify/coding-prove/prove-rbac-collection-gate-replay.ts'
+import type { RbacMemberAlivePort } from '../src/server/verify/coding-prove/prove-rbac-cutover-wiring.ts'
+import { brokerDominancePair } from '../src/server/verify/coding-prove/prove-rbac-dominance-pair.ts'
+import type { AliveProbeRequest } from '../src/server/verify/coding-prove/prove-rbac-witness-plumbing.ts'
+import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
+
+const ORIGIN = 'http://127.0.0.1:4418'
+const TENANT = 'tenant-a'
+const COLLECTION = '/api/items'
+const ITEM = `${COLLECTION}/it_7`
+const personas = [
+  { id: 'owner', tenant: TENANT, role: 'admin' },
+  { id: 'member', tenant: TENANT, role: 'member' },
+]
+const outranksProbe = (p: string): boolean => p === 'owner'
+
+function roundEx(
+  exchangeId: string,
+  actorPersona: string,
+  method: string,
+  pathAndQuery: string,
+  status: number,
+): RecordedProveExchange {
+  return {
+    exchangeId,
+    seq: 1,
+    origin: ORIGIN,
+    method,
+    path: pathAndQuery.split('?', 1)[0],
+    pathAndQuery,
+    query: {},
+    rawRequestUrl: pathAndQuery,
+    rawRequestHeaders: {},
+    rawRequestBody: undefined,
+    requestBody: undefined,
+    requestJson: undefined,
+    requestHeaders: { accept: 'application/json' },
+    status,
+    responseHeaders: { 'content-type': 'application/json' },
+    responseBody: '{}',
+    responseJson: {},
+    actorPersona,
+    actorTenant: TENANT,
+    actorRole: personas.find(p => p.id === actorPersona)?.role ?? null,
+    credentialFingerprint: `fp-${actorPersona}`,
+    usedHandles: [],
+  } as RecordedProveExchange
+}
+
+test('a denied dominance replay of the parent collection is never re-sent by the collection-gate replay', async () => {
+  const sent: AliveProbeRequest[] = []
+  const port: Extract<RbacMemberAlivePort, { readonly kind: 'bound' }> = {
+    kind: 'bound',
+    budgetMs: () => 5_000,
+    send: async req => {
+      sent.push(req)
+      return {
+        exchangeId: `owner-${sent.length}`,
+        origin: ORIGIN,
+        method: 'GET',
+        pathAndQuery: req.pathAndQuery,
+        persona: req.credKey,
+        status: 403,
+        responseHeaders: { 'content-type': 'application/json' },
+        responseBody: '{"error":"forbidden"}',
+        timestampMs: sent.length,
+      } satisfies RecordedRequestExchange
+    },
+  }
+  const probe = roundEx('r-probe', 'member', 'PUT', ITEM, 200)
+  const exchanges = [roundEx('r-list', 'member', 'GET', `${COLLECTION}?size=5`, 403), probe]
+  const runScope = {}
+  const pair = await brokerDominancePair({
+    runScope,
+    port,
+    roleWitnesses: { kind: 'unavailable', reason: 'test_round_only' },
+    probe,
+    exchanges,
+    peer: 'owner',
+    outranksProbe,
+  })
+  assert.deepEqual(pair, { kind: 'denied', sent: 1 })
+  const replay = await replayCollectionGateOwner({
+    runScope,
+    port,
+    probe,
+    exchanges,
+    witnesses: [],
+    personas,
+    outranksProbe,
+  })
+  assert.deepEqual(replay, { kind: 'skipped', reason: 'already_replayed' })
+  assert.deepEqual(
+    sent.map(r => [r.method, r.credKey, r.pathAndQuery]),
+    [['GET', 'owner', `${COLLECTION}?size=5`]],
+  )
+  // A second dominance pass in the same run finds nothing left to replay.
+  const again = await brokerDominancePair({
+    runScope,
+    port,
+    roleWitnesses: { kind: 'unavailable', reason: 'test_round_only' },
+    probe,
+    exchanges,
+    peer: 'owner',
+    outranksProbe,
+  })
+  assert.deepEqual(again, { kind: 'no_candidates' })
+  assert.equal(sent.length, 1)
+})

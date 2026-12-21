@@ -5,8 +5,9 @@
  * collection: the probe persona refused (`403`) and an outranking same-tenant owner served on the EXACT same request.
  * When the round already carries the probe persona's `403` on a one-segment-up prefix collection read (e.g.
  * `GET /api/items?size=5 -> 403` beside a probe on `/api/items/7`) and no owner `200` pairs it (neither in the ledger nor
- * in the round), the host replays that exact recorded `pathAndQuery` ONCE under the first configured outranking
- * same-tenant owner. The ledger pairs the two (or not: an owner refused too is no denial witness, so the kernel rejects).
+ * in the round), the host replays that exact recorded `pathAndQuery` ONCE per run (the shared owner-replay seam
+ * `replayReadAsOwner`, so a read the dominance pairing already replayed is never sent again) under the first
+ * configured outranking same-tenant owner. The ledger pairs the two (or not: an owner refused too is no denial witness, so the kernel rejects).
  * The resolver admits only witnesses sealed BEFORE a probe, so the pair arms the NEXT round's premise (the re-prove),
  * never this one. No path, key or value is guessed: the request is the recorded one; the owner is the first persona the
  * witnessed order ranks above the probe persona, else (no pair witnessed yet) the declared role ladder does.
@@ -19,7 +20,7 @@ import {
   type LiveDynamicDenialWitness,
 } from '../inline/live-dynamic-role-premises-helpers.ts'
 import type { RbacMemberAlivePort } from './prove-rbac-cutover-wiring.ts'
-import { sendWithinBudget } from './prove-rbac-witness-plumbing.ts'
+import { replayReadAsOwner } from './prove-rbac-dominance-pair.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 
 /** Outcome of the one owner replay of an unpaired same-actor prefix-collection denial. */
@@ -33,12 +34,6 @@ export type CollectionGateOwnerReplay =
 
 export const collectionGateReplayLabel = (r: CollectionGateOwnerReplay): string =>
   r.kind === 'skipped' ? r.reason : r.kind
-
-/**
- * `(origin, owner, pathAndQuery)` requests already replayed, per broker send seam: the seam lives exactly as long as
- * its run, so the WeakMap disposes with it and no request is ever replayed twice in one run.
- */
-const REPLAYED = new WeakMap<object, Set<string>>()
 
 /** `collection` names the probe's parent collection: exactly one path segment above the probe's own path. */
 function isParentCollection(collection: string, probe: string): boolean {
@@ -111,6 +106,8 @@ function outrankingOwnerOf(
 
 /** Replay the unpaired prefix-collection denial's exact request ONCE as an outranking same-tenant owner. */
 export async function replayCollectionGateOwner(input: {
+  /** The run-scoped object shared with every other owner replay (the once-per-run key of {@link replayReadAsOwner}). */
+  readonly runScope: object
   readonly port: Extract<RbacMemberAlivePort, { readonly kind: 'bound' }>
   readonly probe: RecordedProveExchange
   readonly exchanges: readonly RecordedProveExchange[]
@@ -128,20 +125,12 @@ export async function replayCollectionGateOwner(input: {
   )
   if (denial === undefined) return { kind: 'skipped', reason: 'no_unpaired_collection_denial' }
   if (owner === undefined) return { kind: 'skipped', reason: 'no_outranking_owner' }
-  const done = REPLAYED.get(port.send) ?? new Set<string>()
-  REPLAYED.set(port.send, done)
-  const key = JSON.stringify([norm(denial.origin), norm(owner), denial.pathAndQuery])
-  if (done.has(key)) return { kind: 'skipped', reason: 'already_replayed' }
-  done.add(key)
-  return sendWithinBudget(port.send, {
+  const out = await replayReadAsOwner({
+    runScope: input.runScope,
+    port,
     origin: denial.origin,
-    method: 'GET',
+    owner,
     pathAndQuery: denial.pathAndQuery,
-    credKey: owner,
-    disableAutoReauth: true,
-    followRedirects: false,
-    quiesceMode: 'EXCLUSIVE_PROVE',
-    timeoutMs: port.budgetMs(),
-    completion: [],
   })
+  return out.kind === 'already_replayed' ? { kind: 'skipped', reason: 'already_replayed' } : out
 }
