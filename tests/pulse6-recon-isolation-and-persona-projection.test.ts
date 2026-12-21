@@ -29,7 +29,7 @@ import {
 import { sendablePersonasOf } from '../src/server/verify/coding-prove/prove-host-persona-sessions.ts'
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
-import { bootPersonasOf } from '../src/server/verify/coding-prove/support/boot-persona-custody.ts'
+import { exploreReconPersonasOf } from '../src/server/verify/coding-prove/support/boot-persona-custody.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
 const ORIGIN = 'http://127.0.0.1:1'
@@ -162,7 +162,7 @@ describe('PULSE6: >= 2 recon_only seats isolate explore to the seats alone', () 
   })
 
   it('the boot crawls as the recon_only seats only', () => {
-    const boot = bootPersonasOf(provePersonasOf(STRICT)).filter(p => p.authenticated)
+    const boot = exploreReconPersonasOf(provePersonasOf(STRICT)).filter(p => p.authenticated)
     assert.deepEqual(
       boot.map(p => p.id),
       ['recon_r1', 'recon_r2'],

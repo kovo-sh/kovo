@@ -75,10 +75,10 @@ const authedRosterOf = (
   personas.filter(p => p.authenticated).map(p => ({ id: p.id, custody: p.custody ?? 'shared_any' }))
 
 /**
- * The boot's persona list: every unauthenticated entry plus the authenticated personas `bootRosterIdsOf` admits,
+ * The custody-scoped recon lane: every unauthenticated entry plus the authenticated personas `bootRosterIdsOf` admits,
  * in input order. A persona without a declared `custody` is `shared_any` (the vault's v1 / sidecar-less default).
  */
-export function bootPersonasOf<
+function reconLanePersonasOf<
   P extends {
     readonly id: string
     readonly authenticated: boolean
@@ -90,9 +90,10 @@ export function bootPersonasOf<
 }
 
 /**
- * The personas an interactive explore round sends as. A roster with `>= 2` dedicated `recon_only` seats explores ONLY as
+ * The one recon-lane custody rule: the personas the pre-Root boot (the floor crawl, `swarmFloorPersonasOf`) and every
+ * interactive explore round send as. A roster with `>= 2` dedicated `recon_only` seats explores ONLY as
  * them (the boot's own lane, `dedicatedReconSeatsOf`): every `shared_any` principal stays reserved for prove rounds.
- * Otherwise: the boot's recon lane (`bootPersonasOf`) minus every `shared_any`
+ * Otherwise: the custody recon lane (`reconLanePersonasOf`) minus every `shared_any`
  * account whose declared role ranks at the administrative tier or above (`admin` / `owner` on the host's declared-role
  * ladder, `declaredPersonaRank`), with or without a dedicated `recon_only` seat (a sidecar-less roster is all
  * `shared_any`): an elevated account's exploratory reads are run-wide grants that would poison its own later prove
@@ -103,7 +104,7 @@ export function bootPersonasOf<
 export function exploreReconPersonasOf<
   P extends PrivilegePersona & { readonly custody?: PersonaCustodyPolicy },
 >(personas: readonly P[]): readonly P[] {
-  const recon = bootPersonasOf(personas)
+  const recon = reconLanePersonasOf(personas)
   if (dedicatedReconSeatsOf(authedRosterOf(personas)) !== null) return recon
   const elevated = (p: P): boolean =>
     p.authenticated &&
