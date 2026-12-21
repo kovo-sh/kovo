@@ -65,12 +65,37 @@ export interface RuntimeHttpRequest {
    */
   readonly roundMints?: readonly string[]
   /**
+   * DJ-AFL S2.5 / S3b host-only (set by the prove host's own anti-abuse readback bracket, never by a script; the seam
+   * forwards it on prove hops only): raw outbound `Cookie` custody into the fact log, optionally with one jar cookie
+   * sent as a host-minted stand-in on a `frozen_jar` fork of a round session's jar.
+   */
+  readonly hostCookieCustody?: RuntimeHostCookieCustody
+  /**
    * Host-stamped (never script-supplied) custody of a prove-host hop: `shared_explore` on an explore round (round 0),
    * whose local-lab state changes must stay host-classified non-destructive. The seam stamps every agent shared send
    * `shared_explore` itself and every other prove-host send `isolated_prove` (proof rounds, auth handshakes).
    */
   readonly hopCustody?: HopCustody
 }
+
+/** DJ-AFL S2.5: one jar cookie's host-minted stand-in value, sent in that cookie's own `Cookie` pair slot. */
+export interface RuntimeHostCookieSlotSwap {
+  readonly name: string
+  readonly value: string
+}
+
+/**
+ * DJ-AFL S3b host cookie custody of one prove hop: `raw_cookie` records the hop's raw outbound `Cookie` on its fact;
+ * `slot_swap` does too, and sends `swap` in place of that jar cookie on a frozen fork of the `frozenForkFromJarId`
+ * round session key's jar (the hop's own session is the round's frozen readback jar).
+ */
+export type RuntimeHostCookieCustody =
+  | { readonly kind: 'raw_cookie' }
+  | {
+      readonly kind: 'slot_swap'
+      readonly swap: RuntimeHostCookieSlotSwap
+      readonly frozenForkFromJarId: string
+    }
 
 /**
  * Host-attested custody of a state-changing hop. `isolated_prove` = prove-host choreography (a `kovo-run --prove` proof

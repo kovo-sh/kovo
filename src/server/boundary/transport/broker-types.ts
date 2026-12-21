@@ -11,6 +11,7 @@ import type { ReauthOutcome } from '../auth/session-liveness.ts'
 import type { BrokerWireCustody } from './broker-wire-custody.ts'
 import type { WireAuthCustody } from './wire-auth-atoms.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
+import type { RuntimeHostCookieSlotSwap } from '../../core/ports/kovo-scan-runtime-http.ts'
 import type {
   JarLineage,
   WireCredentialProvenance,
@@ -104,6 +105,9 @@ export interface BrowserRequestInitiator {
   readonly resourceType: 'fetch' | 'xhr'
 }
 
+/** DJ-AFL S2.5: one jar cookie's host-minted stand-in value, sent in that cookie's own `Cookie` pair slot. */
+export type HostCookieSlotSwap = RuntimeHostCookieSlotSwap
+
 export interface BrokerHttpRequest {
   origin: string
   method: HttpMethod
@@ -120,6 +124,22 @@ export interface BrokerHttpRequest {
   sessionGroupRole?: 'setup' | 'control' | 'probe' | 'cleanup'
   /** Host-only `kovo.diff` page jar fork of this round session label (`JarKeyScope.forkFromRound`; no isolated login). */
   forkFromRound?: string
+  /**
+   * DJ-AFL S2.5 host-only (same trust tier as `forkFromRound`; never on the caller plane): the hop's `Cookie` pair of one
+   * jar cookie is sent with a host-minted stand-in value in its own slot (`bindHopCookies`); never written to the jar.
+   */
+  hostCookieSlotSwap?: HostCookieSlotSwap
+  /**
+   * DJ-AFL S2.5 host-only: a `frozen_jar` session whose jar is a clone of this source session label's existing jar on
+   * first use (keyed by that source; no baseline fallback). It never absorbs a response `Set-Cookie`.
+   */
+  frozenForkFromJarId?: string
+  /**
+   * DJ-AFL S3b host-only (the prove host's own anti-abuse readback bracket, never a script hop): hand this hop's
+   * pre-scrub outbound `Cookie` to `onRawResponse` (`requestCookie`) when it rides a round-ephemeral jar (or its frozen
+   * fork) with no persona and no vault cookie (`rawRequestCookieCustodyOf`). The projected result stays scrubbed.
+   */
+  rawCookieCustody?: true
   csrfBind?: CsrfBind
   /**
    * Host-only (set by the browser wire tap, never by a proof script or agent replay): the request was issued by the
@@ -172,6 +192,8 @@ export interface BrokerHttpRequest {
     bodyTruncated: boolean
     headers: Record<string, string>
     redactionSecrets: readonly NamedSecret[]
+    /** DJ-AFL S3b: the hop's raw outbound `Cookie` (`null`: none sent), present only under `rawCookieCustody`. */
+    requestCookie?: string | null
   }) => void
 }
 

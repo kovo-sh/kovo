@@ -49,6 +49,12 @@ export const ANTI_ABUSE_REJECT_CODES: OracleRejectCodes = {
     anti_abuse_arm_not_recorded: 'inconclusive',
     exchange_timing_unstamped: 'inconclusive',
     anti_abuse_parity_rejected: 'inconclusive',
+    // DJ-AFL S3b host form-login drive (`prove-anti-abuse-form-login-drive.ts`): a template guess / control differing in
+    // other than one form / JSON credential field is a script fix; a pre-flight session readback that fails (no private
+    // redirect, a readback that is not `2xx`, no ablation-refused carrier) stops before any guess and never judged the
+    // claim: inconclusive, never a script fix (the script cannot supply the host's readback).
+    anti_abuse_form_login_slot_unbound: 'flash_suppliable',
+    anti_abuse_preflight_readback_failed: 'inconclusive',
   },
   refuted: {
     // C-BIND-1 (anti_abuse_parity, runtime `anti_abuse_` prefix): burst and control DECODED to different operations, a

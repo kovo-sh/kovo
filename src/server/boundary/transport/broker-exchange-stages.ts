@@ -36,6 +36,7 @@ import { attestWireCustody, projectRequestBody } from './broker-wire-custody.ts'
 import { projectWireAuthCustody, vaultCredentialValuesOf } from './wire-auth-atoms.ts'
 import { isRoundEphemeralJarSessionKey } from './broker-jar-csrf-preflight.ts'
 import { scrubOutboundRequestPlane } from './broker-outbound-request-plane.ts'
+import { rawRequestCookieCustodyOf } from './broker-exact-wire-view.ts'
 import { projectBrokerSseCapture } from './broker-sse-projection.ts'
 import { redactWithCrossPersonaWitness } from './broker-cross-persona-witness.ts'
 import { computeCredentialFingerprint } from './origin-budget-breaker.ts'
@@ -481,6 +482,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyB
           bodyTruncated: response.bodyTruncated === true,
           headers: { ...rawResponseHeaders },
           redactionSecrets: [...effectiveSecrets],
+          ...rawCookieField(s, req),
         })
       } catch {
         /* host hook must never abort exchange */
@@ -533,6 +535,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyB
           : { kind: 'other' },
       callerAuthHeaderNames: s.wireCredentialProvenance.callerAuthHeaderNames,
       authMutated: s.wireCredentialProvenance.authMutated,
+      hostCookieSlotSwapped: req.hostCookieSlotSwap !== undefined,
     })
     // C100 M2 (E1): every projected exchange lands on the run's ONE HMAC-sealed wire-event axis (secret-free payload).
     const principalCredentialFingerprint = computeCredentialFingerprint(
@@ -674,4 +677,18 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyB
       defaultRps: (grant.tier ?? 1) === 3 ? 3 : defaultMaxRpsPerOrigin,
     }
   }
+}
+
+/** DJ-AFL S3b: the `onRawResponse` raw `Cookie` field, captured before `scrubOutboundRequestPlane` (`{}`: none). */
+function rawCookieField(
+  s: ExchangeHopState,
+  req: BrokerHttpRequest,
+): { readonly requestCookie?: string | null } {
+  const requestCookie = rawRequestCookieCustodyOf({
+    req,
+    includePersona: s.includePersona,
+    vaultCookieNames: s.wireCredentialProvenance.vaultCookieNames,
+    outboundHeaders: s.outboundHeaders,
+  })
+  return requestCookie === undefined ? {} : { requestCookie }
 }

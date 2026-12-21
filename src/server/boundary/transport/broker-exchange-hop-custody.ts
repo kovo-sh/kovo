@@ -26,6 +26,7 @@ import {
 import {
   BrokerDenied,
   type BrokerHttpRequest,
+  type HostCookieSlotSwap,
   type OriginQuiesceStamp,
   type PublicAddress,
   type PublicObservation,
@@ -301,13 +302,6 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
       supersedes: (entry, vaultVal) =>
         jarCookieSupersedesVault(entry, vaultVal, personaUpdatedAtMs, jarVaultRefreshedAtMs),
     })
-    if (binding.mergedCookies.size > 0) {
-      this.setOutboundHeader(
-        s.outboundHeaders,
-        'Cookie',
-        [...binding.mergedCookies.entries()].map(([k, v]) => `${k}=${v}`).join('; '),
-      )
-    }
     const eligibleJarEntries = new Map<string, JarCookieEntry[]>()
     for (const entry of jar?.cookies.values() ?? []) {
       const one = {
@@ -318,6 +312,23 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
       }
       if (selectEligibleJarCookies(one).size === 0) continue
       eligibleJarEntries.set(entry.name, [...(eligibleJarEntries.get(entry.name) ?? []), entry])
+    }
+    if (req.hostCookieSlotSwap !== undefined) {
+      const refusal = hostCookieSlotSwapRefusal(req.hostCookieSlotSwap, binding, {
+        vaultCookies: s.vaultCookies,
+        eligibleJarEntries,
+      })
+      if (refusal !== null)
+        hop.deny(`Host cookie slot swap refused: ${refusal}; no request was sent.`)
+      // In-place `Map.set` keeps the pair's slot, so the `Cookie` bytes differ from the jar's in that value alone.
+      binding.mergedCookies.set(req.hostCookieSlotSwap.name, req.hostCookieSlotSwap.value)
+    }
+    if (binding.mergedCookies.size > 0) {
+      this.setOutboundHeader(
+        s.outboundHeaders,
+        'Cookie',
+        [...binding.mergedCookies.entries()].map(([k, v]) => `${k}=${v}`).join('; '),
+      )
     }
     s.hopCookieLineage = { binding, eligibleJarEntries }
     return binding
@@ -346,13 +357,17 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
         ? {
             jarId: hmac(JSON.stringify(['jar_id', s.jar.jarKey])),
             cell: s.jar.lineage,
-            sent: computeSentCookieSources({
-              wireCookieHeader: headerCI(s.outboundHeaders, 'cookie'),
-              mergedCookies: cookies.binding.mergedCookies,
-              jarCookieNames: cookies.binding.jarCookieNames,
-              eligibleJarEntries: cookies.eligibleJarEntries,
-              hmac,
-            }),
+            // A host-swapped stand-in rides no jar entry: the hop's cookie plane is foreign to jar custody.
+            sent:
+              req.hostCookieSlotSwap !== undefined
+                ? { kind: 'gap', reason: 'foreign_cookie' }
+                : computeSentCookieSources({
+                    wireCookieHeader: headerCI(s.outboundHeaders, 'cookie'),
+                    mergedCookies: cookies.binding.mergedCookies,
+                    jarCookieNames: cookies.binding.jarCookieNames,
+                    eligibleJarEntries: cookies.eligibleJarEntries,
+                    hmac,
+                  }),
             nonCookieContextHeaderDigest: computeNonCookieContextHeaderDigest({
               headers: s.outboundHeaders,
               requestOrigin: s.url.origin,
@@ -374,6 +389,45 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
       })
     }
   }
+}
+
+/**
+ * DJ-AFL S2.5: why a host cookie slot swap cannot ride this hop (`null`: it can). The swapped name must be a cookie the
+ * hop's jar alone supplies (never a vault cookie) from exactly one eligible jar entry, and the stand-in a non-empty
+ * RFC 6265 `cookie-octet` run that differs from the jar's value (so it changes that one pair's value bytes only).
+ */
+function hostCookieSlotSwapRefusal(
+  swap: HostCookieSlotSwap,
+  binding: HopCookieBinding,
+  hop: {
+    readonly vaultCookies: ReadonlyMap<string, string>
+    readonly eligibleJarEntries: ReadonlyMap<string, readonly JarCookieEntry[]>
+  },
+): string | null {
+  const { name, value } = swap
+  if (hop.vaultCookies.has(name) || binding.vaultCookieNames.includes(name))
+    return 'the cookie is persona vault custody'
+  if (!binding.jarCookieNames.includes(name) || !binding.mergedCookies.has(name))
+    return 'the cookie is not on this hop from its jar'
+  if ((hop.eligibleJarEntries.get(name) ?? []).length !== 1)
+    return 'the cookie name is not one jar entry on this hop'
+  if (value === '' || ![...value].every(isCookieOctet)) return 'the stand-in is not a cookie value'
+  if (binding.mergedCookies.get(name) === value) return 'the stand-in equals the jar value'
+  return null
+}
+
+/** RFC 6265 §4.1.1 `cookie-octet`: `%x21 / %x23-2B / %x2D-3A / %x3C-5B / %x5D-7E`. */
+function isCookieOctet(c: string): boolean {
+  const code = c.charCodeAt(0)
+  return (
+    c.length === 1 &&
+    code >= 0x21 &&
+    code <= 0x7e &&
+    code !== 0x22 &&
+    code !== 0x2c &&
+    code !== 0x3b &&
+    code !== 0x5c
+  )
 }
 
 /** RFC 9110 refusals that change no server state: 400 / 422 validation, 403 forbidden, non-gone 404 (kernel parity). */
