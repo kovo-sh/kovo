@@ -273,7 +273,8 @@ async function judge(
         outcome = { kind: 'malformed', parse }
         break
       case 'authority_rejected':
-        // The last call contradicted its own platform-global authority fact: no verdict was submitted.
+      case 'branch_fact_rejected':
+        // The last call contradicted its own platform-global authority or executed-branch fact: no verdict was submitted.
         outcome = { kind: 'failed', detail: `${parse.reason}: ${parse.detail}` }
         break
       case 'parsed':

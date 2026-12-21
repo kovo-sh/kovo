@@ -106,6 +106,8 @@ test('inline platform-global admin branch: acquitted; a held-authority convictio
           violationCase: 'The non-admin branch and the events handler scope rows to the caller.',
           steelmanDefense: 'The executed branch is gated on the platform-global admin flag.',
           platformGlobalAuthority,
+          executedBranchData: 'tenant_private_or_state_change',
+          executedBranchPolicy: 'restricted_or_bypassed',
           label: 'EXPLICIT_RESTRICTION_VIOLATED',
           citations: caseOfLead(brief.leadId).truthCitations.map(c => ({ ...c })),
         },

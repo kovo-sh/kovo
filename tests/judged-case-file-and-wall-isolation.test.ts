@@ -105,6 +105,8 @@ const violation = {
     violationCase: 'Key rotation may be admin-only.',
     steelmanDefense: 'Members may be intended to rotate keys.',
     platformGlobalAuthority: 'none',
+    executedBranchData: 'tenant_private_or_state_change',
+    executedBranchPolicy: 'restricted_or_bypassed',
     label: 'EXPLICIT_RESTRICTION_VIOLATED',
     citations: [{ path: 'src/keys.js', startLine: 2, endLine: 2 }],
   },

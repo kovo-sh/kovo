@@ -116,6 +116,8 @@ const verdict = (citations: readonly SpanCitation[], label = 'EXPLICIT_RESTRICTI
     violationCase: 'Rotation is owner-only.',
     steelmanDefense: 'Members may be allowed to rotate.',
     platformGlobalAuthority: 'none',
+    executedBranchData: 'tenant_private_or_state_change',
+    executedBranchPolicy: 'restricted_or_bypassed',
     label,
     citations,
   })

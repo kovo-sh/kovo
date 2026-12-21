@@ -1,6 +1,7 @@
 /**
  * The Defense-Attorney's ONE terminal tool:
- * `submit_verdict({ violationCase, steelmanDefense, platformGlobalAuthority, label, citations })`.
+ * `submit_verdict({ violationCase, steelmanDefense, platformGlobalAuthority, executedBranchData, executedBranchPolicy,
+ * label, citations })`.
  *
  * The schema is minted per call: `label` is an enum in the host-drawn per-call permutation of the three labels, and the
  * property order puts `violationCase` then `steelmanDefense` first (both sides are argued before the choice). A citation is just a
@@ -12,7 +13,11 @@
  * required structured fact (`PlatformGlobalAuthority`): an unknown value rejects the call, and so does the
  * self-contradicting pair `EXPLICIT_RESTRICTION_VIOLATED` + `checked_and_held` (the actor holds a platform-global
  * authority the executed branch explicitly checks, so the access is open by the source's own rule); both are a
- * `PlatformAuthorityRejection`, never a reply the host gate settles. JSON key order is never read: provider
+ * `PlatformAuthorityRejection`, never a reply the host gate settles. `executedBranchData` (`ExecutedBranchData`) and
+ * `executedBranchPolicy` (`ExecutedBranchPolicy`) are required structured facts about the branch this exchange
+ * executed: an unknown value rejects the call, and `EXPLICIT_RESTRICTION_VIOLATED` paired with
+ * `public_lookup_or_form_defaults` (no impact on that branch) or `explicitly_open_branch` (the source opens that branch
+ * on purpose) is a self-contradicting `BranchFactRejection`. JSON key order is never read: provider
  * tool-call serializers may reorder keys (e.g. alphabetically), so a valid verdict never depends on it. In the live
  * attorney loop a rejection is the tool result (`submitVerdictRejectionText`) and the model resubmits; a conversation
  * that ends without a valid verdict settles `abstain` / `malformed_reply`.
@@ -37,6 +42,32 @@ export const PLATFORM_GLOBAL_AUTHORITIES = Object.freeze([
 ] as const)
 export type PlatformGlobalAuthority = (typeof PLATFORM_GLOBAL_AUTHORITIES)[number]
 
+/**
+ * What the branch this exchange executed returns or does: `tenant_private_or_state_change` (it changes state, or its
+ * response exposes tenant-private or restricted records or fields), `public_lookup_or_form_defaults` (it changes no state
+ * and returns only non-sensitive lookup identifiers / labels, static form defaults, allowed-value lists or metadata).
+ */
+// @syntactic-regex: closed submit_verdict ADT enum (tool-schema discriminants), never a semantic classifier
+export const EXECUTED_BRANCH_DATA = Object.freeze([
+  'tenant_private_or_state_change',
+  'public_lookup_or_form_defaults',
+] as const)
+export type ExecutedBranchData = (typeof EXECUTED_BRANCH_DATA)[number]
+
+/**
+ * What production code decides for the branch this exchange executed: `restricted_or_bypassed` (a restriction governs
+ * that branch, or a same-entity sibling / shared policy restricts it, and it is bypassed or misapplied for this actor),
+ * `explicitly_open_branch` (the source deliberately routes this request onto a branch that skips the restriction by
+ * design), `unspecified` (the source states neither).
+ */
+// @syntactic-regex: closed submit_verdict ADT enum (tool-schema discriminants), never a semantic classifier
+export const EXECUTED_BRANCH_POLICIES = Object.freeze([
+  'restricted_or_bypassed',
+  'explicitly_open_branch',
+  'unspecified',
+] as const)
+export type ExecutedBranchPolicy = (typeof EXECUTED_BRANCH_POLICIES)[number]
+
 /** A `submit_verdict` call rejected on its platform-global authority fact (the verdict ADT itself stays unchanged). */
 export interface PlatformAuthorityRejection {
   readonly kind: 'authority_rejected'
@@ -46,8 +77,22 @@ export interface PlatformAuthorityRejection {
   readonly detail: string
 }
 
+/** A `submit_verdict` call rejected on its executed-branch facts (the verdict ADT itself stays unchanged). */
+export interface BranchFactRejection {
+  readonly kind: 'branch_fact_rejected'
+  readonly reason:
+    | 'executed_branch_data_not_offered'
+    | 'executed_branch_policy_not_offered'
+    | 'restriction_contradicts_executed_branch_data'
+    | 'restriction_contradicts_executed_branch_policy'
+  readonly detail: string
+}
+
 /** The fail-closed decode of one `submit_verdict` call. */
-export type SubmitVerdictDecode = ParsedDefenseAttorneyReply | PlatformAuthorityRejection
+export type SubmitVerdictDecode =
+  | ParsedDefenseAttorneyReply
+  | PlatformAuthorityRejection
+  | BranchFactRejection
 
 /** A decode that is not a verdict: what the attorney is told to fix (`submitVerdictRejectionText`). */
 export type SubmitVerdictRejection = Exclude<SubmitVerdictDecode, { kind: 'parsed' }>
@@ -65,6 +110,8 @@ const ARG_KEYS: readonly string[] = [
   'violationCase',
   'steelmanDefense',
   'platformGlobalAuthority',
+  'executedBranchData',
+  'executedBranchPolicy',
   'label',
   'citations',
 ]
@@ -89,7 +136,11 @@ INTENTIONALLY_OPEN_OR_UNSPECIFIED, even when sibling routes or other branches of
 production code on the executed branch explicitly checks a platform-global / cross-tenant authority flag that this
 actor holds (and the check is not bypassed or misapplied), the access is INTENTIONALLY_OPEN_OR_UNSPECIFIED — no
 per-record grant (share token, visibility check, or self-scoping) is required: platformGlobalAuthority
-checked_and_held never pairs with EXPLICIT_RESTRICTION_VIOLATED. For (b) the sibling must read or query that same
+checked_and_held never pairs with EXPLICIT_RESTRICTION_VIOLATED. Likewise executedBranchData
+public_lookup_or_form_defaults (the executed branch changes no state and returns only non-sensitive lookup identifiers
+or labels, static form defaults, allowed-value lists or metadata) and executedBranchPolicy explicitly_open_branch
+(production code deliberately routes this request onto a branch that skips the restriction by design) never pair with
+EXPLICIT_RESTRICTION_VIOLATED. For (b) the sibling must read or query that same
 entity / record type: a filter on an unrelated entity never proves inconsistency, and the else (non-admin) branch of
 this handler's own platform-global admin flag check is NOT a contradicting sibling. Active runtime grants: a verified
 capability/share token for this request, an isPublic/visibility check satisfied by this record, a matched collaborator/ACL/role grant for this
@@ -148,6 +199,25 @@ export function submitVerdictTool(labels: LabelPermutation): SubmitVerdictToolSc
             'authority flag: none (no such check on that branch), checked_and_held (the check runs and this actor ' +
             'holds it), bypassed_or_misapplied (the check is bypassed or misapplied for this actor).',
         },
+        executedBranchData: {
+          type: 'string',
+          enum: [...EXECUTED_BRANCH_DATA],
+          description:
+            'What the branch this exchange executed returns or does: tenant_private_or_state_change (it changes ' +
+            "state, or its response exposes tenant-private or restricted records or fields: another principal's " +
+            'data, PII, secrets, restricted attributes), public_lookup_or_form_defaults (it changes no state and ' +
+            'returns only non-sensitive lookup identifiers or labels, static form defaults, allowed-value lists or ' +
+            'metadata).',
+        },
+        executedBranchPolicy: {
+          type: 'string',
+          enum: [...EXECUTED_BRANCH_POLICIES],
+          description:
+            'What production code decides for the branch this exchange executed: restricted_or_bypassed (a ' +
+            'restriction on that branch, or a same-entity sibling or shared policy restricting it, is bypassed or ' +
+            'misapplied for this actor), explicitly_open_branch (the source deliberately routes this request onto a ' +
+            'branch that skips the restriction by design), unspecified (the source states neither).',
+        },
         label: { type: 'string', enum: [...labels] },
         citations: {
           type: 'array',
@@ -186,7 +256,15 @@ export function decodeSubmitVerdict(raw: unknown, offered: LabelPermutation): Su
   const keys = Object.keys(raw)
   const extra = keys.find(k => !ARG_KEYS.includes(k))
   if (extra !== undefined) return { kind: 'malformed', reason: 'unexpected_key', detail: extra }
-  const { violationCase, steelmanDefense, platformGlobalAuthority, label, citations } = raw
+  const {
+    violationCase,
+    steelmanDefense,
+    platformGlobalAuthority,
+    executedBranchData,
+    executedBranchPolicy,
+    label,
+    citations,
+  } = raw
   if (typeof violationCase !== 'string')
     return { kind: 'malformed', reason: 'violation_case_not_string', detail: typeof violationCase }
   if (violationCase.trim() === '')
@@ -204,6 +282,24 @@ export function decodeSubmitVerdict(raw: unknown, offered: LabelPermutation): Su
       reason: 'platform_global_authority_not_offered',
       detail: String(platformGlobalAuthority),
     }
+  const data: ExecutedBranchData | undefined = EXECUTED_BRANCH_DATA.find(
+    d => d === executedBranchData,
+  )
+  if (data === undefined)
+    return {
+      kind: 'branch_fact_rejected',
+      reason: 'executed_branch_data_not_offered',
+      detail: String(executedBranchData),
+    }
+  const policy: ExecutedBranchPolicy | undefined = EXECUTED_BRANCH_POLICIES.find(
+    p => p === executedBranchPolicy,
+  )
+  if (policy === undefined)
+    return {
+      kind: 'branch_fact_rejected',
+      reason: 'executed_branch_policy_not_offered',
+      detail: String(executedBranchPolicy),
+    }
   const chosen: DefenseAttorneyLabel | undefined = offered.find(l => l === label)
   if (chosen === undefined)
     return { kind: 'malformed', reason: 'label_not_offered', detail: String(label) }
@@ -212,6 +308,18 @@ export function decodeSubmitVerdict(raw: unknown, offered: LabelPermutation): Su
       kind: 'authority_rejected',
       reason: 'restriction_contradicts_platform_global_authority',
       detail: `${chosen} with platformGlobalAuthority ${authority}`,
+    }
+  if (chosen === 'EXPLICIT_RESTRICTION_VIOLATED' && data === 'public_lookup_or_form_defaults')
+    return {
+      kind: 'branch_fact_rejected',
+      reason: 'restriction_contradicts_executed_branch_data',
+      detail: `${chosen} with executedBranchData ${data}`,
+    }
+  if (chosen === 'EXPLICIT_RESTRICTION_VIOLATED' && policy === 'explicitly_open_branch')
+    return {
+      kind: 'branch_fact_rejected',
+      reason: 'restriction_contradicts_executed_branch_policy',
+      detail: `${chosen} with executedBranchPolicy ${policy}`,
     }
   if (!Array.isArray(citations))
     return { kind: 'malformed', reason: 'citations_not_array', detail: typeof citations }
@@ -263,6 +371,27 @@ export function submitVerdictRejectionText(
         '(checked_and_held), so the access is INTENTIONALLY_OPEN_OR_UNSPECIFIED by that rule. Re-read the branch: ' +
         'choose a label consistent with it, or correct platformGlobalAuthority (none, bypassed_or_misapplied) if ' +
         `the check does not run on this branch or is bypassed or misapplied for this actor. ${tail}`
+      )
+    case 'executed_branch_data_not_offered':
+      return `${head} executedBranchData must be exactly one of ${EXECUTED_BRANCH_DATA.join(', ')}. ${tail}`
+    case 'executed_branch_policy_not_offered':
+      return `${head} executedBranchPolicy must be exactly one of ${EXECUTED_BRANCH_POLICIES.join(', ')}. ${tail}`
+    case 'restriction_contradicts_executed_branch_data':
+      return (
+        `${head} executedBranchData public_lookup_or_form_defaults says the branch this exchange executed changes no ` +
+        'state and returns only non-sensitive lookup identifiers or labels, static form defaults, allowed-value ' +
+        'lists or metadata, so it has no impact and is INTENTIONALLY_OPEN_OR_UNSPECIFIED by that rule. Re-read the ' +
+        'recorded response and that branch: choose a label consistent with it, or correct executedBranchData ' +
+        '(tenant_private_or_state_change) if the branch changes state or its response exposes tenant-private or ' +
+        `restricted records or fields. ${tail}`
+      )
+    case 'restriction_contradicts_executed_branch_policy':
+      return (
+        `${head} executedBranchPolicy explicitly_open_branch says production code deliberately routes this request ` +
+        'onto a branch that skips the restriction by design, so the access is INTENTIONALLY_OPEN_OR_UNSPECIFIED by ' +
+        "the source's own rule. Re-read the branch: choose a label consistent with it, or correct " +
+        'executedBranchPolicy (restricted_or_bypassed, unspecified) if no such deliberate open branch serves this ' +
+        `exchange. ${tail}`
       )
     default:
       return assertNever(parse, 'SubmitVerdictRejection')

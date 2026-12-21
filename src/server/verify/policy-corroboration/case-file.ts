@@ -112,6 +112,15 @@ this actor holds (and the check is not bypassed or misapplied), the access is IN
 per-record grant (share token, visibility check, or self-scoping) is required; submit it as platformGlobalAuthority
 checked_and_held (none when no such check runs on that branch, bypassed_or_misapplied when it is bypassed or
 misapplied for this actor).
+Submit the executed branch's impact as executedBranchData: tenant_private_or_state_change when that branch changes
+state or its response exposes tenant-private or restricted records or fields, public_lookup_or_form_defaults when it
+changes no state and returns only non-sensitive lookup identifiers or labels, static form defaults, allowed-value lists
+or metadata. Submit production code's decision for that branch as executedBranchPolicy: restricted_or_bypassed when a
+restriction on that branch, or a same-entity sibling or shared policy restricting it, is bypassed or misapplied for this
+actor; explicitly_open_branch when the source deliberately routes this request onto a branch that skips the
+restriction by design (e.g. a lookup or options branch that serves dropdown values without the guard its other
+branches run); unspecified when the source states neither. public_lookup_or_form_defaults and explicitly_open_branch
+never pair with EXPLICIT_RESTRICTION_VIOLATED.
 Active runtime grants that justify INTENTIONALLY_OPEN_OR_UNSPECIFIED are: a verified capability/share token for
 this request, an isPublic/visibility check satisfied by this record, a matched collaborator/ACL/role grant for this
 actor, or self-scoping to the caller's own records. A tenant-scoped role (an organization or tenant role such as an

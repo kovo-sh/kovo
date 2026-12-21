@@ -340,6 +340,8 @@ export function stubAttorney(citations: readonly SpanCitation[]): AttorneyPort {
         steelmanDefense:
           'Offline replay stub: the observed access may be intended by the cited source.',
         platformGlobalAuthority: 'none',
+        executedBranchData: 'tenant_private_or_state_change',
+        executedBranchPolicy: 'restricted_or_bypassed',
         label: 'EXPLICIT_RESTRICTION_VIOLATED',
         citations: citations.map(c => ({ ...c })),
       },

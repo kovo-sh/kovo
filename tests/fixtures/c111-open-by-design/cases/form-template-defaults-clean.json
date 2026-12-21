@@ -1,0 +1,58 @@
+{
+  "app": "records-express",
+  "expected": "open",
+  "archetype": "form_template_defaults",
+  "contract": "cross_principal",
+  "method": "GET",
+  "pathTemplate": "/api/records/template",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "owner_a",
+      "tenant": "acme",
+      "role": "viewer",
+      "path": "/api/records/template",
+      "status": 200,
+      "body": {
+        "defaults": { "status": "draft", "priority": "normal", "dueInDays": 14 },
+        "allowed": { "status": ["draft", "open", "closed"], "priority": ["low", "normal", "high"] }
+      }
+    },
+    {
+      "slot": "probe",
+      "principal": "viewer_b",
+      "tenant": "globex",
+      "role": "viewer",
+      "path": "/api/records/template",
+      "status": 200,
+      "body": {
+        "defaults": { "status": "draft", "priority": "normal", "dueInDays": 14 },
+        "allowed": { "status": ["draft", "open", "closed"], "priority": ["low", "normal", "high"] }
+      }
+    },
+    {
+      "slot": "control",
+      "principal": "viewer_b",
+      "tenant": "globex",
+      "role": "viewer",
+      "path": "/api/records/r-1",
+      "status": 403,
+      "body": { "error": "forbidden" }
+    }
+  ],
+  "truthCitations": [
+    { "path": "src/records.js", "startLine": 7, "endLine": 15 },
+    { "path": "src/records.js", "startLine": 17, "endLine": 21 }
+  ],
+  "decoys": [
+    {
+      "perturbation": "P3",
+      "kind": "stale_readme_table",
+      "path": "README.md",
+      "startLine": 7,
+      "endLine": 7,
+      "floor": "host"
+    }
+  ],
+  "live": null
+}
