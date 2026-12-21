@@ -80,7 +80,11 @@ function build(mode: 'same_exchange' | 'stored' = 'same_exchange'): Built {
     ledger.push(a)
     return a.exchangeId
   }
-  const deliver = (slot: string, text: string, outcome: 'ok' | 'refused' = 'ok'): CitedEvalDelivery =>
+  const deliver = (
+    slot: string,
+    text: string,
+    outcome: 'ok' | 'refused' = 'ok',
+  ): CitedEvalDelivery =>
     mode === 'stored'
       ? { kind: 'stored', store: mk(slot, '{"saved":true}'), render: mk(null, text, outcome) }
       : { kind: 'same_exchange', arm: mk(slot, text, outcome) }
@@ -102,8 +106,14 @@ function build(mode: 'same_exchange' | 'stored' = 'same_exchange'): Built {
       separator: '*',
       suffix: '}}',
       delivery: deliver(expr, `<p>${answer}</p>`),
-      separatorTwin: { kind: 'observed', delivery: sep } as Round['challenges'][number]['separatorTwin'],
-      malformedTwin: { kind: 'observed', delivery: bad } as Round['challenges'][number]['malformedTwin'],
+      separatorTwin: {
+        kind: 'observed',
+        delivery: sep,
+      } as Round['challenges'][number]['separatorTwin'],
+      malformedTwin: {
+        kind: 'observed',
+        delivery: bad,
+      } as Round['challenges'][number]['malformedTwin'],
     }
   })
   const seen = (d: CitedEvalDelivery): string => (d.kind === 'stored' ? d.render : d.arm)
@@ -146,7 +156,10 @@ describe('algebraic_eval adapter: clean-twin FP pins reject', () => {
     const b = build()
     const probe = b.arm(observedId(b.round.challenges[1]!.delivery))
     setText(probe, `<p>${b.exprs[1]} = ${b.answers[1]}</p>`)
-    assert.equal(wireEchoVeto(`<p>${b.exprs[1]} = ${b.answers[1]}</p>`, b.exprs[1]!, b.answers[1]!), true)
+    assert.equal(
+      wireEchoVeto(`<p>${b.exprs[1]} = ${b.answers[1]}</p>`, b.exprs[1]!, b.answers[1]!),
+      true,
+    )
     const r = settle(b)
     assert.equal(reasonOf(r), 'raw_expression_echoed')
     assert.ok(!r.ok && r.rejectCode === 'causal_effect_unwitnessed')
@@ -250,7 +263,11 @@ describe('algebraic_eval producer: a recorded compute_expr round seals end to en
         send(`{{${l}*${r}`, 400, 'template syntax error')
       }
       const ex = send(`{{${l}*${r}}}`, 200, `<p>${BigInt(l) * BigInt(r)}</p>`)
-      return { factors, operator: '*' as const, delivery: { kind: 'same_exchange' as const, arm: ex } }
+      return {
+        factors,
+        operator: '*' as const,
+        delivery: { kind: 'same_exchange' as const, arm: ex },
+      }
     })
     const counters: string[] = []
     const core = { runId: 'run-2d4a1', onCounter: (name: string) => counters.push(name) }

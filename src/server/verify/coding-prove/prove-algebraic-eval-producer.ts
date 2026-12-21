@@ -31,7 +31,11 @@ import type {
   ComputeExprActorBoundary,
   ComputeExprExchange,
 } from '../../kernel/oracles/compute-expr.ts'
-import { foldOutcome, outcomeIsAuthDenial, outcomeIsOk } from '../../kernel/support/typed-outcome.ts'
+import {
+  foldOutcome,
+  outcomeIsAuthDenial,
+  outcomeIsOk,
+} from '../../kernel/support/typed-outcome.ts'
 import { extractWireLeafSet, wireHeaderValues } from '../../kernel/wire-leaves.ts'
 import { toOutcomeOracleExchange } from './prove-exchange-views.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
@@ -70,7 +74,10 @@ export type AlgebraicEvalProduction =
   | { readonly kind: 'settled'; readonly result: AlgebraicEvalEffectResult }
   | { readonly kind: 'unproduced'; readonly reason: 'slot_unresolved' }
 
-const OP_OF: Readonly<Record<HostEvalChallenge['operator'], AlgebraicOp>> = { '*': 'mul', '+': 'add' }
+const OP_OF: Readonly<Record<HostEvalChallenge['operator'], AlgebraicOp>> = {
+  '*': 'mul',
+  '+': 'add',
+}
 
 interface Decoded {
   readonly arm: EvalArm
@@ -83,7 +90,10 @@ function decode(ex: ComputeExprExchange, state: RoundState, epoch: OrderEpochId)
   const route = `${ex.method.toUpperCase()} ${url.pathname}`
   const headers = wireHeaderValues(ex.requestHeaders)
   const body = ex.requestBody ?? null
-  const read = extractWireLeafSet({ body, contentType: headers.values.get('content-type')?.[0] ?? '' })
+  const read = extractWireLeafSet({
+    body,
+    contentType: headers.values.get('content-type')?.[0] ?? '',
+  })
   const leaves =
     read.truncated || headers.malformed
       ? null
@@ -142,7 +152,8 @@ function produceAlgebraicEval(
     ledger.set(ex.exchangeId, d.arm)
     return d
   }
-  const reqOf = (d: HostEvalDelivery): RecordedRoundExchange => (d.kind === 'stored' ? d.store : d.arm)
+  const reqOf = (d: HostEvalDelivery): RecordedRoundExchange =>
+    d.kind === 'stored' ? d.store : d.arm
   const cite = (d: HostEvalDelivery): CitedEvalDelivery => {
     if (d.kind === 'same_exchange')
       return { kind: 'same_exchange', arm: seal(toOutcomeOracleExchange(d.arm)).arm.exchangeId }
@@ -168,7 +179,8 @@ function produceAlgebraicEval(
       return d.route === firstReq.route && slotValue(d) === value
     })
     if (hit === undefined) return { kind: 'missing' }
-    if (mode === 'same_exchange') return { kind: 'observed', delivery: cite({ kind: mode, arm: hit }) }
+    if (mode === 'same_exchange')
+      return { kind: 'observed', delivery: cite({ kind: mode, arm: hit }) }
     const render = input.renderAfter(hit)
     return render === undefined
       ? { kind: 'missing' }
@@ -227,7 +239,11 @@ export function recordAlgebraicEvalRound(
 ): AlgebraicEvalProduction {
   const p = produceAlgebraicEval(core, state, input)
   const tag =
-    p.kind === 'unproduced' ? p.reason : p.result.ok ? 'confirmed' : p.result.unsat.reason.split(':', 1)[0]
+    p.kind === 'unproduced'
+      ? p.reason
+      : p.result.ok
+        ? 'confirmed'
+        : p.result.unsat.reason.split(':', 1)[0]
   core.onCounter?.(`coding_prove.compute_expr.algebraic_eval.${tag}`)
   return p
 }

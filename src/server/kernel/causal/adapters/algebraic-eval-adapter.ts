@@ -98,7 +98,8 @@ function clockFault(ledger: readonly EvalArm[]): string | null {
   for (const a of ledger) {
     if (a.span.orderEpochId !== epoch) return 'span_epoch_mixed'
     const [s, e] = [canonicalNs(a.span.startNs), canonicalNs(a.span.endNs)]
-    if (s === null || e === null || s >= e || seen.has(s) || seen.has(e)) return 'span_not_monotonic'
+    if (s === null || e === null || s >= e || seen.has(s) || seen.has(e))
+      return 'span_not_monotonic'
     seen.add(s)
     seen.add(e)
   }
@@ -149,7 +150,10 @@ function actorOf(b: CitedActorBoundary, arm: (id: ArmId) => EvalArm): EvalActorB
   if (b.actor !== 'privileged') return { actor: b.actor }
   const r = b.lowerReplay
   return r.kind === 'observed'
-    ? { actor: 'privileged', lowerReplay: { kind: 'observed', privilege: r.privilege, arm: arm(r.arm) } }
+    ? {
+        actor: 'privileged',
+        lowerReplay: { kind: 'observed', privilege: r.privilege, arm: arm(r.arm) },
+      }
     : { actor: 'privileged', lowerReplay: { kind: 'not_replayed' } }
 }
 
@@ -171,18 +175,16 @@ export function settleAlgebraicEvalRound(round: AlgebraicEvalRound): AlgebraicEv
       : { kind: 'same_exchange', arm: arm(d.arm) }
   const twin = (t: CitedTwin): TwinDelivery =>
     t.kind === 'observed' ? { kind: 'observed', delivery: delivery(t.delivery) } : t
-  const challenges = round.challenges.map(
-    (c): AlgebraicChallenge => ({
-      op: c.op,
-      operands: c.operands,
-      prefix: c.prefix,
-      separator: c.separator,
-      suffix: c.suffix,
-      delivery: delivery(c.delivery),
-      separatorTwin: twin(c.separatorTwin),
-      malformedTwin: twin(c.malformedTwin),
-    }),
-  )
+  const challenges = round.challenges.map((c): AlgebraicChallenge => ({
+    op: c.op,
+    operands: c.operands,
+    prefix: c.prefix,
+    separator: c.separator,
+    suffix: c.suffix,
+    delivery: delivery(c.delivery),
+    separatorTwin: twin(c.separatorTwin),
+    malformedTwin: twin(c.malformedTwin),
+  }))
   const input: AlgebraicEvalEffectInput = {
     slot: round.slot,
     control: { literal: round.control.literal, delivery: delivery(round.control.delivery) },
