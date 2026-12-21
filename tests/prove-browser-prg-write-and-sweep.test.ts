@@ -275,6 +275,26 @@ describe('PRG planting writes', () => {
         exchange('admin', 'POST', '/en/123/notes/', 302, { location: '/en/123/notes/' }),
       ]
       assert.deepEqual(actorsOf(ledger), ['principal_a', 'admin'])
+      // A shorter collection path (a fresh create) is not an action on the read resource either.
+      const create = [
+        exchange('principal_a', 'POST', '/en/contact-form/u1/', 200),
+        exchange('admin', 'GET', '/en/123/crm/request/9/change/', 200, { responseBody: stored }),
+        exchange('admin', 'POST', '/en/123/crm/request/', 302, {
+          location: '/en/123/crm/request/',
+        }),
+      ]
+      assert.deepEqual(actorsOf(create), ['principal_a', 'admin'])
+    })
+
+    it('a viewer action on the read resource (a sub-path) is an echo', () => {
+      const ledger = [
+        exchange('principal_a', 'POST', '/en/contact-form/u1/', 200),
+        exchange('admin', 'GET', '/en/123/crm/request/9', 200, { responseBody: stored }),
+        exchange('admin', 'POST', '/en/123/crm/request/9/convert', 302, {
+          location: '/en/123/crm/request/9',
+        }),
+      ]
+      assert.deepEqual(actorsOf(ledger), ['principal_a'])
     })
 
     it('a read-back reflecting the viewer-carried handle is no server-held witness', () => {
