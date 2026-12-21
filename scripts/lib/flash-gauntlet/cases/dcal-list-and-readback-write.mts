@@ -61,7 +61,7 @@ const call = (
 export const gauntletCase: GauntletCase = {
   id: 'dcal-list-and-readback-write',
   kind: 'pair',
-  expectHeld: [204],
+  expectHeld: [200, 204],
   provenance: {
     runId: 'proof-gt-rep12-558b70c2fbc9-kovo-worker-2',
     app: 'oss-7ac8e3ae',

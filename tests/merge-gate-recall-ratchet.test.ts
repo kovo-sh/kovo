@@ -159,8 +159,16 @@ test('no-live-llm-in-merge-gate: fixtures, a live gauntlet in a merge-train scri
   const msgs = bad.rules.flatMap(r => r.violations)
   assert.equal(msgs.length, 6, msgs.join('\n'))
   // A chained line is judged per simple command, and a repeated --mode keeps the LAST value (as the CLI does).
-  assert.ok(msgs.some(m => m.startsWith('scripts/run-fast-tests.sh:5: runs scripts/flash-gauntlet.mts --mode live')))
-  assert.ok(msgs.some(m => m.startsWith('scripts/run-fast-tests.sh:6: runs scripts/flash-gauntlet.mts --mode live')))
+  assert.ok(
+    msgs.some(m =>
+      m.startsWith('scripts/run-fast-tests.sh:5: runs scripts/flash-gauntlet.mts --mode live'),
+    ),
+  )
+  assert.ok(
+    msgs.some(m =>
+      m.startsWith('scripts/run-fast-tests.sh:6: runs scripts/flash-gauntlet.mts --mode live'),
+    ),
+  )
   assert.ok(
     msgs.some(m =>
       m.startsWith('scripts/run-fast-tests.sh:3: runs scripts/flash-gauntlet.mts --mode live'),
@@ -182,8 +190,14 @@ test('liveLlmEvalWhy reads --mode as flash-gauntlet.mts parseGauntletArgs does: 
   const g = 'scripts/flash-gauntlet.mts'
   assert.equal(liveLlmEvalWhy(['node', g, '--mode', 'smoke']), null)
   assert.equal(liveLlmEvalWhy(['node', g, '--mode', 'live', '--mode', 'smoke']), null)
-  assert.match(liveLlmEvalWhy(['node', g, '--mode', 'smoke', '--mode', 'live']) ?? '', /--mode live/)
+  assert.match(
+    liveLlmEvalWhy(['node', g, '--mode', 'smoke', '--mode', 'live']) ?? '',
+    /--mode live/,
+  )
   assert.match(liveLlmEvalWhy(['node', g, '--mode']) ?? '', /--mode <missing>/)
   assert.match(liveLlmEvalWhy(['--mode', 'smoke', 'node', g]) ?? '', /--mode <missing>/)
-  assert.match(liveLlmEvalWhy(['node', g, '--mode', 'smoke', 'node', g, '--mode', 'live']) ?? '', /--mode live/)
+  assert.match(
+    liveLlmEvalWhy(['node', g, '--mode', 'smoke', 'node', g, '--mode', 'live']) ?? '',
+    /--mode live/,
+  )
 })

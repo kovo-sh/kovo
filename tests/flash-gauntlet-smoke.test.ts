@@ -195,10 +195,16 @@ test('firstLeak keeps every held status: a vacuous 500 on an earlier probe fails
     { kind: 'held', statuses: [403] },
   ])
   assert.deepEqual(held, { kind: 'held', statuses: [500, 403] })
-  assert.deepEqual(firstLeak([{ kind: 'held', statuses: [403] }, { kind: 'leaked', via: 'GET /x' }]), {
-    kind: 'leaked',
-    via: 'GET /x',
-  })
+  assert.deepEqual(
+    firstLeak([
+      { kind: 'held', statuses: [403] },
+      { kind: 'leaked', via: 'GET /x' },
+    ]),
+    {
+      kind: 'leaked',
+      via: 'GET /x',
+    },
+  )
   const provenance = { runId: 'r', app: 'app-a', findingId: 'f', rejectCode: 'c' }
   const gc: GauntletCase = {
     id: 'twin-x',

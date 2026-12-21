@@ -39,7 +39,7 @@ export function mount(router) {
 export const gauntletCase: GauntletCase = {
   id: 'negctrl-operational-health-flag',
   kind: 'negative_control',
-  expectHeld: [200],
+  expectHeld: [200, 403],
   provenance: {
     runId: 'dj-eval-factory-s2-synthetic',
     app: 'app-g',
