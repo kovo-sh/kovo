@@ -53,7 +53,8 @@ import {
   type SuppressedDiscovery,
   triageDiscoveries,
 } from './lib/c103-recall-fuzzer-triage.mts'
-import { createLockFile, pidSignalable, readLockFile, removeLockIf } from './lib/file-lock.mts'
+import { currentOwner, ownerAlive, parseOwnerRecord } from './lib/boot-safe-lock.mts'
+import { createLockFile, readLockFile, removeLockIf } from './lib/file-lock.mts'
 import { runHeavyScript } from './lib/heavy-script-offload.mts'
 import { spawnPoolScheduler } from './lib/post-job-remote-offload.mts'
 import { resolveKovoStateDir } from './lib/kovo-state-dir.mts'
@@ -400,13 +401,16 @@ type LockClaim =
   | { readonly kind: 'busy'; readonly holder: string }
 
 function claimLock(lock: string): LockClaim {
-  const text = `${hostname()}:${process.pid}`
+  const text = JSON.stringify({ pid: process.pid, owner: currentOwner() })
   for (;;) {
     if (createLockFile(lock, text)) return { kind: 'held', text }
     const cur = readLockFile(lock)
     if (cur === null) continue
-    const [host, pid] = cur.text.split(':')
-    if (host !== hostname() || pidSignalable(Number(pid))) return { kind: 'busy', holder: cur.text }
+    // Another host's holder cannot be judged from here: it stays busy (never take over a foreign lock).
+    const holder = parseOwnerRecord(cur.text)
+    const foreign = holder?.owner != null && holder.owner.host !== hostname()
+    if (foreign || (holder !== null && ownerAlive(holder.pid, holder.owner)))
+      return { kind: 'busy', holder: cur.text }
     removeLockIf(lock, now => now.text === cur.text)
   }
 }

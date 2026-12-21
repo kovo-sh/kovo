@@ -33,6 +33,7 @@ import { dirname, join, resolve } from 'node:path'
 import { after, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
+import { currentOwner, ownerTag } from '../scripts/lib/boot-safe-lock.mts'
 import { gateToolchain } from '../scripts/lib/gate-toolchain.mts'
 import {
   ENTRY_VERSION,
@@ -219,11 +220,12 @@ test('hygiene: a replica hit refreshes atime only; maintain sweeps dead writers 
     { kind: 'skew', reason: 'harness' },
   )
 
-  const dead = join(dir, `${name}.2147480000.ab12cd34.tmp`)
-  const live = join(dir, `${name}.${process.pid}.ab12cd34.tmp`)
+  const dead = join(dir, `${name}.2147480000-x.ab12cd34.tmp`)
+  const live = join(dir, `${name}.${ownerTag()}.ab12cd34.tmp`)
   writeFileSync(dead, '')
   writeFileSync(live, '')
-  writeFileSync(join(c.store.root, '.maintain.lock'), String(process.pid))
+  const lockText = (owner: object) => JSON.stringify({ pid: process.pid, owner })
+  writeFileSync(join(c.store.root, '.maintain.lock'), lockText(currentOwner()))
   c.store.maintain()
   assert.equal(c.lines.at(-1), 'GATE_UNIT_MAINTAIN skipped=lock_held')
   assert.ok(existsSync(dead))
@@ -231,6 +233,18 @@ test('hygiene: a replica hit refreshes atime only; maintain sweeps dead writers 
   c.store.maintain()
   assert.equal(c.lines.at(-1), 'GATE_UNIT_MAINTAIN orphan_tmp_removed=1')
   assert.ok(!existsSync(dead) && existsSync(live) && existsSync(rec))
+  if (currentOwner().pidStart !== null) {
+    // Power cut: a live PID recycled by another process (another start time) holds neither the lock nor its tmp.
+    const recycled = join(dir, `${name}.${process.pid}-1.ab12cd34.tmp`)
+    writeFileSync(recycled, '')
+    writeFileSync(
+      join(c.store.root, '.maintain.lock'),
+      lockText({ ...currentOwner(), pidStart: '1' }),
+    )
+    c.store.maintain()
+    assert.equal(c.lines.at(-1), 'GATE_UNIT_MAINTAIN orphan_tmp_removed=1')
+    assert.ok(!existsSync(recycled) && existsSync(live))
+  }
   assert.ok(!existsSync(join(c.store.root, '.maintain.lock')), 'the lockfile is released')
 })
 
