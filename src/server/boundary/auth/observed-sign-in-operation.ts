@@ -14,7 +14,11 @@
  * per-load value cannot be re-read (`unrefreshable`). The operation holds the secret-bearing template in memory only;
  * `signInCustodyManifest` persists the sign-in target route, never a value.
  */
-import { htmlFormScopes, decodeHtmlWireCharRefs, htmlAttributeOf } from '../../core/http/html-wire-codec.ts'
+import {
+  htmlFormScopes,
+  decodeHtmlWireCharRefs,
+  htmlAttributeOf,
+} from '../../core/http/html-wire-codec.ts'
 import { hasMediaType } from '../../core/http/header-read.ts'
 import { normalizeScopeOrigin } from '../../core/scope/policy.ts'
 import type { AuthCustodyRoute } from '../../core/http/auth-custody-facts.ts'
@@ -63,7 +67,8 @@ export type SignInOperationResult =
   | { readonly kind: 'ok'; readonly op: ObservedSignInOperation }
   | { readonly kind: 'refused'; readonly reason: SignInRefusal }
 
-const escapePointerToken = (token: string): string => token.replaceAll('~', '~0').replaceAll('/', '~1')
+const escapePointerToken = (token: string): string =>
+  token.replaceAll('~', '~0').replaceAll('/', '~1')
 
 function jsonLeafSlots(value: unknown, pointer: string, out: Array<[RequestSlot, string]>): void {
   if (typeof value === 'string') out.push([{ kind: 'json_pointer', pointer }, value])
@@ -79,7 +84,10 @@ function bodySlots(exchange: CapturedExchange): Array<[RequestSlot, string]> {
   const body = exchange.requestBody
   if (!body) return []
   if (hasMediaType(exchange.requestHeaders, 'application/x-www-form-urlencoded')) {
-    return [...new URLSearchParams(body)].map(([name, value]) => [{ kind: 'form_field', name }, value])
+    return [...new URLSearchParams(body)].map(([name, value]) => [
+      { kind: 'form_field', name },
+      value,
+    ])
   }
   const trimmed = body.trimStart()
   if (trimmed[0] !== '{' && trimmed[0] !== '[') return []
@@ -96,7 +104,9 @@ function bodySlots(exchange: CapturedExchange): Array<[RequestSlot, string]> {
 
 /** The response declared `text/html` (first `content-type` value; parameters and case ignored). */
 function isHtmlResponse(exchange: CapturedExchange): boolean {
-  const entry = Object.entries(exchange.responseHeaders).find(([name]) => name.toLowerCase() === 'content-type')
+  const entry = Object.entries(exchange.responseHeaders).find(
+    ([name]) => name.toLowerCase() === 'content-type',
+  )
   const value = typeof entry?.[1] === 'string' ? entry[1] : entry?.[1]?.[0]
   return hasMediaType(value === undefined ? {} : { 'content-type': value }, 'text/html')
 }
@@ -194,20 +204,15 @@ export function deriveSignInOperation(
  */
 export function signInCustodyManifest(
   capture: { readonly exchanges: readonly CapturedExchange[]; readonly truncated: boolean },
-  vaultSecret: string,
-  persona: string,
-): { readonly manifest: ObservedCustodyManifest; readonly signIn: SignInOperationResult } {
+  signIn: SignInOperationResult,
+): ObservedCustodyManifest {
   const manifest = captureCustodyManifest(capture)
-  const signIn = deriveSignInOperation(capture.exchanges, vaultSecret, persona)
-  if (signIn.kind !== 'ok') return { manifest, signIn }
+  if (signIn.kind !== 'ok') return manifest
   const { origin, method, path } = signIn.op.target
   const known = manifest.refreshTuples.some(
     t => t.origin === origin && t.method === method && t.path === path,
   )
-  return {
-    manifest: known
-      ? manifest
-      : { ...manifest, refreshTuples: [...manifest.refreshTuples, { origin, method, path }] },
-    signIn,
-  }
+  return known
+    ? manifest
+    : { ...manifest, refreshTuples: [...manifest.refreshTuples, { origin, method, path }] }
 }

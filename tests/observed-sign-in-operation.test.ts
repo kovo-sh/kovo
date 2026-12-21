@@ -54,17 +54,20 @@ async function startApp(t: test.TestContext): Promise<string> {
         res.writeHead(json.credentials?.password === SECRET ? 200 : 401, {
           'content-type': 'application/json',
         })
-        res.end(JSON.stringify(json.credentials?.password === SECRET ? { data: { token: BEARER } } : {}))
+        res.end(
+          JSON.stringify(json.credentials?.password === SECRET ? { data: { token: BEARER } } : {}),
+        )
       } else {
         const authed =
-          (req.headers.cookie ?? '').includes(SESSION) || req.headers.authorization === `Bearer ${BEARER}`
+          (req.headers.cookie ?? '').includes(SESSION) ||
+          req.headers.authorization === `Bearer ${BEARER}`
         res.writeHead(authed ? 200 : 401, { 'content-type': 'text/html' })
         res.end(authed ? '<p>home</p>' : '')
       }
     })
   })
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
-  t.after(() => server.close())
+  t.after(() => new Promise<void>(r => (server.closeAllConnections(), server.close(() => r()))))
   return `http://127.0.0.1:${(server.address() as AddressInfo).port}`
 }
 
@@ -75,7 +78,12 @@ async function exchange(
 ): Promise<CapturedExchange> {
   const method = init.method ?? 'GET'
   const requestHeaders = init.headers ?? {}
-  const res = await fetch(url, { method, headers: requestHeaders, body: init.body, redirect: 'manual' })
+  const res = await fetch(url, {
+    method,
+    headers: requestHeaders,
+    body: init.body,
+    redirect: 'manual',
+  })
   const responseHeaders: Record<string, string | string[]> = {}
   res.headers.forEach((value, name) => {
     if (name !== 'set-cookie') responseHeaders[name] = value
@@ -153,7 +161,10 @@ test('fail-closed refusals: no match, ambiguous, unrefreshable', async t => {
     kind: 'refused',
     reason: 'no_match',
   })
-  assert.deepEqual(deriveSignInOperation(transcript, '', 'owner'), { kind: 'refused', reason: 'no_match' })
+  assert.deepEqual(deriveSignInOperation(transcript, '', 'owner'), {
+    kind: 'refused',
+    reason: 'no_match',
+  })
   // Secret carried, but the rejected POST minted no consumed credential.
   const rejected = await exchange(`${origin}/session`, {
     method: 'POST',
@@ -168,7 +179,11 @@ test('fail-closed refusals: no match, ambiguous, unrefreshable', async t => {
   const doubled = await exchange(`${origin}/session`, {
     method: 'POST',
     headers: FORM_CT,
-    body: new URLSearchParams({ authenticity: FORM_TOKEN, pass: SECRET, confirm: SECRET }).toString(),
+    body: new URLSearchParams({
+      authenticity: FORM_TOKEN,
+      pass: SECRET,
+      confirm: SECRET,
+    }).toString(),
   })
   const home = await exchange(`${origin}/home`, { headers: { cookie: `sid=${SESSION}` } })
   assert.deepEqual(deriveSignInOperation([transcript[0]!, doubled, home], SECRET, 'owner'), {
@@ -176,10 +191,13 @@ test('fail-closed refusals: no match, ambiguous, unrefreshable', async t => {
     reason: 'ambiguous',
   })
   // Two exchanges both sign in.
-  assert.deepEqual(deriveSignInOperation([...transcript, ...transcript.slice(1)], SECRET, 'owner'), {
-    kind: 'refused',
-    reason: 'ambiguous',
-  })
+  assert.deepEqual(
+    deriveSignInOperation([...transcript, ...transcript.slice(1)], SECRET, 'owner'),
+    {
+      kind: 'refused',
+      reason: 'ambiguous',
+    },
+  )
   // A per-load credential-shaped field no earlier response handed the browser cannot be re-read.
   const page = transcript[0]!
   const nonced: CapturedExchange = {
@@ -213,7 +231,8 @@ test('custody recorder captures the request body the sign-in observer follows', 
 test('browser login custody reaches the run fact log through createHostFactLog custody wiring', async t => {
   const origin = await startApp(t)
   const transcript = await formTranscript(origin)
-  const { manifest, signIn } = signInCustodyManifest({ exchanges: transcript, truncated: false }, SECRET, 'owner')
+  const signIn = deriveSignInOperation(transcript, SECRET, 'owner')
+  const manifest = signInCustodyManifest({ exchanges: transcript, truncated: false }, signIn)
   assert.equal(signIn.kind, 'ok')
   assert.ok(!JSON.stringify(manifest).includes(SECRET), 'manifest never persists the secret')
   const persona = {
@@ -223,7 +242,11 @@ test('browser login custody reaches the run fact log through createHostFactLog c
     originAllowlist: [origin],
     authKind: 'login',
     headerName: null,
-    loginConfig: { adapter: 'browser_session', email: 'owner@app-a.test', loginUrl: `${origin}/sign-in` },
+    loginConfig: {
+      adapter: 'browser_session',
+      email: 'owner@app-a.test',
+      loginUrl: `${origin}/sign-in`,
+    },
     secret: SECRET,
     canaryMarkers: [],
     custodyManifest: manifest,
@@ -240,6 +263,8 @@ test('browser login custody reaches the run fact log through createHostFactLog c
   const custody = createHostFactLog({ authCustodyFacts: facts }).authCustody()
   assert.equal(custody.kind, 'observed')
   if (custody.kind !== 'observed') return
-  assert.deepEqual(custody.facts.verifiedLoginTargets, [{ origin, method: 'POST', path: '/session' }])
+  assert.deepEqual(custody.facts.verifiedLoginTargets, [
+    { origin, method: 'POST', path: '/session' },
+  ])
   assert.equal(custody.facts.attestedPrincipalValues.length, 1)
 })

@@ -46,7 +46,6 @@ const LIVENESS_CALIBRATION = z.object({
   spaCatchallFp: BODY_FP.optional(),
 })
 
-
 /** Validate and sanitize an untrusted Playwright `storageState` object. */
 export function normalizePlaywrightStorageState(input: unknown): PlaywrightStorageState {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {

@@ -54,7 +54,9 @@ export function readVerifiedSessionFile(
   }
   const bundle = normalizePersonaBundle(parsed.bundle)
   const custody =
-    parsed.custodyManifest === undefined ? undefined : CUSTODY_MANIFEST.safeParse(parsed.custodyManifest)
+    parsed.custodyManifest === undefined
+      ? undefined
+      : CUSTODY_MANIFEST.safeParse(parsed.custodyManifest)
   if (custody && !custody.success) throw new Error('Invalid persona session custody manifest.')
   const session: MintedPersonaSession = {
     headerType: parsed.headerType,
