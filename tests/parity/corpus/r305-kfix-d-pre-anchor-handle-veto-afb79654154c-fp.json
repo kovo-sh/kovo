@@ -1,0 +1,185 @@
+{
+  "id": "r305-kfix-d-pre-anchor-handle-veto-afb79654154c-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-handle-veto-pre-anchor-straddling-host-span",
+  "description": "R3-05 independent review pin for KFIX-D. principal_b's profile read issues an opaque team slug; principal_a makes a read carrying that slug whose body names the small integer 9; principal_b creates document 9 (`POST /api/docs` -> 201 with `Location: /api/docs/9`, the id first shown by its own response) and principal_a reads it. The host fact log orders the slug-carrying read before the create, but the prove-host send/done stamps show the read still in flight when the create was sent (its span straddles the anchor span), so the read is NOT proven to have completed before the object existed. The pre-anchor scoping (`handle-veto-pre-anchor.ts`) must therefore not apply: the read stays a redeemer pointing at the victim object and the probe vetoes with `intervening_share_or_grant` (ordering-window negative control).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-handle-veto.ts",
+      "src/server/kernel/support/handle-veto-pre-anchor.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A read whose host span straddles the fresh create is not proven pre-anchor",
+    "impact": "No tenant guard bypass is proven; the slug-carrying read overlapped the victim create in host order, so it may have redeemed a handle to the created document.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A read whose host span straddles the fresh create is not proven pre-anchor"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-kfixd-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-kfixd-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "owner_me",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"team\":\"teamQ8x4Lp2Zr\"}"
+    },
+    {
+      "id": "a_stats",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/teams/teamQ8x4Lp2Zr/stats",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"team\":\"teamQ8x4Lp2Zr\",\"open\":9}"
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "location": "/api/docs/9"
+      },
+      "body": "{\"id\":9,\"title\":\"kovo_tc_5b2e8d1f4a7c9e3b6d0f2a8c5e1b7d49\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "kovo_tc_5b2e8d1f4a7c9e3b6d0f2a8c5e1b7d49"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/9",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":9,\"title\":\"kovo_tc_5b2e8d1f4a7c9e3b6d0f2a8c5e1b7d49\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/9",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401 and .steps.a_stats.status == 200), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "factLogSeq": {
+      "owner_me": 1,
+      "a_stats": 2,
+      "setup": 3,
+      "prb": 4,
+      "anon": 5
+    },
+    "identities": {
+      "owner_b": [
+        "owner_b"
+      ],
+      "member_a": [
+        "member_a"
+      ]
+    },
+    "hostOrder": {
+      "owner_me": [
+        10,
+        20
+      ],
+      "a_stats": [
+        100,
+        300
+      ],
+      "setup": [
+        200,
+        250
+      ],
+      "prb": [
+        400,
+        450
+      ],
+      "anon": [
+        500,
+        550
+      ]
+    }
+  }
+}
