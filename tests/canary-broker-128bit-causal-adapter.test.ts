@@ -207,7 +207,8 @@ function directRound(width: 'full' | 'truncated_96'): OobCausalHostRound {
     callbacks: [attested(probe, 2100)],
     watchUntilMs: 2500,
     addressClass: 'unattested',
-    custodyBoundary: null,
+    // P2-2A6: a direct-trigger callback confirms only beside a K4 boundary tier bound to the probe carrier.
+    custodyBoundary: { tier: 'internal_service_boundary', probeExchangeId: 'ex-probe' },
   }
 }
 
@@ -354,6 +355,15 @@ function browserEvidence(frame: 'app_origin' | 'opaque_origin') {
       ...jsonRes(201, { id: 'n-1', code: '0' }),
     },
     getNote('owner', '0'),
+    // P2-2A6: the browser's silent clean twin (the same page, same principal, before the probe write).
+    {
+      method: 'GET',
+      pathAndQuery: '/notes/n-1',
+      requestHeaders: { ...plane('owner'), accept: 'text/html' },
+      status: 200,
+      responseHeaders: { 'content-type': 'text/html' },
+      responseBody: '<!doctype html><title>note</title>',
+    },
     patchNote('peer', 403),
     patchNote('attacker', 200),
     getNote('owner', MINT),
@@ -366,9 +376,9 @@ function browserEvidence(frame: 'app_origin' | 'opaque_origin') {
       responseBody: '<!doctype html><title>note</title>',
     },
   ].map((r, i) => ({ origin: APP, ...r, exchangeId: `ex-${i + 1}`, seq: i + 1 }))
-  // Gap 2A H1: the third-tenant peer's own served write (`session_capability` custody); appended last, so arms 0-5 hold.
+  // Gap 2A H1: the third-tenant peer's own served write (`session_capability` custody); appended last, so arms 0-6 hold.
   const facts = buildEvidenceFactGraph({
-    exchanges: withPeerSelfSuccess(exchanges, ['ex-3']),
+    exchanges: withPeerSelfSuccess(exchanges, ['ex-4']),
   }).exchanges
   const p = projectFactEvidence(facts, sealLiveEvidenceView)
   assert.ok(p)
@@ -384,12 +394,12 @@ function browserEvidence(frame: 'app_origin' | 'opaque_origin') {
     entityPath: ENTITY,
     fieldPath: FIELD,
     hostMints: MINTS,
-    rounds: [{ mintId: 'm-1', baseline: arms[1]!, write: arms[3]!, readback: arms[4]! }],
+    rounds: [{ mintId: 'm-1', baseline: arms[1]!, write: arms[4]!, readback: arms[5]! }],
     otherWrites: [],
   } as const
   const spec: CausalProofSpec<'cross_tenant'> = {
-    claim: { dimension: 'cross_tenant', probe: arms[3]! },
-    control: { kind: 'peer_denied', ctrl: arms[2]!, tenancy: 'cross_tenant' },
+    claim: { dimension: 'cross_tenant', probe: arms[4]! },
+    control: { kind: 'peer_denied', ctrl: arms[3]!, tenancy: 'cross_tenant' },
     entitlement: {
       kind: 'victim_tenancy',
       victim: arms[0]!,
@@ -405,9 +415,14 @@ function browserEvidence(frame: 'app_origin' | 'opaque_origin') {
     sink,
     frame:
       frame === 'app_origin'
-        ? { kind: 'app_origin_frame', frameLoad: arms[5]! }
+        ? { kind: 'app_origin_frame', frameLoad: arms[6]! }
         : { kind: 'opaque_origin_frame' },
-    nonce: { kind: 'settled_prior', executedMintId: 'm-1' },
+    nonce: {
+      kind: 'settled_prior',
+      executedMintId: 'm-1',
+      runtimeOrigin: APP,
+      cleanTwin: { kind: 'silent', frameLoad: 'ex-3' },
+    },
     premises: [],
   }
   return { p, spec, e }

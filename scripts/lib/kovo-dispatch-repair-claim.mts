@@ -23,7 +23,7 @@
  * as repairable (no hard stop, no red main). Every other outcome logs AUTO_SALVAGE_REFUSED and keeps today's path.
  */
 import { spawnSync } from 'node:child_process'
-import { existsSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
@@ -109,30 +109,19 @@ export function repairClaimOwner(lockPath: string): string {
 }
 
 /**
- * Persist this process as the claim's holder (`pid=` + boot-safe `owner=` identity; read by `repairOwnerDone`).
- * Removed on release (`dropHolder`), so a surviving record names an owner that never released (ended or still live).
+ * Persist this process as the claim's last holder (`pid=` + boot-safe `owner=` identity; read by `repairOwnerDone`).
+ * Never removed on release: a live owner may release and re-take the claim (orphan-sweep spawn, timeout-rescue
+ * checkpoint -> executeDispatch), so only a proven-ended holder means the owner is done.
  */
 function recordHolder(lockPath: string, say: Say): void {
   try {
     const owner = JSON.stringify(bootIdentity(process.pid))
     writeFileSync(`${lockPath}.holder`, `pid=${process.pid}\nowner=${owner}\n`)
   } catch (err) {
-    // No record: a later release reads as a clean one (the free flock stays the authoritative "not held" fact).
+    // No record: waiters treat a later release as inconclusive and keep waiting to their deadline (fail closed).
     say(
       `[kovo-dispatch] notice — repair claim holder record not written: ${(err as Error).message}`,
     )
-  }
-}
-
-/** Remove this process's holder record on release (before the flock drops, so no later holder's record is lost). */
-function dropHolder(lockPath: string, say: Say): void {
-  try {
-    unlinkSync(`${lockPath}.holder`)
-  } catch (err) {
-    const e = err as NodeJS.ErrnoException
-    if (e.code === 'ENOENT') return
-    // A stale record of this (live, then ended) process: waiters judge it by its boot-safe owner identity.
-    say(`[kovo-dispatch] notice — repair claim holder record not removed: ${e.code ?? e.message}`)
   }
 }
 
@@ -142,15 +131,17 @@ interface HolderRecord {
   readonly owner: BootIdentity | null
 }
 
-/** The recorded holder -> conclusive(null) when there is none (released cleanly); unreadable / malformed: inconclusive. */
-function recordedHolder(lockPath: string): InfraVerdict<HolderRecord | null> {
+/** The recorded last holder; a missing / unreadable / malformed record is inconclusive (fail closed). */
+function recordedHolder(lockPath: string): InfraVerdict<HolderRecord> {
   let text
   try {
     text = readFileSync(`${lockPath}.holder`, 'utf8')
   } catch (err) {
     const e = err as NodeJS.ErrnoException
-    if (e.code === 'ENOENT') return conclusive(null)
-    return inconclusive('no_verdict', `claim holder record unreadable (${e.code ?? e.message})`)
+    return inconclusive(
+      'no_verdict',
+      `claim released with no holder record (${e.code ?? e.message})`,
+    )
   }
   const pid = Number(/^pid=(\d+)$/m.exec(text)?.[1])
   if (!Number.isSafeInteger(pid) || pid <= 0)
@@ -171,10 +162,10 @@ function recordedHolder(lockPath: string): InfraVerdict<HolderRecord | null> {
     : conclusive({ pid, owner })
 }
 
-/** The stream claim's recorded holder pid (`<claim>.holder`), or null when none (released) / malformed. */
+/** The stream claim's last recorded holder pid (`<claim>.holder`), or null when unrecorded / malformed. */
 export function repairClaimLastHolder(stream: string, env: Env = process.env): number | null {
   return foldInfraVerdict(recordedHolder(repairClaimPath(stream, env)), {
-    conclusive: (rec: HolderRecord | null): number | null => rec?.pid ?? null,
+    conclusive: (rec: HolderRecord): number | null => rec.pid,
     inconclusive: () => null,
   })
 }
@@ -213,9 +204,9 @@ export function flockHeld(lockPath: string): InfraVerdict<boolean> {
 
 /**
  * Waiter-side owner probe (never records a holder, never takes the claim) -> conclusive(false) while the claim is
- * held, conclusive(true) once it is free AND either released cleanly (no holder record) or its recorded holder is
- * proven ended (boot-safe: a reused PID or another boot is not the owner), else inconclusive (a live holder whose flock
- * dropped without a release, an unreadable lock table / record).
+ * held, conclusive(true) once it is free AND its recorded last holder is proven ended (boot-safe: a reused PID or
+ * another boot is not the owner), else inconclusive (a live owner released between passes and may re-take the claim,
+ * a missing / unreadable record, or an unreadable lock table).
  */
 function repairOwnerDone(stream: string, env: Env): InfraVerdict<boolean> {
   if (held.has(stream)) return conclusive(false)
@@ -226,10 +217,10 @@ function repairOwnerDone(stream: string, env: Env): InfraVerdict<boolean> {
         ? conclusive(false)
         : foldInfraVerdict(recordedHolder(path), {
             conclusive: rec =>
-              rec !== null && ownerAlive(rec.pid, rec.owner)
+              ownerAlive(rec.pid, rec.owner)
                 ? inconclusive(
                     'no_verdict',
-                    `claim flock free under live owner pid=${rec.pid} (no release)`,
+                    `claim released by live owner pid=${rec.pid} (between passes)`,
                   )
                 : conclusive(true),
             inconclusive,
@@ -238,7 +229,7 @@ function repairOwnerDone(stream: string, env: Env): InfraVerdict<boolean> {
   })
 }
 
-function claimHandle(stream: string, env: Env, say: Say): RepairClaim {
+function claimHandle(stream: string): RepairClaim {
   let released = false
   return {
     stream,
@@ -250,7 +241,6 @@ function claimHandle(stream: string, env: Env, say: Say): RepairClaim {
       h.count -= 1
       if (h.count > 0) return
       held.delete(stream)
-      dropHolder(repairClaimPath(stream, env), say)
       h.lock.release()
     },
   }
@@ -265,7 +255,7 @@ export function acquireRepairClaim(stream: string, deps: ClaimDeps = {}): Repair
   const own = held.get(stream)
   if (own) {
     own.count += 1
-    return claimHandle(stream, env, say)
+    return claimHandle(stream)
   }
   const path = repairClaimPath(stream, env)
   const lock = acquire(path, 0)
@@ -275,7 +265,7 @@ export function acquireRepairClaim(stream: string, deps: ClaimDeps = {}): Repair
   }
   held.set(stream, { count: 1, lock })
   recordHolder(path, say)
-  return claimHandle(stream, env, say)
+  return claimHandle(stream)
 }
 
 /**
