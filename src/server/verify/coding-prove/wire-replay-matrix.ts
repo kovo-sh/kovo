@@ -9,11 +9,9 @@
  *   carries a host-planted owner canary: an owner's own planted readback (`admitMatrixRows`, the proof sweep's own
  *   admission), or another tenant's read of a high-entropy planted seed (`foreignSeedHoldersOf`), listed as its
  *   holder's readback of the same route;
- * - no owner-write replay row: a prober's replay of an owner's captured write on the SAME row can never confirm, because
- *   the owner's own served write of the row is part of the sealed run the kernel judges (its run-level veto refuses the
- *   credit, `db_row_diff_victim_wire_write`), so the matrix never sends one. The veto is row-scoped (DJ-WRM G1/G3): the
- *   owner's write re-addressed byte for byte to a sibling planted row is no grant of it (`siblingReplay`), so a sibling
- *   row replay may confirm; listing one is a follow-up of this module;
+ * - no owner-write replay row: a prober's replay of an owner's captured write can never confirm, because the owner's
+ *   own served write of the row is part of the sealed run the kernel judges (its run-level veto refuses the credit,
+ *   `db_row_diff_victim_wire_write`), so the matrix never sends one;
  * - every row passes the autonomous replay custody (`evaluateAutoReplayCustody`: `DELETE` / destructive / session
  *   subjects refused on every environment);
  * - rows are deduplicated run-wide by owner tenant + `<METHOD> <origin><template>` against the ledger of SETTLED rows
