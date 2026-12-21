@@ -1,11 +1,21 @@
 /**
  * Power-cut recovery P1, in process: G1 (a post-start ssh 255 from a node that rebooted under the job, or whose job
  * owner died without an exit record, is `node_lost` exit 75), G5 (an offline node is a transient `offline` wait, never
- * a permanent `requires_<cap>`), and G7 (the stranded-bundle ledger + recovery decisions). The real remote scripts,
+ * a permanent `requires_<cap>`), G7 (the stranded-bundle ledger + recovery decisions), and G9 for the four pid holders
+ * that used to probe a bare `kill(pid, 0)` (QA fdafcba4b: a reused pid counts as dead, a matching boot-safe owner
+ * identity as live, a pre-identity bare-pid record keeps the pid probe). The real remote scripts,
  * the detached GC (G6) and `remote-exec` end to end run in tests/worker-powercut-p1-real-process.test.ts.
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync, appendFileSync } from 'node:fs'
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -15,7 +25,12 @@ import {
   parseBootId,
   parseNodeIdentity,
 } from '../scripts/lib/node-boot-identity.mts'
+import { type BootIdentity, bootIdentity } from '../scripts/lib/boot-safe-lock.mts'
+import { tryQueueClaim } from '../scripts/lib/kovo-dispatch-queue-claim.mts'
+import { type ParkRow, reconcile, replay } from '../scripts/lib/merge-train-pressure-ledger.mts'
+import { acquirePidLock, pidAlive } from '../scripts/lib/pid-claim.mts'
 import type { ExecResult } from '../scripts/lib/pool-remote-run.mts'
+import { acquireSweepLock, releaseSweepLock } from '../scripts/lib/post-merge-full-sweep-lock.mts'
 import { attributePostStartExit } from '../scripts/lib/remote-job-launch.mts'
 import {
   pendingStrandedBundles,
@@ -244,4 +259,115 @@ test('G7: a node that stops answering mid-recovery leaves every remaining row pe
   assert.equal(await recoverStrandedBundles({ ...io, execCmd: exec, env, say: () => {} }), 0)
   assert.equal(calls.length, 1, 'the first transport failure stops the pass')
   assert.equal(pendingStrandedBundles(env).pending.length, 2)
+})
+
+// --- G9: boot-safe pid holders ---------------------------------------------------------------------------------
+
+/** A real live process other than this one (the test runner) stands in for a recorded holder. */
+const HOLDER = process.ppid
+
+function holderScratch(t: TestContext): string {
+  const dir = mkdtempSync(join(tmpdir(), 'boot-safe-pid-holders-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  return dir
+}
+
+/** HOLDER's identity with another start time: the same pid number reused by another process. */
+const reusedOwner = (): BootIdentity => {
+  const id = bootIdentity(HOLDER)
+  return { ...id, pidStart: `${Number(id.pidStart) + 1}` }
+}
+
+const parkOf = (owner: BootIdentity | null, at: string): ParkRow => ({
+  v: 1,
+  at,
+  kind: 'park',
+  stream: 'stream-a',
+  priority: 'normal',
+  mode: 'implement',
+  ownerPid: HOLDER,
+  owner,
+  position: 1,
+  prediction: { kind: 'waiting', queued: 3, oldestWaitMin: 40, inFlight: 1 },
+})
+
+for (const c of [
+  { name: 'a reused pid (start time differs) counts as dead', owner: reusedOwner, dead: true },
+  { name: 'a matching identity counts as live', owner: () => bootIdentity(HOLDER), dead: false },
+] as const) {
+  test(`G9 post-merge-full-sweep-lock: ${c.name}`, t => {
+    assert.ok(pidAlive(HOLDER))
+    const lock = join(holderScratch(t), 'post-merge-full-sweep.lock')
+    writeFileSync(lock, JSON.stringify({ pid: HOLDER, owner: c.owner() }))
+    assert.equal(acquireSweepLock(lock), c.dead)
+    const rec = JSON.parse(readFileSync(lock, 'utf8')) as { pid: number; owner: BootIdentity }
+    assert.equal(rec.pid, c.dead ? process.pid : HOLDER)
+    if (c.dead) {
+      assert.deepEqual(rec.owner, bootIdentity(process.pid), 'the taker records its own identity')
+      releaseSweepLock(lock)
+      assert.equal(existsSync(lock), false)
+    }
+  })
+
+  test(`G9 pid-claim acquirePidLock: ${c.name}`, t => {
+    const stateDir = holderScratch(t)
+    const pidFile = join(stateDir, 'claim.pid')
+    writeFileSync(pidFile, `${JSON.stringify({ pid: HOLDER, owner: c.owner() })}\n`)
+    assert.equal(acquirePidLock({ stateDir, pidFile }), c.dead)
+    assert.equal(
+      (JSON.parse(readFileSync(pidFile, 'utf8')) as { pid: number }).pid,
+      c.dead ? process.pid : HOLDER,
+    )
+  })
+
+  test(`G9 kovo-dispatch-queue-claim: ${c.name}`, t => {
+    const stateDir = holderScratch(t)
+    const dir = join(stateDir, '.queue-claims')
+    mkdirSync(dir, { recursive: true })
+    const theirs = join(dir, `${HOLDER}.dispatch.json`)
+    const reservation = { streams: ['stream-a'], files: [], exclusive: false, key: 'dispatch' }
+    writeFileSync(theirs, JSON.stringify({ pid: HOLDER, owner: c.owner(), ...reservation }))
+    const claim = tryQueueClaim(stateDir, reservation, {
+      pid: process.pid,
+      isPidAlive: pidAlive,
+      overlap: () => false,
+    })
+    if (c.dead) {
+      assert.equal(claim.kind, 'claimed')
+      assert.equal(existsSync(theirs), false, 'the reused-pid reservation is pruned')
+      if (claim.kind === 'claimed') claim.release()
+    } else {
+      assert.deepEqual(claim, { kind: 'blocked', why: `claim:${HOLDER}(stream:stream-a)` })
+      assert.equal(existsSync(theirs), true)
+    }
+  })
+
+  test(`G9 merge-train-pressure-ledger reconcile: ${c.name}`, () => {
+    const at = new Date().toISOString()
+    const drop = {
+      v: 1,
+      at,
+      kind: 'drop',
+      stream: 'stream-a',
+      reason: 'owner_gone',
+      ownerPid: HOLDER,
+    }
+    assert.deepEqual(
+      reconcile(replay([parkOf(c.owner(), at)]), [], false, at),
+      c.dead ? [drop] : [],
+    )
+  })
+}
+
+test('G9: records written before the owner identity keep the pid probe', t => {
+  const dir = holderScratch(t)
+  const lock = join(dir, 'post-merge-full-sweep.lock')
+  writeFileSync(lock, String(HOLDER))
+  assert.equal(acquireSweepLock(lock), false, 'a bare-pid sweep lock of a live pid stays held')
+  const pidFile = join(dir, 'claim.pid')
+  writeFileSync(pidFile, `${HOLDER}\n`)
+  assert.equal(acquirePidLock({ stateDir: dir, pidFile }), false, 'a bare-pid claim stays held')
+  const at = new Date().toISOString()
+  const { owner: _absent, ...legacy } = parkOf(null, at) // a stored row of the pre-identity schema (no `owner`)
+  assert.deepEqual(reconcile(replay([legacy as ParkRow]), [], false, at), [])
 })
