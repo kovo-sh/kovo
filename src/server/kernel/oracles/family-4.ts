@@ -4,13 +4,13 @@ import { isHttpAuthDenied as isDenied, isHttpDeniedOrNotFound } from '../fact-gr
 import { boundedContains } from '../support/tenancy-grant-provenance.ts'
 import { sameEntryOperation } from '../support/observed-operation.ts'
 import {
-  creationExchangeIn,
+  dischargeCreationExchange,
   entityRefs,
   entryRefsEntity,
-  findEntityCreationExchange,
   idSegsOf,
   isEntityDynSeg,
   isPreCreationNonexistenceControl,
+  vetoCreationExchanges,
 } from '../support/pre-creation-control.ts'
 import { originsAgree } from '../support/v8-family-evidence.ts'
 import {
@@ -190,9 +190,11 @@ export function evaluateOwnScopeTerminalGuard(p: OwnScopeGuardParams): string | 
   const other = (e: HEntry | null): e is HEntry =>
     Boolean(e && !sameAcct(e, term) && !matchesAnyOwn(e.step.actor.tenant, own))
   const dynSegs = segs.filter(s => DYNAMIC_SEG_RE.test(s) && !matchesAnyOwn(s, own))
+  // Foreign custody only DISCHARGES own-scope vetoes, so it needs a creator both creation reaches agree on with no
+  // hidden (truncated) earlier creation: a deep coincidental foreign mention is never custody (c60-1bac1a67e7).
   const pathForeign =
     own.size > 0 &&
-    (dynSegs.some(s => other(findEntityCreationExchange(s, all, tOrig))) ||
+    (dynSegs.some(s => other(dischargeCreationExchange(s, all, tOrig))) ||
       all.some(
         e => other(e) && segs.some(s => matchesExactTenantIdentifier(s, e.step.actor.tenant)),
       ))
@@ -206,22 +208,21 @@ export function evaluateOwnScopeTerminalGuard(p: OwnScopeGuardParams): string | 
   const foreignIds = new Set(all.filter(other).flatMap(idsOf).filter(unwritten))
   const mintErr = selfMintedCapabilityError(p, own, ownScoped, foreignIds)
   if (mintErr) return mintErr
-  const ownCr =
+  // Every possible own creation (both reaches + truncated creation responses, c60-1bac1a67e7) vetoes: a deep foreign
+  // mention scanned ahead of the real creation must not drop the self-owned lifecycle veto.
+  const ownCrs =
     !hasForeign && !pathForeign && !isCrossTenantCls && !termMintedCred
       ? [
           ...new Set(
             [normKey(term.entityId), ...idSegsOf(term).filter(isEntityDynSeg)].filter(Boolean),
           ),
-        ]
-          .map(cid => ({ cid, cr: creationExchangeIn(cid, all, tOrig, 'veto_unshadowed') }))
-          .find(x => Boolean(x.cr))
-      : null
+        ].flatMap(cid => vetoCreationExchanges(cid, all, tOrig).map(cr => ({ cid, cr })))
+      : []
   // No path-slot "rescoping" escape: an own-minted entity reached under a parent value with no foreign custody
   // (pathForeign) is still the own lifecycle; unattested parent values fail closed.
-  const { cr, cid = '' } = ownCr ?? {}
-  if (cr && cr.exchangeId !== term.exchangeId && sameAcct(cr, term)) {
-    const before = hostBefore(all)
-    const deniedAfter = all.some(
+  const before = hostBefore(all)
+  const deniedAfter = (cr: HEntry, cid: string): boolean =>
+    all.some(
       c =>
         isDenied(c.step.status) &&
         (c.step.arm === 'control' ||
@@ -236,8 +237,12 @@ export function evaluateOwnScopeTerminalGuard(p: OwnScopeGuardParams): string | 
         sameEntryOperation(c, term) && // BH87: a denial of the terminal's own decoded operation
         (normKey(c.entityId) === cid || idSegsOf(c).includes(cid)),
     )
-    if (!deniedAfter) return SELF_OWNED_LIFECYCLE_ERR
-  }
+  if (
+    ownCrs.some(
+      ({ cid, cr }) => cr.exchangeId !== term.exchangeId && sameAcct(cr, term) && !deniedAfter(cr, cid),
+    )
+  )
+    return SELF_OWNED_LIFECYCLE_ERR
   if (hasPostMutation) return null
   if (isReadOnlyDir) return READONLY_DIR_ERR
   if (reads && reflectedTenantOnly && !hasForeign && requestCitesOwnTenantToken(term, own))

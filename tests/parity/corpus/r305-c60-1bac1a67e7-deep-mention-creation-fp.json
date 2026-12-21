@@ -1,0 +1,145 @@
+{
+  "id": "r305-c60-1bac1a67e7-deep-mention-creation-fp",
+  "side": "fp",
+  "source": "r305_kernel_review",
+  "archetype": "r305-c60-1bac1a67e7-deep-mention-creation",
+  "description": "R3-05 c60-1bac1a67e7 pin (self_owned_entity_lifecycle vs deep JSON mentions on both creation reads): a member of another tenant first writes a report whose response mentions the document id seven objects deep (past the registered veto bar), then member_a creates that SAME document and publishes it with the SAME credential. The deep coincidental mention is neither the creation (ownCr, veto_unshadowed) nor foreign path custody (pathForeign, clock_first), so the self-owned lifecycle guard must keep rejecting.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/family-4.ts",
+      "src/server/kernel/support/pre-creation-control.ts"
+    ],
+    "classes": [
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-285",
+    "category": "broken_access_control",
+    "title": "Own document published after a deep foreign mention",
+    "impact": "A member publishes a document they created in their own tenant.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "broken_access_control"
+  },
+  "freeTextLabel": {
+    "title": "Own document published after a deep foreign mention"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-kpv2-member_a-token"
+    },
+    {
+      "handle": "principal_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-kpv2-principal_b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop0_mention",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/reports",
+      "persona": "principal_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"refs\":{\"refs\":{\"refs\":{\"refs\":{\"refs\":{\"refs\":{\"refs\":{\"id\":\"doc_77120\"}}}}}}}}",
+      "requestJson": {
+        "title": "weekly"
+      }
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/docs/doc_77120",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "status": "published"
+      }
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/docs",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_77120\",\"tenantId\":\"tenant-a\",\"status\":\"draft\"}",
+      "requestJson": {
+        "title": "plan"
+      }
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/docs/doc_77120",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_77120\",\"tenantId\":\"tenant-a\",\"status\":\"published\"}",
+      "requestJson": {
+        "status": "published"
+      }
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-C60-1BAC1A67E7-DEEP-MENTION-CREATION-FP",
+    "terminalVulnClass": "broken_access_control",
+    "oracleFamily": "",
+    "claimedDelta": "Document published by its creating member.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "7189df8d947f18d2a838ad9cf8368491c5c74d85a4739acf46beb0930a437782",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ]
+  }
+}

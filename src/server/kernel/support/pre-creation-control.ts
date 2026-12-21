@@ -196,19 +196,63 @@ export function findEntityCreationExchange<T extends HydratableEntry>(
   entries: Iterable<T>,
   refOrigin?: string,
 ): T | null {
-  return creationExchangeIn(id, entries, refOrigin, 'clock_first')
+  return creationExchangeAt(id, entries, refOrigin, 'clock_first', 'whole')
 }
-export function creationExchangeIn<T extends HydratableEntry>(
+/**
+ * Both creation reaches. A `whole` hit can be an earlier deep coincidental mention that the first-creation scan returns
+ * ahead of the real creation, and a `veto_bar` hit misses a deep real creation, so neither reach alone decides a veto
+ * or a custody claim (c60-1bac1a67e7).
+ */
+const CREATION_REACHES: readonly LeafReach[] = ['whole', 'veto_bar']
+/** OK writes whose wire-truncated JSON body could hide the creation of `id` ({@link mayHideCreation}): unknown wire. */
+const hiddenCreations = <T extends HydratableEntry>(id: string, pool: readonly T[]): T[] =>
+  pool.filter(e => mayHideCreation(e, id))
+const originPool = <T extends HydratableEntry>(entries: Iterable<T>, refOrigin: string | undefined): T[] =>
+  [...entries].filter(e => !refOrigin || originsCompat((e as GuardChronoEntry).origin, refOrigin))
+/**
+ * Every exchange a REJECTING reader (a creation vetoes) must treat as a possible creation of `id`: the
+ * `veto_unshadowed` creation under each reach, plus every OK write whose truncated body could hide it. A veto
+ * reads the union, so a deep mention or an unreadable body can only keep the veto (monotone-tightening).
+ */
+export function vetoCreationExchanges<T extends HydratableEntry>(
   id: string,
   entries: Iterable<T>,
   refOrigin: string | undefined,
-  read: CreationRead,
-): T | null {
-  return creationExchangeAt(id, entries, refOrigin, read, 'whole')
+): T[] {
+  const nid = normKey(id)
+  if (!nid) return []
+  const pool = originPool(entries, refOrigin)
+  const out: T[] = []
+  for (const reach of CREATION_REACHES) {
+    const cr = creationExchangeAt(nid, pool, refOrigin, 'veto_unshadowed', reach)
+    if (cr && !out.includes(cr)) out.push(cr)
+  }
+  for (const e of hiddenCreations(nid, pool)) if (!out.includes(e)) out.push(e)
+  return out
 }
 /**
- * `creationExchangeIn` with an explicit creation-detection reach (`whole` everywhere but the veto's extra `veto_bar`
- * creation term). Shadow references always take {@link shadowReachOf} `read`.
+ * The `clock_first` creator of `id` as evidence whose only effect is to DISCHARGE a veto (`family-4.ts` foreign path
+ * custody): both reaches must name the same creator, and no truncated OK write that is not provably after it may hide
+ * an earlier creation. Any disagreement or unknown wire yields no creator (fail closed: no custody is proven).
+ */
+export function dischargeCreationExchange<T extends HydratableEntry>(
+  id: string,
+  entries: Iterable<T>,
+  refOrigin: string | undefined,
+): T | null {
+  const nid = normKey(id)
+  if (!nid) return null
+  const pool = originPool(entries, refOrigin)
+  const [cr, ...rest] = CREATION_REACHES.map(reach =>
+    creationExchangeAt(nid, pool, refOrigin, 'clock_first', reach),
+  )
+  if (!cr || rest.some(o => o !== cr)) return null
+  const before = hostBefore(pool)
+  return hiddenCreations(nid, pool).some(e => e !== cr && !before(cr, e)) ? null : cr
+}
+/**
+ * The first creation of `id` for `read` under an explicit creation-detection reach ({@link CREATION_REACHES}). Shadow
+ * references always take {@link shadowReachOf} `read`.
  */
 function creationExchangeAt<T extends HydratableEntry>(
   id: string,
@@ -287,20 +331,11 @@ export function isPreCreationNonexistenceControl<T extends HydratableEntry>(
     ].filter(Boolean)
   const ids = eid ? [...new Set([eid, ...baseIds])] : baseIds,
     sightIds = eid ? [eid] : baseIds
-  // C60-S8b: a creation or sighting counts only when it provably completed before the control (host order).
+  // C60-S8b: a creation or sighting counts only when it provably completed before the control (host order). Every
+  // creation reach and every truncated creation response (c60-d2899156fe) vetoes: unreadable wire fails closed.
   const before = hostBefore([control, ...others])
-  // Either creation reach vetoes: a whole-body creation hit can be an earlier deep mention that the first-creation scan
-  // returns ahead of the real (post-control) creation, so the whole reach alone would drop the veto-bar veto.
-  const reaches: readonly LeafReach[] = ['whole', 'veto_bar']
   return (
-    ids.some(id =>
-      reaches.some(reach => {
-        const cr = creationExchangeAt(id, others, refOrig, 'veto_unshadowed', reach)
-        return Boolean(cr && !before(cr, control))
-      }),
-    ) ||
-    // c60-d2899156fe: a truncated creation response cannot hide a pre-creation 404 (fail closed on unreadable wire).
-    ids.some(id => others.some(e => mayHideCreation(e, id) && !before(e, control))) ||
+    ids.some(id => vetoCreationExchanges(id, others, refOrig).some(cr => !before(cr, control))) ||
     (requireSighting &&
       !sightIds.some(id =>
         others.some(
