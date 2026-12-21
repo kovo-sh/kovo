@@ -2,18 +2,28 @@
 // it exactly as it refuses a direct `FROM ${SECRET}`, and never echoes the secret value.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+// @ts-expect-error untyped zero-dependency CLI module
 import { planBaseImages } from '../packages/cli/src/lab-base-images.mjs'
 
 const SECRET = 'private-registry.example.internal'
-const where = { root: '/repo', hostRoot: '/repo', secrets: [{ name: 'PRIVATE_REG', value: SECRET }] }
+const where = {
+  root: '/repo',
+  hostRoot: '/repo',
+  secrets: [{ name: 'PRIVATE_REG', value: SECRET }],
+}
 
-const plan = (dockerfile: string, args: Record<string, string> = {}) =>
+type Plan = { kind: 'planned'; refs: string[] } | { kind: 'refused'; reason: string }
+
+const plan = (dockerfile: string, args: Record<string, string> = {}): Plan =>
   planBaseImages({ services: { web: { build: { dockerfile_inline: dockerfile, args } } } }, where)
 
-const assertRefused = (result: ReturnType<typeof plan>, argName: string) => {
+const assertRefused = (result: Plan, argName: string) => {
   assert.equal(result.kind, 'refused')
   if (result.kind !== 'refused') return
-  assert.match(result.reason, new RegExp(`build arg ${argName}, whose value comes from \\.kovo/\\.env`))
+  assert.match(
+    result.reason,
+    new RegExp(`build arg ${argName}, whose value comes from \\.kovo/\\.env`),
+  )
   assert.ok(!result.reason.includes(SECRET), 'the secret value never appears in the refusal')
 }
 
@@ -37,7 +47,8 @@ test('multi-hop: A -> B -> C -> FROM ${C} is refused', () => {
 })
 
 test('global ARG default inherited by a stage ARG and used by COPY --from is refused', () => {
-  const text = 'ARG REG\nARG IMAGE=${REG}/tools:1\nFROM node:20 AS build\nARG IMAGE\nCOPY --from=${IMAGE} /x /x\n'
+  const text =
+    'ARG REG\nARG IMAGE=${REG}/tools:1\nFROM node:20 AS build\nARG IMAGE\nCOPY --from=${IMAGE} /x /x\n'
   assertRefused(plan(text, { REG: SECRET }), 'REG')
 })
 
@@ -57,7 +68,10 @@ test('re-declared ARG with a literal non-secret value plans cleanly', () => {
 })
 
 test('a non-secret compose build arg overriding the derived ARG plans cleanly', () => {
-  const result = plan('ARG REG\nARG IMAGE=${REG}/app:1\nFROM ${IMAGE}\n', { REG: SECRET, IMAGE: 'node:22' })
+  const result = plan('ARG REG\nARG IMAGE=${REG}/app:1\nFROM ${IMAGE}\n', {
+    REG: SECRET,
+    IMAGE: 'node:22',
+  })
   assert.equal(result.kind, 'planned')
   if (result.kind !== 'planned') return
   assert.deepEqual(result.refs, ['node:22'])
