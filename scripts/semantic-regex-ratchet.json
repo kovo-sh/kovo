@@ -432,7 +432,6 @@
     }
   ],
   "files": {
-    "approval-pattern.ts": {"NO-SEMANTIC-WORDLIST-MATCHER": 1},
     "composite-receipt.ts": {"NO-SEMANTIC-REGEX": 4},
     "composite-terminal.ts": {"NO-SEMANTIC-REGEX": 4},
     "core/http/next-flight.ts": {"NO-SEMANTIC-REGEX": 2},
@@ -450,13 +449,10 @@
     "kernel/support/stale-privilege-guard.ts": {"NO-SEMANTIC-REGEX": 1},
     "oracle-invariants.ts": {"NO-SEMANTIC-REGEX": 12},
     "oracle-spec.ts": {"NO-SEMANTIC-WORDLIST-MATCHER": 1},
-    "persona-privilege.ts": {"NO-SEMANTIC-REGEX": 5, "NO-SEMANTIC-WORDLIST-MATCHER": 1},
     "proof-kernel/control-legitimacy.ts": {"NO-SEMANTIC-REGEX": 1},
     "proof-kernel/publicness.ts": {"NO-SEMANTIC-REGEX": 1},
     "proof-kernel/reflection.ts": {"NO-SEMANTIC-REGEX": 1},
     "proof-receipt.ts": {"NO-SEMANTIC-WORDLIST-MATCHER": 1},
-    "redact.ts": {"NO-SEMANTIC-REGEX": 2},
-    "resource-harvest.ts": {"NO-SEMANTIC-REGEX": 1},
     "v8-oracle-families.ts": {"NO-SEMANTIC-REGEX": 4},
     "v8-oracle-hydrate.ts": {"NO-SEMANTIC-REGEX": 12}
   }
