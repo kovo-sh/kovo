@@ -234,7 +234,9 @@ function solverRequestOf(args: readonly unknown[], misuse: typeof solveMisuse): 
   // A `json` carrier is decoded as the JSON envelope it rides on the wire (the template keeps it a `json` carrier).
   const body = req.json !== undefined ? JSON.stringify(req.json) : req.body
   const wireHeaders =
-    req.json !== undefined && !hasType ? { ...headers, 'content-type': 'application/json' } : headers
+    req.json !== undefined && !hasType
+      ? { ...headers, 'content-type': 'application/json' }
+      : headers
   const extra = Object.fromEntries(
     Object.entries(req).filter(([k, v]) => v !== undefined && solverFieldOf(k) === 'passthrough'),
   )
