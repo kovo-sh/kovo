@@ -601,7 +601,8 @@ describe('DJ-DB-OWNERSHIP-PLANE S2: clean twins / counterexamples never confirm 
     assertRefused(r, 'coding_prove.db_row_read.unaddressed')
     assert.equal(r.counters.get('coding_prove.db_row_read.replay.unaddressed'), undefined, dump(r))
     assert.ok(
-      (r.counters.get('coding_prove.db_row_read.unarmed.db_bracket_outsider_control_missing') ?? 0) >= 1,
+      (r.counters.get('coding_prove.db_row_read.unarmed.db_bracket_outsider_control_missing') ??
+        0) >= 1,
       dump(r),
     )
   })
