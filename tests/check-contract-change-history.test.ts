@@ -377,6 +377,11 @@ test('R3-04 corpus covers: all 40 corpus files declare valid covers.files/classe
     'src/server/kernel/oracles/tenancy-count-delta-witness.ts',
     'src/server/kernel/support/structural-diff.ts',
     'src/server/kernel/ir/oracle-spec.ts',
+    // DJ-DBOP S3: the planted-row HTTP bridges were deleted (the DB ownership plane owns planted rows); their FP pins
+    // keep citing them as evidence of the fail-closed cases they bound (the `-dbplant.ts` bridge's surviving sealed
+    // response helpers are a recorded `scripts/path-moves.json` split into `tenancy-html-response-plane.ts`).
+    'src/server/kernel/support/planted-row-read-binding.ts',
+    'src/server/kernel/support/planted-row-target.ts',
   ])
 
   // Conserved live-shim coverage: a covers.files entry citing a validated live-shim split's `from` (its pure re-export

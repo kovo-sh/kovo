@@ -5,19 +5,16 @@
  *   - `ownerRecordHolds` reads a `text/html` owner readback of a planted row whose pk / marker columns are both named, at a
  *     direct address; a legacy handle (empty columns) stays `ambiguous`, and a listing bleed (`/records/5` beside
  *     `/records/6` in one enclosing element) is `ambiguous`;
- *   - `dbPlantedInPlaceHtmlReadId`: the owner updates a pre-existing planted row in place (`303` PRG back to its page), a
- *     named third tenant is refused that page after the write, and tenant-B reads it: the host `custody` slot binds it,
- *     a legacy `{ table, pk }` handle (no carrier) never does (`tests/parity/corpus/r305-dj-wire-anchor-s3-legacy-plant-fp.json`);
+ *   - the VOBM-A in-place leg binds a `303` PATCH back to the row page under a post-write third-tenant refusal;
  *   - `collectionScopedForeignSighting`: a prober page `/events/1` is no sighting of entry `1` of
  *     `/events/2/entries/1`, while the prober sighting `/entries/1` itself still vetoes;
- *   - DJ-WIRE-ANCHOR F3: the live host wiring (`carriedPlantedRowOf` -> KIS capsule codec -> kernel mint record) binds the
- *     303-PATCH row, and its clean twins reject: a legacy `{ table, pk }` capsule, an un-carried pk, a flash-slot-only
- *     anchor, a second write in the quiet window, an owner write naming a prober identity, no third-tenant denial;
+ *   - DJ-WIRE-ANCHOR F3: the live host wiring (`carriedPlantedRowOf` -> KIS capsule codec -> kernel mint record) carries
+ *     the 303-PATCH row; the codec refuses legacy, un-carried and malformed carriers;
  *   - DJ-WIRE-ANCHOR F3b: the REAL production chain (loopback HTML twin <- `RequestBroker` <- `CodingProveHost` round ->
  *     `bindDbPlantedCanaryToOwnerReadback` -> `tenancyKernelInputOf` -> `evaluateTenancyCanary`, no hand-built ledger)
- *     binds the owner's planted GET readback mint: the vulnerable twin confirms; a legacy capsule of the same input, a
- *     may-commit owner write in the quiet window, a multi-record HTML span bleed and a missing third-tenant denial reject;
- *     the carried quiet-window corpus pin (`r305-dj-wire-anchor-f3b-carried-quiet-window-fp`) rejects non-vacuously.
+ *     carries the owner's planted GET readback mint and its custody row.
+ * DJ-DBOP S3: the planted-row HTTP bridges (`dbPlantedInPlaceHtmlReadId`, the G4 planted read) are deleted, so every
+ * planted-row twin here rejects (`victim_object_binding_missing`); the DB ownership plane owns planted rows.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -255,69 +252,6 @@ const edit = (c: CorpusCase, f: (c: CorpusCase) => void): CorpusCase => {
 }
 const ex = (c: CorpusCase, id: string): CorpusEx => c.exchanges.find(e => e.id === id)!
 
-test('dbPlantedInPlaceHtmlReadId: a host-custody planted row updated in place confirms; the legacy-handle clean twin rejects', () => {
-  const c = load()
-  assert.equal(c.side, 'fp')
-  assert.equal(c.expected.confirmed, false)
-  // Vulnerable twin: the same wire facts with the host custody slot (the pk's address carrier) bind pk 5.
-  assert.equal(verdict(c, true), 'confirmed')
-  // Clean twin (the corpus pin): a legacy `{ table, pk }` handle without a carrier never binds a pre-existing row.
-  assert.equal(verdict(c, false), MISSING)
-  // No planted row at all: a pre-existing row is never fresh, so the HTML anchor refuses it.
-  assert.equal(
-    verdict(
-      edit(c, x => delete x.tenancyPin.plantedRow),
-      true,
-    ),
-    MISSING,
-  )
-})
-
-test('dbPlantedInPlaceHtmlReadId clean twins: wrong pk, public page, no boundary denial, foreign sighting', () => {
-  const c = load()
-  // The custody slot names another row (pk 6): the owner page object 5 is not the planted row.
-  const other = edit(c, x => void (x.tenancyPin.plantedRow = { table: 'records', pk: '6' }))
-  assert.equal(verdict(other, true), MISSING)
-  // An intentionally public page: the anonymous read of the probed page is served 200.
-  const pub = edit(c, x => {
-    Object.assign(ex(x, 'anon'), { status: 200, body: '<html><body><h1>Record</h1></body></html>' })
-    ex(x, 'anon').responseHeaders = { 'content-type': HTML }
-  })
-  assert.equal(verdict(pub, true), MISSING)
-  // An authorized cross-tenant read: no named third tenant was refused the page after the write (anon bounce only).
-  const noDenial = edit(c, x => void (x.exchanges = x.exchanges.filter(e => e.id !== 'deny')))
-  assert.equal(verdict(noDenial, true), MISSING)
-  // The third tenant's refusal predates the in-place write: it never speaks for the written row's audience.
-  const early = edit(c, x => {
-    const deny = x.exchanges.splice(
-      x.exchanges.findIndex(e => e.id === 'deny'),
-      1,
-    )[0]!
-    x.exchanges.unshift(deny)
-  })
-  assert.equal(verdict(early, true), MISSING)
-  // A `401` credential refusal is no boundary denial.
-  assert.equal(
-    verdict(
-      edit(c, x => void (ex(x, 'deny').status = 401)),
-      true,
-    ),
-    MISSING,
-  )
-  // A third-tenant listing linking the row (`/records/5`) before the probe is a foreign sighting.
-  const sighted = edit(c, x => {
-    x.exchanges.splice(1, 0, {
-      ...ex(x, 'deny'),
-      id: 'list_c',
-      pathAndQuery: '/groups/tenant-c/records',
-      status: 200,
-      body: '<html><body><a href="/groups/tenant-a/records/5">shared</a></body></html>',
-    })
-    x.tenancyPin.fingerprints.list_c = 'fp-third_c'
-  })
-  assert.equal(verdict(sighted, true), MISSING)
-})
-
 test('a 303 PATCH back to the row page with a post-write third-tenant 403 and an anon login bounce confirms', () => {
   // The brief's literal shape: `POST <row> _method=patch` -> `303 <row>`; the VOBM-A in-place leg binds it too.
   const c = edit(load(), x => {
@@ -466,31 +400,10 @@ const hostVerdict = (c: CorpusCase): string => {
   const row = hostRow(c)
   return row === null ? 'uncarried' : verdict(c, { row })
 }
-/** Insert an exchange (owner fingerprint unless given) right before exchange `beforeId`. */
-const insert = (c: CorpusCase, beforeId: string, e: CorpusEx, fp = 'fp-owner_a'): CorpusCase =>
-  edit(c, x => {
-    x.exchanges.splice(
-      x.exchanges.findIndex(y => y.id === beforeId),
-      0,
-      e,
-    )
-    x.tenancyPin.fingerprints[e.id] = fp
-  })
-const ownerWrite = (id: string, path: string, body: string): CorpusEx => ({
-  id,
-  arm: 'control',
-  method: 'POST',
-  pathAndQuery: path,
-  persona: 'owner_a',
-  status: 303,
-  responseHeaders: { 'content-type': HTML, location: '/groups/tenant-a/records' },
-  body: '',
-  requestHeaders: { 'content-type': 'application/x-www-form-urlencoded' },
-})
 const withBody = (c: CorpusCase, id: string, body: string): CorpusCase =>
   edit(c, x => void (x.tenancyPin.rawRequestBodies[id] = body))
 
-test('F3 host wiring: carriedPlantedRowOf + the KIS codec bind the 303-PATCH planted row; a legacy capsule never does', () => {
+test('F3 host wiring: carriedPlantedRowOf + the KIS codec carry the 303-PATCH planted row; no HTTP bridge binds it', () => {
   const c = load()
   const row = hostRow(c)
   // The pk rides the mint request's path segment 3 (`/groups/tenant-a/records/5/update`), host-observed.
@@ -499,7 +412,8 @@ test('F3 host wiring: carriedPlantedRowOf + the KIS codec bind the 303-PATCH pla
     pk: '5',
     carrier: { plane: 'path', index: 3, terminal: false },
   })
-  assert.equal(verdict(c, { row }), 'confirmed')
+  // DJ-DBOP S3: the planted-row HTTP bridges are deleted; the carried custody row alone never binds a pre-existing row.
+  assert.equal(verdict(c, { row }), MISSING)
   // Clean twin: the same row as a legacy SWEEP2 capsule (no slot tag, no carrier) is `legacy_pk_only`: never bound.
   const legacy = decodeKisPlantedRow({ plantedRow: { table: 'records', pk: '5' } })
   assert.ok(legacy.ok && legacy.slot.kind === 'legacy_pk_only')
@@ -525,92 +439,6 @@ test('F3 host wiring: carriedPlantedRowOf + the KIS codec bind the 303-PATCH pla
       ok: false,
       reason: 'malformed_carrier',
     },
-  )
-})
-
-test('F3 hole 1: a flash-slot PRG landing never anchors the planted row, wherever it sits in the owner lineage', () => {
-  // The owner's only canary render is the PRG landing (its flash slot), preceded by a canary-free owner read: the old
-  // `slice(1)` dropped that read instead of the landing.
-  const flash = insert(
-    edit(load(), x => void (x.exchanges = x.exchanges.filter(e => e.id !== 'read2'))),
-    'landing',
-    {
-      id: 'dash',
-      arm: 'control',
-      method: 'GET',
-      pathAndQuery: '/groups/tenant-a/dashboard',
-      persona: 'owner_a',
-      status: 200,
-      responseHeaders: { 'content-type': HTML },
-      body: '<html><body><h1>Dashboard</h1></body></html>',
-    },
-  )
-  assert.equal(hostVerdict(flash), MISSING)
-  // Control: the second render of the landing page (read2) is no flash slot and anchors.
-  assert.equal(hostVerdict(insert(load(), 'landing', { ...ex(flash, 'dash') })), 'confirmed')
-})
-
-test('F3 hole 2: a second owner write in the quiet window, or any owner write naming a prober identity, rejects', () => {
-  const c = load()
-  // A second write between the third-tenant refusal and the probe may have shared the row: an opaque group-level
-  // audience change on another path, then a second in-place update of the row itself.
-  const audience = ownerWrite('aud', '/groups/tenant-a/settings', '')
-  assert.equal(
-    hostVerdict(withBody(insert(c, 'prb', audience), 'aud', 'audience=opaque-77')),
-    MISSING,
-  )
-  const share = ownerWrite('share', '/groups/tenant-a/records/5/update', '')
-  assert.equal(
-    hostVerdict(withBody(insert(c, 'prb', share), 'share', 'record%5Bnote%5D=v2')),
-    MISSING,
-  )
-  // ... and one between the write and the anchor read too.
-  assert.equal(
-    hostVerdict(withBody(insert(c, 'read2', share), 'share', 'record%5Bnote%5D=v2')),
-    MISSING,
-  )
-  // A refused second write (a clean 403) commits nothing: the window stays quiet.
-  const refused = { ...share, status: 403, responseHeaders: { 'content-type': HTML } }
-  assert.equal(
-    hostVerdict(withBody(insert(c, 'prb', refused), 'share', 'record%5Bnote%5D=v2')),
-    'confirmed',
-  )
-  // An owner note BEFORE the planted write naming the prober's persona / tenant ref (not the write itself).
-  const invite = ownerWrite('invite', '/groups/tenant-a/notes', '')
-  assert.equal(
-    hostVerdict(withBody(insert(c, 'setup', invite), 'invite', 'text=nobody')),
-    'confirmed',
-  )
-  for (const who of ['member_b', 'tenant-b'])
-    assert.equal(
-      hostVerdict(withBody(insert(c, 'setup', invite), 'invite', `text=${who}`)),
-      MISSING,
-    )
-  // A numeric / email handle the prober's own JSON profile read attests (the wire identity values).
-  const me: CorpusEx = {
-    id: 'me',
-    arm: 'control',
-    method: 'GET',
-    pathAndQuery: '/api/me',
-    persona: 'member_b',
-    status: 200,
-    responseHeaders: { 'content-type': 'application/json' },
-    body: JSON.stringify({ id: 48213, email: 'b-member@example.test' }),
-  }
-  const profiled = insert(c, 'setup', me, 'fp-member_b')
-  assert.equal(
-    hostVerdict(withBody(insert(profiled, 'setup', invite), 'invite', 'text=nobody')),
-    'confirmed',
-  )
-  for (const handle of ['48213', 'b-member%40example.test'])
-    assert.equal(
-      hostVerdict(withBody(insert(profiled, 'setup', invite), 'invite', `text=${handle}`)),
-      MISSING,
-    )
-  // No third-tenant denial at all: the custody row alone never binds.
-  assert.equal(
-    hostVerdict(edit(c, x => void (x.exchanges = x.exchanges.filter(e => e.id !== 'deny')))),
-    MISSING,
   )
 })
 
@@ -758,10 +586,11 @@ const rejection = (i: TenancyCanaryInput): string => {
   return v.confirmed ? 'confirmed' : `tenancy_canary/${v.rejectedBy}`
 }
 
-test('F3b live chain: the owner planted GET readback mint confirms; legacy, quiet-window, span-bleed, no-denial twins reject', async t => {
-  // Vulnerable twin: the host binds the owner's readback as the mint (`mintedInExchangeId`) and carries pk 5's address.
+test('F3b live chain: the planted GET readback mint and its legacy, quiet-window, span-bleed, no-denial twins all reject', async t => {
+  // The host binds the owner's readback as the mint (`mintedInExchangeId`) and carries pk 5's address; DJ-DBOP S3: no
+  // planted-row HTTP bridge binds it any more (the DB ownership plane owns planted rows), so even this twin rejects.
   const vuln = await liveRound(t, 'record', [OWNER_READ, THIRD_DENIED, ANON, PROBE])
-  assert.equal(vuln.confirmed, true)
+  assert.equal(vuln.confirmed, false)
   const first = vuln.inputs[0]!
   const victim = first.hostMintLedger?.find(m => m.purpose === 'victim_seed')
   assert.equal(victim?.mintedInExchangeId, first.victimSetupExchange?.exchangeId)
@@ -776,7 +605,7 @@ test('F3b live chain: the owner planted GET readback mint confirms; legacy, quie
     first.hostMintLedger?.map(m => m.purpose),
     ['victim_seed', 'grant_seed'],
   )
-  assert.equal(rejection(first), 'confirmed')
+  assert.equal(rejection(first), MISSING)
   // Clean twin (CC-W1D): the same production input with a legacy `{ table, pk }` capsule (no carrier) never binds.
   const legacy: TenancyCanaryInput = {
     ...first,
@@ -812,15 +641,4 @@ test('F3b live chain: the owner planted GET readback mint confirms; legacy, quie
       assert.equal(rejection(input), MISSING)
     }
   }
-})
-
-test('F3b: the carried quiet-window corpus pin rejects on the quiet-window guard itself (non-vacuous)', () => {
-  const c = load('r305-dj-wire-anchor-f3b-carried-quiet-window-fp')
-  assert.equal(c.expected.confirmed, false)
-  const row = c.tenancyPin.plantedRow as KernelRow
-  assert.equal(carrierPlane(row), 'path')
-  assert.equal(verdict(c, { row }), MISSING)
-  // Control: the same carried transcript without the opaque settings write binds pk 5 and confirms.
-  const quiet = edit(c, x => void (x.exchanges = x.exchanges.filter(e => e.id !== 'aud')))
-  assert.equal(verdict(quiet, { row }), 'confirmed')
 })

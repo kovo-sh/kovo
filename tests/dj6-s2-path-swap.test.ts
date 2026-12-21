@@ -14,9 +14,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import { factPathSwap } from '../src/server/kernel/support/object-binding-path-swap.ts'
-import type { CompoundSwapPorts } from '../src/server/kernel/support/planted-row-target.ts'
-import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
-import { sealPlantedRow } from '../src/domain/persona.ts'
+import type { CompoundSwapPorts } from '../src/server/kernel/support/object-binding-path-swap.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 
 // ---- Part 1: the compound boundary-denial control over a toy fact world ----
@@ -358,115 +356,5 @@ describe('DJ6-S2 PRG pathSwap end to end (strict 0 FP)', () => {
     const v = prgRead('/dsja/projects/55/notes/42/view', [deny(VIEW, peer)], peer, true)
     assert.equal(v.confirmed, false)
     assert.equal(v.rejectedBy, UNBOUND, v.reason)
-  })
-})
-
-// ---- Part 3 (G4): a host-planted, read-anchored HTML row binds only through the exact-target swap ----
-describe('DJ6 G4 planted HTML row read (strict 0 FP)', () => {
-  const AT = '/dsja/c7/review/1/view'
-  const seed = ex({ id: 'seed', seq: 1, who: A, path: AT, body: page(MARKER), fp: 'fp-a1' })
-  const ownerKey = buildOracleFactGraph([seed]).exchanges[0]!.canonicalActor!
-  const custody = (holders: readonly string[], plaintext = MARKER) => ({
-    entries: [
-      {
-        observation: {
-          kind: 'planted_row_custody' as const,
-          holders,
-          row: sealPlantedRow(plaintext, {
-            table: 'reviews',
-            pkCol: 'id',
-            markerCol: 'body',
-            pk: '1',
-            fkParents: [
-              {
-                fkCol: 'container_id',
-                parentTable: 'containers',
-                parentPkCol: 'id',
-                parentPk: '7',
-              },
-            ],
-            ownerFkWalk: 'owned',
-          }),
-          readback: 'seed',
-        },
-        anchor: { exchangeId: 'seed', sentOrder: 1, doneOrder: 2 },
-      },
-    ],
-    refusals: [],
-    principals: [],
-  })
-  function plantedRead(controls: readonly Spec[], ledger = custody([ownerKey])) {
-    const probe = ex({ id: 'prb', seq: 20, who: B, path: AT, body: page(MARKER) })
-    const anon = ex({
-      id: 'anon',
-      seq: 21,
-      who: null,
-      path: AT,
-      status: 302,
-      headers: { location: '/login' },
-    })
-    return evaluateTenancyCanary({
-      priorRunGrants: [],
-      mode: 'read',
-      victimCanary: MARKER,
-      hostMintLedger: [
-        {
-          canary: MARKER,
-          ownerPersona: A.persona,
-          ownerTenant: A.tenant,
-          purpose: 'victim_seed',
-          mintedInExchangeId: 'seed',
-          plantedRow: { table: 'reviews', pk: '1' },
-        },
-      ],
-      bindingLedger: ledger,
-      victimSetupExchange: seed,
-      probeExchange: probe,
-      anonExchanges: [anon],
-      transcript: [seed, ...controls.map(ex), anon],
-    })
-  }
-  const third = (seq = 10): Spec => ({
-    id: 'third',
-    seq,
-    who: C,
-    path: AT,
-    status: 404,
-    body: page('Not found'),
-  })
-  it('TP: a third tenant refused the exact target after the plant; the prober reads the owner page', () => {
-    const v = plantedRead([third()])
-    assert.equal(v.confirmed, true, `${v.rejectedBy ?? ''} ${v.reason}`)
-  })
-  it('clean twin (R3-05): a prober page naming the single-column pk under its own container never binds', () => {
-    // The sealed custody names ONE `reviews.id` row: a same-pk link under another spelling may be the owner's row.
-    const mine = '/dsjb/c8/review/1/view'
-    const own: Spec = {
-      id: 'own',
-      seq: 5,
-      who: B,
-      path: mine,
-      body: page(`<a href="${mine}">Review 1</a>`),
-    }
-    assert.equal(plantedRead([own, third()]).confirmed, false)
-  })
-  it('clean twin: no third-tenant refusal of the exact target never binds', () => {
-    const v = plantedRead([])
-    assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, UNBOUND)
-  })
-  it('clean twin: no host-attested custody (owner not a holder, or another plaintext) never binds', () => {
-    assert.equal(plantedRead([third()], custody(['someone-else'])).rejectedBy, UNBOUND)
-    assert.equal(plantedRead([third()], custody([ownerKey], 'kovo_tc_other')).rejectedBy, UNBOUND)
-  })
-  it('clean twin: the prober sighted the owner exact object path before the probe never binds', () => {
-    const leak: Spec = {
-      id: 'leak',
-      seq: 5,
-      who: B,
-      path: '/dsjb/inbox',
-      body: page(`<a href="${AT}">x</a>`),
-    }
-    assert.equal(plantedRead([leak, third()]).confirmed, false)
   })
 })
