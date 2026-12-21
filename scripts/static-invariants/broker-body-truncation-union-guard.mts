@@ -23,7 +23,6 @@ const NARROWING_CALLS = new Set(['readCompleteBrokerBody', 'bodyTruncatedMark'])
  * them onto `readCompleteBrokerBody` and fail closed like `replayHopTarget`.
  */
 const BASELINE: Readonly<Record<string, number>> = {
-  'src/server/remediation/patch-workflow-composite.ts': 1,
   'src/server/remediation/patch-workflow-replay-state.ts': 4,
 }
 

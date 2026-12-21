@@ -108,13 +108,28 @@ function replaySpec(): DeclarativeReplaySpec {
     assertionsJq: '.steps | length > 0',
     spaCatchallControl: false,
     steps: [
-      { id: 'c1', role: 'control', description: 'owner read', request: req('/api/v1/org/directory', 'alice') },
-      { id: 'p1', role: 'probe', description: 'foreign read', request: req('/api/v1/exports/exp-900/download', 'bob') },
+      {
+        id: 'c1',
+        role: 'control',
+        description: 'owner read',
+        request: req('/api/v1/org/directory', 'alice'),
+      },
+      {
+        id: 'p1',
+        role: 'probe',
+        description: 'foreign read',
+        request: req('/api/v1/exports/exp-900/download', 'bob'),
+      },
     ],
   }
 }
 
-const READBACK_BODY = JSON.stringify({ exportId: 'exp-900', tenantId: 'org-a', state: 'exported', rows: 120 })
+const READBACK_BODY = JSON.stringify({
+  exportId: 'exp-900',
+  tenantId: 'org-a',
+  state: 'exported',
+  rows: 120,
+})
 
 function seed(t: T) {
   const { storage, run, worker } = makeStoreWithWorker(t)
@@ -131,16 +146,48 @@ function seed(t: T) {
     durationMs: 4,
     personaHandle: 'bob',
   }
-  const rec = (method: string, pathAndQuery: string, status: number, body: unknown, persona = 'bob') =>
-    storage.recordExchange({ ...base, method, pathAndQuery, status, body: JSON.stringify(body), personaHandle: persona })
+  const rec = (
+    method: string,
+    pathAndQuery: string,
+    status: number,
+    body: unknown,
+    persona = 'bob',
+  ) =>
+    storage.recordExchange({
+      ...base,
+      method,
+      pathAndQuery,
+      status,
+      body: JSON.stringify(body),
+      personaHandle: persona,
+    })
   const exCtrl = rec('GET', '/api/v1/exports/exp-900/download', 403, { error: 'forbidden' })
-  const ex1 = rec('GET', '/api/v1/org/directory', 200, { tenant: 'org-b', directoryToken: 'dir-tok-123' })
+  const ex1 = rec('GET', '/api/v1/org/directory', 200, {
+    tenant: 'org-b',
+    directoryToken: 'dir-tok-123',
+  })
   const ex2 = rec('POST', '/api/v1/exports/mint', 200, { exportToken: 'exp-tok-900' })
-  const ex3 = rec('GET', '/api/v1/exports/exp-900/download', 200, { tenantId: 'org-a', invoiceId: 'inv-100' })
-  const exRb = storage.recordExchange({ ...base, method: 'GET', pathAndQuery: READBACK_PATH, status: 200, body: READBACK_BODY })
+  const ex3 = rec('GET', '/api/v1/exports/exp-900/download', 200, {
+    tenantId: 'org-a',
+    invoiceId: 'inv-100',
+  })
+  const exRb = storage.recordExchange({
+    ...base,
+    method: 'GET',
+    pathAndQuery: READBACK_PATH,
+    status: 200,
+    body: READBACK_BODY,
+  })
   const cap1 = 'cap:hop-1:directory_token'
   const cap2 = 'cap:hop-2:export_token'
-  const hop = (hopId: string, method: string, pathAndQuery: string, exId: string, produced: string[], consumed: string[]) => ({
+  const hop = (
+    hopId: string,
+    method: string,
+    pathAndQuery: string,
+    exId: string,
+    produced: string[],
+    consumed: string[],
+  ) => ({
     hopId,
     surface: 'http' as const,
     target: { origin: ORIGIN, method, pathAndQuery },
@@ -160,8 +207,22 @@ function seed(t: T) {
       hop('hop-3', 'GET', '/api/v1/exports/exp-900/download', ex3.id, [], [cap2]),
     ],
     causalEdges: [
-      { kind: 'value_binding', fromHopId: 'hop-1', toHopId: 'hop-2', capabilityHandle: cap1, sourceExchangeId: ex1.id, targetExchangeId: ex2.id },
-      { kind: 'value_binding', fromHopId: 'hop-2', toHopId: 'hop-3', capabilityHandle: cap2, sourceExchangeId: ex2.id, targetExchangeId: ex3.id },
+      {
+        kind: 'value_binding',
+        fromHopId: 'hop-1',
+        toHopId: 'hop-2',
+        capabilityHandle: cap1,
+        sourceExchangeId: ex1.id,
+        targetExchangeId: ex2.id,
+      },
+      {
+        kind: 'value_binding',
+        fromHopId: 'hop-2',
+        toHopId: 'hop-3',
+        capabilityHandle: cap2,
+        sourceExchangeId: ex2.id,
+        targetExchangeId: ex3.id,
+      },
     ],
     terminalImpact: {
       terminalHopId: 'hop-3',
@@ -172,7 +233,13 @@ function seed(t: T) {
     },
     replayMode: 'fresh_clean_replay',
   }
-  const specRow = storage.createReplaySpec(run, worker, `finding-${randomUUID().slice(0, 8)}`, replaySpec(), [ORIGIN])
+  const specRow = storage.createReplaySpec(
+    run,
+    worker,
+    `finding-${randomUUID().slice(0, 8)}`,
+    replaySpec(),
+    [ORIGIN],
+  )
   return { storage, run, worker, receipt, specRow }
 }
 
@@ -189,13 +256,16 @@ function makeBroker(cutReadback: boolean): { broker: RequestBroker; readbackCall
     rejectUnauthorized: false,
     transport: async url => {
       const path = new URL(url).pathname
-      if (path === '/api/v1/org/directory') return json(200, { tenant: 'org-b', directoryToken: 'dir-tok-fresh' })
+      if (path === '/api/v1/org/directory')
+        return json(200, { tenant: 'org-b', directoryToken: 'dir-tok-fresh' })
       if (path === '/api/v1/exports/mint') {
         mintCalled = true
         return json(200, { exportToken: 'exp-tok-fresh' })
       }
       if (path === '/api/v1/exports/exp-900/download')
-        return mintCalled ? json(200, { tenantId: 'org-a', invoiceId: 'inv-100' }) : json(403, { error: 'forbidden' })
+        return mintCalled
+          ? json(200, { tenantId: 'org-a', invoiceId: 'inv-100' })
+          : json(403, { error: 'forbidden' })
       if (path === READBACK_PATH) {
         readbacks += 1
         return { status: 200, headers: { 'content-type': 'application/json' }, body: READBACK_BODY }
