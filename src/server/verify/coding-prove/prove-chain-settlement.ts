@@ -96,7 +96,7 @@ import { evidenceFactLog } from './prove-host-ports.ts'
 import { declaredPersonaPrivilege } from './prove-persona-privilege.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
-import { chainBrowserPivotOf, type ChainBrowserPivot } from './prove-chain-ledger.ts'
+import { chainBrowserPivotOf, hopRequestCarries, type ChainBrowserPivot } from './prove-chain-ledger.ts'
 import { resolveTerminalContract } from '../../v8-oracle-hydrate.ts'
 import { assertNever } from '../../run-status.ts'
 import type { CompositeGradeInput } from '../composite-grade.ts'
@@ -335,6 +335,7 @@ function compositeReceiptOf(
   const causalEdges: CausalEdgeBinding[] = [
     ...edges.map(edge => chainValueEdgeOf(state, chain, hopExchanges, edge, planes.hopIdOfValue)),
     ...cryptoEdges,
+    ...planes.edges,
   ]
   const terminal = hopExchanges.at(-1)!
   const controls = [...new Set(edges.map(e => String(e.ablation.exchange)))]
@@ -466,6 +467,14 @@ function settleDeclaredChain(
     firstStep: hops.length + (pivot === null ? 0 : 1),
     targetOrigin: core.targetOrigin,
     hopIdOf,
+    chainHopIdOf: id => {
+      const step = chain.hops.findIndex(h => String(h) === id)
+      return step < 0 ? null : hopIdOf(step)
+    },
+    requestCarries: (id, correlationId) => {
+      const ex = byId.get(id)
+      return ex !== undefined && hopRequestCarries(ex, correlationId)
+    },
     spanOf: runLogSpanOf(runLog),
     observerRefusal: persona =>
       planeObserverRefusalOf(

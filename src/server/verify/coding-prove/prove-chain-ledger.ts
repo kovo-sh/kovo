@@ -250,7 +250,7 @@ function httpPlaneRead(
 }
 
 /** Whether the producing hop's own wire request already carried `value` (verbatim or percent-encoded). */
-function hopRequestCarries(ex: RecordedProveExchange, value: string): boolean {
+export function hopRequestCarries(ex: RecordedProveExchange, value: string): boolean {
   const encoded = encodeURIComponent(value)
   return [ex.pathAndQuery, ex.requestBody ?? '', ...Object.values(ex.requestHeaders)].some(
     text => text.includes(value) || text.includes(encoded),

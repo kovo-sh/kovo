@@ -21,7 +21,7 @@
  * it off as value-causal.) Settlement refuses a chain whose hops straddle fork scopes or whose decoy shared the
  * probe's fork.
  */
-import type { HopReceipt } from '../../composite-receipt.ts'
+import type { CausalEdgeBinding, HopReceipt } from '../../composite-receipt.ts'
 import type { HostFactLog } from '../../host-fact-log.ts'
 import {
   hostInstantOf,
@@ -438,11 +438,14 @@ export type PlaneRefusalCode =
   | 'chain_plane_observer_refused'
   | 'chain_plane_unrecorded'
   | 'chain_plane_out_of_order'
+  | 'chain_plane_uncorrelated'
   | 'chain_plane_hop_ceiling'
 
 /** The receipt hops of a chain's cross-plane values and how the value edges and self-grant check cite them. */
 export interface PlaneHops {
   readonly hops: readonly HopReceipt[]
+  /** One `async_pivot_binding` per (causing hop, plane hop): the host correlation both carried (kernel-verified). */
+  readonly edges: readonly CausalEdgeBinding[]
   /** Chain value handle -> the plane hop it surfaced on. */
   readonly hopIdOfValue: ReadonlyMap<string, string>
   /** Plane hop id -> the persona that observed it there (the self-grant check's producing actor). */
@@ -457,6 +460,10 @@ export interface PlaneHopInputs {
   readonly firstStep: number
   readonly targetOrigin: string
   readonly hopIdOf: (step: number) => string
+  /** The receipt hop id of a chain hop exchange (`null`: not a chain hop). */
+  readonly chainHopIdOf: (exchangeId: string) => string | null
+  /** Whether a chain hop exchange's recorded wire request carried `correlationId`. */
+  readonly requestCarries: (exchangeId: string, correlationId: string) => boolean
   /** The producing hop's host clock span. */
   readonly spanOf: (exchangeId: string) => HostSpanStamp
   /** Why `persona` may not observe a chain value (`null`: admitted, like a chain actor). */
@@ -467,29 +474,46 @@ type PlaneHopsOutcome =
   | { readonly kind: 'built'; readonly planes: PlaneHops }
   | { readonly kind: 'refused'; readonly code: PlaneRefusalCode; readonly detail: string }
 
-/** The recorded artifact a plane value cites: its kernel-visible id, instant, origin and attested observer. */
+/** A recorded plane artifact: its instant, origin, attested viewer and the host correlation ids it carries. */
+interface PlaneArtifact {
+  readonly at: number
+  readonly origin: string | null
+  readonly viewer: string | null
+  /** Exactly the ids the kernel's `oob_relay` / `browser_trace` pivot matches on this artifact. */
+  readonly correlations: readonly string[]
+}
+
+/** The recorded artifact a plane value cites (`null`: not a delivered / timed artifact of the run fact log). */
 function planeArtifactOf(
   runLog: HostFactLog,
   plane: Extract<HopPlaneSource, { readonly kind: 'smtp_envelope' | 'browser_dom' }>,
-): { readonly at: number; readonly origin: string | null; readonly viewer: string | null } | null {
+): PlaneArtifact | null {
   if (plane.kind === 'smtp_envelope') {
     const oob = runLog.getOobEvent(plane.oobEventId)
     if (oob === undefined || !oob.delivered) return null
-    return { at: oob.receivedAtMs, origin: oob.targetOrigin ?? null, viewer: null }
+    const ids = [oob.token, oob.canaryId, oob.callbackId, ...(oob.correlationIds ?? [])]
+    const correlations = ids.filter((id): id is string => id !== undefined && id.length > 0)
+    return { at: oob.receivedAtMs, origin: oob.targetOrigin ?? null, viewer: null, correlations }
   }
   const trace = runLog.getBrowserTrace(plane.browserTraceId)
   if (trace === undefined || trace.timestampMs === undefined) return null
-  return { at: trace.timestampMs, origin: trace.origin, viewer: trace.actorPersona ?? null }
+  const viewer = trace.actorPersona ?? null
+  return { at: trace.timestampMs, origin: trace.origin, viewer, correlations: trace.correlationIds ?? [] }
 }
 
 /**
  * One receipt hop per distinct recorded plane artifact a buildable edge's value surfaced on, appended after hop
- * `firstStep - 1`. Refused: a host-only observation (a DB cell, an envelope no persona received), an observer the
- * chain could not admit as an actor (or a trace attesting another viewer), an artifact missing from the run fact log
- * or recorded before its producing hop completed, and a receipt past the kernel's hop bound.
+ * `firstStep - 1`, and one `async_pivot_binding` (`oob_relay` / `browser_trace`) from each causing hop to it: the
+ * kernel verifies the hop's 2xx request carried a host correlation id the artifact carries, recorded after the
+ * trigger. Refused: a host-only observation (a DB cell, an envelope no persona received), an observer the chain could
+ * not admit as an actor (or a trace attesting another viewer), an artifact missing from the run fact log or recorded
+ * before its producing hop completed, an artifact correlated to no request of its causing hop (the host cannot
+ * attest that hop caused it), and a receipt past the kernel's hop bound.
  */
 export function planeHopsOf(inputs: PlaneHopInputs): PlaneHopsOutcome {
   const hops: HopReceipt[] = []
+  const edges: CausalEdgeBinding[] = []
+  const pivots = new Set<string>()
   const hopIdOfValue = new Map<string, string>()
   const observerOfHop = new Map<string, string>()
   const hopOfArtifact = new Map<string, string>()
@@ -523,17 +547,32 @@ export function planeHopsOf(inputs: PlaneHopInputs): PlaneHopsOutcome {
       const detail = `${artifactId} was not recorded after its hop ${value.producer} completed`
       return refuse('chain_plane_out_of_order', detail)
     }
-    const key = `${plane.kind}:${artifactId}`
-    const known = hopOfArtifact.get(key)
-    if (known !== undefined) {
-      hopIdOfValue.set(value.handle, known)
-      continue
+    const fromHopId = inputs.chainHopIdOf(value.producer)
+    const correlationId = artifact.correlations.find(id => inputs.requestCarries(value.producer, id))
+    if (fromHopId === null || correlationId === undefined) {
+      const detail = `${artifactId} carries no host correlation id hop ${value.producer}'s request sent`
+      return refuse('chain_plane_uncorrelated', detail)
     }
-    const hopId = inputs.hopIdOf(inputs.firstStep + hops.length)
-    hopOfArtifact.set(key, hopId)
-    hopIdOfValue.set(value.handle, hopId)
-    observerOfHop.set(hopId, observer.personaId)
+    const key = `${plane.kind}:${artifactId}`
     const smtp = plane.kind === 'smtp_envelope'
+    const known = hopOfArtifact.get(key)
+    const hopId = known ?? inputs.hopIdOf(inputs.firstStep + hops.length)
+    hopIdOfValue.set(value.handle, hopId)
+    if (!pivots.has(`${fromHopId}->${hopId}`)) {
+      pivots.add(`${fromHopId}->${hopId}`)
+      edges.push({
+        kind: 'async_pivot_binding',
+        fromHopId,
+        toHopId: hopId,
+        correlationId,
+        ...(smtp
+          ? { channel: 'oob_relay', oobEventId: artifactId }
+          : { channel: 'browser_trace', browserTraceId: artifactId }),
+      })
+    }
+    if (known !== undefined) continue
+    hopOfArtifact.set(key, hopId)
+    observerOfHop.set(hopId, observer.personaId)
     hops.push({
       hopId,
       surface: smtp ? 'webhook' : 'browser',
@@ -550,7 +589,7 @@ export function planeHopsOf(inputs: PlaneHopInputs): PlaneHopsOutcome {
     const detail = `${inputs.firstStep + hops.length} receipt hops exceed the kernel bound of ${COMPOSITE_HOP_CEILING}`
     return refuse('chain_plane_hop_ceiling', detail)
   }
-  return { kind: 'built', planes: { hops, hopIdOfValue, observerOfHop } }
+  return { kind: 'built', planes: { hops, edges, hopIdOfValue, observerOfHop } }
 }
 
 /** Host refusals of a chain's fork scope (before the kernel). */

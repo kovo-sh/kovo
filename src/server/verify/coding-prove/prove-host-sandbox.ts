@@ -675,7 +675,12 @@ export function openRoundSandbox(
         maskMinted: t => scrubMintedSecretsFromBody(t, state),
       }),
     fork: (fn: unknown) =>
-      runInFork(state, fn, f => callScript(f, []), (name, delta) => core.onCounter?.(name, delta)),
+      runInFork(
+        state,
+        fn,
+        f => callScript(f, []).then(unboxRealmValue),
+        (name, delta) => core.onCounter?.(name, delta),
+      ),
     browser: roundBrowserApi(core.browser, op => callGate(op), io, {
       origin: core.targetOrigin,
       origins: core.allowedOrigins,
