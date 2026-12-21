@@ -311,7 +311,8 @@ export async function startLabDbTap(
   const image = assertSafeLabImageReference(input.image, 'kovo-db-tap')
   const suffix = createHash('sha256').update(`${input.runId}:${input.upstreamContainer}`).digest('hex').slice(0, 12)
   const containerName = `kovo-lab-dbtap-${suffix}`
-  const socketFile = `dbtap-${suffix}.sock`
+  // As short as `proxy.sock`: the proxy handshake dir may sit under a long `TMPDIR` (`sun_path` is 108 bytes).
+  const socketFile = `t${suffix.slice(0, 4)}.sock`
   const host = await startDbTapHost({
     runId: input.runId,
     networkName: input.networkName,

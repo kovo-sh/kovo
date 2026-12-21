@@ -67,7 +67,7 @@ test('forwarder is bound before the primary launch and $ref(origin:primary) reac
   let listeningAtLaunch = false
   const docker: DockerRunner = async args => {
     if (args.includes('{{json .Config.OnBuild}}')) return 'null\n' // ONBUILD veto: local base, no triggers
-    if (args[0] === 'run' && launchArgs === undefined) {
+    if (args[0] === 'run' && launchArgs === undefined && !args.includes('dev.kovo.role=net-sinkhole')) {
       launchArgs = args
       const origin = new URL(envArg(args, 'APP_URL') ?? 'http://invalid:1')
       listeningAtLaunch = await tcpAccepts(Number(origin.port))
@@ -112,7 +112,7 @@ test('a boot-env $ref needing live apply state fails closed before any container
   let runs = 0
   const docker: DockerRunner = async args => {
     if (args.includes('{{json .Config.OnBuild}}')) return 'null\n' // ONBUILD veto: local base, no triggers
-    if (args[0] === 'run') runs += 1
+    if (args[0] === 'run' && !args.includes('dev.kovo.role=net-sinkhole')) runs += 1
     return ''
   }
   const runner = new LabRunner({ docker, stateDir })

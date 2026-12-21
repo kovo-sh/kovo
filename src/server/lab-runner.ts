@@ -336,7 +336,7 @@ export class LabRunner extends LabRunnerBase {
   private readonly extServices = new LabRunExtServices()
 
   /** Per-run `kovo-net-sinkhole` + `kovo-db-tap` host streams; closed on stop, stopAll, and a failed boot. */
-  private readonly wireSensors = new LabRunWireSensors()
+  private readonly wireSensors = new LabRunWireSensors((runId, names) => reapLabLaunchContainers(this.supervisor, undefined, runId, names))
   /** Per-run attested egress sinks (proxy-dir `egress.sock`); closed on stop, stopAll, and a failed boot. */
   private readonly egressSinks = new Map<string, LabProxyEgressSink>()
 

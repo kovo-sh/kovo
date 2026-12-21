@@ -172,7 +172,8 @@ describe('cleanupDockerArtifacts retains its residual (no caller can leak it)', 
 
   test('a failed LabRunner boot keeps a retained network and carried-forward volume on record', async t => {
     t.mock.method(console, 'warn', () => undefined)
-    const workspace = mkdtempSync(join(tmpdir(), 'kovo-artifact-residual-boot-'))
+    // Short base: the boot binds run-scoped AF_UNIX sensor sockets in TMPDIR (`sun_path` is 108 bytes).
+    const workspace = mkdtempSync('/tmp/kovo-arb-')
     const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1', TMPDIR: workspace })
     t.after(() => {
       env[Symbol.dispose]()

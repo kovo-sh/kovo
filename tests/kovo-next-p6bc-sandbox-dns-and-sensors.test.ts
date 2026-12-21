@@ -137,7 +137,7 @@ describe('SANDBOX-RULE --dns admits only the lab-bridge sinkhole', () => {
     assert.equal(planLabDbTap({ kind: 'postgres', isPrimary: true }).kind, 'untapped')
     assert.equal(planLabDbTap({ kind: 'sqlite', isPrimary: false }).kind, 'untapped')
     assert.equal(planLabDbTap({ kind: null, isPrimary: false }).kind, 'untapped')
-    const unarmed = new LabRunWireSensors().launchPlanFor('no-such-run', { kind: 'postgres', isPrimary: false })
+    const unarmed = new LabRunWireSensors(async () => undefined).launchPlanFor('no-such-run', { kind: 'postgres', isPrimary: false })
     assert.deepEqual(unarmed.networkIdentity, { kind: 'service_aliases' }, 'no armed run: the DB keeps its aliases')
     assert.equal(unarmed.tap.kind, 'untapped')
   })
@@ -444,7 +444,7 @@ const RUN_LABELS = { 'dev.kovo.lab': '1', 'dev.kovo.run': RUN_ID }
 async function fakeUpstream(reply: (chunk: Buffer, socket: Socket) => void, greet?: Buffer): Promise<Server> {
   const server = createServer(socket => {
     if (greet) socket.write(greet)
-    socket.on('data', chunk => reply(chunk, socket))
+    socket.on('data', (chunk: Buffer) => reply(chunk, socket))
     socket.on('error', () => socket.destroy())
   })
   await new Promise<void>(r => server.listen(0, '127.0.0.1', r))
@@ -648,7 +648,7 @@ async function withSinkhole(
     },
   })
   try {
-    await body(join(sensorDir, 'sinkhole.sock'), witnesses)
+    await body(join(sensorDir, 'sink.sock'), witnesses)
   } finally {
     await sinkhole.close()
   }
@@ -661,7 +661,7 @@ function stream(socketPath: string, head: Buffer, payload: Buffer, untilBytes?: 
     const socket = connect(socketPath)
     const chunks: Buffer[] = []
     socket.on('connect', () => socket.write(Buffer.concat([head, payload])))
-    socket.on('data', chunk => {
+    socket.on('data', (chunk: Buffer) => {
       chunks.push(chunk)
       const got = Buffer.concat(chunks)
       if (untilBytes !== undefined && got.length >= untilBytes) socket.end()

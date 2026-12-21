@@ -36,7 +36,7 @@ function gatedDocker() {
         )
         await new Promise<void>(resolve => server.listen(join(dir, 'proxy.sock'), resolve))
         servers.push(server)
-      } else {
+      } else if (!args.includes('dev.kovo.role=net-sinkhole')) {
         reachedPrimary()
         await primaryReleased
       }

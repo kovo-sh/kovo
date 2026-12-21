@@ -8,12 +8,13 @@
  * its aliases always gets the tap that takes them over. A run with no armed sinkhole (a lab launched elsewhere, a
  * direct service launch) keeps the engine resolver and plain service aliases.
  *
- * `release` / `releaseAll` close every host stream of a run exactly once (the containers carry the run's lab labels
- * and are reaped with it).
+ * `release` / `releaseAll` remove every sensor container the run named (through the runner's reap port; the run's
+ * label sweep may already have removed them, and a forced remove of a gone container is a no-op) and then close every
+ * host stream, exactly once per run. A run is recorded before its sinkhole starts, so a failed start is reaped too.
  */
 import { planLabDbTap, startLabDbTap } from './lab-db-tap-sidecar.ts'
 import type { LabDbTapPlan } from './lab-db-tap-sidecar.ts'
-import { startLabNetSinkhole } from './lab-net-sinkhole-sidecar.ts'
+import { labNetSinkholeIp, startLabNetSinkhole } from './lab-net-sinkhole-sidecar.ts'
 import type {
   LabContainerNetworkIdentity,
   LabContainerResolver,
@@ -32,8 +33,12 @@ interface ArmedRun {
   readonly user: string
   /** The run's event sink (`lab.*` run events): every sensor of the run reports through it. */
   readonly emit: Emit
+  readonly containers: string[]
   readonly closers: Array<() => Promise<void>>
 }
+
+/** Removes a run's named sensor containers (the runner's write-ahead aware reaper). */
+type ReapContainers = (runId: string, containerNames: readonly string[]) => Promise<void>
 
 /** How one service container launches: its resolver, its network identity, and whether a tap fronts it. */
 export interface LabServiceWirePlan {
@@ -44,6 +49,11 @@ export interface LabServiceWirePlan {
 
 export class LabRunWireSensors {
   readonly #runs = new Map<string, ArmedRun>()
+  readonly #reap: ReapContainers
+
+  constructor(reap: ReapContainers) {
+    this.#reap = reap
+  }
 
   /** Start the run's sinkhole on its bridge block; every later service launch of the run names it with `--dns`. */
   async arm(
@@ -62,16 +72,25 @@ export class LabRunWireSensors {
     },
   ): Promise<void> {
     if (this.#runs.has(input.runId)) throw new Error(`lab run ${input.runId} already has wire sensors armed`)
-    const sinkhole = await startLabNetSinkhole(docker, input)
-    this.#runs.set(input.runId, {
+    const armed: ArmedRun = {
       networkName: input.networkName,
-      sinkholeIp: sinkhole.ip,
+      sinkholeIp: labNetSinkholeIp(input.subnet),
       sensorDir: input.sensorDir,
       image: input.image,
       user: input.user,
       emit: input.emit,
-      closers: [() => sinkhole.close()],
+      containers: [],
+      closers: [],
+    }
+    this.#runs.set(input.runId, armed)
+    const sinkhole = await startLabNetSinkhole(docker, {
+      ...input,
+      onContainerNamed: name => {
+        armed.containers.push(name)
+        input.onContainerNamed(name)
+      },
     })
+    armed.closers.push(() => sinkhole.close())
   }
 
   launchPlanFor(runId: string, input: { kind: LabDatabaseKind | null; isPrimary: boolean }): LabServiceWirePlan {
@@ -116,6 +135,10 @@ export class LabRunWireSensors {
       image: armed.image,
       user: armed.user,
       emit: armed.emit,
+      onContainerNamed: name => {
+        armed.containers.push(name)
+        input.onContainerNamed(name)
+      },
     })
     armed.closers.push(() => tap.close())
   }
@@ -124,7 +147,8 @@ export class LabRunWireSensors {
     const armed = this.#runs.get(runId)
     if (armed === undefined) return
     this.#runs.delete(runId)
-    const outcomes = await Promise.allSettled(armed.closers.map(close => close()))
+    const reaped = await Promise.allSettled([this.#reap(runId, armed.containers)])
+    const outcomes = [...reaped, ...(await Promise.allSettled(armed.closers.map(close => close())))]
     const errors = outcomes.flatMap(o => (o.status === 'rejected' ? [o.reason as unknown] : []))
     if (errors.length > 0) throw new AggregateError(errors, `lab run ${runId}: closing wire sensors failed`)
   }

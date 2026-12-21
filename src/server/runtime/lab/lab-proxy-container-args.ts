@@ -549,7 +549,7 @@ interface LabSubnetAllocation extends LabSubnetClaim {
 
 /**
  * Create the per-run `--internal` bridge on the smallest pool block that fits `serviceCount` resolved
- * compose services (plus proxy, sidecar, and the bridge's reserved addresses). Overlap rejections
+ * compose services (plus their db-taps, the proxy, ext sidecar and sinkhole, and the bridge's reserved addresses). Overlap rejections
  * mark the block foreign and probe onward (each retry consumes distinct units, so the loop is bounded
  * by the pool); any other Docker failure releases the block and propagates.
  */

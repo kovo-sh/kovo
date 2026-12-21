@@ -102,7 +102,8 @@ const SINKHOLE_TCP_PORTS: ReadonlyMap<number, SinkholeL7> = new Map([
 const PREAMBLE_BYTES = 9
 const TRANSPORT_UDP = 1
 const TRANSPORT_TCP = 2
-const SINKHOLE_SOCKET_FILE = 'sinkhole.sock'
+/** Short on purpose: the proxy handshake dir may sit under a long `TMPDIR` (`sun_path` is 108 bytes). */
+const SINKHOLE_SOCKET_FILE = 'sink.sock'
 const SINKHOLE_SENSOR_MOUNT = '/kovo-proxy'
 
 /**
