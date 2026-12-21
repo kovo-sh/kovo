@@ -15,7 +15,11 @@
 import { readFileSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
 import { parseArgs } from 'node:util'
-import { exploreGrammar, type CfgGrammar, type FuzzPorts } from '../src/server/verify/fuzzer/index.ts'
+import {
+  exploreGrammar,
+  type CfgGrammar,
+  type FuzzPorts,
+} from '../src/server/verify/fuzzer/index.ts'
 
 const USAGE = `Usage: node scripts/kovo-explore-grammar.mts --spec <file.json> --base-url <url>
 
@@ -24,25 +28,46 @@ Spec: { "request": { "method", "path", "headers"?, "body"? }, "slot": "<slot pat
         "budget": { "exploreSends": 200, "compactSends": 200, "maxDerivationDepth": 8 } }`
 
 interface Spec {
-  readonly request: { readonly method: string; readonly path: string; readonly headers?: Record<string, string>; readonly body?: string }
+  readonly request: {
+    readonly method: string
+    readonly path: string
+    readonly headers?: Record<string, string>
+    readonly body?: string
+  }
   readonly slot: string
   readonly grammar: CfgGrammar
   readonly seed: number
   readonly rps: number
-  readonly budget: { readonly exploreSends: number; readonly compactSends: number; readonly maxDerivationDepth: number }
+  readonly budget: {
+    readonly exploreSends: number
+    readonly compactSends: number
+    readonly maxDerivationDepth: number
+  }
 }
 
 function parseSpec(text: string): Spec | string {
   const raw: unknown = JSON.parse(text)
   if (typeof raw !== 'object' || raw === null) return 'spec must be a JSON object'
   const s = raw as Partial<Spec>
-  if (typeof s.request?.method !== 'string' || typeof s.request.path !== 'string') return 'spec.request.method/path must be strings'
+  if (typeof s.request?.method !== 'string' || typeof s.request.path !== 'string')
+    return 'spec.request.method/path must be strings'
   if (typeof s.slot !== 'string') return 'spec.slot must be a string'
-  if (typeof s.grammar?.start !== 'string' || typeof s.grammar.rules !== 'object' || s.grammar.rules === null) {
+  if (
+    typeof s.grammar?.start !== 'string' ||
+    typeof s.grammar.rules !== 'object' ||
+    s.grammar.rules === null
+  ) {
     return 'spec.grammar must be { start, rules }'
   }
-  for (const n of [s.seed, s.rps, s.budget?.exploreSends, s.budget?.compactSends, s.budget?.maxDerivationDepth]) {
-    if (typeof n !== 'number' || !Number.isFinite(n)) return 'spec.seed, spec.rps and every spec.budget field must be finite numbers'
+  for (const n of [
+    s.seed,
+    s.rps,
+    s.budget?.exploreSends,
+    s.budget?.compactSends,
+    s.budget?.maxDerivationDepth,
+  ]) {
+    if (typeof n !== 'number' || !Number.isFinite(n))
+      return 'spec.seed, spec.rps and every spec.budget field must be finite numbers'
   }
   return s as Spec
 }
@@ -52,11 +77,17 @@ async function main(argv: readonly string[]): Promise<number> {
   try {
     values = parseArgs({
       args: [...argv],
-      options: { spec: { type: 'string' }, 'base-url': { type: 'string' }, help: { type: 'boolean', default: false } },
+      options: {
+        spec: { type: 'string' },
+        'base-url': { type: 'string' },
+        help: { type: 'boolean', default: false },
+      },
       strict: true,
     }).values
   } catch (err) {
-    process.stderr.write(`kovo-explore-grammar: ${err instanceof Error ? err.message : String(err)}\n${USAGE}\n`)
+    process.stderr.write(
+      `kovo-explore-grammar: ${err instanceof Error ? err.message : String(err)}\n${USAGE}\n`,
+    )
     return 2
   }
   if (values.help === true) {
@@ -86,27 +117,41 @@ async function main(argv: readonly string[]): Promise<number> {
         ...(req.body === undefined ? {} : { body: req.body }),
         signal,
       })
-      return { status: res.status, headers: res.headers, body: await res.text(), serverLog: { kind: 'unobserved' } }
+      return {
+        status: res.status,
+        headers: res.headers,
+        body: await res.text(),
+        serverLog: { kind: 'unobserved' },
+      }
     },
     now: () => Date.now(),
-    sleep: (ms, signal) => delay(ms, undefined, { signal }).catch((err: unknown) => {
-      if (signal.aborted) return
-      throw err
-    }),
+    sleep: (ms, signal) =>
+      delay(ms, undefined, { signal }).catch((err: unknown) => {
+        if (signal.aborted) return
+        throw err
+      }),
   }
   const controller = new AbortController()
   process.once('SIGINT', () => controller.abort())
   process.once('SIGTERM', () => controller.abort())
-  const result = await exploreGrammar({
-    envelope: { method: spec.request.method, path: spec.request.path, headers: spec.request.headers ?? {}, ...(spec.request.body === undefined ? {} : { body: spec.request.body }) },
-    slot: spec.slot,
-    grammar: spec.grammar,
-    seed: spec.seed,
-    origin: baseUrl.origin,
-    requestedRps: spec.rps,
-    budget: spec.budget,
-    signal: controller.signal,
-  }, ports)
+  const result = await exploreGrammar(
+    {
+      envelope: {
+        method: spec.request.method,
+        path: spec.request.path,
+        headers: spec.request.headers ?? {},
+        ...(spec.request.body === undefined ? {} : { body: spec.request.body }),
+      },
+      slot: spec.slot,
+      grammar: spec.grammar,
+      seed: spec.seed,
+      origin: baseUrl.origin,
+      requestedRps: spec.rps,
+      budget: spec.budget,
+      signal: controller.signal,
+    },
+    ports,
+  )
   process.stdout.write(`${JSON.stringify(result, null, 2)}\n`)
   return result.kind === 'explored' ? 0 : 1
 }

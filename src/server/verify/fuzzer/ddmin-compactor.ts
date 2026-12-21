@@ -25,7 +25,12 @@ export interface DdminRequest<T> {
 
 export type DdminResult<T> =
   | { readonly kind: 'minimal'; readonly items: readonly T[]; readonly tests: number }
-  | { readonly kind: 'halted'; readonly items: readonly T[]; readonly tests: number; readonly reason: string }
+  | {
+      readonly kind: 'halted'
+      readonly items: readonly T[]
+      readonly tests: number
+      readonly reason: string
+    }
 
 /** Split `items` into `n` contiguous chunks of near-equal size (the first `len % n` chunks get one extra item). */
 function partition<T>(items: readonly T[], n: number): T[][] {
@@ -63,7 +68,8 @@ export async function ddmin<T>(req: DdminRequest<T>): Promise<DdminResult<T>> {
     let next: { readonly items: readonly T[]; readonly n: number } | null = null
     for (const chunk of chunks) {
       const outcome = await probe(chunk)
-      if (outcome.kind === 'halt') return { kind: 'halted', items: current, tests, reason: outcome.reason }
+      if (outcome.kind === 'halt')
+        return { kind: 'halted', items: current, tests, reason: outcome.reason }
       if (outcome.kind === 'reproduces') {
         next = { items: chunk, n: 2 }
         break
@@ -73,7 +79,8 @@ export async function ddmin<T>(req: DdminRequest<T>): Promise<DdminResult<T>> {
       for (let i = 0; i < chunks.length; i += 1) {
         const complement = chunks.flatMap((c, j) => (j === i ? [] : c))
         const outcome = await probe(complement)
-        if (outcome.kind === 'halt') return { kind: 'halted', items: current, tests, reason: outcome.reason }
+        if (outcome.kind === 'halt')
+          return { kind: 'halted', items: current, tests, reason: outcome.reason }
         if (outcome.kind === 'reproduces') {
           next = { items: complement, n: Math.max(chunks.length - 1, 2) }
           break

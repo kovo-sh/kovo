@@ -9,7 +9,11 @@
  * Exit 0 sliced, 1 not sliceable (unsupported language / line out of range / parse failure), 2 usage error.
  */
 import { parseArgs } from 'node:util'
-import { backwardSlice, SLICE_SUPPORTED_EXTENSIONS, type BackwardSliceResult } from '../src/server/verify/fuzzer/index.ts'
+import {
+  backwardSlice,
+  SLICE_SUPPORTED_EXTENSIONS,
+  type BackwardSliceResult,
+} from '../src/server/verify/fuzzer/index.ts'
 
 const USAGE = `Usage: node scripts/kovo-slice.mts --file <path> --line <n> [--symbol <name>] [--json]
 
@@ -25,9 +29,12 @@ Options:
 
 function renderText(result: Extract<BackwardSliceResult, { kind: 'sliced' }>): string {
   const out = [result.text]
-  if (result.unresolvedSymbols.length > 0) out.push(`# unresolved: ${result.unresolvedSymbols.join(' ')}`)
+  if (result.unresolvedSymbols.length > 0)
+    out.push(`# unresolved: ${result.unresolvedSymbols.join(' ')}`)
   for (const hop of result.imports) {
-    out.push(`# import ${hop.symbol} from '${hop.specifier}' -> ${hop.resolvedFile ?? '(unresolved)'}`)
+    out.push(
+      `# import ${hop.symbol} from '${hop.specifier}' -> ${hop.resolvedFile ?? '(unresolved)'}`,
+    )
     for (const def of hop.definitions) out.push(def.text)
   }
   return out.join('\n')
@@ -48,7 +55,9 @@ async function main(argv: readonly string[]): Promise<number> {
       strict: true,
     }).values
   } catch (err) {
-    process.stderr.write(`kovo-slice: ${err instanceof Error ? err.message : String(err)}\n${USAGE}\n`)
+    process.stderr.write(
+      `kovo-slice: ${err instanceof Error ? err.message : String(err)}\n${USAGE}\n`,
+    )
     return 2
   }
   if (values.help === true) {
@@ -57,13 +66,16 @@ async function main(argv: readonly string[]): Promise<number> {
   }
   const line = Number(values.line)
   if (values.file === undefined || !Number.isInteger(line) || line < 1) {
-    process.stderr.write(`kovo-slice: --file and a positive integer --line are required\n${USAGE}\n`)
+    process.stderr.write(
+      `kovo-slice: --file and a positive integer --line are required\n${USAGE}\n`,
+    )
     return 2
   }
   const result = await backwardSlice({
     file: values.file,
     line,
-    criterion: values.symbol === undefined ? { kind: 'line_uses' } : { kind: 'symbol', name: values.symbol },
+    criterion:
+      values.symbol === undefined ? { kind: 'line_uses' } : { kind: 'symbol', name: values.symbol },
   })
   if (values.json === true) process.stdout.write(`${JSON.stringify(result, null, 2)}\n`)
   switch (result.kind) {
@@ -71,10 +83,14 @@ async function main(argv: readonly string[]): Promise<number> {
       if (values.json !== true) process.stdout.write(`${renderText(result)}\n`)
       return 0
     case 'unsupported_language':
-      process.stderr.write(`kovo-slice: unsupported extension "${result.extension}" (supported: ${result.supported.join(' ')})\n`)
+      process.stderr.write(
+        `kovo-slice: unsupported extension "${result.extension}" (supported: ${result.supported.join(' ')})\n`,
+      )
       return 1
     case 'line_out_of_range':
-      process.stderr.write(`kovo-slice: line ${result.line} is outside ${result.file} (1..${result.lineCount})\n`)
+      process.stderr.write(
+        `kovo-slice: line ${result.line} is outside ${result.file} (1..${result.lineCount})\n`,
+      )
       return 1
     case 'parse_failed':
       process.stderr.write(`kovo-slice: Tree-sitter could not parse ${result.file}\n`)

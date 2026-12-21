@@ -18,7 +18,10 @@ import {
   type FuzzObservation,
   type FuzzPorts,
 } from '../src/server/verify/fuzzer/slot-grammar-fuzzer.ts'
-import { backwardSlice, type BackwardSliceResult } from '../src/server/verify/fuzzer/backward-slice.ts'
+import {
+  backwardSlice,
+  type BackwardSliceResult,
+} from '../src/server/verify/fuzzer/backward-slice.ts'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const run = promisify(execFile)
@@ -27,7 +30,11 @@ mkdirSync(scratchBase, { recursive: true })
 const scratch = mkdtempSync(join(scratchBase, 'p7-fuzz-slice-'))
 after(() => rmSync(scratch, { recursive: true, force: true }))
 
-const json = (status: number, value: unknown, headers: Record<string, string> = {}): FuzzObservation => ({
+const json = (
+  status: number,
+  value: unknown,
+  headers: Record<string, string> = {},
+): FuzzObservation => ({
   status,
   headers: new Headers({ 'content-type': 'application/json', ...headers }),
   body: JSON.stringify(value),
@@ -59,7 +66,13 @@ function virtualPorts(respond: (req: WireEnvelopeOutput, index: number) => FuzzO
 /** Synthetic target: `~` in `q` fails server-side, more than 12 chars is a client error, the rest echoes `q`. */
 function boundaryTarget(req: WireEnvelopeOutput): FuzzObservation {
   const q = queryOf(req, 'q')
-  if (q.includes('~')) return { status: 500, headers: new Headers(), body: 'internal failure at stage 7\n', serverLog: { kind: 'unobserved' } }
+  if (q.includes('~'))
+    return {
+      status: 500,
+      headers: new Headers(),
+      body: 'internal failure at stage 7\n',
+      serverLog: { kind: 'unobserved' },
+    }
   if (q.length > 12) return json(400, { error: 'value too long', max: 12 })
   return json(200, { items: [], q })
 }
@@ -68,7 +81,10 @@ const LETTERS = ['a', 'b', 'c', 'd', 'e', 'f', 'g', '~']
 const baseRequest = (overrides: Partial<ExploreGrammarRequest> = {}): ExploreGrammarRequest => ({
   envelope: { method: 'GET', path: '/items?q=a&n=3', headers: {} },
   slot: 'query.q',
-  grammar: { start: '<s>', rules: { '<s>': ['<w>', '<w><w><w><w>'], '<w>': ['<c><c><c><c>'], '<c>': LETTERS } },
+  grammar: {
+    start: '<s>',
+    rules: { '<s>': ['<w>', '<w><w><w><w>'], '<w>': ['<c><c><c><c>'], '<c>': LETTERS },
+  },
   seed: 7,
   origin: 'http://127.0.0.1:9',
   requestedRps: 100,
@@ -83,15 +99,24 @@ describe('CFG expansion', () => {
       kind: 'rejected',
       reason: { kind: 'undefined_start', start: '<x>' },
     })
-    assert.deepEqual(compileGrammar({ start: '<s>', rules: { '<s>': ['a<l>'], '<l>': ['<l>b'] } }, 4), {
-      kind: 'rejected',
-      reason: { kind: 'non_terminating', rules: ['<l>', '<s>'] },
-    })
-    assert.deepEqual(compileGrammar({ start: '<s>', rules: { '<s>': ['<a>'], '<a>': ['<b>'], '<b>': ['x'] } }, 2), {
-      kind: 'rejected',
-      reason: { kind: 'depth_below_minimum', minimum: 3 },
-    })
-    assert.equal(compileGrammar({ start: '<s>', rules: { '<s>': ['<undefined> stays literal'] } }, 1).kind, 'ok')
+    assert.deepEqual(
+      compileGrammar({ start: '<s>', rules: { '<s>': ['a<l>'], '<l>': ['<l>b'] } }, 4),
+      {
+        kind: 'rejected',
+        reason: { kind: 'non_terminating', rules: ['<l>', '<s>'] },
+      },
+    )
+    assert.deepEqual(
+      compileGrammar({ start: '<s>', rules: { '<s>': ['<a>'], '<a>': ['<b>'], '<b>': ['x'] } }, 2),
+      {
+        kind: 'rejected',
+        reason: { kind: 'depth_below_minimum', minimum: 3 },
+      },
+    )
+    assert.equal(
+      compileGrammar({ start: '<s>', rules: { '<s>': ['<undefined> stays literal'] } }, 1).kind,
+      'ok',
+    )
   })
 
   test('every sent input is a sentence of the caller grammar and the run is reproducible under one seed', async () => {
@@ -100,10 +125,18 @@ describe('CFG expansion', () => {
     const b = virtualPorts(boundaryTarget)
     const second = await exploreGrammar(baseRequest(), b.ports)
     assert.deepEqual(second, first)
-    assert.deepEqual(b.sends.map(s => s.req.path), a.sends.map(s => s.req.path))
-    const exploreInputs = a.sends.slice(1, first.kind === 'explored' ? first.telemetry.sends : 0).map(s => queryOf(s.req, 'q'))
+    assert.deepEqual(
+      b.sends.map(s => s.req.path),
+      a.sends.map(s => s.req.path),
+    )
+    const exploreInputs = a.sends
+      .slice(1, first.kind === 'explored' ? first.telemetry.sends : 0)
+      .map(s => queryOf(s.req, 'q'))
     for (const q of exploreInputs.slice(0, 40)) {
-      assert.ok(q.length === 4 || q.length === 16, `derived ${JSON.stringify(q)} outside the grammar`)
+      assert.ok(
+        q.length === 4 || q.length === 16,
+        `derived ${JSON.stringify(q)} outside the grammar`,
+      )
       for (const ch of q) assert.ok(LETTERS.includes(ch))
     }
     const other = await exploreGrammar(baseRequest({ seed: 8 }), virtualPorts(boundaryTarget).ports)
@@ -118,10 +151,18 @@ describe('fingerprint()', () => {
     assert.equal(fp(json(200, { q: 'abc' }), 'abc'), fp(json(200, { q: 'zzzz' }), 'zzzz'))
     assert.notEqual(fp(json(200, { q: 'a' })), fp(json(200, { q: 1 })))
     assert.notEqual(fp(json(200, { a: 1 })), fp(json(201, { a: 1 })))
-    const text = (status: number, body: string): FuzzObservation => ({ status, headers: new Headers(), body, serverLog: { kind: 'unobserved' } })
+    const text = (status: number, body: string): FuzzObservation => ({
+      status,
+      headers: new Headers(),
+      body,
+      serverLog: { kind: 'unobserved' },
+    })
     assert.equal(fp(text(400, 'bad row 17\n')), fp(text(400, 'bad row 18\n')))
     assert.notEqual(fp(text(400, 'bad row 17\n')), fp(text(400, 'missing column 17\n')))
-    const logged = (lines: string[]): FuzzObservation => ({ ...text(200, ''), serverLog: { kind: 'observed', lines } })
+    const logged = (lines: string[]): FuzzObservation => ({
+      ...text(200, ''),
+      serverLog: { kind: 'observed', lines },
+    })
     assert.equal(fp(logged(['req 1 ok', 'req 2 ok'])), fp(logged(['req 9 ok'])))
     assert.notEqual(fp(logged(['req 1 ok'])), fp(logged(['req 1 parse failure'])))
   })
@@ -146,7 +187,10 @@ describe('fingerprint()', () => {
   })
 
   test('rejects a slot that is not a mutable scalar, listing the slots it can explore', async () => {
-    const result = await exploreGrammar(baseRequest({ slot: 'query.nope' }), virtualPorts(boundaryTarget).ports)
+    const result = await exploreGrammar(
+      baseRequest({ slot: 'query.nope' }),
+      virtualPorts(boundaryTarget).ports,
+    )
     assert.equal(result.kind, 'rejected')
     assert.match(JSON.stringify(result), /query\.q/)
   })
@@ -161,7 +205,9 @@ describe('ddmin', () => {
       test: async (c: readonly string[]) => {
         const s = c.join('')
         const z = s.indexOf('Z')
-        return z !== -1 && s.indexOf('Q', z) !== -1 ? { kind: 'reproduces' as const } : { kind: 'differs' as const }
+        return z !== -1 && s.indexOf('Q', z) !== -1
+          ? { kind: 'reproduces' as const }
+          : { kind: 'differs' as const }
       },
     }
     const first = await ddmin(req)
@@ -176,7 +222,12 @@ describe('ddmin', () => {
     const result = await ddmin({
       items: [...'abcdefgh'],
       key: c => c.join(''),
-      test: async c => (++calls > 3 ? { kind: 'halt', reason: 'budget_exhausted' } : c.includes('h') ? { kind: 'reproduces' } : { kind: 'differs' }),
+      test: async c =>
+        ++calls > 3
+          ? { kind: 'halt', reason: 'budget_exhausted' }
+          : c.includes('h')
+            ? { kind: 'reproduces' }
+            : { kind: 'differs' },
     })
     assert.equal(result.kind, 'halted')
     assert.deepEqual(result.items, [...'efgh'])
@@ -185,15 +236,26 @@ describe('ddmin', () => {
 
 describe('target-load policy', () => {
   test('429 halves the pacing rate and honours Retry-After before the next send', async () => {
-    const v = virtualPorts((req, i) => (i === 1 || i === 2 ? json(429, { error: 'slow down' }, { 'retry-after': '2' }) : boundaryTarget(req)))
-    const result = await exploreGrammar(baseRequest({ budget: { exploreSends: 12, compactSends: 0, maxDerivationDepth: 6 } }), v.ports)
+    const v = virtualPorts((req, i) =>
+      i === 1 || i === 2
+        ? json(429, { error: 'slow down' }, { 'retry-after': '2' })
+        : boundaryTarget(req),
+    )
+    const result = await exploreGrammar(
+      baseRequest({ budget: { exploreSends: 12, compactSends: 0, maxDerivationDepth: 6 } }),
+      v.ports,
+    )
     assert.equal(result.kind, 'explored')
     if (result.kind !== 'explored') return
     assert.equal(result.telemetry.throttled, 2)
     assert.ok(result.telemetry.finalRps < 100, `rps ${result.telemetry.finalRps} never paced`)
     assert.ok(v.sends[2]!.at - v.sends[1]!.at >= 2000)
     assert.ok(v.sends[3]!.at - v.sends[2]!.at >= 2000)
-    assert.equal(v.sends[2]!.req.path, v.sends[1]!.req.path, 'a throttled input is retried, not dropped')
+    assert.equal(
+      v.sends[2]!.req.path,
+      v.sends[1]!.req.path,
+      'a throttled input is retried, not dropped',
+    )
     assert.ok(v.sends.length <= 12)
   })
 
@@ -202,7 +264,11 @@ describe('target-load policy', () => {
     const result = await exploreGrammar(baseRequest(), v.ports)
     assert.deepEqual(result, {
       kind: 'halted_before_baseline',
-      reason: { kind: 'origin_circuit_open', consecutiveFailures: TARGET_LOAD_POLICY_DEFAULTS.circuit5xxThreshold, lastStatus: 503 },
+      reason: {
+        kind: 'origin_circuit_open',
+        consecutiveFailures: TARGET_LOAD_POLICY_DEFAULTS.circuit5xxThreshold,
+        lastStatus: 503,
+      },
     })
     assert.equal(v.sends.length, TARGET_LOAD_POLICY_DEFAULTS.circuit5xxThreshold)
     assert.deepEqual(v.sleeps, [1000, 2000, 4000, 8000])
@@ -224,7 +290,10 @@ describe('target-load policy', () => {
   test('a finite language spends the budget on repeats instead of spinning', async () => {
     const v = virtualPorts(boundaryTarget)
     const result = await exploreGrammar(
-      baseRequest({ grammar: { start: '<s>', rules: { '<s>': ['x', 'y'] } }, budget: { exploreSends: 50, compactSends: 0, maxDerivationDepth: 2 } }),
+      baseRequest({
+        grammar: { start: '<s>', rules: { '<s>': ['x', 'y'] } },
+        budget: { exploreSends: 50, compactSends: 0, maxDerivationDepth: 2 },
+      }),
       v.ports,
     )
     assert.equal(result.kind, 'explored')
@@ -295,40 +364,86 @@ const sliced = (r: BackwardSliceResult) => {
 
 describe('backward slice (multi-language)', () => {
   test('TypeScript: data + control dependences, noise excluded, one import hop resolved', async () => {
-    const r = sliced(await backwardSlice({ file: join(scratch, 'handler.ts'), line: 10, criterion: { kind: 'line_uses' } }))
+    const r = sliced(
+      await backwardSlice({
+        file: join(scratch, 'handler.ts'),
+        line: 10,
+        criterion: { kind: 'line_uses' },
+      }),
+    )
     assert.deepEqual(r.lines, [1, 2, 3, 5, 7, 8, 9, 10])
     assert.equal(r.imports.length, 1)
     assert.equal(r.imports[0]!.symbol, 'normalize')
     assert.equal(r.imports[0]!.resolvedFile, join(scratch, 'helpers.ts'))
-    assert.deepEqual(r.imports[0]!.definitions.map(d => d.startLine), [1])
+    assert.deepEqual(
+      r.imports[0]!.definitions.map(d => d.startLine),
+      [1],
+    )
     assert.match(r.text, /^1:import/)
     assert.ok(r.text.includes('\n--\n'))
   })
 
   test('Python: --symbol narrows the criterion; loop binding and condition are followed', async () => {
-    const r = sliced(await backwardSlice({ file: join(scratch, 'view.py'), line: 7, criterion: { kind: 'symbol', name: 'q' } }))
+    const r = sliced(
+      await backwardSlice({
+        file: join(scratch, 'view.py'),
+        line: 7,
+        criterion: { kind: 'symbol', name: 'q' },
+      }),
+    )
     assert.deepEqual(r.lines, [1, 3, 5, 6, 7])
-    const all = sliced(await backwardSlice({ file: join(scratch, 'view.py'), line: 7, criterion: { kind: 'line_uses' } }))
+    const all = sliced(
+      await backwardSlice({
+        file: join(scratch, 'view.py'),
+        line: 7,
+        criterion: { kind: 'line_uses' },
+      }),
+    )
     assert.deepEqual(all.lines, [1, 2, 3, 4, 5, 6, 7])
   })
 
   test('Go: short var declarations and if-conditions', async () => {
-    const r = sliced(await backwardSlice({ file: join(scratch, 'handle.go'), line: 9, criterion: { kind: 'line_uses' } }))
+    const r = sliced(
+      await backwardSlice({
+        file: join(scratch, 'handle.go'),
+        line: 9,
+        criterion: { kind: 'line_uses' },
+      }),
+    )
     assert.deepEqual(r.lines, [3, 5, 7, 8, 9])
     assert.ok(r.unresolvedSymbols.includes('db'))
   })
 
   test('Java: local variable declarators', async () => {
-    const r = sliced(await backwardSlice({ file: join(scratch, 'Handler.java'), line: 7, criterion: { kind: 'line_uses' } }))
+    const r = sliced(
+      await backwardSlice({
+        file: join(scratch, 'Handler.java'),
+        line: 7,
+        criterion: { kind: 'line_uses' },
+      }),
+    )
     assert.deepEqual(r.lines, [1, 2, 4, 6, 7])
   })
 
   test('fails closed on unsupported languages and out-of-range lines', async () => {
     writeFileSync(join(scratch, 'notes.txt'), 'plain\n')
-    const unsupported = await backwardSlice({ file: join(scratch, 'notes.txt'), line: 1, criterion: { kind: 'line_uses' } })
+    const unsupported = await backwardSlice({
+      file: join(scratch, 'notes.txt'),
+      line: 1,
+      criterion: { kind: 'line_uses' },
+    })
     assert.equal(unsupported.kind, 'unsupported_language')
-    const outOfRange = await backwardSlice({ file: join(scratch, 'view.py'), line: 99, criterion: { kind: 'line_uses' } })
-    assert.deepEqual(outOfRange, { kind: 'line_out_of_range', file: join(scratch, 'view.py'), line: 99, lineCount: 7 })
+    const outOfRange = await backwardSlice({
+      file: join(scratch, 'view.py'),
+      line: 99,
+      criterion: { kind: 'line_uses' },
+    })
+    assert.deepEqual(outOfRange, {
+      kind: 'line_out_of_range',
+      file: join(scratch, 'view.py'),
+      line: 99,
+      lineCount: 7,
+    })
   })
 })
 
@@ -336,17 +451,40 @@ describe('real-process CLIs', () => {
   test('kovo-slice --help, a sample fixture run, and a fail-closed exit', async () => {
     const help = await run(process.execPath, [join(ROOT, 'scripts/kovo-slice.mts'), '--help'])
     assert.match(help.stdout, /--file <path>/)
-    const out = await run(process.execPath, [join(ROOT, 'scripts/kovo-slice.mts'), '--file', join(scratch, 'handle.go'), '--line', '9'])
+    const out = await run(process.execPath, [
+      join(ROOT, 'scripts/kovo-slice.mts'),
+      '--file',
+      join(scratch, 'handle.go'),
+      '--line',
+      '9',
+    ])
     assert.match(out.stdout, /^3:func Handle/)
     assert.match(out.stdout, /8:\t\tq := /)
     assert.doesNotMatch(out.stdout, /noise/)
-    const asJson = await run(process.execPath, [join(ROOT, 'scripts/kovo-slice.mts'), '--file', join(scratch, 'handle.go'), '--line', '9', '--json'])
+    const asJson = await run(process.execPath, [
+      join(ROOT, 'scripts/kovo-slice.mts'),
+      '--file',
+      join(scratch, 'handle.go'),
+      '--line',
+      '9',
+      '--json',
+    ])
     assert.deepEqual(JSON.parse(asJson.stdout).lines, [3, 5, 7, 8, 9])
     await assert.rejects(
-      run(process.execPath, [join(ROOT, 'scripts/kovo-slice.mts'), '--file', join(scratch, 'notes.txt'), '--line', '1']),
-      (err: { code?: number; stderr?: string }) => err.code === 1 && /unsupported extension/.test(err.stderr ?? ''),
+      run(process.execPath, [
+        join(ROOT, 'scripts/kovo-slice.mts'),
+        '--file',
+        join(scratch, 'notes.txt'),
+        '--line',
+        '1',
+      ]),
+      (err: { code?: number; stderr?: string }) =>
+        err.code === 1 && /unsupported extension/.test(err.stderr ?? ''),
     )
-    await assert.rejects(run(process.execPath, [join(ROOT, 'scripts/kovo-slice.mts'), '--line', '1']), (err: { code?: number }) => err.code === 2)
+    await assert.rejects(
+      run(process.execPath, [join(ROOT, 'scripts/kovo-slice.mts'), '--line', '1']),
+      (err: { code?: number }) => err.code === 2,
+    )
   })
 
   test('kovo-explore-grammar explores a loopback target over real HTTP', async () => {
@@ -356,28 +494,46 @@ describe('real-process CLIs', () => {
         res.writeHead(500, { 'content-type': 'text/plain' }).end('internal failure at stage 7\n')
         return
       }
-      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ items: [], q }))
+      res
+        .writeHead(200, { 'content-type': 'application/json' })
+        .end(JSON.stringify({ items: [], q }))
     })
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
     try {
       const port = (server.address() as { port: number }).port
       const spec = join(scratch, 'spec.json')
-      writeFileSync(spec, JSON.stringify({
-        request: { method: 'GET', path: '/items?q=a' },
-        slot: 'query.q',
-        grammar: { start: '<s>', rules: { '<s>': ['<c><c><c><c>'], '<c>': ['a', 'b', 'c', '~'] } },
-        seed: 3,
-        rps: 200,
-        budget: { exploreSends: 30, compactSends: 30, maxDerivationDepth: 3 },
-      }))
-      const out = await run(process.execPath, [join(ROOT, 'scripts/kovo-explore-grammar.mts'), '--spec', spec, '--base-url', `http://127.0.0.1:${port}`])
+      writeFileSync(
+        spec,
+        JSON.stringify({
+          request: { method: 'GET', path: '/items?q=a' },
+          slot: 'query.q',
+          grammar: {
+            start: '<s>',
+            rules: { '<s>': ['<c><c><c><c>'], '<c>': ['a', 'b', 'c', '~'] },
+          },
+          seed: 3,
+          rps: 200,
+          budget: { exploreSends: 30, compactSends: 30, maxDerivationDepth: 3 },
+        }),
+      )
+      const out = await run(process.execPath, [
+        join(ROOT, 'scripts/kovo-explore-grammar.mts'),
+        '--spec',
+        spec,
+        '--base-url',
+        `http://127.0.0.1:${port}`,
+      ])
       const result = JSON.parse(out.stdout)
       assert.equal(result.kind, 'explored')
       assert.equal(result.baseline.status, 200)
-      assert.deepEqual(result.frontier.map((w: { fingerprint: { status: number } }) => w.fingerprint.status), [500])
+      assert.deepEqual(
+        result.frontier.map((w: { fingerprint: { status: number } }) => w.fingerprint.status),
+        [500],
+      )
       assert.equal(result.frontier[0].compaction.input, '~')
       assert.ok(result.telemetry.sends <= 60)
     } finally {
+      server.closeAllConnections()
       await new Promise<void>(resolve => server.close(() => resolve()))
     }
   })

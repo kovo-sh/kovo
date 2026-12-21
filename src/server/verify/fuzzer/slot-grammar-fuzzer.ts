@@ -44,7 +44,9 @@ export interface CfgGrammar {
   readonly rules: Readonly<Record<string, readonly string[]>>
 }
 
-type GrammarSymbol = { readonly kind: 'terminal'; readonly text: string } | { readonly kind: 'nonterminal'; readonly name: string }
+type GrammarSymbol =
+  | { readonly kind: 'terminal'; readonly text: string }
+  | { readonly kind: 'nonterminal'; readonly name: string }
 
 interface CompiledGrammar {
   readonly start: string
@@ -85,13 +87,20 @@ function parseExpansion(text: string, defined: ReadonlyMap<string, unknown>): Gr
 export function compileGrammar(
   grammar: CfgGrammar,
   maxDerivationDepth: number,
-): { readonly kind: 'ok'; readonly grammar: CompiledGrammar } | { readonly kind: 'rejected'; readonly reason: GrammarRejection } {
+):
+  | { readonly kind: 'ok'; readonly grammar: CompiledGrammar }
+  | { readonly kind: 'rejected'; readonly reason: GrammarRejection } {
   const raw = new Map(Object.entries(grammar.rules))
-  if (!raw.has(grammar.start)) return { kind: 'rejected', reason: { kind: 'undefined_start', start: grammar.start } }
+  if (!raw.has(grammar.start))
+    return { kind: 'rejected', reason: { kind: 'undefined_start', start: grammar.start } }
   const rules = new Map<string, GrammarSymbol[][]>()
   for (const [name, expansions] of raw) {
-    if (expansions.length === 0) return { kind: 'rejected', reason: { kind: 'empty_rule', rule: name } }
-    rules.set(name, expansions.map(e => parseExpansion(e, raw)))
+    if (expansions.length === 0)
+      return { kind: 'rejected', reason: { kind: 'empty_rule', rule: name } }
+    rules.set(
+      name,
+      expansions.map(e => parseExpansion(e, raw)),
+    )
   }
   const minDepth = new Map<string, number>()
   for (let changed = true; changed;) {
@@ -113,9 +122,11 @@ export function compileGrammar(
     }
   }
   const stuck = [...rules.keys()].filter(r => !minDepth.has(r)).sort()
-  if (stuck.length > 0) return { kind: 'rejected', reason: { kind: 'non_terminating', rules: stuck } }
+  if (stuck.length > 0)
+    return { kind: 'rejected', reason: { kind: 'non_terminating', rules: stuck } }
   const minimum = minDepth.get(grammar.start)!
-  if (maxDerivationDepth < minimum) return { kind: 'rejected', reason: { kind: 'depth_below_minimum', minimum } }
+  if (maxDerivationDepth < minimum)
+    return { kind: 'rejected', reason: { kind: 'depth_below_minimum', minimum } }
   return { kind: 'ok', grammar: { start: grammar.start, rules, minDepth } }
 }
 
@@ -145,7 +156,8 @@ const pick = <T>(rng: Rng, items: readonly T[]): T => items[Math.floor(rng.next(
 
 function expansionDepth(g: CompiledGrammar, symbols: readonly GrammarSymbol[]): number {
   let depth = 1
-  for (const s of symbols) if (s.kind === 'nonterminal') depth = Math.max(depth, g.minDepth.get(s.name)! + 1)
+  for (const s of symbols)
+    if (s.kind === 'nonterminal') depth = Math.max(depth, g.minDepth.get(s.name)! + 1)
   return depth
 }
 
@@ -155,7 +167,9 @@ function derive(g: CompiledGrammar, rule: string, remaining: number, rng: Rng): 
   const symbols = pick(rng, viable)
   return {
     rule,
-    children: symbols.map(s => (s.kind === 'terminal' ? s.text : derive(g, s.name, remaining - 1, rng))),
+    children: symbols.map(s =>
+      s.kind === 'terminal' ? s.text : derive(g, s.name, remaining - 1, rng),
+    ),
   }
 }
 
@@ -164,7 +178,12 @@ function derivationText(node: DerivationNode): string {
 }
 
 /** Grammar-aware mutation: regenerate one uniformly chosen subtree from its own rule at its own depth. */
-function mutate(g: CompiledGrammar, root: DerivationNode, maxDepth: number, rng: Rng): DerivationNode {
+function mutate(
+  g: CompiledGrammar,
+  root: DerivationNode,
+  maxDepth: number,
+  rng: Rng,
+): DerivationNode {
   const sites: { readonly node: DerivationNode; readonly depth: number }[] = []
   const collect = (node: DerivationNode, depth: number): void => {
     sites.push({ node, depth })
@@ -176,7 +195,10 @@ function mutate(g: CompiledGrammar, root: DerivationNode, maxDepth: number, rng:
   const rebuild = (node: DerivationNode): DerivationNode =>
     node === site.node
       ? replacement
-      : { rule: node.rule, children: node.children.map(c => (typeof c === 'string' ? c : rebuild(c))) }
+      : {
+          rule: node.rule,
+          children: node.children.map(c => (typeof c === 'string' ? c : rebuild(c))),
+        }
   return rebuild(root)
 }
 
@@ -203,7 +225,8 @@ export interface ResponseFingerprint {
   readonly serverLog: string
 }
 
-const shortHash = (text: string): string => createHash('sha256').update(text).digest('hex').slice(0, 12)
+const shortHash = (text: string): string =>
+  createHash('sha256').update(text).digest('hex').slice(0, 12)
 
 /** Collapse every ASCII digit run to one `0` so ids, counters and timestamps never mint a new fingerprint. */
 function collapseDigits(text: string): string {
@@ -221,7 +244,9 @@ function jsonShape(value: unknown): string {
   if (value === null) return 'null'
   if (Array.isArray(value)) return `[${[...new Set(value.map(jsonShape))].sort().join('|')}]`
   if (typeof value === 'object') {
-    const entries = Object.entries(value as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    const entries = Object.entries(value as Record<string, unknown>).sort(([a], [b]) =>
+      a < b ? -1 : a > b ? 1 : 0,
+    )
     return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${jsonShape(v)}`).join(',')}}`
   }
   return typeof value
@@ -250,17 +275,33 @@ function neutralizeReflection(body: string, reflected: string): string {
  * non-empty body line of an error answer, and the distinct server-log delta lines — all digit-collapsed and with
  * reflections of the sent input removed.
  */
-export function fingerprint(observation: FuzzObservation, reflectedInput: string): ResponseFingerprint {
+export function fingerprint(
+  observation: FuzzObservation,
+  reflectedInput: string,
+): ResponseFingerprint {
   const body = neutralizeReflection(observation.body, reflectedInput)
   const bodyShape = bodyShapeOf(body)
   const lengthClass = Math.floor(Math.log2(body.length + 1))
-  const firstLine = body.split('\n').map(l => l.trim()).find(l => l !== '') ?? ''
+  const firstLine =
+    body
+      .split('\n')
+      .map(l => l.trim())
+      .find(l => l !== '') ?? ''
   const errorLine = observation.status >= 400 ? shortHash(collapseDigits(firstLine)) : 'none'
-  const serverLog = observation.serverLog.kind === 'unobserved'
-    ? 'unobserved'
-    : shortHash([...new Set(observation.serverLog.lines.map(l => collapseDigits(neutralizeReflection(l, reflectedInput))))]
-      .sort()
-      .join('\n'))
+  const serverLog =
+    observation.serverLog.kind === 'unobserved'
+      ? 'unobserved'
+      : shortHash(
+          [
+            ...new Set(
+              observation.serverLog.lines.map(l =>
+                collapseDigits(neutralizeReflection(l, reflectedInput)),
+              ),
+            ),
+          ]
+            .sort()
+            .join('\n'),
+        )
   const key = `${observation.status}|${bodyShape}|L${lengthClass}|E${errorLine}|G${serverLog}`
   return { key, status: observation.status, bodyShape, lengthClass, errorLine, serverLog }
 }
@@ -288,13 +329,21 @@ export interface ExploreGrammarRequest {
    * per derivation that repeats an already-sent input or cannot be encoded into the slot (so a finite language
    * terminates). `compactSends`: wire sends shared by every witness's ddmin compaction.
    */
-  readonly budget: { readonly exploreSends: number; readonly compactSends: number; readonly maxDerivationDepth: number }
+  readonly budget: {
+    readonly exploreSends: number
+    readonly compactSends: number
+    readonly maxDerivationDepth: number
+  }
   readonly signal: AbortSignal
 }
 
 export type ExploreHaltReason =
   | { readonly kind: 'aborted' }
-  | { readonly kind: 'origin_circuit_open'; readonly consecutiveFailures: number; readonly lastStatus: number }
+  | {
+      readonly kind: 'origin_circuit_open'
+      readonly consecutiveFailures: number
+      readonly lastStatus: number
+    }
   | { readonly kind: 'transport_error'; readonly message: string }
 
 export type ExploreRejection =
@@ -304,7 +353,12 @@ export type ExploreRejection =
 export type WitnessCompaction =
   | { readonly kind: 'minimal'; readonly input: string; readonly sends: number }
   | { readonly kind: 'budget_exhausted'; readonly input: string; readonly sends: number }
-  | { readonly kind: 'halted'; readonly input: string; readonly sends: number; readonly reason: ExploreHaltReason }
+  | {
+      readonly kind: 'halted'
+      readonly input: string
+      readonly sends: number
+      readonly reason: ExploreHaltReason
+    }
 
 export interface FrontierWitness {
   readonly fingerprint: ResponseFingerprint
@@ -328,14 +382,19 @@ export interface ExploreTelemetry {
 export type ExploreGrammarResult =
   | { readonly kind: 'rejected'; readonly reason: ExploreRejection }
   | {
-    readonly kind: 'explored'
-    /** `budget_spent` = exploration ran its full send budget; `halted` = stopped early (see reason). */
-    readonly outcome: { readonly kind: 'budget_spent' } | { readonly kind: 'halted'; readonly reason: ExploreHaltReason }
-    readonly baseline: ResponseFingerprint
-    readonly frontier: readonly FrontierWitness[]
-    readonly telemetry: ExploreTelemetry
-  }
-  | { readonly kind: 'halted_before_baseline'; readonly reason: ExploreHaltReason | { readonly kind: 'budget_exhausted' } }
+      readonly kind: 'explored'
+      /** `budget_spent` = exploration ran its full send budget; `halted` = stopped early (see reason). */
+      readonly outcome:
+        | { readonly kind: 'budget_spent' }
+        | { readonly kind: 'halted'; readonly reason: ExploreHaltReason }
+      readonly baseline: ResponseFingerprint
+      readonly frontier: readonly FrontierWitness[]
+      readonly telemetry: ExploreTelemetry
+    }
+  | {
+      readonly kind: 'halted_before_baseline'
+      readonly reason: ExploreHaltReason | { readonly kind: 'budget_exhausted' }
+    }
 
 type SendResult =
   | { readonly kind: 'observed'; readonly observation: FuzzObservation }
@@ -344,7 +403,8 @@ type SendResult =
 
 /** Preserve the original scalar type when the derived text round-trips into it; otherwise send the text. */
 function coerceToSlotType(original: SlotValue | undefined, text: string): SlotValue {
-  if (typeof original === 'number' && text.trim() !== '' && Number.isFinite(Number(text))) return Number(text)
+  if (typeof original === 'number' && text.trim() !== '' && Number.isFinite(Number(text)))
+    return Number(text)
   if (typeof original === 'boolean' && (text === 'true' || text === 'false')) return text === 'true'
   return text
 }
@@ -358,17 +418,23 @@ function coerceToSlotType(original: SlotValue | undefined, text: string): SlotVa
  */
 function createPacedSender(ports: FuzzPorts, configuredRps: number, signal: AbortSignal) {
   const d = TARGET_LOAD_POLICY_DEFAULTS
-  const probeInducedThreshold = Math.max(d.minProbeInduced5xxThreshold, d.circuit5xxThreshold * d.probeInduced5xxThresholdMultiplier)
+  const probeInducedThreshold = Math.max(
+    d.minProbeInduced5xxThreshold,
+    d.circuit5xxThreshold * d.probeInduced5xxThresholdMultiplier,
+  )
   let adaptiveRps = configuredRps
   let lastStepAt = ports.now()
   let nextSendAt = ports.now()
   let echoCredit = 0
-  let backoffMs = d.circuitBackoffBaseMs
+  let backoffMs: number = d.circuitBackoffBaseMs
   let consecutiveServerFailures = 0
   let consecutiveProbeInduced = 0
   const telemetry = { sends: 0, throttled: 0, retriedServerErrors: 0 }
 
-  const send = async (request: WireEnvelopeOutput, budget: { remaining: number }): Promise<SendResult> => {
+  const send = async (
+    request: WireEnvelopeOutput,
+    budget: { remaining: number },
+  ): Promise<SendResult> => {
     for (;;) {
       if (signal.aborted) return { kind: 'halted', reason: { kind: 'aborted' } }
       if (budget.remaining <= 0) return { kind: 'budget_exhausted' }
@@ -382,11 +448,20 @@ function createPacedSender(ports: FuzzPorts, configuredRps: number, signal: Abor
         observation = await ports.send(request, signal)
       } catch (err) {
         if (signal.aborted) return { kind: 'halted', reason: { kind: 'aborted' } }
-        return { kind: 'halted', reason: { kind: 'transport_error', message: err instanceof Error ? err.message : String(err) } }
+        return {
+          kind: 'halted',
+          reason: {
+            kind: 'transport_error',
+            message: err instanceof Error ? err.message : String(err),
+          },
+        }
       }
       const now = ports.now()
       nextSendAt = now + 1000 / adaptiveRps
-      const declared = parseRateLimitHeaders(Object.fromEntries(observation.headers) satisfies IncomingHttpHeaders, now)
+      const declared = parseRateLimitHeaders(
+        Object.fromEntries(observation.headers) satisfies IncomingHttpHeaders,
+        now,
+      )
       const statusClass = classifyTargetLoadStatus(observation.status)
       switch (statusClass) {
         case 'throttled': {
@@ -397,25 +472,48 @@ function createPacedSender(ports: FuzzPorts, configuredRps: number, signal: Abor
             adaptiveRps = Math.max(1, adaptiveRps / 2)
             lastStepAt = now
           }
-          nextSendAt = now + Math.max(1000 / adaptiveRps, resolveThrottleCooldownMs({ backoffMs, declaredResetSec: declared.resetSec }))
+          nextSendAt =
+            now +
+            Math.max(
+              1000 / adaptiveRps,
+              resolveThrottleCooldownMs({ backoffMs, declaredResetSec: declared.resetSec }),
+            )
           backoffMs = Math.min(d.circuitBackoffMaxMs, backoffMs * 2)
           continue
         }
         case 'origin_down':
         case 'transient': {
-          if (statusClass === 'transient' && PROBE_INDUCED_EXEMPT_HTTP_STATUSES.has(observation.status)) {
+          if (
+            statusClass === 'transient' &&
+            PROBE_INDUCED_EXEMPT_HTTP_STATUSES.has(observation.status)
+          ) {
             consecutiveProbeInduced += 1
             if (consecutiveProbeInduced >= probeInducedThreshold) {
-              return { kind: 'halted', reason: { kind: 'origin_circuit_open', consecutiveFailures: consecutiveProbeInduced, lastStatus: observation.status } }
+              return {
+                kind: 'halted',
+                reason: {
+                  kind: 'origin_circuit_open',
+                  consecutiveFailures: consecutiveProbeInduced,
+                  lastStatus: observation.status,
+                },
+              }
             }
             return { kind: 'observed', observation }
           }
           consecutiveServerFailures += 1
           if (consecutiveServerFailures >= d.circuit5xxThreshold) {
-            return { kind: 'halted', reason: { kind: 'origin_circuit_open', consecutiveFailures: consecutiveServerFailures, lastStatus: observation.status } }
+            return {
+              kind: 'halted',
+              reason: {
+                kind: 'origin_circuit_open',
+                consecutiveFailures: consecutiveServerFailures,
+                lastStatus: observation.status,
+              },
+            }
           }
           telemetry.retriedServerErrors += 1
-          nextSendAt = now + resolveThrottleCooldownMs({ backoffMs, declaredResetSec: declared.resetSec })
+          nextSendAt =
+            now + resolveThrottleCooldownMs({ backoffMs, declaredResetSec: declared.resetSec })
           backoffMs = Math.min(d.circuitBackoffMaxMs, backoffMs * 2)
           continue
         }
@@ -424,14 +522,22 @@ function createPacedSender(ports: FuzzPorts, configuredRps: number, signal: Abor
           consecutiveServerFailures = 0
           consecutiveProbeInduced = 0
           backoffMs = d.circuitBackoffBaseMs
-          const recovered = stepThrottleRecovery({ adaptiveRps, configuredRps, lastStepAt, now, declaredPolicy: declared.policy })
+          const recovered = stepThrottleRecovery({
+            adaptiveRps,
+            configuredRps,
+            lastStepAt,
+            now,
+            declaredPolicy: declared.policy,
+          })
           adaptiveRps = recovered.adaptiveRps ?? configuredRps
           lastStepAt = recovered.stepAt
           return { kind: 'observed', observation }
         }
         default: {
           const never: never = statusClass
-          throw new Error(`slot-grammar-fuzzer: unhandled target-load status class ${String(never)}`)
+          throw new Error(
+            `slot-grammar-fuzzer: unhandled target-load status class ${String(never)}`,
+          )
         }
       }
     }
@@ -440,19 +546,31 @@ function createPacedSender(ports: FuzzPorts, configuredRps: number, signal: Abor
 }
 
 /** Run one budgeted, seeded grammar exploration over `request.slot`. */
-export async function exploreGrammar(request: ExploreGrammarRequest, ports: FuzzPorts): Promise<ExploreGrammarResult> {
+export async function exploreGrammar(
+  request: ExploreGrammarRequest,
+  ports: FuzzPorts,
+): Promise<ExploreGrammarResult> {
   const compiled = compileGrammar(request.grammar, request.budget.maxDerivationDepth)
-  if (compiled.kind === 'rejected') return { kind: 'rejected', reason: { kind: 'grammar', reason: compiled.reason } }
+  if (compiled.kind === 'rejected')
+    return { kind: 'rejected', reason: { kind: 'grammar', reason: compiled.reason } }
   const g = compiled.grammar
   const tree: SlotTree = decodeWireEnvelope(request.envelope)
   const slotNode = tree.nodes.get(request.slot)
   if (slotNode === undefined || slotNode.kind !== 'scalar' || !slotNode.mutable) {
     const known = tree.leaves.filter(l => l.mutable && l.kind === 'scalar').map(l => l.path)
-    return { kind: 'rejected', reason: { kind: 'slot', message: `slot "${request.slot}" is not a mutable scalar slot; mutable slots: ${JSON.stringify(known)}` } }
+    return {
+      kind: 'rejected',
+      reason: {
+        kind: 'slot',
+        message: `slot "${request.slot}" is not a mutable scalar slot; mutable slots: ${JSON.stringify(known)}`,
+      },
+    }
   }
   const requestFor = (text: string): WireEnvelopeOutput | { readonly error: string } => {
     try {
-      return encodeWireEnvelope(patchWireSlot(tree, request.slot, coerceToSlotType(slotNode.value, text)))
+      return encodeWireEnvelope(
+        patchWireSlot(tree, request.slot, coerceToSlotType(slotNode.value, text)),
+      )
     } catch (err) {
       return { error: err instanceof Error ? err.message : String(err) }
     }
@@ -467,7 +585,10 @@ export async function exploreGrammar(request: ExploreGrammarRequest, ports: Fuzz
 
   const baselineSend = await sender.send(encodeWireEnvelope(tree), exploreBudget)
   if (baselineSend.kind !== 'observed') {
-    return { kind: 'halted_before_baseline', reason: baselineSend.kind === 'halted' ? baselineSend.reason : { kind: 'budget_exhausted' } }
+    return {
+      kind: 'halted_before_baseline',
+      reason: baselineSend.kind === 'halted' ? baselineSend.reason : { kind: 'budget_exhausted' },
+    }
   }
   const baseline = fingerprint(baselineSend.observation, '')
   const seen = new Set<string>([baseline.key])
@@ -477,12 +598,15 @@ export async function exploreGrammar(request: ExploreGrammarRequest, ports: Fuzz
   let derivations = 0
   let duplicateDerivations = 0
   let unencodableDerivations = 0
-  let outcome: { readonly kind: 'budget_spent' } | { readonly kind: 'halted'; readonly reason: ExploreHaltReason } = { kind: 'budget_spent' }
+  let outcome:
+    | { readonly kind: 'budget_spent' }
+    | { readonly kind: 'halted'; readonly reason: ExploreHaltReason } = { kind: 'budget_spent' }
 
   explore: while (exploreBudget.remaining > 0) {
-    const node = corpus.length > 0 && rng.next() < 0.5
-      ? mutate(g, pick(rng, corpus), request.budget.maxDerivationDepth, rng)
-      : derive(g, g.start, request.budget.maxDerivationDepth, rng)
+    const node =
+      corpus.length > 0 && rng.next() < 0.5
+        ? mutate(g, pick(rng, corpus), request.budget.maxDerivationDepth, rng)
+        : derive(g, g.start, request.budget.maxDerivationDepth, rng)
     derivations += 1
     const text = derivationText(node)
     if (tried.has(text)) {
@@ -526,7 +650,8 @@ export async function exploreGrammar(request: ExploreGrammarRequest, ports: Fuzz
     const compaction = await compactWitness(witness, requestFor, sender.send, compactBudget)
     const wire = requestFor(compaction.input)
     // ddmin only keeps candidates that were sent (hence encodable) or the encodable derived input itself.
-    if ('error' in wire) throw new Error(`slot-grammar-fuzzer: compacted witness no longer encodes: ${wire.error}`)
+    if ('error' in wire)
+      throw new Error(`slot-grammar-fuzzer: compacted witness no longer encodes: ${wire.error}`)
     frontier.push({ ...witness, compaction, request: wire })
   }
   return {
@@ -534,7 +659,13 @@ export async function exploreGrammar(request: ExploreGrammarRequest, ports: Fuzz
     outcome,
     baseline,
     frontier,
-    telemetry: { ...sender.telemetry, derivations, duplicateDerivations, unencodableDerivations, finalRps: sender.rps() },
+    telemetry: {
+      ...sender.telemetry,
+      derivations,
+      duplicateDerivations,
+      unencodableDerivations,
+      finalRps: sender.rps(),
+    },
   }
 }
 
@@ -566,7 +697,9 @@ async function compactWitness(
           haltReason = sent.reason
           return { kind: 'halt', reason: sent.reason.kind }
         case 'observed':
-          return fingerprint(sent.observation, text).key === witness.fingerprint.key ? { kind: 'reproduces' } : { kind: 'differs' }
+          return fingerprint(sent.observation, text).key === witness.fingerprint.key
+            ? { kind: 'reproduces' }
+            : { kind: 'differs' }
         default: {
           const never: never = sent
           throw new Error(`slot-grammar-fuzzer: unhandled send result ${JSON.stringify(never)}`)
