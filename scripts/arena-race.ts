@@ -599,7 +599,8 @@ async function runStep(
     interrupted: () => raceStop.interrupted(),
   }
   const outPath = `/tmp/kovo-arena-${process.pid}-${safeSegment(step.engineId)}-${safeSegment(step.target)}.json`
-  const via = (argv: readonly string[]): string[] => (node === null ? [...argv] : sshArgv(node, argv))
+  const via = (argv: readonly string[]): string[] =>
+    node === null ? [...argv] : sshArgv(node, argv)
   let stopped = false
   try {
     const run = await runArenaChild(via([...step.benchCmd!, '--out', outPath]), {

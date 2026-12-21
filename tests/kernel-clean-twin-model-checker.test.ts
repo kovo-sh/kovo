@@ -107,10 +107,17 @@ describe('causal role moves without a sealed rank are unrealized, never identity
       const base = baselineCellOf(subject)
       const editor = realizeCell(subject, base, { ...base, role: 'editor' })
       assert.equal(editor.kind, 'unrealized', `${seed}: role=editor realized as identity`)
-      const bare = { ...subject, snapshot: stripPeerRole((subject as { snapshot: unknown }).snapshot) }
+      const bare = {
+        ...subject,
+        snapshot: stripPeerRole((subject as { snapshot: unknown }).snapshot),
+      }
       const cross = { ...base, tenant: 'cross_tenant' as const }
       const admin = realizeCell(bare as typeof subject, cross, { ...cross, role: 'admin' })
-      assert.equal(admin.kind, 'unrealized', `${seed}: cross-tenant role=admin realized as identity`)
+      assert.equal(
+        admin.kind,
+        'unrealized',
+        `${seed}: cross-tenant role=admin realized as identity`,
+      )
     }
   })
 })

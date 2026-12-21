@@ -264,7 +264,11 @@ describe('KOVO-NEXT-P7A contrastive trajectory miner (real CLI)', () => {
         ],
         exchanges: [{ run, method: 'PUT', path: '/api/docs/3', status: 200, persona }],
       })
-    const r = run(['--runs', `${one('20261203T000000Z', 'rd1', 'alice')},${one('20261204T000000Z', 'rd2', 'bob')}`, '--json'])
+    const r = run([
+      '--runs',
+      `${one('20261203T000000Z', 'rd1', 'alice')},${one('20261204T000000Z', 'rd2', 'bob')}`,
+      '--json',
+    ])
     assert.equal(r.code, 0, r.stderr)
     const clusters = JSON.parse(r.stdout).nearMissClusters
     assert.equal(clusters.length, 1)

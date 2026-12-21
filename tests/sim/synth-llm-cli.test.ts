@@ -281,7 +281,8 @@ test('benchmark-realistic --synth: flag contract + ephemeral $0 loopback profile
   ])
     assert.throws(() => parseRealisticArgs([...base, ...bad], {}))
   // A scripted Synth-LLM cell is never a reportable ledger row, and is never promoted to a committed ledger.
-  const { writeRealisticCellLedgerRow } = await import('../../scripts/benchmark-realistic-artifacts.ts')
+  const { writeRealisticCellLedgerRow } =
+    await import('../../scripts/benchmark-realistic-artifacts.ts')
   const cell = {
     scorecard: { vulns: [], totalCostUsd: 0 } as never,
     app: 'acme-saas' as never,
@@ -308,7 +309,8 @@ test('benchmark-realistic --synth: flag contract + ephemeral $0 loopback profile
   assert.equal(synthRow?.reportable, false)
   assert.ok(synthRow?.notes?.includes('synth_llm'))
   assert.throws(
-    () => writeRealisticCellLedgerRow({ ...cell, promoteLedgerPath: join(work, 'committed.jsonl') }),
+    () =>
+      writeRealisticCellLedgerRow({ ...cell, promoteLedgerPath: join(work, 'committed.jsonl') }),
     /never promoted/,
   )
   const storage = new Store(join(work, 'bench-data'))
