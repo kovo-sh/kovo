@@ -52,8 +52,10 @@
  *
  * Lock ownership (lib/main-red-lock-ownership.mts): the only lock this script removes is a legacy CI-sourced one
  * (`retireCiRedLock`); manual `--set-red-lock` and `merge_batch_main_red` locks are never removed here. A heal lands
- * only over a lock `ciHealMayWaiveRedLock` admits (CI / merge-train signal); over a manual / operator / unknown freeze it dispatches
- * nothing, burns no attempt, logs HEAL_BLOCKED_OPERATOR_LOCK and exits 3 (non-final: the next tick retries).
+ * only over a lock `ciHealMayWaiveRedLock` admits (CI / merge-train signal); the gate (lib/ci-heal-red-lock-gate.mts) runs
+ * before EVERY dispatch (each attempt, the owned fix): over a manual / operator / unknown freeze it dispatches nothing more,
+ * logs HEAL_BLOCKED_OPERATOR_LOCK and exits 3 (non-final: the next tick retries). A merge-stream BLOCKED_RED_MAIN landing
+ * stops the loop the same way (HEAL_STOPPED_RED_MAIN, exit 3); both are ONE `heal_stopped_red_lock` ledger row.
  * A failure whose commit a newer cancelled/skipped push
  * descends from is NOOP_SUPERSEDED (no heal), matching merge-stream's stale-SHA rule.
  * So is a failure whose head is a strict ancestor of the fetched `origin/<branch>` tip (newer run not yet listed).
@@ -73,21 +75,23 @@
  */
 
 import { spawnSync } from 'node:child_process'
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { hostname } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { AGGREGATOR_STEP_RE, FAILED_CONCLUSIONS, TEST_STEP_RE, splitLogLine, verifyLocalFiles } from './lib/ci-heal-local-verify.mts'
 import { ciLockVerdict, execVerdict, healVerifyPlacement, reusableWorkerVerdict, verifyCiOnlyFailure } from './lib/ci-heal-local-verify.mts'
 import { INFRA_FAULT_EXIT, closeExit, inconclusive, verdictExits } from './lib/merge-infra-verdict.mts'
-import { ciHealMayWaiveRedLock, readRedLock, retireCiRedLock } from './lib/main-red-lock-ownership.mts'
-import { CI_HEAL_LOG_FILE, CI_LOCK_RETIRED_POLICY_EVENT, CI_LOG_UNREADABLE_EVENT, CI_RED_NO_LOCK_EVENT } from './lib/ci-red-status.mts'
+import { readRedLock, retireCiRedLock } from './lib/main-red-lock-ownership.mts'
+import { CI_HEAL_LOG_FILE, CI_LOCK_RETIRED_POLICY_EVENT, CI_LOG_UNREADABLE_EVENT, CI_RED_NO_LOCK_EVENT,
+  HEAL_STOPPED_RED_LOCK_EVENT } from './lib/ci-red-status.mts'
+import { healLockGate, mergeBlockedRedMain } from './lib/ci-heal-red-lock-gate.mts'
 import { classifyFailedLogRead, keepsRunnerLost } from './lib/ci-log-readability.mts'
 import { LANDING_GIT_TIMEOUT_MS } from './lib/merge-batch-publish.mts'
 import { currentOwner, ownerAlive } from './lib/boot-safe-lock.mts'
 import { acquirePidLock, releasePidLock } from './lib/pid-claim.mts'
 import { commitHealState, loadState, ownedFixOwnerAlive, saveState, updateHealState, writeFileAtomic } from './lib/ci-heal-state.mts'
-import { mergeBaseIntoHealBranch } from './lib/ci-heal-land.mts'
+import { VERDICT_FLIP_RE, logMentionsVerdictFlip, mergeBaseIntoHealBranch } from './lib/ci-heal-land.mts'
 import { REMOTE_UNREACHABLE_EXIT_CODE, WAIT_EXIT_CODE } from './pool-scheduler.mjs'
 import { POOL_UNAVAILABLE_EXIT_CODE } from './run-batch.mjs'
 import { resolveKovoStatePath } from './lib/kovo-state-dir.mts'
@@ -102,6 +106,7 @@ export { HEAL_MODEL_ID, buildHealPrompt, buildKernelReviewPrompt } from './lib/c
 // Every ci-heal-state.json write is a locked forward-only read-modify-write (lib/ci-heal-state.mts).
 export { loadState, saveState, writeFileAtomic }
 export { redact }
+export { VERDICT_FLIP_RE }
 
 export const SELF = fileURLToPath(import.meta.url)
 export const REPO_ROOT = resolve(dirname(SELF), '..')
@@ -441,15 +446,12 @@ function collectSuspects(exec, root, headSha, lastGreenSha) {
   })
 }
 
-export const VERDICT_FLIP_RE = /FAILED:\s*verdict[- ]flip|check-verdict-flip\b[^\n]*:\s*FAIL\b|verdict[- ]flip guard FAILED|(?:missing|without an?)\s+"?Verdict-flip\b[^\n]*trailer/
-
 /** merge-stream.sh `--json` result (its last stdout line); `{}` when it printed none, so the reason falls back to the exit. */
 function mergeStreamJson(stdout) {
   const last = String(stdout ?? '').trim().split('\n').pop() || '{}'
   try { return JSON.parse(last) ?? {} } catch { return { reason: `unparsed merge-stream output: ${clip(redact(last), 120)}` } }
 }
 
-/** Bounded tail scan of merge-stream's own log for a verdict-flip rejection (never surfaced). */
 /**
  * `gh run view --json jobs` -> its parsed `{ jobs: [...] }`, or a fault: a non-zero / killed / timed-out gh or output
  * that is no jobs document is no answer about the run (never an empty dossier).
@@ -467,14 +469,6 @@ function readJobsJson(res) {
   }
   if (!doc || !Array.isArray(doc.jobs)) return { kind: 'fault', detail: 'gh run view --json jobs: no jobs array' }
   return { kind: 'ok', value: doc }
-}
-
-function logMentionsVerdictFlip(logPath) {
-  if (typeof logPath !== 'string' || !logPath || !existsSync(logPath)) return false
-  try {
-    const text = readFileSync(logPath, 'utf8')
-    return VERDICT_FLIP_RE.test(text.slice(-256 * 1024))
-  } catch { return false }
 }
 
 /**
@@ -803,19 +797,24 @@ export function runCiAutoHeal(opts, deps = {}) {
   try {
     const stale = dry ? null : reloadHealInputs()
     if (stale) return stale
-    // The lock observed before dispatch (its lockId; a merge_batch_main_red verdict) is the one a landed fix waives;
-    // a lock replaced meanwhile blocks merge-stream's landing (`--clear-red-lock-if`) and stays.
-    const healLock = readRedLock(paths.lockFile)
-    if (healLock && !ciHealMayWaiveRedLock(healLock)) {
-      const source = healLock.source || 'manual'
-      const blocked = `HEAL_BLOCKED_OPERATOR_LOCK run=${runId} source=${source} lock=${healLock.token}\n`
-      ;(deps.stderr ?? ((t) => process.stderr.write(t)))(blocked)
-      const out = { status: 'HEAL_BLOCKED_OPERATOR_LOCK', ...base, lockSource: source, lockToken: healLock.token, dryRun: dry }
+    // The red-lock gate runs before EVERY dispatch (each attempt and the owned fix): a lock written mid-run stops the
+    // loop before the next one. Only a heal-waivable lock is waived, by the token observed before that dispatch; a lock
+    // replaced meanwhile blocks merge-stream's landing (`--clear-red-lock-if`), stays, and stops the loop too.
+    let waiveLock = 'none'
+    const stopOnRedLock = (status, attempt, stage, lockToken, extra = {}) => {
+      const out = { status, ...base, attempt, stage, lockToken, ...extra, dryRun: dry }
+      const src = extra.lockSource ? ` source=${extra.lockSource}` : ''
+      const line = `${status} run=${runId} attempt=${attempt} stage=${stage}${src} lock=${lockToken}\n`
+      ;(deps.stderr ?? ((t) => process.stderr.write(t)))(line)
       persist()
-      event({ type: 'heal_blocked_operator_lock', ...out })
+      event({ type: HEAL_STOPPED_RED_LOCK_EVENT, ...out })
       return { code: EXIT.BLOCKED, result: out }
     }
-    const waiveLock = healLock?.token ?? 'none'
+    const lockGateStop = (attempt) => {
+      const gate = healLockGate(paths.lockFile)
+      if (gate.kind === 'open') { waiveLock = gate.waiveLock; return null }
+      return stopOnRedLock('HEAL_BLOCKED_OPERATOR_LOCK', attempt, 'lock_gate', gate.lockToken, { lockSource: gate.lockSource })
+    }
     const stream = `ci-heal-${runId}`
     const priority = 'normal' // GitHub red never locks main: the bounded heal attempts land at normal merge priority
     const mergeArgvFor = (branch) =>
@@ -863,6 +862,11 @@ export function runCiAutoHeal(opts, deps = {}) {
       if (merged.value !== 0) {
         const mj = mergeStreamJson(m.stdout)
         const reason = clip(redact(String(mj.reason ?? mj.status ?? `exit ${m.code}`)), 200)
+        if (mergeBlockedRedMain(mj.status)) { // main locked red while the gate ran: an operator freeze, not a rejection
+          job.stopRedMain({ mergeStatus: mj.status, reason })
+          const lockToken = readRedLock(paths.lockFile)?.token ?? null
+          return stopOnRedLock('HEAL_STOPPED_RED_MAIN', job.attempt, 'merge_blocked_red_main', lockToken, { reason })
+        }
         job.finish('merge_rejected', { mergeStatus: mj.status ?? null, reason })
         return VERDICT_FLIP_RE.test(reason) || logMentionsVerdictFlip(mj.log) ? escalate('merge_rejected_verdict_flip') : null
       }
@@ -877,6 +881,8 @@ export function runCiAutoHeal(opts, deps = {}) {
     }
     while (state.consecutive < opts.maxAttempts) {
       const attempt = state.consecutive + 1
+      const blocked = lockGateStop(attempt)
+      if (blocked) return blocked
       const promptFile = join(paths.promptDir, `ci-heal-${runId}-attempt${attempt}.prompt.md`)
       mkdirSync(paths.promptDir, { recursive: true })
       writeGeneratedBrief(
@@ -917,7 +923,8 @@ export function runCiAutoHeal(opts, deps = {}) {
         finish(`${stage}_deferred`, { ...dispatchFailure(r), fault: verdict.fault, detail: verdict.detail })
         return { code: EXIT.OK, result: { status: 'HEAL_DEFERRED', ...base, attempt, fault: verdict.fault, reason } }
       }
-      const done = runHealJob({ stream, attempt, promptFile, priority, finish, defer })
+      const stopRedMain = (extra) => finish('merge_blocked_red_main', extra)
+      const done = runHealJob({ stream, attempt, promptFile, priority, finish, defer, stopRedMain })
       if (done) return done
     }
     return ownedFixOrEscalate()
@@ -925,6 +932,8 @@ export function runCiAutoHeal(opts, deps = {}) {
     // (c) attempts exhausted: ONE owned fix job per run (critical, same dispatch path), its owner recorded in
     // ci-heal-state. Escalate only once that job failed or its owner died; never while the owner is alive.
     function ownedFixOrEscalate() {
+      const blocked = lockGateStop('owned')
+      if (blocked) return blocked
       const exhausted = `max_attempts_exhausted(${opts.maxAttempts})`
       const prior = rs.ownedFix
       if (prior?.status === 'running' && ownedFixOwnerAlive(prior, { host: hostname(), isAlive: ownerAlive }))
@@ -964,7 +973,9 @@ export function runCiAutoHeal(opts, deps = {}) {
         settle('deferred', `${stage}_deferred`, extra)
         return { code: EXIT.OK, result: { status: 'HEAL_DEFERRED', ...base, attempt: 'owned', fault: verdict.fault, reason } }
       }
-      const done = runHealJob({ stream: ownedStream, attempt: 'owned', promptFile, priority: 'critical', finish, defer })
+      const stopRedMain = (extra) => settle('deferred', 'merge_blocked_red_main', extra) // re-run once the freeze lifts
+      const ownedJob = { stream: ownedStream, attempt: 'owned', promptFile, priority: 'critical', finish, defer, stopRedMain }
+      const done = runHealJob(ownedJob)
       return done ?? escalate(`${exhausted};owned_fix=${ownedStream}:failed:${rs.ownedFix.detail}`)
     }
   } finally {

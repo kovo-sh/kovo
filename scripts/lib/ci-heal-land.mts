@@ -5,6 +5,7 @@
  * attempt. A conflict between the heal's own change and the base is reported, never resolved here.
  */
 
+import { existsSync, readFileSync } from 'node:fs'
 import { childVerdict, type ChildExit, type InfraVerdict } from './merge-infra-verdict.mts'
 
 /** `childExit` is required: a killed / timed-out git (status null, `code` defaulted) must never read as an answer. */
@@ -106,4 +107,19 @@ export function mergeBaseIntoHealBranch({
   )
   if (moved.kind === 'inconclusive') return failed('update-ref', moved)
   return { kind: 'merged', from: head, to, base: baseSha }
+}
+
+/** A merge-stream rejection that names a verdict-flip guard failure (the heal escalates instead of retrying). */
+export const VERDICT_FLIP_RE =
+  /FAILED:\s*verdict[- ]flip|check-verdict-flip\b[^\n]*:\s*FAIL\b|verdict[- ]flip guard FAILED|(?:missing|without an?)\s+"?Verdict-flip\b[^\n]*trailer/
+
+/** Bounded tail scan of merge-stream's own log for a verdict-flip rejection (never surfaced). */
+export function logMentionsVerdictFlip(logPath: unknown): boolean {
+  if (typeof logPath !== 'string' || !logPath || !existsSync(logPath)) return false
+  try {
+    const text = readFileSync(logPath, 'utf8')
+    return VERDICT_FLIP_RE.test(text.slice(-256 * 1024))
+  } catch {
+    return false
+  }
 }

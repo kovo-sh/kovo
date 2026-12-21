@@ -385,6 +385,7 @@ describe('readCiRedStatus: the --status view of the ci-heal ledger', () => {
     const log = join(dir, 'ci-heal-log.jsonl')
     assert.deepEqual(readCiRedStatus(log), {
       lastRedNoLock: null,
+      lastHealStoppedRedLock: null,
       lastLogUnreadable: null,
       lastLockRetired: null,
       truncated: false,
