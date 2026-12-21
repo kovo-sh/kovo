@@ -230,7 +230,8 @@ function inbound(
       out.push({
         req: { table: name, keyColumn: from.column, key: ref.pk, columns },
         sink: rows => {
-          for (const r of rows) for (const next of parentsOf(to, c => r[columns.indexOf(c)] ?? null)) enter(next)
+          for (const r of rows)
+            for (const next of parentsOf(to, c => r[columns.indexOf(c)] ?? null)) enter(next)
         },
       })
     }
@@ -286,7 +287,14 @@ function continuations(
   // A link proves ownership only if no sibling inbound share reaches another tenant: read every other referrer.
   const siblings: DbRowRef[] = []
   const pure = new Set(links.map(([, l]) => l))
-  out.push(...inbound(graph, ref, j => !pure.has(j), next => siblings.push(next)))
+  out.push(
+    ...inbound(
+      graph,
+      ref,
+      j => !pure.has(j),
+      next => siblings.push(next),
+    ),
+  )
   settle(() => {
     if (!proved) return
     s.own = true
@@ -343,7 +351,14 @@ export async function walkOwnership(
     }
     for (const ref of parentsOf(outbound(graph, t), c => start.cells.get(c) ?? null))
       frontier.push({ at, ref })
-    membership.push(...inbound(graph, row, () => true, ref => frontier.push({ at, ref })))
+    membership.push(
+      ...inbound(
+        graph,
+        row,
+        () => true,
+        ref => frontier.push({ at, ref }),
+      ),
+    )
   }
   await runSelects(plant, membership, signal)
   while (frontier.length > 0) {
