@@ -10,12 +10,13 @@
 import { describe, it, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { planAutoSalvage, type LeaseHolders } from '../scripts/lib/kovo-dispatch-repair-brief.mts'
 import { settleAndRepairRows } from '../scripts/lib/kovo-dispatch-repair-claim.mts'
 import {
   DAG_EARLY_FAILURES_FILE,
+  afterBranchWaiters,
   onDagNodeFailed,
   salvageDecision,
   type NodeFailure,
@@ -50,13 +51,18 @@ function stateDir(t: TestContext): string {
   return d
 }
 
-function liveDagRun(state: string, nodes: { stream: string; lease: string[] }[]): void {
+function liveDagRun(
+  state: string,
+  nodes: { stream: string; lease: string[]; status?: string; afterBranches?: string[] }[],
+  owner: object | null = null,
+): void {
   const dir = join(state, 'dag-runs', 'run-live')
   mkdirSync(dir, { recursive: true })
   const meta = {
     version: 1,
     runId: 'run-live',
     pid: process.pid,
+    owner,
     startTs: Date.now(),
     repo: state,
     ownerRoom: null,
@@ -261,6 +267,31 @@ describe('settleAndRepairRows auto-salvage (real classifier + live-lease reader)
       log.some(l => l.includes('AUTO_REPAIR_STOP job=s reason=unleased_branch')),
       log.join('\n'),
     )
+  })
+
+  it('a run whose recorded owner is another boot (reused live pid) holds no lease: salvaged', async t => {
+    const state = stateDir(t)
+    const otherBoot = { host: hostname(), bootId: 'boot-before-power-cut', pidStart: null }
+    liveDagRun(state, [{ stream: 'other', lease: ['tests/widget-*.test.mts'] }], otherBoot)
+    const row = bouncedRow(state, gateLog(...failBlock(MTS, ['shape keeps ids'])))
+    const { said } = await salvage(row, { KOVO_STATE_DIR: state })
+    assert.ok(
+      said.includes(`[kovo-dispatch] AUTO_SALVAGE_TESTS job=s files=${MTS}`),
+      said.join('\n'),
+    )
+  })
+
+  it('afterBranchWaiters: only a run whose boot-safe owner is alive waits on the branch', async t => {
+    const node = { stream: 'w', lease: [], status: 'pending', afterBranches: ['agents/s'] }
+    const waiters = async (owner: object | null) => {
+      const state = stateDir(t)
+      liveDagRun(state, [node], owner)
+      return afterBranchWaiters('agents/s', { env: { KOVO_STATE_DIR: state }, say: () => {} })
+    }
+    const live = [{ runId: 'run-live', id: 'n0' }]
+    assert.deepEqual(await waiters(null), live, 'a pre-boot-id descriptor keeps the PID probe')
+    const otherBoot = { host: hostname(), bootId: 'boot-before-power-cut', pidStart: null }
+    assert.deepEqual(await waiters(otherBoot), [], 'a reused pid of another boot never waits')
   })
 
   it('>= 4 failing tests, a src/ failure or a kernel test never expand the lease', async t => {
