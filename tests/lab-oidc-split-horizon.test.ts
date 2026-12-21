@@ -354,11 +354,20 @@ describe('LabRunner -> LiveRunSession -> bindLiveSeamCrossSiteOrigin resolver wi
           { service: 'oidc', origin: ISSUER },
           { service: 'http', origin: EXT_ORIGIN },
         ],
+        attachSensors: targets =>
+          runHost.attachEbpfSensors({
+            ...targets,
+            socketPath: join(runDir, 'kovo-sensor-bpf.sock'),
+            signal: AbortSignal.abort(),
+          }),
         close: async () => {
           closes += 1
           await runHost.close()
         },
       })
+      // No lab booted under the run: the eBPF sensor reports an unmapped cgroup, never a fabricated watch.
+      const ebpf = runHost.ebpfSensorStatus()
+      assert.equal(ebpf.kind === 'unavailable' ? ebpf.reason : ebpf.kind, 'cgroup_unmapped')
       const idpPort = runEndpoints.oidc.loopback?.port ?? 0
       const extPort = runEndpoints.http.loopback?.port ?? 0
       const expected = [
@@ -421,6 +430,7 @@ describe('LabRunner -> LiveRunSession -> bindLiveSeamCrossSiteOrigin resolver wi
         runner.bindExternalServices('run-ext-b', {
           endpoints: runEndpoints,
           canonical: [{ service: 'oidc', origin: 'http://idp.example.com:8080' }],
+          attachSensors: () => Promise.reject(new Error('a refused binding never attaches sensors')),
           close: () => runHost.close(),
         }),
         /not an allowlisted lab external alias/,

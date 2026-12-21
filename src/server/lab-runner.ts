@@ -267,7 +267,10 @@ export class LabRunner extends LabRunnerBase {
    * resolver map; the host closes on stop/stopAll. A refused canonical origin closes the host before rethrowing.
    */
   bindExternalServices(runId: string, binding: LabRunExtServicesBinding): Promise<LabExtResolverMap> {
-    return this.extServices.bind(runId, binding)
+    // Physical sensors watch the run's own or adopted lab's live target containers (none: the sensor is unmapped).
+    const labRunId = this.labLogRunIdFor(runId) ?? runId
+    const containers = this.supervisor.getActiveRun(labRunId)?.containerIds ?? []
+    return this.extServices.bind(runId, binding, { containers, docker: this.docker })
   }
   /** The run's split-horizon resolver map (`LiveRunSession.labExtResolverMap`); empty when none is bound. */
   extResolverFor(runId: string): LabExtResolverMap {

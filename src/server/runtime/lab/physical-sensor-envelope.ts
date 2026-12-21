@@ -1,7 +1,9 @@
 /**
- * Sealed host-side physical sensor envelopes for a lab: every mail the mock SMTP inbox accepts and every request the
- * mock HTTP / webhook sink journals becomes one {@link LabPhysicalSensorRecord} in ONE shared journal, so `hostOrder`
- * is a single strictly monotonic host order across both sensors (a blind email readback orders against a webhook).
+ * Sealed host-side physical sensor envelopes for a lab: every mail the mock SMTP inbox accepts, every request the
+ * mock HTTP / webhook sink journals, and every watched exec / open / metadata connect the host eBPF collector
+ * (`lab-ebpf-sensor-collector.ts`) observes becomes one {@link LabPhysicalSensorRecord} in ONE shared journal, so
+ * `hostOrder` is a single strictly monotonic host order across every sensor (a blind command execution orders
+ * against a webhook). A sensor that loses observations records a gap, which truncates the envelope like an eviction.
  *
  * Bounds: the journal is a {@link CaptureRing} charged with the operator capture budget (itself validated against the
  * registered `CAPTURED_WIRE_VAULT_MAX_BYTES` ceiling); evictions and oversize rejections are counted, and a query that
@@ -88,6 +90,8 @@ export class LabPhysicalSensorJournal {
   readonly #nowMs: () => number
   readonly #clock: HostOrderClock
   readonly #watched = new Map<string, Buffer>()
+  /** Observations a sensor reported as lost before they reached the journal (sticky: truncates the envelope). */
+  #sensorGaps = 0
 
   constructor(captureBudgetBytes: number, nowMs: () => number, clock: HostOrderClock) {
     this.#ring = new CaptureRing('physical_sensor', captureBudgetBytes, record => [record.kind])
@@ -109,6 +113,24 @@ export class LabPhysicalSensorJournal {
     return digest
   }
 
+  /** Host-only: SHA-256 digests (sorted) of every watched secret whose exact bytes occur in `bytes`. */
+  watchedSecretDigestsIn(bytes: Buffer): string[] {
+    return [...this.#watched]
+      .filter(([, secret]) => bytes.includes(secret))
+      .map(([digest]) => digest)
+      .sort()
+  }
+
+  /**
+   * Host-only: a sensor lost observations before they reached the journal (a dropped stream, an unparseable frame,
+   * a kernel ring-buffer overrun). Sticky like an eviction: absence over this journal is never `silent` again.
+   */
+  recordSensorGap(lost: number): void {
+    if (!Number.isSafeInteger(lost) || lost < 1)
+      throw new Error(`physical sensor journal: a sensor gap must lose >= 1 observation (got ${lost})`)
+    this.#sensorGaps += lost
+  }
+
   /** Seal and append one observation; `null` (counted) when the record alone exceeds the capture budget. */
   record(
     draft: LabPhysicalSensorDraft,
@@ -121,12 +143,7 @@ export class LabPhysicalSensorJournal {
         ? { kind: 'digest', sha256: sha256Hex(observed.bytes), bytes: observed.bytes.length }
         : observed
     const watchedSecretDigests =
-      observed.kind === 'bytes'
-        ? [...this.#watched]
-            .filter(([, secret]) => observed.bytes.includes(secret))
-            .map(([digest]) => digest)
-            .sort()
-        : []
+      observed.kind === 'bytes' ? this.watchedSecretDigestsIn(observed.bytes) : []
     const seal = (hostOrder: number): LabPhysicalSensorRecord => ({
       ...draft,
       hostOrder,
@@ -155,10 +172,10 @@ export class LabPhysicalSensorJournal {
     return this.#ring.telemetry()
   }
 
-  /** Sticky: telemetry only grows, so one eviction, tombstone collapse or oversize drop truncates for good. */
+  /** Sticky: telemetry only grows, so one eviction, tombstone collapse, oversize drop or sensor gap truncates for good. */
   status(): SensorCaptureStatus {
     const t = this.#ring.telemetry()
-    return t.evictedEntries + t.tombstonesCollapsed + t.rejectedOversize > 0
+    return t.evictedEntries + t.tombstonesCollapsed + t.rejectedOversize + this.#sensorGaps > 0
       ? 'truncated'
       : 'complete'
   }

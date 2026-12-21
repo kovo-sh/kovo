@@ -10,11 +10,20 @@
 import { LabExtResolverMap } from './lab-ext-resolver.ts'
 import type { LabExtCanonicalOrigin } from './lab-ext-resolver.ts'
 import type { LabExternalEndpoints } from './lab-external-host.ts'
+import type { DockerRunner } from './lab-proxy-spec.ts'
+
+/** The run's live target containers (app + worker sidecars; never Kovo's proxy / runner / browser) and their engine. */
+export interface LabRunSensorContainers {
+  readonly containers: readonly string[]
+  readonly docker: DockerRunner
+}
 
 /** A started ext host handed to the run: its bound endpoints, the canonical origins it advertises, its one teardown. */
 export interface LabRunExtServicesBinding {
   readonly endpoints: LabExternalEndpoints
   readonly canonical: readonly LabExtCanonicalOrigin[]
+  /** Attach the host's physical (eBPF) sensors to the run's target containers; an unavailable sensor never throws. */
+  attachSensors(targets: LabRunSensorContainers): Promise<void>
   close(): Promise<void>
 }
 
@@ -23,7 +32,12 @@ const EMPTY_LAB_EXT_RESOLVER_MAP = new LabExtResolverMap([])
 export class LabRunExtServices {
   readonly #runs = new Map<string, { resolver: LabExtResolverMap; close: () => Promise<void> }>()
 
-  async bind(runId: string, binding: LabRunExtServicesBinding): Promise<LabExtResolverMap> {
+  /** Validate + record the binding, then attach its sensors to `targets` (a failed attach releases the binding). */
+  async bind(
+    runId: string,
+    binding: LabRunExtServicesBinding,
+    targets: LabRunSensorContainers,
+  ): Promise<LabExtResolverMap> {
     let resolver: LabExtResolverMap
     try {
       if (this.#runs.has(runId))
@@ -41,6 +55,12 @@ export class LabRunExtServices {
       throw err
     }
     this.#runs.set(runId, { resolver, close: () => binding.close() })
+    try {
+      await binding.attachSensors(targets)
+    } catch (err) {
+      await this.release(runId)
+      throw err
+    }
     return resolver
   }
 

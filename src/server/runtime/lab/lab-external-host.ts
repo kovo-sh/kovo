@@ -28,6 +28,12 @@ import { join } from 'node:path'
 import { z } from 'zod'
 import { CAPTURED_WIRE_VAULT_MAX_BYTES } from '../../run-safety-budgets.ts'
 import { MockHttpSink } from './ext-mock-http.ts'
+import {
+  attachLabEbpfSensors,
+  type LabEbpfAttachment,
+  type LabEbpfSensorStatus,
+  type LabEbpfSensorTarget,
+} from './lab-ebpf-sensor-collector.ts'
 import type { ExtHttpReply, ExtHttpRequest } from './ext-mock-http.ts'
 import { MockOidcProvider } from './ext-mock-oidc.ts'
 import { MockSmtpInbox } from './ext-mock-smtp.ts'
@@ -118,6 +124,7 @@ export class LabExternalServicesHost {
   readonly #seed: LabExternalHostSeed
   readonly #runtime: LabExternalHostRuntime
   readonly #listeners: Listener[] = []
+  #ebpf: LabEbpfAttachment | { kind: 'detached' } = { kind: 'detached' }
   readonly #socketPaths: string[] = []
   readonly #faults: LabExternalListenerFaults = {
     oidc: { count: 0, lastMessage: null },
@@ -250,8 +257,27 @@ export class LabExternalServicesHost {
     await rename(tmp, this.#runtime.statePath)
   }
 
-  /** Closes every listener, removes the sockets, and persists the final state. */
+  /**
+   * Attach the host `kovo-sensor-bpf` collector for the lab's target containers: its exec / open / metadata-connect
+   * records join {@link sensors} (one host order). An absent daemon, a non-Linux host or an unmapped cgroup leaves the
+   * host `unavailable` (reported, never thrown); a second attach throws.
+   */
+  async attachEbpfSensors(target: Omit<LabEbpfSensorTarget, 'frameBudgetBytes'>): Promise<void> {
+    if (this.#ebpf.kind !== 'detached') throw new Error('lab external host: eBPF sensors already attached')
+    this.#ebpf = await attachLabEbpfSensors(this.sensors, {
+      ...target,
+      frameBudgetBytes: this.#seed.captureBudgetBytes,
+    })
+  }
+
+  /** The eBPF collector's live status (`detached` until {@link attachEbpfSensors} ran). */
+  ebpfSensorStatus(): LabEbpfSensorStatus {
+    return this.#ebpf.kind === 'attached' ? this.#ebpf.collector.status() : this.#ebpf
+  }
+
+  /** Closes the eBPF collector and every listener, removes the sockets, and persists the final state. */
   async close(): Promise<void> {
+    if (this.#ebpf.kind === 'attached') await this.#ebpf.collector.close()
     const listeners = this.#listeners.splice(0)
     await Promise.all(
       listeners.map(
