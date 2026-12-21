@@ -99,7 +99,10 @@ describe('G1 fix 2: a prior round of the exact probe is no echo', () => {
   })
 
   /** The probe's response carries the canary inside prose (no whole high-entropy leaf the identity harvest takes). */
-  const prose = wire(ACTOR, 'GET', `/api/records/${PK}`, 200, { id: PK, note: `plan ${CANARY} draft` })
+  const prose = wire(ACTOR, 'GET', `/api/records/${PK}`, 200, {
+    id: PK,
+    note: `plan ${CANARY} draft`,
+  })
 
   test('clean twin: the actor first read the canary from a listing (another request)', () => {
     const listing = wire(ACTOR, 'GET', '/api/records?scope=all', 200, {
@@ -156,24 +159,28 @@ describe('G1 fix 3: the owner’s one fresh canary-carrying create is no grant',
   const create = (body: unknown = { title: 'quarterly plan', secret: CANARY }): Raw =>
     wire(OWNER, 'POST', '/api/records', 201, { id: PK }, body)
   const share = wire(OWNER, 'POST', `/api/records/${PK}/share`, 200, undefined, { role: 'viewer' })
-  const readWith = (pre: readonly Raw[]): BracketScenario['timeline'] => p => [
-    ...pre.map((r, i) => ex(`pre-${i + 1}`, r)),
-    snap('sPre'),
-    ex('anon', deniedReplay(null, p, 401)),
-    ex('outsider', deniedReplay(PEER, p, 403)),
-    ex('probe', p),
-    snap('sPost'),
-  ]
-  const writeWith = (pre: readonly Raw[]): BracketScenario['timeline'] => p => [
-    ...pre.map((r, i) => ex(`pre-${i + 1}`, r)),
-    snap('s0'),
-    ex('anon', deniedReplay(null, p, 401)),
-    ex('outsider', deniedReplay(PEER, p, 403)),
-    snap('s1'),
-    ex('probe', p),
-    snap('s2'),
-    snap('s3'),
-  ]
+  const readWith =
+    (pre: readonly Raw[]): BracketScenario['timeline'] =>
+    p => [
+      ...pre.map((r, i) => ex(`pre-${i + 1}`, r)),
+      snap('sPre'),
+      ex('anon', deniedReplay(null, p, 401)),
+      ex('outsider', deniedReplay(PEER, p, 403)),
+      ex('probe', p),
+      snap('sPost'),
+    ]
+  const writeWith =
+    (pre: readonly Raw[]): BracketScenario['timeline'] =>
+    p => [
+      ...pre.map((r, i) => ex(`pre-${i + 1}`, r)),
+      snap('s0'),
+      ex('anon', deniedReplay(null, p, 401)),
+      ex('outsider', deniedReplay(PEER, p, 403)),
+      snap('s1'),
+      ex('probe', p),
+      snap('s2'),
+      snap('s3'),
+    ]
 
   test('paired TP: a read and a write of the row the owner created over HTTP before the bracket confirm', () => {
     assertConfirmed({ timeline: readWith([create()]) })
@@ -190,10 +197,7 @@ describe('G1 fix 3: the owner’s one fresh canary-carrying create is no grant',
       [create(), share],
       [share, create()],
     ])
-      assert.equal(
-        reasonOf(settle({ timeline: readWith(pre) })),
-        'db_row_diff_victim_wire_write',
-      )
+      assert.equal(reasonOf(settle({ timeline: readWith(pre) })), 'db_row_diff_victim_wire_write')
     assert.equal(
       reasonOf(settle({ mode: 'write', timeline: writeWith([create(), share]) })),
       'db_row_diff_victim_wire_write',
@@ -210,18 +214,12 @@ describe('G1 fix 3: the owner’s one fresh canary-carrying create is no grant',
 
   test('clean twin: the create names the actor (an inline collaborator)', () => {
     const named = create({ secret: CANARY, collaborator: ACTOR.persona })
-    assert.equal(
-      reasonOf(settle({ timeline: readWith([named]) })),
-      'db_row_diff_victim_wire_write',
-    )
+    assert.equal(reasonOf(settle({ timeline: readWith([named]) })), 'db_row_diff_victim_wire_write')
   })
 
   test('clean twin: the canary-carrying owner write names the row’s own key (an edit, never a create)', () => {
     const edit = wire(OWNER, 'PUT', `/api/records/${PK}`, 200, undefined, { secret: CANARY })
-    assert.equal(
-      reasonOf(settle({ timeline: readWith([edit]) })),
-      'db_row_diff_victim_wire_write',
-    )
+    assert.equal(reasonOf(settle({ timeline: readWith([edit]) })), 'db_row_diff_victim_wire_write')
   })
 
   test('clean twin: a canary-free owner write, or one carrying only a weak prefix of the canary', () => {
@@ -321,9 +319,6 @@ describe('G1 fix 4: a small-integer write credits only its own mutation canary o
   test('clean twin: the peer run is the replaceAll trap (/v7/widgets/7 rewrote the route)', () => {
     const peerOwn = (p: Raw) =>
       wire(PEER, p.method, p.pathAndQuery!.replaceAll('1', '7'), 200, undefined, { title: MUT })
-    assert.equal(
-      reasonOf(settle(smallWrite({ peerOwn }))),
-      'db_row_diff_control_not_denied',
-    )
+    assert.equal(reasonOf(settle(smallWrite({ peerOwn }))), 'db_row_diff_control_not_denied')
   })
 })

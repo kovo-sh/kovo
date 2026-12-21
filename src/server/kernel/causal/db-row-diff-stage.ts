@@ -269,7 +269,9 @@ function mutationCanaryCredit(
   if (r2.row.presence === 'absent') return 'db_row_diff_unattributed_change'
   const columns = changedColumns(r1, r2)
   if (columns === 'scope') return 'db_row_diff_scope_mismatch'
-  const before = [br.s0, br.s1].flatMap(s => [...s.rows.values(), ...s.links.values()].flatMap(textOf))
+  const before = [br.s0, br.s1].flatMap(s =>
+    [...s.rows.values(), ...s.links.values()].flatMap(textOf),
+  )
   const spelled = (r: IndexedRow, column: string): string | null => {
     const v = r.cells.get(column)?.value
     return v?.kind === 'text' ? v.spelling : null
@@ -284,9 +286,7 @@ function mutationCanaryCredit(
         !before.some(v => v.includes(t)),
     )
   })
-  return column === undefined
-    ? 'db_row_diff_unattributed_change'
-    : { kind: 'typed_intent', column }
+  return column === undefined ? 'db_row_diff_unattributed_change' : { kind: 'typed_intent', column }
 }
 
 /**

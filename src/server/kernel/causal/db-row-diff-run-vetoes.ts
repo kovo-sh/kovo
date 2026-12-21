@@ -390,7 +390,9 @@ function ownerCreates(
     const minted = inRound
       ? canaries.some(c => sent.some(v => v.includes(c)))
       : sent.some(v => canaryTokensOf(v).length !== 0)
-    const addressed = w.request.filter(v => high || (v.plane !== 'request_header' && v.plane !== 'cookie'))
+    const addressed = w.request.filter(
+      v => high || (v.plane !== 'request_header' && v.plane !== 'cookie'),
+    )
     if (!minted || addressed.some(v => carriesToken(v.value, e.targetPk))) continue
     ;(inRound ? round : prior).push(id)
   }
