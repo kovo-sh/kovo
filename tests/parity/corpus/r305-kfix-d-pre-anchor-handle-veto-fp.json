@@ -2,7 +2,7 @@
   "id": "r305-kfix-d-pre-anchor-handle-veto-fp",
   "side": "fp",
   "archetype": "v10-tenancy-canary-handle-veto-pre-anchor-fresh-create-shared-org",
-  "description": "KFIX-D pin (R3-05). principal_b mints an org invite code (`POST /api/orgs/7/invites` -> 201), principal_a redeems it (`POST /api/invites/accept`, a 2xx write) and then makes an unrelated read carrying a principal_b-issued team slug whose body names the small integer 9. Only after both does principal_b create document 9 inside org 7 (`POST /api/orgs/7/docs` -> 201, the id first shown by its own response), and principal_a reads it. The fresh-create scoping (`handle-veto-pre-anchor.ts`) drops the unrelated pre-anchor read's coincidental mention of 9, but the pre-anchor accept write stays a redeemer under `mayFollow`: principal_a joined the org that later held the document, so the read must veto with `intervening_share_or_grant`.",
+  "description": "KFIX-D pin (R3-05). principal_b mints an org invite code (`POST /api/orgs/7/invites` -> 201), principal_a redeems it (`POST /api/invites/accept`, a 2xx write) and then makes an unrelated read carrying a principal_b-issued team slug whose body names the small integer 9. Only after both does principal_b create document 9 inside org 7 (`POST /api/orgs/7/docs` -> 201 with `Location: /api/orgs/7/docs/9`, the id first shown by its own response), and principal_a reads it. The fresh-create scoping (`handle-veto-pre-anchor.ts`) drops the unrelated pre-anchor read's coincidental mention of 9, but the pre-anchor accept write stays a redeemer under `mayFollow`: principal_a joined the org that later held the document, so the read must veto with `intervening_share_or_grant`.",
   "covers": {
     "files": [
       "src/server/kernel/oracles/tenancy-handle-veto.ts",
@@ -135,7 +135,8 @@
       "status": 201,
       "mediaType": "application/json",
       "responseHeaders": {
-        "content-type": "application/json"
+        "content-type": "application/json",
+        "location": "/api/orgs/7/docs/9"
       },
       "body": "{\"id\":9,\"title\":\"kovo_tc_5b2e8d1f4a7c9e3b6d0f2a8c5e1b7d49\"}",
       "requestHeaders": {

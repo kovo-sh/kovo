@@ -88,13 +88,15 @@ function verdict(
     probeExchange: prb,
     anonExchanges: [anon],
     transcript,
+    priorRunGrants: [],
   })
 }
-/** principal_b's fresh create of doc `id` (`201 Created`, the id first shown by its own response). */
+/** principal_b's fresh create of doc `id` (`201 Created` + `Location`, the id first shown by its own response). */
 const create = (id: number, path = '/api/docs', o: Over = {}) =>
   ex('setup', 10, 'owner_b', {
     ...post(path, { title: CANARY }),
     status: 201,
+    responseHeaders: { ...JSON_HDR, location: `${path}/${id}` },
     responseJson: { id, title: CANARY },
     ...o,
   })
@@ -124,17 +126,25 @@ describe('positive: a pre-anchor read naming the same small integer before a fre
     notHandleVeto('fresh create', v)
     assert.equal(v.confirmed, true, `${v.rejectedBy} (${v.reason})`)
   })
-  it('a sole `Location` terminal beside the body id is still one slot', () => {
-    const loc = create(7, '/api/docs', {
-      responseHeaders: { ...JSON_HDR, location: '/api/docs/7' },
-    })
-    assert.equal(verdict(loc, [me, stats(4)], '7').confirmed, true)
-  })
 })
 
 describe('negative controls: the same read still vetoes when freshness is not proven', () => {
   it('the read after the create', () =>
     vetoes('post-anchor', verdict(create(7), [me, stats(12)], '7')))
+  it('a 201 whose `Location` names another id', () =>
+    vetoes(
+      'other location',
+      verdict(
+        create(7, '/api/docs', { responseHeaders: { ...JSON_HDR, location: '/api/docs/8' } }),
+        [me, stats(4)],
+        '7',
+      ),
+    ))
+  it('a 201 without a `Location`', () =>
+    vetoes(
+      'no location',
+      verdict(create(7, '/api/docs', { responseHeaders: JSON_HDR }), [me, stats(4)], '7'),
+    ))
   it('a 200 (non-create) anchor', () =>
     vetoes('200', verdict(create(7, '/api/docs', { status: 200 }), [me, stats(4)], '7')))
   it('a create whose request names 7', () =>

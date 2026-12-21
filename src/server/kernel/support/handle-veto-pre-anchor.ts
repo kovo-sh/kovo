@@ -4,10 +4,10 @@
  *
  * A short decimal victim id (`7`) is a bare token of unrelated wire text, so the handle veto reads any hop naming it as
  * pointing at the victim object. That reading is void only for a hop that provably completed before the object existed:
- *   - fresh anchor: a non-safe request answered `201 Created` (RFC 9110 §15.3.2) whose own wire is the first sight of the
- *     id. Its request never carries it (a blind request does); its readable, `%`-free JSON (or empty) response shows it in
- *     exactly one slot: one occurrence on the raw and on the decoded body, and/or one sole `Location` terminal, and on no
- *     other non-transport header. No victim-side exchange the host does not order after the anchor sent or showed it
+ *   - fresh anchor: a non-safe request answered `201 Created` (RFC 9110 §15.3.2, `exchangeNamesCreatedLocation`) whose own
+ *     wire is the first sight of the id. Its request never carries it (a blind request does); its sole same-origin
+ *     `Location` path ends in it and its readable, `%`-free JSON (or empty) body repeats it at most once (raw and decoded),
+ *     no other non-transport header naming it. No victim-side exchange the host does not order after the anchor sent or showed it
  *     (blind = shown). A read anchor, a planted row, a write naming the id, or any other status never qualifies.
  *   - unborn hop: a readable replay-safe read (never a share / grant flag) the host orders strictly before that anchor.
  * Only the short-id term is scoped: every other redeemer term (blind plane, redirect, Set-Cookie / Authorization, a 2xx
@@ -15,6 +15,7 @@
  */
 import type { FactExchange } from '../fact-graph/types.ts'
 import { carriesToken } from './carries-token.ts'
+import { exchangeNamesCreatedLocation, foldOutcome, outcomeIsOk } from './typed-outcome.ts'
 
 /** The handle veto's sealed reads: `resp` wire text (`null` = blind / pre-parsed only), `respText` decoded body (a key-unique
  * JSON body's tree serialization), `precedes` = `a` provably completed before `b` was sent (host order). */
@@ -31,29 +32,24 @@ interface ShortId {
   readonly hdr: (h: Readonly<Record<string, string>>, n: string) => boolean
 }
 
-/** The last path segment of a `Location` value (query, fragment and trailing slashes dropped). */
-const terminal = (loc: string): string => {
-  let p = loc
-  for (const c of ['#', '?']) p = p.includes(c) ? p.slice(0, p.indexOf(c)) : p
-  while (p.endsWith('/')) p = p.slice(0, -1)
-  return p.slice(p.lastIndexOf('/') + 1)
-}
-
-/** The anchor's response shows `vid` in exactly one slot and mints nothing a `%` escape could hide. */
+/** A `201 Created` folding `ok` (never a 302 / 303 PRG) whose sole same-origin `Location` path ends in `vid`, which no
+ * other slot repeats: at most one occurrence on the raw and decoded body, none on another header, nothing `%`-escaped. */
 function mintsOnce(view: View, a: FactExchange, vid: string, hdr: ShortId['hdr']): boolean {
+  const made = exchangeNamesCreatedLocation(a)
+  if (!made || !outcomeIsOk(foldOutcome(a)) || made.target.href.includes('%')) return false
+  const path = made.target.pathname.split('/').filter(Boolean)
+  if (path.at(-1) !== vid || carriesToken(`${made.target.pathname}${made.target.search}`, vid, 2))
+    return false
   const raw = view.resp(a) ?? '%',
     dec = view.respText(a) ?? '%'
   if ((raw !== '' && a.responseJson === undefined) || `${raw}${dec}`.includes('%')) return false
-  if (carriesToken(raw, vid, 2) || carriesToken(dec, vid, 2)) return false
-  const h = Object.entries(a.responseHeaders).map(([k, v]) => [k.trim().toLowerCase(), v] as const)
-  if (hdr(Object.fromEntries(h.filter(([k]) => k !== 'location')), vid)) return false
-  const locs = h.flatMap(([k, v]) => (k === 'location' && carriesToken(v, vid) ? [v] : []))
-  const loc =
-    locs.length === 1 &&
-    !locs[0]!.includes('%') &&
-    !carriesToken(locs[0]!, vid, 2) &&
-    terminal(locs[0]!) === vid
-  return (locs.length === 0 || loc) && (carriesToken(raw, vid) || loc)
+  return (
+    !carriesToken(raw, vid, 2) &&
+    !carriesToken(dec, vid, 2) &&
+    !Object.entries(a.responseHeaders).some(
+      ([k, v]) => k.trim().toLowerCase() !== 'location' && hdr({ [k]: v }, vid),
+    )
+  )
 }
 
 /**
@@ -71,7 +67,6 @@ export function preAnchorUnborn(
   let fresh: boolean | undefined
   const isFresh = (): boolean =>
     (fresh ??=
-      anchor.status === 201 &&
       !safeRead(anchor) &&
       !reads.req(anchor) &&
       mintsOnce(view, anchor, vid, reads.hdr) &&
