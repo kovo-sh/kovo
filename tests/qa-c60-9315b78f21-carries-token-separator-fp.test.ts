@@ -57,7 +57,9 @@ describe('carriesToken: a low-entropy separator-bearing key', () => {
 
 /** The actor's own frontier row, keyed by a low-entropy separator-bearing key. */
 const ACTOR_ORG = row('orgs', 'org-1', owned(ACTOR), { name: ['text', 'guests'] })
-const OWNER_USER = row('users', 'u-owner-5', owned(OWNER), { email: ['text', 'owner@corp.example'] })
+const OWNER_USER = row('users', 'u-owner-5', owned(OWNER), {
+  email: ['text', 'owner@corp.example'],
+})
 const PEER_USER = row('users', 'u-peer-5', owned(PEER), { email: ['text', 'peer@corp.example'] })
 /** The owner's project grant naming an org by key (reachable from the judged row through its project). */
 const grant = (org: string) =>
