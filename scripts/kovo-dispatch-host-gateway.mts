@@ -61,6 +61,7 @@ import type { RelayRepoName } from './lib/dispatch-from-node.mts'
 import { APPEND_FLAG, dagRunsDir, readDagRunMeta } from './lib/kovo-dispatch-dag-inbox.mts'
 import { ownerAlive } from './lib/boot-safe-lock.mts'
 import { envLayoutPath } from './lib/pool-registry.mts'
+import { writeFileAtomic } from './lib/atomic-write.mts'
 
 const SELF = fileURLToPath(import.meta.url)
 const REPO_ROOT = resolve(dirname(SELF), '..')
@@ -79,13 +80,30 @@ export function nodeDispatchRoot(): string {
   return join(homedir(), '.cache', 'kovo', 'node-dispatch')
 }
 
-function readJson(path: string): Record<string, unknown> | null {
+/** A request dir's `retain.json`: absent, a run id, or corrupt (that one dir's fault, never the whole sweep's). */
+type RetainState =
+  | { kind: 'absent' }
+  | { kind: 'run'; runId: string }
+  | { kind: 'corrupt'; reason: string }
+
+function readRetain(path: string): RetainState {
+  let text: string
   try {
-    return JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>
+    text = readFileSync(path, 'utf8')
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return { kind: 'absent' }
     throw err
   }
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(text)
+  } catch (err) {
+    return { kind: 'corrupt', reason: (err as Error).message }
+  }
+  const runId = (parsed as { runId?: unknown } | null)?.runId
+  if (typeof runId !== 'string' || !runId)
+    return { kind: 'corrupt', reason: 'runId is not a non-empty string' }
+  return { kind: 'run', runId }
 }
 
 /** Remove request dirs (`<gateway-pid>-<uuid>`) whose gateway died, and retained append dirs whose run is over. */
@@ -94,17 +112,29 @@ function sweepRequestDirs(root: string, env: Env, say: (l: string) => void): voi
     if (!ent.isDirectory()) continue
     const name = ent.name
     const dir = join(root, name)
-    const retain = readJson(join(dir, RETAIN_FILE))
-    let stale: boolean
-    if (retain) {
-      const meta = readDagRunMeta(join(dagRunsDir(env), String(retain.runId)))
-      stale = !meta.ok || !ownerAlive(meta.meta.pid, meta.meta.owner)
-    } else stale = !ownerAlive(Number(name.split('-')[0]), null) // request dir name: no identity recorded
-    if (!stale) continue
+    const retain = readRetain(join(dir, RETAIN_FILE))
+    let why: string | null
+    switch (retain.kind) {
+      case 'run': {
+        const meta = readDagRunMeta(join(dagRunsDir(env), retain.runId))
+        const live = meta.ok && ownerAlive(meta.meta.pid, meta.meta.owner)
+        why = live ? null : `run ${retain.runId} finished`
+        break
+      }
+      case 'corrupt': // torn write (ENOSPC / crash before flush): expire this dir, keep sweeping the rest
+        why = `unreadable ${RETAIN_FILE}: ${retain.reason}`
+        break
+      case 'absent': // request dir name: no identity recorded
+        why = ownerAlive(Number(name.split('-')[0]), null) ? null : 'gateway gone'
+        break
+      default: {
+        const never: never = retain
+        throw new Error(`unknown retain state ${JSON.stringify(never)}`)
+      }
+    }
+    if (why === null) continue
     rmSync(dir, { recursive: true, force: true })
-    say(
-      `${PRE} swept request dir ${name}${retain ? ` (run ${String(retain.runId)} finished)` : ' (gateway gone)'}`,
-    )
+    say(`${PRE} swept request dir ${name} (${why})`)
   }
 }
 
@@ -225,9 +255,7 @@ export async function runGateway(env: Env = process.env): Promise<number> {
   const outsOk = emitOutFiles(dir, rebased.outNames, say)
   const appendedRunId = APPENDED_RE.exec(appendOut)?.[1]
   if (exit === 0 && appendedRunId) {
-    writeFileSync(join(dir, RETAIN_FILE), `${JSON.stringify({ runId: appendedRunId })}\n`, {
-      mode: 0o600,
-    })
+    writeFileAtomic(join(dir, RETAIN_FILE), `${JSON.stringify({ runId: appendedRunId })}\n`)
     say(`${PRE} retained req=${reqId} for live run ${appendedRunId} (swept once the run ends)`)
   } else rmSync(dir, { recursive: true, force: true })
   return exit === 0 && !outsOk ? 1 : exit
