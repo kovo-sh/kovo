@@ -7,7 +7,16 @@
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -73,12 +82,30 @@ test('rework brief JSON quoting a home-path frame and a token is redacted like i
 
   const r = spawnSync(
     process.execPath,
-    [DAEMON, '--once', '--branches', BRANCH, '--no-push', '--json', '--repo', repo, '--merge-cmd', mergeCmd],
+    [
+      DAEMON,
+      '--once',
+      '--branches',
+      BRANCH,
+      '--no-push',
+      '--json',
+      '--repo',
+      repo,
+      '--merge-cmd',
+      mergeCmd,
+    ],
     { cwd: repo, env, encoding: 'utf8', timeout: 30_000 },
   )
   const briefs = join(state, 'rework-briefs')
-  assert.ok(statSync(briefs, { throwIfNoEntry: false })?.isDirectory(), `no briefs dir: ${r.stderr}`)
-  assert.deepEqual(readdirSync(briefs).sort(), ['agents-redact-x.json', 'agents-redact-x.md'], 'no temp file left')
+  assert.ok(
+    statSync(briefs, { throwIfNoEntry: false })?.isDirectory(),
+    `no briefs dir: ${r.stderr}`,
+  )
+  assert.deepEqual(
+    readdirSync(briefs).sort(),
+    ['agents-redact-x.json', 'agents-redact-x.md'],
+    'no temp file left',
+  )
 
   const jsonFile = join(briefs, 'agents-redact-x.json')
   const raw = readFileSync(jsonFile, 'utf8')
