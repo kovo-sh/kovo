@@ -53,13 +53,8 @@ export function inBaseTree(root: string, file: string, baseRef: string): boolean
 
 const PARITY_CORPUS_FILE_RE = /^tests\/parity\/corpus\/[^/]+\.json$/
 const PARITY_SHARD_RE = /^tests\/dj-prove-cross-oracle-parity-shard-(0|[1-9][0-9]*)\.test\.ts$/
-/** Corpus guards of an added case: the parity pins, the contract-change history, and the shard partition/index pin. */
-const ADDED_CORPUS_GUARDS: readonly [string, ...string[]] = [
-  'tests/kernel-parity-pin.test.ts',
-  'tests/kernel-parity-pin-per-file-directory.test.ts',
-  'tests/check-contract-change-history.test.ts',
-  'tests/dj-prove-cross-oracle-parity.test.ts',
-]
+/** A shard file's index pin: `<pin>-shard-<k>.test.ts` -> `<pin>.test.ts` (the partition / index guard). */
+const SHARD_SUFFIX_RE = /-shard-(?:0|[1-9][0-9]*)(\.test\.ts)$/
 
 /** The owning shard of a corpus fixture: the exact formula of `tests/helpers/dj-prove-cross-oracle-parity.ts`. */
 export const parityShardOf = (fileName: string, shards: number): number =>
@@ -90,7 +85,8 @@ function caseTokens(root: string, file: string): string[] {
 
 /**
  * PARITY-PIN-SCOPE pick a: when EVERY changed file is a `tests/parity/corpus/<case>.json` absent from the git base
- * and a regular file on disk, each routes `scoped` to its owning cross-oracle parity shard, the corpus guards, and the
+ * and a regular file on disk, each routes `scoped` to its owning cross-oracle parity shard, the shards' index pin,
+ * the case's parity-pin guards (`pinGuards`: the corpus data route's suites), and the
  * fast tests naming the case (file name, stem, `id`, `oracle` / `family`). Anything else (no git base, a modified or
  * deleted case, a pin signature or any other co-changed file, a non-contiguous shard set, a missing guard, an
  * unreadable case, a Git error) keeps the `kernel-metadata` route: all shards and the whole kernel/parity suite.
@@ -100,6 +96,7 @@ export function addedCorpusScope(
   changed: readonly string[],
   base: ChangeBase,
   universe: () => readonly string[],
+  pinGuards: (file: string) => readonly string[],
 ): AddedCorpusScope {
   const keep = (reason: string): AddedCorpusScope => ({ kind: 'kernel-metadata', reason })
   if (base.kind !== 'git') return keep('no git change base')
@@ -113,19 +110,24 @@ export function addedCorpusScope(
         return keep(`${listed === null ? 'deleted / non-regular' : 'modified'} corpus file: ${f}`)
     }
     const tests = universe()
-    const shards = tests.filter(t => PARITY_SHARD_RE.test(t))
-    const indices = shards.map(t => Number(PARITY_SHARD_RE.exec(t)![1])).sort((a, b) => a - b)
-    if (indices.length === 0 || indices.some((k, i) => k !== i))
-      return keep(`parity shard files are not a contiguous 0..N-1 set: ${indices.join(',')}`)
-    const missing = ADDED_CORPUS_GUARDS.find(g => !tests.includes(g))
-    if (missing !== undefined) return keep(`corpus guard missing from the fast universe: ${missing}`)
+    const byIndex = new Map(tests.flatMap(t => {
+      const m = PARITY_SHARD_RE.exec(t)
+      return m === null ? [] : [[Number(m[1]), t] as const]
+    }))
+    const shardCount = byIndex.size
+    if (shardCount === 0 || [...byIndex.keys()].some(k => k >= shardCount))
+      return keep(`parity shard files are not a contiguous 0..N-1 set: ${[...byIndex.keys()].join(',')}`)
+    const indexPin = byIndex.get(0)!.replace(SHARD_SUFFIX_RE, '$1')
     const sources = new Map(tests.map(t => [t, readFileSync(join(root, t), 'utf8')]))
     const routes = new Map<string, ParityScopedRoute>()
     for (const f of changed) {
-      const shard = `tests/dj-prove-cross-oracle-parity-shard-${parityShardOf(basename(f), shards.length)}.test.ts`
+      const guards = [indexPin, ...pinGuards(f)]
+      const missing = pinGuards(f).length === 0 ? 'no parity-pin guard' : guards.find(g => !sources.has(g))
+      if (missing !== undefined) return keep(`corpus guard missing from the fast universe: ${missing}`)
+      const shard = byIndex.get(parityShardOf(basename(f), shardCount))!
       const tokens = caseTokens(root, f)
       const naming = tests.filter(t => tokens.some(tok => sources.get(t)!.includes(tok)))
-      routes.set(f, { mode: 'scoped', tests: [shard, ...ADDED_CORPUS_GUARDS, ...naming] })
+      routes.set(f, { mode: 'scoped', tests: [shard, ...guards, ...naming] })
     }
     return { kind: 'added-only', routes }
   } catch (err) {

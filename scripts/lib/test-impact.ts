@@ -371,7 +371,16 @@ export function computeImpactedTests(
     // PARITY-PIN-SCOPE: an added-only corpus diff (vs a git base) routes each case to its owning shard + guards.
     const addedCorpus =
       kernelClosure && opts.changeBase
-        ? addedCorpusScope(root, changed, opts.changeBase, () => listFastTests(root).universe)
+        ? addedCorpusScope(
+            root,
+            changed,
+            opts.changeBase,
+            () => listFastTests(root).universe,
+            f => {
+              const route = dataFileRoute(f)
+              return route?.mode === 'kernel-metadata' ? route.tests : []
+            },
+          )
         : undefined
     const addedRoutes = addedCorpus?.kind === 'added-only' ? addedCorpus.routes : undefined
     for (const f of changed) {
@@ -596,7 +605,9 @@ export function computeImpactedTests(
         `(${alwaysOnTests.length} always-on, ${closureTests.length} closure, ${opaqueTests.length} opaque) ` +
         `for ${changed.length} changed file(s); repo-guards: ${repoGuards.size}` +
         `; dir-root safety ${universe.filter(t => dirRootTests.has(t)).length}` +
-        (shellSeeds.size > 0 ? `; via shell/npm entrypoint(s): ${[...shellSeeds].join(', ')}` : '') +
+        (shellSeeds.size > 0
+          ? `; via shell/npm entrypoint(s): ${[...shellSeeds].join(', ')}`
+          : '') +
         (addedRoutes
           ? `; added-only parity corpus: ${[...addedRoutes].map(([f, r]) => `${f} -> ${r.tests[0]}`).join(', ')}`
           : ''),

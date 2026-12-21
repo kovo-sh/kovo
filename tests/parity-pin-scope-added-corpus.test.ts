@@ -44,7 +44,15 @@ const T = (body: string): string =>
 const git = (root: string, ...args: string[]): string =>
   execFileSync(
     'git',
-    ['-c', 'user.email=f@example.invalid', '-c', 'user.name=f', '-c', 'commit.gpgsign=false', ...args],
+    [
+      '-c',
+      'user.email=f@example.invalid',
+      '-c',
+      'user.name=f',
+      '-c',
+      'commit.gpgsign=false',
+      ...args,
+    ],
     { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
   )
 
@@ -54,7 +62,11 @@ function fixture(t: { after: (fn: () => void) => void }): string {
   t.after(() => rmSync(root, { recursive: true, force: true }))
   write(root, 'scripts/kernel-manifest.json', JSON.stringify({ version: 1, files: [KERNEL] }))
   write(root, KERNEL, 'export const k = 1\n')
-  write(root, 'tests/kernel-core.test.ts', T("import { k } from '../src/server/kernel/core.ts'\nvoid k"))
+  write(
+    root,
+    'tests/kernel-core.test.ts',
+    T("import { k } from '../src/server/kernel/core.ts'\nvoid k"),
+  )
   write(
     root,
     'tests/helpers/parity.ts',
@@ -73,7 +85,11 @@ function fixture(t: { after: (fn: () => void) => void }): string {
   return root
 }
 const addCase = (root: string): void =>
-  write(root, NEW_CASE, JSON.stringify({ id: 'new-case-fp', side: 'fp', oracle: 'fixture-oracle-x' }))
+  write(
+    root,
+    NEW_CASE,
+    JSON.stringify({ id: 'new-case-fp', side: 'fp', oracle: 'fixture-oracle-x' }),
+  )
 
 const impact = (root: string, changed: string[], ref: string | null = 'HEAD'): ImpactResult =>
   computeImpactedTests(root, changed, {
