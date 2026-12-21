@@ -107,7 +107,7 @@ test('wake fails a zero-profile store before launch and ignores an ambient KOVO_
   storage.updateRun(id, { phase: 'investigation', status: 'running' })
 
   class AdmissionOnlyExecution extends Execution {
-    protected override startThreatModel(): void {
+    override startThreatModel(): void {
       assert.fail('Wake must reject the configuration before launch')
     }
   }
