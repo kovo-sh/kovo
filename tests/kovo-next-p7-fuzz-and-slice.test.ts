@@ -301,6 +301,59 @@ describe('target-load policy', () => {
     assert.equal(result.telemetry.sends, 3)
     assert.equal(result.telemetry.duplicateDerivations, 47)
   })
+  test('an open circuit latches: ddmin compaction never sends to the halted origin', async () => {
+    const healthy = 20
+    const v = virtualPorts((req, i) =>
+      i < healthy ? boundaryTarget(req) : json(503, { error: 'unavailable' }),
+    )
+    const result = await exploreGrammar(baseRequest(), v.ports)
+    assert.equal(result.kind, 'explored')
+    if (result.kind !== 'explored') return
+    assert.equal(result.outcome.kind, 'halted')
+    assert.ok(result.frontier.length > 0, 'the healthy prefix discovered witnesses to compact')
+    assert.equal(v.sends.length, healthy + TARGET_LOAD_POLICY_DEFAULTS.circuit5xxThreshold)
+    for (const w of result.frontier) {
+      assert.equal(w.compaction.kind, 'halted')
+      assert.equal(w.compaction.sends, 0)
+    }
+  })
+
+  test('plain 500 answers are application evidence and never open the circuit', async () => {
+    const v = virtualPorts(req => ({
+      status: 500,
+      headers: new Headers(),
+      body: `failure for ${queryOf(req, 'q').length}\n`,
+      serverLog: { kind: 'unobserved' },
+    }))
+    const exploreSends = 40
+    const result = await exploreGrammar(
+      baseRequest({ budget: { exploreSends, compactSends: 0, maxDerivationDepth: 6 } }),
+      v.ports,
+    )
+    assert.equal(result.kind, 'explored')
+    if (result.kind !== 'explored') return
+    assert.deepEqual(result.outcome, { kind: 'budget_spent' })
+    assert.equal(result.telemetry.retriedServerErrors, 0)
+  })
+
+  test('a non-idempotent request that reached the target is never replayed', async () => {
+    for (const status of [429, 503, 502]) {
+      const v = virtualPorts((req, i) =>
+        i === 1 ? json(status, { error: 'x' }) : boundaryTarget(req),
+      )
+      const result = await exploreGrammar(
+        baseRequest({ envelope: { method: 'POST', path: '/items?q=a&n=3', headers: {} } }),
+        v.ports,
+      )
+      assert.equal(result.kind, 'explored')
+      if (result.kind !== 'explored') return
+      assert.deepEqual(result.outcome, {
+        kind: 'halted',
+        reason: { kind: 'non_idempotent_unreplayable', method: 'POST', status },
+      })
+      assert.equal(v.sends.length, 2, `HTTP ${status}: the POST was replayed`)
+    }
+  })
 })
 
 const FIXTURES: Record<string, string> = {
