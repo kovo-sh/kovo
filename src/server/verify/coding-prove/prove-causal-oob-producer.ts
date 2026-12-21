@@ -5,7 +5,7 @@
  *  - the probe / control carriers' host spans (`liveExchangeWallClock` stamps on the fact log);
  *  - each carrier's `HostCanary`, whose entropy comes from the broker's own token grammar (never a claimed value);
  *  - every broker receipt on either token up to the host watch close, with the broker's peer attestation mapped to
- *    `external` only for a preamble HMAC-bound to THIS run (any other verdict is `host_self`, which vetoes);
+ *    `external` only when `peerAttestationAdmits` admits it under the run's target scope (any other is `host_self`);
  *  - the window (`direct_trigger`, or a `stored_trigger` with the probe's and the control's own trigger hops).
  * P2-2B-Pre-5k2: the leaf's `boundary` is the round's sealed K4 boundary evidence (broker readback / sentinel / 3xx
  * receipts, the host-held readback secret, the 2-step readback and direct-internal twin exchange ids, the replay
@@ -13,6 +13,7 @@
  * ever supplies one. Every producer miss is a named `unarmed` reason; only the kernel settles a verdict.
  */
 import { tokenPattern } from '../../boundary/transport/canary-broker-callback.ts'
+import type { WireAuthCustodyPlane } from '../../core/ports/kernel-host-ports.ts'
 import type { HostExchangeFact } from '../../host-fact-log.ts'
 import type {
   HostCanary,
@@ -35,6 +36,7 @@ import { carriedMints, type OobTriggerLineage } from './support/oob-trigger-line
 import type { HostOrderFields } from './prove-host-order.ts'
 import { factEndMs, factStartMs, writerPrivilegeOf } from './support/oob-custody-assembly.ts'
 import { evaluateCausalProofWithKis, type CausalKisCore } from './prove-causal-authz-settlement.ts'
+import { attestedAuthHeadersOf } from './prove-prior-run-custody.ts'
 
 const HEX_DIGIT_BITS = 4
 
@@ -85,6 +87,12 @@ export interface OobCausalHostRound {
   readonly boundary: OobBoundaryEvidence
   /** The round's monotonic host order stamps per exchange (`roundHostOrder`; unstamped = not dispatched here). */
   readonly hostOrder: (exchangeId: string) => HostOrderFields
+  /**
+   * P2-2B-Pre-5k6: each exchange's broker wire-auth custody plane (`wireAuthCustodyPlane`; `unprojected` names the host
+   * reason and seals unattested). The recorded header plane is credential-scrubbed, so the kernel's control-twin
+   * `principal` axis reads THIS plane, exactly as every other round settlement's `roundFactExchanges` does.
+   */
+  readonly wireAuthCustody: (exchangeId: string) => WireAuthCustodyPlane
 }
 
 export type OobCausalUnarmedReason =
@@ -111,11 +119,11 @@ const unarmed = (reason: OobCausalUnarmedReason): OobCustodyCausalArming => ({
  * to both (QA-F25EF5CEB n5), so an unordered or unwindowed fact stays unstamped and binds no span.
  */
 const ledgerRowOf =
-  (orderOf: OobCausalHostRound['hostOrder']) =>
+  (round: Pick<OobCausalHostRound, 'hostOrder' | 'wireAuthCustody'>) =>
   (f: Readonly<HostExchangeFact>, i: number): RawFactExchangeInput => ({
     exchangeId: f.exchangeId,
     seq: i + 1,
-    ...orderOf(f.exchangeId),
+    ...round.hostOrder(f.exchangeId),
     startedAtMs: msOrNull(factStartMs(f)),
     endedAtMs: msOrNull(factEndMs(f)),
     origin: f.origin,
@@ -128,6 +136,9 @@ const ledgerRowOf =
     role: writerPrivilegeOf(f),
     status: f.status,
     requestHeaders: { ...f.requestHeaders },
+    // The hop's broker-attested credential header names and wire-auth custody (never the scrubbed header plane).
+    attestedAuthHeaders: attestedAuthHeadersOf(f),
+    wireAuthCustody: round.wireAuthCustody(f.exchangeId),
     requestBody: f.rawRequestBody,
     responseHeaders: { ...f.responseHeaders },
     responseBody: f.rawResponseBody,
@@ -150,17 +161,19 @@ function listenerProtocolOf(protocol: string): OobListenerProtocol {
 }
 
 /**
- * Only a lab egress preamble HMAC-bound to this run attributes an external peer, and only one the K4 collector also
- * admits (`peerAttestationAdmits`: in a lab, from one of the run's target containers); every other verdict vetoes.
+ * P2-2B-Pre-5k6: the peer is `external` exactly when the K4 collector's one admission rule admits it
+ * (`peerAttestationAdmits`). A `lab` target admits ONLY a preamble MAC-bound to this run from one of the lab's live
+ * target containers; a `direct` (non-lab / staging) target has no host container attribution, so its real callback
+ * with no preamble rides the run-bound broker token alone. A forged or foreign-run preamble, and any lab callback
+ * outside the run's target containers (the host itself, the local broker, a sibling container), is `host_self` and
+ * vetoes (`oob_self_hit`).
  */
 const listenerHitOf = (c: ProveOobCallback, round: OobCausalHostRound): OobListenerHit => ({
   token: c.token,
   protocol: listenerProtocolOf(c.protocol),
-  peer:
-    c.peerAttestation?.kind === 'attested' &&
-    peerAttestationAdmits(c.peerAttestation, round.runId, round.targetScope)
-      ? 'external'
-      : 'host_self',
+  peer: peerAttestationAdmits(c.peerAttestation, round.runId, round.targetScope)
+    ? 'external'
+    : 'host_self',
   receivedAtMs: c.receivedAtMs,
 })
 
@@ -216,7 +229,7 @@ export function buildOobCustodyCausalRequest(round: OobCausalHostRound): OobCust
     .map(c => listenerHitOf(c, round))
   const request: OobCustodyCausalRequest = {
     family: 'oob_custody',
-    ledger: round.facts.map(ledgerRowOf(round.hostOrder)),
+    ledger: round.facts.map(ledgerRowOf(round)),
     premises: [],
     probe: round.probe.exchangeId,
     window: w.kind === 'stored_trigger' ? { kind: 'stored_trigger', trigger: w.probeTrigger } : w,
@@ -260,6 +273,7 @@ export async function countRoundOobCausal(
     /** The round's 2-step `afterRead` readback exchange ids (host-recorded refs). */
     readonly readbackRefs: readonly string[]
     readonly hostOrder: OobCausalHostRound['hostOrder']
+    readonly wireAuthCustody: OobCausalHostRound['wireAuthCustody']
   },
   opts: {
     readonly reread: { readonly deadlineMs: number; readonly signal: AbortSignal }
@@ -285,6 +299,7 @@ export async function countRoundOobCausal(
   const tokens = [probe.token, ...(control ? [control.token] : [])]
   const arming = buildOobCustodyCausalRequest({
     ...{ runId: round.runId, facts, probe, watchUntilMs, hostOrder: round.hostOrder },
+    wireAuthCustody: round.wireAuthCustody,
     control: control ? { kind: 'sent', carrier: control } : { kind: 'missing' },
     window:
       l.kind === 'stored_trigger_bound'

@@ -182,7 +182,11 @@ function brokerCarriers(width: 'full' | 'truncated_96') {
 }
 
 /** The prove host's monotonic per-round order (`roundHostOrder`): one send / done tick pair per fact, in round order. */
-function withRoundOrder(round: Omit<OobCausalHostRound, 'hostOrder'>): OobCausalHostRound {
+/** Synthetic recorded facts carry no broker wire-auth custody: the producer's plane names that host reason. */
+const UNPROJECTED = { kind: 'unprojected', reason: 'broker_unprojected' } as const
+function withRoundOrder(
+  round: Omit<OobCausalHostRound, 'hostOrder' | 'wireAuthCustody'>,
+): OobCausalHostRound {
   const ids = round.facts.map(f => f.exchangeId)
   const hostOrder: OobCausalHostRound['hostOrder'] = id => {
     const i = ids.indexOf(id)
@@ -190,7 +194,7 @@ function withRoundOrder(round: Omit<OobCausalHostRound, 'hostOrder'>): OobCausal
       ? { sentOrder: null, doneOrder: null }
       : { sentOrder: 2 * i + 1, doneOrder: 2 * i + 2 }
   }
-  return { ...round, hostOrder }
+  return { ...round, hostOrder, wireAuthCustody: () => UNPROJECTED }
 }
 
 function directRound(width: 'full' | 'truncated_96'): OobCausalHostRound {

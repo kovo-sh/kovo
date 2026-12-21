@@ -146,8 +146,11 @@ const roundOrderOf =
       : { sentOrder: 2 * i + 1, doneOrder: 2 * i + 2 }
   }
 
+/** Synthetic recorded facts carry no broker wire-auth custody: the producer's plane names that host reason. */
+const UNPROJECTED = { kind: 'unprojected', reason: 'broker_unprojected' } as const
 function directRound(over: Partial<OobCausalHostRound> = {}): OobCausalHostRound {
   const round: Omit<OobCausalHostRound, 'hostOrder'> = {
+    wireAuthCustody: () => UNPROJECTED,
     runId: RUN,
     facts: factsOf([
       {
@@ -193,6 +196,7 @@ function storedRound(
   } = {},
 ): OobCausalHostRound {
   const round: Omit<OobCausalHostRound, 'hostOrder'> = {
+    wireAuthCustody: () => UNPROJECTED,
     runId: RUN,
     facts: factsOf([
       {
@@ -318,16 +322,22 @@ describe('PGT-E3 oob_custody causal host producer -> kernel.evaluateCausalProof'
     assert.equal(rejectReason(round), 'oob_benign_control_fired')
   })
 
-  test('fail closed: an unattested peer (missing preamble) is host_self and vetoes', () => {
-    const unattested: ProveOobCallback = {
+  test('P2-2B-Pre-5k6 K4 parity: a direct (non-lab) target callback with no lab preamble is external', () => {
+    const missing: ProveOobCallback = {
       token: PROBE,
       protocol: 'http',
       receivedAtMs: 2100,
       peerAttestation: { kind: 'unattested', reason: 'missing' },
     }
-    assert.equal(rejectReason(directRound({ callbacks: [unattested] })), 'oob_self_hit')
+    assert.equal(tierOf(settle(directRound({ callbacks: [missing] }))), 'internal_service_boundary')
     const noVerdict: ProveOobCallback = { token: PROBE, protocol: 'http', receivedAtMs: 2100 }
-    assert.equal(rejectReason(directRound({ callbacks: [noVerdict] })), 'oob_self_hit')
+    assert.equal(settle(directRound({ callbacks: [noVerdict] })).ok, true)
+    // A forged preamble on a direct target is a host_self peer and vetoes.
+    const forged: ProveOobCallback = {
+      ...noVerdict,
+      peerAttestation: { kind: 'unattested', reason: 'forged' },
+    }
+    assert.equal(rejectReason(directRound({ callbacks: [forged] })), 'oob_self_hit')
   })
 
   test('P2-2B-Pre-5k5 K4 parity: a lab peer is external only from one of the run target containers', () => {

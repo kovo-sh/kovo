@@ -76,6 +76,7 @@ import {
 import type { CausalKisCore } from './prove-causal-authz-settlement.ts'
 import type { OobCustodyInput } from '../../kernel/oracles/oob-custody.ts'
 import { countRoundOobCausal } from './prove-causal-oob-producer.ts'
+import { wireAuthCustodyPlane } from './prove-prior-run-custody.ts'
 import type { HostOrderFields } from './prove-host-order.ts'
 
 /**
@@ -696,6 +697,7 @@ export async function attestRoundOobCustody(args: {
     {
       ...{ port, runId: args.runId, mints: args.mints, facts, settled },
       ...{ readbackRefs: args.readbackRefs, hostOrder: args.hostOrder },
+      wireAuthCustody: id => wireAuthCustodyPlane(factLog, factLog.getExchange(id), args.onCounter),
     },
     {
       reread: drain.reread,
