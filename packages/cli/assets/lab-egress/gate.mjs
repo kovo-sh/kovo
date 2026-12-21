@@ -10,6 +10,11 @@
 //          and plain HTTP by its Host header (80) to the real host, without terminating TLS. This catches SDKs with
 //          their own HTTP agent, which ignore the proxy variables.
 //
+// A faked vendor host (`fakes`: the lab picked Kovo's fake for that vendor) resolves to the gate as well, but its TLS
+// connections, by SNI on 443 or by a proxy CONNECT to port 443, go to the Emulate sidecar's HTTPS front instead of the
+// real host: the sidecar presents a lab-CA certificate for the vendor name, which the lab's app services trust. Nothing
+// of a faked host ever leaves the lab.
+//
 // Every refusal is recorded as one JSON line on stdout ({"kovoEgress":"blocked","phase":...,"host":...,"via":...}),
 // which `kovo lab boot` reads back. Ports the lab publishes are relayed by the gate too: a service only on internal
 // networks gets no port mapping, so the gate publishes the port and pipes each connection to the service.
@@ -27,10 +32,12 @@ import net from 'node:net'
  *   names with that same address
  * @typedef {{ port: number, upstreamPort: number }} GateForward listen on `port`, forward to the named host's
  *   `upstreamPort`
+ * @typedef {{ name: string, host: string, port: number }} GateFake TLS for the vendor host `name` goes to `host:port`
+ *   (the Emulate sidecar's HTTPS front on the lab network)
  * @typedef {'proxy' | 'dns' | 'tls' | 'http'} GateEntrance
  * @typedef {{ phase: 'build' | 'runtime', port: number, allow: string[], resolve: string[], dns: GateDns[],
- *   tls: GateForward | null, http: GateForward | null, relays: GateRelay[] }} GateConfig `allow`: every host the gate
- *   forwards to; `resolve`: the outside names its DNS answers (a lab name that reaches the gate gets NXDOMAIN, unrecorded:
+ *   tls: GateForward | null, http: GateForward | null, relays: GateRelay[], fakes: GateFake[] }} GateConfig `allow`:
+ *   every host the gate forwards to as itself; `fakes`: faked vendor hosts (also in `resolve`, never in `allow`); `resolve`: the outside names its DNS answers (a lab name that reaches the gate gets NXDOMAIN, unrecorded:
  *   Docker's resolver answers lab names where the lab file lets them be reached). Both hold lowercase host names
  *   without a trailing dot
  * @typedef {{ proxy: http.Server, relays: net.Server[], httpForward: http.Server | null, tlsForward: net.Server | null,
@@ -51,6 +58,9 @@ export function gateHost(raw) {
 
 /** @param {GateConfig} config @param {string} host */
 export const gateAllows = (config, host) => config.allow.includes(gateHost(host))
+
+/** Where TLS for a faked vendor host goes, null for any other host. @param {GateConfig} config @param {string} host */
+export const gateFake = (config, host) => config.fakes.find(f => f.name === gateHost(host)) ?? null
 
 const DNS_TYPE_A = 1
 const DNS_TYPE_PTR = 12
@@ -271,12 +281,13 @@ export async function startGate(config, log) {
       socket.end('HTTP/1.1 400 Bad Request\r\nconnection: close\r\n\r\n')
       return
     }
-    if (!gateAllows(config, target.host)) {
+    const fake = config.tls !== null && target.port === config.tls.upstreamPort ? gateFake(config, target.host) : null
+    if (fake === null && !gateAllows(config, target.host)) {
       blocked(target.host, 'proxy')
       socket.end('HTTP/1.1 403 Forbidden\r\nconnection: close\r\ncontent-type: text/plain\r\n\r\n' + refusal(target.host))
       return
     }
-    const upstream = net.connect(target.port, target.host)
+    const upstream = fake === null ? net.connect(target.port, target.host) : net.connect(fake.port, fake.host)
     upstream.on('connect', () => {
       socket.write('HTTP/1.1 200 Connection Established\r\n\r\n')
       if (head.length > 0) upstream.write(head)
@@ -286,6 +297,8 @@ export async function startGate(config, log) {
       if (socket.writable) socket.end('HTTP/1.1 502 Bad Gateway\r\nconnection: close\r\n\r\n')
       socket.destroy()
     })
+    // Once the upstream is gone, pipe() stops reading the client: keep reading so its end closes the socket.
+    upstream.on('close', () => socket.resume())
     socket.on('close', () => upstream.destroy())
   })
 
@@ -304,7 +317,8 @@ export async function startGate(config, log) {
           forwardHttp(req, res, target, config.http.upstreamPort, 'http')
         })
 
-  // TLS to an allowed name: read the ClientHello, judge its SNI name, then pipe the untouched bytes to the real host.
+  // TLS to an allowed name: read the ClientHello, judge its SNI name, then pipe the untouched bytes to the real host
+  // (a faked vendor host: to its Emulate sidecar's HTTPS front).
   const tlsForward =
     config.tls === null
       ? null
@@ -319,16 +333,18 @@ export async function startGate(config, log) {
             client.off('data', onData)
             client.pause()
             if (hello.kind === 'none') return client.destroy()
-            if (!gateAllows(config, hello.host)) {
+            const fake = gateFake(config, hello.host)
+            if (fake === null && !gateAllows(config, hello.host)) {
               blocked(hello.host, 'tls')
               return client.destroy()
             }
-            const upstream = net.connect(upstreamPort, hello.host)
+            const upstream = fake === null ? net.connect(upstreamPort, hello.host) : net.connect(fake.port, fake.host)
             upstream.on('connect', () => {
               upstream.write(seen)
               client.pipe(upstream).pipe(client)
             })
             upstream.on('error', () => client.destroy())
+            upstream.on('close', () => client.resume())
             client.on('close', () => upstream.destroy())
           }
           client.on('data', onData)

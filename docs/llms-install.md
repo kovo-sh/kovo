@@ -422,17 +422,18 @@ the seed is a made-up fake, never a real credential:
 }
 ```
 
-Point the app at Emulate through its own settings: Octokit `baseUrl`, the OAuth authorize and token URLs, or the
-SDK's base URL env var. stripe-node has no base-URL env var; it needs its `host`, `port` and `protocol` constructor
-options, so use Emulate for Stripe only if the app already passes those from config. Emulate also seeds extra
-default users (`admin`, `ghost`); they are not app data.
+Point the app at Emulate through its own settings where it has them: Octokit `baseUrl`, the OAuth authorize and
+token URLs, or the SDK's base URL env var. stripe-node has no base-URL env var, and needs none: Kovo routes the API
+host of every vendor it fakes to Emulate inside the lab (see "Faked vendor hosts" below), so an app that calls
+`https://api.stripe.com` reaches the fake unchanged. Emulate also seeds extra default users (`admin`, `ghost`); they
+are not app data.
 
 Never give a lab service a dotted name that looks like a public host: no network alias, `hostname`,
 `container_name` or service name such as `api.stripe.com`, `github.com` or `my-app.clerk.accounts.dev`. Kovo's
 server joins the lab network and would resolve that name to your container too. `kovo lab boot` refuses any dotted
 name unless it ends in `.test`, `.internal` or `.localhost` (for example `stripe.lab.test`); a name without a dot,
-such as `emulate`, is always fine. If the app hardcodes a vendor host with no setting to change it, use step 4 for
-that service.
+such as `emulate`, is always fine. A hardcoded host of a vendor Kovo fakes needs nothing (Kovo routes it); for any
+other hardcoded host with no setting to change it, use step 4 for that service.
 
 After the app answers, `kovo lab boot` checks every service in `--service` from Kovo's own container on the lab
 network: it sends a random credential Kovo never seeded, shaped like the vendor's keys, to a route that needs one
@@ -469,8 +470,36 @@ Otherwise the boot answers `needs_human` with one question per vendor in `data.v
 what it lacks), the vendor's test mode, or off, with a recommendation. Relay each question to the user as written
 and wait. Run the command of the option they pick, `kovo lab vendor <name> --use fake|test|off`, then boot again.
 Never pick test mode for the user, and never ask for a key in chat: `--use test` asks the user for the test key at a
-hidden prompt in their own terminal (it refuses live keys), saves it to `.kovo/.env` and lists the vendor host under
+hidden prompt in their own terminal (it refuses live keys), saves it to `.kovo/.env` and lists the vendor hosts under
 `externalServices`, so the user runs that command themselves.
+
+#### Faked vendor hosts (transparent mode)
+
+For every vendor whose decision is `"use": "fake"`, the lab's name server answers the vendor's API host
+(`api.stripe.com`, `api.github.com`, `slack.com`, `api.clerk.com`) with `kovo-egress`, which sends HTTPS for it to
+the `emulate` service. There, Kovo's layer presents a certificate for that host from a certificate authority Kovo
+created for this lab, and hands the request to the matching fake. The app needs no base URL and no code change: an SDK
+with its own HTTP agent and one that honours `HTTPS_PROXY` both reach the fake. The ready message lists each route
+(`Routed inside the lab: api.stripe.com -> Kovo fake Stripe`), as does `data.vendors[].routes`. The CA's private key
+stays in Kovo's own folder, never in the repo; do not copy any certificate into the repo.
+
+Every lab service trusts that CA: Kovo mounts it read-only at `/etc/kovo/lab-ca.pem` and sets
+`NODE_EXTRA_CA_CERTS` to it, and sets `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE` and `CURL_CA_BUNDLE` to
+`/etc/kovo/ca-bundle.pem` (the public roots plus the lab CA, so real hosts listed below keep working). That covers
+Node, Bun, Python (`requests`, `httpx`, `ssl`), curl, Go, Ruby, PHP and .NET on Linux. Other stacks need one line in
+the lab file, never a change that turns TLS checks off:
+
+- Java (JVM): run `keytool -importcert -noprompt -cacerts -storepass changeit -alias kovo-lab -file
+  /etc/kovo/lab-ca.pem` before the app in the service's `command` (or `entrypoint`), or build a trust store from it
+  and pass `-Djavax.net.ssl.trustStore=...` in `JAVA_TOOL_OPTIONS`.
+- Deno: set `DENO_CERT: /etc/kovo/lab-ca.pem`.
+- Anything with its own CA setting: point it at `/etc/kovo/lab-ca.pem` (adds the lab CA) or `/etc/kovo/ca-bundle.pem`
+  (replaces the system store).
+
+Only HTTPS on port 443 is routed to a fake; plain HTTP to a faked host is blocked. Images build before Emulate starts,
+so a build step that calls a faked vendor (for example a page prerendered at build time that fetches Stripe prices) is
+blocked and listed in `data.blockedHosts` with `"phase": "build"`: make that page render at request time in the lab.
+Kovo's own server and scan browser never trust the lab CA.
 
 #### Real services in test mode
 

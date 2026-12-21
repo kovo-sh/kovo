@@ -11,8 +11,9 @@
 // what it lacks, the vendor's test mode, or off), which the user answers with `kovo lab vendor <name> --use
 // fake|test|off`. A user decision is never overridden: a user-picked fake records the gaps the user accepted
 // (`accepted`), and a used feature the fake lacks beyond those asks again. `--use test` takes a test key at a hidden
-// prompt (refusing live keys), saves it to `.kovo/.env` and lists the vendor host in `externalServices`. Once compose
-// has normalized the lab file, `checkVendorFakes` holds every faked vendor against the Emulate services the lab runs.
+// prompt (refusing live keys), saves it to `.kovo/.env` and lists the vendor hosts in `externalServices`. Once compose
+// has normalized the lab file, `checkVendorFakes` holds every faked vendor against the Emulate services the lab runs,
+// and `fakeVendorRoutes` names the vendor hosts the lab routes to those fakes (transparent mode, `lab-ca.mjs`).
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline/promises'
@@ -34,14 +35,18 @@ import { CliError } from './util.mjs'
  * @typedef {{ id: string, fake: 'works' } | { id: string, fake: 'lacks', gap: string }} VendorFeature
  * @typedef {{ env: string, prefixes: string[] }} VendorTestKey the `.kovo/.env` variable and the documented test-key
  *   prefixes
- * @typedef {{ label: string, host: string, testKey: VendorTestKey | null, features: VendorFeature[] }} VendorSpec a
- *   layer service file's `vendor` export; `testKey` is null for a vendor without test-mode keys
+ * @typedef {{ label: string, hosts: string[], testKey: VendorTestKey | null, features: VendorFeature[] }} VendorSpec a
+ *   layer service file's `vendor` export; `hosts`: the vendor's API host names (faked: routed to the fake; test: allowed
+ *   out); `testKey` is null for a vendor without test-mode keys
  * @typedef {{ kind: 'undecided' } | { kind: 'decided', use: VendorUse, decidedBy: 'kovo' }
  *   | { kind: 'decided', use: VendorUse, decidedBy: 'user', accepted: string[] }} VendorDecision `accepted`: the used
  *   features the fake lacked when the user picked it (empty for test and off)
  * @typedef {{ name: string, spec: VendorSpec, uses: string[], decision: VendorDecision }} LabVendor
- * @typedef {{ vendor: string, use: VendorUse, decidedBy: 'kovo' | 'user', untested: string[], note: string }}
- *   VendorReport one decided vendor as the ready envelope reports it (`note`: the one line for the user)
+ * @typedef {{ vendor: string, use: VendorUse, decidedBy: 'kovo' | 'user', untested: string[], note: string,
+ *   routes: string[] }} VendorReport one decided vendor as the ready envelope reports it (`note`: the one line for the
+ *   user; `routes`: each vendor host the lab routes to Kovo's fake, as `api.stripe.com -> Kovo fake Stripe`)
+ * @typedef {{ host: string, vendor: string, label: string, composeService: string }} FakeRoute one faked vendor host
+ *   and the Emulate sidecar (compose service) whose compatibility layer serves it over HTTPS
  * @typedef {{ use: VendorUse, text: string, command: string }} VendorOption
  * @typedef {{ vendor: string, question: string, lacks: string[], recommended: 'fake', options: VendorOption[] }}
  *   VendorQuestion
@@ -69,8 +74,10 @@ export async function vendorCatalog() {
   for (const file of readdirSync(SERVICES_DIR).filter(f => f.endsWith('.mjs')).sort()) {
     const mod = await import(pathToFileURL(join(SERVICES_DIR, file)).href)
     const spec = mod.vendor
-    if (typeof mod.service !== 'string' || typeof spec?.label !== 'string' || !Array.isArray(spec.features))
-      throw new Error(`the Kovo compatibility layer's services/${file} does not export service and vendor`)
+    const hosts = spec?.hosts
+    const hostsOk = Array.isArray(hosts) && hosts.length > 0 && hosts.every(h => typeof h === 'string' && h === h.toLowerCase())
+    if (typeof mod.service !== 'string' || typeof spec?.label !== 'string' || !Array.isArray(spec.features) || !hostsOk)
+      throw new Error(`the Kovo compatibility layer's services/${file} does not export service and vendor (label, hosts, features)`)
     out.set(mod.service, spec)
   }
   return out
@@ -150,12 +157,13 @@ function vendorReport(name, spec, uses, use, by) {
       const untested = lacking(spec, uses)
       const offer = by === 'kovo' && spec.testKey !== null ? '; ask to use your test account instead' : ''
       const note = untested.length ? `${label} faked; ${untested.join(', ')} not tested` : `${label}: using Kovo fake${offer}`
-      return { vendor: name, use, decidedBy: by, untested, note }
+      const routes = spec.hosts.map(host => `${host} -> Kovo fake ${label}`)
+      return { vendor: name, use, decidedBy: by, untested, note, routes }
     }
     case 'test':
-      return { vendor: name, use, decidedBy: by, untested: [], note: `${label}: using your ${label} test account` }
+      return { vendor: name, use, decidedBy: by, untested: [], note: `${label}: using your ${label} test account`, routes: [] }
     case 'off':
-      return { vendor: name, use, decidedBy: by, untested: uses, note: `${label} off; ${uses.join(', ')} not tested` }
+      return { vendor: name, use, decidedBy: by, untested: uses, note: `${label} off; ${uses.join(', ')} not tested`, routes: [] }
     default:
       throw new Error(`unexpected vendor use ${JSON.stringify(use)}`)
   }
@@ -174,7 +182,7 @@ function vendorOptions(v, fakeText) {
     options.push({
       use: 'test',
       text:
-        `Your ${label} test account: real test-mode calls to ${v.spec.host}; the user types a ${testKey.prefixes[0]}... ` +
+        `Your ${label} test account: real test-mode calls to ${v.spec.hosts.join(', ')}; the user types a ${testKey.prefixes[0]}... ` +
         'key in their own terminal',
       command: command('test'),
     })
@@ -313,7 +321,27 @@ export async function checkVendorFakes(repo, reports, emulated) {
 }
 
 /**
- * Write decisions into `.kovo/lab.json`, keeping every other field. `test` lists the vendor host in `externalServices`
+ * Transparent mode: every host of every faked vendor, with the Emulate sidecar that serves it. Call after
+ * `checkVendorFakes`, so each faked vendor runs in a sidecar; `sidecars` are the lab's Emulate probes
+ * (`lab-emulate.mjs`), complete once the lab file passed its checks (the first sidecar running a vendor serves it).
+ * @param {VendorReport[]} reports @param {{ service: string, composeService: string }[]} sidecars
+ * @returns {Promise<FakeRoute[]>}
+ */
+export async function fakeVendorRoutes(reports, sidecars) {
+  const catalog = await vendorCatalog()
+  /** @type {FakeRoute[]} */
+  const out = []
+  for (const r of reports.filter(r => r.use === 'fake')) {
+    const spec = catalog.get(r.vendor)
+    const sidecar = [...sidecars].sort((a, b) => a.composeService.localeCompare(b.composeService)).find(s => s.service === r.vendor)
+    if (spec === undefined || sidecar === undefined) throw new Error(`no Emulate sidecar serves the faked vendor ${r.vendor}`)
+    for (const host of spec.hosts) out.push({ host, vendor: r.vendor, label: spec.label, composeService: sidecar.composeService })
+  }
+  return out
+}
+
+/**
+ * Write decisions into `.kovo/lab.json`, keeping every other field. `test` lists the vendor hosts in `externalServices`
  * (the egress gate lets the lab reach it); `fake` and `off` remove that entry. A user-picked fake records the used
  * features it lacks as `accepted`, so a feature added to `uses` later asks the user again.
  * @param {string} repo @param {Record<string, any>} manifest
@@ -326,8 +354,8 @@ function writeDecisions(repo, manifest, decisions) {
     const { accepted: _stale, ...entry } = vendors[vendor.name] ?? {}
     const lacks = by === 'user' && use === 'fake' ? lacking(vendor.spec, vendor.uses) : []
     vendors[vendor.name] = lacks.length ? { ...entry, use, decidedBy: by, accepted: lacks } : { ...entry, use, decidedBy: by }
-    services = services.filter(s => s?.host !== vendor.spec.host)
-    if (use === 'test') services.push({ name: vendor.spec.label, host: vendor.spec.host, mode: 'test' })
+    services = services.filter(s => !vendor.spec.hosts.includes(s?.host))
+    if (use === 'test') services.push(...vendor.spec.hosts.map(host => ({ name: vendor.spec.label, host, mode: 'test' })))
   }
   const next = { ...manifest, vendors }
   if (services.length || Array.isArray(manifest.externalServices)) next.externalServices = services
@@ -397,7 +425,7 @@ export async function chooseVendor(repo, name, use, promptKey) {
     saveLabSecret(repo, testKey.env, key)
   }
   writeDecisions(repo, read.value, [{ vendor, use, by: 'user' }])
-  const saved = use === 'test' ? ` The key is in ${LAB_ENV_FILE} as ${testKey?.env}, and ${vendor.spec.host} is allowed.` : ''
+  const saved = use === 'test' ? ` The key is in ${LAB_ENV_FILE} as ${testKey?.env}, and the lab may reach ${vendor.spec.hosts.join(', ')}.` : ''
   return { kind: 'recorded', message: `${label}: recorded "${use}".${saved}` }
 }
 

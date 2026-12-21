@@ -20,7 +20,9 @@ export const service = 'stripe'
  */
 export const vendor = {
   label: 'Stripe',
-  host: 'api.stripe.com',
+  // API host names the app's SDK calls: with `use: 'fake'` the lab routes them to this fake over HTTPS (transparent
+  // mode); with `use: 'test'` the egress gate lets them out to the real vendor.
+  hosts: ['api.stripe.com'],
   testKey: { env: 'STRIPE_SECRET_KEY', prefixes: ['sk_test_', 'rk_test_'] },
   features: [
     { id: 'customers', fake: 'works' },

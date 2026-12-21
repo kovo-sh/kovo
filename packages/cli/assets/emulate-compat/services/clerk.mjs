@@ -19,7 +19,9 @@ export const service = 'clerk'
  */
 export const vendor = {
   label: 'Clerk',
-  host: 'api.clerk.com',
+  // API host names the app's SDK calls: with `use: 'fake'` the lab routes them to this fake over HTTPS (transparent
+  // mode); with `use: 'test'` the egress gate lets them out to the real vendor.
+  hosts: ['api.clerk.com'],
   testKey: { env: 'CLERK_SECRET_KEY', prefixes: ['sk_test_'] },
   features: [
     { id: 'users', fake: 'works' },
