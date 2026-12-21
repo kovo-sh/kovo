@@ -245,6 +245,8 @@ export interface JarKeyScope {
   session?: string | undefined
   /** A `sessionGroupRole` fork of this parent session label's jar, cloned on first use (`getOrCreateSessionJar`). */
   forkFromRound?: string | undefined
+  /** DJ-AFL S2.5: a `frozen_jar` fork of this source session label's jar (`BrokerHttpRequest.frozenForkFromJarId`). */
+  frozenForkFromJarId?: string | undefined
   scopePolicy?: Pick<ScopePolicy, 'runId'>
 }
 

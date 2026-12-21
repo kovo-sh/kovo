@@ -86,7 +86,7 @@ import {
   requestBodyTextView,
 } from './live-wire-body.ts'
 import { attestBinaryUpload } from '../verify/coding-prove/support/binary-upload-attestation.ts'
-import { roundSessionBrokerHandle } from '../broker-session-isolation.ts'
+import { hostCookieSlotSwapBrokerFields, roundSessionBrokerHandle } from '../broker-session-isolation.ts'
 import { currentWireSecrets } from '../boundary/transport/broker-exact-wire-view.ts'
 import type { PersonaObjectLedger } from './persona-object-ledger.ts'
 import type { GridPrincipal } from './proxy-grid.ts'
@@ -105,7 +105,7 @@ import type { OriginDispatch } from '../verify/coding-prove/prove-origin-dispatc
 import { sendRecordedWsConversation, wsHostHooksOf } from '../verify/coding-prove/prove-ws-fact.ts'
 import type { WsHostHooks } from '../verify/coding-prove/prove-ws-fact.ts'
 import { bodyTruncatedMark } from '../verify/coding-prove/prove-web-response.ts'
-import type { RuntimeRoundCaller } from '../core/ports/kovo-scan-runtime.ts'
+import type { RuntimeHostCookieSlotSwap, RuntimeRoundCaller } from '../core/ports/kovo-scan-runtime.ts'
 import { workerAssignmentIdOf } from './coding-swarm/seam-worker-identity.ts'
 
 export { sessionExpiredOf } from './live-egress-witness-fields.ts'
@@ -118,6 +118,8 @@ export type V9EngineHttpRequest = EngineHttpRequest & {
   readonly disableAutoReauth?: boolean
   /** Prove-host rate-limit probe hop: the broker returns a 429 as-is and never waits out its Retry-After. */
   readonly rawRateLimitProbe?: true
+  /** DJ-AFL S2.5 prove-host control replay: one jar cookie's host stand-in on a frozen jar fork (broker-only). */
+  readonly hostCookieSlotSwap?: RuntimeHostCookieSlotSwap
   /** Host custody stamper (prove-host minted challenges), bound to the recorded exchange id in the fact log. */
   readonly hostCustody?: ProveExchangeStamper
   /** The sending prove round's host canary ledger plaintexts (`attestBinaryUpload`); absent = no prove round's hop. */
@@ -347,6 +349,7 @@ export function toBrokerRequest(
       ...(typeof req.followRedirects === 'boolean' ? { followRedirects: req.followRedirects } : {}),
       ...(req.disableAutoReauth === true ? { disableAutoReauth: true } : {}),
       ...(req.rawRateLimitProbe === true ? { rawRateLimitProbe: true } : {}),
+      ...hostCookieSlotSwapBrokerFields(req.hostCookieSlotSwap),
       runId: e.run.id,
       // A held lease's hops present its worker (the barrier rejects a token under another worker) and its token.
       ...(req.quiesce

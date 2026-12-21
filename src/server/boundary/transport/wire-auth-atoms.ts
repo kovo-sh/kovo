@@ -260,6 +260,8 @@ export interface WireAuthCustodyInput {
   readonly callerAuthHeaderNames: readonly string[]
   /** DJ-7 S2: broker `authMutation` mutated the transmitted credential (principal-bearing). */
   readonly authMutated: boolean
+  /** DJ-AFL S2.5: the host swapped one jar cookie's value for a stand-in (`hostCookieSlotSwap`; principal-bearing). */
+  readonly hostCookieSlotSwapped: boolean
 }
 
 const byAtom = (a: VaultStampedAtom, b: VaultStampedAtom): number =>
@@ -332,13 +334,14 @@ function cookieTransitions(
 }
 
 /**
- * DJ-7 S2: whether one exchange was guest-only: it carried no persona-vault credential, no caller auth header and no
- * broker auth mutation, and every outbound atom is an `ephemeral_guest` cookie (zero atoms included).
+ * DJ-7 S2: whether one exchange was guest-only: it carried no persona-vault credential, no caller auth header, no
+ * broker auth mutation and no host cookie slot swap, and every outbound atom is an `ephemeral_guest` cookie (zero atoms included).
  */
 const isGuestOnlyRequest = (input: WireAuthCustodyInput, atoms: readonly VaultStampedAtom[]) =>
   input.vault.kind === 'no_vault_credential' &&
   input.callerAuthHeaderNames.length === 0 &&
   !input.authMutated &&
+  !input.hostCookieSlotSwapped &&
   atoms.every(a => a.jarOrigin === 'ephemeral_guest')
 
 /**
