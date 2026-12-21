@@ -14,16 +14,14 @@ import type { AutoArmerPlan } from './auto-armer/types.ts'
 import type { RoundExecutionResult } from './prove-round-state.ts'
 
 /** Every host tactic an open goal can dispatch to (closed). */
-export const HOST_TACTICS = [
-  'NeedAnonControl',
-  'NeedThirdTenantControl',
-  'NeedPeerOwnTwin',
-  'NeedRoleDominanceWitness',
-  'NeedFreshRebracket',
-  'NeedSecondMetamorphicPair',
-  'NeedFreshPersistenceRead',
-] as const
-export type HostTactic = (typeof HOST_TACTICS)[number]
+export type HostTactic =
+  | 'NeedAnonControl'
+  | 'NeedThirdTenantControl'
+  | 'NeedPeerOwnTwin'
+  | 'NeedRoleDominanceWitness'
+  | 'NeedFreshRebracket'
+  | 'NeedSecondMetamorphicPair'
+  | 'NeedFreshPersistenceRead'
 
 /** One open goal: the host tactic that could discharge it and the arms the kernel asks to re-witness. */
 export interface OpenGoal {
