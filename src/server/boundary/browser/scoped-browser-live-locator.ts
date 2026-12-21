@@ -91,8 +91,9 @@ export interface LivePageGuards {
   screenUrl(raw: string): URL
   screenFiles(files: readonly BrowserInputFile[]): PlaywrightFilePayload[]
   /**
-   * Stamp raw user activation on the guarded page's current document, BEFORE the input verb runs (a navigation its
-   * handler starts already sees it). Every input verb stamps: over-stamping only weakens a navigation claim.
+   * Stamp raw user activation on the lease's ROOT document, BEFORE the input verb runs (a navigation its handler starts
+   * already sees it), from any window of the lease (a popup can drive its opener). Every input verb stamps:
+   * over-stamping only weakens a navigation claim.
    */
   activate(): void
   /** Count a script-produced response (route install / abort) in the lease's host-intervention ledger. */

@@ -529,11 +529,9 @@ export async function openIsolatedLivePage(
 
     const wrap = (page: Page, root: boolean): ScopedLivePage => {
       const observer = observe(page)
-      // Raw user activation is per document of the ROOT page; a popup's input never activates the root document.
-      const g: LivePageGuards = {
-        ...guards,
-        activate: root ? () => navLedger.stampUserActivation() : () => undefined,
-      }
+      // Input on ANY window of the lease (root or popup) stamps the root document user-activated: a popup the root
+      // opened can drive its opener (`opener.location = ...`), so a popup-driven navigation is never automatic.
+      const g: LivePageGuards = { ...guards, activate: () => navLedger.stampUserActivation() }
       // A response the round committed carries its request's round exchange id (Tier-1 attribution).
       const attributed = (r: PlaywrightResponse): ScopedLiveResponse => {
         const scoped = liveResponse(r, g)
