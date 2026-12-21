@@ -19,6 +19,7 @@ import { readRedLock, stampRedLock } from '../scripts/lib/main-red-lock-ownershi
 import { MAIN_RED_LOCK_SOURCE } from '../scripts/lib/merge-batch-main-red.mts'
 import {
   CI_HEAL_LOG_TAIL_BYTES,
+  HEAL_STOPPED_RED_LOCK_EVENT,
   ciRedStatusLines,
   readCiRedStatus,
 } from '../scripts/lib/ci-red-status.mts'
@@ -53,7 +54,11 @@ const TYPECHECK_RED: GhFixture = {
   logExit: 0,
 }
 
-function sandbox(t: TestContext, fixture: GhFixture = TYPECHECK_RED) {
+/**
+ * `dispatchBody`: the stub kovo-dispatch.mjs body after it logs its argv (`LOCK` = the sandbox main-red.lock path,
+ * `writeFileSync` in scope). The stub merge-stream.sh answers BLOCKED_RED_MAIN (exit 1) and logs its argv.
+ */
+function sandbox(t: TestContext, fixture: GhFixture = TYPECHECK_RED, dispatchBody = 'process.exit(1)') {
   const dir = mkdtempSync(join(tmpdir(), 'ci-red-never-locks-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const root = join(dir, 'repo')
@@ -61,12 +66,24 @@ function sandbox(t: TestContext, fixture: GhFixture = TYPECHECK_RED) {
   mkdirSync(join(root, 'scripts'), { recursive: true })
   mkdirSync(state)
   const dispatchLog = join(dir, 'dispatch.log')
+  const mergeLog = join(dir, 'merge.log')
+  const lockFile = join(state, 'main-red.lock')
   writeFileSync(
     join(root, 'scripts', 'kovo-dispatch.mjs'),
     [
-      "import { appendFileSync } from 'node:fs'",
+      "import { appendFileSync, writeFileSync } from 'node:fs'",
+      `const LOCK = ${JSON.stringify(lockFile)}`,
       `appendFileSync(${JSON.stringify(dispatchLog)}, process.argv.slice(2).join(' ') + '\\n')`,
-      'process.exit(1)',
+      dispatchBody,
+    ].join('\n'),
+  )
+  writeFileSync(join(root, 'scripts', 'kernel-manifest.json'), JSON.stringify({ files: [] }))
+  writeFileSync(
+    join(root, 'scripts', 'merge-stream.sh'),
+    [
+      `echo "$*" >> ${JSON.stringify(mergeLog)}`,
+      `echo '{"status":"BLOCKED_RED_MAIN","reason":"main became locked red while the gate ran"}'`,
+      'exit 1',
     ].join('\n'),
   )
   const git = (...args: string[]) =>
@@ -77,6 +94,7 @@ function sandbox(t: TestContext, fixture: GhFixture = TYPECHECK_RED) {
   git('add', '-A')
   git('commit', '-q', '-m', 'base')
   const head = git('rev-parse', 'HEAD')
+  git('branch', `agents/ci-heal-${RUN_ID}`)
   const run = {
     databaseId: RUN_ID,
     headSha: head,
@@ -115,11 +133,10 @@ function sandbox(t: TestContext, fixture: GhFixture = TYPECHECK_RED) {
     KOVO_GATE_STATE_DIR: state,
     KOVO_CI_HEAL_PROMPT_DIR: join(dir, 'prompts'),
   }
-  const lockFile = join(state, 'main-red.lock')
-  const heal = () => {
+  const heal = (maxAttempts = 1) => {
     const r = spawnSync(
       process.execPath,
-      [CI_HEAL, '--root', root, '--heal', '--max-attempts', '1', '--json'],
+      [CI_HEAL, '--root', root, '--heal', '--max-attempts', String(maxAttempts), '--json'],
       {
         env,
         encoding: 'utf8',
@@ -144,6 +161,7 @@ function sandbox(t: TestContext, fixture: GhFixture = TYPECHECK_RED) {
   }
   const dispatches = () =>
     existsSync(dispatchLog) ? readFileSync(dispatchLog, 'utf8').trim().split('\n') : []
+  const merges = () => (existsSync(mergeLog) ? readFileSync(mergeLog, 'utf8').trim().split('\n') : [])
   const status = (json: boolean) => {
     const r = spawnSync(process.execPath, [DAEMON, '--status', ...(json ? ['--json'] : [])], {
       cwd: root,
@@ -165,9 +183,10 @@ function sandbox(t: TestContext, fixture: GhFixture = TYPECHECK_RED) {
   const ghCalls = () => (existsSync(ghLog) ? readFileSync(ghLog, 'utf8').trim().split('\n') : [])
   const healState = () =>
     JSON.parse(readFileSync(join(state, 'ci-heal-state.json'), 'utf8')) as {
+      consecutive: number
       runs: Record<string, Record<string, unknown>>
     }
-  return { head, lockFile, heal, events, dispatches, status, lock, ghCalls, healState }
+  return { head, lockFile, heal, events, dispatches, merges, status, lock, ghCalls, healState }
 }
 
 const priorityOf = (argv: string) => /--merge-priority (\S+)/.exec(argv)?.[1]
@@ -375,6 +394,68 @@ describe('classifyFailedLogRead', () => {
       reason: 'job_missing',
       missingJobs: ['test-b'],
     })
+  })
+})
+
+/** A manual operator hold (no `source=`), as `--set-red-lock` writes it. */
+const WRITE_MANUAL_LOCK =
+  "writeFileSync(LOCK, 'locked_at=2026-12-20T10:02:00Z\\nbase=main\\nsha=0\\nreason=operator freeze\\n')"
+
+const attemptsOf = (st: { runs: Record<string, Record<string, unknown>> }) =>
+  (st.runs[String(RUN_ID)].attempts as { n: number; outcome: string }[]).map(a => [a.n, a.outcome])
+
+/**
+ * The red lock is re-read before EVERY heal dispatch. It used to be read once before the attempt loop: a lock written
+ * mid-run let the loop spend its remaining attempts and the critical owned fix during an operator freeze (each landing
+ * refused as BLOCKED_RED_MAIN and counted merge_rejected), then end in COORDINATOR_ESCALATE.
+ */
+describe('ci-auto-heal re-reads the red lock on every attempt', () => {
+  it('a red lock written during attempt 1 stops the loop before attempt 2 and before the owned fix', t => {
+    // Attempt 1's worker fails (dispatch_failed) after an operator froze main meanwhile.
+    const sb = sandbox(t, TYPECHECK_RED, `${WRITE_MANUAL_LOCK}\nprocess.exit(1)`)
+    const r = sb.heal(3)
+    assert.equal(r.code, 3, r.stderr)
+    assert.equal(r.json.status, 'HEAL_BLOCKED_OPERATOR_LOCK', JSON.stringify(r.json))
+    assert.deepEqual([r.json.attempt, r.json.stage], [2, 'lock_gate'])
+    assert.equal(sb.dispatches().length, 1, 'no attempt 2, no owned fix')
+    const st = sb.healState()
+    assert.equal(st.consecutive, 1, 'only the dispatched attempt is spent')
+    assert.deepEqual(attemptsOf(st), [[1, 'dispatch_failed']])
+    assert.equal(st.runs[String(RUN_ID)].ownedFix, undefined)
+    assert.deepEqual(sb.events('escalate'), [])
+    const lock = readRedLock(sb.lockFile)
+    assert.ok(lock, 'the operator lock is kept')
+    assert.deepEqual(
+      sb.events(HEAL_STOPPED_RED_LOCK_EVENT).map(e => [e.attempt, e.stage, e.lockToken, e.lockSource]),
+      [[2, 'lock_gate', lock.token, 'manual']],
+    )
+    assert.match(r.stderr, new RegExp(`^HEAL_BLOCKED_OPERATOR_LOCK run=${RUN_ID} attempt=2 stage=lock_gate`, 'm'))
+    const status = JSON.parse(sb.status(true)) as {
+      ciRed: { lastHealStoppedRedLock: { runId: string; attempt: number; stage: string } | null }
+    }
+    const stop = status.ciRed.lastHealStoppedRedLock
+    assert.deepEqual([stop?.runId, stop?.attempt, stop?.stage], [String(RUN_ID), 2, 'lock_gate'])
+    assert.match(sb.status(false), new RegExp(`^  heal_stopped_red_lock: run=${RUN_ID} attempt=2 stage=lock_gate`, 'm'))
+  })
+
+  it('a BLOCKED_RED_MAIN landing stops the loop at once: no further attempt, no owned fix, no escalation', t => {
+    // The heal worker succeeds; merge-stream refuses the landing with BLOCKED_RED_MAIN.
+    const sb = sandbox(t, TYPECHECK_RED, 'process.exit(0)')
+    const r = sb.heal(3)
+    assert.equal(r.code, 3, r.stderr)
+    assert.equal(r.json.status, 'HEAL_STOPPED_RED_MAIN', JSON.stringify(r.json))
+    assert.deepEqual([r.json.attempt, r.json.stage], [1, 'merge_blocked_red_main'])
+    assert.equal(sb.dispatches().length, 1)
+    assert.equal(sb.merges().length, 1)
+    assert.match(sb.merges()[0], /--clear-red-lock-if none /, 'no lock on disk when attempt 1 was gated')
+    const st = sb.healState()
+    assert.deepEqual(attemptsOf(st), [[1, 'merge_blocked_red_main']], 'never counted as merge_rejected')
+    assert.equal(st.runs[String(RUN_ID)].ownedFix, undefined)
+    assert.deepEqual(sb.events('escalate'), [])
+    assert.deepEqual(
+      sb.events(HEAL_STOPPED_RED_LOCK_EVENT).map(e => [e.attempt, e.stage]),
+      [[1, 'merge_blocked_red_main']],
+    )
   })
 })
 
