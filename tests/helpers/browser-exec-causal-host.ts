@@ -22,10 +22,12 @@ import type { CodingProveHostOptions } from '../../src/server/verify/coding-prov
 import { bindRecordedEvidence } from '../../src/server/verify/coding-prove/prove-host-ports.ts'
 import type { BrowserAttestationRecord } from '../../src/server/verify/coding-prove/prove-round-state.ts'
 import { createHostFactLog } from '../../src/server/verify/coding-prove/support/host-tenancy-helpers.ts'
-import { brokerCustodyOf, testWireAuthCustody } from '../../scripts/lib/legacy-browser-exec-causal.ts'
+import {
+  brokerCustodyOf,
+  testWireAuthCustody,
+} from '../../scripts/lib/legacy-browser-exec-causal.ts'
 
 export { testWireAuthCustody }
-
 
 type Row = Omit<RawFactExchangeInput, 'seq'>
 

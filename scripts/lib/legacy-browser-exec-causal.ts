@@ -36,7 +36,10 @@ export function testWireAuthCustody(
   return { kind: 'projected', custody: brokerCustodyOf(credential, persona) }
 }
 
-export function brokerCustodyOf(credential: string | null, persona: string | null): HostWireAuthCustody {
+export function brokerCustodyOf(
+  credential: string | null,
+  persona: string | null,
+): HostWireAuthCustody {
   const atoms: WireCredentialAtom[] =
     credential === null ? [] : [{ carrier: 'cookie', name: 'sid', valueHmac: hmac(credential) }]
   const custody: HostWireAuthCustody = {
@@ -102,12 +105,14 @@ function attestorContexts(ctx: unknown): BrowserNavigation['executingContexts'] 
 /** A legacy navigation's sink custody on its sealed load (a witness the recorder marked un-invoked never attests). */
 function navigationOf(nav: Rec, frameLoad: string): BrowserNavigation {
   const witnesses = Array.isArray(nav['witnesses']) ? (nav['witnesses'] as unknown[]) : []
-  return {
-    ...(nav as unknown as BrowserNavigation),
+  // The recorded navigation is untyped JSON: malformed custody rides verbatim for the kernel to refuse.
+  const recorded: Rec = {
+    ...nav,
     frameLoad,
-    witnesses: witnesses.filter(w => rec(w)['bindingInvoked'] === true) as never,
+    witnesses: witnesses.filter(w => rec(w)['bindingInvoked'] === true),
     executingContexts: attestorContexts(nav['executingContexts']),
   }
+  return recorded as never
 }
 
 const VULN_CLASSES = ['xss_stored', 'xss_reflected', 'xss_dom']
