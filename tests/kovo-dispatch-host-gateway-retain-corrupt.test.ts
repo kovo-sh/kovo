@@ -19,7 +19,8 @@ test('an empty retain.json expires only its own dir; the sweep and the following
     const corrupt = `${process.pid}-corrupt` // live owner pid: only the corrupt retain.json can expire it
     const gone = `${DEAD_PID}-gone`
     const live = `${process.pid}-live`
-    for (const d of [corrupt, gone, live]) mkdirSync(join(root, d), { recursive: true, mode: 0o700 })
+    for (const d of [corrupt, gone, live])
+      mkdirSync(join(root, d), { recursive: true, mode: 0o700 })
     writeFileSync(join(root, corrupt, 'retain.json'), '')
 
     const req = { version: 1, origin: { node: 'n1', room: 'r1' }, argv: ['--help'], files: [] }
