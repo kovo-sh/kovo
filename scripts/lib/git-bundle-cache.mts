@@ -104,7 +104,12 @@ function mtimeOrNull(path: string): number | null {
   }
 }
 
+/** The pre-owner lock text `<pid>:<nonce>` an older checkout sharing this cache dir still writes. */
+const LEGACY_LOCK_RE = /^(\d+):[0-9a-f]+$/
+
 function deadHolder(text: string): boolean {
+  const legacy = LEGACY_LOCK_RE.exec(text)
+  if (legacy) return !ownerAlive(Number(legacy[1]), null) // no identity recorded: PID probe alone, as before
   const rec = parseOwnerRecord(text)
   return rec === null || !ownerAlive(rec.pid, rec.owner)
 }

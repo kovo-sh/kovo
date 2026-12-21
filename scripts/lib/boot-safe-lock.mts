@@ -147,8 +147,12 @@ export function ownerTag(): string {
   return `${process.pid}-${currentOwner().pidStart ?? 'x'}`
 }
 
-/** Is the writer named by an `ownerTag` token still alive here? False for a malformed token. */
+/**
+ * Is the writer named by an `ownerTag` token still alive here? False for a malformed token. A bare `<pid>` token is
+ * the pre-identity name (an older checkout sharing the same cache dir) and is judged by the PID probe alone, as before.
+ */
 export function ownerTagAlive(tag: string): boolean {
+  if (/^\d+$/.test(tag)) return ownerAlive(Number(tag), null)
   const [pidText, start] = tag.split('-')
   if (!pidText || !/^\d+$/.test(pidText) || start === undefined) return false
   const pidStart = start === 'x' ? null : start
