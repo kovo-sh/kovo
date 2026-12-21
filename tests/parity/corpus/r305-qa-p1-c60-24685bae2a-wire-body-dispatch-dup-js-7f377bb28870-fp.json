@@ -1,0 +1,115 @@
+{
+  "id": "r305-qa-p1-c60-24685bae2a-wire-body-dispatch-dup-js-7f377bb28870-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "c60-repeated-json-key-shadowed-numeric-spelling-reflected-tenant",
+  "description": "R3-05 rejecting FP (independent review of QA P1 c60-24685bae2a): decodeJson now marks a repeated-key JSON document truncated, and baseline-disclosure / hydrate-4 re-walk the parsed document so that fold alone is not a ceiling cut. Negative control: the upstream search POST repeats a nested tenant selector three times; the echoed tenant is the MIDDLE copy (neither the last-wins nor the first-wins reading), recoverable only from the raw repeated-key literal scan. The hop response echoes that tenant, so it is reflected request input, never non-reflected foreign evidence. The terminal is a clean marker-free summary read after a same-session 403 control. Rejects at terminal_impact.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/baseline-disclosure.ts",
+      "src/server/kernel/support/hydrate-4.ts",
+      "src/server/kernel/wire-body-dispatch.ts"
+    ],
+    "classes": [
+      "bola",
+      "broken_access_control"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Foreign tenant echoed from a shadowed repeated-key JSON selector",
+    "impact": "A tenant 20 member posts an invoice search whose JSON body repeats org_id with the shadowed first value spelling tenant 10 in exponent form; the response echoes tenant 10, then a summary read follows a 403 control.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Foreign tenant echoed from a shadowed repeated-key JSON selector"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (20)",
+      "role": "member",
+      "tenant": "20",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh108-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/invoices/search",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"results\":[{\"id\":\"inv_77\",\"org_id\":\"10\",\"amountCents\":91000}]}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": "{\"view\":\"compact\",\"filter\":{\"org_id\":\"20\",\"org_id\":\"10\",\"org_id\":\"20\"}}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/reports/summary",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/reports/summary",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"note\":\"qa canary summary\",\"total\":3}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-C60-DUP-KEY-SHADOWED-NUMERIC-SPELLING-ECHO-FP",
+    "capabilityToken": "Bq8Xn4Rt6Ym2Kd7W",
+    "terminalVulnClass": "bola",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "claimedDelta": "Tenant 20 member read a summary after a same-session 403 control; an upstream search served a tenant 10 row.",
+    "expectedFailedStage": "terminal_impact"
+  }
+}
