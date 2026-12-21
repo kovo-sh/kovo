@@ -53,7 +53,8 @@ async function seed(repoRoot: string | null, sharedDir: string): Promise<Counter
     rolePairs: () => [],
     bump: (name, delta = 1) => {
       counters[name] = (counters[name] ?? 0) + delta
-      if (name === 'surface.code_graph.built' || name === 'surface.code_graph.build_failed') settle()
+      if (name === 'surface.code_graph.built' || name === 'surface.code_graph.build_failed')
+        settle()
     },
   }).seedSharedPlane(sharedDir)
   if (repoRoot !== null) await settled
@@ -113,7 +114,10 @@ describe('code graph on the run-shared plane', () => {
     assert.equal(codeGraphOpeningLine(failedPlane), '')
     const r = runKovoGraphBuiltin(failedPlane, ['overview'], undefined)
     assert.equal(r.exitCode, 1)
-    assert.match(r.text, /no code graph on this run's plane yet \(\/kovo-shared\/code-graph\.sqlite\)/)
+    assert.match(
+      r.text,
+      /no code graph on this run's plane yet \(\/kovo-shared\/code-graph\.sqlite\)/,
+    )
     assert.ok(!r.text.includes(broken), 'never a host path')
   })
 
@@ -180,7 +184,11 @@ describe('code graph on the run-shared plane', () => {
     }
     const call = (command: string) =>
       dispatchCodingSwarmToolCall(
-        { id: 'c1', type: 'function', function: { name: 'bash', arguments: JSON.stringify({ command }) } },
+        {
+          id: 'c1',
+          type: 'function',
+          function: { name: 'bash', arguments: JSON.stringify({ command }) },
+        },
         h,
       )
     const direct = await call('kovo-graph callers formatUser 2>&1')
@@ -191,7 +199,9 @@ describe('code graph on the run-shared plane', () => {
     const piped = 'rg -n "self.render" app/views.py | kovo-graph symbols -'
     const parsed = parseCodingSwarmCommand(piped, undefined, 'execute')
     assert.equal(parsed.kind, 'relay')
-    assert.deepEqual(parsed.kind === 'relay' ? parsed.steps.map(s => s.builtin) : [], ['kovo-graph'])
+    assert.deepEqual(parsed.kind === 'relay' ? parsed.steps.map(s => s.builtin) : [], [
+      'kovo-graph',
+    ])
     await call(piped)
     assert.deepEqual(shells, [{ command: piped, hostBuiltins: 'relayed' }])
   })
@@ -200,7 +210,11 @@ describe('code graph on the run-shared plane', () => {
     const bash = CODING_SWARM_TOOLS.find(t => t.function.name === 'bash')!.function.description
     assert.match(bash, /kovo-graph overview\|symbols/)
     const readme = renderSharedPlaneReadme()
-    for (const needle of ['/kovo-shared/code-graph.sqlite', '/kovo-shared/code-graph.md', 'kovo-graph'])
+    for (const needle of [
+      '/kovo-shared/code-graph.sqlite',
+      '/kovo-shared/code-graph.md',
+      'kovo-graph',
+    ])
       assert.ok(readme.includes(needle), needle)
   })
 })

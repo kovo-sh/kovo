@@ -285,11 +285,17 @@ export function buildRootOrientationCard(i: RootOrientationCardInput): RootOrien
   const reserve = (sectionTitle: string, doc: string): number =>
     Buffer.byteLength(`${sectionTitle}\n${doc}`, 'utf8') + CARD_OMISSION_RESERVE_BYTES
   // The plane's code-graph summary once its build finished (white-box; absent while pending or after a failed build).
-  const graphLines = (readCodeGraphSummary(i.planeHostDir) ?? '').split('\n').filter(l => l.trim() !== '')
+  const graphLines = (readCodeGraphSummary(i.planeHostDir) ?? '')
+    .split('\n')
+    .filter(l => l.trim() !== '')
   const sections = [
     { title: prefixTitle, lines: prefixes, doc: OBSERVED_SURFACE_FILE },
     { title: treeTitle, lines: treeLines, doc: REPO_TREE_DOC },
-    { title: `Code graph (${CODE_GRAPH_SUMMARY_FILE}; query: kovo-graph):`, lines: graphLines, doc: CODE_GRAPH_SUMMARY_FILE },
+    {
+      title: `Code graph (${CODE_GRAPH_SUMMARY_FILE}; query: kovo-graph):`,
+      lines: graphLines,
+      doc: CODE_GRAPH_SUMMARY_FILE,
+    },
   ]
   const shares = proportionalByteShares(
     Math.max(0, i.maxBytes - fixedBytes),

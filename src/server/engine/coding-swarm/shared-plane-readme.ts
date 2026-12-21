@@ -116,7 +116,8 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
     writer:
       'white-box runs only: a zero-LLM Tree-sitter code graph of the repository (defs, call edges, decorators, ' +
       'base types, imports) + its overview; query it with the kovo-graph host builtin (kovo-graph --help) or python3 sqlite3',
-    schema: 'SQLite tables files, defs, calls, call_edges, header_refs, imports (+ view heritage) / markdown summary',
+    schema:
+      'SQLite tables files, defs, calls, call_edges, header_refs, imports (+ view heritage) / markdown summary',
     oneLiner: `cat ${S(CODE_GRAPH_SUMMARY_FILE)}`,
   },
   {

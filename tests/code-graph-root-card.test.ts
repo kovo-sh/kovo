@@ -32,13 +32,23 @@ const SUMMARY = [
 ].join('\n')
 
 const card = (planeHostDir: string, repoTree: string | null, maxBytes: number) =>
-  buildRootOrientationCard({ repoTree, planeHostDir, observed: [], floorSummary: 'floor ok', maxBytes })
+  buildRootOrientationCard({
+    repoTree,
+    planeHostDir,
+    observed: [],
+    floorSummary: 'floor ok',
+    maxBytes,
+  })
 
 const BANNED = ['repo-map.json', 'repo map', 'repo_map=']
 
 describe('Root orientation card: code graph section', () => {
   test('a built graph renders its summary under the code-graph heading', () => {
-    const c = card(plane(SUMMARY), '# Repository topology\nsrc/', resolveSwarmSessionBriefMaxBytes(128_000))
+    const c = card(
+      plane(SUMMARY),
+      '# Repository topology\nsrc/',
+      resolveSwarmSessionBriefMaxBytes(128_000),
+    )
     assert.match(c.text, /^Code graph \(code-graph\.md; query: kovo-graph\):$/m)
     for (const line of SUMMARY.split('\n').filter(Boolean)) assert.ok(c.text.includes(line), line)
     assert.equal(c.omittedLines, 0)
@@ -56,14 +66,23 @@ describe('Root orientation card: code graph section', () => {
 
   test('the topology digest and the code graph share a tight ceiling proportionally', () => {
     const bigTree = Array.from({ length: 200 }, (_, i) => `src/module-${i}/index.ts`).join('\n')
-    const bigGraph = Array.from({ length: 200 }, (_, i) => `fan-in      svc.handler${i} (${i})`).join('\n')
+    const bigGraph = Array.from(
+      { length: 200 },
+      (_, i) => `fan-in      svc.handler${i} (${i})`,
+    ).join('\n')
     const maxBytes = 4096
     const c = card(plane(bigGraph), bigTree, maxBytes)
     assert.ok(c.bytes <= maxBytes, `${c.bytes} <= ${maxBytes}`)
     assert.ok(c.text.includes('src/module-0/index.ts'), 'the digest head survives')
     assert.ok(c.text.includes('svc.handler0 (0)'), 'the graph head survives')
-    assert.match(c.text, /line\(s\) omitted \(opening byte share\); full doc: code-graph\.md on the plane/)
-    assert.match(c.text, /line\(s\) omitted \(opening byte share\); full doc: repo-tree\.md on the plane/)
+    assert.match(
+      c.text,
+      /line\(s\) omitted \(opening byte share\); full doc: code-graph\.md on the plane/,
+    )
+    assert.match(
+      c.text,
+      /line\(s\) omitted \(opening byte share\); full doc: repo-tree\.md on the plane/,
+    )
     assert.ok(c.omittedLines > 0)
   })
 })

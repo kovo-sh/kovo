@@ -62,7 +62,8 @@ export async function stageCodeGraph(
     bump('surface.code_graph.files', stats.files)
     bump('surface.code_graph.build_ms', stats.totalMs)
     if (stats.walkTruncated) bump('surface.code_graph.walk_truncated')
-    if (stats.oversizeSkipped > 0) bump('surface.code_graph.oversize_skipped', stats.oversizeSkipped)
+    if (stats.oversizeSkipped > 0)
+      bump('surface.code_graph.oversize_skipped', stats.oversizeSkipped)
   } catch (err) {
     const code = (err as NodeJS.ErrnoException | null)?.code
     bump('surface.code_graph.build_failed')
