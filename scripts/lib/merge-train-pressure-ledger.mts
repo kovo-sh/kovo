@@ -17,6 +17,7 @@ import {
   readSync,
 } from 'node:fs'
 import { dirname } from 'node:path'
+import { type BootIdentity, ownerAlive, parseBootIdentity } from './boot-safe-lock.mts'
 import type { Prediction, QueueWaiting } from './merge-train-queue-wait.mts'
 import { TICKET_PRIORITIES, type TicketPriority } from './merge-train-priority.mts'
 
@@ -67,6 +68,8 @@ export interface ParkRow {
   readonly priority: TicketPriority
   readonly mode: RunMode
   readonly ownerPid: number
+  /** `ownerPid`'s boot-safe identity (null on a park row written before it: judged by the pid probe alone). */
+  readonly owner: BootIdentity | null
   readonly position: number
   /** PRESSURE-FRESH-STATS (a): the live oldest queued wait that parked the run. */
   readonly prediction: QueueWaiting
@@ -114,7 +117,12 @@ export type ReleaseRow = Extract<LedgerRow, { kind: 'release' }>
 // A release is bound to the parked run it freed (`ownerPid`): admission consumes it, and it dies with that run.
 type StreamState =
   | { readonly kind: 'parked'; readonly row: ParkRow }
-  | { readonly kind: 'released'; readonly cause: ReleaseCause; readonly ownerPid: number }
+  | {
+      readonly kind: 'released'
+      readonly cause: ReleaseCause
+      readonly ownerPid: number
+      readonly owner: BootIdentity | null
+    }
 export interface LedgerState {
   readonly streams: Map<string, StreamState>
   readonly consumedLandings: Set<string>
@@ -132,16 +140,6 @@ export interface Landing {
 }
 
 export const errCode = (err: unknown): string | undefined => (err as NodeJS.ErrnoException)?.code
-
-export function pidAlive(pid: number): boolean {
-  if (!Number.isInteger(pid) || pid <= 0) return false
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (err) {
-    return errCode(err) === 'EPERM'
-  }
-}
 
 // ---------------------------------------------------------------------------------------------
 // Read + replay
@@ -205,7 +203,11 @@ const landingKey = (c: LandingCause): string => `${c.sha}\0${c.branch}`
 export function applyRow(state: LedgerState, r: LedgerRow): void {
   switch (r.kind) {
     case 'park':
-      state.streams.set(r.stream, { kind: 'parked', row: r })
+      // A stored row's `owner` is untrusted JSON (absent on rows written before it): normalized on replay.
+      state.streams.set(r.stream, {
+        kind: 'parked',
+        row: { ...r, owner: parseBootIdentity((r as { owner?: unknown }).owner) },
+      })
       return
     case 'release': {
       const prior = state.streams.get(r.stream)
@@ -214,6 +216,7 @@ export function applyRow(state: LedgerState, r: LedgerRow): void {
         kind: 'released',
         cause: r.cause,
         ownerPid: prior.row.ownerPid,
+        owner: prior.row.owner,
       })
       if (r.cause.kind === 'landing') {
         state.consumedLandings.add(landingKey(r.cause))
@@ -257,7 +260,8 @@ export const positionOf = (state: LedgerState, stream: string): number =>
   parkedInOrder(state).findIndex(r => r.stream === stream) + 1
 
 /**
- * Rows that bring `state` up to date with the landing bus: drop parks whose dispatcher is gone, then let each
+ * Rows that bring `state` up to date with the landing bus: drop parks whose dispatcher is gone (exited, or its pid
+ * reused by another process: the park's boot-safe `owner`), then let each
  * unconsumed landing release the best run parked strictly before it, holding every 5th such landing back while
  * `overTarget` (QUEUE-DRAIN). Applies the rows to `state` as it goes.
  */
@@ -273,8 +277,8 @@ export function reconcile(
     out.push(row)
   }
   for (const [stream, s] of [...state.streams]) {
-    const ownerPid = s.kind === 'parked' ? s.row.ownerPid : s.ownerPid
-    if (!pidAlive(ownerPid))
+    const { ownerPid, owner } = s.kind === 'parked' ? s.row : s
+    if (!ownerAlive(ownerPid, owner))
       push({ v: 1, at, kind: 'drop', stream, reason: 'owner_gone', ownerPid })
   }
   for (const l of landings) {

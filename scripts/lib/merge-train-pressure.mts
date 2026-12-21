@@ -46,6 +46,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
+import { bootIdentity, sameOwner } from './boot-safe-lock.mts'
 import { withFileLockSync } from './file-lock.mts'
 import {
   resolveKovoStateDir,
@@ -400,6 +401,7 @@ function decide(
       priority: req.priority,
       mode: req.mode,
       ownerPid,
+      owner: bootIdentity(ownerPid),
       position: 0,
       prediction,
     }
@@ -482,8 +484,8 @@ export function liveParkOwner(
 ): number | null {
   const cur = replayLedger(paths(env).ledger).streams.get(stream)
   if (cur === undefined) return null
-  const owner = cur.kind === 'parked' ? cur.row.ownerPid : cur.ownerPid
-  return isPidAlive(owner) ? owner : null
+  const { ownerPid, owner } = cur.kind === 'parked' ? cur.row : cur
+  return isPidAlive(ownerPid) && sameOwner(ownerPid, owner) ? ownerPid : null
 }
 
 /** The `status` subcommand body (read-only preview): `parked` is the parked-run list the liveness watchdog reads. */

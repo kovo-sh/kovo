@@ -1,14 +1,17 @@
 /**
- * The post-merge full-sweep runner's exclusive lock (`<state>/post-merge-full-sweep.lock`, content = holder pid).
+ * The post-merge full-sweep runner's exclusive lock (`<state>/post-merge-full-sweep.lock`, content =
+ * `{"pid":…,"owner":…}`: the holder pid and its boot-safe identity, scripts/lib/boot-safe-lock.mts).
  *
  * A live holder is never displaced, and the lock file exists for as long as any holder (live or dead) is recorded:
  *   - the lock appears atomically with its pid already written (a fully written temp file hard-linked into place, so
  *     no other runner ever reads an empty / partial lock and mistakes a live holder for a dead one);
- *   - only a lock whose content parses as a pid that is no longer alive is taken over. Takers serialize on a flock of
+ *   - only a lock whose holder is no longer alive (its pid is gone, or was reused after a reboot or on this boot: the
+ *     recorded `owner` no longer matches; a bare-pid lock written before the owner identity is judged by the pid probe
+ *     alone) is taken over. Takers serialize on a flock of
  *     the persistent `<lock>.takeover` mutex (released by the kernel if a taker dies), re-read the lock under it, and
  *     only while it still names the observed dead holder atomically `renameSync` their own fully written record over
  *     it: never a moment without a lock file (no third runner can create one in a gap), never two owners;
- *   - unparseable content (not a pid) fails closed: treated as held, never taken over.
+ *   - unparseable content (no pid) fails closed: treated as held, never taken over.
  */
 import { spawnSync } from 'node:child_process'
 import {
@@ -20,16 +23,25 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs'
+import { type BootIdentity, bootIdentity, ownerAlive, parseBootIdentity } from './boot-safe-lock.mts'
 
 const errno = (err: unknown) => (err as NodeJS.ErrnoException).code
 
-function pidAlive(pid: number): boolean {
+/** The lock's holder, or null when the content names no pid (fails closed: held). */
+function parseHolder(content: string): { pid: number; owner: BootIdentity | null } | null {
+  const text = content.trim()
+  if (/^[1-9]\d*$/.test(text)) return { pid: Number(text), owner: null } // bare pid: written before `owner`
+  let rec: unknown
   try {
-    process.kill(pid, 0)
-    return true
+    rec = JSON.parse(text)
   } catch (err) {
-    return errno(err) === 'EPERM'
+    if (err instanceof SyntaxError) return null
+    throw err
   }
+  if (typeof rec !== 'object' || rec === null) return null
+  const { pid, owner } = rec as Record<string, unknown>
+  if (typeof pid !== 'number' || !Number.isSafeInteger(pid) || pid <= 0) return null
+  return { pid, owner: parseBootIdentity(owner) }
 }
 
 /** Lock content, or null when there is no lock. */
@@ -44,16 +56,14 @@ function readLock(lock: string): string | null {
 
 /** The holder pid of `content` when it names a dead process (takeover-eligible), else null (live / unparseable). */
 function deadHolder(content: string): number | null {
-  const text = content.trim()
-  if (!/^[1-9]\d*$/.test(text)) return null
-  const pid = Number(text)
-  return Number.isSafeInteger(pid) && !pidAlive(pid) ? pid : null
+  const holder = parseHolder(content)
+  return holder && !ownerAlive(holder.pid, holder.owner) ? holder.pid : null
 }
 
 /** A fully written record of this pid beside `lock` (the caller links / renames it into place, then removes it). */
 function writeRecord(lock: string): string {
   const tmp = `${lock}.new-${process.pid}`
-  writeFileSync(tmp, String(process.pid))
+  writeFileSync(tmp, JSON.stringify({ pid: process.pid, owner: bootIdentity(process.pid) }))
   return tmp
 }
 
@@ -125,5 +135,6 @@ export function acquireSweepLock(lock: string): boolean {
 
 /** Release `lock` only when this process holds it. */
 export function releaseSweepLock(lock: string): void {
-  if (readLock(lock)?.trim() === String(process.pid)) rmSync(lock, { force: true })
+  const content = readLock(lock)
+  if (content !== null && parseHolder(content)?.pid === process.pid) rmSync(lock, { force: true })
 }

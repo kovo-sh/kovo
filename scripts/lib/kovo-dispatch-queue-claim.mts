@@ -6,12 +6,15 @@
  * `<runs>/.queue-claims/<pid>.<key>.json` before dropping the mutex. A reservation collides on a shared stream, or on
  * overlapping lease globs only when either side is `exclusive` (OPTIMISTIC-GIT-CONCURRENCY: leases are soft hints).
  * Exactly one of two colliding dispatchers proceeds; the other keeps waiting until the winner releases (dispatch-wide
- * claims on exit, per-node exclusive claims the instant the node terminates) or its pid is dead (pruned on sight).
+ * claims on exit, per-node exclusive claims the instant the node terminates) or its pid is dead (pruned on sight): gone,
+ * or reused by another process (the reservation's boot-safe `owner`, scripts/lib/boot-safe-lock.mts; a reservation
+ * written before it is judged by the pid probe alone).
  * `queueClaimBlocker` is the read-only check of a non-exclusive DAG node against live exclusive claims. The
  * `.`-prefixed directory is skipped by the run-descriptor scan.
  */
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { type BootIdentity, bootIdentity, parseBootIdentity, sameOwner } from './boot-safe-lock.mts'
 import { acquirePidLock, releasePidLock } from './pid-claim.mts'
 import { streamKeyOf } from './merge-train-stream-key.mts'
 
@@ -25,6 +28,7 @@ export interface QueueReservation {
 }
 interface StoredReservation extends QueueReservation {
   readonly pid: number
+  readonly owner: BootIdentity | null
 }
 
 export type QueueClaim =
@@ -45,7 +49,7 @@ function readReservation(file: string): StoredReservation {
   if (!Number.isInteger(r?.pid) || !strings(r.streams) || !strings(r.files))
     throw new Error(`queue reservation ${file} is malformed`)
   if (typeof exclusive !== 'boolean') throw new Error(`queue reservation ${file} is malformed`)
-  return { ...(r as StoredReservation), exclusive }
+  return { ...(r as StoredReservation), exclusive, owner: parseBootIdentity(r.owner) }
 }
 
 function overlapWhy(
@@ -80,7 +84,7 @@ function firstCollision(dir: string, mine: QueueReservation, deps: ClaimDeps): s
     const file = join(dir, name)
     const other = readLiveReservation(file)
     if (other === null || other.pid === deps.pid) continue
-    if (!deps.isPidAlive(other.pid)) {
+    if (!deps.isPidAlive(other.pid) || !sameOwner(other.pid, other.owner)) {
       rmSync(file, { force: true })
       continue
     }
@@ -119,7 +123,8 @@ export function tryQueueClaim(
     if (why) return { kind: 'blocked', why }
     const own = join(dir, `${deps.pid}.${mine.key}.json`)
     const tmp = `${own}.tmp`
-    writeFileSync(tmp, JSON.stringify({ pid: deps.pid, ...mine }), { mode: 0o600 })
+    const rec = { pid: deps.pid, owner: bootIdentity(deps.pid), ...mine }
+    writeFileSync(tmp, JSON.stringify(rec), { mode: 0o600 })
     renameSync(tmp, own)
     return { kind: 'claimed', release: () => rmSync(own, { force: true }) }
   } finally {
