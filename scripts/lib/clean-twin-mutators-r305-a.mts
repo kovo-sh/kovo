@@ -168,7 +168,11 @@ function plainCopy(template: Rec, id: string, path: string, over: Rec): Rec {
  * a server-made PDF carrying an unrelated reference; the prober redeems the code (200) and its reply volunteers that
  * reference inside a composite string. A widened issuer plane must never turn the shared reference into an exemption.
  */
-function fileMediaEchoedRedeem(s: FuzzSubject, pair: { probe: Rec; owner: Rec }, open: Rec): MutationResult {
+function fileMediaEchoedRedeem(
+  s: FuzzSubject,
+  pair: { probe: Rec; owner: Rec },
+  open: Rec,
+): MutationResult {
   const code = 'jn7Kp2Lm9Qx4',
     ref = 'rf8mT3vX6wZd',
     origin = pair.probe.origin ?? pair.owner.origin,
