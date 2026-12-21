@@ -26,7 +26,12 @@ import type { RunSharedPlane } from './run-artifacts.ts'
 import type { SourceModulesProgress } from './root-orchestration.ts'
 import { proveDispositionOf, type ProveDisposition } from './prove-rejection-disposition.ts'
 import { assertNever } from './seam-contracts.ts'
-import { isStateChangingOp, opShapeOf, writeSiblingShapesOf, templateOf } from './route-write-siblings.ts'
+import {
+  isStateChangingOp,
+  opShapeOf,
+  writeSiblingShapesOf,
+  templateOf,
+} from './route-write-siblings.ts'
 import type { RouteLedgerCoverage, RouteStrataGap } from './swarm-route-ledger.ts'
 import type { ThrashRoute } from './root-route-probe-coverage.ts'
 

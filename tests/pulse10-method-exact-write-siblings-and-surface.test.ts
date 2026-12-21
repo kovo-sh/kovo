@@ -124,7 +124,11 @@ describe('(a) a read prove never retires the state-changing methods on the same 
     ])
     fold([ex('alice', 'GET', '/api/items/1', 200)])
     settleRejected(ledger, 'GET /api/items/1')
-    const writes = unprobedWriteRoutesOf({ ...ledger.coverage(), untouchedDirs: [], thrashRoutes: [] })
+    const writes = unprobedWriteRoutesOf({
+      ...ledger.coverage(),
+      untouchedDirs: [],
+      thrashRoutes: [],
+    })
     assert.deepEqual(writes, ['DELETE /api/items/{itemId}', 'PATCH /api/items/{itemId}'])
   })
 })
@@ -143,9 +147,7 @@ describe('(b) per-method live-2xx write siblings', () => {
       ex('alice', 'POST', '/api/items', 201),
       ex('alice', 'GET', '/api/about', 200),
     ])
-    const rows = ledger
-      .routeStrataGaps()
-      .flatMap(g => (g.kind === 'no_write_sibling' ? [g] : []))
+    const rows = ledger.routeStrataGaps().flatMap(g => (g.kind === 'no_write_sibling' ? [g] : []))
     assert.deepEqual(rows, [
       {
         kind: 'no_write_sibling',
@@ -245,7 +247,10 @@ describe('(c) the signal-dense wait_for_workers surface', () => {
       [['GET /api/items/:id', ['tenant=t1,role=member', 'tenant=t2,role=member']]],
     )
     assert.deepEqual(s.thrashRoutes, [
-      { ...THRASH[0]!, unsentWriteSiblings: ['DELETE /api/items/{itemId}', 'PATCH /api/items/{itemId}'] },
+      {
+        ...THRASH[0]!,
+        unsentWriteSiblings: ['DELETE /api/items/{itemId}', 'PATCH /api/items/{itemId}'],
+      },
       { ...THRASH[1]!, unsentWriteSiblings: [] },
     ])
     assert.deepEqual(s.unprobedWriteRoutes, [
@@ -256,7 +261,11 @@ describe('(c) the signal-dense wait_for_workers surface', () => {
     ])
     assert.equal(s.unprobedRouteCount, 304)
     assert.equal('unprobedRoutes' in s, false)
-    assert.doesNotMatch(texts.at(-1)!, /GET \/api\/section-/, 'the 300 GETs stay in route-coverage.json')
+    assert.doesNotMatch(
+      texts.at(-1)!,
+      /GET \/api\/section-/,
+      'the 300 GETs stay in route-coverage.json',
+    )
   })
 
   test('busy: the live write-sibling gaps still surface; nothing to name is null', async () => {

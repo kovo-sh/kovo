@@ -236,7 +236,9 @@ class DiversityIndex {
   /** A row's family attempt tally: write rows count write attempts only, read rows the whole family. */
   familyTally(s: RouteShape): number {
     const writes = tally(this.familyAttempts, s.familyWrite)
-    return s.familyClass === s.familyWrite ? writes : writes + tally(this.familyAttempts, s.familyClass)
+    return s.familyClass === s.familyWrite
+      ? writes
+      : writes + tally(this.familyAttempts, s.familyClass)
   }
 
   /** Model rank of a family; an unranked family sorts after every ranked one (all-equal when no ranks are set). */

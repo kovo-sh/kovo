@@ -140,7 +140,11 @@ describe('Root untouched-surface raw facts', () => {
     assert.match(out.kind === 'output' ? out.text : '', /"\/api\/orders"/)
     const full = harness({ active: 2, families })
     await full.root.dispatch(waitCall)
-    assert.deepEqual(full.idle, [null], 'every slot busy, no live write sibling unsent: nothing to name')
+    assert.deepEqual(
+      full.idle,
+      [null],
+      'every slot busy, no live write sibling unsent: nothing to name',
+    )
   })
 
   it('route families use the shared extractRouteFamily key; any settled prove names its family', () => {
