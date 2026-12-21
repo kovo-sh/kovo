@@ -459,7 +459,8 @@ async function scanPlant(
   const located = (token: string, at: number): number =>
     rows.filter(r => r.holds === null || r.holds.has(token)).length + (unkeyed[at]?.length ?? 0)
   const contested = tokens.some(
-    (token, at) => rows.some(r => r.holds === null || r.holds.has(token)) && located(token, at) >= 2,
+    (token, at) =>
+      rows.some(r => r.holds === null || r.holds.has(token)) && located(token, at) >= 2,
   )
   const resolution = contested
     ? await resolveLiveRowOwnership(plant, ownershipContext.personas, signal, graph)

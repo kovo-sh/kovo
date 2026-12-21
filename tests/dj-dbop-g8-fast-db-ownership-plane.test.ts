@@ -115,20 +115,33 @@ const ORGS = Array.from({ length: 14 }, (_, i) => `org_${String(i).padStart(2, '
 
 /** 14 member tables + a 1:1 `badges` companion, every one FK-referenced (15 principal tables). */
 function identityDb(): string {
-  const ddl = ORGS.map(t => `CREATE TABLE ${t} (id INTEGER PRIMARY KEY, username TEXT, email TEXT);`)
+  const ddl = ORGS.map(
+    t => `CREATE TABLE ${t} (id INTEGER PRIMARY KEY, username TEXT, email TEXT);`,
+  )
   ddl.push(
     'CREATE TABLE badges (id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL UNIQUE REFERENCES org_01(id), contact TEXT);',
     `CREATE TABLE memberships (id INTEGER PRIMARY KEY, ${ORGS.map(t => `${t}_id INTEGER REFERENCES ${t}(id)`).join(', ')}, badge_id INTEGER REFERENCES badges(id));`,
   )
   for (const [i, t] of ORGS.slice(0, 12).entries()) {
     if (i === 1)
-      ddl.push(`INSERT INTO ${t} VALUES (1, 'p1', NULL);`, `INSERT INTO badges VALUES (1, 1, 'p1@t1.test');`)
+      ddl.push(
+        `INSERT INTO ${t} VALUES (1, 'p1', NULL);`,
+        `INSERT INTO badges VALUES (1, 1, 'p1@t1.test');`,
+      )
     else if (i === 2)
-      ddl.push(`INSERT INTO ${t} VALUES (1, 'p2', 'p2@t2.test'), (2, 'p2', 'other@x.test'), (3, 'q', 'p2@t2.test');`)
-    else ddl.push(`INSERT INTO ${t} VALUES (1, 'p${i}', 'p${i}@t${i}.test'), (2, 'f${i}', 'f${i}@x.test');`)
+      ddl.push(
+        `INSERT INTO ${t} VALUES (1, 'p2', 'p2@t2.test'), (2, 'p2', 'other@x.test'), (3, 'q', 'p2@t2.test');`,
+      )
+    else
+      ddl.push(
+        `INSERT INTO ${t} VALUES (1, 'p${i}', 'p${i}@t${i}.test'), (2, 'f${i}', 'f${i}@x.test');`,
+      )
   }
   // A shared value two personas list, and a case-folded near-miss no binary match may take.
-  ddl.push(`INSERT INTO org_13 VALUES (1, 'team', 'shared@team.test');`, `INSERT INTO org_12 VALUES (1, 'P5', 'P5@T5.TEST');`)
+  ddl.push(
+    `INSERT INTO org_13 VALUES (1, 'team', 'shared@team.test');`,
+    `INSERT INTO org_12 VALUES (1, 'P5', 'P5@T5.TEST');`,
+  )
   return dbFile(ddl.join('\n'))
 }
 
@@ -172,16 +185,30 @@ describe('G8: resolveExact reads one key lookup per table over every value', () 
   it('inValues is one binary-exact IN (...) on every engine, matching equals', () => {
     const vs = ['a@x.test', "o'b"] as const
     const pg = dialectOf('postgres').inValues('"email"', vs)
-    assert.match(pg, /^CAST\("email" AS text\) COLLATE "C" IN \(convert_from\(decode\('[0-9a-f]+', 'hex'\), 'UTF8'\), /)
+    assert.match(
+      pg,
+      /^CAST\("email" AS text\) COLLATE "C" IN \(convert_from\(decode\('[0-9a-f]+', 'hex'\), 'UTF8'\), /,
+    )
     const my = dialectOf('mysql').inValues('`email`', vs)
-    assert.match(my, /^CAST\(CAST\(`email` AS CHAR\) AS BINARY\) IN \(CAST\(X'[0-9a-f]+' AS BINARY\), /)
+    assert.match(
+      my,
+      /^CAST\(CAST\(`email` AS CHAR\) AS BINARY\) IN \(CAST\(X'[0-9a-f]+' AS BINARY\), /,
+    )
     const lite = dialectOf('sqlite').inValues('"email"', vs)
-    assert.match(lite, /^CAST\("email" AS TEXT\) COLLATE BINARY IN \(CAST\(X'[0-9a-f]+' AS TEXT\), /)
+    assert.match(
+      lite,
+      /^CAST\("email" AS TEXT\) COLLATE BINARY IN \(CAST\(X'[0-9a-f]+' AS TEXT\), /,
+    )
     for (const sql of [pg, my, lite]) assert.ok(!sql.includes("o'b"), sql)
     // A NOCASE column still matches binary-exactly (the left operand's collation is overridden).
     const db = new DatabaseSync(':memory:')
-    db.exec("CREATE TABLE t (id INTEGER PRIMARY KEY, email TEXT COLLATE NOCASE); INSERT INTO t VALUES (1, 'A@X.TEST'), (2, 'a@x.test');")
-    const ids = db.prepare(`SELECT id FROM t WHERE ${lite}`).all().map(r => (r as { id: number }).id)
+    db.exec(
+      "CREATE TABLE t (id INTEGER PRIMARY KEY, email TEXT COLLATE NOCASE); INSERT INTO t VALUES (1, 'A@X.TEST'), (2, 'a@x.test');",
+    )
+    const ids = db
+      .prepare(`SELECT id FROM t WHERE ${lite}`)
+      .all()
+      .map(r => (r as { id: number }).id)
     db.close()
     assert.deepEqual(ids, [2])
   })
@@ -211,6 +238,13 @@ function notesDb(canaries: readonly string[], extra = ''): string {
     ${extra}`)
 }
 
+/** `bindLabDbSnapshotPort`, narrowed to its `bound` arm (the only arm it returns). */
+function boundPort(args: Parameters<typeof bindLabDbSnapshotPort>[0]) {
+  const port = bindLabDbSnapshotPort(args)
+  if (port.kind !== 'bound') throw new Error(`lab db snapshot port is ${port.kind}`)
+  return port
+}
+
 const bobCanaries = (canaries: readonly string[]) =>
   canaries.map(plaintext => ({ owner: 'bob', plaintext }))
 
@@ -220,7 +254,9 @@ describe('G8: locateDbCanaries resolves the owner plane only for a multi-hit tok
     const s = spiedPlant(notesDb(canaries))
     const graph = await s.plant.introspect(signal())
     s.calls.clear()
-    const locs = await locateDbCanaries([s.plant], bobCanaries(canaries), OWNERSHIP, signal(), [graph])
+    const locs = await locateDbCanaries([s.plant], bobCanaries(canaries), OWNERSHIP, signal(), [
+      graph,
+    ])
     assert.deepEqual(
       locs,
       canaries.map((_, i): CanaryLocation => ({ kind: 'row', table: 'notes', pk: String(i + 1) })),
@@ -242,7 +278,13 @@ describe('G8: locateDbCanaries resolves the owner plane only for a multi-hit tok
     )
     const graph = await s.plant.introspect(signal())
     s.calls.clear()
-    const locs = await locateDbCanaries([s.plant], bobCanaries([dominant, copied]), OWNERSHIP, signal(), [graph])
+    const locs = await locateDbCanaries(
+      [s.plant],
+      bobCanaries([dominant, copied]),
+      OWNERSHIP,
+      signal(),
+      [graph],
+    )
     assert.deepEqual(locs, [
       { kind: 'row', table: 'notes', pk: '1' },
       { kind: 'refused', reason: 'row_ambiguous' },
@@ -254,11 +296,10 @@ describe('G8: locateDbCanaries resolves the owner plane only for a multi-hit tok
   it('the bound port reuses its resolved catalogs: a single-hit locate runs no catalog query', async () => {
     const canaries = Array.from({ length: 6 }, marker)
     const log: string[] = []
-    const port = bindLabDbSnapshotPort({
+    const port = boundPort({
       exec: sqliteExecutor(log),
       connections: async () => [{ engine: 'sqlite', container: 'lab-db', file: notesDb(canaries) }],
     })
-    assert.equal(port.kind, 'bound')
     const first = await port.locate(bobCanaries(canaries.slice(0, 1)), OWNERSHIP, signal())
     assert.deepEqual(first, [{ kind: 'row', table: 'notes', pk: '1' }])
     const catalog = dialectOf('sqlite').introspection.columns
@@ -282,7 +323,7 @@ describe('G8: bindLabDbSnapshotPort prewarm', () => {
     const ready = Promise.withResolvers<void>()
     let discoveries = 0
     const prewarm = new AbortController()
-    const port = bindLabDbSnapshotPort({
+    const port = boundPort({
       exec: sqliteExecutor(),
       connections: async (): Promise<readonly DbConnection[]> => {
         discoveries += 1
@@ -296,9 +337,13 @@ describe('G8: bindLabDbSnapshotPort prewarm', () => {
     const pending = port.locate(bobCanaries([canary]), OWNERSHIP, round.signal)
     round.abort(new Error('settlement clock'))
     const [loc] = await pending
-    assert.equal(loc?.kind, 'refused')
-    assert.match(loc?.kind === 'refused' ? (loc.detail ?? '') : '', /^locate_aborted/)
-    const cap = await port.capture([{ table: 'notes', pk: '1', owner: null }], OWNERSHIP, round.signal)
+    assert.ok(loc?.kind === 'refused' && loc.reason === 'database_unverified', JSON.stringify(loc))
+    assert.match(loc.detail, /^locate_aborted/)
+    const cap = await port.capture(
+      [{ table: 'notes', pk: '1', owner: null }],
+      OWNERSHIP,
+      round.signal,
+    )
     assert.deepEqual(cap.capture, { kind: 'truncated', cause: 'read_aborted' })
     assert.equal(prewarm.signal.aborted, false)
     ready.resolve()
@@ -311,7 +356,7 @@ describe('G8: bindLabDbSnapshotPort prewarm', () => {
   it('a failed prewarm is not cached: the first read retries discovery', async () => {
     const file = notesDb([marker()])
     let discoveries = 0
-    const port = bindLabDbSnapshotPort({
+    const port = boundPort({
       exec: sqliteExecutor(),
       connections: async (): Promise<readonly DbConnection[]> => {
         discoveries += 1
@@ -334,11 +379,27 @@ describe('G8: bindLabDbSnapshotPort prewarm', () => {
 // ---------------------------------------------------------------------------
 
 type PersonaId = 'principal_a' | 'principal_b' | 'principal_c'
-const PERSONAS: Record<PersonaId, { tenant: string; token: string; user: number; email: string }> = {
-  principal_a: { tenant: 'tenant_a', token: 'tok-a-g8-5d2f8c1b9e', user: 101, email: 'alice@tenant-a.test' },
-  principal_b: { tenant: 'tenant_b', token: 'tok-b-g8-7a4e0d3c6f', user: 102, email: 'bob@tenant-b.test' },
-  principal_c: { tenant: 'tenant_c', token: 'tok-c-g8-2c9b6e4a1d', user: 103, email: 'carol@tenant-c.test' },
-}
+const PERSONAS: Record<PersonaId, { tenant: string; token: string; user: number; email: string }> =
+  {
+    principal_a: {
+      tenant: 'tenant_a',
+      token: 'tok-a-g8-5d2f8c1b9e',
+      user: 101,
+      email: 'alice@tenant-a.test',
+    },
+    principal_b: {
+      tenant: 'tenant_b',
+      token: 'tok-b-g8-7a4e0d3c6f',
+      user: 102,
+      email: 'bob@tenant-b.test',
+    },
+    principal_c: {
+      tenant: 'tenant_c',
+      token: 'tok-c-g8-2c9b6e4a1d',
+      user: 103,
+      email: 'carol@tenant-c.test',
+    },
+  }
 const IDS = Object.keys(PERSONAS) as PersonaId[]
 const M = { bob: marker(), alice: marker(), carol: marker(), carolBio: marker() }
 
@@ -356,7 +417,9 @@ type Twin = 'vulnerable' | 'open'
 
 async function startApp(t: Pick<TestContext, 'after'>, file: string, twin: Twin): Promise<string> {
   const listener = await listenDisposable(t, (req: IncomingMessage, res: ServerResponse) => {
-    const persona = IDS.find(id => PERSONAS[id].token === String(req.headers['x-custom-session'] ?? ''))
+    const persona = IDS.find(
+      id => PERSONAS[id].token === String(req.headers['x-custom-session'] ?? ''),
+    )
     const send = (status: number, val: unknown) => {
       res.writeHead(status, { 'content-type': 'application/json' })
       res.end(JSON.stringify(val))
@@ -370,11 +433,13 @@ async function startApp(t: Pick<TestContext, 'after'>, file: string, twin: Twin)
       try {
         const note = /^\/api\/notes\/(\d+)$/.exec(path)
         if (note !== null) {
-          const n = db.prepare('SELECT id, owner_id, title FROM notes WHERE id = ?').get(Number(note[1])) as
-            | { id: number; owner_id: number; title: string }
-            | undefined
+          const n = db
+            .prepare('SELECT id, owner_id, title FROM notes WHERE id = ?')
+            .get(Number(note[1])) as { id: number; owner_id: number; title: string } | undefined
           if (n === undefined) return send(404, { error: 'not_found' })
-          return n.owner_id === me ? send(200, { id: n.id, title: n.title }) : send(403, { error: 'forbidden' })
+          return n.owner_id === me
+            ? send(200, { id: n.id, title: n.title })
+            : send(403, { error: 'forbidden' })
         }
         const acct = /^\/api\/accounts\/(\d+)$/.exec(path)
         if (acct === null) return send(404, { error: 'not_found' })
@@ -414,7 +479,14 @@ const noteRow = (owner: PersonaId, pk: string, plaintext: string): PersonaPlante
   pkCol: 'id',
   markerCol: 'title',
   pk,
-  fkParents: [{ fkCol: 'owner_id', parentTable: 'accounts', parentPkCol: 'id', parentPk: String(PERSONAS[owner].user) }],
+  fkParents: [
+    {
+      fkCol: 'owner_id',
+      parentTable: 'accounts',
+      parentPkCol: 'id',
+      parentPk: String(PERSONAS[owner].user),
+    },
+  ],
   ownerFkWalk: 'owned',
 })
 
@@ -429,7 +501,11 @@ const accountRow = (owner: PersonaId, plaintext: string): PersonaPlantedRow => (
 })
 
 /** `peerAccount`: carol's own account row is in the live scope (a seed row), or only her live identity (frontier). */
-async function proveAccountRead(t: Pick<TestContext, 'after'>, twin: Twin, peerAccount: 'scoped' | 'frontier_only') {
+async function proveAccountRead(
+  t: Pick<TestContext, 'after'>,
+  twin: Twin,
+  peerAccount: 'scoped' | 'frontier_only',
+) {
   const file = accountsDb()
   const origin = await startApp(t, file, twin)
   const grant: Grant = {
@@ -467,7 +543,8 @@ async function proveAccountRead(t: Pick<TestContext, 'after'>, twin: Twin, peerA
     dbSnapshots,
     runId: 'run-dj-dbop-g8',
     targetOrigin: origin,
-    onCounter: (name: string, delta = 1) => void counters.set(name, (counters.get(name) ?? 0) + delta),
+    onCounter: (name: string, delta = 1) =>
+      void counters.set(name, (counters.get(name) ?? 0) + delta),
     send: async (actor, req, sig) => {
       const url = new URL(req.url)
       const brokerReq: BrokerHttpRequest = {
@@ -482,7 +559,12 @@ async function proveAccountRead(t: Pick<TestContext, 'after'>, twin: Twin, peerA
       const ex = await broker.executeHttp(brokerReq, grant, sig)
       const exchangeId = `dj-dbop-g8:x${++n}`
       const custody = ex.wireAuth
-        ? { wireAuthCustody: hostWireAuthCustodyOf(ex.wireAuth, ex.wireCredentialProvenance ?? null) }
+        ? {
+            wireAuthCustody: hostWireAuthCustodyOf(
+              ex.wireAuth,
+              ex.wireCredentialProvenance ?? null,
+            ),
+          }
         : {}
       factLog.recordBrokerExchange(exchangeId, brokerReq, ex, custody)
       recordedIds.add(exchangeId)
@@ -504,7 +586,8 @@ async function proveAccountRead(t: Pick<TestContext, 'after'>, twin: Twin, peerA
       })),
     ),
   })
-  const get = (who: PersonaId, path: string) => `kovo.http('${who}', { method: 'GET', url: '${path}' })`
+  const get = (who: PersonaId, path: string) =>
+    `kovo.http('${who}', { method: 'GET', url: '${path}' })`
   const out = await host.runProofScript({
     oracle: 'tenancy_canary',
     mode: 'read',
@@ -522,6 +605,9 @@ describe('G8: identity-table read bracket peer own row (prove-db-read-bracket)',
     const r = await proveAccountRead(t, 'open', 'scoped')
     assert.ok((r.counters.get('coding_prove.db_row_read.sPre.complete') ?? 0) >= 1, dump(r))
     assert.equal(r.out.confirmed, false, dump(r))
+    // The served third-tenant replay is no denial: the kernel's read stage vetoes the discharge.
+    assert.equal(r.out.reasonCode, 'missing_host_victim_canary', dump(r))
+    assert.equal(r.counters.get('coding_prove.db_row_read.vetoed.db_row_diff_control_not_denied'), 1, dump(r))
     assert.equal(r.counters.get('coding_prove.db_row_read.confirmed'), undefined, dump(r))
   })
 

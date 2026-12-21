@@ -208,7 +208,10 @@ describe('SQLite client ladder verdicts', () => {
     )
     // The probing catalog read fails, the ladder finds `sqlite3` present (one `-version` probe) and no other rung runs;
     // the catalog reads waiting on the probe then run on that same resolved `sqlite3` client (introspection is parallel).
-    assert.ok(execClients(log).every(c => c === 'sqlite3'), JSON.stringify(execClients(log)))
+    assert.ok(
+      execClients(log).every(c => c === 'sqlite3'),
+      JSON.stringify(execClients(log)),
+    )
     assert.equal(log.filter(a => a.includes('-version')).length, 1)
   })
 

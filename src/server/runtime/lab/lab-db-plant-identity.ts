@@ -208,7 +208,13 @@ async function exactHits(
     const columns: [string, ...string[]] = [pk, ...text.map(([n]) => n)]
     return [{ pk, req: { table, columns, values: [first, ...rest] } satisfies DbKeyLookup }]
   })
-  const found = scans.length === 0 ? [] : await plant.lookupKeys(scans.map(s => s.req), signal)
+  const found =
+    scans.length === 0
+      ? []
+      : await plant.lookupKeys(
+          scans.map(s => s.req),
+          signal,
+        )
   const matched = scans.flatMap(({ pk, req }, at) =>
     keysOf(found[at], req, 'key lookup').map(key => ({ pk, req, key })),
   )
@@ -216,7 +222,12 @@ async function exactHits(
     matched.length === 0
       ? []
       : await plant.selectRows(
-          matched.map(m => ({ table: m.req.table, keyColumn: m.pk, key: m.key, columns: m.req.columns })),
+          matched.map(m => ({
+            table: m.req.table,
+            keyColumn: m.pk,
+            key: m.key,
+            columns: m.req.columns,
+          })),
           signal,
         )
   const cellsOf = matched.map(({ req }, at): ReadonlySet<string> => {
@@ -229,7 +240,9 @@ async function exactHits(
     for (const value of values(personas[persona]!))
       hitsOf[persona]!.set(
         value,
-        matched.flatMap(({ req, key }, at) => (cellsOf[at]!.has(value) ? [{ table: req.table, pk: key }] : [])),
+        matched.flatMap(({ req, key }, at) =>
+          cellsOf[at]!.has(value) ? [{ table: req.table, pk: key }] : [],
+        ),
       )
   return hitsOf
 }
