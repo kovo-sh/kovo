@@ -37,6 +37,7 @@ import {
   type CustodyArm,
   type FactEvidenceProjection,
 } from '../src/server/kernel/support/typed-outcome.ts'
+import { imdsTierCustody } from './helpers/oob-imds-tier-custody.ts'
 
 const ORIGIN = 'https://app.example.test'
 const LISTENER = 'https://listener.example.test'
@@ -685,7 +686,8 @@ function oobStoredTwinCase(v: StoredTwinVariant): CausalAdapterEvaluation {
         hits: [{ token: PROBE_TOKEN, protocol: 'https', peer: 'external', receivedAtMs: 350 }],
         watchUntilMs: 600,
       },
-      boundary: { kind: 'external_blind' },
+      // P2-2B-Pre-5k4: a stored trigger confirms only on a kernel-derived tier (blind custody fails closed).
+      boundary: imdsTierCustody(),
     },
     controlTwin: { kind: 'stored_trigger', write: s.arm('ctrl-w'), trigger: s.arm('ctrl-t') },
     premises: [],

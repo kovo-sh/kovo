@@ -9,6 +9,7 @@
  * `CausalUnsat` shape (declared structurally here so no effect file imports `evaluator-helpers.ts`: no file cycle).
  */
 import type { CustodyArm, FactEvidenceProjection } from '../../support/typed-outcome.ts'
+import type { OobBoundaryTier } from '../adapters/oob-boundary-tier.ts'
 
 /** The sealed projection and the claim's probe arm every effect is judged on (a self-controlled leaf binds neither). */
 export interface EffectContext {
@@ -28,9 +29,16 @@ export type EffectRejectCode =
   | 'causal_boundary_uncontrolled'
   | 'causal_effect_unwitnessed'
 
-/** An effect leaf's pure verdict over one claim: host entropy on discharge, else its typed reject (`U`: its unsat). */
+/**
+ * An effect leaf's pure verdict over one claim: host entropy on discharge (an `oob_callback` leaf also names the K4
+ * boundary tier it derived), else its typed reject (`U`: its unsat).
+ */
 export type EffectDischarge<U> =
-  | { readonly ok: true; readonly entropyBits: number }
+  | {
+      readonly ok: true
+      readonly entropyBits: number
+      readonly oobBoundaryTier?: OobBoundaryTier
+    }
   | { readonly ok: false; readonly rejectCode: EffectRejectCode; readonly unsat: U }
 
 /** One pure algebraic effect: `kind` tags the claim, `evaluate` is a deterministic function of the sealed facts. */

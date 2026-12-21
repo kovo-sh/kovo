@@ -75,6 +75,7 @@ import {
   type CustodyArm,
   type FactEvidenceProjection,
 } from '../src/server/kernel/support/typed-outcome.ts'
+import { imdsTierCustody } from './helpers/oob-imds-tier-custody.ts'
 
 const ORIGIN = 'https://app.example.test'
 const LISTENER = 'https://listener.example.test'
@@ -452,7 +453,8 @@ describe('oob_custody: oob_callback leaf over a sealed canary-carrying probe', (
       },
       addressClass: 'disjoint_public_external_private_internal',
       listener: { hits, watchUntilMs: 600 },
-      boundary: { kind: 'external_blind' },
+      // P2-2B-Pre-5k4: a stored trigger confirms only on a kernel-derived tier (blind custody fails closed).
+      boundary: imdsTierCustody(),
     }
     const e: OobCustodyEvidence = {
       family: 'oob_custody',
@@ -514,7 +516,12 @@ describe('oob_custody: oob_callback leaf over a sealed canary-carrying probe', (
     assert.ok(r.ok, JSON.stringify(r))
     const spec = effectControlled(e.probe, { kind: 'oob_callback', input: e.callback })
     assert.deepEqual(r, evaluateCausalProof(spec, s.p))
-    assert.deepEqual(r.evidence, { effect: 'oob_callback', entropyBits: 128, premises: [] })
+    assert.deepEqual(r.evidence, {
+      effect: 'oob_callback',
+      entropyBits: 128,
+      premises: [],
+      oobBoundaryTier: 'internal_imds_boundary',
+    })
   })
 
   test('TP direct_trigger: the probe itself fires the canary; clean twin with no callback rejects', () => {

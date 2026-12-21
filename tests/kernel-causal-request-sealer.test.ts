@@ -41,6 +41,7 @@ import {
   causalKisVerdictOf,
   KIS_CAUSAL_SCHEMA_VERSION,
 } from '../src/server/verify/replay/kis-causal-capsule.ts'
+import { imdsTierCustody } from './helpers/oob-imds-tier-custody.ts'
 
 const kernel = createKernel()
 const ORIGIN = 'https://app.example.test'
@@ -445,7 +446,8 @@ const oobCustody = (hitAtMs: number | null = 350) =>
             : [{ token: PROBE_TOKEN, protocol: 'https', peer: 'external', receivedAtMs: hitAtMs }],
         watchUntilMs: 600,
       },
-      boundary: { kind: 'external_blind' },
+      // P2-2B-Pre-5k4: a stored trigger confirms only on a kernel-derived tier (blind custody fails closed).
+      boundary: imdsTierCustody(),
     },
     premises: [],
   }) satisfies CausalProofRequest

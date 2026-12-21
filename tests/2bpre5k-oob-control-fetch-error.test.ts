@@ -20,6 +20,7 @@ import type {
   OobListenerHit,
 } from '../src/server/kernel/causal/effects/oob-blind-exec-effect.ts'
 import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
+import { imdsTierCustody } from './helpers/oob-imds-tier-custody.ts'
 
 const ORIGIN = 'https://app.example.test'
 const LISTENER = 'https://listener.example.test'
@@ -190,7 +191,8 @@ function stored(o: StoredOpts = {}): OobCustodyCausalRequest {
     },
     addressClass: 'disjoint_public_external_private_internal',
     listener: { hits: [hit(PROBE_TOKEN, 350)], watchUntilMs: 600 },
-    boundary: { kind: 'external_blind' },
+    // P2-2B-Pre-5k4: a stored trigger confirms only on a kernel-derived tier (blind custody fails closed).
+    boundary: imdsTierCustody(),
   }
   return {
     family: 'oob_custody',

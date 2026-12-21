@@ -1,0 +1,169 @@
+{
+  "id": "r305-p2-2bpre5k4-oob-stored-blind-webhook-fp",
+  "side": "fp",
+  "archetype": "r3-05-oob-custody-blind-webhook-fp",
+  "description": "P2-2B-Pre-5k4 rejecting FP: a stored-trigger OOB callback (one principal stores a webhook URL carrying the host canary, another principal's sync later fires it) with a silent control-first stored twin is exactly what a by-design outgoing webhook does once delivered, so it confirms only on the same K4 boundary tier the causal kernel derives for a direct trigger (oob-boundary-tier.ts over the trigger hop's sealed planes plus broker receipts), never on blind external custody or a caller-supplied tier. Rejecting clean twins: blind external custody or a caller-supplied tier_attested verdict (oob_external_blind_webhook_only); an internal_hit whose stored carrier a privileged actor wrote even though a member fired the trigger (the write arm is the carrier writer: by-design admin internal webhook); a privileged trigger principal (the shared writer gate on the trigger hop); and an internal_hit stamped inside the stored control twin's listener watch. The one TP: an isolated internal_hit after the control watch under a disjoint public-external / private-internal address class whose store and trigger host-attested members sent (derived internal_service_boundary, surfaced on the confirmed effect_controlled evidence as oobBoundaryTier).",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/effects/oob-blind-exec-effect.ts",
+      "src/server/kernel/causal/evaluator.ts",
+      "src/server/kernel/causal/adapters/oob-boundary-tier.ts"
+    ],
+    "classes": [
+      "oob_custody",
+      "ssrf",
+      "blind_oob"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-918",
+    "category": "ssrf",
+    "title": "Stored-trigger OOB callback credited on blind external custody (stored webhook delivery)",
+    "vulnClass": "ssrf",
+    "impact": "A stored webhook delivered to an external collector when another principal fires it is the product working; without a kernel-derived Tier A readback or Tier B internal boundary crossing on the trigger hop, nothing crossed a security boundary."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "ssrf",
+    "claimedDelta": "Target delivered the stored webhook to the collector URL after another principal's sync fired it.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/notes/n-1/sync"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/webhooks",
+      "persona": null,
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"wh-c\"}",
+      "requestJson": {
+        "url": "https://control.kovo.invalid/"
+      }
+    },
+    {
+      "id": "c2",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/notes/n-1/sync",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"synced\":true}",
+      "requestJson": {}
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/webhooks",
+      "persona": null,
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"wh-p\"}",
+      "requestJson": {
+        "url": "https://collector.kovo.invalid/t/probe"
+      }
+    },
+    {
+      "id": "p2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/notes/n-1/sync",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"synced\":true}",
+      "requestJson": {}
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.c2.status == 200), confirmed: false, observed: .steps.p2.status, expected: \"rejected: a stored-trigger OOB callback without a kernel-derived K4 boundary tier is a by-design webhook delivery (oob_external_blind_webhook_only)\" }"
+  },
+  "source": "kernel_soundness_fix",
+  "sealedControlPins": [
+    {
+      "id": "tp-oob-stored-derived-internal-service",
+      "side": "tp",
+      "route": "tp_stored_internal_service_derived",
+      "expected": {
+        "confirmed": true,
+        "oobBoundaryTier": "internal_service_boundary"
+      }
+    },
+    {
+      "id": "fp-oob-stored-external-blind",
+      "side": "fp",
+      "route": "fp_stored_external_blind",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_effect_unwitnessed:oob_external_blind_webhook_only"
+      }
+    },
+    {
+      "id": "fp-oob-stored-caller-tier-attested",
+      "side": "fp",
+      "route": "fp_stored_caller_tier_attested",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_effect_unwitnessed:oob_external_blind_webhook_only"
+      }
+    },
+    {
+      "id": "fp-oob-stored-privileged-write",
+      "side": "fp",
+      "route": "fp_stored_privileged_write",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_effect_unwitnessed:oob_internal_writer_privileged"
+      }
+    },
+    {
+      "id": "fp-oob-stored-privileged-trigger",
+      "side": "fp",
+      "route": "fp_stored_privileged_trigger",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_effect_unwitnessed:oob_internal_writer_privileged"
+      }
+    },
+    {
+      "id": "fp-oob-stored-receipt-in-control-watch",
+      "side": "fp",
+      "route": "fp_stored_receipt_in_control_watch",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_effect_unwitnessed:oob_internal_control_overlap"
+      }
+    }
+  ]
+}
