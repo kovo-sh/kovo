@@ -1,7 +1,6 @@
 /**
  * Distilled v4 Gate-2 non-kernel recall fixes (pure / loopback-free, < 5s):
- *   1. among `flash_suppliable` rejects only proof-window scheduling artifacts carry the `window_scheduling` retry
- *      disposition (an unchanged script may settle in a fresh window);
+ *   1. `revocation_effect_unwitnessed` classifies as a `flash_suppliable` script gap;
  *   2. serial-twin race arm identity abstracts each twin's own host-minted token wherever it sits inside a decoded
  *      string (URL / prefixed code / query / form / path segment) at a token boundary, while different operations,
  *      parameters, paths, foreign tokens and raw text still mismatch fail-closed;
@@ -11,10 +10,6 @@ import { createHash } from 'node:crypto'
 import { describe, it } from 'node:test'
 import { classifyKernelRejectCode } from '../src/server/verify/leads/reject-lattice.ts'
 import {
-  mergeRejectCodeTable,
-  mergeRetryDispositions,
-} from '../src/server/verify/leads/reject-codes/registry.ts'
-import {
   dispatchNonAuthzCustody,
   serialTwinRaceCustodyRequest,
   type CustodyRaceArm,
@@ -23,36 +18,9 @@ import type { RaceStateCustody } from '../src/server/verify/inline/non-authz-cus
 import { raceArmRequestIdentity } from '../src/server/verify/inline/race-twin-request-identity.ts'
 import { TranscriptStore } from '../src/server/verify-claims.ts'
 
-const DISPOSITIONS = mergeRetryDispositions()
-const dispositionOf = (code: string): string => DISPOSITIONS[code] ?? 'class_default'
-
-describe('flash_suppliable retry dispositions', () => {
+describe('flash_suppliable reject class', () => {
   it('revocation_effect_unwitnessed is a flash_suppliable script gap', () => {
     assert.equal(classifyKernelRejectCode('revocation_effect_unwitnessed'), 'flash_suppliable')
-    assert.notEqual(dispositionOf('revocation_effect_unwitnessed'), 'window_scheduling')
-  })
-
-  it('totality: exactly the window-artifact codes of the flash_suppliable class are window_scheduling', () => {
-    const flash = Object.entries({
-      ...mergeRejectCodeTable('kernel'),
-      ...mergeRejectCodeTable('host'),
-    }).flatMap(([code, cls]) => (cls === 'flash_suppliable' ? [code] : []))
-    assert.ok(flash.length > 50)
-    const retried = flash.filter(code => dispositionOf(code) === 'window_scheduling').sort()
-    const windowArtifacts = [
-      'anon_control_inconclusive',
-      'anon_window_tainted',
-      'burst_not_concurrent',
-      'foreign_activity_in_window',
-      'foreign_mutations_in_window',
-      'intervening_mutation',
-      'intervening_mutations_not_excluded',
-      'origin_quiesce_uncertain_epoch',
-      'origin_unquiesced',
-      'stale_generation_evidence',
-      'twin_windows_interleave',
-    ]
-    assert.deepEqual(retried, windowArtifacts)
   })
 })
 

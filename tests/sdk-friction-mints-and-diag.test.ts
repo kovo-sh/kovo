@@ -6,7 +6,7 @@
  *      token-shaped carrier masked to `<class:len>` (no raw value), and a `guard_anchor_*` stage names the probe
  *      operation's nearest host-verified guard from the mounted guard-anchor port;
  *   3. `intervening_share_or_grant` is a structural setup block (`structural_block`), not a target refutation,
- *      with the `reanchorable_setup` retry disposition, and its rejection facts cite the in-window grant step;
+ *      and its rejection facts cite the in-window grant step;
  *   4. any dynamic `guard_anchor_*` stage classifies as `premise_gap`, never the unknown-code `refuted` fallback.
  */
 import assert from 'node:assert/strict'
@@ -24,7 +24,6 @@ import {
   isHardDropRejectClass,
   isKernelRefutation,
 } from '../src/server/verify/leads/reject-lattice.ts'
-import { mergeRetryDispositions } from '../src/server/verify/leads/reject-codes/registry.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
@@ -303,12 +302,11 @@ describe('guard_anchor_* detail names the nearest host-verified guard', () => {
 })
 
 describe('reject lattice: setup contamination and dynamic guard-anchor stages', () => {
-  it('intervening_share_or_grant is a structural_block (Tier 2 intake, never a refutation), reanchorable setup', () => {
+  it('intervening_share_or_grant is a structural_block (Tier 2 intake, never a refutation)', () => {
     const code = 'intervening_share_or_grant'
     assert.equal(classifyKernelRejectCode(code), 'structural_block')
     assert.equal(isHardDropRejectClass(classifyKernelRejectCode(code)), false)
     assert.equal(isKernelRefutation(code), false)
-    assert.equal(mergeRetryDispositions()[code], 'reanchorable_setup')
   })
 
   it('every guard_anchor_* stage is a classified premise_gap, never refuted', () => {

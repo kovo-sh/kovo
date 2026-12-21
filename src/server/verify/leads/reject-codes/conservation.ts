@@ -1,5 +1,5 @@
 import { ECON_ROLES } from '../../../kernel/support/hydrate-3.ts'
-import type { NonRefutedRejectClass, OracleRejectCodes, RetryDispositionRegistry } from './types.ts'
+import type { NonRefutedRejectClass, OracleRejectCodes } from './types.ts'
 
 /** A kernel role field's `checkRecord` label: `baselineReadback` -> `baseline_readback` (`checkConservationWindow`). */
 const recordLabelOf = (role: string): string =>
@@ -56,15 +56,5 @@ export const CONSERVATION_REJECT_CODES: OracleRejectCodes = {
     serial_twin_unreconciled: true,
     twins_start_state_mismatch: true,
     unattributed_heterogeneous_commits: true,
-  },
-}
-
-/** C74 M7: retry dispositions of this registry's codes (coaching category only; never gates a prove round). */
-export const CONSERVATION_RETRY_DISPOSITIONS: RetryDispositionRegistry = {
-  registry: 'conservation',
-  codes: {
-    intervening_mutations_not_excluded: 'window_scheduling',
-    burst_not_concurrent: 'window_scheduling',
-    twin_windows_interleave: 'window_scheduling',
   },
 }

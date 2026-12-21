@@ -6,10 +6,7 @@
  */
 import { ANTI_ABUSE_REJECT_CODES } from './anti-abuse.ts'
 import { APP_STATED_LIMITS_REJECT_CODES } from './app-stated-limits.ts'
-import {
-  AUTH_STATE_MACHINE_REJECT_CODES,
-  AUTH_STATE_MACHINE_RETRY_DISPOSITIONS,
-} from './auth-state-machine.ts'
+import { AUTH_STATE_MACHINE_REJECT_CODES } from './auth-state-machine.ts'
 import { BLIND_EXEC_REJECT_CODES } from './blind-exec.ts'
 import { BROWSER_CLICKJACKING_REJECT_CODES } from './browser-clickjacking.ts'
 import { BROWSER_CSRF_REJECT_CODES } from './browser-csrf.ts'
@@ -20,11 +17,11 @@ import { CAUSAL_PROOF_REJECT_CODES } from './causal-proof.ts'
 import { CAUSAL_VISIBILITY_REJECT_CODES } from './causal-visibility.ts'
 import { COMPUTE_EXPR_REJECT_CODES } from './compute-expr.ts'
 import { CRYPTO_SCOPE_REPLAY_REJECT_CODES } from './crypto-scope-replay.ts'
-import { CONSERVATION_REJECT_CODES, CONSERVATION_RETRY_DISPOSITIONS } from './conservation.ts'
+import { CONSERVATION_REJECT_CODES } from './conservation.ts'
 import { DB_ROW_DIFF_REJECT_CODES } from './db-row-diff.ts'
 import { FILE_BOUNDARY_REJECT_CODES } from './file-boundary.ts'
 import { HEADER_CONTRACT_REJECT_CODES } from './header-contract.ts'
-import { HOST_REJECT_CODES, HOST_RETRY_DISPOSITIONS } from './host.ts'
+import { HOST_REJECT_CODES } from './host.ts'
 import { IDENTITY_BINDING_REJECT_CODES } from './identity-binding.ts'
 import { KERNEL_SUPPORT_REJECT_CODES } from './kernel-support.ts'
 import { MISSING_AUTHENTICATION_REJECT_CODES } from './missing-authentication.ts'
@@ -35,17 +32,12 @@ import { QUERY_DIFFERENTIAL_REJECT_CODES } from './query-differential.ts'
 import { RBAC_REJECT_CODES } from './rbac.ts'
 import { SCA_REJECT_CODES } from './sca.ts'
 import { SELF_ROLE_GRANT_REJECT_CODES } from './self-role-grant.ts'
-import { SHARED_REJECT_CODES, SHARED_RETRY_DISPOSITIONS } from './shared.ts'
+import { SHARED_REJECT_CODES } from './shared.ts'
 import { SIGNED_URL_REJECT_CODES } from './signed-url.ts'
 import { TEMPORAL_REVOCATION_REJECT_CODES } from './temporal-revocation.ts'
-import { TENANCY_REJECT_CODES, TENANCY_RETRY_DISPOSITIONS } from './tenancy.ts'
+import { TENANCY_REJECT_CODES } from './tenancy.ts'
 import { TIMING_DOSE_REJECT_CODES } from './timing-dose.ts'
-import type {
-  CoachedRetryDisposition,
-  OracleRejectCodes,
-  RejectCodeTable,
-  RetryDispositionRegistry,
-} from './types.ts'
+import type { OracleRejectCodes, RejectCodeTable } from './types.ts'
 import { UNIVERSAL_IMPACT_REJECT_CODES } from './universal-impact.ts'
 import { XFF_RATELIMIT_REJECT_CODES } from './xff-ratelimit.ts'
 
@@ -116,30 +108,4 @@ assertRejectCodeRegistriesDisjoint(ORACLE_REJECT_CODE_REGISTRIES)
 export function mergeRejectCodeTable<T extends RejectCodeTable>(table: T): OracleRejectCodes[T] {
   const entries = ORACLE_REJECT_CODE_REGISTRIES.flatMap(r => Object.entries(r[table]))
   return Object.freeze(Object.fromEntries(entries)) as OracleRejectCodes[T]
-}
-
-/** C74 M7: every registry's declared retry dispositions, in fixed id order; any other code coaches by class. */
-const RETRY_DISPOSITION_REGISTRIES: readonly RetryDispositionRegistry[] = Object.freeze([
-  AUTH_STATE_MACHINE_RETRY_DISPOSITIONS,
-  CONSERVATION_RETRY_DISPOSITIONS,
-  HOST_RETRY_DISPOSITIONS,
-  SHARED_RETRY_DISPOSITIONS,
-  TENANCY_RETRY_DISPOSITIONS,
-])
-
-/** The merged retry-disposition table (frozen); throws when a code declares a disposition in two registries. */
-export function mergeRetryDispositions(): Readonly<Record<string, CoachedRetryDisposition>> {
-  const owner = new Map<string, string>()
-  const dups: string[] = []
-  for (const r of RETRY_DISPOSITION_REGISTRIES) {
-    for (const code of Object.keys(r.codes)) {
-      const prior = owner.get(code)
-      if (prior !== undefined) dups.push(`${code} (${prior}, ${r.registry})`)
-      else owner.set(code, r.registry)
-    }
-  }
-  if (dups.length > 0) throw new Error(`retry dispositions overlap: ${dups.join('; ')}`)
-  return Object.freeze(
-    Object.fromEntries(RETRY_DISPOSITION_REGISTRIES.flatMap(r => Object.entries(r.codes))),
-  )
 }

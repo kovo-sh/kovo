@@ -14,7 +14,6 @@ import type { NamedSecret } from '../redact.ts'
 import type { CrownJewelAsset, SecurityInvariantKind } from './engine-types.ts'
 import type { ProviderCircuitRouterSnapshot } from './provider-circuit-breaker.ts'
 import type { PrincipalScopePolicy } from './proxy-grid.ts'
-import type { SwarmRunResult } from './swarm-wind-down.ts'
 import type { InvestigatorAction, Option7ToolMixCounts } from './tools/index.ts'
 
 export type ContextMessageRole = 'system' | 'user' | 'assistant' | 'tool'
@@ -185,6 +184,21 @@ export interface Option7ConfirmedFinding {
     readonly impactTier: string
   }
   readonly verifierReason: string
+}
+
+/**
+ * The swarm run's measured transcript/coverage summary: emitted verbatim as the `v9.option7.completed` `swarm` detail
+ * (`turnsUsed > 0 => durableTranscriptTurns > 0` is the Layer-1 durable-transcript flip-gate invariant).
+ */
+export interface SwarmRunResult {
+  readonly runId: string
+  readonly turnsUsed: number
+  readonly durableTranscriptTurns: number
+  readonly transcriptInvariantOk: boolean
+  readonly originsVisited: readonly string[]
+  readonly originsQuarantined: readonly string[]
+  readonly originsUncovered: readonly string[]
+  readonly peakConcurrency: number
 }
 
 /** The engine run result the live seam reports through `onComplete` (projected by `coding-swarm/index.ts`). */
