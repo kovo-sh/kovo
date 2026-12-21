@@ -16,7 +16,7 @@
 
 ## Checks & Guardrails (H1–H4)
 
-H1 + H3 run inline (`$0`, ~1s); H2 defines canonical single-source-of-truth ownership for the 5 Opus lenses; H4 enforces diff-verified tightening on every audit branch.
+H1 and H3 run inline (`$0`, ~1s).
 
 1. **H1 — Byte budget & single-read telemetry:** `node scripts/check-agents-md-size.ts` fails closed above **22528 bytes** (the snippet below flags `warn >= 21000`); `node scripts/check-skill-read-limits.ts --json` flags any skill doc approaching `46,080 B / 800 L`.
 
@@ -24,7 +24,8 @@ H1 + H3 run inline (`$0`, ~1s); H2 defines canonical single-source-of-truth owne
    node -e 'const fs=require("fs"),b=fs.statSync("AGENTS.md").size;
    console.log(JSON.stringify({agentsMd:b,cap:22528,headroom:22528-b,warn:b>=21000,over:b>22528,
      rules:Object.fromEntries(fs.globSync(".agents/rules/*.md").map(f=>[f.slice(14),fs.statSync(f).size])),
-     skills:Object.fromEntries(fs.globSync(".agents/skills/**/*.md").map(f=>[f.slice(15),fs.statSync(f).size]))}))'
+     skills:Object.fromEntries(fs.globSync(".agents/skills/**/*.md").map(f=>[f.slice(15),fs.statSync(f).size])),
+     roomSkills:Object.fromEntries(fs.globSync(".agents/room-skills/**/*.md").map(f=>[f.slice(20),fs.statSync(f).size]))}))'
    ```
 
    `over` = diet branch first; `warn` = propose a net-negative `AGENTS.md` diet; >15% week-over-week skill growth without a new playbook/stage → H2 lens pass.
@@ -39,12 +40,12 @@ H1 + H3 run inline (`$0`, ~1s); H2 defines canonical single-source-of-truth owne
    - Other skills: own workflow procedure only; link to canonical rule docs and never restate invariants.
      Duplicates collapse to owner; contradictions match runtime/gate script or go on a card (stricter reading wins on safety/telemetry/kernel/`0`-FP until human decides).
 
-3. **H3 — Stale citations:** find missing backticked paths and unknown `--flags` across `AGENTS.md`, `.agents/rules/*.md`, and `.agents/skills/**/*.md` (set `FOUNDRY_DIR` to resolve `foundry/` refs and include `~/foundry/.agents/skills/bench-app-*` in the lens check):
+3. **H3 — Stale citations:** find missing backticked paths and unknown `--flags` across `AGENTS.md`, `.agents/rules/*.md`, `.agents/skills/**/*.md` and `.agents/room-skills/**/*.md` (set `FOUNDRY_DIR` to resolve `foundry/` refs and include `~/foundry/.agents/skills/bench-app-*` in the lens check):
 
    ```bash
    node -e '
    const fs=require("fs"),os=require("os"),p=require("path"),{execFileSync:x}=require("child_process");
-   const F=["AGENTS.md",...fs.globSync(".agents/rules/*.md"),...fs.globSync(".agents/skills/**/*.md")];
+   const F=["AGENTS.md",...fs.globSync(".agents/rules/*.md"),...fs.globSync(".agents/skills/**/*.md"),...fs.globSync(".agents/room-skills/**/*.md")];
    const abs=r=>r.startsWith("foundry/")?p.join(process.env.FOUNDRY_DIR||p.join(os.homedir(),"foundry"),r.slice(8)):r;
    const ok=r=>{const a=abs(r);return a.includes("*")?fs.globSync(a).length>0:fs.existsSync(a)};
    const gone=r=>r.startsWith("foundry/")?"":x("git",["log","-1","--diff-filter=DR","--format=%h","--","*"+r.replace(/\*.*$/,"").replace(/^.*\//,"/")+"*"],{encoding:"utf8"}).trim();
@@ -67,7 +68,7 @@ H1 + H3 run inline (`$0`, ~1s); H2 defines canonical single-source-of-truth owne
      ```bash
      BASE=main node -e '
      const fs=require("fs"),{execFileSync:x}=require("child_process"),B=process.env.BASE||"main";
-     const F=[...new Set(["AGENTS.md",...fs.globSync(".agents/rules/*.md"),...fs.globSync(".agents/skills/**/*.md"),...x("git",["ls-tree","-r","--name-only",B,".agents/rules",".agents/skills"],{encoding:"utf8"}).split("\n").filter(f=>f.endsWith(".md"))])];
+     const F=[...new Set(["AGENTS.md",...fs.globSync(".agents/rules/*.md"),...fs.globSync(".agents/skills/**/*.md"),...fs.globSync(".agents/room-skills/**/*.md"),...x("git",["ls-tree","-r","--name-only",B,".agents/rules",".agents/skills",".agents/room-skills"],{encoding:"utf8"}).split("\n").filter(f=>f.endsWith(".md"))])];
      const RX=/\b(never|must|only|fail[- ]closed|kill-switch|opt-in|default[- ]off|0`? (?:TP\/)?FP|Reviewed-by|Verdict-flip|Kernel-|Expedited-|Post-review|NEVER)\b/i;
      const sents=t=>t.replace(/^[ \t]*>[ \t]?/gm,"").replace(/\s+/g," ").split(/(?<=[.;:!?])\s+(?=[A-Z`*(\[\d])|\s(?=\d+\. |- |#+ )/).map(s=>s.replace(/^[-*>#\d. ]+/,"").trim()).filter(s=>s.length>24&&RX.test(s));
      const all=get=>new Set(F.flatMap(f=>sents(get(f))));

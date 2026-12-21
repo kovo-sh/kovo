@@ -13,7 +13,7 @@ Callers pass pure data only — **never hand-write SSH / scp / git-bundle / work
 node scripts/kovo-dispatch.mjs --stream "$STREAM" --prompt-file "$BRIEF" \
   --title "<= 8 plain words" --why "<= 15-word purpose" [--hold]
 
-# Small host-plumbing job only (policy: rules/parallelism-and-merging.md sprint default 2)
+# Small host-plumbing job on Opus (default for mechanical non-kernel work is Codex sol: rules/routing-ladder.md; policy: rules/parallelism-and-merging.md sprint default 2)
 node scripts/kovo-dispatch.mjs --stream "$STREAM" --prompt-file "$BRIEF" --effort medium --no-pre-enqueue-check [--hold]
 
 # Codebase research / forensics / architecture lookups (read-only: Read,Grep,Glob,Agent; --out written locally)
