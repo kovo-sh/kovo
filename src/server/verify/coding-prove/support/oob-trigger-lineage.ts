@@ -16,11 +16,7 @@
  *     as such (`oob_control_trigger_missing`).
  */
 import type { HostExchangeFact } from '../../../host-fact-log.ts'
-import type {
-  OobCarrierArm,
-  OobCustodyInput,
-  OobProbeReadback,
-} from './oob-round-input.ts'
+import type { OobCarrierArm, OobCustodyInput, OobProbeReadback } from './oob-round-input.ts'
 import type {
   OobTriggerEvidence,
   OobTriggerHopFact,
@@ -288,4 +284,21 @@ export function oobTriggerLineageFact(lineage: OobTriggerLineage): string {
     default:
       return assertNever(lineage, 'OobTriggerLineage')
   }
+}
+
+/**
+ * The control-watch time (ms > 0) an assembled OOB round still needs before it can settle: an asymmetric stored
+ * trigger's control silence (`control_silence_pending`), or the causal leaf's latency coverage (the broker watch must
+ * outlive the probe's first callback by that callback's own latency, else `oob_control_window_too_short`); else null.
+ */
+export function pendingControlWatchMs(settled: {
+  readonly input: OobCustodyInput
+  readonly lineage: OobTriggerLineage
+}): number | null {
+  const { probe } = settled.input
+  const ms =
+    settled.lineage.kind === 'control_silence_pending'
+      ? settled.lineage.waitMs
+      : probe.startedAtMs + 2 * probeLatencyMs(probe) - probe.observedUntilMs
+  return Number.isFinite(ms) && ms > 0 ? Math.ceil(ms) : null
 }

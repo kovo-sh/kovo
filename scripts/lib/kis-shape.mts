@@ -71,11 +71,7 @@ const TENANCY_DEFECT_OF_MODE: Readonly<Record<string, DefectId>> = {
 
 /** Exchange-fact capsules only: every other capsule family has no closed exchange-shape mapping yet. */
 function flawShapeOf(s: KernelInputSnapshotV1): FlawShape {
-  if (
-    s.scenario !== undefined ||
-    s.headerContract !== undefined ||
-    s.causal !== undefined
-  ) {
+  if (s.scenario !== undefined || s.headerContract !== undefined || s.causal !== undefined) {
     return unmapped('defect')
   }
   if (s.oracle === 'tenancy_canary' || s.oracle === 'matrix_sweep') {

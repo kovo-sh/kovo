@@ -114,7 +114,12 @@ function loopbackSend(factLog: HostFactLog, runId: string): CodingProveHostOptio
   }
 }
 
-async function proveSilent(runId: string, host: string, path: string, code = /oob_no_connection_hit/) {
+async function proveSilent(
+  runId: string,
+  host: string,
+  path: string,
+  code = /oob_no_connection_hit/,
+) {
   using _narrow = PROVE_OOB_DRAIN_WINDOW.narrowForTests(200)
   const targetOrigin = `http://${host}:${targetPort}`
   const factLog = createProveHostFactLog()

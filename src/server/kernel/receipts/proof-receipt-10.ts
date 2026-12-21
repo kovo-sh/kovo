@@ -11,7 +11,6 @@ import {
 import { verifyHostRecordSignature } from '../invariants/crypto-forgery.ts'
 import { evaluateOriginParity } from '../../v8-oracle-families.ts'
 import { deriveBooleanRemediationCode } from '../../retry-governor.ts'
-import { oobReceiptBoundaryCode } from '../causal/adapters/oob-boundary-tier.ts'
 import {
   type ReceiptTranscript,
   type VerifyReceiptOptions,
@@ -626,4 +625,47 @@ export function verifyWebhookRule(ctx: ReceiptRuleContext): ReceiptVerification 
     expected: 'webhook deliveries signed with an attacker-supplied key are rejected',
     evidence: { controlExchangeId: control.exchangeId, probeExchangeId: probe.exchangeId },
   }
+}
+
+/** Host-forwarded K4 tier, stamped on a host OOB event ONLY from a confirmed causal `oob_callback` settlement. */
+export interface OobReceiptCustodyBoundary {
+  readonly tier:
+    | 'response_secret_readback'
+    | 'internal_imds_boundary'
+    | 'internal_service_boundary'
+    | 'internal_redirect_boundary'
+  readonly probeExchangeId: string
+}
+
+/** The closed K4 tier union, checked on the wire value (a cited event's tier is untyped JSON at rest). */
+function boundaryTier(tier: unknown): boolean {
+  switch (tier) {
+    case 'response_secret_readback':
+    case 'internal_imds_boundary':
+    case 'internal_service_boundary':
+    case 'internal_redirect_boundary':
+      return true
+    default:
+      return false
+  }
+}
+/** One receipt id field's char ceiling (moved verbatim from the retired K4 oracle). */
+const MAX_RECEIPT_FIELD_CHARS = 2048
+
+/** K4 receipt parity (`rule === 'oob'`): every cited event carries a tier bound to the unique carrier exchange. */
+export function oobReceiptBoundaryCode(
+  events: readonly { readonly custodyBoundary?: OobReceiptCustodyBoundary | null }[],
+  carrierExchangeId: string,
+): 'ok' | 'oob_external_blind_webhook_only' {
+  const okText = (v: unknown): v is string =>
+    typeof v === 'string' && v.length > 0 && v.length <= MAX_RECEIPT_FIELD_CHARS
+  const bound = (b: OobReceiptCustodyBoundary | null | undefined): boolean =>
+    Boolean(b) &&
+    typeof b === 'object' &&
+    boundaryTier(b!.tier) &&
+    okText(b!.probeExchangeId) &&
+    b!.probeExchangeId === carrierExchangeId
+  return events.length > 0 && events.every(e => bound(e?.custodyBoundary))
+    ? 'ok'
+    : 'oob_external_blind_webhook_only'
 }

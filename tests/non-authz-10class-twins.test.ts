@@ -311,7 +311,9 @@ after(() => new Promise<void>(resolve => server.close(() => resolve())))
 const FAMILIES = ['v', 'c'] as const
 const expectTwin = (
   fam: (typeof FAMILIES)[number],
-  o: { readonly family: string; readonly confirmed: boolean; readonly reasonCode: string } | undefined,
+  o:
+    | { readonly family: string; readonly confirmed: boolean; readonly reasonCode: string }
+    | undefined,
   label: string,
 ) => {
   assert.ok(o, `${label}/${fam}: the live seam must relay a kernel custody outcome`)
@@ -413,7 +415,14 @@ describe('non-authz 10-class twins: timing / oob / browser (@kernel)', () => {
         controlRequestText: c.req,
         controlResponseBody: c.res,
       }
-      const input = { vulnClass: 'ssrf', runId: RUN_ID, hmacKey: OOB_KEY, probe, inertControl, boundary }
+      const input = {
+        vulnClass: 'ssrf',
+        runId: RUN_ID,
+        hmacKey: OOB_KEY,
+        probe,
+        inertControl,
+        boundary,
+      }
       expectTwin(fam, { family: 'oob_custody', ...causalOobVerdict(input) }, 'ssrf')
     }
   })

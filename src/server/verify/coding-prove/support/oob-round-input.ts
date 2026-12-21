@@ -10,7 +10,10 @@ import type {
   OobTriggerEvidence,
 } from '../../../kernel/support/oob-custody-trigger.ts'
 
-export type { OobAddressClass, OobTriggerEvidence } from '../../../kernel/support/oob-custody-trigger.ts'
+export type {
+  OobAddressClass,
+  OobTriggerEvidence,
+} from '../../../kernel/support/oob-custody-trigger.ts'
 
 /** One host collector receipt attributed to an arm's token. */
 export interface OobCollectorHit {
@@ -99,4 +102,16 @@ export interface OobCustodyInput {
 export interface OobCustodyRequest {
   readonly family: 'oob_custody'
   readonly input: OobCustodyInput
+}
+
+/** The closed class set the causal `oob_callback` leaf settles (any other mode: `null`, never a guess). */
+export function oobCustodyClass(mode: string): 'ssrf' | 'xxe' | 'blind_oob' | null {
+  switch (mode) {
+    case 'ssrf':
+    case 'xxe':
+    case 'blind_oob':
+      return mode
+    default:
+      return null
+  }
 }

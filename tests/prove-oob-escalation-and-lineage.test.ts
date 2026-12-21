@@ -346,6 +346,7 @@ const rejected = (reasonCode: string): ProveOobRoundAttestation => ({
   kind: 'rejected',
   reasonCode,
   hint: 'k.',
+  witness: { kind: 'host_gate' },
 })
 const attested: ProveOobRoundAttestation = {
   kind: 'attested',

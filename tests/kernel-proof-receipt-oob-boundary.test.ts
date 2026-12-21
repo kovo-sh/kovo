@@ -12,7 +12,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, test } from 'node:test'
 import { signHostRecord } from '../src/server/kernel/invariants/crypto-forgery.ts'
-import { oobReceiptBoundaryCode } from '../src/server/kernel/causal/adapters/oob-boundary-tier.ts'
+import { oobReceiptBoundaryCode } from '../src/server/kernel/receipts/proof-receipt-10.ts'
 import {
   signOobCallback,
   verifyReceipt,

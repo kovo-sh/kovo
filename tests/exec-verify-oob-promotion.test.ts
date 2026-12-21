@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import type { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
-import type { OobReceiptCustodyBoundary } from '../src/server/kernel/causal/adapters/oob-boundary-tier.ts'
+import type { OobReceiptCustodyBoundary } from '../src/server/kernel/receipts/proof-receipt-10.ts'
 import {
   ExecVerifier,
   type ExecVerifyHost,

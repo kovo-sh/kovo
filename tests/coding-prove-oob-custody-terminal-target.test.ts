@@ -322,10 +322,7 @@ describe('(a) real host OOB custody for kovo.mint("oobCanary")', () => {
   })
 
   it('T2: delayed inert-token prefetch still rejects after the full control watch (0 FP)', async () => {
-    const { outcome, factLog } = await proveOob(
-      'oob-trailing-prefetch',
-      'prefetch',
-    )
+    const { outcome, factLog } = await proveOob('oob-trailing-prefetch', 'prefetch')
     assert.equal(outcome.confirmed, false)
     assert.equal(outcome.reasonCode, 'oob_benign_control_fired')
     assert.equal(factLog.listOobEvents().length, 0)

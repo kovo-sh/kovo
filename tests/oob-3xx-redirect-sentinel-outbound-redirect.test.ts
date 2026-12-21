@@ -12,7 +12,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { oobReceiptBoundaryCode } from '../src/server/kernel/causal/adapters/oob-boundary-tier.ts'
+import { oobReceiptBoundaryCode } from '../src/server/kernel/receipts/proof-receipt-10.ts'
 import {
   assertOobBoundaryPinCausal,
   causalOobVerdict,
