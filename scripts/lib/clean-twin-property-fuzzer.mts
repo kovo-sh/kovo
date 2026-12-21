@@ -190,7 +190,7 @@ function runWorker(job: PropertyJob): Promise<PropertyShard> {
 
 /**
  * `worlds` seeded worlds over `fixtures`, split into contiguous ranges over the worker pool; the merged report lists
- * every counterexample in world order. A worker crash rejects (the CLI fails closed, exit 2).
+ * every counterexample in world order. A worker crash rejects (the CLI exits 75: no verdict, never a blame).
  */
 export async function runPropertyWorlds(
   fixtures: readonly FuzzFixture[],

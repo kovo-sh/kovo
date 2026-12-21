@@ -10,11 +10,14 @@
  * - non-kernel diff: nothing runs, no line.
  * - exit 0 passes; exit 1 (a confirming mutant / model cell / property world: `CLEAN_TWIN_FP` lines) and exit 2 (a
  *   vacuous lane or an unloadable seed) fail closed `reason: 'static'`; any other end (spawn error, signal, timeout,
- *   a base grader that cannot be materialized, exit 75) is `inconclusive`, never a blame.
+ *   a base grader that cannot be materialized, exit 75 = a property worker that crashed or never reported) is
+ *   `inconclusive`, never a blame.
  * - R3-05 closed loop (`ENCODE-R305-CLOSED-LOOP`): a kernel P0 fix — a branch commit carrying a `Fixes-kernel-review:`
- *   trailer, or a branch tip under `refs/heads/agents/fix-p0-kernel-r305-*` — must teach the fuzzer the FP class it
- *   fixes: its diff edits `scripts/lib/clean-twin-mutator*.mts`, or a commit carries `Mutator-family: <name>` naming a
- *   registered `CLEAN_TWIN_MUTATORS` mutator. Neither (or only unknown names) fails closed `reason: 'static'`.
+ *   trailer or a `Fixes-post-merge:` line naming a kernel review P0 id (post-merge-p0-id.mts `kind: 'kernel'`) — must
+ *   teach the fuzzer the FP class it fixes: its diff edits `scripts/lib/clean-twin-mutator*.mts`, or a commit carries
+ *   `Mutator-family: <name>` naming a registered `CLEAN_TWIN_MUTATORS` mutator. Neither (or only unknown names) fails
+ *   closed `reason: 'static'`. The fix is identified from commit content only (trailers in `main..HEAD`), never from
+ *   host branch refs: a pool node holds only the transfer refs, so a ref lookup would make the verdict placement-bound.
  * Every kernel-lane run emits one `PRE_ENQUEUE_CLEAN_TWIN_FUZZ elapsed_ms=<ms> status=<status>` telemetry line.
  */
 import type { SpawnSyncReturns } from 'node:child_process'
@@ -28,6 +31,8 @@ import {
   verdictExits,
 } from './merge-infra-verdict.mts'
 import type { PreEnqueueFailure } from './pre-enqueue-check.mts'
+import { parseFixesPostMergeIds } from './post-merge-p0-fixes-line.mts'
+import { parseP0Id } from './post-merge-p0-id.mts'
 import { PROOF_GT_REPLAY_TIMEOUT_MS } from './pre-enqueue-proof-gt-replay.mts'
 import { kernelLaneOf } from './pre-enqueue-static-ratchets.mts'
 
@@ -52,7 +57,7 @@ const TAIL_LINES = 20
 
 const FIX_TRAILER = 'Fixes-kernel-review:'
 const MUTATOR_TRAILER = 'Mutator-family:'
-const R305_FIX_REFS = 'refs/heads/agents/fix-p0-kernel-r305-*'
+const FIXES_POST_MERGE = 'Fixes-post-merge:'
 const MUTATOR_LIB_PREFIX = 'scripts/lib/clean-twin-mutator'
 
 type FuzzStatus = 'pass' | 'fail' | 'inconclusive' | 'mutator_link_missing'
@@ -92,28 +97,21 @@ function mutatorLinkFailure(
 ): InfraVerdict<PreEnqueueFailure | null> {
   const range = `${prep.main}..HEAD`
   const log = git(wt, ['log', '--format=%B', range])
-  const revs = git(wt, ['rev-list', range])
-  const refs = git(wt, ['for-each-ref', '--format=%(objectname) %(refname)', R305_FIX_REFS])
-  for (const [what, r] of [
-    ['log', log],
-    ['rev-list', revs],
-    ['for-each-ref', refs],
-  ] as const)
-    if (r.code !== 0) return inconclusive('setup', `git ${what} ${range}: ${r.stderr ?? ''}`.trim())
-  const branchCommits = new Set(revs.stdout.split('\n').filter(Boolean))
-  const fixRef = refs.stdout
-    .split('\n')
-    .map(l => l.split(' '))
-    .find(([sha]) => sha !== undefined && branchCommits.has(sha))?.[1]
-  const fixes = trailerValues(log.stdout, FIX_TRAILER)
-  if (fixRef === undefined && fixes.length === 0) return conclusive(null)
+  if (log.code !== 0) return inconclusive('setup', `git log ${range}: ${log.stderr ?? ''}`.trim())
+  const fixes = [
+    ...trailerValues(log.stdout, FIX_TRAILER).map(v => `${FIX_TRAILER} ${v}`),
+    ...parseFixesPostMergeIds(log.stdout)
+      .filter(id => parseP0Id(id)?.kind === 'kernel')
+      .map(id => `${FIXES_POST_MERGE} ${id}`),
+  ]
+  if (fixes.length === 0) return conclusive(null)
   if (prep.changedFiles.some(f => f.startsWith(MUTATOR_LIB_PREFIX) && f.endsWith('.mts')))
     return conclusive(null)
   const known = new Set<string>(CLEAN_TWIN_MUTATORS.map(m => m.name))
   const named = trailerValues(log.stdout, MUTATOR_TRAILER)
   const unknown = named.filter(n => !known.has(n))
   if (named.length > 0 && unknown.length === 0) return conclusive(null)
-  const why = fixRef ?? `${FIX_TRAILER} ${fixes[0]}`
+  const why = fixes[0]
   const first =
     `${CLEAN_TWIN_FUZZ_TAG} R3-05 closed loop: kernel P0 fix (${why}) adds no clean-twin mutator — edit ` +
     `${MUTATOR_LIB_PREFIX}*.mts or add a \`${MUTATOR_TRAILER} <name>\` commit trailer naming a registered ` +
