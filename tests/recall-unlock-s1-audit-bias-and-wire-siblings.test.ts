@@ -96,7 +96,13 @@ function ledgerOver(exchanges: ExploreScriptExchange[]): SwarmRouteLedger {
     personas: [{ id: 'alice', authenticated: true, tenant: 't1', role: 'member' }],
     onAnomaly: () => {},
   })
-  ledger.foldExplore({ workerId: 'w1', roundId: 'r1', exchanges, personaCount: 1, plane: tempDir() })
+  ledger.foldExplore({
+    workerId: 'w1',
+    roundId: 'r1',
+    exchanges,
+    personaCount: 1,
+    plane: tempDir(),
+  })
   return ledger
 }
 
@@ -120,6 +126,23 @@ describe('(b) wire-observed read-only id routes (spec-less)', () => {
 
   test('a write sent on the id shape keeps the route off the fact', () => {
     const ledger = ledgerOver([ex('GET', '/api/notes/7', 200), ex('PATCH', '/api/notes/8', 403)])
+    assert.deepEqual(observedReadOnlyIdRoutesOf(ledger.coverage()), [])
+  })
+
+  test('a discovered (declared) write route keeps the spec-less fact off', () => {
+    const ledger = ledgerOver([ex('GET', '/api/notes/7', 200), ex('POST', '/api/tags', 201)])
+    ledger.seedDeclaredRoutes([
+      {
+        opKey: 'POST /api/tags',
+        method: 'POST',
+        pathTemplate: '/api/tags',
+        sourceFile: 'openapi.yaml',
+        line: 1,
+        guardChain: [],
+        paramSlots: [],
+      },
+    ])
+    assert.deepEqual(ledger.coverage().unprobedRoutes, [])
     assert.deepEqual(observedReadOnlyIdRoutesOf(ledger.coverage()), [])
   })
 })
@@ -165,7 +188,11 @@ describe('(d) shared-recon destructive refusal -> open board obligation', () => 
     const board = new SwarmBoard(() => assert.fail('no truncation expected'))
     const counters: string[] = []
     const caller = callerOf(board, counters)
-    const refusal = new SeamBrokerRefusal('BROKER_DENIED', origin, 'shared_recon_destructive_refused')
+    const refusal = new SeamBrokerRefusal(
+      'BROKER_DENIED',
+      origin,
+      'shared_recon_destructive_refused',
+    )
     recordSharedReconRefusal(refusal, caller, 'DELETE', '/api/entries/7')
     recordSharedReconRefusal(refusal, caller, 'DELETE', '/api/entries/7')
     const leads = board

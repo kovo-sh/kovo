@@ -64,8 +64,8 @@ interface ObservedRouteEntry {
 }
 
 /**
- * RECALL-UNLOCK S1: the spec-less write-sibling fact (`observed_read_only_id_routes`). With no discovered unsent write
- * (`unprobedRoutes` empty), the method-exact join above is vacuous, so the raw wire fact is every live-`2xx` `GET` on
+ * RECALL-UNLOCK S1: the spec-less write-sibling fact (`observed_read_only_id_routes`). With no discovered write route
+ * (no spec / wire-index write), the method-exact join above is vacuous, so the raw wire fact is every live-`2xx` `GET` on
  * an object-id shape (`{id}` segment, the canonical route normalizer's fold) on which no explore round nor prove sent
  * any state-changing method: one row per shape, ledger order. Raw method + status + shape only, never a gate.
  */
@@ -75,7 +75,9 @@ export function observedReadOnlyIdRoutesOf(
 ): ObservedReadOnlyIdRouteGap[] {
   const entries = [...routes]
   const written = new Set([
-    ...entries.filter(e => isStateChangingMethod(e.method)).map(e => normalizeRouteShape(e.pathTemplate)),
+    ...entries
+      .filter(e => isStateChangingMethod(e.method))
+      .map(e => normalizeRouteShape(e.pathTemplate)),
     ...[...provedOps].filter(isStateChangingOp).map(opShapeOf),
   ])
   const seen = new Set<string>()

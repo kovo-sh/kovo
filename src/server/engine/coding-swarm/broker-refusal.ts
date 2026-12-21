@@ -97,6 +97,7 @@ export function recordSharedReconRefusal(
   method: string,
   pathname: string,
 ): void {
-  if (refusal.reasonCode !== 'shared_recon_destructive_refused' || caller?.kind !== 'swarm_worker') return
+  if (refusal.reasonCode !== 'shared_recon_destructive_refused' || caller?.kind !== 'swarm_worker')
+    return
   caller.refusedWrites.refusedWrite(method, normalizeRouteShape(pathname))
 }

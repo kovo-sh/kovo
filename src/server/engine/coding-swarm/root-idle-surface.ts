@@ -45,7 +45,7 @@ export interface RootIdleSlotSurface {
   readonly unprobedWriteRoutes: readonly string[]
   /** Live-`2xx` GETs and their discovered-but-unsent write siblings, one per method. */
   readonly noWriteSiblingOps: readonly NoWriteSiblingRow[]
-  /** No discovered unsent route (spec-less): live-`2xx` id GETs no state-changing method was sent on. */
+  /** No discovered write route (spec-less): live-`2xx` id GETs no state-changing method was sent on. */
   readonly observedReadOnlyIdRoutes: readonly string[]
   readonly unprobedRouteFamilies: readonly string[]
   /** `unprobedRoutes` rows; the full list is in `routeCoverageFile`. */

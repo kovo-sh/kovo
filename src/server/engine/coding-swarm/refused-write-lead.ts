@@ -26,7 +26,12 @@ export function refusedWriteLeadSink(
     refusedWrite(method, routeShape) {
       if (board.isDisposed()) return counter('board.refused_write_after_dispose')
       const anchor = { route: `${method} ${routeShape}`, oracle: null }
-      const post = board.postLead(workerId, routeShape, refusedWriteLeadText(method, routeShape), anchor)
+      const post = board.postLead(
+        workerId,
+        routeShape,
+        refusedWriteLeadText(method, routeShape),
+        anchor,
+      )
       counter(`board.refused_write_${post.kind}`)
     },
   }

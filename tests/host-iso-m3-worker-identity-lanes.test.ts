@@ -125,7 +125,9 @@ describe('withWorkerIdentity: the lane rides Round 0 and Rounds 1-2', () => {
       },
     } as unknown as MinimalSwarmRuntime
     const lane = createTenantLanePool(ROSTER).acquire()
-    const w = withWorkerIdentity(rt, 'w1', new AbortController().signal, lane, { refusedWrite: () => {} })
+    const w = withWorkerIdentity(rt, 'w1', new AbortController().signal, lane, {
+      refusedWrite: () => {},
+    })
     await w.broker.send('a-user', { method: 'GET', url: 'http://127.0.0.1:9/' })
     await w.kernel.runExploreScript!({} as KernelExploreInput)
     await w.kernel.runProofScript({} as ProofScriptInput)
@@ -143,7 +145,13 @@ describe('withWorkerIdentity: the lane rides Round 0 and Rounds 1-2', () => {
     const signal = new AbortController().signal
     const lane = createTenantLanePool(ROSTER).acquire()
     const refusedWrites = { refusedWrite: () => {} }
-    const laned: RuntimeRoundCaller = { kind: 'swarm_worker', workerId: 'w1', signal, lane, refusedWrites }
+    const laned: RuntimeRoundCaller = {
+      kind: 'swarm_worker',
+      workerId: 'w1',
+      signal,
+      lane,
+      refusedWrites,
+    }
     const shared: RuntimeRoundCaller = {
       kind: 'swarm_worker',
       workerId: 'w9',
