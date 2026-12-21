@@ -317,6 +317,7 @@
     "src/server/kernel/support/grant-ablation-witness.ts",
     "src/server/kernel/support/handle-veto-cookie-jar.ts",
     "src/server/kernel/support/handle-veto-own-cred.ts",
+    "src/server/kernel/support/handle-veto-pre-anchor.ts",
     "src/server/kernel/support/host-csrf-placeholder.ts",
     "src/server/kernel/support/host-exchange-witness.ts",
     "src/server/kernel/support/host-order.ts",
@@ -5109,6 +5110,16 @@
     },
     {
       "file": "src/server/kernel/support/handle-veto-own-cred.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
+      ]
+    },
+    {
+      "file": "src/server/kernel/support/handle-veto-pre-anchor.ts",
       "reasons": [
         "call_graph_reachable"
       ],
