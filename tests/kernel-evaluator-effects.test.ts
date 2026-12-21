@@ -116,20 +116,53 @@ const span = (exchangeId: string, startedAtMs: number, endedAtMs: number) => ({
   endedAtMs,
 })
 
-/** One sealed probe exchange (the leaf input names `ex-1`). */
+/** One sealed probe exchange (the leaf input names `ex-1`) and its host-stamped inert control twin (`ex-2`). */
 const oneProbe = () =>
-  seal([send('attacker', 'POST', '/api/fetch', 200, { ok: true }, { url: PROBE_TOKEN })])
+  seal([
+    {
+      ...send('attacker', 'POST', '/api/fetch', 200, { ok: true }, { url: PROBE_TOKEN }),
+      ...{ sentOrder: 200, doneOrder: 210 },
+    },
+    {
+      ...send(
+        'attacker',
+        'POST',
+        '/api/fetch',
+        502,
+        {},
+        { url: `https://${CONTROL_TOKEN}.invalid/` },
+      ),
+      ...{ sentOrder: 100, doneOrder: 110 },
+    },
+  ])
 const oob = (hits: OobCallbackEffectInput['listener']['hits']): OobCallbackEffectInput => ({
   canary: minted(PROBE_TOKEN),
   arms: { kind: 'direct_trigger', trigger: span('ex-1', 200, 210) },
   control: {
     kind: 'observed',
     canary: minted(CONTROL_TOKEN),
-    arms: { kind: 'direct_trigger', trigger: span('cx', 100, 110) },
+    arms: { kind: 'direct_trigger', trigger: span('ex-2', 100, 110) },
   },
   addressClass: 'unattested',
   listener: { hits, watchUntilMs: 400 },
-  boundary: { kind: 'tier_attested', tier: 'internal_service_boundary', probeExchangeId: 'ex-1' },
+  boundary: {
+    kind: 'broker_custody',
+    runId: 'run-oob-tier',
+    spentTokens: [],
+    readback: { kind: 'none' },
+    // A run-shared IMDS sentinel hit after the control's listener watch closed (kernel-derived Tier B).
+    sentinelReceipts: [
+      {
+        token: 'imdsSentinelEpsilon9Kd3Fj7Gh1Ls5Zx',
+        tokenRunId: 'run-oob-tier',
+        receiptKind: 'imds_hit',
+        protocol: 'http',
+        receivedAtMs: 9000,
+        servedSecretSha256: 'c0ffee'.padEnd(64, '0'),
+      },
+    ],
+    directInternal: { kind: 'none' },
+  },
 })
 const EVALUATED = 'e3b0c44298fc1c149afbf4c8996fb924'
 const LITERAL = 'literalControlCanary9Zq4Wm2Xc8Vb'

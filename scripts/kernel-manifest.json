@@ -47,6 +47,7 @@
     "src/server/kernel/causal/adapters/intra-tenant-causal-sealer.ts",
     "src/server/kernel/causal/adapters/missing-authn-causal-adapter.ts",
     "src/server/kernel/causal/adapters/non-authz-causal-adapter.ts",
+    "src/server/kernel/causal/adapters/oob-boundary-tier.ts",
     "src/server/kernel/causal/adapters/rbac-role-order-sealer.ts",
     "src/server/kernel/causal/adapters/stream-wire-event-adapter.ts",
     "src/server/kernel/causal/anon-create-entitlement.ts",
@@ -1536,6 +1537,17 @@
       "matchedExports": [],
       "reachableFrom": [
         "src/server/kernel/index.ts::re-export"
+      ]
+    },
+    {
+      "file": "src/server/kernel/causal/adapters/oob-boundary-tier.ts",
+      "reasons": [
+        "kernel_directory",
+        "re_export_target"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/causal/effects/oob-blind-exec-effect.ts::re-export"
       ]
     },
     {

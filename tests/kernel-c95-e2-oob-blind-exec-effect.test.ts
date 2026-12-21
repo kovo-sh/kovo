@@ -50,9 +50,12 @@ const direct = (over: Partial<OobCallbackEffectInput> = {}): OobCallbackEffectIn
   addressClass: 'unattested',
   listener: { hits: [hit(PROBE_TOKEN, 205)], watchUntilMs: 400 },
   boundary: {
-    kind: 'tier_attested',
-    tier: 'internal_service_boundary',
-    probeExchangeId: 'px-trigger',
+    kind: 'broker_custody',
+    runId: 'run-oob-tier',
+    spentTokens: [],
+    readback: { kind: 'none' },
+    sentinelReceipts: [],
+    directInternal: { kind: 'none' },
   },
   ...over,
 })

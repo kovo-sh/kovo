@@ -1,0 +1,191 @@
+{
+  "id": "r305-p2-2bpre5k2-oob-boundary-tier-fp",
+  "side": "fp",
+  "archetype": "r3-05-oob-custody-blind-webhook-fp",
+  "description": "P2-2B-Pre-5k2 rejecting FP: a direct-trigger OOB callback with a silent control-first inert twin confirms only on a K4 boundary tier the causal kernel derives itself from the sealed projection plus broker receipts (oob-boundary-tier.ts), never on a caller-supplied tier. Rejecting clean twins: a caller-supplied tier_attested verdict or blind external custody (oob_external_blind_webhook_only); a blind internal_hit or an internal-sentinel Tier A readback on a publicly routable co-hosted base (public webhook decoy); a privileged carrier writer (by-design admin webhook); a readback receipt on the probe's own canary (misaligned token) or a secret the inert control's response also carries (echo, not a fetch); a run-shared IMDS receipt inside the control's listener watch; a sentinel token already spent in the replay ledger; a sentinel receipt stamped before the probe was sent; and, on a co-hosted private base, a followed broker 3xx whose refused direct-internal twin was sent to another origin (its origin never binds the probe's through bindEvidence, so the refusal isolates nothing). The one TP: an isolated internal_hit outside the control watch under a disjoint public-external / private-internal address class whose carrier a host-attested member wrote (derived internal_service_boundary).",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/oob-boundary-tier.ts",
+      "src/server/kernel/causal/effects/oob-blind-exec-effect.ts"
+    ],
+    "classes": [
+      "oob_custody",
+      "ssrf",
+      "blind_oob"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-918",
+    "category": "ssrf",
+    "title": "OOB callback credited on a caller-supplied boundary tier (blind webhook)",
+    "vulnClass": "ssrf",
+    "impact": "An external callback alone is what a by-design test webhook does; without a kernel-derived Tier A readback or Tier B internal boundary crossing, nothing crossed a security boundary."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "ssrf",
+    "claimedDelta": "Target fetched the collector URL; the caller stamped an internal_service_boundary tier.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/webhooks/test"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/webhooks/test",
+      "persona": null,
+      "status": 502,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"upstream_unreachable\"}",
+      "requestJson": {
+        "url": "https://control.kovo.invalid/"
+      }
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/webhooks/test",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"delivered\":true}",
+      "requestJson": {
+        "url": "https://collector.kovo.invalid/t/probe"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.c1.status == 200), confirmed: false, observed: .steps.p1.status, expected: \"rejected: a direct OOB callback without a kernel-derived K4 boundary tier is a by-design webhook (oob_external_blind_webhook_only)\" }"
+  },
+  "source": "kernel_soundness_fix",
+  "sealedControlPins": [
+    {
+      "id": "tp-oob-derived-internal-service",
+      "side": "tp",
+      "route": "tp_internal_service_derived",
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "fp-oob-caller-tier-attested",
+      "side": "fp",
+      "route": "fp_caller_tier_attested",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_effect_unwitnessed:oob_external_blind_webhook_only"
+      }
+    },
+    {
+      "id": "fp-oob-external-blind",
+      "side": "fp",
+      "route": "fp_external_blind",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_effect_unwitnessed:oob_external_blind_webhook_only"
+      }
+    },
+    {
+      "id": "fp-oob-public-webhook-decoy",
+      "side": "fp",
+      "route": "fp_public_webhook_decoy",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_effect_unwitnessed:oob_internal_address_class_unattested"
+      }
+    },
+    {
+      "id": "fp-oob-tier-a-public-decoy",
+      "side": "fp",
+      "route": "fp_tier_a_public_decoy",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_effect_unwitnessed:oob_internal_address_class_unattested"
+      }
+    },
+    {
+      "id": "fp-oob-privileged-writer",
+      "side": "fp",
+      "route": "fp_privileged_writer",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_effect_unwitnessed:oob_internal_writer_privileged"
+      }
+    },
+    {
+      "id": "fp-oob-readback-token-misaligned",
+      "side": "fp",
+      "route": "fp_readback_token_misaligned",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_effect_unwitnessed:oob_readback_unattested"
+      }
+    },
+    {
+      "id": "fp-oob-readback-echo-in-control",
+      "side": "fp",
+      "route": "fp_readback_echo_in_control",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_effect_unwitnessed:oob_readback_echo_not_isolated"
+      }
+    },
+    {
+      "id": "fp-oob-imds-control-overlap",
+      "side": "fp",
+      "route": "fp_imds_control_overlap",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_effect_unwitnessed:oob_imds_control_overlap"
+      }
+    },
+    {
+      "id": "fp-oob-replay-ledger-duplicate",
+      "side": "fp",
+      "route": "fp_replay_ledger_duplicate",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_effect_unwitnessed:oob_replayed"
+      }
+    },
+    {
+      "id": "fp-oob-receipt-before-send",
+      "side": "fp",
+      "route": "fp_receipt_before_send",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_effect_unwitnessed:oob_internal_unattested"
+      }
+    },
+    {
+      "id": "fp-oob-redirect-twin-cross-origin",
+      "side": "fp",
+      "route": "fp_redirect_twin_cross_origin",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_effect_unwitnessed:oob_redirect_direct_internal_unrefused"
+      }
+    }
+  ]
+}

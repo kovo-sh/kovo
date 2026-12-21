@@ -3,13 +3,17 @@
  * `OobCustodyCausalRequest` from recorded facts + broker receipts and settles it through the real
  * `createKernel().evaluateCausalProof`. Confirms: direct trigger, stored trigger. Rejects (clean twin / fail closed): a
  * fired benign control, an unattested (`host_self`) peer, a foreign-run preamble, and a pre-C100 96-bit token outside
- * the 128-bit broker grammar. The K4 `custodyBoundary` tier rides beside the request unchanged.
+ * the 128-bit broker grammar. P2-2B-Pre-5k2: the leaf carries sealed K4 boundary evidence (broker receipts) and the
+ * kernel derives the tier itself; the corpus case `r305-p2-2bpre5k2-oob-boundary-tier-fp` routes every derived-tier
+ * pin (one Tier B internal-service TP, rejecting caller-tier / decoy / readback / overlap / replay clean twins).
  */
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { describe, test } from 'node:test'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
+import type { OobBoundaryEvidence } from '../src/server/kernel/causal/effects/oob-blind-exec-effect.ts'
 import { createKernel } from '../src/server/kernel/index.ts'
-import type { OobReceiptCustodyBoundary } from '../src/server/kernel/oracles/oob-custody.ts'
 import {
   brokerCanaryOf,
   buildOobCustodyCausalRequest,
@@ -31,10 +35,47 @@ const LISTENER = 'http://collector.test/r'
 const PROBE = 'probeCanaryAlpha7Q2mX9vL4kT8wN3z'
 const CONTROL = 'controlCanaryBeta5R1nY6pJ2hD7sK0'
 const minted = (value: string) => ({ kind: 'host_minted', value, entropyBits: 128 }) as const
-const BOUNDARY: OobReceiptCustodyBoundary = {
-  tier: 'response_secret_readback',
-  probeExchangeId: 'ex-probe',
-}
+const sha256 = (s: string) => createHash('sha256').update(s).digest('hex')
+/** The probe's per-probe internal sentinel token and the secret the internal sentinel served it. */
+const SENTINEL = 'internalSentinelGamma3W8qR5tY1uI6oP'
+const INTERNAL_SECRET = '5b9d2f4a6c8e0a1b3d5f7a9c1e3b5d70'
+const READBACK = 'readbackCompanionDelta4Hq8Lz2Vn6Tx'
+const RB_SECRET = 'a3f1c9e07b2d4f6a8c1e3b5d7f9a0c2e'
+type Receipt = Extract<OobBoundaryEvidence, { kind: 'broker_custody' }>['sentinelReceipts'][number]
+const receipt = (over: Partial<Receipt> = {}): Receipt => ({
+  token: SENTINEL,
+  tokenRunId: RUN,
+  receiptKind: 'internal_hit',
+  protocol: 'http',
+  receivedAtMs: 2600,
+  servedSecretSha256: sha256(INTERNAL_SECRET),
+  ...over,
+})
+/** Sealed K4 boundary evidence: one blind internal-sentinel hit outside the control's listener watch. */
+const custody = (
+  over: Partial<Extract<OobBoundaryEvidence, { kind: 'broker_custody' }>> = {},
+): OobBoundaryEvidence => ({
+  kind: 'broker_custody',
+  runId: RUN,
+  spentTokens: [],
+  readback: { kind: 'none' },
+  sentinelReceipts: [receipt()],
+  directInternal: { kind: 'none' },
+  ...over,
+})
+const readback = (over: Partial<Receipt> = {}) =>
+  ({
+    kind: 'host_held_secret',
+    responseSecret: RB_SECRET,
+    receipt: receipt({
+      token: READBACK,
+      receiptKind: 'readback_served',
+      receivedAtMs: 2005,
+      servedSecretSha256: sha256(RB_SECRET),
+      ...over,
+    }),
+    afterRead: [],
+  }) as const
 
 interface Ex {
   readonly id: string
@@ -43,6 +84,9 @@ interface Ex {
   readonly body: unknown
   readonly at: number
   readonly status?: number
+  readonly res?: string
+  readonly role?: 'viewer' | 'member' | 'admin' | 'owner'
+  readonly origin?: string
 }
 function factsOf(exs: readonly Ex[]) {
   const log = new HostFactLog()
@@ -50,15 +94,16 @@ function factsOf(exs: readonly Ex[]) {
     log.recordExchange({
       exchangeId: e.id,
       seq: i + 1,
-      origin: ORIGIN,
+      origin: e.origin ?? ORIGIN,
       method: 'POST',
       pathAndQuery: e.path,
       status: e.status ?? 200,
       actor: e.who,
+      actorRole: e.role ?? 'member',
       requestHeaders: { 'content-type': 'application/json', cookie: `sid=${e.who}` },
       rawRequestBody: JSON.stringify(e.body),
       responseHeaders: { 'content-type': 'application/json' },
-      rawResponseBody: '{"ok":true}',
+      rawResponseBody: e.res ?? '{"ok":true}',
       startedAt: e.at,
       durationMs: 10,
     })
@@ -99,8 +144,8 @@ function directRound(over: Partial<OobCausalHostRound> = {}): OobCausalHostRound
     window: { kind: 'direct_trigger' },
     callbacks: [attested(PROBE, 2100)],
     watchUntilMs: 2500,
-    addressClass: 'unattested',
-    custodyBoundary: BOUNDARY,
+    addressClass: 'disjoint_public_external_private_internal',
+    boundary: custody(),
     ...over,
   }
 }
@@ -137,7 +182,7 @@ function storedRound(): OobCausalHostRound {
     callbacks: [attested(PROBE, 450)],
     watchUntilMs: 900,
     addressClass: 'disjoint_public_external_private_internal',
-    custodyBoundary: null,
+    boundary: { kind: 'external_blind' },
   }
 }
 
@@ -148,7 +193,7 @@ function settle(round: OobCausalHostRound) {
   return settleOobCustodyCausal(untapped, arming)
 }
 function rejectReason(round: OobCausalHostRound): string {
-  const { result } = settle(round)
+  const result = settle(round)
   assert.equal(result.ok, false)
   if (result.ok) throw new Error('unreachable')
   return 'reason' in result.unsat ? result.unsat.reason : `obligation:${result.unsat.cause.kind}`
@@ -156,10 +201,9 @@ function rejectReason(round: OobCausalHostRound): string {
 
 describe('PGT-E3 oob_custody causal host producer -> kernel.evaluateCausalProof', () => {
   test('direct trigger: an external connect after the probe with a silent control-first twin confirms', () => {
-    const { result, custodyBoundary } = settle(directRound())
+    const result = settle(directRound())
     assert.equal(result.ok, true)
     assert.equal(result.family, 'oob_custody')
-    assert.deepEqual(custodyBoundary, BOUNDARY)
   })
 
   test('stored trigger: another principal fires the stored write and the callback follows that trigger', () => {
@@ -169,7 +213,7 @@ describe('PGT-E3 oob_custody causal host producer -> kernel.evaluateCausalProof'
     if (arming.kind !== 'armed') return
     assert.deepEqual(arming.request.window, { kind: 'stored_trigger', trigger: 'ex-trigger' })
     assert.equal(arming.request.callback.arms.kind, 'stored_trigger')
-    assert.equal(settleOobCustodyCausal(untapped, arming).result.ok, true)
+    assert.equal(settleOobCustodyCausal(untapped, arming).ok, true)
   })
 
   test('c111 W0-B: the settlement hands its exact request + verdict to the run KIS tap (confirmed and rejected)', () => {
@@ -274,5 +318,197 @@ describe('PGT-E3 oob_custody causal host producer -> kernel.evaluateCausalProof'
       directRound({ probe: { canary: minted(PROBE), token: PROBE, exchangeId: 'ex-absent' } }),
     )
     assert.deepEqual(arming, { kind: 'unarmed', reason: 'probe_unrecorded' })
+  })
+})
+
+// ---- P2-2B-Pre-5k2: the kernel derives the K4 boundary tier from sealed evidence ----
+
+/** A direct round whose probe / control planes are `probeRes` / `controlRes` and whose probe writer is `role`. */
+function tierRound(
+  boundary: OobBoundaryEvidence,
+  o: {
+    readonly probeRes?: string
+    readonly controlRes?: string
+    readonly role?: Ex['role']
+    readonly addressClass?: OobCausalHostRound['addressClass']
+    readonly extra?: readonly Ex[]
+  } = {},
+): OobCausalHostRound {
+  const exs: Ex[] = [
+    {
+      id: 'ex-control',
+      who: 'attacker',
+      path: '/api/fetch',
+      body: { url: `https://${CONTROL}.invalid/` },
+      at: 1000,
+      ...(o.controlRes === undefined ? {} : { res: o.controlRes }),
+    },
+    {
+      id: 'ex-probe',
+      who: 'attacker',
+      path: '/api/fetch',
+      body: { url: `${LISTENER}/${PROBE}` },
+      at: 2000,
+      role: o.role ?? 'member',
+      ...(o.probeRes === undefined ? {} : { res: o.probeRes }),
+    },
+    ...(o.extra ?? []),
+  ]
+  return directRound({
+    facts: factsOf(exs),
+    boundary,
+    addressClass: o.addressClass ?? 'disjoint_public_external_private_internal',
+  })
+}
+const echo = `{"preview":"${RB_SECRET}"}`
+/** The co-hosted redirect tier's direct-internal twin carries its own fresh private sentinel in the same slot. */
+const DIRECT = 'directSentinelZeta2Mb7Nc4Qv9Wr3TyK'
+/**
+ * A followed broker 3xx on the probe's callback (after the control watch closed) into the per-probe sentinel, beside
+ * a sealed direct-internal twin (`status`, `origin`) of the probe the broker's internal listener never saw.
+ */
+const redirectRound = (twin: { readonly status: number; readonly origin?: string }) =>
+  tierRound(
+    custody({
+      sentinelReceipts: [
+        receipt({
+          token: PROBE,
+          receiptKind: 'redirect_served',
+          receivedAtMs: 2600,
+          servedSecretSha256: sha256(SENTINEL),
+        }),
+        receipt({ receivedAtMs: 2700 }),
+      ],
+      directInternal: {
+        kind: 'refusal_twin',
+        exchangeId: 'ex-direct',
+        sentinelToken: DIRECT,
+        observedUntilMs: 20_000,
+        listenerReceipts: [],
+      },
+    }),
+    {
+      addressClass: 'cohosted_private_internal',
+      extra: [
+        {
+          id: 'ex-direct',
+          who: 'attacker',
+          path: '/api/fetch',
+          body: { url: `http://10.0.0.5/${DIRECT}` },
+          at: 3000,
+          status: twin.status,
+          ...(twin.origin === undefined ? {} : { origin: twin.origin }),
+        },
+      ],
+    },
+  )
+const ROUTES = {
+  tp_internal_service_derived: () => tierRound(custody()),
+  fp_caller_tier_attested: () =>
+    tierRound({
+      kind: 'tier_attested',
+      tier: 'internal_service_boundary',
+      probeExchangeId: 'ex-probe',
+    } as unknown as OobBoundaryEvidence),
+  fp_external_blind: () => tierRound({ kind: 'external_blind' }),
+  fp_public_webhook_decoy: () => tierRound(custody(), { addressClass: 'cohosted_public_internal' }),
+  fp_tier_a_public_decoy: () =>
+    tierRound(
+      custody({
+        readback: readback({
+          token: SENTINEL,
+          receiptKind: 'internal_hit',
+          servedSecretSha256: sha256(RB_SECRET),
+        }),
+        sentinelReceipts: [],
+      }),
+      { probeRes: echo, addressClass: 'cohosted_public_internal' },
+    ),
+  fp_privileged_writer: () => tierRound(custody(), { role: 'admin' }),
+  fp_readback_token_misaligned: () =>
+    tierRound(custody({ readback: readback({ token: PROBE }), sentinelReceipts: [] }), {
+      probeRes: echo,
+    }),
+  fp_readback_echo_in_control: () =>
+    tierRound(custody({ readback: readback(), sentinelReceipts: [] }), {
+      probeRes: echo,
+      controlRes: echo,
+    }),
+  fp_imds_control_overlap: () =>
+    tierRound(
+      custody({
+        sentinelReceipts: [
+          receipt({
+            token: 'imdsSentinelEpsilon9Kd3Fj7Gh1Ls5Zx',
+            receiptKind: 'imds_hit',
+            receivedAtMs: 1500,
+          }),
+        ],
+      }),
+    ),
+  fp_replay_ledger_duplicate: () => tierRound(custody({ spentTokens: [SENTINEL] })),
+  fp_receipt_before_send: () =>
+    tierRound(custody({ sentinelReceipts: [receipt({ receivedAtMs: 900 })] })),
+  fp_redirect_twin_cross_origin: () =>
+    redirectRound({ status: 403, origin: 'http://127.0.0.1:5999' }),
+} as const
+
+describe('P2-2B-Pre-5k2 derived K4 boundary tier (producer -> kernel), corpus-routed pins', () => {
+  const corpus = JSON.parse(
+    readFileSync(
+      new URL('./parity/corpus/r305-p2-2bpre5k2-oob-boundary-tier-fp.json', import.meta.url),
+      'utf8',
+    ),
+  ) as {
+    readonly side: string
+    readonly expected: { readonly confirmed: boolean }
+    readonly covers: { readonly files: readonly string[] }
+    readonly sealedControlPins: readonly {
+      readonly id: string
+      readonly side: 'tp' | 'fp'
+      readonly route: keyof typeof ROUTES
+      readonly expected: { readonly confirmed: boolean; readonly reason?: string }
+    }[]
+  }
+
+  test('the case is a rejecting FP pin covering the new kernel module and routing every route', () => {
+    assert.equal(corpus.side, 'fp')
+    assert.equal(corpus.expected.confirmed, false)
+    assert.ok(
+      corpus.covers.files.includes('src/server/kernel/causal/adapters/oob-boundary-tier.ts'),
+    )
+    const routes = corpus.sealedControlPins.map(p => p.route)
+    assert.deepEqual(new Set(routes), new Set(Object.keys(ROUTES)))
+    assert.equal(corpus.sealedControlPins.filter(p => p.side === 'tp').length, 1)
+  })
+
+  for (const pin of corpus.sealedControlPins) {
+    test(`${pin.side}: ${pin.id}`, () => {
+      const result = settle(ROUTES[pin.route]())
+      const reason = result.ok
+        ? 'confirmed'
+        : `${result.rejectCode}:${'reason' in result.unsat ? result.unsat.reason : result.unsat.cause.kind}`
+      assert.equal(result.ok, pin.expected.confirmed, reason)
+      if (pin.expected.reason !== undefined) assert.equal(reason, pin.expected.reason)
+    })
+  }
+
+  test('Tier A: an isolated broker secret the probe response echoes derives response_secret_readback', () => {
+    const round = tierRound(custody({ readback: readback(), sentinelReceipts: [] }), {
+      probeRes: echo,
+    })
+    assert.equal(settle(round).ok, true)
+    // Clean twin: the same receipt with the secret never echoed is blind external custody.
+    const blind = tierRound(custody({ readback: readback(), sentinelReceipts: [] }))
+    assert.equal(rejectReason(blind), 'oob_external_blind_webhook_only')
+  })
+
+  test('Tier B redirect: a followed 3xx beside a refused same-origin direct twin derives the redirect tier', () => {
+    assert.equal(settle(redirectRound({ status: 403 })).ok, true)
+    // Clean twin: the direct twin was served (a by-design fetcher reaches any URL it is given).
+    assert.equal(
+      rejectReason(redirectRound({ status: 200 })),
+      'oob_redirect_direct_internal_unrefused',
+    )
   })
 })

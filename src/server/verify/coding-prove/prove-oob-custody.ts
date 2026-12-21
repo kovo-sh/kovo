@@ -690,9 +690,9 @@ export async function attestRoundOobCustody(args: {
   const { verdict } = settled
   args.onKernelEvaluated({ family: 'oob_custody', input: settled.input }, verdict)
   await countRoundOobCausal(
-    { port, runId: args.runId, mints: args.mints, facts, settled },
+    { port, runId: args.runId, mints: args.mints, facts, settled, readbackRefs: args.readbackRefs },
     {
-      ...{ tier: verdict.confirmed ? (verdict.boundaryTier ?? null) : null, reread: drain.reread },
+      reread: drain.reread,
       ...{ onCounter: args.onCounter, causalCore: args.causalCore },
     },
   )

@@ -137,9 +137,22 @@ function oobCase(v: OobVariant): CausalAdapterEvaluation {
         watchUntilMs: 400,
       },
       boundary: {
-        kind: 'tier_attested',
-        tier: 'internal_service_boundary',
-        probeExchangeId: 'probe',
+        kind: 'broker_custody',
+        runId: 'run-oob-tier',
+        spentTokens: [],
+        readback: { kind: 'none' },
+        // A run-shared IMDS sentinel hit after the control's listener watch closed (kernel-derived Tier B).
+        sentinelReceipts: [
+          {
+            token: 'imdsSentinelEpsilon9Kd3Fj7Gh1Ls5Zx',
+            tokenRunId: 'run-oob-tier',
+            receiptKind: 'imds_hit',
+            protocol: 'http',
+            receivedAtMs: 9000,
+            servedSecretSha256: 'c0ffee'.padEnd(64, '0'),
+          },
+        ],
+        directInternal: { kind: 'none' },
       },
     },
     controlTwin: { kind: 'direct_trigger', trigger: s.arm(v === 'self_echo' ? 'probe' : 'ctrl') },
@@ -569,9 +582,22 @@ function oobTwinBodyCase(lossy: boolean): CausalAdapterEvaluation {
         watchUntilMs: 400,
       },
       boundary: {
-        kind: 'tier_attested',
-        tier: 'internal_service_boundary',
-        probeExchangeId: 'probe',
+        kind: 'broker_custody',
+        runId: 'run-oob-tier',
+        spentTokens: [],
+        readback: { kind: 'none' },
+        // A run-shared IMDS sentinel hit after the control's listener watch closed (kernel-derived Tier B).
+        sentinelReceipts: [
+          {
+            token: 'imdsSentinelEpsilon9Kd3Fj7Gh1Ls5Zx',
+            tokenRunId: 'run-oob-tier',
+            receiptKind: 'imds_hit',
+            protocol: 'http',
+            receivedAtMs: 9000,
+            servedSecretSha256: 'c0ffee'.padEnd(64, '0'),
+          },
+        ],
+        directInternal: { kind: 'none' },
       },
     },
     controlTwin: { kind: 'direct_trigger', trigger: s.arm('ctrl') },

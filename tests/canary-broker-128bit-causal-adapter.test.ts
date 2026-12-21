@@ -207,8 +207,25 @@ function directRound(width: 'full' | 'truncated_96'): OobCausalHostRound {
     callbacks: [attested(probe, 2100)],
     watchUntilMs: 2500,
     addressClass: 'unattested',
-    // P2-2A6: a direct-trigger callback confirms only beside a K4 boundary tier bound to the probe carrier.
-    custodyBoundary: { tier: 'internal_service_boundary', probeExchangeId: 'ex-probe' },
+    // P2-2B-Pre-5k2: a direct-trigger callback confirms only on a K4 tier the kernel derives from sealed receipts
+    // (here a run-shared IMDS sentinel hit after the control's listener watch closed).
+    boundary: {
+      kind: 'broker_custody',
+      runId: RUN,
+      spentTokens: [],
+      readback: { kind: 'none' },
+      sentinelReceipts: [
+        {
+          token: 'imdsSentinelEpsilon9Kd3Fj7Gh1Ls5Zx',
+          tokenRunId: RUN,
+          receiptKind: 'imds_hit',
+          protocol: 'http',
+          receivedAtMs: 9000,
+          servedSecretSha256: 'c0ffee'.padEnd(64, '0'),
+        },
+      ],
+      directInternal: { kind: 'none' },
+    },
   }
 }
 
@@ -246,7 +263,7 @@ function webhookRound(addressClass: OobCausalHostRound['addressClass']): OobCaus
     callbacks: [attested(probe, 450)],
     watchUntilMs: 900,
     addressClass,
-    custodyBoundary: null,
+    boundary: { kind: 'external_blind' },
   }
 }
 
@@ -261,7 +278,7 @@ function settle(round: OobCausalHostRound) {
       onCounter: undefined,
     },
     arming,
-  ).result
+  )
 }
 function rejectReason(round: OobCausalHostRound): string {
   const result = settle(round)

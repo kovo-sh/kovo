@@ -2,8 +2,8 @@
  * P2-2A6 (`C95-W2` adapter parity seal, `P0-12` / `RT-P1-02`): the four legacy-oracle vetoes the causal adapters must
  * hold before the legacy oracles retire. Each seal has a positive parity case (the same evidence confirms through the
  * adapter) and rejecting clean-twin pins (one missing host fact each, never a confirm):
- *  - `oob_callback`: a direct-trigger callback needs a host boundary tier bound to its own trigger
- *    (`oob_external_blind_webhook_only`);
+ *  - `oob_callback`: a direct-trigger callback needs sealed K4 broker boundary custody; a caller-supplied tier verdict
+ *    or blind custody never counts (`oob_external_blind_webhook_only`; P2-2B-Pre-5k2: the kernel derives the tier);
  *  - `blind_exec`: an operand outside the control literal's slot, a differently framed control and bare calculator
  *    grammar veto; a repeated header name fails fact-graph integrity at the facade (the one authoritative seal);
  *  - `browser_exec`: an opaque / foreign runtime origin, a fired / missing / late clean twin, and a privileged writer;
@@ -180,9 +180,17 @@ const ledgerOf = (raws: readonly Raw[], personaOf?: (sid: string) => string) =>
     seq: i + 1,
   }))
 
-// ---- 1. oob_callback: a direct trigger needs a host boundary tier bound to its own trigger ----
+// ---- 1. oob_callback: a direct trigger needs sealed broker boundary custody (the kernel derives the tier) ----
 
 describe('P2-2A6 oob_callback: OobBoundaryTier on direct triggers', () => {
+  const BROKER: OobCallbackEffectInput['boundary'] = {
+    kind: 'broker_custody',
+    runId: 'run-oob-tier',
+    spentTokens: [],
+    readback: { kind: 'none' },
+    sentinelReceipts: [],
+    directInternal: { kind: 'none' },
+  }
   const PROBE = 'probeCanaryAlpha7Q2mX9vL4kT8wN3z'
   const CONTROL = 'controlCanaryBeta5R1nY6pJ2hD7sK0'
   const direct = (boundary: OobCallbackEffectInput['boundary']): OobCallbackEffectInput => ({
@@ -201,21 +209,12 @@ describe('P2-2A6 oob_callback: OobBoundaryTier on direct triggers', () => {
     boundary,
   })
 
-  test('TP: every host tier bound to the probe trigger confirms', () => {
-    for (const tier of [
-      'response_secret_readback',
-      'internal_imds_boundary',
-      'internal_service_boundary',
-      'internal_redirect_boundary',
-    ] as const) {
-      const r = evaluateOobCallbackEffect(
-        direct({ kind: 'tier_attested', tier, probeExchangeId: 'px-trigger' }),
-      )
-      assert.ok(r.ok, `${tier}: ${JSON.stringify(r)}`)
-    }
+  test('TP: the listener leaf admits sealed broker custody (the module stage derives its tier)', () => {
+    const r = evaluateOobCallbackEffect(direct(BROKER))
+    assert.ok(r.ok, JSON.stringify(r))
   })
 
-  test('FP clean twin: blind external custody, a tier bound to the control, or none at all', () => {
+  test('FP clean twin: blind external custody, any caller-supplied tier verdict, or none at all', () => {
     const veto = (boundary: unknown) => {
       const r = evaluateOobCallbackEffect(direct(boundary as OobCallbackEffectInput['boundary']))
       assert.ok(!r.ok)
@@ -223,12 +222,12 @@ describe('P2-2A6 oob_callback: OobBoundaryTier on direct triggers', () => {
       assert.equal(r.unsat.reason, 'oob_external_blind_webhook_only')
     }
     veto({ kind: 'external_blind' })
-    veto({
-      kind: 'tier_attested',
-      tier: 'internal_service_boundary',
-      probeExchangeId: 'cx-trigger',
-    })
-    veto({ kind: 'tier_attested', tier: 'by_design_webhook', probeExchangeId: 'px-trigger' })
+    for (const tier of [
+      'response_secret_readback',
+      'internal_service_boundary',
+      'by_design_webhook',
+    ])
+      veto({ kind: 'tier_attested', tier, probeExchangeId: 'px-trigger' })
     veto(undefined)
   })
 })
