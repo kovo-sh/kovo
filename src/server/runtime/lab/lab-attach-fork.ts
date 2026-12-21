@@ -84,8 +84,18 @@ export async function labSensorContainers(
 }
 
 type AttachMount =
-  | { readonly kind: 'volume'; readonly name: string; readonly target: string; readonly readOnly: boolean }
-  | { readonly kind: 'bind'; readonly source: string; readonly target: string; readonly readOnly: boolean }
+  | {
+      readonly kind: 'volume'
+      readonly name: string
+      readonly target: string
+      readonly readOnly: boolean
+    }
+  | {
+      readonly kind: 'bind'
+      readonly source: string
+      readonly target: string
+      readonly readOnly: boolean
+    }
 
 type PrimaryUser = { readonly kind: 'non_root'; readonly user: string } | { readonly kind: 'root' }
 
@@ -144,7 +154,9 @@ export interface LabAttachForkDeps {
 }
 
 const asRecord = (value: unknown): Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {}
+  value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {}
 const asStrings = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : []
 const asString = (value: unknown): string => (typeof value === 'string' ? value : '')
@@ -152,7 +164,8 @@ const asString = (value: unknown): string => (typeof value === 'string' ? value 
 /** A numeric `uid:gid` string, or null (names, a bare uid, or anything else). */
 function numericUidGid(value: string): { uid: number; gid: number } | null {
   const parts = value.split(':')
-  if (parts.length !== 2 || parts.some(p => p === '' || [...p].some(c => c < '0' || c > '9'))) return null
+  if (parts.length !== 2 || parts.some(p => p === '' || [...p].some(c => c < '0' || c > '9')))
+    return null
   const [uid, gid] = parts.map(Number) as [number, number]
   return Number.isSafeInteger(uid) && Number.isSafeInteger(gid) ? { uid, gid } : null
 }
@@ -247,7 +260,8 @@ export class LabAttachForkRouter {
       return { kind: 'unavailable', reason: 'sqlite_root_owned' }
     const outcome = await universe.start(runId, live, exec, signal)
     if (outcome.kind !== 'warm') return { kind: 'unavailable', reason: outcome.reason }
-    const forkUser = template.user.kind === 'non_root' ? template.user.user : DEFAULT_UNPRIVILEGED_LAB_USER
+    const forkUser =
+      template.user.kind === 'non_root' ? template.user.user : DEFAULT_UNPRIVILEGED_LAB_USER
     return { kind: 'ready', live, template, network, forkUser, primaryData }
   }
 
@@ -256,7 +270,11 @@ export class LabAttachForkRouter {
     return this.#deps.exec.run(argv, signal)
   }
 
-  async #inspectPrimary(id: string, origin: string, signal: AbortSignal): Promise<AttachForkTemplate> {
+  async #inspectPrimary(
+    id: string,
+    origin: string,
+    signal: AbortSignal,
+  ): Promise<AttachForkTemplate> {
     const raw = await this.#run(['inspect', '--format', '{{json .}}', id], signal)
     const doc = asRecord(JSON.parse(raw.trim()) as unknown)
     const config = asRecord(doc.Config)
@@ -271,19 +289,24 @@ export class LabAttachForkRouter {
       if (proto === 'tcp' && port !== undefined) internalPort = Number(port)
     }
     if (internalPort === undefined || !Number.isInteger(internalPort) || internalPort <= 0)
-      throw new Error(`lab attach fork: ${id} publishes no tcp container port behind host port ${hostPort}`)
-    const env: Record<string, string> = {}
+      throw new Error(
+        `lab attach fork: ${id} publishes no tcp container port behind host port ${hostPort}`,
+      )
+    const envEntries = new Map<string, string>()
     for (const entry of asStrings(config.Env)) {
       const eq = entry.indexOf('=')
-      if (eq > 0) env[entry.slice(0, eq)] = entry.slice(eq + 1)
+      if (eq > 0) envEntries.set(entry.slice(0, eq), entry.slice(eq + 1))
     }
+    const env = Object.fromEntries(envEntries)
     const mounts: AttachMount[] = []
     for (const m of Array.isArray(doc.Mounts) ? doc.Mounts : []) {
       const mount = asRecord(m)
       const target = asString(mount.Destination)
       const readOnly = mount.RW === false
-      if (mount.Type === 'volume') mounts.push({ kind: 'volume', name: asString(mount.Name), target, readOnly })
-      else if (mount.Type === 'bind') mounts.push({ kind: 'bind', source: asString(mount.Source), target, readOnly })
+      if (mount.Type === 'volume')
+        mounts.push({ kind: 'volume', name: asString(mount.Name), target, readOnly })
+      else if (mount.Type === 'bind')
+        mounts.push({ kind: 'bind', source: asString(mount.Source), target, readOnly })
     }
     const fullId = asString(doc.Id)
     const name = asString(doc.Name)
@@ -315,11 +338,19 @@ export class LabAttachForkRouter {
   }
 
   /** The primary's one network, else the one it shares with the live DB container; null when still ambiguous. */
-  async #forkNetwork(t: AttachForkTemplate, live: DbConnection, signal: AbortSignal): Promise<string | null> {
+  async #forkNetwork(
+    t: AttachForkTemplate,
+    live: DbConnection,
+    signal: AbortSignal,
+  ): Promise<string | null> {
     if (t.networks.length === 1) return t.networks[0]!
-    const inPrimary = live.container === t.primaryContainer.id || live.container === t.primaryContainer.name
+    const inPrimary =
+      live.container === t.primaryContainer.id || live.container === t.primaryContainer.name
     if (inPrimary) return null
-    const raw = await this.#run(['inspect', '--format', '{{json .NetworkSettings.Networks}}', live.container], signal)
+    const raw = await this.#run(
+      ['inspect', '--format', '{{json .NetworkSettings.Networks}}', live.container],
+      signal,
+    )
     const dbNetworks = new Set(Object.keys(asRecord(JSON.parse(raw.trim()) as unknown)))
     const shared = t.networks.filter(n => dbNetworks.has(n))
     return shared.length === 1 ? shared[0]! : null
@@ -344,7 +375,14 @@ export class LabAttachForkRouter {
       await checkout.handle.dispose()
       return { kind: 'unavailable', reason: rewrite.reason }
     }
-    const fork = await this.#launch(runId, run, started, checkout.handle, rewrite, AbortSignal.any([signal, run.lifetime.signal]))
+    const fork = await this.#launch(
+      runId,
+      run,
+      started,
+      checkout.handle,
+      rewrite,
+      AbortSignal.any([signal, run.lifetime.signal]),
+    )
     if (this.#runs.get(runId) !== run) {
       await fork.dispose()
       return { kind: 'unavailable', reason: 'run_disposed' }
@@ -372,7 +410,8 @@ export class LabAttachForkRouter {
         if (named) {
           try {
             const removed = await supervisor.removeContainerOutcome(undefined, runId, containerName)
-            if (removed === 'retained') throw new Error(`lab attach fork: container ${containerName} was not removed`)
+            if (removed === 'retained')
+              throw new Error(`lab attach fork: container ${containerName} was not removed`)
             forgetForkContainer(supervisor, runId, containerName)
           } catch (error) {
             failures.push(error)
@@ -387,7 +426,13 @@ export class LabAttachForkRouter {
         throwAll(failures, `lab attach fork ${forkId} teardown failed`)
       })())
     try {
-      const argv = buildAttachForkRunArgs({ ...started, runId, containerName, rewrite, owner: supervisor.ownerExtraLabels() })
+      const argv = buildAttachForkRunArgs({
+        ...started,
+        runId,
+        containerName,
+        rewrite,
+        owner: supervisor.ownerExtraLabels(),
+      })
       assertSandboxRuleArgv(argv, 'lab')
       writeAheadAttachFork(supervisor, runId, containerName)
       named = true
@@ -395,18 +440,35 @@ export class LabAttachForkRouter {
       const port = await this.#publishedPort(containerName, started.template.internalPort, signal)
       const origin = `http://127.0.0.1:${port}`
       await waitForHealthCheck(origin, '/', this.#deps.healthTimeoutMs, Date.now(), signal)
-      return { forkId, backend: handle.backend, origin, containerName, connection: handle.connection, dispose }
+      return {
+        forkId,
+        backend: handle.backend,
+        origin,
+        containerName,
+        connection: handle.connection,
+        dispose,
+      }
     } catch (err) {
       await dispose().catch((teardownErr: unknown) => {
-        throw new AggregateError([err, teardownErr], `lab attach fork ${forkId} launch and teardown both failed`)
+        throw new AggregateError(
+          [err, teardownErr],
+          `lab attach fork ${forkId} launch and teardown both failed`,
+        )
       })
       throw err
     }
   }
 
   /** The ephemeral loopback host port the engine bound for the fork's `internalPort` (fail closed: exactly one). */
-  async #publishedPort(container: string, internalPort: number, signal: AbortSignal): Promise<number> {
-    const raw = await this.#run(['inspect', '--format', '{{json .NetworkSettings.Ports}}', container], signal)
+  async #publishedPort(
+    container: string,
+    internalPort: number,
+    signal: AbortSignal,
+  ): Promise<number> {
+    const raw = await this.#run(
+      ['inspect', '--format', '{{json .NetworkSettings.Ports}}', container],
+      signal,
+    )
     const bindings = asRecord(JSON.parse(raw.trim()) as unknown)[`${internalPort}/tcp`]
     const ports = (Array.isArray(bindings) ? bindings : [])
       .map(b => asRecord(b))
@@ -414,7 +476,9 @@ export class LabAttachForkRouter {
       .map(b => Number(asString(b.HostPort)))
     const [port] = ports
     if (ports.length !== 1 || port === undefined || !Number.isInteger(port) || port <= 0)
-      throw new Error(`lab attach fork: ${container} has no single loopback binding for ${internalPort}/tcp`)
+      throw new Error(
+        `lab attach fork: ${container} has no single loopback binding for ${internalPort}/tcp`,
+      )
     return port
   }
 }
@@ -426,9 +490,18 @@ export class LabAttachForkRouter {
 function attachPrimaryData(t: AttachForkTemplate, live: DbConnection): LabPrimaryData {
   if (live.engine !== 'sqlite' || t.user.kind !== 'non_root') return { kind: 'none' }
   const dataDir = posix.dirname(live.file)
-  const volume = t.mounts.find(m => m.kind === 'volume' && !m.readOnly && posix.normalize(m.target) === dataDir)
+  const volume = t.mounts.find(
+    m => m.kind === 'volume' && !m.readOnly && posix.normalize(m.target) === dataDir,
+  )
   if (volume?.kind !== 'volume') return { kind: 'none' }
-  return { kind: 'volume', volumeName: volume.name, volumeNonce: '', dataDir, baselineVolume: null, user: t.user.user }
+  return {
+    kind: 'volume',
+    volumeName: volume.name,
+    volumeNonce: '',
+    dataDir,
+    baselineVolume: null,
+    user: t.user.user,
+  }
 }
 
 /** The fork's hardened `docker run` argv (every value from the inspected primary rides as one argv element). */
@@ -451,18 +524,26 @@ function buildAttachForkRunArgs(input: {
   const argv = ['run', '--detach', '--name', input.containerName]
   for (const [key, value] of Object.entries(labels)) argv.push('--label', `${key}=${value}`)
   argv.push(
-    '--cap-drop', 'ALL',
-    '--security-opt', 'no-new-privileges:true',
-    '--user', input.forkUser,
-    '--network', input.network,
-    '--publish', `127.0.0.1:0:${t.internalPort}`,
-    '--pull', 'never',
+    '--cap-drop',
+    'ALL',
+    '--security-opt',
+    'no-new-privileges:true',
+    '--user',
+    input.forkUser,
+    '--network',
+    input.network,
+    '--publish',
+    `127.0.0.1:0:${t.internalPort}`,
+    '--pull',
+    'never',
   )
   for (const m of t.mounts) {
-    const source = m.kind === 'volume' ? `type=volume,source=${m.name}` : `type=bind,source=${m.source}`
+    const source =
+      m.kind === 'volume' ? `type=volume,source=${m.name}` : `type=bind,source=${m.source}`
     argv.push('--mount', `${source},target=${m.target}${m.readOnly ? ',readonly' : ''}`)
   }
-  for (const [key, value] of Object.entries(input.rewrite.env)) argv.push('--env', `${key}=${value}`)
+  for (const [key, value] of Object.entries(input.rewrite.env))
+    argv.push('--env', `${key}=${value}`)
   if (t.workdir !== '') argv.push('--workdir', t.workdir)
   const [entrypoint, ...entryArgs] = t.entrypoint
   if (entrypoint !== undefined) argv.push('--entrypoint', entrypoint)
@@ -478,10 +559,19 @@ function writeAheadAttachFork(
 ): void {
   const record = readLabRunRecord(supervisor.stateDir, runId)
   if (record !== null && record.pid !== supervisor.ownerPid)
-    throw new Error(`lab attach fork: run ${runId} write-ahead record is owned by pid ${record.pid}`)
+    throw new Error(
+      `lab attach fork: run ${runId} write-ahead record is owned by pid ${record.pid}`,
+    )
   const now = Date.now()
   writeLabRunRecord(supervisor.stateDir, {
-    ...(record ?? { version: 1, runId, networkName: '', containerIds: [], volumes: [], startedAt: now }),
+    ...(record ?? {
+      version: 1,
+      runId,
+      networkName: '',
+      containerIds: [],
+      volumes: [],
+      startedAt: now,
+    }),
     containerNames: [...(record?.containerNames ?? []), containerName],
     pid: supervisor.ownerPid,
     updatedAt: now,
@@ -497,7 +587,8 @@ function forgetForkContainer(
   const record = readLabRunRecord(supervisor.stateDir, runId)
   if (record === null || record.pid !== supervisor.ownerPid) return
   const containerNames = record.containerNames.filter(n => n !== containerName)
-  const empty = containerNames.length === 0 && record.volumes.length === 0 && record.networkName === ''
+  const empty =
+    containerNames.length === 0 && record.volumes.length === 0 && record.networkName === ''
   if (empty && (record.images ?? []).length === 0 && record.proxyDir === undefined) {
     removeLabRunRecord(supervisor.stateDir, runId)
     return
