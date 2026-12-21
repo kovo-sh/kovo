@@ -51,7 +51,7 @@ const CODING_SWARM_TURN_ASSET_ID = 'coding-swarm'
 const EPHEMERAL_CONVERSATION_PREFIX = 'ephemeral.'
 
 /** Action keys the driver adds next to the model's own tool arguments. */
-const DRIVER_ACTION_KEYS = new Set(['tool', 'callId', 'argumentsError'])
+const DRIVER_ACTION_KEYS: Readonly<Record<string, true>> = { tool: true, callId: true, argumentsError: true }
 
 /** OpenAI-shaped worker history -> the driver's `ContextMessage`s. */
 function toContextMessages(messages: readonly SwarmLlmMessage[]): ContextMessage[] {
@@ -89,7 +89,7 @@ function toSwarmToolCalls(
   for (const [i, action] of actions.entries()) {
     if (isTextOnlySettle(action)) continue
     const raw: Record<string, unknown> = { ...action }
-    const args = Object.fromEntries(Object.entries(raw).filter(([k]) => !DRIVER_ACTION_KEYS.has(k)))
+    const args = Object.fromEntries(Object.entries(raw).filter(([k]) => !Object.hasOwn(DRIVER_ACTION_KEYS, k)))
     const toolArgs: ToolArguments =
       typeof raw.argumentsError === 'string' && raw.argumentsError
         ? { kind: 'malformed', error: raw.argumentsError }

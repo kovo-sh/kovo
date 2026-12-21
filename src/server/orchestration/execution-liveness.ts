@@ -304,9 +304,19 @@ export interface EmitRunLivenessStore {
 }
 
 /** Codes whose first observation is debounced by `BOARD_MEMBER_IDLE_GRACE_MS` (transient in-flight races). */
-const DEBOUNCED_LIVENESS_CODES: ReadonlySet<RunLivenessViolationCode> = new Set([
-  'working_board_member_idle',
-])
+const DEBOUNCED_LIVENESS_CODES: Readonly<Record<RunLivenessViolationCode, boolean>> = {
+  terminal_run_active_assignment: false,
+  terminal_run_running_step: false,
+  terminal_run_working_board_member: false,
+  terminal_run_pending_approval: false,
+  terminal_run_active_lease: false,
+  paused_run_running_assignment: false,
+  paused_run_running_step: false,
+  running_step_dead_worker: false,
+  running_assignment_expired_lease: false,
+  working_board_member_idle: true,
+  run_status_phase_mismatch: false,
+}
 
 /** First-observed timestamps for debounced signatures, keyed by the caller's dedupe map (no signature change). */
 const pendingSinceByLedger = new WeakMap<
@@ -370,7 +380,7 @@ export function emitRunLivenessViolations(
     const sig = `${v.code}:${v.entityId ?? ''}`
     currentSignatures.add(sig)
     if (seen.has(sig)) continue
-    if (DEBOUNCED_LIVENESS_CODES.has(v.code)) {
+    if (DEBOUNCED_LIVENESS_CODES[v.code]) {
       if (!runPending) {
         runPending = new Map()
         pendingByRun.set(run.id, runPending)

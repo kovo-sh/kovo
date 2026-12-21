@@ -31,11 +31,14 @@ const OBLIGATION_LANE = 'lead'
 const SETTLED_TIER_FEATURE = 'settledTier'
 
 /** Only terminal classes are settled; `transient_error` stays owed and `blocked_missing_prereq` waits (ledger rule). */
-const SETTLED_CLASSES: ReadonlySet<string> = new Set<RunCoverageOutcomeClass>([
-  'confirmed',
-  'enforced_control',
-  'not_applicable',
-])
+const SETTLED_CLASSES: Readonly<Record<RunCoverageOutcomeClass, boolean>> = {
+  confirmed: true,
+  enforced_control: true,
+  not_applicable: true,
+  blocked_missing_prereq: false,
+  transient_error: false,
+  open: false,
+}
 const OUTCOME_CLASSES: ReadonlySet<string> = new Set(RUN_COVERAGE_OUTCOME_CLASSES)
 
 export interface RunCoverageSummaryInput {
@@ -99,7 +102,7 @@ export function buildRunCoverageSummary(input: RunCoverageSummaryInput): RunCove
       ? (item.status as RunCoverageOutcomeClass)
       : 'open'
     outcomes[outcomeClass] += 1
-    if (!SETTLED_CLASSES.has(outcomeClass)) {
+    if (!SETTLED_CLASSES[outcomeClass]) {
       openFrontierSnapshot.push(snapshotObligation(item, input.secrets))
       continue
     }

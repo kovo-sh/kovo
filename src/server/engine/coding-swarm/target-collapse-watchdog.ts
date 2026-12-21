@@ -4,6 +4,7 @@
  * to 3xx / 403 / 404 / 5xx after an accepted (2xx / 3xx) non-GET exchange, it attributes the mutation the most flips
  * straddle: a structural wire transition, never a route, framework or wordlist read. In-memory, run-scoped state.
  */
+import { isStrictSafeMethod } from '../../core/http/crud-methods.ts'
 import type { ExploreScriptExchange, KovoScanRuntime } from '../../core/ports/kovo-scan-runtime.ts'
 import type { SwarmBoard } from './swarm-board.ts'
 
@@ -22,7 +23,6 @@ const COLLAPSE_DISTINCT_PATHS = 3
 // kovo-cap: render:lane=root_host_facts — paths inlined in the one-line fact; the rest render as `(+N more)` and
 // count `target_collapse.paths_truncated` (the count itself is exact).
 const COLLAPSE_SAMPLE_PATHS = 5
-const READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS'])
 const isCollapseStatus = (s: number): boolean =>
   (s >= 300 && s < 400) || s === 403 || s === 404 || s >= 500
 
@@ -56,7 +56,7 @@ export function createTargetCollapseWatchdog(
     if (!URL.canParse(ex.path, target)) return
     const url = new URL(ex.path, target)
     const path = `${url.origin === origin ? '' : url.origin}${url.pathname}`
-    if (!READ_METHODS.has(method) && ex.status >= 200 && ex.status < 400) {
+    if (!isStrictSafeMethod(method) && ex.status >= 200 && ex.status < 400) {
       const m = { method, path, persona: ex.persona, seq }
       // A path the mutation itself wrote is no collapse baseline: only collateral paths count.
       for (const [key, trigger] of healthy)

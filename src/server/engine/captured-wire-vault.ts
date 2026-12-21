@@ -54,7 +54,7 @@ const RICHNESS_PER_ENTITY_ID = 4096
 
 const REDACTED = '[redacted]'
 export const CSRF_HEADER_NAMES: ReadonlySet<string> = new Set(ANTI_FORGERY_HEADER_NAMES)
-const RESPONSE_CREDENTIAL_HEADER_NAMES: ReadonlySet<string> = new Set(['set-cookie', 'set-cookie2'])
+const RESPONSE_CREDENTIAL_HEADER_NAMES: Readonly<Record<string, true>> = { 'set-cookie': true, 'set-cookie2': true }
 const CONTROL_CHARS_RE = /[\r\n\0]+/g
 // @syntactic-regex: redaction
 const JSONISH_STRING_PAIR_RE = /"([A-Za-z0-9_.$-]{1,64})"(\s*:\s*)"((?:[^"\\]|\\.){0,8192})"/g
@@ -253,7 +253,7 @@ function captureResponseHeaders(
     if (
       !name ||
       typeof rawVal !== 'string' ||
-      RESPONSE_CREDENTIAL_HEADER_NAMES.has(name) ||
+      Object.hasOwn(RESPONSE_CREDENTIAL_HEADER_NAMES, name) ||
       SENSITIVE_HTTP_HEADER_RE.test(name)
     )
       continue

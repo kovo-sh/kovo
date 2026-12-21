@@ -130,12 +130,16 @@ interface LedgerRecord {
   readonly route: RouteFacts
 }
 const B = LIVE_ROLE_DENIAL_LEDGER_BUDGETS
-const PAGE_DENIAL_CLASSES: ReadonlySet<MemberClass> = new Set([
-  'forbidden',
-  'unauth',
-  'redirect_away',
-])
-const OPERATION_DENIAL_CLASSES: ReadonlySet<MemberClass> = new Set(['forbidden', 'typed_denied'])
+/** Member classes a 200 page GET denial / an operation denial rests on (exhaustive: a new class must pick a side). */
+const DENIAL_CLASS: Readonly<Record<MemberClass, { readonly page: boolean; readonly operation: boolean }>> = {
+  forbidden: { page: true, operation: true },
+  unauth: { page: true, operation: false },
+  redirect_away: { page: true, operation: false },
+  typed_denied: { page: false, operation: true },
+  soft_2xx: { page: false, operation: false },
+  other_status: { page: false, operation: false },
+  not_found: { page: false, operation: false },
+}
 
 export class LiveRoleDenialLedger {
   private readonly count: (counter: LiveRoleDenialCounter) => void
@@ -443,9 +447,9 @@ export class LiveRoleDenialLedger {
         ? m.method === 'GET' && o.status >= 200 && o.status < 300
           ? 'visibility_not_found'
           : null
-        : m.method === 'GET' && o.status === 200 && PAGE_DENIAL_CLASSES.has(m.member)
+        : m.method === 'GET' && o.status === 200 && DENIAL_CLASS[m.member].page
           ? 'page_denial'
-          : OPERATION_DENIAL_CLASSES.has(m.member)
+          : DENIAL_CLASS[m.member].operation
             ? 'operation_denial'
             : null
     if (!kind) return false

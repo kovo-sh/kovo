@@ -113,10 +113,10 @@ const MAX_PARSE_BYTES = 64 * 1024
  * Residual Heuristic (Debt): correlation / session / secret id-shaped keys that the id grammar would otherwise admit.
  * Privacy floor (a `sessionId` never enters the ledger); retire only behind a structural secret-key attestation.
  */
-const EXCLUDED_NON_ENTITY_ID_KEYS: ReadonlySet<string> = new Set([
-  'requestid', 'traceid', 'correlationid', 'spanid', 'sessionid', 'tokenid', 'nonceid',
-  'csrfid', 'xsrfid', 'clientsecret', 'webhooksecret', 'signingsecret',
-])
+const EXCLUDED_NON_ENTITY_ID_KEYS: Readonly<Record<string, true>> = {
+  requestid: true, traceid: true, correlationid: true, spanid: true, sessionid: true, tokenid: true, nonceid: true,
+  csrfid: true, xsrfid: true, clientsecret: true, webhooksecret: true, signingsecret: true,
+}
 
 const SAFE_PATH_IDENT_RE = /^[A-Za-z0-9_-]{1,64}$/
 /** Route framing, never a collection: a `/vN` version mount or a canonical protocol mount token. */
@@ -204,7 +204,7 @@ export function inferEntityKindFromPath(path: string, opId?: string): string {
 
 function isSecretKey(rawKey: string): boolean {
   const norm = normalizeKey(rawKey)
-  return EXCLUDED_NON_ENTITY_ID_KEYS.has(norm) || runGraph.CAPTURED_WIRE_SECRET_FIELD_KEY_RE.test(rawKey)
+  return Object.hasOwn(EXCLUDED_NON_ENTITY_ID_KEYS, norm) || runGraph.CAPTURED_WIRE_SECRET_FIELD_KEY_RE.test(rawKey)
 }
 
 function isSafeNonSecretEntityId(raw: unknown, keyed: boolean, secrets: readonly NamedSecret[] = []): string | null {

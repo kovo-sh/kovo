@@ -40,7 +40,15 @@ export interface AliveEvent {
 }
 
 /** Denial classes an unknown (`null`) session generation may back: a 403 or a typed denial, never 401 / redirect. */
-const NULL_GENERATION_BACKED: ReadonlySet<MemberClass> = new Set(['forbidden', 'typed_denied'])
+const NULL_GENERATION_BACKED: Readonly<Record<MemberClass, boolean>> = {
+  typed_denied: true,
+  forbidden: true,
+  unauth: false,
+  redirect_away: false,
+  soft_2xx: false,
+  other_status: false,
+  not_found: false,
+}
 
 /**
  * `memberAlive` admission of a self read against a denial: same generation key only. `same` = both generations known
@@ -52,7 +60,7 @@ export function aliveAdmission(
   aliveGen: string | null,
 ): { readonly ok: boolean; readonly same: boolean } {
   if (memberGen !== aliveGen) return { ok: false, same: false }
-  if (memberGen === null) return { ok: NULL_GENERATION_BACKED.has(memberClass), same: false }
+  if (memberGen === null) return { ok: NULL_GENERATION_BACKED[memberClass], same: false }
   return { ok: true, same: true }
 }
 

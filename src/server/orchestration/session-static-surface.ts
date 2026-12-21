@@ -77,7 +77,7 @@ function gatedAttempt(signal: AbortSignal, deadlineMs: number) {
 }
 
 /** GraphQL SDL document extensions: the declared wire schema, read verbatim (never code-first source heuristics). */
-const SDL_EXTS: ReadonlySet<string> = new Set(['.graphql', '.gql'])
+const SDL_EXTS: Readonly<Record<string, true>> = { '.graphql': true, '.gql': true }
 
 /** The repo's declared GraphQL SDL operations: one bounded walk, truncation reported (never silent). */
 function declaredSdlOperations(repoDir: string): {
@@ -86,7 +86,7 @@ function declaredSdlOperations(repoDir: string): {
   readonly truncated: boolean
 } {
   const index = buildRepoSourceIndex(repoDir, resolveDataAccessObligationScanBudgets({}), {
-    exts: SDL_EXTS,
+    exts: new Set(Object.keys(SDL_EXTS)),
   })
   return {
     operations: index.files.flatMap(f => parseGraphqlSdlOperations(f.text, f.rel)),

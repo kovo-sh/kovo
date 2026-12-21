@@ -40,10 +40,6 @@ const NEGOTIATED_ACCEPT_MEDIA: readonly string[] = [
   'application/graphql-response+json',
 ]
 const FLIGHT_ACCEPT = 'text/x-component'
-const QUERY_CANARY_TARGETS: ReadonlySet<string> = new Set([
-  'query_json',
-  'query_graphql_inline_arg',
-])
 // @syntactic-regex: wire-grammar — React Flight row prefix (`<hex id>:`) on every non-empty line of an RSC wire body.
 const FLIGHT_ROW_RE = /^[0-9a-f]{1,8}:/i
 const FLIGHT_MEDIA = Object.freeze({ 'content-type': FLIGHT_ACCEPT })
@@ -182,9 +178,9 @@ export function hasRequestEntityToken(sent: string, id: string): boolean {
 /** Candidate canary leaf: mutable string in the body, or inside query JSON / GraphQL inline args (never path / plain query). */
 export function isCanaryLeaf(tree: SlotTree, l: SlotNode): boolean {
   if (!l.mutable || typeof l.value !== 'string' || l.meta?.flightSentinel === true) return false
-  return (
-    l.location === 'body' || QUERY_CANARY_TARGETS.has(tree.framing.targets.get(l.path)?.kind ?? '')
-  )
+  if (l.location === 'body') return true
+  const kind = tree.framing.targets.get(l.path)?.kind
+  return kind === 'query_json' || kind === 'query_graphql_inline_arg'
 }
 
 /** Root-entity leaves ahead of leaves nested under a child object carrying its own id (stable otherwise). */
