@@ -129,7 +129,10 @@ describe('the matched draw must be the judged row’s own host canary', () => {
     const view = wire(OWNER, 'GET', `/api/projects/${PROJECT}`, 200, { name: 'roadmap' })
     const read = { frontier: [], target: readTarget }
     assert.equal(reasonOf(settle({ ...read, timeline: readWith([view, addMember]) })), VERDICT)
-    assert.equal(reasonOf(settle({ ...read, prior: [view], timeline: readWith([addMember]) })), VERDICT)
+    assert.equal(
+      reasonOf(settle({ ...read, prior: [view], timeline: readWith([addMember]) })),
+      VERDICT,
+    )
     assert.equal(
       reasonOf(
         settle({
