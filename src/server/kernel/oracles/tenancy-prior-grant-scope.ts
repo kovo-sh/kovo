@@ -81,7 +81,7 @@ import {
   sideOf,
 } from '../support/tenancy-grant-scope-helpers.ts'
 import { inertOutsideHop } from '../support/tenancy-inert-role-shell.ts'
-import { bareObjectActionGet } from '../support/bare-object-action-get.ts'
+import { scopeBareGet } from '../support/bare-object-action-get.ts'
 import { isRefusedExchange } from '../support/canonical-refusal.ts'
 import * as TPR from '../support/tenancy-third-party-reach.ts'
 import {
@@ -421,7 +421,7 @@ export function windowGrantVetoes(
   sameObject: boolean,
 ): boolean {
   // EP-PROBE-ISO P0-3 (also run-wide): an undeclared bare `GET` action on the proof route vetoes (fail closed).
-  const bare = bareObjectActionGet(ex, f, i.probeExchange.path, () => sealScope([ex]).response(ex))
+  const bare = scopeBareGet(i, ex, f, owner, sealScope)
   if (!bare && !TV.isEffectiveGrant(f, ex.isShareOrGrantMutation)) return false
   // C60: host order through one sealed view (unsequenced / straddling / mixed-stamp arms are never `before`).
   const pool = proofPool(i),
@@ -560,7 +560,7 @@ export function priorRunGrantVeto<
     ex =>
       !ids.has(k(ex)) &&
       !TPR.sentAfterProofWindow(cv, pool, ex) &&
-      (bareObjectActionGet(ex, cv.fact(ex), i.probeExchange.path, () => cv.response(ex)) ||
+      (scopeBareGet(i, ex, cv.fact(ex), owner, sealScope) ||
         (outsideGrantVetoes(ex, cv.fact(ex), owner, i.probeExchange, false, () => ctx) &&
           !scopeGrantAblated(i, cv, [...pool, ...run], TV.isEffectiveGrant, ex) &&
           !isPriorRoundSetupGrant(i, ex, cv, ctx, owner, TV.isShareOrGrantFact))),

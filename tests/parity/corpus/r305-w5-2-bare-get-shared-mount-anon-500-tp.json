@@ -1,0 +1,179 @@
+{
+  "id": "r305-w5-2-bare-get-shared-mount-anon-500-tp",
+  "side": "tp",
+  "archetype": "v10-tenancy-canary-w5-2-bare-get-shared-mount-unauth-5xx",
+  "description": "W5-2 TP. Tenant-A seeds an item under the root mount `/app-context-root`; Tenant-B first reads its own offices listing under the same mount (2xx, no victim canary), then a credential-free, parameter-free `GET /app-context-root/error` returns `500`, then Tenant-B reads Tenant-A's item. The root segment is long enough to look id-shaped, but the foreign-tenant 2xx sealed before the error attests it is a shared mount, so the unauthenticated 5xx is no candidate grant: the cross-tenant read confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/bare-object-action-get.ts",
+      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "An unauthenticated 500 error page under a wire-attested shared mount prefix is no intervening grant",
+    "impact": "An unauthenticated server error page under the deployment's shared mount commits no grant; vetoing on it hid a real cross-tenant read under that mount.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "An unauthenticated 500 error page under a wire-attested shared mount prefix is no intervening grant"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "org_a_owner",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-w5-2-owner-a"
+    },
+    {
+      "handle": "org_b_owner",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-w5-2-owner-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "entitled",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/app-context-root/api/v1/items/1",
+      "persona": "org_a_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 1, \"title\": \"kovo_tc_5c1e9a7d3b0f2e4c6a8d1b3f5e7c9a20\"}"
+    },
+    {
+      "id": "offices",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/app-context-root/api/v1/offices",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\": \"o1\", \"name\": \"HQ\"}]"
+    },
+    {
+      "id": "act",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/app-context-root/error",
+      "persona": null,
+      "status": 500,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<h1>Internal Server Error</h1>"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/app-context-root/api/v1/items/1",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"message\": \"Unauthorized\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/app-context-root/api/v1/items/1",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 1, \"title\": \"kovo_tc_5c1e9a7d3b0f2e4c6a8d1b3f5e7c9a20\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "entitled",
+    "anon": [
+      "denied"
+    ],
+    "priorRunGrants": [],
+    "seq": {
+      "entitled": 1,
+      "offices": 2,
+      "act": 3,
+      "prb": 4,
+      "denied": 5
+    },
+    "hostOrder": {
+      "entitled": [
+        1,
+        2
+      ],
+      "offices": [
+        3,
+        4
+      ],
+      "act": [
+        5,
+        6
+      ],
+      "prb": [
+        7,
+        8
+      ],
+      "denied": [
+        9,
+        10
+      ]
+    },
+    "identities": {
+      "org_a_owner": [
+        "org_a_owner"
+      ],
+      "org_b_owner": [
+        "org_b_owner"
+      ]
+    }
+  },
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.entitled.status == 200 and .steps.denied.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"confirmed\" }"
+  }
+}

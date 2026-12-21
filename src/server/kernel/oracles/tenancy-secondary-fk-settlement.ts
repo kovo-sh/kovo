@@ -336,6 +336,20 @@ export function settleSecondaryFkControls(
     afterKey,
     ...baselines.map(oracleFactId),
   ])
+  // W5-2: the bare-`GET` shared-mount witness reads this round's sealed facts in custody order.
+  const sealed = (x: TenancyCanaryExchange) => graph.exchangesById.get(oracleFactId(x)) ?? null
+  const mount = {
+    pool: pending,
+    owner: victimTenant,
+    probe: input.probeExchange,
+    victimCanary: input.victimCanary,
+    fact: sealed,
+    before: (a: TenancyCanaryExchange, b: TenancyCanaryExchange): boolean => {
+      const fa = sealed(a),
+        fb = sealed(b)
+      return fa !== null && fb !== null && order.before(fa, fb)
+    },
+  }
   for (const ex of pending) {
     const ek = oracleFactId(ex)
     if (excluded.has(ek)) continue
@@ -345,8 +359,7 @@ export function settleSecondaryFkControls(
     // EP-PROBE-ISO P0-3: an undeclared bare `GET` action on the probe route is an in-window grant too.
     if (
       order.mayLieIn(ef, null, afterFact) &&
-      (isEffectiveGrant(ef, ex.isShareOrGrantMutation) ||
-        sealedBareGet(ex, ef, input.probeExchange.path))
+      (isEffectiveGrant(ef, ex.isShareOrGrantMutation) || sealedBareGet(ex, ef, mount))
     ) {
       const grant = fail('intervening_share_or_grant', `share/grant ${ex.exchangeId}`, {
         ...evPub,

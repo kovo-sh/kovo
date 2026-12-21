@@ -27,7 +27,7 @@ function redirectGet(path: string, probe: string): boolean {
     responseBody: '',
   }
   const f = buildOracleFactGraph([x]).exchangesById.get(oracleFactId(x))!
-  return bareObjectActionGet(x, f, probe, () => x.responseBody ?? null)
+  return bareObjectActionGet(x, f, probe, () => x.responseBody ?? null, { kind: 'none' })
 }
 
 describe('BL-TIER0 S3: a root-level segment is never dropped on spelling alone', () => {
