@@ -26,18 +26,19 @@ export type ProviderFailureCode =
   | 'stream_drop'
   | 'context_overflow'
 
-const PROVIDER_FAILURE_CODE_SET: ReadonlySet<string> = new Set<ProviderFailureCode>([
-  'quota',
-  'auth',
-  'rate_limited',
-  'server',
-  'stall',
-  'stream_drop',
-  'context_overflow',
-])
+/** Every `ProviderFailureCode` exactly once: a new union member is a compile error until it is listed here. */
+const PROVIDER_FAILURE_CODES: Readonly<Record<ProviderFailureCode, true>> = {
+  quota: true,
+  auth: true,
+  rate_limited: true,
+  server: true,
+  stall: true,
+  stream_drop: true,
+  context_overflow: true,
+}
 
 export function isProviderFailureCode(value: unknown): value is ProviderFailureCode {
-  return typeof value === 'string' && PROVIDER_FAILURE_CODE_SET.has(value)
+  return typeof value === 'string' && Object.hasOwn(PROVIDER_FAILURE_CODES, value)
 }
 
 export interface PersistedProviderFailureMeta {

@@ -120,7 +120,19 @@ export function normalizePermissions(
   if (process.getuid?.() === 0) chownSync(path, WORKER_UID, WORKER_UID)
 }
 
-const RECOVERABLE_SHM_CODES = new Set(['EACCES', 'EPERM', 'EROFS', 'ENOSPC', 'ENOENT'])
+/** `/dev/shm` create failures that fall back to the OS temp dir (absent, read-only, full, or permission-refused). */
+function isRecoverableShmCode(code: string | undefined): boolean {
+  switch (code) {
+    case 'EACCES':
+    case 'EPERM':
+    case 'EROFS':
+    case 'ENOSPC':
+    case 'ENOENT':
+      return true
+    default:
+      return false
+  }
+}
 
 /**
  * A fresh private backing dir for one mount: a per-session subdir of the DooD scratch root when sibling-container
@@ -138,7 +150,7 @@ export function allocateMountDir(
     try {
       return realpathSync(mkdtempSync(join('/dev/shm', input.prefix)))
     } catch (error) {
-      if (!RECOVERABLE_SHM_CODES.has((error as NodeJS.ErrnoException).code ?? '')) throw error
+      if (!isRecoverableShmCode((error as NodeJS.ErrnoException).code)) throw error
     }
   }
   return realpathSync(mkdtempSync(join(tmpdir(), input.prefix)))

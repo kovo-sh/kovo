@@ -60,7 +60,16 @@ const GIT_REPO_SOURCE = /\.git(?:#.*)?$/i
 const GITHUB_SHORTHAND_SOURCE = /^github\.com\//i
 const STAGE_INDEX = /^\d+$/
 /** BuildKit parses `<<NAME` heredoc words only on these instructions (`ONBUILD`-wrapped included). */
-const HEREDOC_KEYWORDS = new Set(['RUN', 'COPY', 'ADD'])
+function opensHeredocs(keyword: string): boolean {
+  switch (keyword) {
+    case 'RUN':
+    case 'COPY':
+    case 'ADD':
+      return true
+    default:
+      return false
+  }
+}
 /** The only admitted heredoc word: optional fd, optional `-` (tab-chomp), a plain name bare or wholly quoted. */
 const HEREDOC_WORD = /^\d*<<(-?)(?:([\w][\w.-]*)|'([\w][\w.-]*)'|"([\w][\w.-]*)")$/
 
@@ -191,7 +200,7 @@ function heredocsOf(text: string): Heredoc[] | null {
   if (!text.includes('<<')) return []
   const parsed = splitInstruction(text)
   const inner = parsed?.keyword === 'ONBUILD' ? splitInstruction(parsed.rest) : parsed
-  if (inner == null || !HEREDOC_KEYWORDS.has(inner.keyword)) return []
+  if (inner == null || !opensHeredocs(inner.keyword)) return []
   if (parseJsonStringArray(lexInstructionWords(inner.rest).argsText) !== null) return []
   const quoteAware = rawShellWords(text)
   if (quoteAware === null) return null

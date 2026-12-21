@@ -29,11 +29,16 @@ type WireRecord = Record<string, unknown>
 const groupedReplayRejectingPairs = new Set<string>()
 
 /** Stream lifecycle frames a `responses` backend may send before its first output or error. */
-const LIFECYCLE_FRAME_TYPES: ReadonlySet<string> = new Set([
-  'response.created',
-  'response.in_progress',
-  'response.queued',
-])
+function isLifecycleFrameType(type: string): boolean {
+  switch (type) {
+    case 'response.created':
+    case 'response.in_progress':
+    case 'response.queued':
+      return true
+    default:
+      return false
+  }
+}
 /** OpenAI-compatible wire `type` / `code` of a request-shape rejection (structured enum, never prose). */
 const REQUEST_REJECTION_WIRE_CODE = 'invalid_request_error'
 
@@ -148,7 +153,7 @@ function headVerdict(text: string): 'rejected' | 'pass' | undefined {
       return 'pass' // a malformed frame is the downstream stream parser's typed failure, not a rejection
     }
     const type = frame?.type
-    if (typeof type === 'string' && LIFECYCLE_FRAME_TYPES.has(type)) continue
+    if (typeof type === 'string' && isLifecycleFrameType(type)) continue
     if (type !== 'error' && type !== 'response.failed') return 'pass'
     const error = asRecord(frame?.error) ?? asRecord(asRecord(frame?.response)?.error)
     const rejected =
