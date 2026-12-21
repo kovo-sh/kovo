@@ -217,7 +217,7 @@ function classifyRefusal(err: unknown, origin: string): SeamBrokerRefusal | null
 function toRuntimeResponse(st: SeamBridgeState, res: EngineHttpResponse): RuntimeHttpResponse {
   const hasRaw = readRawCapture(res) !== null
   st.bump(hasRaw ? 'seam.raw_exact_scrub_projected' : 'seam.raw_capture_absent')
-  const view = projectExactScrubbedWireView(res)
+  const view: EngineHttpResponse = projectExactScrubbedWireView(res)
   return {
     status: view.status,
     headers: { ...view.headers, ...truncationMark(view), [EXCHANGE_ID_HEADER]: view.exchangeId },

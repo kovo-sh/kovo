@@ -311,8 +311,16 @@ describe('DJ-RCP S2 broker pipeline lineage', () => {
       )
       await h.get('/a')
       const tolerated = attested(await h.get('/b'))
-      assert.equal(tolerated.incarnationAtSettle, tolerated.incarnationAtSend, `${status}: incarnation`)
-      assert.equal(tolerated.principalEpochAtSettle, tolerated.principalEpochAtSend, `${status}: epoch`)
+      assert.equal(
+        tolerated.incarnationAtSettle,
+        tolerated.incarnationAtSend,
+        `${status}: incarnation`,
+      )
+      assert.equal(
+        tolerated.principalEpochAtSettle,
+        tolerated.principalEpochAtSend,
+        `${status}: epoch`,
+      )
       const moved = attested(await h.get('/c'))
       assert.ok(moved.incarnationAtSettle > moved.incarnationAtSend)
       assert.ok(moved.principalEpochAtSettle > moved.principalEpochAtSend)
@@ -329,8 +337,16 @@ describe('DJ-RCP S2 broker pipeline lineage', () => {
       readonly path?: string
       readonly extra?: Record<string, unknown>
     }[] = [
-      { label: '401', seed: [seed], second: () => ok({ 'set-cookie': `tok=${STRONG_B}; Path=/` }, 401) },
-      { label: '407', seed: [seed], second: () => ok({ 'set-cookie': `tok=${STRONG_B}; Path=/` }, 407) },
+      {
+        label: '401',
+        seed: [seed],
+        second: () => ok({ 'set-cookie': `tok=${STRONG_B}; Path=/` }, 401),
+      },
+      {
+        label: '407',
+        seed: [seed],
+        second: () => ok({ 'set-cookie': `tok=${STRONG_B}; Path=/` }, 407),
+      },
       { label: '200', seed: [seed], second: () => ok({ 'set-cookie': `tok=${STRONG_B}; Path=/` }) },
       {
         label: '302',
@@ -340,21 +356,40 @@ describe('DJ-RCP S2 broker pipeline lineage', () => {
             ? ok({ location: '/landing', 'set-cookie': `tok=${STRONG_B}; Path=/` }, 302)
             : ok({}, 403),
       },
-      { label: '500', seed: [seed], second: () => ok({ 'set-cookie': `tok=${STRONG_B}; Path=/` }, 500) },
-      { label: 'delete', seed: [seed], second: () => ok({ 'set-cookie': 'tok=; Path=/; Max-Age=0' }, 403) },
-      { label: 'new key', seed: [seed], second: () => ok({ 'set-cookie': `other=${STRONG_B}; Path=/` }, 403) },
+      {
+        label: '500',
+        seed: [seed],
+        second: () => ok({ 'set-cookie': `tok=${STRONG_B}; Path=/` }, 500),
+      },
+      {
+        label: 'delete',
+        seed: [seed],
+        second: () => ok({ 'set-cookie': 'tok=; Path=/; Max-Age=0' }, 403),
+      },
+      {
+        label: 'new key',
+        seed: [seed],
+        second: () => ok({ 'set-cookie': `other=${STRONG_B}; Path=/` }, 403),
+      },
       {
         label: 'shadow',
         seed: [seed, `tok=${STRONG_A}; Path=/b`],
         path: '/b/x',
         second: () => ok({ 'set-cookie': `tok=${STRONG_B}; Path=/` }, 403),
       },
-      { label: 'weak value', seed: [seed], second: () => ok({ 'set-cookie': 'tok=1; Path=/' }, 403) },
+      {
+        label: 'weak value',
+        seed: [seed],
+        second: () => ok({ 'set-cookie': 'tok=1; Path=/' }, 403),
+      },
       {
         label: 'JWS claim change',
         seed: [`tok=${a}; Path=/`],
         second: () =>
-          ok({ 'set-cookie': `tok=${jws({ sub: 'user-1', org: 'o2', iat: 2 }, 'sigBBBB')}; Path=/` }, 403),
+          ok(
+            { 'set-cookie': `tok=${jws({ sub: 'user-1', org: 'o2', iat: 2 }, 'sigBBBB')}; Path=/` },
+            403,
+          ),
       },
       {
         label: 'truncated',
@@ -383,11 +418,16 @@ describe('DJ-RCP S2 broker pipeline lineage', () => {
   test('FIX2: a non-read hop that is not a clean refusal moves the epoch; a clean-refusal write and a plain read do not', async () => {
     const h = harness((_url, n) => (n === 0 ? ok({}, 201) : n === 1 ? ok({}, 422) : ok()))
     Object.assign(h.grant, { tier: 3, isStateChangeApproved: () => true })
-    const post = (path: string) => h.get(path, { method: 'POST', body: '{}', headers: { 'content-type': 'application/json' } })
+    const post = (path: string) =>
+      h.get(path, { method: 'POST', body: '{}', headers: { 'content-type': 'application/json' } })
     const write = attested(await post('/w'))
     assert.ok(write.principalEpochAtSettle > write.principalEpochAtSend, '201 write moves')
     const refused = attested(await post('/w'))
-    assert.equal(refused.principalEpochAtSettle, refused.principalEpochAtSend, '422 refusal stays quiet')
+    assert.equal(
+      refused.principalEpochAtSettle,
+      refused.principalEpochAtSend,
+      '422 refusal stays quiet',
+    )
     const read = attested(await h.get('/r'))
     assert.equal(read.principalEpochAtSettle, read.principalEpochAtSend, 'plain read stays quiet')
   })
@@ -468,7 +508,13 @@ describe('DJ-RCP S2 pure lineage rules', () => {
           role: 'default',
           runScoped: true,
         },
-        { session, persona: 'p', scopeRevision: 0, roundBaseKey: null, vaultRefreshedAt: undefined },
+        {
+          session,
+          persona: 'p',
+          scopeRevision: 0,
+          roundBaseKey: null,
+          vaultRefreshedAt: undefined,
+        },
       )
       const key = `host:${origin}\0/\0tok`
       jar.cookies.set(key, {
@@ -495,15 +541,28 @@ describe('DJ-RCP S2 pure lineage rules', () => {
     }
     assert.equal(allSetCookiesToleratedForJar(base), true)
     assert.equal(allSetCookiesToleratedForJar({ ...base, jar: undefined }), false, 'jar-less')
-    assert.equal(allSetCookiesToleratedForJar({ ...base, jar: jarOf('frz-x') }), false, 'frozen_jar')
+    assert.equal(
+      allSetCookiesToleratedForJar({ ...base, jar: jarOf('frz-x') }),
+      false,
+      'frozen_jar',
+    )
     const torn = jarOf('p')
     torn.lifecycle = { kind: 'torn_down', cause: 'run_purged' }
     assert.equal(allSetCookiesToleratedForJar({ ...base, jar: torn }), false, 'torn down')
-    assert.equal(allSetCookiesToleratedForJar({ ...base, responseSetCookieHeaderTruncated: true }), false)
-    assert.equal(allSetCookiesToleratedForJar({ ...base, setCookieLines: [] }), false, 'no line')
-    assert.equal(allSetCookiesToleratedForJar({ ...base, setCookieLines: [...base.setCookieLines, ''] }), false)
     assert.equal(
-      allSetCookiesToleratedForJar({ ...base, setCookieLines: [...base.setCookieLines, `tok=${STRONG_A}; Path=/`] }),
+      allSetCookiesToleratedForJar({ ...base, responseSetCookieHeaderTruncated: true }),
+      false,
+    )
+    assert.equal(allSetCookiesToleratedForJar({ ...base, setCookieLines: [] }), false, 'no line')
+    assert.equal(
+      allSetCookiesToleratedForJar({ ...base, setCookieLines: [...base.setCookieLines, ''] }),
+      false,
+    )
+    assert.equal(
+      allSetCookiesToleratedForJar({
+        ...base,
+        setCookieLines: [...base.setCookieLines, `tok=${STRONG_A}; Path=/`],
+      }),
       false,
       'a repeated name',
     )

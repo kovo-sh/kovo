@@ -278,7 +278,10 @@ export function allSetCookiesToleratedForJar(params: {
     return false
   if (params.responseSetCookieHeaderTruncated || setCookieLines.length === 0) return false
   if (!URL.canParse(params.url)) return false
-  const items = parseSetCookieHeaderEntries({ 'set-cookie': [...setCookieLines] }, new URL(params.url))
+  const items = parseSetCookieHeaderEntries(
+    { 'set-cookie': [...setCookieLines] },
+    new URL(params.url),
+  )
   if (items.length !== setCookieLines.length) return false // an unparseable / empty line (fail closed)
   if (new Set(items.map(i => i.entry.name)).size !== items.length) return false
   return items.every(item => {

@@ -612,7 +612,9 @@ function recordV9Exchange(
     responseHeaders: traceHeaders,
     rawResponseBody: factBody,
     // DJ-RCP FIX2 (CE-21): a cut raw `Set-Cookie` line seals the fact's `Set-Cookie` plane `Unobserved`.
-    ...(res.responseSetCookieHeaderTruncated === true ? { responseSetCookieHeaderTruncated: true } : {}),
+    ...(res.responseSetCookieHeaderTruncated === true
+      ? { responseSetCookieHeaderTruncated: true }
+      : {}),
     ...factActorWitnessOf(actorPersona, pRec, usePersona, res),
     // The hop's arm (kernel-read via `resolveCanonicalArm`); its origin kind is telemetry beside the fact, never in it.
     sessionRole: req.arm ?? 'probe',

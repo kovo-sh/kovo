@@ -369,7 +369,9 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
       release?.()
       const res = ctx.response
       const landed = res !== null && res !== prior && res.protocol !== 'ws' ? res.raw : null
-      hop.settle({ bumpEpoch: landed === null || hopMovesPrincipal(landed, ctx.hop.method, s.jar, s.url) })
+      hop.settle({
+        bumpEpoch: landed === null || hopMovesPrincipal(landed, ctx.hop.method, s.jar, s.url),
+      })
     }
   }
 }

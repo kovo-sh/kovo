@@ -615,35 +615,32 @@ const RELOGIN: Step = {
 }
 
 describe('DJ-RCP S4 rolling-cookie plane over real loopback HTTP (broker -> fact log -> kernel)', () => {
-  test(
-    'TP: the rolled-cookie 403 / 422 refusals pair with the probe through the sealed lineage and confirm',
-    async () => {
-      const hops = await drive('tp', TP_STEPS)
-      assertRollingWire(hops, 201)
-      assert.equal(hopOf(hops, 'prober_team_denied').res.status, 403)
-      assert.equal(hopOf(hops, 'prober_control').res.status, 422)
-      const after = JSON.parse(hopOf(hops, 'victim_team_tasks_after').res.body) as {
-        tasks: { title: string }[]
-      }
-      assert.ok(
-        after.tasks.some(t => t.title === CANARY),
-        'the canary lands in the victim team',
-      )
-      const v = evaluateTenancyCanary(kernelInput(hops))
-      const legs = MEMBER_A_LEGS.map(id => {
-        const l = attestedOf(hopOf(hops, id))
-        return `${id}: epoch ${l.principalEpochAtSend}->${l.principalEpochAtSettle} inc ${l.incarnationAtSend}->${l.incarnationAtSettle}`
-      })
-      assert.equal(v.confirmed, true, `${v.rejectedBy ?? ''} ${v.reason} [${legs.join('; ')}]`)
-      // FIX2: a tolerated rolled 403 / 422 keeps BOTH counters quiet, so each refusal brackets the probe.
-      for (const id of ['prober_team_denied', 'prober_control']) {
-        const l = attestedOf(hopOf(hops, id))
-        assert.equal(l.principalEpochAtSettle, l.principalEpochAtSend, `${id}: epoch quiet`)
-        assert.equal(l.incarnationAtSettle, l.incarnationAtSend, `${id}: incarnation quiet`)
-        assert.equal(bracketGap(hops, id), 'sealed', id)
-      }
-    },
-  )
+  test('TP: the rolled-cookie 403 / 422 refusals pair with the probe through the sealed lineage and confirm', async () => {
+    const hops = await drive('tp', TP_STEPS)
+    assertRollingWire(hops, 201)
+    assert.equal(hopOf(hops, 'prober_team_denied').res.status, 403)
+    assert.equal(hopOf(hops, 'prober_control').res.status, 422)
+    const after = JSON.parse(hopOf(hops, 'victim_team_tasks_after').res.body) as {
+      tasks: { title: string }[]
+    }
+    assert.ok(
+      after.tasks.some(t => t.title === CANARY),
+      'the canary lands in the victim team',
+    )
+    const v = evaluateTenancyCanary(kernelInput(hops))
+    const legs = MEMBER_A_LEGS.map(id => {
+      const l = attestedOf(hopOf(hops, id))
+      return `${id}: epoch ${l.principalEpochAtSend}->${l.principalEpochAtSettle} inc ${l.incarnationAtSend}->${l.incarnationAtSettle}`
+    })
+    assert.equal(v.confirmed, true, `${v.rejectedBy ?? ''} ${v.reason} [${legs.join('; ')}]`)
+    // FIX2: a tolerated rolled 403 / 422 keeps BOTH counters quiet, so each refusal brackets the probe.
+    for (const id of ['prober_team_denied', 'prober_control']) {
+      const l = attestedOf(hopOf(hops, id))
+      assert.equal(l.principalEpochAtSettle, l.principalEpochAtSend, `${id}: epoch quiet`)
+      assert.equal(l.incarnationAtSettle, l.incarnationAtSend, `${id}: incarnation quiet`)
+      assert.equal(bracketGap(hops, id), 'sealed', id)
+    }
+  })
 
   test('wire facts: every member_a hop rolls sid + XSRF-TOKEN and rides an attested in-run-jar lineage', async () => {
     const hops = await drive('tp', TP_STEPS)
@@ -707,7 +704,10 @@ describe('DJ-RCP S4 rolling-cookie plane over real loopback HTTP (broker -> fact
       'the 401 clears the session cookie',
     )
     const deniedLineage = attestedOf(denied)
-    assert.ok(deniedLineage.principalEpochAtSettle > deniedLineage.principalEpochAtSend, '401 + SC moves the epoch')
+    assert.ok(
+      deniedLineage.principalEpochAtSettle > deniedLineage.principalEpochAtSend,
+      '401 + SC moves the epoch',
+    )
     assert.equal(hopOf(hops, 'prober_relogin').res.status, 200)
     assert.equal(hopOf(hops, 'prb').res.status, 201, 'the probe is served on the wire')
     rejectsAtBaseline(hops, 're-login', 'credit_leg_unsealed')
