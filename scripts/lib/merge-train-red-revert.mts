@@ -47,13 +47,10 @@
  * re-attempted after a bounded exponential backoff (merge-train-red-revert-record.mts), never a permanent FAIL_CLOSED.
  */
 import { createHash } from 'node:crypto'
-import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { join } from 'node:path'
 import { loadState, writeFileAtomic } from './ci-heal-state.mts'
 import { readFileTextOrNull } from './file-lock.mts'
-import { parseMergeBatchResultV1 } from './harness-contracts.mts'
 import { CI_LOCK_SOURCES, readRedLock } from './main-red-lock-ownership.mts'
-import { spawnGroup } from './merge-queue-consumer.mts'
 import {
   BASE_CONFIRM_RUNS,
   MAIN_RED_LOCK_SOURCE,
@@ -66,7 +63,11 @@ import { makeRemoteRerunOnBase, type RunRemoteJob } from './merge-batch-remote-r
 import { conclusive } from './merge-infra-verdict.mts'
 import { mergeLockWaitSec } from './merge-batch-build-cache.mts'
 import { gitVerdict, trainGit } from './merge-infra-git.mts'
-import { type LandingRow, landRevertBranch } from './merge-train-red-revert-landing.mts'
+import {
+  type LandingRow,
+  landRevertBranch,
+  runWaivingMergeBatch,
+} from './merge-train-red-revert-landing.mts'
 import { splitFastForwardPending } from './merge-train-red-revert-ff-split.mts'
 import {
   RED_REVERT_RECORD_FILE,
@@ -112,7 +113,6 @@ export const REVERTED_RED_STATUS = 'REVERTED_RED'
 const REVERTIBLE_SOURCES: readonly string[] = [MAIN_RED_LOCK_SOURCE, ...CI_LOCK_SOURCES]
 const TEST_FILE_RE = /^tests\/[\w./-]+\.test\.[cm]?[jt]sx?$/
 const SHA_RE = /^[0-9a-f]{40}$/
-const MERGE_BATCH_SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'merge-batch.mjs')
 
 export interface RedRevertDeps {
   readonly repo: string
@@ -648,9 +648,9 @@ async function placedBaseRerun(
 }
 
 /**
- * Production deps: ci-auto-heal `lastGreen`, the placed base re-run (`placedBaseRerun`), and a `merge-batch.mjs <revert> … --json` child run
- * off-loop through the consumer's process-group spawner (`spawnGroup`): `io.abortSignal` (the daemon's second-signal
- * abort) SIGTERMs the gate's whole group, exactly like a consume cycle.
+ * Production deps: ci-auto-heal `lastGreen`, the placed base re-run (`placedBaseRerun`), and the lock-waiving gate child
+ * (merge-train-red-revert-landing.mts `runWaivingMergeBatch`): `io.abortSignal` (the daemon's second-signal abort)
+ * SIGTERMs the gate's whole group, exactly like a consume cycle.
  */
 export async function defaultRedRevertDeps(
   opts: {
@@ -677,30 +677,11 @@ export async function defaultRedRevertDeps(
     return typeof last?.sha === 'string' && SHA_RE.test(last.sha) ? last.sha : null
   }
   const runMergeBatch = async (branch: string, lockToken: string): Promise<LandingRow> => {
-    const gate = opts.remoteGate === 'local' ? 'off' : 'auto'
-    const args = [
-      MERGE_BATCH_SCRIPT,
-      branch,
-      '--base',
-      opts.base,
-      '--remote-gate',
-      gate,
-      '--clear-red-lock-if',
-      lockToken,
-      '--json',
-    ]
-    if (opts.push) args.push('--push')
-    const r = await spawnGroup(process.execPath, args, {
-      cwd: opts.repo,
-      env: io.env,
-      abort: io.abortSignal,
-    })
-    if (r.exit.kind === 'spawn_error') throw new Error(`spawn merge-batch: ${r.exit.message}`)
-    const parsed = parseMergeBatchResultV1(r.output)
-    const row = parsed.ok ? parsed.value.results.find(x => x.branch === branch) : undefined
-    if (row) return { verdict: 'reported', status: row.status, sha: row.sha, note: row.note ?? '' }
-    const status = parsed.ok ? 'UNRESOLVED' : `INVALID_SUMMARY rc=${r.code} ${parsed.reason}`
-    return { verdict: 'unreported', status, sha: '', note: '' }
+    const io2 = { ...opts, env: io.env, abortSignal: io.abortSignal }
+    const g = await runWaivingMergeBatch(io2, branch, lockToken)
+    if (g.kind === 'reported')
+      return { verdict: 'reported', status: g.row.status, sha: g.row.sha, note: g.row.note ?? '' }
+    return { verdict: 'unreported', status: g.status, sha: '', note: '' }
   }
   return {
     repo: opts.repo,

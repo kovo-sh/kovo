@@ -1,0 +1,268 @@
+/**
+ * Red fix-forward (merge-train-red-fix-forward.mts): while `main-red.lock` is present, the train lands the oldest
+ * EMERGENCY (main-red) ticket alone through the gate, waiving only the observed lock id; every other ticket stays
+ * queued behind the lock. Real git repo + temp queue + real lock primitive; only the merge-batch gate child is faked
+ * (it records the branch and `--clear-red-lock-if` token it was handed).
+ *   - an emergency ticket is claimed alone with the lock-id waiver; an older high-priority ticket is not;
+ *   - oldest emergency ticket first, one per attempt;
+ *   - a gate failure (GATE_FAILED, or MAIN_RED: the fix does not fix the red) fails the ticket and keeps the lock;
+ *   - an operator hold lock is never waived; a moved branch head is never landed;
+ *   - the standing consumer (`runQueuedDaemon`) lands the fix-forward under the lock, then resumes the train;
+ *   - the real `merge-queue-daemon.mjs --status` process reports the RED_FIX_FORWARD line.
+ */
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test, type TestContext } from 'node:test'
+import { clearRedLockById, readRedLock, stampRedLock } from '../scripts/lib/main-red-lock-ownership.mts'
+import { runQueuedDaemon } from '../scripts/lib/merge-queue-consumer.mts'
+import { enqueueBranch, queuePath, readQueue } from '../scripts/lib/merge-train-queue.mjs'
+import {
+  attemptRedFixForward,
+  readRedFixForwardRecord,
+  redFixForwardStatusLine,
+  type RedFixForwardDeps,
+} from '../scripts/lib/merge-train-red-fix-forward.mts'
+import type { WaivedGate } from '../scripts/lib/merge-train-red-revert-landing.mts'
+import { seedThisHostTrainRecord } from './helpers/merge-train-host-record.ts'
+
+const DAEMON = join(import.meta.dirname, '..', 'scripts', 'merge-queue-daemon.mjs')
+const RED_BODY = 'source=merge_batch_main_red\nsha=' + 'c'.repeat(40) + '\nfailed_tests=tests/x.test.ts\n'
+
+function fixture(t: TestContext) {
+  const root = mkdtempSync(join(tmpdir(), 'kovo-red-fix-forward-'))
+  const repo = join(root, 'repo')
+  const state = join(root, 'state')
+  mkdirSync(repo)
+  seedThisHostTrainRecord(state)
+  const keys = ['KOVO_STATE_DIR', 'KOVO_GATE_STATE_DIR', 'KOVO_TMPDIR', 'KOVO_POOL_LEASES_PATH']
+  const saved = Object.fromEntries(keys.map(k => [k, process.env[k]]))
+  process.env.KOVO_STATE_DIR = state
+  process.env.KOVO_GATE_STATE_DIR = state
+  process.env.KOVO_TMPDIR = join(root, 'tmp')
+  process.env.KOVO_POOL_LEASES_PATH = join(root, 'pool-leases.json')
+  t.after(() => {
+    for (const [k, v] of Object.entries(saved))
+      if (v === undefined) delete process.env[k]
+      else process.env[k] = v
+    rmSync(root, { recursive: true, force: true })
+  })
+  const env: NodeJS.ProcessEnv = {
+    ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_'))),
+    GIT_CONFIG_GLOBAL: '/dev/null',
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_AUTHOR_NAME: 't',
+    GIT_AUTHOR_EMAIL: 't@t',
+    GIT_COMMITTER_NAME: 't',
+    GIT_COMMITTER_EMAIL: 't@t',
+  }
+  const git = (...args: string[]) => {
+    const r = spawnSync('git', args, { cwd: repo, env, encoding: 'utf8' })
+    assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`)
+    return r.stdout.trim()
+  }
+  git('init', '-q', '-b', 'main')
+  writeFileSync(join(repo, 'base.txt'), 'base\n')
+  git('add', '.')
+  git('commit', '-q', '-m', 'base')
+  /** A branch with one commit of its own file; returns its head sha. */
+  const branch = (name: string) => {
+    git('checkout', '-q', '-b', name, 'main')
+    writeFileSync(join(repo, `${name.replace(/\W/g, '_')}.txt`), `${name}\n`)
+    git('add', '.')
+    git('commit', '-q', '-m', name)
+    const sha = git('rev-parse', 'HEAD')
+    git('checkout', '-q', 'main')
+    return sha
+  }
+  const file = queuePath()
+  const lockFile = join(state, 'main-red.lock')
+  let clock = 0
+  /** Enqueue `name` at `priority` (strictly increasing enqueuedAt, so "oldest first" is deterministic). */
+  const enqueue = (name: string, priority: string, sha = branch(name)) => {
+    const at = new Date(Date.UTC(2026, 0, 1, 0, 0, clock++)).toISOString()
+    const opts = { file, now: () => at } // enqueueBranch's injected clock (merge-train-queue.mjs)
+    enqueueBranch({ branch: name, sha, priority, nonKernel: true }, opts)
+    return sha
+  }
+  const ticket = (name: string) => readQueue(file).entries.find(e => e.branch === name)!
+  const lock = (body = RED_BODY) => {
+    const r = stampRedLock(lockFile, body, 'create')
+    assert.equal(r.outcome, 'created')
+    return readRedLock(lockFile)!.token
+  }
+  return { root, repo, state, file, lockFile, git, branch, enqueue, ticket, lock }
+}
+
+type F = ReturnType<typeof fixture>
+
+/** Deps over the fixture with a fake gate child: `verdict(branch)` is its row status; MERGED clears the lock. */
+function deps(f: F, verdict: (branch: string) => string = () => 'MERGED') {
+  const calls: { branch: string; token: string }[] = []
+  const lines: string[] = []
+  const d: RedFixForwardDeps = {
+    repo: f.repo,
+    base: 'main',
+    lockFile: f.lockFile,
+    stateDir: f.state,
+    queueFile: f.file,
+    acquireLock: () => ({ release() {} }),
+    runMergeBatch: async (branch, token): Promise<WaivedGate> => {
+      calls.push({ branch, token })
+      const status = verdict(branch)
+      if (status === 'MERGED') clearRedLockById(f.lockFile, token) // merge-batch's post-landing clear
+      const sha = status === 'MERGED' ? f.git('rev-parse', `refs/heads/${branch}`) : ''
+      return { kind: 'reported', row: { branch, status, sha, note: `gate ${status}` } }
+    },
+    abortSignal: new AbortController().signal,
+    log: l => lines.push(l),
+    now: () => '2026-12-21T00:00:00.000Z',
+  }
+  return { d, calls, lines }
+}
+
+test('with a lock present, an emergency ticket is claimed alone with the lock-id waiver; a high ticket is not', async t => {
+  const f = fixture(t)
+  f.enqueue('agents/high-a', 'high') // older, but not an emergency
+  const token = f.lock()
+  f.enqueue('agents/fix-a', 'critical') // admitted main_red: the lock is present
+  assert.equal((f.ticket('agents/fix-a').laneAdmission as { via: { kind: string } }).via.kind, 'main_red')
+  const { d, calls, lines } = deps(f)
+  const r = await attemptRedFixForward(d)
+  assert.deepEqual(calls, [{ branch: 'agents/fix-a', token }])
+  assert.equal(r.kind, 'attempted')
+  assert.equal(r.kind === 'attempted' && r.record.outcome, 'landed')
+  assert.equal(f.ticket('agents/fix-a').state, 'landed')
+  assert.equal(f.ticket('agents/high-a').state, 'queued', 'the high ticket stays queued')
+  assert.equal(existsSync(f.lockFile), false, 'the landing cleared the validated lock')
+  const line = lines.find(l => l.startsWith('RED_FIX_FORWARD '))
+  assert.match(line ?? '', new RegExp(`branch=agents/fix-a .*lock=${token} .*outcome=landed .*lock_cleared=true`))
+  assert.equal(redFixForwardStatusLine(readRedFixForwardRecord(f.state)), `  ${line}`)
+})
+
+test('with a lock present and only a high-priority ticket, nothing is claimed or gated', async t => {
+  const f = fixture(t)
+  f.lock()
+  f.enqueue('agents/high-a', 'high')
+  const { d, calls } = deps(f)
+  assert.deepEqual(await attemptRedFixForward(d), { kind: 'none', reason: 'no_emergency_ticket' })
+  assert.deepEqual(calls, [])
+  assert.equal(f.ticket('agents/high-a').state, 'queued')
+  assert.equal(readRedFixForwardRecord(f.state), null)
+})
+
+test('oldest emergency ticket first, one per attempt; a gate failure fails it and keeps the lock', async t => {
+  const f = fixture(t)
+  const token = f.lock()
+  f.enqueue('agents/fix-old', 'critical')
+  f.enqueue('agents/fix-new', 'critical')
+  const { d, calls } = deps(f, b => (b === 'agents/fix-old' ? 'GATE_FAILED' : 'MERGED'))
+  const first = await attemptRedFixForward(d)
+  assert.equal(first.kind === 'attempted' && first.record.outcome, 'failed')
+  assert.equal(first.kind === 'attempted' && first.record.lockCleared, false)
+  assert.equal(f.ticket('agents/fix-old').state, 'failed')
+  assert.equal(f.ticket('agents/fix-new').state, 'queued', 'claimed alone: the next one waits')
+  assert.equal(readRedLock(f.lockFile)?.token, token, 'a gate failure leaves the lock')
+  const second = await attemptRedFixForward(d)
+  assert.equal(second.kind === 'attempted' && second.record.outcome, 'landed')
+  assert.deepEqual(
+    calls.map(c => c.branch),
+    ['agents/fix-old', 'agents/fix-new'],
+  )
+})
+
+test('a MAIN_RED verdict (the fix does not fix the red) fails the ticket instead of re-queuing it', async t => {
+  const f = fixture(t)
+  f.lock()
+  f.enqueue('agents/fix-a', 'critical')
+  const { d } = deps(f, () => 'MAIN_RED')
+  const r = await attemptRedFixForward(d)
+  assert.equal(r.kind === 'attempted' && r.record.outcome, 'failed')
+  assert.equal(f.ticket('agents/fix-a').state, 'failed')
+  assert.equal(f.ticket('agents/fix-a').status, 'GATE_FAILED')
+  assert.ok(existsSync(f.lockFile))
+})
+
+test('an operator hold is never waived, and a moved branch head is never landed', async t => {
+  const f = fixture(t)
+  f.lock('reason=operator freeze\n') // no source=: only an operator lifts it
+  f.enqueue('agents/fix-a', 'critical')
+  const held = deps(f)
+  assert.deepEqual(await attemptRedFixForward(held.d), { kind: 'none', reason: 'lock_not_waivable' })
+  assert.deepEqual(held.calls, [])
+  assert.equal(f.ticket('agents/fix-a').state, 'queued')
+
+  rmSync(f.lockFile)
+  f.lock()
+  f.git('checkout', '-q', 'agents/fix-a')
+  writeFileSync(join(f.repo, 'later.txt'), 'later\n')
+  f.git('add', '.')
+  f.git('commit', '-q', '-m', 'unticketed')
+  f.git('checkout', '-q', 'main')
+  const moved = deps(f)
+  const r = await attemptRedFixForward(moved.d)
+  assert.equal(r.kind === 'attempted' && r.record.outcome, 'head_moved')
+  assert.deepEqual(moved.calls, [], 'the moved head never reaches the gate')
+  assert.equal(f.ticket('agents/fix-a').state, 'failed')
+  assert.ok(existsSync(f.lockFile))
+})
+
+test('the standing consumer lands the fix-forward under the lock, then resumes the train', async t => {
+  const f = fixture(t)
+  f.enqueue('agents/high-a', 'high')
+  const token = f.lock()
+  f.enqueue('agents/fix-a', 'critical')
+  const { d, calls } = deps(f)
+  const lines: string[] = []
+  const abort = new AbortController()
+  const cycles: string[][] = []
+  const done = runQueuedDaemon(
+    {
+      repo: f.repo,
+      base: 'main',
+      remoteGate: 'local',
+      push: false,
+      json: false,
+      interval: 60,
+      coalesceMs: 0,
+      abortSignal: abort.signal,
+    },
+    {
+      lockPath: join(f.state, 'merge-queue.lock'),
+      redLock: f.lockFile,
+      standingFile: join(f.state, 'standing.json'),
+      log: m => lines.push(m),
+      onRedLock: async () => assert.fail('the red-revert never runs once the fix-forward cleared the lock'),
+      onRedFixForward: abortSignal => attemptRedFixForward({ ...d, abortSignal, log: m => lines.push(m) }),
+      runCycle: async () => {
+        // The resumed train claims what is left: the high ticket, never claimed under the lock.
+        const left = readQueue(f.file).entries.filter(e => e.state === 'queued').map(e => e.branch)
+        cycles.push(left)
+        abort.abort()
+        return { code: 0, dequeued: 0 }
+      },
+    },
+  )
+  assert.equal(await done, 0)
+  assert.deepEqual(calls, [{ branch: 'agents/fix-a', token }])
+  assert.deepEqual(cycles, [['agents/high-a']])
+  assert.ok(lines.some(l => l.startsWith('RED_FIX_FORWARD ') && l.includes('outcome=landed')))
+  assert.ok(!lines.some(l => l.includes('no merges attempted')))
+})
+
+test('the real merge-queue-daemon.mjs --status reports the last RED_FIX_FORWARD attempt', async t => {
+  const f = fixture(t)
+  f.lock()
+  f.enqueue('agents/fix-a', 'critical')
+  const { d } = deps(f, () => 'GATE_FAILED')
+  await attemptRedFixForward(d)
+  const r = spawnSync(process.execPath, [DAEMON, '--status'], {
+    cwd: f.repo,
+    env: { ...process.env, KOVO_MERGE_NO_PUSH: '1' },
+    encoding: 'utf8',
+  })
+  assert.equal(r.status, 0, r.stderr)
+  assert.match(r.stdout, /^ {2}RED_FIX_FORWARD branch=agents\/fix-a .*outcome=failed status=GATE_FAILED/m)
+})

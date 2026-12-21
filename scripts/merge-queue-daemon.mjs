@@ -6,10 +6,13 @@
  * `lib/merge-train-queue.mjs enqueue`). `--drain` and `--daemon` consume exactly those tickets; they never
  * discover or enqueue branches, so held / dropped / deferred tickets are never re-armed by a consumer.
  *
- *   --drain   one rolling train: every cycle claims all ready tickets into one merge-batch gate, until idle.
+ *   --drain   one rolling train: every cycle claims all ready tickets into one merge-batch gate, until idle. With
+ *             `main-red.lock` present it first lands the oldest emergency (main-red) ticket alone, waiving only the
+ *             observed lock id (lib/merge-train-red-fix-forward.mts, RED_FIX_FORWARD line).
  *   --daemon  standing queued-only consumer: wakes on a queue-file change (fs.watch on its directory, with
  *             `--interval` polling as fallback), takes the shared consumer flock non-blocking, drains one
- *             rolling train, repeats. `main-red.lock` -> one red-revert attempt per lock (revert the culprit landing
+ *             rolling train, repeats. `main-red.lock` -> land the oldest emergency fix-forward ticket alone (one per
+ *             wake, RED_FIX_FORWARD lines), then one red-revert attempt per lock (revert the culprit landing
  *             through the gate: lib/merge-train-red-revert.mts, RED_REVERT_* lines), else idle. SIGINT/SIGTERM
  *             finish the current cycle and exit 0; a second signal kills the in-flight merge-batch process group.
  *   --once    drains queued tickets when any exist (or `--queued-only`). With an EMPTY queue, or explicit
@@ -78,6 +81,8 @@ import { queuePath, queueStandingConsumerPath, readQueue, runRollingTrain, train
 import { acquireConsumerFlock, consumerFlockPath, yieldFastLaneLine } from './lib/merge-train-consumer-flock.mts'
 import { attemptRedRevert, defaultRedRevertDeps } from './lib/merge-train-red-revert.mts'
 import { readRedRevertRecord, redRevertStatusLine } from './lib/merge-train-red-revert-record.mts'
+import { attemptRedFixForward, defaultRedFixForwardDeps, drainRedFixForward, readRedFixForwardRecord,
+  redFixForwardStatusLine } from './lib/merge-train-red-fix-forward.mts'
 import { ciRedStatusLines, collectCiRedStatus } from './lib/ci-red-status.mts'
 import { collectSilentFailures, defaultSilentFailureDeps, silentFailureLines } from './lib/merge-queue-silent-failures.mts'
 import { collectP0Status, p0StatusLines } from './lib/post-merge-p0-dispatch.mts'
@@ -980,6 +985,7 @@ export function collectStatus(opts) {
     landingPushBlocked: readLandingPushIncident(p.dir), // LANDING_PUSH_BLOCKED: origin refuses landings (halted)
     forceLand: readForceLandRows(p.dir), // operator force-landings (merge-train-force-land.mts `force-land.jsonl`)
     redRevert: readRedRevertRecord(p.dir), // last red-revert attempt (RED_REVERT_REVERTED / RED_REVERT_FAIL_CLOSED)
+    redFixForward: readRedFixForwardRecord(p.dir), // last emergency fix-forward landed under the lock (RED_FIX_FORWARD)
     ciRed: collectCiRedStatus(process.env), // GitHub red never locks main: newest ci_red_no_lock / lock retirement
     criticalLane: readCriticalLaneRecord(p.dir), // last critical-lane run (CRITICAL_LANE start / land)
     fastLaneWait: readFastLaneWait(p.dir), // a live --fast-lane waiting for the running batch (consumers yield)
@@ -1021,6 +1027,8 @@ function printStatus(s) {
   if (pushBlocked) lines.push(pushBlocked)
   const redRevert = redRevertStatusLine(s.redRevert)
   if (redRevert) lines.push(redRevert)
+  const redFixForward = redFixForwardStatusLine(s.redFixForward)
+  if (redFixForward) lines.push(redFixForward)
   lines.push(...forceLandStatusLines(s.forceLand))
   lines.push(...ciRedStatusLines(s.ciRed))
   lines.push(...criticalLaneStatusLines(s.criticalLane))
@@ -1096,7 +1104,10 @@ export async function main(argv) {
     } }
   const onRedLock = async (abortSignal) => (await attemptRedRevert(
     await defaultRedRevertDeps({ ...opts, push: trainPush(opts) }, { ...revertIo, abortSignal })))?.outcome === 'REVERTED'
-  const daemonDeps = { lockPath: p.queueLock, redLock: p.redLock, standingFile: p.standing, log, onRedLock, runCycle: runConsumeCycle }
+  const onRedFixForward = (abortSignal) => attemptRedFixForward(
+    defaultRedFixForwardDeps({ ...opts, push: trainPush(opts) }, { ...revertIo, abortSignal }))
+  const daemonDeps = { lockPath: p.queueLock, redLock: p.redLock, standingFile: p.standing, log, onRedLock, onRedFixForward,
+    runCycle: runConsumeCycle }
   if (opts.mode === 'daemon') {
     // Every tick re-syncs the gate unit cache consult latch to the current full-sweep state (closes it once on time).
     const sweep = await import('./lib/merge-queue-full-sweep-overdue.mts')
@@ -1109,6 +1120,7 @@ export async function main(argv) {
   }
   // Queue consumers never discover branches: tickets come only from enqueueBranch producers.
   const rolling = { lockPath: p.queueLock, redLock: p.redLock }
+  if (opts.mode === 'drain') await drainRedFixForward(onRedFixForward) // red lock: land an emergency fix-forward first
   if (opts.mode !== 'once') return runRollingTrain(opts, rolling)
   // Explicit `--branches` is a direct pass (it skips ticketed heads) under the same consumer flock; the queue
   // path cannot honor `--branches` / `--cleanup-worktrees`, so it never silently drains in their place.

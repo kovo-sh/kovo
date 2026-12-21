@@ -119,6 +119,7 @@ test('the daemon loop keeps cycling past stdout holders, and SIGTERM exits after
       standingFile: join(state, 'standing.json'),
       log,
       onRedLock: async () => false,
+      onRedFixForward: async () => ({ kind: 'none', reason: 'no_lock' }) as const,
       runCycle: runCycle as never,
     },
   )

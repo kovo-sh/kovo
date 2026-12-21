@@ -15,8 +15,12 @@
  *     have); every ref read and none contains it -> not landed; otherwise `landing_unknown` (fail closed as unknown,
  *     never as "failed"; the revert ref is kept for the operator).
  */
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { parseMergeBatchResultV1 } from './harness-contracts.mts'
 import { clearRedLockById, readRedLock } from './main-red-lock-ownership.mts'
 import { LANDING_GIT_TIMEOUT_MS } from './merge-batch-publish.mts'
+import { spawnGroup } from './merge-queue-consumer.mts'
 import { type GitRun, trainGit } from './merge-infra-git.mts'
 import { assertNever } from './merge-infra-verdict.mts'
 import {
@@ -43,6 +47,56 @@ export type RevertLanding =
       readonly reason: 'land_failed' | 'land_deadline' | 'landing_unknown'
       readonly detail: string
     }
+
+/** merge-batch's own verdict row for the gated branch (the parsed row keeps `outcome` / `fault` / `logPath` at runtime). */
+export interface MergeBatchRow {
+  readonly branch: string
+  readonly status: string
+  readonly sha: string
+  readonly note?: string
+}
+
+/** One lock-waiving gate child: its row for the branch, or (killed / crashed / invalid summary) none. */
+export type WaivedGate =
+  | { readonly kind: 'reported'; readonly row: MergeBatchRow }
+  | { readonly kind: 'unreported'; readonly status: string }
+
+const MERGE_BATCH_SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'merge-batch.mjs')
+
+/**
+ * The ONE lock-waiving landing through the normal gate (red-revert and red fix-forward):
+ * `merge-batch.mjs <branch> --base <base> --remote-gate auto|off --clear-red-lock-if <lockToken> [--push] --json`, run
+ * off-loop through the consumer's process-group spawner (`abortSignal` SIGTERMs the gate's whole group). merge-batch
+ * waives / clears (on a landing) only the lock whose id is still `lockToken`; any other lock blocks it. A spawn
+ * failure throws (no verdict).
+ */
+export async function runWaivingMergeBatch(
+  o: {
+    readonly repo: string
+    readonly base: string
+    readonly remoteGate: string
+    readonly push: boolean
+    readonly env: Record<string, string | undefined>
+    readonly abortSignal: AbortSignal
+  },
+  branch: string,
+  lockToken: string,
+): Promise<WaivedGate> {
+  const gate = o.remoteGate === 'local' ? 'off' : 'auto'
+  const args = [MERGE_BATCH_SCRIPT, branch, '--base', o.base, '--remote-gate', gate]
+  args.push('--clear-red-lock-if', lockToken, '--json', ...(o.push ? ['--push'] : []))
+  const r = await spawnGroup(process.execPath, args, {
+    cwd: o.repo,
+    env: o.env,
+    abort: o.abortSignal,
+  })
+  if (r.exit.kind === 'spawn_error') throw new Error(`spawn merge-batch: ${r.exit.message}`)
+  const parsed = parseMergeBatchResultV1(r.output)
+  const row = parsed.ok ? parsed.value.results.find(x => x.branch === branch) : undefined
+  if (row) return { kind: 'reported', row }
+  const status = parsed.ok ? 'UNRESOLVED' : `INVALID_SUMMARY rc=${r.code} ${parsed.reason}`
+  return { kind: 'unreported', status }
+}
 
 type BaseObservation =
   | { readonly kind: 'landed'; readonly ref: string; readonly landedSha: string }
