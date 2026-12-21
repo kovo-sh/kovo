@@ -1024,7 +1024,7 @@ describe('jwt_oauth_bypass: sole host-forged credential atom', () => {
     const { s, e } = fixture(plane(null, { authorization: `Bearer ${FORGED}` }))
     const r = adaptJwtOauthBypass(e, s.p)
     assert.ok(r.ok, JSON.stringify(r))
-    const spec: CausalProofSpec<'authn'> = {
+    const spec: CausalProofSpec<'authn', DimensionBoundedEffect> = {
       claim: { dimension: 'authn', probe: e.probe },
       control: e.control,
       entitlement: { kind: 'credential_custody', standing: { kind: 'never_issued' } },

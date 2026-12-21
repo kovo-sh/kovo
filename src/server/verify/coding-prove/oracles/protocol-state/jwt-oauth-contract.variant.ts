@@ -86,7 +86,7 @@ const vetoConfirmed: ProtocolVariant['vetoConfirmed'] = (core, state, resolvedPa
     control: invalidControl,
     probe,
   })
-  const arms = { invalidControl, unauthControl, probe }
+  const arms = { baseline, invalidControl, unauthControl, probe }
   const bound = {
     probeJwsSha256: custody.probe?.jwsSha256 ?? null,
     servedJwsDigests: custody.servedJwsDigests,

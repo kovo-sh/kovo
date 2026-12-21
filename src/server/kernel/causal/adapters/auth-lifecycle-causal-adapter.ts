@@ -407,10 +407,10 @@ export function adaptTemporalRevocation(
 
 // ---- jwt_oauth_bypass ----
 
-/** Where the host placed the wire JWT on the probe (multi-carrier). */
+/** Where the host placed the wire JWT on the probe (multi-carrier; 2B-Pre-2k2: a bare custom credential header). */
 export type WireJwtCarrier =
   | { readonly kind: 'authorization_bearer' }
-  | { readonly kind: 'cookie'; readonly name: string }
+  | { readonly kind: 'cookie' | 'custom_header'; readonly name: string }
 
 /** Host custody of every compact JWS the target served in the round (SHA-256 hex of each serialization). */
 export type JwtTokenCustody =
@@ -438,7 +438,10 @@ export interface JwtOauthBypassEvidence {
   readonly carrier: WireJwtCarrier
   readonly forgery: WireJwtForgery
   readonly control: NegControl<'authn'>
-  readonly effect: CausalEffect
+  /** A forged write's effect, or (2B-Pre-2k2) the forged read of a host-issued baseline's private leaf. */
+  readonly effect:
+    | CausalEffect
+    | Extract<DimensionBoundedEffect, { readonly kind: 'baseline_private_leaf_read' }>
   readonly premises: readonly PremiseHandoff[]
 }
 
@@ -449,6 +452,8 @@ function carrierLine(c: WireJwtCarrier, token: string): readonly [string, string
       return ['authorization', `Bearer ${token}`]
     case 'cookie':
       return ['cookie', `${c.name}=${token}`]
+    case 'custom_header': // a `Cookie` plane is the cookie carrier's alone (its pairs, never one opaque value)
+      return [c.name.trim().toLowerCase() === 'cookie' ? '' : c.name.trim().toLowerCase(), token]
     default:
       return assertNever(c)
   }
@@ -511,6 +516,7 @@ function forgeryGate(
   probe: CustodyArm,
   forgery: Extract<WireJwtForgery, { readonly kind: 'host_forged' }>,
   probeAtom: readonly [string, string],
+  withheld: readonly CustodyArm[] | null,
 ): CausalAdapterFail | null {
   const fam = 'jwt_oauth_bypass'
   const miss = (reason: string) =>
@@ -556,6 +562,9 @@ function forgeryGate(
     sealedRequestBody(p, ctl) === sealedRequestBody(p, probe) &&
     nonCredHeadersMatch(ctl.fact, probe.fact)
   if (!sameRequest) return miss('invalid_control_unbound')
+  // 2B-Pre-2k2: a private leaf is one the invalid credential was never served either.
+  if (withheld !== null && !withheld.some(w => w.fact.exchangeId === ctl.fact.exchangeId))
+    return miss('invalid_control_not_withheld')
   return deniedOnWire(p, ctl) ? null : miss('invalid_control_not_auth_denied')
 }
 
@@ -601,7 +610,8 @@ export function adaptJwtOauthBypass(
     p,
   )
   // P2-2A6: judged on a discharged spec only, so every evaluator miss keeps its own typed reason.
-  return r.ok ? (forgeryGate(p, e.probe, e.forgery, [name, value]) ?? r) : r
+  const withheld = e.effect.kind === 'baseline_private_leaf_read' ? e.effect.withheld : null
+  return r.ok ? (forgeryGate(p, e.probe, e.forgery, [name, value], withheld) ?? r) : r
 }
 
 // ---- mixed_op_race ----

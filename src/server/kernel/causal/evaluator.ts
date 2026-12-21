@@ -71,7 +71,11 @@ import {
   type Fail,
 } from './evaluator-stage-kit.ts'
 import { smallDomainStage } from './state-transition-stage.ts'
-import { credentialStandingArms, judgeCredentialCustody } from './credential-custody.ts'
+import {
+  credentialStandingArms,
+  judgeCredentialCustody,
+  probeCredentialCustodyOf,
+} from './credential-custody.ts'
 import { credentialHeaderEntries } from '../support/request-credentials.ts'
 import {
   dischargeNegControl,
@@ -81,7 +85,13 @@ import {
   type NegControlKind,
 } from './neg-control.ts'
 import { codecDocumentOf } from './sealed-owner-read.ts'
-import { boundedCanonicalEqual } from '../support/bounded-json-walk.ts'
+import {
+  boundedCanonicalEqual,
+  collectJsonLeavesBounded,
+  walkJsonLeavesBounded,
+  type JsonLeaf,
+} from '../support/bounded-json-walk.ts'
+import { sealedBodyText } from '../wire-leaves.ts'
 import { verifyConfirmedPremise, type PremiseHandoff } from './premise-chain.ts'
 import {
   judgeSameTenantEntitlement,
@@ -192,6 +202,17 @@ const READ_REPLAY = all(
   need({ kind: 'whole', a: 'own' }, 'own_read_not_whole'),
   need({ kind: 'whole', a: 'replay' }, 'replay_not_whole'),
   quiet('own', 'replay', 'otherWrites', 'replay_window_intruded'),
+)
+/** 2B-Pre-2k2: the forged probe re-sends the host-issued baseline's whole read after it, write-quiet. */
+const PRIVATE_LEAF_READ = all(
+  need({ kind: 'before', a: 'baseline', b: 'probe' }, 'probe_precedes_baseline'),
+  need(
+    { kind: 'same', a: 'baseline', b: 'probe', axis: ['origin', 'object', 'operation'] },
+    'probe_unbound_to_baseline',
+  ),
+  need({ kind: 'whole', a: 'baseline' }, 'baseline_not_whole'),
+  need({ kind: 'whole', a: 'probe' }, 'probe_not_whole'),
+  quiet('baseline', 'probe', 'otherWrites', 'leaf_window_intruded'),
 )
 
 const ANON_ROUND_WRITE_CREDENTIALED = primitiveMiss(
@@ -361,6 +382,7 @@ const EFFECT_BOUNDARY: {
   count_dose: 'dimension',
   read_disclosure: 'dimension',
   read_replay_post_revoke: 'dimension',
+  baseline_private_leaf_read: 'dimension',
   oob_callback: 'effect_controlled',
   blind_exec: 'effect_controlled',
   event_plane: 'effect_controlled',
@@ -443,6 +465,8 @@ function effectStage(
     }
     case 'read_replay_post_revoke':
       return readReplayStage(p, effect)
+    case 'baseline_private_leaf_read':
+      return privateLeafStage(p, effect)
     default:
       return assertNeverEffect(effect)
   }
@@ -477,6 +501,49 @@ function readReplayStage(
     boundedCanonicalEqual(own.root, replay.root)
     ? { entropyBits: 0 }
     : miss('replay_document_diverged')
+}
+
+/** The arm's whole response never carries `v` (raw or JSON spelling, or a decoded JSON leaf); an unread body serves it. */
+function withholds(p: FactEvidenceProjection, arm: CustodyArm, v: JsonLeaf['value']): boolean {
+  const text = sealedBodyText(p.view, arm.ref, 'response')
+  if (text === null || text.includes(String(v)) || text.includes(JSON.stringify(v))) return false
+  const doc = codecDocumentOf(p, arm)
+  const seen = doc.kind === 'json' ? walkJsonLeavesBounded(doc.root, l => l.value === v) : null
+  return seen === null || (seen.kind === 'ok' && !seen.value)
+}
+
+/**
+ * 2B-Pre-2k2: a forged credential's served read of the host-issued baseline's operation serves every baseline leaf path
+ * (legacy `tampered_shape_mismatch`) and re-serves >= 1 baseline leaf no withheld (anonymous / invalid-credential) arm
+ * carries (a public leaf is no disclosure). Stages 2 and 3 carry the boundary: the effect adds 0 bits.
+ */
+function privateLeafStage(
+  p: FactEvidenceProjection,
+  e: Extract<DimensionBoundedEffect, { readonly kind: 'baseline_private_leaf_read' }>,
+): Fail | { readonly entropyBits: number } {
+  const miss = (reason: string) =>
+    primitiveMiss('causal_effect_unwitnessed', 'baseline_private_leaf_read', reason)
+  const arms = { baseline: e.baseline.fact.exchangeId, probe: e.probe.fact.exchangeId }
+  const ctx = { arms, groups: { otherWrites: e.otherWrites } }
+  const r = evaluateObligationTree(PRIVATE_LEAF_READ, p.view, ctx)
+  if (!r.ok) return fail('causal_effect_unwitnessed', r)
+  const op = p.view.decodedOperation(e.probe.ref)
+  if (!op.ok || !op.value.isReadOperation) return miss('probe_not_read_operation')
+  if (!outcomeAdmits(foldSealedOutcome(p.view, e.baseline.ref), 'ok', 'credit'))
+    return miss('baseline_unserved')
+  if (probeCredentialCustodyOf(p, e.baseline).kind !== 'host_issued')
+    return miss('baseline_not_host_issued')
+  const [base, probe] = [codecDocumentOf(p, e.baseline), codecDocumentOf(p, e.probe)]
+  const bl = base.kind === 'json' ? collectJsonLeavesBounded(base.root) : null
+  const pl = probe.kind === 'json' ? collectJsonLeavesBounded(probe.root) : null
+  if (bl?.kind !== 'ok' || pl?.kind !== 'ok') return miss('leaf_document_unread')
+  const served = new Map(pl.value.map(l => [l.path, l.value]))
+  if (bl.value.length === 0 || bl.value.some(l => !served.has(l.path)))
+    return miss('probe_shape_diverged')
+  const leak = bl.value.some(
+    l => served.get(l.path) === l.value && e.withheld.every(w => withholds(p, w, l.value)),
+  )
+  return leak ? { entropyBits: 0 } : miss('private_leaf_unwitnessed')
 }
 
 function typedStateStage(
@@ -571,6 +638,7 @@ function anonEffectStage(
     case 'count_dose':
     case 'read_disclosure':
     case 'read_replay_post_revoke':
+    case 'baseline_private_leaf_read':
       return primitiveMiss('causal_effect_unwitnessed', 'spec', 'anon_effect_unsupported')
     default:
       return assertNeverEffect(effect)
@@ -648,6 +716,15 @@ function evaluateBounded<D extends BoundaryDimension>(
     (entitlement.kind !== 'credential_custody' || entitlement.standing.kind !== 'revoked_grant')
   )
     return primitiveMiss('causal_spec_malformed', 'spec', 'read_replay_unrevoked')
+  // 2B-Pre-2k2: a private-leaf read is a never-issued forgery's read only, over every denied arm the control cites.
+  const leafRead = spec.effect.kind === 'baseline_private_leaf_read' ? spec.effect : null
+  const ids = new Set(leafRead?.withheld.map(w => w.fact.exchangeId))
+  const standing = entitlement.kind === 'credential_custody' && entitlement.standing.kind
+  if (
+    leafRead &&
+    (standing !== 'never_issued' || controlArms(cited).some(c => !ids.has(c.fact.exchangeId)))
+  )
+    return primitiveMiss('causal_spec_malformed', 'spec', 'private_leaf_read_unforged')
   if (
     !p.owns(probe) ||
     ![...effectArms(spec.effect), ...entitlementArms(entitlement)].every(arm => p.owns(arm))

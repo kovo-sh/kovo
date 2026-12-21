@@ -422,9 +422,12 @@ function sanitizeScenario(
 function forgedCredentialLine(c: KisCausalProofInput): string | null {
   if (c.family !== 'jwt_oauth_bypass' || c.forgery.kind !== 'host_forged') return null
   const token = c.forgery.token
+  // 2B-Pre-2k2: a custom credential header carries the forged token whole.
   return c.carrier.kind === 'authorization_bearer'
     ? `Bearer ${token}`
-    : `${c.carrier.name}=${token}`
+    : c.carrier.kind === 'cookie'
+      ? `${c.carrier.name}=${token}`
+      : token
 }
 
 /**

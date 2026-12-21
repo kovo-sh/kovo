@@ -247,7 +247,15 @@ export interface JwtOauthBypassCausalRequest extends LedgerCited {
   readonly carrier: WireJwtCarrier
   readonly forgery: WireJwtForgery
   readonly control: CitedNegControl<'authn'>
-  readonly effect: CitedEffect
+  readonly effect: CitedEffect | CitedPrivateLeafRead
+}
+/** 2B-Pre-2k2: the forged `probe`'s read of the host-issued `baseline`'s private leaf, no `withheld` arm served, cited. */
+interface CitedPrivateLeafRead {
+  readonly kind: 'baseline_private_leaf_read'
+  readonly baseline: ArmId
+  readonly probe: ArmId
+  readonly withheld: readonly ArmId[]
+  readonly otherWrites: readonly string[]
 }
 export interface MixedOpRaceCausalRequest extends LedgerCited {
   readonly family: 'mixed_op_race'
@@ -540,7 +548,16 @@ function settleSealed(
         carrier: req.carrier,
         forgery: req.forgery,
         control: { kind: req.control.kind, ctrl: cite.arm(req.control.ctrl) },
-        effect: effect(req.effect, cite),
+        effect:
+          req.effect.kind === 'baseline_private_leaf_read'
+            ? {
+                ...req.effect,
+                baseline: cite.arm(req.effect.baseline),
+                probe: cite.arm(req.effect.probe),
+                withheld: req.effect.withheld.map(id => cite.arm(id)),
+                otherWrites: cite.ids(req.effect.otherWrites),
+              }
+            : effect(req.effect, cite),
         premises: handoffs,
       }
       return tag(adaptJwtOauthBypass(e, p))

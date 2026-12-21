@@ -18,6 +18,7 @@ import {
   type VisibilityDenial,
 } from '../../kernel/index.ts'
 import { isReadReplayEffect, isRevocationScope, scopeArmIds } from './kis-causal-temporal.ts'
+import { isPrivateLeafReadEffect } from './kis-causal-jwt.ts'
 
 /** The causal kernel input as persisted (already plain data: no Map / Set / brand / symbol survives or is needed). */
 export type KisCausalProofInput = CausalProofRequest
@@ -551,10 +552,10 @@ function isFamilyBody(v: Record<string, unknown>): boolean {
     case 'jwt_oauth_bypass':
       return (
         isStr(v.probe) &&
-        isKinded(v.carrier, 'authorization_bearer', 'cookie') &&
+        isKinded(v.carrier, 'authorization_bearer', 'cookie', 'custom_header') &&
         isKinded(v.forgery, 'host_forged', 'model_supplied') &&
         isAnonControl(v.control) &&
-        isEffect(v.effect)
+        (isEffect(v.effect) || isPrivateLeafReadEffect(v.effect))
       )
     case 'missing_authentication':
       return isStr(v.probe) && isAnonReadControl(v.control) && isAnonMutation(v.mutation)
