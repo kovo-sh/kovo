@@ -15,7 +15,10 @@ const SCRIPT = resolve(import.meta.dirname, '../scripts/kovo-explore-sequences.m
 const dir = mkdtempSync(join(tmpdir(), 'kovo-explore-seq-'))
 after(() => rmSync(dir, { recursive: true, force: true }))
 
-async function run(t: TestContext, args: string[]): Promise<{ code: number | null; stderr: string }> {
+async function run(
+  t: TestContext,
+  args: string[],
+): Promise<{ code: number | null; stderr: string }> {
   const r = await spawnAsync(t, process.execPath, [SCRIPT, ...args], { cwd: dir, signal: t.signal })
   return { code: r.status, stderr: r.stderr }
 }
@@ -53,7 +56,12 @@ test('requests keep the --base-url path prefix', async t => {
 
 test('a protocol-relative or relative path is rejected as a spec error', async t => {
   for (const path of ['//elsewhere.invalid/x', 'items', 'http://elsewhere.invalid/x']) {
-    const r = await run(t, ['--spec', specFile('bad.json', path), '--base-url', 'http://127.0.0.1:9/'])
+    const r = await run(t, [
+      '--spec',
+      specFile('bad.json', path),
+      '--base-url',
+      'http://127.0.0.1:9/',
+    ])
     assert.equal(r.code, 2, `${path}: ${r.stderr}`)
     assert.match(r.stderr, /request\.path must start with a single '\/'/u)
   }

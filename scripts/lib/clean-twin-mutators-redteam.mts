@@ -239,7 +239,9 @@ function insertLedgerAt(s: FuzzSubject, pos: number, rec: Rec): MutationResult {
     // positional `ex-<n>` ref at or past `pos` one slot later so each role stays bound to the same exchange.
     const idLess = ledger.list.map((x, i) => x.exchangeId === undefined && i >= pos)
     const ledgerShifted = ledger.list.map((x, i) =>
-      idLess[i] === true && typeof x.seq === 'number' && x.seq >= seq ? { ...x, seq: x.seq + 1 } : x,
+      idLess[i] === true && typeof x.seq === 'number' && x.seq >= seq
+        ? { ...x, seq: x.seq + 1 }
+        : x,
     )
     const remapped = mapStrings(
       { ...shifted, causal: { ...(shifted.causal as Rec), ledger: [] } },
