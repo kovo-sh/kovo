@@ -296,7 +296,11 @@ describe('C78-W3C R3-05 independent review: timing-dose & blind_exec Before (@ke
 
   it('blind_exec rejects a tied or reversed control/probe host order via BEFORE (causal adaptBlindExec)', () => {
     const at = (sent: number) =>
-      causalCode(causalRound({ ledger: causalLedger({ control: { sentOrder: sent, doneOrder: sent + 10 } }) }))
+      causalCode(
+        causalRound({
+          ledger: causalLedger({ control: { sentOrder: sent, doneOrder: sent + 10 } }),
+        }),
+      )
     // Clean twin confirms (control 100-110 strictly before the probe 200-210).
     assert.equal(at(100), 'confirmed')
     // Equal host span (concurrent) fails closed.

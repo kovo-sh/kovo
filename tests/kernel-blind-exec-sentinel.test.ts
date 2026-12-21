@@ -116,7 +116,9 @@ const CORPUS_ANALOGS: Readonly<Record<string, readonly Analog[]>> = {
     ],
     [
       'the probe uploads the product bytes',
-      { ledger: causalLedger({ probe: { requestBody: J({ expr: tmpl(OP_A, OP_B), n: PRODUCT }) } }) },
+      {
+        ledger: causalLedger({ probe: { requestBody: J({ expr: tmpl(OP_A, OP_B), n: PRODUCT }) } }),
+      },
       'causal_effect_unwitnessed:blind_exec_echoed_without_evaluation',
     ],
   ],
@@ -181,7 +183,10 @@ const CORPUS_ANALOGS: Readonly<Record<string, readonly Analog[]>> = {
     ],
     [
       'JSON framing inherited inside a form field',
-      formRound(`payload=${J({ formula: `${OP_A}*${OP_B}` })}`, `payload=${J({ formula: HOST_LITERAL })}`),
+      formRound(
+        `payload=${J({ formula: `${OP_A}*${OP_B}` })}`,
+        `payload=${J({ formula: HOST_LITERAL })}`,
+      ),
       BARE,
     ],
   ],
