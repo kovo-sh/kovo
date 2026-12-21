@@ -4,7 +4,7 @@
  * One source of truth for the secret *shapes* Kovo scrubs (known token prefixes, JWTs, PEM private keys,
  * auth-scheme tokens, sensitive header names, signed-URL / secret query parameters, credential-named JSON
  * fields). Imported by the server redactor (`src/server/redact.ts`), the UI proof cards / clipboard /
- * fix-prompt (`src/components/run/views/finding-proof-model.ts`) and the report summary
+ * fix-prompt (`src/components/run/views/finding-redaction.ts`) and the report summary
  * (`src/report-summary.ts`). The zero-dependency CLI (`packages/cli/src/fix-prompt.mjs`) ships standalone
  * and mirrors these rules; `tests/redaction-parity.test.ts` pins all surfaces to the same adversarial vector.
  *

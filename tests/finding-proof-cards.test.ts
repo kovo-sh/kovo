@@ -8,8 +8,9 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
   buildFindingFixPrompt, classifyProofFamily, decideControlVariant, displayTitle, extractRateLimitProof, extractUploadPolicyProof, fmtTtl,
-  humanActor, humanizeCategory, isUnauthenticatedAccessProof, KOVO_MCP_CONFIG_SNIPPET, parseLooseJson, presentFinding, redactPromptText,
+  humanActor, humanizeCategory, isUnauthenticatedAccessProof, KOVO_MCP_CONFIG_SNIPPET, parseLooseJson, presentFinding,
 } from '../src/components/run/views/finding-proof-model.ts'
+import { redactPromptText } from '../src/components/run/views/finding-redaction.ts'
 import { createHostVerifiedExchangeWitness, evaluateXffRateLimitBypass, type XffRateLimitExchange } from '../src/server/kernel/oracles/xff-ratelimit-bypass.ts'
 
 const UP = 'https://upload-logs.dyad.sh'
