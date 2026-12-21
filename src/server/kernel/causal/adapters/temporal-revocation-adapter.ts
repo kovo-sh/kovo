@@ -279,8 +279,16 @@ function revocationGate(
   const effect = foldSealedOutcome(p.view, w.deniedAfter.ref)
   const refused =
     deniedOnWire(p, w.deniedAfter) || (access && outcomeAdmits(effect, 'not_found', 'credit'))
-  // An `empty_ok` revoke stands only on the served_then_denied obligations below (EFFECT_BEFORE_REPLAY).
-  if (revocationAck(p, e.revoke) === 'unserved' || !servedOk(p, w.servedBefore) || !refused)
+  // An `empty_ok` revoke stands only on the served_then_denied obligations below (EFFECT_BEFORE_REPLAY). Both effect
+  // arms are idempotent reads (legacy `revocationEffectWitnessed`): a write's replay is refused for its own reasons (a
+  // consumed / rotated token), never because the grant was revoked.
+  if (
+    revocationAck(p, e.revoke) === 'unserved' ||
+    !servedOk(p, w.servedBefore) ||
+    !refused ||
+    !decodedRead(p, w.servedBefore) ||
+    !decodedRead(p, w.deniedAfter)
+  )
     return revocationMiss('revocation_effect_unwitnessed')
   if (!access && effect.kind === 'denied' && effect.outcome.kind === 'forbidden')
     return revocationMiss('revocation_effect_authz_only')
@@ -384,6 +392,12 @@ function anonControlGate(
     return rel === 'before' || rel === 'after'
   })
   return placed ? null : revocationMiss('anon_control_straddles_revocation')
+}
+
+/** The arm's request decodes to an idempotent read operation (an undecoded request is no read; fail closed). */
+const decodedRead = (p: FactEvidenceProjection, arm: CustodyArm): boolean => {
+  const op = p.view.decodedOperation(arm.ref)
+  return op.ok && op.value.isReadOperation
 }
 
 const servedWrite = (p: FactEvidenceProjection, arm: CustodyArm): boolean => {
