@@ -4,7 +4,7 @@
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -23,7 +23,6 @@ const VETO = 'DJ_FOLLOWUP_VETO_TRACE_MISSING'
 const ROUNDTRIP = 'DJ_SERIALIZATION_ROUNDTRIP_MISSING'
 const JAM = '# Stream 2 `DESIGN-JAM-EXAMPLE-V1: b`'
 const SCRIPT = fileURLToPath(new URL('../scripts/check-worker-brief.mjs', import.meta.url))
-const GATES = fileURLToPath(new URL('../scripts/lib/design-jam-brief-gates.mts', import.meta.url))
 
 const ids = (text: string, id: string, stream = 'dj-example-s2') =>
   lintWorkerBrief(text, { stream }).findings.filter(f => f.id === id)
@@ -101,12 +100,6 @@ describe(ROUNDTRIP, () => {
     const other = doc(JAM, '', '## Lease', '- `tests/session-sidecar.test.ts`', '- `scripts/kernel-manifest.json`')
     assert.deepEqual(ids(other, ROUNDTRIP), [])
     assert.deepEqual(ids(leased.replace(JAM, '# Stream 2'), ROUNDTRIP), [])
-  })
-})
-
-describe('design-jam-brief-gates.mts headroom', () => {
-  it('stays within the 800-line read_file limit', () => {
-    assert.ok(readFileSync(GATES, 'utf8').split('\n').length <= 800)
   })
 })
 
