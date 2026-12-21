@@ -2,7 +2,7 @@
  * C17 Live Bootstrap Helpers — Phase-0 route/catalog/SDL merging, principal scope projection,
  * and shared `LiveRunGraph` / `LiveRunSession` contracts (split from `live-adapters.ts` to keep every module <= 500L).
  */
-import type { HttpMethod, RunCoverageOpenObligation } from '../../domain.ts'
+import { declaredParentTenantOf, type HttpMethod, type RunCoverageOpenObligation } from '../../domain.ts'
 import type { PostWorkerAdjudicator } from '../core/ports/post-worker-adjudicator.ts'
 import type { PersonaAuthManager } from '../boundary/auth/persona-auth.ts'
 import type { ScopedBrowser } from '../boundary/browser/scoped-browser.ts'
@@ -567,6 +567,12 @@ export function splitV9PrincipalScope(authPrincipals: readonly GridPersonaPrinci
   }
 }
 
+/** The persona's vault-attested parent tenant as a grid field; omitted when none is declared. */
+function parentTenantIdOf(p: ResolvedPersona): Pick<GridPrincipal, 'parentTenantId'> {
+  const parentTenantId = declaredParentTenantOf(p.parentTenantRef)
+  return parentTenantId ? { parentTenantId } : {}
+}
+
 export function projectV9Principals(personas: ReadonlyMap<string, ResolvedPersona>): {
   readonly principals: GridPrincipal[]
   readonly scopePolicy: ArmScopedPrincipalPolicy
@@ -585,6 +591,7 @@ export function projectV9Principals(personas: ReadonlyMap<string, ResolvedPerson
       privilegeTier: mapPrivilegeTier(p, cls.elevated, cls.multiTenant),
       authState: cls.revokedStale ? 'revoked' : 'active',
       multiTenant: cls.multiTenant,
+      ...parentTenantIdOf(p),
       ...v9PersonaOriginScope(p),
     }
   })

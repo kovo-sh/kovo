@@ -186,6 +186,7 @@ export function createProjectPersona(
         handle: input.handle,
         roleLabel: input.roleLabel,
         tenantRef: input.tenantRef ?? null,
+        parentTenantRef: input.parentTenantRef ?? null,
         privilege: input.privilege ?? null,
         originAllowlist: dedupedAllowlist,
         authKind: input.authKind,
@@ -365,6 +366,7 @@ export function updateProjectPersona(storage: Store, input: z.output<typeof upda
       updateProjectPersonaRow(storage, input.projectId, existing.id, {
         roleLabel: input.roleLabel,
         tenantRef: input.tenantRef !== undefined ? (input.tenantRef ?? null) : existing.tenantRef,
+        parentTenantRef: input.parentTenantRef !== undefined ? (input.parentTenantRef ?? null) : existing.parentTenantRef,
         privilege: input.privilege !== undefined ? (input.privilege ?? null) : existing.privilege,
         originAllowlist: dedupedAllowlist,
         authKind: input.authKind,
@@ -425,6 +427,7 @@ export interface CreateBrowserSessionPersonaInput {
   handle: string
   roleLabel: string
   tenantRef?: string | null
+  parentTenantRef?: string | null
   privilege?: PersonaPrivilege | null
   originAllowlist: string[]
   /** Either a raw Playwright storageState object/JSON string or a wrapped BrowserStorageBundle. */
@@ -452,6 +455,7 @@ export function createBrowserSessionPersona(
     handle: input.handle,
     roleLabel: input.roleLabel,
     ...(input.tenantRef !== undefined ? { tenantRef: input.tenantRef } : {}),
+    ...(input.parentTenantRef !== undefined ? { parentTenantRef: input.parentTenantRef } : {}),
     ...(input.privilege !== undefined ? { privilege: input.privilege } : {}),
     originAllowlist: scopedAllowlist,
     authKind: 'login',
@@ -471,6 +475,7 @@ export interface UpdateBrowserSessionPersonaInput {
   personaId: string
   roleLabel: string
   tenantRef?: string | null
+  parentTenantRef?: string | null
   privilege?: PersonaPrivilege | null
   originAllowlist: string[]
   /** Optional replacement Playwright storageState or BrowserStorageBundle; omit to keep existing. */
@@ -497,6 +502,7 @@ export function updateBrowserSessionPersona(
     personaId: input.personaId,
     roleLabel: input.roleLabel,
     ...(input.tenantRef !== undefined ? { tenantRef: input.tenantRef } : {}),
+    ...(input.parentTenantRef !== undefined ? { parentTenantRef: input.parentTenantRef } : {}),
     ...(input.privilege !== undefined ? { privilege: input.privilege } : {}),
     originAllowlist: scopedAllowlist,
     authKind: 'login',
@@ -603,6 +609,7 @@ export function resolveRunPersonas(storage: Store, projectId: string, approvedPe
           handle: row.handle,
           roleLabel: row.roleLabel,
           tenantRef: row.tenantRef ?? null,
+          parentTenantRef: row.parentTenantRef ?? null,
           privilege: row.privilege ?? null,
           originAllowlist: row.originAllowlist,
           authKind: row.authKind,
@@ -646,6 +653,7 @@ export function resolveRunPersonas(storage: Store, projectId: string, approvedPe
         handle: row.handle,
         roleLabel: row.roleLabel,
         tenantRef: row.tenantRef ?? null,
+        parentTenantRef: row.parentTenantRef ?? null,
         privilege: row.privilege ?? null,
         originAllowlist: row.originAllowlist,
         authKind: row.authKind,
@@ -675,6 +683,7 @@ export function resolveRunPersonas(storage: Store, projectId: string, approvedPe
       handle: row.handle,
       roleLabel: row.roleLabel,
       tenantRef: row.tenantRef ?? null,
+      parentTenantRef: row.parentTenantRef ?? null,
       privilege: row.privilege ?? null,
       originAllowlist: row.originAllowlist,
       authKind: row.authKind,

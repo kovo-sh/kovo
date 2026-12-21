@@ -337,6 +337,15 @@ export const personaTenantRefSchema = z
   .optional()
 
 /**
+ * The ONE normalization of an operator-declared parent tenant (`Persona.parentTenantRef`, host vault/seed config only):
+ * trimmed, blank = none. Both the live seam (`GridPrincipal.parentTenantId`) and the retest projection read through it,
+ * so a retest never sees a different ancestor than the confirmation did.
+ */
+export function declaredParentTenantOf(ref: string | null | undefined): string | null {
+  return ref?.trim() || null
+}
+
+/**
  * Operator-declared principal identifier of a static `cookie` persona (e.g. the user id behind an opaque session-cookie
  * jar that carries no JWT claims). Vault custody only: attested as the persona's prober identity solely while the vault
  * itself sends that persona's cookie jar; never read from a request, a probe input, or a cookie value.
@@ -405,6 +414,7 @@ export const createPersona = z
     handle: personaHandle,
     roleLabel: shortText,
     tenantRef: personaTenantRefSchema,
+    parentTenantRef: personaTenantRefSchema,
     privilege: personaPrivilegeSchema,
     lifecycle: personaLifecycleSchema,
     custody: personaCustodyPolicySchema,
@@ -460,6 +470,7 @@ export const updatePersona = z
     personaId: id,
     roleLabel: shortText,
     tenantRef: personaTenantRefSchema,
+    parentTenantRef: personaTenantRefSchema,
     privilege: personaPrivilegeSchema,
     lifecycle: personaLifecycleSchema,
     custody: personaCustodyPolicySchema,
@@ -486,6 +497,8 @@ export interface PublicPersona {
   handle: string
   roleLabel: string
   tenantRef?: string | null
+  /** Operator-declared parent tenant (an ancestor office of `tenantRef`); `null` / absent = none declared. */
+  parentTenantRef?: string | null
   privilege?: PersonaPrivilege | null
   originAllowlist: string[]
   authKind: PersonaAuthKind

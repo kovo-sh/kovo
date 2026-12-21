@@ -109,6 +109,7 @@ export const personas = sqliteTable('personas', {
   handle: text('handle').notNull(),
   roleLabel: text('role_label').notNull(),
   tenantRef: text('tenant_ref'),
+  parentTenantRef: text('parent_tenant_ref'),
   privilege: text('privilege').$type<PersonaPrivilege | null>(),
   originAllowlist: text('origin_allowlist', { mode: 'json' }).$type<string[]>().notNull(),
   authKind: text('auth_kind').$type<PersonaAuthKind>().notNull(),

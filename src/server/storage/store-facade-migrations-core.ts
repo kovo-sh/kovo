@@ -77,6 +77,7 @@ const CORE_SCHEMA_DDL = `
           handle TEXT NOT NULL,
           role_label TEXT NOT NULL,
           tenant_ref TEXT,
+          parent_tenant_ref TEXT,
           privilege TEXT,
           origin_allowlist TEXT NOT NULL,
           auth_kind TEXT NOT NULL,

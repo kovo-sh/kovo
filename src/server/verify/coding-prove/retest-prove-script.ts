@@ -229,7 +229,8 @@ function roleBindingDrift(
       !p ||
       p.tenant !== bound.tenant ||
       p.role !== bound.role ||
-      p.authenticated !== bound.authenticated
+      p.authenticated !== bound.authenticated ||
+      (p.parentTenant ?? null) !== (bound.parentTenant ?? null) // reparenting is drift
     ) {
       return bound.id
     }
