@@ -44,8 +44,6 @@ export function bindLabDbSnapshotPort(args: LabDbSnapshotBindingArgs): DbSnapsho
   let resolving: Promise<Resolved> | null = null
   const resolve = (signal: AbortSignal): Promise<Resolved> => {
     resolving ??= (async () => {
-      const plants: Resolved['plants'][number][] = []
-      const skipped: string[] = []
       // Every PostgreSQL server's sibling databases too (an app schema outside `POSTGRES_DB`); a server whose
       // databases cannot all be read is a failed discovery, so a table there can never hide an ambiguous match.
       const expanded = await expandPostgresSiblingDatabases(
@@ -54,18 +52,24 @@ export function bindLabDbSnapshotPort(args: LabDbSnapshotBindingArgs): DbSnapsho
         signal,
       )
       if (expanded.gaps.length > 0) throw new Error(expanded.gaps.join('; '))
-      for (const conn of expanded.conns) {
-        const plant = createDbPlant(conn, args.exec)
-        try {
-          const graph = await plant.introspect(signal)
-          plants.push({ plant, tables: new Set(graph.tables.keys()) })
-        } catch (err) {
-          // A candidate that is no database (or not this engine) holds no target table: never a capture source.
-          signal.throwIfAborted()
-          skipped.push(`${conn.engine}: ${errText(err)}`)
-        }
+      // Every candidate introspected in parallel; the verified / skipped order stays the discovery order.
+      const outcomes = await Promise.all(
+        expanded.conns.map(async conn => {
+          const plant = createDbPlant(conn, args.exec)
+          try {
+            const graph = await plant.introspect(signal)
+            return { kind: 'verified', plant, tables: new Set(graph.tables.keys()) } as const
+          } catch (err) {
+            // A candidate that is no database (or not this engine) holds no target table: never a capture source.
+            signal.throwIfAborted()
+            return { kind: 'skipped', why: `${conn.engine}: ${errText(err)}` } as const
+          }
+        }),
+      )
+      return {
+        plants: outcomes.flatMap(o => (o.kind === 'verified' ? [o] : [])),
+        skipped: outcomes.flatMap(o => (o.kind === 'skipped' ? [o.why] : [])),
       }
-      return { plants, skipped }
     })().catch((err: unknown) => {
       resolving = null
       throw err
@@ -114,6 +118,7 @@ export function bindLabDbSnapshotPort(args: LabDbSnapshotBindingArgs): DbSnapsho
       try {
         resolved = await resolve(signal)
       } catch (err) {
+        if (signal.aborted) return all(`locate_aborted: lab_db_discovery: ${errText(err)}`)
         return all(`lab_db_discovery_failed: ${errText(err)}`)
       }
       if (resolved.plants.length === 0)
@@ -130,7 +135,9 @@ export function bindLabDbSnapshotPort(args: LabDbSnapshotBindingArgs): DbSnapsho
           signal,
         )
       } catch (err) {
-        // A read failure leaves no location provable (fail closed), naming the failure.
+        // A read failure leaves no location provable (fail closed), naming the failure; an aborted read (the
+        // settlement clock) is named as such, still arming nothing.
+        if (signal.aborted) return all(`locate_aborted: ${errText(err)}`)
         return all(`lab_db_locate_failed: ${errText(err)}`)
       }
     },

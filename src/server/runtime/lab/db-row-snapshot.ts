@@ -367,66 +367,116 @@ export function canaryTokenOf(plaintext: string): string | null {
 /** One located row's verdict for the canary's owner: `owned` live, or not (a copy / foreign row never narrows). */
 type CanaryHitVerdict = { readonly owned: boolean; readonly cellsHolding: number }
 
-/** Every row of one database holding `token` (containment over single-key tables, exact over the rest). */
-async function hitsIn(
+/** One single-key row a batched containment scan matched: its FK edges, marker cells and the tokens they hold. */
+interface ScannedRow {
+  readonly ref: DbRowRef
+  readonly edges: Hit<CanaryHitVerdict>['edges']
+  readonly markers: readonly (string | null)[]
+  /**
+   * The scanned tokens its marker cells hold (`null`: the engine matched the row yet no token reads back in its cells,
+   * so it is attributed to EVERY token: never dropped from a canary's located set).
+   */
+  readonly holds: ReadonlySet<string> | null
+}
+
+/** One database's batched scan over every round token (`resolution`: resolved only when a keyed row matched). */
+interface PlantScan {
+  readonly rows: readonly ScannedRow[]
+  /** Per scanned token (by index), the tables of its composite-key rows (never keyed, so never the one row). */
+  readonly unkeyed: readonly (readonly string[])[]
+  readonly resolution: LiveOwnershipResolution | null
+}
+
+/**
+ * Every row of one database holding any of `tokens` (containment over single-key tables, exact over the rest), in ONE
+ * batched containment read plus ONE batched composite-key read for all tokens. A database no token sits in resolves no
+ * live owner plane; otherwise the plane is resolved once and every matched row is read in ONE batched select.
+ */
+async function scanPlant(
   plant: DbPlant,
-  resolution: LiveOwnershipResolution,
-  canary: DbCanary,
-  token: string,
+  tokens: readonly [string, ...string[]],
+  ownershipContext: DbSnapshotOwnershipContext,
   signal: AbortSignal,
-): Promise<{ readonly hits: Hit<CanaryHitVerdict>[]; readonly unkeyed: string[] }> {
-  const graph = resolution.graph
+): Promise<PlantScan> {
+  const graph = await plant.introspect(signal)
   const tables = [...graph.tables.keys()].filter(t => markerColumns(graph, t).length > 0)
   const single = tables.filter(t => singlePkOf(graph, t) !== null)
   const multi = tables.filter(t => singlePkOf(graph, t) === null)
-  const found =
+  const [found, keyed] = await Promise.all([
     single.length === 0
       ? []
-      : await plant.lookupContainingKeys(
-          single.map(table => ({ table, columns: markerColumns(graph, table), values: [token] })),
+      : plant.lookupContainingKeys(
+          single.map(table => ({ table, columns: markerColumns(graph, table), values: tokens })),
           signal,
-        )
+        ),
+    multi.length === 0 ? [] : lookupMultiColumnKeyRows(plant, graph, multi, tokens, signal),
+  ])
   const refs: DbRowRef[] = single.flatMap((table, i) => {
     const o = found[i]
     if (o === undefined || o.kind === 'refused') throw new Error(`canary locate: ${table} refused`)
     return o.keys.map(pk => ({ table, pk }))
   })
-  // A composite-key table holding the canary is still a located row: never keyed, so never the one row.
-  const keyed =
-    multi.length === 0 ? [[]] : await lookupMultiColumnKeyRows(plant, graph, multi, [token], signal)
-  const unkeyed = (keyed[0] ?? []).map(h => (h.kind === 'keyed' ? h.ref.table : h.table))
+  const unkeyed = tokens.map((_, i) =>
+    (keyed[i] ?? []).map(h => (h.kind === 'keyed' ? h.ref.table : h.table)),
+  )
+  if (refs.length === 0) return { rows: [], unkeyed, resolution: null }
+  const resolution = await resolveLiveRowOwnership(plant, ownershipContext.personas, signal)
+  const specs = refs.map(ref => {
+    const t = graph.tables.get(ref.table)!
+    const markers = markerColumns(graph, ref.table)
+    const [first, ...rest] = [...new Set([...markers, ...t.foreignKeys.map(f => f.column)])]
+    if (first === undefined) throw new Error(`canary locate: ${ref.table} has no marker column`)
+    const columns: [string, ...string[]] = [first, ...rest]
+    return { ref, t, markers, columns, keyColumn: singlePkOf(graph, ref.table)! }
+  })
+  const outs = await plant.selectRows(
+    specs.map(s => ({ table: s.ref.table, keyColumn: s.keyColumn, key: s.ref.pk, columns: s.columns })),
+    signal,
+  )
+  const rows = specs.map((s, i): ScannedRow => {
+    const out = outs[i]
+    if (out === undefined || out.kind === 'refused' || out.rows.length !== 1)
+      throw new Error(`canary locate: ${s.ref.table} row unreadable`)
+    const cells = new Map(s.columns.map((c, k) => [c, out.rows[0]![k] ?? null] as const))
+    const markers = s.markers.map(c => cells.get(c) ?? null)
+    const held = tokens.filter(token => markers.some(v => (v ?? '').includes(token)))
+    return {
+      ref: s.ref,
+      edges: fkEdgesOf(graph, s.t, cells),
+      markers,
+      holds: held.length === 0 ? null : new Set(held),
+    }
+  })
+  return { rows, unkeyed, resolution }
+}
+
+/** One database's located rows holding the token scanned at `at`, each judged for `canary`'s owner on the live plane. */
+function hitsIn(
+  scan: PlantScan,
+  canary: DbCanary,
+  token: string,
+  at: number,
+): { readonly hits: Hit<CanaryHitVerdict>[]; readonly unkeyed: readonly string[] } {
+  const unkeyed = scan.unkeyed[at] ?? []
+  const resolution = scan.resolution
+  if (resolution === null) return { hits: [], unkeyed }
   const owner = resolution.personas.find(p => p.handle === canary.owner)
   const anchors = owner === undefined ? undefined : resolution.anchorsOf.get(owner.handle)
-  const hits: Hit<CanaryHitVerdict>[] = []
-  for (const ref of refs) {
-    const t = graph.tables.get(ref.table)!
-    const columns = [
-      ...new Set([...markerColumns(graph, ref.table), ...t.foreignKeys.map(f => f.column)]),
-    ]
-    const keyColumn = singlePkOf(graph, ref.table)!
-    const [first, ...rest] = columns
-    if (first === undefined) continue
-    const [out] = await plant.selectRows(
-      [{ table: ref.table, keyColumn, key: ref.pk, columns: [first, ...rest] }],
-      signal,
-    )
-    if (out === undefined || out.kind === 'refused' || out.rows.length !== 1)
-      throw new Error(`canary locate: ${ref.table} row unreadable`)
-    const cells = new Map(columns.map((c, k) => [c, out.rows[0]![k] ?? null] as const))
-    const edges = fkEdgesOf(graph, t, cells)
-    const cellsHolding = markerColumns(graph, ref.table).filter(c =>
-      (cells.get(c) ?? '').includes(token),
-    ).length
-    const owned = anchors !== undefined && ownership(ref, edges, anchors).kind === 'owned'
-    hits.push({ ref, edges, verdict: { owned, cellsHolding } })
-  }
+  const hits = scan.rows.flatMap((r): Hit<CanaryHitVerdict>[] => {
+    if (r.holds !== null && !r.holds.has(token)) return []
+    const cellsHolding = r.markers.filter(v => (v ?? '').includes(token)).length
+    const owned = anchors !== undefined && ownership(r.ref, r.edges, anchors).kind === 'owned'
+    return [{ ref: r.ref, edges: r.edges, verdict: { owned, cellsHolding } }]
+  })
   return { hits, unkeyed }
 }
 
 /**
  * Locate each canary's ONE row across every reachable database (module doc): the row holding the canary's kernel token
  * in exactly one cell, DB-wide unique, or the FK-dominant root of an all-owned set (`requestVerdict`: a foreign copy
- * refuses `row_ambiguous`). Rows in several databases are ambiguous. Throws on a read failure (the port refuses).
+ * refuses `row_ambiguous`). Rows in several databases are ambiguous. Every database is scanned once for ALL tokens
+ * (`scanPlant`, in parallel), so every token is still searched across every text / JSON column of every table of every
+ * reachable database. Throws on a read failure (the port refuses).
  */
 export async function locateDbCanaries(
   plants: readonly DbPlant[],
@@ -434,20 +484,27 @@ export async function locateDbCanaries(
   ownershipContext: DbSnapshotOwnershipContext,
   signal: AbortSignal,
 ): Promise<CanaryLocation[]> {
-  const resolutions: LiveOwnershipResolution[] = []
-  for (const plant of plants)
-    resolutions.push(await resolveLiveRowOwnership(plant, ownershipContext.personas, signal))
+  const tokenOf = canaries.map(c => canaryTokenOf(c.plaintext))
+  const [first, ...rest] = new Set(tokenOf.flatMap(t => (t === null ? [] : [t])))
+  const tokens: readonly string[] = first === undefined ? [] : [first, ...rest]
+  const indexOf = new Map(tokens.map((t, i) => [t, i] as const))
+  const scans =
+    first === undefined
+      ? []
+      : await Promise.all(
+          plants.map(p => scanPlant(p, [first, ...rest], ownershipContext, signal)),
+        )
   const out: CanaryLocation[] = []
-  for (const canary of canaries) {
-    const token = canaryTokenOf(canary.plaintext)
+  for (const [c, canary] of canaries.entries()) {
+    const token = tokenOf[c] ?? null
     if (token === null) {
       out.push({ kind: 'refused', reason: 'row_absent' })
       continue
     }
-    const perDb: { hits: Hit<CanaryHitVerdict>[]; unkeyed: string[] }[] = []
-    for (const [i, plant] of plants.entries())
-      perDb.push(await hitsIn(plant, resolutions[i]!, canary, token, signal))
-    const holding = perDb.filter(d => d.hits.length + d.unkeyed.length > 0)
+    const at = indexOf.get(token)!
+    const holding = scans
+      .map(scan => hitsIn(scan, canary, token, at))
+      .filter(d => d.hits.length + d.unkeyed.length > 0)
     if (holding.length > 1) {
       out.push({ kind: 'refused', reason: 'row_ambiguous' })
       continue

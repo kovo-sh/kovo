@@ -54,6 +54,7 @@ import {
   boundSnapshotPort,
   buildLiveDbBracketScope,
   exchangesBetween,
+  filterCanariesInResponse,
   hopRequestValues,
   hopSmallIntAddresses,
   locatedTargetsOf,
@@ -91,6 +92,13 @@ interface ReadBracketState {
 }
 
 const READ_BRACKETS = new WeakMap<RoundState, ReadBracketState>()
+
+/**
+ * The canaries a G5b replay already located for its own probe (`replayBracketedDbRowRead`), handed to the pre-window
+ * the replay's dispatch opens so the round locates once: consumed by the first eligible pre-window, and always deleted
+ * when the replay's dispatch returns.
+ */
+const REPLAY_LOCATED = new WeakMap<RoundState, readonly LocatedTarget[]>()
 
 /** The settlement of a round's read bracket: none opened, a named host producer miss, or the kernel's verdict. */
 export type DbRowReadSettleOutcome =
@@ -214,6 +222,18 @@ async function captureRead(
   return fact
 }
 
+/** The pre-window's located canaries: the replay's own locate when one is pending (consumed once), else a fresh one. */
+async function preWindowLocated(
+  core: ProveHostCore,
+  state: RoundState,
+  signal: AbortSignal,
+): Promise<readonly LocatedTarget[]> {
+  const replayed = REPLAY_LOCATED.get(state)
+  if (replayed === undefined) return locatedTargetsOf(core, state, signal, { kind: 'every_round' })
+  REPLAY_LOCATED.delete(state)
+  return replayed
+}
+
 /**
  * Bracket a `read` round's probe hop (module doc): `sPre`, the round's own pre-probe arms (`arms`), the probe's
  * anonymous replay and its third-tenant peer replay (each adopted when an arm already sent that demand). Any other hop,
@@ -235,7 +255,7 @@ export async function bracketDbRowReadPreWindow(
     !READ_BRACKETS.has(state) &&
     intent.kind === 'tenancy' &&
     intent.mode === 'read'
-  const located = eligible ? await locatedTargetsOf(core, state, signal) : []
+  const located = eligible ? await preWindowLocated(core, state, signal) : []
   const hit = readTargetOf(located, hop)
   // Located rows the probe names none (or several) of exactly: never bracketed, and the miss is named.
   if (located.length > 0 && hit === null) core.onCounter?.('coding_prove.db_row_read.unaddressed')
@@ -499,10 +519,20 @@ export async function replayBracketedDbRowRead(
     resolvedBody: undefined,
     resolvedWireBody: undefined,
   }
-  // Nothing is re-sent unless the probe addresses exactly one located row of another principal (the bracket's own bar).
-  const located = await locatedTargetsOf(core, state, effectiveRoundSignal(state.signal))
-  if (readTargetOf(located, hop) === null) {
+  // Nothing is re-sent unless the probe addresses exactly one located row of another principal (the bracket's own bar)
+  // whose canary the served probe disclosed (the kernel judges the replay's response for that canary): a probe that
+  // disclosed no round canary locates nothing at all.
+  const located = await locatedTargetsOf(core, state, effectiveRoundSignal(state.signal), {
+    kind: 'when_disclosed_by',
+    probe,
+  })
+  const target = readTargetOf(located, hop)
+  if (target === null) {
     core.onCounter?.('coding_prove.db_row_read.replay.unaddressed')
+    return { kind: 'not_applicable' }
+  }
+  if (!filterCanariesInResponse([target], probe).has(target.plaintext)) {
+    core.onCounter?.('coding_prove.db_row_read.replay.target_undisclosed')
     return { kind: 'not_applicable' }
   }
   const onCounter: CounterSink = (name, delta) => core.onCounter?.(name, delta)
@@ -515,11 +545,13 @@ export async function replayBracketedDbRowRead(
     demandKey: `${probe.actorPersona}\0${probe.method}\0${url.href}`,
   }
   const dispatch = hostPreProbeArmDispatch(core, state, 'round')
+  // The replay's pre-window reuses this locate (one locate per replay), never a stale one past this dispatch.
+  REPLAY_LOCATED.set(state, located)
   const [sent] = await runArmSandwich(
     state.exchanges,
     { intent, arms: [replay], onCounter },
     dispatch,
-  )
+  ).finally(() => REPLAY_LOCATED.delete(state))
   if (sent?.kind === 'dispatched') core.onCounter?.('coding_prove.db_row_read.replay.sent')
   // A bracket that opened settles fail closed even when the replay itself failed (`db_read_probe_unbracketed`).
   const b = READ_BRACKETS.get(state)

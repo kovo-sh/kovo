@@ -30,11 +30,12 @@ import {
   type CustodyArm,
   type FactEvidenceProjection,
 } from '../../kernel/support/typed-outcome.ts'
-import type {
-  DbRowRead,
-  DbRowTarget,
-  DbSnapshotOwnershipContext,
-  DbSnapshotReadOutcome,
+import {
+  canaryTokenOf,
+  type DbRowRead,
+  type DbRowTarget,
+  type DbSnapshotOwnershipContext,
+  type DbSnapshotReadOutcome,
 } from '../../runtime/lab/db-row-snapshot.ts'
 import { proberIdentityPortOf } from '../fact-log-prober-identity.ts'
 import { canonicalPersonaId } from './persona-aliases.ts'
@@ -205,15 +206,51 @@ export interface LocatedTarget {
   readonly plaintext: string
 }
 
+/**
+ * The plaintexts of `canaries` whose kernel token (`canaryTokenOf`) `probe` disclosed: in its response body or any
+ * response header value (a plaintext with no whole token is never disclosed: the kernel never reads it as a canary).
+ */
+export function filterCanariesInResponse(
+  canaries: readonly { readonly plaintext: string }[],
+  probe: Pick<RecordedProveExchange, 'responseBody' | 'responseHeaders'>,
+): ReadonlySet<string> {
+  const headerValues = Object.values(probe.responseHeaders)
+  const disclosed = new Set<string>()
+  for (const { plaintext } of canaries) {
+    const token = canaryTokenOf(plaintext)
+    if (token === null) continue
+    if (probe.responseBody.includes(token) || headerValues.some(v => v.includes(token)))
+      disclosed.add(plaintext)
+  }
+  return disclosed
+}
+
+/**
+ * Which rounds locate their canaries: `every_round`, or `when_disclosed_by` a recorded exchange (a replayed read): no
+ * round canary in its response locates nothing (no DB read), else every round canary is located as `every_round` (the
+ * live scope and the probe's addressing judge always see every located row, never only the disclosed ones).
+ */
+export type CanaryLocateGate =
+  | { readonly kind: 'every_round' }
+  | {
+      readonly kind: 'when_disclosed_by'
+      readonly probe: Pick<RecordedProveExchange, 'responseBody' | 'responseHeaders'>
+    }
+
 /** The round's canaries located through the bound port (module doc); empty without a bound port. */
 export async function locatedTargetsOf(
   core: ProveHostCore,
   state: RoundState,
   signal: AbortSignal,
+  gate: CanaryLocateGate,
 ): Promise<LocatedTarget[]> {
   const port = boundSnapshotPort(core)
   const canaries = roundCanariesOf(core, state)
   if (port === null || canaries.length === 0) return []
+  if (gate.kind === 'when_disclosed_by' && filterCanariesInResponse(canaries, gate.probe).size === 0) {
+    core.onCounter?.('coding_prove.db_canary_locate.undisclosed')
+    return []
+  }
   const ownership: DbSnapshotOwnershipContext = { personas: roundLabPersonasOf(core) }
   const locs = await port.locate(
     canaries.map(c => ({ owner: c.owner.id, plaintext: c.plaintext })),
