@@ -439,42 +439,48 @@ describe('browser_exec authorized_stored_write: writer distinctness reads the se
   })
 })
 
-/** R3-05 P0 e8df76ae8b corpus pin: each sealer request replays through the kernel facade from its persisted JSON. */
-describe('R3-05: r305-pre3k3-persona-unbound-writer-cad0d1db9b39-fp corpus sealer pins', () => {
-  const CASE = 'r305-pre3k3-persona-unbound-writer-cad0d1db9b39-fp'
-  const corpus = JSON.parse(
-    readFileSync(new URL(`./parity/corpus/${CASE}.json`, import.meta.url), 'utf8'),
-  ) as {
-    readonly id: string
-    readonly side: string
-    readonly expected: { readonly confirmed: boolean }
-    readonly covers: { readonly files: readonly string[] }
-    readonly causalSealerPins: readonly {
+/** R3-05 P0 e8df76ae8b corpus pins: each sealer request replays through the kernel facade from its persisted JSON. */
+for (const CASE of [
+  'r305-pre3k3-persona-unbound-writer-cad0d1db9b39-fp',
+  // Independent review near-misses: a persona contradiction riding a non-vault atom, one handle, an ablated hop.
+  'r305-pre3k3-persona-nonvault-atom-writer-fp',
+])
+  describe(`R3-05: ${CASE} corpus sealer pins`, () => {
+    const corpus = JSON.parse(
+      readFileSync(new URL(`./parity/corpus/${CASE}.json`, import.meta.url), 'utf8'),
+    ) as {
       readonly id: string
-      readonly side: 'tp' | 'fp'
-      readonly request: CausalProofRequest
-      readonly expected: {
-        readonly confirmed: boolean
-        readonly rejectCode?: CausalRejectCode
-        readonly reason?: string
-      }
-    }[]
-  }
-  test('the case is a rejecting FP pin covering the browser_sink effect', () => {
-    assert.equal(corpus.id, CASE)
-    assert.equal(corpus.side, 'fp')
-    assert.equal(corpus.expected.confirmed, false)
-    assert.ok(
-      corpus.covers.files.includes('src/server/kernel/causal/effects/browser-sink-effect.ts'),
-    )
-    assert.ok(corpus.causalSealerPins.some(p => p.side === 'fp'))
-    assert.ok(corpus.causalSealerPins.some(p => p.side === 'tp'))
-  })
-  for (const pin of corpus.causalSealerPins)
-    test(`${pin.side} ${pin.id}`, () => {
-      const r = kernel.evaluateCausalProof(pin.request)
-      assert.equal(r.ok, pin.expected.confirmed, JSON.stringify(r))
-      if (pin.expected.rejectCode !== undefined && pin.expected.reason !== undefined)
-        rejected(r, pin.expected.rejectCode, pin.expected.reason)
+      readonly side: string
+      readonly expected: { readonly confirmed: boolean }
+      readonly covers: { readonly files: readonly string[] }
+      readonly causalSealerPins: readonly {
+        readonly id: string
+        readonly side: 'tp' | 'fp'
+        readonly request: CausalProofRequest
+        readonly expected: {
+          readonly confirmed: boolean
+          readonly rejectCode?: CausalRejectCode
+          readonly reason?: string
+        }
+      }[]
+    }
+    test('the case is a rejecting FP pin covering the browser_sink effect', () => {
+      assert.equal(corpus.id, CASE)
+      assert.equal(corpus.side, 'fp')
+      assert.equal(corpus.expected.confirmed, false)
+      assert.ok(
+        corpus.covers.files.includes('src/server/kernel/causal/effects/browser-sink-effect.ts'),
+      )
+      assert.ok(corpus.causalSealerPins.some(p => p.side === 'fp'))
+      assert.ok(corpus.causalSealerPins.some(p => p.side === 'tp'))
     })
-})
+    for (const pin of corpus.causalSealerPins)
+      test(`${pin.side} ${pin.id}`, () => {
+        const r = kernel.evaluateCausalProof(pin.request)
+        assert.equal(r.ok, pin.expected.confirmed, JSON.stringify(r))
+        if (pin.expected.rejectCode !== undefined && pin.expected.reason !== undefined)
+          rejected(r, pin.expected.rejectCode, pin.expected.reason)
+        else if (pin.expected.rejectCode !== undefined && !r.ok)
+          assert.equal(r.rejectCode, pin.expected.rejectCode, JSON.stringify(r))
+      })
+  })
