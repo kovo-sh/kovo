@@ -67,7 +67,11 @@ test('forwarder is bound before the primary launch and $ref(origin:primary) reac
   let listeningAtLaunch = false
   const docker: DockerRunner = async args => {
     if (args.includes('{{json .Config.OnBuild}}')) return 'null\n' // ONBUILD veto: local base, no triggers
-    if (args[0] === 'run' && launchArgs === undefined && !args.includes('dev.kovo.role=net-sinkhole')) {
+    if (
+      args[0] === 'run' &&
+      launchArgs === undefined &&
+      !args.includes('dev.kovo.role=net-sinkhole')
+    ) {
       launchArgs = args
       const origin = new URL(envArg(args, 'APP_URL') ?? 'http://invalid:1')
       listeningAtLaunch = await tcpAccepts(Number(origin.port))

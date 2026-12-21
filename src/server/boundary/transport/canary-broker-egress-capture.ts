@@ -69,12 +69,22 @@ export function watchedRunSecretHits(
   runId: string,
   observed: readonly string[],
 ): Array<{ secretKind: WatchedRunSecret['secretKind']; secretSha256: string }> {
-  const hits = new Map<string, { secretKind: WatchedRunSecret['secretKind']; secretSha256: string }>()
+  const hits = new Map<
+    string,
+    { secretKind: WatchedRunSecret['secretKind']; secretSha256: string }
+  >()
   for (const { runId: owner, secret } of WATCHED_SECRET_REGISTRATIONS) {
-    if (owner !== runId || secret.value === '' || !observed.some(text => text.includes(secret.value)))
+    if (
+      owner !== runId ||
+      secret.value === '' ||
+      !observed.some(text => text.includes(secret.value))
+    )
       continue
     const secretSha256 = sha256Hex(secret.value)
-    hits.set(`${secret.secretKind}\u0000${secretSha256}`, { secretKind: secret.secretKind, secretSha256 })
+    hits.set(`${secret.secretKind}\u0000${secretSha256}`, {
+      secretKind: secret.secretKind,
+      secretSha256,
+    })
   }
   return [...hits.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, hit]) => hit)
 }

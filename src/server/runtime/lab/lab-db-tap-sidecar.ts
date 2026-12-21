@@ -20,12 +20,12 @@
  * plus the supervisor's owner labels (reaped with the run).
  */
 import { createHash } from 'node:crypto'
-import { Server } from 'node:net'
+import { chmodSync } from 'node:fs'
 import type { Socket } from 'node:net'
 import { join } from 'node:path'
 import { watchedRunSecretHits } from '../../boundary/transport/canary-broker-egress-capture.ts'
 import { RunScope } from '../../core/fx/run-scope.ts'
-import { listenLabSensorSocket } from './lab-external-sidecar.ts'
+import { listenDisposableStream } from '../disposable-handles.ts'
 import { labOwnerLabelArgs } from './lab-proxy-container-args.ts'
 import type { LabDatabaseKind } from './lab-proxy-container-args.ts'
 import { attestLabNetworkPeer } from './lab-proxy-egress-sink.ts'
@@ -118,7 +118,7 @@ export const LAB_DB_TAP_SCRIPT = [
   "  const dead=()=>{if(tapOk){tapOk=false;tap.emit('drain')}}",
   "  tap.on('error',dead);tap.on('close',dead)",
   '  const frame=(dir,b)=>{const h=Buffer.alloc(5);h[0]=dir;h.writeUInt32BE(b.length,1);tap.write(h);return tap.write(b)}',
-  '  const tee=(src,dst,dir)=>src.on(\'data\',b=>{let waits=0;const done=()=>{if(--waits===0)src.resume()}',
+  "  const tee=(src,dst,dir)=>src.on('data',b=>{let waits=0;const done=()=>{if(--waits===0)src.resume()}",
   "    if(!dst.write(b)){waits++;dst.once('drain',done)}",
   "    if(tapOk&&!frame(dir,b)){waits++;tap.once('drain',done)}",
   '    if(waits>0)src.pause()})',
@@ -178,7 +178,9 @@ async function startDbTapHost(input: DbTapHostInput): Promise<{ close(): Promise
         const dir = head.readUInt8(0)
         const len = head.readUInt32BE(1)
         if (queue.length < TAP_FRAME_HEADER_BYTES + len) return
-        const body = Buffer.from(queue.take(TAP_FRAME_HEADER_BYTES + len).subarray(TAP_FRAME_HEADER_BYTES))
+        const body = Buffer.from(
+          queue.take(TAP_FRAME_HEADER_BYTES + len).subarray(TAP_FRAME_HEADER_BYTES),
+        )
         if (dir === TAP_DIR_END) {
           ended = true
           seal(decoder.end(true))
@@ -186,7 +188,13 @@ async function startDbTapHost(input: DbTapHostInput): Promise<{ close(): Promise
           seal(decoder.push(dir === TAP_DIR_CLIENT ? 'client' : 'server', body))
         } else {
           ended = true
-          seal([{ protocol: input.protocol, kind: 'decode_failed', detail: `tap frame direction ${dir}` }])
+          seal([
+            {
+              protocol: input.protocol,
+              kind: 'decode_failed',
+              detail: `tap frame direction ${dir}`,
+            },
+          ])
           socket.destroy()
         }
       }
@@ -205,22 +213,29 @@ async function startDbTapHost(input: DbTapHostInput): Promise<{ close(): Promise
       const pre = queue.take(TAP_PREAMBLE_BYTES)
       peerIp = `${pre[0]}.${pre[1]}.${pre[2]}.${pre[3]}`
       socket.pause()
-      void attestLabNetworkPeer(input.docker, { runId: input.runId, networkName: input.networkName, peerIp })
+      void attestLabNetworkPeer(input.docker, {
+        runId: input.runId,
+        networkName: input.networkName,
+        peerIp,
+      })
         .then(attestation => {
           peer = attestation
           drain()
           settleEnd()
           socket.resume()
         })
-        .catch((err: unknown) => socket.destroy(err instanceof Error ? err : new Error(String(err))))
+        .catch((err: unknown) =>
+          socket.destroy(err instanceof Error ? err : new Error(String(err))),
+        )
     })
     socket.on('end', () => {
       hostEnded = true
       settleEnd()
     })
   }
-  const server = new Server(handle)
-  await listenLabSensorSocket(scope, server, input.socketPath)
+  await listenDisposableStream(scope, handle, { socketPath: input.socketPath })
+  // The 0700 proxy handshake dir already confines the inode: 0666 lets the tap's foreign uid dial it.
+  chmodSync(input.socketPath, 0o666)
   return { close: () => scope.dispose() }
 }
 
@@ -273,15 +288,24 @@ export type LabDbTapPlan =
   | { readonly kind: 'tapped'; readonly protocol: DbTapProtocol }
   | {
       readonly kind: 'untapped'
-      readonly reason: 'primary_service' | 'not_a_database' | 'no_network_wire' | 'sensors_not_armed'
+      readonly reason:
+        | 'primary_service'
+        | 'not_a_database'
+        | 'no_network_wire'
+        | 'sensors_not_armed'
     }
 
 /** Whether a launched service is tapped: every non-primary network database is; the primary app never is. */
-export function planLabDbTap(input: { kind: LabDatabaseKind | null; isPrimary: boolean }): LabDbTapPlan {
+export function planLabDbTap(input: {
+  kind: LabDatabaseKind | null
+  isPrimary: boolean
+}): LabDbTapPlan {
   if (input.isPrimary) return { kind: 'untapped', reason: 'primary_service' }
   if (input.kind === null) return { kind: 'untapped', reason: 'not_a_database' }
   const protocol = tapProtocolOf(input.kind)
-  return protocol === null ? { kind: 'untapped', reason: 'no_network_wire' } : { kind: 'tapped', protocol }
+  return protocol === null
+    ? { kind: 'untapped', reason: 'no_network_wire' }
+    : { kind: 'tapped', protocol }
 }
 
 /**
@@ -309,7 +333,10 @@ export async function startLabDbTap(
   },
 ): Promise<LabDbTap> {
   const image = assertSafeLabImageReference(input.image, 'kovo-db-tap')
-  const suffix = createHash('sha256').update(`${input.runId}:${input.upstreamContainer}`).digest('hex').slice(0, 12)
+  const suffix = createHash('sha256')
+    .update(`${input.runId}:${input.upstreamContainer}`)
+    .digest('hex')
+    .slice(0, 12)
   const containerName = `kovo-lab-dbtap-${suffix}`
   // As short as `proxy.sock`: the proxy handshake dir may sit under a long `TMPDIR` (`sun_path` is 108 bytes).
   const socketFile = `t${suffix.slice(0, 4)}.sock`
@@ -322,13 +349,19 @@ export async function startLabDbTap(
     socketPath: join(input.sensorDir, socketFile),
     docker,
     onWitness: witness =>
-      input.emit('lab.db_tap.witness', `${input.protocol} wire event on ${input.service}`, { ...witness }),
+      input.emit('lab.db_tap.witness', `${input.protocol} wire event on ${input.service}`, {
+        ...witness,
+      }),
   })
   try {
     const args = buildLabDbTapRunArgs({ ...input, containerName, socketFile, image })
     input.onContainerNamed(containerName)
     await docker(args, input.signal, 'relay')
-    await waitForContainerPort(docker, containerName, input.port, { kind: null, timeoutMs: 8_000, signal: input.signal })
+    await waitForContainerPort(docker, containerName, input.port, {
+      kind: null,
+      timeoutMs: 8_000,
+      signal: input.signal,
+    })
   } catch (err) {
     await host.close()
     throw err

@@ -23,7 +23,12 @@ type DbWireOpaqueReason = 'tls_upgrade' | 'gss_upgrade' | 'compressed'
 
 /** One decoded client->server protocol event (or the explicit reason decoding stopped). */
 export type DbWireEvent =
-  | { readonly protocol: 'postgres'; readonly message: 'startup'; readonly user: string; readonly database: string }
+  | {
+      readonly protocol: 'postgres'
+      readonly message: 'startup'
+      readonly user: string
+      readonly database: string
+    }
   | { readonly protocol: 'postgres'; readonly message: 'query'; readonly sql: string }
   | {
       readonly protocol: 'postgres'
@@ -40,9 +45,18 @@ export type DbWireEvent =
       readonly params: readonly DbWireParam[]
     }
   | { readonly protocol: 'postgres'; readonly message: 'cancel' }
-  | { readonly protocol: 'mysql'; readonly command: 'handshake'; readonly user: string; readonly database: string | null }
+  | {
+      readonly protocol: 'mysql'
+      readonly command: 'handshake'
+      readonly user: string
+      readonly database: string | null
+    }
   | { readonly protocol: 'mysql'; readonly command: 'query' | 'stmt_prepare'; readonly sql: string }
-  | { readonly protocol: 'mysql'; readonly command: 'query_with_attributes'; readonly attributeCount: number }
+  | {
+      readonly protocol: 'mysql'
+      readonly command: 'query_with_attributes'
+      readonly attributeCount: number
+    }
   | { readonly protocol: 'mysql'; readonly command: 'stmt_execute'; readonly statementId: number }
   | { readonly protocol: 'mysql'; readonly command: 'init_db'; readonly schema: string }
   | {
@@ -53,11 +67,24 @@ export type DbWireEvent =
       readonly collection: string | null
       readonly sequences: readonly { readonly identifier: string; readonly documents: number }[]
     }
-  | { readonly protocol: 'mongo'; readonly opCode: 'op_query'; readonly namespace: string; readonly command: string }
+  | {
+      readonly protocol: 'mongo'
+      readonly opCode: 'op_query'
+      readonly namespace: string
+      readonly command: string
+    }
   | { readonly protocol: 'redis'; readonly args: readonly string[] }
-  | { readonly protocol: DbTapProtocol; readonly kind: 'opaque'; readonly reason: DbWireOpaqueReason }
+  | {
+      readonly protocol: DbTapProtocol
+      readonly kind: 'opaque'
+      readonly reason: DbWireOpaqueReason
+    }
   | { readonly protocol: DbTapProtocol; readonly kind: 'decode_failed'; readonly detail: string }
-  | { readonly protocol: DbTapProtocol; readonly kind: 'stream_truncated'; readonly bufferedBytes: number }
+  | {
+      readonly protocol: DbTapProtocol
+      readonly kind: 'stream_truncated'
+      readonly bufferedBytes: number
+    }
 
 export type DbTapProtocol = 'postgres' | 'mysql' | 'mongo' | 'redis'
 
@@ -91,7 +118,8 @@ class Cursor {
   }
 
   #need(n: number): void {
-    if (n < 0 || this.offset + n > this.#end) throw new DecodeError(`read of ${n} bytes past message end`)
+    if (n < 0 || this.offset + n > this.#end)
+      throw new DecodeError(`read of ${n} bytes past message end`)
   }
 
   u8(): number {
@@ -155,7 +183,8 @@ class Cursor {
     if (first === 0xfd) return this.bytes(3).readUIntLE(0, 3)
     if (first === 0xfe) {
       const v = this.bytes(8).readBigUInt64LE(0)
-      if (v > BigInt(Number.MAX_SAFE_INTEGER)) throw new DecodeError('length-encoded integer overflow')
+      if (v > BigInt(Number.MAX_SAFE_INTEGER))
+        throw new DecodeError('length-encoded integer overflow')
       return Number(v)
     }
     throw new DecodeError(`invalid length-encoded integer prefix 0x${first.toString(16)}`)
@@ -191,9 +220,16 @@ export class ByteQueue {
  */
 function decoderShell(
   protocol: DbTapProtocol,
-  step: (direction: DbTapDirection, queue: ByteQueue, emit: (e: DbWireEvent) => void) => 'more' | DbWireOpaqueReason,
+  step: (
+    direction: DbTapDirection,
+    queue: ByteQueue,
+    emit: (e: DbWireEvent) => void,
+  ) => 'more' | DbWireOpaqueReason,
 ): DbWireDecoder {
-  const queues: Record<DbTapDirection, ByteQueue> = { client: new ByteQueue(), server: new ByteQueue() }
+  const queues: Record<DbTapDirection, ByteQueue> = {
+    client: new ByteQueue(),
+    server: new ByteQueue(),
+  }
   let stopped = false
   return {
     protocol,
@@ -264,7 +300,12 @@ function postgresDecoder(): DbWireDecoder {
           const params = new Map<string, string>()
           for (let key = c.cstring(); key !== ''; key = c.cstring()) params.set(key, c.cstring())
           const user = params.get('user') ?? ''
-          emit({ protocol: 'postgres', message: 'startup', user, database: params.get('database') ?? user })
+          emit({
+            protocol: 'postgres',
+            message: 'startup',
+            user,
+            database: params.get('database') ?? user,
+          })
           phase = 'tagged'
         } else throw new DecodeError(`unsupported startup protocol code ${code}`)
         continue
@@ -312,7 +353,11 @@ function decodePostgresBind(c: Cursor): DbWireEvent {
     const raw = c.bytes(len)
     const format = formats.length === 0 ? 0 : formats.length === 1 ? formats[0] : formats[i]
     if (format === undefined) throw new DecodeError(`bind parameter ${i} has no format code`)
-    params.push(format === 0 ? { kind: 'text', value: raw.toString('utf8') } : { kind: 'binary', base64: raw.toString('base64') })
+    params.push(
+      format === 0
+        ? { kind: 'text', value: raw.toString('utf8') }
+        : { kind: 'binary', base64: raw.toString('base64') },
+    )
   }
   return { protocol: 'postgres', message: 'bind', portal, statement, params }
 }
@@ -325,6 +370,7 @@ const MYSQL_CLIENT_SSL = 0x800
 const MYSQL_CLIENT_SECURE_CONNECTION = 0x8000
 const MYSQL_CLIENT_PLUGIN_AUTH_LENENC = 1 << 21
 const MYSQL_CLIENT_QUERY_ATTRIBUTES = 1 << 27
+// kovo-cap: physical:MYSQL_PACKET_LENGTH_FIELD — the 3-byte header length; a full-length packet continues.
 const MYSQL_MAX_PACKET_PAYLOAD = 0xff_ffff
 
 /** Reassemble one logical MySQL payload (a `0xffffff`-length packet continues into the next); `null` if incomplete. */
@@ -510,7 +556,12 @@ function mongoDecoder(): DbWireDecoder {
         c.u32le()
         const namespace = c.cstring()
         c.bytes(8)
-        emit({ protocol: 'mongo', opCode: 'op_query', namespace, command: readBsonTopLevel(c).firstKey ?? '' })
+        emit({
+          protocol: 'mongo',
+          opCode: 'op_query',
+          namespace,
+          command: readBsonTopLevel(c).firstKey ?? '',
+        })
       }
     }
   })
@@ -535,7 +586,8 @@ function decodeMongoMsg(c: Cursor, len: number): DbWireEvent {
         readBsonTopLevel(c)
         documents += 1
       }
-      if (c.offset !== sectionStart + size) throw new DecodeError('OP_MSG document sequence overruns its size')
+      if (c.offset !== sectionStart + size)
+        throw new DecodeError('OP_MSG document sequence overruns its size')
       sequences.push({ identifier, documents })
     } else throw new DecodeError(`unknown OP_MSG section kind ${kind}`)
   }
@@ -574,7 +626,10 @@ function takeRespCommand(queue: ByteQueue): string[] | null {
   if (buf[0] !== 0x2a) {
     const end = lineEnd(buf, 0)
     if (end < 0) return null
-    const args = buf.toString('utf8', 0, end - 2).split(' ').filter(arg => arg !== '')
+    const args = buf
+      .toString('utf8', 0, end - 2)
+      .split(' ')
+      .filter(arg => arg !== '')
     queue.take(end)
     return args
   }
@@ -592,7 +647,8 @@ function takeRespCommand(queue: ByteQueue): string[] | null {
     const len = respInteger(buf, offset + 1, end)
     if (len < 0) throw new DecodeError(`RESP bulk length ${len}`)
     if (buf.length < end + len + 2) return null
-    if (buf[end + len] !== 0x0d || buf[end + len + 1] !== 0x0a) throw new DecodeError('RESP bulk string not CRLF-terminated')
+    if (buf[end + len] !== 0x0d || buf[end + len + 1] !== 0x0a)
+      throw new DecodeError('RESP bulk string not CRLF-terminated')
     args.push(buf.toString('utf8', end, end + len))
     offset = end + len + 2
   }

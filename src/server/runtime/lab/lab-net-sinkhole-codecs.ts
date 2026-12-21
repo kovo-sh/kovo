@@ -15,8 +15,9 @@ const DNS_HEADER_BYTES = 12
 const DNS_FLAG_QR = 0x8000
 const DNS_FLAG_AA = 0x0400
 const DNS_FLAG_RD = 0x0100
-/** RFC 1035 §2.3.4 size limits of the protocol itself. */
+// kovo-cap: physical:RFC1035_LABEL_OCTETS — RFC 1035 §2.3.4 label limit (larger octets are pointers).
 const DNS_MAX_LABEL_OCTETS = 63
+// kovo-cap: physical:RFC1035_NAME_OCTETS — RFC 1035 §2.3.4 maximum encoded domain-name length.
 const DNS_MAX_NAME_OCTETS = 255
 const DNS_TYPE_A = 1
 const DNS_CLASS_IN = 1
@@ -36,15 +37,30 @@ export interface DnsQuery {
 
 export type DnsQueryDecode =
   | { readonly kind: 'query'; readonly query: DnsQuery }
-  | { readonly kind: 'refused'; readonly id: number | null; readonly rcode: number; readonly detail: string }
+  | {
+      readonly kind: 'refused'
+      readonly id: number | null
+      readonly rcode: number
+      readonly detail: string
+    }
 
 /** Decode a client DNS query (QR=0, OPCODE=QUERY, QDCOUNT=1, uncompressed QNAME). */
 export function decodeDnsQuery(msg: Buffer): DnsQueryDecode {
   if (msg.length < DNS_HEADER_BYTES)
-    return { kind: 'refused', id: null, rcode: DNS_RCODE_FORMERR, detail: `message of ${msg.length} bytes` }
+    return {
+      kind: 'refused',
+      id: null,
+      rcode: DNS_RCODE_FORMERR,
+      detail: `message of ${msg.length} bytes`,
+    }
   const id = msg.readUInt16BE(0)
   const flags = msg.readUInt16BE(2)
-  const refused = (rcode: number, detail: string): DnsQueryDecode => ({ kind: 'refused', id, rcode, detail })
+  const refused = (rcode: number, detail: string): DnsQueryDecode => ({
+    kind: 'refused',
+    id,
+    rcode,
+    detail,
+  })
   if (flags & DNS_FLAG_QR) return refused(DNS_RCODE_FORMERR, 'QR bit set on a query')
   const opcode = (flags >> 11) & 0xf
   if (opcode !== 0) return refused(DNS_RCODE_NOTIMP, `opcode ${opcode}`)
@@ -58,14 +74,18 @@ export function decodeDnsQuery(msg: Buffer): DnsQueryDecode {
     const len = msg.readUInt8(offset)
     nameOctets += len + 1
     if (len === 0) break
-    if (len > DNS_MAX_LABEL_OCTETS) return refused(DNS_RCODE_FORMERR, `label length octet 0x${len.toString(16)}`)
-    if (offset + 1 + len > msg.length) return refused(DNS_RCODE_FORMERR, 'label runs past the message')
+    if (len > DNS_MAX_LABEL_OCTETS)
+      return refused(DNS_RCODE_FORMERR, `label length octet 0x${len.toString(16)}`)
+    if (offset + 1 + len > msg.length)
+      return refused(DNS_RCODE_FORMERR, 'label runs past the message')
     labels.push(msg.toString('latin1', offset + 1, offset + 1 + len))
     offset += 1 + len
   }
-  if (nameOctets > DNS_MAX_NAME_OCTETS) return refused(DNS_RCODE_FORMERR, `QNAME of ${nameOctets} octets`)
+  if (nameOctets > DNS_MAX_NAME_OCTETS)
+    return refused(DNS_RCODE_FORMERR, `QNAME of ${nameOctets} octets`)
   offset += 1
-  if (offset + 4 > msg.length) return refused(DNS_RCODE_FORMERR, 'question truncated before QTYPE/QCLASS')
+  if (offset + 4 > msg.length)
+    return refused(DNS_RCODE_FORMERR, 'question truncated before QTYPE/QCLASS')
   const query: DnsQuery = {
     id,
     flags,
@@ -141,7 +161,8 @@ export function parseTlsClientHelloSni(buf: Buffer): TlsClientHelloParse {
   let offset = 0
   while (need < 0 || have < need) {
     if (buf.length < offset + 5) return { kind: 'incomplete' }
-    if (buf[offset] !== TLS_HANDSHAKE_RECORD) return { kind: 'malformed', detail: `record type ${buf[offset]}` }
+    if (buf[offset] !== TLS_HANDSHAKE_RECORD)
+      return { kind: 'malformed', detail: `record type ${buf[offset]}` }
     const len = buf.readUInt16BE(offset + 3)
     if (buf.length < offset + 5 + len) return { kind: 'incomplete' }
     fragments.push(buf.subarray(offset + 5, offset + 5 + len))
@@ -149,7 +170,8 @@ export function parseTlsClientHelloSni(buf: Buffer): TlsClientHelloParse {
     offset += 5 + len
     if (need < 0 && have >= 4) {
       const head = Buffer.concat(fragments)
-      if (head[0] !== TLS_CLIENT_HELLO) return { kind: 'malformed', detail: `handshake type ${head[0]}` }
+      if (head[0] !== TLS_CLIENT_HELLO)
+        return { kind: 'malformed', detail: `handshake type ${head[0]}` }
       need = 4 + head.readUIntBE(1, 3)
     }
   }
@@ -201,7 +223,12 @@ function readServerName(hello: Buffer): string | null {
 
 export type HttpRequestHeadParse =
   | { readonly kind: 'incomplete' }
-  | { readonly kind: 'request'; readonly method: string; readonly target: string; readonly host: string | null }
+  | {
+      readonly kind: 'request'
+      readonly method: string
+      readonly target: string
+      readonly host: string | null
+    }
   | { readonly kind: 'not_http' }
 
 /** RFC 9110 §5.6.2 `tchar`. */
@@ -221,7 +248,8 @@ function requestLine(line: string): { method: string; target: string } | null {
 /** Parse the request line + `Host` header once the head (`CRLF CRLF`) is complete; `maxHeadBytes` bounds waiting. */
 export function parseHttpRequestHead(buf: Buffer, maxHeadBytes: number): HttpRequestHeadParse {
   const firstCrlf = buf.indexOf('\r\n')
-  if (firstCrlf < 0) return buf.length > maxHeadBytes ? { kind: 'not_http' } : { kind: 'incomplete' }
+  if (firstCrlf < 0)
+    return buf.length > maxHeadBytes ? { kind: 'not_http' } : { kind: 'incomplete' }
   const line = requestLine(buf.toString('latin1', 0, firstCrlf))
   if (line === null) return { kind: 'not_http' }
   const headEnd = buf.indexOf('\r\n\r\n')
@@ -229,7 +257,8 @@ export function parseHttpRequestHead(buf: Buffer, maxHeadBytes: number): HttpReq
   let host: string | null = null
   for (const field of buf.toString('latin1', firstCrlf + 2, headEnd).split('\r\n')) {
     const colon = field.indexOf(':')
-    if (colon > 0 && field.slice(0, colon).toLowerCase() === 'host') host = field.slice(colon + 1).trim()
+    if (colon > 0 && field.slice(0, colon).toLowerCase() === 'host')
+      host = field.slice(colon + 1).trim()
   }
   return { kind: 'request', ...line, host }
 }
@@ -238,7 +267,7 @@ export function parseHttpRequestHead(buf: Buffer, maxHeadBytes: number): HttpReq
 // RFC 5321 SMTP command lines
 // ===========================================================================
 
-/** RFC 5321 §4.5.3.1.4 command line limit (octets, including CRLF). */
+// kovo-cap: physical:RFC5321_COMMAND_LINE_OCTETS — RFC 5321 §4.5.3.1.4 command line limit (incl. CRLF).
 export const SMTP_MAX_COMMAND_LINE_OCTETS = 512
 
 export interface SmtpCommand {
@@ -255,7 +284,10 @@ export function parseSmtpCommand(line: string): SmtpCommand {
 }
 
 /** The server reply to one command and whether the session continues, enters DATA, or ends. */
-export function smtpReplyFor(command: SmtpCommand): { readonly reply: string; readonly next: 'command' | 'data' | 'quit' } {
+export function smtpReplyFor(command: SmtpCommand): {
+  readonly reply: string
+  readonly next: 'command' | 'data' | 'quit'
+} {
   switch (command.verb) {
     case 'EHLO':
     case 'HELO':

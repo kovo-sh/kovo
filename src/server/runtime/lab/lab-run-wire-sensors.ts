@@ -71,7 +71,8 @@ export class LabRunWireSensors {
       readonly emit: Emit
     },
   ): Promise<void> {
-    if (this.#runs.has(input.runId)) throw new Error(`lab run ${input.runId} already has wire sensors armed`)
+    if (this.#runs.has(input.runId))
+      throw new Error(`lab run ${input.runId} already has wire sensors armed`)
     const armed: ArmedRun = {
       networkName: input.networkName,
       sinkholeIp: labNetSinkholeIp(input.subnet),
@@ -93,7 +94,10 @@ export class LabRunWireSensors {
     armed.closers.push(() => sinkhole.close())
   }
 
-  launchPlanFor(runId: string, input: { kind: LabDatabaseKind | null; isPrimary: boolean }): LabServiceWirePlan {
+  launchPlanFor(
+    runId: string,
+    input: { kind: LabDatabaseKind | null; isPrimary: boolean },
+  ): LabServiceWirePlan {
     const armed = this.#runs.get(runId)
     if (armed === undefined) {
       return {
@@ -105,7 +109,8 @@ export class LabRunWireSensors {
     const tap = planLabDbTap(input)
     return {
       resolver: { kind: 'lab_sinkhole', ip: armed.sinkholeIp },
-      networkIdentity: tap.kind === 'tapped' ? { kind: 'behind_db_tap' } : { kind: 'service_aliases' },
+      networkIdentity:
+        tap.kind === 'tapped' ? { kind: 'behind_db_tap' } : { kind: 'service_aliases' },
       tap,
     }
   }
@@ -126,7 +131,8 @@ export class LabRunWireSensors {
     },
   ): Promise<void> {
     const armed = this.#runs.get(input.runId)
-    if (armed === undefined) throw new Error(`lab run ${input.runId}: a tapped launch outlived its wire sensors`)
+    if (armed === undefined)
+      throw new Error(`lab run ${input.runId}: a tapped launch outlived its wire sensors`)
     const tap = await startLabDbTap(docker, {
       ...input,
       networkName: armed.networkName,
@@ -150,12 +156,16 @@ export class LabRunWireSensors {
     const reaped = await Promise.allSettled([this.#reap(runId, armed.containers)])
     const outcomes = [...reaped, ...(await Promise.allSettled(armed.closers.map(close => close())))]
     const errors = outcomes.flatMap(o => (o.status === 'rejected' ? [o.reason as unknown] : []))
-    if (errors.length > 0) throw new AggregateError(errors, `lab run ${runId}: closing wire sensors failed`)
+    if (errors.length > 0)
+      throw new AggregateError(errors, `lab run ${runId}: closing wire sensors failed`)
   }
 
   async releaseAll(): Promise<void> {
-    const outcomes = await Promise.allSettled([...this.#runs.keys()].map(runId => this.release(runId)))
+    const outcomes = await Promise.allSettled(
+      [...this.#runs.keys()].map(runId => this.release(runId)),
+    )
     const errors = outcomes.flatMap(o => (o.status === 'rejected' ? [o.reason as unknown] : []))
-    if (errors.length > 0) throw new AggregateError(errors, 'lab runner: closing wire sensors failed')
+    if (errors.length > 0)
+      throw new AggregateError(errors, 'lab runner: closing wire sensors failed')
   }
 }

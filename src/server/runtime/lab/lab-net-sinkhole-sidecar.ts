@@ -17,13 +17,13 @@
  * run + role labels plus the supervisor's owner labels (reaped with the run).
  */
 import { createHash } from 'node:crypto'
+import { chmodSync } from 'node:fs'
 import { maxHeaderSize } from 'node:http'
-import { Server } from 'node:net'
 import type { Socket } from 'node:net'
 import { join } from 'node:path'
 import { watchedRunSecretHits } from '../../boundary/transport/canary-broker-egress-capture.ts'
 import { RunScope } from '../../core/fx/run-scope.ts'
-import { listenLabSensorSocket } from './lab-external-sidecar.ts'
+import { listenDisposableStream } from '../disposable-handles.ts'
 import {
   SMTP_MAX_COMMAND_LINE_OCTETS,
   decodeDnsQuery,
@@ -39,7 +39,11 @@ import type { DnsSinkholeAnswer } from './lab-net-sinkhole-codecs.ts'
 import { labOwnerLabelArgs } from './lab-proxy-container-args.ts'
 import { attestLabNetworkPeer } from './lab-proxy-egress-sink.ts'
 import type { LabNetworkPeerAttestation } from './lab-proxy-egress-sink.ts'
-import { LAB_LABELS, assertSafeLabImageReference, assertValidNonRootNumericUser } from './lab-proxy-spec.ts'
+import {
+  LAB_LABELS,
+  assertSafeLabImageReference,
+  assertValidNonRootNumericUser,
+} from './lab-proxy-spec.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
 import { parseLabBridgeIpv4 } from './sandbox-rule-dns.ts'
 import type { LabBridgeIpv4 } from './sandbox-rule-dns.ts'
@@ -54,11 +58,26 @@ export type NetSinkholeEvent =
       readonly qclass: number
       readonly answer: DnsSinkholeAnswer
     }
-  | { readonly kind: 'dns_refused'; readonly transport: 'udp' | 'tcp'; readonly rcode: number; readonly detail: string }
+  | {
+      readonly kind: 'dns_refused'
+      readonly transport: 'udp' | 'tcp'
+      readonly rcode: number
+      readonly detail: string
+    }
   | { readonly kind: 'tls_client_hello'; readonly sni: string | null }
-  | { readonly kind: 'http_request'; readonly method: string; readonly target: string; readonly host: string | null }
+  | {
+      readonly kind: 'http_request'
+      readonly method: string
+      readonly target: string
+      readonly host: string | null
+    }
   | { readonly kind: 'smtp_command'; readonly verb: string; readonly argument: string }
-  | { readonly kind: 'smtp_data'; readonly bytes: number; readonly sha256: string; readonly text: string }
+  | {
+      readonly kind: 'smtp_data'
+      readonly bytes: number
+      readonly sha256: string
+      readonly text: string
+    }
   /** Client-first bytes that are neither TLS nor HTTP: the head (up to `maxHeaderSize`) and whether it was cut. */
   | { readonly kind: 'tcp_payload'; readonly headBase64: string; readonly truncated: boolean }
   | { readonly kind: 'tcp_connect_only' }
@@ -183,7 +202,12 @@ function serveDns(conn: SinkholeConn, sinkholeIp: LabBridgeIpv4, initial: Buffer
         })
         reply = response.bytes
       } else {
-        conn.record({ kind: 'dns_refused', transport: conn.transport, rcode: decoded.rcode, detail: decoded.detail })
+        conn.record({
+          kind: 'dns_refused',
+          transport: conn.transport,
+          rcode: decoded.rcode,
+          detail: decoded.detail,
+        })
         reply = encodeDnsErrorResponse(decoded.id, decoded.rcode)
       }
       if (reply === null) return void conn.socket.destroy()
@@ -230,7 +254,10 @@ function serveSmtp(conn: SinkholeConn, initial: Buffer): void {
       const lf = buf.indexOf('\r\n')
       if (lf < 0) {
         if (buf.length < SMTP_MAX_COMMAND_LINE_OCTETS) return
-        conn.record({ kind: 'decode_failed', detail: `SMTP command line over ${SMTP_MAX_COMMAND_LINE_OCTETS} octets` })
+        conn.record({
+          kind: 'decode_failed',
+          detail: `SMTP command line over ${SMTP_MAX_COMMAND_LINE_OCTETS} octets`,
+        })
         return void conn.socket.end('500 Line too long\r\n')
       }
       const command = parseSmtpCommand(buf.toString('utf8', 0, lf))
@@ -270,7 +297,8 @@ function serveClientFirst(conn: SinkholeConn, initial: Buffer): void {
     if (opensTlsHandshake(buf[0] ?? 0)) {
       const hello = parseTlsClientHelloSni(buf)
       if (hello.kind === 'client_hello') finish({ kind: 'tls_client_hello', sni: hello.sni }, null)
-      else if (hello.kind === 'malformed') finish({ kind: 'decode_failed', detail: `TLS: ${hello.detail}` }, null)
+      else if (hello.kind === 'malformed')
+        finish({ kind: 'decode_failed', detail: `TLS: ${hello.detail}` }, null)
       return
     }
     const head = parseHttpRequestHead(buf, maxHeaderSize)
@@ -306,13 +334,19 @@ async function startNetSinkholeHost(input: {
   const scope = new RunScope()
   let hostSeq = 0
   const accept = (socket: Socket, preamble: Buffer, rest: Buffer): void => {
-    const transport = preamble[0] === TRANSPORT_UDP ? 'udp' : preamble[0] === TRANSPORT_TCP ? 'tcp' : null
+    const transport =
+      preamble[0] === TRANSPORT_UDP ? 'udp' : preamble[0] === TRANSPORT_TCP ? 'tcp' : null
     const peerIp = `${preamble[1]}.${preamble[2]}.${preamble[3]}.${preamble[4]}`
     const peerPort = preamble.readUInt16BE(5)
     const localPort = preamble.readUInt16BE(7)
-    const l7: SinkholeL7 | undefined = transport === 'udp' ? 'dns' : SINKHOLE_TCP_PORTS.get(localPort)
+    const l7: SinkholeL7 | undefined =
+      transport === 'udp' ? 'dns' : SINKHOLE_TCP_PORTS.get(localPort)
     socket.pause()
-    void attestLabNetworkPeer(input.docker, { runId: input.runId, networkName: input.networkName, peerIp })
+    void attestLabNetworkPeer(input.docker, {
+      runId: input.runId,
+      networkName: input.networkName,
+      peerIp,
+    })
       .then(peer => {
         const record = (event: NetSinkholeEvent): void =>
           input.onWitness({
@@ -328,7 +362,10 @@ async function startNetSinkholeHost(input: {
             watchedSecrets: watchedRunSecretHits(input.runId, eventText(event)),
           })
         if (transport === null || l7 === undefined) {
-          record({ kind: 'decode_failed', detail: `sinkhole preamble transport ${preamble[0]} port ${localPort}` })
+          record({
+            kind: 'decode_failed',
+            detail: `sinkhole preamble transport ${preamble[0]} port ${localPort}`,
+          })
           return void socket.destroy()
         }
         const conn: SinkholeConn = { socket, transport, localPort, record }
@@ -339,7 +376,7 @@ async function startNetSinkholeHost(input: {
       })
       .catch((err: unknown) => socket.destroy(err instanceof Error ? err : new Error(String(err))))
   }
-  const server = new Server(socket => {
+  const onConnection = (socket: Socket): void => {
     socket.on('error', () => socket.destroy())
     let head = Buffer.alloc(0)
     const onData = (chunk: Buffer): void => {
@@ -349,8 +386,10 @@ async function startNetSinkholeHost(input: {
       accept(socket, head.subarray(0, PREAMBLE_BYTES), head.subarray(PREAMBLE_BYTES))
     }
     socket.on('data', onData)
-  })
-  await listenLabSensorSocket(scope, server, input.socketPath)
+  }
+  await listenDisposableStream(scope, onConnection, { socketPath: input.socketPath })
+  // The 0700 proxy handshake dir already confines the inode: 0666 lets the sinkhole's foreign uid dial it.
+  chmodSync(input.socketPath, 0o666)
   return { close: () => scope.dispose() }
 }
 
@@ -367,7 +406,16 @@ function buildLabNetSinkholeRunArgs(input: {
   const user = assertValidNonRootNumericUser(input.user, 'kovo-net-sinkhole user')
   return [
     ...['run', '-d', '--pull=never', '--name', input.containerName, '--network', input.networkName],
-    ...['--ip', input.ip, '--user', user, '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges:true'],
+    ...[
+      '--ip',
+      input.ip,
+      '--user',
+      user,
+      '--cap-drop',
+      'ALL',
+      '--security-opt',
+      'no-new-privileges:true',
+    ],
     ...['--read-only', '--log-driver', 'none', '--tmpfs', '/tmp:rw,nosuid,nodev,size=16m'],
     ...['--memory', '128m', '--memory-swap', '128m', '--cpus', '0.5', '--pids-limit', '64'],
     ...['--label', `${LAB_LABELS.lab}=1`, '--label', `${LAB_LABELS.run}=${input.runId}`],
@@ -408,7 +456,10 @@ export async function startLabNetSinkhole(
 ): Promise<LabNetSinkhole> {
   const image = assertSafeLabImageReference(input.image, 'kovo-net-sinkhole')
   const ip = labNetSinkholeIp(input.subnet)
-  const suffix = createHash('sha256').update(`${input.runId}:${input.networkName}`).digest('hex').slice(0, 12)
+  const suffix = createHash('sha256')
+    .update(`${input.runId}:${input.networkName}`)
+    .digest('hex')
+    .slice(0, 12)
   const containerName = `kovo-lab-sinkhole-${suffix}`
   const host = await startNetSinkholeHost({
     runId: input.runId,
@@ -417,15 +468,27 @@ export async function startLabNetSinkhole(
     socketPath: join(input.sensorDir, SINKHOLE_SOCKET_FILE),
     docker,
     onWitness: witness =>
-      input.emit('lab.net_sinkhole.witness', `Sinkhole ${witness.event.kind} from ${witness.peerIp}`, { ...witness }),
+      input.emit(
+        'lab.net_sinkhole.witness',
+        `Sinkhole ${witness.event.kind} from ${witness.peerIp}`,
+        { ...witness },
+      ),
   })
   try {
     input.onContainerNamed(containerName)
-    await docker(buildLabNetSinkholeRunArgs({ ...input, containerName, ip, image }), input.signal, 'relay')
+    await docker(
+      buildLabNetSinkholeRunArgs({ ...input, containerName, ip, image }),
+      input.signal,
+      'relay',
+    )
   } catch (err) {
     await host.close()
     throw err
   }
-  input.emit('lab.net_sinkhole.bound', `kovo-net-sinkhole on ${ip}`, { ip, containerName, subnet: input.subnet })
+  input.emit('lab.net_sinkhole.bound', `kovo-net-sinkhole on ${ip}`, {
+    ip,
+    containerName,
+    subnet: input.subnet,
+  })
   return { containerName, ip, close: () => host.close() }
 }

@@ -46,7 +46,10 @@ export function parseLabBridgeIpv4(value: string): LabBridgeIpv4Parse {
     return { kind: 'rejected', reason: `"${value}" is not a canonical dotted-quad IPv4 address` }
   const offset = address - POOL_BASE
   if (offset < 0 || offset >= POOL_SIZE)
-    return { kind: 'rejected', reason: `${value} is outside the ${LAB_BRIDGE_POOL_CIDR} lab bridge pool` }
+    return {
+      kind: 'rejected',
+      reason: `${value} is outside the ${LAB_BRIDGE_POOL_CIDR} lab bridge pool`,
+    }
   if (offset === 0 || offset === POOL_SIZE - 1)
     return { kind: 'rejected', reason: `${value} is the lab bridge pool network/broadcast address` }
   return { kind: 'admitted', ip: value as LabBridgeIpv4 }

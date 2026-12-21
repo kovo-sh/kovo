@@ -254,8 +254,13 @@ export type LabContainerNetworkIdentity =
   | { readonly kind: 'behind_db_tap' }
 
 /** Every network alias a service answers on (its name + Compose aliases), filtered to safe DNS labels. */
-export function labServiceNetworkAliases(serviceName: string, networkAliases: readonly string[] | undefined): string[] {
-  return [...new Set([serviceName, ...(networkAliases ?? [])])].filter(alias => SAFE_SERVICE_NAME.test(alias))
+export function labServiceNetworkAliases(
+  serviceName: string,
+  networkAliases: readonly string[] | undefined,
+): string[] {
+  return [...new Set([serviceName, ...(networkAliases ?? [])])].filter(alias =>
+    SAFE_SERVICE_NAME.test(alias),
+  )
 }
 
 /** `SAFE_LABEL_VALUE` plus `[`/`]`: the owner PID-namespace label is `readlink /proc/self/ns/pid` (`pid:[N]`). */
@@ -417,7 +422,8 @@ function labSubnetPrefixForStack(serviceCount: number): number {
   }
   // Every non-primary service may be a network database fronted by its own `kovo-db-tap`.
   const dbTaps = serviceCount - 1
-  const addresses = serviceCount + dbTaps + LAB_BRIDGE_INFRA_CONTAINERS + LAB_BRIDGE_RESERVED_ADDRESSES
+  const addresses =
+    serviceCount + dbTaps + LAB_BRIDGE_INFRA_CONTAINERS + LAB_BRIDGE_RESERVED_ADDRESSES
   const hostBits = 32 - Math.clz32(addresses - 1)
   const prefix = Math.min(LAB_SUBNET_POOL.unitPrefix, 32 - hostBits)
   if (prefix < LAB_SUBNET_POOL.poolPrefix) {
