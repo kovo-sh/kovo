@@ -80,6 +80,7 @@ export interface V9ProveRoundBroker {
     RequestBroker,
     | 'acquireQuiesceHold'
     | 'releaseQuiesceLease'
+    | 'yieldQuiesceLease'
     | 'snapshotQuiesceLease'
     | 'quiesceHoldDeadline'
     | 'releaseRoundSessionJar'

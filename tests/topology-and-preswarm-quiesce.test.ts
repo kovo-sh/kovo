@@ -178,7 +178,7 @@ test('prove rounds hold + re-enter an exclusive lease; release closes it, endSes
   await tick()
   assert.equal(wire.filter(w => w.startsWith('PATCH')).length, 0, 'foreign mutation held')
 
-  const window = quiesce.release(leaseToken)
+  const window = quiesce.release(leaseToken, 'round_end')
   assert.equal(window.ownMutatingExchanges, 2)
   assert.equal(window.uncertainEpoch, false, 'a drained round retires nothing')
   rounds.endSession('r1:1')

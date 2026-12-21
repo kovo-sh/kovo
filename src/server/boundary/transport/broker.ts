@@ -731,6 +731,16 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
     return this.originQuiesce.releaseLease(runKey, leaseToken)
   }
 
+  /**
+   * Close a LIVE round's quiesce lease window across a throttle yield; returns its final snapshot. Unlike
+   * {@link releaseQuiesceLease} nothing is retired: a sibling hop of the round still on the wire stays a live,
+   * certain mutation that keeps blocking every foreign exclusive drain until it lands, so no overlapping window is
+   * tainted `uncertainEpoch` by a round that neither timed out nor aborted.
+   */
+  yieldQuiesceLease(runId: string, leaseToken: string): OriginQuiesceLeaseSnapshot {
+    return this.originQuiesce.releaseLease(normalizeRunKey(runId), leaseToken)
+  }
+
   /** Persona auth custody v2 counters of one run (`broker.persona_auth.<name>`). */
   personaAuthCounters(runId: string): Readonly<PersonaAuthCounters> {
     return this.personaAuthTally.counters(normalizeRunKey(runId))

@@ -114,6 +114,14 @@ export type ProveKernelSnapshotPort =
  * each on its own per-hop barrier lease. `unavailable` => proof rounds run unleased (counted per hop); the fact-log
  * quiesce proof still gates settlement.
  */
+/**
+ * Why a round lease closes: `round_end` (the round finished, timed out or aborted: its own hops still in flight past
+ * the drain grace are retired as an uncertain epoch) or `throttle_yield` (a LIVE round yields its hold across a broker
+ * throttle sleep: a sibling hop still on the wire is no stall, so nothing is retired and no overlapping window is
+ * tainted).
+ */
+export type QuiesceLeaseEnd = 'round_end' | 'throttle_yield'
+
 export type ProveOriginQuiescePort =
   | {
       readonly kind: 'bound'
@@ -124,7 +132,8 @@ export type ProveOriginQuiescePort =
         /** C93 M1: the acquiring round's caller; the lease's barrier worker is attributed to it. */
         caller: RuntimeRoundCaller,
       ) => Promise<string>
-      readonly release: (leaseToken: string) => OriginQuiesceLeaseSnapshot
+      /** `round_end` retires the lease's own in-flight hops as uncertain first; `throttle_yield` retires nothing. */
+      readonly release: (leaseToken: string, end: QuiesceLeaseEnd) => OriginQuiesceLeaseSnapshot
       /** c111 W1: read-only window of a granted lease (its `uncertainEpoch` taints the round's quiesce proof). */
       readonly snapshot: (leaseToken: string) => OriginQuiesceLeaseSnapshot
       /** C93 M1: read-only revocation deadline of the lease's live exclusive hold (bounds the settlement clock). */

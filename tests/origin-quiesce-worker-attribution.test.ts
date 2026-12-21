@@ -296,7 +296,7 @@ describe('C93 M1 per-worker assignment identity', () => {
           'the hop re-enters as its worker',
         )
         assert.equal(h.sent.at(-1)?.leaseToken, leaseToken)
-        quiesce.release(leaseToken)
+        quiesce.release(leaseToken, 'round_end')
         h.rounds.endSession(`r1:${w}`)
       }
       // A token this seam never granted is counted and presented under the session (the barrier refuses it).

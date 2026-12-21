@@ -19,7 +19,10 @@ import {
   quietWindowHoldOf,
   UNPLANTED_HOP,
 } from '../src/server/verify/coding-prove/prove-quiet-window.ts'
-import { roundHopQuiesceOf } from '../src/server/verify/coding-prove/prove-round-quiesce.ts'
+import {
+  roundHopQuiesceOf,
+  yieldRoundSubspanHold,
+} from '../src/server/verify/coding-prove/prove-round-quiesce.ts'
 import { ProveRoundClock } from '../src/server/verify/coding-prove/prove-realm-microtasks.ts'
 import { barrierQuiescePort } from './helpers/prove-host-test-ports.ts'
 
@@ -235,5 +238,46 @@ describe('anti_abuse_parity exclusive burst quiet window', () => {
     queued.value!.release()
     barrier.releaseLease(token)
     barrier.dispose()
+  })
+})
+
+describe('origin_subspan throttle yield', () => {
+  it('retires nothing: a sibling in-flight mutation stays certain, blocks foreign drains, taints no window', async () => {
+    const barrier = newBarrier()
+    const round = roundOpenCore(barrier)
+    round.core.roundIsolation.set(round.state.session, {
+      phase: 'proving',
+      claim: { kind: 'origin_bound' },
+    })
+    const { core, state } = round
+    const admission = await roundHopQuiesceOf(core, state, ORIGIN, state.signal, UNPLANTED_HOP)
+    assert.equal(admission.kind, 'round_lease')
+    const leaseToken = admission.kind === 'round_lease' ? admission.leaseToken : ''
+    // A sibling hop of the same live round is still on the wire with a mutation under the round's hold.
+    const sibling = await barrier.enterHop({
+      ...{ origin: ORIGIN, leaseToken, workerId: 'prover', signal: null },
+      ...{ mode: 'EXCLUSIVE_PROVE', mutating: true },
+    })
+    // Another worker's lease is open on the lane: its clean settlement must not fail closed.
+    const elsewhere = barrier.openLease({ origin: ORIGIN, workerId: 'elsewhere' })
+    assert.equal(yieldRoundSubspanHold(core, state.session, ORIGIN, leaseToken), true)
+    assert.equal(round.heldToken(), null)
+    assert.equal(barrier.snapshotLease(elsewhere).uncertainEpoch, false)
+    // The sibling mutation is still a live, certain one: a foreign exclusive drain waits for it to land.
+    const foreign = track(
+      barrier.acquireHoldLease({
+        ...{ origin: ORIGIN, workerId: 'foreign', signal: null },
+        hold: 'exclusive_prove',
+      }),
+    )
+    await tick()
+    assert.equal(foreign.settled, false)
+    sibling.release()
+    await tick()
+    assert.equal(foreign.settled, true)
+    assert.equal(foreign.error, undefined)
+    const granted = barrier.releaseLease(foreign.value as string)
+    assert.equal(granted.uncertainEpoch, false)
+    assert.equal(barrier.releaseLease(elsewhere).uncertainEpoch, false)
   })
 })

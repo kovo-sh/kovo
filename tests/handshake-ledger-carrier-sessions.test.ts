@@ -72,6 +72,7 @@ function vaultOf(
   const broker: V9ProveRoundBroker['broker'] = {
     mintRoundPersonaLogin: async () => mint,
     ...{ acquireQuiesceHold: unused, releaseQuiesceLease: unused, quiesceHoldDeadline: unused },
+    ...{ yieldQuiesceLease: unused },
     ...{ releaseRoundSessionJar: unused, quiesceTelemetry: unused },
     ...{ snapshotQuiesceLease: unused, registerRedeemedTokenDigests: unused },
     ...{ openSessionEndingRound: unused, addressesSharedPrincipal: unused },
