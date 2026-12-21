@@ -47,11 +47,8 @@ import {
 import { foldStatus } from '../support/typed-outcome.ts'
 import { internalGate, type InternalGate } from '../support/oob-internal-address-gate.ts'
 import { normalizeHttpOrigin } from './sca-corroborated-cve.ts'
-import type { OobBoundaryTier } from '../causal/effects/oob-blind-exec-effect.ts'
 
 export type { OobAddressClass, OobTriggerEvidence } from '../support/oob-custody-trigger.ts'
-/** The canonical causal tier union, re-exported until 2B-5 retires this oracle's copy. */
-export type { OobBoundaryTier } from '../causal/effects/oob-blind-exec-effect.ts'
 
 export type OobCustodyVulnClass = 'ssrf' | 'xxe' | 'blind_oob'
 
@@ -136,6 +133,17 @@ export interface OobCustodyInput {
   /** Stored (create -> trigger) lineage; absent = first order (the narrow create-anchored window). */
   readonly trigger?: OobTriggerEvidence | null
 }
+
+/**
+ * Legacy copy of the canonical causal `OobBoundaryTier` (`causal/effects/oob-blind-exec-effect.ts`), which callers
+ * import. A type edge from here to that module closes a kernel file SCC, so 2B-5 deletes this copy; until then the
+ * producer's two-way tier assignments (`prove-causal-oob-producer.ts`) pin both unions equal at compile time.
+ */
+export type OobBoundaryTier =
+  | 'response_secret_readback'
+  | 'internal_imds_boundary'
+  | 'internal_service_boundary'
+  | 'internal_redirect_boundary'
 
 export type OobCustodyReasonCode =
   | 'confirmed'
