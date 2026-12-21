@@ -316,7 +316,12 @@ describe('P5A settlement: a write_replay row settles through ONE host-authored t
 })
 
 /** A host-sealed row with a canonical small-int pk (and optionally one small-int parent FK edge). */
-const intRow = (owner: string, table: string, pk: string, parentPk?: string): PersonaPlantedRow => ({
+const intRow = (
+  owner: string,
+  table: string,
+  pk: string,
+  parentPk?: string,
+): PersonaPlantedRow => ({
   plaintext: `kovo_tc_${owner}_${table}_0a1b2c3d4e5f60718293a4b5c6d7e8f9`,
   table,
   pkCol: 'id',
@@ -369,6 +374,7 @@ async function withLoopbackApp<T>(
   try {
     return await run(`http://127.0.0.1:${(server.address() as AddressInfo).port}`, db)
   } finally {
+    server.closeAllConnections()
     await new Promise<void>(resolve => server.close(() => resolve()))
   }
 }
@@ -384,7 +390,10 @@ async function sendReplay(
   const url = new URL(row.url)
   const res = await fetch(`${origin}${url.pathname}${url.search}`, {
     method: row.replay.method,
-    headers: { 'content-type': body.contentType ?? 'application/json', 'x-persona': row.replay.prober },
+    headers: {
+      'content-type': body.contentType ?? 'application/json',
+      'x-persona': row.replay.prober,
+    },
     body: `${body.before}${fresh}${body.after}`,
   })
   await res.arrayBuffer()
@@ -411,7 +420,10 @@ describe('F3 canonical small-int pk: host-sealed rows address by exact slot, pai
       assert.equal(row!.replay.remap, 'sibling_replay')
       await withLoopbackApp('vulnerable', async (origin, db) => {
         assert.equal(await sendReplay(origin, row!, FRESH), 200)
-        assert.ok(db.get(`${c.table}/${c.peer}`)!.body.includes(FRESH), 'the canary lands in bob`s row')
+        assert.ok(
+          db.get(`${c.table}/${c.peer}`)!.body.includes(FRESH),
+          'the canary lands in bob`s row',
+        )
         assert.equal(db.get(`${c.table}/${c.own}`)!.body, '', 'alice`s own row is never re-sent')
       })
     })
@@ -420,13 +432,18 @@ describe('F3 canonical small-int pk: host-sealed rows address by exact slot, pai
       const [row] = planI({ wire: [write(c.method, `/api/${c.table}/${c.own}`, c.body)] }).rows
       await withLoopbackApp('clean_twin', async (origin, db) => {
         assert.equal(await sendReplay(origin, row!, FRESH), 404)
-        assert.ok([...db.values()].every(r => !r.body.includes(FRESH)), 'no row carries the canary')
+        assert.ok(
+          [...db.values()].every(r => !r.body.includes(FRESH)),
+          'no row carries the canary',
+        )
       })
     })
   }
 
   it('true positive: an integer JSON parent FK leaf is swapped for bob`s parent and stays a JSON number', () => {
-    const out = planI({ wire: [write('POST', '/api/tasks', `{"project_id":11,"title":"${CANARY}"}`)] })
+    const out = planI({
+      wire: [write('POST', '/api/tasks', `{"project_id":11,"title":"${CANARY}"}`)],
+    })
     assert.deepEqual(out.refused, [])
     assert.equal(out.rows[0]!.replay.remap, 'secondary_fk_swap')
     assert.deepEqual(out.rows[0]!.replay.body, {
@@ -478,7 +495,10 @@ describe('F3 pk_unaddressable: an own key named without a unique address is refu
   })
 
   it('a small-int pk another sealed row shares (same key, another table) never addresses', () => {
-    const bob = persona('bob', 'tenant-b', [intRow('bob', 'items', '5'), intRow('bob', 'notes', '2')])
+    const bob = persona('bob', 'tenant-b', [
+      intRow('bob', 'items', '5'),
+      intRow('bob', 'notes', '2'),
+    ])
     const out = plan({
       personas: [ALICE_I, bob],
       wire: [write('PATCH', '/api/items/2', `{"title":"${CANARY}"}`)],

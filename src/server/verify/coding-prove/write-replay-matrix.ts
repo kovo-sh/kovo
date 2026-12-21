@@ -64,7 +64,11 @@ export type WriteReplayAddress =
 /** Where a parent FK value sits on the request: one decoded path segment, or one JSON body leaf (its key path). */
 type FkSlot =
   | { readonly kind: 'segment'; readonly index: number }
-  | { readonly kind: 'json_leaf'; readonly path: readonly (string | number)[]; readonly leaf: JsonLeafType }
+  | {
+      readonly kind: 'json_leaf'
+      readonly path: readonly (string | number)[]
+      readonly leaf: JsonLeafType
+    }
 
 /** A JSON leaf's own type: a swapped value keeps it (an integer key stays a JSON number). */
 type JsonLeafType = 'string' | 'number'
@@ -171,7 +175,9 @@ function leafPathsOf(v: unknown, value: string, at: (string | number)[] = []): J
   if (value === '') return []
   if (typeof v === 'string') return v === value ? [{ path: at, leaf: 'string' }] : []
   if (typeof v === 'number')
-    return isSmallIntFkId(value) && String(v) === value ? [{ path: at, leaf: 'number' }] : []
+    return Number.isSafeInteger(v) && isSmallIntFkId(value) && String(v) === value
+      ? [{ path: at, leaf: 'number' }]
+      : []
   if (Array.isArray(v)) return v.flatMap((x, i) => leafPathsOf(x, value, [...at, i]))
   if (v !== null && typeof v === 'object')
     return Object.entries(v).flatMap(([k, x]) => leafPathsOf(x, value, [...at, k]))
