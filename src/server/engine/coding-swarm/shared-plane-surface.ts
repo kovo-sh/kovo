@@ -187,7 +187,9 @@ function observedLivePrefixesFact(i: RootOrientationCardInput): string {
   if (declared.kind === 'rows' && declared.rows > 0) return ''
   const prefixes = inferObservedLiveMountPrefixes([
     ...i.observed.flatMap(l =>
-      l.record.source === 'wire' ? [{ kind: 'live_shape' as const, path: l.record.pathTemplate }] : [],
+      l.record.source === 'wire'
+        ? [{ kind: 'live_shape' as const, path: l.record.pathTemplate }]
+        : [],
     ),
     ...i.authPaths.map(path => ({ kind: 'auth_path' as const, path })),
   ])

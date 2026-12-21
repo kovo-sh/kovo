@@ -99,7 +99,11 @@ describe('resolvePersonaAuthPaths: non-secret in-scope pathnames only', () => {
 })
 
 describe('dynamic surfacing', () => {
-  const card = (planeHostDir: string, authPaths: readonly string[], observed: ObservedSurfaceLine[]) =>
+  const card = (
+    planeHostDir: string,
+    authPaths: readonly string[],
+    observed: ObservedSurfaceLine[],
+  ) =>
     buildRootOrientationCard({
       repoTree: null,
       planeHostDir,
@@ -116,14 +120,18 @@ describe('dynamic surfacing', () => {
     assert.match(text, /Observed live base prefix\(es\): \/ctx\/api\/v1\/auth/)
     assert.equal(card(empty, [], []).includes('Observed live base prefix'), false)
     const wire = ['/ctx/api/v1/a', '/ctx/api/v1/b', '/ctx/api/v1/c'].map(
-      (pathTemplate): ObservedSurfaceLine => ({
-        protocol: 'rest',
-        record: { source: 'wire', method: 'GET', pathTemplate },
-      }) as ObservedSurfaceLine,
+      (pathTemplate): ObservedSurfaceLine =>
+        ({
+          protocol: 'rest',
+          record: { source: 'wire', method: 'GET', pathTemplate },
+        }) as ObservedSurfaceLine,
     )
     assert.match(card(empty, [], wire), /Observed live base prefix\(es\): \/ctx\/api\/v1$/m)
     const declared = tmp()
-    writeFileSync(join(declared, 'structural-index.jsonl'), `${JSON.stringify({ kind: 'route' })}\n`)
+    writeFileSync(
+      join(declared, 'structural-index.jsonl'),
+      `${JSON.stringify({ kind: 'route' })}\n`,
+    )
     assert.equal(card(declared, ['/ctx/api/v1/auth/login'], wire).includes('Observed live'), false)
   })
 
@@ -159,7 +167,9 @@ describe('dynamic surfacing', () => {
       { op: 'GET /api/v1/x', livePrefix: '/ctx/api/v1', mountedLive: null },
     ])
     fold([ex('/ctx/api/v1/api/v1/x', 200)], 'r3')
-    const mounted = ledger.probeCoverage().unprefixedNotFoundOnly.find(r => r.op === 'GET /api/v1/x')
+    const mounted = ledger
+      .probeCoverage()
+      .unprefixedNotFoundOnly.find(r => r.op === 'GET /api/v1/x')
     assert.equal(mounted?.mountedLive, 'GET /ctx/api/v1/api/v1/x')
   })
 })

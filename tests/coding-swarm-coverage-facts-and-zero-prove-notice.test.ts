@@ -137,8 +137,6 @@ describe('Root untouched-surface raw facts', () => {
         unprobedRouteCount: 0,
         routeCoverageFile: null,
         notFoundOnlyRoutes: [],
-        observedLivePrefixes: [],
-        unprefixedNotFoundOnly: [],
         thrashRoutes: [],
         proofProximity: {
           facts: 'confirmed_by_sev=0/0/0/0 unescalated_footholds=0 info_gain_5t=0',
