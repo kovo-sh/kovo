@@ -9,7 +9,8 @@
  * seam every other RBAC liveness read uses: the host records the real wire exchange into the ledger, which pairs it
  * (or not: a peer refused too is no denial witness, so nothing is minted). Never a mutating method, never the probe's
  * own path; one replay per `(origin, peer, path template)` per run; candidates closest to the probe's path go first and
- * the replay stops on the first `2xx`. The candidate set is bounded by the ledger's registered transcript ceiling
+ * the replay stops on the first `2xx`. {@link replayReadAsOwner} is the run's ONE owner-replay send seam: the
+ * `collection_read_gate` owner replay goes through it too, so no owner read is ever sent twice in a run. The candidate set is bounded by the ledger's registered transcript ceiling
  * (`LIVE_ROLE_DENIAL_LEDGER_BUDGETS.maxTranscriptExchanges`); each send runs under the seam's registered budget.
  */
 import type { RecordedRequestExchange } from '../../core/ports/recorded-exchange.ts'
@@ -42,8 +43,45 @@ export type DominancePairOutcome =
 export const dominancePairLabel = (o: DominancePairOutcome): string =>
   o.kind === 'skipped' ? `skipped.${o.reason}` : o.kind
 
-/** `(origin, peer, template)` replays already sent, keyed on the run-scoped object (disposes with the run). */
+/** `(origin, owner, template)` replays already sent, keyed on the run-scoped object (disposes with the run). */
 const REPLAYED = new WeakMap<object, Set<string>>()
+
+/** One owner replay through the shared seam: sent, already sent this run, or out of the seam's budget. */
+export type OwnerReplaySend =
+  | { readonly kind: 'sent'; readonly exchange: RecordedRequestExchange }
+  | { readonly kind: 'already_replayed' }
+  | { readonly kind: 'budget_exhausted'; readonly timeoutMs: number }
+
+/**
+ * Replay a recorded read as `GET` under the outranking `owner`, at most once per `(origin, owner, path template)` per
+ * run (every RBAC owner replay goes through here, so the dedup set is shared across callers).
+ */
+export async function replayReadAsOwner(input: {
+  /** An object that lives exactly as long as the run (identity is the once-per-run key). */
+  readonly runScope: object
+  readonly port: Extract<RbacMemberAlivePort, { readonly kind: 'bound' }>
+  readonly origin: string
+  readonly owner: string
+  readonly pathAndQuery: string
+}): Promise<OwnerReplaySend> {
+  const { port, origin, owner, pathAndQuery } = input
+  const done = REPLAYED.get(input.runScope) ?? new Set<string>()
+  REPLAYED.set(input.runScope, done)
+  const key = JSON.stringify([norm(origin), norm(owner), templateOf(pathAndQuery)])
+  if (done.has(key)) return { kind: 'already_replayed' }
+  done.add(key)
+  return sendWithinBudget(port.send, {
+    origin,
+    method: 'GET',
+    pathAndQuery,
+    credKey: owner,
+    disableAutoReauth: true,
+    followRedirects: false,
+    quiesceMode: 'EXCLUSIVE_PROVE',
+    timeoutMs: port.budgetMs(),
+    completion: [],
+  })
+}
 
 interface ReadObservation {
   readonly origin: string
@@ -139,34 +177,25 @@ export async function brokerDominancePair(input: {
   const { port, probe, peer } = input
   if (port.kind !== 'bound') return { kind: 'skipped', reason: 'seam_unavailable' }
   if (peer === null) return { kind: 'skipped', reason: 'no_outranking_peer' }
-  const done = REPLAYED.get(input.runScope) ?? new Set<string>()
-  REPLAYED.set(input.runScope, done)
-  const keyOf = (pq: string): string =>
-    JSON.stringify([norm(probe.origin), norm(peer), templateOf(pq)])
   const candidates = dominanceCandidatesOf(
     observedReads(input.roleWitnesses, probe, input.exchanges),
     probe,
     input.outranksProbe,
-  ).filter(pq => !done.has(keyOf(pq)))
-  if (candidates.length === 0) return { kind: 'no_candidates' }
+  )
   let sent = 0
   for (const pathAndQuery of candidates) {
-    done.add(keyOf(pathAndQuery))
-    const out = await sendWithinBudget(port.send, {
+    const out = await replayReadAsOwner({
+      runScope: input.runScope,
+      port,
       origin: probe.origin,
-      method: 'GET',
+      owner: peer,
       pathAndQuery,
-      credKey: peer,
-      disableAutoReauth: true,
-      followRedirects: false,
-      quiesceMode: 'EXCLUSIVE_PROVE',
-      timeoutMs: port.budgetMs(),
-      completion: [],
     })
+    if (out.kind === 'already_replayed') continue
     if (out.kind === 'budget_exhausted') return out
     sent += 1
     if (out.exchange.status >= 200 && out.exchange.status <= 299)
       return { kind: 'paired', exchange: out.exchange }
   }
-  return { kind: 'denied', sent }
+  return sent === 0 ? { kind: 'no_candidates' } : { kind: 'denied', sent }
 }

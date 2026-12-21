@@ -342,6 +342,7 @@ export async function completeRbacCausalArms(
   // witness: ONE owner replay of that exact read (a pair after this probe never re-resolves this round).
   if (resolved.unresolved !== null && deps.memberAlive.kind === 'bound') {
     const replay = await replayCollectionGateOwner({
+      runScope: ledger.dispatchOrderOf,
       port: deps.memberAlive,
       probe,
       exchanges,
