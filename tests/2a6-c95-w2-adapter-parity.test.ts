@@ -786,14 +786,16 @@ describe('P2-2A6 jwt_oauth_bypass: token custody, invalid control and repeated h
   const GARBAGE = 'Bearer kovo-invalid-jws-control'
   const sha = (t: string) => createHash('sha256').update(t).digest('hex')
   type Forged = Extract<JwtOauthBypassEvidence['forgery'], { kind: 'host_forged' }>
-  const jwt = (o: { invalid?: Raw } = {}) => {
+  const SIGNED = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1LXYifQ.c2lnbmF0dXJl'
+  const jwt = (o: { invalid?: Raw; token?: string; technique?: Forged['technique'] } = {}) => {
+    const token = o.token ?? FORGED
     const invalid = o.invalid ?? vote(plane(null, { authorization: GARBAGE }), 401)
-    const headers = plane(null, { authorization: `Bearer ${FORGED}` })
+    const headers = plane(null, { authorization: `Bearer ${token}` })
     const { s, effect, control, probe } = authnDose([], headers, [invalid])
     const forgery: Forged = {
       kind: 'host_forged',
-      technique: 'alg_none',
-      token: FORGED,
+      technique: o.technique ?? 'alg_none',
+      token,
       custody: { kind: 'served_jws_digests', digests: [sha('eyJ.other.sig')] },
       invalidControl: s.ids[s.ids.length - 1]!,
     }
@@ -810,9 +812,20 @@ describe('P2-2A6 jwt_oauth_bypass: token custody, invalid control and repeated h
   }
 
   test('TP: an unserved forged JWS, a garbage bearer auth-denied on the same vote', () => {
-    const { s, e } = jwt()
+    const { s, e } = jwt({ token: SIGNED, technique: 'unverified_signature' })
     const r = adaptJwtOauthBypass(e, s.p)
     assert.ok(r.ok, JSON.stringify(r))
+  })
+
+  test('FP pmr-7e12b2c992c4: a write probe cites no genuine baseline JWS, so alg_none stays unwitnessed', () => {
+    // An app whose own tokens are unsigned accepts `alg: none` as its scheme: without a cited signed baseline the
+    // forgery is unattested, even with every other arm (custody, anon control, garbage control) discharged.
+    const { s, e } = jwt()
+    rejected(
+      adaptJwtOauthBypass(e, s.p),
+      'causal_boundary_uncontrolled',
+      'alg_none_baseline_uncited',
+    )
   })
 
   test('FP jwtTokenCustodyGap: the target served this JWS, or its custody was never observed', () => {
@@ -862,13 +875,13 @@ describe('P2-2A6 jwt_oauth_bypass: token custody, invalid control and repeated h
   })
 
   test('FP repeatsHeaderName: a case-folded duplicate header on the probe fails graph integrity', () => {
-    const { forgery } = jwt()
+    const { forgery } = jwt({ token: SIGNED, technique: 'unverified_signature' })
     // The `authnDose` rows: anon control ex-1, tally ex-2, doses ex-3..ex-5, tally ex-6, the invalid control ex-7.
     const raws = [
       vote(plane(null), 401),
       tally(10),
       ...Array.from({ length: DOSE }, () =>
-        vote(plane(null, { authorization: `Bearer ${FORGED}` }), 200),
+        vote(plane(null, { authorization: `Bearer ${SIGNED}` }), 200),
       ),
       tally(10 + DOSE),
       vote(plane(null, { authorization: GARBAGE }), 401),

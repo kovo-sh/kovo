@@ -139,7 +139,17 @@ export function adaptJwtOauthBypass(
     baseline: leaf?.baseline ?? null,
     withheld: leaf?.withheld ?? null,
   })
-  return gate ?? r
+  if (gate !== null) return gate
+  // `alg_none` forges only against a signed genuine baseline JWS (an unsigned one makes it the app's own scheme), and
+  // only a private-leaf read cites that baseline: a write probe's `alg_none` has no attested baseline, so it fails closed.
+  if (leaf === null && e.forgery.technique === 'alg_none')
+    return adapterMiss(
+      'causal_boundary_uncontrolled',
+      fam,
+      'alg_none_baseline_uncited',
+      'cite_projected_arms',
+    )
+  return r
 }
 
 // ---- mixed_op_race ----
