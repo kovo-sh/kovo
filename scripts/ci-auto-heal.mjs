@@ -93,6 +93,7 @@ import { POOL_UNAVAILABLE_EXIT_CODE } from './run-batch.mjs'
 import { resolveKovoStatePath } from './lib/kovo-state-dir.mts'
 import { ALLOW_RAW_SECURITY_TERMS_FLAG, lintWorkerBrief } from './check-worker-brief.mjs'
 import { buildHealPrompt, buildKernelReviewPrompt } from './lib/ci-heal-prompt.mts'
+import { redact } from './lib/log-redact.mts'
 
 export { LOCAL_CASE_TIMEOUT_MS, LOCAL_FILE_TIMEOUT_MS } from './lib/ci-heal-local-verify.mts'
 // Heal / R3-05 review briefs live in lib/ci-heal-prompt.mts (re-exported for existing importers).
@@ -100,6 +101,7 @@ export { HEAL_MODEL_ID, buildHealPrompt, buildKernelReviewPrompt } from './lib/c
 
 // Every ci-heal-state.json write is a locked forward-only read-modify-write (lib/ci-heal-state.mts).
 export { loadState, saveState, writeFileAtomic }
+export { redact }
 
 export const SELF = fileURLToPath(import.meta.url)
 export const REPO_ROOT = resolve(dirname(SELF), '..')
@@ -130,8 +132,6 @@ const INFRA_RE = /\b(?:502 Bad Gateway|503 Service Unavailable|504 Gateway|ETIME
 const REGISTRY_5XX_RE = /\b(?:500 Internal Server Error|429 Too Many Requests|unexpected HTTP status: (?:5\d\d|429))\b/i
 const SETUP_STEP_RE = /^(?:set up job|run actions\/checkout|run actions\/setup-node|run actions\/cache|post |run npm ci|npm ci|run npm run worker:install|initialize containers|set up docker buildx|.*install playwright)/i
 const ERROR_LINE_RE = /\b(?:error|failed|failure|not ok|assert(?:ion)?|exception|ERR_[A-Z_]+|exit code [1-9])\b|✖|^\s*FAIL\b/i
-const SECRET_RE = /\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{16,}|xox[abp]-[A-Za-z0-9-]{10,})\b|(?<=Bearer\s+)[A-Za-z0-9._~+/=-]{16,}/g
-const ANSI_RE = /\x1b\[[0-9;]*[A-Za-z]/g
 // ACCEL-V2: node:test per-case timeout (`--test-timeout=25000`) or run-fast-tests file-level kill.
 const TIMEOUT_SIGNAL_RE = /\btest timed out after \d+\s*ms\b|\bTIMEOUT \(>\s*\d+/i
 // Any of these means a real (assertion / compile / lint / crash) failure: never a pure timeout flake.
@@ -268,7 +268,6 @@ export function classifyRuns(runs) {
 const healLanded = (rs) => Boolean(rs?.attempts?.some((a) => a.outcome === 'merged') || rs?.ownedFix?.status === 'merged')
 
 const clip = (s, n = MAX_LINE_CHARS) => (s.length > n ? `${s.slice(0, n - 1)}…` : s)
-export const redact = (s) => String(s).replace(ANSI_RE, '').replace(SECRET_RE, '[redacted]')
 
 /** Extract failing test identities from a block of log messages. Pure, bounded. */
 export function extractFailingTests(messages) {
