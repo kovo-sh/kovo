@@ -75,7 +75,12 @@ test('nested import: target id 7 levels deep in the 201 body still makes the ear
 })
 
 const truncated = (seq: number, step: Partial<HydratableEntry['step']>) =>
-  ex('trunc', seq, 1000 + seq, { method: 'POST', status: 201, pathAndQuery: '/api/v1/items/import', ...step })
+  ex('trunc', seq, 1000 + seq, {
+    method: 'POST',
+    status: 201,
+    pathAndQuery: '/api/v1/items/import',
+    ...step,
+  })
 const cutBody = JSON.stringify(rows(70)).slice(0, 1000) // cut before row 70: the id is not on the wire
 
 test('wire-truncated bulk import after the 404 control fails closed: the control is pre-creation', () => {
@@ -91,7 +96,12 @@ test('clean twin: a wire-truncated import that completed before the 404 control 
 test('clean twin: a truncated PATCH on the entity route itself is no creation, so the 404 control stands', () => {
   const entries = [
     ctl404(1),
-    truncated(2, { method: 'PATCH', status: 200, pathAndQuery: `/api/v1/items/${TARGET}`, body: cutBody }),
+    truncated(2, {
+      method: 'PATCH',
+      status: 200,
+      pathAndQuery: `/api/v1/items/${TARGET}`,
+      body: cutBody,
+    }),
   ]
   assert.equal(isPreCreationNonexistenceControl(entries[0]!, TARGET, entries), false)
 })
