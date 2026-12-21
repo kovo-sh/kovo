@@ -209,6 +209,7 @@ async function proveOnClock(clock: HostClock, binding: BrokerBinding = honest) {
     const recording = bindRecordedEvidence(factLog, loopbackSend(factLog, clock, binding))
     const ports = proveHostTestPorts()
     const host = createCodingProveHost({
+      runHorizon: { kind: 'unbounded', reason: 'test_round_timeout_only' },
       ...{ runId: RUN_ID, targetOrigin, personas: attestedPersonas([...PERSONAS]) },
       ...{ send: recording.send, evidence: recording.evidence, kernel: createProveHostKernel() },
       ...{ endSession: NO_SESSION_JARS, getRoleDenialWitnesses: NO_ROLE_DENIAL_WITNESSES },

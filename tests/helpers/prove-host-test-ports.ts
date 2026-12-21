@@ -93,6 +93,7 @@ export function proveHostTestPorts(
   | 'dbSnapshots'
   | 'planeCaptures'
   | 'forkUniverse'
+  | 'runHorizon'
 > {
   return {
     evidence,
@@ -116,6 +117,7 @@ export function proveHostTestPorts(
     dbSnapshots: { kind: 'unavailable', reason: 'test_default' },
     planeCaptures: { kind: 'unavailable', reason: 'test_no_lab_ext' },
     forkUniverse: { kind: 'unavailable', reason: 'test_no_lab_fork' },
+    runHorizon: { kind: 'unbounded', reason: 'test_round_timeout_only' },
   }
 }
 

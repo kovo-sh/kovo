@@ -113,8 +113,7 @@ export interface CodingProvePersonaInfo {
   /**
    * The host-attested DB-plant row handles (`{ plaintext, table, pk }`) of `seedMarkers` (grant attestation of the
    * vault's `.planted-rows` sidecar); absent => none planted (a legacy marker-only bundle's markers are
-   * `unattested_read_seed`: never bound).
-   * A bound grant seed hands its row to the kernel (`HostCanaryMintRecord.plantedRow`).
+   * `unattested_read_seed`: never bound). A bound grant seed hands its row to the kernel (`HostCanaryMintRecord.plantedRow`).
    */
   readonly seedRows?: readonly PersonaPlantedRow[]
   /**
@@ -163,6 +162,8 @@ export interface CodingProveHostOptions {
   /** The run's bound confirmation kernel (never a silently minted private instance). */
   readonly kernel: BoundKernel
   readonly defaultRoundTimeoutMs?: number
+  /** The run's wall-clock horizon: a Round-2 timeout retry never outlives it. */
+  readonly runHorizon: import('./prove-round2-timeout-retry.ts').ProveRunHorizon
   readonly onCounter?: (name: string, delta?: number) => void
   /** Structured round rejection (codes + host exchange ids only) for the run's lead tap. */
   readonly onRejected?: (rejection: CodingProveRejection) => void
@@ -245,6 +246,7 @@ export interface ProveHostCore {
   /** The registry-derived dialect catalog (`DEFAULT_PROVE_DIALECTS_CATALOG`). */
   readonly catalog: ProveDialectsCatalog
   readonly onCounter: ((name: string, delta?: number) => void) | undefined
+  readonly runHorizon: CodingProveHostOptions['runHorizon']
   readonly originQuiesce: ProveOriginQuiescePort
   /** Live round leases: round session -> origin -> hold (entries dropped at round end, so bounded by live rounds). */
   readonly roundLeases: Map<string, Map<string, RoundQuiesceHold>>
@@ -325,6 +327,7 @@ export function buildProveHostCore(opts: CodingProveHostOptions): ProveHostCore 
     kernel: tappedSettlementKernel(opts.kernel),
     catalog: DEFAULT_PROVE_DIALECTS_CATALOG,
     onCounter: opts.onCounter,
+    runHorizon: opts.runHorizon,
     originQuiesce: opts.originQuiesce,
     roundLeases: new Map(),
     quietWindowRaces: new Set(),
@@ -549,10 +552,7 @@ export function sandboxPersonaViews(
   ]
 }
 
-/**
- * Fail closed before dispatch: only the round's personas (configured ones plus its own host sign-ins, never another
- * live round's) or unauthenticated aliases go on the wire.
- */
+/** Fail closed before dispatch: only the round's personas (configured + own host sign-ins) or anonymous aliases send. */
 export function dispatchPersonaOf(core: ProveHostCore, round: RoundState, persona: string): string {
   // The round's own sendable view: no foreign round's sign-in, no vault pool user another round holds, and in an
   // explore round only the recon lane (a reserved `prove_lane` account stays out of every explore send).

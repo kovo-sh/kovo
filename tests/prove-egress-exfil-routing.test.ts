@@ -232,6 +232,7 @@ async function proveEgress(
   const recording = bindRecordedEvidence(factLog, loopbackSend(factLog))
   const ports = proveHostTestPorts()
   const host = createCodingProveHost({
+    runHorizon: { kind: 'unbounded', reason: 'test_round_timeout_only' },
     ...{ runId, targetOrigin, personas: attestedPersonas([...PERSONAS]) },
     ...{ send: recording.send, evidence: recording.evidence, kernel: createProveHostKernel() },
     ...{ endSession: NO_SESSION_JARS, getRoleDenialWitnesses: NO_ROLE_DENIAL_WITNESSES },

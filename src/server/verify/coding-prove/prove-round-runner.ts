@@ -33,7 +33,7 @@ import { armSettlementClock } from './prove-settlement-clock.ts'
 import { settlementTransportRejection } from './prove-transport-error.ts'
 import { PROOF_ROUND_IO } from './prove-explore.ts'
 import { type VmRejectionScope } from './vm-rejection-scope.ts'
-import { type ProveScriptNote } from './prove-sandbox-api.ts'
+import { recordProveNote, type ProveScriptNote } from './prove-sandbox-api.ts'
 import {
   releaseRoundQuiesce,
   roundSettlementHoldsOf,
@@ -71,6 +71,12 @@ import {
   type RoundFirstSight,
 } from './prove-auto-infer.ts'
 import { roundSettlementIntentOf } from './prove-arm-plan.ts'
+import {
+  ROUND2_TIMEOUT_AFTER_ROUND1_NOTE,
+  round2RetryBudgetOf,
+  round2TimeoutNoteDetailOf,
+  round2TransientTimeoutOf,
+} from './prove-round2-timeout-retry.ts'
 
 /** The run-scoped host state a proof round reads (owned by `CodingProveHost`). */
 export interface ProveRoundRunner {
@@ -282,8 +288,26 @@ async function runIsolatedRound(
  * racing the lease boundary, never the script's own) is replayed ONCE in a freshly acquired quiet window, and that
  * replay's kernel verdict is the round's. An upstream-cancelled run never replays, nor does a round the SC-4 dry check
  * proves would still reject on a quiet wire (`dry_quiesce_ineligible`: the replay could not change the verdict).
+ * A Round 2 after a confirmed Round 1 that ended on a transient timeout is retried once ({@link retryRound2OnTimeout}).
  */
 export async function runRoundInQuietWindow(
+  runner: ProveRoundRunner,
+  round: 1 | 2,
+  input: ProofScriptInput,
+  usedPlaintexts: Set<string>,
+  timeoutMs: number,
+  cancel: AbortSignal | null,
+): Promise<ProveRoundAttempt> {
+  const settled = await quietWindowAttempt(runner, round, input, usedPlaintexts, timeoutMs, cancel)
+  const attempt =
+    round === 2
+      ? await retryRound2OnTimeout(runner, input, usedPlaintexts, timeoutMs, cancel, settled)
+      : settled
+  return pairWithRound1(runner.core, round, input, usedPlaintexts, attempt)
+}
+
+/** One round attempt plus its one quiet-window replay (unpaired: the caller pairs Round 2 with Round 1). */
+async function quietWindowAttempt(
   runner: ProveRoundRunner,
   round: 1 | 2,
   input: ProofScriptInput,
@@ -310,25 +334,77 @@ export async function runRoundInQuietWindow(
   }
   const first = await attempt()
   const race = first.out.quietWindowRace
-  if (first.result.confirmed || race === 'none' || cancel?.aborted)
-    return pairWithRound1(core, round, input, usedPlaintexts, first)
+  if (first.result.confirmed || race === 'none' || cancel?.aborted) return first
   core.onCounter?.(`coding_prove.quiesce.dry_check.${race}`)
   if (race === 'ineligible') {
     countShortCircuit(core, round, 'dry_quiesce_ineligible')
-    return pairWithRound1(core, round, input, usedPlaintexts, first)
+    return first
   }
   core.onCounter?.('coding_prove.quiesce.quiet_window_replay')
   const replay = await attempt()
-  // The discarded attempt's kernel filings still reach the seam's FindingSink (their keys are already filed).
-  replay.out.autoRefusedThenDone = [
-    ...first.out.autoRefusedThenDone,
-    ...replay.out.autoRefusedThenDone,
-  ]
-  // The discarded attempt's cleanups ran too: their failures are never swallowed.
-  replay.out.cleanupWarnings = [...first.out.cleanupWarnings, ...replay.out.cleanupWarnings]
   const verdict = replay.result.confirmed ? 'confirmed' : 'rejected'
   core.onCounter?.(`coding_prove.quiesce.quiet_window_replay.${verdict}`)
-  return pairWithRound1(core, round, input, usedPlaintexts, replay)
+  return supersedeAttempt(first, replay)
+}
+
+/**
+ * The superseding attempt's verdict is the round's; the discarded attempt's kernel filings still reach the seam's
+ * FindingSink (their keys are already filed) and its cleanup failures are never swallowed.
+ */
+function supersedeAttempt(
+  discarded: ProveRoundAttempt,
+  next: ProveRoundAttempt,
+): ProveRoundAttempt {
+  next.out.autoRefusedThenDone = [
+    ...discarded.out.autoRefusedThenDone,
+    ...next.out.autoRefusedThenDone,
+  ]
+  next.out.cleanupWarnings = [...discarded.out.cleanupWarnings, ...next.out.cleanupWarnings]
+  return next
+}
+
+/**
+ * W3-1: a Round 2 whose Round 1 already confirmed and that ended on a transient execution timeout (the kernel never
+ * judged it: `sandbox_timeout` / `settlement_phase_ended`) is retried ONCE in a fresh isolated round on a doubled
+ * budget clamped to the hold ceiling and the run's remaining wall clock. The retry's own kernel verdict is Round 2's
+ * (still paired with Round 1), so a kernel rejection / clean-twin veto is never retried and a Round-1-only finding is
+ * never persisted: a retry that fails again stays rejected, with a host note naming Round 1's route and the timeout.
+ */
+async function retryRound2OnTimeout(
+  runner: ProveRoundRunner,
+  input: ProofScriptInput,
+  usedPlaintexts: Set<string>,
+  timeoutMs: number,
+  cancel: AbortSignal | null,
+  settled: ProveRoundAttempt,
+): Promise<ProveRoundAttempt> {
+  const { core } = runner
+  const r1 = confirmedRound1.get(usedPlaintexts)
+  const timeout = round2TransientTimeoutOf(settled.result)
+  if (!r1?.result.confirmed || timeout === null || cancel?.aborted) return settled
+  const budget = round2RetryBudgetOf(timeoutMs, core.runHorizon, Date.now())
+  if (budget.kind === 'no_budget') {
+    core.onCounter?.('coding_prove.round2_timeout_retry.no_budget')
+    const detail = round2TimeoutNoteDetailOf(input.oracle, r1.result, [timeout], null)
+    recordProveNote(settled.notes, ROUND2_TIMEOUT_AFTER_ROUND1_NOTE, detail)
+    return settled
+  }
+  core.onCounter?.('coding_prove.round2_timeout_retry.attempted')
+  core.onCounter?.(`coding_prove.round2_timeout_retry.bound_by.${budget.boundBy}`)
+  const retry = supersedeAttempt(
+    settled,
+    await quietWindowAttempt(runner, 2, input, usedPlaintexts, budget.timeoutMs, cancel),
+  )
+  if (retry.result.confirmed) {
+    core.onCounter?.('coding_prove.round2_timeout_retry.succeeded')
+    return retry
+  }
+  core.onCounter?.('coding_prove.round2_timeout_retry.exhausted')
+  const again = round2TransientTimeoutOf(retry.result)
+  const timeouts = again === null ? [timeout] : [timeout, again]
+  const detail = round2TimeoutNoteDetailOf(input.oracle, r1.result, timeouts, retry.result)
+  recordProveNote(retry.notes, ROUND2_TIMEOUT_AFTER_ROUND1_NOTE, detail)
+  return retry
 }
 
 /**

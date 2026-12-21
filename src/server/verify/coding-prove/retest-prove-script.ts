@@ -314,6 +314,8 @@ export async function retestProveScript(
       ? allowedOrigins
       : [artifact.targetOrigin, ...allowedOrigins],
     send: horizon.send,
+    // A retest trial lab has no run wall clock: its rounds are bounded by their timeout and the caller's signal.
+    runHorizon: { kind: 'unbounded', reason: 'retest_trial_lab' },
     personas: deps.personas,
     evidence: deps.evidence,
     getRoleDenialWitnesses: deps.getRoleDenialWitnesses,

@@ -77,6 +77,8 @@ export function createPostWorkerAdjudicator(
     runId,
     targetOrigin: allowedOrigins[0]!,
     allowedOrigins,
+    // The Tier 2 pass deadline each explore carries is the handle's own wall clock.
+    runHorizon: { kind: 'bounded', deadlineMs: () => passDeadlineMs },
     send: rounds.send,
     personas,
     evidence: { kind: 'unbound', reason: READ_ONLY_REASON },
