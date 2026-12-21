@@ -443,6 +443,13 @@ function classifyGraphqlBodyForLease(
   return mayMutate ? 'mutation' : 'none'
 }
 
+const hasJsonRpcEnvelope = (parsed: unknown): boolean =>
+  (Array.isArray(parsed) ? (parsed as unknown[]) : [parsed])
+    .some(it => Boolean(it && typeof it === 'object' && !Array.isArray(it) && 'jsonrpc' in it))
+/** Lenient decode of a strict-rejected body; undecodable JSON-shaped text fails closed. */
+function decodesToJsonRpcEnvelope(text: string): boolean {
+  try { return hasJsonRpcEnvelope(JSON.parse(text)) } catch { return true }
+}
 /** Lease-side JSON-RPC envelope parse; like admission, a method name never proves a read. */
 function classifyJsonRpcForLease(
   body: string | null | undefined,
@@ -452,14 +459,12 @@ function classifyJsonRpcForLease(
   if (!trimmed || (trimmed[0] !== '{' && trimmed[0] !== '[') || trimmed.length > LEASE_BODY_SCAN_MAX_CHARS) return 'none'
   const contentType = leaseHeaderLookup(headers, 'content-type').toLowerCase()
   if (contentType && !contentType.includes('json')) return 'none'
-  if (!/"jsonrpc"|"\\u006a/i.test(trimmed)) return 'none'
+  // No textual pre-filter: an escaped key (`"j\\u0073onrpc"`) only reveals `jsonrpc` once decoded. A strict rejection whose
+  // lenient decode is a JSON-RPC envelope (or undecodable) is malformed; other rejections fall to the body scan.
   const parsed = parseStrictJson(trimmed)
-  if (parsed === undefined) return 'malformed'
+  if (parsed === undefined) return decodesToJsonRpcEnvelope(trimmed) ? 'malformed' : 'none'
+  if (!hasJsonRpcEnvelope(parsed)) return 'none'
   const items = Array.isArray(parsed) ? parsed : [parsed]
-  if (items.length === 0) return 'none'
-  if (!items.some(item => Boolean(item && typeof item === 'object' && !Array.isArray(item) && 'jsonrpc' in (item as Record<string, unknown>)))) {
-    return 'none'
-  }
   for (const item of items) {
     if (!item || typeof item !== 'object' || Array.isArray(item)) return 'malformed'
     const rec = item as Record<string, unknown>
