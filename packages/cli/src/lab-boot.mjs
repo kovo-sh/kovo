@@ -3,10 +3,11 @@
 // stays refused behind docker-proxy; nothing here loosens that.
 //
 //   validate  `docker compose config --format json`, then the fail-closed policy (`lab-compose-policy.mjs`)
-//   build     `docker compose build <service>` per built service (failures carry that service's build log), through
-//             Kovo's build egress gate (`lab-egress.mjs`: package registries and listed hosts only)
-//   start     `docker compose up -d --wait` in the lab's own project network, made internal: Kovo's egress gate is the
-//             only way out, to hosts listed in `.kovo/lab.json`; the result reports every blocked host
+//   build     `docker compose build <service>` per built service (failures carry that service's build log), with
+//             Kovo's buildx builder on a sealed build network (`lab-build.mjs`: package registries and listed hosts only)
+//   start     `docker compose up -d --wait` in the lab's own project networks, made internal on fixed subnets
+//             (`lab-dns.mjs`): Kovo's egress gate is the only way out and the lab's name server, to hosts listed in
+//             `.kovo/lab.json`; the result reports every blocked host
 //   consent   the running Kovo server must carry KOVO_ALLOW_LOCAL_LAB=1 (else enable it once via the CLI overlay)
 //   health    attach the Kovo server to the entry service's network (no alias), give the entry service a lab-unique
 //             alias through a compose override on stdin, and probe the origin from inside the Kovo server
@@ -44,9 +45,9 @@ import {
   egressViolations,
   mergeEgressReports,
   runtimeEgressReport,
-  startBuildGate,
-  stopBuildGate,
 } from './lab-egress.mjs'
+import { removeLabBuilder, startLabBuild, stopLabBuild } from './lab-build.mjs'
+import { planLabSubnets, readHostRoutes } from './lab-dns.mjs'
 import { checkEmulateLab, probeEmulateCredentials } from './lab-emulate.mjs'
 import { aliasesOverride, entryTargets, settleEntry } from './lab-entry.mjs'
 import {
@@ -495,9 +496,13 @@ async function bootLab(ctx, input, secrets, egress) {
   let step = 1
   const stage = label => input.onProgress({ label, step: ++step, total })
   const { externalServices } = prepared
+  const labNetworks = Object.keys(model.networks ?? {})
+  const plan = await planLabSubnets(engine, { home: input.home, project, networks: labNetworks, hostRoutes: readHostRoutes })
+  if (plan.kind === 'failed') return failed(builds.length > 0 ? 'build' : 'start', 'kovo', [], plan.reason)
   const gateDeadline = ctx.now() + LAB_BOOT_WAIT_MS
+  const net = plan.subnets.build
   const gate =
-    builds.length === 0 ? null : await startBuildGate(ctx, engine, { project, externalServices, deadline: gateDeadline })
+    builds.length === 0 ? null : await startLabBuild(ctx, engine, { project, externalServices, net, deadline: gateDeadline })
   if (gate?.kind === 'failed') return failed('build', 'kovo', [], gate.reason)
   try {
     for (const name of builds) {
@@ -516,11 +521,11 @@ async function bootLab(ctx, input, secrets, egress) {
       }
     }
   } finally {
-    if (gate !== null) egress.reports.push(await stopBuildGate(engine, gate))
+    if (gate !== null) egress.reports.push(await stopLabBuild(engine, gate))
   }
 
   stage('starting the lab')
-  const override = egressOverride(aliasesOverride(targets), model, externalServices)
+  const override = egressOverride(aliasesOverride(targets), model, externalServices, plan.subnets.lab)
   const volumes = await existingLabVolumes(engine, project)
   const deadline = ctx.now() + LAB_BOOT_WAIT_MS
   egress.runtime = { lab, override }
@@ -728,6 +733,8 @@ export async function labDown(engine, home, project) {
         }
     }
   }
+  const builder = await removeLabBuilder(engine, project)
+  if (builder.kind === 'failed') return { kind: 'failed', project, reason: builder.reason }
   const filter = `label=${PROJECT_LABEL}=${project}`
   for (const [what, list, remove] of [
     // The port relays first: they are not compose containers, and outliving the lab they keep its port open.

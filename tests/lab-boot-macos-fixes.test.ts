@@ -204,7 +204,10 @@ test('several candidate ports: the one answering HTTP is the entry; a database p
   const ready = await w.boot()
   assert.equal(ready.kind, 'ready')
   assert.equal(ready.origin, f.origin('web', 3000))
-  const overridden: Record<string, any> = JSON.parse(w.override()).services
+  // The override is JSON plus compose's `!reset` / `!override` tags (`lab-egress.mjs`): drop the tags to read it.
+  const overridden: Record<string, any> = JSON.parse(
+    w.override().replace(/!(reset|override) /g, ''),
+  ).services
   const aliased = Object.keys(overridden).filter(
     name => overridden[name].networks?.default?.aliases,
   )
