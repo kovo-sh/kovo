@@ -17,6 +17,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { hostname, tmpdir } from 'node:os'
+import { Writable } from 'node:stream'
 import { dirname, join, resolve } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -37,6 +38,9 @@ import * as dagInbox from '../scripts/lib/kovo-dispatch-dag-inbox.mts'
 import { findConflictingActiveLeases } from '../scripts/lib/kovo-dispatch-lease-queue.mts'
 import { readLeaseSnapshot } from '../scripts/lib/pool-leases.mjs'
 import * as priority from '../scripts/lib/pool-scheduler-priority.mts'
+import { main as fleetSnapshotMain } from '../scripts/fleet-snapshot.mts'
+import { main as postLandOrchestratorMain } from '../scripts/post-land-orchestrator.mts'
+import { main as reapStaleLeasesMain } from '../scripts/reap-stale-leases.mts'
 import { invariant as pidInvariant } from '../scripts/static-invariants/no-bare-pid-liveness.mts'
 import { inconclusive } from '../scripts/lib/merge-infra-verdict.mts'
 import { makeRemoteRerunOnBase } from '../scripts/lib/merge-batch-remote-rerun.mts'
@@ -82,10 +86,26 @@ function livePeer(): { readonly pid: number } {
   return { pid: process.ppid }
 }
 
-/** A PID that is gone (a child that already exited). */
+/** A PID that is gone (a child that already exited); one child per file, its PID reused by every case. */
+let gonePid: number | undefined
 function deadPid(): number {
+  if (gonePid !== undefined) return gonePid
   const r = spawnSync(process.execPath, ['-e', 'console.log(process.pid)'], { encoding: 'utf8' })
-  return Number(r.stdout.trim())
+  gonePid = Number(r.stdout.trim())
+  return gonePid
+}
+
+/** Captured stdout / stderr for an in-process CLI `main()`. */
+function capture(): { out: string; err: string; stdout: Writable; stderr: Writable } {
+  const c = { out: '', err: '' }
+  const sink = (k: 'out' | 'err') =>
+    new Writable({
+      write(chunk, _enc, done) {
+        c[k] += String(chunk)
+        done()
+      },
+    })
+  return Object.assign(c, { stdout: sink('out'), stderr: sink('err') })
 }
 
 // ── G8: red-revert infra faults ────────────────────────────────────────────────────────────────────────────────
@@ -318,21 +338,19 @@ test(
       rebooted: { ...id, bootId: 'old-boot' },
       reused: { ...id, pidStart: '1' },
     }
-    const node = (args: string[]) =>
-      spawnSync(process.execPath, args, { cwd: ROOT, encoding: 'utf8', env: { ...process.env } })
-
-    // fleet-snapshot (real CLI): a DAG run whose dispatcher PID was recycled is stale, not live.
+    // fleet-snapshot (the real CLI main, in-process): a DAG run whose dispatcher PID was recycled is stale, not live.
     for (const [runId, owner] of Object.entries(owners)) {
       mkdirSync(join(state, 'dag-runs', runId), { recursive: true })
       const meta = { version: 1, runId, pid: peer.pid, owner, closed: false, nodes: [] }
       writeFileSync(join(state, 'dag-runs', runId, 'meta.json'), JSON.stringify(meta))
     }
-    const snap = node(['scripts/fleet-snapshot.mts', '--json', '--no-radar', '--state-dir', state])
-    const runs = JSON.parse(snap.stdout).dag.runs as { runId: string; state: string }[]
+    const snap = capture()
+    fleetSnapshotMain(['--json', '--no-radar', '--state-dir', state], snap)
+    const runs = JSON.parse(snap.out).dag.runs as { runId: string; state: string }[]
     const dagState = Object.fromEntries(runs.map(r => [r.runId, r.state]))
     assert.deepEqual(dagState, { legacy: 'live', live: 'live', rebooted: 'stale', reused: 'stale' })
 
-    // reap-stale-leases (real CLI): a local worker row on a recycled PID is reaped.
+    // reap-stale-leases (the real CLI main, in-process): a local worker row on a recycled PID is reaped.
     const registry = join(state, 'worker-registry.json')
     const workers = Object.fromEntries(
       Object.entries(owners).map(([k, owner]) => [
@@ -341,9 +359,13 @@ test(
       ]),
     )
     writeFileSync(registry, JSON.stringify({ workers }))
-    const reap = node(['scripts/reap-stale-leases.mts', '--json', '--registry', registry])
-    assert.equal(reap.status, 0, reap.stderr)
-    const plan = JSON.parse(reap.stdout) as { reaped: string[]; kept: string[] }
+    const reap = capture()
+    const reapStatus = reapStaleLeasesMain(['--json', '--registry', registry], {
+      env: { ...process.env },
+      ...reap,
+    })
+    assert.equal(reapStatus, 0, reap.err)
+    const plan = JSON.parse(reap.out) as { reaped: string[]; kept: string[] }
     assert.deepEqual(
       [plan.reaped.sort(), plan.kept.sort()],
       [
@@ -893,7 +915,7 @@ test('G9: a heartbeat that finds the run lock reclaimed raises the lease lost si
 test(
   'G9: post-land-orchestrator reclaims a pre-reboot / past-TTL run lock end to end',
   onLinux,
-  t => {
+  async t => {
     const root = tmp(t, 'orchestrator')
     const repo = join(root, 'repo')
     const state = join(root, 'state')
@@ -908,23 +930,21 @@ test(
     )
     const lock = join(state, 'post-land-orchestrator.lock')
     const peer = livePeer()
-    const run = () =>
-      spawnSync(
-        process.execPath,
-        [
-          join(ROOT, 'scripts', 'post-land-orchestrator.mts'),
-          ...[
-            '--state-dir',
-            state,
-            '--repo-dir',
-            repo,
-            '--json',
-            '--pino-url',
-            'http://127.0.0.1:9',
-          ],
-        ],
-        { encoding: 'utf8', env, timeout: 30_000 },
-      )
+    // The real CLI main, in-process, with KOVO_STATE_DIR passed through its injected env.
+    const run = async () => {
+      const io = capture()
+      const argv = [
+        '--state-dir',
+        state,
+        '--repo-dir',
+        repo,
+        '--json',
+        '--pino-url',
+        'http://127.0.0.1:9',
+      ]
+      const status = await postLandOrchestratorMain(argv, { env, ...io })
+      return { status, stdout: io.out, stderr: io.err }
+    }
     // The lock names a PID that is live now but was recorded on the previous boot.
     writeFileSync(
       lock,
@@ -935,7 +955,7 @@ test(
         bootId: 'old-boot',
       }),
     )
-    const a = run()
+    const a = await run()
     assert.equal(a.status, 0, a.stderr)
     assert.match(a.stderr, /RUN_LOCK_RECLAIMED .* dead_owner pid=/)
     assert.equal(JSON.parse(a.stdout).action, 'run')
@@ -944,7 +964,7 @@ test(
     writeFileSync(lock, JSON.stringify({ pid: peer.pid, nonce: 'n', ...bootIdentity(peer.pid) }))
     const old = (Date.now() - 11 * 60_000) / 1000
     utimesSync(lock, old, old)
-    const b = run()
+    const b = await run()
     assert.equal(b.status, 0, b.stderr)
     assert.match(b.stderr, /RUN_LOCK_RECLAIMED .* mtime_ttl/)
     assert.equal(existsSync(lock), false)

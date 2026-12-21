@@ -547,20 +547,23 @@ export function createGitLandingLookup(
 let sigtermSeen = false
 
 /** The landing's stream: the bus event's (when it names this sha), else the sha itself (a manual `--sha` run). */
-function landingStream(sha: string): string {
-  const event = parseLandingEvent(process.env.KOVO_LANDING_EVENT_JSON)
+function landingStream(sha: string, io: CliIo): string {
+  const event = parseLandingEvent(io.env.KOVO_LANDING_EVENT_JSON, io)
   const stream = event?.sha === sha ? event.stream : undefined
   return typeof stream === 'string' && stream !== ''
     ? stream
     : `main@${sha.slice(0, SHORT_SHA_CHARS)}`
 }
 
-function parseLandingEvent(raw: string | undefined): { sha?: unknown; stream?: unknown } | null {
+function parseLandingEvent(
+  raw: string | undefined,
+  io: CliIo,
+): { sha?: unknown; stream?: unknown } | null {
   if (raw === undefined) return null
   try {
     return JSON.parse(raw) as { sha?: unknown; stream?: unknown } | null
   } catch (err) {
-    process.stderr.write(
+    io.stderr.write(
       `[post-land-orchestrator] KOVO_LANDING_EVENT_JSON unparseable: ${(err as Error).message}\n`,
     )
     return null
@@ -643,9 +646,9 @@ interface Report {
   readonly kernelReviews?: readonly KernelPostReviewOutcome[]
 }
 
-function emit(report: Report, json: boolean): void {
+function emit(report: Report, json: boolean, io: CliIo): void {
   if (json) {
-    process.stdout.write(`${JSON.stringify(report)}\n`)
+    io.stdout.write(`${JSON.stringify(report)}\n`)
     return
   }
   const head = `post-land-orchestrator: ${report.action}${report.reason ? ` (${report.reason})` : ''}`
@@ -657,14 +660,24 @@ function emit(report: Report, json: boolean): void {
   }
   for (const k of report.kernelReviews ?? [])
     lines.push(`  kernel-post-review: ${JSON.stringify(k)}`)
-  process.stdout.write(`${lines.join('\n')}\n`)
+  io.stdout.write(`${lines.join('\n')}\n`)
 }
 
 const USAGE = `usage: node scripts/post-land-orchestrator.mts [--dry-run] [--json] [--sha <commit>] [--repo-dir <path>]
   [--state-dir <path>] [--pino-url <url>]
 `
 
-async function main(argv: readonly string[]): Promise<number> {
+/** The CLI's process seams: the entry passes the real process; tests inject captured streams and an env. */
+export interface CliIo {
+  readonly env: NodeJS.ProcessEnv
+  readonly stdout: { write(text: string): unknown }
+  readonly stderr: { write(text: string): unknown }
+}
+
+export async function main(
+  argv: readonly string[],
+  io: CliIo = { env: process.env, stdout: process.stdout, stderr: process.stderr },
+): Promise<number> {
   let flags
   try {
     flags = parseArgs({
@@ -682,26 +695,32 @@ async function main(argv: readonly string[]): Promise<number> {
       allowPositionals: false,
     }).values
   } catch (err) {
-    process.stderr.write(`${(err as Error).message}\n${USAGE}`)
+    io.stderr.write(`${(err as Error).message}\n${USAGE}`)
     return EXIT_USAGE
   }
   if (flags.help) {
-    process.stdout.write(USAGE)
+    io.stdout.write(USAGE)
     return 0
   }
   const json = flags.json
   const dryRun = flags['dry-run']
-  const stateDir = resolve(flags['state-dir'] ?? resolveKovoStateDir())
+  const stateDir = resolve(flags['state-dir'] ?? resolveKovoStateDir(io.env))
   const repoDir = resolve(flags['repo-dir'] ?? REPO_DIR)
-  const ref = flags.sha ?? process.env.KOVO_LANDING_SHA ?? 'HEAD'
+  const ref = flags.sha ?? io.env.KOVO_LANDING_SHA ?? 'HEAD'
   const rev = await git(repoDir, ['rev-parse', '--verify', '--end-of-options', `${ref}^{commit}`])
   const landed = rev.kind === 'ok' ? rev.value.trim() : ''
   // R305-POST-MERGE-POLICY a: every landing first dispatches the async R3-05 review of open kernel post-reviews.
   const kernelReviews = landed
-    ? await dispatchKernelPostReviews({ repoDir, stateDir, landingSha: landed, dryRun })
+    ? await dispatchKernelPostReviews({
+        repoDir,
+        stateDir,
+        landingSha: landed,
+        dryRun,
+        env: io.env,
+      })
     : []
   const kernelFailed = kernelReviews.some(k => k.kind === 'error' || k.kind === 'preflight_fault')
-  const report = (r: Report) => emit(kernelReviews.length ? { ...r, kernelReviews } : r, json)
+  const report = (r: Report) => emit(kernelReviews.length ? { ...r, kernelReviews } : r, json, io)
   const fail = (reason: string, sha?: string): number => {
     report({ schema: OUTPUT_SCHEMA, action: 'error', reason, ...(sha ? { sha } : {}) })
     return EXIT_FAIL
@@ -722,9 +741,9 @@ async function main(argv: readonly string[]): Promise<number> {
   if (diff.kind === 'invalid') return fail(`landing_diff_failed: ${diff.detail}`, sha)
   const verifyQueue = enqueuePostLandVerify({
     sha,
-    stream: landingStream(sha),
+    stream: landingStream(sha, io),
     changedFiles: diff.value.split('\n').filter(Boolean),
-    queueFile: verifyQueueFile(process.env),
+    queueFile: verifyQueueFile(io.env),
     dryRun,
     now: () => new Date(),
   })
@@ -737,7 +756,7 @@ async function main(argv: readonly string[]): Promise<number> {
   if (triggers.kind === 'invalid') return fail(`invalid_triggers_file: ${triggers.detail}`)
   let records: LandingRecord[]
   try {
-    records = readTrainLandingRecords(await trainQueueFile(process.env))
+    records = readTrainLandingRecords(await trainQueueFile(io.env))
   } catch (err) {
     return fail(`train_queue_unreadable: ${(err as Error).message}`, sha)
   }
@@ -750,7 +769,7 @@ async function main(argv: readonly string[]): Promise<number> {
     : await acquireRunLock(lockPath, {
         ...RUN_LOCK,
         aborted: () => sigtermSeen,
-        log: line => process.stderr.write(`post-land-orchestrator: ${line}\n`),
+        log: line => io.stderr.write(`post-land-orchestrator: ${line}\n`),
       })
   // A lost lease (reclaimed after a host suspend) stops the run: another run now owns the ledger.
   const lockLost = () => lease?.lost.aborted === true
