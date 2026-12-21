@@ -126,7 +126,7 @@ describe('signed snapshot seals', () => {
   })
 
   test('the HMAC binds phase and ownershipDigest; a fact without them signs as before', () => {
-    const base = bracketScenario().snaps.get('sPre')!
+    const base = bracketScenario({ ownershipDigest: { sPre: null } }).snaps.get('sPre')!
     const signed = signHostDbRowSnapshotFact(
       { ...base, phase: 'sPre', ownershipDigest: 'od-1' },
       KEY,

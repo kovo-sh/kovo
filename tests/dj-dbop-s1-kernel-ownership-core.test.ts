@@ -194,21 +194,24 @@ describe('CE-2 / CE-8: a multi-workspace owner or a dual-tenant actor', () => {
   })
 })
 
+/** Two live ownership-plane pins (SHA-256 spellings: 64 lowercase hex). */
+const [OD1, OD2] = ['0d1'.padEnd(64, 'a'), '0d2'.padEnd(64, 'b')]
+
 describe('CE-4 / CE-9: a mid-round ownership transfer or a stale ownership epoch', () => {
   test('paired TP: every read carries the identical live ownership digest', () => {
-    assertConfirmed({ ownershipDigest: { sPre: 'od-1', sPost: 'od-1' } })
+    assertConfirmed({ ownershipDigest: { sPre: OD1, sPost: OD1 } })
     assertConfirmed({
       mode: 'write',
-      ownershipDigest: { s0: 'od-1', s1: 'od-1', s2: 'od-1', s3: 'od-1' },
+      ownershipDigest: { s0: OD1, s1: OD1, s2: OD1, s3: OD1 },
     })
   })
 
   test('clean twin: the digest moved, is missing on one read, or is empty', () => {
     const code = 'db_row_diff_ownership_digest_mismatch'
-    assert.equal(reasonOf(settle({ ownershipDigest: { sPre: 'od-1', sPost: 'od-2' } })), code)
-    assert.equal(reasonOf(settle({ ownershipDigest: { sPre: 'od-1' } })), code)
+    assert.equal(reasonOf(settle({ ownershipDigest: { sPre: OD1, sPost: OD2 } })), code)
+    assert.equal(reasonOf(settle({ ownershipDigest: { sPre: OD1, sPost: null } })), code)
     assert.equal(reasonOf(settle({ ownershipDigest: { sPre: '', sPost: '' } })), code)
-    const write = { s0: 'od-1', s1: 'od-1', s2: 'od-2', s3: 'od-2' }
+    const write = { s0: OD1, s1: OD1, s2: OD2, s3: OD2 }
     assert.equal(reasonOf(settle({ mode: 'write', ownershipDigest: write })), code)
   })
 })
@@ -264,7 +267,7 @@ describe('CE-10: an off-broker grant row lands in the frontier mid-window', () =
       'db_row_diff_grant_frontier_moved',
     )
     assert.equal(
-      reasonOf(settle({ links: { sPre: FRONTIER } })),
+      reasonOf(settle({ links: { sPre: FRONTIER, sPost: null } })),
       'db_row_diff_grant_frontier_moved',
     )
   })

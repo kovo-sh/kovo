@@ -52,6 +52,8 @@ import { createKernel } from '../src/server/kernel/index.ts'
 import { hostPlantedRowCustodyOf } from '../src/server/kernel/support/tenancy-grant-provenance.ts'
 import { SERVED_2XX_ONLY } from '../src/server/kernel/support/typed-outcome.ts'
 
+/** The live host's SHA-256 ownership-plane pin (64 lowercase hex) every bracket read names. */
+const OWNERSHIP_DIGEST = '5e1f0a9c'.repeat(8)
 const KEY = 'dj-bhw-s2-test-host-signing-key'
 const ORIGIN = 'https://app.example.test'
 /** principal_b's row key (a high-entropy object id), the third-tenant peer's own row and the actor's own row. */
@@ -227,14 +229,16 @@ function scenario(
       {
         snapshotId: `snap-${e.tag}`,
         epochId: 'epoch-1',
+        ownershipDigest: OWNERSHIP_DIGEST,
         span: { startOrder: sent, endOrder: done },
         catalogDigest: 'catalog-1',
         tables: ['records'],
         capture: {
           kind: 'complete',
           rows,
+          links: [],
           rowCount: rows.length,
-          digest: computeDbSnapshotDigest(rows),
+          digest: computeDbSnapshotDigest(rows, []),
         },
       },
       KEY,

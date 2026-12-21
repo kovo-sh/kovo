@@ -26,6 +26,8 @@ import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types
 import { createKernel } from '../src/server/kernel/index.ts'
 import { hostPlantedRowCustodyOf } from '../src/server/kernel/support/tenancy-grant-provenance.ts'
 
+/** The live host's SHA-256 ownership-plane pin (64 lowercase hex) every bracket read names. */
+const OWNERSHIP_DIGEST = '5e1f0a9c'.repeat(8)
 const KEY = 'djdbdiff-tenantless-prior-test-host-signing-key'
 const ORIGIN = 'https://app.example.test'
 const PK = '3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f'
@@ -96,14 +98,16 @@ function snapshot(
     {
       snapshotId: `snap-${tag}`,
       epochId: 'epoch-1',
+      ownershipDigest: OWNERSHIP_DIGEST,
       span: { startOrder: at, endOrder: at + len },
       catalogDigest: 'catalog-1',
       tables: ['records'],
       capture: {
         kind: 'complete',
         rows,
+        links: [],
         rowCount: rows.length,
-        digest: computeDbSnapshotDigest(rows),
+        digest: computeDbSnapshotDigest(rows, []),
       },
     },
     KEY,

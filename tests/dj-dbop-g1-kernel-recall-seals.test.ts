@@ -192,9 +192,10 @@ describe('G1 fix 3: the owner’s one fresh canary-carrying create is no grant',
   })
 
   test('clean twin: a read that never walked the grant frontier credits no create (a key cell may be an FK)', () => {
+    // P2-2A3 `FrameStable`: a frontier-less bracket now fails closed before any create is weighed.
     assert.equal(
-      reasonOf(settle({ timeline: readWith([create()]) })),
-      'db_row_diff_victim_wire_write',
+      reasonOf(settle({ links: { sPre: null, sPost: null }, timeline: readWith([create()]) })),
+      'db_row_diff_grant_frontier_moved',
     )
   })
 

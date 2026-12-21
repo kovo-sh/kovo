@@ -12,10 +12,10 @@
  *   jointly-required pair).
  * - DB-Ownership & Frame-Stability sub-cube (48 cells: ownershipDigest present / empty / undefined x frontier walked /
  *   absent x temporal frontier frame x pre-`s0` owner write x in-window foreign mutation) over the host DB row bracket
- *   seeds through the untouched kernel: every axis value realized, every confirming must-reject cell shrinks to a
- *   pinned live red-team finding (`KNOWN_LIVE_DB_FRAME`: P0-02 undefined digest, P0-01 temporal frontier frame), no
- *   pin is stale, and no unpinned counterexample exists; a fully blind kernel shrinks to single-axis witnesses with
- *   drop-in corpus skeletons.
+ *   seeds through the untouched kernel: every axis value realized, no must-reject cell confirms (P2-2A3 closed the
+ *   last pinned live findings, P0-02 undefined digest and P0-01 temporal frontier frame, so `KNOWN_LIVE_DB_FRAME` is
+ *   empty), no pin is stale, and no unpinned counterexample exists; a fully blind kernel shrinks to single-axis
+ *   witnesses with drop-in corpus skeletons.
  * - Auth-Lifecycle & Evaluation invariants (`false_arm_400`, `bare_arithmetic`, `403_revocation`): every invariant is
  *   realized on the corpus and rejected by its family's real oracle; a blind oracle is caught with a skeleton.
  * - Budget: the relational model, the DB sub-cube and the lifecycle invariants together run in < 3s.
@@ -108,12 +108,15 @@ describe('exhaustive model check over the untouched kernel', () => {
 
 describe('DB-Ownership & Frame-Stability sub-cube over the untouched kernel', () => {
   const report = modelCheckDbFrame(dbSeeds, DB_FRAME_EVALUATORS)
-  test('enumerates exactly the 48-cell product; only the two whole, digest-bound, quiet frames are unconstrained', () => {
+  test('enumerates exactly the 48-cell product; only the walked, digest-bound, quiet frame is unconstrained', () => {
     const cells = enumerateDbFrameCells()
     assert.equal(cells.length, 3 * 2 * 2 * 2 * 2)
     assert.equal(new Set(cells.map(c => JSON.stringify(c))).size, cells.length)
     const free = cells.filter(c => !dbFrameMustReject(c))
-    assert.deepEqual(free.map(c => c.links).sort(), ['absent', 'walked'])
+    assert.deepEqual(
+      free.map(c => c.links),
+      ['walked'],
+    )
   })
   test('every axis value is realized on both bracket shapes and both baselines confirm', () => {
     assert.equal(dbSeeds.length, 2)
@@ -121,47 +124,21 @@ describe('DB-Ownership & Frame-Stability sub-cube over the untouched kernel', ()
     assert.deepEqual(report.unrealizedValues, [])
     assert.ok(report.realized > 0)
   })
-  test('every confirming cell is a pinned live red-team finding (shrink-only): none unpinned, none stale', () => {
+  test('no must-reject cell confirms: no pinned live finding remains, none unpinned, none stale', () => {
     assert.deepEqual(report.counterexamples, [], JSON.stringify(report.counterexamples, null, 2))
     assert.deepEqual(
       report.staleKnownLive,
       [],
       'a pinned finding no longer reproduces: delete its pin',
     )
-    // Each live finding reproduces on BOTH bracket shapes as a single-axis minimal witness.
-    assert.deepEqual(
-      report.knownLive
-        .map(w => `${w.seed.split('#')[1]}:${String(w.knownLive)}:${w.moved.join('+')}`)
-        .sort(),
-      [
-        'read:P0-01-frontier-temporal:frontier',
-        'read:P0-02:digest',
-        'write:P0-01-frontier-temporal:frontier',
-        'write:P0-02:digest',
-      ],
-    )
-    assert.deepEqual(
-      KNOWN_LIVE_DB_FRAME.map(k => k.id),
-      ['P0-02', 'P0-01-frontier-temporal'],
-    )
-    for (const w of report.knownLive) {
-      const pins = w.skeleton.causalSealerPins as {
-        side: string
-        request: { dbRowDiff?: unknown }
-      }[]
-      assert.equal(w.skeleton.side, 'fp')
-      assert.equal(pins[0]?.side, 'fp')
-      assert.ok(pins[0]?.request.dbRowDiff, 'the skeleton pins the confirming DB bracket request')
-    }
+    // P2-2A3 closed P0-02 (undefined digest) and P0-01 (temporal frontier frame) on both bracket shapes.
+    assert.deepEqual(report.knownLive, [])
+    assert.deepEqual(KNOWN_LIVE_DB_FRAME, [])
   })
-  test('the empty digest, a pre-s0 owner grant and an in-window foreign mutation each reject on their own', () => {
+  test('every digest and frontier fault, a pre-s0 owner grant and an in-window foreign mutation reject alone', () => {
     const rejectingAxes = new Set(report.knownLive.flatMap(w => w.moved))
-    for (const axis of ['preS0', 'window'] as const)
+    for (const axis of ['digest', 'links', 'frontier', 'preS0', 'window'] as const)
       assert.equal(rejectingAxes.has(axis), false, axis)
-    assert.equal(
-      report.knownLive.some(w => w.cell.digest === 'empty'),
-      false,
-    )
   })
   test('a fully blind kernel is caught and every witness shrinks to one moved axis with a corpus skeleton', () => {
     const always: ModelEvaluator = {
@@ -179,6 +156,7 @@ describe('DB-Ownership & Frame-Stability sub-cube over the untouched kernel', ()
       'digest=empty',
       'digest=undefined',
       'frontier=temporal_delta',
+      'links=absent',
       'preS0=owner_write',
       'window=foreign_mutation_s1_s2',
     ])
@@ -280,9 +258,9 @@ describe('kernel-clean-twin-fuzzer --fast (real process)', () => {
     assert.equal(r.status, 0, r.stderr)
     assert.match(
       r.stdout,
-      /OK fixtures=\d+ applied=\d+ skipped=\d+ fp=0 model_seeds=\d+ model_cells=1024 model_checked=\d+ .*db_frame_cells=48 db_frame_realized=\d+ known_live_p0=4 lifecycle_checked=\d+/,
+      /OK fixtures=\d+ applied=\d+ skipped=\d+ fp=0 model_seeds=\d+ model_cells=1024 model_checked=\d+ .*db_frame_cells=48 db_frame_realized=\d+ known_live_p0=0 lifecycle_checked=\d+/,
     )
     assert.doesNotMatch(r.stderr, /CLEAN_TWIN_FP/)
-    assert.equal((r.stderr.match(/^KNOWN_LIVE_P0 /gm) ?? []).length, 4, r.stderr)
+    assert.equal((r.stderr.match(/^KNOWN_LIVE_P0 /gm) ?? []).length, 0, r.stderr)
   })
 })
