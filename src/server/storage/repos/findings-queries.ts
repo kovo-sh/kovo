@@ -156,13 +156,14 @@ const PROTECTED_EXCHANGE_SOURCES: ReadonlyArray<{
   { table: 'retest_runs', columns: [{ name: 'exchange_ids' }] },
   { table: 'facts', columns: [{ name: 'exchange_ids' }, { name: 'data' }] },
   { table: 'second_order_canaries', columns: [{ name: 'surfaced_exchange_id', plainId: true }] },
+  { table: 'verification_leads', columns: [{ name: 'exchange_ids_json' }, { name: 'evidence_json' }] },
 ]
 
 /**
  * R3-H-16: Collect every broker exchange ID cited by persisted run artifacts (`findings`,
- * `replay_specs` / `proof_receipt` / `compositeReceipt`, `retest_runs`, `facts`, and surfaced
- * `second_order_canaries`) so retention pruning never destroys evidence referenced by findings,
- * receipts, retests, or facts.
+ * `replay_specs` / `proof_receipt` / `compositeReceipt`, `retest_runs`, `facts`, surfaced
+ * `second_order_canaries`, and stored `verification_leads`) so retention pruning never destroys evidence referenced
+ * by findings, receipts, retests, facts, or leads.
  *
  * Value membership, not key names: every string leaf of those columns is intersected with the run's real
  * `broker_exchanges.id` set, so an id cited under any key (`exchangeRef`, `steps[].ref`, ...) stays protected.
