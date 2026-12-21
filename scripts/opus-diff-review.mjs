@@ -39,17 +39,16 @@ import { spawn, spawnSync } from 'node:child_process'
 import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync } from 'node:fs'
 import { writeGeneratedBrief } from './lib/log-redact.mts'
 import { homedir, tmpdir } from 'node:os'
-import { dirname, isAbsolute, join, posix, relative, resolve } from 'node:path'
+import { dirname, join, posix, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { CLAUDE_KILL_SWITCH_ENV, DEFAULT_EXPECTED_MODEL, REVIEW_TOOLS, createStreamParser, isExpectedModel } from './dispatch-worker.mjs'
+import { CLAUDE_KILL_SWITCH_ENV, DEFAULT_EXPECTED_MODEL, REVIEW_TOOLS, createStreamParser } from './dispatch-worker.mjs'
 import {
   RUNAWAY_CEILING_SEC, SHARD_DIFF_BYTES, STALL_TIMEOUT_SEC, armReviewWatchdog, cutAtLine, findDeltaState, planDeltaShard, planDiffShards,
   readShardCache, resolveReviewCacheDir, reviewerIdentity, sha256, shardCacheKey, writeDeltaState, writeShardCache,
 } from './lib/opus-review-cache.mjs'
-import { AUTH_MISSING_EXIT_CODE, isClaudeAuthMissing, isClaudeLoginPrompt } from './lib/dispatch-claude-auth.mts'
-import { parseOpusQuotaOutage } from './lib/opus-quota-outage.mts'
+import { AUTH_MISSING_EXIT_CODE, isClaudeAuthMissing } from './lib/dispatch-claude-auth.mts'
 import {
-  AUTH_MISSING_REASON, LOCAL_REVIEW_ENV, REVIEWER_OUTAGE_REASON, createReviewRouter, noReviewerReason, reviewRouteEnv,
+  AUTH_MISSING_REASON, LOCAL_REVIEW_ENV, createReviewRouter, noReviewerReason, reviewRouteEnv,
   reviewRouteFailsOver,
 } from './lib/opus-diff-review-remote.mts'
 import { resolveStateDir } from './lib/post-merge-review-ledger.mts'
@@ -58,7 +57,6 @@ import {
   REVIEWER_KILL_GRACE_MS, describeSpawnFailure, resolveSpawnCommand, signalGroup, unresolvedSpawnReason,
 } from './lib/reviewer-spawn.mts'
 import {
-  SEAM_ADVISORY_RULE_IDS,
   SEAM_RULE_IDS,
   TRAIN_ADVERSARIAL_RULE_TEXT,
   TRAIN_PRODUCTION_RE,
@@ -66,12 +64,20 @@ import {
 } from './lib/seam-rules-contract.mts'
 import { GOLDEN_ARCH_REVIEWER_TEXT } from './lib/kovo-dispatch-velocity.mjs'
 import { writeFileAtomic } from './lib/atomic-write.mts'
+import {
+  ReviewerEnvelopeError, applyOverrides, classifyReviewerResult, mergeShardFindings, parseReviewerStdout, resultLine,
+} from './lib/opus-review-verdict.mts'
+
+export { applyOverrides, mergeShardFindings }
 
 /** Per-shard runaway ceiling (`--timeout-sec`); merge-batch sizes its backstop from it. */
 export const DEFAULT_TIMEOUT_SEC = RUNAWAY_CEILING_SEC
 /** Per-shard no-output stall watchdog (`--stall-sec`). */
 export const DEFAULT_STALL_SEC = STALL_TIMEOUT_SEC
 export const REVIEW_MODEL = DEFAULT_EXPECTED_MODEL
+/** Parse one shard's reviewer stdout (scripts/lib/opus-review-verdict.mts) against the pinned reviewer model. */
+export const parseReviewOutput = (stdout, { cwd = '', expectedModel = REVIEW_MODEL } = {}) =>
+  parseReviewerStdout(stdout, { cwd, expectedModel })
 /**
  * Rule IDs, severities, advisory rules, and reviewer wording all come from the shared seam contract
  * (`scripts/lib/seam-rules-contract.mts`) — the same source the worker preamble renders from.
@@ -328,109 +334,6 @@ export { planDiffShards }
 /** `collectFileDiffs` + `planDiffShards`: the review shards for `files` over base..head. */
 export function collectDiffShards(cwd, base, head, files, maxBytes = MAX_PROMPT_DIFF_BYTES) {
   return planDiffShards(collectFileDiffs(cwd, base, head, files), maxBytes)
-}
-
-function extractJson(text) {
-  const s = String(text).trim().replace(/^```(?:json)?\s*\n?/i, '').replace(/\n?```\s*$/, '').trim()
-  try { return JSON.parse(s) } catch { /* fall through to the outermost-object scan */ }
-  const a = s.indexOf('{')
-  const b = s.lastIndexOf('}')
-  if (a < 0 || b <= a) throw new Error('no JSON object in reviewer output')
-  return JSON.parse(s.slice(a, b + 1))
-}
-
-function normalizeFile(file, cwd) {
-  let f = String(file || '').trim().replace(/^\.\//, '')
-  if (cwd && isAbsolute(f)) f = relative(resolve(cwd), f)
-  return f
-}
-
-/** The reviewer's result text on one line (control characters and line breaks collapsed) for a failure reason. */
-const resultLine = (text) => String(text).replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim()
-
-/**
- * Typed failure of a reviewer `is_error` result text: the CLI login prompt is `auth`, a typed quota outage
- * (opus-quota-outage `parseOpusQuotaOutage`: HTTP 429 / 503 API error) is `outage`, anything else null (a plain
- * review failure). The reason keeps the sanitized result text.
- */
-function classifyReviewerResult(text) {
-  const line = resultLine(text)
-  if (isClaudeLoginPrompt(line)) return { failover: 'auth', reason: `${AUTH_MISSING_REASON}: ${line}` }
-  const outage = parseOpusQuotaOutage(String(text))
-  if (outage) return { failover: 'outage', reason: `${REVIEWER_OUTAGE_REASON}: ${outage}: ${line}` }
-  return null
-}
-
-/** An `is_error` reviewer envelope; `failover` is its typed class ('auth' | 'outage') or null. */
-class ReviewerEnvelopeError extends Error {
-  constructor(message, failover) {
-    super(message)
-    this.failover = failover
-  }
-}
-
-/**
- * Parse reviewer stdout: a claude `--output-format json` envelope (checked for is_error / model downgrade)
- * or a bare verdict object. Throws on anything malformed (the caller degrades to DEGRADED_ASYNC); an `is_error`
- * envelope throws a ReviewerEnvelopeError carrying its typed class and the sanitized result text.
- */
-export function parseReviewOutput(stdout, { cwd = '', expectedModel = REVIEW_MODEL } = {}) {
-  let obj = extractJson(stdout)
-  if (obj && typeof obj === 'object' && !('verdict' in obj) && typeof obj.result === 'string') {
-    if (obj.is_error) {
-      const typed = classifyReviewerResult(obj.result)
-      const why = typed ? typed.reason : resultLine(obj.result)
-      throw new ReviewerEnvelopeError(`reviewer error envelope (${obj.subtype || 'is_error'}): ${why}`, typed?.failover ?? null)
-    }
-    const models = Object.keys(obj.modelUsage || {})
-    if (models.length && !models.some((m) => isExpectedModel(m, expectedModel))) throw new Error(`model-mismatch: ${models.join(',')}`)
-    obj = extractJson(obj.result)
-  }
-  if (!obj || !['PASS', 'BLOCK'].includes(obj.verdict) || !Array.isArray(obj.findings)) throw new Error('reviewer JSON missing verdict/findings')
-  const findings = obj.findings.map((f, i) => {
-    const ruleId = String(f?.ruleId || '').toUpperCase()
-    const severity = String(f?.severity || '').toUpperCase()
-    if (!SEAM_RULE_IDS.includes(ruleId) || !['P0', 'P1'].includes(severity)) throw new Error(`finding #${i} has invalid ruleId/severity`)
-    const out = {
-      severity: SEAM_ADVISORY_RULE_IDS.includes(ruleId) ? 'P1' : severity,
-      ruleId,
-      file: normalizeFile(f.file, cwd),
-      line: Number.isInteger(f.line) ? f.line : null,
-      proof: String(f.proof || ''),
-    }
-    if (f.edge) out.edge = String(f.edge)
-    return out
-  })
-  return { reviewerVerdict: obj.verdict, findings }
-}
-
-/**
- * Merge findings from every review shard into one list. A finding repeated by another shard (same rule + file +
- * line, or same proof when no line) collapses into its first occurrence, upgraded to P0 when any copy is P0;
- * findings within one shard are kept verbatim. First-seen order is preserved.
- */
-export function mergeShardFindings(findingLists) {
-  const out = []
-  const seen = new Map()
-  findingLists.forEach((list, shard) => {
-    for (const f of list) {
-      const key = [f.ruleId, f.file, f.line ?? `proof:${f.proof}`].join('\0')
-      const prev = seen.get(key)
-      if (!prev || prev.shard === shard) { seen.set(key, { shard, index: out.length }); out.push(f); continue }
-      if (f.severity === 'P0' && out[prev.index].severity !== 'P0') out[prev.index] = f
-    }
-  })
-  return out
-}
-
-/** Downgrade findings an override covers (same rule AND a file its commit changed); BLOCK iff an un-overridden P0 remains. */
-export function applyOverrides(findings, overrides) {
-  const out = findings.map((f) => {
-    const o = overrides.find((x) => x.ruleId === f.ruleId && x.files.includes(String(f.file ?? '').replace(/^\.\//, '')))
-    return o ? { ...f, overridden: true, overrideReason: o.reason, overrideCommit: o.commit } : { ...f, overridden: false }
-  })
-  const blocking = out.filter((f) => f.severity === 'P0' && !f.overridden)
-  return { verdict: blocking.length ? 'BLOCK' : 'PASS', findings: out, blocking }
 }
 
 /** A review queue file that is not JSON / not a queue object: callers must refuse to overwrite it. */
