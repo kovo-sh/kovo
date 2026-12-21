@@ -85,7 +85,8 @@ const contexts = (frameUrl: string, runtimeOrigin: string) =>
     executingContexts: { tuples: [{ frameUrl, runtimeOrigin }], omitted: 0 },
   }))
 
-function rejected(r: CausalProofFacadeResult, code: CausalRejectCode, reason: string): void {
+type Settled = CausalProofFacadeResult | ReturnType<typeof settleCausalProofRequest>
+function rejected(r: Settled, code: CausalRejectCode, reason: string): void {
   assert.equal(r.ok, false, `expected a reject, got ${JSON.stringify(r)}`)
   if (r.ok) return
   assert.equal(r.rejectCode, code, JSON.stringify(r.unsat))
