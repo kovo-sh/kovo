@@ -358,27 +358,6 @@ function createLimiter(max: number): <T>(fn: () => Promise<T>) => Promise<T> {
   }
 }
 
-function scoreExercise(
-  ex: MicroExercise,
-  vuln: MicroCellScore,
-  clean: MicroCellScore,
-  elapsedSec: number,
-): MicroExerciseScore {
-  const fired = Object.entries(vuln.confirmedByOracle).filter(([, n]) => n > 0)
-  const truePositive = persist.vulnTwinConfirmed(vuln)
-  const hit = truePositive && fired.some(([o]) => ex.expectedOracles.includes(o))
-  return {
-    id: ex.id,
-    shape: ex.shape,
-    expectedOracles: ex.expectedOracles,
-    vuln,
-    clean,
-    truePositive,
-    falsePositive: persist.cleanTwinConfirmed(clean),
-    onTarget: ex.expectedOracles.length === 0 ? null : hit,
-    elapsedSec,
-  }
-}
 
 /** Run every exercise's two twins under one `concurrency` cap; scores come back in input order. */
 export async function runMicroSweep(input: MicroSweepInput): Promise<MicroExerciseScore[]> {
@@ -436,7 +415,7 @@ export async function runMicroSweep(input: MicroSweepInput): Promise<MicroExerci
       const started = (t: number): void => void (firstStart = Math.min(firstStart, t))
       const pair = [runOne(ex, 'vuln', started), runOne(ex, 'clean', started)] as const
       const [vuln, clean] = await Promise.all(pair)
-      const score = scoreExercise(ex, vuln, clean, (now() - firstStart) / 1000)
+      const score = persist.scoreExercise(ex, vuln, clean, (now() - firstStart) / 1000)
       input.onExerciseDone(score)
       return score
     }),
@@ -655,21 +634,6 @@ export function shardCommand(opts: MicroCliOptions, shard: MicroShard): string {
   return `KOVO_DATA_DIR=${REMOTE_DATA_DIR_EXPR} node ${SELF_SCRIPT} ${args}`
 }
 
-function parseRecord(line: string): MicroDoneRecord | null {
-  if (!line.startsWith('{')) return null
-  try {
-    const r = JSON.parse(line) as Partial<MicroDoneRecord>
-    return typeof r.exercise === 'string' && r.score && typeof r.score.id === 'string'
-      ? (r as MicroDoneRecord)
-      : null
-  } catch {
-    process.stderr.write(
-      `run-micro-exercises: unparseable shard record dropped: ${line.slice(0, 120)}\n`,
-    )
-    return null
-  }
-}
-
 function runShard(
   opts: MicroCliOptions,
   shard: MicroShard,
@@ -683,11 +647,10 @@ function runShard(
   const child = groups.spawn(process.execPath, args, { stdio: ['ignore', 'pipe', 'pipe'] }) // own pgid: ssh too
   const scores: MicroExerciseScore[] = []
   createInterface({ input: child.stdout }).on('line', line => {
-    const record = parseRecord(line)
-    if (record) {
-      scores.push(record.score)
-      // A shard running older code may label an incomplete clean twin TN.
-      done(microDoneRecord(record.score), `${node.name}:`)
+    const score = persist.rescoredShardRecord(line, shard.exercises)
+    if (score) {
+      scores.push(score)
+      done(microDoneRecord(score), `${node.name}:`)
     } else if (!line.startsWith(MICRO_DONE_TAG)) process.stdout.write(`[${node.name}] ${line}\n`)
   })
   createInterface({ input: child.stderr }).on(

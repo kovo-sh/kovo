@@ -27,6 +27,7 @@ import {
   type MicroTwinRunner,
 } from '../scripts/run-micro-exercises.ts'
 import * as grad from '../scripts/lib/micro-exercise-graduation.ts'
+import { rescoredShardRecord } from '../scripts/lib/micro-exercise-persisted.ts'
 import {
   attemptTap,
   buildScorecard,
@@ -230,6 +231,21 @@ describe('runMicroSweep early stop', { concurrency: true }, () => {
     assert.equal(score!.falsePositive, true, 'a clean-twin confirmation is still scored as FP')
     assert.equal(live.length, 2)
     assert.ok(live.every(l => l.startsWith('[LIVE_CONFIRMED] ')))
+  })
+
+  it('a remote shard record is re-scored from its cell facts; forged TP / FP booleans are ignored', async () => {
+    const ex = MICRO_EXERCISES[4]!
+    const runTwin: MicroTwinRunner = async (_ex, mode) => stubResult(mode, mode === 'clean' ? 1 : 0, 1)
+    const [real] = await sweep([ex], runTwin).run
+    const forged = { ...real!, truePositive: true, falsePositive: false, onTarget: true }
+    const line = JSON.stringify(microDoneRecord(forged))
+    const rescored = rescoredShardRecord(line, [ex])
+    assert.equal(rescored?.truePositive, false, 'no persisted vuln finding: FN despite the shard label')
+    assert.equal(rescored?.falsePositive, true, 'a persisted clean finding stays an FP')
+    assert.equal(rescored?.onTarget, real!.onTarget)
+    assert.equal(rescoredShardRecord(line, [MICRO_EXERCISES[0]!]), null, 'an unplanned exercise is dropped')
+    const bogus = { ...real!, clean: { ...real!.clean, persisted: { kind: 'trust_me' } } }
+    assert.equal(rescoredShardRecord(JSON.stringify({ score: bogus }), [ex]), null)
   })
 
   it('--no-stop-on-first-confirm lets the vuln twin run on (ttc still recorded)', async () => {

@@ -12,6 +12,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs'
+import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -387,6 +388,27 @@ describe('kovo-steer resolution + delivery', () => {
       listSteers('s1', inbox, ports()).map(r => r.delivery),
       ['delivered'],
     )
+  })
+
+  it('remote live worker --list: the cursor newline never shifts inbox offsets (last delivered stays delivered)', () => {
+    const inbox = live({ node: 'n1', host: 'n1.lan' })
+    mkdirSync(join(dir, 'wt'))
+    writeFileSync(inbox, serial(rec('a')) + serial(rec('b')))
+    writeFileSync(cursorPathFor(inbox), `${Buffer.byteLength(serial(rec('a')))}\n`)
+    // The ssh shim runs the remote command through a real local `sh`, so its exact stdout is under test.
+    const shell: SteerPorts = {
+      ...ports(),
+      spawnSync: ((_cmd: string, args: readonly string[]) =>
+        spawnSync('sh', ['-c', String(args.at(-1))], {
+          encoding: 'utf8',
+        })) as unknown as SteerPorts['spawnSync'],
+    }
+    assert.deepEqual(
+      listSteers('s1', inbox, shell).map(r => r.delivery),
+      ['delivered', 'pending'],
+    )
+    writeFileSync(cursorPathFor(inbox), 'x\n')
+    assert.throws(() => listSteers('s1', inbox, shell), /corrupt remote cursor/)
   })
 
   it('remote live worker: one-shot ssh cat >> <quoted inbox> with the record on stdin', () => {
