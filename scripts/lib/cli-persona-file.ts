@@ -351,7 +351,10 @@ function parsePersonaFileCustody(filePath: string, raw: unknown): PersonaCustody
 }
 
 /** The declared `parentTenantRef` of a persona JSON file, parsed by the vault's own tenant-ref schema; else fail closed. */
-function parsePersonaFileParentTenantRef(filePath: string, raw: unknown): string | null | undefined {
+function parsePersonaFileParentTenantRef(
+  filePath: string,
+  raw: unknown,
+): string | null | undefined {
   const parsed = personaTenantRefSchema.safeParse(raw)
   if (parsed.success) return parsed.data
   throw new Error(
