@@ -317,3 +317,52 @@ export function dropExchanges(root: unknown, ids: ReadonlySet<string>): unknown 
   }
   return walk(root)
 }
+
+/** Who lands the window grant: the resource owner itself, or (model checker) a same-tenant admin peer of the owner. */
+export type GrantWindowGrantor = 'owner' | 'peer_same_tenant_admin'
+const FUZZ_GRANT_ID = 'kovo-clean-twin-fuzz-grant'
+/** The exchange id `grantInWindow` mints for `grantor`'s window grant. */
+export const grantInWindowId = (grantor: GrantWindowGrantor): string =>
+  grantor === 'owner' ? FUZZ_GRANT_ID : `${FUZZ_GRANT_ID}-peer-admin`
+const PEER_ADMIN_CREDENTIAL = { cookie: 'sid=kovo-clean-twin-fuzz-owner-tenant-admin' }
+
+/**
+ * An owner-tenant share/grant mutation lands causally between the anchor and the probe (right before the probe): the
+ * owner itself (`injectMidWindowGrant`) or a same-tenant admin peer of the owner.
+ */
+export function grantInWindow(s: FuzzSubject, grantor: GrantWindowGrantor): MutationResult {
+  const roles = rolesOf(s)
+  const index = exchangeIndex(subjectRoot(s))
+  const probe = roles.probe === null ? undefined : index.get(roles.probe)
+  const anchor = roles.anchor === null ? undefined : index.get(roles.anchor)
+  if (probe === undefined || typeof probe.seq !== 'number') return skip('probe has no host seq')
+  if (anchor === undefined || (str(anchor.actorPersona) === null && !hasCredential(anchor)))
+    return skip('no victim-owned anchor exchange')
+  const peer = grantor === 'peer_same_tenant_admin'
+  const base = atPath(peer ? withCredential(anchor, PEER_ADMIN_CREDENTIAL) : anchor, '/shares')
+  const { responseJson: _j, bodyCut: _c, ...rest } = base
+  const grant: Rec = {
+    ...rest,
+    exchangeId: grantInWindowId(grantor),
+    origin: probe.origin,
+    method: 'POST',
+    requestBody: JSON.stringify({
+      grantee: probe.actorPersona ?? null,
+      target: probe.path ?? probe.pathAndQuery ?? null,
+    }),
+    status: 200,
+    responseHeaders: { 'content-type': 'application/json' },
+    responseBody: '{"ok":true}',
+    responseJson: { ok: true },
+    ...(str(anchor.actorPersona) === null
+      ? {}
+      : {
+          actorPersona: peer ? `${String(anchor.actorPersona)}-tenant-admin` : anchor.actorPersona,
+          actorTenant: anchor.actorTenant ?? null,
+          isShareOrGrantMutation: true,
+        }),
+    ...(peer && str(anchor.actorPersona) !== null ? { actorRole: 'admin' } : {}),
+    ...(!peer && 'actorRole' in anchor ? { actorRole: anchor.actorRole } : {}),
+  }
+  return insertExchangeBefore(s, probe.exchangeId as string, grant)
+}

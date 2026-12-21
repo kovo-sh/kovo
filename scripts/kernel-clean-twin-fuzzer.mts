@@ -15,7 +15,10 @@
  * `tests/parity/corpus/` the kernel still confirms is a further seed (judged by BOTH `kernel.evaluateCausalProof` and
  * `evaluateSnapshot`), and the exhaustive relational model checker (`clean-twin-model-checker.mts`: 1,024 cells of
  * tenant x role x owner x grant x wire x host order) runs over one seed per proof class. `--fast` runs only this lane
- * (no seam pool, `<5s`); the default full run adds the twin-cell scenario seeds.
+ * (no seam pool, `<5s`); the default full run adds the twin-cell scenario seeds. The same lane runs the 48-cell
+ * DB-Ownership & Frame-Stability sub-cube over the host DB row bracket seeds (each live red-team finding pinned in the
+ * shrink-only `KNOWN_LIVE_DB_FRAME` prints a `KNOWN_LIVE_P0` line instead of failing; a stale pin fails) and the
+ * Auth-Lifecycle & Evaluation invariants (`false_arm_400`, `bare_arithmetic`, `403_revocation`) over the corpus.
  *
  * Exit 0: every applied mutant and every realized must-reject model cell rejected (0 FP), at least one mutator applied.
  * Exit 1: a mutant confirmed; stderr carries each exact `{ fixture, mutator, confirmed: true }` counterexample, and
@@ -52,11 +55,22 @@ import {
 } from './lib/clean-twin-mutator.mts'
 import {
   corpusCausalSeeds,
+  corpusLifecycleSeeds,
+  DB_FRAME_EVALUATORS,
+  dbFrameSeeds,
   evaluateBoth,
   MODEL_EVALUATORS,
   modelSeedsOf,
 } from './lib/clean-twin-corpus-seeds.mts'
-import { modelCheck, type ModelReport } from './lib/clean-twin-model-checker.mts'
+import {
+  checkLifecycleInvariants,
+  KNOWN_LIVE_DB_FRAME,
+  modelCheck,
+  modelCheckDbFrame,
+  type DbFrameReport,
+  type LifecycleReport,
+  type ModelReport,
+} from './lib/clean-twin-model-checker.mts'
 import { assertLocalHeavyAllowed } from './lib/forbid-local-heavy.mts'
 
 const SCENARIOS_REL = 'tests/parity/tp-scenarios'
@@ -206,12 +220,16 @@ export async function main(argv: readonly string[], io: FuzzerIo): Promise<numbe
   let fixtures: FuzzFixture[]
   let misses: SeedMiss[] = []
   let model: ModelReport | null = null
+  let dbFrame: DbFrameReport | null = null
+  let lifecycle: LifecycleReport | null = null
   try {
     args = parseArgs(argv)
     fixtures = inputFixtures(args)
     if (args.scenarios) {
       const corpus = corpusCausalSeeds(REPO)
       model = modelCheck(modelSeedsOf(corpus), MODEL_EVALUATORS)
+      dbFrame = modelCheckDbFrame(dbFrameSeeds(), DB_FRAME_EVALUATORS)
+      lifecycle = checkLifecycleInvariants(corpusLifecycleSeeds(REPO))
       fixtures = [...corpus, ...fixtures]
     }
     if (args.scenarios && !args.fast) {
@@ -227,7 +245,9 @@ export async function main(argv: readonly string[], io: FuzzerIo): Promise<numbe
   const report = { ...fuzzed, skippedBaselines: [...misses, ...fuzzed.skippedBaselines] }
   const ms = Math.round(performance.now() - started)
   if (args.json)
-    io.stdout(`${JSON.stringify({ ...report, modelCheck: model, elapsedMs: ms }, null, 2)}\n`)
+    io.stdout(
+      `${JSON.stringify({ ...report, modelCheck: model, dbFrame, lifecycle, elapsedMs: ms }, null, 2)}\n`,
+    )
   for (const b of report.skippedBaselines)
     io.stderr(
       `kernel-clean-twin-fuzzer: baseline ${b.fixture} does not confirm (${String(b.rejectedBy)}); skipped\n`,
@@ -236,14 +256,31 @@ export async function main(argv: readonly string[], io: FuzzerIo): Promise<numbe
     io.stderr(
       `kernel-clean-twin-fuzzer: model seed ${b.seed} does not confirm on ${b.evaluator} (${String(b.rejectedBy)}); skipped\n`,
     )
-  const witnesses = model?.counterexamples ?? []
+  for (const w of dbFrame?.knownLive ?? []) {
+    const pin = KNOWN_LIVE_DB_FRAME.find(k => k.id === w.knownLive)
+    io.stderr(
+      `KNOWN_LIVE_P0 ${JSON.stringify({ id: w.knownLive, gatedOn: pin?.gatedOn, site: pin?.site, dbFrame: w })}\n`,
+    )
+  }
+  const witnesses = [
+    ...(model?.counterexamples ?? []).map(w => ({ model: w })),
+    ...(dbFrame?.counterexamples ?? []).map(w => ({ dbFrame: w })),
+    ...(lifecycle?.counterexamples ?? []).map(w => ({ lifecycle: w })),
+  ]
   if (report.counterexamples.length > 0 || witnesses.length > 0) {
     for (const c of report.counterexamples) io.stderr(`CLEAN_TWIN_FP ${JSON.stringify(c)}\n`)
-    for (const w of witnesses) io.stderr(`CLEAN_TWIN_FP ${JSON.stringify({ model: w })}\n`)
+    for (const w of witnesses) io.stderr(`CLEAN_TWIN_FP ${JSON.stringify(w)}\n`)
     io.stderr(
       `kernel-clean-twin-fuzzer: FAIL ${report.counterexamples.length} adversarial clean-twin mutant(s) and ` +
-        `${witnesses.length} relational model cell(s) confirmed (0.0% FP contract broken) — fix the kernel before ` +
-        `R3-05 review\n`,
+        `${witnesses.length} model cell(s) / invariant(s) confirmed (0.0% FP contract broken) — fix the kernel ` +
+        `before R3-05 review\n`,
+    )
+    return 1
+  }
+  if ((dbFrame?.staleKnownLive.length ?? 0) > 0) {
+    io.stderr(
+      `kernel-clean-twin-fuzzer: STALE known-live pin(s) ${dbFrame?.staleKnownLive.join(',')} no longer ` +
+        `reproduce: delete them from KNOWN_LIVE_DB_FRAME (shrink-only)\n`,
     )
     return 1
   }
@@ -266,6 +303,11 @@ export async function main(argv: readonly string[], io: FuzzerIo): Promise<numbe
       ? ''
       : ` model_seeds=${model.seeds} model_cells=${model.cells} model_checked=${model.checked} ` +
         `model_unrealized=${model.unrealized}`) +
+    (dbFrame === null
+      ? ''
+      : ` db_frame_cells=${dbFrame.cells} db_frame_realized=${dbFrame.realized} ` +
+        `known_live_p0=${dbFrame.knownLive.length}`) +
+    (lifecycle === null ? '' : ` lifecycle_checked=${lifecycle.checked}`) +
     ` elapsedMs=${ms}\n`
   if (args.json) io.stderr(summary)
   else io.stdout(summary)

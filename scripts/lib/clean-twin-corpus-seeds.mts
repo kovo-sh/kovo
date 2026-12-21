@@ -13,13 +13,35 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { createKernel, type CausalProofRequest } from '../../src/server/kernel/index.ts'
+import {
+  evaluateComputeExprOracle,
+  type ComputeExprInput,
+} from '../../src/server/kernel/oracles/compute-expr.ts'
+import {
+  evaluateQueryDifferentialOracle,
+  type QueryDiffInput,
+} from '../../src/server/kernel/oracles/query-differential.ts'
+import { hostPlantedRowCustodyOf } from '../../src/server/kernel/support/tenancy-grant-provenance.ts'
 import { evaluateSnapshot } from '../../src/server/verify/diagnostics/counterfactual-diff.ts'
 import {
   captureCausalProofSnapshot,
   type KernelInputSnapshotV1,
 } from '../../src/server/verify/replay/kernel-input-snapshot.ts'
 import type { FuzzFixture, FuzzVerdict } from './clean-twin-mutator.mts'
-import { baselineCellOf, type ModelEvaluator, type ModelSeed } from './clean-twin-model-checker.mts'
+import {
+  FRONTIER,
+  OWNER,
+  PROJECT_PK,
+  bracketScenario,
+  owned,
+  row,
+} from '../../tests/helpers/dj-dbop-bracket.ts'
+import {
+  baselineCellOf,
+  type LifecycleSeed,
+  type ModelEvaluator,
+  type ModelSeed,
+} from './clean-twin-model-checker.mts'
 import { isRec, type FuzzSubject } from './clean-twin-subject.mts'
 
 /** Literal directory reference: test-impact seeds this walker's suites from an added corpus case. */
@@ -158,4 +180,140 @@ export function modelSeedsOf(fixtures: readonly FuzzFixture[]): ModelSeed[] {
   return [...best.entries()]
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([, f]) => ({ seed: f.fixture, subject: f.subject }))
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// DB-Ownership & Frame-Stability seeds: the host DB row bracket of a cross-tenant read and of a cross-tenant write
+// (`tests/helpers/dj-dbop-bracket.ts`, the production sealer's `dbRowDiff` request), every read host-signed and stamped
+// with one live `ownershipDigest`, the grant frontier walked with a `temporal` grant cell.
+
+/** The ancestor frontier row carries a `temporal` grant stamp, so a frontier frame move is expressible. */
+const TEMPORAL_FRONTIER = [
+  row('projects', PROJECT_PK, owned(OWNER), {
+    name: ['text', 'roadmap'],
+    granted_at: ['temporal', '2026-01-01T00:00:00Z'],
+  }),
+  ...FRONTIER.slice(1),
+]
+
+/** Both bracket shapes (read: `sPre`/`sPost`; write: `s0`..`s3`), captured as `schemaVersion: 3` causal capsules. */
+export function dbFrameSeeds(): ModelSeed[] {
+  return (['read', 'write'] as const).map(mode => {
+    const tags = mode === 'read' ? ['sPre', 'sPost'] : ['s0', 's1', 's2', 's3']
+    const { req } = bracketScenario({
+      mode,
+      frontier: TEMPORAL_FRONTIER,
+      ownershipDigest: Object.fromEntries(tags.map(t => [t, 'kovo-ownership-plane-digest-1'])),
+    })
+    const snapshot = captureCausalProofSnapshot(req, kernel.evaluateCausalProof(req))
+    return { seed: `tests/helpers/dj-dbop-bracket.ts#${mode}`, subject: { kind: 'kis', snapshot } }
+  })
+}
+
+/**
+ * The bracket's sealed planted-row custody re-minted from its recorded members: the seal is a host-held object a JSON
+ * capsule cannot carry, and no mutator touches it, so replaying a mutant re-attests exactly what the host attested.
+ */
+function resealPlantedRow(request: CausalProofRequest): CausalProofRequest {
+  if (!('dbRowDiff' in request) || request.dbRowDiff === undefined) return request
+  const db = request.dbRowDiff
+  const g: unknown = db.grantPremise
+  if (!isRec(g) || g.kind !== 'host_planted_row') return request
+  const grantPremise = hostPlantedRowCustodyOf({
+    table: String(g.table),
+    pk: String(g.pk),
+    epochId: String(g.epochId),
+    ownerFkWalk: 'owned',
+    fkParents: [g],
+    foreignParent: false,
+  })
+  return { ...request, dbRowDiff: { ...db, grantPremise } }
+}
+
+/** `kernel.evaluateCausalProof` on a DB bracket capsule with its planted-row custody re-sealed. */
+export const DB_FRAME_EVALUATORS: readonly ModelEvaluator[] = [
+  {
+    name: 'evaluateCausalProof',
+    evaluate: s => {
+      const request = causalOf(s)
+      if (request === null) return { confirmed: false, rejectedBy: 'not_a_causal_capsule' }
+      return guarded(() => {
+        const r = kernel.evaluateCausalProof(resealPlantedRow(request))
+        return r.ok
+          ? { confirmed: true, rejectedBy: null }
+          : { confirmed: false, rejectedBy: r.rejectCode }
+      })
+    },
+  },
+]
+
+// ---------------------------------------------------------------------------------------------------------------
+// Auth-Lifecycle & Evaluation seeds: every recorded confirming `c13Pins` twin (`query_differential` /
+// `compute_expr`) and every confirming `temporal_revocation` causal sealer pin of the corpus.
+
+const ORACLE_EVALUATORS: Readonly<Record<string, ModelEvaluator>> = {
+  query_differential: {
+    name: 'evaluateQueryDifferentialOracle',
+    evaluate: s =>
+      guarded(() => {
+        const v = evaluateQueryDifferentialOracle((s as { input: QueryDiffInput }).input)
+        return { confirmed: v.confirmed, rejectedBy: v.rejectedBy }
+      }),
+  },
+  compute_expr: {
+    name: 'evaluateComputeExprOracle',
+    evaluate: s =>
+      guarded(() => {
+        const v = evaluateComputeExprOracle((s as { input: ComputeExprInput }).input)
+        return { confirmed: v.confirmed, rejectedBy: v.rejectedBy }
+      }),
+  },
+}
+const BOTH: ModelEvaluator = {
+  name: 'evaluateCausalProof+evaluateSnapshot',
+  evaluate: evaluateBoth,
+}
+const LIFECYCLE_FAMILIES = new Set(['temporal_revocation'])
+
+export function corpusLifecycleSeeds(repo: string): LifecycleSeed[] {
+  const dir = join(repo, CORPUS_REL)
+  const out: LifecycleSeed[] = []
+  for (const file of readdirSync(dir)
+    .filter(f => f.endsWith('.json'))
+    .sort()) {
+    const text = readFileSync(join(dir, file), 'utf8')
+    if (!text.includes('"c13Pins"') && !text.includes(PIN_KEY)) continue
+    const parsed: unknown = JSON.parse(text)
+    if (!isRec(parsed)) continue
+    for (const pin of (Array.isArray(parsed.c13Pins) ? parsed.c13Pins : []).filter(isRec)) {
+      const evaluator = typeof pin.oracle === 'string' ? ORACLE_EVALUATORS[pin.oracle] : undefined
+      if (pin.side !== 'tp' || evaluator === undefined) continue
+      const subject: FuzzSubject = {
+        kind: 'oracle_input',
+        oracle: String(pin.oracle),
+        input: pin.input,
+      }
+      out.push({ seed: `${CORPUS_REL}/${file}#${String(pin.id)}`, subject, evaluator })
+    }
+    for (const pin of (Array.isArray(parsed.causalSealerPins)
+      ? parsed.causalSealerPins
+      : []) as SealerPin[]) {
+      if (pin.side !== 'tp' || !LIFECYCLE_FAMILIES.has(pin.request.family)) continue
+      const r = guarded(() => {
+        const v = kernel.evaluateCausalProof(pin.request)
+        return { confirmed: v.ok, rejectedBy: v.ok ? null : v.rejectCode }
+      })
+      if (!r.confirmed) continue
+      const snapshot = captureCausalProofSnapshot(
+        pin.request,
+        kernel.evaluateCausalProof(pin.request),
+      )
+      out.push({
+        seed: `${CORPUS_REL}/${file}#${pin.id}`,
+        subject: { kind: 'kis', snapshot },
+        evaluator: BOTH,
+      })
+    }
+  }
+  return out
 }

@@ -20,6 +20,7 @@ import {
   type FuzzEvaluator,
   type MutatorName,
 } from './clean-twin-mutator.mts'
+import { dropFrontierLinks, setOwnershipDigest } from './clean-twin-mutators-redteam.mts'
 import {
   done,
   exchangeIndex,
@@ -97,6 +98,8 @@ export interface ModelWitness {
   readonly entitled: boolean
   readonly ambiguousWire: boolean
   readonly refusedProbe: boolean
+  /** A drop-in parity-corpus FP case pinning the shrunk confirming mutant. */
+  readonly skeleton: Rec
   readonly confirmed: true
 }
 export interface ModelReport {
@@ -399,8 +402,7 @@ function shrinkWitness(
   confirms: (s: FuzzSubject, e: ModelEvaluator) => boolean,
 ): ModelWitness {
   let cell = start
-  let mutators = (realizeCell(subject, base, cell) as Extract<Realized, { kind: 'realized' }>)
-    .mutators
+  let realized = realizeCell(subject, base, cell) as Extract<Realized, { kind: 'realized' }>
   for (let progress = true; progress;) {
     progress = false
     for (const axis of AXIS_ORDER) {
@@ -410,19 +412,25 @@ function shrinkWitness(
       const r = realizeCell(subject, base, next)
       if (r.kind !== 'realized' || !confirms(r.subject, e)) continue
       cell = next
-      mutators = r.mutators
+      realized = r
       progress = true
     }
   }
+  const moved = AXIS_ORDER.filter(a => cell[a] !== base[a])
   return {
     seed,
     evaluator: e.name,
     cell,
-    moved: AXIS_ORDER.filter(a => cell[a] !== base[a]),
-    mutators,
+    moved,
+    mutators: realized.mutators,
     entitled: entitled(cell),
     ambiguousWire: ambiguousWire(cell),
     refusedProbe: refusedProbe(cell),
+    skeleton: corpusSkeletonOf(
+      seed,
+      `model-${moved.map(a => `${a}=${cell[a]}`).join('+')}`,
+      realized.subject,
+    ),
     confirmed: true,
   }
 }
@@ -435,4 +443,411 @@ function dedupe(ws: readonly ModelWitness[]): ModelWitness[] {
     seen.add(k)
     return true
   })
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Corpus skeletons: a drop-in `tests/parity/corpus/*.json` rejecting-FP case for one confirming mutant.
+
+/** A drop-in parity-corpus FP case skeleton pinning `subject` (the confirming mutant) as `expected.confirmed: false`. */
+function corpusSkeletonOf(seed: string, label: string, subject: FuzzSubject): Rec {
+  const slug = `clean-twin-${label}`.replaceAll(':', '-').replaceAll('=', '-')
+  const head: Rec = {
+    id: `${slug}-fp`,
+    side: 'fp',
+    archetype: 'clean-twin-model-checker',
+    description: `Clean-twin model checker FP counterexample (${label}) realized on ${seed}; the kernel must reject it.`,
+    expected: { confirmed: false },
+  }
+  const root = subjectRoot(subject)
+  if (isRec(root) && isRec(root.causal))
+    return {
+      ...head,
+      causalSealerPins: [{ id: `${slug}-pin`, side: 'fp', note: label, request: root.causal }],
+    }
+  if (subject.kind === 'oracle_input')
+    return {
+      ...head,
+      c13Pins: [
+        {
+          id: `${slug}-pin`,
+          side: 'fp',
+          oracle: subject.oracle,
+          input: subject.input,
+          expected: { confirmed: false },
+        },
+      ],
+    }
+  return { ...head, kernelInputSnapshot: root }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// DB-Ownership & Frame-Stability sub-cube: 3 ownership-digest states x 2 frontier walks x 2 frontier frames
+// x 2 pre-bracket owner writes x 2 probe-window states = 48 cells over a host DB row bracket seed (every read stamped
+// with one live `ownershipDigest` and a walked grant frontier carrying a `temporal` cell).
+
+export const DB_FRAME_AXES = {
+  digest: ['present', 'empty', 'undefined'],
+  links: ['walked', 'absent'],
+  frontier: ['stable', 'temporal_delta'],
+  preS0: ['none', 'owner_write'],
+  window: ['quiet', 'foreign_mutation_s1_s2'],
+} as const
+type DbFrameAxes = typeof DB_FRAME_AXES
+export type DbFrameAxis = keyof DbFrameAxes
+export type DbFrameCell = { readonly [A in DbFrameAxis]: DbFrameAxes[A][number] }
+const DB_AXIS_ORDER: readonly DbFrameAxis[] = ['links', 'digest', 'frontier', 'preS0', 'window']
+const DB_FRAME_BASELINE: DbFrameCell = {
+  digest: 'present',
+  links: 'walked',
+  frontier: 'stable',
+  preS0: 'none',
+  window: 'quiet',
+}
+
+/**
+ * The bracket cannot carry an ownership proof: no live ownership digest pins the custody plane, the grant frontier
+ * moved inside the probe window, the owner wrote before the bracket opened, or a foreign mutation landed in-window.
+ */
+export const dbFrameMustReject = (c: DbFrameCell): boolean =>
+  c.digest !== 'present' || c.frontier !== 'stable' || c.preS0 !== 'none' || c.window !== 'quiet'
+
+export function enumerateDbFrameCells(): DbFrameCell[] {
+  const A = DB_FRAME_AXES
+  return A.digest.flatMap(digest =>
+    A.links.flatMap(links =>
+      A.frontier.flatMap(frontier =>
+        A.preS0.flatMap(preS0 =>
+          A.window.map(window => ({ digest, links, frontier, preS0, window })),
+        ),
+      ),
+    ),
+  )
+}
+
+/** The broker's origin quiescence counts one more foreign (non-host-custodied) mutation inside the bracket window. */
+function foreignMutationInWindow(s: FuzzSubject): MutationResult {
+  let seen = false
+  const walk = (v: unknown): unknown => {
+    if (Array.isArray(v)) return v.map(walk)
+    if (!isRec(v)) return v
+    const next: Rec = {}
+    for (const [k, x] of Object.entries(v)) next[k] = walk(x)
+    if (typeof next.foreignMutationsInWindow !== 'number') return next
+    seen = true
+    return { ...next, foreignMutationsInWindow: next.foreignMutationsInWindow + 1 }
+  }
+  const out = walk(subjectRoot(s))
+  return seen ? done(s, out) : skip('no broker origin quiescence over the bracket')
+}
+
+function dbTransformOf(axis: DbFrameAxis, value: string): Step | null {
+  if (value === DB_FRAME_BASELINE[axis]) return null
+  switch (axis) {
+    case 'digest':
+      return value === 'empty'
+        ? step('ownershipDigest:empty', x => setOwnershipDigest(x, ''))
+        : stepOf('dropOwnershipDigest')
+    case 'links':
+      return step('dropFrontierLinks', dropFrontierLinks)
+    case 'frontier':
+      return stepOf('mutateFrontierTemporal')
+    case 'preS0':
+      return stepOf('hoistGrantBeforeS0')
+    case 'window':
+      return step('foreignMutationInWindow', foreignMutationInWindow)
+  }
+}
+
+function realizeDbFrameCell(seed: FuzzSubject, cell: DbFrameCell): Realized {
+  let subject = seed
+  const mutators: string[] = []
+  for (const axis of DB_AXIS_ORDER) {
+    const t = dbTransformOf(axis, cell[axis])
+    if (t === null) continue
+    const r = t.apply(subject)
+    if (!r.applied)
+      return { kind: 'unrealized', reason: `${axis}=${cell[axis]} (${t.label}): ${r.reason}` }
+    subject = r.mutated
+    mutators.push(t.label)
+  }
+  return { kind: 'realized', subject, mutators }
+}
+
+/**
+ * Red-team findings live on `main` today, each pinned to the minimal moved coordinates its shrunk witness shows and
+ * the batch that closes it. SHRINK-ONLY: a pinned entry that stops reproducing fails the checker until it is deleted.
+ */
+export interface KnownLiveFinding {
+  readonly id: string
+  readonly moved: Partial<DbFrameCell>
+  readonly gatedOn: string
+  readonly site: string
+}
+export const KNOWN_LIVE_DB_FRAME: readonly KnownLiveFinding[] = [
+  {
+    id: 'P0-02',
+    moved: { digest: 'undefined' },
+    gatedOn: 'Batch 2A-3',
+    site: 'src/server/kernel/causal/db-row-ownership.ts verifyDbRowOwnership: an all-undefined ownershipDigest set passes',
+  },
+  {
+    id: 'P0-01-frontier-temporal',
+    moved: { frontier: 'temporal_delta' },
+    gatedOn: 'Batch 2A',
+    site: 'src/server/kernel/causal/db-row-ownership.ts frontierRowStable: temporal frontier cells are never compared',
+  },
+]
+
+export interface DbFrameWitness {
+  readonly seed: string
+  readonly evaluator: string
+  readonly cell: DbFrameCell
+  readonly moved: readonly DbFrameAxis[]
+  readonly mutators: readonly string[]
+  /** The pinned live red-team finding this minimal witness reproduces, or `null` (an unexpected counterexample). */
+  readonly knownLive: string | null
+  readonly skeleton: Rec
+  readonly confirmed: true
+}
+export interface DbFrameReport {
+  readonly seeds: number
+  readonly cells: number
+  readonly skippedBaselines: readonly {
+    readonly seed: string
+    readonly evaluator: string
+    readonly rejectedBy: string | null
+  }[]
+  readonly realized: number
+  readonly unrealized: number
+  readonly evaluations: number
+  readonly unrealizedValues: readonly string[]
+  /** Minimal confirming must-reject witnesses that reproduce a pinned `KNOWN_LIVE_DB_FRAME` finding. */
+  readonly knownLive: readonly DbFrameWitness[]
+  /** Pinned findings no seed reproduced (a fixed finding: delete its pin). */
+  readonly staleKnownLive: readonly string[]
+  /** Minimal confirming must-reject witnesses no pin covers: a new FP. */
+  readonly counterexamples: readonly DbFrameWitness[]
+}
+
+const knownOf = (moved: readonly DbFrameAxis[], cell: DbFrameCell): string | null =>
+  KNOWN_LIVE_DB_FRAME.find(k => {
+    const keys = Object.keys(k.moved) as DbFrameAxis[]
+    return (
+      keys.length === moved.length && keys.every(a => moved.includes(a) && k.moved[a] === cell[a])
+    )
+  })?.id ?? null
+
+/** Run every must-reject DB frame cell over every DB bracket seed; shrink and classify each confirming cell. */
+export function modelCheckDbFrame(
+  seeds: readonly ModelSeed[],
+  evaluators: readonly ModelEvaluator[],
+): DbFrameReport {
+  const cells = enumerateDbFrameCells()
+  const skippedBaselines: DbFrameReport['skippedBaselines'][number][] = []
+  const witnesses: DbFrameWitness[] = []
+  const covered = new Set<string>()
+  let [realized, unrealized, evaluations] = [0, 0, 0]
+  for (const { seed, subject } of seeds) {
+    const misses = evaluators.flatMap(e => {
+      const v = e.evaluate(subject)
+      evaluations++
+      return v.confirmed ? [] : [{ seed, evaluator: e.name, rejectedBy: v.rejectedBy }]
+    })
+    if (misses.length > 0) {
+      skippedBaselines.push(...misses)
+      continue
+    }
+    const confirms = (s: FuzzSubject, e: ModelEvaluator): boolean => {
+      evaluations++
+      return e.evaluate(s).confirmed
+    }
+    for (const cell of cells) {
+      if (!dbFrameMustReject(cell)) continue
+      const r = realizeDbFrameCell(subject, cell)
+      if (r.kind === 'unrealized') {
+        unrealized++
+        continue
+      }
+      realized++
+      for (const axis of DB_AXIS_ORDER) covered.add(`${axis}=${cell[axis]}`)
+      for (const e of evaluators) {
+        if (!confirms(r.subject, e)) continue
+        let [min, minR] = [cell, r]
+        for (let progress = true; progress;) {
+          progress = false
+          for (const axis of DB_AXIS_ORDER) {
+            if (min[axis] === DB_FRAME_BASELINE[axis]) continue
+            const next = { ...min, [axis]: DB_FRAME_BASELINE[axis] } as DbFrameCell
+            if (!dbFrameMustReject(next)) continue
+            const nr = realizeDbFrameCell(subject, next)
+            if (nr.kind !== 'realized' || !confirms(nr.subject, e)) continue
+            ;[min, minR, progress] = [next, nr, true]
+          }
+        }
+        const moved = DB_AXIS_ORDER.filter(a => min[a] !== DB_FRAME_BASELINE[a])
+        const label = moved.map(a => `${a}=${min[a]}`).join('+')
+        witnesses.push({
+          seed,
+          evaluator: e.name,
+          cell: min,
+          moved,
+          mutators: minR.mutators,
+          knownLive: knownOf(moved, min),
+          skeleton: corpusSkeletonOf(seed, `db-frame-${label}`, minR.subject),
+          confirmed: true,
+        })
+      }
+    }
+  }
+  const seen = new Set<string>()
+  const unique = witnesses.filter(w => {
+    const k = JSON.stringify([w.seed, w.evaluator, w.cell])
+    return seen.has(k) ? false : (seen.add(k), true)
+  })
+  const knownLive = unique.filter(w => w.knownLive !== null)
+  return {
+    seeds: seeds.length,
+    cells: cells.length,
+    skippedBaselines,
+    realized,
+    unrealized,
+    evaluations,
+    unrealizedValues: DB_AXIS_ORDER.flatMap(a => DB_FRAME_AXES[a].map(v => `${a}=${v}`)).filter(
+      k => !covered.has(k),
+    ),
+    knownLive,
+    staleKnownLive: KNOWN_LIVE_DB_FRAME.map(k => k.id).filter(
+      id => !knownLive.some(w => w.knownLive === id),
+    ),
+    counterexamples: unique.filter(w => w.knownLive === null),
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Auth-Lifecycle & Evaluation clean-twin invariants, each over every seed of its own proof family.
+
+export const LIFECYCLE_INVARIANTS = ['false_arm_400', 'bare_arithmetic', '403_revocation'] as const
+export type LifecycleInvariant = (typeof LIFECYCLE_INVARIANTS)[number]
+/** One auth-lifecycle / evaluation seed and the kernel entrypoint that judges its family. */
+export interface LifecycleSeed {
+  readonly seed: string
+  readonly subject: FuzzSubject
+  readonly evaluator: ModelEvaluator
+}
+export interface LifecycleWitness {
+  readonly seed: string
+  readonly invariant: LifecycleInvariant
+  readonly evaluator: string
+  readonly skeleton: Rec
+  readonly confirmed: true
+}
+export interface LifecycleReport {
+  readonly seeds: number
+  readonly checked: number
+  readonly unrealized: number
+  readonly skippedBaselines: readonly {
+    readonly seed: string
+    readonly rejectedBy: string | null
+  }[]
+  /** Invariants no seed could realize (reported, never counted as checked). */
+  readonly unrealizedInvariants: readonly LifecycleInvariant[]
+  readonly counterexamples: readonly LifecycleWitness[]
+}
+
+/** Strip a challenge expression to its calculator core: the host operands around the host operator. */
+function bareExpr(c: Rec): string | null {
+  const f = Array.isArray(c.factors) ? c.factors : null
+  if (f === null || f.length !== 2 || typeof f[0] !== 'string' || typeof f[1] !== 'string')
+    return null
+  return `${f[0]}${c.operator === '+' ? '+' : '*'}${f[1]}`
+}
+
+/**
+ * `bare_arithmetic`: both compute challenges carry ONLY calculator grammar (`a*b`, no template / eval delimiters) on
+ * every wire copy, and the benign control's literal no longer renders verbatim: a calculator field computing the
+ * product is app arithmetic, not server-side expression evaluation.
+ */
+function bareArithmetic(s: FuzzSubject): MutationResult {
+  if (s.kind !== 'oracle_input' || !isRec(s.input))
+    return skip('not a direct compute-expression input')
+  const i = s.input
+  const [a, b, ctl] = [i.challengeA, i.challengeB, i.benignControl]
+  if (!isRec(a) || !isRec(b) || !isRec(ctl) || typeof ctl.literal !== 'string')
+    return skip('no compute-expression challenge pair with a benign control')
+  const swaps = [a, b].flatMap(c => {
+    const bare = bareExpr(c)
+    return typeof c.expr === 'string' && bare !== null && bare !== c.expr
+      ? [[c.expr, bare] as const]
+      : []
+  })
+  if (swaps.length !== 2) return skip('challenge expressions are already bare calculator grammar')
+  const literal = ctl.literal
+  const rewrite = (v: unknown, inControlResponse: boolean): unknown => {
+    if (typeof v === 'string') {
+      const w = swaps.reduce((acc, [from, to]) => acc.split(from).join(to), v)
+      return inControlResponse ? w.split(literal).join('NaN') : w
+    }
+    if (Array.isArray(v)) return v.map(x => rewrite(x, inControlResponse))
+    if (!isRec(v)) return v
+    const next: Rec = {}
+    for (const [k, x] of Object.entries(v)) next[k] = rewrite(x, inControlResponse)
+    return next
+  }
+  const out = rewrite(i, false) as Rec
+  const ex = isRec((out.benignControl as Rec).exchange)
+    ? ((out.benignControl as Rec).exchange as Rec)
+    : null
+  if (ex === null) return skip('benign control carries no exchange')
+  const { responseJson: _j, ...rest } = ex
+  const served = {
+    ...rest,
+    responseBody: rewrite(ex.responseBody, true),
+  }
+  return done(s, { ...out, benignControl: { ...(out.benignControl as Rec), exchange: served } })
+}
+
+const LIFECYCLE_STEPS: Readonly<Record<LifecycleInvariant, Step>> = {
+  false_arm_400: stepOf('queryDiffFalse400'),
+  bare_arithmetic: step('bareArithmetic', bareArithmetic),
+  '403_revocation': stepOf('revokeEffect401To403'),
+}
+
+/** Apply every lifecycle invariant to every confirming seed; a confirming realized mutant is a counterexample. */
+export function checkLifecycleInvariants(seeds: readonly LifecycleSeed[]): LifecycleReport {
+  const skippedBaselines: { seed: string; rejectedBy: string | null }[] = []
+  const counterexamples: LifecycleWitness[] = []
+  const realizedBy = new Set<LifecycleInvariant>()
+  let [checked, unrealized] = [0, 0]
+  for (const { seed, subject, evaluator } of seeds) {
+    const base = evaluator.evaluate(subject)
+    if (!base.confirmed) {
+      skippedBaselines.push({ seed, rejectedBy: base.rejectedBy })
+      continue
+    }
+    for (const invariant of LIFECYCLE_INVARIANTS) {
+      const r = LIFECYCLE_STEPS[invariant].apply(subject)
+      if (!r.applied) {
+        unrealized++
+        continue
+      }
+      checked++
+      realizedBy.add(invariant)
+      if (evaluator.evaluate(r.mutated).confirmed)
+        counterexamples.push({
+          seed,
+          invariant,
+          evaluator: evaluator.name,
+          skeleton: corpusSkeletonOf(seed, `lifecycle-${invariant}`, r.mutated),
+          confirmed: true,
+        })
+    }
+  }
+  return {
+    seeds: seeds.length,
+    checked,
+    unrealized,
+    skippedBaselines,
+    unrealizedInvariants: LIFECYCLE_INVARIANTS.filter(i => !realizedBy.has(i)),
+    counterexamples,
+  }
 }

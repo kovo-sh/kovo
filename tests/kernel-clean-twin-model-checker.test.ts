@@ -10,6 +10,15 @@
  * - Shrinker: a kernel blind to refused probes is caught, and every counterexample shrinks to the one-axis minimal
  *   witness (`wire=401|403`); an always-confirming kernel shrinks to <= 2 moved axes (tenant + role is the only
  *   jointly-required pair).
+ * - DB-Ownership & Frame-Stability sub-cube (48 cells: ownershipDigest present / empty / undefined x frontier walked /
+ *   absent x temporal frontier frame x pre-`s0` owner write x in-window foreign mutation) over the host DB row bracket
+ *   seeds through the untouched kernel: every axis value realized, every confirming must-reject cell shrinks to a
+ *   pinned live red-team finding (`KNOWN_LIVE_DB_FRAME`: P0-02 undefined digest, P0-01 temporal frontier frame), no
+ *   pin is stale, and no unpinned counterexample exists; a fully blind kernel shrinks to single-axis witnesses with
+ *   drop-in corpus skeletons.
+ * - Auth-Lifecycle & Evaluation invariants (`false_arm_400`, `bare_arithmetic`, `403_revocation`): every invariant is
+ *   realized on the corpus and rejected by its family's real oracle; a blind oracle is caught with a skeleton.
+ * - Budget: the relational model, the DB sub-cube and the lifecycle invariants together run in < 3s.
  * - Real process: `node scripts/kernel-clean-twin-fuzzer.mts --fast` exits 0 with the model summary.
  */
 import assert from 'node:assert/strict'
@@ -20,13 +29,22 @@ import { fileURLToPath } from 'node:url'
 
 import {
   corpusCausalSeeds,
+  corpusLifecycleSeeds,
+  DB_FRAME_EVALUATORS,
+  dbFrameSeeds,
   evaluateKisSnapshot,
   MODEL_EVALUATORS,
   modelSeedsOf,
 } from '../scripts/lib/clean-twin-corpus-seeds.mts'
 import {
+  checkLifecycleInvariants,
+  dbFrameMustReject,
   enumerateCells,
+  enumerateDbFrameCells,
+  KNOWN_LIVE_DB_FRAME,
+  LIFECYCLE_INVARIANTS,
   modelCheck,
+  modelCheckDbFrame,
   mustReject,
   type ModelEvaluator,
 } from '../scripts/lib/clean-twin-model-checker.mts'
@@ -36,6 +54,8 @@ import { checkPerfBudget } from './helpers/perf-budget.ts'
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const corpus = corpusCausalSeeds(REPO)
 const seeds = modelSeedsOf(corpus)
+const dbSeeds = dbFrameSeeds()
+const lifecycleSeeds = corpusLifecycleSeeds(REPO)
 
 describe('relational model', () => {
   test('enumerates exactly the 1,024-cell Cartesian product, each cell once', () => {
@@ -60,6 +80,8 @@ describe('exhaustive model check over the untouched kernel', () => {
     assert.ok(seeds.length >= 2, `too few relational proof classes seeded: ${seeds.length}`)
     const started = performance.now()
     const report = modelCheck(seeds, MODEL_EVALUATORS)
+    const db = modelCheckDbFrame(dbSeeds, DB_FRAME_EVALUATORS)
+    const lifecycle = checkLifecycleInvariants(lifecycleSeeds)
     const ms = performance.now() - started
     checkPerfBudget({
       file: import.meta.filename,
@@ -67,6 +89,11 @@ describe('exhaustive model check over the untouched kernel', () => {
       ms,
       budgetMs: 3000,
     })
+    assert.equal(
+      db.realized > 0 && lifecycle.checked > 0,
+      true,
+      'vacuous sub-cube / invariant pass',
+    )
     assert.deepEqual(report.skippedBaselines, [], 'a model seed baseline stopped confirming')
     assert.deepEqual(report.counterexamples, [], JSON.stringify(report.counterexamples, null, 2))
     assert.equal(report.cells, 1024)
@@ -76,6 +103,112 @@ describe('exhaustive model check over the untouched kernel', () => {
       report.realized + report.unrealized,
       seeds.length * enumerateCells().filter(mustReject).length,
     )
+  })
+})
+
+describe('DB-Ownership & Frame-Stability sub-cube over the untouched kernel', () => {
+  const report = modelCheckDbFrame(dbSeeds, DB_FRAME_EVALUATORS)
+  test('enumerates exactly the 48-cell product; only the two whole, digest-bound, quiet frames are unconstrained', () => {
+    const cells = enumerateDbFrameCells()
+    assert.equal(cells.length, 3 * 2 * 2 * 2 * 2)
+    assert.equal(new Set(cells.map(c => JSON.stringify(c))).size, cells.length)
+    const free = cells.filter(c => !dbFrameMustReject(c))
+    assert.deepEqual(free.map(c => c.links).sort(), ['absent', 'walked'])
+  })
+  test('every axis value is realized on both bracket shapes and both baselines confirm', () => {
+    assert.equal(dbSeeds.length, 2)
+    assert.deepEqual(report.skippedBaselines, [], 'a DB bracket seed baseline stopped confirming')
+    assert.deepEqual(report.unrealizedValues, [])
+    assert.ok(report.realized > 0)
+  })
+  test('every confirming cell is a pinned live red-team finding (shrink-only): none unpinned, none stale', () => {
+    assert.deepEqual(report.counterexamples, [], JSON.stringify(report.counterexamples, null, 2))
+    assert.deepEqual(
+      report.staleKnownLive,
+      [],
+      'a pinned finding no longer reproduces: delete its pin',
+    )
+    // Each live finding reproduces on BOTH bracket shapes as a single-axis minimal witness.
+    assert.deepEqual(
+      report.knownLive
+        .map(w => `${w.seed.split('#')[1]}:${String(w.knownLive)}:${w.moved.join('+')}`)
+        .sort(),
+      [
+        'read:P0-01-frontier-temporal:frontier',
+        'read:P0-02:digest',
+        'write:P0-01-frontier-temporal:frontier',
+        'write:P0-02:digest',
+      ],
+    )
+    assert.deepEqual(
+      KNOWN_LIVE_DB_FRAME.map(k => k.id),
+      ['P0-02', 'P0-01-frontier-temporal'],
+    )
+    for (const w of report.knownLive) {
+      const pins = w.skeleton.causalSealerPins as {
+        side: string
+        request: { dbRowDiff?: unknown }
+      }[]
+      assert.equal(w.skeleton.side, 'fp')
+      assert.equal(pins[0]?.side, 'fp')
+      assert.ok(pins[0]?.request.dbRowDiff, 'the skeleton pins the confirming DB bracket request')
+    }
+  })
+  test('the empty digest, a pre-s0 owner grant and an in-window foreign mutation each reject on their own', () => {
+    const rejectingAxes = new Set(report.knownLive.flatMap(w => w.moved))
+    for (const axis of ['preS0', 'window'] as const)
+      assert.equal(rejectingAxes.has(axis), false, axis)
+    assert.equal(
+      report.knownLive.some(w => w.cell.digest === 'empty'),
+      false,
+    )
+  })
+  test('a fully blind kernel is caught and every witness shrinks to one moved axis with a corpus skeleton', () => {
+    const always: ModelEvaluator = {
+      name: 'always',
+      evaluate: () => ({ confirmed: true, rejectedBy: null }),
+    }
+    const blind = modelCheckDbFrame(dbSeeds.slice(0, 1), [always])
+    const all = [...blind.counterexamples, ...blind.knownLive]
+    assert.ok(blind.counterexamples.length > 0, 'the blind kernel escaped the DB sub-cube')
+    for (const w of all) {
+      assert.equal(w.moved.length, 1, JSON.stringify(w))
+      assert.ok(Array.isArray(w.skeleton.causalSealerPins))
+    }
+    assert.deepEqual([...new Set(all.map(w => `${w.moved[0]}=${w.cell[w.moved[0]!]}`))].sort(), [
+      'digest=empty',
+      'digest=undefined',
+      'frontier=temporal_delta',
+      'preS0=owner_write',
+      'window=foreign_mutation_s1_s2',
+    ])
+  })
+})
+
+describe('Auth-Lifecycle & Evaluation clean-twin invariants over the untouched kernel', () => {
+  test('false_arm_400, bare_arithmetic and 403_revocation are each realized and rejected by their real oracle', () => {
+    const report = checkLifecycleInvariants(lifecycleSeeds)
+    assert.deepEqual(report.skippedBaselines, [], 'a recorded lifecycle twin stopped confirming')
+    assert.deepEqual(report.unrealizedInvariants, [])
+    assert.deepEqual(report.counterexamples, [], JSON.stringify(report.counterexamples, null, 2))
+    assert.ok(report.checked >= LIFECYCLE_INVARIANTS.length)
+  })
+  test('an oracle blind to the invariants is caught on every realized invariant with a drop-in skeleton', () => {
+    const blind = lifecycleSeeds.map(x => ({
+      ...x,
+      evaluator: { name: 'always', evaluate: () => ({ confirmed: true, rejectedBy: null }) },
+    }))
+    const report = checkLifecycleInvariants(blind)
+    assert.equal(report.counterexamples.length, report.checked)
+    assert.deepEqual(
+      [...new Set(report.counterexamples.map(w => w.invariant))].sort(),
+      [...LIFECYCLE_INVARIANTS].sort(),
+    )
+    for (const w of report.counterexamples)
+      assert.ok(
+        w.skeleton.c13Pins !== undefined || w.skeleton.causalSealerPins !== undefined,
+        w.seed,
+      )
   })
 })
 
@@ -147,8 +280,9 @@ describe('kernel-clean-twin-fuzzer --fast (real process)', () => {
     assert.equal(r.status, 0, r.stderr)
     assert.match(
       r.stdout,
-      /OK fixtures=\d+ applied=\d+ skipped=\d+ fp=0 model_seeds=\d+ model_cells=1024 model_checked=\d+/,
+      /OK fixtures=\d+ applied=\d+ skipped=\d+ fp=0 model_seeds=\d+ model_cells=1024 model_checked=\d+ .*db_frame_cells=48 db_frame_realized=\d+ known_live_p0=4 lifecycle_checked=\d+/,
     )
     assert.doesNotMatch(r.stderr, /CLEAN_TWIN_FP/)
+    assert.equal((r.stderr.match(/^KNOWN_LIVE_P0 /gm) ?? []).length, 4, r.stderr)
   })
 })
