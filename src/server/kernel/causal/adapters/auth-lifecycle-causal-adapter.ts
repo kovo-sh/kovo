@@ -35,7 +35,11 @@ import type {
   RaceSlot,
 } from '../effects/event-plane-race-effect.ts'
 import { probeCredentialCustodyOf } from '../credential-custody.ts'
-import { evaluateCausalProof, type CausalEffect } from '../evaluator.ts'
+import {
+  evaluateCausalProof,
+  type CausalEffect,
+  type DimensionBoundedEffect,
+} from '../evaluator.ts'
 import type { NegControl } from '../neg-control.ts'
 import type { PremiseHandoff } from '../premise-chain.ts'
 import {
