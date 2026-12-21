@@ -50,6 +50,7 @@
     "src/server/kernel/causal/adapters/oob-boundary-tier.ts",
     "src/server/kernel/causal/adapters/rbac-role-order-sealer.ts",
     "src/server/kernel/causal/adapters/stream-wire-event-adapter.ts",
+    "src/server/kernel/causal/adapters/temporal-revocation-adapter.ts",
     "src/server/kernel/causal/anon-create-entitlement.ts",
     "src/server/kernel/causal/anon-mutation-entitlement.ts",
     "src/server/kernel/causal/anon-read-entitlement.ts",
@@ -1567,6 +1568,17 @@
       ],
       "matchedExports": [],
       "reachableFrom": []
+    },
+    {
+      "file": "src/server/kernel/causal/adapters/temporal-revocation-adapter.ts",
+      "reasons": [
+        "kernel_directory",
+        "re_export_target"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts::re-export"
+      ]
     },
     {
       "file": "src/server/kernel/causal/anon-create-entitlement.ts",
