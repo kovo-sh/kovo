@@ -19,7 +19,8 @@ import {
   parseMultipartFields,
   setArg,
 } from './codecs/rest.ts'
-import { isSocketIoDecodeFailure } from './codecs/socketio.ts'
+import { jsonRpcArgsOverflow } from './codecs/jsonrpc-ws.ts'
+import { isSocketIoDecodeFailure, isSocketIoOverflow } from './codecs/socketio.ts'
 import type {
   DecodedRequest,
   ProtocolRequestInput,
@@ -253,9 +254,12 @@ export function decodeRequestArgsMeta(
   }
   if (decoded.transport === 'next-action')
     return ret(!hasB || v.bodyJson !== undefined || parseMultipartFields(v) !== null)
-  if (decoded.transport === 'socketio') return ret(!isSocketIoDecodeFailure(decoded.opId))
+  // Packet / call / positional-param overflow keeps only a decoded prefix: never a full (succeeded) argument decode.
+  if (decoded.transport === 'socketio')
+    return ret(!isSocketIoDecodeFailure(decoded.opId) && !isSocketIoOverflow(decoded.opId))
   if (decoded.transport === 'jsonrpc') {
     if (Object.keys(v.query).length || (hasB && v.bodyJson === undefined)) return ret(false)
+    if (jsonRpcArgsOverflow(v.bodyJson)) return ret(false)
     const calls = Array.isArray(v.bodyJson) ? v.bodyJson : [v.bodyJson]
     return ret(
       calls.every(

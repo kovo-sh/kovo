@@ -141,7 +141,11 @@ function selectOperation(env: GqlEnvelope): SelectedOperation {
 
 /** Canonical opId: never a client-chosen name (persisted -> `sha256Hash`; meta-only -> `__typename`, BH37). */
 function opIdOf(env: GqlEnvelope, op: GqlOperation | null): string {
-  if (!op) return `gql:persisted:${env.persistedHash ?? 'unknown'}`
+  // Only a well-formed sha256 is embedded: a raw hash could carry opId separators (`|`, `,`) and forge another slot's id.
+  if (!op) {
+    const h = env.persistedHash
+    return `gql:persisted:${h === undefined ? 'unknown' : SHA256_RE.test(h) ? h : 'invalid'}`
+  }
   if (op.truncated && op.rootFields.length === 0) return 'gql:truncated'
   const fields = [...new Set(op.rootFields)].sort()
   return `gql:${op.type}:${fields.length > 0 ? fields.join(',') : '__typename'}`

@@ -143,6 +143,11 @@ export function isSocketIoDecodeFailure(opId: string): boolean {
   return UNDECODED_OP_IDS.has(opId)
 }
 
+/** True when a decoded Socket.IO opId carries the packet-count overflow marker (its args are a truncated prefix). */
+export function isSocketIoOverflow(opId: string): boolean {
+  return opId.endsWith(`,${OVERFLOW_MARKER}`)
+}
+
 /** Read up to `max` ASCII digits starting at `i`; returns the digit string and the next index. */
 function readDigits(text: string, i: number, max: number): { digits: string; next: number } {
   let j = i
