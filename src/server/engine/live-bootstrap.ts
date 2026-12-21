@@ -14,6 +14,7 @@ import type { ResolvedPersona } from '../boundary/custody/vault.ts'
 import type { Grant, RequestBroker } from '../boundary/transport/broker.ts'
 import type { CanaryBroker } from '../boundary/transport/canary-broker.ts'
 import type { RunGraph } from '../core/ports/run-graph.ts'
+import { isPlatformScopeRole } from '../core/auth/declared-role-rank.ts'
 import { isUnauthenticatedPersonaId } from '../core/auth/unauthenticated-persona.ts'
 import { isCrudMutationMethod } from '../core/http/crud-methods.ts'
 import type { GraphqlSdlOperation } from '../discovery/route-ir/graphql-sdl.ts'
@@ -577,6 +578,16 @@ function parentTenantIdOf(p: ResolvedPersona): Pick<GridPrincipal, 'parentTenant
   return parentTenantId ? { parentTenantId } : {}
 }
 
+/**
+ * The grid role of a persona: its declared privilege, else its role label, else the classifier tier. DJ-GFT S3: a
+ * platform-scope role label (`isPlatformScopeRole`) is never shadowed by a tenant-scoped `admin` / `owner` privilege:
+ * it stamps the canonical `superadmin`, so the tenancy kernel's `prober_platform_scope` reject reads it off the wire.
+ */
+function gridRoleOf(p: ResolvedPersona, elevated: boolean): string {
+  if (isPlatformScopeRole(p.roleLabel) || isPlatformScopeRole(p.privilege)) return 'superadmin'
+  return p.privilege || p.roleLabel?.trim() || (elevated ? 'owner' : 'member')
+}
+
 export function projectV9Principals(personas: ReadonlyMap<string, ResolvedPersona>): {
   readonly principals: GridPrincipal[]
   readonly scopePolicy: ArmScopedPrincipalPolicy
@@ -591,7 +602,7 @@ export function projectV9Principals(personas: ReadonlyMap<string, ResolvedPerson
     return {
       id: p.handle,
       tenantId: p.tenantRef?.trim() || cls.tenants[0] || 'unresolved',
-      role: p.privilege || p.roleLabel?.trim() || (cls.elevated ? 'owner' : 'member'),
+      role: gridRoleOf(p, cls.elevated),
       privilegeTier: mapPrivilegeTier(p, cls.elevated, cls.multiTenant),
       authState: cls.revokedStale ? 'revoked' : 'active',
       multiTenant: cls.multiTenant,

@@ -30,7 +30,7 @@ import {
 import { assessPeerTier } from '../../kernel/oracles/tenancy-peer-unauth.ts'
 import {
   assessTenantBoundaryRelation,
-  boundaryPartyOf,
+  UNATTESTED_TENANT_HIERARCHY,
 } from '../../kernel/support/tenant-boundary-relation.ts'
 import { assertNever } from '../../run-status.ts'
 import { isValidBaselineObjectId } from '../../kernel/oracles/tenancy-secondary-fk.ts'
@@ -233,9 +233,12 @@ function isSameTenantPeerOwner(
     case 'owner_exchange':
       return (
         owner.exchange.credentialFingerprint !== null &&
-        assessTenantBoundaryRelation(boundaryPartyOf(owner.exchange), boundaryPartyOf(probe), {
-          sameTenantPeer: 'claimed',
-        }).kind === 'same_tenant_peer'
+        assessTenantBoundaryRelation(
+          owner.exchange,
+          probe,
+          { sameTenantPeer: 'claimed' },
+          UNATTESTED_TENANT_HIERARCHY, // a same-tenant claim: the hierarchy never reads it
+        ).kind === 'same_tenant_peer'
       )
     default:
       return assertNever(owner)

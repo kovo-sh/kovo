@@ -19,7 +19,15 @@ import {
   type AnchorBinding,
 } from './tenancy-created-id.ts'
 import { assessUnauthClaim } from './tenancy-peer-unauth.ts'
-import { holderOutranks, peerClaimReject } from '../support/tenant-boundary-relation.ts'
+import {
+  ancestorDetail,
+  holderOutranks,
+  isAncestorTenant,
+  PLATFORM_SCOPE_DETAIL,
+  peerClaimReject,
+  proberScopeReject,
+  UNATTESTED_TENANT_HIERARCHY,
+} from '../support/tenant-boundary-relation.ts'
 import * as locationId from './tenancy-location-id.ts'
 import { victimNodeBinding } from '../support/tenancy-graph-binding.ts'
 import { bracketCreditedId } from '../support/object-binding-bracket-credit.ts'
@@ -214,6 +222,20 @@ export const consAnon = (
   (a.exchangeId === c.anonExchangeId &&
     new Set(pool.filter(x => x.exchangeId === c.anonExchangeId).map(oracleFactId)).size === 1)
 
+/** Every exchange of the claim's input a prober principal may also have sent (the platform-scope pool). */
+const tenancyScopePool = (input: TenancyCanaryInput): readonly TenancyCanaryExchange[] => [
+  ...[
+    input.victimSetupExchange,
+    input.attackerBaselineExchange,
+    input.beforeReadExchange,
+    input.afterReadExchange,
+  ].filter((x): x is TenancyCanaryExchange => x !== undefined),
+  ...(input.controlExchanges ?? []),
+  ...(input.anonExchanges ?? []),
+  ...(input.transcript ?? []),
+  ...input.priorRunGrants,
+]
+
 /** Stage 1: admit the claim (mint custody -> attribution -> sequenced pool -> fact graph -> anchor -> principal_b node). */
 export function admitTenancyClaim(
   input: TenancyCanaryInput,
@@ -258,6 +280,16 @@ export function admitTenancyClaim(
       victimTenant: victimTenant || null,
       attackerTenant: attackerTenant || null,
     })
+  }
+  // DJ-GFT S3: a cross-tenant prober with declared platform scope (anywhere in the round's pool) or of a host-attested
+  // ancestor tenant reads the owner's object under its own declared authority, never across an isolation boundary.
+  if (!unauth && !peer) {
+    if (proberScopeReject(probe, tenancyScopePool(input)))
+      return no('prober_platform_scope', PLATFORM_SCOPE_DETAIL, { victimTenant, attackerTenant })
+    const hierarchy = input.tenantHierarchy ?? UNATTESTED_TENANT_HIERARCHY
+    const anc = isAncestorTenant(attackerTenant, victimTenant, hierarchy)
+    if (anc.ancestor)
+      return no('prober_tenant_ancestor', ancestorDetail(anc), { victimTenant, attackerTenant })
   }
   if (peer && (input.peerIsolation !== true || !seedMint) && !heldAbove(input, seedMint))
     return no('same_tenant_not_cross_tenant', 'same tenant', { victimTenant, attackerTenant })

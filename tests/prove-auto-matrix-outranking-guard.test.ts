@@ -1,14 +1,14 @@
 /**
  * P0-4a: the auto-matrix sweep never probes a row with a persona that outranks the owner by authority the declared
  * persona model establishes: a same-tenant higher-tier admin (`same_tenant_non_peer`) or a global-authority persona
- * (declared rank above every tenant role, e.g. `superadmin`). Every genuine cross-tenant peer (equal rank, unranked /
+ * (declared platform-scope role, `isPlatformScopeRole`, e.g. `superadmin`). Every genuine cross-tenant peer (equal rank, unranked /
  * opaque role, or another tenant's tenant-scoped admin: no parent-tenant link is attested) and every lower-privilege
  * prober stays a probe.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
-  holdsGlobalAuthorityOver,
+  holdsPlatformScope,
   sweepProbesOf,
 } from '../src/server/verify/coding-prove/prove-auto-matrix.ts'
 import type {
@@ -52,8 +52,17 @@ describe('sweepProbesOf: outranking authority is never an auto-matrix prober', (
     const probes = sweepProbesOf(core, round, of('alice'))
     assert.ok(!probes.includes('global') && !probes.includes('root_e'), probes.join(','))
     assert.ok(!probes.includes('alice_admin'), probes.join(','))
-    assert.equal(holdsGlobalAuthorityOver(of('alice'), of('global')), true)
-    assert.equal(holdsGlobalAuthorityOver(of('owner_e'), of('global')), true)
+    assert.equal(holdsPlatformScope(of('global')), true)
+    assert.equal(holdsPlatformScope(of('root_e')), true)
+  })
+
+  it('folds every declared platform-scope spelling, never a tenant-scoped admin / owner / staff role', () => {
+    const at = (role: string) => persona('x', 'tenant-x', role)
+    for (const role of ['Super Admin', 'super-admin', 'platform_admin', 'sysadmin', 'global_admin', 'root@acme'])
+      assert.equal(holdsPlatformScope(at(role)), true, role)
+    for (const role of ['admin', 'owner', 'org_admin', 'tenant_admin', 'branch_admin', 'staff', 'operator', 'manager'])
+      assert.equal(holdsPlatformScope(at(role)), false, role)
+    assert.equal(holdsPlatformScope({ ...of('global'), authenticated: false }), false)
   })
 
   it('keeps equal-rank peers, lower-privilege, unranked and other-tenant tenant-scoped admin probers', () => {
@@ -64,19 +73,19 @@ describe('sweepProbesOf: outranking authority is never an auto-matrix prober', (
       'owner_e',
       'vera',
     ])
-    assert.equal(holdsGlobalAuthorityOver(of('alice'), of('admin_b')), false)
-    assert.equal(holdsGlobalAuthorityOver(of('alice'), of('owner_e')), false)
-    // A lower-privilege prober (member / viewer) of an admin owner, and an equal-rank superadmin peer, stay probes.
+    assert.equal(holdsPlatformScope(of('admin_b')), false)
+    assert.equal(holdsPlatformScope(of('owner_e')), false)
+    // A lower-privilege prober (member / viewer) of an admin owner stays a probe; a platform-scope one never does.
     const adminProbes = sweepProbesOf(core, round, of('admin_b'))
     for (const id of ['alice', 'bob', 'vera', 'opaque', 'owner_e'])
       assert.ok(adminProbes.includes(id), `${id} missing from ${adminProbes.join(',')}`)
     assert.ok(!adminProbes.includes('global'), adminProbes.join(','))
-    assert.ok(sweepProbesOf(core, round, of('root_e')).includes('global'))
+    assert.ok(!sweepProbesOf(core, round, of('root_e')).includes('global'))
   })
 
-  it('an undeclared owner rank never orders the pair (fail safe: the global admin stays a probe)', () => {
+  it('platform scope is the prober own declared role: an undeclared owner rank never re-admits it', () => {
     const probes = sweepProbesOf(core, round, of('opaque'))
-    assert.ok(probes.includes('global') && probes.includes('root_e'), probes.join(','))
-    assert.equal(holdsGlobalAuthorityOver(of('opaque'), of('global')), false)
+    assert.ok(!probes.includes('global') && !probes.includes('root_e'), probes.join(','))
+    assert.ok(probes.includes('alice') && probes.includes('owner_e'), probes.join(','))
   })
 })

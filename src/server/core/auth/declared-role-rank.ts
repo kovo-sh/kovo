@@ -26,6 +26,8 @@ const ROLE_ALIASES: Readonly<Record<string, string>> = Object.freeze({
 export const MEMBER_RANK = CANONICAL_RANK.member!
 /** Rank of the administrative tier; the functional mid tier (`editor`, `manager`, `billing`) sits strictly between. */
 export const ADMIN_RANK = CANONICAL_RANK.admin!
+/** Rank of the tenant-owner tier: a declared role ranked strictly above it holds platform (cross-tenant) scope. */
+export const OWNER_RANK = CANONICAL_RANK.owner!
 
 /** The canonical declared role a role string names (`'User'` -> `member`), else `null` (undeclared / opaque). */
 export function canonicalRole(role: string | null | undefined): string | null {
@@ -42,3 +44,48 @@ export function rankRole(role: string | null | undefined): number {
 
 /** True when a declared role ranks strictly above the member tier (a role guard can restrict a member to it). */
 export const isPrivilegedRole = (role: string): boolean => rankRole(role) > MEMBER_RANK
+
+/** Structural `role@tenant` / `role (tenant)` membership: the role token alone. */
+const MEMBERSHIP_ROLE_RE = /^([^@()]+?)\s*(?:@[^@()\s]+|\([^()]+\))$/
+
+/**
+ * The declared role token of a configured role string with a structural membership suffix (`role@tenant`,
+ * `role (tenant)`) split off (`'superadmin@acme'` -> `'superadmin'`), else the trimmed string; `null` when blank.
+ * Purely structural: the token is not ranked here (callers rank it, an opaque token stays opaque).
+ */
+export function declaredRoleToken(role: string | null | undefined): string | null {
+  const r = typeof role === 'string' ? role.trim() : ''
+  if (!r) return null
+  const token = (MEMBERSHIP_ROLE_RE.exec(r)?.[1] ?? r).trim()
+  return token || null
+}
+
+/**
+ * The declared platform-scope (instance-wide, cross-tenant) role names, compared after case / separator folding
+ * (`Super Admin`, `super-admin`, `platform_admin`). Exact whole-token membership only: a tenant-scoped `admin`,
+ * `owner`, `org_admin`, `tenant_admin`, `staff` or `manager` is never platform scope.
+ */
+const PLATFORM_SCOPE_ROLES: ReadonlySet<string> = new Set([
+  'superadmin',
+  'superuser',
+  'root',
+  'sysadmin',
+  'systemadmin',
+  'platformadmin',
+  'platformowner',
+  'globaladmin',
+  'siteadmin',
+  'instanceadmin',
+])
+
+/**
+ * True when a declared role holds platform scope: its folded token ranks strictly above the tenant-owner tier, or is
+ * exactly one declared platform-scope role name. Such a principal reading another tenant's object is its declared
+ * authority, never a cross-tenant isolation break (DJ-GFT: the tenancy kernel rejects it `prober_platform_scope`).
+ */
+export function isPlatformScopeRole(role: string | null | undefined): boolean {
+  const token = declaredRoleToken(role)
+  if (token === null) return false
+  const folded = token.toLowerCase().replace(/[\s_-]/g, '')
+  return rankRole(folded) > OWNER_RANK || PLATFORM_SCOPE_ROLES.has(folded)
+}

@@ -16,6 +16,7 @@
  */
 
 import { parsePersonaIdentity } from './persona-object-ledger.ts'
+import { isPlatformScopeRole } from '../core/auth/declared-role-rank.ts'
 import { canonicalRole, rankRole } from '../core/auth/persona-rank.ts'
 import { isRealTenant } from '../core/auth/unauthenticated-persona.ts'
 import type { GridPrincipal } from './proxy-grid.ts'
@@ -206,7 +207,9 @@ export function buildPrincipalTopologyGraph<P>(
         excluded.push(other.tenant)
         continue
       }
-      const top = other.principals[0]
+      // DJ-GFT S3: a platform-scope principal (`isPlatformScopeRole`) reads every tenant under its declared authority,
+      // never across an isolation boundary: the tenant's top principal without platform scope attacks instead.
+      const top = other.principals.find(p => !isPlatformScopeRole(describe(p).role))
       if (top) crossAttackers.push(top)
     }
     crossAttackers.sort(

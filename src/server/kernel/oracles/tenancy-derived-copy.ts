@@ -52,7 +52,7 @@ import {
 import { findOwnerSentCapability } from '../support/owner-sent-capability.ts'
 import {
   assessTenantBoundaryRelation,
-  boundaryPartyOf,
+  UNATTESTED_TENANT_HIERARCHY,
   boundarySideOf,
 } from '../support/tenant-boundary-relation.ts'
 import { oracleFactId, safeSerialize } from '../fact-graph/oracle-fact-adapter.ts'
@@ -202,13 +202,14 @@ export function assessDerivedCopy(input: TenancyCanaryInput): TenancyCanaryVerdi
   // isolation witness is the mandatory `direct_read_refused` control below (principal_a's own twin read of O_b refused
   // canary-free), and a teammate served the seed refutes it. Holder custody never derives (pmr-d099f6aa2460).
   const relation = assessTenantBoundaryRelation(
-    boundaryPartyOf({
+    {
       actorPersona: mint.ownerPersona,
       actorTenant: mint.ownerTenant,
       actorRole: anchor.actorRole ?? null,
-    }),
-    boundaryPartyOf(probe),
+    },
+    probe,
     { sameTenantPeer: input.peerIsolation === true ? 'claimed' : 'not_claimed' },
+    input.tenantHierarchy ?? UNATTESTED_TENANT_HIERARCHY,
   )
   if (relation.kind === 'rejected') return fail(relation.code, relation.detail, ev)
   if (relation.kind === 'same_tenant_holder_custody')

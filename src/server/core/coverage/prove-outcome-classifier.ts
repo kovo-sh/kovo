@@ -148,6 +148,8 @@ export const REASON_CLASS: Readonly<Record<RejectReasonCode, SettledClass | 'ope
     not_applicable: 'not_applicable',
     same_tenant_not_cross_tenant: 'not_applicable',
     peer_tier_asymmetric: 'not_applicable',
+    prober_platform_scope: 'not_applicable',
+    prober_tenant_ancestor: 'not_applicable',
     // DJ6-S3: a host planner refusal / an owner-side readback the worker can still bind: never settled.
     same_tenant_non_peer_probe: 'open',
     peer_attach_not_owner_side: 'open',

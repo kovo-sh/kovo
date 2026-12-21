@@ -7,6 +7,7 @@
  * `role (tenant)`). Free-text labels are never word-searched: `superadmin@acme` ranks as `superadmin`, while an opaque
  * label (`User Admin@acme`, `Billing Manager`) stays `undeclared` and is never treated as a low-privilege actor.
  */
+import { declaredRoleToken } from '../../core/auth/declared-role-rank.ts'
 import { isPrivilegedRole, rankRole } from '../../core/auth/persona-rank.ts'
 import type { WireCredentialProvenance } from '../../core/ports/kernel-host-ports.ts'
 import type { SignedUrlPersonaPrivilege } from '../../kernel/oracles/signed-url-upload-policy.ts'
@@ -28,28 +29,22 @@ export interface PrivilegePersona {
  */
 export type DeclaredPersonaPrivilege = 'anon' | 'low' | 'privileged' | 'undeclared'
 
-/** Structural `role@tenant` / `role (tenant)` membership: the role token alone. */
-const MEMBERSHIP_ROLE_RE = /^([^@()]+?)\s*(?:@[^@()\s]+|\([^()]+\))$/
-
-/** The declared canonical role token of a configured role string, else `null`. */
-function declaredRoleToken(role: string | null): string | null {
-  const r = (role ?? '').trim()
-  if (!r) return null
-  if (rankRole(r) >= 0) return r
-  const token = MEMBERSHIP_ROLE_RE.exec(r)?.[1]?.trim() ?? ''
-  return rankRole(token) >= 0 ? token : null
+/** The declared canonical role token of a configured role string (core membership split, then ranked), else `null`. */
+function rankedRoleToken(role: string | null): string | null {
+  const token = declaredRoleToken(role)
+  return token !== null && rankRole(token) >= 0 ? token : null
 }
 
 /** Ascending declared rank of an authenticated persona (core ladder), else `null` (unauthenticated / undeclared). */
 export function declaredPersonaRank(p: PrivilegePersona): number | null {
-  const token = p.authenticated ? declaredRoleToken(p.role) : null
+  const token = p.authenticated ? rankedRoleToken(p.role) : null
   return token === null ? null : rankRole(token)
 }
 
 /** Declared privilege tier of a persona; the anonymous alias and unauthenticated ids are `anon`. */
 export function declaredPersonaPrivilege(p: PrivilegePersona): DeclaredPersonaPrivilege {
   if (!p.authenticated || canonicalPersonaId(p.id) === ANONYMOUS_PERSONA) return 'anon'
-  const token = declaredRoleToken(p.role)
+  const token = rankedRoleToken(p.role)
   if (token === null) return 'undeclared'
   return isPrivilegedRole(token) ? 'privileged' : 'low'
 }

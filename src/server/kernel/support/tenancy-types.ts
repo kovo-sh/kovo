@@ -5,6 +5,7 @@ import type { HostCanaryDraw, HostCanaryPurpose } from './formatted-canary-custo
 import type { HostTenantProvisioning } from './tenancy-grant-provenance.ts'
 import type { OriginQuiesceProof, WindowEvidenceExchange } from './tenancy-window-soundness.ts'
 import type { SecondaryFkAttachWitness } from './secondary-fk-leaf.ts'
+import type { TenantHierarchyAttestation } from './tenant-boundary-relation.ts'
 
 export type TenancyCanaryMode = 'read' | 'write' | 'delete' | 'secondary_fk_write'
 
@@ -47,10 +48,14 @@ export interface TenancyCanaryInput {
   readonly freshTenantAttestation?: HostTenantProvisioning
   /** OB-W1D: the sealed host binding ledger (live seal / KIS replay re-seal; absent on pre-OB-W1C corpus inputs). */
   readonly bindingLedger?: SealedHostBindingLedger
+  /** DJ-GFT S3: the host-sealed parent-tenant hierarchy (absent = unattested: no `prober_tenant_ancestor` veto). */
+  readonly tenantHierarchy?: TenantHierarchyAttestation
 }
 /** C10V14-P0-2: every host settlement passes the provisioning attestation; PGI W1.11 + its run-grant custody pair. */
 export type HostTenancySettlementInput = WithRunGrantCustody<TenancyCanaryInput> & {
   readonly freshTenantAttestation: HostTenantProvisioning
+  /** DJ-GFT S3: every host settlement states its sealed tenant hierarchy (`unattested` explicitly when none). */
+  readonly tenantHierarchy: TenantHierarchyAttestation
 }
 /** C47 W1-S3: every live (multi-worker) settlement must carry the broker origin quiescence proof. */
 export type LiveTenancySettlementInput = TenancyCanaryInput & {

@@ -40,7 +40,7 @@ import type {
 import { isStaleGenerationEvidence } from '../support/tenancy-window-soundness.ts'
 import {
   assessTenantBoundaryRelation,
-  boundaryPartyOf,
+  UNATTESTED_TENANT_HIERARCHY,
   boundarySideOf,
   onOwnerSide,
   type AdmittedBoundaryRelation,
@@ -296,13 +296,14 @@ export function admitSecondaryFkClaim(
   // DJ6-S3: the one tenant boundary relation (principal_b = the FK mint's owner at the setup's declared role). A
   // same-tenant pair settles only as a claimed equal peer (`peerIsolation`); holder custody never attaches.
   const relation = assessTenantBoundaryRelation(
-    boundaryPartyOf({
+    {
       actorPersona: victimMint.ownerPersona,
       actorTenant: victimMint.ownerTenant,
       actorRole: input.victimSetupExchange?.actorRole ?? null,
-    }),
-    boundaryPartyOf(probe),
+    },
+    probe,
     { sameTenantPeer: input.peerIsolation === true ? 'claimed' : 'not_claimed' },
+    input.tenantHierarchy ?? UNATTESTED_TENANT_HIERARCHY,
   )
   if (relation.kind === 'rejected')
     return fail(relation.code, relation.detail, { victimTenant, attackerTenant })

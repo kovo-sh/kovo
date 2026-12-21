@@ -15,6 +15,7 @@ import type {
 } from '../src/server/kernel/support/tenancy-types.ts'
 import {
   assessTenantBoundaryRelation,
+  UNATTESTED_TENANT_HIERARCHY,
   boundaryPartyOf,
   boundarySideOf,
   onOwnerSide,
@@ -90,31 +91,38 @@ const seed = (canary: string, id: string): HostCanaryMintRecord => ({
 // ---------------------------------------------------------------------------------------------------------------
 // 1. The relation itself.
 // ---------------------------------------------------------------------------------------------------------------
-const party = (persona: string, tenant: string, role: string | null) =>
-  boundaryPartyOf({ actorPersona: persona, actorTenant: tenant, actorRole: role })
+/** No sealed tenant hierarchy (the same-tenant / sibling-tenant relation never reads one). */
+const NO_H = UNATTESTED_TENANT_HIERARCHY
+const party = (persona: string, tenant: string, role: string | null) => ({
+  actorPersona: persona,
+  actorTenant: tenant,
+  actorRole: role,
+})
 
 test('assessTenantBoundaryRelation: cross tenant, claimed peer tiers, holder custody and every reject code', () => {
   const claimed = { sameTenantPeer: 'claimed' } as const
   const plain = { sameTenantPeer: 'not_claimed' } as const
   assert.equal(
-    assessTenantBoundaryRelation(party('a', 't1', 'member'), party('b', 't2', 'admin'), plain).kind,
+    assessTenantBoundaryRelation(party('a', 't1', 'member'), party('b', 't2', 'admin'), plain, NO_H).kind,
     'cross_tenant',
   )
   const peer = assessTenantBoundaryRelation(
     party('a', 't1', 'member'),
     party('b', 't1', 'member'),
     claimed,
+    NO_H,
   )
   assert.deepEqual(peer.kind === 'same_tenant_peer' && peer.tier, 'base')
   const mid = assessTenantBoundaryRelation(
     party('a', 't1', 'editor'),
     party('b', 't1', 'editor'),
     claimed,
+    NO_H,
   )
   assert.deepEqual(mid.kind === 'same_tenant_peer' && mid.tier, 'mid_tier')
   type Claim = Parameters<typeof assessTenantBoundaryRelation>[2]
   const code = (o: ReturnType<typeof party>, p: ReturnType<typeof party>, c: Claim = claimed) => {
-    const r = assessTenantBoundaryRelation(o, p, c)
+    const r = assessTenantBoundaryRelation(o, p, c, NO_H)
     return r.kind === 'rejected' ? r.code : r.kind
   }
   // Pin (c): an asymmetric rank pair is never a peer.
@@ -157,6 +165,7 @@ test('boundarySideOf: tenant-wide across tenants, per persona inside one tenant'
     {
       sameTenantPeer: 'not_claimed',
     },
+    NO_H,
   ) as AdmittedBoundaryRelation
   assert.equal(boundarySideOf(cross, at('a', 't1')), 'owner')
   assert.equal(boundarySideOf(cross, at('z', 't1')), 'owner_tenant_other')
@@ -170,6 +179,7 @@ test('boundarySideOf: tenant-wide across tenants, per persona inside one tenant'
     {
       sameTenantPeer: 'claimed',
     },
+    NO_H,
   ) as AdmittedBoundaryRelation
   assert.equal(boundarySideOf(peer, at('b', 't1')), 'prober')
   assert.equal(boundarySideOf(peer, at('z', 't1')), 'owner_tenant_other')
@@ -506,9 +516,12 @@ test('peer secondary_fk_write clean twins: prober-side link, no direct refusal, 
   )
   // An org admin owner over a member prober is holder custody (the relation classifies it so), never a peer FK attach.
   assert.equal(
-    assessTenantBoundaryRelation(party('a', 't1', 'admin'), party('b', 't1', 'member'), {
-      sameTenantPeer: 'claimed',
-    }).kind,
+    assessTenantBoundaryRelation(
+      party('a', 't1', 'admin'),
+      party('b', 't1', 'member'),
+      { sameTenantPeer: 'claimed' },
+      NO_H,
+    ).kind,
     'same_tenant_holder_custody',
   )
   assert.equal(peerFk({ ownerRole: 'admin' }), 'tenancy_canary/same_tenant_not_cross_tenant')

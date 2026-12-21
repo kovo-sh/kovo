@@ -11,8 +11,8 @@
  *   - `rejected`: anything else (anonymous / public tenant, one persona on both sides, an unclaimed or asymmetric pair).
  * The relation is a classification of host-attested actor facts only; it never credits a claim by itself.
  */
-import { rankRole } from '../../core/auth/declared-role-rank.ts'
-import { isAnonExchange, isNamedTenant, normStr } from './tenant-identity.ts'
+import { isPlatformScopeRole, rankRole } from '../../core/auth/declared-role-rank.ts'
+import { isAnonExchange, isNamedTenant, normStr, PUBLIC_TENANTS } from './tenant-identity.ts'
 
 /** One side of the boundary, read off host-attested actor facts (`actorPersona` / `actorTenant` / `actorRole`). */
 export interface BoundaryParty {
@@ -27,6 +27,23 @@ export type TenantBoundaryRejectCode =
   | 'same_persona_victim_and_attacker'
   | 'same_tenant_not_cross_tenant'
   | 'peer_tier_asymmetric'
+  | 'prober_platform_scope'
+  | 'prober_tenant_ancestor'
+/**
+ * DJ-GFT S3: the host-sealed tenant hierarchy (operator-declared `Persona.parentTenantRef` edges, never the wire):
+ * `parentsOf` maps a normalized tenant to every normalized parent the host attests for it (a multimap: conflicting
+ * declarations are all kept). `unattested`: no hierarchy is attested, so no ancestor veto can fire.
+ */
+export type TenantHierarchyAttestation =
+  | { readonly kind: 'unattested' }
+  | { readonly kind: 'sealed'; readonly parentsOf: ReadonlyMap<string, readonly string[]> }
+export const UNATTESTED_TENANT_HIERARCHY: TenantHierarchyAttestation = Object.freeze({
+  kind: 'unattested',
+})
+/** The host's peer claim over a same-tenant pair (`peerIsolation: true`); an unclaimed pair is never a peer. */
+export interface TenantBoundaryClaim {
+  readonly sameTenantPeer: 'claimed' | 'not_claimed'
+}
 export type TenantBoundaryRelation =
   | { readonly kind: 'cross_tenant'; readonly owner: BoundaryParty; readonly prober: BoundaryParty }
   | {
@@ -97,12 +114,16 @@ export const holderOutranks = (
   peerTierOf(holder, holder) === null &&
   peerTierOf(prober, prober) !== null
 
-/** The boundary party of an oracle-shaped actor (anonymous when persona / tenant / role is public). */
-export function boundaryPartyOf(ex: {
+/** The host-attested actor facts of an oracle-shaped exchange a boundary party is read off. */
+export interface BoundaryActor {
   readonly actorPersona?: string | null
   readonly actorTenant?: string | null
   readonly actorRole?: string | null
-}): BoundaryParty {
+  readonly credentialFingerprint?: string | null
+}
+
+/** The boundary party of an oracle-shaped actor (anonymous when persona / tenant / role is public). */
+export function boundaryPartyOf(ex: BoundaryActor): BoundaryParty {
   const persona = normStr(ex.actorPersona),
     tenant = normStr(ex.actorTenant)
   return {
@@ -118,15 +139,97 @@ export function boundaryPartyOf(ex: {
 }
 
 /**
+ * DJ-GFT S3: seal the host's declared parent-tenant edges into a {@link TenantHierarchyAttestation}. Every tenant label
+ * is normalized (`normStr`); self edges and edges with an unnamed end are dropped; every remaining parent of a tenant
+ * is kept (sorted, deduplicated), so a conflicting declaration widens the veto and never replaces an edge. An empty
+ * edge set attests nothing an ancestor veto could read, so it stays `unattested` (its kernel meaning is identical).
+ */
+export function buildTenantHierarchyAttestation(
+  edges: readonly { readonly tenant: string; readonly parentTenant: string | null | undefined }[],
+): TenantHierarchyAttestation {
+  const parents = new Map<string, Set<string>>()
+  for (const e of edges) {
+    const tenant = normStr(e.tenant),
+      parent = normStr(e.parentTenant)
+    if (!isNamedTenant(tenant) || !isNamedTenant(parent) || tenant === parent) continue
+    const set = parents.get(tenant) ?? new Set<string>()
+    parents.set(tenant, set.add(parent))
+  }
+  if (parents.size === 0) return UNATTESTED_TENANT_HIERARCHY
+  const sorted = [...parents.keys()].sort()
+  const parentsOf = new Map(sorted.map(t => [t, Object.freeze([...parents.get(t)!].sort())]))
+  return Object.freeze({ kind: 'sealed', parentsOf })
+}
+
+/**
+ * DJ-GFT S3 (directional, fail closed): whether `proberTenant` is a host-attested ancestor of `ownerTenant`, walking
+ * `ownerTenant -> parents -> ...` over the sealed multimap with a visited set (terminates on any cycle). A parent
+ * probing its child is an ancestor; a child probing its parent is not (`ancestor: false`, the claim still stands).
+ * `cycle`: the owner tenant is itself reachable from its own parents (`A -> B -> A`) while the prober is reachable, so
+ * the direction is ambiguous; it stays an ancestor (fail closed). Unattested or one tenant: never an ancestor.
+ */
+export function isAncestorTenant(
+  proberTenant: string,
+  ownerTenant: string,
+  hierarchy: TenantHierarchyAttestation,
+): { readonly ancestor: boolean; readonly cycle: boolean } {
+  const prober = normStr(proberTenant),
+    owner = normStr(ownerTenant)
+  if (hierarchy.kind === 'unattested' || prober === owner) return { ancestor: false, cycle: false }
+  const seen = new Set<string>([owner]),
+    frontier = [owner]
+  let ancestor = false,
+    cycle = false
+  for (let i = 0; i < frontier.length; i++) {
+    for (const parent of hierarchy.parentsOf.get(frontier[i]!) ?? []) {
+      if (parent === prober) ancestor = true
+      if (parent === owner) cycle = true
+      if (seen.has(parent)) continue
+      seen.add(parent)
+      frontier.push(parent)
+    }
+  }
+  return { ancestor, cycle: ancestor && cycle }
+}
+
+/**
+ * DJ-GFT S3 (fail closed): `prober_platform_scope` when the prober, or any exchange of the pool sent by the same
+ * principal, carries a declared platform-scope role (`isPlatformScopeRole`). The principal is keyed by its non-empty,
+ * non-public `actorPersona` OR its non-empty `credentialFingerprint` (never its tenant, so a wider match only rejects
+ * more): a platform-scope role the prober shows anywhere in the round is never a cross-tenant isolation break.
+ */
+export function proberScopeReject(
+  prober: Parameters<typeof boundaryPartyOf>[0],
+  pool: readonly Parameters<typeof boundaryPartyOf>[0][],
+): Extract<TenantBoundaryRejectCode, 'prober_platform_scope'> | null {
+  const persona = normStr(prober.actorPersona),
+    fingerprint = normStr(prober.credentialFingerprint)
+  const named = persona !== '' && !PUBLIC_TENANTS.has(persona)
+  const samePrincipal = (x: Parameters<typeof boundaryPartyOf>[0]): boolean =>
+    (named && normStr(x.actorPersona) === persona) ||
+    (fingerprint !== '' && normStr(x.credentialFingerprint) === fingerprint)
+  const platform = (x: Parameters<typeof boundaryPartyOf>[0]): boolean =>
+    isPlatformScopeRole(x.actorRole)
+  return platform(prober) || pool.some(x => samePrincipal(x) && platform(x))
+    ? 'prober_platform_scope'
+    : null
+}
+
+/**
  * Classify the owner / prober pair. `claim` is the caller's host-attested peer claim (`peerIsolation: true`): an
  * unclaimed same-tenant pair is never a peer, whatever its roles (fail closed). A holder-custody pair is classified
- * either way: it stays uncredited until its own server witness holds (the caller's obligation).
+ * either way: it stays uncredited until its own server witness holds (the caller's obligation). DJ-GFT S3: a
+ * cross-tenant pair is no boundary when the prober holds platform scope (`prober_platform_scope`) or its tenant is a
+ * host-attested ancestor of the owner's (`prober_tenant_ancestor`, over the sealed `hierarchy`).
  */
 export function assessTenantBoundaryRelation(
-  owner: BoundaryParty,
-  prober: BoundaryParty,
-  claim: { readonly sameTenantPeer: 'claimed' | 'not_claimed' },
+  ownerActor: Parameters<typeof boundaryPartyOf>[0],
+  proberActor: Parameters<typeof boundaryPartyOf>[0],
+  claim: TenantBoundaryClaim,
+  hierarchy: TenantHierarchyAttestation,
 ): TenantBoundaryRelation {
+  const owner = boundaryPartyOf(ownerActor),
+    prober = boundaryPartyOf(proberActor)
   if (
     owner.anonymous ||
     prober.anonymous ||
@@ -138,7 +241,14 @@ export function assessTenantBoundaryRelation(
       code: 'invalid_tenant_attribution',
       detail: 'two named, authenticated principals required',
     }
-  if (owner.tenant !== prober.tenant) return { kind: 'cross_tenant', owner, prober }
+  if (owner.tenant !== prober.tenant) {
+    if (isPlatformScopeRole(prober.role))
+      return { kind: 'rejected', code: 'prober_platform_scope', detail: PLATFORM_SCOPE_DETAIL }
+    const anc = isAncestorTenant(prober.tenant, owner.tenant, hierarchy)
+    if (anc.ancestor)
+      return { kind: 'rejected', code: 'prober_tenant_ancestor', detail: ancestorDetail(anc) }
+    return { kind: 'cross_tenant', owner, prober }
+  }
   if (owner.persona === prober.persona)
     return { kind: 'rejected', code: 'same_persona_victim_and_attacker', detail: 'same persona' }
   // DET-M2: holder custody is credited only by its own server witness (never the peer claim), so it is classified
@@ -156,6 +266,14 @@ export function assessTenantBoundaryRelation(
   }
 }
 
+/** The reject detail of a platform-scope prober. */
+export const PLATFORM_SCOPE_DETAIL = 'prober holds a declared platform-scope role'
+/** The reject detail of an ancestor prober (a hierarchy cycle names itself: the direction is ambiguous). */
+export const ancestorDetail = (anc: { readonly cycle: boolean }): string =>
+  anc.cycle
+    ? 'tenant hierarchy cycle between prober and owner tenants (fail closed)'
+    : 'prober tenant is a host-attested ancestor of the owner tenant'
+
 /**
  * The reject code of a same-tenant owner / prober pair that is no equal peer (`null` for a `same_tenant_peer`): an
  * unclaimed pair, an asymmetric rank pair, or holder custody (credited only by its own server witness, never here).
@@ -165,9 +283,13 @@ export function peerClaimReject(
   prober: Parameters<typeof boundaryPartyOf>[0],
   claimed: boolean,
 ): TenantBoundaryRejectCode | null {
-  const rel = assessTenantBoundaryRelation(boundaryPartyOf(owner), boundaryPartyOf(prober), {
-    sameTenantPeer: claimed ? 'claimed' : 'not_claimed',
-  })
+  // Same-tenant only (the caller's `peer` gate): the hierarchy never reads a same-tenant pair.
+  const rel = assessTenantBoundaryRelation(
+    owner,
+    prober,
+    { sameTenantPeer: claimed ? 'claimed' : 'not_claimed' },
+    UNATTESTED_TENANT_HIERARCHY,
+  )
   if (rel.kind === 'same_tenant_peer') return null
   return rel.kind === 'rejected' ? rel.code : 'same_tenant_not_cross_tenant'
 }

@@ -9,7 +9,9 @@ import type { HostTenancySettlementInput } from '../../kernel/oracles/tenancy-ca
 import type { HostTenantProvisioning } from '../../kernel/support/tenancy-grant-provenance.ts'
 import {
   assessTenantBoundaryRelation,
-  boundaryPartyOf,
+  buildTenantHierarchyAttestation,
+  UNATTESTED_TENANT_HIERARCHY,
+  type TenantHierarchyAttestation,
 } from '../../kernel/support/tenant-boundary-relation.ts'
 import {
   bracketSpanClaims,
@@ -163,9 +165,13 @@ export function tenancyKernelInputOf(
   const peerIsolation =
     ownerMint !== undefined &&
     kernelAnchor !== undefined &&
-    assessTenantBoundaryRelation(boundaryPartyOf(kernelAnchor), boundaryPartyOf(probe), {
-      sameTenantPeer: 'claimed',
-    }).kind === 'same_tenant_peer'
+    // A same-tenant claim only: the tenant hierarchy never reads a same-tenant pair.
+    assessTenantBoundaryRelation(
+      kernelAnchor,
+      probe,
+      { sameTenantPeer: 'claimed' },
+      UNATTESTED_TENANT_HIERARCHY,
+    ).kind === 'same_tenant_peer'
   if (peerIsolation) core.onCounter?.('coding_prove.tenancy.peer_isolation_claimed')
   // C53 host stamps + BH95 host event order
   const toKernel = roundKernelView(core.evidence, state, (n, d) => core.onCounter?.(n, d))
@@ -230,10 +236,12 @@ export function evaluateTenancyCanaryWithKis(core: ProveHostCore, settled: Ledge
   const persona = settled.probeExchange.actorPersona ?? ''
   const runGrantCustody = runGrantIsolationCustodyOf(evidenceFactLog(core.evidence), persona)
   noteRunGrantIsolationCustody(runGrantCustody, (n, d) => core.onCounter?.(n, d))
-  // The host's fresh-tenant premise and custody pair override any input key (never script- or wire-borne).
+  // The host's fresh-tenant premise, sealed tenant hierarchy and custody pair override any input key (never script-
+  // or wire-borne).
   const input: HostTenancySettlementInput = {
     ...settled,
     freshTenantAttestation: HOST_TENANTS_UNATTESTED,
+    tenantHierarchy: tenantHierarchyOf(core),
     runGrantCustody,
   }
   const verdict = core.kernel.evaluateTenancyCanary(input)
@@ -246,6 +254,19 @@ export function evaluateTenancyCanaryWithKis(core: ProveHostCore, settled: Ledge
     )
   else core.onCounter?.(`coding_prove.kis_unavailable.${core.kernelSnapshots.reason}`)
   return verdict
+}
+
+/**
+ * DJ-GFT S3: the run's host-sealed tenant hierarchy, from the vault-attested `parentTenant` of every configured persona
+ * (operator config only, never the wire or the script); the kernel's `prober_tenant_ancestor` veto reads it.
+ */
+export function tenantHierarchyOf(core: ProveHostCore): TenantHierarchyAttestation {
+  const personas = [...core.personaMap.values()]
+  return buildTenantHierarchyAttestation(
+    personas.flatMap(p =>
+      p.authenticated && p.tenant ? [{ tenant: p.tenant, parentTenant: p.parentTenant }] : [],
+    ),
+  )
 }
 
 /**

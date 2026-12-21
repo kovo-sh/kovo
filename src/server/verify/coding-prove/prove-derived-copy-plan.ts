@@ -13,7 +13,7 @@ import type { WireAuthCustodyPlane } from '../../core/ports/kernel-host-ports.ts
 import type { TenancyCanaryExchange, TenancyCanaryInput } from '../../kernel/index.ts'
 import {
   assessTenantBoundaryRelation,
-  boundaryPartyOf,
+  UNATTESTED_TENANT_HIERARCHY,
 } from '../../kernel/support/tenant-boundary-relation.ts'
 import { toTenancyExchange } from './prove-exchange-views.ts'
 import { evidenceFactLog, type ProveEvidenceBinding } from './prove-host-ports.ts'
@@ -141,13 +141,16 @@ export function planDerivedCopySettlement(args: {
   const relation =
     probe && probe.credentialFingerprint !== null
       ? assessTenantBoundaryRelation(
-          boundaryPartyOf({
+          {
             actorPersona: seed.ownerPersona ?? null,
             actorTenant: seed.ownerTenant,
             actorRole: seed.ownerRole ?? null,
-          }),
-          boundaryPartyOf(probe),
+          },
+          probe,
           { sameTenantPeer: 'claimed' },
+          // Owner / probe selection only: the kernel judges the ancestor veto over the host's sealed hierarchy
+          // (`evaluateTenancyCanaryWithKis`), so its exact reject code is settled and captured, never pre-empted.
+          UNATTESTED_TENANT_HIERARCHY,
         )
       : null
   if (

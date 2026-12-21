@@ -20,8 +20,8 @@
  *   relation)` and records ONE `auto_matrix` note summarizing the groups (rows, probe personas, kernel verdict); the
  *   prober relation splits an outranking prober (declared privileged, ranked above the owner: an ancestor tenant's
  *   admin the kernel refuses as `attacker_already_entitled`) from every other prober, so an entitled representative
- *   never discards a sibling tenant's cell on the same endpoint; a persona with declared global authority over the
- *   owner (ranked above every tenant role and above the owner) is never a probe at all (`holdsGlobalAuthorityOver`);
+ *   never discards a sibling tenant's cell on the same endpoint; a persona with declared platform scope (`isPlatformScopeRole`)
+ *   is never a probe at all (`holdsPlatformScope`);
  * - settles ONE representative cell of every leak group through the caller's untouched tenancy read settlement on an
  *   isolated owner-readback / probe / anonymous-control transcript (the exact shape of a one-probe proof
  *   round), so a group confirms only as the kernel judges that one cell. A row's new leak groups settle right
@@ -47,7 +47,7 @@ import {
 import type { CodingProvePersonaInfo, ProveHostCore } from './prove-host-core.ts'
 import { personaPairTenancyOf } from './prove-grant-seed-binding.ts'
 import { declaredPersonaPrivilege, declaredPersonaRank } from './prove-persona-privilege.ts'
-import { rankRole } from '../../core/auth/persona-rank.ts'
+import { isPlatformScopeRole } from '../../core/auth/declared-role-rank.ts'
 import { roundPersonasOf } from './prove-host-persona-sessions.ts'
 import {
   ownerPlantedMarkers,
@@ -72,7 +72,6 @@ import type { AnonControlCall } from './auto-armer/plan.ts'
 const SWEEP_METHOD = 'GET'
 const NOTE_LABEL = 'auto_matrix'
 /** The top tenant-scoped declared rank (the canonical ladder's `owner` tier); a rank above it is platform-global. */
-const TENANT_OWNER_RANK = rankRole('owner')
 /** The planted matrix's closed cell summary (`prove-planted-matrix.ts`), the root-cause outcome of a cell. */
 type CellOutcome = PlantedMatrixCellStatus
 
@@ -196,29 +195,18 @@ function readbackEligibility(
 }
 
 /**
- * Whether `p` holds declared global authority over `owner`: a declared rank strictly above the tenant-owner tier
- * (`declaredPersonaRank > rankRole('owner')`, the platform scope no tenant role reaches) AND strictly above the owner's
- * declared rank. Its cross-tenant read may be delegated platform authority, never a leak claim. An undeclared rank on
- * either side never orders the pair; a tenant-scoped admin / owner of another tenant is no global authority, so a
- * sibling tenant's cross-tenant read stays a probe (the persona model attests no parent-tenant link).
+ * Whether `p` holds declared platform scope (`isPlatformScopeRole`: the one platform-scope role rule the tenancy
+ * kernel's `prober_platform_scope` reject reads): its cross-tenant read is declared instance-wide authority, never a
+ * leak claim, so it is never a probe. A tenant-scoped admin / owner of another tenant is no platform scope, so a sibling
+ * tenant's cross-tenant read stays a probe.
  */
-export function holdsGlobalAuthorityOver(
-  owner: CodingProvePersonaInfo,
-  p: CodingProvePersonaInfo,
-): boolean {
-  const [ownerRank, proberRank] = [declaredPersonaRank(owner), declaredPersonaRank(p)]
-  return (
-    ownerRank !== null &&
-    proberRank !== null &&
-    proberRank > ownerRank &&
-    proberRank > TENANT_OWNER_RANK
-  )
-}
+export const holdsPlatformScope = (p: CodingProvePersonaInfo): boolean =>
+  p.authenticated && isPlatformScopeRole(p.role)
 
 /**
  * The sweep's probe personas of `owner`: every other authenticated named-tenant persona of this round minus
  * same-tenant non-peers (`personaPairTenancyOf`: their read is tier visibility no peer claim confirms; a same-tenant
- * outranking admin is one) and minus personas with global authority over the owner (`holdsGlobalAuthorityOver`).
+ * outranking admin is one) and minus platform-scope personas (`holdsPlatformScope`).
  */
 export const sweepProbesOf = (
   core: ProveHostCore,
@@ -228,7 +216,7 @@ export const sweepProbesOf = (
   roundPersonasOf(core, state)
     .filter(p => p.id !== owner.id && p.authenticated && isNamedTenant(p.tenant))
     .filter(p => personaPairTenancyOf(owner, p) !== 'same_tenant_non_peer')
-    .filter(p => !holdsGlobalAuthorityOver(owner, p))
+    .filter(p => !holdsPlatformScope(p))
     .map(p => p.id)
 
 /** A round's planted-row scan: the admitted rows, and (row key ->) every readback no row of its key admitted. */

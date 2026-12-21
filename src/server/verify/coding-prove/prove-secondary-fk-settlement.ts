@@ -27,7 +27,7 @@ import { SECONDARY_FK_SCAN_BUDGETS } from '../../run-safety-budgets.ts'
 import { isValidBaselineObjectId } from '../../kernel/oracles/tenancy-secondary-fk.ts'
 import {
   assessTenantBoundaryRelation,
-  boundaryPartyOf,
+  UNATTESTED_TENANT_HIERARCHY,
   boundarySideOf,
   onOwnerSide,
   type TenantBoundaryRelation,
@@ -177,9 +177,8 @@ const ownerRelationOf = (
   ex: RecordedProveExchange,
   probe: RecordedProveExchange,
 ): TenantBoundaryRelation =>
-  assessTenantBoundaryRelation(boundaryPartyOf(ex), boundaryPartyOf(probe), {
-    sameTenantPeer: 'claimed',
-  })
+  // Owner selection only: the kernel judges the ancestor veto over the host's sealed hierarchy at settlement.
+  assessTenantBoundaryRelation(ex, probe, { sameTenantPeer: 'claimed' }, UNATTESTED_TENANT_HIERARCHY)
 const isOwnerExchange = (ex: RecordedProveExchange, probe: RecordedProveExchange): boolean => {
   const rel = ownerRelationOf(ex, probe).kind
   return (

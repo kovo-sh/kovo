@@ -30,6 +30,9 @@ const REJECT_REASON_CODE_TABLE = Object.freeze({
   // DJ6-S3 tenant boundary relation: a same-tenant pair off the equal peer tier (kernel) / a non-peer same-tenant FK
   // owner the host planner refused; a peer FK attach witnessed only prober-side (kernel, re-scriptable).
   peer_tier_asymmetric: true,
+  // DJ-GFT S3 tenant boundary relation: a platform-scope / ancestor-tenant prober is no cross-tenant boundary (kernel).
+  prober_platform_scope: true,
+  prober_tenant_ancestor: true,
   same_tenant_non_peer_probe: true,
   peer_attach_not_owner_side: true,
   missing_role_restriction_premise: true,

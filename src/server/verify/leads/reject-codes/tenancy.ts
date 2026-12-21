@@ -67,6 +67,10 @@ export const TENANCY_REJECT_CODES: OracleRejectCodes = {
     // never tested the peer claim (premise gap); a peer `secondary_fk_write` witnessed only by the prober's own readback
     // is re-scriptable with principal_b's owner-side readback (a missing control, never a refutation).
     peer_tier_asymmetric: 'premise_gap',
+    // DJ-GFT S3: a platform-scope prober / a prober of a host-attested ancestor tenant reads under its own declared
+    // authority: it never tested the cross-tenant claim (a sibling-tenant prober still can).
+    prober_platform_scope: 'premise_gap',
+    prober_tenant_ancestor: 'premise_gap',
     peer_attach_not_owner_side: 'flash_suppliable',
     unminted_or_untrusted_canary: 'unseedable_custody',
     canary_tenant_unbound: 'unseedable_custody',
