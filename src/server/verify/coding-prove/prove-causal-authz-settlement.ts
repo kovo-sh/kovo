@@ -34,7 +34,10 @@ import { derivePersonaTenancy } from './prove-causal-arm-broker.ts'
 import { decodeAddressPlanes } from '../../kernel/support/object-address-planes.ts'
 import { addressRequestOf, handleReadings } from './prove-addressed-handles.ts'
 import { deriveEntityPath } from './prove-causal-codec-paths.ts'
-import { buildBodyKeyAddressControl } from './prove-body-key-control.ts'
+import {
+  bodyKeyAddressControlCitable,
+  buildBodyKeyAddressControl,
+} from './prove-body-key-control.ts'
 import {
   boundProbeEntityOf,
   createAnchorOf,
@@ -246,15 +249,50 @@ function bodyKeyControlOf(
   const { carrier } = bound
   if (carrier.plane === 'path') return { kind: 'none' }
   if (fieldPath === null) return { kind: 'unarmed', reason: 'body_address_control_fieldless' }
+  // P1-A: the anchor's own `seq` on the ledger's axis (a bound run restamps the round onto fact-log `seq`).
+  const anchorSeq = exchanges.find(x => x.exchangeId === claim.create.exchangeId)?.seq
+  if (anchorSeq === undefined) return { kind: 'unarmed', reason: 'body_address_control_missing' }
   const res = buildBodyKeyAddressControl({
     carrier,
     principalBHandle: bound.handle,
     fieldPath,
+    anchorSeq,
     probe: claim.probe,
     exchanges,
     ownerPersona: claim.create.actorPersona,
   })
   return res.ok ? { kind: 'cited', control: res.control } : { kind: 'unarmed', reason: res.reason }
+}
+
+/**
+ * F2c P0-B: a probe naming the anchor's entity only at a body map key, on a run holding no citable pre-anchor key
+ * control (`bodyKeyAddressControlCitable`): its causal arming can only miss (`body_address_control_missing`). Pure and
+ * counter-quiet (the arming counts its own), so the settlement asks it BEFORE its broker sends a live arm into a DB row
+ * bracket window `(s0, s3)`. `false`: path-addressed, unbound or unstamped (the arming names its own miss), or citable.
+ */
+export function bodyKeyControlUncitable(
+  core: ProveHostCore,
+  state: RoundState,
+  anchor: RecordedRoundExchange,
+  probe: RecordedRoundExchange,
+): boolean {
+  const doc = docOf(anchor)
+  const scope = { target: anchor, exchanges: state.exchanges }
+  const bound = boundProbeEntityOf(probe, doc, [doc], scope)
+  if (typeof bound === 'string' || bound.carrier.plane === 'path') return false
+  const roundLedger = roundFactExchanges({ ...core, onCounter: undefined }, state)
+  const run = proveCausalRunLedger(
+    core.evidence,
+    state.exchanges,
+    roundLedger,
+    priorRunPersonasOf(core),
+  )
+  if (run.kind === 'round_unstamped') return false
+  const exchanges = run.kind === 'run_window' ? [...run.priorRunExchanges, ...run.ledger] : roundLedger
+  const anchorSeq = exchanges.find(x => x.exchangeId === anchor.exchangeId)?.seq
+  if (anchorSeq === undefined) return true
+  const pick = { carrier: bound.carrier, principalBHandle: bound.handle, anchorSeq, probe, exchanges }
+  return !bodyKeyAddressControlCitable({ ...pick, ownerPersona: anchor.actorPersona })
 }
 
 /** Every other host-recorded non-read exchange of the ledger (host-derived, never model-picked). */

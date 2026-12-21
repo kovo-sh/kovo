@@ -8,8 +8,11 @@
  *    probe's with every spelling of principal_b's handle swapped for ONE other key at the probe's carrier;
  *  - `actorCreateOrAnchor`: the actor's earliest served exchange before it whose response binds that key at one
  *    codec position and whose own request never named it (first sight);
- *  - the actor's and principal_b's paired reads (latest before `actorWrite`, earliest after it, both before the probe)
- *    of a request path naming each one's handle, by each one's own persona.
+ *  - the actor's and principal_b's paired reads (latest before `actorWrite`, earliest after it) of a request path
+ *    naming each one's handle, by each one's own persona.
+ * Every cited arm sits strictly before principal_b's anchor (`anchorSeq`, F2c P1-A): a control run after the anchor
+ * shares principal_b's grant window (the kernel's `grant_window_write` / `effect_entity_regranted` veto it), so it is
+ * never cited (`body_address_control_missing`).
  * Every bar (served outcomes, operation parity, host order, the moved / held leaves at `fieldPath`, control-window
  * quiescence, the grant windows) is the kernel's judgement over its ONE sealed projection; never a host boolean.
  */
@@ -40,6 +43,8 @@ export interface BodyKeyControlInputs {
   readonly principalBHandle: EntityHandle
   /** The field the actor's paired reads must move across `actorWrite` (principal_b's held). */
   readonly fieldPath: CodecPath
+  /** principal_b's anchor `seq` on the `exchanges` axis: every cited control arm precedes it. */
+  readonly anchorSeq: number
   readonly probe: RecordedProveExchange
   /** Every recorded exchange of the sealed run in host order: the prior-run exchanges, then the round's. */
   readonly exchanges: readonly RawFactExchangeInput[]
@@ -121,34 +126,44 @@ function actorOriginOf(
   return null
 }
 
+/** The picker's inputs: every cited arm is judged on them; `fieldPath` only rides into the cited control. */
+type ControlPick = Omit<BodyKeyControlInputs, 'fieldPath'>
+
+type PickResult =
+  | { readonly ok: true; readonly control: Omit<CitedBodyKeyAddressControl, 'fieldPath'> }
+  | Extract<BodyKeyControlResult, { readonly ok: false }>
+
 /**
  * Picks the ID-cited CONTROL_FIRST differential control of a body-keyed probe from the recorded run (module doc), or
- * names the miss: `body_address_control_missing` (no swapped-key actor write, origin or bracketing read pair) or
- * `body_address_control_ambiguous` (two distinct swapped-key actor writes: never a host pick between them).
+ * names the miss: `body_address_control_missing` (no swapped-key actor write, origin or bracketing read pair before the
+ * anchor) or `body_address_control_ambiguous` (two distinct swapped-key actor writes: never a host pick between them).
  */
-export function buildBodyKeyAddressControl(input: BodyKeyControlInputs): BodyKeyControlResult {
-  const { carrier, principalBHandle, fieldPath, probe, exchanges, ownerPersona } = input
+function pickBodyKeyControl(input: ControlPick): PickResult {
+  const { carrier, principalBHandle, anchorSeq, probe, exchanges, ownerPersona } = input
   const actor = probe.actorPersona
-  const until = exchanges.findIndex(x => x.exchangeId === probe.exchangeId)
+  const at = exchanges.findIndex(x => x.exchangeId === probe.exchangeId)
   const theirs = String(principalBHandle.value)
   const probeBody = probe.requestBody ?? ''
-  if (until < 0 || probeBody === '' || keyAt(probe, carrier) !== theirs) return missing
-  const writes = exchanges.slice(0, until).flatMap((x, at) => {
+  if (at < 0 || probeBody === '' || keyAt(probe, carrier) !== theirs) return missing
+  // P1-A: the control window ends strictly before principal_b's anchor (the probe follows it).
+  const ledger = exchanges.slice(0, at).filter(x => x.seq < anchorSeq)
+  const until = ledger.length
+  const writes = ledger.flatMap((x, i) => {
     if (x.actorPersona !== actor || !served(x)) return []
     if (x.method.toUpperCase() !== probe.method.toUpperCase()) return []
     if (x.pathAndQuery !== probe.pathAndQuery) return []
     const mine = keyAt(requestOf(x), carrier)
     if (mine === null || mine.toLowerCase() === theirs.toLowerCase()) return []
-    return x.requestBody === probeBody.replaceAll(theirs, mine) ? [{ x, at, mine }] : []
+    return x.requestBody === probeBody.replaceAll(theirs, mine) ? [{ x, at: i, mine }] : []
   })
   if (new Set(writes.map(w => w.x.requestBody)).size > 1) return ambiguous
   const write = writes.at(-1)
   if (write === undefined) return missing
-  const actorReads = pairedReads(exchanges, actor, write.mine, write.at, until)
-  const ownerReads = pairedReads(exchanges, ownerPersona, theirs, write.at, until)
+  const actorReads = pairedReads(ledger, actor, write.mine, write.at, until)
+  const ownerReads = pairedReads(ledger, ownerPersona, theirs, write.at, until)
   if (actorReads === null || ownerReads === null) return missing
   const readDocs = actorReads.flatMap(r => rawDocOf(r) ?? [])
-  const origin = actorOriginOf(exchanges, actor, write.mine, write.at, readDocs)
+  const origin = actorOriginOf(ledger, actor, write.mine, write.at, readDocs)
   if (origin === null) return missing
   return {
     ok: true,
@@ -162,7 +177,20 @@ export function buildBodyKeyAddressControl(input: BodyKeyControlInputs): BodyKey
       actorReadback: actorReads[1].exchangeId,
       principalBBaseline: ownerReads[0].exchangeId,
       principalBReadback: ownerReads[1].exchangeId,
-      fieldPath,
     },
   }
+}
+
+/** The cited differential key control of a body-keyed probe ({@link pickBodyKeyControl}), or its named miss. */
+export function buildBodyKeyAddressControl(input: BodyKeyControlInputs): BodyKeyControlResult {
+  const picked = pickBodyKeyControl(input)
+  return picked.ok ? { ok: true, control: { ...picked.control, fieldPath: input.fieldPath } } : picked
+}
+
+/**
+ * F2c P0-B: whether the run holds a citable pre-anchor key control, judged before any field is derived (the
+ * settlement asks this before it sends a live arm, so a body-keyed probe with none settles on its DB row diff first).
+ */
+export function bodyKeyAddressControlCitable(input: ControlPick): boolean {
+  return pickBodyKeyControl(input).ok
 }
