@@ -3,12 +3,18 @@
  * R2-12 Direct DB Writes Ratchet (`scripts/check-direct-db-writes.ts`).
  *
  * Enforces repository authority over persistence mutations in `src/server/**`:
- *  1. ZERO-TOLERANCE GATE: Zero direct writes to `findings` (either Drizzle
- *     `.db.insert/update/delete(findings)` or raw SQL `INSERT/UPDATE/DELETE` targeting
+ *  1. ZERO-TOLERANCE GATE: Zero direct writes to `findings` (either a Drizzle
+ *     `insert/update/delete(findings)` or raw SQL `INSERT/UPDATE/DELETE` targeting
  *     `findings`) anywhere outside `store.ts`, `store-*.ts`, and `finding-codec.ts`.
- *  2. MONOTONE BASELINE RATCHET: All other direct Drizzle `.db.(insert|update|delete)(...)`
+ *  2. MONOTONE BASELINE RATCHET: All other direct Drizzle `(insert|update|delete)(...)`
  *     writes outside `store.ts` and `store-*.ts` must stay at or below the per-file baseline
- *     (and no unlisted file may introduce direct `.db` writes).
+ *     (and no unlisted file may introduce direct Drizzle writes).
+ *  A Drizzle write is identified by TYPE, never by the receiver's spelling (`this.db`, `db`, `tx`, `store.db!`):
+ *  the TypeChecker resolves the called `insert`/`update`/`delete` method, and the call is a write when that method
+ *  is declared by the `drizzle-orm` package. A receiver whose type does not resolve (`any`, `unknown`, an
+ *  unresolved import) fails closed as a write. The written table's name comes from its Drizzle table type
+ *  (`Table['_']['name']`), so an aliased import (`findings as f`) still names `findings`; an untyped argument
+ *  falls back to its identifier spelling.
  *  3. RAW SQL WRITE RATCHET (W0-A): raw `client|db.prepare(...)` / `client|db.exec(...)` calls whose
  *     literal SQL contains a write statement (`INSERT`, `UPDATE`, `DELETE`, `REPLACE`, `CREATE`, `DROP`,
  *     `ALTER`) outside store-owned files stay at or below `BASELINE_RAW_SQL_WRITES`; calls with a
@@ -21,6 +27,7 @@
  * Usage:
  *   node scripts/check-direct-db-writes.ts
  *   node scripts/check-direct-db-writes.ts --json
+ *   node scripts/check-direct-db-writes.ts --root <checkout>   # scan another tree (hermetic tests)
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, posix, relative, resolve, sep } from 'node:path'
@@ -30,6 +37,8 @@ import { unwrapExpression } from './lib/ts-unwrap-expression.mts'
 import { aliasMatches, evaluateAliasedCountBaseline, loadRepoMoveLedger } from './lib/path-aliases.ts'
 import type { AliasedCountViolation, PathMoveLedger } from './lib/path-aliases.ts'
 import { perFileFindingsCache } from './lib/static-check-file-cache.mts'
+import { createPerTreeProgramCache, gitBlobOid, STATIC_PROGRAM_CACHE_MAX_BYTES } from './lib/static-program-cache.mts'
+import type { StaticCheckContext } from './lib/static-program-cache.mts'
 
 const EXCLUDED_DIRS = new Set(['node_modules', '.git', 'dist', '.output', '.nitro', '.vinxi', '.tanstack', 'coverage'])
 // W4-C1: `src/server/storage/repos/**` repositories are store-owned (the SQLite adapters behind kernel ports).
@@ -96,6 +105,8 @@ export interface DirectDbWriteHit {
 }
 
 export interface DirectDbWriteScanOptions {
+  /** In-process runner's per-tree context (`run-static-checks.ts`); standalone scans build their own program cache. */
+  ctx?: StaticCheckContext
   /** Move-ledger override (default: `loadRepoMoveLedger(rootDir)`). */
   moveLedger?: PathMoveLedger
   /** Baseline overrides (hermetic tests). */
@@ -158,9 +169,87 @@ function extractTargetTableName(arg: ts.Expression | undefined, sf: ts.SourceFil
   return arg.getText(sf).trim()
 }
 
-function isDbPropertyAccess(expr: ts.Expression): boolean {
-  const e = unwrapExpression(expr)
-  return ts.isPropertyAccessExpression(e) && e.name.text === 'db'
+const DRIZZLE_WRITE_METHODS: ReadonlySet<string> = new Set(['insert', 'update', 'delete'])
+/** Package directory of the Drizzle ORM declarations (resolved by the compiler's module resolution). */
+const DRIZZLE_PACKAGE_DIR = '/node_modules/drizzle-orm/'
+
+/** The repo's compile settings (`tsconfig.json`) minus ambient `types`/DOM libs that never type a write receiver. */
+const TYPED_OPTIONS: ts.CompilerOptions = {
+  target: ts.ScriptTarget.ES2024,
+  module: ts.ModuleKind.ESNext,
+  moduleResolution: ts.ModuleResolutionKind.Bundler,
+  allowImportingTsExtensions: true,
+  lib: ['lib.es2024.d.ts', 'lib.esnext.disposable.d.ts'],
+  types: [],
+  strict: true,
+  skipLibCheck: true,
+  noEmit: true,
+}
+
+/** True for a call shaped `<receiver>.(insert|update|delete)(...)`: a Drizzle write candidate before typing. */
+function isWriteShapedCall(node: ts.Node): node is ts.CallExpression & { expression: ts.PropertyAccessExpression } {
+  return (
+    ts.isCallExpression(node)
+    && ts.isPropertyAccessExpression(node.expression)
+    && DRIZZLE_WRITE_METHODS.has(node.expression.name.text)
+  )
+}
+
+type WriteReceiver = 'drizzle' | 'unresolved' | 'other'
+
+/** Classifies a write-shaped call by the declaration of the method it resolves to (never the receiver's name). */
+function resolveWriteReceiver(checker: ts.TypeChecker, access: ts.PropertyAccessExpression): WriteReceiver {
+  const receiverType = checker.getTypeAtLocation(access.expression)
+  if (receiverType.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) return 'unresolved'
+  const declarations = checker.getSymbolAtLocation(access.name)?.declarations ?? []
+  if (declarations.length === 0) return 'unresolved'
+  return declarations.some(d => toPosix(d.getSourceFile().fileName).includes(DRIZZLE_PACKAGE_DIR)) ? 'drizzle' : 'other'
+}
+
+/** The literal SQL table name of a Drizzle table argument (`Table['_']['name']`), or null when untyped. */
+function typedTableName(checker: ts.TypeChecker, arg: ts.Expression): string | null {
+  const meta = checker.getTypeAtLocation(arg).getProperty('_')
+  const name = meta && checker.getTypeOfSymbolAtLocation(meta, arg).getProperty('name')
+  const nameType = name && checker.getTypeOfSymbolAtLocation(name, arg)
+  return nameType && nameType.isStringLiteral() ? nameType.value : null
+}
+
+/** Every Drizzle write of `sf` (a program SourceFile), classified through the program's checker. */
+function typedDrizzleWriteHits(rel: string, sf: ts.SourceFile, checker: ts.TypeChecker): DirectDbWriteHit[] {
+  const hits: DirectDbWriteHit[] = []
+  const visit = (node: ts.Node) => {
+    if (isWriteShapedCall(node)) {
+      const access = node.expression
+      const receiver = resolveWriteReceiver(checker, access)
+      if (receiver !== 'other') {
+        const arg = node.arguments[0]
+        const target = (arg && typedTableName(checker, arg)) ?? extractTargetTableName(arg, sf)
+        const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1
+        const untyped = receiver === 'unresolved' ? ' [receiver type unresolved: fails closed as a Drizzle write]' : ''
+        const method = `${unwrapExpression(access.expression).getText(sf)}.${access.name.text}${untyped}`
+        hits.push({ file: rel, line, kind: target === 'findings' ? 'drizzle_findings_write' : 'drizzle_direct_write', method, target })
+      }
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(sf)
+  return hits
+}
+
+/** One typed program over `rootNames`: the runner's shared per-tree cache in-process, else a private one. */
+function typedProgram(rootDir: string, rootNames: readonly string[], ctx: StaticCheckContext | undefined): ts.Program {
+  if (ctx) {
+    if (resolve(ctx.tree.root) !== resolve(rootDir)) throw new Error(`scan root ${rootDir} is not the ctx checkout ${ctx.tree.root}`)
+    return ctx.programs.program(ctx.tree, rootNames, TYPED_OPTIONS)
+  }
+  const lockfile = join(rootDir, 'package-lock.json')
+  const programs = createPerTreeProgramCache({
+    lockfileSha: gitBlobOid(existsSync(lockfile) ? readFileSync(lockfile, 'utf8') : ''),
+    maxBytes: STATIC_PROGRAM_CACHE_MAX_BYTES,
+    onEvict: e => process.stderr.write(`check-direct-db-writes: static-program-cache evicted ${e.treeOid} (${e.freedBytes}B)\n`),
+  })
+  const tree = { root: rootDir, treeOid: `worktree:${gitBlobOid(rootDir)}`, checkerTreeOid: gitBlobOid(JSON.stringify(TYPED_OPTIONS)) }
+  return programs.program(tree, rootNames, TYPED_OPTIONS)
 }
 
 function rawSqlReceiverName(expr: ts.Expression): string | null {
@@ -196,38 +285,23 @@ function formatCountRegression(label: string, v: AliasedCountViolation): string 
 /** Per-file findings store: only the pure AST scan below is cached; store-owned skips and baselines stay fresh. */
 const fileCache = perFileFindingsCache(import.meta.url)
 
-/** Every write hit of one file in AST visit order; pure in `(rel, sourceText)`, so the cache serves unchanged files. */
-function scanFileDbWriteHits(rel: string, sourceText: string): DirectDbWriteHit[] {
+/** Untyped per-file scan: raw-SQL hits plus whether any write-shaped call needs the typed Drizzle pass. */
+interface FileSyntaxScan {
+  rawSqlHits: DirectDbWriteHit[]
+  hasWriteShapedCall: boolean
+}
+
+/** Raw-SQL hits of one file in AST visit order; pure in `(rel, sourceText)`, so the cache serves unchanged files. */
+function scanFileDbWriteHits(rel: string, sourceText: string): FileSyntaxScan {
   const sf = ts.createSourceFile(rel, sourceText, ts.ScriptTarget.Latest, true)
   const hits: DirectDbWriteHit[] = []
+  let hasWriteShapedCall = false
 
   const visit = (node: ts.Node) => {
+    if (isWriteShapedCall(node)) hasWriteShapedCall = true
     if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
       const methodName = node.expression.name.text
       const receiver = node.expression.expression
-
-      // 1. Drizzle `.db.(insert|update|delete)(table)`
-      if ((methodName === 'insert' || methodName === 'update' || methodName === 'delete') && isDbPropertyAccess(receiver)) {
-        const target = extractTargetTableName(node.arguments[0], sf)
-        const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1
-        if (target === 'findings') {
-          hits.push({
-            file: rel,
-            line,
-            kind: 'drizzle_findings_write',
-            method: `db.${methodName}`,
-            target,
-          })
-        } else {
-          hits.push({
-            file: rel,
-            line,
-            kind: 'drizzle_direct_write',
-            method: `db.${methodName}`,
-            target,
-          })
-        }
-      }
 
       // 2. Raw SQL `.prepare(...)` / `.exec(...)` targeting `findings`
       if (methodName === 'prepare' || methodName === 'exec') {
@@ -268,7 +342,7 @@ function scanFileDbWriteHits(rel: string, sourceText: string): DirectDbWriteHit[
     ts.forEachChild(node, visit)
   }
   visit(sf)
-  return hits
+  return { rawSqlHits: hits, hasWriteShapedCall }
 }
 
 function assertNeverHit(kind: never): never {
@@ -289,11 +363,22 @@ export function scanDirectDbWrites(rootDir: string, options: DirectDbWriteScanOp
   const dynamicSqlHits: DirectDbWriteHit[] = []
   const dynamicSqlCountsByFile: Record<string, number> = {}
 
+  const scanned: { rel: string; abs: string; scan: FileSyntaxScan }[] = []
   for (const rel of files) {
     if (aliasMatches(rel, ledger, p => STORE_OWNED_FILE_RE.test(p))) continue
     const abs = join(rootDir, rel)
     if (!statSync(abs).isFile()) continue
-    for (const hit of fileCache.findings('direct-db-writes', rel, readFileSync(abs, 'utf8'), scanFileDbWriteHits)) {
+    scanned.push({ rel, abs, scan: fileCache.findings('direct-db-writes', rel, readFileSync(abs, 'utf8'), scanFileDbWriteHits) })
+  }
+  const typedRoots = scanned.filter(f => f.scan.hasWriteShapedCall).map(f => f.abs)
+  const program = typedRoots.length > 0 ? typedProgram(rootDir, typedRoots, options.ctx) : null
+  const checker = program?.getTypeChecker()
+
+  for (const { rel, abs, scan } of scanned) {
+    const typedSf = scan.hasWriteShapedCall ? program?.getSourceFile(abs) : undefined
+    if (scan.hasWriteShapedCall && (!typedSf || !checker)) throw new Error(`typed program is missing ${rel}`)
+    const drizzleHits = typedSf && checker ? typedDrizzleWriteHits(rel, typedSf, checker) : []
+    for (const hit of [...drizzleHits, ...scan.rawSqlHits]) {
       switch (hit.kind) {
         case 'drizzle_findings_write':
         case 'raw_sql_findings_write':
@@ -325,7 +410,7 @@ export function scanDirectDbWrites(rootDir: string, options: DirectDbWriteScanOp
   }
 
   for (const v of evaluateAliasedCountBaseline(countsByFile, drizzleBaseline, ledger)) {
-    regressions.push(formatCountRegression('Direct .db write', v))
+    regressions.push(formatCountRegression('Direct Drizzle write', v))
   }
   for (const v of evaluateAliasedCountBaseline(rawSqlWriteCountsByFile, rawSqlWriteBaseline, ledger)) {
     regressions.push(`${formatCountRegression('Raw SQL write (client/db.prepare|exec)', v)} — route writes through store-*.ts`)
@@ -356,13 +441,19 @@ export function scanDirectDbWrites(rootDir: string, options: DirectDbWriteScanOp
   }
 }
 
-export function main(): void {
-  const args = process.argv.slice(2)
-  const jsonMode = args.includes('--json')
-  const rootDir = resolve(fileURLToPath(new URL('..', import.meta.url)))
+/** In-process runners pass their per-tree `ctx` (its checkout is the scan root); the CLI runs without one. */
+export function main(argv: readonly string[] = process.argv.slice(2), ctx?: StaticCheckContext): void {
+  const jsonMode = argv.includes('--json')
+  const rootFlag = argv.indexOf('--root')
+  const rootArg = rootFlag >= 0 ? argv[rootFlag + 1] : undefined
+  if (rootFlag >= 0 && !rootArg) {
+    process.stderr.write('FAIL: direct DB writes ratchet — --root needs a directory\n')
+    process.exit(2)
+  }
+  const rootDir = resolve(rootArg ?? ctx?.tree.root ?? fileURLToPath(new URL('..', import.meta.url)))
   let result: DirectDbWriteAuditResult
   try {
-    result = scanDirectDbWrites(rootDir)
+    result = scanDirectDbWrites(rootDir, { ctx: ctx && resolve(ctx.tree.root) === rootDir ? ctx : undefined })
   } catch (err) {
     process.stderr.write(`FAIL: direct DB writes ratchet — ${(err as Error).message}\n`)
     process.exit(1)
@@ -372,7 +463,7 @@ export function main(): void {
   } else if (result.ok) {
     process.stdout.write(
       `PASS: direct DB writes ratchet (${result.findingsWriteHits.length} direct findings writes, `
-      + `${result.totalDirectWrites}/${result.baselineTotal} legacy non-findings .db writes, `
+      + `${result.totalDirectWrites}/${result.baselineTotal} legacy non-findings Drizzle writes, `
       + `${result.totalRawSqlWrites}/${result.rawSqlWriteBaselineTotal} raw SQL writes, `
       + `${result.totalDynamicSqlCalls}/${result.dynamicSqlBaselineTotal} dynamic SQL calls across `
       + `${result.filesScanned} server files)\n`,
