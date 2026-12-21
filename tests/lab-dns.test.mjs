@@ -285,10 +285,17 @@ test('the gate forwards TLS by its SNI name to the real host untouched (no TLS t
 })
 
 test('the gate forwards plain HTTP by its Host header and refuses an unlisted Host with 403, recorded', async t => {
-  const upstream = await listenDisposable(t, (req, res) => res.end(`hello ${req.headers.host} ${req.url}`), {
-    host: '127.0.0.1',
+  const upstream = await listenDisposable(
+    t,
+    (req, res) => res.end(`hello ${req.headers.host} ${req.url}`),
+    {
+      host: '127.0.0.1',
+    },
+  )
+  const g = await realGate(t, {
+    allow: ['localhost'],
+    http: { port: 0, upstreamPort: upstream.port },
   })
-  const g = await realGate(t, { allow: ['localhost'], http: { port: 0, upstreamPort: upstream.port } })
   const port = g.started.httpForward.address().port
   const get = host =>
     new Promise((done, fail) =>
