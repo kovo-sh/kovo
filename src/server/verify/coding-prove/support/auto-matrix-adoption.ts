@@ -2,8 +2,9 @@
  * Auto-matrix adoption (`layer: verify`, shared by the `tenancy` and `intra_tenant_rbac` route settlements): every
  * unconfirmed access-control round, after its own settlement, runs the host's read-only planted-row auto-matrix
  * (`prove-auto-matrix.ts`). A confirmed round stays exactly as settled; a rejected one is replaced only by a
- * same-endpoint representative the untouched kernel confirmed (or, for a round its own settlement rejected only for a
- * missing owner anchor, by the sweep's real rejection / clean `auto_matrix_no_wire_leak`). Never a confirmation of its own.
+ * same-endpoint representative the untouched kernel confirmed (or, for a host-authored owner readback its own settlement
+ * rejected only for a missing owner anchor, by the sweep's real rejection / clean `auto_matrix_no_wire_leak`). Never a
+ * confirmation of its own.
  */
 import { assertNever } from '../../../run-status.ts'
 import type { AnonControlCall } from '../auto-armer/plan.ts'
@@ -35,6 +36,8 @@ export async function settleWithAutoMatrix(
   adoption: AutoMatrixAdoption,
   settleRead: AutoMatrixReadSettle,
 ): Promise<RoundExecutionResult> {
+  // Read before the sweep appends its own cells: only a host-authored owner readback has no probe of its own.
+  const ownerReadbackOnly = isOwnerReadbackOnly(state)
   const sweep = await runAutoMatrixSweep(core, state, call, settled, settleRead)
   switch (sweep.kind) {
     case 'skipped':
@@ -42,7 +45,7 @@ export async function settleWithAutoMatrix(
     case 'swept':
       // The round's verdict carries the sweep's typed reading, whichever representative it is.
       return {
-        ...sweptVerdictOf(core, settled, sweep, adoption),
+        ...sweptVerdictOf(core, settled, sweep, adoption, ownerReadbackOnly),
         autoMatrixSweep: sweep.reading,
       }
     default:
@@ -56,6 +59,7 @@ function sweptVerdictOf(
   settled: RoundExecutionResult,
   sweep: Extract<AutoMatrixSweep, { kind: 'swept' }>,
   adoption: AutoMatrixAdoption,
+  ownerReadbackOnly: boolean,
 ): RoundExecutionResult {
   switch (adoption) {
     case 'adopt_same_endpoint_read': {
@@ -66,6 +70,7 @@ function sweptVerdictOf(
         core.onCounter?.('coding_prove.auto_matrix.adopted')
         return same
       }
+      if (!ownerReadbackOnly) return settled
       const rejection = sweep.rejected.find(sameEndpoint)
       return unanchoredSweepVerdict(core, settled, rejection, sweep.reading.wire)
     }
@@ -77,8 +82,16 @@ function sweptVerdictOf(
 }
 
 /**
- * A round its own settlement rejected only for a missing owner anchor (the settled reason code is the one host fact
- * read: no exchange-shape inference) carries the sweep's real verdict on its own endpoint instead: the same-endpoint
+ * Whether the round is a host-authored owner readback (`prove-explore-auto-matrix.ts` `proofInputOf`): every exchange is
+ * a `victimSetup` read, so it has no probe of its own. A round with any probe (tagged or untagged) keeps its own verdict:
+ * its `missing_host_victim_canary` is a real anchor failure (e.g. a prober-written marker), never a sweep artefact.
+ */
+function isOwnerReadbackOnly(state: RoundState): boolean {
+  return state.exchanges.length > 0 && state.exchanges.every(e => e.roleTag === 'victimSetup')
+}
+
+/**
+ * A host-authored owner-readback round its own settlement rejected only for a missing owner anchor carries the sweep's real verdict on its own endpoint instead: the same-endpoint
  * representative's kernel rejection, else, when the complete sweep saw no wire leak, the clean pre-kernel
  * `auto_matrix_no_wire_leak`. Any other round (or an inconclusive / unsettled-leak sweep) keeps its own verdict. Never
  * a confirmation: only the caller adopts one.
