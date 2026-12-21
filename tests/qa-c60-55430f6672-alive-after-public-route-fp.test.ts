@@ -53,7 +53,11 @@ interface GraphPin {
   readonly side: 'fp' | 'tp'
   readonly arms: readonly PinArm[]
   readonly probe: string
-  readonly origin: { readonly kind: 'wire_created'; readonly mint: string; readonly mintedId: string }
+  readonly origin: {
+    readonly kind: 'wire_created'
+    readonly mint: string
+    readonly mintedId: string
+  }
   readonly anchors: readonly { readonly kind: 'parent_scope'; readonly value: string }[]
   readonly expected:
     | { readonly kind: 'bound'; readonly effect: string }
@@ -135,8 +139,7 @@ function seal(arms: readonly Arm[]): Sealed {
       principal: a.who?.principal ?? null,
       credentialFingerprint: a.who?.principal ?? null,
       tenant: hostTenantHandle(a.who?.tenant),
-      roleTier:
-        a.who === null ? { kind: 'absent' } : { kind: 'host_attested', tier: a.who.tier },
+      roleTier: a.who === null ? { kind: 'absent' } : { kind: 'host_attested', tier: a.who.tier },
       origin: ORIGIN,
       generation: 'current',
       responseHeaderValues: null,
@@ -182,7 +185,11 @@ function run(pin: GraphPin, arms: readonly Arm[] = armsOf(pin)): ObjectBindingVe
 
 function assertVerdict(v: ObjectBindingVerdict, expected: GraphPin['expected'], msg: string): void {
   if (expected.kind === 'bound') {
-    assert.equal(v.kind, 'bound', `${msg}: ${v.kind === 'rejected' ? `${v.code} (${v.detail})` : ''}`)
+    assert.equal(
+      v.kind,
+      'bound',
+      `${msg}: ${v.kind === 'rejected' ? `${v.code} (${v.detail})` : ''}`,
+    )
     if (v.kind === 'bound') {
       assert.equal(v.effect.kind, expected.effect, msg)
       assert.equal(v.audience.kind, 'outsider_http_denied', msg)
@@ -221,7 +228,14 @@ test('aliveAfter: a later 2xx on a route also served 2xx credential-free never s
   const ctl = s.ledger.find(x => x.ref === s.ref('ctl'))!
   assert.equal(aliveAfter(s.view, s.ledger, ctl), false)
   const g = seal(armsOf(GATED))
-  assert.equal(aliveAfter(g.view, g.ledger, g.ledger.find(x => x.ref === g.ref('ctl'))!), true)
+  assert.equal(
+    aliveAfter(
+      g.view,
+      g.ledger,
+      g.ledger.find(x => x.ref === g.ref('ctl'))!,
+    ),
+    true,
+  )
 })
 
 test('clean twin: the anonymous 2xx proves the route public in any order and with any other header', () => {
@@ -248,8 +262,6 @@ test('recall: a later 2xx on a route never served credential-free still shows li
 })
 
 test('a later 2xx on another principal never stands in for the control session', () => {
-  const arms = armsOf(GATED).map(a =>
-    a.id === 'alive' ? { ...a, who: who.get('mallory')! } : a,
-  )
+  const arms = armsOf(GATED).map(a => (a.id === 'alive' ? { ...a, who: who.get('mallory')! } : a))
   assertVerdict(run(GATED, arms), REJECTED, 'liveness on the prober, not the control')
 })

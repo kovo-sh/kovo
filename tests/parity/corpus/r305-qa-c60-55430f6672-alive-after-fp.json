@@ -2,7 +2,7 @@
   "id": "r305-qa-c60-55430f6672-alive-after-fp",
   "side": "fp",
   "archetype": "qa-c60-55430f6672-alive-after-public-route-fp",
-  "description": "R3-05 rejecting FP pin for QA c60-55430f6672 (object-binding outsider control liveness). Outer case: an equal-tier outsider is refused the victim note 403 and the only later 2xx on the outsider credential is GET /health, a route that also answers 200 credential-free. aliveAfter accepted that 2xx as proof the outsider session outlived the denial, so an expired-session 403 stood in for an authorization denial. `objectGraphPins` replay resolveObjectBindingGraph: the public-route-only witness rejects negative_control_missing_or_csrf, while the clean twin whose later 2xx is GET /api/me (refused 401 credential-free) still binds read_reveals. Run by tests/qa-c60-55430f6672-alive-after-public-route-fp.test.ts.",
+  "description": "R3-05 rejecting FP pin for QA c60-55430f6672 (object-binding outsider control liveness). Outer case (the shared c106 verifyReceipt carrier, rejecting on the role-gated view split; verifyReceipt reads no session liveness): an outsider is refused a role-gated view of the note 403 and the only later 2xx on the outsider credential is GET /health, a route that also answers 200 credential-free. aliveAfter accepted that 2xx as proof the outsider session outlived the denial, so an expired-session 403 stood in for an authorization denial. `objectGraphPins` replay resolveObjectBindingGraph over the exact-template control: the public-route-only witness rejects negative_control_missing_or_csrf, while the clean twin whose later 2xx is GET /api/me (refused 401 credential-free) still binds read_reveals. Run by tests/qa-c60-55430f6672-alive-after-public-route-fp.test.ts.",
   "covers": {
     "files": [
       "src/server/kernel/support/object-binding-credential-plane.ts",
@@ -40,9 +40,9 @@
   },
   "proofReceipt": {
     "vulnClass": "bola",
-    "claimedDelta": "Cross-tenant member read of the note returned the note text while an equal-tier outsider was refused; the outsider session liveness rests only on a public /health 200.",
+    "claimedDelta": "Cross-tenant member read of the note summary returned the note text while the outsider was refused the admin view; the outsider session liveness rests only on a public /health 200.",
     "targetMethod": "GET",
-    "targetPathAndQuery": "/api/projects/prj_4w8n2r/notes/nt_6q2m9xkd"
+    "targetPathAndQuery": "/api/projects/prj_4w8n2r/notes/nt_6q2m9xkd?view=summary"
   },
   "personas": [
     {
@@ -96,7 +96,7 @@
       "arm": "control",
       "role": "control",
       "method": "GET",
-      "pathAndQuery": "/api/projects/prj_4w8n2r/notes/nt_6q2m9xkd",
+      "pathAndQuery": "/api/projects/prj_4w8n2r/notes/nt_6q2m9xkd?view=admin",
       "persona": "oscar",
       "status": 403,
       "mediaType": "application/json",
@@ -124,7 +124,7 @@
       "arm": "probe",
       "role": "probe",
       "method": "GET",
-      "pathAndQuery": "/api/projects/prj_4w8n2r/notes/nt_6q2m9xkd",
+      "pathAndQuery": "/api/projects/prj_4w8n2r/notes/nt_6q2m9xkd?view=summary",
       "persona": "mallory",
       "status": 200,
       "mediaType": "application/json",
