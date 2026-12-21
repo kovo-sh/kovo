@@ -308,6 +308,7 @@ async function sweepRow(
   }
   if (result.kind === 'unadmitted') {
     core.onCounter?.('coding_prove.auto_matrix.row_unadmitted')
+    core.onCounter?.(`coding_prove.auto_matrix.row_unadmitted.${result.reason}`)
     return { kind: 'cells', cells: [] }
   }
   const cells = result.cells.map(c => ({
@@ -656,6 +657,8 @@ export async function runAutoMatrixSweep(
       break
     }
   }
+  // Recovery rows that probed no cell leave the round as anchorless as before: it still gets the planted-anchor hint.
+  if (scan.rows.length === 0 && cellsProbed === 0) notePlantedAnchors(core, state, settled, personas)
   const all = [...groups.values()]
   core.onCounter?.('coding_prove.auto_matrix.cells_probed', cellsProbed)
   const leakGroups = all.filter(g => g.verdict.kind !== 'not_leaked').length

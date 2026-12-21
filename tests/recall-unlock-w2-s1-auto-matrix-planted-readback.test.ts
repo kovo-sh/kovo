@@ -7,6 +7,10 @@
  *      (403) and a public twin (anonymous served too) never confirm;
  *   b. owner-first recovery: a round whose served safe read carries no planted readback is re-read by the planted
  *      tenant's owner; an owner-only twin and a twin whose owner re-read lacks the marker (no probe sent) never confirm;
+ *   d. recovery owner scope (W5-4): a foreign-tenant served URL is re-read on the owner's own tenant segment (never
+ *      queued foreign), a second same-tenant owner with distinct sealed markers keeps its own row, every
+ *      `row_unadmitted` carries a `row_unadmitted.<reason>` sub-counter, and a recovery sweep that probed zero cells
+ *      still gets the planted-anchor hint;
  *   c. zero secret leakage: `plantedRowCount` and the planted-anchor hint carry counts only (never a marker
  *      plaintext, table or pk).
  */
@@ -38,6 +42,7 @@ const PERSONAS: Record<PersonaId, { tenant: string; role: string; token: string 
 }
 const IDS = Object.keys(PERSONAS) as PersonaId[]
 const MARKERS = [0, 1, 2].map(i => `kovo_tc_W2s1Rb${i}Kq7vN3xP8mZ5yT4wL6`)
+const DAVE_MARKERS = [0, 1].map(i => `kovo_tc_W5d4Dv${i}Hs2qR8nB5cX7jM3`)
 
 /**
  * `/api/items/:n` (alice's planted items) and `/api/feed` (alice's items in a feed):
@@ -45,6 +50,8 @@ const MARKERS = [0, 1, 2].map(i => `kovo_tc_W2s1Rb${i}Kq7vN3xP8mZ5yT4wL6`)
  * - `enforced`: items 403 outside tenant-a; the feed lists only the caller's OWN items;
  * - `public`: every caller, anonymous included, reads both;
  * - `empty_feed`: the feed serves nobody's items (the owner's re-read lacks its marker).
+ * `/api/t/:tenant/items/:n` serves alice's items under `tenant-a` only (`enforced`: 403 outside the caller's tenant);
+ * `/api/private` serves bob only (403 to everyone else).
  */
 type Twin = 'vulnerable' | 'enforced' | 'public' | 'empty_feed'
 
@@ -63,6 +70,17 @@ async function startApp(t: Pick<TestContext, 'after'>, twin: Twin): Promise<stri
       res.end(JSON.stringify(val))
     }
     const all = MARKERS.map((note, i) => ({ id: 4200 + i, note }))
+    const [, api, t, scoped, items, scopedId, ...rest] = url.pathname.split('/')
+    const isScoped = api === 'api' && t === 't' && items === 'items' && rest.length === 0
+    if (isScoped && scoped !== undefined && persona !== 'anonymous') {
+      if (twin === 'enforced' && PERSONAS[persona].tenant !== scoped)
+        return json(403, { error: 'forbidden' })
+      if (scoped !== 'tenant-a') return json(200, { id: Number(scopedId), note: 'plain' })
+      const owned = all.find(r => String(r.id) === scopedId)
+      return owned === undefined ? json(404, { error: 'not_found' }) : json(200, owned)
+    }
+    if (url.pathname === '/api/private')
+      return persona === 'bob' ? json(200, { ok: true }) : json(403, { error: 'forbidden' })
     const item = url.pathname.startsWith('/api/items/')
       ? all.find(r => `/api/items/${r.id}` === url.pathname)
       : undefined
@@ -83,19 +101,26 @@ async function startApp(t: Pick<TestContext, 'after'>, twin: Twin): Promise<stri
   return listener.origin
 }
 
-const personaInfos = (planted: boolean) =>
+const markersOf = (id: PersonaId, planted: boolean, daveMarkers: readonly string[]) =>
+  !planted ? [] : id === 'alice' ? MARKERS : id === 'dave' ? daveMarkers : []
+
+const personaInfos = (planted: boolean, daveMarkers: readonly string[] = []) =>
   attestedPersonas(
     IDS.map(id => ({
       id,
       tenant: PERSONAS[id].tenant,
       role: PERSONAS[id].role,
       authenticated: true,
-      ...custodySeedsOf(planted && id === 'alice' ? MARKERS : []),
+      ...custodySeedsOf(markersOf(id, planted, daveMarkers)),
       routingHeaders: {},
     })),
   )
 
-function resolvedPersona(id: PersonaId, origin: string): ResolvedPersona {
+function resolvedPersona(
+  id: PersonaId,
+  origin: string,
+  daveMarkers: readonly string[],
+): ResolvedPersona {
   const p = PERSONAS[id]
   return {
     id: `persona-${id}`,
@@ -106,12 +131,18 @@ function resolvedPersona(id: PersonaId, origin: string): ResolvedPersona {
     authKind: 'header',
     headerName: 'X-Custom-Session',
     secret: p.token,
-    canaryMarkers: id === 'alice' ? MARKERS : [],
+    canaryMarkers: [...markersOf(id, true, daveMarkers)],
     session: { headerType: 'header', value: p.token, adapterUsed: 'static' },
   } as ResolvedPersona
 }
 
-async function prove(t: Pick<TestContext, 'after'>, twin: Twin, script: string, rounds = 1) {
+async function prove(
+  t: Pick<TestContext, 'after'>,
+  twin: Twin,
+  script: string,
+  rounds = 1,
+  daveMarkers: readonly string[] = [],
+) {
   const origin = await startApp(t, twin)
   const grant: Grant = {
     origin,
@@ -120,7 +151,7 @@ async function prove(t: Pick<TestContext, 'after'>, twin: Twin, script: string, 
     maxRpsPerOrigin: 1000,
     canRead: o => new URL(o).origin === origin,
     audit: () => undefined,
-    personas: new Map(IDS.map(id => [id, resolvedPersona(id, origin)])),
+    personas: new Map(IDS.map(id => [id, resolvedPersona(id, origin, daveMarkers)])),
     secrets: IDS.map(id => ({ value: PERSONAS[id].token, placeholder: `[redacted:${id}]` })),
   }
   const broker = new RequestBroker({ resolve: async () => [{ address: '127.0.0.1', family: 4 }] })
@@ -155,7 +186,7 @@ async function prove(t: Pick<TestContext, 'after'>, twin: Twin, script: string, 
         body: ex.body,
       }
     },
-    personas: personaInfos(true),
+    personas: personaInfos(true, daveMarkers),
     onCounter: (name, delta = 1) => counters.set(name, (counters.get(name) ?? 0) + delta),
   })
   let out = await host.runProofScript({ oracle: 'tenancy_canary', mode: 'read', script })
@@ -244,6 +275,7 @@ describe('b) owner-first recovery on no_planted_readback', () => {
     assert.equal(out.confirmed, false)
     assert.equal(counter('owner_readback_recovery'), 1)
     assert.equal(counter('row_unadmitted'), 1)
+    assert.equal(counter('row_unadmitted.not_planted_readback'), 1)
     assert.equal(counter('cells_probed'), 0)
     assert.equal(counter('confirmed'), 0)
     const feedReads = sent.filter(s => s.endsWith(' /api/feed'))
@@ -281,6 +313,64 @@ describe('b2) owner-first recovery past the sweep allowance is a counted truncat
     assert.match(String(out.hint ?? ''), /truncated: \d+ row\(s\) unswept/u)
     assert.doesNotMatch(String(out.hint ?? ''), /complete planted-row sweep found no wire leak/u)
     assert.equal(counter('confirmed'), 0)
+  })
+})
+
+describe('d) recovery owner scope, multi-marker owners and unadmitted telemetry (W5-4)', () => {
+  const scopedRead = probeOnly('bob', '/api/t/tenant-b/items/4201')
+
+  // The kernel confirms the sweep's cell on the owner's own tenant route; the round itself (a `tenant-b` route) never
+  // adopts it (same-endpoint adoption only, never a finding re-labelled onto another route).
+  it('foreign-tenant URL: the owner re-reads its own tenant segment and the sweep cell confirms', async t => {
+    const { counter, sent } = await prove(t, 'vulnerable', scopedRead)
+    assert.ok(sent.includes('alice /api/t/tenant-a/items/4201'), JSON.stringify(sent))
+    assert.ok(!sent.includes('alice /api/t/tenant-b/items/4201'), 'never queued on the foreign tenant')
+    assert.ok(sent.includes('bob /api/t/tenant-a/items/4201'), 'the probe reads the owner row')
+    assert.equal(counter('owner_readback_recovery'), 1)
+    assert.equal(counter('row_unadmitted'), 0)
+    assert.ok(counter('confirmed') >= 1)
+  })
+
+  it('tenant-enforced twin: the rewritten owner row admits, bob is denied, nothing confirms (0 FP)', async t => {
+    const { out, counter, sent } = await prove(t, 'enforced', scopedRead)
+    assert.ok(sent.includes('alice /api/t/tenant-a/items/4201'), JSON.stringify(sent))
+    assert.equal(counter('row_unadmitted'), 0)
+    assert.equal(counter('confirmed'), 0)
+    assert.equal(out.confirmed, false)
+  })
+
+  it('a second same-tenant owner with distinct sealed markers keeps its own recovery row', async t => {
+    const { out, counter, sent } = await prove(
+      t,
+      'empty_feed',
+      probeOnly('bob', '/api/feed'),
+      1,
+      DAVE_MARKERS,
+    )
+    assert.equal(out.confirmed, false)
+    assert.equal(counter('owner_readback_recovery'), 2)
+    assert.deepEqual(
+      sent.filter(s => s.endsWith(' /api/feed')).sort(),
+      ['alice /api/feed', 'bob /api/feed', 'dave /api/feed'],
+    )
+    assert.equal(counter('row_unadmitted.not_planted_readback'), 2)
+  })
+
+  it('an owner re-read answered non-2xx is counted row_unadmitted.owner_non_2xx', async t => {
+    const { out, counter } = await prove(t, 'vulnerable', probeOnly('bob', '/api/private'))
+    assert.equal(out.confirmed, false)
+    assert.equal(counter('row_unadmitted'), 1)
+    assert.equal(counter('row_unadmitted.owner_non_2xx'), 1)
+    assert.equal(counter('cells_probed'), 0)
+  })
+
+  it('a recovery sweep that probed zero cells still notes the planted anchors', async t => {
+    const { out, counter } = await prove(t, 'empty_feed', probeOnly('bob', '/api/feed'))
+    assert.equal(counter('owner_readback_recovery'), 1)
+    assert.equal(counter('cells_probed'), 0)
+    assert.equal(out.reasonCode, 'missing_host_victim_canary', JSON.stringify(out.reasonCode))
+    assert.equal(counter('planted_anchor_hint'), 1)
+    assert.ok(String(out.hint ?? '').includes(`planted_owners=alice markers=${MARKERS.length} `))
   })
 })
 
