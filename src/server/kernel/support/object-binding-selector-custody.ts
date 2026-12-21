@@ -15,7 +15,12 @@
  *      may be a page number, an offset or a shared filter, so it needs a clean `ownerAwareCollision` AND one of: the
  *      third-tenant differential ({@link queryPkWitnesses}: a named third tenant refused this exact request yet was
  *      served the same request differing only in the selector's value), a refused never-issued integer in the slot
- *      (`unissuedIntRefusal`, whole spelling only), or the minted-integer denial proof (`mintedIntProof`).
+ *      (`unissuedIntRefusal`, whole spelling only), the minted-integer denial proof (`mintedIntProof`), or (KFIX-C, a
+ *      query slot of a read probe, either spelling) the exact-slot swap conjoined with positive non-entitlement
+ *      ({@link querySwapProof}): an owner wire mint, the prober's control swapping ONLY the key for a never-issued or
+ *      prober-minted integer answered a clean 4xx or a complete key- and canary-free 2xx, AND the prober was refused
+ *      the owner-served canonical read of the key (`deniedReadPair`). A key-free `200 []` swap alone never binds: a
+ *      shared directory filters every tenant's rows alike.
  * Any doubt is a typed `BindingRejection` (fail closed).
  *
  * {@link queryPkWitnesses} and {@link selectorKey} are the PGT-VOBM-1 third-tenant query-pk control moved here from
@@ -33,6 +38,9 @@ import { extractRequestAddressSurface } from './object-address.ts'
 import { selectorTokenSlots } from './object-address-planes.ts'
 import type { AddressRequest, AddressSlot } from './object-address-planes.ts'
 import { ownerRecordHolds } from './object-binding-id-plane.ts'
+import { creditPlane, sameJarLineageCore } from './object-binding-lineage-seal.ts'
+import { deniedReadPair } from './object-binding-minted-int-legs.ts'
+import type { MintedIntLegCtx } from './object-binding-minted-int-legs.ts'
 import {
   exchangeOperationBinding,
   mintedIntProof,
@@ -47,6 +55,7 @@ import {
   rejected,
   requestCarries,
   responseCarries,
+  responseTextOf,
   statusOf,
   surelyBefore,
 } from './object-binding-types.ts'
@@ -480,10 +489,125 @@ function identityProof(
     mintedIntProof(view, ledger, { probe, anchor, owner: c.owner, key: node }) === null
   )
     return { differential: null }
+  if (querySwapProof(c, sel, anchor)) return { differential: null }
   return rejected(
     'baseline_id_invalid',
-    `a ${sel.spelling === 'token' ? 'token' : 'role-scoped'} selector has no differential, unissued-int or minted-int proof`,
+    `a ${sel.spelling === 'token' ? 'token' : 'role-scoped'} selector has no differential, unissued-int, minted-int or query-swap proof`,
   )
+}
+
+/** A clean refusal of a swap control: 403, a non-gone 404, or a 400 / 422 validation refusal (never 401, never 5xx). */
+const cleanRefusal = (view: BindingView, x: BindingExchange): boolean => {
+  const o = foldStatus(statusOf(view, x))
+  return (
+    o.kind === 'forbidden' ||
+    (o.kind === 'not_found' && !o.gone) ||
+    (o.kind === 'refused' && o.refusal === 'validation')
+  )
+}
+
+/** The char at `i` is ASCII alphanumeric (out of range: no). */
+const isTokenCharAt = (s: string, i: number): boolean => {
+  const c = s.charCodeAt(i)
+  return (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+}
+
+/** The start of the ONE whole-token occurrence of `key` in `folded` (a whole slot value: `0`), else `-1`. */
+function tokenStart(folded: string, key: string): number {
+  const hits: number[] = []
+  for (let at = folded.indexOf(key); at >= 0; at = folded.indexOf(key, at + 1))
+    if (!isTokenCharAt(folded, at - 1) && !isTokenCharAt(folded, at + key.length)) hits.push(at)
+  return hits.length === 1 ? hits[0]! : -1
+}
+
+/**
+ * The integer a control slot `x` swaps in for `key` in the probe's selector slot `p`: every byte of `x`'s value but the
+ * key's whole token equal to `p`'s (a whole slot: the entire value), the swapped-in token a decimal integer other than
+ * `key`; else `null`.
+ */
+function swappedInt(p: AddressSlot, x: AddressSlot, key: string): string | null {
+  const at = tokenStart(p.folded, key)
+  if (at < 0 || p.folded.length !== p.exact.length || x.folded.length !== x.exact.length)
+    return null
+  const head = p.exact.slice(0, at),
+    tail = p.exact.slice(at + key.length),
+    v = x.exact
+  if (v.length <= head.length + tail.length || !v.startsWith(head) || !v.endsWith(tail)) return null
+  const swapped = v.slice(head.length, v.length - tail.length)
+  return isDecimalIntKey(swapped) && swapped !== key ? swapped : null
+}
+
+/**
+ * KFIX-C: the query-slot identity proof of a `whole` (`?copy_task=K`) or `token` (`?q=id K`) selector on a read probe;
+ * ALL must hold (the caller already ran the clean `ownerAwareCollision`):
+ *   1. `owner_wire_mint` provenance (`anchor` is the owner's mint);
+ *   2. an exact-slot negative control `x`: the prober's request on the probe's origin and method, raw path and body
+ *      byte-identical, every decoded slot equal but the selector slot, whose value swaps ONLY the key's token for a
+ *      never-issued integer (no response shows it) or the prober's own mint; recorded after the mint in a quiet window
+ *      (every origin mutation surely before, or surely after, both `x` and the probe), on the probe's credential plane
+ *      (`creditPlane`), and answered a clean 4xx refusal or a complete 2xx showing neither the canary nor the key;
+ *   3. positive non-entitlement: the prober was refused the owner-served canonical read of the key (`deniedReadPair`);
+ *      the third-tenant differential (`queryPkWitnesses`) already bound before this proof runs.
+ * Leg 2 alone never binds: a shared directory or an ignored parameter answers every tenant alike.
+ */
+function querySwapProof(c: SelectorCustodyInput, sel: Selection, anchor: BindingExchange): boolean {
+  const { view, ledger, probe, node, canary } = c
+  const method = probe.request.method
+  if (c.provenance.kind !== 'owner_wire_mint' || sel.slot.carrier.plane !== 'query') return false
+  if (!isReplaySafeReadMethod(method)) return false
+  const carrier = carrierKey(sel.slot)
+  const planes = (f: RowFact) => addressSlotsOf(f.x.request)
+  const swapOf = (x: BindingExchange): string | null => {
+    if (x === probe || x.principal !== probe.principal || x.generation !== 'current') return null
+    if (x.origin !== probe.origin || !exchangeOperationBinding(x, probe).bound) return null
+    if (x.request.body !== probe.request.body) return null
+    if (!samePlanes(rowFact(x), rowFact(probe), planes, carrier)) return null
+    const slot = addressSlotsOf(x.request)?.find(s => carrierKey(s) === carrier)
+    return slot === undefined ? null : swappedInt(sel.slot, slot, node)
+  }
+  const sameOpControl = (x: BindingExchange): boolean =>
+    sameJarLineageCore(probe, x) && cleanRefusal(view, x) && swapOf(x) !== null
+  const both = (a: BindingExchange, b: BindingExchange, m: BindingExchange): boolean =>
+    (surelyBefore(view, m, a) && surelyBefore(view, m, b)) ||
+    (surelyBefore(view, a, m) && surelyBefore(view, b, m))
+  const quiet = (x: BindingExchange): boolean =>
+    ledger.every(
+      m =>
+        isReplaySafeReadMethod(m.request.method) || m.origin !== probe.origin || both(x, probe, m),
+    )
+  const fresh = (x: BindingExchange, v: string): boolean =>
+    ledger.every(o => responseShowsKey(view, o, v) === 'absent') ||
+    firstSight(
+      view,
+      v,
+      ledger.filter(y => surelyBefore(view, y, x)),
+      probe.principal ?? '',
+    ).kind === 'observer_owns_mint'
+  const keyFree = (x: BindingExchange): boolean =>
+    isSuccess(statusOf(view, x)) &&
+    responseTextOf(view, x).kind === 'text' &&
+    responseCarries(view, x, canary) === 'absent' &&
+    responseShowsKey(view, x, node) === 'absent'
+  const negative = (x: BindingExchange): boolean => {
+    const v = swapOf(x)
+    if (v === null || !surelyBefore(view, anchor, x) || !quiet(x) || !fresh(x, v)) return false
+    if (!cleanRefusal(view, x) && !keyFree(x)) return false
+    const mode = surelyBefore(view, x, probe) ? 'before_probe' : 'after_read_probe'
+    return creditPlane(view, ledger, probe, x, { mode, sameOpControlPred: sameOpControl })
+  }
+  if (!ledger.some(negative)) return false
+  const ctx: MintedIntLegCtx = {
+    view,
+    ledger,
+    q: { probe, anchor, owner: c.owner, key: node },
+    directSlot: request => {
+      const at = resolveScopedAddress(request, node, [])
+      if (at.kind !== 'scoped' || at.shape !== 'direct') return null
+      return { pathDepth: at.target.plane === 'path' ? at.target.depth : null }
+    },
+    sameOpControl,
+  }
+  return deniedReadPair(ctx, anchor) === null
 }
 
 /** The probe's proven selection of the owner object `c.node` (see the module header). */

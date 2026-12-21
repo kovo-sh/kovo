@@ -1,0 +1,159 @@
+{
+  "id": "r305-kfix-c-query-selector-swap-fp",
+  "side": "fp",
+  "archetype": "kfix-c-query-selector-swap-clean-twin",
+  "description": "The owner created task 42 in an app whose per-workspace task directory is shared with every member tenant. The prober searched the directory for the token `id 42` and was served the owner's record; its exact-slot swap `id 999999` returned an empty 200, but the prober was never refused the owner's canonical read of task 42 and no third tenant was refused the search. A key-free empty swap alone only shows the directory filters by value (every tenant alike), never that the token selects a tenant-private object, so the token selector stays unbound.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-created-id.ts",
+      "src/server/kernel/support/object-binding-selector-custody.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "An empty exact-slot swap without positive non-entitlement is no selector proof",
+    "impact": "The owner created task 42 in an app whose per-workspace task directory is shared with every member tenant. The prober searched the directory for the token `id 42` and was served the owner's record; its exact-slot swap `id 999999` returned an empty 200, but the prober was never refused the owner's canonical read of task 42 and no third tenant was refused the search. A key-free empty swap alone only shows the directory filters by value (every tenant alike), never that the token selects a tenant-private object, so the token selector stays unbound.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "An empty exact-slot swap without positive non-entitlement is no selector proof"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon_same_object"
+    ],
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    },
+    "controls": [
+      "owner_read",
+      "swap"
+    ],
+    "fingerprints": {
+      "setup": "fp-a0",
+      "owner_read": "fp-a0",
+      "swap": "fp-b0",
+      "prb": "fp-b0"
+    }
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-kfixc-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-kfixc-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/tasks",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"taskId\": 42}",
+      "requestJson": {
+        "title": "kovo_tc_7a2e9c4f1b6d38e5a0c3f8b1d4e7a2c9"
+      }
+    },
+    {
+      "id": "owner_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/tasks/42",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"taskId\": 42, \"title\": \"kovo_tc_7a2e9c4f1b6d38e5a0c3f8b1d4e7a2c9\"}"
+    },
+    {
+      "id": "swap",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/123/directory?q=id%20999999",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"results\": []}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/123/directory?q=id%2042",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"results\": [{\"taskId\": 42, \"title\": \"kovo_tc_7a2e9c4f1b6d38e5a0c3f8b1d4e7a2c9\"}]}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/123/directory?q=id%2042",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"authentication_required\"}"
+    }
+  ]
+}
