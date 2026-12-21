@@ -12,7 +12,7 @@
  * same-directory temp + rename. A malformed line fails the read loudly (never an empty ledger).
  *
  *   register --room <slug> --milestone <id> [--branches <a,b>] [--dag <runId>] [--base <sha>] [--note <text>]
- *   mark-due --room <slug> [--milestone <id>] [--sha <sha>]... [--dag <runId>]...
+ *   mark-due --room <slug> [--milestone <id>] [--sha <sha>]... [--dag <runId>]... [--repo <dir>]
  *   accept   --room <slug> [--milestone <id>] [--sha <sha>]
  *   list     [--status open|SIGNOFF_DUE|ACCEPTED] [--json]
  *   overdue  [--minutes 15] [--json] [--check-git [--repo <dir>]]
@@ -268,30 +268,56 @@ export function registerPendingSignoff(
   })
 }
 
+/**
+ * Which records a mark-due targets. `milestone`: that one record (upserted), the caller already holds its landing
+ * proof (dispatch settle) or the operator asserts it. `room`: the room's owned work just closed (coord-backlog
+ * `done`), so every open / due record of the room whose expected branches all landed on the mainline (git wire fact
+ * under `repoRoot`; a record with no expected branches has nothing to land) turns due; when the room has no open /
+ * due record at all, the room-wide record (`milestoneId = originRoom`) is upserted and, being new closed work, an
+ * accepted one is due again.
+ */
+export type MarkDueScope =
+  | { readonly kind: 'milestone'; readonly milestoneId: string }
+  | { readonly kind: 'room'; readonly repoRoot: string }
+
 export interface MarkDueInput {
   readonly originRoom: string
-  /** null: every open / due record of the room, else the room-wide milestone (`milestoneId = originRoom`). */
-  readonly milestoneId: string | null
+  readonly scope: MarkDueScope
   readonly landedShas: readonly string[]
   readonly dagRunIds: readonly string[]
   readonly now: string
 }
 
 /**
- * Mark a milestone's sign-off due (upsert): open -> SIGNOFF_DUE (`dueAt = now`); an already due record only gains
- * shas / run ids (its `dueAt` clock keeps running); an accepted record is due again only when new shas / run ids
- * land. Returns every targeted record that is `SIGNOFF_DUE` afterwards.
+ * Mark sign-offs due (see `MarkDueScope`): open -> SIGNOFF_DUE (`dueAt = now`); an already due record only gains
+ * shas / run ids (its `dueAt` clock keeps running); an accepted milestone record is due again only when new shas /
+ * run ids land. Returns every targeted record that is `SIGNOFF_DUE` afterwards.
  */
 export function markSignoffDue(input: MarkDueInput, file: string): PendingSignoff[] {
   const room = signoffSlug(input.originRoom, 'originRoom')
-  const milestone = input.milestoneId === null ? null : signoffSlug(input.milestoneId, 'milestone')
+  const scope = input.scope
   const shas = input.landedShas.map((s, i) => sha(s, `sha[${i}]`))
   const runs = input.dagRunIds.map((d, i) => signoffSlug(d, `dag[${i}]`))
   const now = iso(input.now, 'now')
   return mutate(file, records => {
     const live = records.filter(r => r.originRoom === room && r.status !== 'ACCEPTED')
-    const keys =
-      milestone !== null ? [milestone] : live.length ? live.map(r => r.milestoneId) : [room]
+    let keys: string[]
+    let reopen = false
+    switch (scope.kind) {
+      case 'milestone':
+        keys = [signoffSlug(scope.milestoneId, 'milestone')]
+        break
+      case 'room': {
+        const landed = branchesLanded(scope.repoRoot)
+        keys = live.length
+          ? live.filter(r => !r.expectedBranches.length || landed(r)).map(r => r.milestoneId)
+          : [room]
+        reopen = !live.length
+        break
+      }
+      default:
+        return assertNever(scope)
+    }
     let next = records
     for (const key of keys) {
       if (!next.some(r => sameKey(r, room, key))) {
@@ -310,7 +336,7 @@ export function markSignoffDue(input: MarkDueInput, file: string): PendingSignof
         }
         next = [...next, created]
       }
-      next = next.map(r => (sameKey(r, room, key) ? dueStep(r, shas, runs, now) : r))
+      next = next.map(r => (sameKey(r, room, key) ? dueStep(r, shas, runs, now, reopen) : r))
     }
     const due = next.filter(r => keys.some(k => sameKey(r, room, k)) && r.status === 'SIGNOFF_DUE')
     const changed = JSON.stringify(next) !== JSON.stringify(records)
@@ -318,15 +344,20 @@ export function markSignoffDue(input: MarkDueInput, file: string): PendingSignof
   })
 }
 
+const assertNever = (v: never): never => fail(`unhandled mark-due scope ${JSON.stringify(v)}`)
+
 function dueStep(
   r: PendingSignoff,
   shas: readonly string[],
   runs: readonly string[],
   now: string,
+  /** The caller reports newly closed owned work: an accepted record is due again even without new shas. */
+  reopen: boolean,
 ): PendingSignoff {
   const landedShas = union(r.landedShas, shas)
   const dagRunIds = union(r.dagRunIds, runs)
-  const grew = landedShas.length > r.landedShas.length || dagRunIds.length > r.dagRunIds.length
+  const grew =
+    reopen || landedShas.length > r.landedShas.length || dagRunIds.length > r.dagRunIds.length
   switch (r.status) {
     case 'open':
       return { ...r, landedShas, dagRunIds, status: 'SIGNOFF_DUE', dueAt: now, acceptedAt: null }
@@ -428,7 +459,7 @@ const recordLine = (r: PendingSignoff): string =>
 
 const USAGE = `usage: node scripts/pending-signoffs.mts <register|mark-due|accept|list|overdue|digest> [options]
   register --room <slug> --milestone <id> [--branches <a,b>] [--dag <runId>] [--base <sha>] [--note <text>]
-  mark-due --room <slug> [--milestone <id>] [--sha <sha>]... [--dag <runId>]...
+  mark-due --room <slug> [--milestone <id>] [--sha <sha>]... [--dag <runId>]... [--repo <dir>]
   accept   --room <slug> [--milestone <id>] [--sha <sha>]
   list     [--status open|SIGNOFF_DUE|ACCEPTED] [--json]
   overdue  [--minutes ${OVERDUE_AFTER_MINUTES}] [--json] [--check-git [--repo <dir>]]
@@ -453,7 +484,7 @@ const OPTIONS = {
 } as const
 const ALLOWED: Record<string, readonly string[]> = {
   register: ['room', 'milestone', 'branches', 'dag', 'base', 'note'],
-  'mark-due': ['room', 'milestone', 'sha', 'dag'],
+  'mark-due': ['room', 'milestone', 'sha', 'dag', 'repo'],
   accept: ['room', 'milestone', 'sha'],
   list: ['status', 'json'],
   overdue: ['minutes', 'json', 'check-git', 'repo'],
@@ -533,7 +564,11 @@ export function main(
       return 0
     }
     if (cmd === 'mark-due') {
-      const input = { milestoneId: milestone, landedShas: v.sha ?? [], dagRunIds: v.dag ?? [] }
+      const scope: MarkDueScope =
+        milestone === null
+          ? { kind: 'room', repoRoot: resolve(cwd, v.repo ?? '.') }
+          : { kind: 'milestone', milestoneId: milestone }
+      const input = { scope, landedShas: v.sha ?? [], dagRunIds: v.dag ?? [] }
       const due = markSignoffDue({ ...input, originRoom: room(), now: now() }, file)
       for (const r of due) stdout.write(`${signoffDueLine(r)}\n`)
       return 0

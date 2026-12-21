@@ -38,8 +38,13 @@ export interface BacklogInput {
   /** Design-jam room awaiting this item: its last item closing marks the room's sign-off due (pending-signoffs). */
   originRoom?: string
 }
-export interface BacklogItem extends BacklogInput {
+export interface BacklogItem extends Omit<BacklogInput, 'originRoom'> {
   id: string
+  /**
+   * Every design-jam room awaiting this item (a dedup-merge unions the incoming `originRoom`), sorted and unique;
+   * absent when no room waits. A room's sign-off is due only once every item it owns is done.
+   */
+  originRooms?: readonly string[]
   status: Status
   createdAt: string
   updatedAt: string
@@ -94,6 +99,7 @@ const STORED_KEYS: readonly string[] = [
   'claimedBy',
   'landedSha',
   'resolutionNote',
+  'originRooms',
 ]
 /** `id` doubles as the kovo-dispatch stream name (`agents/<id>`), so it obeys the dispatch STREAM_RE (no dots). */
 const ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/
@@ -177,7 +183,18 @@ function validateStored(raw: unknown): BacklogItem {
   const unknown = Object.keys(raw).filter(k => !STORED_KEYS.includes(k))
   if (unknown.length) fail(`unknown key(s) ${unknown.join(', ')}`)
   const pick = Object.fromEntries(Object.entries(raw).filter(([k]) => INPUT_KEYS.includes(k)))
-  const base = validateInput(pick, '/')
+  const { originRoom: legacyRoom, ...base } = validateInput(pick, '/')
+  if (legacyRoom !== undefined && raw.originRooms !== undefined)
+    fail('originRoom and originRooms are mutually exclusive')
+  // Rows written before the room set stored one `originRoom` string; they read as a one-room set.
+  const rooms =
+    raw.originRooms === undefined
+      ? legacyRoom === undefined
+        ? []
+        : [legacyRoom]
+      : Array.isArray(raw.originRooms) && raw.originRooms.length
+        ? raw.originRooms.map((r, n) => str(r, `originRooms[${n}]`))
+        : fail('originRooms must be a non-empty array')
   const claimedBy = optStr(raw.claimedBy, 'claimedBy')
   const landedSha = optStr(raw.landedSha, 'landedSha')
   const resolutionNote = optStr(raw.resolutionNote, 'resolutionNote')
@@ -191,8 +208,13 @@ function validateStored(raw: unknown): BacklogItem {
     ...(claimedBy !== undefined ? { claimedBy } : {}),
     ...(landedSha !== undefined ? { landedSha } : {}),
     ...(resolutionNote !== undefined ? { resolutionNote } : {}),
+    ...withRooms(rooms),
   }
 }
+
+/** The `originRooms` spread: the sorted unique set, or nothing when no room waits. */
+const withRooms = (rooms: readonly string[]): { originRooms?: readonly string[] } =>
+  rooms.length ? { originRooms: [...new Set(rooms)].sort() } : {}
 
 /** Parse the JSONL store; any bad line throws `<file>:<line>: <reason>` (never silently dropped). */
 export function parseBacklogJsonl(text: string, file: string): BacklogItem[] {
@@ -326,9 +348,10 @@ export function addItem(
         ? { briefPath: input.briefPath }
         : {}),
       ...(input.allowKernel ? { allowKernel: true } : {}),
-      ...(match.originRoom === undefined && input.originRoom !== undefined
-        ? { originRoom: input.originRoom }
-        : {}),
+      ...withRooms([
+        ...(match.originRooms ?? []),
+        ...(input.originRoom === undefined ? [] : [input.originRoom]),
+      ]),
       updatedAt: now,
     }
     return {
@@ -344,7 +367,15 @@ export function addItem(
     for (let n = 2; items.some(i => i.id === id); n++) id = `${stem}-${n}`
     if (!ID_RE.test(id)) fail(`generated id ${id} must match ${ID_RE}; pass an explicit id`)
   }
-  const item: BacklogItem = { ...input, id, status: 'open', createdAt: now, updatedAt: now }
+  const { originRoom, ...rest } = input
+  const item: BacklogItem = {
+    ...rest,
+    ...withRooms(originRoom === undefined ? [] : [originRoom]),
+    id,
+    status: 'open',
+    createdAt: now,
+    updatedAt: now,
+  }
   return { items: [...items, item], item, action: 'added' }
 }
 
