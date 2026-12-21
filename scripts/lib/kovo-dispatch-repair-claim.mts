@@ -162,11 +162,21 @@ function recordedHolder(lockPath: string): InfraVerdict<HolderRecord> {
     : conclusive({ pid, owner })
 }
 
-/** The stream claim's last recorded holder pid (`<claim>.holder`), or null when unrecorded / malformed. */
-export function repairClaimLastHolder(stream: string, env: Env = process.env): number | null {
+/**
+ * The stream claim's last recorded holder (`<claim>.holder`): `owned` carries the boot-safe identity to judge it by
+ * (`ownerAlive(pid, owner)`: a reused PID or another boot is not the holder); `pid-only` is a record written before
+ * boot identities (judged by the PID probe alone, fail closed); `unrecorded` = missing / unreadable / malformed.
+ */
+export type ClaimLastHolder =
+  | { readonly kind: 'owned'; readonly pid: number; readonly owner: BootIdentity }
+  | { readonly kind: 'pid-only'; readonly pid: number }
+  | { readonly kind: 'unrecorded' }
+
+export function repairClaimLastHolder(stream: string, env: Env = process.env): ClaimLastHolder {
   return foldInfraVerdict(recordedHolder(repairClaimPath(stream, env)), {
-    conclusive: (rec: HolderRecord): number | null => rec.pid,
-    inconclusive: () => null,
+    conclusive: ({ pid, owner }: HolderRecord): ClaimLastHolder =>
+      owner === null ? { kind: 'pid-only', pid } : { kind: 'owned', pid, owner },
+    inconclusive: (): ClaimLastHolder => ({ kind: 'unrecorded' }),
   })
 }
 

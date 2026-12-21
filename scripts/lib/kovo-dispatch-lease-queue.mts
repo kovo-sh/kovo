@@ -222,16 +222,21 @@ async function streamClaimOwner(stream: string, env: Env): Promise<string | null
   })
 }
 
-/** The stream claim's last recorded holder, judged alive / dead (the stale_tip reap input). */
-async function staleTipHolder(
+/**
+ * The stream claim's last recorded holder, judged alive / dead (the stale_tip reap input) by its boot-safe owner
+ * identity (a live PID reused by another process / another boot is dead); a legacy pid-only record keeps the PID probe.
+ */
+export async function staleTipHolder(
   stream: string,
   env: Env,
   isPidAlive: IsPidAlive,
 ): Promise<StaleTipHolder> {
   const { repairClaimLastHolder } = await import('./kovo-dispatch-repair-claim.mts')
-  const pid = repairClaimLastHolder(stream, { ...env })
-  if (pid === null) return { kind: 'unrecorded' }
-  return isPidAlive(pid) ? { kind: 'alive', pid } : { kind: 'dead', pid }
+  const rec = repairClaimLastHolder(stream, { ...env })
+  if (rec.kind === 'unrecorded') return { kind: 'unrecorded' }
+  const { pid } = rec
+  const live = isPidAlive(pid) && (rec.kind === 'pid-only' || sameOwner(pid, rec.owner))
+  return live ? { kind: 'alive', pid } : { kind: 'dead', pid }
 }
 
 interface LiveRunNode {
