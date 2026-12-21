@@ -15,7 +15,11 @@
  *   - a persona holding >= 2 rows of a proven root table `T` is refused `shared` (its identity spans tenants), unless
  *     those rows nest under its own single root: `T` declares an FK to the PK of a proven root table `R` the persona
  *     holds exactly one promoted row `r` of, every one of its `T` rows names that same `r`, and none of them is held
- *     by a persona of another tenant (a child table under one tenant root is no tenant boundary of its own);
+ *     by a persona of another tenant (a child table under one tenant root is no tenant boundary of its own), or unless
+ *     its declared tenant `G` resolves a unique tenant-exclusive root of `T`: >= 2 personas of `G` hold `T` rows, the
+ *     rows ALL of them hold are exactly one row `r_G`, and no row any of them holds (`r_G` or a personal one) is held by
+ *     a persona outside `G`; each multi-row persona of `G` then anchors `r_G` (a team workspace beside personal ones). A
+ *     lone persona (or a tenant-less one) never resolves this way: no intersection witness, it stays `shared`;
  *   - the walk costs two batched engine reads (identity cells, hop-1 membership rows) plus one per hop depth.
  */
 import type {
@@ -223,6 +227,8 @@ function classify(
   const tables = [...new Set(reached.flatMap(m => [...m.keys()]))].sort()
   const roots = resolved.map((): DbRowRef[] => [])
   const proven: string[] = []
+  /** `at\0table` pairs whose multi-row holding resolved to its tenant's unique intersected root. */
+  const intersected = new Set<string>()
   for (const table of tables) {
     const single: { at: number; tenant: string; pk: string; depth: number }[] = []
     for (const [at, { persona }] of resolved.entries()) {
@@ -241,6 +247,13 @@ function classify(
       const witnesses = single.filter(q => q.pk === pk && resolved[q.at]!.persona.tenant !== null)
       if (depth === 1 || (resolved[at]!.persona.tenant !== null && witnesses.length >= 2))
         roots[at]!.push({ table, pk })
+    }
+    const tenantRootOf = intersectedRoots(resolved, reached, table)
+    for (const [at, { persona }] of resolved.entries()) {
+      const pk = tenantRootOf.get(tenantKey(persona))
+      if (pk === undefined || (reached[at]!.get(table)?.rows.size ?? 0) < 2) continue
+      roots[at]!.push({ table, pk })
+      intersected.add(`${at}\u0000${table}`)
     }
   }
   /** `at`'s rows of `table` all name its one promoted row of another proven root table; no other tenant holds any. */
@@ -261,7 +274,8 @@ function classify(
   }
   const spans = (at: number, table: string): boolean => {
     const own = reached[at]!.get(table)?.rows
-    return own !== undefined && own.size > 1 && !nested(at, table, own)
+    if (own === undefined || own.size <= 1 || intersected.has(`${at}\u0000${table}`)) return false
+    return !nested(at, table, own)
   }
   return resolved.map((_, at): TenantRootOutcome => {
     const rootTable = proven.find(table => spans(at, table))
@@ -269,4 +283,36 @@ function classify(
       ? { kind: 'roots', roots: roots[at]! }
       : { kind: 'shared', rootTable }
   })
+}
+
+/**
+ * Each declared tenant's unique tenant-exclusive root row of `table` (tenant key -> primary key): >= 2 of its personas
+ * hold rows of `table`, exactly one row is held by ALL of them, and no row any of them holds is held by a persona of
+ * another tenant key (a tenant-less persona is its own key, so it never witnesses nor joins an intersection).
+ */
+function intersectedRoots(
+  resolved: readonly TenantRootWalkInput[],
+  reached: readonly ReadonlyMap<string, Reach>[],
+  table: string,
+): Map<string, string> {
+  const holdings = new Map<string, ReadonlySet<string>[]>()
+  for (const [at, { persona }] of resolved.entries()) {
+    const rows = reached[at]!.get(table)?.rows
+    if (rows === undefined || rows.size === 0) continue
+    const key = tenantKey(persona)
+    holdings.set(key, [...(holdings.get(key) ?? []), new Set(rows.keys())])
+  }
+  const out = new Map<string, string>()
+  for (const [tenant, sets] of holdings) {
+    if (sets.length < 2) continue
+    const [first, ...rest] = sets
+    const shared = [...first!].filter(pk => rest.every(s => s.has(pk)))
+    if (shared.length !== 1) continue
+    const held = new Set(sets.flatMap(s => [...s]))
+    const collides = [...holdings].some(
+      ([other, theirs]) => other !== tenant && theirs.some(s => [...s].some(pk => held.has(pk))),
+    )
+    if (!collides) out.set(tenant, shared[0]!)
+  }
+  return out
 }
