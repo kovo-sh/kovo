@@ -1,9 +1,24 @@
 /**
  * Pure HTTP exchange object-identifier harvesting helpers (v5 M2.1).
  *
- * Extracted from `store.ts` as a standalone, dependency-free leaf module and
+ * Extracted from `store.ts` as a standalone leaf module (pure text primitives only) and
  * re-exported by `store.ts` for full backward compatibility.
  */
+import {
+  asciiLower,
+  everyChar,
+  isAsciiAlnum,
+  isAsciiDigit,
+  isAsciiHex,
+  isAsciiLetter,
+  isAsciiLower,
+  isAsciiUpper,
+  isSpaceChar,
+  isUrlSafeChar,
+  leadingRun,
+  someChar,
+  type CharTest,
+} from './core/text/ascii-chars.ts'
 
 export interface ExtractedResourceRef {
   /** Opaque object identifier observed in a path, JSON/GraphQL body, HTML link or redirect. */
@@ -44,23 +59,90 @@ export interface ResourceHarvestExchange {
 }
 
 export const RESOURCE_STATIC_ASSET_RE = /\.(?:js|mjs|cjs|css|map|png|jpe?g|gif|svg|webp|ico|woff2?|ttf|eot|pdf)(?:\?|$)/i
-const RESOURCE_ID_KEY_RE = /^(?:id|uuid|guid|ref|slug|[a-z][a-z0-9]*[-_]?id|[a-z][a-z0-9]*Id|[a-z][a-z0-9_]*_id)$/i
-const RESOURCE_IGNORED_VALUES = new Set([
-  'true', 'false', 'null', 'undefined', 'default', 'self', 'me', 'current', 'none', 'all', 'new',
-  'list', 'index', 'health', 'status', 'public', 'latest', 'recent', 'summary', 'search', 'create',
-])
+/** Sentinel path / field values that name a view or literal, never an object (compared lowercase). */
+const RESOURCE_IGNORED_VALUES: Readonly<Record<string, true>> = {
+  true: true, false: true, null: true, undefined: true, default: true, self: true, me: true, current: true,
+  none: true, all: true, new: true, list: true, index: true, health: true, status: true, public: true,
+  latest: true, recent: true, summary: true, search: true, create: true,
+}
+/** Field names that carry an identifier in their own right (compared ASCII-lowercase). */
+const RESOURCE_ID_KEY_WORDS: Readonly<Record<string, true>> = { id: true, uuid: true, guid: true, ref: true, slug: true }
 const RESOURCE_SECRET_VALUE_RE = /(?:eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}|-----BEGIN [^-\n]*PRIVATE KEY-----|^Bearer\s)/i
-const RESOURCE_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-const RESOURCE_MONGO_RE = /^[0-9a-f]{24}$/i
-const RESOURCE_ULID_RE = /^[0-9A-HJKMNP-TV-Z]{26}$/i
-const RESOURCE_NANOID_RE = /^[A-Za-z0-9_-]{12,21}$/
-const RESOURCE_HASHID_RE = /^(?=[A-Za-z0-9]{6,32}$)(?=.*[0-9])(?=.*[A-Za-z])[A-Za-z0-9]+$/
-const RESOURCE_NUMERIC_RE = /^\d{1,18}$/
+
+/** Crockford base32 (ULID) alphabet, either case: digits and letters except I, L, O, U. */
+const isCrockford: CharTest = ch => {
+  if (isAsciiDigit(ch)) return true
+  if (!isAsciiLetter(ch)) return false
+  const up = ch!.toUpperCase()
+  return up !== 'I' && up !== 'L' && up !== 'O' && up !== 'U'
+}
+const lengthIn = (text: string, min: number, max: number): boolean => text.length >= min && text.length <= max
+
+/** RFC 9562 UUID text form: 8-4-4-4-12 hex groups. */
+function isUuid(value: string): boolean {
+  if (value.length !== 36) return false
+  for (let i = 0; i < value.length; i += 1) {
+    const dash = i === 8 || i === 13 || i === 18 || i === 23
+    if (dash ? value[i] !== '-' : !isAsciiHex(value[i])) return false
+  }
+  return true
+}
+const isMongoObjectId = (value: string): boolean => value.length === 24 && everyChar(value, isAsciiHex)
+const isUlid = (value: string): boolean => value.length === 26 && everyChar(value, isCrockford)
+const isNanoId = (value: string): boolean => lengthIn(value, 12, 21) && everyChar(value, isUrlSafeChar)
+const isHashId = (value: string): boolean =>
+  lengthIn(value, 6, 32) && everyChar(value, isAsciiAlnum) && someChar(value, isAsciiDigit) && someChar(value, isAsciiLetter)
+const isNumericId = (value: string): boolean => lengthIn(value, 1, 18) && everyChar(value, isAsciiDigit)
 /**
- * Typed-prefix ids (`cus_9fQ2`, `invoice_42`): a lowercase alphabetic type prefix, `_`, then an opaque body that
- * carries a digit. Purely structural: the prefix spelling never matters, so no per-resource prefix vocabulary.
+ * Typed-prefix ids (`cus_9fQ2`, `invoice_42`): an alphabetic type prefix (1-12 letters), `_`, then a URL-safe opaque
+ * body (2-64 chars) that carries a digit. Purely structural: the prefix spelling never matters, so no per-resource
+ * prefix vocabulary.
  */
-const RESOURCE_PREFIXED_RE = /^(?=[a-z]{1,12}_[A-Za-z0-9_-]{2,64}$)(?=[a-z]+_.*[0-9])[A-Za-z0-9_-]+$/i
+function isPrefixedId(value: string): boolean {
+  const prefix = leadingRun(value, isAsciiLetter)
+  if (prefix < 1 || prefix > 12 || value[prefix] !== '_') return false
+  const body = value.slice(prefix + 1)
+  return lengthIn(body, 2, 64) && everyChar(body, isUrlSafeChar) && someChar(body, isAsciiDigit)
+}
+/** A lowercase letter immediately followed by an uppercase one (`camelCase` hump). */
+function hasCamelHump(value: string): boolean {
+  for (let i = 1; i < value.length; i += 1) if (isAsciiLower(value[i - 1]) && isAsciiUpper(value[i])) return true
+  return false
+}
+/** `[A-Za-z][A-Za-z0-9]*` (non-empty identifier stem). */
+const isAlnumStem = (stem: string): boolean => stem.length > 0 && isAsciiLetter(stem[0]) && everyChar(stem, isAsciiAlnum)
+/**
+ * Identifier-carrying field name: `id` / `uuid` / `guid` / `ref` / `slug`, or a letter-led stem ending in `id`
+ * (`invoiceId`, `ownerid`, `owner-id`, `owner_id`, `org_member_id`), ASCII case-insensitive.
+ */
+function isIdKey(key: string): boolean {
+  const lower = asciiLower(key)
+  if (Object.hasOwn(RESOURCE_ID_KEY_WORDS, lower)) return true
+  if (!lower.endsWith('id')) return false
+  const stem = lower.slice(0, -2)
+  if (stem.endsWith('-')) return isAlnumStem(stem.slice(0, -1))
+  if (stem.endsWith('_')) {
+    const head = stem.slice(0, -1)
+    return head.length > 0 && isAsciiLetter(head[0]) && everyChar(head, ch => isAsciiAlnum(ch) || ch === '_')
+  }
+  return isAlnumStem(stem)
+}
+/** API version segment `v<digits>` (`v1`, `V2`). */
+const isVersionSegment = (segment: string): boolean =>
+  segment.length > 1 && (segment[0] === 'v' || segment[0] === 'V') && everyChar(segment.slice(1), isAsciiDigit)
+/** Collection segment preceding an id: letter-led, URL-safe, at most 41 chars. */
+const isCollectionSegment = (segment: string): boolean =>
+  lengthIn(segment, 1, 41) && isAsciiLetter(segment[0]) && everyChar(segment, isUrlSafeChar)
+/** Link schemes that never navigate to a same-origin resource. */
+const NON_NAVIGABLE_SCHEMES: Readonly<Record<'javascript' | 'data' | 'mailto', true>> = {
+  javascript: true,
+  data: true,
+  mailto: true,
+}
+function hasNonNavigableScheme(candidate: string): boolean {
+  const colon = candidate.indexOf(':')
+  return colon > 0 && Object.hasOwn(NON_NAVIGABLE_SCHEMES, asciiLower(candidate.slice(0, colon)))
+}
 
 /** `decodeURIComponent` of one path segment; the raw segment when it is not valid percent-encoding. */
 export function decodePathSegment(segment: string): string {
@@ -78,21 +160,16 @@ export function decodePathSegment(segment: string): string {
 export function isOpaqueResourceId(raw: string, opts?: { keyed?: boolean }): boolean {
   const value = raw.trim()
   if (!value || value.length > 64) return false
-  if (/\s/.test(value) || /[/?#]/.test(value)) return false
-  if (RESOURCE_IGNORED_VALUES.has(value.toLowerCase())) return false
+  if (someChar(value, isSpaceChar) || someChar(value, ch => ch === '/' || ch === '?' || ch === '#')) return false
+  if (Object.hasOwn(RESOURCE_IGNORED_VALUES, value.toLowerCase())) return false
   if (RESOURCE_SECRET_VALUE_RE.test(value)) return false
-  if (RESOURCE_UUID_RE.test(value)) return true
-  if (RESOURCE_MONGO_RE.test(value)) return true
-  if (RESOURCE_ULID_RE.test(value)) return true
-  if (RESOURCE_PREFIXED_RE.test(value)) return true
-  if (RESOURCE_NUMERIC_RE.test(value)) return true
-  if (RESOURCE_NANOID_RE.test(value)) {
+  if (isUuid(value) || isMongoObjectId(value) || isUlid(value) || isPrefixedId(value) || isNumericId(value)) return true
+  if (isNanoId(value)) {
     // Path segments that are ordinary words should not be mistaken for NanoIDs; mixed case, a digit
     // or an underscore/url-safe separator is a strong opaque-id signal.
-    if (opts?.keyed || /[0-9_]/.test(value) || /[a-z][A-Z]/.test(value)) return true
+    if (opts?.keyed || someChar(value, ch => isAsciiDigit(ch) || ch === '_') || hasCamelHump(value)) return true
   }
-  if (RESOURCE_HASHID_RE.test(value)) return true
-  return false
+  return isHashId(value)
 }
 
 /**
@@ -114,7 +191,7 @@ export function collectionPathFor(endpoint: string): string {
 
 function sameOriginPath(raw: string, origin: string): string | null {
   const candidate = raw.trim()
-  if (!candidate || candidate.startsWith('#') || /^(?:javascript|data|mailto):/i.test(candidate)) return null
+  if (!candidate || candidate.startsWith('#') || hasNonNavigableScheme(candidate)) return null
   try {
     const base = new URL(origin)
     const parsed = new URL(candidate, base)
@@ -156,8 +233,8 @@ export function extractResourceRefsFromExchange(ex: ResourceHarvestExchange): Ex
       if (rawValue === undefined || rawPrevious === undefined) continue
       const value = decodePathSegment(rawValue)
       const previous = decodePathSegment(rawPrevious)
-      if (/^v\d+$/i.test(previous)) continue
-      if (!/^[A-Za-z][A-Za-z0-9_-]{0,40}$/.test(previous)) continue
+      if (isVersionSegment(previous)) continue
+      if (!isCollectionSegment(previous)) continue
       if (!isOpaqueResourceId(value)) continue
       push(value, bare, `${fieldPrefix}${previous}`)
     }
@@ -177,7 +254,7 @@ export function extractResourceRefsFromExchange(ex: ResourceHarvestExchange): Ex
     try {
       const parsed = JSON.parse(ex.body) as unknown
       const basePath = ex.pathAndQuery.split('?')[0] || '/'
-      const graphql = /graphql/i.test(ex.pathAndQuery) ||
+      const graphql = asciiLower(ex.pathAndQuery).includes('graphql') ||
         Boolean(parsed && typeof parsed === 'object' && 'data' in (parsed as Record<string, unknown>) &&
           ('errors' in (parsed as Record<string, unknown>) || !Array.isArray(parsed)))
       const maxDepth = graphql ? 24 : 8
@@ -189,7 +266,7 @@ export function extractResourceRefsFromExchange(ex: ResourceHarvestExchange): Ex
         }
         for (const [key, val] of Object.entries(node as Record<string, unknown>)) {
           if (found.length >= 16) break
-          if (RESOURCE_ID_KEY_RE.test(key)) {
+          if (isIdKey(key)) {
             if (typeof val === 'string') push(val, basePath, key)
             else if (typeof val === 'number' && Number.isInteger(val) && val >= 0) push(String(val), basePath, key)
           } else if (val && typeof val === 'object') {
@@ -205,7 +282,7 @@ export function extractResourceRefsFromExchange(ex: ResourceHarvestExchange): Ex
     }
   }
 
-  if (/html/i.test(ex.mediaType) || /<a\b[^>]+href=/i.test(ex.body)) {
+  if (asciiLower(ex.mediaType).includes('html') || /<a\b[^>]+href=/i.test(ex.body)) {
     for (const match of ex.body.matchAll(/<a\b[^>]*\bhref\s*=\s*(?:"([^"]*)"|'([^']*)')/gi)) {
       if (found.length >= 16) break
       const href = match[1] ?? match[2] ?? ''

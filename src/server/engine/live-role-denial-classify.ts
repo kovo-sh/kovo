@@ -81,19 +81,27 @@ export const softShape = (s: SoftCandidate): string =>
     .join('#')
 export const softWindow = (s: SoftCandidate): number => Math.min(s.a.seq, s.b.seq)
 
+/** Lowercase header-name lookup table (`Object.hasOwn` membership; never a prototype hit). */
+type HeaderNameTable = Readonly<Record<string, true>>
+const headerNameTable = (...groups: readonly Iterable<string>[]): HeaderNameTable =>
+  Object.fromEntries(groups.flatMap(g => [...g]).map(name => [name, true] as const))
+const hasHeaderName = (table: HeaderNameTable, name: string): boolean => Object.hasOwn(table, name)
+
+/** Anti-forgery carriers beyond the shared CSRF list: the generic token header and broker-injected `Origin`. */
+type ExtraAntiForgeryHeader = 'x-antiforgery-token' | 'origin'
+const EXTRA_ANTI_FORGERY: Readonly<Record<ExtraAntiForgeryHeader, true>> = {
+  'x-antiforgery-token': true,
+  origin: true,
+}
 /** Anti-forgery carriers (incl. broker-injected `Origin`, cookie-session personas on unsafe methods only). */
-const ANTI_FORGERY_CARRIERS: ReadonlySet<string> = new Set([
-  ...CSRF_HEADER_NAMES,
-  'x-antiforgery-token',
-  'origin',
-])
+const ANTI_FORGERY_CARRIERS = headerNameTable(CSRF_HEADER_NAMES, Object.keys(EXTRA_ANTI_FORGERY))
 /** Credential-carrying + anti-forgery + broker-owned + hop-by-hop framing: excluded from the request-header parity. */
-const PARITY_EXCLUDED: ReadonlySet<string> = new Set([
-  ...CREDENTIAL_HEADERS,
-  ...BROKER_OWNED_HEADERS,
-  ...ANTI_FORGERY_CARRIERS,
-  ...HOP_BY_HOP_HEADERS,
-])
+const PARITY_EXCLUDED = headerNameTable(
+  CREDENTIAL_HEADERS,
+  BROKER_OWNED_HEADERS,
+  Object.keys(ANTI_FORGERY_CARRIERS),
+  HOP_BY_HOP_HEADERS,
+)
 const sha = (s: string): string => createHash('sha256').update(s).digest('hex')
 const is2xx = (s: number): boolean => s >= 200 && s < 300
 
@@ -124,7 +132,7 @@ function parityOf(
   )
   return sha(
     rows
-      .filter(([k]) => !PARITY_EXCLUDED.has(k) && !attested.has(k))
+      .filter(([k]) => !hasHeaderName(PARITY_EXCLUDED, k) && !attested.has(k))
       .map(([k, v]) => `${k}:${v}`)
       .sort()
       .join('\n'),
@@ -135,7 +143,7 @@ function antiForgeryCarriage(headers: Readonly<Record<string, string>> | undefin
   const names = new Set<string>()
   for (const [k, v] of Object.entries(headers ?? {})) {
     const name = k.trim().toLowerCase()
-    if (ANTI_FORGERY_CARRIERS.has(name) && String(v).trim()) names.add(name)
+    if (hasHeaderName(ANTI_FORGERY_CARRIERS, name) && String(v).trim()) names.add(name)
   }
   return [...names].sort().join(',')
 }
@@ -144,14 +152,16 @@ export function lacksCarrier(ownerCarriage: string, memberCarriage: string): boo
   const sent = new Set(memberCarriage.split(','))
   return ownerCarriage.split(',').some(name => name !== '' && !sent.has(name))
 }
-const REDIRECT_HEADERS: ReadonlySet<string> = new Set([
-  'location',
-  'x-nextjs-redirect',
-  'x-action-redirect',
-])
+/** Redirect-carrying response headers: standard `Location` plus server-action redirect headers. */
+type RedirectHeader = 'location' | 'x-nextjs-redirect' | 'x-action-redirect'
+const REDIRECT_HEADERS: Readonly<Record<RedirectHeader, true>> = {
+  location: true,
+  'x-nextjs-redirect': true,
+  'x-action-redirect': true,
+}
 function redirectHeaderOf(headers: Readonly<Record<string, string>> | undefined): string {
   for (const [k, v] of Object.entries(headers ?? {})) {
-    if (REDIRECT_HEADERS.has(k.toLowerCase()) && v.trim()) return v.trim()
+    if (hasHeaderName(REDIRECT_HEADERS, k.toLowerCase()) && v.trim()) return v.trim()
   }
   return ''
 }
@@ -169,10 +179,8 @@ function isNonSelfRedirect(ex: LiveRoleDenialExchange): boolean {
     to = new URL(loc, base)
   return to.origin !== from.origin || to.pathname !== from.pathname
 }
-const SNAPSHOT_STRIPPED_HEADERS: ReadonlySet<string> = new Set([
-  ...BROKER_OWNED_HEADERS,
-  ...CSRF_HEADER_NAMES,
-  'x-antiforgery-token',
+const SNAPSHOT_STRIPPED_HEADERS = headerNameTable(BROKER_OWNED_HEADERS, CSRF_HEADER_NAMES, [
+  'x-antiforgery-token' satisfies ExtraAntiForgeryHeader,
 ])
 export function toWitnessSnapshot(
   ex: LiveRoleDenialExchange,
@@ -184,7 +192,7 @@ export function toWitnessSnapshot(
 ): RecordedRequestExchange {
   const kept: Record<string, string> = {}
   for (const [k, v] of Object.entries(ex.requestHeaders ?? {})) {
-    if (!SNAPSHOT_STRIPPED_HEADERS.has(k.trim().toLowerCase())) kept[k] = v
+    if (!hasHeaderName(SNAPSHOT_STRIPPED_HEADERS, k.trim().toLowerCase())) kept[k] = v
   }
   const reqHeaders = scrubAttestedAuthHeaders(kept, attested)
   const reqParsed = parseJsonSafe(ex.requestBody ?? undefined)

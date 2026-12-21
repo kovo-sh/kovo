@@ -9,32 +9,76 @@
  */
 import { timingSafeEqual } from 'node:crypto'
 
-const SENSITIVE_DOT_DIRS = new Set(['.ssh', '.aws', '.gnupg', '.kube', '.docker', '.git'])
+/** Lowercase name lookup table; membership via `Object.hasOwn` (never a prototype hit). */
+type NameTable<K extends string> = Readonly<Record<K, true>>
+const inTable = <K extends string>(table: NameTable<K>, name: string): boolean => Object.hasOwn(table, name)
 
-const SENSITIVE_EXACT_FILES = new Set([
-  '.git-credentials',
-  '.netrc',
-  '.npmrc',
-  '.pypirc',
-  '.htpasswd',
-  'id_rsa',
-  'id_ed25519',
-  'id_ecdsa',
-  'id_dsa',
-  'github-app.json',
-  'credentials.json',
-  'service-account.json',
-  'vault.json',
-  'vault.key',
-  'token.txt',
-  'secrets.json',
-])
+/** Credential-store dot directories: any entry at or below one is excluded. */
+type SensitiveDotDir = '.ssh' | '.aws' | '.gnupg' | '.kube' | '.docker' | '.git'
+const SENSITIVE_DOT_DIRS: NameTable<SensitiveDotDir> = {
+  '.ssh': true, '.aws': true, '.gnupg': true, '.kube': true, '.docker': true, '.git': true,
+}
 
-const SENSITIVE_FILE_EXT_RE = /\.(?:pat|salt|pem|key|p12|pfx|jks|keystore|kdbx|token)$/i
-const SAFE_ENV_TEMPLATE_RE = /^\.env\.(?:example|sample|template|dist|schema)$/i
-const SOURCE_CODE_EXT_RE =
-  /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs|py|go|rs|java|kt|rb|php|cs|c|h|cc|cpp|hpp|swift|scala|sql|graphql|gql|md|html|css|scss|vue|svelte)$/i
-const GIT_CREDENTIAL_FILE_RE = /(?:^|\/)\.git\/(?:config|credentials|fetch_head)$/i
+const SENSITIVE_EXACT_FILES: NameTable<string> = {
+  '.git-credentials': true,
+  '.netrc': true,
+  '.npmrc': true,
+  '.pypirc': true,
+  '.htpasswd': true,
+  id_rsa: true,
+  id_ed25519: true,
+  id_ecdsa: true,
+  id_dsa: true,
+  'github-app.json': true,
+  'credentials.json': true,
+  'service-account.json': true,
+  'vault.json': true,
+  'vault.key': true,
+  'token.txt': true,
+  'secrets.json': true,
+}
+
+/** Secret-material file extensions (text after the final `.`, lowercase). */
+const SENSITIVE_FILE_EXTS: NameTable<string> = {
+  pat: true, salt: true, pem: true, key: true, p12: true, pfx: true, jks: true, keystore: true, kdbx: true, token: true,
+}
+/** `.env.<suffix>` templates that never hold live values. */
+const SAFE_ENV_TEMPLATE_SUFFIXES: NameTable<string> = {
+  example: true, sample: true, template: true, dist: true, schema: true,
+}
+/** Source / doc extensions that stay readable under a `credentials/` directory. */
+const SOURCE_CODE_EXTS: NameTable<string> = {
+  ts: true, tsx: true, mts: true, cts: true, js: true, jsx: true, mjs: true, cjs: true, py: true, go: true, rs: true,
+  java: true, kt: true, rb: true, php: true, cs: true, c: true, h: true, cc: true, cpp: true, hpp: true, swift: true,
+  scala: true, sql: true, graphql: true, gql: true, md: true, html: true, css: true, scss: true, vue: true, svelte: true,
+}
+/** Files directly inside a `.git/` directory that carry remote credentials. */
+const GIT_CREDENTIAL_FILES: NameTable<string> = { config: true, credentials: true, fetch_head: true }
+
+const ENV_FILE = '.env'
+const ENV_VARIANT_PREFIX = '.env.'
+
+/** Text after the final `.` of a file name (`null` when the name has no `.`). */
+function extensionOf(name: string): string | null {
+  const dot = name.lastIndexOf('.')
+  return dot < 0 ? null : name.slice(dot + 1)
+}
+const hasExtensionIn = (name: string, table: NameTable<string>): boolean => {
+  const ext = extensionOf(name)
+  return ext !== null && inTable(table, ext)
+}
+/** `<anything>/.git/<credential file>` or `.git/<credential file>` (segment-exact). */
+function isGitCredentialFile(segments: readonly string[]): boolean {
+  const n = segments.length
+  return n >= 2 && segments[n - 2] === '.git' && inTable(GIT_CREDENTIAL_FILES, segments[n - 1]!)
+}
+function trimSlashes(path: string): string {
+  let start = 0
+  let end = path.length
+  while (start < end && path[start] === '/') start += 1
+  while (end > start && path[end - 1] === '/') end -= 1
+  return path.slice(start, end)
+}
 
 /**
  * Shared sensitive-entry filter (`H-39`) enforcing repository secret exclusion across host
@@ -42,23 +86,25 @@ const GIT_CREDENTIAL_FILE_RE = /(?:^|\/)\.git\/(?:config|credentials|fetch_head)
  * private keys, and credential stores are never read or staged.
  */
 export function isSensitiveRepoEntry(relPosixPath: string, entryName: string, isDir: boolean): boolean {
-  const relLower = relPosixPath.replace(/\\/g, '/').toLowerCase()
+  const relLower = relPosixPath.replaceAll('\\', '/').toLowerCase()
   const nameLower = entryName.toLowerCase()
-  const parentSegments = relLower.split('/').slice(0, -1)
+  const segments = relLower.split('/')
+  const parentSegments = segments.slice(0, -1)
   if (isDir) {
-    if (SENSITIVE_DOT_DIRS.has(nameLower)) return true
+    if (inTable(SENSITIVE_DOT_DIRS, nameLower)) return true
     if (relLower === '.git/hooks' || relLower.endsWith('/.git/hooks')) return true
-    if (parentSegments.some(seg => SENSITIVE_DOT_DIRS.has(seg))) return true
+    if (parentSegments.some(seg => inTable(SENSITIVE_DOT_DIRS, seg))) return true
     return false
   }
-  if (GIT_CREDENTIAL_FILE_RE.test(relLower)) return true
-  if (SENSITIVE_EXACT_FILES.has(nameLower)) return true
-  if (SENSITIVE_FILE_EXT_RE.test(nameLower)) return true
-  if (nameLower === '.env' || (nameLower.startsWith('.env.') && !SAFE_ENV_TEMPLATE_RE.test(nameLower))) {
+  if (isGitCredentialFile(segments)) return true
+  if (inTable(SENSITIVE_EXACT_FILES, nameLower)) return true
+  if (hasExtensionIn(nameLower, SENSITIVE_FILE_EXTS)) return true
+  const envVariant = nameLower.startsWith(ENV_VARIANT_PREFIX) ? nameLower.slice(ENV_VARIANT_PREFIX.length) : null
+  if (nameLower === ENV_FILE || (envVariant !== null && !inTable(SAFE_ENV_TEMPLATE_SUFFIXES, envVariant))) {
     return true
   }
-  if (parentSegments.some(seg => SENSITIVE_DOT_DIRS.has(seg))) return true
-  if (parentSegments.includes('credentials') && !SOURCE_CODE_EXT_RE.test(nameLower)) {
+  if (parentSegments.some(seg => inTable(SENSITIVE_DOT_DIRS, seg))) return true
+  if (parentSegments.includes('credentials') && !hasExtensionIn(nameLower, SOURCE_CODE_EXTS)) {
     return true
   }
   return false
@@ -70,7 +116,7 @@ export function isSensitiveRepoEntry(relPosixPath: string, entryName: string, is
  */
 export function isSensitiveRepoRelativePath(relPosixPath: string): boolean {
   if (typeof relPosixPath !== 'string' || relPosixPath.includes('\0')) return true
-  const cleaned = relPosixPath.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
+  const cleaned = trimSlashes(relPosixPath.replaceAll('\\', '/'))
   if (!cleaned) return true
   const parts = cleaned.split('/').filter(Boolean)
   if (parts.length === 0) return true

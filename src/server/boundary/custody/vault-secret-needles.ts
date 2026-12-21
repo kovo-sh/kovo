@@ -1,6 +1,7 @@
 import { credentialBareForms } from '../../core/http/auth-credentials.ts'
 import { isRedactionCandidateHeader } from '../../core/http/credential-headers.ts'
 import { shannonEntropyBitsPerChar } from '../../core/text/entropy.ts'
+import { isAsciiHex } from '../../core/text/ascii-chars.ts'
 import { isStructuralCookieValue } from '../identity/cookie-ablation.ts'
 import { classifyDerivedNeedleValue, isFailClosedScrubWordChain } from './derived-needle-gate.ts'
 import { createObservedHeaderVariance } from './observed-header-variance.ts'
@@ -36,14 +37,39 @@ export const MIN_PRIMARY_SECRET_NEEDLE_LENGTH = 4
  */
 export type SecretNeedleProvenance = 'primary_credential' | 'heuristic_derived'
 
-const NON_SECRET_SENTINELS = new Set(['browser_session', 'browser-session-state'])
+/** Host-owned session-state sentinels stored where a secret value would sit; never credential material. */
+type NonSecretSentinel = 'browser_session' | 'browser-session-state'
+const NON_SECRET_SENTINELS: Readonly<Record<NonSecretSentinel, true>> = {
+  browser_session: true,
+  'browser-session-state': true,
+}
 /**
  * JSON literal grammar tokens. A cookie flag pair such as app-a's `rememberme=true` inside an operator-supplied
  * `Cookie` header is not credential material; registering it as an exact needle rewrites every boolean/null token
  * in serialized JSON into an unquoted `[persona:<handle>:secret]` and corrupts the document.
  */
-const JSON_LITERAL_TOKENS = new Set(['true', 'false', 'null'])
-const COOKIE_PAIR_SINGLE_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]{1,64}=[^;\r\n]*$/
+type JsonLiteralToken = 'true' | 'false' | 'null'
+const JSON_LITERAL_TOKENS: Readonly<Record<JsonLiteralToken, true>> = { true: true, false: true, null: true }
+/** One RFC 6265 `cookie-pair`: a `token` name (bounded) `=` a value free of `;` / CR / LF. */
+const isSingleCookiePair = (text: string): boolean =>
+  // @syntactic-regex: RFC 6265 cookie-pair grammar (RFC 7230 tchar token name)
+  /^[!#$%&'*+\-.^_`|~0-9A-Za-z]{1,64}=[^;\r\n]*$/.test(text)
+const isQuoteChar = (ch: string | undefined): boolean => ch === '"' || ch === "'"
+/** Drop one leading and one trailing quote character (`"` or `'`, independently) from a cookie value. */
+function stripEdgeQuotes(value: string): string {
+  let start = 0
+  let end = value.length
+  if (end > 0 && isQuoteChar(value[0])) start = 1
+  if (end > start && isQuoteChar(value[end - 1])) end -= 1
+  return value.slice(start, end)
+}
+/** RFC 3986 `pct-encoded` triplet (`%` HEXDIG HEXDIG) anywhere in the value. */
+function hasPercentEscape(value: string): boolean {
+  for (let i = value.indexOf('%'); i >= 0; i = value.indexOf('%', i + 1)) {
+    if (isAsciiHex(value[i + 1]) && isAsciiHex(value[i + 2])) return true
+  }
+  return false
+}
 function distinctCharCount(value: string): number {
   return new Set(value).size
 }
@@ -56,8 +82,8 @@ function distinctCharCount(value: string): number {
 export function isAcceptablePrimarySecretNeedle(value: string): boolean {
   const trimmed = value.trim()
   if (trimmed.length < MIN_PRIMARY_SECRET_NEEDLE_LENGTH) return false
-  if (NON_SECRET_SENTINELS.has(trimmed)) return false
-  if (JSON_LITERAL_TOKENS.has(trimmed.toLowerCase())) return false
+  if (Object.hasOwn(NON_SECRET_SENTINELS, trimmed)) return false
+  if (Object.hasOwn(JSON_LITERAL_TOKENS, trimmed.toLowerCase())) return false
   return true
 }
 
@@ -95,7 +121,7 @@ function isLongDerivedWordChain(cleaned: string): boolean {
  * word chain (`dark_mode_enabled`): such a value may be a lowercase session id, so it is scrubbed (fail closed).
  */
 export function isScrubbableDerivedValue(value: string): boolean {
-  const cleaned = value.trim().replace(/^["']|["']$/g, '')
+  const cleaned = stripEdgeQuotes(value.trim())
   return isStrictDerivedCookieValue(cleaned) || isLongDerivedWordChain(cleaned)
 }
 
@@ -183,14 +209,14 @@ function basicCredentialSecretParts(value: string): string[] {
 export function looksLikeCookieHeaderString(raw: string): boolean {
   const trimmed = raw.trim()
   if (!trimmed || !trimmed.includes('=')) return false
-  if (COOKIE_PAIR_SINGLE_RE.test(trimmed)) return true
+  if (isSingleCookiePair(trimmed)) return true
   if (!trimmed.includes(';')) return false
   const parts = trimmed
     .split(';')
     .map(p => p.trim())
     .filter(Boolean)
   if (parts.length === 0) return false
-  return parts.every(p => COOKIE_PAIR_SINGLE_RE.test(p))
+  return parts.every(isSingleCookiePair)
 }
 
 export interface SecretNeedleBuilder {
@@ -294,7 +320,7 @@ export function createSecretNeedleBuilder(): SecretNeedleBuilder {
     provenance: SecretNeedleProvenance,
   ): boolean => {
     if (!name.trim()) return false
-    const cleaned = value.trim().replace(/^["']|["']$/g, '')
+    const cleaned = stripEdgeQuotes(value.trim())
     if (!cleaned) return false
     const accept =
       provenance === 'primary_credential'
@@ -337,10 +363,7 @@ export function createSecretNeedleBuilder(): SecretNeedleBuilder {
       const eq = pair.indexOf('=')
       if (eq <= 0) continue
       const cookieName = pair.slice(0, eq).trim()
-      const cookieValue = pair
-        .slice(eq + 1)
-        .trim()
-        .replace(/^["']|["']$/g, '')
+      const cookieValue = stripEdgeQuotes(pair.slice(eq + 1).trim())
       if (addCookiePair(placeholder, cookieName, cookieValue, provenance)) {
         matchedAny = true
       }
@@ -596,12 +619,13 @@ function namesAllowlistedOrigin(value: string, allowlist: readonly string[]): bo
  */
 export function cookieHeaderPairs(raw: string, isSetCookie: boolean): string[] {
   if (!isSetCookie) return raw.split(';')
+  // @syntactic-regex: RFC 6265 Set-Cookie list split (line break, or a comma opening the next `token=` pair)
   return raw.split(/\r?\n|,(?=\s*[^\s;,=]+=)/).map(cookie => cookie.split(';')[0] ?? '')
 }
 
 /** URL-decoded form of a percent-encoded cookie value; `null` when nothing decodes or the escapes are malformed. */
 export function urlDecodedCookieValue(value: string): string | null {
-  if (!/%[0-9A-Fa-f]{2}/.test(value)) return null
+  if (!hasPercentEscape(value)) return null
   let decoded: string
   try {
     decoded = decodeURIComponent(value)
