@@ -125,7 +125,7 @@ function hostFor(app: App) {
     crossOriginRead: { kind: 'unavailable', reason: 'test_unused' },
     crossSite: {
       kind: 'bound',
-      open: req => openCrossSiteLiveOrigin({ ...req, upstreams: new Map() }, grant),
+      open: req => openCrossSiteLiveOrigin({ ...req, upstreams: new Map() }, grant, () => []),
     },
   }
   return createCodingProveHost({

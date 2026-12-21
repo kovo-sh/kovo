@@ -10,7 +10,8 @@
  *   - branch side: the branch touches one of its subject files (a non-`tests/` file the guard, or a `tests/` helper it
  *     reaches, imports or names by path), a file below a directory the scan says it walks (its precise `directory`
  *     edges, by containment), or its baseline (`dataFileRoute`), or the guard / its `tests/` helpers; a guard whose
- *     walk root the scan could not resolve (`unresolvedWalks`) has unknown reach, so any branch change matches it;
+ *     reach no edge bounds (`unboundedReach`: an unresolved walk root, or an opaque program such as `git ls-files`
+ *     spawned over the repo) may observe any path, so any branch change matches it;
  *   - main side: the guard itself (its file, a `tests/` helper it reaches) or its baseline (a routed data-file subject,
  *     `dataFileRoute`) changed on main since the branch's fork point: a ratchet tightened after the branch forked runs
  *     against the branch's files only here.
@@ -96,7 +97,7 @@ export function matchedGuardTests(
     const forward = graphs.forwardFrom(root, candidates, true, ghosts, scan.edges)
     const changed = new Set(diff.changed)
     const mainChanged = new Set(diff.mainChanged)
-    const unresolved = new Set(diff.changed.length > 0 ? scan.unresolvedWalks : [])
+    const unresolved = new Set(diff.changed.length > 0 ? scan.unboundedReach : [])
     // Containment over the scan's precise walk roots (never the coarse `graph.dirRefs` literals).
     const walksChanged = (guard: string): boolean =>
       (scan.edges.get(guard) ?? []).some(

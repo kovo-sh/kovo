@@ -76,6 +76,7 @@ import {
   type FactEvidenceProjection,
 } from '../src/server/kernel/support/typed-outcome.ts'
 import { browserSinkCustody } from './helpers/browser-sink-custody.ts'
+import { imdsTierCustody } from './helpers/oob-imds-tier-custody.ts'
 
 const ORIGIN = 'https://app.example.test'
 const LISTENER = 'https://listener.example.test'
@@ -454,7 +455,8 @@ describe('oob_custody: oob_callback leaf over a sealed canary-carrying probe', (
       },
       addressClass: 'disjoint_public_external_private_internal',
       listener: { hits, watchUntilMs: 600 },
-      boundary: { kind: 'external_blind' },
+      // P2-2B-Pre-5k4: a stored trigger confirms only on a kernel-derived tier (blind custody fails closed).
+      boundary: imdsTierCustody(),
     }
     const e: OobCustodyEvidence = {
       family: 'oob_custody',
@@ -516,7 +518,12 @@ describe('oob_custody: oob_callback leaf over a sealed canary-carrying probe', (
     assert.ok(r.ok, JSON.stringify(r))
     const spec = effectControlled(e.probe, { kind: 'oob_callback', input: e.callback })
     assert.deepEqual(r, evaluateCausalProof(spec, s.p))
-    assert.deepEqual(r.evidence, { effect: 'oob_callback', entropyBits: 128, premises: [] })
+    assert.deepEqual(r.evidence, {
+      effect: 'oob_callback',
+      entropyBits: 128,
+      premises: [],
+      oobBoundaryTier: 'internal_imds_boundary',
+    })
   })
 
   test('TP direct_trigger: the probe itself fires the canary; clean twin with no callback rejects', () => {
@@ -892,6 +899,8 @@ const me = (who: string): Raw => ({
 describe('temporal_revocation: wire effect witness before the replay, sibling rule', () => {
   interface Order {
     readonly revoker?: string
+    /** 2B-Pre-4k3: a strict (non-self-service) `account_disable` scope over the same arms. */
+    readonly strict?: boolean
     readonly sibling?: string
     readonly deniedAfterReplay?: boolean
     /** C104a W1 broker custody: personas the host never issued (`null`: every arm unattested). */
@@ -919,11 +928,18 @@ describe('temporal_revocation: wire effect witness before the replay, sibling ru
         deniedAfter: s.arms[late ? s.arms.length - 1 : 2]!,
       },
       postRevokeReplay: probe,
-      revocationScope: {
-        kind: 'credential_revoke',
-        revocation: 'token_revoke',
-        loginRepeat: s.arms[late ? 2 : 3]!,
-      },
+      revocationScope: o.strict
+        ? {
+            kind: 'credential_revoke',
+            revocation: 'account_disable',
+            freshLoginGranted: s.arms[late ? 2 : 3]!,
+            freshLoginRejection: s.arms[late ? s.arms.length - 1 : 2]!,
+          }
+        : {
+            kind: 'credential_revoke',
+            revocation: 'token_revoke',
+            loginRepeat: s.arms[late ? 2 : 3]!,
+          },
       control,
       effect,
       premises: [],
@@ -981,8 +997,9 @@ describe('temporal_revocation: wire effect witness before the replay, sibling ru
     )
   })
 
-  test("FP keep-issuer-session: the replay is the revoking issuer's own kept session", () => {
-    const { s, e } = fixture({ revoker: 'g0' })
+  // 2B-Pre-4k3: G0 revoking itself is self-service on `logout` / `token_revoke` / `password_reset` only.
+  test("FP keep-issuer-session: the replay is the revoking issuer's own kept session (account_disable)", () => {
+    const { s, e } = fixture({ revoker: 'g0', strict: true })
     rejected(
       adaptTemporalRevocation(e, s.p),
       'causal_boundary_uncontrolled',

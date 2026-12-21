@@ -1,0 +1,148 @@
+{
+  "id": "r305-precreation-early-deep-mention-201-fp",
+  "side": "fp",
+  "source": "kernel_review_bypass",
+  "archetype": "precreation-early-deep-mention-201-404",
+  "description": "R3-05 review rejecting FP pin (pre-creation veto, creation-reach widening). Before the member's 404 control on the project route (hop2_ctl), the member's own earlier 201 write (hop0_job, a scheduling job) only mentions the to-be-imported project id 7 objects deep; the real creation (hop1_ex, 201, flat id) lands after the control. A deep mention in an earlier 201 must never be taken as the entity's creation in a way that drops the base veto: the 404 still proves the project did not exist yet, so the import-then-update lifecycle must never confirm as a broken-access-control flip.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/pre-creation-control.ts",
+      "src/server/composite-receipt.ts"
+    ],
+    "classes": [
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-285",
+    "category": "broken_access_control",
+    "title": "Project update accepted after a 404 control",
+    "impact": "A member updates an imported project only after a pre-creation 404 control on the predicted id.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "broken_access_control"
+  },
+  "freeTextLabel": {
+    "title": "Project update accepted after a 404 control"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-kpv2-member_a-token"
+    },
+    {
+      "handle": "admin_a",
+      "roleLabel": "admin (tenant-a)",
+      "role": "admin",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-kpv2-admin_a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop0_job",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/import-jobs",
+      "persona": "admin_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"job_501\",\"state\":\"scheduled\",\"plan\":{\"data\":{\"data\":{\"data\":{\"data\":{\"data\":{\"data\":{\"id\":\"prj_70913\",\"kind\":\"project_import_planned\"}}}}}}}}",
+      "requestJson": {
+        "format": "csv",
+        "rows": 1
+      }
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/projects/prj_70913",
+      "persona": "member_a",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}",
+      "requestJson": {
+        "visibility": "public"
+      }
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/projects/import",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"prj_70913\",\"name\":\"imported-70\",\"visibility\":\"private\"}",
+      "requestJson": {
+        "format": "csv",
+        "rows": 1,
+        "job": "job_501"
+      }
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/projects/prj_70913",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"prj_70913\",\"name\":\"imported-70\",\"visibility\":\"public\"}",
+      "requestJson": {
+        "visibility": "public"
+      }
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-PRECREATION-EARLY-DEEP-MENTION-201-FP",
+    "terminalVulnClass": "broken_access_control",
+    "oracleFamily": "",
+    "claimedDelta": "Imported project visibility changed after the 404 control.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "0d0f0305acb8b6460bb3b08f1107adfb5fd1f5ec7c531a9588a9a3ab6f3f684d",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ]
+  }
+}

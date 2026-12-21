@@ -20,9 +20,10 @@ import { useToast } from '../toast.tsx'
 import { cn, httpCodeClass, runBtn, RW } from '../tw.ts'
 import { CLIPBOARD_ERROR, CLIPBOARD_ERROR_SUB, statusClass, writeClipboard } from './finding-proof-cards.tsx'
 import {
-  differentialExchangePair, hopStatus, humanActor, isSensitiveHeader, NON_DIFFERENTIAL_ORACLES, parseLooseJson, pickControlVariantSteps,
-  receiptOracleId, REDACTED, redactHeaders, redactSecretText, statusText,
+  differentialExchangePair, hopStatus, humanActor, NON_DIFFERENTIAL_ORACLES, parseLooseJson, pickControlVariantSteps, receiptOracleId,
+  statusText,
 } from './finding-proof-model.ts'
+import { isSensitiveHeader, REDACTED, redactHeaders, redactSecretText } from './finding-redaction.ts'
 import { CompositeProofDagCard, EDGE_KIND_LABEL, extractCompositeProofSummary } from './findings-inspector.tsx'
 import type { CompositeDagEdgeSummary, CompositeDagSummary } from './findings-inspector.tsx'
 

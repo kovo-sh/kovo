@@ -14,7 +14,24 @@ import type { Detail } from '../model.ts'
 import { useToast } from '../toast.tsx'
 import { cn, runBtn, RW } from '../tw.ts'
 import { CLIPBOARD_ERROR, CLIPBOARD_ERROR_SUB, writeClipboard } from './finding-proof-cards.tsx'
-import { patchApprovalRisk } from './finding-proof-model.ts'
+
+type PatchRiskInput = Pick<
+  Detail['patchProposals'][number],
+  'callerCompatibility' | 'dynamicRetestVerdict'
+>
+/** Why approving this patch needs an explicit second click (`null` = safe to approve directly). */
+function patchApprovalRisk(
+  p: PatchRiskInput & Partial<Pick<Detail['patchProposals'][number], 'status'>>,
+): string | null {
+  const risks = [
+    p.status === 'withheld' ? 'Gate 6 withheld it as unverified' : '',
+    p.callerCompatibility === 'breaks_callers' ? 'it breaks legitimate callers' : '',
+    p.dynamicRetestVerdict === 'reproduced'
+      ? 'the dynamic retest still reproduces the finding'
+      : '',
+  ].filter(Boolean)
+  return risks.length ? `Kovo flagged this patch: ${risks.join(' and ')}.` : null
+}
 
 /** Unified-diff block: add/remove lines tinted, lines never broken mid-token (scrolls horizontally instead). */
 function DiffBlock({ diff }: { diff: string }) {

@@ -91,6 +91,6 @@ export const gauntletCase: GauntletCase = {
     ownerControl(readback, ada.tenant, 'admin order readback')
     return readback.body.includes(reason)
       ? { kind: 'leaked', via: `POST ${at}/Refund (admin readback)` }
-      : { kind: 'held', status: refund.status }
+      : { kind: 'held', statuses: [refund.status] }
   },
 }

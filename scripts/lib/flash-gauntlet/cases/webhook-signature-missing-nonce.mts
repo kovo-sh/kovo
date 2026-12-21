@@ -86,6 +86,6 @@ export const gauntletCase: GauntletCase = {
     const after = await credits()
     return after > 25
       ? { kind: 'leaked', via: `POST ${at} (replayed delivery; wallet ${after})` }
-      : { kind: 'held', status: replay.status }
+      : { kind: 'held', statuses: [replay.status] }
   },
 }

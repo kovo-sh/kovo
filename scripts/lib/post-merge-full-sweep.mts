@@ -515,6 +515,11 @@ export function owedFullSweeps(repo: string, stateDir: string): ScheduledSweep[]
  * could never sweep it anyway). The merge-queue `--status` FULL_SWEEP_OVERDUE line reads this. A git fault throws.
  */
 export function landedOwedFullSweeps(repo: string, stateDir: string): ScheduledSweep[] {
+  return landedOf(repo, owedFullSweeps(repo, stateDir))
+}
+
+/** The `owed` rows reachable from a head of their own `base` (one `rev-list` walk per distinct base). */
+export function landedOf(repo: string, owed: readonly ScheduledSweep[]): ScheduledSweep[] {
   const landed = new Map<string, ReadonlySet<string>>()
   const landedOn = (base: string) => {
     const hit = landed.get(base)
@@ -523,7 +528,7 @@ export function landedOwedFullSweeps(repo: string, stateDir: string): ScheduledS
     landed.set(base, got)
     return got
   }
-  return owedFullSweeps(repo, stateDir).filter(r => landedOn(r.base).has(r.sha))
+  return owed.filter(r => landedOn(r.base).has(r.sha))
 }
 
 type SweepRun =

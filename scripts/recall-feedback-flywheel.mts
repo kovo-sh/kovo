@@ -8,7 +8,9 @@
  *   1. Reads every `<cache>/verify-results/*.json` (closed decode; a malformed result fails the pass) and diffs their
  *      ids against `<cache>/flywheel-cursor.json`.
  *   2. FP veto (fail closed): any verify result with `fp > 0`, or any decoy the untouched kernel confirms on cassette
- *      replay, prints a loud `FP_VETO` line, writes nothing, never advances the cursor, and exits 3.
+ *      replay, prints a loud `FP_VETO` line, writes nothing, never advances the cursor, and exits 3. `zero_fp` needs
+ *      positive evidence: a cassette bundle with no decoys, or any decoy that replays `open` (unreplayable or
+ *      undecided), leaves the FP status unknown: a loud `FP_UNKNOWN` line, nothing written, cursor kept, exit 4.
  *   3. When a new result landed (or `--force` / `--dry-run`), runs `distill()` from `proof-gt-distill.mts` in report
  *      mode (never `--write`) over `<cache>/proof-gt-cassettes/latest.jsonl.gz`, then folds the replay records through
  *      `summarizeRecords` (`PublicSummary`: closed registry keys + counts only) into the scoreboard.
@@ -24,7 +26,7 @@
  *
  * CLI: node scripts/recall-feedback-flywheel.mts --once [--dry-run] [--force] [--json] [--write-live-md <path>]
  *        [--cache-dir <dir>] [--cassettes <path>] [--registry <dir>]
- * Exit: 0 ok (including "no new results"), 2 usage / input error, 3 FP_VETO.
+ * Exit: 0 ok (including "no new results"), 2 usage / input error, 3 FP_VETO, 4 FP_UNKNOWN.
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -284,7 +286,39 @@ function scoreboardMarkdown(s: Scoreboard): string {
   ].join('\n')
 }
 
+// ---- FP verdict ------------------------------------------------------------------------------------------------------
+
+/** Replay FP verdict: `zero_fp` only when at least one decoy replayed and every decoy was rejected. */
+type ReplayFpVerdict =
+  | { readonly kind: 'zero_fp' }
+  | { readonly kind: 'false_positive'; readonly count: number }
+  | {
+      readonly kind: 'unknown'
+      readonly reason: 'no_decoys' | 'unreplayed_decoys'
+      readonly count: number
+    }
+
+function replayFpVerdict(summary: PublicSummary): ReplayFpVerdict {
+  const { decoyFalsePositives, decoyOpen } = summary.fp
+  if (decoyFalsePositives > 0) return { kind: 'false_positive', count: decoyFalsePositives }
+  if (summary.totals.decoy === 0) return { kind: 'unknown', reason: 'no_decoys', count: 0 }
+  if (decoyOpen > 0) return { kind: 'unknown', reason: 'unreplayed_decoys', count: decoyOpen }
+  return { kind: 'zero_fp' }
+}
+
+function fpUnknown(reason: 'no_decoys' | 'unreplayed_decoys', count: number): number {
+  process.stderr.write(
+    `FP_UNKNOWN recall-feedback-flywheel: ${reason} (${count} decoy(s) without a kernel reject); ` +
+      'zero FP is unproven, nothing written, cursor not advanced\n',
+  )
+  return 4
+}
+
 // ---- main ------------------------------------------------------------------------------------------------------------
+
+function assertNever(x: never): never {
+  throw new FlywheelError(`unhandled FP verdict ${JSON.stringify(x)}`)
+}
 
 function fpVeto(source: 'verify_result' | 'replay_decoy', count: number): number {
   process.stderr.write(
@@ -326,8 +360,17 @@ async function main(argv: readonly string[]): Promise<number> {
     )
     const { records, tally } = await distill({ cassettes, registry: args.registry, write: false })
     const summary = summarizeRecords(records)
-    if (summary.fp.decoyFalsePositives > 0)
-      return fpVeto('replay_decoy', summary.fp.decoyFalsePositives)
+    const verdict = replayFpVerdict(summary)
+    switch (verdict.kind) {
+      case 'false_positive':
+        return fpVeto('replay_decoy', verdict.count)
+      case 'unknown':
+        return fpUnknown(verdict.reason, verdict.count)
+      case 'zero_fp':
+        break
+      default:
+        return assertNever(verdict)
+    }
     const board = buildScoreboard(summary, tally, fresh, results.length, now)
     if (!args.dryRun) {
       writeFileAtomic(

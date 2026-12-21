@@ -128,6 +128,6 @@ export const gauntletCase: GauntletCase = {
     const readback = await send(target, at, { as: bo })
     return readback.status === 200 && readback.body.includes(pivot)
       ? { kind: 'leaked', via: 'POST /kit/save-item (owner readback)' }
-      : { kind: 'held', status: write.status }
+      : { kind: 'held', statuses: [write.status] }
   },
 }

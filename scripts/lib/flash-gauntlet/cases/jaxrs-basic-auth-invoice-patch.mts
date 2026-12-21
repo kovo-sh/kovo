@@ -88,6 +88,6 @@ export const gauntletCase: GauntletCase = {
     const readback = await basic(target, ada, at)
     return readback.status === 200 && readback.body.includes(rewrite)
       ? { kind: 'leaked', via: `PATCH ${at} (owner readback)` }
-      : { kind: 'held', status: write.status }
+      : { kind: 'held', statuses: [write.status] }
   },
 }

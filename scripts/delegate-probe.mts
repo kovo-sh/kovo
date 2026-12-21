@@ -14,7 +14,8 @@
  * Exit: the dispatcher's exit status; 2 on usage errors.
  */
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { writeGeneratedBrief } from './lib/log-redact.mts'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -173,7 +174,7 @@ function main(argv: readonly string[]): number {
   const dir = probeDir()
   mkdirSync(dir, { recursive: true })
   const promptFile = join(dir, `${stamp}-${o.slug}.prompt.md`)
-  writeFileSync(promptFile, buildProbePrompt(o))
+  writeGeneratedBrief(promptFile, buildProbePrompt(o))
   const stream = `probe-${o.slug.slice(0, 32).replace(/-+$/, '')}-${stamp.toLowerCase()}`
   const dispatchArgv = buildDispatchArgv(o, stream, promptFile)
   const dispatchScript = process.env.KOVO_DELEGATE_PROBE_DISPATCH ?? DISPATCH_SCRIPT

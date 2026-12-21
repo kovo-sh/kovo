@@ -231,6 +231,12 @@ interface PeerWriteOpts {
   readonly roleB?: string
   readonly extra?: readonly Step[]
   readonly baseline?: boolean
+  /** Replace the default envelope baseline with this peer list read (status, body, extra response headers). */
+  readonly baselineRead?: {
+    readonly status?: number
+    readonly body: unknown
+    readonly headers?: Readonly<Record<string, string>>
+  }
   /** The object address of the anchor read, probe, afterRead and anonymous replay (default `OBJ`). */
   readonly at?: string
   /** Replace the default `401` anonymous same-object replay. */
@@ -241,9 +247,15 @@ function peerWrite(o: PeerWriteOpts = {}) {
   const at = o.at ?? OBJ
   const mint = ex('mint', 1, 'a', 'POST', LIST, { id: 4217 }, { req: `{"title":"${VC}"}` })
   const before = ex('before', 3, 'a', 'GET', at, { id: 4217, title: VC })
-  const base = o.baseline
-    ? [ex('peer_list', 5, 'b', 'GET', LIST, { items: [{ id: 9001, title: 'own' }] })]
-    : []
+  const listed = (r: NonNullable<PeerWriteOpts['baselineRead']>): TenancyCanaryExchange => {
+    const x = ex('peer_list', 5, 'b', 'GET', LIST, r.body, { status: r.status ?? 200 })
+    return { ...x, responseHeaders: { ...x.responseHeaders, ...r.headers } }
+  }
+  const base = o.baselineRead
+    ? [listed(o.baselineRead)]
+    : o.baseline
+      ? [ex('peer_list', 5, 'b', 'GET', LIST, { items: [{ id: 9001, title: 'own' }] })]
+      : []
   const extra = (o.extra ?? []).map(s => s(ex))
   const probe = ex('prb', 10, 'b', 'PUT', at, { ok: true }, { req: `{"title":"${MUT}"}` })
   const after = ex('after', 11, 'a', 'GET', at, { id: 4217, title: MUT })
@@ -301,6 +313,41 @@ test('monotone_same_object: a base-tier peer write confirms on the read denial a
     peerWrite({ role: 'member', roleB: 'editor', extra: READ_DENIAL }),
     'tenancy_canary/peer_tier_asymmetric',
   )
+})
+
+test('c60-5e1726cbbb collection_absence: a truncated or partial bare JSON array peer list is never the whole collection', () => {
+  const own = [{ id: 9001, title: 'own' }]
+  const MISSING_BASE = 'tenancy_canary/missing_attacker_baseline_control'
+  // Clean positive: a complete 200 bare array (no pager header, or an X-Total-Count equal to its length) is whole.
+  assert.equal(peerWrite({ baselineRead: { body: own } }), 'confirmed')
+  assert.equal(
+    peerWrite({ baselineRead: { body: own, headers: { 'X-Total-Count': '1' } } }),
+    'confirmed',
+  )
+  // Clean twins: each partial / truncated page keeps the pinned baseline reject (no other witness holds).
+  const partial: readonly NonNullable<PeerWriteOpts['baselineRead']>[] = [
+    { status: 206, body: own },
+    { body: own, headers: { 'Content-Range': 'items 0-9/50' } },
+    { body: own, headers: { 'X-Total-Count': '50' } },
+    { body: own, headers: { 'x-total-count': 'many' } },
+    { body: own, headers: { 'X-Total-Count': '' } },
+    { body: own, headers: { link: '</api/records?page=2>; rel="next"' } },
+  ]
+  for (const r of partial)
+    assert.equal(peerWrite({ baselineRead: r }), MISSING_BASE, JSON.stringify(r))
+  // A broker-cut capture (any case, any value) may hold the seed itself: the shared-resource scan rejects it first.
+  for (const k of ['x-kovo-truncated', 'X-Kovo-Truncated'])
+    assert.equal(
+      peerWrite({ baselineRead: { body: own, headers: { [k]: '1' } } }),
+      'tenancy_canary/shared_tenant_resource',
+    )
+  // An envelope baseline carrying a header total or a cut mark is never whole either.
+  const env = { items: own }
+  assert.equal(
+    peerWrite({ baselineRead: { body: env, headers: { 'X-Total-Count': '50' } } }),
+    MISSING_BASE,
+  )
+  assert.equal(peerWrite({ baselineRead: { status: 206, body: env } }), MISSING_BASE)
 })
 
 // ---------------------------------------------------------------------------------------------------------------

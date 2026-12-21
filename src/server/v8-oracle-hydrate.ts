@@ -43,6 +43,7 @@ export {
 } from './kernel/support/hydrate-4.ts'
 export {
   collectServerMintedEntityIds,
+  collectPossiblyMintedEntityIds,
   extractHostTargetMarkers,
   readableHostMarkers,
   hydrateV8OracleInput,

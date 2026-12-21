@@ -25,7 +25,9 @@
  *        entries unless `--allow-add-with-ticket` supplies per-entry `{ owner, ticket, expires }`.
  *      - Base-relative (`KOVO_GATE_BASE_REF`, `scripts/lib/ratchet-base-compare.ts`): the committed baseline may not
  *        add a runtime cycle, nor a `baselinedExports` key without a `ticketedAdditions` entry, relative to the base
- *        ref's baseline, so hand-appending keys in the same diff cannot circumvent the removal-only writer.
+ *        ref's baseline, so hand-appending keys in the same diff cannot circumvent the removal-only writer; a new
+ *        `keepUnwired` row, or a new / widened (later `expires`, swapped `ticket`) `ticketedAdditions` row, needs an
+ *        `Allow-unwired-ticket: <ticket>` commit trailer (`scripts/lib/unwired-ticket-gate.mts`).
  *   2c. Move-ledger alias resolution (W0-A, `scripts/path-moves.json` via `scripts/lib/path-aliases.ts`):
  *      - `baselinedExports` / `keepUnwired` / `ticketedAdditions` keys, runtime-cycle baselines, the
  *        proof-kernel cycle pin, and hard-coded entrypoint roots resolve through ledger aliases, so a
@@ -62,7 +64,7 @@ import {
 } from './lib/path-aliases.ts'
 import type { LiveShimPooling, PathMoveLedger } from './lib/path-aliases.ts'
 import { enforceBaseRatchet } from './lib/ratchet-base-compare.ts'
-import { allowedUnwiredTickets, unauthorizedTicketedAdditions } from './lib/unwired-ticket-gate.mts'
+import { allowedUnwiredTickets, unauthorizedKeepUnwiredAdditions, unauthorizedTicketedAdditions } from './lib/unwired-ticket-gate.mts'
 import { createUnwiredParser, type ParsedFileInfo, toRelPosix } from './lib/unwired-parse-cache.ts'
 import { computeLiveProdUsed } from './lib/unwired-prod-use.ts'
 import { shrinkOnlyAllowedCycles } from './lib/unwired-cycle-baseline.ts'
@@ -794,7 +796,8 @@ export type NewTicketGate =
 /**
  * Base-relative ratchet comparator: runtime cycles the candidate allows beyond the base, baselined exports it
  * adds (ledger-aliased) without a `ticketedAdditions` entry (the only sanctioned way to admit a new unwired export),
- * and `ticketedAdditions` rows new over base that `ticketGate` does not authorize (shrink-only by default).
+ * and `ticketedAdditions` rows new over (or widening) base plus `keepUnwired` rows new over base that `ticketGate`
+ * does not authorize (both shrink-only by default).
  */
 export function raisedUnwiredBaseline(
   base: UnwiredBaseline,
@@ -807,14 +810,16 @@ export function raisedUnwiredBaseline(
   const baseCycles = new Set(base.allowedCycles.map(canon))
   const baseExports = new Set(base.baselinedExports)
   const ticketed = new Set((candidate.ticketedAdditions ?? []).map(ta => ta.key))
-  const baseTicketed = new Set((base.ticketedAdditions ?? []).map(ta => ta.key))
+  const baseTicketed = new Map((base.ticketedAdditions ?? []).map(ta => [ta.key, ta] as const))
+  const baseTicketedRow = (k: string) =>
+    [k, ...(ledger.moves.length ? expandKeyAliases(k, ledger) : [])].map(a => baseTicketed.get(a)).find(Boolean)
+  const baseKeep = new Set(base.keepUnwired.map(e => e.key))
   const newTickets = ticketGate.kind === 'cli-override'
     ? []
-    : unauthorizedTicketedAdditions(
-      candidate.ticketedAdditions ?? [],
-      k => hasAliasedKey(baseTicketed, k, ledger),
-      ticketGate.allowed,
-    )
+    : [
+      ...unauthorizedTicketedAdditions(candidate.ticketedAdditions ?? [], baseTicketedRow, ticketGate.allowed),
+      ...unauthorizedKeepUnwiredAdditions(candidate.keepUnwired, k => hasAliasedKey(baseKeep, k, ledger), ticketGate.allowed),
+    ]
   return [
     ...candidate.allowedCycles.filter(c => !baseCycles.has(canon(c))).map(c => `allowedCycles + ${c}`),
     ...candidate.baselinedExports

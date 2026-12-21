@@ -126,6 +126,8 @@ const patchNote = (who: string | null, status: number, code = MINT): Spec => ({
 
 interface Twin {
   readonly revoker?: string
+  /** 2B-Pre-4k3: a strict `account_disable` scope (G0 may revoke itself only on a self-service kind). */
+  readonly strict?: boolean
   readonly relogin?: string
   readonly replay?: 'write' | 'read'
   /** C104a W1: `false` seals every exchange unattested (no broker wire-auth custody). */
@@ -167,11 +169,18 @@ function round(t: Twin = {}) {
     servedBefore: at(2),
     deniedAfter: at(4),
     anonControl: at(6),
-    revocationScope: {
-      kind: 'credential_revoke',
-      revocation: 'token_revoke',
-      loginRepeat: at(5).exchangeId,
-    },
+    revocationScope: t.strict
+      ? {
+          kind: 'credential_revoke',
+          revocation: 'account_disable',
+          freshLoginGranted: at(5).exchangeId,
+          freshLoginRejection: at(4).exchangeId,
+        }
+      : {
+          kind: 'credential_revoke',
+          revocation: 'token_revoke',
+          loginRepeat: at(5).exchangeId,
+        },
     postRevokeReplay: at(8),
   }
   return {
@@ -210,8 +219,8 @@ describe('prove-causal-temporal-producer', () => {
     assert.equal(r.verdict.reason, 'causal_proof_confirmed')
   })
 
-  test("clean twin: the replay is the revoking issuer's own kept session (kernel refuses)", () => {
-    const r = kernel.evaluateCausalProof(armed({ revoker: 'g0' }))
+  test("clean twin: the replay is the revoking issuer's own kept session on account_disable (kernel refuses)", () => {
+    const r = kernel.evaluateCausalProof(armed({ revoker: 'g0', strict: true }))
     assert.equal(r.ok, false, JSON.stringify(r))
     assert.ok(!r.ok)
     assert.equal(r.rejectCode, 'causal_boundary_uncontrolled')

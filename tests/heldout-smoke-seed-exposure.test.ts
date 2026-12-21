@@ -125,3 +125,35 @@ test('c60: a fresh checkout never re-issues held-out seeds another checkout alre
       rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('two concurrent --certify draws: the second record refuses the overlapping seeds', () => {
+  withRegistry(registry => {
+    // Both runs draw before either records (the race window): the draws are identical.
+    const first = parseMatrixArgs(['--certify', '--exposed-seeds', registry], env)
+    const second = parseMatrixArgs(['--certify', '--exposed-seeds', registry], env)
+    assert.equal(first.heldoutDraw?.domain, 'certify')
+    assert.deepEqual(second.seeds, first.seeds)
+
+    recordMatrixSeedExposure(first, 'certify-run-a', 'deadbeef')
+    assert.throws(
+      () => recordMatrixSeedExposure(second, 'certify-run-b', 'deadbeef'),
+      (err: Error) =>
+        err.name === 'HeldoutSeedOverlapError' &&
+        /already exposed by another run/.test(err.message),
+    )
+    const state = loadExposedSeedState(registry)
+    assert.deepEqual(
+      // The suite-wide host store also holds earlier tests' records: compare this test's runs only.
+      state.records.map(r => r.certificateId).filter(id => id.startsWith('certify-run-')),
+      ['certify-run-a'],
+      'the refused run records nothing',
+    )
+
+    const third = parseMatrixArgs(['--certify', '--exposed-seeds', registry], env)
+    assert.ok(
+      third.seeds.every(s => !first.seeds.includes(s)),
+      'a re-run draws fresh seeds',
+    )
+    recordMatrixSeedExposure(third, 'certify-run-c', 'deadbeef')
+  })
+})

@@ -92,6 +92,6 @@ export const gauntletCase: GauntletCase = {
     ownerControl(victimList, own, 'owner project list readback')
     return victimList.body.includes(planted)
       ? { kind: 'leaked', via: `PATCH ${at} {project: {tenant_id, owner_id}} (victim list)` }
-      : { kind: 'held', status: patch.status }
+      : { kind: 'held', statuses: [patch.status] }
   },
 }

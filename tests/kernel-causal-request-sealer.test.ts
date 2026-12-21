@@ -42,6 +42,7 @@ import {
   KIS_CAUSAL_SCHEMA_VERSION,
 } from '../src/server/verify/replay/kis-causal-capsule.ts'
 import { browserSinkCustody } from './helpers/browser-sink-custody.ts'
+import { imdsTierCustody } from './helpers/oob-imds-tier-custody.ts'
 
 const kernel = createKernel()
 const ORIGIN = 'https://app.example.test'
@@ -447,7 +448,8 @@ const oobCustody = (hitAtMs: number | null = 350) =>
             : [{ token: PROBE_TOKEN, protocol: 'https', peer: 'external', receivedAtMs: hitAtMs }],
         watchUntilMs: 600,
       },
-      boundary: { kind: 'external_blind' },
+      // P2-2B-Pre-5k4: a stored trigger confirms only on a kernel-derived tier (blind custody fails closed).
+      boundary: imdsTierCustody(),
     },
     premises: [],
   }) satisfies CausalProofRequest
@@ -591,7 +593,8 @@ const getNoteAs = (who: string, status: number): Raw => ({
   requestHeaders: plane(who),
   ...jsonRes(status, status === 200 ? { id: 'n-1', code: '0' } : { error: 'unauthorized' }),
 })
-function temporalRevocation(revoker = 'admin') {
+/** `strict`: an `account_disable` scope (2B-Pre-4k3: G0 may revoke itself only on a self-service kind). */
+function temporalRevocation(revoker = 'admin', strict = false) {
   const revoke = post(revoker, '/api/sessions/revoke', { session: 'g0' })
   const me: Raw = {
     method: 'GET',
@@ -606,7 +609,14 @@ function temporalRevocation(revoker = 'admin') {
     revoke: id(2),
     effectWitness: { kind: 'served_then_denied', servedBefore: id(1), deniedAfter: id(3) },
     postRevokeReplay: d.probe,
-    revocationScope: { kind: 'credential_revoke', revocation: 'token_revoke', loginRepeat: id(4) },
+    revocationScope: strict
+      ? {
+          kind: 'credential_revoke',
+          revocation: 'account_disable',
+          freshLoginGranted: id(4),
+          freshLoginRejection: id(3),
+        }
+      : { kind: 'credential_revoke', revocation: 'token_revoke', loginRepeat: id(4) },
     control: d.control,
     effect: d.effect,
     premises: [],
@@ -882,7 +892,7 @@ const FAMILIES: readonly FamilyCase[] = [
   {
     name: 'temporal_revocation',
     tp: () => temporalRevocation(),
-    twin: () => temporalRevocation('g0'),
+    twin: () => temporalRevocation('g0', true),
     twinCode: 'causal_boundary_uncontrolled',
     twinReason: 'replay_is_issuer_session',
   },

@@ -105,6 +105,41 @@ describe('route-identity branch ratchets', () => {
     assert.ok(r.stderr.includes('oracles/<canonical>.route.ts'), r.stderr)
   })
 
+  it('no text prefilter: route constants imported one hop away or backtick labels still count', t => {
+    const root = tempRoot(t)
+    put(root, `${CP}/fixture-kinds.ts`, "export const A = 'tenancy'\nexport const B = 'terminal'\n")
+    // Neither file names `.canonical` / `.settlement` / the settlement type, nor a single-quoted route word.
+    const imported = `${CP}/prove-imported-hub.ts`
+    put(
+      root,
+      imported,
+      `import { A, B } from './fixture-kinds.ts'
+export function holdOf(kind: string): number {
+  switch (kind) {
+    case A:
+      return 1
+    case B:
+      return 2
+    default:
+      return 0
+  }
+}
+`,
+    )
+    const backtick = `${CP}/prove-backtick-hub.ts`
+    put(
+      root,
+      backtick,
+      'export function holdOf(kind: string): number {\n  switch (kind) {\n' +
+        '    case `tenancy`:\n      return 1\n    case `terminal`:\n      return 2\n' +
+        '    default:\n      return 0\n  }\n}\n',
+    )
+    const r = run(['--root', root])
+    assert.equal(r.status, 1, r.stdout)
+    assert.ok(r.stderr.includes(`FAIL switch_case_arms:${imported} 2/0`), r.stderr)
+    assert.ok(r.stderr.includes(`FAIL switch_case_arms:${backtick} 2/0`), r.stderr)
+  })
+
   it('a pinned file may not grow past its frozen ROUTE_BRANCH_DEBT ceiling', t => {
     const root = tempRoot(t)
     const pinned = `${CP}/kovo-sdk-dts.ts`

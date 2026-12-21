@@ -38,6 +38,7 @@ import {
 import type { ProveOobCallback } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { withPeerSelfSuccess } from './helpers/peer-forgery-plane.ts'
 import { browserSinkCustody } from './helpers/browser-sink-custody.ts'
+import { imdsTierCustody } from './helpers/oob-imds-tier-custody.ts'
 
 const RUN = 'run-c100-canary-128b'
 const HEX_DIGITS = TYPED_STATE_DELTA_ENTROPY_BAR_BITS / 4
@@ -276,7 +277,8 @@ function webhookRound(addressClass: OobCausalHostRound['addressClass']): OobCaus
     callbacks: [attested(probe, 450)],
     watchUntilMs: 900,
     addressClass,
-    boundary: { kind: 'external_blind' },
+    // P2-2B-Pre-5k4: a stored trigger confirms only on a kernel-derived tier (blind custody fails closed).
+    boundary: imdsTierCustody(RUN),
   })
 }
 

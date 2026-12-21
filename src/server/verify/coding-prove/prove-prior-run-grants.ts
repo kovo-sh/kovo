@@ -33,7 +33,6 @@ import {
   originQuiesceReject,
   type OriginQuiesceProof,
 } from '../../kernel/support/tenancy-window-soundness.ts'
-import type { OperationStamp } from '../../protocol/operation-stamp.ts'
 import { assertNever } from '../../run-status.ts'
 import {
   evidenceStatePlane,
@@ -42,6 +41,7 @@ import {
   statePlaneDomainOrigins,
 } from './prove-state-plane-domain.ts'
 import { recordedExchangeOfFact } from './support/host-tenancy-helpers.ts'
+import { isWireAttestedGraphqlRead } from './graphql-read-wire-attestation.ts'
 import type { RecordedRequestExchange } from '../../core/ports/recorded-exchange.ts'
 import { priorRunGrantCandidates } from '../inline/live-tenancy-prior-grants.ts'
 import { queryPairsOf, queryRecordOf } from './prove-exchange-views.ts'
@@ -387,13 +387,33 @@ export const judgedQuiesceSpan = (judged: readonly RecordedProveExchange[]): Pro
  */
 /**
  * Non-mutating hop: a replay-safe verb, or a `POST` the host Operation IR stamp decodes as GraphQL whose every
- * executed operation is a `query`. Fails closed: an unparseable body, a mutation / subscription, an unselected
- * multi-operation document, a mixed or overflowing batch, or any non-GraphQL `POST` stays mutating.
+ * executed operation is a `query` AND whose recorded response attests the GraphQL protocol
+ * ({@link isWireAttestedGraphqlRead}): the body shape alone never qualifies (c60: a REST `POST` carrying a
+ * `query { ... }` string is a write). Fails closed: an unparseable body, a mutation / subscription, an unselected
+ * multi-operation document, a mixed or overflowing batch, an unrecorded or non-GraphQL response, or any
+ * non-GraphQL `POST` stays mutating.
  */
-export function isNonMutatingHop(method: string, op: OperationStamp): boolean {
+export function isNonMutatingHop(f: NonMutatingHopFact): boolean {
+  const op = f.operation
   if (op.safeRead) return true
-  return method.toUpperCase() === 'POST' && op.transport === 'graphql' && op.isReadOperation
+  return (
+    f.method.toUpperCase() === 'POST' &&
+    op.transport === 'graphql' &&
+    op.isReadOperation &&
+    isWireAttestedGraphqlRead(f)
+  )
 }
+
+type NonMutatingHopFact = Pick<
+  HostExchangeFact,
+  | 'origin'
+  | 'method'
+  | 'pathAndQuery'
+  | 'requestHeaders'
+  | 'rawRequestBody'
+  | 'rawResponseBody'
+  | 'operation'
+>
 
 export function proveOriginQuiesceWindow(
   evidence: ProveEvidenceBinding,
@@ -431,7 +451,7 @@ export function proveOriginQuiesceWindow(
   let ownMutatingExchanges = 0
   let foreignMutationsInWindow = 0
   for (const f of evidence.factLog.orderedExchanges()) {
-    if (!inDomain(f.origin) || isNonMutatingHop(f.method, f.operation)) continue
+    if (!inDomain(f.origin) || isNonMutatingHop(f)) continue
     if (f.seq < anchor.seq) epochStart += 1
     else if (own.has(f.exchangeId)) ownMutatingExchanges += f.seq <= end.seq ? 1 : 0
     else if (dispatches.dispatchedAfterSeq(f) < end.seq) foreignMutationsInWindow += 1

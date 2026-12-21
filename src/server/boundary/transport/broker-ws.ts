@@ -26,7 +26,7 @@ import type {
   WsResultCredentialCustody,
 } from './broker-ws-plane1-custody.ts'
 import type { StreamCaptureStop } from '../../core/http/stream-horizon.ts'
-import { wsScriptStop } from './broker-ws-frame-horizon.ts'
+import { type WsReaderStop, wsScriptStop } from './broker-ws-frame-horizon.ts'
 import { wsRedactionSecrets } from './broker-ws-redaction.ts'
 import { BrokerWsSession, type WsLiveHooks, type WsMutationGate } from './broker-ws-session.ts'
 import { BrokerDenied, normalizeHeaders, type PublicAddress } from './broker-types.ts'
@@ -257,14 +257,14 @@ function budgetFailure(
  * server's `connection_ack`), then read up to `maxFrames` complete messages. The caller `timeoutMs` bounds the
  * exchange; once every sent message has drawn a reply it settles after `STREAM_CAPTURE_BUDGETS.ws.replyQuietMs` of server silence.
  * Planned frames carry no host-minted correlation nonce, so each keeps its origin mutation window open until close.
- * Returns the error message, or `null` when it stopped reading (the caller's {@link wsScriptStop} says whether as a cut).
+ * Returns the error message, or which bound ended its last wait (the caller's {@link wsScriptStop} says whether as a cut).
  */
 async function runRawWsScript(
   session: BrokerWsSession,
   options: Parameters<WebsocketTransport>[3],
   endsAt: number,
   signal: AbortSignal,
-): Promise<string | null> {
+): Promise<{ readonly kind: 'error'; readonly message: string } | WsReaderStop> {
   const log = session.log
   let sent = 0
   let received = 0
@@ -284,17 +284,21 @@ async function runRawWsScript(
   const [first, ...rest] = script
   const opensWithInit = typeof first === 'string' && graphqlWsFrameType(first) === 'connection_init'
   let held = opensWithInit ? rest : []
+  const failed = (message: string) => ({ kind: 'error', message }) as const
   const openFailure = await sendAll(held.length > 0 && first !== undefined ? [first] : script)
-  if (openFailure) return openFailure
+  if (openFailure) return failed(openFailure)
   while (received < options.maxFrames) {
     const remaining = endsAt - Date.now()
-    if (remaining <= 0 || signal.aborted) return null
-    const settling = held.length === 0 && received >= sent
-    const outcome = await session.recv(
-      settling ? Math.min(remaining, WS_BUDGETS.replyQuietMs) : remaining,
-    )
-    if (outcome.kind === 'idle') return session.socketError?.message ?? null
-    if (outcome.kind === 'budget_exhausted') return budgetFailure(log, outcome.exhausted)
+    if (remaining <= 0 || signal.aborted) return { kind: 'deadline' }
+    // A full quiet window fits inside the deadline only when it is shorter than what remains; otherwise the deadline
+    // bounds this wait and an idle return is a deadline stop (never re-read from the clock: timers can fire early).
+    const quietBound = held.length === 0 && received >= sent && WS_BUDGETS.replyQuietMs < remaining
+    const outcome = await session.recv(quietBound ? WS_BUDGETS.replyQuietMs : remaining)
+    if (outcome.kind === 'idle') {
+      if (session.socketError) return failed(session.socketError.message)
+      return quietBound ? { kind: 'full_quiet_window' } : { kind: 'deadline' }
+    }
+    if (outcome.kind === 'budget_exhausted') return failed(budgetFailure(log, outcome.exhausted))
     const message = outcome.message
     received += 1
     if (
@@ -305,10 +309,10 @@ async function runRawWsScript(
       const queued = held
       held = []
       const sendFailure = await sendAll(queued)
-      if (sendFailure) return sendFailure
+      if (sendFailure) return failed(sendFailure)
     }
   }
-  return null
+  return { kind: 'frame_budget' }
 }
 
 /**
@@ -356,8 +360,9 @@ export const defaultWsTransport: WebsocketTransport = async (url, address, signa
   let stop: StreamCaptureStop = 'eof' // WC-W1-A: every non-`eof` stop (frame budget, deadline) is a cut
   try {
     if (handshake.accepted) {
-      error = await runRawWsScript(session, options, endsAt, signal)
-      if (error === null) stop = await wsScriptStop(session, options.maxFrames, endsAt, signal)
+      const end = await runRawWsScript(session, options, endsAt, signal)
+      if (end.kind === 'error') error = end.message
+      else stop = await wsScriptStop(session, end, endsAt, signal)
     } else if (handshake.status === 101)
       error = 'Invalid Sec-WebSocket-Accept header during handshake.'
   } catch (err) {

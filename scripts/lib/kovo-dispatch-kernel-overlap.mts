@@ -250,7 +250,7 @@ export function preReviewKernelGuard(
  * process under the `kernel-fast-guard` post-job lock. No readable verdict is a `fault` (the guard is inconclusive and
  * R3-05 still runs: the guard can only abort a review early, never stand in for one).
  */
-function kernelFastGuardPlaced(
+export function kernelFastGuardPlaced(
   wt: string,
   env: Env,
   scheduler: SchedulerSpawn,

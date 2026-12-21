@@ -4,18 +4,10 @@
  */
 import type { ParamLocation } from '../../../domain.ts'
 import { type BodyParamLocation, bodyParamLocationOfMediaType } from '../../core/http/body-media-location.ts'
+import { isHttpOperationMethodKey } from '../../core/http/openapi-document.ts'
 // Structural spec test lives in core so remediation can share it without a discovery/graph import.
 export { isOpenApiDocument } from '../../core/http/openapi-document.ts'
 
-const HTTP_METHODS: Readonly<Record<string, true>> = {
-  GET: true,
-  POST: true,
-  PUT: true,
-  PATCH: true,
-  DELETE: true,
-  HEAD: true,
-  OPTIONS: true,
-}
 const MAX_BODY_KEYS_PER_OP = 10
 
 function cleanToken(value: string, max: number): string {
@@ -229,13 +221,14 @@ export function declaredSpecDocumentOperations(root: Record<string, unknown>): D
   const out: DeclaredSpecDocumentOperation[] = []
   const { basePrefix } = resolveOpenApiServerMount(root)
   for (const [rawPath, rawItem] of Object.entries(asRecord(root.paths) ?? {})) {
-    const pathItem = asRecord(rawItem)
+    // A Path Item may be a local `$ref` (OpenAPI 3.1 `components/pathItems`): read the operations it points at.
+    const pathItem = resolveRef(root, rawItem)
     if (!isDeclaredRoutePathKey(rawPath) || !pathItem) continue
     const routePath = joinOpenApiBasePrefix(basePrefix, rawPath)
     for (const [rawMethod, rawOp] of Object.entries(pathItem)) {
       const method = rawMethod.toUpperCase()
       const op = asRecord(rawOp)
-      if (!Object.hasOwn(HTTP_METHODS, method) || !op) continue
+      if (!isHttpOperationMethodKey(rawMethod.toLowerCase()) || !op) continue
       const params: DeclaredSpecParam[] = []
       for (const list of [pathItem.parameters, op.parameters]) {
         for (const item of Array.isArray(list) ? list : []) {

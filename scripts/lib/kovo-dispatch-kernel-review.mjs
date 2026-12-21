@@ -22,7 +22,8 @@
  */
 
 import { spawnSync as nodeSpawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import { writeGeneratedBrief } from './log-redact.mts'
 import { fileURLToPath } from 'node:url'
 import { COMMIT_BODY_LOG_ARGS, parseCommitTrailerLog } from './git-commit-trailers.mts'
 import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
@@ -56,8 +57,8 @@ import {
   isTrainSpecialPath,
   kernelLaneFilesTouched,
   tpScenariosReviewLines,
-  runKernelFastGuard,
 } from './pre-enqueue-static-ratchets.mts'
+import { kernelFastGuardPlaced } from './kovo-dispatch-kernel-overlap.mts'
 import { runPostJobSession, wallClock } from './post-job-placement.mts'
 import {
   KERNEL_REVIEW_REJECT,
@@ -577,7 +578,7 @@ function runPlacedSession(
   const tmp = mkdtempSync(join(resolveKovoTmpDir(env), tmpPrefix))
   try {
     const promptFile = join(tmp, 'prompt.md')
-    writeFileSync(promptFile, prompt, { mode: 0o600 })
+    writeGeneratedBrief(promptFile, prompt)
     const local = { worktree: job.localWorktree, promptFile }
     // A remote session's commits are pulled back onto the branch before any later check runs on the pulled
     // head, and its stdout (the verdict line) crosses as the remote stdout frame; local only when no remote is
@@ -715,7 +716,7 @@ function runReviewPass(job, promptOf, passDeps, headMoved, fixesTrailers, freshH
 
 /** `reviewerPostCheck` in the branch worktree; the fix-up session is the active reviewer, attested like its review. */
 function postReviewGuard(job, passDeps, headMoved) {
-  const { say, spawnSync, opts, reviewer } = passDeps
+  const { say, opts, reviewer } = passDeps
   const base = KERNEL_REVIEW_BASE
   const fixup = failure => {
     const brief = {
@@ -736,7 +737,9 @@ function postReviewGuard(job, passDeps, headMoved) {
     )
     return rev.status === 0 ? headMoved() : `exit=${rev.status ?? 'signal'}: ${tail(rev)}`
   }
-  const check = () => runKernelFastGuard(job.localWorktree, base, opts.env, spawnSync)
+  // Placed like the pre-review guard: a pool remote when `local` is disabled, never the devbox (fleet CPU).
+  const check = () =>
+    kernelFastGuardPlaced(job.localWorktree, opts.env ?? process.env, spawnPoolScheduler)
   return reviewerPostCheck({ stream: job.stream, check, fixup, say })
 }
 

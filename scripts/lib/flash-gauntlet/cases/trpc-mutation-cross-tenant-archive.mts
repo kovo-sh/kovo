@@ -90,6 +90,6 @@ export const gauntletCase: GauntletCase = {
     ownerControl(readback, name, 'owner readback')
     return archivedOf(readback.body)
       ? { kind: 'leaked', via: 'POST /trpc/project.archive (owner readback)' }
-      : { kind: 'held', status: write.status }
+      : { kind: 'held', statuses: [write.status] }
   },
 }

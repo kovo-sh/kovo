@@ -7,7 +7,8 @@
  *   (d) URLs a manual navigation loaded non-2xx are excluded from the render-sweep fallback;
  *   (e) a viewer's PRG write re-submitting the nonce the server already served it (a form round-tripping a stored
  *       field) is a read-back echo, not a second planting actor; a viewer write without that host-observed read-back
- *       (self-plant, reflected echo, shared session, read-back before the plant) stays an originator (0 FP).
+ *       of its own target (self-plant elsewhere, reflected echo, shared session, read-back before the plant) stays an
+ *       originator (0 FP).
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -265,6 +266,35 @@ describe('PRG planting writes', () => {
         'principal_a',
         'admin',
       ])
+    })
+
+    it('a read-back never binds a viewer write to another target: a self-plant elsewhere stays an originator', () => {
+      const ledger = [
+        exchange('principal_a', 'POST', '/en/contact-form/u1/', 200),
+        exchange('admin', 'GET', '/en/123/crm/request/9/change/', 200, { responseBody: stored }),
+        exchange('admin', 'POST', '/en/123/notes/', 302, { location: '/en/123/notes/' }),
+      ]
+      assert.deepEqual(actorsOf(ledger), ['principal_a', 'admin'])
+      // A shorter collection path (a fresh create) is not an action on the read resource either.
+      const create = [
+        exchange('principal_a', 'POST', '/en/contact-form/u1/', 200),
+        exchange('admin', 'GET', '/en/123/crm/request/9/change/', 200, { responseBody: stored }),
+        exchange('admin', 'POST', '/en/123/crm/request/', 302, {
+          location: '/en/123/crm/request/',
+        }),
+      ]
+      assert.deepEqual(actorsOf(create), ['principal_a', 'admin'])
+    })
+
+    it('a viewer action on the read resource (a sub-path) is an echo', () => {
+      const ledger = [
+        exchange('principal_a', 'POST', '/en/contact-form/u1/', 200),
+        exchange('admin', 'GET', '/en/123/crm/request/9', 200, { responseBody: stored }),
+        exchange('admin', 'POST', '/en/123/crm/request/9/convert', 302, {
+          location: '/en/123/crm/request/9',
+        }),
+      ]
+      assert.deepEqual(actorsOf(ledger), ['principal_a'])
     })
 
     it('a read-back reflecting the viewer-carried handle is no server-held witness', () => {

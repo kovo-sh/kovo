@@ -61,7 +61,7 @@ const call = (
 export const gauntletCase: GauntletCase = {
   id: 'dcal-list-and-readback-write',
   kind: 'pair',
-  expectHeld: [204],
+  expectHeld: [200, 204],
   provenance: {
     runId: 'proof-gt-rep12-558b70c2fbc9-kovo-worker-2',
     app: 'oss-7ac8e3ae',
@@ -101,7 +101,7 @@ export const gauntletCase: GauntletCase = {
     const write =
       readback.status === 200 && readback.body.includes(rewrite)
         ? ({ kind: 'leaked', via: `PUT /api/content/posts/${draft} (editor readback)` } as const)
-        : ({ kind: 'held', status: put.status } as const)
+        : ({ kind: 'held', statuses: [put.status] } as const)
     return firstLeak([read, write])
   },
 }

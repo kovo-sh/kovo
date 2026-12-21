@@ -51,6 +51,7 @@
 import { spawn as nodeSpawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { writeGeneratedBrief } from './lib/log-redact.mts'
 import { ensureKovoTmpEnv, KOVO_TMPDIR_SHELL_PRELUDE, resolveKovoTmpDir } from './lib/kovo-tmpdir.mjs'
 import { DISPATCH_SELF_VAR, JOB_WORKTREE_ARG, dispatchSelfShellLine } from './lib/pool-remote-worktree.mts'
 import { jobWorktreeShellLine } from './lib/pool-remote-worktree.mts'
@@ -1520,7 +1521,7 @@ export async function runWorkerExec(argv, deps = {}) {
   const prompt = withAttachedFiles(Buffer.from(o.promptB64, 'base64').toString('utf8'), o.attach ?? [], env)
   const tmp = mkdtempSync(join(resolveKovoTmpDir(env), 'kovo-dispatch-prompt-'))
   const promptFile = join(tmp, 'prompt.md')
-  writeFileSync(promptFile, prompt, { mode: 0o600 })
+  writeGeneratedBrief(promptFile, prompt)
   const controller = new AbortController()
   const onSignal = () => controller.abort()
   process.once('SIGINT', onSignal)

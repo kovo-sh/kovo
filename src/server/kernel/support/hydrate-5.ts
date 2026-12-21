@@ -100,6 +100,7 @@ import {
   type StatePairOutcome,
   extractCanonicalEntityTokens,
   assertNeverReflection,
+  collectReflectedRequestTokens,
   collectUrlParamTokens,
   reflectedRequestTokensOf,
 } from './hydrate-4.ts'
@@ -116,7 +117,14 @@ export { collectUrlParamTokens }
 const clockStrictlyBefore = (a: ClockArm, b: ClockArm): boolean =>
   legacyClockBefore(a, b) && !legacyClockBefore(b, a)
 
-export const collectServerMintedEntityIds = (entries: Iterable<HEntry>): ReadonlySet<string> => {
+/**
+ * R3-05 polarity split for an unreadable request (no complete anti-reflection set):
+ * - `credit` (a minted id supports a verdict): a response id may be a client echo, so it mints nothing.
+ * - `reject` (a minted id rejects, e.g. same-principal create flows): only its URL path is reflected, so every
+ *   unechoed response id may be server-minted. Both folds move an unreadable request toward REJECT.
+ */
+type MintFold = 'credit' | 'reject'
+const collectMintedEntityIds = (entries: Iterable<HEntry>, fold: MintFold): ReadonlySet<string> => {
   const out = new Set<string>()
   const walk = (n: unknown, d: number, refl: ReadonlySet<string>): void => {
     if (d > 4 || !n || typeof n !== 'object' || out.size > 512) return
@@ -138,9 +146,11 @@ export const collectServerMintedEntityIds = (entries: Iterable<HEntry>): Readonl
     const rr = reflectedRequestTokensOf(e),
       refl = new Set<string>(rawPath.split('/').flatMap(s => (s ? [cleanPathSeg(s)] : [])))
     switch (rr.kind) {
-      // R3-05 (c60): no complete anti-reflection set, so a response id may be a client echo; it mints nothing.
       case 'unreadable':
-        continue
+        if (fold === 'credit') continue
+        if (fold !== 'reject') return assertNeverReflection(fold)
+        for (const t of collectReflectedRequestTokens(rawUrl, [])) refl.add(t)
+        break
       case 'complete':
         for (const t of rr.tokens) refl.add(t)
         break
@@ -151,6 +161,12 @@ export const collectServerMintedEntityIds = (entries: Iterable<HEntry>): Readonl
   }
   return out
 }
+/** Server-minted ids as verdict credit: an unreadable request mints nothing. */
+export const collectServerMintedEntityIds = (entries: Iterable<HEntry>): ReadonlySet<string> =>
+  collectMintedEntityIds(entries, 'credit')
+/** Possibly server-minted ids as a rejection reason: an unreadable request reflects only its URL path. */
+export const collectPossiblyMintedEntityIds = (entries: Iterable<HEntry>): ReadonlySet<string> =>
+  collectMintedEntityIds(entries, 'reject')
 /** QA-7D9F4030B `Unreadable | Markers`: an unreadable request is never an empty "no tenant" set (fold per polarity). */
 export type HostTargetMarkers =
   | { readonly kind: 'unreadable'; readonly pathMarkers: ReadonlySet<string> }

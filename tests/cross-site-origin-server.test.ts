@@ -5,13 +5,20 @@
 import assert from 'node:assert/strict'
 import { connect } from 'node:net'
 import { describe, test } from 'node:test'
-import { openCrossSiteOriginServer } from '../src/server/boundary/browser/cross-site-origin-server.ts'
+import {
+  openCrossSiteOriginServer,
+  wrapCrossSiteLivePage,
+} from '../src/server/boundary/browser/cross-site-origin-server.ts'
 import {
   crossSiteCanaryHandler,
   mintCrossSiteVirtualHost,
   openCrossSiteOrigin,
 } from '../src/server/boundary/browser/cross-site-proxy.ts'
+import type { PlaywrightLivePage } from '../src/server/boundary/browser/launch.ts'
+import { LiveFailureLatch } from '../src/server/boundary/browser/scoped-browser-live-locator.ts'
 import type { EgressLoopbackProxy } from '../src/server/boundary/egress/gateway-types.ts'
+import type { Grant } from '../src/server/boundary/transport/broker.ts'
+import type { NamedSecret } from '../src/server/redact.ts'
 
 const TARGET = new URL('http://app-a.test:8080/')
 const NO_EXTRA = new Map()
@@ -146,5 +153,83 @@ describe('cross-site virtual origin: one primitive, parameterized handler', () =
       ),
       /cross_site_virtual_host_invalid/,
     )
+  })
+})
+
+describe('cross-site live page scrub: custody union read at scrub time', () => {
+  const ORIGIN = 'http://kovo-xs-0123456789abcdef.invalid'
+  /** A minimal Playwright page stub: only the members the wrap and `url()` / `content()` touch. */
+  function stubPage(state: { href: string; html: string }): PlaywrightLivePage {
+    return {
+      on: () => undefined,
+      url: () => state.href,
+      content: async () => state.html,
+      isClosed: () => false,
+    } as unknown as PlaywrightLivePage
+  }
+  function wrap(page: PlaywrightLivePage, grant: Grant, registered: () => readonly NamedSecret[]) {
+    return wrapCrossSiteLivePage({
+      page,
+      root: true,
+      crossSiteOrigin: ORIGIN,
+      grant,
+      onPopup: async () => undefined,
+      closeRoot: async () => undefined,
+      observers: new WeakMap(),
+      latch: new LiveFailureLatch(),
+      click: async () => undefined,
+      onInput: () => undefined,
+      registeredSecrets: registered,
+    })
+  }
+  const grantWith = (secrets: NamedSecret[]): Grant => ({
+    secrets,
+    canRead: () => false,
+    audit: () => undefined,
+  })
+
+  test('grant.secrets are scrubbed from content() and url()', async () => {
+    const grantSecret = 'grant-secret-value-7f3a91c2'
+    const page = stubPage({
+      href: `${ORIGIN}/cb?code=${grantSecret}`,
+      html: `<p>value ${grantSecret}</p>`,
+    })
+    const scoped = wrap(
+      page,
+      grantWith([{ value: grantSecret, placeholder: '[redacted:grant]' }]),
+      () => [],
+    )
+    const html = await scoped.content()
+    assert.ok(!html.includes(grantSecret), html)
+    assert.match(html, /\[redacted:grant\]/)
+    assert.ok(!scoped.url().includes(grantSecret))
+  })
+
+  test('secrets registered on the grant or broker AFTER the wrap are scrubbed on later reads', async () => {
+    const adopted = 'adopted-jar-cookie-5b8e2d40'
+    const csrf = 'csrf-slot-token-9c1f6a73'
+    const state = { href: `${ORIGIN}/`, html: `<p>${adopted}</p><input value="${csrf}">` }
+    const grantSecrets: NamedSecret[] = []
+    const registered: NamedSecret[] = []
+    const scoped = wrap(stubPage(state), grantWith(grantSecrets), () => registered)
+    assert.ok((await scoped.content()).includes(adopted), 'nothing custodied yet: passes through')
+    registered.push({ value: adopted, placeholder: '[redacted:jar_cookie]' })
+    grantSecrets.push({ value: csrf, placeholder: '[redacted:csrf]' })
+    const html = await scoped.content()
+    assert.ok(!html.includes(adopted) && !html.includes(csrf), html)
+    assert.match(html, /\[redacted:jar_cookie\]/)
+    assert.match(html, /\[redacted:csrf\]/)
+  })
+
+  test('benign content passes through unmodified', async () => {
+    const html = '<main><h1>Welcome</h1><a href="/next?page=2">next</a></main>'
+    const href = `${ORIGIN}/landing?page=2`
+    const scoped = wrap(
+      stubPage({ href, html }),
+      grantWith([{ value: 'unrelated-secret-0d4c7b19', placeholder: '[redacted:grant]' }]),
+      () => [{ value: 'registered-secret-e2a85f36', placeholder: '[redacted:jar_cookie]' }],
+    )
+    assert.equal(await scoped.content(), html)
+    assert.equal(scoped.url(), href)
   })
 })

@@ -28,8 +28,9 @@ import { cn, runBtn, RW } from '../tw.ts'
 import { RateLimitBucketCard, ReproduceBlock, UploadPolicyCard } from './finding-proof-cards.tsx'
 import {
   classifyProofFamily, decideControlVariant, extractRateLimitProof, extractUploadPolicyProof, hopStatus, humanizeCategory, presentFinding,
-  redactSecretText, reproExchangeIdFor, reproTargetOf,
+  reproExchangeIdFor, reproTargetOf,
 } from './finding-proof-model.ts'
+import { redactSecretText } from './finding-redaction.ts'
 import type {
   FindingPresentation, ProofFamily, ProofPairDecision, RateLimitProof, ReproTarget, UploadPolicyProof,
 } from './finding-proof-model.ts'

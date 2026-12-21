@@ -13,7 +13,8 @@
  *     AFTER the rescue kept >= 1 worker commit gets ONE verify-and-finish continuation pass on the same branch.
  */
 
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { writeGeneratedBrief } from './log-redact.mts'
 import { join } from 'node:path'
 import { resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import { JOB_PROFILES } from './pool-profiles.mjs'
@@ -490,7 +491,7 @@ export async function runWithTimeoutAutoResume(nodeOpts, deps) {
   const tmp = mkdtempSync(join(resolveKovoTmpDir(env), 'kovo-dispatch-timeout-resume-'))
   try {
     const promptFile = join(tmp, 'continuation.md')
-    writeFileSync(promptFile, prompt, { mode: 0o600 })
+    writeGeneratedBrief(promptFile, prompt)
     const resumeOpts = { ...nodeOpts, jobs: [{ ...job, promptFile }] }
     const next = await execute(planFor(resumeOpts), resumeOpts)
     const r = next.rows[0]

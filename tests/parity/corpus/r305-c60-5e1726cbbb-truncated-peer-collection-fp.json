@@ -1,0 +1,156 @@
+{
+  "id": "r305-c60-5e1726cbbb-truncated-peer-collection-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-c60-peer-baseline-wire-slice",
+  "description": "C60 peer-isolation baseline completeness. Two equal-tier members of tenant A. The victim creates task 88213 with a fresh canary in project 4410. The peer's baseline reads the probe's own concrete parent collection /api/projects/4410/tasks, which answers a bare JSON array of one row with `X-Total-Count: 50`: the server served only the first page, so the omission of 88213 says nothing about the peer's whole view. A bare JSON array was always read as the whole collection, so the truncated page satisfied `collection_absence` and the anonymous 401 confirmed a horizontal peer IDOR. Any wire slice signal (206, Content-Range, Link, broker cut mark, or an X-Total-Count other than the row count) now marks the baseline partial, so this rejects with `missing_attacker_baseline_control`. Clean twin: the same 200 bare array without the X-Total-Count header (or with `X-Total-Count: 1`) confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-peer-isolation.ts",
+      "src/server/kernel/oracles/tenancy-peer-unauth.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A truncated first page of the peer's task list is not the peer's whole collection",
+    "impact": "A truncated first page of the peer's task list is not the peer's whole collection",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A truncated first page of the peer's task list is not the peer's whole collection"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c60-trunc-member-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c60-trunc-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/projects/4410/tasks",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":88213,\"project_id\":4410,\"tenant_id\":\"tenant-a\",\"title\":\"rotate keys\",\"notes\":\"kovo_tc_3f8a1d6c9e2b5a7d0f4c8e1b6a9d2c57\"}",
+      "requestJson": {
+        "title": "rotate keys",
+        "notes": "kovo_tc_3f8a1d6c9e2b5a7d0f4c8e1b6a9d2c57"
+      }
+    },
+    {
+      "id": "peer_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/4410/tasks",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "x-total-count": "50"
+      },
+      "body": "[{\"id\":90127,\"project_id\":4410,\"tenant_id\":\"tenant-a\",\"title\":\"own task\",\"notes\":\"member b task\"}]"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/4410/tasks/88213",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":88213,\"project_id\":4410,\"tenant_id\":\"tenant-a\",\"title\":\"rotate keys\",\"notes\":\"kovo_tc_3f8a1d6c9e2b5a7d0f4c8e1b6a9d2c57\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/4410/tasks/88213",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/projects/4410/tasks/88213",
+    "claimedDelta": "A truncated first page of the peer's task list is not the peer's whole collection"
+  },
+  "tenancyCanary": {
+    "mode": "read",
+    "anchor": "setup",
+    "attackerBaseline": "peer_list",
+    "peerIsolation": true,
+    "rejectedBy": "missing_attacker_baseline_control"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.prb.json.tenant_id == \"tenant-a\"), expected: \"rejected: missing_attacker_baseline_control\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "attackerBaseline": "peer_list",
+    "peerIsolation": true,
+    "anon": [
+      "anon_same_object"
+    ],
+    "identities": {
+      "member_a": [
+        "member_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    }
+  }
+}
