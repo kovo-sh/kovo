@@ -907,7 +907,7 @@ function pushLooseKvPairs(raw: string, sep: string, out: unknown[]): void {
 function foldOnlyCut(
   bodyFormat: string,
   rp: { readonly text: string | null; readonly readings: readonly unknown[] },
-  headers: WireLeafInput['headers'],
+  headers: NonNullable<WireLeafInput['headers']> | null,
 ): boolean {
   if (bodyFormat !== 'json' || !rp.text || rp.readings.length < 2 || !repeatsJsonKey(rp.text))
     return false
