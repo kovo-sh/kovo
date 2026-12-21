@@ -68,7 +68,9 @@ export function registerWatchedRunSecret(runId: string, secret: WatchedRunSecret
 const SERVED_PLAN_SOURCES = new Set<WeakRef<ReadonlyMap<string, CanaryResponsePlan>>>()
 
 /** Register a broker's live response-plan map as a served-secret custody source; returns the same map. */
-export function registerServedPlanSource<M extends ReadonlyMap<string, CanaryResponsePlan>>(plans: M): M {
+export function registerServedPlanSource<M extends ReadonlyMap<string, CanaryResponsePlan>>(
+  plans: M,
+): M {
   SERVED_PLAN_SOURCES.add(new WeakRef(plans))
   return plans
 }
