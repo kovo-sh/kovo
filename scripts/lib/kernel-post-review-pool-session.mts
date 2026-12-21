@@ -26,6 +26,7 @@
  */
 import { spawnSync } from 'node:child_process'
 import { appendFileSync, existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { writeGeneratedBrief } from './log-redact.mts'
 import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -64,6 +65,7 @@ const LOOP = pathToFileURL(join(dirname(LIB_DIR), 'kernel-review-loop.mjs')).hre
 const SHIPPED = [
   'kernel-post-review-node-session.mts',
   'kernel-review-dispatch-process.mts',
+  'log-redact.mts',
   'merge-infra-verdict.mts',
 ]
 const ENDED: readonly RunEnded[] = ['close', 'exit', 'timeout', 'done_file', 'spawn_error']
@@ -274,7 +276,7 @@ function shippedTarball(promptFile: string): string | { fault: string } {
   const stage = dirname(promptFile)
   const prompt = join(stage, 'prompt.md')
   // The loop's log dir holds `<tag>.prompt.md`; the node reads it as `prompt.md`.
-  writeFileSync(prompt, readFileSync(promptFile, 'utf8'))
+  writeGeneratedBrief(prompt, readFileSync(promptFile, 'utf8'))
   const tar = spawnSync(
     'tar',
     ['-czf', '-', '-C', LIB_DIR, ...SHIPPED, '-C', stage, basename(prompt)],

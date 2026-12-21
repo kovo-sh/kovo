@@ -46,6 +46,7 @@
  */
 
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
+import { writeGeneratedBrief } from './lib/log-redact.mts'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -542,7 +543,7 @@ export async function runRedBlueLoop(options, deps = {}) {
   /** One dispatch-worker run. Returns `{ code, summary }`; exit 42 / non-zero are handled by the caller. */
   const runDispatch = async (role, round, prompt, extraEnv = {}, tag = `${role}-r${round}`, doneFile = null) => {
     const promptFile = join(logDir, `${tag}.prompt.md`)
-    writeFileSync(promptFile, prompt)
+    writeGeneratedBrief(promptFile, prompt)
     const launch = role === 'review' ? reviewerLaunch(opts) : AUTHOR_LAUNCH
     const refusal = proxyModelRefusal(launch, opts.reviewerModel, env)
     event('dispatch_route', { role, round, route: launch.route, refusal })

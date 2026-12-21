@@ -20,7 +20,8 @@
  */
 
 import { spawnSync as nodeSpawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { writeGeneratedBrief } from './log-redact.mts'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { REVIEW_MODEL } from '../opus-diff-review.mjs'
@@ -436,7 +437,7 @@ function defaultRunners(job, deps) {
         const tmp = mkdtempSync(join(resolveKovoTmpDir(env), 'kovo-preflight-repair-'))
         try {
           const promptFile = join(tmp, 'repair.md')
-          writeFileSync(promptFile, prompt, { mode: 0o600 })
+          writeGeneratedBrief(promptFile, prompt)
           const argv = buildReviewerArgv({ worktree, promptFile })
           return spawnSync(process.execPath, argv, { ...opts, cwd: deps.repoRoot })
         } finally {

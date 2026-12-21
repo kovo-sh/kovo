@@ -21,7 +21,8 @@
  */
 
 import { spawn as nodeSpawn } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { writeGeneratedBrief } from './log-redact.mts'
 import { join } from 'node:path'
 import { appendDispatchRejection } from './dispatch-rejection-ledger.mts'
 import { splitTrainOwned } from './merge-train-owned-paths.mts'
@@ -470,7 +471,7 @@ export async function resolveTargetSyncConflict(input: {
   const dir = mkdtempSync(join(input.scratchRoot, 'kovo-target-sync-resolve-'))
   const briefPath = join(dir, 'brief.md')
   const base = { ref, upstream: c.upstream, files: c.files, kernelFiles }
-  writeFileSync(briefPath, resolverBrief(base))
+  writeGeneratedBrief(briefPath, resolverBrief(base))
   const allowKernel = kernelFiles.length > 0
   const argv = resolverArgv({
     script: input.script,

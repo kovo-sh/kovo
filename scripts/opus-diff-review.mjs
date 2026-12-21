@@ -36,7 +36,8 @@
  *        reachable (DEGRADED_ASYNC + `authMissing`, still printed and queued). `--local` / KOVO_OPUS_REVIEW_LOCAL=1 forces local.
  */
 import { spawn, spawnSync } from 'node:child_process'
-import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync } from 'node:fs'
+import { writeGeneratedBrief } from './lib/log-redact.mts'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, posix, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -686,7 +687,7 @@ async function reviewShard({ shard, i, shardCount, ctx }) {
     ...(useDelta ? { diff: plan.diff, diffBytes: plan.diffBytes, totalDiffBytes: plan.diffBytes, truncatedFiles: [] } : {}),
     ...(useDelta ? { deltaFrom: delta.priorHead, deltaFiles: plan.deltaFiles } : {}),
   })
-  writeFileSync(promptFile, prompt, { mode: 0o600 })
+  writeGeneratedBrief(promptFile, prompt)
   let rr = await runReviewer({
     cwd, prompt, promptFile, base: baseSha, head: headSha, stallSec, ceilingSec: timeoutSec, env, shard: label, router,
   })

@@ -23,6 +23,7 @@
 
 import { spawnSync as nodeSpawnSync } from 'node:child_process'
 import * as fs from 'node:fs'
+import { writeGeneratedBrief } from './lib/log-redact.mts'
 import { homedir, hostname } from 'node:os'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -589,7 +590,7 @@ export function runTriage(scan, deps = {}) {
   const workDir = join(scratch, `velocity-watchdog-${stamp}-${process.pid}`)
   fs.mkdirSync(workDir, { recursive: true, mode: 0o700 })
   const briefPath = join(workDir, 'brief.md')
-  fs.writeFileSync(briefPath, buildTriageBrief(scan), { mode: 0o600 })
+  writeGeneratedBrief(briefPath, buildTriageBrief(scan))
   const ctx = { briefPath, workDir, stamp, env, triageCmd: deps.triageCmd }
   Object.assign(ctx, {
     repoRoot: deps.repoRoot ?? REPO_ROOT,

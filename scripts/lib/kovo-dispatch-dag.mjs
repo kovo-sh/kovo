@@ -43,7 +43,8 @@
 
 import { spawn as nodeSpawn, spawnSync as nodeSpawnSync } from 'node:child_process'
 import { EventEmitter } from 'node:events'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { writeGeneratedBrief } from './log-redact.mts'
 import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import { join } from 'node:path'
 import { signalDrainerWake } from './drainer-wake.mts'
@@ -926,7 +927,7 @@ export async function repairMergeFailedRow(row, deps) {
       return { exit: 1, detail: 'repair-deliverable-unbuildable', merge: null }
     }
     const promptFile = join(tmp, `repair-${k}.md`)
-    writeFileSync(promptFile, dispatched.text, { mode: 0o600 })
+    writeGeneratedBrief(promptFile, dispatched.text)
     // Keep the parent job's kernel opt-in: the repaired branch still carries its original kernel diff.
     const allowKernel = Boolean(job?.allowKernel || job?.kernelReview)
     const jobs = [

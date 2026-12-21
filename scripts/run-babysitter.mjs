@@ -72,6 +72,7 @@ import {
   readFileSync,
   writeFileSync,
 } from 'node:fs'
+import { writeGeneratedBrief } from './lib/log-redact.mts'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -443,7 +444,7 @@ export function babysitDispatchArgv({ tag, model, reportPath, briefPath }) {
 async function consultBabysitter(ctx, attempt, event) {
   const briefPath = join(attempt.workDir, 'babysit-brief.md')
   const reportPath = join(attempt.workDir, 'babysit-report.json')
-  writeFileSync(
+  writeGeneratedBrief(
     briefPath,
     buildBabysitBrief({ ...ctx, tag: attempt.runTag, logPath: attempt.logPath, event }),
   )
@@ -659,7 +660,7 @@ export async function runAutoFix(ctx, attempt, deps = {}) {
   }
   const hits = kernelLeaseHits(v.recommendedFixLease, kernelFiles)
   const fixBrief = join(attempt.workDir, 'fix-brief.md')
-  writeFileSync(
+  writeGeneratedBrief(
     fixBrief,
     buildFixBrief({
       tag: attempt.runTag,

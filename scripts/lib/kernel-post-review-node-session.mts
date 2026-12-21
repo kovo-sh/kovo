@@ -15,7 +15,8 @@
  *     [--verdict-file <path> --prompt-verdict-path <host path> --grace-ms <n>] -- <command> [args...]
  */
 import { createHash } from 'node:crypto'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
+import { redact, writeGeneratedBrief } from './log-redact.mts'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
@@ -127,7 +128,7 @@ async function main(argv: readonly string[]): Promise<number> {
   }
   if (verdictFile !== null && hostVerdict !== null) {
     const prompt = readFileSync(promptFile, 'utf8')
-    writeFileSync(promptFile, prompt.split(hostVerdict).join(verdictFile))
+    writeGeneratedBrief(promptFile, prompt.split(redact(hostVerdict)).join(verdictFile))
   }
   const worktree = process.cwd()
   const stdoutLog = join(dir, 'stdout.log')
