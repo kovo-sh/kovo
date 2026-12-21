@@ -68,9 +68,10 @@ function crossTenantCandidateOf(
 
 /** Candidate -> persona-metadata classifier input under `handle`; absent fields stay absent. */
 function personaMetadataOf(handle: string, c: CrossTenantOwnerCandidate): PersonaMetadataInput {
-  const { role, roleLabel, privilege, tenant, tenantRef, tenants } = c
+  const { role, roleLabel, privilege, tenant, tenantRef, tenants, authState } = c
   return {
     handle,
+    ...(authState !== undefined ? { authState } : {}),
     ...(role !== undefined ? { role } : {}),
     ...(roleLabel !== undefined ? { roleLabel } : {}),
     ...(privilege !== undefined ? { privilege } : {}),
@@ -95,11 +96,7 @@ function normalizeCrossTenantId(raw: string | null | undefined): string | null {
  * classified on their own, so they can only ever remove eligibility, never confer it.
  */
 function isRevokedPersona(handle: string, c: CrossTenantOwnerCandidate): boolean {
-  if (
-    c.authState === 'revoked' ||
-    classifyPersonaMetadata(personaMetadataOf(handle, c)).revokedStale
-  )
-    return true
+  if (classifyPersonaMetadata(personaMetadataOf(handle, c)).revokedStale) return true
   return [c.roleLabel ?? null, c.role ?? null].some(
     roleLabel => classifyPersonaMetadata({ handle, roleLabel }).revokedStale,
   )
