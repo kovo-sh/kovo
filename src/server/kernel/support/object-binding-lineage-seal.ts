@@ -8,7 +8,8 @@
  *   - one jar core (`sameJarLineageCore`): origin, persona + jar, the exact sent cookie sources (vault / jar entry
  *     keys, never values) and the non-cookie selector-context digest;
  *   - every bracket hop is quiet: no redirect hop, nothing else in flight at send, no request started during it, and
- *     its incarnation and principal epoch unchanged from send to settle and equal across the bracket;
+ *     its incarnation and principal epoch unchanged from send to settle and equal across the bracket (a Branch 1
+ *     probe is checked send-side only, `probeSendGap`: its own rolled `Set-Cookie` moves its settle counters);
  *   - every jar request started between the two (`startSeq`) is a sealed ledger hop (a missing one is a gap), and
  *     every hop that may lie in the window (`mayLieInBindingWindow`: concurrent / unordered included) is clean
  *     (`cleanWindow`): another principal's hop is a read or a 403 / non-gone 404 (never on the prober's jar); a prober
@@ -97,6 +98,18 @@ function hopGap(l: AttestedLineage): LineageGap | null {
   return l.inFlightAtSend !== 0 || l.startSeqAtSettle !== l.startSeqAtSend
     ? 'jar_in_flight_overlap'
     : null
+}
+
+/**
+ * The Branch 1 (`before_probe`) probe leg's send-side gap: no redirect hop, nothing else in flight at send, and no
+ * jar request started while it was in flight. Its own post-response incarnation / principal epoch are not compared:
+ * a rolling-cookie write probe (2xx + `Set-Cookie`) always moves them after the server authorized it, and the
+ * bracket equalities in `sealedLineage` already pin its send state to the refusal's settle state.
+ */
+export function probeSendGap(lineage: AttestedLineage): LineageGap | null {
+  if (lineage.redirectHopCount !== 0) return 'leg_spans_transition'
+  if (lineage.inFlightAtSend !== 0) return 'jar_in_flight_overlap'
+  return lineage.startSeqAtSettle !== lineage.startSeqAtSend ? 'leg_spans_transition' : null
 }
 
 /** Veto polarity: the response may set a cookie (any sealed `Set-Cookie` line, or the header plane unobserved). */
@@ -219,7 +232,8 @@ export function sealedLineage(
   if (core !== null) return gapOf(core)
   const l = left.jarLineage as AttestedLineage,
     r = right.jarLineage as AttestedLineage
-  const hop = hopGap(l) ?? hopGap(r)
+  // Branch 1: `r` is the probe, checked send-side only (`probeSendGap`); Branch 2 keeps the full quiet hop on both.
+  const hop = hopGap(l) ?? (afterProbe ? hopGap(r) : probeSendGap(r))
   if (hop !== null) return gapOf(hop)
   if (r.incarnationAtSend !== l.incarnationAtSettle) return gapOf('lineage_mismatch:incarnation')
   if (r.principalEpochAtSend !== l.principalEpochAtSettle)
