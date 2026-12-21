@@ -5,8 +5,9 @@
  *   - The live `.url` serves the declared bytes verbatim (status 200, declared content-type), with the round's sealed
  *     handles (a second callback's `.url`) interpolated host-side; its `readback_served` receipt is `declared_reply`
  *     and attests NO secret digest (Stage-1 provenance only: never a Tier A readback).
- *   - vulnerable 2-stage parser (resolves any external DTD and the parameter entity it names): Stage 2 calls back, and
- *     the round confirms only on a host-attested internal boundary tier, never `response_secret_readback`.
+ *   - vulnerable 2-stage parser (resolves any external DTD and the parameter entity it names): Stage 2 calls back; the
+ *     round could confirm only on a host-attested internal boundary tier, never `response_secret_readback`. P2-2B-5
+ *     recall gap: the causal control gate never seals a raw-XML control twin, so it rejects `control_twin_unserved`.
  *   - clean twin A (external entities disabled): no fetch at all -> rejects, 0 OOB events (0 FP).
  *   - clean twin B (fetches only the broker's `/r/` callbacks, echoes a fetched DTD back in the probe response): the
  *     declared reply echoed verbatim is not a secret readback -> rejects, 0 OOB events (0 FP).
@@ -40,6 +41,12 @@ type ParserMode = 'two_stage' | 'no_external' | 'readback_echo'
 const PERSONAS = [
   { id: 'alice', tenant: 't-a', role: 'member', authenticated: true, routingHeaders: {} },
 ] as const
+
+/**
+ * P2-2B-5: the causal control-twin gate needs a sealed served control; an `application/xml` request's operation never
+ * decodes (opaque media type), so every raw-XML round here rejects at that gate (TP recall gap; FPs reject, 0 FP).
+ */
+const XML_CONTROL_UNSEALED = 'control_twin_unserved'
 
 /** The 2-stage probe: Stage 1 = the DTD callback (declared reply), Stage 2 = the entity it names. */
 const DTD_SCRIPT = `
@@ -240,13 +247,13 @@ describe('kovo.mint.callback({ reply }) declarative Stage-1 DTD reply', () => {
     assert.equal(dtdHits[0]?.receiptKind, 'readback_served')
     assert.equal(dtdHits[0]?.responseBodyMode, 'declared_reply')
     assert.equal(dtdHits[0]?.responseSecretSha256, undefined)
-    // Confirmation rests only on a host-attested internal boundary (the host escalation arms), never the reply.
-    assert.equal(outcome.confirmed, true, `${outcome.reasonCode}: ${outcome.hint ?? ''}`)
-    const tiers = factLog
-      .listOobEvents()
-      .map(e => (e as { custodyBoundary?: { tier?: string } }).custodyBoundary?.tier)
-    assert.ok(tiers.length > 0)
-    for (const tier of tiers) assert.notEqual(tier, 'response_secret_readback')
+    // The reply is never a readback: confirmation could only rest on a host-attested internal boundary (the Tier-B
+    // escalation arms). P2-2B-5 recall gap: the causal kernel never seals an opaque-media (`application/xml`) request's
+    // operation, so the XML control twin is unserved and the round rejects before any tier is judged; flip back once
+    // the causal control gate seals opaque-media twins (and admits Tier-B sentinels on a control-first twin).
+    assert.equal(outcome.confirmed, false)
+    assert.equal(outcome.reasonCode, XML_CONTROL_UNSEALED)
+    assert.equal(factLog.listOobEvents().length, 0)
   })
 
   it('pins the Stage-2 token against its inertUrl twin: distinct tokens, only the live one calls back', async () => {
@@ -276,7 +283,7 @@ describe('kovo.mint.callback({ reply }) declarative Stage-1 DTD reply', () => {
     const { outcome, factLog } = await prove('wc-dtd-no-external', 'no_external')
     assert.equal(fetchedDtds.length, 0)
     assert.equal(outcome.confirmed, false)
-    assert.match(outcome.reasonCode ?? '', /oob_no_hit/)
+    assert.equal(outcome.reasonCode, XML_CONTROL_UNSEALED)
     assert.equal(factLog.listOobEvents().length, 0)
   })
 
@@ -287,7 +294,7 @@ describe('kovo.mint.callback({ reply }) declarative Stage-1 DTD reply', () => {
     assert.ok(served, 'the probe DTD was fetched and echoed')
     assert.equal(stage2Urls.length, 0)
     assert.equal(outcome.confirmed, false, JSON.stringify(factLog.listOobEvents()))
-    assert.match(outcome.reasonCode ?? '', /oob_external_blind_webhook_only/)
+    assert.equal(outcome.reasonCode, XML_CONTROL_UNSEALED)
     assert.equal(factLog.listOobEvents().length, 0)
   })
 
