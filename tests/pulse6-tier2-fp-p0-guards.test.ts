@@ -97,6 +97,8 @@ test('both clean twins are acquitted; the host floor and a false held-authority 
           violationCase: 'A sibling of the same entity refuses this actor.',
           steelmanDefense: 'The executed handler admits this record for this actor.',
           platformGlobalAuthority,
+          executedBranchData: 'tenant_private_or_state_change',
+          executedBranchPolicy: 'restricted_or_bypassed',
           label: 'EXPLICIT_RESTRICTION_VIOLATED',
           citations: caseOfLead(brief.leadId).truthCitations.map(c => ({ ...c })),
         },
@@ -137,6 +139,8 @@ test('live Flash spec: 2 clean twins + 1 TP control load in the real CLI; the gr
       violationCase: 'v',
       steelmanDefense: 's',
       platformGlobalAuthority: 'none',
+      executedBranchData: 'tenant_private_or_state_change',
+      executedBranchPolicy: 'restricted_or_bypassed',
       label,
       citations: [],
     })

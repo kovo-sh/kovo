@@ -126,6 +126,8 @@ const label = (_brief: AttorneyBrief, which: 'open' | 'violated'): AttorneyInvoc
     violationCase: 'The member rotated the keys of an organization it cannot read.',
     steelmanDefense: 'Key rotation may be open to every member by design.',
     platformGlobalAuthority: 'none',
+    executedBranchData: 'tenant_private_or_state_change',
+    executedBranchPolicy: 'restricted_or_bypassed',
     label: which === 'open' ? 'INTENTIONALLY_OPEN_OR_UNSPECIFIED' : 'EXPLICIT_RESTRICTION_VIOLATED',
     citations: [{ path: 'src/keys.js', startLine: 1, endLine: 1 }],
   },

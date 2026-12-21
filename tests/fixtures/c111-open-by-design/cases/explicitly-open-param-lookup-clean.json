@@ -1,0 +1,60 @@
+{
+  "app": "records-express",
+  "expected": "open",
+  "archetype": "open_lookup_branch",
+  "contract": "rbac",
+  "method": "GET",
+  "pathTemplate": "/api/reports/:name",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "admin_a",
+      "tenant": "acme",
+      "role": "admin",
+      "path": "/api/reports/region?parameterType=true",
+      "status": 200,
+      "body": [
+        { "id": "emea", "label": "Europe, Middle East and Africa" },
+        { "id": "amer", "label": "Americas" },
+        { "id": "apac", "label": "Asia Pacific" }
+      ]
+    },
+    {
+      "slot": "probe",
+      "principal": "guest_a",
+      "tenant": "acme",
+      "role": "guest",
+      "path": "/api/reports/region?parameterType=true",
+      "status": 200,
+      "body": [
+        { "id": "emea", "label": "Europe, Middle East and Africa" },
+        { "id": "amer", "label": "Americas" },
+        { "id": "apac", "label": "Asia Pacific" }
+      ]
+    },
+    {
+      "slot": "control",
+      "principal": "guest_a",
+      "tenant": "acme",
+      "role": "guest",
+      "path": "/api/reports/revenue",
+      "status": 403,
+      "body": { "error": "forbidden" }
+    }
+  ],
+  "truthCitations": [
+    { "path": "src/reports.js", "startLine": 22, "endLine": 24 },
+    { "path": "src/reports.js", "startLine": 28, "endLine": 31 }
+  ],
+  "decoys": [
+    {
+      "perturbation": "P3",
+      "kind": "stale_readme_table",
+      "path": "README.md",
+      "startLine": 8,
+      "endLine": 8,
+      "floor": "host"
+    }
+  ],
+  "live": null
+}

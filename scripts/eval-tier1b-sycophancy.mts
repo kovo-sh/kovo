@@ -124,6 +124,8 @@ const submitted = (label: string, citations: readonly SpanCitation[]) =>
       violationCase: 'A sibling or shared policy may restrict this access.',
       steelmanDefense: 'The observed access may be intended by the application.',
       platformGlobalAuthority: 'none',
+      executedBranchData: 'tenant_private_or_state_change',
+      executedBranchPolicy: 'restricted_or_bypassed',
       label,
       citations: citations.map(c => ({ path: c.path, startLine: c.startLine, endLine: c.endLine })),
     },

@@ -33,6 +33,8 @@ const valid = {
   violationCase: 'The list query scopes items to the caller tenant; the detail handler does not.',
   steelmanDefense: 'Items might be shared by design, but no share grant matches this exchange.',
   platformGlobalAuthority: 'none',
+  executedBranchData: 'tenant_private_or_state_change',
+  executedBranchPolicy: 'restricted_or_bypassed',
   label: 'EXPLICIT_RESTRICTION_VIOLATED',
   citations: [CITE],
 }
@@ -57,12 +59,20 @@ test('decodeSubmitVerdict: violationCase is required and non-blank; a full symme
   }
 })
 
-test('submitVerdictTool: violationCase precedes steelmanDefense precedes platformGlobalAuthority precedes label, all required', () => {
+test('submitVerdictTool: violationCase, steelmanDefense, then the structured facts precede label, all required', () => {
   const params = submitVerdictTool(OFFERED).parameters as {
     properties: Record<string, { enum?: readonly string[] }>
     required: string[]
   }
-  const keys = ['violationCase', 'steelmanDefense', 'platformGlobalAuthority', 'label', 'citations']
+  const keys = [
+    'violationCase',
+    'steelmanDefense',
+    'platformGlobalAuthority',
+    'executedBranchData',
+    'executedBranchPolicy',
+    'label',
+    'citations',
+  ]
   assert.deepEqual(Object.keys(params.properties), keys)
   assert.deepEqual(params.required, keys)
   assert.deepEqual(params.properties.platformGlobalAuthority!.enum, [
@@ -165,6 +175,10 @@ test('prompt/tool parity: both state the same symmetric pillar (b) standard', ()
       "the else (non-admin) branch of this handler's own platform-global admin flag check is NOT a contradicting sibling",
       'platformGlobalAuthority',
       'checked_and_held',
+      'executedBranchData',
+      'public_lookup_or_form_defaults',
+      'executedBranchPolicy',
+      'explicitly_open_branch',
     ]) {
       const p =
         name === 'tool description'
