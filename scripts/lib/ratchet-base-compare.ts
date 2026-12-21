@@ -162,7 +162,9 @@ export function enforceBaseRatchet<T>(input: BaseRatchetGateInput<T>): BaseRatch
         if (!(err instanceof MergeInfraFault)) throw err
         return {
           exitCode: 2,
-          messages: [`base-relative compare vs ${baseRef} hit a git fault (${err.fault}): ${err.message}`],
+          messages: [
+            `base-relative compare vs ${baseRef} hit a git fault (${err.fault}): ${err.message}`,
+          ],
         }
       }
       if (raised.length === 0) return { exitCode: 0, messages: [] }
