@@ -86,6 +86,7 @@ interface Ex {
   readonly status?: number
   readonly res?: string
   readonly role?: 'viewer' | 'member' | 'admin' | 'owner'
+  readonly origin?: string
 }
 function factsOf(exs: readonly Ex[]) {
   const log = new HostFactLog()
@@ -93,7 +94,7 @@ function factsOf(exs: readonly Ex[]) {
     log.recordExchange({
       exchangeId: e.id,
       seq: i + 1,
-      origin: ORIGIN,
+      origin: e.origin ?? ORIGIN,
       method: 'POST',
       pathAndQuery: e.path,
       status: e.status ?? 200,
@@ -330,6 +331,7 @@ function tierRound(
     readonly controlRes?: string
     readonly role?: Ex['role']
     readonly addressClass?: OobCausalHostRound['addressClass']
+    readonly extra?: readonly Ex[]
   } = {},
 ): OobCausalHostRound {
   const exs: Ex[] = [
@@ -350,6 +352,7 @@ function tierRound(
       role: o.role ?? 'member',
       ...(o.probeRes === undefined ? {} : { res: o.probeRes }),
     },
+    ...(o.extra ?? []),
   ]
   return directRound({
     facts: factsOf(exs),
@@ -358,6 +361,47 @@ function tierRound(
   })
 }
 const echo = `{"preview":"${RB_SECRET}"}`
+/** The co-hosted redirect tier's direct-internal twin carries its own fresh private sentinel in the same slot. */
+const DIRECT = 'directSentinelZeta2Mb7Nc4Qv9Wr3TyK'
+/**
+ * A followed broker 3xx on the probe's callback (after the control watch closed) into the per-probe sentinel, beside
+ * a sealed direct-internal twin (`status`, `origin`) of the probe the broker's internal listener never saw.
+ */
+const redirectRound = (twin: { readonly status: number; readonly origin?: string }) =>
+  tierRound(
+    custody({
+      sentinelReceipts: [
+        receipt({
+          token: PROBE,
+          receiptKind: 'redirect_served',
+          receivedAtMs: 2600,
+          servedSecretSha256: sha256(SENTINEL),
+        }),
+        receipt({ receivedAtMs: 2700 }),
+      ],
+      directInternal: {
+        kind: 'refusal_twin',
+        exchangeId: 'ex-direct',
+        sentinelToken: DIRECT,
+        observedUntilMs: 20_000,
+        listenerReceipts: [],
+      },
+    }),
+    {
+      addressClass: 'cohosted_private_internal',
+      extra: [
+        {
+          id: 'ex-direct',
+          who: 'attacker',
+          path: '/api/fetch',
+          body: { url: `http://10.0.0.5/${DIRECT}` },
+          at: 3000,
+          status: twin.status,
+          ...(twin.origin === undefined ? {} : { origin: twin.origin }),
+        },
+      ],
+    },
+  )
 const ROUTES = {
   tp_internal_service_derived: () => tierRound(custody()),
   fp_caller_tier_attested: () =>
@@ -405,6 +449,8 @@ const ROUTES = {
   fp_replay_ledger_duplicate: () => tierRound(custody({ spentTokens: [SENTINEL] })),
   fp_receipt_before_send: () =>
     tierRound(custody({ sentinelReceipts: [receipt({ receivedAtMs: 900 })] })),
+  fp_redirect_twin_cross_origin: () =>
+    redirectRound({ status: 403, origin: 'http://127.0.0.1:5999' }),
 } as const
 
 describe('P2-2B-Pre-5k2 derived K4 boundary tier (producer -> kernel), corpus-routed pins', () => {
@@ -455,5 +501,14 @@ describe('P2-2B-Pre-5k2 derived K4 boundary tier (producer -> kernel), corpus-ro
     // Clean twin: the same receipt with the secret never echoed is blind external custody.
     const blind = tierRound(custody({ readback: readback(), sentinelReceipts: [] }))
     assert.equal(rejectReason(blind), 'oob_external_blind_webhook_only')
+  })
+
+  test('Tier B redirect: a followed 3xx beside a refused same-origin direct twin derives the redirect tier', () => {
+    assert.equal(settle(redirectRound({ status: 403 })).ok, true)
+    // Clean twin: the direct twin was served (a by-design fetcher reaches any URL it is given).
+    assert.equal(
+      rejectReason(redirectRound({ status: 200 })),
+      'oob_redirect_direct_internal_unrefused',
+    )
   })
 })

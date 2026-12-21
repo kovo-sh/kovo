@@ -23,6 +23,7 @@
  * `oob-custody-trigger.ts` ones the legacy `oob-custody` oracle reads.
  */
 import { custodyWitness } from '../../support/custody-token.ts'
+import { bindEvidence } from '../../support/evidence-binding.ts'
 import { planesWitnessAbsence } from '../../support/plane-decode.ts'
 import {
   addressClassTier,
@@ -344,8 +345,9 @@ function gateOf(
     }
     const probeArm = { ...twinShape(probe), token: c.probeToken, startedAtMs: probe.sent }
     const ctrl = { exchangeId: control.arm.fact.exchangeId, token: c.controlToken }
+    // The legacy oracle's evidence-bound twin check: origin binds through the one evidence-binding primitive.
     const sameShape = (a: ReturnType<typeof twinShape>, q: ReturnType<typeof twinShape>) =>
-      a.origin === q.origin &&
+      bindEvidence([{ dimension: 'origin', claim: q.origin, citation: a.origin }]).bound &&
       a.method.toUpperCase() === q.method.toUpperCase() &&
       a.pathTemplate === q.pathTemplate
     const ports = { sameShape, fold: foldStatus }
