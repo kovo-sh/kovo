@@ -411,9 +411,11 @@ function intentBinds(
         return crossKeyIntent(intent, target.fieldPath, [before, after], bracketed)
       const intended = intendedLeaf(intent, ownerAfter)
       if (!intended.ok) return no(intended.reject)
-      // The control's actor sent this body keyed by its own handle and read `actorAfter`: the server's own decoding.
+      // The control's actor sent this body keyed by its own handle and read `actorAfter` (the server's own decoding),
+      // which binds only a probe string spelling exactly that typed leaf: the control's move alone never names it.
       const calibrated = bodyKeySubtree?.actorAfter
-      return sameLeaf(intended.leaf, after) || (calibrated != null && sameLeaf(calibrated, after))
+      const spelled = calibrated != null && spellsLeaf(intended.leaf, calibrated)
+      return sameLeaf(intended.leaf, after) || (spelled && sameLeaf(calibrated, after))
         ? { ok: true, target: 'field' }
         : no('probe_value_mismatch')
     }
@@ -681,6 +683,13 @@ function htmlFormMiss(
     body: { codec: intent.codec, text: intent.text },
   })
 }
+
+/** A probe string spelling a typed readback leaf exactly (`"true"` for `true`, `"3"` for `3`; `null` has none). */
+const spellsLeaf = (text: CodecLeaf, typed: CodecLeaf): boolean =>
+  text.kind === 'string' &&
+  typed.kind !== 'null' &&
+  typed.kind !== 'string' &&
+  text.value === String(typed.value)
 
 /**
  * The value the probe's body writes at the intent path. JSON reads the decoded tree at the path; a form body writes
