@@ -557,7 +557,17 @@ export async function refreshAgyNodes(deps: RefreshDeps = {}): Promise<AgyNodeRe
   const nodes = excludeBrokerNodes(deps.nodes ?? loadPoolConfig({ env }))
   const dir = envLayoutPath('state', env)
   const prior = new Map(parseNodeRecords(readJson(join(dir, AGY_NODES_FILE))).map(r => [r.node, r]))
-  const probes = await Promise.all(nodes.map(n => probeAgyNode(n, d, prior.get(n.name))))
+  const probed = await Promise.all(nodes.map(n => probeAgyNode(n, d, prior.get(n.name))))
+  // Re-read after the probes (no await from here to the rename): an operator `account` set while the probes ran
+  // wins over the pre-probe label, so a refresh never reverts it. A pool-configured agy.account still wins.
+  const latest = new Map(
+    parseNodeRecords(readJson(join(dir, AGY_NODES_FILE))).map(r => [r.node, r]),
+  )
+  const configured = new Map(nodes.map(n => [n.name, n.agy?.account]))
+  const probes = probed.map(r => {
+    const account = configured.get(r.node) ?? latest.get(r.node)?.account
+    return account === undefined ? r : { ...r, account }
+  })
   const history = readPinoQuotaHistory(dir)
   const now = d.now()
   const records = probes.map(r =>
