@@ -32,11 +32,7 @@
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import { boundedContains } from './tenancy-grant-provenance.ts'
-import { isNamedTenant, normStr } from './tenant-identity.ts'
-import { mutationMayHaveCommitted } from '../fact-graph/builder.ts'
-import { isAttestedRefusal } from './canonical-refusal.ts'
-import { foldStatus } from './typed-outcome.ts'
-import { bindEvidence, operationRequirement } from './evidence-binding.ts'
+import { normStr } from './tenant-identity.ts'
 import {
   exchangeMentions,
   sealedRequestBody,
@@ -507,71 +503,4 @@ export const isHtmlDocument = (f: FactExchange): boolean => {
   )
   const ct = cts.length === 1 ? normStr(cts[0]![1]).split(';', 1)[0]!.trim().toLowerCase() : ''
   return ct === 'text/html' || ct === 'application/xhtml+xml'
-}
-
-type Before = (a: FactExchange, b: FactExchange) => boolean
-/**
- * DJ-WIRE-ANCHOR S3 / F3 (`dbPlantedInPlaceHtmlReadId`): the boundary refusals of a planted in-place read. Each is a named
- * THIRD tenant's (neither `mint`'s nor `probe`'s) attested, non-credential refusal of the probe's exact request on its
- * bound operation, host-ordered after the write and before the probe, whose response `leaks` nothing (canary / pk), and in
- * ONE quiet window with both (the `object-binding-path-swap.ts` `floors` window): every other may-commit write on the
- * probe's origin is host-ordered before or after all three, so no second write that may have shared the row sits between.
- */
-export function plantedQuietDenials(
-  all: readonly FactExchange[],
-  mint: FactExchange,
-  probe: FactExchange,
-  before: Before,
-  leaks: (f: FactExchange) => boolean,
-): ReadonlySet<FactExchange> {
-  const parties = [normStr(mint.tenant), normStr(probe.tenant)]
-  const quiet = (xs: readonly FactExchange[]): boolean =>
-    all.every(
-      m =>
-        m.isReadOperation ||
-        m.origin !== probe.origin ||
-        !mutationMayHaveCommitted(m) ||
-        xs.includes(m) ||
-        xs.every(x => before(m, x)) ||
-        xs.every(x => before(x, m)),
-    )
-  const denials = all.filter(
-    e =>
-      isNamedTenant(normStr(e.tenant)) &&
-      !parties.includes(normStr(e.tenant)) &&
-      isAttestedRefusal(e) &&
-      foldStatus(e.status).kind !== 'unauthenticated' &&
-      before(mint, e) &&
-      before(e, probe) &&
-      e.origin === probe.origin &&
-      e.pathAndQuery === probe.pathAndQuery &&
-      bindEvidence([operationRequirement(probe, e)]).bound &&
-      !leaks(e) &&
-      quiet([mint, probe, e]),
-  )
-  return new Set(denials)
-}
-/**
- * DJ-WIRE-ANCHOR F3: some write of owner tenant `tenant` not provably after `probe` has a request that `names` one of
- * the prober's identities (its tenant ref, persona, principal, and every wire-attested handle `ids`: numeric / email
- * leaves served to it): a reassignment or share may hand the row to the prober, so it never anchors a planted read.
- */
-export function ownerWriteNamesProber(
-  all: readonly FactExchange[],
-  tenant: string,
-  probe: FactExchange,
-  ids: Iterable<string>,
-  before: Before,
-  names: (f: FactExchange, token: string) => boolean,
-): boolean {
-  const prober = [probe.tenant, probe.actorPersona, probe.canonicalActor, ...ids]
-    .map(normStr)
-    .filter(t => t !== '')
-  return all.some(
-    e =>
-      normStr(e.tenant) === tenant &&
-      !e.isReadOperation &&
-      !before(probe, e) &&
-      prober.some(t => names(e, t)),
-  )
 }

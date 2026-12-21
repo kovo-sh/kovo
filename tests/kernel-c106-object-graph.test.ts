@@ -433,7 +433,7 @@ test('servedAfter binds method and origin through bindEvidence; any target spell
   )
 })
 
-test('row 10 (M2 read core): a planted row binds only in a fresh owner container and on read effects', () => {
+test('row 10 (M2 read core): a planted row binds only in a fresh owner container; every effect runs every leg', () => {
   const row = {
     table: 'items' as TableName,
     pkCol: 'id' as ColumnName,
@@ -493,8 +493,8 @@ test('row 10 (M2 read core): a planted row binds only in a fresh owner container
       mutationCanary: 'mut_x',
       ownerAfter: s.ref('own'),
     })),
-    'victim_object_binding_missing',
-    'a planted row never binds a mutating effect (H1 sign-off scope)',
+    'shared_container_entitled',
+    'DJ-DBOP S3: a planted mutating effect still needs its audience legs (a flat route has no admissible control)',
   )
 })
 

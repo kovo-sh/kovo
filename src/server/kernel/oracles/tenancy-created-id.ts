@@ -27,7 +27,6 @@ import {
 import { objectBindingKey, victimPrivateObjectHandle } from '../support/entity-handle.ts'
 import { ownerRecordHolds } from '../support/object-binding-id-plane.ts'
 import { responseTextOf } from '../support/object-binding-types.ts'
-import { plantedReadId, type PlantedReadInput } from '../support/planted-row-read-binding.ts'
 import { formWriteLeg, type FormWriteLeg } from '../support/tenancy-form-write-leg.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import {
@@ -39,8 +38,8 @@ import {
 import { runPool, sealedRun, type SealedRun } from '../support/tenancy-sealed-run.ts'
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
 import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
-import type { CompoundSwapPorts } from '../support/planted-row-target.ts'
-import { plantedCustodyPk } from '../support/tenancy-created-id-html-read-dbplant.ts'
+import type { CompoundSwapPorts } from '../support/object-binding-path-swap.ts'
+import { queryFree, responseMayCarry, sealedRef } from '../support/tenancy-html-response-plane.ts'
 import { foldStatus } from '../support/typed-outcome.ts'
 import { PRG_ARM_LISTS } from '../support/object-binding-prg-legs.ts'
 import { prgNodeBinding, type PrgRunInput } from '../support/tenancy-prg-node-binding.ts'
@@ -54,8 +53,6 @@ import { ID_KEY_RE, isRecordIdKey } from '../support/tenancy-record-id-keys.ts'
 import {
   collectionPageBinding,
   collectionScopedForeignSighting,
-  dbPlantedInPlaceHtmlReadId,
-  foreignSighting,
   hostOrder,
   htmlAnchorReadId,
   htmlSeedPathBinding,
@@ -64,10 +61,6 @@ import {
   isNonJsonCreate,
   isStaticTail,
   lineageAfter,
-  queryFree,
-  rendersCanary,
-  responseMayCarry,
-  sealedRef,
   type CreatedObjectBinding,
   type PrgBindingInput,
 } from './tenancy-created-id-html-read.ts'
@@ -437,8 +430,8 @@ export function createdParentSubresourceId(
  * collection segment; the mint is the before-read's persona + tenant and precedes it; the before-read root record carries the id
  * and canary (`createdRecordHolds`), or (DJ6-S1) an HTML before-read holds ONE record of them ({@link htmlRowHolds}). Sub-resource tails: `createdParentSubresourceId`. A canary-ECHOING create binds only via
  * `echoedCreateBinding`; an HTML / text victim-seed before-read binds next ({@link htmlSeedPathBinding}), then (VOBM-A) an
- * in-place update's object read under a cross-tenant boundary denial ({@link htmlSeedReadBinding}), then (G4) a host-planted
- * row's exact-target read ({@link plantedRead}), then (VOBM-2) a read of an id-less collection page listing the canary
+ * in-place update's object read under a cross-tenant boundary denial ({@link htmlSeedReadBinding}), then (VOBM-2) a read
+ * of an id-less collection page listing the canary
  * ({@link collectionPageBinding}, `collection`). G1: a `write` probe addressing the id off the query-free path (a form body
  * `Id=<pk>`) binds only through the W1-W5 leg ({@link formWriteBinding}; its `formWrite` the settlement judges). C62 `peer` claims bind
  * only a server-DECLARED id (an owner page may be a team-visible view, R3-05 review): no HTML-seed or owner-readback binding,
@@ -466,7 +459,6 @@ export function createdObjectBinding(
           ? null
           : (htmlSeedPathBinding(graph, mintKey, w) ??
             htmlSeedReadBinding(graph, mintKey, w, ports) ??
-            plantedRead(graph, mintKey, w, ports) ??
             collectionPageBinding(graph, mintKey, w)))
       return other && { ...other, formWrite: null }
     }
@@ -478,23 +470,6 @@ export function createdObjectBinding(
 }
 /** A created-object binding plus its W1-W5 form write leg (`null`: not a form write the leg proved). */
 export type CreatedBinding = CreatedObjectBinding & { readonly formWrite: FormWriteLeg | null }
-/** G4: the host-planted row's exact-target read ({@link plantedReadId}) over this oracle's HTML read predicates. */
-function plantedRead(
-  graph: EvidenceFactGraph,
-  mintKey: string,
-  w: CreatedBindingInput,
-  swap: (pk: string) => CompoundSwapPorts<FactExchange>,
-): CreatedObjectBinding | null {
-  const pk = plantedReadId(graph, mintKey, w, {
-    before: hostOrder(graph),
-    page: isNonJsonCreate,
-    renders: rendersCanary,
-    sameOwner,
-    sighted: (owner, probe, key, denials) => foreignSighting(graph, owner, probe, key, denials),
-    swap,
-  })
-  return pk === null ? null : { id: pk, holds: () => false, collection: false }
-}
 /**
  * {@link nonEchoingCreatedBinding}'s verdict (OB-R6, "a refused PRG is final", `tenancy-graph-binding.ts`): the ONE
  * non-echoing binding, a refused PRG (the k2 PRG leg judged the mint's PRG create and refused: nothing binds, never a
@@ -544,13 +519,12 @@ function nonEchoingCreatedBinding(
     const raw = [...(w.victimSetupExchange ? [w.victimSetupExchange] : []), ...(w.transcript ?? [])]
     const before = hostOrder(graph),
       ms = pathSegments(mf.pathAndQuery)
-    const lineage = lineageAfter(graph, mf, raw) // F3: the planted leg anchors on non-flash owner reads alone
-    const reads = lineage.slice(1).filter(r => before(r, pf)) // CANARY10
-    const seen = (x: string, denials?: ReadonlySet<FactExchange>) =>
-      collectionScopedForeignSighting(graph, mf, pf, x, ms[ms.lastIndexOf(x) - 1] ?? null, denials)
-    const anchored =
-      htmlAnchorReadId(mf, pf, w, graph.exchanges, reads, seen) ??
-      dbPlantedInPlaceHtmlReadId(mf, pf, w, graph, lineage, plantedCustodyPk(w), seen)
+    const reads = lineageAfter(graph, mf, raw)
+      .slice(1)
+      .filter(r => before(r, pf)) // CANARY10
+    const seen = (x: string) =>
+      collectionScopedForeignSighting(graph, mf, pf, x, ms[ms.lastIndexOf(x) - 1] ?? null)
+    const anchored = htmlAnchorReadId(mf, pf, w, graph.exchanges, reads, seen)
     const viaAnchor =
       anchored === null ? null : { id: anchored, holds: () => false, collection: false }
     return verdictOf(ownerReadbackBinding(graph, mf, pf, w) ?? viaAnchor)
@@ -611,7 +585,7 @@ function formWriteBinding(
     : UNBOUND
 }
 /** The `tenancy_canary` input fields the W10 created-object binding reads (the raw transcript plus the PRG run). */
-type CreatedBindingInput = PrgBindingInput & PlantedReadInput
+type CreatedBindingInput = PrgBindingInput & PrgRunInput
 /** The k2 PRG run's sealed-transcript port over this oracle's own primitives (`tenancy-location-id.ts`). */
 const PRG_SEAL = { sealFactTranscript, factPrincipalKey, sealedAddressRequest }
 

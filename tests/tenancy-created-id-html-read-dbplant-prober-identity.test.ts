@@ -1,9 +1,9 @@
 /**
  * @kernel R3-05 P0 kernel-r305-dj-wire-anchor-s-418c64582fd9-p0-a48e71ab86: an in-place owner write that names the
  * prober's host-attested tenant ref or persona handle may hand the row to the prober (an audience change), so the
- * third-tenant refusal no longer tells a leak from an entitlement. `dbPlantedInPlaceHtmlReadId` (the host `DbPlant`
- * custody slot) and the VOBM-A in-place leg (`htmlSeedReadBinding`, the 303-back-to-itself shape) both refuse it;
- * the unchanged write still confirms (vulnerable twin).
+ * third-tenant refusal no longer tells a leak from an entitlement. The VOBM-A in-place leg (`htmlSeedReadBinding`, the
+ * 303-back-to-itself shape) refuses it; the unchanged write still confirms (vulnerable twin). DJ-DBOP S3: the planted
+ * `POST <row>/update` bridge (`dbPlantedInPlaceHtmlReadId`) is deleted, so only the 303 shape binds over HTTP.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -112,25 +112,26 @@ function verdict(c: CorpusCase, custody: boolean): string {
   return v.confirmed ? 'confirmed' : `tenancy_canary/${v.rejectedBy}`
 }
 
-/** The owner's in-place write additionally sends `extra` (a form pair) in its request body. */
-const writing = (extra: string, inPlace303 = false): CorpusCase => {
+/** The owner's 303-back-to-itself in-place write additionally sends `extra` (a form pair) in its request body. */
+const writing = (extra: string): CorpusCase => {
   const c = structuredClone(load())
   c.tenancyPin.rawRequestBodies.setup += extra
-  if (inPlace303)
-    c.exchanges.find(e => e.id === 'setup')!.pathAndQuery = '/groups/tenant-a/records/5'
+  c.exchanges.find(e => e.id === 'setup')!.pathAndQuery = '/groups/tenant-a/records/5'
   return c
 }
 
-for (const inPlace303 of [false, true]) {
-  const shape = inPlace303 ? '303 PATCH back to the row page' : 'POST <row>/update'
-  test(`in-place write naming the prober's tenant ref or handle never binds (${shape})`, () => {
-    // Vulnerable twin: the unchanged write (no prober identity) still confirms.
-    assert.equal(verdict(writing('', inPlace303), true), 'confirmed')
-    assert.equal(verdict(writing('&record%5Bnote%5D=hello', inPlace303), true), 'confirmed')
-    // The write reassigns the row to tenant B (its host-attested tenant ref), in any case or escape spelling.
-    assert.equal(verdict(writing('&record%5Btenant_id%5D=tenant-b', inPlace303), true), MISSING)
-    assert.equal(verdict(writing('&record%5Bgroup%5D=Tenant%2DB', inPlace303), true), MISSING)
-    // The write names B's persona handle (an owner / assignee field).
-    assert.equal(verdict(writing('&record%5Bowner%5D=member_b', inPlace303), true), MISSING)
-  })
-}
+test(`in-place write naming the prober's tenant ref or handle never binds (303 PATCH back to the row page)`, () => {
+  // Vulnerable twin: the unchanged write (no prober identity) still confirms.
+  assert.equal(verdict(writing(''), true), 'confirmed')
+  assert.equal(verdict(writing('&record%5Bnote%5D=hello'), true), 'confirmed')
+  // The write reassigns the row to tenant B (its host-attested tenant ref), in any case or escape spelling.
+  assert.equal(verdict(writing('&record%5Btenant_id%5D=tenant-b'), true), MISSING)
+  assert.equal(verdict(writing('&record%5Bgroup%5D=Tenant%2DB'), true), MISSING)
+  // The write names B's persona handle (an owner / assignee field).
+  assert.equal(verdict(writing('&record%5Bowner%5D=member_b'), true), MISSING)
+})
+// The deleted planted bridge's `POST <row>/update` shape: no HTTP leg binds a pre-existing planted row any more.
+test('the planted POST <row>/update in-place write never binds over HTTP (DJ-DBOP S3)', () => {
+  const c = load()
+  assert.equal(verdict(c, true), MISSING)
+})

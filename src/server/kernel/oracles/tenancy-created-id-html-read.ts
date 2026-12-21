@@ -18,8 +18,11 @@ import {
   exchangeIsPostRedirectGet,
   exchangeNamesCreatedLocation,
 } from '../support/typed-outcome.ts'
-import type { CompoundSwapPorts } from '../support/planted-row-target.ts'
-import { factPathSwap, readdressed } from '../support/object-binding-path-swap.ts'
+import {
+  factPathSwap,
+  readdressed,
+  type CompoundSwapPorts,
+} from '../support/object-binding-path-swap.ts'
 import { mintRequestOmitsId } from '../support/object-binding-prg-arms.ts'
 import { responseLeaf } from './tenancy-context-swap.ts'
 import { tenantRefSegmentsMatch } from '../support/tenancy-context-helpers.ts'
@@ -42,30 +45,18 @@ import {
   isShortDecimalId,
   locationNames,
   namesId,
-  ownerWriteNamesProber,
-  plantedQuietDenials,
   shortIdContains,
   siblingScopedShortIdContains,
 } from '../support/object-binding-id-plane.ts'
-import { proberIdentityValues } from '../causal/rbac-dynamic-premise-eval.ts'
 import { oracleFactId, type OracleExchangeLike } from '../fact-graph/oracle-fact-adapter.ts'
-import type { PrgRunInput } from '../support/tenancy-sealed-run.ts'
 import {
   CREATE_METHODS,
   free,
-  mintShapeOf,
-  plantedRecordIsolated,
   responseCarries,
   responseMayCarry,
   responseText,
   sealedRef,
-  type PlantedMintShape,
-} from '../support/tenancy-created-id-html-read-dbplant.ts'
-export {
-  queryFree,
-  responseMayCarry,
-  sealedRef,
-} from '../support/tenancy-created-id-html-read-dbplant.ts'
+} from '../support/tenancy-html-response-plane.ts'
 
 /**
  * C60: host custody order of `g`'s facts through one sealed legacy host-window view: `a` surely completed before `b`
@@ -87,13 +78,12 @@ export function hostOrder(g: EvidenceFactGraph): (a: FactExchange, b: FactExchan
  * A named non-owner principal named `id` ({@link namesId}) not provably after the probe (host order: a tie / straddle counts;
  * the prober's own same-id object; C62: a peer that saw it is entitled).
  */
-export const foreignSighting = (
+const foreignSighting = (
   g: EvidenceFactGraph,
   owner: FactExchange,
   pf: FactExchange,
   id: string,
-  denials: ReadonlySet<FactExchange> = new Set(),
-): boolean => collectionScopedForeignSighting(g, owner, pf, id, null, denials)
+): boolean => collectionScopedForeignSighting(g, owner, pf, id, null)
 /**
  * DJ-WIRE-ANCHOR S3: {@link foreignSighting} of a short decimal id the owner path names ONCE right after static `collection`
  * (`/g/4/events/2/entries/1`): `/<other>/<id>` under ANOTHER static id-preceding collection of that route (`/events/1`) is
@@ -213,7 +203,7 @@ export function htmlAnchorReadId(
   reads: readonly FactExchange[],
   seen: (id: string) => boolean,
 ): string | null {
-  const a = ownerAnchoredPageId(mf, pf, w, reads, 'in_place_write'),
+  const a = ownerAnchoredPageId(mf, pf, w, reads),
     id = a?.id
   if (!a || !id) return null
   // A redirect naming the id is PRG territory (judged first); another one not naming it in its request re-issues it.
@@ -230,18 +220,17 @@ export function htmlAnchorReadId(
 }
 type AnchorReadInput = Pick<PrgBindingInput, 'victimCanary' | 'probeExchange'>
 type AnchoredPage = { readonly id: string; readonly anchorPaths: readonly (readonly string[])[] }
-/** The floors {@link htmlAnchorReadId} and {@link dbPlantedInPlaceHtmlReadId} share (`shape` mint, probe, ONE owner page). */
+/** {@link htmlAnchorReadId}'s floors: an {@link inPlaceWrite} mint, a non-JSON read probe, ONE owner page it addresses. */
 function ownerAnchoredPageId(
   mf: FactExchange,
   pf: FactExchange,
   w: AnchorReadInput,
   reads: readonly FactExchange[],
-  shape: PlantedMintShape,
 ): AnchoredPage | null {
   const c = w.victimCanary,
     path = w.probeExchange.path
   if (
-    plantedMintShape(mf, c) !== shape ||
+    !inPlaceWrite(mf, c) ||
     writeNamesProber(mf, pf) ||
     !pf.isReadOperation ||
     !isNonJsonCreate(pf) ||
@@ -267,6 +256,18 @@ const writeNamesProber = (mf: FactExchange, pf: FactExchange): boolean =>
   [pf.tenant, pf.actorPersona, pf.canonicalActor]
     .map(normStr)
     .some(t => !!t && exchangeMentions(mf, t, 'request', boundedContains))
+/**
+ * `mf` names the canary's object in place: a canonical credentialed actor's authenticated `POST` / `PUT` / `PATCH`
+ * non-read without a typed denial, whose request carries `c`, answered 2xx or a same-origin PRG bounce.
+ */
+const inPlaceWrite = (mf: FactExchange, c: string): boolean =>
+  mf.canonicalActor !== null &&
+  mf.hasAuthHeaders &&
+  !mf.hasTypedDenialError &&
+  CREATE_METHODS.has(mf.method.toUpperCase()) &&
+  !mf.isReadOperation &&
+  (isHttp2xx(mf.status) || exchangeIsPostRedirectGet(mf)) &&
+  requestContainsLiteral(mf, c)
 /** A non-owner sent canary `c`, or an anonymous exchange was served a 2xx on an anchor path or naming the id. */
 const anchorLeaked = (
   mf: FactExchange,
@@ -282,52 +283,6 @@ const anchorLeaked = (
         (anchorPaths.some(p => sameSegments(pathSegments(e.pathAndQuery), p)) ||
           exchangeMentions(e, id, 'response', boundedContains))),
   )
-/**
- * DJ-WIRE-ANCHOR S3 / F3 / F3b: the read-mode HTML anchor of a host-planted row the owner updated in place or read back
- * (F3b: the live mint, ONE isolated record), else null. Host custody replaces the freshness floor: `pk` is the ONE owner page
- * object ({@link ownerAnchoredPageId}; every owner `lineage` read before the probe competes) a non-flash readback
- * ({@link ownerReads}) addresses and the probe reads, under quiet third-tenant refusals ({@link plantedQuietDenials},
- * exempt from `seen`), no owner write naming a prober identity ({@link ownerWriteNamesProber}), no {@link anchorLeaked}.
- */
-export function dbPlantedInPlaceHtmlReadId(
-  mf: FactExchange,
-  pf: FactExchange,
-  w: AnchorReadInput & PrgRunInput,
-  graph: EvidenceFactGraph,
-  lineage: Lineage,
-  pk: string | null,
-  seen: (id: string, denials: ReadonlySet<FactExchange>) => boolean,
-): string | null {
-  const [ownT, prbT] = [normStr(mf.tenant), normStr(pf.tenant)],
-    [before, c, shape] = [hostOrder(graph), w.victimCanary, plantedMintShape(mf, w.victimCanary)]
-  if (pk === null || !shape || !isNamedTenant(ownT) || !isNamedTenant(prbT) || ownT === prbT)
-    return null
-  const ids = proberIdentityValues(graph, pf, prbT),
-    names = (e: FactExchange, t: string) => exchangeMentions(e, t, 'request', boundedContains)
-  if (ids === null || ownerWriteNamesProber(graph.exchanges, ownT, pf, ids, before, names))
-    return null
-  const leaks = (e: FactExchange) =>
-    responseMayCarry(e, c) || exchangeMentions(e, pk, 'response', boundedContains)
-  const quiet = plantedQuietDenials(graph.exchanges, mf, pf, before, leaks)
-  // F3b: the live host's mint is the planted readback itself: it anchors alone, and every owner read not after the probe competes.
-  const readback = shape === 'planted_readback'
-  const prior = readback
-    ? graph.exchanges.filter(f => !before(pf, f))
-    : lineage.filter(f => before(f, pf))
-  const a = ownerAnchoredPageId(mf, pf, w, prior, shape)
-  const anchored = readback
-    ? before(mf, pf) && plantedRecordIsolated(graph, w, mf, pk)
-    : ownerReads(mf, lineage, c).some(
-        ({ f }) => before(f, pf) && ownerAnchoredPageId(mf, pf, w, [f], shape)?.id === pk,
-      )
-  return a?.id === pk &&
-    anchored &&
-    quiet.size > 0 &&
-    !seen(pk, quiet) &&
-    !anchorLeaked(mf, c, a, graph.exchanges)
-    ? pk
-    : null
-}
 const setsCookie = (f: FactExchange): boolean =>
   Object.keys(f.responseHeaders).some(k => k.trim().toLowerCase() === 'set-cookie')
 /**
@@ -375,16 +330,15 @@ type OwnerReadback = { readonly f: FactExchange; readonly segs: string[] }
 /**
  * `f` renders `c` as a page: a substantive (`2xx`, never a redirect) non-JSON read on a `%#`-free path whose sealed body
  * carries `c` ({@link responseCarries}) that its request does not reflect. The one predicate for an owner readback
- * ({@link ownerReads}), the read that consumes a flash slot ({@link flashSlot}) and a planted readback mint.
+ * ({@link ownerReads}) and the read that consumes a flash slot ({@link flashSlot}).
  */
-export const rendersCanary = (f: FactExchange, c: string): boolean =>
+const rendersCanary = (f: FactExchange, c: string): boolean =>
   f.isReadOperation &&
   isSubstantiveSuccess(f) &&
   free(f.pathAndQuery.split('?')[0]!, '%#') &&
   isNonJsonText(f) &&
   responseCarries(f, c) &&
   !requestContainsLiteral(f, c)
-const plantedMintShape = (mf: FactExchange, c: string) => mintShapeOf(mf, c, rendersCanary)
 /** `e` is the page mutation `m`'s PRG redirect lands on: its `302` / `303` single same-origin `Location`, exactly. */
 const prgLanding = (m: FactExchange, e: FactExchange): boolean => {
   const loc = exchangeIsPostRedirectGet(m) ? exchangeNamesCreatedLocation(m) : null
