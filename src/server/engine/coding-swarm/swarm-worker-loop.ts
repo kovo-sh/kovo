@@ -593,7 +593,12 @@ export class SwarmWorkerPool {
       const result = await runMinimalCodingWorker({
         // C93 M1: the worker's sends / rounds carry its own broker assignment (jar budget + quiesce bucket).
         rt: w.grace.wrap(
-          withWorkerIdentity(observeWorkerRuntime(o.rt, w.activity, o.counter), workerId, w.signal, w.lane),
+          withWorkerIdentity(
+            observeWorkerRuntime(o.rt, w.activity, o.counter),
+            workerId,
+            w.signal,
+            w.lane,
+          ),
         ),
         llm: this.meteredLlm(w),
         board: o.board,

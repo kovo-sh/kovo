@@ -14,11 +14,20 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, it } from 'node:test'
-import type { ProofScriptInput, ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
+import type {
+  ProofScriptInput,
+  ProofScriptOutcome,
+} from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
-import { createStallCreditedRunTimeHorizon, hardStopCappedDeadlineMs } from '../src/server/engine/coding-swarm/seam-contracts.ts'
+import {
+  createStallCreditedRunTimeHorizon,
+  hardStopCappedDeadlineMs,
+} from '../src/server/engine/coding-swarm/seam-contracts.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
-import { SwarmWorkerPool, type SwarmWorkerReport } from '../src/server/engine/coding-swarm/swarm-worker-loop.ts'
+import {
+  SwarmWorkerPool,
+  type SwarmWorkerReport,
+} from '../src/server/engine/coding-swarm/swarm-worker-loop.ts'
 import {
   createSwarmRunLedger,
   type MinimalSwarmRuntime,
@@ -51,10 +60,16 @@ interface CliOutcome {
  * ceiling), the drain persists `v9.option7.completed` and starts Tier 2 at `deadline + drain`; the poll loop mirrors
  * `scripts/cli.ts` (1s polls until the Tier-2-aware stop, then `stop` when still running).
  */
-function simulateCliRun(timeoutSec: number, hardStop: RunHardStop): CliOutcome & { effectiveDeadlineMs: number } {
+function simulateCliRun(
+  timeoutSec: number,
+  hardStop: RunHardStop,
+): CliOutcome & { effectiveDeadlineMs: number } {
   const engineDurationMs = engineRunDurationMs(timeoutSec * 1000)
   const setupMs = 5_000
-  const baseDeadlineMs = hardStopCappedDeadlineMs(computeV9DeadlineMs(T0 + setupMs, engineDurationMs), hardStop)
+  const baseDeadlineMs = hardStopCappedDeadlineMs(
+    computeV9DeadlineMs(T0 + setupMs, engineDurationMs),
+    hardStop,
+  )
   const horizon = createStallCreditedRunTimeHorizon({
     baseDeadlineMs,
     maxDurationMs: engineDurationMs,
@@ -75,7 +90,12 @@ function simulateCliRun(timeoutSec: number, hardStop: RunHardStop): CliOutcome &
   const judgedEndAt = completedAt + judgedWallMs / 2
   const events = [
     { id: 1, kind: 'v9.option7.completed', detail: {}, createdAt: completedAt },
-    { id: 2, kind: TIER2_JUDGED_EVENT.started, detail: { deadlineMs: completedAt + judgedWallMs }, createdAt: completedAt },
+    {
+      id: 2,
+      kind: TIER2_JUDGED_EVENT.started,
+      detail: { deadlineMs: completedAt + judgedWallMs },
+      createdAt: completedAt,
+    },
     { id: 3, kind: TIER2_JUDGED_EVENT.settled, detail: {}, createdAt: judgedEndAt },
   ]
   let now = T0
@@ -93,7 +113,11 @@ function simulateCliRun(timeoutSec: number, hardStop: RunHardStop): CliOutcome &
   // The CLI's `action: 'stop'` on a still-running run aborts the drain / Tier 2: `stopped`, `outcome="unreported"`.
   const status = statusAt(now) === 'complete' ? 'complete' : 'stopped'
   stopped = status === 'stopped'
-  const exitCode = determineExitCodeFromSarif({ version: '2.1.0', runs: [] } as never, 'high', status)
+  const exitCode = determineExitCodeFromSarif(
+    { version: '2.1.0', runs: [] } as never,
+    'high',
+    status,
+  )
   return { status, exitCode, persistedCompleted, effectiveDeadlineMs }
 }
 
@@ -101,7 +125,11 @@ describe('(a) drain reserve inside the CLI hard stop', () => {
   for (const timeoutSec of [150, 300, 600, 1800]) {
     it(`${timeoutSec}s run: stall credit at its ceiling + ${DRAIN_MS / 1000}s drain completes cleanly (exit 0)`, () => {
       const hardStop = computeV9RunHardStop(T0, timeoutSec * 1000)
-      assert.equal(hardStop.hardStopMs, T0 + timeoutSec * 1000, 'the CLI outer stop is the operator timeout')
+      assert.equal(
+        hardStop.hardStopMs,
+        T0 + timeoutSec * 1000,
+        'the CLI outer stop is the operator timeout',
+      )
       assert.ok(hardStop.wrapReserveMs >= DRAIN_RESERVE_MS, `reserve ${hardStop.wrapReserveMs}ms`)
       const run = simulateCliRun(timeoutSec, hardStop)
       assert.ok(
@@ -181,12 +209,18 @@ function settlementPool(deadlineMs: () => number | null) {
     async complete(req) {
       childTurns += 1
       if ((req.conversation?.turn ?? 0) === 0)
-        return reply('', [['bash', { command: 'kovo-run --prove cross_tenant_read --op "GET /x"', stdin: 'script' }]])
+        return reply('', [
+          [
+            'bash',
+            { command: 'kovo-run --prove cross_tenant_read --op "GET /x"', stdin: 'script' },
+          ],
+        ])
       return reply('worker kept going')
     },
   }
   const runProofScript = async (input: ProofScriptInput): Promise<ProofScriptOutcome> => {
-    if (input.dryRun === true) return { confirmed: false, oracle: input.oracle, reasonCode: 'dry_run' }
+    if (input.dryRun === true)
+      return { confirmed: false, oracle: input.oracle, round: 1, reasonCode: 'dry_run' }
     startedRound.resolve(input)
     const caller = input.caller
     const signal = caller?.kind === 'swarm_worker' ? caller.signal : null
@@ -232,7 +266,12 @@ function settlementPool(deadlineMs: () => number | null) {
     surface: { read: () => null },
     repo: null,
     sandbox: { execBash: async () => ({ exitCode: 0, stdout: '', stderr: '' }) },
-    telemetry: { recordEvent: () => undefined, recordCounter: count, spendUsd: () => 0, elapsedSec: () => 1 },
+    telemetry: {
+      recordEvent: () => undefined,
+      recordCounter: count,
+      spendUsd: () => 0,
+      elapsedSec: () => 1,
+    },
   }
   const board = new SwarmBoard(() => {})
   const run = new AbortController()
@@ -274,7 +313,14 @@ function settlementPool(deadlineMs: () => number | null) {
     board.dispose()
     return raw.reports[0]!
   }
-  return { pool, run, round, report, childTurns: () => childTurns, c: (k: string) => counters.get(`coding_swarm.${k}`) }
+  return {
+    pool,
+    run,
+    round,
+    report,
+    childTurns: () => childTurns,
+    c: (k: string) => counters.get(`coding_swarm.${k}`),
+  }
 }
 
 describe('(b) stop_worker grants an active settlement round its grace', () => {
@@ -287,7 +333,11 @@ describe('(b) stop_worker grants an active settlement round its grace', () => {
     assert.equal(f.pool.isRunning('w1'), true, 'the stop waits for the active round')
     f.round.release()
     const rep = await f.report()
-    assert.equal(f.round.settledWithAbortedCaller(), false, 'the round settled on a live caller signal')
+    assert.equal(
+      f.round.settledWithAbortedCaller(),
+      false,
+      'the round settled on a live caller signal',
+    )
     assert.equal(f.round.rejectedOnAbort(), false)
     assert.equal(rep.status, 'stopped_by_root')
     assert.match(rep.summary, /stopped_by_root \(reason: area covered elsewhere\)/)
@@ -302,13 +352,16 @@ describe('(b) stop_worker grants an active settlement round its grace', () => {
     const f = settlementPool(() => Date.now() + 60_000)
     await f.round.started
     assert.equal(f.pool.stop('w1', 'stop'), 'stop_requested')
-    const t = Date.now()
     f.run.abort(new Error('deadline'))
     const rep = await f.report()
-    assert.ok(Date.now() - t < 1_000, 'aborted promptly, never waiting out the grace')
+    assert.equal(f.c('worker.stop_grace_deadline_expired'), undefined, 'never waited out the 60s grace')
     assert.equal(f.round.rejectedOnAbort(), true)
     assert.equal(rep.status, 'aborted')
-    assert.equal(f.c('worker.stop_grace_round_settled'), 1, 'the cancelled round released the pending stop')
+    assert.equal(
+      f.c('worker.stop_grace_round_settled'),
+      1,
+      'the cancelled round released the pending stop',
+    )
   })
 
   it('the grace never outlives the run deadline; no deadline or none left aborts immediately', async () => {
