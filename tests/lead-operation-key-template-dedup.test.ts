@@ -113,8 +113,12 @@ test('digit-bearing static words stay literal in lead keys, so a confirmed one n
   // Pure-digit prefixed ids still fold.
   assert.equal(canonicalLeadOperationKey('GET', '/orgs/org-1/members'), 'GET /orgs/:id/members')
   const confirmedKey = canonicalLeadOperationKey('POST', '/api/search-v2')
-  assert.ok(!leadOperationKeyCovers(confirmedKey, canonicalLeadOperationKey('POST', '/api/delete-account')))
-  assert.ok(!leadOperationKeyCovers(confirmedKey, canonicalLeadOperationKey('POST', '/api/login-2fa')))
+  assert.ok(
+    !leadOperationKeyCovers(confirmedKey, canonicalLeadOperationKey('POST', '/api/delete-account')),
+  )
+  assert.ok(
+    !leadOperationKeyCovers(confirmedKey, canonicalLeadOperationKey('POST', '/api/login-2fa')),
+  )
 
   const ledger = createConfirmedOperationLedger()
   ledger.observe(ORIGIN, 'GET', '/api/search-v2')
