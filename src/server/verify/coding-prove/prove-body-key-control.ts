@@ -184,7 +184,9 @@ function pickBodyKeyControl(input: ControlPick): PickResult {
 /** The cited differential key control of a body-keyed probe ({@link pickBodyKeyControl}), or its named miss. */
 export function buildBodyKeyAddressControl(input: BodyKeyControlInputs): BodyKeyControlResult {
   const picked = pickBodyKeyControl(input)
-  return picked.ok ? { ok: true, control: { ...picked.control, fieldPath: input.fieldPath } } : picked
+  return picked.ok
+    ? { ok: true, control: { ...picked.control, fieldPath: input.fieldPath } }
+    : picked
 }
 
 /**

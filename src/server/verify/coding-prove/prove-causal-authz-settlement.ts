@@ -288,10 +288,17 @@ export function bodyKeyControlUncitable(
     priorRunPersonasOf(core),
   )
   if (run.kind === 'round_unstamped') return false
-  const exchanges = run.kind === 'run_window' ? [...run.priorRunExchanges, ...run.ledger] : roundLedger
+  const exchanges =
+    run.kind === 'run_window' ? [...run.priorRunExchanges, ...run.ledger] : roundLedger
   const anchorSeq = exchanges.find(x => x.exchangeId === anchor.exchangeId)?.seq
   if (anchorSeq === undefined) return true
-  const pick = { carrier: bound.carrier, principalBHandle: bound.handle, anchorSeq, probe, exchanges }
+  const pick = {
+    carrier: bound.carrier,
+    principalBHandle: bound.handle,
+    anchorSeq,
+    probe,
+    exchanges,
+  }
   return !bodyKeyAddressControlCitable({ ...pick, ownerPersona: anchor.actorPersona })
 }
 

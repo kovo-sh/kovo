@@ -528,7 +528,14 @@ describe('DJ-BHW F2c TP 1: a canary-less planted form-key flip arms small_domain
       control.principalBBaseline,
       control.principalBReadback,
     ]
-    assert.deepEqual(arms, ['actor-create', 'actor-base', 'actor-write', 'actor-after', 'b-base', 'b-after'])
+    assert.deepEqual(arms, [
+      'actor-create',
+      'actor-base',
+      'actor-write',
+      'actor-after',
+      'b-base',
+      'b-after',
+    ])
     for (const id of arms) assert.ok(seqOf(id) < anchor, `${id} precedes principal_b anchor`)
     assert.equal(result.confirmed, false, dump)
     assert.equal(result.reasonCode, 'causal_effect_unwitnessed', dump)
@@ -550,7 +557,10 @@ describe('DJ-BHW F2c TP 1: a canary-less planted form-key flip arms small_domain
   })
 
   test('clean twin P1-A: a key control run after principal_b anchor is never cited', async () => {
-    const { result, counters, probe, requests } = await settlePlantedKeyRound('vulnerable', 'post_anchor')
+    const { result, counters, probe, requests } = await settlePlantedKeyRound(
+      'vulnerable',
+      'post_anchor',
+    )
     assert.equal(probe.status, 200)
     assert.equal(result.confirmed, false)
     assert.equal(result.reasonCode, 'causal_write_unarmed')
@@ -1045,7 +1055,12 @@ describe('DJ-BHW F2c P0-B: a planted map-key miss settles its DB row diff before
    * `(s0, s1)`; moving them out of the bracket window is a CONTROL_FIRST choreography follow-up.
    */
   test('TP 3: a planted map-key row with an owner beforeRead settles dbRowDiff() with no in-window causal send', async t => {
-    const r = await proveRecords(t, 'vulnerable', plantedMapKeyScript(DB_ROWS.victim), RESET_ASSIGNEES)
+    const r = await proveRecords(
+      t,
+      'vulnerable',
+      plantedMapKeyScript(DB_ROWS.victim),
+      RESET_ASSIGNEES,
+    )
     const dump = JSON.stringify([r.out, ...r.counters])
     assert.equal(r.victimAssignee, ASSIGNEE, 'the vulnerable route re-assigned principal_b record')
     assert.equal(r.counters.get('coding_prove.causal_write.planted_row_anchor'), 1, dump)
@@ -1055,7 +1070,11 @@ describe('DJ-BHW F2c P0-B: a planted map-key miss settles its DB row diff before
     assert.deepEqual(unarmed, [], dump)
     // P0-B: no causal broker arm rides the bracket window (`completeTenancyCausalArms` never runs).
     assert.equal(r.counters.get('coding_prove.causal_arm.after_read_reread.sent'), undefined, dump)
-    assert.equal(r.counters.get('coding_prove.causal_write.planted_row_reread_rebased'), undefined, dump)
+    assert.equal(
+      r.counters.get('coding_prove.causal_write.planted_row_reread_rebased'),
+      undefined,
+      dump,
+    )
     assert.equal(
       r.counters.get('coding_prove.causal_write.db_row_diff.vetoed.causal_boundary_uncontrolled'),
       1,
@@ -1067,7 +1086,12 @@ describe('DJ-BHW F2c P0-B: a planted map-key miss settles its DB row diff before
   })
 
   test('clean twin: the tenant-scoped map-key refusal (403) never confirms on dbRowDiff()', async t => {
-    const r = await proveRecords(t, 'clean_twin', plantedMapKeyScript(DB_ROWS.victim), RESET_ASSIGNEES)
+    const r = await proveRecords(
+      t,
+      'clean_twin',
+      plantedMapKeyScript(DB_ROWS.victim),
+      RESET_ASSIGNEES,
+    )
     const dump = JSON.stringify([r.out, ...r.counters])
     assert.equal(r.victimAssignee, null, 'principal_b record held still')
     assert.equal(r.out.confirmed, false, dump)
