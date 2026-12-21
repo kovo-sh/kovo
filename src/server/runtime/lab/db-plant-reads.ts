@@ -60,15 +60,14 @@ export function num(row: JsonRow, key: string, what: string): number {
 
 /**
  * Text values of `columns` on every row of `table` where any of `keyColumns` matches any of `keys` (`exact`: binary
- * equality; `handle_form`: equality of the handle forms; `contains`: binary containment of a key in the cell's text
- * form). Several keys ride ONE branch (one table scan), so a many-value probe of a table costs one compound term.
+ * equality; `contains`: binary containment of a key in the cell's text form). Several keys ride ONE branch (one table scan), so a many-value probe of a table costs one compound term.
  */
 export interface SelectSpec {
   readonly table: string
   readonly keyColumns: readonly [string, ...string[]]
   readonly keys: readonly [string, ...string[]]
   readonly columns: readonly string[]
-  readonly match: 'exact' | 'handle_form' | 'contains'
+  readonly match: 'exact' | 'contains'
 }
 
 export type SelectedRows = (string | null)[][]
@@ -154,8 +153,6 @@ function matcherOf(
   switch (match) {
     case 'exact':
       return d.equals
-    case 'handle_form':
-      return d.handleFormEquals
     case 'contains':
       return d.contains
     default:

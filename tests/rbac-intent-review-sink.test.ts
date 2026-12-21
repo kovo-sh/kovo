@@ -68,7 +68,6 @@ async function settle(exchanges: RecordedProveExchange[]) {
       credentialFingerprintOf: p => `fp-${p}`,
       roleWitnesses: boundRoleWitnessTestPort(() => []),
       ensureAnonControl: async () => undefined,
-      guardAnchors: { kind: 'unavailable', reason: 'test_no_source_repo' },
       scriptGuardAnchor: null,
       kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis_store' },
       onCounter: name => {

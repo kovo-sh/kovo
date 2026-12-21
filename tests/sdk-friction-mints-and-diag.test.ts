@@ -11,9 +11,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import type { ProveGuardAnchorPort } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { proveRejectionDetailOf } from '../src/server/verify/coding-prove/prove-rejection-detail.ts'
-import { LIVE_PREMISE_ADVICE } from '../src/server/verify/coding-prove/prove-rbac-premise-source.ts'
 import {
   rejectedProofOutcome,
   type RecordedProveExchange,
@@ -77,7 +75,6 @@ const redeemerProbe = exchange({
   credentialFingerprint: 'fp-intruder',
   roleTag: 'probe',
 })
-const unavailablePort: ProveGuardAnchorPort = { kind: 'unavailable', reason: 'no_repo' }
 const unbound = { kind: 'unbound', reason: 'no run fact log' } as const
 
 describe('canary-origin mints reach the rejected round contract gaps (real seam, loopback)', () => {
@@ -148,7 +145,6 @@ describe('intervening_share_or_grant detail names the hops without raw secrets',
     const lines = proveRejectionDetailOf({
       result,
       exchanges: [grantHop, redeemerProbe],
-      guardAnchors: unavailablePort,
       evidence: unbound,
     })
     assert.deepEqual(lines, [
@@ -167,7 +163,6 @@ describe('intervening_share_or_grant detail names the hops without raw secrets',
         citations: { exchangeIds: ['gx-elsewhere'], scope: 'run_wide', role: 'grant' } as const,
       },
       exchanges: [redeemerProbe],
-      guardAnchors: unavailablePort,
       evidence: unbound,
     })
     assert.equal(lines.length, 2)
@@ -197,7 +192,6 @@ describe('intervening_share_or_grant detail names the hops without raw secrets',
       detail: proveRejectionDetailOf({
         result,
         exchanges: record.exchanges,
-        guardAnchors: unavailablePort,
         evidence: unbound,
       }),
     })
@@ -217,88 +211,15 @@ describe('intervening_share_or_grant detail names the hops without raw secrets',
   })
 })
 
-describe('guard_anchor_* detail names the nearest host-verified guard', () => {
-  const result = {
-    reasonCode: 'invalid_whitebox_guard_premise',
-    failedStage: 'guard_anchor_vacuous_guard',
-    hint: 'guard anchor src/routes/teams.ts:4 is not host-verified (vacuous_guard)',
-  }
-  const probe = exchange({ method: 'PATCH', path: '/api/teams/42', roleTag: 'probe' })
-  const mounted = (
-    resolve: Extract<ProveGuardAnchorPort, { kind: 'mounted' }>['resolve'],
-  ): ProveGuardAnchorPort => ({
-    kind: 'mounted',
-    verify: () => ({ verified: false, reason: 'unused' }),
-    resolve,
-    list: () => [],
-  })
-
-  it('resolved: cites the verified anchor, symbol and required role', () => {
-    const seen: string[] = []
-    const port = mounted(({ operationKey }) => {
-      seen.push(operationKey)
-      return {
-        kind: 'resolved',
-        anchor: 'src/routes/teams.ts:12',
-        verdict: {
-          verified: true,
-          file: 'src/routes/teams.ts',
-          line: 12,
-          symbol: 'requireTeamAdmin',
-          requiredRole: 'admin',
-          guardPattern: 'role_compare',
-        },
-      }
-    })
-    const [line, ...rest] = proveRejectionDetailOf({
-      result,
-      exchanges: [probe],
-      guardAnchors: port,
-      evidence: unbound,
-    })
-    assert.equal(rest.length, 0)
-    assert.equal(seen.length, 1, 'resolver keyed to the probe operation')
-    assert.match(line!, /^guard anchor: nearest host-verified guard src\/routes\/teams\.ts:12 /)
-    assert.match(line!, /symbol requireTeamAdmin, requiredRole admin/)
-    assert.ok(
-      line!.endsWith(LIVE_PREMISE_ADVICE),
-      'points at the live wire premise, never a retired flag',
-    )
-    assert.ok(!line!.includes('--guard-anchor'))
-  })
-
-  it('unresolved: surfaces the resolver reason; no mount / no guard stage: no detail', () => {
-    const port = mounted(() => ({ kind: 'unresolved', reason: 'no_verified_route_guard' }))
-    const lines = proveRejectionDetailOf({
-      result,
-      exchanges: [probe],
-      guardAnchors: port,
-      evidence: unbound,
-    })
-    assert.equal(lines.length, 1)
-    assert.match(
-      lines[0]!,
-      /^guard anchor: no host-verified route guard for .+ \(no_verified_route_guard\)$/,
-    )
-    assert.deepEqual(
-      proveRejectionDetailOf({
-        result,
-        exchanges: [probe],
-        guardAnchors: unavailablePort,
-        evidence: unbound,
-      }),
-      [],
-    )
-    const other = { reasonCode: 'same_tenant', failedStage: 'same_tenant' }
-    assert.deepEqual(
-      proveRejectionDetailOf({
-        result: other,
-        exchanges: [probe],
-        guardAnchors: port,
-        evidence: unbound,
-      }),
-      [],
-    )
+describe('guard_anchor_* rejections carry no setup detail (retired static guard verifier)', () => {
+  it('no nearest-guard line is rendered for a guard_anchor_* stage', () => {
+    const result = {
+      reasonCode: 'invalid_whitebox_guard_premise',
+      failedStage: 'guard_anchor_vacuous_guard',
+      hint: 'guard anchor src/routes/teams.ts:4 is not host-verified (vacuous_guard)',
+    }
+    const probe = exchange({ method: 'PATCH', path: '/api/teams/42', roleTag: 'probe' })
+    assert.deepEqual(proveRejectionDetailOf({ result, exchanges: [probe], evidence: unbound }), [])
   })
 })
 

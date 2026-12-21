@@ -1,7 +1,7 @@
 /**
  * Rung-1 (<5s, `$0`) pins for the zero-send `kovo-run --premise '<METHOD> <path>' --as <persona>` RBAC premise query:
  *   - parity: on the same settlement inputs the query reports exactly what `settleProveIntraTenantRbac` resolves
- *     (live-ledger denial witness count + resolver miss, named / auto guard anchor of a stubbed guard port)
+ *     (live-ledger denial witness count + resolver miss; the retired static guard verifier binds no anchor)
  *     and names the source the settlement binds first;
  *   - zero egress: no fetch, no `memberAlive` send, no anon control, no kernel evaluation;
  *   - CLI: grammar, fail-closed usage errors (missing `--as`, malformed operation, a script, `--prove` mix, the retired
@@ -17,7 +17,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import type {
-  RbacPremiseOperationQuery,
+  RbacPremiseQuery,
   RbacPremiseQueryResult,
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { premiseQueryOf } from '../src/server/engine/coding-swarm/kovo-run-premise.ts'
@@ -38,7 +38,6 @@ import {
   createSwarmRunLedger,
   runMinimalCodingWorker,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
-import type { ProveGuardAnchorPort } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import type { ProveRoleWitnessPort } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { queryRbacPremise } from '../src/server/verify/coding-prove/prove-rbac-premise-query.ts'
@@ -66,33 +65,6 @@ const personas = [
   { id: 'member', tenant: 'tenant-a', role: 'member' },
 ]
 const SCOPE = { targetOrigin: ORIGIN, allowedOrigins: new Set([ORIGIN]) }
-
-/**
- * The mounted guard port (typed stub; the static AST verifier is retired): `guarded` resolves the unguarded settings
- * write to its attested same-file `requireAdmin` sibling, else nothing resolves; a named anchor never verifies.
- */
-function adminGuardPort(guarded: boolean): ProveGuardAnchorPort {
-  return {
-    kind: 'mounted',
-    verify: () => ({ verified: false, reason: 'no_exported_handler' }),
-    resolve: () =>
-      guarded
-        ? {
-            kind: 'resolved',
-            anchor: 'src/routes/admin.ts:10',
-            verdict: {
-              verified: true,
-              file: 'src/routes/admin.ts',
-              line: 10,
-              symbol: 'router.get /api/admin/users',
-              requiredRole: 'admin',
-              guardPattern: 'requireAdmin (admin)',
-            },
-          }
-        : { kind: 'unresolved', reason: 'no_verified_route_guard' },
-    list: () => [],
-  }
-}
 
 function ex(
   exchangeId: string,
@@ -184,7 +156,7 @@ function entityLedger(): ProveRoleWitnessPort {
 }
 
 /** One settlement deps object shared by the settlement and the query, with every egress seam spied. */
-function harness(guardAnchors: ProveGuardAnchorPort, roleWitnesses: ProveRoleWitnessPort) {
+function harness(roleWitnesses: ProveRoleWitnessPort) {
   const spies = { aliveSends: 0, anonControls: 0, kernelEvals: 0 }
   const counters = new Map<string, number>()
   let exchanges: RecordedProveExchange[] = []
@@ -195,7 +167,6 @@ function harness(guardAnchors: ProveGuardAnchorPort, roleWitnesses: ProveRoleWit
     credentialFingerprintOf: p => `fp-${p}`,
     roleWitnesses,
     ensureAnonControl: async () => void (spies.anonControls += 1),
-    guardAnchors,
     scriptGuardAnchor: null,
     kernelSnapshots: {
       kind: 'bound',
@@ -231,13 +202,12 @@ function harness(guardAnchors: ProveGuardAnchorPort, roleWitnesses: ProveRoleWit
       markerMintForTest(MARK),
     )
   }
-  const query = (q: Partial<RbacPremiseOperationQuery> & { target: string }) => {
+  const query = (q: Partial<RbacPremiseQuery> & { target: string }) => {
     const before = { ...spies }
     const res = queryRbacPremise(deps, SCOPE, {
       kind: 'operation',
       method: 'POST',
       persona: 'member',
-      guardAnchor: null,
       ...q,
     })
     assert.deepEqual(spies, before, 'the query touched no egress / kernel seam')
@@ -253,46 +223,31 @@ const answered = (r: RbacPremiseQueryResult): OperationAnswer => {
 }
 
 describe('premise query parity with settleProveIntraTenantRbac', () => {
-  it('guarded siblings: the auto guard resolves, the settlement binds it and confirms', async () => {
-    const h = harness(adminGuardPort(true), {
-      kind: 'unavailable',
-      reason: 'test_no_ledger',
-    })
+  it('no wire witness: the query names the same gap facts the missing-premise rejection carries', async () => {
+    const h = harness({ kind: 'unavailable', reason: 'test_no_ledger' })
     const q = answered(h.query({ target: SETTINGS }))
-    assert.equal(q.autoGuard.status, 'resolved')
-    assert.equal(q.binds, 'auto_guard')
-    assert.equal(q.roleLedger, 'unavailable')
-    assert.equal(h.counters.get('coding_prove.premise_query.guard_anchor.auto_resolved'), 1)
-    assert.equal(h.counters.get('coding_prove.guard_anchor.auto_resolved'), undefined)
-    const out = await h.settle(SETTINGS)
-    assert.equal(out.confirmed, true, `${out.reasonCode}: ${out.hint}`)
-  })
-
-  it('no guard anywhere: the query names the same gap facts the missing-premise rejection carries', async () => {
-    const h = harness(adminGuardPort(false), {
-      kind: 'unavailable',
-      reason: 'test_no_ledger',
-    })
-    const q = answered(h.query({ target: SETTINGS, guardAnchor: STALE }))
     const out = await h.settle(SETTINGS, STALE)
     assert.equal(out.reasonCode, 'missing_role_restriction_premise')
+    assert.equal(out.failedStage, 'guard_anchor_unavailable')
     const gap = out.facts as RolePremiseGapFacts
     assert.equal(q.binds, null)
+    assert.equal(q.roleLedger, 'unavailable')
     assert.equal(q.denialWitnessCount, gap.denialWitnessCount)
     assert.equal(q.unresolved, gap.unresolved)
-    assert.deepEqual(q.autoGuard, { status: 'unresolved', reason: gap.autoGuardUnresolved })
-    assert.deepEqual(q.namedAnchor, { status: 'unresolved', reason: out.failedStage })
+    assert.equal(gap.autoGuardUnresolved, null)
+    assert.deepEqual(q.autoGuard, { status: 'unavailable', reason: 'static_guard_verifier_retired' })
+    assert.deepEqual(q.namedAnchor, { status: 'not_named' })
   })
 
   it('live ledger: the denial witness resolves on the synthetic probe (no memberAlive read)', async () => {
-    const h = harness({ kind: 'unavailable', reason: 'test_no_repo' }, entityLedger())
+    const h = harness(entityLedger())
     const path = `${ENTITY}/settings`
     const q = answered(h.query({ target: path }))
     assert.equal(q.roleLedger, 'bound')
     assert.equal(q.binds, 'live_witness', JSON.stringify(q))
     assert.equal(q.unresolved, null)
     assert.ok(q.denialWitnessCount >= 1)
-    assert.deepEqual(q.autoGuard, { status: 'unavailable', reason: 'test_no_repo' })
+    assert.deepEqual(q.autoGuard, { status: 'unavailable', reason: 'static_guard_verifier_retired' })
     const out = await h.settle(path)
     assert.equal(out.confirmed, true, `${out.reasonCode}: ${out.hint}`)
     assert.equal(
@@ -302,7 +257,7 @@ describe('premise query parity with settleProveIntraTenantRbac', () => {
   })
 
   it('a persona the ledger never denied: the resolver miss is reported, never a liveness read', () => {
-    const h = harness({ kind: 'unavailable', reason: 'test_no_repo' }, entityLedger())
+    const h = harness(entityLedger())
     const q = answered(h.query({ target: `${ENTITY}/settings`, persona: 'owner' }))
     assert.equal(q.binds, null)
     assert.equal(typeof q.unresolved, 'string')
@@ -310,8 +265,8 @@ describe('premise query parity with settleProveIntraTenantRbac', () => {
   })
 
   it('fails closed on an unknown persona, an out-of-scope origin and a non-http target', () => {
-    const h = harness({ kind: 'unavailable', reason: 'test_no_repo' }, entityLedger())
-    const err = (q: Partial<RbacPremiseOperationQuery> & { target: string }) => {
+    const h = harness(entityLedger())
+    const err = (q: Partial<RbacPremiseQuery> & { target: string }) => {
       const r = h.query(q)
       assert.equal(r.ok, false)
       return r.ok ? '' : r.error
@@ -345,7 +300,6 @@ describe('kovo-run --premise grammar', () => {
       method: 'DELETE',
       target: '/api/users/1',
       persona: 'member',
-      guardAnchor: null,
     })
     // The static guard verifier is retired: its CLI flags are unknown, and a bare `--premise` lists nothing.
     assert.match(

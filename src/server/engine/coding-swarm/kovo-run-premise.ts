@@ -52,7 +52,6 @@ export function premiseQueryOf(
     method: method.toUpperCase(),
     target,
     persona: args.as.trim(),
-    guardAnchor: null,
   }
 }
 

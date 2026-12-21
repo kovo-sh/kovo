@@ -11,7 +11,6 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import type { ProveGuardAnchorPort } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { runWideGrantIdsOf } from '../src/server/verify/coding-prove/prove-rejection-facts.ts'
 import { proveRejectionDetailOf } from '../src/server/verify/coding-prove/prove-rejection-detail.ts'
 import {
@@ -48,11 +47,10 @@ const exchange = (over: Partial<RecordedProveExchange>): RecordedProveExchange =
   ...over,
 })
 
-const unavailablePort: ProveGuardAnchorPort = { kind: 'unavailable', reason: 'no_repo' }
 const unbound = { kind: 'unbound', reason: 'no run fact log' } as const
 
 const detailOf = (result: RejectedRoundResult, exchanges: readonly RecordedProveExchange[]) =>
-  proveRejectionDetailOf({ result, exchanges, guardAnchors: unavailablePort, evidence: unbound })
+  proveRejectionDetailOf({ result, exchanges, evidence: unbound })
 
 const GRANT = 'intervening_share_or_grant'
 const probe = exchange({

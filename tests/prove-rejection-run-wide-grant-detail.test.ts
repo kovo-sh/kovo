@@ -7,13 +7,11 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import type { ProveGuardAnchorPort } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { proveRejectionDetailOf } from '../src/server/verify/coding-prove/prove-rejection-detail.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const INVITE = '9f86d081884c7d659a2feaa0c55ad015'
-const noGuards: ProveGuardAnchorPort = { kind: 'unavailable', reason: 'no_repo' }
 
 const probe: RecordedProveExchange = {
   exchangeId: 'round-probe',
@@ -71,7 +69,6 @@ describe('intervening_share_or_grant names a run-wide grant off the run fact log
     const lines = proveRejectionDetailOf({
       result,
       exchanges: [probe],
-      guardAnchors: noGuards,
       evidence: recorded(runLogWithGrant()),
     })
     assert.equal(
@@ -93,14 +90,12 @@ describe('intervening_share_or_grant names a run-wide grant off the run fact log
         citations: { exchangeIds: ['never-recorded'], scope: 'run_wide', role: 'grant' } as const,
       },
       exchanges: [probe],
-      guardAnchors: noGuards,
       evidence: recorded(runLogWithGrant()),
     })
     assert.match(unknown[0]!, /^grant hop: outside this round's transcript/)
     const unbound = proveRejectionDetailOf({
       result,
       exchanges: [probe],
-      guardAnchors: noGuards,
       evidence: { kind: 'unbound', reason: 'no run fact log' },
     })
     assert.match(unbound[0]!, /^grant hop: outside this round's transcript/)
@@ -117,7 +112,6 @@ describe('intervening_share_or_grant names a run-wide grant off the run fact log
     const lines = proveRejectionDetailOf({
       result,
       exchanges: [inRound, probe],
-      guardAnchors: noGuards,
       evidence: recorded(log),
     })
     assert.equal(lines.filter(l => l.startsWith('grant hop:')).length, 1)

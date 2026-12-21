@@ -166,17 +166,16 @@ describe('field-restriction premise verifier', () => {
   })
 
   it('verifies whitebox anchors by the field identifier on the anchored line', () => {
-    const managed = resolveFieldRestrictionPremise({
+    const declared = resolveFieldRestrictionPremise({
       target: target('/api/members/m-1', ['grade']),
       evidence: {
-        kind: 'whitebox_server_managed',
-        marker: 'declarative_non_editable',
-        bindSite: { file: 'src/member.ts', line: 1, obligationId: 'obl-1' },
-        managedSite: { file: 'src/member.ts', line: 3 },
+        kind: 'whitebox_declared_restriction',
+        site: { file: 'src/member.ts', line: 3 },
+        restriction: 'x',
       },
       source: mounted(),
     })
-    assert.ok(managed.kind === 'resolved' && managed.premise.kind === 'whitebox_server_managed')
+    assert.ok(declared.kind === 'resolved' && declared.premise.kind === 'whitebox_declared_restriction')
     const wrongLine = resolveFieldRestrictionPremise({
       target: target('/api/members/m-1', ['grade']),
       evidence: {

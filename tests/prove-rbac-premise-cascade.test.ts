@@ -1,11 +1,9 @@
 /**
- * Rung-1 (<5s, `$0`, loopback-free) pins for the prove host's RBAC premise cascade (exactly one host-verified premise
- * reaches the UNTOUCHED `intra_tenant_rbac` kernel: live wire denial witness > advisory named guard anchor > host
- * auto-resolution, the guard port a typed stub since the static AST verifier is retired):
- *   - a stale / wrong named anchor never aborts the round: it falls through to the host auto-resolved route guard
- *     (vulnerable twin CONFIRMS) with `guard_anchor_<reason>` telemetry, and a bound live wire witness supersedes it;
- *   - with nothing to fall through to, the kernel's `missing_role_restriction_premise` carries the `guard_anchor_*`
- *     stage and the coverage classifier keeps the obligation `open` (plain absence stays `not_applicable`).
+ * Rung-1 (<5s, `$0`, loopback-free) pins for the prove host's RBAC premise cascade (the host-verified premise reaching
+ * the UNTOUCHED `intra_tenant_rbac` kernel is the live wire denial witness; the static AST guard verifier is retired):
+ *   - a named anchor never binds nor aborts the round: with no wire witness the kernel's
+ *     `missing_role_restriction_premise` carries the `guard_anchor_unavailable` stage and the coverage classifier keeps
+ *     the obligation `open` (plain absence stays `not_applicable`); a bound live wire witness supersedes the anchor.
  */
 import assert from 'node:assert/strict'
 import { markerMintForTest } from './helpers/rbac-marker-mint.ts'
@@ -16,7 +14,6 @@ import {
   type LiveRoleDenialExchange,
 } from '../src/server/engine/live-role-denial-ledger.ts'
 import type { IntraTenantRbacInput } from '../src/server/kernel/index.ts'
-import type { ProveGuardAnchorPort } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import type { ProveRoleWitnessPort } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { settleProveIntraTenantRbac } from '../src/server/verify/coding-prove/prove-rbac-settlement.ts'
@@ -38,32 +35,6 @@ const personas = [
   { id: 'owner', tenant: 'tenant-a', role: 'admin' },
   { id: 'member', tenant: 'tenant-a', role: 'member' },
 ]
-
-/**
- * Unguarded `POST /api/admin/settings` beside same-file `requireAdmin` siblings (`guarded: false` = no guard anywhere),
- * as a typed `ProveGuardAnchorPort` stub (the static AST verifier is retired): the named anchor never verifies (its
- * `no_exported_handler` reason is the advisory fallthrough stage), the auto-resolution binds the attested sibling guard.
- */
-const adminGuardPort = (guarded: boolean): ProveGuardAnchorPort => ({
-  kind: 'mounted',
-  verify: () => ({ verified: false, reason: 'no_exported_handler' }),
-  resolve: () =>
-    guarded
-      ? {
-          kind: 'resolved',
-          anchor: 'src/routes/admin.ts:10',
-          verdict: {
-            verified: true,
-            file: 'src/routes/admin.ts',
-            line: 10,
-            symbol: 'router.get /api/admin/users',
-            requiredRole: 'admin',
-            guardPattern: 'requireAdmin (admin)',
-          },
-        }
-      : { kind: 'unresolved', reason: 'no_verified_route_guard' },
-  list: () => [],
-})
 
 const ex = (
   exchangeId: string,
@@ -125,7 +96,6 @@ function round(path = SETTINGS): RecordedProveExchange[] {
 }
 
 async function settle(opts: {
-  readonly guardAnchors: ProveGuardAnchorPort
   readonly exchanges: RecordedProveExchange[]
   readonly roleWitnesses?: ProveRoleWitnessPort
 }) {
@@ -140,7 +110,6 @@ async function settle(opts: {
       credentialFingerprintOf: p => `fp-${p}`,
       roleWitnesses: opts.roleWitnesses ?? { kind: 'unavailable', reason: 'test_no_ledger' },
       ensureAnonControl: async () => undefined,
-      guardAnchors: opts.guardAnchors,
       scriptGuardAnchor: null,
       kernelSnapshots: {
         kind: 'bound',
@@ -171,36 +140,20 @@ async function settle(opts: {
 }
 
 describe('RBAC premise cascade: a failing named guard anchor is advisory, never an early abort', () => {
-  it('stale anchor falls through to the host auto-resolved sibling guard (vulnerable twin CONFIRMS)', async () => {
-    const res = await settle({
-      guardAnchors: adminGuardPort(true),
-      exchanges: round(),
-    })
-    assert.equal(res.out.confirmed, true, `${res.out.reasonCode}: ${res.out.hint}`)
-    assert.equal(res.kernelCalls, 1)
-    assert.ok(res.premise?.kind === 'whitebox_guard', JSON.stringify(res.premise))
-    assert.equal(res.premise.requiredRole, 'admin')
-    const stage = 'guard_anchor_no_exported_handler'
-    assert.equal(res.counters.get(`coding_prove.rbac.guard_anchor_fallthrough.${stage}`), 1)
-    assert.equal(res.counters.get('coding_prove.guard_anchor.auto_resolved'), 1)
-    assert.match(res.out.hint ?? '', new RegExp(`guard_anchor_fallthrough=${stage}`))
-  })
-
-  it('no fallback premise: missing_role_restriction_premise keeps the guard_anchor_* stage -> obligation open', async () => {
-    const res = await settle({
-      guardAnchors: adminGuardPort(false),
-      exchanges: round(),
-    })
+  it('no wire premise: missing_role_restriction_premise keeps the guard_anchor_* stage -> obligation open', async () => {
+    const res = await settle({ exchanges: round() })
     assert.equal(res.out.confirmed, false)
     assert.equal(res.kernelCalls, 1, 'the round reaches the kernel instead of aborting')
     assert.equal(res.premise, null)
     assert.equal(res.out.reasonCode, 'missing_role_restriction_premise')
-    assert.equal(res.out.failedStage, 'guard_anchor_no_exported_handler')
-    assert.match(res.out.hint ?? '', /auto_guard_anchor_unresolved=/)
+    const stage = 'guard_anchor_unavailable'
+    assert.equal(res.out.failedStage, stage)
+    assert.equal(res.counters.get(`coding_prove.rbac.guard_anchor_fallthrough.${stage}`), 1)
+    assert.match(res.out.hint ?? '', new RegExp(`guard_anchor_fallthrough=${stage}`))
     assert.equal(classifyProveOutcome(res.out), 'open')
   })
 
-  it('unavailable source mount: the bound live wire denial witness settles first (anchor never consulted)', async () => {
+  it('the bound live wire denial witness settles first (anchor superseded)', async () => {
     const ledger = new LiveRoleDenialLedger({
       custodyOf: k => (k === 'member' ? ['member@example.test'] : ['owner@example.test']),
     })
@@ -228,7 +181,6 @@ describe('RBAC premise cascade: a failing named guard anchor is advisory, never 
       responseBody: JSON.stringify({ id: 'usr-member-3', email: 'member@example.test' }),
     })
     const res = await settle({
-      guardAnchors: { kind: 'unavailable', reason: 'test_no_repo' },
       roleWitnesses: createRoleWitnessPort(ledger),
       exchanges: round(`${ENTITY}/settings`),
     })

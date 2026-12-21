@@ -6,7 +6,6 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import type { ProveGuardAnchorPort } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { proveRejectionDetailOf } from '../src/server/verify/coding-prove/prove-rejection-detail.ts'
 import {
   type RecordedProveExchange,
@@ -62,7 +61,6 @@ const redeemerProbe = exchange({
   credentialFingerprint: 'fp-intruder',
   roleTag: 'probe',
 })
-const unavailablePort: ProveGuardAnchorPort = { kind: 'unavailable', reason: 'no_repo' }
 
 describe('rejection detail path masking is structural', () => {
   const lines = proveRejectionDetailOf({
@@ -73,7 +71,6 @@ describe('rejection detail path masking is structural', () => {
       citations: { exchangeIds: ['gx-grant'], scope: 'in_window', role: 'grant' } as const,
     },
     exchanges: [grantHop, redeemerProbe],
-    guardAnchors: unavailablePort,
     evidence: { kind: 'unbound', reason: 'no run fact log' },
   })
 

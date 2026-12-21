@@ -47,14 +47,10 @@ describe('postgres comparisons pin the column side to COLLATE "C"', () => {
   const pg = dialectOf('postgres')
   // A `text` and a `jsonb` column render identically: the cast to text, then the explicit binary collation.
   for (const col of ['"body"', '"data"'])
-    test(`${col}: equals, contains and handle form`, () => {
+    test(`${col}: equals and contains`, () => {
       const binary = `CAST(${col} AS text) COLLATE "C"`
       assert.equal(pg.equals(col, MARKER), `${binary} = ${PG_MARKER}`)
       assert.equal(pg.contains(col, MARKER), `strpos(${binary}, ${PG_MARKER}) > 0`)
-      assert.equal(
-        pg.handleFormEquals(col, MARKER),
-        `replace(lower(split_part(${binary}, '@', 1) COLLATE "default"), '_', '-') COLLATE "C" = ${PG_MARKER}`,
-      )
       for (const sql of [pg.equals(col, MARKER), pg.contains(col, MARKER)])
         assert.ok(!sql.includes(MARKER) && !/ LIKE /i.test(sql), sql)
     })
