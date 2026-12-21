@@ -23,8 +23,13 @@
 import { randomBytes } from 'node:crypto'
 import { mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { bootIdentity, ownerAlive, parseBootIdentity, type BootIdentity } from './boot-safe-lock.mts'
-import { reapUnreadableDagRun, removeDagRunDir, sweepDagRunTrash } from './dag-run-dir-reap.mts'
+import {
+  bootIdentity,
+  ownerAlive,
+  parseBootIdentity,
+  type BootIdentity,
+} from './boot-safe-lock.mts'
+import { pruneStaleDagRuns } from './dag-run-dir-reap.mts'
 import { gateAppendParallelism } from './dag-append-parallelism-gate.mts'
 import { APPEND_FLAG, parseAppendArgs, type AppendArgs } from './kovo-dispatch-dag-append-args.mts'
 import { geminiDispatchRefusal, isLocalCliModel } from './dispatch-agy.mts'
@@ -251,38 +256,6 @@ export function readDagRunMeta(dir: string): MetaRead {
   return { ok: true, meta: parsed }
 }
 
-/**
- * Remove dead-PID runs, runs closed longer than CLOSED_RUN_RETENTION_MS, unreadable runs naming no live writer, and
- * leftover `.trash-*` dirs; other dot-prefixed dirs are mid-init. Removal is rename-then-delete (dag-run-dir-reap).
- */
-function pruneStaleDagRuns(
-  root: string,
-  { now, say }: { now: number; say: (l: string) => void },
-): void {
-  let names: string[]
-  try {
-    names = readdirSync(root)
-  } catch (err) {
-    if (errCode(err) === 'ENOENT') return
-    throw err
-  }
-  for (const name of names) {
-    if (sweepDagRunTrash(root, name) || name.startsWith('.')) continue
-    const read = readDagRunMeta(join(root, name))
-    if (!read.ok) {
-      const v = reapUnreadableDagRun(root, name, ownerAlive)
-      const head = `${v.kind === 'busy' ? 'DAG_RUN_PRUNE_SKIP' : 'DAG_RUN_PRUNED'} run_id=${name} reason=`
-      if (v.kind !== 'gone') say(`${PRE} ${head}${JSON.stringify(read.why)} owner=${v.source}`)
-      continue
-    }
-    const { meta } = read
-    const expired = meta.closed && now - (meta.closedTs ?? 0) > CLOSED_RUN_RETENTION_MS
-    const reason = !runAlive(meta) ? 'dead-pid' : expired ? 'closed' : null
-    if (!reason) continue
-    if (removeDagRunDir(root, name)) say(`${PRE} DAG_RUN_PRUNED run_id=${name} reason=${reason}`)
-  }
-}
-
 // ---------------------------------------------------------------------------------------------
 // Shared append validation (appender pre-check + runner re-check at pickup)
 // ---------------------------------------------------------------------------------------------
@@ -460,7 +433,12 @@ export function openDagRun(o: OpenDagRunOptions): LiveDagRun {
   const root = dagRunsDir(o.env)
   mkdirSync(root, { recursive: true, mode: 0o700 })
   const startTs = now()
-  pruneStaleDagRuns(root, { now: startTs, say })
+  pruneStaleDagRuns(root, {
+    now: startTs,
+    say,
+    retentionMs: CLOSED_RUN_RETENTION_MS,
+    readMeta: readDagRunMeta,
+  })
   const runId = runIdFor(startTs)
   const dir = join(root, runId)
   const init = join(root, `.${runId}.init`)

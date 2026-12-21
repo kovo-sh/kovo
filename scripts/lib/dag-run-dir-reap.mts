@@ -16,7 +16,9 @@ import { randomBytes } from 'node:crypto'
 import { existsSync, readFileSync, readdirSync, renameSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import {
+  type BootIdentity,
   legacyPidOnlyAlive,
+  ownerAlive,
   type OwnerAlive,
   parseOwnerRecord,
   sameOwner,
@@ -28,6 +30,7 @@ const DAG_RUN_TRASH_PREFIX = '.trash-'
 /** `runIdFor`: `<yyyymmddThhmmss>-<dispatcher pid>-<hex nonce>`. */
 const RUN_ID_RE = /^\d{8}T\d{6}-([1-9]\d*)-[0-9a-f]+$/
 
+const PRE = '[kovo-dispatch]'
 const errCode = (err: unknown) => (err as NodeJS.ErrnoException)?.code
 
 /** Rename `root/name` out of the scan set, then delete it; false when it was already gone (a concurrent pruner). */
@@ -44,7 +47,7 @@ export function removeDagRunDir(root: string, name: string): boolean {
 }
 
 /** Finish removing a `.trash-*` dir a killed pruner left behind (true when `name` is one). */
-export function sweepDagRunTrash(root: string, name: string): boolean {
+function sweepDagRunTrash(root: string, name: string): boolean {
   if (!name.startsWith(DAG_RUN_TRASH_PREFIX)) return false
   rmSync(join(root, name), { recursive: true, force: true })
   return true
@@ -58,13 +61,19 @@ type UnreadableRunOwner =
   | { readonly kind: 'abandoned'; readonly source: OwnerSource }
 
 /** Judge the writer a run-id-named unreadable dir still records (see the module header). */
-function unreadableRunOwner(root: string, runId: string, runIdPid: number, isPidAlive: OwnerAlive): UnreadableRunOwner {
+function unreadableRunOwner(
+  root: string,
+  runId: string,
+  runIdPid: number,
+  isPidAlive: OwnerAlive,
+): UnreadableRunOwner {
   let text: string | null = null
   try {
     text = readFileSync(join(root, runId, 'meta.json'), 'utf8')
   } catch (err) {
     // No meta.json (half-deleted) or a non-dir entry: no owner record here, the run id's PID decides.
-    if (errCode(err) !== 'ENOENT' && errCode(err) !== 'ENOTDIR' && errCode(err) !== 'EISDIR') throw err
+    if (errCode(err) !== 'ENOENT' && errCode(err) !== 'ENOTDIR' && errCode(err) !== 'EISDIR')
+      throw err
   }
   const rec = text === null ? null : parseOwnerRecord(text)
   if (rec !== null) {
@@ -78,19 +87,71 @@ function unreadableRunOwner(root: string, runId: string, runIdPid: number, isPid
  * One unreadable scan entry: `gone` (removed under us), `busy` (a writer may be live; `foreign-name` = not named like
  * a run id, so no writer of this repo can be ruled out: fail closed), or `pruned` (removed now).
  */
-export type UnreadableRunVerdict =
+type UnreadableRunVerdict =
   | { readonly kind: 'gone' }
   | { readonly kind: 'busy'; readonly source: OwnerSource | 'foreign-name' }
   | { readonly kind: 'pruned'; readonly source: OwnerSource }
 
 /** Judge an unreadable run dir and remove it when it names no live writer (atomic rename-then-delete). */
-export function reapUnreadableDagRun(root: string, name: string, isPidAlive: OwnerAlive): UnreadableRunVerdict {
+function reapUnreadableDagRun(
+  root: string,
+  name: string,
+  isPidAlive: OwnerAlive,
+): UnreadableRunVerdict {
   if (!existsSync(join(root, name))) return { kind: 'gone' }
   const m = RUN_ID_RE.exec(name)
   if (m === null) return { kind: 'busy', source: 'foreign-name' }
   const owner = unreadableRunOwner(root, name, Number(m[1]), isPidAlive)
   if (owner.kind === 'live') return { kind: 'busy', source: owner.source }
   return removeDagRunDir(root, name) ? { kind: 'pruned', source: owner.source } : { kind: 'gone' }
+}
+
+/** What the pruner needs of `readDagRunMeta` (kovo-dispatch-dag-inbox.mts; injected: it imports this module). */
+type PruneMetaRead =
+  | {
+      ok: true
+      meta: { pid: number; owner: BootIdentity | null; closed: boolean; closedTs: number | null }
+    }
+  | { ok: false; why: string }
+
+interface PruneOptions {
+  now: number
+  say: (line: string) => void
+  /** How long a closed run's descriptor is kept for `--append` diagnostics. */
+  retentionMs: number
+  readMeta: (dir: string) => PruneMetaRead
+}
+
+/**
+ * Remove dead-PID runs, runs closed longer than `retentionMs`, unreadable runs naming no live writer, and leftover
+ * `.trash-*` dirs; other dot-prefixed dirs are mid-init. Removal is rename-then-delete (`removeDagRunDir`).
+ */
+export function pruneStaleDagRuns(
+  root: string,
+  { now, say, retentionMs, readMeta }: PruneOptions,
+): void {
+  let names: string[]
+  try {
+    names = readdirSync(root)
+  } catch (err) {
+    if (errCode(err) === 'ENOENT') return
+    throw err
+  }
+  for (const name of names) {
+    if (sweepDagRunTrash(root, name) || name.startsWith('.')) continue
+    const read = readMeta(join(root, name))
+    if (!read.ok) {
+      const v = reapUnreadableDagRun(root, name, ownerAlive)
+      const head = `${v.kind === 'busy' ? 'DAG_RUN_PRUNE_SKIP' : 'DAG_RUN_PRUNED'} run_id=${name} reason=`
+      if (v.kind !== 'gone') say(`${PRE} ${head}${JSON.stringify(read.why)} owner=${v.source}`)
+      continue
+    }
+    const { meta } = read
+    const expired = meta.closed && now - (meta.closedTs ?? 0) > retentionMs
+    const reason = !ownerAlive(meta.pid, meta.owner) ? 'dead-pid' : expired ? 'closed' : null
+    if (reason && removeDagRunDir(root, name))
+      say(`${PRE} DAG_RUN_PRUNED run_id=${name} reason=${reason}`)
+  }
 }
 
 export interface LiveRunNode {

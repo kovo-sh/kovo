@@ -89,15 +89,24 @@ test('queue: a malformed meta.json is judged by the boot-safe owner it records, 
   const dead = `20261221T000001-${process.pid}-abcdef` // run id names a live PID, meta.json a dead owner: pruned
   mkdirSync(join(dir, live))
   mkdirSync(join(dir, dead))
-  writeFileSync(join(dir, live, 'meta.json'), JSON.stringify({ version: 2, pid: process.pid, owner: currentOwner() }))
-  writeFileSync(join(dir, dead, 'meta.json'), JSON.stringify({ version: 2, pid: gone, owner: null }))
+  writeFileSync(
+    join(dir, live, 'meta.json'),
+    JSON.stringify({ version: 2, pid: process.pid, owner: currentOwner() }),
+  )
+  writeFileSync(
+    join(dir, dead, 'meta.json'),
+    JSON.stringify({ version: 2, pid: gone, owner: null }),
+  )
   const lines: string[] = []
   const r = await leaseWait(dir, lines)
   assert.equal(r.ok, false, lines.join('\n'))
   assert.ok((!r.ok ? r.pending : '').includes(`unreadable-run:${live}`))
   assert.equal(existsSync(join(dir, live)), true)
   assert.equal(existsSync(join(dir, dead)), false)
-  assert.ok(lines.some(l => l.includes(`run_id=${dead}`) && l.includes('owner=meta.json')), lines.join('\n'))
+  assert.ok(
+    lines.some(l => l.includes(`run_id=${dead}`) && l.includes('owner=meta.json')),
+    lines.join('\n'),
+  )
 })
 
 test('queue: an unreadable entry not named like a run id stays busy and is never removed', async t => {
