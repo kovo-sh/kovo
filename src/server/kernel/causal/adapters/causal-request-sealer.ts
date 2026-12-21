@@ -638,9 +638,11 @@ export function settleCausalProofRequest(req: CausalProofRequest): CausalSealedE
     case 'tenancy_canary':
     case 'field_scope_rls':
     case 'tenancy_numeric_delta':
-      return req.dbRowDiff === undefined
-        ? settleCrossTenantDeltaRequest(req)
-        : settleDbRowDiff(req, req.dbRowDiff)
+      if (req.dbRowDiff === undefined) return settleCrossTenantDeltaRequest(req)
+      // DJ-BHW F1b: the row-diff stage judges its own body-key addressing; a cited control is never silently dropped.
+      return req.bodyKeyControl === undefined
+        ? settleDbRowDiff(req, req.dbRowDiff)
+        : malformed(req.family, 'body_address_control_unbridged')
     default: {
       const run = req.family === 'small_domain_transition' ? smallDomainSealedRun(req) : req.ledger
       const sealed = sealLedger(run)

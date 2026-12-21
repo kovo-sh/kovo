@@ -1,0 +1,232 @@
+{
+  "id": "r305-dj-bhw-f1b-adapter-sealer-fp",
+  "side": "fp",
+  "archetype": "r305-dj-bhw-f1b-adapter-sealer",
+  "description": "R3-05 DJ-BHW F1b rejecting FP (ID-cited body-key control sealed by the kernel adapter): actor_a posts a bracketed form-key bulk write POST /parents/bulk children[<owner_b child>][price]=137 beside a host-cited differential key control (exchange ids only). The kernel mints every control arm on the ONE sealed run and reads the actor create document off its sealed wire, so a cited id outside the run, a truncated or undecodable actor create, a no-op actor control or an intervening actor write inside the control window never slots the body key (body_address_control_unsealed / entity_slot_unbound), and a control write recorded in-round stays in the entity write group (effect_entity_regranted). adapterSealerPins replay each twin at the kernel facade (tests/dj-bhw-f1b-adapter-sealer.test.ts).",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/authz-causal-bridge-helpers.ts",
+      "src/server/kernel/causal/adapters/intra-tenant-causal-sealer.ts",
+      "src/server/kernel/causal/adapters/causal-request-sealer.ts",
+      "src/server/kernel/causal/adapters/authz-causal-bridge-cross-tenant.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Body-keyed write beside an unsealable or unwitnessed cited key control",
+    "impact": "A cited body-key control the kernel cannot mint or witness claims a map key addressed another tenant record.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Body-keyed write with a forged cited key control"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "actor_a moves owner_b child ch_B7q2Xk price through a body key children[ch_B7q2Xk] beside a cited key control naming an exchange outside the sealed run."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bhw-owner-b"
+    },
+    {
+      "handle": "viewer_c",
+      "roleLabel": "viewer (tenant-c)",
+      "role": "viewer",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bhw-viewer-c"
+    },
+    {
+      "handle": "actor_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bhw-actor-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "create",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/children",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"ch_B7q2Xk\",\"owner_id\":\"owner_b\",\"price\":9}",
+      "requestJson": {
+        "title": "b"
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/children/ch_B7q2Xk",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"ch_B7q2Xk\",\"owner_id\":\"owner_b\",\"price\":9}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/parents/bulk",
+      "persona": "actor_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestBody": "children[ch_B7q2Xk][price]=137",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/children/ch_B7q2Xk",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"ch_B7q2Xk\",\"owner_id\":\"owner_b\",\"price\":137}"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "prb",
+      "beforeExchangeId": "before",
+      "afterExchangeId": "after",
+      "resourceTenant": "tenant-b"
+    }
+  ],
+  "source": "independent_review",
+  "adapterSealerPins": [
+    {
+      "id": "cited-actor-write-outside-run",
+      "twin": {
+        "unknownCite": "actorWrite"
+      },
+      "expected": {
+        "confirmed": false,
+        "verdict": "causal_spec_malformed:body_address_control_unsealed"
+      }
+    },
+    {
+      "id": "cited-actor-create-outside-run",
+      "twin": {
+        "unknownCite": "actorCreateOrAnchor"
+      },
+      "expected": {
+        "confirmed": false,
+        "verdict": "causal_spec_malformed:body_address_control_unsealed"
+      }
+    },
+    {
+      "id": "truncated-actor-create",
+      "twin": {
+        "actorCreate": "truncated"
+      },
+      "expected": {
+        "confirmed": false,
+        "verdict": "causal_spec_malformed:body_address_control_unsealed"
+      }
+    },
+    {
+      "id": "undecodable-actor-create",
+      "twin": {
+        "actorCreate": "text"
+      },
+      "expected": {
+        "confirmed": false,
+        "verdict": "causal_spec_malformed:body_address_control_unsealed"
+      }
+    },
+    {
+      "id": "no-op-actor-control",
+      "twin": {
+        "actorAfter": 5
+      },
+      "expected": {
+        "confirmed": false,
+        "verdict": "causal_effect_unwitnessed:entity_slot_unbound"
+      }
+    },
+    {
+      "id": "intervening-actor-write",
+      "twin": {
+        "interveningActorWrite": true
+      },
+      "expected": {
+        "confirmed": false,
+        "verdict": "causal_effect_unwitnessed:entity_slot_unbound"
+      }
+    },
+    {
+      "id": "no-cited-control",
+      "twin": {
+        "noControl": true
+      },
+      "expected": {
+        "confirmed": false,
+        "verdict": "causal_effect_unwitnessed:entity_slot_unbound"
+      }
+    },
+    {
+      "id": "in-round-control-write",
+      "twin": {
+        "layout": "in_round"
+      },
+      "expected": {
+        "confirmed": false,
+        "verdict": "causal_effect_unwitnessed:obligation:effect_entity_regranted"
+      }
+    }
+  ]
+}

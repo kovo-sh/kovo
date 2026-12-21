@@ -46,6 +46,7 @@ import {
   entityOriginOf,
   bodyText,
   isPlantedReadAnchor,
+  sealBodyKeyAddressControl,
   type AuthzFamily,
   type AuthzCausalInput,
   type AuthzCausalSettlement,
@@ -458,9 +459,15 @@ export function settleCrossTenantDeltaRequest(req: CrossTenantDeltaRequest): Aut
     arms.get(req.outsider.exchangeId),
     arms.get(req.anon),
   ]
-  const effect = citeDelta(req, arms, entityOriginOf(req.anchor))
-  if (!probe || !outsider || !anon || effect === null)
+  const cited = citeDelta(req, arms, entityOriginOf(req.anchor))
+  if (!probe || !outsider || !anon || cited === null)
     return settlementMiss(req.family, 'arm_uncited')
+  // DJ-BHW F1b: a cited body-key control is minted on the ONE sealed run, or the request fails closed (never dropped).
+  // Its write stays in every delta window's poisoning set (no exemption on this path).
+  const bodyKeyControl =
+    req.bodyKeyControl === undefined ? undefined : sealBodyKeyAddressControl(p, req.bodyKeyControl)
+  if (bodyKeyControl === null) return settlementMiss(req.family, 'body_address_control_unsealed')
+  const effect = bodyKeyControl === undefined ? cited : { ...cited, bodyKeyControl }
   const input: AuthzCausalInput = {
     dimension: 'cross_tenant',
     family: req.family,

@@ -14,6 +14,7 @@ import {
   boundedContains,
   type FreshTenantAttestation,
 } from '../../support/tenancy-grant-provenance.ts'
+import type { KeyAddressCarrier } from '../../support/key-address-planes.ts'
 import type { HostDeltaMint } from '../delta-witness.ts'
 import {
   readCodecPath,
@@ -21,6 +22,7 @@ import {
   type CodecPath,
   type EntityHandle,
 } from '../entity-binding.ts'
+import type { SealedBodyKeyAddressControl } from '../entity-slot-codec.ts'
 import type { ActorEntitlement, CausalEffect, CausalProofEvaluation } from '../evaluator.ts'
 import type { CanaryCustody, PeerDeniedControl } from '../cross-tenant-control.ts'
 import type { DbRowDiffBracket } from '../db-row-diff-types.ts'
@@ -234,6 +236,85 @@ export interface CitedTypedStateDelta {
   readonly hostMints: readonly HostDeltaMint[]
   readonly rounds: readonly CitedDeltaRound[]
   readonly otherWrites: readonly string[]
+  /**
+   * DJ-BHW F1b: the body-keyed probe's differential key control, cited (absent: the CE-01 path slot only). The sealer
+   * mints it through {@link sealBodyKeyAddressControl}; an unsealable control fails the request closed, never dropped.
+   */
+  readonly bodyKeyControl?: CitedBodyKeyAddressControl
+}
+
+/**
+ * DJ-BHW F1b: the host's ID-cited body-key differential control. The host cites ONLY exchange ids of the sealed run
+ * (never a kernel-minted `CustodyArm`, a decoded document or a boolean claim) plus the key carrier, the actor's handle
+ * and the two codec paths; the kernel mints every arm from its ONE sealed projection and reads the actor's create
+ * document itself off the sealed wire response of `actorCreateOrAnchor`.
+ */
+export interface CitedBodyKeyAddressControl {
+  readonly carrier: KeyAddressCarrier
+  readonly actorHandle: EntityHandle
+  readonly actorCreateOrAnchor: string
+  readonly actorEntityPath: CodecPath
+  readonly actorBaseline: string
+  readonly actorWrite: string
+  readonly actorReadback: string
+  readonly principalBBaseline: string
+  readonly principalBReadback: string
+  readonly fieldPath: CodecPath
+}
+
+/** The ONE sealed arm of exchange `id` in `p` (`null`: absent, cited twice over, or refused by the seal). */
+function sealedArmOf(p: FactEvidenceProjection, id: string): CustodyArm | null {
+  const facts = p.facts.filter(f => f.exchangeId === id)
+  const [fact] = facts
+  return facts.length === 1 && fact !== undefined ? p.arm(fact) : null
+}
+
+/**
+ * DJ-BHW F1b: mints the sealed body-key control from its citation over the ONE sealed projection `p` (pure). `null`
+ * (fail closed, the caller rejects the request): an exchange id that is not exactly one sealed exchange of `p`, two
+ * roles citing one exchange, or an `actorCreateOrAnchor` response that is not a whole decodable JSON or HTML form
+ * document. Whether the control witnesses the key is the kernel binder's judgement (`bindsBodyKeyedHandleAtSlot`).
+ */
+export function sealBodyKeyAddressControl(
+  p: FactEvidenceProjection,
+  cited: CitedBodyKeyAddressControl,
+): SealedBodyKeyAddressControl | null {
+  const ids = [
+    cited.actorCreateOrAnchor,
+    cited.actorBaseline,
+    cited.actorWrite,
+    cited.actorReadback,
+    cited.principalBBaseline,
+    cited.principalBReadback,
+  ]
+  if (new Set(ids).size !== ids.length) return null
+  const [origin, actorBaseline, actorWrite, actorReadback, principalBBaseline, principalBReadback] =
+    ids.map(id => sealedArmOf(p, id))
+  if (
+    !origin ||
+    !actorBaseline ||
+    !actorWrite ||
+    !actorReadback ||
+    !principalBBaseline ||
+    !principalBReadback
+  )
+    return null
+  const actorCreateResponse = codecDocumentOf(p, origin)
+  if (actorCreateResponse.kind !== 'json' && actorCreateResponse.kind !== 'html_form') return null
+  const { carrier, actorHandle, actorEntityPath, fieldPath } = cited
+  return {
+    carrier,
+    actorHandle,
+    actorCreateOrAnchor: origin,
+    actorCreateResponse,
+    actorEntityPath,
+    actorBaseline,
+    actorWrite,
+    actorReadback,
+    principalBBaseline,
+    principalBReadback,
+    fieldPath,
+  }
 }
 
 /**
