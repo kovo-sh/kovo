@@ -138,7 +138,13 @@ export function projectPersonaCredential(
   if (!hit) return persona
   // The projected header replaces the persona's credential: a `login` persona's sign-in config and a cookie persona's
   // declared principal (vault-attested only alongside its cookie jar) no longer apply.
-  const { extraHeaders: _h, loginConfig: _l, authKind: _k, principalIdentifier: _p, ...rest } = persona
+  const {
+    extraHeaders: _h,
+    loginConfig: _l,
+    authKind: _k,
+    principalIdentifier: _p,
+    ...rest
+  } = persona
   return { ...rest, authKind: 'header', headerName: hit[0], secret: hit[1] }
 }
 

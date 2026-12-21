@@ -13,10 +13,7 @@ import {
   extractDbOwnershipCounters,
   readRunEngineCounters,
 } from '../scripts/lib/upper-bound-diagnostics.ts'
-import {
-  parseFarmPersonas,
-  projectPersonaCredential,
-} from '../scripts/lib/upper-bound-personas.ts'
+import { parseFarmPersonas, projectPersonaCredential } from '../scripts/lib/upper-bound-personas.ts'
 import { toApprovedRunPersona } from '../scripts/lib/synth-llm/execution-harness.ts'
 import { deriveVaultProberIdentities } from '../src/server/boundary/auth/vault-auth-custody-facts.ts'
 import { resolveRunPersonas } from '../src/server/boundary/custody/vault.ts'
@@ -44,7 +41,12 @@ const farmDoc = {
       privilege: 'member',
       email: 'peer-b@app-a.test',
     },
-    'outsider-c': { authKind: 'cookie', secret: COOKIE_C, tenantRef: 'tenant-b', privilege: 'owner' },
+    'outsider-c': {
+      authKind: 'cookie',
+      secret: COOKIE_C,
+      tenantRef: 'tenant-b',
+      privilege: 'owner',
+    },
     'api-d': {
       authKind: 'bearer',
       secret: 'opaque-api-token-d-31',
@@ -60,8 +62,16 @@ test('cookie persona principals flow personas.json -> vault .principal sidecar -
   const byHandle = new Map(parsed.map(p => [p.handle, p]))
   assert.equal(byHandle.get('owner-a')?.principalIdentifier, 'owner-a@app-a.test')
   assert.equal(byHandle.get('peer-b')?.principalIdentifier, 'peer-b@app-a.test', 'email fallback')
-  assert.equal(byHandle.get('outsider-c')?.principalIdentifier, undefined, 'undeclared stays undeclared')
-  assert.equal(byHandle.get('api-d')?.principalIdentifier, undefined, 'non-cookie personas declare no principal')
+  assert.equal(
+    byHandle.get('outsider-c')?.principalIdentifier,
+    undefined,
+    'undeclared stays undeclared',
+  )
+  assert.equal(
+    byHandle.get('api-d')?.principalIdentifier,
+    undefined,
+    'non-cookie personas declare no principal',
+  )
   for (const p of parsed) assert.notEqual(p.principalIdentifier, p.secret)
 
   const { storage } = makeStore(t, 'kovo-g6-principal-')
@@ -71,14 +81,23 @@ test('cookie persona principals flow personas.json -> vault .principal sidecar -
   assert.equal(setup.personaMap.get('owner-a')?.principalIdentifier, 'owner-a@app-a.test')
 
   const resolved = resolveRunPersonas(storage, setup.projectId, setup.personaIds)
-  assert.equal(resolved.get('owner-a')?.principalIdentifier, 'owner-a@app-a.test', 'sidecar written + read back')
+  assert.equal(
+    resolved.get('owner-a')?.principalIdentifier,
+    'owner-a@app-a.test',
+    'sidecar written + read back',
+  )
   const ids = deriveVaultProberIdentities(resolved)
   assert.deepEqual(ids.get('owner-a'), ['owner-a@app-a.test'])
   assert.deepEqual(ids.get('peer-b'), ['peer-b@app-a.test'])
-  assert.equal(ids.has('outsider-c'), false, 'opaque undeclared cookie persona attests nothing (fail closed)')
+  assert.equal(
+    ids.has('outsider-c'),
+    false,
+    'opaque undeclared cookie persona attests nothing (fail closed)',
+  )
   assert.equal(ids.has('api-d'), false)
   for (const values of ids.values())
-    for (const secret of [COOKIE_A, COOKIE_B, COOKIE_C]) assert.ok(!values.some(v => secret.includes(v)))
+    for (const secret of [COOKIE_A, COOKIE_B, COOKIE_C])
+      assert.ok(!values.some(v => secret.includes(v)))
 
   // Engine counter snapshots of the run: per-name max across checkpoint + terminal events, DB plane only.
   const runId = setup.runId

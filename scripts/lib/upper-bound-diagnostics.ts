@@ -198,7 +198,8 @@ export function readRunEngineCounters(
         : null
     if (counters === null || typeof counters !== 'object') continue
     for (const [name, v] of Object.entries(counters))
-      if (typeof v === 'number' && Number.isFinite(v)) out.set(name, Math.max(out.get(name) ?? 0, v))
+      if (typeof v === 'number' && Number.isFinite(v))
+        out.set(name, Math.max(out.get(name) ?? 0, v))
   }
   return out
 }
