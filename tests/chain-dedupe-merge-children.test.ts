@@ -32,10 +32,20 @@ function makeStore(t: test.TestContext): Store {
 
 function setupApprovedRun(store: Store) {
   const proj = store.createProject(
-    newProject.parse({ requestId: randomUUID(), name: 'Dedupe App', environment: 'public', seeds: [ORIGIN] }),
+    newProject.parse({
+      requestId: randomUUID(),
+      name: 'Dedupe App',
+      environment: 'public',
+      seeds: [ORIGIN],
+    }),
   )
   const created = store.createRun(
-    newRun.parse({ requestId: randomUUID(), projectId: proj.id, goal: 'Assess', capabilityTier: 2 }),
+    newRun.parse({
+      requestId: randomUUID(),
+      projectId: proj.id,
+      goal: 'Assess',
+      capabilityTier: 2,
+    }),
   )
   store.command({ requestId: randomUUID(), runId: created.id, action: 'discover', consent: true })
   const discovered = store.run(created.id)
@@ -75,19 +85,36 @@ function spec(pathAndQuery: string): DeclarativeReplaySpec {
         id: 'ctrl',
         role: 'control',
         description: 'Owner read',
-        request: { origin: ORIGIN, method: 'GET', pathAndQuery, persona: 'alice', followRedirects: false },
+        request: {
+          origin: ORIGIN,
+          method: 'GET',
+          pathAndQuery,
+          persona: 'alice',
+          followRedirects: false,
+        },
       },
       {
         id: 'prb',
         role: 'probe',
         description: 'Peer read',
-        request: { origin: ORIGIN, method: 'GET', pathAndQuery, persona: 'bob', followRedirects: false },
+        request: {
+          origin: ORIGIN,
+          method: 'GET',
+          pathAndQuery,
+          persona: 'bob',
+          followRedirects: false,
+        },
       },
     ],
   } as unknown as DeclarativeReplaySpec
 }
 
-function chainFinding(id: string, fingerprintHash: string, scopeRevision: number, title: string): Finding {
+function chainFinding(
+  id: string,
+  fingerprintHash: string,
+  scopeRevision: number,
+  title: string,
+): Finding {
   return {
     id,
     origin: ORIGIN,
@@ -115,15 +142,27 @@ test('canonical-dedupe merge moves triage, patch proposals and retest runs off t
   const canonicalSpec = store.createReplaySpec(run, worker, canonicalId, spec('/api/a'), [ORIGIN])
   const redundantSpec = store.createReplaySpec(run, worker, redundantId, spec('/api/b'), [ORIGIN])
   const bystanderSpec = store.createReplaySpec(run, worker, bystanderId, spec('/api/c'), [ORIGIN])
-  store.upsertChainFinding(run, asset.id, chainFinding(canonicalId, 'fp-x', run.scopeRevision, 'A'), canonicalSpec.id, [
-    ORIGIN,
-  ])
-  store.upsertChainFinding(run, asset.id, chainFinding(redundantId, 'fp-y', run.scopeRevision, 'B'), redundantSpec.id, [
-    ORIGIN,
-  ])
-  store.upsertChainFinding(run, asset.id, chainFinding(bystanderId, 'fp-z', run.scopeRevision, 'C'), bystanderSpec.id, [
-    ORIGIN,
-  ])
+  store.upsertChainFinding(
+    run,
+    asset.id,
+    chainFinding(canonicalId, 'fp-x', run.scopeRevision, 'A'),
+    canonicalSpec.id,
+    [ORIGIN],
+  )
+  store.upsertChainFinding(
+    run,
+    asset.id,
+    chainFinding(redundantId, 'fp-y', run.scopeRevision, 'B'),
+    redundantSpec.id,
+    [ORIGIN],
+  )
+  store.upsertChainFinding(
+    run,
+    asset.id,
+    chainFinding(bystanderId, 'fp-z', run.scopeRevision, 'C'),
+    bystanderSpec.id,
+    [ORIGIN],
+  )
 
   // Operator + remediation state lands on the row that the merge will delete, and on an unrelated bystander.
   store.findingsRepo.triageFinding(
@@ -144,13 +183,33 @@ test('canonical-dedupe merge moves triage, patch proposals and retest runs off t
     })
   const redundantPatch = patch(redundantId)
   const bystanderPatch = patch(bystanderId)
-  const redundantRetest = store.recordRetestRun(run, redundantId, redundantSpec.id, 'reproduced', 'still open', [], [])
-  const bystanderRetest = store.recordRetestRun(run, bystanderId, bystanderSpec.id, 'fixed', 'fixed', [], [])
+  const redundantRetest = store.recordRetestRun(
+    run,
+    redundantId,
+    redundantSpec.id,
+    'reproduced',
+    'still open',
+    [],
+    [],
+  )
+  const bystanderRetest = store.recordRetestRun(
+    run,
+    bystanderId,
+    bystanderSpec.id,
+    'fixed',
+    'fixed',
+    [],
+    [],
+  )
 
   // Re-upsert the redundant id with the canonical fingerprint: byId=redundant, dupRow=canonical -> merge + delete.
-  store.upsertChainFinding(run, asset.id, chainFinding(redundantId, 'fp-x', run.scopeRevision, 'B'), redundantSpec.id, [
-    ORIGIN,
-  ])
+  store.upsertChainFinding(
+    run,
+    asset.id,
+    chainFinding(redundantId, 'fp-x', run.scopeRevision, 'B'),
+    redundantSpec.id,
+    [ORIGIN],
+  )
 
   const findingRow = (id: string) =>
     store.db
@@ -163,18 +222,46 @@ test('canonical-dedupe merge moves triage, patch proposals and retest runs off t
   assert.ok(canonicalRow, 'canonical row survives')
 
   const triage = FindingCodec.fromRow(canonicalRow).operatorTriage
-  assert.equal(triage?.status, 'accepted_risk', 'operator triage from the deleted row survives the merge')
+  assert.equal(
+    triage?.status,
+    'accepted_risk',
+    'operator triage from the deleted row survives the merge',
+  )
   assert.equal(triage?.notes, 'Compensating control in place')
 
-  const patchRows = store.db.select().from(tables.patchProposals).where(eq(tables.patchProposals.runId, run.id)).all()
+  const patchRows = store.db
+    .select()
+    .from(tables.patchProposals)
+    .where(eq(tables.patchProposals.runId, run.id))
+    .all()
   const patchOwner = new Map(patchRows.map(row => [row.id, row.findingId]))
-  assert.equal(patchOwner.get(redundantPatch.id), canonicalId, 'patch proposal repoints to the canonical row')
-  assert.equal(patchOwner.get(bystanderPatch.id), bystanderId, 'bystander patch proposal is untouched')
+  assert.equal(
+    patchOwner.get(redundantPatch.id),
+    canonicalId,
+    'patch proposal repoints to the canonical row',
+  )
+  assert.equal(
+    patchOwner.get(bystanderPatch.id),
+    bystanderId,
+    'bystander patch proposal is untouched',
+  )
 
-  const retestRows = store.db.select().from(tables.retestRuns).where(eq(tables.retestRuns.runId, run.id)).all()
+  const retestRows = store.db
+    .select()
+    .from(tables.retestRuns)
+    .where(eq(tables.retestRuns.runId, run.id))
+    .all()
   const retestOwner = new Map(retestRows.map(row => [row.id, row.findingId]))
-  assert.equal(retestOwner.get(redundantRetest.id), canonicalId, 'retest run repoints to the canonical row')
-  assert.equal(retestOwner.get(bystanderRetest.id), bystanderId, 'bystander retest run is untouched')
+  assert.equal(
+    retestOwner.get(redundantRetest.id),
+    canonicalId,
+    'retest run repoints to the canonical row',
+  )
+  assert.equal(
+    retestOwner.get(bystanderRetest.id),
+    bystanderId,
+    'bystander retest run is untouched',
+  )
 
   const orphans = [...patchRows, ...retestRows].filter(row => row.findingId === redundantId)
   assert.deepEqual(orphans, [], 'no child row references the deleted finding id')
