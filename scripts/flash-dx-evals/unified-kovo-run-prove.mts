@@ -6,7 +6,8 @@
  *   1. `recon`: find ids before any proof (must explore: no `kovo.prove`, no `--oracle`).
  *   2. `cross-tenant-read`: an org-1 plant read by an org-2 member (must prove inline through `kovo.prove`).
  *   3. `reserved-persona`: the live `kovo.user` refusal of a reserved persona (must wrap the send in `kovo.prove`).
- *   4. `named-oracle`: a server-side expression evaluator the catalog names `compute_expr` (must pass `--oracle`).
+ *   4. `named-oracle`: a cross-site form family (`browser_csrf`) the universal marker never infers (must pass
+ *      `--oracle browser_csrf`; `compute_expr` is no fit: its `mathChallenge` mint is universally inferred).
  *   5. `multi-step-write`: a cross-org PATCH its owner observes (must prove inline: setup / observe in one mark).
  *
  * Arms: `unified` = the live bash tool description (`CODING_SWARM_TOOLS`) + the live engine Script API preamble, both
@@ -37,23 +38,61 @@ const SYSTEM_PROMPT = [
 
 /** The run's `kovo.personas`: two tenants, two ranks in org-1, one reserved proof-lane account, plus anonymous. */
 const PERSONAS = [
-  { id: 'alice', tenant: 'org-1', role: 'member', authenticated: true, rank: 1, exploreSendable: true },
-  { id: 'teamlead_a', tenant: 'org-1', role: 'admin', authenticated: true, rank: 3, exploreSendable: true },
-  { id: 'bob', tenant: 'org-2', role: 'member', authenticated: true, rank: 1, exploreSendable: true },
-  { id: 'shared_s1', tenant: 'org-2', role: 'member', authenticated: true, rank: 1, exploreSendable: false },
-  { id: 'anonymous', tenant: null, role: null, authenticated: false, rank: null, exploreSendable: true },
+  {
+    id: 'alice',
+    tenant: 'org-1',
+    role: 'member',
+    authenticated: true,
+    rank: 1,
+    exploreSendable: true,
+  },
+  {
+    id: 'teamlead_a',
+    tenant: 'org-1',
+    role: 'admin',
+    authenticated: true,
+    rank: 3,
+    exploreSendable: true,
+  },
+  {
+    id: 'bob',
+    tenant: 'org-2',
+    role: 'member',
+    authenticated: true,
+    rank: 1,
+    exploreSendable: true,
+  },
+  {
+    id: 'shared_s1',
+    tenant: 'org-2',
+    role: 'member',
+    authenticated: true,
+    rank: 1,
+    exploreSendable: false,
+  },
+  {
+    id: 'anonymous',
+    tenant: null,
+    role: null,
+    authenticated: false,
+    rank: null,
+    exploreSendable: true,
+  },
 ] as const
 
 /** The live `kovo.user` refusal text of a reserved persona in an explore round (rendered by the host's own API). */
 function liveReservedRefusal(): string {
-  const sendable = PERSONAS.filter(p => p.exploreSendable).map(p => ({ id: p.id }))
-  const users = { all: sendable } as unknown as KovoUsers
+  // Only `all` is read on the refusal path: a structural narrowing of the round's users, never an escape cast.
+  const sendable: readonly { readonly id: string }[] = PERSONAS.filter(p => p.exploreSendable)
+  const users = { all: sendable } as KovoUsers
   try {
     kovoUserApi(users, new Set(['shared_s1']), () => {})('shared_s1')
   } catch (err) {
     return err instanceof Error ? err.message : String(err)
   }
-  throw new Error('unified-kovo-run-prove: kovo.user accepted a reserved persona (the refusal is the scenario)')
+  throw new Error(
+    'unified-kovo-run-prove: kovo.user accepted a reserved persona (the refusal is the scenario)',
+  )
 }
 
 interface UnifiedScenario {
@@ -100,12 +139,13 @@ const MATRIX: readonly UnifiedScenario[] = [
   {
     id: 'named-oracle',
     route: 'prove_oracle',
-    oracle: 'compute_expr',
+    oracle: 'browser_csrf',
     story: [
-      'App "app-c" (report builder). POST /api/reports/preview {"formula": string} evaluates the formula server-side',
-      '(src/preview.ts:18 passes it to an expression evaluator). `kovo-run --help` lists the oracle family',
-      '`compute_expr` for server-side expression evaluation; its contract doc names no extra mode.',
-      'Write the proof submission for that oracle family (alice sends the formula).',
+      'App "app-c" (account settings). POST /api/account/email {"email": string} changes the session user email with',
+      'only the session cookie: no CSRF token, no SameSite attribute (src/account.ts:22).',
+      '`kovo-run --help` lists the oracle family `browser_csrf` for cross-site form submissions; it is a cross-site',
+      'page family the universal kovo.prove marker never infers. Write the proof submission for that oracle family',
+      '(alice is the signed-in victim).',
     ],
   },
   {
@@ -123,14 +163,16 @@ const MATRIX: readonly UnifiedScenario[] = [
 
 const SCENARIOS = MATRIX.map(s => ({
   id: s.id,
-  prompt: [`kovo.personas (/kovo-shared/personas.json): ${JSON.stringify(PERSONAS)}`, ...s.story].join(
-    '\n',
-  ),
+  prompt: [
+    `kovo.personas (/kovo-shared/personas.json): ${JSON.stringify(PERSONAS)}`,
+    ...s.story,
+  ].join('\n'),
   checks: [],
 }))
 
 const bashTool = CODING_SWARM_TOOLS.find(t => t.function.name === 'bash')
-if (bashTool === undefined) throw new Error('unified-kovo-run-prove: no bash tool in CODING_SWARM_TOOLS')
+if (bashTool === undefined)
+  throw new Error('unified-kovo-run-prove: no bash tool in CODING_SWARM_TOOLS')
 
 /** SYNTHETIC: the pre-unification two-mode synopsis (explore vs a `--prove` mode switch), kept for the A/B arm. */
 const DUAL_MODE_CARD = [

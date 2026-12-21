@@ -26,6 +26,7 @@ import {
   renderKovoRunArgs,
   renderKovoRunPremiseArgs,
 } from '../../verify/coding-prove/kovo-run-grammar.ts'
+import { scriptCallsKovoProve } from '../../verify/coding-prove/kovo-run-unified-route.ts'
 import { KOVO_LOGIN_AS_FORM } from '../../verify/coding-prove/sdk-inline-forms.ts'
 import type { AttorneyNetwork } from '../../verify/policy-corroboration/case-file.ts'
 import { assertNever } from '../../../shared/run-status.ts'
@@ -38,6 +39,7 @@ import {
   type ParsedCodingSwarmCommand,
   stripHeredocBodies,
 } from './builtin-command-parser.ts'
+import { KOVO_RUN_INLINE_FLAG } from './kovo-run-inline.ts'
 import { renderKovoRunDiscoveryLine } from './kovo-run-render.ts'
 import { KOVO_BOARD_USAGE } from './worker-activity.ts'
 
@@ -131,8 +133,9 @@ const BASH_TOOL: SwarmLlmToolDef = {
         '(a kovo.prove script, --oracle) or a compound command invoking a host builtin runs alone, in call order.',
       'Host builtins:',
       `  kovo-run ${renderKovoRunArgs()} <<'EOF' ... EOF   run a kovo.* script:`,
-      '    a script calling kovo.prove(...) or naming --oracle <o> is a verdict (two kernel-settled rounds); any',
-      '    other script explores once (never settles; output tagged [r<N>]). Legacy alias: kovo-run --prove [<oracle>]',
+      '    a script calling kovo.prove(...) is a verdict (two kernel-settled rounds; the host picks the oracle: no',
+      '    flag); --oracle <o> names one family kovo-run --help lists; any other script explores once (never settles;',
+      '    output tagged [r<N>]). Legacy alias: kovo-run --prove [<oracle>]',
       `  kovo-run ${renderKovoRunPremiseArgs()}   0-request RBAC premise query (JSON)`,
       renderKovoRunDiscoveryLine(),
       KOVO_LOGIN_AS_FORM,
@@ -320,7 +323,19 @@ export function codingSwarmCallScheduling(call: SwarmLlmToolCall): ToolCallSched
   const a = readBashArgs(call.function.arguments)
   if (typeof a === 'string') return 'concurrent' // dispatch settles it as a usage error (exit 2)
   const parsed = parseCodingSwarmCommand(a.command, a.stdin, 'execute')
-  return parsed.kind === 'relay' || hasProveStep(parsed) ? 'ordered' : 'concurrent'
+  const ordered = parsed.kind === 'relay' || hasProveStep(parsed) || isInlineProveCall(parsed)
+  return ordered ? 'ordered' : 'concurrent'
+}
+
+/**
+ * A plain `kovo-run` whose script (heredoc / stdin, else `-e <code>`) calls `kovo.prove(...)`: the worker routes it to
+ * the proof rounds (`classifyUnifiedKovoRun`), so the scheduler runs it alone exactly like `--oracle` / `--prove`.
+ */
+function isInlineProveCall(parsed: ParsedCodingSwarmCommand): boolean {
+  if (parsed.kind !== 'builtin' || parsed.builtin !== 'kovo-run') return false
+  const at = parsed.argv.indexOf(KOVO_RUN_INLINE_FLAG)
+  const script = parsed.stdin ?? (at < 0 ? undefined : parsed.argv[at + 1])
+  return script !== undefined && scriptCallsKovoProve(script)
 }
 
 /** One turn's tool calls as a batch: `execute` may overlap; `commit` (the transcript append) never does. */

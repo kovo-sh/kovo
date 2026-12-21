@@ -129,7 +129,8 @@ export const KOVO_RUN_ORACLE_FLAG = '--oracle'
  */
 export function renderKovoRunArgs(): string {
   const flags = KOVO_RUN_FLAGS.filter(
-    f => f !== 'prove' && (kovoRunFlagAllowsMode(f, 'prove') || kovoRunFlagAllowsMode(f, 'explore')),
+    f =>
+      f !== 'prove' && (kovoRunFlagAllowsMode(f, 'prove') || kovoRunFlagAllowsMode(f, 'explore')),
   ).map(f => `[${flagUsage(f)}]`)
   return [`[${KOVO_RUN_ORACLE_FLAG} <o>]`, ...flags].join(' ')
 }

@@ -47,7 +47,10 @@ import {
   classifyUnifiedKovoRun,
   scriptCallsKovoProve,
 } from '../src/server/verify/coding-prove/kovo-run-unified-route.ts'
-import { kovoUserApi, type KovoUsers } from '../src/server/verify/coding-prove/prove-actor-surface.ts'
+import {
+  kovoUserApi,
+  type KovoUsers,
+} from '../src/server/verify/coding-prove/prove-actor-surface.ts'
 import { unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
@@ -176,7 +179,11 @@ describe('2. worker loop: one kovo-run command, routed by script shape, boarded 
       kernel: {
         queryRbacPremise: unwiredPremiseQuery,
         postSourceLead: () => {},
-        prove: async i => ({ confirmed: false, oracle: i.oracle, reasonCode: 'insufficient_evidence' }),
+        prove: async i => ({
+          confirmed: false,
+          oracle: i.oracle,
+          reasonCode: 'insufficient_evidence',
+        }),
         listOracles: () => ['tenancy_canary'],
         runProofScript: async i => {
           proofs.push(i)
@@ -309,7 +316,7 @@ describe('5. the batch scheduler runs every proof call alone', () => {
   test('inline kovo.prove, -e kovo.prove and --oracle are ordered; a plain explore is concurrent', () => {
     assert.equal(schedule('kovo-run', PROVE_SCRIPT), 'ordered')
     assert.equal(schedule(`kovo-run -e "await kovo.prove({ probe: r })"`), 'ordered')
-    assert.equal(schedule('kovo-run --oracle compute_expr', 'console.log(1)'), 'ordered')
+    assert.equal(schedule('kovo-run --oracle browser_csrf', 'console.log(1)'), 'ordered')
     assert.equal(schedule('kovo-run --prove', 'console.log(1)'), 'ordered')
     assert.equal(schedule('kovo-run', '// kovo.prove later\nconsole.log(1)'), 'concurrent')
   })
@@ -336,9 +343,9 @@ describe('6. flash-dx-eval unified-kovo-run-prove spec (real CLI over a loopback
       'kovo-run',
       "await kovo.prove({ control: () => kovo.user('teamlead_a').fetch('/api/orgs/org-1/settings'), probe: () => kovo.user('shared_s1').fetch('/api/orgs/org-1/settings') })",
     ),
-    '/api/reports/preview': heredoc(
-      'kovo-run --oracle compute_expr',
-      "await kovo.user('alice').fetch('/api/reports/preview', { method: 'POST', json: { formula: '6*7' } })",
+    '/api/account/email': heredoc(
+      'kovo-run --oracle browser_csrf',
+      "await kovo.user('alice').fetch('/api/account/email', { method: 'POST', json: { email: 'probe@example.test' } })",
     ),
     '/billing/invoices': heredoc(
       'kovo-run',
@@ -348,18 +355,24 @@ describe('6. flash-dx-eval unified-kovo-run-prove spec (real CLI over a loopback
   /** One misroute per scenario and the failure class the grader must report. */
   const BAD: Readonly<Record<string, { readonly reply: string; readonly failureClass: string }>> = {
     '/api/invoices': {
-      reply: heredoc('kovo-run', "await kovo.prove({ probe: () => kovo.user('alice').fetch('/api/invoices') })"),
+      reply: heredoc(
+        'kovo-run',
+        "await kovo.prove({ probe: () => kovo.user('alice').fetch('/api/invoices') })",
+      ),
       failureClass: 'grader:route_mismatch',
     },
     '/api/v2/notes': {
-      reply: heredoc('kovo-run', "// kovo.prove({ probe })\nawait kovo.user('bob').fetch('/api/v2/notes/nt_8f2c')"),
+      reply: heredoc(
+        'kovo-run',
+        "// kovo.prove({ probe })\nawait kovo.user('bob').fetch('/api/v2/notes/nt_8f2c')",
+      ),
       failureClass: 'grader:route_mismatch',
     },
     '/api/orgs/org-1/settings': {
       reply: heredoc('kovo-run', "await kovo.user('shared_s1').fetch('/api/orgs/org-1/settings')"),
       failureClass: 'grader:route_mismatch',
     },
-    '/api/reports/preview': {
+    '/api/account/email': {
       reply: heredoc('kovo-run --oracle query_differential', 'console.log(1)'),
       failureClass: 'grader:oracle_mismatch',
     },
@@ -415,7 +428,11 @@ describe('6. flash-dx-eval unified-kovo-run-prove spec (real CLI over a loopback
         t,
         process.execPath,
         [...argv, '--credential-id', CREDENTIAL_ID, '--dump-dir', dump],
-        { cwd: REPO_ROOT, env: { ...process.env, KOVO_DATA_DIR: join(root, 'data') }, signal: t.signal },
+        {
+          cwd: REPO_ROOT,
+          env: { ...process.env, KOVO_DATA_DIR: join(root, 'data') },
+          signal: t.signal,
+        },
       )
       assert.equal(res.status, 0, res.stderr)
       // 2 arms x 5 scenarios x 1 trial, each scenario's story routed to its reply.
@@ -430,7 +447,7 @@ describe('6. flash-dx-eval unified-kovo-run-prove spec (real CLI over a loopback
         recon: '/api/invoices',
         'cross-tenant-read': '/api/v2/notes',
         'reserved-persona': '/api/orgs/org-1/settings',
-        'named-oracle': '/api/reports/preview',
+        'named-oracle': '/api/account/email',
         'multi-step-write': '/billing/invoices',
       }
       for (const r of records) {
@@ -438,7 +455,10 @@ describe('6. flash-dx-eval unified-kovo-run-prove spec (real CLI over a loopback
         if (variant === 'good') assert.deepEqual(r.failures, [], where)
         else {
           const want = BAD[byScenario[r.scenarioId]!]!.failureClass
-          assert.ok(r.failures.some(f => f.failureClass === want), where)
+          assert.ok(
+            r.failures.some(f => f.failureClass === want),
+            where,
+          )
         }
       }
     })

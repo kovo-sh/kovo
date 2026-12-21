@@ -22,9 +22,6 @@
  * Commands that invoke no host builtin are classified `shell` and passed through untouched (the real shell parses
  * them).
  */
-import { KOVO_RUN_ORACLE_FLAG } from '../../verify/coding-prove/kovo-run-grammar.ts'
-import { scriptCallsKovoProve } from '../../verify/coding-prove/kovo-run-unified-route.ts'
-import { KOVO_RUN_INLINE_FLAG } from './kovo-run-inline.ts'
 
 const HOST_BUILTIN_NAMES = ['kovo-run', 'kovo-board'] as const
 
@@ -548,30 +545,20 @@ function relayedSteps<B extends string>(
   return steps
 }
 
-/** `--prove` / `--prove=<oracle>` in a `kovo-run` argv: the run settles through the confirmation kernel. */
+/** `--prove[=<oracle>]` / `--oracle[=]<o>` in a `kovo-run` argv: the run settles through the confirmation kernel. */
 export const isProveArgv = (argv: readonly string[]): boolean =>
   argv.some(
     a =>
-      a === '--prove' ||
-      a.startsWith('--prove=') ||
-      a === KOVO_RUN_ORACLE_FLAG ||
-      a.startsWith(`${KOVO_RUN_ORACLE_FLAG}=`),
+      a === '--prove' || a.startsWith('--prove=') || a === '--oracle' || a.startsWith('--oracle='),
   )
 
 /**
- * A kernel-settled builtin step: `kovo-run --prove` / `--oracle <o>`, a plain `kovo-run` whose script (heredoc / stdin)
- * calls `kovo.prove(...)` (`scriptCallsKovoProve`, the worker's own route), and historical `kovo-prove` transcript rows.
+ * A kernel-settled builtin step by its argv: `kovo-run --prove` / `--oracle <o>` (and historical `kovo-prove` rows
+ * read from transcripts). A plain `kovo-run` whose script calls `kovo.prove(...)` is classified by its script AST in
+ * the engine scheduler (`tool-surface.ts`): this runtime-layer parser never reads script syntax.
  */
-const isProveStep = (builtin: string, argv: readonly string[], script: string): boolean =>
-  builtin === 'kovo-prove' ||
-  (builtin === 'kovo-run' && (isProveArgv(argv) || scriptCallsKovoProve(script)))
-
-/** A plain call's script text: the heredoc / stdin body, else the `-e <code>` inline script (`''` when neither). */
-function builtinScriptOf(argv: readonly string[], stdin: string | undefined): string {
-  if (stdin !== undefined) return stdin
-  const at = argv.indexOf(KOVO_RUN_INLINE_FLAG)
-  return at < 0 ? '' : (argv[at + 1] ?? '')
-}
+const isProveStep = (builtin: string, argv: readonly string[]): boolean =>
+  builtin === 'kovo-prove' || (builtin === 'kovo-run' && isProveArgv(argv))
 
 /**
  * True when any step of a parsed call is settled by the confirmation kernel. The ONE prove classifier for the
@@ -580,10 +567,9 @@ function builtinScriptOf(argv: readonly string[], stdin: string | undefined): st
 export function hasProveStep(parsed: ParsedCodingSwarmCommand): boolean {
   switch (parsed.kind) {
     case 'builtin':
-      return isProveStep(parsed.builtin, parsed.argv, builtinScriptOf(parsed.argv, parsed.stdin))
+      return isProveStep(parsed.builtin, parsed.argv)
     case 'relay':
-      // A relayed step's script reaches the host at run time only: its argv alone classifies it here.
-      return parsed.steps.some(s => isProveStep(s.builtin, s.argv, ''))
+      return parsed.steps.some(s => isProveStep(s.builtin, s.argv))
     case 'shell':
     case 'error':
       return false
