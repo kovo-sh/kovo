@@ -149,10 +149,11 @@ export interface BrowserAttestationRecord {
   readonly navigationId: string
   /**
    * Every (handle-resolved) URL the navigation drove, in order: the start URL, each `navigate` step's URL, then the
-   * host-observed final page URL (fragments included). The executing page is the one current at attestation time.
+   * page's final URL (fragments included; ALWAYS the last entry past the start, page-reported so page script can
+   * rewrite it, hence never delivery evidence for `carriesNonceOf`). The executing page is the one current at attestation time.
    */
   readonly navigatedUrls: readonly [string, ...string[]]
-  /** `visit` = one navigation with no driven steps (start URL + host-observed final URL); `session` = stepped. */
+  /** `visit` = one navigation with no driven steps (start URL + page-reported final URL); `session` = stepped. */
   readonly entry: 'visit' | 'session'
   /** Host-observed: the armed nonce plaintext sat in live rendered markup (a tag / raw-text element), not escaped text. */
   readonly renderedMarkupCarriesNonce: boolean
