@@ -420,7 +420,13 @@ async function settlePlantedKeyRound(variant: Variant, control: 'full' | 'none' 
     const viewerParent = await parentOf('parent', 'viewer')
     const outsiderParent = await parentOf('peer-parent', 'outsider')
     const ownItem = idOf(
-      await send({ id: 'peer-item', who: 'outsider', method: 'POST', path: '/api/items', json: {} }),
+      await send({
+        id: 'peer-item',
+        who: 'outsider',
+        method: 'POST',
+        path: '/api/items',
+        json: {},
+      }),
     )
     const keyWrite = (who: string, key: string, parent = viewerParent): Omit<Send, 'id'> => ({
       who,
@@ -431,7 +437,13 @@ async function settlePlantedKeyRound(variant: Variant, control: 'full' | 'none' 
     const theirs = `/api/items/${PLANTED_ITEM}`
     if (control === 'full') {
       const mine = idOf(
-        await send({ id: 'actor-create', who: 'viewer', method: 'POST', path: '/api/items', json: {} }),
+        await send({
+          id: 'actor-create',
+          who: 'viewer',
+          method: 'POST',
+          path: '/api/items',
+          json: {},
+        }),
       )
       await send({ id: 'actor-base', who: 'viewer', method: 'GET', path: `/api/items/${mine}` })
       await send({ id: 'b-base', who: 'owner', method: 'GET', path: theirs })
@@ -710,7 +722,9 @@ async function startRecordsApp(t: Pick<TestContext, 'after'>, file: string, vari
           )?.g
         if (req.method === 'GET' && kind === 'records') {
           // The read view projects no assignee (a write-only assignment column of the record).
-          const row = db.prepare('SELECT id, owner_group_id, title, state FROM records WHERE id = ?').get(id)
+          const row = db
+            .prepare('SELECT id, owner_group_id, title, state FROM records WHERE id = ?')
+            .get(id)
           if (row === undefined) return reply(404, { error: 'not_found' })
           return ownerOf('records', id) === group
             ? reply(200, row)
@@ -910,14 +924,24 @@ const blindMapKeyScript = (pk: string): string => `
 
 describe('DJ-BHW F2b TP 2: a blind JSON map-key parent write confirms on the DB row-diff plane', () => {
   test('TP 2: principal_b record re-assigned through a shared container confirms (body_swap peer twin)', async t => {
-    const r = await proveRecords(t, 'vulnerable', blindMapKeyScript(DB_ROWS.victim), RESET_ASSIGNEES)
+    const r = await proveRecords(
+      t,
+      'vulnerable',
+      blindMapKeyScript(DB_ROWS.victim),
+      RESET_ASSIGNEES,
+    )
     const dump = JSON.stringify([r.out, ...r.counters])
     assert.equal(r.victimAssignee, ASSIGNEE, 'the vulnerable route re-assigned principal_b record')
     assert.equal(r.out.confirmed, true, dump)
   })
 
   test('clean twin: the tenant-scoped map-key refusal (403) never confirms', async t => {
-    const r = await proveRecords(t, 'clean_twin', blindMapKeyScript(DB_ROWS.victim), RESET_ASSIGNEES)
+    const r = await proveRecords(
+      t,
+      'clean_twin',
+      blindMapKeyScript(DB_ROWS.victim),
+      RESET_ASSIGNEES,
+    )
     const dump = JSON.stringify([r.out, ...r.counters])
     assert.equal(r.victimAssignee, null, 'principal_b record held still')
     assert.equal(r.out.confirmed, false, dump)

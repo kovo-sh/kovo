@@ -132,8 +132,7 @@ export function buildBodyKeyAddressControl(input: BodyKeyControlInputs): BodyKey
   const until = exchanges.findIndex(x => x.exchangeId === probe.exchangeId)
   const theirs = String(principalBHandle.value)
   const probeBody = probe.requestBody ?? ''
-  if (until < 0 || probeBody === '' || keyAt(probe, carrier) !== theirs)
-    return missing
+  if (until < 0 || probeBody === '' || keyAt(probe, carrier) !== theirs) return missing
   const writes = exchanges.slice(0, until).flatMap((x, at) => {
     if (x.actorPersona !== actor || !served(x)) return []
     if (x.method.toUpperCase() !== probe.method.toUpperCase()) return []
