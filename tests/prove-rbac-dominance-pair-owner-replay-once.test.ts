@@ -117,7 +117,9 @@ test('a denied dominance replay of the parent collection is never re-sent by the
   assert.equal(sent.length, 1)
 })
 
-function ownerPort(sent: AliveProbeRequest[]): Extract<RbacMemberAlivePort, { readonly kind: 'bound' }> {
+function ownerPort(
+  sent: AliveProbeRequest[],
+): Extract<RbacMemberAlivePort, { readonly kind: 'bound' }> {
   return {
     kind: 'bound',
     budgetMs: () => 5_000,
