@@ -239,7 +239,8 @@ export function evaluateOwnScopeTerminalGuard(p: OwnScopeGuardParams): string | 
     )
   if (
     ownCrs.some(
-      ({ cid, cr }) => cr.exchangeId !== term.exchangeId && sameAcct(cr, term) && !deniedAfter(cr, cid),
+      ({ cid, cr }) =>
+        cr.exchangeId !== term.exchangeId && sameAcct(cr, term) && !deniedAfter(cr, cid),
     )
   )
     return SELF_OWNED_LIFECYCLE_ERR

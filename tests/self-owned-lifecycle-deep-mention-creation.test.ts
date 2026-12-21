@@ -21,7 +21,11 @@ const DOC = 'doc_77120'
 type Persona = { handle: string; tenant: string; label: string }
 const MEMBER_A: Persona = { handle: 'member_a', tenant: 'tenant-a', label: 'member (tenant-a)' }
 const HELPER_A: Persona = { handle: 'helper_a', tenant: 'tenant-a', label: 'member (tenant-a)' }
-const PRINCIPAL_B: Persona = { handle: 'principal_b', tenant: 'tenant-b', label: 'member (tenant-b)' }
+const PRINCIPAL_B: Persona = {
+  handle: 'principal_b',
+  tenant: 'tenant-b',
+  label: 'member (tenant-b)',
+}
 
 let clock = 1_000
 const ex = (
@@ -83,7 +87,7 @@ const guard = (entries: HydratableEntry[]): string | null => {
     isPrivEscCls: false,
     isCrossTenantCls: false,
     termEx: term,
-    terminalCtrl: null,
+    terminalCtrl: undefined,
     attackerTenants: new Set(['tenant-a']),
     ownTenantOnly: true,
     hasForeignTenantData: false,
@@ -125,7 +129,10 @@ test('@kernel clean twin: a real creation by another account is never a self-own
   for (const [label, entries] of [
     ['same-tenant helper creator', [create(HELPER_A), publish()]],
     ['foreign-tenant creator (path custody)', [create(PRINCIPAL_B), publish()]],
-    ['helper deep mention then helper creation', [deepMention(HELPER_A), create(HELPER_A), publish()]],
+    [
+      'helper deep mention then helper creation',
+      [deepMention(HELPER_A), create(HELPER_A), publish()],
+    ],
   ] as const) {
     const msg = guard([...entries])
     assert.doesNotMatch(String(msg), SELF_OWNED, `${label}: ${msg}`)

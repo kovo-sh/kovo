@@ -207,7 +207,10 @@ const CREATION_REACHES: readonly LeafReach[] = ['whole', 'veto_bar']
 /** OK writes whose wire-truncated JSON body could hide the creation of `id` ({@link mayHideCreation}): unknown wire. */
 const hiddenCreations = <T extends HydratableEntry>(id: string, pool: readonly T[]): T[] =>
   pool.filter(e => mayHideCreation(e, id))
-const originPool = <T extends HydratableEntry>(entries: Iterable<T>, refOrigin: string | undefined): T[] =>
+const originPool = <T extends HydratableEntry>(
+  entries: Iterable<T>,
+  refOrigin: string | undefined,
+): T[] =>
   [...entries].filter(e => !refOrigin || originsCompat((e as GuardChronoEntry).origin, refOrigin))
 /**
  * Every exchange a REJECTING reader (a creation vetoes) must treat as a possible creation of `id`: the
