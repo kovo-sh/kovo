@@ -6,7 +6,10 @@
  *    property no non-test `src/` file ever reads (property access, element access, destructuring or `in` probe).
  *  - UNREACHABLE_LITERAL_BRANCH: `x === 'lit'` / `case 'lit':` where `x` (after `as` / `String(..)` widening) is a
  *    file-unique identifier or call whose declared type is a closed string-literal union that omits `'lit'`.
- *  (OPTIONAL_CONTROL_FIELD, the third class, lives in the plugin itself.)
+ *  - HOLLOW_BRANCH_WRAPPER: an exported `*Witness*` / `*Custody*` / `*Manifest*` function whose top-level
+ *    `if/else`, `if (c) return A; return B` tail or `switch` (with `default`, no fallthrough) returns the same
+ *    non-literal expression from every branch (printer-normalized text): the branch decides nothing.
+ *  (OPTIONAL_CONTROL_FIELD lives in the plugin itself.)
  */
 import ts from 'typescript-v6'
 import { unwrapExpression as strip } from './ts-unwrap-expression.mts'
@@ -15,6 +18,7 @@ export type DeadWitnessKind =
   | 'DEAD_WITNESS_FIELD'
   | 'UNREACHABLE_LITERAL_BRANCH'
   | 'OPTIONAL_CONTROL_FIELD'
+  | 'HOLLOW_BRANCH_WRAPPER'
 
 export interface DeadWitnessFinding {
   readonly kind: DeadWitnessKind
@@ -33,6 +37,7 @@ export interface SourceView {
 }
 
 const WITNESS_NAME = /Witness|Custody/
+const HOLLOW_NAME = /Witness|Custody|Manifest/
 const K = ts.SyntaxKind
 const EQUALITY = new Set([K.EqualsEqualsEqualsToken, K.ExclamationEqualsEqualsToken])
 
@@ -91,7 +96,8 @@ const isExported = (n: ts.Node): boolean =>
   ts.canHaveModifiers(n) &&
   (ts.getModifiers(n) ?? []).some(m => m.kind === ts.SyntaxKind.ExportKeyword)
 
-function witnessProps(rel: string, sf: ts.SourceFile): WitnessProp[] {
+/** Exported top-level functions of `sf` (declarations and `const f = () => ..` / function expressions). */
+function exportedFunctions(sf: ts.SourceFile): [string, ts.ConciseBody][] {
   const fns: [string, ts.ConciseBody][] = []
   for (const st of sf.statements) {
     if (ts.isFunctionDeclaration(st) && isExported(st) && st.name && st.body)
@@ -107,8 +113,12 @@ function witnessProps(rel: string, sf: ts.SourceFile): WitnessProp[] {
           fns.push([d.name.text, init.body])
       }
   }
+  return fns
+}
+
+function witnessProps(rel: string, sf: ts.SourceFile): WitnessProp[] {
   const out: WitnessProp[] = []
-  for (const [fn, body] of fns) {
+  for (const [fn, body] of exportedFunctions(sf)) {
     if (!WITNESS_NAME.test(fn)) continue
     for (const obj of returnedObjects(body))
       for (const p of obj.properties) {
@@ -298,20 +308,100 @@ function unreachableLiterals(rel: string, sf: ts.SourceFile): DeadWitnessFinding
   return out
 }
 
+// ---------------------------------------------------------------- HOLLOW_BRANCH_WRAPPER
+
+const LITERAL_KINDS = new Set([K.NullKeyword, K.TrueKeyword, K.FalseKeyword])
+const printer = ts.createPrinter({ removeComments: true })
+
+/**
+ * The return expressions of a branch made only of returns: `return e`, `{ return e }`, or an `if/else` chain of such
+ * branches (`tail` stands in for a missing final `else`). Null when any branch does anything else or returns bare.
+ */
+function branchReturns(st: ts.Statement | undefined, tail: ts.Statement | undefined): ts.Expression[] | null {
+  if (st === undefined) return tail === undefined ? null : branchReturns(tail, undefined)
+  if (ts.isReturnStatement(st)) return st.expression ? [st.expression] : null
+  if (ts.isBlock(st)) return st.statements.length === 1 ? branchReturns(st.statements[0], undefined) : null
+  if (ts.isIfStatement(st)) {
+    const a = branchReturns(st.thenStatement, undefined)
+    const b = branchReturns(st.elseStatement, tail)
+    return a && b ? [...a, ...b] : null
+  }
+  return null
+}
+
+/** The clause returns of a `switch` with a `default`, every clause a lone `return e` (no fallthrough, no effects). */
+function switchReturns(st: ts.SwitchStatement): ts.Expression[] | null {
+  const clauses = st.caseBlock.clauses
+  if (clauses.length < 2 || !clauses.some(ts.isDefaultClause)) return null
+  const out: ts.Expression[] = []
+  for (const c of clauses) {
+    const r = c.statements.length === 1 ? branchReturns(c.statements[0], undefined) : null
+    if (r === null) return null
+    out.push(...r)
+  }
+  return out
+}
+
+/** True when every expression is non-literal and all print to the same comment/whitespace-free text. */
+function vacuous(sf: ts.SourceFile, exprs: readonly ts.Expression[]): boolean {
+  if (exprs.length < 2) return false
+  const texts = new Set<string>()
+  for (const e of exprs) {
+    const s = strip(e)
+    if (LITERAL_KINDS.has(s.kind) || (ts.isIdentifier(s) && s.text === 'undefined')) return false
+    texts.add(printer.printNode(ts.EmitHint.Expression, s, sf))
+  }
+  return texts.size === 1
+}
+
+function hollowBranchWrappers(rel: string, sf: ts.SourceFile): DeadWitnessFinding[] {
+  const out: DeadWitnessFinding[] = []
+  for (const [fn, body] of exportedFunctions(sf)) {
+    if (!HOLLOW_NAME.test(fn) || !ts.isBlock(body)) continue
+    const sts = body.statements
+    sts.forEach((st, i) => {
+      const tail = i === sts.length - 2 && ts.isReturnStatement(sts[i + 1]!) ? sts[i + 1] : undefined
+      const exprs = ts.isIfStatement(st)
+        ? branchReturns(st, tail)
+        : ts.isSwitchStatement(st)
+          ? switchReturns(st)
+          : null
+      if (exprs === null || !vacuous(sf, exprs)) return
+      const kind = ts.isIfStatement(st) ? 'if' : 'switch'
+      out.push(
+        finding(
+          'HOLLOW_BRANCH_WRAPPER',
+          rel,
+          lineOf(sf, st),
+          `${fn}.${kind}`,
+          `${fn}() returns the same expression from every ${kind} branch: the branch is vacuous, ` +
+            'make each branch witness its own fact or drop the branch',
+        ),
+      )
+    })
+  }
+  return out
+}
+
 // ---------------------------------------------------------------- entry
 
-/** The non-test `src/server/**` TypeScript sources of `view` (the scope of all three classes). */
+/** The non-test `src/server/**` TypeScript sources of `view` (the scope of all four classes). */
 export const serverSources = (view: SourceView): string[] =>
   view.files('src/server').filter(isSource)
 
-/** DEAD_WITNESS_FIELD + UNREACHABLE_LITERAL_BRANCH findings over `server` (OPTIONAL_CONTROL_FIELD: the plugin). */
+/**
+ * DEAD_WITNESS_FIELD + UNREACHABLE_LITERAL_BRANCH + HOLLOW_BRANCH_WRAPPER findings over `server`
+ * (OPTIONAL_CONTROL_FIELD: the plugin).
+ */
 export function deadWitnessFindings(
   view: SourceView,
   server: readonly string[],
 ): DeadWitnessFinding[] {
   const out = deadWitnessFields(view, server)
-  for (const rel of server)
-    if (view.read(rel).includes('type '))
-      out.push(...unreachableLiterals(rel, view.sourceFile(rel)))
+  for (const rel of server) {
+    const text = view.read(rel)
+    if (text.includes('type ')) out.push(...unreachableLiterals(rel, view.sourceFile(rel)))
+    if (HOLLOW_NAME.test(text)) out.push(...hollowBranchWrappers(rel, view.sourceFile(rel)))
+  }
   return out
 }

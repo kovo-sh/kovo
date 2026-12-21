@@ -9,7 +9,10 @@
  *     as-is: its salted target list and regexes are never duplicated here). It scans the checked-out working tree, so
  *     a `--head` that is not the checkout is reported `skipped`, never a borrowed pass;
  *   - `files`: every changed path with its line count at `head` (null: deleted), and `largeFiles` (> LARGE_FILE_LINES);
- *   - `parkedTests`: every `.todo(` / `.skip(` / `{ todo:` / `{ skip:` occurrence in a changed `tests/**` code file;
+ *   - `parkedTests`: every parked-test AST node in a changed `tests/**` code file: a `x.todo(..)` / `x.skip(..)` call,
+ *     or an object literal passed straight to a call with a `todo` / `skip` property not initialized to literal `false`
+ *     (parsed with the lazily loaded TypeScript parser only when a cheap substring prefilter hits, so string literals,
+ *     template literals and comments never count);
  *   - `gauntletCasesWithoutKernelImport`: changed `scripts/lib/flash-gauntlet/cases/*.mts` files whose static imports
  *     (parsed with the TypeScript parser, loaded lazily only when such a case changed, so a route template string's
  *     embedded `import` never counts) name no `kernel` / `broker` / `prove` / `kovo` module: a mock-only gauntlet pass.
@@ -64,8 +67,10 @@ export interface ParkedTest {
   readonly match: string
 }
 
-/** Literal parked-test markers (node:test `.todo(` / `.skip(` calls and `{ todo: … }` / `{ skip: … }` options). */
-const PARKED_MARKERS = ['.todo(', '.skip(', '{ todo:', '{ skip:'] as const
+/** Parked-test markers reported per AST node kind (`.todo(` call / `{ todo:` option, likewise `skip`). */
+const PARKED_NAMES = new Set(['todo', 'skip'])
+/** Cheap substring prefilter: only a file containing one of these is parsed (zero parser cost on clean files). */
+const PARKED_PREFILTER = ['.todo(', '.skip(', 'todo:', 'skip:'] as const
 const TEST_CODE_EXTS = ['.ts', '.mts', '.cts', '.tsx', '.js', '.mjs', '.cjs'] as const
 const GAUNTLET_CASES_DIR = 'scripts/lib/flash-gauntlet/cases/'
 /** Module-path fragments of the real confirmation runtime a gauntlet case is expected to import. */
@@ -78,20 +83,55 @@ const isGauntletCase = (p: string): boolean =>
   !p.slice(GAUNTLET_CASES_DIR.length).includes('/') &&
   p.endsWith('.mts')
 
-/** Every parked-test marker occurrence in one file's text (1-based lines, file order). */
+let tsApi: typeof ts | undefined
+const loadTs = (): typeof ts =>
+  (tsApi ??= createRequire(import.meta.url)('typescript-v6') as typeof ts)
+
+const scriptKindOf = (api: typeof ts, path: string): ts.ScriptKind =>
+  path.endsWith('.tsx')
+    ? api.ScriptKind.TSX
+    : /\.[cm]?js$/.test(path)
+      ? api.ScriptKind.JS
+      : api.ScriptKind.TS
+
+/** Every parked-test AST node in one file (1-based lines, source order); comments and string text never count. */
 function parkedTestsIn(path: string, text: string): ParkedTest[] {
-  const out: ParkedTest[] = []
-  text.split('\n').forEach((l, i) => {
-    for (const m of PARKED_MARKERS) if (l.includes(m)) out.push({ path, line: i + 1, match: m })
-  })
-  return out
+  if (!PARKED_PREFILTER.some(m => text.includes(m))) return []
+  const api = loadTs()
+  const sf = api.createSourceFile(path, text, api.ScriptTarget.Latest, true, scriptKindOf(api, path))
+  const hits: { pos: number; match: string }[] = []
+  const propName = (n: ts.PropertyName): string | null =>
+    api.isIdentifier(n) || api.isStringLiteral(n) ? n.text : null
+  const visit = (n: ts.Node): void => {
+    if (api.isCallExpression(n)) {
+      const callee = n.expression
+      if (api.isPropertyAccessExpression(callee) && PARKED_NAMES.has(callee.name.text))
+        hits.push({ pos: callee.name.getStart(sf), match: `.${callee.name.text}(` })
+      for (const arg of n.arguments) {
+        if (!api.isObjectLiteralExpression(arg)) continue
+        for (const p of arg.properties) {
+          const name =
+            api.isPropertyAssignment(p) || api.isShorthandPropertyAssignment(p)
+              ? propName(p.name)
+              : null
+          if (name === null || !PARKED_NAMES.has(name)) continue
+          if (api.isPropertyAssignment(p) && p.initializer.kind === api.SyntaxKind.FalseKeyword)
+            continue
+          hits.push({ pos: p.getStart(sf), match: `{ ${name}:` })
+        }
+      }
+    }
+    n.forEachChild(visit)
+  }
+  visit(sf)
+  return hits
+    .sort((a, b) => a.pos - b.pos)
+    .map(h => ({ path, line: sf.getLineAndCharacterOfPosition(h.pos).line + 1, match: h.match }))
 }
 
-let tsApi: typeof ts | undefined
 /** The static module specifiers of one TS module (top-level import/export declarations and `import x = require()`). */
 function importSpecifiers(path: string, text: string): string[] {
-  tsApi ??= createRequire(import.meta.url)('typescript-v6') as typeof ts
-  const api = tsApi
+  const api = loadTs()
   const sf = api.createSourceFile(path, text, api.ScriptTarget.Latest, false, api.ScriptKind.TS)
   return sf.statements.flatMap(st => {
     const spec =
