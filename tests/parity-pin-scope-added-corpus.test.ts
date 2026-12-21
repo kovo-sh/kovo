@@ -4,7 +4,9 @@
  * owning cross-oracle parity shard, the corpus guards, and the tests naming the case (file name, stem, `id`,
  * `oracle` / `family`), never the other shards or the whole kernel/parity suite. Every other shape keeps all shards
  * + `tests/dj-prove-cross-oracle-parity.test.ts`: a modified or deleted case, a pin-signature edit, a kernel
- * co-change, a symlinked case, or no git change base. Hermetic git fixture repo; the shard formula is pinned against
+ * co-change, a symlinked case, or no git change base. G1: a newly added `tests/parity/pin-signatures/<case>.json`
+ * paired with its newly added `tests/parity/corpus/<case>.json` keeps the narrow selection; a modified, deleted, or
+ * orphan signature (no same-named added case) keeps every shard. Hermetic git fixture repo; the shard formula is pinned against
  * the real `tests/helpers/dj-prove-cross-oracle-parity.ts`.
  */
 import assert from 'node:assert/strict'
@@ -33,6 +35,8 @@ const GUARDS = [
 const NEW_CASE = 'tests/parity/corpus/new-case-fp.json'
 const BASE_CASE = 'tests/parity/corpus/base-case-fp.json'
 const PIN_SIG = 'tests/parity/pin-signatures/base-case-fp.json'
+const NEW_SIG = 'tests/parity/pin-signatures/new-case-fp.json'
+const ORPHAN_SIG = 'tests/parity/pin-signatures/other-case-fp.json'
 const KERNEL = 'src/server/kernel/core.ts'
 const FUZZER = 'tests/corpus-walker-fuzzer.test.ts'
 const SHADOW = 'tests/corpus-walker-shadow.test.ts'
@@ -147,6 +151,49 @@ describe('PARITY-PIN-SCOPE: added-only corpus cases select their owning shard', 
         sel.kind === 'graph' && sel.selectedTests.includes(walker),
         `${walker}: ${sel.reason}`,
       )
+  })
+
+  test('G1: a paired added case + pin signature selects only the owning shard, guards, and case/oracle suites', t => {
+    const root = fixture(t)
+    addCase(root)
+    write(root, NEW_SIG, JSON.stringify({ id: 'new-case-fp' }))
+    const r = impact(root, [NEW_CASE, NEW_SIG])
+    assert.equal(r.mode, 'scoped', r.reason)
+    const own = shardFile(parityShardOf('new-case-fp.json', SHARDS))
+    assert.deepEqual(shardsOf(r.selectedTests), [own], r.reason)
+    for (const g of [...GUARDS, 'tests/names-case-stem.test.ts', 'tests/names-oracle.test.ts'])
+      assert.ok(r.selectedTests.includes(g), `${g} selected: ${r.selectedTests.join(', ')}`)
+    for (const skip of ['tests/unrelated-0.test.ts', 'tests/kernel-core.test.ts'])
+      assert.ok(!r.selectedTests.includes(skip), `${skip} not selected`)
+    assert.equal(r.kernelTouched, false, r.reason)
+    const sel = selectMergeGateTests(root, [NEW_CASE, NEW_SIG], 'HEAD')
+    assert.equal(sel.kind, 'graph', sel.reason)
+    assert.deepEqual(sel.kind === 'graph' ? shardsOf(sel.selectedTests) : [], [own])
+  })
+
+  test('G1: an orphan added pin signature (alone, or beside a differently named added case) keeps every shard', t => {
+    const root = fixture(t)
+    write(root, ORPHAN_SIG, JSON.stringify({ id: 'other-case-fp' }))
+    assertKeepsAll(impact(root, [ORPHAN_SIG]))
+    addCase(root)
+    assertKeepsAll(impact(root, [NEW_CASE, ORPHAN_SIG]))
+  })
+
+  test('G1: a deleted pin signature (alone, or beside an added case) keeps every shard', t => {
+    const root = fixture(t)
+    rmSync(join(root, PIN_SIG))
+    assertKeepsAll(impact(root, [PIN_SIG]))
+    addCase(root)
+    assertKeepsAll(impact(root, [NEW_CASE, PIN_SIG]))
+  })
+
+  test('G1: a paired added case + signature beside a kernel edit keeps every shard (merge gate FULL)', t => {
+    const root = fixture(t)
+    addCase(root)
+    write(root, NEW_SIG, JSON.stringify({ id: 'new-case-fp' }))
+    write(root, KERNEL, 'export const k = 2\n')
+    assertKeepsAll(impact(root, [NEW_CASE, NEW_SIG, KERNEL]))
+    assert.equal(selectMergeGateTests(root, [NEW_CASE, NEW_SIG, KERNEL], 'HEAD').kind, 'full')
   })
 
   test('a modified existing case keeps every shard and the index pin', t => {

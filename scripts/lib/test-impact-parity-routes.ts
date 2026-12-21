@@ -58,6 +58,9 @@ export function inBaseTree(root: string, file: string, baseRef: string): boolean
 }
 
 const PARITY_CORPUS_FILE_RE = /^tests\/parity\/corpus\/[^/]+\.json$/
+const PARITY_PIN_SIGNATURE_RE = /^tests\/parity\/pin-signatures\/[^/]+\.json$/
+const CORPUS_DIR = 'tests/parity/corpus/'
+const PIN_SIGNATURE_DIR = 'tests/parity/pin-signatures/'
 const PARITY_SHARD_RE = /^tests\/dj-prove-cross-oracle-parity-shard-(0|[1-9][0-9]*)\.test\.ts$/
 /** A shard file's index pin: `<pin>-shard-<k>.test.ts` -> `<pin>.test.ts` (the partition / index guard). */
 const SHARD_SUFFIX_RE = /-shard-(?:0|[1-9][0-9]*)(\.test\.ts)$/
@@ -96,11 +99,13 @@ function caseTokens(root: string, file: string): string[] {
 
 /**
  * PARITY-PIN-SCOPE pick a: when EVERY changed file is a `tests/parity/corpus/<case>.json` absent from the git base
- * and a regular file on disk, each routes `scoped` to its owning cross-oracle parity shard, the shards' index pin,
+ * and a regular file on disk, or (G1) a `tests/parity/pin-signatures/<case>.json` absent from the git base and a
+ * regular file on disk whose `tests/parity/corpus/<case>.json` is added in the same diff, and at least one corpus
+ * case is added, each case (and its paired signature) routes `scoped` to its owning cross-oracle parity shard, the shards' index pin,
  * the case's parity-pin guards (`pinGuards`: the corpus data route's suites), and the
  * fast tests naming the case (file name, stem, `id`, `oracle` / `family`). Every other walker of the corpus directory
  * still observes the case: the caller seeds them from the import graph and drops only `partitionedShards`. Anything else (no git base, a modified or
- * deleted case, a pin signature or any other co-changed file, a non-contiguous shard set, a missing guard, an
+ * deleted case, a modified / deleted / orphan pin signature or any other co-changed file, a non-contiguous shard set, a missing guard, an
  * unreadable case, a Git error) keeps the `kernel-metadata` route: all shards and the whole kernel/parity suite.
  */
 export function addedCorpusScope(
@@ -113,13 +118,24 @@ export function addedCorpusScope(
   const keep = (reason: string): AddedCorpusScope => ({ kind: 'kernel-metadata', reason })
   if (base.kind !== 'git') return keep('no git change base')
   if (changed.length === 0) return keep('empty diff')
-  const other = changed.find(f => !PARITY_CORPUS_FILE_RE.test(f))
+  const other = changed.find(
+    f => !PARITY_CORPUS_FILE_RE.test(f) && !PARITY_PIN_SIGNATURE_RE.test(f),
+  )
   if (other !== undefined) return keep(`co-changed non-corpus file: ${other}`)
+  const cases = changed.filter(f => PARITY_CORPUS_FILE_RE.test(f))
+  if (cases.length === 0) return keep('pin-signature diff without an added corpus case')
+  const caseSet = new Set(cases)
+  /** A pin signature pairs only with its same-named corpus case added in this diff. */
+  const pairedCase = (sig: string): string => CORPUS_DIR + sig.slice(PIN_SIGNATURE_DIR.length)
+  const orphan = changed.find(f => PARITY_PIN_SIGNATURE_RE.test(f) && !caseSet.has(pairedCase(f)))
+  if (orphan !== undefined)
+    return keep(`pin signature without a paired added corpus case: ${orphan}`)
   try {
     for (const f of changed) {
       const listed = inBaseTree(root, f, base.ref)
+      const what = PARITY_CORPUS_FILE_RE.test(f) ? 'corpus file' : 'pin signature'
       if (listed !== false)
-        return keep(`${listed === null ? 'deleted / non-regular' : 'modified'} corpus file: ${f}`)
+        return keep(`${listed === null ? 'deleted / non-regular' : 'modified'} ${what}: ${f}`)
     }
     const tests = universe()
     const byIndex = new Map(
@@ -143,8 +159,10 @@ export function addedCorpusScope(
         pinGuards(f).length === 0 ? 'no parity-pin guard' : guards.find(g => !sources.has(g))
       if (missing !== undefined)
         return keep(`corpus guard missing from the fast universe: ${missing}`)
-      const shard = byIndex.get(parityShardOf(basename(f), shardCount))!
-      const tokens = caseTokens(root, f)
+      // A paired signature shares its case's shard and naming suites (the case is the one sharded fixture).
+      const corpusCase = PARITY_CORPUS_FILE_RE.test(f) ? f : pairedCase(f)
+      const shard = byIndex.get(parityShardOf(basename(corpusCase), shardCount))!
+      const tokens = caseTokens(root, corpusCase)
       const naming = tests.filter(t => tokens.some(tok => sources.get(t)!.includes(tok)))
       routes.set(f, { mode: 'scoped', tests: [shard, ...guards, ...naming] })
       owning.add(shard)
