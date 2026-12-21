@@ -41,7 +41,6 @@ import {
   causalKisVerdictOf,
   KIS_CAUSAL_SCHEMA_VERSION,
 } from '../src/server/verify/replay/kis-causal-capsule.ts'
-import { browserSinkCustody } from './helpers/browser-sink-custody.ts'
 import { imdsTierCustody } from './helpers/oob-imds-tier-custody.ts'
 import { browserSinkCustody } from './helpers/browser-sink-custody.ts'
 

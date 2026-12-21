@@ -37,7 +37,6 @@ import {
 } from '../src/server/verify/coding-prove/prove-causal-oob-producer.ts'
 import type { ProveOobCallback } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { withPeerSelfSuccess } from './helpers/peer-forgery-plane.ts'
-import { browserSinkCustody } from './helpers/browser-sink-custody.ts'
 import { imdsTierCustody } from './helpers/oob-imds-tier-custody.ts'
 import { browserSinkCustody } from './helpers/browser-sink-custody.ts'
 
