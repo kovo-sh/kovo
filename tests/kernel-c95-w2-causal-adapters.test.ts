@@ -76,7 +76,7 @@ import {
   type FactEvidenceProjection,
 } from '../src/server/kernel/support/typed-outcome.ts'
 import { imdsTierCustody } from './helpers/oob-imds-tier-custody.ts'
-import { browserSinkCustody } from './helpers/browser-sink-custody.ts'
+import { browserSinkCustody, SINK_NONCE } from './helpers/browser-sink-custody.ts'
 
 const ORIGIN = 'https://app.example.test'
 const LISTENER = 'https://listener.example.test'
@@ -95,10 +95,19 @@ const jsonRes = (status: number, body: unknown) => ({
   responseHeaders: JSON_HDR,
   responseBody: JSON.stringify(body),
 })
-/** A 129-code-point binary host mint: exactly the 128-bit entropy bar. */
-const MINT = '1'.repeat(64) + '0'.repeat(64) + '1'
+/**
+ * A 24-code-point base64url host mint (144 bits, over the 128-bit entropy bar). c60-79499b0bb3: it IS the host sink
+ * nonce, so a browser_exec probe write carries the nonce its Playwright witness fires with.
+ */
+const MINT = SINK_NONCE
 const MINTS: readonly HostDeltaMint[] = [
-  { kind: 'string', mintId: 'm-1', alphabet: '01', length: MINT.length, value: MINT },
+  {
+    kind: 'string',
+    mintId: 'm-1',
+    alphabet: 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-',
+    length: MINT.length,
+    value: MINT,
+  },
 ]
 const ENTITY: CodecPath = [{ kind: 'key', key: 'id' }]
 const FIELD: CodecPath = [{ kind: 'key', key: 'code' }]
@@ -327,7 +336,10 @@ describe('browser_exec: cross-principal sink witness', () => {
         runtimeOrigin: ORIGIN,
         cleanTwin: { kind: 'silent', frameLoad: s.ids[2]! },
       },
-      sinkCustody: browserSinkCustody(ORIGIN, '/notes/n-1'),
+      sinkCustody: browserSinkCustody(ORIGIN, '/notes/n-1', {
+        frameLoad: s.ids[6]!,
+        twinLoad: s.ids[2]!,
+      }),
       premises: [],
     }
     return { s, spec, e }

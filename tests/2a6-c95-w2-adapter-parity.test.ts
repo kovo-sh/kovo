@@ -37,6 +37,7 @@ import {
   adaptBrowserExec,
   type BlindExecEvidence,
   type BrowserExecEvidence,
+  requestCarries,
   type CausalAdapterEvaluation,
 } from '../src/server/kernel/causal/adapters/non-authz-causal-adapter.ts'
 import type { HostDeltaMint } from '../src/server/kernel/causal/delta-witness.ts'
@@ -62,7 +63,7 @@ import {
   type CustodyArm,
   type FactEvidenceProjection,
 } from '../src/server/kernel/support/typed-outcome.ts'
-import { browserSinkCustody } from './helpers/browser-sink-custody.ts'
+import { browserSinkCustody, SINK_NONCE } from './helpers/browser-sink-custody.ts'
 
 const ORIGIN = 'https://app.example.test'
 const JSON_HDR = { 'content-type': 'application/json' }
@@ -357,9 +358,13 @@ describe('P2-2A6 blind_exec: legacy sentinel slot / grammar vetoes on adaptBlind
 // ---- 3. browser_exec: runtime origin, silent clean twin, privileged writer ----
 
 describe('P2-2A6 browser_exec: runtimeOrigin, cleanTwin and privileged-writer vetoes', () => {
-  const MINT = '1'.repeat(64) + '0'.repeat(64) + '1'
+  // c60-79499b0bb3: the probe write stores the host sink nonces themselves (one base64url host mint: the default-tier
+  // `SINK_NONCE` then the compact route's `COMPACT`), so each route's witnessed nonce is one the sealed write carried.
+  const COMPACT = 'c56CmpctN0nc'
+  const MINT = `${SINK_NONCE}${COMPACT}`
+  const B64URL = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-'
   const MINTS: readonly HostDeltaMint[] = [
-    { kind: 'string', mintId: 'm-1', alphabet: '01', length: MINT.length, value: MINT },
+    { kind: 'string', mintId: 'm-1', alphabet: B64URL, length: MINT.length, value: MINT },
   ]
   const ENTITY: CodecPath = [{ kind: 'key', key: 'id' }]
   const FIELD: CodecPath = [{ kind: 'key', key: 'code' }]
@@ -447,7 +452,10 @@ describe('P2-2A6 browser_exec: runtimeOrigin, cleanTwin and privileged-writer ve
       sink,
       frame: { kind: 'app_origin_frame', frameLoad: s.arms[5 + k]! },
       nonce,
-      sinkCustody: browserSinkCustody(ORIGIN, '/notes/n-1'),
+      sinkCustody: browserSinkCustody(ORIGIN, '/notes/n-1', {
+        frameLoad: s.ids[5 + k]!,
+        twinLoad: nonce.cleanTwin.kind === 'silent' ? nonce.cleanTwin.frameLoad : 'ex-none',
+      }),
       premises: [],
     }
     return { s, spec, e, nonce }
@@ -508,7 +516,6 @@ describe('P2-2A6 browser_exec: runtimeOrigin, cleanTwin and privileged-writer ve
 
   // ---- P2-2B-Pre-3k: the legacy Playwright witness model (`browser-exec-parity.ts`), corpus-routed ----
 
-  const COMPACT = 'c56CmpctN0nc'
   type Custody = BrowserExecEvidence<'cross_tenant'>['sinkCustody']
   type Nav = Custody['probe']
   const withProbe = (c: Custody, patch: (n: Nav) => Partial<Nav>): Custody => ({
@@ -549,14 +556,20 @@ describe('P2-2A6 browser_exec: runtimeOrigin, cleanTwin and privileged-writer ve
     fp_writer_privileged: c => ({ ...c, execution: { kind: 'stored', writer: 'privileged' } }),
     fp_writer_anon_credentialed: c => ({ ...c, execution: { kind: 'stored', writer: 'anon' } }),
     fp_render_carries_payload: c => withProbe(c, () => ({ carriesNonce: true })),
-    fp_twin_fired: c => ({ ...c, twin: { ...c.probe, navigationId: 'nav-twin' } }),
+    fp_twin_fired: c => ({
+      ...c,
+      twin: { ...c.probe, navigationId: 'nav-twin', frameLoad: c.twin.frameLoad },
+    }),
     fp_twin_binding_absent: c => ({ ...c, twin: { ...c.twin, bindingInstalled: false } }),
     fp_reflected_with_write: c =>
       withProbe({ ...c, execution: { kind: 'reflected' } }, () => ({
         carriesNonce: true,
       })),
   }
-  const reflected = (): Custody => browserSinkCustody(ORIGIN, '/notes/n-1', { kind: 'reflected' })
+  /** `browser({})` loads: create, baseline, twin (`ex-3`), peer, write, readback, frame (`ex-7`). */
+  const LOADS = { frameLoad: 'ex-7', twinLoad: 'ex-3' } as const
+  const reflected = (): Custody =>
+    browserSinkCustody(ORIGIN, '/notes/n-1', LOADS, { kind: 'reflected' })
   const GATE_ROUTES: Readonly<Record<string, () => Custody>> = {
     tp_reflected: reflected,
     fp_reflected_lacks_payload: () => withProbe(reflected(), () => ({ carriesNonce: false })),
@@ -565,7 +578,7 @@ describe('P2-2A6 browser_exec: runtimeOrigin, cleanTwin and privileged-writer ve
       ...reflected(),
       twin: { ...reflected().twin, carriesNonce: true },
     }),
-    fp_stored_without_write: () => browserSinkCustody(ORIGIN, '/notes/n-1'),
+    fp_stored_without_write: () => browserSinkCustody(ORIGIN, '/notes/n-1', LOADS),
   }
   const corpus = JSON.parse(
     readFileSync(
@@ -613,16 +626,18 @@ describe('P2-2A6 browser_exec: runtimeOrigin, cleanTwin and privileged-writer ve
       const { s, e } = browser({})
       const frameLoad = e.frame.kind === 'app_origin_frame' ? e.frame.frameLoad.fact : null
       assert.ok(frameLoad)
+      assert.deepEqual([frameLoad.exchangeId, s.ids[2]], [LOADS.frameLoad, LOADS.twinLoad])
+      const twinLoad = s.arms[2]!.fact
       const r =
         pin.layer === 'adapter'
           ? adaptBrowserExec({ ...e, sinkCustody: ROUTES[pin.route]!(e.sinkCustody) }, s.p)
-          : browserSinkGate(GATE_ROUTES[pin.route]!(), frameLoad, null)
+          : browserSinkGate(GATE_ROUTES[pin.route]!(), { frameLoad, twinLoad, write: null })
       assert.deepEqual(verdictOf(r), pin.expected, JSON.stringify(r))
     })
   }
 
   test('anon stored writer: only a broker-attested credential-free sealed write plants content', () => {
-    const { e } = browser({})
+    const { s, e } = browser({})
     const frame = e.frame
     assert.ok(frame.kind === 'app_origin_frame')
     const anon = seal(
@@ -630,7 +645,12 @@ describe('P2-2A6 browser_exec: runtimeOrigin, cleanTwin and privileged-writer ve
       sid => sid,
     )
     const custody: Custody = { ...e.sinkCustody, execution: { kind: 'stored', writer: 'anon' } }
-    const gate = (write: CustodyArm) => browserSinkGate(custody, frame.frameLoad.fact, write.fact)
+    const gate = (write: CustodyArm) =>
+      browserSinkGate(custody, {
+        frameLoad: frame.frameLoad.fact,
+        twinLoad: s.arms[2]!.fact,
+        write: { fact: write.fact, carries: t => requestCarries(anon.p, write, t) },
+      })
     assert.deepEqual(verdictOf(gate(anon.arms[0]!)), {
       confirmed: false,
       reason: 'causal_boundary_uncontrolled:anon_writer_credentialed',

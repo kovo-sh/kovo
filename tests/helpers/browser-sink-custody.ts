@@ -17,10 +17,12 @@ export function browserNavigation(
   navigationId: string,
   origin: string,
   framePath: string,
+  frameLoad: string,
   nonce: string = SINK_NONCE,
 ): BrowserNavigation {
   return {
     navigationId,
+    frameLoad,
     startedAtMs: 1_000,
     endedAtMs: 2_000,
     bindingInstalled: true,
@@ -34,28 +36,40 @@ export function browserNavigation(
   }
 }
 
+/** The sealed exchange ids of the probe's executing frame load and the clean twin's document load. */
+export interface SinkLoads {
+  readonly frameLoad: string
+  readonly twinLoad: string
+}
+
 export function browserSinkCustody(
   origin: string,
   framePath: string,
+  loads: SinkLoads,
   execution: BrowserExecution = { kind: 'stored', writer: 'low' },
 ): BrowserSinkCustody {
-  const probe = browserNavigation('nav-probe', origin, framePath)
+  const probe = browserNavigation('nav-probe', origin, framePath, loads.frameLoad)
   return {
     mint: { nonce: SINK_NONCE, mintedByHost: true },
     execution,
     probe: execution.kind === 'reflected' ? { ...probe, carriesNonce: true } : probe,
     twin: {
-      ...browserNavigation('nav-twin', origin, framePath),
+      ...browserNavigation('nav-twin', origin, framePath, loads.twinLoad),
       bindingInvoked: false,
       witnesses: [],
     },
   }
 }
 
+/** Header the re-armed probe write plants the sink nonce in (a pre-3k pin's write never carried one). */
+const SINK_NONCE_HEADER = 'x-sink-nonce'
+
 /**
  * A corpus `causalSealerPins` browser_exec request recorded before P2-2B-Pre-3k judges principal-echo custody, not the
  * Playwright witness model: attach the canonical attested sink custody (`low` writer, silent clean twin) of its cited
- * executing frame load's page. Every other request (and a non-app-origin frame) passes through unchanged.
+ * executing frame load's page, bound to its cited frame and clean-twin loads, and (c60-79499b0bb3) plant the custody's
+ * sink nonce in the cited probe write so the witnessed nonce is one the sealed write carried. Every other request (and a
+ * non-app-origin frame) passes through unchanged.
  */
 export function withSinkCustody(req: CausalProofRequest): CausalProofRequest {
   if (req.family !== 'browser_exec' || req.frame.kind !== 'app_origin_frame') return req
@@ -65,5 +79,20 @@ export function withSinkCustody(req: CausalProofRequest): CausalProofRequest {
   const row = req.ledger.find(x => x.exchangeId === id)
   if (typeof row?.origin !== 'string') throw new TypeError(`frame load ${id} is not a ledger row`)
   const path = new URL(row.pathAndQuery ?? '/', row.origin).pathname
-  return { ...req, sinkCustody: browserSinkCustody(row.origin, path) }
+  const twin = req.nonce.kind === 'settled_prior' ? req.nonce.cleanTwin : undefined
+  const twinLoad = twin?.kind === 'silent' ? twin.frameLoad : `${id}-twin-unsealed`
+  const probe = req.ledger.find(x => x.exchangeId === req.boundary.probe)
+  if (probe === undefined) throw new TypeError(`probe ${req.boundary.probe} is not a ledger row`)
+  // Every replay of the probe write (its negative control included) plants the same nonce: no request-plane drift.
+  const replays = (x: (typeof req.ledger)[number]) =>
+    x.method === probe.method &&
+    x.pathAndQuery === probe.pathAndQuery &&
+    x.requestBody === probe.requestBody
+  const ledger = req.ledger.map(x =>
+    replays(x)
+      ? { ...x, requestHeaders: { ...x.requestHeaders, [SINK_NONCE_HEADER]: SINK_NONCE } }
+      : x,
+  )
+  const sinkCustody = browserSinkCustody(row.origin, path, { frameLoad: id, twinLoad })
+  return { ...req, ledger, sinkCustody }
 }

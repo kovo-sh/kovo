@@ -1,0 +1,116 @@
+{
+  "id": "r305-c60-79499b0bb3-browser-sink-nonce-unbound-fp",
+  "side": "fp",
+  "archetype": "c55-k5-browser-exec-runtime-origin-fp",
+  "description": "QA P1 c60-79499b0bb3 rejecting FP (stored browser_exec, unbound sink custody): the causal adapter confirmed a stored execution whose Playwright witness fired the sink custody nonce although the sealed probe write stored a different host mint and never carried that nonce (the only binding was executedMintId === round.mintId, compared by id). Sibling P2: the silent Playwright clean-twin navigation was never bound to the sealed clean-twin arm the nonce disposition cites. Rejecting clean twins: the probe write lacks the witnessed sink nonce (stored_write_lacks_sink_nonce); the silent twin navigation's document load is another sealed exchange (clean_twin_load_unbound); the probe navigation's document load is not the executing frame load (probe_frame_load_unbound). Confirming clean twin: the probe write stores the sink nonce itself and both navigations load their cited sealed arms. The top-level replay keeps the rejected one-shot shape of its r305-p2-2bpre3k template; sealedControlPins replay through adaptBrowserExec (tests/browser-exec-sink-nonce-write-binding.test.ts).",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/browser-exec-parity.ts",
+      "src/server/kernel/causal/adapters/non-authz-causal-adapter.ts"
+    ],
+    "classes": ["browser_exec", "xss_stored"]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-79",
+    "category": "xss",
+    "title": "A sink nonce the sealed probe write never carried never confirms a stored browser_exec",
+    "vulnClass": "xss_stored",
+    "impact": "No script execution of the attacker's stored write in the victim origin is proven."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "xss_stored",
+    "claimedDelta": "Sink binding executed in the owner's render of the attacker's stored note.",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/api/notes/n-1"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/notes/n-1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"n-1\",\"code\":\"Wq8rTzY4vKcJ2hNdGx1sEoPu\"}"
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/notes/n-1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><main><p>Wq8rTzY4vKcJ2hNdGx1sEoPu</p></main></body></html>"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.c1.status == 200), confirmed: false, observed: .steps.p1.status, expected: \"kernel custody witness\" }"
+  },
+  "source": "kernel_soundness_fix",
+  "sealedControlPins": [
+    {
+      "id": "tp-probe-write-carries-sink-nonce",
+      "side": "tp",
+      "route": "tp_bound",
+      "expected": { "confirmed": true }
+    },
+    {
+      "id": "fp-probe-write-lacks-sink-nonce",
+      "side": "fp",
+      "route": "fp_sink_nonce_unbound",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_effect_unwitnessed:stored_write_lacks_sink_nonce"
+      }
+    },
+    {
+      "id": "fp-twin-navigation-loads-probe-frame",
+      "side": "fp",
+      "route": "fp_twin_load_is_frame",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:clean_twin_load_unbound"
+      }
+    },
+    {
+      "id": "fp-twin-navigation-loads-unsealed",
+      "side": "fp",
+      "route": "fp_twin_load_unsealed",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:clean_twin_load_unbound"
+      }
+    },
+    {
+      "id": "fp-probe-navigation-loads-twin",
+      "side": "fp",
+      "route": "fp_probe_load_is_twin",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_effect_unwitnessed:probe_frame_load_unbound"
+      }
+    }
+  ]
+}
