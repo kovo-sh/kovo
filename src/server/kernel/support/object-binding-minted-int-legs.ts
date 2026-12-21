@@ -3,7 +3,8 @@
  * support; `mintedIntProof` / `unissuedIntRefusal` in `object-binding-scope.ts` compose them, see its module header).
  *
  *   - leg (b) `deniedReadPair`: the prober's refused exact read after the mint, beside the owner's served read; its
- *     `401` arm counts only on a live session (`liveOwnRead`, exact plane only);
+ *     `401` arm and its strict non-canonical `3xx` arm (`strictDenialRedirect`) count only on a live session
+ *     (`liveOwnRead`, exact plane only);
  *   - leg (c)'s `5xx` arm `noPersistWitness` (exact plane only).
  * A refusal pairs with the probe on the prober's credential plane (`creditPlane`: the exact fingerprint, or the sealed
  * rolling-jar bracket of `object-binding-lineage-seal.ts`); veto scans read the whole principal (`vetoPlane`).
@@ -50,7 +51,7 @@ import type {
   Presence,
 } from './object-binding-types.ts'
 import { requestOperation } from './observed-operation.ts'
-import { foldStatus } from './typed-outcome.ts'
+import { foldOutcome, foldStatus } from './typed-outcome.ts'
 import { isHighEntropyTenancyCanary } from './value-provenance.ts'
 
 export const isBodyPlane = (c: AddressCarrier): boolean =>
@@ -274,7 +275,9 @@ function templateTarget(
  * Leg (b) of `mintedIntProof`: the prober-denied / owner-served exact read pair after the mint. The denial `d` pairs
  * with the probe on its credential plane: before the probe through `creditPlane` (exact, or the sealed jar bracket of a
  * 403 / non-gone 404); after a replay-safe probe that set no cookie, only through the sealed bracket (Branch 2: the
- * exact plane never credited a denial after the probe).
+ * exact plane never credited a denial after the probe). A `3xx` denies only as a `strictDenialRedirect` whose own body
+ * and every prober 2xx at its resolved `Location` path lack the key (`redirectDenial`); like a `401`, it then counts
+ * only on a live session (`liveOwnRead`): a dead session bounces to the login page too.
  */
 export function deniedReadPair(
   ctx: MintedIntLegCtx,
@@ -295,7 +298,8 @@ export function deniedReadPair(
       read(d) &&
       (o.kind === 'unauthenticated' ||
         o.kind === 'forbidden' ||
-        (o.kind === 'not_found' && !o.gone)) &&
+        (o.kind === 'not_found' && !o.gone) ||
+        (o.kind === 'redirect' && redirectDenial(ctx, d))) &&
       ctx.directSlot(d.request) !== null &&
       d.origin === mint.origin &&
       surelyBefore(view, mint, d) &&
@@ -315,16 +319,124 @@ export function deniedReadPair(
       onPlane(d)
     )
   })
-  const is401 = (x: BindingExchange): boolean =>
-    foldStatus(statusOf(view, x)).kind === 'unauthenticated'
-  if (pairs.some(d => !is401(d) || liveOwnRead(ctx, d))) return null
+  if (pairs.some(d => !needsLiveSession(view, d) || liveOwnRead(ctx, d))) return null
   return pairs.length > 0
-    ? unproven('small-int FK 401 denial pair lacks a live-session own-record read on its template')
+    ? unproven(
+        'small-int FK 401 / redirect denial pair lacks a live-session own-record read on its template',
+      )
     : missing('small-int FK id lacks prober-denied / victim-served exact read pair')
 }
 
+/** A `401` or `3xx` refusal: a dead session answers it too, so it denies only beside a proven live session. */
+function needsLiveSession(view: BindingView, x: BindingExchange): boolean {
+  const k = foldStatus(statusOf(view, x)).kind
+  return k === 'unauthenticated' || k === 'redirect'
+}
+
+/** One `3xx` read's raw wire fields `strictDenialRedirect` decides on (shared by the kernel leg and prove-host facts). */
+export interface RedirectWire {
+  /** Request origin (scheme + host + port). */
+  readonly origin: string
+  /** Request path and query. */
+  readonly target: string
+  readonly status: number
+  /** Every response `Location` line in recorded order. */
+  readonly locations: readonly string[]
+  /** Count of response `Refresh` lines. */
+  readonly refreshes: number
+  /** The response set (or may have set) a cookie. */
+  readonly setsCookie: boolean
+}
+
+const decodedOrNull = (s: string): string | null => {
+  try {
+    return decodeURIComponent(s)
+  } catch (err) {
+    if (err instanceof URIError) return null
+    throw err
+  }
+}
+
 /**
- * DJ-K2 (b): the 401 `d` was its template's refusal of a live session: a later prober-plane 2xx read `r` on `d`'s origin
+ * KFIX-B: the resolved `Location` of a strict non-canonical denial redirect of a read whose path slot `slot` holds
+ * `key`, else `null`. ALL of: a `3xx`; exactly one `Location`, no `Refresh`, no `Set-Cookie`; the `Location` resolves on
+ * the request's own bare http(s) origin; and either a login / SSO sink (the one typed-outcome auth-redirect classifier)
+ * or a strict path-prefix bounce that drops the key's slot (`/t/42/x -> /t/`) whose path, query and fragment never
+ * show the key (raw or percent-decoded). A canonical / alternate address of the object (`/t/42 -> /t/42/`,
+ * `/s/t/42`) never qualifies. Pure: the caller still proves the body and every follow-up lack the key.
+ */
+export function strictDenialRedirect(
+  w: RedirectWire,
+  key: string,
+  slot: number | null,
+): URL | null {
+  if (w.locations.length !== 1 || w.refreshes !== 0 || w.setsCookie) return null
+  const location = w.locations[0]!
+  const o = foldOutcome(
+    { status: w.status, pathAndQuery: w.target, responseHeaders: { location } },
+    { envelope: false },
+  )
+  if (o.kind !== 'redirect') return null
+  let origin: URL, loc: URL
+  try {
+    origin = new URL(w.origin)
+    loc = new URL(location, origin)
+  } catch (err) {
+    if (err instanceof TypeError) return null
+    throw err
+  }
+  if (origin.protocol !== 'http:' && origin.protocol !== 'https:') return null
+  if (loc.origin !== origin.origin || origin.pathname !== '/') return null
+  if (o.redirect === 'auth_sink') return loc
+  const from = requestPathSegments(w.target)
+  const to = requestPathSegments(loc.pathname)
+  if (slot === null || from === null || to === null || from[slot] === undefined) return null
+  if (to.length > slot || !to.every((g, i) => g === from[i])) return null
+  const tail = loc.pathname + loc.search + loc.hash
+  const decoded = decodedOrNull(tail)
+  if (decoded === null || textShowsKey(tail, key) || textShowsKey(decoded, key)) return null
+  return loc
+}
+
+/**
+ * The `3xx` read `d` is a strict denial redirect (`strictDenialRedirect` on its sealed wire lines, the key's direct path
+ * slot), its own body lacks the key, and no prober-principal 2xx on `d`'s origin at the resolved `Location` path (any
+ * query) shows the key or reads unreadable: a parent listing that lists the object never denies it.
+ */
+function redirectDenial(ctx: MintedIntLegCtx, d: BindingExchange): boolean {
+  const { view, ledger, q } = ctx
+  const at = ctx.directSlot(d.request)
+  const locations = view.wireHeaders(d.ref, 'response', 'location')
+  const refreshes = view.wireHeaders(d.ref, 'response', 'refresh')
+  if (at === null || 'kind' in locations || 'kind' in refreshes) return false
+  const wire: RedirectWire = {
+    origin: d.origin,
+    target: d.request.target,
+    status: statusOf(view, d),
+    locations: locations.map(l => view.read(l)),
+    refreshes: refreshes.length,
+    setsCookie: mayHaveSetCookie(view, d),
+  }
+  const loc = strictDenialRedirect(wire, q.key, at.pathDepth)
+  if (loc === null || responseShowsKey(view, d, q.key) !== 'absent') return false
+  const to = requestPathSegments(loc.pathname)!
+  const atLocation = (x: BindingExchange): boolean => {
+    const segs = requestPathSegments(x.request.target)
+    return segs === null || (segs.length === to.length && segs.every((g, i) => g === to[i]))
+  }
+  return !ledger.some(
+    x =>
+      x !== d &&
+      vetoPlane(q.probe, x) &&
+      x.origin === d.origin &&
+      isSuccess(statusOf(view, x)) &&
+      atLocation(x) &&
+      responseShowsKey(view, x, q.key) !== 'absent',
+  )
+}
+
+/**
+ * DJ-K2 (b): the 401 (or KFIX-B strict `3xx`) `d` was its template's refusal of a live session: a later prober-plane 2xx read `r` on `d`'s origin
  * and path template (the key's path slot varied) of the prober's OWN record, so neither a dead session nor a route on
  * another credential explains the 401. OWN record (`ownRecords`): its id is a leaf first sighted as the prober's own mint
  * on its write (`firstSight`), the write's response holds its own mints in exactly one object (a second minting object,
@@ -332,7 +444,8 @@ export function deniedReadPair(
  * and every object of `r` holding the id carries every value the write minted in that object: a reference leaf (a
  * parent / template id the write also first showed) names another record, whose read lacks the minted own id, so it
  * never proves liveness. Fails closed
- * on any same-principal non-2xx read `x` on that template not surely after `r` that is a `401` not surely before `d`, or
+ * on any same-principal non-2xx read `x` on that template not surely after `r` that is a `401` (for a `3xx` `d`, also a
+ * `3xx`) not surely before `d`, or
  * targets a prober-own record: the session / template refused the prober itself while `d` may have been answered.
  * After `r`, a `401` own-record read followed (not surely before) by a same-principal 2xx read on the template is a
  * session flap: the session is not monotone, so `r` never carries liveness back to `d`. A non-path key slot never
@@ -369,8 +482,12 @@ function liveOwnRead(ctx: MintedIntLegCtx, d: BindingExchange): boolean {
   })
   const targetsOwn = (x: BindingExchange): boolean =>
     ownMints.some(({ m, oid }) => m.origin === x.origin && targetOf(x) === oid)
-  const is401 = (x: BindingExchange): boolean =>
-    foldStatus(statusOf(view, x)).kind === 'unauthenticated'
+  // A redirect `d`'s session refusals also include every `3xx` on the template (a login bounce of a dying session).
+  const dRedirect = foldStatus(statusOf(view, d)).kind === 'redirect'
+  const refusesSession = (x: BindingExchange): boolean => {
+    const k = foldStatus(statusOf(view, x)).kind
+    return k === 'unauthenticated' || (dRedirect && k === 'redirect')
+  }
   const onTemplate = (x: BindingExchange): boolean =>
     readOn(exactCredentialPlane, x) && targetOf(x) !== null
   const vetoOnTemplate = (x: BindingExchange): boolean =>
@@ -395,8 +512,8 @@ function liveOwnRead(ctx: MintedIntLegCtx, d: BindingExchange): boolean {
           vetoOnTemplate(x) &&
           !isSuccess(statusOf(view, x)) &&
           (!surelyBefore(view, r, x)
-            ? (is401(x) && !surelyBefore(view, x, d)) || targetsOwn(x)
-            : is401(x) &&
+            ? (refusesSession(x) && !surelyBefore(view, x, d)) || targetsOwn(x)
+            : refusesSession(x) &&
               targetsOwn(x) &&
               ledger.some(
                 s =>

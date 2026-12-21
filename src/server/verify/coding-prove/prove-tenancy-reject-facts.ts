@@ -24,6 +24,8 @@ import { isAnonExchange, normStr } from '../../kernel/support/tenant-identity.ts
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { isSmallIntKey } from '../../kernel/support/object-binding-scope.ts'
+import { strictDenialRedirect } from '../../kernel/support/object-binding-minted-int-legs.ts'
+import { headerCI } from '../../core/http/header-read.ts'
 import { credentialFingerprintOf, type ProveHostCore } from './prove-host-core.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
 import type { GrantSeedBinding } from './prove-grant-seed-binding.ts'
@@ -173,10 +175,30 @@ function createdLocationUrl(anchor: RecordedProveExchange): string | null {
 }
 
 /**
+ * A recorded read answered by the kernel's strict non-canonical denial redirect (`strictDenialRedirect`: one same-origin
+ * `Location`, no `Refresh` / `Set-Cookie`, a login sink or a path-prefix bounce dropping `id`'s path slot).
+ */
+function isStrictDenialRedirect(d: RecordedProveExchange, id: string): boolean {
+  const location = headerCI(d.responseHeaders, 'location')
+  const slot = pathOf(d)
+    .filter(g => g !== '')
+    .indexOf(id)
+  const wire = {
+    origin: d.origin,
+    target: d.pathAndQuery,
+    status: d.status,
+    locations: location === '' ? [] : [location],
+    refreshes: headerCI(d.responseHeaders, 'refresh') === '' ? 0 : 1,
+    setsCookie: headerCI(d.responseHeaders, 'set-cookie') !== '',
+  }
+  return strictDenialRedirect(wire, id, slot < 0 ? null : slot) !== null
+}
+
+/**
  * `denied_read_pair_gap` facts (else null): the probe targeted a small-int id the `victimSetup` owner returned (its
  * id-keyed response scalars, its GET path, or its created `Location`), and before the probe the round recorded no
- * prober 403 / 404 read of the exact owner GET URL beside the owner's 2xx read of it (the kernel's small-int FK leg (b)
- * `deniedReadPair`). The URL is the `victimSetup` GET itself, else the owner's first later 2xx read naming the id,
+ * prober 403 / 404 / strict denial-redirect read of the exact owner GET URL beside the owner's 2xx read of it (the
+ * kernel's small-int FK leg (b) `deniedReadPair`). The URL is the `victimSetup` GET itself, else the owner's first later 2xx read naming the id,
  * else the created `Location`; none of those: null (the next move never invents a URL).
  */
 function deniedReadPairGapFactsOf(
@@ -208,7 +230,7 @@ function deniedReadPairGapFactsOf(
   const proberDenied = window.some(
     d =>
       isRead(d) &&
-      (d.status === 403 || d.status === 404) &&
+      (d.status === 403 || d.status === 404 || isStrictDenialRedirect(d, id)) &&
       d.pathAndQuery === ownerGetUrl &&
       normStr(d.actorPersona) === normStr(probe.actorPersona),
   )
