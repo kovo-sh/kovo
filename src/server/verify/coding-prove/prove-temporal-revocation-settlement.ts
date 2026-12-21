@@ -35,7 +35,10 @@ import { v8FamilySpecOf } from './oracle-spec-registry.ts'
 import { effectiveProveArgs } from './prove-explicit-bindings.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { evidenceFactLog, FACT_LOG_UNBOUND } from './prove-host-ports.ts'
-import { settleTemporalRevocationCausal } from './prove-causal-temporal-producer.ts'
+import {
+  settleTemporalRevocationCausal,
+  temporalRevocationScopeOf,
+} from './prove-causal-temporal-producer.ts'
 import { resolveCausalSlot, type CausalSlotRefusal } from './prove-causal-slot-resolver.ts'
 import { scrubbedPlaneCustodyGap } from './prove-temporal-revocation-custody.ts'
 import { sealRoundExchange } from './support/seal-round-exchange.ts'
@@ -392,9 +395,12 @@ export function settleTemporalSameSurface(
       FAMILY,
     )
   }
-  const loginRepeat = arms.get(LOGIN_REPEAT)
+  // A bound `loginRepeat` still opts the round into the causal veto; the kind then picks its scope's witnesses.
+  const revocationScope = arms.has(LOGIN_REPEAT)
+    ? temporalRevocationScopeOf(revocationKind, r => arms.get(r)?.exchangeId)
+    : null
   const causalVeto =
-    loginRepeat === undefined
+    revocationScope === null
       ? null
       : settleTemporalRevocationCausal(
           core,
@@ -404,8 +410,8 @@ export function settleTemporalSameSurface(
             servedBefore: arm('effectBefore'),
             deniedAfter: arm('effectAfter'),
             postRevokeReplay: arm('postRevokeReplay'),
-            loginRepeat,
             anonControl: arm('anonControl'),
+            revocationScope,
           },
           replayPath,
         )

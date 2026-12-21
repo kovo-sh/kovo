@@ -19,6 +19,8 @@
  *    binding of the same persona handle: the host witnessed G0 itself refused after the revocation, so the probe
  *    replays a credential the host no longer holds live. (Not the `persona` axis: it is unobserved whenever a jar-only
  *    cookie rides beside the vault atoms, which a real browser-shaped wire routinely carries.)
+ *  - `revoked_access_grant` (2B-Pre-4k2 `grant_or_share_revoke`): every `revoked_grant` check, but G0 stays live, so its
+ *    effect arm may be refused `forbidden` / non-gone `not_found` (the adapter witnessed pre-grant refusal < grant).
  */
 import type {
   HostPersonaBinding,
@@ -58,6 +60,7 @@ export type ProbeCredentialCustody =
 export type CredentialStanding<A> =
   | { readonly kind: 'never_issued' }
   | { readonly kind: 'revoked_grant'; readonly revoke: A; readonly deniedAfter: A }
+  | { readonly kind: 'revoked_access_grant'; readonly revoke: A; readonly deniedAfter: A }
 
 export type CredentialCustodyReject =
   | 'probe_credential_unattested'
@@ -124,6 +127,7 @@ export function credentialStandingArms(
     case 'never_issued':
       return []
     case 'revoked_grant':
+    case 'revoked_access_grant':
       return [standing.revoke, standing.deniedAfter]
     default:
       return assertNeverStanding(standing)
@@ -143,7 +147,9 @@ export function judgeCredentialCustody(
     case 'never_issued':
       if (derived.kind === 'host_issued') return rejected('probe_credential_host_issued')
       return derived.kind === 'server_minted' ? rejected('probe_credential_server_minted') : null
-    case 'revoked_grant': {
+    case 'revoked_grant':
+    case 'revoked_access_grant': {
+      const access = standing.kind === 'revoked_access_grant'
       if (derived.kind !== 'host_issued') return rejected('revoked_credential_not_host_issued')
       const revocation = p.view.decodedOperation(standing.revoke.ref)
       if (
@@ -153,9 +159,13 @@ export function judgeCredentialCustody(
       )
         return rejected('revocation_not_served_write')
       const denial = foldSealedOutcome(p.view, standing.deniedAfter.ref)
-      if (!outcomeAdmits(denial, 'denied', 'credit')) return rejected('revocation_effect_undenied')
+      if (
+        !outcomeAdmits(denial, 'denied', 'credit') &&
+        !(access && outcomeAdmits(denial, 'not_found', 'credit'))
+      )
+        return rejected('revocation_effect_undenied')
       // R3-05: a resource-authz refusal (`forbidden`) shows G0 lost access, never that G0 stopped authenticating.
-      if (denial.kind === 'denied' && denial.outcome.kind === 'forbidden')
+      if (!access && denial.kind === 'denied' && denial.outcome.kind === 'forbidden')
         return rejected('revocation_effect_authz_only')
       const witness = probeCredentialCustodyOf(p, standing.deniedAfter)
       if (

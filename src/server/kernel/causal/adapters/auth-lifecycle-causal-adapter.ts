@@ -16,6 +16,10 @@
  *    persona must be G0 itself (a sibling session of the same persona revoking G0 is neither self-service nor revoker).
  *    2B-Pre-4k: a `read_replay_post_revoke` effect replays G0's own whole read, served to G0 strictly before the revoke
  *    (`own_read_after_revoke`: data first served after it was never G0's pre-revoke grant), under every gate above.
+ *    2B-Pre-4k2 `RevocationScope` (JUDGE-TEMPORAL-REVOCATION-KINDS): `credential_revoke` is a strict 401 (GEN10-W2: the
+ *    G0-minting login refused after the revoke on `password_reset` / `account_disable`, an id-free effect path on the
+ *    latter); `grant_or_share_revoke` takes 401 / 403 / 404 beside a pre-grant 403 / 404 < the revoker's grant write <
+ *    `servedBefore`, the target's ids named by grant, revoke and replay, and no `DELETE` of the target.
  *  - `jwt_oauth_bypass` (composes, `authn`): a host-forged wire JWT (`alg_confusion`, `alg_none`,
  *    `signature_stripped`, or a legacy `JwtTamperKind` whose JOSE structure the token witnesses) is the probe's SOLE credential atom in its declared carrier. Any other credential header
  *    (`ambient_credential_present`) or any extra atom in the carrier may be what the server authenticated. P2-2A6 parity
@@ -67,6 +71,8 @@ import {
   type CausalAdapterFail,
 } from './non-authz-causal-adapter.ts'
 import { sealedBodyText } from '../../wire-leaves.ts'
+import { idTokens } from '../../support/object-binding-id-plane.ts'
+import { requestPathSegments } from '../../support/object-address.ts'
 import { asJson, repeatsJsonKey } from '../../support/json-leaves.ts'
 
 const deniedOnWire = (p: FactEvidenceProjection, arm: CustodyArm): boolean => {
@@ -94,8 +100,7 @@ export interface TemporalRevocationEvidence {
   readonly effectWitness: RevocationEffectWitness
   /** The probe: G0's served replay after the revocation. */
   readonly postRevokeReplay: CustodyArm
-  /** A served request under the sibling grant G1 a re-login minted after the revoke. */
-  readonly loginRepeat: CustodyArm
+  readonly revocationScope: RevocationScope<CustodyArm>
   readonly control: NegControl<'authn'>
   /** A write replay's effect, or (2B-Pre-4k) G0's own-data read replay. */
   readonly effect:
@@ -104,24 +109,61 @@ export interface TemporalRevocationEvidence {
   readonly premises: readonly PremiseHandoff[]
 }
 
+/** Closed over `RevocationKind`; `loginRepeat`: re-login G1's served request; `freshLogin*`: one login (module doc). */
+export type RevocationScope<A> =
+  | {
+      readonly kind: 'credential_revoke'
+      readonly revocation: 'logout' | 'token_revoke'
+      readonly loginRepeat: A | null
+    }
+  | {
+      readonly kind: 'credential_revoke'
+      readonly revocation: 'password_reset' | 'account_disable'
+      readonly freshLoginGranted: A
+      readonly freshLoginRejection: A
+    }
+  | {
+      readonly kind: 'grant_or_share_revoke'
+      readonly revocation: 'grant_revoke' | 'share_revoke'
+      readonly preGrantControl: A
+      readonly grantEvent: A
+    }
+
+/** The same scope with every cited arm mapped through `f` (the sealer cites ids; the adapter reads sealed arms). */
+export function mapRevocationScope<A, B>(
+  s: RevocationScope<A>,
+  f: (a: A) => B,
+): RevocationScope<B> {
+  switch (s.revocation) {
+    case 'logout':
+    case 'token_revoke':
+      return { ...s, loginRepeat: s.loginRepeat === null ? null : f(s.loginRepeat) }
+    case 'password_reset':
+    case 'account_disable':
+      return {
+        ...s,
+        freshLoginGranted: f(s.freshLoginGranted),
+        freshLoginRejection: f(s.freshLoginRejection),
+      }
+    case 'grant_revoke':
+    case 'share_revoke':
+      return { ...s, preGrantControl: f(s.preGrantControl), grantEvent: f(s.grantEvent) }
+    default:
+      return assertNever(s)
+  }
+}
+
 const OWN_READ_BEFORE_REVOKE = need(
   { kind: 'before', a: 'own', b: 'revoke' },
   'own_read_after_revoke',
 )
 
+const SAME_REQUEST = ['origin', 'object', 'operation', 'principal', 'requestPlane'] as const
 const REVOCATION = all(
   need({ kind: 'before', a: 'served', b: 'revoke' }, 'effect_baseline_after_revoke'),
   need({ kind: 'before', a: 'revoke', b: 'denied' }, 'effect_precedes_revoke'),
   need({ kind: 'before', a: 'denied', b: 'replay' }, 'replay_precedes_effect'),
-  need(
-    {
-      kind: 'same',
-      a: 'served',
-      b: 'denied',
-      axis: ['origin', 'object', 'operation', 'principal', 'requestPlane'],
-    },
-    'effect_witness_unbound',
-  ),
+  need({ kind: 'same', a: 'served', b: 'denied', axis: SAME_REQUEST }, 'effect_witness_unbound'),
   need(
     { kind: 'same', a: 'denied', b: 'replay', axis: ['principal'] },
     'effect_witness_other_grant',
@@ -130,10 +172,36 @@ const REVOCATION = all(
     { kind: 'neg_control', a: 'replay', ctrl: 'revoke', dimension: 'principal' },
     'replay_is_issuer_session',
   ),
+)
+
+const LOGIN_REPEAT = all(
   need({ kind: 'before', a: 'revoke', b: 'login' }, 'login_repeat_precedes_revoke'),
   need(
     { kind: 'neg_control', a: 'replay', ctrl: 'login', dimension: 'principal' },
     'sibling_grant_reissued',
+  ),
+)
+
+const LOGIN_AXES = ['origin', 'object', 'operation', 'requestPlane'] as const
+const FRESH_LOGIN = all(
+  need({ kind: 'same', a: 'granted', b: 'refused', axis: LOGIN_AXES }, 'fresh_login_not_bound'),
+  need({ kind: 'before', a: 'granted', b: 'served' }, 'fresh_login_after_baseline'),
+  need({ kind: 'before', a: 'revoke', b: 'refused' }, 'fresh_login_refusal_precedes_revoke'),
+  need({ kind: 'before', a: 'refused', b: 'replay' }, 'replay_precedes_fresh_login_refusal'),
+)
+
+const ACCOUNT_SCOPED = need(
+  { kind: 'same', a: 'served', b: 'replay', axis: ['origin', 'requestPlane'] },
+  'revocation_effect_not_account_scoped',
+)
+
+const GRANT_WITNESS = all(
+  need({ kind: 'same', a: 'served', b: 'pre', axis: SAME_REQUEST }, 'pre_grant_control_not_bound'),
+  need({ kind: 'before', a: 'pre', b: 'grant' }, 'pre_grant_control_after_grant'),
+  need({ kind: 'before', a: 'grant', b: 'served' }, 'grant_event_after_baseline'),
+  need(
+    { kind: 'same', a: 'revoke', b: 'grant', axis: ['origin', 'principal'] },
+    'grant_event_not_bound',
   ),
 )
 
@@ -144,34 +212,132 @@ function revocationGate(
   w: ServedThenDenied,
   p: FactEvidenceProjection,
 ): CausalAdapterFail | null {
-  const fam = 'temporal_revocation'
-  const unowned = armsForeign(
-    p,
-    fam,
-    [e.revoke, e.postRevokeReplay, e.loginRepeat, w.servedBefore, w.deniedAfter],
-    [],
-  )
+  const scopeArms: CustodyArm[] = []
+  mapRevocationScope(e.revocationScope, a => scopeArms.push(a))
+  const named = [e.revoke, e.postRevokeReplay, w.servedBefore, w.deniedAfter, ...scopeArms]
+  const unowned = armsForeign(p, 'temporal_revocation', named, [])
   if (unowned !== null) return unowned
-  const miss = (reason: string) =>
-    adapterMiss('causal_boundary_uncontrolled', fam, reason, 'witness_revocation_effect')
-  if (!servedOk(p, e.revoke) || !servedOk(p, w.servedBefore) || !deniedOnWire(p, w.deniedAfter))
-    return miss('revocation_effect_unwitnessed')
+  const access = e.revocationScope.kind === 'grant_or_share_revoke'
   const effect = foldSealedOutcome(p.view, w.deniedAfter.ref)
-  if (effect.kind === 'denied' && effect.outcome.kind === 'forbidden')
-    return miss('revocation_effect_authz_only')
-  if (!servedOk(p, e.loginRepeat))
-    return miss(deniedOnWire(p, e.loginRepeat) ? 'fresh_login_denied' : 'sibling_grant_unserved')
+  const refused =
+    deniedOnWire(p, w.deniedAfter) || (access && outcomeAdmits(effect, 'not_found', 'credit'))
+  if (!servedOk(p, e.revoke) || !servedOk(p, w.servedBefore) || !refused)
+    return revocationMiss('revocation_effect_unwitnessed')
+  if (!access && effect.kind === 'denied' && effect.outcome.kind === 'forbidden')
+    return revocationMiss('revocation_effect_authz_only')
   const arms = {
     served: w.servedBefore.fact.exchangeId,
     revoke: e.revoke.fact.exchangeId,
     denied: w.deniedAfter.fact.exchangeId,
     replay: e.postRevokeReplay.fact.exchangeId,
-    login: e.loginRepeat.fact.exchangeId,
   }
   return (
     obligationGate(p, REVOCATION, { arms, groups: {} }, 'causal_boundary_uncontrolled') ??
+    scopeGate(p, e, w, arms) ??
     selfServiceGate(p, e.revoke, w.servedBefore)
   )
+}
+
+const servedWrite = (p: FactEvidenceProjection, arm: CustodyArm): boolean => {
+  const op = p.view.decodedOperation(arm.ref)
+  return servedOk(p, arm) && op.ok && !op.value.isReadOperation
+}
+
+const revocationMiss = (reason: string): CausalAdapterFail =>
+  adapterMiss(
+    'causal_boundary_uncontrolled',
+    'temporal_revocation',
+    reason,
+    'witness_revocation_effect',
+  )
+
+/** The scope's own witnesses (module doc): re-login, fresh-login rejection, account scope, or grant witnesses. */
+function scopeGate(
+  p: FactEvidenceProjection,
+  e: TemporalRevocationEvidence,
+  w: ServedThenDenied,
+  arms: Readonly<Record<'served' | 'revoke' | 'denied' | 'replay', string>>,
+): CausalAdapterFail | null {
+  const s = e.revocationScope
+  const code = 'causal_boundary_uncontrolled'
+  switch (s.revocation) {
+    case 'logout':
+    case 'token_revoke': {
+      const login = s.loginRepeat
+      if (login === null) return null
+      if (!servedOk(p, login))
+        return revocationMiss(
+          deniedOnWire(p, login) ? 'fresh_login_denied' : 'sibling_grant_unserved',
+        )
+      return obligationGate(
+        p,
+        LOGIN_REPEAT,
+        { arms: { ...arms, login: login.fact.exchangeId }, groups: {} },
+        code,
+      )
+    }
+    case 'password_reset':
+    case 'account_disable': {
+      const [granted, denied] = [s.freshLoginGranted, s.freshLoginRejection]
+      const g0 = w.servedBefore.fact.wireAuthCustody?.wireCredentialAtoms.map(a => a.valueHmac)
+      const mints = granted.fact.wireAuthCustody?.setCookieTransitions.some(
+        t => t.kind === 'minted' && g0?.includes(t.valueHmac),
+      )
+      if (!servedWrite(p, granted) || mints !== true)
+        return revocationMiss('fresh_login_granted_not_minting')
+      if (!deniedOnWire(p, denied)) return revocationMiss('fresh_login_still_granted')
+      const login = { ...arms, granted: granted.fact.exchangeId, refused: denied.fact.exchangeId }
+      const bound = obligationGate(p, FRESH_LOGIN, { arms: login, groups: {} }, code)
+      if (bound !== null || s.revocation === 'password_reset') return bound
+      return idTokens(w.servedBefore.fact.pathAndQuery).length === 0
+        ? obligationGate(p, ACCOUNT_SCOPED, { arms, groups: {} }, code)
+        : revocationMiss('revocation_effect_not_account_scoped')
+    }
+    case 'grant_revoke':
+    case 'share_revoke': {
+      const witness = {
+        ...arms,
+        pre: s.preGrantControl.fact.exchangeId,
+        grant: s.grantEvent.fact.exchangeId,
+      }
+      return (
+        grantGate(p, e, w, s) ??
+        obligationGate(p, GRANT_WITNESS, { arms: witness, groups: {} }, code)
+      )
+    }
+    default:
+      return assertNever(s)
+  }
+}
+
+/** Grant witnesses read off the wire: an authenticated pre-grant refusal, a served grant write, one bound resource. */
+function grantGate(
+  p: FactEvidenceProjection,
+  e: TemporalRevocationEvidence,
+  w: ServedThenDenied,
+  s: Extract<RevocationScope<CustodyArm>, { readonly kind: 'grant_or_share_revoke' }>,
+): CausalAdapterFail | null {
+  const pre = foldSealedOutcome(p.view, s.preGrantControl.ref)
+  const c = e.control
+  const anon = foldSealedOutcome(p.view, (c.kind === 'anon_denied' ? c.ctrl : c.anonRead).ref)
+  const forbidden =
+    pre.kind === 'denied' &&
+    pre.outcome.kind === 'forbidden' &&
+    outcomeAdmits(pre, 'denied', 'credit')
+  const likeAnon = 'outcome' in pre && 'outcome' in anon && pre.outcome.kind === anon.outcome.kind
+  if (!(forbidden || outcomeAdmits(pre, 'not_found', 'credit')) || likeAnon)
+    return revocationMiss('pre_grant_control_not_refused')
+  if (!servedWrite(p, s.grantEvent)) return revocationMiss('grant_event_not_bound')
+  const target = idTokens(w.servedBefore.fact.pathAndQuery)
+  const naming = [s.grantEvent, e.revoke, e.postRevokeReplay].map(
+    a => new Set(idTokens(requestLine(p, a) ?? '')),
+  )
+  if (target.length === 0 || !target.every(id => naming.every(n => n.has(id))))
+    return revocationMiss('grant_resource_unbound')
+  if (e.revoke.fact.method.toUpperCase() !== 'DELETE') return null
+  const [rev, tgt] = [e.revoke, w.servedBefore].map(a => requestPathSegments(a.fact.pathAndQuery))
+  const same = rev === null || rev?.join('/').toLowerCase() === tgt?.join('/').toLowerCase()
+  return same ? revocationMiss('revocation_deleted_revoked_target') : null
 }
 
 /**
@@ -222,7 +388,9 @@ export function adaptTemporalRevocation(
     if (late !== null) return late
   }
   // C104a W1: G0 is host-issued; the evaluator re-derives that from the replay's wire custody and re-checks the witness.
-  const standing = { kind: 'revoked_grant', revoke: e.revoke, deniedAfter: w.deniedAfter } as const
+  const kind =
+    e.revocationScope.kind === 'grant_or_share_revoke' ? 'revoked_access_grant' : 'revoked_grant'
+  const standing = { kind, revoke: e.revoke, deniedAfter: w.deniedAfter } as const
   return evaluateCausalProof(
     {
       claim: { dimension: 'authn', probe: e.postRevokeReplay },

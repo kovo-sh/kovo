@@ -901,7 +901,11 @@ describe('temporal_revocation: wire effect witness before the replay, sibling ru
         deniedAfter: s.arms[late ? s.arms.length - 1 : 2]!,
       },
       postRevokeReplay: probe,
-      loginRepeat: s.arms[late ? 2 : 3]!,
+      revocationScope: {
+        kind: 'credential_revoke',
+        revocation: 'token_revoke',
+        loginRepeat: s.arms[late ? 2 : 3]!,
+      },
       control,
       effect,
       premises: [],

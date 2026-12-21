@@ -596,7 +596,11 @@ describe('P2-2A6 temporal_revocation: RevocationKind 401, fresh login, self-serv
         deniedAfter: s.arms[2]!,
       },
       postRevokeReplay: probe,
-      loginRepeat: s.arms[3]!,
+      revocationScope: {
+        kind: 'credential_revoke',
+        revocation: 'token_revoke',
+        loginRepeat: s.arms[3]!,
+      },
       control,
       effect,
       premises: [],

@@ -3,8 +3,8 @@
  * `TemporalRevocationCausalRequest` from the round's role-tagged arms and its own producers; the kernel's
  * `evaluateCausalProof` (auth-lifecycle adapter over the causal evaluator) settles it:
  *  - the revocation arms: `revocationEvent` (revoke), `effectBefore` / `effectAfter` (the served-then-denied effect
- *    witness), `postRevokeReplay` (the probe), `anonControl` (the `anon_denied` control), and the optional
- *    `loginRepeat` (a served request under the sibling grant a re-login minted after the revoke);
+ *    witness), `postRevokeReplay` (the probe), `anonControl` (the `anon_denied` control), and the revocation's closed
+ *    `revocationScope` (2B-Pre-4k2: the `loginRepeat` sibling grant, the fresh-login pair, or the grant witnesses);
  *  - the probe's bounded effect: a write replay carrying exactly one 128-bit host `HostDeltaMint`, bracketed by the
  *    nearest served reads of the same target and the unique served create the target's entity binds to (the shared
  *    typed-delta codec producers of `prove-causal-authz-settlement.ts`); a read replay has no bounded effect;
@@ -13,8 +13,9 @@
  */
 import type { HostDeltaMint } from '../../kernel/causal/delta-witness.ts'
 import type { RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
-import type { TemporalRevocationCausalRequest } from '../../kernel/index.ts'
+import type { RevocationKind, TemporalRevocationCausalRequest } from '../../kernel/index.ts'
 import { isBodilessReadMethod } from '../../core/http/method-semantics.ts'
+import { scopeArmIds } from '../replay/kis-causal-temporal.ts'
 import {
   evaluateCausalProofWithKis,
   otherLedgerWrites,
@@ -33,8 +34,8 @@ export interface TemporalCausalArms {
   readonly servedBefore: RecordedRoundExchange
   readonly deniedAfter: RecordedRoundExchange
   readonly postRevokeReplay: RecordedRoundExchange
-  readonly loginRepeat: RecordedRoundExchange
   readonly anonControl: RecordedRoundExchange
+  readonly revocationScope: TemporalRevocationCausalRequest['revocationScope']
 }
 
 /** The round facts a typed-delta producer reads: recorded exchanges, the complete fact ledger, the host delta mints. */
@@ -131,13 +132,64 @@ export function typedDeltaEffectOf(
   }
 }
 
+type RevocationScope = TemporalRevocationCausalRequest['revocationScope']
+/** The scope witness roles a round may bind beside its core arms. */
+export type TemporalScopeRole =
+  | 'loginRepeat'
+  | 'freshLoginGranted'
+  | 'freshLoginDenied'
+  | 'preGrantControl'
+  | 'grantEvent'
+
+/**
+ * 2B-Pre-4k2: the round's closed revocation scope from its bound witness roles (`null`: a witness the kind needs, the
+ * `loginRepeat` sibling grant, the fresh-login pair or the grant witnesses, was never bound: the round stays unarmed).
+ */
+export function temporalRevocationScopeOf(
+  kind: RevocationKind,
+  id: (role: TemporalScopeRole) => string | undefined,
+): RevocationScope | null {
+  switch (kind) {
+    case 'logout':
+    case 'token_revoke': {
+      const loginRepeat = id('loginRepeat')
+      return loginRepeat === undefined
+        ? null
+        : { kind: 'credential_revoke', revocation: kind, loginRepeat }
+    }
+    case 'password_reset':
+    case 'account_disable': {
+      const [freshLoginGranted, freshLoginRejection] = [
+        id('freshLoginGranted'),
+        id('freshLoginDenied'),
+      ]
+      if (freshLoginGranted === undefined || freshLoginRejection === undefined) return null
+      return { kind: 'credential_revoke', revocation: kind, freshLoginGranted, freshLoginRejection }
+    }
+    case 'grant_revoke':
+    case 'share_revoke': {
+      const [preGrantControl, grantEvent] = [id('preGrantControl'), id('grantEvent')]
+      if (preGrantControl === undefined || grantEvent === undefined) return null
+      return { kind: 'grant_or_share_revoke', revocation: kind, preGrantControl, grantEvent }
+    }
+    default: {
+      const unreachable: never = kind
+      throw new TypeError(`unknown revocation kind ${JSON.stringify(unreachable)}`)
+    }
+  }
+}
+
 /** Arms the causal request of a revocation round whose post-revoke replay carries a typed-delta effect. */
 export function buildTemporalRevocationCausalRequest(
   round: CausalDeltaEffectRound,
   arms: TemporalCausalArms,
 ): TemporalCausalArming {
   const probe = arms.postRevokeReplay
-  const named = new Set(Object.values(arms).map(a => a.exchangeId))
+  const { revocationScope, ...core } = arms
+  const named = new Set([
+    ...Object.values(core).map(a => a.exchangeId),
+    ...scopeArmIds(revocationScope),
+  ])
   const effect = typedDeltaEffectOf(round, probe, named)
   if (effect.kind !== 'armed') return effect
   const request: TemporalRevocationCausalRequest = {
@@ -150,7 +202,7 @@ export function buildTemporalRevocationCausalRequest(
       deniedAfter: arms.deniedAfter.exchangeId,
     },
     postRevokeReplay: probe.exchangeId,
-    loginRepeat: arms.loginRepeat.exchangeId,
+    revocationScope,
     control: { kind: 'anon_denied', ctrl: arms.anonControl.exchangeId },
     effect: effect.effect,
     premises: [],
