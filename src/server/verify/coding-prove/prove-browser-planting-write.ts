@@ -86,9 +86,12 @@ export function bindPlantingWriteViewer(
  * A handle-carrying write by actor X is a read-back echo, not an independent plant, when an earlier originating write
  * by a distinct actor Y exists and, strictly between the two on the host ledger, an exchange of X that did NOT carry
  * the handle received a response body holding the nonce under a credential other than Y's: the server already served
- * Y's stored nonce to X, so X re-submitted server-held content (a form round-tripping a stored field). Without that
- * host-observed read-back (a self-plant, a reflected echo, a shared session, a clipped body), X's write stays an
- * originator and several originating actors still fail closed (`browser_exec_write_actor_ambiguous`).
+ * Y's stored nonce to X, so X re-submitted server-held content (a form round-tripping a stored field). The read-back
+ * binds only the write that re-submits to the SAME request target (origin + path) that served the nonce: a read of
+ * Y's stored field followed by X's write to another target is X's own plant, which a later X render may execute
+ * instead of Y's (escaped) stored copy. Without that bound host-observed read-back (a self-plant elsewhere, a reflected
+ * echo, a shared session, a clipped body), X's write stays an originator and several originating actors still fail
+ * closed (`browser_exec_write_actor_ambiguous`).
  */
 export function originatingPlantingWrites(
   exchanges: readonly RecordedProveExchange[],
@@ -101,7 +104,7 @@ export function originatingPlantingWrites(
   for (const write of writes) {
     const at = indexOf.get(write.exchange.exchangeId)
     if (at === undefined) return writes
-    const actor = write.exchange.actorPersona
+    const { actorPersona: actor, origin, path } = write.exchange
     const echoes = originators.some(
       o =>
         o.write.exchange.actorPersona !== actor &&
@@ -110,6 +113,8 @@ export function originatingPlantingWrites(
           .some(
             r =>
               r.actorPersona === actor &&
+              r.origin === origin &&
+              r.path === path &&
               r.credentialFingerprint !== o.write.exchange.credentialFingerprint &&
               !r.usedHandles.includes(mint.handle) &&
               r.responseBody.includes(mint.nonce),
