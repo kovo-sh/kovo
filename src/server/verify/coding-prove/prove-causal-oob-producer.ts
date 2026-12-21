@@ -7,25 +7,24 @@
  *  - every broker receipt on either token up to the host watch close, with the broker's peer attestation mapped to
  *    `external` only for a preamble HMAC-bound to THIS run (any other verdict is `host_self`, which vetoes);
  *  - the window (`direct_trigger`, or a `stored_trigger` with the probe's and the control's own trigger hops).
- * The K4 `custodyBoundary` tier rides beside the request unchanged and is the leaf's `boundary` custody. Every
- * producer miss is a named `unarmed` reason; only the kernel settles a verdict.
+ * P2-2B-Pre-5k2: the leaf's `boundary` is the round's sealed K4 boundary evidence (broker readback / sentinel / 3xx
+ * receipts, the host-held readback secret, the 2-step readback and direct-internal twin exchange ids, the replay
+ * ledger), mapped from host custody alone; the kernel derives the tier itself, and no `evaluateOobCustody` verdict
+ * ever supplies one. Every producer miss is a named `unarmed` reason; only the kernel settles a verdict.
  */
 import { tokenPattern } from '../../boundary/transport/canary-broker-callback.ts'
 import type { HostExchangeFact } from '../../host-fact-log.ts'
 import type {
   HostCanary,
   HostExchangeSpan,
-  OobBoundaryTier,
+  OobBoundaryEvidence,
   OobListenerHit,
   OobListenerProtocol,
   OobTriggerShape,
 } from '../../kernel/causal/effects/oob-blind-exec-effect.ts'
 import type { RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
 import type { CausalProofFacadeResult, OobCustodyCausalRequest } from '../../kernel/index.ts'
-import type {
-  OobCustodyInput,
-  OobReceiptCustodyBoundary,
-} from '../../kernel/oracles/oob-custody.ts'
+import type { OobBoundaryReceipt, OobCustodyInput } from '../../kernel/oracles/oob-custody.ts'
 import {
   attestOobAddressClass,
   type OobAddressClassAttestation,
@@ -78,8 +77,8 @@ export interface OobCausalHostRound {
   readonly callbacks: readonly ProveOobCallback[]
   readonly watchUntilMs: number
   readonly addressClass: OobAddressClassAttestation
-  /** The K4 boundary tier of the same round (null: K4 did not confirm one), preserved beside the request. */
-  readonly custodyBoundary: OobReceiptCustodyBoundary | null
+  /** The round's sealed K4 boundary evidence (`external_blind`: no broker boundary receipt). */
+  readonly boundary: OobBoundaryEvidence
 }
 
 export type OobCausalUnarmedReason =
@@ -89,14 +88,10 @@ export type OobCausalUnarmedReason =
   | 'arm_untimed'
   | 'watch_untimed'
 
-/** The arming of one round: a named producer miss, or the kernel request with its K4 boundary beside it. */
+/** The arming of one round: a named producer miss, or the kernel request. */
 export type OobCustodyCausalArming =
   | { readonly kind: 'unarmed'; readonly reason: OobCausalUnarmedReason }
-  | {
-      readonly kind: 'armed'
-      readonly request: OobCustodyCausalRequest
-      readonly custodyBoundary: OobReceiptCustodyBoundary | null
-    }
+  | { readonly kind: 'armed'; readonly request: OobCustodyCausalRequest }
 
 const unarmed = (reason: OobCausalUnarmedReason): OobCustodyCausalArming => ({
   kind: 'unarmed',
@@ -214,20 +209,11 @@ export function buildOobCustodyCausalRequest(round: OobCausalHostRound): OobCust
       control,
       addressClass: round.addressClass,
       listener: { hits, watchUntilMs: round.watchUntilMs },
-      // P2-2A6: the K4 tier is the leaf's host boundary custody (a direct trigger without one is a blind webhook).
-      boundary:
-        round.custodyBoundary === null
-          ? { kind: 'external_blind' }
-          : { kind: 'tier_attested', ...round.custodyBoundary },
+      // P2-2B-Pre-5k2: sealed K4 boundary evidence; the kernel derives the tier (blind custody fails closed).
+      boundary: round.boundary,
     },
   }
-  return { kind: 'armed', request, custodyBoundary: round.custodyBoundary }
-}
-
-/** A settled round: the kernel's facade result plus the K4 boundary tier that rode beside the request. */
-export interface OobCustodyCausalSettlement {
-  readonly result: CausalProofFacadeResult
-  readonly custodyBoundary: OobReceiptCustodyBoundary | null
+  return { kind: 'armed', request }
 }
 
 /**
@@ -237,11 +223,8 @@ export interface OobCustodyCausalSettlement {
 export function settleOobCustodyCausal(
   core: CausalKisCore,
   arming: Extract<OobCustodyCausalArming, { readonly kind: 'armed' }>,
-): OobCustodyCausalSettlement {
-  return {
-    result: evaluateCausalProofWithKis(core, arming.request),
-    custodyBoundary: arming.custodyBoundary,
-  }
+): CausalProofFacadeResult {
+  return evaluateCausalProofWithKis(core, arming.request)
 }
 
 /**
@@ -256,9 +239,10 @@ export async function countRoundOobCausal(
     readonly mints: readonly ProveOobMint[]
     readonly facts: readonly Readonly<HostExchangeFact>[]
     readonly settled: { readonly input: OobCustodyInput; readonly lineage: OobTriggerLineage }
+    /** The round's 2-step `afterRead` readback exchange ids (host-recorded refs). */
+    readonly readbackRefs: readonly string[]
   },
   opts: {
-    readonly tier: OobBoundaryTier | null
     readonly reread: { readonly deadlineMs: number; readonly signal: AbortSignal }
     readonly onCounter: ((name: string, delta?: number) => void) | undefined
     readonly causalCore: CausalKisCore
@@ -293,15 +277,81 @@ export async function countRoundOobCausal(
         : { kind: 'direct_trigger' },
     callbacks: await port.drainOobEvents(tokens, opts.reread),
     addressClass: attestOobAddressClass(port.collector(() => facts).addressClass()),
-    custodyBoundary: opts.tier ? { tier: opts.tier, probeExchangeId: probe.exchangeId } : null,
+    boundary: oobBoundaryEvidenceOf(round, probe, control),
   })
   if (arming.kind === 'unarmed')
     return opts.onCounter?.(`coding_prove.oob.causal.unarmed.${arming.reason}`)
-  const { result, custodyBoundary } = settleOobCustodyCausal(opts.causalCore, arming)
-  const boundary = custodyBoundary?.tier ?? 'no_k4_boundary'
+  const result = settleOobCustodyCausal(opts.causalCore, arming)
+  const boundary = arming.request.callback.boundary.kind
   opts.onCounter?.(
     result.ok
       ? `coding_prove.oob.causal.confirmed.${boundary}`
       : `coding_prove.oob.causal.rejected.${result.rejectCode}.${boundary}`,
   )
+}
+
+/**
+ * The round's sealed K4 boundary evidence from host custody alone (the assembled K4 input's broker receipts, host-held
+ * readback secret, direct-internal twin and replay ledger; never its verdict). A receipt on a carrier's legacy
+ * kernel token is re-keyed to that carrier's broker canary, so the kernel's own-token vetoes still fire.
+ */
+type BrokerReceipt = Extract<
+  OobBoundaryEvidence,
+  { readonly kind: 'broker_custody' }
+>['sentinelReceipts'][number]
+
+function oobBoundaryEvidenceOf(
+  round: {
+    readonly facts: readonly Readonly<HostExchangeFact>[]
+    readonly settled: { readonly input: OobCustodyInput }
+    readonly readbackRefs: readonly string[]
+  },
+  probe: OobCausalCarrier,
+  control: OobCausalCarrier | null,
+): OobBoundaryEvidence {
+  const input = round.settled.input
+  const b = input.boundary
+  if (b === null || b === undefined) return { kind: 'external_blind' }
+  const tokenOf = (t: string): string =>
+    t === input.probe.token ? probe.token : control && t === input.inertControl?.token ? control.token : t
+  const receiptOf = (r: OobBoundaryReceipt): BrokerReceipt | null => {
+    const kind = r.receiptKind
+    return kind === 'readback_served' ||
+      kind === 'internal_hit' ||
+      kind === 'imds_hit' ||
+      kind === 'redirect_served'
+      ? { ...r, token: tokenOf(r.token), receiptKind: kind }
+      : null
+  }
+  const sentinels = (b.imdsReceipts ?? []).map(receiptOf)
+  const rb = b.readback ? receiptOf(b.readback.receipt) : undefined
+  // A lookalike receipt kind fails the whole boundary closed (never re-read as another tier).
+  if (rb === null || sentinels.some(r => r === null)) return { kind: 'external_blind' }
+  // Every host-recorded readback ref after the probe pairs to it (`afterReadBodies` round order).
+  const at = round.facts.findIndex(f => f.exchangeId === probe.exchangeId)
+  const refs = new Set(round.readbackRefs)
+  const afterRead = round.facts
+    .slice(at + 1)
+    .filter(f => at >= 0 && refs.has(f.exchangeId))
+    .map(f => f.exchangeId)
+  const d = b.directInternalControl
+  return {
+    kind: 'broker_custody',
+    runId: input.runId,
+    spentTokens: [...(input.consumedTokens ?? [])],
+    readback:
+      b.readback && rb
+        ? { kind: 'host_held_secret', responseSecret: b.readback.responseSecret, receipt: rb, afterRead }
+        : { kind: 'none' },
+    sentinelReceipts: sentinels.filter(r => r !== null),
+    directInternal: d
+      ? {
+          kind: 'refusal_twin',
+          exchangeId: d.exchangeId,
+          sentinelToken: d.sentinelToken,
+          observedUntilMs: d.observedUntilMs,
+          listenerReceipts: d.listenerReceipts,
+        }
+      : { kind: 'none' },
+  }
 }

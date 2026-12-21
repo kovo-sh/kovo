@@ -13,9 +13,11 @@
  * covering at least the probe's own latencies after each control arm and one probe latency past the probe hit (a
  * delayed or periodic fetcher reaching the probe reaches the control inside its watch). Any host-self hit on the probe
  * token vetoes. P2-2A6 (`C95-W2` parity, legacy `OobBoundaryTier`): a `direct_trigger` callback alone is exactly what a
- * by-design "test webhook" does, so it also needs a host boundary tier bound to its own trigger exchange (secret
- * readback, internal IMDS / service sentinel, followed private redirect); blind external custody fails closed as
- * `oob_external_blind_webhook_only`. A `stored_trigger` crosses principals through another principal's trigger instead.
+ * by-design "test webhook" does, so it also needs a host boundary tier (secret readback, internal IMDS / service
+ * sentinel, followed private redirect). P2-2B-Pre-5k2: the module derives that tier itself from the leaf's sealed K4
+ * broker receipts against the sealed projection (`deriveOobBoundaryTier`), never from a caller-supplied tier; blind
+ * external custody fails closed as `oob_external_blind_webhook_only`. A `stored_trigger` crosses principals through
+ * another principal's trigger instead.
  *
  * `evaluateBlindExecEffect`: a host-minted challenge whose evaluated value (>= 128 bits, disjoint from every sent
  * fragment) is absent from every recorded request plane reached the attested channel strictly after the probe was
@@ -35,6 +37,11 @@ import {
   type HostOrderArm,
 } from '../../support/host-order.ts'
 import type { OobAddressClassAttestation } from '../../support/oob-custody-trigger.ts'
+import {
+  deriveOobBoundaryTier,
+  type OobBoundaryEvidence,
+  type OobTierReject,
+} from '../adapters/oob-boundary-tier.ts'
 import { isVolatileTransportHeader } from '../../support/request-credentials.ts'
 import type { CustodyArm, FactEvidenceProjection } from '../../support/typed-outcome.ts'
 import { definePureEffectModule, type EffectDischarge } from './effect-module-contract.ts'
@@ -81,20 +88,7 @@ export type OobBenignControl =
   | { readonly kind: 'observed'; readonly canary: HostCanary; readonly arms: OobTriggerShape }
   | { readonly kind: 'missing' }
 
-/** The host boundary tier a K4 custody verdict attested (the legacy `OobBoundaryTier` set). */
-export type OobBoundaryTier =
-  | 'response_secret_readback'
-  | 'internal_imds_boundary'
-  | 'internal_service_boundary'
-  | 'internal_redirect_boundary'
-/** Host boundary custody of the probe's callback: a tier bound to the probe trigger, or blind external custody. */
-export type OobBoundaryAttestation =
-  | {
-      readonly kind: 'tier_attested'
-      readonly tier: OobBoundaryTier
-      readonly probeExchangeId: string
-    }
-  | { readonly kind: 'external_blind' }
+export type { OobBoundaryEvidence, OobBoundaryTier } from '../adapters/oob-boundary-tier.ts'
 
 export interface OobCallbackEffectInput {
   readonly canary: HostCanary
@@ -103,8 +97,11 @@ export interface OobCallbackEffectInput {
   /** Closed attestation of the listener bases (`attestOobAddressClass`); read for `stored_trigger`. */
   readonly addressClass: OobAddressClassAttestation
   readonly listener: { readonly hits: readonly OobListenerHit[]; readonly watchUntilMs: number }
-  /** Host boundary custody (read for `direct_trigger`; a blind or unbound tier fails closed there). */
-  readonly boundary: OobBoundaryAttestation
+  /**
+   * Sealed K4 boundary evidence (read for `direct_trigger`): broker receipts the module derives the tier from against
+   * the sealed projection (`deriveOobBoundaryTier`); `external_blind` fails closed there.
+   */
+  readonly boundary: OobBoundaryEvidence
 }
 
 /** The sentinel drop mount as the host attests it (structurally the k3 oracle's `BlindExecMount`). */
@@ -274,19 +271,9 @@ const connects = (p: OobListenerProtocol): boolean => {
   }
 }
 const exhausted = (_: never): false => false
-const BOUNDARY_TIERS: ReadonlySet<string> = new Set<OobBoundaryTier>([
-  'response_secret_readback',
-  'internal_imds_boundary',
-  'internal_service_boundary',
-  'internal_redirect_boundary',
-])
-/** A host tier bound to exactly this trigger exchange (a replayed capsule without one is blind: fail closed). */
-const tierBound = (b: OobBoundaryAttestation | undefined, trigger: HostExchangeSpan): boolean =>
-  typeof b === 'object' &&
-  b !== null &&
-  b.kind === 'tier_attested' &&
-  BOUNDARY_TIERS.has(b.tier) &&
-  b.probeExchangeId === trigger.exchangeId
+/** Broker boundary custody is present (the module derives its tier from the sealed projection; blind fails closed). */
+const brokerCustody = (b: OobBoundaryEvidence | undefined): boolean =>
+  typeof b === 'object' && b !== null && b.kind === 'broker_custody'
 const sameToken = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase()
 const distinctIds = (spans: readonly HostExchangeSpan[]): boolean =>
   new Set(spans.map(s => s.exchangeId)).size === spans.length
@@ -352,7 +339,7 @@ export function evaluateOobCallbackEffect(i: OobCallbackEffectInput): OobCallbac
     latencyCovered(firstArm(ctrl), firstArm(i.arms), hitAt, watch) &&
     !instantBefore(watch, hitAt + (hitAt - trigger.startedAtMs))
   if (!covered) return m('causal_boundary_uncontrolled', 'oob_control_window_too_short')
-  if (i.arms.kind === 'direct_trigger' && !tierBound(i.boundary, i.arms.trigger))
+  if (i.arms.kind === 'direct_trigger' && !brokerCustody(i.boundary))
     return m('causal_effect_unwitnessed', 'oob_external_blind_webhook_only')
   return Object.freeze({
     ok: true,
@@ -603,13 +590,57 @@ export function bareArithmetic(expr: string, fragments: readonly string[]): bool
   )
 }
 
+/** The stage a derived-tier reject fails in (unreadable sealed planes are a malformed spec, not an unwitnessed one). */
+function tierRejectCode(code: OobTierReject): EffectCode {
+  switch (code) {
+    case 'oob_boundary_planes_unsealed':
+      return 'causal_spec_malformed'
+    case 'oob_control_window_too_short':
+      return 'causal_boundary_uncontrolled'
+    default:
+      return 'causal_effect_unwitnessed'
+  }
+}
+
+/**
+ * P2-2B-Pre-5k2: a `direct_trigger` callback the listener leaf admitted confirms only on a K4 boundary tier the kernel
+ * derives from the sealed projection and the leaf's broker receipts (never a caller-supplied tier); a `stored_trigger`
+ * crosses principals through another principal's trigger instead. `null`: no veto.
+ */
+function oobBoundaryStage(p: FactEvidenceProjection, i: OobCallbackEffectInput): EffectReject | null {
+  if (i.arms.kind !== 'direct_trigger' || i.control.kind !== 'observed') return null
+  const token = mintedValue(i.canary)
+  const controlToken = mintedValue(i.control.canary)
+  if (token === null || controlToken === null)
+    return miss('oob_callback', 'causal_spec_malformed', 'oob_canary_not_host_minted')
+  const trigger = i.arms.trigger
+  const http = i.listener.hits.filter(
+    h =>
+      sameToken(h.token, token) &&
+      h.peer === 'external' &&
+      (h.protocol === 'http' || h.protocol === 'https') &&
+      instantBefore(trigger.startedAtMs, h.receivedAtMs),
+  )
+  const t = deriveOobBoundaryTier(p, {
+    ...{ probeToken: token, controlToken, probeExchangeId: trigger.exchangeId },
+    controlExchangeId: lastArm(i.control.arms).exchangeId,
+    watchUntilMs: i.listener.watchUntilMs,
+    httpHitAtMs: http.length === 0 ? null : Math.min(...http.map(h => h.receivedAtMs)),
+    addressClass: i.addressClass,
+    boundary: i.boundary,
+  })
+  return t.ok ? null : miss('oob_callback', tierRejectCode(t.code), t.code)
+}
+
 /** The discovered `oob_callback` module (`generated-effects-index.ts`): its benign canary twin is its own control. */
 export const oobCallbackEffectModule = definePureEffectModule({
   kind: 'oob_callback',
   boundary: 'effect_controlled',
-  evaluate: (_ctx, input: OobCallbackEffectInput): EffectDischarge<EffectMiss> => {
+  evaluate: (ctx, input: OobCallbackEffectInput): EffectDischarge<EffectMiss> => {
     const r = evaluateOobCallbackEffect(input)
-    return r.ok ? Object.freeze({ ok: true, entropyBits: r.entropyBits }) : r
+    if (!r.ok) return r
+    const tier = oobBoundaryStage(ctx.projection, input)
+    return tier ?? Object.freeze({ ok: true, entropyBits: r.entropyBits })
   },
 })
 /** The discovered `blind_exec` module: its literal / sentinel challenge twin is its own control. */
