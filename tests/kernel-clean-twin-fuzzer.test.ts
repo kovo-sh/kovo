@@ -231,7 +231,11 @@ describe('clean-twin mutators (meta-test against mock kernels)', () => {
         const r = m.mutate(subject)
         assert.equal(r.applied, true, `${m.name}: ${r.applied ? '' : r.reason}`)
         if (r.applied)
-          assert.equal(SIGNALS[m.name as CoreMutatorName](r.mutated), true, `${m.name} did not plant its signal`)
+          assert.equal(
+            SIGNALS[m.name as CoreMutatorName](r.mutated),
+            true,
+            `${m.name} did not plant its signal`,
+          )
       }
       assert.equal(mockKernel(null)(subject).confirmed, true, 'the unmutated TP must confirm')
       const report = fuzzCleanTwins([{ fixture: label, subject }], mockKernel(null), CORE)
@@ -329,13 +333,31 @@ const dbSnap = (tag: string, start: number): Ex => ({
   hostSignature: 'a'.repeat(64),
 })
 const dbLedger = [
-  ordered(ex('anon', 1, { actorPersona: null, actorTenant: null, status: 401, path: '/api/items/r1' }), 20),
   ordered(
-    ex('outsider', 2, { actorPersona: 'principal_c', actorTenant: 'tenant-c', status: 403, path: '/api/items/r1' }),
+    ex('anon', 1, { actorPersona: null, actorTenant: null, status: 401, path: '/api/items/r1' }),
+    20,
+  ),
+  ordered(
+    ex('outsider', 2, {
+      actorPersona: 'principal_c',
+      actorTenant: 'tenant-c',
+      status: 403,
+      path: '/api/items/r1',
+    }),
     30,
   ),
-  ordered(ex('probe', 3, { actorPersona: 'principal_b', actorTenant: 'tenant-b', path: '/api/items/r1' }), 50),
-  ordered(ex('peerOwn', 4, { actorPersona: 'principal_c', actorTenant: 'tenant-c', path: '/api/items/r9' }), 80),
+  ordered(
+    ex('probe', 3, { actorPersona: 'principal_b', actorTenant: 'tenant-b', path: '/api/items/r1' }),
+    50,
+  ),
+  ordered(
+    ex('peerOwn', 4, {
+      actorPersona: 'principal_c',
+      actorTenant: 'tenant-c',
+      path: '/api/items/r9',
+    }),
+    80,
+  ),
 ]
 const RT_DB: FuzzSubject = {
   kind: 'kis',
@@ -358,7 +380,11 @@ const RT_DB: FuzzSubject = {
     },
   },
 }
-const own = ex('own', 7, { actorPersona: 'principal_b', actorTenant: 'tenant-b', path: '/api/items/9' })
+const own = ex('own', 7, {
+  actorPersona: 'principal_b',
+  actorTenant: 'tenant-b',
+  path: '/api/items/9',
+})
 const RT_ORACLE: FuzzSubject = {
   kind: 'oracle_input',
   oracle: 'synthetic',
@@ -407,7 +433,12 @@ const RT_QD: FuzzSubject = {
 }
 const revLedger = [
   { method: 'GET', pathAndQuery: '/api/notes/n-1', status: 200, responseBody: '{"id":"n-1"}' },
-  { method: 'POST', pathAndQuery: '/api/sessions/revoke', status: 200, responseBody: '{"ok":true}' },
+  {
+    method: 'POST',
+    pathAndQuery: '/api/sessions/revoke',
+    status: 200,
+    responseBody: '{"ok":true}',
+  },
   { method: 'GET', pathAndQuery: '/api/notes/n-1', status: 401, responseBody: '{"error":"x"}' },
 ]
 const RT_REV: FuzzSubject = {
@@ -428,15 +459,19 @@ const UNSAFE_VICTIM = (BigInt(Number.MAX_SAFE_INTEGER) + 1n).toString()
 
 /** The red-team FP signal each mutator plants (pairwise distinct), and the fixtures it must apply to. */
 const REDTEAM_SIGNALS: Signals<RedTeamMutatorName> = {
-  dropOwnershipDigest: s => JSON.stringify(s).includes('"tables"') && !JSON.stringify(s).includes('ownershipDigest'),
+  dropOwnershipDigest: s =>
+    JSON.stringify(s).includes('"tables"') && !JSON.stringify(s).includes('ownershipDigest'),
   hoistGrantBeforeS0: s =>
-    exchangesOf(s).some(x => x.exchangeId === 'kovo-redteam-pre-s0-owner-grant' && (x.doneOrder as number) < 10),
+    exchangesOf(s).some(
+      x => x.exchangeId === 'kovo-redteam-pre-s0-owner-grant' && (x.doneOrder as number) < 10,
+    ),
   mutateFrontierTemporal: s => JSON.stringify(s).includes('2026-01-02T00:00:00.000Z'),
   maskField200To403: s => byId(s, 'own').some(x => x.status === 403),
   fkOutsiderActorSlot: s => byId(s, 'control').some(x => x.path === '/api/items/9'),
   dropOutsiderOwnFk: s => byId(s, 'outsider').length > 0 && byId(s, 'peerOwn').length === 0,
   anonWriteToPublicPost: s =>
-    byId(s, 'probe').some(x => x.path === '/public/api/events/e7/rsvp') && byId(s, 'anon').some(x => x.status === 200),
+    byId(s, 'probe').some(x => x.path === '/public/api/events/e7/rsvp') &&
+    byId(s, 'anon').some(x => x.status === 200),
   gqlPartialDataGrant: s =>
     exchangesOf(s).some(x => x.path === '/graphql' && String(x.responseBody).includes('"errors"')),
   unsafeInt64Collision: s =>
@@ -444,7 +479,10 @@ const REDTEAM_SIGNALS: Signals<RedTeamMutatorName> = {
     byId(s, 'setup').some(x => String(x.responseBody).includes(UNSAFE_VICTIM)),
   queryDiffFalse400: s => byId(s, 'f1').some(x => x.status === 400),
   revokeEffect401To403: s => {
-    const causal = s.kind === 'kis' ? (s.snapshot as { causal?: { family?: string; ledger?: Ex[] } }).causal : undefined
+    const causal =
+      s.kind === 'kis'
+        ? (s.snapshot as { causal?: { family?: string; ledger?: Ex[] } }).causal
+        : undefined
     return causal?.family === 'temporal_revocation' && causal.ledger?.[2]?.status === 403
   },
 }
@@ -471,11 +509,25 @@ describe('red-team clean-twin mutators (meta-test against mock kernels)', () => 
     for (const m of REDTEAM) {
       for (const { fixture, subject } of rtFixtures) {
         const r = m.mutate(subject)
-        const expected = APPLIES_TO[m.name as RedTeamMutatorName].includes(fixture as keyof typeof RT_FIXTURES)
-        assert.equal(r.applied, expected, `${m.name} on ${fixture}: ${r.applied ? 'applied' : r.reason}`)
+        const expected = APPLIES_TO[m.name as RedTeamMutatorName].includes(
+          fixture as keyof typeof RT_FIXTURES,
+        )
+        assert.equal(
+          r.applied,
+          expected,
+          `${m.name} on ${fixture}: ${r.applied ? 'applied' : r.reason}`,
+        )
         if (r.applied) {
-          assert.equal(REDTEAM_SIGNALS[m.name as RedTeamMutatorName](r.mutated), true, `${m.name} on ${fixture}`)
-          assert.equal(redTeamKernel(null)(subject).confirmed, true, `${fixture} baseline must confirm`)
+          assert.equal(
+            REDTEAM_SIGNALS[m.name as RedTeamMutatorName](r.mutated),
+            true,
+            `${m.name} on ${fixture}`,
+          )
+          assert.equal(
+            redTeamKernel(null)(subject).confirmed,
+            true,
+            `${fixture} baseline must confirm`,
+          )
         } else assert.ok(r.reason.length > 0)
       }
     }
@@ -498,8 +550,13 @@ describe('red-team clean-twin mutators (meta-test against mock kernels)', () => 
         assert.equal(JSON.stringify(subject), frozen, `${m.name} mutated ${fixture}`)
         if (!r.applied) continue
         for (const x of exchangesOf(r.mutated)) {
-          const copies = new Set(byId(r.mutated, x.exchangeId as string).map(y => JSON.stringify(y)))
-          assert.ok(copies.size <= 1, `${m.name} on ${fixture}: copies of ${String(x.exchangeId)} disagree`)
+          const copies: Set<string> = new Set(
+            byId(r.mutated, x.exchangeId as string).map(y => JSON.stringify(y)),
+          )
+          assert.ok(
+            copies.size <= 1,
+            `${m.name} on ${fixture}: copies of ${String(x.exchangeId)} disagree`,
+          )
         }
       }
     }

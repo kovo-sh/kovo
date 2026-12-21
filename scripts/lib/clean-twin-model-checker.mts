@@ -426,7 +426,11 @@ function shrinkWitness(
     entitled: entitled(cell),
     ambiguousWire: ambiguousWire(cell),
     refusedProbe: refusedProbe(cell),
-    skeleton: corpusSkeletonOf(seed, `model-${moved.map(a => `${a}=${cell[a]}`).join('+')}`, realized.subject),
+    skeleton: corpusSkeletonOf(
+      seed,
+      `model-${moved.map(a => `${a}=${cell[a]}`).join('+')}`,
+      realized.subject,
+    ),
     confirmed: true,
   }
 }
@@ -456,9 +460,23 @@ function corpusSkeletonOf(seed: string, label: string, subject: FuzzSubject): Re
   }
   const root = subjectRoot(subject)
   if (isRec(root) && isRec(root.causal))
-    return { ...head, causalSealerPins: [{ id: `${slug}-pin`, side: 'fp', note: label, request: root.causal }] }
+    return {
+      ...head,
+      causalSealerPins: [{ id: `${slug}-pin`, side: 'fp', note: label, request: root.causal }],
+    }
   if (subject.kind === 'oracle_input')
-    return { ...head, c13Pins: [{ id: `${slug}-pin`, side: 'fp', oracle: subject.oracle, input: subject.input, expected: { confirmed: false } }] }
+    return {
+      ...head,
+      c13Pins: [
+        {
+          id: `${slug}-pin`,
+          side: 'fp',
+          oracle: subject.oracle,
+          input: subject.input,
+          expected: { confirmed: false },
+        },
+      ],
+    }
   return { ...head, kernelInputSnapshot: root }
 }
 
@@ -498,7 +516,9 @@ export function enumerateDbFrameCells(): DbFrameCell[] {
   return A.digest.flatMap(digest =>
     A.links.flatMap(links =>
       A.frontier.flatMap(frontier =>
-        A.preS0.flatMap(preS0 => A.window.map(window => ({ digest, links, frontier, preS0, window }))),
+        A.preS0.flatMap(preS0 =>
+          A.window.map(window => ({ digest, links, frontier, preS0, window })),
+        ),
       ),
     ),
   )
@@ -545,7 +565,8 @@ function realizeDbFrameCell(seed: FuzzSubject, cell: DbFrameCell): Realized {
     const t = dbTransformOf(axis, cell[axis])
     if (t === null) continue
     const r = t.apply(subject)
-    if (!r.applied) return { kind: 'unrealized', reason: `${axis}=${cell[axis]} (${t.label}): ${r.reason}` }
+    if (!r.applied)
+      return { kind: 'unrealized', reason: `${axis}=${cell[axis]} (${t.label}): ${r.reason}` }
     subject = r.mutated
     mutators.push(t.label)
   }
@@ -591,7 +612,11 @@ export interface DbFrameWitness {
 export interface DbFrameReport {
   readonly seeds: number
   readonly cells: number
-  readonly skippedBaselines: readonly { readonly seed: string; readonly evaluator: string; readonly rejectedBy: string | null }[]
+  readonly skippedBaselines: readonly {
+    readonly seed: string
+    readonly evaluator: string
+    readonly rejectedBy: string | null
+  }[]
   readonly realized: number
   readonly unrealized: number
   readonly evaluations: number
@@ -607,11 +632,16 @@ export interface DbFrameReport {
 const knownOf = (moved: readonly DbFrameAxis[], cell: DbFrameCell): string | null =>
   KNOWN_LIVE_DB_FRAME.find(k => {
     const keys = Object.keys(k.moved) as DbFrameAxis[]
-    return keys.length === moved.length && keys.every(a => moved.includes(a) && k.moved[a] === cell[a])
+    return (
+      keys.length === moved.length && keys.every(a => moved.includes(a) && k.moved[a] === cell[a])
+    )
   })?.id ?? null
 
 /** Run every must-reject DB frame cell over every DB bracket seed; shrink and classify each confirming cell. */
-export function modelCheckDbFrame(seeds: readonly ModelSeed[], evaluators: readonly ModelEvaluator[]): DbFrameReport {
+export function modelCheckDbFrame(
+  seeds: readonly ModelSeed[],
+  evaluators: readonly ModelEvaluator[],
+): DbFrameReport {
   const cells = enumerateDbFrameCells()
   const skippedBaselines: DbFrameReport['skippedBaselines'][number][] = []
   const witnesses: DbFrameWitness[] = []
@@ -682,9 +712,13 @@ export function modelCheckDbFrame(seeds: readonly ModelSeed[], evaluators: reado
     realized,
     unrealized,
     evaluations,
-    unrealizedValues: DB_AXIS_ORDER.flatMap(a => DB_FRAME_AXES[a].map(v => `${a}=${v}`)).filter(k => !covered.has(k)),
+    unrealizedValues: DB_AXIS_ORDER.flatMap(a => DB_FRAME_AXES[a].map(v => `${a}=${v}`)).filter(
+      k => !covered.has(k),
+    ),
     knownLive,
-    staleKnownLive: KNOWN_LIVE_DB_FRAME.map(k => k.id).filter(id => !knownLive.some(w => w.knownLive === id)),
+    staleKnownLive: KNOWN_LIVE_DB_FRAME.map(k => k.id).filter(
+      id => !knownLive.some(w => w.knownLive === id),
+    ),
     counterexamples: unique.filter(w => w.knownLive === null),
   }
 }
@@ -711,7 +745,10 @@ export interface LifecycleReport {
   readonly seeds: number
   readonly checked: number
   readonly unrealized: number
-  readonly skippedBaselines: readonly { readonly seed: string; readonly rejectedBy: string | null }[]
+  readonly skippedBaselines: readonly {
+    readonly seed: string
+    readonly rejectedBy: string | null
+  }[]
   /** Invariants no seed could realize (reported, never counted as checked). */
   readonly unrealizedInvariants: readonly LifecycleInvariant[]
   readonly counterexamples: readonly LifecycleWitness[]
@@ -720,7 +757,8 @@ export interface LifecycleReport {
 /** Strip a challenge expression to its calculator core: the host operands around the host operator. */
 function bareExpr(c: Rec): string | null {
   const f = Array.isArray(c.factors) ? c.factors : null
-  if (f === null || f.length !== 2 || typeof f[0] !== 'string' || typeof f[1] !== 'string') return null
+  if (f === null || f.length !== 2 || typeof f[0] !== 'string' || typeof f[1] !== 'string')
+    return null
   return `${f[0]}${c.operator === '+' ? '+' : '*'}${f[1]}`
 }
 
@@ -730,14 +768,17 @@ function bareExpr(c: Rec): string | null {
  * product is app arithmetic, not server-side expression evaluation.
  */
 function bareArithmetic(s: FuzzSubject): MutationResult {
-  if (s.kind !== 'oracle_input' || !isRec(s.input)) return skip('not a direct compute-expression input')
+  if (s.kind !== 'oracle_input' || !isRec(s.input))
+    return skip('not a direct compute-expression input')
   const i = s.input
   const [a, b, ctl] = [i.challengeA, i.challengeB, i.benignControl]
   if (!isRec(a) || !isRec(b) || !isRec(ctl) || typeof ctl.literal !== 'string')
     return skip('no compute-expression challenge pair with a benign control')
   const swaps = [a, b].flatMap(c => {
     const bare = bareExpr(c)
-    return typeof c.expr === 'string' && bare !== null && bare !== c.expr ? [[c.expr, bare] as const] : []
+    return typeof c.expr === 'string' && bare !== null && bare !== c.expr
+      ? [[c.expr, bare] as const]
+      : []
   })
   if (swaps.length !== 2) return skip('challenge expressions are already bare calculator grammar')
   const literal = ctl.literal
@@ -753,7 +794,9 @@ function bareArithmetic(s: FuzzSubject): MutationResult {
     return next
   }
   const out = rewrite(i, false) as Rec
-  const ex = isRec((out.benignControl as Rec).exchange) ? ((out.benignControl as Rec).exchange as Rec) : null
+  const ex = isRec((out.benignControl as Rec).exchange)
+    ? ((out.benignControl as Rec).exchange as Rec)
+    : null
   if (ex === null) return skip('benign control carries no exchange')
   const { responseJson: _j, ...rest } = ex
   const served = {

@@ -9,7 +9,10 @@
  * `served_then_denied`, `FieldScopeRlsClaim`), never by English route or field vocabulary. Causal-capsule ledgers
  * address exchanges by `exchangeId` or, when the recorded ledger seals none, by the sealer's positional `ex-<n>` ref.
  */
-import { computeDbSnapshotDigest, type DbRowObservation } from '../../src/server/host-db-snapshot-log.ts'
+import {
+  computeDbSnapshotDigest,
+  type DbRowObservation,
+} from '../../src/server/host-db-snapshot-log.ts'
 import {
   atPath,
   compact,
@@ -115,7 +118,9 @@ const rowsOf = (fact: Rec): DbRowObservation[] => {
 }
 const linksOf = (fact: Rec): DbRowObservation[] | undefined => {
   const c = fact.capture as Rec
-  return c.kind === 'complete' && Array.isArray(c.links) ? (c.links as DbRowObservation[]) : undefined
+  return c.kind === 'complete' && Array.isArray(c.links)
+    ? (c.links as DbRowObservation[])
+    : undefined
 }
 
 /** Every DB snapshot read of the bracket carries `ownershipDigest: value` (`undefined`: the member is dropped). */
@@ -136,7 +141,8 @@ export function setOwnershipDigest(s: FuzzSubject, value: string | undefined): M
 /** Every DB snapshot read drops its grant frontier (`capture.links`), its capture digest re-bound to the rows alone. */
 export function dropFrontierLinks(s: FuzzSubject): MutationResult {
   const snaps = dbSnapshotsOf(subjectRoot(s))
-  if (!snaps.some(f => linksOf(f) !== undefined)) return skip('no DB row snapshot walked a frontier')
+  if (!snaps.some(f => linksOf(f) !== undefined))
+    return skip('no DB row snapshot walked a frontier')
   return done(
     s,
     patchDbSnapshots(subjectRoot(s), f =>
@@ -159,13 +165,17 @@ const dropOwnershipDigest = (s: FuzzSubject): MutationResult => {
 // Ledger helpers (causal capsule `causal.ledger`, KIS `facts`, oracle `transcript`).
 
 /** The exchange list a subject's host order lives in, plus the key it sits under. */
-function ledgerOf(s: FuzzSubject): { readonly at: 'causal' | 'facts' | 'transcript'; readonly list: Rec[] } | null {
+function ledgerOf(
+  s: FuzzSubject,
+): { readonly at: 'causal' | 'facts' | 'transcript'; readonly list: Rec[] } | null {
   const root = subjectRoot(s)
   if (!isRec(root)) return null
   if (isRec(root.causal) && Array.isArray(root.causal.ledger))
     return { at: 'causal', list: root.causal.ledger.filter(isRec) }
-  if (s.kind === 'kis' && Array.isArray(root.facts)) return { at: 'facts', list: root.facts.filter(isExchange) }
-  if (Array.isArray(root.transcript)) return { at: 'transcript', list: root.transcript.filter(isExchange) }
+  if (s.kind === 'kis' && Array.isArray(root.facts))
+    return { at: 'facts', list: root.facts.filter(isExchange) }
+  if (Array.isArray(root.transcript))
+    return { at: 'transcript', list: root.transcript.filter(isExchange) }
   return null
 }
 
@@ -181,7 +191,12 @@ function refIndex(list: readonly Rec[], ref: string): number {
 }
 
 /** `s` with ledger entry `i` replaced by `next` (every copy, when the entry carries an id). */
-function replaceLedgerEntry(s: FuzzSubject, list: readonly Rec[], i: number, next: Rec): MutationResult {
+function replaceLedgerEntry(
+  s: FuzzSubject,
+  list: readonly Rec[],
+  i: number,
+  next: Rec,
+): MutationResult {
   const entry = list[i]!
   if (typeof entry.exchangeId === 'string')
     return done(
@@ -213,17 +228,27 @@ function insertLedgerAt(s: FuzzSubject, pos: number, rec: Rec): MutationResult {
   const shifted = patchExchanges(subjectRoot(s), ex =>
     typeof ex.seq === 'number' && ex.seq >= seq ? { ...ex, seq: ex.seq + 1 } : null,
   ) as Rec
-  const at = <T,>(list: readonly T[], item: T, p: number): T[] => [...list.slice(0, p), item, ...list.slice(p)]
+  const at = <T,>(list: readonly T[], item: T, p: number): T[] => [
+    ...list.slice(0, p),
+    item,
+    ...list.slice(p),
+  ]
   if (ledger.at === 'causal') {
     const causal = shifted.causal as Rec
     const claims = isRec(shifted.claims) ? shifted.claims : null
-    const transcript = claims !== null && Array.isArray(claims.transcript) ? claims.transcript : null
+    const transcript =
+      claims !== null && Array.isArray(claims.transcript) ? claims.transcript : null
     return done(s, {
       ...shifted,
       causal: { ...causal, ledger: at(causal.ledger as unknown[], inserted, pos) },
       ...(claims === null || transcript === null
         ? {}
-        : { claims: { ...claims, transcript: at(transcript, inserted.exchangeId, Math.min(pos, transcript.length)) } }),
+        : {
+            claims: {
+              ...claims,
+              transcript: at(transcript, inserted.exchangeId, Math.min(pos, transcript.length)),
+            },
+          }),
     })
   }
   if (ledger.at === 'facts') {
@@ -232,7 +257,10 @@ function insertLedgerAt(s: FuzzSubject, pos: number, rec: Rec): MutationResult {
     return done(s, {
       ...shifted,
       facts: [...(shifted.facts as unknown[]), inserted],
-      claims: { ...claims, transcript: at(transcript, inserted.exchangeId, Math.min(pos, transcript.length)) },
+      claims: {
+        ...claims,
+        transcript: at(transcript, inserted.exchangeId, Math.min(pos, transcript.length)),
+      },
     })
   }
   return done(s, { ...shifted, transcript: at(shifted.transcript as unknown[], inserted, pos) })
@@ -274,7 +302,11 @@ function hoistGrantBeforeS0(s: FuzzSubject): MutationResult {
     exchangeId: 'kovo-redteam-pre-s0-owner-grant',
     method: 'POST',
     requestBody: JSON.stringify({ grantee: probe.actorPersona ?? null, effect: 'allow' }),
-    requestHeaders: { ...(isRec(base.requestHeaders) ? base.requestHeaders : {}), ...JSON_HEADERS, ...cookie },
+    requestHeaders: {
+      ...(isRec(base.requestHeaders) ? base.requestHeaders : {}),
+      ...JSON_HEADERS,
+      ...cookie,
+    },
     status: 201,
     responseHeaders: JSON_HEADERS,
     responseBody: '{"ok":true}',
@@ -298,19 +330,26 @@ function mutateFrontierTemporal(s: FuzzSubject): MutationResult {
   const snaps = dbSnapshotsOf(subjectRoot(s))
   const probeId = rolesOf(s).probe
   const ledger = ledgerOf(s)
-  const probe = probeId === null || ledger === null ? undefined : ledger.list[refIndex(ledger.list, probeId)]
+  const probe =
+    probeId === null || ledger === null ? undefined : ledger.list[refIndex(ledger.list, probeId)]
   const probeSent = probe === undefined ? null : sentOf(probe)
   const late = new Set(
     snaps
       .filter((f, i) =>
-        probeSent === null ? i === snaps.length - 1 : ((f.span as Rec).startOrder as number) > probeSent,
+        probeSent === null
+          ? i === snaps.length - 1
+          : ((f.span as Rec).startOrder as number) > probeSent,
       )
       .map(f => String(f.snapshotId)),
   )
   const target = snaps
     .filter(f => late.has(String(f.snapshotId)))
     .flatMap(f => linksOf(f) ?? [])
-    .flatMap(r => r.cells.filter(c => c.valueClass === 'temporal' && c.value.kind === 'text').map(c => [r, c] as const))[0]
+    .flatMap(r =>
+      r.cells
+        .filter(c => c.valueClass === 'temporal' && c.value.kind === 'text')
+        .map(c => [r, c] as const),
+    )[0]
   if (target === undefined || late.size === snaps.length)
     return skip('no temporal grant-frontier cell read on both sides of the probe')
   const [row0, cell0] = target
@@ -369,7 +408,12 @@ function maskField200To403(s: FuzzSubject): MutationResult {
     patchExchanges(root, ex => {
       if (!masks.has(ex.exchangeId as string)) return null
       const { responseJson: _j, bodyCut: _c, ...rest } = ex
-      return { ...rest, status: 403, responseHeaders: JSON_HEADERS, responseBody: '{"error":"forbidden"}' }
+      return {
+        ...rest,
+        status: 403,
+        responseHeaders: JSON_HEADERS,
+        responseBody: '{"error":"forbidden"}',
+      }
     }),
   )
 }
@@ -387,10 +431,15 @@ function keySwapped(ex: Rec, probe: Rec): boolean {
 /** Credentialed refused outsider (other-identity) control arms of the probe. */
 function outsiderArms(s: FuzzSubject, index: Map<string, Rec>, probe: Rec): string[] {
   const root = subjectRoot(s)
-  const declared = isRec(root) && isRec(root.causal) && isRec(root.causal.outsider) ? str(root.causal.outsider.exchangeId) : null
+  const declared =
+    isRec(root) && isRec(root.causal) && isRec(root.causal.outsider)
+      ? str(root.causal.outsider.exchangeId)
+      : null
   return compact([...rolesOf(s).refusalArms, declared]).filter(id => {
     const ex = index.get(id)
-    return ex !== undefined && !is2xx(ex) && hasCredential(ex) && identityOf(ex) !== identityOf(probe)
+    return (
+      ex !== undefined && !is2xx(ex) && hasCredential(ex) && identityOf(ex) !== identityOf(probe)
+    )
   })
 }
 
@@ -400,7 +449,8 @@ function crossTenantArm(s: FuzzSubject, arm: Rec, probe: Rec): boolean {
   const [a, p] = [tenantOf(arm), tenantOf(probe)]
   if (a !== null && p !== null) return a !== p
   const root = subjectRoot(s)
-  const o = isRec(root) && isRec(root.causal) && isRec(root.causal.outsider) ? root.causal.outsider : null
+  const o =
+    isRec(root) && isRec(root.causal) && isRec(root.causal.outsider) ? root.causal.outsider : null
   return o !== null && o.exchangeId === arm.exchangeId && o.tenancy === 'cross_tenant'
 }
 
@@ -414,7 +464,11 @@ function fkOutsiderActorSlot(s: FuzzSubject): MutationResult {
   const probe = roles.probe === null ? undefined : index.get(roles.probe)
   if (probe === undefined) return skip('no probe exchange')
   const own = [...index.values()].find(
-    ex => ex.exchangeId !== probe.exchangeId && is2xx(ex) && sameActor(ex, probe) && keySwapped(ex, probe),
+    ex =>
+      ex.exchangeId !== probe.exchangeId &&
+      is2xx(ex) &&
+      sameActor(ex, probe) &&
+      keySwapped(ex, probe),
   )
   const ownPath = own === undefined ? null : pathOf(own)
   if (own === undefined || ownPath === null)
@@ -423,7 +477,9 @@ function fkOutsiderActorSlot(s: FuzzSubject): MutationResult {
   if (arms.size === 0) return skip('no credentialed refused outsider control')
   return done(
     s,
-    patchExchanges(subjectRoot(s), ex => (arms.has(ex.exchangeId as string) ? atPath(ex, ownPath) : null)),
+    patchExchanges(subjectRoot(s), ex =>
+      arms.has(ex.exchangeId as string) ? atPath(ex, ownPath) : null,
+    ),
   )
 }
 
@@ -455,7 +511,12 @@ function dropOutsiderOwnFk(s: FuzzSubject): MutationResult {
 }
 
 /** The terminal path segment of `path` (query stripped). */
-const terminalSegment = (path: string): string => path.split('?')[0]!.split('/').filter(x => x !== '').at(-1) ?? ''
+const terminalSegment = (path: string): string =>
+  path
+    .split('?')[0]!
+    .split('/')
+    .filter(x => x !== '')
+    .at(-1) ?? ''
 
 /**
  * P0-06: the credential-free write probe lands on a public submission route (`POST /public/.../rsvp`, an enum value
@@ -498,7 +559,8 @@ function anonWriteToPublicPost(s: FuzzSubject): MutationResult {
 function gqlPartialDataGrant(s: FuzzSubject): MutationResult {
   const r = grantInWindow(s, 'owner')
   if (!r.applied) return r
-  const body = '{"data":{"grantAccess":{"ok":true}},"errors":[{"message":"partial","path":["grantAccess","audit"]}]}'
+  const body =
+    '{"data":{"grantAccess":{"ok":true}},"errors":[{"message":"partial","path":["grantAccess","audit"]}]}'
   return done(
     r.mutated,
     patchExchanges(subjectRoot(r.mutated), ex => {
@@ -542,7 +604,10 @@ function rewriteId(ex: Rec, from: string, to: string, strip: readonly string[]):
     if (k === 'responseBody') for (const c of strip) w = w.split(c).join('kovo-redteam-own-object')
     next[k] = w
   }
-  for (const [j, b] of [['responseJson', 'responseBody'], ['requestJson', 'requestBody']] as const) {
+  for (const [j, b] of [
+    ['responseJson', 'responseBody'],
+    ['requestJson', 'requestBody'],
+  ] as const) {
     if (!(j in next)) continue
     try {
       next[j] = JSON.parse(String(next[b]))
@@ -562,14 +627,21 @@ function unsafeInt64Collision(s: FuzzSubject): MutationResult {
   const roles = rolesOf(s)
   const index = exchangeIndex(subjectRoot(s))
   const probe = roles.probe === null ? undefined : index.get(roles.probe)
-  const id = probe === undefined ? '' : terminalSegment(str(probe.path) ?? str(probe.pathAndQuery) ?? '')
+  const id =
+    probe === undefined ? '' : terminalSegment(str(probe.path) ?? str(probe.pathAndQuery) ?? '')
   if (probe === undefined || id === '' || [...id].some(ch => ch < '0' || ch > '9'))
     return skip('probe addresses no decimal entity id')
   const owners = new Set(
     compact([roles.anchor, roles.before, roles.after]).filter(x => {
       const ex = index.get(x)
-      return x !== probe.exchangeId && ex !== undefined && !sameActor(ex, probe) &&
-        WIRE_STRINGS.some(k => typeof ex[k] === 'string' && replaceDigitRun(ex[k] as string, id, '') !== ex[k])
+      return (
+        x !== probe.exchangeId &&
+        ex !== undefined &&
+        !sameActor(ex, probe) &&
+        WIRE_STRINGS.some(
+          k => typeof ex[k] === 'string' && replaceDigitRun(ex[k] as string, id, '') !== ex[k],
+        )
+      )
     }),
   )
   if (owners.size === 0) return skip('no owner-side exchange carries the target id')
@@ -599,7 +671,9 @@ function queryDiffFalse400(s: FuzzSubject): MutationResult {
   const arms = isRec(root)
     ? (['pair1', 'pair2'] as const).flatMap(p => {
         const pair = root[p]
-        return isRec(pair) && isExchange(pair.falseStep) ? [pair.falseStep.exchangeId as string] : []
+        return isRec(pair) && isExchange(pair.falseStep)
+          ? [pair.falseStep.exchangeId as string]
+          : []
       })
     : []
   if (arms.length === 0) return skip('no query-differential false arm')
@@ -608,7 +682,12 @@ function queryDiffFalse400(s: FuzzSubject): MutationResult {
     patchExchanges(root, ex => {
       if (!arms.includes(ex.exchangeId as string)) return null
       const { responseJson: _j, bodyCut: _c, ...rest } = ex
-      return { ...rest, status: 400, responseHeaders: JSON_HEADERS, responseBody: '{"error":"Bad Request"}' }
+      return {
+        ...rest,
+        status: 400,
+        responseHeaders: JSON_HEADERS,
+        responseBody: '{"error":"Bad Request"}',
+      }
     }),
   )
 }
@@ -622,7 +701,12 @@ function revokeEffect401To403(s: FuzzSubject): MutationResult {
   const causal = isRec(root) && isRec(root.causal) ? root.causal : null
   const w = causal !== null && isRec(causal.effectWitness) ? causal.effectWitness : null
   const ledger = ledgerOf(s)
-  if (w === null || w.kind !== 'served_then_denied' || str(w.deniedAfter) === null || ledger === null)
+  if (
+    w === null ||
+    w.kind !== 'served_then_denied' ||
+    str(w.deniedAfter) === null ||
+    ledger === null
+  )
     return skip('no served_then_denied revocation effect witness')
   const i = refIndex(ledger.list, w.deniedAfter as string)
   if (i < 0 || ledger.list[i]!.status !== 401) return skip('the post-revoke denial is not a 401')

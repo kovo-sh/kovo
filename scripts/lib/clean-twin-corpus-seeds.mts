@@ -42,7 +42,7 @@ import {
   type ModelEvaluator,
   type ModelSeed,
 } from './clean-twin-model-checker.mts'
-import { isRec, type FuzzSubject, type Rec } from './clean-twin-subject.mts'
+import { isRec, type FuzzSubject } from './clean-twin-subject.mts'
 
 /** Literal directory reference: test-impact seeds this walker's suites from an added corpus case. */
 export const CORPUS_REL = 'tests/parity/corpus'
@@ -215,10 +215,11 @@ export function dbFrameSeeds(): ModelSeed[] {
  * capsule cannot carry, and no mutator touches it, so replaying a mutant re-attests exactly what the host attested.
  */
 function resealPlantedRow(request: CausalProofRequest): CausalProofRequest {
-  const db = isRec(request) && isRec((request as unknown as Rec).dbRowDiff) ? ((request as unknown as Rec).dbRowDiff as Rec) : null
-  const g = db !== null && isRec(db.grantPremise) ? db.grantPremise : null
-  if (db === null || g === null || g.kind !== 'host_planted_row') return request
-  const seal = hostPlantedRowCustodyOf({
+  if (!('dbRowDiff' in request) || request.dbRowDiff === undefined) return request
+  const db = request.dbRowDiff
+  const g: unknown = db.grantPremise
+  if (!isRec(g) || g.kind !== 'host_planted_row') return request
+  const grantPremise = hostPlantedRowCustodyOf({
     table: String(g.table),
     pk: String(g.pk),
     epochId: String(g.epochId),
@@ -226,7 +227,7 @@ function resealPlantedRow(request: CausalProofRequest): CausalProofRequest {
     fkParents: [g],
     foreignParent: false,
   })
-  return { ...request, dbRowDiff: { ...db, grantPremise: seal } } as unknown as CausalProofRequest
+  return { ...request, dbRowDiff: { ...db, grantPremise } }
 }
 
 /** `kernel.evaluateCausalProof` on a DB bracket capsule with its planted-row custody re-sealed. */
@@ -238,7 +239,9 @@ export const DB_FRAME_EVALUATORS: readonly ModelEvaluator[] = [
       if (request === null) return { confirmed: false, rejectedBy: 'not_a_causal_capsule' }
       return guarded(() => {
         const r = kernel.evaluateCausalProof(resealPlantedRow(request))
-        return r.ok ? { confirmed: true, rejectedBy: null } : { confirmed: false, rejectedBy: r.rejectCode }
+        return r.ok
+          ? { confirmed: true, rejectedBy: null }
+          : { confirmed: false, rejectedBy: r.rejectCode }
       })
     },
   },
@@ -266,7 +269,10 @@ const ORACLE_EVALUATORS: Readonly<Record<string, ModelEvaluator>> = {
       }),
   },
 }
-const BOTH: ModelEvaluator = { name: 'evaluateCausalProof+evaluateSnapshot', evaluate: evaluateBoth }
+const BOTH: ModelEvaluator = {
+  name: 'evaluateCausalProof+evaluateSnapshot',
+  evaluate: evaluateBoth,
+}
 const LIFECYCLE_FAMILIES = new Set(['temporal_revocation'])
 
 export function corpusLifecycleSeeds(repo: string): LifecycleSeed[] {
@@ -282,18 +288,31 @@ export function corpusLifecycleSeeds(repo: string): LifecycleSeed[] {
     for (const pin of (Array.isArray(parsed.c13Pins) ? parsed.c13Pins : []).filter(isRec)) {
       const evaluator = typeof pin.oracle === 'string' ? ORACLE_EVALUATORS[pin.oracle] : undefined
       if (pin.side !== 'tp' || evaluator === undefined) continue
-      const subject: FuzzSubject = { kind: 'oracle_input', oracle: String(pin.oracle), input: pin.input }
+      const subject: FuzzSubject = {
+        kind: 'oracle_input',
+        oracle: String(pin.oracle),
+        input: pin.input,
+      }
       out.push({ seed: `${CORPUS_REL}/${file}#${String(pin.id)}`, subject, evaluator })
     }
-    for (const pin of (Array.isArray(parsed.causalSealerPins) ? parsed.causalSealerPins : []) as SealerPin[]) {
+    for (const pin of (Array.isArray(parsed.causalSealerPins)
+      ? parsed.causalSealerPins
+      : []) as SealerPin[]) {
       if (pin.side !== 'tp' || !LIFECYCLE_FAMILIES.has(pin.request.family)) continue
       const r = guarded(() => {
         const v = kernel.evaluateCausalProof(pin.request)
         return { confirmed: v.ok, rejectedBy: v.ok ? null : v.rejectCode }
       })
       if (!r.confirmed) continue
-      const snapshot = captureCausalProofSnapshot(pin.request, kernel.evaluateCausalProof(pin.request))
-      out.push({ seed: `${CORPUS_REL}/${file}#${pin.id}`, subject: { kind: 'kis', snapshot }, evaluator: BOTH })
+      const snapshot = captureCausalProofSnapshot(
+        pin.request,
+        kernel.evaluateCausalProof(pin.request),
+      )
+      out.push({
+        seed: `${CORPUS_REL}/${file}#${pin.id}`,
+        subject: { kind: 'kis', snapshot },
+        evaluator: BOTH,
+      })
     }
   }
   return out

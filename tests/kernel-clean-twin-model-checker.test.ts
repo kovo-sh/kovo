@@ -89,7 +89,11 @@ describe('exhaustive model check over the untouched kernel', () => {
       ms,
       budgetMs: 3000,
     })
-    assert.equal(db.realized > 0 && lifecycle.checked > 0, true, 'vacuous sub-cube / invariant pass')
+    assert.equal(
+      db.realized > 0 && lifecycle.checked > 0,
+      true,
+      'vacuous sub-cube / invariant pass',
+    )
     assert.deepEqual(report.skippedBaselines, [], 'a model seed baseline stopped confirming')
     assert.deepEqual(report.counterexamples, [], JSON.stringify(report.counterexamples, null, 2))
     assert.equal(report.cells, 1024)
@@ -119,10 +123,16 @@ describe('DB-Ownership & Frame-Stability sub-cube over the untouched kernel', ()
   })
   test('every confirming cell is a pinned live red-team finding (shrink-only): none unpinned, none stale', () => {
     assert.deepEqual(report.counterexamples, [], JSON.stringify(report.counterexamples, null, 2))
-    assert.deepEqual(report.staleKnownLive, [], 'a pinned finding no longer reproduces: delete its pin')
+    assert.deepEqual(
+      report.staleKnownLive,
+      [],
+      'a pinned finding no longer reproduces: delete its pin',
+    )
     // Each live finding reproduces on BOTH bracket shapes as a single-axis minimal witness.
     assert.deepEqual(
-      report.knownLive.map(w => `${w.seed.split('#')[1]}:${String(w.knownLive)}:${w.moved.join('+')}`).sort(),
+      report.knownLive
+        .map(w => `${w.seed.split('#')[1]}:${String(w.knownLive)}:${w.moved.join('+')}`)
+        .sort(),
       [
         'read:P0-01-frontier-temporal:frontier',
         'read:P0-02:digest',
@@ -135,7 +145,10 @@ describe('DB-Ownership & Frame-Stability sub-cube over the untouched kernel', ()
       ['P0-02', 'P0-01-frontier-temporal'],
     )
     for (const w of report.knownLive) {
-      const pins = w.skeleton.causalSealerPins as { side: string; request: { dbRowDiff?: unknown } }[]
+      const pins = w.skeleton.causalSealerPins as {
+        side: string
+        request: { dbRowDiff?: unknown }
+      }[]
       assert.equal(w.skeleton.side, 'fp')
       assert.equal(pins[0]?.side, 'fp')
       assert.ok(pins[0]?.request.dbRowDiff, 'the skeleton pins the confirming DB bracket request')
@@ -143,11 +156,18 @@ describe('DB-Ownership & Frame-Stability sub-cube over the untouched kernel', ()
   })
   test('the empty digest, a pre-s0 owner grant and an in-window foreign mutation each reject on their own', () => {
     const rejectingAxes = new Set(report.knownLive.flatMap(w => w.moved))
-    for (const axis of ['preS0', 'window'] as const) assert.equal(rejectingAxes.has(axis), false, axis)
-    assert.equal(report.knownLive.some(w => w.cell.digest === 'empty'), false)
+    for (const axis of ['preS0', 'window'] as const)
+      assert.equal(rejectingAxes.has(axis), false, axis)
+    assert.equal(
+      report.knownLive.some(w => w.cell.digest === 'empty'),
+      false,
+    )
   })
   test('a fully blind kernel is caught and every witness shrinks to one moved axis with a corpus skeleton', () => {
-    const always: ModelEvaluator = { name: 'always', evaluate: () => ({ confirmed: true, rejectedBy: null }) }
+    const always: ModelEvaluator = {
+      name: 'always',
+      evaluate: () => ({ confirmed: true, rejectedBy: null }),
+    }
     const blind = modelCheckDbFrame(dbSeeds.slice(0, 1), [always])
     const all = [...blind.counterexamples, ...blind.knownLive]
     assert.ok(blind.counterexamples.length > 0, 'the blind kernel escaped the DB sub-cube')
@@ -155,16 +175,13 @@ describe('DB-Ownership & Frame-Stability sub-cube over the untouched kernel', ()
       assert.equal(w.moved.length, 1, JSON.stringify(w))
       assert.ok(Array.isArray(w.skeleton.causalSealerPins))
     }
-    assert.deepEqual(
-      [...new Set(all.map(w => `${w.moved[0]}=${w.cell[w.moved[0]!]}`))].sort(),
-      [
-        'digest=empty',
-        'digest=undefined',
-        'frontier=temporal_delta',
-        'preS0=owner_write',
-        'window=foreign_mutation_s1_s2',
-      ],
-    )
+    assert.deepEqual([...new Set(all.map(w => `${w.moved[0]}=${w.cell[w.moved[0]!]}`))].sort(), [
+      'digest=empty',
+      'digest=undefined',
+      'frontier=temporal_delta',
+      'preS0=owner_write',
+      'window=foreign_mutation_s1_s2',
+    ])
   })
 })
 
@@ -188,7 +205,10 @@ describe('Auth-Lifecycle & Evaluation clean-twin invariants over the untouched k
       [...LIFECYCLE_INVARIANTS].sort(),
     )
     for (const w of report.counterexamples)
-      assert.ok(w.skeleton.c13Pins !== undefined || w.skeleton.causalSealerPins !== undefined, w.seed)
+      assert.ok(
+        w.skeleton.c13Pins !== undefined || w.skeleton.causalSealerPins !== undefined,
+        w.seed,
+      )
   })
 })
 
