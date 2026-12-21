@@ -85,7 +85,8 @@ export function parseOwnerRecord(
   if (!Number.isSafeInteger(pid) || pid <= 0) return null
   const kv = new Map(fields.map(f => [f.slice(0, f.indexOf('=')), f.slice(f.indexOf('=') + 1)]))
   const [host, boot, start] = [kv.get('host'), kv.get('boot'), kv.get('start')]
-  if (fields.length !== 3 || !host || boot === undefined || start === undefined) return { pid, id: null }
+  if (fields.length !== 3 || !host || boot === undefined || start === undefined)
+    return { pid, id: null }
   return { pid, id: { host, bootId: boot || null, pidStart: start || null } }
 }
 

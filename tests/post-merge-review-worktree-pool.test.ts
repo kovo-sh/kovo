@@ -189,7 +189,10 @@ test('a claim held by a dead owner is swept with its worktree', t => {
 test('a claim whose owner PID was recorded on another boot is swept even while that PID is live', t => {
   const f = fixture(t)
   const first = acquire(f.repo, f.base, f.env)
-  assert.match(readFileSync(`${first.wt}.claim`, 'utf8'), /^kovo-review-pool owner pid=\d+ host=\S+ boot=\S* start=\S*$/m)
+  assert.match(
+    readFileSync(`${first.wt}.claim`, 'utf8'),
+    /^kovo-review-pool owner pid=\d+ host=\S+ boot=\S* start=\S*$/m,
+  )
   const stale = `host=${hostname()} boot=old-boot start=`
   writeFileSync(`${first.wt}.claim`, `kovo-review-pool owner pid=${process.pid} ${stale}\n`)
   const next = acquire(f.repo, f.base, f.env)
