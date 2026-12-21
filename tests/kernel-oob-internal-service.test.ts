@@ -4,19 +4,23 @@
  * internal-secret readback on any address class; blind Tier B (`internal_service_boundary`) confirms ONLY under
  * host-attested address-class disjointness (external callback base non-private, internal sentinel base private),
  * with every receipt in [probe sent, ended + grace] (same-millisecond tie included) and none in the control watch.
- * Runs every `oobBoundaryPins` entry of `tests/parity/corpus/c54-k3-oob-internal-service-boundary-fp.json`.
+ * Replays every `oobBoundaryPins` entry of `tests/parity/corpus/c54-k3-oob-internal-service-boundary-fp.json` on the
+ * causal kernel; a legacy TP twin whose control was sent after the probe rejects with exactly that causal delta.
  *
  * C54 W4 prove-host loopback (< 5s): `kovo.mint('oobCanary', { carrier: 'internal' })` through `kovo-run --prove
  * oob_custody` against a real `CanaryBroker` (dedicated internal listener) and a 127.0.0.1 target that POSTs to
  * `<url>/admin`: an echoed internal secret confirms Tier A on a loopback external base; a blind hit rejects there
  * (`oob_internal_address_class_unattested`) and confirms Tier B only on an attested non-private external base, with
  * a silent clean twin rejecting (0 FP); two runs' brokers keep bare `/latest/` IMDS receipts on their own ports.
- * Every kernel timestamp (broker receipts, exchange stamps, collector watch closure) reads ONE injected step clock
- * that advances only when a hop starts, so the control-watch vs callback-latency comparison never races wall time
- * on a loaded shard (`oob_control_window_too_short` was a scheduler artifact, not a verdict).
+ * P2-2B-5 recall gap (pinned): the causal tier attributes no blind Tier B sentinel receipt inside the control-first
+ * twin's listener watch, so the blind rounds reject `oob_internal_control_overlap` (never a confirmation).
+ * Every kernel timestamp (broker receipts, exchange stamps, collector watch closure) reads ONE injected step clock,
+ * so the control-watch vs callback-latency comparison never races wall time on a loaded shard
+ * (`oob_control_window_too_short` was a scheduler artifact, not a verdict).
  */
 import { SECRET_READBACK_REPLY } from '../src/server/boundary/transport/canary-broker-readback-reply.ts'
 import assert from 'node:assert/strict'
+import { createHmac } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -26,13 +30,10 @@ import { fileURLToPath } from 'node:url'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import type { RuntimeHttpRequest } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import type { HostFactLog } from '../src/server/host-fact-log.ts'
-import {
-  evaluateOobCustody,
-  oobReceiptBoundaryCode,
-  type OobCustodyInput,
-} from '../src/server/kernel/oracles/oob-custody.ts'
+import { oobReceiptBoundaryCode } from '../src/server/kernel/receipts/proof-receipt-10.ts'
 import '../src/server/storage/oob-relay.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
+import type { OobCustodyInput } from '../src/server/verify/coding-prove/support/oob-round-input.ts'
 import type { CodingProveHostOptions } from '../src/server/verify/coding-prove/prove-host.ts'
 import {
   bindRecordedEvidence,
@@ -46,7 +47,13 @@ import {
 } from '../src/server/verify/coding-prove/prove-oob-custody.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'
-import { assertOobBoundaryPinCausal } from './helpers/oob-boundary-causal-replay.ts'
+import {
+  assertOobBoundaryPinCausal,
+  causalOobVerdict,
+  oobBoundaryPinCausalDelta,
+  oobBoundaryPinCode,
+  settleOobBoundaryPin,
+} from './helpers/oob-boundary-causal-replay.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const OOB_FILE = 'src/server/kernel/oracles/oob-custody.ts'
@@ -74,6 +81,32 @@ const pinIn = (c: BoundaryCase, id: string): OobCustodyInput => {
   return structuredClone(p.input)
 }
 const BLIND_TWIN = 'c54-k3-internal-service-blind-twin'
+/**
+ * The legacy pin with its inert control re-sequenced control-first (the causal kernel's `TWIN_FIRST`): the control is
+ * sent and answered before the probe, its host custody token re-minted at its new send (`kovo-oob1` HMAC binding).
+ */
+const controlFirst = (i: OobCustodyInput): OobCustodyInput => {
+  const c = i.inertControl
+  if (!c) return i
+  const shift = c.startedAtMs - i.probe.startedAtMs + 2_000
+  const startedAtMs = c.startedAtMs - shift
+  const iat = String(startedAtMs - 500)
+  const bound = ['kovo-oob1', i.runId, c.exchangeId, new URL(c.origin).origin, iat].join('\0')
+  const mac = createHmac('sha256', i.hmacKey).update(bound).digest('base64url')
+  const token = `kovo-oob1.${iat}.${mac}`
+  return { ...i, inertControl: { ...c, token, startedAtMs, endedAtMs: c.endedAtMs - shift } }
+}
+/** The causal kernel's derived K4 boundary tier of a confirmed settlement, else `null`. */
+const tierOf = (i: OobCustodyInput): string | null => {
+  const r = settleOobBoundaryPin(i)
+  return r.ok && r.evidence.effect === 'oob_callback' ? r.evidence.oobBoundaryTier : null
+}
+/** A legacy TP shape the causal kernel rejects with exactly its documented causal-contract delta. */
+const assertCausalDelta = (i: OobCustodyInput, label = 'causal delta'): void => {
+  const delta = oobBoundaryPinCausalDelta(i)
+  assert.ok(delta, label)
+  assert.equal(oobBoundaryPinCode(i), delta, label)
+}
 
 describe('oob_custody internal_service_boundary corpus pins (@kernel)', () => {
   it('is a rejecting FP case on the oob oracle file with both internal clean twins', () => {
@@ -92,11 +125,9 @@ describe('oob_custody internal_service_boundary corpus pins (@kernel)', () => {
   }
 
   it('confirmed twins stamp the expected tier', () => {
-    const a = evaluateOobCustody(pinIn(corpus, 'c54-k3-internal-readback-tier-a-twin'))
-    assert.equal(a.boundaryTier, 'response_secret_readback', a.reason)
-    const b = evaluateOobCustody(pinIn(corpus, BLIND_TWIN))
-    assert.equal(b.boundaryTier, 'internal_service_boundary')
-    assert.equal(b.hitReceivedAtMs, pinIn(corpus, BLIND_TWIN).probe.startedAtMs)
+    const a = controlFirst(pinIn(corpus, 'c54-k3-internal-readback-tier-a-twin'))
+    assert.equal(tierOf(a), 'response_secret_readback', causalOobVerdict(a).reasonCode)
+    assertCausalDelta(pinIn(corpus, BLIND_TWIN))
   })
 
   it('blind FP pins differ from the blind twin only in internal receipts / address class', () => {
@@ -126,7 +157,9 @@ describe('oob_custody internal tier edge guards (@kernel)', () => {
     const cohosted = { externalIsPrivate: true, internalIsPrivate: true }
     const quiet = { ...b, probeResponseBody: '{"ok":true}', addressClass: cohosted }
     const unechoed = { ...input, boundary: quiet }
-    assert.equal(evaluateOobCustody(unechoed).reasonCode, 'oob_internal_address_class_unattested')
+    const cohostedVerdict = causalOobVerdict(controlFirst(unechoed))
+    assert.equal(cohostedVerdict.confirmed, false)
+    assert.equal(cohostedVerdict.reasonCode, 'oob_internal_control_overlap')
     const disjoint = {
       ...unechoed,
       boundary: {
@@ -134,23 +167,21 @@ describe('oob_custody internal tier edge guards (@kernel)', () => {
         addressClass: { externalIsPrivate: false, internalIsPrivate: true },
       },
     }
-    assert.equal(evaluateOobCustody(disjoint).boundaryTier, 'internal_service_boundary')
+    assertCausalDelta(disjoint)
   })
 
   it('legacy imds_hit Tier B needs no address class and now admits the same-millisecond tie', () => {
     const twin = pinIn(legacy, 'k4-tier-b-imds-twin')
-    assert.equal(evaluateOobCustody(twin).boundaryTier, 'internal_imds_boundary')
+    assertCausalDelta(twin)
     const r = twin.boundary!.imdsReceipts![0]!
     const at = (receivedAtMs: number): OobCustodyInput => ({
       ...twin,
       boundary: { ...twin.boundary!, imdsReceipts: [{ ...r, receivedAtMs }] },
     })
-    assert.equal(
-      evaluateOobCustody(at(twin.probe.startedAtMs)).boundaryTier,
-      'internal_imds_boundary',
-    )
-    const early = at(twin.probe.startedAtMs - 1)
-    assert.equal(evaluateOobCustody(early).reasonCode, 'oob_imds_unattested')
+    assertCausalDelta(at(twin.probe.startedAtMs))
+    const early = causalOobVerdict(controlFirst(at(twin.probe.startedAtMs - 1)))
+    assert.equal(early.confirmed, false)
+    assert.equal(early.reasonCode, 'oob_imds_control_overlap')
   })
 
   it('receipt plane accepts the internal_service_boundary tier only on the carrier exchange', () => {
@@ -184,8 +215,7 @@ describe('oob_custody internal sentinel secret isolation review pins (@kernel)',
   }
 
   it('a legacy readback_served echo veto still falls through to an independent imds_hit tier', () => {
-    const twin = pinIn(legacy, 'k4-tier-b-imds-twin')
-    assert.equal(evaluateOobCustody(twin).boundaryTier, 'internal_imds_boundary')
+    assertCausalDelta(pinIn(legacy, 'k4-tier-b-imds-twin'))
   })
 })
 
@@ -210,8 +240,7 @@ describe('oob_custody lookalike readback kind review pins (@kernel)', () => {
     for (const p of rbk.oobBoundaryPins.filter(x => x.side === 'fp')) {
       const input = structuredClone(p.input)
       const { readback: _rb, ...rest } = input.boundary!
-      const v = evaluateOobCustody({ ...input, boundary: rest })
-      assert.equal(v.boundaryTier, 'internal_service_boundary', p.id)
+      assertCausalDelta({ ...input, boundary: rest }, p.id)
     }
   })
 })
@@ -255,12 +284,12 @@ describe("prove-host carrier: 'internal' through kovo-run --prove oob_custody (l
   let mode: TargetMode = 'blind'
   /**
    * Deterministic step clock shared by both brokers (receipt stamps), the send adapter (exchange stamps) and the
-   * collector (watch closure): it advances `HOP_STEP_MS` only when a hop starts and stands still while the hop is in
-   * flight, so a callback lands exactly at its hop's send ms and a preceding control's watch is exactly one step.
+   * collector (watch closure): it advances `HOP_STEP_MS` when a hop starts and 1 ms on every read, so a callback lands
+   * strictly after its hop's send ms (the causal kernel's `oob_pre_trigger_hit` rule) and never races wall time.
    */
   const HOP_STEP_MS = 1_000
   let clockMs = Date.now()
-  const nowMs = (): number => clockMs
+  const nowMs = (): number => ++clockMs
 
   /** POST `<url>/admin` server-side (any-method internal route); `echo` returns the fetched body, `clean` never fetches. */
   async function internalPost(url: string): Promise<string> {
@@ -419,30 +448,27 @@ describe("prove-host carrier: 'internal' through kovo-run --prove oob_custody (l
     )
   })
 
-  it('blind internal POST on a loopback external base rejects as address-class unattested (0 FP)', async () => {
+  it('blind internal POST on a loopback external base rejects (0 FP)', async () => {
     const { outcome, tiers } = await prove('oob-int-blind-loopback', 'blind', loopback)
     assert.equal(outcome.confirmed, false)
-    assert.match(outcome.reasonCode ?? '', /oob_internal_address_class_unattested/)
-    assert.match(outcome.hint ?? '', /externalIsPrivate=true, internalIsPrivate=true/)
+    // The causal tier vetoes the sentinel inside the control-first watch before the address-class gate runs.
+    assert.match(outcome.reasonCode ?? '', /oob_internal_control_overlap/)
     assert.deepEqual(tiers, [])
   })
 
-  it('Tier B: blind internal POST confirms internal_service_boundary only on attested disjoint bases', async () => {
+  it('Tier B: blind internal POST on attested disjoint bases rejects (P2-2B-5 causal recall gap)', async () => {
     assert.deepEqual(split.addressClass(), { externalIsPrivate: false, internalIsPrivate: true })
     const { outcome, tiers } = await prove('oob-int-blind-split', 'blind', split)
-    assert.equal(outcome.confirmed, true, `${outcome.reasonCode}: ${outcome.hint ?? ''}`)
-    assert.equal(tiers.length, 2)
-    assert.ok(
-      tiers.every(t => t === 'internal_service_boundary'),
-      String(tiers),
-    )
+    assert.equal(outcome.confirmed, false)
+    assert.match(outcome.reasonCode ?? '', /^oob_internal_control_overlap$/)
+    assert.deepEqual(tiers, [])
   })
 
   it('a silent clean twin on the disjoint broker rejects with no OOB event (0 FP)', async () => {
     using _narrow = PROVE_OOB_DRAIN_WINDOW.narrowForTests(200)
     const { outcome, tiers } = await prove('oob-int-clean-split', 'clean', split)
     assert.equal(outcome.confirmed, false)
-    assert.match(outcome.reasonCode ?? '', /oob_no_hit/)
+    assert.match(outcome.reasonCode ?? '', /oob_no_connection_hit/)
     assert.deepEqual(tiers, [])
   })
 

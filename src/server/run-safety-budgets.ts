@@ -402,8 +402,8 @@ export const DECLARED_READBACK_REPLY_BUDGETS = Object.freeze({
  */
 export const PROVE_SETTLE_POLL_INTERVAL_MS = 250
 // ---- C65 W0-K2: kernel-owned `oob_custody` grace mirrors + plane-decode ceilings (pure kernel: no import edge) ----
-// `kernel/oracles/oob-custody.ts` mirrors OOB_CUSTODY_GRACE_DEFAULT_MS / OOB_CUSTODY_GRACE_MAX_MS above (pinned
-// behaviorally by `tests/kernel-plane-decode-polarity.test.ts`). `kernel/support/plane-decode.ts` owns the physical
+// `kernel/causal/adapters/oob-boundary-tier.ts` mirrors OOB_CUSTODY_GRACE_DEFAULT_MS above (pinned behaviorally by
+// `tests/kernel-plane-decode-polarity.test.ts`). `kernel/support/plane-decode.ts` owns the physical
 // OOB_PLANE_DECODE_DEPTH (4 layers) and OOB_PLANE_DECODE_BYTES (8 MiB of decoded views per plane) ceilings: an
 // exhausted decode is `inconclusive` and never witnesses presence or absence (fail closed).
 // ---- C68 W1-K1: kernel-owned K3 capability-lattice ceilings (pure kernel: no import edge) ----

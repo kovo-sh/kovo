@@ -16,7 +16,12 @@ import { accessPolicyReviews } from '../../access-policy-checks.ts'
 import type { Grant } from '../../boundary/transport/broker.ts'
 import type { CanaryBroker } from '../../boundary/transport/canary-broker.ts'
 import type { DerivedCapabilityVault } from '../../boundary/custody/derived.ts'
-import { checkCoverage, readComparisons, verificationCommand, type EvidenceReview } from '../../evidence-checks.ts'
+import {
+  checkCoverage,
+  readComparisons,
+  verificationCommand,
+  type EvidenceReview,
+} from '../../evidence-checks.ts'
 import type { InlineVerificationVerdictPost } from '../../core/ports/remediation-and-verify.ts'
 import {
   createExchangeRecorder,
@@ -54,9 +59,13 @@ import {
   serializeProofReceiptRow,
   type ReplayVerificationResult,
 } from './exec-verify-finding-identity.ts'
-import { convertOobPromotionsToFindings, type OobCarrierRecord, type OobCustodyAttestation } from './exec-verify-oob.ts'
+import {
+  convertOobPromotionsToFindings,
+  type OobCarrierRecord,
+  type OobCustodyAttestation,
+} from './exec-verify-oob.ts'
 import { OobPromotionOutbox } from './exec-verify-oob-outbox.ts'
-import type { OobReceiptCustodyBoundary } from '../../kernel/oracles/oob-custody.ts'
+import type { OobReceiptCustodyBoundary } from '../../kernel/receipts/proof-receipt-10.ts'
 import {
   addReplayReceiptArtifact,
   persistOobReceiptFinding,
@@ -74,7 +83,11 @@ export {
   replayUnclassifiedConfirmationNote,
 } from './exec-verify-finding-identity.ts'
 import { ExecVerifierReplay } from './exec-verify-replay.ts'
-export type { OobCarrierRecord, OobCustodyAttestation, OobPromotionRejectCode } from './exec-verify-oob.ts'
+export type {
+  OobCarrierRecord,
+  OobCustodyAttestation,
+  OobPromotionRejectCode,
+} from './exec-verify-oob.ts'
 export { findOobMatchingReplaySpec } from './exec-verify-finding-store.ts'
 
 type Active = ExecActiveJob
@@ -85,18 +98,51 @@ export interface ExecVerifyHost extends ExecCoreServices {
   approvedOriginsSet: (run: Run) => Set<string>
   permitted: (run: Run, origin: string) => boolean
   check: (job: Active) => Run
-  buildGrant: (job: Active, run: Run, permittedAtAdmission: ReadonlySet<string>) => { grant: Grant; secrets: NamedSecret[]; currentSecrets: () => NamedSecret[] }
+  buildGrant: (
+    job: Active,
+    run: Run,
+    permittedAtAdmission: ReadonlySet<string>,
+  ) => { grant: Grant; secrets: NamedSecret[]; currentSecrets: () => NamedSecret[] }
   projectReposMount: (projectId: string) => { reposDir?: string; mountedRepos: string[] }
   isCanaryDnsConfigured: () => boolean
   isCanaryListenerConfigured: () => boolean
-  markEndpointCoverage: (run: Run, origin: string, method: string, pathAndQuery: string, probeClass: string) => void
+  markEndpointCoverage: (
+    run: Run,
+    origin: string,
+    method: string,
+    pathAndQuery: string,
+    probeClass: string,
+  ) => void
   markReplaySpecCoverage: (run: Run, spec: DeclarativeReplaySpec, probeClass: string) => void
-  waitForTier3Approval: (job: Active, input: ExecTier3ApprovalInput, signal: AbortSignal) => Promise<{ approved: boolean; deniedReason?: string }>
+  waitForTier3Approval: (
+    job: Active,
+    input: ExecTier3ApprovalInput,
+    signal: AbortSignal,
+  ) => Promise<{ approved: boolean; deniedReason?: string }>
   postVerificationVerdict: (run: Run, opts: InlineVerificationVerdictPost) => BoardMessageRow | null
-  cancelSiblingTrialsOnConfirmation: (run: Run, winningStepId: string | null, findingId?: string) => void
-  completeWorker: (worker: Assignment, run: Run, outcome: string, evidenceIds: string[], checks?: CheckCoverage[], secrets?: readonly NamedSecret[]) => void
-  recordSpecVerification: (runId: string, specId: string, feedback: InlineVerifyFeedback, summary: string) => void
-  resolveInlineVerdictRow: (runId: string, findingRow: typeof findings.$inferSelect | undefined) => typeof findings.$inferSelect | undefined
+  cancelSiblingTrialsOnConfirmation: (
+    run: Run,
+    winningStepId: string | null,
+    findingId?: string,
+  ) => void
+  completeWorker: (
+    worker: Assignment,
+    run: Run,
+    outcome: string,
+    evidenceIds: string[],
+    checks?: CheckCoverage[],
+    secrets?: readonly NamedSecret[],
+  ) => void
+  recordSpecVerification: (
+    runId: string,
+    specId: string,
+    feedback: InlineVerifyFeedback,
+    summary: string,
+  ) => void
+  resolveInlineVerdictRow: (
+    runId: string,
+    findingRow: typeof findings.$inferSelect | undefined,
+  ) => typeof findings.$inferSelect | undefined
   /** Shared run-scoped Layer-1 DerivedCapabilityVault across all VerifyRpcServer worker sessions. */
   capabilityVaultFor: (runId: string) => DerivedCapabilityVault
 }
@@ -105,8 +151,14 @@ export interface ExecVerifyHost extends ExecCoreServices {
  * Effective proof-receipt mode recorded in `run.effective_config` telemetry: the validated
  * `KOVO_PROOF_RECEIPT` mode, or its normalized raw value when validation rejects it.
  */
-export function effectiveProofReceiptMode(env: Readonly<Record<string, string | undefined>>): string {
-  try { return proofReceiptMode(env) } catch { return (env.KOVO_PROOF_RECEIPT ?? 'strict').trim().toLowerCase() || 'strict' }
+export function effectiveProofReceiptMode(
+  env: Readonly<Record<string, string | undefined>>,
+): string {
+  try {
+    return proofReceiptMode(env)
+  } catch {
+    return (env.KOVO_PROOF_RECEIPT ?? 'strict').trim().toLowerCase() || 'strict'
+  }
 }
 
 export const STATIC_AST_LIVE_TARGET_REJECT_MESSAGE =
@@ -123,13 +175,15 @@ export function buildReplayFindingPatch(
 ): { patch: Partial<Finding>; cleanObserved: string } {
   const staticSpec = spec.kind === 'static_ast_proof' ? spec : null
   const staticCodeLocations: CodeLocation[] | undefined = staticSpec
-    ? [{
-        repo: staticSpec.repo,
-        file: staticSpec.file,
-        startLine: staticSpec.startLine,
-        endLine: staticSpec.endLine,
-        label: staticSpec.sourceToSinkTrace?.slice(0, 180),
-      }]
+    ? [
+        {
+          repo: staticSpec.repo,
+          file: staticSpec.file,
+          startLine: staticSpec.startLine,
+          endLine: staticSpec.endLine,
+          label: staticSpec.sourceToSinkTrace?.slice(0, 180),
+        },
+      ]
     : existingFinding.codeLocations
   const cleanReplayReason = redact(replay.outcome.reason || '', secretsList)
   const cleanObserved = redact(replay.outcome.observed, secretsList)
@@ -137,12 +191,17 @@ export function buildReplayFindingPatch(
   // UX fix: when replay ends inconclusive (e.g. "Replay execution failed: ..."), preserve the
   // finding's vulnerability description (`existingFinding.reason`) under "What happened" and keep
   // the replay failure details in `verification` (and `last_verification_diff`).
-  const cleanReason = finalStatus === 'inconclusive' && existingReason
-    ? existingReason
-    : redact(replay.outcome.reason || replay.outcome.observed || existingFinding.reason, secretsList)
-  const verificationDetail = cleanReplayReason && cleanReplayReason !== cleanObserved
-    ? `${cleanObserved}; ${cleanReplayReason}`
-    : cleanObserved
+  const cleanReason =
+    finalStatus === 'inconclusive' && existingReason
+      ? existingReason
+      : redact(
+          replay.outcome.reason || replay.outcome.observed || existingFinding.reason,
+          secretsList,
+        )
+  const verificationDetail =
+    cleanReplayReason && cleanReplayReason !== cleanObserved
+      ? `${cleanObserved}; ${cleanReplayReason}`
+      : cleanObserved
   const isConfirming = finalStatus === 'confirmed' || finalStatus === 'static_verified'
   const bound = isConfirming
     ? bindConfirmedFindingIdentity(existingFinding, spec, replay, secretsList)
@@ -151,25 +210,27 @@ export function buildReplayFindingPatch(
     status: finalStatus,
     ...(verificationTier !== undefined ? { verificationTier } : {}),
     reason: cleanReason,
-    confidence: isConfirming
-      ? 'high'
-      : finalStatus === 'dismissed'
-        ? 'medium'
-        : 'low',
+    confidence: isConfirming ? 'high' : finalStatus === 'dismissed' ? 'medium' : 'low',
     verification: `${staticSpec ? 'Deterministic offline static_ast_proof' : `Zero-LLM ${spec.kind} ${verificationVerb}`} verdict: ${finalStatus} (controlPassed=${replay.outcome.controlPassed}, observed: ${verificationDetail}).`,
-    ...(bound ? {
-      origin: bound.origin,
-      cwe: bound.cwe,
-      category: bound.category,
-      title: bound.title,
-      severity: bound.severity,
-      ...(bound.cvssScore !== undefined ? { cvssScore: bound.cvssScore } : {}),
-      ...(bound.cvssVector !== undefined ? { cvssVector: bound.cvssVector } : {}),
-      ...(bound.cvssComponents !== undefined ? { cvssComponents: bound.cvssComponents } : {}),
-      ...(bound.fingerprintHash !== undefined ? { fingerprintHash: bound.fingerprintHash } : {}),
-    } : {}),
+    ...(bound
+      ? {
+          origin: bound.origin,
+          cwe: bound.cwe,
+          category: bound.category,
+          title: bound.title,
+          severity: bound.severity,
+          ...(bound.cvssScore !== undefined ? { cvssScore: bound.cvssScore } : {}),
+          ...(bound.cvssVector !== undefined ? { cvssVector: bound.cvssVector } : {}),
+          ...(bound.cvssComponents !== undefined ? { cvssComponents: bound.cvssComponents } : {}),
+          ...(bound.fingerprintHash !== undefined
+            ? { fingerprintHash: bound.fingerprintHash }
+            : {}),
+        }
+      : {}),
     ...(staticSpec ? { runtimeProofGap: staticSpec.runtimeProofGap } : {}),
-    ...(finalStatus === 'needs_review' && replayUnclassifiedConfirmationNote(replay) ? { runtimeProofGap: replayUnclassifiedConfirmationNote(replay) } : {}),
+    ...(finalStatus === 'needs_review' && replayUnclassifiedConfirmationNote(replay)
+      ? { runtimeProofGap: replayUnclassifiedConfirmationNote(replay) }
+      : {}),
     ...(staticCodeLocations?.length ? { codeLocations: staticCodeLocations } : {}),
   }
   return { patch, cleanObserved }
@@ -178,7 +239,10 @@ export function buildReplayFindingPatch(
 export class ExecVerifier extends ExecVerifierReplay {
   private readonly oobCarriersByRun = new Map<string, Map<string, OobCarrierRecord>>()
   /** SL2-01: K4 boundary tiers keyed by run then lower-cased OOB token (host memory only; never worker-writable). */
-  private readonly oobCustodyBoundariesByRun = new Map<string, Map<string, OobReceiptCustodyBoundary>>()
+  private readonly oobCustodyBoundariesByRun = new Map<
+    string,
+    Map<string, OobReceiptCustodyBoundary>
+  >()
   /** DA2-L08 P0-1: claimed OOB promotions awaiting a confirmed finding write (run-scoped; cleared on run delete). */
   private readonly oobPromotionOutbox = new OobPromotionOutbox()
 
@@ -229,7 +293,10 @@ export class ExecVerifier extends ExecVerifierReplay {
       byToken = new Map<string, OobReceiptCustodyBoundary>()
       this.oobCustodyBoundariesByRun.set(runId, byToken)
     }
-    byToken.set(key, Object.freeze({ tier: boundary.tier, probeExchangeId: boundary.probeExchangeId }))
+    byToken.set(
+      key,
+      Object.freeze({ tier: boundary.tier, probeExchangeId: boundary.probeExchangeId }),
+    )
   }
 
   getOobCustodyBoundary(runId: string, token: string): OobReceiptCustodyBoundary | undefined {
@@ -264,27 +331,32 @@ export class ExecVerifier extends ExecVerifierReplay {
       promotions = this.canaryBroker.promoteLate({ runId })
     } catch (error) {
       // promoteLate failed before handing back any claim; still retry the unacked outbox and surface the failure.
-      console.warn(`[oob] promoteLate failed for run ${runId}: ${error instanceof Error ? error.message : String(error)}`)
+      console.warn(
+        `[oob] promoteLate failed for run ${runId}: ${error instanceof Error ? error.message : String(error)}`,
+      )
       promotions = []
     }
     return this.convertOobPromotions(runId, promotions)
   }
 
   convertOobPromotions(runId: string, promotions: ReturnType<CanaryBroker['promoteLate']>): number {
-    return convertOobPromotionsToFindings({
-      storage: this.storage,
-      approvedOriginsSet: run => this.host.approvedOriginsSet(run),
-      getOobCarrier: (oobRunId, token) => this.getOobCarrier(oobRunId, token),
-      getOobCustodyBoundary: (oobRunId, token) => this.getOobCustodyBoundary(oobRunId, token),
-      persistReceiptFinding: (run, input) => this.persistReceiptFinding(run, input),
-      outbox: this.oobPromotionOutbox,
-    }, runId, promotions)
+    return convertOobPromotionsToFindings(
+      {
+        storage: this.storage,
+        approvedOriginsSet: run => this.host.approvedOriginsSet(run),
+        getOobCarrier: (oobRunId, token) => this.getOobCarrier(oobRunId, token),
+        getOobCustodyBoundary: (oobRunId, token) => this.getOobCustodyBoundary(oobRunId, token),
+        persistReceiptFinding: (run, input) => this.persistReceiptFinding(run, input),
+        outbox: this.oobPromotionOutbox,
+      },
+      runId,
+      promotions,
+    )
   }
 
   persistReceiptFinding(run: Run, input: OobReceiptFindingInput): boolean {
     return persistOobReceiptFinding(this.storage, run, input)
   }
-
 
   async verifyReplaySpecJob(job: Active, replaySpecId: string) {
     const run = this.host.check(job)
@@ -300,8 +372,8 @@ export class ExecVerifier extends ExecVerifierReplay {
     const { reposDir } = this.host.projectReposMount(run.projectId)
 
     if (
-      specRow.spec.kind === 'static_ast_proof'
-      && isLiveRuntimeVerificationRun(run, this.backendSupportsVerifyScript())
+      specRow.spec.kind === 'static_ast_proof' &&
+      isLiveRuntimeVerificationRun(run, this.backendSupportsVerifyScript())
     ) {
       const current = this.host.check(job)
       const { verificationTier: _staleTier, ...priorFinding } = findingRow.finding
@@ -310,9 +382,13 @@ export class ExecVerifier extends ExecVerifierReplay {
         status: 'dismissed',
         confidence: 'low',
         reason: STATIC_AST_LIVE_TARGET_REJECT_MESSAGE,
-        verification: 'Dismissed: static_ast_proof is disallowed as a standalone finding on live-target runtime verification runs.',
+        verification:
+          'Dismissed: static_ast_proof is disallowed as a standalone finding on live-target runtime verification runs.',
       }
-      this.demoteFindingToNonConfirmed(current, findingRow.id, { verificationTier: null, finding: updatedFinding })
+      this.demoteFindingToNonConfirmed(current, findingRow.id, {
+        verificationTier: null,
+        finding: updatedFinding,
+      })
       this.host.completeWorker(
         job.assignment,
         current,
@@ -332,7 +408,11 @@ export class ExecVerifier extends ExecVerifierReplay {
         specRow.spec,
         'Zero-LLM non-destructive PoE verification',
       )
-      const approval = await this.host.waitForTier3Approval(job, { ...gateReq, secrets }, job.controller.signal)
+      const approval = await this.host.waitForTier3Approval(
+        job,
+        { ...gateReq, secrets },
+        job.controller.signal,
+      )
       if (!approval.approved) {
         const current = this.host.check(job)
         const updatedFinding: Finding = {
@@ -343,80 +423,158 @@ export class ExecVerifier extends ExecVerifierReplay {
             : `Tier 3 approval for ${specRow.spec.kind} verification was denied or expired.`,
           confidence: 'low',
         }
-        this.storage.upsertChainFinding(current, findingRow.assetId, updatedFinding, specRow.id, specRow.sourceOrigins)
+        this.storage.upsertChainFinding(
+          current,
+          findingRow.assetId,
+          updatedFinding,
+          specRow.id,
+          specRow.sourceOrigins,
+        )
         this.restoreSupersededDependents(current, findingRow.id)
-        this.host.completeWorker(job.assignment, current, 'Inconclusive: Tier 3 approval denied.', [], undefined, secrets)
+        this.host.completeWorker(
+          job.assignment,
+          current,
+          'Inconclusive: Tier 3 approval denied.',
+          [],
+          undefined,
+          secrets,
+        )
         return
       }
     }
 
     const verifyParams = {
       ...this.baseReplayRunnerParams(
-        specRow.spec, run.id, job.assignment.id, grant, job.controller.signal, reposDir,
+        specRow.spec,
+        run.id,
+        job.assignment.id,
+        grant,
+        job.controller.signal,
+        reposDir,
         createExchangeRecorder(this.storage, () => run, job.assignment.id, currentSecrets, {
           trackResources: true,
-          markCoverage: (r, o, m, p) => this.host.markEndpointCoverage(r, o, m, p, `replay:${specRow.spec.kind}`),
+          markCoverage: (r, o, m, p) =>
+            this.host.markEndpointCoverage(r, o, m, p, `replay:${specRow.spec.kind}`),
         }),
       ),
-      envelopeTrust: findingRow.provenance === 'floor' ? 'host_persisted' as const : 'untrusted' as const,
+      envelopeTrust:
+        findingRow.provenance === 'floor' ? ('host_persisted' as const) : ('untrusted' as const),
     }
     const result = await verifyReplaySpec(verifyParams)
     this.host.markReplaySpecCoverage(run, specRow.spec, `replay:${specRow.spec.kind}`)
     if (result.receipt && !result.receipt.verification.confirmed) {
       // Receipt rejection telemetry (strict mode vetoes confirmation; shadow mode is advisory).
       try {
-        this.storage.event(run.id, 'proof_receipt.shadow_reject',
-          `ProofReceipt did not substantiate spec ${specRow.id}: ${result.receipt.verification.reason}`.slice(0, 400), {
+        this.storage.event(
+          run.id,
+          'proof_receipt.shadow_reject',
+          `ProofReceipt did not substantiate spec ${specRow.id}: ${result.receipt.verification.reason}`.slice(
+            0,
+            400,
+          ),
+          {
             replaySpecId: specRow.id,
             vulnClass: result.receipt.receipt.vulnClass,
             rule: result.receipt.verification.rule,
             mode: result.receipt.mode,
-          })
-      } catch { /* store closed */ }
+          },
+        )
+      } catch {
+        /* store closed */
+      }
     }
 
     const current = this.host.check(job)
     let phaseFeedback: InlineVerifyFeedback | undefined
-    this.storage.transaction(() => {
-      // Strict Tier Separation (Invariant #4): static_ast_proof NEVER promotes to 'confirmed' / 'runtime_confirmed'
-      const { isStaticAst, finalStatus, verificationTier } = deriveReplayOutcomeStatus(specRow.spec, result)
-      const secretsList = currentSecrets()
-      const receipt = addReplayReceiptArtifact(this.storage, 
-        current, job.assignment, `${isStaticAst ? 'Deterministic Static AST' : 'Zero-LLM replay'} · ${specRow.spec.title}`,
-        specRow, specRow.spec, finalStatus, verificationTier, result, secretsList,
-        { tag: 'replay:' + specRow.id, sourceOrigins: specRow.sourceOrigins },
-      )
-      const { patch, cleanObserved } = buildReplayFindingPatch(
-        specRow.spec, result, findingRow.finding, finalStatus, verificationTier, 'replay', secretsList,
-      )
-      // The patch re-binds the replay's tier (absent when the verdict carries none); a prior tier never carries over.
-      const { verificationTier: _priorTier, ...priorFinding } = findingRow.finding
-      const updatedFinding: Finding = {
-        ...priorFinding,
-        ...patch,
-        evidenceIds: [...new Set([...findingRow.finding.evidenceIds, receipt.id])],
-        exchangeIds: [...new Set([...(findingRow.finding.exchangeIds ?? []), ...result.exchangeIds])],
-        scopeRevision: current.scopeRevision,
-      }
-      const builtFeedback = buildInlineVerifyFeedback(
-        specRow.spec, result, Math.max(1, specRow.attemptCount), maxInlineVerifyRetries, secretsList,
-      )
-      const { verificationTier: _droppedTier, ...feedbackRest } = builtFeedback
-      phaseFeedback = { ...feedbackRest, verdict: finalStatus as InlineVerifyFeedback['verdict'], ...(verificationTier ? { verificationTier } : {}) }
-      this.host.recordSpecVerification(
-        current.id, specRow.id, phaseFeedback, `phase3 ${specRow.spec.kind} attempt ${specRow.attemptCount} returned ${finalStatus}`,
-      )
-      if (finalStatus === 'confirmed' || finalStatus === 'static_verified') {
-        this.persistReplayConfirmation(
-          current, job.assignment, findingRow, specRow.spec, specRow.id, specRow.sourceOrigins, updatedFinding, result, finalStatus,
+    this.storage.transaction(
+      () => {
+        // Strict Tier Separation (Invariant #4): static_ast_proof NEVER promotes to 'confirmed' / 'runtime_confirmed'
+        const { isStaticAst, finalStatus, verificationTier } = deriveReplayOutcomeStatus(
+          specRow.spec,
+          result,
         )
-      } else {
-        this.demoteFindingToNonConfirmed(current, findingRow.id, { verificationTier: null, finding: updatedFinding })
-      }
-      this.host.completeWorker(
-        job.assignment, current, `Replay verdict: ${finalStatus} (${cleanObserved.slice(0, 160)})`, [receipt.id], undefined, secretsList,
-      )
-    }, { behavior: 'immediate' })
+        const secretsList = currentSecrets()
+        const receipt = addReplayReceiptArtifact(
+          this.storage,
+          current,
+          job.assignment,
+          `${isStaticAst ? 'Deterministic Static AST' : 'Zero-LLM replay'} · ${specRow.spec.title}`,
+          specRow,
+          specRow.spec,
+          finalStatus,
+          verificationTier,
+          result,
+          secretsList,
+          { tag: 'replay:' + specRow.id, sourceOrigins: specRow.sourceOrigins },
+        )
+        const { patch, cleanObserved } = buildReplayFindingPatch(
+          specRow.spec,
+          result,
+          findingRow.finding,
+          finalStatus,
+          verificationTier,
+          'replay',
+          secretsList,
+        )
+        // The patch re-binds the replay's tier (absent when the verdict carries none); a prior tier never carries over.
+        const { verificationTier: _priorTier, ...priorFinding } = findingRow.finding
+        const updatedFinding: Finding = {
+          ...priorFinding,
+          ...patch,
+          evidenceIds: [...new Set([...findingRow.finding.evidenceIds, receipt.id])],
+          exchangeIds: [
+            ...new Set([...(findingRow.finding.exchangeIds ?? []), ...result.exchangeIds]),
+          ],
+          scopeRevision: current.scopeRevision,
+        }
+        const builtFeedback = buildInlineVerifyFeedback(
+          specRow.spec,
+          result,
+          Math.max(1, specRow.attemptCount),
+          maxInlineVerifyRetries,
+          secretsList,
+        )
+        const { verificationTier: _droppedTier, ...feedbackRest } = builtFeedback
+        phaseFeedback = {
+          ...feedbackRest,
+          verdict: finalStatus as InlineVerifyFeedback['verdict'],
+          ...(verificationTier ? { verificationTier } : {}),
+        }
+        this.host.recordSpecVerification(
+          current.id,
+          specRow.id,
+          phaseFeedback,
+          `phase3 ${specRow.spec.kind} attempt ${specRow.attemptCount} returned ${finalStatus}`,
+        )
+        if (finalStatus === 'confirmed' || finalStatus === 'static_verified') {
+          this.persistReplayConfirmation(
+            current,
+            job.assignment,
+            findingRow,
+            specRow.spec,
+            specRow.id,
+            specRow.sourceOrigins,
+            updatedFinding,
+            result,
+            finalStatus,
+          )
+        } else {
+          this.demoteFindingToNonConfirmed(current, findingRow.id, {
+            verificationTier: null,
+            finding: updatedFinding,
+          })
+        }
+        this.host.completeWorker(
+          job.assignment,
+          current,
+          `Replay verdict: ${finalStatus} (${cleanObserved.slice(0, 160)})`,
+          [receipt.id],
+          undefined,
+          secretsList,
+        )
+      },
+      { behavior: 'immediate' },
+    )
     const refreshed = findFindingRow(this.storage, current.id, findingRow.id)
     if (refreshed) {
       this.host.postVerificationVerdict(current, {
@@ -439,48 +597,97 @@ export class ExecVerifier extends ExecVerifierReplay {
       this.host.completeWorker(job.assignment, run, 'Host is no longer in run inventory.', [])
       return
     }
-    const { analysis } = assessmentAssignments(this.storage.workerList(run.id), asset.id, run.goalRevision)
+    const { analysis } = assessmentAssignments(
+      this.storage.workerList(run.id),
+      asset.id,
+      run.goalRevision,
+    )
     const ready = analysis?.status === 'complete' ? analysis : undefined
-    const selected: readonly AssessmentCheckId[] = run.reviewPlan?.status === 'ready' ? run.reviewPlan.checks : responseCheckIds
+    const selected: readonly AssessmentCheckId[] =
+      run.reviewPlan?.status === 'ready' ? run.reviewPlan.checks : responseCheckIds
     const responseChecks = selected.filter(id => id !== 'access-policy') as ResponseCheckId[]
     const includesAccess = selected.includes('access-policy')
 
-    const response: ReviewInput | undefined = responseChecks.length ? (() => {
-      const stored = ready ? this.storage.assignmentObservation(ready.id) : undefined
-      const record = stored ? JSON.parse(this.storage.artifact(run.id, stored.id).content) as Capture : undefined
-      const origins = ready && record?.observation ? [...new Set([record.observation.origin, record.observation.finalOrigin, ...this.storage.brokerOrigins(ready)])] : []
-      const authorized = origins.every(origin => this.host.permitted(run, origin))
-      const observation = authorized ? record?.observation : null
-      const note = authorized ? record?.note : 'The saved observation includes a host outside the current approval.'
-      if (authorized) for (const origin of origins) job.origins.add(origin)
-      return { artifactId: authorized ? stored?.id : undefined, reviews: responseReview(observation, note, responseChecks) }
-    })() : undefined
+    const response: ReviewInput | undefined = responseChecks.length
+      ? (() => {
+          const stored = ready ? this.storage.assignmentObservation(ready.id) : undefined
+          const record = stored
+            ? (JSON.parse(this.storage.artifact(run.id, stored.id).content) as Capture)
+            : undefined
+          const origins =
+            ready && record?.observation
+              ? [
+                  ...new Set([
+                    record.observation.origin,
+                    record.observation.finalOrigin,
+                    ...this.storage.brokerOrigins(ready),
+                  ]),
+                ]
+              : []
+          const authorized = origins.every(origin => this.host.permitted(run, origin))
+          const observation = authorized ? record?.observation : null
+          const note = authorized
+            ? record?.note
+            : 'The saved observation includes a host outside the current approval.'
+          if (authorized) for (const origin of origins) job.origins.add(origin)
+          return {
+            artifactId: authorized ? stored?.id : undefined,
+            reviews: responseReview(observation, note, responseChecks),
+          }
+        })()
+      : undefined
 
-    const access: ReviewInput | undefined = includesAccess ? (() => {
-      const stored = ready ? this.storage.assignmentEvidence(ready.id, 'access-policy') : undefined
-      const record = stored ? JSON.parse(this.storage.artifact(run.id, stored.id).content) as {
-        origin: string; snapshot: AccessPolicySnapshot | null
-      } : undefined
-      const snapshot = record?.origin === asset.origin && record.snapshot?.origin === asset.origin ? record.snapshot : undefined
-      return { artifactId: record?.origin === asset.origin ? stored?.id : undefined, reviews: accessPolicyReviews(snapshot), policy: snapshot }
-    })() : undefined
+    const access: ReviewInput | undefined = includesAccess
+      ? (() => {
+          const stored = ready
+            ? this.storage.assignmentEvidence(ready.id, 'access-policy')
+            : undefined
+          const record = stored
+            ? (JSON.parse(this.storage.artifact(run.id, stored.id).content) as {
+                origin: string
+                snapshot: AccessPolicySnapshot | null
+              })
+            : undefined
+          const snapshot =
+            record?.origin === asset.origin && record.snapshot?.origin === asset.origin
+              ? record.snapshot
+              : undefined
+          return {
+            artifactId: record?.origin === asset.origin ? stored?.id : undefined,
+            reviews: accessPolicyReviews(snapshot),
+            policy: snapshot,
+          }
+        })()
+      : undefined
 
     const inputs = [response, access].filter((i): i is ReviewInput => i !== undefined)
-    const responseComparisons = response?.reviews.flatMap(r => r.comparison ? [r.comparison] : []) ?? []
-    const accessComparisons = access?.reviews.flatMap(r => r.comparison ? [r.comparison] : []) ?? []
+    const responseComparisons =
+      response?.reviews.flatMap(r => (r.comparison ? [r.comparison] : [])) ?? []
+    const accessComparisons =
+      access?.reviews.flatMap(r => (r.comparison ? [r.comparison] : [])) ?? []
     const comparisons = [...responseComparisons, ...accessComparisons]
     const payload = { response: responseComparisons, access: access?.policy ?? null }
     const { reposDir } = this.host.projectReposMount(run.projectId)
-    const result = comparisons.length ? await this.backend.run({
-      assignmentId: job.assignment.id,
-      files: [{ name: 'verification-input.json', content: JSON.stringify(payload) }],
-      command: verificationCommand,
-      outputs: ['verification.json'],
-    }, job.controller.signal, reposDir ? { reposDir, runId: run.id } : { runId: run.id }) : undefined
+    const result = comparisons.length
+      ? await this.backend.run(
+          {
+            assignmentId: job.assignment.id,
+            files: [{ name: 'verification-input.json', content: JSON.stringify(payload) }],
+            command: verificationCommand,
+            outputs: ['verification.json'],
+          },
+          job.controller.signal,
+          reposDir ? { reposDir, runId: run.id } : { runId: run.id },
+        )
+      : undefined
 
-    const outcomes = readComparisons(result?.exitCode === 0 ? result.outputs['verification.json'] : undefined, comparisons)
+    const outcomes = readComparisons(
+      result?.exitCode === 0 ? result.outputs['verification.json'] : undefined,
+      comparisons,
+    )
     const verified = inputs.flatMap(({ artifactId, reviews }) =>
-      reviews.map(review => ({ artifactId, review, coverage: checkCoverage(review, outcomes) })))
+      reviews.map(review => ({ artifactId, review, coverage: checkCoverage(review, outcomes) })),
+    )
     const checks = verified.map(item => item.coverage)
     const current = this.host.check(job)
     const assessed = checks.filter(check => check.status === 'met' || check.status === 'gap').length
@@ -489,38 +696,79 @@ export class ExecVerifier extends ExecVerifierReplay {
       ? `${assessed} checks verified · ${gaps === 1 ? '1 gap' : gaps + ' gaps'}`
       : 'Inconclusive: ' + (checks[0]?.reason ?? 'No checks evaluated.')
 
-    this.storage.transaction(() => {
-      const title = includesAccess ? (responseChecks.length ? 'Evidence verification' : 'Access policy verification') : 'Response policy verification'
-      const ev = this.storage.addArtifact(current, job.assignment, 'verification', title,
-        JSON.stringify({
-          origin: asset.origin,
-          inputEvidence: inputs.flatMap(i => i.artifactId ? [i.artifactId] : []),
-          checks,
-          comparisons,
-          accessRecord: access?.artifactId,
-          command: result ? verificationCommand : undefined,
-          exitStatus: result?.exitCode,
-          interpreter: result ? 'just-bash 3.6.1' : undefined,
-        }, null, 2), 'verification')
-      for (const { artifactId, review, coverage } of verified) {
-        const links = artifactId ? [artifactId, ev.id] : [ev.id]
-        const earlier = this.baselineFinding(current, asset, review)
-        if (coverage.status === 'gap') this.saveBaselineFinding(current, asset, review, 'needs_review', coverage.reason, links, earlier?.id)
-        else if (coverage.status === 'inconclusive' && (earlier || review.rule.id === 'hsts')) {
-          this.saveBaselineFinding(current, asset, review, 'inconclusive', coverage.reason, links, earlier?.id)
-        } else if (earlier) this.saveBaselineFinding(current, asset, review, 'dismissed', coverage.reason, links, earlier.id)
-      }
-      this.host.completeWorker(job.assignment, current, outcome, [ev.id], checks)
-    }, { behavior: 'immediate' })
+    this.storage.transaction(
+      () => {
+        const title = includesAccess
+          ? responseChecks.length
+            ? 'Evidence verification'
+            : 'Access policy verification'
+          : 'Response policy verification'
+        const ev = this.storage.addArtifact(
+          current,
+          job.assignment,
+          'verification',
+          title,
+          JSON.stringify(
+            {
+              origin: asset.origin,
+              inputEvidence: inputs.flatMap(i => (i.artifactId ? [i.artifactId] : [])),
+              checks,
+              comparisons,
+              accessRecord: access?.artifactId,
+              command: result ? verificationCommand : undefined,
+              exitStatus: result?.exitCode,
+              interpreter: result ? 'just-bash 3.6.1' : undefined,
+            },
+            null,
+            2,
+          ),
+          'verification',
+        )
+        for (const { artifactId, review, coverage } of verified) {
+          const links = artifactId ? [artifactId, ev.id] : [ev.id]
+          const earlier = this.baselineFinding(current, asset, review)
+          if (coverage.status === 'gap')
+            this.saveBaselineFinding(
+              current,
+              asset,
+              review,
+              'needs_review',
+              coverage.reason,
+              links,
+              earlier?.id,
+            )
+          else if (coverage.status === 'inconclusive' && (earlier || review.rule.id === 'hsts')) {
+            this.saveBaselineFinding(
+              current,
+              asset,
+              review,
+              'inconclusive',
+              coverage.reason,
+              links,
+              earlier?.id,
+            )
+          } else if (earlier)
+            this.saveBaselineFinding(
+              current,
+              asset,
+              review,
+              'dismissed',
+              coverage.reason,
+              links,
+              earlier.id,
+            )
+        }
+        this.host.completeWorker(job.assignment, current, outcome, [ev.id], checks)
+      },
+      { behavior: 'immediate' },
+    )
   }
-
 
   // --- Shared Helpers ---
 
   baselineFinding(run: Run, asset: Candidate, review: EvidenceReview) {
     return selectBaselineFindingRow(this.storage, run, asset, review)
   }
-
 
   saveBaselineFinding(
     run: Run,
@@ -531,7 +779,15 @@ export class ExecVerifier extends ExecVerifierReplay {
     evidenceIds: string[],
     existingId?: string,
   ) {
-    return upsertBaselineFinding(this.storage, run, asset, review, status, reason, evidenceIds, existingId)
+    return upsertBaselineFinding(
+      this.storage,
+      run,
+      asset,
+      review,
+      status,
+      reason,
+      evidenceIds,
+      existingId,
+    )
   }
-
 }

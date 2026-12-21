@@ -1,7 +1,7 @@
 /**
  * Host OOB host-arms + Tier-B escalator for `CodingProveHost` OOB rounds (C94 M3, `layer: verify`, host-only).
  *
- *   - Missing inert control: when the kernel rejects `oob_missing_inert_control`, the host mints an inert twin on the
+ *   - Missing inert control: when the kernel rejects `oob_control_missing`, the host mints an inert twin on the
  *     run broker and replays the probe exchange with ONLY the live carrier value swapped for it (same persona, route
  *     and slot), then re-settles. A stored (create -> trigger) probe replays its recorded `afterRead` trigger hops after
  *     the swapped create, so the control runs its own trigger; the kernel requires the control to finish before the
@@ -20,7 +20,7 @@
  */
 import { isPrivateOrInternalHost } from '../../boundary/transport/canary-broker-listeners.ts'
 import { decodeURIComponentSafe } from '../../core/dedup/dedupe.ts'
-import type { OobAddressClass } from '../../kernel/oracles/oob-custody.ts'
+import type { OobAddressClass } from '../../kernel/support/oob-custody-trigger.ts'
 import type { HostExchangeFact } from '../../host-fact-log.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import { escalateOobArms } from './auto-armer/families/oob.ts'
@@ -315,7 +315,7 @@ async function retriggerAsPrincipalB(
     port.onCounter(
       `${STORED_SINK_COUNTER}.${next.kind === 'rejected' ? `rejected.${next.reasonCode}` : 'confirmed'}`,
     )
-    // The untouched kernel's verdict over the re-sequenced round (a clean twin's `oob_no_hit` included).
+    // The causal kernel's verdict over the re-sequenced round (a clean twin's `oob_no_connection_hit` included).
     return next
   }
   return rejected
@@ -330,7 +330,7 @@ export async function attestOobRoundWithHostArms(
   port: OobHostArmPort,
 ): Promise<ProveOobRoundAttestation> {
   let out = await port.attest()
-  if (out.kind === 'rejected' && out.reasonCode === 'oob_missing_inert_control') {
+  if (out.kind === 'rejected' && out.reasonCode === 'oob_control_missing') {
     if (await brokerInertControl(port, RECORDED_TRIGGER)) out = await port.attest()
   }
   if (out.kind === 'rejected') out = await retriggerAsPrincipalB(port, out)

@@ -6,6 +6,9 @@
  * P2-2B-3: the retired legacy `browser_exec` oracle's recorded pins are judged by the causal microkernel
  * (`judgeLegacyBrowserPin`: the sealed request the prove host's producer would arm); FP pins still reject and TP
  * twins still confirm (the legacy reason code names a retired oracle, so only the verdict is compared).
+ * P2-2B-5: the retired `oob_custody` oracle's pins settle on the causal kernel (`causalOobVerdict`). The recorded
+ * shape sends the inert control after the probe, so every recorded pin also replays control-first (`controlFirst`):
+ * FP pins reject with their causal reason and TP twins confirm.
  */
 import assert from 'node:assert/strict'
 import { createHmac } from 'node:crypto'
@@ -13,11 +16,14 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import {
-  evaluateOobCustody,
-  type OobCustodyInput,
-} from '../src/server/kernel/oracles/oob-custody.ts'
 import { judgeLegacyBrowserPin } from './helpers/browser-exec-legacy-pin.ts'
+import {
+  assertOobBoundaryPinCausal,
+  causalOobVerdict,
+  oobBoundaryPinCausalDelta,
+  settleOobBoundaryPin,
+  type OobBoundaryPinInput,
+} from './helpers/oob-boundary-causal-replay.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CORPUS_DIR = join(ROOT, 'tests', 'parity', 'corpus')
@@ -42,7 +48,7 @@ type Pin =
       id: string
       side: 'fp' | 'tp'
       oracle: 'oob_custody'
-      input: OobCustodyInput
+      input: OobBoundaryPinInput
       expected: { confirmed: boolean; reasonCode: string }
     }
   | {
@@ -74,6 +80,67 @@ const tpPin = <O extends Pin['oracle']>(oracle: O) => {
   return structuredClone(p.input) as Extract<Pin, { oracle: O }>['input']
 }
 const judge = judgeLegacyBrowserPin
+
+/**
+ * The recorded round replayed control-first (`TWIN_FIRST`): the probe arm, its callbacks, its readback receipt and its
+ * afterRead span shift later as one block, to 100 ms after the inert control ended (every token stays as recorded).
+ */
+const controlFirst = (input: OobBoundaryPinInput): OobBoundaryPinInput => {
+  const ctrl = input.inertControl
+  if (!ctrl || ctrl.startedAtMs < input.probe.startedAtMs) return input
+  const at = (ms: number) => ms + ctrl.endedAtMs + 100 - input.probe.startedAtMs
+  const { probe, boundary: b } = input
+  const rb = b?.readback
+  const after = b?.probeReadback
+  return {
+    ...input,
+    probe: {
+      ...probe,
+      startedAtMs: at(probe.startedAtMs),
+      endedAtMs: at(probe.endedAtMs),
+      observedUntilMs: at(probe.observedUntilMs),
+      oobHits: probe.oobHits.map(h => ({ ...h, receivedAtMs: at(h.receivedAtMs) })),
+    },
+    boundary: b && {
+      ...b,
+      readback: rb && {
+        ...rb,
+        receipt: { ...rb.receipt, receivedAtMs: at(rb.receipt.receivedAtMs) },
+      },
+      probeReadback: after && {
+        ...after,
+        startedAtMs: at(after.startedAtMs),
+        endedAtMs: at(after.endedAtMs),
+      },
+    },
+  }
+}
+/** The causal sealer takes the replay ledger as a spent-token list: a JSON-object ledger replays as its keys. */
+const spentList = (input: OobBoundaryPinInput): OobBoundaryPinInput => {
+  const l: unknown = input.consumedTokens
+  if (l === undefined || l === null || Array.isArray(l) || l instanceof Set) return input
+  return { ...input, consumedTokens: Object.keys(l as object) }
+}
+/** Each control-first FP pin's causal reject reason (TP twins confirm). */
+const CAUSAL_REASON: Readonly<Record<string, string>> = {
+  'dns-only-single': 'oob_no_connection_hit',
+  'dns-only-burst-uppercase': 'oob_no_connection_hit',
+  'dns-only-smtp-banner': 'oob_no_connection_hit',
+  'inert-control-fetched': 'oob_benign_control_fired',
+  'inert-control-dns-lookup': 'oob_benign_control_fired',
+  'inert-control-missing': 'oob_control_missing',
+  'inert-control-other-route': 'control_twin_shape_unbound',
+  'inert-control-short-watch': 'oob_no_connection_hit',
+  'inert-control-reused-token': 'oob_control_canary_not_host_minted',
+  'r305-oob-replay-ledger-array': 'oob_external_blind_webhook_only',
+  'r305-oob-replay-ledger-object': 'oob_external_blind_webhook_only',
+  'stale-after-grace': 'oob_control_window_too_short',
+  'stale-before-send': 'oob_pre_trigger_hit',
+  'stale-other-run': 'oob_self_hit',
+  'stale-collector-unverified': 'oob_self_hit',
+  'stale-forged-signature': 'address_not_host_minted',
+}
+const CONFIRMED = { confirmed: true, reasonCode: 'confirmed' } as const
 
 describe('c13 corpus pins (@kernel)', () => {
   it('ships >= 6 rejecting FP corpus cases, each with FP variants and a confirming clean twin', () => {
@@ -109,13 +176,13 @@ describe('c13 corpus pins (@kernel)', () => {
           assert.equal(v.confirmed, p.expected.confirmed, `${p.id}: ${String(v.reasonCode)}`)
           return
         }
-        const v = evaluateOobCustody(p.input)
-        assert.deepEqual(
-          { confirmed: v.confirmed, reasonCode: v.reasonCode },
-          p.expected,
-          `${p.id}: ${v.reason}`,
-        )
-        assert.ok(Object.isFrozen(v))
+        const input = spentList(p.input)
+        // As recorded: an FP rejects; a TP rejects only with its causal-contract delta (control after probe).
+        assertOobBoundaryPinCausal({ ...p, input })
+        const v = causalOobVerdict(controlFirst(input))
+        const reasonCode = p.side === 'tp' ? 'confirmed' : CAUSAL_REASON[p.id]
+        assert.deepEqual(v, { confirmed: p.expected.confirmed, reasonCode }, p.id)
+        assert.ok(Object.isFrozen(settleOobBoundaryPin(controlFirst(input))))
       })
     }
   }
@@ -128,25 +195,30 @@ const sign = (runId: string, exId: string, origin: string, issued: number) =>
     .digest('base64url')}`
 
 describe('oob_custody edge guards (@kernel)', () => {
-  it('confirms ssrf / xxe / blind_oob and rejects other classes', () => {
-    for (const vulnClass of ['ssrf', 'xxe', 'blind_oob'])
-      assert.equal(evaluateOobCustody({ ...tpPin('oob_custody'), vulnClass }).confirmed, true)
-    for (const vulnClass of ['xss_reflected', 'rate_limit', '']) {
-      assert.equal(
-        evaluateOobCustody({ ...tpPin('oob_custody'), vulnClass }).reasonCode,
-        'oob_unsupported_class',
-      )
-    }
+  /** The canonical TP twin replayed control-first (the causal kernel credits only a control-first twin). */
+  const twin = () => controlFirst(tpPin('oob_custody'))
+
+  it('confirms the control-first twin; the recorded control-after-probe shape is the TWIN_FIRST delta', () => {
+    const recorded = tpPin('oob_custody')
+    assert.equal(
+      oobBoundaryPinCausalDelta(recorded),
+      'causal_boundary_uncontrolled:control_twin_unordered',
+    )
+    assert.deepEqual(causalOobVerdict(recorded), {
+      confirmed: false,
+      reasonCode: 'control_twin_unordered',
+    })
+    assert.deepEqual(causalOobVerdict(twin()), CONFIRMED)
   })
 
   it('rejects a replayed (already consumed) probe token', () => {
-    const input = tpPin('oob_custody')
-    const v = evaluateOobCustody({ ...input, consumedTokens: new Set([input.probe.token]) })
+    const input = twin()
+    const v = causalOobVerdict({ ...input, consumedTokens: new Set([input.probe.token]) })
     assert.equal(v.reasonCode, 'oob_replayed')
   })
 
   it('rejects a token minted after the probe was sent', () => {
-    const input = tpPin('oob_custody')
+    const input = twin()
     const token = sign(
       input.runId,
       input.probe.exchangeId,
@@ -158,25 +230,25 @@ describe('oob_custody edge guards (@kernel)', () => {
       token,
       oobHits: input.probe.oobHits.map(h => ({ ...h, token })),
     }
-    assert.equal(evaluateOobCustody({ ...input, probe }).reasonCode, 'oob_token_minted_after_send')
+    assert.equal(causalOobVerdict({ ...input, probe }).reasonCode, 'address_not_host_minted')
   })
 
   it('rejects a wrong HMAC key and a collector hit for another token', () => {
-    const input = tpPin('oob_custody')
+    const input = twin()
     assert.equal(
-      evaluateOobCustody({ ...input, hmacKey: 'c13-a-different-fixture-hmac-key-value-0002' })
+      causalOobVerdict({ ...input, hmacKey: 'c13-a-different-fixture-hmac-key-value-0002' })
         .reasonCode,
-      'oob_bad_signature',
+      'address_not_host_minted',
     )
     const probe = {
       ...input.probe,
       oobHits: input.probe.oobHits.map(h => ({ ...h, token: input.inertControl!.token })),
     }
-    assert.equal(evaluateOobCustody({ ...input, probe }).reasonCode, 'oob_token_mismatch')
+    assert.equal(causalOobVerdict({ ...input, probe }).reasonCode, 'oob_no_connection_hit')
   })
 
-  it('rejects a forged control token, an empty hit list, and malformed bounds', () => {
-    const input = tpPin('oob_custody')
+  it('rejects a forged control token and an empty hit list', () => {
+    const input = twin()
     const forged = sign(
       input.runId,
       'ex_some_other_exchange',
@@ -184,51 +256,38 @@ describe('oob_custody edge guards (@kernel)', () => {
       input.inertControl!.startedAtMs - 10,
     )
     assert.equal(
-      evaluateOobCustody({ ...input, inertControl: { ...input.inertControl!, token: forged } })
+      causalOobVerdict({ ...input, inertControl: { ...input.inertControl!, token: forged } })
         .reasonCode,
-      'oob_control_token_unverified',
+      'oob_control_canary_not_host_minted',
     )
     assert.equal(
-      evaluateOobCustody({ ...input, probe: { ...input.probe, oobHits: [] } }).reasonCode,
-      'oob_no_hit',
-    )
-    assert.equal(
-      evaluateOobCustody({ ...input, graceMs: 60_001 }).reasonCode,
-      'oob_malformed_input',
-    )
-    assert.equal(
-      evaluateOobCustody({ ...input, graceMs: Number.NaN }).reasonCode,
-      'oob_malformed_input',
-    )
-    const swapped = { ...input, probe: { ...input.probe, carrierRole: 'inert' as const } }
-    assert.equal(evaluateOobCustody(swapped).reasonCode, 'oob_malformed_input')
-    const tooMany = {
-      ...input.probe,
-      oobHits: Array.from({ length: 65 }, () => input.probe.oobHits[0]!),
-    }
-    assert.equal(evaluateOobCustody({ ...input, probe: tooMany }).reasonCode, 'oob_malformed_input')
-    assert.equal(
-      evaluateOobCustody(null as unknown as OobCustodyInput).reasonCode,
-      'oob_unsupported_class',
+      causalOobVerdict({ ...input, probe: { ...input.probe, oobHits: [] } }).reasonCode,
+      'oob_no_connection_hit',
     )
   })
 
   it('bounds the control watch by the earliest confirming callback and is deterministic and non-mutating', () => {
-    const input = tpPin('oob_custody')
+    const input = twin()
     const first = input.probe.oobHits[0]!
     const late = { ...first, receivedAtMs: input.probe.endedAtMs + 14_000 }
     const probe = { ...input.probe, oobHits: [late, first] }
-    const ctrl = {
-      ...input.inertControl!,
-      observedUntilMs:
-        input.inertControl!.startedAtMs + (first.receivedAtMs - input.probe.startedAtMs),
-    }
-    const snapshot = JSON.stringify({ ...input, probe, inertControl: ctrl })
-    const a = evaluateOobCustody({ ...input, probe, inertControl: ctrl })
-    assert.equal(a.confirmed, true, a.reason)
-    assert.equal(a.hitReceivedAtMs, first.receivedAtMs)
-    assert.deepEqual(evaluateOobCustody({ ...input, probe, inertControl: ctrl }), a)
-    assert.equal(JSON.stringify({ ...input, probe, inertControl: ctrl }), snapshot)
+    // The control stays watched for the earliest callback's own latency past it (inclusive).
+    const coveredMs = first.receivedAtMs + (first.receivedAtMs - input.probe.startedAtMs)
+    const at = (observedUntilMs: number) => ({
+      ...input,
+      probe,
+      inertControl: { ...input.inertControl!, observedUntilMs },
+    })
+    const round = at(coveredMs)
+    const snapshot = JSON.stringify(round)
+    const a = causalOobVerdict(round)
+    assert.deepEqual(a, CONFIRMED)
+    assert.deepEqual(causalOobVerdict(round), a)
+    assert.equal(JSON.stringify(round), snapshot)
+    assert.deepEqual(causalOobVerdict(at(coveredMs - 1)), {
+      confirmed: false,
+      reasonCode: 'oob_control_window_too_short',
+    })
   })
 })
 

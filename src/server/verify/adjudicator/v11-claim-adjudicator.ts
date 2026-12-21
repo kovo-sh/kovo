@@ -15,12 +15,8 @@ import type {
   IntraTenantRbacVerdict, TenancyCanaryInput,
   TenancyCanaryVerdict,
 } from '../../kernel/index.ts'
-import type {
-  NonAuthzSnapshotRequest, NonAuthzSnapshotTap, NonAuthzSnapshotVerdict,
-} from '../inline/non-authz-dispatch.ts'
 import {
   captureCausalProofSnapshot, captureHeaderContractSnapshot, captureIntraTenantRbacSnapshot,
-  captureOobCustodySnapshot,
   captureTenancyCanarySnapshot, saveKernelInputSnapshot,
   type KernelInputSnapshotV1, type KisCaptureMeta, type KisPersona, type KisStoreLike,
 } from '../replay/kernel-input-snapshot.ts'
@@ -96,24 +92,12 @@ export function persistV11Kis(
   }
 }
 
-/**
- * C94 M6: one non-authz kernel evaluation -> its family's key-safe capsule (`oob_custody`, the one recorded family;
- * widening `NonAuthzSnapshotRequest` is a compile error here until the new family has a capsule).
- */
-function captureNonAuthzSnapshot(
-  req: NonAuthzSnapshotRequest, v: NonAuthzSnapshotVerdict, meta: KisCaptureMeta,
-): KernelInputSnapshotV1 {
-  const oob: Extract<NonAuthzSnapshotRequest, { readonly family: 'oob_custody' }> = req
-  return captureOobCustodySnapshot(oob.input, v, meta)
-}
-
 /** Observer callbacks of `evaluateLiveTenancyOrRbac` (structurally identical to its `onRbacKernel` / `onTenancyCanaryEvaluated`). */
 export interface LiveKernelKisTaps {
   readonly onRbacKernel: (i: IntraTenantRbacInput, v: IntraTenantRbacVerdict) => void
   readonly onTenancyCanaryEvaluated: (
     i: TenancyCanaryInput, v: TenancyCanaryVerdict, b: SealedHostBindingLedger, c: RunGrantIsolationCustody,
   ) => void
-  readonly onNonAuthzEvaluated: NonAuthzSnapshotTap
   readonly onHeaderContractEvaluated: (i: HeaderContractInput, v: HeaderContractVerdict) => void
   readonly onCausalProofEvaluated: (r: CausalProofRequest, v: CausalProofFacadeResult) => void
   readonly onScenarioOracleEvaluated: (e: KisScenarioEvaluation) => void
@@ -136,7 +120,6 @@ export function liveKernelKisTaps(
     onRbacKernel: (i, v) => tap('intra_tenant_rbac_bfla', (opId, ps) => captureIntraTenantRbacSnapshot(i, v, { opId, personas: ps })),
     onTenancyCanaryEvaluated: (i, v, bindingLedger, runGrantCustody) =>
       tap('tenancy_canary', (opId, ps) => captureTenancyCanarySnapshot(i, v, { opId, personas: ps, bindingLedger, runGrantCustody })),
-    onNonAuthzEvaluated: (req, v) => tap(req.family, (opId, ps) => captureNonAuthzSnapshot(req, v, { opId, personas: ps })),
     onHeaderContractEvaluated: (i, v) =>
       tap('header_contract', (opId, ps) => captureHeaderContractSnapshot(i, v, { opId, personas: ps })),
     onCausalProofEvaluated: (r, v) => tap('causal_authz', (opId, ps) => captureCausalProofSnapshot(r, v, { opId, personas: ps })),

@@ -215,7 +215,10 @@ describe(
       it(`${mode}: the clean twin (canary never resolved) rejects`, async () => {
         const out = await prove({ ...call, script: script() }, 'clean')
         assert.equal(out.confirmed, false, 'clean twin must never confirm')
-        assert.equal(out.reasonCode, 'oob_no_hit', why(out))
+        // The clean XML parser answers the inert control's entity outside a served envelope, so the causal control
+        // gate fails closed before the leaf (`control_twin_unserved`); the clean blind fetcher is silent.
+        const silent = mode === 'xxe' ? 'control_twin_unserved' : 'oob_no_connection_hit'
+        assert.equal(out.reasonCode, silent, why(out))
       })
     }
   },

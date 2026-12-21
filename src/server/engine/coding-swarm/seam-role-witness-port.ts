@@ -151,7 +151,6 @@ export function seamKernelSnapshotPort(
     kind: 'bound',
     onRbacKernel: taps.onRbacKernel,
     onTenancyCanaryEvaluated: taps.onTenancyCanaryEvaluated,
-    onNonAuthzEvaluated: taps.onNonAuthzEvaluated,
     onHeaderContractEvaluated: taps.onHeaderContractEvaluated,
     onCausalProofEvaluated: taps.onCausalProofEvaluated,
     onScenarioOracleEvaluated: taps.onScenarioOracleEvaluated,

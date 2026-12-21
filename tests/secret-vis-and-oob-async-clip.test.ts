@@ -9,6 +9,8 @@
  *    which rejected a probe whose asynchronous callback arrived after that gap. The watch now extends to the probe's
  *    earliest HTTP(S) callback latency, but never past the control's real custody watch. Pre-probe and in-watch
  *    sentinel receipts, inert-control callbacks and callbacks past the grace window are still rejected.
+ *    P2-2B-5: the causal microkernel settles every round on the listener watch the producer closes on the probe
+ *    token's broker custody; a run-shared IMDS receipt inside that watch never confirms (`oob_imds_control_overlap`).
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -20,13 +22,14 @@ import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { redactWithCrossPersonaWitness } from '../src/server/boundary/transport/broker-cross-persona-witness.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import { evaluateOobCustody } from '../src/server/kernel/oracles/oob-custody.ts'
 import { redact } from '../src/server/redact.ts'
 import {
   assembleOobCustodyFromTrace,
   type HostOobCarrierCustody,
   type HostOobCollectorCustody,
 } from '../src/server/verify/coding-prove/support/oob-custody-assembly.ts'
+import type { OobCustodyInput } from '../src/server/verify/coding-prove/support/oob-round-input.ts'
+import { causalOobVerdict } from './helpers/oob-boundary-causal-replay.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'
 
@@ -184,6 +187,18 @@ interface OobScenario {
   readonly graceMs?: number
 }
 
+/**
+ * The round settled on the causal microkernel. As in the host producer, the listener watch closes on the probe token's
+ * broker custody, never on the inert control's host-clipped Tier-B watch.
+ */
+function causalRound(input: OobCustodyInput) {
+  const ctrl = input.inertControl
+  return causalOobVerdict({
+    ...input,
+    inertControl: ctrl ? { ...ctrl, observedUntilMs: input.probe.observedUntilMs } : ctrl,
+  })
+}
+
 /** Control sent at t0 (10ms), probe at t0+100 (10ms); collector custody closes at settle (t0+20s). */
 function runOob(s: OobScenario) {
   const t0 = Date.now() - 60_000
@@ -254,11 +269,11 @@ function runOob(s: OobScenario) {
   const assembled = assembleOobCustodyFromTrace('ssrf', log.orderedExchanges(), collector, RUN)
   if (assembled.request.family !== 'oob_custody') assert.fail('expected an oob_custody request')
   const input = assembled.request.input
-  return { input, verdict: evaluateOobCustody(input), t0, probeAt, settle }
+  return { input, verdict: causalRound(input), t0, probeAt, settle }
 }
 
 describe('async OOB callback vs the Tier-B control watch', () => {
-  it('an async webhook (callback and sentinel after the pre-probe gap) confirms on the IMDS tier', () => {
+  it('an async webhook (callback and sentinel after the pre-probe gap) extends the control watch', () => {
     const { input, verdict, t0 } = runOob({
       probeHits: [
         { protocol: 'dns', atMs: 1_990 },
@@ -268,8 +283,9 @@ describe('async OOB callback vs the Tier-B control watch', () => {
     })
     // Watch = earliest HTTP(S) callback latency (the DNS lookup does not shorten it), never the full settle window.
     assert.equal(input.inertControl?.observedUntilMs, t0 + 2_000)
-    assert.equal(verdict.reasonCode, 'confirmed')
-    assert.equal(verdict.boundaryTier, 'internal_imds_boundary')
+    // Causal delta: the sentinel receipt lands inside the listener watch the control-first twin shares.
+    assert.equal(verdict.confirmed, false)
+    assert.equal(verdict.reasonCode, 'oob_imds_control_overlap')
   })
 
   it('a fast callback inside the pre-probe gap keeps the pre-probe watch', () => {
@@ -278,7 +294,8 @@ describe('async OOB callback vs the Tier-B control watch', () => {
       sentinelReceiptAtMs: 45,
     })
     assert.equal(input.inertControl?.observedUntilMs, probeAt - 1)
-    assert.equal(verdict.reasonCode, 'confirmed')
+    assert.equal(verdict.confirmed, false)
+    assert.equal(verdict.reasonCode, 'oob_imds_control_overlap')
   })
 
   it('fails closed: a sentinel receipt inside the extended control watch is ambiguous', () => {
@@ -305,7 +322,7 @@ describe('async OOB callback vs the Tier-B control watch', () => {
       controlHitAtMs: 9_000,
     })
     assert.equal(verdict.confirmed, false)
-    assert.equal(verdict.reasonCode, 'oob_inert_control_fetched')
+    assert.equal(verdict.reasonCode, 'oob_benign_control_fired')
   })
 
   it('fails closed: a callback past the probe grace window stays out of window', () => {
@@ -316,7 +333,7 @@ describe('async OOB callback vs the Tier-B control watch', () => {
     })
     assert.equal(input.inertControl?.observedUntilMs, t0 + 6_000)
     assert.equal(verdict.confirmed, false)
-    assert.equal(verdict.reasonCode, 'oob_out_of_window')
+    assert.equal(verdict.reasonCode, 'oob_imds_control_overlap')
   })
 
   it('the extension never exceeds the control real custody watch', () => {

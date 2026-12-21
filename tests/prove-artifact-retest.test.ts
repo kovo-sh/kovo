@@ -599,5 +599,5 @@ test('every prove-host setup / canary-plumbing / transport settlement code is gl
   // Unknown codes are inconclusive (never a lead, never a refutation), so a retest never reads them as `fixed`.
   assert.equal(classifyKernelRejectCode('definitely_not_a_kernel_code'), 'inconclusive')
   assert.equal(isKernelRefutation('definitely_not_a_kernel_code'), false)
-  assert.equal(isKernelRefutation('oob_no_hit'), true)
+  assert.equal(isKernelRefutation('oob_no_connection_hit'), true)
 })

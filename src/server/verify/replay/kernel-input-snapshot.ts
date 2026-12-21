@@ -8,7 +8,6 @@
  *
  * Diagnostic data only: snapshots never feed a finding, receipt, or verdict.
  */
-import type { OobCustodyInput } from '../../kernel/oracles/oob-custody.ts'
 import type { BrowserCrossOriginReadWitness, BrowserNavCarrier, HeaderContractInput, HeaderContractVerdict } from '../../kernel/index.ts'
 import type { HostVerifiedExchangeWitness } from '../../kernel/support/host-exchange-witness.ts'
 import type { WireHeadersLike, WitnessedWireExchange } from '../../kernel/wire-leaves.ts'
@@ -27,9 +26,6 @@ import {
   decodeKisPlantedRow, encodeKisPlantedRow, KIS_PLANTED_ROW_CUSTODY_TAG, liveMintPlantedRowSlot,
   type KisPlantedRowFields,
 } from './kis-planted-row-codec.ts'
-import {
-  isKisOobCustodyCapsule, oobCapsuleCanaryValues, sealOobCustodyMacCustody, type KisOobCustodyInput,
-} from './kis-oob-custody-capsule.ts'
 import { mintRecordDrawOf } from '../../kernel/support/formatted-canary-custody.ts'
 import { decodeKisMintCustody, encodeKisMintDraw, type KisMintCustodyFields } from './kis-mint-custody-codec.ts'
 import { KIS_SNAPSHOT_JSON_CEILING } from '../../run-safety-budgets.ts'
@@ -61,7 +57,7 @@ export {
   headerMapToLines, hydrateFlowCanaryInput, hydrateIntraTenantRbacInput, hydrateTenancyCanaryInput,
 } from './kernel-input-snapshot-hydrator.ts'
 export {
-  hydrateCausalProofInput, hydrateHeaderContractInput, hydrateOobCustodyInput, kernelFamilyOf,
+  hydrateCausalProofInput, hydrateHeaderContractInput, kernelFamilyOf,
   type KisKernelFamily,
 } from './kis-capsule-hydrate.ts'
 
@@ -195,7 +191,7 @@ export interface KisSnapshotEnvelope<V extends number = typeof KIS_SCHEMA_VERSIO
 }
 /** Exchange-fact families (flow / tenancy / RBAC): the kernel input is hydrated from `facts` + `claims`. */
 export interface KisExchangeSnapshotV1 extends KisSnapshotEnvelope {
-  readonly headerContract?: never; readonly oobCustody?: never; readonly causal?: never
+  readonly headerContract?: never; readonly causal?: never
 }
 /** Plain host witness of a persisted wire exchange (the symbol brand + seal never survive JSON; hydrate re-mints both). */
 export interface KisWireWitness {
@@ -230,15 +226,7 @@ export type KisHeaderContractInput =
  */
 export interface KisHeaderContractSnapshotV1 extends KisSnapshotEnvelope {
   readonly headerContract: KisHeaderContractInput
-  readonly oobCustody?: never; readonly causal?: never
-}
-/**
- * C94 M6 `oob_custody` (`ssrf` / `xxe` / `blind_oob`; persisted `oracle: 'oob_custody'`, discriminated by `oobCustody`):
- * the exact kernel input with `hmacKey` replaced by per-token MAC verdicts (`kis-oob-custody-capsule.ts`; no key at rest).
- */
-export interface KisOobCustodySnapshotV1 extends KisSnapshotEnvelope {
-  readonly oobCustody: KisOobCustodyInput
-  readonly headerContract?: never; readonly causal?: never
+  readonly causal?: never
 }
 /**
  * C95-S1E `causal_authz` (`schemaVersion: 3`, discriminated by `causal`): the exact `kernel.evaluateCausalProof` request of
@@ -246,11 +234,11 @@ export interface KisOobCustodySnapshotV1 extends KisSnapshotEnvelope {
  */
 export interface KisCausalSnapshotV3 extends KisSnapshotEnvelope<typeof KIS_CAUSAL_SCHEMA_VERSION> {
   readonly causal: KisCausalProofInput
-  readonly headerContract?: never; readonly oobCustody?: never
+  readonly headerContract?: never
 }
 /** Every persisted capsule family (`schemaVersion: 1`, plus the `schemaVersion: 3` causal capsule). */
 export type KernelInputSnapshotV1 = KisScenarioSnapshotV1 | NoScenario<
-  KisExchangeSnapshotV1 | KisHeaderContractSnapshotV1 | KisOobCustodySnapshotV1 | KisCausalSnapshotV3>
+  KisExchangeSnapshotV1 | KisHeaderContractSnapshotV1 | KisCausalSnapshotV3>
 /** C103-W0-D: every non-scenario family carries no `scenario` capsule (`kis-extended-capsules.ts`). */
 type NoScenario<T> = T extends unknown ? T & { readonly scenario?: never } : never
 export interface KisCaptureMeta {
@@ -399,31 +387,6 @@ export function captureIntraTenantRbacSnapshot(
   })
 }
 
-/** A relayed non-authz kernel verdict (`dispatchNonAuthzCustody` outcome or the family's own evaluator). */
-export interface KisNonAuthzVerdict { readonly confirmed: boolean; readonly reasonCode: string; readonly reason: string }
-
-/** One `oob_custody` kernel evaluation: the exact input sealed key-safe (MAC verdicts, never `hmacKey`) + its verdict. */
-export function captureOobCustodySnapshot(
-  input: OobCustodyInput, verdict: KisNonAuthzVerdict, meta: KisCaptureMeta = {},
-): KisOobCustodySnapshotV1 {
-  const reasonCode = verdict.confirmed ? null : verdict.reasonCode
-  const oobCustody = sealOobCustodyMacCustody(input)
-  const canaries = oobCapsuleCanaryValues(oobCustody).map((value): KisCanary => ({
-    value, purpose: 'oob_custody_token', ownerPersona: 'host', ownerTenant: null, mintedInExchangeId: null, mintedSeq: null,
-  }))
-  return {
-    schemaVersion: KIS_SCHEMA_VERSION, oracle: 'oob_custody', opId: meta.opId ?? null, outcome: outcomeOf(verdict.confirmed),
-    reasonCode, failedStage: meta.failedStage ?? null, facts: [], personas: [...(meta.personas ?? [])],
-    claims: {
-      probe: input.probe?.exchangeId ?? '', controls: input.inertControl ? [input.inertControl.exchangeId] : [],
-      anonControls: [], transcript: null,
-    },
-    canaries, policyPremise: null,
-    verdict: { confirmed: verdict.confirmed, reasonCode, rejectedBy: reasonCode, reason: verdict.reason },
-    oobCustody,
-  }
-}
-
 /** One `kernel.evaluateCausalProof` evaluation (the exact settled request) + its verdict, as a `schemaVersion: 3` capsule. */
 export function captureCausalProofSnapshot(
   request: KisCausalProofInput, result: CausalProofFacadeResult, meta: KisCaptureMeta = {},
@@ -550,9 +513,8 @@ function validatedCapsule(raw: unknown): KernelInputSnapshotV1 | null {
     // Host witnesses are re-minted on hydrate: a capsule carrying one that cannot be is refused, never replayed unbranded.
     if (!headerContractRemintable(v.headerContract)) return null
   }
-  // An `oob_custody` capsule carries its key-safe input (MAC verdicts, never key bytes) and only it may.
-  const oobCustody = v.oracle === 'oob_custody'
-  if (oobCustody !== isKisOobCustodyCapsule(v.oobCustody) || (!oobCustody && v.oobCustody !== undefined)) return null
+  // P2-2B-5: the legacy `oob_custody` capsule family is retired (OOB rounds replay as causal capsules only).
+  if (v.oobCustody !== undefined) return null
   if (!scenarioCapsuleParses(v)) return null
   // DJ-GFT S3: a recorded tenant hierarchy decodes strictly (canonical sorted pairs) or the capsule is refused.
   if (decodeKisTenantHierarchy(v.claims).kind === 'malformed') return null

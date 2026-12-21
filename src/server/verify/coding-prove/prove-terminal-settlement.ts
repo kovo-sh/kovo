@@ -27,7 +27,6 @@ import { oracleModeContractsOf } from './prove-oracle-routing.ts'
 import {
   credentialFingerprintOf,
   kernelVulnClassOf,
-  nonAuthzKernelTap,
   type ProveHostCore,
 } from './prove-host-core.ts'
 import {
@@ -80,7 +79,6 @@ function oobHostArmPort(
         ...{ mints: state.oobMints, recordedRefs: state.exchanges.map(e => e.exchangeId) },
         readbackRefs: state.exchanges.filter(e => e.roleTag === 'afterRead').map(e => e.exchangeId),
         drain,
-        onKernelEvaluated: nonAuthzKernelTap(core),
         causalCore: core,
         hostOrder: id => roundHostOrder(state, id),
         onCounter: core.onCounter,

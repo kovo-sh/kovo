@@ -4,7 +4,8 @@
  *
  *   (a) `kovo.mint('oobCanary')` substitutes to a REAL loopback broker callback URL; a vulnerable 127.0.0.1 target that
  *       fetches it (and echoes the per-token readback secret) confirms `oob_custody` with the host-recorded OOB event
- *       cited on the receipt, while a clean twin that never fetches and a blind fetcher both reject (0 FP).
+ *       cited on the receipt, while a clean twin that never fetches, a probe-first twin (TWIN_FIRST) and a blind
+ *       fetcher (the pinned P2-2B-5 Tier-B recall gap) all reject.
  *   (b) a `single_hop` round with `setup` + `probe` + trailing `control` targets the probe exchange, and auxiliary tags
  *       never ride the transcript's default `probe` arm.
  *   (c) `timeout 120 kovo-run --help` (and stacked `env` / `timeout -k`) parses as the host builtin.
@@ -12,7 +13,7 @@
  *   (e) an `oob_custody` round that never calls `kovo.mint('oobCanary')` rejects `oob_missing_live_mint` + usage.
  *   (f) a compiled two-step `ctx.prove.oob` create -> trigger round (per-arm `{{created.id}}` continuation, independent
  *       live + inert carriers) confirms on a vulnerable target, rejects on a silent clean twin (0 FP), and a missing
- *       inert carrier rejects `oob_missing_inert_control` with the assembly-eligibility diagnostic.
+ *       inert carrier rejects `oob_control_missing` with the assembly-eligibility diagnostic.
  */
 import { SECRET_READBACK_REPLY } from '../src/server/boundary/transport/canary-broker-readback-reply.ts'
 import assert from 'node:assert/strict'
@@ -307,32 +308,23 @@ describe('(a) real host OOB custody for kovo.mint("oobCanary")', () => {
     assert.ok(event?.delivered, 'the cited OOB event is the host-recorded broker callback')
   })
 
-  it('T1: probe before bare control drains the trailing watch and confirms with host event IDs', async () => {
-    const { outcome, factLog } = await proveOob(
+  it('T1: probe before bare control rejects control_twin_unordered with control-first advice (TWIN_FIRST)', async () => {
+    // P2-2B-5: the causal kernel credits only a control-first twin; a probe-first round is never a confirmation.
+    const { outcome } = await proveOob(
       'oob-trailing-vuln',
       'delayed',
       undefined,
       PROBE_FIRST_SCRIPT,
     )
-    assert.equal(outcome.confirmed, true, `${outcome.reasonCode}: ${outcome.hint ?? ''}`)
-    const round = (outcome.receipt?.['round2'] ?? outcome.receipt?.['round1']) as Record<
-      string,
-      unknown
-    >
-    const ids = round['oobEventIds'] as string[]
-    assert.equal(ids.length, 1)
-    assert.ok(factLog.listOobEvents().some(e => e.id === ids[0] && e.delivered))
+    assert.equal(outcome.confirmed, false)
+    assert.equal(outcome.reasonCode, 'control_twin_unordered')
+    assert.match(outcome.hint ?? '', /control BEFORE the probe/)
   })
 
   it('T2: delayed inert-token prefetch still rejects after the full control watch (0 FP)', async () => {
-    const { outcome, factLog } = await proveOob(
-      'oob-trailing-prefetch',
-      'prefetch',
-      undefined,
-      PROBE_FIRST_SCRIPT,
-    )
+    const { outcome, factLog } = await proveOob('oob-trailing-prefetch', 'prefetch')
     assert.equal(outcome.confirmed, false)
-    assert.equal(outcome.reasonCode, 'oob_inert_control_fetched')
+    assert.equal(outcome.reasonCode, 'oob_benign_control_fired')
     assert.equal(factLog.listOobEvents().length, 0)
   })
 
@@ -344,7 +336,7 @@ describe('(a) real host OOB custody for kovo.mint("oobCanary")', () => {
       PROBE_FIRST_SCRIPT,
     )
     assert.equal(outcome.confirmed, false)
-    assert.equal(outcome.reasonCode, 'oob_no_hit')
+    assert.equal(outcome.reasonCode, 'control_twin_unordered')
     assert.equal(factLog.listOobEvents().length, 0)
   })
 
@@ -359,23 +351,17 @@ describe('(a) real host OOB custody for kovo.mint("oobCanary")', () => {
     assert.equal(outcome.confirmed, true, `${outcome.reasonCode}: ${outcome.hint ?? ''}`)
   })
 
-  it('T5: a recorded probe latency beyond the drain budget reports exact watch and ordering advice', async () => {
-    // A measured transport clock offset models a slow probe without a multi-second target sleep.
+  it('T5: a probe whose recorded clock precedes its control-first twin rejects oob_control_unordered (0 FP)', async () => {
+    // A measured transport clock offset backdates the probe past its control: the causal leaf refuses a reversed twin.
     const { outcome, factLog } = await proveOob(
       'oob-long-probe',
       'vulnerable',
       undefined,
-      PROBE_FIRST_SCRIPT,
+      OOB_SCRIPT,
       PROVE_OOB_DRAIN_MS + 150,
     )
     assert.equal(outcome.confirmed, false)
-    assert.equal(outcome.reasonCode, 'oob_control_window_too_short')
-    const hint = outcome.hint ?? ''
-    const watch = /controlWatchMs=(\d+)/.exec(hint)
-    const latency = /probeLatencyMs=(\d+)/.exec(hint)
-    assert.ok(watch && latency, hint)
-    assert.ok(Number(watch[1]) < Number(latency[1]))
-    assert.match(hint, /control BEFORE the probe/)
+    assert.equal(outcome.reasonCode, 'oob_control_unordered')
     assert.equal(factLog.listOobEvents().length, 0)
   })
 
@@ -408,11 +394,11 @@ describe('(a) real host OOB custody for kovo.mint("oobCanary")', () => {
   it('T7: the identical two-step flow on a silent clean twin rejects (0 FP)', async () => {
     const { outcome, factLog } = await proveOob('oob-two-step-clean', 'clean', 150, twoStepScript())
     assert.equal(outcome.confirmed, false)
-    assert.equal(outcome.reasonCode, 'oob_no_hit')
+    assert.equal(outcome.reasonCode, 'oob_no_connection_hit')
     assert.equal(factLog.listOobEvents().length, 0)
   })
 
-  it('T8: a two-step callback with no inert carrier sent rejects oob_missing_inert_control + arm hint', async () => {
+  it('T8: a two-step callback with no inert carrier sent rejects oob_control_missing + arm hint', async () => {
     const script = `
       const live = kovo.mint('oobCanary')
       kovo.mint('oobCanary', { carrier: 'inert' })
@@ -429,7 +415,7 @@ describe('(a) real host OOB custody for kovo.mint("oobCanary")', () => {
       script,
     )
     assert.equal(outcome.confirmed, false)
-    assert.equal(outcome.reasonCode, 'oob_missing_inert_control')
+    assert.equal(outcome.reasonCode, 'oob_control_missing')
     const hint = outcome.hint ?? ''
     assert.match(hint, /minted but never sent in a recorded request/)
     assert.match(hint, /create -> trigger flow run the control arm's create/)
@@ -440,17 +426,20 @@ describe('(a) real host OOB custody for kovo.mint("oobCanary")', () => {
   it('a clean twin that never fetches rejects (0 FP) and records no OOB event', async () => {
     const { outcome, factLog } = await proveOob('oob-clean', 'clean', 150)
     assert.equal(outcome.confirmed, false)
-    assert.equal(outcome.reasonCode, 'oob_no_hit')
+    assert.equal(outcome.reasonCode, 'oob_no_connection_hit')
     assert.equal(factLog.listOobEvents().length, 0)
   })
 
-  it('a blind fetcher (callback, no readback echo) confirms only via the host Tier-B escalation', async () => {
+  it('a blind fetcher (callback, no readback echo) rejects: P2-2B-5 Tier-B recall gap (no confirmation, no event)', async () => {
+    // The causal tier credits a Tier-B sentinel only outside the control-first watch, which a live twin never yields;
+    // flip back to a confirmation once the causal tier admits probe-exclusive sentinels on a control-first twin.
     const { outcome, factLog } = await proveOob('oob-blind', 'blind')
-    assert.equal(outcome.confirmed, true, `${outcome.reasonCode}: ${outcome.hint ?? ''}`)
-    const events = factLog.listOobEvents()
-    assert.ok(events.length >= 1)
-    for (const e of events)
-      assert.match(JSON.stringify(e), /"tier":"internal_(redirect|imds)_boundary"/)
+    assert.equal(outcome.confirmed, false)
+    assert.match(
+      outcome.reasonCode ?? '',
+      /^(oob_imds_control_overlap|oob_internal_control_overlap|oob_external_blind_webhook_only)$/,
+    )
+    assert.equal(factLog.listOobEvents().length, 0)
   })
 
   it('an oob_custody round without kovo.mint("oobCanary") rejects oob_missing_live_mint with mint usage', async () => {

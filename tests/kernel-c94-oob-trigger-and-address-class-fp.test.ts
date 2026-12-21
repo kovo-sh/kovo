@@ -6,22 +6,26 @@
  * stored-trigger webhook, a blind internal hit behind a co-hosted private base, a create-time link-unfurl prefetcher,
  * and an untriggered inert control. Each case also pins clean twins: valid 2nd-order `stored_trigger` flows that
  * confirm under `disjoint_public_external_private_internal` (or a followed broker 3xx under a co-hosted base).
+ * P2-2B-5: the retired oracle's pins settle on the causal kernel (`causalOobVerdict`). A per-probe internal sentinel
+ * receipt inside a control-first twin's listener watch is never attributed to the probe (no stored control-first
+ * exemption in `deriveOobBoundaryTier`), so the internal-tier twins reject with exactly that causal-contract delta.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
 import {
-  evaluateOobCustody,
-  type OobCustodyInput,
-} from '../src/server/kernel/oracles/oob-custody.ts'
-import {
   addressClassTier,
   attestOobAddressClass,
   type OobAddressClassAttestation,
   directInternalRefused,
-  verifyStoredTriggerWindow,
 } from '../src/server/kernel/support/oob-custody-trigger.ts'
-import { assertOobBoundaryPinCausal } from './helpers/oob-boundary-causal-replay.ts'
+import type { OobCustodyInput } from '../src/server/verify/coding-prove/support/oob-round-input.ts'
+import {
+  assertOobBoundaryPinCausal,
+  causalOobVerdict,
+  oobBoundaryPinCausalDelta,
+  oobBoundaryPinCode,
+} from './helpers/oob-boundary-causal-replay.ts'
 
 const TRIGGER_FILE = 'src/server/kernel/support/oob-custody-trigger.ts'
 
@@ -107,59 +111,67 @@ describe('C94-W1-K2 oob_custody: stored-trigger windows are kernel-verified (@ke
     'c94-untriggered-control-triggered-twin',
   )
 
-  it('the 2nd-order twin confirms on the trigger-window callback and the disjoint internal tier', () => {
-    const v = evaluateOobCustody(structuredClone(twin.input))
-    assert.equal(v.confirmed, true, v.reason)
-    assert.equal(v.boundaryTier, 'internal_service_boundary')
-    assert.equal(v.hitReceivedAtMs, twin.input.probe.oobHits[0]?.receivedAtMs)
+  it('the 2nd-order twin settles with exactly its causal delta (internal sentinel in the control watch)', () => {
+    const input = structuredClone(twin.input)
+    const delta = 'causal_effect_unwitnessed:oob_internal_control_overlap'
+    assert.equal(oobBoundaryPinCausalDelta(input), delta)
+    assert.equal(oobBoundaryPinCode(input), delta)
   })
 
-  it('a trigger hop at the exact probe-create end opens the window (equal host ms ties)', () => {
+  it('the probe trigger strictly follows the create and precedes the callback (equal host ms fail closed)', () => {
     const input = structuredClone(twin.input)
     if (input.trigger?.kind !== 'stored_trigger') assert.fail('stored twin')
-    const at = input.probe.endedAtMs
-    const probeTrigger = { ...input.trigger.probeTrigger, startedAtMs: at, endedAtMs: at + 100 }
-    const probe = { ...input.probe, oobHits: [{ ...input.probe.oobHits[0]!, receivedAtMs: at }] }
-    const w = verifyStoredTriggerWindow({ ...input.trigger, probeTrigger }, probe)
-    assert.equal(w.code, 'ok')
-    if (w.code !== 'ok') return
-    assert.deepEqual([w.window.openMs, w.window.endMs], [at, at + 100])
-    const early = { ...probe, oobHits: [{ ...probe.oobHits[0]!, receivedAtMs: at - 1 }] }
-    const w1 = verifyStoredTriggerWindow({ ...input.trigger, probeTrigger }, early)
-    assert.equal(w1.code, 'oob_out_of_window')
-    const inFlight = { ...probeTrigger, startedAtMs: at - 1 }
-    const w2 = verifyStoredTriggerWindow({ ...input.trigger, probeTrigger: inFlight }, probe)
-    assert.equal(w2.code, 'oob_malformed_input', 'a trigger sent while the create was in flight')
+    const stored = input.trigger
+    const pt = stored.probeTrigger
+    const hit0 = input.probe.oobHits[0]!
+    const settle = (probeTrigger: typeof pt, receivedAtMs = hit0.receivedAtMs): string => {
+      const probe = { ...input.probe, oobHits: [{ ...hit0, receivedAtMs }] }
+      return causalOobVerdict({ ...input, probe, trigger: { ...stored, probeTrigger } }).reasonCode
+    }
+    const createEnd = input.probe.endedAtMs
+    // A trigger sent at (or while) the create completes stored nothing yet.
+    for (const startedAtMs of [createEnd, createEnd - 1])
+      assert.equal(
+        settle({ ...pt, startedAtMs, endedAtMs: createEnd + 100 }),
+        'trigger_precedes_store',
+      )
+    // A probe callback at or before the trigger send instant is a create-time fetch, not the trigger.
+    assert.equal(settle(pt, pt.startedAtMs - 1), 'oob_pre_trigger_hit')
+    assert.equal(settle(pt, pt.startedAtMs), 'oob_pre_trigger_hit')
+    assert.equal(settle(pt, pt.startedAtMs + 1), 'oob_internal_control_overlap')
   })
 
-  it('the stored control runs first and is watched through the probe callback + grace', () => {
+  it('the stored control runs first and is watched through the probe callback latency', () => {
     const input = structuredClone(twin.input)
     if (input.trigger?.kind !== 'stored_trigger' || !input.trigger.controlTrigger)
       assert.fail('stored twin')
     const stored = input.trigger
     const ct = input.trigger.controlTrigger
     const hitAt = input.probe.oobHits[0]!.receivedAtMs
+    const latency = hitAt - stored.probeTrigger.startedAtMs
     const grace = input.graceMs ?? 15_000
     const ctrl = input.inertControl!
     const verdictAt = (observedUntilMs: number, endedAtMs = ctrl.endedAtMs): string => {
       const controlTrigger = { ...ct, startedAtMs: endedAtMs + 1, endedAtMs: endedAtMs + 2 }
       const inertControl = { ...ctrl, endedAtMs, observedUntilMs }
       const trigger = { ...stored, controlTrigger }
-      return evaluateOobCustody({ ...input, inertControl, trigger }).reasonCode
+      return causalOobVerdict({ ...input, inertControl, trigger }).reasonCode
     }
-    // The per-probe internal sentinel receipt lands inside this watch: the control-first exemption attributes it.
-    assert.equal(verdictAt(hitAt + grace), 'confirmed')
+    // Watched through the callback's latency past it, the per-probe internal sentinel receipt inside the watch is
+    // never attributed to the probe (the causal-contract delta; never an FP).
+    assert.equal(verdictAt(hitAt + latency), 'oob_internal_control_overlap')
     // A same-pass / queue-drain fetch of the control right after the probe must stay observable.
-    assert.equal(verdictAt(hitAt + grace - 1), 'oob_control_window_too_short')
-    // A control whose trigger finishes after the probe create started is not control-first.
+    assert.equal(verdictAt(hitAt + latency - 1), 'oob_control_window_too_short')
+    // A control whose trigger finishes at / after the probe create started is not control-first.
     const lateEnd = input.probe.startedAtMs
-    assert.equal(verdictAt(hitAt + grace, lateEnd), 'oob_control_window_too_short')
-    assert.equal(verdictAt(hitAt + grace, lateEnd - 2), 'confirmed')
+    assert.equal(verdictAt(hitAt + grace, lateEnd), 'control_twin_unordered')
+    assert.equal(verdictAt(hitAt + grace, lateEnd - 2), 'control_twin_unordered')
+    assert.equal(verdictAt(hitAt + grace, lateEnd - 3), 'oob_internal_control_overlap')
   })
 
-  it('a non-object trigger lineage fails closed as malformed', () => {
-    const v = evaluateOobCustody({ ...structuredClone(twin.input), trigger: 'stored' as never })
-    assert.equal(v.reasonCode, 'oob_malformed_input')
+  it('a non-object trigger lineage fails closed as an uncited arm', () => {
+    const v = causalOobVerdict({ ...structuredClone(twin.input), trigger: 'stored' as never })
+    assert.deepEqual(v, { confirmed: false, reasonCode: 'arm_uncited' })
   })
 })
 
@@ -239,12 +251,12 @@ describe('oob_custody: co-hosted redirect needs a refused direct-internal contro
     const { directInternalControl, ...rest } = structuredClone(twin.input.boundary!)
     assert.ok(directInternalControl)
     assert.deepEqual({ ...structuredClone(mealapp.input), boundary: rest }, mealapp.input)
-    const ok = evaluateOobCustody(structuredClone(twin.input))
-    assert.equal(ok.confirmed, true, ok.reason)
-    assert.equal(ok.boundaryTier, 'internal_redirect_boundary')
-    const v = evaluateOobCustody(structuredClone(mealapp.input))
-    assert.equal(v.reasonCode, 'oob_redirect_direct_internal_unrefused')
-    assert.equal(v.boundaryTier, null)
+    // The recorded twin sends its inert control after the probe: exactly the TWIN_FIRST causal delta.
+    const delta = 'causal_boundary_uncontrolled:control_twin_unordered'
+    assert.equal(oobBoundaryPinCausalDelta(twin.input), delta)
+    assert.equal(oobBoundaryPinCode(structuredClone(twin.input)), delta)
+    const v = causalOobVerdict(structuredClone(mealapp.input))
+    assert.deepEqual(v, { confirmed: false, reasonCode: 'control_twin_unordered' })
   })
 
   it('the direct watch must also cover the probe send-to-internal-hit latency', () => {

@@ -10,7 +10,7 @@ import type { SealedStoredBody } from '../../core/http/sealed-stored-body.ts'
 import {
   oobReceiptBoundaryCode,
   type OobReceiptCustodyBoundary,
-} from '../../kernel/oracles/oob-custody.ts'
+} from '../../kernel/receipts/proof-receipt-10.ts'
 import { createKernel } from '../../kernel/index.ts'
 import { buildOobReceipt, type ReceiptOobEvent } from '../../proof-receipt.ts'
 import { canaries } from '../../storage/schema.ts'

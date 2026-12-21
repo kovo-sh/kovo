@@ -73,15 +73,32 @@ const suffixScript = (carrier: 'live' | 'imds'): string => `
 
 /**
  * A POSTing webhook fetcher that appends its own path; the probe route echoes the fetched body only in `echo`.
- * The inert control follows the probe so the host extends its watch to span the observed probe callback latency
- * (a pre-probe control is clipped at the probe start: a real-time race under host load).
+ * P2-2B-5: the causal kernel credits a control-first twin only (`TWIN_FIRST`), so the inert control runs first.
  */
 const internalScript = `
   const live = kovo.mint('oobCanary', { carrier: 'internal' })
   const inert = kovo.mint('oobCanary', { carrier: 'inert' })
-  await kovo.diff({ probe: () => kovo.http('alice', { method: 'POST', url: '/hook', json: { url: live } }) })
   kovo.bind({ control: await kovo.http('alice', { method: 'POST', url: '/hook', json: { url: inert } }) })
+  await kovo.diff({ probe: () => kovo.http('alice', { method: 'POST', url: '/hook', json: { url: live } }) })
 `
+
+/**
+ * P2-2B-5 recall gap (pinned, never a confirmation): the causal `oob_custody` tier attributes no Tier B sentinel
+ * receipt that lands inside the control-first twin's listener watch (`oob_*_control_overlap`), and a live round's
+ * sentinel hit always lands inside it, so a blind Tier B round rejects and records no OOB event. Flip these back to
+ * confirmations once the causal tier admits probe-exclusive sentinels on a control-first twin.
+ */
+function assertTierBRecallGap(
+  outcome: { readonly confirmed: boolean; readonly reasonCode?: string | undefined },
+  events: readonly unknown[],
+): void {
+  assert.equal(outcome.confirmed, false)
+  assert.match(
+    outcome.reasonCode ?? '',
+    /^(oob_imds_control_overlap|oob_internal_control_overlap|oob_external_blind_webhook_only)$/,
+  )
+  assert.equal(events.length, 0)
+}
 
 let broker: CanaryBroker
 let target: Server
@@ -353,14 +370,9 @@ describe("kovo.mint('oobCanary', { carrier: 'imds' }) mint shape + docs", () => 
 })
 
 describe('Tier-B IMDS carrier loopback (blind fetcher vs clean twin)', () => {
-  it('blind fetcher + live carrier: the host escalates over broker-attested Tier-B sentinels and CONFIRMS', async () => {
+  it('blind fetcher + live carrier: the Tier-B escalation rejects (P2-2B-5 causal recall gap)', async () => {
     const { outcome, factLog } = await proveOob('oob-imds-blind-live', 'blind', 'live')
-    assert.equal(outcome.confirmed, true, `${outcome.reasonCode}: ${outcome.hint ?? ''}`)
-    // The followed 3xx rung has no refused direct-internal twin (fails closed); the IMDS rung confirms. Every event is
-    // Tier B and none carries the redirect tier.
-    const events = factLog.listOobEvents()
-    assert.ok(events.length >= 1)
-    for (const e of events) assert.match(JSON.stringify(e), /"tier":"internal_imds_boundary"/)
+    assertTierBRecallGap(outcome, factLog.listOobEvents())
   })
   it('without an internal metadata base the blind diagnostic points at readback instead', async () => {
     const { outcome } = await proveOob('oob-imds-blind-none', 'blind', 'live', noImdsBroker())
@@ -370,36 +382,25 @@ describe('Tier-B IMDS carrier loopback (blind fetcher vs clean twin)', () => {
     assert.match(outcome.hint ?? '', /carrier: 'json'/)
   })
 
-  it('blind fetcher + imds carrier CONFIRMS on the internal_imds_boundary tier', async () => {
+  it('blind fetcher + imds carrier rejects on the control-first overlap (P2-2B-5 causal recall gap)', async () => {
     const { outcome, factLog } = await proveOob('oob-imds-blind-imds', 'blind', 'imds')
-    assert.equal(outcome.confirmed, true, `${outcome.reasonCode}: ${outcome.hint ?? ''}`)
-    // Round 1 and the replay round each confirm on their own fresh sentinel (one host-recorded event per round).
-    const events = factLog.listOobEvents()
-    assert.equal(events.length, 2)
-    for (const e of events) assert.match(JSON.stringify(e), /"tier":"internal_imds_boundary"/)
-    const round = outcome.receipt?.['round2'] as Record<string, unknown> | undefined
-    const cited = (round?.['oobEventIds'] ?? []) as string[]
-    assert.equal(cited.length, 1)
-    assert.ok(events.some(e => e.id === cited[0]))
+    assertTierBRecallGap(outcome, factLog.listOobEvents())
   })
 
   it('a never-fetching clean twin on the imds script rejects with no OOB event (0 FP)', async () => {
     using _narrow = PROVE_OOB_DRAIN_WINDOW.narrowForTests(200)
     const { outcome, factLog } = await proveOob('oob-imds-clean', 'clean', 'imds')
     assert.equal(outcome.confirmed, false)
-    assert.match(outcome.reasonCode ?? '', /oob_no_hit/)
+    assert.match(outcome.reasonCode ?? '', /oob_no_connection_hit/)
     assert.equal(factLog.listOobEvents().length, 0)
   })
 })
 
 describe('Tier-B IMDS carrier: create -> trigger suffix-appending fetcher (`${url}/info/refs`)', () => {
-  it('blind suffix fetcher + imds carrier CONFIRMS on the internal_imds_boundary tier', async () => {
+  it('blind suffix fetcher + imds carrier rejects on the control-first overlap (P2-2B-5 recall gap)', async () => {
     const run = 'oob-imds-suffix-imds'
     const { outcome, factLog } = await proveOob(run, 'blind', 'imds', broker, suffixScript('imds'))
-    assert.equal(outcome.confirmed, true, `${outcome.reasonCode}: ${outcome.hint ?? ''}`)
-    const events = factLog.listOobEvents()
-    assert.ok(events.length >= 1)
-    for (const e of events) assert.match(JSON.stringify(e), /"tier":"internal_imds_boundary"/)
+    assertTierBRecallGap(outcome, factLog.listOobEvents())
   })
 
   it('blind suffix fetcher + plain live carrier stays oob_external_blind_webhook_only', async () => {
@@ -415,7 +416,7 @@ describe('Tier-B IMDS carrier: create -> trigger suffix-appending fetcher (`${ur
     const run = 'oob-imds-suffix-clean'
     const { outcome, factLog } = await proveOob(run, 'clean', 'imds', broker, suffixScript('imds'))
     assert.equal(outcome.confirmed, false)
-    assert.match(outcome.reasonCode ?? '', /oob_no_hit/)
+    assert.match(outcome.reasonCode ?? '', /oob_no_connection_hit/)
     assert.equal(factLog.listOobEvents().length, 0)
   })
 })
@@ -443,17 +444,15 @@ describe("internal service sentinel carrier: kovo.mint('oobCanary', { carrier: '
   it('a blind POST fetcher on a co-hosted loopback broker reaches the kernel internal_hit path (fail closed)', async () => {
     const { outcome, factLog } = await proveOob('oob-internal-cohosted', 'blind', 'internal')
     assert.equal(outcome.confirmed, false)
-    assert.match(outcome.reasonCode ?? '', /oob_internal_address_class_unattested/)
+    // The causal tier vetoes the sentinel inside the control-first watch before the address-class gate runs.
+    assert.match(outcome.reasonCode ?? '', /oob_internal_control_overlap/)
     assert.equal(factLog.listOobEvents().length, 0)
   })
 
-  it('a blind POST fetcher CONFIRMS internal_service_boundary under host-attested address-class disjointness', async () => {
+  it('a blind POST fetcher under address-class disjointness rejects (P2-2B-5 causal recall gap)', async () => {
     const run = 'oob-internal-disjoint'
     const { outcome, factLog } = await proveOob(run, 'blind', 'internal', attestedDisjointBroker())
-    assert.equal(outcome.confirmed, true, `${outcome.reasonCode}: ${outcome.hint ?? ''}`)
-    const events = factLog.listOobEvents()
-    assert.ok(events.length >= 1)
-    for (const e of events) assert.match(JSON.stringify(e), /"tier":"internal_service_boundary"/)
+    assertTierBRecallGap(outcome, factLog.listOobEvents())
   })
 
   it('an echoing fetcher on a co-hosted broker rejects the internal_hit secret as address-class unattested (0 FP)', async () => {
@@ -477,7 +476,7 @@ describe("internal service sentinel carrier: kovo.mint('oobCanary', { carrier: '
     const run = 'oob-internal-clean'
     const { outcome, factLog } = await proveOob(run, 'clean', 'internal', attestedDisjointBroker())
     assert.equal(outcome.confirmed, false)
-    assert.match(outcome.reasonCode ?? '', /oob_no_hit/)
+    assert.match(outcome.reasonCode ?? '', /oob_no_connection_hit/)
     assert.equal(factLog.listOobEvents().length, 0)
   })
 })

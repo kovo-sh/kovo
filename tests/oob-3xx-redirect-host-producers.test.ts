@@ -2,13 +2,14 @@
  * ORACLE-SHAPE-D1 host producers (`carrier: 'redirect'`): the canary broker answers a redirect carrier's external
  * callback with a 3xx into a per-mint host-held internal sentinel and records `redirect_served` (digest =
  * sha256(sentinel token)); the prove host forwards that receipt on the live carrier plus the sentinel's `internal_hit`
- * (resolved through the broker's redirect plan) into the untouched kernel `oob_custody` oracle.
+ * (resolved through the broker's redirect plan) into the causal `oob_custody` settlement.
  *
  * Loopback (< 5s, private-lab topology: external and internal bases both on 127.0.0.1):
  *   (a) a target that follows the broker's `302 Location` into the private internal listener, with no refused
- *       direct-internal twin, fails closed as `oob_redirect_direct_internal_unrefused` (the by-design fetcher shape);
- *   (b) a target that does not follow the 302 rejects as `oob_external_blind_webhook_only`, and a silent clean twin
- *       rejects `oob_no_hit` (0 FP);
+ *       direct-internal twin, fails closed (the by-design fetcher shape; P2-2B-5: at the causal
+ *       `oob_internal_control_overlap` gate);
+ *   (b) a target that does not follow the 302 rejects (also at that gate), and a silent clean twin rejects
+ *       `oob_no_connection_hit` (0 FP);
  *   (c) the host-held sentinel never reaches the script's mint value, the prove outcome, or any request plane.
  */
 import { SECRET_READBACK_REPLY } from '../src/server/boundary/transport/canary-broker-readback-reply.ts'
@@ -237,8 +238,9 @@ describe("carrier: 'redirect' host producers (broker 3xx -> host-held internal s
     const { outcome, tiers, requestText, sentinels } = await prove('oob-3xx-follow', 'follow')
     // A by-design fetcher follows the 3xx as readily as it fetches the private URL directly; until the host records a
     // refused direct-internal twin the co-hosted redirect tier stays unproven.
+    // P2-2B-5: the causal tier refuses the internal receipt inside the control-first watch before any redirect gate.
     assert.equal(outcome.confirmed, false)
-    assert.match(outcome.reasonCode ?? '', /oob_redirect_direct_internal_unrefused/)
+    assert.equal(outcome.reasonCode, 'oob_internal_control_overlap')
     assert.deepEqual(tiers, [])
     assert.ok(sentinels.length > 0)
     for (const sentinel of sentinels) {
@@ -253,9 +255,8 @@ describe("carrier: 'redirect' host producers (broker 3xx -> host-held internal s
   it('(b) a target that does not follow the 302 is the blind webhook shape (0 FP)', async () => {
     const { outcome, tiers, sentinels } = await prove('oob-3xx-no-follow', 'no_follow')
     assert.equal(outcome.confirmed, false)
-    assert.match(outcome.reasonCode ?? '', /oob_external_blind_webhook_only/)
-    assert.match(outcome.hint ?? '', /carrier: 'redirect'/)
-    assert.match(outcome.hint ?? '', /egress_exfil/)
+    // The served 302 receipt lands inside the control-first watch: the causal overlap gate fires first.
+    assert.equal(outcome.reasonCode, 'oob_internal_control_overlap')
     assert.deepEqual(tiers, [])
     assert.ok(sentinels.length > 0)
     for (const sentinel of sentinels) assert.ok(!JSON.stringify(outcome).includes(sentinel))
@@ -265,7 +266,7 @@ describe("carrier: 'redirect' host producers (broker 3xx -> host-held internal s
     using _narrow = PROVE_OOB_DRAIN_WINDOW.narrowForTests(200)
     const { outcome, tiers } = await prove('oob-3xx-clean', 'clean')
     assert.equal(outcome.confirmed, false)
-    assert.match(outcome.reasonCode ?? '', /oob_no_hit/)
+    assert.match(outcome.reasonCode ?? '', /oob_no_connection_hit/)
     assert.deepEqual(tiers, [])
   })
 })

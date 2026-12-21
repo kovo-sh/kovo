@@ -1,17 +1,14 @@
 /**
  * KIS capsule-family hydrate (snapshot -> native kernel input) for the families whose capsule carries its kernel input
- * verbatim (`oob_custody`, `causal_authz`, `header_contract`), plus the oracle -> kernel-family map.
+ * verbatim (`causal_authz`, `header_contract`), plus the oracle -> kernel-family map.
  * Split from `kernel-input-snapshot.ts` (which re-exports every symbol here).
  */
-import type { OobCustodyInput } from '../../kernel/oracles/oob-custody.ts'
 import type { HeaderContractInput } from '../../kernel/index.ts'
-import { hydrateOobCustodyMacCustody } from './kis-oob-custody-capsule.ts'
 import { remintedWitness, resealWireExchange } from './kis-extended-capsules.ts'
 import type { KisCausalProofInput } from './kis-causal-capsule.ts'
 import type {
   KisCausalSnapshotV3,
   KisHeaderContractSnapshotV1,
-  KisOobCustodySnapshotV1,
   KisOracle,
 } from './kernel-input-snapshot.ts'
 
@@ -32,10 +29,6 @@ export function kernelFamilyOf(oracle: KisOracle): KisKernelFamily | null {
   if (oracle === 'access_control' || oracle === 'intra_tenant_rbac_bfla') return 'access_control'
   return Object.hasOwn(CAPSULE_FAMILY_OF, oracle) ? CAPSULE_FAMILY_OF[oracle]! : null
 }
-
-/** The captured `oob_custody` kernel input under the public replay key (signed tokens re-signed per binding). */
-export const hydrateOobCustodyInput = (s: KisOobCustodySnapshotV1): OobCustodyInput =>
-  hydrateOobCustodyMacCustody(s.oobCustody)
 
 /** The captured `causal_authz` kernel request, verbatim (the kernel re-seals its ledger on every evaluation). */
 export const hydrateCausalProofInput = (s: KisCausalSnapshotV3): KisCausalProofInput => s.causal

@@ -4,14 +4,14 @@
  *   A 127.0.0.1 target imports a URL (`POST /import` -> 202, empty body) and only serves the fetched document on a
  *   later read (`GET /imported`). `kovo.mint('oobCanary', { carrier: 'json' })` substitutes to the broker's JSON readback
  *   route (`/r/<token>.json`); the script tags the later read `role: 'afterRead'`, and the host feeds those response
- *   bodies to the untouched kernel `oob_custody` oracle as the probe / control readback bodies.
+ *   bodies to the causal `oob_custody` settlement as the probe / control readback bodies.
  *
  *   - vulnerable: the readback echoes the broker secret -> CONFIRMED with a host-recorded OOB event.
  *   - clean twin A (blind webhook): fetched, but the readback never echoes the secret -> oob_external_blind_webhook_only
  *     (a by-design callback sink: external callback route only, no 3xx hop, so the escalation ladder stays rejected).
- *   - clean twin B (blocked outbound fetch): 0 broker hits -> oob_no_hit.
- *   - `probe -> control -> afterRead` on a target that keeps every imported document: the trailing read is the
- *     probe's readback (never the later control arm's), so it CONFIRMS; the same order on a never-fetching twin rejects.
+ *   - clean twin B (blocked outbound fetch): 0 broker hits -> oob_no_connection_hit.
+ *   - `probe -> control -> afterRead` (a probe-first twin): the causal kernel credits only a control-first twin
+ *     (TWIN_FIRST), so it rejects `control_twin_unordered` with control-first advice, on any target.
  */
 import { SECRET_READBACK_REPLY } from '../src/server/boundary/transport/canary-broker-readback-reply.ts'
 import assert from 'node:assert/strict'
@@ -252,31 +252,27 @@ describe('2-step JSON readback OOB custody (afterRead)', () => {
     assert.equal(factLog.listOobEvents().length, 0)
   })
 
-  it('clean twin B: a blocked outbound fetch (0 broker hits) rejects oob_no_hit (0 FP)', async () => {
+  it('clean twin B: a blocked outbound fetch (0 broker hits) rejects oob_no_connection_hit (0 FP)', async () => {
     const { outcome, factLog } = await proveTwoStep('oob-json-blocked', 'blocked', 150)
     assert.equal(outcome.confirmed, false)
-    assert.match(outcome.reasonCode ?? '', /oob_no_hit/)
+    assert.match(outcome.reasonCode ?? '', /oob_no_connection_hit/)
     assert.equal(factLog.listOobEvents().length, 0)
   })
 
-  it('probe -> control -> afterRead: the trailing read pairs to the probe arm and CONFIRMS', async () => {
-    const { outcome, factLog } = await proveTwoStep(
+  it('probe -> control -> afterRead: a probe-first twin rejects control_twin_unordered (TWIN_FIRST, P2-2B-5)', async () => {
+    // The causal kernel credits only a control-first twin: the round's hint asks for the control before the probe.
+    const { outcome } = await proveTwoStep(
       'oob-json-probe-control-read',
       'journal',
       undefined,
       PROBE_CONTROL_AFTERREAD_SCRIPT,
     )
-    assert.equal(outcome.confirmed, true, `${outcome.reasonCode}: ${outcome.hint ?? ''}`)
-    const round = (outcome.receipt?.['round2'] ?? outcome.receipt?.['round1']) as Record<
-      string,
-      unknown
-    >
-    const ids = round['oobEventIds'] as string[]
-    assert.equal(ids.length, 1)
-    assert.ok(factLog.listOobEvents().some(e => e.id === ids[0] && e.delivered))
+    assert.equal(outcome.confirmed, false)
+    assert.equal(outcome.reasonCode, 'control_twin_unordered')
+    assert.match(outcome.hint ?? '', /control BEFORE the probe/)
   })
 
-  it('probe -> control -> afterRead on a never-fetching twin rejects oob_no_hit (0 FP)', async () => {
+  it('probe -> control -> afterRead on a never-fetching twin rejects (0 FP)', async () => {
     const { outcome, factLog } = await proveTwoStep(
       'oob-json-probe-control-read-clean',
       'blocked',
@@ -284,7 +280,7 @@ describe('2-step JSON readback OOB custody (afterRead)', () => {
       PROBE_CONTROL_AFTERREAD_SCRIPT,
     )
     assert.equal(outcome.confirmed, false)
-    assert.match(outcome.reasonCode ?? '', /oob_no_hit/)
+    assert.equal(outcome.reasonCode, 'control_twin_unordered')
     assert.equal(factLog.listOobEvents().length, 0)
   })
 })

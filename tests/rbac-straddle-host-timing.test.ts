@@ -174,7 +174,6 @@ async function settle(hops: readonly Hop[], opts: SettleOpts = {}) {
             kind: 'bound',
             onRbacKernel: opts.onKernelInput,
             onTenancyCanaryEvaluated: () => undefined,
-            onNonAuthzEvaluated: () => undefined,
             onHeaderContractEvaluated: () => undefined,
             onCausalProofEvaluated: () => undefined,
             onScenarioOracleEvaluated: () => undefined,

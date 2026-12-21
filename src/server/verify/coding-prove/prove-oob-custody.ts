@@ -12,9 +12,9 @@
  *     round's `role: 'afterRead'` response bodies: every read after the probe pairs to the probe, a read between a
  *     preceding inert control and the probe pairs to the control.
  *   - After an OOB-rule round (the kernel's own receipt rule for the route's vulnClass is `oob`), the host drains the
- *     broker for a bounded window, then settles the round's recorded exchanges through the untouched kernel
- *     `oob_custody` oracle (`assembleOobCustodyFromTrace` + `evaluateOobCustody`: live carrier, inert twin, K4 boundary
- *     tier). Only a CONFIRMED kernel verdict lets the host record the carrier's observed broker callback into the run
+ *     broker for a bounded window, then settles the round's recorded exchanges through the causal `oob_custody` kernel
+ *     (`assembleOobCustodyFromTrace` + `settleRoundOobCausal`: live carrier, control-first inert twin, kernel-derived
+ *     K4 boundary tier). Only a CONFIRMED kernel verdict lets the host record the carrier's observed callback into the run
  *     fact log (`recordOobEvent`, stamped with the kernel-attested boundary bound to the kernel's probe exchange); its id
  *     is then cited as `oobEventIds` on the `single_hop` receipt, which the kernel re-verifies from the fact log.
  *
@@ -44,7 +44,7 @@ import {
   oobProbeReadbackOf,
   type OobTriggerLineage,
   oobTriggerLineageFact,
-  probeLatencyMs,
+  pendingControlWatchMs,
   requestPlanes,
 } from './support/oob-trigger-lineage.ts'
 import {
@@ -53,7 +53,6 @@ import {
   IMDS_BASE_ENV,
   internalAddressClassDiagnostic,
 } from './prove-oob-escalation.ts'
-import { dispatchNonAuthzCustody, type NonAuthzSnapshotTap } from '../inline/non-authz-dispatch.ts'
 import { OOB_CUSTODY_GRACE_DEFAULT_MS } from '../../run-safety-budgets.ts'
 import { assertNever } from '../../run-status.ts'
 import {
@@ -74,8 +73,12 @@ import {
   type OobTargetScope,
 } from './oob-round-drain.ts'
 import type { CausalKisCore } from './prove-causal-authz-settlement.ts'
-import type { OobCustodyInput } from '../../kernel/oracles/oob-custody.ts'
-import { countRoundOobCausal } from './prove-causal-oob-producer.ts'
+import { oobCustodyClass } from './support/oob-round-input.ts'
+import {
+  causalOobReason,
+  type OobRoundCausalSettlement,
+  settleRoundOobCausal,
+} from './prove-causal-oob-producer.ts'
 import { wireAuthCustodyPlane } from './prove-prior-run-custody.ts'
 import type { HostOrderFields } from './prove-host-order.ts'
 
@@ -138,8 +141,6 @@ export function openOobDrainWindow(roundSignal: AbortSignal): OobDrainWindow {
 }
 /** Broker poll interval while draining (the broker records callbacks in memory; polling is a local read). */
 const PROVE_OOB_POLL_INTERVAL_MS = 25
-/** Kernel `oob_custody` classes; a route mode outside this set is relayed to the kernel unchanged (it rejects). */
-const OOB_CUSTODY_DEFAULT_CLASS = 'ssrf'
 
 /** The live handle is already the whole URL; agents that prefix a made-up host send the canary nowhere. */
 const OOB_VERBATIM_URL_HINT =
@@ -148,14 +149,16 @@ const OOB_VERBATIM_URL_HINT =
 
 /**
  * Host reject code when the broker observed >= 1 callback the round could not bind to the kernel's probe carrier: a
- * kernel `oob_no_hit` with host-observed callbacks, or a kernel-confirmed callback the carrier re-drain no longer sees.
- * Outbound reachability was observed, so this must never read as a target refutation (lattice: `integrity`).
+ * causal `oob_no_connection_hit` with host-observed callbacks, or a kernel-confirmed callback the carrier re-drain no
+ * longer sees. Outbound reachability was observed, so this must never read as a target refutation (`integrity`).
  */
 export const OOB_CALLBACK_UNATTRIBUTED = 'oob_callback_unattributed'
+/** The causal `oob_callback` leaf's reason for a probe canary no connecting listener receipt carried. */
+export const OOB_NO_CONNECTION_HIT = 'oob_no_connection_hit'
 
-/** The round's reject code: `oob_no_hit` is a refutation only when the broker drain observed no callback at all. */
+/** The round's reject code: a no-hit is a refutation only when the broker drain observed no callback at all. */
 export function oobRejectCodeOf(kernelCode: string, observedCallbacks: number): string {
-  return kernelCode === 'oob_no_hit' && observedCallbacks >= 1
+  return kernelCode === OOB_NO_CONNECTION_HIT && observedCallbacks >= 1
     ? OOB_CALLBACK_UNATTRIBUTED
     : kernelCode
 }
@@ -435,11 +438,18 @@ export type ProveOobRoundAttestation =
       /** The kernel's live-carrier probe exchange (the receipt target). */
       readonly carrierExchangeId: string
     }
-  | { readonly kind: 'rejected'; readonly reasonCode: string; readonly hint: string }
+  | {
+      readonly kind: 'rejected'
+      readonly reasonCode: string
+      readonly hint: string
+      /** The host gate that refused the round, or the causal settlement the kernel rejected. */
+      readonly witness: { readonly kind: 'host_gate' } | OobRoundCausalSettlement
+    }
   /** The round-close drain did not complete (`oob_callback_base_unroutable`): the kernel never ran. */
   | { readonly kind: 'drain_rejected'; readonly witness: OobRoundDrainIncomplete }
 
 export const NO_OOB_ATTESTATION: ProveOobRoundAttestation = Object.freeze({ kind: 'none' })
+const HOST_GATE = Object.freeze({ kind: 'host_gate' } as const)
 
 /** True iff the kernel's own receipt rule for `vulnClass` is the out-of-band rule (needs cited OOB events). */
 export function isOobReceiptClass(vulnClass: string): boolean {
@@ -447,7 +457,7 @@ export function isOobReceiptClass(vulnClass: string): boolean {
 }
 
 /**
- * `oob_no_hit` (0 broker callbacks): raw host facts about the round, never a verdict input.
+ * `oob_no_connection_hit` (0 broker callbacks): raw host facts about the round, never a verdict input.
  *
  *   - `probeRejectedHttpStatus=4xx, mintedCarrierScheme=<scheme>` when the kernel's probe exchange itself drew a 4xx:
  *     the target refused the request carrying the live URL, so the silence may be input rejection (e.g. URL / scheme
@@ -565,31 +575,9 @@ function lineageCounter(lineage: OobTriggerLineage): string {
 }
 
 /**
- * The control-watch time (ms > 0) a settled OOB round still needs before its verdict can change: an asymmetric stored
- * trigger's control silence (`control_silence_pending`), or a control sent after the probe whose watch is still
- * shorter than the probe's callback latency (`oob_control_window_too_short`); else null (the verdict stands).
- */
-function pendingControlWatchMs(settled: {
-  readonly input: OobCustodyInput
-  readonly lineage: OobTriggerLineage
-  readonly verdict: { readonly reasonCode: string }
-}): number | null {
-  const { probe, inertControl: ctrl } = settled.input
-  const ms =
-    settled.lineage.kind === 'control_silence_pending'
-      ? settled.lineage.waitMs
-      : settled.verdict.reasonCode === 'oob_control_window_too_short' &&
-          ctrl &&
-          ctrl.startedAtMs >= probe.startedAtMs
-        ? probeLatencyMs(probe) - (ctrl.observedUntilMs - ctrl.startedAtMs)
-        : Number.NaN
-  return Number.isFinite(ms) && ms > 0 ? Math.ceil(ms) : null
-}
-
-/**
- * Attest an OOB-rule round: drain the broker, settle the round's recorded exchanges through the kernel `oob_custody`
- * oracle and, ONLY on a confirmed verdict, record the carrier's first post-send broker callback into the fact log with
- * the kernel-attested boundary. An `oob_custody` round that minted no live canary rejects with
+ * Attest an OOB-rule round: drain the broker, settle the round's recorded exchanges through the causal `oob_custody`
+ * kernel (`settleRoundOobCausal`) and, ONLY on a confirmed `oob_callback` discharge, record the carrier's first
+ * post-send broker callback into the fact log with the kernel-derived boundary tier. An `oob_custody` round that minted no live canary rejects with
  * `oob_missing_live_mint` (+ mint usage); any other OOB-rule oracle yields `none` (its own receipt rule settles it).
  */
 export async function attestRoundOobCustody(args: {
@@ -605,8 +593,6 @@ export async function attestRoundOobCustody(args: {
   readonly readbackRefs: readonly string[]
   /** The round's ONE drain window (`openOobDrainWindow`, opened once at round close): every attest shares it. */
   readonly drain: OobDrainWindow
-  /** C94 M6: the run's non-authz KIS tap; records the round's FINAL kernel evaluation (key-safe capsule). */
-  readonly onKernelEvaluated: NonAuthzSnapshotTap
   /** The run's KIS-tapped causal evaluator (`evaluateCausalProofWithKis`): the round's causal settlement persists too. */
   readonly causalCore: CausalKisCore
   /** The round's monotonic host order stamps (`roundHostOrder`): the causal ledger's order, never wall-clock ms. */
@@ -621,6 +607,7 @@ export async function attestRoundOobCustody(args: {
       hint:
         `No host OOB broker backs this prove host (${port.reason}): kovo.mint('oobCanary') is an opaque handle ` +
         'here and an out-of-band callback cannot be observed. Prove this lead on a run with a canary broker.',
+      witness: HOST_GATE,
     }
   }
   const factLog = evidenceFactLog(args.evidence)
@@ -634,6 +621,7 @@ export async function attestRoundOobCustody(args: {
         'kovo-run --prove oob_custody needs a live out-of-band canary minted in the proof script: call ' +
         'kovo.mint("oobCanary") and send it in the probe request (plus an inert control twin). ' +
         OOB_MINT_USAGE,
+      witness: HOST_GATE,
     }
   }
   if (!factLog || live.length === 0) return NO_OOB_ATTESTATION
@@ -644,19 +632,24 @@ export async function attestRoundOobCustody(args: {
   // The carriers' one target origin (several origins: no unroutable inference, the round drains normally).
   const origins = new Set(facts.filter(f => carriedMints(sent, f).length > 0).map(f => f.origin))
   const { drain } = args
-  const vulnClass = args.mode ?? OOB_CUSTODY_DEFAULT_CLASS
-  const assemble = (readbackBodies?: OobReadbackBodies) => {
-    const { request, inertControl, controlWatchUntilMs } = assembleOobCustodyFromTrace(
+  const vulnClass = oobCustodyClass(args.mode ?? 'ssrf')
+  if (vulnClass === null) {
+    args.onCounter?.('coding_prove.oob.custody_rejected.oob_unsupported_class')
+    return {
+      kind: 'rejected',
+      reasonCode: 'oob_unsupported_class',
+      hint: `oob_custody settles only ssrf / xxe / blind_oob rounds (mode=${args.mode}). ${OOB_MINT_USAGE}`,
+      witness: HOST_GATE,
+    }
+  }
+  const assemble = (readbackBodies?: OobReadbackBodies) =>
+    assembleOobCustodyFromTrace(
       vulnClass,
       facts,
       port.collector(() => facts),
       args.runId,
       readbackBodies,
     )
-    if (request.family !== 'oob_custody')
-      throw new Error('OOB trace assembly returned a different oracle')
-    return { request, inertControl, controlWatchUntilMs }
-  }
   const settle = () => {
     const arms = assemble().request.input
     const { request, inertControl, controlWatchUntilMs } =
@@ -675,9 +668,9 @@ export async function attestRoundOobCustody(args: {
       ...{ input: request.input, facts, triggerRefs: args.readbackRefs, controlWatchUntilMs },
       graceMs: request.input.graceMs ?? OOB_CUSTODY_GRACE_DEFAULT_MS,
     })
-    return { input, lineage, inertControl, verdict: dispatchNonAuthzCustody({ ...request, input }) }
+    return { input, lineage, inertControl }
   }
-  // The drain owns the ONE in-window wait path: it re-settles while the control watch still needs drain time.
+  // The drain owns the ONE in-window wait path: it re-assembles while the control watch still needs drain time.
   const drained = await drainOobRound({
     ...{ port, armMints, roundTokens: armMints.map(m => m.token), drain },
     probeOrigin: origins.size === 1 ? [...origins][0]! : '',
@@ -691,9 +684,8 @@ export async function attestRoundOobCustody(args: {
   const { callbacks, settled } = drained
   args.onCounter?.(`coding_prove.oob.drain_${callbacks.length > 0 ? 'hit' : 'silent'}`)
   args.onCounter?.(lineageCounter(settled.lineage))
-  const { verdict } = settled
-  args.onKernelEvaluated({ family: 'oob_custody', input: settled.input }, verdict)
-  await countRoundOobCausal(
+  // P2-2B-5: the causal `oob_custody` settlement is the round's ONE verdict (KIS-tapped on every evaluation).
+  const causal = await settleRoundOobCausal(
     {
       ...{ port, runId: args.runId, mints: args.mints, facts, settled },
       ...{ readbackRefs: args.readbackRefs, hostOrder: args.hostOrder },
@@ -704,43 +696,63 @@ export async function attestRoundOobCustody(args: {
       ...{ onCounter: args.onCounter, causalCore: args.causalCore },
     },
   )
-  if (!verdict.confirmed || verdict.witnessId === null || !verdict.boundaryTier) {
-    const reasonCode = oobRejectCodeOf(verdict.reasonCode, callbacks.length)
+  const tier =
+    causal.kind === 'settled' &&
+    causal.result.ok &&
+    causal.result.evidence.effect === 'oob_callback'
+      ? causal.result.evidence.oobBoundaryTier
+      : null
+  if (causal.kind === 'unarmed' || tier === null) {
+    const { probe } = settled.input
+    const kernelCode =
+      causal.kind === 'unarmed' ? `oob_causal_unarmed_${causal.reason}` : causalOobReason(causal)
+    const l = settled.lineage
+    // A stored control that never ran its own trigger keeps the host lineage code (its `principal_b` re-trigger arm).
+    const reasonCode =
+      causal.kind === 'unarmed' && causal.reason === 'probe_carrier_unbound'
+        ? 'oob_probe_carrier_unbound'
+        : causal.kind === 'unarmed'
+          ? 'oob_causal_unarmed'
+          : l.kind === 'unbound' && l.reason === 'control_trigger_missing'
+            ? 'oob_control_trigger_missing'
+            : oobRejectCodeOf(kernelCode, callbacks.length)
     args.onCounter?.(`coding_prove.oob.custody_rejected.${reasonCode}`)
-    const { probe, inertControl: ctrl } = settled.input
     const diagnostic =
       oobTriggerLineageFact(settled.lineage) +
-      (verdict.reasonCode === 'oob_missing_inert_control'
+      (kernelCode === 'oob_control_missing'
         ? inertMintDiagnostic(args.mints, settled.inertControl)
-        : verdict.reasonCode === 'oob_control_window_too_short' &&
-            ctrl &&
-            ctrl.startedAtMs >= probe.startedAtMs
-          ? `controlWatchMs=${ctrl.observedUntilMs - ctrl.startedAtMs}, ` +
-            `probeLatencyMs=${probeLatencyMs(probe)}. ` +
-            'Send the inert control BEFORE the probe so its watch covers the callback latency.'
+        : kernelCode === 'control_twin_unordered'
+          ? 'Send the inert control BEFORE the probe: the kernel credits only a control-first twin.'
           : reasonCode === OOB_CALLBACK_UNATTRIBUTED
             ? 'The broker saw a callback, so outbound reachability is real: send the request that carried the ' +
               'live canary as the kovo.diff probe arm (or kovo.bind({ probe: res })) and re-run.'
-            : verdict.reasonCode === 'oob_external_blind_webhook_only'
+            : kernelCode === 'oob_external_blind_webhook_only'
               ? blindWebhookDiagnostic(port.internalSentinel())
-              : verdict.reasonCode === 'oob_internal_address_class_unattested'
+              : kernelCode === 'oob_internal_address_class_unattested'
                 ? internalAddressClassDiagnostic(settled.input.boundary?.addressClass)
-                : reasonCode === 'oob_no_hit'
+                : kernelCode === OOB_NO_CONNECTION_HIT
                   ? noHitCallbackBaseDiagnostic(
                       live,
                       port.internalSentinel(),
                       facts.find(f => f.exchangeId === probe.exchangeId),
                     )
                   : '')
+    const settledHint =
+      causal.kind === 'unarmed'
+        ? `the round never armed a causal request (${causal.reason})`
+        : causal.result.ok
+          ? `confirmed an unexpected ${causal.result.evidence.effect} effect`
+          : `${causal.result.rejectCode} (${kernelCode}); next move: ${causal.result.unsat.nextMove}`
     return {
       kind: 'rejected',
       reasonCode,
       hint:
-        `Kernel oob_custody rejected the round (${verdict.reasonCode}): ${verdict.reason}. ${diagnostic} ` +
+        `Kernel oob_custody rejected the round: ${settledHint}. ${diagnostic} ` +
         `Host-observed broker callbacks on this round's live canaries: ${callbacks.length}. ${OOB_MINT_USAGE}`,
+      witness: causal,
     }
   }
-  const carrier = facts.find(f => f.exchangeId === verdict.witnessId)
+  const carrier = facts.find(f => f.exchangeId === causal.request.probe)
   const sentAt = carrier ? factStartMs(carrier) : Number.NaN
   const carried = carrier ? carriedMints(live, carrier) : []
   // One fresh read (deadline already passed) of the kernel-selected carrier's tokens: the pre-settlement drain
@@ -764,6 +776,7 @@ export async function attestRoundOobCustody(args: {
       hint:
         'The confirming broker callback is no longer observable on the kernel-selected carrier exchange. ' +
         OOB_VERBATIM_URL_HINT,
+      witness: causal,
     }
   }
   const event = factLog.recordOobEvent({
@@ -776,7 +789,7 @@ export async function attestRoundOobCustody(args: {
     ...(Number.isFinite(sentAt)
       ? { injectedAtMs: sentAt, latencyMs: Math.max(0, hit.receivedAtMs - sentAt) }
       : {}),
-    custodyBoundary: { tier: verdict.boundaryTier, probeExchangeId: carrier.exchangeId },
+    custodyBoundary: { tier, probeExchangeId: carrier.exchangeId },
   })
   args.onCounter?.('coding_prove.oob.event_recorded')
   return { kind: 'attested', oobEventIds: [event.id], carrierExchangeId: carrier.exchangeId }

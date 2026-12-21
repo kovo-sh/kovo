@@ -1,11 +1,12 @@
 /**
  * Rung-1 (< 5s): 2nd-order OOB trigger lineage + host OOB arms (C94 M3).
  *
- *   - Lineage (real assembly + untouched kernel, synthetic host clocks): a stored create -> trigger probe whose callback
- *     lands past the create window confirms only once re-anchored to its `204` trigger hop, behind a control that ran
- *     its own trigger and stayed silent through `controlTriggerEnd + grace`; a create-time prefetcher draining late,
- *     a callback past the trigger's grace, a control without a trigger, and an unobserved control silence all fail
- *     closed with the create-anchored kernel input.
+ *   - Lineage (real assembly + the causal `oob_custody` kernel, synthetic host clocks): a stored create -> trigger
+ *     probe whose callback lands past the create window binds only once re-anchored to its `204` trigger hop, behind
+ *     a control that ran its own trigger and stayed silent through `controlTriggerEnd + grace` (its blind internal
+ *     sentinel then settles as the pinned stored-trigger `oob_internal_control_overlap` causal delta); a create-time
+ *     prefetcher draining late, a callback past the trigger's grace, a control without a trigger, and an unobserved
+ *     control silence all fail closed with the create-anchored kernel input.
  *   - Escalator (fake port): the Tier-A `live -> json` rung, then the broker-attested `redirect -> imds -> internal`
  *     ladder, address-class + internal-sentinel admission, the handle-only carrier swap, the stored-flow replay of
  *     the trigger hops after each swapped create (plus the probe re-run after a brokered control), and the
@@ -23,10 +24,6 @@ import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import type { RuntimeHttpRequest } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import '../src/server/storage/oob-relay.ts'
-import {
-  evaluateOobCustody,
-  type OobCustodyInput,
-} from '../src/server/kernel/oracles/oob-custody.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import type { CodingProveHostOptions } from '../src/server/verify/coding-prove/prove-host.ts'
 import {
@@ -53,10 +50,16 @@ import {
   type HostOobCarrierCustody,
   type HostOobCollectorCustody,
 } from '../src/server/verify/coding-prove/support/oob-custody-assembly.ts'
+import type { OobCustodyInput } from '../src/server/verify/coding-prove/support/oob-round-input.ts'
 import {
   bindStoredTriggerLineage,
   triggerHopsAfter,
 } from '../src/server/verify/coding-prove/support/oob-trigger-lineage.ts'
+import {
+  causalOobVerdict,
+  oobBoundaryPinCausalDelta,
+  oobBoundaryPinCode,
+} from './helpers/oob-boundary-causal-replay.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'
 
@@ -142,18 +145,18 @@ function storedFlow(flow: StoredFlow) {
     ...{ input: created, facts, triggerRefs: TRIGGERS, graceMs: GRACE_MS },
     controlWatchUntilMs: assembled.controlWatchUntilMs,
   })
-  return { created, bound, verdict: evaluateOobCustody(bound.input), t0, p0 }
+  return { created, bound, verdict: causalOobVerdict(bound.input), t0, p0 }
 }
 
 describe('stored-trigger lineage (C94 M3): forward the trigger hops to the kernel, fail closed otherwise', () => {
-  it('forwards a late 204-trigger callback lineage and the kernel confirms internal_service_boundary', () => {
+  it('forwards a late 204-trigger callback lineage; the kernel settles its stored-trigger causal delta', () => {
     const { created, bound, verdict, p0 } = storedFlow({
       triggerAfterMs: 20_000,
       hitsAfterMs: [20_030],
     })
     assert.equal(
-      evaluateOobCustody(created).reasonCode,
-      'oob_out_of_window',
+      causalOobVerdict(created).reasonCode,
+      'oob_no_connection_hit',
       'create-anchored input',
     )
     assert.equal(bound.lineage.kind, 'stored_trigger_bound')
@@ -169,8 +172,10 @@ describe('stored-trigger lineage (C94 M3): forward the trigger hops to the kerne
       controlTrigger: bound.lineage.controlTrigger,
     })
     assert.equal(bound.lineage.probeTrigger.origin, TARGET)
-    assert.equal(verdict.reasonCode, 'confirmed', verdict.reason)
-    assert.equal(verdict.boundaryTier, 'internal_service_boundary')
+    // The stored blind internal sentinel lands inside the control-first twin's watch: the causal tier never
+    // attributes it to the probe alone (a pinned recall gap, never an FP).
+    assert.equal(verdict.reasonCode, 'oob_internal_control_overlap')
+    assert.equal(oobBoundaryPinCode(bound.input), oobBoundaryPinCausalDelta(bound.input))
   })
 
   it('a callback inside the create window stays first_order (input untouched)', () => {
@@ -189,7 +194,7 @@ describe('stored-trigger lineage (C94 M3): forward the trigger hops to the kerne
     assert.deepEqual(bound.lineage, { kind: 'unbound', reason: 'callback_before_trigger' })
     assert.equal(bound.input, created)
     assert.equal(verdict.confirmed, false)
-    assert.equal(verdict.reasonCode, 'oob_out_of_window')
+    assert.equal(verdict.reasonCode, 'oob_no_connection_hit')
   })
 
   it('FP: a callback past the bound trigger grace never binds', () => {
@@ -210,7 +215,7 @@ describe('stored-trigger lineage (C94 M3): forward the trigger hops to the kerne
     assert.deepEqual(bound.lineage, { kind: 'unbound', reason: 'control_trigger_missing' })
     assert.equal(bound.input.trigger?.kind, 'stored_trigger')
     assert.equal(verdict.confirmed, false)
-    assert.equal(verdict.reasonCode, 'oob_control_trigger_missing')
+    assert.equal(verdict.reasonCode, 'oob_control_missing')
   })
 
   it('a control watch short of its kernel floor is pending by the exact shortfall', () => {
@@ -341,6 +346,7 @@ const rejected = (reasonCode: string): ProveOobRoundAttestation => ({
   kind: 'rejected',
   reasonCode,
   hint: 'k.',
+  witness: { kind: 'host_gate' },
 })
 const attested: ProveOobRoundAttestation = {
   kind: 'attested',
@@ -392,7 +398,7 @@ describe('OOB escalator: Tier-A json, then the broker-attested redirect -> imds 
     const disjoint = fakePort({
       verdicts: [
         rejected('oob_external_blind_webhook_only'),
-        ...Array(4).fill(rejected('oob_no_hit')),
+        ...Array(4).fill(rejected('oob_no_connection_hit')),
       ],
       externalIsPrivate: false,
     })
@@ -411,12 +417,14 @@ describe('OOB escalator: Tier-A json, then the broker-attested redirect -> imds 
       assert.equal(out.hint, 'k.')
       for (const step of ['json', 'redirect', 'imds', 'internal'])
         assert.ok(
-          disjoint.counters.includes(`coding_prove.auto_armer.oob_escalation.${step}.oob_no_hit`),
+          disjoint.counters.includes(
+            `coding_prove.auto_armer.oob_escalation.${step}.oob_no_connection_hit`,
+          ),
         )
     }
     // No socket-verified internal sentinel: only the Tier-A json rung (it needs just the external readback).
     const none = fakePort({
-      verdicts: [rejected('oob_external_blind_webhook_only'), rejected('oob_no_hit')],
+      verdicts: [rejected('oob_external_blind_webhook_only'), rejected('oob_no_connection_hit')],
       sentinel: { kind: 'unavailable', reason: 'wildcard_bind' },
     })
     const blind = await attestOobRoundWithHostArms(none.port)
@@ -428,7 +436,7 @@ describe('OOB escalator: Tier-A json, then the broker-attested redirect -> imds 
     const unattested = fakePort({
       verdicts: [
         rejected('oob_external_blind_webhook_only'),
-        ...Array(2).fill(rejected('oob_no_hit')),
+        ...Array(2).fill(rejected('oob_no_connection_hit')),
       ],
       internalIsPrivate: null,
     })
@@ -455,7 +463,7 @@ describe('OOB escalator: Tier-A json, then the broker-attested redirect -> imds 
 
   it('auto-brokers a stored-flow inert control (create + trigger), then re-runs the probe flow after it', async () => {
     const f = fakePort({
-      verdicts: [rejected('oob_missing_inert_control'), attested],
+      verdicts: [rejected('oob_control_missing'), attested],
       storedTrigger: true,
     })
     assert.deepEqual(await attestOobRoundWithHostArms(f.port), attested)
@@ -474,7 +482,7 @@ describe('OOB escalator: Tier-A json, then the broker-attested redirect -> imds 
   })
 
   it('never replays a trigger bound to the id the create returned (it would re-address the original object)', async () => {
-    for (const code of ['oob_external_blind_webhook_only', 'oob_missing_inert_control']) {
+    for (const code of ['oob_external_blind_webhook_only', 'oob_control_missing']) {
       const f = fakePort({ verdicts: [rejected(code)], boundTrigger: true })
       assert.deepEqual(await attestOobRoundWithHostArms(f.port), rejected(code))
       assert.equal(f.sent.length, 0)
@@ -486,7 +494,7 @@ describe('OOB escalator: Tier-A json, then the broker-attested redirect -> imds 
   })
 
   it('never escalates or auto-brokers a round with no single live carriage', async () => {
-    for (const code of ['oob_external_blind_webhook_only', 'oob_missing_inert_control']) {
+    for (const code of ['oob_external_blind_webhook_only', 'oob_control_missing']) {
       const f = fakePort({ verdicts: [rejected(code)], noCarriage: true })
       const out = await attestOobRoundWithHostArms(f.port)
       assert.deepEqual(out, rejected(code))
@@ -499,7 +507,7 @@ describe('OOB escalator: Tier-A json, then the broker-attested redirect -> imds 
   })
 
   it('auto-brokers a missing inert control by swapping the live handle for an inert mint, then re-runs the probe', async () => {
-    const f = fakePort({ verdicts: [rejected('oob_missing_inert_control'), attested] })
+    const f = fakePort({ verdicts: [rejected('oob_control_missing'), attested] })
     assert.deepEqual(await attestOobRoundWithHostArms(f.port), attested)
     // P2-2B-Pre-5k5: control-first for the causal TWIN_FIRST order too (the inert hop, then a fresh live probe hop).
     assert.deepEqual(
@@ -514,7 +522,11 @@ describe('OOB escalator: Tier-A json, then the broker-attested redirect -> imds 
   })
 
   it('relays every other verdict verbatim without host arms', async () => {
-    for (const v of [attested, rejected('oob_no_hit'), rejected('oob_inert_control_fetched')]) {
+    for (const v of [
+      attested,
+      rejected('oob_no_connection_hit'),
+      rejected('oob_inert_control_fetched'),
+    ]) {
       const f = fakePort({ verdicts: [v] })
       assert.deepEqual(await attestOobRoundWithHostArms(f.port), v)
       assert.equal(f.sent.length, 0)
@@ -709,15 +721,15 @@ describe('host OOB arms over the real broker (loopback)', () => {
     using _narrow = PROVE_OOB_DRAIN_WINDOW.narrowForTests(200)
     const { outcome, factLog } = await prove('c94-stored-clean', 'clean', STORED_PROBE_ONLY)
     assert.equal(outcome.confirmed, false)
-    assert.match(outcome.reasonCode ?? '', /oob_no_hit/)
+    assert.match(outcome.reasonCode ?? '', /oob_no_connection_hit/)
     assert.equal(factLog.listOobEvents().length, 0)
   })
 
-  it('FP: the same probe-only round on a never-fetching clean twin rejects oob_no_hit', async () => {
+  it('FP: the same probe-only round on a never-fetching clean twin rejects oob_no_connection_hit', async () => {
     using _narrow = PROVE_OOB_DRAIN_WINDOW.narrowForTests(200)
     const { outcome, factLog } = await prove('c94-autobroker-clean', 'clean', PROBE_ONLY)
     assert.equal(outcome.confirmed, false)
-    assert.match(outcome.reasonCode ?? '', /oob_no_hit/)
+    assert.match(outcome.reasonCode ?? '', /oob_no_connection_hit/)
     assert.equal(factLog.listOobEvents().length, 0)
   })
 })

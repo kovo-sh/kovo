@@ -1,11 +1,11 @@
 /**
  * Rung-1 loopback (< 5s, no LLM, no Docker): the production in-process seam binds its REAL `CanaryBroker`
- * (`services.canaryBroker`) as the prove host's OOB custody, so `oob_custody` rounds reach the untouched kernel.
+ * (`services.canaryBroker`) as the prove host's OOB custody, so `oob_custody` rounds reach the causal kernel.
  *
  *   (a) a vulnerable 127.0.0.1 fetcher confirms `oob_custody` via `rt.kernel.runProofScript` with host-recorded
  *       `oobEventIds` on the receipt;
- *   (b) a clean twin (never fetches) and a blind fetcher (no readback echo) reject with the kernel's own `oob_*`
- *       reason, never `verify_backend_unavailable` (0 FP);
+ *   (b) a clean twin (never fetches) and a blind fetcher (no readback echo; the pinned P2-2B-5 Tier-B recall gap)
+ *       reject with the kernel's own `oob_*` reason, never `verify_backend_unavailable` (0 FP);
  *   The vulnerable, blind and dispose rounds run under the production drain window (`PROVE_OOB_DRAIN_MS`, pinned to the
  *   registered host OOB custody grace). Only the silent clean twin, whose target never fetches anything, drains a
  *   test-narrowed window: no callback can ever arrive, so the other ~14s of drain was idle wall time;
@@ -119,7 +119,7 @@ describe('in-process seam OOB custody through a real CanaryBroker', () => {
     assert.ok(typeof ids[0] === 'string' && ids[0].length > 0)
   })
 
-  it('(b) a clean twin rejects with the kernel oob reason (0 FP); a blind fetcher confirms only via Tier-B escalation', async () => {
+  it('(b) a clean twin rejects with the kernel oob reason (0 FP); a blind fetcher rejects (P2-2B-5 Tier-B recall gap)', async () => {
     assert.equal(
       PROVE_OOB_DRAIN_MS,
       OOB_CUSTODY_GRACE_DEFAULT_MS,
@@ -131,16 +131,21 @@ describe('in-process seam OOB custody through a real CanaryBroker', () => {
     })()
     assert.equal(PROVE_OOB_DRAIN_WINDOW.ms, PROVE_OOB_DRAIN_MS, 'the narrowed window is restored')
     assert.equal(clean.confirmed, false)
-    assert.equal(clean.reasonCode, 'oob_no_hit')
+    assert.equal(clean.reasonCode, 'oob_no_connection_hit')
     assert.match(
       clean.hint ?? '',
       /already returns a complete live http:\/\/\.\.\. callback URL: pass it verbatim/,
     )
     assert.match(clean.hint ?? '', /never prepend http:\/\/oob\.test\//)
     assert.notEqual(clean.reasonCode, 'verify_backend_unavailable')
-    // The blind fetcher's plain live callback is no boundary; the host's broker-attested Tier-B replay is.
+    // The blind fetcher's plain live callback is no boundary. Its Tier-B sentinel lands inside the control-first watch,
+    // which the causal tier refuses: flip back to a confirmation once it admits probe-exclusive sentinels there.
     const blind = await proveOob('blind')
-    assert.equal(blind.confirmed, true, `${blind.reasonCode}: ${blind.hint ?? ''}`)
+    assert.equal(blind.confirmed, false)
+    assert.match(
+      blind.reasonCode ?? '',
+      /^(oob_imds_control_overlap|oob_internal_control_overlap|oob_external_blind_webhook_only)$/,
+    )
   })
 
   it('(c) dispose() unsubscribes the cell run id from the shared broker', async t => {

@@ -95,7 +95,7 @@ test('non-authz capsules are never vetoed by an anonymous 2xx on the exact probe
     ['header_contract', 'header_contract', { headerContract: { kind: 'cors_credentialed_read' } }],
     ['redirect', 'header_contract', { headerContract: { kind: 'open_redirect' } }],
     ['browser_exec', 'causal_authz', { causal: { family: 'browser_exec' } }],
-    ['ssrf_canary', 'oob_custody', { oobCustody: { kind: 'ssrf' } }],
+    ['ssrf_canary', 'causal_authz', { causal: { family: 'oob_custody' } }],
     ['protocol_state', 'causal_authz', { causal: { family: 'jwt_oauth_bypass' } }],
     ['missing_authentication', 'causal_authz', { causal: { family: 'missing_authentication' } }],
   ]

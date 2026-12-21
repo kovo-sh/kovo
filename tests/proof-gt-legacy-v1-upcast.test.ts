@@ -11,10 +11,8 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import type { OobCustodyInput } from '../src/server/kernel/oracles/oob-custody.ts'
 import { evaluateSnapshot } from '../src/server/verify/diagnostics/counterfactual-diff.ts'
 import {
-  captureOobCustodySnapshot,
   KIS_RECORD_CODEC,
   readKernelInputSnapshot,
   recordKernelCall,
@@ -27,7 +25,11 @@ import {
   replayCassette,
 } from '../scripts/lib/proof-gt-cassette.mts'
 import { upcastLegacyV1SnapshotForOfflineReplay } from '../scripts/lib/proof-gt-legacy-v1-upcast.mts'
-import { oobBoundaryPinCausalDelta } from './helpers/oob-boundary-causal-replay.ts'
+import {
+  oobBoundaryPinCausalDelta,
+  type OobBoundaryPin,
+} from './helpers/oob-boundary-causal-replay.ts'
+import { legacyOobCapsule } from './helpers/legacy-oob-v1-capsule.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const ORIGIN = 'https://qa-host.invalid:8443'
@@ -185,27 +187,21 @@ test('malformed or unarmable v1 records fail closed (null), never fabricated', (
     assert.equal(upcastLegacyV1SnapshotForOfflineReplay(raw), null, JSON.stringify(raw))
 })
 
-interface OobPin {
-  readonly id: string
-  readonly input: OobCustodyInput
-  readonly expected: { readonly confirmed: boolean; readonly reasonCode?: string }
-}
 const oobPins = (
   JSON.parse(
     readFileSync(join(ROOT, 'tests/parity/corpus/r3-05-oob-custody-readback-imds-fp.json'), 'utf8'),
-  ) as { oobBoundaryPins: OobPin[] }
+  ) as { oobBoundaryPins: OobBoundaryPin[] }
 ).oobBoundaryPins
 
 test('v1 oobCustody capsules upcast to v3 causal capsules: every FP pin rejects, every TP confirms or hits its delta', () => {
   let tps = 0
   for (const pin of oobPins) {
     const reasonCode = pin.expected.reasonCode ?? 'recorded'
-    const v1 = captureOobCustodySnapshot(structuredClone(pin.input), {
+    const v1 = legacyOobCapsule(structuredClone(pin.input), {
       confirmed: pin.expected.confirmed,
       reasonCode,
-      reason: 'recorded',
     })
-    const { snapshot, after } = readUpcast(tagged(v1 as unknown as Record<string, unknown>))
+    const { snapshot, after } = readUpcast(tagged(v1))
     assert.equal((snapshot as { causal?: { family: string } }).causal?.family, 'oob_custody')
     if (!pin.expected.confirmed) {
       assert.equal(after.confirmed, false, `${pin.id}: FP pin falsely confirmed after upcast`)
@@ -213,7 +209,7 @@ test('v1 oobCustody capsules upcast to v3 causal capsules: every FP pin rejects,
     }
     tps++
     if (!after.confirmed) {
-      const delta = oobBoundaryPinCausalDelta(structuredClone(pin.input) as never)
+      const delta = oobBoundaryPinCausalDelta(structuredClone(pin.input))
       assert.notEqual(
         delta,
         null,
@@ -222,11 +218,10 @@ test('v1 oobCustody capsules upcast to v3 causal capsules: every FP pin rejects,
     }
   }
   assert.ok(tps > 0 && tps < oobPins.length, 'corpus carries both polarities')
-  const v1 = captureOobCustodySnapshot(structuredClone(oobPins[0]!.input), {
+  const v1 = legacyOobCapsule(structuredClone(oobPins[0]!.input), {
     confirmed: false,
     reasonCode: 'x',
-    reason: 'x',
-  }) as unknown as Record<string, unknown>
+  })
   const { macCustody: _m, ...noMac } = v1.oobCustody as Record<string, unknown>
   assert.equal(upcastLegacyV1SnapshotForOfflineReplay({ ...v1, oobCustody: noMac }), null)
 })

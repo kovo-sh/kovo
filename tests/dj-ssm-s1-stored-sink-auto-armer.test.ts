@@ -525,6 +525,7 @@ const oobRejected = (reasonCode: string): ProveOobRoundAttestation => ({
   kind: 'rejected',
   reasonCode,
   hint: 'k.',
+  witness: { kind: 'host_gate' },
 })
 
 describe('(b) stored outbound callback: control-first re-trigger as principal_b', () => {

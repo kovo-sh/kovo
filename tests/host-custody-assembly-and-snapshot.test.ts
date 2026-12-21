@@ -23,7 +23,7 @@ import {
   PROVE_OOB_DRAIN_MS,
   PROVE_OOB_DRAIN_WINDOW,
 } from '../src/server/verify/coding-prove/prove-oob-custody.ts'
-import { dispatchNonAuthzCustody } from '../src/server/verify/inline/non-authz-dispatch.ts'
+import { causalOobVerdict } from './helpers/oob-boundary-causal-replay.ts'
 import {
   recordKernelCall,
   replayKernelRecord,
@@ -172,9 +172,8 @@ describe('assembled oob_custody kernel input replays losslessly through the KIS 
       { ...replayed, input: { ...replayed.input, hmacKey: null } },
       { ...request, input: { ...request.input, hmacKey: null } },
     )
-    const live1 = dispatchNonAuthzCustody(request)
-    const replay1 = dispatchNonAuthzCustody(replayed)
-    assert.deepEqual(replay1, live1)
+    // The replayed record settles exactly as the live one on the causal `oob_custody` kernel.
+    assert.deepEqual(causalOobVerdict(replayed.input), causalOobVerdict(request.input))
     // A malformed codec tag fails closed instead of replaying a guessed value.
     assert.throws(() => replayKernelRecord({ $kis: 'bytes' }), TypeError)
   })

@@ -80,9 +80,14 @@ export const ORACLE_LANES = [
   },
   {
     id: 'oob',
-    oracleFiles: ['src/server/kernel/oracles/oob-custody.ts'],
+    // P2-2B-5: causal `oob_custody` (the sealed control-twin gate, the `oob_callback` leaf and its K4 boundary tier).
+    oracleFiles: [
+      'src/server/kernel/causal/adapters/non-authz-causal-adapter.ts',
+      'src/server/kernel/causal/effects/oob-blind-exec-effect.ts',
+      'src/server/kernel/causal/adapters/oob-boundary-tier.ts',
+    ],
     rejectCodes: ['oob'],
-    buckets: ['oob_external_blind_webhook_only', 'oob_no_hit'],
+    buckets: ['oob_external_blind_webhook_only', 'oob_no_connection_hit'],
   },
   {
     id: 'protocol',

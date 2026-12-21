@@ -17,7 +17,7 @@ import {
   attestOobAddressClass,
   type OobAddressClassAttestation,
 } from '../../../../kernel/support/oob-custody-trigger.ts'
-import type { OobAddressClass } from '../../../../kernel/oracles/oob-custody.ts'
+import type { OobAddressClass } from '../../../../kernel/support/oob-custody-trigger.ts'
 import { assertNever } from '../../../../run-status.ts'
 import type { InternalSentinelPort, ProveOobCarrier, ProveOobMint } from '../../prove-host-ports.ts'
 import type { ProveOobRoundAttestation } from '../../prove-oob-custody.ts'

@@ -3,7 +3,9 @@ import assert from 'node:assert/strict'
 import {
   oobBoundaryPinCausalDelta,
   oobBoundaryPinCode,
+  settleOobBoundaryPin,
   type OobBoundaryPin,
+  type OobBoundaryPinInput,
 } from '../../scripts/lib/legacy-oob-boundary-causal.ts'
 
 export * from '../../scripts/lib/legacy-oob-boundary-causal.ts'
@@ -25,4 +27,19 @@ export function assertOobBoundaryPinCausal(pin: OobBoundaryPin): string {
   // Determinism: a second settlement of the same pin reads the identical label.
   assert.equal(oobBoundaryPinCode(structuredClone(pin.input)), code, `${pin.id}: deterministic`)
   return code
+}
+
+/**
+ * P2-2B-5: the causal settlement of one assembled round input, as `{ confirmed, reasonCode }` (the retired K4 verdict's
+ * two fields): `reasonCode` is `confirmed`, or the kernel's typed reason (an obligation's `need` code, else the gate /
+ * leaf reason, e.g. `oob_no_connection_hit`, `control_twin_unordered`, `oob_external_blind_webhook_only`).
+ */
+export function causalOobVerdict(input: OobBoundaryPinInput): {
+  readonly confirmed: boolean
+  readonly reasonCode: string
+} {
+  const v = settleOobBoundaryPin(input)
+  if (v.ok) return { confirmed: true, reasonCode: 'confirmed' }
+  const u = v.unsat as { readonly reason?: string; readonly code?: string }
+  return { confirmed: false, reasonCode: u.code ?? u.reason ?? v.rejectCode }
 }

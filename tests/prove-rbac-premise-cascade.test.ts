@@ -118,7 +118,6 @@ async function settle(opts: {
           premise = input.premise ?? null
         },
         onTenancyCanaryEvaluated: () => undefined,
-        onNonAuthzEvaluated: () => undefined,
         onHeaderContractEvaluated: () => undefined,
         onCausalProofEvaluated: () => undefined,
         onScenarioOracleEvaluated: () => undefined,

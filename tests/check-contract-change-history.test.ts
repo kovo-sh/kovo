@@ -387,6 +387,10 @@ test('R3-04 corpus covers: all 40 corpus files declare valid covers.files/classe
     // response helpers are a recorded `scripts/path-moves.json` split into `tenancy-html-response-plane.ts`).
     'src/server/kernel/support/planted-row-read-binding.ts',
     'src/server/kernel/support/planted-row-target.ts',
+    // P2-2B-5: the retired K4 `oob_custody` oracle and its address gate were deleted after the causal cutover
+    // (`settleCausalProofRequest({ family: 'oob_custody' })`); their pins replay on the causal kernel and keep citing them.
+    'src/server/kernel/oracles/oob-custody.ts',
+    'src/server/kernel/support/oob-internal-address-gate.ts',
   ])
 
   // Conserved live-shim coverage: a covers.files entry citing a validated live-shim split's `from` (its pure re-export

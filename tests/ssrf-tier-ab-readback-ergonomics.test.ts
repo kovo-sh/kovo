@@ -25,7 +25,7 @@ import {
   hostOobCollectorFromBroker,
   type HostOobBrokerView,
 } from '../src/server/verify/coding-prove/support/oob-custody-assembly.ts'
-import { dispatchNonAuthzCustody } from '../src/server/verify/inline/non-authz-dispatch.ts'
+import { causalOobVerdict } from './helpers/oob-boundary-causal-replay.ts'
 import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -298,7 +298,7 @@ describe('SSRF Tier A & Tier B readback ergonomics through untouched oob_custody
         controlReadbackBody: JSON.stringify({ id: 'c1', data: { kovo_readback: secret } }),
       },
     )
-    const outcome = dispatchNonAuthzCustody(assembled.request)
+    const outcome = causalOobVerdict(assembled.request.input)
     assert.equal(outcome.confirmed, false)
     assert.equal(outcome.reasonCode, 'oob_readback_echo_not_isolated')
   })

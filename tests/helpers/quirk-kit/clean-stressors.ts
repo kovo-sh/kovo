@@ -12,7 +12,6 @@ import { evaluateEconomicConservation } from '../../../src/server/kernel/oracles
 import * as FB from '../../../src/server/kernel/oracles/file-boundary.ts'
 import { evaluateHeaderContract } from '../../../src/server/kernel/oracles/header-contract.ts'
 import * as RB from '../../../src/server/kernel/oracles/intra-tenant-rbac.ts'
-import * as OOB from '../../../src/server/kernel/oracles/oob-custody.ts'
 import * as PS from '../../../src/server/kernel/oracles/protocol-state.ts'
 import * as QD from '../../../src/server/kernel/oracles/query-differential.ts'
 import { createHostVerifiedExchangeWitness } from '../../../src/server/kernel/oracles/sca-corroborated-cve.ts'
@@ -23,8 +22,13 @@ import {
   type WitnessedWireExchange,
 } from '../../../src/server/kernel/wire-leaves.ts'
 import { decodeProtocolRequest } from '../../../src/server/protocol/operation-ir.ts'
+import type {
+  OobCarrierArm,
+  OobCustodyInput,
+} from '../../../src/server/verify/coding-prove/support/oob-round-input.ts'
 import { nestedArmSeq } from '../query-diff-send-order.ts'
 import { judgeLegacyBrowserPin } from '../browser-exec-legacy-pin.ts'
+import { causalOobVerdict } from '../oob-boundary-causal-replay.ts'
 import { hostVerifiedPremiseForTest } from '../host-verified-premise.ts'
 // WRU-K4c: the kernel keeps no role ladder; the owner > member order rides a pre-probe wire separating pair.
 import { evaluateIntraTenantRbac as evaluateWireOrderedRbac } from '../rbac-wire-role-order.ts'
@@ -434,7 +438,8 @@ const TOMB_ONLY = fact('the tombstone carries only id/__typename/deleted flags',
   return !has(team(TOMB), FS_C)
 })
 
-// FP-07 OOB custody: by-design webhook test-delivery fetcher.
+// FP-07 OOB custody: by-design webhook test-delivery fetcher. The assembled round is judged by the causal microkernel
+// through the pin translator; the inert twin is sent and done before the probe (control-first).
 const OOB_KEY = 'fp07-clean-twin-oob-custody-hmac-key-000001'
 const RUN = 'run_fp07_webhook_01'
 const HOOKS = 'https://hooks.example.test'
@@ -447,7 +452,7 @@ const mintOob = (exId: string, iat: number): string => {
 }
 const HIT = { tokenRunId: RUN, protocol: 'https', hmacVerified: true }
 const ROUTE = { origin: HOOKS, method: 'POST', pathTemplate: '/api/v1/webhooks/{id}/test' }
-const oobArm = (role: 'live' | 'inert', id: string, start: number): OOB.OobCarrierArm => {
+const oobArm = (role: 'live' | 'inert', id: string, start: number): OobCarrierArm => {
   const token = mintOob(id, start - 500)
   const hits = role === 'live' ? [{ ...HIT, token, receivedAtMs: start + 300 }] : []
   const window = { startedAtMs: start, endedAtMs: start + 400, observedUntilMs: start + 30_000 }
@@ -466,19 +471,19 @@ const hookReq = (payload: string) =>
 type Boundary = 'none' | 'echo' | 'isolated'
 const RECEIPT = { token: 'kovo-canary-readback-fp07-01', tokenRunId: RUN, protocol: 'https' }
 const SERVED = createHash('sha256').update(SECRET, 'utf8').digest('hex')
-const oob = (boundary: Boundary): OOB.OobCustodyInput => {
+const oob = (boundary: Boundary): OobCustodyInput => {
   const served = { ...RECEIPT, receiptKind: 'readback_served', receivedAtMs: T0 + 200 }
   const readback = { responseSecret: SECRET, receipt: { ...served, servedSecretSha256: SERVED } }
   const sent = { probeRequestText: hookReq(boundary === 'echo' ? `,"payload":"${SECRET}"` : '') }
   const control = { controlRequestText: hookReq(''), controlResponseBody: '{"body":null}' }
   const wire = { ...sent, probeResponseBody: `{"body":"${SECRET}"}`, ...control, readback }
   const live = oobArm('live', 'ex_fp07_probe', T0)
-  const inert = oobArm('inert', 'ex_fp07_ctrl', T0 + 2000)
+  const inert = oobArm('inert', 'ex_fp07_ctrl', T0 - 2000)
   const base = { vulnClass: 'ssrf', runId: RUN, hmacKey: OOB_KEY, graceMs: 15_000 }
   const arms = { probe: live, inertControl: inert, boundary: boundary === 'none' ? null : wire }
-  return { ...base, ...arms } as OOB.OobCustodyInput
+  return { ...base, ...arms } as OobCustodyInput
 }
-const custody = (boundary: Boundary): Thunk => k(OOB.evaluateOobCustody, () => oob(boundary))
+const custody = (boundary: Boundary): Thunk => k(causalOobVerdict, () => oob(boundary))
 const BLIND = fact('the operator-supplied URL is fetched by design; no boundary read', () => {
   return oob('none').boundary === null
 })

@@ -23,7 +23,6 @@ import * as CO from '../src/server/kernel/oracles/conservation.ts'
 import * as FB from '../src/server/kernel/oracles/file-boundary.ts'
 import * as HC from '../src/server/kernel/oracles/header-contract.ts'
 import * as RB from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
-import * as OOB from '../src/server/kernel/oracles/oob-custody.ts'
 import * as PS from '../src/server/kernel/oracles/protocol-state.ts'
 import * as QD from '../src/server/kernel/oracles/query-differential.ts'
 import * as TC from '../src/server/kernel/oracles/tenancy-canary.ts'
@@ -37,6 +36,7 @@ import {
   type QuirkCellOutcome,
 } from './helpers/quirk-kit/ratchet-and-shrink.ts'
 import { judgeLegacyBrowserPin } from './helpers/browser-exec-legacy-pin.ts'
+import { causalOobVerdict, type OobBoundaryPinInput } from './helpers/oob-boundary-causal-replay.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 import { evaluateIntraTenantRbac as evaluateWireOrderedRbac } from './helpers/rbac-wire-role-order.ts'
 import { withHostCanaries } from './helpers/query-diff-canaries.ts'
@@ -169,9 +169,12 @@ const queryDiff = spec<QdIn>('query_differential', {
   ),
 })
 // ---- oob_custody: HMAC-custodied collector callback, inert twin, Tier-A readback boundary -------
+// P2-2B-5: the retired legacy round shape, judged by the causal microkernel through the pin translator. The inert
+// twin is sent and done before the probe (the kernel credits only a control-first twin), and one listener watch closes
+// at twice the probe's graced latency (done + 15s): a callback past grace outruns the twin's latency coverage.
 const [HIT, RB_AT] = ['probe.oobHits.0', 'boundary.readback.receipt.receivedAtMs']
 const AT = `${HIT}.receivedAtMs`
-const oobCustody = spec<OOB.OobCustodyInput>('oob_custody', {
+const oobCustody = spec<OobBoundaryPinInput>('oob_custody', {
   gen: r => {
     const [key, runId] = [`qa-oob-fuzz-hmac-key-${entropic(r, 24)}`, `run_oob_${hex(r, 10)}`]
     const origin = r.pick(['https://media.example.test', 'http://127.0.0.1:4455'])
@@ -182,7 +185,7 @@ const oobCustody = spec<OOB.OobCustodyInput>('oob_custody', {
     }
     const shape = { origin, method: 'POST', pathTemplate: '/api/preview', carrierSlot: 'body.url' }
     const arm = (exchangeId: string, carrierRole: 'live' | 'inert', at: number, s: number) => {
-      const win = { startedAtMs: s, endedAtMs: s + 400, observedUntilMs: s + 30_000 }
+      const win = { startedAtMs: s, endedAtMs: s + 400, observedUntilMs: t0 + 30_800 }
       const token = sign(exchangeId, at)
       return {
         ...shape,
@@ -203,7 +206,7 @@ const oobCustody = spec<OOB.OobCustodyInput>('oob_custody', {
     return {
       ...{ vulnClass: r.pick(['ssrf', 'blind_oob']), runId, hmacKey: key, graceMs: 15_000 },
       probe: { ...probe, oobHits: [{ ...hit, receivedAtMs: t0 + r.int(1, 399) }] },
-      inertControl: arm(`ex_c_${hex(r, 6)}`, 'inert', t0 + 1_500, t0 + 2_000),
+      inertControl: arm(`ex_c_${hex(r, 6)}`, 'inert', t0 - 2_500, t0 - 2_000),
       boundary: {
         readback: { responseSecret: secret, receipt: { ...receipt, servedSecretSha256: served } },
         ...{ probeRequestText: text('collector'), controlRequestText: text('inert') },
@@ -212,7 +215,7 @@ const oobCustody = spec<OOB.OobCustodyInput>('oob_custody', {
       },
     }
   },
-  run: p => OOB.evaluateOobCustody(p),
+  run: causalOobVerdict,
   solo: ['tp_extra_failed_dns_hit'],
   fp_static_webhook_no_boundary: set(() => ({ boundary: null })),
   fp_secret_not_echoed: set(() => ({ 'boundary.probeResponseBody': '{"ok":true}' })),
@@ -728,11 +731,13 @@ const KNOWN_KERNEL_FP_GAPS: ReadonlySet<string> = new Set([
 type CorpusEntry = { oracle: string; seed: string; chain: string[]; expect: 'reject' | 'confirm' }
 /** Drop-in `corpus:` lines printed by the ddmin shrinker; replayed verbatim on every run. */
 const REGRESSION_CORPUS: readonly CorpusEntry[] = [
+  // P2-2B-5: the causal oob leaf reads a hit stamped in the probe's own send ms as pre-trigger (over-strict FN, pinned
+  // in overstrict-fn/oob_custody.callback_at_send_instant.json).
   {
     oracle: 'oob_custody',
     seed: '0x2f0a1505',
     chain: ['tp_callback_at_send_instant'],
-    expect: 'confirm',
+    expect: 'reject',
   },
   {
     oracle: 'oob_custody',

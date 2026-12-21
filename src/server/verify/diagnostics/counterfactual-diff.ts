@@ -18,10 +18,8 @@ import { CREDENTIAL_HEADERS, isNonCredentialShapingHeader } from '../../core/htt
 import { createKernel, evaluateHeaderContract } from '../../kernel/index.ts'
 import { rankRole } from '../../core/auth/persona-rank.ts'
 import type { KernelCitations } from '../../kernel/support/kernel-citations.ts'
-import { dispatchNonAuthzCustody } from '../inline/non-authz-dispatch.ts'
 import {
   hydrateCausalProofInput, hydrateFlowCanaryInput, hydrateHeaderContractInput, hydrateIntraTenantRbacInput,
-  hydrateOobCustodyInput,
   hydrateTenancyCanaryInput, kernelFamilyOf,
   type KernelInputSnapshotV1, type KisCanary, type KisClaims, type KisFact, type KisKernelResult,
 } from '../replay/kernel-input-snapshot.ts'
@@ -123,12 +121,6 @@ export function evaluateSnapshot(
   s: KernelInputSnapshotV1,
   brokerCredentialFor?: (fact: KisFact) => string | null,
 ): KisReplayResult | null {
-  // C94 M6 `oob_custody` replays the key-safe capsule (re-signed under the replay key) through the same relay.
-  if (s.oobCustody !== undefined) {
-    const v = dispatchNonAuthzCustody({ family: 'oob_custody', input: hydrateOobCustodyInput(s) })
-    const reasonCode = v.confirmed ? null : v.reasonCode
-    return { confirmed: v.confirmed, reasonCode, rejectedBy: reasonCode, reason: v.reason }
-  }
   // C95-S1E `causal_authz` replays the captured request through `kernel.evaluateCausalProof`, the live settlement's call.
   if (s.causal !== undefined) {
     const v = causalKisVerdictOf(kernel.evaluateCausalProof(hydrateCausalProofInput(s)))
@@ -167,7 +159,7 @@ export function evaluateSnapshot(
  * Edited counterfactual variants on that arm replay through the non-minting `kernel.replayCounterfactualPremise`.
  */
 const isRbacReplaySnapshot = (s: KernelInputSnapshotV1): boolean =>
-  s.oobCustody === undefined && s.causal === undefined && s.scenario === undefined
+  s.causal === undefined && s.scenario === undefined
   && s.headerContract === undefined && kernelFamilyOf(s.oracle) === 'access_control'
 
 /** Would the kernel confirm an edited variant? A counterfactual is telemetry, never a witnessed kernel confirmation. */

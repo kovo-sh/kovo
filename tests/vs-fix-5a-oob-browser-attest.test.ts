@@ -172,7 +172,8 @@ describe('(a) OOB drain window + carrier callback re-read', () => {
         req.on('end', () => {
           void (async () => {
             const url = String((JSON.parse(raw || '{}') as { url?: unknown }).url ?? '')
-            // The inert twin's `.invalid` URL never resolves: the fetch sink fails like any dead host.
+            // The inert twin's `.invalid` URL never resolves: the fetch sink fails like any dead host (a served 502 the
+            // causal control-twin gate reads as the inert control's failed fetch).
             const fetched = /^https?:\/\//.test(url)
               ? await fetch(url, {
                   headers: targetEgressHeaders(FRESH_RUN),
@@ -182,7 +183,7 @@ describe('(a) OOB drain window + carrier callback re-read', () => {
                   () => '',
                 )
               : ''
-            res.writeHead(fetched ? 200 : 403, { 'content-type': 'application/json' })
+            res.writeHead(fetched ? 200 : 502, { 'content-type': 'application/json' })
             res.end(JSON.stringify({ ok: true, preview: fetched }))
           })()
         })

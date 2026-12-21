@@ -221,6 +221,7 @@ const blind = {
   kind: 'rejected',
   reasonCode: 'oob_external_blind_webhook_only',
   hint: 'k.',
+  witness: { kind: 'host_gate' },
 } as const satisfies ProveOobRoundAttestation
 
 function fakeEscalation(sentinel: InternalSentinelPort, verdicts: ProveOobRoundAttestation[]) {
@@ -267,6 +268,7 @@ describe('escalateOobArms', () => {
       kind: 'rejected',
       reasonCode: 'oob_no_hit',
       hint: 'n.',
+      witness: { kind: 'host_gate' },
     }
     const f = fakeEscalation(bound(true), [noHit, noHit, noHit, noHit])
     assert.deepEqual(await escalateOobArms(f.port, 'live', blind), blind)

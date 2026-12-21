@@ -1,9 +1,10 @@
 /**
  * oob_custody Tier A readback custody (rung 1, < 5s, 127.0.0.1 only).
  *
- *   - Kernel token binding (`oob-custody.ts` `readbackTokenBound`): the readback receipt rides the probe's own
- *     kernel token (HMAC re-verified, aged at the receipt, minted before the send) or an unsigned companion carrier
- *     never spent as proof. Rejecting R3-05 pin: `tests/parity/corpus/r305-h3-p21-oob-readback-token-fp.json`.
+ *   - Kernel token binding (the causal `oob_custody` readback tier, `oob-boundary-tier.ts`): the readback receipt
+ *     rides the probe's own kernel token (HMAC re-verified, aged at the receipt, minted before the send) or an
+ *     unsigned companion carrier never spent as proof. Rejecting R3-05 pin:
+ *     `tests/parity/corpus/r305-h3-p21-oob-readback-token-fp.json`.
  *   - Host relay scrub (`scrubRelayedHex`): a 128-bit readback secret the round's own requests carried, whole or split
  *     into hex fragments (16 + 16, 8 x 4, any case), is blanked from the `afterRead` body, so a requester that held the
  *     secret (a relay or a self-fetched broker readback) never confirms through the target's echo.

@@ -238,7 +238,7 @@ test('predicate 3: a refutation in the same oracle, or an integrity failure in A
     'same_principal',
     'canary_reflected_from_request',
     'header_contract',
-    'oob_no_hit',
+    'oob_no_connection_hit',
     'probe_not_2xx',
   ]
   const integrity = 'sandbox_api_misuse' // script error: custody, speaks for every oracle
