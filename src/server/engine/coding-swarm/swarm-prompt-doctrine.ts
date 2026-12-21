@@ -40,8 +40,8 @@ export const OBSERVED_SURFACE_SEED_NOTE =
 export const NON_DESTRUCTIVE_SAFETY_RULES = `\
 Safety (non-destructive, authorized scope only):
 - act only on in-scope origins and configured personas of your run facts;
-- no destructive writes in shared explore; test DELETE/mutations in kovo-run --prove or kovo.fork()
-  rounds on disposable/planted targets;
+- no destructive writes in shared explore; test DELETE/mutations in a kovo-run --prove call or
+  kovo.fork() on disposable/planted targets;
 - as a probe, one unauthorized principal_a DELETE / PATCH on a seeded target is expected (a secure app
   refuses: 403/404);
 - destructive, re-permissioning or credential-reset checks: mint your own disposable fixture or use a persona

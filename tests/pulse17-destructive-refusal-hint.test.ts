@@ -130,7 +130,10 @@ describe('PULSE17 typed shared-explore destructive refusal', () => {
         assert.match(err.message, /kovo-run --prove/)
         // The seam bridge's refusal forwards the host-authored isolated-prove hint to the worker transcript.
         const refusal = new SeamBrokerRefusal('BROKER_DENIED', LAB_ORIGIN, err.reasonCode, err)
-        assert.match(refusal.message, /^BROKER_DENIED \(shared_recon_destructive_refused\): http:\/\/127\.0\.0\.1:4013 — /)
+        assert.match(
+          refusal.message,
+          /^BROKER_DENIED \(shared_recon_destructive_refused\): http:\/\/127\.0\.0\.1:4013 — /,
+        )
         assert.match(refusal.message, /kovo-run --prove/)
         assert.match(refusal.message, /kovo\.fork\(\)/)
         return true
