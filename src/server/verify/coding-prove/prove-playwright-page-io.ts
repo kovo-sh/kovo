@@ -105,21 +105,17 @@ export interface PageIo {
 
 const originOf = (url: string): string => URL.parse(url)?.origin ?? 'null'
 
-const hostGetter = (key: 'source' | 'flags') => {
-  const get = Object.getOwnPropertyDescriptor(RegExp.prototype, key)?.get
-  if (get === undefined) throw new Error(`RegExp.prototype.${key} getter missing`)
-  return get
-}
-const [SOURCE_OF, FLAGS_OF] = [hostGetter('source'), hostGetter('flags')]
+/** The host realm's intrinsic `RegExp.prototype.exec` (captured at load, before any script runs). */
+const REGEXP_EXEC = RegExp.prototype.exec
 
 /**
- * A host-realm copy of a (script-realm) `RegExp`, read through the host's own intrinsic getters on its internal slots:
- * no script-overridden `exec` / `source` / `flags` runs host-side, and a `g` / `y` flag's `lastIndex` never carries
- * between tests (Playwright tests each url afresh).
+ * One test of a (script-realm) `RegExp` through the host's intrinsic exec on its internal slots: no script-overridden
+ * `exec` / `test` / `flags` runs host-side, and `lastIndex` is reset first so a `g` / `y` pattern tests each url afresh
+ * (and a script-planted `lastIndex` object never reaches a host-side `valueOf`).
  */
-const hostRegExp = (re: RegExp): RegExp => {
-  const flags = (Reflect.apply(FLAGS_OF, re, []) as string).replace(/[gy]/g, '')
-  return new RegExp(Reflect.apply(SOURCE_OF, re, []) as string, flags)
+const hostRegExpTest = (re: RegExp, s: string): boolean => {
+  re.lastIndex = 0
+  return Reflect.apply(REGEXP_EXEC, re, [s]) !== null
 }
 
 export function pageIoOf(deps: PageIoDeps): PageIo {
@@ -176,8 +172,7 @@ export function pageIoOf(deps: PageIoDeps): PageIo {
     textOrRegExp: (v, what) => (isRegExp(v) ? v : text(v, what)),
     urlMatcher: (v, what) => {
       if (!isRegExp(v)) return text(v, what)
-      const re = hostRegExp(v)
-      return url => re.test(mask(url))
+      return url => hostRegExpTest(v, mask(url))
     },
     url: (v, usage) => {
       const href = deps.custody.resolveUrl(scopedBrowserHref(v, scope, usage))

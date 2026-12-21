@@ -454,6 +454,7 @@ describe('user.newPage(): live Playwright pages bound to a kovo.users persona', 
         const page = await kovo.users.owner.newPage()
         await page.goto('/cb?code=' + c)
         const handle = /code=__KOVO_MINT_[0-9a-f]+__$/g
+        handle.lastIndex = { valueOf() { throw new Error('valueOf ran host-side') } }
         await page.waitForURL(handle, { timeout: 50 })
         await page.waitForURL(handle, { timeout: 50 })
         let plaintext = 'matched'
