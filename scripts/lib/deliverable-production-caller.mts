@@ -32,6 +32,7 @@ import type {
   MemberCallerRule,
   ProductionCallerRule,
 } from './cutover-manifest-check.mts'
+import { declOf, statementDecl } from './ts-lexical-decl.mts'
 
 type TsApi = typeof ts
 type Unwrap = (e: ts.Expression) => ts.Expression
@@ -238,7 +239,14 @@ function exportKind(api: TsApi, sf: ts.SourceFile, name: string): ExportKind {
   return kinds.size > 0 && [...kinds].every(k => k === 'type') ? 'type' : 'value'
 }
 
-type Bindings = { readonly locals: Set<string>; readonly namespaces: Set<string>; direct: number }
+/** `decls`: the binding declaration nodes (import specifier / clause / namespace, dynamic-import destructure) a
+ * reference must resolve to lexically, so a shadowing parameter or local of the same name never counts. */
+type Bindings = {
+  readonly locals: Set<string>
+  readonly namespaces: Set<string>
+  readonly decls: Set<ts.Node>
+  direct: number
+}
 
 /** Bindings of `rule.export` from `rule.file` that `sf` (at repo path `rel`) imports. */
 function importBindings(
@@ -250,7 +258,7 @@ function importBindings(
   kind: ExportKind,
 ): Bindings {
   const typeExport = kind === 'type'
-  const b: Bindings = { locals: new Set(), namespaces: new Set(), direct: 0 }
+  const b: Bindings = { locals: new Set(), namespaces: new Set(), decls: new Set(), direct: 0 }
   const resolves = (lit: ts.Expression | undefined): boolean =>
     lit !== undefined &&
     api.isStringLiteralLike(lit) &&
@@ -259,13 +267,20 @@ function importBindings(
     if (api.isImportDeclaration(node)) {
       const clause = node.importClause
       if (!clause || (clause.isTypeOnly && !typeExport) || !resolves(node.moduleSpecifier)) return
-      if (clause.name && rule.export === 'default') b.locals.add(clause.name.text)
+      if (clause.name && rule.export === 'default') {
+        b.locals.add(clause.name.text)
+        b.decls.add(clause)
+      }
       const nb = clause.namedBindings
-      if (nb && api.isNamespaceImport(nb)) b.namespaces.add(nb.name.text)
-      else if (nb)
+      if (nb && api.isNamespaceImport(nb)) {
+        b.namespaces.add(nb.name.text)
+        b.decls.add(nb)
+      } else if (nb)
         for (const el of nb.elements)
-          if ((typeExport || !el.isTypeOnly) && (el.propertyName ?? el.name).text === rule.export)
+          if ((typeExport || !el.isTypeOnly) && (el.propertyName ?? el.name).text === rule.export) {
             b.locals.add(el.name.text)
+            b.decls.add(el)
+          }
       return
     }
     // `import('./file').T` in a type position references a type export directly.
@@ -286,7 +301,7 @@ function importBindings(
       if (isResolvedImportCall(api, unwrap, node.expression, resolves)) b.direct += 1
     } else if (api.isVariableDeclaration(node) && node.initializer) {
       if (isResolvedImportCall(api, unwrap, node.initializer, resolves))
-        bindDynamicImport(api, node.name, rule, b)
+        bindDynamicImport(api, node, rule, b)
     }
     api.forEachChild(node, visit)
   }
@@ -313,16 +328,21 @@ function isResolvedImportCall(
 /** `const { export: y } = await import(x)` binds `y`; `const ns = await import(x)` binds namespace `ns`. */
 function bindDynamicImport(
   api: TsApi,
-  name: ts.BindingName,
+  decl: ts.VariableDeclaration,
   rule: ProductionCallerRule,
   b: Bindings,
 ): void {
-  if (api.isIdentifier(name)) b.namespaces.add(name.text)
-  else if (api.isObjectBindingPattern(name))
+  const name = decl.name
+  if (api.isIdentifier(name)) {
+    b.namespaces.add(name.text)
+    b.decls.add(decl)
+  } else if (api.isObjectBindingPattern(name))
     for (const el of name.elements) {
       const key = el.propertyName ?? el.name
-      if (api.isIdentifier(key) && key.text === rule.export && api.isIdentifier(el.name))
+      if (api.isIdentifier(key) && key.text === rule.export && api.isIdentifier(el.name)) {
         b.locals.add(el.name.text)
+        b.decls.add(el)
+      }
     }
 }
 
@@ -337,14 +357,19 @@ function firstReference(
 ): number | null {
   let hit: ts.Node | null = null
   const typeExport = kind === 'type'
+  // A re-export (`export { x }`, `export default x`) forwards the binding without using it, and a reference that
+  // lexically resolves to a shadowing parameter / local is not the import: neither is a production call site.
   const isValueRef = (id: ts.Identifier): boolean => {
     const p = id.parent
+    if (!b.namespaces.has(id.text) && !b.locals.has(id.text)) return false
+    if (api.isExportSpecifier(p) || (api.isExportAssignment(p) && p.expression === id)) return false
+    const decl = declOf(api, id)
+    if (decl === null || !b.decls.has(decl)) return false
     if (b.namespaces.has(id.text))
       return (
         (api.isPropertyAccessExpression(p) && p.expression === id && p.name.text === exportName) ||
         (typeExport && api.isQualifiedName(p) && p.left === id && p.right.text === exportName)
       )
-    if (!b.locals.has(id.text)) return false
     if (api.isImportSpecifier(p) || api.isImportClause(p) || api.isBindingElement(p)) return false
     if (api.isPropertyAccessExpression(p) && p.name === id) return false
     if ((api.isPropertyAssignment(p) || api.isMethodDeclaration(p)) && p.name === id) return false
@@ -395,63 +420,6 @@ type Receiver =
   | null
 
 const CONTAINER: Receiver = { kind: 'container' }
-
-/** `name`'s declaration under a binding name (identifier or destructuring pattern) owned by `owner`, or null. */
-function bindingDecl(api: TsApi, bn: ts.BindingName, name: string, owner: ts.Node): ts.Node | null {
-  if (api.isIdentifier(bn)) return bn.text === name ? owner : null
-  for (const el of bn.elements) {
-    if (api.isOmittedExpression(el)) continue
-    const hit = bindingDecl(api, el.name, name, el)
-    if (hit) return hit
-  }
-  return null
-}
-
-/** `name` declared by one statement of a block-like scope (variable, function, class, import binding), or null. */
-function statementDecl(api: TsApi, st: ts.Statement, name: string): ts.Node | null {
-  if (api.isVariableStatement(st)) {
-    for (const d of st.declarationList.declarations) {
-      const hit = bindingDecl(api, d.name, name, d)
-      if (hit) return hit
-    }
-    return null
-  }
-  if ((api.isFunctionDeclaration(st) || api.isClassDeclaration(st)) && st.name?.text === name)
-    return st
-  if (!api.isImportDeclaration(st) || !st.importClause) return null
-  const clause = st.importClause
-  if (clause.name?.text === name) return clause
-  const nb = clause.namedBindings
-  if (nb && api.isNamespaceImport(nb)) return nb.name.text === name ? nb : null
-  return nb?.elements.find(el => el.name.text === name) ?? null
-}
-
-/** Lexical declaration of identifier `id` (nearest enclosing scope wins), or null when it is not declared in `sf`. */
-function declOf(api: TsApi, id: ts.Identifier): ts.Node | null {
-  const name = id.text
-  for (let n: ts.Node | undefined = id.parent; n; n = n.parent) {
-    let hit: ts.Node | null = null
-    if (api.isFunctionLike(n))
-      for (const p of n.parameters) hit ??= bindingDecl(api, p.name, name, p)
-    else if (
-      api.isBlock(n) ||
-      api.isSourceFile(n) ||
-      api.isModuleBlock(n) ||
-      api.isCaseOrDefaultClause(n)
-    )
-      for (const st of n.statements) hit ??= statementDecl(api, st, name)
-    else if (
-      (api.isForStatement(n) || api.isForOfStatement(n) || api.isForInStatement(n)) &&
-      n.initializer &&
-      api.isVariableDeclarationList(n.initializer)
-    )
-      for (const d of n.initializer.declarations) hit ??= bindingDecl(api, d.name, name, d)
-    else if (api.isCatchClause(n) && n.variableDeclaration)
-      hit = bindingDecl(api, n.variableDeclaration.name, name, n.variableDeclaration)
-    if (hit) return hit
-  }
-  return null
-}
 
 /** Resolves member-read receivers in one caller file against `rule.container` imported from `rule.file`. */
 function containerBinder(api: TsApi, sf: ts.SourceFile, rel: string, rule: MemberCallerRule) {
