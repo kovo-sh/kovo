@@ -23,14 +23,16 @@ import { CrossTenantSelfGrantBlocked } from '../../verify/cross-tenant-self-gran
  * The refusal's operator/agent-facing detail: an explicit detail wins; otherwise a host guard refusal whose own
  * message is a secret-free diagnostic keeps it instead of collapsing to `BROKER_DENIED: <origin>` (the own-principal
  * guard names the persona and principal id, the cross-tenant membership-grant guard the grantor/grantee personas and
- * the legitimate alternative, a caller-header denial how to present the credential), so the agent sees WHY instead of
+ * the legitimate alternative, a caller-header denial how to present the credential, a shared-recon destructive denial
+ * how to re-send it in an isolated `kovo-run --prove` round or `kovo.fork()`), so the agent sees WHY instead of
  * retrying blind. Every other denial stays terse.
  */
 function refusalDetailOf(cause: unknown, detail: string | undefined): string | undefined {
   if (detail !== undefined) return detail
   return cause instanceof CrossTenantSelfGrantBlocked ||
     isOwnPrincipalMutationRefusal(cause) ||
-    isCallerHeaderRefusal(cause)
+    isCallerHeaderRefusal(cause) ||
+    isSharedReconDestructiveRefusal(cause)
     ? cause.message
     : undefined
 }
@@ -41,6 +43,13 @@ function refusalDetailOf(cause: unknown, detail: string | undefined): string | u
  */
 const isCallerHeaderRefusal = (cause: unknown): cause is BrokerDenied =>
   cause instanceof BrokerDenied && cause.reasonCode === 'forbidden_header'
+
+/**
+ * A local-lab shared explore/recon destructive write denial (`shared_recon_destructive_refused`): its message is
+ * host-authored guidance naming only the worker's own method + path and the isolated-prove alternative.
+ */
+const isSharedReconDestructiveRefusal = (cause: unknown): cause is BrokerDenied =>
+  cause instanceof BrokerDenied && cause.reasonCode === 'shared_recon_destructive_refused'
 
 export class SeamBrokerRefusal extends Error {
   readonly ok = false
