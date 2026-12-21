@@ -177,7 +177,10 @@ describe('PULSE17 typed shared-explore destructive refusal', () => {
       typeof grantStateChangeApprover
     >[3]
     const approve = grantStateChangeApprover(execCtx, job, run, project, true, () => [])
-    assertProveHint(approve(LAB_ORIGIN, 'DELETE', '/api/entries/7', ctx('shared_explore')), 'prove_only')
+    assertProveHint(
+      approve(LAB_ORIGIN, 'DELETE', '/api/entries/7', ctx('shared_explore')),
+      'prove_only',
+    )
     assert.equal(
       deniedReason(approve(LAB_ORIGIN, 'DELETE', '/api/entries/7', ctx('isolated_prove'))),
       'approved',
