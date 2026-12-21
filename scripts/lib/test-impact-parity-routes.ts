@@ -110,20 +110,26 @@ export function addedCorpusScope(
         return keep(`${listed === null ? 'deleted / non-regular' : 'modified'} corpus file: ${f}`)
     }
     const tests = universe()
-    const byIndex = new Map(tests.flatMap(t => {
-      const m = PARITY_SHARD_RE.exec(t)
-      return m === null ? [] : [[Number(m[1]), t] as const]
-    }))
+    const byIndex = new Map(
+      tests.flatMap(t => {
+        const m = PARITY_SHARD_RE.exec(t)
+        return m === null ? [] : [[Number(m[1]), t] as const]
+      }),
+    )
     const shardCount = byIndex.size
     if (shardCount === 0 || [...byIndex.keys()].some(k => k >= shardCount))
-      return keep(`parity shard files are not a contiguous 0..N-1 set: ${[...byIndex.keys()].join(',')}`)
+      return keep(
+        `parity shard files are not a contiguous 0..N-1 set: ${[...byIndex.keys()].join(',')}`,
+      )
     const indexPin = byIndex.get(0)!.replace(SHARD_SUFFIX_RE, '$1')
     const sources = new Map(tests.map(t => [t, readFileSync(join(root, t), 'utf8')]))
     const routes = new Map<string, ParityScopedRoute>()
     for (const f of changed) {
       const guards = [indexPin, ...pinGuards(f)]
-      const missing = pinGuards(f).length === 0 ? 'no parity-pin guard' : guards.find(g => !sources.has(g))
-      if (missing !== undefined) return keep(`corpus guard missing from the fast universe: ${missing}`)
+      const missing =
+        pinGuards(f).length === 0 ? 'no parity-pin guard' : guards.find(g => !sources.has(g))
+      if (missing !== undefined)
+        return keep(`corpus guard missing from the fast universe: ${missing}`)
       const shard = byIndex.get(parityShardOf(basename(f), shardCount))!
       const tokens = caseTokens(root, f)
       const naming = tests.filter(t => tokens.some(tok => sources.get(t)!.includes(tok)))
