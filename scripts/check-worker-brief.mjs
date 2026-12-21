@@ -37,6 +37,7 @@ import {
   vacuousDeliverableFinding,
 } from './lib/design-jam-brief-gates.mts'
 import { selfFileCallerFindings } from './lib/brief-self-file-caller.mts'
+import { followupAndRoundtripFindings } from './lib/brief-followup-and-roundtrip-gates.mts'
 import { fileURLToPath } from 'node:url'
 import { resolveKovoStateDir } from './lib/kovo-state-dir.mts'
 
@@ -335,6 +336,7 @@ export function lintWorkerBrief(
   findings.push(...deliverableCheckFindings(brief, requireDeliverableCheck))
   findings.push(...designJamGateFindings(brief))
   findings.push(...leaseBaselineFindings(brief, String(stream ?? '')))
+  findings.push(...followupAndRoundtripFindings(brief, String(stream ?? '')))
   findings.push(...selfFileCallerFindings(brief, repoRoot ?? SCRIPT_REPO_ROOT))
   const vacuous = repoRoot === null ? null : vacuousDeliverableFinding(brief, repoRoot)
   if (vacuous) findings.push(vacuous)
