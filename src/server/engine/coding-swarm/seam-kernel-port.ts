@@ -374,6 +374,7 @@ export function createSeamKernelPort(
         i =>
           runProofScript(input.caller ? { ...i, caller: input.caller } : i, 'explore_auto_matrix'),
         () => st.bump('kernel.explore_auto_matrix_unadmitted'),
+        proveHost.exploreReplay,
       ).then(tally),
     postSourceLead: lead => persistSourceLead(st, lead),
     // Zero-send premise query: no round, lease, verdict event or tap.

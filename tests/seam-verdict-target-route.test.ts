@@ -223,6 +223,7 @@ describe('seam verify_result rows carry target-route attribution', () => {
       autoMatrix: [
         {
           owner: 'alice',
+          replay: { trigger: 'canary_bytes' },
           url: `${origin}/files/7`,
           endpoint: `GET ${origin}/files/:id`,
           verdict: { kind: 'pending' },

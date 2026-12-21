@@ -168,7 +168,13 @@ export type PlantedSeedBinding =
     }
 
 /** True when the exchange's request (URL, headers or body) carries `marker` verbatim (an echo, never a readback). */
-export function requestCarriesMarker(ex: RecordedProveExchange, marker: string): boolean {
+/**
+ * A recorded exchange as the planted owner-readback predicates read it: every plane but the folded single-value `query`
+ * record (a wire-tap capture carries no lossless one; `pathAndQuery` keeps the raw query).
+ */
+export type PlantedReadbackExchange = Omit<RecordedProveExchange, 'query'>
+
+export function requestCarriesMarker(ex: PlantedReadbackExchange, marker: string): boolean {
   return sendCarries(roundSendOf(ex), marker)
 }
 
@@ -184,7 +190,7 @@ const sendCarries = (s: MarkerSendRecord, marker: string): boolean =>
   Object.values(s.requestHeaders).some(v => v.includes(marker))
 
 /** The request plane of one round exchange (the marker anti-forgery scans' input). */
-export const roundSendOf = (e: RecordedProveExchange): MarkerSendRecord => ({
+export const roundSendOf = (e: PlantedReadbackExchange): MarkerSendRecord => ({
   actor: e.actorPersona,
   pathAndQuery: e.rawRequestUrl,
   rawRequestBody: e.rawRequestBody ?? null,
@@ -212,7 +218,7 @@ export function markerSentByNonOwner(
  */
 export function isPlantedOwnerReadback(
   marker: PlantedSeedMarker,
-  e: RecordedProveExchange,
+  e: PlantedReadbackExchange,
 ): boolean {
   return marker.origin.kind === 'db_plant_custody' && isOwnerMarkerReadback(marker, e)
 }
@@ -223,13 +229,13 @@ export function isPlantedOwnerReadback(
  */
 export function isUnattestedOwnerReadback(
   marker: PlantedSeedMarker,
-  e: RecordedProveExchange,
+  e: PlantedReadbackExchange,
 ): boolean {
   return marker.origin.kind === 'unattested_read_seed' && isOwnerMarkerReadback(marker, e)
 }
 
 /** The owner-readback wire shape alone (origin-agnostic: names an `unattested_read_seed` gap, never binds). */
-function isOwnerMarkerReadback(marker: PlantedSeedMarker, e: RecordedProveExchange): boolean {
+function isOwnerMarkerReadback(marker: PlantedSeedMarker, e: PlantedReadbackExchange): boolean {
   return (
     marker.ownerPersonaIds.has(norm(e.actorPersona)) &&
     norm(e.actorTenant) === marker.ownerTenant &&

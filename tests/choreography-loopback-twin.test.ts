@@ -258,6 +258,7 @@ async function twinHost(t: Pick<TestContext, 'after'>, twin: Twin) {
         return proof
       },
       () => assert.fail('an ungated explore auto-matrix row is never refused'),
+      host.exploreReplay,
     ).then(tally)
   const counter = (name: string) => counters.get(`coding_prove.${name}`) ?? 0
   /** The seam's host-side confirmation tally (`host_side_confirmations.<kind>.<verdict>`). */

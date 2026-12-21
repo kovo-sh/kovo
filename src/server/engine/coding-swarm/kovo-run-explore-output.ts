@@ -311,7 +311,15 @@ export function renderExploreOutput(
       notes: out.notes,
       ...(out.returnValue !== undefined ? { return: out.returnValue } : {}),
       ...(out.error ? { error: out.error } : {}),
-      ...(out.autoMatrix ? { autoMatrix: out.autoMatrix.map(({ url: _url, ...row }) => row) } : {}),
+      // Host-side replay custody (the exact URL and captured write bytes) never reaches the model.
+      ...(out.autoMatrix
+        ? {
+            autoMatrix: out.autoMatrix.map(({ url: _url, replay, ...row }) => ({
+              ...row,
+              trigger: replay.trigger,
+            })),
+          }
+        : {}),
       ...(out.autoRefusedThenDone
         ? { autoRefusedThenDone: out.autoRefusedThenDone.map(autoRefusedThenDoneJson) }
         : {}),

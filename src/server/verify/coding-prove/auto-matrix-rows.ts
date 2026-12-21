@@ -24,6 +24,7 @@ import {
   ownerReadbackAdmission,
   type IneligibleOwnerReadback,
 } from './prove-planted-matrix.ts'
+import type { PlantedReadbackExchange } from './prove-db-plant-binding.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
 import {
@@ -36,6 +37,10 @@ import {
 /** `<METHOD> <origin><normalized path template>`: the root-cause / dedup endpoint of an exchange. */
 export const endpointKey = (e: Pick<RecordedProveExchange, 'method' | 'origin' | 'path'>): string =>
   `${e.method.toUpperCase()} ${e.origin}${normalizePathTemplate(e.path)}`
+
+/** The run-wide sweep dedup key of a row: the owner's tenant + `endpoint` (one tenant's sweep never covers another's). */
+export const sweepKeyOf = (ownerTenant: string | null, endpoint: string): string =>
+  `${norm(ownerTenant)}\u0000${endpoint}`
 
 /** One planted row: its owner persona and exact request line. */
 const rowKeyOf = (
@@ -88,10 +93,10 @@ export const sweepProbesOf = (
  * The session custody's verdict on a readback's target: `vetoed` when its path addresses a round persona's attested own
  * principal (`ProveSessionEndingRoundPort.addressesSharedPrincipal`), `unavailable` with no port bound.
  */
-function sessionVetoOf(
+export function sessionVetoOf(
   core: ProveHostCore,
   personas: readonly CodingProvePersonaInfo[],
-  e: RecordedProveExchange,
+  e: PlantedReadbackExchange,
 ): AutoReplaySessionVeto {
   const port = core.wire.sessionEndingRounds
   switch (port.kind) {
@@ -110,7 +115,7 @@ function sessionVetoOf(
 function custodyIneligibility(
   core: ProveHostCore,
   personas: readonly CodingProvePersonaInfo[],
-  e: RecordedProveExchange,
+  e: PlantedReadbackExchange,
 ): IneligibleReadback | null {
   const custody = evaluateAutoReplayCustody({
     request: e,
@@ -138,21 +143,26 @@ export interface PlantedRowScan {
 /**
  * The round's planted rows: distinct owner readbacks the planted matrix would admit and autonomous custody replays as
  * a safe read, each probed by every sweep probe persona. Eligibility telemetry is the caller's (each counts its own).
+ * `exchanges`: the round's own (default), or the explore matrix's unified wire (round + captured live `2xx` hops).
  */
-export function plantedRowsOf(core: ProveHostCore, state: RoundState): PlantedRowScan {
+export function plantedRowsOf(
+  core: ProveHostCore,
+  state: RoundState,
+  exchanges: readonly PlantedReadbackExchange[] = state.exchanges,
+): PlantedRowScan {
   const personas = roundPersonasOf(core, state)
   const rows = new Map<string, PlantedRow>()
   const ineligible = new Map<
     string,
     { readonly sweepKey: string; readonly reason: IneligibleReadback }
   >()
-  for (const e of state.exchanges) {
+  for (const e of exchanges) {
     const owner = core.personaMap.get(e.actorPersona)
     if (owner === undefined) continue
     const key = rowKeyOf(e)
     if (rows.has(key)) continue
     const endpoint = endpointKey(e)
-    const sweepKey = `${norm(owner.tenant)}\u0000${endpoint}`
+    const sweepKey = sweepKeyOf(owner.tenant, endpoint)
     const admission = ownerReadbackAdmission(ownerPlantedMarkers(personas, owner.id), e)
     if (admission.kind === 'not_planted_readback') continue
     const reason =
@@ -198,8 +208,9 @@ export function admitMatrixRows(
   core: ProveHostCore,
   state: RoundState,
   swept: ReadonlySet<string>,
+  exchanges: readonly PlantedReadbackExchange[] = state.exchanges,
 ): readonly MatrixCandidateRow[] {
-  const scan = plantedRowsOf(core, state)
+  const scan = plantedRowsOf(core, state, exchanges)
   const listed = new Set<string>()
   const rows: MatrixCandidateRow[] = []
   for (const r of scan.rows) {

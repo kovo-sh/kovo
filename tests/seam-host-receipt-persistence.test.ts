@@ -480,12 +480,14 @@ test('explore auto-matrix rows settle as source explore_auto_matrix; a clean no-
     autoMatrix: [
       {
         owner: 'alice',
+        replay: { trigger: 'canary_bytes' },
         url: `${origin}/api/r0/5100`,
         endpoint: `GET ${origin}/api/r0/:id`,
         verdict: { kind: 'pending' },
       },
       {
         owner: 'alice',
+        replay: { trigger: 'canary_bytes' },
         url: `${origin}/api/r1/5101`,
         endpoint: `GET ${origin}/api/r1/:id`,
         verdict: { kind: 'pending' },

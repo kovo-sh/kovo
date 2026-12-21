@@ -35,7 +35,9 @@
  *   strictly between the owner readback and a fresh `role: 'probe'` replay (the settlement's own anonymous control
  *   follows it), so the untouched kernel judges the peer's own collection (a shared team listing refutes the claim).
  */
+import type { AutoMatrixLeakCell } from '../../core/ports/explore-auto-matrix.ts'
 import type { ProveAutoMatrixReading } from '../../core/ports/kovo-scan-runtime.ts'
+import { isRejectReasonCode } from '../../core/ports/reject-reason-codes.ts'
 import { assertNever } from '../../run-status.ts'
 import { settleMatrixRepresentative } from './auto-armer/families/matrix-and-reanchor.ts'
 import { AUTO_MATRIX_ROUND_MAX_REQUESTS } from '../../run-safety-budgets.ts'
@@ -455,6 +457,19 @@ function verdictTokenOf(v: GroupVerdict): string {
   }
 }
 
+/** Every leaked cell of the sweep with its group's kernel token (`AutoMatrixLeakCell`: typed, never `summary` text). */
+function leakCellsOf(groups: readonly RootCauseGroup[]): AutoMatrixLeakCell[] {
+  return groups.flatMap(({ cells, verdict: v }) => {
+    const kernelToken =
+      v.kind === 'settled' ? (v.result.confirmed ? 'confirmed' : 'rejected') : 'unsettled'
+    const code = v.kind === 'settled' && !v.result.confirmed ? v.result.reasonCode : undefined
+    const reasonCode = code !== undefined && isRejectReasonCode(code) ? code : 'unknown'
+    return cells
+      .filter(c => isLeakOutcome(c.outcome))
+      .map(c => ({ persona: c.persona, status: c.probe.status, kernelToken, reasonCode }))
+  })
+}
+
 function summaryOf(groups: readonly RootCauseGroup[], stop: AutoMatrixStop, sent: number): string {
   const lines = groups.map(g => {
     const rows = new Set(g.cells.map(c => c.rowUrl)).size
@@ -582,5 +597,6 @@ export async function runAutoMatrixSweep(
   const clean = stop.kind === 'complete' && cellsProbed > 0
   const wire = leakGroups > 0 ? 'wire_leak' : clean ? 'no_wire_leak' : 'inconclusive'
   const clipped = clipUtf8(summary, PROVE_SCRIPT_IO_BUDGETS.consoleLineBytes).text
-  return { kind: 'swept', confirmed, rejected, reading: { wire, summary: clipped } }
+  const reading = { wire, summary: clipped, leakCells: leakCellsOf(all) } as const
+  return { kind: 'swept', confirmed, rejected, reading }
 }
