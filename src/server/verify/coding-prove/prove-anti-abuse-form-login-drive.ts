@@ -45,7 +45,7 @@ const CADENCE_MARGIN_MS = 20
 export interface FormLoginDriveInput {
   readonly core: ProveHostCore
   readonly state: RoundState
-  readonly factLog: Pick<HostFactLog, 'getExchange'>
+  readonly factLog: Pick<HostFactLog, 'getExchange' | 'getExchangeTiming' | 'orderedExchanges'>
   readonly custody: ObservedAuthCustodyFacts
   /** The script's recorded valid control: the login operation the drive replays. */
   readonly control: RecordedProveExchange
@@ -99,6 +99,7 @@ export async function driveFormLoginAntiAbuseRound(
     count(`preflight_failed.${reason}`)
     return { kind: 'preflight_failed', reason }
   }
+  await clockPastLandings(factLog, control.origin)
   const t0 = Date.now()
   const pre = await send(verbatim, onJar(jarA))
   const cadenceMs = CADENCE_LATENCY_MULTIPLE * (Date.now() - t0) + CADENCE_MARGIN_MS
@@ -147,6 +148,19 @@ export async function driveFormLoginAntiAbuseRound(
     readback: { readback: readback.exchangeId, ...bracket },
     bracketArmIds,
   }
+}
+
+/**
+ * Wait until the host ms clock is past every landing on `origin` so far: the pre-control's window then starts strictly
+ * after the script's own arms (an inclusive same-millisecond touch would read as traffic inside the drive interval).
+ */
+async function clockPastLandings(factLog: FormLoginDriveInput['factLog'], origin: string): Promise<void> {
+  let landed = -Infinity
+  for (const f of factLog.orderedExchanges()) {
+    const w = f.origin === origin ? factLog.getExchangeTiming(f.exchangeId) : undefined
+    if (w?.kind === 'windowed') landed = Math.max(landed, w.endedAtMs)
+  }
+  while (Date.now() <= landed) await delay(1)
 }
 
 const isOk = (status: number | undefined): boolean =>
