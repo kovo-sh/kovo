@@ -11,7 +11,10 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { assessEgressExfil, type EgressExfilInput } from '../src/server/kernel/oracles/egress-exfil.ts'
+import {
+  assessEgressExfil,
+  type EgressExfilInput,
+} from '../src/server/kernel/oracles/egress-exfil.ts'
 import { buildEvidenceFactGraph, evaluateFieldScopeRls } from '../src/server/kernel/index.ts'
 import type {
   FieldScopeRlsClaim,
@@ -22,17 +25,32 @@ import type {
 /* ─────────────────────────────── egress_exfil ─────────────────────────────── */
 
 interface EgressCase {
+  readonly side: string
+  readonly expected: { readonly confirmed: boolean }
   readonly egressExfilPins: readonly {
-    readonly expected: { readonly confirmed: boolean }
+    readonly id: string
+    readonly expected: { readonly confirmed: boolean; readonly code?: string }
     readonly input: EgressExfilInput
   }[]
 }
-const D2 = JSON.parse(
-  readFileSync(
-    new URL('./parity/corpus/r305-oracle-shape-d2-self-secret-egress-fp.json', import.meta.url),
-    'utf8',
-  ),
-) as EgressCase
+const corpus = (id: string): EgressCase =>
+  JSON.parse(
+    readFileSync(new URL(`./parity/corpus/${id}.json`, import.meta.url), 'utf8'),
+  ) as EgressCase
+const D2 = corpus('r305-oracle-shape-d2-self-secret-egress-fp')
+const PIN = corpus('r305-c60-f31d4393fd-egress-exfil-shared-cookie-atom-fp')
+
+test('egress_exfil: r305-c60-f31d4393fd corpus egressExfilPins replay (clean twin + shared-atom seed)', () => {
+  assert.equal(PIN.side, 'fp')
+  assert.equal(PIN.expected.confirmed, false)
+  assert.ok(PIN.egressExfilPins.some(p => p.expected.confirmed), 'confirming twin')
+  assert.ok(PIN.egressExfilPins.some(p => !p.expected.confirmed), 'rejecting variant')
+  for (const pin of PIN.egressExfilPins) {
+    const v = assessEgressExfil(pin.input)
+    assert.equal(v.confirmed, pin.expected.confirmed, `${pin.id}: ${JSON.stringify(v)}`)
+    if (!v.confirmed) assert.equal(v.code, pin.expected.code, pin.id)
+  }
+})
 const egressTwin = (): EgressExfilInput =>
   structuredClone(D2.egressExfilPins.find(p => p.expected.confirmed)!.input)
 
@@ -96,9 +114,13 @@ test('egress_exfil: an unparseable or masked seed cookie plane fails closed as u
 })
 
 test('egress_exfil: a seed with fully disjoint credential atoms still confirms', () => {
-  assert.equal(assessEgressExfil(credentialed('sid=attacker', 'sid=victim; theme=dark')).confirmed, true)
   assert.equal(
-    assessEgressExfil(credentialed('sid=attacker', 'Bearer victim-token', 'authorization')).confirmed,
+    assessEgressExfil(credentialed('sid=attacker', 'sid=victim; theme=dark')).confirmed,
+    true,
+  )
+  assert.equal(
+    assessEgressExfil(credentialed('sid=attacker', 'Bearer victim-token', 'authorization'))
+      .confirmed,
     true,
   )
 })
@@ -162,7 +184,9 @@ function gql(
 function runFieldScope(lowCookie: string, privCookie: string) {
   const mint = `mutation { setSalary(id: "emp-42", salary: "${C}") { id } }`
   const masked = { data: { employee: empNode(null) }, errors: [forbidden] }
-  const bypass = { data: { team: { id: 't-1', members: [{ id: OBJ, __typename: 'Employee', pay: C }] } } }
+  const bypass = {
+    data: { team: { id: 't-1', members: [{ id: OBJ, __typename: 'Employee', pay: C }] } },
+  }
   const exchanges = [
     gql(1, 'alice', 'sid=alice', mint, { data: { setSalary: { id: OBJ } } }, 'mint'),
     gql(2, 'hr-admin', privCookie, CANON_Q, { data: { employee: empNode(C) } }, 'priv'),
