@@ -6,7 +6,7 @@
  * `synth-llm-museum.test.ts`; the K=3 determinism run in `synth-llm-determinism.test.ts`.
  */
 import assert from 'node:assert/strict'
-import { type ChildProcess, spawn } from 'node:child_process'
+import { type ChildProcess, spawn, spawnSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -276,8 +276,43 @@ test('benchmark-realistic --synth: flag contract + ephemeral $0 loopback profile
     ['--synth', 'replay'],
     ['--synth', 'adversarial-liar', '--no-llm'],
     ['--synth-seed', '3'],
+    ['--synth', 'chaos-fuzzer', '--ledger'],
+    ['--synth', 'chaos-fuzzer', '--ledger', join(work, 'committed.jsonl')],
   ])
     assert.throws(() => parseRealisticArgs([...base, ...bad], {}))
+  // A scripted Synth-LLM cell is never a reportable ledger row, and is never promoted to a committed ledger.
+  const { writeRealisticCellLedgerRow } =
+    await import('../../scripts/benchmark-realistic-artifacts.ts')
+  const cell = {
+    scorecard: { vulns: [], totalCostUsd: 0 } as never,
+    app: 'acme-saas' as never,
+    split: 'dev' as const,
+    mode: 'agentic' as never,
+    llm: 'agentic' as const,
+    seed: 9,
+    recordedAt: '2026-12-21T00:00:00.000Z',
+    gitSha: spawnSync('git', ['rev-parse', 'HEAD'], { cwd: REPO, encoding: 'utf8' }).stdout.trim(),
+    dirty: false,
+    benchmarkVersion: 'a'.repeat(64),
+    effectiveConfigHash: 'b'.repeat(64),
+    effectiveConfig: {} as never,
+    observedEffectiveConfig: true,
+    inert: false,
+    conventionalWordlist: false,
+    synth: true,
+    durationMs: 1,
+    runId: 'synth-cell',
+    runsDir: join(work, 'ledger-runs'),
+    repoRoot: REPO,
+  }
+  const synthRow = writeRealisticCellLedgerRow(cell).row
+  assert.equal(synthRow?.reportable, false)
+  assert.ok(synthRow?.notes?.includes('synth_llm'))
+  assert.throws(
+    () =>
+      writeRealisticCellLedgerRow({ ...cell, promoteLedgerPath: join(work, 'committed.jsonl') }),
+    /never promoted/,
+  )
   const storage = new Store(join(work, 'bench-data'))
   const priorLocal = process.env.KOVO_ALLOW_LOCAL_MODEL
   try {

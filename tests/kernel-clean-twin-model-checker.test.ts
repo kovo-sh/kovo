@@ -5,7 +5,8 @@
  * - The model: exactly 2 x 4 x 2 x 4 x 4 x 4 = 1,024 distinct cells; the predicate leaves only the plain cross-principal
  *   access cells (no grant, own object, platform scope or same-tenant admin; served whole and in order) unconstrained.
  * - Untouched kernel ($0, pure, no network / Docker): every realized must-reject cell over one corpus causal seed per
- *   proof class is rejected by BOTH `kernel.evaluateCausalProof` and `evaluateSnapshot`; every axis value is realized;
+ *   proof class is rejected by BOTH `kernel.evaluateCausalProof` and `evaluateSnapshot`; every axis value but
+ *   `role=editor` is realized (a causal capsule seals no declared prober role, so that move is unrealized, not identity);
  *   every seed baseline confirms on both (no vacuous pass).
  * - Shrinker: a kernel blind to refused probes is caught, and every counterexample shrinks to the one-axis minimal
  *   witness (`wire=401|403`); an always-confirming kernel shrinks to <= 2 moved axes (tenant + role is the only
@@ -32,6 +33,7 @@ import {
   corpusLifecycleSeeds,
   DB_FRAME_EVALUATORS,
   dbFrameSeeds,
+  evaluateEither,
   evaluateKisSnapshot,
   MODEL_EVALUATORS,
   modelSeedsOf,
@@ -46,6 +48,8 @@ import {
   modelCheck,
   modelCheckDbFrame,
   mustReject,
+  baselineCellOf,
+  realizeCell,
   type ModelEvaluator,
 } from '../scripts/lib/clean-twin-model-checker.mts'
 import { exchangeIndex, rolesOf, subjectRoot } from '../scripts/lib/clean-twin-subject.mts'
@@ -75,6 +79,49 @@ describe('relational model', () => {
   })
 })
 
+describe('causal capsule verdict: either kernel entrypoint confirming is a confirm', () => {
+  const ok: ModelEvaluator = { name: 'ok', evaluate: () => ({ confirmed: true, rejectedBy: null }) }
+  const no: ModelEvaluator = { name: 'no', evaluate: () => ({ confirmed: false, rejectedBy: 'r' }) }
+  const s = seeds[0]!.subject
+  test('a one-sided confirm (either order) counts as a confirm, so a clean-twin FP is never scored a rejection', () => {
+    assert.deepEqual(evaluateEither(s, [ok, no]), { confirmed: true, rejectedBy: null })
+    assert.deepEqual(evaluateEither(s, [no, ok]), { confirmed: true, rejectedBy: null })
+    assert.deepEqual(evaluateEither(s, [no, no]), { confirmed: false, rejectedBy: 'no:r,no:r' })
+  })
+})
+
+describe('causal role moves without a sealed rank are unrealized, never identity', () => {
+  const stripPeerRole = (v: unknown): unknown =>
+    Array.isArray(v)
+      ? v.map(stripPeerRole)
+      : typeof v === 'object' && v !== null
+        ? Object.fromEntries(
+            Object.entries(v)
+              .filter(([k]) => k !== 'peerRole')
+              .map(([k, x]) => [k, stripPeerRole(x)]),
+          )
+        : v
+  test('role=editor and cross-tenant role=admin (no peerRole) do not count as realized', () => {
+    assert.ok(seeds.length > 0)
+    for (const { seed, subject } of seeds) {
+      const base = baselineCellOf(subject)
+      const editor = realizeCell(subject, base, { ...base, role: 'editor' })
+      assert.equal(editor.kind, 'unrealized', `${seed}: role=editor realized as identity`)
+      const bare = {
+        ...subject,
+        snapshot: stripPeerRole((subject as { snapshot: unknown }).snapshot),
+      }
+      const cross = { ...base, tenant: 'cross_tenant' as const }
+      const admin = realizeCell(bare as typeof subject, cross, { ...cross, role: 'admin' })
+      assert.equal(
+        admin.kind,
+        'unrealized',
+        `${seed}: cross-tenant role=admin realized as identity`,
+      )
+    }
+  })
+})
+
 describe('exhaustive model check over the untouched kernel', () => {
   test('every realized must-reject cell is rejected by evaluateCausalProof AND evaluateSnapshot (< 3s)', () => {
     assert.ok(seeds.length >= 2, `too few relational proof classes seeded: ${seeds.length}`)
@@ -98,7 +145,9 @@ describe('exhaustive model check over the untouched kernel', () => {
     assert.deepEqual(report.counterexamples, [], JSON.stringify(report.counterexamples, null, 2))
     assert.equal(report.cells, 1024)
     assert.ok(report.checked > 0, 'vacuous model check')
-    assert.deepEqual(report.unrealizedValues, [], 'an axis value no seed realizes')
+    // Every model seed is a causal capsule, which seals no declared prober role: `role=editor` is honestly
+    // unrealized (counted neither as realized nor checked), never an identity transform.
+    assert.deepEqual(report.unrealizedValues, ['role=editor'], 'an axis value no seed realizes')
     assert.equal(
       report.realized + report.unrealized,
       seeds.length * enumerateCells().filter(mustReject).length,

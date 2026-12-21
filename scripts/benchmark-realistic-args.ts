@@ -670,6 +670,8 @@ export function parseRealisticArgs(
   }
   if (synthRaw && (noLlm || resumeSnapshotRaw))
     fail('--synth cannot be combined with --no-llm or --resume-snapshot')
+  if (synthRaw && a.ledger !== undefined)
+    fail('--synth cannot be combined with --ledger: a scripted Synth-LLM cell is never promoted')
   if (a['synth-seed'] !== undefined && !synthRaw) fail('--synth-seed requires --synth <policy>')
   const synthSeed =
     a['synth-seed'] === undefined

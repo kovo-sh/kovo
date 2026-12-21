@@ -103,6 +103,7 @@ import {
   type ArenaPlacement,
 } from './lib/arena-placement.ts'
 import * as arenaRunDir from './lib/arena-run-dir.ts'
+import { sshArgv } from './lib/arena-remote-argv.ts'
 import {
   listExperimentEngines,
   registerExperimentEngine,
@@ -599,7 +600,7 @@ async function runStep(
   }
   const outPath = `/tmp/kovo-arena-${process.pid}-${safeSegment(step.engineId)}-${safeSegment(step.target)}.json`
   const via = (argv: readonly string[]): string[] =>
-    node === null ? [...argv] : ['ssh', node, '--', ...argv]
+    node === null ? [...argv] : sshArgv(node, argv)
   let stopped = false
   try {
     const run = await runArenaChild(via([...step.benchCmd!, '--out', outPath]), {
