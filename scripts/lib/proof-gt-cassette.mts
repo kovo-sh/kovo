@@ -21,6 +21,10 @@ import {
   readKernelInputSnapshot,
 } from '../../src/server/verify/replay/kernel-input-snapshot.ts'
 import { KIS_INLINE_ONLY } from '../../src/server/verify/replay/kis-v3-store-codec.ts'
+import {
+  legacyV1FamilyOf,
+  upcastLegacyV1SnapshotForOfflineReplay,
+} from './proof-gt-legacy-v1-upcast.mts'
 
 export const PROOF_GT_CASSETTE_SCHEMA = 'proof_gt_cassette_v1'
 
@@ -194,9 +198,21 @@ export function readProofGtCassettes(path: string): ProofGtCassetteV1[] {
   return out
 }
 
+/**
+ * The single reader, plus ONE offline-only bridge: a recorded `schemaVersion: 1` `browserExec` / `oobCustody` capsule the
+ * reader refuses (`invalid_capsule`, the retired legacy families) is re-read as its `schemaVersion: 3` causal upcast
+ * (`proof-gt-legacy-v1-upcast.mts`). Every other refusal, and a legacy record that does not upcast, stays refused.
+ */
+function readCassetteSnapshot(raw: unknown): ReturnType<typeof readKernelInputSnapshot> {
+  const read = readKernelInputSnapshot(JSON.stringify(raw), KIS_INLINE_ONLY)
+  if (read.ok || read.reason !== 'invalid_capsule' || legacyV1FamilyOf(raw) === null) return read
+  const upcast = upcastLegacyV1SnapshotForOfflineReplay(raw)
+  return upcast === null ? read : readKernelInputSnapshot(JSON.stringify(upcast), KIS_INLINE_ONLY)
+}
+
 /** Re-evaluate one cassette's snapshot against THIS worktree's untouched kernel (pure, synchronous, `$0`). */
 export function replayCassette(cassette: ProofGtCassetteV1): ProofGtReplayResult {
-  const read = readKernelInputSnapshot(JSON.stringify(cassette.snapshot), KIS_INLINE_ONLY)
+  const read = readCassetteSnapshot(cassette.snapshot)
   if (!read.ok) {
     throw new ProofGtCassetteError(
       `${cassette.caseId}: snapshot is not a valid kernel-input snapshot (${read.reason})`,
