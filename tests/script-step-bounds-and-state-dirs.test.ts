@@ -6,6 +6,8 @@
  *     checkout is swept by the next hydrator, and a complete mirror is served without waiting on the repo lock.
  *   - velocity-gate / single-read-diet-gate: main-red.lock is read from the gate dir (never KOVO_STATE_DIR).
  *   - sync-remote-main: a hung step settles at its wall clock, and the host lock is heartbeated per step.
+ *   - sync-remote-main host lock (real process): live matching holder busy; recycled PID / other boot / dead legacy
+ *     holder / stale heartbeat stolen.
  * Hermetic: temp dirs + PATH shims (git, ssh, ps), no network.
  */
 import { describe, it, after } from 'node:test'
@@ -27,6 +29,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { spawnDisposable } from './helpers/disposable.ts'
+import { bootIdentity } from '../scripts/lib/boot-safe-lock.mts'
 
 type Rec = Record<string, any>
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -352,4 +355,149 @@ describe('sync-remote-main step bounds', () => {
       assert.equal(existsSync(lockPath), false, 'lock released')
     },
   )
+})
+
+/**
+ * Host lock busy/steal judged end to end: the real script is spawned against a seeded per-host lock and an ssh PATH
+ * shim (records the call, exits 255). A live holder whose boot identity matches is busy (COALESCED + pending, lock
+ * untouched, no ssh); a recycled PID (other start time) or another boot is dead and stolen; a legacy 3-field lock is
+ * judged by the PID probe alone; a stale heartbeat is stolen even from a matching live holder.
+ */
+describe('sync-remote-main host lock (real process)', () => {
+  const onLinux = existsSync('/proc/self/stat') && existsSync('/proc/sys/kernel/random/boot_id')
+  const HOST = 'h1'
+  const fixture = () => {
+    const dir = tmp('host-lock')
+    const bin = join(dir, 'bin')
+    const calls = join(dir, 'ssh-calls')
+    shim(bin, 'ssh', `echo call >> ${JSON.stringify(calls)}\nexit 255`)
+    const repo = join(dir, 'repo')
+    mkdirSync(repo)
+    const git = (...a: string[]) => spawnSync('git', ['-C', repo, ...a], { encoding: 'utf8' })
+    git('init', '-q', '-b', 'main')
+    git(
+      '-c',
+      'user.name=t',
+      '-c',
+      'user.email=t@example.invalid',
+      'commit',
+      '-q',
+      '--allow-empty',
+      '-m',
+      'c',
+    )
+    const sha = git('rev-parse', 'HEAD').stdout.trim()
+    const state = join(dir, 'state')
+    mkdirSync(state)
+    const lockPath = join(state, `sync-remote-${HOST}.lock`)
+    const run = () => {
+      const argv = [
+        script('sync-remote-main.mjs'),
+        '--host',
+        HOST,
+        '--remote-repo',
+        '/srv/kovo',
+        '--sha',
+        sha,
+        '--json',
+      ]
+      const r = spawnSync(process.execPath, argv, {
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          HOME: dir,
+          KOVO_STATE_DIR: state,
+          KOVO_TMPDIR: dir,
+          KOVO_SYNC_REPO: repo,
+          KOVO_COMPUTE_POOL: 'local',
+          KOVO_SSH_BIN: join(bin, 'ssh'),
+          KOVO_SCP_BIN: join(bin, 'ssh'),
+        },
+      })
+      const out = JSON.parse(r.stdout.trim().split('\n').at(-1) || 'null')
+      const sshCalls = existsSync(calls) ? readFileSync(calls, 'utf8').trim().split('\n').length : 0
+      return { code: r.status, stderr: r.stderr, res: out?.results?.[0], sshCalls }
+    }
+    return { sha, lockPath, run }
+  }
+  const liveHolder = (t: Parameters<typeof spawnDisposable>[0]) => {
+    const pid = spawnDisposable(t, 'sleep', ['30']).child.pid
+    assert.ok(pid, 'holder spawned')
+    return pid
+  }
+  const assertStolen = (fx: ReturnType<typeof fixture>) => {
+    const r = fx.run()
+    assert.equal(r.code, 1, r.stderr)
+    assert.deepEqual([r.res?.status, r.res?.error], ['ERROR', 'ssh_unreachable'])
+    assert.ok(r.sshCalls >= 1, 'the stolen lock proceeds to the sync')
+    assert.equal(existsSync(fx.lockPath), false, 'the new holder releases the stolen lock')
+    assert.equal(existsSync(`${fx.lockPath}.pending`), false, 'no pending request when acquired')
+  }
+  const assertBusy = (fx: ReturnType<typeof fixture>, text: string) => {
+    const r = fx.run()
+    assert.equal(r.code, 0, r.stderr)
+    assert.equal(r.res?.status, 'COALESCED')
+    assert.equal(r.sshCalls, 0, 'a busy host never reaches ssh')
+    assert.equal(readFileSync(fx.lockPath, 'utf8'), text, 'holder lock untouched')
+    assert.equal(readFileSync(`${fx.lockPath}.pending`, 'utf8'), `${fx.sha}\n`)
+  }
+
+  it('a live holder with a matching identity is busy: COALESCED + pending', t => {
+    const fx = fixture()
+    const pid = liveHolder(t)
+    const id = bootIdentity(pid)
+    const text = `${pid} ${Date.now()} holdernonce ${id.bootId ?? '-'} ${id.pidStart ?? '-'}\n`
+    writeFileSync(fx.lockPath, text)
+    assertBusy(fx, text)
+  })
+
+  it('a recycled PID (live, other start time) is a dead holder: stolen', { skip: !onLinux }, t => {
+    const fx = fixture()
+    const pid = liveHolder(t)
+    const id = bootIdentity(pid)
+    assert.ok(id.pidStart !== null && id.bootId !== null, 'identity readable on Linux')
+    writeFileSync(
+      fx.lockPath,
+      `${pid} ${Date.now()} oldnonce ${id.bootId} ${Number(id.pidStart) + 1}\n`,
+    )
+    assertStolen(fx)
+  })
+
+  it(
+    'a holder recorded on another boot is dead even when its PID is live',
+    { skip: !onLinux },
+    t => {
+      const fx = fixture()
+      const pid = liveHolder(t)
+      const otherBoot = '00000000-0000-0000-0000-000000000000'
+      writeFileSync(
+        fx.lockPath,
+        `${pid} ${Date.now()} oldnonce ${otherBoot} ${bootIdentity(pid).pidStart}\n`,
+      )
+      assertStolen(fx)
+    },
+  )
+
+  it('a legacy 3-field lock is judged by the PID probe: live = busy, dead = stolen', t => {
+    const fx = fixture()
+    const text = `${liveHolder(t)} ${Date.now()} legacynonce\n`
+    writeFileSync(fx.lockPath, text)
+    assertBusy(fx, text)
+    const dead = fixture()
+    const deadPid = Number(spawnSync('sh', ['-c', 'echo $$'], { encoding: 'utf8' }).stdout.trim())
+    writeFileSync(dead.lockPath, `${deadPid} ${Date.now()} legacynonce\n`)
+    assertStolen(dead)
+  })
+
+  it('a matching live holder with a stale heartbeat is stolen', t => {
+    const fx = fixture()
+    const pid = liveHolder(t)
+    const id = bootIdentity(pid)
+    const staleTs = Date.now() - sync.STALE_LOCK_MS - 60_000
+    writeFileSync(
+      fx.lockPath,
+      `${pid} ${staleTs} holdernonce ${id.bootId ?? '-'} ${id.pidStart ?? '-'}\n`,
+    )
+    assertStolen(fx)
+  })
 })
