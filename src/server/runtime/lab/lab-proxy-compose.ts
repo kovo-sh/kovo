@@ -243,7 +243,9 @@ function lowerResourceLimits(
 }
 
 /** Long-syntax compose volume keys this lowering consumes; any other key fails closed. */
-const VOLUME_MAPPING_LOWERED_KEYS: Readonly<Record<'type' | 'source' | 'target' | 'read_only', true>> = {
+const VOLUME_MAPPING_LOWERED_KEYS: Readonly<
+  Record<'type' | 'source' | 'target' | 'read_only', true>
+> = {
   type: true,
   source: true,
   target: true,

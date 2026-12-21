@@ -120,7 +120,6 @@ export type FsSentinelTreeSnapshot =
 // kovo-cap: physical:FS_SENTINEL_TREE_DEPTH — one pinned O_DIRECTORY descriptor stays open per nesting level.
 const FS_SENTINEL_TREE_MAX_DEPTH = 32
 
-
 /** `flat` lists a subdirectory without descending (lab write dir); `tree` descends up to `maxDepth` levels. */
 type WalkShape = { readonly kind: 'flat' } | { readonly kind: 'tree'; readonly maxDepth: number }
 
