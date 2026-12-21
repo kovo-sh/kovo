@@ -16,6 +16,8 @@ export const CI_RED_NO_LOCK_EVENT = 'ci_red_no_lock'
 export const CI_LOCK_RETIRED_POLICY_EVENT = 'ci_lock_retired_policy'
 /** A red run attempt whose `--log-failed` read was incomplete: no flake verdict, the real-failure path runs. */
 export const CI_LOG_UNREADABLE_EVENT = 'ci_log_unreadable'
+/** The heal loop stopped on a red lock (lock gate before an attempt, or merge-stream BLOCKED_RED_MAIN). */
+export const HEAL_STOPPED_RED_LOCK_EVENT = 'heal_stopped_red_lock'
 /** Physical read ceiling for the append-only ledger's tail (`truncated` reports a cut). */
 export const CI_HEAL_LOG_TAIL_BYTES = 1024 * 1024
 
@@ -36,8 +38,17 @@ export interface CiLogUnreadableRow {
   readonly runAttempt: number | null
   readonly reason: string | null
 }
+export interface HealStoppedRedLockRow {
+  readonly at: string
+  readonly runId: string | null
+  /** The attempt that was not dispatched (lock_gate) or whose landing was refused (merge_blocked_red_main). */
+  readonly attempt: number | 'owned' | null
+  readonly stage: string | null
+  readonly lockToken: string | null
+}
 export interface CiRedStatus {
   readonly lastRedNoLock: CiRedRow | null
+  readonly lastHealStoppedRedLock: HealStoppedRedLockRow | null
   readonly lastLogUnreadable: CiLogUnreadableRow | null
   readonly lastLockRetired: CiLockRetiredRow | null
   /** The ledger was larger than CI_HEAL_LOG_TAIL_BYTES: only its tail was read. */
@@ -76,6 +87,7 @@ export function readCiRedStatus(logFile: string): CiRedStatus {
   let lastRedNoLock: CiRedRow | null = null
   let lastLockRetired: CiLockRetiredRow | null = null
   let lastLogUnreadable: CiLogUnreadableRow | null = null
+  let lastHealStoppedRedLock: HealStoppedRedLockRow | null = null
   let unparsable = 0
   for (const line of (tail?.text ?? '').split('\n')) {
     if (line.trim() === '') continue
@@ -101,6 +113,14 @@ export function readCiRedStatus(logFile: string): CiRedStatus {
         runAttempt: typeof row.runAttempt === 'number' ? row.runAttempt : null,
         reason: str(row.reason),
       }
+    else if (row.type === HEAL_STOPPED_RED_LOCK_EVENT)
+      lastHealStoppedRedLock = {
+        at,
+        runId: str(row.runId),
+        attempt: typeof row.attempt === 'number' || row.attempt === 'owned' ? row.attempt : null,
+        stage: str(row.stage),
+        lockToken: str(row.lockToken),
+      }
     else if (row.type === CI_LOCK_RETIRED_POLICY_EVENT)
       lastLockRetired = {
         at,
@@ -110,6 +130,7 @@ export function readCiRedStatus(logFile: string): CiRedStatus {
   }
   return {
     lastRedNoLock,
+    lastHealStoppedRedLock,
     lastLogUnreadable,
     lastLockRetired,
     truncated: tail?.truncated ?? false,
@@ -137,6 +158,12 @@ export function ciRedStatusLines(s: CiRedStatus): string[] {
     lines.push(
       `  ci_log_unreadable:   run=${u.runId ?? '?'} attempt=${u.runAttempt ?? '?'} at=${u.at} ` +
         `reason=${u.reason ?? '-'} (no flake verdict; healed as a real red)`,
+    )
+  const h = s.lastHealStoppedRedLock
+  if (h)
+    lines.push(
+      `  heal_stopped_red_lock: run=${h.runId ?? '?'} attempt=${h.attempt ?? '?'} stage=${h.stage ?? '-'} ` +
+        `lock=${h.lockToken ?? '-'} at=${h.at} (heal loop stopped; no further attempts)`,
     )
   const l = s.lastLockRetired
   if (l) lines.push(`  ci_lock_retired:     ${l.lockToken} source=${l.lockSource} at=${l.at}`)
