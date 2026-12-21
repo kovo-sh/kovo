@@ -376,7 +376,9 @@ export function parsePendingList(text: string, label: string): string[] {
   return list
 }
 
-function git(root: string, args: readonly string[]): { ok: boolean; out: string } {
+type GitResult = { ok: true; out: string } | { ok: false; error: string }
+
+function git(root: string, args: readonly string[]): GitResult {
   try {
     const out = execFileSync('git', ['-C', root, ...args], {
       encoding: 'utf8',
@@ -384,19 +386,30 @@ function git(root: string, args: readonly string[]): { ok: boolean; out: string 
       timeout: GIT_TIMEOUT_MS,
     })
     return { ok: true, out }
-  } catch {
-    return { ok: false, out: '' }
+  } catch (err) {
+    const e = err as { stderr?: unknown; message?: string }
+    const stderr = typeof e.stderr === 'string' ? e.stderr.trim() : ''
+    return { ok: false, error: stderr || (e.message ?? String(err)) }
   }
 }
 
-/** The base ref's pending list: `null` when the base predates the list (bootstrap). Unresolvable base throws. */
+/**
+ * The base ref's pending list: `null` only when the base tree positively lacks the list (bootstrap). An
+ * unresolvable base or any git fault (timeout, spawn failure, missing object) throws: exit 2, never a PASS.
+ * `ls-tree` answers absence with exit 0 + empty output, so a non-zero git is always a fault (unlike
+ * `cat-file -e`, which exits 128 for both a missing path and a broken repository).
+ */
 function readBasePending(root: string, base: string): { sha: string; pending: string[] | null } {
   const rev = git(root, ['rev-parse', '--verify', '--quiet', `${base}^{commit}`])
   if (!rev.ok || rev.out.trim() === '') throw new InputError(`--base: cannot resolve ${base}`)
   const sha = rev.out.trim()
-  if (!git(root, ['cat-file', '-e', `${sha}:${PENDING_FILE}`]).ok) return { sha, pending: null }
+  const tree = git(root, ['ls-tree', '--name-only', sha, '--', PENDING_FILE])
+  if (!tree.ok)
+    throw new InputError(`--base: git fault listing ${PENDING_FILE} at ${base}: ${tree.error}`)
+  if (tree.out.trim() === '') return { sha, pending: null }
   const show = git(root, ['show', `${sha}:${PENDING_FILE}`])
-  if (!show.ok) throw new InputError(`--base: cannot read ${PENDING_FILE} at ${base}`)
+  if (!show.ok)
+    throw new InputError(`--base: cannot read ${PENDING_FILE} at ${base}: ${show.error}`)
   return { sha, pending: parsePendingList(show.out, `${base}:${PENDING_FILE}`) }
 }
 

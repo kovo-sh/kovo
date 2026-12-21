@@ -11,7 +11,11 @@ import {
   AGY_REFRESH_LOCK_FILE,
   autoRefreshStaleAgyNodes,
 } from '../scripts/lib/agy-node-registry-auto-refresh.mts'
-import { AGY_NODES_FILE, refreshAgyNodes } from '../scripts/lib/agy-node-registry.mts'
+import {
+  AGY_NODES_FILE,
+  refreshAgyNodes,
+  setAgyNodeAccount,
+} from '../scripts/lib/agy-node-registry.mts'
 
 const roots: string[] = []
 after(() => {
@@ -92,4 +96,50 @@ test('clean twin: a refresh that finishes in time writes its result and releases
   assert.equal(a.status, 'refreshed')
   assert.equal(f.updatedAt(), A_AT.toISOString())
   assert.equal(existsSync(join(f.dir, AGY_REFRESH_LOCK_FILE)), false)
+})
+
+test('an operator account set while a refresh probes survives the refresh write', async () => {
+  const f = fixture()
+  writeFileSync(
+    join(f.dir, AGY_NODES_FILE),
+    JSON.stringify({
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      nodes: [{ node: 'w0', account: 'acct-old', online: false, updatedAt: '2026-01-01T00:00:00.000Z' }],
+    }),
+  )
+  let probing = false
+  const refresh = refreshAgyNodes({
+    env: f.env,
+    now: () => B_AT,
+    execCmd: async () => {
+      probing = true
+      return f.slowExec()
+    },
+  })
+  await until(() => probing)
+  setAgyNodeAccount({ env: f.env, node: 'w0', account: 'acct-new' })
+  f.release()
+  const records = await refresh
+  assert.equal(records.find(r => r.node === 'w0')?.account, 'acct-new')
+  const doc = JSON.parse(readFileSync(join(f.dir, AGY_NODES_FILE), 'utf8')) as {
+    updatedAt: string
+    nodes: { node: string; account: string }[]
+  }
+  assert.equal(doc.updatedAt, B_AT.toISOString())
+  assert.equal(doc.nodes.find(r => r.node === 'w0')?.account, 'acct-new')
+})
+
+test('clean twin: a pool-configured agy.account still wins over the registry label at refresh', async () => {
+  const f = fixture()
+  f.release()
+  const env = {
+    ...f.env,
+    KOVO_COMPUTE_POOL: JSON.stringify([{ name: 'w0', host: 'w0', agy: { account: 'acct-pool' } }]),
+  }
+  writeFileSync(
+    join(f.dir, AGY_NODES_FILE),
+    JSON.stringify({ updatedAt: null, nodes: [{ node: 'w0', account: 'acct-old', online: false }] }),
+  )
+  const records = await refreshAgyNodes({ env, now: () => B_AT, execCmd: f.slowExec })
+  assert.equal(records.find(r => r.node === 'w0')?.account, 'acct-pool')
 })
