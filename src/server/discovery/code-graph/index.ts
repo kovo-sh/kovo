@@ -1,0 +1,8 @@
+/**
+ * Zero-LLM local SQLite code graph (`kovo-graph`): Tree-sitter extraction of defs, call sites, decorators, heritage,
+ * typed bindings and relative imports into one read-only SQLite file, plus the POSIX query engine over it.
+ */
+export { buildCodeGraph } from './builder.ts'
+export { parseTierFilter } from './grammar-fields.ts'
+export { runCodeGraphQuery } from './query.ts'
+export type { BuildStats, QueryOptions, QueryOutput, TierFilter, WalkDepth } from './types.ts'

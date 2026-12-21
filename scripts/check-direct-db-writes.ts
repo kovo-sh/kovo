@@ -71,6 +71,8 @@ export const BASELINE_DIRECT_DB_WRITES: Readonly<Record<string, number>> = Objec
  */
 export const BASELINE_RAW_SQL_WRITES: Readonly<Record<string, number>> = Object.freeze({
   'src/server/capability-ledger.ts': 1,
+  // Builds its own derived artifact (`code-graph.sqlite`, never the kovo store): schema + bulk INSERTs into a temp file.
+  'src/server/discovery/code-graph/builder.ts': 9,
   'src/server/discovery/providers/phase0-recon.ts': 1,
   'src/server/kill-switch.ts': 3,
   'src/server/lifecycle.ts': 22,
@@ -85,6 +87,10 @@ export const BASELINE_RAW_SQL_WRITES: Readonly<Record<string, number>> = Object.
  * (cannot be classified read vs write) outside store-owned files. Counts may only go DOWN.
  */
 export const BASELINE_DYNAMIC_SQL_CALLS: Readonly<Record<string, number>> = Object.freeze({
+  // Code-graph artifact: `exec(CODE_GRAPH_SCHEMA_SQL / CODE_GRAPH_INDEX_SQL)` DDL constants on its own temp file.
+  'src/server/discovery/code-graph/builder.ts': 2,
+  // `kovo-graph sql "<SELECT>"` passthrough on a `{ readOnly: true }` + `PRAGMA query_only=1` handle (writes fail).
+  'src/server/discovery/code-graph/query.ts': 1,
   'src/server/run-snapshot.ts': 4,
   'src/server/storage/storage-maintenance.ts': 2,
 })
