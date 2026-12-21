@@ -1017,6 +1017,50 @@ test(
 )
 
 test(
+  'G9 S2: a live legacy (older checkout) bundle creator keeps its pid:nonce lock and bare-pid tmp',
+  onLinux,
+  async t => {
+    const cacheDir = tmp(t, 'bundle-legacy')
+    const sha = 'b'.repeat(40)
+    const exec: BundleExec = async (_cmd, args) => {
+      const at = args.indexOf('create')
+      if (at >= 0) writeFileSync(args[at + 2]!, `# v2 git bundle\n${sha} ${args.at(-1)}\n\nPACK`)
+      return { code: 0, stdout: '', stderr: '' }
+    }
+    // A live older-version creator of another key mid-bundle: its tmp must survive this create's prune.
+    const liveTmp = join(cacheDir, `${'c'.repeat(40)}.bundle.tmp.${livePeer().pid}`)
+    const deadTmp = join(cacheDir, `${'d'.repeat(40)}.bundle.tmp.${deadPid()}`)
+    for (const f of [liveTmp, deadTmp]) writeFileSync(f, '')
+    const r = await ensureCachedGitBundle('/repo', sha, { cacheDir, exec, keep: 4 })
+    assert.equal(r.kind === 'ok' && r.created, true, JSON.stringify(r))
+    assert.ok(existsSync(liveTmp), "a live legacy creator's bare-pid tmp is kept")
+    assert.ok(!existsSync(deadTmp), "a dead legacy creator's tmp is pruned")
+
+    // A live legacy holder's `pid:nonce` lock is single flight: never reclaimed while its pid lives.
+    const sha2 = 'e'.repeat(40)
+    const lock = join(cacheDir, `${sha2}.lock`)
+    writeFileSync(lock, `${livePeer().pid}:abcdef012345`)
+    let settled = false
+    const pending = ensureCachedGitBundle('/repo', sha2, { cacheDir, exec, keep: 4 }).then(v => {
+      settled = true
+      return v
+    })
+    await new Promise(r => setTimeout(r, 150))
+    assert.equal(settled, false, 'the waiter must not reclaim a live legacy lock')
+    assert.equal(readFileSync(lock, 'utf8'), `${livePeer().pid}:abcdef012345`)
+    rmSync(lock)
+    const r2 = await pending
+    assert.equal(r2.kind === 'ok' && r2.created, true, JSON.stringify(r2))
+
+    // A dead legacy holder's lock is reclaimed.
+    const sha3 = 'f'.repeat(40)
+    writeFileSync(join(cacheDir, `${sha3}.lock`), `${deadPid()}:abcdef012345`)
+    const r3 = await ensureCachedGitBundle('/repo', sha3, { cacheDir, exec, keep: 4 })
+    assert.equal(r3.kind === 'ok' && r3.created, true, JSON.stringify(r3))
+  },
+)
+
+test(
   "G9 S2: a recycled-PID bundle lock is reclaimed and dead creators' tmp files pruned",
   onLinux,
   async t => {

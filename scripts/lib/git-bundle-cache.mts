@@ -104,6 +104,7 @@ function mtimeOrNull(path: string): number | null {
   }
 }
 
+/** A legacy `<pid>:<nonce>` lock (an older checkout sharing this dir) parses identity-less: PID probe alone. */
 function deadHolder(text: string): boolean {
   const rec = parseOwnerRecord(text)
   return rec === null || !ownerAlive(rec.pid, rec.owner)

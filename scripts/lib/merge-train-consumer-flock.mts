@@ -11,7 +11,7 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { bootIdentity, ownerAlive } from './boot-safe-lock.mts'
+import { bootIdentity, ownerAlive, type BootIdentity } from './boot-safe-lock.mts'
 import { fastLaneWaitBeside, type FastLaneWait } from './merge-train-fast-lane-wait.mts'
 import { acquireQueueLock } from './merge-train-queue.mjs'
 
@@ -67,12 +67,14 @@ function ownerPid(lockPath: string): string {
  * `acquireConsumerFlock` until it holds the flock or `timeoutSec` passes (exit 75), yielding to every live fast-lane
  * wait. `readyFile` carries the state to the shell: `waiting <holder pid>`, `YIELD_FAST_LANE …`, then `locked`. Once
  * locked, `.owner` names `ownerPid` (the merge-stream run) and the flock is held until that pid dies or this process
- * is signalled; it exits 0 without acquiring when `ownerPid` dies first. The owner is judged by its boot identity
- * captured at start (boot-safe-lock.mts `ownerAlive`), so a PID recycled by another process never pins the flock.
+ * is signalled; it exits 0 without acquiring when `ownerPid` dies first. The owner is judged by `ownerId`, its boot
+ * identity captured once by `main` at start (boot-safe-lock.mts `ownerAlive`, re-checked every poll), so a PID
+ * recycled by another process never acquires or pins the flock. Exported for the recycled-PID regression test.
  */
-async function hold(
+export async function hold(
   stateDir: string,
   owner: number,
+  ownerId: BootIdentity,
   ready: string,
   timeoutSec: number,
 ): Promise<number> {
@@ -80,18 +82,18 @@ async function hold(
   const redLock = join(stateDir, 'main-red.lock')
   const deadline = Date.now() + timeoutSec * 1000
   let said = ''
-  const ownerId = bootIdentity(owner)
   const alive = () => ownerAlive(owner, ownerId)
   for (;;) {
     if (!alive()) return 0
     const r = acquireConsumerFlock(lockPath, redLock)
     if (r.kind === 'acquired') {
       const { lock } = r
-      for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const)
-        process.on(sig, () => {
-          lock.release()
-          process.exit(0)
-        })
+      const onSignal = () => {
+        lock.release()
+        process.exit(0)
+      }
+      const signals = ['SIGTERM', 'SIGINT', 'SIGHUP'] as const
+      for (const sig of signals) process.on(sig, onSignal)
       const since = new Date().toISOString()
       writeFileSync(
         `${lockPath}.owner`,
@@ -99,6 +101,7 @@ async function hold(
       )
       writeFileSync(ready, 'locked\n')
       while (alive()) await sleep(HOLD_POLL_MS)
+      for (const sig of signals) process.off(sig, onSignal)
       lock.release()
       return 0
     }
@@ -130,7 +133,7 @@ async function main([
       'usage: merge-train-consumer-flock.mts hold <gateStateDir> <ownerPid> <readyFile> <timeoutSec>',
     )
   try {
-    return await hold(stateDir, pid, ready, secs)
+    return await hold(stateDir, pid, bootIdentity(pid), ready, secs)
   } catch (err) {
     writeFileSync(ready, `error ${(err as Error).message.split('\n')[0]}\n`)
     throw err
