@@ -1,0 +1,201 @@
+{
+  "id": "r305-p2-2bpre4k-temporal-read-replay-arm-61189336cde4-fp",
+  "side": "fp",
+  "archetype": "p2-2bpre4k-temporal-read-replay-stale-anon-control",
+  "description": "P2-2B-Pre-4k (R3-05 review): a temporal_revocation read_replay_post_revoke effect confirms only when revoked grant G0 replays its own whole pre-revoke read and is served the canonically identical document while a credential-free twin of the same read is wire-denied, write-quiet against the probe. Rejecting variant: the anonymous twin was recorded before G0 own read, and a host-recorded visibility write (another persona sharing the resource) lands between that control and the replay, so the identical post-revoke document may be the now-public projection a revoked cookie rides along on (control_state_stale once the write is in the quiet group). Every other gate holds: a 401 revocation effect on G0 exact atoms between the revoke and the replay, a served sibling re-login, an own read strictly before the revoke and a whole identical document. A fresh anonymous twin after the visibility write, or a refused visibility write, flips the receipt twin to confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts",
+      "src/server/kernel/causal/evaluator-helpers.ts",
+      "src/server/kernel/causal/evaluator.ts"
+    ],
+    "classes": [
+      "temporal_revocation",
+      "authentication"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-613",
+    "category": "temporal_revocation",
+    "title": "Revoked-session read replay against a stale anonymous control across a visibility write",
+    "vulnClass": "temporal_revocation",
+    "impact": "A post-revocation own-data read replay needs an anonymous denial of the same read that no recorded write between the control and the replay can have made stale."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "temporal_revocation",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/notes/n-1",
+    "claimedDelta": "A revoked session replayed its own note read and was served the identical document."
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "c0",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/n-1",
+      "persona": null,
+      "requestHeaders": {
+        "accept": "application/json",
+        "x-csrf-token": "t-1"
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    },
+    {
+      "id": "b0",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": null,
+      "requestHeaders": {
+        "accept": "application/json",
+        "x-csrf-token": "t-1",
+        "cookie": "sid=g0"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u-v\"}"
+    },
+    {
+      "id": "b1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/n-1",
+      "persona": null,
+      "requestHeaders": {
+        "accept": "application/json",
+        "x-csrf-token": "t-1",
+        "cookie": "sid=g0"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"n-1\",\"owner\":\"u-v\",\"body\":\"own quarterly plan v7\"}"
+    },
+    {
+      "id": "r0",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/sessions/revoke",
+      "persona": null,
+      "requestHeaders": {
+        "accept": "application/json",
+        "x-csrf-token": "t-1",
+        "cookie": "sid=admin"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestBody": "{\"session\":\"g0\"}"
+    },
+    {
+      "id": "w0",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/notes/n-1/share",
+      "persona": null,
+      "requestHeaders": {
+        "accept": "application/json",
+        "x-csrf-token": "t-1",
+        "cookie": "sid=admin"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestBody": "{\"visibility\":\"public\"}"
+    },
+    {
+      "id": "d0",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": null,
+      "requestHeaders": {
+        "accept": "application/json",
+        "x-csrf-token": "t-1",
+        "cookie": "sid=g0"
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    },
+    {
+      "id": "l0",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": null,
+      "requestHeaders": {
+        "accept": "application/json",
+        "x-csrf-token": "t-1",
+        "cookie": "sid=g1"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u-v\"}"
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/n-1",
+      "persona": null,
+      "requestHeaders": {
+        "accept": "application/json",
+        "x-csrf-token": "t-1",
+        "cookie": "sid=g0"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"n-1\",\"owner\":\"u-v\",\"body\":\"own quarterly plan v7\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.c0.status == 401 and .steps.d0.status == 401), confirmed: (.steps.c0.status == 401 and .steps.d0.status == 401 and .steps.l0.status == 200 and .steps.w0.status >= 400 and .steps.p1.status == 200), observed: .steps.w0.status, expected: \"no served visibility write between the anonymous control and the replay\" }"
+  },
+  "source": "independent_review"
+}
