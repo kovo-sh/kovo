@@ -187,21 +187,6 @@ function bracketTargetOf(
 }
 
 /**
- * DJ-WIRE-REPLAY-MATRIX S2: whether a recorded hop of `actor` addresses exactly ONE host-planted row `actor` solely
- * owns, judged by the bracket's own address rule (`bracketTargetOf`): a replay of the same request by any other
- * principal would bracket that row as its foreign target. An unbound snapshot port brackets nothing (`false`).
- */
-export function addressesOwnPlantedRow(
-  core: ProveHostCore,
-  hop: Pick<PreProbeHop, 'persona' | 'method' | 'resolvedUrl' | 'resolvedHeaders' | 'resolvedBody'>,
-): boolean {
-  if (port(core) === null) return false
-  // An anonymous replay of the hop: every owned row it addresses is foreign to it.
-  const target = bracketTargetOf(plantedScopeOf(core).targets, { ...hop, persona: '' })
-  return target !== null && target.owner?.principal === norm(hop.persona)
-}
-
-/**
  * G3: the host's planted-row custody premise of `target`: its owner's sealed `owned` planted row, under declared FK
  * parents no other tenant's planted row shares (`hostPlantedRowCustodyOf`); any miss is `unattested` (fail closed).
  */
