@@ -62,6 +62,7 @@ import {
 } from './lib/path-aliases.ts'
 import type { LiveShimPooling, PathMoveLedger } from './lib/path-aliases.ts'
 import { enforceBaseRatchet } from './lib/ratchet-base-compare.ts'
+import { allowedUnwiredTickets, unauthorizedTicketedAdditions } from './lib/unwired-ticket-gate.mts'
 import { createUnwiredParser, type ParsedFileInfo, toRelPosix } from './lib/unwired-parse-cache.ts'
 import { computeLiveProdUsed } from './lib/unwired-prod-use.ts'
 import { shrinkOnlyAllowedCycles } from './lib/unwired-cycle-baseline.ts'
@@ -783,12 +784,22 @@ function parseUnwiredBaseline(text: string, label: string): UnwiredBaseline {
 }
 
 /**
- * Base-relative ratchet comparator: runtime cycles the candidate allows beyond the base, and baselined exports it
- * adds (ledger-aliased) without a `ticketedAdditions` entry (the only sanctioned way to admit a new unwired export).
+ * How a `ticketedAdditions` row new over base is admitted: an `Allow-unwired-ticket: <ticket>` trailer in
+ * `base..HEAD` (read lazily), or the manual-maintenance `--allow-new-ticketed-addition` CLI opt-in.
+ */
+export type NewTicketGate =
+  | { readonly kind: 'trailers'; readonly allowed: () => ReadonlySet<string> }
+  | { readonly kind: 'cli-override' }
+
+/**
+ * Base-relative ratchet comparator: runtime cycles the candidate allows beyond the base, baselined exports it
+ * adds (ledger-aliased) without a `ticketedAdditions` entry (the only sanctioned way to admit a new unwired export),
+ * and `ticketedAdditions` rows new over base that `ticketGate` does not authorize (shrink-only by default).
  */
 export function raisedUnwiredBaseline(
   base: UnwiredBaseline,
   candidate: UnwiredBaseline,
+  ticketGate: NewTicketGate,
   ledger: PathMoveLedger,
   pooling?: LiveShimPooling,
 ): string[] {
@@ -796,11 +807,20 @@ export function raisedUnwiredBaseline(
   const baseCycles = new Set(base.allowedCycles.map(canon))
   const baseExports = new Set(base.baselinedExports)
   const ticketed = new Set((candidate.ticketedAdditions ?? []).map(ta => ta.key))
+  const baseTicketed = new Set((base.ticketedAdditions ?? []).map(ta => ta.key))
+  const newTickets = ticketGate.kind === 'cli-override'
+    ? []
+    : unauthorizedTicketedAdditions(
+      candidate.ticketedAdditions ?? [],
+      k => hasAliasedKey(baseTicketed, k, ledger),
+      ticketGate.allowed,
+    )
   return [
     ...candidate.allowedCycles.filter(c => !baseCycles.has(canon(c))).map(c => `allowedCycles + ${c}`),
     ...candidate.baselinedExports
       .filter(k => !hasAliasedKey(baseExports, k, ledger) && !hasAliasedKey(ticketed, k, ledger))
       .map(k => `baselinedExports + ${k} (no ticketedAdditions entry)`),
+    ...newTickets,
   ]
 }
 
@@ -1239,6 +1259,7 @@ export function main(argv: readonly string[], ctx?: StaticCheckContext): number 
   let baselinePath: string | null = null
   let writeBaseline = false
   let allowAddWithTicket = false
+  let allowNewTicketedAddition = false
   let json = false
   let prodOnly = false
   let failOnTestOnly = false
@@ -1254,6 +1275,7 @@ export function main(argv: readonly string[], ctx?: StaticCheckContext): number 
     if (arg === '--fail-on-test-only') { prodOnly = true; failOnTestOnly = true; continue }
     if (arg === '--write-baseline') { writeBaseline = true; continue }
     if (arg === '--allow-add-with-ticket') { allowAddWithTicket = true; continue }
+    if (arg === '--allow-new-ticketed-addition') { allowNewTicketedAddition = true; continue }
     if (arg === '--root') { rootDir = resolve(argv[++i] ?? ''); continue }
     if (arg === '--baseline') { baselinePath = resolve(argv[++i] ?? ''); continue }
     if (arg === '--now') { nowDate = argv[++i] ?? ''; continue }
@@ -1304,7 +1326,13 @@ export function main(argv: readonly string[], ctx?: StaticCheckContext): number 
     baselineRel: relative(rootDir, resolvedBaselinePath),
     candidate: existsSync(resolvedBaselinePath) ? loadUnwiredBaseline(resolvedBaselinePath) : null,
     parse: parseUnwiredBaseline,
-    compare: (base, candidate) => raisedUnwiredBaseline(base, candidate, ledger, loadLiveShimPooling(rootDir, ledger)),
+    compare: (base, candidate, baseRef) => {
+      // Manual human maintenance only: the merge train and worker gate never pass --allow-new-ticketed-addition.
+      const ticketGate: NewTicketGate = allowNewTicketedAddition
+        ? { kind: 'cli-override' }
+        : { kind: 'trailers', allowed: () => allowedUnwiredTickets(rootDir, baseRef, 'HEAD', process.env) }
+      return raisedUnwiredBaseline(base, candidate, ticketGate, ledger, loadLiveShimPooling(rootDir, ledger))
+    },
   })
   for (const m of gate.messages) console.error(`check-unwired: ${m}`)
   if (gate.exitCode !== 0) return gate.exitCode
