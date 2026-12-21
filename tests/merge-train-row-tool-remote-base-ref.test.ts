@@ -12,9 +12,10 @@
  * integrity decode with every per-file and subdir count at or below base. A carried copy its codec rejects is a defect
  * (the reset discards it and regenerates from the base copy).
  *
- * The reset's seed (`seedShrinkOnlyCopy`, in-process): per key the tightest committed value across base and every
- * member's committed changes (read against the member's own fork point), members' new keys carried, prunes winning;
- * a bl seed is re-derived through the codec. The real-process reset over it: tests/merge-train-shrink-only-reset.test.ts.
+ * The reset's seed (`seedShrinkOnlyCopy`, in-process): per count key base plus every member's delta over its own fork
+ * point, never under the tightest committed value; members' new keys carried, prunes winning; a bl seed is re-derived
+ * through the codec. The real-process reset over it: tests/merge-train-shrink-only-reset.test.ts and
+ * tests/merge-train-shrink-only-seed-delta.test.ts.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -291,7 +292,7 @@ test('a carried copy that fails integrity is a defect; a consistent copy and a n
   )
 })
 
-test('seed: per key the tightest committed value; raises and new keys as committed; prunes win; stale forks ignored', () => {
+test('seed: per key base plus each member delta, never under the tightest; prunes win; stale forks ignored', () => {
   const base = JSON.stringify({
     counts: { a: 5, b: 5, c: 5, d: 5 },
     list: ['p', 'q'],
@@ -314,7 +315,8 @@ test('seed: per key the tightest committed value; raises and new keys as committ
       fork: JSON.stringify({ counts: { a: 5, b: 5, c: 5, d: 9, f: 1 }, list: ['p'] }),
       head: JSON.stringify({ counts: { a: 5, b: 5, c: 5, d: 4, f: 1 }, list: ['p'] }),
     },
-    // m3 raises d to 6 (m2's committed 4 is tighter) and adds e at 3 (m1's committed 1 is tighter).
+    // m3 raises d to 6 (m2's committed 4 is tighter) and adds e at 3 (composed with m1's 1: the merged tree holds
+    // both members' additions).
     {
       label: 'm3',
       fork: base,
@@ -327,7 +329,7 @@ test('seed: per key the tightest committed value; raises and new keys as committ
   ]
   const seeded = JSON.parse(seedShrinkOnlyCopy(base, members, () => true))
   assert.deepEqual(seeded, {
-    counts: { a: 2, b: 7, d: 4, e: 1 },
+    counts: { a: 2, b: 7, d: 4, e: 4 },
     list: ['p', 'q', 'r'],
     name: 'base',
   })

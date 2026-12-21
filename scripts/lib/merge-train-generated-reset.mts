@@ -75,6 +75,7 @@ import {
 import { trainTriggerRows } from './merge-train-regen-scope.mts'
 import {
   allowedUnwiredTickets,
+  KEEP_UNWIRED_FIELD,
   TICKETED_ADDITIONS_FIELD,
   ticketAuthorized,
 } from './unwired-ticket-gate.mts'
@@ -129,6 +130,12 @@ type Ctx = {
 }
 
 const say = (line: string) => void process.stderr.write(`${line}\n`)
+
+/** The unwired-baseline lists whose new rows need an `Allow-unwired-ticket` trailer (unwired-ticket-gate.mts). */
+const TICKET_GATED_FIELDS: ReadonlySet<string> = new Set([
+  TICKETED_ADDITIONS_FIELD,
+  KEEP_UNWIRED_FIELD,
+])
 
 /**
  * Every member's committed copy of `path` that differs from the copy at its fork point from `c.base` (the members that
@@ -246,14 +253,15 @@ function fenceReset(
 
 /**
  * A shrink-only row's reset copy: `baseText` seeded with every member's committed changes (`seedShrinkOnlyCopy`). A
- * new `ticketedAdditions` record is admitted only when an `Allow-unwired-ticket` trailer in base..tip names its ticket
- * (read lazily; unwired-ticket-gate.mts). Throws on a git fault or a seed its codec rejects (an infra fault).
+ * new `ticketedAdditions` or `keepUnwired` record (both shrink-only in check-unwired) is admitted only when an
+ * `Allow-unwired-ticket` trailer in base..tip names its ticket (read lazily; unwired-ticket-gate.mts). Throws on a git
+ * fault or a seed its codec rejects (an infra fault).
  */
 function seededCopy(c: Ctx, path: string, baseText: string): string {
   let tickets: ReadonlySet<string> | null = null
   const allowed = () => (tickets ??= allowedUnwiredTickets(c.repo, c.base, c.tip, c.env))
   const admit = (at: readonly string[], el: unknown): boolean => {
-    if (at.length !== 1 || at[0] !== TICKETED_ADDITIONS_FIELD) return true
+    if (at.length !== 1 || !TICKET_GATED_FIELDS.has(at[0]!)) return true
     const row = (typeof el === 'object' && el !== null ? el : {}) as {
       key?: unknown
       ticket?: unknown
