@@ -244,14 +244,15 @@ const QUERY_DIFF_ARMS = settlementArmTagsOf('query_differential', ['baseline', '
  * Denied-control role tags: the terminal settlement's `role:'control'` plus every kernel v8 family's registry control
  * role fields (and synonyms) its control-legitimacy stage reads.
  */
-const CONTROL_TAGS: ReadonlySet<string> = new Set([
-  'control',
-  ...ORACLE_SPEC_REGISTRY.flatMap(spec =>
+const V8_CONTROL_TAGS: ReadonlySet<string> = new Set(
+  ORACLE_SPEC_REGISTRY.flatMap(spec =>
     spec.kind === 'v8_family'
       ? spec.modes.flatMap(m => m.controlRoles.flatMap(r => [r, ...(m.roleAliases[r] ?? [])]))
       : [],
   ),
-])
+)
+const isControlTag = (roleTag: string): boolean =>
+  roleTag === 'control' || V8_CONTROL_TAGS.has(roleTag)
 
 const isHttp2xx = (status: number): boolean => status >= 200 && status < 300
 
@@ -322,7 +323,7 @@ function controlArmLines(exchanges: readonly RecordedProveExchange[]): string[] 
   const probe = probeExchangeOf(exchanges)
   const route = (ex: RecordedProveExchange) => `${ex.method} ${ex.path}`
   const lines = exchanges.flatMap((ex, i) => {
-    if (ex.roleTag === undefined || !CONTROL_TAGS.has(ex.roleTag)) return []
+    if (ex.roleTag === undefined || !isControlTag(ex.roleTag)) return []
     const parity = probe ? (route(ex) === route(probe) ? 'same' : 'different') : 'no probe'
     return [
       `control arm [${ex.roleTag}] ${ex.actorPersona}: ${armOf(ex, i + 1)} ` +

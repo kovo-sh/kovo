@@ -28,11 +28,7 @@ export interface ArmRequestDocument {
 }
 
 /** Top-level fields of a GraphQL-over-HTTP request document. */
-const GRAPHQL_DOCUMENT_KEYS: readonly string[] = Object.freeze([
-  'query',
-  'variables',
-  'operationName',
-])
+const GRAPHQL_DOCUMENT_KEYS = ['query', 'variables', 'operationName'] as const
 const parseJsonText = (text: string): unknown => safeJsonParse<unknown>(text, undefined)
 const FORM_MEDIA_TYPE = 'application/x-www-form-urlencoded'
 const MULTIPART_MEDIA_TYPE = 'multipart/form-data'

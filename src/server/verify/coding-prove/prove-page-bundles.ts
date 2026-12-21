@@ -35,11 +35,11 @@ import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import { isProveResponseView, type ProveResponseView } from './prove-web-response.ts'
 
 /** Every `opts` key `kovo.fetchPageBundles` reads; any other key (a typo like `pattern`) fails closed. */
-const PAGE_BUNDLE_OPTION_KEYS: ReadonlySet<string> = new Set([
-  'match',
-  'maxBundles',
-  'contextChars',
-])
+const PAGE_BUNDLE_OPTION_KEYS: Readonly<Record<'match' | 'maxBundles' | 'contextChars', true>> = {
+  match: true,
+  maxBundles: true,
+  contextChars: true,
+}
 const KOVO_FETCH_PAGE_BUNDLES_USAGE =
   'await kovo.fetchPageBundles(persona, pagePath, { match?: string | RegExp, maxBundles?, contextChars? })'
 
@@ -373,11 +373,13 @@ export function kovoFetchPageBundles(
         KOVO_FETCH_PAGE_BUNDLES_USAGE,
       )
     }
-    const unknownKeys = opts ? Object.keys(opts).filter(k => !PAGE_BUNDLE_OPTION_KEYS.has(k)) : []
+    const unknownKeys = opts
+      ? Object.keys(opts).filter(k => !Object.hasOwn(PAGE_BUNDLE_OPTION_KEYS, k))
+      : []
     if (unknownKeys.length > 0) {
       throw new ProveSandboxApiMisuseError(
         `kovo.fetchPageBundles: unknown opts key(s) ${unknownKeys.join(', ')}; valid keys: ` +
-          [...PAGE_BUNDLE_OPTION_KEYS].join(', '),
+          Object.keys(PAGE_BUNDLE_OPTION_KEYS).join(', '),
         KOVO_FETCH_PAGE_BUNDLES_USAGE,
       )
     }

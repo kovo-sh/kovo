@@ -51,7 +51,8 @@ export const NO_REDEEMED_TOKEN_BROKER: ProveRedeemedTokenPort = Object.freeze({
  * `credential_redemption` roles whose response mints the credential the round replays; an untagged exchange (a script
  * request not yet bound to any slot) is a redemption candidate too, any other tag is not.
  */
-const REDEMPTION_ROLES: ReadonlySet<string> = new Set(['redeem', 'ownRedeem'])
+const isRedemptionRole = (roleTag: string): boolean =>
+  roleTag === 'redeem' || roleTag === 'ownRedeem'
 
 /**
  * `credentialPath \0 exchangeId` pairs already read per round (keyed by the round's own bindings object, shared by its
@@ -136,7 +137,7 @@ export function registerRoundRedeemedTokens(
     case 'absent':
       // Any round without a path is not a redemption round, unless it bound a redemption arm: then the missing
       // `credentialPath` is why its Bearer probe stays `forbidden_header`.
-      if (round.exchanges.some(ex => ex.roleTag !== undefined && REDEMPTION_ROLES.has(ex.roleTag)))
+      if (round.exchanges.some(ex => ex.roleTag !== undefined && isRedemptionRole(ex.roleTag)))
         countOnce(done, '\0absent', 'coding_prove.redeemed_token.path_absent', count)
       return
     default:
@@ -145,7 +146,7 @@ export function registerRoundRedeemedTokens(
   const path = declared.path
   const pathKey = JSON.stringify(path)
   for (const ex of round.exchanges) {
-    if (ex.roleTag !== undefined && !REDEMPTION_ROLES.has(ex.roleTag)) continue
+    if (ex.roleTag !== undefined && !isRedemptionRole(ex.roleTag)) continue
     const key = `${pathKey}\0${ex.exchangeId}`
     if (done.has(key)) continue
     done.add(key)

@@ -31,7 +31,8 @@ export const CROSS_PERSONA_MEMBERSHIP_GRANT_BLOCKED =
 export const CROSS_TENANT_SELF_GRANT_BLOCKED_EVENT = 'broker.cross_tenant_self_grant_blocked'
 
 /** Create-or-replace / partial-update methods whose path segments may name the grantee (`PUT /members/<handle>`). */
-const PATH_GRANT_METHODS: ReadonlySet<string> = new Set(['PUT', 'PATCH'])
+/** Methods whose path segments may name the grantee (`PUT /members/<id>`). */
+const isPathGrantMethod = (method: string): boolean => method === 'PUT' || method === 'PATCH'
 const MIN_IDENTITY_CHARS = 4
 // @syntactic-regex: wire-grammar — double-quoted string tokens inside a text leaf (inline GraphQL literals).
 const QUOTED_TOKEN_RE = /"([^"\\\s]{4,})"/g
@@ -187,7 +188,7 @@ function frameValues(method: string, url: string, body: string | null | undefine
     for (const m of v.matchAll(QUOTED_TOKEN_RE)) add(m[1]!)
   }
   const { path, query } = splitUrl(url)
-  for (const seg of PATH_GRANT_METHODS.has(method) ? path.split('/') : []) {
+  for (const seg of isPathGrantMethod(method) ? path.split('/') : []) {
     try {
       add(decodeURIComponent(seg))
     } catch {

@@ -118,7 +118,7 @@ export interface RoundAuthHandshakeApi {
 }
 
 /** Every key a script-built `loginAs` external flow may carry (anything else is a misuse, never silently dropped). */
-const EXTERNAL_FLOW_KEYS: ReadonlySet<string> = new Set(['label', 'steps'])
+const EXTERNAL_FLOW_KEYS: Readonly<Record<'label' | 'steps', true>> = { label: true, steps: true }
 
 /** The handshake spec of one `loginAs` target; an external flow is snapshotted off the realm first. */
 function handshakeSpecOf(target: UserLoginTarget): Record<string, unknown> {
@@ -132,7 +132,7 @@ function handshakeSpecOf(target: UserLoginTarget): Record<string, unknown> {
       if (flow === null || typeof flow !== 'object' || Array.isArray(flow)) {
         throw misuse('user.loginAs: an external flow is a plain { label, steps } object')
       }
-      const unknownKeys = Object.keys(flow).filter(k => !EXTERNAL_FLOW_KEYS.has(k))
+      const unknownKeys = Object.keys(flow).filter(k => !Object.hasOwn(EXTERNAL_FLOW_KEYS, k))
       if (unknownKeys.length > 0) {
         throw misuse(`user.loginAs: unknown external flow key(s): ${unknownKeys.join(', ')}`)
       }
