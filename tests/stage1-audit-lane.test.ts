@@ -174,7 +174,11 @@ describe('white-box audit lane', () => {
   it('the Root brief points at the index docs only when source is mounted, never mandating audit workers', () => {
     const white = renderRootBrief(facts(true))
     assert.ok(white.includes(`/kovo-shared/${STRUCTURAL_INDEX_DOC}`))
-    assert.equal(white.includes('repo-map.json'), false, 'the retired Turn-0 repo map never renders')
+    assert.equal(
+      white.includes('repo-map.json'),
+      false,
+      'the retired Turn-0 repo map never renders',
+    )
     assert.equal(
       white.includes('entrypoint-sink-index.jsonl'),
       false,

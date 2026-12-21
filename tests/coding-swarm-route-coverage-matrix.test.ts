@@ -145,7 +145,10 @@ describe('SwarmRouteLedger route-coverage queries', () => {
 
   it('routeStrataGaps flags untested strata and live GETs with an unsent discovered write sibling', () => {
     const { ledger, fold } = ledgerOf()
-    ledger.seedDeclaredRoutes([specRow('POST', '/api/notes'), specRow('DELETE', '/api/tags/{tagId}')])
+    ledger.seedDeclaredRoutes([
+      specRow('POST', '/api/notes'),
+      specRow('DELETE', '/api/tags/{tagId}'),
+    ])
     fold([
       ex('owner', 'GET', '/api/notes/1', 200),
       ex('peer', 'GET', '/api/notes/1', 404), // cross-tenant peer only
