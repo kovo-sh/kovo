@@ -369,6 +369,7 @@ async function rig(t: Pick<TestContext, 'after'>, twin: Twin, backgroundJob?: Ba
       input => host.runProofScript(input),
       () => assert.fail('an ungated explore auto-matrix row is never refused'),
       host.exploreReplay,
+      () => {},
     )
     assert.equal(out.ok, true, JSON.stringify(out.error))
     return out
@@ -426,6 +427,7 @@ describe('DJ-WRM S2: physical-effect wire replay matrix over the vulnerable twin
       () => assert.fail('a refused row is never proved'),
       () => (refused += 1),
       r.host.exploreReplay,
+      () => {},
     )
     assert.equal(refused, 1)
     assert.equal(onlyRow(gated).verdict.kind, 'pending')

@@ -117,6 +117,8 @@ function drainCaptured(core: ProveHostCore): readonly PlantedReadbackExchange[] 
  */
 export class ExploreReplayLedger {
   readonly #settled = new Set<string>()
+  /** Rows whose one proof already ended transiently unsettled once (their single re-offer is spent). */
+  readonly #reoffered = new Set<string>()
   readonly #personas: () => ReadonlyMap<string, CodingProvePersonaInfo>
 
   constructor(personas: () => ReadonlyMap<string, CodingProvePersonaInfo>) {
@@ -129,8 +131,22 @@ export class ExploreReplayLedger {
 
   /** Mark a settled row (`confirmed` / `rejected`): no later explore round lists its owner tenant + endpoint again. */
   settle(row: Pick<ExploreAutoMatrixRow, 'owner' | 'endpoint'>): void {
-    const tenant = this.#personas().get(row.owner)?.tenant ?? null
-    this.#settled.add(sweepKeyOf(tenant, row.endpoint))
+    this.#settled.add(this.#keyOf(row))
+  }
+
+  /**
+   * A row whose proof ended on a transient timeout the kernel never judged: `true` (left unsettled, re-offered by a
+   * later explore round) the FIRST time only; a second transient end returns `false` and the caller settles it.
+   */
+  reofferTransient(row: Pick<ExploreAutoMatrixRow, 'owner' | 'endpoint'>): boolean {
+    const key = this.#keyOf(row)
+    if (this.#reoffered.has(key)) return false
+    this.#reoffered.add(key)
+    return true
+  }
+
+  #keyOf(row: Pick<ExploreAutoMatrixRow, 'owner' | 'endpoint'>): string {
+    return sweepKeyOf(this.#personas().get(row.owner)?.tenant ?? null, row.endpoint)
   }
 }
 

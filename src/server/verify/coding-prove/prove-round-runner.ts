@@ -301,7 +301,7 @@ export async function runRoundInQuietWindow(
   const settled = await quietWindowAttempt(runner, round, input, usedPlaintexts, timeoutMs, cancel)
   const attempt =
     round === 2
-      ? await retryRound2OnTimeout(runner, input, usedPlaintexts, timeoutMs, cancel, settled)
+      ? await retryRound2OnTimeout(runner, input, usedPlaintexts, cancel, settled)
       : settled
   return pairWithRound1(runner.core, round, input, usedPlaintexts, attempt)
 }
@@ -365,8 +365,8 @@ function supersedeAttempt(
 
 /**
  * W3-1: a Round 2 whose Round 1 already confirmed and that ended on a transient execution timeout (the kernel never
- * judged it: `sandbox_timeout` / `settlement_phase_ended`) is retried ONCE in a fresh isolated round on a doubled
- * budget clamped to the hold ceiling and the run's remaining wall clock. The retry's own kernel verdict is Round 2's
+ * judged it: `sandbox_timeout` / a non-cancelled `settlement_phase_ended`) is retried ONCE in a fresh isolated round on
+ * a `Math.min(ORIGIN_QUIESCE_HOLD_MAX_MS, remainingRunMs)` budget. The retry's own kernel verdict is Round 2's
  * (still paired with Round 1), so a kernel rejection / clean-twin veto is never retried and a Round-1-only finding is
  * never persisted: a retry that fails again stays rejected, with a host note naming Round 1's route and the timeout.
  */
@@ -374,7 +374,6 @@ async function retryRound2OnTimeout(
   runner: ProveRoundRunner,
   input: ProofScriptInput,
   usedPlaintexts: Set<string>,
-  timeoutMs: number,
   cancel: AbortSignal | null,
   settled: ProveRoundAttempt,
 ): Promise<ProveRoundAttempt> {
@@ -382,7 +381,7 @@ async function retryRound2OnTimeout(
   const r1 = confirmedRound1.get(usedPlaintexts)
   const timeout = round2TransientTimeoutOf(settled.result)
   if (!r1?.result.confirmed || timeout === null || cancel?.aborted) return settled
-  const budget = round2RetryBudgetOf(timeoutMs, core.runHorizon, Date.now())
+  const budget = round2RetryBudgetOf(core.runHorizon, Date.now())
   if (budget.kind === 'no_budget') {
     core.onCounter?.('coding_prove.round2_timeout_retry.no_budget')
     const detail = round2TimeoutNoteDetailOf(input.oracle, r1.result, [timeout], null)

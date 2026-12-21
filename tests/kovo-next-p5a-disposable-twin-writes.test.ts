@@ -302,6 +302,7 @@ describe('P5A settlement: a write_replay row settles through ONE host-authored t
       },
       () => assert.fail('ungated admission never refuses'),
       ledger,
+      () => {},
     )
     assert.equal(sent.length, 1)
     const [input] = sent

@@ -298,6 +298,7 @@ describe('settleExploreAutoMatrix: gated admission', () => {
       async i => (proofs.push(i), confirm(i)),
       () => (refused += 1),
       new ExploreReplayLedger(() => new Map()),
+      () => {},
     )
     assert.equal(proofs.length, 1)
     assert.equal(refused, 1)

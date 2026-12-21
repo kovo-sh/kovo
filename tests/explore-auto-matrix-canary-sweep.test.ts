@@ -181,6 +181,7 @@ async function exploreHost(
       },
       () => assert.fail('an ungated explore auto-matrix row is never refused'),
       host.exploreReplay,
+      () => {},
     )
   const counter = (name: string) => counters.get(`coding_prove.explore_auto_matrix.${name}`) ?? 0
   return { app, explore, counter, proofs }
@@ -467,6 +468,7 @@ async function tenantSweepHost(t: Pick<TestContext, 'after'>, twin: 'vulnerable'
       input => host.runProofScript(input),
       () => assert.fail('an ungated explore auto-matrix row is never refused'),
       host.exploreReplay,
+      () => {},
     )
   const counter = (name: string) => counters.get(`coding_prove.explore_auto_matrix.${name}`) ?? 0
   return { explore, counter }

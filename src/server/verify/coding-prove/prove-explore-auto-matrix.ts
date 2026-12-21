@@ -28,6 +28,7 @@ import type {
 import { assertNever } from '../../run-status.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { RoundState } from './prove-round-state.ts'
+import { transientUnsettledOf } from './prove-round2-timeout-retry.ts'
 import { collectPhysicalEffectRows, type ExploreReplayLedger } from './wire-replay-matrix.ts'
 
 /** The oracle + mode a `canary_bytes` row settles under (the read matrix's own `tenancy_canary` read). */
@@ -144,7 +145,10 @@ const admitterOf = (admission: ExploreAutoMatrixAdmission): (() => boolean) => {
  * Settle every pending row of an explore outcome through `prove` (the run seam's tracked two-round proof: kernel
  * verdict, FindingSink, verdict + coverage taps), one row at a time. A `gated` admission is consulted before each row:
  * a refused row stays `pending` (counted via `onUnadmitted`), never proved past the engine's stop gate. A settled row
- * is marked in `ledger` (the run-wide dedup: marked at settlement, never at listing).
+ * is marked in `ledger` (the run-wide dedup: marked at settlement, never at listing). A row whose proof ended on a
+ * transient timeout the kernel never judged (`sandbox_timeout` / a non-cancelled `settlement_phase_ended`) is left
+ * unsettled and `deferred` ONCE (`coding_prove.explore_auto_matrix.transient_unsettled`), re-offered by a later explore
+ * round; a second transient end, a kernel / clean-twin rejection or a cancelled phase settles at once.
  */
 export async function settleExploreAutoMatrix(
   out: ExploreScriptOutcome,
@@ -152,6 +156,7 @@ export async function settleExploreAutoMatrix(
   prove: (input: ProofScriptInput) => Promise<ProofScriptOutcome>,
   onUnadmitted: () => void,
   ledger: ExploreReplayLedger,
+  onCounter: (name: string) => void,
 ): Promise<ExploreScriptOutcome> {
   if (out.autoMatrix === undefined) return out
   const admit = admitterOf(admission)
@@ -164,8 +169,7 @@ export async function settleExploreAutoMatrix(
           settled.push(row)
           break
         }
-        settled.push({ ...row, verdict: verdictOf(row, await prove(proofInputOf(row))) })
-        ledger.settle(row)
+        settled.push(await settleRow(row, prove, ledger, onCounter))
         break
       case 'deferred':
       case 'confirmed':
@@ -177,4 +181,20 @@ export async function settleExploreAutoMatrix(
     }
   }
   return { ...out, autoMatrix: settled }
+}
+
+/** One admitted row's proof: settled in `ledger`, unless its first transient unsettled end re-offers it. */
+async function settleRow(
+  row: ExploreAutoMatrixRow,
+  prove: (input: ProofScriptInput) => Promise<ProofScriptOutcome>,
+  ledger: ExploreReplayLedger,
+  onCounter: (name: string) => void,
+): Promise<ExploreAutoMatrixRow> {
+  const outcome = await prove(proofInputOf(row))
+  if (transientUnsettledOf(outcome) !== null && ledger.reofferTransient(row)) {
+    onCounter('coding_prove.explore_auto_matrix.transient_unsettled')
+    return { ...row, verdict: { kind: 'deferred', reason: 'transient_unsettled' } }
+  }
+  ledger.settle(row)
+  return { ...row, verdict: verdictOf(row, outcome) }
 }

@@ -539,6 +539,7 @@ describe('typed autoMatrixSweep', () => {
       async () => outcome,
       () => assert.fail('ungated'),
       new ExploreReplayLedger(() => new Map()),
+      () => {},
     )
     return out.autoMatrix![0]!.verdict
   }

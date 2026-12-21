@@ -1,6 +1,7 @@
 /**
- * W3-1: a Round 2 that ended on a transient execution timeout after a confirmed Round 1 is retried ONCE on a doubled,
- * deadline-clamped budget; a kernel rejection is never retried and a twice-timed-out Round 2 stays rejected.
+ * W3-1 / W4-3: a Round 2 that ended on a transient execution timeout after a confirmed Round 1 is retried ONCE on a
+ * `Math.min(ORIGIN_QUIESCE_HOLD_MAX_MS, remainingRunMs)` budget; a kernel rejection or a settlement phase the run's
+ * cancellation ended is never retried, and a twice-timed-out Round 2 stays rejected (never a Round-1-only finding).
  * Real round runner + real host core; only the script phase and the kernel settlement are scripted (synthetic app).
  */
 import assert from 'node:assert/strict'
@@ -19,6 +20,7 @@ import {
   type ProveRunHorizon,
 } from '../src/server/verify/coding-prove/prove-round2-timeout-retry.ts'
 import type { RoundExecutionResult } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import type { SettlementPhaseEnd } from '../src/server/verify/coding-prove/prove-settlement-clock.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
 const ORIGIN = 'http://app-a.test'
@@ -36,13 +38,18 @@ const SANDBOX_TIMEOUT: RoundExecutionResult = {
   errorClass: 'sandbox_timeout',
   hint: 'synthetic round timeout',
 }
-const PHASE_ENDED: RoundExecutionResult = {
+const phaseEnded = (end: SettlementPhaseEnd): RoundExecutionResult => ({
   confirmed: false,
   failedStage: 'settlement_phase_ended',
   reasonCode: 'settlement_phase_ended',
   errorClass: 'sandbox_timeout',
   hint: 'synthetic settlement phase ended',
-}
+  facts: {
+    kind: 'control_or_budget_gap',
+    gap: { gap: 'settlement_phase_ended', end, budgetKind: 'operator_timeout' },
+  },
+})
+const PHASE_ENDED = phaseEnded('deadline')
 const CLEAN_TWIN_VETO: RoundExecutionResult = {
   confirmed: false,
   failedStage: 'tenancy_canary_rejected',
@@ -107,7 +114,7 @@ const UNBOUNDED: ProveRunHorizon = { kind: 'unbounded', reason: 'test_round_time
 const retryCounters = (counters: readonly string[]) =>
   counters.filter(c => c.startsWith('coding_prove.round2_timeout_retry.'))
 
-test('(a) Round 1 confirmed + Round 2 sandbox_timeout: one 2x retry confirms Round 2', async () => {
+test('(a) Round 1 confirmed + Round 2 sandbox_timeout: one hold-ceiling retry confirms Round 2', async () => {
   const h = harness(
     [{ settle: CONFIRMED }, { script: SANDBOX_TIMEOUT }, { settle: CONFIRMED }],
     UNBOUNDED,
@@ -117,11 +124,11 @@ test('(a) Round 1 confirmed + Round 2 sandbox_timeout: one 2x retry confirms Rou
   assert.deepEqual(h.timeouts, [
     { round: 1, timeoutMs: 1_000 },
     { round: 2, timeoutMs: 1_000 },
-    { round: 2, timeoutMs: 2_000 },
+    { round: 2, timeoutMs: ORIGIN_QUIESCE_HOLD_MAX_MS },
   ])
   assert.deepEqual(retryCounters(h.counters), [
     'coding_prove.round2_timeout_retry.attempted',
-    'coding_prove.round2_timeout_retry.bound_by.doubled',
+    'coding_prove.round2_timeout_retry.bound_by.hold_ceiling',
     'coding_prove.round2_timeout_retry.succeeded',
   ])
   assert.equal(a2.notes.has(ROUND2_TIMEOUT_AFTER_ROUND1_NOTE), false)
@@ -170,7 +177,7 @@ test('(c) Round 2 times out twice: stays rejected with a host note naming Round 
   assert.equal(h.timeouts.length, 3, 'at most one retry')
   assert.deepEqual(retryCounters(h.counters), [
     'coding_prove.round2_timeout_retry.attempted',
-    'coding_prove.round2_timeout_retry.bound_by.doubled',
+    'coding_prove.round2_timeout_retry.bound_by.hold_ceiling',
     'coding_prove.round2_timeout_retry.exhausted',
   ])
   const note = a2.notes.get(ROUND2_TIMEOUT_AFTER_ROUND1_NOTE)?.detail ?? ''
@@ -203,25 +210,25 @@ test('(d) the retry budget is clamped to the remaining run deadline', async () =
   assert.ok(h.counters.includes('coding_prove.round2_timeout_retry.bound_by.run_deadline'))
 })
 
-test('(d2) budget arithmetic: doubled, hold ceiling, run deadline, no budget left', () => {
+test('(d2) budget arithmetic: Math.min(ORIGIN_QUIESCE_HOLD_MAX_MS, remainingRunMs), no budget left', () => {
   const now = 1_000_000
-  assert.deepEqual(round2RetryBudgetOf(5_000, UNBOUNDED, now), {
-    kind: 'retry',
-    timeoutMs: 10_000,
-    boundBy: 'doubled',
-  })
-  assert.deepEqual(round2RetryBudgetOf(ORIGIN_QUIESCE_HOLD_MAX_MS - 1, UNBOUNDED, now), {
+  assert.deepEqual(round2RetryBudgetOf(UNBOUNDED, now), {
     kind: 'retry',
     timeoutMs: ORIGIN_QUIESCE_HOLD_MAX_MS,
     boundBy: 'hold_ceiling',
   })
   const bounded = (ms: number): ProveRunHorizon => ({ kind: 'bounded', deadlineMs: () => now + ms })
-  assert.deepEqual(round2RetryBudgetOf(5_000, bounded(7_000), now), {
+  assert.deepEqual(round2RetryBudgetOf(bounded(7_000), now), {
     kind: 'retry',
     timeoutMs: 7_000,
     boundBy: 'run_deadline',
   })
-  assert.deepEqual(round2RetryBudgetOf(5_000, bounded(0), now), {
+  assert.deepEqual(round2RetryBudgetOf(bounded(ORIGIN_QUIESCE_HOLD_MAX_MS + 5_000), now), {
+    kind: 'retry',
+    timeoutMs: ORIGIN_QUIESCE_HOLD_MAX_MS,
+    boundBy: 'hold_ceiling',
+  })
+  assert.deepEqual(round2RetryBudgetOf(bounded(0), now), {
     kind: 'no_budget',
     remainingRunMs: 0,
   })
@@ -239,5 +246,28 @@ test('(d3) an expired run deadline skips the retry and fails closed with the hos
   assert.match(
     a2.notes.get(ROUND2_TIMEOUT_AFTER_ROUND1_NOTE)?.detail ?? '',
     /no retry budget remained/,
+  )
+})
+
+test('(e) a settlement_phase_ended Round 2 the run cancellation ended is never retried', async () => {
+  const h = harness([{ settle: CONFIRMED }, { settle: phaseEnded('cancelled') }], UNBOUNDED)
+  const [, a2] = await h.prove(1_000)
+  assert.equal(a2.result.confirmed, false, 'never a Round-1-only finding')
+  assert.equal(h.timeouts.length, 2, 'zero retries')
+  assert.deepEqual(retryCounters(h.counters), [])
+  assert.equal(a2.notes.has(ROUND2_TIMEOUT_AFTER_ROUND1_NOTE), false)
+})
+
+test('(e2) a lost-hold settlement_phase_ended is transient: retried once on the hold ceiling', async () => {
+  const h = harness(
+    [{ settle: CONFIRMED }, { settle: phaseEnded('hold_lost') }, { settle: CLEAN_TWIN_VETO }],
+    UNBOUNDED,
+  )
+  const [, a2] = await h.prove(1_000)
+  assert.equal(a2.result.confirmed, false, 'the retry kernel veto stands')
+  assert.equal(a2.result.reasonCode, CLEAN_TWIN_VETO.reasonCode)
+  assert.deepEqual(
+    h.timeouts.map(t => t.timeoutMs),
+    [1_000, 1_000, ORIGIN_QUIESCE_HOLD_MAX_MS],
   )
 })

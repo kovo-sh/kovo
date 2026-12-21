@@ -53,7 +53,11 @@ export interface ExploreAutoMatrixRow {
   readonly endpoint: string
   readonly verdict:
     | { readonly kind: 'pending' }
-    | { readonly kind: 'deferred'; readonly reason: 'allowance_exhausted' }
+    /**
+     * `allowance_exhausted`: past the round's sweep allowance; `transient_unsettled`: its one proof ended on a transient
+     * execution timeout the kernel never judged (re-offered at most once, `ExploreReplayLedger.reofferTransient`).
+     */
+    | { readonly kind: 'deferred'; readonly reason: 'allowance_exhausted' | 'transient_unsettled' }
     | { readonly kind: 'confirmed'; readonly oracle: string; readonly receiptId: string }
     | {
         readonly kind: 'rejected'
