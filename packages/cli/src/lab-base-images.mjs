@@ -34,7 +34,8 @@ import { boundedLogTail, output } from './lab-network.mjs'
  * @typedef {{ kind: 'staged', dir: string, override: string | null }
  *   | { kind: 'failed', reason: string, logTail: string[] }} BaseImageStage `override`: the `compose build` override
  *   (JSON, fed on stdin) naming each layout; null when nothing was pulled. `dir`: the layouts, removed after the builds
- * @typedef {{ name: string, from: 'dockerfile' | 'build_args', value: string }} UsedArg a variable a reference used
+ * @typedef {{ name: string, from: 'dockerfile' | 'build_args', value: string, via: UsedArg[] }} UsedArg a variable a
+ *   reference used; `via`: the variables a Dockerfile default expanded from (`ARG IMAGE=${REG}/app` carries `REG`)
  * @typedef {{ ref: string, line: number, args: UsedArg[] }} DockerfileImage
  * @typedef {{ kind: 'images', images: DockerfileImage[] }
  *   | { kind: 'unresolved', line: number, reason: string }} DockerfileImages
@@ -170,11 +171,14 @@ function expand(word, lookup) {
  * @returns {DockerfileImages}
  */
 function dockerfileBaseImages(text, buildArgs) {
-  /** @param {string} name @param {string | undefined} fallback @returns {UsedArg | undefined} */
+  /**
+   * @param {string} name @param {{ value: string, via: UsedArg[] } | undefined} fallback the Dockerfile default and
+   *   the variables it expanded from @returns {UsedArg | undefined}
+   */
   const declare = (name, fallback) => {
     const given = buildArgs[name]
-    if (typeof given === 'string') return { name, from: 'build_args', value: given }
-    return fallback === undefined ? undefined : { name, from: 'dockerfile', value: fallback }
+    if (typeof given === 'string') return { name, from: 'build_args', value: given, via: [] }
+    return fallback === undefined ? undefined : { name, from: 'dockerfile', value: fallback.value, via: fallback.via }
   }
   /** @type {Map<string, UsedArg | undefined>} */
   const globals = new Map()
@@ -207,8 +211,10 @@ function dockerfileBaseImages(text, buildArgs) {
         // `ARG NAME` in a stage takes the global default; a default may use earlier ARGs.
         const raw = eq === -1 ? undefined : unquote(word.slice(eq + 1))
         const expanded = raw === undefined ? null : expand(raw, n => scope.get(n))
-        const fallback = expanded === null ? (stage === null ? undefined : globals.get(name)?.value) : expanded.kind === 'ok' ? expanded.value : undefined
-        scope.set(name, declare(name, fallback))
+        const global = stage === null ? undefined : globals.get(name)
+        const inherited = global === undefined ? undefined : { value: global.value, via: [global] }
+        const defaulted = expanded?.kind === 'ok' ? { value: expanded.value, via: expanded.args } : undefined
+        scope.set(name, declare(name, expanded === null ? inherited : defaulted))
       }
     } else if (keyword === 'FROM') {
       const [image, as, name] = words.filter(w => !w.startsWith('--'))
@@ -280,7 +286,8 @@ export function planBaseImages(model, { root, hostRoot, secrets }) {
     /** @type {BaseImageUse[]} */
     const own = []
     for (const image of found.images) {
-      const leaked = image.args.find(a => a.from === 'build_args' && secrets.some(s => s.value !== '' && s.value === a.value))
+      // A secret reaches the reference directly or through ARG defaults (`ARG IMAGE=${REG}/app`, `FROM ${IMAGE}`).
+      const leaked = image.args.flatMap(lineage).find(a => a.from === 'build_args' && secrets.some(s => s.value !== '' && s.value === a.value))
       if (leaked !== undefined)
         return refuse(
           `${shown} line ${image.line}: the image reference uses the build arg ${leaked.name}, whose value comes from ` +
@@ -304,6 +311,8 @@ export function planBaseImages(model, { root, hostRoot, secrets }) {
   return { kind: 'planned', uses, refs, registries: [...registries].sort() }
 }
 
+/** @param {UsedArg} arg @returns {UsedArg[]} the arg and every variable its value expanded from */
+const lineage = arg => [arg, ...arg.via.flatMap(lineage)]
 /** @param {string} why */
 const refuse = why => ({ kind: /** @type {const} */ ('refused'), reason: `${why}. Then retry \`kovo lab boot --json\`.` })
 /** @param {string} path */
