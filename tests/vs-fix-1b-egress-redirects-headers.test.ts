@@ -12,6 +12,11 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { createServer, type IncomingHttpHeaders } from 'node:http'
+import {
+  createServer as createH2Server,
+  type ServerHttp2Session,
+  type ServerHttp2Stream,
+} from 'node:http2'
 import { connect as netConnect, type AddressInfo } from 'node:net'
 import { after, before, describe, test } from 'node:test'
 import { classifyBrowserHttpRequest } from '../src/server/boundary/browser/scoped-browser-request-policy.ts'
@@ -28,6 +33,8 @@ import {
 import { isJsonDocumentBody } from '../src/server/boundary/transport/broker-exchange-h2.ts'
 import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
 import { BrokerDenied } from '../src/server/boundary/transport/broker-types.ts'
+import { RequestAdmissionEngine } from '../src/server/boundary/transport/request-admission.ts'
+import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import type { ScopePolicy } from '../src/server/core/scope/policy.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -62,7 +69,10 @@ before(async () => {
   port = (server.address() as AddressInfo).port
   origin = `http://127.0.0.1:${port}`
 })
-after(() => server.close())
+after(() => {
+  server.closeAllConnections()
+  server.close()
+})
 
 const loopbackResolve = async (): Promise<string[]> => ['127.0.0.1']
 
@@ -295,4 +305,92 @@ describe('content-type defaults + canary readback', () => {
     assert.match(check(`http://127.0.0.1:9/r/${token}.xml`) ?? '', /CanaryBroker endpoint/)
     assert.match(check(`http://127.0.0.1:9/r/${token}/extra`) ?? '', /CanaryBroker endpoint/)
   })
+})
+
+test('H2 session-refresh retry reuses the admitted request: consuming admission runs once (H1 parity)', async t => {
+  const sessions = new Set<ServerHttp2Session>()
+  let token = 'h2_stale_token_123456'
+  let reauthCalls = 0
+  let wireHits = 0
+  const h2 = createH2Server()
+  h2.on('session', s => {
+    sessions.add(s)
+    s.once('close', () => sessions.delete(s))
+  })
+  h2.on('stream', (stream: ServerHttp2Stream, headers) => {
+    wireHits += 1
+    const fresh = reauthCalls > 0 && headers.authorization === `Bearer ${token}`
+    stream.respond({ ':status': fresh ? 200 : 403, 'content-type': 'application/json' })
+    stream.end(fresh ? '{"ok":true}' : '{"error":"token_expired"}')
+  })
+  h2.listen(0, '127.0.0.1')
+  await once(h2, 'listening')
+  const h2Origin = `http://127.0.0.1:${(h2.address() as AddressInfo).port}`
+  t.after(async () => {
+    for (const s of sessions) s.destroy()
+    await new Promise<void>(resolve => h2.close(() => resolve()))
+  })
+
+  const admits: boolean[] = []
+  class CountingEngine extends RequestAdmissionEngine {
+    override admit(...args: Parameters<RequestAdmissionEngine['admit']>) {
+      admits.push(args[2]?.evaluateConsumingHooks !== false)
+      return super.admit(...args)
+    }
+  }
+  const persona: ResolvedPersona = {
+    id: 'persona-h2_member',
+    handle: 'h2_member',
+    roleLabel: 'member:tenant-a',
+    originAllowlist: [h2Origin],
+    authKind: 'login',
+    headerName: 'Authorization',
+    secret: 'pw',
+    canaryMarkers: [],
+    loginConfig: { adapter: 'json', loginUrl: `${h2Origin}/signin` },
+    session: { headerType: 'bearer', value: token, adapterUsed: 'json' },
+  }
+  const broker = new RequestBroker({
+    resolve: async () => [{ address: '127.0.0.1', family: 4 }],
+    admissionEngine: new CountingEngine(),
+    reauth: async () => {
+      reauthCalls += 1
+      token = `h2_fresh_token_${reauthCalls}_abcdef`
+      persona.session = {
+        headerType: 'bearer',
+        value: token,
+        adapterUsed: 'json',
+        updatedAt: Date.now(),
+      }
+      return { kind: 'refreshed' } as const
+    },
+  })
+  t.after(() => broker.closeTransport())
+  const grant: Grant = {
+    ...grantFor(true, 1),
+    tier: 2,
+    ...{
+      origin: h2Origin,
+      canRead: o => o === h2Origin,
+      personas: new Map([[persona.handle, persona]]),
+    },
+  }
+  const res = await broker.executeHttp2Exchange(
+    { origin: h2Origin, method: 'GET', pathAndQuery: '/h2-data', persona: persona.handle },
+    grant,
+    signal(),
+  )
+  assert.equal(res.status, 200)
+  assert.equal(reauthCalls, 1)
+  assert.equal(wireHits, 2, 'the retry still reaches the wire with refreshed credentials')
+  assert.equal(
+    admits.filter(Boolean).length,
+    1,
+    'consuming admission (budget/approval) is charged exactly once',
+  )
+  assert.equal(
+    admits.length,
+    2,
+    'one static pre-flight + one consuming admit; the retry re-admits nothing',
+  )
 })
