@@ -41,7 +41,9 @@ function rootlessHost(t, { buildxRunsAfterInstall = true } = {}) {
   const config = `DOCKER_CONFIG=${p.root}`
   const files = new Set([p.docker, p.compose, p.buildx, p.manifest])
   const plugin = new TextEncoder().encode('fake buildx plugin')
-  const pins = { x86_64: { ...linux.PINS.x86_64, buildx: createHash('sha256').update(plugin).digest('hex') } }
+  const pins = {
+    x86_64: { ...linux.PINS.x86_64, buildx: createHash('sha256').update(plugin).digest('hex') },
+  }
   let buildxOk = false
   const fetched = []
   const ctx = {
@@ -72,12 +74,17 @@ function rootlessHost(t, { buildxRunsAfterInstall = true } = {}) {
     exec: async (cmd, args) => {
       if (cmd === 'uname') return ok('x86_64\n')
       if (cmd === 'id') return ok(args[0] === '-u' ? '1000\n' : 'dev\n')
-      if (cmd === 'docker' || cmd === 'podman') return { code: 127, stdout: '', stderr: 'not found' }
+      if (cmd === 'docker' || cmd === 'podman')
+        return { code: 127, stdout: '', stderr: 'not found' }
       if (cmd === 'env' && args[0] === config && args[1] === p.docker) {
         if (args[2] === 'buildx')
           return buildxOk
             ? ok('github.com/docker/buildx v0.39.1\n')
-            : { code: 1, stdout: '', stderr: "docker: unknown command: docker buildx\n\nRun 'docker --help'\n" }
+            : {
+                code: 1,
+                stdout: '',
+                stderr: "docker: unknown command: docker buildx\n\nRun 'docker --help'\n",
+              }
         return ok('29.10.2\n')
       }
       return { code: 1, stdout: '', stderr: `unexpected ${cmd}` }
@@ -92,7 +99,11 @@ test('linux runtime: a Kovo engine whose buildx plugin does not run is not ready
   const found = await runtime.detect(ctx)
   assert.equal(found.kind, 'missing', JSON.stringify(found))
   assert.match(found.plan, /reinstall docker buildx v0\.39\.1/)
-  assert.equal((await runtime.ensureRunning(ctx)).kind, 'missing', 'stack commands see the same readiness')
+  assert.equal(
+    (await runtime.ensureRunning(ctx)).kind,
+    'missing',
+    'stack commands see the same readiness',
+  )
 
   const installed = await runtime.install(ctx)
   assert.equal(installed.kind, 'ready', JSON.stringify(installed))
@@ -115,7 +126,9 @@ test('linux runtime: a buildx plugin that still fails after the reinstall blocks
   const installed = await linux.createLinuxRuntime(pins).install(ctx)
   assert.equal(installed.kind, 'blocked', JSON.stringify(installed))
   assert.match(installed.reason, /`docker buildx version` still fails/)
-  assert.deepEqual(installed.remediation, [{ title: 'Re-run setup to repair the sandbox', command: 'kovo setup --json' }])
+  assert.deepEqual(installed.remediation, [
+    { title: 'Re-run setup to repair the sandbox', command: 'kovo setup --json' },
+  ])
 })
 
 test('Kovo VM client tools count as installed only when buildx runs through the managed client', async t => {
@@ -151,8 +164,13 @@ test('lab boot in a plain folder (no git) with .kovo/lab.json boots that folder,
   const out = await h.cli(['lab', 'boot', '--json'], { cwd: plain, setup: { labBoot } })
   assert.deepEqual(booted, [plain])
   assert.deepEqual(out.data.labRepo, { source: 'cwd', path: plain })
-  assert.equal(out.data.message, `Kovo could not pull the base image node:22. Lab folder: ${plain}.`)
-  const commands = out.envelope.remediation.map(r => r.command).filter(c => c?.startsWith('kovo lab '))
+  assert.equal(
+    out.data.message,
+    `Kovo could not pull the base image node:22. Lab folder: ${plain}.`,
+  )
+  const commands = out.envelope.remediation
+    .map(r => r.command)
+    .filter(c => c?.startsWith('kovo lab '))
   assert.ok(commands.length > 0)
   for (const c of commands) assert.ok(c.startsWith(`kovo lab boot --repo ${plain} `), c)
 })
@@ -174,11 +192,19 @@ test('retry prose names the same --repo as the remediation command, through one 
       "`kovo lab down --repo '/work/app b' --json` first. Lab folder: /work/app b.",
   )
   assert.deepEqual(fixes, [
-    { text: "Then `kovo lab boot --repo '/work/app b' --json` again", command: "kovo lab boot --repo '/work/app b' --json" },
+    {
+      text: "Then `kovo lab boot --repo '/work/app b' --json` again",
+      command: "kovo lab boot --repo '/work/app b' --json",
+    },
   ])
   // The setup app is what a bare call resolves to: prose and commands stay without --repo.
   sent.length = 0
-  labRepo.labScopedEmit(plainEmit, { ...lab, repo: '/work/app-a' })('ok', 'Retry `kovo lab boot --json`.', {}, [])
+  labRepo.labScopedEmit(plainEmit, { ...lab, repo: '/work/app-a' })(
+    'ok',
+    'Retry `kovo lab boot --json`.',
+    {},
+    [],
+  )
   assert.equal(sent[0].message, 'Retry `kovo lab boot --json`. Lab folder: /work/app-a.')
 })
 
@@ -192,8 +218,16 @@ test('a native engine reports the lab ports it publishes on this computer, never
     if (args[0] === 'inspect')
       return ok(
         JSON.stringify([
-          { NetworkSettings: { Ports: { '3000/tcp': [{ HostIp: '127.0.0.1', HostPort: '18080' }], '53/udp': null } } },
-          { NetworkSettings: { Ports: { '5432/tcp': null, '8025/tcp': [{ HostIp: '0.0.0.0', HostPort: '18025' }] } } },
+          {
+            NetworkSettings: {
+              Ports: { '3000/tcp': [{ HostIp: '127.0.0.1', HostPort: '18080' }], '53/udp': null },
+            },
+          },
+          {
+            NetworkSettings: {
+              Ports: { '5432/tcp': null, '8025/tcp': [{ HostIp: '0.0.0.0', HostPort: '18025' }] },
+            },
+          },
         ]),
       )
     return { code: 1, stdout: '', stderr: 'unexpected' }
@@ -220,9 +254,12 @@ test('the forward command never names an address behind NAT (SSH in through the 
     insideHost: '10.0.2.15',
   })
   // A LAN client (not the gateway) dialed the server's own address.
-  const lan = ready.sshForwardCommand({ SSH_CONNECTION: '192.168.1.9 51000 192.168.1.20 22' }, 'dev', '8000', [
-    '192.168.1.1',
-  ])
+  const lan = ready.sshForwardCommand(
+    { SSH_CONNECTION: '192.168.1.9 51000 192.168.1.20 22' },
+    'dev',
+    '8000',
+    ['192.168.1.1'],
+  )
   assert.equal(lan.command, 'ssh -N -L 8000:127.0.0.1:8000 dev@192.168.1.20')
 })
 
@@ -230,7 +267,9 @@ test('the forward command never names an address behind NAT (SSH in through the 
 
 test('the install guide reads the text from data.message and links troubleshooting by absolute URL', () => {
   const guide = readFileSync(join(ROOT, 'docs', 'llms-install.md'), 'utf8')
-  const bare = guide.split('\n').filter(line => /(?<!data\.)`message`/.test(line) && !line.includes('no top-level'))
+  const bare = guide
+    .split('\n')
+    .filter(line => /(?<!data\.)`message`/.test(line) && !line.includes('no top-level'))
   assert.deepEqual(bare, [], 'every envelope text reference is data.message')
   assert.doesNotMatch(guide, /troubleshooting page/, 'every troubleshooting reference is a URL')
   assert.match(guide, /model_credit_below_cap/)
