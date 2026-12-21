@@ -409,14 +409,31 @@ describe('coord-backlog done -> SIGNOFF_DUE', () => {
     assert.equal(r?.status, 'SIGNOFF_DUE')
   })
 
-  const addFor = (env: Record<string, string>, store: string) =>
+  const addFor =
+    (env: Record<string, string>, store: string) =>
     (id: string, file: string, room: string, summary = `item ${id}`) =>
       run(
         BACKLOG_CLI,
         [
-          'add', '--file', store, '--id', id, '--source', room, '--track', 'systemic',
-          '--priority', 'p2', '--urgency', 'pull', '--files', file, '--summary', summary,
-          '--origin-room', room,
+          'add',
+          '--file',
+          store,
+          '--id',
+          id,
+          '--source',
+          room,
+          '--track',
+          'systemic',
+          '--priority',
+          'p2',
+          '--urgency',
+          'pull',
+          '--files',
+          file,
+          '--summary',
+          summary,
+          '--origin-room',
+          room,
         ],
         env,
       )
@@ -429,13 +446,19 @@ describe('coord-backlog done -> SIGNOFF_DUE', () => {
     assert.equal(add('jam-g-1', 'scripts/one.mts', 'jam-g').code, 0)
     const done = (id: string, ...extra: string[]) =>
       run(BACKLOG_CLI, ['done', '--file', store, id, ...extra], env, dir)
-    assert.match(done('jam-g-1', '--sha', 'aaaaaaa').stdout, /SIGNOFF_DUE room=jam-g milestone=jam-g/)
+    assert.match(
+      done('jam-g-1', '--sha', 'aaaaaaa').stdout,
+      /SIGNOFF_DUE room=jam-g milestone=jam-g/,
+    )
     const accept = run(LEDGER_CLI, ['accept', '--room', 'jam-g'], env)
     assert.equal(accept.code, 0, accept.stderr)
     assert.equal(add('jam-g-2', 'scripts/two.mts', 'jam-g').code, 0)
     const reclosed = done('jam-g-2')
     assert.equal(reclosed.code, 0, reclosed.stderr)
-    assert.equal(reclosed.stdout, 'done jam-g-2\nSIGNOFF_DUE room=jam-g milestone=jam-g shas=aaaaaaa\n')
+    assert.equal(
+      reclosed.stdout,
+      'done jam-g-2\nSIGNOFF_DUE room=jam-g milestone=jam-g shas=aaaaaaa\n',
+    )
     assert.equal(run(LEDGER_CLI, ['accept', '--room', 'jam-g'], env).code, 0)
     assert.equal(done('jam-g-2').stdout, 'done jam-g-2\n') // replay: nothing newly closed
   })
@@ -468,12 +491,25 @@ describe('coord-backlog done -> SIGNOFF_DUE', () => {
     const store = join(dir, 'backlog.jsonl')
     const at = new Date().toISOString()
     const legacy = {
-      id: 'old-1', source: 'jam-j', track: 'systemic', priority: 'p2', urgency: 'pull',
-      files: ['scripts/old.mts'], summary: 'old', originRoom: 'jam-j', status: 'open',
-      createdAt: at, updatedAt: at,
+      id: 'old-1',
+      source: 'jam-j',
+      track: 'systemic',
+      priority: 'p2',
+      urgency: 'pull',
+      files: ['scripts/old.mts'],
+      summary: 'old',
+      originRoom: 'jam-j',
+      status: 'open',
+      createdAt: at,
+      updatedAt: at,
     }
     writeFileSync(store, `${JSON.stringify(legacy)}\n`)
-    const closed = run(BACKLOG_CLI, ['done', '--file', store, 'old-1', '--sha', 'ddddddd'], env, dir)
+    const closed = run(
+      BACKLOG_CLI,
+      ['done', '--file', store, 'old-1', '--sha', 'ddddddd'],
+      env,
+      dir,
+    )
     assert.equal(closed.code, 0, closed.stderr)
     assert.match(closed.stdout, /SIGNOFF_DUE room=jam-j milestone=jam-j shas=ddddddd/)
     assert.match(readFileSync(store, 'utf8'), /"originRooms":\["jam-j"\]/)

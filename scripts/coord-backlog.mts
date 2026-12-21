@@ -302,7 +302,10 @@ export function main(
             : doneItems(items, ids, val(flags, '--sha') ?? null, now())
         // A replayed `done` hands back the stored row unchanged: only rows that moved to done count as closed.
         const moved = out.changed.filter(i => i.status === 'done' && !items.includes(i))
-        return { items: out.items, result: { changed: out.changed, closed: moved, after: out.items } }
+        return {
+          items: out.items,
+          result: { changed: out.changed, closed: moved, after: out.items },
+        }
       })
       for (const i of changed)
         stdout.write(`${i.status} ${i.id}${i.landedSha ? ` @${i.landedSha}` : ''}\n`)
