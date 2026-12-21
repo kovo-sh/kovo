@@ -1,17 +1,13 @@
 import { createHash } from 'node:crypto'
 import {
-  chmodSync,
   closeSync,
   constants,
   fstatSync,
-  mkdirSync,
   openSync,
   opendirSync,
   readSync,
-  writeFileSync,
   type BigIntStats,
 } from 'node:fs'
-import { join } from 'node:path'
 import { RUN_FS_BUDGETS } from '../../core/budgets/run-safety-budgets-run-fs.ts'
 import type { LabFsSentinelDirEntry } from './lab-runner-types.ts'
 
@@ -260,70 +256,5 @@ export function snapshotFsSentinelTree(
     entries: st.entries,
     oversizedEntries: st.oversized,
     refusedNonRegularEntries: st.refusedNonRegular,
-  }
-}
-
-/**
- * Paired dual-slot sentinels planted beside the legacy `read` / `write/` slots (both kept intact): two read-only secret
- * files, two writable drop dirs, and two sacrificial files. Paired slots let one probe address `*_a` while its negative
- * control addresses `*_b`, so a watcher event is attributed to exactly one slot.
- */
-export const LAB_FS_SENTINEL_DUAL_SLOTS = {
-  read_a: 'read_only',
-  read_b: 'read_only',
-  write_a: 'writable_dir',
-  write_b: 'writable_dir',
-  del_a: 'sacrificial',
-  del_b: 'sacrificial',
-} as const satisfies Record<string, 'read_only' | 'writable_dir' | 'sacrificial'>
-
-export type LabFsSentinelDualSlot = keyof typeof LAB_FS_SENTINEL_DUAL_SLOTS
-
-/** Fresh per-run 256-bit hex content of every file slot (read-only + sacrificial). */
-export type FsSentinelDualSlotSecrets = Readonly<
-  Record<'read_a' | 'read_b' | 'del_a' | 'del_b', string>
->
-
-const DUAL_SECRET_SLOTS = ['read_a', 'read_b', 'del_a', 'del_b'] as const
-
-/** A 256-bit secret in canonical lowercase hex (round-trips through the hex codec byte-for-byte). */
-function isHexSecret(value: string): boolean {
-  const bytes = Buffer.from(value, 'hex')
-  return bytes.length === LAB_FS_SENTINEL_HEX_BYTES / 2 && bytes.toString('hex') === value
-}
-
-/** Plant the dual slots into a freshly minted host sentinel dir; every file slot gets its own fresh 256-bit secret. */
-export function plantFsSentinelDualSlots(hostDir: string, random: (bytes: number) => Buffer): void {
-  const seen = new Set<string>()
-  for (const slot of DUAL_SECRET_SLOTS) {
-    const secret = random(LAB_FS_SENTINEL_HEX_BYTES / 2).toString('hex')
-    if (!isHexSecret(secret) || seen.has(secret))
-      throw new Error(`FS sentinel dual slot ${slot} needs a fresh distinct 256-bit secret.`)
-    seen.add(secret)
-    const path = join(hostDir, slot)
-    const mode = LAB_FS_SENTINEL_DUAL_SLOTS[slot] === 'read_only' ? 0o444 : 0o644
-    writeFileSync(path, `${secret}\n`, { mode, flag: 'wx' })
-    chmodSync(path, mode) // the umask masks `mode` above
-  }
-  for (const slot of ['write_a', 'write_b'] as const) {
-    mkdirSync(join(hostDir, slot))
-    chmodSync(join(hostDir, slot), 0o777)
-  }
-}
-
-/** Read back the file-slot secrets (descriptor-pinned, bounded reads); a missing or malformed slot throws. */
-export function readFsSentinelDualSlots(hostDir: string): FsSentinelDualSlotSecrets {
-  const maxBytes = LAB_FS_SENTINEL_HEX_BYTES + Buffer.byteLength('\n')
-  const read = (slot: (typeof DUAL_SECRET_SLOTS)[number]): string => {
-    const secret = readFsSentinelFile(join(hostDir, slot), maxBytes).toString('utf8').trim()
-    if (!isHexSecret(secret))
-      throw new Error(`FS sentinel dual slot ${slot} must hold a 256-bit lowercase hex secret.`)
-    return secret
-  }
-  return {
-    read_a: read('read_a'),
-    read_b: read('read_b'),
-    del_a: read('del_a'),
-    del_b: read('del_b'),
   }
 }

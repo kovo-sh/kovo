@@ -1,8 +1,7 @@
 /**
- * Sealed host-side physical sensor envelopes for a lab: every VFS access the unprivileged inotify watcher observes on the
- * dual-slot FS sentinels, every mail the mock SMTP inbox accepts, and every request the mock HTTP / webhook sink
- * journals becomes one {@link LabPhysicalSensorRecord} in ONE shared journal, so `hostOrder` is a single strictly
- * monotonic host order across all three sensors (a blind email / webhook readback can be ordered against a VFS read).
+ * Sealed host-side physical sensor envelopes for a lab: every mail the mock SMTP inbox accepts and every request the
+ * mock HTTP / webhook sink journals becomes one {@link LabPhysicalSensorRecord} in ONE shared journal, so `hostOrder`
+ * is a single strictly monotonic host order across both sensors (a blind email readback orders against a webhook).
  *
  * Bounds: the journal is a {@link CaptureRing} charged with the operator capture budget (itself validated against the
  * registered `CAPTURED_WIRE_VAULT_MAX_BYTES` ceiling); evictions and oversize rejections are counted, and a query that
@@ -16,10 +15,6 @@ import { createHash } from 'node:crypto'
 import type { Socket } from 'node:net'
 import { CaptureRing } from './ext-mock-http.ts'
 import type { CaptureRingTelemetry } from './ext-mock-http.ts'
-import type { LabFsSentinelDualSlot } from './fs-sentinel-snapshot.ts'
-
-/** Inotify-observed VFS operation on a dual-slot sentinel entry. */
-export type VfsSensorOp = 'open_read' | 'create' | 'modify' | 'unlink' | 'rename'
 
 /** Who delivered the observation, as the host kernel attests it (never a target-supplied claim). */
 export type LabSensorPeer =
@@ -27,8 +22,6 @@ export type LabSensorPeer =
   | { readonly kind: 'loopback_tcp'; readonly peerIp: string }
   /** A relayed AF_UNIX listener: the kernel attests no peer address. */
   | { readonly kind: 'unix_socket_relay' }
-  /** A write through the bind-mounted host sentinel dir. */
-  | { readonly kind: 'bind_mount'; readonly hostDir: string }
 
 /** Canonical content of one observation (digest only; the bytes never enter the journal). */
 export type LabSensorContent =
@@ -47,13 +40,6 @@ interface SensorRecordBase {
 }
 
 export type LabPhysicalSensorRecord =
-  | (SensorRecordBase & {
-      readonly kind: 'vfs_access'
-      readonly op: VfsSensorOp
-      readonly slot: LabFsSentinelDualSlot
-      /** Entry name relative to the slot (the slot name itself for file slots). */
-      readonly entry: string
-    })
   | (SensorRecordBase & {
       readonly kind: 'smtp_delivery'
       readonly mailSeq: number
@@ -99,11 +85,6 @@ export class LabPhysicalSensorJournal {
   constructor(captureBudgetBytes: number, nowMs: () => number) {
     this.#ring = new CaptureRing('physical_sensor', captureBudgetBytes, record => [record.kind])
     this.#nowMs = nowMs
-  }
-
-  /** The operator capture budget; also the per-observation content read bound for file sensors. */
-  get captureBudgetBytes(): number {
-    return this.#ring.budgetBytes
   }
 
   /** Host-only: watch a secret's exact bytes in every later observation; returns its SHA-256 digest. */
