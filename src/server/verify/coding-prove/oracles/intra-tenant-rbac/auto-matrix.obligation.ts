@@ -8,7 +8,8 @@ import { isReplaySafeReadMethod } from '../../../../core/http/method-semantics.t
 import type { ProofScriptInput } from '../../../../core/ports/kovo-scan-runtime.ts'
 import type { ProveHostCore } from '../../prove-host-core.ts'
 import type { RoundExecutionResult, RoundState } from '../../prove-round-state.ts'
-import { autoMatrixRead } from '../../prove-tenancy-settlement.ts'
+import { AUTO_MATRIX_READ_KERNEL, autoMatrixRead } from '../../prove-tenancy-settlement.ts'
+import { kernelIdentityKey } from '../../route-settlement-dispatch.ts'
 import {
   type AutoMatrixAdoption,
   settleWithAutoMatrix,
@@ -22,14 +23,29 @@ function rbacAutoMatrixAdoption(state: RoundState): AutoMatrixAdoption {
     : 'summary_only'
 }
 
-/** The RBAC round's own `settled` verdict after the auto-matrix sweep (adoption read before the sweep appends cells). */
-export function settleRbacAutoMatrix(
+/** The kernel identity the auto-matrix read path confirms through (the tenancy READ kernel). */
+const AUTO_MATRIX_READ_IDENTITY = kernelIdentityKey(
+  AUTO_MATRIX_READ_KERNEL.oracle,
+  AUTO_MATRIX_READ_KERNEL.mode,
+)
+
+/**
+ * The RBAC round's own `settled` verdict after the auto-matrix sweep (adoption read before the sweep appends cells).
+ * In a universal set where an earlier candidate (`cross_tenant_read`) already confirmed through the tenancy READ
+ * kernel, the sweep could only re-confirm that same kernel identity: it is skipped and the round keeps its own verdict.
+ */
+export async function settleRbacAutoMatrix(
   core: ProveHostCore,
   state: RoundState,
   input: ProofScriptInput,
   usedPlaintexts: Set<string>,
+  priorKernelConfirmations: ReadonlySet<string>,
   settled: RoundExecutionResult,
 ): Promise<RoundExecutionResult> {
+  if (priorKernelConfirmations.has(AUTO_MATRIX_READ_IDENTITY)) {
+    core.onCounter?.('coding_prove.auto_matrix.rbac_skipped_prior_tenancy_confirmation')
+    return settled
+  }
   const adoption = rbacAutoMatrixAdoption(state)
   const read = autoMatrixRead(core, input, usedPlaintexts)
   return settleWithAutoMatrix(core, state, input, settled, adoption, read)

@@ -37,10 +37,29 @@ export function armRouteSettlements<R>(
   return Object.freeze({ ...Object.fromEntries(routed), unrouted }) as ArmedSettlementTable<R>
 }
 
-/** One universal candidate: a route row whose `canSettle(facts)` held, settled through its own declared path. */
+/**
+ * One universal candidate: a route row whose `canSettle(facts)` held, settled through its own declared path given the
+ * kernel identities ({@link confirmedKernelIdentityOf}) earlier candidates of the same set already confirmed.
+ */
 export interface UniversalCandidate {
   readonly oracle: string
-  readonly settle: () => Promise<RoundExecutionResult>
+  readonly settle: (priorKernelConfirmations: ReadonlySet<string>) => Promise<RoundExecutionResult>
+}
+
+/** The kernel identity key of an oracle id + claim mode (`mode` absent: the oracle id alone). */
+export const kernelIdentityKey = (oracle: string, mode: string | undefined): string =>
+  mode === undefined ? oracle : `${oracle}:${mode}`
+
+/**
+ * The underlying kernel identity a confirmation rests on: its receipt's kernel `oracle` id (+ claim `mode`), never the
+ * wrapper candidate name. A receipt naming no kernel oracle keys on the wrapper (`candidate:<oracle>`), so it never
+ * collapses into another candidate (fail closed).
+ */
+export function confirmedKernelIdentityOf(candidate: string, r: RoundExecutionResult): string {
+  const oracle = r.receipt?.['oracle']
+  const mode = r.receipt?.['mode']
+  if (typeof oracle !== 'string' || oracle === '') return `candidate:${candidate}`
+  return kernelIdentityKey(oracle, typeof mode === 'string' ? mode : undefined)
 }
 
 const AMBIGUOUS_MULTI_ORACLE = 'ambiguous_multi_oracle'
@@ -73,7 +92,9 @@ function ambiguousResult(
 /**
  * The universal (`kovo-run --prove` without `<oracle>`) witness-gated, fail-closed set settlement: every candidate
  * settles in menu order through the untouched kernel (each with the ONE script-marked probe; never a role search).
- * Confirmed iff exactly one unique oracle id confirms; `>= 2` rejects `ambiguous_multi_oracle` with each confirming
+ * Confirmations dedupe by their underlying kernel identity ({@link confirmedKernelIdentityOf}): two wrappers confirming
+ * through the same kernel oracle are ONE confirmation, settled under the first in menu order.
+ * Confirmed iff exactly one unique kernel identity confirms; `>= 2` rejects `ambiguous_multi_oracle` with each confirming
  * `{ oracle, citedExchangeIds }`; `0` returns the first candidate's raw rejection (its facts and `obligationUnsat`
  * verbatim) with every candidate's reason prepended to the hint; no candidate (or no `kovo.prove` call) rejects
  * `universal_no_candidate` with the sealed facts.
@@ -99,10 +120,23 @@ export async function settleUniversalSet(
     }
   }
   const names = candidates.map(c => c.oracle)
-  const settled: { readonly oracle: string; readonly result: RoundExecutionResult }[] = []
-  for (const c of candidates) settled.push({ oracle: c.oracle, result: await c.settle() })
+  const settled: {
+    readonly oracle: string
+    readonly kernel: string
+    readonly result: RoundExecutionResult
+  }[] = []
+  const prior = new Set<string>()
+  for (const c of candidates) {
+    const result = await c.settle(new Set(prior))
+    const kernel = confirmedKernelIdentityOf(c.oracle, result)
+    if (result.confirmed) prior.add(kernel)
+    settled.push({ oracle: c.oracle, kernel, result })
+  }
   const confirmed = settled.filter(s => s.result.confirmed)
-  const unique = [...new Set(confirmed.map(s => s.oracle))]
+  const unique = [...new Set(confirmed.map(s => s.kernel))]
+  const firstConfirmed = confirmed[0]
+  if (unique.length === 1 && confirmed.length > 1)
+    onCounter('coding_prove.universal.same_kernel_deduped')
   if (unique.length >= 2) {
     onCounter(`coding_prove.universal.${AMBIGUOUS_MULTI_ORACLE}`)
     const confirming = confirmed.map(s => ({
@@ -111,11 +145,11 @@ export async function settleUniversalSet(
     }))
     return ambiguousResult(confirming, names)
   }
-  if (unique.length === 1) {
-    onCounter(`coding_prove.universal.settled.${unique[0]}`)
+  if (firstConfirmed !== undefined) {
+    onCounter(`coding_prove.universal.settled.${firstConfirmed.oracle}`)
     return {
-      ...confirmed[0]!.result,
-      witness: { kind: 'settled', oracle: unique[0]!, candidates: names },
+      ...firstConfirmed.result,
+      witness: { kind: 'settled', oracle: firstConfirmed.oracle, candidates: names },
     }
   }
   onCounter('coding_prove.universal.unconfirmed')
@@ -132,7 +166,9 @@ export async function settleUniversalSet(
 
 /**
  * A confirmed universal round 2 as the verdict reads it: a universal proof's two rounds are two fresh set settlements
- * that must confirm the SAME oracle id; a round 2 confirming another one rejects `ambiguous_multi_oracle`.
+ * that must confirm the SAME oracle id; a round 2 whose wrapper differs but whose confirmation rests on the SAME
+ * underlying kernel identity is that one confirmation (reported under round 1's oracle); a round 2 confirming another
+ * kernel rejects `ambiguous_multi_oracle`.
  */
 export function universalRoundTwo(
   r1: RoundExecutionResult,
@@ -140,7 +176,11 @@ export function universalRoundTwo(
 ): RoundExecutionResult {
   const a = r1.witness
   const b = r2.witness
-  if (a?.kind === 'settled' && b?.kind === 'settled' && a.oracle === b.oracle) return r2
+  if (a?.kind === 'settled' && b?.kind === 'settled') {
+    if (a.oracle === b.oracle) return r2
+    if (confirmedKernelIdentityOf(a.oracle, r1) === confirmedKernelIdentityOf(b.oracle, r2))
+      return { ...r2, witness: { ...b, oracle: a.oracle } }
+  }
   const confirming = [r1, r2].flatMap(r =>
     r.witness?.kind === 'settled'
       ? [{ oracle: r.witness.oracle, citedExchangeIds: citedExchangeIdsOf(r) }]
