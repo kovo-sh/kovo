@@ -132,10 +132,13 @@ describe('external_flow rides the broker session jar (RFC-6265)', () => {
     assert.equal(reasonOf(await run(otherPath.session, [cookieStep('/login')])), 'ok')
   })
 
-  it('a same-label retry after a failed attempt never rides the failed attempt\'s broker jar', async () => {
+  it("a same-label retry after a failed attempt never rides the failed attempt's broker jar", async () => {
     const routes: Record<string, Route> = {
       [`GET ${TARGET}/pre`]: () =>
-        res(302, { location: 'http://rogue.lab.test/x', 'set-cookie': 'stale=failed-attempt-31; Path=/' }),
+        res(302, {
+          location: 'http://rogue.lab.test/x',
+          'set-cookie': 'stale=failed-attempt-31; Path=/',
+        }),
       [`GET ${TARGET}/login`]: () =>
         res(302, { location: '/home', 'set-cookie': 'sid=fresh-retry-sid-32; Path=/' }),
       [`GET ${TARGET}/home`]: () => res(200, {}, 'home'),
@@ -145,7 +148,11 @@ describe('external_flow rides the broker session jar (RFC-6265)', () => {
     const retry = await run(h.session, [cookieStep('/login')])
     assert.ok(retry.ok && retry.mode === 'external_flow')
     const home = h.wire.findLast(req => new URL(req.url).pathname === '/home')
-    assert.equal(home?.headers?.['cookie'], 'sid=fresh-retry-sid-32', 'the failed attempt\'s cookie never rides')
+    assert.equal(
+      home?.headers?.['cookie'],
+      'sid=fresh-retry-sid-32',
+      "the failed attempt's cookie never rides",
+    )
     const clean = flowHarness(routes)
     const twin = await run(clean.session, [cookieStep('/login')])
     assert.ok(twin.ok && twin.mode === 'external_flow')
