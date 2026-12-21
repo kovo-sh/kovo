@@ -12,10 +12,7 @@
  * never this one. No path, key or value is guessed: the request is the recorded one; the owner is the first persona the
  * witnessed order ranks above the probe persona, else (no pair witnessed yet) the declared role ladder does.
  */
-import {
-  declaredPersonaRankOf,
-  type TypedPersonaPrivilege,
-} from '../../core/auth/persona-rank.ts'
+import { declaredPersonaRankOf, type TypedPersonaPrivilege } from '../../core/auth/persona-rank.ts'
 import type { RecordedRequestExchange } from '../../core/ports/recorded-exchange.ts'
 import {
   norm,

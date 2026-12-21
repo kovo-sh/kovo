@@ -39,7 +39,11 @@ const norm = (s: string | null | undefined): string =>
 function resolveHostRole(p: ResolvedPersona): { role: string | null; roleRank: number } {
   const typed =
     p.platformScope === true || p.privilege
-      ? declaredPersonaRole({ role: null, privilege: p.privilege ?? null, platformScope: p.platformScope === true })
+      ? declaredPersonaRole({
+          role: null,
+          privilege: p.privilege ?? null,
+          platformScope: p.platformScope === true,
+        })
       : null
   if (typed !== null) return { role: typed, roleRank: rankRole(typed) }
   const { role } = resolvePersonaIdentity({

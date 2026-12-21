@@ -57,11 +57,26 @@ describe('canonical ascending persona rank (host nomination order)', () => {
     // Every typed `PersonaPrivilege` tier is a canonical ladder role; typed facts outrank the role string.
     for (const privilege of personaPrivileges) {
       assert.equal(declaredPersonaRole({ role: 'org_admin_alice', privilege }), privilege)
-      assert.equal(declaredPersonaRankOf({ role: null, privilege }), HOST_ROLE_RANK[privilege], privilege)
+      assert.equal(
+        declaredPersonaRankOf({ role: null, privilege }),
+        HOST_ROLE_RANK[privilege],
+        privilege,
+      )
     }
-    assert.equal(declaredPersonaRole({ role: 'member', privilege: 'owner', platformScope: true }), 'superadmin')
-    assert.equal(declaredPersonaRole({ role: 'member@acme' }), 'member', 'structural membership split only')
-    assert.equal(declaredPersonaRole({ role: 'Tenant Admin' }), null, 'free-text role words never rank')
+    assert.equal(
+      declaredPersonaRole({ role: 'member', privilege: 'owner', platformScope: true }),
+      'superadmin',
+    )
+    assert.equal(
+      declaredPersonaRole({ role: 'member@acme' }),
+      'member',
+      'structural membership split only',
+    )
+    assert.equal(
+      declaredPersonaRole({ role: 'Tenant Admin' }),
+      null,
+      'free-text role words never rank',
+    )
   })
 
   it('orders personas only by asymmetric witnesses; declared ranks veto, never promote; handles confer nothing', () => {

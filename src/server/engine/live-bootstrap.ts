@@ -579,7 +579,9 @@ function parentTenantIdOf(p: ResolvedPersona): Pick<GridPrincipal, 'parentTenant
 }
 
 /** The persona's typed vault privilege + platform scope as grid fields; each omitted unless the host declared it. */
-function declaredPrivilegeOf(p: ResolvedPersona): Pick<GridPrincipal, 'platformScope' | 'privilege'> {
+function declaredPrivilegeOf(
+  p: ResolvedPersona,
+): Pick<GridPrincipal, 'platformScope' | 'privilege'> {
   return {
     ...(p.privilege ? { privilege: p.privilege } : {}),
     ...(p.platformScope === true ? { platformScope: true } : {}),

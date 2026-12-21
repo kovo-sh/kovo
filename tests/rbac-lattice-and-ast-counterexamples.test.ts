@@ -109,17 +109,36 @@ describe('one canonical role order across host callers', () => {
   it('principal topology ranks the typed PersonaPrivilege + platformScope, never free-text role words', () => {
     for (const role of ['viewer', 'member', 'editor', 'admin', 'owner', 'superadmin'])
       assert.equal(declaredPersonaRankOf({ role }), rankRole(role), role)
-    assert.equal(declaredPersonaRankOf({ role: 'Tenant Admin' }), -1, 'a role word is never searched')
+    assert.equal(
+      declaredPersonaRankOf({ role: 'Tenant Admin' }),
+      -1,
+      'a role word is never searched',
+    )
     assert.equal(declaredPersonaRankOf({ role: 'maintainer' }), -1, 'undeclared roles stay opaque')
-    assert.equal(declaredPersonaRankOf({ role: 'Tenant Admin', privilege: 'admin' }), rankRole('admin'))
-    assert.equal(declaredPersonaRankOf({ role: 'owner', platformScope: true }), rankRole('superadmin'))
+    assert.equal(
+      declaredPersonaRankOf({ role: 'Tenant Admin', privilege: 'admin' }),
+      rankRole('admin'),
+    )
+    assert.equal(
+      declaredPersonaRankOf({ role: 'owner', platformScope: true }),
+      rankRole('superadmin'),
+    )
     const { byId } = resolveMatrixSweepActors([
       principal('boss', { role: 'Tenant Admin', privilege: 'admin', privilegeTier: 'high' }),
-      principal('ops', { role: 'owner', privilege: 'owner', platformScope: true, privilegeTier: 'high' }),
+      principal('ops', {
+        role: 'owner',
+        privilege: 'owner',
+        platformScope: true,
+        privilegeTier: 'high',
+      }),
       principal('crew', { role: 'Tenant Admin' }),
     ])
     assert.equal(byId.get('boss')?.rank, rankRole('admin'), 'typed privilege ranks an opaque label')
     assert.equal(byId.get('ops')?.rank, rankRole('superadmin'), 'platform scope is superadmin')
-    assert.equal(byId.get('crew')?.rank, rankRole('member'), 'an opaque untyped label falls to its tier')
+    assert.equal(
+      byId.get('crew')?.rank,
+      rankRole('member'),
+      'an opaque untyped label falls to its tier',
+    )
   })
 })

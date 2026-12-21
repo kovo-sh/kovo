@@ -106,11 +106,25 @@ describe('sweepProbesOf: outranking authority is never an auto-matrix prober', (
   })
 
   it('BL12: typed vault platformScope / privilege rank the persona whatever its opaque role label says', () => {
-    const ops: CodingProvePersonaInfo = { ...persona('ops', 'tenant-ops', 'Ops Lead'), platformScope: true }
+    const ops: CodingProvePersonaInfo = {
+      ...persona('ops', 'tenant-ops', 'Ops Lead'),
+      platformScope: true,
+    }
     assert.equal(holdsPlatformScope(ops), true, 'typed platform scope is never undeclared')
-    const typedAdmin: CodingProvePersonaInfo = { ...persona('ta', 'tenant-a', 'Ops Lead'), privilege: 'admin' }
-    assert.equal(holdsPlatformScope(typedAdmin), false, 'a tenant-scoped typed admin is no platform scope')
-    assert.equal(declaredPersonaRank(typedAdmin), rankRole('admin'), 'Trap 3: typed admin is never undeclared')
+    const typedAdmin: CodingProvePersonaInfo = {
+      ...persona('ta', 'tenant-a', 'Ops Lead'),
+      privilege: 'admin',
+    }
+    assert.equal(
+      holdsPlatformScope(typedAdmin),
+      false,
+      'a tenant-scoped typed admin is no platform scope',
+    )
+    assert.equal(
+      declaredPersonaRank(typedAdmin),
+      rankRole('admin'),
+      'Trap 3: typed admin is never undeclared',
+    )
     assert.equal(declaredPersonaPrivilege(typedAdmin), 'privileged')
     assert.equal(declaredPersonaPrivilege({ ...typedAdmin, privilege: 'owner' }), 'privileged')
     assert.equal(declaredPersonaPrivilege(persona('ol', 'tenant-a', 'Ops Lead')), 'undeclared')
