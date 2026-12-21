@@ -454,7 +454,8 @@ export function resolvePrimaryLabRepoDir(dataDir: string, projectId: string, pre
   if (!mountedRepos.length) return baseDir
 
   const wanted = preferredRepo?.trim()
-  const normalizedWanted = wanted === undefined ? undefined : trimSlashes(stripMountPrefix(wanted, wanted.startsWith('/') ? '/repos/' : 'repos/'))
+  const normalizedWanted =
+    wanted === undefined ? undefined : trimSlashes(stripMountPrefix(wanted, wanted.startsWith('/') ? '/repos/' : 'repos/'))
   if (normalizedWanted) {
     const wantedLower = normalizedWanted.toLowerCase()
     const exact = mountedRepos.find(m => stripMountPrefix(m, '/repos/').toLowerCase() === wantedLower)

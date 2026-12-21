@@ -41,7 +41,9 @@ function collapseLineBreaks(text: string): string {
 function auditMetaDetail(meta: BrokerAuditMeta | undefined, secrets: readonly NamedSecret[]): Record<string, string> {
   const out: Record<string, string> = {}
   for (const [k, v] of Object.entries(meta ?? {})) {
-    const c = typeof v === 'string' ? collapseLineBreaks(redact(v, secrets)).trim() : ''; if (c) out[k] = c.length > 512 ? `${c.slice(0, 512)}…` : c }
+    const c = typeof v === 'string' ? collapseLineBreaks(redact(v, secrets)).trim() : ''
+    if (c) out[k] = c.length > 512 ? `${c.slice(0, 512)}…` : c
+  }
   if (!out.code && meta?.reasonCode === 'approval_required') out.code = V9_STATE_CHANGE_DENIAL_CODE
   return out
 }

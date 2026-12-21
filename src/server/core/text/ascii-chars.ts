@@ -47,4 +47,5 @@ export function leadingRun(text: string, test: CharTest, from = 0): number {
 }
 
 /** Non-empty and every character passes `test`. */
-export const isNonEmptyRun = (text: string, test: CharTest): boolean => text.length > 0 && everyChar(text, test)
+export const isNonEmptyRun = (text: string, test: CharTest): boolean =>
+  text.length > 0 && everyChar(text, test)

@@ -81,7 +81,10 @@ function isEmail(v: string): boolean {
 /** Signed integer or `.` / `,` grouped numeral (`-12`, `1,000.50`). */
 function isNumeral(v: string): boolean {
   const unsigned = v[0] === '-' || v[0] === '+' ? v.slice(1) : v
-  return unsigned.split('.').flatMap(part => part.split(',')).every(seg => isNonEmptyRun(seg, isAsciiDigit))
+  return unsigned
+    .split('.')
+    .flatMap(part => part.split(','))
+    .every(seg => isNonEmptyRun(seg, isAsciiDigit))
 }
 /** Scalar literal spellings that are never free text (ASCII case-insensitive). */
 const SCALAR_LITERALS: Readonly<Record<'true' | 'false' | 'null' | 'undefined' | 'nan', true>> = {
@@ -93,10 +96,18 @@ const SCALAR_LITERALS: Readonly<Record<'true' | 'false' | 'null' | 'undefined' |
 }
 const isScalarLiteral = (v: string): boolean => Object.hasOwn(SCALAR_LITERALS, asciiLower(v))
 /** Digits at `[from, to)` of `v`. */
-const digitsAt = (v: string, from: number, to: number): boolean => isNonEmptyRun(v.slice(from, to), isAsciiDigit)
+const digitsAt = (v: string, from: number, to: number): boolean =>
+  isNonEmptyRun(v.slice(from, to), isAsciiDigit)
 /** ISO 8601 calendar date `YYYY-MM-DD`, optionally followed by `T`/space `HH:MM` and any non-space tail. */
 function isTimestamp(v: string): boolean {
-  if (v.length < 10 || !digitsAt(v, 0, 4) || v[4] !== '-' || !digitsAt(v, 5, 7) || v[7] !== '-' || !digitsAt(v, 8, 10))
+  if (
+    v.length < 10 ||
+    !digitsAt(v, 0, 4) ||
+    v[4] !== '-' ||
+    !digitsAt(v, 5, 7) ||
+    v[7] !== '-' ||
+    !digitsAt(v, 8, 10)
+  )
     return false
   if (v.length === 10) return true
   return (
@@ -109,7 +120,8 @@ function isTimestamp(v: string): boolean {
   )
 }
 /** GraphQL `Name` (spec §2.1.9): a letter or `_`, then letters, digits or `_`. */
-const isGraphqlName = (v: string): boolean => (v[0] === '_' || isAsciiLetter(v[0])) && everyChar(v, isWordChar)
+const isGraphqlName = (v: string): boolean =>
+  (v[0] === '_' || isAsciiLetter(v[0])) && everyChar(v, isWordChar)
 /** Host readback / tenancy marker prefixes (`kovo_rb_*` / `kovo_tc_*`). */
 const HOST_MARKER_PREFIXES = ['kovo_rb_', 'kovo_tc_'] as const
 /** Whole host marker token: a marker prefix, then 16-128 URL-safe characters ending on a word character. */
@@ -117,7 +129,12 @@ function isHostMarkerShape(v: string): boolean {
   const prefix = HOST_MARKER_PREFIXES.find(p => v.startsWith(p))
   if (prefix === undefined) return false
   const body = v.slice(prefix.length)
-  return body.length >= 16 && body.length <= 128 && everyChar(body, isUrlSafeChar) && isWordChar(body.at(-1))
+  return (
+    body.length >= 16 &&
+    body.length <= 128 &&
+    everyChar(body, isUrlSafeChar) &&
+    isWordChar(body.at(-1))
+  )
 }
 /** Slot-path separators (`body.0.input.ids.0`, `a[0]`, JSON pointer `/a/0`). */
 const isSlotSeparator: CharTest = ch => ch === '.' || ch === '/' || ch === '[' || ch === ']'
@@ -150,7 +167,9 @@ const isIndexSegment = (seg: string): boolean => isNonEmptyRun(seg, isAsciiDigit
 function slotPropertyKey(slotPath: string): string {
   const all = slotSegments(slotPath)
   const segs =
-    !slotPath.startsWith('/') && all.length > 1 && Object.hasOwn(SLOT_ROOTS, all[0]!) ? all.slice(1) : all
+    !slotPath.startsWith('/') && all.length > 1 && Object.hasOwn(SLOT_ROOTS, all[0]!)
+      ? all.slice(1)
+      : all
   for (let i = segs.length - 1; i >= 0; i--) if (!isIndexSegment(segs[i]!)) return segs[i]!
   return segs.at(-1) ?? slotPath
 }

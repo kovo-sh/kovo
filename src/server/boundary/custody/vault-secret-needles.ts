@@ -49,7 +49,11 @@ const NON_SECRET_SENTINELS: Readonly<Record<NonSecretSentinel, true>> = {
  * in serialized JSON into an unquoted `[persona:<handle>:secret]` and corrupts the document.
  */
 type JsonLiteralToken = 'true' | 'false' | 'null'
-const JSON_LITERAL_TOKENS: Readonly<Record<JsonLiteralToken, true>> = { true: true, false: true, null: true }
+const JSON_LITERAL_TOKENS: Readonly<Record<JsonLiteralToken, true>> = {
+  true: true,
+  false: true,
+  null: true,
+}
 /** One RFC 6265 `cookie-pair`: a `token` name (bounded) `=` a value free of `;` / CR / LF. */
 const isSingleCookiePair = (text: string): boolean =>
   // @syntactic-regex: RFC 6265 cookie-pair grammar (RFC 7230 tchar token name)
