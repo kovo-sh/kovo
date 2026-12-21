@@ -14,7 +14,8 @@
  * The model call is the post-merge reviewer's own Claude invocation (opus-diff-review.mjs `runReviewer`: pinned
  * model, its runaway ceiling, its per-file diff cap); this module adds no numeric cap of its own.
  */
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { writeGeneratedBrief } from './log-redact.mts'
 import { join, resolve, dirname } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import type { GitRunner } from './merge-batch-blame.mts'
@@ -261,7 +262,7 @@ export function reviewerTriageModel(env: NodeJS.ProcessEnv = process.env): Triag
     const dir = mkdtempSync(join(resolveKovoTmpDir(env), 'kovo-smart-triage-'))
     try {
       const promptFile = join(dir, 'prompt.md')
-      writeFileSync(promptFile, prompt, { mode: 0o600 })
+      writeGeneratedBrief(promptFile, prompt)
       const rr = await opus.runReviewer({
         cwd: repo,
         prompt,

@@ -93,7 +93,7 @@ import { POOL_UNAVAILABLE_EXIT_CODE } from './run-batch.mjs'
 import { resolveKovoStatePath } from './lib/kovo-state-dir.mts'
 import { ALLOW_RAW_SECURITY_TERMS_FLAG, lintWorkerBrief } from './check-worker-brief.mjs'
 import { buildHealPrompt, buildKernelReviewPrompt } from './lib/ci-heal-prompt.mts'
-import { redact } from './lib/log-redact.mts'
+import { redact, writeGeneratedBrief } from './lib/log-redact.mts'
 
 export { LOCAL_CASE_TIMEOUT_MS, LOCAL_FILE_TIMEOUT_MS } from './lib/ci-heal-local-verify.mts'
 // Heal / R3-05 review briefs live in lib/ci-heal-prompt.mts (re-exported for existing importers).
@@ -879,7 +879,7 @@ export function runCiAutoHeal(opts, deps = {}) {
       const attempt = state.consecutive + 1
       const promptFile = join(paths.promptDir, `ci-heal-${runId}-attempt${attempt}.prompt.md`)
       mkdirSync(paths.promptDir, { recursive: true })
-      writeFileSync(promptFile, buildHealPrompt({ dossier, attempt, maxAttempts: opts.maxAttempts, branch: opts.branch, stream, ciOnly }))
+      writeGeneratedBrief(promptFile, buildHealPrompt({ dossier, attempt, maxAttempts: opts.maxAttempts, branch: opts.branch, stream, ciOnly }))
       if (dry) {
         const healBranch = `agents/${stream}`
         const branchExists = exec('git', ['-C', root, 'rev-parse', '--verify', '--quiet', `refs/heads/${healBranch}`]).code === 0
@@ -934,7 +934,7 @@ export function runCiAutoHeal(opts, deps = {}) {
       const promptFile = join(paths.promptDir, `${ownedStream}.prompt.md`)
       mkdirSync(paths.promptDir, { recursive: true })
       const owned = { maxAttempts: opts.maxAttempts, attempts: rs.attempts }
-      writeFileSync(promptFile, buildHealPrompt({ dossier, attempt: 'owned', branch: opts.branch, stream: ownedStream, ciOnly, owned }))
+      writeGeneratedBrief(promptFile, buildHealPrompt({ dossier, attempt: 'owned', branch: opts.branch, stream: ownedStream, ciOnly, owned }))
       if (dry) {
         const plan = { dispatch: ['node', ...healDispatchArgv(ownedStream, promptFile, { priority: 'critical' })] }
         return { code: EXIT.OK, result: { status: 'OWNED_FIX', ...base, dryRun: true, promptFile, plan } }

@@ -50,7 +50,8 @@
  * `_WIDENED`), so a skip is never silent.
  */
 import { type SpawnOptions, spawn as nodeSpawn } from 'node:child_process'
-import { readFileSync, statSync, writeFileSync } from 'node:fs'
+import { readFileSync, statSync } from 'node:fs'
+import { writeGeneratedBrief } from './log-redact.mts'
 import { dirname, isAbsolute, join } from 'node:path'
 import { isAgentDocPath } from './agent-docs-dispatch.mts'
 import { bootIdentity } from './boot-safe-lock.mts'
@@ -353,7 +354,7 @@ async function widenPlanFor(
   const dir = dirname(isAbsolute(firstDag) ? firstDag : join(repo, firstDag))
   const promptFile = join(dir, `${id}-w.prompt.md`)
   const dagFile = join(dir, `${id}-w.dag.json`)
-  writeFileSync(promptFile, brief.text, { mode: 0o600 })
+  writeGeneratedBrief(promptFile, brief.text)
   const stream = p0WidenedStream(id)
   writeP0DagManifest(dagFile, { stream, promptFile, lease: plan.lease, closesPostReviews })
   const kernel = argv.includes('--allow-kernel') || plan.kernel

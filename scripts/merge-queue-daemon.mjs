@@ -66,6 +66,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs'
+import { writeGeneratedBrief } from './lib/log-redact.mts'
 import { basename, dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isParkedTicket } from './lib/merge-status.mts'
@@ -621,7 +622,7 @@ export function writeReworkBrief({ repo, base, branch, gatedSha, entry, verdict,
   }
   const jsonPath = join(p.briefs, `${branchSlug(branch)}.json`)
   writeJsonAtomic(jsonPath, brief)
-  writeFileSync(join(p.briefs, `${branchSlug(branch)}.md`), renderBriefMarkdown(brief))
+  writeGeneratedBrief(join(p.briefs, `${branchSlug(branch)}.md`), renderBriefMarkdown(brief))
   return jsonPath
 }
 

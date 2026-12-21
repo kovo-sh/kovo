@@ -69,8 +69,8 @@ import {
   readFileSync,
   rmSync,
   statSync,
-  writeFileSync,
 } from 'node:fs'
+import { writeGeneratedBrief } from './log-redact.mts'
 import { dirname, join } from 'node:path'
 import { type BatchBranch } from './merge-batch-blame.mts'
 import {
@@ -526,7 +526,7 @@ async function dispatchOne(
     if (base.kind === 'refused') return fail(`base: ${base.reason}`)
     const promptFile = join(p0Dir(stateDir), `${f.id}.prompt.md`)
     const text = neutralizeSecurityBriefText(brief.text)
-    writeFileSync(promptFile, text, { mode: 0o600 })
+    writeGeneratedBrief(promptFile, text)
     const dagFile = join(p0Dir(stateDir), `${f.id}.dag.json`)
     const closesPostReviews = kernel ? kernelParentPostReviews([f, ...all]) : []
     writeP0DagManifest(dagFile, { stream, promptFile, lease: lease.lease, closesPostReviews })

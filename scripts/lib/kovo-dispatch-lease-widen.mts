@@ -20,7 +20,8 @@
  * `fix-p0-*` streams stay with their supervisor (it ledgers the retry and the needs-owner row), so a P0 never gets
  * two widened retries. Every decision on a requesting row logs exactly one line; rows without a request are silent.
  */
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync } from 'node:fs'
+import { writeGeneratedBrief } from './log-redact.mts'
 import { join } from 'node:path'
 import { isAgentDocPath } from './agent-docs-dispatch.mts'
 import { isKernelFencedPath } from './dispatch-lease-overrun.mts'
@@ -220,7 +221,7 @@ export async function retryLeaseWiden<
     mkdirSync(deps.briefDir, { recursive: true, mode: 0o700 })
     const promptFile = join(deps.briefDir, `${row.stream}-${process.pid}-lease-widen.prompt.md`)
     const brief = `${deps.readPrompt(job.promptFile).trimEnd()}\n\n${leaseWidenRetrySection(row.stream, decision.added)}\n`
-    writeFileSync(promptFile, brief, { mode: 0o600 })
+    writeGeneratedBrief(promptFile, brief)
     const retryJob: J = { ...job, promptFile }
     if (!deps.lintBrief(retryJob)) {
       deps.say(
