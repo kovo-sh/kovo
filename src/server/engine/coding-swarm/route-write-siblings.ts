@@ -1,0 +1,44 @@
+/**
+ * PULSE10-P0 S1: method-exact write-sibling joins over the route ledger's raw coverage lists (Harness Law 3: raw host
+ * facts, complete, never a gate or a cap). A read operation's write siblings are the discovered state-changing
+ * `METHOD /template`s on its own `normalizeRouteShape` (a collection also reaches its `/{id}` item shape) that no
+ * explore round sent and no prove named (`unprobedRoutes`), one row per method: a `POST /x` sent never silences an
+ * unsent `DELETE /x/{id}` or `PATCH /x/{id}`, and a read-only view with no discovered write method has none.
+ */
+import { extractRouteFamily, normalizeRouteShape } from '../../core/coverage/obligation-priority.ts'
+import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
+
+/** The method of one `METHOD /template[ oracle]` op. */
+const methodOf = (op: string): string => op.slice(0, Math.max(0, op.indexOf(' ')))
+
+/** The `/template` of one `METHOD /template[ oracle]` op (the prove thrash tally appends ` <oracle>`). */
+export const templateOf = (op: string): string => op.slice(op.indexOf(' ') + 1).split(' ', 1)[0]!
+
+/** `true` when the op's method is state-changing (anything but a safe `GET` / `HEAD` / `OPTIONS` / `TRACE`). */
+export const isStateChangingOp = (op: string): boolean => isStateChangingMethod(methodOf(op))
+
+/** The `/shape` of one `METHOD /template[ oracle]` op. */
+export const opShapeOf = (op: string): string => normalizeRouteShape(templateOf(op))
+
+/**
+ * Method-class route family key (`read /x` / `write /x`): a read prove or read thrash on a family never retires or
+ * outweighs the unsent state-changing methods on the same resource.
+ */
+export const methodClassFamilyOf = (method: string, template: string): string =>
+  `${isStateChangingMethod(method) ? 'write' : 'read'} ${extractRouteFamily(template, undefined)}`
+
+/** The shapes a read on `template` shares write siblings with: its own and, for a collection, its `/{id}` item. */
+export function writeSiblingShapesOf(template: string): readonly string[] {
+  const shape = normalizeRouteShape(template)
+  if (shape.endsWith('/{id}')) return [shape]
+  return [shape, `${shape === '/' ? '' : shape}/{id}`]
+}
+
+/** Discovered-but-unsent state-changing ops (`unprobedRoutes` rows) on a read's sibling shapes, ledger order. */
+export function unsentWriteSiblingsOf(
+  readTemplate: string,
+  unprobedRoutes: readonly string[],
+): string[] {
+  const shapes = new Set(writeSiblingShapesOf(readTemplate))
+  return unprobedRoutes.filter(op => isStateChangingOp(op) && shapes.has(opShapeOf(op)))
+}

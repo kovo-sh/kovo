@@ -5,7 +5,8 @@
  *     public address, never a scrub needle; a non-allowlisted origin and every other extra value stay primary;
  *   - `resolveOpenApiServerMount` never mounts a redaction placeholder (`[persona:...]`) as a path prefix;
  *   - `foldServedSpecs` persists a live-captured spec's rows to `openapi-routes.jsonl` even when it was never published;
- *   - `routeStrataGaps` emits `no_write_sibling` only for a `GET` collection the wire answered `2xx`.
+ *   - `routeStrataGaps` emits `no_write_sibling` only for a `GET` the wire answered `2xx` with a discovered unsent
+ *     write sibling.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs'
@@ -156,6 +157,15 @@ describe('SwarmRouteLedger', () => {
 
   it('routeStrataGaps emits no_write_sibling only for a 2xx-seen GET collection', () => {
     const ledger = ledgerOf()
+    const write = (method: string, path: string) => ({
+      method,
+      path,
+      handler: { file: 'src/a.ts', line: 1 },
+      guards: [],
+      stateChanging: true,
+      principalScope: 'tenant' as const,
+    })
+    ledger.seedRepoMapRoutes([write('POST', '/api/invoices'), write('POST', '/missing-page')])
     let seq = 0
     const ex = (path: string, status: number): ExploreScriptExchange => ({
       exchangeId: `e${(seq += 1)}`,
@@ -177,8 +187,7 @@ describe('SwarmRouteLedger', () => {
     })
     const siblings = ledger
       .routeStrataGaps()
-      .filter(g => g.kind === 'no_write_sibling')
-      .map(g => g.op)
-    assert.deepEqual(siblings, ['GET /api/invoices'])
+      .flatMap(g => (g.kind === 'no_write_sibling' ? [[g.op, ...g.unsentWriteSiblings]] : []))
+    assert.deepEqual(siblings, [['GET /api/invoices', 'POST /api/invoices']])
   })
 })

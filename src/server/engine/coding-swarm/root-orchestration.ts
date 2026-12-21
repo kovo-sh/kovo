@@ -57,12 +57,10 @@ import { seededSessionLiveness, type PersonaSendTally } from './persona-auth-401
 import {
   isDisposition,
   noWriteSiblingOpCount,
-  noWriteSiblingOpsOf,
   renderRootFooter,
   splitTotal,
   untestedStrataOpCount,
   unprobedWriteRouteCount,
-  unprobedWriteRoutesOf,
   writeFinishFacts,
   writeRouteCoverage,
   type FinishFacts,
@@ -75,6 +73,7 @@ import {
   type RouteCoverageFacts,
 } from './root-finish-telemetry.ts'
 import { type PersonaExchangeCount } from './persona-exchange-coverage.ts'
+import { rootIdleSurfaceOf, type RootIdleSurfaceFacts } from './root-idle-surface.ts'
 import type { RepoMapFailReason, RepoMapOutcome } from './repo-map/repo-map-types.ts'
 import {
   COORDINATOR_SWARM_TOOLS,
@@ -108,11 +107,7 @@ import {
 import type { SwarmLlmToolCall } from './swarm-llm-types.ts'
 import { targetSurfaceCollapseFact } from './target-collapse-watchdog.ts'
 import { renderWorkerActivity, type RootActiveWorkerFacts } from './root-worker-activity.ts'
-import {
-  renderTopThrash,
-  type NotFoundOnlyRoute,
-  type ThrashRoute,
-} from './root-route-probe-coverage.ts'
+import { renderTopThrash } from './root-route-probe-coverage.ts'
 
 // ---- Root orchestration port ----
 
@@ -177,26 +172,7 @@ export interface RootOrchestrationHost {
 
 export type { OracleClassSplit } from './root-finish-telemetry.ts'
 
-/**
- * Untouched-surface names `wait_for_workers` appends while a worker slot is idle (append-only raw facts, complete,
- * never a partition or a gate): open tier-0 obligations as `METHOD /template oracle`, unprobed write routes by name
- * (live-`2xx` `no_write_sibling` siblings first) and those GET collections, unprobed route families, the
- * `(route x persona-stratum)` probe coverage (`RouteProbeCoverage`) and the seconds to the run deadline.
- */
-export interface RootIdleSurfaceFacts {
-  readonly idleWorkerSlots: number
-  /** Seconds to the run deadline (`null`: no deadline). */
-  readonly remainingWallSec: number | null
-  readonly tier0Open: readonly string[]
-  /** Unprobed non-GET/HEAD/OPTIONS `METHOD /template` rows, live-`2xx` `no_write_sibling` siblings first. */
-  readonly unprobedWriteRoutes: readonly string[]
-  /** Live-`2xx` GET collections no write sibling was sent to (`GET /template`). */
-  readonly noWriteSiblingOps: readonly string[]
-  readonly unprobedRouteFamilies: readonly string[]
-  readonly unprobedRoutes: readonly string[]
-  readonly notFoundOnlyRoutes: readonly NotFoundOnlyRoute[]
-  readonly thrashRoutes: readonly ThrashRoute[]
-}
+export type { RootIdleSurfaceFacts } from './root-idle-surface.ts'
 
 /** One `wait_for_workers` result: its raw JSON facts text and the new results it delivered into the Root's turn. */
 export interface RootWaitDelivery {
@@ -509,26 +485,18 @@ export class RootOrchestrator {
     }
   }
 
-  /** The untouched surface while `active_children < max_children` (`null` once every slot is busy). */
+  /** The untouched surface while a slot is idle; live write-sibling gaps only while busy (`rootIdleSurfaceOf`). */
   private idleSurface(): RootIdleSurfaceFacts | null {
     const { host } = this.o
-    const idleWorkerSlots = this.liveMaxChildren().maxChildren - host.activeChildren()
-    if (idleWorkerSlots <= 0) return null
-    const routes = host.routeCoverage()
-    const { unprobedRoutes, notFoundOnlyRoutes, thrashRoutes } = routes
-    return {
-      idleWorkerSlots,
+    return rootIdleSurfaceOf({
+      idleWorkerSlots: this.liveMaxChildren().maxChildren - host.activeChildren(),
       remainingWallSec: this.secondsLeft(),
-      tier0Open: host
-        .openFrontier()
-        .tier0Open.map(o => `${o.method} ${o.pathTemplate} ${o.oracleFamily}`),
-      unprobedWriteRoutes: unprobedWriteRoutesOf(routes),
-      noWriteSiblingOps: noWriteSiblingOpsOf(routes),
-      unprobedRouteFamilies: host.unprobedRouteFamilies(),
-      unprobedRoutes,
-      notFoundOnlyRoutes,
-      thrashRoutes,
-    }
+      tier0Open: () =>
+        host.openFrontier().tier0Open.map(o => `${o.method} ${o.pathTemplate} ${o.oracleFamily}`),
+      unprobedRouteFamilies: () => host.unprobedRouteFamilies(),
+      routes: host.routeCoverage(),
+      routeCoverageFile: this.routeCoverageFile,
+    })
   }
 
   private spawn(args: ToolArgs): string {

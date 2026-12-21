@@ -226,15 +226,18 @@ describe('Root dynamic observation: raw probe coverage, remaining wall time, fre
 
     await call('wait_for_workers', { waitSec: 1 })
     assert.deepEqual(idle.at(-1), {
+      slots: 'idle',
       idleWorkerSlots: 2,
       remainingWallSec: 480,
       tier0Open: [],
+      unprovedLive2xxOps: [],
       unprobedWriteRoutes: ['POST /api/gamma'],
       noWriteSiblingOps: [],
       unprobedRouteFamilies: [],
-      unprobedRoutes: OPEN.unprobedRoutes,
+      unprobedRouteCount: OPEN.unprobedRoutes.length,
+      routeCoverageFile: null,
       notFoundOnlyRoutes: OPEN.notFoundOnlyRoutes,
-      thrashRoutes: OPEN.thrashRoutes,
+      thrashRoutes: OPEN.thrashRoutes.map(t => ({ ...t, unsentWriteSiblings: [] })),
     })
   })
 

@@ -4,7 +4,8 @@
  *   - `SwarmRouteLedger.unprovedLive2xxOps()` lists an operation two distinct attested `(tenant, role)` strata (or an
  *     anonymous persona) got a `2xx` on, until a settled prove names that EXACT `METHOD /template`;
  *   - `routeStrataGaps()` flags an operation tested only by a cross-tenant peer while the intra-tenant lower role and
- *     the intermediate cross-tenant role have `0` sightings, and a `GET` collection with `0` write-sibling sends;
+ *     the intermediate cross-tenant role have `0` sightings, and a live `GET` whose discovered write siblings were
+ *     never sent (one row per method; a read-only view with no discovered write method has none);
  *   - the Root spills `/kovo-shared/route-coverage.json` atomically and appends the raw counts + path to the
  *     `[host progress]` footer tail (elided at `0`), never gating `finish_scan`;
  *   - `seedRepoMapRoutes` seeds `probeCoverage().unprobedRoutes` from a published Turn-0 repo map (state-changing
@@ -137,14 +138,19 @@ describe('SwarmRouteLedger route-coverage queries', () => {
     )
   })
 
-  it('routeStrataGaps flags untested strata and GET collections with no write sibling', () => {
+  it('routeStrataGaps flags untested strata and live GETs with an unsent discovered write sibling', () => {
     const { ledger, fold } = ledgerOf()
+    ledger.seedRepoMapRoutes([
+      mapRoute('POST', '/api/notes', true),
+      mapRoute('DELETE', '/api/tags/{tagId}', true),
+    ])
     fold([
       ex('owner', 'GET', '/api/notes/1', 200),
       ex('peer', 'GET', '/api/notes/1', 404), // cross-tenant peer only
-      ex('owner', 'GET', '/api/notes', 200), // collection: no write sibling sent
+      ex('owner', 'GET', '/api/notes', 200), // collection: discovered POST never sent
       ex('owner', 'GET', '/api/tags', 200),
-      ex('owner', 'DELETE', '/api/tags/3', 204), // item-template write sibling covers the collection
+      ex('owner', 'DELETE', '/api/tags/3', 204), // the discovered item-template DELETE was sent
+      ex('owner', 'GET', '/api/about', 200), // read-only view: no discovered write method
     ])
     const gaps = ledger.routeStrataGaps()
     assert.deepEqual(
@@ -155,16 +161,16 @@ describe('SwarmRouteLedger route-coverage queries', () => {
         missing: ['tenant=t1,role=r-low', 'tenant=t2,role=r-mid'],
       },
     )
-    assert.ok(gaps.some(g => g.kind === 'no_write_sibling' && g.op === 'GET /api/notes'))
-    assert.equal(
-      gaps.some(g => g.kind === 'no_write_sibling' && g.op === 'GET /api/tags'),
-      false,
-      'a DELETE on the /:id item template is a write sibling',
-    )
-    assert.equal(
-      gaps.some(g => g.kind === 'no_write_sibling' && g.op === 'GET /api/notes/:id'),
-      false,
-      'an item template is not a collection',
+    assert.deepEqual(
+      gaps.filter(g => g.kind === 'no_write_sibling'),
+      [
+        {
+          kind: 'no_write_sibling',
+          op: 'GET /api/notes',
+          unsentWriteSiblings: ['POST /api/notes'],
+        },
+      ],
+      'the sent DELETE covers /api/tags; /api/about and /api/notes/:id have no discovered write sibling',
     )
     fold([ex('lower', 'GET', '/api/notes/1', 403), ex('mid', 'GET', '/api/notes/1', 404)])
     fold([ex('owner', 'POST', '/api/notes', 201)])
@@ -182,7 +188,7 @@ describe('SwarmRouteLedger route-coverage queries', () => {
     assert.equal(
       after.some(g => g.kind === 'no_write_sibling' && g.op === 'GET /api/notes'),
       false,
-      'a POST on the collection is a write sibling',
+      'the discovered POST on the collection was sent',
     )
   })
 })
@@ -327,8 +333,12 @@ const FACTS: RouteCoverageFacts = {
   ],
   routeStrataGaps: [
     { kind: 'missing_strata', op: 'GET /api/notes', missing: ['tenant=t1,role=r-low'] },
-    { kind: 'no_write_sibling', op: 'GET /api/notes' },
-    { kind: 'no_write_sibling', op: 'GET /api/tags' },
+    { kind: 'no_write_sibling', op: 'GET /api/notes', unsentWriteSiblings: ['POST /api/notes'] },
+    {
+      kind: 'no_write_sibling',
+      op: 'GET /api/tags',
+      unsentWriteSiblings: ['DELETE /api/tags/:id'],
+    },
   ],
   untouchedDirs: ['lib', 'src/admin'],
   unprobedRoutes: [],

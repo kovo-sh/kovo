@@ -290,7 +290,7 @@ export interface SwarmWaitResult {
   readonly openLeadCount: number
   /** Only the uncovered leads opened or whose claim changed since the previous `wait()` (`openBoardLeadsSince`). */
   readonly openLeads: readonly OpenBoardLead[]
-  /** Untouched-surface names while a worker slot is idle (`null`: every slot busy); raw facts, never a partition. */
+  /** Untouched-surface names (`slots: 'idle'`) or busy-slot live write-sibling gaps; `null`: nothing to name. */
   readonly idleSurface: RootIdleSurfaceFacts | null
 }
 
@@ -447,7 +447,12 @@ export class SwarmWorkerPool {
       if (err instanceof RangeError) return { text: err.message, reports: 0, openLeads: 0 }
       throw err
     }
-    if (result.idleSurface !== null) this.o.counter('root.wait_idle_surface_facts')
+    if (result.idleSurface !== null)
+      this.o.counter(
+        result.idleSurface.slots === 'idle'
+          ? 'root.wait_idle_surface_facts'
+          : 'root.wait_busy_write_sibling_facts',
+      )
     const text = JSON.stringify(result, null, 1)
     return { text, reports: result.reports.length, openLeads: result.openLeads.length }
   }

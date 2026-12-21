@@ -7,8 +7,8 @@
  *       file publishes with `refsDropped === 0`; past the wrap-up notice, or at a run stop, the valid partial map
  *       publishes as is (no repair turn);
  *   (c) over the REAL `SwarmRouteLedger`, `wait_for_workers`' `idleSurface` carries `unprobedWriteRoutes` by
- *       `METHOD /template` (the write siblings of a live-`2xx` GET collection first) and `noWriteSiblingOps`, ahead of
- *       the flat `unprobedRoutes` list; the footer counts stay unchanged.
+ *       `METHOD /template` (the write siblings of a live-`2xx` GET collection first) and `noWriteSiblingOps` joined
+ *       with their unsent siblings; the flat `unprobedRoutes` list stays in the spill; the footer counts stay unchanged.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
@@ -286,8 +286,11 @@ describe('(c) idleSurface names the unprobed write routes, live-2xx siblings fir
       function: { name: 'wait_for_workers', arguments: JSON.stringify({ waitSec: 1 }) },
     })
     const surface = idle.at(-1)
-    assert.ok(surface)
-    assert.deepEqual(surface.noWriteSiblingOps, ['GET /api/items', 'GET /api/records'])
+    assert.ok(surface?.slots === 'idle')
+    assert.deepEqual(surface.noWriteSiblingOps, [
+      { op: 'GET /api/items', unsentWriteSiblings: ['POST /api/items', 'DELETE /api/items/:id'] },
+      { op: 'GET /api/records', unsentWriteSiblings: ['PATCH /api/records/{recordId}'] },
+    ])
     assert.deepEqual(surface.unprobedWriteRoutes, [
       'PATCH /api/records/{recordId}',
       'POST /api/items',
@@ -295,9 +298,12 @@ describe('(c) idleSurface names the unprobed write routes, live-2xx siblings fir
       'POST /api/audit',
       'PUT /api/zeta/{id}',
     ])
-    const keys = Object.keys(surface)
-    assert.ok(keys.indexOf('unprobedWriteRoutes') < keys.indexOf('unprobedRoutes'), keys.join(','))
-    assert.ok(surface.unprobedRoutes.includes('GET /api/records/{recordId}/history'))
+    assert.equal(
+      surface.unprobedRouteCount,
+      6,
+      'GET /api/records/{recordId}/history stays in the spill',
+    )
+    assert.equal('unprobedRoutes' in surface, false)
     assert.match(root.hostFacts(), / unprobed_write_routes=5(?: |$)/)
   })
 })
