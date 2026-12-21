@@ -22,6 +22,7 @@ import { RunFilesViewer, WorkerArtifacts } from './run-files-viewer.tsx'
 import { WF_H2, WF_META, WF_NONE, OriginList, FailureCallout, WF_TG, WF_CTX, FindingRows, LineageRow, FactItem, CancelFooter, CopyWorkerLink, ExchangeRows } from './workflow-inspector-parts.tsx'
 import { Transcript } from './workflow-inspector-transcript.tsx'
 import { useWorkerInspectorData } from './worker-session-hook.ts'
+import { InspectDevPanel } from '../dev-mode.tsx'
 
 // ---------------------------------------------------------------- Round-0 recon pipeline summary
 
@@ -380,7 +381,10 @@ export function WorkerInspector({ sel }: InspectorProps) {
         {msgs.length > 0 && <Section title="Worker report">{msgs.map(m => <pre key={m.id} className={cn(RW.pre, 'break-words font-sans text-[12.5px] leading-[19px]')}>{m.content}</pre>)}</Section>}
         {!round0 && !a.objective && !a.outcome && !ups.length && !downs.length && !fs.length && !msgs.length && <p className={WF_NONE}>Nothing recorded yet.</p>}
       </>}
-      {tab === 'transcript' && <Transcript a={a} s={session} />}
+      {tab === 'transcript' && <>
+        <InspectDevPanel runId={detail.run.id} sessionId={session.data?.sessionId ?? null} turns={nTurns ?? 0} />
+        <Transcript a={a} s={session} />
+      </>}
       {tab === 'evidence' && <>
         {facts.length > 0 && <Section title="Facts" right={facts.length}><div className={WF_CTX}>{facts.map(f => <FactItem key={f.id} f={f} />)}</div></Section>}
         <WorkerArtifacts arts={session.data?.artifacts ?? []} />
