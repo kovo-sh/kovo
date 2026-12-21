@@ -134,11 +134,6 @@ export interface OobCustodyInput {
   readonly trigger?: OobTriggerEvidence | null
 }
 
-/**
- * Legacy copy of the canonical causal `OobBoundaryTier` (`causal/effects/oob-blind-exec-effect.ts`), which callers
- * import. A type edge from here to that module closes a kernel file SCC, so 2B-5 deletes this copy; until then the
- * producer's two-way tier assignments (`prove-causal-oob-producer.ts`) pin both unions equal at compile time.
- */
 export type OobBoundaryTier =
   | 'response_secret_readback'
   | 'internal_imds_boundary'

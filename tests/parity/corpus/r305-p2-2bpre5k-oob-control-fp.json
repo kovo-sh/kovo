@@ -5,8 +5,7 @@
   "description": "P2-2B-Pre-5k rejecting FP: a direct-trigger OOB probe beside an inert control twin (the host-minted non-resolvable https://<token>.invalid/ URL in the same slot) whose target answers an auth/route rejection (401/403/404/405), never answers, or cuts its upstream-failure body never counts as a served control; a twin that fired its own callback, self-echoed the probe canary, never ran its own trigger hop, or ran after the probe also rejects. Only a complete upstream fetch-failure answer (400/422/500/502/503/504) on the twin's trigger arm, with a silent token-isolated control-first twin, is admitted as served (the one TP route).",
   "covers": {
     "files": [
-      "src/server/kernel/causal/adapters/non-authz-causal-adapter.ts",
-      "src/server/kernel/oracles/oob-custody.ts"
+      "src/server/kernel/causal/adapters/non-authz-causal-adapter.ts"
     ],
     "classes": [
       "oob_custody",
