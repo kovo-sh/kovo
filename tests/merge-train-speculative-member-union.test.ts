@@ -227,11 +227,22 @@ test('a one-member stacked gate (k = 1) uses its own selection; the head gate (k
     kind: 'residual',
     files: [...SCRIPTS_TESTS].sort(),
   } satisfies ShardRequest)
-  assert.deepEqual(await memberUnionRequest({ ...one, k: 0 }, own, l => void logs.push(l)), DEFAULT_SHARD_REQUEST)
+  assert.deepEqual(
+    await memberUnionRequest({ ...one, k: 0 }, own, l => void logs.push(l)),
+    DEFAULT_SHARD_REQUEST,
+  )
   assert.equal(asked.length, 1, 'the head gate never plans its members')
   assert.equal(logs.length, 2)
-  assert.match(logs[0]!, new RegExp(`^SPECULATIVE_MEMBER_UNION gate=1 .* members=${SCRIPTS}:2 union=2 request=residual$`))
-  assert.match(logs[1]!, /^SPECULATIVE_MEMBER_UNION gate=0 .* members=1 request=default reason=head_gate$/)
+  assert.match(
+    logs[0]!,
+    new RegExp(
+      `^SPECULATIVE_MEMBER_UNION gate=1 .* members=${SCRIPTS}:2 union=2 request=residual$`,
+    ),
+  )
+  assert.match(
+    logs[1]!,
+    /^SPECULATIVE_MEMBER_UNION gate=0 .* members=1 request=default reason=head_gate$/,
+  )
   for (const l of logs) assert.doesNotMatch(l, /single_member/)
 })
 
@@ -248,7 +259,10 @@ test('an empty union keeps the whole-diff selection (one member or two)', async 
     await memberUnionRequest(two, none, l => void logs.push(l)),
     DEFAULT_SHARD_REQUEST,
   )
-  assert.match(logs[0]!, new RegExp(` members=${SCRIPTS}:0 union=0 request=default reason=empty_union$`))
+  assert.match(
+    logs[0]!,
+    new RegExp(` members=${SCRIPTS}:0 union=0 request=default reason=empty_union$`),
+  )
   assert.match(logs[1]!, /union=0 request=default reason=empty_union$/)
 })
 
