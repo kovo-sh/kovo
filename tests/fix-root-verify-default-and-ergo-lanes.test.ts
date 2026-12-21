@@ -88,6 +88,8 @@ function harness(budgetUsd: number, windowSec: number, topology?: KovoConcurrenc
       untouchedDirs: [],
       unprobedRoutes: [],
       notFoundOnlyRoutes: [],
+      observedLivePrefixes: [],
+      unprefixedNotFoundOnly: [],
       thrashRoutes: [],
     }),
     spendUsd: () => clock.spend,

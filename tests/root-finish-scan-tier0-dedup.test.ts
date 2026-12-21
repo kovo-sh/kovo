@@ -106,6 +106,8 @@ function harness(tier0Open: readonly RootFrontierLead[], o: { confirmed?: number
       untouchedDirs: [],
       unprobedRoutes: [],
       notFoundOnlyRoutes: [],
+      observedLivePrefixes: [],
+      unprefixedNotFoundOnly: [],
       thrashRoutes: [],
     }),
     spendUsd: () => 4,

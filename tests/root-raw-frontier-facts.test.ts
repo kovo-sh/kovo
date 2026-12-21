@@ -95,6 +95,8 @@ function orchestrator(f: Facts) {
       untouchedDirs: [],
       unprobedRoutes: [],
       notFoundOnlyRoutes: [],
+      observedLivePrefixes: [],
+      unprefixedNotFoundOnly: [],
       thrashRoutes: [],
     }),
     sourceModulesProgress: () =>

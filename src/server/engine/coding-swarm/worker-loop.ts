@@ -98,6 +98,8 @@ export interface MinimalSwarmRuntime extends KovoScanRuntime {
   readonly runId?: string
   readonly llm?: SwarmLlmPort | null
   readonly personas?: readonly SwarmPersonaSummary[]
+  /** Non-secret pathnames of the personas' attested auth URLs (the Root card's base-prefix evidence). */
+  readonly authPaths?: readonly string[]
   readonly repo:
     | (NonNullable<KovoScanRuntime['repo']> & {
         listFiles?(prefix?: string): Promise<readonly string[]>

@@ -36,6 +36,7 @@ const card = (planeHostDir: string, repoTree: string | null, maxBytes: number) =
     repoTree,
     planeHostDir,
     observed: [],
+    authPaths: [],
     floorSummary: 'floor ok',
     maxBytes,
   })

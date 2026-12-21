@@ -146,6 +146,7 @@ describe('(c) declared_routes=0 orientation note', () => {
       repoTree: '- `./` files=1',
       planeHostDir: dir,
       observed: [],
+      authPaths: [],
       floorSummary: 'floor ok',
       maxBytes: 64 * 1024,
     }).text

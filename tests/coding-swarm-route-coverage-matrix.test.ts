@@ -353,6 +353,8 @@ const FACTS: RouteCoverageFacts = {
   untouchedDirs: ['lib', 'src/admin'],
   unprobedRoutes: [],
   notFoundOnlyRoutes: [],
+  observedLivePrefixes: [],
+  unprefixedNotFoundOnly: [],
   thrashRoutes: [],
 }
 
@@ -392,6 +394,8 @@ describe('Root route-coverage spill and footer', () => {
       untouchedDirs: ['lib'],
       unprobedRoutes: [],
       notFoundOnlyRoutes: [],
+      observedLivePrefixes: [],
+      unprefixedNotFoundOnly: [],
       thrashRoutes: [],
     })
     root.bindSharedPlane({ hostDir: tmp(), mountedAt: '/kovo-shared' })

@@ -97,6 +97,7 @@ import {
   disposeSeamWorkspace,
   openSeamTranscriptWriter,
   resolveAllowedOrigins,
+  resolvePersonaAuthPaths,
   resolvePersonas,
   seamWorkspaceFields,
   type SeamBridgeState,
@@ -109,6 +110,8 @@ export interface SeamCodingSwarmRuntime extends KovoScanRuntime {
   readonly runId: string
   readonly allowedOrigins: readonly string[]
   readonly personas: readonly SeamSwarmPersona[]
+  /** Non-secret pathnames of the personas' attested auth URLs (`resolvePersonaAuthPaths`). */
+  readonly authPaths: readonly string[]
   readonly transcript: RuntimeTranscriptPort
   /** The run's live turn driver as the swarm LLM port (`null`: the engine runs its deterministic floor only). */
   readonly llm: SwarmLlmPort | null
@@ -473,6 +476,7 @@ export function buildCodingSwarmRuntimeFromSeam(
     runId: run.id,
     allowedOrigins,
     personas: personas.summaries,
+    authPaths: resolvePersonaAuthPaths(seam, allowedOrigins),
     broker: { send, factLogCount: () => factLog.size },
     kernel: escalation.observeKernel(
       duplicates.observeKernel(

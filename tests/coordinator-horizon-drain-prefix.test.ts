@@ -110,6 +110,8 @@ function rootFacts(cfg: KovoEngineConfig, now: () => number): RootOrchestrator {
       untouchedDirs: [],
       unprobedRoutes: [],
       notFoundOnlyRoutes: [],
+      observedLivePrefixes: [],
+      unprefixedNotFoundOnly: [],
       thrashRoutes: [],
     }),
     spendUsd: () => 0,

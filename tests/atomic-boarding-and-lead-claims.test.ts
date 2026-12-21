@@ -179,6 +179,8 @@ describe('boardLeadClaims: open | covering | attempted | settled', () => {
         untouchedDirs: [],
         unprobedRoutes: [],
         notFoundOnlyRoutes: [],
+        observedLivePrefixes: [],
+        unprefixedNotFoundOnly: [],
         thrashRoutes: [],
       }),
       spendUsd: () => 0,

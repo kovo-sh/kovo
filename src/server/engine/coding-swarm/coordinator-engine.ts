@@ -221,6 +221,7 @@ function renderRootBriefFor(i: RootBriefInput): string {
     repoTree,
     planeHostDir: plane.hostDir,
     observed,
+    authPaths: srt.authPaths ?? [],
     floorSummary: i.ctx.floorSummary,
     maxBytes: resolveSwarmSessionBriefMaxBytes(i.contextWindow),
   })

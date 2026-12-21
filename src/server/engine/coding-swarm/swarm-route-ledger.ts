@@ -36,6 +36,7 @@ import type { ProveExploreExchange } from '../../verify/coding-prove/prove-explo
 import { statusBucketOf } from './kovo-run-render.ts'
 import { proveDispositionOf, type ProveDisposition } from './prove-rejection-disposition.ts'
 import { routeShapeKeyOf, unprobedRoutesOf } from './route-mount-prefix.ts'
+import { observedLivePrefixCoverageOf } from './route-mount-prefix.ts'
 import { isLiveWriteFoothold, isStateChangingOp } from './route-write-siblings.ts'
 import { methodClassFamilyOf, observedReadOnlyIdRoutesOf } from './route-write-siblings.ts'
 import { unsentWriteSiblingsOf, type ObservedReadOnlyIdRouteGap } from './route-write-siblings.ts'
@@ -514,10 +515,7 @@ export class SwarmRouteLedger {
     return [...out, ...observedReadOnlyIdRoutesOf(this.routes.values(), this.provedRoutes)]
   }
 
-  /**
-   * Discovered wire-index routes no explore round sent and no prove named, and explored routes whose every sighting
-   * answered `404` (with the strata that sent them): complete, never a gate.
-   */
+  /** Unprobed discovered routes, `404`-only explored routes (+ strata) and the live base prefix: never a gate. */
   probeCoverage(): RouteLedgerProbeCoverage {
     const coveredShapes = [...this.routes.keys(), ...this.provedRoutes].map(routeShapeKeyOf)
     const discovered = [...this.discovered]
@@ -534,7 +532,8 @@ export class SwarmRouteLedger {
       const strata = sightings.map(s => stratumOf(this.roster.get(s.persona), s.persona))
       notFoundOnlyRoutes.push({ op, strata: [...new Set(strata)] })
     }
-    return { unprobedRoutes, notFoundOnlyRoutes }
+    const live = observedLivePrefixCoverageOf(this.routes, notFoundOnlyRoutes)
+    return { unprobedRoutes, notFoundOnlyRoutes, ...live }
   }
 
   /** Every raw route-coverage query in one read (the `route-coverage.json` spill and the footer counts). */
