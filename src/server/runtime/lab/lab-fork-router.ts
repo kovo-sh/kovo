@@ -73,6 +73,9 @@ export interface LabForkTemplate {
 
 export type LabForkDbEnvRefusal = 'db_env_unrewritable' | 'sqlite_tmpfs_unshareable'
 
+/** Attach mode: the primary's SQLite fork snapshot was streamed to a private host dir the fork mounts at `mountDir`. */
+export type LabForkSqliteHostStaged = { readonly kind: 'host_staged'; readonly mountDir: string }
+
 export type LabForkUnavailableReason =
   | LabUniverseUnsupportedReason
   | LabForkDbEnvRefusal
@@ -316,7 +319,8 @@ function rewritePostgresEnvValue(
 /**
  * Redirect the primary's env from the `live` DB to its `fork`, failing closed whenever any env value could still
  * reach the live DB. Postgres: see {@link rewritePostgresEnvValue}. SQLite: the fork file is only reachable when the
- * live file lives in the primary itself on a named-volume data dir the fork container mounts too; every occurrence of
+ * live file lives in the primary itself on a named-volume data dir the fork container mounts too (or, attach mode, its
+ * snapshot was streamed to a host dir the fork bind-mounts: {@link LabForkSqliteHostStaged}); every occurrence of
  * the live file path names the fork file, and a value still naming the live file (e.g. a relative path) is refused.
  * Zero rewrites: refused.
  */
@@ -325,7 +329,7 @@ export function rewriteForkDbEnv(input: {
   readonly extraEnv: Readonly<Record<string, string>>
   readonly live: DbConnection
   readonly fork: DbConnection
-  readonly primaryData: LabPrimaryData
+  readonly primaryData: LabPrimaryData | LabForkSqliteHostStaged
   readonly primaryContainer: { readonly name: string; readonly id: string }
 }): LabForkDbEnvRewrite {
   const { live, fork } = input
@@ -344,8 +348,10 @@ export function rewriteForkDbEnv(input: {
       const { name, id } = input.primaryContainer
       const data = input.primaryData
       const inPrimary = live.container === name || live.container === id
+      const forkDir = posix.dirname(fork.file)
       const shared =
-        data.kind === 'volume' && posix.dirname(fork.file) === posix.normalize(data.dataDir)
+        (data.kind === 'volume' && forkDir === posix.normalize(data.dataDir)) ||
+        (data.kind === 'host_staged' && forkDir === data.mountDir)
       if (!inPrimary || !shared) return { kind: 'refused', reason: 'sqlite_tmpfs_unshareable' }
       const liveName = posix.basename(live.file)
       rewrite = (_key, value) => {

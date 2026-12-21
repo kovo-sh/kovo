@@ -10,7 +10,10 @@
  *     lab user, which cannot share a root-owned SQLite file (`sqlite_root_owned`).
  *   - DB: the attached stack's ONE live DB freezes into the shared universe pool (`LabUniversePort`): Postgres forks
  *     `CREATE DATABASE ... TEMPLATE` on the attached DB container, SQLite `VACUUM INTO` a sibling file on the primary's
- *     named data volume; MySQL / MariaDB are `engine_unforkable` (never a live-DB fallback). Only the DB env is
+ *     named data volume, or (a tmpfs / bind / rootfs data dir of the primary itself) a sibling snapshot streamed out
+ *     over `exec base64` into a private `<stateDir>/attach-sqlite-forks/<forkId>` host dir the fork bind-mounts at
+ *     `/kovo-sqlite-fork` (`lab-attach-sqlite-stage.ts`); a foreign SQLite container stays `sqlite_tmpfs_unshareable`.
+ *     MySQL / MariaDB are `engine_unforkable` (never a live-DB fallback). Only the DB env is
  *     rewritten ({@link rewriteForkDbEnv}), failing closed on any value that could still reach the live DB.
  *   - Container: `--cap-drop ALL`, `no-new-privileges`, a non-root numeric `--user`, the stack's own compose network
  *     (never `host`; no live alias), `--publish 127.0.0.1:0:<port>` (an ephemeral loopback host port), zero compose
@@ -43,6 +46,13 @@ import type {
 import { LAB_LABELS } from './lab-proxy-spec.ts'
 import type { LabPrimaryData } from './lab-runner-base.ts'
 import type { LabUniverseForkHandle, LabUniversePort } from './lab-runner-types.ts'
+import {
+  ATTACH_SQLITE_FORK_MOUNT,
+  attachSqliteForkDir,
+  attachSqliteForkFile,
+  removeAttachSqliteFork,
+  stageAttachSqliteFork,
+} from './lab-attach-sqlite-stage.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 import { isAttachableOrigin, resolveAttachContainersByOrigin } from './target-log-reader.ts'
 
@@ -98,6 +108,11 @@ type AttachMount =
     }
 
 type PrimaryUser = { readonly kind: 'non_root'; readonly user: string } | { readonly kind: 'root' }
+
+/** Where the fork's SQLite file lives: in place (shared volume / Postgres) or streamed to a private host dir. */
+type AttachDbPlacement =
+  | { readonly kind: 'in_place' }
+  | { readonly kind: 'host_staged'; readonly snapshotFile: string; readonly hostDir: string }
 
 /** Everything one attach fork launch needs, read once from the running primary. */
 interface AttachForkTemplate {
@@ -363,12 +378,17 @@ export class LabAttachForkRouter {
     const checkout = this.#deps.universe.checkout(runId)
     if (checkout.kind === 'unsupported') return { kind: 'unavailable', reason: checkout.reason }
     const { template } = started
+    const forkConn = checkout.handle.connection
+    const placement = attachDbPlacement(started, forkConn, this.#deps.supervisor.stateDir, checkout.handle.forkId)
+    const staged = placement.kind === 'host_staged' && forkConn.engine === 'sqlite'
     const rewrite = rewriteForkDbEnv({
       env: template.env,
       extraEnv: {},
       live: started.live,
-      fork: checkout.handle.connection,
-      primaryData: started.primaryData,
+      fork: staged ? { ...forkConn, file: attachSqliteForkFile(forkConn.file) } : forkConn,
+      primaryData: staged
+        ? { kind: 'host_staged', mountDir: ATTACH_SQLITE_FORK_MOUNT }
+        : started.primaryData,
       primaryContainer: template.primaryContainer,
     })
     if (rewrite.kind === 'refused') {
@@ -381,6 +401,7 @@ export class LabAttachForkRouter {
       started,
       checkout.handle,
       rewrite,
+      placement,
       AbortSignal.any([signal, run.lifetime.signal]),
     )
     if (this.#runs.get(runId) !== run) {
@@ -397,6 +418,7 @@ export class LabAttachForkRouter {
     started: Extract<AttachStart, { kind: 'ready' }>,
     handle: LabUniverseForkHandle,
     rewrite: Extract<LabForkDbEnvRewrite, { kind: 'rewritten' }>,
+    placement: AttachDbPlacement,
     signal: AbortSignal,
   ): Promise<LabForkUniverse> {
     const { supervisor } = this.#deps
@@ -418,6 +440,11 @@ export class LabAttachForkRouter {
           }
         }
         try {
+          if (placement.kind === 'host_staged') removeAttachSqliteFork(placement.hostDir)
+        } catch (error) {
+          failures.push(error)
+        }
+        try {
           await handle.dispose()
         } catch (error) {
           failures.push(error)
@@ -426,11 +453,28 @@ export class LabAttachForkRouter {
         throwAll(failures, `lab attach fork ${forkId} teardown failed`)
       })())
     try {
+      let connection = handle.connection
+      if (placement.kind === 'host_staged') {
+        await stageAttachSqliteFork({
+          exec: this.#deps.exec,
+          primaryId: started.template.primaryContainer.id,
+          snapshotFile: placement.snapshotFile,
+          hostDir: placement.hostDir,
+          signal,
+        })
+        // The fork's DB is the staged copy inside the fork container, never the primary's sibling snapshot.
+        connection = {
+          engine: 'sqlite',
+          container: containerName,
+          file: attachSqliteForkFile(placement.snapshotFile),
+        }
+      }
       const argv = buildAttachForkRunArgs({
         ...started,
         runId,
         containerName,
         rewrite,
+        stagedDir: placement.kind === 'host_staged' ? placement.hostDir : null,
         owner: supervisor.ownerExtraLabels(),
       })
       assertSandboxRuleArgv(argv, 'lab')
@@ -445,7 +489,7 @@ export class LabAttachForkRouter {
         backend: handle.backend,
         origin,
         containerName,
-        connection: handle.connection,
+        connection,
         dispose,
       }
     } catch (err) {
@@ -485,7 +529,7 @@ export class LabAttachForkRouter {
 
 /**
  * The SQLite live file's data dir as shared primary data: only a named volume of the primary mounted exactly at the
- * file's directory is shareable with the fork (a bind mount, tmpfs or rootfs file is `none` -> refused).
+ * file's directory is shareable in place (a bind mount, tmpfs or rootfs file is `none` -> host-staged).
  */
 function attachPrimaryData(t: AttachForkTemplate, live: DbConnection): LabPrimaryData {
   if (live.engine !== 'sqlite' || t.user.kind !== 'non_root') return { kind: 'none' }
@@ -504,6 +548,31 @@ function attachPrimaryData(t: AttachForkTemplate, live: DbConnection): LabPrimar
   }
 }
 
+/**
+ * A SQLite fork whose primary data dir is unshareable (no named volume at the file's dir) is host-staged when the live
+ * file is the primary's own; a foreign SQLite container (or any other engine) stays in place, so its env rewrite still
+ * refuses `sqlite_tmpfs_unshareable`.
+ */
+function attachDbPlacement(
+  started: Extract<AttachStart, { kind: 'ready' }>,
+  fork: DbConnection,
+  stateDir: string,
+  forkId: string,
+): AttachDbPlacement {
+  const { live, template, primaryData } = started
+  const { id, name } = template.primaryContainer
+  if (live.engine !== 'sqlite' || fork.engine !== 'sqlite' || primaryData.kind !== 'none')
+    return { kind: 'in_place' }
+  if (template.user.kind !== 'non_root') return { kind: 'in_place' }
+  if (live.container !== id && live.container !== name) return { kind: 'in_place' }
+  if (fork.container !== live.container) return { kind: 'in_place' }
+  return {
+    kind: 'host_staged',
+    snapshotFile: fork.file,
+    hostDir: attachSqliteForkDir(stateDir, forkId),
+  }
+}
+
 /** The fork's hardened `docker run` argv (every value from the inspected primary rides as one argv element). */
 function buildAttachForkRunArgs(input: {
   readonly runId: string
@@ -512,6 +581,8 @@ function buildAttachForkRunArgs(input: {
   readonly network: string
   readonly forkUser: string
   readonly rewrite: Extract<LabForkDbEnvRewrite, { kind: 'rewritten' }>
+  /** The private host dir holding a streamed SQLite fork snapshot (bind-mounted at `/kovo-sqlite-fork`), else null. */
+  readonly stagedDir: string | null
   readonly owner: Record<string, string>
 }): string[] {
   const { template: t } = input
@@ -542,6 +613,8 @@ function buildAttachForkRunArgs(input: {
       m.kind === 'volume' ? `type=volume,source=${m.name}` : `type=bind,source=${m.source}`
     argv.push('--mount', `${source},target=${m.target}${m.readOnly ? ',readonly' : ''}`)
   }
+  if (input.stagedDir !== null)
+    argv.push('--mount', `type=bind,source=${input.stagedDir},target=${ATTACH_SQLITE_FORK_MOUNT}`)
   for (const [key, value] of Object.entries(input.rewrite.env))
     argv.push('--env', `${key}=${value}`)
   if (t.workdir !== '') argv.push('--workdir', t.workdir)

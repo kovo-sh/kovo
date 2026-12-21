@@ -12,7 +12,7 @@
  *   origin); `bindExternalServices` binds the eBPF sensors to the attached origin's container id.
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -60,12 +60,34 @@ async function healthServer(t: TestContext): Promise<number> {
   return (await listenDisposable(t, (_req, res) => res.end('ok'))).port
 }
 
+/** A whole 2-page SQLite database image (header page size x in-header page count === byte length). */
+function sqliteImage(): Buffer {
+  const bytes = Buffer.alloc(1024, 0x5a)
+  bytes.write('SQLite format 3\0', 0, 'latin1')
+  bytes.writeUInt16BE(512, 16)
+  bytes.writeUInt32BE(7, 24)
+  bytes.writeUInt32BE(2, 28)
+  bytes.writeUInt32BE(7, 92)
+  return bytes
+}
+
+interface EngineOptions {
+  /** The bytes `exec <primary> base64 -- <file>` streams (wrapped at 76 columns like coreutils). */
+  readonly snapshot?: Buffer
+  readonly failRun?: boolean
+}
+
 /** A fake engine serving the attach resolver, the primary inspect, `run`, the fork's port inspect and `rm`. */
-function fakeEngine(primary: PrimaryShape, forkHostPort: number) {
+function fakeEngine(primary: PrimaryShape, forkHostPort: number, opts: EngineOptions = {}) {
   const calls: string[][] = []
   const docker: DockerRunner = async args => {
     calls.push([...args])
     const [verb] = args
+    if (verb === 'exec' && args[2] === 'base64') {
+      const b64 = (opts.snapshot ?? Buffer.alloc(0)).toString('base64')
+      return `${b64.match(/.{1,76}/g)?.join('\n') ?? ''}\n`
+    }
+    if (verb === 'run' && opts.failRun) throw new Error('engine: run failed')
     if (verb === 'ps') return `${PRIMARY_ID}\n${DB_ID}\n`
     if (verb === 'inspect' && args[2]?.startsWith('[{{json .Id}}')) {
       const ports = { '3000/tcp': [{ HostIp: '127.0.0.1', HostPort: '18080' }] }
@@ -390,4 +412,107 @@ test('LabRunner: attach scope rides the attach fork router and binds eBPF sensor
     labRunAttachScope(false, ORIGIN),
   )
   assert.deepEqual(sensed?.containers, [PRIMARY_ID])
+})
+
+const TMPFS_SQLITE: PrimaryShape = {
+  env: ['DATABASE_URL=file:/data/app.db'],
+  user: '1000:1000',
+  mounts: [],
+  networks: ['app-a_default'],
+}
+const STAGED_FILE = '/kovo-sqlite-fork/kovo-fork-00112233aabbccdd.sqlite'
+
+const stagedDirOf = (stateDir: string): string =>
+  join(stateDir, 'attach-sqlite-forks', 'fork-00112233aabbccdd')
+
+test('attach fork (SQLite, tmpfs/rootfs primary): exec base64 stream into a private 0o700 state dir, bind-mounted', async t => {
+  const engine = fakeEngine(TMPFS_SQLITE, await healthServer(t), { snapshot: sqliteImage() })
+  const universe = fakeUniverse(FORK_SQLITE)
+  const h = harness(t, engine, LIVE_SQLITE, universe)
+  const outcome = await h.router.portFor('run-stage', ORIGIN).fork(AbortSignal.timeout(4_000))
+  assert.equal(outcome.kind, 'forked', JSON.stringify(outcome))
+  if (outcome.kind !== 'forked') return
+  const stream = engine.calls.find(a => a[0] === 'exec' && a[2] === 'base64')
+  assert.deepEqual(stream, ['exec', PRIMARY_ID, 'base64', '--', FORK_SQLITE.file])
+  assertSandboxRuleArgv(stream, 'lab')
+  assert.ok(!engine.calls.some(a => a[0] === 'cp'), 'never docker cp')
+
+  const dir = stagedDirOf(h.stateDir)
+  assert.equal(statSync(join(dir, '..')).mode & 0o777, 0o700, 'private staging parent')
+  assert.ok(dir.startsWith(h.stateDir), 'staged under the supervisor state dir')
+  assert.deepEqual(readFileSync(join(dir, 'kovo-fork-00112233aabbccdd.sqlite')), sqliteImage())
+
+  const run = engine.calls.find(a => a[0] === 'run')
+  assert.ok(run)
+  assertHardened(run)
+  assert.ok(run.includes(`type=bind,source=${dir},target=/kovo-sqlite-fork`))
+  assert.ok(run.includes(`DATABASE_URL=file:${STAGED_FILE}`))
+  assert.ok(!run.includes('DATABASE_URL=file:/data/app.db'), 'the live file is never named')
+  assert.deepEqual(outcome.fork.connection, {
+    engine: 'sqlite',
+    container: outcome.fork.containerName,
+    file: STAGED_FILE,
+  })
+
+  await outcome.fork.dispose()
+  assert.ok(!existsSync(dir), 'dispose() removes the staged snapshot')
+  assert.deepEqual(universe.drops, ['fork-00112233aabbccdd'])
+  await h.router.disposeRun('run-stage')
+})
+
+test('attach fork (SQLite staged): disposeRun and a failed launch remove the staging dir', async t => {
+  const port = await healthServer(t)
+  const ok = fakeEngine(TMPFS_SQLITE, port, { snapshot: sqliteImage() })
+  const h1 = harness(t, ok, LIVE_SQLITE, fakeUniverse(FORK_SQLITE))
+  const forked = await h1.router.portFor('run-d', ORIGIN).fork(AbortSignal.timeout(4_000))
+  assert.equal(forked.kind, 'forked')
+  assert.ok(existsSync(stagedDirOf(h1.stateDir)))
+  await h1.router.disposeRun('run-d')
+  assert.ok(!existsSync(stagedDirOf(h1.stateDir)), 'disposeRun removes the staged snapshot')
+
+  const failing = fakeEngine(TMPFS_SQLITE, port, { snapshot: sqliteImage(), failRun: true })
+  const universe = fakeUniverse(FORK_SQLITE)
+  const h2 = harness(t, failing, LIVE_SQLITE, universe)
+  await assert.rejects(
+    h2.router.portFor('run-f', ORIGIN).fork(AbortSignal.timeout(4_000)),
+    /run failed/,
+  )
+  assert.ok(failing.calls.some(a => a[0] === 'exec' && a[2] === 'base64'), 'staged before run')
+  assert.ok(!existsSync(stagedDirOf(h2.stateDir)), 'a failed launch removes the staged snapshot')
+  assert.deepEqual(universe.drops, ['fork-00112233aabbccdd'])
+  assert.equal(readLabRunRecord(h2.stateDir, 'run-f'), null)
+})
+
+test('attach fork (SQLite staged) fails closed: truncated stream, foreign container, unrewritable env', async t => {
+  const port = await healthServer(t)
+  const truncated = fakeEngine(TMPFS_SQLITE, port, { snapshot: sqliteImage().subarray(0, 600) })
+  const h1 = harness(t, truncated, LIVE_SQLITE, fakeUniverse(FORK_SQLITE))
+  await assert.rejects(
+    h1.router.portFor('run-t', ORIGIN).fork(AbortSignal.timeout(2_000)),
+    /truncated/,
+  )
+  assert.ok(!truncated.calls.some(a => a[0] === 'run'), 'a truncated snapshot never launches')
+  assert.ok(!existsSync(stagedDirOf(h1.stateDir)))
+
+  // A SQLite file inside another container is never streamed: still `sqlite_tmpfs_unshareable`.
+  const foreignLive: DbConnection = { ...LIVE_SQLITE, container: DB_ID }
+  const foreign = fakeEngine(TMPFS_SQLITE, port, { snapshot: sqliteImage() })
+  const h2 = harness(t, foreign, foreignLive, fakeUniverse({ ...FORK_SQLITE, container: DB_ID }))
+  assert.deepEqual(await h2.router.portFor('run-x', ORIGIN).fork(AbortSignal.timeout(2_000)), {
+    kind: 'unavailable',
+    reason: 'sqlite_tmpfs_unshareable',
+  })
+  assert.ok(!foreign.calls.some(a => a[0] === 'exec' && a[2] === 'base64'))
+
+  // No env value names the live file: `db_env_unrewritable` before any stream.
+  const unnamed = fakeEngine({ ...TMPFS_SQLITE, env: ['NODE_ENV=production'] }, port, {
+    snapshot: sqliteImage(),
+  })
+  const h3 = harness(t, unnamed, LIVE_SQLITE, fakeUniverse(FORK_SQLITE))
+  assert.deepEqual(await h3.router.portFor('run-n', ORIGIN).fork(AbortSignal.timeout(2_000)), {
+    kind: 'unavailable',
+    reason: 'db_env_unrewritable',
+  })
+  assert.ok(!unnamed.calls.some(a => a[0] === 'exec' && a[2] === 'base64'))
+  assert.ok(!existsSync(stagedDirOf(h3.stateDir)))
 })
