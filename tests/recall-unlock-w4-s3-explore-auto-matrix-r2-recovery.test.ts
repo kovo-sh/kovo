@@ -97,6 +97,7 @@ function run() {
     tenant: 'tenant-a',
     role: null,
     authenticated: true,
+    routingHeaders: {},
   }
   const ledger = new ExploreReplayLedger(() => new Map([['alice', alice]]))
   const counters: string[] = []
@@ -130,7 +131,11 @@ describe('W4-3: explore auto-matrix Round-2 transient recovery', () => {
     assert.equal(settledKey(r), 0, 'left unsettled: a later explore round re-lists it')
     assert.deepEqual(r.counters, [COUNTER])
     const again = await r.round(ROW, confirmed)
-    assert.equal(again.kind, 'confirmed', 'a re-offered row confirms only through its own fresh proof')
+    assert.equal(
+      again.kind,
+      'confirmed',
+      'a re-offered row confirms only through its own fresh proof',
+    )
     assert.equal(settledKey(r), 1)
     assert.equal(r.proofs(), 2)
   })

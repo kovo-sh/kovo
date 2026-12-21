@@ -62,18 +62,23 @@ function transientOf(
   }
 }
 
-const PHASE_ENDS: ReadonlySet<string> = new Set<SettlementPhaseEnd>(['deadline', 'hold_lost', 'cancelled'])
-
 /** The settlement-phase end a proof outcome's typed rejection witness carries (`null`: none / unreadable). */
 function settlementPhaseEndOf(o: ProofScriptOutcome): SettlementPhaseEnd | null {
   const witness: object | null = o.rejectionFacts?.witness ?? null
   const fact: unknown = witness !== null && 'fact' in witness ? witness.fact : null
-  if (typeof fact !== 'object' || fact === null || !('kind' in fact) || !('gap' in fact)) return null
+  if (typeof fact !== 'object' || fact === null || !('kind' in fact) || !('gap' in fact))
+    return null
   const gap: unknown = fact.gap
   if (fact.kind !== 'control_or_budget_gap' || typeof gap !== 'object' || gap === null) return null
   if (!('gap' in gap) || gap.gap !== 'settlement_phase_ended' || !('end' in gap)) return null
-  const end: unknown = gap.end
-  return typeof end === 'string' && PHASE_ENDS.has(end) ? (end as SettlementPhaseEnd) : null
+  switch (gap.end) {
+    case 'deadline':
+    case 'hold_lost':
+    case 'cancelled':
+      return gap.end
+    default:
+      return null
+  }
 }
 
 /** The retry's per-round budget, or why none remains (`no_budget`: the run's deadline already passed). */
