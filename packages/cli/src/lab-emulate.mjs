@@ -89,10 +89,64 @@ function flagValue(command, names) {
   return null
 }
 
+/** Whether engine path `p` is `dir` or lies inside it (same path flavour). */
+const withinEnginePath = (dir, p) => {
+  if (typeof p !== 'string' || pathApi(p) !== pathApi(dir)) return false
+  const api = pathApi(dir)
+  const fold = api === win32 ? s => s.toLowerCase() : s => s
+  const rel = api.relative(fold(api.resolve(dir)), fold(api.resolve(p)))
+  return rel === '' || (!rel.startsWith('..') && !api.isAbsolute(rel))
+}
+
+/** Whether an image reference names the Emulate image (`emulate`, `registry/org/emulate:tag`, `...@sha256:...`). */
+const emulateImage = image => {
+  if (typeof image !== 'string') return false
+  const repo = image.split('@')[0].split('/').pop() ?? ''
+  return repo.split(':')[0] === 'emulate'
+}
+
+/** The launcher tokens that run the package named next (`npx [-y] emulate`, `npm exec emulate`). */
+const PACKAGE_RUNNERS = new Set(['npx', 'exec', '-y', '--yes'])
+
+/**
+ * Whether an argv (or a shell string inside it) runs the Emulate CLI: `emulate` (or `emulate@<version>`) is the
+ * executable itself or the package a runner launches (`npx -y emulate@0.15.0 ...`), never an argument such as
+ * `npm run emulate`.
+ */
+const runsEmulate = argv => {
+  const tokens = (Array.isArray(argv) ? argv : []).flatMap(arg => String(arg).trim().split(/\s+/))
+  return tokens.some((token, i) => {
+    const base = posix.basename(token)
+    const emulate = base === 'emulate' || base.startsWith('emulate@')
+    return emulate && (i === 0 || PACKAGE_RUNNERS.has(posix.basename(tokens[i - 1])))
+  })
+}
+
+/**
+ * Whether a lab service runs Emulate, so its strict-scope seed and bogus-credential probe gate apply. Recognized by
+ * every fact the compose model carries, never by its name alone: named `emulate`; built from `.kovo/emulate/` (its
+ * context or its Dockerfile); bind-mounting the seed or anything under `.kovo/emulate/`; running the Emulate image; or
+ * invoking the Emulate CLI in its entrypoint / command. A renamed or prebuilt sidecar never skips the gate.
+ * @param {string} name @param {any} svc @param {{ emulateDir: string, seedPath: string }} paths
+ */
+function isEmulateSidecar(name, svc, { emulateDir, seedPath }) {
+  if (name === 'emulate') return true
+  const context = svc.build?.context
+  if (withinEnginePath(emulateDir, context)) return true
+  const dockerfile = svc.build?.dockerfile
+  if (typeof context === 'string' && typeof dockerfile === 'string') {
+    const api = pathApi(context)
+    if (withinEnginePath(emulateDir, api.resolve(context, dockerfile))) return true
+  }
+  const binds = (Array.isArray(svc.volumes) ? svc.volumes : []).filter(v => v?.type === 'bind')
+  if (binds.some(v => sameEnginePath(seedPath, v.source) || withinEnginePath(emulateDir, v.source))) return true
+  return emulateImage(svc.image) || runsEmulate(svc.entrypoint) || runsEmulate(svc.command)
+}
+
 /**
  * Every Emulate problem in a normalized lab model, and the bogus-credential probe of each Emulate service it runs. A
- * service is an Emulate sidecar when it is named `emulate` or builds from `.kovo/emulate/` (the layout the install
- * guide prescribes).
+ * service is an Emulate sidecar by any fact the compose model carries ({@link isEmulateSidecar}), never by its name
+ * alone.
  * @param {any} model `docker compose config --format json` output
  * @param {{ root: string, hostRoot: string, text: string }} opts `root`: the repo as the engine sees it; `hostRoot`:
  *   the same repo on the host (where the seed is read); `text`: the original compose file (line pointers only)
@@ -110,7 +164,7 @@ export function checkEmulateLab(model, { root, hostRoot, text }) {
   const seedPath = pathApi(root).join(root, ...SEED_FILE)
   for (const name of Object.keys(services).sort()) {
     const svc = services[name] ?? {}
-    if (name !== 'emulate' && !sameEnginePath(emulateDir, svc.build?.context)) continue
+    if (!isEmulateSidecar(name, svc, { emulateDir, seedPath })) continue
     const add = (key, problem, fix, tokens) =>
       out.push({ service: name, path: `services.${name}.${key}`, problem, fix, line: locateLine(text, ['services', name], tokens) })
     const command = Array.isArray(svc.command) ? svc.command.map(String) : []

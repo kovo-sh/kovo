@@ -42,6 +42,9 @@ import {
   assessTenantBoundaryRelation,
   UNATTESTED_TENANT_HIERARCHY,
   boundarySideOf,
+  hierarchyOf,
+  isAncestorTenant,
+  proberSealReject,
   onOwnerSide,
   type AdmittedBoundaryRelation,
 } from '../support/tenant-boundary-relation.ts'
@@ -309,6 +312,12 @@ export function admitSecondaryFkClaim(
     return fail(relation.code, relation.detail, { victimTenant, attackerTenant })
   if (relation.kind === 'same_tenant_holder_custody')
     return fail('same_tenant_not_cross_tenant', 'same tenant', { victimTenant, attackerTenant })
+  // DJ-GFT S3: the one round-wide + priorRunGrants prober seal `admitTenancyClaim` runs (c60-558613707e).
+  const seal =
+    relation.kind === 'cross_tenant'
+      ? proberSealReject(input, isAncestorTenant(attackerTenant, victimTenant, hierarchyOf(input)))
+      : null
+  if (seal) return fail(seal.code, seal.detail, { victimTenant, attackerTenant })
   const baseEv = { victimTenant, attackerTenant, victimCanaryVerified: true }
   if (!isHighEntropyTenancyCanary(input.mutationCanary))
     return fail('mutation_canary_missing_or_weak', '128-bit mutationCanary required', baseEv)

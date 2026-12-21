@@ -4,7 +4,8 @@
  *     structurally bounded `find` exec (`-xdev`: each root's own filesystem only, never `/`), pruning installed
  *     package-manager dependency trees (third-party package files, never the app's runtime data), VCS metadata and
  *     the kernel / OS image directories. A file is a candidate by its SQLite extension or, extension or not, by its
- *     physical 16-byte SQLite 3 header read by POSIX `od` in the same `find` (`-exec od ... {} ;`). When that `find`
+ *     physical 16-byte SQLite 3 header read in the same `find` by batched POSIX `head` (`-exec head -c 16 -v {} +`),
+ *     or, when that listing fails and its retry below fails too (a minimal `head`), by one `od` per file. When a `find`
  *     fails (a directory the container's own user cannot search: `EACCES`), it re-runs once pruning exactly the
  *     directories that user has no search permission on (POSIX `id` + `find -user/-group/-perm`), and each pruned
  *     directory is OS-attested unsearchable by its own failing `ls -d <dir>/.` before it is excluded: no process of
@@ -74,8 +75,16 @@ const DEPENDENCY_TREE_PATHS: readonly string[] = [
   '/lib',
 ]
 
-/** `find` tail printing every regular file of >= 16 bytes, each followed by `od`'s hex dump of its first 16 bytes. */
-const HEADER_DUMP: readonly string[] = [
+/**
+ * `find` tail batching every regular file of >= 16 bytes into a handful of `head -c 16 -v` runs: each file's
+ * `==> <path> <==` header line followed by its first 16 bytes (`headerListedFiles`).
+ */
+const HEAD_HEADER_DUMP: readonly string[] = [
+  ...['-type', 'f', '-size', '+15c'],
+  ...['-exec', 'head', '-c', '16', '-v', '{}', '+'],
+]
+/** Minimal-container tail (a `head` without `-c` / `-v`): one `od` hex dump of the first 16 bytes per file path. */
+const OD_HEADER_DUMP: readonly string[] = [
   ...['-type', 'f', '-size', '+15c', '-print'],
   ...['-exec', 'od', '-A', 'n', '-t', 'x1', '-N', '16', '{}', ';'],
 ]
@@ -134,15 +143,27 @@ export async function discoverSqliteFiles(
     ...(unsearchable.length === 0 ? [] : ['-type', 'd', '(', ...unsearchable, ')', '-prune', '-o']),
     ...tail,
   ]
-  const listFiles = ['-type', 'f', '(', ...names, ')', '-print', '-o', ...HEADER_DUMP]
-  let first: string
-  try {
-    first = await runAdmitted(exec, find([], listFiles), signal)
-  } catch (err) {
-    signal.throwIfAborted()
-    return unsearchablePruned(meta.id, errText(err), find, listFiles, exec, signal)
+  const sortedRoots = [...roots].sort()
+  const parse = (out: string): string[] => headerListedFiles(out, sortedRoots)
+  const discoverWithTail = async (dump: readonly string[]): Promise<SqliteDiscovery> => {
+    const listFiles = ['-type', 'f', '(', ...names, ')', '-print', '-o', ...dump]
+    let first: string
+    try {
+      first = await runAdmitted(exec, find([], listFiles), signal)
+    } catch (err) {
+      signal.throwIfAborted()
+      return unsearchablePruned(meta.id, errText(err), find, listFiles, parse, exec, signal)
+    }
+    return { kind: 'files', files: parse(first), unsearchable: [] }
   }
-  return { kind: 'files', files: headerListedFiles(first), unsearchable: [] }
+  const batched = await discoverWithTail(HEAD_HEADER_DUMP)
+  if (batched.kind !== 'failed') return batched
+  // A `head` without `-c` / `-v` (minimal container userland): the same listing with one POSIX `od` per file. When
+  // that fails too, the failure keeps both diagnostics verbatim (fail closed).
+  const legacy = await discoverWithTail(OD_HEADER_DUMP)
+  return legacy.kind === 'failed'
+    ? { kind: 'failed', detail: `${batched.detail}; od header fallback: ${legacy.detail}` }
+    : legacy
 }
 
 const runAdmitted = (
@@ -161,21 +182,84 @@ const pathsOf = (out: string): string[] =>
 const hasSqliteExtension = (file: string): boolean =>
   SQLITE_FILE_EXTENSIONS.includes(posix.extname(file).slice(1).toLowerCase())
 
+/** A path as `find` prints it: absolute, normalized, one line. */
+const isListedPath = (path: string): boolean =>
+  path.startsWith('/') && !path.includes('\n') && path === posix.normalize(path)
+
+const HEAD_OPEN = '==> '
+const HEAD_CLOSE = ' <==\n'
+/** The exact 16-byte SQLite 3 header (`SQLite format 3` + NUL): ASCII, so it decodes to exactly 16 characters. */
+const SQLITE_MAGIC = 'SQLite format 3\0'
+
+/** The `==> <path> <==` header lines of `head -v` output: each header's start, its end and the file path it names. */
+function headSections(out: string): { open: number; end: number; path: string }[] {
+  const sections: { open: number; end: number; path: string }[] = []
+  let from = 0
+  for (let close = out.indexOf(HEAD_CLOSE); close !== -1; close = out.indexOf(HEAD_CLOSE, from)) {
+    // The latest opener before the closer: a path never holds a newline, so the header is one line.
+    const open = out.lastIndexOf(HEAD_OPEN, close - HEAD_OPEN.length)
+    const path = open >= from ? out.slice(open + HEAD_OPEN.length, close) : ''
+    if (path.length > 0 && isListedPath(path)) {
+      sections.push({ open, end: close + HEAD_CLOSE.length, path })
+      from = close + HEAD_CLOSE.length
+    } else from = close + 1
+  }
+  return sections
+}
+
 /**
- * The files of a `discoverSqliteFiles` listing (sorted, distinct): a path line (absolute) is followed by its `od`
- * hex-dump line(s) when it went through the header dump. A SQLite-extension path is kept as listed (its header is
- * checked by `sqliteCandidateFiles`); any other path only when its dumped header is the SQLite 3 header (an `od`
- * failure dumps nothing: the file is not shown to be SQLite).
+ * The `find -print` text after a non-SQLite `head` body. Within one `head` run the body is <= 16 bytes followed by
+ * the newline before the next header; only the last body of a `head` run can be directly followed (no newline) by a
+ * `-print` path line of a SQLite-extension file under a discovery root. That glued line starts at the latest such
+ * position within the 16-byte window; a body too short to hold one (<= 16 characters plus a separator) is all file
+ * bytes, so text inside a file never lists a path.
  */
-function headerListedFiles(out: string): string[] {
+function afterForeignBody(body: string, roots: readonly string[]): string {
+  const window = SQLITE_MAGIC.length
+  if (body.length <= window || (body.length === window + 1 && body.endsWith('\n'))) return ''
+  const underRoot = (path: string): boolean =>
+    roots.some(r => path === r || path.startsWith(`${r}/`))
+  for (let i = Math.min(window, body.length - 1); i >= 0; i--) {
+    if (body[i] !== '/') continue
+    const nl = body.indexOf('\n', i)
+    const line = body.slice(i, nl === -1 ? body.length : nl)
+    if (hasSqliteExtension(line) && isListedPath(line) && underRoot(line)) return body.slice(i)
+  }
+  const nl = body.indexOf('\n', window)
+  return nl === -1 ? '' : body.slice(nl + 1)
+}
+
+/**
+ * The files of a `discoverSqliteFiles` listing (sorted, distinct). `find -print` path lines (absolute) are followed
+ * by their `od` hex-dump line(s) under the `od` tail; under the `head` tail each `==> <path> <==` header is followed
+ * by that file's first 16 bytes. A SQLite-extension path line is kept as listed (its header is checked by
+ * `sqliteCandidateFiles`); any other file only when its dumped header is exactly the SQLite 3 header (an `od` / `head`
+ * failure dumps nothing: the file is not shown to be SQLite). A header-like text inside a file's 16 bytes can never
+ * be followed by the 16-byte SQLite header, so file contents never add a file.
+ */
+function headerListedFiles(out: string, roots: readonly string[]): string[] {
   const kept: string[] = []
+  const sections = headSections(out)
+  listedLines(out.slice(0, sections[0]?.open ?? out.length), kept)
+  sections.forEach((section, k) => {
+    const body = out.slice(section.end, sections[k + 1]?.open ?? out.length)
+    if (body.startsWith(SQLITE_MAGIC)) {
+      kept.push(section.path)
+      listedLines(body.slice(SQLITE_MAGIC.length), kept)
+    } else listedLines(afterForeignBody(body, roots), kept)
+  })
+  return pathsOf(kept.join('\n'))
+}
+
+/** `find -print` path lines, each optionally followed by its `od` hex-dump line(s), appended to `kept`. */
+function listedLines(text: string, kept: string[]): void {
   let path: string | null = null
   let dump = ''
   const flush = (): void => {
     if (path !== null && (hasSqliteExtension(path) || sqliteHeaderOf(dump) === 'sqlite'))
       kept.push(path)
   }
-  for (const line of out.split('\n')) {
+  for (const line of text.split('\n')) {
     if (line.startsWith('/')) {
       flush()
       path = line
@@ -183,7 +267,6 @@ function headerListedFiles(out: string): string[] {
     } else dump += `${line}\n`
   }
   flush()
-  return pathsOf(kept.join('\n'))
 }
 
 /** A decimal id as `id` prints it (`id -u` / `id -G`), else null. */
@@ -213,6 +296,7 @@ async function unsearchablePruned(
   detail: string,
   find: (unsearchable: readonly string[], tail: readonly string[]) => string[],
   listFiles: readonly string[],
+  parse: (out: string) => string[],
   exec: DbPlantExecutor,
   signal: AbortSignal,
 ): Promise<SqliteDiscovery> {
@@ -227,7 +311,7 @@ async function unsearchablePruned(
     if (uid === null || uid === '0' || gids.length === 0 || gids.length !== groups.length)
       return failed
     const unsearchable = unsearchableBy(uid, gids)
-    const files = headerListedFiles(await runAdmitted(exec, find(unsearchable, listFiles), signal))
+    const files = parse(await runAdmitted(exec, find(unsearchable, listFiles), signal))
     const listDirs = ['-type', 'd', '(', ...unsearchable, ')', '-prune', '-print']
     const dirs = pathsOf(await runAdmitted(exec, find([], listDirs), signal))
     const searchable = (dir: string): Promise<boolean> =>

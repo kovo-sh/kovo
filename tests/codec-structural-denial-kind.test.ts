@@ -232,6 +232,28 @@ describe('one denial-code table behind REST prose, WS frame types and envelope s
     assert.equal(ws({ type: 'doc_update', payload: { id: 'd1' } }).outcome, 'ok')
   })
 
+  test('a bare WS record reply reads its error envelope exactly as the same record as a tuple member', () => {
+    for (const env of [
+      { success: false, code: 'FORBIDDEN', data: { id: 1 } },
+      { success: false, code: 'UNAUTHENTICATED' },
+    ]) {
+      const bare = ws(env)
+      const tuple = ws(['topic', env])
+      assert.equal(bare.outcome, 'denied', JSON.stringify(env))
+      assert.equal(bare.hasSubstantiveData, false, JSON.stringify(env))
+      assert.deepEqual(
+        { outcome: bare.outcome, denialReason: bare.denialReason },
+        { outcome: tuple.outcome, denialReason: tuple.denialReason },
+      )
+      // Inside a multi-frame envelope the bare record is never ok either.
+      assert.equal(ws({ frames: [{ type: 'ack' }, env] }).outcome, 'denied', JSON.stringify(env))
+    }
+    // Clean twin: a success record with data stays ok + substantive.
+    const clean = ws({ success: true, data: { id: 1 } })
+    assert.equal(clean.outcome, 'ok')
+    assert.equal(clean.hasSubstantiveData, true)
+  })
+
   test('a bare envelope status naming a table code or a generic failure is never ok', () => {
     for (const status of [
       'access_denied',

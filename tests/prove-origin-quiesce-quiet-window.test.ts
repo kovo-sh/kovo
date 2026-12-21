@@ -156,7 +156,10 @@ describe('contested quiet window: a tenancy round never reaches its target unlea
       targetOrigin: ORIGIN,
       allowedOrigins: [ORIGIN, OTHER],
       personas: attestedPersonas([]),
-      originQuiesce: { ...port, release: t => (windows.push(port.release(t)), windows.at(-1)!) },
+      originQuiesce: {
+        ...port,
+        release: (t, end) => (windows.push(port.release(t, end)), windows.at(-1)!),
+      },
       onCounter: (n, d) => void counters.set(n, (counters.get(n) ?? 0) + (d ?? 1)),
       send: async (_persona, req, signal) => {
         const origin = new URL(req.url).origin

@@ -17,7 +17,7 @@ import {
   HELDOUT_MIN,
   type SeedDomain,
 } from '../../benchmarks/realistic-bench/generator/seeds.ts'
-import { loadExposedSeedState, recordExposedHeldoutSeeds } from '../bench-ledger.ts'
+import { recordExposedHeldoutSeeds } from '../bench-ledger.ts'
 
 /** HMAC domain and index bounds of a salted held-out draw (absent for explicit `--seeds`). */
 export interface HeldoutSeedDraw {
@@ -65,20 +65,19 @@ export function assertSmokeDrawSeeds(
   }
 }
 
-/** Persist every executed held-out seed of a run (no-op when the run executes none). */
+/**
+ * Persist every executed held-out seed of a run (no-op when the run executes none). A certify draw
+ * claims its seeds: the store re-checks exposure under its write lock and refuses the run when a
+ * concurrent run already took any of them, so two `--certify` runs never score the same held-out
+ * world. Explicit seeds and smoke draws (re-recorded by matrix cell children) dedupe instead.
+ */
 export function recordMatrixSeedExposure(
   input: HeldoutExposureInput,
   runId: string,
   gitSha: string,
 ): void {
   const domain: SeedDomain = input.heldoutDraw?.domain ?? 'certify'
-  let heldOut = input.seeds.filter(seed => seed >= HELDOUT_MIN)
-  // A certify draw is fresh by construction (it skips every exposed seed); explicit seeds and smoke
-  // draws (re-recorded by matrix cell children) dedupe against the registry instead.
-  if (heldOut.length > 0 && (!input.heldoutDraw || domain === 'smoke')) {
-    const { exposedSeeds } = loadExposedSeedState(input.exposedSeedsPath)
-    heldOut = heldOut.filter(seed => !exposedSeeds.has(seed))
-  }
+  const heldOut = input.seeds.filter(seed => seed >= HELDOUT_MIN)
   if (heldOut.length === 0) return
   recordExposedHeldoutSeeds(
     {
@@ -88,6 +87,7 @@ export function recordMatrixSeedExposure(
       endIndex: input.heldoutDraw?.endIndex ?? -1,
       seeds: heldOut,
       gitSha,
+      overlap: input.heldoutDraw?.domain === 'certify' ? 'refuse' : 'dedupe',
     },
     input.exposedSeedsPath,
   )

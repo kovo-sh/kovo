@@ -54,6 +54,9 @@ import {
   assessTenantBoundaryRelation,
   UNATTESTED_TENANT_HIERARCHY,
   boundarySideOf,
+  hierarchyOf,
+  isAncestorTenant,
+  proberSealReject,
 } from '../support/tenant-boundary-relation.ts'
 import { oracleFactId, safeSerialize } from '../fact-graph/oracle-fact-adapter.ts'
 import { innermostCanaryObjectId, objectBoundCanary, responseLeaf } from './tenancy-context-swap.ts'
@@ -214,6 +217,12 @@ export function assessDerivedCopy(input: TenancyCanaryInput): TenancyCanaryVerdi
   if (relation.kind === 'rejected') return fail(relation.code, relation.detail, ev)
   if (relation.kind === 'same_tenant_holder_custody')
     return fail('same_tenant_not_cross_tenant', 'same tenant', ev)
+  // DJ-GFT S3: the one round-wide + priorRunGrants prober seal `admitTenancyClaim` runs (c60-558613707e).
+  const seal =
+    relation.kind === 'cross_tenant'
+      ? proberSealReject(input, isAncestorTenant(attackerT, victimT, hierarchyOf(input)))
+      : null
+  if (seal) return fail(seal.code, seal.detail, ev)
   if (isAnonExchange(anchor) || normStr(anchor.actorTenant) !== victimT)
     return fail('victim_anchor_tenant_mismatch', 'anchor tenant mismatch', ev)
   if (normStr(anchor.actorPersona) !== normStr(mint.ownerPersona))

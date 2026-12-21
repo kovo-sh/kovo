@@ -212,13 +212,33 @@ export function loadExposedSeedState(
 }
 
 /**
+ * What a write does with entry seeds the registry already holds, decided under the host store lock:
+ * - `'refuse'`: a fresh certify draw claims its seeds; any already-exposed seed means a concurrent run
+ *   drew (and will score) the same held-out worlds, so the write throws and records nothing.
+ * - `'dedupe'`: explicit `--seeds` and smoke re-records drop already-exposed seeds (no duplicate record).
+ */
+export type ExposureOverlap = 'refuse' | 'dedupe'
+
+/** Thrown by a `'refuse'` write whose seeds another run already exposed (nothing is written). */
+export class HeldoutSeedOverlapError extends Error {
+  override name = 'HeldoutSeedOverlapError'
+  constructor(seeds: readonly number[]) {
+    super(
+      `held-out seed(s) ${seeds.join(',')} were already exposed by another run (concurrent draw); ` +
+        'refusing to score them twice: re-run to draw fresh seeds',
+    )
+  }
+}
+
+/**
  * Persist exposed held-out seeds and their highest HMAC index per certificate (locked, atomic).
  * The host-wide store ALWAYS receives the record: an explicit `exposedPath` gets a copy in
  * addition, never instead, so a sibling worktree's default reader still sees the exposure and the
- * certify cursor (QA d69101ac3).
+ * certify cursor (QA d69101ac3). Every writer takes the host store lock, so the overlap claim
+ * (`entry.overlap`) is checked and appended there in one critical section.
  */
 export function recordExposedHeldoutSeeds(
-  entry: Omit<ExposedSeedRecord, 'recordedAt'> & { recordedAt?: string },
+  entry: Omit<ExposedSeedRecord, 'recordedAt'> & { recordedAt?: string; overlap: ExposureOverlap },
   exposedPath?: string,
   repoRoot: string = REPO_ROOT,
 ): ExposedSeedState {
@@ -231,24 +251,47 @@ export function recordExposedHeldoutSeeds(
     seeds: [...entry.seeds],
     ...(entry.gitSha ? { gitSha: entry.gitSha } : {}),
   }
+  const explicitPath =
+    exposedPath === undefined ? undefined : resolveRepoPath(exposedPath, repoRoot)
+  const claim: Claim = { overlap: entry.overlap, viewPath: explicitPath }
   // Host store first: if the explicit copy then fails, the authoritative exposure already landed.
-  const hostState = appendRecord(record, undefined, repoRoot)
-  if (exposedPath === undefined) return hostState
-  const explicitPath = resolveRepoPath(exposedPath, repoRoot)
-  if (explicitPath === defaultExposedSeedsPath()) return hostState
-  return appendRecord(record, explicitPath, repoRoot)
+  const host = appendRecord(record, undefined, repoRoot, claim)
+  if (host.claimed === null || explicitPath === undefined) return host.state
+  if (explicitPath === defaultExposedSeedsPath()) return host.state
+  return appendRecord(host.claimed, explicitPath, repoRoot, null).state
+}
+
+/** Overlap claim checked under the host lock against the host view unioned with `viewPath`. */
+interface Claim {
+  readonly overlap: ExposureOverlap
+  readonly viewPath: string | undefined
 }
 
 function appendRecord(
-  record: ExposedSeedRecord,
+  candidate: ExposedSeedRecord,
   explicitPath: string | undefined,
   repoRoot: string,
-): ExposedSeedState {
+  claim: Claim | null,
+): { state: ExposedSeedState; claimed: ExposedSeedRecord | null } {
   const storePath = explicitPath ?? defaultExposedSeedsPath()
   return withFileLockSync(
     storePath,
     () => {
       const { state, persisted } = readStore(explicitPath, repoRoot)
+      let record = candidate
+      if (claim !== null) {
+        // Check and append under one lock: an unlocked read before the write lets two runs claim one seed.
+        const exposed =
+          claim.viewPath === undefined
+            ? state.exposedSeeds
+            : readStore(claim.viewPath, repoRoot).state.exposedSeeds
+        const overlapping = candidate.seeds.filter(s => exposed.has(s))
+        if (overlapping.length > 0 && claim.overlap === 'refuse')
+          throw new HeldoutSeedOverlapError(overlapping)
+        const seeds = candidate.seeds.filter(s => !exposed.has(s))
+        if (seeds.length === 0) return { state, claimed: null }
+        record = { ...candidate, seeds }
+      }
       // Ledger-only legacy exposures migrate into the host store as a cursor-neutral record so they
       // survive the checkout (an explicit registry keeps only its own records; the union re-reads them).
       if (explicitPath === undefined) {
@@ -283,7 +326,7 @@ function appendRecord(
         highestIndex: persisted.highestIndex,
         records: persisted.records,
       })
-      return state
+      return { state, claimed: record }
     },
     LOCK_OPTIONS,
   )

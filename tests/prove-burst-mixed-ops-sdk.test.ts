@@ -108,10 +108,10 @@ async function harness(t: TestContext) {
         events.push('acquire')
         return token
       },
-      release: token => {
+      release: (token, end) => {
         held.delete(token)
         events.push('release')
-        return inner.release(token)
+        return inner.release(token, end)
       },
       snapshot: token => inner.snapshot(token),
       holdDeadline: token => inner.holdDeadline(token),

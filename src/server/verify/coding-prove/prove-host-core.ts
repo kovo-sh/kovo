@@ -81,6 +81,7 @@ export type {
   ProveOriginQuiescePort,
   ProveSourceRepoPort,
   ProveWebsocketPort,
+  QuiesceLeaseEnd,
 } from './prove-host-port-seams.ts'
 import type {
   ProveBrowserBinding,
@@ -88,6 +89,7 @@ import type {
   ProveOriginQuiescePort,
   ProveSourceRepoPort,
   ProveWebsocketPort,
+  QuiesceLeaseEnd,
 } from './prove-host-port-seams.ts'
 
 export interface CodingProvePersonaInfo {
@@ -756,10 +758,10 @@ export function releaseRoundQuiesce(core: ProveHostCore, session: string): void 
   const origins = core.roundLeases.get(session)
   core.roundLeases.delete(session)
   for (const hold of origins?.values() ?? []) {
-    if (hold.settled !== null) settleRoundLease(core, hold.settled)
+    if (hold.settled !== null) settleRoundLease(core, hold.settled, 'round_end')
     else {
       void hold.pending.then(
-        token => settleRoundLease(core, token),
+        token => settleRoundLease(core, token, 'round_end'),
         () => core.onCounter?.('coding_prove.quiesce.lease_unacquired'),
       )
     }
@@ -767,12 +769,16 @@ export function releaseRoundQuiesce(core: ProveHostCore, session: string): void 
 }
 
 /** Release one granted round lease, its window telemetry counted (a disposed barrier is counted, never rethrown). */
-export function settleRoundLease(core: ProveHostCore, leaseToken: string): void {
+export function settleRoundLease(
+  core: ProveHostCore,
+  leaseToken: string,
+  end: QuiesceLeaseEnd,
+): void {
   const port = core.originQuiesce
   if (port.kind !== 'bound') return
   let window: OriginQuiesceLeaseSnapshot
   try {
-    window = port.release(leaseToken)
+    window = port.release(leaseToken, end)
   } catch (err) {
     // A torn-down run disposed its barrier (and the lease with it): counted by code, never rethrown into round end.
     const code = (err as { code?: unknown } | null)?.code

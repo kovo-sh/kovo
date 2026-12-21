@@ -45,6 +45,7 @@ import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-h
 import { bindProberIdentityPort } from '../src/server/verify/fact-log-prober-identity.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -121,13 +122,10 @@ function sqliteExecutor(): DbPlantExecutor {
   return {
     async run(argv) {
       assertSandboxRuleArgv(argv, 'lab')
-      const db = new DatabaseSync(argv.at(-2)!, { readOnly: argv.includes('-readonly') })
-      try {
-        const row = db.prepare(argv.at(-1)!).get() as Record<string, unknown> | undefined
+      return runFakeSqlite3Cli(argv, dir, (db, sql) => {
+        const row = db.prepare(sql).get() as Record<string, unknown> | undefined
         return row === undefined ? '' : String(Object.values(row)[0] ?? '')
-      } finally {
-        db.close()
-      }
+      })
     },
   }
 }
@@ -595,9 +593,16 @@ describe('DJ-DB-OWNERSHIP-PLANE S2: clean twins / counterexamples never confirm 
     ]
     const script = readProbe('/api/widgets/1')
     const r = await prove(t, { mode: 'read', twin: 'vulnerable', script, bobRows })
-    // Two located rows share the small-int key `1`: the address names no single row, so nothing is bracketed.
+    // Two located rows share the small-int key `1`: the diff probe's own pre-window names no single row (nothing is
+    // bracketed around it). The settlement replay narrows to the ONE row whose canary the probe disclosed (the widget,
+    // G9), and that bracket refuses fail closed: no third-tenant peer owns a widget row (no outsider control).
     assertRefused(r, 'coding_prove.db_row_read.unaddressed')
-    assert.equal(r.counters.get('coding_prove.db_row_read.opened'), undefined, dump(r))
+    assert.equal(r.counters.get('coding_prove.db_row_read.replay.unaddressed'), undefined, dump(r))
+    assert.ok(
+      (r.counters.get('coding_prove.db_row_read.unarmed.db_bracket_outsider_control_missing') ??
+        0) >= 1,
+      dump(r),
+    )
   })
 
   it('CE-4: bob transfers the note to alice mid-round: the live owner moved between sPre and sPost', async t => {

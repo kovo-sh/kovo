@@ -61,8 +61,8 @@ export function barrierQuiescePort(
   return {
     kind: 'bound',
     acquire: (origin, signal, hold) => barrier.acquireHoldLease({ origin, workerId, signal, hold }),
-    release: leaseToken => {
-      barrier.retireUncertainEpoch(leaseToken)
+    release: (leaseToken, end) => {
+      if (end === 'round_end') barrier.retireUncertainEpoch(leaseToken)
       return barrier.releaseLease(leaseToken)
     },
     snapshot: leaseToken => barrier.snapshotLease(leaseToken),

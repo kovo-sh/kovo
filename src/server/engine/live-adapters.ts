@@ -199,6 +199,8 @@ type SeamEventSink = (kind: string, message: string, detail: Record<string, unkn
  * An outer abort timer's wall-clock stop (`startedAtMs + maxDurationMs`) and the `computeV9DeadlineMs` wrap reserve
  * kept inside it. Only the timer's owner clamps the engine deadline under it: the arena cell (`armedCellConfig`) and
  * the CLI poll loop (armed at wake via `Execution.armRunHardStop`, capping the live seam's stall-credited horizon).
+ * The reserve is `computeV9DeadlineMs`'s drain reserve (60s for runs >= 150s), so the stall-credited horizon keeps
+ * `effectiveDeadlineMs <= hardStopMs - 60s` and the drain + Tier-2 start land before the CLI's `stop`.
  * An unusable duration has no known wall clock beyond the deadline itself (zero reserve).
  */
 export function computeV9RunHardStop(startedAtMs: number, maxDurationMs: number): RunHardStop {
