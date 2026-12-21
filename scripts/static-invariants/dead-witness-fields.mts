@@ -13,7 +13,9 @@
  *     `*View`, `*Custody*`): the kernel must not silently skip a proof leg when the host forgot to seal it.
  *   - HOLLOW_BRANCH_WRAPPER: an exported `*Witness*` / `*Custody*` / `*Manifest*` function whose top-level
  *     `if/else`, `if (c) return A; return B` tail or `switch` returns one identical non-literal expression from every
- *     branch: a branch that looks like a decision but witnesses nothing.
+ *     branch: a branch that looks like a decision but witnesses nothing. V9: also an exported `*TacticTable*` /
+ *     `*BrokerTable*` / `*DispatchTable*` factory whose every returned entry is a static refusal record
+ *     (`{ kind: 'declined' | 'unsupported' | 'unavailable' | 'noop' }`, no broker): a table that dispatches nothing.
  *
  * LEGACY_DEBT pins the hits on main when the rule landed by line-free fingerprint (shrink-only, in-module, never a
  * baseline JSON): an unpinned hit fails; a pin whose file still exists but whose hit is gone fails until the pin is
@@ -43,6 +45,8 @@ const LEGACY_DEBT: readonly string[] = [
   'DEAD_WITNESS_FIELD src/server/verify/coding-prove/prove-tenancy-reject-facts.ts seedCustodyFactsOf.missingLeg',
   'DEAD_WITNESS_FIELD src/server/verify/coding-prove/prove-tenancy-reject-facts.ts seedCustodyFactsOf.remedy',
   'DEAD_WITNESS_FIELD src/server/verify/coding-prove/prove-tenancy-reject-facts.ts seedCustodyFactsOf.tier2JudgedEligible',
+  // DJ-PROCESS-V9 landing: every settlement tactic still declines on main (pay down by binding a live broker).
+  'HOLLOW_BRANCH_WRAPPER src/server/verify/coding-prove/opengoal-tactic-engine.ts settlementTacticTableOf.table',
   'OPTIONAL_CONTROL_FIELD src/server/app/compose/compose-run.ts RunComposeDeps.claimLiveAssignment',
   'OPTIONAL_CONTROL_FIELD src/server/app/compose/compose-run.ts RunComposeDeps.priorQuarantine',
   'OPTIONAL_CONTROL_FIELD src/server/core/ports/kernel-host-ports.ts KernelBrokerRequestPort.headers',
@@ -202,6 +206,11 @@ const CLEAN: FixtureFiles = {
   'src/server/verify/run-manifest.ts':
     'export function runManifestOf(live: boolean, a: string, b: string) {\n  if (live) {\n    return a\n  } else {\n' +
     '    return b\n  }\n}\nexport const isCustodyOpen = (k: string) => {\n  if (k) return true\n  return true\n}\n',
+  // A tactic table with one live broker entry dispatches (refusal entries beside it are fine).
+  'src/server/verify/probe-tactics.ts':
+    "const none = { kind: 'declined', reason: 'no_host_broker' } as const\n" +
+    'export function probeTacticTableOf(send: () => Promise<void>) {\n' +
+    "  return { Anon: { kind: 'broker', discharge: send }, Peer: none }\n}\n",
   // Test files are out of scope.
   'src/server/core/ports/probe-port.test.ts':
     'export interface FakeDeps {\n  onTick?: () => void\n}\n',
@@ -213,7 +222,8 @@ export const invariant: RepoInvariant = {
     'src/server: no unread *Witness*/*Custody* return property, no widened comparison against a literal outside ' +
     'its closed union, no optional function/Map/Set/mutable-record member on a *State/*Deps/*Port seam, no ' +
     'optional sealed graph/view/ledger/custody member on a src/server/kernel *Arm/*Input/*Context, no ' +
-    '*Witness*/*Custody*/*Manifest* branch returning one identical expression from every arm',
+    '*Witness*/*Custody*/*Manifest* branch returning one identical expression from every arm, no ' +
+    '*TacticTable*/*BrokerTable*/*DispatchTable* factory whose every entry is a static refusal record',
   check,
   fixtures: {
     clean: CLEAN,
@@ -232,6 +242,10 @@ export const invariant: RepoInvariant = {
       'src/server/verify/run-manifest.ts':
         'export function runManifestOf(live: boolean, a: string, b: string) {\n  if (live) {\n    return a /* live */\n' +
         '  } else {\n    return a\n  }\n}\n',
+      'src/server/verify/probe-tactics.ts':
+        "const none = { kind: 'declined', reason: 'no_host_broker' } as const\n" +
+        'export function probeTacticTableOf(live: boolean) {\n' +
+        "  return { Anon: live ? { kind: 'unavailable' } : none, Peer: none }\n}\n",
     },
   },
 }
