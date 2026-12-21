@@ -11,6 +11,7 @@ import { RunNotFoundError } from '../core/ports/oob-drain.ts'
 import type { ExecActiveJob } from './exec-exchange.ts'
 import type { ExecutionContext } from './execution-contract.ts'
 import {
+  actorHostsRun,
   disposeWorkerSessionClones,
   emitRunLiveness,
   evictCapabilityVault,
@@ -220,7 +221,10 @@ function readRunOrGone(ctx: ExecutionContext, runId: string): Run | 'gone' {
   }
 }
 
-/** Dispatch one run's queued retest workers; called only through `wakeStep` so a fault stays per run. */
+/**
+ * Dispatch one run's queued retest workers; called only through `wakeStep` so a fault stays per run. A completed run's
+ * settled `completed` actor hosts its retests, so a queued retest never resets the actor its siblings are running on.
+ */
 function dispatchPendingRetests(ctx: ExecutionContext, run: Run): void {
   const tenantId = runTenantId(ctx, run)
   if (ctx.runtime.killSwitch.isActive(tenantId)) return
@@ -233,13 +237,7 @@ function dispatchPendingRetests(ctx: ExecutionContext, run: Run): void {
     return
   }
   const existingActor = ctx.actors.get(run.id)
-  if (
-    existingActor &&
-    (existingActor.isDisposed ||
-      existingActor.isTerminal ||
-      existingActor.state === 'stopping' ||
-      existingActor.signal.aborted)
-  ) {
+  if (existingActor && !actorHostsRun(existingActor, run)) {
     if (!existingActor.context.isDisposed) {
       trackMaintenance(
         ctx,
@@ -311,13 +309,7 @@ function driveRunnableRun(
     return
   }
   const existingActor = ctx.actors.get(run.id)
-  if (
-    existingActor &&
-    (existingActor.isDisposed ||
-      existingActor.isTerminal ||
-      existingActor.state === 'stopping' ||
-      existingActor.signal.aborted)
-  ) {
+  if (existingActor && !actorHostsRun(existingActor, run)) {
     if (!existingActor.context.isDisposed) {
       trackMaintenance(
         ctx,
