@@ -240,7 +240,10 @@ function produceObservationalQuotient(
       stamp:
         sentOrder === null || doneOrder === null
           ? { kind: 'unstamped' }
-          : { kind: 'stamped', span: { orderEpochId: epoch, startOrder: sentOrder, endOrder: doneOrder } },
+          : {
+              kind: 'stamped',
+              span: { orderEpochId: epoch, startOrder: sentOrder, endOrder: doneOrder },
+            },
       request: decodeQuotientRequest(ex),
       response: { kind: 'whole', status: ex.status, text: ex.responseBody },
     })

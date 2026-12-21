@@ -111,7 +111,7 @@ export function settleObservationalQuotientRound(
       return fail('causal_spec_malformed', `ledger_duplicate:${arm.exchangeId}`)
     ledger.set(arm.exchangeId, arm)
   }
-  const arms = {} as Record<QuotientArmName, QuotientArm>
+  const arms = new Map<QuotientArmName, QuotientArm>()
   for (const name of ARM_NAMES) {
     const cited = round.arms[name]
     if (cited.kind === 'missing') return fail('causal_spec_malformed', `arm_missing:${name}`)
@@ -119,15 +119,19 @@ export function settleObservationalQuotientRound(
     if (sealed === undefined) return fail('causal_spec_malformed', `arm_uncited:${name}`)
     if (sealed.stamp.kind === 'unstamped')
       return fail('causal_boundary_uncontrolled', `arm_unstamped:${name}`)
-    arms[name] = {
+    arms.set(name, {
       exchangeId: sealed.exchangeId,
       span: sealed.stamp.span,
       request: sealed.request,
       response: sealed.response,
-    }
+    })
   }
   if (planeCanaries(round.plane).some(c => c.kind !== 'host_minted'))
     return fail('causal_boundary_uncontrolled', 'operand_not_host_fresh')
-  const input: ObservationalQuotientInput = { slot: round.slot, arms, plane: round.plane }
+  const input: ObservationalQuotientInput = {
+    slot: round.slot,
+    arms: Object.fromEntries(arms) as Record<QuotientArmName, QuotientArm>,
+    plane: round.plane,
+  }
   return evaluateObservationalQuotientEffect(round.probe, input)
 }

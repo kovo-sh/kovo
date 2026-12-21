@@ -12,7 +12,10 @@ import { readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, describe, it } from 'node:test'
-import type { OrderEpochId, SensorFactEnvelope } from '../src/server/core/ports/kernel-host-ports.ts'
+import type {
+  OrderEpochId,
+  SensorFactEnvelope,
+} from '../src/server/core/ports/kernel-host-ports.ts'
 import {
   settleObservationalQuotientRound,
   type ObservationalQuotientRound,
@@ -87,7 +90,9 @@ function sealedRound(exchanges: readonly PinExchange[], canaries: RoundCanaries)
     }),
     probe: 'f2',
     slot: 'q',
-    arms: Object.fromEntries(NAMES.map(n => [n, { kind: 'observed', arm: ID[n] }])) as Round['arms'],
+    arms: Object.fromEntries(
+      NAMES.map(n => [n, { kind: 'observed', arm: ID[n] }]),
+    ) as Round['arms'],
     plane: { kind: 'http_abba', operandCanaries: { ...canaries } },
   }
 }
@@ -144,7 +149,10 @@ describe('observational_quotient adapter: six-arm host round', () => {
 
   it('order-sensitive search clean twin: host canaries the arms never carry reject (effect freshness)', () => {
     const out = settle(
-      sealedRound(pin.exchanges, { round_1: minted(FRESH.round_1), round_2: minted(FRESH.round_2) }),
+      sealedRound(pin.exchanges, {
+        round_1: minted(FRESH.round_1),
+        round_2: minted(FRESH.round_2),
+      }),
     )
     assert.equal(reason(out), 'operand_not_host_fresh')
   })
@@ -202,7 +210,11 @@ describe('observational_quotient adapter: six-arm host round', () => {
   })
 
   it('operand custody covers every plane: a model-supplied wire canary rejects operand_not_host_fresh', () => {
-    const envelope = { orderEpochId: EPOCH, status: 'complete', records: [] } as unknown as SensorFactEnvelope
+    const envelope = {
+      orderEpochId: EPOCH,
+      status: 'complete',
+      records: [],
+    } as unknown as SensorFactEnvelope
     const wire = edit(x => {
       x.plane = {
         kind: 'db_wire_ast_diff',
