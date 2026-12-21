@@ -128,7 +128,8 @@ test('the real proxy fork.sock routes a FORK preamble only to its host-written f
     },
     { host: '127.0.0.1' },
   )
-  const upstreamPort = upstream.kind === 'tcp' ? upstream.port : assert.fail('tcp listener expected')
+  const upstreamPort =
+    upstream.kind === 'tcp' ? upstream.port : assert.fail('tcp listener expected')
   const script = LAB_PROXY_SCRIPT.replace(
     "const dir='/kovo-proxy'",
     `const dir=${JSON.stringify(dir)}`,

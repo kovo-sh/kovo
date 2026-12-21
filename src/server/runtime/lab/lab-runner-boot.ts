@@ -221,7 +221,9 @@ export function resolveLabServiceResourceLimits(
   const fixedCpus = Math.max(0.25, Math.min(MAX_LAB_CPUS, rawCpus)).toFixed(2)
   const cpus =
     Number.isFinite(rawCpus) && rawCpus > 0
-      ? fixedCpus.endsWith('.00') ? `${fixedCpus.slice(0, -3)}.0` : fixedCpus
+      ? fixedCpus.endsWith('.00')
+        ? `${fixedCpus.slice(0, -3)}.0`
+        : fixedCpus
       : DEFAULT_LAB_CPUS
 
   // Operator ceiling for real multi-service OSS stacks (JVM / worker pools), mirroring KOVO_LAB_MAX_MEMORY_LIMIT.
