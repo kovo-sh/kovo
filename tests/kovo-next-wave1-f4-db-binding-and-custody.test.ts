@@ -102,13 +102,17 @@ describe('lab DB locate: per-database isolation and named failures', () => {
 
   test('(b) zero healthy plants (every candidate skipped) still refuses database_unverified', async () => {
     const p = port(async () => [conn(junk(), 'lab-aux'), conn(junk(), 'lab-aux-2')])
-    const detail = unverifiedDetail(await p.locate([{ owner: 'bob', plaintext: marker }], ctx, signal))
+    const detail = unverifiedDetail(
+      await p.locate([{ owner: 'bob', plaintext: marker }], ctx, signal),
+    )
     assert.match(detail, /^sqlite: .+; sqlite: .+/)
   })
 
   test('(b) zero reachable databases refuses database_unverified, never row_absent', async () => {
     const p = port(async () => [])
-    const detail = unverifiedDetail(await p.locate([{ owner: 'bob', plaintext: marker }], ctx, signal))
+    const detail = unverifiedDetail(
+      await p.locate([{ owner: 'bob', plaintext: marker }], ctx, signal),
+    )
     assert.equal(detail, 'lab_db_none_reachable')
   })
 
@@ -116,7 +120,9 @@ describe('lab DB locate: per-database isolation and named failures', () => {
     const p = port(async () => {
       throw new Error('compose project unreadable')
     })
-    const detail = unverifiedDetail(await p.locate([{ owner: 'bob', plaintext: marker }], ctx, signal))
+    const detail = unverifiedDetail(
+      await p.locate([{ owner: 'bob', plaintext: marker }], ctx, signal),
+    )
     assert.equal(detail, 'lab_db_discovery_failed: compose project unreadable')
   })
 
@@ -131,14 +137,20 @@ describe('lab DB locate: per-database isolation and named failures', () => {
     )
     assert.equal(cap.capture.kind, 'complete', JSON.stringify(cap.capture))
     broken.now = true
-    const detail = unverifiedDetail(await p.locate([{ owner: 'bob', plaintext: marker }], ctx, signal))
+    const detail = unverifiedDetail(
+      await p.locate([{ owner: 'bob', plaintext: marker }], ctx, signal),
+    )
     assert.match(detail, /^lab_db_locate_failed: .*engine exec failed: container gone/)
   })
 })
 
 describe('explore persona_reserved_for_prove refusal', () => {
   const ORIGIN = 'http://127.0.0.1:1'
-  const grantPersona = (id: string, custody: PersonaCustodyPolicy, roleLabel: string): ResolvedPersona => ({
+  const grantPersona = (
+    id: string,
+    custody: PersonaCustodyPolicy,
+    roleLabel: string,
+  ): ResolvedPersona => ({
     id,
     handle: id,
     roleLabel,
@@ -172,7 +184,11 @@ describe('explore persona_reserved_for_prove refusal', () => {
       runId: `wave1-f4-${++seq}`,
       targetOrigin: ORIGIN,
       personas,
-      send: async () => ({ status: 200, headers: { 'content-type': 'application/json' }, body: '{}' }),
+      send: async () => ({
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+        body: '{}',
+      }),
     })
     const out = await host.runExploreScript({
       timeoutMs: 4_000,
@@ -187,7 +203,10 @@ describe('explore persona_reserved_for_prove refusal', () => {
   const assertClear = (r: { sendable: string[]; code: string; message: string }) => {
     assert.equal(r.code, 'persona_reserved_for_prove', r.message)
     assert.doesNotMatch(r.message, /shared_any/)
-    assert.match(r.message, /"admin" is a prove-only persona \(exploreSendable: false\), reserved for proof rounds/)
+    assert.match(
+      r.message,
+      /"admin" is a prove-only persona \(exploreSendable: false\), reserved for proof rounds/,
+    )
     assert.deepEqual([...r.sendable].sort(), ['anonymous', 'lead', 'member_a', 'member_b'])
     assert.ok(
       r.message.includes(`use a sendable explore persona: ${[...r.sendable].sort().join(', ')}`),

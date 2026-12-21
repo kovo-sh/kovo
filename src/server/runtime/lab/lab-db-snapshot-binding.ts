@@ -117,7 +117,9 @@ export function bindLabDbSnapshotPort(args: LabDbSnapshotBindingArgs): DbSnapsho
         return all(`lab_db_discovery_failed: ${errText(err)}`)
       }
       if (resolved.plants.length === 0)
-        return all(resolved.skipped.length > 0 ? resolved.skipped.join('; ') : 'lab_db_none_reachable')
+        return all(
+          resolved.skipped.length > 0 ? resolved.skipped.join('; ') : 'lab_db_none_reachable',
+        )
       try {
         // A canary no verified database holds stays `row_absent` of those databases: an unverified auxiliary candidate
         // never relabels a verified database's answer (the skipped candidates are named on `capture` refusals).
