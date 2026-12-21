@@ -2,7 +2,7 @@
  * DJ-DB-OWNERSHIP-PLANE S2: the live scope of a DB bracket and the helpers the write bracket (`prove-db-row-bracket.ts`)
  * and the read bracket (`prove-db-read-bracket.ts`) share (`layer: verify`).
  *   - `roundLabPersonasOf`: EVERY authenticated round persona (owners, actors and outsiders alike, tenant-less ones
- *     included) projected into the lab's `LabPlantPersona`, so each capture resolves the owner plane live
+ *     included) projected into the lab's `LabPlantPersona` with its host-attested identity values, so each capture resolves the owner plane live
  *     (`resolveLiveRowOwnership`) instead of trusting bundle-time anchors;
  *   - `plantedTargetsOf`: every host-planted row of every persona with a tenant, its sole claimant as owner;
  *   - `locatedTargetsOf`: the round's host canaries (each persona's planted markers and the round's own `victimCanary`
@@ -31,9 +31,11 @@ import type {
   DbSnapshotOwnershipContext,
   DbSnapshotReadOutcome,
 } from '../../runtime/lab/db-row-snapshot.ts'
+import { proberIdentityPortOf } from '../fact-log-prober-identity.ts'
 import { canonicalPersonaId } from './persona-aliases.ts'
 import type { LabPlantPersona } from '../../runtime/lab/lab-db-plant-startup.ts'
 import { priorRunPersonasOf, type ProveHostCore } from './prove-host-core.ts'
+import { evidenceFactLog } from './prove-host-ports.ts'
 import { roundFactExchanges } from './prove-fact-exchange-views.ts'
 import { roundHostOrder } from './prove-host-order.ts'
 import type { PreProbeHop } from './prove-pre-probe-arms.ts'
@@ -89,10 +91,25 @@ export const plantedPersonasOf = (core: ProveHostCore) =>
       : [],
   )
 
-/** Every authenticated round persona as a lab persona: its handle is its own live identity value (module doc). */
+/**
+ * Every authenticated round persona as a lab persona. Its identities are its handle plus the exact values the host
+ * attested for it on the run fact log's prober identity port (vault login identifier, credential `sub`;
+ * `fact-log-prober-identity.ts`), so a DB that keys principals by email or subject resolves the party live instead of
+ * leaving it `unresolvedParties` (an unbound port contributes nothing: the handle alone, fail closed downstream).
+ */
 export function roundLabPersonasOf(core: ProveHostCore): LabPlantPersona[] {
+  const port = proberIdentityPortOf(evidenceFactLog(core.evidence))
+  const attested = (id: string): readonly string[] =>
+    port.kind === 'bound'
+      ? [
+          ...(port.identitiesByPersona.get(id) ?? []),
+          ...(port.identitiesByPersona.get(canonicalPersonaId(id)) ?? []),
+        ]
+      : []
   return [...core.personaMap.values()].flatMap(p =>
-    p.authenticated ? [{ handle: p.id, tenant: p.tenant, identities: [p.id] }] : [],
+    p.authenticated
+      ? [{ handle: p.id, tenant: p.tenant, identities: [...new Set([p.id, ...attested(p.id)])] }]
+      : [],
   )
 }
 
