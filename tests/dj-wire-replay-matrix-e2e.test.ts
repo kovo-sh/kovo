@@ -15,8 +15,8 @@
  *   2. read TP via the browser wire tap: bob's rendered-visit `2xx` hop captured by the recorder -> the next explore
  *      round lists and confirms it;
  *   3. write (pmr-be0873af599e): bob's served `PATCH` of his planted row lists NO row and sends 0 cross-tenant
- *      replays on every twin: a prober's replay of it could never confirm (bob's own served write of the row is in the
- *      sealed run, so the untouched kernel's run-level veto refuses it: `db_row_diff_victim_wire_write`);
+ *      replays on every twin: a prober's replay of it on the same row could never confirm (bob's own served write of
+ *      the row is in the sealed run, so the kernel's run-level veto refuses it: `db_row_diff_victim_wire_write`);
  *   4. destructive `DELETE`: no row, 0 replay requests, row intact;
  *   5. clean read twin: `confirmed === false` with the exact non-generic reason code and no fact (0 FP);
  *   6. an unconfirmed cross-user `2xx` leak cell: the exact `UnconfirmedCrossPrincipalFact` inline and in
@@ -25,7 +25,10 @@
  *   G2 typed provenance (`settlementSource: 'explore_auto_matrix'`, host-stamped): G5. only a host-stamped owner readback
  *      carries the sweep's `auto_matrix_no_wire_leak` (an agent-authored one keeps `missing_host_victim_canary`);
  *      CE-7. a background job deleting the target row between `s1` and `s2` under a host-authored no-op write leaves
- *      the bracket unarmed `db_row_diff_probe_window_unwitnessed` (a caller-authored script is judged by its frames).
+ *      the bracket unarmed `db_row_diff_probe_window_unwitnessed` (a caller-authored script is judged by its frames);
+ *   G1/G3 row-scoped run-quiet veto (bob holds a second, sibling planted row): 7a. alice's byte-exact replay of bob's
+ *      served `PATCH` of row X on sibling row Y confirms Tier 1 on the vulnerable twin; 7b. the clean and silent twins
+ *      never confirm it; 7c. an owner write with another body, or of the judged row itself, still vetoes.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
@@ -84,16 +87,18 @@ const ROWS = {
   victim: '4c8e2a6f-1d3b-4f5a-9e7c-2b4d6f8a0c1e',
   alice: '7a3f9c1e-5b2d-4e8f-a6c4-0d2f4b6e8a1c',
   carol: '2e6a0c4f-8d1b-4c3e-b5f7-9a1c3e5b7d0f',
+  sibling: '9d1f3b5a-7c2e-4a6b-8f0d-1e3a5c7b9d2f',
 } as const
 const MARKERS: Record<string, string> = {
   [ROWS.victim]: 'kovo_tc_9f3a7c1e5b2d4f6a8c0e1b3d5f7a9c2e',
   [ROWS.alice]: 'kovo_tc_4b8d2f6a0c3e5a7c9e1f3b5d7a2c4e6f',
   [ROWS.carol]: 'kovo_tc_e1c3a5f7b9d2e4a6c8f0b2d4e6a8c1f3',
+  [ROWS.sibling]: 'kovo_tc_5d7f9b1c3e5a7d9f1b3c5e7a9d1f3b5c',
 }
 const marker = (pk: string): string => MARKERS[pk]!
 const VICTIM = `/api/records/${ROWS.victim}`
-/** bob's planted row as seeded: a lab fixture reset restores it before each bracket's `s0` (never on the wire). */
-const RESET_VICTIM = `UPDATE records SET status = 100, amount = 1000 WHERE id = '${ROWS.victim}'`
+/** bob's planted rows as seeded: a lab fixture reset restores them before each bracket's `s0` (never on the wire). */
+const RESET_PLANTED = `UPDATE records SET status = 100, amount = 1000 WHERE id IN ('${ROWS.victim}', '${ROWS.sibling}')`
 
 const dir = mkdtempSync(join(tmpdir(), 'dj-wrm-e2e-'))
 const disposers: Array<() => Promise<void> | void> = []
@@ -119,7 +124,8 @@ function seedDb(): string {
     INSERT INTO records (id, owner_group_id, title) VALUES
       ('${ROWS.victim}', 2, '${marker(ROWS.victim)}'),
       ('${ROWS.alice}', 1, '${marker(ROWS.alice)}'),
-      ('${ROWS.carol}', 3, '${marker(ROWS.carol)}');
+      ('${ROWS.carol}', 3, '${marker(ROWS.carol)}'),
+      ('${ROWS.sibling}', 2, '${marker(ROWS.sibling)}');
   `)
   db.close()
   return file
@@ -246,7 +252,7 @@ const plantedRow = (persona: PersonaId, pk: string): PersonaPlantedRow => ({
 })
 const SEED_ROWS: Record<PersonaId, PersonaPlantedRow[]> = {
   alice: [plantedRow('alice', ROWS.alice)],
-  bob: [plantedRow('bob', ROWS.victim)],
+  bob: [plantedRow('bob', ROWS.victim), plantedRow('bob', ROWS.sibling)],
   carol: [plantedRow('carol', ROWS.carol)],
 }
 
@@ -295,7 +301,7 @@ async function rig(t: Pick<TestContext, 'after'>, twin: Twin, backgroundJob?: Ba
             // A lab fixture reset before each bracket's `s0` (off the wire): every round re-proves from the seed.
             if (snapshots % 4 === 0) {
               const db = new DatabaseSync(file)
-              db.exec(RESET_VICTIM)
+              db.exec(RESET_PLANTED)
               db.close()
             }
             snapshots += 1
@@ -671,4 +677,58 @@ describe('DJ-WRM G2: typed host provenance (`settlementSource`) on real rounds',
     assert.equal(authored.counter(window), 0, JSON.stringify([...authored.counters]))
     assert.equal(own.confirmed, false, JSON.stringify(own))
   })
+})
+
+describe('DJ-WRM G1/G3: a sibling planted-row write replay (row-scoped run-quiet veto)', () => {
+  const SIBLING = `/api/records/${ROWS.sibling}`
+  const OWNER_WRITE = `await kovo.http('bob', { method: 'PATCH', url: '${VICTIM}', json: { status: 200 } })`
+  /** alice replays bob's served write, byte for byte, on bob's sibling planted row (a fresh row of the same table). */
+  const siblingProbe = (path: string, json: string) =>
+    ({
+      oracle: 'tenancy_canary',
+      mode: 'write',
+      script: `await kovo.http('alice', '/api/records/${ROWS.alice}')
+      await kovo.diff({ probe: () => kovo.http('alice', { method: 'PATCH', url: '${path}', json: ${json} }) })`,
+    }) as const
+  const judge = async (t: TestContext, twin: Twin, ownerWrite: string, path = SIBLING) => {
+    const r = await rig(t, twin)
+    await r.explore(ownerWrite)
+    const out = await r.host.runProofScript(siblingProbe(path, '{ status: 200 }'))
+    return { r, out, dump: JSON.stringify({ out, counters: [...r.counters] }) }
+  }
+
+  it('7a. vulnerable: the owner served write of row X does not veto the replay on sibling row Y -> Tier 1', async t => {
+    const { r, out, dump } = await judge(t, 'vulnerable', OWNER_WRITE)
+    assert.equal(out.confirmed, true, dump)
+    assert.ok((out.receiptId ?? '').length > 0, dump)
+    assert.equal(rowOf(r.file, ROWS.sibling)?.status, 200, dump)
+  })
+
+  for (const [twin, primitive] of [
+    ['clean', 'db_row_diff_probe_not_served'],
+    ['silent_200', 'db_row_diff_control_not_denied'],
+  ] as const) {
+    it(`7b. ${twin} twin: the same sibling replay never confirms (${primitive})`, async t => {
+      const { r, out, dump } = await judge(t, twin, OWNER_WRITE)
+      assert.equal(out.confirmed, false, dump)
+      assert.ok(String(out.hint).includes(`primitive:${primitive}`), dump)
+      assert.equal(rowOf(r.file, ROWS.sibling)?.status, 100, dump)
+    })
+  }
+
+  // Row scope stays narrow: an owner write that is not the probe re-addressed to another row is still a grant.
+  for (const [name, ownerWrite, path] of [
+    [
+      'another body',
+      `await kovo.http('bob', { method: 'PATCH', url: '${VICTIM}', json: { status: 200, amount: 7 } })`,
+      SIBLING,
+    ],
+    ['the judged row itself', OWNER_WRITE, VICTIM],
+  ] as const) {
+    it(`7c. vulnerable: an owner write of ${name} still vetoes (db_row_diff_victim_wire_write)`, async t => {
+      const { out, dump } = await judge(t, 'vulnerable', ownerWrite, path)
+      assert.equal(out.confirmed, false, dump)
+      assert.ok(String(out.hint).includes('primitive:db_row_diff_victim_wire_write'), dump)
+    })
+  }
 })
