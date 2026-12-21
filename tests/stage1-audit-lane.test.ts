@@ -69,7 +69,7 @@ const readIndex = (dir: string): StructuralIndexRow[] =>
     .map(l => JSON.parse(l) as StructuralIndexRow)
 
 describe('stage-1 structural index', () => {
-  it('the live seam seeds route / spec / schema rows from the one walk; black-box seeds nothing', () => {
+  it('the live seam seeds route / spec / schema rows from the one walk; black-box seeds nothing', async () => {
     const counters: Record<string, number> = {}
     const surface = createSeamSurface({
       repoRoot: writeRepo(),
@@ -79,7 +79,7 @@ describe('stage-1 structural index', () => {
       bump: (name, delta = 1) => void (counters[name] = (counters[name] ?? 0) + delta),
     })
     const shared = tmp('kovo-stage1-shared-')
-    surface.seedSharedPlane(shared)
+    await surface.seedSharedPlane(shared, new AbortController().signal)
     const rows = readIndex(shared)
     const routes = rows.filter(r => r.kind === 'route')
     assert.deepEqual(
@@ -118,7 +118,7 @@ describe('stage-1 structural index', () => {
       listTemplates: () => [],
       rolePairs: () => [],
       bump: () => {},
-    }).seedSharedPlane(blackShared)
+    }).seedSharedPlane(blackShared, new AbortController().signal)
     assert.equal(existsSync(join(blackShared, STRUCTURAL_INDEX_DOC)), false)
   })
 
