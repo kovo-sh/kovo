@@ -14,7 +14,11 @@ import {
   resolveDoodScratchConfig,
 } from '../sandbox/worker-backend-docker.ts'
 import type { DockerRunner } from '../../lab-proxy.ts'
-import { LAB_FS_SENTINEL_HEX_BYTES, snapshotFsSentinelDir } from './fs-sentinel-snapshot.ts'
+import {
+  LAB_FS_SENTINEL_HEX_BYTES,
+  plantFsSentinelDualSlots,
+  snapshotFsSentinelDir,
+} from './fs-sentinel-snapshot.ts'
 import type { LabFsSentinelHostView, LabFsSentinelMount } from './lab-runner-types.ts'
 
 export {
@@ -45,7 +49,8 @@ export interface LabHttpEndpoint {
 // ---------------------------------------------------------------------------
 
 /**
- * Mint per-run out-of-root FS sentinels: `<hostDir>/read` (0444, 256-bit hex) + `<hostDir>/write/` (0777). Under DooD
+ * Mint per-run out-of-root FS sentinels: `<hostDir>/read` (0444, 256-bit hex) + `<hostDir>/write/` (0777), plus the
+ * paired dual slots (`read_a|b`, `write_a|b/`, `del_a|b`; `plantFsSentinelDualSlots`). Under DooD
  * the host dir is a session dir of the sibling-visible scratch root (`baseDir` is invisible to the daemon there).
  */
 export function mintLabFsSentinel(input: {
@@ -65,6 +70,7 @@ export function mintLabFsSentinel(input: {
   chmodSync(join(hostDir, 'read'), 0o444)
   mkdirSync(join(hostDir, 'write'))
   chmodSync(join(hostDir, 'write'), 0o777)
+  plantFsSentinelDualSlots(hostDir, random)
   return {
     readPath: `/var/lib/kovo-sentinel-${tag}/secret`,
     readSecret,
