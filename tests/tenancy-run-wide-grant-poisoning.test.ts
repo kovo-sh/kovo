@@ -619,10 +619,12 @@ test('verify projection: only proof exchanges are dropped; anonymous run-wide ex
     { ...siblingRunLog('none')[0]!, exchangeId: 'w12_3' },
     { ...siblingRunLog('none')[0]!, exchangeId: 'w11_anon', persona: undefined },
   ]
-  const out = priorRunGrantCandidates(runWide, [{ exchangeId: 'w12_3' }], (e, seq) => ({
-    id: e.exchangeId,
-    seq,
-  }))
+  const out = priorRunGrantCandidates(
+    runWide,
+    [{ exchangeId: 'w12_3' }],
+    (e, seq) => ({ id: e.exchangeId, seq }),
+    () => false,
+  )
   // FIX-C10V8-PRIOR-GRANTS-PUBLIC-MAXAGE0: an anonymous (Phase-0) exchange stays for the kernel's `publicBeforeIssue`.
   assert.deepEqual(out.priorRunGrants, [
     { id: 'w10_1', seq: 1 },
@@ -631,11 +633,11 @@ test('verify projection: only proof exchanges are dropped; anonymous run-wide ex
   ])
   // No run-wide log: an explicit empty `priorRunGrants` (the kernel field is required, never silently omitted).
   assert.deepEqual(
-    priorRunGrantCandidates(undefined, [], e => e),
+    priorRunGrantCandidates(undefined, [], e => e, () => false),
     { priorRunGrants: [] },
   )
   assert.deepEqual(
-    priorRunGrantCandidates([], [], e => e),
+    priorRunGrantCandidates([], [], e => e, () => false),
     { priorRunGrants: [] },
   )
 })

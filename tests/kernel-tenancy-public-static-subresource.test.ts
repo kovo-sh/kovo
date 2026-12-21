@@ -225,12 +225,29 @@ describe('priorRunGrantCandidates: anonymous Phase-0 exchanges reach the kernel'
       ],
       [{ exchangeId: 'round' }],
       (r, seq) => ({ id: r.exchangeId, persona: r.persona ?? null, seq }),
+      () => false,
     )
     assert.deepEqual(out.priorRunGrants, [
       { id: 'p0_root', persona: null, seq: 1 },
       { id: 'p0_blank', persona: null, seq: 2 },
       { id: 'w2_1', persona: 'owner_b', seq: 3 },
     ])
+  })
+
+  it('DJBLH W0-B: a persona-less write whose emitted token the proof carries stays (token-linked closure)', () => {
+    const replay = { ...recorded('r1_anon_replay', undefined, '/docs/1', page), method: 'PUT' }
+    const asked: string[] = []
+    const out = priorRunGrantCandidates(
+      [recorded('w2_1', 'owner_b', '/dashboard', page), replay],
+      [],
+      (r, seq) => ({ id: r.exchangeId, seq }),
+      r => (asked.push(r.exchangeId), r.exchangeId === 'r1_anon_replay'),
+    )
+    assert.deepEqual(out.priorRunGrants, [
+      { id: 'w2_1', seq: 1 },
+      { id: 'r1_anon_replay', seq: 2 },
+    ])
+    assert.deepEqual(asked, ['r1_anon_replay'], 'only a hop the projection would drop is asked')
   })
 
   it('an anonymous `GET /` before every issuer makes the chunk public; dropping it (old behavior) rejects', () => {
@@ -245,6 +262,7 @@ describe('priorRunGrantCandidates: anonymous Phase-0 exchanges reach the kernel'
       [recorded('p0_root', undefined, '/', page)],
       [],
       toKernel,
+      () => false,
     )
     assert.equal(priorRunGrants.length, 1)
     assert.equal(priorRunGrants[0]!.actorPersona, null)

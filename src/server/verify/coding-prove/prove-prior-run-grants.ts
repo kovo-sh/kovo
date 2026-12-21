@@ -44,6 +44,7 @@ import { recordedExchangeOfFact } from './support/host-tenancy-helpers.ts'
 import { isWireAttestedGraphqlRead } from './graphql-read-wire-attestation.ts'
 import type { RecordedRequestExchange } from '../../core/ports/recorded-exchange.ts'
 import { priorRunGrantCandidates } from '../inline/live-tenancy-prior-grants.ts'
+import { tokenLinkToRound } from './prove-prior-token-links.ts'
 import { queryPairsOf, queryRecordOf } from './prove-exchange-views.ts'
 import { preRoundHostOrder, type HostOrderFields } from './prove-host-order.ts'
 import { originDispatchLedgerOf } from './prove-origin-dispatch-ledger.ts'
@@ -89,6 +90,8 @@ export const PRIOR_RUN_GRANTS_RUN_AXIS_STAMPED = 'ep_probe_iso.prior_run_grants.
 export const PRIOR_RUN_GRANTS_CUSTODY_READ = 'ep_probe_iso.prior_run_grants.custody_snapshot_read'
 export const PRIOR_RUN_GRANTS_CUSTODY_UNRECORDED =
   'ep_probe_iso.prior_run_grants.custody_snapshot_unrecorded'
+/** DJBLH W0-B: persona-less run writes kept because a token they emitted reappears in the settling round. */
+const PRIOR_RUN_GRANTS_TOKEN_LINKED = 'coding_prove.prior_run.token_linked'
 
 /** The run-log fact of a round exchange, `undefined` when absent or disagreeing on method / origin / path (forged id). */
 function matchedFact(
@@ -298,13 +301,24 @@ export function provePriorRunGrants(
   if (!factLog) return { priorRunGrants: [] }
   // Run-wide (every sibling worker and every earlier round of this proof): only the settling round's own ids drop.
   const recorded = factLog.orderedExchanges().map(f => projectKernelExchange(f).recorded)
-  const custody = { read: 0, unrecorded: 0 }
-  const out = priorRunGrantCandidates(recorded, round, (ex, seq) => {
+  const custody = { read: 0, unrecorded: 0, tokenLinked: 0 }
+  // DJBLH W0-B: a persona-less write whose emitted wire token the settling round carries stays a candidate.
+  const linksToRound = tokenLinkToRound(() =>
+    round.flatMap(ex => factLog.getExchange(ex.exchangeId) ?? []),
+  )
+  const tokenLinked = (ex: RecordedRequestExchange): boolean => {
+    const fact = factLog.getExchange(ex.exchangeId)
+    const linked = fact !== undefined && linksToRound(fact)
+    if (linked) custody.tokenLinked += 1
+    return linked
+  }
+  const toGrant = (ex: RecordedRequestExchange, seq: number): TenancyCanaryExchange => {
     const fact = factLog.getExchange(ex.exchangeId)
     const held = fact ? factCredentialCustodyOf(fact) : UNRECORDED_CUSTODY
     if (ex.persona) custody[held.kind === 'recorded' ? 'read' : 'unrecorded'] += 1
     return toPriorRunGrant(ex, seq, dir, factLog, held)
-  })
+  }
+  const out = priorRunGrantCandidates(recorded, round, toGrant, tokenLinked)
   const grants = out.priorRunGrants
   const stamped = grants.filter(g => g.factLogSeq !== undefined).length
   const projected = grants.filter(g => g.wireAuthCustody?.kind === 'projected').length
@@ -314,6 +328,7 @@ export function provePriorRunGrants(
     [PRIOR_RUN_GRANTS_CUSTODY_READ, custody.read],
     [PRIOR_RUN_GRANTS_CUSTODY_UNRECORDED, custody.unrecorded],
     [PRIOR_RUN_WIRE_AUTH_PROJECTED, projected],
+    [PRIOR_RUN_GRANTS_TOKEN_LINKED, custody.tokenLinked],
   ] as const)
     if (n > 0) dir.onCounter(name, n)
   return out
