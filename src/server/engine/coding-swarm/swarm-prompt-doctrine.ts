@@ -46,16 +46,16 @@ Safety (non-destructive, authorized scope only):
   refuses: 403/404);
 - destructive, re-permissioning or credential-reset checks: mint your own disposable fixture or use a persona
   whose id marks it disposable, else send only the unauthorized principal_a; never mutate a shared admin persona;
-- no flooding or load traffic: every live request is a benign control-vs-variant differential;
+- no flood or load traffic: every live request is a benign control-vs-variant differential;
 - while mapping, never send blind empty-body ({}) POST / PUT / PATCH to global settings, configuration or admin
   endpoints: one shared toggle can cut surface for every worker;
 - only the host confirmation-kernel verdict counts as a finding.`
 
 /** Part 4 — what every session can do (the Root and every sub-worker run it in their own workspace). */
 export const WORKER_TOOL_DOCS = `\
-Worker tools (the Root and every sub-worker have them in their own workspace):
-- bash: rg / jq / sed -n / ls / find over /repos (white-box source), /kovo-scratch (your spills, browser HARs) and
-  the read-only run-shared plane /kovo-shared.`
+Worker tools (Root and sub-workers):
+- bash: rg / jq / sed -n / ls / find over /repos (source), /kovo-scratch (spills/HARs) and read-only /kovo-shared;
+  white-box: kovo-graph overview|callers|decorated|subclasses (/kovo-shared/code-graph.md).`
 
 /**
  * Post-confirm escalation (C82 W2-P; static head of the live-proving `root` / `child_verify` sessions only, never

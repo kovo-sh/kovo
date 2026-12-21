@@ -79,16 +79,17 @@ function focusReportLines(focus: RootBriefFacts['focusReport']): string[] {
   ]
 }
 
-/** The shared-plane pointers the Root slices into disjoint worker areas (white-box adds the repo topology docs). */
+/** The shared-plane pointers the Root slices into disjoint worker areas (white-box adds repo topology + code graph). */
 function planePointersLine(mode: TargetMode): string {
   const docs =
     mode.kind === 'blackbox'
       ? ''
       : '/kovo-shared/repo-tree.md, /kovo-shared/repo-files.txt, ' +
-        `/kovo-shared/${STRUCTURAL_INDEX_DOC}, `
+        `/kovo-shared/${STRUCTURAL_INDEX_DOC}, /kovo-shared/code-graph.md (kovo-graph ` +
+        'overview|callers|decorated|subclasses), '
   return (
     `Shared plane pointers: ${docs}/kovo-shared/observed-surface.jsonl — hand each worker its slice ` +
-    '(paths / route families) in its brief so it reads them itself instead of you reading them turn by turn.'
+    '(paths / route families) in its brief to read itself, not you turn by turn.'
   )
 }
 
