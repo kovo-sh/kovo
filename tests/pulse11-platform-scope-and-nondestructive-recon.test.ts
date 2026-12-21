@@ -29,6 +29,7 @@ import { authorizeStateChange } from '../src/server/boundary/transport/approval-
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { BrokerHttpRequest, Grant } from '../src/server/boundary/transport/broker.ts'
 import {
+  type ReconIsolatedAlternative,
   sharedReconDestructiveRefused,
   STATE_CHANGE_APPROVED,
   tier3ApprovalRequired,
@@ -36,6 +37,7 @@ import {
 import { declaredGridRoleOf } from '../src/server/core/auth/declared-grid-role.ts'
 import type { HopCustody } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { projectV9Principals } from '../src/server/engine/live-bootstrap.ts'
+import { reconIsolatedAlternativeOf } from '../src/server/engine/live-seam-helpers.ts'
 import { toBrokerRequest } from '../src/server/engine/live-egress.ts'
 import { loadPersonaBundleFile } from '../src/server/runtime/lab/persona-bundle.ts'
 import {
@@ -201,7 +203,7 @@ describe('local-lab shared explore/recon hops never destroy seeded world state',
         })
         if (verdict.approved) return STATE_CHANGE_APPROVED
         return verdict.refusal
-          ? sharedReconDestructiveRefused(method, pathAndQuery, verdict.refusal)
+          ? sharedReconDestructiveRefused(method, pathAndQuery, verdict.refusal, 'prove_or_fork')
           : tier3ApprovalRequired(o, method, pathAndQuery, context)
       },
     }
@@ -268,6 +270,48 @@ describe('local-lab shared explore/recon hops never destroy seeded world state',
     assert.equal(refused.refusal?.eligibilityCode, 'structural_mutation')
     assert.deepEqual(decide('isolated_prove'), { approved: true, via: 'local_lab' })
     assert.deepEqual(decide(undefined), { approved: true, via: 'local_lab' })
+  })
+
+  it('recommends kovo.fork() only when the run binds a lab fork universe (prove_or_fork vs prove_only)', () => {
+    const verdict = authorizeStateChange({
+      origin: LAB_ORIGIN,
+      method: 'DELETE',
+      pathAndQuery: '/api/entries/7',
+      context: { hopCustody: 'shared_explore' },
+      localLabAutoApproval: true,
+    })
+    assert.ok(verdict.refusal)
+    const refusal = verdict.refusal
+    const messageOf = (alternative: ReconIsolatedAlternative): string => {
+      const decision = sharedReconDestructiveRefused(
+        'delete',
+        '/api/entries/7',
+        refusal,
+        alternative,
+      )
+      assert.equal(decision.kind, 'denied')
+      assert.equal(decision.reason, 'shared_recon_destructive_refused')
+      return decision.message
+    }
+    const forkable = messageOf('prove_or_fork')
+    assert.match(forkable, /DELETE \/api\/entries\/7 is structural_mutation/)
+    assert.match(
+      forkable,
+      /`kovo-run --prove` round or a `kovo\.fork\(\)` probe fork so the seeded world/,
+    )
+    const unforkable = messageOf('prove_only')
+    assert.match(
+      unforkable,
+      /Re-send it inside an isolated `kovo-run --prove` round so the seeded world state/,
+    )
+    assert.doesNotMatch(unforkable, /fork/)
+
+    const fork = async () => ({ kind: 'unavailable' as const, reason: 'engine_unforkable' })
+    assert.equal(reconIsolatedAlternativeOf({ kind: 'bound', port: { fork } }), 'prove_or_fork')
+    assert.equal(
+      reconIsolatedAlternativeOf({ kind: 'unavailable', reason: 'run_no_lab_runner' }),
+      'prove_only',
+    )
   })
 
   it('live egress forwards the host-stamped hop custody onto the broker request', () => {

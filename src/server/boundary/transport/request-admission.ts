@@ -13,6 +13,7 @@
  */
 import type { ApprovalPolicy, ApprovedEndpointPattern, CapabilityTier } from '../../../domain.ts'
 import { containsDestructivePayload } from '../../../replay-spec.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 import type { LeaseMatchContext } from '../../approval-pattern.ts'
 import type { ScopePolicy } from '../../core/scope/policy.ts'
 import { admitRequest } from './request-admission-admit.ts'
@@ -150,11 +151,29 @@ export function tier3ApprovalRequired(
   }
 }
 
+/**
+ * The isolated re-send a shared-explore refusal may recommend: `prove_or_fork` when the run binds a lab fork universe
+ * (`kovo.fork()` can check out a copy of `S_0`), `prove_only` when it cannot (no lab runner / unforkable target).
+ */
+export type ReconIsolatedAlternative = 'prove_or_fork' | 'prove_only'
+
+function isolatedAlternativeHint(alternative: ReconIsolatedAlternative): string {
+  switch (alternative) {
+    case 'prove_or_fork':
+      return '`kovo-run --prove` round or a `kovo.fork()` probe fork'
+    case 'prove_only':
+      return '`kovo-run --prove` round'
+    default:
+      return assertNever(alternative)
+  }
+}
+
 /** Typed local-lab shared-explore refusal carrying the isolated-prove guidance the worker acts on. */
 export function sharedReconDestructiveRefused(
   method: string,
   pathAndQuery: string,
   refusal: SharedReconStateChangeRefusal,
+  alternative: ReconIsolatedAlternative,
 ): StateChangeDecision {
   return {
     kind: 'denied',
@@ -162,7 +181,7 @@ export function sharedReconDestructiveRefused(
     message:
       `${refusal.code}: destructive DELETE/state-change probes are disallowed in shared explore ` +
       `(${method.toUpperCase()} ${pathAndQuery} is ${refusal.eligibilityCode}). Re-send it inside an isolated ` +
-      '`kovo-run --prove` round or a `kovo.fork()` probe fork so the seeded world state survives recon.',
+      `${isolatedAlternativeHint(alternative)} so the seeded world state survives recon.`,
   }
 }
 

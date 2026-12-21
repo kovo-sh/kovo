@@ -71,7 +71,7 @@ function labGrant(t: { after(fn: () => void): void }) {
     signal: new AbortController().signal,
     permitted: () => true,
   } as unknown as LiveRunGraph
-  const grant = buildV9Grant(host, storage.run(runId), worker.id, new Map(), [])
+  const grant = buildV9Grant(host, storage.run(runId), worker.id, new Map(), [], 'prove_or_fork')
   assert.ok(grant.isStateChangeApproved)
   return { approve: grant.isStateChangeApproved, storage, runId }
 }

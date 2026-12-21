@@ -49,6 +49,7 @@ import { sendThroughHostBreaker } from '../boundary/transport/origin-budget-brea
 import {
   createV9CoverageLedger,
   markV9InvestigationPhase,
+  reconIsolatedAlternativeOf,
   seedV9BreakerFromTransportDeadOrigins,
   v9TransportDeadOrigins,
 } from '../engine/live-seam-helpers.ts'
@@ -346,7 +347,21 @@ export function openRunSession(
   const { personas, secrets, disposeClones } = bootstrapSessionPersonas(graph, run, assignment.id)
   const { principals, scopePolicy } = projectV9Principals(personas)
   trace.count('seam.session.personas', principals.length)
-  const grant = buildV9Grant(graph, run, assignment.id, personas, secrets)
+  const primaryOrigin = approvedOrigins[0] ?? primaryAsset?.origin ?? 'http://127.0.0.1'
+  // `kovo.fork`: the run's booted / adopted lab, else (`--local-lab --origin`) the attached stack itself.
+  const forkScope = labRunAttachScope(
+    labRunner?.oobPeerTopologyFor(run.id) !== undefined,
+    primaryOrigin,
+  )
+  const forkUniverse = runForkUniverseBinding(labRunner, run.id, forkScope)
+  const grant = buildV9Grant(
+    graph,
+    run,
+    assignment.id,
+    personas,
+    secrets,
+    reconIsolatedAlternativeOf(forkUniverse),
+  )
   // Phase-0 `transport_dead` origins only: they pre-trip the breaker and drive the `$0` preflight; 401 / 403 roots stay live.
   const priorQuarantine: readonly V9PriorQuarantine[] = graph.priorQuarantine(run)
   seedV9BreakerFromTransportDeadOrigins(
@@ -420,15 +435,8 @@ export function openRunSession(
     repoDir,
     deadlineMs,
   })
-  const primaryOrigin = approvedOrigins[0] ?? primaryAsset?.origin ?? 'http://127.0.0.1'
   // Lab DB discovery + introspection prewarm for the run's lifetime (overlaps the prove scripts); aborted on close.
   const dbPrewarm = new AbortController()
-  // `kovo.fork`: the run's booted / adopted lab, else (`--local-lab --origin`) the attached stack itself.
-  const forkScope = labRunAttachScope(
-    labRunner?.oobPeerTopologyFor(run.id) !== undefined,
-    primaryOrigin,
-  )
-  const forkUniverse = runForkUniverseBinding(labRunner, run.id, forkScope)
   const dbSnapshot = runDbSnapshotBinding(
     labRunner?.oobPeerTopologyFor(run.id),
     run.id,

@@ -169,7 +169,9 @@ export function grantStateChangeApprover(
     }
     if (verdict.approved) return STATE_CHANGE_APPROVED
     // A local-lab shared explore/recon hop's destructive write is a typed refusal, never an approval prompt.
-    if (verdict.refusal) return sharedReconDestructiveRefused(method, pathAndQuery, verdict.refusal)
+    // `Execution` worker grants bind no lab fork universe, so the refusal never recommends `kovo.fork()`.
+    if (verdict.refusal)
+      return sharedReconDestructiveRefused(method, pathAndQuery, verdict.refusal, 'prove_only')
     // A synchronized burst of identical requests registers one single-use instance per request
     // under the same exact fingerprint; each retry consumes exactly one, never more.
     if (
