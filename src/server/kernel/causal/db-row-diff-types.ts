@@ -23,8 +23,9 @@ import type { PersonaTenancy } from './neg-control.ts'
 
 declare const HOST_CANARY: unique symbol
 /**
- * A host-planted canary the kernel's ONE entropy judge credits (`uniformCanaryBits`: a >= 127-bit uniform draw), minted
- * only by the host's `hostCanaryOf` (`prove-db-bracket-scope.ts`); the read stage still judges it on every evaluation.
+ * A host-planted canary: the host's own >= 128-bit draw (32+ hex or 22+ base64url chars), minted only by the host's
+ * `hostCanaryOf` (`prove-db-bracket-scope.ts`). The read stage still judges it on every evaluation with the kernel's ONE
+ * entropy judge (`uniformCanaryBits`: lowercase hex only), so a base64url draw is refused there.
  */
 export type HostCanary = string & { readonly [HOST_CANARY]: true }
 

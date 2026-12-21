@@ -1,6 +1,6 @@
 /**
  * DJ-DB-OWNERSHIP-PLANE M6 (<5s): the DB bracket ADTs and the KIS DB-bracket upcaster.
- *  - `HostCanary` brands only a >= 127-bit uniform draw (the kernel's own `uniformCanaryBits` judge);
+ *  - `HostCanary` brands only the host's >= 127-bit draw (the kernel's `uniformCanaryBits` still judges its alphabet);
  *  - `DbRowDiffOriginQuiesce` discriminates: an uncertain / intruded "quiesced" window and an unquiesced bracket with
  *    fabricated counters are compile errors, and an unquiesced bracket is refused by the stage;
  *  - the sealer routes a bracket by its own tag (an untagged one fails closed, never judged as a write);
@@ -75,14 +75,21 @@ const FLAT_UNQUIESCED = {
 }
 
 describe('HostCanary', () => {
-  test('brands the 136-bit host draw and refuses every sub-127-bit or non-uniform token', () => {
+  test('brands only a >= 127-bit host draw and refuses every shorter or non-uniform token', () => {
     assert.equal(hostCanaryOf(CANARY), CANARY)
     assert.equal(hostCanaryOf(CANARY.slice(0, 32)), CANARY.slice(0, 32), '32 hex digits: 128 bits')
+    const b64 = 'Qm9vVGhlUXVpY2tCcm93bk' // 22 base64url chars: 132 bits
+    assert.equal(
+      hostCanaryOf(`kovo_tc_${b64}`),
+      b64,
+      'a prefixed base64url draw (the kernel judges its alphabet)',
+    )
     for (const token of [
       CANARY.slice(0, 31), // 124 bits
       'ab'.repeat(20), // two distinct code points: no draw
       CANARY.toUpperCase(),
-      'Qm9vVGhlUXVpY2tCcm93bkZveEp1bXBz', // base64url run: no credited alphabet
+      b64, // an unprefixed base64url run is any identifier: no host draw
+      `kovo_tc_${b64.slice(0, 21)}`, // 126 bits
       '',
     ])
       assert.equal(hostCanaryOf(token), null, token)

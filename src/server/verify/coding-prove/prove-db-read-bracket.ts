@@ -38,7 +38,6 @@ import {
 } from '../../kernel/support/tenancy-grant-provenance.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import {
-  canaryTokenOf,
   type DbRowRead,
   type DbRowTarget,
   type DbSnapshotOwnershipContext,
@@ -302,11 +301,7 @@ export async function bracketDbRowReadPreWindow(
   const hit = preWindowTargetOf(found, hop)
   // Located rows the probe names none (or several) of exactly: never bracketed, and the miss is named.
   if (located.length > 0 && hit === null) core.onCounter?.('coding_prove.db_row_read.unaddressed')
-  const token = hit === null ? null : canaryTokenOf(hit.plaintext)
-  // Only a canary the kernel's entropy judge credits brackets (a lower draw could never be located: named, not armed).
-  const canary = token === null ? null : hostCanaryOf(token)
-  if (token !== null && canary === null)
-    core.onCounter?.('coding_prove.db_row_read.canary_below_floor')
+  const canary = hit === null ? null : hostCanaryOf(hit.plaintext)
   const scope =
     hit === null
       ? null

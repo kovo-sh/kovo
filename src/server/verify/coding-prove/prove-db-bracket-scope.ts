@@ -17,7 +17,7 @@
 import { sealedPlantedRowOf, type PersonaPlantedRow } from '../../../domain.ts'
 import { computeDbSnapshotDigest, type DbSnapshotCapture } from '../../host-db-snapshot-log.ts'
 import type { DbRowDiffOriginQuiesce, HostCanary } from '../../kernel/causal/db-row-diff-types.ts'
-import { smallIntAddressSlot, uniformCanaryBits } from '../../kernel/causal/db-row-ownership.ts'
+import { smallIntAddressSlot } from '../../kernel/causal/db-row-ownership.ts'
 import {
   probeRequestValues,
   type ProbeRequestValues,
@@ -377,9 +377,16 @@ export function swapTargetSlot(url: string, from: string, to: string): string {
   return u.href
 }
 
-/** `token` branded as a `HostCanary`, or `null` when it is no >= 127-bit uniform draw (the kernel's own judge). */
-export const hostCanaryOf = (token: string): HostCanary | null =>
-  uniformCanaryBits(token) === null ? null : (token as HostCanary)
+/**
+ * The host's planted draw in `plaintext` (`canaryTokenOf`: a 16-byte draw, >= 128 bits as 32+ hex or 22+ base64url
+ * chars) branded as a `HostCanary`, or `null` when the plaintext carries none. The alphabet the kernel credits is the
+ * read stage's own judge (`uniformCanaryBits`, hex only): a base64url draw is bracketed and refused there, on the
+ * recorded kernel path (`db_row_diff_canary_unlocated`), never pre-filtered here.
+ */
+export const hostCanaryOf = (plaintext: string): HostCanary | null => {
+  const token = canaryTokenOf(plaintext)
+  return token === null ? null : (token as HostCanary)
+}
 
 const UNQUIESCED: DbRowDiffOriginQuiesce = Object.freeze({ kind: 'unquiesced' })
 
