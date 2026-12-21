@@ -95,7 +95,9 @@ function landedFromMergeCommit(branch: string, baseSha: string, git: GitRun): Br
         git,
       )
       const landing = toBranchLanding(v)
-      return landing.kind === 'missing' ? { kind: 'unknown', reason: 'ref_gc_tip_unresolved' } : landing
+      return landing.kind === 'missing'
+        ? { kind: 'unknown', reason: 'ref_gc_tip_unresolved' }
+        : landing
     }
   }
   return { kind: 'unknown', reason: 'ref_gone_no_merge_evidence' }

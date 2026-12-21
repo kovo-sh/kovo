@@ -585,7 +585,11 @@ describe('a partial Revert-of: revert keeps the landing landed (QA 558fcd95b def
 })
 
 describe('branchLandedOnMainline after housekeeping GC deleted the branch ref (QA 0c835546a)', () => {
-  const where = (dir: string, branch: string, baseSha: string) => ({ repoRoot: dir, branch, baseSha })
+  const where = (dir: string, branch: string, baseSha: string) => ({
+    repoRoot: dir,
+    branch,
+    baseSha,
+  })
   const gc = (dir: string, branch: string) => git(dir, 'branch', '-D', branch)
 
   it('a branch merged into main whose ref was then deleted reads as landed', () => {
@@ -652,7 +656,17 @@ describe('branchLandedOnMainline after housekeeping GC deleted the branch ref (Q
     const env = { PATH: process.env.PATH ?? '', HOME: dir, KOVO_PENDING_SIGNOFFS_PATH: ledger }
     const run = (...args: string[]) =>
       execFileSync(process.execPath, [cli, ...args], { env, encoding: 'utf8' })
-    run('register', '--room', 'gc-room', '--milestone', 'm', '--branches', 'agents/gc-f', '--base', base)
+    run(
+      'register',
+      '--room',
+      'gc-room',
+      '--milestone',
+      'm',
+      '--branches',
+      'agents/gc-f',
+      '--base',
+      base,
+    )
     assert.equal(run('overdue', '--check-git', '--repo', dir), 'no overdue sign-offs\n')
     mergeShaOnMain(dir, 'agents/gc-f')
     gc(dir, 'agents/gc-f')
