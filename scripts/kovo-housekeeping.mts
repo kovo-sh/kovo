@@ -138,7 +138,13 @@ function decodeDispatchJob(v: unknown): DispatchJobHold | null {
     typeof state?.kind === 'string'
   if (!shaped) return null
   const { branch, worktreePath, pid } = r as { branch: string; worktreePath: string; pid: number }
-  return { branch, worktreePath, pid, owner: parseBootIdentity(r?.owner), running: state?.kind === 'running' }
+  return {
+    branch,
+    worktreePath,
+    pid,
+    owner: parseBootIdentity(r?.owner),
+    running: state?.kind === 'running',
+  }
 }
 
 /**

@@ -22,7 +22,12 @@
 import { randomBytes } from 'node:crypto'
 import { existsSync, readdirSync, renameSync, rmSync } from 'node:fs'
 import { basename, join } from 'node:path'
-import { type BootIdentity, ownerAlive, type OwnerAlive, parseBootIdentity } from './boot-safe-lock.mts'
+import {
+  type BootIdentity,
+  ownerAlive,
+  type OwnerAlive,
+  parseBootIdentity,
+} from './boot-safe-lock.mts'
 import { assertNever } from './merge-infra-verdict.mts'
 import {
   judgeUnreadableOwner,
@@ -91,9 +96,7 @@ export interface DagRunMeta {
   nodes: LiveNode[]
 }
 
-type MetaRead =
-  | { ok: true; meta: DagRunMeta }
-  | { ok: false; why: string; text: string | null }
+type MetaRead = { ok: true; meta: DagRunMeta } | { ok: false; why: string; text: string | null }
 
 export const isStrings = (v: unknown): v is string[] =>
   Array.isArray(v) && v.every(x => typeof x === 'string')
@@ -155,7 +158,8 @@ function readDagRunMeta(dir: string): MetaRead {
     case 'absent':
       return { ok: false, why: 'no meta.json', text: null }
     case 'unreadable': {
-      const why = read.why === 'malformed' ? 'malformed meta.json' : `unreadable meta.json: ${read.why}`
+      const why =
+        read.why === 'malformed' ? 'malformed meta.json' : `unreadable meta.json: ${read.why}`
       return { ok: false, why, text: read.text }
     }
     default:
@@ -216,13 +220,22 @@ export function readDagRunDir(dir: string, isPidAlive: OwnerAlive): DagRunRead {
   const read = readDagRunMeta(dir)
   if (read.ok) {
     const { pid, owner } = read.meta
-    return { kind: 'readable', name, meta: read.meta, ownerLive: recordOwnerLive(pid, owner, isPidAlive) }
+    return {
+      kind: 'readable',
+      name,
+      meta: read.meta,
+      ownerLive: recordOwnerLive(pid, owner, isPidAlive),
+    }
   }
   const { why } = read
   if (!existsSync(dir)) return { kind: 'gone', name }
   const m = RUN_ID_RE.exec(name)
   if (m === null) return { kind: 'unjudgeable', name, why, source: 'foreign-name' }
-  const owner = judgeUnreadableOwner(read.text, { kind: 'file-name', pid: Number(m[1]) }, isPidAlive)
+  const owner = judgeUnreadableOwner(
+    read.text,
+    { kind: 'file-name', pid: Number(m[1]) },
+    isPidAlive,
+  )
   switch (owner.kind) {
     case 'live':
       return { kind: 'unjudgeable', name, why, source: ownerSource(owner.source) }

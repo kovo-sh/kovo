@@ -217,7 +217,9 @@ function liveHolder(lockDir: string, key: string, now: number): SubsystemLockHol
       continue
     }
     const holder = read.value
-    const tickets = recordOwnerLive(holder.pid, holder.boot, ownerAlive) ? readTickets(dir, holder) : null
+    const tickets = recordOwnerLive(holder.pid, holder.boot, ownerAlive)
+      ? readTickets(dir, holder)
+      : null
     if (tickets !== null) {
       const live = tickets.readable.filter(t => t.expiresAt === null || t.expiresAt > now)
       if (live.length || tickets.unreadable)

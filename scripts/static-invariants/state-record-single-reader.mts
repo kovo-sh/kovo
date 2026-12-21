@@ -15,6 +15,10 @@
  */
 import ts from 'typescript-v6'
 import type { RepoInvariant } from '../check-repo-invariants.mts'
+import {
+  isTransparentExpressionWrapper,
+  unwrapExpression,
+} from '../lib/ts-unwrap-expression.mts'
 
 const ROOTS = ['scripts', 'src', 'worker'] as const
 const READER = 'scripts/lib/state-record-read.mts'
@@ -34,24 +38,10 @@ const isJsonParse = (n: ts.Node): n is ts.CallExpression =>
   n.expression.expression.text === 'JSON' &&
   n.expression.name.text === 'parse'
 
-const isWrapper = (n: ts.Node): n is ts.Expression & { readonly expression: ts.Expression } =>
-  ts.isAsExpression(n) ||
-  ts.isParenthesizedExpression(n) ||
-  ts.isNonNullExpression(n) ||
-  ts.isSatisfiesExpression(n) ||
-  ts.isTypeAssertionExpression(n)
-
-/** `n` with `as` / parentheses / `!` / `satisfies` peeled off. */
-function unwrap(n: ts.Expression): ts.Expression {
-  let e = n
-  while (isWrapper(e)) e = e.expression
-  return e
-}
-
 /** The outermost wrapper around `n` (`(JSON.parse(t) as R)` for `JSON.parse(t)`). */
 function outermost(n: ts.Node): ts.Node {
   let e = n
-  while (e.parent !== undefined && isWrapper(e.parent)) e = e.parent
+  while (e.parent !== undefined && isTransparentExpressionWrapper(e.parent)) e = e.parent
   return e
 }
 
@@ -92,11 +82,11 @@ function readsPidOf(scope: ts.Node, name: string): boolean {
     if (found) return
     const base = pidReadOf(n)
     if (base !== null) {
-      const e = unwrap(base)
+      const e = unwrapExpression(base)
       if (ts.isIdentifier(e) && e.text === name) found = true
     }
     if (ts.isVariableDeclaration(n) && n.initializer !== undefined && bindsPid(n.name)) {
-      const e = unwrap(n.initializer)
+      const e = unwrapExpression(n.initializer)
       if (ts.isIdentifier(e) && e.text === name) found = true
     }
     ts.forEachChild(n, visit)
@@ -107,7 +97,7 @@ function readsPidOf(scope: ts.Node, name: string): boolean {
 
 /** A call of a `read*` function (`readFileSync(...)`, `fs.readFileSync(...)`, `readText(...)`). */
 function isReadCall(n: ts.Expression): boolean {
-  const e = unwrap(n)
+  const e = unwrapExpression(n)
   if (!ts.isCallExpression(e)) return false
   const callee = e.expression
   const name = ts.isIdentifier(callee)
@@ -121,7 +111,7 @@ function isReadCall(n: ts.Expression): boolean {
 /** Is `arg` file text: a `read*` call, or a local of `scope` declared or assigned from one? */
 function isFileText(arg: ts.Expression, scope: ts.Node): boolean {
   if (isReadCall(arg)) return true
-  const e = unwrap(arg)
+  const e = unwrapExpression(arg)
   if (!ts.isIdentifier(e)) return false
   let found = false
   const visit = (n: ts.Node): void => {

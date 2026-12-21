@@ -1,20 +1,36 @@
 /**
  * The one owner-judging reader of JSON state records (scripts/lib/state-record-read.mts; QA bug-hunt 36a0da537) and
- * the readers routed through it beyond the two proof tests: a torn or zero-length record reads as `unreadable` (never
- * a throw), its writer is judged boot-safe (dead: pruned / rewritten, live: holds, none: fail closed), housekeeping
- * keeps only a torn dispatch-job record's own branch, the liveness tick rewrites a torn record, and a torn fast-lane
- * wait marker parks no train. Housekeeping and the liveness tick run as real processes.
+ * every reader routed through it: a torn or zero-length record reads as `unreadable` (never a throw), its writer is
+ * judged boot-safe (dead: pruned / rewritten, live: holds, none: fail closed). The queue claims and the subsystem lock
+ * prune a dead writer's torn record and keep a live one's, housekeeping keeps only a torn dispatch-job record's own
+ * branch, the liveness tick rewrites a torn record, and a torn fast-lane wait marker parks no train. Housekeeping and
+ * the liveness tick run as real processes. (The bug-hunt proof suites for items 1 and 2 live here: the pure-tooling
+ * fast-test population is at its cap, static-invariants/fast-tests-product-boundary.mts.)
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { bootIdentity, ownerAlive } from '../scripts/lib/boot-safe-lock.mts'
+import {
+  type QueueReservation,
+  queueClaimBlocker,
+  tryQueueClaim,
+} from '../scripts/lib/kovo-dispatch-queue-claim.mts'
 import { readFastLaneWait } from '../scripts/lib/merge-train-fast-lane-wait.mts'
 import { judgeUnreadableOwner, readStateRecord } from '../scripts/lib/state-record-read.mts'
+import { acquireSubsystemLock } from '../scripts/lib/subsystem-bot-lock.mts'
 import { readLivenessStatus } from '../scripts/merge-train-liveness.mts'
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
@@ -49,28 +65,178 @@ test('readStateRecord: absent, empty, torn, malformed and parsed records are typ
   const torn = at('torn.json', '{"pid":4')
   assert.equal(torn.kind, 'unreadable')
   assert.match(torn.kind === 'unreadable' ? torn.why : '', /^torn: /)
-  assert.deepEqual(at('off.json', '{"x":1}'), { kind: 'unreadable', why: 'malformed', text: '{"x":1}' })
-  assert.deepEqual(at('ok.json', '{"pid":7}'), { kind: 'parsed', value: { pid: 7 }, text: '{"pid":7}' })
+  assert.deepEqual(at('off.json', '{"x":1}'), {
+    kind: 'unreadable',
+    why: 'malformed',
+    text: '{"x":1}',
+  })
+  assert.deepEqual(at('ok.json', '{"pid":7}'), {
+    kind: 'parsed',
+    value: { pid: 7 },
+    text: '{"pid":7}',
+  })
   mkdirSync(join(dir, 'a-dir.json'))
   assert.deepEqual(at('a-dir.json', null), { kind: 'unreadable', why: 'not a file', text: null })
 })
 
-test('judgeUnreadableOwner: the record text first, then the hint; no writer is unjudgeable', onLinux, () => {
-  const none = { kind: 'none' } as const
-  const salvage = (pid: number, owner: object | null) => JSON.stringify({ pid, owner })
-  const live = livePid()
-  const judge = (text: string | null, hint: Parameters<typeof judgeUnreadableOwner>[1]) =>
-    judgeUnreadableOwner(text, hint, ownerAlive)
-  assert.deepEqual(judge(salvage(live, bootIdentity(live)), none), { kind: 'live', source: 'record' })
-  const rebooted = { ...bootIdentity(live), bootId: 'old-boot' }
-  assert.deepEqual(judge(salvage(live, rebooted), none), { kind: 'dead', source: 'record' })
-  assert.deepEqual(judge('', { kind: 'file-name', pid: deadPid() }), { kind: 'dead', source: 'file-name' })
-  assert.deepEqual(judge('{', { kind: 'file-name', pid: live }), { kind: 'live', source: 'file-name' })
-  const caller = { kind: 'caller', pid: live, owner: bootIdentity(live) } as const
-  assert.deepEqual(judge('', caller), { kind: 'live', source: 'caller' })
-  assert.deepEqual(judge('', { ...caller, owner: rebooted }), { kind: 'dead', source: 'caller' })
-  assert.deepEqual(judge('', none), { kind: 'unjudgeable' })
-  assert.deepEqual(judge(null, none), { kind: 'unjudgeable' })
+test(
+  'judgeUnreadableOwner: the record text first, then the hint; no writer is unjudgeable',
+  onLinux,
+  () => {
+    const none = { kind: 'none' } as const
+    const salvage = (pid: number, owner: object | null) => JSON.stringify({ pid, owner })
+    const live = livePid()
+    const judge = (text: string | null, hint: Parameters<typeof judgeUnreadableOwner>[1]) =>
+      judgeUnreadableOwner(text, hint, ownerAlive)
+    assert.deepEqual(judge(salvage(live, bootIdentity(live)), none), {
+      kind: 'live',
+      source: 'record',
+    })
+    const rebooted = { ...bootIdentity(live), bootId: 'old-boot' }
+    assert.deepEqual(judge(salvage(live, rebooted), none), { kind: 'dead', source: 'record' })
+    assert.deepEqual(judge('', { kind: 'file-name', pid: deadPid() }), {
+      kind: 'dead',
+      source: 'file-name',
+    })
+    assert.deepEqual(judge('{', { kind: 'file-name', pid: live }), {
+      kind: 'live',
+      source: 'file-name',
+    })
+    const caller = { kind: 'caller', pid: live, owner: bootIdentity(live) } as const
+    assert.deepEqual(judge('', caller), { kind: 'live', source: 'caller' })
+    assert.deepEqual(judge('', { ...caller, owner: rebooted }), { kind: 'dead', source: 'caller' })
+    assert.deepEqual(judge('', none), { kind: 'unjudgeable' })
+    assert.deepEqual(judge(null, none), { kind: 'unjudgeable' })
+  },
+)
+
+// ------------------------------------------------------------------------------------- queue claims (P1, item 1)
+// A torn or zero-length `.queue-claims/<pid>.<key>.json` used to throw out of `firstCollision` before the dead-pid
+// prune, so every later claim check threw for good: a dead writer (the pid its file name embeds) is now pruned, a live
+// one still blocks, and a record naming no writer blocks (fail closed).
+
+const mine: QueueReservation = {
+  streams: ['s-mine'],
+  files: ['a.ts'],
+  exclusive: true,
+  key: 'dispatch',
+}
+const deps = {
+  pid: process.pid,
+  isPidAlive: ownerAlive,
+  overlap: (a: string, b: string) => a === b,
+}
+
+function claims(t: TestContext): { state: string; dir: string } {
+  const state = scratch(t)
+  const dir = join(state, '.queue-claims')
+  mkdirSync(dir)
+  return { state, dir }
+}
+
+
+for (const [label, text] of [
+  ['zero-length', ''],
+  ['torn', '{"pid":'],
+] as const)
+  test(`a ${label} reservation of a dead writer is pruned and the claim goes through`, t => {
+    const { state, dir } = claims(t)
+    const file = join(dir, `${deadPid()}.dispatch.json`)
+    writeFileSync(file, text)
+    assert.equal(queueClaimBlocker(state, mine, deps), null)
+    assert.equal(existsSync(file), false, 'the abandoned record is pruned')
+    writeFileSync(file, text)
+    const claim = tryQueueClaim(state, mine, deps)
+    assert.equal(claim.kind, 'claimed')
+    if (claim.kind === 'claimed') claim.release()
+  })
+
+test('a torn reservation of a live writer still blocks, and is kept', t => {
+  const { state, dir } = claims(t)
+  const file = join(dir, `${process.ppid}.dispatch.json`) // the live `node --test` runner
+  writeFileSync(file, '')
+  const why = queueClaimBlocker(state, mine, deps)
+  assert.match(why ?? '', /^claim:\d+\.dispatch\.json\(unreadable:empty\)$/)
+  const claim = tryQueueClaim(state, mine, deps)
+  assert.equal(claim.kind, 'blocked')
+  assert.ok(existsSync(file))
+})
+
+test('a torn reservation naming no writer blocks (fail closed), never throws', t => {
+  const { state, dir } = claims(t)
+  writeFileSync(join(dir, 'stray.json'), '{')
+  assert.match(queueClaimBlocker(state, mine, deps) ?? '', /^claim:stray\.json\(unjudgeable:torn/)
+})
+
+test("a torn record under this process's own pid is never its live claim: pruned", t => {
+  const { state, dir } = claims(t)
+  const file = join(dir, `${process.pid}.n1.json`)
+  writeFileSync(file, '')
+  assert.equal(queueClaimBlocker(state, mine, deps), null)
+  assert.equal(existsSync(file), false)
+})
+
+// ------------------------------------------------------------------------------------- subsystem lock (P1, item 2)
+// `liveHolder` parsed every ticket before judging the holder's owner, so a torn `t-*.json` under a DEAD holder threw
+// on every read and the key was never reclaimed (post-merge-p0-subsystem-lock.mts: a permanent lock_unreadable hold).
+
+const LOCK_FILES = ['scripts/lib/widget-core.mts']
+
+const lockDir = scratch
+
+
+const take = (dir: string, owner: string, pid: number) =>
+  acquireSubsystemLock({
+    owner,
+    botKind: 'test',
+    files: LOCK_FILES,
+    ticketId: owner,
+    pid,
+    ttlMs: null,
+    lockDir: dir,
+  })
+
+/** Overwrite every `<name>` file (glob `t-*.json` or `holder.json`) of every key dir with `text`. */
+function garble(dir: string, match: (name: string) => boolean, text: string): number {
+  let n = 0
+  for (const key of readdirSync(dir).filter(k => k.startsWith('k-')))
+    for (const name of readdirSync(join(dir, key)).filter(match)) {
+      writeFileSync(join(dir, key, name), text)
+      n++
+    }
+  return n
+}
+const isTicket = (name: string) => name.startsWith('t-')
+
+for (const [label, text] of [
+  ['zero-length', ''],
+  ['torn', '{"ticketId":"x",'],
+] as const)
+  test(`a ${label} ticket under a dead holder is reclaimed: the next owner acquires`, t => {
+    const dir = lockDir(t)
+    assert.equal(take(dir, 'bot-dead', deadPid()).ok, true)
+    assert.ok(garble(dir, isTicket, text) > 0)
+    const next = take(dir, 'bot-next', process.pid)
+    assert.equal(next.ok, true, JSON.stringify(next))
+  })
+
+test('a torn ticket under a live holder still holds the key', t => {
+  const dir = lockDir(t)
+  assert.equal(take(dir, 'bot-live', process.ppid).ok, true) // the live `node --test` runner
+  assert.ok(garble(dir, isTicket, '') > 0)
+  const next = take(dir, 'bot-next', process.pid)
+  assert.equal(next.ok, false)
+  if (!next.ok) assert.equal(next.holder.owner, 'bot-live')
+})
+
+test('a torn holder naming no owner fails closed (throws), never reads as free', t => {
+  const dir = lockDir(t)
+  assert.equal(take(dir, 'bot-dead', deadPid()).ok, true)
+  assert.ok(garble(dir, name => name === 'holder.json', '') > 0)
+  assert.throws(
+    () => take(dir, 'bot-next', process.pid),
+    /unreadable subsystem lock holder \(empty; owner unjudgeable\)/,
+  )
 })
 
 // ------------------------------------------------------------------------------------- housekeeping (real process)
@@ -79,7 +245,11 @@ function git(cwd: string, args: string[]): void {
   const env = { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' }
   const when = `@${Math.floor(Date.now() / 1000) - 3 * 86_400} +0000`
   Object.assign(env, { GIT_AUTHOR_DATE: when, GIT_COMMITTER_DATE: when })
-  const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, env, encoding: 'utf8' })
+  const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
+    cwd,
+    env,
+    encoding: 'utf8',
+  })
   assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`)
 }
 
@@ -98,13 +268,21 @@ function housekeepingFixture(t: TestContext, jobs: Record<string, string>) {
     git(repo, ['branch', `agents/${stream}`])
     writeFileSync(join(state, 'dispatch-jobs', `${stream}.json`), text)
   }
-  const env: NodeJS.ProcessEnv = { ...process.env, KOVO_STATE_DIR: state, KOVO_GATE_STATE_DIR: state }
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    KOVO_STATE_DIR: state,
+    KOVO_GATE_STATE_DIR: state,
+  }
   delete env.KOVO_DISPATCH_LOG_DIR
   delete env.KOVO_WORKTREES_DIR
-  const r = spawnSync(process.execPath, [join(ROOT, 'scripts/kovo-housekeeping.mts'), '--json', '--repo', repo, '--dry-run'], {
-    env,
-    encoding: 'utf8',
-  })
+  const r = spawnSync(
+    process.execPath,
+    [join(ROOT, 'scripts/kovo-housekeeping.mts'), '--json', '--repo', repo, '--dry-run'],
+    {
+      env,
+      encoding: 'utf8',
+    },
+  )
   const report = JSON.parse(r.stdout) as {
     errors: string[]
     branches: { plan: { branch: string; action: string; reasons: string[] }[] }
@@ -113,21 +291,37 @@ function housekeepingFixture(t: TestContext, jobs: Record<string, string>) {
   return { code: r.status, report, of }
 }
 
-test('housekeeping: a torn dispatch-job record holds only its own branch; a dead writer holds nothing', onLinux, t => {
-  const malformed = (pid: number) =>
-    JSON.stringify({ pid, owner: bootIdentity(pid), state: { kind: 'running' } }) // no branch / worktreePath
-  const r = housekeepingFixture(t, {
-    'torn-unjudgeable': '',
-    'torn-dead': malformed(deadPid()),
-    'torn-live': malformed(livePid()),
-  })
-  assert.equal(r.code, 0, JSON.stringify(r.report.errors))
-  assert.deepEqual(r.report.errors, [])
-  assert.equal(r.of('bystander')?.action, 'prune', 'one torn record no longer keeps every branch')
-  assert.equal(r.of('torn-dead')?.action, 'prune', 'its dispatcher is dead: the record holds nothing')
-  assert.deepEqual(r.of('torn-live')?.reasons, ['live-holder'], 'a live dispatcher still holds its branch')
-  assert.deepEqual(r.of('torn-unjudgeable')?.reasons, ['live-holder'], 'no owner to judge: fail closed for it')
-})
+test(
+  'housekeeping: a torn dispatch-job record holds only its own branch; a dead writer holds nothing',
+  onLinux,
+  t => {
+    const malformed = (pid: number) =>
+      JSON.stringify({ pid, owner: bootIdentity(pid), state: { kind: 'running' } }) // no branch / worktreePath
+    const r = housekeepingFixture(t, {
+      'torn-unjudgeable': '',
+      'torn-dead': malformed(deadPid()),
+      'torn-live': malformed(livePid()),
+    })
+    assert.equal(r.code, 0, JSON.stringify(r.report.errors))
+    assert.deepEqual(r.report.errors, [])
+    assert.equal(r.of('bystander')?.action, 'prune', 'one torn record no longer keeps every branch')
+    assert.equal(
+      r.of('torn-dead')?.action,
+      'prune',
+      'its dispatcher is dead: the record holds nothing',
+    )
+    assert.deepEqual(
+      r.of('torn-live')?.reasons,
+      ['live-holder'],
+      'a live dispatcher still holds its branch',
+    )
+    assert.deepEqual(
+      r.of('torn-unjudgeable')?.reasons,
+      ['live-holder'],
+      'no owner to judge: fail closed for it',
+    )
+  },
+)
 
 // ------------------------------------------------------------------------------------- liveness tick (real process)
 
@@ -140,11 +334,21 @@ test('liveness: a torn tick record is read as absent and rewritten by the next t
   const record = join(state, 'merge-train-liveness.json')
   writeFileSync(record, '{"v":1,"at":')
   assert.equal(readLivenessStatus(state).kind, 'unreadable', '--status surfaces the torn record')
-  const env = { ...process.env, HOME: root, KOVO_STATE_DIR: state, KOVO_GATE_STATE_DIR: state, KOVO_TMPDIR: join(root, 'tmp') }
-  const r = spawnSync(process.execPath, [join(ROOT, 'scripts/merge-train-liveness.mts'), '--repo', repo, '--json'], {
-    env,
-    encoding: 'utf8',
-  })
+  const env = {
+    ...process.env,
+    HOME: root,
+    KOVO_STATE_DIR: state,
+    KOVO_GATE_STATE_DIR: state,
+    KOVO_TMPDIR: join(root, 'tmp'),
+  }
+  const r = spawnSync(
+    process.execPath,
+    [join(ROOT, 'scripts/merge-train-liveness.mts'), '--repo', repo, '--json'],
+    {
+      env,
+      encoding: 'utf8',
+    },
+  )
   assert.equal(r.status, 0, r.stdout + r.stderr)
   assert.match(r.stdout + r.stderr, /MERGE_TRAIN_LIVENESS_RECORD_UNREADABLE/)
   const status = readLivenessStatus(state)
@@ -158,6 +362,9 @@ test('fast-lane wait: a torn marker is no live wait (the train is never parked b
   const dir = scratch(t)
   writeFileSync(join(dir, 'fast-lane-wait.json'), '')
   assert.equal(readFastLaneWait(dir), null)
-  writeFileSync(join(dir, 'fast-lane-wait.json'), '{"schema":"kovo.merge-train.fast-lane-wait/v1","pid":')
+  writeFileSync(
+    join(dir, 'fast-lane-wait.json'),
+    '{"schema":"kovo.merge-train.fast-lane-wait/v1","pid":',
+  )
   assert.equal(readFastLaneWait(dir), null)
 })

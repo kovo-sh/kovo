@@ -97,8 +97,7 @@ function unreadableWhy(
   const m = CLAIM_PID_RE.exec(name)
   const pid = m === null ? null : Number(m[1])
   const hint = pid === null ? ({ kind: 'none' } as const) : ({ kind: 'file-name', pid } as const)
-  const owner =
-    pid === deps.pid ? null : judgeUnreadableOwner(read.text, hint, deps.isPidAlive)
+  const owner = pid === deps.pid ? null : judgeUnreadableOwner(read.text, hint, deps.isPidAlive)
   if (owner === null || owner.kind === 'dead') {
     rmSync(file, { force: true })
     return null

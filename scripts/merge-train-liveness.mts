@@ -405,7 +405,9 @@ function priorLivenessRecord(stateDir: string, say: (l: string) => void): Livene
     case 'absent':
       return null
     case 'unreadable':
-      say(`MERGE_TRAIN_LIVENESS_RECORD_UNREADABLE why=${JSON.stringify(read.why)} (rewritten this tick)`)
+      say(
+        `MERGE_TRAIN_LIVENESS_RECORD_UNREADABLE why=${JSON.stringify(read.why)} (rewritten this tick)`,
+      )
       return null
     default:
       return assertNever(read)
