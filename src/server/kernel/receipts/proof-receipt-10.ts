@@ -11,7 +11,7 @@ import {
 import { verifyHostRecordSignature } from '../invariants/crypto-forgery.ts'
 import { evaluateOriginParity } from '../../v8-oracle-families.ts'
 import { deriveBooleanRemediationCode } from '../../retry-governor.ts'
-import { oobReceiptBoundaryCode } from '../oracles/oob-custody.ts'
+import { oobReceiptBoundaryCode } from '../causal/adapters/oob-boundary-tier.ts'
 import {
   type ReceiptTranscript,
   type VerifyReceiptOptions,

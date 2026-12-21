@@ -144,7 +144,6 @@ export const CONFIRMATION_ENTRY_ROOTS: ReadonlyArray<{
   // (layer `verify`, not kernel) from the live `prove.*` seams and the transcript adjudicator.
   { file: 'src/server/kernel/oracles/compute-expr.ts', symbols: ['evaluateComputeExprOracle'] },
   { file: 'src/server/kernel/oracles/query-differential.ts', symbols: ['evaluateQueryDifferentialOracle'] },
-  { file: 'src/server/kernel/oracles/oob-custody.ts', symbols: ['evaluateOobCustody'] },
   // CSO-R3: the three pure cross-site browser-stack oracles, relayed by the `prove-cross-site-*` settlement modules
   // (layer `verify`) and never dispatched through `terminal-oracle-registry.ts`, so the call-graph walk cannot find them.
   { file: 'src/server/kernel/oracles/browser-csrf.ts', symbols: ['evaluateBrowserCsrf'] },

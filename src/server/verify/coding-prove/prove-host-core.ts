@@ -54,7 +54,6 @@ import {
 } from './prove-host-ports.ts'
 import { provePriorRunGrants, type ProvePriorRunGrantPersonas } from './prove-prior-run-grants.ts'
 import { roundPlaneOriginsOf } from './prove-state-plane-domain.ts'
-import type { NonAuthzSnapshotTap } from '../inline/non-authz-dispatch.ts'
 import type { SettlementHoldRead } from './prove-settlement-clock.ts'
 import type { QueueWaitCredit } from './prove-realm-microtasks.ts'
 import {
@@ -350,22 +349,6 @@ export function buildProveHostCore(opts: CodingProveHostOptions): ProveHostCore 
       return ordinal
     },
     disposablePool: openDisposableRunPool(opts.runId, opts.personas),
-  }
-}
-
-/**
- * C94 M6 / E9: the round's ONE non-authz KIS tap. `bound` records the capsule and counts
- * `coding_prove.kis_non_authz_recorded`; `unavailable` counts its reason (no snapshot is kept, verdicts are untouched).
- */
-export function nonAuthzKernelTap(
-  core: Pick<ProveHostCore, 'kernelSnapshots' | 'onCounter'>,
-): NonAuthzSnapshotTap {
-  const snapshots = core.kernelSnapshots
-  if (snapshots.kind === 'unavailable')
-    return () => core.onCounter?.(`coding_prove.kis_unavailable.${snapshots.reason}`)
-  return (request, verdict) => {
-    snapshots.onNonAuthzEvaluated(request, verdict)
-    core.onCounter?.('coding_prove.kis_non_authz_recorded')
   }
 }
 

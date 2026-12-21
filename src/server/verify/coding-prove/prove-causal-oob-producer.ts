@@ -9,8 +9,8 @@
  *  - the window (`direct_trigger`, or a `stored_trigger` with the probe's and the control's own trigger hops).
  * P2-2B-Pre-5k2: the leaf's `boundary` is the round's sealed K4 boundary evidence (broker readback / sentinel / 3xx
  * receipts, the host-held readback secret, the 2-step readback and direct-internal twin exchange ids, the replay
- * ledger), mapped from host custody alone; the kernel derives the tier itself, and no `evaluateOobCustody` verdict
- * ever supplies one. Every producer miss is a named `unarmed` reason; only the kernel settles a verdict.
+ * ledger), mapped from host custody alone; the kernel derives the tier itself. P2-2B-5: this settlement is the round's
+ * only OOB verdict (`settleRoundOobCausal`). Every producer miss is a named `unarmed` reason; only the kernel settles.
  */
 import { tokenPattern } from '../../boundary/transport/canary-broker-callback.ts'
 import type { WireAuthCustodyPlane } from '../../core/ports/kernel-host-ports.ts'
@@ -25,7 +25,7 @@ import type {
 } from '../../kernel/causal/effects/oob-blind-exec-effect.ts'
 import type { RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
 import type { CausalProofFacadeResult, OobCustodyCausalRequest } from '../../kernel/index.ts'
-import type { OobBoundaryReceipt, OobCustodyInput } from '../../kernel/oracles/oob-custody.ts'
+import type { OobBoundaryReceipt, OobCustodyInput } from './support/oob-round-input.ts'
 import {
   attestOobAddressClass,
   type OobAddressClassAttestation,
@@ -258,12 +258,25 @@ export function settleOobCustodyCausal(
   return evaluateCausalProofWithKis(core, arming.request)
 }
 
+/** A round the producer settled on the kernel, or the named host miss that left it unarmed (no kernel verdict). */
+export type OobRoundCausalSettlement =
+  | {
+      readonly kind: 'unarmed'
+      readonly reason: OobCausalUnarmedReason | 'probe_carrier_unbound'
+    }
+  | {
+      readonly kind: 'settled'
+      readonly request: OobCustodyCausalRequest
+      readonly result: CausalProofFacadeResult
+    }
+
 /**
- * PGT-E3: settles the round through `kernel.evaluateCausalProof` (this module) beside the K4
- * verdict. Counters only: broker canaries carry 96 random bits, below the causal oracle's 128-bit canary floor, so a
- * causal veto here would reject every OOB round until the broker mints wider tokens.
+ * P2-2B-5: the round's ONE authoritative OOB verdict. Maps the assembled round (its probe / inert control carriers,
+ * trigger lineage and sealed boundary custody) onto the `oob_custody` causal request, drains the broker receipts on
+ * both carrier tokens up to the watch close, and settles it through `kernel.evaluateCausalProof` (KIS-tapped). A
+ * probe exchange that carries no single live mint, or any producer miss, is a named `unarmed` reason (never a verdict).
  */
-export async function countRoundOobCausal(
+export async function settleRoundOobCausal(
   round: {
     readonly port: Extract<ProveOobCustodyPort, { readonly kind: 'bound' }>
     readonly runId: string
@@ -280,7 +293,7 @@ export async function countRoundOobCausal(
     readonly onCounter: ((name: string, delta?: number) => void) | undefined
     readonly causalCore: CausalKisCore
   },
-): Promise<void> {
+): Promise<OobRoundCausalSettlement> {
   const { port, facts, settled } = round
   const carrierOf = (exchangeId: string | undefined, inert: boolean) => {
     const fact = facts.find(f => f.exchangeId === exchangeId)
@@ -291,8 +304,10 @@ export async function countRoundOobCausal(
       : null
   }
   const probe = carrierOf(settled.input.probe.exchangeId, false)
-  if (probe === null)
-    return opts.onCounter?.('coding_prove.oob.causal.unarmed.probe_carrier_unbound')
+  if (probe === null) {
+    opts.onCounter?.('coding_prove.oob.causal.unarmed.probe_carrier_unbound')
+    return { kind: 'unarmed', reason: 'probe_carrier_unbound' }
+  }
   const control = carrierOf(settled.input.inertControl?.exchangeId, true)
   const l = settled.lineage
   const watchUntilMs = Date.now()
@@ -314,10 +329,25 @@ export async function countRoundOobCausal(
     targetScope: port.targetScope,
     boundary: oobBoundaryEvidenceOf(round, probe, control),
   })
-  if (arming.kind === 'unarmed')
-    return opts.onCounter?.(`coding_prove.oob.causal.unarmed.${arming.reason}`)
+  if (arming.kind === 'unarmed') {
+    opts.onCounter?.(`coding_prove.oob.causal.unarmed.${arming.reason}`)
+    return { kind: 'unarmed', reason: arming.reason }
+  }
   const result = settleOobCustodyCausal(opts.causalCore, arming)
   opts.onCounter?.(oobCausalCounterOf(result, arming.request.callback.boundary.kind))
+  return { kind: 'settled', request: arming.request, result }
+}
+
+/** The causal reason a settled round rests on: an obligation's `need` code, else the gate / leaf reason. */
+export function causalOobReason(
+  r: Extract<OobRoundCausalSettlement, { readonly kind: 'settled' }>,
+): string {
+  if (r.result.ok)
+    return r.result.evidence.effect === 'oob_callback'
+      ? 'confirmed'
+      : `oob_causal_effect_unexpected_${r.result.evidence.effect}`
+  const u = r.result.unsat
+  return 'cause' in u ? u.code : u.reason
 }
 
 /**
@@ -337,9 +367,9 @@ export function oobCausalCounterOf(
 }
 
 /**
- * The round's sealed K4 boundary evidence from host custody alone (the assembled K4 input's broker receipts, host-held
- * readback secret, direct-internal twin and replay ledger; never its verdict). A receipt on a carrier's legacy
- * kernel token is re-keyed to that carrier's broker canary, so the kernel's own-token vetoes still fire.
+ * The round's sealed K4 boundary evidence from host custody alone (the assembled round's broker receipts, host-held
+ * readback secret, direct-internal twin and replay ledger). A receipt on a carrier's assembled custody token is
+ * re-keyed to that carrier's broker canary, so the kernel's own-token vetoes still fire.
  */
 type BrokerReceipt = Extract<
   OobBoundaryEvidence,

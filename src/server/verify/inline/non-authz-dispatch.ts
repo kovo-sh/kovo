@@ -1,14 +1,13 @@
 /**
  * C13 S5: the single authoritative non-authz custody dispatcher (defensive QA differential verification).
  *
- * Every live non-authz verification seam (`prove.injection`, `prove.boolean_or_timing_diff`, `prove.oob`,
+ * Every live non-authz verification seam (`prove.injection`, `prove.boolean_or_timing_diff`,
  * `prove.race`, ...) builds a typed custody request from HOST-recorded exchanges and relays the pure
  * synchronous kernel verdict unchanged. This module never decides a verdict itself: it only shapes inputs
  * (transcript record -> oracle exchange) and normalizes the six oracle verdict shapes into one outcome record.
  *
  *   compute_expr        ssti / cmdi / code_eval           (2 host-minted math challenges + benign literal control)
  *   query_differential  sqli_boolean / sqli_error / nosqli (baseline ~ true != false over 2 independent pairs)
- *   oob_custody         ssrf / xxe / blind_oob            (HTTP-only HMAC token + inert-carrier control twin)
  *   protocol_state      jwt_oauth / csrf / race_condition / mass_assignment / prototype_pollution / step_up_bypass
  *   timing_dose         blind_time_sqli / blind_time_cmdi (interleaved multi-dose trials, linear sleeps only)
  *   signed_url_policy   signed_url_upload_policy          (host-claim only: handler witness in signed-url-handler-witness.ts)
@@ -21,8 +20,6 @@ import {
   type ComputeExprStoredInput,
   type ComputeExprUnsat,
 } from '../../kernel/oracles/compute-expr.ts'
-import type { OobBoundaryTier } from '../../kernel/causal/effects/oob-blind-exec-effect.ts'
-import { evaluateOobCustody, type OobCustodyInput } from '../../kernel/oracles/oob-custody.ts'
 import {
   evaluateProtocolStateOracle,
   type ProtocolStateOracleRequest,
@@ -44,37 +41,14 @@ import { stepUpFactorTwinAttested } from './step-up-factor-twin.ts'
 export type NonAuthzOracleFamily =
   | 'compute_expr'
   | 'query_differential'
-  | 'oob_custody'
   | 'protocol_state'
   | 'timing_dose'
 
 export type NonAuthzCustodyRequest =
   | { readonly family: 'compute_expr'; readonly input: ComputeExprInput }
   | { readonly family: 'query_differential'; readonly input: QueryDiffInput }
-  | { readonly family: 'oob_custody'; readonly input: OobCustodyInput }
   | { readonly family: 'protocol_state'; readonly input: ProtocolStateOracleRequest }
   | { readonly family: 'timing_dose'; readonly input: TimingDoseInput }
-
-/**
- * C94 M6: the non-authz custody families whose kernel input the run's KIS store records (one key-safe capsule per
- * family). Widening this union is a compile error at every capture switch until the family has a capsule.
- */
-export type NonAuthzSnapshotRequest = Extract<
-  NonAuthzCustodyRequest,
-  { readonly family: 'oob_custody' }
->
-
-/** The relayed kernel verdict a KIS capsule records (the custody outcome's verbatim kernel fields). */
-export type NonAuthzSnapshotVerdict = Pick<
-  NonAuthzCustodyOutcome,
-  'confirmed' | 'reasonCode' | 'reason'
->
-
-/** The ONE non-authz KIS tap: every recorded family's kernel evaluation (confirmed AND rejected), write-only. */
-export type NonAuthzSnapshotTap = (
-  request: NonAuthzSnapshotRequest,
-  verdict: NonAuthzSnapshotVerdict,
-) => void
 
 /** The kernel's frozen typed UNSAT diff of the proof obligation a custody reject rests on. */
 export type NonAuthzObligationUnsat = ComputeExprUnsat | TimingDoseUnsat
@@ -101,8 +75,6 @@ interface NonAuthzCustodyRelayFields {
   readonly witnessId: string | null
   /** Evidence the oracle still needs (empty on confirm). */
   readonly missingEvidence: readonly string[]
-  /** `oob_custody` only: K4 boundary tier of a confirmed verdict (forwarded to the host OOB event attestation). */
-  readonly boundaryTier?: OobBoundaryTier | null
 }
 
 /**
@@ -143,13 +115,6 @@ export function dispatchNonAuthzCustody(req: NonAuthzCustodyRequest): NonAuthzCu
     case 'query_differential': {
       const v = evaluateQueryDifferentialOracle(req.input)
       return outcome(f, v.oracleId, v, v.reasonCode, v.witnessExchangeId)
-    }
-    case 'oob_custody': {
-      const v = evaluateOobCustody(req.input)
-      return {
-        ...outcome(f, v.oracle, v, v.reasonCode, v.probeExchangeId),
-        boundaryTier: v.boundaryTier,
-      }
     }
     case 'protocol_state': {
       const v = evaluateProtocolStateOracle(req.input)

@@ -10,7 +10,7 @@ import { differentialCookiePairs } from '../../proof-kernel/control-legitimacy.t
 import { normalizeExchangeOrigin } from '../../v8-oracle-families.ts'
 import { citedOriginGap } from '../support/proof-receipt-origin-binding.ts'
 import type { OracleFailureCode } from '../../retry-governor.ts'
-import type { OobReceiptCustodyBoundary } from '../oracles/oob-custody.ts'
+import type { OobReceiptCustodyBoundary } from '../causal/adapters/oob-boundary-tier.ts'
 import type { BinaryUploadCanariesCarried } from '../support/missing-authentication-binary-upload.ts'
 import { resolveReceiptRule } from '../../oracle-spec.ts'
 import { isMissingAuthenticationLabel } from '../causal/anon-create-entitlement.ts'

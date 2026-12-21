@@ -74,7 +74,6 @@ function flawShapeOf(s: KernelInputSnapshotV1): FlawShape {
   if (
     s.scenario !== undefined ||
     s.headerContract !== undefined ||
-    s.oobCustody !== undefined ||
     s.causal !== undefined
   ) {
     return unmapped('defect')

@@ -16,9 +16,9 @@ import type {
   OobBoundaryEvidence,
   OobBoundaryReceipt,
   OobCarrierArm,
+  OobCustodyRequest,
   OobProbeReadback,
-} from '../../../kernel/oracles/oob-custody.ts'
-import type { NonAuthzCustodyRequest } from '../../inline/non-authz-dispatch.ts'
+} from './oob-round-input.ts'
 import { scalarLeaves, tryParseJson } from './json-leaves.ts'
 import { directInternalControlOf } from './oob-direct-internal-control.ts'
 import { peerAttestationAdmits, type OobTargetScope } from '../oob-round-drain.ts'
@@ -572,7 +572,7 @@ export function assembleOobCustodyFromTrace(
   runId = 'verify_finding',
   readbackBodies?: OobReadbackBodies,
 ): {
-  readonly request: NonAuthzCustodyRequest
+  readonly request: OobCustodyRequest
   readonly facts: readonly Readonly<HostExchangeFact>[]
   readonly inertControl: OobInertControlEligibility
   /** The broker's raw watch close over the control token (never the clipped arm window); null without a control. */

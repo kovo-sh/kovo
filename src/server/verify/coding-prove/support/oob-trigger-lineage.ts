@@ -20,7 +20,7 @@ import type {
   OobCarrierArm,
   OobCustodyInput,
   OobProbeReadback,
-} from '../../../kernel/oracles/oob-custody.ts'
+} from './oob-round-input.ts'
 import type {
   OobTriggerEvidence,
   OobTriggerHopFact,
@@ -90,7 +90,7 @@ const INERT_ARM_HINT =
   "the control arm's create (inert token) and its trigger before the probe arm's create (live URL) and trigger."
 
 /**
- * `oob_missing_inert_control` diagnostic straight from the assembly's token-free eligibility (the same carrier scan the
+ * `oob_control_missing` diagnostic straight from the assembly's token-free eligibility (the same carrier scan the
  * kernel arms came from); never echoes a minted token or a target response.
  */
 export function inertMintDiagnostic(

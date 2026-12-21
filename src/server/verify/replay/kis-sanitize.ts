@@ -19,7 +19,6 @@ import type { IntraTenantRolePremise } from '../../kernel/index.ts'
 import { exchangeAuthHeaderPredicate } from '../../kernel/support/request-credentials.ts'
 import type { WireHeadersLike } from '../../kernel/wire-leaves.ts'
 import { isSensitiveCredentialKey } from '../../redact.ts'
-import { sanitizeKisOobCustodyInput } from './kis-oob-custody-capsule.ts'
 import type { RecordedPlanes } from '../../kernel/causal/effects/oob-blind-exec-effect.ts'
 import type { KisCausalProofInput } from './kis-causal-capsule.ts'
 import type { KisConservationTwin, KisScenarioCapsule } from './kis-extended-capsules.ts'
@@ -547,8 +546,6 @@ export function sanitizeKernelInputSnapshotWith(
   }
   if (s.headerContract !== undefined)
     return { ...s, ...envelope, headerContract: sanitizeHeaderContractInput(s.headerContract) }
-  if (s.oobCustody !== undefined)
-    return { ...s, ...envelope, oobCustody: sanitizeKisOobCustodyInput(s.oobCustody, str) }
   if (s.causal !== undefined) {
     const causal = sanitizeCausalInput(s.causal, canaries, kernelMaskedCredential, credentialValues)
     return { ...s, ...envelope, causal }

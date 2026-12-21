@@ -56,7 +56,7 @@ import {
 } from './exec-verify-finding-identity.ts'
 import { convertOobPromotionsToFindings, type OobCarrierRecord, type OobCustodyAttestation } from './exec-verify-oob.ts'
 import { OobPromotionOutbox } from './exec-verify-oob-outbox.ts'
-import type { OobReceiptCustodyBoundary } from '../../kernel/oracles/oob-custody.ts'
+import type { OobReceiptCustodyBoundary } from '../../kernel/causal/adapters/oob-boundary-tier.ts'
 import {
   addReplayReceiptArtifact,
   persistOobReceiptFinding,

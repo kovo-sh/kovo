@@ -52,7 +52,6 @@ export interface KisScenarioSnapshotV1 extends KisSnapshotEnvelope {
   readonly scenario: KisScenarioCapsule
   readonly browserExec?: never
   readonly headerContract?: never
-  readonly oobCustody?: never
   readonly causal?: never
 }
 

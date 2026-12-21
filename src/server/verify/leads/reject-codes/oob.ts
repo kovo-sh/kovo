@@ -1,18 +1,43 @@
 import type { OracleRejectCodes } from './types.ts'
 
-/** `oob_custody` oracle reject codes (`kernel/oracles/oob-custody.ts`) plus its host OOB settlement code. */
+/**
+ * `oob_custody` causal reasons the OOB settlement (`prove-oob-custody.ts`) relays as its machine code: the adapter's
+ * sealed-arm / control-twin / stored-window gates (`kernel/causal/adapters/non-authz-causal-adapter.ts`), the
+ * `oob_callback` leaf (`kernel/causal/effects/oob-blind-exec-effect.ts`) and its K4 boundary tier
+ * (`kernel/causal/adapters/oob-boundary-tier.ts`), plus the host OOB settlement codes.
+ */
 export const OOB_REJECT_CODES: OracleRejectCodes = {
   registry: 'oob',
   kernel: {
-    oob_unsupported_class: 'taxonomy_unclassified',
-    oob_missing_inert_control: 'flash_suppliable',
-    // Stored create -> trigger flow whose inert control never ran its own trigger: the control's silence is unproven
-    // (an evidence gap the agent can supply by running the control's trigger), never a refutation.
-    oob_control_trigger_missing: 'flash_suppliable',
-    oob_hmac_unverified: 'integrity',
-    oob_run_mismatch: 'integrity',
-    oob_token_minted_after_send: 'integrity',
-    oob_malformed_input: 'integrity',
+    // Sealed-custody gaps: the host could not bind an arm, a span or a token (never a refutation).
+    address_not_host_minted: 'integrity',
+    probe_token_unbound: 'integrity',
+    window_shape_mismatch: 'integrity',
+    probe_span_unsealed: 'integrity',
+    control_span_unbound: 'integrity',
+    control_span_unsealed: 'integrity',
+    trigger_span_unbound: 'integrity',
+    store_unserved: 'integrity',
+    oob_canary_not_host_minted: 'integrity',
+    oob_control_canary_not_host_minted: 'integrity',
+    oob_arms_malformed: 'integrity',
+    oob_write_not_before_trigger: 'integrity',
+    oob_boundary_planes_unsealed: 'integrity',
+    oob_address_class_unattested: 'integrity',
+    // A callback from the host itself (or an unattested peer) is no target egress: an evidence gap, never a refutation.
+    oob_self_hit: 'integrity',
+    // The benign control twin is missing, unserved, after the probe, of another shape or not carrying its own token:
+    // evidence the agent supplies on the next round (kovo.diff control arm first), never a refutation.
+    oob_control_missing: 'flash_suppliable',
+    control_twin_unserved: 'flash_suppliable',
+    control_twin_unordered: 'flash_suppliable',
+    control_twin_shape_unbound: 'flash_suppliable',
+    control_token_unbound: 'flash_suppliable',
+    control_self_echo: 'flash_suppliable',
+    oob_control_unordered: 'flash_suppliable',
+    // Stored create -> trigger flow: the trigger must be another principal's served hop after the store.
+    trigger_is_actor: 'flash_suppliable',
+    trigger_precedes_store: 'flash_suppliable',
     oob_readback_unattested: 'integrity',
     oob_imds_unattested: 'integrity',
     oob_internal_unattested: 'integrity',
@@ -28,6 +53,15 @@ export const OOB_REJECT_CODES: OracleRejectCodes = {
     oob_external_blind_webhook_only: 'integrity',
   },
   host: {
+    // The round's mode is outside the `oob_custody` classes (`ssrf` / `xxe` / `blind_oob`): never settled.
+    oob_unsupported_class: 'taxonomy_unclassified',
+    // The probe exchange carries no single live broker mint (none, or several): which canary is the probe is unproven.
+    oob_probe_carrier_unbound: 'flash_suppliable',
+    // A producer miss (an arm, trigger or watch the round never recorded / timed): no kernel verdict, never judged.
+    oob_causal_unarmed: 'inconclusive',
+    // Stored create -> trigger flow whose inert control never ran its own trigger: the control's silence is unproven
+    // (an evidence gap the agent can supply by running the control's trigger), never a refutation.
+    oob_control_trigger_missing: 'flash_suppliable',
     // OOB settlement: the host drain observed >= 1 broker callback on the round's canaries that the kernel probe carrier
     // never bound (or a kernel-confirmed callback the carrier re-drain lost). Unattributed evidence, never a refutation.
     oob_callback_unattributed: 'integrity',
@@ -35,16 +69,15 @@ export const OOB_REJECT_CODES: OracleRejectCodes = {
     oob_custody_rejected: 'inconclusive',
   },
   refuted: {
-    oob_control_not_independent: true,
-    oob_control_not_structural_twin: true,
-    oob_control_token_unverified: true,
+    // The benign control fired too: a generic prefetcher fetches any URL, so the probe callback proves nothing.
+    oob_benign_control_fired: true,
     oob_control_window_too_short: true,
-    oob_dns_only: true,
     oob_imds_control_overlap: true,
-    oob_inert_control_fetched: true,
     oob_internal_control_overlap: true,
-    oob_no_hit: true,
+    // Silent target: no connecting listener receipt on the probe canary (and none on any round canary).
+    oob_no_connection_hit: true,
+    // A callback before the trigger is no consequence of the trigger (a create-time prefetcher, an unrelated fetch).
+    oob_pre_trigger_hit: true,
     oob_readback_echo_not_isolated: true,
-    oob_token_mismatch: true,
   },
 }

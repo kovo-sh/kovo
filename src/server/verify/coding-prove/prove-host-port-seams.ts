@@ -24,7 +24,6 @@ import type {
   CrossSiteLiveOriginRequest,
 } from '../../boundary/browser/cross-site-browser-session.ts'
 import type { ProveBrowserPort } from './prove-browser.ts'
-import type { NonAuthzSnapshotTap } from '../inline/non-authz-dispatch.ts'
 import type { KisScenarioEvaluation } from '../replay/kis-extended-capsules.ts'
 import type { ProveCorsReadPort } from './prove-cors-browser-witness.ts'
 import type { ProveRoundQuiesceOf } from './prove-round-quiesce.ts'
@@ -88,8 +87,6 @@ export type ProveKernelSnapshotPort =
         bindingLedger: SealedHostBindingLedger,
         runGrantCustody: RunGrantIsolationCustody,
       ) => void
-      /** C94 M6: the one non-authz tap (`browser_exec`, key-safe `oob_custody`, ...). */
-      readonly onNonAuthzEvaluated: NonAuthzSnapshotTap
       readonly onHeaderContractEvaluated: (
         input: HeaderContractInput,
         verdict: HeaderContractVerdict,
