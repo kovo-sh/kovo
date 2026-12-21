@@ -33,6 +33,10 @@
  *    effect is an account-scoped login challenge (`loginChallengeRedirect`); the fresh login mints G0's very cookie
  *    name and value; a malformed stamp on any arm is unordered (never `seq`-ordered). An empty-bodied `200` revoke
  *    (`empty_ok`) stands only on the `served_then_denied` obligations.
+ *  - 2B-4 (sole temporal settlement; the legacy oracle is deleted): on `password_reset` / `account_disable` a read
+ *    replay's fresh login is granted strictly before G0's own baseline read (`fresh_login_after_baseline`), and a
+ *    denied-redirect effect lands on the anonymous control's auth sink (same origin, normalized path and protocol
+ *    request kind, when the anonymous control is redirected too; `revocation_effect_redirect_unlike_anon`).
  */
 import { all, evaluateObligationTree, need } from '../../primitives/obligation-core.ts'
 import {
@@ -323,18 +327,22 @@ function sameSurface(p: FactEvidenceProjection, a: CustodyArm, b: CustodyArm): b
 const SURFACE_AXES = ['origin', 'object', 'operation'] as const
 
 /**
- * 2B-4 (legacy `redirectedLikeAnon`): a `3xx` effect refuses G0 only by sending it to the very auth sink the anonymous
- * control was sent to: the same origin and canonical target path, both a protocol challenge (an OAuth2 authorization /
- * SAML request) or both a page. A `401` / `2xx` anonymous control binds no target; any other effect passes through.
+ * 2B-4 (legacy `redirectedLikeAnon`): when the anonymous control is itself redirected, a `3xx` effect refuses G0 only
+ * by sending it to that very auth sink: the same origin and canonical target path, both a protocol challenge (an
+ * OAuth2 authorization / SAML request) or both a page. A non-redirect anonymous control (`401`) binds no target and
+ * leaves a `3xx` effect to `loginChallengeRedirect`; any non-redirect effect passes through.
  */
 function redirectLikeAnon(p: FactEvidenceProjection, effect: CustodyArm, anon: CustodyArm): boolean {
-  const o = foldSealedOutcome(p.view, effect.ref)
-  if (o.kind !== 'denied' || o.outcome.kind !== 'redirect') return true
+  const redirected = (arm: CustodyArm) => {
+    const o = foldSealedOutcome(p.view, arm.ref)
+    return o.kind === 'denied' && o.outcome.kind === 'redirect'
+  }
+  if (!redirected(effect) || !redirected(anon)) return true
   const target = authSinkTarget(p, effect)
   return target !== null && target === authSinkTarget(p, anon)
 }
 
-/** The arm's one sealed `Location` as `<protocol|page>:<origin><canonical path>` (`null`: none, several, unreadable). */
+/** The arm's one sealed `Location` as `<protocol|page>:<origin><canonical path>` (`null`: none, several, unread). */
 function authSinkTarget(p: FactEvidenceProjection, arm: CustodyArm): string | null {
   const locs = p.view.wireHeaders(arm.ref, 'response', 'location')
   if ('kind' in locs || locs.length !== 1) return null

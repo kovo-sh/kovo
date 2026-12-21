@@ -49,6 +49,7 @@ interface Hop {
   readonly cookie?: string
 }
 
+const temporalCustodyOf = brokerWireCustody('c2-temporal')
 function temporalRound(hops: readonly Hop[]) {
   const facts = new Map<string, unknown>()
   const exchanges = hops.map((h, i) => {
@@ -56,10 +57,20 @@ function temporalRound(hops: readonly Hop[]) {
     const exchangeId = `c2-ex-${seq}`
     const anon = h.jar === null
     const cookie = h.cookie ?? S1
-    const headers: Record<string, string> = anon ? {} : { cookie }
-    const responseHeaders = { 'content-type': 'application/json' }
     const requestBody = h.method === 'GET' ? '' : '{}'
+    const headers: Record<string, string> = {
+      ...(anon ? {} : { cookie }),
+      ...(requestBody === '' ? {} : { 'content-type': 'application/json' }),
+    }
+    const responseHeaders = { 'content-type': 'application/json' }
     facts.set(exchangeId, {
+      // The broker's wire custody of the hop as live `recordV9Exchange` persists it.
+      wireAuthCustody: temporalCustodyOf({
+        persona: h.jar,
+        headers,
+        url: new URL(h.path, ORIGIN),
+        setCookie: [],
+      }),
       seq,
       exchangeId,
       method: h.method,
@@ -108,10 +119,14 @@ function temporalRound(hops: readonly Hop[]) {
     personaMap: new Map([
       ['alice', { id: 'alice', authenticated: true, tenant: 't1', role: 'member' }],
     ]),
+    kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis' },
     onCounter: undefined,
   } as unknown as ProveHostCore
   const bindings = newProveRoundBindings({ revocationKind: 'logout' })
-  const state = { round: 1, exchanges, canaries: [], bindings, seq: 100 } as unknown as RoundState
+  const state = {
+    ...{ round: 1, exchanges, canaries: [], bindings, seq: 100 },
+    deltaMints: new Map(),
+  } as unknown as RoundState
   return settleTemporalSameSurface(core, state, {
     oracle: 'temporal_revocation',
     mode: 'same_surface_reuse',
@@ -168,7 +183,8 @@ describe('ASJ-C2 tag-free temporal_revocation same_surface_reuse', () => {
   test('temporal_tagless_enforced_revocation: the clean twin refuses the replay -> rejected (0 FP)', () => {
     const r = temporalRound(taglessRound([me(401)]))
     assert.equal(r.confirmed, false)
-    assert.equal(r.reasonCode, 'replay_denied_revocation_enforced')
+    // The causal kernel refuses a denied replay as an unserved probe.
+    assert.match(r.hint ?? '', /primitive:probe_not_served\)/)
   })
 
   test('temporal_tagless_second_write: logout then a re-login write never binds a revocation', () => {

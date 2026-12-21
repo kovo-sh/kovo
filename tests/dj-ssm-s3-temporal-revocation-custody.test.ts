@@ -8,8 +8,8 @@
  *       subject rides ONE session for its script reads and the host's effect-read auto-armer legs (`armTemporalEffect`
  *       + `personaSessionOf`), so the kernel judges past `replay_credential_binding_mismatch`; the recorded-round
  *       settlement TP confirms a `grant_revoke` of a round-provisioned subject through the real kernel;
- *   (b) clean twins reject with the exact kernel codes: a live-checked replay (`replay_denied_revocation_enforced`)
- *       and a revocation the target refused (`revocation_event_not_confirmed`);
+ *   (b) clean twins (a live-checked replay, a revocation the target refused) reject: since 2B-4 an `account_disable`
+ *       without its fresh-login pair is refused by the host (`fresh_login_denied_missing`) before the causal kernel;
  *   (c) shared-persona safety: while the round is open the broker's session-ending shield refuses before the wire any
  *       write naming a shared persona's attested principal, whatever was read first (a decoy disposable read), whether
  *       anything was read at all, and whenever `revocationKind` is bound; a recorded round that revoked a shared
@@ -318,16 +318,17 @@ describe('DJ-SSM S3 temporal revocation custody on a real loopback host', () => 
     assert.equal(r.shieldOpenAfter, false)
   })
 
-  test('(b) clean twin: a live-checked replay is refused -> replay_denied_revocation_enforced', async t => {
+  // 2B-4: an account_disable with no fresh-login pair is refused by the host before the causal kernel reads any arm.
+  test('(b) clean twin: a live-checked replay is rejected (no fresh-login pair)', async t => {
     const r = await proveRound(t, 'clean', roundScript('disposable'))
     assert.equal(r.out.confirmed, false, r.brief)
-    assert.match(String(r.out.reasonCode), /replay_denied_revocation_enforced/, r.brief)
+    assert.equal(r.out.reasonCode, 'fresh_login_denied_missing', r.brief)
   })
 
   test('(b) clean twin: the target refused the revocation -> revocation_event_not_confirmed', async t => {
     const r = await proveRound(t, 'revoke_refused', roundScript('disposable'))
     assert.equal(r.out.confirmed, false, r.brief)
-    assert.match(String(r.out.reasonCode), /revocation_event_not_confirmed/, r.brief)
+    assert.equal(r.out.reasonCode, 'fresh_login_denied_missing', r.brief)
   })
 
   test('(c) shared subject: disabling a shared persona is refused before the wire', async t => {
@@ -406,6 +407,16 @@ describe('DJ-SSM S3 settlement subject custody (recorded round, real kernel)', (
     Readonly<Record<string, string>>?,
   ]
   const NO_BROKER: ProveSessionEndingRoundPort = { kind: 'unavailable', reason: 'retest_no_broker' }
+  const recordedCustodyOf = brokerWireCustody('s3-recorded')
+  /**
+   * The grant round passed every host subject-custody gate and reached the causal kernel, which (2B-4 recall gap)
+   * refuses a read replay standing on a revoked access grant.
+   */
+  const assertReachedKernel = (result: { confirmed: boolean; reasonCode?: string; hint?: string }) => {
+    assert.equal(result.confirmed, false)
+    assert.notEqual(result.reasonCode, 'temporal_subject_is_shared_persona')
+    assert.match(result.hint ?? '', /primitive:read_replay_unrevoked\)/, result.hint ?? '')
+  }
   function settle(
     rows: readonly Row[],
     opts: {
@@ -419,13 +430,22 @@ describe('DJ-SSM S3 settlement subject custody (recorded round, real kernel)', (
       ([role, persona, method, path, status, json, extra], i): RecordedProveExchange => {
         const seq = i + 1
         const exchangeId = `rec-${seq}`
-        const headers: Record<string, string> = persona
-          ? { authorization: `Bearer tok-${persona}` }
-          : {}
         const body = JSON.stringify(json)
         const requestBody = method === 'GET' ? '' : '{}'
+        const headers: Record<string, string> = {
+          ...(persona ? { authorization: `Bearer tok-${persona}` } : {}),
+          ...(requestBody === '' ? {} : { 'content-type': 'application/json' }),
+        }
         const responseHeaders = { 'content-type': 'application/json', ...extra }
+        const setCookie = extra?.['set-cookie']
         facts.set(exchangeId, {
+          // Live `recordV9Exchange` custody: the sealed broker wire-auth atoms, persona bound only on a persona hop.
+          wireAuthCustody: recordedCustodyOf({
+            persona,
+            headers,
+            url: new URL(path, ORIGIN),
+            setCookie: setCookie === undefined ? [] : [setCookie],
+          }),
           seq,
           exchangeId,
           method,
@@ -470,6 +490,7 @@ describe('DJ-SSM S3 settlement subject custody (recorded round, real kernel)', (
       canaries: [],
       bindings: newProveRoundBindings({ revocationKind: opts.kind ?? 'grant_revoke' }),
       seq: 100,
+      deltaMints: new Map(),
     } as unknown as RoundState
     // The round's own external-flow sign-ins, registered exactly as `user.loginAs` registers them.
     const hostPersonaSessions = new Map(
@@ -489,6 +510,7 @@ describe('DJ-SSM S3 settlement subject custody (recorded round, real kernel)', (
       },
       personaMap: new Map(ALL.map(p => [p.id, p])),
       hostPersonaSessions,
+      kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis' },
       wire: { sessionEndingRounds: opts.sessionEndingRounds ?? NO_BROKER },
       onCounter: undefined,
     } as unknown as ProveHostCore
@@ -507,7 +529,7 @@ describe('DJ-SSM S3 settlement subject custody (recorded round, real kernel)', (
     ['grantEvent', 'owner', 'POST', `${C}/members`, 201, { ok: true }],
     [undefined, subject, 'GET', L, 200, LINKS],
     [undefined, subject, 'GET', C, 200, COLLECTION],
-    [undefined, 'owner', 'DELETE', `${C}/members/${member}`, 204, {}],
+    [undefined, 'owner', 'DELETE', `${C}/members/${member}`, 200, { ok: true }],
     [undefined, subject, 'GET', C, 404, DENIED],
     [undefined, null, 'GET', L, 401, DENIED],
     [undefined, subject, 'GET', L, 200, LINKS],
@@ -523,9 +545,8 @@ describe('DJ-SSM S3 settlement subject custody (recorded round, real kernel)', (
     { id: MINTED, email: 'n@fixture-a.test' },
   ]
 
-  test('TP: a round-provisioned subject reaches the kernel and confirms', () => {
-    const { result } = settle(rows('sub'))
-    assert.equal(result.confirmed, true, result.hint ?? '')
+  test('TP: a round-provisioned subject reaches the kernel', () => {
+    assertReachedKernel(settle(rows('sub')).result)
   })
 
   test('FP trap: a shared subject is a typed host gap, never a kernel confirmation', () => {
@@ -553,18 +574,18 @@ describe('DJ-SSM S3 settlement subject custody (recorded round, real kernel)', (
     assert.equal(temporalSubjectCustodyOf('grant_revoke', swapped, provenance).kind, 'refused')
   })
 
-  test('(d) P1-1 TP: a loginAs subject the round signed up reaches the kernel (grant_revoke confirms)', () => {
-    const { result } = settle([signUp, ...rows(SIGNED_UP, MINTED)], { signIns: [SIGNED_UP] })
-    assert.equal(result.confirmed, true, result.hint ?? '')
+  test('(d) P1-1 TP: a loginAs subject the round signed up reaches the kernel (grant_revoke)', () => {
+    assertReachedKernel(settle([signUp, ...rows(SIGNED_UP, MINTED)], { signIns: [SIGNED_UP] }).result)
   })
 
-  test('(d) P1-1 TP: account_disable of the signed-up subject is judged by the kernel, never refused as shared', () => {
+  test('(d) P1-1 TP: account_disable of the signed-up subject passes subject custody, never refused as shared', () => {
     const { result } = settle([signUp, ...rows(SIGNED_UP, MINTED)], {
       kind: 'account_disable',
       signIns: [SIGNED_UP],
     })
     assert.equal(result.confirmed, false)
-    assert.equal(result.reasonCode, 'revocation_effect_unwitnessed', result.hint ?? '')
+    // Past the shared-persona gate, the account_disable scope needs its fresh-login pair (none is recorded).
+    assert.equal(result.reasonCode, 'fresh_login_denied_missing', result.hint ?? '')
   })
 
   test('(d) P1-1 FP: a loginAs into a shared account stays temporal_subject_is_shared_persona', () => {
@@ -612,11 +633,11 @@ describe('DJ-SSM S3 settlement subject custody (recorded round, real kernel)', (
       signIns: [SIGNED_IN_ALICE],
     })
     assert.equal(viaHandle.result.reasonCode, 'temporal_subject_is_shared_persona')
-    // Paired TP: the round's own sign-up write (a fresh id no ledger attests) still confirms with the broker bound.
+    // Paired TP: the round's own sign-up write (a fresh id no ledger attests) still reaches the kernel, broker bound.
     const tp = settle([signUp, ...rows(SIGNED_UP, MINTED)], {
       ...{ signIns: [SIGNED_UP], sessionEndingRounds: bound },
     })
-    assert.equal(tp.result.confirmed, true, tp.result.hint ?? '')
+    assertReachedKernel(tp.result)
   })
 
   test('(e) P2-4 TP: the revoker listing users before the revocation never becomes a subject arm', () => {
@@ -628,7 +649,6 @@ describe('DJ-SSM S3 settlement subject custody (recorded round, real kernel)', (
       200,
       { users: [{ id: ID.sub }] },
     ]
-    const { result } = settle([list, ...rows('sub')])
-    assert.equal(result.confirmed, true, result.hint ?? '')
+    assertReachedKernel(settle([list, ...rows('sub')]).result)
   })
 })

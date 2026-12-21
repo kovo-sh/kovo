@@ -132,7 +132,13 @@ function seamProveSend(runId: string, broker: RequestBroker, grant: Grant, factL
       method: res.method,
       pathAndQuery: brokerReq.pathAndQuery,
       status: res.status,
-      requestHeaders: { ...(brokerReq.headers ?? {}) },
+      // Live `captureV9ExchangeCustody`: the broker-observed (scrubbed) outbound plane, caller headers overlaid.
+      requestHeaders: Object.fromEntries(
+        [...Object.entries(res.reqHeaders), ...Object.entries(brokerReq.headers ?? {})].map(([k, v]) => [
+          k.toLowerCase(),
+          v,
+        ]),
+      ),
       rawRequestBody: wire.body ?? null,
       responseHeaders: res.respHeaders,
       rawResponseBody: res.body,
@@ -268,7 +274,8 @@ describe('ASJ-C1 kovo.diff temporal_revocation on a real broker loopback host', 
   test('temporal_diff_clean_twin: the enforced logout is the real 401 -> rejected (0 FP)', async () => {
     const r = await runTwin(false, DIFF_SCRIPT, 'diff')
     assert.equal(r.outcome.confirmed, false, r.brief)
-    assert.match(r.outcome.reasonCode ?? '', /replay_denied_revocation_enforced/, r.brief)
+    // The causal kernel refuses a denied replay as an unserved probe.
+    assert.match(r.outcome.hint ?? '', /primitive:probe_not_served\)/, r.brief)
     assert.deepEqual(r.reauthAfterRevocation, [])
     for (const hop of postRevocationHops(r.wire))
       assert.equal(hop.status, 401, `${hop.method} ${hop.path}`)
@@ -301,7 +308,8 @@ describe('ASJ-C1 P0: tag-free temporal_revocation auto-reauth cutoff and receipt
   test('temporal_tagless_reauth_clean_twin: post-logout hops see the real 401 -> rejected (0 FP)', async () => {
     const r = await runTwin(false, TAGLESS_SCRIPT, 'tagless')
     assert.equal(r.outcome.confirmed, false, r.brief)
-    assert.match(r.outcome.reasonCode ?? '', /replay_denied_revocation_enforced/, r.brief)
+    // The causal kernel refuses a denied replay as an unserved probe.
+    assert.match(r.outcome.hint ?? '', /primitive:probe_not_served\)/, r.brief)
     assert.deepEqual(r.reauthAfterRevocation, [], 'zero re-login after the tag-free revocation')
     const after = postRevocationHops(r.wire)
     assert.ok(after.length >= 2, 'effectAfter + postRevokeReplay reached the wire')

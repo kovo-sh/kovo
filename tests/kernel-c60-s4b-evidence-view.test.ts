@@ -16,19 +16,15 @@ import { describe, it } from 'node:test'
 import type { HostTranscriptEntry } from '../src/server/composite-receipt.ts'
 import { buildEvidenceFactGraph, evaluateFieldScopeRls } from '../src/server/kernel/index.ts'
 import type { MintedCanaryInput, RawFactExchangeInput } from '../src/server/kernel/index.ts'
-import { createHostVerifiedExchangeWitness } from '../src/server/kernel/oracles/sca-corroborated-cve.ts'
-import {
-  evaluateTemporalRevocation,
-  type TemporalRevocationInput,
-} from '../src/server/kernel/oracles/temporal-revocation.ts'
 import {
   evaluateStalePrivilegeUseGuard,
   type StalePrivilegeGuardParams,
 } from '../src/server/kernel/support/stale-privilege-guard.ts'
 import {
-  sealWitnessedWireExchange,
-  type WitnessedWireExchange,
-} from '../src/server/kernel/wire-leaves.ts'
+  settleLegacyTemporalPin,
+  type LegacyTemporalArm as WitnessedWireExchange,
+  type LegacyTemporalInput as TemporalRevocationInput,
+} from './helpers/temporal-legacy-causal.ts'
 
 // ── field_scope_rls ────────────────────────────────────────────────────────────────────────────
 const C = 'kovo_c60s4b_7d2e9a4c1b6f30e8'
@@ -286,9 +282,8 @@ const xch = (
   status: number,
   stamp: Stamp,
   o: Partial<WitnessedWireExchange> = {},
-) =>
-  sealWitnessedWireExchange({
-    hostWitness: createHostVerifiedExchangeWitness(id),
+): WitnessedWireExchange => ({
+    witness: id,
     seq,
     origin: T,
     method: 'GET',
@@ -299,6 +294,8 @@ const xch = (
     ...(stamp ? { sentOrder: stamp[0], doneOrder: stamp[1] } : {}),
     ...o,
   })
+/** The causal kernel verdict of a temporal pin (2B-4: the legacy oracle is deleted). */
+const evaluateTemporalRevocation = (i: TemporalRevocationInput) => settleLegacyTemporalPin('c60-s4b', i)
 function revocation(anonSeq: number, anonStamp: Stamp): TemporalRevocationInput {
   return {
     mode: 'same_surface_reuse',
@@ -336,20 +333,20 @@ describe('C60-S4B temporal_revocation anonymous control window placement', () =>
       [7, [70, 71]],
     ] as const) {
       const v = evaluateTemporalRevocation(revocation(seq, stamp))
-      assert.equal(v.confirmed, true, v.reason)
+      assert.equal(v.confirmed, true, `${v.rejectedBy}`)
     }
   })
 
   it('FP: a control in flight across the revocation event straddles the window', () => {
     const v = evaluateTemporalRevocation(revocation(1, [39, 45]))
     assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, 'anon_control_invalid')
+    assert.equal(v.rejectedBy, 'anon_control_straddles_revocation')
   })
 
   it('FP: an unstamped control against stamped arms is unordered (unplaced)', () => {
     const v = evaluateTemporalRevocation(revocation(1, null))
     assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, 'anon_control_invalid')
+    assert.equal(v.rejectedBy, 'anon_control_straddles_revocation')
   })
 })
 

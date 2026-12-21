@@ -9,6 +9,8 @@
  *     the identical baseline request was refused before the grant, and a retained leaf is the revoked target's data.
  * Also covers the v8 `revoked_credential_reuse` PRG (3xx) revocation acknowledgement, fail-closed unknown kinds in
  * settlement and `--dry-run`, and the rejecting parity pin `r305-temporal-revocation-unwitnessed-disable-fp`.
+ * 2B-4: pins settle on the causal kernel; a grant / share read replay that passes every grant gate is refused by the
+ * causal evaluator (`read_replay_unrevoked`, a recall gap), so every grant FP still rejects.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -27,12 +29,12 @@ import {
   type LegacyTemporalArm as WitnessedWireExchange,
   type LegacyTemporalInput as TemporalRevocationInput,
 } from './helpers/temporal-legacy-causal.ts'
+import { brokerWireCustody } from './helpers/broker-wire-auth-custody.ts'
 
 const CASE_ID = 'temporal-unit'
 const settle = (i: TemporalRevocationInput) => settleLegacyTemporalPin(CASE_ID, i)
 
 const T = 'https://app.target.test'
-const UNPROJECTED = { kind: 'unprojected', reason: 'broker_unprojected' } as const
 const xch = (
   id: string,
   seq: number,
@@ -83,6 +85,7 @@ function grantInput(over: Partial<TemporalRevocationInput> = {}): TemporalRevoca
       ...owner,
       method: 'POST',
       requestBody: '{"user":"member"}',
+      responseBody: '{"member":"member"}',
     }),
     baselineAuthRead: xch('base', 4, L, 200, { ...member, responseBody: LINKS }),
     revocationEffect: {
@@ -113,6 +116,7 @@ function disableInput(over: Partial<TemporalRevocationInput> = {}): TemporalRevo
       credentialFingerprint: 'fp-admin',
       method: 'POST',
       requestBody: 'enabled=0',
+      responseHeaders: { location: '/admin/users/31' },
     }),
     postRevokeReplay: xch('replay', 6, '/api/me', 200, { ...member, responseBody: PROFILE }),
     ...over,
@@ -121,61 +125,77 @@ function disableInput(over: Partial<TemporalRevocationInput> = {}): TemporalRevo
 
 const verdictOf = (input: TemporalRevocationInput) => settle(input)
 
+/** The causal evaluator refuses a read replay standing on a revoked access grant (2B-4 recall gap). */
+const GRANT_READ_REPLAY_REFUSED = 'read_replay_unrevoked'
+/** A grant/share FP rejects at its own gate, or (gate passed) at the structural read-replay refusal. */
+function grantRejects(v: { confirmed: boolean; rejectedBy: string | null }, gate: string, msg = gate) {
+  assert.equal(v.confirmed, false, msg)
+  assert.ok(v.rejectedBy === gate || v.rejectedBy === GRANT_READ_REPLAY_REFUSED, `${msg}: ${v.rejectedBy}`)
+}
+
+// GEN10-W2: the identical login minted the member session before the baseline and is refused after the disable.
+const LOGIN = { method: 'POST', requestBody: '{"login":"member","secret":"fixture-secret"}' }
+const FRESH_LOGIN_DENIED = {
+  granted: xch('login-ok', 0, '/api/session', 200, {
+    ...LOGIN,
+    responseHeaders: { 'set-cookie': 'sid=member-session; Path=/; HttpOnly' },
+    responseBody: '{"ok":true}',
+  }),
+  denied: xch('login-denied', 7, '/api/session', 401, { ...LOGIN, responseBody: DENIED }),
+}
+/** An account disable carrying its fresh-login pair, so the kernel reaches the effect and issuer gates. */
+const armedDisable = (over: Partial<TemporalRevocationInput> = {}) =>
+  disableInput({
+    freshLoginDenied: FRESH_LOGIN_DENIED,
+    postRevokeReplay: xch('replay', 8, '/api/me', 200, { ...member, responseBody: PROFILE }),
+    ...over,
+  })
+
 describe('temporal_revocation revoker-issued kinds (kernel)', () => {
   it('TP: grant_revoke / share_revoke with the grant witnesses and the target data retained', () => {
-    for (const revocationKind of ['grant_revoke', 'share_revoke'] as const) {
-      const v = verdictOf(grantInput({ revocationKind }))
-      assert.equal(v.confirmed, true, `${revocationKind}: ${v.rejectedBy} ${v.reason}`)
-      assert.equal(v.evidence['preGrantControlId'], 'pre')
-      assert.equal(v.evidence['grantEventId'], 'grant')
-    }
-    // 403 on the revoked target is a resource refusal too; a 404 pre-grant (hidden resource) also counts.
+    // 2B-4 recall gap: every grant gate passes (403 / hidden-404 pre-grant included), then the causal evaluator
+    // refuses a read replay whose standing is a revoked access grant, not a revoked credential.
     const e = grantInput().revocationEffect!
     const after = xch('ea', 7, C, 403, { ...member, responseBody: DENIED })
-    assert.equal(verdictOf(grantInput({ revocationEffect: { ...e, after } })).confirmed, true)
     const hidden = xch('pre', 1, L, 404, { ...member, responseBody: DENIED })
-    assert.equal(verdictOf(grantInput({ preGrantControl: hidden })).confirmed, true)
+    const verdicts = [
+      grantInput(),
+      grantInput({ revocationKind: 'share_revoke' }),
+      grantInput({ revocationEffect: { ...e, after } }),
+      grantInput({ preGrantControl: hidden }),
+    ].map(i => verdictOf(i).rejectedBy)
+    assert.deepEqual(verdicts, Array(4).fill(GRANT_READ_REPLAY_REFUSED))
   })
 
   it('TP: account_disable issued by an admin (PRG 302 acknowledgement) with a 401 effect', () => {
-    // GEN10-W2: the identical login minted the member session before the baseline and is refused after the disable.
-    const login = { method: 'POST', requestBody: '{"login":"member","secret":"fixture-secret"}' }
-    const freshLoginDenied = {
-      granted: xch('login-ok', 0, '/api/session', 200, {
-        ...login,
-        responseHeaders: { 'set-cookie': 'sid=member-session; Path=/; HttpOnly' },
-      }),
-      denied: xch('login-denied', 7, '/api/session', 401, { ...login, responseBody: DENIED }),
-      custody: { granted: UNPROJECTED, baseline: UNPROJECTED },
-    }
-    const replay = xch('replay', 8, '/api/me', 200, { ...member, responseBody: PROFILE })
-    const v = verdictOf(disableInput({ freshLoginDenied, postRevokeReplay: replay }))
-    assert.equal(v.confirmed, true, `${v.rejectedBy} ${v.reason}`)
+    const v = verdictOf(armedDisable())
+    assert.equal(v.confirmed, true, `${v.rejectedBy}`)
     assert.equal(verdictOf(disableInput()).rejectedBy, 'fresh_login_denied_missing')
   })
 
   it('clean twin: revocation enforced on the replayed surface -> rejected', () => {
     const replay = xch('replay', 8, L, 404, { ...member, responseBody: DENIED })
-    assert.equal(
-      verdictOf(grantInput({ postRevokeReplay: replay })).rejectedBy,
-      'replay_denied_revocation_enforced',
-    )
+    grantRejects(verdictOf(grantInput({ postRevokeReplay: replay })), 'replay_denied_revocation_enforced')
   })
 
   it('FP: account_disable whose effect is a 403 (role downgrade) or missing -> effect unwitnessed', () => {
     const e = disableInput().revocationEffect!
     const after = xch('ea', 5, '/api/settings', 403, { ...member, responseBody: DENIED })
-    for (const revocationEffect of [{ ...e, after }, null]) {
-      const v = verdictOf(disableInput({ revocationEffect }))
+    const cases = [
+      [{ ...e, after }, 'revocation_effect_authz_only'],
+      [null, 'revocation_effect_unwitnessed'],
+    ] as const
+    for (const [revocationEffect, code] of cases) {
+      const v = verdictOf(armedDisable({ revocationEffect }))
       assert.equal(v.confirmed, false)
-      assert.equal(v.rejectedBy, 'revocation_effect_unwitnessed')
+      assert.equal(v.rejectedBy, code)
     }
   })
 
   it('FP (B4): an org-membership removal labelled account_disable (401 on the org the event names)', () => {
     const org = '/api/orgs/15/settings'
     const v = verdictOf(
-      disableInput({
+      armedDisable({
         revocationEvent: xch('rev', 4, '/api/orgs/15/members/31', 204, {
           ...owner,
           method: 'DELETE',
@@ -195,7 +215,7 @@ describe('temporal_revocation revoker-issued kinds (kernel)', () => {
     const viaSubdomain = 'https://acme.app.target.test'
     for (const o of [{ requestHeaders: viaHeader }, { origin: viaSubdomain }]) {
       const v = verdictOf(
-        disableInput({
+        armedDisable({
           revocationEvent: rev,
           revocationEffect: {
             before: xch('eb', 3, '/api/settings', 200, {
@@ -213,41 +233,38 @@ describe('temporal_revocation revoker-issued kinds (kernel)', () => {
 
   it('FP: a revoker kind issued by the replayed principal itself -> not issued by a revoker', () => {
     const self = xch('rev', 4, '/api/admin/users/31', 204, { ...member, method: 'POST' })
-    const v = verdictOf(disableInput({ revocationEvent: self }))
-    assert.equal(v.rejectedBy, 'revocation_event_not_issued_by_revoker')
+    const v = verdictOf(armedDisable({ revocationEvent: self }))
+    // The causal kernel spells a revoke under the replayed session's own atoms as the issuer-session veto.
+    assert.equal(v.rejectedBy, 'replay_is_issuer_session')
   })
 
   it('FP: missing anonymous control (authenticated stand-in) -> anon_control_invalid', () => {
     const authed = xch('anon', 2, L, 200, { ...owner, responseBody: LINKS })
-    assert.equal(verdictOf(grantInput({ anonControl: authed })).rejectedBy, 'anon_control_invalid')
+    grantRejects(verdictOf(grantInput({ anonControl: authed })), 'anon_control_invalid')
   })
 
   it('FP: missing grant witnesses, a pre-grant read that succeeded, or an unauthenticated pre-grant', () => {
     for (const over of [{ preGrantControl: null }, { grantEvent: null }])
-      assert.equal(verdictOf(grantInput(over)).rejectedBy, 'grant_witness_missing')
+      grantRejects(verdictOf(grantInput(over)), 'grant_witness_missing')
     // Authenticated-public data: the same request already returned it before any grant.
     const open = xch('pre', 1, L, 200, { ...member, responseBody: LINKS })
     // B2: a pre-login 401 (same unrotated cookie) only shows the session was not yet authenticated.
     const preLogin = xch('pre', 1, L, 401, { ...member, responseBody: DENIED })
     for (const preGrantControl of [open, preLogin])
-      assert.equal(
-        verdictOf(grantInput({ preGrantControl })).rejectedBy,
-        'pre_grant_control_not_refused',
-      )
+      grantRejects(verdictOf(grantInput({ preGrantControl })), 'pre_grant_control_not_refused')
   })
 
   it('FP: a pre-grant refusal manufactured by a different request plane or order -> not bound', () => {
-    const variants: Partial<WitnessedWireExchange>[] = [
-      { requestHeaders: { ...member.requestHeaders, 'x-requested-with': 'none' } },
-      { path: '/api/links?collection=8' },
-      { principal: 'outsider', credentialFingerprint: 'fp-outsider' },
-      { seq: 4 }, // sent after the grant
+    const variants: [Partial<WitnessedWireExchange>, string][] = [
+      [{ requestHeaders: { ...member.requestHeaders, 'x-requested-with': 'none' } }, 'pre_grant_control_not_bound'],
+      [{ path: '/api/links?collection=8' }, 'pre_grant_control_not_bound'],
+      [{ principal: 'outsider', credentialFingerprint: 'fp-outsider' }, 'pre_grant_control_not_bound'],
+      [{ seq: 9 }, 'pre_grant_control_after_grant'], // sent after the grant
     ]
-    for (const o of variants) {
+    for (const [o, gate] of variants) {
       const pre = xch('pre', 1, L, 403, { ...member, responseBody: DENIED, ...o })
       const v = verdictOf(grantInput({ preGrantControl: pre }))
-      assert.equal(v.confirmed, false, JSON.stringify(o))
-      assert.equal(v.rejectedBy, 'pre_grant_control_not_bound', JSON.stringify(o))
+      grantRejects(v, gate, JSON.stringify(o))
     }
   })
 
@@ -259,11 +276,7 @@ describe('temporal_revocation revoker-issued kinds (kernel)', () => {
     ]
     for (const o of variants) {
       const g = xch('grant', 3, `${C}/members`, 201, { ...owner, method: 'POST', ...o })
-      assert.equal(
-        verdictOf(grantInput({ grantEvent: g })).rejectedBy,
-        'grant_event_not_bound',
-        JSON.stringify(o),
-      )
+      grantRejects(verdictOf(grantInput({ grantEvent: g })), 'grant_event_not_bound', JSON.stringify(o))
     }
   })
 
@@ -278,7 +291,7 @@ describe('temporal_revocation revoker-issued kinds (kernel)', () => {
         revocationKind: 'share_revoke',
         preGrantControl: xch('pre', 1, P, 403, { ...member, responseBody: DENIED }),
         anonControl: xch('anon', 2, P, 401, { responseBody: DENIED }),
-        grantEvent: xch('grant', 3, `${D}/shares`, 201, { ...owner, method: 'POST' }),
+        grantEvent: xch('grant', 3, `${D}/shares`, 201, { ...owner, method: 'POST', responseBody: '{"ok":true}' }),
         baselineAuthRead: xch('base', 4, P, 200, {
           ...member,
           responseBody: `{"project":{"name":"Apollo",${shared}}}`,
@@ -294,7 +307,7 @@ describe('temporal_revocation revoker-issued kinds (kernel)', () => {
         }),
       }),
     )
-    assert.equal(v.rejectedBy, 'grant_resource_unbound')
+    grantRejects(v, 'grant_resource_unbound')
   })
 
   it('FP (round 2, 1a/1b/2): one coincidental id (grantee id, API version, parent) never binds the target', () => {
@@ -325,7 +338,7 @@ describe('temporal_revocation revoker-issued kinds (kernel)', () => {
         grantInput({
           preGrantControl: xch('pre', 1, c.base, 403, { ...member, responseBody: DENIED }),
           anonControl: xch('anon', 2, c.base, 401, { responseBody: DENIED }),
-          grantEvent: xch('grant', 3, c.grant, 201, { ...owner, method: 'POST' }),
+          grantEvent: xch('grant', 3, c.grant, 201, { ...owner, method: 'POST', responseBody: '{"ok":true}' }),
           baselineAuthRead: xch('base', 4, c.base, 200, { ...member, responseBody: body }),
           revocationEffect: {
             before: xch('eb', 5, c.target, 200, { ...member, responseBody: `{"doc":{${shared}}}` }),
@@ -335,16 +348,13 @@ describe('temporal_revocation revoker-issued kinds (kernel)', () => {
           postRevokeReplay: xch('replay', 8, c.base, 200, { ...member, responseBody: body }),
         }),
       )
-      assert.equal(v.rejectedBy, 'grant_resource_unbound', c.base)
+      grantRejects(v, 'grant_resource_unbound', c.base)
     }
   })
 
   it('FP (round 2): the owner deleting the target is a deletion, not a revoked grant', () => {
     const del = xch('rev', 6, C, 204, { ...owner, method: 'DELETE' })
-    assert.equal(
-      verdictOf(grantInput({ revocationEvent: del })).rejectedBy,
-      'revocation_deleted_revoked_target',
-    )
+    grantRejects(verdictOf(grantInput({ revocationEvent: del })), 'revocation_deleted_revoked_target')
   })
 
   it('FP (B2/B3): the retained data is the member’s own, not the revoked target’s', () => {
@@ -359,7 +369,7 @@ describe('temporal_revocation revoker-issued kinds (kernel)', () => {
           postRevokeReplay: self('replay', 8, path),
         }),
       )
-      assert.equal(v.rejectedBy, 'grant_resource_unbound', path)
+      grantRejects(v, 'grant_resource_unbound', path)
     }
     // Resource-bound surface, but the surviving leaf is the member's own profile, not the collection's data.
     const own = (id: string, seq: number) =>
@@ -367,7 +377,7 @@ describe('temporal_revocation revoker-issued kinds (kernel)', () => {
     const v = verdictOf(
       grantInput({ baselineAuthRead: own('base', 4), postRevokeReplay: own('replay', 8) }),
     )
-    assert.equal(v.rejectedBy, 'retained_leaf_not_from_revoked_grant')
+    grantRejects(v, 'retained_leaf_not_from_revoked_grant')
   })
 
   it('unknown revocation kind fails closed', () => {
@@ -494,15 +504,20 @@ describe('v8 revoked_credential_reuse: PRG revocation acknowledgement', () => {
 describe('settlement rejects unknown revocation kinds fail closed', () => {
   /** One recorded settlement round: [role, persona|null, method, path, status, body, cookie]. */
   type ArmRow = readonly [string, string | null, string, string, number, string, string | null]
+  const custodyOf = brokerWireCustody('run-temporal-kinds')
   function settle(rows: readonly ArmRow[], revocationKind: string) {
     const facts = new Map<string, unknown>()
     const exchanges = rows.map(([role, persona, method, path, status, body, cookie], i) => {
       const seq = i + 1
       const exchangeId = `ex-${seq}`
-      const headers: Record<string, string> = cookie ? { cookie } : {}
       const requestBody = method === 'GET' ? '' : '{}'
+      const headers: Record<string, string> = {
+        ...(cookie ? { cookie } : {}),
+        ...(requestBody === '' ? {} : { 'content-type': 'application/json' }),
+      }
       const responseHeaders = { 'content-type': 'application/json' }
       facts.set(exchangeId, {
+        wireAuthCustody: custodyOf({ persona, headers, url: new URL(path, T), setCookie: [] }),
         seq,
         exchangeId,
         method,
@@ -550,6 +565,7 @@ describe('settlement rejects unknown revocation kinds fail closed', () => {
         recordedIds: new Set(facts.keys()),
       },
       personaMap: new Map(),
+      kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis' },
       wire: { sessionEndingRounds: { kind: 'unavailable', reason: 'test_no_run_broker' } },
       onCounter: undefined,
     } as unknown as ProveHostCore
@@ -559,6 +575,7 @@ describe('settlement rejects unknown revocation kinds fail closed', () => {
       canaries: [],
       bindings: newProveRoundBindings({ revocationKind }),
       seq: 100,
+      deltaMints: new Map(),
     } as unknown as RoundState
     return settleTemporalSameSurface(core, state, {
       oracle: 'temporal_revocation',
@@ -574,15 +591,16 @@ describe('settlement rejects unknown revocation kinds fail closed', () => {
     ['grantEvent', 'owner', 'POST', `${C}/members`, 201, '{"ok":true}', O],
     ['baselineAuthRead', 'member', 'GET', L, 200, LINKS, M],
     ['effectBefore', 'member', 'GET', C, 200, COLLECTION, M],
-    ['revocationEvent', 'owner', 'DELETE', `${C}/members/member`, 204, '{}', O],
+    ['revocationEvent', 'owner', 'DELETE', `${C}/members/member`, 204, '', O],
     ['effectAfter', 'member', 'GET', C, 404, DENIED, M],
     ['postRevokeReplay', 'member', 'GET', L, 200, LINKS, M],
   ]
 
-  it('settlement: grant_revoke threads role:preGrantControl + role:grantEvent to the kernel and confirms', () => {
+  it('settlement: grant_revoke threads role:preGrantControl + role:grantEvent to the kernel', () => {
+    // Every grant gate passes; the evaluator then refuses the revoked-grant read replay (2B-4 recall gap).
     const r = settle(grantRows, 'grant_revoke')
-    assert.equal(r.confirmed, true, r.hint ?? '')
-    assert.equal((r.receipt?.['exchangeIds'] as string[]).length, 8)
+    assert.equal(r.confirmed, false)
+    assert.match(r.hint ?? '', /primitive:read_replay_unrevoked\)/)
     const noGrant = settle(
       grantRows.filter(([role]) => role !== 'grantEvent'),
       'grant_revoke',

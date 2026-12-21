@@ -131,16 +131,29 @@ describe('temporal_revocation total non-enforcement + cookie-auth redirect refus
     assert.ok(EFFECT_REDIRECT_REFUSED.has(v.rejectedBy))
   })
 
-  it('a redirect refusal needs the anonymous control itself redirected (401 / 2xx anon controls bind no target)', () => {
+  it('a 401 anonymous control binds no redirect target: the login-challenge grammar judges the 3xx effect', () => {
+    // 2B-4: the legacy oracle refused any 3xx effect beside a non-redirected anonymous control. The causal kernel
+    // credits an account-scoped login challenge there (the reviewed causal TP
+    // `p2-2bpre4k4-login-challenge-302-denied-after-tp`), so this variant now confirms. A redirect anonymous control
+    // still binds the effect to its exact auth sink (the review-3 `saml-proto-vs-bare` FP).
     const tp = pinInput('clean-twin-account-disable-redirect-to-anon-login-target-confirms')
     const anon401 = reseal(tp.anonControl, 'w-p14-z-anon', {
       status: 401,
       responseHeaders: { 'content-type': 'application/json' },
       responseBody: '{"error":"unauthenticated"}',
     })
-    const v = verdictOf({ ...tp, anonControl: anon401 })
+    assert.equal(verdictOf({ ...tp, anonControl: anon401 }).confirmed, true)
+    // A non-challenge redirect target stays refused beside the same 401 anonymous control.
+    const after = reseal(tp.revocationEffect!.after, 'w-p14-z-ea', {
+      responseHeaders: { location: '/settings/billing' },
+    })
+    const v = verdictOf({
+      ...tp,
+      anonControl: anon401,
+      revocationEffect: { before: tp.revocationEffect!.before, after },
+    })
     assert.equal(v.confirmed, false)
-    assert.ok(EFFECT_REDIRECT_REFUSED.has(v.rejectedBy))
+    assert.ok(EFFECT_REDIRECT_REFUSED.has(v.rejectedBy), `${v.rejectedBy}`)
   })
 
   it('a repeated or missing Location never binds the anonymous target', () => {

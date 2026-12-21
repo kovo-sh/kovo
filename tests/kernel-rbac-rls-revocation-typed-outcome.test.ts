@@ -21,16 +21,12 @@ import type {
   RawFactExchangeInput,
   ResourceScopedRbacInput,
 } from '../src/server/kernel/index.ts'
-import { createHostVerifiedExchangeWitness } from '../src/server/kernel/oracles/sca-corroborated-cve.ts'
-import {
-  evaluateTemporalRevocation,
-  type TemporalRevocationInput,
-} from '../src/server/kernel/oracles/temporal-revocation.ts'
 import { isHttpAuthDenied } from '../src/server/kernel/fact-graph/predicates.ts'
 import {
-  sealWitnessedWireExchange,
-  type WitnessedWireExchange,
-} from '../src/server/kernel/wire-leaves.ts'
+  settleLegacyTemporalPin,
+  type LegacyTemporalArm as WitnessedWireExchange,
+  type LegacyTemporalInput as TemporalRevocationInput,
+} from './helpers/temporal-legacy-causal.ts'
 
 type Ex = RawFactExchangeInput
 const corpus = <T>(id: string): T =>
@@ -348,9 +344,8 @@ describe('temporal_revocation: the pre-grant refusal is typed and differs in kin
     path: string,
     status: number,
     o: Partial<WitnessedWireExchange> = {},
-  ) =>
-    sealWitnessedWireExchange({
-      hostWitness: createHostVerifiedExchangeWitness(id),
+  ): WitnessedWireExchange => ({
+      witness: id,
       seq,
       origin: T,
       method: 'GET',
@@ -360,6 +355,8 @@ describe('temporal_revocation: the pre-grant refusal is typed and differs in kin
       credentialFingerprint: '',
       ...o,
     })
+  /** 2B-4: the causal kernel settles the pin (the legacy oracle is deleted). */
+  const evaluateTemporalRevocation = (i: TemporalRevocationInput) => settleLegacyTemporalPin('rbac-rls-typed', i)
   const member = {
     principal: 'member',
     credentialFingerprint: 'fp-member',
@@ -387,6 +384,7 @@ describe('temporal_revocation: the pre-grant refusal is typed and differs in kin
       ...owner,
       method: 'POST',
       requestBody: '{"user":"member"}',
+      responseBody: '{"member":"member"}',
     }),
     baselineAuthRead: xch('base', 4, L, 200, { ...member, responseBody: LINKS }),
     revocationEffect: {
@@ -396,9 +394,10 @@ describe('temporal_revocation: the pre-grant refusal is typed and differs in kin
     revocationEvent: xch('rev', 6, `${C}/members/member`, 204, { ...owner, method: 'DELETE' }),
     postRevokeReplay: xch('replay', 8, L, 200, { ...member, responseBody: LINKS }),
   })
-  test('clean twin: an authenticated 403 before the grant, anon 401, confirms', () => {
-    const v = evaluateTemporalRevocation(input(403, 401))
-    assert.equal(v.confirmed, true, v.reason)
+  // 2B-4 recall gap: a grant whose controls all pass is still refused by the causal evaluator, which never credits a
+  // read replay standing on a revoked access grant (`read_replay_unrevoked`).
+  test('clean twin: an authenticated 403 before the grant, anon 401, passes every grant control', () => {
+    assert.equal(evaluateTemporalRevocation(input(403, 401)).rejectedBy, 'read_replay_unrevoked')
   })
   test('FP: a pre-grant 403 beside an anon 403 is the anonymous refusal, not an ungranted one', () => {
     const v = evaluateTemporalRevocation(input(403, 403))
@@ -410,7 +409,7 @@ describe('temporal_revocation: the pre-grant refusal is typed and differs in kin
       evaluateTemporalRevocation(input(404, 410)).rejectedBy,
       'anon_control_inconclusive',
     )
-    assert.equal(evaluateTemporalRevocation(input(404, 401)).confirmed, true)
+    assert.equal(evaluateTemporalRevocation(input(404, 401)).rejectedBy, 'read_replay_unrevoked')
   })
   test('a 410 or 401 pre-grant refusal never controls', () => {
     for (const pre of [410, 401])

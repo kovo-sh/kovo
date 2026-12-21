@@ -294,7 +294,7 @@ export function settleTemporalRevocationCausal(
   }
   core.onCounter?.(`coding_prove.causal_temporal.rejected.${verdict.rejectCode}`)
   const u = verdict.unsat
-  const miss = 'cause' in u ? `obligation:${u.cause.kind}` : `${u.kind}:${u.reason}`
+  const miss = 'cause' in u ? `obligation:${u.code}` : `${u.kind}:${u.reason}`
   const hint = `causal ${verdict.rejectCode} (${miss}); next move: ${u.nextMove}`
   return rejectedSettlement(pathTemplate, verdict.rejectCode, hint, 'temporal_revocation')
 }
