@@ -85,7 +85,10 @@ test('a docker fidelity host fault (exit 75) is infra, never a lane ejection', a
   assert.equal(got.ok, false)
   assert.ok(!got.ok && got.fault === 'infra', JSON.stringify(got))
   assert.match(got.ok ? '' : got.reason, /docker boundary fidelity host fault/)
-  assert.match(stderr, /docker boundary fidelity cannot diff deadbeef\.\.\w{8}; no verdict \(infra fault\)/)
+  assert.match(
+    stderr,
+    /docker boundary fidelity cannot diff deadbeef\.\.\w{8}; no verdict \(infra fault\)/,
+  )
 })
 
 test('a real fidelity suite failure is still a lane fault', async () => {
