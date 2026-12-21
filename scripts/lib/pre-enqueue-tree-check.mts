@@ -150,7 +150,10 @@ function checkMergedTreeTimed(
   const statics =
     deps.shard === 'tests'
       ? conclusive(null)
-      : startPreEnqueueStaticRatchets(wt, prep.main, childEnv, run)
+      : startPreEnqueueStaticRatchets(wt, prep.main, childEnv, run, {
+          // The gate's strict-scope skip rule (docs lanes returned above); no plan runs it (fail closed).
+          strictScope: lane?.runStrictScope ?? true,
+        })
   if (statics.kind === 'inconclusive') return statics
   let typecheckFailed: InfraVerdict<PreEnqueueResult> | null
   try {
@@ -322,7 +325,7 @@ function typecheck(
 export function gateLane(
   main: string,
   run: (cmd: string, args: string[], env: Env) => SpawnSyncReturns<string>,
-): { mode: string; reason: string; fastTestMode: unknown } | null {
+): { mode: string; reason: string; fastTestMode: unknown; runStrictScope: boolean } | null {
   const r = run('bash', [GATE, '--print-plan'], { KOVO_GATE_BASE_REF: main })
   if (r.status !== 0) return null
   let plan: unknown
@@ -332,9 +335,10 @@ export function gateLane(
     return null // off-contract plan output: no lane, the full check runs
   }
   if (!plan || typeof plan !== 'object') return null
-  const { mode, reason, fastTestMode } = plan as Record<string, unknown>
+  const { mode, reason, fastTestMode, runStrictScope } = plan as Record<string, unknown>
+  // Only the plan's explicit `false` skips the strict-scope phase (worker-gate.sh RUN_STRICT_SCOPE=0).
   return typeof mode === 'string' && typeof reason === 'string'
-    ? { mode, reason, fastTestMode }
+    ? { mode, reason, fastTestMode, runStrictScope: runStrictScope !== false }
     : null
 }
 
