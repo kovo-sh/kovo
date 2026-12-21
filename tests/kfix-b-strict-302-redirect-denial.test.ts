@@ -264,7 +264,10 @@ describe('KFIX-B strict non-canonical 302 denial in deniedReadPair (corpus pin +
       ['key in fragment', denied302({ ...html, location: '/api/teams#team-42' })],
       ['encoded key', denied302({ ...html, location: '/api/teams?focus=%34%32' })],
       ['no location', denied302(html)],
-      ['login next names key', denied302({ ...html, location: '/accounts/login/?next=/api/teams/42' })],
+      [
+        'login next names key',
+        denied302({ ...html, location: '/accounts/login/?next=/api/teams/42' }),
+      ],
       [
         'body shows key',
         denied302({ location: '/api/teams', 'content-type': 'application/json' }, '{"id":42}'),
