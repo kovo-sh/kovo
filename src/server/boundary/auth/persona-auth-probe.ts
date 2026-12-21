@@ -41,6 +41,26 @@ function resolveSameOriginRedirectPath(origin: string, location: string): string
   }
 }
 
+/**
+ * The sign-in page this persona's dead session redirects to: its own recorded `loginUrl`, else the one login URL the
+ * project's personas record on `origin` (a cookie / bearer / header persona records none of its own). Several distinct
+ * recorded URLs on that origin leave it unknown (never a guess).
+ */
+function recordedLoginUrl(
+  storage: Store,
+  projectId: string,
+  own: string | undefined,
+  origin: string,
+): string | undefined {
+  if (own) return own
+  const recorded = new Set<string>()
+  for (const sibling of storage.session.listProjectPersonas(projectId)) {
+    const url = sibling.loginConfig?.loginUrl
+    if (url && URL.canParse(url) && new URL(url).origin === origin) recorded.add(url)
+  }
+  return recorded.size === 1 ? [...recorded][0] : undefined
+}
+
 export async function testPersonaAuth(
   storage: Store,
   broker: RequestBroker,
@@ -135,6 +155,7 @@ export async function testPersonaAuth(
       },
     }
 
+    const loginUrl = recordedLoginUrl(storage, project.id, persona.loginConfig?.loginUrl, origin)
     const firstAuthRes = await broker.executeHttp(
       {
         origin,
@@ -160,7 +181,7 @@ export async function testPersonaAuth(
       body: firstAuthRes.body,
       bodyIncomplete: firstAuthRes.bodyTruncated,
       requestOrigin: origin,
-      loginUrl: persona.loginConfig?.loginUrl,
+      loginUrl,
     })
 
     // Follow at most 1 same-origin non-login redirect (e.g. GET / -> 302 /dashboard).
@@ -208,7 +229,7 @@ export async function testPersonaAuth(
             body: res.body,
             bodyIncomplete: res.bodyTruncated,
             requestOrigin: origin,
-            loginUrl: persona.loginConfig?.loginUrl,
+            loginUrl,
           })
 
     const hints: string[] = []
