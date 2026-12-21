@@ -20,6 +20,7 @@ import {
 import { isHttp2xx } from '../fact-graph/predicates.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import { need } from '../primitives/index.ts'
+import { repeatsJsonKey } from './json-leaves.ts'
 import { isHighEntropyTenancyCanary } from './value-provenance.ts'
 import type { SealedRequestBody } from './scoped-capability-lattice.ts'
 import {
@@ -84,8 +85,9 @@ export const SCOPE_EPOCH = Object.freeze({ id: 'fact-transcript' }),
   custody = 'legacy_host_window'
 /** C78-W1A `Before`: sealed host order places arm `a` strictly before arm `b` (unordered / concurrent: never). */
 export const SCOPE_BEFORE = need({ kind: 'before', a: 'a', b: 'b' }, 'prior_grant_arm_not_before')
+/** c60-8b0e09c90d: a sealed JSON body repeating a key is a last-wins fold (two readings), opaque like a lossy one. */
 export const opaqueRequest = (b: SealedRequestBody): boolean =>
-  b.kind === 'lossy' || b.kind === 'unobserved'
+  b.kind === 'lossy' || b.kind === 'unobserved' || (b.kind === 'wire' && repeatsJsonKey(b.text))
 type Pair = readonly [string, string]
 /**
  * FIX-C10V9-PRIOR-GRANT-URLENCODED: lossless wire-order pairs (repeated keys kept) of a body whose one well-formed
