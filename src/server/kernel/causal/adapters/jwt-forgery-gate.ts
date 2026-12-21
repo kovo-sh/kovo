@@ -7,8 +7,9 @@
  *    JSON-object claims set); `alg_none` is an unsecured JWS (`alg: none`, empty signature segment) and, when the
  *    genuine baseline carried a JWS in the same carrier, that baseline JWS is signed (an unsigned baseline makes
  *    `alg: none` the app's own scheme, never a forgery);
- *  - the credential-free `anon_denied` control is auth-denied on the wire (`401` / `403` / auth-sink redirect), never a
- *    hide-existence `404` or a `5xx`: the legacy oracle's `unauth_control_not_denied` floor;
+ *  - the credential-free `anon_denied` control is a wire `401` / `403` (the legacy oracle's `unauth_control_not_denied`
+ *    floor): never an auth-sink redirect (a cross-origin non-OAuth or relative sub-resource `login` an optional-auth
+ *    public route serves anonymous callers), a hide-existence `404` or a `5xx`;
  *  - the invalid-credential control: the host's garbage token in the same carrier atom on the same request, no persona
  *    behind it, withheld from a private-leaf read, and auth-denied on the wire. A denial that is not `401` / `403` (an
  *    auth-sink redirect) counts only when `unauthControlDenied` proves it parity-bound and leak-free against the
@@ -197,6 +198,10 @@ function sealExchangeOf(
   }
 }
 
+/** A sealed wire auth denial whose status is itself `401` / `403` (no redirect stands in for it). */
+const deniedStatusOnWire = (p: FactEvidenceProjection, arm: CustodyArm): boolean =>
+  deniedOnWire(p, arm) && outcomeIsAuthDenial(foldStatus(arm.fact.status))
+
 /** Wire auth denial; a non-`401`/`403` one only when parity-bound and leak-free against the accepted probe. */
 function deniedLeakFree(p: FactEvidenceProjection, ctl: CustodyArm, probe: CustodyArm): boolean {
   if (!deniedOnWire(p, ctl)) return false
@@ -240,7 +245,7 @@ export function jwtForgeryGate(
     return miss('probe_token_target_served')
   const gap = techniqueGap(forgery, g.carrier, g.baseline)
   if (gap !== null) return miss(gap)
-  if (g.anon === null || !deniedOnWire(p, g.anon)) return miss('anon_control_not_auth_denied')
+  if (g.anon === null || !deniedStatusOnWire(p, g.anon)) return miss('anon_control_not_auth_denied')
   const ctl =
     typeof forgery.invalidControl === 'string' ? sealedArmById(p, forgery.invalidControl) : null
   if (ctl === null || ctl.fact.exchangeId === probe.fact.exchangeId)
