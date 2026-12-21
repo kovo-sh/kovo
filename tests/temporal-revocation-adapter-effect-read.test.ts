@@ -59,9 +59,10 @@ describe('temporal_revocation: revocation-effect arms are idempotent reads (@ker
     assert.equal(w.kind, 'served_then_denied')
     if (w.kind !== 'served_then_denied') return
     const effectIds = new Set([w.servedBefore, w.deniedAfter])
+    const tpRequest: TemporalRevocationCausalRequest = tp.request
+    const { ledger: base, ...baseRest } = tpRequest
     for (const fp of fps) {
       const { ledger, ...rest } = fp.request
-      const { ledger: base, ...baseRest } = tp.request
       assert.deepEqual(rest, baseRest, fp.id)
       assert.equal(ledger.length, base.length, fp.id)
       for (const [i, x] of ledger.entries()) {
