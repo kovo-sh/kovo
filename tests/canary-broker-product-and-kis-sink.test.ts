@@ -1,6 +1,6 @@
 /**
  * C94 M5 / M6 (Rung 1, <5s, loopback only):
- *   - E7: a host-registered 60-bit `blind_exec` product carried by a real loopback HTTP / DNS callback is stamped on the
+ *   - E7: a host-registered 192-bit `blind_exec` product carried by a real loopback HTTP / DNS callback is stamped on the
  *     broker hit as `evaluatedProducts` (plane + sha256 only); foreign-run, digit-abutted and disposed products never are.
  *   - E9: an `oob_custody` kernel evaluation persisted through the ONE live non-authz KIS tap stores per-token MAC
  *     verdicts and zero key material, and the persisted capsule replays (`evaluateSnapshot`) to the identical verdict.
@@ -32,8 +32,8 @@ import { parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
 import { liveKisSink } from '../src/server/verify/replay/live-kis-sink.ts'
 
 const ORIGIN = 'https://app.product.example'
-const A = 2n ** 30n + 12_345n
-const B = 2n ** 30n + 67_891n
+const A = 2n ** 96n + 12_345n
+const B = 2n ** 96n + 67_891n
 const PRODUCT = A * B
 const sha = (s: string) => createHash('sha256').update(s).digest('hex')
 
@@ -59,9 +59,9 @@ async function httpBroker(t: TestContext) {
   return { broker, get }
 }
 
-test('E7: registered 60-bit product on an HTTP callback is witnessed by plane + sha256 only', async t => {
-  assert.throws(() => registerEvaluatedProduct('run-p', 2n ** 60n - 1n), RangeError)
-  assert.throws(() => registerEvaluatedProduct('run-p', 2n ** 62n), RangeError)
+test('E7: registered 192-bit product on an HTTP callback is witnessed by plane + sha256 only', async t => {
+  assert.throws(() => registerEvaluatedProduct('run-p', 2n ** 192n - 1n), RangeError)
+  assert.throws(() => registerEvaluatedProduct('run-p', 2n ** 194n), RangeError)
   const { broker, get } = await httpBroker(t)
   const dispose = registerEvaluatedProduct('run-p', PRODUCT)
   t.after(dispose)

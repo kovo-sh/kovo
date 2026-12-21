@@ -167,18 +167,35 @@ describe('recursive O_NOFOLLOW sentinel tree snapshot', () => {
     writeFileSync(join(root, 'outside-dir', 'hidden'), nonce)
     symlinkSync(join(root, 'outside'), join(drop, 'a', 'file-link'))
     symlinkSync(join(root, 'outside-dir'), join(drop, 'dir-link'))
-    assert.deepEqual(snapshotFsSentinelTree(drop, { maxCanonicalExpectedBytes: BOUND }), {
-      kind: 'complete',
-      oversizedEntries: 0,
-      refusedNonRegularEntries: 2,
-      entries: [
-        { name: 'a', contentSha256: '' },
-        { name: 'a/b', contentSha256: '' },
-        { name: 'a/b/slip', contentSha256: sha256(nonce) },
-        { name: 'a/file-link', contentSha256: '' },
-        { name: 'dir-link', contentSha256: '' },
-      ],
-    })
+    writeFileSync(join(drop, 'big'), 'd'.repeat(BOUND + 1))
+    writeFileSync(join(drop, 'bin'), Buffer.from([0xff, 0xfe, 0x00]))
+    const before = Date.now()
+    const snap = snapshotFsSentinelTree(drop, { maxCanonicalExpectedBytes: BOUND })
+    assert.ok(snap.kind === 'complete')
+    assert.ok(snap.atMs >= before && snap.atMs <= Date.now(), 'host ms instant the walk began')
+    const withheld = (reason: string) => ({ kind: 'withheld', reason })
+    assert.deepEqual(
+      { ...snap, atMs: 0 },
+      {
+        kind: 'complete',
+        atMs: 0,
+        oversizedEntries: 1,
+        refusedNonRegularEntries: 2,
+        entries: [
+          { name: 'a', contentSha256: '', content: { kind: 'directory' } },
+          { name: 'a/b', contentSha256: '', content: { kind: 'directory' } },
+          { name: 'a/b/slip', contentSha256: sha256(nonce), content: { kind: 'whole', text: nonce } },
+          { name: 'a/file-link', contentSha256: '', content: withheld('non_regular') },
+          { name: 'big', contentSha256: '', content: withheld('oversized') },
+          {
+            name: 'bin',
+            contentSha256: createHash('sha256').update(Buffer.from([0xff, 0xfe, 0x00])).digest('hex'),
+            content: withheld('non_utf8'),
+          },
+          { name: 'dir-link', contentSha256: '', content: withheld('non_regular') },
+        ],
+      },
+    )
     const linkedRoot = join(root, 'linked-drop')
     symlinkSync(drop, linkedRoot)
     assert.throws(() => snapshotFsSentinelTree(linkedRoot, { maxCanonicalExpectedBytes: BOUND }), {
@@ -205,15 +222,25 @@ describe('recursive O_NOFOLLOW sentinel tree snapshot', () => {
       { encoding: 'utf8', timeout: 3_000, killSignal: 'SIGKILL' },
     )
     assert.equal(child.status, 0, child.stderr)
-    assert.deepEqual(JSON.parse(child.stdout), {
-      kind: 'complete',
-      oversizedEntries: 0,
-      refusedNonRegularEntries: 1,
-      entries: [
-        { name: 'nested', contentSha256: '' },
-        { name: 'nested/fifo', contentSha256: '' },
-      ],
-    })
+    const snap = JSON.parse(child.stdout) as { atMs: number }
+    assert.ok(Number.isSafeInteger(snap.atMs))
+    assert.deepEqual(
+      { ...snap, atMs: 0 },
+      {
+        kind: 'complete',
+        atMs: 0,
+        oversizedEntries: 0,
+        refusedNonRegularEntries: 1,
+        entries: [
+          { name: 'nested', contentSha256: '', content: { kind: 'directory' } },
+          {
+            name: 'nested/fifo',
+            contentSha256: '',
+            content: { kind: 'withheld', reason: 'non_regular' },
+          },
+        ],
+      },
+    )
   })
 
   it('is inconclusive past the descriptor depth bound and the registered entry ceiling', t => {

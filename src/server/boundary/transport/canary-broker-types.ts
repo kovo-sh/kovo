@@ -163,7 +163,7 @@ export interface CanaryHit {
    */
   watchedSecretEchoes?: readonly CanaryWatchedSecretEcho[]
   /**
-   * C94 M5: host-registered 60-bit `blind_exec` products (`registerEvaluatedProduct`) found digit-bounded in the
+   * C94 M5: host-registered 192-bit `blind_exec` products (`registerEvaluatedProduct`) found digit-bounded in the
    * PRE-redaction callback (HTTP planes or the DNS query name), by plane + sha256 only; absent: none carried.
    */
   evaluatedProducts?: readonly CanaryEvaluatedProduct[]

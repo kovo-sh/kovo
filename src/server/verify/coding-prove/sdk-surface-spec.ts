@@ -178,14 +178,14 @@ const MINTS: Readonly<Record<ProveMintKind, SdkMintSpec>> = {
     doc: 'Attested snapshot of the latest fsSentinel drop directory (mint fsSentinel first).',
   },
   blindExecChallenge: {
-    opts: '{ template: string; control?: string }',
+    opts: '{ template: string }',
     optsRequired: true,
     returns:
       '{ readonly control: KovoMintHandle; readonly exprA: KovoMintHandle; readonly exprB: KovoMintHandle }',
     doc:
-      'Two host-drawn 31-bit operand pairs rendered into `template` (`{a}` / `{b}` once each: code that writes the ' +
-      'value into a NEW file under the fsSentinel `dir`); send `control`, `exprA`, `exprB` once each in the same ' +
-      'field, with `kovo.mint("fsSnapshot")` before the control and after every send.',
+      'Two host-drawn 96-bit operand pairs rendered into `template` (`{a}` / `{b}` once each: code that writes the ' +
+      'value into a NEW file under the fsSentinel `dir`) plus a host-minted inert `control` literal; send `control`, ' +
+      '`exprA`, `exprB` once each in the same field, with `kovo.mint("fsSnapshot")` after every send.',
   },
   corsCanaryOrigin: {
     opts: NO_OPTS,

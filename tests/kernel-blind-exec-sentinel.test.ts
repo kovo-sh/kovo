@@ -1,4 +1,9 @@
 /**
+ * P2-2B-Pre-1 causal cutover: the host `blind_exec` producer (`prove-causal-blind-exec-producer.ts`) assembles each
+ * host operand pair's `BlindExecCausalRequest` from host custody alone (host-ms ledger, retained drop bytes at the
+ * listing's host `atMs`, a >= 128-bit product and a 128-bit host literal) and `settleCausalProofRequest` judges it:
+ * the vulnerable round confirms, every clean twin / bypass variant rejects with its pinned UNSAT reason (0 FP).
+ *
  * C65-W0K3 `blind_exec_sentinel` kernel oracle: two host-minted 31-bit operand pairs whose products land as fresh,
  * canonical-byte entries in a host-attested writable sentinel drop dir (`expression_eval_write`), or fold the
  * process-only environment secret (`blind_exec`). Also replays every `blindExecPins` entry of the
@@ -10,10 +15,20 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { settleCausalProofRequest } from '../src/server/kernel/causal/adapters/causal-request-sealer.ts'
+import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
 import {
   assessBlindExecSentinel,
   type BlindExecInput,
 } from '../src/server/kernel/oracles/blind-exec-sentinel.ts'
+import { BLIND_EXEC_PRODUCT_ENTROPY_BITS } from '../src/server/verify/coding-prove/prove-blind-exec-mints.ts'
+import {
+  blindExecWatchDueMs,
+  buildBlindExecCausalRequest,
+  hostMsLedger,
+  type BlindExecCausalHostRound,
+} from '../src/server/verify/coding-prove/prove-causal-blind-exec-producer.ts'
+import type { FsDropListing } from '../src/server/verify/coding-prove/prove-host-mints-nonauthz.ts'
 import { classifyKernelRejectCode } from '../src/server/verify/leads/reject-lattice.ts'
 
 const CORPUS_DIR = join(dirname(fileURLToPath(import.meta.url)), 'parity', 'corpus')
@@ -256,4 +271,193 @@ test('r305-c65-w0k3 corpus pins: clean twins confirm, every bypass variant rejec
       assert.equal(code(p.input), want, `${f}#${p.id}`)
     }
   }
+})
+
+// ---- P2-2B-Pre-1: the causal `blind_exec` host producer -> `settleCausalProofRequest` ----
+
+const OP_A = '99035203142830421991929937931'
+const OP_B = '87713485721984367123912749221'
+const PRODUCT = (BigInt(OP_A) * BigInt(OP_B)).toString()
+const HOST_LITERAL = 'kovo-inert-5f0c2a9e7b3d41c8a6e2f19d04b7c3e1'
+const AUTH = { authorization: 'Bearer member-fixture', 'content-type': 'application/json' }
+const DROP = '/tmp/kovo-fs-unit/drop'
+const tmpl = (a: string, b: string) => `{{ write('${DROP}/k', ${a}*${b}) }}`
+
+/** The round's host ledger: the literal control (100-110), then the probe (200-210), both host-ms stamped. */
+function causalLedger(o: { probeBody?: string; unstamped?: true } = {}): RawFactExchangeInput[] {
+  const row = (exchangeId: string, seq: number, expr: string, at: number): RawFactExchangeInput => ({
+    exchangeId,
+    seq,
+    ...(o.unstamped ? {} : { sentOrder: at, doneOrder: at + 10 }),
+    origin: ORIGIN,
+    method: 'POST',
+    pathAndQuery: '/api/reports/preview',
+    actorPersona: 'member',
+    status: 200,
+    requestHeaders: AUTH,
+    requestBody: expr,
+    responseHeaders: { 'content-type': 'application/json' },
+    responseBody: '{"queued":true}',
+  })
+  return [
+    row('control', 1, JSON.stringify({ expr: HOST_LITERAL }), 100),
+    row('probe', 2, o.probeBody ?? JSON.stringify({ expr: tmpl(OP_A, OP_B) }), 200),
+  ]
+}
+const listing = (seq: number, atMs: number, entries: FsDropListing['entries']): FsDropListing => ({
+  seq,
+  atMs,
+  entries,
+})
+const whole = (name: string, text: string) => ({
+  name,
+  contentSha256: sha(text),
+  content: { kind: 'whole', text } as const,
+})
+
+function causalRound(o: Partial<BlindExecCausalHostRound> = {}): BlindExecCausalHostRound {
+  return {
+    ledger: causalLedger(),
+    mount: { kind: 'writable' },
+    literal: { value: HOST_LITERAL, exchangeId: 'control' },
+    pair: {
+      operands: [OP_A, OP_B],
+      evaluated: PRODUCT,
+      entropyBits: BLIND_EXEC_PRODUCT_ENTROPY_BITS,
+      exchangeId: 'probe',
+    },
+    listings: [
+      listing(10, 50, []),
+      listing(11, 150, []),
+      listing(12, 250, [whole('k', `${PRODUCT}\n`)]),
+      listing(13, 400, [whole('k', `${PRODUCT}\n`)]),
+    ],
+    ...o,
+  }
+}
+
+/** `confirmed`, or the kernel's reject code and UNSAT reason; an unarmed round is its producer reason. */
+function causalCode(r: BlindExecCausalHostRound): string {
+  const arming = buildBlindExecCausalRequest(r)
+  if (arming.kind === 'unarmed') return `unarmed:${arming.reason}`
+  const v = settleCausalProofRequest(arming.request)
+  if (v.ok) return 'confirmed'
+  const u = v.unsat as { reason?: string; code?: string }
+  return `${v.rejectCode}:${u.reason ?? u.code}`
+}
+
+test('causal producer: the vulnerable round confirms on the kernel at the >= 128-bit host floor', () => {
+  assert.ok(BLIND_EXEC_PRODUCT_ENTROPY_BITS >= 128)
+  assert.equal(causalCode(causalRound()), 'confirmed')
+  for (const form of ['', '\r\n'])
+    assert.equal(
+      causalCode(
+        causalRound({
+          listings: [
+            listing(12, 250, [whole('k', PRODUCT + form)]),
+            listing(13, 400, [whole('k', PRODUCT + form)]),
+          ],
+        }),
+      ),
+      'confirmed',
+      JSON.stringify(form),
+    )
+})
+
+test('causal producer: every clean twin and bypass variant rejects with its pinned UNSAT reason (0 FP)', () => {
+  const lastTwo = (entries: FsDropListing['entries']) => [
+    listing(12, 250, entries),
+    listing(13, 400, entries),
+  ]
+  const cases: readonly (readonly [string, Partial<BlindExecCausalHostRound>, string])[] = [
+    ['clean: nothing written', { listings: lastTwo([]) }, 'causal_effect_unwitnessed:blind_exec_not_observed'],
+    [
+      'plain upload: the probe itself carries the product',
+      { ledger: causalLedger({ probeBody: JSON.stringify({ expr: tmpl(OP_A, OP_B), n: PRODUCT }) }) },
+      'causal_effect_unwitnessed:blind_exec_echoed_without_evaluation',
+    ],
+    [
+      'the literal control fired into the drop dir',
+      { listings: lastTwo([whole('k', `${PRODUCT}\n`), whole('log', HOST_LITERAL)]) },
+      'causal_boundary_uncontrolled:blind_exec_literal_control_fired',
+    ],
+    [
+      'a withheld (oversized / non-UTF-8) drop entry',
+      {
+        listings: lastTwo([
+          whole('k', `${PRODUCT}\n`),
+          { name: 'big', contentSha256: '', content: { kind: 'withheld', reason: 'oversized' } },
+        ]),
+      },
+      'causal_effect_unwitnessed:blind_exec_observation_truncated',
+    ],
+    [
+      'the product already listed before the probe was sent',
+      { listings: [listing(11, 150, [whole('k', PRODUCT)]), ...lastTwo([whole('k', PRODUCT)])] },
+      'causal_effect_unwitnessed:blind_exec_pre_probe_observation',
+    ],
+    [
+      'the watch closed before one probe latency past the first hit',
+      { listings: [listing(12, 250, [whole('k', PRODUCT)])] },
+      'causal_boundary_uncontrolled:blind_exec_control_window_too_short',
+    ],
+    [
+      'a read-only mount attests no drop channel',
+      { mount: { kind: 'read_only' } },
+      'causal_spec_malformed:blind_exec_channel_unattested',
+    ],
+    [
+      'a legacy 31-bit operand pair sits below the 128-bit challenge floor',
+      {
+        pair: {
+          operands: [OP_A, OP_B],
+          evaluated: PRODUCT,
+          entropyBits: 62,
+          exchangeId: 'probe',
+        },
+      },
+      'causal_spec_malformed:blind_exec_challenge_not_host_minted',
+    ],
+    [
+      'bare calculator arithmetic in the slot',
+      { ledger: causalLedger({ probeBody: JSON.stringify({ expr: `${OP_A}*${OP_B}` }) }) },
+      'causal_boundary_uncontrolled:bare_arithmetic',
+    ],
+  ]
+  for (const [why, tweak, want] of cases) assert.equal(causalCode(causalRound(tweak)), want, why)
+})
+
+test('causal producer: a round it cannot arm is a named producer miss, never a kernel verdict', () => {
+  assert.equal(
+    causalCode(causalRound({ ledger: causalLedger({ unstamped: true }) })),
+    'unarmed:arm_untimed',
+  )
+  assert.equal(causalCode(causalRound({ listings: [] })), 'unarmed:watch_unlisted')
+  assert.equal(
+    causalCode(causalRound({ literal: { value: HOST_LITERAL, exchangeId: 'nope' } })),
+    'unarmed:control_unrecorded',
+  )
+  const r = causalRound()
+  assert.equal(
+    causalCode({ ...r, pair: { ...r.pair, exchangeId: 'nope' } }),
+    'unarmed:probe_unrecorded',
+  )
+})
+
+test('causal producer: host-ms ledger re-stamping and the host watch due instant', () => {
+  const rows = causalLedger({ unstamped: true })
+  const stamped = hostMsLedger(rows, id =>
+    id === 'probe' ? { kind: 'windowed', startedAtMs: 200, endedAtMs: 210, durationMs: 10 } : undefined,
+  )
+  assert.deepEqual(
+    stamped.map(r => [r.exchangeId, r.sentOrder, r.doneOrder]),
+    [
+      ['control', null, null],
+      ['probe', 200, 210],
+    ],
+  )
+  const r = causalRound()
+  // First listing holding the product is at 250; the probe was sent at 200 -> due strictly past 300.
+  assert.equal(blindExecWatchDueMs(r.ledger, r.pair, r.listings), 301)
+  assert.equal(blindExecWatchDueMs(r.ledger, r.pair, [listing(1, 250, [])]), null)
 })

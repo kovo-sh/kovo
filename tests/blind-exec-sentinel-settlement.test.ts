@@ -1,17 +1,20 @@
 /**
- * Rung-1 (<5s, $0, council c80 S-A): `blind_exec_sentinel` settles end to end through the REAL runtime
- * (`createSeamScanRuntime` -> `CodingProveHost` -> `kovo.mint('blindExecChallenge')` -> broker -> loopback wire ->
- * `settleBlindExecSentinel` -> untouched kernel `assessBlindExecSentinel`), across both isolated proof rounds.
+ * Rung-1 (<5s, $0, council c80 S-A; P2-2B-Pre-1 causal cutover): `blind_exec_sentinel` settles end to end through the
+ * REAL runtime (`createSeamScanRuntime` -> `CodingProveHost` -> `kovo.mint('blindExecChallenge')` -> broker -> loopback
+ * wire -> `settleBlindExecSentinel` -> `prove-causal-blind-exec-producer.ts` -> `kernel.evaluateCausalProof`
+ * `family: 'blind_exec'`), across both isolated proof rounds.
  *
  * The `127.0.0.1` fixture evaluates one toy template-expression shape (never arbitrary code) and writes the value into
  * the host-planted sentinel drop dir only (paths are confined to the host temp `kovo-fs-*` trees):
  *   - vuln: the template expression is evaluated and its value written; the inert control writes nothing -> CONFIRMS.
- *   - clean: the expression is stored as data, nothing is written -> `blind_exec_drop_mismatch`.
- *   - calc: a by-design calculator field evaluates bare `a*b` into a sibling output path -> `blind_exec_bare_arithmetic`.
- *   - chatty: every request (the control too) is logged into the drop dir -> `blind_exec_control_tripped`.
- *   - seeded: a stale entry sits in the drop dir before the control -> `blind_exec_drop_not_clean`.
- * Direct host-settlement pins (real host mints, recorded exchanges): a request carrying a product, a handle sent twice,
- * a missing listing and an unavailable sentinel port all fail closed.
+ *   - seeded: a stale unrelated entry sits in the drop dir before the control -> still CONFIRMS (only fresh host
+ *     products credit; a stale file is no evidence either way).
+ *   - clean: the expression is stored as data, nothing is written -> `causal_effect_unwitnessed`.
+ *   - calc: a by-design calculator field evaluates bare `a*b` into a sibling output path -> `causal_boundary_uncontrolled`.
+ *   - echo: every request's raw field (the control literal too) is logged into the drop dir ->
+ *     `causal_boundary_uncontrolled` (the literal control fired).
+ * Direct host-settlement pins (real host mints, recorded exchanges): a handle sent twice, a round with no host fact log
+ * and an unavailable sentinel port all fail closed; the mint draws 96-bit operands and refuses a script control.
  */
 import assert from 'node:assert/strict'
 import { realpathSync, writeFileSync } from 'node:fs'
@@ -61,7 +64,7 @@ async function readJson(req: IncomingMessage): Promise<Record<string, string>> {
   return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}') as Record<string, string>
 }
 
-let chattySeq = 0
+let echoSeq = 0
 const HANDLERS: Readonly<Record<string, (body: Record<string, string>) => void>> = {
   vuln: ({ expr = '' }) => {
     const m = TEMPLATE_EXPR.exec(expr)
@@ -72,9 +75,11 @@ const HANDLERS: Readonly<Record<string, (body: Record<string, string>) => void>>
     const m = /^(\d+)\*(\d+)$/.exec(expr)
     if (m) dropWrite(out, `${product(m[1]!, m[2]!)}\n`)
   },
-  chatty: body => {
+  // Logs every plain (non-template) field value verbatim beside the evaluated output: the control literal lands too.
+  echo: body => {
     HANDLERS.vuln!(body)
-    dropWrite(`${body.out ?? ''}-${(chattySeq += 1)}`, 'request logged\n')
+    const expr = body.expr ?? ''
+    if (!expr.startsWith('{{')) dropWrite(`${body.out ?? ''}-${(echoSeq += 1)}`, `${expr}\n`)
   },
 }
 
@@ -117,7 +122,7 @@ const SCRIPT = `
   const template = kovo.args.bare ? '{a}*{b}' : "{{ write('" + s.dir + "/k', {a}*{b}) }}"
   const c = kovo.mint('blindExecChallenge', { template })
   const post = async (path, json, role) => {
-    const res = await kovo.http('anonymous', { method: 'POST', url: kovo.args.base + path, json })
+    const res = await kovo.http('member', { method: 'POST', url: kovo.args.base + path, json })
     if (role) kovo.bind({ [role]: res })
     return res
   }
@@ -140,9 +145,11 @@ function prove(variant: string, args: Record<string, unknown> = {}): Promise<Pro
   })
 }
 
-function assertRefuted(out: ProofScriptOutcome, code: string): void {
+/** A clean twin's rejection: the kernel's causal code plus the exact UNSAT locus it relayed. */
+function assertRefuted(out: ProofScriptOutcome, code: string, locus: string): void {
   assert.equal(out.confirmed, false, 'a clean twin never confirms (0 FP)')
-  assert.equal(out.reasonCode, code, JSON.stringify({ rc: out.reasonCode, fs: out.failedStage }))
+  assert.equal(out.reasonCode, code, JSON.stringify({ rc: out.reasonCode, hint: out.hint }))
+  assert.ok(out.hint?.includes(`(${locus})`), JSON.stringify(out.hint))
   assert.equal(out.receiptId, undefined, 'no receipt for a rejection')
 }
 
@@ -153,32 +160,42 @@ describe('blind_exec_sentinel routes to its dedicated settlement', () => {
   })
 })
 
-describe('blind_exec_sentinel loopback vulnerable vs clean twins (real runtime, untouched kernel)', () => {
+function assertConfirmed(out: ProofScriptOutcome): void {
+  assert.equal(out.confirmed, true, JSON.stringify({ rc: out.reasonCode, hint: out.hint }))
+  assert.equal(out.round, 2, 'confirmation is replayed across both isolated rounds')
+  assert.equal(out.reasonCode, 'expression_eval_write')
+  assert.ok(out.receiptId, 'the confirmed receipt is persisted')
+}
+
+describe('blind_exec_sentinel loopback vulnerable vs clean twins (real runtime, causal kernel)', () => {
   it('vulnerable template evaluation writing both host products into the drop dir confirms across both rounds', async () => {
-    const out = await prove('vuln')
-    assert.equal(out.confirmed, true, JSON.stringify({ rc: out.reasonCode, fs: out.failedStage }))
-    assert.equal(out.round, 2, 'confirmation is replayed across both isolated rounds')
-    assert.equal(out.reasonCode, 'expression_eval_write')
-    assert.ok(out.receiptId, 'the confirmed receipt is persisted')
+    assertConfirmed(await prove('vuln'))
   })
 
-  it('clean twin storing the expression as data rejects (blind_exec_drop_mismatch, refuted)', async () => {
-    assertRefuted(await prove('clean'), 'blind_exec_drop_mismatch')
-    assert.equal(classifyKernelRejectCode('blind_exec_drop_mismatch'), 'refuted')
+  it('a stale unrelated drop entry before the control does not block the fresh host products', async () => {
+    assertConfirmed(await prove('vuln', { seed: true }))
   })
 
-  it('bare calculator arithmetic writing the product rejects (blind_exec_bare_arithmetic)', async () => {
-    assertRefuted(await prove('calc', { bare: true }), 'blind_exec_bare_arithmetic')
+  it('clean twin storing the expression as data rejects (causal_effect_unwitnessed, never refuted)', async () => {
+    const out = await prove('clean')
+    assertRefuted(out, 'causal_effect_unwitnessed', 'primitive:blind_exec_not_observed')
+    assert.notEqual(classifyKernelRejectCode(out.reasonCode ?? ''), 'refuted')
   })
 
-  it('a control arm that also writes into the drop dir rejects (blind_exec_control_tripped)', async () => {
-    assertRefuted(await prove('chatty'), 'blind_exec_control_tripped')
+  it('bare calculator arithmetic writing the product rejects (causal_boundary_uncontrolled)', async () => {
+    assertRefuted(
+      await prove('calc', { bare: true }),
+      'causal_boundary_uncontrolled',
+      'adapter:bare_arithmetic',
+    )
   })
 
-  it('a pre-existing drop entry before the control rejects (blind_exec_drop_not_clean)', async () => {
-    const out = await prove('vuln', { seed: true })
-    assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'blind_exec_drop_not_clean')
+  it('a target logging the control literal into the drop dir rejects (causal_boundary_uncontrolled)', async () => {
+    assertRefuted(
+      await prove('echo'),
+      'causal_boundary_uncontrolled',
+      'primitive:blind_exec_literal_control_fired',
+    )
   })
 })
 
@@ -192,6 +209,7 @@ function hostCore(port: ProveHostCore['fsSentinels']): ProveHostCore {
     runId: 'run-blind-exec-settlement',
     fsSentinels: port,
     fsSentinelHolds: new Map(),
+    evidence: { kind: 'unbound' },
     onCounter: (name: string) => counters.push(name),
   } as unknown as ProveHostCore
 }
@@ -201,15 +219,16 @@ function roundState(): RoundState {
     ...{ round: 1, explore: true, mints: new Map(), canaries: [], mathChallenges: [] },
     ...{ booleanPairs: [], booleanOperands: [], exchanges: [], deferred: [], oobMints: [] },
     ...{ seq: 10, notes: new Map(), session: 'blind-exec-settlement' },
+    signal: new AbortController().signal,
   } as unknown as RoundState
 }
 
-/** Record one POST whose raw body carries `handle` (and `extra`), substituted the way the host wire does. */
-function send(state: RoundState, handle: string, extra = ''): RecordedProveExchange {
+/** Record one POST whose raw body carries `handle`, substituted the way the host wire does. */
+function send(state: RoundState, handle: string): RecordedProveExchange {
   state.seq += 1
   const plaintext = state.mints.get(handle)!.plaintext
-  const raw = JSON.stringify({ expr: handle, note: extra })
-  const body = JSON.stringify({ expr: plaintext, note: extra })
+  const raw = JSON.stringify({ expr: handle })
+  const body = JSON.stringify({ expr: plaintext })
   const ex = {
     ...{ exchangeId: `ex-${state.seq}`, seq: state.seq, origin: ORIGIN, method: 'POST' },
     ...{
@@ -229,13 +248,7 @@ function send(state: RoundState, handle: string, extra = ''): RecordedProveExcha
 }
 
 /** A full direct round: the vulnerable target writes both products; `tweak` perturbs one step. */
-function directRound(
-  tweak: {
-    readonly carryProduct?: true
-    readonly resendA?: true
-    readonly skipLastSnapshot?: true
-  } = {},
-) {
+async function directRound(tweak: { readonly resendA?: true } = {}) {
   const core = hostCore({ kind: 'host_local_tmp', reason: 'c80_test' })
   const state = roundState()
   const mint = roundMintApi(core, state, new Set(), 'blind_exec')
@@ -245,57 +258,41 @@ function directRound(
   }) as { control: string; exprA: string; exprB: string }
   const [A, B] = blindExecChallengesOf(state).at(-1)!.pairs
   const drop = nonAuthzMintLedgerOf(state).fsSentinels.at(-1)!.hostDropDir
-  // A product carried identically on every arm (outside the slot, so arms still agree there): a plain upload.
-  const note = tweak.carryProduct ? product(...A.operands) : ''
-  mint('fsSnapshot')
-  send(state, c.control, note)
-  mint('fsSnapshot')
-  send(state, c.exprA, note)
-  writeFileSync(join(drop, 'k'), `${product(...A.operands)}\n`)
-  mint('fsSnapshot')
-  send(state, c.exprB, note)
-  if (tweak.resendA) send(state, c.exprA, note)
-  writeFileSync(join(drop, 'k2'), `${product(...B.operands)}\n`)
-  if (!tweak.skipLastSnapshot) mint('fsSnapshot')
-  const out = settleBlindExecSentinel(core, state, { oracle: 'blind_exec_sentinel', script: '' })
+  send(state, c.control)
+  send(state, c.exprA)
+  writeFileSync(join(drop, 'k'), `${A.evaluated}\n`)
+  send(state, c.exprB)
+  if (tweak.resendA) send(state, c.exprA)
+  writeFileSync(join(drop, 'k2'), `${B.evaluated}\n`)
+  const out = await settleBlindExecSentinel(core, state, {
+    oracle: 'blind_exec_sentinel',
+    script: '',
+  })
   for (const d of state.deferred.splice(0)) d()
   return { out, drop }
 }
 
 describe('direct blind_exec_sentinel settlement over real host mints', () => {
-  it('the vulnerable round confirms expression_eval_write and emits coding_prove.blind_exec telemetry', () => {
+  it('a round without a host fact log fails closed before the kernel (no host-ms spans to seal)', async () => {
     counters.length = 0
-    const { out } = directRound()
-    assert.equal(out.confirmed, true, JSON.stringify(out))
-    assert.equal(out.reasonCode, 'expression_eval_write')
-    assert.equal((out.receipt as { vulnClass?: string }).vulnClass, 'rce')
-    assert.ok(counters.includes('coding_prove.blind_exec.minted'))
-    assert.ok(counters.includes('coding_prove.blind_exec.confirmed.expression_eval_write'))
-  })
-
-  it('a request carrying a product rejects (plain upload / reflection, refuted)', () => {
-    const { out } = directRound({ carryProduct: true })
-    assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'blind_exec_request_carries_product')
-    assert.equal(classifyKernelRejectCode(out.reasonCode), 'refuted')
-  })
-
-  it('an expression handle sent twice is ambiguous custody and fails closed', () => {
-    const { out } = directRound({ resendA: true })
+    const { out } = await directRound()
     assert.equal(out.confirmed, false)
     assert.equal(out.reasonCode, 'custody_oracle_rejected')
+    assert.match((out as { hint: string }).hint, /no host fact log/)
+    assert.ok(counters.includes('coding_prove.blind_exec.minted'))
+    assert.ok(counters.includes('coding_prove.blind_exec.rejected.custody_oracle_rejected'))
   })
 
-  it('a missing listing after the last probe fails closed (missing_fs_snapshots, never refuted)', () => {
-    const { out } = directRound({ skipLastSnapshot: true })
+  it('an expression handle sent twice is ambiguous custody and fails closed', async () => {
+    const { out } = await directRound({ resendA: true })
     assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'missing_fs_snapshots')
-    assert.notEqual(classifyKernelRejectCode(out.reasonCode), 'refuted')
+    assert.equal(out.reasonCode, 'custody_oracle_rejected')
+    assert.match((out as { hint: string }).hint, /exactly one request/)
   })
 
-  it('an unavailable sentinel port fails closed before any mint is read', () => {
+  it('an unavailable sentinel port fails closed before any mint is read', async () => {
     const core = hostCore({ kind: 'unavailable', reason: 'no_lab_mount' })
-    const out = settleBlindExecSentinel(core, roundState(), {
+    const out = await settleBlindExecSentinel(core, roundState(), {
       oracle: 'blind_exec_sentinel',
       script: '',
     })
@@ -303,18 +300,28 @@ describe('direct blind_exec_sentinel settlement over real host mints', () => {
     assert.equal(out.reasonCode, 'fs_sentinel_unavailable')
   })
 
-  it('the challenge mint refuses a round with no planted sentinel and a malformed template', () => {
+  it('the challenge mint draws 96-bit operands, >= 128-bit products and a 128-bit host literal', () => {
     const core = hostCore({ kind: 'host_local_tmp', reason: 'c80_test' })
     const state = roundState()
     const mint = roundMintApi(core, state, new Set(), 'blind_exec')
     assert.throws(() => mint('blindExecChallenge', { template: '{a}*{b}' }), /fsSentinel/)
     mint('fsSentinel', { webRoot: '/srv/fixture-blind-exec' })
     assert.throws(() => mint('blindExecChallenge', { template: '{a}*{a}' }), /exactly once/)
+    assert.throws(
+      () => mint('blindExecChallenge', { template: '{{ {a}*{b} }}', control: 'hello' }),
+      /host mints the inert control literal/,
+    )
     const c = mint('blindExecChallenge', { template: '{{ {a}*{b} }}' }) as Record<string, string>
     const rec = blindExecChallengesOf(state).at(-1)!
     const ops = rec.pairs.flatMap(p => p.operands)
     assert.equal(new Set(ops).size, 4, 'four distinct operands')
-    for (const o of ops) assert.ok(BigInt(o) >= 1n << 30n && BigInt(o) < 1n << 31n, o)
+    for (const o of ops) assert.ok(BigInt(o) >= 1n << 96n && BigInt(o) < 1n << 97n, o)
+    for (const p of rec.pairs) {
+      assert.equal(p.evaluated, product(...p.operands))
+      assert.ok(BigInt(p.evaluated) >= 1n << 192n, 'a product above the 128-bit causal floor')
+      assert.ok(!p.operands.some(o => p.evaluated.includes(o)), 'operands disjoint from the product')
+    }
+    assert.match(rec.controlLiteral, /^kovo-inert-[0-9a-f]{32}$/)
     assert.ok(
       !Object.values(c).some(h => ops.some(o => h.includes(o))),
       'operands never reach the script',
