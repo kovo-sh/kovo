@@ -1,9 +1,10 @@
 /**
  * Emulate compatibility probe runner (manual; needs Docker and registry access to build the probe image).
  *
- *   node scripts/emulate-compat/run.mts [--results <results.json>] [--out <file.md>]
+ *   node scripts/emulate-compat/run.mts [--through-layer] [--results <results.json>]
+ *                                       [--layer-results <results-layer.json>] [--out <file.md>]
  *                                                             build, run every probe, write results + table
- *   node scripts/emulate-compat/run.mts --render <results.json> [--out <file.md>]
+ *   node scripts/emulate-compat/run.mts --render <results.json> [--layer-results <file>] [--out <file.md>]
  *                                                             regenerate the table from recorded results only
  *
  * A full run builds `probe/Dockerfile` (base image pinned by digest, npm packages by lockfile integrity, the Stripe
@@ -12,10 +13,15 @@
  * running `probe/main.js`). Both run as the unprivileged `node` user with `--cap-drop=ALL`, `no-new-privileges`, a
  * read-only root filesystem, no docker.sock and no host networking. Nothing third-party runs on the host. The
  * containers and the network are removed when the run ends, also on failure or Ctrl-C.
+ *
+ * `--through-layer` runs the same probes with the Kovo compatibility layer (`packages/cli/assets/emulate-compat/`,
+ * mounted read-only) in front of Emulate inside the `emulate` container, for the services the layer serves (one
+ * `services/<name>.mjs` each), and writes `--layer-results`. The table joins both runs: the layer column reads
+ * `results-layer.json` when it exists.
  */
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
-import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import { parseRun, renderMarkdown, countsByService } from './table.mts'
 import type { ProbeRun } from './table.mts'
@@ -24,6 +30,11 @@ const HERE = import.meta.dirname
 const ROOT = resolve(HERE, '..', '..')
 const PROBE_DIR = join(HERE, 'probe')
 const RESULTS_JSON = join(HERE, 'results.json')
+const LAYER_JSON = join(HERE, 'results-layer.json')
+const LAYER_DIR = join(ROOT, 'packages', 'cli', 'assets', 'emulate-compat')
+/** Where the layer is mounted in the `emulate` container, and the PATH its `emulate` child resolves on. */
+const LAYER_MOUNT = '/opt/kovo-compat'
+const LAYER_PATH = '/opt/probe/node_modules/.bin:/usr/local/bin:/usr/bin:/bin'
 const TABLE_MD = join(ROOT, 'docs', 'emulate-compat.md')
 const IMAGE_REPO = 'kovo-emulate-compat'
 
@@ -42,17 +53,29 @@ const HARDENING = [
   '/tmp',
 ]
 
-type Args =
-  | { mode: 'run'; results: string; out: string }
-  | { mode: 'render'; results: string; out: string }
+/** Which server the probes talk to: Emulate alone, or the Kovo compatibility layer in front of it. */
+type Target = 'emulate' | 'layer'
 
-/** `--render <file>` selects render mode; `--results` (run mode only) and `--out` override the committed paths. */
+type Args =
+  | { mode: 'run'; target: Target; results: string; layerResults: string; out: string }
+  | { mode: 'render'; results: string; layerResults: string | null; out: string }
+
+/**
+ * `--render <file>` selects render mode; `--through-layer` (run mode only) probes through the layer; `--results`
+ * (run mode only), `--layer-results` and `--out` override the committed paths.
+ */
 function parseArgs(argv: string[]): Args {
   const flags = new Map<string, string>()
+  let throughLayer = false
   for (let i = 0; i < argv.length; i += 2) {
     const [flag, value] = [argv[i], argv[i + 1]]
+    if (flag === '--through-layer' && !throughLayer) {
+      throughLayer = true
+      i -= 1
+      continue
+    }
     if (
-      !['--render', '--results', '--out'].includes(flag) ||
+      !['--render', '--results', '--layer-results', '--out'].includes(flag) ||
       value === undefined ||
       flags.has(flag)
     )
@@ -62,32 +85,92 @@ function parseArgs(argv: string[]): Args {
   const out = flags.get('--out') ?? TABLE_MD
   const rendered = flags.get('--render')
   if (rendered === undefined)
-    return { mode: 'run', results: flags.get('--results') ?? RESULTS_JSON, out }
-  if (flags.has('--results')) throw new UsageError()
-  return { mode: 'render', results: rendered, out }
+    return {
+      mode: 'run',
+      target: throughLayer ? 'layer' : 'emulate',
+      results: flags.get('--results') ?? RESULTS_JSON,
+      layerResults: flags.get('--layer-results') ?? LAYER_JSON,
+      out,
+    }
+  if (flags.has('--results') || throughLayer) throw new UsageError()
+  return {
+    mode: 'render',
+    results: rendered,
+    layerResults: flags.get('--layer-results') ?? null,
+    out,
+  }
 }
 
 class UsageError extends Error {
   constructor() {
     super(
-      'usage: node scripts/emulate-compat/run.mts [--results <results.json>] [--out <file.md>] | --render <results.json> [--out <file.md>]',
+      'usage: node scripts/emulate-compat/run.mts [--through-layer] [--results <results.json>] [--layer-results <file>] [--out <file.md>] | --render <results.json> [--layer-results <file>] [--out <file.md>]',
     )
   }
 }
 
-/** Write the table for a parsed run and print the per-service counts. */
-function writeTable(run: ProbeRun, out: string): void {
-  writeFileSync(out, renderMarkdown(run))
-  for (const [service, c] of countsByService(run))
+/** Write the rendered table and print the per-service counts of `shown` (the run just made or read). */
+function writeTable(markdown: string, out: string, shown: ProbeRun): void {
+  writeFileSync(out, markdown)
+  for (const [service, c] of countsByService(shown))
     console.log(
       `${service.padEnd(12)} works ${c.works}  differs ${c.differs}  missing ${c.missing}  unsafe ${c.unsafe}`,
     )
   console.log(`wrote ${relative(process.cwd(), out) || out}`)
 }
 
+const readRun = (path: string): ProbeRun => parseRun(JSON.parse(readFileSync(path, 'utf8')))
+
 function render(args: Extract<Args, { mode: 'render' }>): number {
-  writeTable(parseRun(JSON.parse(readFileSync(args.results, 'utf8'))), args.out)
+  const run = readRun(args.results)
+  const layer = args.layerResults === null ? null : readRun(args.layerResults)
+  writeTable(renderMarkdown(run, layer), args.out, run)
   return EXIT.ok
+}
+
+/** The services the layer serves: one `services/<name>.mjs` each (auto-discovered, like the layer itself does). */
+function layerServices(): string[] {
+  return readdirSync(join(LAYER_DIR, 'services'))
+    .filter(f => f.endsWith('.mjs'))
+    .map(f => f.slice(0, -'.mjs'.length))
+    .sort()
+}
+
+/** The `emulate` container's command: Emulate alone, or the layer running Emulate as its child. */
+function serverCommand(target: Target, image: string): { args: string[]; probeEnv: string[] } {
+  const seed = ['--host', '0.0.0.0', '--seed', '/opt/probe/seed.json']
+  switch (target) {
+    case 'emulate':
+      return {
+        args: [image, 'node', 'node_modules/emulate/dist/index.js', 'start', ...seed],
+        probeEnv: [],
+      }
+    case 'layer': {
+      const services = layerServices().join(',')
+      return {
+        args: [
+          '--volume',
+          `${LAYER_DIR}:${LAYER_MOUNT}:ro`,
+          '--env',
+          `PATH=${LAYER_PATH}`,
+          image,
+          'node',
+          `${LAYER_MOUNT}/layer.mjs`,
+          'start',
+          ...seed,
+          '--service',
+          services,
+        ],
+        probeEnv: ['--env', `PROBE_SERVICES=${services}`],
+      }
+    }
+    default:
+      return assertNever(target)
+  }
+}
+
+function assertNever(value: never): never {
+  throw new Error(`unhandled target ${JSON.stringify(value)}`)
 }
 
 function docker(args: string[], opts: { quiet?: boolean } = {}): string {
@@ -135,6 +218,8 @@ function runProbe(args: string[]): Promise<string> {
 }
 
 async function fullRun(args: Extract<Args, { mode: 'run' }>): Promise<number> {
+  // A layer run joins the plain run: read it first, so a missing or broken plain run fails before any Docker call.
+  const base = args.target === 'layer' ? readRun(args.results) : null
   const version = spawnSync('docker', ['version', '--format', '{{.Server.Version}}'], {
     encoding: 'utf8',
   })
@@ -164,6 +249,7 @@ async function fullRun(args: Extract<Args, { mode: 'run' }>): Promise<number> {
   process.once('SIGINT', onSignal)
   process.once('SIGTERM', onSignal)
   try {
+    const server = serverCommand(args.target, image)
     docker(['network', 'create', '--internal', network], { quiet: true })
     docker(
       [
@@ -176,14 +262,7 @@ async function fullRun(args: Extract<Args, { mode: 'run' }>): Promise<number> {
         '--network-alias',
         'emulate',
         ...HARDENING,
-        image,
-        'node',
-        'node_modules/emulate/dist/index.js',
-        'start',
-        '--host',
-        '0.0.0.0',
-        '--seed',
-        '/opt/probe/seed.json',
+        ...server.args,
       ],
       { quiet: true },
     )
@@ -199,6 +278,7 @@ async function fullRun(args: Extract<Args, { mode: 'run' }>): Promise<number> {
         '--network-alias',
         'probe',
         ...HARDENING,
+        ...server.probeEnv,
         image,
         'node',
         'main.js',
@@ -210,9 +290,22 @@ async function fullRun(args: Extract<Args, { mode: 'run' }>): Promise<number> {
     }
     const document = stdout.trim().split('\n').at(-1) ?? ''
     const run = parseRun(JSON.parse(document))
-    writeFileSync(args.results, `${JSON.stringify(run, null, 2)}\n`)
-    console.log(`wrote ${relative(process.cwd(), args.results) || args.results}`)
-    writeTable(run, args.out)
+    const written = base === null ? args.results : args.layerResults
+    const write = (): void => {
+      writeFileSync(written, `${JSON.stringify(run, null, 2)}\n`)
+      console.log(`wrote ${relative(process.cwd(), written) || written}`)
+    }
+    if (base === null) {
+      // The plain run is kept even when an older layer run no longer joins it (the table then fails, naming why).
+      write()
+      const layer = existsSync(args.layerResults) ? readRun(args.layerResults) : null
+      writeTable(renderMarkdown(run, layer), args.out, run)
+    } else {
+      // Join before writing, so a layer run that does not match the plain run leaves no file behind.
+      const markdown = renderMarkdown(base, run)
+      write()
+      writeTable(markdown, args.out, run)
+    }
     return EXIT.ok
   } finally {
     cleanup()

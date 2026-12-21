@@ -8,6 +8,7 @@ import {
   seedTokenKeys,
   vendorJson,
 } from '../credential-gate.mjs'
+import { isObject, replaceJson, successJson } from '../fix-json.mjs'
 
 export const service = 'github'
 
@@ -49,6 +50,20 @@ function appJwtVerifier(apps) {
   }
 }
 
+/**
+ * Operations whose answer is GitHub's `full-repository` (OpenAPI): get, update, create for the user or an org, fork.
+ * @param {import('../proxy.mjs').FixRequest} req
+ */
+const answersFullRepository = req => {
+  const parts = req.url.pathname.split('/').slice(1)
+  if (parts.some(part => part === '')) return false
+  const [head, a, b, c] = parts
+  if (head === 'repos' && parts.length === 3) return req.method === 'GET' || req.method === 'PATCH'
+  if (req.method !== 'POST') return false
+  if (head === 'repos' && parts.length === 4) return c === 'forks'
+  return (head === 'user' && a === 'repos' && parts.length === 2) || (head === 'orgs' && b === 'repos' && parts.length === 3)
+}
+
 /** RFC 6749 2.3.1: Basic client credentials are form-encoded before base64. @param {string} value */
 const formDecode = value => decodeURIComponent(value.replaceAll('+', ' '))
 
@@ -82,7 +97,7 @@ export function fixes({ seed, tokens }) {
         headers.delete('authorization')
         headers.delete('content-length')
         headers.set('content-type', json ? 'application/json' : 'application/x-www-form-urlencoded')
-        return { kind: 'rewrite', headers, body, note: 'moved-basic-client-auth-to-body' }
+        return { kind: 'rewrite', url: req.url, headers, body, note: 'moved-basic-client-auth-to-body' }
       },
     },
     credentialGate({
@@ -110,5 +125,20 @@ export function fixes({ seed, tokens }) {
           'application/json; charset=utf-8',
         ),
     }),
+    {
+      // `full-repository` requires `network_count` and `subscribers_count`; Emulate's repository has neither. Emulate
+      // has no watch (subscription) API, so no one can be subscribed: 0. A repository's network is its forks.
+      id: 'github-full-repository-counts',
+      probe: 'repos.get',
+      appliesTo: answersFullRepository,
+      async onResponse(res) {
+        const repo = await successJson(res)
+        if (!isObject(repo) || typeof repo.full_name !== 'string') return { kind: 'pass' }
+        if ('network_count' in repo && 'subscribers_count' in repo) return { kind: 'pass' }
+        if (typeof repo.forks_count !== 'number') throw new Error('the repository answer has no forks_count')
+        const filled = { network_count: repo.forks_count, subscribers_count: 0, ...repo }
+        return replaceJson(res, filled, 'filled-network-and-subscribers-count')
+      },
+    },
   ]
 }

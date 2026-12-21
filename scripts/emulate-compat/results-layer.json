@@ -1,0 +1,522 @@
+{
+  "emulate": "0.15.0",
+  "clients": {
+    "@anthropic-ai/sdk": "1.23.0",
+    "@aws-sdk/client-cognito-identity-provider": "3.1194.0",
+    "@aws-sdk/client-kms": "3.1194.0",
+    "@aws-sdk/client-s3": "3.1194.0",
+    "@aws-sdk/client-sqs": "3.1194.0",
+    "@aws-sdk/client-sts": "3.1194.0",
+    "@azure/msal-node": "7.2.5",
+    "@clerk/backend": "3.41.0",
+    "@googleapis/drive": "28.0.0",
+    "@googleapis/gmail": "22.2.0",
+    "@linear/sdk": "104.3.0",
+    "@octokit/openapi": "24.0.0",
+    "@octokit/rest": "22.0.1",
+    "@okta/okta-sdk-nodejs": "8.4.0",
+    "@slack/web-api": "8.10.0",
+    "@vercel/sdk": "1.28.79",
+    "emulate": "0.15.0",
+    "mongodb": "7.10.1",
+    "openai": "7.80.0",
+    "openid-client": "6.9.1",
+    "resend": "6.50.0",
+    "stripe": "23.4.0",
+    "twilio": "6.4.1"
+  },
+  "records": [
+    {
+      "service": "clerk",
+      "call": "auth: made-up secret key refused",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "clerk",
+      "call": "response Content-Type parsed as JSON by @clerk/backend",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "clerk",
+      "call": "users.getUserList pagination (limit + offset + totalCount)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "clerk",
+      "call": "users.createUser",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "clerk",
+      "call": "users.updateUserMetadata",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "clerk",
+      "call": "users.deleteUser",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "clerk",
+      "call": "organizations list + memberships",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "clerk",
+      "call": "sessions: mint session token and verifyToken (JWKS)",
+      "result": {
+        "kind": "differs",
+        "detail": "POST /v1/sessions/:id/tokens + GET /v1/jwks: Error: Invalid session token category.",
+        "fixable": "unknown"
+      }
+    },
+    {
+      "service": "clerk",
+      "call": "Frontend API /v1/environment (browser widgets)",
+      "result": {
+        "kind": "missing",
+        "route": "GET /v1/environment (Frontend API)",
+        "fixable": "no"
+      }
+    },
+    {
+      "service": "clerk",
+      "call": "Frontend API /v1/client (browser widgets)",
+      "result": {
+        "kind": "missing",
+        "route": "GET /v1/client (Frontend API)",
+        "fixable": "no"
+      }
+    },
+    {
+      "service": "clerk",
+      "call": "webhooks (Svix) for user.created",
+      "result": {
+        "kind": "missing",
+        "route": "Svix webhook delivery (source: no webhook dispatch or seed key in the Clerk emulator)",
+        "fixable": "no"
+      }
+    },
+    {
+      "service": "clerk",
+      "call": "oauth/oidc code exchange (client_secret_basic)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "clerk",
+      "call": "oauth wrong client_secret refused (client_secret_basic)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "clerk",
+      "call": "oauth/oidc code exchange (client_secret_post)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "clerk",
+      "call": "oauth wrong client_secret refused (client_secret_post)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "clerk",
+      "call": "oauth code exchange with PKCE",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "github",
+      "call": "auth: made-up token refused (strict_scopes)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "github",
+      "call": "users.getAuthenticated",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "github",
+      "call": "repos.get",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "github",
+      "call": "repos.listForAuthenticatedUser pagination (per_page + Link)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "github",
+      "call": "issues.create",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "github",
+      "call": "issues.update (close)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "github",
+      "call": "issues.listForRepo state filter",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "github",
+      "call": "pulls.list",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "github",
+      "call": "orgs.listMembers",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "github",
+      "call": "repo webhook delivery (X-Hub-Signature-256)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "github",
+      "call": "oauth code exchange (client_secret_post)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "github",
+      "call": "oauth wrong client_secret refused (client_secret_post)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "github",
+      "call": "oauth code exchange (client_secret_basic)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "github",
+      "call": "oauth wrong client_secret refused (client_secret_basic)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "slack",
+      "call": "auth: made-up bot token refused (strict_scopes)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "slack",
+      "call": "auth.test",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "slack",
+      "call": "conversations.list pagination (limit + cursor)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "slack",
+      "call": "chat.postMessage",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "slack",
+      "call": "chat.update",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "slack",
+      "call": "conversations.history",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "slack",
+      "call": "users.list",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "slack",
+      "call": "chat.delete",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "slack",
+      "call": "strict scopes: missing scope refused",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "slack",
+      "call": "Events API delivery (signed event_callback to a request URL)",
+      "result": {
+        "kind": "missing",
+        "route": "Events API request URL (no seed key or route registers a subscription)",
+        "fixable": "no"
+      }
+    },
+    {
+      "service": "slack",
+      "call": "oauth.v2.access code exchange (client_secret_post)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "slack",
+      "call": "oauth wrong client_secret refused (client_secret_post)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "slack",
+      "call": "oauth.v2.access code exchange (client_secret_basic)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "slack",
+      "call": "oauth wrong client_secret refused (client_secret_basic)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "auth: made-up secret key refused",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "auth: publishable key refused for secret routes",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "customers.create",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "customers.retrieve",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "customers.update",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "customers.list pagination (limit + starting_after)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "customers.search",
+      "result": {
+        "kind": "missing",
+        "route": "GET /v1/customers/search",
+        "fixable": "no"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "customers.del",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "seeded recurring price keeps recurring",
+      "result": {
+        "kind": "differs",
+        "detail": "seed asked for recurring.interval=month, got type=one_time recurring=undefined",
+        "fixable": "no"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "prices.create recurring",
+      "result": {
+        "kind": "differs",
+        "detail": "created price type=recurring recurring=undefined",
+        "fixable": "no"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "expand[] on retrieve (prices.retrieve expand product)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "expand[] on create (POST body expand)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "expand data.* on list",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "paymentIntents.create + confirm",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "checkout.sessions.create (subscription mode)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "subscriptions.create",
+      "result": {
+        "kind": "missing",
+        "route": "POST /v1/subscriptions",
+        "fixable": "no"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "subscriptions.list",
+      "result": {
+        "kind": "missing",
+        "route": "GET /v1/subscriptions",
+        "fixable": "no"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "billingPortal.sessions.create",
+      "result": {
+        "kind": "missing",
+        "route": "POST /v1/billing_portal/sessions",
+        "fixable": "no"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "invoices.list",
+      "result": {
+        "kind": "missing",
+        "route": "GET /v1/invoices",
+        "fixable": "no"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "webhookEndpoints.create",
+      "result": {
+        "kind": "missing",
+        "route": "POST /v1/webhook_endpoints",
+        "fixable": "no"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "webhook delivery verifies with stripe.webhooks.constructEvent",
+      "result": {
+        "kind": "differs",
+        "detail": "webhook event breaks the stripe OpenAPI shape: .created missing; .id missing; .livemode missing; .object missing; .pending_webhooks missing",
+        "fixable": "yes"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "test helpers (test clocks drive subscription webhooks)",
+      "result": {
+        "kind": "missing",
+        "route": "POST /v1/test_helpers/test_clocks",
+        "fixable": "no"
+      }
+    }
+  ]
+}
