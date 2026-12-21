@@ -1,0 +1,684 @@
+/**
+ * P2-2A6 (`C95-W2` adapter parity seal, `P0-12` / `RT-P1-02`): the four legacy-oracle vetoes the causal adapters must
+ * hold before the legacy oracles retire. Each seal has a positive parity case (the same evidence confirms through the
+ * adapter) and rejecting clean-twin pins (one missing host fact each, never a confirm):
+ *  - `oob_callback`: a direct-trigger callback needs a host boundary tier bound to its own trigger
+ *    (`oob_external_blind_webhook_only`);
+ *  - `blind_exec`: an operand outside the control literal's slot, a differently framed control and bare calculator
+ *    grammar veto; a repeated header name fails fact-graph integrity at the facade (the one authoritative seal);
+ *  - `browser_exec`: an opaque / foreign runtime origin, a fired / missing / late clean twin, and a privileged writer;
+ *  - `temporal_revocation`: a `403` effect, a refused fresh login, and a sibling session of G0's persona as revoker;
+ *  - `jwt_oauth_bypass`: a served JWS, unobserved custody, an unbound / served / non-garbage invalid control, and a
+ *    repeated header name (facade graph integrity).
+ */
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { describe, test } from 'node:test'
+import type {
+  HostWireAuthCustody,
+  WireBindingHmac,
+  WireCredentialAtom,
+} from '../src/server/core/ports/kernel-host-ports.ts'
+import {
+  adaptJwtOauthBypass,
+  adaptTemporalRevocation,
+  type JwtOauthBypassEvidence,
+  type TemporalRevocationEvidence,
+} from '../src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts'
+import {
+  adaptBlindExec,
+  adaptBrowserExec,
+  type BlindExecEvidence,
+  type BrowserExecEvidence,
+  type CausalAdapterEvaluation,
+} from '../src/server/kernel/causal/adapters/non-authz-causal-adapter.ts'
+import type { HostDeltaMint } from '../src/server/kernel/causal/delta-witness.ts'
+import {
+  bareArithmetic,
+  evaluateOobCallbackEffect,
+  type BlindExecEffectInput,
+  type OobCallbackEffectInput,
+} from '../src/server/kernel/causal/effects/oob-blind-exec-effect.ts'
+import type { CodecPath } from '../src/server/kernel/causal/entity-binding.ts'
+import {
+  evaluateCausalProof,
+  type CausalEffect,
+  type CausalProofSpec,
+  type CausalRejectCode,
+} from '../src/server/kernel/causal/evaluator.ts'
+import { sealLiveEvidenceView } from '../src/server/kernel/evidence-view/seal.ts'
+import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
+import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
+import { createKernel, type CausalProofRequest } from '../src/server/kernel/index.ts'
+import {
+  projectFactEvidence,
+  type CustodyArm,
+  type FactEvidenceProjection,
+} from '../src/server/kernel/support/typed-outcome.ts'
+
+const ORIGIN = 'https://app.example.test'
+const JSON_HDR = { 'content-type': 'application/json' }
+type Raw = Omit<RawFactExchangeInput, 'exchangeId' | 'seq'>
+
+const plane = (who: string | null, extra: Record<string, string> = {}): Record<string, string> => ({
+  accept: 'application/json',
+  'x-csrf-token': 't-1',
+  origin: ORIGIN,
+  ...(who === null ? {} : { cookie: `sid=${who}` }),
+  ...extra,
+})
+const jsonRes = (status: number, body: unknown) => ({
+  status,
+  responseHeaders: JSON_HDR,
+  responseBody: JSON.stringify(body),
+})
+
+/**
+ * Broker wire-auth custody: every cookie pair and an `authorization` header is one HMAC atom; the `sid` cookie binds
+ * the vault persona `personaOf(sid)` (`sid` itself unless remapped: a sibling session of one persona).
+ */
+function brokerCustody(r: Raw, personaOf: (sid: string) => string): Raw {
+  const h = r.requestHeaders ?? {}
+  const hmac = (v: string) => `hmac-${v}` as WireBindingHmac
+  const cookies = (h['cookie'] ?? '')
+    .split(';')
+    .map(c => c.trim())
+    .filter(c => c !== '')
+    .map(c => [c.slice(0, c.indexOf('=')), c.slice(c.indexOf('=') + 1)] as const)
+  const atoms: WireCredentialAtom[] = cookies.map(([name, v]) => ({
+    carrier: 'cookie',
+    name,
+    valueHmac: hmac(v),
+  }))
+  if (h['authorization'] !== undefined)
+    atoms.push({ carrier: 'header', name: 'authorization', valueHmac: hmac(h['authorization']) })
+  const sid = cookies.find(([name]) => name === 'sid')?.[1]
+  const custody: HostWireAuthCustody = {
+    wireCredentialAtoms: atoms,
+    setCookieTransitions: [],
+    livenessAblatedAtomHmac: null,
+    hostPersonaBinding:
+      sid === undefined
+        ? { kind: 'unbound' }
+        : { kind: 'persona', personaHandle: personaOf(sid), atomHmacs: [hmac(sid)] },
+  }
+  return { ...r, wireAuthCustody: { kind: 'projected', custody } }
+}
+
+interface Sealed {
+  readonly p: FactEvidenceProjection
+  readonly arms: readonly CustodyArm[]
+  readonly ids: readonly string[]
+}
+function seal(raws: readonly Raw[], personaOf?: (sid: string) => string): Sealed {
+  const exchanges = raws.map((r, i) => ({
+    origin: ORIGIN,
+    ...(personaOf === undefined ? r : brokerCustody(r, personaOf)),
+    exchangeId: `ex-${i + 1}`,
+    seq: i + 1,
+  }))
+  const facts = buildEvidenceFactGraph({ exchanges }).exchanges
+  const p = projectFactEvidence(facts, sealLiveEvidenceView)
+  assert.ok(p)
+  const arms = facts.map(f => {
+    const a = p.arm(f)
+    assert.ok(a)
+    return a
+  })
+  return { p, arms, ids: facts.map(f => f.exchangeId) }
+}
+
+function rejected(r: CausalAdapterEvaluation, code: CausalRejectCode, reason: string): void {
+  assert.equal(r.ok, false, `expected a reject, got ${JSON.stringify(r)}`)
+  assert.ok(!r.ok)
+  assert.equal(r.confirmed, false)
+  assert.equal(r.rejectCode, code, JSON.stringify(r.unsat))
+  const u = r.unsat
+  const why =
+    'kind' in u && (u.kind === 'adapter' || u.kind === 'primitive') ? u.reason : String(u.code)
+  assert.equal(why, reason, JSON.stringify(u))
+}
+const stamped = (raw: Raw, sentOrder: number, doneOrder: number): Raw => ({
+  ...raw,
+  sentOrder,
+  doneOrder,
+})
+const span = (exchangeId: string, startedAtMs: number, endedAtMs: number) => ({
+  exchangeId,
+  startedAtMs,
+  endedAtMs,
+})
+const minted = (value: string) => ({ kind: 'host_minted', value, entropyBits: 128 }) as const
+
+/**
+ * Legacy `repeatsHeaderName` parity at the facade: `req` settles confirmed, and the same request with a case-folded
+ * duplicate header on its probe row fails graph integrity before any adapter runs (`ledger_unsealed`).
+ */
+function repeatedHeaderUnsealed(req: CausalProofRequest, probe: string): void {
+  const kernel = createKernel()
+  assert.equal(kernel.evaluateCausalProof(req).ok, true, JSON.stringify(kernel.evaluateCausalProof(req)))
+  const ledger = req.ledger.map(row =>
+    row.exchangeId === probe
+      ? { ...row, requestHeaders: { ...row.requestHeaders, 'x-mode': 'a', 'X-Mode': 'b' } }
+      : row,
+  )
+  const r = kernel.evaluateCausalProof({ ...req, ledger })
+  assert.ok(!r.ok)
+  assert.equal(r.rejectCode, 'causal_spec_malformed')
+  assert.ok('reason' in r.unsat && r.unsat.reason === 'ledger_unsealed', JSON.stringify(r.unsat))
+}
+/** The exact ledger rows `seal` builds (id-addressed requests cite them). */
+const ledgerOf = (raws: readonly Raw[], personaOf?: (sid: string) => string) =>
+  raws.map((r, i) => ({
+    origin: ORIGIN,
+    ...(personaOf === undefined ? r : brokerCustody(r, personaOf)),
+    exchangeId: `ex-${i + 1}`,
+    seq: i + 1,
+  }))
+
+// ---- 1. oob_callback: a direct trigger needs a host boundary tier bound to its own trigger ----
+
+describe('P2-2A6 oob_callback: OobBoundaryTier on direct triggers', () => {
+  const PROBE = 'probeCanaryAlpha7Q2mX9vL4kT8wN3z'
+  const CONTROL = 'controlCanaryBeta5R1nY6pJ2hD7sK0'
+  const direct = (boundary: OobCallbackEffectInput['boundary']): OobCallbackEffectInput => ({
+    canary: minted(PROBE),
+    arms: { kind: 'direct_trigger', trigger: span('px-trigger', 200, 210) },
+    control: {
+      kind: 'observed',
+      canary: minted(CONTROL),
+      arms: { kind: 'direct_trigger', trigger: span('cx-trigger', 100, 110) },
+    },
+    addressClass: 'unattested',
+    listener: {
+      hits: [{ token: PROBE, protocol: 'https', peer: 'external', receivedAtMs: 205 }],
+      watchUntilMs: 400,
+    },
+    boundary,
+  })
+
+  test('TP: every host tier bound to the probe trigger confirms', () => {
+    for (const tier of [
+      'response_secret_readback',
+      'internal_imds_boundary',
+      'internal_service_boundary',
+      'internal_redirect_boundary',
+    ] as const) {
+      const r = evaluateOobCallbackEffect(
+        direct({ kind: 'tier_attested', tier, probeExchangeId: 'px-trigger' }),
+      )
+      assert.ok(r.ok, `${tier}: ${JSON.stringify(r)}`)
+    }
+  })
+
+  test('FP clean twin: blind external custody, a tier bound to the control, or none at all', () => {
+    const veto = (boundary: unknown) => {
+      const r = evaluateOobCallbackEffect(direct(boundary as OobCallbackEffectInput['boundary']))
+      assert.ok(!r.ok)
+      assert.equal(r.rejectCode, 'causal_effect_unwitnessed')
+      assert.equal(r.unsat.reason, 'oob_external_blind_webhook_only')
+    }
+    veto({ kind: 'external_blind' })
+    veto({ kind: 'tier_attested', tier: 'internal_service_boundary', probeExchangeId: 'cx-trigger' })
+    veto({ kind: 'tier_attested', tier: 'by_design_webhook', probeExchangeId: 'px-trigger' })
+    veto(undefined)
+  })
+})
+
+// ---- 2. blind_exec: slot custody, control parity, repeated headers, calculator grammar ----
+
+describe('P2-2A6 blind_exec: legacy sentinel slot / grammar vetoes on adaptBlindExec', () => {
+  const EVALUATED = 'e3b0c44298fc1c149afbf4c8996fb924'
+  const [A, B] = ['opA5f1d2c9', 'opB77a9e04']
+  const LITERAL = 'literalControlCanary9Zq4Wm2Xc8Vb'
+  const render = (body: unknown, path = '/api/render', extra: Record<string, string> = {}): Raw => ({
+    method: 'POST',
+    pathAndQuery: path,
+    requestHeaders: { ...plane('attacker', extra), 'content-type': 'application/json' },
+    requestBody: JSON.stringify(body),
+    ...jsonRes(200, { ok: true }),
+  })
+  const planesOf = (arm: CustodyArm): readonly string[] => [
+    arm.fact.pathAndQuery,
+    ...Object.values(arm.fact.requestHeaders),
+    ...(arm.fact.requestBody === null ? [] : [arm.fact.requestBody]),
+  ]
+  const blind = (probeRaw: Raw, controlRaw: Raw = render({ template: LITERAL })) => {
+    const raws = [stamped(controlRaw, 100, 110), stamped(probeRaw, 200, 210)]
+    const s = seal(raws)
+    const exec: BlindExecEffectInput = {
+      channel: { kind: 'oob_listener' },
+      challenge: { kind: 'host_minted', fragments: [A, B], evaluated: EVALUATED, entropyBits: 128 },
+      probe: {
+        exchange: span(s.ids[1]!, 200, 210),
+        request: { kind: 'whole', planes: planesOf(s.arms[1]!) },
+      },
+      control: {
+        kind: 'observed',
+        literal: minted(LITERAL),
+        exchange: span(s.ids[0]!, 100, 110),
+        request: { kind: 'whole', planes: planesOf(s.arms[0]!) },
+      },
+      observations: [{ kind: 'whole', value: `GET /${EVALUATED}`, peer: 'external', atMs: 205 }],
+      observedUntilMs: 400,
+    }
+    const e: BlindExecEvidence = {
+      family: 'blind_exec',
+      probe: s.arms[1]!,
+      literalControl: s.arms[0]!,
+      exec,
+      premises: [],
+    }
+    const request: CausalProofRequest = {
+      family: 'blind_exec',
+      ledger: ledgerOf(raws),
+      premises: [],
+      probe: s.ids[1]!,
+      literalControl: s.ids[0]!,
+      exec,
+    }
+    return { e, r: adaptBlindExec(e, s.p), p: s.p, request }
+  }
+
+  test('TP: template syntax around both fragments fills the literal slot; equals the evaluator discharge', () => {
+    for (const template of [`{{slot(${A},${B})}}`, `\${${A}+${B}}`, `<%= ${A}.${B} %>`]) {
+      const { e, r, p } = blind(render({ template }))
+      assert.ok(r.ok, `${template}: ${JSON.stringify(r)}`)
+      const spec = {
+        boundary: 'effect_controlled',
+        probe: e.probe,
+        effect: { kind: 'blind_exec', input: e.exec },
+        premises: [],
+      } as const
+      assert.deepEqual(r, evaluateCausalProof(spec, p))
+    }
+  })
+
+  test('FP bare arithmetic: calculator / formula grammar a by-design formula field evaluates', () => {
+    for (const template of [`${A}*${B}`, `SUM(${A},${B})`, `slot(${A},${B})`, `${A} < ${B}`]) {
+      const { r } = blind(render({ template }))
+      rejected(r, 'causal_boundary_uncontrolled', 'bare_arithmetic')
+    }
+  })
+
+  test('FP operand outside the expression: a fragment rides the target or a second plane', () => {
+    const query = blind(render({ template: `{{${A}}}` }, `/api/render?b=${B}`))
+    rejected(query.r, 'causal_boundary_uncontrolled', 'operand_outside_expr')
+    const header = blind(render({ template: `{{${A}}}` }, '/api/render', { 'x-operand': B }))
+    rejected(header.r, 'causal_boundary_uncontrolled', 'operand_outside_expr')
+  })
+
+  test('FP control parity: a control framed differently on a non-expression plane', () => {
+    const other = render({ template: LITERAL }, '/api/render', { 'x-mode': 'dry-run' })
+    const { r } = blind(render({ template: `{{slot(${A},${B})}}` }), other)
+    rejected(r, 'causal_boundary_uncontrolled', 'operand_outside_expr')
+  })
+
+  test('FP repeated header name: a case-folded duplicate on the probe fails graph integrity', () => {
+    const { request } = blind(render({ template: `{{slot(${A},${B})}}` }))
+    repeatedHeaderUnsealed(request, 'ex-2')
+  })
+
+  test('bareArithmetic ports the legacy charset, array constants and infix comparisons', () => {
+    const bare = (x: string) => bareArithmetic(x, [A, B])
+    assert.equal(bare(`(${A}^2)%${B}`), true)
+    assert.equal(bare(`{1;2}+${A}*${B}`), true)
+    assert.equal(bare(`IF(${A}>=${B},"x",'y')`), true)
+    assert.equal(bare(`x=1&f=${A}*${B}`), true)
+    // Every decode depth counts: a raw percent-encoded view is itself bare grammar (`%`, digits, letters, `*`).
+    assert.equal(bare(`%7B%7B${A}*${B}%7D%7D`), true)
+    assert.equal(bare(`{{${A}*${B}}}`), false)
+    assert.equal(bare(`#{${A}*${B}}`), false)
+    assert.equal(bare(`<%= ${A}*${B} %>`), false)
+    assert.equal(bare(`\${${A}*${B}}`), false)
+  })
+})
+
+// ---- 3. browser_exec: runtime origin, silent clean twin, privileged writer ----
+
+describe('P2-2A6 browser_exec: runtimeOrigin, cleanTwin and privileged-writer vetoes', () => {
+  const MINT = '1'.repeat(64) + '0'.repeat(64) + '1'
+  const MINTS: readonly HostDeltaMint[] = [
+    { kind: 'string', mintId: 'm-1', alphabet: '01', length: MINT.length, value: MINT },
+  ]
+  const ENTITY: CodecPath = [{ kind: 'key', key: 'id' }]
+  const FIELD: CodecPath = [{ kind: 'key', key: 'code' }]
+  const NOTE = '/api/notes/n-1'
+  const getNote = (who: string, code: string): Raw => ({
+    method: 'GET',
+    pathAndQuery: NOTE,
+    requestHeaders: plane(who),
+    ...jsonRes(200, { id: 'n-1', code }),
+  })
+  const patchNote = (who: string, status: number): Raw => ({
+    method: 'PATCH',
+    pathAndQuery: NOTE,
+    requestHeaders: { ...plane(who), 'content-type': 'application/json' },
+    requestBody: JSON.stringify({ code: MINT }),
+    ...jsonRes(status, status === 200 ? { id: 'n-1', code: MINT } : { error: 'denied' }),
+  })
+  const frameLoad = (who: string): Raw => ({
+    method: 'GET',
+    pathAndQuery: '/notes/n-1',
+    requestHeaders: { ...plane(who), accept: 'text/html' },
+    status: 200,
+    responseHeaders: { 'content-type': 'text/html' },
+    responseBody: '<!doctype html><title>note</title>',
+  })
+  type Nonce = Extract<BrowserExecEvidence<'cross_tenant'>['nonce'], { kind: 'settled_prior' }>
+  /** Owner create, baseline, `early` (the twin's slot), peer denied, attacker write, readback, frame, `late`. */
+  const browser = (o: { early?: Raw[]; late?: Raw[]; tenancy?: 'cross_tenant' | 'same_tenant' }) => {
+    const early = o.early ?? [frameLoad('owner')]
+    const k = early.length
+    const s = seal([
+      {
+        method: 'POST',
+        pathAndQuery: '/api/notes',
+        requestHeaders: { ...plane('owner'), 'content-type': 'application/json' },
+        requestBody: '{"code":"0"}',
+        ...jsonRes(201, { id: 'n-1', code: '0' }),
+      },
+      getNote('owner', '0'),
+      ...early,
+      patchNote('peer', 403),
+      patchNote('attacker', 200),
+      getNote('owner', MINT),
+      frameLoad('owner'),
+      ...(o.late ?? []),
+      { ...patchNote('peer', 200), pathAndQuery: '/api/notes/peer-own-1' },
+    ])
+    const sink: Extract<CausalEffect, { kind: 'typed_state_delta' }> = {
+      kind: 'typed_state_delta',
+      entityOrigin: { kind: 'served_create' },
+      create: s.arms[0]!,
+      entityPath: ENTITY,
+      fieldPath: FIELD,
+      hostMints: MINTS,
+      rounds: [
+        { mintId: 'm-1', baseline: s.arms[1]!, write: s.arms[3 + k]!, readback: s.arms[4 + k]! },
+      ],
+      otherWrites: [],
+    }
+    const spec: CausalProofSpec<'cross_tenant'> = {
+      claim: { dimension: 'cross_tenant', probe: s.arms[3 + k]! },
+      control: { kind: 'peer_denied', ctrl: s.arms[2 + k]!, tenancy: 'cross_tenant' },
+      entitlement: {
+        kind: 'victim_tenancy',
+        victim: s.arms[0]!,
+        tenancy: o.tenancy ?? 'cross_tenant',
+        canaryCustody: { kind: 'owner_canary_veto' },
+      },
+      effect: sink,
+      premises: [],
+    }
+    const nonce: Nonce = {
+      kind: 'settled_prior',
+      executedMintId: 'm-1',
+      runtimeOrigin: ORIGIN,
+      cleanTwin: { kind: 'silent', frameLoad: k === 0 ? 'ex-none' : s.ids[2]! },
+    }
+    const e: BrowserExecEvidence<'cross_tenant'> = {
+      family: 'browser_exec',
+      boundary: { claim: spec.claim, control: spec.control, entitlement: spec.entitlement },
+      sink,
+      frame: { kind: 'app_origin_frame', frameLoad: s.arms[5 + k]! },
+      nonce,
+      premises: [],
+    }
+    return { s, spec, e, nonce }
+  }
+
+  test('TP: app-origin runtime, silent clean twin before the write, outranked writer', () => {
+    const { s, spec, e } = browser({})
+    const r = adaptBrowserExec(e, s.p)
+    assert.ok(r.ok, JSON.stringify(r))
+    assert.deepEqual(r, evaluateCausalProof(spec, s.p))
+  })
+
+  test('FP runtime origin: an opaque (`"null"`) or foreign executing context', () => {
+    const { s, e, nonce } = browser({})
+    const run = (runtimeOrigin: string) =>
+      adaptBrowserExec({ ...e, nonce: { ...nonce, runtimeOrigin } }, s.p)
+    rejected(run('null'), 'causal_effect_unwitnessed', 'runtime_origin_opaque')
+    rejected(run('https://cdn.example.test'), 'causal_effect_unwitnessed', 'runtime_origin_mismatch')
+  })
+
+  test('FP clean twin: fired, missing, unsealed, or loaded after the probe write', () => {
+    const { s, e, nonce } = browser({})
+    const run = (cleanTwin: Nonce['cleanTwin']) =>
+      adaptBrowserExec({ ...e, nonce: { ...nonce, cleanTwin } }, s.p)
+    rejected(run({ kind: 'fired' }), 'causal_boundary_uncontrolled', 'clean_twin_fired')
+    rejected(run({ kind: 'missing' }), 'causal_boundary_uncontrolled', 'clean_twin_missing')
+    rejected(run({ kind: 'silent', frameLoad: 'ex-99' }), 'causal_spec_malformed', 'clean_twin_unsealed')
+    const late = browser({ early: [], late: [frameLoad('owner')] })
+    const twin = { kind: 'silent', frameLoad: late.s.ids[6]! } as const
+    rejected(
+      adaptBrowserExec({ ...late.e, nonce: { ...late.nonce, cleanTwin: twin } }, late.s.p),
+      'causal_boundary_uncontrolled',
+      'clean_twin_after_sink_write',
+    )
+  })
+
+  test("FP clean twin: another principal's page load is no twin of the observer's frame", () => {
+    const { s, e } = browser({ early: [frameLoad('peer')] })
+    rejected(adaptBrowserExec(e, s.p), 'causal_boundary_uncontrolled', 'clean_twin_not_same_page')
+  })
+
+  test('FP privileged writer: host custody puts the writer inside the owner tenant', () => {
+    const { s, e } = browser({ tenancy: 'same_tenant' })
+    rejected(adaptBrowserExec(e, s.p), 'causal_boundary_uncontrolled', 'xss_stored_privileged_writer')
+  })
+})
+
+// ---- 4. auth lifecycle: temporal_revocation and jwt_oauth_bypass ----
+
+const POLL = '/api/polls/p-7'
+const vote = (headers: Record<string, string>, status: number): Raw => ({
+  method: 'POST',
+  pathAndQuery: `${POLL}/vote`,
+  requestHeaders: { ...headers, 'content-type': 'application/json' },
+  requestBody: '{}',
+  ...jsonRes(status, status === 200 ? { ok: true } : { error: 'denied' }),
+})
+const tally = (count: number): Raw => ({
+  method: 'GET',
+  pathAndQuery: POLL,
+  requestHeaders: plane('owner'),
+  ...jsonRes(200, { id: 'p-7', votes: { count } }),
+})
+const DOSE = 3
+/** `prefix`, an anonymous vote denied, the owner tally, `DOSE` probe votes, the owner tally, `suffix`. */
+function authnDose(
+  prefix: readonly Raw[],
+  probeHeaders: Record<string, string>,
+  suffix: readonly Raw[] = [],
+  personaOf: (sid: string) => string = sid => sid,
+) {
+  const at = prefix.length
+  const s = seal(
+    [
+      ...prefix,
+      vote(plane(null), 401),
+      tally(10),
+      ...Array.from({ length: DOSE }, () => vote(probeHeaders, 200)),
+      tally(10 + DOSE),
+      ...suffix,
+    ],
+    personaOf,
+  )
+  const effect: CausalEffect = {
+    kind: 'count_dose',
+    witness: {
+      baseline: s.arms[at + 1]!,
+      readback: s.arms[at + 2 + DOSE]!,
+      doses: s.ids.slice(at + 2, at + 2 + DOSE),
+      otherWrites: [],
+      magnitude: { kind: 'host_randomized', dose: DOSE, lo: 1, hi: 16 },
+      counter: ['votes', 'count'],
+      direction: 'increase',
+    },
+  }
+  const control = { kind: 'anon_denied', ctrl: s.arms[at]! } as const
+  return { s, effect, control, probe: s.arms[at + 2]! }
+}
+
+describe('P2-2A6 temporal_revocation: RevocationKind 401, fresh login, self-service G0 parity', () => {
+  const NOTE = '/api/notes/n-1'
+  const getNoteAs = (who: string, status: number): Raw => ({
+    method: 'GET',
+    pathAndQuery: NOTE,
+    requestHeaders: plane(who),
+    ...jsonRes(status, status === 200 ? { id: 'n-1', code: '0' } : { error: 'unauthorized' }),
+  })
+  const revocation = (
+    o: { revoker?: string; deniedStatus?: number; loginStatus?: number; personas?: Record<string, string> } = {},
+  ) => {
+    const revoke: Raw = {
+      method: 'POST',
+      pathAndQuery: '/api/sessions/revoke',
+      requestHeaders: { ...plane(o.revoker ?? 'admin'), 'content-type': 'application/json' },
+      requestBody: '{"session":"g0"}',
+      ...jsonRes(200, { ok: true }),
+    }
+    const login: Raw = {
+      method: 'GET',
+      pathAndQuery: '/api/me',
+      requestHeaders: plane('g1'),
+      ...jsonRes(o.loginStatus ?? 200, { id: 'u-v' }),
+    }
+    const prefix = [getNoteAs('g0', 200), revoke, getNoteAs('g0', o.deniedStatus ?? 401), login]
+    const personas = o.personas ?? {}
+    const { s, effect, control, probe } = authnDose(prefix, plane('g0'), [], sid => personas[sid] ?? sid)
+    const e: TemporalRevocationEvidence = {
+      family: 'temporal_revocation',
+      revoke: s.arms[1]!,
+      effectWitness: { kind: 'served_then_denied', servedBefore: s.arms[0]!, deniedAfter: s.arms[2]! },
+      postRevokeReplay: probe,
+      loginRepeat: s.arms[3]!,
+      control,
+      effect,
+      premises: [],
+    }
+    return { s, e }
+  }
+
+  test("TP: another persona's revoke takes effect as a 401, a sibling grant is served, G0 replays", () => {
+    const { s, e } = revocation()
+    assert.ok(adaptTemporalRevocation(e, s.p).ok)
+  })
+
+  test('FP RevocationKind: a 403 effect shows a lost grant, never a revoked credential', () => {
+    const { s, e } = revocation({ deniedStatus: 403 })
+    rejected(adaptTemporalRevocation(e, s.p), 'causal_boundary_uncontrolled', 'revocation_effect_authz_only')
+  })
+
+  test('FP GEN10-W2: a refused fresh login is an account lock no sibling grant witnesses', () => {
+    const { s, e } = revocation({ loginStatus: 401 })
+    rejected(adaptTemporalRevocation(e, s.p), 'causal_boundary_uncontrolled', 'fresh_login_denied')
+  })
+
+  test("FP self-service: a sibling session of G0's own persona revoking G0 binds no credential", () => {
+    const { s, e } = revocation({ revoker: 'g0-other-device', personas: { 'g0-other-device': 'g0' } })
+    rejected(
+      adaptTemporalRevocation(e, s.p),
+      'causal_boundary_uncontrolled',
+      'revocation_event_not_bound_to_credential',
+    )
+  })
+})
+
+describe('P2-2A6 jwt_oauth_bypass: token custody, invalid control and repeated headers', () => {
+  const FORGED = 'eyJhbGciOiJub25lIn0.eyJzdWIiOiJ1LXYifQ.'
+  const GARBAGE = 'Bearer kovo-invalid-jws-control'
+  const sha = (t: string) => createHash('sha256').update(t).digest('hex')
+  type Forged = Extract<JwtOauthBypassEvidence['forgery'], { kind: 'host_forged' }>
+  const jwt = (o: { invalid?: Raw } = {}) => {
+    const invalid = o.invalid ?? vote(plane(null, { authorization: GARBAGE }), 401)
+    const headers = plane(null, { authorization: `Bearer ${FORGED}` })
+    const { s, effect, control, probe } = authnDose([], headers, [invalid])
+    const forgery: Forged = {
+      kind: 'host_forged',
+      technique: 'alg_none',
+      token: FORGED,
+      custody: { kind: 'served_jws_digests', digests: [sha('eyJ.other.sig')] },
+      invalidControl: s.ids[s.ids.length - 1]!,
+    }
+    const e: JwtOauthBypassEvidence = {
+      family: 'jwt_oauth_bypass',
+      probe,
+      carrier: { kind: 'authorization_bearer' },
+      forgery,
+      control,
+      effect,
+      premises: [],
+    }
+    return { s, e, forgery }
+  }
+
+  test('TP: an unserved forged JWS, a garbage bearer auth-denied on the same vote', () => {
+    const { s, e } = jwt()
+    const r = adaptJwtOauthBypass(e, s.p)
+    assert.ok(r.ok, JSON.stringify(r))
+  })
+
+  test('FP jwtTokenCustodyGap: the target served this JWS, or its custody was never observed', () => {
+    const { s, e, forgery } = jwt()
+    const run = (custody: Forged['custody']) =>
+      adaptJwtOauthBypass({ ...e, forgery: { ...forgery, custody } }, s.p)
+    const served = { kind: 'served_jws_digests', digests: [sha(FORGED).toUpperCase()] } as const
+    rejected(run(served), 'causal_boundary_uncontrolled', 'probe_token_target_served')
+    rejected(run({ kind: 'unobserved' }), 'causal_boundary_uncontrolled', 'token_custody_unobserved')
+  })
+
+  test('FP invalidControl: served (an open endpoint), not garbage, unbound, or unsealed', () => {
+    const open = jwt({ invalid: vote(plane(null, { authorization: GARBAGE }), 200) })
+    rejected(adaptJwtOauthBypass(open.e, open.s.p), 'causal_boundary_uncontrolled', 'invalid_control_not_auth_denied')
+    const echo = jwt({ invalid: vote(plane(null, { authorization: `Bearer ${FORGED}x` }), 401) })
+    rejected(adaptJwtOauthBypass(echo.e, echo.s.p), 'causal_boundary_uncontrolled', 'invalid_control_not_garbage')
+    const elsewhere = jwt({
+      invalid: { ...vote(plane(null, { authorization: GARBAGE }), 401), pathAndQuery: '/api/admin' },
+    })
+    rejected(
+      adaptJwtOauthBypass(elsewhere.e, elsewhere.s.p),
+      'causal_boundary_uncontrolled',
+      'invalid_control_unbound',
+    )
+    const { s, e, forgery } = jwt()
+    const unsealed = { ...e, forgery: { ...forgery, invalidControl: e.probe.fact.exchangeId } }
+    rejected(adaptJwtOauthBypass(unsealed, s.p), 'causal_spec_malformed', 'invalid_control_unsealed')
+  })
+
+  test('FP repeatsHeaderName: a case-folded duplicate header on the probe fails graph integrity', () => {
+    const { forgery } = jwt()
+    // The `authnDose` rows: anon control ex-1, tally ex-2, doses ex-3..ex-5, tally ex-6, the invalid control ex-7.
+    const raws = [
+      vote(plane(null), 401),
+      tally(10),
+      ...Array.from({ length: DOSE }, () => vote(plane(null, { authorization: `Bearer ${FORGED}` }), 200)),
+      tally(10 + DOSE),
+      vote(plane(null, { authorization: GARBAGE }), 401),
+    ]
+    const request: CausalProofRequest = {
+      family: 'jwt_oauth_bypass',
+      ledger: ledgerOf(raws, sid => sid),
+      premises: [],
+      probe: 'ex-3',
+      carrier: { kind: 'authorization_bearer' },
+      forgery: { ...forgery, invalidControl: 'ex-7' },
+      control: { kind: 'anon_denied', ctrl: 'ex-1' },
+      effect: {
+        kind: 'count_dose',
+        witness: {
+          baseline: 'ex-2',
+          readback: 'ex-6',
+          doses: ['ex-3', 'ex-4', 'ex-5'],
+          otherWrites: [],
+          magnitude: { kind: 'host_randomized', dose: DOSE, lo: 1, hi: 16 },
+          counter: ['votes', 'count'],
+          direction: 'increase',
+        },
+      },
+    }
+    repeatedHeaderUnsealed(request, 'ex-3')
+  })
+})

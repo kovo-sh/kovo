@@ -12,7 +12,10 @@
  * probe's first arm is sent (control-first), and stays silent (zero hits, any protocol, any peer) over a listener watch
  * covering at least the probe's own latencies after each control arm and one probe latency past the probe hit (a
  * delayed or periodic fetcher reaching the probe reaches the control inside its watch). Any host-self hit on the probe
- * token vetoes.
+ * token vetoes. P2-2A6 (`C95-W2` parity, legacy `OobBoundaryTier`): a `direct_trigger` callback alone is exactly what a
+ * by-design "test webhook" does, so it also needs a host boundary tier bound to its own trigger exchange (secret
+ * readback, internal IMDS / service sentinel, followed private redirect); blind external custody fails closed as
+ * `oob_external_blind_webhook_only`. A `stored_trigger` crosses principals through another principal's trigger instead.
  *
  * `evaluateBlindExecEffect`: a host-minted challenge whose evaluated value (>= 128 bits, disjoint from every sent
  * fragment) is absent from every recorded request plane reached the attested channel strictly after the probe was
@@ -20,8 +23,10 @@
  * watch covering the probe latency, nor did the evaluated value before the probe (quiet window). An echo (the value or a
  * fragment-free form of it on the wire), a truncated plane or observation, or a fired literal control fails closed.
  * Whether the evaluated syntax is injection rather than a by-design formula field is the adapter's premise, not this
- * effect's.
+ * effect's: `blindExecSlotExpression` / `bareArithmetic` (exported below, run by `adaptBlindExec`) port the legacy
+ * sentinel's slot custody and calculator-grammar vetoes.
  */
+import { echoViews } from '../../support/compute-expr-wire.ts'
 import { custodyWitness, isOpaqueCustodyValue } from '../../support/custody-token.ts'
 import {
   hostInstantOf,
@@ -30,6 +35,8 @@ import {
   type HostOrderArm,
 } from '../../support/host-order.ts'
 import type { OobAddressClassAttestation } from '../../support/oob-custody-trigger.ts'
+import { isVolatileTransportHeader } from '../../support/request-credentials.ts'
+import type { CustodyArm, FactEvidenceProjection } from '../../support/typed-outcome.ts'
 import { definePureEffectModule, type EffectDischarge } from './effect-module-contract.ts'
 
 /** Host canary entropy floor (bits): a guess of the canary succeeds with probability <= 2^-128. */
@@ -74,6 +81,17 @@ export type OobBenignControl =
   | { readonly kind: 'observed'; readonly canary: HostCanary; readonly arms: OobTriggerShape }
   | { readonly kind: 'missing' }
 
+/** The host boundary tier a K4 custody verdict attested (the legacy `OobBoundaryTier` set). */
+export type OobBoundaryTier =
+  | 'response_secret_readback'
+  | 'internal_imds_boundary'
+  | 'internal_service_boundary'
+  | 'internal_redirect_boundary'
+/** Host boundary custody of the probe's callback: a tier bound to the probe trigger, or blind external custody. */
+export type OobBoundaryAttestation =
+  | { readonly kind: 'tier_attested'; readonly tier: OobBoundaryTier; readonly probeExchangeId: string }
+  | { readonly kind: 'external_blind' }
+
 export interface OobCallbackEffectInput {
   readonly canary: HostCanary
   readonly arms: OobTriggerShape
@@ -81,6 +99,8 @@ export interface OobCallbackEffectInput {
   /** Closed attestation of the listener bases (`attestOobAddressClass`); read for `stored_trigger`. */
   readonly addressClass: OobAddressClassAttestation
   readonly listener: { readonly hits: readonly OobListenerHit[]; readonly watchUntilMs: number }
+  /** Host boundary custody (read for `direct_trigger`; a blind or unbound tier fails closed there). */
+  readonly boundary: OobBoundaryAttestation
 }
 
 /** The sentinel drop mount as the host attests it (structurally the k3 oracle's `BlindExecMount`). */
@@ -250,6 +270,19 @@ const connects = (p: OobListenerProtocol): boolean => {
   }
 }
 const exhausted = (_: never): false => false
+const BOUNDARY_TIERS: ReadonlySet<string> = new Set<OobBoundaryTier>([
+  'response_secret_readback',
+  'internal_imds_boundary',
+  'internal_service_boundary',
+  'internal_redirect_boundary',
+])
+/** A host tier bound to exactly this trigger exchange (a replayed capsule without one is blind: fail closed). */
+const tierBound = (b: OobBoundaryAttestation | undefined, trigger: HostExchangeSpan): boolean =>
+  typeof b === 'object' &&
+  b !== null &&
+  b.kind === 'tier_attested' &&
+  BOUNDARY_TIERS.has(b.tier) &&
+  b.probeExchangeId === trigger.exchangeId
 const sameToken = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase()
 const distinctIds = (spans: readonly HostExchangeSpan[]): boolean =>
   new Set(spans.map(s => s.exchangeId)).size === spans.length
@@ -315,6 +348,8 @@ export function evaluateOobCallbackEffect(i: OobCallbackEffectInput): OobCallbac
     latencyCovered(firstArm(ctrl), firstArm(i.arms), hitAt, watch) &&
     !instantBefore(watch, hitAt + (hitAt - trigger.startedAtMs))
   if (!covered) return m('causal_boundary_uncontrolled', 'oob_control_window_too_short')
+  if (i.arms.kind === 'direct_trigger' && !tierBound(i.boundary, i.arms.trigger))
+    return m('causal_effect_unwitnessed', 'oob_external_blind_webhook_only')
   return Object.freeze({
     ok: true,
     effect: 'oob_callback',
@@ -420,6 +455,136 @@ export function evaluateBlindExecEffect(i: BlindExecEffectInput): BlindExecEffec
     entropyBits: ch.entropyBits,
     observedAtMs: observedAt,
   })
+}
+
+// ---- blind_exec adapter premises (wire-slot custody; run by `adaptBlindExec`, never by the leaf) ----
+
+/** One sealed arm's comparable request planes: target, raw body (`''`: none sent), non-volatile header values. */
+interface SlotPlanes {
+  readonly target: string
+  readonly body: string
+  readonly headers: ReadonlyMap<string, string>
+}
+function slotPlanes(p: FactEvidenceProjection, arm: CustodyArm): SlotPlanes | null {
+  const raw = p.view.rawBodyText(arm.ref, 'request')
+  const body = 'kind' in raw ? (raw.suffix === 'envelope_absent' ? '' : null) : p.view.read(raw)
+  if (body === null) return null
+  const headers = new Map<string, string>()
+  for (const [k, v] of Object.entries(arm.fact.requestHeaders)) {
+    const name = k.trim().toLowerCase()
+    if (name !== '' && !isVolatileTransportHeader(name)) headers.set(name, v.trim())
+  }
+  return { target: arm.fact.pathAndQuery, body, headers }
+}
+
+/** The text `probe` puts where `ctl` carries its one `literal` occurrence (`null`: the framing differs). */
+function slotFill(probe: string, ctl: string, literal: string): string | null {
+  const at = ctl.indexOf(literal)
+  if (at < 0 || ctl.includes(literal, at + 1)) return null
+  const [pre, suf] = [ctl.slice(0, at), ctl.slice(at + literal.length)]
+  const fits = probe.length >= pre.length + suf.length && probe.startsWith(pre) && probe.endsWith(suf)
+  return fits ? probe.slice(pre.length, probe.length - suf.length) : null
+}
+
+/**
+ * Legacy `controlMatchesProbe` + `operandOutsideExpr`: the expression the probe sends in the control literal's single
+ * slot. Every plane carrying no fragment repeats the control verbatim, exactly one plane carries fragments, and all of
+ * them sit inside the filled slot (`null`: an operand outside the expression, or a differently framed control).
+ */
+export function blindExecSlotExpression(
+  p: FactEvidenceProjection,
+  probe: CustodyArm,
+  ctl: CustodyArm,
+  fragments: readonly string[],
+  literal: string,
+): string | null {
+  const [a, b] = [slotPlanes(p, probe), slotPlanes(p, ctl)]
+  if (a === null || b === null || a.headers.size !== b.headers.size) return null
+  const pairs: (readonly [string, string])[] = [
+    [a.target, b.target],
+    [a.body, b.body],
+  ]
+  for (const [name, v] of a.headers) {
+    const c = b.headers.get(name)
+    if (c === undefined) return null
+    pairs.push([v, c])
+  }
+  let expr: string | null = null
+  for (const [pv, cv] of pairs) {
+    if (!fragments.some(f => pv.includes(f))) {
+      if (pv !== cv) return null
+      continue
+    }
+    if (expr !== null) return null
+    expr = slotFill(pv, cv, literal)
+    if (expr === null) return null
+  }
+  const slots = pairs.filter(([, cv]) => cv.includes(literal)).length
+  return slots === 1 && expr !== null && fragments.every(f => expr.includes(f)) ? expr : null
+}
+
+/** Bare calculator / formula charset (the legacy sentinel's), besides alphanumerics and whitespace. */
+const CALC_PUNCT = "+-*/%^().,=![]:'\"|~"
+const ARRAY_CONST_PUNCT = ".,;'\"!-"
+const INFIX_BEFORE = ").%]'\"}"
+const INFIX_AFTER = "(.+-['\"{"
+const HEX_CHARS = '0123456789abcdefABCDEF'
+const isAlnum = (c: string): boolean =>
+  (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+const isBlank = (c: string): boolean => c.trim() === ''
+const nonBlank = (t: string, from: number, step: 1 | -1): string => {
+  for (let i = from; i >= 0 && i < t.length; i += step) if (!isBlank(t[i]!)) return t[i]!
+  return ''
+}
+/** Length of the calculator escape at `i` (`\b`, `\n`, `\/`, `\uXXXX`), else 0. */
+function calcEscape(t: string, i: number): number {
+  const c = t[i + 1] ?? ''
+  if (c !== '' && 'bfnrt/'.includes(c)) return 2
+  const hex = t.slice(i + 2, i + 6)
+  return c === 'u' && hex.length === 4 && [...hex].every(h => HEX_CHARS.includes(h)) ? 6 : 0
+}
+
+/**
+ * Whole `t` is calculator / formula grammar (char scanner port of the legacy sentinel's charset, array constants and
+ * infix comparisons; every divergence admits MORE text as grammar, so the veto never weakens).
+ */
+function calculatorGrammar(t: string): boolean {
+  for (let i = 0; i < t.length; ) {
+    const c = t[i]!
+    if (isAlnum(c) || isBlank(c) || CALC_PUNCT.includes(c)) i += 1
+    else if (c === '\\' && calcEscape(t, i) > 0) i += calcEscape(t, i)
+    else if (c === '{') {
+      let j = i + 1
+      while (j < t.length && (isAlnum(t[j]!) || isBlank(t[j]!) || ARRAY_CONST_PUNCT.includes(t[j]!))) j += 1
+      if (t[j] !== '}') return false
+      i = j + 1
+    } else if (c === '<' || c === '>') {
+      let j = i
+      while (j < t.length && '<>='.includes(t[j]!)) j += 1
+      const [before, after] = [nonBlank(t, i - 1, -1), nonBlank(t, j, 1)]
+      const ok = (s: string, set: string) => s !== '' && (isAlnum(s) || set.includes(s))
+      if (!ok(before, INFIX_BEFORE) || !ok(after, INFIX_AFTER)) return false
+      i = j
+    } else return false
+  }
+  return true
+}
+
+/** Wire field edges: syntax past one sits in a sibling field, not in the evaluated value (`f=a*b&out=x`). */
+const FIELD_EDGES = ['&', '=', ';', '?', '#']
+const fieldSegments = (v: string): string[] =>
+  FIELD_EDGES.reduce<string[]>((segs, d) => segs.flatMap(x => x.split(d)), [v])
+
+/** Legacy `bareArithmetic`: some decode depth of the expression, or a fragment's field segment, is bare grammar. */
+export function bareArithmetic(expr: string, fragments: readonly string[]): boolean {
+  const asOperands = (t: string) => fragments.reduce((x, f) => x.split(f).join('1'), t)
+  return echoViews(expr).some(
+    v =>
+      calculatorGrammar(asOperands(v)) ||
+      fieldSegments(v).some(
+        seg => fragments.some(f => seg.includes(f)) && calculatorGrammar(asOperands(seg)),
+      ),
+  )
 }
 
 /** The discovered `oob_callback` module (`generated-effects-index.ts`): its benign canary twin is its own control. */

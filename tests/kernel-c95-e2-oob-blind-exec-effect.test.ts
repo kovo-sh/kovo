@@ -49,6 +49,7 @@ const direct = (over: Partial<OobCallbackEffectInput> = {}): OobCallbackEffectIn
   },
   addressClass: 'unattested',
   listener: { hits: [hit(PROBE_TOKEN, 205)], watchUntilMs: 400 },
+  boundary: { kind: 'tier_attested', tier: 'internal_service_boundary', probeExchangeId: 'px-trigger' },
   ...over,
 })
 const stored = (over: Partial<OobCallbackEffectInput> = {}): OobCallbackEffectInput => ({
@@ -69,6 +70,7 @@ const stored = (over: Partial<OobCallbackEffectInput> = {}): OobCallbackEffectIn
   },
   addressClass: 'disjoint_public_external_private_internal',
   listener: { hits: [hit(PROBE_TOKEN, 350)], watchUntilMs: 600 },
+  boundary: { kind: 'external_blind' },
   ...over,
 })
 const rejectOf = (r: { ok: boolean; unsat?: { reason: string }; rejectCode?: string }) =>

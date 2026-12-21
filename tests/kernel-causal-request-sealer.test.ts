@@ -76,6 +76,14 @@ const twinBefore = (ledger: Ledger, probe: string, twin: Raw): Ledger => {
   const out = [...ledger.slice(0, at), { origin: ORIGIN, ...twin, exchangeId: TWIN, seq: 0 }]
   return [...out, ...ledger.slice(at)].map((e, i) => ({ ...e, seq: i + 1 }))
 }
+/** P2-2A6: `ledger` with the browser's silent clean-twin page load (`twin`) recorded immediately before `probe`. */
+const CLEAN_TWIN = 'clean-twin-load'
+const cleanTwinBefore = (ledger: Ledger, probe: string, twin: Raw): Ledger => {
+  const at = ledger.findIndex(e => e.exchangeId === probe)
+  assert.ok(at > 0)
+  const row = { origin: ORIGIN, ...twin, exchangeId: CLEAN_TWIN, seq: 0 }
+  return [...ledger.slice(0, at), row, ...ledger.slice(at)].map((e, i) => ({ ...e, seq: i + 1 }))
+}
 /** Gap 2A H2: `ledger` with the owner's byte-identical baseline re-read recorded immediately before `probe`. */
 const reReadBefore = (ledger: Ledger, probe: string): Ledger => {
   const at = ledger.findIndex(e => e.exchangeId === probe)
@@ -196,11 +204,20 @@ const browserExec = (frameBy = 'owner') =>
     family: 'browser_exec',
     // Gap 2A Blocker 2: a cited cross-tenant typed delta confirms alone (`standalone`), so the owner re-reads after the
     // pre-probe control (CONTROL_FIRST, anchored on the baseline).
-    ledger: reReadBefore(ledgerOf([...deltaRaws('peer', 'attacker'), frameLoad(frameBy)]), id(4)),
+    ledger: cleanTwinBefore(
+      reReadBefore(ledgerOf([...deltaRaws('peer', 'attacker'), frameLoad(frameBy)]), id(4)),
+      id(4),
+      frameLoad(frameBy),
+    ),
     boundary: crossBoundary,
     sink,
     frame: { kind: 'app_origin_frame', frameLoad: id(6) },
-    nonce: { kind: 'settled_prior', executedMintId: 'm-1' },
+    nonce: {
+      kind: 'settled_prior',
+      executedMintId: 'm-1',
+      runtimeOrigin: ORIGIN,
+      cleanTwin: { kind: 'silent', frameLoad: CLEAN_TWIN },
+    },
     premises: [],
   }) satisfies CausalProofRequest
 const intraBoundary = {
@@ -428,6 +445,7 @@ const oobCustody = (hitAtMs: number | null = 350) =>
             : [{ token: PROBE_TOKEN, protocol: 'https', peer: 'external', receivedAtMs: hitAtMs }],
         watchUntilMs: 600,
       },
+      boundary: { kind: 'external_blind' },
     },
     premises: [],
   }) satisfies CausalProofRequest
@@ -445,7 +463,7 @@ function blindExec(observed = true) {
   // Each row is sealed with the host stamps its leaf span declares (QA-05f8bdf44 sealed-span binding).
   const ledger = ledgerOf([
     stamped(post('attacker', '/api/render', { template: LITERAL }), 100, 110),
-    stamped(post('attacker', '/api/render', { template: `slot(${FRAG_A},${FRAG_B})` }), 200, 210),
+    stamped(post('attacker', '/api/render', { template: `{{slot(${FRAG_A},${FRAG_B})}}` }), 200, 210),
   ])
   return {
     family: 'blind_exec',
@@ -528,7 +546,11 @@ function brokerCustody(r: Raw): Raw {
   return { ...r, wireAuthCustody: { kind: 'projected', custody } }
 }
 /** `prefix`, an anonymous vote denied, the owner tally, `DOSE` probe votes, the owner tally (1-based cited ids). */
-function authnDose(prefix: readonly Raw[], probeHeaders: Record<string, string>) {
+function authnDose(
+  prefix: readonly Raw[],
+  probeHeaders: Record<string, string>,
+  suffix: readonly Raw[] = [],
+) {
   const at = prefix.length + 1
   const raws = [
     ...prefix,
@@ -536,6 +558,7 @@ function authnDose(prefix: readonly Raw[], probeHeaders: Record<string, string>)
     tally(10),
     ...Array.from({ length: DOSE }, () => vote(probeHeaders, 200)),
     tally(10 + DOSE),
+    ...suffix,
   ]
   const effect = {
     kind: 'count_dose',
@@ -588,13 +611,20 @@ function jwtOauthBypass(ambient: boolean = false) {
   const headers = ambient
     ? plane('victim', { authorization: `Bearer ${FORGED}` })
     : plane(null, { authorization: `Bearer ${FORGED}` })
-  const d = authnDose([], headers)
+  // P2-2A6: the host's garbage bearer on the same vote, auth-denied (the invalid-credential control), recorded last.
+  const d = authnDose([], headers, [vote(plane(null, { authorization: 'Bearer kovo-invalid-jws' }), 401)])
   return {
     family: 'jwt_oauth_bypass',
     ledger: d.ledger,
     probe: d.probe,
     carrier: { kind: 'authorization_bearer' },
-    forgery: { kind: 'host_forged', technique: 'alg_confusion', token: FORGED },
+    forgery: {
+      kind: 'host_forged',
+      technique: 'alg_confusion',
+      token: FORGED,
+      custody: { kind: 'served_jws_digests', digests: [] },
+      invalidControl: id(d.ledger.length),
+    },
     control: d.control,
     effect: d.effect,
     premises: [],

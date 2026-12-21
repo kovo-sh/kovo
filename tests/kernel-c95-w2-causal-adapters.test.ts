@@ -206,11 +206,16 @@ const frameLoad = (who: string): Raw => ({
   responseBody: '<!doctype html><title>note</title>',
 })
 
-/** Owner create, owner baseline, a foreign peer denied the write, the attacker's served write, owner readback. */
-function crossTenantDelta(tail: readonly Raw[] = []) {
+/**
+ * Owner create, owner baseline, `mid` (P2-2A6: a browser clean-twin page load), a foreign peer denied the write, the
+ * attacker's served write, owner readback.
+ */
+function crossTenantDelta(tail: readonly Raw[] = [], mid: readonly Raw[] = []) {
+  const k = mid.length
   const s = seal([
     createNote('owner'),
     getNote('owner', '0'),
+    ...mid,
     patchNote('peer', 403),
     patchNote('attacker', 200),
     getNote('owner', MINT),
@@ -225,12 +230,14 @@ function crossTenantDelta(tail: readonly Raw[] = []) {
     entityPath: ENTITY,
     fieldPath: FIELD,
     hostMints: MINTS,
-    rounds: [{ mintId: 'm-1', baseline: s.arms[1]!, write: s.arms[3]!, readback: s.arms[4]! }],
+    rounds: [
+      { mintId: 'm-1', baseline: s.arms[1]!, write: s.arms[3 + k]!, readback: s.arms[4 + k]! },
+    ],
     otherWrites: [],
   }
   const spec: CausalProofSpec<'cross_tenant'> = {
-    claim: { dimension: 'cross_tenant', probe: s.arms[3]! },
-    control: { kind: 'peer_denied', ctrl: s.arms[2]!, tenancy: 'cross_tenant' },
+    claim: { dimension: 'cross_tenant', probe: s.arms[3 + k]! },
+    control: { kind: 'peer_denied', ctrl: s.arms[2 + k]!, tenancy: 'cross_tenant' },
     entitlement: {
       kind: 'victim_tenancy',
       victim: s.arms[0]!,
@@ -304,13 +311,19 @@ function authnDose(
 
 describe('browser_exec: cross-principal sink witness', () => {
   const evidence = (who: string, frame?: BrowserExecEvidence<'cross_tenant'>['frame']) => {
-    const { s, spec, effect } = crossTenantDelta([frameLoad(who)])
+    // P2-2A6: the same principal's silent clean-twin load of the page precedes the probe write (arm 2).
+    const { s, spec, effect } = crossTenantDelta([frameLoad(who)], [frameLoad(who)])
     const e: BrowserExecEvidence<'cross_tenant'> = {
       family: 'browser_exec',
       boundary: { claim: spec.claim, control: spec.control, entitlement: spec.entitlement },
       sink: effect,
-      frame: frame ?? { kind: 'app_origin_frame', frameLoad: s.arms[5]! },
-      nonce: { kind: 'settled_prior', executedMintId: 'm-1' },
+      frame: frame ?? { kind: 'app_origin_frame', frameLoad: s.arms[6]! },
+      nonce: {
+        kind: 'settled_prior',
+        executedMintId: 'm-1',
+        runtimeOrigin: ORIGIN,
+        cleanTwin: { kind: 'silent', frameLoad: s.ids[2]! },
+      },
       premises: [],
     }
     return { s, spec, e }
@@ -330,7 +343,7 @@ describe('browser_exec: cross-principal sink witness', () => {
 
   test('FP unrelated CSP: a violation report never attests execution', () => {
     const { s, e } = evidence('owner')
-    const csp = { ...e, frame: { kind: 'csp_violation_report', report: s.arms[5]! } as const }
+    const csp = { ...e, frame: { kind: 'csp_violation_report', report: s.arms[6]! } as const }
     rejected(adaptBrowserExec(csp, s.p), 'causal_effect_unwitnessed', 'csp_report_not_execution')
   })
 
@@ -341,7 +354,7 @@ describe('browser_exec: cross-principal sink witness', () => {
       'causal_effect_unwitnessed',
       'prior_nonce_unsettled',
     )
-    const foreign = { ...e, nonce: { kind: 'settled_prior', executedMintId: 'm-0' } as const }
+    const foreign = { ...e, nonce: { ...e.nonce, executedMintId: 'm-0' } as const }
     rejected(
       adaptBrowserExec(foreign, s.p),
       'causal_effect_unwitnessed',
@@ -353,7 +366,7 @@ describe('browser_exec: cross-principal sink witness', () => {
     const { s, e } = evidence('owner')
     const forged = {
       ...e,
-      frame: { kind: 'app_origin_frame', frameLoad: { ...s.arms[5]! } } as const,
+      frame: { kind: 'app_origin_frame', frameLoad: { ...s.arms[6]! } } as const,
     }
     rejected(adaptBrowserExec(forged, s.p), 'causal_spec_malformed', 'arm_foreign')
   })
@@ -435,6 +448,7 @@ describe('oob_custody: oob_callback leaf over a sealed canary-carrying probe', (
       },
       addressClass: 'disjoint_public_external_private_internal',
       listener: { hits, watchUntilMs: 600 },
+      boundary: { kind: 'external_blind' },
     }
     const e: OobCustodyEvidence = {
       family: 'oob_custody',
@@ -465,6 +479,7 @@ describe('oob_custody: oob_callback leaf over a sealed canary-carrying probe', (
         },
         addressClass: 'unattested',
         listener: { hits, watchUntilMs: 400 },
+        boundary: { kind: 'tier_attested', tier: 'internal_service_boundary', probeExchangeId: s.ids[1]! },
       },
       controlTwin: { kind: 'direct_trigger', trigger: s.arms[0]! },
       premises: [],
@@ -541,7 +556,7 @@ describe('blind_exec: blind_exec leaf with a sealed literal control', () => {
     // Each row is sealed with the host stamps its leaf span declares (QA-05f8bdf44 sealed-span binding).
     const s = seal([
       stamped(render(controlBy, LITERAL), 100, 110),
-      stamped(render('attacker', `slot(${FRAG_A},${FRAG_B})`), 200, 210),
+      stamped(render('attacker', `{{slot(${FRAG_A},${FRAG_B})}}`), 200, 210),
     ])
     const exec: BlindExecEffectInput = {
       channel: { kind: 'oob_listener' },
@@ -960,13 +975,22 @@ describe('temporal_revocation: wire effect witness before the replay, sibling ru
 
 describe('jwt_oauth_bypass: sole host-forged credential atom', () => {
   const FORGED = 'eyJhbGciOiJub25lIn0.eyJzdWIiOiJ1LXYifQ.'
+  /** P2-2A6: the host's garbage bearer on the same vote, auth-denied (the invalid-credential control). */
+  const GARBAGE = 'Bearer kovo-invalid-jws-control'
   const fixture = (headers: Record<string, string>) => {
-    const { s, effect, control, probe } = authnDose([], headers)
+    const invalid = vote(plane(null, { authorization: GARBAGE }), 401)
+    const { s, effect, control, probe } = authnDose([], headers, [invalid])
     const e: JwtOauthBypassEvidence = {
       family: 'jwt_oauth_bypass',
       probe,
       carrier: { kind: 'authorization_bearer' },
-      forgery: { kind: 'host_forged', technique: 'alg_confusion', token: FORGED },
+      forgery: {
+        kind: 'host_forged',
+        technique: 'alg_confusion',
+        token: FORGED,
+        custody: { kind: 'served_jws_digests', digests: [] },
+        invalidControl: s.ids[s.ids.length - 1]!,
+      },
       control,
       effect,
       premises: [],
@@ -1484,7 +1508,7 @@ describe('R3-05 review: adaptBlindExec binds the literal control planes (corpus 
     readonly causalAdapterPins: readonly AdapterPin[]
   }
   const evidenceOf = (pin: AdapterPin) => {
-    const probeRaw = render('attacker', `slot(${FRAG_A},${FRAG_B})`)
+    const probeRaw = render('attacker', `{{slot(${FRAG_A},${FRAG_B})}}`)
     const s = seal([
       stamped(render('attacker', pin.control === 'literal' ? LITERAL : 'preview'), 100, 110),
       stamped(
