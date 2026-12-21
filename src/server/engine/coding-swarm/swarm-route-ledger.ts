@@ -488,7 +488,11 @@ export class SwarmRouteLedger {
       if (this.settledOps.has(op)) continue
       const ok = [...entry.sightings.values()].filter(s => statusBucketOf(s.status) === '2xx')
       const strata2xx = [...new Set(ok.map(s => stratumOf(this.roster.get(s.persona), s.persona)))]
-      if (strata2xx.includes('anonymous') || strata2xx.length >= 2 || isLiveWriteFoothold(op, strata2xx))
+      if (
+        strata2xx.includes('anonymous') ||
+        strata2xx.length >= 2 ||
+        isLiveWriteFoothold(op, strata2xx)
+      )
         out.push({ op, strata2xx, sightings: ok.map(renderSighting) })
     }
     return out

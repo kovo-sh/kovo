@@ -40,9 +40,13 @@ import { primitiveOptions } from '../src/server/verify/coding-prove/prove-exchan
 
 describe('SDK recipes: preamble and kovo-run --help', () => {
   it('the session preamble names every recipe primitive in one compact line', () => {
-    const line = CODING_SWARM_PROOF_API_PREAMBLE.split('\n').findIndex(l => l.startsWith('- Recipes:'))
+    const line = CODING_SWARM_PROOF_API_PREAMBLE.split('\n').findIndex(l =>
+      l.startsWith('- Recipes:'),
+    )
     assert.ok(line >= 0, 'a Recipes bullet')
-    const recipe = CODING_SWARM_PROOF_API_PREAMBLE.split('\n').slice(line, line + 2).join('\n')
+    const recipe = CODING_SWARM_PROOF_API_PREAMBLE.split('\n')
+      .slice(line, line + 2)
+      .join('\n')
     for (const call of ['kovo.solveBaseline(', 'kovo.proveSlot(', 'kovo.chain()', 'kovo.hop('])
       assert.ok(recipe.includes(call), call)
   })
@@ -99,7 +103,10 @@ describe('persona roster lane tags', () => {
       'bob (tenant=t2, role=member)',
       'carol (tenant=t3, role=member) [prove-only]',
     ])
-    assert.equal(personaPromptLabel(persona('x'), 'explore-only'), 'x (tenant=t1, role=member) [explore-only]')
+    assert.equal(
+      personaPromptLabel(persona('x'), 'explore-only'),
+      'x (tenant=t1, role=member) [explore-only]',
+    )
   })
 })
 
@@ -108,7 +115,10 @@ describe('primitiveOptions: unknown option refusals list the allowed keys', () =
     assert.throws(
       () => primitiveOptions({ teardown: 1 }, 'diff', ['probe', 'afterEach', 'control'], 'usage'),
       (e: Error) => {
-        assert.match(e.message, /kovo\.diff: unknown option "teardown" \(allowed: afterEach, control, probe\)/)
+        assert.match(
+          e.message,
+          /kovo\.diff: unknown option "teardown" \(allowed: afterEach, control, probe\)/,
+        )
         return true
       },
     )
@@ -126,7 +136,12 @@ describe('single-stratum live write footholds rank at V_QED = 1', () => {
     { id: 'peer', authenticated: true, tenant: 't2', role: 'r-high' },
   ]
   let seq = 0
-  const ex = (persona: string, method: string, path: string, status: number): ExploreScriptExchange => ({
+  const ex = (
+    persona: string,
+    method: string,
+    path: string,
+    status: number,
+  ): ExploreScriptExchange => ({
     exchangeId: `e${(seq += 1)}`,
     persona,
     method,
@@ -183,14 +198,17 @@ describe('single-stratum live write footholds rank at V_QED = 1', () => {
       unprobedRouteFamilies: () => [],
       routes,
       routeCoverageFile: null,
-      proofProximity: r => proofProximityFactsOf(proofProximityRadar(r), emptyConfirmedBySeverity(), 0),
+      proofProximity: r =>
+        proofProximityFactsOf(proofProximityRadar(r), emptyConfirmedBySeverity(), 0),
     })
     assert.equal(surface?.slots, 'idle')
     if (surface?.slots !== 'idle') return
-    assert.deepEqual(
-      surface.unprovedLive2xxOps.map(u => u.op).sort(),
-      ['DELETE /api/docs/:id', 'PATCH /api/docs/:id', 'POST /api/docs/:id/share', 'PUT /api/notes/:id'],
-    )
+    assert.deepEqual(surface.unprovedLive2xxOps.map(u => u.op).sort(), [
+      'DELETE /api/docs/:id',
+      'PATCH /api/docs/:id',
+      'POST /api/docs/:id/share',
+      'PUT /api/notes/:id',
+    ])
     assert.match(surface.proofProximity.facts, /unescalated_footholds=4/)
     assert.equal(surface.proofProximity.topUcb?.vQed, 1)
   })

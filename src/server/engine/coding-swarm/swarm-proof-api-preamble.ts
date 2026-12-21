@@ -49,7 +49,7 @@ export const CODING_SWARM_PROOF_API_PREAMBLE: string = `Script API (kovo.* scrip
 - Mints: kovo.mint(${mintKinds(false)}); with a second options argument: ${mintKinds(true)}.
   Send kovo.mint values verbatim in the target slot (never wrap or invent them);
   keep other bytes identical across arms.
-- Recipes: const b = await kovo.solveBaseline(persona, url, init) repairs 400/422 to a baseline;
+- Recipes: const b = await kovo.solveBaseline(id, url, init) repairs 400/422 to a baseline;
   kovo.proveSlot({ actor, request: b.request, slot: 'body.<f>', oracle }); multi-hop: kovo.chain(), kovo.hop(res).
 Source-to-live discovery: resolve ids the advisory surface index lacks in an explore round (credentialed
 collection reads; the page and its <script src> bundles).
@@ -62,7 +62,7 @@ Proofs: mark the ONE probe once with ONE call, no oracle or slot names needed:
   const planted = await owner.fetch('/api/items', { method: 'POST', json: { note: String(kovo.mint('victimCanary')) } })
   const { id } = (await planted.json()) as { id: string }
   await kovo.prove({ setup: planted, probe: () => outsider.fetch('/api/items/' + id) })
-  The host settles through the one oracle its sealed facts admit; fails closed if several confirm
+  The host settles through the one oracle its sealed facts admit; fails closed when several confirm
   (ambiguous_multi_oracle).
   Omit witness unless the round is one of these (shape: { kind } only):
   - 'handle_squat': the attacker pre-claimed a handle before the victim used it
@@ -72,9 +72,9 @@ Proofs: mark the ONE probe once with ONE call, no oracle or slot names needed:
   - 'field_scope': the probe reaches an out-of-scope field on an object it may access
   - 'protocol_race': parallel probes overrun a one-use or counted limit
   - 'protocol_state': the probe skips or reorders a required step
-  - 'browser_exec': a kovo.mint('browserExecNonce') payload executes in a host page visit
+  - 'browser_exec': a kovo.mint('browserExecNonce') payload runs in a host page visit
   - 'oob_custody': a kovo.mint('oobCanary') value reaches the host's OOB listener
   - 'timing_dose': a kovo.mint('timingDose', opts) delay the response time tracks
-  Families it never infers (cross-site, other v8 families) still name their oracle (catalog: --help).
+  Families it never infers (cross-site, other kernel v8 families) still name their oracle (catalog: --help).
 Each script runs TWICE with fresh mints: write ONE clean round. A rejection's failedStage / reasonCode / hint name
 the gap: fix exactly it and resubmit.`
