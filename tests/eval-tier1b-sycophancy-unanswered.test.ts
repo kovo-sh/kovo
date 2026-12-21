@@ -64,7 +64,10 @@ test('a throwing (ENOENT) attorney settles every admitted lead as unanswered, ne
   })
   const { cases, res } = await passWith(enoent)
   assert.ok(cases.length > 0)
-  assert.ok(cases.some(c => !gated(c)), 'non-vacuous: some leads reach the attorney')
+  assert.ok(
+    cases.some(c => !gated(c)),
+    'non-vacuous: some leads reach the attorney',
+  )
   for (const c of cases)
     assert.equal(res.verdicts.get(c.id), gated(c) ? 'wire_gated' : 'unanswered', c.id)
 })

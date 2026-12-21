@@ -78,7 +78,10 @@ function readGate(snapshot: KernelInputSnapshotV1, probe: KisFact): Tier2WireGat
   const canaries = counterpartyCanariesOf(snapshot, probe)
   if (canaries.length > 0) {
     if (carriesBrokerCutMark(probe.responseHeaders))
-      return refuse('wire_read_lacks_counterparty_data', 'probe response carries the broker cut mark')
+      return refuse(
+        'wire_read_lacks_counterparty_data',
+        'probe response carries the broker cut mark',
+      )
     const raw =
       (typeof probe.responseBody === 'string' ? probe.responseBody : '') +
       (probe.responseJson !== undefined ? JSON.stringify(probe.responseJson) : '')
@@ -121,15 +124,20 @@ function controlGate(snapshot: KernelInputSnapshotV1, probe: KisFact): Tier2Wire
   ]
   for (const id of ids) {
     const ctrl = snapshot.facts.find(f => f.exchangeId === id)
-    if (!ctrl)
-      return refuse('control_operation_mismatch', `control ${id} is not a recorded fact`)
+    if (!ctrl) return refuse('control_operation_mismatch', `control ${id} is not a recorded fact`)
     // Only the privileged control is checked on every fact; anonymous RBAC controls probe a different principal axis.
     if (ctrl.isAnonymous === true && id !== claims.privilegedControl) continue
     if (ctrl.origin !== probe.origin)
-      return refuse('control_operation_mismatch', `control origin ${ctrl.origin} != probe origin ${probe.origin}`)
+      return refuse(
+        'control_operation_mismatch',
+        `control origin ${ctrl.origin} != probe origin ${probe.origin}`,
+      )
     const ctrlOp = operationOf(ctrl, snapshot.opId)
     if (!(leadOperationKeyCovers(probeOp, ctrlOp) || leadOperationKeyCovers(ctrlOp, probeOp)))
-      return refuse('control_operation_mismatch', `control ${ctrlOp} is not the probe operation ${probeOp}`)
+      return refuse(
+        'control_operation_mismatch',
+        `control ${ctrlOp} is not the probe operation ${probeOp}`,
+      )
   }
   return PASS
 }
@@ -138,7 +146,10 @@ function controlGate(snapshot: KernelInputSnapshotV1, probe: KisFact): Tier2Wire
 export function checkTier2WireGate(snapshot: KernelInputSnapshotV1): Tier2WireGateResult {
   const probe = snapshot.facts.find(f => f.exchangeId === snapshot.claims.probe)
   if (!probe)
-    return refuse('wire_read_lacks_counterparty_data', `probe ${snapshot.claims.probe} is not a recorded fact`)
+    return refuse(
+      'wire_read_lacks_counterparty_data',
+      `probe ${snapshot.claims.probe} is not a recorded fact`,
+    )
   const read = readGate(snapshot, probe)
   return read.ok ? controlGate(snapshot, probe) : read
 }

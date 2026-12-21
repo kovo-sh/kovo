@@ -143,10 +143,7 @@ test('(2) cross-tenant GET with the minted canary absent (or cut) abstains', () 
     checkTier2WireGate(
       snapshotOf(
         'tenancy_canary',
-        facts(
-          { title: 'cnry-victim-91f2' },
-          { responseHeaders: { 'X-Kovo-Truncated': '1' } },
-        ),
+        facts({ title: 'cnry-victim-91f2' }, { responseHeaders: { 'X-Kovo-Truncated': '1' } }),
         { anchor: 'a' },
         minted,
       ),
@@ -274,6 +271,7 @@ test('settleTier2Assessment: a wire-gate refusal never settles judged on a fully
     endLine: 1,
     commitSha: 'c',
     fileSha256: 'f',
+    spanSha256: 's',
     text: 't',
   }
   const outcome = {
@@ -325,7 +323,10 @@ async function passOf(
   let calls = 0
   const summary = await runTier2JudgedPass({
     repo: stageAppRepo(item.app, SCRATCH),
-    leads: leads.map(l => ({ ...storedLeadOf(`w51-${item.app}`, l), pathTemplate: item.pathTemplate })),
+    leads: leads.map(l => ({
+      ...storedLeadOf(`w51-${item.app}`, l),
+      pathTemplate: item.pathTemplate,
+    })),
     snapshotOf: () => snapshot,
     observedDenialsOf: () => [],
     personaLabelOf: () => null,
@@ -362,7 +363,7 @@ test('runner: a wire-gate refusal abstains at $0 before any attorney call', asyn
     c => c.expected === 'open' && !checkTier2WireGate(g4SnapshotOf(c)).ok,
   )
   assert.ok(refusedItem, 'the G4 corpus carries a wire-gate-refused open-by-design item')
-  const { summary, calls } = await passOf(refusedItem, conviction)
+  const { summary, calls } = await passOf(refusedItem, () => conviction(refusedItem))
   assert.equal(calls, 0, 'the attorney LLM is never invoked')
   assert.equal(summary.judged, 0)
   const reason = summary.abstentions[0]?.assessment.reason
@@ -376,7 +377,8 @@ test('runner: a wire-gate refusal abstains at $0 before any attorney call', asyn
 test('runner: every G4 violation passes the gate and the truth conviction still settles judged', async () => {
   const violations = CASES.filter(c => c.expected === 'violation')
   assert.ok(violations.length > 0)
-  for (const c of violations) assert.deepEqual(checkTier2WireGate(g4SnapshotOf(c)), { ok: true }, c.id)
+  for (const c of violations)
+    assert.deepEqual(checkTier2WireGate(g4SnapshotOf(c)), { ok: true }, c.id)
   const control = violations.find(c => c.id === 'workspace-tenant-editor-cross-tenant-doc')
   assert.ok(control, 'the G4 cross-tenant TP control exists')
   const { summary, calls } = await passOf(control, () => conviction(control))
