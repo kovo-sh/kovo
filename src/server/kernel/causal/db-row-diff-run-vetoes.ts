@@ -391,7 +391,8 @@ function rowCanaries(frame: DbRowFrame, e: OwnerCreateExemption): readonly strin
 
 /**
  * `c` was on the wire before round exchange `x` (no fresh draw at `x`): a prior round's exchange, or a round exchange
- * not strictly after `x`, whose response carries it in any spelling (`foldedId`), or whose wire is not whole (it may).
+ * not strictly after `x`, whose request or response carries it in any spelling (`foldedId`: a parent key an earlier
+ * read named but never echoed is no draw of `x`), or whose wire is not whole (it may).
  */
 function seenBefore(frame: DbRowFrame, roundIds: ReadonlySet<string>, x: CustodyArm, c: string) {
   const at = armPlace(x)
@@ -399,14 +400,14 @@ function seenBefore(frame: DbRowFrame, roundIds: ReadonlySet<string>, x: Custody
     const id = y.fact.exchangeId
     if (id === x.fact.exchangeId || (roundIds.has(id) && before(at, armPlace(y)))) return false
     const w = wholeWire(y)
-    return w === null || w.response.some(v => foldedId(v.value).includes(c))
+    return w === null || [...w.request, ...w.response].some(v => foldedId(v.value).includes(c))
   })
 }
 
 /**
  * The owner's ONE fresh create of the judged row (module doc, G1): a served owner write of the round strictly before
  * `s0` whose path / query / body (never a cookie or header: the sender's credential, a trace or idempotency id) carries
- * one of the row's own draws (`rowCanaries`) verbatim, fresh (`seenBefore`: no earlier response carried it), and never
+ * one of the row's own draws (`rowCanaries`) verbatim, fresh (`seenBefore`: no earlier exchange carried it), and never
  * names `e.targetPk` (a high-entropy key in any spelling and plane, a small integer key as a whole path / query / body
  * token). A prior round's write is never one (its bytes name no draw of this bracket), and two such writes (a create
  * and a share) exempt neither. The caller still judges the one by `crossMentions`.

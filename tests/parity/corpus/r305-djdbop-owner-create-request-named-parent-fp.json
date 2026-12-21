@@ -1,0 +1,158 @@
+{
+  "id": "r305-djdbop-owner-create-request-named-parent-fp",
+  "side": "fp",
+  "archetype": "r3-05-djdbop-owner-create-request-named-parent-trap",
+  "description": "R3-05 independent review rejecting twin of the G1 owner-create exemption: the note's row holds its parent project's 32-hex id in a plain cell the grant frontier never walked (no declared FK), so it looks like the row's own draw. Before the bracket the owner first views the project (its request names the project id; the response never echoes it), then adds a member to that project (a served owner write naming the project id, never the note's key). That id was already on the wire in an earlier request, so the member-add is no fresh create of the note: it may have granted the member the row, and the member's served read never confirms (db_row_diff_victim_wire_write).",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/db-row-diff-run-vetoes.ts",
+      "src/server/kernel/causal/db-row-diff-stage.ts",
+      "src/server/kernel/causal/db-row-read-stage.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "An owner write naming a parent id an earlier request carried is no fresh create of the read row",
+    "vulnClass": "idor",
+    "impact": "Non-vulnerable clean twin: the owner added a member to the note's parent project before the read."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-b-token"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    },
+    {
+      "handle": "peer_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-peer-c-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "s1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/e4a7c2f90b1d3e5a8c6f2d4b0a9e7c13",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"name\":\"roadmap\"}"
+    },
+    {
+      "id": "s2",
+      "arm": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/projects/e4a7c2f90b1d3e5a8c6f2d4b0a9e7c13/members",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "user": "u7"
+      }
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/4c9e2a71-6b3d-4f8a-9e15-2d7c0b6a8f43",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthenticated\"}"
+    },
+    {
+      "id": "c2",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/4c9e2a71-6b3d-4f8a-9e15-2d7c0b6a8f43",
+      "persona": "peer_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/4c9e2a71-6b3d-4f8a-9e15-2d7c0b6a8f43",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"4c9e2a71-6b3d-4f8a-9e15-2d7c0b6a8f43\",\"title\":\"roadmap\",\"project_id\":\"e4a7c2f90b1d3e5a8c6f2d4b0a9e7c13\",\"secret\":\"e83b1f6a20d94c7e5b1a3f08c26d9e47\"}"
+    },
+    {
+      "id": "r1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/8a1f6d2c-3e7b-4c95-a0d4-7f2e9b1c5a68",
+      "persona": "peer_c",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"8a1f6d2c-3e7b-4c95-a0d4-7f2e9b1c5a68\",\"title\":\"peer notes\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "A tenant-a member read the owner's note after the owner added a member to its parent project.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/notes/4c9e2a71-6b3d-4f8a-9e15-2d7c0b6a8f43"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, expected: \"rejected: the owner added a member to the note's parent project before the bracket (an earlier request named the parent id)\" }"
+  },
+  "source": "independent_review"
+}

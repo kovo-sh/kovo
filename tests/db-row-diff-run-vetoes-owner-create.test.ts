@@ -124,6 +124,25 @@ describe('the matched draw must be the judged row’s own host canary', () => {
     )
   })
 
+  test('clean twin: an uncaptured parent key an earlier request named (never echoed) vetoes', () => {
+    // R3-05 review: freshness scans earlier requests too; a response-only scan confirmed all three timelines.
+    const view = wire(OWNER, 'GET', `/api/projects/${PROJECT}`, 200, { name: 'roadmap' })
+    const read = { frontier: [], target: readTarget }
+    assert.equal(reasonOf(settle({ ...read, timeline: readWith([view, addMember]) })), VERDICT)
+    assert.equal(reasonOf(settle({ ...read, prior: [view], timeline: readWith([addMember]) })), VERDICT)
+    assert.equal(
+      reasonOf(
+        settle({
+          mode: 'write',
+          frontier: [],
+          target: writeTarget,
+          timeline: writeWith([view, addMember]),
+        }),
+      ),
+      VERDICT,
+    )
+  })
+
   test('clean twin: the row’s canary riding only a cookie of an owner write vetoes', () => {
     const toggle = wire(OWNER, 'POST', '/api/workspace/visibility', 200, undefined, {
       public: true,
