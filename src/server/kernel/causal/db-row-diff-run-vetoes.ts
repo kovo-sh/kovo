@@ -15,9 +15,10 @@
  *    byte-exact replay of the probe or `peerOwn` passes; a served write that may grant (by a party, a `tenantless`
  *    sender, or a stranger not ranked below / equal to the actor) vetoes; so does any exchange whose wire mentions
  *    another party's id, handle or mailbox (`crossMentions`: a share link, an invite). G1: the owner's ONE fresh create
- *    of the judged row (`ownerCreates`) is no grant: a served owner write strictly before `s0` whose whole request
- *    carries a >= 127-bit host canary (the round's: the read canary or a target-row canary; a prior round's: any) and
- *    never the row's key, the round's only such owner write, still judged by `crossMentions` (it names no other party).
+ *    of the judged row (`ownerCreates`) is no grant: a served owner write of the round strictly before `s0` whose path /
+ *    query / body carries the row's own fresh host draw (`rowCanaries`: the ONE cell of the frontier-walked first read
+ *    holding it is the row's, never a key) and never the row's key, the round's only such owner write, still judged by
+ *    `crossMentions` (it names no other party); a prior round's owner write never is.
  * `actorReadsRow` scans the whole run for the actor already reaching the row (the sealer's prior-grant premise).
  */
 import type {
@@ -61,7 +62,7 @@ import type {
   DbRowDiffStageInput,
   PeerDischarge,
 } from './db-row-diff-types.ts'
-import { canaryTokensOf, carriesToken, uniformCanaryBits } from './db-row-ownership.ts'
+import { carriesToken, uniformCanaryBits } from './db-row-ownership.ts'
 import {
   keyedCellValues,
   type ProbeAddressSlot,
@@ -351,8 +352,9 @@ function mayGrant(s: Sender, x: CustodyArm, probe: CustodyArm): boolean {
 }
 
 /**
- * The judged row's host canaries an owner's fresh create of it carries: `targetCanaries` are the >= 127-bit draws the
- * bracket's first read holds in the row's own cells (a read bracket adds its located canary); `targetPk` its key.
+ * The judged row's candidate host canaries and key for the owner's fresh create of it: `targetCanaries` are the
+ * >= 127-bit draws the bracket's first read holds in the row's own cells (a read bracket adds its located canary), each
+ * credited only as the row's own draw (`rowCanaries`); `targetPk` the row's key.
  */
 export interface OwnerCreateExemption {
   readonly targetCanaries: readonly string[]
@@ -360,11 +362,55 @@ export interface OwnerCreateExemption {
 }
 
 /**
- * The owner's fresh creates of the judged row (module doc, G1): a served owner write strictly before `s0` (or on a
- * prior round's counter) whose whole request carries a host canary (the round's own exchange: one of
- * `e.targetCanaries` verbatim; a prior round's: any >= 127-bit draw) and never names `e.targetPk` (a high-entropy key
- * in any spelling, a small integer key as a whole path / query / body token). The round contributes at most ONE: two
- * such writes (a create and a share) exempt neither. The caller still judges each by `crossMentions`.
+ * The candidates that are the judged row's own host draw in the bracket's first read (G1): a >= 127-bit draw sitting in
+ * exactly ONE cell of the whole read (rows and grant frontier), a cell of the present judged row, and inside no row's
+ * or frontier row's key. A read that never walked the frontier credits none: only the walked ancestor chain shows a
+ * parent key spelled in a cell (an FK) to be another object's id, never the row's draw.
+ */
+function rowCanaries(frame: DbRowFrame, e: OwnerCreateExemption): readonly string[] {
+  const capture = frame.first.capture
+  if (capture.kind !== 'complete' || capture.links === undefined) return []
+  const all = [...capture.rows, ...capture.links]
+  return [...new Set(e.targetCanaries)].filter(c => {
+    if (uniformCanaryBits(c) === null || all.some(r => foldedId(r.pk).includes(c))) return false
+    const hits = all.flatMap(r =>
+      r.cells.flatMap(({ value: v }) =>
+        v.kind === 'text' && foldedId(v.spelling).includes(c) ? [r] : [],
+      ),
+    )
+    const [hit] = hits
+    return (
+      hits.length === 1 &&
+      hit!.presence === 'present' &&
+      capture.rows.includes(hit!) &&
+      hit!.table === frame.targetTable &&
+      hit!.pk === e.targetPk
+    )
+  })
+}
+
+/**
+ * `c` was on the wire before round exchange `x` (no fresh draw at `x`): a prior round's exchange, or a round exchange
+ * not strictly after `x`, whose request or response carries it in any spelling (`foldedId`: a parent key an earlier
+ * read named but never echoed is no draw of `x`), or whose wire is not whole (it may).
+ */
+function seenBefore(frame: DbRowFrame, roundIds: ReadonlySet<string>, x: CustodyArm, c: string) {
+  const at = armPlace(x)
+  return frame.run.some(y => {
+    const id = y.fact.exchangeId
+    if (id === x.fact.exchangeId || (roundIds.has(id) && before(at, armPlace(y)))) return false
+    const w = wholeWire(y)
+    return w === null || [...w.request, ...w.response].some(v => foldedId(v.value).includes(c))
+  })
+}
+
+/**
+ * The owner's ONE fresh create of the judged row (module doc, G1): a served owner write of the round strictly before
+ * `s0` whose path / query / body (never a cookie or header: the sender's credential, a trace or idempotency id) carries
+ * one of the row's own draws (`rowCanaries`) verbatim, fresh (`seenBefore`: no earlier exchange carried it), and never
+ * names `e.targetPk` (a high-entropy key in any spelling and plane, a small integer key as a whole path / query / body
+ * token). A prior round's write is never one (its bytes name no draw of this bracket), and two such writes (a create
+ * and a share) exempt neither. The caller still judges the one by `crossMentions`.
  */
 function ownerCreates(
   frame: DbRowFrame,
@@ -374,29 +420,24 @@ function ownerCreates(
   e: OwnerCreateExemption,
 ): ReadonlySet<string> {
   const { p } = frame
-  const canaries = e.targetCanaries.filter(c => uniformCanaryBits(c) !== null)
+  const canaries = rowCanaries(frame, e)
   const high = isValidBaselineObjectId(e.targetPk)
-  const [round, prior]: [string[], string[]] = [[], []]
-  for (const x of frame.run) {
+  const found: string[] = []
+  for (const x of canaries.length === 0 ? [] : frame.run) {
     const id = x.fact.exchangeId
-    if (judged.has(id) || !poisons(p, x) || isCleanClientRejection(p, x)) continue
+    if (!roundIds.has(id) || judged.has(id) || !poisons(p, x) || isCleanClientRejection(p, x))
+      continue
     const s = senderOf(x, parties)
     if (s.kind !== 'party' || s.party.role !== 'owner') continue
-    const inRound = roundIds.has(id)
-    if (inRound && !before(armPlace(x), frame.places.s0)) continue
+    if (!before(armPlace(x), frame.places.s0)) continue
     const w = wholeWire(x)
     if (w === null) continue
-    const sent = w.request.map(v => v.value)
-    const minted = inRound
-      ? canaries.some(c => sent.some(v => v.includes(c)))
-      : sent.some(v => canaryTokensOf(v).length !== 0)
-    const addressed = w.request.filter(
-      v => high || (v.plane !== 'request_header' && v.plane !== 'cookie'),
-    )
-    if (!minted || addressed.some(v => carriesToken(v.value, e.targetPk))) continue
-    ;(inRound ? round : prior).push(id)
+    const content = w.request.filter(v => v.plane !== 'request_header' && v.plane !== 'cookie')
+    if ((high ? w.request : content).some(v => carriesToken(v.value, e.targetPk))) continue
+    const carried = canaries.filter(c => content.some(v => v.value.includes(c)))
+    if (carried.some(c => !seenBefore(frame, roundIds, x, c))) found.push(id)
   }
-  return new Set([...prior, ...(round.length === 1 ? round : [])])
+  return new Set(found.length === 1 ? found : [])
 }
 
 /**

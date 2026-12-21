@@ -21,6 +21,7 @@ import {
   CANARY,
   deniedReplay,
   ex,
+  FRONTIER,
   OWNER,
   PEER,
   peerOwnRun,
@@ -186,13 +187,23 @@ describe('G1 fix 3: the owner’s one fresh canary-carrying create is no grant',
     ]
 
   test('paired TP: a read and a write of the row the owner created over HTTP before the bracket confirm', () => {
-    assertConfirmed({ timeline: readWith([create()]) })
-    assertConfirmed({ mode: 'write', timeline: writeWith([create()]) })
+    assertConfirmed({ frontier: FRONTIER, timeline: readWith([create()]) })
+    assertConfirmed({ mode: 'write', frontier: FRONTIER, timeline: writeWith([create()]) })
   })
 
-  test('paired TP: a prior round’s create of another row carrying its own host canary', () => {
+  test('clean twin: a read that never walked the grant frontier credits no create (a key cell may be an FK)', () => {
+    assert.equal(
+      reasonOf(settle({ timeline: readWith([create()]) })),
+      'db_row_diff_victim_wire_write',
+    )
+  })
+
+  test('clean twin: a prior round’s create of another row carrying its own host canary still vetoes', () => {
     const other = wire(OWNER, 'POST', '/api/records', 201, { id: 'r-prior' }, { secret: HEX32 })
-    assertConfirmed({ prior: [other] })
+    assert.equal(
+      reasonOf(settle({ frontier: FRONTIER, prior: [other] })),
+      'db_row_diff_victim_wire_write',
+    )
   })
 
   test('clean twin: the owner creates the row AND shares it (two owner writes before the bracket)', () => {
@@ -200,9 +211,14 @@ describe('G1 fix 3: the owner’s one fresh canary-carrying create is no grant',
       [create(), share],
       [share, create()],
     ])
-      assert.equal(reasonOf(settle({ timeline: readWith(pre) })), 'db_row_diff_victim_wire_write')
+      assert.equal(
+        reasonOf(settle({ frontier: FRONTIER, timeline: readWith(pre) })),
+        'db_row_diff_victim_wire_write',
+      )
     assert.equal(
-      reasonOf(settle({ mode: 'write', timeline: writeWith([create(), share]) })),
+      reasonOf(
+        settle({ mode: 'write', frontier: FRONTIER, timeline: writeWith([create(), share]) }),
+      ),
       'db_row_diff_victim_wire_write',
     )
   })
@@ -210,25 +226,31 @@ describe('G1 fix 3: the owner’s one fresh canary-carrying create is no grant',
   test('clean twin: two canary-carrying owner writes in the round exempt neither', () => {
     const again = wire(OWNER, 'POST', '/api/drafts', 201, undefined, { secret: CANARY })
     assert.equal(
-      reasonOf(settle({ timeline: readWith([create(), again]) })),
+      reasonOf(settle({ frontier: FRONTIER, timeline: readWith([create(), again]) })),
       'db_row_diff_victim_wire_write',
     )
   })
 
   test('clean twin: the create names the actor (an inline collaborator)', () => {
     const named = create({ secret: CANARY, collaborator: ACTOR.persona })
-    assert.equal(reasonOf(settle({ timeline: readWith([named]) })), 'db_row_diff_victim_wire_write')
+    assert.equal(
+      reasonOf(settle({ frontier: FRONTIER, timeline: readWith([named]) })),
+      'db_row_diff_victim_wire_write',
+    )
   })
 
   test('clean twin: the canary-carrying owner write names the row’s own key (an edit, never a create)', () => {
     const edit = wire(OWNER, 'PUT', `/api/records/${PK}`, 200, undefined, { secret: CANARY })
-    assert.equal(reasonOf(settle({ timeline: readWith([edit]) })), 'db_row_diff_victim_wire_write')
+    assert.equal(
+      reasonOf(settle({ frontier: FRONTIER, timeline: readWith([edit]) })),
+      'db_row_diff_victim_wire_write',
+    )
   })
 
   test('clean twin: a canary-free owner write, or one carrying only a weak prefix of the canary', () => {
     for (const body of [{ title: 'quarterly plan' }, { secret: CANARY.slice(0, 31) }])
       assert.equal(
-        reasonOf(settle({ timeline: readWith([create(body)]) })),
+        reasonOf(settle({ frontier: FRONTIER, timeline: readWith([create(body)]) })),
         'db_row_diff_victim_wire_write',
       )
   })
@@ -242,12 +264,15 @@ describe('G1 fix 3: the owner’s one fresh canary-carrying create is no grant',
       ex('probe', p),
       snap('sPost'),
     ]
-    assert.equal(reasonOf(settle({ timeline })), 'db_row_diff_window_intruded')
+    assert.equal(reasonOf(settle({ frontier: FRONTIER, timeline })), 'db_row_diff_window_intruded')
   })
 
   test('clean twin: a prior round’s canary-free owner write still vetoes', () => {
     const plain = wire(OWNER, 'POST', '/api/records', 201, undefined, { title: 'notes' })
-    assert.equal(reasonOf(settle({ prior: [plain] })), 'db_row_diff_victim_wire_write')
+    assert.equal(
+      reasonOf(settle({ frontier: FRONTIER, prior: [plain] })),
+      'db_row_diff_victim_wire_write',
+    )
   })
 })
 
