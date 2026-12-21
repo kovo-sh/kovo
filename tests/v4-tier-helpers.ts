@@ -300,6 +300,8 @@ interface ApprovedRunPersonaBase {
   /** Persisted on the persona row: tenant-aware witness planning keys victim/attacker tenancy off it. */
   tenantRef?: string
   privilege?: PersonaPrivilege
+  /** Declared principal of a static `cookie` persona (vault `.principal` sidecar; non-secret identity metadata). */
+  principalIdentifier?: string
 }
 
 /** Persona seeded by {@link setupApprovedRun}: static credential, or a vault `login` persona with its `loginConfig`. */
@@ -359,6 +361,7 @@ export async function setupApprovedRun(
         ...(p.tenantRef ? { tenantRef: p.tenantRef } : {}),
         ...(p.privilege ? { privilege: p.privilege } : {}),
         ...(p.authKind === 'login' ? { loginConfig: p.loginConfig } : {}),
+        ...(p.principalIdentifier ? { principalIdentifier: p.principalIdentifier } : {}),
         secret: p.secret,
         canaryMarkers: p.canaryMarkers ?? [],
       }, p.extraHeaders, undefined, p.plantedRows ?? [])
@@ -377,6 +380,7 @@ export async function setupApprovedRun(
         canaryMarkers: p.canaryMarkers ?? [],
         ...(p.plantedRows?.length ? { plantedRows: [...p.plantedRows] } : {}),
         ...(p.extraHeaders ? { extraHeaders: { ...p.extraHeaders } } : {}),
+        ...(p.principalIdentifier ? { principalIdentifier: p.principalIdentifier } : {}),
       })
     }
     const createdRun = storage.createRun({
