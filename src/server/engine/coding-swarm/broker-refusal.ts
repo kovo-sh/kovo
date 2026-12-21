@@ -18,6 +18,8 @@ export type SeamBrokerRefusalCode = (typeof SEAM_BROKER_REFUSAL_CODES)[number]
 import { BrokerDenied } from '../../boundary/transport/broker-types.ts'
 import { isOwnPrincipalMutationRefusal } from '../../boundary/transport/persona-self-principal.ts'
 import { CrossTenantSelfGrantBlocked } from '../../verify/cross-tenant-self-grant-guard.ts'
+import { normalizeRouteShape } from '../../core/coverage/obligation-priority.ts'
+import type { RuntimeRoundCaller } from '../../core/ports/kovo-scan-runtime-http.ts'
 
 /**
  * The refusal's operator/agent-facing detail: an explicit detail wins; otherwise a host guard refusal whose own
@@ -81,4 +83,21 @@ export function readBrokerRefusalCode(err: unknown): SeamBrokerRefusalCode | nul
   const { ok, error } = err as { ok?: unknown; error?: unknown }
   if (ok !== false) return null
   return SEAM_BROKER_REFUSAL_CODES.find(code => code === error) ?? null
+}
+
+/**
+ * RECALL-UNLOCK S1: hand a swarm worker's shared-explore destructive write refusal (`shared_recon_destructive_refused`,
+ * read structurally off the refusal's own `reasonCode`) to the worker's `refusedWrites` sink as the raw method and
+ * normalized route shape, so the board carries an open obligation instead of the refusal dying in the script.
+ * Every other refusal and caller records nothing.
+ */
+export function recordSharedReconRefusal(
+  refusal: SeamBrokerRefusal,
+  caller: RuntimeRoundCaller | undefined,
+  method: string,
+  pathname: string,
+): void {
+  if (refusal.reasonCode !== 'shared_recon_destructive_refused' || caller?.kind !== 'swarm_worker')
+    return
+  caller.refusedWrites.refusedWrite(method, normalizeRouteShape(pathname))
 }

@@ -49,3 +49,46 @@ export function unsentWriteSiblingsOf(
   const shapes = new Set(writeSiblingShapesOf(readTemplate))
   return unprobedRoutes.filter(op => isStateChangingOp(op) && shapes.has(opShapeOf(op)))
 }
+
+/** One wire-observed `GET` id route with no state-changing method sent on its shape (a `RouteStrataGap` row). */
+export interface ObservedReadOnlyIdRouteGap {
+  readonly kind: 'observed_read_only_id_route'
+  readonly op: string
+}
+
+/** The structural view of one route ledger entry this join reads (method, template, per-sighting status). */
+interface ObservedRouteEntry {
+  readonly method: string
+  readonly pathTemplate: string
+  readonly sightings: ReadonlyMap<string, { readonly status: number }>
+}
+
+/**
+ * RECALL-UNLOCK S1: the spec-less write-sibling fact (`observed_read_only_id_routes`). With no discovered write route
+ * (no spec / wire-index write), the method-exact join above is vacuous, so the raw wire fact is every live-`2xx` `GET` on
+ * an object-id shape (`{id}` segment, the canonical route normalizer's fold) on which no explore round nor prove sent
+ * any state-changing method: one row per shape, ledger order. Raw method + status + shape only, never a gate.
+ */
+export function observedReadOnlyIdRoutesOf(
+  routes: Iterable<ObservedRouteEntry>,
+  provedOps: Iterable<string>,
+): ObservedReadOnlyIdRouteGap[] {
+  const entries = [...routes]
+  const written = new Set([
+    ...entries
+      .filter(e => isStateChangingMethod(e.method))
+      .map(e => normalizeRouteShape(e.pathTemplate)),
+    ...[...provedOps].filter(isStateChangingOp).map(opShapeOf),
+  ])
+  const seen = new Set<string>()
+  const out: ObservedReadOnlyIdRouteGap[] = []
+  for (const e of entries) {
+    const shape = normalizeRouteShape(e.pathTemplate)
+    if (e.method !== 'GET' || seen.has(shape) || written.has(shape)) continue
+    if (!shape.split('/').includes('{id}')) continue
+    if (![...e.sightings.values()].some(s => s.status >= 200 && s.status < 300)) continue
+    seen.add(shape)
+    out.push({ kind: 'observed_read_only_id_route', op: `GET ${e.pathTemplate}` })
+  }
+  return out
+}

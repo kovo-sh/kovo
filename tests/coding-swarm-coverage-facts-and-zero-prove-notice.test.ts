@@ -130,6 +130,7 @@ describe('Root untouched-surface raw facts', () => {
         unprovedLive2xxOps: [],
         unprobedWriteRoutes: [],
         noWriteSiblingOps: [],
+        observedReadOnlyIdRoutes: [],
         unprobedRouteFamilies: ['/api/orders'],
         unprobedRouteCount: 0,
         routeCoverageFile: null,

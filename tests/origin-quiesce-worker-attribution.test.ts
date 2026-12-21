@@ -53,11 +53,13 @@ const SESSION = 'asg-session'
 const cast = <T>(value: object): T => value as unknown as T
 const LIVE = new AbortController().signal
 const SHARED = { kind: 'shared_fallback', reason: 'no_tenant_pair' } as const
+const NO_REFUSED_WRITES = { refusedWrite: () => {} }
 const worker = (workerId: string): RuntimeRoundCaller => ({
   kind: 'swarm_worker',
   workerId,
   signal: LIVE,
   lane: SHARED,
+  refusedWrites: NO_REFUSED_WRITES,
 })
 
 const grant: Grant = {
@@ -156,8 +158,8 @@ describe('C93 M1 per-worker assignment identity', () => {
       },
     })
     const [a, b] = [
-      withWorkerIdentity(rt, 'w-1', LIVE, SHARED),
-      withWorkerIdentity(rt, 'w-2', LIVE, SHARED),
+      withWorkerIdentity(rt, 'w-1', LIVE, SHARED, NO_REFUSED_WRITES),
+      withWorkerIdentity(rt, 'w-2', LIVE, SHARED, NO_REFUSED_WRITES),
     ]
     await Promise.all([
       a.broker.send('anonymous', { method: 'GET', url: `${ORIGIN}/` }),

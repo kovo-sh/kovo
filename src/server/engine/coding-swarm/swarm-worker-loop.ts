@@ -57,6 +57,7 @@ import { renderRootWorkerBrief } from './coordinator-prompts.ts'
 import { WorkerSettlementGrace } from './worker-settlement-grace.ts'
 import type { OpenBoardLead } from './root-finish-telemetry.ts'
 import { openBoardLeadsSince } from './board-lead-claims.ts'
+import { refusedWriteLeadSink } from './refused-write-lead.ts'
 import type {
   RootIdleSurfaceFacts,
   RootStopWorkerOutcome,
@@ -598,6 +599,7 @@ export class SwarmWorkerPool {
             workerId,
             w.signal,
             w.lane,
+            refusedWriteLeadSink(o.board, workerId, o.counter),
           ),
         ),
         llm: this.meteredLlm(w),

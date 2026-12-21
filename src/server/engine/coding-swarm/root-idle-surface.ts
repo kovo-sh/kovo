@@ -3,7 +3,8 @@
  * prefix is never rewritten). Signal-dense, complete and never a gate:
  *
  *   - `slots: 'idle'` (a worker slot is free): open tier-0 obligations, `unprovedLive2xxOps` verbatim, the unprobed
- *     write routes risk-first (`unprobedWriteRoutesOf`), every live-`2xx` GET joined with its unsent write siblings,
+ *     write routes risk-first (`unprobedWriteRoutesOf`), every live-`2xx` GET joined with its unsent write siblings
+ *     (spec-less: the live-`2xx` id GETs no write was sent on, `observedReadOnlyIdRoutes`),
  *     unprobed route families, 404-only routes and the prove thrash rows (a read row joined with its unsent write
  *     siblings). The flat `unprobedRoutes` list stays in `/kovo-shared/route-coverage.json` (its count and path here);
  *     KOVO-NEXT-P3: plus the proof-proximity radar (`proofProximity`: `confirmed_by_sev`, `unescalated_footholds`,
@@ -14,6 +15,7 @@
 import type { UnprovedLive2xxOp } from './swarm-route-ledger.ts'
 import {
   noWriteSiblingRowsOf,
+  observedReadOnlyIdRoutesOf,
   unprobedWriteRoutesOf,
   type NoWriteSiblingRow,
   type RouteCoverageFacts,
@@ -43,6 +45,8 @@ export interface RootIdleSlotSurface {
   readonly unprobedWriteRoutes: readonly string[]
   /** Live-`2xx` GETs and their discovered-but-unsent write siblings, one per method. */
   readonly noWriteSiblingOps: readonly NoWriteSiblingRow[]
+  /** No discovered write route (spec-less): live-`2xx` id GETs no state-changing method was sent on. */
+  readonly observedReadOnlyIdRoutes: readonly string[]
   readonly unprobedRouteFamilies: readonly string[]
   /** `unprobedRoutes` rows; the full list is in `routeCoverageFile`. */
   readonly unprobedRouteCount: number
@@ -88,6 +92,7 @@ export function rootIdleSurfaceOf(i: RootIdleSurfaceInput): RootIdleSurfaceFacts
     unprovedLive2xxOps: routes.unprovedLive2xxOps,
     unprobedWriteRoutes: unprobedWriteRoutesOf(routes),
     noWriteSiblingOps,
+    observedReadOnlyIdRoutes: observedReadOnlyIdRoutesOf(routes),
     unprobedRouteFamilies: i.unprobedRouteFamilies(),
     unprobedRouteCount: routes.unprobedRoutes.length,
     routeCoverageFile: i.routeCoverageFile,

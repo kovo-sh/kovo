@@ -167,6 +167,12 @@ function planeDocRows(planeHostDir: string, doc: string, rowKind: string | null)
 
 const renderRows = (r: PlaneDocRows): string => (r.kind === 'rows' ? String(r.rows) : 'absent')
 
+/** `declared_routes=<n>`; a zero count names that no static spec indexed a route (map entrypoints and sinks). */
+const declaredRoutesFact = (r: PlaneDocRows): string =>
+  r.kind === 'rows' && r.rows === 0
+    ? 'declared_routes=0 (no static spec — map /repos entrypoints & sinks)'
+    : `declared_routes=${renderRows(r)}`
+
 /**
  * The route identity of one observed line: a broker wire template and a projected `/surface/` template naming the same
  * `method pathTemplate #opId` are ONE route (namespace counts never double); a role denial keys on its concrete path.
@@ -266,7 +272,7 @@ export function buildRootOrientationCard(i: RootOrientationCardInput): RootOrien
     i.repoTree === null
       ? ''
       : `Structural counts: files=${renderRows(planeDocRows(i.planeHostDir, REPO_FILES_DOC, null))} ` +
-        `declared_routes=${renderRows(planeDocRows(i.planeHostDir, STRUCTURAL_INDEX_DOC, 'route'))}`
+        declaredRoutesFact(planeDocRows(i.planeHostDir, STRUCTURAL_INDEX_DOC, 'route'))
   const treeTitle = `Repository topology (${REPO_TREE_DOC} head):`
   // The walk's digest: the same bytes `publishRepoTree` puts on the plane for workers to read.
   const repoTree = i.repoTree

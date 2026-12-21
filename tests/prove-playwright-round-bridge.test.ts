@@ -571,6 +571,7 @@ describe('round jar key: a round page and kovo.http ride ONE broker jar on every
       workerId: 'w3',
       signal: new AbortController().signal,
       lane: { kind: 'shared_fallback', reason: 'no_tenant_pair' },
+      refusedWrites: { refusedWrite: () => {} },
     } as const,
   ]) {
     test(`JAR-KEY (${caller.kind}): a per-hop-leased page hop keys the jar kovo.http and user.loginAs ride`, async () => {

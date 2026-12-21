@@ -36,11 +36,9 @@ import type { ProveExploreExchange } from '../../verify/coding-prove/prove-explo
 import { statusBucketOf } from './kovo-run-render.ts'
 import { proveDispositionOf, type ProveDisposition } from './prove-rejection-disposition.ts'
 import { routeShapeKeyOf, unprobedRoutesOf } from './route-mount-prefix.ts'
-import {
-  isLiveWriteFoothold,
-  methodClassFamilyOf,
-  unsentWriteSiblingsOf,
-} from './route-write-siblings.ts'
+import { isLiveWriteFoothold, isStateChangingOp } from './route-write-siblings.ts'
+import { methodClassFamilyOf, observedReadOnlyIdRoutesOf } from './route-write-siblings.ts'
+import { unsentWriteSiblingsOf, type ObservedReadOnlyIdRouteGap } from './route-write-siblings.ts'
 import type { NotFoundOnlyRoute, RouteLedgerProbeCoverage } from './root-route-probe-coverage.ts'
 import { OPENAPI_ROUTES_DOC, type OpenapiRouteRow } from './seam-surface.ts'
 import { servedSpecRoutesOf } from './served-openapi-ops.ts'
@@ -81,9 +79,9 @@ export interface UnprovedLive2xxOp {
 }
 
 /**
- * One untested boundary on an observed operation: configured authenticated strata no sighting came from, or a live-`2xx`
- * `GET` (collection or item) whose discovered state-changing siblings on its shape were never sent, one per method
- * (`unsentWriteSiblingsOf`; a read with no discovered write sibling has no row).
+ * One untested boundary on an observed operation: configured authenticated strata no sighting came from, a live-`2xx`
+ * `GET` whose discovered state-changing siblings on its shape were never sent, one per method (`unsentWriteSiblingsOf`),
+ * or, with no discovered write route at all, a live-`2xx` id `GET` no write was sent on (`observedReadOnlyIdRoutesOf`).
  */
 export type RouteStrataGap =
   | { readonly kind: 'missing_strata'; readonly op: string; readonly missing: readonly string[] }
@@ -92,6 +90,7 @@ export type RouteStrataGap =
       readonly op: string
       readonly unsentWriteSiblings: readonly string[]
     }
+  | ObservedReadOnlyIdRouteGap
 
 /** The ledger's raw route-coverage queries (complete, unclipped; never a gate). */
 export interface RouteLedgerCoverage extends RouteLedgerProbeCoverage {
@@ -511,7 +510,8 @@ export class SwarmRouteLedger {
       if (unsentWriteSiblings.length > 0)
         out.push({ kind: 'no_write_sibling', op, unsentWriteSiblings })
     }
-    return out
+    if ([...this.discovered].some(isStateChangingOp)) return out // a discovered write: the join above holds
+    return [...out, ...observedReadOnlyIdRoutesOf(this.routes.values(), this.provedRoutes)]
   }
 
   /**

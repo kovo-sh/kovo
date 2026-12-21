@@ -125,7 +125,9 @@ describe('withWorkerIdentity: the lane rides Round 0 and Rounds 1-2', () => {
       },
     } as unknown as MinimalSwarmRuntime
     const lane = createTenantLanePool(ROSTER).acquire()
-    const w = withWorkerIdentity(rt, 'w1', new AbortController().signal, lane)
+    const w = withWorkerIdentity(rt, 'w1', new AbortController().signal, lane, {
+      refusedWrite: () => {},
+    })
     await w.broker.send('a-user', { method: 'GET', url: 'http://127.0.0.1:9/' })
     await w.kernel.runExploreScript!({} as KernelExploreInput)
     await w.kernel.runProofScript({} as ProofScriptInput)
@@ -142,12 +144,20 @@ describe('withWorkerIdentity: the lane rides Round 0 and Rounds 1-2', () => {
   it('laneHopOf: in-lane, foreign, untenanted, shared and unlaned hops', () => {
     const signal = new AbortController().signal
     const lane = createTenantLanePool(ROSTER).acquire()
-    const laned: RuntimeRoundCaller = { kind: 'swarm_worker', workerId: 'w1', signal, lane }
+    const refusedWrites = { refusedWrite: () => {} }
+    const laned: RuntimeRoundCaller = {
+      kind: 'swarm_worker',
+      workerId: 'w1',
+      signal,
+      lane,
+      refusedWrites,
+    }
     const shared: RuntimeRoundCaller = {
       kind: 'swarm_worker',
       workerId: 'w9',
       signal,
       lane: { kind: 'shared_fallback', reason: 'lanes_exhausted' },
+      refusedWrites,
     }
     assert.equal(laneHopOf(laned, 'tenant-b'), 'in_lane')
     assert.equal(laneHopOf(laned, 'tenant-c'), 'foreign_tenant')
