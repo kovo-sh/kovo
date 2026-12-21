@@ -186,7 +186,8 @@ describe('OB-R7-1 P0: only a declared form envelope is read as body tokens by PR
   it('FP twin: a live part list repeating a part key (a last-wins reader sees text/plain) never binds', () => {
     const title = JSON.stringify({ name: 'title', value: CANARY })
     const body = `[${title},{"name":"rec","contentType":"application/x-protobuf","contentType":"text/plain","value":"\\u0010M"}]`
-    assert.equal(verdict(body, MP), UNBOUND)
+    // P0 c60-8b0e09c90d: the sealed decoder refuses the repeated key, so the anchor gate rejects first.
+    assert.equal(verdict(body, MP), 'victim_anchor_public_or_shared')
   })
   it('FP twin: a raw envelope spelled to open like a transcript never reads as one', () => {
     const body = `--part name="title"\r\n${CANARY}\r\n${typed('application/x-protobuf', '\u0010M')}--${B}--\r\n`

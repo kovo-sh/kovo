@@ -405,7 +405,8 @@ test('ORACLE-SHAPE-C R3-05 review hardening: duplicate JSON keys, truncated resp
     ],
   ] as const) {
     const p = probe('/api/posts/lookup', 'POST', raw, JSON_CT)
-    assert.equal(verdict([ISSUING_SETUP, ANON_SETUP, outsiderDenied(p), p]), REJECT, label)
+    // P0 c60-8b0e09c90d: the sealed decoder refuses the repeated key, so the probe is never proven credential-free.
+    assert.equal(verdict([ISSUING_SETUP, ANON_SETUP, outsiderDenied(p), p]), REJECT_CRED, label)
   }
   // Truncated non-probe response body (even with responseJson populated) fails closed.
   const pTrunc = probe(`/api/s/oob_unseen_tok99/posts/${POST_ID}`)
@@ -643,7 +644,9 @@ test('ORACLE-SHAPE-C R3-05 non-REST envelopes, malformed escapes, underscore/enc
       req,
       headers: JSON_CT,
     }
-    assert.equal(verdict([gqlSetup, gqlAnonSetup, outsiderDenied(p), p]), REJECT, label)
+    // P0 c60-8b0e09c90d: a repeated-key probe body is never proven credential-free (the sealed decoder refuses it).
+    const want = label === 'GraphQL duplicate JSON keys' ? REJECT_CRED : REJECT
+    assert.equal(verdict([gqlSetup, gqlAnonSetup, outsiderDenied(p), p]), want, label)
   }
   // JSON-RPC capability param and extra envelope key reject; clean JSON-RPC read confirms.
   const rpcSetup: Step = {
