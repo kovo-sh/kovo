@@ -58,6 +58,7 @@ import {
   assembleRepoGuardScan,
   changedScanInputs,
   depSigReader,
+  OPAQUE_REPO_SPAWN,
   UNRESOLVED_WALK,
   type CacheEntry,
   type EdgeKind,
@@ -365,7 +366,12 @@ class GuardScan {
       (!entryValue || this.exactValue(entryValue)) &&
       args.some(a => ts.isSpreadElement(a) || !this.exactValue(this.folder.ev(a, env)))
     if (out.subprocess || repoArgs || (!fixtureArgs && repoOptions.length > 0)) {
-      out.reasons.add(`spawns ${name} over the repo (${call.getSourceFile().fileName})`)
+      // No repo-script edge bounds the child (`git ls-files` lists every tracked path): unknown reach.
+      const what =
+        entry && target?.startsWith('scripts/')
+          ? `spawns ${name} over the repo`
+          : `${OPAQUE_REPO_SPAWN} via ${name}`
+      out.reasons.add(`${what} (${call.getSourceFile().fileName})`)
     }
   }
 

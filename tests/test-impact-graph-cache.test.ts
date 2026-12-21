@@ -231,7 +231,7 @@ describe('test-impact graph cache: tree-SHA keyed disk tier', () => {
     const scan = (misses: number, failed: number): RepoGuardScan => ({
       tests: ['tests/other.test.ts'],
       edges: new Map([['tests/a.test.ts', [['src/a.ts', 'path']] as const]]),
-      unresolvedWalks: [],
+      unboundedReach: [],
       inputs: { universe: ROOTS, dirEdges: [], unversioned: [] },
       entries: {},
       cache: { path: join(store, 'guards.json'), hits: 3 - misses, misses, failed },
