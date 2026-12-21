@@ -339,7 +339,9 @@ test('c) clean twin: the carrier-bound tier confirms and its minted witness pass
 })
 
 const EMPTY_BASELINE = Object.freeze({})
-const DIRECT_DB_WRITES_SCRIPT = fileURLToPath(new URL('../scripts/check-direct-db-writes.ts', import.meta.url))
+const DIRECT_DB_WRITES_SCRIPT = fileURLToPath(
+  new URL('../scripts/check-direct-db-writes.ts', import.meta.url),
+)
 
 /** Minimal stand-in for the `drizzle-orm` package: write methods declared by the package, tables typed by name. */
 const DRIZZLE_STUB: Record<string, string> = {
@@ -456,7 +458,9 @@ test('d) real process: the CLI fails on a typed bare-receiver findings write and
   const run = (files: Record<string, string>) => {
     const root = writeTree(files)
     try {
-      return spawnSync(process.execPath, [DIRECT_DB_WRITES_SCRIPT, '--root', root], { encoding: 'utf8' })
+      return spawnSync(process.execPath, [DIRECT_DB_WRITES_SCRIPT, '--root', root], {
+        encoding: 'utf8',
+      })
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
