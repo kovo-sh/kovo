@@ -8,7 +8,11 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
-import { loadExposedSeedState } from '../scripts/bench-ledger.ts'
+import {
+  defaultExposedSeedsPath,
+  drawUnburnedHeldoutSeedsWithMeta,
+  loadExposedSeedState,
+} from '../scripts/bench-ledger.ts'
 import { parseMatrixArgs } from '../scripts/benchmark-agentic-matrix.ts'
 import { parseRealisticArgs } from '../scripts/benchmark-realistic-args.ts'
 import { recordMatrixSeedExposure } from '../scripts/lib/heldout-seed-exposure.ts'
@@ -86,4 +90,38 @@ test('realistic child re-recording a verified smoke claim is a no-op after the p
     )
     assert.equal(loadExposedSeedState(registry).records.length, 1)
   })
+})
+
+test('c60: a fresh checkout never re-issues held-out seeds another checkout already drew as certifying', () => {
+  const stateDir = mkdtempSync(join(tmpdir(), 'heldout-host-store-'))
+  const checkoutA = mkdtempSync(join(tmpdir(), 'heldout-checkout-a-'))
+  const checkoutB = mkdtempSync(join(tmpdir(), 'heldout-checkout-b-'))
+  const prior = process.env.KOVO_BENCH_STATE_DIR
+  process.env.KOVO_BENCH_STATE_DIR = stateDir
+  try {
+    const salt = env.KOVO_RB_HELDOUT_SALT
+    const first = drawUnburnedHeldoutSeedsWithMeta(3, salt, undefined, checkoutA, {
+      recordExposure: true,
+      certificateId: 'checkout-a-cert',
+    })
+    assert.equal(first.startIndex, 0)
+    assert.equal(defaultExposedSeedsPath().startsWith(stateDir), true)
+
+    // Checkout B has no per-checkout registry or ledger: only the host-wide store carries history.
+    const second = drawUnburnedHeldoutSeedsWithMeta(3, salt, undefined, checkoutB)
+    assert.ok(second.startIndex > first.endIndex, 'fresh checkout resumes after the host cursor')
+    assert.deepEqual(
+      second.seeds.filter(seed => first.seeds.includes(seed)),
+      [],
+      'fresh checkout never re-issues an exposed certifying seed',
+    )
+    assert.ok(
+      first.seeds.every(seed => loadExposedSeedState(undefined, checkoutB).exposedSeeds.has(seed)),
+    )
+  } finally {
+    if (prior === undefined) delete process.env.KOVO_BENCH_STATE_DIR
+    else process.env.KOVO_BENCH_STATE_DIR = prior
+    for (const dir of [stateDir, checkoutA, checkoutB])
+      rmSync(dir, { recursive: true, force: true })
+  }
 })
