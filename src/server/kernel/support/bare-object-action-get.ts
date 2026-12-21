@@ -12,6 +12,7 @@
  * A candidate's target is a prefix of the probe route ending at an id segment (`idSeg`: never an API version such as
  * `v1`; the probed object or an ancestor it lives under: `/orgs/7/addmember` flips access to `/orgs/7/docs/9` too)
  * followed by ONE digit-free segment that is not the probe route's own next segment; a `4xx` refusal committed nothing.
+ * A root-level candidate target (`k === 1`) that is a plain deployment mount word (`rootMountWord`) is never an id.
  */
 import { sealFactCustodyView } from '../evidence-view/custody-view.ts'
 import type { OracleExchangeLike } from '../fact-graph/oracle-fact-adapter.ts'
@@ -20,6 +21,20 @@ import { idSeg, segsOf } from './tenancy-grant-scope-helpers.ts'
 import { foldStatus, outcomeIsClientRejection, outcomeIsOk } from './typed-outcome.ts'
 
 const hasDigit = (s: string): boolean => [...s].some(c => c >= '0' && c <= '9')
+
+/**
+ * The raw (un-case-folded) root segment of `path` is two or more hyphen-joined runs of ASCII lowercase letters
+ * (`app-context-root`): a deployment mount prefix shared by every route (`/app-context-root/docs.html`,
+ * `/app-context-root/api/v1/items/10`), not an object id that `idSeg` admits on length alone. Any digit, uppercase
+ * letter, `@`, `_`, `.`, `%` or whitespace keeps the segment id-shaped (fail closed: still a candidate target).
+ */
+function rootMountWord(path: string): boolean {
+  const root = (path.split('?', 1)[0] ?? '').split('/').find(s => s.length > 0) ?? ''
+  const words = root.split('-')
+  return (
+    words.length >= 2 && words.every(w => w.length > 0 && [...w].every(c => c >= 'a' && c <= 'z'))
+  )
+}
 
 /**
  * Every JSON leaf is a boolean or null (`{"ok":true}`, `[true]`, `{}`, `[]`, `{"errors":[]}`): content-free, so fail
@@ -66,6 +81,7 @@ export function bareObjectActionGet(
       k >= 1 &&
       k <= probe.length &&
       idSeg(segs[k - 1] ?? '') &&
+      !(k === 1 && rootMountWord(p)) &&
       action.length > 0 &&
       !hasDigit(action) &&
       action !== probe[k] &&
