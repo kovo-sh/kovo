@@ -338,7 +338,8 @@ const exactTargetKey = (op: string, path: string): string => JSON.stringify([op,
 function servesAnonData(f: KisFact): boolean {
   if (!is2xx(f.status) || isNoContent(f.status)) return false
   const body = f.responseBody
-  if (body === undefined && f.responseJson === undefined && f.responseBinary === undefined) return true
+  if (body === undefined && f.responseJson === undefined && f.responseBinary === undefined)
+    return true
   if (carriesBrokerCutMark(f.responseHeaders)) return true
   const parsed = f.responseJson === undefined ? parseJsonSafe(body) : null
   const json = parsed?.ok === true ? parsed.value : f.responseJson
