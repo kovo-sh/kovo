@@ -9,11 +9,7 @@
  * (`writeFileSync`, `appendFileSync`, `createLockFile`, …) whose arguments carry an object literal with a `pid`
  * property, directly or through a variable it initializes — must not hold a bare `process.kill(<x>, 0)` liveness
  * probe. The two primitives that implement the probe are exempt:
- * scripts/lib/boot-safe-lock.mts and scripts/lib/file-lock.mts (`pidSignalable`).
- *
- * `MIGRATION_PENDING` is shrink-only: the pid writers found when this rule landed, each owed a move onto
- * boot-safe-lock.mts by its own stream. A listed file that no longer holds a bare probe is itself a violation (drop the
- * entry), so the list can only shrink; never add to it.
+ * scripts/lib/boot-safe-lock.mts and scripts/lib/file-lock.mts (`pidSignalable`). There are no other exceptions.
  */
 import ts from 'typescript-v6'
 import { unwrapExpression } from '../lib/ts-unwrap-expression.mts'
@@ -22,14 +18,6 @@ import type { RepoInvariant, RepoInvariantContext } from '../check-repo-invarian
 const EXEMPT: ReadonlySet<string> = new Set([
   'scripts/lib/boot-safe-lock.mts',
   'scripts/lib/file-lock.mts',
-])
-/** Shrink-only: pid writers that still probe with a bare kill(pid, 0) (each owed its own migration stream). */
-const MIGRATION_PENDING: ReadonlySet<string> = new Set([
-  'scripts/lib/merge-train-standing-consumer.mts',
-  'scripts/lib/psi-burst-gate.mts',
-  'scripts/lib/run-batch-admission.mjs',
-  'scripts/lib/subsystem-bot-lock.mts',
-  'scripts/recall-feeder.mjs',
 ])
 /** Calls that put text on disk (node:fs and the repo's lock / atomic-write helpers). */
 const DISK_WRITERS: ReadonlySet<string> = new Set([
@@ -130,13 +118,6 @@ function violations(ctx: RepoInvariantContext): string[] {
       src.includes('process.kill(') && src.includes('pid')
         ? bareProbesInPidWriter(ctx.sourceFile(rel))
         : []
-    if (MIGRATION_PENDING.has(rel)) {
-      if (hits.length === 0)
-        out.push(
-          `${rel}: holds no bare pid probe any more: drop it from MIGRATION_PENDING (shrink-only)`,
-        )
-      continue
-    }
     for (const hit of hits)
       out.push(
         `${rel}:${hit} (this file persists a pid record: record owner: bootIdentity(pid) and judge it with ownerAlive)`,

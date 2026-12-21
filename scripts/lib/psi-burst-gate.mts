@@ -11,9 +11,10 @@
  *     (`io_psi_hot`). Hosts without `/proc/pressure` fail open (null signals never fire).
  *
  * Crash safety (`runWithPsiBurstGate`): state is plain files under `${KOVO_CACHE_DIR:-~/.cache/kovo}/burst-gate/`.
- * The owner pid and its `/proc/<pid>/stat` start time are encoded in each file NAME, so a torn write or a
- * SIGKILL never leaves an unreapable entry. Entries whose owner is dead (or whose pid was reused) are
- * reaped on every poll.
+ * The owner pid and its `/proc/<pid>/stat` start time are encoded in each file NAME, and the body carries its full
+ * boot identity (`owner`, scripts/lib/boot-safe-lock.mts), so a torn write or a SIGKILL never leaves an unreapable
+ * entry. Entries whose owner is dead (or whose pid was reused, or which name another boot) are reaped on every
+ * poll (`ownerAlive`).
  *   bursts/<pid>-<start>-<rand>.json      one per admitted burst (counts toward activeBursts)
  *   waiters/<ms>-<pid>-<start>-<rand>.json FIFO tickets; only the oldest live ticket may be admitted
  * A waiter that exceeds `maxWaitMs` is admitted anyway (`wait_ceiling_fail_open`) and logs telemetry.
@@ -26,8 +27,9 @@ import type { SpawnOptions } from 'node:child_process'
 import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { availableParallelism, constants as osConstants, homedir } from 'node:os'
+import { availableParallelism, constants as osConstants, homedir, hostname } from 'node:os'
 import { join } from 'node:path'
+import { type BootIdentity, bootIdentity, ownerAlive, parseBootIdentity } from './boot-safe-lock.mts'
 
 /** `/proc/pressure/cpu` `some avg10` (percent of wall time stalled) at which a second burst must wait. */
 export const CPU_PSI_HOT_AVG10_PERCENT = 10
@@ -174,28 +176,14 @@ const BURSTS = 'bursts'
 const WAITERS = 'waiters'
 const ENTRY_NAME = /^(?:(\d+)-)?(\d+)-(\d+|x)-[0-9a-f]+\.json$/
 
-/** `/proc/<pid>/stat` field 22 (start time in clock ticks); `null` when unreadable (non-Linux, hidepid). */
-export function readProcessStartTicks(pid: number): string | null {
-  let text: string
-  try {
-    text = readFileSync(`/proc/${pid}/stat`, 'utf8')
-  } catch {
-    return null // absent /proc entry: liveness falls back to kill(pid, 0) alone
-  }
-  const fields = text.slice(text.lastIndexOf(')') + 2).split(' ')
-  return fields[19] ?? null
-}
-
-/** Live = signalable (EPERM counts as alive) and, when recorded, the same process start time (pid reuse). */
-export function isGateOwnerAlive(pid: number, startTicks: string): boolean {
-  try {
-    process.kill(pid, 0)
-  } catch (err) {
-    if (errorCode(err) !== 'EPERM') return false
-  }
-  if (startTicks === 'x') return true
-  const now = readProcessStartTicks(pid)
-  return now === null || now === startTicks
+/**
+ * The identity an entry's owner is judged by: the body's `owner` (boot-safe-lock.mts), else (a torn body) the start
+ * time encoded in the file name, else (`x`: start time unreadable at creation) none: the PID probe alone.
+ */
+function entryOwner(doc: { owner?: unknown } | null, nameStart: string): BootIdentity | null {
+  const owner = parseBootIdentity(doc?.owner)
+  if (owner !== null || nameStart === 'x') return owner
+  return { host: hostname(), bootId: null, pidStart: nameStart }
 }
 
 export interface GateEntry {
@@ -226,26 +214,25 @@ function listEntries(
     if (!m) continue // foreign file: neither counted nor deleted
     const pid = Number(m[2])
     const file = join(dir, name)
-    if (!isGateOwnerAlive(pid, m[3] ?? 'x')) {
+    let doc: { label?: unknown; createdAtMs?: unknown; owner?: unknown } | null = null
+    let unreadable: string | null = null
+    try {
+      doc = JSON.parse(readFileSync(file, 'utf8')) as typeof doc
+    } catch (err) {
+      // Torn/partial content or a concurrent unlink: the name still carries pid + start time, so only metadata is lost.
+      unreadable = errorCode(err)
+    }
+    if (!ownerAlive(pid, entryOwner(doc, m[3] ?? 'x'))) {
       if (reap) {
         rmSync(file, { force: true })
         log(`[psi-burst-gate] reaped dead-owner ${kind} entry pid=${pid} file=${name}`)
       }
       continue
     }
-    let label: string | null = null
-    let createdAtMs: number | null = null
-    try {
-      const doc = JSON.parse(readFileSync(file, 'utf8')) as {
-        label?: unknown
-        createdAtMs?: unknown
-      }
-      if (typeof doc.label === 'string') label = doc.label
-      if (typeof doc.createdAtMs === 'number') createdAtMs = doc.createdAtMs
-    } catch (err) {
-      // Torn/partial content or a concurrent unlink: liveness is name-encoded, so only metadata is lost.
-      log(`[psi-burst-gate] unreadable ${kind} metadata file=${name}: ${errorCode(err)}`)
-    }
+    if (unreadable !== null)
+      log(`[psi-burst-gate] unreadable ${kind} metadata file=${name}: ${unreadable}`)
+    const label = typeof doc?.label === 'string' ? doc.label : null
+    const createdAtMs = typeof doc?.createdAtMs === 'number' ? doc.createdAtMs : null
     live.push({ file, pid, label, createdAtMs })
   }
   return live
@@ -260,12 +247,11 @@ function createEntry(
 ): string {
   const dir = join(gateDir, kind)
   mkdirSync(dir, { recursive: true })
-  const start = readProcessStartTicks(process.pid) ?? 'x'
-  const name = `${prefix}${process.pid}-${start}-${randomBytes(6).toString('hex')}.json`
+  const owner = bootIdentity(process.pid)
+  const name = `${prefix}${process.pid}-${owner.pidStart ?? 'x'}-${randomBytes(6).toString('hex')}.json`
   const file = join(dir, name)
-  writeFileSync(file, JSON.stringify({ pid: process.pid, label, createdAtMs: nowMs }) + '\n', {
-    flag: 'wx',
-  })
+  const body = { pid: process.pid, owner, label, createdAtMs: nowMs }
+  writeFileSync(file, JSON.stringify(body) + '\n', { flag: 'wx' })
   return file
 }
 

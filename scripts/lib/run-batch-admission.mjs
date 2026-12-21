@@ -18,7 +18,7 @@
  *    (`priority_yield`) every node a strictly more urgent waiter of ANOTHER batch is waiting on, so on a saturated
  *    pool freed capacity goes P0 > P1 > P2 > P3 across concurrent runs / rooms. The board lives beside the
  *    pool-leases ledger (one file per waiter under `<ledger dir>/pool-admission-waiters/`, written and removed only
- *    by its owner; dead-PID files are pruned by readers) and is process-local whenever the ledger is.
+ *    by its owner; files whose pid is dead or reused (`boot`: boot-safe-lock.mts identity) are pruned by readers) and is process-local whenever the ledger is.
  */
 
 import { randomBytes } from 'node:crypto'
@@ -32,6 +32,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { join } from 'node:path'
+import { bootIdentity, ownerAlive, parseBootIdentity } from './boot-safe-lock.mts'
 import { CAPACITY_WAIT_REASONS } from '../pool-scheduler.mjs'
 import { PRIORITY_YIELD_REASON, admissionBoardDir } from './pool-scheduler-priority.mts'
 import { LEDGER_ERROR_REASON, guardedPoolWrite } from './run-batch-leases.mjs'
@@ -68,16 +69,6 @@ export function orderByPriority(jobs, { nowMs, boostMs }) {
     .map((job, i) => ({ job, i, r: rankOf(job) }))
     .sort((a, b) => a.r - b.r || a.i - b.i)
     .map(x => x.job)
-}
-
-/** `process.kill(pid, 0)` succeeds or reports EPERM (alive, owned by someone else). */
-function pidAlive(pid) {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (err) {
-    return err?.code !== 'ESRCH'
-  }
 }
 
 /** Process-local waiting board shared by every batch of this process whose ledger is process-local too. */
@@ -132,7 +123,8 @@ function fileWaiters(dir, stderr) {
           )
           continue
         }
-        if (Number.isInteger(entry?.pid) && !pidAlive(entry.pid)) unlinkQuiet(join(dir, name))
+        const dead = Number.isInteger(entry?.pid) && !ownerAlive(entry.pid, parseBootIdentity(entry.boot))
+        if (dead) unlinkQuiet(join(dir, name))
         else out.push(entry)
       }
       return out
@@ -158,6 +150,8 @@ export function createAdmissionBoard(deps = {}) {
   const dir = deps.dir === undefined ? admissionBoardDir(env) : deps.dir
   const store = dir === null ? memoryWaiters() : fileWaiters(dir, stderr)
   const owner = `${process.pid}.${randomBytes(4).toString('hex')}`
+  /** This process's boot identity, posted beside its pid (`owner` above is the board handle, not the process). */
+  const boot = bootIdentity(process.pid)
   const mine = new Set()
   const keyOf = job => `${owner}.${job.name}`
   const rankOf = (lane, since) => effectiveRank(lane, now() - since, boostMs)
@@ -205,6 +199,7 @@ export function createAdmissionBoard(deps = {}) {
       const entry = {
         owner,
         pid: process.pid,
+        boot,
         job: job.name,
         priority: laneOf(job),
         since: job.pendingSince ?? now(),
