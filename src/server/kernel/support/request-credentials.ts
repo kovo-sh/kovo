@@ -16,6 +16,8 @@
 import {
   isNonCredentialShapingHeader,
   isPrincipalCredentialHeader,
+  TRACE_CORRELATION_REQUEST_HEADERS,
+  TRANSPORT_FRAMING_REQUEST_HEADERS,
 } from '../../core/http/credential-headers.ts'
 import type {
   WireBindingHmac,
@@ -45,16 +47,10 @@ const HEADER_TOKEN_RE = /^[!#$%&'*+.^_`|~0-9a-z-]+$/
 const KERNEL_CRED_FLOOR: ReadonlySet<string> = new Set(['api-key', 'private-token', 'x-token'])
 
 const VOLATILE_REQ_HDRS: ReadonlySet<string> = new Set([
-  'x-request-id',
-  'x-correlation-id',
-  'x-trace-id',
+  ...TRACE_CORRELATION_REQUEST_HEADERS,
   'x-kovo-trace-id',
-  'traceparent',
-  'tracestate',
   'date',
-  'content-length',
-  'connection',
-  'accept-encoding',
+  ...TRANSPORT_FRAMING_REQUEST_HEADERS,
   'user-agent',
 ])
 

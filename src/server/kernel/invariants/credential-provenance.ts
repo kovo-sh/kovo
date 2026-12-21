@@ -13,6 +13,10 @@ import {
   matchesNormalizedDotSegmentPath,
   type TerminalContractKind,
 } from '../../v8-oracle-hydrate.ts'
+import {
+  TRANSPORT_FRAMING_REQUEST_HEADERS,
+  USER_AGENT_BASELINE_REQUEST_HEADERS,
+} from '../../core/http/credential-headers.ts'
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import type { TimelineEpoch } from '../evidence-view/types.ts'
 import { decodeQueryPart } from '../evidence-view/wire-completeness.ts'
@@ -90,16 +94,14 @@ const INLINE_CRED_ASSIGN_RES: readonly RegExp[] = [
 const SHA256_PREFIX_RE = /^[0-9a-f]{12,64}$/i
 const AUTH_SCHEME_PREFIX_RE = /^(?:Bearer|Basic|Token|ApiKey|Key)\s+/i
 const FORBIDDEN_MAP_KEY_RE = /^(?:__proto__|constructor|prototype)$/i
-const UNAUTH_SKIP_HDR_NAMES: ReadonlySet<string> = new Set(
-  'host accept accept-encoding accept-language content-type content-length connection user-agent origin referer cache-control pragma'.split(
-    ' ',
-  ),
-)
-const HOP_BY_HOP_HDR_NAMES: ReadonlySet<string> = new Set([
+// @syntactic-regex: wire-grammar
+const UNAUTH_SKIP_HDR_NAMES: ReadonlySet<string> = new Set([
+  ...USER_AGENT_BASELINE_REQUEST_HEADERS,
+  'pragma',
+  'content-type',
   'content-length',
-  'connection',
-  'accept-encoding',
 ])
+const HOP_BY_HOP_HDR_NAMES: ReadonlySet<string> = new Set(TRANSPORT_FRAMING_REQUEST_HEADERS)
 const MAX_REQ_WALK_DEPTH = 16
 const MAX_REQ_WALK_TOKENS = 2048
 const MAX_REQ_BODY_CHARS = 65_536

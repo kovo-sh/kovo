@@ -13,7 +13,10 @@ import { bindEvidence, entryOperationRequirement } from '../support/evidence-bin
 import type { NonceBinding } from '../../nonce-ledger.ts'
 import { hasVaultScrubbedRequestPlane, parseBodyFromCarrierText } from '../../host-fact-log.ts'
 import type { ImpactStep } from '../../oracle-invariants.ts'
-import { classifyAntiForgeryFormField } from '../../core/http/credential-headers.ts'
+import {
+  classifyAntiForgeryFormField,
+  USER_AGENT_BASELINE_REQUEST_HEADERS,
+} from '../../core/http/credential-headers.ts'
 import {
   carrierReflectsExpressionOutput,
   normalizeRequestCarrier,
@@ -284,19 +287,11 @@ export const SIMPLE_CSRF_CONTENT_TYPES: ReadonlySet<string> = new Set([
 ])
 
 export const ALLOWED_SIMPLE_CSRF_HEADERS: ReadonlySet<string> = new Set([
+  ...USER_AGENT_BASELINE_REQUEST_HEADERS,
+  'pragma',
   'cookie',
-  'origin',
-  'referer',
-  'host',
   'content-type',
   'content-length',
-  'accept',
-  'accept-language',
-  'accept-encoding',
-  'user-agent',
-  'connection',
-  'cache-control',
-  'pragma',
   'upgrade-insecure-requests',
 ])
 
