@@ -493,8 +493,11 @@ kovo.bind({ afterRead: await kovo.http(a.id, me) })`,
           p(
             'effect',
             'string',
-            'The state effect the step-up guards, one of: factor_removal | resource_deletion | secret_rotation | ' +
-              'identity_rebind | session_elevation | credential_rotation.',
+            'The state effect the step-up guards. in_session (the 5 roles): factor_removal | resource_deletion | ' +
+              'secret_rotation | identity_rebind | credential_rotation. session_elevation (login stage) also binds ' +
+              `${STEP_UP_SESSION_ELEVATION_CONTRACT.loginRoles.join(' + ')}, sets params.` +
+              `${STEP_UP_SESSION_ELEVATION_CONTRACT.identityParam} (enrolled principal id leaf) and runs ` +
+              `${STEP_UP_SESSION_ELEVATION_CONTRACT.jarTransition.join(' > ')} on ONE kovo.jar().`,
           ),
           STATE_PATH,
         ],
