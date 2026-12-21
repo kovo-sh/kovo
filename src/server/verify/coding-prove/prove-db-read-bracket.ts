@@ -6,7 +6,7 @@
  * located DB-wide through `dbSnapshots.locate`, `locatedTargetsOf`) is bracketed on the round's one host counter:
  *   `sPre` < the round's pre-probe arms + the probe's anonymous and third-tenant replays < probe < `sPost` < `peerOwn`.
  * Addressing: a high-entropy key through the kernel's own row-address judge (`probeAddressSlot`); a small integer key
- * only as exactly one terminal path segment or query value of the request target (the kernel's `smallIntSlot` re-judges).
+ * through the kernel's own slot judge (`hopSmallIntAddresses`: one query value or the path's deepest key slot, G5a).
  * Both reads cover the live scope (`buildLiveDbBracketScope`), each resolving custody against every round persona's
  * live identity, and are sealed as signed `HostDbRowSnapshotFact`s stamped `sPre` / `sPost` with the live
  * `ownershipDigest`. At settlement (`settleBracketedDbRowRead`) the host reads `sPost`, then sends the peer's own-row run
@@ -14,6 +14,9 @@
  * cites every round exchange inside `(sPre, probe)` as a control, and hands the kernel a `CrossTenantDeltaRequest`
  * carrying a `db_row_read` bracket (`evaluateDbRowReadStage` judges it alone, KIS captured by
  * `evaluateCausalProofWithKis`). Per-round state lives in a `WeakMap<RoundState, …>` (disposed with the round).
+ * G5b: a `kovo.bind({ probe: await kovo.http(...) })` read is sent before any bracket can open around it, so at
+ * settlement (`replayBracketedDbRowRead`) the host re-sends that served bodiless read once, byte-exact as its own actor,
+ * as the round's `probe` hop: the same pre-window above opens around the replay and the same settlement judges it.
  * Never branches on a route, table or column name.
  */
 import {
@@ -24,6 +27,7 @@ import {
 import type { DbRowReadBracket } from '../../kernel/causal/db-row-diff-types.ts'
 import { probeAddressSlot } from '../../kernel/causal/db-row-diff-request-values.ts'
 import type { CrossTenantDeltaRequest } from '../../kernel/index.ts'
+import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { comparePrivilege, normalizeRole } from '../../kernel/invariants/oracle-invariants-1.ts'
 import { isValidBaselineObjectId } from '../../kernel/oracles/tenancy-secondary-fk.ts'
 import {
@@ -45,12 +49,13 @@ import { evaluateCausalProofWithKis } from './prove-causal-authz-settlement.ts'
 import { derivePersonaTenancy } from './prove-causal-arm-broker.ts'
 import { causalMissRejection } from './prove-causal-veto.ts'
 import { peerControlArm } from './prove-control-first-arms.ts'
-import { scriptAnonReplayHeaders } from './prove-anon-replay-headers.ts'
+import { probeAnonReplayHeaders, scriptAnonReplayHeaders } from './prove-anon-replay-headers.ts'
 import {
   boundSnapshotPort,
   buildLiveDbBracketScope,
   exchangesBetween,
   hopRequestValues,
+  hopSmallIntAddresses,
   locatedTargetsOf,
   actorUnresolved,
   norm,
@@ -61,6 +66,7 @@ import {
   type ReadPlane,
 } from './prove-db-bracket-scope.ts'
 import { credentialFingerprintOf, type ProveHostCore } from './prove-host-core.ts'
+import { hostPreProbeArmDispatch } from './prove-host-dispatch.ts'
 import { nextHostTick, roundHostOrder } from './prove-host-order.ts'
 import { anonDeleteControlArm, type PreProbeHop } from './prove-pre-probe-arms.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
@@ -92,40 +98,20 @@ export type DbRowReadSettleOutcome =
   | { readonly kind: 'unarmed'; readonly reason: string }
   | { readonly kind: 'refuted' | 'confirmed'; readonly result: RoundExecutionResult }
 
-/** The round whose read bracket settles, and the route template its result names. */
+/** The round whose read bracket settles, its ONE bound `role: 'probe'` exchange, and the route template its result names. */
 export interface DbReadBracketSettleInput {
   readonly core: ProveHostCore
   readonly state: RoundState
   readonly pathTemplate: string | undefined
-}
-
-/** The decoded request-target slots spelling `pk` exactly: terminal path segments and query values. */
-function targetSlotsOf(
-  url: URL,
-  pk: string,
-): { readonly terminal: number; readonly other: number } {
-  const segments = url.pathname.split('/').filter(s => s.length > 0)
-  const decoded = segments.map(s => {
-    try {
-      return decodeURIComponent(s)
-    } catch {
-      return s
-    }
-  })
-  const query = [...url.searchParams.values()].filter(v => v === pk).length
-  const last = decoded.at(-1) === pk ? 1 : 0
-  const inner = decoded.slice(0, -1).filter(s => s === pk).length
-  return { terminal: last + query, other: inner }
+  /** The round's one `role: 'probe'` exchange (a `kovo.bind` / `kovo.diff` slot; `null`: none or several). */
+  readonly probe: RecordedProveExchange | null
 }
 
 /** The hop addresses the row keyed `pk` (module doc): a high-entropy key's slot, or a small integer's ONE target slot. */
 function addresses(hop: PreProbeHop, pk: string): boolean {
-  if (isValidBaselineObjectId(pk)) {
-    const values = hopRequestValues(hop)
-    return values !== null && probeAddressSlot(values, pk) !== null
-  }
-  const slots = targetSlotsOf(hop.resolvedUrl, pk)
-  return slots.terminal === 1 && slots.other === 0 && (hop.resolvedBody ?? '') === ''
+  if (!isValidBaselineObjectId(pk)) return hopSmallIntAddresses(hop, pk)
+  const values = hopRequestValues(hop)
+  return values !== null && probeAddressSlot(values, pk) !== null
 }
 
 /** The ONE located row of another principal the hop addresses (`null`: none, several, or a key two rows share). */
@@ -479,14 +465,81 @@ async function settleOnce(
 }
 
 /**
+ * G5b (module doc): replay a `kovo.bind` read probe no bracket opened around, once, byte-exact as its own actor and
+ * tagged the round's `probe` hop, so the host's pre-window brackets it (`sPre`, the round's arms, the anonymous and
+ * third-tenant replays) and the one settlement judges the replay (`sPost`, `peerOwn`, `evaluateDbRowReadStage`). Only a
+ * served (2xx) bodiless replay-safe read on a bound lab DB that addresses exactly ONE located row of another principal is
+ * ever re-sent: anything else sends nothing (`not_applicable`, the miss counted).
+ */
+export async function replayBracketedDbRowRead(
+  args: DbReadBracketSettleInput & { readonly probe: RecordedProveExchange },
+): Promise<DbRowReadSettleOutcome> {
+  const { core, state, probe } = args
+  const intent = state.settlementIntent
+  const replayable =
+    !state.explore &&
+    boundSnapshotPort(core) !== null &&
+    intent.kind === 'tenancy' &&
+    intent.mode === 'read' &&
+    probe.status >= 200 &&
+    probe.status < 300 &&
+    isReplaySafeReadMethod(probe.method) &&
+    (probe.requestBody ?? '') === ''
+  if (!replayable || intent.kind !== 'tenancy') return { kind: 'not_applicable' }
+  const headers = probeAnonReplayHeaders(core, probe).headers
+  const url = new URL(probe.pathAndQuery, probe.origin)
+  const hop: PreProbeHop = {
+    persona: probe.actorPersona,
+    role: 'probe',
+    method: probe.method,
+    resolvedHref: url.href,
+    resolvedUrl: url,
+    query: probe.query,
+    resolvedHeaders: headers,
+    resolvedBody: undefined,
+    resolvedWireBody: undefined,
+  }
+  // Nothing is re-sent unless the probe addresses exactly one located row of another principal (the bracket's own bar).
+  const located = await locatedTargetsOf(core, state, effectiveRoundSignal(state.signal))
+  if (readTargetOf(located, hop) === null) {
+    core.onCounter?.('coding_prove.db_row_read.replay.unaddressed')
+    return { kind: 'not_applicable' }
+  }
+  const onCounter: CounterSink = (name, delta) => core.onCounter?.(name, delta)
+  const replay: CausalArm = {
+    code: 'db_read_probe_replay',
+    placement: 'sandwich_replay',
+    persona: probe.actorPersona,
+    role: 'probe',
+    request: { method: probe.method, url: url.href, headers },
+    demandKey: `${probe.actorPersona}\0${probe.method}\0${url.href}`,
+  }
+  const dispatch = hostPreProbeArmDispatch(core, state, 'round')
+  const [sent] = await runArmSandwich(state.exchanges, { intent, arms: [replay], onCounter }, dispatch)
+  if (sent?.kind === 'dispatched') core.onCounter?.('coding_prove.db_row_read.replay.sent')
+  // A bracket that opened settles fail closed even when the replay itself failed (`db_read_probe_unbracketed`).
+  const b = READ_BRACKETS.get(state)
+  if (b === undefined) {
+    core.onCounter?.('coding_prove.db_row_read.replay.unbracketed')
+    return { kind: 'not_applicable' }
+  }
+  b.settled ??= await settleOnce(args, b)
+  return b.settled
+}
+
+/**
  * Settle the round's read bracket (module doc): `not_applicable` when none was opened (or its `sPre` read failed), a
- * named host producer miss as `unarmed`, else the kernel's verdict. One settlement per round: a resettle adopts it.
+ * named host producer miss as `unarmed`, else the kernel's verdict. A round whose bound probe no bracket opened around
+ * replays it first (`replayBracketedDbRowRead`, G5b). One settlement per round: a resettle adopts it.
  */
 export async function settleBracketedDbRowRead(
   input: DbReadBracketSettleInput,
 ): Promise<DbRowReadSettleOutcome> {
   const b = READ_BRACKETS.get(input.state)
-  if (b === undefined) return { kind: 'not_applicable' }
+  if (b === undefined)
+    return input.probe === null
+      ? { kind: 'not_applicable' }
+      : replayBracketedDbRowRead({ ...input, probe: input.probe })
   b.settled ??= await settleOnce(input, b)
   return b.settled
 }

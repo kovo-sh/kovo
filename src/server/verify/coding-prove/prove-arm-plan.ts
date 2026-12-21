@@ -25,7 +25,9 @@ export type CounterSink = (name: string, delta?: number) => void
  * - post-probe tenancy arms (`prove-causal-arm-broker.ts`): `owner_probe_readback` (the owner's view of the probe's
  *   exact safe read), `prober_listing` / `prober_source_read` (E2 prior-entitlement witnesses), `after_read_replay`
  *   (the owner's bodiless `beforeRead` replayed after a write / delete probe) and `after_read_reread` (DJ-3: that
- *   owner readback replayed once more after it, the persistence witness `afterAgain` of a write).
+ *   owner readback replayed once more after it, the persistence witness `afterAgain` of a write);
+ * - `db_read_probe_replay` (`prove-db-read-bracket.ts`, G5b): a `kovo.bind` read probe's byte-exact replay by its own
+ *   actor at settlement, re-sent as the round's `probe` hop so the host's DB read bracket opens around it.
  */
 export type ArmDemandCode =
   | 'delete_anon_control'
@@ -42,6 +44,7 @@ export type ArmDemandCode =
   | 'prober_source_read'
   | 'after_read_replay'
   | 'after_read_reread'
+  | 'db_read_probe_replay'
 
 /** Where an arm sits relative to the probe on the host order. */
 export type ArmPlacement = 'pre_probe' | 'post_probe' | 'sandwich_replay'
