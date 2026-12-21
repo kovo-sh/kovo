@@ -5,8 +5,9 @@
  *     in the repo map's `declaredShapes` (a mounted served spec projects the repo map once, under its mount);
  *   - an out-of-scope placeholder `servers[0].url` origin rebinds to the live target while the mounted pathname stays
  *     (`route_ledger.served_spec_server_origin_rebound`); an origin the run reached on the wire keeps its origin;
- *   - Phase-0 persisted `source === 'openapi'` endpoints (`phase0OpenapiRowsOf`) reach `openapi-routes.jsonl` through
- *     `createSeamSurface().seedSharedPlane` before turn 1, black-box included, without duplicating repo rows.
+ *   - the project's stored OpenAPI references (`projectSpecOpenapiRowsOf`, the one declared-spec codec) reach
+ *     `openapi-routes.jsonl` through `createSeamSurface().seedSharedPlane` before turn 1, black-box included, and a
+ *     parameterized op the repo spec repeats dedupes on the repo walk's exact `opKey` (never a second `:id` row).
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -20,9 +21,8 @@ import {
   planeOpenapiRoutesOf,
   type OpenapiRouteRow,
 } from '../src/server/engine/coding-swarm/seam-surface.ts'
-import { phase0OpenapiRowsOf } from '../src/server/engine/coding-swarm/served-openapi-ops.ts'
+import { projectSpecOpenapiRowsOf } from '../src/server/engine/coding-swarm/served-openapi-ops.ts'
 import { SwarmRouteLedger } from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
-import type { EndpointParamRow, EndpointRow } from '../src/server/storage/store-session-types.ts'
 import type { ProveExploreExchange } from '../src/server/verify/coding-prove/prove-explore.ts'
 
 const TARGET = 'http://127.0.0.1:9'
@@ -132,49 +132,67 @@ describe('foldServedSpecs: mount projection + out-of-scope server origin rebind'
   })
 })
 
-describe('Phase-0 runtime spec rows seed openapi-routes.jsonl before turn 1', () => {
-  const endpoint = (id: string, origin: string, method: string, path: string): EndpointRow =>
-    ({
-      id,
-      origin,
-      method,
-      pathTemplate: path,
-      source: 'openapi',
-      authRequirement: 'bearer',
-    }) as EndpointRow
-  const store = {
-    findingsRepo: {
-      iterateEndpoints: (_runId: string, filter: { source: 'openapi' }) => {
-        assert.equal(filter.source, 'openapi')
-        return [
-          endpoint('ep1', TARGET, 'GET', '/api/v1/orders/:orderId'),
-          endpoint('ep2', 'http://127.0.0.3:7000', 'POST', '/rpc/items'),
-        ]
+describe('project spec rows seed openapi-routes.jsonl before turn 1 (one declared-spec codec)', () => {
+  const OTHER = 'http://127.0.0.3:7000'
+  const ordersSpec = JSON.stringify({
+    openapi: '3.0.3',
+    info: { title: 'app-b', version: '1' },
+    paths: {
+      '/api/v1/orders/{orderId}': {
+        get: { security: [{ bearer: [] }] },
+        patch: {
+          requestBody: {
+            content: {
+              'application/json': {
+                schema: { type: 'object', properties: { note: { type: 'string' } } },
+              },
+            },
+          },
+        },
       },
     },
-    listEndpointParams: (): EndpointParamRow[] =>
-      [
-        { endpointId: 'ep1', name: 'orderId', location: 'path', source: 'openapi' },
-        { endpointId: 'ep1', name: 'note', location: 'json', source: 'openapi' },
-        { endpointId: 'ep1', name: 'x', location: 'query', source: 'har' },
-      ] as EndpointParamRow[],
+  })
+  const rpcSpec = JSON.stringify({
+    openapi: '3.0.3',
+    info: { title: 'app-c', version: '1' },
+    paths: { '/rpc/items': { post: {} } },
+  })
+  const events: { kind: string; detail: Record<string, unknown> }[] = []
+  const store = {
+    listProjectSpecsFull: (projectId: string) => {
+      assert.equal(projectId, 'project-1')
+      return [
+        { id: 'spec-1', kind: 'openapi' as const, origin: null, content: ordersSpec },
+        { id: 'spec-2', kind: 'openapi' as const, origin: OTHER, content: rpcSpec },
+        { id: 'spec-3', kind: 'notes' as const, origin: null, content: 'free text' },
+        { id: 'spec-4', kind: 'openapi' as const, origin: null, content: 'not a spec' },
+      ]
+    },
+    event: (_runId: string, kind: string, _message: string, detail: Record<string, unknown>) =>
+      void events.push({ kind, detail }),
   }
+  const RUN = { id: 'run-1', projectId: 'project-1' }
 
-  it('projects persisted openapi endpoints onto openapi-routes.jsonl rows', () => {
-    const rows = phase0OpenapiRowsOf(store, 'run-1', TARGET)
-    assert.deepEqual(rows[0], {
-      opKey: 'http:GET /api/v1/orders/:orderId',
-      method: 'GET',
-      pathTemplate: '/api/v1/orders/:orderId',
-      sourceFile: 'phase0:endpoint/ep1',
-      line: 0,
-      guardChain: ['bearer'],
-      paramSlots: [
-        { name: 'orderId', location: 'path' },
-        { name: 'note', location: 'body' },
+  it('projects stored specs through the declared-spec codec: declared param names kept, unparsed specs logged', () => {
+    events.length = 0
+    const rows = projectSpecOpenapiRowsOf(store, RUN, [TARGET])
+    assert.deepEqual(
+      rows.map(r => r.opKey),
+      [
+        'http:GET /api/v1/orders/:orderId',
+        'http:PATCH /api/v1/orders/:orderId',
+        `http:POST ${OTHER}/rpc/items`,
       ],
-    })
-    assert.equal(rows[1]!.pathTemplate, 'http://127.0.0.3:7000/rpc/items')
+    )
+    assert.deepEqual(rows[0]!.guardChain, ['bearer'])
+    assert.deepEqual(rows[1]!.paramSlots, [
+      { name: 'orderId', location: 'path' },
+      { name: 'note', location: 'body' },
+    ])
+    assert.equal(rows[2]!.pathTemplate, `${OTHER}/rpc/items`)
+    assert.deepEqual(events, [
+      { kind: 'surface.project_spec_routes', detail: { truncated: [], parseFailures: 1 } },
+    ])
   })
 
   const seed = async (
@@ -196,36 +214,33 @@ describe('Phase-0 runtime spec rows seed openapi-routes.jsonl before turn 1', ()
     return counters
   }
 
-  it('a black-box run publishes the Phase-0 rows, and the ledger seed reads them', async () => {
+  it('a black-box run publishes the project spec rows, and the ledger seed reads them', async () => {
     const shared = join(tmp(), 'shared')
-    const rows = phase0OpenapiRowsOf(store, 'run-1', TARGET)
+    const rows = projectSpecOpenapiRowsOf(store, RUN, [TARGET])
     const counters = await seed(null, rows, shared)
     assert.deepEqual(planeOpenapiRoutesOf(shared), rows)
-    assert.equal(counters['surface.openapi_routes.runtime_spec_rows'], 2)
+    assert.equal(counters['surface.openapi_routes.runtime_spec_rows'], 3)
     const h = harness()
     h.ledger.seedDeclaredRoutes(planeOpenapiRoutesOf(shared))
     assert.ok(h.ledger.probeCoverage().unprobedRoutes.includes('GET /api/v1/orders/:orderId'))
   })
 
-  it('a white-box run appends only the operations the repo spec does not already declare', async () => {
+  it('a white-box repo spec repeating a parameterized project spec op yields ONE row per op', async () => {
     const repo = tmp()
-    writeFileSync(
-      join(repo, 'openapi.json'),
-      JSON.stringify({
-        openapi: '3.0.3',
-        info: { title: 'app-b', version: '1' },
-        paths: { '/api/v1/orders/{orderId}': { get: {} } },
-      }),
-    )
+    writeFileSync(join(repo, 'openapi.json'), ordersSpec)
     const shared = join(tmp(), 'shared')
     mkdirSync(shared)
-    const rows = phase0OpenapiRowsOf(store, 'run-1', TARGET)
-    await seed(repo, rows, shared)
+    const counters = await seed(repo, projectSpecOpenapiRowsOf(store, RUN, [TARGET]), shared)
     const lines = readFileSync(join(shared, OPENAPI_ROUTES_DOC), 'utf8').trim().split('\n')
     const keys = lines.map(l => (JSON.parse(l) as OpenapiRouteRow).opKey)
     assert.deepEqual(keys, [
       'http:GET /api/v1/orders/:orderId',
-      'http:POST http://127.0.0.3:7000/rpc/items',
+      'http:PATCH /api/v1/orders/:orderId',
+      `http:POST ${OTHER}/rpc/items`,
     ])
+    assert.equal(counters['surface.openapi_routes.runtime_spec_rows'], 1)
+    const h = harness()
+    h.ledger.seedDeclaredRoutes(planeOpenapiRoutesOf(shared))
+    assert.ok(!h.ledger.probeCoverage().unprobedRoutes.some(r => r.endsWith('/orders/:id')))
   })
 })

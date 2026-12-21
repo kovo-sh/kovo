@@ -116,6 +116,21 @@ function persistRepoSdlRoutes(input: DeclaredSurfaceInput, origin: string): numb
 }
 
 /**
+ * Origins one parsed project reference attaches to (`null`: its declared `origin` is unparseable). A reference declared
+ * for an origin attaches to that origin; an origin-less one to the target origin its default server names, else every
+ * target origin. The ONE attachment rule shared by Phase-0 persistence and the run plane's `openapi-routes.jsonl` seed.
+ */
+export function declaredReferenceOrigins(
+  declaredOrigin: string | null,
+  doc: Record<string, unknown>,
+  origins: readonly string[],
+): readonly string[] | null {
+  const specOrigin = originOf(declaredOrigin)
+  if (declaredOrigin && !specOrigin) return null
+  return specOrigin ? [specOrigin] : originlessReferenceOrigins(doc, origins)
+}
+
+/**
  * Origins an origin-less reference attaches to: the target origin its absolute default server URL names, else every
  * target origin (a server URL naming a non-target host never moves rows outside the targets).
  */
@@ -150,8 +165,7 @@ export async function ingestDeclaredSurface(
   for (const spec of storage.listProjectSpecsFull(storage.run(runId).projectId)) {
     if (spec.kind !== 'openapi') continue
     summary.specs += 1
-    const specOrigin = originOf(spec.origin)
-    if (spec.origin && !specOrigin) {
+    if (spec.origin && !originOf(spec.origin)) {
       summary.unparsedSpecs += 1
       continue
     }
@@ -167,7 +181,7 @@ export async function ingestDeclaredSurface(
       summary.unparsedSpecs += 1
       continue
     }
-    const targets = specOrigin ? [specOrigin] : originlessReferenceOrigins(doc, origins)
+    const targets = declaredReferenceOrigins(spec.origin, doc, origins) ?? []
     const persisted = persistDeclaredDocument(input, doc, targets, summary.endpointsByOrigin)
     summary.endpoints += persisted.endpoints
     summary.params += persisted.params

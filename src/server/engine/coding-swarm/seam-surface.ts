@@ -171,7 +171,7 @@ export interface SeamSurfaceDeps {
   readonly externalReport: ExternalReportIntake | null
   /** The run's lab seed manifest (host-side shape; absent / `null` = the run was not lab-seeded). */
   readonly seedManifest?: SeedManifest | null
-  /** Phase-0 runtime-spec discovery's persisted `openapi` operations (`phase0OpenapiRowsOf`; `[]` = none found). */
+  /** The project's stored OpenAPI references (`projectSpecOpenapiRowsOf`; `[]` = none found). */
   readonly runtimeSpecRows: readonly OpenapiRouteRow[]
 }
 
@@ -249,8 +249,8 @@ export function createSeamSurface(deps: SeamSurfaceDeps): SeamSurfaceBinding {
 }
 
 /**
- * Append the Phase-0 runtime-spec rows whose `opKey` the plane's `openapi-routes.jsonl` does not hold yet (the repo
- * walk's rows win), so the Root's turn 1 and `seedDeclaredRoutes` already see the live-served operations.
+ * Append the project-spec rows whose `opKey` the plane's `openapi-routes.jsonl` does not hold yet (the repo
+ * walk's rows win), so the Root's turn 1 and `seedDeclaredRoutes` already see the project-declared operations.
  */
 function seedRuntimeSpecRows(
   sharedDir: string,

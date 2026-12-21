@@ -10,18 +10,17 @@
  */
 import { readFileSync } from 'node:fs'
 import { join, posix } from 'node:path'
-import type { ParamLocation } from '../../../domain/verification.ts'
 import { canonicalMethod } from '../../core/http/method-semantics.ts'
 import { isOpenApiDocument } from '../../core/http/openapi-document.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { resolveOpenApiServerMount } from '../../discovery/graph/world-graph-openapi.ts'
 import { parseJsonOrYaml } from '../../discovery/providers/phase0/surface-parsers.ts'
 import { extractDeclaredRouteIR } from '../../discovery/route-ir/declared-spec-routes.ts'
-import type { RouteIRParamLocation, RouteIRTruncation } from '../../discovery/route-ir/types.ts'
-import type { EndpointParamRow, EndpointRow } from '../../storage/store-session-types.ts'
+import { declaredReferenceOrigins } from '../../discovery/providers/phase0/declared-surface.ts'
+import type { RouteIRTruncation } from '../../discovery/route-ir/types.ts'
+import type { ProjectSpec } from '../../storage/store-session-types.ts'
 import type { ProveExploreExchange } from '../../verify/coding-prove/prove-explore.ts'
 import { statusBucketOf } from './kovo-run-render.ts'
-import { assertNever } from './seam-contracts.ts'
 import { openapiRouteRow, type OpenapiRouteRow } from './seam-surface.ts'
 
 /** One archived body's declared rows plus the codec's truncation / parse telemetry (never silent). */
@@ -134,65 +133,69 @@ export function servedSpecOpsOf(
   return out
 }
 
-/** Persisted param location -> the declared-spec route-IR slot location (`json` body keys, GraphQL variables). */
-function slotLocationOf(location: ParamLocation): RouteIRParamLocation {
-  switch (location) {
-    case 'json':
-      return 'body'
-    case 'graphql_var':
-      return 'input'
-    case 'query':
-    case 'form':
-    case 'path':
-    case 'header':
-    case 'xml':
-    case 'cookie':
-      return location
-    default:
-      return assertNever(location, 'ParamLocation')
-  }
-}
-
-/** The two `Store` reads `phase0OpenapiRowsOf` needs (the run's endpoints by source + its params). */
-interface Phase0OpenapiStore {
-  readonly findingsRepo: {
-    iterateEndpoints(runId: string, filter: { source: 'openapi' }): Iterable<EndpointRow>
-  }
-  listEndpointParams(runId: string): readonly EndpointParamRow[]
+/** The two `Store` reads `projectSpecOpenapiRowsOf` needs (the project's stored specs + the run event log). */
+interface ProjectSpecOpenapiStore {
+  listProjectSpecsFull(
+    projectId: string,
+  ): readonly Pick<ProjectSpec, 'id' | 'kind' | 'origin' | 'content'>[]
+  event(runId: string, kind: string, message: string, detail: Record<string, unknown>): unknown
 }
 
 /**
- * The Phase-0 runtime-spec discovery's persisted `source === 'openapi'` operations as `openapi-routes.jsonl` rows
- * (`seedSharedPlane` writes them before turn 1). A row on another origin than `targetOrigin` keeps that origin on its
- * template (the served-spec convention); `sourceFile` names the persisted endpoint row (no repo file declares it).
+ * The project's stored OpenAPI / Swagger references as `openapi-routes.jsonl` rows (`seedSharedPlane` writes them
+ * before turn 1, black-box included). Each document reads through the ONE declared-spec codec (`extractDeclaredRouteIR`
+ * + `openapiRouteRow`, as the repo walk and `servedSpecRoutesOf`), so a reference that repeats a repo spec yields the
+ * repo walk's exact `opKey` (declared param names kept) and dedupes against it. It attaches to the origins Phase-0
+ * persists it on (`declaredReferenceOrigins`); a row on another origin than `origins[0]` keeps that origin on its
+ * template (the served-spec convention). Truncation and unparseable references are logged, never silent.
  */
-export function phase0OpenapiRowsOf(
-  storage: Phase0OpenapiStore,
-  runId: string,
-  targetOrigin: string,
+export function projectSpecOpenapiRowsOf(
+  storage: ProjectSpecOpenapiStore,
+  run: { readonly id: string; readonly projectId: string },
+  origins: readonly string[],
 ): OpenapiRouteRow[] {
-  const slots = new Map<string, OpenapiRouteRow['paramSlots'][number][]>()
-  for (const p of storage.listEndpointParams(runId)) {
-    if (p.source !== 'openapi') continue
-    const list = slots.get(p.endpointId) ?? []
-    list.push({ name: p.name, location: slotLocationOf(p.location) })
-    slots.set(p.endpointId, list)
-  }
+  const primary = origins[0]
+  if (primary === undefined) return []
   const rows: OpenapiRouteRow[] = []
-  for (const ep of storage.findingsRepo.iterateEndpoints(runId, { source: 'openapi' })) {
-    const where =
-      ep.origin.toLowerCase() === targetOrigin.toLowerCase() ? '' : ep.origin.toLowerCase()
-    const method = ep.method.toUpperCase()
-    const pathTemplate = `${where}${ep.pathTemplate}`
-    rows.push({
-      opKey: `http:${method} ${pathTemplate}`,
-      method,
-      pathTemplate,
-      sourceFile: `phase0:endpoint/${ep.id}`,
-      line: 0,
-      guardChain: ep.authRequirement?.split('|').filter(s => s !== '') ?? [],
-      paramSlots: slots.get(ep.id) ?? [],
+  const truncated: RouteIRTruncation[] = []
+  let parseFailures = 0
+  for (const spec of storage.listProjectSpecsFull(run.projectId)) {
+    if (spec.kind !== 'openapi') continue
+    const doc = parseJsonOrYaml(spec.content)
+    const targets = isOpenApiDocument(doc)
+      ? declaredReferenceOrigins(spec.origin, doc, origins)
+      : null
+    if (targets === null) {
+      parseFailures += 1
+      continue
+    }
+    const ir = extractDeclaredRouteIR({
+      source: {
+        kind: 'files',
+        files: [{ path: `project-spec/${spec.id}.json`, content: spec.content }],
+      },
+      signal: null,
     })
+    truncated.push(...ir.truncated)
+    parseFailures += ir.diagnostics.parseFailures
+    for (const origin of targets) {
+      const where = origin.toLowerCase() === primary.toLowerCase() ? '' : origin.toLowerCase()
+      for (const r of ir.records) {
+        const row = openapiRouteRow(r)
+        const pathTemplate = `${where}${row.pathTemplate}`
+        rows.push({ ...row, opKey: `http:${row.method} ${pathTemplate}`, pathTemplate })
+      }
+    }
   }
+  if (truncated.length > 0 || parseFailures > 0)
+    storage.event(
+      run.id,
+      'surface.project_spec_routes',
+      'Project spec route seeding was partial.',
+      {
+        truncated,
+        parseFailures,
+      },
+    )
   return rows
 }
