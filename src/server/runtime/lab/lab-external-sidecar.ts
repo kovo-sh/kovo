@@ -252,4 +252,3 @@ export async function bindExternalOobRelaySocket(
     throw new Error(`kovo-ext OOB relay socket ${relaySocketPath} is held by another live listener`)
   return { relaySocketPath, publicBaseUrl: `http://${pipe.host}:${pipe.port}` }
 }
-

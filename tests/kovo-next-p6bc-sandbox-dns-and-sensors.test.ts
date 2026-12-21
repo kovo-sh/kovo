@@ -543,7 +543,8 @@ async function withTap(
 ): Promise<{ witnesses: DbWireWitness[]; engine: FakeEngine }> {
   const sensorDir = mkdtempSync(join(scratch, 's-'))
   const listenPort = await freePort(t)
-  const upstreamPort = upstream.kind === 'tcp' ? upstream.port : assert.fail('expected a TCP upstream')
+  const upstreamPort =
+    upstream.kind === 'tcp' ? upstream.port : assert.fail('expected a TCP upstream')
   const engine = fakeEngine({ t, peerLabels, sensorDir, teeRoute: { listenPort, upstreamPort } })
   const witnesses: DbWireWitness[] = []
   const tap = await startLabDbTap(engine.docker, {
@@ -598,7 +599,8 @@ describe('kovo-db-tap: the real tee script over TCP loopback, host-decoded and s
       value: 'canary-p6bc-7f3a',
     })
     try {
-      const upstream = await fakeUpstream(t, 
+      const upstream = await fakeUpstream(
+        t,
         (_chunk, socket) => void socket.write(pgMessage('Z', Buffer.from('I'))),
       )
       const { witnesses, engine } = await withTap(
@@ -666,9 +668,13 @@ describe('kovo-db-tap: the real tee script over TCP loopback, host-decoded and s
 
   test('MySQL COM_QUERY through the tee', async t => {
     const greeting = mysqlPacket(0, Buffer.from([10, ...Buffer.from('8.0.0\0')]))
-    const upstream = await fakeUpstream(t, (chunk, socket) => {
-      socket.write(mysqlPacket(2, Buffer.from([0, 0, 0, 2, 0, 0, 0])))
-    }, greeting)
+    const upstream = await fakeUpstream(
+      t,
+      (chunk, socket) => {
+        socket.write(mysqlPacket(2, Buffer.from([0, 0, 0, 2, 0, 0, 0])))
+      },
+      greeting,
+    )
     const { witnesses } = await withTap(
       t,
       'mysql',

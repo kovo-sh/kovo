@@ -124,16 +124,23 @@ export async function listenDisposableStream(
     if ('socketPath' in opts) server.listen(opts.socketPath, onListening)
     else server.listen(opts.port ?? 0, opts.host ?? '127.0.0.1', onListening)
   })
-  const label = 'socketPath' in opts ? opts.socketPath : `${opts.host ?? '127.0.0.1'}:${portOf(server)}`
+  const label =
+    'socketPath' in opts ? opts.socketPath : `${opts.host ?? '127.0.0.1'}:${portOf(server)}`
   let closing: Promise<void> | null = null
   const close = (): Promise<void> =>
     (closing ??= (async () => {
       for (const socket of sockets) socket.destroy()
       sockets.clear()
       if (!server.listening) return
-      const closed = new Promise<void>((resolve, reject) => server.close(e => (e ? reject(e) : resolve())))
-      const timedOut = await Promise.race([closed.then(() => false), delay(deadlineMs, true, { ref: false })])
-      if (timedOut) throw new Error(`listenDisposableStream: ${label} did not close within ${deadlineMs}ms`)
+      const closed = new Promise<void>((resolve, reject) =>
+        server.close(e => (e ? reject(e) : resolve())),
+      )
+      const timedOut = await Promise.race([
+        closed.then(() => false),
+        delay(deadlineMs, true, { ref: false }),
+      ])
+      if (timedOut)
+        throw new Error(`listenDisposableStream: ${label} did not close within ${deadlineMs}ms`)
     })())
   host.defer(close)
   return 'socketPath' in opts
