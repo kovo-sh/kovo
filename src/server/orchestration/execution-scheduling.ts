@@ -23,7 +23,6 @@ import type { ExecActiveJob } from './exec-exchange.ts'
 
 type Active = ExecActiveJob
 
-
 export async function drainPendingOob(
   ctx: ExecutionContext,
   runOrId: Pick<Run, 'id'> | string,
@@ -97,8 +96,7 @@ export function scheduleFinalReport(ctx: ExecutionContext, run: Run): void {
 
 export function reapOrphanedAssignments(ctx: ExecutionContext, run: Run): number {
   const activeLeases = new Set<string>(ctx.claimRegistry.activeLeases())
-  for (const j of ctx.active.values())
-    if (j.assignment.lease) activeLeases.add(j.assignment.lease)
+  for (const j of ctx.active.values()) if (j.assignment.lease) activeLeases.add(j.assignment.lease)
   const hasActiveDet = ctx.agenticLaneJobs.has(run.id)
   return reapOrphanedRunningAssignments(ctx.storage, run, {
     activeAssignmentIds: new Set(ctx.active.keys()),
@@ -273,14 +271,7 @@ function claimAndDispatchWorker(
     } catch (error) {
       if (skipIfUnauthorized && (!authorize(ctx, job) || job.controller.signal.aborted)) return
       const msg = redact(error instanceof Error ? error.message : String(error)).slice(0, 400)
-      recordVerificationOrRetestFailure(
-        ctx.storage,
-        run,
-        claimed,
-        eventPrefix,
-        failureLabel,
-        msg,
-      )
+      recordVerificationOrRetestFailure(ctx.storage, run, claimed, eventPrefix, failureLabel, msg)
     } finally {
       ctx.active.delete(claimed.id)
       claim.release()
@@ -298,7 +289,11 @@ function claimAndDispatchWorker(
     ctx.claimRegistry.unregister(claimed.id, claimed.lease ?? undefined)
     rollbackRejectedWorkerSpawn(ctx.storage, claimed)
     const draining = ctx.disposingRuns.get(run.id)
-    if (draining) trackMaintenance(ctx, draining.finally(() => ctx.scheduleWake()))
+    if (draining)
+      trackMaintenance(
+        ctx,
+        draining.finally(() => ctx.scheduleWake()),
+      )
     return false
   }
   return true

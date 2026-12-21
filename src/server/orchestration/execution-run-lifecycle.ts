@@ -84,7 +84,10 @@ export function safeExecutionEvent(
   }
 }
 
-export function runTenantId(ctx: ExecutionContext, run: Pick<Run, 'id' | 'projectId'>): string | null {
+export function runTenantId(
+  ctx: ExecutionContext,
+  run: Pick<Run, 'id' | 'projectId'>,
+): string | null {
   return resolveRunTenantId(ctx.storage, run)
 }
 
@@ -143,9 +146,9 @@ export function ensureRunActor(ctx: ExecutionContext, runOrId: Run | string): Ru
       if (!ctx.disposingRuns.has(runId) && !existing.isDraining) {
         trackMaintenance(
           ctx,
-          ctx.scheduleRunDisposal(runId, 'canceled', 'dispose stale actor').finally(() =>
-            ctx.scheduleWake(),
-          ),
+          ctx
+            .scheduleRunDisposal(runId, 'canceled', 'dispose stale actor')
+            .finally(() => ctx.scheduleWake()),
         )
       }
       return existing
@@ -163,17 +166,13 @@ export function ensureRunActor(ctx: ExecutionContext, runOrId: Run | string): Ru
   const tenantId = run ? runTenantId(ctx, run) : null
   const initialState = run ? deriveRunActorState(run) : 'queued'
   const existingCtx = ctx.runtime.getRunContext(runId)
-  if (
-    existingCtx &&
-    (existingCtx.isAborted || existingCtx.isDraining) &&
-    !existingCtx.isDisposed
-  ) {
+  if (existingCtx && (existingCtx.isAborted || existingCtx.isDraining) && !existingCtx.isDisposed) {
     if (!ctx.disposingRuns.has(runId)) {
       trackMaintenance(
         ctx,
-        ctx.scheduleRunDisposal(runId, 'canceled', 'dispose aborted context').finally(() =>
-          ctx.scheduleWake(),
-        ),
+        ctx
+          .scheduleRunDisposal(runId, 'canceled', 'dispose aborted context')
+          .finally(() => ctx.scheduleWake()),
       )
     }
     return new RunActor({ context: existingCtx, initialState })
@@ -189,7 +188,9 @@ export function ensureRunActor(ctx: ExecutionContext, runOrId: Run | string): Ru
     () => releaseScopedBrowserForRun(ctx.browser, runId),
     { parentSignal: actor.signal },
   ) // fx-2/fx-4: actor abort aborts the run scope's signal; ScopedBrowser contexts sit at the base of its LIFO stack
-  actor.registerResource('staging:teardown', () => teardownRunStaging(stagingTeardownInput(ctx, runId)))
+  actor.registerResource('staging:teardown', () =>
+    teardownRunStaging(stagingTeardownInput(ctx, runId)),
+  )
   actor.registerResource('capability-vault:evict', () => {
     evictCapabilityVault(ctx, runId)
   })
@@ -244,7 +245,10 @@ export function ensureRunActor(ctx: ExecutionContext, runOrId: Run | string): Ru
   return actor
 }
 
-function stagingTeardownInput(ctx: ExecutionContext, runId: string): Parameters<typeof teardownRunStaging>[0] {
+function stagingTeardownInput(
+  ctx: ExecutionContext,
+  runId: string,
+): Parameters<typeof teardownRunStaging>[0] {
   return {
     runId,
     storage: ctx.storage,
@@ -279,7 +283,8 @@ export function disposeRun(
     if (actor) {
       report = await actor.drainAndDispose(options)
       if (ctx.actors.get(runId) === actor) ctx.actors.delete(runId)
-      if (report.tasksTimedOut > 0 && actor.activeTaskCount > 0) ctx.timedOutActors.set(runId, actor)
+      if (report.tasksTimedOut > 0 && actor.activeTaskCount > 0)
+        ctx.timedOutActors.set(runId, actor)
       else ctx.timedOutActors.delete(runId)
     } else if (ctx.timedOutActors.has(runId)) {
       report = await drainTimedOutRunActor(runId, ctx.timedOutActors, options.timeoutMs)
@@ -361,7 +366,10 @@ export function startExecution(ctx: ExecutionContext): Promise<void> {
 }
 
 /** Bind the canary listeners, first reclaiming a dead holder's stale relay socket (a live holder fails the bind). */
-async function bindCanaryListeners(ctx: ExecutionContext, relaySocketPath: string | null): Promise<void> {
+async function bindCanaryListeners(
+  ctx: ExecutionContext,
+  relaySocketPath: string | null,
+): Promise<void> {
   const enableDns = isCanaryDnsConfigured()
   if (relaySocketPath === null) {
     await ctx.canaryBroker.startListener({ enableDns })
@@ -393,9 +401,7 @@ function startScheduler(ctx: ExecutionContext): void {
   ctx.safetyTimer = setInterval(() => ctx.wake(), 2_000)
   ctx.safetyTimer.unref()
   const reclaim = () => {
-    void ctx.runtime
-      .reapStartupLabContainers({ labRunner: ctx.labRunner })
-      .catch(() => undefined)
+    void ctx.runtime.reapStartupLabContainers({ labRunner: ctx.labRunner }).catch(() => undefined)
     if (ctx.backend instanceof LinuxWorkerBackend) {
       void ctx.backend.reclaimInactive().catch(() => {
         /* retry on next cycle */
@@ -409,7 +415,10 @@ function startScheduler(ctx: ExecutionContext): void {
 }
 
 /** Dispose and forget one assignment's persona session clones (cancel, re-grant, Gate-6 retest, stop). */
-export function disposeWorkerSessionClones(ctx: Pick<ExecutionContext, 'workerSessionClones'>, assignmentId: string): void {
+export function disposeWorkerSessionClones(
+  ctx: Pick<ExecutionContext, 'workerSessionClones'>,
+  assignmentId: string,
+): void {
   const tracked = ctx.workerSessionClones.get(assignmentId)
   if (!tracked) return
   ctx.workerSessionClones.delete(assignmentId)
@@ -417,7 +426,10 @@ export function disposeWorkerSessionClones(ctx: Pick<ExecutionContext, 'workerSe
 }
 
 /** R7: dispose every persona session clone still tracked for `runId` (failed/aborted/reaped jobs). */
-export function disposeRunWorkerSessionClones(ctx: Pick<ExecutionContext, 'workerSessionClones'>, runId: string): void {
+export function disposeRunWorkerSessionClones(
+  ctx: Pick<ExecutionContext, 'workerSessionClones'>,
+  runId: string,
+): void {
   for (const [assignmentId, tracked] of [...ctx.workerSessionClones]) {
     if (tracked.some(entry => entry.runId === runId)) disposeWorkerSessionClones(ctx, assignmentId)
   }

@@ -62,10 +62,26 @@ describe('Execution facade composes standalone helpers', () => {
   test('Execution has no base class: every helper module is a plain function over its ExecutionContext', () => {
     assert.equal(Object.getPrototypeOf(Execution), Function.prototype)
     const helpers: Array<[Record<string, unknown>, string[]]> = [
-      [runLifecycle, ['startExecution', 'stopExecution', 'disposeRun', 'ensureRunActor', 'scheduleWake']],
-      [grants, ['authorize', 'check', 'grantAuditHook', 'grantStateChangeApprover', 'capabilityVaultFor']],
-      [lanes, ['ensureEffectiveConfigRecorded', 'ensureRunPersonasAuthenticated', 'cancelSiblingTrialsForStep']],
-      [scheduling, ['drainPendingOob', 'driveVerification', 'scheduleFinalReport', 'startRetestWorker']],
+      [
+        runLifecycle,
+        ['startExecution', 'stopExecution', 'disposeRun', 'ensureRunActor', 'scheduleWake'],
+      ],
+      [
+        grants,
+        ['authorize', 'check', 'grantAuditHook', 'grantStateChangeApprover', 'capabilityVaultFor'],
+      ],
+      [
+        lanes,
+        [
+          'ensureEffectiveConfigRecorded',
+          'ensureRunPersonasAuthenticated',
+          'cancelSiblingTrialsForStep',
+        ],
+      ],
+      [
+        scheduling,
+        ['drainPendingOob', 'driveVerification', 'scheduleFinalReport', 'startRetestWorker'],
+      ],
       [wake, ['wakeExecution']],
     ]
     for (const [mod, names] of helpers)

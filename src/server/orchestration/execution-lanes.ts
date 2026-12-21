@@ -37,15 +37,24 @@ interface FloorPolicy {
  * `min(75 s, 12% × maxDurationMs)`. The request allowance is the v6 floor split, else the engine default bounded by
  * the run's own request budget (no new cap: both are existing operator/engine budgets).
  */
-function resolveFloorPolicy(ctx: ExecutionContext, run: Run, scopeMode: ReturnType<Store['scopePolicy']>['mode']): FloorPolicy {
+function resolveFloorPolicy(
+  ctx: ExecutionContext,
+  run: Run,
+  scopeMode: ReturnType<Store['scopePolicy']>['mode'],
+): FloorPolicy {
   const floorRequestCap =
     ctx.phaseRequestBudgets?.floor ?? Math.min(defaultEngineMaxRequests, run.budgetRequests)
   if (ctx.deterministicOnly)
-    return { floorDurationMs: defaultEngineMaxDurationMs, floorRequestCap, floorPolicy: 'no_llm_240s' }
+    return {
+      floorDurationMs: defaultEngineMaxDurationMs,
+      floorRequestCap,
+      floorPolicy: 'no_llm_240s',
+    }
   const floorDurationMs =
     resolvePhaseAFloorWallClockMs(ctx.runMaxDurationMs(run), { hasProfiles: true }) ??
     PHASE_A_FLOOR_MAX_WALL_CLOCK_MS
-  const floorPolicy = scopeMode === 'staging_isolated' ? 'staging_isolated' : 'phase_a_12pct_cap_75s'
+  const floorPolicy =
+    scopeMode === 'staging_isolated' ? 'staging_isolated' : 'phase_a_12pct_cap_75s'
   return { floorDurationMs, floorRequestCap, floorPolicy }
 }
 
@@ -78,7 +87,11 @@ export function ensureEffectiveConfigRecorded(
   })()
   const resolvedReceiptMode = effectiveProofReceiptMode(defaultRuntimeEnv().env)
   const effectiveMaxDurationMs = ctx.runMaxDurationMs(run)
-  const { floorDurationMs, floorRequestCap, floorPolicy } = resolveFloorPolicy(ctx, run, scopePolicy.mode)
+  const { floorDurationMs, floorRequestCap, floorPolicy } = resolveFloorPolicy(
+    ctx,
+    run,
+    scopePolicy.mode,
+  )
   const modelProfileId = ctx.deterministicOnly ? null : (profiles[0]?.id ?? null)
   const workerImageId = ctx.backend?.workerImageId ?? null
   const workerSourceHash = ctx.backend?.workerSourceHash ?? null

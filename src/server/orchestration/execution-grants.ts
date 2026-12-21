@@ -37,7 +37,6 @@ function circuitBreakAction(input: {
   return others.every(origin => input.isOpen(origin)) ? 'pause_run' : 'block_origin'
 }
 
-
 export function permitted(run: Run, origin: string): boolean {
   return run.candidates.some(asset => asset.origin === origin && run.approved.includes(asset.id))
 }
@@ -89,7 +88,11 @@ export function check(ctx: ExecutionContext, job: Active): Run {
   return ctx.storage.run(job.assignment.runId)
 }
 
-export function currentCoordinator(ctx: ExecutionContext, runId: string, task: CoordinatorTask): boolean {
+export function currentCoordinator(
+  ctx: ExecutionContext,
+  runId: string,
+  task: CoordinatorTask,
+): boolean {
   try {
     const run = ctx.storage.run(runId)
     return (
@@ -136,7 +139,9 @@ export function grantStateChangeApprover(
       scopeRevision: fresh.scopeRevision,
       context,
       leaseAuthorizes:
-        project.environment === 'local-lab' ? undefined : ctx.storage.approvalLeaseAuthorizer(run.id),
+        project.environment === 'local-lab'
+          ? undefined
+          : ctx.storage.approvalLeaseAuthorizer(run.id),
       ledger: ctx.stateChangeApprovals,
       localLabAutoApproval,
     })
@@ -225,9 +230,7 @@ export function grantAuditHook(
             : path
               ? `${path} on ${host}`
               : `for ${host}`
-      message = reason
-        ? `Broker denied ${targetPart} (${reason})`
-        : `Broker denied ${targetPart}.`
+      message = reason ? `Broker denied ${targetPart} (${reason})` : `Broker denied ${targetPart}.`
     }
     ctx.storage.event(run.id, 'broker.' + outcome, message, {
       assignmentId: job.assignment.id,
@@ -339,14 +342,7 @@ export function markReplaySpecCoverage(
       typeof record.pathAndQuery === 'string' &&
       typeof record.method === 'string'
     ) {
-      markEndpointCoverage(
-        ctx,
-        run,
-        record.origin,
-        record.method,
-        record.pathAndQuery,
-        testedClass,
-      )
+      markEndpointCoverage(ctx, run, record.origin, record.method, record.pathAndQuery, testedClass)
     }
     for (const value of Object.values(record)) walk(value, depth + 1)
   }

@@ -377,7 +377,11 @@ export class Execution {
     this.storage = storage
     this.deterministicOnly = options.deterministicOnly === true
     this.engine = options.engine ?? codingSwarmEngine
-    this.wallClock = new RunWallClockBudgets({ storage, approvedHostCount: run => approvedOriginsSet(run).size, mountedRepoCount: projectId => this.projectReposMount(projectId).mountedRepos.length, event: (id, k, m, d) => this.safeEvent(id, k, m, d) }, options.maxDurationMs, options.requestedMaxDurationMs)
+    this.wallClock = new RunWallClockBudgets({
+      storage, approvedHostCount: run => approvedOriginsSet(run).size,
+      mountedRepoCount: projectId => this.projectReposMount(projectId).mountedRepos.length,
+      event: (id, k, m, d) => this.safeEvent(id, k, m, d),
+    }, options.maxDurationMs, options.requestedMaxDurationMs)
     this.onCheckpoint = options.onCheckpoint
     if (options.turnTimeouts) this.turnTimeouts = { ...options.turnTimeouts }
     const concOverride = Number(options.workerConcurrencyOverride)

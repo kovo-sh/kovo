@@ -62,7 +62,6 @@ function phaseRequiresLlmProfiles(run: Run): boolean {
   return run.phase === 'threat_model' || run.phase === 'investigation'
 }
 
-
 /** One event-driven scheduler pass over every tracked and runnable run. */
 export function wakeExecution(ctx: ExecutionContext): void {
   if (ctx.stopped) return
@@ -227,7 +226,10 @@ function dispatchPendingRetests(ctx: ExecutionContext, run: Run): void {
   if (ctx.runtime.killSwitch.isActive(tenantId)) return
   const draining = ctx.disposingRuns.get(run.id)
   if (draining) {
-    trackMaintenance(ctx, draining.finally(() => ctx.scheduleWake()))
+    trackMaintenance(
+      ctx,
+      draining.finally(() => ctx.scheduleWake()),
+    )
     return
   }
   const existingActor = ctx.actors.get(run.id)
@@ -239,25 +241,23 @@ function dispatchPendingRetests(ctx: ExecutionContext, run: Run): void {
       existingActor.signal.aborted)
   ) {
     if (!existingActor.context.isDisposed) {
-      trackMaintenance(ctx, 
-        ctx.scheduleRunDisposal(run.id, 'canceled', 'reset actor before retest').finally(() =>
-          ctx.scheduleWake(),
-        ),
+      trackMaintenance(
+        ctx,
+        ctx
+          .scheduleRunDisposal(run.id, 'canceled', 'reset actor before retest')
+          .finally(() => ctx.scheduleWake()),
       )
       return
     }
     ctx.actors.delete(run.id)
   }
   const existingCtx = ctx.runtime.getRunContext(run.id)
-  if (
-    existingCtx &&
-    (existingCtx.isAborted || existingCtx.isDraining) &&
-    !existingCtx.isDisposed
-  ) {
-    trackMaintenance(ctx, 
-      ctx.scheduleRunDisposal(run.id, 'canceled', 'reset aborted context before retest').finally(
-        () => ctx.scheduleWake(),
-      ),
+  if (existingCtx && (existingCtx.isAborted || existingCtx.isDraining) && !existingCtx.isDisposed) {
+    trackMaintenance(
+      ctx,
+      ctx
+        .scheduleRunDisposal(run.id, 'canceled', 'reset aborted context before retest')
+        .finally(() => ctx.scheduleWake()),
     )
     return
   }
@@ -275,7 +275,11 @@ function dispatchPendingRetests(ctx: ExecutionContext, run: Run): void {
  * SQLite lock in `checkBudgetExceeded` or a synchronous `startThreatModel` fault) is reported per run and the run
  * stays runnable, retried on the next wake.
  */
-function driveRunnableRun(ctx: ExecutionContext, run: Run, loadProfiles: () => WakeProfileLoad): void {
+function driveRunnableRun(
+  ctx: ExecutionContext,
+  run: Run,
+  loadProfiles: () => WakeProfileLoad,
+): void {
   const tenantId = runTenantId(ctx, run)
   if (ctx.runtime.killSwitch.isActive(tenantId)) {
     settleOrReport(
@@ -300,7 +304,10 @@ function driveRunnableRun(ctx: ExecutionContext, run: Run, loadProfiles: () => W
   }
   const draining = ctx.disposingRuns.get(run.id)
   if (draining) {
-    trackMaintenance(ctx, draining.finally(() => ctx.scheduleWake()))
+    trackMaintenance(
+      ctx,
+      draining.finally(() => ctx.scheduleWake()),
+    )
     return
   }
   const existingActor = ctx.actors.get(run.id)
@@ -312,25 +319,23 @@ function driveRunnableRun(ctx: ExecutionContext, run: Run, loadProfiles: () => W
       existingActor.signal.aborted)
   ) {
     if (!existingActor.context.isDisposed) {
-      trackMaintenance(ctx, 
-        ctx.scheduleRunDisposal(run.id, 'canceled', 'reset actor on resume').finally(() =>
-          ctx.scheduleWake(),
-        ),
+      trackMaintenance(
+        ctx,
+        ctx
+          .scheduleRunDisposal(run.id, 'canceled', 'reset actor on resume')
+          .finally(() => ctx.scheduleWake()),
       )
       return
     }
     ctx.actors.delete(run.id)
   }
   const existingCtx = ctx.runtime.getRunContext(run.id)
-  if (
-    existingCtx &&
-    (existingCtx.isAborted || existingCtx.isDraining) &&
-    !existingCtx.isDisposed
-  ) {
-    trackMaintenance(ctx, 
-      ctx.scheduleRunDisposal(run.id, 'canceled', 'reset aborted context on resume').finally(
-        () => ctx.scheduleWake(),
-      ),
+  if (existingCtx && (existingCtx.isAborted || existingCtx.isDraining) && !existingCtx.isDisposed) {
+    trackMaintenance(
+      ctx,
+      ctx
+        .scheduleRunDisposal(run.id, 'canceled', 'reset aborted context on resume')
+        .finally(() => ctx.scheduleWake()),
     )
     return
   }
@@ -435,7 +440,12 @@ function failRuntimeProfileLoad(ctx: ExecutionContext, run: Run, error: unknown)
  * Run one per-run wake step; a throw is reported as a structured `run.wake_step_failed` event and never disposes
  * the run, evicts its vault, or aborts the remaining wake pass. Returns `undefined` when the step failed.
  */
-function wakeStep<T>(ctx: ExecutionContext, runId: string, step: WakeStep, fn: () => T): T | undefined {
+function wakeStep<T>(
+  ctx: ExecutionContext,
+  runId: string,
+  step: WakeStep,
+  fn: () => T,
+): T | undefined {
   try {
     return fn()
   } catch (error) {
@@ -460,7 +470,12 @@ function wakePassStep<T>(step: WakePassStep, fn: () => T): T | undefined {
   }
 }
 
-function reportWakeStepFailure(ctx: ExecutionContext, runId: string, step: WakeStep, error: unknown): void {
+function reportWakeStepFailure(
+  ctx: ExecutionContext,
+  runId: string,
+  step: WakeStep,
+  error: unknown,
+): void {
   const { errorClass, message } = describeWakeError(error)
   ctx.safeEvent(
     runId,
