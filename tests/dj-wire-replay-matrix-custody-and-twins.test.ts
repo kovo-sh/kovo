@@ -187,6 +187,7 @@ async function proveHost(
       },
       () => assert.fail('an ungated explore auto-matrix row is never refused'),
       host.exploreReplay,
+      () => {},
     )
   const counter = (name: string) => counters.get(`coding_prove.${name}`) ?? 0
   return { app, explore, counter, proofs }

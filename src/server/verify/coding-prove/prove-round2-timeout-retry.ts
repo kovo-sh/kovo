@@ -1,13 +1,16 @@
 /**
  * Round-2 transient-timeout retry (`layer: verify`): when a proof's Round 1 already confirmed and its Round 2 ended on
  * a transient execution timeout (the kernel never judged it), the round runner replays Round 2 ONCE in a fresh
- * isolated round on a doubled per-round budget. The retry's own kernel verdict is Round 2's, so the strict two-round
- * rule is untouched: a finding still needs both rounds to confirm on their own wire. A kernel rejection, clean-twin
- * veto, script error or cancelled run is never retried.
+ * isolated round on a `min(ORIGIN_QUIESCE_HOLD_MAX_MS, remainingRunMs)` budget. The retry's own kernel verdict is
+ * Round 2's, so the strict two-round rule is untouched: a finding still needs both rounds to confirm on their own wire.
+ * A kernel rejection, clean-twin veto, script error or cancelled run (incl. a settlement phase the run's cancellation
+ * ended) is never retried.
  */
+import type { ProofScriptOutcome } from '../../core/ports/kovo-scan-runtime.ts'
 import { ORIGIN_QUIESCE_HOLD_MAX_MS } from '../../run-safety-budgets.ts'
 import { assertNever } from '../../run-status.ts'
 import type { RoundExecutionResult } from './prove-round-state.ts'
+import type { SettlementPhaseEnd } from './prove-settlement-clock.ts'
 
 /**
  * The run's wall-clock horizon a prove host's rounds read: `bounded` carries a LIVE deadline read (a stall-credited
@@ -21,13 +24,58 @@ export type ProveRunHorizon =
 /** The transient execution timeouts a Round 2 may be retried on (the kernel never saw a settlement exchange). */
 export type Round2TransientTimeout = 'sandbox_timeout' | 'settlement_phase_ended'
 
-/** The transient timeout a rejected round ended on, else `null` (a kernel verdict, a script error, a cancellation). */
+/**
+ * The transient timeout a rejected round ended on, else `null` (a kernel verdict, a script error, a cancellation:
+ * a `settlement_phase_ended` whose typed gap says the run's cancellation ended the phase is never transient).
+ */
 export function round2TransientTimeoutOf(r: RoundExecutionResult): Round2TransientTimeout | null {
-  if (r.confirmed || r.errorClass !== 'sandbox_timeout') return null
-  switch (r.reasonCode) {
+  const end =
+    r.facts?.kind === 'control_or_budget_gap' && r.facts.gap.gap === 'settlement_phase_ended'
+      ? r.facts.gap.end
+      : null
+  return transientOf(r.confirmed, r.reasonCode, r.errorClass, end)
+}
+
+/**
+ * The same reading of a settled proof's outcome (`explore_auto_matrix` re-offer): its typed rejection witness carries
+ * the round's `control_or_budget_gap` fact; a `settlement_phase_ended` without a readable phase end fails closed
+ * (`null`: settled, never re-offered).
+ */
+export function transientUnsettledOf(o: ProofScriptOutcome): Round2TransientTimeout | null {
+  return transientOf(o.confirmed, o.reasonCode, o.errorClass, settlementPhaseEndOf(o))
+}
+
+function transientOf(
+  confirmed: boolean,
+  reasonCode: string | undefined,
+  errorClass: string | undefined,
+  phaseEnd: SettlementPhaseEnd | null,
+): Round2TransientTimeout | null {
+  if (confirmed || errorClass !== 'sandbox_timeout') return null
+  switch (reasonCode) {
     case 'sandbox_timeout':
+      return reasonCode
     case 'settlement_phase_ended':
-      return r.reasonCode
+      return phaseEnd === 'deadline' || phaseEnd === 'hold_lost' ? reasonCode : null
+    default:
+      return null
+  }
+}
+
+/** The settlement-phase end a proof outcome's typed rejection witness carries (`null`: none / unreadable). */
+function settlementPhaseEndOf(o: ProofScriptOutcome): SettlementPhaseEnd | null {
+  const witness: object | null = o.rejectionFacts?.witness ?? null
+  const fact: unknown = witness !== null && 'fact' in witness ? witness.fact : null
+  if (typeof fact !== 'object' || fact === null || !('kind' in fact) || !('gap' in fact))
+    return null
+  const gap: unknown = fact.gap
+  if (fact.kind !== 'control_or_budget_gap' || typeof gap !== 'object' || gap === null) return null
+  if (!('gap' in gap) || gap.gap !== 'settlement_phase_ended' || !('end' in gap)) return null
+  switch (gap.end) {
+    case 'deadline':
+    case 'hold_lost':
+    case 'cancelled':
+      return gap.end
     default:
       return null
   }
@@ -38,31 +86,24 @@ export type Round2RetryBudget =
   | {
       readonly kind: 'retry'
       readonly timeoutMs: number
-      readonly boundBy: 'doubled' | 'hold_ceiling' | 'run_deadline'
+      readonly boundBy: 'hold_ceiling' | 'run_deadline'
     }
   | { readonly kind: 'no_budget'; readonly remainingRunMs: number }
 
 /**
- * `2 x timeoutMs`, clamped to the registered exclusive-hold ceiling (`ORIGIN_QUIESCE_HOLD_MAX_MS`, never below the
- * round's own original budget) and then to the run's remaining wall clock, so a retry never outlives the run.
+ * `Math.min(ORIGIN_QUIESCE_HOLD_MAX_MS, remainingRunMs)`: the registered exclusive-hold ceiling, clamped to the run's
+ * remaining wall clock, so a retry never outlives its hold or the run (`unbounded`: the hold ceiling alone).
  */
-export function round2RetryBudgetOf(
-  timeoutMs: number,
-  horizon: ProveRunHorizon,
-  nowMs: number,
-): Round2RetryBudget {
-  const ceiling = Math.max(timeoutMs, ORIGIN_QUIESCE_HOLD_MAX_MS)
-  const doubled = Math.min(2 * timeoutMs, ceiling)
-  const boundBy = doubled < 2 * timeoutMs ? 'hold_ceiling' : 'doubled'
+export function round2RetryBudgetOf(horizon: ProveRunHorizon, nowMs: number): Round2RetryBudget {
   switch (horizon.kind) {
     case 'unbounded':
-      return { kind: 'retry', timeoutMs: doubled, boundBy }
+      return { kind: 'retry', timeoutMs: ORIGIN_QUIESCE_HOLD_MAX_MS, boundBy: 'hold_ceiling' }
     case 'bounded': {
       const remainingRunMs = Math.floor(horizon.deadlineMs() - nowMs)
       if (!(remainingRunMs > 0)) return { kind: 'no_budget', remainingRunMs }
-      return remainingRunMs < doubled
+      return remainingRunMs < ORIGIN_QUIESCE_HOLD_MAX_MS
         ? { kind: 'retry', timeoutMs: remainingRunMs, boundBy: 'run_deadline' }
-        : { kind: 'retry', timeoutMs: doubled, boundBy }
+        : { kind: 'retry', timeoutMs: ORIGIN_QUIESCE_HOLD_MAX_MS, boundBy: 'hold_ceiling' }
     }
     default:
       return assertNever(horizon, 'ProveRunHorizon')
