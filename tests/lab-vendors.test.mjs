@@ -21,6 +21,7 @@ const ROOT = resolve(import.meta.dirname, '..')
 const SRC = join(ROOT, 'packages', 'cli', 'src')
 const vendors = await import(pathToFileURL(join(SRC, 'lab-vendors.mjs')).href)
 const lab = await import(pathToFileURL(join(SRC, 'lab-boot.mjs')).href)
+const config = await import(pathToFileURL(join(SRC, 'lab-repo-config.mjs')).href)
 
 /** A made-up key body: never a real credential. */
 const BODY = 'A1b2C3d4E5f6G7h8J9k0LmNoPq'
@@ -285,6 +286,137 @@ test('kovo lab vendor and kovo lab boot --json speak kovo.agent/v1', async t => 
   assert.equal(booted.envelope?.status, 'ok')
   assert.match(booted.data.message, /Stripe faked; subscriptions not tested\.$/)
   assert.deepEqual(booted.data.vendors, [report])
+})
+
+const setUses = (repo, name, uses) => {
+  const manifest = readManifest(repo)
+  manifest.vendors[name].uses = uses
+  writeFileSync(join(repo, '.kovo', 'lab.json'), `${JSON.stringify(manifest)}\n`)
+}
+
+test('a fake Kovo picked is re-evaluated when the agent later adds a feature the fake lacks', async t => {
+  const repo = repoWith(t, { vendors: { stripe: { uses: ['checkout_sessions'] } } })
+  assert.equal((await vendors.settleLabVendors(repo)).kind, 'settled')
+  assert.equal(readManifest(repo).vendors.stripe.decidedBy, 'kovo')
+
+  setUses(repo, 'stripe', ['checkout_sessions', 'subscriptions'])
+  const asked = await vendors.settleLabVendors(repo)
+  assert.equal(asked.kind, 'ask')
+  assert.deepEqual(asked.questions[0].lacks, ['subscriptions'])
+  assert.match(asked.questions[0].question, /^Kovo had picked "fake" for Stripe before the app's uses changed/)
+
+  // Back to features the fake covers: Kovo's fake holds again without asking.
+  setUses(repo, 'stripe', ['customers'])
+  const settled = await vendors.settleLabVendors(repo)
+  assert.equal(settled.kind, 'settled')
+  assert.deepEqual(settled.vendors.map(v => [v.use, v.decidedBy]), [['fake', 'kovo']])
+})
+
+test('a user-picked fake is kept for the gaps the user accepted and asked again for a new gap, never overridden', async t => {
+  const repo = repoWith(t, { vendors: { stripe: { uses: ['subscriptions'] } } })
+  await vendors.chooseVendor(repo, 'stripe', 'fake', () => assert.fail('no key prompt for fake'))
+  assert.deepEqual(readManifest(repo).vendors.stripe, {
+    uses: ['subscriptions'],
+    use: 'fake',
+    decidedBy: 'user',
+    accepted: ['subscriptions'],
+  })
+  // A feature the fake covers changes nothing the user accepted.
+  setUses(repo, 'stripe', ['subscriptions', 'customers'])
+  assert.equal((await vendors.settleLabVendors(repo)).kind, 'settled')
+
+  const catalog = await vendors.vendorCatalog()
+  const otherGap = catalog
+    .get('stripe')
+    .features.find(f => f.fake === 'lacks' && f.id !== 'subscriptions').id
+  setUses(repo, 'stripe', ['subscriptions', otherGap])
+  const before = readManifest(repo)
+  const asked = await vendors.settleLabVendors(repo)
+  assert.equal(asked.kind, 'ask')
+  assert.match(asked.questions[0].question, new RegExp(`^The user picked Kovo's Stripe fake, but the app now also uses ${otherGap}\\.`))
+  assert.deepEqual(readManifest(repo), before, 'the user decision is left as the user made it')
+
+  // A user decision for test mode or off covers any uses.
+  await vendors.chooseVendor(repo, 'stripe', 'off', () => assert.fail('no key prompt for off'))
+  assert.equal(readManifest(repo).vendors.stripe.accepted, undefined)
+  assert.equal((await vendors.settleLabVendors(repo)).kind, 'settled')
+})
+
+/** A lab boot on a fake engine whose normalized compose model is `services` (no Docker). */
+async function bootWith(t, repo, services) {
+  writeFileSync(join(repo, '.kovo', 'lab.compose.yml'), 'services: {}\n')
+  const project = lab.labProjectName(repo)
+  const model = { name: project, services, networks: { default: { name: `${project}_default` } } }
+  const engine = {
+    kovoProject: 'kovo',
+    docker: async args => assert.fail(`no docker call before the vendor check: ${args.join(' ')}`),
+    compose: async args => {
+      let rest = args.slice(args.lastIndexOf('-f') + 2)
+      while (rest[0] === '--env-file') rest = rest.slice(2)
+      if (rest[0] === 'config') return { code: 0, stdout: JSON.stringify(model), stderr: '' }
+      return assert.fail(`no compose ${rest.join(' ')} before the vendor check`)
+    },
+  }
+  const ctx = {
+    cwd: repo,
+    now: () => 0,
+    sleep: async () => {},
+    runner: async () => ({ code: 128, stdout: '', stderr: 'fatal: not a git repository' }),
+  }
+  return lab.labBoot(ctx, {
+    repo,
+    labRoot: repo,
+    composeFile: join('.kovo', 'lab.compose.yml'),
+    service: null,
+    port: null,
+    engine,
+    rpc: async () => assert.fail('no rpc'),
+    home: join(repo, 'home'),
+    enableLocalLab: async () => assert.fail('no consent'),
+    onProgress: () => {},
+    knownProjectId: null,
+  })
+}
+
+test('a faked vendor the lab runs no Emulate service for asks with the lab-file fix instead of reporting the fake', async t => {
+  const repo = repoWith(t, { vendors: { stripe: { uses: ['checkout_sessions'] } } })
+  const web = { build: { context: repo }, expose: ['3000'], networks: { default: null } }
+  const result = await bootWith(t, repo, { web })
+  assert.equal(result.kind, 'vendor_choice')
+  const [q] = result.questions
+  assert.equal(q.vendor, 'stripe')
+  assert.match(q.question, /^The lab runs no Emulate stripe service, so Kovo's Stripe fake is not there/)
+  assert.match(q.options[0].text, /add stripe to the `--service` list of the lab's `emulate` service/)
+  assert.deepEqual(
+    q.options.map(o => o.command),
+    ['kovo lab vendor stripe --use fake', 'kovo lab vendor stripe --use test', 'kovo lab vendor stripe --use off'],
+  )
+
+  const settled = await vendors.settleLabVendors(repo)
+  assert.deepEqual(await vendors.checkVendorFakes(repo, settled.vendors, ['github', 'stripe']), { kind: 'emulated' })
+  // A vendor not faked needs no Emulate service.
+  await vendors.chooseVendor(repo, 'stripe', 'off', () => assert.fail('no key prompt for off'))
+  const off = await vendors.settleLabVendors(repo)
+  assert.deepEqual(await vendors.checkVendorFakes(repo, off.vendors, []), { kind: 'emulated' })
+})
+
+test('committed_vendor_key stops firing once the variable is overridden in .kovo/.env or a lab service', async t => {
+  const repo = repoWith(t)
+  const live = `sk_${'live'}_${BODY}`
+  writeFileSync(join(repo, '.env'), `STRIPE_SECRET_KEY=${live}\nSTRIPE_OTHER=${live}\n`)
+  const git = async () => assert.fail('a plain folder needs no git')
+  const scan = async () => (await config.committedVendorKeyWarnings(repo, git)).warnings.map(w => w.variable)
+  assert.deepEqual(await scan(), ['STRIPE_SECRET_KEY', 'STRIPE_OTHER'])
+
+  writeFileSync(join(repo, '.kovo', '.env'), 'STRIPE_SECRET_KEY=\n')
+  assert.deepEqual(await scan(), ['STRIPE_OTHER'])
+
+  const warnings = (await config.committedVendorKeyWarnings(repo, git)).warnings
+  assert.deepEqual(config.withoutOverriddenVendorKeys(warnings, { services: { web: {} } }), warnings)
+  const environment = { services: { web: { environment: { STRIPE_OTHER: 'sk_test_fake' } } } }
+  assert.deepEqual(config.withoutOverriddenVendorKeys(warnings, environment), [])
+  const buildArgs = { services: { web: { build: { context: repo, args: { STRIPE_OTHER: 'x' } } } } }
+  assert.deepEqual(config.withoutOverriddenVendorKeys(warnings, buildArgs), [])
 })
 
 test('install guide: the agent fills vendors uses, relays vendor questions and never picks test mode', () => {

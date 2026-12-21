@@ -32,7 +32,8 @@ import { containerNetworks, lastLine, LAB_PROBE_ATTEMPT_TIMEOUT_MS, LAB_PROBE_PA
  * @typedef {EmulateProbeRoute & { composeService: string, network: EntryNetwork, service: string, port: number }}
  *   EmulateProbe one Emulate service to probe: `composeService` is the lab service running Emulate, `service` the
  *   Emulate service name, `port` its pinned seed port
- * @typedef {{ violations: LabViolation[], probes: EmulateProbe[] }} EmulateCheck `probes` is complete only when
+ * @typedef {{ violations: LabViolation[], probes: EmulateProbe[], services: string[] }} EmulateCheck `services`: every
+ *   Emulate service name the lab's sidecars run (`--service`), sorted; `probes` is complete only when
  *   `violations` is empty
  * @typedef {{ kind: 'refuses_bogus' }
  *   | { kind: 'failed', composeService: string, fixBy: 'compose_file' | 'kovo', hint: string }} EmulateProbeResult
@@ -102,6 +103,8 @@ export function checkEmulateLab(model, { root, hostRoot, text }) {
   const out = []
   /** @type {EmulateProbe[]} */
   const probes = []
+  /** @type {Set<string>} */
+  const emulated = new Set()
   const services = model?.services && typeof model.services === 'object' ? model.services : {}
   const emulateDir = pathApi(root).join(root, ...EMULATE_DIR)
   const seedPath = pathApi(root).join(root, ...SEED_FILE)
@@ -115,6 +118,7 @@ export function checkEmulateLab(model, { root, hostRoot, text }) {
     if (host !== '0.0.0.0')
       add('command', `runs Emulate listening on ${host ?? '127.0.0.1 (the default)'}`, 'Add `--host 0.0.0.0` to its command.', ['--host', 'command'])
     const listed = (flagValue(command, ['--service', '-s']) ?? '').split(',').map(s => s.trim()).filter(Boolean)
+    for (const service of listed) emulated.add(service)
     if (listed.length === 0) {
       add(
         'command',
@@ -166,7 +170,7 @@ export function checkEmulateLab(model, { root, hostRoot, text }) {
         probes.push({ ...route, composeService: name, network, service, port })
     }
   }
-  return { violations: out, probes }
+  return { violations: out, probes, services: [...emulated].sort() }
 }
 
 /**
