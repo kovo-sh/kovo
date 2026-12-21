@@ -1,0 +1,140 @@
+/**
+ * The clean-twin fuzzer's one `worker_threads` pool (`scripts/kernel-clean-twin-fuzzer.mts`): the relational model
+ * check, the single-mutator fuzz shards and the seeded property world chunks all queue FIFO on the same
+ * `W = clamp(floor(cpus / 2), 2, 8)` workers, so each worker loads the kernel module graph once and the lanes overlap
+ * instead of running serially on the main thread. A job is plain structured-clone data (seeds, fixtures, the world
+ * tables the main thread computed once); a worker never reads disk and never recomputes another job's inputs.
+ *
+ * Outcomes: a job's reply resolves its promise; a job that threw inside its worker rejects with {@link PoolJobThrew}
+ * (a deterministic harness / fixture fault: the CLI exits 2, exactly as when the lane ran on the main thread); a worker
+ * that cannot start, errors or exits fails the whole pool, and every in-flight and queued job rejects with that infra
+ * fault (the CLI exits 75: no verdict, never a blame). `close()` terminates every worker (the CLI's `finally`).
+ */
+import { availableParallelism } from 'node:os'
+import { Worker } from 'node:worker_threads'
+
+import type { FuzzFixture, FuzzReport } from './clean-twin-mutator.mts'
+import type { ModelReport, ModelSeed } from './clean-twin-model-checker.mts'
+import type { PropertyJob, PropertyShard } from './clean-twin-property-fuzzer.mts'
+
+/** `modelCheck(seeds, MODEL_EVALUATORS)` (the whole relational model check is one job). */
+export interface ModelJob {
+  readonly kind: 'model'
+  readonly seeds: readonly ModelSeed[]
+}
+
+/** `fuzzCleanTwins(fixtures, evaluateFuzzSubject)` over one contiguous fixture shard. */
+export interface FuzzJob {
+  readonly kind: 'fuzz'
+  readonly fixtures: readonly FuzzFixture[]
+}
+
+export type PoolJob = PropertyJob | ModelJob | FuzzJob
+
+/** Each job kind's reply value. */
+export interface PoolReplies {
+  readonly worlds: PropertyShard
+  readonly model: ModelReport
+  readonly fuzz: FuzzReport
+}
+
+/** A worker's one message per job: the job's value, or the message of the throw that ended it. */
+export type PoolReply =
+  | { readonly kind: 'ok'; readonly value: PoolReplies[PoolJob['kind']] }
+  | { readonly kind: 'threw'; readonly message: string }
+
+/** A job threw inside its worker (deterministic: the same job throws again), as opposed to a dead worker. */
+export class PoolJobThrew extends Error {}
+
+export interface CleanTwinPool {
+  readonly size: number
+  readonly submit: <K extends PoolJob['kind']>(
+    job: Extract<PoolJob, { readonly kind: K }>,
+  ) => Promise<PoolReplies[K]>
+  readonly close: () => Promise<void>
+}
+
+/** Jobs a lane splits into per pool worker: the queue's load-balancing granularity (a shape, not a ceiling). */
+const JOBS_PER_WORKER = 4
+
+/** The pool size for `cpus` logical CPUs: half of them, at least 2, at most 8. */
+const poolSize = (cpus: number): number => Math.min(8, Math.max(2, Math.floor(cpus / 2)))
+
+/** `count` items as contiguous `[from, to)` ranges, `JOBS_PER_WORKER` per pool worker (none when `count` is 0). */
+export function shardRanges(count: number, workers: number): { from: number; to: number }[] {
+  const per = Math.ceil(count / (workers * JOBS_PER_WORKER))
+  const ranges: { from: number; to: number }[] = []
+  for (let from = 0; from < count; from += per)
+    ranges.push({ from, to: Math.min(count, from + per) })
+  return ranges
+}
+
+const WORKER_URL = new URL('./clean-twin-property-worker.mts', import.meta.url)
+
+interface Pending {
+  readonly job: PoolJob
+  readonly resolve: (value: PoolReplies[PoolJob['kind']]) => void
+  readonly reject: (err: Error) => void
+}
+
+/** Spawn the pool now (every worker starts loading its modules at once); jobs queue until a worker is idle. */
+export function createCleanTwinPool(
+  size: number = poolSize(availableParallelism()),
+): CleanTwinPool {
+  const workers = Array.from({ length: size }, () => new Worker(WORKER_URL))
+  const idle = [...workers]
+  const busy = new Map<Worker, Pending>()
+  const queue: Pending[] = []
+  let ended: Error | null = null
+  const end = (err: Error): void => {
+    if (ended !== null) return
+    ended = err
+    for (const p of [...busy.values(), ...queue.splice(0)]) p.reject(err)
+    busy.clear()
+    idle.length = 0
+    for (const w of workers) void w.terminate()
+  }
+  const dispatch = (): void => {
+    for (let w = idle.shift(); w !== undefined; w = idle.shift()) {
+      const p = queue.shift()
+      if (p === undefined) return void idle.unshift(w)
+      try {
+        w.postMessage(p.job)
+        busy.set(w, p)
+      } catch (err) {
+        // A job that cannot be cloned never reaches a worker: a deterministic fault of that job alone.
+        idle.unshift(w)
+        p.reject(
+          new PoolJobThrew(`unclonable job: ${err instanceof Error ? err.message : String(err)}`),
+        )
+      }
+    }
+  }
+  for (const w of workers) {
+    w.on('message', (reply: PoolReply) => {
+      const p = busy.get(w)
+      if (p === undefined) return end(new Error('clean-twin pool worker replied without a job'))
+      busy.delete(w)
+      if (reply.kind === 'ok') p.resolve(reply.value)
+      else p.reject(new PoolJobThrew(reply.message))
+      idle.push(w)
+      dispatch()
+    })
+    w.once('error', end)
+    w.once('exit', code => end(new Error(`clean-twin pool worker exited ${code} without a report`)))
+  }
+  return {
+    size,
+    submit: <K extends PoolJob['kind']>(job: Extract<PoolJob, { readonly kind: K }>) =>
+      new Promise<PoolReplies[K]>((resolve, reject) => {
+        if (ended !== null) return reject(ended)
+        // The reply crossed the thread boundary as the value the worker computed for this job kind.
+        queue.push({ job, resolve: v => resolve(v as PoolReplies[K]), reject })
+        dispatch()
+      }),
+    close: async () => {
+      end(new Error('clean-twin pool closed'))
+      await Promise.all(workers.map(w => w.terminate()))
+    },
+  }
+}

@@ -3,10 +3,12 @@
  * - single-pass corpus load: `loadAllCorpusSeeds` is exactly the two historical lanes (`corpusCausalSeeds`,
  *   `corpusLifecycleSeeds`) from one walk;
  * - the seeded `worker_threads` property fuzzer: the real `--fast --worlds 10000` CLI exits 0 (0 FP) with
- *   `property_worlds=10000`, the same `--seed` reproduces the same report on the real pool, bad flags exit 2;
+ *   `property_worlds=10000`, the same `--seed` reproduces the same report on pools of different sizes, bad flags exit
+ *   2, a fuzz job that throws exits 2;
  * - base-pinned grader `extraBasePaths`: the base's helper is what the base grader reads, never the candidate's;
  * - `PRE_ENQUEUE_CLEAN_TWIN_FUZZ`: a scratch repo whose base fuzzer exits as told (0 pass, 1 / 2 `static`, 75 / 3
- *   inconclusive), a non-kernel diff runs nothing, and the real base-pinned fuzzer passes this checkout's kernel;
+ *   inconclusive), a non-kernel diff runs nothing, and the real base-pinned fuzzer passes this checkout's kernel with
+ *   the CLI run's exact summary (the CLI runs first and alone: the file's two 10k runs never contend for the CPU);
  * - the R3-05 `Mutator-family:` closed loop: a kernel P0 fix (a `Fixes-kernel-review:` trailer or a `Fixes-post-merge:`
  *   kernel P0 id) passes with a registered mutator trailer or a mutator diff and fails closed without (or with an
  *   unknown name); a host branch ref is never consulted (pmr-3bee25ff84d1: a pool node holds no such ref);
@@ -17,7 +19,7 @@ import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { after, test, type TestContext } from 'node:test'
+import { after, test } from 'node:test'
 import { basePinnedGraderCmd, runBasePinnedGrader } from '../scripts/lib/base-pinned-grader.mts'
 import {
   corpusCausalSeeds,
@@ -25,6 +27,7 @@ import {
   loadAllCorpusSeeds,
 } from '../scripts/lib/clean-twin-corpus-seeds.mts'
 import { runPropertyWorlds } from '../scripts/lib/clean-twin-property-fuzzer.mts'
+import { createCleanTwinPool } from '../scripts/lib/clean-twin-worker-pool.mts'
 import {
   CLEAN_TWIN_FUZZ_TAG,
   cleanTwinFuzzFailure,
@@ -37,19 +40,6 @@ const REPO = resolve(import.meta.dirname, '..')
 const { NODE_TEST_CONTEXT: _parent, ...baseEnv } = process.env
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'kovo-ct-fuzz-gate-')))
 after(() => rmSync(root, { recursive: true, force: true }))
-
-// The real 10k-world CLI runs alongside every in-process test below; the last CLI test awaits it.
-const cliAbort = new AbortController()
-after(() => cliAbort.abort())
-const hooks: Pick<TestContext, 'after'> = { after: fn => after(fn as () => unknown) }
-const cliStarted = performance.now()
-const fastCli = spawnAsync(
-  hooks,
-  process.execPath,
-  [join('scripts', 'kernel-clean-twin-fuzzer.mts'), '--fast', '--worlds', '10000'],
-  { cwd: REPO, env: baseEnv, signal: cliAbort.signal },
-).then(r => ({ r, ms: performance.now() - cliStarted }))
-fastCli.catch(() => {}) // awaited (and rethrown) by its own test
 
 const gitEnv = {
   ...baseEnv,
@@ -66,6 +56,38 @@ const git = (cwd: string, args: string[]) => {
   return { code: r.status ?? 1, stdout: String(r.stdout ?? '').trim(), stderr: String(r.stderr) }
 }
 
+/** The run's summary line without its wall-clock field. */
+const summaryOf = (stdout: string): string | undefined =>
+  /OK fixtures=.* (?=elapsedMs=)/.exec(stdout)?.[0]
+
+/** The real 10k CLI run's summary (the first test), which the base-pinned run of the same kernel must reproduce. */
+let cliSummary: string | undefined
+
+// First and alone: no other test of this file runs (or blocks this event loop) while the real CLI runs, so its wall
+// clock measures the fuzzer, not this file's own contention.
+test('the real --fast --worlds 10000 CLI exits 0 with the preserved summary + property_worlds', async t => {
+  const started = performance.now()
+  const r = await spawnAsync(
+    t,
+    process.execPath,
+    [join('scripts', 'kernel-clean-twin-fuzzer.mts'), '--fast', '--worlds', '10000'],
+    { cwd: REPO, env: baseEnv, signal: t.signal },
+  )
+  const ms = performance.now() - started
+  cliSummary = r.status === 0 ? summaryOf(r.stdout) : undefined
+  checkPerfBudget({
+    file: import.meta.filename,
+    name: 'clean-twin-fuzzer-10k-worlds',
+    ms,
+    budgetMs: 4500,
+  })
+  assert.equal(r.status, 0, r.stderr)
+  assert.match(
+    r.stdout,
+    /OK fixtures=\d+ applied=\d+ skipped=\d+ fp=0 .*lifecycle_checked=\d+ property_worlds=10000 elapsedMs=\d+/,
+  )
+})
+
 test('single-pass corpus load is exactly the causal and lifecycle seed lanes', () => {
   const all = loadAllCorpusSeeds(REPO)
   assert.ok(all.causal.length > 0 && all.lifecycle.length > 0)
@@ -77,11 +99,14 @@ test('single-pass corpus load is exactly the causal and lifecycle seed lanes', (
 
 test('the worker pool replays the same seeded worlds to the same report, 0 FP', async () => {
   const { causal } = loadAllCorpusSeeds(REPO)
-  const a = await runPropertyWorlds(causal, { worlds: 240, seed: 42 })
-  const b = await runPropertyWorlds(causal, { worlds: 240, seed: 42 })
-  assert.deepEqual(a, b)
+  // Two pool sizes partition the worlds differently: a world's verdict never depends on the partition.
+  const [two, three] = [createCleanTwinPool(2), createCleanTwinPool(3)]
+  after(() => Promise.all([two.close(), three.close()]))
+  const a = await runPropertyWorlds(two, causal, { worlds: 240, seed: 42 })
+  const b = await runPropertyWorlds(three, causal, { worlds: 240, seed: 42 })
+  assert.deepEqual({ ...a, workers: 3 }, b)
+  assert.deepEqual([a.workers, b.workers], [2, 3])
   assert.equal(a.applied + a.vacant, 240)
-  assert.ok(a.workers >= 2 && a.workers <= 8, String(a.workers))
   assert.ok(
     a.depths.every(n => n > 0),
     `every stack depth 1..3 realized: ${a.depths.join(',')}`,
@@ -304,29 +329,38 @@ test('R3-05 closed loop: a kernel P0 fix must link a registered mutator, else it
   assert.deepEqual(diff.verdict, { kind: 'conclusive', value: null })
 })
 
-test("the real base-pinned fuzzer passes this checkout's kernel (0 FP)", () => {
+test("the real base-pinned fuzzer passes this checkout's kernel (0 FP) with the CLI run's summary", () => {
+  assert.ok(cliSummary !== undefined, 'the first test records the CLI run this one must reproduce')
   const head = git(REPO, ['rev-parse', 'HEAD']).stdout
   const lines: string[] = []
+  let stdout = ''
   const verdict = cleanTwinFuzzFailure(
     REPO,
     { main: head, changedFiles: ['src/server/kernel/index.ts'] },
-    { env: gitEnv, git, log: l => lines.push(l) },
+    {
+      env: gitEnv,
+      git,
+      log: l => lines.push(l),
+      spawn: (cmd, args, opts) => {
+        const r = spawnSync(cmd, args, { ...opts, encoding: 'utf8' })
+        stdout = r.stdout
+        return r
+      },
+    },
   )
   assert.deepEqual(verdict, { kind: 'conclusive', value: null }, lines.join('\n'))
   assert.match(lines.join('\n'), /status=pass/)
+  assert.equal(summaryOf(stdout), cliSummary)
 })
 
-test('the real --fast --worlds 10000 CLI exits 0 with the preserved summary + property_worlds', async () => {
-  const { r, ms } = await fastCli
-  checkPerfBudget({
-    file: import.meta.filename,
-    name: 'clean-twin-fuzzer-10k-worlds',
-    ms,
-    budgetMs: 4500,
-  })
-  assert.equal(r.status, 0, r.stderr)
-  assert.match(
-    r.stdout,
-    /OK fixtures=\d+ applied=\d+ skipped=\d+ fp=0 .*lifecycle_checked=\d+ property_worlds=10000 elapsedMs=\d+/,
+test('a fuzz job that throws (an unsupported oracle-input case) exits the real CLI 2, never 75', () => {
+  const input = join(root, 'unsupported-oracle.json')
+  writeFileSync(input, JSON.stringify({ oracle: 'not_an_oracle', vulnerable: { input: {} } }))
+  const r = spawnSync(
+    process.execPath,
+    [join('scripts', 'kernel-clean-twin-fuzzer.mts'), '--no-scenarios', '--input', input],
+    { cwd: REPO, env: baseEnv, encoding: 'utf8' },
   )
+  assert.equal(r.status, 2, r.stderr)
+  assert.match(r.stderr, /fuzz: unsupported oracle-input oracle "not_an_oracle"/)
 })
