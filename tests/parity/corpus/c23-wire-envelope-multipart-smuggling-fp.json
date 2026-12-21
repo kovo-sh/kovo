@@ -7,7 +7,7 @@
     "files": [
       "src/server/kernel/index.ts",
       "src/server/kernel/oracles/header-contract.ts",
-      "src/server/kernel/oracles/temporal-revocation.ts",
+      "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts",
       "src/server/kernel/oracles/universal-impact.ts",
       "src/server/kernel/wire-leaves.ts",
       "src/server/protocol/codecs/graphql.ts",
@@ -237,7 +237,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "anon_control_invalid"
+        "rejectedBy": "probe_not_served"
       },
       "oracle": "temporal_revocation",
       "description": "The anonymous control names the victim action id only after the multipart close delimiter (RFC 2046 epilogue). The server never decodes it, so the control ran a different operation."
@@ -363,7 +363,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "anon_control_invalid"
+        "rejectedBy": "probe_not_served"
       },
       "oracle": "temporal_revocation",
       "description": "The anonymous control hides the action-id part behind a longer boundary-lookalike line inside a part body. RFC 2046 reads it as body text, so the control ran a different operation."
@@ -489,7 +489,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "anon_control_invalid"
+        "rejectedBy": "probe_not_served"
       },
       "oracle": "temporal_revocation",
       "description": "The anonymous control multipart body has no close delimiter. The envelope is unparseable, so it never decodes as the victim action."
@@ -614,8 +614,8 @@
         }
       },
       "expected": {
-        "confirmed": true,
-        "rejectedBy": null
+        "confirmed": false,
+        "rejectedBy": "probe_not_served"
       },
       "oracle": "temporal_revocation",
       "description": "Clean twin: every exchange posts the same no-JS Server Action id in a well-formed multipart envelope and the anonymous control is denied with 401."

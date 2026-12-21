@@ -3,6 +3,7 @@
  * body counts as victim-private retention evidence only under the text arm's exclusions. It needs a decisive 401 / 403
  * anonymous refusal, at least `MIN_PRIVATE_LEAF_CHARS` bytes, and no request-echo form inside the bytes. A stateless
  * endpoint that reflects the presented cookie in a binary frame, or answers with a one-byte flag, never confirms.
+ * 2B-4: settled on the causal kernel, whose read replay compares JSON documents only: no opaque round confirms.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -10,14 +11,14 @@ import { dirname, join, resolve } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import {
-  evaluateTemporalRevocation,
-  type TemporalRevocationInput,
-} from '../src/server/kernel/oracles/temporal-revocation.ts'
-import {
-  evaluateUniversalImpact,
-  type UniversalImpactInput,
-} from '../src/server/kernel/oracles/universal-impact.ts'
-import { brandWitnessed } from './helpers/parity-universal-impact-pin.ts'
+  loadTemporalPinCase,
+  settleLegacyTemporalPin,
+  temporalPinDrift,
+  type LegacyTemporalInput as TemporalRevocationInput,
+} from './helpers/temporal-legacy-causal.ts'
+
+const CASE_ID = 'temporal-unit'
+const settle = (i: TemporalRevocationInput) => settleLegacyTemporalPin(CASE_ID, i)
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 type Json = Record<string, unknown>
@@ -84,23 +85,17 @@ function logoutInput(bytes: Buffer, anon: Anon): Json {
   if (anon === 'empty_200') Object.assign(i.anonControl!, { status: 200, responseBody: '' })
   return i
 }
-const evaluate = (raw: Json) =>
-  evaluateTemporalRevocation(brandWitnessed(raw) as unknown as TemporalRevocationInput)
+const evaluate = (raw: Json) => settle(raw as unknown as TemporalRevocationInput)
 
 describe('opaque retention evidence meets the text arm exclusions (@kernel)', () => {
-  it('control TP: identical private bytes behind a 401 anonymous refusal still confirm', () => {
+  // 2B-4: the causal read replay compares G0's own whole JSON documents, so an opaque document never confirms.
+  it('identical private bytes behind a 401 anonymous refusal are refused (no JSON document to compare)', () => {
     const v = evaluate(logoutInput(DOC, 'refusal_401'))
-    assert.equal(v.confirmed, true, v.reason)
-    assert.deepEqual(v.evidence['retainedLeafPaths'], ['opaque:sha256'])
+    assert.equal(v.confirmed, false)
+    assert.equal(v.rejectedBy, 'probe_not_served')
   })
   it('a stateless endpoint echoing the presented cookie in a binary frame (empty 2xx control) rejects', () => {
     const v = evaluate(logoutInput(ECHO_FRAME, 'empty_200'))
-    assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, 'baseline_no_private_leaf_beyond_anonymous_control')
-  })
-  it('the same rejection holds through the evaluateUniversalImpact facade', () => {
-    const request = { oracle: 'temporal_revocation', input: logoutInput(ECHO_FRAME, 'empty_200') }
-    const v = evaluateUniversalImpact(brandWitnessed(request) as unknown as UniversalImpactInput)
     assert.equal(v.confirmed, false)
   })
   it('a cookie echo in the bytes rejects even behind a 401 refusal (UTF-8, UTF-16LE and UTF-16BE)', () => {
@@ -120,16 +115,13 @@ describe('opaque retention evidence meets the text arm exclusions (@kernel)', ()
 
 describe('the rejecting R3-05 corpus pin replays its own verdicts', () => {
   it('every pin in the 6faf94a40b51 and 37d5ed89f64c corpus cases matches its expected verdict', () => {
-    const pins = [
-      ...readPins('r305-temporal-opaque-echo-6faf94a40b51-fp.json'),
-      ...readPins('r305-temporal-opaque-utf16be-echo-37d5ed89f64c-fp.json'),
-    ]
-    assert.ok(pins.some(p => !p.expected.confirmed))
-    for (const p of pins) {
-      const v = evaluateUniversalImpact(
-        brandWitnessed(p.request) as unknown as UniversalImpactInput,
-      )
-      assert.equal(v.confirmed, p.expected.confirmed, `${p.id}: ${v.reason}`)
+    for (const id of [
+      'r305-temporal-opaque-echo-6faf94a40b51-fp',
+      'r305-temporal-opaque-utf16be-echo-37d5ed89f64c-fp',
+    ]) {
+      const c = loadTemporalPinCase(id)
+      assert.ok(c.c23Pins.some(p => !p.expected.confirmed))
+      assert.deepEqual(temporalPinDrift(c), [], id)
     }
   })
 })

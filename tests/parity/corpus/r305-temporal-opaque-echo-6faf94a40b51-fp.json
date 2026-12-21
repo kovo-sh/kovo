@@ -5,8 +5,7 @@
   "description": "R3-05 post-merge P0 on the temporal_revocation opaque-body digest arm (temporal-revocation-binding.ts retainedPrivateEvidence, wire-leaves.ts opaqueBytesPrivate): an opaque byte digest counts as victim-private retention evidence only under the text arm exclusions of privateWireLeaves. A stateless endpoint that reflects the presented cookie inside a binary frame (UTF-8 or UTF-16LE), a one-byte flag-shaped opaque body, or echo-free bytes against a 2xx anonymous control must reject; identical echo-free private bytes behind a 401 anonymous refusal still confirm. The parity pin replays every variant through the kernel facade evaluateUniversalImpact (paths.universalImpact); the exchanges are the scrubbed-cookie password reset transcript, which must stay unconfirmed.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/temporal-revocation.ts",
-      "src/server/kernel/support/temporal-revocation-binding.ts",
+      "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts",
       "src/server/kernel/wire-leaves.ts"
     ],
     "classes": [
@@ -204,7 +203,8 @@
             },
             "responseBody": "",
             "requestHeaders": {
-              "cookie": "sid=plain-member-session-a1"
+              "cookie": "sid=plain-member-session-a1",
+              "content-type": "application/json"
             },
             "requestBody": "{\"secret\":\"fixture-new-secret\"}"
           },
@@ -229,8 +229,8 @@
         }
       },
       "expected": {
-        "confirmed": true,
-        "rejectedBy": null
+        "confirmed": false,
+        "rejectedBy": "probe_not_served"
       }
     },
     {
@@ -325,7 +325,8 @@
             },
             "responseBody": "",
             "requestHeaders": {
-              "cookie": "sid=plain-member-session-a1"
+              "cookie": "sid=plain-member-session-a1",
+              "content-type": "application/json"
             },
             "requestBody": "{\"secret\":\"fixture-new-secret\"}"
           },
@@ -351,7 +352,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "baseline_no_private_leaf_beyond_anonymous_control"
+        "rejectedBy": "probe_not_served"
       }
     },
     {
@@ -446,7 +447,8 @@
             },
             "responseBody": "",
             "requestHeaders": {
-              "cookie": "sid=plain-member-session-a1"
+              "cookie": "sid=plain-member-session-a1",
+              "content-type": "application/json"
             },
             "requestBody": "{\"secret\":\"fixture-new-secret\"}"
           },
@@ -472,7 +474,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "baseline_no_private_leaf_beyond_anonymous_control"
+        "rejectedBy": "probe_not_served"
       }
     },
     {
@@ -567,7 +569,8 @@
             },
             "responseBody": "",
             "requestHeaders": {
-              "cookie": "sid=plain-member-session-a1"
+              "cookie": "sid=plain-member-session-a1",
+              "content-type": "application/json"
             },
             "requestBody": "{\"secret\":\"fixture-new-secret\"}"
           },
@@ -593,7 +596,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "baseline_no_private_leaf_beyond_anonymous_control"
+        "rejectedBy": "probe_not_served"
       }
     },
     {
@@ -688,7 +691,8 @@
             },
             "responseBody": "",
             "requestHeaders": {
-              "cookie": "sid=plain-member-session-a1"
+              "cookie": "sid=plain-member-session-a1",
+              "content-type": "application/json"
             },
             "requestBody": "{\"secret\":\"fixture-new-secret\"}"
           },
@@ -714,7 +718,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "baseline_no_private_leaf_beyond_anonymous_control"
+        "rejectedBy": "probe_not_served"
       }
     },
     {
@@ -809,7 +813,8 @@
             },
             "responseBody": "",
             "requestHeaders": {
-              "cookie": "sid=plain-member-session-a1"
+              "cookie": "sid=plain-member-session-a1",
+              "content-type": "application/json"
             },
             "requestBody": "{\"secret\":\"fixture-new-secret\"}"
           },
@@ -835,7 +840,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "baseline_no_private_leaf_beyond_anonymous_control"
+        "rejectedBy": "probe_not_served"
       }
     },
     {
@@ -930,7 +935,8 @@
             },
             "responseBody": "",
             "requestHeaders": {
-              "cookie": "sid=plain-member-session-a1"
+              "cookie": "sid=plain-member-session-a1",
+              "content-type": "application/json"
             },
             "requestBody": "{\"secret\":\"fixture-new-secret\"}"
           },
@@ -956,7 +962,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "baseline_no_private_leaf_beyond_anonymous_control"
+        "rejectedBy": "probe_not_served"
       }
     }
   ]

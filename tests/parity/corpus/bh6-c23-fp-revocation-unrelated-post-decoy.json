@@ -5,7 +5,7 @@
   "description": "Bug-Hunt Iter 6 (BH6-C23-KERNEL) rejecting bypass variant: any 2xx non-read request (posting a comment) caller-labelled as a logout / token revocation, an effect control on the replayed surface itself, a host attestation naming another credential or event, or a password reset / role downgrade issued for another principal posed as the revocation of the replayed credential. c23Pins carry the bypass variants (each confirmed by the pre-fix oracle) plus a confirming clean twin. The host revocation attestation and the role_downgrade kind are retired: attestation-shaped inputs are ignored (only a witnessed 401 effect substantiates a revocation) and role_downgrade rejects as an unknown kind; exchanges replay through the retired declarative VM and the proof-receipt path, both of which must stay unconfirmed.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/temporal-revocation.ts",
+      "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts",
       "src/server/kernel/index.ts",
       "src/server/kernel/oracles/universal-impact.ts",
       "src/server/kernel/wire-leaves.ts",
@@ -146,7 +146,8 @@
             "principal": "victim",
             "credentialFingerprint": "fp-victim-tok",
             "requestHeaders": {
-              "authorization": "Bearer parity-c23-victim-token"
+              "authorization": "Bearer parity-c23-victim-token",
+              "content-type": "application/json"
             },
             "responseBody": "",
             "requestBody": "{\"body\":\"hello\"}"
@@ -301,7 +302,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "revocation_effect_unwitnessed"
+        "rejectedBy": "revocation_effect_on_replayed_surface"
       },
       "oracle": "temporal_revocation"
     },
@@ -653,7 +654,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "revocation_event_not_bound_to_principal"
+        "rejectedBy": "fresh_login_denied_missing"
       },
       "oracle": "temporal_revocation"
     },
@@ -693,7 +694,8 @@
             "principal": "owner",
             "credentialFingerprint": "fp-owner",
             "requestHeaders": {
-              "authorization": "Bearer parity-c23-owner-token"
+              "authorization": "Bearer parity-c23-owner-token",
+              "content-type": "application/json"
             },
             "responseBody": "",
             "requestBody": "{\"role\":\"member\"}"

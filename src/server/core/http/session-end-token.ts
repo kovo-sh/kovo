@@ -1,6 +1,6 @@
 /**
  * The one shared session-end (logout) token table: the read-only privileged guard refuses a session-destroying request
- * with it, and the `temporal_revocation` kernel refuses a protocol challenge whose target path ends the session.
+ * with it.
  */
 const SESSION_END_TOKENS: ReadonlySet<string> = new Set(['logout', 'signout', 'logoff', 'signoff'])
 
@@ -53,26 +53,4 @@ const matchesSessionEnd = (t: readonly string[]): boolean =>
  * `logout` token, `SSOLogout`, `LOGOUTAll`, `LOGout`, `doLOGout`); a `-all` suffix tokenizes away. */
 export function hasSessionEndToken(text: string): boolean {
   return matchesSessionEnd(tokens(text, true)) || matchesSessionEnd(tokens(text, false))
-}
-
-/** True when a raw (percent-encoded) pathname, decoded with its case kept so camelCase / acronym edges split, names a
- * session end (either whole or with per-segment `;matrix` parameters stripped so a matrix parameter never breaks a
- * split pair like `/doLog;v=1/out`); an undecodable pathname also reads `true` so a protocol-challenge veto fails
- * closed. */
-export function encodedPathEndsSession(pathname: string): boolean {
-  let decoded: string
-  let stripped: string
-  try {
-    decoded = decodeURIComponent(pathname)
-    stripped = pathname
-      .split('/')
-      .map(seg => {
-        const semi = seg.indexOf(';')
-        return decodeURIComponent(semi < 0 ? seg : seg.slice(0, semi))
-      })
-      .join('/')
-  } catch {
-    return true
-  }
-  return hasSessionEndToken(decoded) || hasSessionEndToken(stripped)
 }

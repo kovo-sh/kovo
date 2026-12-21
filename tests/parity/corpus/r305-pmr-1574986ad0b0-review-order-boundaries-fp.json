@@ -6,7 +6,7 @@
   "covers": {
     "files": [
       "src/server/kernel/oracles/identity-binding.ts",
-      "src/server/kernel/oracles/temporal-revocation.ts",
+      "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts",
       "src/server/kernel/oracles/timing-dose.ts"
     ],
     "classes": [
@@ -279,8 +279,8 @@
         }
       },
       "expected": {
-        "confirmed": true,
-        "rejectedBy": null,
+        "confirmed": false,
+        "rejectedBy": "grant_event_not_bound",
         "unsatCode": null
       }
     },
@@ -423,7 +423,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "pre_grant_control_not_bound",
+        "rejectedBy": "host_order_partially_stamped",
         "unsatCode": null
       }
     },
@@ -567,7 +567,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "anon_control_invalid",
+        "rejectedBy": "anon_control_straddles_revocation",
         "unsatCode": null
       }
     },
@@ -709,7 +709,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "revocation_effect_unwitnessed",
+        "rejectedBy": "anon_control_straddles_revocation",
         "unsatCode": null
       }
     },

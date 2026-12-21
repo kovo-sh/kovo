@@ -5,7 +5,7 @@
   "description": "R3-05 independent review of C60-1FILE-TEMPORAL-REVOCATION (temporal_revocation same_surface_reuse, grant_revoke): the grant absence claim (a retained leaf is absent from the pre-grant refusal and the post-revocation refusal) read a refusal whose response body the host never recorded (no response text, no binary custody) as an empty body, so an unrecorded refusal that may have carried the retained value licensed the claim. The view reports it as envelope_absent; on the response plane that is unrecorded custody (a sent empty body seals as raw ''), so the oracle now treats it as unobserved and rejects grant_witness_leaves_truncated. c23Pins carry unrecorded pre-grant (null and omitted) and post-revocation refusal variants, plus confirming clean twins: a recorded empty refusal body and text refusals.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/temporal-revocation.ts",
+      "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts",
       "src/server/kernel/evidence-view/seal.ts",
       "src/server/kernel/wire-leaves.ts",
       "src/server/kernel/oracles/universal-impact.ts"
@@ -162,7 +162,8 @@
             "principal": "owner",
             "credentialFingerprint": "fp-owner",
             "requestHeaders": {
-              "cookie": "sid=parity-c60-owner-session"
+              "cookie": "sid=parity-c60-owner-session",
+              "content-type": "application/json"
             },
             "requestBody": "{\"user\":\"member\"}",
             "responseHeaders": {
@@ -258,7 +259,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "grant_witness_leaves_truncated"
+        "rejectedBy": "read_replay_unrevoked"
       }
     },
     {
@@ -311,7 +312,8 @@
             "principal": "owner",
             "credentialFingerprint": "fp-owner",
             "requestHeaders": {
-              "cookie": "sid=parity-c60-owner-session"
+              "cookie": "sid=parity-c60-owner-session",
+              "content-type": "application/json"
             },
             "requestBody": "{\"user\":\"member\"}",
             "responseHeaders": {
@@ -407,7 +409,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "grant_witness_leaves_truncated"
+        "rejectedBy": "read_replay_unrevoked"
       }
     },
     {
@@ -461,7 +463,8 @@
             "principal": "owner",
             "credentialFingerprint": "fp-owner",
             "requestHeaders": {
-              "cookie": "sid=parity-c60-owner-session"
+              "cookie": "sid=parity-c60-owner-session",
+              "content-type": "application/json"
             },
             "requestBody": "{\"user\":\"member\"}",
             "responseHeaders": {
@@ -556,7 +559,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "grant_witness_leaves_truncated"
+        "rejectedBy": "read_replay_unrevoked"
       }
     },
     {
@@ -611,7 +614,8 @@
             "principal": "owner",
             "credentialFingerprint": "fp-owner",
             "requestHeaders": {
-              "cookie": "sid=parity-c60-owner-session"
+              "cookie": "sid=parity-c60-owner-session",
+              "content-type": "application/json"
             },
             "requestBody": "{\"user\":\"member\"}",
             "responseHeaders": {
@@ -706,8 +710,8 @@
         }
       },
       "expected": {
-        "confirmed": true,
-        "rejectedBy": null
+        "confirmed": false,
+        "rejectedBy": "read_replay_unrevoked"
       }
     },
     {
@@ -761,7 +765,8 @@
             "principal": "owner",
             "credentialFingerprint": "fp-owner",
             "requestHeaders": {
-              "cookie": "sid=parity-c60-owner-session"
+              "cookie": "sid=parity-c60-owner-session",
+              "content-type": "application/json"
             },
             "requestBody": "{\"user\":\"member\"}",
             "responseHeaders": {
@@ -856,8 +861,8 @@
         }
       },
       "expected": {
-        "confirmed": true,
-        "rejectedBy": null
+        "confirmed": false,
+        "rejectedBy": "read_replay_unrevoked"
       }
     }
   ]

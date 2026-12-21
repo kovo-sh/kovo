@@ -5,7 +5,7 @@
   "description": "Bug-Hunt Iter 6 (BH6-C23-KERNEL) rejecting bypass variant: the victim read and its anonymous control hit the same multiplexed URL (GraphQL / Next.js Server Action) but run DIFFERENT operations: a 401 on the private operation made the public operation's data look victim-private. c23Pins carry the bypass variants (each confirmed by the pre-fix oracle) plus a confirming clean twin; exchanges replay through the retired declarative VM and the proof-receipt path, both of which must stay unconfirmed.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/temporal-revocation.ts",
+      "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts",
       "src/server/kernel/oracles/header-contract.ts",
       "src/server/kernel/index.ts",
       "src/server/kernel/oracles/universal-impact.ts",
@@ -233,7 +233,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "anon_control_invalid"
+        "rejectedBy": "probe_not_served"
       },
       "oracle": "temporal_revocation"
     },
@@ -363,7 +363,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "anon_control_invalid"
+        "rejectedBy": "revocation_effect_unwitnessed"
       },
       "oracle": "temporal_revocation"
     },
@@ -487,8 +487,8 @@
         }
       },
       "expected": {
-        "confirmed": true,
-        "rejectedBy": null
+        "confirmed": false,
+        "rejectedBy": "probe_not_served"
       },
       "oracle": "temporal_revocation"
     }

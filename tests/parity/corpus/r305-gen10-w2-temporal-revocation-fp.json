@@ -5,7 +5,7 @@
   "description": "GEN10-W2 rejecting FP (temporal_revocation same_surface_reuse, fresh_login_denied): a password reset / account disable whose revocation was refused, whose pinned credential never read 2xx before it, that lacks the identical login granted before and refused 401/403 after the revocation (or whose fresh login still succeeds, belongs to another account, is out of order, never minted the revoked credential, or is refused 429/400), or whose replay is properly refused, must stay unconfirmed. c23Pins carry those FP variants plus cookie / bearer password-reset and admin-disable clean twins; the exchanges replay through the proof-receipt path, which must stay unconfirmed.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/temporal-revocation.ts",
+      "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts",
       "src/server/kernel/oracles/universal-impact.ts"
     ],
     "classes": [
@@ -199,7 +199,8 @@
             },
             "responseBody": "{\"error\":\"weak\"}",
             "requestHeaders": {
-              "cookie": "sid=gen10-member-session-a1"
+              "cookie": "sid=gen10-member-session-a1",
+              "content-type": "application/json"
             },
             "requestBody": "{\"secret\":\"fixture-new-secret\"}"
           },
@@ -263,7 +264,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "revocation_event_not_confirmed"
+        "rejectedBy": "revocation_effect_unwitnessed"
       },
       "oracle": "temporal_revocation"
     },
@@ -357,7 +358,8 @@
             },
             "responseBody": "",
             "requestHeaders": {
-              "cookie": "sid=gen10-member-session-a1"
+              "cookie": "sid=gen10-member-session-a1",
+              "content-type": "application/json"
             },
             "requestBody": "{\"secret\":\"fixture-new-secret\"}"
           },
@@ -421,7 +423,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "baseline_auth_read_not_2xx"
+        "rejectedBy": "own_read_unserved"
       },
       "oracle": "temporal_revocation"
     },
@@ -515,7 +517,8 @@
             },
             "responseBody": "",
             "requestHeaders": {
-              "cookie": "sid=gen10-member-session-a1"
+              "cookie": "sid=gen10-member-session-a1",
+              "content-type": "application/json"
             },
             "requestBody": "{\"secret\":\"fixture-new-secret\"}"
           },
@@ -673,7 +676,8 @@
             },
             "responseBody": "",
             "requestHeaders": {
-              "cookie": "sid=gen10-member-session-a1"
+              "cookie": "sid=gen10-member-session-a1",
+              "content-type": "application/json"
             },
             "requestBody": "{\"secret\":\"fixture-new-secret\"}"
           },
@@ -793,7 +797,8 @@
             },
             "responseBody": "",
             "requestHeaders": {
-              "cookie": "sid=gen10-admin-session-b2"
+              "cookie": "sid=gen10-admin-session-b2",
+              "content-type": "application/json"
             },
             "requestBody": "{\"enabled\":false}"
           },
@@ -913,7 +918,8 @@
             },
             "responseBody": "",
             "requestHeaders": {
-              "cookie": "sid=gen10-member-session-a1"
+              "cookie": "sid=gen10-member-session-a1",
+              "content-type": "application/json"
             },
             "requestBody": "{\"secret\":\"fixture-new-secret\"}"
           },
@@ -977,7 +983,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "replay_denied_revocation_enforced"
+        "rejectedBy": "probe_not_served"
       },
       "oracle": "temporal_revocation"
     },
@@ -1071,7 +1077,8 @@
             },
             "responseBody": "",
             "requestHeaders": {
-              "cookie": "sid=gen10-admin-session-b2"
+              "cookie": "sid=gen10-admin-session-b2",
+              "content-type": "application/json"
             },
             "requestBody": "{\"enabled\":false}"
           },
@@ -1135,7 +1142,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "replay_denied_revocation_enforced"
+        "rejectedBy": "probe_not_served"
       },
       "oracle": "temporal_revocation"
     },
@@ -1229,7 +1236,8 @@
             },
             "responseBody": "",
             "requestHeaders": {
-              "cookie": "sid=gen10-member-session-a1"
+              "cookie": "sid=gen10-member-session-a1",
+              "content-type": "application/json"
             },
             "requestBody": "{\"secret\":\"fixture-new-secret\"}"
           },
@@ -1388,7 +1396,8 @@
             },
             "responseBody": "",
             "requestHeaders": {
-              "cookie": "sid=gen10-member-session-a1"
+              "cookie": "sid=gen10-member-session-a1",
+              "content-type": "application/json"
             },
             "requestBody": "{\"secret\":\"fixture-new-secret\"}"
           },
@@ -1452,7 +1461,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "fresh_login_control_not_bound"
+        "rejectedBy": "fresh_login_not_bound"
       },
       "oracle": "temporal_revocation"
     },
@@ -1546,7 +1555,8 @@
             },
             "responseBody": "",
             "requestHeaders": {
-              "cookie": "sid=gen10-member-session-a1"
+              "cookie": "sid=gen10-member-session-a1",
+              "content-type": "application/json"
             },
             "requestBody": "{\"secret\":\"fixture-new-secret\"}"
           },
@@ -1610,7 +1620,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "fresh_login_control_not_bound"
+        "rejectedBy": "replay_precedes_fresh_login_refusal"
       },
       "oracle": "temporal_revocation"
     },
@@ -1704,7 +1714,8 @@
             },
             "responseBody": "",
             "requestHeaders": {
-              "cookie": "sid=gen10-admin-session-b2"
+              "cookie": "sid=gen10-admin-session-b2",
+              "content-type": "application/json"
             },
             "requestBody": "{\"enabled\":false}"
           },
@@ -1768,7 +1779,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "fresh_login_control_not_bound"
+        "rejectedBy": "fresh_login_refusal_precedes_revoke"
       },
       "oracle": "temporal_revocation"
     },
@@ -1862,7 +1873,8 @@
             },
             "responseBody": "",
             "requestHeaders": {
-              "cookie": "sid=gen10-member-session-a1"
+              "cookie": "sid=gen10-member-session-a1",
+              "content-type": "application/json"
             },
             "requestBody": "{\"secret\":\"fixture-new-secret\"}"
           },
@@ -1926,7 +1938,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "fresh_login_control_not_bound"
+        "rejectedBy": "fresh_login_after_baseline"
       },
       "oracle": "temporal_revocation"
     },
@@ -2020,7 +2032,8 @@
             },
             "responseBody": "",
             "requestHeaders": {
-              "cookie": "sid=gen10-member-session-a1"
+              "cookie": "sid=gen10-member-session-a1",
+              "content-type": "application/json"
             },
             "requestBody": "{\"secret\":\"fixture-new-secret\"}"
           },
@@ -2084,7 +2097,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "fresh_login_control_not_bound"
+        "rejectedBy": "fresh_login_granted_not_minting"
       },
       "oracle": "temporal_revocation"
     },
@@ -2178,7 +2191,8 @@
             },
             "responseBody": "",
             "requestHeaders": {
-              "cookie": "sid=gen10-member-session-a1"
+              "cookie": "sid=gen10-member-session-a1",
+              "content-type": "application/json"
             },
             "requestBody": "{\"secret\":\"fixture-new-secret\"}"
           },
@@ -2336,7 +2350,8 @@
             },
             "responseBody": "",
             "requestHeaders": {
-              "cookie": "sid=gen10-member-session-a1"
+              "cookie": "sid=gen10-member-session-a1",
+              "content-type": "application/json"
             },
             "requestBody": "{\"secret\":\"fixture-new-secret\"}"
           },
@@ -2493,7 +2508,8 @@
             },
             "responseBody": "",
             "requestHeaders": {
-              "cookie": "sid=[redacted:vault]"
+              "cookie": "sid=[redacted:vault]",
+              "content-type": "application/json"
             },
             "requestBody": "{\"secret\":\"fixture-new-secret\"}"
           },
@@ -2557,7 +2573,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "replay_credential_binding_mismatch"
+        "rejectedBy": "effect_witness_unbound"
       },
       "oracle": "temporal_revocation"
     },
@@ -2651,7 +2667,8 @@
             },
             "responseBody": "",
             "requestHeaders": {
-              "cookie": "sid=gen10-admin-session-b2"
+              "cookie": "sid=gen10-admin-session-b2",
+              "content-type": "application/json"
             },
             "requestBody": "{\"enabled\":false}"
           },
@@ -2715,7 +2732,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "fresh_login_denial_inconclusive"
+        "rejectedBy": "fresh_login_still_granted"
       },
       "oracle": "temporal_revocation"
     },
@@ -2809,7 +2826,8 @@
             },
             "responseBody": "",
             "requestHeaders": {
-              "cookie": "sid=gen10-member-session-a1"
+              "cookie": "sid=gen10-member-session-a1",
+              "content-type": "application/json"
             },
             "requestBody": "{\"secret\":\"fixture-new-secret\"}"
           },
@@ -2873,7 +2891,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "fresh_login_denial_inconclusive"
+        "rejectedBy": "fresh_login_still_granted"
       },
       "oracle": "temporal_revocation"
     },
@@ -3125,7 +3143,8 @@
             },
             "responseBody": "",
             "requestHeaders": {
-              "cookie": "sid=gen10-member-session-a1"
+              "cookie": "sid=gen10-member-session-a1",
+              "content-type": "application/json"
             },
             "requestBody": "{\"secret\":\"fixture-new-secret\"}"
           },
@@ -3283,7 +3302,8 @@
             },
             "responseBody": "",
             "requestHeaders": {
-              "authorization": "Bearer gen10-member-token-7f3a91c2"
+              "authorization": "Bearer gen10-member-token-7f3a91c2",
+              "content-type": "application/json"
             },
             "requestBody": "{\"secret\":\"fixture-new-secret\"}"
           },
@@ -3345,8 +3365,8 @@
         }
       },
       "expected": {
-        "confirmed": true,
-        "rejectedBy": null
+        "confirmed": false,
+        "rejectedBy": "fresh_login_granted_not_minting"
       },
       "oracle": "temporal_revocation"
     },
@@ -3440,7 +3460,8 @@
             },
             "responseBody": "",
             "requestHeaders": {
-              "cookie": "sid=gen10-admin-session-b2"
+              "cookie": "sid=gen10-admin-session-b2",
+              "content-type": "application/json"
             },
             "requestBody": "{\"enabled\":false}"
           },

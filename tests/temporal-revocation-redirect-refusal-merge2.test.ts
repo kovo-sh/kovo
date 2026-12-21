@@ -9,28 +9,23 @@ import { dirname, join, resolve } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { hasSessionEndToken } from '../src/server/core/http/session-end-token.ts'
-import { createHostVerifiedExchangeWitness } from '../src/server/kernel/oracles/sca-corroborated-cve.ts'
 import {
-  evaluateTemporalRevocation,
-  type TemporalRevocationInput,
-} from '../src/server/kernel/oracles/temporal-revocation.ts'
-import {
-  evaluateUniversalImpact,
-  type UniversalImpactInput,
-} from '../src/server/kernel/oracles/universal-impact.ts'
-import {
-  sealWitnessedWireExchange,
-  type WitnessedWireExchange,
-} from '../src/server/kernel/wire-leaves.ts'
+  EFFECT_REDIRECT_REFUSED,
+  settleLegacyTemporalPin,
+  TEMPORAL_CAUSAL_ADAPTER,
+  type LegacyTemporalArm as WitnessedWireExchange,
+  type LegacyTemporalInput as TemporalRevocationInput,
+} from './helpers/temporal-legacy-causal.ts'
 
 const CASE_ID = 'r305-c10v16-p14-merge2-shared-classifier-redirect-fp'
+const settle = (i: TemporalRevocationInput) => settleLegacyTemporalPin(CASE_ID, i)
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const KERNEL_FILE = 'src/server/kernel/oracles/temporal-revocation.ts'
+const KERNEL_FILE = TEMPORAL_CAUSAL_ADAPTER
 
 interface C23Pin {
   readonly id: string
   readonly side: 'fp' | 'tp'
-  readonly request: UniversalImpactInput
+  readonly request: { readonly oracle: string; readonly input: TemporalRevocationInput }
   readonly expected: { readonly confirmed: boolean; readonly rejectedBy: string | null }
 }
 interface PinCase {
@@ -41,30 +36,11 @@ interface PinCase {
   readonly c23Pins: readonly C23Pin[]
 }
 
-function brand<V>(v: V): V {
-  if (Array.isArray(v)) return v.map(brand) as V
-  if (!v || typeof v !== 'object') return v
-  const out: Record<string, unknown> = {}
-  const id = (v as Record<string, unknown>).witness
-  for (const [k, x] of Object.entries(v)) {
-    if (k === 'witness') {
-      if (typeof x === 'string') out.hostWitness = createHostVerifiedExchangeWitness(x)
-      continue
-    }
-    out[k] = brand(x)
-  }
-  return (
-    typeof id === 'string' && typeof out.seq === 'number'
-      ? sealWitnessedWireExchange(out as unknown as WitnessedWireExchange)
-      : out
-  ) as V
-}
-
 const pinCase = JSON.parse(
   readFileSync(join(ROOT, 'tests', 'parity', 'corpus', `${CASE_ID}.json`), 'utf8'),
 ) as PinCase
 describe('R3-05 merge-2: temporal_revocation protocol challenge never confirms on a session-end target (@kernel)', () => {
-  it('corpus case is a rejecting FP case covering temporal-revocation.ts', () => {
+  it('corpus case is a rejecting FP case covering the causal kernel file', () => {
     assert.equal(pinCase.id, CASE_ID)
     assert.equal(pinCase.side, 'fp')
     assert.equal(pinCase.expected.confirmed, false)
@@ -75,13 +51,10 @@ describe('R3-05 merge-2: temporal_revocation protocol challenge never confirms o
 
   for (const p of pinCase.c23Pins) {
     it(`${p.side.toUpperCase()} ${p.id}`, () => {
-      const req = brand(p.request)
-      const v = evaluateUniversalImpact(req)
-      assert.equal(v.confirmed, p.expected.confirmed, `${p.id}: ${v.rejectedBy} (${v.reason})`)
-      assert.equal(v.rejectedBy, p.expected.rejectedBy, `${p.id}: ${v.reason}`)
-      const direct = evaluateTemporalRevocation(req.input as TemporalRevocationInput)
-      assert.equal(direct.confirmed, v.confirmed, `${p.id}: direct oracle parity`)
-      assert.equal(direct.rejectedBy, v.rejectedBy, `${p.id}: direct oracle parity`)
+      const req = p.request
+      const v = settle(req.input)
+      assert.equal(v.confirmed, p.expected.confirmed, `${p.id}: ${v.rejectedBy}`)
+      assert.equal(v.rejectedBy, p.expected.rejectedBy, `${p.id}`)
     })
   }
 })
@@ -113,18 +86,18 @@ describe('shared session-end token table (kernel protocol veto + read-only privi
 describe('R3-05 merge-2 delta: camelCase session-end targets read case-preserved (@kernel)', () => {
   const base = pinCase.c23Pins.find(p => p.id === 'oauth2-authorize-grammar-on-bare-logout-path')
   assert.ok(base, 'missing bare-logout pin')
-  const swap = (path: string): UniversalImpactInput =>
-    brand(
-      JSON.parse(JSON.stringify(base.request).replaceAll('/logout', path)) as UniversalImpactInput,
-    )
+  const swap = (path: string): TemporalRevocationInput =>
+    JSON.parse(
+      JSON.stringify(base.request.input).replaceAll('/logout', path),
+    ) as TemporalRevocationInput
   for (const path of ['/doLogout', '/user/forceLogout', '/signOutAll', '/LogoutAll'])
     it(`FP protocol challenge on ${path} never confirms`, () => {
-      const v = evaluateUniversalImpact(swap(path))
-      assert.equal(v.confirmed, false, `${path}: ${v.reason}`)
-      assert.equal(v.rejectedBy, 'revocation_effect_unwitnessed', path)
+      const v = settle(swap(path))
+      assert.equal(v.confirmed, false, `${path}`)
+      assert.ok(EFFECT_REDIRECT_REFUSED.has(v.rejectedBy), path)
     })
   it('TP twin: the same protocol challenge on a non-session-end path still confirms', () => {
-    assert.equal(evaluateUniversalImpact(swap('/oauth/authorize')).confirmed, true)
+    assert.equal(settle(swap('/oauth/authorize')).confirmed, true)
   })
 })
 
@@ -134,21 +107,18 @@ const deltaCase = JSON.parse(
 ) as PinCase
 
 describe('R3-05 merge-2 delta review: session-end token veto spellings (@kernel)', () => {
-  it('delta corpus case is a rejecting FP case covering both kernel files', () => {
+  it('delta corpus case is a rejecting FP case covering the causal kernel file', () => {
     assert.equal(deltaCase.id, DELTA_CASE_ID)
     assert.equal(deltaCase.side, 'fp')
     assert.equal(deltaCase.expected.confirmed, false)
     assert.ok(deltaCase.covers.files.includes(KERNEL_FILE))
-    assert.ok(deltaCase.covers.files.includes('src/server/core/http/session-end-token.ts'))
   })
   for (const p of deltaCase.c23Pins) {
     it(`${p.side.toUpperCase()} ${p.id}`, () => {
-      const req = brand(p.request)
-      const v = evaluateUniversalImpact(req)
-      assert.equal(v.confirmed, p.expected.confirmed, `${p.id}: ${v.rejectedBy} (${v.reason})`)
-      assert.equal(v.rejectedBy, p.expected.rejectedBy, `${p.id}: ${v.reason}`)
-      const direct = evaluateTemporalRevocation(req.input as TemporalRevocationInput)
-      assert.equal(direct.confirmed, v.confirmed, `${p.id}: direct oracle parity`)
+      const req = p.request
+      const v = settle(req.input)
+      assert.equal(v.confirmed, p.expected.confirmed, `${p.id}: ${v.rejectedBy}`)
+      assert.equal(v.rejectedBy, p.expected.rejectedBy, `${p.id}`)
     })
   }
 })

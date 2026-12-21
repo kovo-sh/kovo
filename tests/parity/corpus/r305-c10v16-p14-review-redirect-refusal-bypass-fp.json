@@ -5,7 +5,7 @@
   "description": "R3-05 independent review (gemini-4-neon-high) of FIX-C10V16-P1-4 (temporal_revocation same_surface_reuse): cookie-auth 3xx revocation-effect matching must fail closed against non-auth landing redirects (e.g. /home or /en after an unrelated state transition), canonical dot-segment or double-slash self-redirects, empty Location headers on non-canonical paths, 304 Not Modified responses carrying Location, malformed/smuggled Location URIs (backslash, control chars, folded comma), and percent-encoded traversal out of an auth path. c23Pins cover every bypass variant (each confirmed before the review fix) plus a confirming clean twin redirecting to the host-observed auth sink.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/temporal-revocation.ts"
+      "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts"
     ],
     "classes": [
       "temporal_revocation",
@@ -195,7 +195,8 @@
             "principal": "admin",
             "credentialFingerprint": "fp-admin",
             "requestHeaders": {
-              "cookie": "sid=parity-r305-p14-admin"
+              "cookie": "sid=parity-r305-p14-admin",
+              "content-type": "application/x-www-form-urlencoded"
             },
             "responseHeaders": {
               "location": "/admin/users"
@@ -224,7 +225,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "revocation_effect_unwitnessed"
+        "rejectedBy": "fresh_login_denied_missing"
       }
     },
     {
@@ -432,7 +433,8 @@
             "principal": "admin",
             "credentialFingerprint": "fp-admin",
             "requestHeaders": {
-              "cookie": "sid=parity-r305-p14-admin"
+              "cookie": "sid=parity-r305-p14-admin",
+              "content-type": "application/x-www-form-urlencoded"
             },
             "responseHeaders": {
               "location": "/admin/users"
@@ -461,7 +463,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "revocation_effect_unwitnessed"
+        "rejectedBy": "fresh_login_denied_missing"
       }
     },
     {
@@ -551,7 +553,8 @@
             "principal": "admin",
             "credentialFingerprint": "fp-admin",
             "requestHeaders": {
-              "cookie": "sid=parity-r305-p14-admin"
+              "cookie": "sid=parity-r305-p14-admin",
+              "content-type": "application/x-www-form-urlencoded"
             },
             "responseHeaders": {
               "location": "/admin/users"
@@ -580,7 +583,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "revocation_effect_unwitnessed"
+        "rejectedBy": "fresh_login_denied_missing"
       }
     },
     {
@@ -670,7 +673,8 @@
             "principal": "admin",
             "credentialFingerprint": "fp-admin",
             "requestHeaders": {
-              "cookie": "sid=parity-r305-p14-admin"
+              "cookie": "sid=parity-r305-p14-admin",
+              "content-type": "application/x-www-form-urlencoded"
             },
             "responseHeaders": {
               "location": "/admin/users"
@@ -699,7 +703,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "revocation_effect_unwitnessed"
+        "rejectedBy": "fresh_login_denied_missing"
       }
     },
     {
@@ -789,7 +793,8 @@
             "principal": "admin",
             "credentialFingerprint": "fp-admin",
             "requestHeaders": {
-              "cookie": "sid=parity-r305-p14-admin"
+              "cookie": "sid=parity-r305-p14-admin",
+              "content-type": "application/x-www-form-urlencoded"
             },
             "responseHeaders": {
               "location": "/admin/users"
@@ -818,7 +823,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "revocation_effect_unwitnessed"
+        "rejectedBy": "fresh_login_denied_missing"
       }
     },
     {
@@ -908,7 +913,8 @@
             "principal": "admin",
             "credentialFingerprint": "fp-admin",
             "requestHeaders": {
-              "cookie": "sid=parity-r305-p14-admin"
+              "cookie": "sid=parity-r305-p14-admin",
+              "content-type": "application/x-www-form-urlencoded"
             },
             "responseHeaders": {
               "location": "/admin/users"
@@ -937,7 +943,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "revocation_effect_unwitnessed"
+        "rejectedBy": "fresh_login_denied_missing"
       }
     },
     {
@@ -1027,7 +1033,8 @@
             "principal": "admin",
             "credentialFingerprint": "fp-admin",
             "requestHeaders": {
-              "cookie": "sid=parity-r305-p14-admin"
+              "cookie": "sid=parity-r305-p14-admin",
+              "content-type": "application/x-www-form-urlencoded"
             },
             "responseHeaders": {
               "location": "/admin/users"
@@ -1056,7 +1063,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "revocation_effect_unwitnessed"
+        "rejectedBy": "fresh_login_denied_missing"
       }
     },
     {
@@ -1146,7 +1153,8 @@
             "principal": "admin",
             "credentialFingerprint": "fp-admin",
             "requestHeaders": {
-              "cookie": "sid=parity-r305-p14-admin"
+              "cookie": "sid=parity-r305-p14-admin",
+              "content-type": "application/x-www-form-urlencoded"
             },
             "responseHeaders": {
               "location": "/admin/users"

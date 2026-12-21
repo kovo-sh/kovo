@@ -6,7 +6,7 @@
   "covers": {
     "files": [
       "src/server/kernel/oracles/header-contract.ts",
-      "src/server/kernel/oracles/temporal-revocation.ts",
+      "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts",
       "src/server/kernel/index.ts",
       "src/server/kernel/oracles/universal-impact.ts",
       "src/server/kernel/wire-leaves.ts",

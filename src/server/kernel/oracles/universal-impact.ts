@@ -3,15 +3,13 @@
  *
  * One synchronous entry point over the protocol-agnostic impact oracles that read Plane-1 host-witnessed exchanges
  * through the canonical `extractWireLeafSet` codec. Unknown oracles, malformed requests, or any thrown error reject.
+ * 2B-4: `temporal_revocation` is no universal impact oracle; it settles only on the causal kernel
+ * (`settleCausalProofRequest` -> `adaptTemporalRevocation`).
  */
 import { evaluateEconomicConservation, type EconomicConservationInput } from './conservation.ts'
 import { evaluateHeaderContract, type HeaderContractInput } from './header-contract.ts'
-import { evaluateTemporalRevocation, type TemporalRevocationInput } from './temporal-revocation.ts'
 
-export type UniversalImpactOracleId =
-  | 'header_contract'
-  | 'temporal_revocation'
-  | 'economic_conservation'
+export type UniversalImpactOracleId = 'header_contract' | 'economic_conservation'
 export interface UniversalImpactVerdict {
   readonly confirmed: boolean
   readonly oracleId: UniversalImpactOracleId
@@ -22,14 +20,9 @@ export interface UniversalImpactVerdict {
 }
 export type UniversalImpactInput =
   | { readonly oracle: 'header_contract'; readonly input: HeaderContractInput }
-  | { readonly oracle: 'temporal_revocation'; readonly input: TemporalRevocationInput }
   | { readonly oracle: 'economic_conservation'; readonly input: EconomicConservationInput }
 
-const ORACLE_IDS: ReadonlySet<string> = new Set([
-  'header_contract',
-  'temporal_revocation',
-  'economic_conservation',
-])
+const ORACLE_IDS: ReadonlySet<string> = new Set(['header_contract', 'economic_conservation'])
 
 const rejectUniversal = (
   oracleId: UniversalImpactOracleId,
@@ -73,8 +66,6 @@ export function evaluateUniversalImpact(request: UniversalImpactInput): Universa
     switch (oracle) {
       case 'header_contract':
         return evaluateHeaderContract(request.input as HeaderContractInput)
-      case 'temporal_revocation':
-        return evaluateTemporalRevocation(request.input as TemporalRevocationInput)
       case 'economic_conservation':
         return evaluateEconomicConservation(request.input as EconomicConservationInput)
     }
@@ -97,7 +88,6 @@ export function evaluateUniversalImpact(request: UniversalImpactInput): Universa
 export const UNIVERSAL_IMPACT_V8_FAMILY: Readonly<Record<UniversalImpactOracleId, string>> =
   Object.freeze({
     header_contract: 'cross_surface_pivot',
-    temporal_revocation: 'temporal_revocation',
     economic_conservation: 'economic_conservation',
   })
 export interface UniversalImpactFamilyDecision {

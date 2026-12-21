@@ -4,10 +4,10 @@
  * `non-authz-dispatch` as `obligationUnsat`), and export their control specs frozen end to end. Verdict-neutral:
  * `confirmed`, the reject code and the witness are unchanged; `unsat` is present only on those rejects.
  *
- * `identity_binding` and `temporal_revocation` carry NO `unsat` and export no control spec (post-merge P0s
+ * `identity_binding` and `temporal_revocation` carry NO `unsat` (post-merge P0s
  * pmr-1574986ad0b0 / pmr-7a183445ee19): their settlements rebuild the reject (`rejectedSettlement`,
  * `UniversalImpactVerdict`) and dropped the field, so it was hollow wiring. A settlement that relays it must re-add it
- * together with its reader.
+ * together with its reader. Since 2B-4 the temporal pins settle on the causal kernel (the legacy oracle is deleted).
  * Rejecting FP pin: `tests/parity/corpus/r305-c85-w1-k3c-unsat-fp.json`.
  */
 import assert from 'node:assert/strict'
@@ -30,22 +30,15 @@ import {
   type ComputeExprStoredInput,
 } from '../src/server/kernel/oracles/compute-expr.ts'
 import * as identityBindingModule from '../src/server/kernel/oracles/identity-binding.ts'
-import { createHostVerifiedExchangeWitness } from '../src/server/kernel/oracles/sca-corroborated-cve.ts'
-import * as temporalRevocationModule from '../src/server/kernel/oracles/temporal-revocation.ts'
-import {
-  evaluateTemporalRevocation,
-  type TemporalRevocationInput,
-} from '../src/server/kernel/oracles/temporal-revocation.ts'
 import {
   evaluateTimingDose,
   TIMING_DOSE_BEFORE,
   type TimingDoseInput,
 } from '../src/server/kernel/oracles/timing-dose.ts'
-import { evaluateUniversalImpact } from '../src/server/kernel/oracles/universal-impact.ts'
 import {
-  sealWitnessedWireExchange,
-  type WitnessedWireExchange,
-} from '../src/server/kernel/wire-leaves.ts'
+  settleLegacyTemporalPin,
+  type LegacyTemporalInput as TemporalRevocationInput,
+} from './helpers/temporal-legacy-causal.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const readCorpus = (id: string): Record<string, unknown> =>
@@ -89,18 +82,9 @@ describe('C85-W1-K3C frozen control specs (@kernel)', () => {
     assertDeepFrozen(TIMING_DOSE_BEFORE, 'TIMING_DOSE_BEFORE')
   })
 
-  it('identity_binding and temporal_revocation export no unread control spec', () => {
-    const modules = {
-      identityBindingModule,
-      temporalRevocationModule,
-    } as Readonly<Record<string, object>>
-    const dead = [
-      'IDENTITY_BINDING_BEFORE',
-      'IDENTITY_BINDING_OUTSIDE',
-      'REVOCATION_WINDOW_ORDER',
-      'REVOCATION_EFFECT_ORDER',
-      'REVOCATION_GRANT_ORDER',
-    ]
+  it('identity_binding exports no unread control spec', () => {
+    const modules = { identityBindingModule } as Readonly<Record<string, object>>
+    const dead = ['IDENTITY_BINDING_BEFORE', 'IDENTITY_BINDING_OUTSIDE']
     for (const [name, mod] of Object.entries(modules))
       for (const d of dead) assert.equal(d in mod, false, `${name} exports ${d}`)
   })
@@ -332,136 +316,6 @@ describe('C85-W1-K3C identity_binding order / window rejects carry no unsat (@ke
   })
 })
 
-describe('C85-W1-K3C temporal_revocation host-order rejects carry no unsat (@kernel)', () => {
-  const T = 'https://app.target.test'
-  const xch = (
-    id: string,
-    seq: number,
-    path: string,
-    status: number,
-    o: Partial<WitnessedWireExchange> = {},
-  ): WitnessedWireExchange =>
-    sealWitnessedWireExchange({
-      hostWitness: createHostVerifiedExchangeWitness(`k3c-${id}`),
-      seq,
-      origin: T,
-      method: 'GET',
-      path,
-      status,
-      principal: 'anonymous',
-      credentialFingerprint: '',
-      ...o,
-    })
-  const member = {
-    principal: 'member',
-    credentialFingerprint: 'fp-member',
-    requestHeaders: { cookie: 'sid=m-k3c' },
-  }
-  const owner = {
-    principal: 'owner',
-    credentialFingerprint: 'fp-owner',
-    requestHeaders: { cookie: 'sid=o-k3c' },
-  }
-  const DENIED = '{"error":"denied"}'
-  const LINKS = '{"links":[{"url":"https://owner-only.example/plan-k3c","name":"Owner plan"}]}'
-  const COLLECTION =
-    '{"collection":{"id":7,"name":"Owner research","links":["https://owner-only.example/plan-k3c"]}}'
-  const L = '/api/links?collection=7',
-    COL = '/api/collections/7'
-  const effect = (afterSeq: number, afterStatus = 404) => ({
-    before: xch('eb', 5, COL, 200, { ...member, responseBody: COLLECTION }),
-    after: xch('ea', afterSeq, COL, afterStatus, { ...member, responseBody: DENIED }),
-  })
-  const grantInput = (over: Partial<TemporalRevocationInput> = {}): TemporalRevocationInput => ({
-    mode: 'same_surface_reuse',
-    revocationKind: 'grant_revoke',
-    revokedCredentialFingerprint: 'fp-member',
-    preGrantControl: xch('pre', 1, L, 403, { ...member, responseBody: DENIED }),
-    anonControl: xch('anon', 2, L, 401, { responseBody: DENIED }),
-    grantEvent: xch('grant', 3, `${COL}/members`, 201, {
-      ...owner,
-      method: 'POST',
-      requestBody: '{"user":"member"}',
-    }),
-    baselineAuthRead: xch('base', 4, L, 200, { ...member, responseBody: LINKS }),
-    revocationEffect: effect(7),
-    revocationEvent: xch('rev', 6, `${COL}/members/member`, 204, { ...owner, method: 'DELETE' }),
-    postRevokeReplay: xch('replay', 8, L, 200, { ...member, responseBody: LINKS }),
-    ...over,
-  })
-
-  it('the clean twin confirms with no unsat, directly and through universal impact', () => {
-    const v = evaluateTemporalRevocation(grantInput())
-    assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
-    assert.equal('unsat' in v, false)
-  })
-  it('a replay sent before the revocation rejects with no unsat (also through universal impact)', () => {
-    const input = grantInput({
-      postRevokeReplay: xch('replay', 6, L, 200, { ...member, responseBody: LINKS }),
-    })
-    const v = evaluateTemporalRevocation(input)
-    assert.equal(v.rejectedBy, 'non_monotonic_revocation_sequence')
-    assert.equal('unsat' in v, false)
-    const u = evaluateUniversalImpact({ oracle: 'temporal_revocation', input })
-    assert.deepEqual(u, v)
-  })
-  it('an effect refusal sent after the replay rejects with no unsat', () => {
-    const input = grantInput({ revocationEffect: effect(9) })
-    const v = evaluateTemporalRevocation(input)
-    assert.equal(v.rejectedBy, 'revocation_effect_unwitnessed')
-    assert.equal('unsat' in v, false)
-  })
-  it('an ordered effect that is not refused rejects with no unsat', () => {
-    const v = evaluateTemporalRevocation(grantInput({ revocationEffect: effect(7, 200) }))
-    assert.equal(v.rejectedBy, 'revocation_effect_unwitnessed')
-    assert.equal('unsat' in v, false)
-  })
-  it('a grant sent after the baseline and an unbound pre-grant body carries no unsat', () => {
-    const late = grantInput({
-      grantEvent: xch('grant', 4, `${COL}/members`, 201, {
-        ...owner,
-        method: 'POST',
-        requestBody: '{"user":"member"}',
-      }),
-      baselineAuthRead: xch('base', 3, L, 200, { ...member, responseBody: LINKS }),
-    })
-    const v = evaluateTemporalRevocation(late)
-    assert.equal(v.rejectedBy, 'pre_grant_control_not_bound')
-    assert.equal('unsat' in v, false)
-    const unbound = grantInput({
-      preGrantControl: xch('pre', 1, L, 403, {
-        ...member,
-        requestBody: '{"scope":"all"}',
-        responseBody: DENIED,
-      }),
-    })
-    const w = evaluateTemporalRevocation(unbound)
-    assert.equal(w.rejectedBy, 'pre_grant_control_not_bound')
-    assert.equal('unsat' in w, false)
-    assert.equal(w.reason, v.reason, 'one reason for both arms of the reject')
-  })
-})
-
-/** Replace every JSON `witness` handle with a host-sealed witnessed exchange (the c23 corpus convention). */
-function brand<V>(v: V): V {
-  if (Array.isArray(v)) return v.map(brand) as V
-  if (!v || typeof v !== 'object') return v
-  const out: Record<string, unknown> = {}
-  const id = (v as Record<string, unknown>).witness
-  for (const [k, x] of Object.entries(v)) {
-    if (k === 'witness') {
-      if (typeof x === 'string') out.hostWitness = createHostVerifiedExchangeWitness(x)
-      continue
-    }
-    out[k] = brand(x)
-  }
-  return (
-    typeof id === 'string' && typeof out.seq === 'number'
-      ? sealWitnessedWireExchange(out as unknown as WitnessedWireExchange)
-      : out
-  ) as V
-}
-
 /** The author pin plus the independent R3-05 review pins (moved leaves, uncovered leaves, and pmr-1574986ad0b0 boundary pins). */
 const ALL_FOUR_ORACLES = [
   'temporal_revocation',
@@ -504,7 +358,8 @@ for (const { id: CASE_ID, oracles } of UNSAT_CASES)
     } {
       switch (p.oracle) {
         case 'temporal_revocation':
-          return evaluateTemporalRevocation(brand(p.request!.input))
+          // 2B-4: the legacy oracle is deleted; the causal kernel settles the pin and attaches no unsat.
+          return settleLegacyTemporalPin(CASE_ID, p.request!.input)
         case 'compute_expr': {
           const v = evaluateComputeExprOracle(clone(p.input) as ComputeExprInput)
           return { ...v, rejectedBy: v.rejectedBy }

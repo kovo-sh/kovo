@@ -5,6 +5,7 @@
  * (`recordHostOrder`); settlement must not confirm a replay the host sent before the revocation completed.
  * Clean twin: the same six arms dispatched strictly sequentially still confirm.
  */
+import { brokerWireCustody } from './helpers/broker-wire-auth-custody.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
@@ -33,16 +34,27 @@ interface Arm {
   readonly done: number
 }
 
+const custodyOf = brokerWireCustody('run-temporal-revocation-straddle')
 function round(arms: readonly Arm[]) {
   const facts = new Map<string, unknown>()
   const exchanges = arms.map((a, i) => {
     const seq = i + 1
     const exchangeId = `tr-straddle-ex-${seq}`
     const anon = a.cookie === null
-    const headers: Record<string, string> = anon ? {} : { cookie: a.cookie! }
-    const responseHeaders = { 'content-type': 'application/json' }
     const requestBody = a.method === 'GET' ? '' : '{}'
+    const headers: Record<string, string> = {
+      ...(anon ? {} : { cookie: a.cookie! }),
+      ...(requestBody === '' ? {} : { 'content-type': 'application/json' }),
+    }
+    const responseHeaders = { 'content-type': 'application/json' }
     facts.set(exchangeId, {
+      // The broker's wire custody of the hop as live `recordV9Exchange` persists it.
+      wireAuthCustody: custodyOf({
+        persona: anon ? null : 'alice',
+        headers,
+        url: new URL(a.path, ORIGIN),
+        setCookie: [],
+      }),
       seq,
       exchangeId,
       method: a.method,
@@ -101,10 +113,14 @@ function round(arms: readonly Arm[]) {
         },
       ],
     ]),
+    kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis' },
     onCounter: undefined,
   } as unknown as ProveHostCore
   const bindings = newProveRoundBindings({ revocationKind: 'logout' })
-  const state = { round: 1, exchanges, canaries: [], bindings, seq: 100 } as unknown as RoundState
+  const state = {
+    ...{ round: 1, exchanges, canaries: [], bindings, seq: 100 },
+    deltaMints: new Map(),
+  } as unknown as RoundState
   arms.forEach((a, i) => recordHostOrder(state, exchanges[i]!.exchangeId, a.sent, a.done))
   return { core, state }
 }

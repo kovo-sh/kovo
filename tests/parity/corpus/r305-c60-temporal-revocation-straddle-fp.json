@@ -5,7 +5,7 @@
   "description": "C60-1FILE-TEMPORAL-REVOCATION R3-05 rejecting FP (temporal_revocation same_surface_reuse): every arm is now read through one sealed legacy_host_window EvidenceView. A malformed or one-sided host order stamp (sent only, done only, or sent >= done) used to read as unstamped, so a round otherwise unstamped fell back to completion seq and a replay, revocation, 401 effect read or anonymous control whose real host window may straddle the revocation still ordered. The view treats any stamp as a stamp: a mixed comparison is unordered and rejects. c23Pins carry those four partial-stamp variants, the stamped straddle regression, and two confirming clean twins (wholly unstamped seq order and wholly stamped sequential host order).",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/temporal-revocation.ts",
+      "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts",
       "src/server/kernel/evidence-view/seal.ts",
       "src/server/kernel/wire-leaves.ts",
       "src/server/kernel/oracles/universal-impact.ts"
@@ -221,7 +221,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "non_monotonic_revocation_sequence"
+        "rejectedBy": "host_order_partially_stamped"
       }
     },
     {
@@ -337,7 +337,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "non_monotonic_revocation_sequence"
+        "rejectedBy": "host_order_partially_stamped"
       }
     },
     {
@@ -453,7 +453,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "revocation_effect_unwitnessed"
+        "rejectedBy": "host_order_partially_stamped"
       }
     },
     {
@@ -568,7 +568,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "anon_control_invalid"
+        "rejectedBy": "host_order_partially_stamped"
       }
     },
     {
@@ -694,7 +694,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "non_monotonic_revocation_sequence"
+        "rejectedBy": "replay_precedes_effect"
       }
     },
     {

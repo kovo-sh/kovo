@@ -113,11 +113,10 @@ export {
 } from './oracles/header-contract.ts'
 export type { BrowserNavCarrier } from './support/redirect-browser-nav.ts'
 export {
-  evaluateTemporalRevocation,
+  isRevocationKind,
+  REVOCATION_KINDS,
   type RevocationKind,
-  type TemporalRevocationInput,
-  type TemporalRevocationVerdict,
-} from './oracles/temporal-revocation.ts'
+} from './causal/adapters/temporal-revocation-adapter.ts'
 export {
   evaluateEconomicConservation,
   type ConcurrentBurstTwin,

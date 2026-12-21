@@ -5,7 +5,7 @@
  * Real `RequestBroker` whose reauth / isolated re-mint handlers log the persona back in (`POST /login`), a stateful
  * in-process target behind the broker transport, a real `CodingProveHost` and the untouched kernel, over both prove
  * sends: the coding-swarm seam (`createSeamSend` -> `toBrokerRequest`, facts recorded like `recordV9Exchange`) and the
- * Gate-6 retest broker send. Clean twin (logout revokes everywhere) rejects `replay_denied_revocation_enforced`;
+ * Gate-6 retest broker send. Clean twin (logout revokes everywhere) rejects (causal `probe_not_served`);
  * vulnerable twin (the read surface still honours the revoked token) confirms.
  */
 import assert from 'node:assert/strict'
@@ -123,7 +123,12 @@ function seamProveSend(
       method: res.method,
       pathAndQuery: brokerReq.pathAndQuery,
       status: res.status,
-      requestHeaders: { ...(brokerReq.headers ?? {}) },
+      // Live `captureV9ExchangeCustody`: the broker-observed (scrubbed) outbound plane, caller headers overlaid.
+      requestHeaders: Object.fromEntries(
+        [...Object.entries(res.reqHeaders), ...Object.entries(brokerReq.headers ?? {})].map(
+          ([k, v]) => [k.toLowerCase(), v],
+        ),
+      ),
       rawRequestBody: wire.body ?? null,
       responseHeaders: res.respHeaders,
       rawResponseBody: res.body,
@@ -269,7 +274,7 @@ describe('temporal_revocation post-revocation hops bypass broker auto re-auth', 
   test('seam: clean twin settles as an enforced revocation (0 FP)', async () => {
     const { outcome } = await runTwin(false, 'seam')
     assert.equal(outcome.confirmed, false)
-    assert.match(outcome.reasonCode ?? '', /replay_denied_revocation_enforced/)
+    assert.match(outcome.hint ?? '', /primitive:probe_not_served\)/)
   })
 
   test('seam: vulnerable twin (revoked token still reads the private surface) confirms', async () => {

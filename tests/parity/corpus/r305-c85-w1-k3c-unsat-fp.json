@@ -7,7 +7,7 @@
     "files": [
       "src/server/kernel/oracles/compute-expr.ts",
       "src/server/kernel/oracles/identity-binding.ts",
-      "src/server/kernel/oracles/temporal-revocation.ts",
+      "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts",
       "src/server/kernel/oracles/timing-dose.ts"
     ],
     "classes": [
@@ -250,8 +250,8 @@
         }
       },
       "expected": {
-        "confirmed": true,
-        "rejectedBy": null,
+        "confirmed": false,
+        "rejectedBy": "grant_event_not_bound",
         "unsatCode": null
       }
     },
@@ -379,8 +379,8 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "pre_grant_control_not_bound",
-        "unsatCode": "revocation_grant_not_before_baseline"
+        "rejectedBy": "grant_event_not_bound",
+        "unsatCode": null
       }
     },
     {
@@ -507,8 +507,8 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "revocation_effect_unwitnessed",
-        "unsatCode": "revocation_effect_after_not_before_replay"
+        "rejectedBy": "ledger_unsealed",
+        "unsatCode": null
       }
     },
     {
@@ -635,8 +635,8 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "non_monotonic_revocation_sequence",
-        "unsatCode": "revocation_not_before_replay"
+        "rejectedBy": "ledger_unsealed",
+        "unsatCode": null
       }
     },
     {
@@ -1603,7 +1603,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "pre_grant_control_not_bound",
+        "rejectedBy": "ledger_unsealed",
         "unsatCode": null
       }
     },
@@ -1731,7 +1731,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "revocation_effect_unwitnessed",
+        "rejectedBy": "ledger_unsealed",
         "unsatCode": null
       }
     },

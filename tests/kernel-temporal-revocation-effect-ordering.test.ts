@@ -4,19 +4,18 @@
  * labelled revocation event, so it must be observed before the post-revoke replay. Otherwise a revocation that
  * happened after the replay (and is never passed to the oracle) can stand in for the labelled event: an unrelated
  * 2xx POST is labelled `logout`, the replay still reads private data because nothing was revoked yet, and a later
- * real logout produces the 401 `after` read.
+ * real logout produces the 401 `after` read. 2B-4: settled on the causal kernel (`effectWitness < postRevokeReplay`).
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { createHostVerifiedExchangeWitness } from '../src/server/kernel/oracles/sca-corroborated-cve.ts'
 import {
-  evaluateTemporalRevocation,
-  type TemporalRevocationInput,
-} from '../src/server/kernel/oracles/temporal-revocation.ts'
-import {
-  sealWitnessedWireExchange,
-  type WitnessedWireExchange,
-} from '../src/server/kernel/wire-leaves.ts'
+  settleLegacyTemporalPin,
+  type LegacyTemporalArm as WitnessedWireExchange,
+  type LegacyTemporalInput as TemporalRevocationInput,
+} from './helpers/temporal-legacy-causal.ts'
+
+const CASE_ID = 'temporal-unit'
+const settle = (i: TemporalRevocationInput) => settleLegacyTemporalPin(CASE_ID, i)
 
 const T = 'https://app.target.test'
 const xch = (
@@ -25,18 +24,17 @@ const xch = (
   path: string,
   status: number,
   o: Partial<WitnessedWireExchange> = {},
-): WitnessedWireExchange =>
-  sealWitnessedWireExchange({
-    hostWitness: createHostVerifiedExchangeWitness(id),
-    seq,
-    origin: T,
-    method: 'GET',
-    path,
-    status,
-    principal: 'anonymous',
-    credentialFingerprint: '',
-    ...o,
-  })
+): WitnessedWireExchange => ({
+  witness: id,
+  seq,
+  origin: T,
+  method: 'GET',
+  path,
+  status,
+  principal: 'anonymous',
+  credentialFingerprint: '',
+  ...o,
+})
 
 const notes = '{"notes":[{"body":"private plan v7"}]}'
 const bound = {
@@ -63,8 +61,8 @@ describe('temporal revocation effect ordering', () => {
       },
       postRevokeReplay: xch('p', 6, '/api/admin/notes', 200, { ...bound, responseBody: notes }),
     }
-    const res = evaluateTemporalRevocation(input)
-    assert.equal(res.confirmed, true, res.reason)
+    const res = settle(input)
+    assert.equal(res.confirmed, true, `${res.rejectedBy}`)
   })
 
   it('an effect 401 observed only after the replay cannot witness the labelled revocation', () => {
@@ -88,12 +86,12 @@ describe('temporal revocation effect ordering', () => {
         after: xch('ea', 7, '/api/profile', 401, { ...bound, responseBody: '{"error":"x"}' }),
       },
     }
-    const res = evaluateTemporalRevocation(input)
+    const res = settle(input)
     assert.equal(
       res.confirmed,
       false,
       'a 401 effect observed after the replay must not confirm the replay as post-revocation reuse',
     )
-    assert.equal(res.rejectedBy, 'revocation_effect_unwitnessed')
+    assert.equal(res.rejectedBy, 'replay_precedes_effect')
   })
 })

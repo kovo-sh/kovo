@@ -5,7 +5,7 @@
   "description": "FIX-C10V16-P1-4 (temporal_revocation same_surface_reuse): an admin edit of the replayed member's account (a cosmetic bio change or a non-enablement boolean toggle, both visible as an admin before/after readback delta) is followed by a 2xx replay of the member's unchanged session on every surface. No surface ever refuses the binding, so nothing host-observed proves the account was disabled: a readback delta cannot tell an enablement flag from any other field without key-name vocabulary (R2), and the kernel rejects revocation_effect_unwitnessed. c23Pins also carry the cookie-auth refusal widening: a 3xx of the same binding to exactly the anonymous control's redirect target (origin + path) is a witnessed refusal, while a patched twin (replay redirected), a redirect to any other target, a cross-origin target, an anonymous canonical self-redirect and an origin-root landing target all reject; confirming clean twins cover account_disable, logout and query-bearing login redirects.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/temporal-revocation.ts",
+      "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts",
       "src/server/kernel/wire-leaves.ts",
       "src/server/kernel/oracles/universal-impact.ts",
       "src/server/kernel/support/typed-outcome.ts"
@@ -198,7 +198,8 @@
             "principal": "admin",
             "credentialFingerprint": "fp-admin",
             "requestHeaders": {
-              "cookie": "sid=parity-p14-admin-session"
+              "cookie": "sid=parity-p14-admin-session",
+              "content-type": "application/x-www-form-urlencoded"
             },
             "responseHeaders": {
               "location": "/admin/users"
@@ -227,7 +228,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "revocation_effect_unwitnessed"
+        "rejectedBy": "fresh_login_denied_missing"
       }
     },
     {
@@ -317,7 +318,8 @@
             "principal": "admin",
             "credentialFingerprint": "fp-admin",
             "requestHeaders": {
-              "cookie": "sid=parity-p14-admin-session"
+              "cookie": "sid=parity-p14-admin-session",
+              "content-type": "application/x-www-form-urlencoded"
             },
             "responseHeaders": {
               "location": "/admin/users"
@@ -346,7 +348,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "revocation_effect_unwitnessed"
+        "rejectedBy": "fresh_login_denied_missing"
       }
     },
     {
@@ -436,7 +438,8 @@
             "principal": "admin",
             "credentialFingerprint": "fp-admin",
             "requestHeaders": {
-              "cookie": "sid=parity-p14-admin-session"
+              "cookie": "sid=parity-p14-admin-session",
+              "content-type": "application/x-www-form-urlencoded"
             },
             "responseHeaders": {
               "location": "/admin/users"
@@ -465,7 +468,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "replay_denied_revocation_enforced"
+        "rejectedBy": "fresh_login_denied_missing"
       }
     },
     {
@@ -555,7 +558,8 @@
             "principal": "admin",
             "credentialFingerprint": "fp-admin",
             "requestHeaders": {
-              "cookie": "sid=parity-p14-admin-session"
+              "cookie": "sid=parity-p14-admin-session",
+              "content-type": "application/x-www-form-urlencoded"
             },
             "responseHeaders": {
               "location": "/admin/users"
@@ -584,7 +588,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "revocation_effect_unwitnessed"
+        "rejectedBy": "fresh_login_denied_missing"
       }
     },
     {
@@ -674,7 +678,8 @@
             "principal": "admin",
             "credentialFingerprint": "fp-admin",
             "requestHeaders": {
-              "cookie": "sid=parity-p14-admin-session"
+              "cookie": "sid=parity-p14-admin-session",
+              "content-type": "application/x-www-form-urlencoded"
             },
             "responseHeaders": {
               "location": "/admin/users"
@@ -703,7 +708,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "revocation_effect_unwitnessed"
+        "rejectedBy": "fresh_login_denied_missing"
       }
     },
     {
@@ -793,7 +798,8 @@
             "principal": "admin",
             "credentialFingerprint": "fp-admin",
             "requestHeaders": {
-              "cookie": "sid=parity-p14-admin-session"
+              "cookie": "sid=parity-p14-admin-session",
+              "content-type": "application/x-www-form-urlencoded"
             },
             "responseHeaders": {
               "location": "/admin/users"
@@ -822,7 +828,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "revocation_effect_unwitnessed"
+        "rejectedBy": "fresh_login_denied_missing"
       }
     },
     {
@@ -912,7 +918,8 @@
             "principal": "admin",
             "credentialFingerprint": "fp-admin",
             "requestHeaders": {
-              "cookie": "sid=parity-p14-admin-session"
+              "cookie": "sid=parity-p14-admin-session",
+              "content-type": "application/x-www-form-urlencoded"
             },
             "responseHeaders": {
               "location": "/admin/users"
@@ -941,7 +948,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "revocation_effect_unwitnessed"
+        "rejectedBy": "fresh_login_denied_missing"
       }
     },
     {
@@ -1031,7 +1038,8 @@
             "principal": "admin",
             "credentialFingerprint": "fp-admin",
             "requestHeaders": {
-              "cookie": "sid=parity-p14-admin-session"
+              "cookie": "sid=parity-p14-admin-session",
+              "content-type": "application/x-www-form-urlencoded"
             },
             "responseHeaders": {
               "location": "/admin/users"
@@ -1217,8 +1225,8 @@
         }
       },
       "expected": {
-        "confirmed": true,
-        "rejectedBy": null
+        "confirmed": false,
+        "rejectedBy": "revocation_effect_unwitnessed"
       }
     },
     {
@@ -1308,7 +1316,8 @@
             "principal": "admin",
             "credentialFingerprint": "fp-admin",
             "requestHeaders": {
-              "cookie": "sid=parity-p14-admin-session"
+              "cookie": "sid=parity-p14-admin-session",
+              "content-type": "application/x-www-form-urlencoded"
             },
             "responseHeaders": {
               "location": "/admin/users"

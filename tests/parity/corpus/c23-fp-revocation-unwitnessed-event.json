@@ -5,7 +5,7 @@
   "description": "C23 rejecting FP (universal impact oracle temporal_revocation): The revocation step is not a host-witnessed state-changing exchange bound to the replayed credential (unwitnessed, read-only GET, or unrelated credential), so continued access is expected behaviour. c23Pins carry the oracle-level FP variants plus a confirming clean twin; exchanges replay through the retired declarative VM and the proof-receipt path (no receipt rule), both of which must stay unconfirmed.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/temporal-revocation.ts",
+      "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts",
       "src/server/kernel/index.ts",
       "src/server/kernel/oracles/universal-impact.ts",
       "src/server/kernel/wire-leaves.ts",
@@ -185,7 +185,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "revocation_event_not_host_witnessed"
+        "rejectedBy": "revocation_effect_unwitnessed"
       },
       "oracle": "temporal_revocation"
     },
@@ -264,7 +264,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "revocation_event_not_mutating"
+        "rejectedBy": "revocation_effect_unwitnessed"
       },
       "oracle": "temporal_revocation"
     },
@@ -343,7 +343,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "revocation_event_not_bound_to_credential"
+        "rejectedBy": "revocation_effect_unwitnessed"
       },
       "oracle": "temporal_revocation"
     },
@@ -422,7 +422,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "revocation_event_not_confirmed"
+        "rejectedBy": "revocation_effect_unwitnessed"
       },
       "oracle": "temporal_revocation"
     },

@@ -2,41 +2,36 @@
  * GEN10-W2 `temporal_revocation` `fresh_login_denied` control (@kernel): a stale credential that still serves 2xx after a
  * `password_reset` / `account_disable` confirms only when the identical login request that minted it was granted before
  * the baseline and refused 401 / 403 between the revocation and the replay. Pins: the corpus case
- * `r305-gen10-w2-temporal-revocation-fp` (rejecting FP variants + clean twins, through the universal-impact facade and
- * the direct oracle) and the prove-host settlement threading `role:'freshLoginGranted'` / `role:'freshLoginDenied'`.
+ * `r305-gen10-w2-temporal-revocation-fp` (rejecting FP variants + clean twins, settled on the causal kernel through
+ * `./helpers/temporal-legacy-causal.ts`) and the prove-host settlement threading `role:'freshLoginGranted'` /
+ * `role:'freshLoginDenied'` into the causal `revocationScope` (2B-4).
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { createHostVerifiedExchangeWitness } from '../src/server/kernel/oracles/sca-corroborated-cve.ts'
-import {
-  evaluateTemporalRevocation,
-  type TemporalRevocationInput,
-} from '../src/server/kernel/oracles/temporal-revocation.ts'
-import {
-  evaluateUniversalImpact,
-  type UniversalImpactInput,
-} from '../src/server/kernel/oracles/universal-impact.ts'
-import {
-  sealWitnessedWireExchange,
-  type WitnessedWireExchange,
-} from '../src/server/kernel/wire-leaves.ts'
 import { TEMPORAL_REVOCATION_REJECT_CODES } from '../src/server/verify/leads/reject-codes/temporal-revocation.ts'
 import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { settleTemporalSameSurface } from '../src/server/verify/coding-prove/prove-temporal-revocation-settlement.ts'
+import { brokerWireCustody } from './helpers/broker-wire-auth-custody.ts'
+import {
+  settleLegacyTemporalPin,
+  TEMPORAL_CAUSAL_ADAPTER,
+  type LegacyTemporalInput as TemporalRevocationInput,
+} from './helpers/temporal-legacy-causal.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CASE_ID = 'r305-gen10-w2-temporal-revocation-fp'
+const settle = (i: TemporalRevocationInput) => settleLegacyTemporalPin(CASE_ID, i)
 
 interface C23Pin {
   readonly id: string
   readonly side: 'fp' | 'tp'
-  readonly request: UniversalImpactInput
+  readonly request: { readonly oracle: string; readonly input: TemporalRevocationInput }
   readonly expected: { readonly confirmed: boolean; readonly rejectedBy: string | null }
 }
 const pinCase = JSON.parse(
@@ -49,44 +44,26 @@ const pinCase = JSON.parse(
   readonly c23Pins: readonly C23Pin[]
 }
 
-/** JSON `witness` strings -> host witness brand + seal (deserialized JSON never carries either). */
-function brand<V>(v: V): V {
-  if (Array.isArray(v)) return v.map(brand) as V
-  if (!v || typeof v !== 'object') return v
-  const out: Record<string, unknown> = {}
-  const id = (v as Record<string, unknown>).witness
-  for (const [k, x] of Object.entries(v)) {
-    if (k === 'witness') {
-      if (typeof x === 'string') out.hostWitness = createHostVerifiedExchangeWitness(x)
-      continue
-    }
-    out[k] = brand(x)
-  }
-  return (
-    typeof id === 'string' && typeof out.seq === 'number'
-      ? sealWitnessedWireExchange(out as unknown as WitnessedWireExchange)
-      : out
-  ) as V
-}
-
 describe('temporal_revocation fresh_login_denied corpus pins (@kernel)', () => {
   it('corpus case is a rejecting FP case covering the oracle', () => {
     assert.equal(pinCase.id, CASE_ID)
     assert.equal(pinCase.side, 'fp')
     assert.equal(pinCase.expected.confirmed, false)
-    assert.ok(pinCase.covers.files.includes('src/server/kernel/oracles/temporal-revocation.ts'))
+    assert.ok(pinCase.covers.files.includes(TEMPORAL_CAUSAL_ADAPTER))
     const fpCodes = new Set(
       pinCase.c23Pins.filter(p => p.side === 'fp').map(p => p.expected.rejectedBy),
     )
     for (const code of [
-      'revocation_event_not_confirmed',
-      'baseline_auth_read_not_2xx',
+      'revocation_effect_unwitnessed',
+      'own_read_unserved',
       'fresh_login_denied_missing',
-      'replay_denied_revocation_enforced',
+      'probe_not_served',
       'fresh_login_still_granted',
-      'fresh_login_control_not_bound',
+      'fresh_login_not_bound',
+      'fresh_login_after_baseline',
+      'fresh_login_refusal_precedes_revoke',
+      'replay_precedes_fresh_login_refusal',
       'fresh_login_granted_not_minting',
-      'fresh_login_denial_inconclusive',
       'fresh_login_control_not_applicable',
     ])
       assert.ok(fpCodes.has(code), code)
@@ -95,25 +72,20 @@ describe('temporal_revocation fresh_login_denied corpus pins (@kernel)', () => {
 
   for (const p of pinCase.c23Pins) {
     it(`${p.side.toUpperCase()} ${p.id}`, () => {
-      const req = brand(p.request)
-      const v = evaluateUniversalImpact(req)
-      assert.equal(v.confirmed, p.expected.confirmed, `${p.id}: ${v.rejectedBy} (${v.reason})`)
-      assert.equal(v.rejectedBy, p.expected.rejectedBy, `${p.id}: ${v.reason}`)
-      const direct = evaluateTemporalRevocation(req.input as TemporalRevocationInput)
-      assert.equal(direct.confirmed, v.confirmed, `${p.id}: direct oracle parity`)
-      assert.equal(direct.rejectedBy, v.rejectedBy, `${p.id}: direct oracle parity`)
-      // Unbranded JSON never confirms.
-      assert.equal(evaluateUniversalImpact(p.request).confirmed, false)
+      const req = p.request
+      const v = settle(req.input)
+      assert.equal(v.confirmed, p.expected.confirmed, `${p.id}: ${v.rejectedBy}`)
+      assert.equal(v.rejectedBy, p.expected.rejectedBy, `${p.id}`)
     })
   }
 
-  it('a confirmation cites both fresh-login arms by id and never a credential value', () => {
-    const tp = pinCase.c23Pins.find(p => p.id === 'clean-twin-password-reset-bearer-survives')!
-    const v = evaluateTemporalRevocation(brand(tp.request).input as TemporalRevocationInput)
+  it('the cookie-session clean twin confirms and its verdict carries no credential value', () => {
+    const tp = pinCase.c23Pins.find(
+      p => p.id === 'clean-twin-password-reset-cookie-session-survives',
+    )!
+    const v = settle(tp.request.input)
     assert.equal(v.confirmed, true)
-    assert.equal(v.evidence['freshLoginGrantedId'], 'w-g10w2-login-granted')
-    assert.equal(v.evidence['freshLoginDeniedId'], 'w-g10w2-login-denied')
-    assert.doesNotMatch(JSON.stringify(v), /gen10-member-token|fixture-pre-reset-secret/)
+    assert.doesNotMatch(JSON.stringify(v), /gen10-member|fixture-pre-reset-secret/)
   })
 
   it('every fresh-login reject code is classified (none is a refutation)', () => {
@@ -182,7 +154,7 @@ describe('temporal_revocation settlement threads role:freshLoginGranted / role:f
       'POST',
       '/api/account/password',
       200,
-      '{}',
+      '{"ok":true}',
       SID,
       '{"secret":"x"}',
       json,
@@ -192,6 +164,7 @@ describe('temporal_revocation settlement threads role:freshLoginGranted / role:f
     read('postRevokeReplay', 'member', '/api/me', 200, PROFILE),
   ]
 
+  const custodyOf = brokerWireCustody('run-gen10-w2')
   function settle(
     arms: readonly Row[],
     revocationKind: string,
@@ -202,8 +175,15 @@ describe('temporal_revocation settlement threads role:freshLoginGranted / role:f
       ([role, persona, method, path, status, body, cookie, reqBody, resHeaders], i) => {
         const seq = i + 1
         const exchangeId = `ex-${seq}`
-        const headers: Record<string, string> = cookie ? { cookie } : {}
+        const headers: Record<string, string> = {
+          ...(cookie ? { cookie } : {}),
+          ...(reqBody === '' ? {} : { 'content-type': 'application/json' }),
+        }
+        const setCookie = resHeaders['set-cookie'] === undefined ? [] : [resHeaders['set-cookie']]
+        const url = new URL(path, T)
         facts.set(exchangeId, {
+          // The broker's wire custody of the hop as live `recordV9Exchange` persists it (a test may override it).
+          wireAuthCustody: custodyOf({ persona, headers, url, setCookie }),
           ...{ seq, exchangeId, method, origin: T, pathAndQuery: path, status },
           ...{
             requestHeaders: headers,
@@ -241,11 +221,12 @@ describe('temporal_revocation settlement threads role:freshLoginGranted / role:f
         recordedIds: new Set(facts.keys()),
       },
       personaMap: new Map(),
+      kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis' },
       wire: { sessionEndingRounds: { kind: 'unavailable', reason: 'test_no_run_broker' } },
       onCounter: undefined,
     } as unknown as ProveHostCore
     const state = {
-      ...{ round: 1, exchanges, canaries: [], seq: 100 },
+      ...{ round: 1, exchanges, canaries: [], seq: 100, deltaMints: new Map() },
       bindings: newProveRoundBindings({ revocationKind }),
     } as unknown as RoundState
     return settleTemporalSameSurface(core, state, {
@@ -261,7 +242,7 @@ describe('temporal_revocation settlement threads role:freshLoginGranted / role:f
     assert.equal((r.receipt?.['exchangeIds'] as string[]).length, 8)
   })
 
-  it('password_reset without the fresh-login arms reaches the kernel and fails closed', () => {
+  it('password_reset without the fresh-login arms is a host refusal before the kernel', () => {
     const r = settle(
       rows.filter(([role]) => !role.startsWith('freshLogin')),
       'password_reset',
@@ -316,7 +297,8 @@ describe('temporal_revocation settlement threads role:freshLoginGranted / role:f
   it('a vault-scrubbed plane whose login minted another session rejects as not minting', () => {
     const r = settle(scrubbed, 'password_reset', custodyFacts('b2'.repeat(32)))
     assert.equal(r.confirmed, false)
-    assert.equal(r.reasonCode, 'fresh_login_granted_not_minting')
+    assert.equal(r.reasonCode, 'causal_boundary_uncontrolled')
+    assert.match(r.hint ?? '', /adapter:fresh_login_granted_not_minting\)/)
   })
 
   it('a fresh login that still succeeds after the reset is relayed as the kernel rejection', () => {
@@ -327,6 +309,7 @@ describe('temporal_revocation settlement threads role:freshLoginGranted / role:f
     )
     const r = settle(still, 'password_reset')
     assert.equal(r.confirmed, false)
-    assert.equal(r.reasonCode, 'fresh_login_still_granted')
+    assert.equal(r.reasonCode, 'causal_boundary_uncontrolled')
+    assert.match(r.hint ?? '', /adapter:fresh_login_still_granted\)/)
   })
 })

@@ -21,10 +21,6 @@ import {
 } from '../src/server/kernel/oracles/header-contract.ts'
 import { createHostVerifiedExchangeWitness } from '../src/server/kernel/oracles/sca-corroborated-cve.ts'
 import {
-  evaluateTemporalRevocation,
-  type TemporalRevocationInput,
-} from '../src/server/kernel/oracles/temporal-revocation.ts'
-import {
   UNIVERSAL_IMPACT_V8_FAMILY,
   evaluateUniversalImpact,
   type UniversalImpactInput,
@@ -46,6 +42,11 @@ import {
   type WitnessedWireExchange,
 } from '../src/server/kernel/wire-leaves.ts'
 import { evaluateV8OracleFamily, type V8OracleFamily } from '../src/server/v8-oracle-families.ts'
+import {
+  settleLegacyTemporalPin,
+  type LegacyTemporalArm,
+  type LegacyTemporalInput as TemporalRevocationInput,
+} from './helpers/temporal-legacy-causal.ts'
 
 /** Leaves only (presence reads); absence / uniqueness reads go through `extractWireLeafSet`'s `truncated` flag. */
 const leavesOf = (input: Parameters<typeof extractWireLeafSet>[0]) => [
@@ -111,7 +112,8 @@ function tamperAfterBrand(
 interface C23Pin {
   id: string
   side: 'fp' | 'tp'
-  oracle: UniversalImpactOracleId
+  /** 2B-4: `temporal_revocation` pins settle on the causal kernel (the legacy oracle is deleted). */
+  oracle: UniversalImpactOracleId | 'temporal_revocation'
   request: UniversalImpactInput
   expected: { confirmed: boolean; rejectedBy: string | null }
   tamperAfterBrand?: TamperStep[]
@@ -154,6 +156,13 @@ describe('c23 universal impact corpus pins (@kernel)', () => {
   for (const c of cases) {
     for (const p of c.c23Pins) {
       it(`${c.id} :: ${p.side.toUpperCase()} ${p.id}`, () => {
+        if (p.oracle === 'temporal_revocation') {
+          const input = (p.request as unknown as { input: TemporalRevocationInput }).input
+          const t = settleLegacyTemporalPin(c.id, input)
+          assert.equal(t.confirmed, p.expected.confirmed, `${p.id}: ${t.rejectedBy}`)
+          assert.equal(t.rejectedBy, p.expected.rejectedBy, p.id)
+          return
+        }
         const req = tamperAfterBrand(brand(p.request), p.tamperAfterBrand)
         const v = evaluateUniversalImpact(req)
         assert.equal(v.confirmed, p.expected.confirmed, `${p.id}: ${v.rejectedBy} (${v.reason})`)
@@ -513,6 +522,26 @@ const xch = (
     credentialFingerprint: '',
     ...o,
   })
+/** A role-named temporal pin arm (settled on the causal kernel by the shared legacy-pin translator). */
+const temporalArm = (
+  id: string,
+  seq: number,
+  path: string,
+  status: number | null,
+  o: Partial<LegacyTemporalArm> = {},
+): LegacyTemporalArm => ({
+  witness: id,
+  seq,
+  origin: T,
+  method: 'GET',
+  path,
+  status,
+  principal: 'anonymous',
+  credentialFingerprint: '',
+  ...o,
+})
+const evaluateTemporalRevocation = (i: TemporalRevocationInput) =>
+  settleLegacyTemporalPin('wire-leaves-temporal', i)
 /** Re-seal a variant derived from a sealed exchange (a bare spread drops the host seal). */
 const reseal = (
   ex: WitnessedWireExchange,
@@ -648,7 +677,8 @@ describe('header contract oracle edge cases', () => {
   })
 })
 
-describe('temporal revocation oracle edge cases', () => {
+describe('temporal revocation edge cases (causal kernel, 2B-4)', () => {
+  const xch = temporalArm
   const auth = { authorization: 'Bearer t' }
   const notes = '{"notes":[{"body":"private plan v7"}]}'
   const bound = { principal: 'v', credentialFingerprint: 'fp-t', requestHeaders: auth }
@@ -671,7 +701,7 @@ describe('temporal revocation oracle edge cases', () => {
     assert.equal(evaluateTemporalRevocation(input()).confirmed, true)
     for (const [o, code] of [
       [{ revocationEffect: null }, 'revocation_effect_unwitnessed'],
-      [{ revocationEffect: effect(403) }, 'revocation_effect_unwitnessed'],
+      [{ revocationEffect: effect(403) }, 'revocation_effect_authz_only'],
       [{ revocationKind: 'role_downgrade' as 'logout' }, 'unknown_revocation_kind'],
     ] as const) {
       assert.equal(evaluateTemporalRevocation(input(o)).rejectedBy, code, JSON.stringify(o))
@@ -686,7 +716,7 @@ describe('temporal revocation oracle edge cases', () => {
     })
     assert.equal(
       evaluateTemporalRevocation(input({ postRevokeReplay: swapped })).rejectedBy,
-      'replay_credential_binding_mismatch',
+      'effect_witness_other_grant',
     )
     assert.equal(
       evaluateTemporalRevocation(input({ revokedCredentialFingerprint: 'fp-other' })).rejectedBy,
@@ -928,6 +958,7 @@ describe('witnessed exchange hardening (BH6-C23)', () => {
     const auth = { authorization: 'Bearer t' }
     const notes = '{"notes":[{"body":"private plan v7"}]}'
     const bound = { principal: 'v', credentialFingerprint: 'fp-t', requestHeaders: auth }
+    const xch = temporalArm
     const base: TemporalRevocationInput = {
       mode: 'same_surface_reuse',
       revocationKind: 'logout',
@@ -943,11 +974,16 @@ describe('witnessed exchange hardening (BH6-C23)', () => {
       principal: 'v',
       hostWitness: createHostVerifiedExchangeWitness('rw'),
     }
-    for (const kind of ['logout', 'token_revoke', 'password_reset'] as const) {
+    // password_reset is refused by the host before the kernel (no fresh-login pair); the others reach the kernel.
+    for (const [kind, code] of [
+      ['logout', 'revocation_effect_unwitnessed'],
+      ['token_revoke', 'revocation_effect_unwitnessed'],
+      ['password_reset', 'fresh_login_denied_missing'],
+    ] as const) {
       const legacy = { ...base, revocationKind: kind, revocationWitness: attestation }
       assert.equal(
         evaluateTemporalRevocation(legacy as TemporalRevocationInput).rejectedBy,
-        'revocation_effect_unwitnessed',
+        code,
         kind,
       )
     }

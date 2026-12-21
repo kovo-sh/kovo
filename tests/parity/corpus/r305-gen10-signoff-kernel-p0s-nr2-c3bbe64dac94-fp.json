@@ -5,9 +5,7 @@
   "description": "R3-05 independent review of the GEN10 sign-off fresh_login_denied custody binding (temporal_revocation same_surface_reuse, fresh-login-mint.ts): on a vault-scrubbed request plane the login-minted credential binds the baseline only through both arms' sealed broker HMAC custody. A baseline custody record that fails the seal (a persona binding atom the request never carried, a withheld liveness atom that still rode the wire) must fall back to the redacted text and never bind (P0-7: custody rides every sealed arm, so the replay binding is then unobservable: replay_credential_binding_mismatch); a blank minted HMAC leaves the login pair's binding unobservable (fresh_login_control_not_bound); an atom on another carrier, a name the login cleared and then re-set, a case-variant cookie name, or custody planes swapped between the login and the baseline arm must reject fresh_login_granted_not_minting. The parity pin replays every variant through the kernel facade evaluateUniversalImpact (paths.universalImpact); the exchanges are the scrubbed-cookie password reset transcript, which must stay unconfirmed.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/temporal-revocation.ts",
-      "src/server/kernel/support/fresh-login-mint.ts",
-      "src/server/kernel/support/temporal-revocation-binding.ts"
+      "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts"
     ],
     "classes": [
       "temporal_revocation",
@@ -265,7 +263,8 @@
             },
             "responseBody": "",
             "requestHeaders": {
-              "cookie": "sid=[redacted:vault]"
+              "cookie": "sid=[redacted:vault]",
+              "content-type": "application/json"
             },
             "requestBody": "{\"secret\":\"fixture-new-secret\"}"
           },
@@ -378,7 +377,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "replay_credential_binding_mismatch"
+        "rejectedBy": "effect_witness_unbound"
       },
       "oracle": "temporal_revocation",
       "description": "Password-reset twin whose baseline custody names a host persona binding atom the baseline request never carried: the custody record fails its seal and the redacted cookie text never binds, so the replay-vs-baseline credential binding is unobservable and the variant rejects replay_credential_binding_mismatch (P0-7: custody rides every sealed arm)."
@@ -536,7 +535,8 @@
             },
             "responseBody": "",
             "requestHeaders": {
-              "cookie": "sid=gen10-admin-session-b2"
+              "cookie": "sid=gen10-admin-session-b2",
+              "content-type": "application/json"
             },
             "requestBody": "{\"enabled\":false}"
           },
@@ -649,7 +649,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "replay_credential_binding_mismatch"
+        "rejectedBy": "effect_witness_unbound"
       },
       "oracle": "temporal_revocation",
       "description": "Account-disable twin whose baseline custody names a host persona binding atom the baseline request never carried: the custody record fails its seal, so the replay-vs-baseline credential binding is unobservable and the variant rejects replay_credential_binding_mismatch."
@@ -807,7 +807,8 @@
             },
             "responseBody": "",
             "requestHeaders": {
-              "cookie": "sid=[redacted:vault]"
+              "cookie": "sid=[redacted:vault]",
+              "content-type": "application/json"
             },
             "requestBody": "{\"secret\":\"fixture-new-secret\"}"
           },
@@ -920,7 +921,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "replay_credential_binding_mismatch"
+        "rejectedBy": "effect_witness_unbound"
       },
       "oracle": "temporal_revocation",
       "description": "Password-reset twin whose baseline custody claims the cookie atom it sent was liveness-ablated (withheld) although it rode the wire: the custody record fails its seal, so the replay-vs-baseline credential binding is unobservable and the variant rejects replay_credential_binding_mismatch."
@@ -1066,7 +1067,8 @@
             },
             "responseBody": "",
             "requestHeaders": {
-              "cookie": "sid=[redacted:vault]"
+              "cookie": "sid=[redacted:vault]",
+              "content-type": "application/json"
             },
             "requestBody": "{\"secret\":\"fixture-new-secret\"}"
           },
@@ -1175,7 +1177,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "fresh_login_granted_not_minting"
+        "rejectedBy": "replay_is_issuer_session"
       },
       "oracle": "temporal_revocation",
       "description": "Password-reset twin whose baseline atom with the minted HMAC rode the query carrier, not a cookie: a cookie mint never binds another carrier, so the variant rejects fresh_login_granted_not_minting."
@@ -1333,7 +1335,8 @@
             },
             "responseBody": "",
             "requestHeaders": {
-              "cookie": "sid=[redacted:vault]"
+              "cookie": "sid=[redacted:vault]",
+              "content-type": "application/json"
             },
             "requestBody": "{\"secret\":\"fixture-new-secret\"}"
           },
@@ -1450,7 +1453,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "fresh_login_granted_not_minting"
+        "rejectedBy": "replay_is_issuer_session"
       },
       "oracle": "temporal_revocation",
       "description": "Password-reset twin whose login cleared the session cookie and then set it again under the same name: a name set twice is ambiguous and binds nothing, so the variant rejects fresh_login_granted_not_minting."
@@ -1608,7 +1611,8 @@
             },
             "responseBody": "",
             "requestHeaders": {
-              "cookie": "sid=[redacted:vault]"
+              "cookie": "sid=[redacted:vault]",
+              "content-type": "application/json"
             },
             "requestBody": "{\"secret\":\"fixture-new-secret\"}"
           },
@@ -1721,7 +1725,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "fresh_login_granted_not_minting"
+        "rejectedBy": "replay_is_issuer_session"
       },
       "oracle": "temporal_revocation",
       "description": "Password-reset twin whose login minted a case-variant cookie name of the one the baseline sent: cookie names compare exactly, so the variant rejects fresh_login_granted_not_minting."
@@ -1879,7 +1883,8 @@
             },
             "responseBody": "",
             "requestHeaders": {
-              "cookie": "sid=[redacted:vault]"
+              "cookie": "sid=[redacted:vault]",
+              "content-type": "application/json"
             },
             "requestBody": "{\"secret\":\"fixture-new-secret\"}"
           },
@@ -1992,7 +1997,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "fresh_login_control_not_bound"
+        "rejectedBy": "replay_is_issuer_session"
       },
       "oracle": "temporal_revocation",
       "description": "Password-reset twin whose login mint carries a blank HMAC: the granted login's custody record fails its seal, so the login pair's credential binding is unobservable and the variant rejects fresh_login_control_not_bound."
@@ -2138,7 +2143,8 @@
             },
             "responseBody": "",
             "requestHeaders": {
-              "cookie": "sid=[redacted:vault]"
+              "cookie": "sid=[redacted:vault]",
+              "content-type": "application/json"
             },
             "requestBody": "{\"secret\":\"fixture-new-secret\"}"
           },
@@ -2261,7 +2267,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "fresh_login_granted_not_minting"
+        "rejectedBy": "effect_witness_unbound"
       },
       "oracle": "temporal_revocation",
       "description": "Password-reset twin with the login and baseline custody planes swapped (the login sends the atom, the baseline mints it): no login mint matches a baseline cookie, so the variant rejects fresh_login_granted_not_minting."

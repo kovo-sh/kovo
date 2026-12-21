@@ -33,6 +33,10 @@
  *    effect is an account-scoped login challenge (`loginChallengeRedirect`); the fresh login mints G0's very cookie
  *    name and value; a malformed stamp on any arm is unordered (never `seq`-ordered). An empty-bodied `200` revoke
  *    (`empty_ok`) stands only on the `served_then_denied` obligations.
+ *  - 2B-4 (sole temporal settlement; the legacy oracle is deleted): on `password_reset` / `account_disable` a read
+ *    replay's fresh login is granted strictly before G0's own baseline read (`fresh_login_after_baseline`), and a
+ *    denied-redirect effect lands on the anonymous control's auth sink (same origin, normalized path and protocol
+ *    request kind, when the anonymous control is redirected too; `revocation_effect_redirect_unlike_anon`).
  */
 import { all, evaluateObligationTree, need } from '../../primitives/obligation-core.ts'
 import {
@@ -64,6 +68,11 @@ import {
   type CausalAdapterFail,
 } from './non-authz-causal-adapter.ts'
 import { sealedBodyText } from '../../wire-leaves.ts'
+import { matchAuthWireSink } from '../../../core/http/auth-custody-facts.ts'
+import {
+  isSingleLocationUri,
+  normalizedRedirectPath,
+} from '../../support/redirect-target-grammar.ts'
 import { idTokens } from '../../support/object-binding-id-plane.ts'
 import { requestPathSegments } from '../../support/object-address.ts'
 
@@ -107,6 +116,19 @@ export interface TemporalRevocationEvidence {
     | Extract<DimensionBoundedEffect, { readonly kind: 'read_replay_post_revoke' }>
   readonly premises: readonly PremiseHandoff[]
 }
+
+/** The closed revocation kinds a round may name; anything else fails closed before a request is armed. */
+export type RevocationKind = RevocationScope<unknown>['revocation']
+export const REVOCATION_KINDS: readonly RevocationKind[] = Object.freeze([
+  'logout',
+  'password_reset',
+  'token_revoke',
+  'account_disable',
+  'grant_revoke',
+  'share_revoke',
+])
+export const isRevocationKind = (k: unknown): k is RevocationKind =>
+  typeof k === 'string' && (REVOCATION_KINDS as readonly string[]).includes(k)
 
 /** Closed over `RevocationKind`; `loginRepeat`: re-login G1's served request; `freshLogin*`: one login (module doc). */
 export type RevocationScope<A> =
@@ -215,6 +237,12 @@ const FRESH_LOGIN = all(
   need({ kind: 'before', a: 'refused', b: 'replay' }, 'replay_precedes_fresh_login_refusal'),
 )
 
+/** GEN10-W2: the login minted G0 before G0's own replayed read was served (a later login re-issued a live G0). */
+const FRESH_LOGIN_BEFORE_OWN = need(
+  { kind: 'before', a: 'granted', b: 'own' },
+  'fresh_login_after_baseline',
+)
+
 const ACCOUNT_SCOPED = need(
   { kind: 'same', a: 'served', b: 'replay', axis: ['origin', 'requestPlane'] },
   'revocation_effect_not_account_scoped',
@@ -258,6 +286,8 @@ function revocationGate(
     return revocationMiss('revocation_effect_authz_only')
   if (redirectEffectNotChallenge(p, w.deniedAfter))
     return revocationMiss('revocation_effect_redirect_not_login_challenge')
+  if (!redirectLikeAnon(p, w.deniedAfter, anon))
+    return revocationMiss('revocation_effect_redirect_unlike_anon')
   if (!access && sameSurface(p, w.deniedAfter, e.postRevokeReplay))
     return revocationMiss('revocation_effect_on_replayed_surface')
   const anonMiss = anonControlGate(p, anon, [
@@ -298,6 +328,43 @@ function sameSurface(p: FactEvidenceProjection, a: CustodyArm, b: CustodyArm): b
   })
 }
 const SURFACE_AXES = ['origin', 'object', 'operation'] as const
+
+/**
+ * 2B-4 (legacy `redirectedLikeAnon`): when the anonymous control is itself redirected, a `3xx` effect refuses G0 only
+ * by sending it to that very auth sink: the same origin and canonical target path, both a protocol challenge (an
+ * OAuth2 authorization / SAML request) or both a page. A non-redirect anonymous control (`401`) binds no target and
+ * leaves a `3xx` effect to `loginChallengeRedirect`; any non-redirect effect passes through.
+ */
+function redirectLikeAnon(
+  p: FactEvidenceProjection,
+  effect: CustodyArm,
+  anon: CustodyArm,
+): boolean {
+  const redirected = (arm: CustodyArm) => {
+    const o = foldSealedOutcome(p.view, arm.ref)
+    return o.kind === 'denied' && o.outcome.kind === 'redirect'
+  }
+  if (!redirected(effect) || !redirected(anon)) return true
+  const target = authSinkTarget(p, effect)
+  return target !== null && target === authSinkTarget(p, anon)
+}
+
+/** The arm's one sealed `Location` as `<protocol|page>:<origin><canonical path>` (`null`: none, several, unread). */
+function authSinkTarget(p: FactEvidenceProjection, arm: CustodyArm): string | null {
+  const locs = p.view.wireHeaders(arm.ref, 'response', 'location')
+  if ('kind' in locs || locs.length !== 1) return null
+  const raw = p.view.read(locs[0]!).trim()
+  const base = URL.parse(arm.fact.pathAndQuery, URL.parse(arm.fact.origin.trim()) ?? undefined)
+  const target = isSingleLocationUri(raw) && base ? URL.parse(raw, base) : null
+  const path = target && normalizedRedirectPath(target.pathname, true)
+  if (!target || !path) return null
+  const url = `${target.origin}${path}${target.search}${target.hash}`
+  const wire = matchAuthWireSink({ method: 'GET', url, body: null })
+  const protocol =
+    wire?.kind === 'oauth2_authorization_request' ||
+    (wire?.kind === 'saml2_message' && wire.message === 'request')
+  return `${protocol ? 'protocol' : 'page'}:${target.origin.toLowerCase()}${path}`
+}
 
 /**
  * 2B-Pre-4k4 (legacy `anon_control_invalid` / `anon_control_inconclusive`): the anonymous control is decisive (served,
@@ -371,7 +438,17 @@ function scopeGate(
         return revocationMiss('fresh_login_granted_not_minting')
       if (!deniedOnWire(p, denied)) return revocationMiss('fresh_login_still_granted')
       const login = { ...arms, granted: granted.fact.exchangeId, refused: denied.fact.exchangeId }
-      const bound = obligationGate(p, FRESH_LOGIN, { arms: login, groups: {} }, code)
+      const own = e.effect.kind === 'read_replay_post_revoke' ? e.effect.ownBefore.fact : null
+      const bound =
+        obligationGate(p, FRESH_LOGIN, { arms: login, groups: {} }, code) ??
+        (own === null
+          ? null
+          : obligationGate(
+              p,
+              FRESH_LOGIN_BEFORE_OWN,
+              { arms: { granted: login.granted, own: own.exchangeId }, groups: {} },
+              code,
+            ))
       if (bound !== null || s.revocation === 'password_reset') return bound
       return idTokens(w.servedBefore.fact.pathAndQuery).length === 0
         ? obligationGate(p, ACCOUNT_SCOPED, { arms, groups: {} }, code)

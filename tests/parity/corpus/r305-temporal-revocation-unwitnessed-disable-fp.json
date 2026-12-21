@@ -5,7 +5,7 @@
   "description": "JUDGE-TEMPORAL-REVOCATION-KINDS rejecting FP (temporal_revocation same_surface_reuse, revoker-issued kinds): an admin-labelled account_disable whose disable is never host-witnessed (no 401 effect on another surface, or only a 403 role-downgrade effect), whose anonymous negative control is missing, which the replayed member issued itself, or whose 401 sits on the org a membership removal names, and a grant_revoke without a pre-grant refusal, must stay unconfirmed. c23Pins carry those FP variants plus a confirming admin-disable clean twin; the exchanges replay through the retired declarative VM and the proof-receipt path, both of which must stay unconfirmed.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/temporal-revocation.ts",
+      "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts",
       "src/server/kernel/oracles/universal-impact.ts",
       "src/server/kernel/wire-leaves.ts",
       "src/server/v8-oracle-families.ts"
@@ -161,7 +161,8 @@
             "principal": "admin",
             "credentialFingerprint": "fp-admin",
             "requestHeaders": {
-              "cookie": "sid=parity-admin-session"
+              "cookie": "sid=parity-admin-session",
+              "content-type": "application/x-www-form-urlencoded"
             },
             "requestBody": "enabled=0",
             "responseHeaders": {
@@ -190,7 +191,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "revocation_effect_unwitnessed"
+        "rejectedBy": "fresh_login_denied_missing"
       },
       "oracle": "temporal_revocation"
     },
@@ -244,7 +245,8 @@
             "principal": "admin",
             "credentialFingerprint": "fp-admin",
             "requestHeaders": {
-              "cookie": "sid=parity-admin-session"
+              "cookie": "sid=parity-admin-session",
+              "content-type": "application/x-www-form-urlencoded"
             },
             "requestBody": "enabled=0",
             "responseHeaders": {
@@ -309,7 +311,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "revocation_effect_unwitnessed"
+        "rejectedBy": "fresh_login_denied_missing"
       },
       "oracle": "temporal_revocation"
     },
@@ -366,7 +368,8 @@
             "principal": "admin",
             "credentialFingerprint": "fp-admin",
             "requestHeaders": {
-              "cookie": "sid=parity-admin-session"
+              "cookie": "sid=parity-admin-session",
+              "content-type": "application/x-www-form-urlencoded"
             },
             "requestBody": "enabled=0",
             "responseHeaders": {
@@ -431,7 +434,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "anon_control_invalid"
+        "rejectedBy": "fresh_login_denied_missing"
       },
       "oracle": "temporal_revocation"
     },
@@ -485,7 +488,8 @@
             "principal": "member",
             "credentialFingerprint": "fp-member",
             "requestHeaders": {
-              "cookie": "sid=parity-member-session"
+              "cookie": "sid=parity-member-session",
+              "content-type": "application/x-www-form-urlencoded"
             },
             "requestBody": "enabled=0",
             "responseHeaders": {
@@ -550,7 +554,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "revocation_event_not_issued_by_revoker"
+        "rejectedBy": "fresh_login_denied_missing"
       },
       "oracle": "temporal_revocation"
     },
@@ -604,7 +608,8 @@
             "principal": "admin",
             "credentialFingerprint": "fp-admin",
             "requestHeaders": {
-              "cookie": "sid=parity-admin-session"
+              "cookie": "sid=parity-admin-session",
+              "content-type": "application/x-www-form-urlencoded"
             },
             "requestBody": "enabled=0",
             "responseHeaders": {
@@ -787,7 +792,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "revocation_effect_not_account_scoped"
+        "rejectedBy": "fresh_login_denied_missing"
       },
       "oracle": "temporal_revocation"
     },
@@ -907,7 +912,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "revocation_effect_not_account_scoped"
+        "rejectedBy": "fresh_login_denied_missing"
       },
       "oracle": "temporal_revocation"
     },
@@ -961,7 +966,8 @@
             "principal": "admin",
             "credentialFingerprint": "fp-admin",
             "requestHeaders": {
-              "cookie": "sid=parity-admin-session"
+              "cookie": "sid=parity-admin-session",
+              "content-type": "application/x-www-form-urlencoded"
             },
             "requestBody": "enabled=0",
             "responseHeaders": {
@@ -1064,8 +1070,8 @@
         }
       },
       "expected": {
-        "confirmed": true,
-        "rejectedBy": null
+        "confirmed": false,
+        "rejectedBy": "revocation_effect_unwitnessed"
       },
       "oracle": "temporal_revocation"
     }

@@ -5,7 +5,7 @@
   "description": "C23 rejecting FP (universal impact oracle temporal_revocation): The anonymous control reads the same notes payload, so the replayed leaves are public: post-revocation access proves nothing. c23Pins carry the oracle-level FP variants plus a confirming clean twin; exchanges replay through the retired declarative VM and the proof-receipt path (no receipt rule), both of which must stay unconfirmed.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/temporal-revocation.ts",
+      "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts",
       "src/server/kernel/index.ts",
       "src/server/kernel/oracles/universal-impact.ts",
       "src/server/kernel/wire-leaves.ts",
@@ -185,7 +185,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "baseline_no_private_leaf_beyond_anonymous_control"
+        "rejectedBy": "revocation_effect_unwitnessed"
       },
       "oracle": "temporal_revocation"
     },
@@ -264,7 +264,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "replay_lacks_baseline_private_leaf"
+        "rejectedBy": "revocation_effect_unwitnessed"
       },
       "oracle": "temporal_revocation"
     },
@@ -343,7 +343,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "replay_denied_revocation_enforced"
+        "rejectedBy": "revocation_effect_unwitnessed"
       },
       "oracle": "temporal_revocation"
     },

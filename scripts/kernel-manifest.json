@@ -23,7 +23,6 @@
     "src/server/core/http/inflate.ts",
     "src/server/core/http/method-semantics.ts",
     "src/server/core/http/next-flight.ts",
-    "src/server/core/http/session-end-token.ts",
     "src/server/core/http/sse-parser.ts",
     "src/server/core/http/stream-horizon.ts",
     "src/server/core/http/wire-failure-token.ts",
@@ -210,7 +209,6 @@
     "src/server/kernel/oracles/sca-corroborated-cve.ts",
     "src/server/kernel/oracles/self-role-grant.ts",
     "src/server/kernel/oracles/signed-url-upload-policy.ts",
-    "src/server/kernel/oracles/temporal-revocation.ts",
     "src/server/kernel/oracles/tenancy-canary-admission.ts",
     "src/server/kernel/oracles/tenancy-canary-orchestrator.ts",
     "src/server/kernel/oracles/tenancy-canary-primitives.ts",
@@ -314,7 +312,6 @@
     "src/server/kernel/support/form-bracket-path.ts",
     "src/server/kernel/support/formatted-canary-custody.ts",
     "src/server/kernel/support/frame-ancestors-policy.ts",
-    "src/server/kernel/support/fresh-login-mint.ts",
     "src/server/kernel/support/grant-ablation-witness.ts",
     "src/server/kernel/support/handle-veto-cookie-jar.ts",
     "src/server/kernel/support/handle-veto-own-cred.ts",
@@ -420,7 +417,6 @@
     "src/server/kernel/support/signed-url-traversal.ts",
     "src/server/kernel/support/stale-privilege-guard.ts",
     "src/server/kernel/support/structured-text-parse.ts",
-    "src/server/kernel/support/temporal-revocation-binding.ts",
     "src/server/kernel/support/tenancy-anchor-volatile-records.ts",
     "src/server/kernel/support/tenancy-context-helpers.ts",
     "src/server/kernel/support/tenancy-form-write-leg.ts",
@@ -867,8 +863,7 @@
         "src/server/oracle-invariants.ts::assessImpactEvidence",
         "src/server/oracle-invariants.ts::assessInjectionImpact",
         "src/server/proof-receipt.ts::verifyReceipt",
-        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
-        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily"
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
     {
@@ -1134,16 +1129,6 @@
         "src/server/oracle-invariants.ts::assessStatusOnlyDivergence",
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
-        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily"
-      ]
-    },
-    {
-      "file": "src/server/core/http/session-end-token.ts",
-      "reasons": [
-        "call_graph_reachable"
-      ],
-      "matchedExports": [],
-      "reachableFrom": [
         "src/server/v8-oracle-families.ts::evaluateV8OracleFamily"
       ]
     },
@@ -1604,7 +1589,8 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts::re-export"
+        "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts::re-export",
+        "src/server/kernel/index.ts::re-export"
       ]
     },
     {
@@ -3748,16 +3734,6 @@
       ]
     },
     {
-      "file": "src/server/kernel/oracles/temporal-revocation.ts",
-      "reasons": [
-        "call_graph_reachable"
-      ],
-      "matchedExports": [],
-      "reachableFrom": [
-        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily"
-      ]
-    },
-    {
       "file": "src/server/kernel/oracles/tenancy-canary-admission.ts",
       "reasons": [
         "call_graph_reachable"
@@ -4894,8 +4870,7 @@
         "src/server/oracle-invariants.ts::assessImpactEvidence",
         "src/server/oracle-invariants.ts::assessInjectionImpact",
         "src/server/proof-receipt.ts::verifyReceipt",
-        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
-        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily"
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
     {
@@ -5084,16 +5059,6 @@
       "matchedExports": [],
       "reachableFrom": [
         "src/server/kernel/oracles/browser-clickjacking.ts::evaluateBrowserClickjacking"
-      ]
-    },
-    {
-      "file": "src/server/kernel/support/fresh-login-mint.ts",
-      "reasons": [
-        "call_graph_reachable"
-      ],
-      "matchedExports": [],
-      "reachableFrom": [
-        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily"
       ]
     },
     {
@@ -6353,8 +6318,7 @@
       "reachableFrom": [
         "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
-        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
-        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily"
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite"
       ]
     },
     {
@@ -6653,16 +6617,6 @@
       "reachableFrom": [
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
-      ]
-    },
-    {
-      "file": "src/server/kernel/support/temporal-revocation-binding.ts",
-      "reasons": [
-        "call_graph_reachable"
-      ],
-      "matchedExports": [],
-      "reachableFrom": [
-        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily"
       ]
     },
     {

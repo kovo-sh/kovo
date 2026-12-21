@@ -3,6 +3,7 @@
  * fact-log wire records and judged by the untouched kernel `evaluateUniversalImpact` (in-memory fact log, real kernel,
  * zero network). Clean twins (revocation enforced, re-minted session, no-op logout) must reject (0 FP).
  */
+import { brokerWireCustody } from './helpers/broker-wire-auth-custody.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
@@ -34,16 +35,31 @@ interface Arm {
   readonly scriptCookie?: string
 }
 
+const custodyOf = brokerWireCustody('run-temporal-revocation')
 function round(arms: readonly Arm[], opts: { factLog?: boolean; scrubbed?: boolean } = {}) {
   const facts = new Map<string, unknown>()
   const exchanges = arms.map((a, i) => {
     const seq = i + 1
     const exchangeId = `tr-ex-${seq}`
     const anon = a.cookie === null
-    const wireHeaders: Record<string, string> = anon ? {} : { cookie: a.cookie! }
-    const responseHeaders = { 'content-type': 'application/json' }
     const requestBody = a.method === 'GET' ? '' : '{}'
+    const wireHeaders: Record<string, string> = {
+      ...(anon ? {} : { cookie: a.cookie! }),
+      ...(requestBody === '' ? {} : { 'content-type': 'application/json' }),
+    }
+    const responseHeaders = { 'content-type': 'application/json' }
     facts.set(exchangeId, {
+      // The broker's wire custody of the hop as live `recordV9Exchange` persists it (a scrubbed plane carries none).
+      ...(opts.scrubbed
+        ? {}
+        : {
+            wireAuthCustody: custodyOf({
+              persona: anon ? null : 'alice',
+              headers: wireHeaders,
+              url: new URL(a.path, ORIGIN),
+              setCookie: [],
+            }),
+          }),
       seq,
       exchangeId,
       method: a.method,
@@ -107,10 +123,14 @@ function round(arms: readonly Arm[], opts: { factLog?: boolean; scrubbed?: boole
         },
       ],
     ]),
+    kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis' },
     onCounter: undefined,
   } as unknown as ProveHostCore
   const bindings = newProveRoundBindings({ revocationKind: 'logout' })
-  const state = { round: 1, exchanges, canaries: [], bindings, seq: 100 } as unknown as RoundState
+  const state = {
+    ...{ round: 1, exchanges, canaries: [], bindings, seq: 100 },
+    deltaMints: new Map(),
+  } as unknown as RoundState
   return { core, state }
 }
 
@@ -196,7 +216,8 @@ describe('temporal_revocation same_surface_reuse settles through the untouched k
     const { core, state } = round(arms)
     const r = settleTemporalSameSurface(core, state, INPUT)
     assert.equal(r.confirmed, false)
-    assert.equal(r.reasonCode, 'replay_denied_revocation_enforced')
+    assert.equal(r.reasonCode, 'causal_boundary_uncontrolled')
+    assert.match(r.hint ?? '', /primitive:probe_not_served\)/)
   })
 
   test('C2: vault re-minted session S2 on the wire (script view still shows S1) -> binding mismatch', () => {
@@ -206,7 +227,8 @@ describe('temporal_revocation same_surface_reuse settles through the untouched k
     const { core, state } = round(arms)
     const r = settleTemporalSameSurface(core, state, INPUT)
     assert.equal(r.confirmed, false)
-    assert.equal(r.reasonCode, 'replay_credential_binding_mismatch')
+    assert.equal(r.reasonCode, 'causal_boundary_uncontrolled')
+    assert.match(r.hint ?? '', /obligation:effect_witness_other_grant\)/)
   })
 
   test('C3: no-op logout decoy (/settings still 200 after the event) -> revocation effect unwitnessed', () => {
@@ -214,7 +236,8 @@ describe('temporal_revocation same_surface_reuse settles through the untouched k
     const { core, state } = round(arms)
     const r = settleTemporalSameSurface(core, state, INPUT)
     assert.equal(r.confirmed, false)
-    assert.equal(r.reasonCode, 'revocation_effect_unwitnessed')
+    assert.equal(r.reasonCode, 'causal_boundary_uncontrolled')
+    assert.match(r.hint ?? '', /adapter:revocation_effect_unwitnessed\)/)
   })
 
   test('fail closed: unbound fact log, missing arm, scrubbed request plane, missing revocationKind', () => {

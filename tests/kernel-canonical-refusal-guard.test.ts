@@ -46,7 +46,6 @@ const RESIDUE: Readonly<Record<string, number>> = {
   'src/server/kernel/oracles/intra-tenant-rbac-settlement.ts': 1,
   // WRU Gap 1: the CWE-306 unauth arm, moved verbatim out of the tenancy-peer-unauth.ts live shim.
   'src/server/kernel/oracles/missing-authentication-unauth-read.ts': 2,
-  'src/server/kernel/oracles/temporal-revocation.ts': 1,
   // C95-S4: `unauthControl`'s named-tenant denial pool, moved verbatim out of the tenancy-canary.ts live shim.
   'src/server/kernel/oracles/tenancy-canary-settlement.ts': 1,
   // `victimCanaryDeleted` readback absence, not a refusal decision.

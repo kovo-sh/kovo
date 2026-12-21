@@ -5,7 +5,7 @@
   "description": "R3-05 independent review of GEN10-W2 fresh_login_denied (temporal_revocation same_surface_reuse): a password reset / account disable whose identical login control is only weakly bound must stay unconfirmed: the post-revocation login refusal shares one host-order position with the stale replay (an ordering/window race, never strictly between revocation and replay), or the pre-revocation login never minted the revoked binding (the session value only echoed in a response body leaf, or set under another cookie name). The exchanges replay a cookie-auth password reset with such a login pair through the proof-receipt path, which must stay unconfirmed.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/temporal-revocation.ts",
+      "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts",
       "src/server/kernel/support/redirect-target-grammar.ts"
     ],
     "classes": [
@@ -237,7 +237,8 @@
             },
             "responseBody": "",
             "requestHeaders": {
-              "cookie": "sid=gen10-member-session-a1"
+              "cookie": "sid=gen10-member-session-a1",
+              "content-type": "application/json"
             },
             "requestBody": "{\"secret\":\"fixture-new-secret\"}"
           },
@@ -301,7 +302,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "fresh_login_control_not_bound"
+        "rejectedBy": "ledger_unsealed"
       },
       "oracle": "temporal_revocation"
     },
@@ -395,7 +396,8 @@
             },
             "responseBody": "",
             "requestHeaders": {
-              "cookie": "sid=gen10-admin-session-b2"
+              "cookie": "sid=gen10-admin-session-b2",
+              "content-type": "application/json"
             },
             "requestBody": "{\"enabled\":false}"
           },
@@ -459,7 +461,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "fresh_login_control_not_bound"
+        "rejectedBy": "ledger_unsealed"
       },
       "oracle": "temporal_revocation"
     },
@@ -553,7 +555,8 @@
             },
             "responseBody": "",
             "requestHeaders": {
-              "cookie": "sid=gen10-member-session-a1"
+              "cookie": "sid=gen10-member-session-a1",
+              "content-type": "application/json"
             },
             "requestBody": "{\"secret\":\"fixture-new-secret\"}"
           },
@@ -710,7 +713,8 @@
             },
             "responseBody": "",
             "requestHeaders": {
-              "cookie": "sid=gen10-member-session-a1"
+              "cookie": "sid=gen10-member-session-a1",
+              "content-type": "application/json"
             },
             "requestBody": "{\"secret\":\"fixture-new-secret\"}"
           },

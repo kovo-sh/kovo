@@ -12,7 +12,6 @@
     "src/server/kernel/oracles/protocol-state-reauth.ts",
     "src/server/kernel/oracles/protocol-state.ts",
     "src/server/kernel/oracles/query-differential.ts",
-    "src/server/kernel/oracles/temporal-revocation.ts",
     "src/server/kernel/oracles/tenancy-canary-primitives.ts",
     "src/server/kernel/oracles/tenancy-canary-probe.ts",
     "src/server/kernel/oracles/tenancy-canary-settlement.ts",
