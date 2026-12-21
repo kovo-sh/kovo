@@ -1,14 +1,15 @@
 /**
  * Host producer of the kernel `oob_custody` boundary slot `directInternalControl` (`support/oob-direct-internal-control.ts`
- * wired through `assembleOobCustodyFromTrace`): a co-hosted redirect proof confirms only beside a host-recorded,
- * refused, silent direct-internal twin (`carrier: 'internal'` in the probe's slot / route) — the untouched kernel judges
- * the raw wire status and the listener receipts itself.
+ * wired through `assembleOobCustodyFromTrace`): a co-hosted redirect proof needs a host-recorded, refused, silent
+ * direct-internal twin (`carrier: 'internal'` in the probe's slot / route). P2-2B-5: the causal kernel refuses every
+ * internal receipt inside the control-first watch first (`oob_internal_control_overlap`), so the TP is the pinned
+ * Tier-B recall gap and every FP below rejects at that gate (0 FP).
  *
  * Loopback (< 5s, private-lab topology: external and internal bases both on 127.0.0.1, so the address class is
  * `cohosted_private_internal`):
  *   + an SSRF filter that refuses the direct internal URL (400, never fetched) yet follows the broker's 302 into the
- *     private sentinel confirms `internal_redirect_boundary`;
- *   - no direct-internal twin in the round -> `oob_redirect_direct_internal_unrefused`;
+ *     private sentinel (the recall gap: rejected, no tier recorded);
+ *   - no direct-internal twin in the round -> rejected (0 FP);
  *   - a by-design fetcher that reaches the direct internal URL (200 + `internal_hit`) -> rejected (0 FP);
  *   - a 400 that still fetched the direct internal URL (listener not silent) -> rejected (0 FP);
  *   - a refused direct twin but a target that never follows the 302 -> rejected (0 FP);
@@ -64,6 +65,12 @@ const script = (directs: number): string =>
     ...Array.from({ length: directs }, (_, i) => send(`d${i}`, 'control')),
     send('live', 'probe'),
   ].join('\n')
+
+/**
+ * P2-2B-5: the causal tier's first boundary gate refuses every internal receipt inside the control-first watch, so each
+ * co-hosted redirect round (TP and FP alike) rejects there before its direct-internal twin is judged.
+ */
+const CONTROL_OVERLAP = 'oob_internal_control_overlap'
 
 describe('directInternalControl host producer (co-hosted redirect tier)', () => {
   let broker: CanaryBroker
@@ -186,20 +193,21 @@ describe('directInternalControl host producer (co-hosted redirect tier)', () => 
     return { outcome, tiers, statuses }
   }
 
-  it('confirms internal_redirect_boundary beside a refused, silent direct-internal twin', async () => {
+  it('a refused, silent direct-internal twin beside a followed 302 rejects: P2-2B-5 Tier-B recall gap', async () => {
     assert.deepEqual(broker.addressClass(), { externalIsPrivate: true, internalIsPrivate: true })
     const { outcome, tiers, statuses } = await prove('oob-dic-filter', 'filter', 1)
     assert.deepEqual(statuses, [200, 400, 200])
-    assert.equal(outcome.confirmed, true, `${outcome.reasonCode}: ${outcome.hint}`)
-    // The settled round and its host control replay each record the attested boundary.
-    assert.ok(tiers.length > 0)
-    for (const tier of tiers) assert.equal(tier, 'internal_redirect_boundary')
+    // The causal tier credits the followed 302 only outside the control-first watch, which a live twin never yields;
+    // flip back to `internal_redirect_boundary` once it admits probe-exclusive sentinels on a control-first twin.
+    assert.equal(outcome.confirmed, false)
+    assert.equal(outcome.reasonCode, CONTROL_OVERLAP)
+    assert.deepEqual(tiers, [])
   })
 
   it('no direct-internal twin in the round fails closed (unrefused)', async () => {
     const { outcome, tiers } = await prove('oob-dic-none', 'filter', 0)
     assert.equal(outcome.confirmed, false)
-    assert.match(outcome.reasonCode ?? '', /oob_redirect_direct_internal_unrefused/)
+    assert.equal(outcome.reasonCode, CONTROL_OVERLAP)
     assert.deepEqual(tiers, [])
   })
 
@@ -214,21 +222,21 @@ describe('directInternalControl host producer (co-hosted redirect tier)', () => 
     const { outcome, tiers, statuses } = await prove('oob-dic-after-fetch', 'refuse_after_fetch', 1)
     assert.deepEqual(statuses, [200, 400, 200])
     assert.equal(outcome.confirmed, false)
-    assert.match(outcome.reasonCode ?? '', /oob_redirect_direct_internal_unrefused/)
+    assert.equal(outcome.reasonCode, CONTROL_OVERLAP)
     assert.deepEqual(tiers, [])
   })
 
   it('a refused direct twin with an unfollowed 302 is rejected (0 FP)', async () => {
     const { outcome, tiers } = await prove('oob-dic-no-follow', 'filter_no_follow', 1)
     assert.equal(outcome.confirmed, false)
-    assert.match(outcome.reasonCode ?? '', /oob_external_blind_webhook_only/)
+    assert.equal(outcome.reasonCode, CONTROL_OVERLAP)
     assert.deepEqual(tiers, [])
   })
 
   it('several direct-internal twins fail closed (the host never picks the refused one)', async () => {
     const { outcome, tiers } = await prove('oob-dic-two', 'filter', 2)
     assert.equal(outcome.confirmed, false)
-    assert.match(outcome.reasonCode ?? '', /oob_redirect_direct_internal_unrefused/)
+    assert.equal(outcome.reasonCode, CONTROL_OVERLAP)
     assert.deepEqual(tiers, [])
   })
 })
