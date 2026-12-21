@@ -9,7 +9,7 @@
  *     attested and refuses an empty walk, a self-named ancestor (an identity row) and a foreign ancestor;
  *  3. M5 Round-2 UUID read: round 1's actor read of its own freshly created row is the probe re-run on the prior
  *     create's key (`keyRotatedProbe`, now for reads); a planted row with no wire create stays fail closed;
- *  4. M5 read parity: the typed `body_value` slot of a decoded GraphQL read and its peer swap, and the dup-PK guard.
+ *  4. M5 read parity: a decoded GraphQL read's body value never addresses (pmr-ebee73596137), and the dup-PK guard.
  * Synthetic names only (`records`, `widgets`, `owner`, `attacker`, `peer`).
  */
 import assert from 'node:assert/strict'
@@ -21,7 +21,6 @@ import {
   probeRequestValues,
   REQUEST_TARGET_SLOT,
 } from '../src/server/kernel/causal/db-row-diff-request-values.ts'
-import { addressSurfaceOf } from '../src/server/kernel/causal/db-row-ownership.ts'
 import { createKernel } from '../src/server/kernel/index.ts'
 import {
   hostPlantedRowCustodyOf,
@@ -229,7 +228,7 @@ describe('M5 Round-2 UUID read: round 1’s read of its own fresh row is the cla
   })
 })
 
-describe('M5 read parity: the typed body_value slot and the dup-PK guard', () => {
+describe('M5 read parity: no body_value slot, and the dup-PK guard', () => {
   const Q = 'query Record($id: ID!) { record(id: $id) { id title secret } }'
   const M = 'mutation Archive($id: ID!) { archive(id: $id) { id } }'
   const gql = (who: Who, query: string, variables: Record<string, string>): Raw =>
@@ -252,24 +251,21 @@ describe('M5 read parity: the typed body_value slot and the dup-PK guard', () =>
     return { slot: probeAddressSlot(values, pk), ambiguous: keyNamesRow(values, pk) }
   }
 
-  test('a decoded GraphQL read addresses the row through ONE body value leaf; its peer twin swaps it', () => {
-    const probe = gql(ACTOR, Q, { id: PK })
+  test('pmr-ebee73596137: a body value leaf never addresses, a decoded read included (no hollow slot)', () => {
+    // The peer-control judge has no body-value twin (its peer run differs only in a body value on the same path), so a
+    // body-value slot could never confirm: the probe names the row on no slot and the stage says so up front.
+    const disclosed = { data: { record: { id: PK, title: 'plan', secret: CANARY } } }
+    const probe = wire(ACTOR, 'POST', '/graphql', 200, disclosed, {
+      query: Q,
+      variables: { id: PK },
+    })
     const own = gql(PEER, Q, { id: PEER_PK })
-    const { p, arm } = sealedProbe(probe, own)
-    const at = { kind: 'target', via: 'body_value', coordinate: 'json:/variables/id' }
-    assert.deepEqual(probeAddressSlot(probeRequestValues(arm('probe'))!, PK), at)
-    assert.deepEqual(probeAddressSlot(probeRequestValues(arm('peerOwn'))!, PEER_PK), at)
-    const [a, b] = [addressSurfaceOf(p, arm('probe')), addressSurfaceOf(p, arm('peerOwn'))]
-    assert.ok(a && b)
-    const swapped = b.slots.filter((s, i) => s.exact !== a.slots[i]?.exact)
-    assert.deepEqual(
-      swapped.map(s => s.exact),
-      [PEER_PK],
-    )
-    assert.deepEqual(
-      a.slots.map(s => s.carrier),
-      b.slots.map(s => s.carrier),
-    )
+    const { arm } = sealedProbe(probe, own)
+    assert.equal(probeAddressSlot(probeRequestValues(arm('probe'))!, PK), null)
+    assert.equal(probeAddressSlot(probeRequestValues(arm('peerOwn'))!, PEER_PK), null)
+    assert.equal(keyNamesRow(probeRequestValues(arm('probe'))!, PK), false)
+    const r = settle({ probe, peerOwn: () => own })
+    assert.equal(rejectOf(r), 'db_row_diff_target_unobserved')
   })
 
   test('clean twins: a mutation, a repeated key, or a second object never address through a body value', () => {

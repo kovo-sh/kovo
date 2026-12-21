@@ -291,8 +291,6 @@ export function typedCredit(
       carried !== undefined && carried.size === 1 && carried.has(spelling)
     switch (slot.kind) {
       case 'target':
-        // A body value leaf is a link, never a write's address (`body_value` rides a decoded read alone).
-        if (slot.via === 'body_value') return false
         return (
           only(values.fields.get(c.column)) ||
           (isValidBaselineObjectId(spelling) && values.carried.has(spelling))

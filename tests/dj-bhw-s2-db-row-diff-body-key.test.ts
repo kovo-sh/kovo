@@ -506,10 +506,7 @@ describe('DJ-BHW S2 addressing: only a unique high-entropy body map key addresse
   test('a path-addressed write keeps the target slot; form and JSON keys carry their carrier and child keys', () => {
     assert.deepEqual(
       slotOf(wire(ACTOR, 'PATCH', `/api/records/${PK}`, 200, json({ exported: true }))),
-      {
-        kind: 'target',
-        via: 'request_target',
-      },
+      { kind: 'target' },
     )
     assert.deepEqual(slotOf(FORM_RELINK), {
       kind: 'body_key',
