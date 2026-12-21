@@ -36,8 +36,8 @@ const examples = Object.keys(KOVO_SDK_DOCS)
   .sort()
   .map(name => {
     const script = KOVO_SDK_DOCS[name]!()
-    const submit = /^\/\/ (kovo-run --prove \S+ --mode \S+)$/m.exec(script)?.[1]
-    assert.ok(submit, `${name}: no '// kovo-run --prove <oracle> --mode <mode>' header line`)
+    const submit = /^\/\/ (kovo-run --oracle \S+ --mode \S+)$/m.exec(script)?.[1]
+    assert.ok(submit, `${name}: no '// kovo-run --oracle <o> --mode <mode>' header line`)
     const parsed = parseKovoRunArgv(submit.split(' ').slice(1))
     assert.ok(typeof parsed === 'object', `${name}: ${submit} -> ${String(parsed)}`)
     assert.ok(parsed.prove !== undefined && parsed.mode !== undefined, `${name}: ${submit}`)

@@ -8,7 +8,11 @@
  * caching; large tool results spill before append; context overflow starts a fresh session from a checkpoint
  * (`worker-checkpoint.ts`: the conversation, its opening turn and the proactive + reactive overflow checkpoint).
  */
-import { isUniversalProveOracle } from '../../verify/coding-prove/kovo-run-grammar.ts'
+import {
+  isUniversalProveOracle,
+  UNIVERSAL_PROVE_ORACLE,
+} from '../../verify/coding-prove/kovo-run-grammar.ts'
+import { classifyUnifiedKovoRun } from '../../verify/coding-prove/kovo-run-unified-route.ts'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import type {
@@ -484,7 +488,7 @@ class MinimalCodingWorker {
     )
   }
 
-  /** `kovo-run`: help (any role), `--premise` (zero-send query), explore (one zero-custody round) or `--prove`. */
+  /** `kovo-run`: help, `--premise`, explore (one zero-custody round) or a proof (`kovo.prove(...)` / `--oracle`). */
   private async kovoRun(argv: string[], stdin: string | undefined, origin: KovoRunOrigin) {
     const help = this.refuseAfterStop('kovo-run') ?? kovoRunHelpOf(argv) // zero-LLM help: no round/egress
     if (help !== null) return help
@@ -501,12 +505,17 @@ class MinimalCodingWorker {
       return usageError(scriptInput.usage)
     }
     const { script } = scriptInput
+    // One command, routed by script shape: a `kovo.prove(...)` mark settles without any `--prove` mode switch.
+    const route = classifyUnifiedKovoRun(args, script ?? '')
+    this.counter(`kovo_run.route.${route}`)
     if (args.premise !== undefined)
       return this.kovoRunPremise({ ...args, premise: args.premise }, script)
-    if (args.prove === undefined) return this.kovoRunExplore(script, args, origin)
+    if (route === 'explore') return this.kovoRunExplore(script, args, origin)
+    // `prove_inline` without a `--prove` token settles through the universal set settlement (bare `--prove`).
+    const prove = { ...args, prove: args.prove ?? UNIVERSAL_PROVE_ORACLE }
     let source: ReturnType<typeof proveScriptSourceOf>
     try {
-      source = proveScriptSourceOf(args, script, this.scratch.exploreScripts)
+      source = proveScriptSourceOf(prove, script, this.scratch.exploreScripts)
     } catch (err) {
       this.counter('kovo_run.from_read_error')
       return kovoRunHostError('kovo-run: host error: ', err)
@@ -515,7 +524,7 @@ class MinimalCodingWorker {
       this.counter(source.counter)
       return usageError(source.usage)
     }
-    return this.kovoRunProve(args.prove, source.script, args)
+    return this.kovoRunProve(prove.prove, source.script, prove)
   }
 
   /** `kovo-run --premise`: the host's zero-send RBAC premise cascade answer (no round, no lease, no request). */
@@ -559,10 +568,10 @@ class MinimalCodingWorker {
       this.counter('kovo_run.error')
       return kovoRunHostError('kovo-run: host error: ', err)
     }
-    // The seam's auto-matrix receipts of the round board exactly like a `--prove` confirmation (replay: `--from id`).
+    // The seam's auto-matrix receipts board under the floor's method-exact `<METHOD> <path>` key (replay: `--from id`).
     for (const c of exploreAutoMatrixConfirmationsOf(out, n => this.swarmCounter(`explore.${n}`)))
       this.boardConfirmation(
-        { oracle: c.oracle, subject: c.pathTemplate, receiptId: c.receiptId },
+        { oracle: c.oracle, subject: c.operationKey, receiptId: c.receiptId },
         script,
       )
     this.boardAutoRefusedThenDone(out, script)

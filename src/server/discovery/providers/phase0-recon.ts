@@ -29,7 +29,7 @@ import { phase0MountedRepos } from './phase0/repo-files.ts'
 import { isSdlSourcePath } from './phase0/static-routes.ts'
 import { probeOriginLiveness, type Phase0ProbeLedger, type Phase0ProbeStopReason } from './phase0/root-probe.ts'
 import type {
-  DeclaredSurfaceSummary, EdgeProtectedOriginRecord, Phase0DeadHostRecord, Phase0ReconParams, Phase0ReconResult,
+  DeclaredSurfaceSummary, Phase0DeadHostRecord, Phase0ReconParams, Phase0ReconResult,
 } from './phase0/types.ts'
 
 // kovo-cap: physical:STATIC_SNAPSHOT_MAX_FILES_CLAMP (equals the snapshot builder's own hard clamp; byte caps bound the cache)
@@ -102,7 +102,6 @@ export async function runPhase0Recon(params: Phase0ReconParams): Promise<Phase0R
   }
 
   const skippedDeadHosts: Phase0DeadHostRecord[] = []
-  const edgeProtectedOrigins: EdgeProtectedOriginRecord[] = []
   const stops: Array<{ origin: string; reason: Phase0ProbeStopReason }> = []
   const liveOrigins: string[] = []
   if (params.tier > 0) {
@@ -113,15 +112,12 @@ export async function runPhase0Recon(params: Phase0ReconParams): Promise<Phase0R
       hostsDone += 1
       if (outcome.kind === 'stopped') stops.push({ origin, reason: outcome.reason })
       else {
-        const { liveness, requestsUsed } = outcome
+        const { reachability, requestsUsed } = outcome
         // Host acts ONLY on transport_dead: 401/403/52x roots and foreign redirects stay reachable for active discovery.
-        if (liveness.reachability.kind === 'reachable') liveOrigins.push(origin)
-        // Legacy planner-quarantine facts (W1-S3 retires the 52x dead-host and edge-wall consumers).
-        switch (liveness.kind) {
-          case 'live': break
-          case 'dead': skippedDeadHosts.push({ origin, reason: liveness.reason, requestsUsed }); break
-          case 'edge_wall': edgeProtectedOrigins.push({ origin, reason: liveness.reason, status: liveness.status, requestsUsed }); break
-          default: assertNever(liveness, 'Phase0OriginLiveness.kind')
+        switch (reachability.kind) {
+          case 'reachable': liveOrigins.push(origin); break
+          case 'transport_dead': skippedDeadHosts.push({ origin, reason: reachability.reason, requestsUsed }); break
+          default: assertNever(reachability, 'Phase0OriginReachability.kind')
         }
       }
       emitStage(params, 'host_fingerprint', `Probed origin liveness for ${origin}.`, counts(), { origin, hostsDone })
@@ -133,7 +129,7 @@ export async function runPhase0Recon(params: Phase0ReconParams): Promise<Phase0R
   }
   storage.event(runId, 'phase0.discovery', 'Phase-0 discovery counts.', {
     ...counts(), frameworksDetected: declared.sdlRoutes > 0 ? ['graphql'] : [], declaredSurface: declared,
-    skippedDeadHosts, edgeProtectedOrigins, stops,
+    skippedDeadHosts, stops,
     // The snapshot walk outcome (file-budget deferral, enumeration cap, cause-coded unreadable subtrees), never silent.
     staticWorkspace: staticSnapshot ? staticSnapshot.walkStats : null,
   })
@@ -144,7 +140,7 @@ export async function runPhase0Recon(params: Phase0ReconParams): Promise<Phase0R
       [o, (declared.endpointsByOrigin[o] ?? 0) + (repoSpecRowsByOrigin[o] ?? 0)])),
     prepassRequestsUsed: ledger.requestsUsed,
   })
-  if (signal.aborted) return { skippedDeadHosts, edgeProtectedOrigins, activeDiscovery: handoff({}) }
+  if (signal.aborted) return { skippedDeadHosts, activeDiscovery: handoff({}) }
   const surface = finalizePhase0DiscoverySurface({
     storage, scopeRevision: params.scopeRevision,
     mountedRepos: phase0MountedRepos(params.reposDir, staticSnapshot), runId, origins, grant: params.grant, signal,
@@ -152,5 +148,5 @@ export async function runPhase0Recon(params: Phase0ReconParams): Promise<Phase0R
     ...(repoRootOf(params.reposDir, staticSnapshot)),
   })
   if (!signal.aborted) storage.updateRunPhase0Completed(runId, Date.now())
-  return { skippedDeadHosts, edgeProtectedOrigins, activeDiscovery: handoff(surface.spi.endpointsByOrigin) }
+  return { skippedDeadHosts, activeDiscovery: handoff(surface.spi.endpointsByOrigin) }
 }

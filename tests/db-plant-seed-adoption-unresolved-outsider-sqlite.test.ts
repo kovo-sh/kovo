@@ -97,30 +97,33 @@ describe('kovo-db-plant --adopt-markers with an unresolved outsider persona (rea
   })
 
   test('the report buckets refusals never located in one table as (unlocated)', () => {
-    const report = adoptionReport({
-      kind: 'adopted',
-      rows: [
-        { persona: 'alice', status: 'refused', reason: 'row_absent', table: null },
-        {
-          persona: 'alice',
-          status: 'refused',
-          reason: 'owner_fk_unproven',
-          unprovenReason: 'U2',
-          blockedBy: { unresolvedOutsiders: ['carol'], tables: ['users'] },
-          table: 'tasks',
-        },
-        {
-          persona: 'alice',
-          status: 'refused',
-          reason: 'owner_fk_unproven',
-          unprovenReason: 'U4',
-          blockedBy: { unresolvedOutsiders: ['carol'], tables: ['users'] },
-          table: 'tasks',
-        },
-      ],
-      adoptedRowsByPersona: new Map(),
-      unreachable: [],
-    })
+    const report = adoptionReport(
+      {
+        kind: 'adopted',
+        rows: [
+          { persona: 'alice', status: 'refused', reason: 'row_absent', table: null },
+          {
+            persona: 'alice',
+            status: 'refused',
+            reason: 'owner_fk_unproven',
+            unprovenReason: 'U2',
+            blockedBy: { unresolvedOutsiders: ['carol'], tables: ['users'] },
+            table: 'tasks',
+          },
+          {
+            persona: 'alice',
+            status: 'refused',
+            reason: 'owner_fk_unproven',
+            unprovenReason: 'U4',
+            blockedBy: { unresolvedOutsiders: ['carol'], tables: ['users'] },
+            table: 'tasks',
+          },
+        ],
+        adoptedRowsByPersona: new Map(),
+        unreachable: [],
+      },
+      3,
+    )
     assert.deepEqual(report['refusalsByTableReason'], {
       owner_fk_unproven: { tasks: 2 },
       row_absent: { '(unlocated)': 1 },

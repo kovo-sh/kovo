@@ -11,7 +11,7 @@
  * misuse still fails closed as `sandbox_api_misuse`). Workers open it on demand with `cat` / `rg`, so the prompt never
  * carries it.
  */
-import { renderKovoRunProveArgs } from './kovo-run-grammar.ts'
+import { renderKovoRunArgs } from './kovo-run-grammar.ts'
 import { KOVO_SDK_ORACLE_DOCS_DIR } from './kovo-sdk-oracle-docs.ts'
 import { ORACLE_SPEC_REGISTRY } from './oracle-spec-registry.ts'
 import { describeOracles } from './prove-oracle-routing.ts'
@@ -99,19 +99,20 @@ export function renderKovoSdkDts(): string {
       '`FormData`, an inert read-only `DOMParser`, the global `afterEach(fn)` cleanup hook, a deterministic',
       '`crypto.subtle` (digest / importKey / exportKey / sign / verify / encrypt / decrypt / deriveBits; no key',
       'generation, no `getRandomValues`: mint unique values with `kovo.mint`), and `archive` (exact-name ZIP / TAR',
-      'bytes). The host settles every verdict; the script never confirms. Submit with (oracle = `KovoOracleName`,',
-      'mode = `KovoProveMode`):',
-      `  kovo-run --prove ${renderKovoRunProveArgs()}`,
+      'bytes). The host settles every verdict; the script never confirms. Run every script with ONE command:',
+      `  kovo-run ${renderKovoRunArgs()} <<'EOF' ... EOF`,
+      'A script calling `kovo.prove(...)` is a proof (two fresh isolated rounds, no flag needed); `--oracle <o>`',
+      '(o = `KovoOracleName`, `--mode` = `KovoProveMode`) names one oracle family; any other script explores once.',
       'Runnable proof scripts per OWASP Top 10 class / oracle: /kovo-sdk/examples/index.md.',
     ]),
     'export {}',
     '',
     'declare global {',
     lineDoc(
-      `Canonical \`kovo-run --prove <oracle>\` routes; contracts: /kovo-sdk/${KOVO_SDK_ORACLE_DOCS_DIR}/<oracle>.md.`,
+      `Canonical \`kovo-run --oracle <o>\` routes; contracts: /kovo-sdk/${KOVO_SDK_ORACLE_DOCS_DIR}/<oracle>.md.`,
     ),
     `type KovoCanonicalOracle = ${unionOf(oracles.map(r => r.canonical))}`,
-    '/** Every name `kovo-run --prove <oracle>` routes: canonical names plus their aliases / sub-oracles. */',
+    '/** Every name `kovo-run --oracle <o>` routes: canonical names plus their aliases / sub-oracles. */',
     `type KovoOracleName = KovoCanonicalOracle | ${unionOf(oracles.flatMap(r => r.aliases))}`,
     '/** Script modes (`--mode`) the dialect catalog and route defaults declare. */',
     `type KovoProveMode = ${unionOf(modes)}`,

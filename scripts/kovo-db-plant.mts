@@ -641,7 +641,7 @@ async function runAuto(opts: AutoOptions, signal: AbortSignal): Promise<number> 
   const report = {
     ...autoReport(outcome, opts.out, whoami, resolved),
     ...(liveness.length === 0 ? {} : { liveness }),
-    ...(adoption === null ? {} : { adoption: adoptionReport(adoption) }),
+    ...(adoption === null ? {} : { adoption: adoptionReport(adoption, adopt.explicitCount) }),
   }
   if (opts.json) console.log(JSON.stringify(report))
   else if (outcome.kind === 'not_requested')
@@ -671,7 +671,9 @@ async function runAuto(opts: AutoOptions, signal: AbortSignal): Promise<number> 
     for (const w of whoami)
       console.log(`  whoami ${w.handle}: ${w.kind === 'failed' ? `failed:${w.reason}` : w.kind}`)
   if (!opts.json && adoption !== null)
-    console.log(`MATRIX-WIRE: a  seed adoption ${JSON.stringify(adoptionReport(adoption))}`)
+    console.log(
+      `MATRIX-WIRE: a  seed adoption ${JSON.stringify(adoptionReport(adoption, adopt.explicitCount))}`,
+    )
   const adoptExit = adoption === null ? null : adoptionExitOf(adoption, adopt.explicitCount)
   if (adoptExit?.kind === 'exit') {
     process.stderr.write(adoptExit.diagnostic)

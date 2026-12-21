@@ -114,8 +114,8 @@ function canonicalOriginKey(origin: string): string {
  *   `*.github.io`, etc.) across unrelated tenants.
  * - Computes subdomain depth relative to the PSL registrable apex so multi-part
  *   ccTLDs (`api.acme.co.uk`) are never penalized relative to `.com` domains.
- * - Ranks seeds > repo/spec > exact apex > Tier-1 prefixes > Tier-2 prefixes >
- *   standard subdomains > noisy preview sprawl > foreign apex / third-party CNAMEs.
+ * - Ranks seeds > repo/spec > exact apex > subdomains by label depth (a generated prefix shape repeated in the set
+ *   ranks after unique shapes of the same depth) > foreign apex / third-party CNAMEs.
  */
 export function rankScopeAssets<T extends ScopeRankableAsset>(
   assets: readonly T[],
@@ -134,7 +134,7 @@ export function rankScopeAssets<T extends ScopeRankableAsset>(
     }
   }
 
-  const ranked: Array<RankedScopeAsset<T> & { _idx: number; _hostLen: number }> = []
+  const ranked: Array<RankedScopeAsset<T> & { _idx: number; _hostLen: number; _shape: string | null }> = []
 
   for (let idx = 0; idx < assets.length; idx += 1) {
     const asset = assets[idx]!
@@ -194,11 +194,21 @@ export function rankScopeAssets<T extends ScopeRankableAsset>(
       noisy,
       _idx: idx,
       _hostLen: host.length,
+      _shape: relativePrefix && apex ? `${apex}|${sprawlPatternKey(relativePrefix) ?? ''}` : null,
     })
   }
 
+  // Sprawl is a property of the candidate SET: a generated prefix shape seen 2+ times under one apex ranks after every
+  // unique-shape host of the same score (structural `sprawlPatternKey`, no first-label vocabulary).
+  const shapeCounts = new Map<string, number>()
+  for (const r of ranked) {
+    if (r._shape !== null && !r._shape.endsWith('|')) shapeCounts.set(r._shape, (shapeCounts.get(r._shape) ?? 0) + 1)
+  }
+  const repeated = (r: { _shape: string | null }): number =>
+    r._shape !== null && (shapeCounts.get(r._shape) ?? 0) >= 2 ? 1 : 0
   ranked.sort((a, b) => {
     if (b.score !== a.score) return b.score - a.score
+    if (repeated(a) !== repeated(b)) return repeated(a) - repeated(b)
     if (a.depth !== b.depth) return a.depth - b.depth
     if (a._hostLen !== b._hostLen) return a._hostLen - b._hostLen
     const cmp = a.asset.origin.localeCompare(b.asset.origin)

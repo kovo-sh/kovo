@@ -34,7 +34,7 @@ const MAPS = { name: 'Maps', host: 'maps.example.com', mode: 'test' }
 async function realGate(t, config) {
   const lines = []
   const started = await gate.startGate(
-    { port: 0, relays: [], resolve: [], dns: [], tls: null, http: null, ...config },
+    { port: 0, relays: [], resolve: [], dns: [], tls: null, http: null, fakes: [], ...config },
     line => lines.push(JSON.parse(line)),
   )
   t.after(() => started.close())
@@ -506,14 +506,20 @@ test('egressOverride escapes dollar signs so compose keeps Kovo-written values l
     services: { web$x: { networks: { default: null } } },
     networks: { default: { name: 'p_default' } },
   }
-  const text = egress.egressOverride('{"services":{}}', model, [], {
-    default: {
-      subnet: '10.9.9.0/24',
-      ipRange: '10.9.9.0/25',
-      gateway: '10.9.9.1',
-      gate: '10.9.9.254',
+  const text = egress.egressOverride(
+    '{"services":{}}',
+    model,
+    [],
+    {
+      default: {
+        subnet: '10.9.9.0/24',
+        ipRange: '10.9.9.0/25',
+        gateway: '10.9.9.1',
+        gate: '10.9.9.254',
+      },
     },
-  })
+    { kind: 'off' },
+  )
   const parsed = parseOverride(text)
   assert.match(parsed.services['kovo-egress'].environment.KOVO_EGRESS_GATE, /web\$\$x/)
 })

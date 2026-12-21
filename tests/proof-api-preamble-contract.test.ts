@@ -123,7 +123,9 @@ describe('proof API preamble contract: a static pointer into the host catalogs',
     const bash = CODING_SWARM_TOOLS.find(tool => tool.function.name === 'bash')
     assert.ok(bash)
     assert.ok(bash.function.description.split('\n').includes(renderKovoRunDiscoveryLine()))
-    assert.match(bash.function.description, /^  kovo-run --prove \[<oracle>\] \[--mode <mode>\]/m)
+    // ONE unified script command (a kovo.prove script / --oracle proves), plus the legacy `--prove` alias line.
+    assert.match(bash.function.description, /^  kovo-run \[--oracle <o>\] \[--mode <mode>\]/m)
+    assert.match(bash.function.description, /Legacy alias: kovo-run --prove \[<oracle>\]$/m)
     assert.doesNotMatch(full, /kovo-run --prove/)
     assert.doesNotMatch(full, /run_proof_script|prove_kernel|http_request|Briefing channel/)
   })

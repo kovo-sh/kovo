@@ -639,7 +639,7 @@ export function openRoundSandbox(
     ),
     sync,
     users,
-    user: kovoUserApi(users, reservedIds),
+    user: kovoUserApi(users, reservedIds, name => core.onCounter?.(name)),
     diff: kovoDiffApi(diffDeps),
     prove: kovoProveApi({
       diff: diffDeps,

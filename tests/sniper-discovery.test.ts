@@ -3,7 +3,7 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { sdlRootOperations } from '../src/server/discovery/providers/phase0/static-routes.ts'
+import { parseGraphqlSdlOperations } from '../src/server/discovery/route-ir/graphql-sdl.ts'
 import type { StaticExtractedRoute } from '../src/server/discovery/providers/phase0/types.ts'
 import { mintOperationKey } from '../src/server/protocol/operation-key.ts'
 
@@ -40,13 +40,14 @@ test('canonical operation identity: distinct GraphQL ops (incl. metadata plane) 
     'REST keys stay byte-identical',
   )
   assert.deepEqual(
-    sdlRootOperations(
+    parseGraphqlSdlOperations(
       '"""doc"""\ntype Query {\n  me: User\n  items(\n    first: Int\n  ): [Item]\n}\nextend type Mutation { rotateKey(id: ID!): Boolean # c\n}',
-    ),
+      'schema.graphql',
+    ).map(({ type, field, line }) => ({ type, field, line })),
     [
-      { kind: 'query', field: 'me', line: 3 },
-      { kind: 'query', field: 'items', line: 4 },
-      { kind: 'mutation', field: 'rotateKey', line: 8 },
+      { type: 'Query', field: 'me', line: 3 },
+      { type: 'Query', field: 'items', line: 4 },
+      { type: 'Mutation', field: 'rotateKey', line: 8 },
     ],
   )
 })

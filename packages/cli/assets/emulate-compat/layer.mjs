@@ -2,7 +2,9 @@
 // The Kovo compatibility layer: runs in the lab's Emulate container in place of `emulate` and takes the same `start`
 // arguments (`--host`, `--seed`, `--service`). It starts Emulate as a child bound to loopback on internal ports, then
 // listens on each service's seed port itself, so app URLs such as `http://emulate:4001` do not change. Every request
-// passes the service's fixes (`services/<name>.mjs`) and goes to Emulate on loopback, never to any other host.
+// passes the service's fixes (`services/<name>.mjs`) and goes to Emulate on loopback, never to any other host. When
+// Kovo mounts a TLS file (KOVO_COMPAT_TLS, transparent mode), the layer also serves the faked vendor host names over
+// HTTPS (`https-front.mjs`), routed by SNI to the same per-service proxies.
 //
 // Usage: node layer.mjs start --host 0.0.0.0 --seed /cfg/emulate.config.json --service github,stripe
 import { spawn } from 'node:child_process'
@@ -11,6 +13,7 @@ import net from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { FAKE_TLS_ENV, readFrontConfig, serviceHosts, startHttpsFront } from './https-front.mjs'
 import { createProxy } from './proxy.mjs'
 
 /**
@@ -123,11 +126,12 @@ function closeServer(server) {
 
 /**
  * Start Emulate on internal loopback ports and a proxy on each service's public seed port.
- * @param {{ argv: string[], emulateCommand: string[], log: (line: string) => void }} opts `emulateCommand`: how to
- *   run Emulate (`['emulate']` in the lab image)
+ * @param {{ argv: string[], emulateCommand: string[], tlsFile: string | null, log: (line: string) => void }} opts
+ *   `emulateCommand`: how to run Emulate (`['emulate']` in the lab image); `tlsFile`: the HTTPS front's TLS file, null
+ *   when the lab fakes no vendor host
  * @returns {Promise<RunningLayer>}
  */
-export async function startLayer({ argv, emulateCommand, log }) {
+export async function startLayer({ argv, emulateCommand, tlsFile, log }) {
   const args = parseStartArgs(argv)
   if (args.kind === 'usage') throw new Error(`usage: layer.mjs start --host <addr> --seed <file> --service <names>: ${args.message}`)
   const seed = JSON.parse(readFileSync(args.seedPath, 'utf8'))
@@ -171,8 +175,10 @@ export async function startLayer({ argv, emulateCommand, log }) {
 
   /** @type {import('node:http').Server[]} */
   const servers = []
+  /** @type {import('./https-front.mjs').HttpsFront[]} */
+  const fronts = []
   const stop = async () => {
-    await Promise.all(servers.map(closeServer))
+    await Promise.all([...servers.map(closeServer), ...fronts.map(front => front.close())])
     if (!childDone) child.kill('SIGTERM')
     await exited
     rmSync(dir, { recursive: true, force: true })
@@ -192,6 +198,13 @@ export async function startLayer({ argv, emulateCommand, log }) {
       await listen(server, publicPort, args.host)
       log(`kovo-compat service=${service} listening=${args.host}:${publicPort} emulate=127.0.0.1:${internalPort}`)
     }
+    if (tlsFile !== null) {
+      const proxies = new Map(ports.map(({ service }, i) => [service, servers[i]]))
+      const owners = await serviceHosts(args.services)
+      const seedPorts = ports.map(p => p.publicPort)
+      const config = readFrontConfig(tlsFile)
+      fronts.push(await startHttpsFront({ config, proxies, owners, seedPorts, host: args.host, log }))
+    }
   } catch (error) {
     await stop()
     throw error
@@ -204,7 +217,8 @@ async function main() {
   const log = line => process.stderr.write(`${line}\n`)
   let layer
   try {
-    layer = await startLayer({ argv: process.argv.slice(2), emulateCommand: ['emulate'], log })
+    const tlsFile = process.env[FAKE_TLS_ENV] ?? null
+    layer = await startLayer({ argv: process.argv.slice(2), emulateCommand: ['emulate'], tlsFile, log })
   } catch (error) {
     log(`kovo-compat failed: ${error instanceof Error ? error.message : String(error)}`)
     process.exit(1)

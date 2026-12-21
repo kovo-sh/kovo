@@ -471,7 +471,7 @@ describe('/kovo-sdk/oracles/<oracle>.md per-oracle contracts', () => {
         spec.canonicalName,
       )
       assert.ok(
-        doc.includes(`kovo-run --prove ${spec.canonicalName} [--mode <mode>]`),
+        doc.includes(`kovo-run --oracle ${spec.canonicalName} [--mode <mode>]`),
         spec.canonicalName,
       )
       for (const m of spec.modes) {

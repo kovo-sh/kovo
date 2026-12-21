@@ -179,7 +179,7 @@ describe('kovo-run explore: confirmed auto-matrix receipts board like a --prove 
     assert.equal(board.confirmedCount, 1)
     assert.deepEqual(ledger.confirmedByOracle, { tenancy_canary: 1 })
     assert.deepEqual(result.confirmed, [
-      { oracle: 'tenancy_canary', subject: '/api/docs/:id', receiptId: 'run:e1:e2' },
+      { oracle: 'tenancy_canary', subject: 'GET /api/docs/:id', receiptId: 'run:e1:e2' },
     ])
     // Two settled proofs (confirmed + rejected); the deferred / pending rows were never proved.
     assert.equal(activity.proveCalls, 2)

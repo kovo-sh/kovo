@@ -730,7 +730,9 @@ export async function cmdLabBoot(ctx, flags, overrides = {}) {
     const opened = result.hostPorts.kind === 'ports' ? result.hostPorts.ports.filter(p => p.kind === 'forwarded') : []
     const local = opened.length ? ` Open it on this computer at ${opened.map(p => p.url).join(', ')}.` : ''
     const vendors = result.vendors.map(v => ` ${v.note}.`).join('')
-    return emit('ok', `The lab is healthy and Kovo reaches it at ${data.origin}.${local}${vendors}`, data, [
+    const routes = result.vendors.flatMap(v => v.routes)
+    const routed = routes.length ? ` Routed inside the lab: ${routes.join(', ')}.` : ''
+    return emit('ok', `The lab is healthy and Kovo reaches it at ${data.origin}.${local}${vendors}${routed}`, data, [
       remediation('Continue setup'),
     ])
   })

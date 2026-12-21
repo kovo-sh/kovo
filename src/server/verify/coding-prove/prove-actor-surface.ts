@@ -361,24 +361,31 @@ export function kovoUsersApi(deps: KovoUsersDeps): KovoUsers {
 const USER_USAGE =
   "const user = kovo.user(kovo.personas[i].id) (a kovo.personas id, 'anonymous' included)"
 
+/** The counter both reserved-persona refusals record (`kovo.user` here, the dispatch gate in `prove-host-core.ts`). */
+const RESERVED_PERSONA_REFUSED_COUNTER = 'coding_prove.explore.reserved_persona_refused'
+
 /**
  * `kovo.user(id)`: the `kovo.users` entry of a `kovo.personas` id. A `reserved` id (a configured roster persona this
  * explore round withholds for prove rounds; empty in a proof round) fails fast as `persona_reserved_for_prove` naming
- * the sendable ids; any other unknown id fails fast with the known ids.
+ * the sendable ids (counted as `RESERVED_PERSONA_REFUSED_COUNTER`, exactly like the dispatch gate's refusal); any other
+ * unknown id fails fast with the known ids.
  */
 export function kovoUserApi(
   users: KovoUsers,
   reserved: ReadonlySet<string>,
+  counter: (name: string) => void,
 ): (id: unknown) => SandboxUser {
   const byId = new Map(users.all.map(u => [u.id, u]))
   return id => {
     const user = typeof id === 'string' ? byId.get(id) : undefined
     if (user !== undefined) return user
     if (typeof id === 'string' && reserved.has(id)) {
+      counter(RESERVED_PERSONA_REFUSED_COUNTER)
       throw new ProveSandboxApiMisuseError(
         `kovo.user: persona ${id} is reserved for prove rounds (excluded in explore); use a sendable explore ` +
           `persona: ${[...byId.keys()].join(', ')}`,
-        `${USER_USAGE}; send as ${JSON.stringify(id)} inside a --prove script`,
+        `${USER_USAGE}; or wrap the ${JSON.stringify(id)} send in kovo.prove({ probe: () => ... }): kovo-run ` +
+          'runs a kovo.prove(...) script as a proof round (no --prove flag needed)',
         'persona_reserved_for_prove',
       )
     }

@@ -48,6 +48,7 @@ test('a vendor whose used features all work through the fake is faked silently a
       decidedBy: 'kovo',
       untested: [],
       note: 'Stripe: using Kovo fake; ask to use your test account instead',
+      routes: ['api.stripe.com -> Kovo fake Stripe'],
     },
   ])
   assert.deepEqual(readManifest(repo).vendors.stripe, {
@@ -269,6 +270,7 @@ test('kovo lab vendor and kovo lab boot --json speak kovo.agent/v1', async t => 
     decidedBy: 'user',
     untested: ['subscriptions'],
     note: 'Stripe faked; subscriptions not tested',
+    routes: ['api.stripe.com -> Kovo fake Stripe'],
   }
   const ready = {
     kind: 'ready',
@@ -284,7 +286,10 @@ test('kovo lab vendor and kovo lab boot --json speak kovo.agent/v1', async t => 
     setup: { labBoot: async () => ready },
   })
   assert.equal(booted.envelope?.status, 'ok')
-  assert.match(booted.data.message, /Stripe faked; subscriptions not tested\.$/)
+  assert.match(
+    booted.data.message,
+    /Stripe faked; subscriptions not tested\. Routed inside the lab: api\.stripe\.com -> Kovo fake Stripe\.$/,
+  )
   assert.deepEqual(booted.data.vendors, [report])
 })
 

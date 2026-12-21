@@ -322,7 +322,7 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
   round: member('0 | 1 | 2', '0 = explore round, 1 / 2 = proof rounds.'),
   args: member(
     'Readonly<Record<string, unknown>>',
-    '`--prove` script args (e.g. statePath, tamperKind, effect, handler, mintedUrl).',
+    '`--args` JSON (oracle params, e.g. statePath, tamperKind, effect, handler, mintedUrl).',
   ),
   origin: member('string', 'Target origin; relative urls resolve against it.'),
   origins: member('readonly string[]', 'Every origin the broker may reach.'),
@@ -336,7 +336,8 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
   user: member(
     '(id: KovoPersonaId) => KovoUser',
     "`kovo.users` entry by `kovo.personas` id (unknown ids throw; the unauthenticated id is `'anonymous'`, slot `anon`).",
-    'In explore (`kovo.round === 0`) an `exploreSendable: false` id throws `persona_reserved_for_prove`: `--prove` only.',
+    'In explore (`kovo.round === 0`) an `exploreSendable: false` id throws `persona_reserved_for_prove`: wrap the send in',
+    '`kovo.prove(...)` (kovo-run then runs the script as a proof round).',
   ),
   http: member('KovoHttp', 'Brokered HTTP (the only way to reach the target).'),
   jar: member(
@@ -419,7 +420,7 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
   ),
   prove: member(
     '(input: KovoProveInput) => Promise<KovoProveResult>',
-    'Universal proof marker, settled by a bare `kovo-run --prove` (no oracle token): mark the ONE `probe` (a thunk',
+    'Universal proof marker: plain `kovo-run` settles a script calling it (no flag, no oracle): mark the ONE `probe` (a thunk',
     'the host runs, or a recorded response) and optionally its `control`, owner `before`/`after` reads (thunk or',
     'recorded; host order `control < before < probe < after`) or one `observe` thunk for both, and the owner-canary',
     '`setup` (a recorded write, or a thunk the host runs first: `setup < control < before < probe`). The host settles',
@@ -558,7 +559,7 @@ interface KovoPersona {
   /** Host custody policy: \`recon_only\` | \`shared_any\` | \`prove_lane\` | \`round_disposable_pool\`. */
   readonly custody: 'recon_only' | 'shared_any' | 'prove_lane' | 'round_disposable_pool'
   /** Explore (\`kovo.round === 0\`) sends ONLY \`true\` personas; \`kovo.user(id)\` on \`false\` throws
-   *  \`persona_reserved_for_prove\` (use it in \`--prove\` scripts only). */
+   *  \`persona_reserved_for_prove\` (send as it inside \`kovo.prove(...)\`: a proof round). */
   readonly exploreSendable: boolean
 }
 

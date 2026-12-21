@@ -2,16 +2,16 @@
  * Phase-0 origin liveness probe: one raw anonymous `GET /` per origin through the broker (scope, auth custody and wire
  * codecs stay host-owned), plus GETs on fresh nonce calibration paths only when the root is not a 2xx served by the
  * origin itself. Every exchange goes to the caller's `onExchange`; the samples feed the vendor-neutral
- * `classifyOriginLiveness`. Navigation, harvesting and parameter synthesis belong to the agent, not this probe.
+ * `classifyOriginReachability`. Navigation, harvesting and parameter synthesis belong to the agent, not this probe.
  */
 import { randomUUID } from 'node:crypto'
 import { BrokerCircuitOpen, BrokerDenied } from '../../../boundary/transport/broker.ts'
 import { PHASE0_ROOT_PROBE_BUDGETS } from '../../../run-safety-budgets.ts'
 import {
-  classifyOriginLiveness,
+  classifyOriginReachability,
   isSelfServedSuccess,
   type Phase0LivenessSample,
-  type Phase0OriginLiveness,
+  type Phase0OriginReachability,
 } from './edge-wall.ts'
 import type { Phase0ReconParams, Phase0TruncationRecord } from './types.ts'
 
@@ -28,7 +28,7 @@ export type Phase0ProbeStopReason = 'aborted' | 'circuit_open' | 'broker_denied'
 export type Phase0OriginProbeOutcome =
   | {
       readonly kind: 'probed'
-      readonly liveness: Phase0OriginLiveness
+      readonly reachability: Phase0OriginReachability
       readonly requestsUsed: number
     }
   | {
@@ -126,7 +126,7 @@ export async function probeOriginLiveness(
   }
   return {
     kind: 'probed',
-    liveness: classifyOriginLiveness(origin, samples, samplePaths),
+    reachability: classifyOriginReachability(samples, samplePaths),
     requestsUsed,
   }
 }

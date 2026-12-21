@@ -3,12 +3,13 @@
  * read-only under `/kovo-sdk/examples/` beside `kovo.d.ts` (`KOVO_SDK_DOCS`). Documentation only: nothing here admits,
  * routes or settles anything, and no prompt carries it (workers open `/kovo-sdk/examples/index.md` on demand).
  *
- * Each example is ONE proof-script body for ONE `kovo-run --prove <oracle> --mode <mode>` call: plain JavaScript (the
+ * Each example is ONE proof-script body for ONE `kovo-run --oracle <o> --mode <mode>` call: plain JavaScript (the
  * round realm compiles it as-is) that also type-checks against `renderKovoSdkDts()`, using only real `kovo.*` members,
  * host mints and the mode's registry slot names (`kovo.bind` / `kovo.diff` keys; requests go through `user.fetch`,
  * never a request `role` tag). Routes, fields and values (`/fixture-*`) are placeholders the worker replaces with the
  * target's own. The header's `kovo-run` line and `index.md` render from the same catalog row.
  */
+import { KOVO_RUN_ORACLE_FLAG } from './kovo-run-grammar.ts'
 
 /** OWASP Top 10 (2021) categories an example covers. */
 type OwaspCategory = 'A01' | 'A03' | 'A04' | 'A07' | 'A10'
@@ -30,7 +31,7 @@ interface SdkExample {
   readonly owasp: OwaspCategory
   /** One-line summary (header comment + index row). */
   readonly title: string
-  /** Canonical `kovo-run --prove` oracle and the mode the script settles as. */
+  /** Canonical `kovo-run --oracle` oracle and the mode the script settles as. */
   readonly oracle: string
   readonly mode: string
   /** Script body after the two-line header. */
@@ -315,7 +316,8 @@ kovo.bind({ afterRead: await deliver(variant_arm) })
   },
 ]
 
-const submitLineOf = (e: SdkExample): string => `kovo-run --prove ${e.oracle} --mode ${e.mode}`
+const submitLineOf = (e: SdkExample): string =>
+  `kovo-run ${KOVO_RUN_ORACLE_FLAG} ${e.oracle} --mode ${e.mode}`
 
 const renderExample = (e: SdkExample): string =>
   `// OWASP ${e.owasp}:2021 ${OWASP_TITLES[e.owasp]}: ${e.title}.\n// ${submitLineOf(e)}\n${e.body}`
@@ -331,7 +333,8 @@ function renderExamplesIndex(): string {
     '',
     'Each file is ONE proof-script body for the submit call on its second line. Replace the `/fixture-*`',
     "routes, fields and values with the target's own (read its source), keep the slot names and `kovo.mint` calls, then",
-    "submit the body on a heredoc (`<<'EOF'`). Exact types: /kovo-sdk/kovo.d.ts; each oracle's mode contracts:",
+    "submit the body on a heredoc (`<<'EOF'`). No oracle family in mind? Mark the ONE probe with `kovo.prove(...)` and",
+    "run the script with plain `kovo-run`. Exact types: /kovo-sdk/kovo.d.ts; each oracle's mode contracts:",
     '/kovo-sdk/oracles/<oracle>.md.',
     '',
     '| OWASP | Oracle (mode) | Example | Submit |',

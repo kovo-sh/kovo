@@ -710,6 +710,7 @@ test('startLayer maps each public seed port to Emulate on an internal loopback p
     layer = await startLayer({
       argv: ['start', '--host', '127.0.0.1', '--seed', seedPath, '--service', 'github,stripe'],
       emulateCommand: [process.execPath, fake],
+      tlsFile: null,
       log: line => logs.push(line),
     })
     const { args, seed } = JSON.parse(readFileSync(argsFile, 'utf8'))

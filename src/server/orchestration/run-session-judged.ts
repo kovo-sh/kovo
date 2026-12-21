@@ -48,6 +48,7 @@ import {
 import { parseCodingSwarmCommand } from '../engine/coding-swarm/builtin-command-parser.ts'
 import { kovoRunScriptOf } from '../engine/coding-swarm/kovo-run-inline.ts'
 import { parseKovoRunArgv, renderExploreRun } from '../engine/coding-swarm/kovo-run-render.ts'
+import { scriptCallsKovoProve } from '../verify/coding-prove/kovo-run-unified-route.ts'
 import type { PostWorkerAdjudicator } from '../core/ports/post-worker-adjudicator.ts'
 import type { SwarmSandboxPort } from '../engine/coding-swarm/run-artifacts.ts'
 import type { SwarmLlmMessage, SwarmLlmToolDef } from '../engine/coding-swarm/swarm-llm-types.ts'
@@ -514,8 +515,8 @@ const ATTORNEY_KOVO_RUN_DISPOSED =
 
 /**
  * The attorney's `kovo-run`: ONE read-only explore round over the post-worker adjudicator (`GET` / `HEAD` only; the
- * seam send refuses anything else before the wire), rendered as the scan workers' explore table. `--prove` /
- * `--premise` are refused (an attorney never settles), and a disposed broker fails closed with zero requests sent.
+ * seam send refuses anything else before the wire), rendered as the scan workers' explore table. `--prove`, `--premise`
+ * and `kovo.prove(...)` scripts are refused (an attorney never settles); a disposed broker sends zero requests.
  */
 export async function liveReadOnlyKovoRun(
   adjudicator: Extract<PostWorkerAdjudicator, { kind: 'live' }>,
@@ -523,10 +524,11 @@ export async function liveReadOnlyKovoRun(
 ): Promise<string> {
   const args = parseKovoRunArgv(call.argv)
   if (typeof args === 'string') return args
-  if (args.prove !== undefined || args.premise !== undefined)
-    return 'kovo-run: read-only: only explore scripts are served here (--prove and --premise are not).'
   const source = kovoRunScriptOf(args.inline, call.stdin)
   if ('usage' in source) return source.usage
+  const settles = args.prove !== undefined || scriptCallsKovoProve(source.script ?? '')
+  if (settles || args.premise !== undefined)
+    return 'kovo-run: read-only: only explore scripts are served here (--prove, --premise, kovo.prove(...) are not).'
   if (source.script === undefined)
     return "kovo-run: provide an explore script (kovo-run <<'EOF' ... EOF)"
   try {

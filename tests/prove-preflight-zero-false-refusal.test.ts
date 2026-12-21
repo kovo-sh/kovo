@@ -153,7 +153,7 @@ describe('F-E2: no --dry-run ceremony nudge; --help + historical PROVE_DRY_RUN_S
       assert.doesNotMatch(doc, /--dry-run/, oracle)
       assert.match(
         doc,
-        /\n- submit: `kovo-run --prove \w+ \[--mode <mode>\] <<'EOF' \.\.\. EOF`\n/,
+        /\n- submit: `kovo-run --oracle \w+ \[--mode <mode>\] <<'EOF' \.\.\. EOF`\n/,
         oracle,
       )
     }
