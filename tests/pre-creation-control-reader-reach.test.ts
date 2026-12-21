@@ -99,6 +99,23 @@ test('clock_first shadow: a deep earlier mention means a later write is never th
   assert.equal(isReadbackOfNewlyCreatedEntity(rb, target, byId), true)
 })
 
+test('clock_first shadow fails closed: an untimed creation is never credited after an earlier mention (any reach)', () => {
+  const mk = (id: string, seq: number) =>
+    ex(id, seq, { method: 'POST', pathAndQuery: '/api/v1/items', status: 201, json: { id: ID } })
+  const untimed = { ...mk('untimed', 3), timestampMs: undefined, entityId: ID }
+  const rb = ex('rb', 4, { pathAndQuery: `/api/v1/items/${ID}`, json: { id: ID } })
+  for (const [label, prior] of [['shallow', feed(1, { id: ID })] as const, ...BEYOND_BAR]) {
+    const all = [prior, mk('timed', 2), untimed, rb]
+    assert.equal(findEntityCreationExchange(ID, all, ORIGIN), null, label)
+    const byId = new Map(all.map(e => [e.exchangeId, e]))
+    assert.equal(isReadbackOfNewlyCreatedEntity(rb, untimed, byId), false, label)
+  }
+  // Clean twin: with nothing referencing the id ahead of it the scan reaches the untimed creation and credits it.
+  const byId = new Map([[untimed.exchangeId, untimed]])
+  assert.equal(findEntityCreationExchange(ID, [untimed], ORIGIN)?.exchangeId, 'untimed')
+  assert.equal(isReadbackOfNewlyCreatedEntity(rb, untimed, byId), true)
+})
+
 const ctl404 = (seq: number) =>
   ex('ctl', seq, {
     arm: 'control',

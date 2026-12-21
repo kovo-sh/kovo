@@ -48,7 +48,7 @@ export const idSegsOf = (e: HEntry): string[] => idSegsFromRaw(stepPq(e))
  * How far a body read reaches: fixed by what a hit DOES, never chosen by a caller (pmr-b6023a74a3bd, pmr-d687b2ab95c7).
  * - `whole`: the WHOLE parsed value and body. The binding / veto reader `entryRefsEntity`,
  *   creation detection (a bulk or deeply nested creation is as much a creation as a flat one, c60-d2899156fe), and the
- *   `clock_first` shadow (a hit ends the clock-order scan: only an untimed creation may still be returned).
+ *   `clock_first` shadow (a hit ends the clock-order scan with no creator).
  * - `veto_bar`: evidence whose only effect is to DISCHARGE the pre-creation 404 veto (the `veto_unshadowed` shadow
  *   references, the sightings, the `entityRefs` sighting gate, and the extra bar-reach creation term). It admits only
  *   what lies within the registered
@@ -254,7 +254,9 @@ function creationExchangeAt<T extends HydratableEntry>(
     if (!isOk(e.step.status)) continue
     if (isCr(e)) return e
     if (!respRefsEntityAt(e, nid, false, shadowReach)) continue
-    if (read === 'clock_first') return pool.find(untimedCr) ?? null
+    // An earlier mention proves the entity pre-existed; an untimed creation cannot be host-ordered before it, so no
+    // creator is provable (fail closed: every `clock_first` reader treats no creator as no credit / no foreign custody).
+    if (read === 'clock_first') return null
     const refs = pool.filter(
       r => isOk(r.step.status) && respRefsEntityAt(r, nid, false, shadowReach) && !isCr(r),
     )
