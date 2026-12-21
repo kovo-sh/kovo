@@ -6,8 +6,9 @@
  *     proof-kernel / verify / boundary / storage trees): `--noEmit --listFiles` exits 0 AND no `worker/analyzers.ts` /
  *     `worker/analyzers/**` file enters the program (the analyzers are an isolated image body);
  *   - `tsconfig.scripts.json` (checkJs over clean leaf `.mjs` + `.mts` harness contracts): `--noEmit` exits 0.
- * Each config's own `incremental` / `tsBuildInfoFile` (`.kovo/`, git-ignored) keeps reruns warm. A signal, spawn
- * error, or non-zero exit fails closed with tsc's verbatim output.
+ * Each config's own `incremental` / `tsBuildInfoFile` (`.kovo/`, git-ignored) keeps reruns warm. A spawn
+ * error or signal kill exits 2 (no verdict); a non-zero tsc exit or a leak exits 1 (FAIL on the tree), with tsc's
+ * verbatim output.
  *
  *   node scripts/check-strict-scope.ts [--json] [--root <repo>] [--config <p>] [--baseline <ignored>]
  *
@@ -30,13 +31,35 @@ const TSC = join(
 )
 const WORKER_ANALYZERS_RE = /^worker\/analyzers(?:\.ts$|\/)/
 
+/**
+ * One lane's outcome. Only `fail` is a verdict against the tree; `no-verdict` (tsc never finished: spawn error or
+ * signal kill such as OOM / maxBuffer) names none, so a killed lane can never be read as a tree FAIL.
+ */
+type LaneOutcome =
+  | { kind: 'pass' }
+  | { kind: 'fail'; status: number; leakedFiles: string[] }
+  | { kind: 'no-verdict'; cause: string }
+
 interface LaneReport {
   config: string
-  ok: boolean
-  status: number | null
-  leakedFiles: string[]
+  outcome: LaneOutcome
   elapsedMs: number
   output: string
+}
+
+function assertNever(value: never): never {
+  throw new Error(`${TAG}: unexpected lane outcome ${JSON.stringify(value)}`)
+}
+
+function laneOutcome(
+  res: { status: number | null; signal: NodeJS.Signals | null; error?: Error },
+  leakedFiles: string[],
+): LaneOutcome {
+  if (res.error) return { kind: 'no-verdict', cause: `spawn: ${res.error.message}` }
+  if (res.signal !== null || res.status === null)
+    return { kind: 'no-verdict', cause: `killed by ${res.signal ?? 'unknown signal'}` }
+  if (res.status === 0 && leakedFiles.length === 0) return { kind: 'pass' }
+  return { kind: 'fail', status: res.status, leakedFiles }
 }
 
 function runLane(root: string, config: string): LaneReport {
@@ -63,18 +86,33 @@ function runLane(root: string, config: string): LaneReport {
     .map(line => relative(root, line).replaceAll('\\', '/'))
     .filter(rel => WORKER_ANALYZERS_RE.test(rel))
   const diagnostics = lines.filter(line => !isAbsolute(line))
-  const spawnFailure = res.error
-    ? [`spawn: ${res.error.message}`]
-    : res.signal
-      ? [`killed by ${res.signal}`]
-      : []
+  const outcome = laneOutcome(res, leakedFiles)
   return {
     config,
-    ok: res.status === 0 && !res.error && leakedFiles.length === 0,
-    status: res.status,
-    leakedFiles,
+    outcome,
     elapsedMs: Date.now() - started,
-    output: [...spawnFailure, ...diagnostics].join('\n'),
+    output: [...(outcome.kind === 'no-verdict' ? [outcome.cause] : []), ...diagnostics].join('\n'),
+  }
+}
+
+function laneLines(r: LaneReport): string[] {
+  const head = (verdict: string, exit: string) =>
+    `strict-scope: ${verdict} (config=${r.config}, exit=${exit}, ${r.elapsedMs}ms)`
+  switch (r.outcome.kind) {
+    case 'pass':
+      return [head('PASS', '0')]
+    case 'fail':
+      return [
+        ...r.outcome.leakedFiles.map(
+          f => `FAIL [leak] ${f}: worker/analyzers/** must not enter the strict scope`,
+        ),
+        ...(r.outcome.status !== 0 && r.output ? [r.output] : []),
+        head('FAIL', String(r.outcome.status)),
+      ]
+    case 'no-verdict':
+      return [...(r.output ? [r.output] : []), head('NO_VERDICT', 'null')]
+    default:
+      return assertNever(r.outcome)
   }
 }
 
@@ -95,26 +133,31 @@ export function main(argv: readonly string[]): number {
   )
   if (values.json)
     console.log(JSON.stringify(values.config === undefined ? reports : reports[0], null, 2))
-  else {
-    for (const r of reports) {
-      for (const file of r.leakedFiles)
-        console.log(`FAIL [leak] ${file}: worker/analyzers/** must not enter the strict scope`)
-      if (r.status !== 0 && r.output) console.log(r.output)
-      console.log(
-        `strict-scope: ${r.ok ? 'PASS' : 'FAIL'} (config=${r.config}, exit=${r.status}, ${r.elapsedMs}ms)`,
-      )
-    }
-  }
+  else for (const r of reports) for (const line of laneLines(r)) console.log(line)
   return strictScopeExit(reports)
 }
 
 /**
- * 0 PASS; 1 a lane failed ON THE TREE (diagnostics or a leak); 2 no verdict: a lane's tsc never finished (spawn
- * error, signal kill such as OOM) and no other lane failed on the tree.
+ * 0 PASS; 1 a lane failed ON THE TREE (diagnostics or a leak), which outranks any other lane; 2 no verdict: a lane's
+ * tsc never finished (spawn error, signal kill such as OOM) and no lane failed on the tree. gate-strict-scope.sh
+ * strict_scope_fold_rc relays 2 as INFRA (75), never a FAIL blamed on the branch.
  */
-function strictScopeExit(reports: readonly LaneReport[]): number {
-  if (reports.every(r => r.ok)) return 0
-  return reports.some(r => !r.ok && r.status !== null) ? 1 : 2
+function strictScopeExit(reports: readonly LaneReport[]): 0 | 1 | 2 {
+  let rc: 0 | 1 | 2 = 0
+  for (const { outcome } of reports) {
+    switch (outcome.kind) {
+      case 'pass':
+        break
+      case 'fail':
+        return 1
+      case 'no-verdict':
+        rc = 2
+        break
+      default:
+        return assertNever(outcome)
+    }
+  }
+  return rc
 }
 
 if (import.meta.main) {
