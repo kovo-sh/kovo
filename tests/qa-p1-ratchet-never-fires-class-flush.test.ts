@@ -32,15 +32,22 @@ const BASELINE = 'scripts/unwired-baseline.json'
 function tempRepo(t: TestContext, files: Record<string, string>) {
   const sandbox = mkdtempSync(join(tmpdir(), 'ratchet-class-'))
   t.after(() => rmSync(sandbox, { recursive: true, force: true }))
-  const env = hermeticHostEnv(join(sandbox, 'host'), { KOVO_GATE_BASE_REF: 'main', KOVO_POOL_OFF: '1' })
+  const env = hermeticHostEnv(join(sandbox, 'host'), {
+    KOVO_GATE_BASE_REF: 'main',
+    KOVO_POOL_OFF: '1',
+  })
   const dir = join(sandbox, 'repo')
   mkdirSync(dir)
   const git = (...args: string[]) => {
-    const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args], {
-      cwd: dir,
-      env,
-      encoding: 'utf8',
-    })
+    const r = spawnSync(
+      'git',
+      ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args],
+      {
+        cwd: dir,
+        env,
+        encoding: 'utf8',
+      },
+    )
     assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`)
     return r.stdout.trim()
   }
@@ -62,7 +69,11 @@ function tempRepo(t: TestContext, files: Record<string, string>) {
 
 type Repo = ReturnType<typeof tempRepo>
 const run = (r: Repo, script: string, ...args: string[]) => {
-  const p = spawnSync(process.execPath, [script, '--root', r.dir, ...args], { cwd: r.dir, env: r.env, encoding: 'utf8' })
+  const p = spawnSync(process.execPath, [script, '--root', r.dir, ...args], {
+    cwd: r.dir,
+    env: r.env,
+    encoding: 'utf8',
+  })
   return { code: p.status, out: `${p.stdout}\n${p.stderr}` }
 }
 
@@ -99,7 +110,9 @@ test('contract-change: a trailer-shaped subject or a prose mention never authori
 
 test('contract-change: a body trailer paragraph still authorizes (clean arm)', t => {
   const r = kernelRepo(t)
-  r.commit('fix(kernel): widen guard\n\nContract-change: C-1 intentional verdict change\nCo-Authored-By: x <x@x>')
+  r.commit(
+    'fix(kernel): widen guard\n\nContract-change: C-1 intentional verdict change\nCo-Authored-By: x <x@x>',
+  )
   const res = contract(r)
   assert.equal(res.code, 0, res.out)
   assert.match(res.out, /covered by Contract-change: C-1 intentional verdict change/)
@@ -114,7 +127,11 @@ test('contract-change: a malformed or format-only corpus touch is not parity cov
   const reformatted = kernelRepo(t)
   reformatted.write(CASE, caseJson({ confirmed: true }, 2))
   reformatted.commit('fix(kernel): widen guard')
-  assert.equal(contract(reformatted).code, 1, 'a whitespace-only rewrite of an existing case covers nothing')
+  assert.equal(
+    contract(reformatted).code,
+    1,
+    'a whitespace-only rewrite of an existing case covers nothing',
+  )
 })
 
 test('contract-change: an added case or a semantic case edit still covers the range (clean arm)', t => {
@@ -136,20 +153,41 @@ test('contract-change: an added case or a semantic case edit still covers the ra
 // 2 + 3. check-unwired base-relative ratchet (keepUnwired) and unwired-ticket-gate (widened rows)
 // ---------------------------------------------------------------------------------------------------------------
 
-const KEEP = { key: 'src/a.ts::kept', disposition: 'keep-unwired', ticket: 'T-KEEP', reason: 'measured gate' }
-const PARK = { key: 'src/b.ts::parked', disposition: 'keep-unwired', ticket: 'T-PARK', reason: 'self-parked' }
+const KEEP = {
+  key: 'src/a.ts::kept',
+  disposition: 'keep-unwired',
+  ticket: 'T-KEEP',
+  reason: 'measured gate',
+}
+const PARK = {
+  key: 'src/b.ts::parked',
+  disposition: 'keep-unwired',
+  ticket: 'T-PARK',
+  reason: 'self-parked',
+}
 const ROW = { key: 'src/c.ts::ticketed', owner: 'w', ticket: 'T-ROW', expires: '2099-01-01' }
 type Keep = typeof KEEP
 type Row = typeof ROW
 
 const baseline = (keep: readonly Keep[], rows: readonly Row[]) =>
   `${JSON.stringify(
-    { version: 1, allowedCycles: [], keepUnwired: keep, baselinedExports: rows.map(r => r.key), ticketedAdditions: rows },
+    {
+      version: 1,
+      allowedCycles: [],
+      keepUnwired: keep,
+      baselinedExports: rows.map(r => r.key),
+      ticketedAdditions: rows,
+    },
     null,
     2,
   )}\n`
 
-function unwiredRepo(t: TestContext, keep: readonly Keep[], rows: readonly Row[], message: string): Repo {
+function unwiredRepo(
+  t: TestContext,
+  keep: readonly Keep[],
+  rows: readonly Row[],
+  message: string,
+): Repo {
   const r = tempRepo(t, { [BASELINE]: baseline([KEEP], [ROW]) })
   r.write(BASELINE, baseline(keep, rows))
   r.commit(message)
@@ -157,10 +195,19 @@ function unwiredRepo(t: TestContext, keep: readonly Keep[], rows: readonly Row[]
 }
 
 test('check-unwired (real process): a self-parked keepUnwired row fails closed; its trailer admits it', t => {
-  const res = run(unwiredRepo(t, [KEEP, PARK], [ROW], 'feat: park an export as keep-unwired'), UNWIRED)
+  const res = run(
+    unwiredRepo(t, [KEEP, PARK], [ROW], 'feat: park an export as keep-unwired'),
+    UNWIRED,
+  )
   assert.equal(res.code, 1, res.out)
-  assert.match(res.out, /keepUnwired \+ src\/b\.ts::parked \(ticket T-PARK: no 'Allow-unwired-ticket: T-PARK'/)
-  const ok = run(unwiredRepo(t, [KEEP, PARK], [ROW], 'feat: park\n\nAllow-unwired-ticket: T-PARK'), UNWIRED)
+  assert.match(
+    res.out,
+    /keepUnwired \+ src\/b\.ts::parked \(ticket T-PARK: no 'Allow-unwired-ticket: T-PARK'/,
+  )
+  const ok = run(
+    unwiredRepo(t, [KEEP, PARK], [ROW], 'feat: park\n\nAllow-unwired-ticket: T-PARK'),
+    UNWIRED,
+  )
   assert.equal(ok.code, 0, ok.out)
 })
 
@@ -168,8 +215,14 @@ test('unwired-ticket-gate (real process): a widened base row fails closed; an au
   const renewed = { ...ROW, expires: '2199-01-01' }
   const later = run(unwiredRepo(t, [KEEP], [renewed], 'chore: renew'), UNWIRED)
   assert.equal(later.code, 1, later.out)
-  assert.match(later.out, /ticketedAdditions \+ src\/c\.ts::ticketed \(widened expires 2099-01-01 -> 2199-01-01; ticket T-ROW/)
-  const ok = run(unwiredRepo(t, [KEEP], [renewed], 'chore: renew\n\nAllow-unwired-ticket: T-ROW'), UNWIRED)
+  assert.match(
+    later.out,
+    /ticketedAdditions \+ src\/c\.ts::ticketed \(widened expires 2099-01-01 -> 2199-01-01; ticket T-ROW/,
+  )
+  const ok = run(
+    unwiredRepo(t, [KEEP], [renewed], 'chore: renew\n\nAllow-unwired-ticket: T-ROW'),
+    UNWIRED,
+  )
   assert.equal(ok.code, 0, ok.out)
 })
 
@@ -183,9 +236,19 @@ const compare = (keep: readonly Keep[], rows: readonly Row[], trailers: readonly
   )
 
 test('comparator: violating keepUnwired / ticketedAdditions shapes fail closed', () => {
-  assert.equal(compare([KEEP, PARK], [ROW], ['T-OTHER']).length, 1, 'a trailer naming another ticket authorizes nothing')
-  assert.match(compare([KEEP], [{ ...ROW, ticket: 'T-SWAP' }]).join('\n'), /widened ticket T-ROW -> T-SWAP/)
-  assert.match(compare([KEEP], [{ ...ROW, expires: '2199-01-01' }], ['T-OTHER']).join('\n'), /widened expires/)
+  assert.equal(
+    compare([KEEP, PARK], [ROW], ['T-OTHER']).length,
+    1,
+    'a trailer naming another ticket authorizes nothing',
+  )
+  assert.match(
+    compare([KEEP], [{ ...ROW, ticket: 'T-SWAP' }]).join('\n'),
+    /widened ticket T-ROW -> T-SWAP/,
+  )
+  assert.match(
+    compare([KEEP], [{ ...ROW, expires: '2199-01-01' }], ['T-OTHER']).join('\n'),
+    /widened expires/,
+  )
 })
 
 test('comparator: base rows, prunes, and narrowed rows pass (clean arm)', () => {
