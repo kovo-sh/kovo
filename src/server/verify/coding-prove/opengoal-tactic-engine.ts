@@ -2,7 +2,9 @@
  * `OpenGoal` LCF tactic engine (`layer: verify`; host steering only, never a verdict input). A settled round's kernel
  * verdict reads as a closed goal state: `qed` (the kernel confirmed), `refuted` (the kernel's reject stands: a control
  * contradicted the claim on its own dimension, or no host tactic can discharge the miss), or `open_goals` (the
- * kernel's typed obligation UNSAT names a re-witness move a host tactic can discharge).
+ * kernel's typed obligation UNSAT names a re-witness move a host tactic can discharge, or, with no UNSAT, the reject's
+ * typed host facts do: a canary-less write's `control_first_anon_missing` transition gap, or an RBAC premise gap whose
+ * resolver miss is a dominance-pair miss).
  *
  * {@link runOpenGoalTactics} dispatches each open goal's host tactic and re-judges ONLY through the caller's
  * `rejudge` (the untouched kernel's own settlement dispatch); it halts at once on `qed` / `refuted`, on a tactic the
@@ -12,6 +14,7 @@
 import { assertNever } from '../../run-status.ts'
 import type { AutoArmerPlan } from './auto-armer/types.ts'
 import type { PersonaPairing } from './oracle-spec-persona-preamble.ts'
+import { dominancePairScopeOf } from './prove-rbac-dominance-pair.ts'
 import { resolveOracleRoute } from './prove-oracle-routing.ts'
 import type { RoundExecutionResult } from './prove-round-state.ts'
 
@@ -132,12 +135,49 @@ function goalOfUnsat(unsat: Unsat, plan: AutoArmerPlan): GoalState {
   }
 }
 
+/** The host producer miss a fresh host-ordered bracket re-witnesses (no pre-probe anonymous control was recorded). */
+const CONTROL_FIRST_ANON_MISSING = 'control_first_anon_missing'
+/** The RBAC settlement's premise-gap reject code (its typed `role_premise_gap` facts name the resolver's miss). */
+const ROLE_PREMISE_GAP_CODE = 'missing_role_restriction_premise'
+
+/**
+ * The open goal a reject with no obligation UNSAT names through its typed host facts, else `null`: a canary-less
+ * write's `control_first_anon_missing` transition gap re-witnesses a fresh bracket, and an RBAC premise gap whose
+ * resolver miss is a dominance-pair miss re-witnesses the role-dominance pair.
+ */
+function goalOfFacts(result: RoundExecutionResult): OpenGoal | null {
+  const facts = result.facts
+  switch (facts?.kind) {
+    case 'causal_transition_gap':
+      return facts.reason === CONTROL_FIRST_ANON_MISSING
+        ? {
+            tactic: 'NeedFreshRebracket',
+            code: CONTROL_FIRST_ANON_MISSING,
+            rewitness: ['beforeRead', 'anon', 'probe', 'afterRead'],
+          }
+        : null
+    case 'role_premise_gap':
+      return result.reasonCode === ROLE_PREMISE_GAP_CODE &&
+        dominancePairScopeOf(facts.unresolved) !== null
+        ? {
+            tactic: 'NeedRoleDominanceWitness',
+            code: ROLE_PREMISE_GAP_CODE,
+            rewitness: ['role_denial_witness'],
+          }
+        : null
+    default:
+      return null
+  }
+}
+
 /** The goal state of a settled round (pure). */
 export function goalStateOf(result: RoundExecutionResult, plan: AutoArmerPlan): GoalState {
   if (result.confirmed) return { kind: 'qed' }
-  if (result.obligationUnsat === undefined)
-    return { kind: 'refuted', refutation: { kind: 'kernel_reject', reasonCode: result.reasonCode } }
-  return goalOfUnsat(result.obligationUnsat, plan)
+  if (result.obligationUnsat !== undefined) return goalOfUnsat(result.obligationUnsat, plan)
+  const goal = goalOfFacts(result)
+  return goal === null
+    ? { kind: 'refuted', refutation: { kind: 'kernel_reject', reasonCode: result.reasonCode } }
+    : { kind: 'open_goals', goals: [goal] }
 }
 
 /**

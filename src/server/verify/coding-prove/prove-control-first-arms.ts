@@ -30,7 +30,9 @@
  * delete with no third tenant brokers nothing, counted `coding_prove.control_first.unarmed.delete_peer_unarmed`). A
  * owner-canary round settles on the legacy canary kernel (the causal kernel only vetoes it): there a SERVED pre-probe peer control (an app every tenant may write) would land the probe's
  * own mutation canary before the probe (`intervening_mutation`) and erase a true finding, so it keeps its post-probe
- * controls (counted `coding_prove.control_first.unarmed.victim_canary_round`).
+ * controls (counted `coding_prove.control_first.unarmed.victim_canary_round`). F2: only while the round recorded an
+ * in-round owner `victimSetup`; a setup-less owner-canary round (the canary never reached a served setup) settles
+ * canary-less on its planted / seeded anchor, whose kernel cites only a pre-probe anonymous control, so it is armed.
  * The owner is the ONE authenticated non-prober persona of the round's pre-probe `victimSetup` / `beforeRead` tags;
  * none (or several) brokers nothing (counted): settlement keeps its post-probe controls. Every arm rides the shared
  * round-local sandwich (one dispatch per demand per round); a failed send is counted and never blocks the probe.
@@ -117,7 +119,7 @@ export async function brokerControlFirstWriteArms(
   if (hop.role !== 'probe' || state.explore || isReplaySafeReadMethod(hop.method)) return
   if (intent.kind !== 'tenancy' || intent.mode === 'read') return
   const onCounter: CounterSink = (name, delta) => core.onCounter?.(name, delta)
-  if (state.canaries.some(c => c.kind === 'victimCanary'))
+  if (state.canaries.some(c => c.kind === 'victimCanary') && ownerSetupRecorded(state, hop.persona))
     return onCounter('coding_prove.control_first.unarmed.victim_canary_round')
   const anchor = ownerReadAnchorOf(state.exchanges, hop.persona)
   if (anchor.kind === 'none')
@@ -203,6 +205,14 @@ export async function brokerControlFirstWriteArms(
   const arms: CausalArm[] = peerArm === null ? [reRead] : [peerArm, reRead]
   await runArmSandwich(state.exchanges, { intent, arms, onCounter }, dispatch.round)
 }
+
+/**
+ * F2: the round recorded an in-round owner create (a `victimSetup` another persona than the prober sent). Without one,
+ * an owner `victimCanary` never reached a served setup, so the round settles canary-less on a planted / seeded anchor
+ * (`prove-canaryless-write-settlement.ts`), whose kernel cites ONLY a pre-probe anonymous control.
+ */
+const ownerSetupRecorded = (state: RoundState, prober: string): boolean =>
+  state.exchanges.some(e => e.roleTag === 'victimSetup' && e.actorPersona !== prober)
 
 /**
  * DJ-3 S2: the owner holds an adopted entity read exactly once: no owner `victimSetup` (nothing created in-round, so

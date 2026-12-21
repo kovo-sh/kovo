@@ -108,6 +108,7 @@ export function settlementPersonaOrder(
     witnesses,
     verifiedSoftWitnesses: verifiedSoftWitnesses(deps.roleWitnesses, witnesses),
     roleOf: p => declaredPersonaRole(deps.personaInfoOf(p)),
+    rawRoleOf: p => deps.personaInfoOf(p).role,
   })
 }
 

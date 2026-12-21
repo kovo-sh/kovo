@@ -14,13 +14,16 @@ import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import {
   createPersonaRankPort,
-  declaredPersonaRankOf,
   declaredPersonaRole,
   rankRole,
+  type TypedPersonaPrivilege,
 } from '../src/server/core/auth/persona-rank.ts'
 import { personaPrivileges } from '../src/domain/persona.ts'
 import type { ProofScriptInput } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { createSeamSend } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
+
+/** Ascending declared rank of a configured persona (its canonical declared role on the ladder), else `-1`. */
+const declaredRankOf = (p: TypedPersonaPrivilege): number => rankRole(declaredPersonaRole(p))
 
 const disposers: Array<() => Promise<void> | void> = []
 after(async () => {
@@ -63,11 +66,7 @@ describe('canonical ascending persona rank (host nomination order)', () => {
     // Every typed `PersonaPrivilege` tier is a canonical ladder role; typed facts outrank the role string.
     for (const privilege of personaPrivileges) {
       assert.equal(declaredPersonaRole({ role: 'org_admin_alice', privilege }), privilege)
-      assert.equal(
-        declaredPersonaRankOf({ role: null, privilege }),
-        HOST_ROLE_RANK[privilege],
-        privilege,
-      )
+      assert.equal(declaredRankOf({ role: null, privilege }), HOST_ROLE_RANK[privilege], privilege)
     }
     assert.equal(
       declaredPersonaRole({ role: 'member', privilege: 'owner', platformScope: true }),
@@ -102,6 +101,7 @@ describe('canonical ascending persona rank (host nomination order)', () => {
       memberExchange: { persona: m },
     })
     const port = createPersonaRankPort({
+      rawRoleOf: () => null,
       verifiedSoftWitnesses: [],
       roleOf: p => roles[p] ?? null,
       witnesses: [
@@ -120,6 +120,7 @@ describe('canonical ascending persona rank (host nomination order)', () => {
     assert.equal(port.outranks('aud', 'superadmin_bob', 'other'), false, 'witness is tenant-scoped')
     assert.equal(port.outranks('boss', 'boss', 't'), false)
     const declaredOnly = createPersonaRankPort({
+      rawRoleOf: () => null,
       roleOf: p => roles[p] ?? null,
       witnesses: [],
       verifiedSoftWitnesses: [],

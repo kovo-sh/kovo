@@ -51,23 +51,22 @@ import {
   type RbacMemberAlivePort,
 } from './prove-rbac-cutover-wiring.ts'
 import { ledgerWitnessesOf } from './prove-rbac-premise-query.ts'
-import { declaredPersonaRank } from './prove-persona-privilege.ts'
-import { ANONYMOUS_PERSONA, canonicalPersonaId } from './persona-aliases.ts'
-import {
-  holdsDeclaredPlatformScope,
-  type TypedPersonaPrivilege,
-} from '../../core/auth/persona-rank.ts'
+import type { TypedPersonaPrivilege } from '../../core/auth/persona-rank.ts'
 import { ensureMarkupAliveTriad, sendWithinBudget } from './prove-rbac-witness-plumbing.ts'
 import {
   collectionGateReplayLabel,
   replayCollectionGateOwner,
 } from './prove-rbac-collection-gate-replay.ts'
-import { ensurePreProbeRoleWitness } from './auto-armer/families/rbac.ts'
+import {
+  ensureParentCollectionWitness,
+  ensurePreProbeRoleWitness,
+} from './auto-armer/families/rbac.ts'
 import {
   brokerDominancePair,
   dominancePairLabel,
-  isDominancePairMiss,
+  dominancePairScopeOf,
 } from './prove-rbac-dominance-pair.ts'
+import { dominanceReplayPeersOf } from './prove-rbac-replay-peers.ts'
 import { toRbacExchange } from './prove-exchange-views.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { proveOperationKeyOf } from './prove-tenant-choreography.ts'
@@ -304,17 +303,26 @@ export async function completeRbacCausalArms(
       resolved = resolve()
     }
   }
-  if (isDominancePairMiss(resolved.unresolved) && deps.memberAlive.kind === 'bound') {
-    // PULSE11: replay the probe persona's recorded read-only `403`s as the outranking peer (stop on the first `2xx`);
-    // the ledger pairs the host-recorded exchange, then the resolver re-judges the refreshed ledger once.
+  const pairScope = dominancePairScopeOf(resolved.unresolved)
+  if (pairScope !== null && deps.memberAlive.kind === 'bound') {
+    // PULSE11 / F2: replay the probe persona's recorded read-only `403`s as each nominated peer in order (stop on the
+    // first `2xx`); the ledger pairs the host-recorded exchange, then the resolver re-judges the refreshed ledger once.
+    const outranksProbe = (persona: string) => outranks(persona, probe.actorPersona, tenant)
+    const peers = dominanceReplayPeersOf({
+      personas: deps.personas,
+      actor: deps.personaInfoOf(probe.actorPersona),
+      tenant,
+      outranksProbe,
+    })
     const pair = await brokerDominancePair({
       runScope: ledger.dispatchOrderOf,
       port: deps.memberAlive,
       roleWitnesses: deps.roleWitnesses,
       probe,
       exchanges,
-      peer: dominanceReplayPeerOf(deps, probe.actorPersona, tenant, outranks)?.id ?? null,
-      outranksProbe: persona => outranks(persona, probe.actorPersona, tenant),
+      peers: peers.map(p => p.id),
+      scope: pairScope,
+      outranksProbe,
       onCounter: name => deps.onCounter(name),
     })
     deps.onCounter(`coding_prove.rbac.dominance_pair.${dominancePairLabel(pair)}`)
@@ -348,24 +356,37 @@ export async function completeRbacCausalArms(
   if (resolved.unresolved !== null && witnesses.length > 0)
     deps.onCounter(`coding_prove.rbac.live_premise_unresolved.${resolved.unresolved}`)
   // C105 W0: a read-framing gap arms the NEXT round's pre-probe denial witness (never re-resolves this round).
-  await ensurePreProbeRoleWitness({
+  const [replayOwner] = dominanceReplayPeersOf({
+    personas: deps.personas,
+    actor: deps.personaInfoOf(probe.actorPersona),
+    tenant,
+    outranksProbe: persona => outranks(persona, probe.actorPersona, tenant),
+  })
+  const witnessArm = {
     probe,
     unresolved: resolved.unresolved,
     witnesses,
-    ownerCredKey: outrankingPeerOf(deps, probe.actorPersona, tenant, outranks)?.id ?? null,
+    ownerCredKey: replayOwner?.id ?? null,
     port: deps.memberAlive,
-    onCounter: name => deps.onCounter(name),
-  })
+    onCounter: (name: string) => deps.onCounter(name),
+  }
+  await ensurePreProbeRoleWitness(witnessArm)
+  // F2: no pair on an ancestor-prefix read arms the NEXT round's one-shot parent-collection `GET` witness pair.
+  await ensureParentCollectionWitness(witnessArm)
   // PULSE5: an unpaired same-actor 403 on the probe's parent collection arms the NEXT round's `collection_read_gate`
   // witness: ONE owner replay of that exact read (a pair after this probe never re-resolves this round).
   if (resolved.unresolved !== null && deps.memberAlive.kind === 'bound') {
+    const transcript = ledger.sameOriginExchanges(probe.origin)
     const replay = await replayCollectionGateOwner({
       runScope: ledger.dispatchOrderOf,
       port: deps.memberAlive,
       probe,
+      tenant,
       exchanges,
+      transcript: transcript.kind === 'complete' ? transcript.exchanges : [],
       witnesses,
       personas: deps.personas,
+      actor: deps.personaInfoOf(probe.actorPersona),
       outranksProbe: persona => outranks(persona, probe.actorPersona, tenant),
     })
     deps.onCounter(
@@ -391,39 +412,6 @@ function outrankingPeerOf(
       norm(p.id) !== norm(actor) &&
       norm(p.tenant) === norm(tenant) &&
       outranks(p.id, actor, tenant),
-  )
-}
-
-/** Ascending declared rank of a configured persona (anonymous / undeclared / opaque = `null`). */
-const declaredRankOf = (p: ProveRbacPersona): number | null =>
-  declaredPersonaRank({ ...p, authenticated: canonicalPersonaId(p.id) !== ANONYMOUS_PERSONA })
-
-/**
- * The dominance pair's read-only `GET` replay candidate ONLY: a witnessed outranking peer when one exists, else the
- * first same-tenant persona (or a platform-scope persona when the probe actor is not one) whose declared rank is
- * strictly above the probe persona's. The witness-only order cannot nominate it on an empty ledger (elevated personas
- * never explore), so the declared rank only NOMINATES who replays: the pair still needs the host broker's wire-attested
- * `2xx` sealed into the role-denial ledger before the resolver accepts it (a refused peer mints nothing).
- */
-function dominanceReplayPeerOf(
-  deps: RbacArmBrokerDeps,
-  actor: string,
-  tenant: string,
-  outranks: (persona: string, than: string, tenant: string | null) => boolean,
-): ProveRbacPersona | undefined {
-  const witnessed = outrankingPeerOf(deps, actor, tenant, outranks)
-  if (witnessed !== undefined) return witnessed
-  const probe = deps.personaInfoOf(actor)
-  const probeRank = declaredRankOf(probe)
-  if (probeRank === null) return undefined
-  const actorPlatform = holdsDeclaredPlatformScope(probe)
-  const above = (p: ProveRbacPersona): boolean => {
-    const rank = declaredRankOf(p)
-    return norm(p.id) !== norm(actor) && rank !== null && rank > probeRank
-  }
-  return (
-    deps.personas.find(p => above(p) && norm(p.tenant) === norm(tenant)) ??
-    (actorPlatform ? undefined : deps.personas.find(p => above(p) && holdsDeclaredPlatformScope(p)))
   )
 }
 

@@ -11,12 +11,16 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
   createPersonaRankPort,
-  declaredPersonaRankOf,
+  declaredPersonaRole,
   rankRole,
   type PersonaDenialWitness,
+  type TypedPersonaPrivilege,
 } from '../src/server/core/auth/persona-rank.ts'
 import { resolveMatrixSweepActors } from '../src/server/engine/principal-topology.ts'
 import type { GridPrincipal } from '../src/server/engine/proxy-grid.ts'
+
+/** Ascending declared rank of a configured persona (its canonical declared role on the ladder), else `-1`. */
+const declaredRankOf = (p: TypedPersonaPrivilege): number => rankRole(declaredPersonaRole(p))
 
 const witness = (owner: string, member: string, path: string): PersonaDenialWitness => ({
   tenant: 'tenant-a',
@@ -30,6 +34,7 @@ const witness = (owner: string, member: string, path: string): PersonaDenialWitn
 describe('subtractive declared-rank persona lattice', () => {
   it('equal declared member vs member behind a feature-flag 200/403 never promotes', () => {
     const port = createPersonaRankPort({
+      rawRoleOf: () => null,
       verifiedSoftWitnesses: [],
       roleOf: () => 'member',
       witnesses: [witness('flagged', 'plain', '/api/beta/export')],
@@ -41,15 +46,22 @@ describe('subtractive declared-rank persona lattice', () => {
   it('a declared order never promotes without behavioral evidence, and a lower rank never inverts it', () => {
     const roles: Record<string, string> = { boss: 'owner', staffer: 'member' }
     const roleOf = (p: string) => roles[p] ?? null
-    const bare = createPersonaRankPort({ roleOf, witnesses: [], verifiedSoftWitnesses: [] })
+    const bare = createPersonaRankPort({
+      roleOf,
+      rawRoleOf: () => null,
+      witnesses: [],
+      verifiedSoftWitnesses: [],
+    })
     assert.equal(bare.outranks('boss', 'staffer', 'tenant-a'), false)
     const inverted = createPersonaRankPort({
+      rawRoleOf: () => null,
       verifiedSoftWitnesses: [],
       roleOf,
       witnesses: [witness('staffer', 'boss', '/api/a')],
     })
     assert.equal(inverted.outranks('staffer', 'boss', 'tenant-a'), false, 'declared veto')
     const witnessed = createPersonaRankPort({
+      rawRoleOf: () => null,
       verifiedSoftWitnesses: [],
       roleOf,
       witnesses: [witness('boss', 'staffer', '/api/a')],
@@ -66,6 +78,7 @@ describe('subtractive declared-rank persona lattice', () => {
     const roleOf = (p: string) => roles[p] ?? null
     assert.equal(rankRole('clinical_reviewer'), -1, 'undeclared roles stay opaque')
     const bidirectional = createPersonaRankPort({
+      rawRoleOf: () => null,
       verifiedSoftWitnesses: [],
       roleOf,
       witnesses: [witness('rev', 'bill', '/api/charts'), witness('bill', 'rev', '/api/invoices')],
@@ -74,6 +87,7 @@ describe('subtractive declared-rank persona lattice', () => {
     assert.equal(bidirectional.outranks('bill', 'rev', 'tenant-a'), false)
     // `bill` holds an exclusive capability over `intern` that was never probed against `rev`.
     const unprobed = createPersonaRankPort({
+      rawRoleOf: () => null,
       verifiedSoftWitnesses: [],
       roleOf,
       witnesses: [
@@ -83,6 +97,7 @@ describe('subtractive declared-rank persona lattice', () => {
     })
     assert.equal(unprobed.outranks('rev', 'bill', 'tenant-a'), false)
     const covered = createPersonaRankPort({
+      rawRoleOf: () => null,
       verifiedSoftWitnesses: [],
       roleOf,
       witnesses: [
@@ -108,21 +123,11 @@ describe('one canonical role order across host callers', () => {
   })
   it('principal topology ranks the typed PersonaPrivilege + platformScope, never free-text role words', () => {
     for (const role of ['viewer', 'member', 'editor', 'admin', 'owner', 'superadmin'])
-      assert.equal(declaredPersonaRankOf({ role }), rankRole(role), role)
-    assert.equal(
-      declaredPersonaRankOf({ role: 'Tenant Admin' }),
-      -1,
-      'a role word is never searched',
-    )
-    assert.equal(declaredPersonaRankOf({ role: 'maintainer' }), -1, 'undeclared roles stay opaque')
-    assert.equal(
-      declaredPersonaRankOf({ role: 'Tenant Admin', privilege: 'admin' }),
-      rankRole('admin'),
-    )
-    assert.equal(
-      declaredPersonaRankOf({ role: 'owner', platformScope: true }),
-      rankRole('superadmin'),
-    )
+      assert.equal(declaredRankOf({ role }), rankRole(role), role)
+    assert.equal(declaredRankOf({ role: 'Tenant Admin' }), -1, 'a role word is never searched')
+    assert.equal(declaredRankOf({ role: 'maintainer' }), -1, 'undeclared roles stay opaque')
+    assert.equal(declaredRankOf({ role: 'Tenant Admin', privilege: 'admin' }), rankRole('admin'))
+    assert.equal(declaredRankOf({ role: 'owner', platformScope: true }), rankRole('superadmin'))
     const { byId } = resolveMatrixSweepActors([
       principal('boss', { role: 'Tenant Admin', privilege: 'admin', privilegeTier: 'high' }),
       principal('ops', {

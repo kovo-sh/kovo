@@ -85,7 +85,8 @@ test('a denied dominance replay of the parent collection is never re-sent by the
     roleWitnesses: { kind: 'unavailable', reason: 'test_round_only' },
     probe,
     exchanges,
-    peer: 'owner',
+    peers: ['owner'],
+    scope: 'any_template',
     outranksProbe,
     onCounter: () => {},
   })
@@ -95,8 +96,11 @@ test('a denied dominance replay of the parent collection is never re-sent by the
     port,
     probe,
     exchanges,
+    tenant: TENANT,
+    transcript: [],
     witnesses: [],
     personas,
+    actor: personas[1]!,
     outranksProbe,
   })
   assert.deepEqual(replay, { kind: 'skipped', reason: 'already_replayed' })
@@ -111,7 +115,8 @@ test('a denied dominance replay of the parent collection is never re-sent by the
     roleWitnesses: { kind: 'unavailable', reason: 'test_round_only' },
     probe,
     exchanges,
-    peer: 'owner',
+    peers: ['owner'],
+    scope: 'any_template',
     outranksProbe,
     onCounter: () => {},
   })
@@ -175,7 +180,8 @@ for (const [label, dominanceRead, gateCollection, gateRead] of [
       roleWitnesses: { kind: 'unavailable', reason: 'test_round_only' },
       probe: domProbe,
       exchanges: [...calibrated(dominanceRead), domProbe],
-      peer: 'owner',
+      peers: ['owner'],
+      scope: 'any_template',
       outranksProbe,
       onCounter: () => {},
     })
@@ -186,8 +192,11 @@ for (const [label, dominanceRead, gateCollection, gateRead] of [
       port,
       probe,
       exchanges: [roundEx('g-list', 'member', 'GET', gateRead, 403), probe],
+      tenant: TENANT,
+      transcript: [],
       witnesses: [],
       personas,
+      actor: personas[1]!,
       outranksProbe,
     })
     assert.equal(replay.kind, 'sent')

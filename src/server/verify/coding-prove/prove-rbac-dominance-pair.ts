@@ -9,7 +9,9 @@
  * seam every other RBAC liveness read uses: the host records the real wire exchange into the ledger, which pairs it
  * (or not: a peer refused too is no denial witness, so nothing is minted). Never a mutating method, never the probe's
  * own path; one candidate per path template per pass, closest to the probe's path first, and the replay stops on the
- * first `2xx`. {@link replayReadAsOwner} is the run's ONE owner-replay send seam: the `collection_read_gate` owner
+ * first `2xx`. The nominated peers are tried in the caller's order (each candidate under the first peer, then the next
+ * peer). A sibling-shape miss (`sibling_path_not_prefix` / `sibling_collection_missing_probe_id`: the ledger holds a
+ * pair, but none on an ancestor-prefix read of the probe's path) replays ancestor-prefix candidates only. {@link replayReadAsOwner} is the run's ONE owner-replay send seam: the `collection_read_gate` owner
  * replay goes through it too, and its once-per-run key is the EXACT wire request (origin, owner, pathAndQuery), so no
  * owner read is ever sent twice in a run and no distinct read is ever reported as already replayed.
  * Object-ACL Separation (`galois-rbac-calibration.ts`): only a template calibrated for ROLE dominance (object-unscoped,
@@ -31,15 +33,33 @@ import {
   readTemplateOf,
 } from './galois-rbac-calibration.ts'
 
-/** The resolver's "no dominance pair for the probe persona" checks (a ledger pair is what each one lacks). */
-export function isDominancePairMiss(r: DynamicPremiseUnresolvedReason | null): boolean {
-  return (
-    r === 'no_denial_witnesses' ||
-    r === 'no_witness_for_probe_origin_tenant' ||
-    r === 'no_witness_for_probe_persona' ||
-    r === 'owner_does_not_outrank_probe'
-  )
+/** Which recorded reads a dominance pass may replay: any calibrated template, or ancestor-prefix reads only. */
+export type DominanceCandidateScope = 'any_template' | 'ancestor_prefix'
+
+/**
+ * The candidate scope of the resolver's "no dominance pair for the probe persona" checks (a ledger pair is what each one
+ * lacks), else `null`: a sibling-shape miss lacks a pair on an ancestor-prefix read of the probe's path only.
+ */
+export function dominancePairScopeOf(
+  r: DynamicPremiseUnresolvedReason | null,
+): DominanceCandidateScope | null {
+  switch (r) {
+    case 'no_denial_witnesses':
+    case 'no_witness_for_probe_origin_tenant':
+    case 'no_witness_for_probe_persona':
+    case 'owner_does_not_outrank_probe':
+      return 'any_template'
+    case 'sibling_path_not_prefix':
+    case 'sibling_collection_missing_probe_id':
+      return 'ancestor_prefix'
+    default:
+      return null
+  }
 }
+
+/** `sib` is a strict ancestor path prefix of `probe` (the REST sibling tiers' structural precondition). */
+export const isStrictAncestorPrefix = (sib: readonly string[], probe: readonly string[]): boolean =>
+  sib.length > 0 && sib.length < probe.length && sib.every((s, i) => s === probe[i])
 
 /** Outcome of one dominance-pair brokering pass. */
 export type DominancePairOutcome =
@@ -137,6 +157,7 @@ function observedReads(
 function dominanceCandidatesOf(
   reads: readonly ReadObservation[],
   probe: Pick<RecordedProveExchange, 'path' | 'actorPersona'>,
+  scope: DominanceCandidateScope,
   outranksProbe: (persona: string) => boolean,
   onCounter: (name: string) => void,
 ): readonly string[] {
@@ -160,11 +181,15 @@ function dominanceCandidatesOf(
       )
       .map(r => templateOf(r.pathAndQuery)),
   )
+  const probeSegs = pathSegs(probe.path)
+  const inScope = (pq: string): boolean =>
+    scope === 'any_template' || isStrictAncestorPrefix(pathSegs(pq), probeSegs)
   const byTemplate = new Map<string, string>()
   for (const r of reads) {
     const t = templateOf(r.pathAndQuery)
     if (
       norm(r.persona) !== member ||
+      !inScope(r.pathAndQuery) ||
       r.status !== 403 ||
       !isSafeRead(r.method) ||
       t === probeTemplate ||
@@ -175,14 +200,13 @@ function dominanceCandidatesOf(
     const kept = byTemplate.get(t)
     if (kept === undefined || r.pathAndQuery < kept) byTemplate.set(t, r.pathAndQuery)
   }
-  const probeSegs = pathSegs(probe.path)
   const closeness = (pq: string): number => sharedPrefix(pathSegs(pq), probeSegs)
   return [...byTemplate.values()].sort(
     (a, b) => closeness(b) - closeness(a) || (a < b ? -1 : a > b ? 1 : 0),
   )
 }
 
-/** Replay the probe persona's unpaired read `403`s as the outranking peer until one is served `2xx`. */
+/** Replay the probe persona's unpaired read `403`s as each nominated peer in order until one is served `2xx`. */
 export async function brokerDominancePair(input: {
   /** An object that lives exactly as long as the run (identity is the once-per-run key). */
   readonly runScope: object
@@ -190,35 +214,39 @@ export async function brokerDominancePair(input: {
   readonly roleWitnesses: ProveRoleWitnessPort
   readonly probe: RecordedProveExchange
   readonly exchanges: readonly RecordedProveExchange[]
-  /** The first configured same-tenant persona that outranks the probe persona, else `null`. */
-  readonly peer: string | null
+  /** The nominated replay peers, in try order (`dominanceReplayPeersOf`); empty: none nominated. */
+  readonly peers: readonly string[]
+  /** Which recorded reads are candidates (`dominancePairScopeOf` of the resolver's miss). */
+  readonly scope: DominanceCandidateScope
   readonly outranksProbe: (persona: string) => boolean
   /** Host counter sink (each refused template's Galois calibration is counted). */
   readonly onCounter: (name: string) => void
 }): Promise<DominancePairOutcome> {
-  const { port, probe, peer } = input
+  const { port, probe, peers } = input
   if (port.kind !== 'bound') return { kind: 'skipped', reason: 'seam_unavailable' }
-  if (peer === null) return { kind: 'skipped', reason: 'no_outranking_peer' }
+  if (peers.length === 0) return { kind: 'skipped', reason: 'no_outranking_peer' }
   const candidates = dominanceCandidatesOf(
     observedReads(input.roleWitnesses, probe, input.exchanges),
     probe,
+    input.scope,
     input.outranksProbe,
     input.onCounter,
   )
   let sent = 0
-  for (const pathAndQuery of candidates) {
-    const out = await replayReadAsOwner({
-      runScope: input.runScope,
-      port,
-      origin: probe.origin,
-      owner: peer,
-      pathAndQuery,
-    })
-    if (out.kind === 'already_replayed') continue
-    if (out.kind === 'budget_exhausted') return out
-    sent += 1
-    if (out.exchange.status >= 200 && out.exchange.status <= 299)
-      return { kind: 'paired', exchange: out.exchange }
-  }
+  for (const peer of peers)
+    for (const pathAndQuery of candidates) {
+      const out = await replayReadAsOwner({
+        runScope: input.runScope,
+        port,
+        origin: probe.origin,
+        owner: peer,
+        pathAndQuery,
+      })
+      if (out.kind === 'already_replayed') continue
+      if (out.kind === 'budget_exhausted') return out
+      sent += 1
+      if (out.exchange.status >= 200 && out.exchange.status <= 299)
+        return { kind: 'paired', exchange: out.exchange }
+    }
   return sent === 0 ? { kind: 'no_candidates' } : { kind: 'denied', sent }
 }
