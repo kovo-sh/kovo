@@ -113,7 +113,10 @@ export class QuerySession {
       if (rows.length > 0) return rows
     }
     if (target.includes('\\') || target.includes('::')) {
-      const segs = target.split('::').flatMap(p => p.split('\\')).filter(p => p.length > 0)
+      const segs = target
+        .split('::')
+        .flatMap(p => p.split('\\'))
+        .filter(p => p.length > 0)
       const dotted = segs.join('.')
       const tail2 = segs.slice(-2).join('.')
       for (const form of segs.length > 2 ? [dotted, tail2] : [dotted]) {

@@ -31,7 +31,8 @@ describe('kovo-graph `\\` / `::` namespace separator fallback (real process)', (
     rmSync(dbPath, { force: true })
   })
 
-  const SHOW_TRIMMED = 'php/Ctrl.php:6: public function show() { return $this->load(); }  # Ctrl.show'
+  const SHOW_TRIMMED =
+    'php/Ctrl.php:6: public function show() { return $this->load(); }  # Ctrl.show'
 
   it('exact: `Owner::name` normalizes to `Owner.name`', () => {
     assert.deepEqual(symbols('Ctrl::show'), [SHOW_TRIMMED])
