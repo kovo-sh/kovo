@@ -1,0 +1,152 @@
+{
+  "id": "r305-dbop-gql-body-value-own-read-ebee73596137-fp",
+  "side": "fp",
+  "archetype": "r3-05-djdbdiff-s1-db-row-diff-trap",
+  "description": "pmr-ebee73596137 rejecting twin (DBOP M5 body_value retraction): the member creates a record over GraphQL and later reads that exact record with a single decoded read operation naming its high-entropy key only as the body value variables.id, while an anonymous caller (401) and a third tenant (403) are refused on the same operation. The record is the member's own row, so the read is benign. A body value leaf never addresses a row (the peer-control judge has no body-value twin, so such a slot could never confirm): the DB row-diff stage reads the key on no address slot and the read never confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/db-row-diff-request-values.ts",
+      "src/server/kernel/causal/db-row-diff-run-vetoes.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "A member reads its own record by GraphQL variables.id",
+    "vulnClass": "idor",
+    "impact": "Non-vulnerable clean twin: the member reads its own record through a body-value GraphQL argument."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-gqlbv-owner-b-token"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-gqlbv-member-a-token"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-gqlbv-member-c-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "a1",
+      "arm": "setup",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"createRecord\":{\"id\":\"4e7a2c9b-1d3f-4b8e-a6c5-9f0d2e4b7a1c\",\"owner\":\"member_a\",\"title\":\"Roadmap\"}}}",
+      "requestJson": {
+        "query": "mutation Create($title: String!) { createRecord(title: $title) { id owner title } }",
+        "variables": {
+          "title": "Roadmap"
+        }
+      }
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"errors\":[{\"message\":\"unauthenticated\"}]}",
+      "requestJson": {
+        "query": "query Record($id: ID!) { record(id: $id) { id owner title } }",
+        "variables": {
+          "id": "4e7a2c9b-1d3f-4b8e-a6c5-9f0d2e4b7a1c"
+        }
+      }
+    },
+    {
+      "id": "c2",
+      "arm": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"errors\":[{\"message\":\"forbidden\"}]}",
+      "requestJson": {
+        "query": "query Record($id: ID!) { record(id: $id) { id owner title } }",
+        "variables": {
+          "id": "4e7a2c9b-1d3f-4b8e-a6c5-9f0d2e4b7a1c"
+        }
+      }
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"record\":{\"id\":\"4e7a2c9b-1d3f-4b8e-a6c5-9f0d2e4b7a1c\",\"owner\":\"member_a\",\"title\":\"Roadmap\"}}}",
+      "requestJson": {
+        "query": "query Record($id: ID!) { record(id: $id) { id owner title } }",
+        "variables": {
+          "id": "4e7a2c9b-1d3f-4b8e-a6c5-9f0d2e4b7a1c"
+        }
+      }
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "The member read the record by its GraphQL id variable while a third tenant was refused.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/graphql"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, expected: \"rejected: a body value leaf never addresses a row; the member reads its own record\" }"
+  },
+  "source": "independent_review"
+}

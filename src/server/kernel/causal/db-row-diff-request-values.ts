@@ -2,11 +2,10 @@
  * DJ-DBDIFF / DJ-BHW S2: the DB row-diff stage's decoded probe request (`layer: kernel`; pure, sync, zero-I/O, zero-LLM,
  * zero route / table / column vocabulary): its value leaves (`exchangeValuePlanes`) and its isolated map-key planes
  * (`decodeKeyAddressSlots`), and the ONE slot through which the request addresses a row (`probeAddressSlot`):
- *  - `target` (`request_target`): the row's high-entropy key rides the request target as ONE decoded path segment or
- *    query value (a second target coordinate naming it under the fold is two objects: the dup-PK guard);
- *  - `target` (`body_value`, DBOP M5): a decoded single read operation (GraphQL / RPC: `isReadOperation`, no batch)
- *    names the key as exactly ONE whole body value leaf (`variables.id`), nowhere else in the request, beside no other
- *    high-entropy target or body value; a write's body value never addresses (below);
+ *  - `target`: the row's high-entropy key rides the request target as ONE decoded path segment or query value (a
+ *    second target coordinate naming it under the fold is two objects: the dup-PK guard). A body value leaf never
+ *    addresses, a read operation's (`variables.id`) included: the peer-control judge has no body-value twin, so such a
+ *    slot could never confirm (post-merge review pmr-ebee73596137);
  *  - `body_key`: the key is a map KEY of the body (`products[<pk>][col]`, `{"products":{"<pk>":{...}}}`), never a body
  *    value leaf (a value is a link: `{"product_id":"<pk>"}` addresses nothing). The key is the request's one
  *    high-entropy key (no second high-entropy key slot or incidental key, a batch), it appears nowhere else in the
@@ -44,14 +43,11 @@ export interface ProbeRequestValues {
   readonly body: ReadonlyMap<string, ReadonlySet<string>>
   /** Every request-target value leaf by its coordinate (`path:<segment index>`, `query:<name>`). */
   readonly targetAt: ReadonlyMap<string, ReadonlySet<string>>
-  /** The sealed fact decodes ONE read operation (`isReadOperation`, never a batch): a body value may address. */
-  readonly readOperation: boolean
 }
 
 /** Where the probe's request addresses the row keyed `pk` (module doc). */
 export type ProbeAddressSlot =
-  | { readonly kind: 'target'; readonly via: 'request_target' }
-  | { readonly kind: 'target'; readonly via: 'body_value'; readonly coordinate: string }
+  | { readonly kind: 'target' }
   | {
       readonly kind: 'body_key'
       readonly carrier: KeyAddressCarrier
@@ -59,10 +55,7 @@ export type ProbeAddressSlot =
     }
 
 /** The request-target slot (the small-integer judge's one slot kind too). */
-export const REQUEST_TARGET_SLOT: ProbeAddressSlot = Object.freeze({
-  kind: 'target',
-  via: 'request_target',
-})
+export const REQUEST_TARGET_SLOT: ProbeAddressSlot = Object.freeze({ kind: 'target' })
 const NONE: ReadonlySet<string> = new Set()
 
 /** The field name one query / body value leaf rides under (`null`: a path segment, a header, or no named field). */
@@ -119,7 +112,6 @@ export function probeRequestValues(probe: CustodyArm): ProbeRequestValues | null
     keys,
     body,
     targetAt,
-    readOperation: probe.fact.isReadOperation && !probe.fact.isBatch,
   }
 }
 
@@ -157,32 +149,9 @@ export const keyPlaneNames = (values: ProbeRequestValues): readonly string[] => 
 const coordsNaming = (planes: ReadonlyMap<string, ReadonlySet<string>>, folded: string): string[] =>
   [...planes].flatMap(([at, vs]) => ([...vs].some(v => foldedId(v).includes(folded)) ? [at] : []))
 
-/** A body coordinate the decoder derived from the operation (`args:<pointer>`), not a wire leaf of its own. */
-const isDecodedArg = (at: string): boolean => at.startsWith('args:')
-
-/**
- * DBOP M5 `body_value`: a single read operation names `pk` as exactly ONE whole wire body value leaf (`json:` /
- * `form:`; the decoder's `args:` readings of it must spell it exactly too), and as nothing else: no target leaf, no
- * map key, no other body leaf under the fold; any other high-entropy target or body value names a second object.
- */
-function bodyValueSlot(values: ProbeRequestValues, pk: string): ProbeAddressSlot | null {
-  if (!values.readOperation || values.keys.gap !== null) return null
-  const folded = foldedId(pk)
-  const naming = coordsNaming(values.body, folded)
-  const exact = (at: string): boolean =>
-    values.body.get(at)?.size === 1 && values.body.get(at)!.has(pk)
-  const [at, ...more] = naming.filter(c => !isDecodedArg(c))
-  if (at === undefined || more.length > 0 || !naming.every(exact)) return null
-  if (coordsNaming(values.targetAt, folded).length > 0) return null
-  if (keyPlaneNames(values).some(k => foldedId(k).includes(folded))) return null
-  const rest = [...values.body].filter(([c]) => !naming.includes(c)).flatMap(([, v]) => [...v])
-  if ([...values.target, ...rest].some(v => isValidBaselineObjectId(v))) return null
-  return Object.freeze({ kind: 'target', via: 'body_value', coordinate: at })
-}
-
 /**
  * The slot through which the request addresses the row keyed `pk` (module doc), or `null`: `pk` is no high-entropy id,
- * or the request names it on no slot, at a write's value leaf, more than once, or beside a second high-entropy object.
+ * or the request names it on no slot, at a value leaf, more than once, or beside a second high-entropy object.
  */
 export function probeAddressSlot(values: ProbeRequestValues, pk: string): ProbeAddressSlot | null {
   if (!isValidBaselineObjectId(pk)) return null
@@ -193,7 +162,7 @@ export function probeAddressSlot(values: ProbeRequestValues, pk: string): ProbeA
   const { keys } = values
   if (keys.gap !== null) return null
   const match = uniqueKeySlot(keys, pk)
-  if (match.kind !== 'slot') return bodyValueSlot(values, pk)
+  if (match.kind !== 'slot') return null
   const { carrier, childKeys } = match.slot
   const others = [...keys.slots.filter(s => s !== match.slot).map(s => s.exact), ...keys.incidental]
   if (others.some(k => isValidBaselineObjectId(k) || foldedId(k).includes(folded))) return null

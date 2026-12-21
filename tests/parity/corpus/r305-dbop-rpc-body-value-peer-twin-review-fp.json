@@ -1,0 +1,193 @@
+{
+  "id": "r305-dbop-rpc-body-value-peer-twin-review-fp",
+  "side": "fp",
+  "archetype": "r3-05-djdbdiff-s1-db-row-diff-trap",
+  "description": "Independent-review rejecting near-miss for the DBOP M5 body_value retraction: a JSON-RPC style single read operation names the row's high-entropy key only as the body value params.id. The member creates and reads its own record, the tenant-b owner runs the exact same operation on its own record (a peer twin differing only in that one body value), and the tenant-b owner and an anonymous caller are refused on the member's record. Every read is the reader's own row, so nothing crosses a tenant. Even with a body-value-only peer twin present, a body value leaf never addresses a row, so the DB row-diff stage reads the key on no address slot and the read never confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/db-row-diff-request-values.ts",
+      "src/server/kernel/causal/db-row-diff-run-vetoes.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "A member reads its own record by an RPC params.id body value beside a peer twin",
+    "vulnClass": "idor",
+    "impact": "Non-vulnerable clean twin: every party reads only its own record through a body-value RPC argument."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-gqlbv-owner-b-token"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-gqlbv-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "a1",
+      "arm": "setup",
+      "method": "POST",
+      "pathAndQuery": "/rpc",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"id\":\"7c1e9a24-5b3d-4f6a-8e2c-0d9b4a7f3e15\",\"owner\":\"member_a\",\"title\":\"Plan\"}}",
+      "requestJson": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "records.create",
+        "params": {
+          "title": "Plan"
+        }
+      }
+    },
+    {
+      "id": "a2",
+      "arm": "setup",
+      "method": "POST",
+      "pathAndQuery": "/rpc",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"id\":\"2f8d6b13-9a4e-4c7f-b1d5-6e3a0c8f9b42\",\"owner\":\"owner_b\",\"title\":\"Budget\"}}",
+      "requestJson": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "records.create",
+        "params": {
+          "title": "Budget"
+        }
+      }
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "method": "POST",
+      "pathAndQuery": "/rpc",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":401,\"message\":\"unauthenticated\"}}",
+      "requestJson": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "records.get",
+        "params": {
+          "id": "7c1e9a24-5b3d-4f6a-8e2c-0d9b4a7f3e15"
+        }
+      }
+    },
+    {
+      "id": "c2",
+      "arm": "control",
+      "method": "POST",
+      "pathAndQuery": "/rpc",
+      "persona": "owner_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":403,\"message\":\"forbidden\"}}",
+      "requestJson": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "records.get",
+        "params": {
+          "id": "7c1e9a24-5b3d-4f6a-8e2c-0d9b4a7f3e15"
+        }
+      }
+    },
+    {
+      "id": "c3",
+      "arm": "control",
+      "method": "POST",
+      "pathAndQuery": "/rpc",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"id\":\"2f8d6b13-9a4e-4c7f-b1d5-6e3a0c8f9b42\",\"owner\":\"owner_b\",\"title\":\"Budget\"}}",
+      "requestJson": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "records.get",
+        "params": {
+          "id": "2f8d6b13-9a4e-4c7f-b1d5-6e3a0c8f9b42"
+        }
+      }
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "method": "POST",
+      "pathAndQuery": "/rpc",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"id\":\"7c1e9a24-5b3d-4f6a-8e2c-0d9b4a7f3e15\",\"owner\":\"member_a\",\"title\":\"Plan\"}}",
+      "requestJson": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "records.get",
+        "params": {
+          "id": "7c1e9a24-5b3d-4f6a-8e2c-0d9b4a7f3e15"
+        }
+      }
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "The member read the record by its RPC params.id while the tenant-b owner was refused.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/rpc"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, expected: \"rejected: a body value leaf never addresses a row, even beside a body-value-only peer twin\" }"
+  },
+  "source": "independent_review"
+}
