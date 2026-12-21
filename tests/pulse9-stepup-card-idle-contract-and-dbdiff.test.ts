@@ -341,7 +341,12 @@ describe('PULSE9 command-envelope write: the legacy canary miss falls through to
   it('names exactly the two response-body misses', () => {
     for (const code of ['probe_not_ok_or_empty_data', 'canary_absent_from_probe_data'])
       assert.equal(isCommandEnvelopeWriteMiss(code), true, code)
-    for (const code of ['mutation_canary_not_in_bound_object', 'probe_not_ok_canary_present', null, undefined])
+    for (const code of [
+      'mutation_canary_not_in_bound_object',
+      'probe_not_ok_canary_present',
+      null,
+      undefined,
+    ])
       assert.equal(isCommandEnvelopeWriteMiss(code), false, String(code))
   })
 
