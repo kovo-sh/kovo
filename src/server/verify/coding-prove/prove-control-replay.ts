@@ -10,7 +10,10 @@
  */
 import type { HostCookieSlotSwap } from '../../boundary/transport/broker-types.ts'
 import { roundReadbackJarSessionKey } from '../../broker-session-isolation.ts'
-import type { RuntimeCsrfMode } from '../../core/ports/kovo-scan-runtime.ts'
+import type {
+  RuntimeCsrfMode,
+  RuntimeHostCookieCustody,
+} from '../../core/ports/kovo-scan-runtime.ts'
 import { assertNever } from '../../run-status.ts'
 import {
   resolveBooleanPairArms,
@@ -209,18 +212,37 @@ export async function replayExchangeWithHostCookieSwap(
     core.onCounter?.('coding_prove.control_replay.cookie_swap_refused.source_unrecorded')
     return { kind: 'refused', refusal: 'source_unrecorded' }
   }
-  const req = replayRequestOf(src, [])
-  const prepared = await prepareExchange(core, state, src.actorPersona, req, false)
-  const exchange = await dispatchPreparedExchange(core, state, {
-    ...prepared,
+  const exchange = await dispatchOnHostJar(core, state, src.actorPersona, replayRequestOf(src, []), {
     sessionKey: roundReadbackJarSessionKey(state.session),
-    cookieSlotSwap: {
-      kind: 'host_swap',
-      swap: { name: swap.name, value: swap.value, frozenForkFromSession: frozenForkFromJarId },
-    },
+    cookieCustody: { kind: 'slot_swap', swap, frozenForkFromJarId },
   })
   core.onCounter?.('coding_prove.control_replay.cookie_swap_dispatched')
   return { kind: 'replayed', exchange }
+}
+
+/** The host jar a host-choreographed hop rides and its raw `Cookie` custody (`none`: the scrubbed plane only). */
+export interface HostJarHop {
+  readonly sessionKey: string
+  readonly cookieCustody: { readonly kind: 'none' } | RuntimeHostCookieCustody
+}
+
+/**
+ * Send `req` as `persona` on a host-chosen round jar session with its host cookie custody (the host's own choreography,
+ * e.g. the anti-abuse form-login drive; never a script hop): prepared like any round hop, then re-pinned to `hop`.
+ */
+export async function dispatchOnHostJar(
+  core: ProveHostCore,
+  state: RoundState,
+  persona: string,
+  req: ProveHttpRequest,
+  hop: HostJarHop,
+): Promise<RecordedRoundExchange> {
+  const prepared = await prepareExchange(core, state, persona, req, false)
+  return dispatchPreparedExchange(core, state, {
+    ...prepared,
+    sessionKey: hop.sessionKey,
+    hostCookieCustody: hop.cookieCustody,
+  })
 }
 
 /** The one binding every arm rides, fixed before any send: all sources attested and identical, else refused. */

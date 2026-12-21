@@ -65,18 +65,31 @@ export interface RuntimeHttpRequest {
    */
   readonly roundMints?: readonly string[]
   /**
-   * DJ-AFL S2.5 host-only (set by the prove host's own control replay, never by a script): send one jar cookie of the
-   * hop with a host-minted stand-in value in its own `Cookie` slot, on a `frozen_jar` fork of `frozenForkFromSession`.
+   * DJ-AFL S2.5 / S3b host-only (set by the prove host's own anti-abuse readback bracket, never by a script; the seam
+   * forwards it on prove hops only): raw outbound `Cookie` custody into the fact log, optionally with one jar cookie
+   * sent as a host-minted stand-in on a `frozen_jar` fork of a round session's jar.
    */
-  readonly hostCookieSlotSwap?: RuntimeHostCookieSlotSwap
+  readonly hostCookieCustody?: RuntimeHostCookieCustody
 }
 
-/** DJ-AFL S2.5: one host cookie slot swap and the round session key whose jar its frozen fork clones. */
+/** DJ-AFL S2.5: one jar cookie's host-minted stand-in value, sent in that cookie's own `Cookie` pair slot. */
 export interface RuntimeHostCookieSlotSwap {
   readonly name: string
   readonly value: string
-  readonly frozenForkFromSession: string
 }
+
+/**
+ * DJ-AFL S3b host cookie custody of one prove hop: `raw_cookie` records the hop's raw outbound `Cookie` on its fact;
+ * `slot_swap` does too, and sends `swap` in place of that jar cookie on a frozen fork of the `frozenForkFromJarId`
+ * round session key's jar (the hop's own session is the round's frozen readback jar).
+ */
+export type RuntimeHostCookieCustody =
+  | { readonly kind: 'raw_cookie' }
+  | {
+      readonly kind: 'slot_swap'
+      readonly swap: RuntimeHostCookieSlotSwap
+      readonly frozenForkFromJarId: string
+    }
 
 /**
  * C93 M1: the host-stamped (never script-supplied) caller of a send / round: the run session itself, or one coding-swarm

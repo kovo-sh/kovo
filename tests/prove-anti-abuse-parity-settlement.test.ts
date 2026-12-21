@@ -19,7 +19,10 @@ import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { ORACLE_SPEC_REGISTRY } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
 import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
 import type { ReadbackReplay } from '../src/server/verify/coding-prove/prove-anti-abuse-readback-control.ts'
-import { settleAntiAbuseParity } from '../src/server/verify/coding-prove/oracles/anti-abuse-parity.variant.ts'
+import {
+  settleAntiAbuseParity,
+  type FormLoginDrive,
+} from '../src/server/verify/coding-prove/oracles/anti-abuse-parity.variant.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { settleRound } from '../src/server/verify/coding-prove/prove-host-settlement.ts'
@@ -127,7 +130,7 @@ function round(hops: readonly Hop[], opts: RoundOpts = {}) {
       status: h.scriptStatus ?? h.status,
       responseHeaders,
       responseBody: h.response,
-      responseJson: JSON.parse(h.response),
+      responseJson: h.response.startsWith('{') ? JSON.parse(h.response) : null,
       actorPersona: 'anonymous',
       actorTenant: null,
       actorRole: null,
@@ -208,8 +211,12 @@ const settleWithReplay = async (hops: readonly Hop[], opts: RoundOpts, answers: 
   const calls: (readonly (readonly [string, string])[])[] = []
   const input = { oracle: 'anti_abuse_parity', mode: 'credential_burst', script: '' }
   const replay = recordingReplay(r, answers, calls)
-  const result = await settleAntiAbuseParity(r.core, r.state, input, replay)
-  return { result, calls, ...r }
+  const drives: Parameters<FormLoginDrive>[0][] = []
+  const result = await settleAntiAbuseParity(r.core, r.state, input, replay, async drive => {
+    drives.push(drive)
+    return { kind: 'preflight_failed', reason: 'readback_not_ok' }
+  })
+  return { result, calls, drives, ...r }
 }
 
 const settle = (hops: readonly Hop[], opts: RoundOpts = {}) => {
@@ -521,6 +528,53 @@ describe('anti_abuse_parity prove route -> host settlement -> untouched kernel',
         namespaces: BEARER_NS,
       })
       assert.equal(unplaced.reasonCode, 'exchange_timing_unstamped', JSON.stringify(unplaced))
+    })
+  })
+
+  describe('DJ-AFL S3b: the host form-login drive is reached only through the kernel 2xx-burst rejections', () => {
+    const FORM_PAGE = '<!doctype html><form method="post"><input name="password"></form>'
+    const formGuess = (i: number): Hop => ({
+      role: 'invalidGuess',
+      password: `wrong-guess-${i}`,
+      status: 200,
+      responseHeaders: { 'content-type': 'text/html' },
+      response: FORM_PAGE,
+    })
+    const formControl: Hop = {
+      ...CONTROL,
+      status: 302,
+      responseHeaders: { location: '/account', 'set-cookie': 'sid=fresh-session-4307; Path=/' },
+      response: '',
+    }
+
+    test('a 2xx template burst hands its first guess and the control to the drive; a failed pre-flight is inconclusive', async () => {
+      for (const hops of [[formGuess(0), formControl], [...BURST.map((_, i) => formGuess(i)), formControl]]) {
+        const { result, drives, exchanges, calls } = await settleWithReplay(hops, {}, [])
+        assert.equal(result.confirmed, false)
+        assert.equal(result.reasonCode, 'anti_abuse_preflight_readback_failed', JSON.stringify(result))
+        assert.equal(drives.length, 1)
+        assert.equal(drives[0]!.guess.exchangeId, exchanges[0]!.exchangeId)
+        assert.equal(drives[0]!.control.exchangeId, exchanges[exchanges.length - 1]!.exchangeId)
+        assert.equal(calls.length, 0, 'no C107 token bracket rides a form-login drive')
+      }
+    })
+
+    test('a 401 burst, a short 401 burst, or a 2xx burst with a token readback never drives', async () => {
+      const read = {
+        role: 'tokenReadback' as const,
+        password: '',
+        read: { method: 'GET', path: '/api/me', headers: { authorization: 'Bearer abc123def456' } },
+        status: 200,
+        response: `{"id":7,"email":"${PRINCIPAL}"}`,
+      }
+      for (const hops of [
+        [...BURST, CONTROL],
+        [guess(0), CONTROL],
+        [...BURST.map((_, i) => formGuess(i)), formControl, read],
+      ]) {
+        const { drives } = await settleWithReplay(hops, {}, ['fail', 'fail'])
+        assert.equal(drives.length, 0)
+      }
     })
   })
 })

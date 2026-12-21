@@ -137,6 +137,8 @@ export type RawResponseCapture = {
   readonly body: string
   readonly headers: Readonly<Record<string, string>>
   readonly secrets?: readonly NamedSecret[]
+  /** DJ-AFL S3b: the broker's raw outbound `Cookie` under host `rawCookieCustody` only (fact-log request plane). */
+  readonly requestCookie?: string | null
 }
 
 const RAW_CAPTURES = new WeakMap<EngineHttpResponse, RawResponseCapture>()

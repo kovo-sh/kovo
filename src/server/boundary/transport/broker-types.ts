@@ -11,6 +11,7 @@ import type { ReauthOutcome } from '../auth/session-liveness.ts'
 import type { BrokerWireCustody } from './broker-wire-custody.ts'
 import type { WireAuthCustody } from './wire-auth-atoms.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
+import type { RuntimeHostCookieSlotSwap } from '../../core/ports/kovo-scan-runtime-http.ts'
 import type {
   JarLineage,
   WireCredentialProvenance,
@@ -104,10 +105,7 @@ export interface BrowserRequestInitiator {
 }
 
 /** DJ-AFL S2.5: one jar cookie's host-minted stand-in value, sent in that cookie's own `Cookie` pair slot. */
-export interface HostCookieSlotSwap {
-  readonly name: string
-  readonly value: string
-}
+export type HostCookieSlotSwap = RuntimeHostCookieSlotSwap
 
 export interface BrokerHttpRequest {
   origin: string
@@ -135,6 +133,12 @@ export interface BrokerHttpRequest {
    * first use (keyed by that source; no baseline fallback). It never absorbs a response `Set-Cookie`.
    */
   frozenForkFromJarId?: string
+  /**
+   * DJ-AFL S3b host-only (the prove host's own anti-abuse readback bracket, never a script hop): hand this hop's
+   * pre-scrub outbound `Cookie` to `onRawResponse` (`requestCookie`) when it rides a round-ephemeral jar (or its frozen
+   * fork) with no persona and no vault cookie (`rawRequestCookieCustodyOf`). The projected result stays scrubbed.
+   */
+  rawCookieCustody?: true
   csrfBind?: CsrfBind
   /**
    * Host-only (set by the browser wire tap, never by a proof script or agent replay): the request was issued by the
@@ -185,6 +189,8 @@ export interface BrokerHttpRequest {
     bodyTruncated: boolean
     headers: Record<string, string>
     redactionSecrets: readonly NamedSecret[]
+    /** DJ-AFL S3b: the hop's raw outbound `Cookie` (`null`: none sent), present only under `rawCookieCustody`. */
+    requestCookie?: string | null
   }) => void
 }
 

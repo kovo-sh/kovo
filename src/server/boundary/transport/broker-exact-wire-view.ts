@@ -9,11 +9,35 @@
  */
 import { cookieHeaderPairs, createSecretNeedleBuilder } from '../custody/vault-secret-needles.ts'
 import { redactExactValues, type NamedSecret } from '../../redact.ts'
+import { sessionScopeOf } from '../../core/auth/principal-binding.ts'
+import { headerCI, type HeaderBag } from '../../core/http/header-read.ts'
 import type { Grant } from './broker.ts'
+import { isRoundEphemeralJarSessionKey } from './broker-jar-csrf-preflight.ts'
 import type { BrokerHttpRequest } from './broker-types.ts'
 
 /** The broker's host-only, in-process pre-redaction capture of one exchange (`BrokerHttpRequest.onRawResponse`). */
 export type BrokerRawCapture = Parameters<NonNullable<BrokerHttpRequest['onRawResponse']>>[0]
+
+/**
+ * DJ-AFL S3b scoped raw `Cookie` custody: the hop's pre-scrub outbound `Cookie` (`null`: none sent) for the host's
+ * `rawCookieCustody` hop, else `undefined` (never captured). Zero vault exposure: no persona header plane, no vault
+ * cookie, and the hop rides a host round-ephemeral jar or a frozen fork of one (only round-minted cookies).
+ */
+export function rawRequestCookieCustodyOf(input: {
+  readonly req: Pick<BrokerHttpRequest, 'rawCookieCustody' | 'session' | 'frozenForkFromJarId'>
+  readonly includePersona: boolean
+  readonly vaultCookieNames: readonly string[]
+  readonly outboundHeaders: HeaderBag
+}): string | null | undefined {
+  const { req } = input
+  const frozenFork =
+    sessionScopeOf(req.session)?.kind === 'frozen_jar' &&
+    isRoundEphemeralJarSessionKey(req.frozenForkFromJarId)
+  const roundJar = isRoundEphemeralJarSessionKey(req.session) || frozenFork
+  if (req.rawCookieCustody !== true || input.includePersona || !roundJar) return undefined
+  if (input.vaultCookieNames.length > 0) return undefined
+  return headerCI(input.outboundHeaders, 'cookie') || null
+}
 
 /**
  * Exact needles of one agent view: the run's static secrets, the grant's current persona credentials, and any persona
