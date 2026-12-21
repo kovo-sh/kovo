@@ -86,6 +86,7 @@
     "src/server/kernel/causal/effects/private-read-custody.ts",
     "src/server/kernel/causal/effects/read-disclosure-effect.ts",
     "src/server/kernel/causal/effects/retained-read-effect.ts",
+    "src/server/kernel/causal/effects/tenancy-canary-effect.ts",
     "src/server/kernel/causal/entity-binding.ts",
     "src/server/kernel/causal/entity-request-custody.ts",
     "src/server/kernel/causal/entity-slot-codec.ts",
@@ -1843,6 +1844,14 @@
     },
     {
       "file": "src/server/kernel/causal/effects/retained-read-effect.ts",
+      "reasons": [
+        "kernel_directory"
+      ],
+      "matchedExports": [],
+      "reachableFrom": []
+    },
+    {
+      "file": "src/server/kernel/causal/effects/tenancy-canary-effect.ts",
       "reasons": [
         "kernel_directory"
       ],
