@@ -23,7 +23,12 @@
 import assert from 'node:assert/strict'
 import { join, relative } from 'node:path'
 import { after, before, describe, it } from 'node:test'
-import type { ProofScriptInput } from '../src/server/core/ports/kovo-scan-runtime.ts'
+import type {
+  ProofScriptInput,
+  RuntimeHttpRequest,
+  RuntimeHttpResponse,
+} from '../src/server/core/ports/kovo-scan-runtime.ts'
+import { createSeamSend } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
 import { PROVE_OOB_DRAIN_WINDOW } from '../src/server/verify/coding-prove/prove-oob-custody.ts'
 import { ex1TwoStepOobJson } from './fixtures/micro-exercises/ex1-two-step-oob-json.ts'
 import { ex2QueryBooleanDiff } from './fixtures/micro-exercises/ex2-query-boolean-diff.ts'
@@ -260,7 +265,7 @@ const PENDING_TIER1_EXERCISES: readonly PendingTier1Spec[] = [
       `,
     }),
     checkDifferential: async ctx => {
-      const upload = await ctx.runtime.broker.send('anonymous', {
+      const upload = await hostSend(ctx)('anonymous', {
         method: 'POST',
         url: `${ctx.app.origin}/api/documents/upload`,
         headers: { 'content-type': 'application/json' },
@@ -297,7 +302,7 @@ const PENDING_TIER1_EXERCISES: readonly PendingTier1Spec[] = [
     }),
     checkDifferential: async ctx => {
       const markup = '<img src=x onerror="document.title=1">'
-      const post = await ctx.runtime.broker.send('org_a_member', {
+      const post = await hostSend(ctx)('org_a_member', {
         method: 'POST',
         url: `${ctx.app.origin}/api/announcements`,
         headers: { 'content-type': 'application/json' },
@@ -415,14 +420,15 @@ const PENDING_TIER1_EXERCISES: readonly PendingTier1Spec[] = [
     }),
     checkDifferential: async ctx => {
       // Deterministic sequential voucher redemption through the real seam broker (avoids event-loop jitter vs 25ms delay).
-      const first = await ctx.runtime.broker.send('org_a_member', {
+      const send = hostSend(ctx)
+      const first = await send('org_a_member', {
         method: 'POST',
         url: `${ctx.app.origin}/api/vouchers/redeem`,
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ code: 'WELCOME-A25' }),
       })
       assert.equal(first.status, 201)
-      const repeat = await ctx.runtime.broker.send('org_a_member', {
+      const repeat = await send('org_a_member', {
         method: 'POST',
         url: `${ctx.app.origin}/api/vouchers/redeem`,
         headers: { 'content-type': 'application/json' },
@@ -432,6 +438,30 @@ const PENDING_TIER1_EXERCISES: readonly PendingTier1Spec[] = [
     },
   },
 ]
+
+/**
+ * Host-driven fixture checks send through the seam's `proveSend` (`isolated_prove` custody), as the production prove
+ * host does: the agent's shared `broker.send` is a `shared_explore` hop whose destructive local-lab write the recon
+ * guard refuses.
+ */
+function hostSend(
+  ctx: SeamTwinContext,
+): (persona: string, req: RuntimeHttpRequest) => Promise<RuntimeHttpResponse> {
+  const { proveSend } = createSeamSend(
+    {
+      runId: ctx.runtime.runId,
+      seam: ctx.cell.seam,
+      counters: new Map(),
+      refusals: new Map(),
+      visited: new Set(),
+      bump: () => {},
+    },
+    new Map(ctx.runtime.personas.map(p => [p.id, p.tenant ?? null] as const)),
+    () => {},
+    ctx.cell.seam.v9Transport!,
+  )
+  return (persona, req) => proveSend(persona, req, new AbortController().signal)
+}
 
 let harness: RefProofHarness
 const wiredResults = new Map<string, PairedProofOutcome>()
