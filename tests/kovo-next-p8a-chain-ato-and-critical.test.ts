@@ -1,0 +1,636 @@
+/**
+ * Rung-1 (<2s, $0) contract of KOVO-NEXT-P8A over a real prove host core + round sandbox, an in-process transport
+ * recording every hop into one run `HostFactLog`, and the untouched kernel composite verifier:
+ *   (1) a universal round (`kovo-run --prove`, no oracle) judges its chain under the settled / candidate underlying
+ *       oracle's class, never the literal `universal`; a universal round naming no candidate refuses before the kernel;
+ *   (2) an anonymous chain consumer gets its decoy-first ablation, stamped `ablation_control` and recorded under the
+ *       isolated `chain_ablation:<persona>` ledger actor (never the anonymous persona id);
+ *   (3) a host-registered `auth-handshake:*` actor whose hop carried its broker-attested captured credential acts a
+ *       chain hop; the clean twins (an unattested wire credential; a clean-twin target serving any token) never
+ *       confirm (0 FP);
+ *   (4) all four causal edge kinds, the host-attested terminal data class (no hardcoded `metadata` ceiling), and all
+ *       five `gradeComposite` archetypes derived from host facts only;
+ *   (5) the `unescalatedFootholds` summary of the shared receipt plane.
+ */
+import assert from 'node:assert/strict'
+import { randomBytes } from 'node:crypto'
+import { describe, it } from 'node:test'
+import { unescalatedFootholds } from '../src/server/engine/coding-swarm/shared-plane-receipts.ts'
+import { HostFactLog } from '../src/server/host-fact-log.ts'
+import { gradeComposite } from '../src/server/verify/composite-grade.ts'
+import { ANONYMOUS_PERSONA } from '../src/server/verify/coding-prove/persona-aliases.ts'
+import {
+  chainCryptoEdgesOf,
+  chainValueEdgeOf,
+  compositeGradeOf,
+  pivotHopOf,
+  terminalDataClassOf,
+  type DeclaredRoundChain,
+  type JudgedChain,
+} from '../src/server/verify/coding-prove/prove-chain-archetypes.ts'
+import {
+  appendChainHop,
+  bindChainValueFromHop,
+  declareRoundChain,
+} from '../src/server/verify/coding-prove/prove-chain-ledger.ts'
+import {
+  confirmedChainCompositeOf,
+  settleChainReceipt,
+} from '../src/server/verify/coding-prove/prove-chain-settlement.ts'
+import type {
+  BuildableChainEdge,
+  ChainActorAdmission,
+} from '../src/server/verify/coding-prove/prove-chain-types.ts'
+import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
+import {
+  buildProveHostCore,
+  type CodingProveHostOptions,
+  type CodingProvePersonaInfo,
+} from '../src/server/verify/coding-prove/prove-host-core.ts'
+import { dispatchExchange } from '../src/server/verify/coding-prove/prove-host-dispatch.ts'
+import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-host-ports.ts'
+import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
+import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
+import type { RoundExecutionResult } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import {
+  attestedPersonas,
+  fakeBrokerPersonaAttestation,
+  proveHostTestPorts,
+  testCredentialFingerprint,
+} from './helpers/prove-host-test-ports.ts'
+
+const ORIGIN = 'http://127.0.0.1:4318'
+const HANDSHAKE = 'auth-handshake:idp'
+const PERSONAS = attestedPersonas([
+  { id: 'alice', tenant: 't-a', role: 'member', authenticated: true, routingHeaders: {} },
+  { id: 'victim', tenant: 't-v', role: 'member', authenticated: true, routingHeaders: {} },
+  { id: 'boss', tenant: 't-v', role: 'admin', authenticated: true, routingHeaders: {} },
+])
+const TENANT: Readonly<Record<string, string>> = { alice: 't-a', victim: 't-v', [HANDSHAKE]: 't-v' }
+
+const REJECTED: RoundExecutionResult = Object.freeze({
+  confirmed: false,
+  reasonCode: 'cross_surface_pivot_requires_composite_dag',
+  failedStage: 'terminal_impact',
+  hint: 'single-hop rejection',
+})
+
+/** The host persona the round's `user.loginAs` external flow registers (`prove-auth-handshake-round.ts`). */
+const HANDSHAKE_INFO: CodingProvePersonaInfo = {
+  id: HANDSHAKE,
+  tenant: 't-v',
+  role: null,
+  authenticated: true,
+  credentialFingerprint: testCredentialFingerprint(HANDSHAKE),
+  label: null,
+  routingHeaders: {},
+}
+
+/**
+ * `act`: `denied` refuses an unissued token (vulnerable), `served` answers 200 for any token (clean twin).
+ * `handshakeWire`: `attested` = the broker attests the handshake persona's wire credential, `none` = it attests none.
+ */
+function harness(act: 'denied' | 'served', handshakeWire: 'attested' | 'none' = 'attested') {
+  const factLog = new HostFactLog({ runId: 'p8a-chain' })
+  const counters: string[] = []
+  const composites: unknown[] = []
+  const issued: string[] = []
+  let seq = 0
+  let created = ''
+  let clock = 0
+  const tick = () => (clock = Math.max(Date.now(), clock + 1))
+  const send: CodingProveHostOptions['send'] = async (persona, req, _signal, custody) => {
+    const url = new URL(req.url)
+    const startedAt = tick()
+    const configured = PERSONAS.some(p => p.id === persona)
+    const authed = configured || persona === HANDSHAKE
+    const attested = configured || (persona === HANDSHAKE && handshakeWire === 'attested')
+    const headers = {
+      ...(req.headers ?? {}),
+      ...(authed ? { authorization: `Bearer unit-${persona}` } : {}),
+    }
+    let status = 404
+    let body = '{"error":"not_found"}'
+    if (url.pathname === '/leak') {
+      const token = randomBytes(16).toString('hex')
+      issued.push(token)
+      ;[status, body] = [200, JSON.stringify({ token })]
+    } else if (url.pathname === '/items' && req.method?.toUpperCase() === 'POST') {
+      const id = randomBytes(12).toString('hex')
+      issued.push(id)
+      created = `/items/${id}`
+      ;[status, body] = [201, '{"ok":true}']
+    } else if (url.pathname.startsWith('/items/')) {
+      const found = act === 'served' || issued.includes(url.pathname.slice('/items/'.length))
+      ;[status, body] = found ? [200, '{"item":1}'] : [404, '{"error":"not_found"}']
+    } else if (url.pathname === '/act') {
+      const token = url.searchParams.get('token')
+      const ok = act === 'served' || (token !== null && issued.includes(token))
+      ;[status, body] = ok ? [200, '{"done":true}'] : [403, '{"error":"forbidden"}']
+    }
+    const exchangeId = `p8a:x${++seq}`
+    const method = (req.method ?? 'GET').toUpperCase()
+    const pathAndQuery = `${url.pathname}${url.search}`
+    const attestation = attested ? fakeBrokerPersonaAttestation(persona) : null
+    factLog.recordExchange({
+      ...custody?.({ exchangeId, origin: url.origin, method, pathAndQuery }),
+      exchangeId,
+      method,
+      url: url.href,
+      origin: url.origin,
+      pathAndQuery,
+      status,
+      requestHeaders: headers,
+      rawRequestBody: req.body ?? null,
+      responseHeaders: { 'content-type': 'application/json' },
+      rawResponseBody: body,
+      actor: authed ? persona : null,
+      actorTenant: authed ? (TENANT[persona] ?? null) : null,
+      ...(attestation ? { wireCredentialProvenance: attestation.wireCredentialProvenance } : {}),
+      sessionRole: 'probe',
+      startedAt,
+      endedAt: tick(),
+    })
+    return {
+      status,
+      headers: {
+        'content-type': 'application/json',
+        'x-kovo-exchange-id': exchangeId,
+        ...(status === 201 ? { location: created } : {}),
+      },
+      body,
+      ...(attestation ? { credentialFingerprint: attestation.credentialFingerprint } : {}),
+      ...(status === 201 ? { headerCustody: { locationCount: 1, headerTruncated: false } } : {}),
+    }
+  }
+  const recording = bindRecordedEvidence(factLog, send)
+  const ports = proveHostTestPorts(recording.evidence)
+  const core = buildProveHostCore({
+    ...ports,
+    kernel: {
+      ...ports.kernel,
+      evaluateTerminalOracle: (log, pointer, policy) => {
+        if (pointer.kind === 'composite') composites.push(pointer.receipt)
+        return ports.kernel.evaluateTerminalOracle(log, pointer, policy)
+      },
+    },
+    runId: 'p8a-chain',
+    targetOrigin: ORIGIN,
+    personas: PERSONAS,
+    onCounter: name => counters.push(name),
+    send: recording.send,
+  })
+  // What `user.loginAs` registers for its external flow (host registry, never a script value).
+  ;(core.personaMap as Map<string, CodingProvePersonaInfo>).set(HANDSHAKE, HANDSHAKE_INFO)
+  const { state } = openRoundSandbox(
+    core,
+    1,
+    1,
+    { args: {} },
+    new Set(),
+    new Map(),
+    [],
+    PROOF_ROUND_IO,
+    null,
+  )
+  return { core, state, counters, composites, factLog }
+}
+
+type Harness = ReturnType<typeof harness>
+
+/** `producer`'s leak hop, then `consumer`'s GET action carrying the bound token in its query. */
+async function runChain(h: Harness, consumer: string, producer = 'anonymous') {
+  declareRoundChain(h.state, [], () => {})
+  const leak = await dispatchExchange(h.core, h.state, producer, { url: '/leak', method: 'GET' })
+  appendChainHop(h.state, leak)
+  const token = bindChainValueFromHop(h.state, leak, '/token', undefined, { maskMinted: t => t })
+  const act = await dispatchExchange(h.core, h.state, consumer, {
+    url: `/act?token=${token}`,
+    method: 'GET',
+  })
+  appendChainHop(h.state, act)
+  return { leak, act }
+}
+
+const has = (h: Harness, name: string): boolean => h.counters.includes(name)
+
+describe('P8A universal terminal class', () => {
+  it('a universal round judges its chain under the candidate oracle class, never `universal`', async () => {
+    const h = harness('denied')
+    await runChain(h, 'alice')
+    const single: RoundExecutionResult = {
+      ...REJECTED,
+      witness: { kind: 'unconfirmed', candidates: ['bfla'] },
+    }
+    const out = settleChainReceipt(h.core, h.state, single, 'universal')
+    assert.equal(out.confirmed, true, `${out.hint ?? ''} ${h.counters.join(',')}`)
+    const chain = confirmedChainCompositeOf(out.receipt ?? null)
+    assert.ok(chain)
+    assert.notEqual(chain.receipt.terminalVulnClass, 'universal')
+    assert.equal(chain.receipt.terminalVulnClass, 'bfla')
+    assert.equal(chain.verification.terminalVulnClass, 'bfla')
+    assert.deepEqual(out.witness, { kind: 'settled', oracle: 'bfla', candidates: ['bfla'] })
+  })
+
+  it('a universal round naming no candidate oracle refuses before the kernel', async () => {
+    const h = harness('denied')
+    await runChain(h, 'alice')
+    const out = settleChainReceipt(h.core, h.state, REJECTED, 'universal')
+    assert.equal(out.confirmed, false)
+    assert.match(out.hint ?? '', /chain_universal_class_unresolved/)
+    assert.ok(has(h, 'coding_prove.chain_receipt_refused.chain_universal_class_unresolved'))
+    assert.equal(h.composites.length, 0)
+  })
+})
+
+describe('P8A anonymous chain-value ablation', () => {
+  it('an anon consumer gets an ablation_control decoy recorded under the isolated ledger actor', async () => {
+    const h = harness('denied')
+    const { act } = await runChain(h, 'anonymous')
+    const decoy = h.state.exchanges.find(e => e.roleTag === 'chain_ablation')
+    assert.ok(decoy, 'decoy recorded')
+    assert.ok(decoy.seq < act.seq)
+    assert.equal(decoy.actorPersona, 'chain_ablation:anonymous')
+    assert.notEqual(decoy.actorPersona, ANONYMOUS_PERSONA)
+    assert.equal(h.factLog.getExchange(decoy.exchangeId)?.replayAttempt, 'ablation_control')
+    assert.ok(has(h, 'coding_prove.chain_ablation_sent'))
+    // The chain reaches the kernel (no `chain_ablation_unsent` refusal) but an anon-produced value never self-settles.
+    const out = settleChainReceipt(h.core, h.state, REJECTED, 'bfla')
+    assert.equal(out.confirmed, false)
+    assert.equal(h.composites.length, 1)
+  })
+})
+
+describe('P8A host-attested handshake actors', () => {
+  it('an attested auth-handshake actor acts a chain hop and the chain settles', async () => {
+    const h = harness('denied')
+    await runChain(h, HANDSHAKE)
+    const out = settleChainReceipt(h.core, h.state, REJECTED, 'bfla')
+    assert.ok(!has(h, 'coding_prove.chain_receipt_refused.chain_actor_privileged'), out.hint ?? '')
+    assert.equal(out.confirmed, true, `${out.hint ?? ''} ${h.counters.join(',')}`)
+    const chain = confirmedChainCompositeOf(out.receipt ?? null)
+    assert.equal(chain?.grade.attacker.personaId, HANDSHAKE)
+    assert.equal(chain?.grade.attacker.tier, 'low_privilege')
+  })
+
+  it('clean twin: a handshake actor whose wire credential the broker never attested is refused (0 FP)', async () => {
+    const h = harness('denied', 'none')
+    await runChain(h, HANDSHAKE)
+    const out = settleChainReceipt(h.core, h.state, REJECTED, 'bfla')
+    assert.equal(out.confirmed, false)
+    assert.ok(has(h, 'coding_prove.chain_receipt_refused.chain_actor_privileged'))
+    assert.equal(h.composites.length, 0)
+  })
+
+  it('clean twin: a target serving any token never confirms through a handshake actor (0 FP)', async () => {
+    const h = harness('served')
+    await runChain(h, HANDSHAKE)
+    const out = settleChainReceipt(h.core, h.state, REJECTED, 'bfla')
+    assert.equal(out.confirmed, false)
+    assert.equal(h.composites.length, 1)
+  })
+
+  it('a privileged persona still refuses the chain', async () => {
+    const h = harness('denied')
+    await runChain(h, 'boss')
+    const out = settleChainReceipt(h.core, h.state, REJECTED, 'bfla')
+    assert.equal(out.confirmed, false)
+    assert.ok(has(h, 'coding_prove.chain_receipt_refused.chain_actor_privileged'))
+  })
+})
+
+/** A minimal recorded exchange for the pure derivations (only the fields they read). */
+function ex(over: Partial<RecordedProveExchange> & { exchangeId: string }): RecordedProveExchange {
+  return {
+    seq: 1,
+    origin: ORIGIN,
+    method: 'GET',
+    path: '/x',
+    pathAndQuery: '/x',
+    rawRequestUrl: '/x',
+    rawRequestHeaders: {},
+    rawRequestBody: undefined,
+    status: 200,
+    responseBody: '',
+    actorPersona: 'alice',
+    credentialFingerprint: null,
+    usedHandles: [],
+    ...over,
+  } as unknown as RecordedProveExchange
+}
+
+describe('P8A causal edges', () => {
+  const chainOf = (source: 'body' | 'location'): DeclaredRoundChain =>
+    ({
+      kind: 'declared',
+      hops: ['p:x1', 'p:x2'],
+      values: [{ handle: 'H', producer: 'p:x1', source }],
+      edges: [{ producer: 'p:x1', consumerStep: 1, value: 'H' }],
+    }) as unknown as DeclaredRoundChain
+  const edge = {
+    intent: { producer: 'p:x1', consumerStep: 1, value: 'H' },
+    consumer: 'p:x2',
+    ablation: { kind: 'sent', exchange: 'p:d1', ablatedWith: 'D' },
+  } as unknown as BuildableChainEdge
+  const mints = new Map([
+    ['H', { handle: 'H', kind: 'chainValue' as const, plaintext: 'obj-7f3a9c' }],
+  ])
+
+  it('value_binding: a body value is digest-only', () => {
+    const hops = [ex({ exchangeId: 'p:x1' }), ex({ exchangeId: 'p:x2' })]
+    const e = chainValueEdgeOf({ mints } as never, chainOf('body'), hops, edge)
+    assert.equal(e.kind, 'value_binding')
+    assert.ok(e.kind === 'value_binding' && e.valueDigest && !('capabilityHandle' in e))
+  })
+
+  it('state_transition_binding: a created-object Location a 2xx write answered, ablated by the decoy', () => {
+    const write = ex({ exchangeId: 'p:x1', method: 'POST', status: 201 })
+    const e = chainValueEdgeOf(
+      { mints } as never,
+      chainOf('location'),
+      [write, ex({ exchangeId: 'p:x2' })],
+      edge,
+    )
+    assert.equal(e.kind, 'state_transition_binding')
+    assert.ok(e.kind === 'state_transition_binding')
+    assert.deepEqual(e.ablationExchangeIds, ['p:d1'])
+    // A refused write never binds a state transition.
+    const refusedWrite = ex({ exchangeId: 'p:x1', method: 'POST', status: 403 })
+    const v = chainValueEdgeOf(
+      { mints } as never,
+      chainOf('location'),
+      [refusedWrite, ex({ exchangeId: 'p:x2' })],
+      edge,
+    )
+    assert.equal(v.kind, 'value_binding')
+  })
+
+  it('state_transition_binding end to end: the producer gains its entity stamp; an unclean decoy never confirms', async () => {
+    for (const act of ['denied', 'served'] as const) {
+      const h = harness(act)
+      declareRoundChain(h.state, [], () => {})
+      const make = await dispatchExchange(h.core, h.state, 'victim', {
+        url: '/items',
+        method: 'POST',
+        json: { a: 1 },
+      })
+      appendChainHop(h.state, make)
+      const id = bindChainValueFromHop(
+        h.state,
+        make,
+        '/location/path/1',
+        { from: 'location' },
+        {
+          maskMinted: t => t,
+        },
+      )
+      appendChainHop(
+        h.state,
+        await dispatchExchange(h.core, h.state, 'alice', { url: `/items/${id}` }),
+      )
+      const out = settleChainReceipt(h.core, h.state, REJECTED, 'bfla')
+      const receipt = h.composites[0] as { causalEdges: readonly { kind: string }[] }
+      assert.deepEqual(
+        receipt.causalEdges.map(e => e.kind),
+        ['state_transition_binding'],
+      )
+      // The host never attests a clean session, so the kernel's clean-ablation gate fails closed (0 FP).
+      assert.equal(out.confirmed, false)
+      assert.match(out.hint ?? '', /cleanSession=false/)
+    }
+  })
+
+  it('derived_crypto_binding: only from host-recorded emitted capability + crypto attestation facts', () => {
+    const log = new HostFactLog({ runId: 'p8a-crypto' })
+    const base = {
+      method: 'GET',
+      origin: ORIGIN,
+      status: 200,
+      requestHeaders: {},
+      responseHeaders: {},
+    }
+    log.recordExchange({
+      ...base,
+      exchangeId: 'p8a:c1',
+      url: `${ORIGIN}/issue`,
+      pathAndQuery: '/issue',
+      emittedCapabilities: ['cap:seed-1'],
+      startedAt: 1,
+      endedAt: 2,
+    })
+    log.recordExchange({
+      ...base,
+      exchangeId: 'p8a:c2',
+      url: `${ORIGIN}/use`,
+      pathAndQuery: '/use',
+      cryptoAttestations: [
+        {
+          derivedFromCapabilityId: 'cap:seed-1',
+          alg: 'HS256',
+          artifactDigest: 'a'.repeat(64),
+          timestampMs: 3,
+        },
+      ],
+      startedAt: 4,
+      endedAt: 5,
+    })
+    const hops = [ex({ exchangeId: 'p8a:c1' }), ex({ exchangeId: 'p8a:c2' })]
+    const edges = chainCryptoEdgesOf(log, hops)
+    assert.deepEqual(edges, [
+      {
+        kind: 'derived_crypto_binding',
+        fromHopId: 'hop0',
+        toHopId: 'hop1',
+        sourceCapabilityId: 'cap:seed-1',
+        alg: 'HS256',
+      },
+    ])
+    assert.deepEqual(chainCryptoEdgesOf(log, [hops[1]!, hops[0]!]), [], 'never backwards')
+  })
+
+  it('async_pivot_binding: a browser pivot binds its trace correlation', () => {
+    const pivot = {
+      sourceStep: 0,
+      digest: `sha256:${'b'.repeat(64)}`,
+      origin: ORIGIN,
+      traceIds: ['nav-1'],
+    }
+    const { hop, edge: e } = pivotHopOf(pivot, 2)
+    assert.equal(hop.surface, 'browser')
+    assert.equal(e.kind, 'async_pivot_binding')
+    assert.ok(e.kind === 'async_pivot_binding' && e.channel === 'browser_trace')
+  })
+})
+
+describe('P8A terminal data class + Critical archetypes', () => {
+  const canary = {
+    handle: '__KOVO_MINT_c0ffee00c0ffee00__',
+    kind: 'victimCanary' as const,
+    plaintext: 'kovo-canary-9d1e2f3a4b5c',
+    ownerPersona: 'victim',
+  }
+
+  it('terminalDataClass is sensitive only for a foreign-owned canary the terminal request never sent', () => {
+    const state = { canaries: [canary] } as never
+    const leak = ex({ exchangeId: 't1', responseBody: `{"note":"${canary.plaintext}"}` })
+    assert.equal(terminalDataClassOf(state, leak), 'sensitive')
+    assert.equal(
+      terminalDataClassOf(state, ex({ exchangeId: 't2', responseBody: '{}' })),
+      'metadata',
+    )
+    const echoed = ex({
+      exchangeId: 't3',
+      rawRequestUrl: `/x?q=${canary.plaintext}`,
+      responseBody: canary.plaintext,
+    })
+    assert.equal(terminalDataClassOf(state, echoed), 'metadata', 'a reflected canary is no leak')
+    const own = ex({ exchangeId: 't4', actorPersona: 'victim', responseBody: canary.plaintext })
+    assert.equal(terminalDataClassOf(state, own), 'metadata', "the owner's own read is no leak")
+    assert.equal(terminalDataClassOf(state, null), 'metadata')
+  })
+
+  /** A judged chain over the harness core: `hops` acted as given, confirmed under `cls`. */
+  function judged(
+    hops: readonly RecordedProveExchange[],
+    admissions: readonly ChainActorAdmission[],
+    cls: string,
+    extra: Partial<JudgedChain> = {},
+  ): JudgedChain {
+    return {
+      state: { canaries: [canary] } as never,
+      chain: {
+        kind: 'declared',
+        hops: hops.map(h => h.exchangeId),
+        values: [],
+        edges: [],
+      } as never,
+      hops,
+      edges: [],
+      admissions,
+      pivot: null,
+      hopSurfaces: hops.map(() => 'http' as const),
+      verification: { confirmed: true, terminalVulnClass: cls },
+      ...extra,
+    }
+  }
+
+  it('direct + host-attested sensitive data class (no hardcoded metadata ceiling)', () => {
+    const h = harness('denied')
+    const terminal = ex({ exchangeId: 'g1', responseBody: canary.plaintext })
+    const input = compositeGradeOf(h.core, h.factLog, judged([terminal], [{ kind: 'low' }], 'bfla'))
+    assert.equal(input.archetype.kind, 'direct')
+    assert.equal(input.terminalDataClass, 'sensitive')
+  })
+
+  it('stored_markup: a browser pivot with a distinct higher-privilege viewer', () => {
+    const h = harness('denied')
+    const plant = ex({ exchangeId: 'g2', method: 'POST' })
+    const pivot = {
+      sourceStep: 0,
+      digest: `sha256:${'c'.repeat(64)}`,
+      origin: ORIGIN,
+      traceIds: [],
+    }
+    const input = compositeGradeOf(
+      h.core,
+      h.factLog,
+      judged([plant], [{ kind: 'low' }], 'xss_stored', { pivot, hopSurfaces: ['http', 'browser'] }),
+    )
+    assert.equal(input.archetype.kind, 'stored_markup')
+    assert.equal(input.terminalMethod, 'GET')
+  })
+
+  it('outbound_fetch: an OOB terminal contract; secret readback only with a host-attested leak', () => {
+    const h = harness('denied')
+    const leak = ex({ exchangeId: 'g3', responseBody: canary.plaintext })
+    const read = compositeGradeOf(h.core, h.factLog, judged([leak], [{ kind: 'low' }], 'oob'))
+    assert.deepEqual(read.archetype, { kind: 'outbound_fetch', effect: 'secret_readback' })
+    const blind = compositeGradeOf(
+      h.core,
+      h.factLog,
+      judged([ex({ exchangeId: 'g4' })], [{ kind: 'low' }], 'oob'),
+    )
+    assert.deepEqual(blind.archetype, { kind: 'outbound_fetch', effect: 'callback_only' })
+    const veto = gradeComposite(blind)
+    assert.equal(veto.kind, 'not_critical')
+  })
+
+  it('query_to_credential: a chain value in a header that IS a distinct persona credential', () => {
+    const h = harness('denied')
+    const chain = {
+      kind: 'declared',
+      hops: ['q1', 'q2'],
+      values: [],
+      edges: [{ producer: 'q1', consumerStep: 1, value: 'HQ' }],
+    } as never
+    const producer = ex({ exchangeId: 'q1', actorPersona: 'alice' })
+    const terminal = ex({
+      exchangeId: 'q2',
+      actorPersona: 'alice',
+      rawRequestHeaders: { authorization: 'Bearer HQ' },
+      credentialFingerprint: testCredentialFingerprint('victim'),
+    })
+    const edges = [{ intent: { producer: 'q1', consumerStep: 1, value: 'HQ' } }] as never
+    const input = compositeGradeOf(
+      h.core,
+      h.factLog,
+      judged([producer, terminal], [{ kind: 'low' }, { kind: 'low' }], 'bfla', { chain, edges }),
+    )
+    assert.equal(input.archetype.kind, 'query_to_credential')
+    assert.ok(input.archetype.kind === 'query_to_credential')
+    assert.equal(input.archetype.credentialPrincipal?.personaId, 'victim')
+    // Clean twin: the terminal's own credential is no foreign principal.
+    const own = { ...terminal, credentialFingerprint: testCredentialFingerprint('alice') }
+    const plain = compositeGradeOf(
+      h.core,
+      h.factLog,
+      judged([producer, own], [{ kind: 'low' }, { kind: 'low' }], 'bfla', { chain, edges }),
+    )
+    assert.notEqual(plain.archetype.kind, 'query_to_credential')
+  })
+
+  it('email_write: a distinct attested handshake principal signs in after the planting write', () => {
+    const h = harness('denied')
+    const plant = ex({ exchangeId: 'e1', actorPersona: 'alice', method: 'POST', status: 200 })
+    const session = ex({ exchangeId: 'e2', actorPersona: HANDSHAKE })
+    const redeemed = compositeGradeOf(
+      h.core,
+      h.factLog,
+      judged(
+        [plant, session],
+        [{ kind: 'low' }, { kind: 'handshake_attested', principal: 't-v' }],
+        'bfla',
+      ),
+    )
+    assert.equal(redeemed.archetype.kind, 'email_write')
+    assert.ok(redeemed.archetype.kind === 'email_write')
+    assert.equal(redeemed.archetype.takeover.stage, 'token_redeemed')
+    assert.equal(redeemed.attacker.personaId, 'alice')
+    const delivered = compositeGradeOf(
+      h.core,
+      h.factLog,
+      judged(
+        [plant, session],
+        [{ kind: 'low' }, { kind: 'handshake_attested', principal: null }],
+        'bfla',
+      ),
+    )
+    assert.ok(delivered.archetype.kind === 'email_write')
+    assert.equal(delivered.archetype.takeover.stage, 'token_delivered')
+    const grade = gradeComposite(delivered)
+    assert.ok(grade.kind === 'not_critical' && grade.veto.kind === 'email_write_takeover_unproven')
+  })
+})
+
+describe('P8A unescalated footholds', () => {
+  it('summarizes non-critical confirmed primitives no Critical row escalated yet', () => {
+    const summary = unescalatedFootholds([
+      { severity: 'medium', primitive: 'bfla' },
+      { severity: 'high', primitive: 'cross_tenant_read' },
+      { severity: 'critical', primitive: 'cross_tenant_read' },
+      { severity: null, primitive: 'idor' },
+      { severity: 'medium', primitive: 'bfla' },
+    ])
+    assert.deepEqual(summary, { count: 2, primitives: ['bfla', 'idor'] })
+  })
+})

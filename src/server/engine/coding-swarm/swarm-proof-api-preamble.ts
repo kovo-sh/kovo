@@ -23,6 +23,16 @@ const mintKinds = (optsRequired: boolean): string =>
     .map(([kind]) => `'${kind}'`)
     .join(' | ')
 
+/**
+ * The one concise multi-hop chain recipe (`kovo.chain` / `kovo.hop` / `kovo.bindFromHop`), read on demand from
+ * `kovo-run --help` (`kovo-run-render.ts`), never inlined in the KV-shared session prompt (its token pins stay exact).
+ */
+export const KOVO_CHAIN_USAGE_LINE: string =
+  'chain (multi-hop escalation): kovo.chain(); const a = await anon.fetch(url); kovo.hop(a); ' +
+  "const v = kovo.bindFromHop(a, '/token'); kovo.hop(await alice.fetch(url + v)) — the host sends a decoy-first " +
+  'ablation per carried value (anon hops included) and settles the composite under your oracle (bare --prove: ' +
+  'its settled candidate); hops act as anon / low personas or a user.loginAs external-flow persona'
+
 export const CODING_SWARM_PROOF_API_PREAMBLE: string = `Script API (kovo.* scripts, host sandbox):
 - A script is the BODY of an async function with kovo as a global: NEVER top-level import / export or require().
   Live HTTP goes through user.fetch / kovo.http. A user by persona id: const alice = kovo.user('<id>') (ids come from

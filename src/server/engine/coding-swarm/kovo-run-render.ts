@@ -42,6 +42,7 @@ import { inlineScriptAt, KOVO_RUN_INLINE_FLAG, KOVO_RUN_INLINE_USAGE } from './k
 import type { KovoRunRecipeCards } from './kovo-run-prove-render.ts'
 import { parseProveHeader, renderProveRunText } from './kovo-run-prove-text.ts'
 import { proveDispositionOf } from './prove-rejection-disposition.ts'
+import { KOVO_CHAIN_USAGE_LINE } from './swarm-proof-api-preamble.ts'
 import {
   KOVO_RUN_FLAG_SPEC,
   KOVO_RUN_FLAGS,
@@ -553,6 +554,7 @@ export function renderKovoRunHelp(): string {
     `oracles (canonical [aliases]: summary); roles, mints, params + example per oracle: ${KOVO_SDK_ORACLE_DOC}`,
     ...routes,
     `kernel v8 families: ${families.join(', ') || '(none)'}`,
+    KOVO_CHAIN_USAGE_LINE,
     `sdk: ${KOVO_SDK_DIR}/${KOVO_SDK_DTS_FILE} (exact kovo.* types), ${KOVO_SDK_ORACLE_DOC} and ` +
       `${KOVO_SDK_DIR}/${KOVO_SDK_EXAMPLES_INDEX} (worked proof scripts)`,
   ].join('\n')
