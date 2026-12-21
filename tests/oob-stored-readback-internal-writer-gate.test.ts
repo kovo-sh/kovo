@@ -176,6 +176,7 @@ function storedRound(boundary: OobBoundaryEvidence, writeRole: Role): OobCausalH
     addressClass: 'disjoint_public_external_private_internal',
     targetScope: OOB_DIRECT_TARGET,
     boundary,
+    wireAuthCustody: () => ({ kind: 'unprojected', reason: 'broker_unprojected' }),
     hostOrder: id => {
       const i = facts.findIndex(f => f.exchangeId === id)
       return i < 0

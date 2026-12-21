@@ -6,9 +6,10 @@
  *  - Tier A `response_secret_readback`: a host-held 128-bit hex secret whose sha256 a run-bound broker
  *    `readback_served` / `internal_hit` receipt attests, received in `[probe sent, probe done + grace]` (or through a
  *    sealed 2-step `afterRead` readback), echoed by the probe's (or that readback's) sealed response and absent from
- *    every other sealed plane of the ledger at every decode depth (an echo or a shared cache is no fetch). The receipt
- *    token is an unspent companion (never the probe or control canary, never a signed probe token); an `internal_hit`
- *    secret is further admitted only by the address-class / writer gate below.
+ *    every other sealed plane of the ledger at every decode depth (an echo or a shared cache is no fetch), every
+ *    request plane included. The receipt token is the probe's own unspent host-minted callback (P2-2B-Pre-5k6: the
+ *    default live / JSON readback carrier) or an unspent unsigned companion (never the control canary, never a signed
+ *    token on another carrier); an `internal_hit` secret is further admitted only by the address-class / writer gate.
  *  - Tier B `internal_imds_boundary`: run-bound HTTP(S) `imds_hit` receipts on a token distinct from both canaries,
  *    inside the probe window, outside the control's listener watch, beside an external HTTP(S) probe callback.
  *  - Tier B `internal_service_boundary`: an `internal_hit` under a disjoint public-external / private-internal address
@@ -248,10 +249,24 @@ function readbackTier(x: TierCtx): Tier {
   const endMs = Math.min(lastRead, x.endMs + OOB_CUSTODY_GRACE_DEFAULT_MS)
   if (rb.receipt.servedSecretSha256 !== sha256Hex(secret) || !inClosedWindow(at, x.openMs, endMs))
     return fail('oob_readback_unattested')
+  // Non-echo seal: `iso` holds EVERY sealed request plane (the probe's own included), so a secret any request carried,
+  // e.g. the probe's URL-request canary, is an echo and never a fetch.
   if (!custodyWitness(x.iso, secret, 'absence')) return fail('oob_readback_echo_not_isolated')
-  // An unsigned companion token only: the probe's own canary or a signed probe token never reads back a secret here.
+  // The receipt rides the probe's own host-minted callback (the broker minted the secret for that fetch), or an
+  // unsigned companion; a signed token on any other carrier, or a secret equal to either canary, never reads back.
   const t = rb.receipt.token
-  if (sameToken(t, x.c.probeToken) || t.startsWith(SIGNED_PROBE_TOKEN_PREFIX))
+  const onProbe = sameToken(t, x.c.probeToken)
+  if (!onProbe && t.startsWith(SIGNED_PROBE_TOKEN_PREFIX)) return fail('oob_readback_unattested')
+  if (sameToken(secret, x.c.probeToken) || sameToken(secret, x.c.controlToken))
+    return fail('oob_readback_echo_not_isolated')
+  // On the probe's own token the receipt IS that callback: an HTTP(S) `readback_served` stamped at the earliest
+  // peer-admitted external HTTP(S) probe callback after the trigger (any other instant is a misaligned receipt).
+  if (
+    onProbe &&
+    (rb.receipt.receiptKind !== 'readback_served' ||
+      !isHttpProtocol(rb.receipt.protocol.toLowerCase()) ||
+      x.c.httpHitAtMs !== at)
+  )
     return fail('oob_readback_unattested')
   const echoes = (s: SealedPlanes): boolean =>
     atOrBefore(at, s.done) && s.response.toLowerCase().includes(secret)
