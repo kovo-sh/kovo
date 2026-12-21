@@ -10,10 +10,15 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { extractCodeRoutesDelta } from '../src/server/discovery/providers/code-routes.ts'
-import {
-  extractStaticSdlRoutes,
-  sdlRootOperations,
-} from '../src/server/discovery/providers/phase0/static-routes.ts'
+import { extractStaticSdlRoutes } from '../src/server/discovery/providers/phase0/static-routes.ts'
+import { parseGraphqlSdlOperations } from '../src/server/discovery/route-ir/graphql-sdl.ts'
+
+const rootOps = (sdl: string): Array<{ type: string; field: string; line: number }> =>
+  parseGraphqlSdlOperations(sdl, 'schema.gql').map(({ type, field, line }) => ({
+    type,
+    field,
+    line,
+  }))
 
 const EMITTED_SCHEMA = [
   '# ------------------------------------------------------',
@@ -51,10 +56,10 @@ function writeRepo(t: { after(fn: () => void): void }): string {
 }
 
 test('SDL root operations keep their declaring line across stripped descriptions and comments', () => {
-  assert.deepEqual(sdlRootOperations(EMITTED_SCHEMA), [
-    { kind: 'query', field: 'workspaceNote', line: 14 },
-    { kind: 'query', field: 'notes', line: 18 },
-    { kind: 'mutation', field: 'updateNote', line: 22 },
+  assert.deepEqual(rootOps(EMITTED_SCHEMA), [
+    { type: 'Query', field: 'workspaceNote', line: 14 },
+    { type: 'Query', field: 'notes', line: 18 },
+    { type: 'Mutation', field: 'updateNote', line: 22 },
   ])
 })
 
@@ -89,12 +94,33 @@ test('emitted code-first schema projects each operation with kind, field, and fi
   ])
 })
 
-test('repeated SDL root fields keep the first declaration only', () => {
+test('repeated SDL root fields keep the first declaration only', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-sdl-repeat-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  mkdirSync(join(dir, 'app-a'), { recursive: true })
   const sdl = 'type Query {\n  me: User\n}\nextend type Query {\n  me: User\n  other: User\n}\n'
-  assert.deepEqual(sdlRootOperations(sdl), [
-    { kind: 'query', field: 'me', line: 2 },
-    { kind: 'query', field: 'other', line: 6 },
+  writeFileSync(join(dir, 'app-a', 'schema.graphql'), sdl, 'utf8')
+  const ops = extractStaticSdlRoutes(dir).routes.map(r => [
+    r.pathTemplate,
+    r.codeLocation.startLine,
   ])
+  assert.deepEqual(ops, [
+    ['/graphql', 1],
+    ['/graphql#gql:query:me', 2],
+    ['/graphql#gql:query:other', 6],
+  ])
+})
+
+test('Subscription root fields project as subscription operations past any document size', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-sdl-subscription-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  mkdirSync(join(dir, 'app-a'), { recursive: true })
+  const filler = Array.from({ length: 6000 }, (_, i) => `  f${i}: Int`).join('\n')
+  const sdl = `type Query {\n${filler}\n  last: Int\n}\ntype Subscription {\n  onEvent(id: ID!): Event\n}\n`
+  writeFileSync(join(dir, 'app-a', 'schema.graphql'), sdl, 'utf8')
+  const paths = extractStaticSdlRoutes(dir).routes.map(r => r.pathTemplate)
+  assert.ok(paths.includes('/graphql#gql:query:last'))
+  assert.ok(paths.includes('/graphql#gql:subscription:onEvent'))
 })
 
 test('declared-spec provider does not re-project SDL operations (single SDL path)', t => {

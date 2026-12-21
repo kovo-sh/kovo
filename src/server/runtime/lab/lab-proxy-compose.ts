@@ -19,7 +19,6 @@ import {
   validateEnvMap,
 } from './lab-proxy-spec.ts'
 import type { LabConfig, LabNamedVolumeMount, LabServiceSpec } from './lab-proxy-spec.ts'
-import { normalizeImageRepository } from './lab-proxy-container-args.ts'
 
 function rejectDirective(service: string, directive: string, reason: string): never {
   throw new Error(
@@ -314,39 +313,18 @@ export function assertLabNamedVolumesUnshared(services: readonly LabServiceSpec[
   }
 }
 
-/** Image repositories of backing infrastructure (DB / cache / broker / object store) never served as the target. */
-const LAB_INFRA_IMAGE_REPOS: ReadonlySet<string> = new Set([
-  'postgres',
-  'postgresql',
-  'mysql',
-  'mariadb',
-  'redis',
-  'mongo',
-  'mongodb',
-  'memcached',
-  'rabbitmq',
-  'minio',
-  'couchdb',
-])
-/** Well-known non-HTTP wire-protocol listeners: PostgreSQL, MySQL/MariaDB, Redis, MongoDB, memcached, AMQP. */
-const LAB_INFRA_WIRE_PORTS: ReadonlySet<number> = new Set([5432, 3306, 6379, 27017, 11211, 5672])
+/** A service that declares an HTTP surface: a pinned health path or a compose healthcheck that probes an HTTP URL. */
+const declaresHttpSurface = (service: LabServiceSpec): boolean =>
+  service.healthPath !== undefined ||
+  deriveHealthPathFromHealthcheck(service.healthcheck) !== undefined
 
 /**
- * A backing-infrastructure service (DB / cache / broker / object store) identified structurally from its image
- * repository or its non-HTTP wire-protocol listener (an in-app SQLite store is the app itself, never matched).
- */
-function isLabInfraService(service: LabServiceSpec): boolean {
-  const repo = normalizeImageRepository(service.image)
-  if (repo !== undefined && LAB_INFRA_IMAGE_REPOS.has(repo)) return true
-  return service.internalPort !== undefined && LAB_INFRA_WIRE_PORTS.has(service.internalPort)
-}
-
-/**
- * Structural primary-service choice (no service-name tables): the only service, else the one listening on the
- * operator-pinned `internalPort`. Otherwise backing infrastructure ({@link isLabInfraService}) is never the HTTP
- * target while any app service exists; among the app services, the unique dependency sink (no other service depends
- * on it), narrowed to the one built from the repo, then to the one that listens on a port, then to the one that
- * depends on infrastructure; a remaining tie resolves to the first declared candidate.
+ * Structural primary-service choice (no image, port or service-name tables): the only service, else the one listening
+ * on the operator-pinned `internalPort`. Otherwise the candidates are the dependency sinks (no other service
+ * `depends_on` them, so a depended-on backing store is never the target), narrowed to the unique sink built from the
+ * repo, then to the one declaring an HTTP surface (`healthPath` / HTTP compose healthcheck), then to the one depending
+ * on another service, then to the one listening on a port; a tie that survives every structural fact resolves to
+ * the first declared candidate (the operator `internalPort` pin overrides it).
  */
 export function choosePrimaryService(
   services: readonly LabServiceSpec[],
@@ -364,18 +342,15 @@ export function choosePrimaryService(
   const pinned = labConfig.internalPort
   const byPort = pinned === undefined ? undefined : unique(services, s => s.internalPort === pinned)
   if (byPort) return byPort
-  const infra = new Set(services.filter(isLabInfraService).map(s => s.name))
-  const apps = services.filter(s => !infra.has(s.name))
-  const pool = apps.length > 0 ? apps : services
   const dependedOn = new Set(services.flatMap(s => s.dependsOn ?? []))
-  const sinks = pool.filter(s => !dependedOn.has(s.name))
-  return (
-    unique(sinks, () => true) ??
-    unique(sinks, s => s.image === undefined) ??
-    unique(sinks, s => s.internalPort !== undefined) ??
-    unique(sinks, s => (s.dependsOn ?? []).some(dep => infra.has(dep))) ??
-    sinks[0] ??
-    pool[0] ??
-    first
-  )
+  const sinks = services.filter(s => !dependedOn.has(s.name))
+  const pool = sinks.length > 0 ? sinks : services
+  const chosen =
+    unique(pool, () => true) ??
+    unique(pool, s => s.dockerfile !== undefined || s.image === undefined) ??
+    unique(pool, declaresHttpSurface) ??
+    unique(pool, s => (s.dependsOn ?? []).length > 0) ??
+    unique(pool, s => s.internalPort !== undefined)
+  // Declared order is the last structural fact; a wrong pick fails the primary's HTTP health wait, never a probe.
+  return chosen ?? pool[0] ?? first
 }

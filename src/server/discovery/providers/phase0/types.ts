@@ -47,25 +47,12 @@ export interface Phase0TruncationRecord {
 }
 
 /**
- * Legacy planner dead host: every liveness sample failed at the transport (`transport_error:<name>`, the only
- * host-acted `transport_dead` code) or answered an origin-down status (`origin_down_http_<status>`, a reachable origin
- * kept for the out-of-lease quarantine until W1-S3).
+ * Phase-0 `transport_dead` origin: every distinct sampled path failed at the transport; `reason` is the minted
+ * `transport_error:<name>` code (`Phase0OriginReachability`). Origins that answered HTTP at all are never recorded.
  */
 export interface Phase0DeadHostRecord {
   origin: string
   reason: string
-  requestsUsed: number
-}
-
-/**
- * Legacy vendor-neutral edge wall (W1-S3 retires it with the planner quarantine): every distinct sampled path answered
- * with the identical status AND either the identical body digest (401 / 403 / 407) or the identical foreign final
- * origin. The origin is still `reachable`: the host never acts on this guess beyond the legacy quarantine.
- */
-export interface EdgeProtectedOriginRecord {
-  origin: string
-  reason: string
-  status: number
   requestsUsed: number
 }
 
@@ -86,7 +73,6 @@ export interface Phase0ActiveDiscoveryHandoff {
 
 export interface Phase0ReconResult {
   skippedDeadHosts: readonly Phase0DeadHostRecord[]
-  edgeProtectedOrigins: readonly EdgeProtectedOriginRecord[]
   activeDiscovery: Phase0ActiveDiscoveryHandoff
 }
 

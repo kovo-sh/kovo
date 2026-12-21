@@ -1,7 +1,7 @@
 /**
  * Bounded, symlink-free, secret-free, gitignore-aware repo-root source walk (one read per file): pure `node:fs`, zero
- * parser / AST imports. Consumers name their own source family (`exts`); the walk orders siblings server-first so a tight
- * `maxFiles` budget indexes a monorepo's backend before its frontend. Truncation is reported, never silent.
+ * parser / AST imports. Consumers name their own source family (`exts`); siblings are walked in code-unit lexicographic order (no
+ * directory-name vocabulary). Truncation is reported, never silent.
  */
 import { lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
@@ -63,74 +63,6 @@ const extOf = (name: string): string => {
   return dot > 0 ? name.slice(dot).toLowerCase() : ''
 }
 
-/** Directory-name tokens walked first (server tier) / last (client tier); everything else sits in between. */
-const SERVER_WALK_TOKENS: ReadonlySet<string> = new Set([
-  'server',
-  'servers',
-  'backend',
-  'backends',
-  'api',
-  'apis',
-  'prisma',
-  'orm',
-  'graphql',
-  'trpc',
-  'resolver',
-  'resolvers',
-  'controller',
-  'controllers',
-  'model',
-  'models',
-  'handler',
-  'handlers',
-  'route',
-  'routes',
-  'action',
-  'actions',
-])
-const CLIENT_WALK_TOKENS: ReadonlySet<string> = new Set([
-  'front',
-  'frontend',
-  'frontends',
-  'ui',
-  'web',
-  'webapp',
-  'website',
-  'client',
-  'clients',
-  'mobile',
-  'doc',
-  'docs',
-  'storybook',
-  'stories',
-  'test',
-  'tests',
-  'e2e',
-])
-/** Name tokens: split on non-alphanumerics and camelCase boundaries (`acme-server`, `appServer` -> `server`). */
-const walkTokensOf = (name: string): string[] =>
-  name
-    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
-    .toLowerCase()
-    .split(/[^a-z0-9]+/)
-    .filter(Boolean)
-/** Walk tier: 0 = server/backend/data-access, 1 = neutral, 2 = frontend/docs/test. A server token always wins. */
-export function repoWalkPriority(name: string): 0 | 1 | 2 {
-  const tokens = walkTokensOf(name)
-  if (tokens.some(t => SERVER_WALK_TOKENS.has(t))) return 0
-  return tokens.some(t => CLIENT_WALK_TOKENS.has(t)) ? 2 : 1
-}
-/**
- * Deterministic server-first sibling order: under a tight `maxFiles` budget a monorepo's backend
- * (`packages/app-server`) is indexed before its frontend (`packages/app-front`); ties stay code-unit lexicographic.
- */
-export function orderRepoWalkEntries(names: readonly string[]): string[] {
-  return names
-    .map(name => ({ name, tier: repoWalkPriority(name) }))
-    .sort((a, b) => a.tier - b.tier || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
-    .map(e => e.name)
-}
-
 type WalkIgnoreFile =
   | { readonly kind: 'rules'; readonly rules: readonly IgnoreRule[]; readonly bytes: number }
   | { readonly kind: 'not_regular_file' }
@@ -168,9 +100,8 @@ export function buildRepoSourceIndex(
   opts: {
     readonly extraSkipDirs?: ReadonlySet<string>
     readonly exts: ReadonlySet<string>
-    /** Exact file names skipped before read / budget count; `preserveLexOrder` keeps UI / web modules un-demoted. */
+    /** Exact file names skipped before read / budget count. */
     readonly skipFileNames?: ReadonlySet<string>
-    readonly preserveLexOrder?: boolean
   },
 ): RepoSourceIndex & { readonly oversizeSkipped: number } {
   const skipDir = (name: string): boolean =>
@@ -192,9 +123,7 @@ export function buildRepoSourceIndex(
     let names: string[],
       local = scopes
     try {
-      names = opts.preserveLexOrder
-        ? [...readdirSync(abs)].sort()
-        : orderRepoWalkEntries(readdirSync(abs))
+      names = [...readdirSync(abs)].sort()
     } catch {
       unreadableDirs += 1
       return

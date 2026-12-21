@@ -141,7 +141,6 @@ function field<T>(row: unknown, key: string, ok: (v: unknown) => v is T, doc: st
 }
 const isStr = (v: unknown): v is string => typeof v === 'string'
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
-const isWalkTier = (v: unknown): v is 0 | 1 | 2 => v === 0 || v === 1 || v === 2
 
 function surfaceRows(dir: string, name: string, key: string): readonly unknown[] {
   const doc: unknown = JSON.parse(readFileSync(join(dir, name), 'utf8'))
@@ -156,7 +155,6 @@ const moduleSeed = (m: unknown): SourceModuleRank => ({
   score: field(m, 'score', isNum, 'source-modules.json'),
   routeRegistrations: field(m, 'routeRegistrations', isNum, 'source-modules.json'),
   pathLiteralCalls: field(m, 'pathLiteralCalls', isNum, 'source-modules.json'),
-  walkTier: field(m, 'walkTier', isWalkTier, 'source-modules.json'),
 })
 
 /**

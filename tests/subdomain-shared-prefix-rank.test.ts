@@ -1,7 +1,7 @@
 /**
- * CT candidate capping and Scope Review ranking share ONE prefix score (`subdomainPrefixScore`), so a Tier-1 host Scope
- * Review would surface (`graphql.`, `console.`, `gateway.`) is never dropped by the 80-host CT cap before ranking. The
- * declared-surface source tier is an exact `EndpointSource` enum check, never a substring of free-form source text.
+ * CT candidate capping and Scope Review ranking share ONE structural prefix score (`subdomainPrefixScore`, label depth
+ * below the apex, no first-label vocabulary), so a host Scope Review would surface is never dropped by the CT cap
+ * before ranking. The declared-surface source tier is an exact `EndpointSource` enum check, never a substring of free-form source text.
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
@@ -19,18 +19,29 @@ const filler = (n: number): string[] =>
     (_, i) => `s${String.fromCharCode(97 + Math.floor(i / 26), 97 + (i % 26))}.${APEX}`,
   )
 
-test('100 CT hosts: graphql / console / gateway survive the 80-host cap', () => {
-  const hosts = [...filler(97), `graphql.${APEX}`, `console.${APEX}`, `gateway.${APEX}`]
+test('100 CT hosts: shallow hosts outrank deeper ones under the 80-host cap, independent of label words', () => {
+  const deep = [`graphql.internal.${APEX}`, `console.internal.${APEX}`, `gateway.internal.${APEX}`]
+  const hosts = [...deep, ...filler(97)]
   const kept = rankAndCapCandidates(hosts, APEX, 80)
   assert.equal(kept.length, 80)
-  for (const h of ['graphql', 'console', 'gateway'])
-    assert.ok(kept.includes(`${h}.${APEX}`), `${h}.${APEX} kept`)
+  for (const h of deep) assert.ok(!kept.includes(h), `${h} ranks below every one-label host`)
+  assert.equal(
+    subdomainPrefixScore('graphql'),
+    subdomainPrefixScore('zz'),
+    'no first-label vocabulary',
+  )
+  assert.ok(subdomainPrefixScore('a') > subdomainPrefixScore('a.b'))
+})
+
+test('maxCandidates above 200 is honored (no invented ceiling)', () => {
+  const hosts = filler(260)
+  assert.equal(rankAndCapCandidates(hosts, APEX, 250).length, 250)
 })
 
 test('CT capping order and Scope Review scores agree on the shared prefix score', () => {
   const hosts = [`zz.${APEX}`, `www.${APEX}`, `graphql.${APEX}`, `pr-12.${APEX}`]
   const capped = rankAndCapCandidates(hosts, APEX, 10)
-  assert.deepEqual(capped, [`graphql.${APEX}`, `www.${APEX}`, `zz.${APEX}`, `pr-12.${APEX}`])
+  assert.deepEqual(capped, [`zz.${APEX}`, `www.${APEX}`, `pr-12.${APEX}`, `graphql.${APEX}`])
   const ranked = rankScopeAssets(
     hosts.map(h => ({ origin: `https://${h}`, source: 'subdomain_discovery' })),
     [],

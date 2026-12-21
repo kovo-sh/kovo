@@ -1,66 +1,19 @@
 import { normalizeHostname, VALID_HOSTNAME_RE } from './subdomain-discovery-hosts.ts'
 
-/**
- * The ONE high-value first-label vocabulary shared by CT candidate capping (`rankAndCapCandidates`) and Scope Review
- * ranking (`rankScopeAssets`), so a host Scope Review would rank Tier-1 is never dropped by the CT cap before ranking.
- */
-const HIGH_VALUE_PREFIX_TIER1: ReadonlySet<string> = new Set([
-  'api',
-  'app',
-  'auth',
-  'admin',
-  'billing',
-  'oauth',
-  'sso',
-  'login',
-  'portal',
-  'dashboard',
-  'console',
-  'graphql',
-  'gateway',
-  'accounts',
-  'account',
-])
-const HIGH_VALUE_PREFIX_TIER2: ReadonlySet<string> = new Set([
-  'www',
-  'pay',
-  'payments',
-  'checkout',
-  'mcp',
-  'cloud',
-  'engine',
-  'internal',
-  'staging',
-  'stage',
-  'dev',
-  'beta',
-  'sandbox',
-  'studio',
-  'web',
-  'my',
-  'id',
-  'identity',
-  'token',
-  'webhooks',
-  'webhook',
-  'docs',
-  'blog',
-  'status',
-])
+/** Score of the bare apex (empty prefix); each label below the apex ranks one step lower. */
+const APEX_PREFIX_SCORE = 440
+const PREFIX_DEPTH_STEP = 40
+const DEEPEST_PREFIX_SCORE = 100
 
 /**
- * Shared subdomain prefix score (higher ranks first) from the prefix relative to its registrable apex: Tier-1 / Tier-2
- * first labels score 700 / 550 minus 40 per extra label (floors 300 / 200); any other prefix scores 440 minus 40 per label
- * (floor 100). Sprawl is a property of the candidate SET (a repeated shape, see `collapseSprawlCandidates`), never of one
- * host, so a lone digit-bearing host is ranked like any other.
+ * Shared subdomain prefix score (higher ranks first), shared by CT candidate capping (`rankAndCapCandidates`) and Scope
+ * Review ranking (`rankScopeAssets`): a pure structural function of label depth below the registrable apex (shallower
+ * hosts first), never a vocabulary of "interesting" first labels. Sprawl is a property of the candidate SET (a repeated
+ * shape, see `collapseSprawlCandidates`), never of one host, so a lone digit-bearing host is ranked like any other.
  */
 export function subdomainPrefixScore(relativePrefix: string): number {
-  const labels = relativePrefix.split('.').filter(Boolean)
-  const depth = labels.length
-  const first = labels[0] ?? ''
-  if (HIGH_VALUE_PREFIX_TIER1.has(first)) return Math.max(300, 700 - Math.max(0, depth - 1) * 40)
-  if (HIGH_VALUE_PREFIX_TIER2.has(first)) return Math.max(200, 550 - Math.max(0, depth - 1) * 40)
-  return Math.max(100, 440 - depth * 40)
+  const depth = relativePrefix.split('.').filter(Boolean).length
+  return Math.max(DEEPEST_PREFIX_SCORE, APEX_PREFIX_SCORE - depth * PREFIX_DEPTH_STEP)
 }
 
 export function normalizeCandidateHost(
@@ -181,6 +134,11 @@ export function collapseSprawlCandidates(
   return out
 }
 
+/**
+ * Dedupe, rank (structural prefix score, then shorter / lexicographic host) and collapse repeated sprawl shapes
+ * (`sprawlPatternKey`) before applying the caller's `maxCandidates` budget, so generated sprawl never evicts a host
+ * with a unique shape.
+ */
 export function rankAndCapCandidates(
   hosts: Iterable<string>,
   normalizedApex: string,
@@ -196,7 +154,7 @@ export function rankAndCapCandidates(
     ]),
   )
   deduped.sort((a, b) => score.get(b)! - score.get(a)! || a.length - b.length || a.localeCompare(b))
-  const cap = Math.max(1, Math.min(Math.floor(maxCandidates), 200))
+  const cap = Math.max(1, Math.floor(maxCandidates))
   const filtered =
     options.collapseSprawl === false ? deduped : collapseSprawlCandidates(deduped, normalizedApex)
   return filtered.slice(0, cap)

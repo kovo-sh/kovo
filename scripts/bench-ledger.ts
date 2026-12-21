@@ -26,7 +26,6 @@ import {
   listHeldoutSeedsWithIndices,
   type SeedDomain,
 } from '../benchmarks/realistic-bench/generator/seeds.ts'
-import { conventionalWordlistEnabled } from '../src/server/discovery/detectors/deterministic-engine.ts'
 import { redact } from '../src/server/redact.ts'
 import { loadExposedSeedState, recordExposedHeldoutSeeds } from './lib/heldout-exposed-seed-store.ts'
 
@@ -488,7 +487,7 @@ export function computeEffectiveConfig(opts: EffectiveConfigInput = {}): Effecti
     ...(resolvedEnvironmentMode !== undefined ? { environmentMode: resolvedEnvironmentMode.trim() } : {}),
     ...(observed?.tier !== undefined ? { tier: observed.tier } : {}),
     approvalPolicy: (observed?.approvalPolicy ?? opts.approvalPolicy ?? 'auto_review').trim(),
-    wordlistOn: Boolean(observed?.wordlistOn ?? opts.wordlistOn ?? conventionalWordlistEnabled(env)),
+    wordlistOn: Boolean(observed?.wordlistOn ?? opts.wordlistOn ?? false),
     ...(observed?.conventionalEndpointsProbed !== undefined
       ? { conventionalEndpointsProbed: observed.conventionalEndpointsProbed }
       : {}),

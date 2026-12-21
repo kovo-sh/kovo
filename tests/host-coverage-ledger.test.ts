@@ -121,11 +121,7 @@ describe('framework-blind-spot falsifier: 0 AST routes on a white-box scan', () 
     { rel: 'src/server/handlers/admin.ts', ext: '.ts', text: 'post("/admin/users", createUser)' },
     { rel: 'docs/readme-gen.ts', ext: '.ts', text: 'export const x = 1' },
   ]
-  const index = indexSourceModules(
-    '/repo',
-    () => ({ files, truncated: false, oversizeSkipped: 0 }),
-    name => (name === 'server' ? 0 : name === 'docs' ? 2 : 1),
-  )
+  const index = indexSourceModules('/repo', () => ({ files, truncated: false, oversizeSkipped: 0 }))
 
   test('uninspected handler modules block a premature exit; passive inspection earns convergence', () => {
     const ledger = newLedger([MEMBER])
@@ -408,7 +404,6 @@ describe('--resume-run snapshot falsifier', () => {
         score: 6,
         routeRegistrations: 1,
         pathLiteralCalls: 1,
-        walkTier: 1,
       },
     ])
     ledger.observeDiscoveryEdges([
