@@ -46,11 +46,11 @@ type RoleEvidence =
 const TOKEN_BOUNDARY_RE = /[^a-z0-9]+/
 /**
  * A guard role binds a static premise only when the host's one declared role ladder (`core/auth/persona-rank.ts`, a
- * nomination: the kernel orders roles from wire witnesses only) ranks it above the base tier (`guest` / `viewer` /
- * `member` and their aliases; `anon` is unranked). BL12 Trap 5 seal: this reads the FULL declared ladder, never the
- * persona `PersonaPrivilege` enum, so a functional mid-tier guard role outside that enum (`manager`, `billing`) stays
- * nominated. An opaque guard token the ladder does not rank (`permission`, `administrator`) binds nothing here and is
- * left to observed dynamic denial premises: nominating it would launder a guard-text word into a role (no second table).
+ * nomination: the kernel orders roles from wire witnesses only) ranks it above the base tier (`viewer` / `member`;
+ * `anon` is unranked). BL12 Trap 5 seal: this reads the one declared ladder (WAVE-BL12 S2: the closed `PersonaPrivilege`
+ * tiers plus the platform-scope token), never a second table. An opaque guard token the ladder does not rank
+ * (`manager`, `billing`, `permission`, `administrator`) binds nothing here and is left to observed dynamic denial
+ * premises: nominating it would launder a guard-text word into a role.
  */
 const isPrivilegedGuardRole = (role: string): boolean => isPrivilegedRole(role)
 

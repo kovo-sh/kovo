@@ -165,10 +165,18 @@ test('WAVE-BL12 platform scope: the typed actorPlatformScope flag or the folded 
     return r.kind === 'rejected' ? r.code : r.kind
   }
   // Typed vault attestation on an opaque role label: sealed with no role-name word at all.
-  assert.equal(kind({ ...party('b', 't2', 'ops'), actorPlatformScope: true }), 'prober_platform_scope')
+  assert.equal(
+    kind({ ...party('b', 't2', 'ops'), actorPlatformScope: true }),
+    'prober_platform_scope',
+  )
   assert.equal(kind({ ...party('b', 't2', 'ops'), actorPlatformScope: false }), 'cross_tenant')
   // Trap 1: a legacy string-only vault stays sealed through the separator + membership-suffix fold.
-  for (const role of ['superadmin', 'Super_Admin (tenant-b)', 'super-admin@tenant-b', 'Super Admin'])
+  for (const role of [
+    'superadmin',
+    'Super_Admin (tenant-b)',
+    'super-admin@tenant-b',
+    'Super Admin',
+  ])
     assert.equal(kind(party('b', 't2', role)), 'prober_platform_scope', role)
   for (const role of ['admin', 'owner', 'org_admin', 'super', 'superadmins'])
     assert.equal(kind(party('b', 't2', role)), 'cross_tenant', role)
@@ -177,7 +185,10 @@ test('WAVE-BL12 platform scope: the typed actorPlatformScope flag or the folded 
   const flagged = { ...prober, actorPlatformScope: true }
   assert.equal(proberScopeReject(prober, [prober]), null)
   assert.equal(proberScopeReject(prober, [prober, flagged]), 'prober_platform_scope')
-  assert.equal(proberScopeReject(prober, [{ ...flagged, actorPersona: 'c', credentialFingerprint: 'fp-c' }]), null)
+  assert.equal(
+    proberScopeReject(prober, [{ ...flagged, actorPersona: 'c', credentialFingerprint: 'fp-c' }]),
+    null,
+  )
 })
 
 test('boundarySideOf: tenant-wide across tenants, per persona inside one tenant', () => {

@@ -45,9 +45,14 @@ describe('host-declared persona privilege', () => {
   })
 
   it('declared member-tier roles stay low; anonymous and unauthenticated are anon', () => {
-    for (const role of ['member', 'viewer', 'User', 'member@acme', 'viewer (acme)']) {
+    for (const role of ['member', 'viewer', 'Member', 'member@acme', 'viewer (acme)']) {
       assert.equal(signedUrlMintPrivilege(persona(role)), 'unprivileged', role)
       assert.equal(writerAuthorityPrivilege(persona(role)), 'low_priv', role)
+    }
+    // WAVE-BL12 S2: a retired alias (`User`, `readonly`) is opaque off the closed ladder: undeclared, fail closed.
+    for (const role of ['User', 'readonly']) {
+      assert.equal(declaredPersonaPrivilege(persona(role)), 'undeclared', role)
+      assert.equal(writerAuthorityPrivilege(persona(role)), 'elevated', role)
     }
     assert.equal(signedUrlMintPrivilege(persona('member', 'anonymous')), 'anon')
     assert.equal(signedUrlMintPrivilege(persona('admin', 'x', false)), 'anon')

@@ -50,7 +50,15 @@ describe('canonical ascending persona rank (host nomination order)', () => {
     for (let i = 1; i < ladder.length; i++)
       assert.ok(rankRole(ladder[i - 1]) > rankRole(ladder[i]), `${ladder[i - 1]} > ${ladder[i]}`)
     const retired = ['guest', 'readonly', 'user', 'manager', 'billing']
-    for (const opaque of ['', 'auditor', 'operator', 'org_admin_alice', ...retired, null, undefined])
+    for (const opaque of [
+      '',
+      'auditor',
+      'operator',
+      'org_admin_alice',
+      ...retired,
+      null,
+      undefined,
+    ])
       assert.equal(rankRole(opaque), -1, String(opaque))
     // Every typed `PersonaPrivilege` tier is a canonical ladder role; typed facts outrank the role string.
     for (const privilege of personaPrivileges) {

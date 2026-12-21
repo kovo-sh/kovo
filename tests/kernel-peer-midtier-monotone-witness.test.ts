@@ -164,7 +164,14 @@ test('peerTierOf: the same closed PersonaPrivilege tier below admin; opaque labe
   assert.equal(peerTierOf('Manager', 'manager'), null)
   assert.equal(peerTierOf('billing', 'editor'), null)
   assert.equal(peerTierOf('editor', 'manager'), null)
-  for (const r of ['admin', 'owner', 'superadmin', 'Super_Admin (tenant-b)', 'custom_role', 'guest'])
+  for (const r of [
+    'admin',
+    'owner',
+    'superadmin',
+    'Super_Admin (tenant-b)',
+    'custom_role',
+    'guest',
+  ])
     assert.equal(peerTierOf(r, r), null)
   assert.equal(peerTierOf('member', 'editor'), null)
   assert.equal(assessPeerTier('editor', 'editor'), true)
