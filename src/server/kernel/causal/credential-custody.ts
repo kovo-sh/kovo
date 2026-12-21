@@ -40,6 +40,15 @@ import {
 } from '../support/typed-outcome.ts'
 import { writeAck } from '../support/write-ack.ts'
 import { sealedBodyText } from '../wire-leaves.ts'
+import { matchAuthWireSink } from '../../core/http/auth-custody-facts.ts'
+import { authSinkPathKind } from '../../core/http/next-flight.ts'
+import { idTokens } from '../support/object-binding-id-plane.ts'
+import {
+  hasConflictingAuthResponse,
+  hasNonChallengeAuthSegment,
+  isSingleLocationUri,
+  normalizedRedirectPath,
+} from '../support/redirect-target-grammar.ts'
 
 /**
  * C104a W0-A2 (Edge E1): host custody of an authn probe's credential, read off the broker wire-auth custody of the
@@ -77,6 +86,9 @@ export type CredentialCustodyReject =
   | 'revocation_effect_undenied'
   | 'revocation_effect_authz_only'
   | 'revocation_effect_other_persona'
+  | 'revocation_effect_redirect_not_login_challenge'
+  | 'revocation_effect_baseline_unwitnessed'
+  | 'revocation_host_order_malformed'
 
 export type CredentialCustodyMiss =
   | { readonly kind: 'reason'; readonly reason: CredentialCustodyReject }
@@ -127,30 +139,117 @@ const rejected = (reason: CredentialCustodyReject): CredentialCustodyMiss =>
 /**
  * 2B-Pre-4k3 (legacy `temporal-revocation.ts` acknowledged event): the cited revocation is a served state-changing
  * request, read off the sealed wire. Its decoded operation is a write, and its sealed outcome is a substantive `2xx`, a
- * bodiless `204` (RFC 9110 no-content framing, `writeAck`: a logout that answers nothing), or a non-login `302` / `303` Post-Redirect-Get bounce onto the
- * request's own origin that neither returns to the request's own path (a redirect back to the form is a refusal) nor
- * carries a return-to residue naming the request (a login bounce). A login / SSO sink is a sealed denial, never served;
- * `301` / `307` / `308` re-send the request elsewhere, so they never show THIS request was served. Never proves the
+ * bodiless `204` (RFC 9110 no-content framing, `writeAck`: a logout that answers nothing), or a non-login `302` / `303`
+ * Post-Redirect-Get bounce onto the request's own origin that neither returns to the request's own path (a redirect
+ * back to the form is a refusal) nor carries a return-to residue naming the request (a login bounce): `acknowledged`.
+ * A login / SSO sink is a sealed denial, never served; `301` / `307` / `308` re-send the request elsewhere, so they never
+ * show THIS request was served. 2B-Pre-4k4: an empty-bodied `2xx` write (a bare `200`) is `empty_ok`, admitted only beside an
+ * independently witnessed `servedBefore -> deniedAfter` effect (it acknowledges nothing by itself). Never proves the
  * revocation took effect: the cited effect arm does.
  */
-export function revocationEventServed(p: FactEvidenceProjection, revoke: CustodyArm): boolean {
+export type RevocationAck = 'acknowledged' | 'empty_ok' | 'unserved'
+
+export function revocationAck(p: FactEvidenceProjection, revoke: CustodyArm): RevocationAck {
   const op = p.view.decodedOperation(revoke.ref)
-  if (!op.ok || op.value.isReadOperation) return false
+  if (!op.ok || op.value.isReadOperation) return 'unserved'
   const o = foldSealedOutcome(p.view, revoke.ref)
-  if (outcomeAdmits(o, 'ok', 'credit')) return true
-  if (o.kind === 'ok')
-    return (
-      o.payload === 'empty' &&
-      writeAck(revoke.fact, sealedBodyText(p.view, revoke.ref, 'response')).kind === 'no_content'
-    )
-  if (o.kind !== 'other' || o.outcome.kind !== 'redirect') return false
+  if (outcomeAdmits(o, 'ok', 'credit')) return 'acknowledged'
+  if (o.kind === 'ok') {
+    if (o.payload !== 'empty') return 'unserved'
+    const body = sealedBodyText(p.view, revoke.ref, 'response')
+    if (writeAck(revoke.fact, body).kind === 'no_content') return 'acknowledged'
+    return body === '' ? 'empty_ok' : 'unserved'
+  }
+  if (o.kind !== 'other' || o.outcome.kind !== 'redirect') return 'unserved'
   const raw = foldOutcome(revoke.fact)
-  return (
-    raw.kind === 'redirect' &&
+  return raw.kind === 'redirect' &&
     raw.redirect === 'other' &&
     exchangeIsPostRedirectGet(revoke.fact) &&
     returnToRedirectResidue(revoke.fact) === null
+    ? 'acknowledged'
+    : 'unserved'
+}
+
+/** 2B-Pre-4k4 (C60): a malformed host-order stamp is unordered against every arm, never ordered by `seq`. */
+export const hostOrderMalformed = (arms: readonly CustodyArm[]): boolean =>
+  arms.some(a => a.fact.hostOrderStamp === 'malformed')
+
+/**
+ * 2B-Pre-4k4: a `3xx` revocation effect refuses G0 only as an account-scoped login challenge (legacy
+ * `redirectedLikeAnon` grammar, `redirect-target-grammar.ts`): one sealed `Location` URI on the request's own origin,
+ * leaving its path (a `3xx` the one codec folds as an auth sink), onto a page the shared auth-sink table names a login
+ * challenge, under no denial / step-up segment,
+ * carrying no OAuth2 / OIDC / SAML response or error, and naming no resource id (a resource-scoped forbidden redirect
+ * shows G0 lost access, never that it stopped authenticating). Any other `3xx` effect is no credential refusal.
+ */
+function loginChallengeRedirect(p: FactEvidenceProjection, arm: CustodyArm): boolean {
+  const o = foldSealedOutcome(p.view, arm.ref)
+  if (o.kind !== 'denied' || o.outcome.kind !== 'redirect') return false
+  const locs = p.view.wireHeaders(arm.ref, 'response', 'location')
+  if ('kind' in locs || locs.length !== 1) return false
+  const raw = p.view.read(locs[0]!).trim()
+  if (!isSingleLocationUri(raw)) return false
+  const origin = URL.parse(arm.fact.origin.trim())
+  const request = origin && URL.parse(arm.fact.pathAndQuery, origin)
+  const target = request && URL.parse(raw, request)
+  if (!origin || !request || !target) return false
+  if (request.origin !== origin.origin || target.origin !== request.origin) return false
+  if (!(target.protocol === 'http:' || target.protocol === 'https:')) return false
+  if (target.username !== '' || target.password !== '') return false
+  const targetPath = normalizedRedirectPath(target.pathname, true)
+  const requestPath = normalizedRedirectPath(request.pathname, false)
+  if (targetPath === null || requestPath === null) return false
+  if (targetPath === '/' || targetPath === requestPath) return false
+  const url = `${target.origin}${targetPath}${target.search}${target.hash}`
+  const authWire = matchAuthWireSink({ method: 'GET', url, body: null })
+  return (
+    authSinkPathKind(targetPath) === 'login_challenge' &&
+    !hasNonChallengeAuthSegment(targetPath) &&
+    !hasConflictingAuthResponse(target, authWire) &&
+    idTokens(targetPath).length === 0
   )
+}
+
+/** A `3xx` effect arm that is no account-scoped login challenge (every other refusal shape passes through). */
+export const redirectEffectNotChallenge = (p: FactEvidenceProjection, arm: CustodyArm): boolean => {
+  const o = foldSealedOutcome(p.view, arm.ref)
+  return o.kind === 'denied' && o.outcome.kind === 'redirect' && !loginChallengeRedirect(p, arm)
+}
+
+const EFFECT_BASELINE = all(
+  need({ kind: 'before', a: 'served', b: 'revoke' }, 'effect_baseline_after_revoke'),
+  need(
+    {
+      kind: 'same',
+      a: 'served',
+      b: 'denied',
+      axis: ['origin', 'object', 'operation', 'principal', 'requestPlane'],
+    },
+    'effect_witness_unbound',
+  ),
+)
+
+/**
+ * 2B-Pre-4k4: an `empty_ok` revoke stands only on an independently witnessed effect: some sealed exchange served the
+ * effect arm's very request (same origin, object, operation, credential atoms and request plane) strictly before the
+ * revoke, so `servedBefore -> deniedAfter` is re-derived here from the projection, never taken from a citation.
+ */
+function effectBaselineWitnessed(
+  p: FactEvidenceProjection,
+  revoke: CustodyArm,
+  deniedAfter: CustodyArm,
+): boolean {
+  return p.facts.some(f => {
+    const a = p.arm(f)
+    if (a === null || hostOrderMalformed([a])) return false
+    if (!outcomeAdmits(foldSealedOutcome(p.view, a.ref), 'ok', 'credit')) return false
+    const arms = {
+      served: a.fact.exchangeId,
+      revoke: revoke.fact.exchangeId,
+      denied: deniedAfter.fact.exchangeId,
+    }
+    return evaluateObligationTree(EFFECT_BASELINE, p.view, { arms, groups: {} }).ok
+  })
 }
 
 /** Every projection arm a standing cites (each must be minted by the projection: the evaluator's spec stage). */
@@ -185,7 +284,12 @@ export function judgeCredentialCustody(
     case 'revoked_access_grant': {
       const access = standing.kind === 'revoked_access_grant'
       if (derived.kind !== 'host_issued') return rejected('revoked_credential_not_host_issued')
-      if (!revocationEventServed(p, standing.revoke)) return rejected('revocation_not_served_write')
+      if (hostOrderMalformed([standing.revoke, standing.deniedAfter, probe]))
+        return rejected('revocation_host_order_malformed')
+      const ack = revocationAck(p, standing.revoke)
+      if (ack === 'unserved') return rejected('revocation_not_served_write')
+      if (ack === 'empty_ok' && !effectBaselineWitnessed(p, standing.revoke, standing.deniedAfter))
+        return rejected('revocation_effect_baseline_unwitnessed')
       const denial = foldSealedOutcome(p.view, standing.deniedAfter.ref)
       if (
         !outcomeAdmits(denial, 'denied', 'credit') &&
@@ -195,6 +299,8 @@ export function judgeCredentialCustody(
       // R3-05: a resource-authz refusal (`forbidden`) shows G0 lost access, never that G0 stopped authenticating.
       if (!access && denial.kind === 'denied' && denial.outcome.kind === 'forbidden')
         return rejected('revocation_effect_authz_only')
+      if (redirectEffectNotChallenge(p, standing.deniedAfter))
+        return rejected('revocation_effect_redirect_not_login_challenge')
       const witness = probeCredentialCustodyOf(p, standing.deniedAfter)
       if (
         witness.kind !== 'host_issued' ||

@@ -91,6 +91,9 @@ export interface BuildEvidenceFactGraphInput {
   readonly mintedCanaries?: readonly MintedCanaryInput[]
 }
 
+/** Raw prove-host stamp custody of one exchange (`FactExchange.hostOrderStamp`). */
+export type HostOrderStamp = 'stamped' | 'unstamped' | 'malformed'
+
 export interface FactExchange {
   readonly exchangeId: string
   readonly seq: number
@@ -100,6 +103,11 @@ export interface FactExchange {
    * stamps (`sent < done`, non-negative safe integers) as data only: the EvidenceView seal alone compares them.
    */
   readonly hostOrder: { readonly sent: number; readonly done: number } | null
+  /**
+   * 2B-Pre-4k4 (C60): the raw stamp custody behind `hostOrder`. `malformed`: a one-sided, non-integer or `sent >= done`
+   * stamp, which `hostOrder` cannot tell from `unstamped`; a malformed arm is unordered against every arm, never `seq`.
+   */
+  readonly hostOrderStamp: HostOrderStamp
   /**
    * Host wall-clock ms window (latency, listener receipts; `startedAtMs <= endedAtMs`, so a 0 ms loopback exchange
    * stays stamped). Never causal order: `hostOrder` alone orders exchanges (`null` = unstamped).
