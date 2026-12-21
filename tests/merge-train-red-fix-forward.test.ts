@@ -22,7 +22,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import { setTimeout as delay } from 'node:timers/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { test, type TestContext } from 'node:test'
+import { after, describe, test, type TestContext } from 'node:test'
 import {
   clearRedLockById,
   readRedLock,
@@ -51,24 +51,44 @@ const DAEMON = join(import.meta.dirname, '..', 'scripts', 'merge-queue-daemon.mj
 const RED_BODY =
   'source=merge_batch_main_red\nsha=' + 'c'.repeat(40) + '\nfailed_tests=tests/x.test.ts\n'
 
+// The fixture points these at its own temp tree. Saved once here and restored once after the file: the concurrent
+// process tests below overlap, so a per-test restore would put a finished test's (removed) paths back.
+const ENV_KEYS = ['KOVO_STATE_DIR', 'KOVO_GATE_STATE_DIR', 'KOVO_TMPDIR', 'KOVO_POOL_LEASES_PATH']
+const SAVED_ENV = Object.fromEntries(ENV_KEYS.map(k => [k, process.env[k]]))
+after(() => {
+  for (const [k, v] of Object.entries(SAVED_ENV))
+    if (v === undefined) delete process.env[k]
+    else process.env[k] = v
+})
+
+let envTurn: Promise<void> = Promise.resolve()
+/**
+ * Runs `step` (fixture setup plus any in-process train call that reads `process.env`) alone among the concurrent
+ * tests, so no other fixture repoints `process.env` mid-step. Spawns start inside it; their children run outside it.
+ */
+async function withEnvTurn<T>(step: () => T | Promise<T>): Promise<T> {
+  const prev = envTurn
+  let release = () => {}
+  envTurn = new Promise(r => (release = r))
+  await prev
+  try {
+    return await step()
+  } finally {
+    release()
+  }
+}
+
 function fixture(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), 'kovo-red-fix-forward-'))
   const repo = join(root, 'repo')
   const state = join(root, 'state')
   mkdirSync(repo)
   seedThisHostTrainRecord(state)
-  const keys = ['KOVO_STATE_DIR', 'KOVO_GATE_STATE_DIR', 'KOVO_TMPDIR', 'KOVO_POOL_LEASES_PATH']
-  const saved = Object.fromEntries(keys.map(k => [k, process.env[k]]))
   process.env.KOVO_STATE_DIR = state
   process.env.KOVO_GATE_STATE_DIR = state
   process.env.KOVO_TMPDIR = join(root, 'tmp')
   process.env.KOVO_POOL_LEASES_PATH = join(root, 'pool-leases.json')
-  t.after(() => {
-    for (const [k, v] of Object.entries(saved))
-      if (v === undefined) delete process.env[k]
-      else process.env[k] = v
-    rmSync(root, { recursive: true, force: true })
-  })
+  t.after(() => rmSync(root, { recursive: true, force: true }))
   const env: NodeJS.ProcessEnv = {
     ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_'))),
     GIT_CONFIG_GLOBAL: '/dev/null',
@@ -292,24 +312,6 @@ test('the standing consumer lands the fix-forward under the lock, then resumes t
   assert.ok(!lines.some(l => l.includes('no merges attempted')))
 })
 
-test('the real merge-queue-daemon.mjs --status reports the last RED_FIX_FORWARD attempt', async t => {
-  const f = fixture(t)
-  f.lock()
-  f.enqueue('agents/fix-a', 'critical')
-  const { d } = deps(f, () => 'GATE_FAILED')
-  await attemptRedFixForward(d)
-  const r = spawnSync(process.execPath, [DAEMON, '--status'], {
-    cwd: f.repo,
-    env: { ...process.env, KOVO_MERGE_NO_PUSH: '1' },
-    encoding: 'utf8',
-  })
-  assert.equal(r.status, 0, r.stderr)
-  assert.match(
-    r.stdout,
-    /^ {2}RED_FIX_FORWARD branch=agents\/fix-a .*outcome=failed status=GATE_FAILED/m,
-  )
-})
-
 test('a settle that throws QUEUE_LOCK_BUSY releases the claim: the emergency ticket is claimable again', async t => {
   const f = fixture(t)
   const token = f.lock()
@@ -451,44 +453,75 @@ function spawnDrain(f: F, gateCmd: string) {
   })
 }
 
-test('the real --drain lands the emergency fix through a real merge-batch child under the lock', async t => {
-  const f = fixture(t)
-  f.enqueue('agents/high-a', 'high')
-  const token = f.lock()
-  const sha = f.enqueue('agents/fix-a', 'critical')
-  const r = await spawnDrain(f, 'true').settled
-  const ctx = `exit=${JSON.stringify(r.exit)}\n${r.output}`
-  assert.match(
-    r.output,
-    new RegExp(`RED_FIX_FORWARD branch=agents/fix-a .*lock=${token} .*outcome=landed`),
-    ctx,
-  )
-  assert.equal(f.ticket('agents/fix-a').state, 'landed', ctx)
-  f.git('merge-base', '--is-ancestor', sha, 'main') // merge-batch landed the ticketed head
-  assert.equal(existsSync(f.lockFile), false, 'merge-batch cleared the waived lock id')
-  assert.equal(readRedFixForwardRecord(f.state)?.outcome, 'landed')
-  assert.equal(
-    f.ticket('agents/high-a').state,
-    'landed',
-    `the lock cleared: the drain landed the rest\n${ctx}`,
-  )
-})
+// The real-process cases run concurrently (each fixture has its own repo, queue, lock and state; children get an env
+// copy taken inside the env turn, and spawnExitSettled resolves its capture dir from `process.env` at spawn, so every
+// spawn starts inside the turn too); the in-process cases above stay serial because they read `process.env` mid-test.
+describe('real merge-queue-daemon.mjs processes', { concurrency: true }, () => {
+  test('the real merge-queue-daemon.mjs --status reports the last RED_FIX_FORWARD attempt', async t => {
+    const { f, env } = await withEnvTurn(async () => {
+      const f = fixture(t)
+      f.lock()
+      f.enqueue('agents/fix-a', 'critical')
+      const { d } = deps(f, () => 'GATE_FAILED')
+      await attemptRedFixForward(d)
+      return { f, env: { ...process.env, KOVO_MERGE_NO_PUSH: '1' } }
+    })
+    const r = spawnSync(process.execPath, [DAEMON, '--status'], {
+      cwd: f.repo,
+      env,
+      encoding: 'utf8',
+    })
+    assert.equal(r.status, 0, r.stderr)
+    assert.match(
+      r.stdout,
+      /^ {2}RED_FIX_FORWARD branch=agents\/fix-a .*outcome=failed status=GATE_FAILED/m,
+    )
+  })
 
-test('a SIGTERM to the real --drain mid-gate kills the gate and returns the claim unsettled', async t => {
-  const f = fixture(t)
-  const token = f.lock()
-  f.enqueue('agents/fix-a', 'critical')
-  const mark = join(f.root, 'gate-started')
-  const { child, settled } = spawnDrain(f, `touch ${JSON.stringify(mark)}; exec sleep 30`)
-  let exited = false
-  void settled.then(() => (exited = true))
-  while (!existsSync(mark) && !exited) await delay(20)
-  child.kill('SIGTERM')
-  const r = await settled
-  const ctx = `exit=${JSON.stringify(r.exit)}\n${r.output}`
-  assert.ok(existsSync(mark), `the gate started:\n${ctx}`)
-  assert.match(r.output, /RED_FIX_FORWARD branch=agents\/fix-a .*outcome=released/, ctx)
-  const e = f.ticket('agents/fix-a')
-  assert.deepEqual([e.state, e.attempts, e.claimedBy], ['queued', 0, null], ctx)
-  assert.equal(readRedLock(f.lockFile)?.token, token, 'no verdict: the lock stays')
+  test('the real --drain lands the emergency fix through a real merge-batch child under the lock', async t => {
+    const { f, token, sha, drain } = await withEnvTurn(() => {
+      const f = fixture(t)
+      f.enqueue('agents/high-a', 'high')
+      const token = f.lock()
+      const sha = f.enqueue('agents/fix-a', 'critical')
+      return { f, token, sha, drain: spawnDrain(f, 'true') }
+    })
+    const r = await drain.settled
+    const ctx = `exit=${JSON.stringify(r.exit)}\n${r.output}`
+    assert.match(
+      r.output,
+      new RegExp(`RED_FIX_FORWARD branch=agents/fix-a .*lock=${token} .*outcome=landed`),
+      ctx,
+    )
+    assert.equal(f.ticket('agents/fix-a').state, 'landed', ctx)
+    f.git('merge-base', '--is-ancestor', sha, 'main') // merge-batch landed the ticketed head
+    assert.equal(existsSync(f.lockFile), false, 'merge-batch cleared the waived lock id')
+    assert.equal(readRedFixForwardRecord(f.state)?.outcome, 'landed')
+    assert.equal(
+      f.ticket('agents/high-a').state,
+      'landed',
+      `the lock cleared: the drain landed the rest\n${ctx}`,
+    )
+  })
+
+  test('a SIGTERM to the real --drain mid-gate kills the gate and returns the claim unsettled', async t => {
+    const { f, token, mark, child, settled } = await withEnvTurn(() => {
+      const f = fixture(t)
+      const token = f.lock()
+      f.enqueue('agents/fix-a', 'critical')
+      const mark = join(f.root, 'gate-started')
+      return { f, token, mark, ...spawnDrain(f, `touch ${JSON.stringify(mark)}; exec sleep 30`) }
+    })
+    let exited = false
+    void settled.then(() => (exited = true))
+    while (!existsSync(mark) && !exited) await delay(20)
+    child.kill('SIGTERM')
+    const r = await settled
+    const ctx = `exit=${JSON.stringify(r.exit)}\n${r.output}`
+    assert.ok(existsSync(mark), `the gate started:\n${ctx}`)
+    assert.match(r.output, /RED_FIX_FORWARD branch=agents\/fix-a .*outcome=released/, ctx)
+    const e = f.ticket('agents/fix-a')
+    assert.deepEqual([e.state, e.attempts, e.claimedBy], ['queued', 0, null], ctx)
+    assert.equal(readRedLock(f.lockFile)?.token, token, 'no verdict: the lock stays')
+  })
 })

@@ -20,7 +20,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { test, type TestContext } from 'node:test'
+import { describe, test, type TestContext } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { createRepoContext, runInvariants } from '../scripts/check-repo-invariants.mts'
 import {
@@ -60,82 +60,86 @@ function readIfPresent(file: string): string {
 
 const landed = (fx: MergeLockRepo): boolean => fx.mainSha() !== fx.baseSha
 
-test('a live fast-lane marker makes merge-stream yield the consumer flock: no gate, no landing', async t => {
-  const s = stream(t, 1)
-  writeFastLaneWait(s.state, { since: 'now', branches: ['agents/fast'], holderPid: null })
-  const r = await s.run()
-  const ctx = `exit=${r.code}\nstdout=${r.stdout}\nstderr=${r.stderr}`
-  assert.equal(mergeStatus(r.stdout), 'LOCK_TIMEOUT', ctx)
-  assert.match(
-    reason(r.stdout),
-    new RegExp(`YIELD_FAST_LANE pid=${process.pid} branches=agents/fast`),
-    ctx,
-  )
-  assert.match(`${r.stdout}${r.stderr}`, /left to the waiting fast lane/, ctx)
-  assert.equal(gateSaw(s.fx), null, 'the gate never ran')
-  assert.equal(landed(s.fx), false, 'main untouched')
-  assert.equal(existsSync(`${s.lockPath}.owner`), false, 'the consumer flock was never taken')
-  const fast = acquireConsumerFlockAsFastLane(s.lockPath)
-  assert.ok(fast, 'the waiting fast lane takes the flock next')
-  fast.release()
-})
-
-test('a fast lane that stops waiting hands the flock to the yielding merge-stream run, which lands', async t => {
-  const fx = makeMergeLockRepo(t)
-  const state = dirname(fx.lockDir)
-  t.after(() => clearFastLaneWait(state))
-  // A private TMPDIR: the run's consumer-flock `hold` ready file (`kovo-queue-lock.*`) is observable here, so the
-  // marker clears only once the run has actually yielded (its startup before the acquire takes seconds on a busy host).
-  const tmp = mkdtempSync(join(tmpdir(), 'merge-stream-yield-tmp-'))
-  t.after(() => rmSync(tmp, { recursive: true, force: true }))
-  writeFastLaneWait(state, { since: 'now', branches: ['agents/fast'], holderPid: null })
-  const run = runChild(t, fx, 'bash', fx.argv, { KOVO_MERGE_LOCK_WAIT_SEC: '60', TMPDIR: tmp })
-  let settled = false
-  void run.then(() => (settled = true))
-  const yielded = () =>
-    readdirSync(tmp).some(
-      f =>
-        f.startsWith('kovo-queue-lock.') &&
-        readIfPresent(join(tmp, f)).startsWith('YIELD_FAST_LANE'),
+// Each process case owns its repo, state dir, merge-lock dir and (the yield case) TMPDIR: they run concurrently, so the
+// two 1 s lock-wait cases overlap the two landings instead of queueing behind them.
+describe('merge-stream consumer flock (real process)', { concurrency: true }, () => {
+  test('a live fast-lane marker makes merge-stream yield the consumer flock: no gate, no landing', async t => {
+    const s = stream(t, 1)
+    writeFastLaneWait(s.state, { since: 'now', branches: ['agents/fast'], holderPid: null })
+    const r = await s.run()
+    const ctx = `exit=${r.code}\nstdout=${r.stdout}\nstderr=${r.stderr}`
+    assert.equal(mergeStatus(r.stdout), 'LOCK_TIMEOUT', ctx)
+    assert.match(
+      reason(r.stdout),
+      new RegExp(`YIELD_FAST_LANE pid=${process.pid} branches=agents/fast`),
+      ctx,
     )
-  while (!yielded() && !settled) await sleep(50)
-  assert.equal(gateSaw(fx), null, 'no gate while the fast lane waits')
-  clearFastLaneWait(state)
-  const r = await run
-  const ctx = `exit=${r.code}\nstdout=${r.stdout}\nstderr=${r.stderr}`
-  assert.match(`${r.stdout}${r.stderr}`, /YIELD_FAST_LANE/, ctx)
-  assert.equal(mergeStatus(r.stdout), 'PASS', ctx)
-  assert.equal(r.code, 0, ctx)
-  assert.equal(landed(fx), true, ctx)
-})
+    assert.match(`${r.stdout}${r.stderr}`, /left to the waiting fast lane/, ctx)
+    assert.equal(gateSaw(s.fx), null, 'the gate never ran')
+    assert.equal(landed(s.fx), false, 'main untouched')
+    assert.equal(existsSync(`${s.lockPath}.owner`), false, 'the consumer flock was never taken')
+    const fast = acquireConsumerFlockAsFastLane(s.lockPath)
+    assert.ok(fast, 'the waiting fast lane takes the flock next')
+    fast.release()
+  })
 
-test('clean twin: no fast lane waits, merge-stream takes the consumer flock and lands', async t => {
-  const s = stream(t, 5)
-  const r = await s.run()
-  const ctx = `exit=${r.code}\nstdout=${r.stdout}\nstderr=${r.stderr}`
-  assert.equal(mergeStatus(r.stdout), 'PASS', ctx)
-  assert.equal(r.code, 0, ctx)
-  assert.notEqual(gateSaw(s.fx), null, ctx)
-  assert.equal(landed(s.fx), true, ctx)
-  // The run's holder lets go of the flock once the run exits (it never outlives its merge-stream pid).
-  let next = acquireConsumerFlockAsFastLane(s.lockPath)
-  while (!next) {
-    await sleep(100)
-    next = acquireConsumerFlockAsFastLane(s.lockPath)
-  }
-  next.release()
-})
+  test('a fast lane that stops waiting hands the flock to the yielding merge-stream run, which lands', async t => {
+    const fx = makeMergeLockRepo(t)
+    const state = dirname(fx.lockDir)
+    t.after(() => clearFastLaneWait(state))
+    // A private TMPDIR: the run's consumer-flock `hold` ready file (`kovo-queue-lock.*`) is observable here, so the
+    // marker clears only once the run has actually yielded (its startup before the acquire takes seconds on a busy host).
+    const tmp = mkdtempSync(join(tmpdir(), 'merge-stream-yield-tmp-'))
+    t.after(() => rmSync(tmp, { recursive: true, force: true }))
+    writeFastLaneWait(state, { since: 'now', branches: ['agents/fast'], holderPid: null })
+    const run = runChild(t, fx, 'bash', fx.argv, { KOVO_MERGE_LOCK_WAIT_SEC: '60', TMPDIR: tmp })
+    let settled = false
+    void run.then(() => (settled = true))
+    const yielded = () =>
+      readdirSync(tmp).some(
+        f =>
+          f.startsWith('kovo-queue-lock.') &&
+          readIfPresent(join(tmp, f)).startsWith('YIELD_FAST_LANE'),
+      )
+    while (!yielded() && !settled) await sleep(50)
+    assert.equal(gateSaw(fx), null, 'no gate while the fast lane waits')
+    clearFastLaneWait(state)
+    const r = await run
+    const ctx = `exit=${r.code}\nstdout=${r.stdout}\nstderr=${r.stderr}`
+    assert.match(`${r.stdout}${r.stderr}`, /YIELD_FAST_LANE/, ctx)
+    assert.equal(mergeStatus(r.stdout), 'PASS', ctx)
+    assert.equal(r.code, 0, ctx)
+    assert.equal(landed(fx), true, ctx)
+  })
 
-test('a consumer flock held elsewhere still times out, naming the holder (no fast lane involved)', async t => {
-  const s = stream(t, 1)
-  const held = acquireConsumerFlockAsFastLane(s.lockPath)
-  assert.ok(held)
-  t.after(() => held.release())
-  const r = await s.run()
-  const ctx = `exit=${r.code}\nstdout=${r.stdout}\nstderr=${r.stderr}`
-  assert.equal(mergeStatus(r.stdout), 'LOCK_TIMEOUT', ctx)
-  assert.match(reason(r.stdout), new RegExp(`waiting ${process.pid}\\b`), ctx)
-  assert.equal(gateSaw(s.fx), null, ctx)
+  test('clean twin: no fast lane waits, merge-stream takes the consumer flock and lands', async t => {
+    const s = stream(t, 5)
+    const r = await s.run()
+    const ctx = `exit=${r.code}\nstdout=${r.stdout}\nstderr=${r.stderr}`
+    assert.equal(mergeStatus(r.stdout), 'PASS', ctx)
+    assert.equal(r.code, 0, ctx)
+    assert.notEqual(gateSaw(s.fx), null, ctx)
+    assert.equal(landed(s.fx), true, ctx)
+    // The run's holder lets go of the flock once the run exits (it never outlives its merge-stream pid).
+    let next = acquireConsumerFlockAsFastLane(s.lockPath)
+    while (!next) {
+      await sleep(100)
+      next = acquireConsumerFlockAsFastLane(s.lockPath)
+    }
+    next.release()
+  })
+
+  test('a consumer flock held elsewhere still times out, naming the holder (no fast lane involved)', async t => {
+    const s = stream(t, 1)
+    const held = acquireConsumerFlockAsFastLane(s.lockPath)
+    assert.ok(held)
+    t.after(() => held.release())
+    const r = await s.run()
+    const ctx = `exit=${r.code}\nstdout=${r.stdout}\nstderr=${r.stderr}`
+    assert.equal(mergeStatus(r.stdout), 'LOCK_TIMEOUT', ctx)
+    assert.match(reason(r.stdout), new RegExp(`waiting ${process.pid}\\b`), ctx)
+    assert.equal(gateSaw(s.fx), null, ctx)
+  })
 })
 
 function tree(t: TestContext, files: Readonly<Record<string, string>>): string {
