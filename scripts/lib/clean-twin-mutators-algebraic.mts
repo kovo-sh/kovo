@@ -207,9 +207,10 @@ function cut(ex: Rec): Rec {
 }
 
 /**
- * 11. The secondary role response is cut on the wire while the probe stays whole: the readback (or, with none, the
- * before-read) that observes the effect stops short of its declared `Content-Length`. `markBodyCut` cuts every cited
- * response; this twin pins that a whole probe never vouches for a cut observation.
+ * 11. The secondary role response is cut on the wire while the probe stays whole: the readback that observes the
+ * write delta stops short of its declared `Content-Length`. `markBodyCut` cuts every cited response; this twin pins
+ * that a whole probe never vouches for a cut effect observation. (A cut before-read is no twin: a read-leak proof need
+ * not lean on it, so the kernel vetoes it only when the cut could hide a relayed grant value.)
  */
 function truncateSecondaryResponseBody(s: FuzzSubject): MutationResult {
   const roles = rolesOf(s)
