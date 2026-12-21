@@ -399,6 +399,37 @@ test(
   },
 )
 
+test(
+  'G9: holds-queue CLI judges the queue lock owner by its recorded boot identity, not its PID alone',
+  onLinux,
+  t => {
+    const lockPath = join(tmp(t, 'queue-lock'), 'merge-queue.lock')
+    const held = q.acquireQueueLock(lockPath, 0)
+    assert.ok(held, 'queue lock acquired')
+    t.after(() => held.release())
+    const ownerFile = `${lockPath}.owner`
+    const owner = readFileSync(ownerFile, 'utf8')
+    assert.deepEqual(
+      JSON.parse(/^owner=(.*)$/m.exec(owner)![1]!),
+      bootIdentity(process.pid),
+      '.owner records boot-safe owner identity',
+    )
+    const { pid, nonce } = held.lease
+    const env = { ...process.env, KOVO_QUEUE_LOCK_TOKEN: JSON.stringify({ lockPath: held.lease.lockPath, pid, nonce }) }
+    const holds = () =>
+      execFileSync(
+        process.execPath,
+        [join(ROOT, 'scripts', 'lib', 'kovo-dispatch-merge-lock.mjs'), 'holds-queue', lockPath],
+        { encoding: 'utf8', env },
+      ).trim()
+    assert.equal(holds(), `held ${process.pid}`)
+    // The same pid and nonce recorded on another boot: the identity check says no.
+    const rebooted = JSON.stringify({ ...bootIdentity(process.pid), bootId: 'old-boot' })
+    writeFileSync(ownerFile, owner.replace(/^owner=.*$/m, `owner=${rebooted}`))
+    assert.match(holds(), /^not-held /)
+  },
+)
+
 test('G9: a worker row whose PID was recycled after a reboot is a stale ghost row', onLinux, t => {
   const peer = livePeer()
   const now = Date.now()
