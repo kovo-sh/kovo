@@ -1,0 +1,89 @@
+{
+  "emulate": "0.15.0",
+  "clients": {
+    "@clerk/backend": "3.41.0",
+    "@octokit/rest": "22.0.1",
+    "emulate": "0.15.0",
+    "openid-client": "6.9.1",
+    "stripe": "23.4.0"
+  },
+  "records": [
+    {
+      "service": "github",
+      "call": "oauth code exchange (client_secret_post)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "github",
+      "call": "oauth code exchange (client_secret_basic)",
+      "result": {
+        "kind": "differs",
+        "detail": "client_secret_basic token exchange failed (POST /login/oauth/access_token answered 401): ClientError: unexpected HTTP response status code",
+        "fixable": "yes"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "expand[] on retrieve (prices.retrieve expand product)",
+      "result": {
+        "kind": "differs",
+        "detail": "expand: ['product'] ignored: product is \"prod_ee8HIPej6mDtg7Rs\" (the SDK sends expand[0]=product)",
+        "fixable": "yes"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "subscriptions.create",
+      "result": {
+        "kind": "missing",
+        "route": "POST /v1/subscriptions",
+        "fixable": "no"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "billingPortal.sessions.create",
+      "result": {
+        "kind": "missing",
+        "route": "POST /v1/billing_portal/sessions",
+        "fixable": "no"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "seeded recurring price keeps recurring",
+      "result": {
+        "kind": "differs",
+        "detail": "seed asked for recurring.interval=month, got type=one_time recurring=undefined",
+        "fixable": "no"
+      }
+    },
+    {
+      "service": "clerk",
+      "call": "auth: made-up secret key refused",
+      "result": {
+        "kind": "unsafe",
+        "detail": "GET /v1/users accepted a credential the vendor never issued",
+        "fixable": "yes"
+      }
+    },
+    {
+      "service": "clerk",
+      "call": "Frontend API /v1/client (browser widgets)",
+      "result": {
+        "kind": "missing",
+        "route": "GET /v1/client (Frontend API)",
+        "fixable": "no"
+      }
+    },
+    {
+      "service": "clerk",
+      "call": "oauth/oidc code exchange (client_secret_basic)",
+      "result": {
+        "kind": "works"
+      }
+    }
+  ]
+}

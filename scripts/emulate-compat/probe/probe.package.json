@@ -1,0 +1,31 @@
+{
+  "name": "kovo-emulate-compat-probe",
+  "private": true,
+  "type": "module",
+  "description": "Pinned Emulate + vendor client libraries for the Emulate compatibility probe. Installed only inside the probe image (npm ci from package-lock.json); never on the host.",
+  "dependencies": {
+    "@anthropic-ai/sdk": "1.23.0",
+    "@aws-sdk/client-cognito-identity-provider": "3.1194.0",
+    "@aws-sdk/client-kms": "3.1194.0",
+    "@aws-sdk/client-s3": "3.1194.0",
+    "@aws-sdk/client-sqs": "3.1194.0",
+    "@aws-sdk/client-sts": "3.1194.0",
+    "@azure/msal-node": "7.2.5",
+    "@clerk/backend": "3.41.0",
+    "@googleapis/drive": "28.0.0",
+    "@googleapis/gmail": "22.2.0",
+    "@linear/sdk": "104.3.0",
+    "@octokit/openapi": "24.0.0",
+    "@octokit/rest": "22.0.1",
+    "@okta/okta-sdk-nodejs": "8.4.0",
+    "@slack/web-api": "8.10.0",
+    "@vercel/sdk": "1.28.79",
+    "emulate": "0.15.0",
+    "mongodb": "7.10.1",
+    "openai": "7.80.0",
+    "openid-client": "6.9.1",
+    "resend": "6.50.0",
+    "stripe": "23.4.0",
+    "twilio": "6.4.1"
+  }
+}
