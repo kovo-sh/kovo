@@ -34,7 +34,6 @@ import { foldRequestHeaders } from '../support/object-address-planes.ts'
 import type { CustodyArm, FactEvidenceProjection } from '../support/typed-outcome.ts'
 import { isValidBaselineObjectId } from '../support/value-provenance.ts'
 import { extractMailboxes } from '../support/wire-identity-floor.ts'
-import type { SelfGrantAuthorityPremise } from '../oracles/self-role-grant.ts'
 import { bodyText } from './adapters/authz-causal-bridge-helpers.ts'
 import {
   foldedId,
@@ -182,10 +181,18 @@ export function verifyDbRowOwnership(input: DbRowOwnershipInput): DbRowOwnership
  *  - `intra_tenant_role` (`principal_only`): `owner_row`, another principal of the actor's OWN tenant (another tenant's
  *    row is a cross-tenant claim, never this one); `self_role_grant_db`, the actor's OWN row whose ONE non-temporal
  *    cell moved exactly as the typed `SelfGrantDelta` names (every other cell unmoved) under a host-verified
- *    `SelfGrantAuthorityPremise`; an owner-row mutation never passes as a self-grant, nor the reverse;
+ *    `SelfGrantAuthorityPremise` (`SelfGrantPremise`); an owner-row mutation never passes as a self-grant, nor the reverse;
  *  - `field_mask_differential`: another principal's row (`principal_only`: the mask, not the tenant, is the line);
  *  - `secondary_fk_attach`: the attach target is another principal's row of another tenant.
  */
+/**
+ * The host-verified authority premise a DB self-grant rides: `oracles/self-role-grant.ts`'s full
+ * `SelfGrantAuthorityPremise` (a k3 module) is assignable to it, so the caller supplies the full premise and this k2
+ * judge reads only its host verification, never importing the oracle layer upward.
+ */
+export interface SelfGrantPremise {
+  readonly hostVerified: true
+}
 export interface SelfGrantDelta {
   readonly column: string
   readonly before: DbCellObservation['value']
@@ -195,7 +202,7 @@ export type IntraTenantMutation =
   | { readonly kind: 'owner_row' }
   | {
       readonly kind: 'self_role_grant_db'
-      readonly premise: SelfGrantAuthorityPremise
+      readonly premise: SelfGrantPremise
       readonly delta: SelfGrantDelta
     }
 export type DbRowBoundary =
@@ -227,7 +234,11 @@ function exactSelfGrantDelta(rows: readonly DbRowObservation[], delta: SelfGrant
     const o = b.cells.find(x => x.column === c.column)
     if (o === undefined || o.valueClass !== c.valueClass) return false
     if (c.column !== delta.column) return sameValue(o.value, c.value)
-    return c.valueClass !== 'temporal' && sameValue(c.value, delta.before) && sameValue(o.value, delta.after)
+    return (
+      c.valueClass !== 'temporal' &&
+      sameValue(c.value, delta.before) &&
+      sameValue(o.value, delta.after)
+    )
   })
 }
 
@@ -240,7 +251,11 @@ export function judgeDbRowBoundary<D extends DbRowBoundary>(
   if (a?.kind !== 'owned') return 'db_row_diff_row_owner_unattested'
   const owner = { principal: norm(a.principal), tenant: norm(a.tenant) }
   for (const b of rest)
-    if (b.kind !== 'owned' || norm(b.principal) !== owner.principal || norm(b.tenant) !== owner.tenant)
+    if (
+      b.kind !== 'owned' ||
+      norm(b.principal) !== owner.principal ||
+      norm(b.tenant) !== owner.tenant
+    )
       return 'db_row_diff_row_owner_unattested'
   const victim = { kind: 'victim', owner } as DbRowBoundaryJudged<D>
   const b: DbRowBoundary = d

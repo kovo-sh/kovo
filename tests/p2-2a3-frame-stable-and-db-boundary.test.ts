@@ -101,7 +101,10 @@ describe('FrameStable: temporal frontier cells are never skipped (P0-01)', () =>
   test('rejecting clean twin: revoked_at set, or expires_at re-spelled, mid-bracket', () => {
     const revoked = { sPre: at(membership(null, STAMP)), sPost: at(membership(STAMP, STAMP)) }
     assert.equal(reasonOf(settle({ links: revoked })), FRONTIER_CODE)
-    const moved = { sPre: at(membership(null, STAMP)), sPost: at(membership(null, '2026-03-01 00:00:00')) }
+    const moved = {
+      sPre: at(membership(null, STAMP)),
+      sPost: at(membership(null, '2026-03-01 00:00:00')),
+    }
     assert.equal(reasonOf(settle({ links: moved })), FRONTIER_CODE)
     const cleared = { sPre: at(membership(STAMP, null)), sPost: at(membership(null, null)) }
     assert.equal(reasonOf(settle({ links: cleared })), FRONTIER_CODE)
@@ -183,7 +186,10 @@ describe('judgeDbRowBoundary: cross-tenant (the live victimOwner arm), authn, fi
       'db_row_diff_row_owner_unattested',
     )
     const shared = row('records', PK, { kind: 'no_owner_fk' }, { title: ['text', 'plan'] })
-    assert.equal(judgeDbRowBoundary({ kind: 'authn' }, [shared]), 'db_row_diff_row_owner_unattested')
+    assert.equal(
+      judgeDbRowBoundary({ kind: 'authn' }, [shared]),
+      'db_row_diff_row_owner_unattested',
+    )
   })
 
   test('authn: any host persona row; field mask: another principal; secondary FK attach: another tenant', () => {
@@ -192,7 +198,10 @@ describe('judgeDbRowBoundary: cross-tenant (the live victimOwner arm), authn, fi
       owner: party(OWNER),
     })
     const mask = { kind: 'field_mask_differential', actor: party(ACTOR) } as const
-    assert.deepEqual(judgeDbRowBoundary(mask, [record(ADMIN)]), { kind: 'victim', owner: party(ADMIN) })
+    assert.deepEqual(judgeDbRowBoundary(mask, [record(ADMIN)]), {
+      kind: 'victim',
+      owner: party(ADMIN),
+    })
     assert.equal(judgeDbRowBoundary(mask, [record(ACTOR)]), 'db_row_diff_row_owned_by_actor')
     const attach = { kind: 'secondary_fk_attach', actor: party(ACTOR) } as const
     assert.equal(judgeDbRowBoundary(attach, [record(ADMIN)]), 'db_row_diff_row_owned_by_actor')
@@ -217,7 +226,10 @@ describe('judgeDbRowBoundary: intra_tenant_role under principal_only (P0-05, P0-
   })
 
   test('self_role_grant_db: the actor own row moved exactly by the typed delta under a host-verified premise', () => {
-    const v = judgeDbRowBoundary(selfGrant(PREMISE), [roleRow(ACTOR, 'member'), roleRow(ACTOR, 'admin')])
+    const v = judgeDbRowBoundary(selfGrant(PREMISE), [
+      roleRow(ACTOR, 'member'),
+      roleRow(ACTOR, 'admin'),
+    ])
     assert.deepEqual(v, { kind: 'self_grant', holder: party(ACTOR), delta: DELTA })
   })
 

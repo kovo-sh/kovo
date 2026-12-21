@@ -113,7 +113,10 @@ describe('DB-Ownership & Frame-Stability sub-cube over the untouched kernel', ()
     assert.equal(cells.length, 3 * 2 * 2 * 2 * 2)
     assert.equal(new Set(cells.map(c => JSON.stringify(c))).size, cells.length)
     const free = cells.filter(c => !dbFrameMustReject(c))
-    assert.deepEqual(free.map(c => c.links), ['walked'])
+    assert.deepEqual(
+      free.map(c => c.links),
+      ['walked'],
+    )
   })
   test('every axis value is realized on both bracket shapes and both baselines confirm', () => {
     assert.equal(dbSeeds.length, 2)

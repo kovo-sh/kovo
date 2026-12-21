@@ -54,7 +54,11 @@ export function frameStable(reads: readonly FrameRead[]): DbRowDiffRejectCode | 
   const [first, ...rest] = reads
   if (first === undefined) return 'db_row_diff_target_unobserved'
   const digest = first.fact.ownershipDigest
-  if (!reads.every(r => isOwnershipDigest(r.fact.ownershipDigest) && r.fact.ownershipDigest === digest))
+  if (
+    !reads.every(
+      r => isOwnershipDigest(r.fact.ownershipDigest) && r.fact.ownershipDigest === digest,
+    )
+  )
     return 'db_row_diff_ownership_digest_mismatch'
   if (!reads.every(r => r.fact.capture.kind === 'complete' && r.fact.capture.links !== undefined))
     return 'db_row_diff_grant_frontier_moved'
