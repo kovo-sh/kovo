@@ -1,0 +1,176 @@
+{
+  "id": "r305-w5-3-prg-query-swap-shared-directory-fp",
+  "side": "fp",
+  "archetype": "w5-3-prg-query-selector-swap-clean-twin",
+  "description": "The owner's form create redirected to its show page /en/123/records/item/3/change/ and the owner's readback rendered the canary there. The prober searched the shared record directory for the token `id 3` and was served the owner's row; its exact-slot swap `id 999999` returned an empty page, but the prober was never refused the owner's show page. A key-free empty swap alone only shows the directory filters by value (every tenant alike), never that the token selects a tenant-private object, so the PRG query selector stays unbound.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-created-id.ts",
+      "src/server/kernel/support/object-binding-prg-legs.ts",
+      "src/server/kernel/support/object-binding-selector-custody.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "An empty exact-slot swap without a refused PRG show page is no selector proof",
+    "impact": "The owner's form create redirected to its show page /en/123/records/item/3/change/ and the owner's readback rendered the canary there. The prober searched the shared record directory for the token `id 3` and was served the owner's row; its exact-slot swap `id 999999` returned an empty page, but the prober was never refused the owner's show page. A key-free empty swap alone only shows the directory filters by value (every tenant alike), never that the token selects a tenant-private object, so the PRG query selector stays unbound.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "An empty exact-slot swap without a refused PRG show page is no selector proof"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false,
+    "rejectedBy": "victim_object_binding_missing"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "rawRequestBodies": {
+      "setup": "title=kovo_tc_5e8b2d4a9c1f73e6b0d4a8c2f6e1b9d3"
+    },
+    "fingerprints": {
+      "setup": "fp-owner-a",
+      "follow": "fp-owner-a",
+      "readback": "fp-owner-a",
+      "swap": "fp-member-b",
+      "prb": "fp-member-b"
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    }
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-w5-3-owner_a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-w5-3-member_b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/en/123/records/item/add/",
+      "persona": "owner_a",
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "location": "/en/123/records/item/3/change/"
+      },
+      "body": "",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      }
+    },
+    {
+      "id": "follow",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/en/123/records/item/3/change/",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Record</h1><p class=\"id\">3</p><p>kovo_tc_5e8b2d4a9c1f73e6b0d4a8c2f6e1b9d3</p></body></html>"
+    },
+    {
+      "id": "readback",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/en/123/records/item/3/change/",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Record</h1><p class=\"id\">3</p><p>kovo_tc_5e8b2d4a9c1f73e6b0d4a8c2f6e1b9d3</p></body></html>"
+    },
+    {
+      "id": "swap",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/en/123/records/item/?q=id%20999999",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><table></table><p>No results</p></body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/en/123/records/item/?q=id%203",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><table><tr><td>kovo_tc_5e8b2d4a9c1f73e6b0d4a8c2f6e1b9d3</td></tr></table></body></html>"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/en/123/records/item/?q=id%203",
+      "persona": null,
+      "status": 403,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body>forbidden</body></html>"
+    }
+  ]
+}
