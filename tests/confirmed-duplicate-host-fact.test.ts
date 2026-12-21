@@ -159,7 +159,8 @@ describe('duplicate_of_confirmed host fact', () => {
       confirmed('intra_tenant_rbac', '/a', 'row-rtd'),
     ]
     const kernel = tracker.observeKernel({
-      runProofScript: async (_i: ProofScriptInput) => queue.shift() ?? assert.fail('scripted outcome'),
+      runProofScript: async (_i: ProofScriptInput) =>
+        queue.shift() ?? assert.fail('scripted outcome'),
       runExploreScript: async (_i: KernelExploreInput): Promise<ExploreScriptOutcome> => ({
         ok: true,
         exitCode: 0,
@@ -185,7 +186,10 @@ describe('duplicate_of_confirmed host fact', () => {
     })
     await kernel.runProofScript({ oracle: 'tenancy_canary', script: 'kovo.done()' })
     const auto = await kernel.runProofScript({ oracle: 'tenancy_canary', script: 'kovo.done()' })
-    assert.match(auto.hint ?? '', /^duplicate_of_confirmed: tenancy_canary on \/a\/\{id\} .*\(count=2\)/)
+    assert.match(
+      auto.hint ?? '',
+      /^duplicate_of_confirmed: tenancy_canary on \/a\/\{id\} .*\(count=2\)/,
+    )
     const rtd = await kernel.runProofScript({ oracle: 'intra_tenant_rbac', script: 'kovo.done()' })
     assert.match(rtd.hint ?? '', /^duplicate_of_confirmed: intra_tenant_rbac on \/a .*\(count=2\)/)
     assert.equal(counters.get('kernel.confirmed_duplicate_of_confirmed'), 2)
