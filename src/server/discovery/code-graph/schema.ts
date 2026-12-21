@@ -161,9 +161,8 @@ function decodeColumn(row: SqlRow, col: string, codec: ColumnCodec): number | st
 
 /** Decode one SQLite row against a column shape; a missing / mistyped column fails closed. */
 export function rowOf<S extends Record<string, ColumnCodec>>(row: SqlRow, shape: S): Decoded<S> {
-  const out: Record<string, number | string | null> = {}
-  for (const [col, codec] of Object.entries(shape)) out[col] = decodeColumn(row, col, codec)
-  return out as Decoded<S>
+  const cols = Object.entries(shape).map(([col, codec]) => [col, decodeColumn(row, col, codec)])
+  return Object.fromEntries(cols) as Decoded<S>
 }
 
 export function rowsOf<S extends Record<string, ColumnCodec>>(
