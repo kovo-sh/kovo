@@ -62,10 +62,30 @@ export function registerWatchedRunSecret(runId: string, secret: WatchedRunSecret
 }
 
 /**
+ * Live broker response-plan maps (one per broker instance), weakly held so a dropped broker leaves with GC. Lab
+ * sensor evidence redacts every live served value from them, as the callback capture does from its broker's plans.
+ */
+const SERVED_PLAN_SOURCES = new Set<WeakRef<ReadonlyMap<string, CanaryResponsePlan>>>()
+
+/** Register a broker's live response-plan map as a served-secret custody source; returns the same map. */
+export function registerServedPlanSource<M extends ReadonlyMap<string, CanaryResponsePlan>>(plans: M): M {
+  SERVED_PLAN_SOURCES.add(new WeakRef(plans))
+  return plans
+}
+
+function* liveServedPlans(): Generator<readonly [string, CanaryResponsePlan]> {
+  for (const ref of SERVED_PLAN_SOURCES) {
+    const plans = ref.deref()
+    if (plans === undefined) SERVED_PLAN_SOURCES.delete(ref)
+    else yield* plans
+  }
+}
+
+/**
  * Watched run secrets of `runId` whose exact bytes occur in any of `observed` (pre-redaction physical sensor text: a
  * lab-bridge DNS name, TLS SNI, SQL statement, ...): kind + SHA-256 only, never the value; sorted and unique.
  */
-export function watchedRunSecretHits(
+function watchedRunSecretHits(
   runId: string,
   observed: readonly string[],
 ): Array<{ secretKind: WatchedRunSecret['secretKind']; secretSha256: string }> {
@@ -87,6 +107,42 @@ export function watchedRunSecretHits(
     })
   }
   return [...hits.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, hit]) => hit)
+}
+
+/** A watched run secret a lab sensor observed: kind + SHA-256 only (never the value). */
+export type LabSensorWatchedSecretHit = ReturnType<typeof watchedRunSecretHits>[number]
+
+/** Every string leaf of a decoded sensor event (the text a custody secret could ride in). */
+function stringLeaves(value: unknown): string[] {
+  if (typeof value === 'string') return [value]
+  if (value === null || typeof value !== 'object') return []
+  return Object.values(value).flatMap(stringLeaves)
+}
+
+function redactLeaves(value: unknown, redact: (text: string) => string): unknown {
+  if (typeof value === 'string') return redact(value)
+  if (Array.isArray(value)) return value.map(item => redactLeaves(item, redact))
+  if (value === null || typeof value !== 'object') return value
+  return Object.fromEntries(
+    Object.entries(value).map(([key, item]) => [key, redactLeaves(item, redact)]),
+  )
+}
+
+/**
+ * Seal one decoded lab sensor event (DB wire tap, network sinkhole) for storage: tag the same-run watched secrets its
+ * raw text carries (kind + sha256), then redact EVERY live served canary value and registered watched run secret
+ * (any run, plus their embedded-base64 cores) from every string leaf. The raw event never leaves this call.
+ */
+export function sealLabSensorEvent<E extends object>(
+  runId: string,
+  event: E,
+): { readonly event: E; readonly watchedSecrets: LabSensorWatchedSecretHit[] } {
+  const watchedSecrets = watchedRunSecretHits(runId, stringLeaves(event))
+  const { secrets } = custodySecrets(liveServedPlans(), null)
+  if (secrets.length === 0) return { event, watchedSecrets }
+  const matcher = compileSecretMatcher(secrets, { minLength: 4 })
+  // Structural copy of a JSON-shaped event: only string leaves change, so the shape stays `E`.
+  return { event: redactLeaves(event, text => matcher.redact(text)) as E, watchedSecrets }
 }
 
 function preambleMac(payload: string): Buffer {
@@ -266,28 +322,35 @@ export type CallbackEvidence = Pick<
 >
 
 /**
- * Pre-redaction capture of one HTTP callback: echo-scan every request plane for same-run served secrets, then store
- * only display windows redacted of EVERY live served secret and registered watched run secret (any run) plus the
- * heuristic scrub. Undecodable bodies keep no preview (raw wire is scanned only).
+ * The host custody needles every stored sensor / callback field is redacted of: every value each live plan served or
+ * minted, every registered watched run secret (any run), and their embedded-base64 cores. Only `runId`'s served and
+ * watched values are mapped for echo attestation (`null` attests none).
  */
-export function captureCallbackEvidence(input: CallbackEvidenceInput): CallbackEvidence {
-  const budgets = CANARY_CALLBACK_CAPTURE_BUDGETS
+function custodySecrets(
+  plans: Iterable<readonly [string, CanaryResponsePlan]>,
+  runId: string | null,
+): {
+  secrets: NamedSecret[]
+  ownerByValue: Map<string, ServedValue>
+  watchedByValue: Map<string, WatchedRunSecret>
+  valueOfForm: Map<string, string>
+} {
   const secrets: NamedSecret[] = []
   const ownerByValue = new Map<string, ServedValue>()
-  for (const [token, plan] of input.plans) {
+  for (const [token, plan] of plans) {
     const servedSecretSha256 = sha256Hex(plan.secret)
     for (const value of servedValuesOf(plan)) {
       secrets.push({ value, placeholder: SERVED_SECRET_PLACEHOLDER })
-      if (input.runId !== null && plan.runId === input.runId)
+      if (runId !== null && plan.runId === runId)
         ownerByValue.set(value, { token, servedSecretSha256 })
     }
     for (const value of redactOnlyValuesOf(plan))
       secrets.push({ value, placeholder: SERVED_SECRET_PLACEHOLDER })
   }
   const watchedByValue = new Map<string, WatchedRunSecret>()
-  for (const { runId, secret } of WATCHED_SECRET_REGISTRATIONS) {
+  for (const { runId: owner, secret } of WATCHED_SECRET_REGISTRATIONS) {
     secrets.push({ value: secret.value, placeholder: WATCHED_SECRET_PLACEHOLDER })
-    if (input.runId !== null && runId === input.runId) watchedByValue.set(secret.value, secret)
+    if (runId !== null && owner === runId) watchedByValue.set(secret.value, secret)
   }
   // Plane-2 encoded-secret custody: every raw value's embedded-base64 cores match (and redact) as that value. They
   // follow every raw value, so a matcher overflow drops cores before any raw secret.
@@ -300,6 +363,20 @@ export function captureCallbackEvidence(input: CallbackEvidenceInput): CallbackE
       secrets.push({ value: core, placeholder })
     }
   }
+  return { secrets, ownerByValue, watchedByValue, valueOfForm }
+}
+
+/**
+ * Pre-redaction capture of one HTTP callback: echo-scan every request plane for same-run served secrets, then store
+ * only display windows redacted of EVERY live served secret and registered watched run secret (any run) plus the
+ * heuristic scrub. Undecodable bodies keep no preview (raw wire is scanned only).
+ */
+export function captureCallbackEvidence(input: CallbackEvidenceInput): CallbackEvidence {
+  const budgets = CANARY_CALLBACK_CAPTURE_BUDGETS
+  const { secrets, ownerByValue, watchedByValue, valueOfForm } = custodySecrets(
+    input.plans,
+    input.runId,
+  )
   const matcher = compileSecretMatcher(secrets, { minLength: 4 })
   const echoes = new Map<string, CanaryServedSecretEcho>()
   const watchedEchoes = new Map<string, CanaryWatchedSecretEcho>()
