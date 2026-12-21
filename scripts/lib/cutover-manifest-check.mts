@@ -823,7 +823,7 @@ function evalCallerRule(
   if (anchor.kind === 'missing') return missing(anchor.why)
   const undeclared = callerDeclarationProblem(api, unwrap, anchor.sf, rule)
   if (undeclared !== null) return missing(undeclared)
-  const found = findProductionCallers(api, unwrap, repo, rule)
+  const found = findProductionCallers(api, unwrap, repo, rule, anchor.sf)
   if (found.kind === 'no-files')
     return missing(`callerGlob ${rule.callerGlob} matched 0 non-test source files`)
   if (found.callers.length > 0) return null
