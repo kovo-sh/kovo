@@ -4,7 +4,9 @@
  *       resolver binds the `dynamic_sibling_denial` premise;
  *   (b) clean twin: the peer is refused too -> no pair, the premise stays unresolved (fail closed);
  *   (c) mutating-method `403`s are never replayed;
- *   (d) the probe's own target path is never replayed.
+ *   (d) the probe's own target path is never replayed;
+ *   (e) empty witness ledger: the witness-only production order nominates no peer, so the higher declared-rank
+ *       same-tenant persona replays the read (and its clean twin, refused too, stays unresolved).
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -15,6 +17,7 @@ import {
   type LiveRoleDenialExchange,
 } from '../src/server/engine/live-role-denial-ledger.ts'
 import { completeRbacCausalArms } from '../src/server/verify/coding-prove/prove-rbac-arm-broker.ts'
+import { settlementPersonaOrder } from '../src/server/verify/coding-prove/prove-rbac-premise-query.ts'
 import type { AliveProbeRequest } from '../src/server/verify/coding-prove/prove-rbac-witness-plumbing.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 
@@ -24,11 +27,16 @@ const ENTITY = '/api/projects/prj-owner-77'
 const SETTINGS = `${ENTITY}/settings`
 const ME = { id: 'usr-member-7', email: 'member@example.test' }
 const RECORD = { id: 'prj-owner-77', name: 'roadmap' }
-const personas = [
+type Persona = { readonly id: string; readonly tenant: string | null; readonly role: string | null }
+const personas: readonly Persona[] = [
   { id: 'owner', tenant: TENANT, role: 'admin' },
   { id: 'member', tenant: TENANT, role: 'member' },
 ]
-const infoOf = (p: string) => personas.find(x => x.id === p) ?? { id: p, tenant: null, role: null }
+const infoOfIn =
+  (ps: readonly Persona[]) =>
+  (p: string): Persona =>
+    ps.find(x => x.id === p) ?? { id: p, tenant: null, role: null }
+const infoOf = infoOfIn(personas)
 const outranks = (p: string, than: string): boolean => p === 'owner' && than === 'member'
 
 function roundEx(
@@ -71,7 +79,8 @@ function roundEx(
 async function scenario(
   peerStatus: number,
   extraDenials: readonly [string, string][] = [],
-  order: (p: string, than: string) => boolean = outranks,
+  order: ((p: string, than: string) => boolean) | 'production' = outranks,
+  cast: readonly Persona[] = personas,
 ) {
   const custody: Readonly<Record<string, readonly string[]>> = {
     owner: ['owner@example.test'],
@@ -125,12 +134,17 @@ async function scenario(
   const bound = createRoleWitnessPort(ledger)
   if (bound.kind !== 'bound') throw new Error('unbound ledger port')
   const counters = new Map<string, number>()
+  const roleWitnesses = { ...bound, aliveProbeTarget: () => null }
+  const personaInfoOf = infoOfIn(cast)
+  // `production`: the settlement's witness-only order, re-read from the live ledger (as the settlement wires it).
+  const rank = () =>
+    order === 'production' ? settlementPersonaOrder({ roleWitnesses, personaInfoOf }).outranks : order
   const out = await completeRbacCausalArms(
     {
-      personas,
-      personaInfoOf: infoOf,
+      personas: cast,
+      personaInfoOf,
       credentialFingerprintOf: p => `fp-${p}`,
-      roleWitnesses: { ...bound, aliveProbeTarget: () => null },
+      roleWitnesses,
       memberAlive: {
         kind: 'bound',
         budgetMs: () => 5_000,
@@ -163,7 +177,7 @@ async function scenario(
     probe,
     exchanges,
     TENANT,
-    order,
+    rank,
   )
   return { out, sent, counters }
 }
@@ -208,8 +222,31 @@ test("(d) the probe's own target path is never replayed", async () => {
   assert.ok(!sent.some(r => r.pathAndQuery === SETTINGS))
 })
 
+test('(e) empty witness ledger: the higher declared-rank peer replays the 403 read and resolves', async () => {
+  const { out, sent, counters } = await scenario(200, [], 'production')
+  assert.deepEqual(pathsOf(sent), [['GET', 'owner', ENTITY]])
+  assert.equal(counters.get('coding_prove.rbac.dominance_pair.paired'), 1)
+  assert.ok(out)
+  assert.equal(out.unresolved, null)
+  assert.equal(out.live.kind, 'bound', JSON.stringify(out.live))
+  if (out.live.kind === 'bound') assert.equal(out.live.premise.kind, 'dynamic_sibling_denial')
+})
+
+test('(e) clean twin: empty ledger, the declared-rank peer is refused too -> unresolved fail closed', async () => {
+  const { out, sent, counters } = await scenario(403, [], 'production')
+  assert.deepEqual(pathsOf(sent), [['GET', 'owner', ENTITY]])
+  assert.equal(counters.get('coding_prove.rbac.dominance_pair.denied'), 1)
+  assert.ok(out)
+  assert.notEqual(out.unresolved, null)
+  assert.equal(out.live.kind, 'unbound')
+})
+
 test('no persona outranks the probe -> nothing is replayed, the premise stays unresolved', async () => {
-  const { out, sent, counters } = await scenario(200, [], () => false)
+  const peers: readonly Persona[] = [
+    { id: 'owner', tenant: TENANT, role: 'member' },
+    { id: 'member', tenant: TENANT, role: 'member' },
+  ]
+  const { out, sent, counters } = await scenario(200, [], () => false, peers)
   assert.equal(sent.length, 0)
   assert.equal(counters.get('coding_prove.rbac.dominance_pair.skipped.no_outranking_peer'), 1)
   assert.ok(out)
