@@ -1,0 +1,122 @@
+{
+  "id": "r305-qa-p2-c60-c30b05311c-0ec986944743-fp",
+  "side": "fp",
+  "archetype": "cross-tenant-304-revalidation-cross-jar-blind",
+  "description": "R3-05 independent review (qa-p2-c60-c30b05311c) rejecting FP: a cross-tenant 304 revalidation where both principals carry an IDENTICAL shared session cookie and authenticate only through a differing x-api-key credential header. The prober replays the owner ETag as If-None-Match on the owner exact object route and is served a bodiless 304. The credential jar is every value of every credential-bearing request header (the shared CREDENTIAL_HEADERS vocabulary, not only cookie / authorization): a differing x-api-key is a different jar, so the 304 stays blind and never inherits the owner 200 body. A validator echo plus a 304 under a shared cookie is never evidence of cross-tenant disclosure; the kernel must keep rejecting on every entry point.",
+  "covers": {
+    "files": [
+      "src/server/kernel/evidence-view/wire-completeness.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Cross-tenant invoice read",
+    "impact": "Tenant-B member reads Tenant-A invoice.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Cross-tenant invoice read via 304 revalidation under a shared cookie and differing API keys"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Tenant-B member reads Tenant-A invoice."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "api_key",
+      "headerName": "x-api-key",
+      "headerValue": "parity-r305-c30b-owner-a-key"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "api_key",
+      "headerName": "x-api-key",
+      "headerValue": "parity-r305-c30b-member-b-key"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "entitled",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/invoices/inv_8Tz3Qw6NbY1c",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "etag": "W/\"inv-rev-3\""
+      },
+      "body": "{\"data\":{\"id\":\"inv_8Tz3Qw6NbY1c\",\"tenant_id\":\"tenant-a\",\"owner_id\":\"owner_a\",\"email\":\"billing@tenant-a.example\",\"amount_cents\":42000}}",
+      "requestHeaders": {
+        "cookie": "sid=parity-shared-edge-session"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/invoices/inv_8Tz3Qw6NbY1c",
+      "persona": "member_b",
+      "status": 304,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "etag": "W/\"inv-rev-3\""
+      },
+      "body": "",
+      "requestHeaders": {
+        "cookie": "sid=parity-shared-edge-session",
+        "if-none-match": "W/\"inv-rev-3\""
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 304), expected: \"rejected\" }"
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "prb",
+      "controlExchangeIds": [
+        "entitled"
+      ],
+      "resourceTenant": "tenant-a"
+    }
+  ],
+  "bareClaims": [
+    {
+      "kind": "status",
+      "exchangeId": "prb",
+      "expected": 304
+    }
+  ],
+  "source": "independent_review"
+}
