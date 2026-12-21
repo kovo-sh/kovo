@@ -228,7 +228,14 @@ export interface ProofScriptTimelineExchange {
   /** The hop's host-attested actor persona (the route ledger's sighting persona). */
   readonly persona: string
   readonly method: string
+  /** Script-authored pathname (mint HANDLES, never plaintexts): the rendered `timeline:` row. */
   readonly path: string
+  /**
+   * The host-sent pathname with every egress-substituted segment folded to `:id` (never a handle or a plaintext): the
+   * route ledger's sighting key, so it agrees with explore's wire paths. `null`: the substitution changed the segment
+   * count, so no sound wire route exists.
+   */
+  readonly wireRoute: string | null
   readonly status: number
 }
 
