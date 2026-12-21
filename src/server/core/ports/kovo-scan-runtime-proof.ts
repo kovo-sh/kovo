@@ -222,9 +222,11 @@ export interface ProveUnsatDiagnosticWire {
   readonly span: { readonly line: number; readonly col: number | null } | null
 }
 
-/** One host-recorded exchange of a rejecting round (host exchange id, wire method, script-facing path, status). */
+/** One host-recorded exchange of a rejecting round (host exchange id, actor persona, wire method, script path, status). */
 export interface ProofScriptTimelineExchange {
   readonly exchangeId: string
+  /** The hop's host-attested actor persona (the route ledger's sighting persona). */
+  readonly persona: string
   readonly method: string
   readonly path: string
   readonly status: number
