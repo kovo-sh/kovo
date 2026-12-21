@@ -333,6 +333,7 @@ export type JudgeConfig =
  */
 export function stubAttorney(citations: readonly SpanCitation[]): AttorneyPort {
   return {
+    spanClaims: { kind: 'unwired', reason: 'offline_replay' },
     argue: async () => ({
       kind: 'submitted',
       args: {
@@ -342,6 +343,7 @@ export function stubAttorney(citations: readonly SpanCitation[]): AttorneyPort {
         platformGlobalAuthority: 'none',
         executedBranchData: 'tenant_private_or_state_change',
         executedBranchPolicy: 'restricted_or_bypassed',
+        restrictionBasis: 'same_entity_read_restricted',
         label: 'EXPLICIT_RESTRICTION_VIOLATED',
         citations: citations.map(c => ({ ...c })),
       },

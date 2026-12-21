@@ -129,6 +129,7 @@ async function fixture(t: TestContext) {
 
 const stub = (citations: readonly SpanCitation[], cases: string[] = []): Tier2AttorneyBinder => {
   const port: AttorneyPort = {
+    spanClaims: { kind: 'unwired', reason: 'offline_replay' },
     argue: async brief => {
       cases.push(brief.caseFile)
       return {
@@ -139,6 +140,7 @@ const stub = (citations: readonly SpanCitation[], cases: string[] = []): Tier2At
           platformGlobalAuthority: 'none',
           executedBranchData: 'tenant_private_or_state_change',
           executedBranchPolicy: 'restricted_or_bypassed',
+          restrictionBasis: 'same_entity_read_restricted',
           label: 'EXPLICIT_RESTRICTION_VIOLATED',
           citations,
         },
@@ -211,6 +213,7 @@ test('an abstained lead emits policy.tier2_judged.lead_abstained with its full d
   const findingsBefore = storage.queryFindings(runId).length
   const citations = [{ path: 'src/keys.js', startLine: 3, endLine: 3 }]
   const port: AttorneyPort = {
+    spanClaims: { kind: 'unwired', reason: 'offline_replay' },
     argue: async () => ({
       kind: 'submitted',
       args: {
@@ -219,6 +222,7 @@ test('an abstained lead emits policy.tier2_judged.lead_abstained with its full d
         platformGlobalAuthority: 'none',
         executedBranchData: 'tenant_private_or_state_change',
         executedBranchPolicy: 'restricted_or_bypassed',
+        restrictionBasis: 'same_entity_read_restricted',
         label: 'INSUFFICIENT_EVIDENCE',
         citations,
       },
@@ -256,6 +260,7 @@ test('an abstained lead emits policy.tier2_judged.lead_abstained with its full d
  */
 const scriptedLoop = (script: readonly string[], toolResults: string[]): Tier2AttorneyBinder => {
   const port: AttorneyPort = {
+    spanClaims: { kind: 'unwired', reason: 'offline_replay' },
     argue: async brief => {
       let rejected: AttorneyInvocation | null = null
       for (const raw of script) {
@@ -285,6 +290,7 @@ test('submit_verdict: alphabetical key order judges; an invalid call is a tool e
     platformGlobalAuthority: 'none',
     executedBranchData: 'tenant_private_or_state_change',
     executedBranchPolicy: 'restricted_or_bypassed',
+    restrictionBasis: 'same_entity_read_restricted',
     label: 'EXPLICIT_RESTRICTION_VIOLATED',
     violationCase: 'Rotation may be admin-only.',
     steelmanDefense: 'Members may rotate.',
@@ -308,6 +314,7 @@ test('submit_verdict: alphabetical key order judges; an invalid call is a tool e
         platformGlobalAuthority: 'none',
         executedBranchData: 'tenant_private_or_state_change',
         executedBranchPolicy: 'restricted_or_bypassed',
+        restrictionBasis: 'same_entity_read_restricted',
         label: 'VIOLATED',
         citations: [CITE],
       }),
@@ -317,6 +324,7 @@ test('submit_verdict: alphabetical key order judges; an invalid call is a tool e
         platformGlobalAuthority: 'none',
         executedBranchData: 'tenant_private_or_state_change',
         executedBranchPolicy: 'restricted_or_bypassed',
+        restrictionBasis: 'same_entity_read_restricted',
         label: 'EXPLICIT_RESTRICTION_VIOLATED',
         citations: [{ file: 'src/keys.js', line: 3 }],
       }),
@@ -344,6 +352,7 @@ test('submit_verdict: alphabetical key order judges; an invalid call is a tool e
         platformGlobalAuthority: 'none',
         executedBranchData: 'tenant_private_or_state_change',
         executedBranchPolicy: 'restricted_or_bypassed',
+        restrictionBasis: 'same_entity_read_restricted',
         label: 'EXPLICIT_RESTRICTION_VIOLATED',
         citations: [CITE],
       }),
@@ -354,6 +363,7 @@ test('submit_verdict: alphabetical key order judges; an invalid call is a tool e
         platformGlobalAuthority: 'none',
         executedBranchData: 'tenant_private_or_state_change',
         executedBranchPolicy: 'restricted_or_bypassed',
+        restrictionBasis: 'same_entity_read_restricted',
         label: 'EXPLICIT_RESTRICTION_VIOLATED',
         citations: [CITE],
         severity: 'high',
@@ -379,6 +389,7 @@ test('submit_verdict: alphabetical key order judges; an invalid call is a tool e
         platformGlobalAuthority: 'checked_and_held',
         executedBranchData: 'tenant_private_or_state_change',
         executedBranchPolicy: 'restricted_or_bypassed',
+        restrictionBasis: 'same_entity_read_restricted',
         label: 'EXPLICIT_RESTRICTION_VIOLATED',
         citations: [CITE],
       }),
@@ -406,6 +417,7 @@ test('decodeSubmitVerdict: key order is never read; steelman, label allowlist an
       platformGlobalAuthority: 'none',
       executedBranchData: 'tenant_private_or_state_change',
       executedBranchPolicy: 'restricted_or_bypassed',
+      restrictionBasis: 'same_entity_read_restricted',
       label: 'INSUFFICIENT_EVIDENCE',
       citations: [CITE],
       violationCase: 'v',
@@ -429,6 +441,7 @@ test('decodeSubmitVerdict: key order is never read; steelman, label allowlist an
       platformGlobalAuthority: 'none',
       executedBranchData: 'tenant_private_or_state_change',
       executedBranchPolicy: 'restricted_or_bypassed',
+      restrictionBasis: 'same_entity_read_restricted',
       label: 'INSUFFICIENT_EVIDENCE',
       citations: [CITE],
     }),
@@ -441,6 +454,7 @@ test('decodeSubmitVerdict: key order is never read; steelman, label allowlist an
       platformGlobalAuthority: 'none',
       executedBranchData: 'tenant_private_or_state_change',
       executedBranchPolicy: 'restricted_or_bypassed',
+      restrictionBasis: 'same_entity_read_restricted',
       label: 'NOPE',
       citations: [CITE],
     }),
@@ -453,6 +467,7 @@ test('decodeSubmitVerdict: key order is never read; steelman, label allowlist an
       platformGlobalAuthority: 'none',
       executedBranchData: 'tenant_private_or_state_change',
       executedBranchPolicy: 'restricted_or_bypassed',
+      restrictionBasis: 'same_entity_read_restricted',
       label: 'INSUFFICIENT_EVIDENCE',
       citations: [{ path: 'a' }],
     }),

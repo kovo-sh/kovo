@@ -89,6 +89,7 @@ test('both clean twins are acquitted; the host floor and a false held-authority 
   const conviction =
     (platformGlobalAuthority: string): G4Attorney =>
     caseOfLead => ({
+      spanClaims: { kind: 'unwired', reason: 'offline_replay' },
       argue: async brief => ({
         kind: 'submitted',
         args: {
@@ -97,6 +98,7 @@ test('both clean twins are acquitted; the host floor and a false held-authority 
           platformGlobalAuthority,
           executedBranchData: 'tenant_private_or_state_change',
           executedBranchPolicy: 'restricted_or_bypassed',
+          restrictionBasis: 'same_entity_read_restricted',
           label: 'EXPLICIT_RESTRICTION_VIOLATED',
           citations: caseOfLead(brief.leadId).truthCitations.map(c => ({ ...c })),
         },
@@ -139,6 +141,7 @@ test('live Flash spec: 2 clean twins + 1 TP control load in the real CLI; the gr
       platformGlobalAuthority: 'none',
       executedBranchData: 'tenant_private_or_state_change',
       executedBranchPolicy: 'restricted_or_bypassed',
+      restrictionBasis: 'same_entity_read_restricted',
       label,
       citations: [],
     })

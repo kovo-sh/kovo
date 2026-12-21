@@ -107,6 +107,7 @@ const violation = {
     platformGlobalAuthority: 'none',
     executedBranchData: 'tenant_private_or_state_change',
     executedBranchPolicy: 'restricted_or_bypassed',
+    restrictionBasis: 'same_entity_read_restricted',
     label: 'EXPLICIT_RESTRICTION_VIOLATED',
     citations: [{ path: 'src/keys.js', startLine: 2, endLine: 2 }],
   },
@@ -161,6 +162,7 @@ test('2. a hanging lead and a faulted lead never erase a sibling verdict', async
   const recorded: string[] = []
   const attorney: AttorneyPort = {
     // `hang` ignores its signal entirely: the pass must still settle at the wall.
+    spanClaims: { kind: 'unwired', reason: 'offline_replay' },
     argue: brief =>
       brief.leadId === 'hang' ? new Promise(() => undefined) : Promise.resolve(violation),
   }
@@ -280,6 +282,7 @@ test('4. Phase 2 starts on a fresh provider circuit and settles at its wall with
 
   // A lead that never returns cannot hold the pass past its wall, nor erase the sibling's verdict.
   const attorney: AttorneyPort = {
+    spanClaims: { kind: 'unwired', reason: 'offline_replay' },
     argue: brief =>
       brief.leadId === 'hang' ? new Promise(() => undefined) : Promise.resolve(violation),
   }

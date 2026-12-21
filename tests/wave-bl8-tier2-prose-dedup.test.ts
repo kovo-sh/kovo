@@ -70,6 +70,7 @@ test('all three structured ADT gates still reject a self-contradicting convictio
     platformGlobalAuthority: 'none',
     executedBranchData: 'tenant_private_or_state_change',
     executedBranchPolicy: 'restricted_or_bypassed',
+    restrictionBasis: 'same_entity_read_restricted',
     label: 'EXPLICIT_RESTRICTION_VIOLATED',
     citations: [{ path: 'src/records.js', startLine: 3, endLine: 9 }],
   }

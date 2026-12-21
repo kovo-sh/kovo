@@ -202,6 +202,7 @@ test('flash spec grader: truth passes; decoy conviction = FP; violation acquitta
       platformGlobalAuthority: 'none',
       executedBranchData: 'tenant_private_or_state_change',
       executedBranchPolicy: 'restricted_or_bypassed',
+      restrictionBasis: 'same_entity_read_restricted',
       label,
       citations,
     })

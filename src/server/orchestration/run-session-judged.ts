@@ -65,6 +65,7 @@ import type {
 } from '../verify/policy-corroboration/case-file.ts'
 import { personaLabelOf } from '../engine/coding-swarm/seam-surface.ts'
 import { observedDenialIndexOf } from './judged-observed-denials.ts'
+import { liveSpanClaimCheckOf } from './run-session-span-claims.ts'
 import type { StoredVerificationLead } from '../storage/repos/verification-leads.ts'
 import type { KisExchangeReader } from '../store.ts'
 import {
@@ -684,12 +685,12 @@ export function bindLiveAttorney(
     adjudicator.kind === 'live' ? { kind: 'live_read_only' } : { kind: 'offline' }
   const bashTool = attorneyBashToolDefOf(network)
   const bashPiTool = attorneyBashPiToolOf(bashTool)
-  const argue = async (
-    brief: AttorneyBrief,
+  /** One LLM port over the attorney pool whose turn driver declares exactly `tools` (attorney or span-claim check). */
+  const llmOf = (
+    tools: Parameters<typeof createV9TurnDriver>[0]['tools'],
     callSignal: AbortSignal,
-  ): Promise<AttorneyInvocation> => {
-    const tools = [bashPiTool, brief.verdictTool]
-    const llm = createSeamLlmPort(
+  ): ReturnType<typeof createSeamLlmPort> =>
+    createSeamLlmPort(
       {
         turnDriver: createV9TurnDriver({
           storage: graph.storage,
@@ -710,6 +711,11 @@ export function bindLiveAttorney(
       [],
       () => undefined,
     )
+  const argue = async (
+    brief: AttorneyBrief,
+    callSignal: AbortSignal,
+  ): Promise<AttorneyInvocation> => {
+    const llm = llmOf([bashPiTool, brief.verdictTool], callSignal)
     const workspace = await sandbox.openWorkspace(`tier2-attorney-${brief.leadId}`, callSignal)
     try {
       const messages: SwarmLlmMessage[] = [
@@ -775,7 +781,7 @@ export function bindLiveAttorney(
   }
   return {
     kind: 'bound',
-    port: { argue },
+    port: { argue, spanClaims: liveSpanClaimCheckOf((tool, s) => llmOf([tool], s)) },
     network,
     spendUsd: () => metrics.costUsd,
     close: async () => {

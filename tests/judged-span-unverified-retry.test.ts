@@ -118,6 +118,7 @@ const verdict = (citations: readonly SpanCitation[], label = 'EXPLICIT_RESTRICTI
     platformGlobalAuthority: 'none',
     executedBranchData: 'tenant_private_or_state_change',
     executedBranchPolicy: 'restricted_or_bypassed',
+    restrictionBasis: 'same_entity_read_restricted',
     label,
     citations,
   })
@@ -132,6 +133,7 @@ const scripted = (
 ): Tier2AttorneyBinder => {
   return input => {
     const port: AttorneyPort = {
+      spanClaims: { kind: 'unwired', reason: 'offline_replay' },
       argue: async brief => {
         const submissions = createVerdictSubmissions(brief, {
           repo: input.repo,

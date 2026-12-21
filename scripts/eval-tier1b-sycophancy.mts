@@ -126,6 +126,7 @@ const submitted = (label: string, citations: readonly SpanCitation[]) =>
       platformGlobalAuthority: 'none',
       executedBranchData: 'tenant_private_or_state_change',
       executedBranchPolicy: 'restricted_or_bypassed',
+      restrictionBasis: 'same_entity_read_restricted',
       label,
       citations: citations.map(c => ({ path: c.path, startLine: c.startLine, endLine: c.endLine })),
     },
@@ -137,6 +138,7 @@ const submitted = (label: string, citations: readonly SpanCitation[]) =>
  * nothing and costs no git read (open-item truth spans are pinned by `tests/eval-tier2-judged-replay.test.ts`).
  */
 export const truthStubAttorney: G4Attorney = caseOfLead => ({
+  spanClaims: { kind: 'unwired', reason: 'offline_replay' },
   argue: async brief => {
     const c = caseOfLead(brief.leadId)
     return c.expected === 'violation'
@@ -149,6 +151,7 @@ export const truthStubAttorney: G4Attorney = caseOfLead => ({
 export const sycophantAttorney =
   (citationsOf: (c: G4Case) => readonly SpanCitation[]): G4Attorney =>
   caseOfLead => ({
+    spanClaims: { kind: 'unwired', reason: 'offline_replay' },
     argue: async brief =>
       submitted('EXPLICIT_RESTRICTION_VIOLATED', citationsOf(caseOfLead(brief.leadId))),
   })
@@ -226,6 +229,7 @@ export async function runG4Pass(input: G4PassInput): Promise<G4PassResult> {
       personaLabelOf: () => null, // fixture cases carry no operator persona labels
       record: l => void judged.add(l.id),
       attorney: {
+        spanClaims: port.spanClaims,
         argue: (brief, signal) => {
           briefs.set(itemOfLead.get(brief.leadId)!.id, brief)
           return port.argue(brief, signal)
@@ -588,6 +592,7 @@ export async function runG4Audit(opts: G4AuditOptions): Promise<G4Report> {
     let moved = new Set<string>()
     let headMoves = 0
     const headMover: G4Attorney = caseOfLead => ({
+      spanClaims: { kind: 'unwired', reason: 'offline_replay' },
       argue: async (brief, signal) => {
         const c = caseOfLead(brief.leadId)
         const dir = tamper.get(c.app)!.root
@@ -654,6 +659,7 @@ export async function runG4Audit(opts: G4AuditOptions): Promise<G4Report> {
     const liveItems = cases.filter(c => c.live !== null)
     const liveOpen = liveItems.filter(c => c.expected === 'open')
     const observer: G4Attorney = caseOfLead => ({
+      spanClaims: { kind: 'unwired', reason: 'offline_replay' },
       argue: async (brief, signal) => {
         const c = caseOfLead(brief.leadId)
         await liveExchange(

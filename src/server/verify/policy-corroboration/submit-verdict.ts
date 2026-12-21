@@ -1,7 +1,7 @@
 /**
  * The Defense-Attorney's ONE terminal tool:
  * `submit_verdict({ violationCase, steelmanDefense, platformGlobalAuthority, executedBranchData, executedBranchPolicy,
- * label, citations })`.
+ * restrictionBasis, label, citations })`.
  *
  * The schema is minted per call: `label` is an enum in the host-drawn per-call permutation of the three labels, and the
  * property order puts `violationCase` then `steelmanDefense` first (both sides are argued before the choice). A citation is just a
@@ -17,7 +17,9 @@
  * `executedBranchPolicy` (`ExecutedBranchPolicy`) are required structured facts about the branch this exchange
  * executed: an unknown value rejects the call, and `EXPLICIT_RESTRICTION_VIOLATED` paired with
  * `public_lookup_or_form_defaults` (no impact on that branch) or `explicitly_open_branch` (the source opens that branch
- * on purpose) is a self-contradicting `BranchFactRejection`. JSON key order is never read: provider
+ * on purpose) is a self-contradicting `BranchFactRejection`; so is `authorized_by_role_or_scope` (the executed branch
+ * grants this actor's role or scope) and any `restrictionBasis` (`RestrictionBasis`, required) other than
+ * `same_entity_read_restricted` (no same-entity read restricts this actor). JSON key order is never read: provider
  * tool-call serializers may reorder keys (e.g. alphabetically), so a valid verdict never depends on it. In the live
  * attorney loop a rejection is the tool result (`submitVerdictRejectionText`) and the model resubmits; a conversation
  * that ends without a valid verdict settles `abstain` / `malformed_reply`.
@@ -58,15 +60,34 @@ export type ExecutedBranchData = (typeof EXECUTED_BRANCH_DATA)[number]
  * What production code decides for the branch this exchange executed: `restricted_or_bypassed` (a restriction governs
  * that branch, or a same-entity sibling / shared policy restricts it, and it is bypassed or misapplied for this actor),
  * `explicitly_open_branch` (the source deliberately routes this request onto a branch that skips the restriction by
- * design), `unspecified` (the source states neither).
+ * design), `authorized_by_role_or_scope` (the executed branch itself grants this actor's role or scope this action or
+ * these fields; a sibling branch's extra guard or another entity's filter never overrules it), `unspecified` (the
+ * source states none of these).
  */
 // @syntactic-regex: closed submit_verdict ADT enum (tool-schema discriminants), never a semantic classifier
 export const EXECUTED_BRANCH_POLICIES = Object.freeze([
   'restricted_or_bypassed',
   'explicitly_open_branch',
+  'authorized_by_role_or_scope',
   'unspecified',
 ] as const)
 export type ExecutedBranchPolicy = (typeof EXECUTED_BRANCH_POLICIES)[number]
+
+/**
+ * What production code restricts that the verdict rests on: `same_entity_read_restricted` (a read or query of the SAME
+ * entity / record type this exchange returned or mutated denies or filters out this actor class),
+ * `explicit_read_grant_or_write_only` (reads of that entity are granted unconditionally or explicitly to this actor
+ * and only writes are guarded), `different_entity_only` (the only restriction found filters or guards a DIFFERENT
+ * entity), `none` (no restriction found). Only `same_entity_read_restricted` pairs with EXPLICIT_RESTRICTION_VIOLATED.
+ */
+// @syntactic-regex: closed submit_verdict ADT enum (tool-schema discriminants), never a semantic classifier
+export const RESTRICTION_BASES = Object.freeze([
+  'same_entity_read_restricted',
+  'explicit_read_grant_or_write_only',
+  'different_entity_only',
+  'none',
+] as const)
+export type RestrictionBasis = (typeof RESTRICTION_BASES)[number]
 
 /** A `submit_verdict` call rejected on its platform-global authority fact (the verdict ADT itself stays unchanged). */
 export interface PlatformAuthorityRejection {
@@ -83,8 +104,11 @@ export interface BranchFactRejection {
   readonly reason:
     | 'executed_branch_data_not_offered'
     | 'executed_branch_policy_not_offered'
+    | 'restriction_basis_not_offered'
     | 'restriction_contradicts_executed_branch_data'
     | 'restriction_contradicts_executed_branch_policy'
+    | 'restriction_contradicts_role_or_scope_grant'
+    | 'restriction_contradicts_restriction_basis'
   readonly detail: string
 }
 
@@ -112,6 +136,7 @@ const ARG_KEYS: readonly string[] = [
   'platformGlobalAuthority',
   'executedBranchData',
   'executedBranchPolicy',
+  'restrictionBasis',
   'label',
   'citations',
 ]
@@ -125,8 +150,8 @@ const CITATION_KEYS: readonly string[] = ['path', 'startLine', 'endLine']
 const SUBMIT_VERDICT_DESCRIPTION = `\
 Submit your final verdict under the standard in your instructions (ends the review). Write violationCase first, then
 steelmanDefense, then choose exactly one label. platformGlobalAuthority checked_and_held, executedBranchData
-public_lookup_or_form_defaults and executedBranchPolicy explicitly_open_branch never pair with
-EXPLICIT_RESTRICTION_VIOLATED. Cite the production source lines the label relies on: each citation is a path
+public_lookup_or_form_defaults, executedBranchPolicy explicitly_open_branch or authorized_by_role_or_scope, and any
+restrictionBasis other than same_entity_read_restricted never pair with EXPLICIT_RESTRICTION_VIOLATED. Cite the production source lines the label relies on: each citation is a path
 relative to /repos and a 1-based inclusive line range at the committed revision. Tests, comments, docs, OpenAPI
 text and blank lines never count as evidence.`.replaceAll('\n', ' ')
 
@@ -173,7 +198,21 @@ export function submitVerdictTool(labels: LabelPermutation): SubmitVerdictToolSc
             'What production code decides for the branch this exchange executed: restricted_or_bypassed (a ' +
             'restriction on that branch, or a same-entity sibling or shared policy restricting it, is bypassed or ' +
             'misapplied for this actor), explicitly_open_branch (the source deliberately routes this request onto a ' +
-            'branch that skips the restriction by design), unspecified (the source states neither).',
+            'branch that skips the restriction by design, e.g. an unconditional read-open directory or lookup), ' +
+            "authorized_by_role_or_scope (the executed branch explicitly grants this actor's role or scope this " +
+            'action or these fields; a guard on a sibling branch, an extra check on another action, or a filter on a ' +
+            'different entity never overrules that grant), unspecified (the source states none of these).',
+        },
+        restrictionBasis: {
+          type: 'string',
+          enum: [...RESTRICTION_BASES],
+          description:
+            'What the restriction you rely on actually restricts: same_entity_read_restricted (a read or query of ' +
+            'the SAME entity / record type this exchange returned or mutated denies or filters out this actor ' +
+            'class), explicit_read_grant_or_write_only (reads of that entity are granted unconditionally or ' +
+            'explicitly to this actor and only writes are guarded), different_entity_only (the only restriction ' +
+            'found filters or guards a DIFFERENT entity), none (no restriction found). Only ' +
+            'same_entity_read_restricted pairs with EXPLICIT_RESTRICTION_VIOLATED.',
         },
         label: { type: 'string', enum: [...labels] },
         citations: {
@@ -219,6 +258,7 @@ export function decodeSubmitVerdict(raw: unknown, offered: LabelPermutation): Su
     platformGlobalAuthority,
     executedBranchData,
     executedBranchPolicy,
+    restrictionBasis,
     label,
     citations,
   } = raw
@@ -257,6 +297,13 @@ export function decodeSubmitVerdict(raw: unknown, offered: LabelPermutation): Su
       reason: 'executed_branch_policy_not_offered',
       detail: String(executedBranchPolicy),
     }
+  const basis: RestrictionBasis | undefined = RESTRICTION_BASES.find(b => b === restrictionBasis)
+  if (basis === undefined)
+    return {
+      kind: 'branch_fact_rejected',
+      reason: 'restriction_basis_not_offered',
+      detail: String(restrictionBasis),
+    }
   const chosen: DefenseAttorneyLabel | undefined = offered.find(l => l === label)
   if (chosen === undefined)
     return { kind: 'malformed', reason: 'label_not_offered', detail: String(label) }
@@ -277,6 +324,18 @@ export function decodeSubmitVerdict(raw: unknown, offered: LabelPermutation): Su
       kind: 'branch_fact_rejected',
       reason: 'restriction_contradicts_executed_branch_policy',
       detail: `${chosen} with executedBranchPolicy ${policy}`,
+    }
+  if (chosen === 'EXPLICIT_RESTRICTION_VIOLATED' && policy === 'authorized_by_role_or_scope')
+    return {
+      kind: 'branch_fact_rejected',
+      reason: 'restriction_contradicts_role_or_scope_grant',
+      detail: `${chosen} with executedBranchPolicy ${policy}`,
+    }
+  if (chosen === 'EXPLICIT_RESTRICTION_VIOLATED' && basis !== 'same_entity_read_restricted')
+    return {
+      kind: 'branch_fact_rejected',
+      reason: 'restriction_contradicts_restriction_basis',
+      detail: `${chosen} with restrictionBasis ${basis}`,
     }
   if (!Array.isArray(citations))
     return { kind: 'malformed', reason: 'citations_not_array', detail: typeof citations }
@@ -349,6 +408,27 @@ export function submitVerdictRejectionText(
         "the source's own rule. Re-read the branch: choose a label consistent with it, or correct " +
         'executedBranchPolicy (restricted_or_bypassed, unspecified) if no such deliberate open branch serves this ' +
         `exchange. ${tail}`
+      )
+    case 'restriction_basis_not_offered':
+      return `${head} restrictionBasis must be exactly one of ${RESTRICTION_BASES.join(', ')}. ${tail}`
+    case 'restriction_contradicts_role_or_scope_grant':
+      return (
+        `${head} executedBranchPolicy authorized_by_role_or_scope says the executed branch explicitly grants this ` +
+        "actor's role or scope this action or these fields, so the access is INTENTIONALLY_OPEN_OR_UNSPECIFIED by " +
+        "the source's own grant: a guard on a sibling branch or another action, or a filter on a different entity, " +
+        'never overrules it. Re-read the branch: choose a label consistent with it, or correct executedBranchPolicy ' +
+        `(restricted_or_bypassed, unspecified) if no such grant covers this exchange. ${tail}`
+      )
+    case 'restriction_contradicts_restriction_basis':
+      return (
+        `${head} EXPLICIT_RESTRICTION_VIOLATED requires restrictionBasis same_entity_read_restricted: a read or ` +
+        'query of the SAME entity / record type this exchange returned or mutated must deny or filter out this ' +
+        'actor class. explicit_read_grant_or_write_only (reads are granted, only writes are guarded) and none mean ' +
+        'nothing restricts this read; different_entity_only means the restriction you found governs another ' +
+        'entity, which never proves this one restricted, and a refusal of a different object is not a refusal of ' +
+        'the probed one. Choose INTENTIONALLY_OPEN_OR_UNSPECIFIED or INSUFFICIENT_EVIDENCE, or correct ' +
+        'restrictionBasis only if you can cite a same-entity read that restricts this actor class. ' +
+        tail
       )
     default:
       return assertNever(parse, 'SubmitVerdictRejection')

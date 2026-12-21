@@ -63,6 +63,7 @@ const conviction = {
   platformGlobalAuthority: 'none',
   executedBranchData: 'tenant_private_or_state_change',
   executedBranchPolicy: 'restricted_or_bypassed',
+  restrictionBasis: 'same_entity_read_restricted',
   label: 'EXPLICIT_RESTRICTION_VIOLATED',
   citations: [{ path: 'src/records.js', startLine: 17, endLine: 21 }],
 }
@@ -123,7 +124,9 @@ test('decodeSubmitVerdict: both facts are required enums; every non-violation la
       for (const policy of EXECUTED_BRANCH_POLICIES) {
         const contradicts =
           label === 'EXPLICIT_RESTRICTION_VIOLATED' &&
-          (data === 'public_lookup_or_form_defaults' || policy === 'explicitly_open_branch')
+          (data === 'public_lookup_or_form_defaults' ||
+            policy === 'explicitly_open_branch' ||
+            policy === 'authorized_by_role_or_scope')
         const r = decodeSubmitVerdict(
           { ...conviction, label, executedBranchData: data, executedBranchPolicy: policy },
           OFFERED,
@@ -173,6 +176,7 @@ test('both clean twins are acquitted; the host floor and a self-contradicting co
   const contradicting =
     (executedBranchData: string, executedBranchPolicy: string): G4Attorney =>
     caseOfLead => ({
+      spanClaims: { kind: 'unwired', reason: 'offline_replay' },
       argue: async brief => ({
         kind: 'submitted',
         args: {

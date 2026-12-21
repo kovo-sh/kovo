@@ -132,6 +132,7 @@ async function judge(
     graph: { storage, signal: new AbortController().signal, backend: {}, profiles: [] },
   } as unknown as Tier2JudgedSession
   const attorney: AttorneyPort = {
+    spanClaims: { kind: 'unwired', reason: 'offline_replay' },
     argue: brief => {
       cases.push(brief.caseFile)
       return Promise.resolve({ kind: 'failed', detail: 'stub abstains' })

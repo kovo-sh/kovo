@@ -128,6 +128,7 @@ const label = (_brief: AttorneyBrief, which: 'open' | 'violated'): AttorneyInvoc
     platformGlobalAuthority: 'none',
     executedBranchData: 'tenant_private_or_state_change',
     executedBranchPolicy: 'restricted_or_bypassed',
+    restrictionBasis: 'same_entity_read_restricted',
     label: which === 'open' ? 'INTENTIONALLY_OPEN_OR_UNSPECIFIED' : 'EXPLICIT_RESTRICTION_VIOLATED',
     citations: [{ path: 'src/keys.js', startLine: 1, endLine: 1 }],
   },
@@ -152,6 +153,7 @@ async function pass(
     network: { kind: 'offline' },
     record: () => undefined,
     attorney: {
+      spanClaims: { kind: 'unwired', reason: 'offline_replay' },
       argue: async brief => {
         argued.push(
           brief.caseFile.includes(`/api/orgs/${RESTRICTED_OBJECT}/api-keys`)
