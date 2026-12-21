@@ -11,10 +11,7 @@
  * occurrence (role field AND transcript copy), so a mutant never carries two disagreeing copies of one exchange.
  */
 
-import {
-  ALGEBRAIC_MUTATORS,
-  type AlgebraicMutatorName,
-} from './clean-twin-mutators-algebraic.mts'
+import { ALGEBRAIC_MUTATORS, type AlgebraicMutatorName } from './clean-twin-mutators-algebraic.mts'
 import {
   atPath,
   compact,

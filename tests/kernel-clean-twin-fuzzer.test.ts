@@ -265,7 +265,12 @@ describe('clean-twin mutators (meta-test against mock kernels)', () => {
       kind: 'oracle_input',
       oracle: 'synthetic',
       input: {
-        probeExchange: { ...probe, responseBody: undefined, actorPersona: null, requestHeaders: {} },
+        probeExchange: {
+          ...probe,
+          responseBody: undefined,
+          actorPersona: null,
+          requestHeaders: {},
+        },
       },
     }
     for (const m of CLEAN_TWIN_MUTATORS) {

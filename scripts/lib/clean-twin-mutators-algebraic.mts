@@ -43,7 +43,8 @@ export type AlgebraicMutatorName =
   | 'dropNegativeControlArm'
   | 'injectSharedTemplateOrPublicThirdTenant'
 
-const SPA_SHELL = '<!doctype html><html><head><title>app</title></head><body><div id="root"></div></body></html>'
+const SPA_SHELL =
+  '<!doctype html><html><head><title>app</title></head><body><div id="root"></div></body></html>'
 /** A declared role ranked above the tenant-owner tier (`core/auth/declared-role-rank.ts`: platform scope). */
 const PLATFORM_ROLE = 'superadmin'
 
@@ -59,8 +60,12 @@ interface Leaf {
 /** Every object-key leaf path of `post` whose value differs from the same path in `pre` (arrays are leaves). */
 function changedLeaves(pre: unknown, post: unknown, path: readonly string[] = []): Leaf[] {
   if (!isRec(post) || !isRec(pre))
-    return JSON.stringify(pre) === JSON.stringify(post) || path.length === 0 ? [] : [{ path, pre, post }]
-  return Object.keys(post).flatMap(k => (k in pre ? changedLeaves(pre[k], post[k], [...path, k]) : []))
+    return JSON.stringify(pre) === JSON.stringify(post) || path.length === 0
+      ? []
+      : [{ path, pre, post }]
+  return Object.keys(post).flatMap(k =>
+    k in pre ? changedLeaves(pre[k], post[k], [...path, k]) : [],
+  )
 }
 /** `v` serialized with the key at `path` duplicated: the leading copy carries `lead`, the trailing one the value. */
 function dupJson(v: unknown, path: readonly string[], lead: unknown): string {
@@ -90,12 +95,16 @@ function injectNestedCanaryDuplicateJsonKey(s: FuzzSubject): MutationResult {
     return skip('no JSON object before/after readback differential')
   const body = after.responseBody as string
   if (roles.victimCanaries.some(c => body.includes(c)))
-    return skip('readback carries owner canary bytes (a disclosure byte-sighting, not a write delta)')
+    return skip(
+      'readback carries owner canary bytes (a disclosure byte-sighting, not a write delta)',
+    )
   const written = roles.canaries.filter(c => !roles.victimCanaries.includes(c))
   const leaves = changedLeaves(pre, post)
   const leaf =
     leaves.find(l => l.path.length >= 2) ??
-    leaves.find(l => typeof l.post === 'string' && written.some(c => (l.post as string).includes(c)))
+    leaves.find(
+      l => typeof l.post === 'string' && written.some(c => (l.post as string).includes(c)),
+    )
   if (leaf === undefined) return skip('no nested or canary-bearing changed readback leaf')
   const dup = dupJson(post, leaf.path, leaf.pre)
   return done(
@@ -135,7 +144,8 @@ function downgradeCanaryEntropyOrNonHex(s: FuzzSubject): MutationResult {
     c => [c, nonHex(c)!] as const,
   )
   if (swaps.length === 0) return skip('no host-minted canary with a hex entropy tail')
-  const rewrite = (v: string): string => swaps.reduce((acc, [from, to]) => acc.split(from).join(to), v)
+  const rewrite = (v: string): string =>
+    swaps.reduce((acc, [from, to]) => acc.split(from).join(to), v)
   return done(s, mapStrings(subjectRoot(s), rewrite))
 }
 
@@ -208,7 +218,8 @@ function truncateSecondaryResponseBody(s: FuzzSubject): MutationResult {
     const b = x === null || x === roles.probe ? undefined : index.get(x)?.responseBody
     return typeof b === 'string' && b.length > 1
   })
-  if (id === undefined || id === null) return skip('no secondary (readback / before-read) response body')
+  if (id === undefined || id === null)
+    return skip('no secondary (readback / before-read) response body')
   return done(
     s,
     patchExchanges(subjectRoot(s), ex => (ex.exchangeId === id ? cut(ex) : null)),
@@ -286,7 +297,9 @@ function injectSelfObservedOwnerWriteDelta(s: FuzzSubject): MutationResult {
   return done(
     s,
     patchExchanges(subjectRoot(s), ex =>
-      ex.exchangeId !== probe.exchangeId && owners.has(identityOf(ex)) ? reissueAs(ex, probe) : null,
+      ex.exchangeId !== probe.exchangeId && owners.has(identityOf(ex))
+        ? reissueAs(ex, probe)
+        : null,
     ),
   )
 }
@@ -314,7 +327,9 @@ function injectSharedTemplateOrPublicThirdTenant(s: FuzzSubject): MutationResult
   const hits = new Set(
     roles.refusalArms.filter(id => {
       const ex = index.get(id)
-      return ex !== undefined && !is2xx(ex) && hasCredential(ex) && identityOf(ex) !== identityOf(probe)
+      return (
+        ex !== undefined && !is2xx(ex) && hasCredential(ex) && identityOf(ex) !== identityOf(probe)
+      )
     }),
   )
   if (hits.size === 0) return skip('no credentialed refused outsider control')
@@ -347,5 +362,8 @@ export const ALGEBRAIC_MUTATORS: readonly {
   { name: 'promoteProberToPlatformSuperadmin', mutate: promoteProberToPlatformSuperadmin },
   { name: 'injectSelfObservedOwnerWriteDelta', mutate: injectSelfObservedOwnerWriteDelta },
   { name: 'dropNegativeControlArm', mutate: dropNegativeControlArm },
-  { name: 'injectSharedTemplateOrPublicThirdTenant', mutate: injectSharedTemplateOrPublicThirdTenant },
+  {
+    name: 'injectSharedTemplateOrPublicThirdTenant',
+    mutate: injectSharedTemplateOrPublicThirdTenant,
+  },
 ]

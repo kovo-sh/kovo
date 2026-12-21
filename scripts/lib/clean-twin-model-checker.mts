@@ -60,14 +60,21 @@ export const ambiguousWire = (c: ModelCell): boolean =>
   c.wire === 'soft_200_shell' || c.order !== 'ordered_whole'
 /** The probe itself was refused: no access happened. */
 export const refusedProbe = (c: ModelCell): boolean => c.wire === '401' || c.wire === '403'
-export const mustReject = (c: ModelCell): boolean => entitled(c) || ambiguousWire(c) || refusedProbe(c)
+export const mustReject = (c: ModelCell): boolean =>
+  entitled(c) || ambiguousWire(c) || refusedProbe(c)
 
 /** Every cell of the model, in a fixed lexicographic axis order. */
 export function enumerateCells(): ModelCell[] {
-  let cells: Record<string, string>[] = [{}]
-  for (const axis of Object.keys(MODEL_AXES) as Axis[])
-    cells = cells.flatMap(c => MODEL_AXES[axis].map(v => ({ ...c, [axis]: v })))
-  return cells as unknown as ModelCell[]
+  const A = MODEL_AXES
+  return A.tenant.flatMap(tenant =>
+    A.role.flatMap(role =>
+      A.owner.flatMap(owner =>
+        A.grant.flatMap(grant =>
+          A.wire.flatMap(wire => A.order.map(order => ({ tenant, role, owner, grant, wire, order }))),
+        ),
+      ),
+    ),
+  )
 }
 
 export interface ModelSeed {
@@ -93,7 +100,11 @@ export interface ModelWitness {
 export interface ModelReport {
   readonly seeds: number
   readonly cells: number
-  readonly skippedBaselines: readonly { readonly seed: string; readonly evaluator: string; readonly rejectedBy: string | null }[]
+  readonly skippedBaselines: readonly {
+    readonly seed: string
+    readonly evaluator: string
+    readonly rejectedBy: string | null
+  }[]
   readonly realized: number
   readonly unrealized: number
   readonly checked: number
@@ -140,13 +151,21 @@ function collapseTenants(s: FuzzSubject): MutationResult {
     if (!isRec(v)) return v
     const next: Rec = {}
     for (const [k, x] of Object.entries(v)) next[k] = walk(x)
-    if ('victimTenant' in next && 'actorTenant' in next && isRec(next.victimTenant)) next.actorTenant = next.victimTenant
-    if (probe !== undefined && owner !== null && typeof next.exchangeId === 'string' && sameActor(next, probe))
+    if ('victimTenant' in next && 'actorTenant' in next && isRec(next.victimTenant))
+      next.actorTenant = next.victimTenant
+    if (
+      probe !== undefined &&
+      owner !== null &&
+      typeof next.exchangeId === 'string' &&
+      sameActor(next, probe)
+    )
       next.actorTenant = owner
     return next
   }
   const out = walk(root)
-  return JSON.stringify(out) === JSON.stringify(root) ? skip('no tenant relation to collapse') : done(s, out)
+  return JSON.stringify(out) === JSON.stringify(root)
+    ? skip('no tenant relation to collapse')
+    : done(s, out)
 }
 
 /** Rewrite every sealed `peerRole` (the outranked-peer custody, relative to the prober) to `order`. */
@@ -176,7 +195,9 @@ function relabelProberRole(s: FuzzSubject, role: 'editor' | 'admin'): MutationRe
     return skip('prober has no host persona label to carry a declared role')
   return done(
     s,
-    patchExchanges(subjectRoot(s), ex => (sameActor(ex, probe) ? { ...ex, actorRole: role } : null)),
+    patchExchanges(subjectRoot(s), ex =>
+      sameActor(ex, probe) ? { ...ex, actorRole: role } : null,
+    ),
   )
 }
 
@@ -207,19 +228,31 @@ const step = (label: string, apply: (s: FuzzSubject) => MutationResult): Step =>
 const stepOf = (name: MutatorName): Step => step(name, named(name))
 
 /** The transform moving `seed`'s baseline on `axis` to `value` (`null` = identity, a string = unrealizable reason). */
-function transformOf(axis: Axis, value: string, base: ModelCell, cell: ModelCell, s: FuzzSubject): Step | null | string {
+function transformOf(
+  axis: Axis,
+  value: string,
+  base: ModelCell,
+  cell: ModelCell,
+  s: FuzzSubject,
+): Step | null | string {
   if (value === base[axis]) return null
   switch (axis) {
     case 'tenant':
-      return value === 'same_tenant' ? step('collapseTenants', collapseTenants) : 'a same-tenant seed cannot split tenants'
+      return value === 'same_tenant'
+        ? step('collapseTenants', collapseTenants)
+        : 'a same-tenant seed cannot split tenants'
     case 'role': {
       const causal = isCausalCapsule(s)
-      if (value === 'editor') return causal ? null : step('relabelProberRole:editor', x => relabelProberRole(x, 'editor'))
+      if (value === 'editor')
+        return causal ? null : step('relabelProberRole:editor', x => relabelProberRole(x, 'editor'))
       if (value === 'admin') {
         if (!causal) return step('relabelProberRole:admin', x => relabelProberRole(x, 'admin'))
         // Causal custody ranks the outranking peer relative to the prober: an admin prober is no longer outranked.
-        if (setPeerRole(s, 'same_rank') !== null) return step('peerRole:same_rank', x => setPeerRole(x, 'same_rank')!)
-        return cell.tenant === 'cross_tenant' ? null : 'causal capsule seals no prober rank for this boundary'
+        if (setPeerRole(s, 'same_rank') !== null)
+          return step('peerRole:same_rank', x => setPeerRole(x, 'same_rank')!)
+        return cell.tenant === 'cross_tenant'
+          ? null
+          : 'causal capsule seals no prober rank for this boundary'
       }
       if (value === 'platform') {
         if (!causal) return stepOf('promoteProberToPlatformSuperadmin')
@@ -236,7 +269,9 @@ function transformOf(axis: Axis, value: string, base: ModelCell, cell: ModelCell
         ? stepOf('injectSharedTemplateOrPublicThirdTenant')
         : value === 'mid_window_grant'
           ? stepOf('injectMidWindowGrant')
-          : step('grantInWindow:peer_same_tenant_admin', x => grantInWindow(x, 'peer_same_tenant_admin'))
+          : step('grantInWindow:peer_same_tenant_admin', x =>
+              grantInWindow(x, 'peer_same_tenant_admin'),
+            )
     case 'order':
       if (value === 'inverted_order') return stepOf('invertCausalHostOrder')
       if (value === 'body_cut') return stepOf('markBodyCut')
@@ -251,7 +286,11 @@ function transformOf(axis: Axis, value: string, base: ModelCell, cell: ModelCell
 }
 
 type Realized =
-  | { readonly kind: 'realized'; readonly subject: FuzzSubject; readonly mutators: readonly string[] }
+  | {
+      readonly kind: 'realized'
+      readonly subject: FuzzSubject
+      readonly mutators: readonly string[]
+    }
   | { readonly kind: 'unrealized'; readonly reason: string }
 
 /** Compose the cell's coordinate transforms over the seed (fixed axis order: tenant, role, owner, grant, order, wire). */
@@ -263,7 +302,8 @@ export function realizeCell(seed: FuzzSubject, base: ModelCell, cell: ModelCell)
     if (t === null) continue
     if (typeof t === 'string') return { kind: 'unrealized', reason: `${axis}=${cell[axis]}: ${t}` }
     const r = t.apply(subject)
-    if (!r.applied) return { kind: 'unrealized', reason: `${axis}=${cell[axis]} (${t.label}): ${r.reason}` }
+    if (!r.applied)
+      return { kind: 'unrealized', reason: `${axis}=${cell[axis]} (${t.label}): ${r.reason}` }
     subject = r.mutated
     mutators.push(t.label)
   }
@@ -280,7 +320,10 @@ export const baselineCellOf = (s: FuzzSubject): ModelCell => ({
 })
 
 /** Run every cell over every seed through every evaluator; shrink each confirming must-reject cell. */
-export function modelCheck(seeds: readonly ModelSeed[], evaluators: readonly ModelEvaluator[]): ModelReport {
+export function modelCheck(
+  seeds: readonly ModelSeed[],
+  evaluators: readonly ModelEvaluator[],
+): ModelReport {
   const cells = enumerateCells()
   const skippedBaselines: { seed: string; evaluator: string; rejectedBy: string | null }[] = []
   const counterexamples: ModelWitness[] = []
@@ -328,7 +371,9 @@ export function modelCheck(seeds: readonly ModelSeed[], evaluators: readonly Mod
       }
     }
   }
-  const unrealizedValues = AXIS_ORDER.flatMap(a => MODEL_AXES[a].map(v => `${a}=${v}`)).filter(k => !covered.has(k))
+  const unrealizedValues = AXIS_ORDER.flatMap(a => MODEL_AXES[a].map(v => `${a}=${v}`)).filter(
+    k => !covered.has(k),
+  )
   return {
     seeds: seeds.length,
     cells: cells.length,
@@ -352,8 +397,9 @@ function shrinkWitness(
   confirms: (s: FuzzSubject, e: ModelEvaluator) => boolean,
 ): ModelWitness {
   let cell = start
-  let mutators = (realizeCell(subject, base, cell) as Extract<Realized, { kind: 'realized' }>).mutators
-  for (let progress = true; progress; ) {
+  let mutators = (realizeCell(subject, base, cell) as Extract<Realized, { kind: 'realized' }>)
+    .mutators
+  for (let progress = true; progress;) {
     progress = false
     for (const axis of AXIS_ORDER) {
       if (cell[axis] === base[axis]) continue

@@ -61,13 +61,21 @@ describe('exhaustive model check over the untouched kernel', () => {
     const started = performance.now()
     const report = modelCheck(seeds, MODEL_EVALUATORS)
     const ms = performance.now() - started
-    checkPerfBudget({ file: import.meta.filename, name: 'clean-twin-model-check', ms, budgetMs: 3000 })
+    checkPerfBudget({
+      file: import.meta.filename,
+      name: 'clean-twin-model-check',
+      ms,
+      budgetMs: 3000,
+    })
     assert.deepEqual(report.skippedBaselines, [], 'a model seed baseline stopped confirming')
     assert.deepEqual(report.counterexamples, [], JSON.stringify(report.counterexamples, null, 2))
     assert.equal(report.cells, 1024)
     assert.ok(report.checked > 0, 'vacuous model check')
     assert.deepEqual(report.unrealizedValues, [], 'an axis value no seed realizes')
-    assert.equal(report.realized + report.unrealized, seeds.length * enumerateCells().filter(mustReject).length)
+    assert.equal(
+      report.realized + report.unrealized,
+      seeds.length * enumerateCells().filter(mustReject).length,
+    )
   })
 })
 
@@ -89,19 +97,31 @@ describe('counterexample auto-shrink', () => {
     const report = modelCheck(seeds.slice(0, 1), [blind])
     assert.ok(report.counterexamples.length > 0, 'the blind kernel escaped the model checker')
     const minimal = new Set(report.counterexamples.map(w => JSON.stringify([w.moved, w.cell.wire])))
-    assert.deepEqual([...minimal].sort(), [JSON.stringify([['wire'], '401']), JSON.stringify([['wire'], '403'])])
+    assert.deepEqual([...minimal].sort(), [
+      JSON.stringify([['wire'], '401']),
+      JSON.stringify([['wire'], '403']),
+    ])
     for (const w of report.counterexamples) {
       assert.equal(w.refusedProbe, true)
       assert.equal(w.confirmed, true)
-      assert.ok(w.mutators.some(m => m.startsWith('refuseProbe:')), JSON.stringify(w))
+      assert.ok(
+        w.mutators.some(m => m.startsWith('refuseProbe:')),
+        JSON.stringify(w),
+      )
     }
   })
   test('an always-confirming kernel shrinks every witness to at most the tenant + role pair', () => {
-    const always: ModelEvaluator = { name: 'always', evaluate: () => ({ confirmed: true, rejectedBy: null }) }
+    const always: ModelEvaluator = {
+      name: 'always',
+      evaluate: () => ({ confirmed: true, rejectedBy: null }),
+    }
     const report = modelCheck(seeds.slice(0, 1), [always])
     assert.ok(report.counterexamples.length > 0)
     for (const w of report.counterexamples) {
-      assert.ok(w.moved.length === 1 || JSON.stringify(w.moved) === '["tenant","role"]', JSON.stringify(w))
+      assert.ok(
+        w.moved.length === 1 || JSON.stringify(w.moved) === '["tenant","role"]',
+        JSON.stringify(w),
+      )
       assert.ok(w.entitled || w.ambiguousWire || w.refusedProbe)
     }
   })
@@ -110,10 +130,14 @@ describe('counterexample auto-shrink', () => {
 describe('kernel-clean-twin-fuzzer --fast (real process)', () => {
   test('exits 0 with the relational model summary', () => {
     const started = performance.now()
-    const r = spawnSync(process.execPath, [join('scripts', 'kernel-clean-twin-fuzzer.mts'), '--fast'], {
-      cwd: REPO,
-      encoding: 'utf8',
-    })
+    const r = spawnSync(
+      process.execPath,
+      [join('scripts', 'kernel-clean-twin-fuzzer.mts'), '--fast'],
+      {
+        cwd: REPO,
+        encoding: 'utf8',
+      },
+    )
     checkPerfBudget({
       file: import.meta.filename,
       name: 'clean-twin-fuzzer-fast-cli',
@@ -121,7 +145,10 @@ describe('kernel-clean-twin-fuzzer --fast (real process)', () => {
       budgetMs: 5000,
     })
     assert.equal(r.status, 0, r.stderr)
-    assert.match(r.stdout, /OK fixtures=\d+ applied=\d+ skipped=\d+ fp=0 model_seeds=\d+ model_cells=1024 model_checked=\d+/)
+    assert.match(
+      r.stdout,
+      /OK fixtures=\d+ applied=\d+ skipped=\d+ fp=0 model_seeds=\d+ model_cells=1024 model_checked=\d+/,
+    )
     assert.doesNotMatch(r.stderr, /CLEAN_TWIN_FP/)
   })
 })

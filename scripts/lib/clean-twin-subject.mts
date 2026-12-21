@@ -18,7 +18,8 @@ export type MutationResult =
   | { readonly applied: false; readonly reason: string }
 
 export type Rec = Record<string, unknown>
-export const isRec = (v: unknown): v is Rec => typeof v === 'object' && v !== null && !Array.isArray(v)
+export const isRec = (v: unknown): v is Rec =>
+  typeof v === 'object' && v !== null && !Array.isArray(v)
 export const str = (v: unknown): string | null => (typeof v === 'string' && v.length > 0 ? v : null)
 export const isExchange = (v: unknown): v is Rec =>
   isRec(v) && typeof v.exchangeId === 'string' && typeof v.status === 'number'
@@ -73,8 +74,15 @@ function findDeep(root: unknown, pick: (r: Rec) => boolean): Rec | null {
 }
 
 /** Causal-capsule roles the capsule claims omit: the first delta round's baseline / readback and owner plaintexts. */
-function causalRoles(causal: Rec): { before: string | null; after: string | null; victims: string[] } {
-  const round = findDeep(causal, r => typeof r.baseline === 'string' && typeof r.readback === 'string')
+function causalRoles(causal: Rec): {
+  before: string | null
+  after: string | null
+  victims: string[]
+} {
+  const round = findDeep(
+    causal,
+    r => typeof r.baseline === 'string' && typeof r.readback === 'string',
+  )
   const planted = findDeep(causal, r => typeof r.plaintext === 'string')
   const disclosure = findDeep(causal, r => isRec(r.mint) && typeof r.exposure === 'string')
   const mint = disclosure !== null && isRec(disclosure.mint) ? str(disclosure.mint.value) : null
@@ -91,7 +99,9 @@ export function rolesOf(subject: FuzzSubject): Roles {
     const c = isRec(s.claims) ? s.claims : {}
     const minted = Array.isArray(s.canaries) ? s.canaries.filter(isRec) : []
     const victim = (x: Rec): string | null => (x.purpose === 'victim_seed' ? str(x.value) : null)
-    const causal = isRec(s.causal) ? causalRoles(s.causal) : { before: null, after: null, victims: [] }
+    const causal = isRec(s.causal)
+      ? causalRoles(s.causal)
+      : { before: null, after: null, victims: [] }
     return {
       probe: str(c.probe),
       anchor: str(c.anchor) ?? str(c.before),
@@ -193,9 +203,12 @@ export const parseObject = (body: unknown): Rec | null => {
 const CREDENTIAL_HEADERS = new Set(['cookie', 'authorization'])
 export function credentialOf(ex: Rec | undefined): Rec {
   const h = ex !== undefined && isRec(ex.requestHeaders) ? ex.requestHeaders : {}
-  return Object.fromEntries(Object.entries(h).filter(([k]) => CREDENTIAL_HEADERS.has(k.toLowerCase())))
+  return Object.fromEntries(
+    Object.entries(h).filter(([k]) => CREDENTIAL_HEADERS.has(k.toLowerCase())),
+  )
 }
-export const hasCredential = (ex: Rec | undefined): boolean => Object.keys(credentialOf(ex)).length > 0
+export const hasCredential = (ex: Rec | undefined): boolean =>
+  Object.keys(credentialOf(ex)).length > 0
 /** `ex`'s request headers with the credential plane replaced by `cred` (`{}` drops it). */
 export function withCredential(ex: Rec, cred: Rec): Rec {
   const h = isRec(ex.requestHeaders) ? ex.requestHeaders : {}
@@ -225,9 +238,14 @@ export function reissueAs(ex: Rec, as: Rec): Rec {
 }
 
 const pathKeyOf = (template: Rec): 'path' | 'pathAndQuery' =>
-  typeof template.pathAndQuery === 'string' && typeof template.path !== 'string' ? 'pathAndQuery' : 'path'
+  typeof template.pathAndQuery === 'string' && typeof template.path !== 'string'
+    ? 'pathAndQuery'
+    : 'path'
 /** `template` re-addressed to `path` on whichever path plane it carries. */
-export const atPath = (template: Rec, path: string): Rec => ({ ...template, [pathKeyOf(template)]: path })
+export const atPath = (template: Rec, path: string): Rec => ({
+  ...template,
+  [pathKeyOf(template)]: path,
+})
 
 /**
  * Insert `rec` causally right before exchange `beforeId`: every host order stamp at or past the slot shifts by one
@@ -263,7 +281,8 @@ export function insertExchangeBefore(s: FuzzSubject, beforeId: string, rec: Rec)
     const claims = isRec(shifted.claims) ? shifted.claims : null
     if (facts === null || claims === null || !Array.isArray(claims.transcript))
       return skip('snapshot has no transcript')
-    const causal = isRec(shifted.causal) && Array.isArray(shifted.causal.ledger) ? shifted.causal : null
+    const causal =
+      isRec(shifted.causal) && Array.isArray(shifted.causal.ledger) ? shifted.causal : null
     return done(s, {
       ...shifted,
       facts: causal === null ? [...facts, inserted] : facts,
@@ -282,7 +301,11 @@ export function dropExchanges(root: unknown, ids: ReadonlySet<string>): unknown 
   const walk = (v: unknown): unknown => {
     if (Array.isArray(v))
       return v
-        .filter(x => !(typeof x === 'string' && ids.has(x)) && !(isExchange(x) && ids.has(x.exchangeId as string)))
+        .filter(
+          x =>
+            !(typeof x === 'string' && ids.has(x)) &&
+            !(isExchange(x) && ids.has(x.exchangeId as string)),
+        )
         .map(walk)
     if (!isRec(v)) return v
     const next: Rec = {}
