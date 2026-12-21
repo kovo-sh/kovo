@@ -18,6 +18,7 @@ import {
   resolveLiveDynamicRolePremise,
   type LiveDynamicDenialWitness,
 } from '../src/server/verify/inline/live-dynamic-role-premises.ts'
+import { noSameOriginHops } from './helpers/same-origin-transcript.ts'
 
 const ORIGIN = 'http://127.0.0.1:4100'
 const PROBE_PATH = '/api/projects/prj_8f3a2c91/archive'
@@ -114,6 +115,7 @@ function resolve(witnesses: readonly LiveDynamicDenialWitness[]) {
       return { role: info.role, roleRank, tenant: info.tenant }
     },
     probeRank: 0,
+    sameOriginExchanges: noSameOriginHops,
     tenant: 'tenant-a',
   })
 }

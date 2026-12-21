@@ -31,9 +31,6 @@ import {
 } from '../src/server/kernel/oracles/tenancy-visibility.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 
-/** Direct kernel explore calls with no engine stop gate (auto-matrix proofs always admitted). */
-const UNGATED_AUTO_MATRIX = { kind: 'ungated', reason: 'no_engine_stop_gate' } as const
-
 type Mode = 'clean' | 'vulnerable'
 
 const USERS = {
@@ -258,11 +255,13 @@ describe('R305-GRANT-01: prove host threads run-wide sibling grants into priorRu
 
   it('createSeamScanRuntime: sibling owner invite earlier in the run vetoes the clean-twin read (0 FP)', async () => {
     const rt = await scanRuntime(await startFixture('clean'))
-    const invite = await rt.kernel.runExploreScript!({
-      autoMatrix: UNGATED_AUTO_MATRIX,
-      script: SIBLING_INVITE,
-    })
-    assert.equal(invite.ok, true, JSON.stringify(invite))
+    // A privilege-carrying invite is refused on a shared local-lab explore hop (recon custody guard), so the sibling
+    // grant runs where production admits it: an isolated prove round, still recorded on the run-wide fact log.
+    const invite = await rt.kernel.runProofScript({ ...proofInput, script: SIBLING_INVITE })
+    assert.ok(
+      invite.timeline?.some(e => e.path.endsWith('/agents') && e.status === 200),
+      JSON.stringify(invite),
+    )
     assertVetoed(await rt.kernel.runProofScript(proofInput))
   })
 

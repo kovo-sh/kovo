@@ -11,6 +11,7 @@ import { responseLeaves } from '../../kernel/support/response-leaves.ts'
 import type { DecodedRequest } from '../../protocol/operation-ir.ts'
 import { normalizeOrigin } from '../../core/dedup/finding-fingerprint.ts'
 import type { RecordedRequestExchange } from '../../core/ports/recorded-exchange.ts'
+import type { SameOriginTranscript } from '../coding-prove/prove-host-ports.ts'
 import { isConcreteIdValue } from './role-premise-coverage.ts'
 import { carrierOf } from './live-dynamic-soft-denial-proof.ts'
 import { markupCustodyLeaves } from './markup-custody-leaves.ts'
@@ -68,6 +69,11 @@ export interface ResolveDynamicPremiseInput {
     | undefined
   readonly probeRank: number
   readonly tenant: string
+  /**
+   * DJ-SDR S2: the ledger's COMPLETE same-origin transcript (`ProveRoleWitnessPort.sameOriginExchanges`): a soft-200
+   * proof vetoes over every hop the host recorded on the witness origin and fails closed on `truncated`.
+   */
+  readonly sameOriginExchanges: (origin: string) => SameOriginTranscript
 }
 
 export const norm = (s: string | null | undefined): string =>

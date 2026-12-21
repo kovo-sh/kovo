@@ -408,7 +408,7 @@ const memberSoftWitness = (ledger: LiveRoleDenialLedger): LiveDynamicDenialWitne
     .witnesses({ origin: ORIGIN, tenant: TENANT })
     .find(w => w.softCorroboration !== undefined && w.memberExchange.persona === 'member')
 
-const proofOf = (w: LiveDynamicDenialWitness) => {
+const proofOf = (w: LiveDynamicDenialWitness, ledger: LiveRoleDenialLedger) => {
   const alive = {
     exchangeId: 'member_alive',
     seq: 10_000,
@@ -425,15 +425,16 @@ const proofOf = (w: LiveDynamicDenialWitness) => {
     roleOf,
     probeRank: 1,
     allExchanges: [alive],
+    sameOriginExchanges: (o: string) => ledger.sameOriginExchanges(o),
   } as unknown as ResolveDynamicPremiseInput
-  return provenSoftDenial(w, input, TENANT)
+  return provenSoftDenial(w, input)
 }
 
 test('CE-6 corroboration: fixed lexicographic owner route, one send per (origin, member), kernel then resolves', async () => {
   const ledger = softLedger()
   const before = memberSoftWitness(ledger)
   assert.ok(before, 'the member soft-200 candidate is in the ledger')
-  assert.deepEqual(proofOf(before), { ok: false, code: 'soft_denial_single_operation' })
+  assert.deepEqual(proofOf(before, ledger), { ok: false, code: 'soft_denial_single_operation' })
   const sent: AliveProbeRequest[] = []
   const port = seam(ledger, sent)
   const runScope = {}
@@ -470,7 +471,7 @@ test('CE-6 corroboration: fixed lexicographic owner route, one send per (origin,
   const after = memberSoftWitness(ledger)
   assert.ok(after)
   assert.equal(
-    proofOf(after).ok,
+    proofOf(after, ledger).ok,
     true,
     'the second operation-distinct template receipt corroborates',
   )

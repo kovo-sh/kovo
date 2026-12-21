@@ -335,7 +335,7 @@ export function buildV9LiveSeam(
     grant,
     factLog,
     pageExclusive,
-    recordLedger: ex => session.liveRoleDenialLedger.recordExchange(ex),
+    roleDenialLedger: session.liveRoleDenialLedger,
     count: name => host.trace.count(name), // EP-W0: `dispatch_ledger.browser_dispatch_opened` per pre-send span
     persist: exchange =>
       host.exchangeRecorder.record({

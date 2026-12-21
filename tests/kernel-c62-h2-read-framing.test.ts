@@ -25,6 +25,7 @@ import type { LiveDynamicDenialWitness } from '../src/server/verify/inline/live-
 import { resolveLiveReadFramingPremise } from '../src/server/verify/inline/live-dynamic-read-premises.ts'
 import type { RecordedRequestExchange } from '../src/server/core/ports/recorded-exchange.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
+import { noSameOriginHops } from './helpers/same-origin-transcript.ts'
 
 const ORIGIN = 'http://127.0.0.1'
 const OWNER_HDR = { cookie: 'sid=c62h2-owner' }
@@ -394,6 +395,7 @@ function resolverInput(o: Opts = {}) {
         ? { role: 'owner', roleRank: 1, tenant: 'org-a' }
         : { role: 'member', roleRank: 0, tenant: 'org-a' },
     probeRank: 0,
+    sameOriginExchanges: noSameOriginHops,
     tenant: 'org-a',
   }
 }

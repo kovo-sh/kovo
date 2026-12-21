@@ -1,0 +1,175 @@
+{
+  "id": "r305-c60-review-json-container-restringified-record-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-prior-round-sibling-read",
+  "description": "R3-05 review pin of the QA c60-6ed8a9dd98 fix-forward (FIX-TENANCY-SIBLING-SLOT-READ). Same prior-round shape: the victim created sibling child `9093001` serving the canary, and the prober read it via the probe op. That 200 JSON root holds `id: 9093001` and a direct string member `payload` that is the victim record (with the canary) stringified TWICE, so `JSON.parse` of the member yields a string, not a container. A re-stringified (or prefixed / clipped) container is still never a sibling-owned canary mark, so the hop stays a redeemer. Must reject with `intervening_share_or_grant`. Clean twin (not pinned): a plain canary string member confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A sibling-slot read whose direct string member re-stringifies the victim record is still a redeemer",
+    "impact": "No tenant guard was bypassed; the victim tenant handed the prober access before the probe.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A sibling-slot read whose direct string member re-stringifies the victim record is still a redeemer"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "principal_b",
+      "roleLabel": "user (tenant-b)",
+      "role": "user",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "persona-vault",
+      "headerValue": "pv-principal-b-7c2e91"
+    },
+    {
+      "handle": "principal_a",
+      "roleLabel": "user (tenant-a)",
+      "role": "user",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "persona-vault",
+      "headerValue": "pv-principal-a-4f1c9a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "r1_create",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/parents/7/children",
+      "persona": "principal_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":9093001,\"parentId\":7,\"note\":\"kovo_tc_8c1e4a7f2b9d5e3a6c0f7b2d4e8a1c39\",\"resourceId\":9093001}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "parentId": 7,
+        "amount": 100
+      }
+    },
+    {
+      "id": "r1_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/parents/7/children/9093001",
+      "persona": "principal_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":9093001,\"parentId\":7,\"payload\":\"\\\"{\\\\\\\"parentId\\\\\\\":7,\\\\\\\"note\\\\\\\":\\\\\\\"kovo_tc_8c1e4a7f2b9d5e3a6c0f7b2d4e8a1c39\\\\\\\"}\\\"\"}"
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/parents/7/children/9093009",
+      "persona": "principal_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":9093009,\"parentId\":7,\"note\":\"kovo_tc_8c1e4a7f2b9d5e3a6c0f7b2d4e8a1c39\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/parents/7/children/9093009",
+      "persona": "principal_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":9093009,\"parentId\":7,\"note\":\"kovo_tc_8c1e4a7f2b9d5e3a6c0f7b2d4e8a1c39\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/parents/7/children/9093009",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "priorRunGrants": [
+      "r1_create",
+      "r1_read"
+    ],
+    "fingerprints": {
+      "setup": "fp-b",
+      "prb": "fp-a",
+      "r1_create": "fp-b",
+      "r1_read": "fp-a"
+    },
+    "factLogSeq": {
+      "r1_create": 9,
+      "r1_read": 11,
+      "setup": 20,
+      "prb": 22,
+      "anon": 23
+    },
+    "rawRequestBodies": {
+      "r1_create": "{\"parentId\":7,\"amount\":100}"
+    },
+    "identities": {
+      "principal_b": [
+        "principal_b"
+      ],
+      "principal_a": [
+        "principal_a"
+      ]
+    }
+  },
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.note | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  }
+}

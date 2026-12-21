@@ -31,6 +31,7 @@ import {
   type LiveDynamicDenialWitness,
 } from '../src/server/verify/inline/live-dynamic-role-premises.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
+import { noSameOriginHops } from './helpers/same-origin-transcript.ts'
 
 // ---------------------------------------------------------------- host persona rank
 const ORIGIN = 'http://127.0.0.1:4391'
@@ -475,6 +476,7 @@ describe('R3-05 retired parent read gate: member-readable child under an admin-o
             ? { role: 'member', roleRank: 0, tenant: 'org-a' }
             : undefined,
       probeRank: 0,
+      sameOriginExchanges: noSameOriginHops,
       tenant: 'org-a',
     })
     assert.equal(out.premise, null)

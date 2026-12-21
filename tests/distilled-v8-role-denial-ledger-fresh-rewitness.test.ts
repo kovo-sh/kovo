@@ -25,6 +25,7 @@ import {
   type SequentialDenialExchange,
   recordSequential,
 } from './helpers/live-denial-sequential.ts'
+import { noSameOriginHops } from './helpers/same-origin-transcript.ts'
 
 const ORIGIN = 'http://127.0.0.1:4310'
 const TENANT = 'org-a'
@@ -203,6 +204,7 @@ test('premise resolution leads with the freshest valid pre-probe witness window'
             ? { role: 'member', roleRank: 1, tenant: TENANT }
             : undefined,
       probeRank: 1,
+      sameOriginExchanges: noSameOriginHops,
       tenant: TENANT,
     })
   for (const ws of [

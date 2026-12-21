@@ -39,16 +39,27 @@ export function carrierOf(json: unknown, body: string | undefined): ResponseCarr
   return { body, json: parsed?.ok ? parsed.value : undefined }
 }
 
-/** The sample's differential standing from its principal (`''` = anonymous): one rank flag or a split role. */
-type SampleStanding = (
-  principal: string,
-  ex: RecordedRequestExchange,
-) => { readonly outranks: boolean } | { readonly role: SoftDenialRole }
+/**
+ * DJ-SDR S2: the ONE rank-free split standing of a soft pair's samples (principal `''` = anonymous): every principal
+ * other than the member (any tenant, anonymous included) vetoes the template, only the witness's owner persona replays
+ * it, and a Phase-0 `backfilled` hop never credits. `null` when the pair has no distinct named owner and member.
+ */
+function splitStanding(
+  w: Pick<LiveDynamicDenialWitness, 'ownerExchange' | 'memberExchange'>,
+  backfilled: ReadonlySet<string>,
+): ((principal: string, ex: RecordedRequestExchange) => { readonly role: SoftDenialRole }) | null {
+  const owner = norm(w.ownerExchange.persona),
+    member = norm(w.memberExchange.persona)
+  if (!owner || !member || owner === member || owner === 'anonymous') return null
+  return (p, ex) => ({
+    role: { veto: p !== member, replay: p === owner, credit: !backfilled.has(ex.exchangeId) },
+  })
+}
 
 function softSample(
   ex: RecordedRequestExchange,
   seq: number,
-  standing: SampleStanding,
+  standing: (principal: string, ex: RecordedRequestExchange) => { readonly role: SoftDenialRole },
 ): SoftDenialSample {
   const persona = norm(ex.persona),
     principal = persona === 'anonymous' ? '' : persona,
@@ -76,9 +87,12 @@ function softSample(
 }
 
 /**
- * P0-1: prove a soft-200 candidate witness over the ledger's corroboration plus the round's own exchanges (the kernel
- * sees exactly these: ledger hops first, round hops after). Returns the ledger exchanges to inject in recorded order,
- * or the kernel's own first unproven soft-denial code (surfaced as the resolver's `unresolved=` fact).
+ * P0-1 / DJ-SDR S2: prove a soft-200 candidate witness over its origin's COMPLETE same-origin ledger transcript
+ * (`input.sameOriginExchanges`: anonymous, cross-tenant and member served-retry hops included) plus the round's own
+ * exchanges, under the rank-free split standing ({@link splitStanding}). The kernel sees exactly the injected hops:
+ * ledger hops first, round hops after. Returns the ledger exchanges to inject in recorded order, or the kernel's own
+ * first unproven soft-denial code (surfaced as the resolver's `unresolved=` fact). A `truncated` transcript, or any hop
+ * carrying the broker cut mark, fails closed (`soft_denial_skeleton_undecodable`).
  */
 export type SoftProof =
   | { readonly ok: true; readonly exchanges: readonly RecordedRequestExchange[] }
@@ -86,16 +100,21 @@ export type SoftProof =
 export function provenSoftDenial(
   w: LiveDynamicDenialWitness,
   input: ResolveDynamicPremiseInput,
-  tenant: string,
 ): SoftProof {
-  const outranks = (persona: string): boolean => {
-    const info = input.roleOf(persona)
-    return !!info?.role && info.roleRank > input.probeRank && norm(info.tenant) === tenant
-  }
+  const tx = input.sameOriginExchanges(w.origin)
+  if (tx.kind === 'truncated') return { ok: false, code: 'soft_denial_skeleton_undecodable' }
+  const standing = splitStanding(w, tx.backfilled)
+  if (standing === null) return { ok: false, code: 'soft_denial_candidate_ineligible' }
   const origin = normOrigin(w.origin),
     roundIds = new Set(input.allExchanges.map(e => e.exchangeId))
+  // Transcript hops first; the witness's own minted snapshots (host-order stamped) win for the same exchange id.
   const ledger = new Map<string, RecordedRequestExchange>()
-  for (const e of [w.ownerExchange, w.memberExchange, ...(w.softCorroboration ?? [])])
+  for (const e of [
+    ...tx.exchanges,
+    w.ownerExchange,
+    w.memberExchange,
+    ...(w.softCorroboration ?? []),
+  ])
     if (!roundIds.has(e.exchangeId)) ledger.set(e.exchangeId, e)
   const recorded = [...ledger.values()].sort((a, b) => a.timestampMs - b.timestampMs)
   const round = [...input.allExchanges]
@@ -121,14 +140,19 @@ export function provenSoftDenial(
   // A cut body may hide the template's refuting receipt: no soft verdict rests on it (fail closed).
   if ([...recorded, ...round].some(e => carriesBrokerCutMark(e.responseHeaders)))
     return { ok: false, code: 'soft_denial_skeleton_undecodable' }
-  const samples = [...recorded, ...round].map((e, i) =>
-    softSample(e, i, p => ({ outranks: p !== '' && outranks(p) })),
-  )
+  const samples = [...recorded, ...round].map((e, i) => softSample(e, i, standing))
   const v = assessSoftDenial(w.memberExchange.exchangeId, samples)
   if (!v.ok) return v
-  // DJ-SDR S2: every recorded same-origin ledger hop rides into the kernel transcript (never only the cited subset),
-  // so the kernel's own re-derivation sees each veto receipt the host saw.
-  return { ok: true, exchanges: recorded }
+  // Every recorded same-origin ledger hop rides into the kernel transcript, so the kernel's own re-derivation sees each
+  // veto receipt the host saw. A Phase-0 `backfilled` hop has no fact-log seq the round's merge could place: it vetoed
+  // here (host plane) and rides only when the witness itself cites it (the merge then fails closed, `unsequenced`).
+  const cited = new Set(
+    [w.ownerExchange, w.memberExchange, ...(w.softCorroboration ?? [])].map(e => e.exchangeId),
+  )
+  return {
+    ok: true,
+    exchanges: recorded.filter(e => cited.has(e.exchangeId) || !tx.backfilled.has(e.exchangeId)),
+  }
 }
 
 /**
@@ -142,18 +166,9 @@ export function personaSoftDenial(
   exchanges: readonly RecordedRequestExchange[],
   backfilled: ReadonlySet<string>,
 ): VerifiedSoftWitness['softVerified'] | null {
-  const owner = norm(w.ownerExchange.persona),
-    member = norm(w.memberExchange.persona)
-  if (!owner || !member || owner === member || owner === 'anonymous') return null
-  const samples = exchanges.map((e, i) =>
-    softSample(e, i, (p, ex) => ({
-      role: {
-        veto: p !== member,
-        replay: p === owner,
-        credit: !backfilled.has(ex.exchangeId),
-      },
-    })),
-  )
+  const standing = splitStanding(w, backfilled)
+  if (standing === null) return null
+  const samples = exchanges.map((e, i) => softSample(e, i, standing))
   const v = assessSoftDenial(w.memberExchange.exchangeId, samples)
   return v.ok ? { skeleton: v.skeleton, corroboratingIds: v.corroboratingIds } : null
 }

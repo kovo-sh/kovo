@@ -20,6 +20,7 @@ import {
   type AliveProbeRequest,
 } from '../src/server/verify/coding-prove/prove-rbac-witness-plumbing.ts'
 import type { ProveRoleWitnessPort } from '../src/server/verify/coding-prove/prove-host-ports.ts'
+import { noSameOriginHops } from './helpers/same-origin-transcript.ts'
 
 const ORIGIN = 'http://127.0.0.1:4100'
 const ENTITY = '/api/projects/prj_8f3a2c91'
@@ -109,6 +110,7 @@ const resolve = (
           ? { role: 'member', roleRank: 0, tenant: 'tenant-a' }
           : undefined,
     probeRank: 0,
+    sameOriginExchanges: noSameOriginHops,
     tenant: 'tenant-a',
   })
 

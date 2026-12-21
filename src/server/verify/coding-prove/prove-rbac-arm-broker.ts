@@ -262,7 +262,10 @@ export async function completeRbacCausalArms(
     resolveProbeLivePremise(
       probe,
       exchanges,
-      custodyWithoutSessionSecrets(witnesses, exchanges, deps.onCounter),
+      {
+        witnesses: custodyWithoutSessionSecrets(witnesses, exchanges, deps.onCounter),
+        sameOriginExchanges: ledger.sameOriginExchanges,
+      },
       tenant,
       deps,
       outranks,

@@ -31,6 +31,7 @@ function labGrant() {
       project: () => ({ environment: 'local-lab', tenantId: 't1' }),
       scopePolicy: () => ({}),
       run: () => run,
+      worker: () => undefined,
       event: (_runId: string, kind: string, _msg: string, meta: Record<string, unknown>) =>
         events.push({ kind, meta }),
     },
