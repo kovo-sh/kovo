@@ -63,9 +63,15 @@ import {
   PROJECT_LABEL,
 } from './lab-network.mjs'
 import { isProjectId, registerLabProject } from './lab-register.mjs'
-import { checkLabSourcesCommittable, labModelSources, prepareLabRepo, scrubLabSecrets } from './lab-repo-config.mjs'
+import {
+  checkLabSourcesCommittable,
+  labModelSources,
+  prepareLabRepo,
+  scrubLabSecrets,
+  withoutOverriddenVendorKeys,
+} from './lab-repo-config.mjs'
 import { listRepoFiles, repoTar } from './lab-repo-copy.mjs'
-import { settleLabVendors } from './lab-vendors.mjs'
+import { checkVendorFakes, settleLabVendors } from './lab-vendors.mjs'
 import { RpcError, rpcCall } from './rpc.mjs'
 import { parseComposePs, resolveStackConfig, runCompose, runStackDocker } from './stack.mjs'
 
@@ -463,6 +469,9 @@ async function bootLab(ctx, input, secrets, egress) {
         `${first.fix}${violations.length > 1 ? ` ${violations.length - 1} more problem(s) are listed in the logs.` : ''}`,
     )
   }
+  const fakes = await checkVendorFakes(repoDir, vendors.vendors, emulate.services)
+  if (fakes.kind === 'invalid') return failed('validate', 'compose_file', [], fakes.reason)
+  if (fakes.kind === 'ask') return { kind: 'vendor_choice', reason: fakes.reason, questions: fakes.questions }
   const sources = await checkLabSourcesCommittable(repoDir, git, labModelSources(model, input.labRoot), shown)
   if (sources.kind === 'refused') return failed('validate', 'compose_file', [], redactText(sources.hint))
   const entry = chooseLabEntry(model, { service: input.service, port: input.port })
@@ -606,7 +615,7 @@ async function bootLab(ctx, input, secrets, egress) {
   if (copied.kind === 'failed') return failed('register', 'kovo', [], copied.reason)
 
   const services = readyServices(await serviceStates(lab))
-  const { warnings } = prepared
+  const warnings = withoutOverriddenVendorKeys(prepared.warnings, model)
   return {
     kind: 'ready', origin, projectId: registered.projectId, services, externalServices, warnings, blockedHosts: [],
     vendors: vendors.vendors,

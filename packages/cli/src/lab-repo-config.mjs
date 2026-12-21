@@ -8,7 +8,9 @@
 //   services reads the real external hosts the agent listed in `.kovo/lab.json` (test mode only), surfaced in the
 //            boot envelope
 //   vendors  warns (never refuses) when a committable repo env file holds a value shaped like a live vendor key
-//            (documented prefixes of the vendors Emulate fakes), naming file:line and the variable, never the value
+//            (documented prefixes of the vendors Emulate fakes), naming file:line and the variable, never the value,
+//            unless the lab already overrides the variable as the warning asks (`.kovo/.env`, or after compose
+//            normalizes the lab file, a service `environment` / `build.args`: `withoutOverriddenVendorKeys`)
 //
 // After compose normalizes the lab file, it also refuses a `.kovo/` mount or build source holding a git-ignored file.
 //
@@ -100,17 +102,22 @@ export function ensureLabGitignore(repo) {
  * @param {string} repo @returns {LabSecret[]}
  */
 export function readLabSecrets(repo) {
+  return readLabEnv(repo)
+    .filter(s => s.value !== '')
+    .sort((a, b) => b.value.length - a.value.length)
+}
+
+/** Every `NAME=value` entry of `.kovo/.env`, empty values included, in file order. @param {string} repo @returns {LabSecret[]} */
+function readLabEnv(repo) {
   const file = hostPath(repo, LAB_ENV_FILE)
   if (!isFile(file)) return []
   /** @type {LabSecret[]} */
   const out = []
   for (const line of readFileSync(file, 'utf8').split(/\r?\n/)) {
     const match = ENV_ASSIGNMENT.exec(line.trim())
-    if (match === null) continue
-    const value = unquote(match[2].trim())
-    if (value !== '') out.push({ name: match[1], value })
+    if (match !== null) out.push({ name: match[1], value: unquote(match[2].trim()) })
   }
-  return out.sort((a, b) => b.value.length - a.value.length)
+  return out
 }
 
 /** A dotenv value as compose reads it: quotes removed, or an unquoted value cut at ` #`. */
@@ -299,14 +306,16 @@ const isRepoEnvFile = rel => {
 /**
  * Committable repo env files (`.env`, `.env.*`, any dir; not `.kovo/.env`) setting a variable to a value shaped like a
  * live credential of a vendor Emulate fakes. Compose reads the root ones for interpolation and every one is copied
- * with the code, so a lab that forgets to override them can ship a bundle that calls the real vendor. Warnings carry
- * file, line and variable name, never the value.
+ * with the code, so a lab that forgets to override them can ship a bundle that calls the real vendor. A variable
+ * `.kovo/.env` sets is overridden (the warning's own fix) and never warned about. Warnings carry file, line and
+ * variable name, never the value.
  * @param {string} repo host path @param {GitRunner} git
  * @returns {Promise<{ kind: 'scanned', warnings: LabWarning[] } | { kind: 'failed', reason: string }>}
  */
 export async function committedVendorKeyWarnings(repo, git) {
   const listed = await listCommittable(repo, git, '')
   if (listed.kind === 'failed') return listed
+  const overridden = new Set(readLabEnv(repo).map(s => s.name))
   /** @type {LabWarning[]} */
   const warnings = []
   for (const file of listed.files.filter(isRepoEnvFile)) {
@@ -317,6 +326,7 @@ export async function committedVendorKeyWarnings(repo, git) {
       const vendor = liveVendor(unquote(match[2].trim()))
       if (vendor === null) continue
       const variable = match[1]
+      if (overridden.has(variable)) continue
       warnings.push({
         code: 'committed_vendor_key',
         file,
@@ -331,4 +341,27 @@ export async function committedVendorKeyWarnings(repo, git) {
     }
   }
   return { kind: 'scanned', warnings }
+}
+
+/** The variable names a normalized compose map (`{ NAME: value }`) or list (`NAME=value`) sets. @returns {string[]} */
+const composeVarNames = vars =>
+  Array.isArray(vars)
+    ? vars.map(v => String(v).split('=')[0])
+    : vars !== null && typeof vars === 'object'
+      ? Object.keys(vars)
+      : []
+
+/**
+ * Drop each `committed_vendor_key` warning whose variable a lab service already sets in its `environment` or
+ * `build.args`: the other override the warning asks for, readable only once compose has normalized the lab file.
+ * @param {LabWarning[]} warnings @param {any} model normalized `docker compose config --format json`
+ * @returns {LabWarning[]}
+ */
+export function withoutOverriddenVendorKeys(warnings, model) {
+  const overridden = new Set()
+  for (const svc of Object.values(model?.services ?? {})) {
+    for (const name of composeVarNames(svc?.environment)) overridden.add(name)
+    if (svc?.build && typeof svc.build === 'object') for (const name of composeVarNames(svc.build.args)) overridden.add(name)
+  }
+  return warnings.filter(w => !overridden.has(w.variable))
 }

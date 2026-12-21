@@ -6,10 +6,13 @@
 //
 // The agent fills `uses` from the app code. Feature ids and whether each works through the fake are data in the layer's
 // service files (`assets/emulate-compat/services/<vendor>.mjs` `vendor`), never a list here. At every boot
-// `settleLabVendors` records `use: 'fake', decidedBy: 'kovo'` for an undecided vendor whose features all work through
-// the fake, and otherwise asks one question per vendor (fake with what it lacks, the vendor's test mode, or off), which
-// the user answers with `kovo lab vendor <name> --use fake|test|off`. `--use test` takes a test key at a hidden prompt
-// (refusing live keys), saves it to `.kovo/.env` and lists the vendor host in `externalServices`.
+// `settleLabVendors` re-evaluates every decision Kovo made against the current `uses`: it records `use: 'fake',
+// decidedBy: 'kovo'` while the fake covers every used feature, and otherwise asks one question per vendor (fake with
+// what it lacks, the vendor's test mode, or off), which the user answers with `kovo lab vendor <name> --use
+// fake|test|off`. A user decision is never overridden: a user-picked fake records the gaps the user accepted
+// (`accepted`), and a used feature the fake lacks beyond those asks again. `--use test` takes a test key at a hidden
+// prompt (refusing live keys), saves it to `.kovo/.env` and lists the vendor host in `externalServices`. Once compose
+// has normalized the lab file, `checkVendorFakes` holds every faked vendor against the Emulate services the lab runs.
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline/promises'
@@ -33,7 +36,9 @@ import { CliError } from './util.mjs'
  *   prefixes
  * @typedef {{ label: string, host: string, testKey: VendorTestKey | null, features: VendorFeature[] }} VendorSpec a
  *   layer service file's `vendor` export; `testKey` is null for a vendor without test-mode keys
- * @typedef {{ kind: 'undecided' } | { kind: 'decided', use: VendorUse, decidedBy: 'kovo' | 'user' }} VendorDecision
+ * @typedef {{ kind: 'undecided' } | { kind: 'decided', use: VendorUse, decidedBy: 'kovo' }
+ *   | { kind: 'decided', use: VendorUse, decidedBy: 'user', accepted: string[] }} VendorDecision `accepted`: the used
+ *   features the fake lacked when the user picked it (empty for test and off)
  * @typedef {{ name: string, spec: VendorSpec, uses: string[], decision: VendorDecision }} LabVendor
  * @typedef {{ vendor: string, use: VendorUse, decidedBy: 'kovo' | 'user', untested: string[], note: string }}
  *   VendorReport one decided vendor as the ready envelope reports it (`note`: the one line for the user)
@@ -121,7 +126,14 @@ function parseLabVendors(manifest, catalog) {
     }
     if (!USES.includes(use) || (decidedBy !== 'kovo' && decidedBy !== 'user'))
       return invalid(`${at} needs both \`use\` (fake, test or off) and \`decidedBy\` (kovo or user), or neither`)
-    vendors.push({ name, spec, uses, decision: { kind: 'decided', use, decidedBy } })
+    if (decidedBy === 'kovo') {
+      vendors.push({ name, spec, uses, decision: { kind: 'decided', use, decidedBy } })
+      continue
+    }
+    const accepted = entry.accepted ?? []
+    if (!Array.isArray(accepted) || !accepted.every(id => typeof id === 'string'))
+      return invalid(`${at}.accepted must list the ${spec.label} feature ids the user accepted untested`)
+    vendors.push({ name, spec, uses, decision: { kind: 'decided', use, decidedBy, accepted } })
   }
   return { kind: 'vendors', vendors }
 }
@@ -149,17 +161,15 @@ function vendorReport(name, spec, uses, use, by) {
   }
 }
 
-/** One question for an undecided vendor whose fake lacks a used feature. @param {LabVendor} v @returns {VendorQuestion} */
-function vendorQuestion(v) {
+/**
+ * The fake / test / off options for a vendor question. @param {LabVendor} v @param {string} fakeText the fake's option
+ * @returns {VendorOption[]}
+ */
+function vendorOptions(v, fakeText) {
   const { label, testKey } = v.spec
-  const lacks = lacking(v.spec, v.uses)
-  const gaps = lacks.map(id => {
-    const feature = v.spec.features.find(f => f.id === id)
-    return feature?.fake === 'lacks' ? `${id} (${feature.gap})` : id
-  })
   const command = use => `kovo lab vendor ${v.name} --use ${use}`
   /** @type {VendorOption[]} */
-  const options = [{ use: 'fake', text: `Kovo's ${label} fake: ${lacks.join(', ')} not tested`, command: command('fake') }]
+  const options = [{ use: 'fake', text: fakeText, command: command('fake') }]
   if (testKey !== null)
     options.push({
       use: 'test',
@@ -169,35 +179,59 @@ function vendorQuestion(v) {
       command: command('test'),
     })
   options.push({ use: 'off', text: `No ${label}: ${v.uses.join(', ')} not tested`, command: command('off') })
+  return options
+}
+
+/**
+ * One question for a vendor whose fake lacks a used feature nobody accepted.
+ * @param {LabVendor} v @param {string} why what changed since an earlier decision ('' for a first question)
+ * @returns {VendorQuestion}
+ */
+function vendorQuestion(v, why) {
+  const { label, testKey } = v.spec
+  const lacks = lacking(v.spec, v.uses)
+  const gaps = lacks.map(id => {
+    const feature = v.spec.features.find(f => f.id === id)
+    return feature?.fake === 'lacks' ? `${id} (${feature.gap})` : id
+  })
+  const options = vendorOptions(v, `Kovo's ${label} fake: ${lacks.join(', ')} not tested`)
   const test = testKey === null ? '' : ` your ${label} test account,`
   const question =
-    `The app uses ${label} (${v.uses.join(', ')}), and Kovo's ${label} fake lacks ${gaps.join('; ')}. Use the fake ` +
-    `(${lacks.join(', ')} not tested),${test} or turn ${label} off? Recommended: the fake, which makes no real ${label} calls.`
+    `${why}The app uses ${label} (${v.uses.join(', ')}), and Kovo's ${label} fake lacks ${gaps.join('; ')}. Use the ` +
+    `fake (${lacks.join(', ')} not tested),${test} or turn ${label} off? Recommended: the fake, which makes no real ` +
+    `${label} calls.`
   return { vendor: v.name, question, lacks, recommended: 'fake', options }
 }
 
 /**
- * Settle the lab's vendors before a boot: record the fake for each undecided vendor the fake fully covers, and report
- * every decided vendor; an undecided vendor the fake does not cover becomes a question for the user.
- * @param {string} repo host path @returns {Promise<VendorSettlement>}
+ * Where one vendor stands at this boot: a decision to report, Kovo's fake to record, or a question for the user. A
+ * Kovo decision holds only while the fake covers every used feature; a user decision holds unless the user picked the
+ * fake and the app now uses a feature it lacks that the user did not accept.
+ * @param {LabVendor} v
+ * @returns {{ kind: 'report', report: VendorReport } | { kind: 'record_fake', report: VendorReport }
+ *   | { kind: 'ask', question: VendorQuestion }}
  */
-export async function settleLabVendors(repo) {
-  const read = readManifestObject(repo)
-  if (read.kind === 'invalid') return read
-  const parsed = parseLabVendors(read.value, await vendorCatalog())
-  if (parsed.kind === 'invalid') return parsed
-  const covered = parsed.vendors.filter(v => v.decision.kind === 'undecided' && lacking(v.spec, v.uses).length === 0)
-  if (covered.length) writeDecisions(repo, read.value, covered.map(v => ({ vendor: v, use: 'fake', by: 'kovo' })))
-  /** @type {VendorQuestion[]} */
-  const questions = []
-  /** @type {VendorReport[]} */
-  const vendors = []
-  for (const v of parsed.vendors) {
-    if (v.decision.kind === 'decided') vendors.push(vendorReport(v.name, v.spec, v.uses, v.decision.use, v.decision.decidedBy))
-    else if (covered.includes(v)) vendors.push(vendorReport(v.name, v.spec, v.uses, 'fake', 'kovo'))
-    else questions.push(vendorQuestion(v))
+function settleVendor(v) {
+  const lacks = lacking(v.spec, v.uses)
+  const { decision } = v
+  const { label } = v.spec
+  if (decision.kind === 'decided' && decision.decidedBy === 'user') {
+    const unaccepted = decision.use === 'fake' ? lacks.filter(id => !decision.accepted.includes(id)) : []
+    if (unaccepted.length === 0)
+      return { kind: 'report', report: vendorReport(v.name, v.spec, v.uses, decision.use, 'user') }
+    const why = `The user picked Kovo's ${label} fake, but the app now also uses ${unaccepted.join(', ')}. `
+    return { kind: 'ask', question: vendorQuestion(v, why) }
   }
-  if (questions.length === 0) return { kind: 'settled', vendors }
+  if (lacks.length > 0) {
+    const why = decision.kind === 'decided' ? `Kovo had picked "${decision.use}" for ${label} before the app's uses changed. ` : ''
+    return { kind: 'ask', question: vendorQuestion(v, why) }
+  }
+  const report = vendorReport(v.name, v.spec, v.uses, 'fake', 'kovo')
+  return decision.kind === 'decided' && decision.use === 'fake' ? { kind: 'report', report } : { kind: 'record_fake', report }
+}
+
+/** @param {VendorQuestion[]} questions @returns {{ kind: 'ask', reason: string, questions: VendorQuestion[] }} */
+function askVendors(questions) {
   const reason =
     `Kovo needs the user's choice for ${questions.map(q => q.vendor).join(', ')}. Ask the user each question in ` +
     'data.vendorQuestions as written, then run the command of the option they pick; never pick test mode for them. ' +
@@ -205,9 +239,83 @@ export async function settleLabVendors(repo) {
   return { kind: 'ask', reason, questions }
 }
 
+/** `.kovo/lab.json` vendors, checked. @param {string} repo */
+async function readLabVendors(repo) {
+  const read = readManifestObject(repo)
+  if (read.kind === 'invalid') return read
+  const parsed = parseLabVendors(read.value, await vendorCatalog())
+  return parsed.kind === 'invalid' ? parsed : { kind: 'vendors', manifest: read.value, vendors: parsed.vendors }
+}
+
+/**
+ * Settle the lab's vendors before a boot: re-evaluate every Kovo decision and record the fake for each vendor it fully
+ * covers, keep every user decision that still covers `uses`, and turn the rest into questions for the user.
+ * @param {string} repo host path @returns {Promise<VendorSettlement>}
+ */
+export async function settleLabVendors(repo) {
+  const read = await readLabVendors(repo)
+  if (read.kind === 'invalid') return read
+  /** @type {VendorQuestion[]} */
+  const questions = []
+  /** @type {VendorReport[]} */
+  const vendors = []
+  /** @type {LabVendor[]} */
+  const record = []
+  for (const v of read.vendors) {
+    const settled = settleVendor(v)
+    switch (settled.kind) {
+      case 'record_fake':
+        record.push(v)
+        vendors.push(settled.report)
+        break
+      case 'report':
+        vendors.push(settled.report)
+        break
+      case 'ask':
+        questions.push(settled.question)
+        break
+      default:
+        throw new Error(`unexpected vendor settlement ${JSON.stringify(settled)}`)
+    }
+  }
+  if (record.length) writeDecisions(repo, read.manifest, record.map(v => ({ vendor: v, use: 'fake', by: 'kovo' })))
+  return questions.length === 0 ? { kind: 'settled', vendors } : askVendors(questions)
+}
+
+/**
+ * After compose normalized the lab file: every vendor `settleLabVendors` faked must be an Emulate service the lab runs
+ * (`lab-emulate.mjs` `checkEmulateLab` `services`). A fake the lab does not run is no fake, so the vendor becomes a
+ * question again whose fake option carries the fix for the lab file.
+ * @param {string} repo host path @param {VendorReport[]} reports the settled vendors
+ * @param {string[]} emulated Emulate service names the lab runs
+ * @returns {Promise<{ kind: 'emulated' } | { kind: 'ask', reason: string, questions: VendorQuestion[] }
+ *   | { kind: 'invalid', reason: string }>}
+ */
+export async function checkVendorFakes(repo, reports, emulated) {
+  const missing = new Set(reports.filter(r => r.use === 'fake' && !emulated.includes(r.vendor)).map(r => r.vendor))
+  if (missing.size === 0) return { kind: 'emulated' }
+  const read = await readLabVendors(repo)
+  if (read.kind === 'invalid') return read
+  const questions = read.vendors.filter(v => missing.has(v.name)).map(v => {
+    const { label, testKey } = v.spec
+    const fix =
+      `add ${v.name} to the \`--service\` list of the lab's \`emulate\` service and seed it in .kovo/emulate.config.json ` +
+      '(the Emulate layout in the install guide), then run `kovo lab boot` again'
+    const test = testKey === null ? '' : ` your ${label} test account,`
+    const question =
+      `The lab runs no Emulate ${v.name} service, so Kovo's ${label} fake is not there for the app's ${label} calls ` +
+      `(${v.uses.join(', ')}). Keep the fake (the agent will ${fix}),${test} or turn ${label} off? Recommended: the ` +
+      `fake, which makes no real ${label} calls.`
+    const options = vendorOptions(v, `Kovo's ${label} fake: the agent will ${fix}`)
+    return { vendor: v.name, question, lacks: lacking(v.spec, v.uses), recommended: /** @type {const} */ ('fake'), options }
+  })
+  return askVendors(questions)
+}
+
 /**
  * Write decisions into `.kovo/lab.json`, keeping every other field. `test` lists the vendor host in `externalServices`
- * (the egress gate lets the lab reach it); `fake` and `off` remove that entry.
+ * (the egress gate lets the lab reach it); `fake` and `off` remove that entry. A user-picked fake records the used
+ * features it lacks as `accepted`, so a feature added to `uses` later asks the user again.
  * @param {string} repo @param {Record<string, any>} manifest
  * @param {{ vendor: LabVendor, use: VendorUse, by: 'kovo' | 'user' }[]} decisions
  */
@@ -215,7 +323,9 @@ function writeDecisions(repo, manifest, decisions) {
   const vendors = { ...manifest.vendors }
   let services = Array.isArray(manifest.externalServices) ? [...manifest.externalServices] : []
   for (const { vendor, use, by } of decisions) {
-    vendors[vendor.name] = { ...vendors[vendor.name], use, decidedBy: by }
+    const { accepted: _stale, ...entry } = vendors[vendor.name] ?? {}
+    const lacks = by === 'user' && use === 'fake' ? lacking(vendor.spec, vendor.uses) : []
+    vendors[vendor.name] = lacks.length ? { ...entry, use, decidedBy: by, accepted: lacks } : { ...entry, use, decidedBy: by }
     services = services.filter(s => s?.host !== vendor.spec.host)
     if (use === 'test') services.push({ name: vendor.spec.label, host: vendor.spec.host, mode: 'test' })
   }
