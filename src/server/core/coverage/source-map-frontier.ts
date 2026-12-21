@@ -183,7 +183,8 @@ interface PathLiteral {
 
 /** Route-parameter openers a relative route template may start with (`':id'`, `"{id}"`, `'<int:pk>'`). */
 const ROUTE_PARAM_OPENERS = ':{<'
-const isRelativeRouteStart = (ch: string): boolean => isWordChar(ch) || ROUTE_PARAM_OPENERS.includes(ch)
+const isRelativeRouteStart = (ch: string): boolean =>
+  isWordChar(ch) || ROUTE_PARAM_OPENERS.includes(ch)
 
 /**
  * Index just past the closing quote of a path literal whose body starts at `from`, or `-1`: the body is a maximal run of
