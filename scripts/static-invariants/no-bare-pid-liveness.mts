@@ -194,7 +194,7 @@ function probedParam(
   const names = fn.parameters.map(p => (ts.isIdentifier(p.name) ? p.name.text : null))
   const used = new Set<string>()
   let direct = -1
-  let derived: ProbeSig | null = null
+  let derived = null as ProbeSig | null
   const paramAt = (e: ts.Expression | undefined): number => {
     const t = e === undefined ? undefined : unwrapExpression(e)
     return t !== undefined && ts.isIdentifier(t) ? names.indexOf(t.text) : -1
@@ -215,7 +215,8 @@ function probedParam(
       if (isBareKillProbe(n)) direct = direct >= 0 ? direct : paramAt(n.arguments[0])
       const sig = namedSig(n.expression, wrappers, imported)
       const slot = sig === undefined ? -1 : paramAt(n.arguments[sig.slot])
-      const idArg = sig === undefined || sig.identity === null ? undefined : n.arguments[sig.identity]
+      const idArg =
+        sig === undefined || sig.identity === null ? undefined : n.arguments[sig.identity]
       if (sig !== undefined && derived === null && slot >= 0)
         if (sig.identity === null || isNullish(idArg)) derived = { slot, identity: null }
         else {

@@ -218,7 +218,8 @@ export function scanCriticalPathStragglers(o: StragglerScanOptions): CriticalPat
       throw new Error(`dag run ${name}: ${read.why}`)
     }
     const { meta } = read
-    if (meta.closed || !o.isAlive(meta.pid, meta.owner) || !sameOwner(meta.pid, meta.owner)) continue // boot-safe
+    if (meta.closed || !o.isAlive(meta.pid, meta.owner) || !sameOwner(meta.pid, meta.owner))
+      continue // boot-safe
     const nodes = meta.nodes.map(n => {
       const row = n.status === RUNNING && n.stream ? rowByStream.get(n.stream) : undefined
       if (!row) return n

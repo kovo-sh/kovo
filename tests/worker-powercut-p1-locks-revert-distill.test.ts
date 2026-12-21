@@ -415,7 +415,10 @@ test(
       '.owner records boot-safe owner identity',
     )
     const { pid, nonce } = held.lease
-    const env = { ...process.env, KOVO_QUEUE_LOCK_TOKEN: JSON.stringify({ lockPath: held.lease.lockPath, pid, nonce }) }
+    const env = {
+      ...process.env,
+      KOVO_QUEUE_LOCK_TOKEN: JSON.stringify({ lockPath: held.lease.lockPath, pid, nonce }),
+    }
     const holds = () =>
       execFileSync(
         process.execPath,

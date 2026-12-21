@@ -31,7 +31,12 @@ import {
 import { hostname } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { bootIdentity, ownerAlive, parseBootIdentity, parseBootIdentityText } from './boot-safe-lock.mts'
+import {
+  bootIdentity,
+  ownerAlive,
+  parseBootIdentity,
+  parseBootIdentityText,
+} from './boot-safe-lock.mts'
 import { readFileTextOrNull } from './file-lock.mts'
 
 export const MERGE_LOCK_NAME = 'kovo-dispatch-merge.lock'
