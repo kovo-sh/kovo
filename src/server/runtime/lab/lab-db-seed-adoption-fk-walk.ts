@@ -16,7 +16,10 @@
  *   - every reached row past hop 1 also reads each pure FK link table referencing it (`row <- L -> far`, `isPureLink`:
  *     catalog metadata only) and classifies L's far rows without entering them: any foreign anchor refuses, and the
  *     link proves ownership only when EVERY far row of L for that row is one of the owner's tenant roots (never the
- *     owner's identity row: a bookmark / favorite / like row is no tenant ownership), else it proves nothing;
+ *     owner's identity row: a bookmark / favorite / like row is no tenant ownership), else it proves nothing; a link
+ *     proof also reads the row's every other inbound referrer exactly as the marker row's membership (a single-primary-key
+ *     row entered itself, a key-less / composite-key row's other outbound FK parents entered), so a row another tenant
+ *     reaches through a sibling share is never one owner's private object;
  *   - the row is `owned` only when the walk reaches an owner anchor and NO foreign anchor (a row both tenants reach is
  *     shared, never one owner's private object); a foreign anchor anywhere refuses `owner_fk_foreign`, no anchor at all
  *     `owner_fk_unproven` (`U6`);
@@ -177,7 +180,7 @@ const unproven = (
  * principal row refuses as unproven while an outsider is unresolved, and only an exclusive owner-tenant-root far side
  * proves ownership (the far rows are never entered).
  */
-function linkFar(s: WalkState, anchors: OwnershipAnchors, far: readonly DbRowRef[]): void {
+function linkFar(s: WalkState, anchors: OwnershipAnchors, far: readonly DbRowRef[]): boolean {
   const { own, ownRoots, foreign, outsiders } = anchors
   const keys = far.map(rowKey)
   for (const r of far) s.reached.add(r.table)
@@ -189,13 +192,57 @@ function linkFar(s: WalkState, anchors: OwnershipAnchors, far: readonly DbRowRef
   else if (blocking.length > 0) {
     s.unproven = true
     for (const r of blocking) s.blocked.add(r.table)
-  } else if (keys.length > 0 && keys.every(k => ownRoots.has(k))) {
-    s.own = true
-    s.ownRoot = true
-  }
+  } else return keys.length > 0 && keys.every(k => ownRoots.has(k))
+  return false
 }
 
-/** The selects continuing the walk from one non-anchor reached row: its FK parents, and every pure link's far rows. */
+/**
+ * The selects reading every row referencing `ref` through a declared FK of a table `via` passes (membership): a
+ * single-primary-key referencing row is entered itself, a key-less / composite-key one names its other outbound FK
+ * parents.
+ */
+function inbound(
+  graph: DbSchemaGraph,
+  ref: DbRowRef,
+  via: (t: DbTableSchema) => boolean,
+  enter: (next: DbRowRef) => void,
+): Select[] {
+  const pk = singlePkOf(graph, ref.table)
+  const out: Select[] = []
+  for (const [name, j] of graph.tables) {
+    if (!via(j)) continue
+    for (const from of j.foreignKeys.filter(f => f.refTable === ref.table && f.refColumn === pk)) {
+      const jPk = singlePkOf(graph, name)
+      if (jPk !== null) {
+        // The referencing row itself is walked: an anchor (a foreign persona's row) ends the branch, else its parents.
+        out.push({
+          req: { table: name, keyColumn: from.column, key: ref.pk, columns: [jPk] },
+          sink: rows => {
+            for (const [k] of rows) if (k != null) enter({ table: name, pk: k })
+          },
+        })
+        continue
+      }
+      const to = outbound(graph, j).filter(f => f !== from)
+      const [first, ...rest] = [...new Set(to.map(f => f.column))]
+      if (first === undefined) continue
+      const columns = [first, ...rest] as const
+      out.push({
+        req: { table: name, keyColumn: from.column, key: ref.pk, columns },
+        sink: rows => {
+          for (const r of rows) for (const next of parentsOf(to, c => r[columns.indexOf(c)] ?? null)) enter(next)
+        },
+      })
+    }
+  }
+  return out
+}
+
+/**
+ * The selects continuing the walk from one non-anchor reached row: its FK parents, every pure link's far rows, and (when
+ * a pure link references the row's table) its other inbound referrers, entered only once a link proves ownership
+ * (`settle`, run after the batch).
+ */
 function continuations(
   graph: DbSchemaGraph,
   links: readonly (readonly [string, DbTableSchema])[],
@@ -203,6 +250,7 @@ function continuations(
   s: WalkState,
   anchors: OwnershipAnchors,
   enter: (next: DbRowRef) => void,
+  settle: (run: () => void) => void,
 ): Select[] {
   const t = graph.tables.get(ref.table)!
   const out: Select[] = []
@@ -219,6 +267,7 @@ function continuations(
       },
     })
   }
+  let proved = false
   for (const [via, l] of links)
     for (const from of outbound(graph, l).filter(f => f.refTable === ref.table)) {
       const to = outbound(graph, l).filter(f => f !== from)
@@ -227,14 +276,23 @@ function continuations(
       const columns = [head, ...tail] as const
       out.push({
         req: { table: via, keyColumn: from.column, key: ref.pk, columns },
-        sink: rows =>
-          linkFar(
-            s,
-            anchors,
-            rows.flatMap(r => parentsOf(to, c => r[columns.indexOf(c)] ?? null)),
-          ),
+        sink: rows => {
+          const far = rows.flatMap(r => parentsOf(to, c => r[columns.indexOf(c)] ?? null))
+          proved = linkFar(s, anchors, far) || proved
+        },
       })
     }
+  if (!links.some(([, l]) => l.foreignKeys.some(f => f.refTable === ref.table))) return out
+  // A link proves ownership only if no sibling inbound share reaches another tenant: read every other referrer.
+  const siblings: DbRowRef[] = []
+  const pure = new Set(links.map(([, l]) => l))
+  out.push(...inbound(graph, ref, j => !pure.has(j), next => siblings.push(next)))
+  settle(() => {
+    if (!proved) return
+    s.own = true
+    s.ownRoot = true
+    for (const next of siblings) enter(next)
+  })
   return out
 }
 
@@ -285,42 +343,14 @@ export async function walkOwnership(
     }
     for (const ref of parentsOf(outbound(graph, t), c => start.cells.get(c) ?? null))
       frontier.push({ at, ref })
-    const pk = singlePkOf(graph, row.table)
-    for (const [via, j] of graph.tables)
-      for (const from of j.foreignKeys.filter(
-        f => f.refTable === row.table && f.refColumn === pk,
-      )) {
-        const jPk = singlePkOf(graph, via)
-        if (jPk !== null) {
-          // The referencing row itself is walked: an anchor (a foreign persona's row) ends the branch, else its parents.
-          membership.push({
-            req: { table: via, keyColumn: from.column, key: row.pk, columns: [jPk] },
-            sink: rows => {
-              for (const [pk] of rows)
-                if (pk != null) frontier.push({ at, ref: { table: via, pk } })
-            },
-          })
-          continue
-        }
-        const to = outbound(graph, j).filter(f => f !== from)
-        const [first, ...rest] = [...new Set(to.map(f => f.column))]
-        if (first === undefined) continue
-        const columns = [first, ...rest] as const
-        membership.push({
-          req: { table: via, keyColumn: from.column, key: row.pk, columns },
-          sink: rows => {
-            for (const r of rows)
-              for (const ref of parentsOf(to, c => r[columns.indexOf(c)] ?? null))
-                frontier.push({ at, ref })
-          },
-        })
-      }
+    membership.push(...inbound(graph, row, () => true, ref => frontier.push({ at, ref })))
   }
   await runSelects(plant, membership, signal)
   while (frontier.length > 0) {
     const level = frontier
     frontier = []
     const batch: Select[] = []
+    const settles: (() => void)[] = []
     for (const { at, ref } of level) {
       const s = state[at]!
       const key = rowKey(ref)
@@ -338,10 +368,19 @@ export async function walkOwnership(
         s.blocked.add(ref.table)
       } else
         batch.push(
-          ...continuations(graph, links, ref, s, anchors, next => frontier.push({ at, ref: next })),
+          ...continuations(
+            graph,
+            links,
+            ref,
+            s,
+            anchors,
+            next => frontier.push({ at, ref: next }),
+            run => settles.push(run),
+          ),
         )
     }
     await runSelects(plant, batch, signal)
+    for (const run of settles) run()
   }
   return state.map((s, at) => verdict(s, inputs[at]!.anchors.outsiders))
 }
