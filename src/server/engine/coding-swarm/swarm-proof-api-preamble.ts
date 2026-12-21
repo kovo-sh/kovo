@@ -44,17 +44,17 @@ export const CODING_SWARM_PROOF_API_PREAMBLE: string = `Script API (kovo.* scrip
   keep other bytes identical across arms.
 Source-to-live discovery: resolve ids the advisory surface index lacks in an explore round (credentialed
 collection reads; the page and its <script src> bundles).
-Proofs: mark the ONE probe once with ONE call, no oracle name and no slot names needed:
+Proofs: mark the ONE probe once with ONE call, no oracle or slot names needed:
   await kovo.prove({ probe, control?, observe?, setup?, before?, after?, witness? })
-  probe / control: a thunk () => user.fetch(url, init) or an already recorded Response; observe: a thunk the host runs
+  probe / control: a thunk () => user.fetch(url, init) or a recorded Response; observe: a thunk the host runs
   right before and after a probe thunk (the owner's readback); setup: the recorded Response the round depends on (the
   owner's canary plant, a signed-link issuance); before / after: owner reads around the probe (a thunk or a recorded
   Response; host order control < before < probe < after).
   const planted = await owner.fetch('/api/items', { method: 'POST', json: { note: String(kovo.mint('victimCanary')) } })
   const { id } = (await planted.json()) as { id: string }
   await kovo.prove({ setup: planted, probe: () => outsider.fetch('/api/items/' + id) })
-  The host settles it through the one oracle its sealed facts (host mints, probe persona, marked arms, witness)
-  admit and fails closed when several confirm (ambiguous_multi_oracle).
+  The host settles through the one oracle its sealed facts (host mints, probe persona, marked arms, witness)
+  admit; fails closed when several confirm (ambiguous_multi_oracle).
   Omit witness unless the round is exactly one of these; its shape is { kind } and nothing else:
   - 'handle_squat': the attacker predicted or pre-claimed a handle before the victim used it
   - 'identity_binding': a link / invite flow binds the caller to another principal's identity

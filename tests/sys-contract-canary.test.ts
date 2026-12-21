@@ -426,9 +426,9 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
     kernel: { listOracles: () => oracleNames.slice(1) },
   }
   const expected = {
-    root: '61829ea6aeccc59a78105824b9cc3f40a82c0fb99aab63a2cfbb648542d5ae63',
-    child_audit: 'bbd2e990e47ef3c55cafe7d2f12d1916816dc7985d3703003a5a089a7eca64f9',
-    child_verify: '3b5b07e1e2d793ffcb0e785ad90770e056ab71a29ee7301c60f238af4438363f',
+    root: 'cf1ab181bb7277a2b654536975e690d5d65c1c60996d60a504955deb043f9287',
+    child_audit: '405647f6e14a16443bf44657eb8f66c18c491b5b14ef2fbd2f63705d32564bd7',
+    child_verify: 'f46f696500a6866fdd82399925e13b0f971463a4ed0db06b940106d38cd5bd9d',
   }
   const split = (prompt: string) => {
     const [head, facts] = prompt.split('\nRun facts:\n')
@@ -2178,7 +2178,7 @@ test('Check 31: the kovo.diff cutover is ONE contract across the member table, k
 const KOVO_SANDBOX_MEMBERS = [
   ...['round', 'origin', 'origins', 'users', 'user', 'mint', 'sync', 'diff', 'crossSite', 'jar'],
   ...['args', 'bind', 'bindFromHop', 'browser', 'chain', 'fetchPageBundles', 'fork', 'hop', 'http'],
-  ...['personas', 'prove', 'settle', 'state', 'targetLogs', 'ws'],
+  ...['personas', 'prove', 'proveSlot', 'settle', 'solveBaseline', 'state', 'targetLogs', 'ws'],
 ].sort()
 
 test('Check 32: a real round realm exposes exactly the SDK_SURFACE_SPEC / kovo.d.ts `kovo.*` keys', () => {
