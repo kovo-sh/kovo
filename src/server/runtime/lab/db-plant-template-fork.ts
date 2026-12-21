@@ -11,11 +11,14 @@
  *     `assertSandboxRuleArgv` (role `lab`) inside the DB container, on the server's maintenance database (Postgres
  *     refuses to clone a template any session, including the cloning one, is connected to). Database names are
  *     host-minted or the connection's own, always double-quoted; no caller string is spliced into SQL.
+ *   - Before the live clone, every persistent read session this process holds on the live database is reaped (it
+ *     respawns lazily on the next read), so the run's own idle `psql` client never blocks the clone.
  *   - A Postgres older than 15 (no `STRATEGY`), a role without `CREATEDB`, or a live database other sessions hold open
  *     rejects with the engine's own error: the fork fails closed, the live database is never mutated.
  */
 import { randomBytes } from 'node:crypto'
 import { type DbConnection, type DbPlantExecutor, sqlRunner } from './db-plant.ts'
+import { releasePersistentReadSessionsForDatabase } from './db-plant-read-session.ts'
 import type { LabUniverseBackend, LabUniverseForkBackend } from './lab-runner-types.ts'
 
 /**
@@ -60,6 +63,8 @@ export function createPostgresTemplateForker(backend: PostgresBackend): LabUnive
   return {
     backend: 'postgres_template',
     async freeze(signal) {
+      // An idle persistent read client on the live database (any executor) would make the clone refuse it.
+      await releasePersistentReadSessionsForDatabase(conn.container, conn.database)
       await statement(postgresTemplateForkSql(frozen, conn.database), signal)
       await statement(`ALTER DATABASE ${quoteIdent(frozen)} WITH ALLOW_CONNECTIONS false`, signal)
     },
