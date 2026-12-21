@@ -198,8 +198,9 @@ export type StreamWireEventCausalRequest =
     })
 /**
  * A `browser_exec` request, tagged by how the payload reached the executing page (`delivery`; an untagged request fails
- * closed): `stored_write`, the actor's stored write another principal's frame load later executed (bounded); or
- * `direct_navigation`, a reflected / DOM execution the probe navigation itself delivered (self-controlled `browser_sink`).
+ * closed): `stored_write`, the actor's stored write another principal's frame load later executed (bounded);
+ * `direct_navigation`, a reflected / DOM execution the probe navigation itself delivered (self-controlled `browser_sink`);
+ * or `authorized_stored_write`, a `low` / `anon` writer's own write a distinct viewer executed (`browser_sink`).
  * Host Playwright `sinkCustody` is navigation / witness data only, its page identity read off the cited arms.
  */
 export type BrowserExecCausalRequest =
@@ -221,6 +222,18 @@ export type BrowserExecCausalRequest =
       /** The probe navigation's top-level document load (the executing frame load). */
       readonly probe: ArmId
       /** The silent clean twin navigation's top-level document load (the same page, no payload). */
+      readonly controlTwin: ArmId
+      readonly sinkCustody: BrowserSinkCustody
+    })
+  | (LedgerCited & {
+      readonly family: 'browser_exec'
+      /** P2-2B-Pre-3k3: a `low` / `anon` writer's own authorized stored write a DISTINCT viewer's load executed. */
+      readonly delivery: 'authorized_stored_write'
+      /** The writer's sealed stored write of the host-minted sink nonce. */
+      readonly write: ArmId
+      /** The viewer's later top-level document load (the executing frame load). */
+      readonly probe: ArmId
+      /** The viewer's silent clean twin load of the same page, before the write. */
       readonly controlTwin: ArmId
       readonly sinkCustody: BrowserSinkCustody
     })
@@ -419,9 +432,14 @@ function browserExec(
   premises: readonly PremiseHandoff[],
 ): CausalAdapterEvaluation {
   const { family, sinkCustody } = req
-  if (req.delivery === 'direct_navigation') {
+  if (req.delivery === 'direct_navigation' || req.delivery === 'authorized_stored_write') {
     const [probe, controlTwin] = [cite.arm(req.probe), cite.arm(req.controlTwin)]
-    return adaptBrowserNavigationExec({ family, probe, controlTwin, sinkCustody, premises }, p)
+    const delivery =
+      req.delivery === 'direct_navigation'
+        ? ({ kind: 'navigation' } as const)
+        : ({ kind: 'stored_write', write: cite.arm(req.write) } as const)
+    const e = { family, probe, controlTwin, delivery, sinkCustody, premises }
+    return adaptBrowserNavigationExec(e, p)
   }
   if (req.delivery !== 'stored_write') return malformed(family, 'delivery_untagged')
   const f = req.frame

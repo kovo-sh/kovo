@@ -13,6 +13,12 @@
  *    `gen10-w1` / `peel4` executing contexts (`about:srcdoc`, sandboxed, off-page and cross-origin frames reject) and the
  *    silent twin (installed, never invoked, no payload, bound to the sealed twin load) all hold; a stored execution
  *    cites a sealed write and never discharges here (`execution_write_mismatch`).
+ * P2-2B-Pre-3k3: an authorized stored write (`delivery: stored_write`): a declared `low` / wire-attested credential-free
+ * `anon` writer's own sealed, served write planted the host-minted nonce (any tier: `mintedByHost` only), and a DISTINCT
+ * viewer's later load (the probe) executed it. Never a boundary claim (`writerOutranked`): the boundary is the second
+ * principal. Each seal only vetoes: twin before write before view, the twin the viewer's own visit (same principal), the
+ * view's sealed request never carrying the nonce, and writer != viewer (a credentialed write contradicts the viewer's
+ * principal and never shares its broker persona; a credential-free write's viewer is a broker-attested persona).
  * The leaf carries the sink nonce's base64url entropy (`6` bits per char; the gate admits only `>= 72`-bit nonces).
  */
 import { all, evaluateObligationTree, need } from '../../primitives/obligation-core.ts'
@@ -26,12 +32,19 @@ import {
   type EffectRejectCode,
 } from './effect-module-contract.ts'
 
-/** A reflected / DOM execution's custody and its clean twin's sealed document load (the probe is the claim's). */
+/** How the nonce reached the executing page: the probe navigation itself, or (3k3) a writer's authorized stored write. */
+export type BrowserSinkDelivery<A> =
+  | { readonly kind: 'navigation' }
+  | { readonly kind: 'stored_write'; readonly write: A }
+
+/** A browser execution's custody and its clean twin's sealed document load (the probe is the claim's). */
 export interface BrowserSinkEffectInput {
-  /** The host Playwright sink custody of the probe navigation and its clean twin (`reflected` / `dom`). */
+  /** The host Playwright sink custody of the probe navigation and its clean twin. */
   readonly custody: BrowserSinkCustody
   /** Sealed exchange id of the clean twin navigation's top-level document load. */
   readonly twinLoad: string
+  /** `navigation`: reflected / DOM; `stored_write`: the sealed exchange id of the writer's authorized stored write. */
+  readonly delivery: BrowserSinkDelivery<string>
 }
 
 interface BrowserSinkStageMove {
@@ -88,6 +101,71 @@ function forceableCarries(p: FactEvidenceProjection, arm: CustodyArm, token: str
   return !('kind' in body) && p.view.read(body).includes(token)
 }
 
+/** 3k3: the clean twin is the viewer's own visit before the write, and the write precedes the executing view. */
+const STORED_VIEW = all(
+  need({ kind: 'before', a: 'twin', b: 'write' }, 'clean_twin_after_sink_write'),
+  need({ kind: 'before', a: 'write', b: 'probe' }, 'frame_precedes_sink_write'),
+  need({ kind: 'same', a: 'twin', b: 'probe', axis: ['principal'] }, 'clean_twin_not_viewer'),
+)
+/** 3k3: a credentialed writer's principal contradicts the viewer's (a same-principal render is self-XSS). */
+const WRITER_NOT_VIEWER = all(
+  need(
+    { kind: 'neg_control', a: 'write', ctrl: 'probe', dimension: 'principal' },
+    'frame_is_writer_self_render',
+  ),
+)
+const tree = (
+  p: FactEvidenceProjection,
+  node: typeof STORED_VIEW | typeof WRITER_NOT_VIEWER,
+  arms: Readonly<Record<string, string>>,
+): Discharge | null => {
+  const r = evaluateObligationTree(node, p.view, { arms, groups: {} })
+  return r.ok
+    ? null
+    : Object.freeze({ ok: false, rejectCode: 'causal_boundary_uncontrolled', unsat: r })
+}
+/** A broker-attested credentialed persona (never an unbound, jar-only or liveness-ablated hop). */
+const personaViewer = (f: CustodyArm['fact']): boolean => {
+  const c = f.wireAuthCustody
+  return (
+    c !== null &&
+    c.hostPersonaBinding.kind === 'persona' &&
+    c.wireCredentialAtoms.length > 0 &&
+    c.livenessAblatedAtomHmac === null
+  )
+}
+
+/** 3k3 stored-view seals on a gate-admitted stored custody (each only vetoes; `null`: every seal holds). */
+function storedViewGate(
+  p: FactEvidenceProjection,
+  probe: CustodyArm,
+  twin: CustodyArm,
+  write: CustodyArm,
+  c: BrowserSinkCustody,
+): Discharge | null {
+  if (c.mint.mintedByHost !== true)
+    return miss('causal_effect_unwitnessed', 'stored_nonce_not_host_minted')
+  if (!served(p, write)) return miss('causal_effect_unwitnessed', 'stored_write_unserved')
+  if (requestCarries(p, probe, c.mint.nonce) !== false)
+    return miss('causal_effect_unwitnessed', 'stored_render_carries_payload')
+  const ids = { probe: probe.fact.exchangeId, twin: twin.fact.exchangeId }
+  const arms = { ...ids, write: write.fact.exchangeId }
+  const order = tree(p, STORED_VIEW, arms)
+  if (order !== null) return order
+  // A broker-attested credential-free write (the gate admits an `anon` writer only so) is no principal: the viewer must be.
+  const w = write.fact.wireAuthCustody
+  if (w !== null && w.wireCredentialAtoms.length === 0 && w.hostPersonaBinding.kind === 'unbound')
+    return personaViewer(probe.fact)
+      ? null
+      : miss('causal_boundary_uncontrolled', 'viewer_not_attested_persona')
+  const distinct = tree(p, WRITER_NOT_VIEWER, { write: arms.write, probe: arms.probe })
+  if (distinct !== null) return distinct
+  // Two sessions of one broker persona contradict on atoms yet are one principal: a bound persona is a self-render.
+  return 'kind' in p.view.bind(write.ref, probe.ref, ['persona'], { baseline: null })
+    ? null
+    : miss('causal_boundary_uncontrolled', 'frame_is_writer_self_render')
+}
+
 function evaluateBrowserSinkEffect(
   p: FactEvidenceProjection,
   probe: CustodyArm,
@@ -101,14 +179,28 @@ function evaluateBrowserSinkEffect(
   const page = evaluateObligationTree(SAME_PAGE, p.view, { arms, groups: {} })
   if (!page.ok)
     return Object.freeze({ ok: false, rejectCode: 'causal_boundary_uncontrolled', unsat: page })
+  // A replayed input that predates the delivery tag, or names an unknown one, fails closed.
+  const d: BrowserSinkDelivery<string> | undefined = input.delivery
+  const write = d?.kind === 'stored_write' ? sealedArm(p, d.write) : null
+  const reused = (w: CustodyArm) => [probe, twin].some(a => a.fact.exchangeId === w.fact.exchangeId)
+  if (d?.kind !== 'navigation' && (write === null || reused(write)))
+    return miss('causal_spec_malformed', 'stored_write_unsealed')
   const c = input.custody
-  const vetoed = browserSinkGate(c, { frameLoad: probe.fact, twinLoad: twin.fact, write: null })
+  const sealedWrite =
+    write === null
+      ? null
+      : { fact: write.fact, carries: (t: string) => requestCarries(p, write, t) === true }
+  const sinkArms = { frameLoad: probe.fact, twinLoad: twin.fact, write: sealedWrite }
+  const vetoed = browserSinkGate(c, sinkArms)
   if (vetoed !== null) return miss(vetoed.rejectCode, vetoed.unsat.reason)
   // `browserSinkGate` admitted the custody: its nonce is a well-formed host sink nonce.
   const nonce = c.mint.nonce
   if (requestCarries(p, twin, nonce) !== false)
     return miss('causal_boundary_uncontrolled', 'clean_twin_load_carries_payload')
-  if (c.execution.kind === 'reflected' && !forceableCarries(p, probe, nonce))
+  if (write !== null) {
+    const stored = storedViewGate(p, probe, twin, write, c)
+    if (stored !== null) return stored
+  } else if (c.execution.kind === 'reflected' && !forceableCarries(p, probe, nonce))
     return miss('causal_effect_unwitnessed', 'reflected_load_lacks_payload')
   return Object.freeze({ ok: true, entropyBits: nonce.length * 6 })
 }
