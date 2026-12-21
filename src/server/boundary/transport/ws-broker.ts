@@ -135,13 +135,13 @@ function decodeGraphqlWsFrame(dialect: GraphqlWsDialect, text: string): GraphqlW
   return { kind, type, id, payload: rec.payload }
 }
 
-const GRAPHQL_WS_DIALECTS: readonly GraphqlWsDialect[] = Object.freeze([
-  'graphql-ws',
-  'subscriptions-transport-ws',
-])
+const GRAPHQL_WS_DIALECTS: Readonly<Record<GraphqlWsDialect, true>> = {
+  'graphql-ws': true,
+  'subscriptions-transport-ws': true,
+}
 
 export function isGraphqlWsDialect(value: unknown): value is GraphqlWsDialect {
-  return typeof value === 'string' && (GRAPHQL_WS_DIALECTS as readonly string[]).includes(value)
+  return typeof value === 'string' && Object.hasOwn(GRAPHQL_WS_DIALECTS, value)
 }
 
 /** WebSocket subprotocol a dialect must negotiate (`graphql-ws` speaks `graphql-transport-ws`). */
@@ -300,15 +300,15 @@ async function converse(
   }
 }
 
-const TERMINAL_OUTCOMES: ReadonlySet<string> = new Set<GraphqlWsConversationOutcome>([
-  'timeout',
-  'closed',
-  'frame_budget_exhausted',
-  'byte_budget_exhausted',
-])
+const TERMINAL_OUTCOMES: Readonly<Partial<Record<GraphqlWsConversationOutcome, true>>> = {
+  timeout: true,
+  closed: true,
+  frame_budget_exhausted: true,
+  byte_budget_exhausted: true,
+}
 
 function isTerminal(v: string): v is GraphqlWsConversationOutcome {
-  return TERMINAL_OUTCOMES.has(v)
+  return Object.hasOwn(TERMINAL_OUTCOMES, v)
 }
 
 /**

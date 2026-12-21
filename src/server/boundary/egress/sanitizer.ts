@@ -41,7 +41,14 @@ export type EgressWireChannel = Exclude<EgressChannel, 'llm_tool_args'>
 const DEFAULT_MIN_CAPABILITY_SECRET_LENGTH = 6
 const EPHEMERAL_CAP_PLACEHOLDER_RE = /\[persona:(cap:hop_[A-Za-z0-9._-]+:[A-Za-z0-9._-]+):secret\]/g
 const RAW_COOKIE_FIELD_RE = /^(?:cookie|set-cookie)$/i
-const HEADER_OBJECT_KEYS = new Set(['headers', 'reqHeaders', 'respHeaders', 'requestHeaders', 'responseHeaders', 'upgradeHeaders'])
+const HEADER_OBJECT_KEYS: Readonly<Record<string, true>> = {
+  headers: true,
+  reqHeaders: true,
+  respHeaders: true,
+  requestHeaders: true,
+  responseHeaders: true,
+  upgradeHeaders: true,
+}
 
 export interface EgressSanitizerOptions {
   /** Static or dynamically-resolved registered vault/persona/session secrets. */
@@ -268,7 +275,7 @@ export class EgressSanitizer {
         out[safeKey] = RAW_COOKIE_FIELD_RE.test(key) && typeof item === 'string'
           ? '[redacted]'
           : this.sanitizeNode(item, channel, matcher)
-      } else if (HEADER_OBJECT_KEYS.has(key) && isPlainStringHeaderMap(item)) {
+      } else if (Object.hasOwn(HEADER_OBJECT_KEYS, key) && isPlainStringHeaderMap(item)) {
         out[safeKey] = this.sanitizeHttpHeadersWithMatcher(item, channel, matcher)
       } else {
         out[safeKey] = this.sanitizeNode(item, channel, matcher)

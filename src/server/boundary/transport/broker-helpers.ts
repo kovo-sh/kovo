@@ -60,7 +60,11 @@ const maxMultipartParts = 16
 const BASE64_RE = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/
 
 export const crossOriginSensitiveHeaders: ReadonlySet<string> = CREDENTIAL_HEADERS
-const postToGetContentHeaders = new Set(['content-type', 'content-encoding', 'content-length'])
+const POST_TO_GET_CONTENT_HEADERS: Readonly<Record<string, true>> = {
+  'content-type': true,
+  'content-encoding': true,
+  'content-length': true,
+}
 
 /** Strictly decode one `contentBase64` payload (canonical base64 only; never a lossy re-encode). */
 function decodeBinaryPart(part: BrokerMultipartPart, index: number): Buffer | null {
@@ -178,7 +182,7 @@ export function stripRedirectHeaders(
   for (const [name, value] of Object.entries(headers ?? {})) {
     const lower = name.toLowerCase()
     if (crossOrigin && crossOriginSensitiveHeaders.has(lower)) continue
-    if (postToGet && postToGetContentHeaders.has(lower)) continue
+    if (postToGet && Object.hasOwn(POST_TO_GET_CONTENT_HEADERS, lower)) continue
     out[lower] = value
   }
   return out

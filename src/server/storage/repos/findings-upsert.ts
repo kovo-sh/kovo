@@ -35,12 +35,12 @@ import {
 import { FindingsMutationsRepository, isConfirmedFloorFinding } from './findings-mutations.ts'
 
 /** Statuses a merge may never implicitly move an existing `confirmed` row to (explicit demotion only). */
-const IMPLICIT_CONFIRMED_DOWNGRADES: ReadonlySet<string> = new Set([
-  'pending',
-  'needs_review',
-  'inconclusive',
-  'static_verified',
-])
+const IMPLICIT_CONFIRMED_DOWNGRADES: Readonly<Partial<Record<Finding['status'], true>>> = {
+  pending: true,
+  needs_review: true,
+  inconclusive: true,
+  static_verified: true,
+}
 
 /**
  * True when a write would silently downgrade a `confirmed` row. Upserts/merges are monotone; demoting a confirmed
@@ -50,7 +50,10 @@ export function isImplicitConfirmedDowngrade(
   existingStatus: Finding['status'] | undefined,
   incomingStatus: Finding['status'] | undefined,
 ): boolean {
-  return existingStatus === 'confirmed' && IMPLICIT_CONFIRMED_DOWNGRADES.has(incomingStatus ?? '')
+  return (
+    existingStatus === 'confirmed' &&
+    Object.hasOwn(IMPLICIT_CONFIRMED_DOWNGRADES, incomingStatus ?? '')
+  )
 }
 
 export abstract class FindingsUpsertRepository extends FindingsMutationsRepository {

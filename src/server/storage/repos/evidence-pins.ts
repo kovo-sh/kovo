@@ -275,7 +275,8 @@ function readSnapshot(client: DatabaseSync, options: GcLivenessOptions, now: num
   }
   for (const id of activeRunIds) protectedRunIds.add(id)
 
-  const liveTenantSegments = new Set<string>(['default'])
+  const liveTenantSegments = new Set<string>()
+  liveTenantSegments.add('default')
   for (const table of ['projects', 'runs'] as const) {
     if (!cols(table).has('tenant_id')) continue
     for (const row of client.prepare(`SELECT DISTINCT tenant_id AS t FROM ${table}`).all() as Array<{ t: string | null }>) {

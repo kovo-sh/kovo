@@ -22,19 +22,19 @@ import { BROWSER_PLACEHOLDER_MARKER } from './scoped-browser-wire-vault.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 
 /** Passive sub-resources never carry an operation; ledgers record operation-bearing requests only. */
-export const STATIC_RESOURCE_TYPES: ReadonlySet<string> = new Set([
-  'image',
-  'stylesheet',
-  'font',
-  'media',
-  'script',
-  'manifest',
-  'texttrack',
-])
+const STATIC_RESOURCE_TYPES: Readonly<Record<string, true>> = {
+  image: true,
+  stylesheet: true,
+  font: true,
+  media: true,
+  script: true,
+  manifest: true,
+  texttrack: true,
+}
 
 /** Chromium resource type of a passive sub-resource ({@link STATIC_RESOURCE_TYPES}). */
 export function isStaticResourceType(resourceType: string): boolean {
-  return STATIC_RESOURCE_TYPES.has(resourceType)
+  return Object.hasOwn(STATIC_RESOURCE_TYPES, resourceType)
 }
 
 /**

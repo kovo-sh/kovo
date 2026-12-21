@@ -140,18 +140,18 @@ export class AssignmentClaimRegistry {
   }
 }
 
-const CLAIMABLE_ASSIGNMENT_STATUSES: ReadonlySet<Assignment['status']> = new Set([
-  'queued',
-  'paused',
-  'waiting_approval',
-])
+const CLAIMABLE_ASSIGNMENT_STATUSES: Readonly<Partial<Record<Assignment['status'], true>>> = {
+  queued: true,
+  paused: true,
+  waiting_approval: true,
+}
 
 /** Claimable = parked/queued status AND no live lease held by another owner. */
 function isClaimableAssignment(
   row: Pick<Assignment, 'status' | 'lease' | 'leaseExpiresAt'>,
   now: number,
 ): boolean {
-  if (!CLAIMABLE_ASSIGNMENT_STATUSES.has(row.status)) return false
+  if (!Object.hasOwn(CLAIMABLE_ASSIGNMENT_STATUSES, row.status)) return false
   return row.lease === null || (row.leaseExpiresAt !== null && row.leaseExpiresAt <= now)
 }
 
