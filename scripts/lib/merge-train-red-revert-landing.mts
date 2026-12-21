@@ -98,7 +98,7 @@ export async function runWaivingMergeBatch(
   return { kind: 'unreported', status }
 }
 
-type BaseObservation =
+export type BaseObservation =
   | { readonly kind: 'landed'; readonly ref: string; readonly landedSha: string }
   | { readonly kind: 'absent' }
   | { readonly kind: 'unknown'; readonly detail: string }
@@ -129,8 +129,16 @@ function landingCommit(repo: string, sha: string, ref: string): string {
   return parent.kind === 'exited' && out(parent) === sha ? sha : first
 }
 
-/** Whether `sha` reached `<base>`: the local ref, and origin's when the gate publishes there. */
-function observeBase(repo: string, base: string, push: boolean, sha: string): BaseObservation {
+/**
+ * Whether `sha` reached `<base>`: the local ref, and origin's when the gate publishes there. Read after a gate child
+ * that left no verdict row (red-revert here; red fix-forward's ticket head, merge-train-red-fix-forward.mts).
+ */
+export function observeBase(
+  repo: string,
+  base: string,
+  push: boolean,
+  sha: string,
+): BaseObservation {
   const refs = [`refs/heads/${base}`]
   const unread: string[] = []
   if (push) {

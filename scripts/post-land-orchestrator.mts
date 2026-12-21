@@ -752,6 +752,8 @@ async function main(argv: readonly string[]): Promise<number> {
         aborted: () => sigtermSeen,
         log: line => process.stderr.write(`post-land-orchestrator: ${line}\n`),
       })
+  // A lost lease (reclaimed after a host suspend) stops the run: another run now owns the ledger.
+  const lockLost = () => lease?.lost.aborted === true
   try {
     const ledger = readJson(ledgerPath, parseLedger)
     if (ledger.kind === 'invalid') return fail(`corrupt_ledger: ${ledger.detail}`, sha)
@@ -760,13 +762,15 @@ async function main(argv: readonly string[]): Promise<number> {
       verify: poolVerifier(repoDir),
       markBacklogDone: backlogMarker(join(stateDir, BACKLOG_FILENAME), now),
       postRoom: pinoPoster(flags['pino-url']),
-      writeLedger: l =>
+      writeLedger: l => {
+        if (lockLost()) return // RUN_LOCK_LOST was logged; the reclaiming run owns the ledger now
         writeFileAtomic(
           ledgerPath,
           `${JSON.stringify({ schema: LEDGER_SCHEMA, triggers: l }, null, 2)}\n`,
-        ),
+        )
+      },
       now,
-      terminated: () => sigtermSeen,
+      terminated: () => sigtermSeen || lockLost(),
     }
     const prior = ledger.kind === 'ok' ? ledger.value : {}
     let outcomes: TriggerOutcome[]
@@ -776,6 +780,7 @@ async function main(argv: readonly string[]): Promise<number> {
       if (!(err instanceof LandedOnMainGitError)) throw err
       return fail(`landing_check_failed: ${err.message}`, sha)
     }
+    if (lockLost()) return fail(`run_lock_lost: ${lockPath}`, sha)
     report({
       schema: OUTPUT_SCHEMA,
       action: dryRun ? 'dry_run' : 'run',

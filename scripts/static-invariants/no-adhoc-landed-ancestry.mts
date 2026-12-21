@@ -203,7 +203,9 @@ const ALLOWED: ReadonlyMap<string, AllowedScope> = new Map([
   ],
   [
     'scripts/lib/merge-train-red-revert-landing.mts#observeBase',
-    not("push outcome: did the train's own revert commit reach the base ref"),
+    not(
+      "push outcome: did the no-verdict gate's own revert commit / just-claimed fix-forward head reach the base ref",
+    ),
   ],
   [
     'scripts/lib/merge-train-red-revert.mts#isAncestor',

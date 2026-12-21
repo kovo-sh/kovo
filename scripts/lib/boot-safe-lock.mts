@@ -236,6 +236,11 @@ export interface RunLockOptions {
 export interface RunLockLease {
   /** The lock's exact text while this lease holds it. */
   readonly token: string
+  /**
+   * Aborted once a heartbeat finds the lock no longer this lease's (e.g. reclaimed past `staleMs` after a host
+   * suspend): another run may now hold it, so the caller must stop mutating what the lock guards.
+   */
+  readonly lost: AbortSignal
   /** Stop the heartbeat and remove the lock if it is still this lease's. */
   release(): void
 }
@@ -281,10 +286,15 @@ export async function acquireRunLock(lock: string, opts: RunLockOptions): Promis
       )
     await sleep(opts.pollMs)
   }
+  const lost = new AbortController()
   const heartbeat = setInterval(() => {
     try {
-      if (!replaceLockIf(lock, c => c.text === token, token))
-        opts.log(`RUN_LOCK_LOST lock=${lock} (reclaimed by another run)`)
+      if (replaceLockIf(lock, c => c.text === token, token)) return
+      // Never ours again: stop heartbeating (a later refresh must not touch another run's lock) and raise `lost`.
+      clearInterval(heartbeat)
+      const detail = `run lock ${lock} reclaimed by another run`
+      opts.log(`RUN_LOCK_LOST lock=${lock} (reclaimed by another run)`)
+      lost.abort(new Error(detail))
     } catch (err) {
       opts.log(`RUN_LOCK_HEARTBEAT_FAILED lock=${lock} error=${(err as Error).message}`)
     }
@@ -292,6 +302,7 @@ export async function acquireRunLock(lock: string, opts: RunLockOptions): Promis
   heartbeat.unref()
   return {
     token,
+    lost: lost.signal,
     release() {
       clearInterval(heartbeat)
       removeLockIf(lock, c => c.text === token)

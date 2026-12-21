@@ -837,6 +837,25 @@ test('G9: run lock heartbeats, reclaims a past-TTL lock, and a waiter gives up a
   await assert.rejects(acquireRunLock(lock, lockOpts({ aborted: () => true })), /SIGTERM/)
 })
 
+test('G9: a heartbeat that finds the run lock reclaimed raises the lease lost signal once and stops', async t => {
+  const lock = join(tmp(t, 'run-lock-lost'), 'post-land-orchestrator.lock')
+  const lines: string[] = []
+  const lease = await acquireRunLock(lock, lockOpts({ log: l => lines.push(l) }))
+  assert.equal(lease.lost.aborted, false)
+  const lost = new Promise<void>(r =>
+    lease.lost.addEventListener('abort', () => r(), { once: true }),
+  )
+  // Another run reclaimed it past the stale window (e.g. this host was suspended longer than staleMs).
+  const other = JSON.stringify({ pid: process.pid, nonce: 'other-run' })
+  writeFileSync(lock, other)
+  await lost
+  assert.match(String((lease.lost.reason as Error).message), /reclaimed by another run/)
+  await new Promise(r => setTimeout(r, 80)) // several heartbeat periods: no second RUN_LOCK_LOST
+  assert.equal(lines.filter(l => l.startsWith('RUN_LOCK_LOST')).length, 1, lines.join('\n'))
+  lease.release()
+  assert.equal(readFileSync(lock, 'utf8'), other, "release never removes the other run's lock")
+})
+
 test(
   'G9: post-land-orchestrator reclaims a pre-reboot / past-TTL run lock end to end',
   onLinux,
