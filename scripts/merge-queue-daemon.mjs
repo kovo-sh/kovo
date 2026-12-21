@@ -94,7 +94,7 @@ import { landingPushIncidentStatusLine, readLandingPushIncident } from './lib/me
 import { heldBranches } from './lib/merge-train-operator.mts'
 import { hostHoldFacts, staleHoldLines } from './lib/merge-train-hold-sweep.mts'
 import { collectTrainStall, defaultFastLaneDeps, parseFastLaneBranches, runFastLane, trainStallLine } from './lib/merge-train-stall.mts'
-import { fastLaneWaitStatusLine, readFastLaneWait, withFastLaneWaitSignalCleanup } from './lib/merge-train-fast-lane-wait.mts'
+import { fastLaneWaitStatusLine, readFastLaneWait } from './lib/merge-train-fast-lane-wait.mts'
 import { criticalLaneStatusLines, readCriticalLaneRecord } from './lib/merge-train-critical-lane.mts'
 import { lastClaimStatusLine } from './lib/merge-train-priority.mts'
 import { docsLaneStatusLine, openDocsLaneTickets } from './lib/merge-batch-docs-lane.mts'
@@ -1086,7 +1086,7 @@ export async function main(argv) {
     const persist = (record) => persistState(opts, readJson(p.state) || {}, { last_pass: record })
     const io = { lockPath: p.queueLock, redLock: p.redLock, stateDir: p.dir, log, persist }
     log(formatMergeLogClockLine(Date.now())) // dates this pass's lines in an appended docs-lane log
-    return withFastLaneWaitSignalCleanup(p.dir, () => runFastLane(opts.branches, defaultFastLaneDeps(opts, io)))
+    return runFastLane(opts.branches, defaultFastLaneDeps(opts, io))
   }
   const revertIo = { lockFile: p.redLock, stateDir: p.dir, queueFile: queuePath(), env: process.env, log,
     acquireLock: () => {
