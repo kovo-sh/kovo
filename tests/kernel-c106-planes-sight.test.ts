@@ -3,7 +3,7 @@
  * C106 W0 (k2 planes + header-aware first sight): the syntactic `key:scalar` query-filter codec and its verdict-neutral
  * query slot, the HTML start-tag attribute plane, the response URI slot (`Location` / attribute URL, origin authority
  * dropped), the header-aware `firstSight` (every `Location` value, JSON body + `Location` dedup, `Location` /
- * `html_attr` mints only on a non-safe create or a verified owner chain) and the `PlantedRowSlot` ADT. Every rejecting arm
+ * `html_attr` mints only on a non-safe create or a verified owner chain). Every rejecting arm
  * has a clean twin that still mints / confirms, so each guard is exact rather than a blanket refusal; the three
  * `r305-c106-planes-*` parity corpus pins reject through `evaluateTenancyCanary` and their twins confirm.
  */
@@ -39,7 +39,6 @@ import {
   responseUriSlot,
   type AddressRequest,
 } from '../src/server/kernel/support/object-address-planes.ts'
-import { plantedRowSlot } from '../src/server/kernel/support/planted-row-target.ts'
 import {
   addressSlotsOf,
   selectorKey,
@@ -394,29 +393,6 @@ test('first sight owner chain: the safe read right after the same owner create, 
     const p = sightOf(arms, 'mallory').p
     assert.deepEqual(p, unslotted, JSON.stringify(arms.map(a => [a.method, a.target, a.status])))
   }
-})
-
-test('PlantedRowSlot: none / legacy_pk_only (SWEEP2 compat) / custody', () => {
-  const mint = { canary: 'kovo_tc_x', purpose: 'victim_seed' }
-  assert.deepEqual(plantedRowSlot(mint, 'read'), { kind: 'none' })
-  const legacy = { ...mint, plantedRow: { table: 'records', pk: '7319' } }
-  assert.deepEqual(plantedRowSlot(legacy, 'write'), { kind: 'none' })
-  assert.deepEqual(plantedRowSlot({ ...legacy, purpose: 'victim_baseline_id' }, 'read'), {
-    kind: 'none',
-  })
-  assert.deepEqual(plantedRowSlot({ ...mint, plantedRow: { table: 'records', pk: '' } }, 'read'), {
-    kind: 'none',
-  })
-  assert.deepEqual(plantedRowSlot(legacy, 'read'), {
-    kind: 'legacy_pk_only',
-    identity: JSON.stringify(['records', '7319']),
-    pk: '7319',
-  })
-  const carrier = { plane: 'path', index: 1, terminal: true } as const
-  assert.deepEqual(
-    plantedRowSlot({ ...mint, plantedRow: { table: 'records', pk: '7319', carrier } }, 'read'),
-    { kind: 'custody', identity: JSON.stringify(['records', '7319']), pk: '7319', carrier },
-  )
 })
 
 // ---------------------------------------------------------------------------------------------------------------

@@ -22,7 +22,7 @@ import { gitTopLevel } from './app-pick.mjs'
 import { writeFileDurable } from './durable-write.mjs'
 import { ensureLabGitignore, liveVendor } from './lab-repo-config.mjs'
 import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
-import { labScopedEmit, resolveLabRepo } from './lab-repo.mjs'
+import { labCommand, labScopedEmit, resolveLabRepo } from './lab-repo.mjs'
 import { readHiddenLine } from './openrouter-auth.mjs'
 import { resolveHome } from './rpc.mjs'
 import { onboardingCommand } from './setup-envelope.mjs'
@@ -286,8 +286,57 @@ export async function settleLabVendors(repo) {
         throw new Error(`unexpected vendor settlement ${JSON.stringify(settled)}`)
     }
   }
+  const faked = read.vendors.filter(v => vendors.some(r => r.vendor === v.name && r.use === 'fake'))
+  const listed = fakedButListed(read.manifest, faked)
+  if (listed.kind === 'contradiction') return { kind: 'invalid', reason: listed.reason }
   if (record.length) writeDecisions(repo, read.manifest, record.map(v => ({ vendor: v, use: 'fake', by: 'kovo' })))
   return questions.length === 0 ? { kind: 'settled', vendors } : askVendors(questions)
+}
+
+/**
+ * A faked vendor host is never forwarded to the real vendor, so `.kovo/lab.json` cannot also list it in
+ * `externalServices`: the lab file contradicts itself, and the agent fixes it.
+ * @param {Record<string, any>} manifest @param {LabVendor[]} faked vendors settled to Kovo's fake
+ * @returns {{ kind: 'consistent' } | { kind: 'contradiction', reason: string }}
+ */
+function fakedButListed(manifest, faked) {
+  const services = Array.isArray(manifest.externalServices) ? manifest.externalServices : []
+  const listed = new Set(services.map(s => (typeof s?.host === 'string' ? s.host.toLowerCase() : null)))
+  for (const v of faked) {
+    const hosts = v.spec.hosts.filter(h => listed.has(h))
+    if (hosts.length === 0) continue
+    const { label } = v.spec
+    const shown = hosts.join(', ')
+    const test = v.spec.testKey === null ? '' : `; to call the real ${label} test mode instead, the user runs \`kovo lab vendor ${v.name} --use test\``
+    const reason =
+      `.kovo/lab.json lists ${shown} under externalServices, but the lab fakes ${label} (vendors.${v.name} use "fake"), ` +
+      `and Kovo never forwards a faked host to the real vendor. Remove ${shown} from externalServices${test}. Then retry.`
+    return { kind: 'contradiction', reason }
+  }
+  return { kind: 'consistent' }
+}
+
+/**
+ * Every host of every faked vendor (the build gate blocks them all, and a blocked one names its vendor).
+ * @param {VendorReport[]} reports @returns {Promise<{ host: string, vendor: string, label: string }[]>}
+ */
+export async function fakedVendorHosts(reports) {
+  const catalog = await vendorCatalog()
+  return reports
+    .filter(r => r.use === 'fake')
+    .flatMap(r => {
+      const spec = catalog.get(r.vendor)
+      if (spec === undefined) throw new Error(`no vendor spec for the faked vendor ${r.vendor}`)
+      return spec.hosts.map(host => ({ host, vendor: r.vendor, label: spec.label }))
+    })
+}
+
+/**
+ * Vendor questions whose option commands act on the same lab as the call that asked them (`--repo` when needed).
+ * @param {import('./lab-repo.mjs').LabRepo} lab @param {VendorQuestion[]} questions @returns {VendorQuestion[]}
+ */
+export function scopeVendorQuestions(lab, questions) {
+  return questions.map(q => ({ ...q, options: q.options.map(o => ({ ...o, command: labCommand(lab, o.command) })) }))
 }
 
 /**

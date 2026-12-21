@@ -52,11 +52,11 @@ const buildkitdConfig = net => `[dns]\n  nameservers = [${JSON.stringify(net.gat
 /**
  * Create the sealed build network, its gate and the builder. On failure nothing is left running.
  * @param {{ now: () => number, sleep: (ms: number) => Promise<void> }} ctx @param {LabEngine} engine
- * @param {{ project: string, externalServices: ExternalService[], net: LabNet, deadline: number }} where `net`: the
- *   build /24 (`planLabSubnets`)
+ * @param {{ project: string, externalServices: ExternalService[], fakedHosts: string[], net: LabNet, deadline: number }}
+ *   where `net`: the build /24 (`planLabSubnets`); `fakedHosts`: hosts the build gate blocks (`startBuildGate`)
  * @returns {Promise<LabBuild>}
  */
-export async function startLabBuild(ctx, engine, { project, externalServices, net, deadline }) {
+export async function startLabBuild(ctx, engine, { project, externalServices, fakedHosts, net, deadline }) {
   const network = buildNetwork(project)
   const builder = builderName(project)
   // Leftovers of a boot that stopped mid-build; each is absent on a clean engine, so their failures say nothing.
@@ -69,7 +69,7 @@ export async function startLabBuild(ctx, engine, { project, externalServices, ne
   ])
   if (created.code !== 0)
     return { kind: 'failed', reason: `Kovo could not create the sealed build network ${network}: ${lastLine(created)}` }
-  const gate = await startBuildGate(ctx, engine, { project, externalServices, network, net, deadline })
+  const gate = await startBuildGate(ctx, engine, { project, externalServices, fakedHosts, network, net, deadline })
   if (gate.kind === 'failed') {
     await engine.docker(['network', 'rm', network])
     return gate

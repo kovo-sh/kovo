@@ -122,7 +122,7 @@ function claimedTargets(
 }
 
 /** Every host-planted row of every persona with a tenant, its sole claimant as owner. */
-export function plantedTargetsOf(core: ProveHostCore): DbRowTarget[] {
+function plantedTargetsOf(core: ProveHostCore): DbRowTarget[] {
   return claimedTargets(
     plantedPersonasOf(core).flatMap(p =>
       p.rows.map(r => ({

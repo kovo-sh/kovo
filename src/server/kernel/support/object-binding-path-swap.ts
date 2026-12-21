@@ -40,11 +40,38 @@ import {
   surelyBefore,
 } from './object-binding-types.ts'
 import type { BindingExchange, PathSwapRefusal } from './object-binding-types.ts'
-import type { CompoundSwapPorts } from './planted-row-target.ts'
 import { responseNamesHandle } from './object-binding-controls.ts'
 import { requestRawMentionsId } from './object-binding-prg-mention.ts'
-import { addressSlotsOf, type QueryPkFact } from './object-binding-selector-custody.ts'
+import {
+  addressSlotsOf,
+  type QueryPkFact,
+  type QueryPkPorts,
+} from './object-binding-selector-custody.ts'
 import { foldStatus, outcomeIsDeniedOrNotFound } from './typed-outcome.ts'
+
+/** The wire predicates the compound boundary-denial control reads beyond {@link QueryPkPorts}; every member is required. */
+export interface ParentTenantPorts<F extends QueryPkFact> extends QueryPkPorts<F> {
+  /** `cited` carries `claim`'s exact raw target on its bound operation (one literal object address). */
+  readonly sameTarget: (claim: F, cited: F) => boolean
+  /** `a` and `b` share origin, method and transport (a literal path decodes to a per-segment operation). */
+  readonly sameSurface: (a: F, b: F) => boolean
+  /** An anonymous (credential-free) request refused `401` / `403` / non-gone `404` (a login bounce never counts). */
+  readonly anonRefused: (f: F) => boolean
+  /** A non-read that may have committed (only a cleanly refused mutation changes nothing). */
+  readonly mayCommit: (f: F) => boolean
+  /** Path segment `segment` spells the normalized host-attested tenant ref `tenant`. */
+  readonly spells: (segment: string, tenant: string) => boolean
+}
+
+/** The wire predicates the compound boundary-denial control ({@link factPathSwap}) reads; every member is required. */
+export interface CompoundSwapPorts<F extends QueryPkFact> extends ParentTenantPorts<F> {
+  /** A strict authorization refusal (`403` / non-gone `404`, never a credential `401`) carrying no principal_b canary. */
+  readonly refused: (f: F) => boolean
+  /** A digit-bearing server id path segment (a parent container swaps only between two of them). */
+  readonly idSegment: (s: string) => boolean
+  /** A digit-free static path segment (the collection noun before the pk, a static tail after it). */
+  readonly staticSegment: (s: string) => boolean
+}
 
 /** How one path slot before the object is witnessed (see the module header). */
 export type SlotWitness =

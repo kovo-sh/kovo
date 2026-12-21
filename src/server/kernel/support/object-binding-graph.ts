@@ -6,7 +6,8 @@
  *   1. origin: an `unattested_read_seed` never binds (`unattested_seed_lacks_non_entitlement`); a wire-created node's
  *      minted id must first-sight as the owner's own server mint at the claimed mint exchange (the prober's own mint is
  *      `owner_is_probe_principal`; DJ-WIRE-ANCHOR S2: a small integer the mint showed in >= 2 slots binds only through
- *      `smallIntCanaryCustody`); a planted row binds through its primary key and supports read effects only;
+ *      `smallIntCanaryCustody`); a planted row binds through its primary key and its owner readback's column custody
+ *      for every effect (DJ-DBOP S3: a mutating effect then needs every later leg, exactly as a wire-created node);
  *   2. caller identity: the probe's principal comes from host custody, is not the owner, and its tenant relation to the
  *      owner is host-attested (`same` = peer, `distinct` = cross-tenant);
  *   3. anchor: `causalAnchor` (lineage-guarded) binds the canary to the node before the probe;
@@ -137,8 +138,6 @@ function nodeOf(
     const readback = exchangeOf(c.ledger, origin.ownerReadback)
     if (key === null || readback === null || readback.principal !== c.owner)
       return rejected('victim_object_binding_missing', 'planted row has no owner-read primary key')
-    if (c.effect.kind !== 'read')
-      return rejected('victim_object_binding_missing', 'a planted row binds read effects only')
     if (ownerRecordHolds(c.view, readback, key, c.canary, origin.row) !== 'held')
       return rejected(
         'victim_object_binding_missing',

@@ -67,6 +67,7 @@ import { applyBatchResults, claimableCount, criticalClaimable, dequeueReadyBatch
   queuePath, readQueue, releaseClaims, verifyPremergeReview, withQueue } from './lib/merge-train-queue.mjs'
 import { rebaseConflictSiblings } from './lib/merge-train-sibling-rebase.mts'
 import { runSpeculativeBatches, speculatePollMsFromEnv } from './lib/merge-train-speculative.mts'
+import { memberSelector } from './lib/merge-train-speculative-member-union.mts'
 import { writeCriticalLaneRecord } from './lib/merge-train-critical-lane.mts'
 import { formatPiggybackEjectLine, leadsFirst, splitPiggybacked } from './lib/merge-batch-piggyback.mts'
 import { recordReviewSkipped, startPostMergeReview } from './lib/post-merge-review.mts'
@@ -765,6 +766,7 @@ export async function runQueuedBatch(o, deps = {}, queueOpts = {}) {
     kernelReview: deps.kernelReview || defaultKernelReview })
   const candidateGate = withSpecChecks(gate, checks, settle.log) // a candidate's tip checks start beside its gate
   const io = withCycleLanding({ runMergeBatch: settleEarly, gate: candidateGate, buildTip, revParse, treeOf, queue,
+    selectMember: memberSelector(planned.tipPlans, repo, base), // PARITY-PIN-SCOPE b: per-member selection union
     redLockPath: join(stateDir, 'main-red.lock'), pollMs, ...deps.speculative,
     recordCriticalLane: (rec) => { if (!o.dryRun) writeCriticalLaneRecord(stateDir, rec) } }, landing)
   const picker = soloHostPicker(deps, o.remoteGate || 'auto'), configured = picker === defaultSoloFanoutHosts ? probeGatePool : null

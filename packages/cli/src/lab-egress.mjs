@@ -44,8 +44,11 @@ import { lastLine, LAB_PROBE_PAUSE_MS } from './lab-network.mjs'
  * @typedef {'proxy' | 'dns' | 'tls' | 'http'} GateEntrance how the blocked request reached the gate (`GateEntrance` in
  *   `assets/lab-egress/gate.mjs`): a proxy request, a name lookup, TLS by SNI or plain HTTP by Host header
  * @typedef {{ host: string, phase: EgressPhase, via: GateEntrance, count: number }} BlockedHost
- * @typedef {{ kind: 'none' } | { kind: 'registry_blocked', hosts: string[], hint: string }} BuildBlockDiagnosis
- *   `registry_blocked`: a failed build's gate blocked hosts of a registry Kovo allows, so Kovo's list misses them
+ * @typedef {{ kind: 'none' } | { kind: 'registry_blocked', hosts: string[], hint: string }
+ *   | { kind: 'vendor_blocked', hosts: string[], hint: string }} BuildBlockDiagnosis `registry_blocked`: a failed
+ *   build's gate blocked hosts of a registry Kovo allows, so Kovo's list misses them; `vendor_blocked`: it blocked only
+ *   faked vendor hosts, a build-time vendor call the lab's build must avoid
+ * @typedef {{ host: string, vendor: string, label: string }} FakedHost a host of a vendor the lab fakes
  * @typedef {{ code: 'egress_log_unread', message: string }} EgressWarning the gate ran but Kovo could not read which
  *   hosts it blocked, so `blockedHosts` may be incomplete
  * @typedef {{ blockedHosts: BlockedHost[], warnings: EgressWarning[] }} EgressReport
@@ -461,14 +464,17 @@ export const BUILD_LABEL = 'sh.kovo.lab-build'
  * bridge, and wait until it listens. `proxy` is its proxy URL on the build network; `buildArgs` are the `compose build`
  * flags pointing the predefined proxy build args at it (the builder's name lookups go to the gate as well).
  * @param {{ now: () => number, sleep: (ms: number) => Promise<void> }} ctx @param {LabEngine} engine
- * @param {{ project: string, externalServices: ExternalService[], network: string, net: LabNet, deadline: number }}
- *   where `network`: the build network's name, on `net`
+ * @param {{ project: string, externalServices: ExternalService[], fakedHosts: string[], network: string, net: LabNet,
+ *   deadline: number }} where `network`: the build network's name, on `net`; `fakedHosts`: every host of a vendor the
+ *   lab fakes (`fakedVendorHosts`)
  * @returns {Promise<BuildGate>}
  */
-export async function startBuildGate(ctx, engine, { project, externalServices, network, net, deadline }) {
+export async function startBuildGate(ctx, engine, { project, externalServices, fakedHosts, network, net, deadline }) {
   const name = buildGateName(project)
-  // Builds never reach the fakes: Emulate is not running while images build, so a faked host is blocked and reported.
-  const config = gateConfig('build', externalServices, [], [net.gate], [], [])
+  // Builds never reach the fakes: Emulate is not running while images build, so a faked host is never allowed out
+  // (even if listed) and every call to it is blocked and reported.
+  const outside = externalServices.filter(s => !fakedHosts.includes(s.host))
+  const config = gateConfig('build', outside, [], [net.gate], [], [])
   await engine.docker(['rm', '-f', name])
   const started = await engine.docker([
     'run', '-d', '--name', name, '--label', `${BUILD_LABEL}=${project}`, '--network', network, '--ip', net.gate,
@@ -570,13 +576,26 @@ function countBlocked(events, phase) {
 
 /**
  * Why a build failed, from what its gate blocked: hosts under a registry's own domain that Kovo's build list misses
- * are a Kovo problem (the agent's lab file is not wrong). Any other blocked host is the lab's to list or avoid.
+ * are a Kovo problem (the agent's lab file is not wrong). Blocks only on faked vendor hosts are a build-time vendor
+ * call, which the install guide says how to avoid. Any other blocked host is the lab's to list or avoid.
  * @param {EgressReport} report the build gate's (`stopLabBuild`) @param {string} service the service that failed
+ * @param {FakedHost[]} faked every host of a vendor the lab fakes (`fakedVendorHosts`)
  * @returns {BuildBlockDiagnosis}
  */
-export function diagnoseBuildBlocks(report, service) {
+export function diagnoseBuildBlocks(report, service, faked) {
   const underRegistry = host => REGISTRY_DOMAINS.some(d => host === d || host.endsWith(`.${d}`))
-  const hosts = sortedUnique(report.blockedHosts.filter(b => b.phase === 'build' && underRegistry(b.host)).map(b => b.host))
+  const blocked = sortedUnique(report.blockedHosts.filter(b => b.phase === 'build').map(b => b.host))
+  const hosts = blocked.filter(underRegistry)
+  const vendorHosts = blocked.filter(h => faked.some(f => f.host === h))
+  if (hosts.length === 0 && vendorHosts.length > 0 && vendorHosts.length === blocked.length) {
+    const labels = sortedUnique(faked.filter(f => vendorHosts.includes(f.host)).map(f => f.label))
+    const hint =
+      `Building ${service} failed after Kovo's build egress gate blocked ${vendorHosts.join(', ')}: the build calls ` +
+      `${labels.join(', ')}, which the lab fakes, and the fakes do not run while images build. Avoid that build-time ` +
+      'vendor call as the install guide\'s "Faked vendor hosts (transparent mode)" section says (the build-time vendor ' +
+      'calls part), then retry `kovo lab boot --json`.'
+    return { kind: 'vendor_blocked', hosts: vendorHosts, hint }
+  }
   if (hosts.length === 0) return { kind: 'none' }
   const hint =
     `Building ${service} failed after Kovo's build egress gate blocked ${hosts.join(', ')}, a package or image registry ` +

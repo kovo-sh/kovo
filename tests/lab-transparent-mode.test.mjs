@@ -29,7 +29,7 @@ import test from 'node:test'
 import tls from 'node:tls'
 import { pathToFileURL } from 'node:url'
 import { listenDisposable } from './helpers/disposable.ts'
-import { withEgressFakes } from './helpers/lab-egress-engine.ts'
+import { blockedLine, withEgressFakes } from './helpers/lab-egress-engine.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const CLI = join(ROOT, 'packages', 'cli')
@@ -340,7 +340,7 @@ function bootFixture(t) {
   return { user, repo, home: join(user, '.kovo-home'), project, model }
 }
 
-function bootEngine(f) {
+function bootEngine(f, { build = ok(), egress = {} } = {}) {
   const overrides = []
   const engine = {
     kovoProject: 'kovo',
@@ -349,7 +349,8 @@ function bootEngine(f) {
       while (rest[0] === '--env-file') rest = rest.slice(2)
       if (args.includes('-') && rest[0] === 'up') overrides.push(options?.input?.toString() ?? '')
       if (rest[0] === 'config') return ok(JSON.stringify(f.model))
-      if (rest[0] === 'build' || rest[0] === 'up') return ok()
+      if (rest[0] === 'build') return build
+      if (rest[0] === 'up') return ok()
       if (rest[0] === 'ps')
         return ok(JSON.stringify({ Service: 'web', State: 'running', Health: '' }))
       if (rest[0] === 'logs') return ok('log\n')
@@ -375,7 +376,7 @@ function bootEngine(f) {
       return assert.fail(`unexpected docker ${cmd}`)
     },
   }
-  return { engine: withEgressFakes(engine), overrides }
+  return { engine: withEgressFakes(engine, egress), overrides }
 }
 
 function boot(f, engine) {
@@ -631,6 +632,33 @@ test('boot: the faked vendor host resolves to the gate and reaches the fake over
     host: 'api.stripe.com',
     via: 'proxy',
   })
+})
+
+test('boot: the build gate blocks the faked vendor host, and a build failing only on it points to the guide on build-time vendor calls', async t => {
+  const f = bootFixture(t)
+  const calls = []
+  const { engine } = bootEngine(f, {
+    build: {
+      code: 1,
+      stdout: '',
+      stderr: 'Error: fetch failed (getaddrinfo ENOTFOUND api.stripe.com)\n',
+    },
+    egress: { calls, buildLog: blockedLine('build', 'api.stripe.com', 'dns') },
+  })
+  const result = await boot(f, engine)
+  assert.equal(result.kind, 'failed', JSON.stringify(result))
+  assert.equal(result.stage, 'build')
+  assert.equal(result.fixBy, 'compose_file')
+  assert.match(result.hint, /blocked api\.stripe\.com: the build calls Stripe, which the lab fakes/)
+  assert.match(result.hint, /"Faked vendor hosts \(transparent mode\)" section/)
+  assert.doesNotMatch(result.hint, /using the log tail/, 'not the generic lab-file hint')
+  assert.deepEqual(result.blockedHosts, [
+    { host: 'api.stripe.com', phase: 'build', via: 'dns', count: 1 },
+  ])
+  const run = calls.find(c => c[0] === 'run' && c.includes('-d'))
+  const config = JSON.parse(run[run.indexOf('-e') + 1].replace(/^KOVO_EGRESS_GATE=/, ''))
+  assert.ok(!config.allow.includes('api.stripe.com'), 'the build never forwards the faked host')
+  assert.ok(config.allow.includes('api.github.com'), 'a test-mode host is allowed while building')
 })
 
 test('boot: the lab CA and every leaf key stay under the Kovo home, never in the repo, and a reboot reuses them', async t => {

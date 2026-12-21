@@ -7,7 +7,7 @@ import { gitTopLevel, listCandidates, resolveChoice } from './app-pick.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { labDown, labProjectName, LAB_COMPOSE_FILE } from './lab-boot.mjs'
 import { labCommand, labScopedEmit, resolveLabRepo } from './lab-repo.mjs'
-import { askLabVendors } from './lab-vendors.mjs'
+import { askLabVendors, scopeVendorQuestions } from './lab-vendors.mjs'
 import { connectOpenRouter, prepareOpenRouter, promptOpenRouterKey, saveOpenRouter } from './openrouter-auth.mjs'
 import {
   browserSignIn,
@@ -714,7 +714,10 @@ export async function cmdLabBoot(ctx, flags, overrides = {}) {
         [remediation('Check the lab boot again', LAB_BOOT)],
       )
     }
-    const result = poll.kind === 'finished' ? poll.result : { kind: 'error', reason: poll.reason }
+    const finished = poll.kind === 'finished' ? poll.result : { kind: 'error', reason: poll.reason }
+    // Option commands in data.vendorQuestions keep `--repo`, like the remediation commands.
+    const result =
+      finished.kind === 'vendor_choice' ? { ...finished, questions: scopeVendorQuestions(lab, finished.questions) } : finished
     const data = { ...labData(result), source }
     const outcome = labOutcome(result, data)
     if (selectedRepo === repo && nextStep(state) === 'lab_boot')

@@ -5,14 +5,15 @@
  * - wire: the explore round's own exchanges plus every live `2xx` hop the run's other wire taps captured since the
  *   last explore round closed (`recordPhysicalEffectCandidate`: explore egress `live-egress.ts`, browser wire tap
  *   `live-browser-visit-recorder.ts`), one per `(actor, METHOD, origin + path template)`;
- * - triggers are PHYSICAL effects only, never a URL, asset or route-name heuristic:
- *   (i) `canary_bytes`: the response carries a host-planted owner canary: an owner's own planted readback
- *   (`admitMatrixRows`, the proof sweep's own admission), or another tenant's read of a high-entropy planted seed
- *   (`foreignSeedHoldersOf`), listed as its holder's readback of the same route;
- *   (ii) `db_row_target`: a non-safe owner write answered `2xx` that addresses exactly one host-planted row the owner
- *   solely holds (`addressesOwnPlantedRow`, the DB row-diff bracket's own address rule; a bound snapshot port only);
+ * - the trigger is a PHYSICAL effect only, never a URL, asset or route-name heuristic: `canary_bytes`, the response
+ *   carries a host-planted owner canary: an owner's own planted readback (`admitMatrixRows`, the proof sweep's own
+ *   admission), or another tenant's read of a high-entropy planted seed (`foreignSeedHoldersOf`), listed as its
+ *   holder's readback of the same route;
+ * - no owner-write replay row: a prober's replay of an owner's captured write can never confirm, because the owner's
+ *   own served write of the row is part of the sealed run the kernel judges (its run-level veto refuses the credit,
+ *   `db_row_diff_victim_wire_write`), so the matrix never sends one;
  * - every row passes the autonomous replay custody (`evaluateAutoReplayCustody`: `DELETE` / destructive / session
- *   subjects refused on every environment) and its probe the autonomous probe admission (`admitAutoReplayProbe`);
+ *   subjects refused on every environment);
  * - rows are deduplicated run-wide by owner tenant + `<METHOD> <origin><template>` against the ledger of SETTLED rows
  *   (`ExploreReplayLedger`, marked by the run seam's settlement), so a row the stop gate left unsettled is re-offered.
  */
@@ -22,7 +23,7 @@ import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import type { HostExchangeFact, HostFactLog } from '../../host-fact-log.ts'
 import { AUTO_MATRIX_ROUND_MAX_REQUESTS } from '../../run-safety-budgets.ts'
 import { factCredentialCustodyOf, factCredentialFingerprintOf } from '../fact-credential-custody.ts'
-import { isNamedTenant, norm } from '../inline/live-tenancy-baseline-helpers.ts'
+import { norm } from '../inline/live-tenancy-baseline-helpers.ts'
 import {
   admitMatrixRows,
   endpointKey,
@@ -31,15 +32,13 @@ import {
   sweepKeyOf,
   sweepProbesOf,
 } from './auto-matrix-rows.ts'
-import { addressesOwnPlantedRow } from './prove-db-row-bracket.ts'
 import { foreignSeedHoldersOf } from './prove-explore-foreign-canary.ts'
-import { personaPairTenancyOf } from './prove-grant-seed-binding.ts'
 import { isHttp2xx } from './prove-request-targets.ts'
 import type { CodingProvePersonaInfo, ProveHostCore } from './prove-host-core.ts'
 import { roundPersonasOf } from './prove-host-persona-sessions.ts'
 import type { PlantedReadbackExchange } from './prove-db-plant-binding.ts'
 import type { RoundState } from './prove-round-state.ts'
-import { admitAutoReplayProbe, evaluateAutoReplayCustody } from './wire-replay-custody.ts'
+import { evaluateAutoReplayCustody } from './wire-replay-custody.ts'
 
 /** The wire tap a captured live hop came from (the explore round's own exchanges are read off its state). */
 export type PhysicalEffectWireSource = 'explore_egress' | 'browser_wire_tap'
@@ -148,100 +147,8 @@ interface MatrixListing {
   readonly cost: number
 }
 
-/**
- * Worst case of one write replay's proof round: the anchor read, the bracket's anonymous and third-tenant controls,
- * the probe, and the third tenant's post-`s3` own-row run (`prove-db-row-bracket.ts`).
- */
-const WRITE_REPLAY_ROUND_SENDS = 5
-
 const urlOf = (e: Pick<PlantedReadbackExchange, 'origin' | 'pathAndQuery'>): string =>
   `${e.origin}${e.pathAndQuery}`
-
-const headerOf = (headers: Readonly<Record<string, string>>, name: string): string | null => {
-  const hit = Object.entries(headers).find(([k]) => k.toLowerCase() === name)
-  return hit === undefined ? null : hit[1]
-}
-
-/**
- * The write replay's prober of an owner's planted row: the first (by id) other-tenant persona the autonomous probe
- * admission accepts for a non-destructive write (never the owner, `recon_only`, platform scope, unattested, or an
- * undeclared-rank cross-tenant principal).
- */
-function writeProberOf(
-  personas: readonly CodingProvePersonaInfo[],
-  owner: CodingProvePersonaInfo,
-): string | null {
-  const admitted = personas
-    .filter(p => isNamedTenant(p.tenant) && personaPairTenancyOf(owner, p) === 'cross_tenant')
-    .filter(
-      p =>
-        admitAutoReplayProbe({ persona: p, caller: owner, replay: 'nondestructive_write' }).kind ===
-        'admitted',
-    )
-    .map(p => p.id)
-    .sort()
-  return admitted[0] ?? null
-}
-
-/**
- * `db_row_target` rows: an owner's non-safe `2xx` write addressing exactly one planted row it solely holds, admitted
- * by autonomous custody as a non-destructive write (`DELETE` and destructive subjects refused, counted
- * `custody_<reason>`), with an admitted cross-tenant prober.
- */
-function dbRowTargetListings(
-  core: ProveHostCore,
-  state: RoundState,
-  wire: readonly PlantedReadbackExchange[],
-): MatrixListing[] {
-  if (core.dbSnapshots.kind !== 'bound') return []
-  const personas = roundPersonasOf(core, state)
-  const listings: MatrixListing[] = []
-  for (const e of wire) {
-    const owner = core.personaMap.get(e.actorPersona)
-    if (owner === undefined || isReplaySafeReadMethod(e.method) || !isHttp2xx(e.status)) continue
-    const url = new URL(urlOf(e))
-    const hop = {
-      persona: owner.id,
-      method: canonicalMethod(e.method),
-      resolvedUrl: url,
-      resolvedHeaders: { ...e.requestHeaders },
-      resolvedBody: e.requestBody,
-    }
-    if (!addressesOwnPlantedRow(core, hop)) continue
-    const custody = evaluateAutoReplayCustody({
-      request: e,
-      sessionVeto: () => sessionVetoOf(core, personas, e),
-    })
-    if (custody.kind === 'refused' || custody.replay !== 'nondestructive_write') {
-      const reason = custody.kind === 'refused' ? custody.reason : 'safe_read'
-      core.onCounter?.(`coding_prove.explore_auto_matrix.db_row_target_refused.${reason}`)
-      continue
-    }
-    const prober = writeProberOf(personas, owner)
-    if (prober === null) {
-      core.onCounter?.('coding_prove.explore_auto_matrix.db_row_target_no_prober')
-      continue
-    }
-    const endpoint = endpointKey(e)
-    listings.push({
-      sweepKey: sweepKeyOf(owner.tenant, endpoint),
-      cost: WRITE_REPLAY_ROUND_SENDS,
-      row: {
-        owner: owner.id,
-        url: url.href,
-        endpoint,
-        replay: {
-          trigger: 'db_row_target',
-          method: hop.method,
-          prober,
-          contentType: headerOf(e.requestHeaders, 'content-type'),
-          body: e.requestBody ?? null,
-        },
-      },
-    })
-  }
-  return listings
-}
 
 /**
  * `canary_bytes` rows of a cross-tenant read: a safe-read `2xx` serving another tenant's high-entropy planted seed is
@@ -281,7 +188,7 @@ function foreignSeedListings(
 
 /**
  * Every physical-effect row of an explore round (module doc), in wire order: the planted owner readbacks, then the
- * foreign planted-seed reads, then the DB row targets; each owner tenant + endpoint once, minus the settled ones
+ * foreign planted-seed reads; each owner tenant + endpoint once, minus the settled ones
  * (`coding_prove.explore_auto_matrix.deduplicated`). A row is `pending` while the round's allowance holds
  * (`AUTO_MATRIX_ROUND_MAX_REQUESTS` over each row's worst-case proof-round sends), else `deferred` (unsettled,
  * re-offered by a later explore round).
@@ -298,10 +205,7 @@ export function collectPhysicalEffectRows(
     row: { owner: r.owner, url: r.url, endpoint: r.endpoint, replay: { trigger: 'canary_bytes' } },
   }))
   const listed = new Set(planted.map(l => l.sweepKey))
-  const extra = [
-    ...foreignSeedListings(core, state, wire),
-    ...dbRowTargetListings(core, state, wire),
-  ].filter(l => {
+  const extra = foreignSeedListings(core, state, wire).filter(l => {
     if (listed.has(l.sweepKey)) return false
     if (swept.has(l.sweepKey)) {
       core.onCounter?.('coding_prove.explore_auto_matrix.deduplicated')

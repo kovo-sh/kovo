@@ -29,11 +29,12 @@
  * Only fast-suite selection changes: static checks, typecheck, strict-scope, and unwired still run in full.
  */
 import { execFileSync } from 'node:child_process'
-import { existsSync, lstatSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { loadKernelManifestStrict } from '../kernel-manifest-membership.ts'
 import { isKernelOrCriticalTestFile, parseTestFileTags } from '../test-tiers.ts'
 import type { ChangeBase } from './test-impact-barrel-symbols.mts'
+import { inBaseTree } from './test-impact-parity-routes.ts'
 import { computeImpactedTests, dataFileRoute, type ImpactOptions } from './test-impact.ts'
 
 /** test-impact's `selectorCode`: the selector's own code FULL (default) or traced (the base ∪ tip lane plan only). */
@@ -72,19 +73,6 @@ function testVersions(root: string, file: string, baseRef: string): string[] {
   return out
 }
 
-/**
- * Whether `file` is a regular file in the working tree and listed in `baseRef`'s tree, or null when it is not a
- * regular working-tree file. An unresolvable base ref throws (the caller fails closed to FULL).
- */
-function inBaseTree(root: string, file: string, baseRef: string): boolean | null {
-  if (!lstatSync(join(root, file), { throwIfNoEntry: false })?.isFile()) return null
-  const listed = execFileSync('git', ['ls-tree', '-z', '--end-of-options', baseRef, '--', file], {
-    cwd: root,
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe'],
-  })
-  return listed.length > 0
-}
 /** True when `file` is absent from `baseRef`'s tree and a regular file in the working tree (`A` vs base). */
 const isBrandNewFile = (root: string, file: string, baseRef: string): boolean =>
   inBaseTree(root, file, baseRef) === false

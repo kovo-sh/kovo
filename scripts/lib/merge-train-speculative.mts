@@ -90,6 +90,7 @@ import { dataFileRoute } from './test-impact.ts'
 import { DEFAULT_SHARD_REQUEST, type ShardRequest } from './merge-batch-shard-request.mts'
 import { fastLaneWaitBeside } from './merge-train-fast-lane-wait.mts'
 import { combine } from './merge-train-speculative-combine.mts'
+import { memberUnionRequest, type SelectMember } from './merge-train-speculative-member-union.mts'
 
 /** Queue poll interval while a head pass runs (a tunable; speculation never waits past the head settling). */
 export const SPECULATE_POLL_MS = 1000
@@ -338,6 +339,8 @@ export interface SpeculativeIo {
   ) => Promise<BatchSummary>
   /** The speculative candidate's gate: the same placement as the head pass's default gate. */
   readonly gate: Gate
+  /** A speculative batch member's own selection (merge-train-speculative-member-union.mts `memberSelector`). */
+  readonly selectMember: SelectMember
   readonly buildTip: (
     repo: string,
     baseSha: string,
@@ -406,6 +409,11 @@ const stackOn = (b: StackBase, gate: string, log: (line: string) => void): strin
   if (!b.red) return b.tip
   log(`STACK_REBASE reason=candidate_red ${gate} red=${b.tip} on=${b.green}`)
   return b.green
+}
+/** A speculation that gated nothing (released / discarded, or every branch already in its base). */
+const unbuilt = (k: number, claims: readonly QueueClaim[], onSha: string): Speculation => {
+  const clock: SpecGateClock = { startedAt: null, settledAt: null }
+  return { k, claims, onSha, tip: '', tree: '', result: null, clock }
 }
 const short = (sha: string) => sha.slice(0, 12)
 const errText = (err: unknown) => (err instanceof Error ? err.message : String(err))
@@ -527,18 +535,7 @@ export async function runSpeculativeBatches(
         // Fail closed on a raced claim: a non-critical ticket rides the wave only when expected value allows it.
         const rest = claims.filter(c => entryPriority(c) !== 'critical').map(c => c.branch)
         if (rest.length && evDecision().kind === 'halt') {
-          discard(
-            {
-              k,
-              claims,
-              onSha,
-              tip: '',
-              tree: '',
-              result: null,
-              clock: { startedAt: null, settledAt: null },
-            },
-            `critical_wave_raced:${rest.join(',')}`,
-          )
+          discard(unbuilt(k, claims, onSha), `critical_wave_raced:${rest.join(',')}`)
           return null // released: they gate as the next head, never re-claimed into this cycle
         }
         log(
@@ -548,18 +545,7 @@ export async function runSpeculativeBatches(
       const busy = claims.filter(c => seen.has(c.branch)).map(c => c.branch)
       if (busy.length) {
         // A branch re-enqueued at a new head while its old head is in this cycle: next cycle, never twice here.
-        discard(
-          {
-            k,
-            claims,
-            onSha,
-            tip: '',
-            tree: '',
-            result: null,
-            clock: { startedAt: null, settledAt: null },
-          },
-          `branch_in_cycle:${busy.join(',')}`,
-        )
+        discard(unbuilt(k, claims, onSha), `branch_in_cycle:${busy.join(',')}`)
         return null
       }
       try {
@@ -579,30 +565,26 @@ export async function runSpeculativeBatches(
   ): Speculation {
     const tipBranches = claims.map(c => ({ name: c.branch, sha: c.sha }))
     const built = io.buildTip(o.repo, onSha, tipBranches)
-    if (!built.included.length || built.tip === onSha)
-      return {
-        k,
-        claims,
-        onSha,
-        tip: '',
-        tree: '',
-        result: null,
-        clock: { startedAt: null, settledAt: null },
-      } // the head pass settles them
+    if (!built.included.length || built.tip === onSha) return unbuilt(k, claims, onSha) // the head pass settles them
     const branches = built.included.map(b => b.name)
     const tree = io.treeOf(o.repo, built.tip)
     log(`${tag} on=${onSha} tip=${built.tip} branches=${branches.join(',')}`)
     const gateStartedAt = Date.now()
-    const result = io
-      .gate({
-        baseSha: onSha,
-        tipSha: built.tip,
-        label: labelFor(branches),
-        hint: 'any',
-        branches,
-        priorityLane: 'speculative',
-        shardRequest: DEFAULT_SHARD_REQUEST,
-      })
+    // A speculative batch gates the union of its members' own selections (a critical stacked gate: its default).
+    const members = { k, onSha, gateTip: built.tip, members: built.included }
+    const request = k > 0 ? memberUnionRequest(members, io.selectMember, log) : null
+    const result = Promise.resolve(request ?? DEFAULT_SHARD_REQUEST)
+      .then(shardRequest =>
+        io.gate({
+          baseSha: onSha,
+          tipSha: built.tip,
+          label: labelFor(branches),
+          hint: 'any',
+          branches,
+          priorityLane: 'speculative',
+          shardRequest,
+        }),
+      )
       .catch((err: unknown): GateResult => {
         const note = `speculative gate error: ${errText(err)}`
         log(`${tag} on=${onSha} ${note}`)

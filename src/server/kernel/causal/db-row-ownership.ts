@@ -9,8 +9,9 @@
  *    an owner identity the host could not pin to one persona and tenant;
  *  - `victimOwner`: the row is `owned` by one host persona of another tenant in every read named;
  *  - `actorLinked`: no target cell, no `s0` row carrying the row's key, and no frontier row reachable from the row names
- *    the actor (an id, handle, low-entropy key or mailbox, or the actor's non-owner mailbox domain), matched by whole
- *    token (`carriesToken`: a small integer key never matches inside `v1` or `12`);
+ *    the actor (an id, handle, low-entropy key or mailbox, the key of a frontier row the actor holds, or the actor's
+ *    non-owner mailbox domain) or is held by the actor, matched by whole token (`carriesToken`: a small integer key
+ *    never matches inside `v1` or `12`);
  *  - `locateByCanary`: the row is the ONE row with the ONE cell carrying the host's canary across the whole read.
  */
 import {
@@ -231,7 +232,8 @@ const domainsOf = (values: Iterable<string>): Set<string> =>
 
 /**
  * The judged row already links the actor before the probe (module doc): a pre-probe target cell, an `s0` row carrying
- * the row's key, or a reachable frontier row names the actor or the actor's mailbox domain the owner does not share.
+ * the row's key, or a reachable frontier row names the actor, the key of a frontier row the actor holds, or the actor's
+ * mailbox domain the owner does not share; or a reachable frontier row is the actor's own.
  */
 export function actorLinked(
   s0: IndexedSnapshot,
@@ -251,8 +253,14 @@ export function actorLinked(
     const bare = n.startsWith('@') ? n.slice(1) : n
     return actorDomains.includes(bare) || [...domainsOf([v])].some(d => actorDomains.includes(d))
   }
+  // The actor's own frontier rows (its identity row, a membership it holds): `partyIdentitiesOf` harvests ids from the
+  // bracket rows only, so a frontier row keyed by one of these keys (a membership by actor user key) is a link too.
+  const actorKeys = [...s0.links.values()].filter(r => holds(r.row, who.actor)).map(r => r.row.pk)
   const links = (r: IndexedRow): boolean =>
-    textOf(r).some(v => identifies(who.actorIds, v) || domainHit(v))
+    holds(r.row, who.actor) ||
+    textOf(r).some(
+      v => identifies(who.actorIds, v) || domainHit(v) || actorKeys.some(k => carriesToken(v, k)),
+    )
   if (pre.some(links) || frontier.some(links)) return true
   return [...s0.rows.values()].some(
     r => !pre.includes(r) && textOf(r).some(v => carriesToken(v, targetPk)) && links(r),

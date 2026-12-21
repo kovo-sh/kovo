@@ -14,13 +14,12 @@
  *      confirmed, `[auto-matrix-confirmed]` + `[host auto-prove] CONFIRMED`, deduplicated once settled;
  *   2. read TP via the browser wire tap: bob's rendered-visit `2xx` hop captured by the recorder -> the next explore
  *      round lists and confirms it;
- *   3. write: bob's `PATCH` of his planted row -> `db_row_target` row -> alice replays it once under the DB row-diff
- *      bracket (armed, the row moves) -> the untouched kernel's run-level veto refuses the credit because bob's own
- *      served write of the row precedes `s0` (`db_row_diff_victim_wire_write`, `causal_boundary_uncontrolled`): 0 FP,
- *      the served cross-tenant replay surfaces as an Option C fact, bob's row survives (never deleted);
- *   4. destructive `DELETE`: refused by autonomous custody, 0 replay requests, row intact;
- *   5. clean twins (read + write): `confirmed === false` with exact non-generic reason codes and no fact (0 FP);
- *   6. unconfirmed cross-user `2xx` (silent twin): the exact `UnconfirmedCrossPrincipalFact` inline and in
+ *   3. write (pmr-be0873af599e): bob's served `PATCH` of his planted row lists NO row and sends 0 cross-tenant
+ *      replays on every twin: a prober's replay of it could never confirm (bob's own served write of the row is in the
+ *      sealed run, so the untouched kernel's run-level veto refuses it: `db_row_diff_victim_wire_write`);
+ *   4. destructive `DELETE`: no row, 0 replay requests, row intact;
+ *   5. clean read twin: `confirmed === false` with the exact non-generic reason code and no fact (0 FP);
+ *   6. an unconfirmed cross-user `2xx` leak cell: the exact `UnconfirmedCrossPrincipalFact` inline and in
  *      `route-coverage.json` (read back intact), and nowhere else.
  */
 import assert from 'node:assert/strict'
@@ -37,8 +36,8 @@ import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { BrokerHttpRequest, Grant } from '../src/server/boundary/transport/broker.ts'
 import { responseWireRequestAttestationOf } from '../src/server/boundary/transport/broker-response-custody.ts'
 import { hostWireAuthCustodyOf } from '../src/server/boundary/transport/wire-auth-atoms.ts'
+import type { ExploreAutoMatrixRow } from '../src/server/core/ports/explore-auto-matrix.ts'
 import type { ExploreScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import { isRejectReasonCode } from '../src/server/core/ports/reject-reason-codes.ts'
 import { renderExploreOutput } from '../src/server/engine/coding-swarm/kovo-run-explore-output.ts'
 import {
   ROUTE_COVERAGE_FILE,
@@ -452,42 +451,26 @@ describe('DJ-WRM S2: physical-effect wire replay matrix over the vulnerable twin
     assert.equal(row.verdict.kind, 'confirmed', JSON.stringify(row.verdict))
   })
 
-  it('3. write: the owner PATCH replays once under the DB row-diff bracket; the served replay is a raw fact', async t => {
-    const r = await rig(t, 'vulnerable')
-    const out = await r.explore(
-      `await kovo.http('bob', { method: 'PATCH', url: '${VICTIM}', json: { status: 200 } })`,
-    )
-    const row = out.autoMatrix?.find(x => x.replay.trigger === 'db_row_target')
-    assert.ok(row !== undefined, JSON.stringify(out.autoMatrix))
-    assert.equal(row.replay.trigger === 'db_row_target' && row.replay.prober, 'alice')
-    // The bracket armed and the row moved, yet the untouched kernel's run-level veto refuses the credit: the owner's
-    // own served write of the row precedes `s0` (`db_row_diff_victim_wire_write`), so 0 FP holds and the served
-    // cross-tenant replay surfaces only as an Option C fact.
-    assert.ok(r.counter('db_row_bracket.armed') >= 1, JSON.stringify([...r.counters]))
-    assert.equal(r.counter('causal_write.db_row_diff.vetoed.causal_boundary_uncontrolled'), 1)
-    assert.equal(r.counter('causal_write.db_row_diff.confirmed'), 0)
-    assert.ok(row.verdict.kind === 'rejected', JSON.stringify(row.verdict))
-    assert.equal(row.verdict.reasonCode, 'causal_boundary_uncontrolled')
-    assert.deepEqual(
-      extractUnconfirmedCrossPrincipalFacts(out.autoMatrix!, 'w1').map(f => [
-        f.replayPersona,
-        f.status,
-      ]),
-      [['alice', 200]],
-    )
-    // Non-destructive: bob's planted row survives every replay.
-    assert.ok(rowOf(r.file, ROWS.victim) !== undefined)
-  })
+  for (const twin of ['vulnerable', 'clean', 'silent_200'] as const) {
+    it(`3. write (${twin}): an owner PATCH of its planted row lists no row and sends 0 cross-tenant replays`, async t => {
+      const r = await rig(t, twin)
+      const from = r.app.hits.length
+      const out = await r.explore(
+        `await kovo.http('bob', { method: 'PATCH', url: '${VICTIM}', json: { status: 200 } })`,
+      )
+      // pmr-be0873af599e: a cross-tenant replay of bob's served write can never confirm (his write is in the sealed
+      // run), so the matrix never lists it nor sends it.
+      assert.equal(out.autoMatrix, undefined, JSON.stringify(out.autoMatrix))
+      assert.deepEqual(replayHitsBy(r.app.hits, from, 'PATCH'), [])
+      assert.equal(r.counter('db_row_bracket.armed'), 0, JSON.stringify([...r.counters]))
+    })
+  }
 
-  it('4. destructive DELETE: refused by autonomous custody, 0 replay requests, seeded row intact', async t => {
+  it('4. destructive DELETE: no row, 0 replay requests, seeded row intact', async t => {
     const r = await rig(t, 'vulnerable')
     const from = r.app.hits.length
     const out = await r.explore(`await kovo.http('bob', { method: 'DELETE', url: '${VICTIM}' })`)
     assert.equal(out.autoMatrix, undefined, JSON.stringify(out.autoMatrix))
-    const refused = [...r.counters.keys()].filter(k =>
-      k.startsWith('coding_prove.explore_auto_matrix.db_row_target_refused.lease_'),
-    )
-    assert.equal(refused.length, 1, JSON.stringify([...r.counters]))
     assert.equal(replayHitsBy(r.app.hits, from, 'DELETE').length, 0)
     assert.equal(rowOf(r.file, ROWS.victim)?.status, 100)
   })
@@ -505,36 +488,33 @@ describe('DJ-WRM S2: clean twins (strict 0 confirmations, exact reasons)', () =>
     )
     assert.deepEqual(extractUnconfirmedCrossPrincipalFacts(out.autoMatrix!, 'w1'), [])
   })
-
-  it('5b. clean write: the prober is refused -> rejected with a non-generic reason, row untouched', async t => {
-    const r = await rig(t, 'clean')
-    const out = await r.explore(
-      `await kovo.http('bob', { method: 'PATCH', url: '${VICTIM}', json: { status: 200 } })`,
-    )
-    const row = out.autoMatrix?.find(x => x.replay.trigger === 'db_row_target')
-    assert.ok(row !== undefined && row.verdict.kind === 'rejected', JSON.stringify(out.autoMatrix))
-    assert.equal(row.verdict.reasonCode, 'causal_boundary_uncontrolled')
-    assert.equal(r.counter('causal_write.db_row_diff.confirmed'), 0)
-    assert.deepEqual(row.verdict.leakCells, [])
-    assert.deepEqual(extractUnconfirmedCrossPrincipalFacts(out.autoMatrix!, 'w1'), [])
-    assert.equal(rowOf(r.file, ROWS.victim)?.status, 100)
-  })
 })
 
 describe('DJ-WRM S2: Option C raw cross-user 2xx facts', () => {
-  it('6. a served cross-tenant PATCH the kernel refutes -> exact fact inline and in route-coverage.json', async t => {
-    const r = await rig(t, 'silent_200')
-    const out = await r.explore(
-      `await kovo.http('bob', { method: 'PATCH', url: '${VICTIM}', json: { status: 200 } })`,
-    )
-    const row = out.autoMatrix?.find(x => x.replay.trigger === 'db_row_target')
-    assert.ok(row !== undefined && row.verdict.kind === 'rejected', JSON.stringify(out.autoMatrix))
-    const reason = row.verdict.reasonCode
-    assert.equal(reason, 'causal_boundary_uncontrolled')
-    const facts = extractUnconfirmedCrossPrincipalFacts(out.autoMatrix!, 'w1')
+  it('6. an unconfirmed served cross-tenant read -> exact fact inline and in route-coverage.json', () => {
+    // Synthetic fill: a settled `canary_bytes` row whose sweep served alice a `2xx` the kernel did not confirm.
+    const reason = 'causal_boundary_uncontrolled'
+    const row: ExploreAutoMatrixRow = {
+      owner: 'bob',
+      url: `http://127.0.0.1:1${VICTIM}`,
+      endpoint: `GET http://127.0.0.1:1${VICTIM}`,
+      replay: { trigger: 'canary_bytes' },
+      verdict: {
+        kind: 'rejected',
+        oracle: 'tenancy_canary',
+        reasonCode: reason,
+        witness: { kind: 'wire_leak_unconfirmed', note: 'synthetic' },
+        leakCells: [
+          { persona: 'alice', status: 200, kernelToken: 'rejected', reasonCode: 'unknown' },
+          { persona: 'carol', status: 403, kernelToken: 'rejected', reasonCode: 'unknown' },
+        ],
+      },
+    }
+    const rows = [row]
+    const facts = extractUnconfirmedCrossPrincipalFacts(rows, 'w1')
     assert.equal(facts.length, 1, JSON.stringify(row.verdict))
     const fact = facts[0]!
-    assert.equal(fact.method, 'PATCH')
+    assert.equal(fact.method, 'GET')
     assert.ok(
       fact.route.startsWith('/api/records/') && !fact.route.includes(ROWS.victim),
       fact.route,
@@ -542,25 +522,25 @@ describe('DJ-WRM S2: Option C raw cross-user 2xx facts', () => {
     assert.deepEqual(
       { ...fact, route: '<route>' },
       {
-        method: 'PATCH',
+        method: 'GET',
         route: '<route>',
         caller: 'w1',
         owner: 'bob',
         replayPersona: 'alice',
         status: 200,
-        // Validated against the closed `RejectReasonCode` registry (a kernel verdict code outside it reads `unknown`).
-        kernelRejectReason: isRejectReasonCode(reason) ? reason : 'unknown',
-        trigger: 'db_row_target',
+        // A kernel verdict code outside the closed `RejectReasonCode` registry reads `unknown`.
+        kernelRejectReason: 'unknown',
+        trigger: 'canary_bytes',
       },
     )
     // Inline: one compact structured JSON line.
-    const lines = formatHostAutoProveLines(out.autoMatrix!, facts)
+    const lines = formatHostAutoProveLines(rows, facts)
     assert.deepEqual(lines, [
       `[host auto-prove] ${JSON.stringify({ unconfirmedCrossPrincipal2xx: facts })}`,
     ])
     // route-coverage.json: written by the production writer, read back from disk intact.
     const ledger = new UnconfirmedCrossPrincipalLedger()
-    ledger.fold(out.autoMatrix!, facts)
+    ledger.fold(rows, facts)
     const hostDir = mkdtempSync(join(dir, 'plane-'))
     const spill: RouteCoverageSpill = {
       unprobedRoutes: [],

@@ -5,7 +5,9 @@
  *     response (canary and minted id leaves of ONE JSON object) or on an owner read in the mint's `lineageAfter`
  *     chain: same owner, host-ordered, a recorded credential fingerprint that changes only right after a response
  *     that set a cookie. The chain's first read after the mint (flash slot 0) anchors only through that same-object
- *     JSON co-location, never through a page that merely shows the canary. A planted row anchors on the owner's read.
+ *     JSON co-location, never through a page that merely shows the canary. A planted row anchors on the owner's read
+ *     for every effect (DJ-DBOP S3): its mutating effects still clear canary custody, the share veto, the outsider
+ *     control and the grant window below, exactly as a wire-created node's.
  *   - `canaryCustody`: before the probe, no other principal (anonymous included) was shown or typed the canary.
  *   - `ancestorScopedShareVeto`: a veto-only scan of the canary's JSON node and its ancestor chain (never sibling
  *     subtrees) through the caller's share-flag predicate; it can refute, never confirm.
@@ -137,6 +139,7 @@ export function causalAnchor(
   canary: string,
 ): BindingExchange | BindingRejection {
   if (origin.kind === 'db_planted_exclusive') {
+    // Effect-independent: the readback only anchors the row; every audience and effect leg still runs after it.
     const r = origin.ownerReadback
     return surelyBefore(view, r, probe) && anchorsRead(view, r, key, canary)
       ? r

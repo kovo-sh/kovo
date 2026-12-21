@@ -15,7 +15,8 @@
  *  6. On the REAL repo, the merge-gate graph lane (`selectGraphTests`) runs the DJ-PROVE cross-oracle parity shards
  *     (`tests/dj-prove-cross-oracle-parity-shard-<k>.test.ts`, ~200 CPU-s) only when their static import closure or
  *     `tests/parity/corpus/**` changes, never for an unrelated scripts / test-file diff (each shard used to list
- *     `tests/`, a directory edge every test-file change hit).
+ *     `tests/`, a directory edge every test-file change hit); an added-only corpus case (PARITY-PIN-SCOPE) runs only
+ *     its owning shard, a modified case / pin-signature edit / kernel co-change keeps every shard.
  * Cases 1-5 run on a hermetic fixture repo (see `guardFixture`).
  */
 import assert from 'node:assert/strict'
@@ -26,6 +27,8 @@ import { dirname, join, resolve } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { selectGraphTests } from '../scripts/lib/gate-graph-select.mts'
+import type { ChangeBase } from '../scripts/lib/test-impact-barrel-symbols.mts'
+import { parityShardOf } from '../scripts/lib/test-impact-parity-routes.ts'
 import { selectPreEnqueueScope } from '../scripts/lib/pre-enqueue-test-scope.mts'
 import {
   selectGatePreflightTests,
@@ -343,14 +346,15 @@ describe('pre-enqueue scope: the worker-preflight selector (fixture repo)', () =
 describe('real repo: the dj-prove parity shards run only when their closure or corpus changes', () => {
   const SHARD = /^tests\/dj-prove-cross-oracle-parity-shard-(0|[1-9][0-9]*)\.test\.ts$/
   /** The shard suites the merge-gate graph lane selects for `changed` (FULL fails: it must stay scoped). */
-  const selectedShards = (changed: readonly string[]): readonly string[] => {
+  const selectedShards = (
+    changed: readonly string[],
+    base: ChangeBase = { kind: 'unknown' },
+  ): readonly string[] => {
     const sel = selectGraphTests(
       REPO_ROOT,
       changed,
       () => ({ kind: 'scoped', newKernelTests: [] }),
-      {
-        kind: 'unknown',
-      },
+      base,
     )
     assert.equal(sel.kind, 'graph', `expected a graph-scoped selection, got FULL: ${sel.reason}`)
     return sel.kind === 'graph' ? sel.selectedTests.filter(t => SHARD.test(t)).sort() : []
@@ -369,12 +373,52 @@ describe('real repo: the dj-prove parity shards run only when their closure or c
     assert.deepEqual(selectedShards(unrelated), [])
   })
 
-  test('a parity corpus file change selects every shard', () => {
+  const firstCorpus = (): string => {
     const corpus = readdirSync(join(REPO_ROOT, 'tests/parity/corpus'))
       .filter(f => f.endsWith('.json'))
       .sort()[0]
     assert.ok(corpus, 'no tests/parity/corpus/*.json')
-    assert.deepEqual(selectedShards([`tests/parity/corpus/${corpus}`]), allShards())
+    return `tests/parity/corpus/${corpus}`
+  }
+
+  test('a modified parity corpus file (present at the base, or no git base) selects every shard', () => {
+    const corpus = firstCorpus()
+    assert.deepEqual(selectedShards([corpus]), allShards())
+    assert.deepEqual(selectedShards([corpus], { kind: 'git', ref: 'HEAD' }), allShards())
+  })
+
+  test('a pin-signature edit or a kernel co-change beside a corpus file keeps every shard / FULL', () => {
+    const corpus = firstCorpus()
+    const sig = readdirSync(join(REPO_ROOT, 'tests/parity/pin-signatures')).find(f =>
+      f.endsWith('.json'),
+    )
+    assert.ok(sig, 'no tests/parity/pin-signatures/*.json')
+    const head: ChangeBase = { kind: 'git', ref: 'HEAD' }
+    assert.deepEqual(
+      selectedShards([corpus, `tests/parity/pin-signatures/${sig}`], head),
+      allShards(),
+    )
+    const kernel = selectGraphTests(
+      REPO_ROOT,
+      [corpus, 'src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts'],
+      () => ({ kind: 'scoped', newKernelTests: [] }),
+      head,
+    )
+    assert.equal(kernel.kind, 'full', kernel.reason)
+  })
+
+  test('an added-only parity corpus file (absent at the git base) selects only its owning shard', () => {
+    const corpus = firstCorpus()
+    // The empty tree: a git base every case is absent from (a real added-only diff, independent of history depth).
+    const emptyTree = spawnSync('git', ['hash-object', '-t', 'tree', '/dev/null'], {
+      cwd: REPO_ROOT,
+      encoding: 'utf8',
+    }).stdout.trim()
+    assert.ok(emptyTree, 'git hash-object of the empty tree')
+    const shards = allShards()
+    const name = corpus.slice(corpus.lastIndexOf('/') + 1)
+    const own = `tests/dj-prove-cross-oracle-parity-shard-${parityShardOf(name, shards.length)}.test.ts`
+    assert.deepEqual(selectedShards([corpus], { kind: 'git', ref: emptyTree }), [own])
   })
 
   test("a change in the shard helper's import closure (the generated oracle index) selects every shard", () => {
