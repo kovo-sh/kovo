@@ -176,7 +176,7 @@ function createdLocationUrl(anchor: RecordedProveExchange): string | null {
 
 /**
  * A recorded read answered by the kernel's strict non-canonical denial redirect (`strictDenialRedirect`: one same-origin
- * `Location`, no `Refresh` / `Set-Cookie`, a login sink or a path-prefix bounce dropping `id`'s path slot).
+ * `Location`, no `Refresh`, a cookie-free login sink or a path-prefix bounce dropping `id`'s path slot).
  */
 function isStrictDenialRedirect(d: RecordedProveExchange, id: string): boolean {
   const location = headerCI(d.responseHeaders, 'location')

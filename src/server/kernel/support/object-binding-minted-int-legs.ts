@@ -359,18 +359,21 @@ const decodedOrNull = (s: string): string | null => {
 
 /**
  * KFIX-B: the resolved `Location` of a strict non-canonical denial redirect of a read whose path slot `slot` holds
- * `key`, else `null`. ALL of: a `3xx`; exactly one `Location`, no `Refresh`, no `Set-Cookie`; the `Location`, resolved
- * against the request target, lands on the request's own bare http(s) origin; and either a login / SSO sink (the one
- * typed-outcome auth-redirect classifier) or a strict path-prefix bounce that drops the key's slot (`/t/42/x -> /t/`)
- * whose path, query and fragment never show the key (raw or percent-decoded). A canonical / alternate address of the
- * object (`/t/42 -> /t/42/`, `/s/t/42`, a same-path `?view=ro` / `#ro`) never qualifies. Pure: the caller still proves the body and every follow-up lack the key.
+ * `key`, else `null`. ALL of: a `3xx`; exactly one `Location`, no `Refresh`; the `Location`, resolved against the
+ * request target, lands on the request's own bare http(s) origin; and either a login / SSO sink (the one typed-outcome
+ * auth-redirect classifier) that sets no cookie, or a strict path-prefix bounce that drops the key's slot
+ * (`/t/42/x -> /t/`) whose path, query and fragment never show the key (raw or percent-decoded). A canonical /
+ * alternate address of the object (`/t/42 -> /t/42/`, `/s/t/42`, a same-path `?view=ro` / `#ro`) never qualifies.
+ * KFIX-B2: a bounce may set a cookie (any name: never inspected); the caller then also proves the session survived it
+ * (`liveOwnRead` after `d`) and that no later prober 2xx at the denied path or the `Location` leaks (`redirectDenial`).
+ * Pure: the caller still proves the body and every follow-up lack the key.
  */
 export function strictDenialRedirect(
   w: RedirectWire,
   key: string,
   slot: number | null,
 ): URL | null {
-  if (w.locations.length !== 1 || w.refreshes !== 0 || w.setsCookie) return null
+  if (w.locations.length !== 1 || w.refreshes !== 0) return null
   const location = w.locations[0]!
   const o = foldOutcome(
     { status: w.status, pathAndQuery: w.target, responseHeaders: { location } },
@@ -391,7 +394,7 @@ export function strictDenialRedirect(
   if (origin.protocol !== 'http:' && origin.protocol !== 'https:') return null
   if (request.origin !== origin.origin || loc.origin !== origin.origin || origin.pathname !== '/')
     return null
-  if (o.redirect === 'auth_sink') return loc
+  if (o.redirect === 'auth_sink') return w.setsCookie ? null : loc
   const from = requestPathSegments(w.target)
   const to = requestPathSegments(loc.pathname)
   if (slot === null || from === null || to === null || from[slot] === undefined) return null
@@ -405,7 +408,9 @@ export function strictDenialRedirect(
 /**
  * The `3xx` read `d` is a strict denial redirect (`strictDenialRedirect` on its sealed wire lines, the key's direct path
  * slot), its own body lacks the key, and no prober-principal 2xx on `d`'s origin at the resolved `Location` path (any
- * query) shows the key or reads unreadable: a parent listing that lists the object never denies it.
+ * query) shows the key or reads unreadable: a parent listing that lists the object never denies it. A cookie-setting
+ * bounce (KFIX-B2) also fails on any prober-principal 2xx at `d`'s own path (any query, any method) not surely before
+ * `d`: a cookie that granted the prober the object on retry never denied it.
  */
 function redirectDenial(ctx: MintedIntLegCtx, d: BindingExchange): boolean {
   const { view, ledger, q } = ctx
@@ -424,9 +429,14 @@ function redirectDenial(ctx: MintedIntLegCtx, d: BindingExchange): boolean {
   const loc = strictDenialRedirect(wire, q.key, at.pathDepth)
   if (loc === null || responseShowsKey(view, d, q.key) !== 'absent') return false
   const to = requestPathSegments(loc.pathname)!
-  const atLocation = (x: BindingExchange): boolean => {
+  const self = requestPathSegments(d.request.target)
+  const samePath = (x: BindingExchange, path: readonly string[] | null): boolean => {
     const segs = requestPathSegments(x.request.target)
-    return segs === null || (segs.length === to.length && segs.every((g, i) => g === to[i]))
+    return (
+      segs === null ||
+      path === null ||
+      (segs.length === path.length && segs.every((g, i) => g === path[i]))
+    )
   }
   return !ledger.some(
     x =>
@@ -434,8 +444,8 @@ function redirectDenial(ctx: MintedIntLegCtx, d: BindingExchange): boolean {
       vetoPlane(q.probe, x) &&
       x.origin === d.origin &&
       isSuccess(statusOf(view, x)) &&
-      atLocation(x) &&
-      responseShowsKey(view, x, q.key) !== 'absent',
+      ((samePath(x, to) && responseShowsKey(view, x, q.key) !== 'absent') ||
+        (wire.setsCookie && samePath(x, self) && !surelyBefore(view, x, d))),
   )
 }
 
