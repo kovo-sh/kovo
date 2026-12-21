@@ -321,7 +321,9 @@ function compositeReceiptOf(
   // P8B-1: bound SMTP / webhook deliveries follow every other hop; their values bind from the delivery hop.
   const hops = [...exchangeHops, ...planes.hops]
   const causalEdges: CausalEdgeBinding[] = [
-    ...edges.map(edge => planes.valueEdgeOf(edge) ?? chainValueEdgeOf(state, chain, hopExchanges, edge)),
+    ...edges.map(
+      edge => planes.valueEdgeOf(edge) ?? chainValueEdgeOf(state, chain, hopExchanges, edge),
+    ),
     ...cryptoEdges,
     ...planes.pivots,
   ]
@@ -455,14 +457,24 @@ function settleDeclaredChain(
   const projected = planeProjectionOf({ state, chain, ports, hops, edges, firstStep, hopIdOf })
   if (projected.kind === 'refused') return refused(projected.code, projected.detail)
   const planes = projected.planes
-  const receipt = compositeReceiptOf(state, callerClass, chain, hops, edges, cryptoEdges, pivot, planes)
+  const receipt = compositeReceiptOf(
+    state,
+    callerClass,
+    chain,
+    hops,
+    edges,
+    cryptoEdges,
+    pivot,
+    planes,
+  )
   const decoyIds = new Set(settlement.edges.map(e => String(e.ablation.exchange)))
   const taintedIds = new Set([
     ...decoyIds,
     ...state.exchanges.filter(isAcceptedWrite).map(ex => ex.exchangeId),
   ])
   const correlations = new Map<string, string[]>()
-  const correlate = (id: string, cid: string) => correlations.set(id, [...(correlations.get(id) ?? []), cid])
+  const correlate = (id: string, cid: string) =>
+    correlations.set(id, [...(correlations.get(id) ?? []), cid])
   if (pivot !== null) correlate(String(chain.hops[pivot.sourceStep]), pivot.digest)
   for (const [id, cid] of planes.correlations) correlate(id, cid)
   const hopExchange = new Map(receipt.hops.map(h => [h.hopId, String(h.exchangeIds[0])] as const))
@@ -512,7 +524,10 @@ function settleDeclaredChain(
     verification: judged,
   })
   const producerOfDelivery = planes.producerOfDelivery
-  return { kind: 'settled', settlement: { receipt, verification: judged, grade, producerOfDelivery } }
+  return {
+    kind: 'settled',
+    settlement: { receipt, verification: judged, grade, producerOfDelivery },
+  }
 }
 
 /**

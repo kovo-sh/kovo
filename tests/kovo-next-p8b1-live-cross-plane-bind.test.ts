@@ -113,7 +113,11 @@ function harness(opts: HarnessOptions) {
       issued.push(token)
       const hook = { method: 'POST', path: q.get('url') ?? '/', headers: [] as [string, string][] }
       sink.handle(
-        { ...hook, headers: [['content-type', 'application/json']], body: Buffer.from(JSON.stringify({ token })) },
+        {
+          ...hook,
+          headers: [['content-type', 'application/json']],
+          body: Buffer.from(JSON.stringify({ token })),
+        },
         PEER,
       )
       ;[status, body] = [200, '{"ok":true}']
@@ -131,7 +135,10 @@ function harness(opts: HarnessOptions) {
     factLog.recordExchange({
       ...custody?.({ exchangeId, origin: url.origin, method, pathAndQuery }),
       ...{ exchangeId, method, url: url.href, origin: url.origin, pathAndQuery, status },
-      requestHeaders: { ...(req.headers ?? {}), ...(authed ? { authorization: `Bearer unit-${persona}` } : {}) },
+      requestHeaders: {
+        ...(req.headers ?? {}),
+        ...(authed ? { authorization: `Bearer unit-${persona}` } : {}),
+      },
       rawRequestBody: req.body ?? null,
       responseHeaders: { 'content-type': 'application/json' },
       rawResponseBody: body,
@@ -168,9 +175,7 @@ function harness(opts: HarnessOptions) {
     onCounter: name => counters.push(name),
     send: recording.send,
   })
-  const { state } = openRoundSandbox(
-    ...[core, 1, 1, { args: {} }, new Set<string>(), new Map(), [], PROOF_ROUND_IO, null] as const,
-  )
+  const { state } = openRoundSandbox(core, 1, 1, { args: {} }, new Set(), new Map(), [], PROOF_ROUND_IO, null)
   const mint = roundMintApi(core, state, new Set(), undefined) as unknown as {
     canary: (o: { format: string }) => string
   }
@@ -179,7 +184,10 @@ function harness(opts: HarnessOptions) {
 
 type Harness = ReturnType<typeof harness>
 
-const bindPorts = (h: Harness) => ({ maskMinted: (t: string) => t, plane: chainPlaneBindPortsOf(h.core, h.state) })
+const bindPorts = (h: Harness) => ({
+  maskMinted: (t: string) => t,
+  plane: chainPlaneBindPortsOf(h.core, h.state),
+})
 
 /** Anonymous trigger hop to the minted actor address, bind from the plane, alice's value-gated consumer hop. */
 async function runPlaneChain(h: Harness, plane: 'smtp' | 'webhook') {
@@ -194,7 +202,10 @@ async function runPlaneChain(h: Harness, plane: 'smtp' | 'webhook') {
   appendChainHop(h.state, trigger)
   const pointer = plane === 'smtp' ? '/links/0/token' : '/body/token'
   const token = bindChainValueFromHop(h.state, trigger, pointer, { from: plane }, bindPorts(h))
-  const act = await dispatchExchange(h.core, h.state, 'alice', { url: `/act?token=${token}`, method: 'GET' })
+  const act = await dispatchExchange(h.core, h.state, 'alice', {
+    url: `/act?token=${token}`,
+    method: 'GET',
+  })
   appendChainHop(h.state, act)
   return { trigger, act, address }
 }
@@ -214,11 +225,16 @@ describe('P8B-1 paired vulnerable / clean twin', () => {
       const [oobId] = planeHop.oobEventIds
       assert.match(oobId ?? '', new RegExp(`^plane:${plane}:`))
       assert.ok(
-        chain.receipt.causalEdges.some(e => e.kind === 'value_binding' && e.fromHopId === planeHop.hopId),
+        chain.receipt.causalEdges.some(
+          e => e.kind === 'value_binding' && e.fromHopId === planeHop.hopId,
+        ),
       )
       assert.ok(
         chain.receipt.causalEdges.some(
-          e => e.kind === 'async_pivot_binding' && e.channel === 'oob_relay' && e.toHopId === planeHop.hopId,
+          e =>
+            e.kind === 'async_pivot_binding' &&
+            e.channel === 'oob_relay' &&
+            e.toHopId === planeHop.hopId,
         ),
       )
       // Composite-scoped only: the run fact log never gains the projected delivery.
@@ -236,8 +252,11 @@ describe('P8B-1 paired vulnerable / clean twin', () => {
 })
 
 describe('P8B-1 custody refusals', () => {
-  const bindFails = async (h: Harness, code: RegExp, run = (x: Harness) => runPlaneChain(x, 'smtp')) =>
-    assert.rejects(run(h), (err: Error) => code.test(err.message))
+  const bindFails = async (
+    h: Harness,
+    code: RegExp,
+    run = (x: Harness) => runPlaneChain(x, 'smtp'),
+  ) => assert.rejects(run(h), (err: Error) => code.test(err.message))
 
   it('a mailbox that is no host-minted actor address refuses', async () => {
     const h = harness({ act: 'denied' })
@@ -246,7 +265,8 @@ describe('P8B-1 custody refusals', () => {
     const trigger = await dispatchExchange(h.core, h.state, 'anonymous', { url, method: 'GET' })
     appendChainHop(h.state, trigger)
     assert.throws(
-      () => bindChainValueFromHop(h.state, trigger, '/links/0/token', { from: 'smtp' }, bindPorts(h)),
+      () =>
+        bindChainValueFromHop(h.state, trigger, '/links/0/token', { from: 'smtp' }, bindPorts(h)),
       /chain_plane_custody_refused/,
     )
   })
@@ -256,11 +276,15 @@ describe('P8B-1 custody refusals', () => {
     declareRoundChain(h.state, [], () => {})
     const address = h.mint.canary({ format: 'email' })
     const url = `/forgot?email=${encodeURIComponent(address)}`
-    await dispatchExchange(h.core, h.state, 'boss', { url: `/profile?email=${encodeURIComponent(address)}`, method: 'GET' })
+    await dispatchExchange(h.core, h.state, 'boss', {
+      url: `/profile?email=${encodeURIComponent(address)}`,
+      method: 'GET',
+    })
     const trigger = await dispatchExchange(h.core, h.state, 'anonymous', { url, method: 'GET' })
     appendChainHop(h.state, trigger)
     assert.throws(
-      () => bindChainValueFromHop(h.state, trigger, '/links/0/token', { from: 'smtp' }, bindPorts(h)),
+      () =>
+        bindChainValueFromHop(h.state, trigger, '/links/0/token', { from: 'smtp' }, bindPorts(h)),
       /chain_plane_custody_refused/,
     )
   })
@@ -276,7 +300,8 @@ describe('P8B-1 custody refusals', () => {
     ])
     appendChainHop(h.state, trigger)
     assert.throws(
-      () => bindChainValueFromHop(h.state, trigger, '/links/0/token', { from: 'smtp' }, bindPorts(h)),
+      () =>
+        bindChainValueFromHop(h.state, trigger, '/links/0/token', { from: 'smtp' }, bindPorts(h)),
       /chain_plane_unbound/,
     )
   })
@@ -296,12 +321,23 @@ describe('P8B-1 custody refusals', () => {
 
   it('an unavailable plane, a truncated journal, a tampered delivery and an unclocked log refuse', async () => {
     await bindFails(
-      harness({ act: 'denied', planes: () => ({ kind: 'unavailable', reason: 'no_ext_services_bound' }) }),
+      harness({
+        act: 'denied',
+        planes: () => ({ kind: 'unavailable', reason: 'no_ext_services_bound' }),
+      }),
       /chain_plane_unavailable/,
     )
     const truncated = (port: LabExtPlaneCapturePort): ProvePlaneCapturePort => ({
       kind: 'bound',
-      port: { ...port, sensors: { ...port.sensors, envelope: () => port.sensors.envelope(), status: () => 'truncated', telemetry: () => port.sensors.telemetry() } },
+      port: {
+        ...port,
+        sensors: {
+          ...port.sensors,
+          envelope: () => port.sensors.envelope(),
+          status: () => 'truncated',
+          telemetry: () => port.sensors.telemetry(),
+        },
+      },
     })
     await bindFails(harness({ act: 'denied', planes: truncated }), /chain_plane_truncated/)
     const tampered = (port: LabExtPlaneCapturePort): ProvePlaneCapturePort => ({
@@ -323,7 +359,10 @@ describe('P8B-1 custody refusals', () => {
   it("there is no { from: 'db' } arm: a host DB read is never an actor's value", async () => {
     const h = harness({ act: 'denied' })
     declareRoundChain(h.state, [], () => {})
-    const trigger = await dispatchExchange(h.core, h.state, 'anonymous', { url: '/profile', method: 'GET' })
+    const trigger = await dispatchExchange(h.core, h.state, 'anonymous', {
+      url: '/profile',
+      method: 'GET',
+    })
     appendChainHop(h.state, trigger)
     assert.throws(
       () => bindChainValueFromHop(h.state, trigger, '/users/1/token', { from: 'db' }, bindPorts(h)),

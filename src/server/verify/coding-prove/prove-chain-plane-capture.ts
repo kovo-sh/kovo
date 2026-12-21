@@ -76,7 +76,8 @@ type PlaneBindRefusalCode =
   | 'chain_plane_unbound'
   | 'chain_plane_ambiguous'
 
-const misuse = (problem: string) => new ProveSandboxApiMisuseError(problem, KOVO_BIND_FROM_HOP_USAGE)
+const misuse = (problem: string) =>
+  new ProveSandboxApiMisuseError(problem, KOVO_BIND_FROM_HOP_USAGE)
 const refusal = (code: PlaneBindRefusalCode, detail: string) =>
   misuse(`kovo.bindFromHop: ${code}: ${detail}`)
 
@@ -182,7 +183,9 @@ function bodyDocumentOf(doc: DeliveryDocument, where: string): unknown {
   if (mediaType === 'application/json' || mediaType.endsWith('+json')) {
     const parsed = asJson(doc.body)
     if (parsed === undefined || repeatsJsonKey(doc.body))
-      throw misuse(`kovo.bindFromHop: ${where} declares ${mediaType} but is not one unambiguous JSON value`)
+      throw misuse(
+        `kovo.bindFromHop: ${where} declares ${mediaType} but is not one unambiguous JSON value`,
+      )
     return parsed
   }
   if (mediaType === 'application/x-www-form-urlencoded') {
@@ -216,7 +219,9 @@ function deliveryLeafOf(doc: DeliveryDocument, segs: readonly string[], where: s
     return values.length === 1 ? values[0]! : ''
   }
   const links = doc.links === null ? '' : " or '/links/<idx>[/<searchParam>]'"
-  throw misuse(`kovo.bindFromHop: a ${where} pointer is '/headers/<name>', '/body[/<pointer>]'${links}`)
+  throw misuse(
+    `kovo.bindFromHop: a ${where} pointer is '/headers/<name>', '/body[/<pointer>]'${links}`,
+  )
 }
 
 type PlaneCustodyState = Pick<RoundState, 'chain' | 'exchanges' | 'canaries'>
@@ -233,7 +238,10 @@ function chainActorAdmission(
     return ex !== undefined && ports.nonPrivileged(ex.actorPersona) ? [ex.actorPersona] : []
   })
   const admitted = new Set(
-    actors.flatMap(a => [canonicalPersonaId(a), canonicalPersonaId(chainAblationActorOf(a, false))]),
+    actors.flatMap(a => [
+      canonicalPersonaId(a),
+      canonicalPersonaId(chainAblationActorOf(a, false)),
+    ]),
   )
   return ex => admitted.has(canonicalPersonaId(ex.actorPersona))
 }
@@ -264,7 +272,10 @@ function actorAddressesOf(
           producer.usedHandles.includes(c.handle) &&
           state.exchanges.filter(ex => ex.usedHandles.includes(c.handle)).every(admitted),
       )
-      .map(c => [c.plaintext.toLowerCase(), { address: c.plaintext.toLowerCase(), handle: c.handle }]),
+      .map(c => [
+        c.plaintext.toLowerCase(),
+        { address: c.plaintext.toLowerCase(), handle: c.handle },
+      ]),
   )
 }
 
@@ -336,7 +347,9 @@ export function planeAttributionRefusalOf(
     if (done !== null && floor !== null && !processBefore(floor, done)) continue
     const other = sendFloorOf(state, ex.exchangeId, epoch, ports)
     if (other === 'unordered' || other === null || processBefore(other, at)) {
-      const who = admitted(ex) ? 'another carrier of the address' : `non-chain-actor ${ex.actorPersona}`
+      const who = admitted(ex)
+        ? 'another carrier of the address'
+        : `non-chain-actor ${ex.actorPersona}`
       return `${who} (${ex.exchangeId}) may have been in flight when the delivery landed`
     }
   }
@@ -354,7 +367,10 @@ function deliveryAddressOf(
   }
   const pathname = record.path.split('?')[0] ?? ''
   if (!pathname.startsWith(SINK_PREFIX)) return null
-  const segments = pathname.slice(SINK_PREFIX.length).split('/').map(s => s.toLowerCase())
+  const segments = pathname
+    .slice(SINK_PREFIX.length)
+    .split('/')
+    .map(s => s.toLowerCase())
   return segments.find(s => actor.has(s)) ?? null
 }
 
@@ -379,7 +395,10 @@ function verifiedDocumentOf(
           const headers = headerMapOf(ex.headers)
           const bytes = Buffer.from(ex.bodyBase64, 'base64')
           const contentType = headers.get('content-type')?.[0] ?? ''
-          return [bytes, { headers, contentType, body: bytes.toString('utf8'), links: null }] as const
+          return [
+            bytes,
+            { headers, contentType, body: bytes.toString('utf8'), links: null },
+          ] as const
         })()
   if (record.content.kind !== 'digest' || record.content.sha256 !== sha256HexOfBytes(bytes)) {
     throw refusal(
@@ -519,7 +538,13 @@ export function planeProjectionOf(
     const source = record.source
     const step = chain.hops.indexOf(edge.intent.producer)
     const producer = inputs.hops[step]!
-    const why = planeAttributionRefusalOf(inputs.state, producer, source.correlationId, source, inputs.ports)
+    const why = planeAttributionRefusalOf(
+      inputs.state,
+      producer,
+      source.correlationId,
+      source,
+      inputs.ports,
+    )
     if (why !== null) return { kind: 'refused', code: 'chain_plane_custody_refused', detail: why }
     const digest = sha256Hex(inputs.state.mints.get(edge.intent.value)!.plaintext)
     let hopId = hopOf.get(source.deliveryId)
@@ -564,16 +589,14 @@ export function planeProjectionOf(
     const detail = `${total} receipt hops exceed the kernel bound of ${COMPOSITE_HOP_CEILING}`
     return { kind: 'refused', code: 'chain_plane_hop_ceiling', detail }
   }
-  const oobEvents = [...sources.values()].map(
-    (s): HostOobCallbackFact => ({
-      id: s.deliveryId,
-      delivered: true,
-      stage: 'immediate',
-      receivedAtMs: s.receivedAtMs,
-      correlationIds: [s.correlationId],
-      observedValueDigests: [...(digestsOf.get(s.deliveryId) ?? [])],
-    }),
-  )
+  const oobEvents = [...sources.values()].map((s): HostOobCallbackFact => ({
+    id: s.deliveryId,
+    delivered: true,
+    stage: 'immediate',
+    receivedAtMs: s.receivedAtMs,
+    correlationIds: [s.correlationId],
+    observedValueDigests: [...(digestsOf.get(s.deliveryId) ?? [])],
+  }))
   const planes: PlaneProjection = {
     hops,
     pivots,
