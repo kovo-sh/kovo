@@ -70,6 +70,7 @@ import {
   type RoundState,
 } from './prove-round-state.ts'
 import { completeTenancyCausalArms } from './prove-causal-arm-broker.ts'
+import { settleBracketedDbRowRead } from './prove-db-read-bracket.ts'
 import {
   isCommandEnvelopeWriteMiss,
   settleBracketedDbRowDiff,
@@ -117,8 +118,26 @@ export function readSeedLane(
   return { seedMint, formattedLane: seedMint === undefined }
 }
 
-/** The cross-tenant canary claim (`oracles/tenancy.settle.ts` arm), bound and judged by the untouched kernel. */
+/**
+ * The cross-tenant canary claim (`oracles/tenancy.settle.ts` arm), bound and judged by the untouched kernel.
+ * DJ-DB-OWNERSHIP-PLANE S2: a `read` claim the HTTP canary kernel does not confirm still settles on the host's DB read
+ * bracket when one was opened around the probe (`settleBracketedDbRowRead`: the DB proves ownership, the wire proves
+ * non-entitlement); its miss or an unarmed bracket leaves the HTTP settlement standing verbatim (KIS captured by both).
+ */
 export async function settleTenancy(
+  core: ProveHostCore,
+  state: RoundState,
+  input: ProofScriptInput,
+  reanchor: FreshReanchorPolicy,
+): Promise<RoundExecutionResult> {
+  const result = await settleTenancyCanary(core, state, input, reanchor)
+  if ((input.mode ?? 'read') !== 'read' || result.confirmed) return result
+  const pathTemplate = inferPathTemplate(input, state.exchanges)
+  const db = await settleBracketedDbRowRead({ core, state, pathTemplate })
+  return db.kind === 'settled' && db.confirmed ? db.result : result
+}
+
+async function settleTenancyCanary(
   core: ProveHostCore,
   state: RoundState,
   input: ProofScriptInput,

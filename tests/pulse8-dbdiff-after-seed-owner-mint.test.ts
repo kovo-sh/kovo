@@ -258,6 +258,7 @@ async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
       ++snapshots
       return lab.capture(targets, ownership, signal)
     },
+    locate: (canaries, ownership, signal) => lab.locate(canaries, ownership, signal),
   }
   const host = createCodingProveHost({
     ...proveHostTestPorts({ kind: 'recorded', factLog, recordedIds }),

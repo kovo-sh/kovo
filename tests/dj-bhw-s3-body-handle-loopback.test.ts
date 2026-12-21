@@ -936,6 +936,7 @@ async function proveRecords(
       ++snapshots
       return lab.capture(targets, ownership, signal)
     },
+    locate: (canaries, ownership, signal) => lab.locate(canaries, ownership, signal),
   }
   let seq = 0
   const host = createCodingProveHost({

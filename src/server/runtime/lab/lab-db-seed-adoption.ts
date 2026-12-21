@@ -66,25 +66,27 @@ import {
   type DbTableSchema,
 } from './db-plant.ts'
 import { singlePkOf } from './db-plant-reads.ts'
-import {
-  fkDominantRoot,
-  resolveIdentities,
-  type IdentityOutcome,
-  type IdentitySharedCause,
-} from './lab-db-plant-identity.ts'
+import { resolveIdentities } from './lab-db-plant-identity.ts'
 import {
   narrowByOwnerReadback,
   type OwnerReadbackPort,
 } from './lab-db-seed-adoption-owner-readback.ts'
 import {
-  rowKey,
   walkOwnership,
-  type OwnershipAnchors,
   type OwnershipWalkInput,
   type OwnershipWalkOutcome,
-  type WalkStart,
-  type WalkUnprovenReason,
 } from './lab-db-seed-adoption-fk-walk.ts'
+import {
+  combineWalks,
+  fkEdgesOf,
+  ownerAnchorsOf,
+  ownership,
+  requestVerdict,
+  walkStartsOf,
+  type Hit,
+  type LabSeedAdoptionRefusal,
+  type Refusal,
+} from './lab-db-row-ownership.ts'
 import {
   lookupMultiColumnKeyRows,
   markerColumns,
@@ -93,80 +95,21 @@ import {
 import {
   type LabDbPlantSkipReason,
   type LabDbScope,
-  type LabPlantIdentityRefusalReason,
   type LabPlantPersona,
 } from './lab-db-plant-startup.ts'
+
+export type {
+  LabSeedAdoptionRefusal,
+  OwnerFkBlockedBy,
+  OwnerFkUnprovenReason,
+  Refusal,
+} from './lab-db-row-ownership.ts'
 
 /** One operator adoption request: the persona that owns a pre-existing seed row holding `plaintext`. */
 export interface LabSeedAdoptionRequest {
   readonly persona: string
   readonly plaintext: string
 }
-
-export type LabSeedAdoptionRefusal =
-  | 'marker_not_host_grammar'
-  | 'persona_unknown'
-  | 'row_absent'
-  | 'row_ambiguous'
-  | 'row_unkeyed'
-  | 'owner_identity_unresolved'
-  | 'owner_fk_unproven'
-  | 'owner_fk_foreign'
-  | 'database_unverified'
-
-/**
- * Which rule-5/6 condition left a row `owner_fk_unproven` (telemetry only: every code refuses alike). Hop 1 (`ownership`):
- *   - `U1`: an outsider is unresolved and the marker row itself is a non-owner row of a principal table;
- *   - `U2`: an outsider is unresolved and a direct FK parent is a non-owner row of a principal table (checked before any
- *     direct owner FK);
- *   - `U3`: an outsider is unresolved, no direct owner FK, and the owner has no proven tenant root to walk to;
- * the multi-hop walk's `U4`-`U6` (`WalkUnprovenReason`, `lab-db-seed-adoption-fk-walk.ts`), and
- *   - `U7`: every outsider resolved, but a direct FK parent that is a non-owner row of a principal table reaches no
- *     owner anchor through its own FK ancestors (rule 3: a row shared under that parent is not the owner's alone).
- */
-export type OwnerFkUnprovenReason = 'U1' | 'U2' | 'U3' | WalkUnprovenReason | 'U7'
-
-/**
- * What blocked an `owner_fk_unproven` proof (telemetry only, never a verdict input; never a key or marker value):
- *   - `unresolvedOutsiders`: handles of the outsider personas with no resolved identity row (`U1`-`U5`'s unknown
- *     anchors; empty for `U6`);
- *   - `tables`: sorted distinct tables of the rows that stopped the proof: `U1` the marker row's, `U2` its non-owner
- *     principal FK parents', `U4` the walked non-owner principal rows'; `U3` / `U5` / `U6` / `U7` every table the proof
- *     reached (`U3`: the marker row's FK parents; `U7`: the unanchored parent's walk).
- */
-export interface OwnerFkBlockedBy {
-  readonly unresolvedOutsiders: readonly string[]
-  readonly tables: readonly string[]
-}
-
-/**
- * A typed refusal: `owner_identity_unresolved` carries the owner's underlying identity refusal (`identityReason`:
- * `no_declared_fk_graph`, `identity_ambiguous`, `identity_shared` + its typed cause `identityShared`,
- * `identity_unresolved`) and `owner_fk_unproven` its
- * sub-reason (`unprovenReason`, `OwnerFkUnprovenReason`) for the report rows.
- */
-export type Refusal =
-  | {
-      readonly reason: Exclude<
-        LabSeedAdoptionRefusal,
-        'owner_identity_unresolved' | 'owner_fk_unproven'
-      >
-    }
-  | {
-      readonly reason: 'owner_identity_unresolved'
-      readonly identityReason: Exclude<LabPlantIdentityRefusalReason, 'identity_shared'>
-    }
-  | {
-      readonly reason: 'owner_identity_unresolved'
-      readonly identityReason: 'identity_shared'
-      /** The owner's typed `identity_shared` sub-reason (`IdentitySharedCause`). */
-      readonly identityShared: IdentitySharedCause
-    }
-  | {
-      readonly reason: 'owner_fk_unproven'
-      readonly unprovenReason: OwnerFkUnprovenReason
-      readonly blockedBy: OwnerFkBlockedBy
-    }
 
 /** How the adopted cell holds the marker: its whole value, or one standalone token of a longer value (rule 2). */
 export type MarkerMatch = 'whole_cell' | 'embedded_token'
@@ -272,146 +215,6 @@ async function lookupRows(
   )
 }
 
-/**
- * The FK edges of one row (declared single-column FKs to the referenced table's own primary key) and their parent rows,
- * read from the row's own cells.
- */
-function fkEdgesOf(
-  graph: DbSchemaGraph,
-  t: DbTableSchema,
-  cells: ReadonlyMap<string, string | null>,
-): PlantedFkEdge[] {
-  return t.foreignKeys.flatMap(fk => {
-    const value = cells.get(fk.column)
-    if (singlePkOf(graph, fk.refTable) !== fk.refColumn || value === null || value === undefined)
-      return []
-    return [
-      { fkCol: fk.column, parentTable: fk.refTable, parentPkCol: fk.refColumn, parentPk: value },
-    ]
-  })
-}
-
-/** Hop-1 ownership of a located row (rules 3-6 of the module doc). */
-type Ownership =
-  | { readonly kind: 'owned'; readonly edges: readonly PlantedFkEdge[] }
-  | ({ readonly kind: 'refused' } & Refusal)
-  /**
-   * Walks over these anchors decide: the marker row's own multi-hop walk when hop 1 found no owner FK (`edges` empty,
-   * rule 5), and one FK-ancestor walk per non-owner principal parent (`sharedParents`, rule 3), every one owned.
-   */
-  | {
-      readonly kind: 'walk'
-      readonly anchors: OwnershipAnchors
-      /** The unresolved outsiders' handles (the walk's `blockedBy`). */
-      readonly unresolvedOutsiders: readonly string[]
-      /** The direct owner FK edges hop 1 proved (empty: none, so the marker row itself is walked). */
-      readonly edges: readonly PlantedFkEdge[]
-      /** Direct FK parents that are non-owner rows of a principal table: each must be owner-anchored (rule 3). */
-      readonly sharedParents: readonly DbRowRef[]
-    }
-
-const sortedTables = (tables: Iterable<string>): string[] => [...new Set(tables)].sort()
-
-/** Ownership of a located row (rules 3-6 of the module doc): the owning FK edges, the walk to run, or the refusal. */
-function ownership(
-  row: DbRowRef,
-  edges: readonly PlantedFkEdge[],
-  owner: LabPlantPersona,
-  identities: ReadonlyMap<LabPlantPersona, IdentityOutcome>,
-): Ownership {
-  // Outsider personas without an identity row: their link to the row is undisprovable by anchor.
-  const unresolvedOutsiders: string[] = []
-  const unproven = (
-    unprovenReason: OwnerFkUnprovenReason,
-    tables: Iterable<string>,
-  ): Ownership => ({
-    kind: 'refused',
-    reason: 'owner_fk_unproven',
-    unprovenReason,
-    blockedBy: {
-      unresolvedOutsiders: [...unresolvedOutsiders].sort(),
-      tables: sortedTables(tables),
-    },
-  })
-  const self = identities.get(owner)
-  if (self === undefined) throw new Error('seed adoption: owner persona has no identity outcome')
-  if (self.kind === 'refused')
-    return self.reason === 'identity_shared'
-      ? {
-          kind: 'refused',
-          reason: 'owner_identity_unresolved',
-          identityReason: self.reason,
-          identityShared: self.shared,
-        }
-      : { kind: 'refused', reason: 'owner_identity_unresolved', identityReason: self.reason }
-  const foreign = new Set<string>()
-  // Tables holding any resolved persona's identity row or proven tenant root (rule 5's principal tables).
-  const principalTables = new Set<string>()
-  for (const [p, identity] of identities) {
-    const outsider = p !== owner && (p.tenant === null || p.tenant !== owner.tenant)
-    if (identity.kind !== 'row') {
-      if (outsider) unresolvedOutsiders.push(p.handle)
-      continue
-    }
-    for (const r of [identity.row, ...identity.facets, ...identity.tenantRoots])
-      principalTables.add(r.table)
-    if (p === owner) continue
-    for (const r of [identity.row, ...identity.facets]) foreign.add(rowKey(r))
-    if (outsider) for (const r of identity.tenantRoots) foreign.add(rowKey(r))
-  }
-  const parents = edges.map(e => ({
-    edge: e,
-    key: rowKey({ table: e.parentTable, pk: e.parentPk }),
-  }))
-  if (foreign.has(rowKey(row)) || parents.some(p => foreign.has(p.key)))
-    return { kind: 'refused', reason: 'owner_fk_foreign' }
-  const outsiderUnresolved = unresolvedOutsiders.length > 0
-  // The owner's identity row, its 1:1 facets (the same principal) and its proven tenant roots.
-  const own = new Set([self.row, ...self.facets, ...self.tenantRoots].map(rowKey))
-  if (own.has(rowKey(row))) return { kind: 'owned', edges: [] }
-  // The unresolved outsider's own identity / tenant-root row may be any non-owner principal row, this row included.
-  // A non-owner principal parent may be the unresolved outsider's (rule 4 unprovable): checked BEFORE any direct
-  // owner FK, so the verdict never depends on which personas happen to resolve (rule 6).
-  if (outsiderUnresolved && principalTables.has(row.table)) return unproven('U1', [row.table])
-  const principalParents = parents.filter(
-    p => !own.has(p.key) && principalTables.has(p.edge.parentTable),
-  )
-  if (outsiderUnresolved && principalParents.length > 0)
-    return unproven(
-      'U2',
-      principalParents.map(p => p.edge.parentTable),
-    )
-  const owning = parents.filter(p => own.has(p.key)).map(p => p.edge)
-  // Every outsider is resolved past U2, so a non-owner principal parent is no unknown anchor, yet the row may be shared
-  // under it: rule 3 holds only when each such parent is itself owner-anchored (its own FK-ancestor walk).
-  const sharedParents = [
-    ...new Map(principalParents.map(p => [p.key, p.edge] as const)).values(),
-  ].map(e => ({ table: e.parentTable, pk: e.parentPk }))
-  if (owning.length > 0 && sharedParents.length === 0) return { kind: 'owned', edges: owning }
-  const ownRoots = new Set(self.tenantRoots.map(rowKey))
-  if (!outsiderUnresolved)
-    return {
-      kind: 'walk',
-      anchors: { own, ownRoots, foreign, outsiders: { kind: 'all_resolved' } },
-      unresolvedOutsiders: [],
-      edges: owning,
-      sharedParents,
-    }
-  if (ownRoots.size === 0)
-    return unproven(
-      'U3',
-      edges.map(e => e.parentTable),
-    )
-  const outsiders = { kind: 'unresolved', principalTables } as const
-  return {
-    kind: 'walk',
-    anchors: { own, ownRoots, foreign, outsiders },
-    unresolvedOutsiders: [...unresolvedOutsiders].sort(),
-    edges: [],
-    sharedParents: [],
-  }
-}
-
 /** A located row awaiting its walk verdicts (rules 3 and 5): every input must walk to `owned`. */
 interface PendingWalk {
   readonly kind: 'walk'
@@ -424,71 +227,49 @@ interface PendingWalk {
   readonly unresolvedOutsiders: readonly string[]
 }
 
-/**
- * The walked row's verdict: owned only when EVERY walk is owned (it adopts with its direct owner FK edges, if any); a
- * foreign anchor on any walk refuses `owner_fk_foreign`, else the first unproven walk refuses (a shared principal
- * parent's walk as `U7`).
- */
+/** The walked row's verdict (`combineWalks`): owned adopts with its direct owner FK edges, if any; else the refusal. */
 function walkedVerdict(pending: PendingWalk, walked: readonly OwnershipWalkOutcome[]): DbAdoption {
   const table = pending.table
-  if (walked.some(w => w.kind === 'owner_fk_foreign'))
-    return refused({ reason: 'owner_fk_foreign' }, table)
-  for (const [at, w] of walked.entries())
-    switch (w.kind) {
-      case 'owned':
-      case 'owner_fk_foreign':
-        continue
-      case 'owner_fk_unproven': {
-        const blockedBy = {
-          unresolvedOutsiders: pending.unresolvedOutsiders,
-          tables: w.blockedTables,
-        }
-        const start = pending.inputs[at]!.start
-        const unprovenReason = start.kind === 'principal_parent' ? 'U7' : w.unprovenReason
-        return refused({ reason: w.kind, unprovenReason, blockedBy }, table)
-      }
-      default:
-        return assertNever(w, 'OwnershipWalkOutcome')
+  const w = combineWalks(
+    pending.inputs.map(i => i.start),
+    walked,
+  )
+  switch (w.kind) {
+    case 'owned':
+      return { kind: 'row', row: pending.seal(), match: pending.match }
+    case 'owner_fk_foreign':
+      return refused({ reason: 'owner_fk_foreign' }, table)
+    case 'owner_fk_unproven': {
+      const blockedBy = { unresolvedOutsiders: pending.unresolvedOutsiders, tables: w.blockedTables }
+      return refused({ reason: w.kind, unprovenReason: w.unprovenReason, blockedBy }, table)
     }
-  return { kind: 'row', row: pending.seal(), match: pending.match }
-}
-
-/** One located row of a request: its hop-1 verdict (or pending walk) and its own declared FK edges (rule 2). */
-interface Hit<V> {
-  readonly ref: DbRowRef
-  readonly edges: readonly PlantedFkEdge[]
-  readonly verdict: V
+    default:
+      return assertNever(w, 'WalkedCustody')
+  }
 }
 
 /**
- * A request's verdict over its located hits and the tables of its unkeyed rows (`lab-db-seed-adoption-keyed.ts`): none
- * is absent, one keyed hit is its own verdict, one unkeyed row alone refuses `row_unkeyed`, several narrow (rule 2)
- * only when EVERY located row is a keyed owned row and one hit FK-dominates the rest (the ONE hit every other hit
- * reaches through declared FK edges among the hits' own cells, `fkDominantRoot`), else when the owner's host-`2xx`
- * readback shows the marker on exactly one hit (`narrowByOwnerReadback`); any other multi-row set refuses
- * `row_ambiguous`.
+ * A request's verdict over its located hits and unkeyed rows (`requestVerdict`, `lab-db-row-ownership.ts`): several
+ * rows narrow only to an all-owned FK-dominant root, else the owner's host-`2xx` readback (`narrowByOwnerReadback`).
  */
-async function requestVerdict(
+async function adoptionVerdict(
   hits: readonly Hit<DbAdoption>[],
   unkeyed: readonly string[],
   wire: (owned: readonly Hit<DbAdoption>[]) => Promise<Hit<DbAdoption> | null>,
 ): Promise<DbAdoption> {
-  const tables = new Set([...hits.map(h => h.ref.table), ...unkeyed])
-  const [table] = tables
-  if (table === undefined) return ABSENT
-  if (hits.length + unkeyed.length === 1)
-    return hits[0]?.verdict ?? refused({ reason: 'row_unkeyed' }, table)
-  const ambiguous = refused({ reason: 'row_ambiguous' }, tables.size === 1 ? table : null)
-  if (unkeyed.length > 0 || !hits.every(h => h.verdict.kind === 'row')) return ambiguous
-  const byKey = new Map(hits.map(h => [rowKey(h.ref), h] as const))
-  const parentsOf = (h: Hit<DbAdoption>): Hit<DbAdoption>[] =>
-    h.edges.flatMap(e => {
-      const parent = byKey.get(rowKey({ table: e.parentTable, pk: e.parentPk }))
-      return parent === undefined || parent === h ? [] : [parent]
-    })
-  const root = fkDominantRoot(hits, parentsOf)
-  if (root !== null) return root.verdict
-  return (await wire(hits))?.verdict ?? ambiguous
+  const pick = await requestVerdict(hits, unkeyed, v => v.kind === 'row', wire)
+  switch (pick.kind) {
+    case 'absent':
+      return ABSENT
+    case 'unkeyed':
+      return refused({ reason: 'row_unkeyed' }, pick.table)
+    case 'ambiguous':
+      return refused({ reason: 'row_ambiguous' }, pick.table)
+    case 'hit':
+      return pick.hit.verdict
+    default:
+      return assertNever(pick, 'RequestPick')
+  }
 }
 
 /** Every request's verdict over ONE lab database (batched: one lookup read, one select read, one identity walk). */
@@ -568,7 +349,7 @@ export async function adoptInDatabase(
       .sort()
     if (markerCol === undefined) return hit(ABSENT)
     const edges = fkEdgesOf(graph, t, cells)
-    const owned = ownership(ref, edges, req.owner, identities)
+    const owned = ownership(ref, edges, ownerAnchorsOf(req.owner, identities))
     // The custody key: the single-column primary key, or a multi-column-key row's single-column UNIQUE key.
     const pkCol = sel.keyColumn
     // Sealed only after the host proved ownership (hop-1 owner FK edges, or every owner-FK walk `owned`).
@@ -583,10 +364,7 @@ export async function adoptInDatabase(
         return hit({ kind: 'row', row: custody(owned.edges), match }, edges)
       case 'walk': {
         const { unresolvedOutsiders, anchors } = owned
-        const starts: WalkStart[] = [
-          ...(owned.edges.length === 0 ? [{ kind: 'marker_row', cells } as const] : []),
-          ...owned.sharedParents.map(parent => ({ kind: 'principal_parent', parent }) as const),
-        ]
+        const starts = walkStartsOf(owned, cells)
         const inputs = starts.map(start => ({ row: ref, start, anchors }))
         const seal = () => custody(owned.edges)
         const pendingWalk = { inputs, seal, table: ref.table, match, unresolvedOutsiders }
@@ -610,7 +388,7 @@ export async function adoptInDatabase(
     const wire = (owned: readonly Hit<DbAdoption>[]) =>
       narrowByOwnerReadback(ownerReadback, { persona: owner.handle, plaintext }, owned, signal)
     verdicts.push(
-      await requestVerdict(
+      await adoptionVerdict(
         hits.filter((_h, at) => targets[at]!.i === i),
         unkeyedOf(i),
         wire,

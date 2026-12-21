@@ -151,7 +151,7 @@ test('the snapshot port reads a 65-column row from the sibling catalog database 
   if (port.kind !== 'bound') return
   const read = await port.capture(
     [{ table: 'wide', pk: '7', owner: null }],
-    { anchorsOf: new Map() },
+    { personas: [] },
     signal,
   )
   assert.equal(read.capture.kind, 'complete', JSON.stringify(read.capture))
@@ -173,7 +173,7 @@ test('a server whose databases cannot be listed refuses the capture (fail closed
   if (port.kind !== 'bound') return assert.fail('unbound port')
   const read = await port.capture(
     [{ table: 'wide', pk: '7', owner: null }],
-    { anchorsOf: new Map() },
+    { personas: [] },
     signal,
   )
   assert.equal(read.capture.kind, 'refused')
@@ -191,7 +191,7 @@ test('a sibling database reached through two connections is one candidate (no la
   if (port.kind !== 'bound') return assert.fail('unbound port')
   const read = await port.capture(
     [{ table: 'wide', pk: '7', owner: null }],
-    { anchorsOf: new Map() },
+    { personas: [] },
     signal,
   )
   assert.equal(read.capture.kind, 'complete', JSON.stringify(read.capture))

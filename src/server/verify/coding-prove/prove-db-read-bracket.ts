@@ -1,0 +1,436 @@
+/**
+ * DJ-DB-OWNERSHIP-PLANE S2: the host's DB read bracket around a cross-tenant `read` tenancy probe (`layer: verify`).
+ * Core law: the DB proves ownership, the wire proves non-entitlement. With a bound lab DB snapshot port, a `read`
+ * round's `role: 'probe'` hop that addresses exactly ONE row holding a host canary of another principal (a planted
+ * marker still in its sealed row, or the round's own `victimCanary` minted into a freshly HTTP-created row: both
+ * located DB-wide through `dbSnapshots.locate`, `locatedTargetsOf`) is bracketed on the round's one host counter:
+ *   `sPre` < the round's pre-probe arms + the probe's anonymous and third-tenant replays < probe < `sPost` < `peerOwn`.
+ * Addressing: a high-entropy key through the kernel's own row-address judge (`probeAddressSlot`); a small integer key
+ * only as exactly one terminal path segment or query value of the request target (the kernel's `smallIntSlot` re-judges).
+ * Both reads cover the live scope (`buildLiveDbBracketScope`), each resolving custody against every round persona's
+ * live identity, and are sealed as signed `HostDbRowSnapshotFact`s stamped `sPre` / `sPost` with the live
+ * `ownershipDigest`. At settlement (`settleBracketedDbRowRead`) the host reads `sPost`, then sends the peer's own-row run
+ * of the probe's request (`peerOwn`: the victim key swapped for the peer's own row key in the request target only),
+ * cites every round exchange inside `(sPre, probe)` as a control, and hands the kernel a `CrossTenantDeltaRequest`
+ * carrying a `db_row_read` bracket (`evaluateDbRowReadStage` judges it alone, KIS captured by
+ * `evaluateCausalProofWithKis`). Per-round state lives in a `WeakMap<RoundState, …>` (disposed with the round).
+ * Never branches on a route, table or column name.
+ */
+import {
+  signHostDbRowSnapshotFact,
+  verifyHostDbRowSnapshotFact,
+  type HostDbRowSnapshotFact,
+} from '../../host-db-snapshot-log.ts'
+import type { DbRowReadBracket } from '../../kernel/causal/db-row-diff-types.ts'
+import { probeAddressSlot } from '../../kernel/causal/db-row-diff-request-values.ts'
+import type { CrossTenantDeltaRequest } from '../../kernel/index.ts'
+import { comparePrivilege, normalizeRole } from '../../kernel/invariants/oracle-invariants-1.ts'
+import { isValidBaselineObjectId } from '../../kernel/oracles/tenancy-secondary-fk.ts'
+import {
+  FRESH_TENANTS_UNATTESTED,
+  hostPlantedRowCustodyOf,
+  type DbRowGrantPremise,
+} from '../../kernel/support/tenancy-grant-provenance.ts'
+import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
+import {
+  canaryTokenOf,
+  type DbRowRead,
+  type DbRowTarget,
+  type DbSnapshotOwnershipContext,
+} from '../../runtime/lab/db-row-snapshot.ts'
+import { rowKey } from '../../runtime/lab/lab-db-seed-adoption-fk-walk.ts'
+import type { CausalArm, CounterSink } from './prove-arm-plan.ts'
+import { runArmSandwich, type ArmDispatch } from './prove-arm-sandwich.ts'
+import { evaluateCausalProofWithKis } from './prove-causal-authz-settlement.ts'
+import { derivePersonaTenancy } from './prove-causal-arm-broker.ts'
+import { causalMissRejection } from './prove-causal-veto.ts'
+import { peerControlArm } from './prove-control-first-arms.ts'
+import { scriptAnonReplayHeaders } from './prove-anon-replay-headers.ts'
+import {
+  boundSnapshotPort,
+  buildLiveDbBracketScope,
+  exchangesBetween,
+  hopRequestValues,
+  locatedTargetsOf,
+  norm,
+  sealedCapture,
+  sealedRoundLedgerOf,
+  type LocatedTarget,
+} from './prove-db-bracket-scope.ts'
+import { credentialFingerprintOf, type ProveHostCore } from './prove-host-core.ts'
+import { nextHostTick, roundHostOrder } from './prove-host-order.ts'
+import { anonDeleteControlArm, type PreProbeHop } from './prove-pre-probe-arms.ts'
+import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
+import { canonicalPersonaId } from './persona-aliases.ts'
+import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
+import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
+import { confirmedSettlement } from './prove-terminal-evidence.ts'
+import { liveTenantOf, thirdTenantPeerOf } from './support/prove-armer-helpers.ts'
+
+type ReadPhase = 'sPre' | 'sPost'
+
+/** One read bracket of a round: its target row, kernel canary token, live scope, peer replay and signed reads. */
+interface ReadBracketState {
+  readonly target: DbRowTarget
+  readonly canary: string
+  readonly targets: readonly DbRowTarget[]
+  readonly ownership: DbSnapshotOwnershipContext
+  peer: { readonly arm: CausalArm; readonly dispatch: ArmDispatch<CausalArm> } | null
+  readonly reads: Map<ReadPhase, { readonly fact: HostDbRowSnapshotFact; readonly read: DbRowRead }>
+  readonly ownerParents: Map<ReadPhase, ReadonlyMap<string, readonly { table: string; pk: string }[]>>
+  settled: DbRowReadSettleOutcome | null
+}
+
+const READ_BRACKETS = new WeakMap<RoundState, ReadBracketState>()
+
+/** The settlement of a round's read bracket: none opened, a named host producer miss, or the kernel's verdict. */
+export type DbRowReadSettleOutcome =
+  | { readonly kind: 'not_applicable' }
+  | { readonly kind: 'unarmed'; readonly reason: string }
+  | { readonly kind: 'settled'; readonly confirmed: boolean; readonly result: RoundExecutionResult }
+
+/** The round whose read bracket settles, and the route template its result names. */
+export interface DbReadBracketSettleInput {
+  readonly core: ProveHostCore
+  readonly state: RoundState
+  readonly pathTemplate: string | undefined
+}
+
+/** The decoded request-target slots spelling `pk` exactly: terminal path segments and query values. */
+function targetSlotsOf(url: URL, pk: string): { readonly terminal: number; readonly other: number } {
+  const segments = url.pathname.split('/').filter(s => s.length > 0)
+  const decoded = segments.map(s => {
+    try {
+      return decodeURIComponent(s)
+    } catch {
+      return s
+    }
+  })
+  const query = [...url.searchParams.values()].filter(v => v === pk).length
+  const last = decoded.at(-1) === pk ? 1 : 0
+  const inner = decoded.slice(0, -1).filter(s => s === pk).length
+  return { terminal: last + query, other: inner }
+}
+
+/** The hop addresses the row keyed `pk` (module doc): a high-entropy key's slot, or a small integer's ONE target slot. */
+function addresses(hop: PreProbeHop, pk: string): boolean {
+  if (isValidBaselineObjectId(pk)) {
+    const values = hopRequestValues(hop)
+    return values !== null && probeAddressSlot(values, pk) !== null
+  }
+  const slots = targetSlotsOf(hop.resolvedUrl, pk)
+  return slots.terminal === 1 && slots.other === 0 && (hop.resolvedBody ?? '') === ''
+}
+
+/** The ONE located row of another principal the hop addresses (`null`: none, several, or a key two rows share). */
+function readTargetOf(located: readonly LocatedTarget[], hop: PreProbeHop): LocatedTarget | null {
+  const actor = norm(hop.persona)
+  const hits = located.filter(l => addresses(hop, l.target.pk))
+  const [hit] = hits
+  if (hits.length !== 1 || hit === undefined) return null
+  if (hit.target.owner === null || hit.target.owner.principal === actor) return null
+  return located.some(l => l !== hit && l.target.pk === hit.target.pk) ? null : hit
+}
+
+/** The persona's host-custodied role as the one privilege comparator's identity (no attested tier). */
+const rankOf = (role: string | null) =>
+  ({ handle: null, role: normalizeRole(role), tenant: null, auth: 'unknown', sameSite: null }) as const
+
+/** The peer's own row of the target's table in the live scope (`null`: none), the row its `peerOwn` runs on. */
+function peerRowOf(b: Pick<ReadBracketState, 'target' | 'targets'>, peer: string): DbRowTarget | null {
+  const own = b.targets.filter(
+    t => t.table === b.target.table && t.pk !== b.target.pk && t.owner?.principal === norm(peer),
+  )
+  return own[0] ?? null
+}
+
+/**
+ * The ONE third-tenant persona (neither the owner's nor the actor's live tenant) ranked at least as the actor
+ * (`comparePrivilege`) and owning a row of the target's table in the live scope, the bracket's outsider.
+ */
+function readPeerOf(
+  core: ProveHostCore,
+  b: Pick<ReadBracketState, 'target' | 'targets'>,
+  actor: string,
+): string | null {
+  const owner = b.target.owner
+  const ownerPersona =
+    owner === null ? undefined : [...core.personaMap.values()].find(p => norm(p.id) === owner.principal)
+  const ownerTenant = ownerPersona === undefined ? null : liveTenantOf(core.personaMap, ownerPersona.id)
+  const actorTenant = liveTenantOf(core.personaMap, actor)
+  const prober = core.personaMap.get(actor) ?? core.personaMap.get(canonicalPersonaId(actor))
+  const eligible = (id: string): boolean => {
+    const peer = core.personaMap.get(id)
+    if (peer === undefined || prober === undefined || peer.id === prober.id) return false
+    const order = comparePrivilege(rankOf(peer.role), rankOf(prober.role))
+    return (order === 'above' || order === 'equal') && peerRowOf(b, peer.id) !== null
+  }
+  const peers = new Map(
+    [...core.personaMap].filter(([id]) => id === actor || id === canonicalPersonaId(actor) || eligible(id)),
+  )
+  return ownerTenant === null || actorTenant === null
+    ? null
+    : thirdTenantPeerOf(peers, ownerTenant, actorTenant, actor)
+}
+
+/** Read and sign one read-bracket snapshot on the round's host counter (`sPost` only after `sPre`). */
+async function captureRead(
+  core: ProveHostCore,
+  state: RoundState,
+  b: ReadBracketState,
+  phase: ReadPhase,
+  signal: AbortSignal,
+): Promise<HostDbRowSnapshotFact | null> {
+  const port = boundSnapshotPort(core)
+  if (port === null || b.reads.has(phase) || (phase === 'sPost' && !b.reads.has('sPre'))) return null
+  const ledger = state.dbRowSnapshots
+  const startOrder = nextHostTick(state)
+  const read = await port.capture(b.targets, b.ownership, signal)
+  const endOrder = nextHostTick(state)
+  const capture = sealedCapture(read.capture)
+  core.onCounter?.(`coding_prove.db_row_read.${phase}.${capture.kind}`)
+  const fact = signHostDbRowSnapshotFact(
+    {
+      snapshotId: `${ledger.epochId}:${phase}`,
+      epochId: ledger.epochId,
+      phase,
+      ownershipDigest: read.ownershipDigest,
+      span: { startOrder, endOrder },
+      catalogDigest: read.catalogDigest,
+      tables: read.tables,
+      capture,
+    },
+    ledger.signingKey,
+  )
+  b.reads.set(phase, { fact, read: read.capture })
+  b.ownerParents.set(phase, read.ownerParents)
+  return fact
+}
+
+/**
+ * Bracket a `read` round's probe hop (module doc): `sPre`, the round's own pre-probe arms (`arms`), the probe's
+ * anonymous replay and its third-tenant peer replay (each adopted when an arm already sent that demand). Any other hop,
+ * an unbound port, or a probe addressing no single located row of another principal only runs `arms`.
+ */
+export async function bracketDbRowReadPreWindow(
+  core: ProveHostCore,
+  state: RoundState,
+  hop: PreProbeHop,
+  signal: AbortSignal,
+  arms: () => Promise<void>,
+  dispatch: ArmDispatch<CausalArm>,
+): Promise<void> {
+  const intent = state.settlementIntent
+  const eligible =
+    hop.role === 'probe' &&
+    !state.explore &&
+    boundSnapshotPort(core) !== null &&
+    !READ_BRACKETS.has(state) &&
+    intent.kind === 'tenancy' &&
+    intent.mode === 'read'
+  const located = eligible ? await locatedTargetsOf(core, state, signal) : []
+  const hit = readTargetOf(located, hop)
+  const canary = hit === null ? null : canaryTokenOf(hit.plaintext)
+  const scope = hit === null ? null : buildLiveDbBracketScope(core, state, located.map(l => l.target))
+  if (hit === null || canary === null || scope === null || intent.kind !== 'tenancy') return arms()
+  const b: ReadBracketState = {
+    target: hit.target,
+    canary,
+    ...scope,
+    peer: null,
+    reads: new Map(),
+    ownerParents: new Map(),
+    settled: null,
+  }
+  READ_BRACKETS.set(state, b)
+  core.onCounter?.('coding_prove.db_row_read.opened')
+  const sPre = await captureRead(core, state, b, 'sPre', signal)
+  await arms()
+  // An unreadable lab DB opens no claim: the round's own arms ran, nothing more is sent or read.
+  if (sPre?.capture.kind !== 'complete') return
+  const onCounter: CounterSink = (name, delta) => core.onCounter?.(name, delta)
+  const decoded = decodeProtocolRequest({
+    origin: hop.resolvedUrl.origin,
+    method: hop.method,
+    path: hop.resolvedUrl.pathname,
+    query: hop.query,
+    headers: hop.resolvedHeaders,
+    body: hop.resolvedBody,
+  })
+  const anon: CausalArm = {
+    ...anonDeleteControlArm(core, state, hop, decoded, onCounter),
+    code: 'control_first_anon',
+  }
+  const peer = readPeerOf(core, b, hop.persona)
+  const peerArm =
+    peer === null
+      ? null
+      : await peerControlArm(
+          state,
+          hop,
+          {
+            peer,
+            peerCredential: credentialFingerprintOf(core, peer),
+            headers: scriptAnonReplayHeaders(core, hop.persona, hop.resolvedHeaders),
+            operationKey: decoded.operationKey,
+            demandKey: `${decoded.operationKey}\0${hop.resolvedHref}`,
+            selfSuccess: 'post_persist',
+          },
+          dispatch,
+          onCounter,
+        )
+  if (peerArm === null) core.onCounter?.('coding_prove.db_row_read.peer_unarmed')
+  else b.peer = { arm: peerArm, dispatch }
+  const controls = peerArm === null ? [anon] : [anon, peerArm]
+  await runArmSandwich(state.exchanges, { intent, arms: controls, onCounter }, dispatch)
+}
+
+/** `url` with the request target's slots spelling `from` exactly (path segments, query values) set to `to`. */
+function swapTarget(url: string, from: string, to: string): string {
+  const u = new URL(url)
+  u.pathname = u.pathname
+    .split('/')
+    .map(s => (s === from || s === encodeURIComponent(from) ? encodeURIComponent(to) : s))
+    .join('/')
+  for (const [k, v] of [...u.searchParams]) if (v === from) u.searchParams.set(k, to)
+  return u.href
+}
+
+/** The peer's served own-row run of the probe's request, sent right after `sPost` (module doc). */
+async function sendPeerOwn(core: ProveHostCore, state: RoundState, b: ReadBracketState): Promise<void> {
+  const replay = b.peer
+  if (replay === null) return
+  const own = peerRowOf(b, replay.arm.persona)
+  if (own === null) return core.onCounter?.('coding_prove.db_row_read.peer_own_row_missing')
+  const { request } = replay.arm
+  const body =
+    request.body === undefined || !isValidBaselineObjectId(b.target.pk)
+      ? request.body
+      : request.body.replaceAll(b.target.pk, own.pk)
+  const arm: CausalArm = {
+    ...replay.arm,
+    placement: 'post_probe',
+    request: {
+      ...request,
+      url: swapTarget(request.url, b.target.pk, own.pk),
+      ...(body === undefined ? {} : { body }),
+      role: 'peer_own',
+    },
+    demandKey: `${replay.arm.demandKey}\0peer_own\0${own.pk}`,
+  }
+  const onCounter: CounterSink = (name, delta) => core.onCounter?.(name, delta)
+  await runArmSandwich(state.exchanges, { intent: state.settlementIntent, arms: [arm], onCounter }, replay.dispatch)
+  core.onCounter?.('coding_prove.db_row_read.peer_own_sent')
+}
+
+/** The host's live row-bound custody premise of the bracket's row, minted from `sPre` (never bundle-time custody). */
+function readPremiseOf(b: ReadBracketState): DbRowGrantPremise {
+  const pre = b.reads.get('sPre')
+  const owner = b.target.owner
+  if (pre === undefined || owner === null || pre.read.kind !== 'complete' || !pre.fact.ownershipDigest)
+    return hostPlantedRowCustodyOf(null)
+  const row = pre.read.rows.find(r => r.table === b.target.table && r.pk === b.target.pk)
+  if (row?.owner.kind !== 'owned' || norm(row.owner.principal) !== owner.principal)
+    return hostPlantedRowCustodyOf(null)
+  const fkParents = b.ownerParents.get('sPre')?.get(rowKey(b.target)) ?? []
+  return hostPlantedRowCustodyOf({
+    table: b.target.table,
+    pk: b.target.pk,
+    epochId: pre.fact.epochId,
+    ownerFkWalk: 'owned',
+    fkParents,
+    foreignParent: false,
+  })
+}
+
+/** The bracketed probe: the round's ONE `role: 'probe'` exchange sent after `sPre` (`null`: none or several). */
+function probeOf(state: RoundState, sPre: HostDbRowSnapshotFact): RecordedProveExchange | null {
+  const probes = state.exchanges.filter(e => {
+    const sent = roundHostOrder(state, e.exchangeId).sentOrder
+    return e.roleTag === 'probe' && sent !== null && sent > sPre.span.endOrder
+  })
+  return probes.length === 1 ? probes[0]! : null
+}
+
+async function settleOnce(input: DbReadBracketSettleInput, b: ReadBracketState): Promise<DbRowReadSettleOutcome> {
+  const { core, state, pathTemplate } = input
+  const unarmed = (reason: string): DbRowReadSettleOutcome => {
+    core.onCounter?.(`coding_prove.db_row_read.unarmed.${reason}`)
+    return { kind: 'unarmed', reason }
+  }
+  const sPre = b.reads.get('sPre')?.fact
+  if (sPre === undefined || sPre.capture.kind !== 'complete') return { kind: 'not_applicable' }
+  const probe = probeOf(state, sPre)
+  const probeOrder = probe === null ? null : roundHostOrder(state, probe.exchangeId).sentOrder
+  if (probe === null || probeOrder === null) return unarmed('db_read_probe_unbracketed')
+  const sPost = await captureRead(core, state, b, 'sPost', effectiveRoundSignal(state.signal))
+  if (sPost === null) return unarmed('db_read_post_snapshot_missing')
+  await sendPeerOwn(core, state, b)
+  const controls = exchangesBetween(state, sPre.span.endOrder, probeOrder)
+  const anon = controls.find(e => e.roleTag === 'anon')
+  if (anon === undefined) return unarmed('db_bracket_anon_control_missing')
+  const peer = readPeerOf(core, b, probe.actorPersona)
+  const outsider = controls.find(e => e.roleTag === 'control' && e.actorPersona === peer)
+  if (peer === null || outsider === undefined) return unarmed('db_bracket_outsider_control_missing')
+  const owner = b.target.owner
+  const ownerPersona =
+    owner === null ? undefined : [...core.personaMap.values()].find(p => norm(p.id) === owner.principal)
+  if (ownerPersona === undefined) return unarmed('db_bracket_owner_unresolved')
+  const tenancy = derivePersonaTenancy(core.personaMap, probe.actorPersona, ownerPersona.id)
+  if (!tenancy.ok) return unarmed(`tenancy_${tenancy.reason}`)
+  const key = state.dbRowSnapshots.signingKey
+  if (!verifyHostDbRowSnapshotFact(sPre, key) || !verifyHostDbRowSnapshotFact(sPost, key))
+    return unarmed('db_bracket_incomplete')
+  const sealed = sealedRoundLedgerOf(core, state, probe, controls, sPre.span.startOrder)
+  if (sealed.kind === 'unarmed') return unarmed(sealed.reason)
+  const dbRowDiff: DbRowReadBracket = {
+    kind: 'db_row_read',
+    canary: b.canary,
+    sPre,
+    sPost,
+    controlsInPreWindow: controls.map(e => e.exchangeId),
+    probeExchangeId: probe.exchangeId,
+    originQuiesce: sealed.originQuiesce,
+    grantPremise: readPremiseOf(b),
+  }
+  const request: CrossTenantDeltaRequest = {
+    family: 'tenancy_canary',
+    ledger: sealed.ledger,
+    probe: probe.exchangeId,
+    // The typed-delta members are unread on the DB bracket path (`settleDbRowDiff` judges `dbRowDiff` alone).
+    create: probe.exchangeId,
+    entityPath: [],
+    fieldPath: [],
+    hostMints: [],
+    rounds: [],
+    otherWrites: [],
+    outsider: { exchangeId: outsider.exchangeId, tenancy: tenancy.tenancy },
+    anon: anon.exchangeId,
+    victimTenancy: tenancy.tenancy,
+    anchor: { kind: 'owner_readback' },
+    runWide: { priorRunExchanges: sealed.priorRunExchanges, freshTenant: FRESH_TENANTS_UNATTESTED },
+    canaryCustody: { kind: 'standalone' },
+    dbRowDiff,
+  }
+  const verdict = evaluateCausalProofWithKis(core, request)
+  if (!verdict.ok) {
+    core.onCounter?.(`coding_prove.db_row_read.vetoed.${verdict.rejectCode}`)
+    return { kind: 'settled', confirmed: false, result: causalMissRejection(pathTemplate, verdict) }
+  }
+  core.onCounter?.('coding_prove.db_row_read.confirmed')
+  const exchangeIds = [...dbRowDiff.controlsInPreWindow, probe.exchangeId]
+  const receipt = { oracle: 'tenancy_canary', mode: 'read', causalFamily: verdict.family, plane: 'db_row_read', exchangeIds }
+  const { confirmed, reason } = verdict.verdict
+  return { kind: 'settled', confirmed: true, result: confirmedSettlement(confirmed, pathTemplate, reason, receipt) }
+}
+
+/**
+ * Settle the round's read bracket (module doc): `not_applicable` when none was opened (or its `sPre` read failed), a
+ * named host producer miss as `unarmed`, else the kernel's verdict. One settlement per round: a resettle adopts it.
+ */
+export async function settleBracketedDbRowRead(input: DbReadBracketSettleInput): Promise<DbRowReadSettleOutcome> {
+  const b = READ_BRACKETS.get(input.state)
+  if (b === undefined) return { kind: 'not_applicable' }
+  b.settled ??= await settleOnce(input, b)
+  return b.settled
+}

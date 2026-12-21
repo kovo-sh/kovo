@@ -269,6 +269,7 @@ async function prove(
     ? {
         kind: 'bound',
         capture: (targets, ownership, signal) => lab.capture(targets, ownership, signal),
+        locate: (canaries, ownership, signal) => lab.locate(canaries, ownership, signal),
       }
     : { kind: 'unavailable', reason: 'no_lab_db' }
   const host = createCodingProveHost({

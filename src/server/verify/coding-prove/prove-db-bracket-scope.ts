@@ -1,0 +1,339 @@
+/**
+ * DJ-DB-OWNERSHIP-PLANE S2: the live scope of a DB bracket and the helpers the write bracket (`prove-db-row-bracket.ts`)
+ * and the read bracket (`prove-db-read-bracket.ts`) share (`layer: verify`).
+ *   - `roundLabPersonasOf`: EVERY authenticated round persona (owners, actors and outsiders alike, tenant-less ones
+ *     included) projected into the lab's `LabPlantPersona`, so each capture resolves the owner plane live
+ *     (`resolveLiveRowOwnership`) instead of trusting bundle-time anchors;
+ *   - `plantedTargetsOf`: every host-planted row of every persona with a tenant, its sole claimant as owner;
+ *   - `locatedTargetsOf`: the round's host canaries (each persona's planted markers and the round's own `victimCanary`
+ *     mints that ride exactly one authenticated persona's request: freshly HTTP-created rows) located through the
+ *     snapshot port (`locate`); a planted canary that no longer sits in its sealed row is dropped (never re-bound);
+ *   - `buildLiveDbBracketScope`: planted rows plus located rows (a key two claimants name has no owner) and the round
+ *     personas the capture resolves custody against;
+ *   - `hopRequestValues`, `originQuiesceOf`, `sealedRoundLedgerOf`: the hop as the kernel reads its probe, the broker's
+ *     origin quiescence over the judged exchanges, and the round ledger sealed on the round's own host axis.
+ * Never branches on a route, table or column name.
+ */
+import { sealedPlantedRowOf, type PersonaPlantedRow } from '../../../domain.ts'
+import {
+  computeDbSnapshotDigest,
+  type DbSnapshotCapture,
+} from '../../host-db-snapshot-log.ts'
+import type { DbRowDiffOriginQuiesce } from '../../kernel/causal/db-row-diff-types.ts'
+import {
+  probeRequestValues,
+  type ProbeRequestValues,
+} from '../../kernel/causal/db-row-diff-request-values.ts'
+import { sealLiveEvidenceView } from '../../kernel/evidence-view/seal.ts'
+import { buildEvidenceFactGraph } from '../../kernel/fact-graph/builder.ts'
+import type { CrossTenantDeltaRequest } from '../../kernel/index.ts'
+import { projectFactEvidence } from '../../kernel/support/typed-outcome.ts'
+import type {
+  DbRowRead,
+  DbRowTarget,
+  DbSnapshotOwnershipContext,
+} from '../../runtime/lab/db-row-snapshot.ts'
+import type { LabPlantPersona } from '../../runtime/lab/lab-db-plant-startup.ts'
+import { priorRunPersonasOf, type ProveHostCore } from './prove-host-core.ts'
+import { roundFactExchanges } from './prove-fact-exchange-views.ts'
+import { roundHostOrder } from './prove-host-order.ts'
+import type { PreProbeHop } from './prove-pre-probe-arms.ts'
+import {
+  judgedQuiesceSpan,
+  proveCausalRunLedger,
+  proveOriginQuiesceWindow,
+  roundQuiesceScopeOf,
+} from './prove-prior-run-grants.ts'
+import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
+import type { DbBracketScope, RoundState } from './prove-round-state.ts'
+
+export const norm = (s: string): string => s.trim().toLowerCase()
+const keyOf = (r: { readonly table: string; readonly pk: string }): string =>
+  JSON.stringify([r.table, r.pk])
+
+/** Seal one read as the kernel's capture: a `complete` read gains its row count and its rows + frontier digest. */
+export function sealedCapture(read: DbRowRead): DbSnapshotCapture {
+  if (read.kind !== 'complete') return read
+  const { rows, links } = read
+  const digest = computeDbSnapshotDigest(rows, links)
+  return { kind: 'complete', rows, links, rowCount: rows.length, digest }
+}
+
+/** The bound snapshot port of the run (`null`: no lab DB, nothing is bracketed). */
+export const boundSnapshotPort = (core: ProveHostCore) =>
+  core.dbSnapshots.kind === 'bound' ? core.dbSnapshots : null
+
+export function sealedRowsOf(rows: readonly PersonaPlantedRow[] | undefined) {
+  return (rows ?? []).flatMap(r => sealedPlantedRowOf(r) ?? [])
+}
+
+/** Every authenticated persona with a tenant: its normalized principal / tenant and its sealed planted rows. */
+export const plantedPersonasOf = (core: ProveHostCore) =>
+  [...core.personaMap.values()].flatMap(p =>
+    p.authenticated && p.tenant !== null
+      ? [{ id: p.id, principal: norm(p.id), tenant: norm(p.tenant), rows: sealedRowsOf(p.seedRows) }]
+      : [],
+  )
+
+/** Every authenticated round persona as a lab persona: its handle is its own live identity value (module doc). */
+export function roundLabPersonasOf(core: ProveHostCore): LabPlantPersona[] {
+  return [...core.personaMap.values()].flatMap(p =>
+    p.authenticated ? [{ handle: p.id, tenant: p.tenant, identities: [p.id] }] : [],
+  )
+}
+
+/** Each key's sole claimant as owner (`null`: several claimants), sorted by key. */
+function claimedTargets(
+  claims: readonly { readonly table: string; readonly pk: string; readonly owner: DbRowTarget['owner'] }[],
+): DbRowTarget[] {
+  const byKey = new Map<string, { table: string; pk: string; owners: Map<string, DbRowTarget['owner']> }>()
+  for (const c of claims) {
+    const at = byKey.get(keyOf(c)) ?? { table: c.table, pk: c.pk, owners: new Map() }
+    at.owners.set(JSON.stringify(c.owner), c.owner)
+    byKey.set(keyOf(c), at)
+  }
+  return [...byKey.entries()]
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([, c]) => {
+      const [only] = c.owners.values()
+      return { table: c.table, pk: c.pk, owner: c.owners.size === 1 ? (only ?? null) : null }
+    })
+}
+
+/** Every host-planted row of every persona with a tenant, its sole claimant as owner. */
+export function plantedTargetsOf(core: ProveHostCore): DbRowTarget[] {
+  return claimedTargets(
+    plantedPersonasOf(core).flatMap(p =>
+      p.rows.map(r => ({
+        table: r.table,
+        pk: r.pk,
+        owner: { principal: p.principal, tenant: p.tenant },
+      })),
+    ),
+  )
+}
+
+/** One round canary: its owner persona, host plaintext and (planted) the sealed row it was planted in. */
+interface RoundCanary {
+  readonly owner: { readonly id: string; readonly principal: string; readonly tenant: string }
+  readonly plaintext: string
+  readonly planted: { readonly table: string; readonly pk: string } | null
+}
+
+/** The persona ids whose recorded round request carries `plaintext` (target or body). */
+function carriersOf(state: RoundState, plaintext: string): Set<string> {
+  return new Set(
+    state.exchanges
+      .filter(e => e.pathAndQuery.includes(plaintext) || (e.requestBody ?? '').includes(plaintext))
+      .map(e => e.actorPersona),
+  )
+}
+
+/** Every planted marker and every round `victimCanary` riding exactly one tenant persona's request (module doc). */
+function roundCanariesOf(core: ProveHostCore, state: RoundState): RoundCanary[] {
+  const personas = plantedPersonasOf(core)
+  const planted = personas.flatMap(p =>
+    p.rows.map(r => ({ owner: p, plaintext: r.plaintext, planted: { table: r.table, pk: r.pk } })),
+  )
+  const seeded = new Set(planted.map(c => c.plaintext))
+  const fresh = state.canaries.flatMap((c): RoundCanary[] => {
+    if (c.kind !== 'victimCanary' || seeded.has(c.plaintext)) return []
+    const [only, ...more] = carriersOf(state, c.plaintext)
+    const owner = personas.find(p => p.id === only)
+    return owner === undefined || more.length > 0
+      ? []
+      : [{ owner, plaintext: c.plaintext, planted: null }]
+  })
+  return [...planted, ...fresh]
+}
+
+/** One located canary row: its bracket target and the canary plaintext it holds. */
+export interface LocatedTarget {
+  readonly target: DbRowTarget
+  readonly plaintext: string
+}
+
+/** The round's canaries located through the bound port (module doc); empty without a bound port. */
+export async function locatedTargetsOf(
+  core: ProveHostCore,
+  state: RoundState,
+  signal: AbortSignal,
+): Promise<LocatedTarget[]> {
+  const port = boundSnapshotPort(core)
+  const canaries = roundCanariesOf(core, state)
+  if (port === null || canaries.length === 0) return []
+  const ownership: DbSnapshotOwnershipContext = { personas: roundLabPersonasOf(core) }
+  const locs = await port.locate(
+    canaries.map(c => ({ owner: c.owner.id, plaintext: c.plaintext })),
+    ownership,
+    signal,
+  )
+  return canaries.flatMap((c, i): LocatedTarget[] => {
+    const at = locs[i]
+    if (at === undefined || at.kind !== 'row') {
+      core.onCounter?.(`coding_prove.db_canary_locate.${at?.kind === 'refused' ? at.reason : 'missing'}`)
+      return []
+    }
+    if (c.planted !== null && (c.planted.table !== at.table || c.planted.pk !== at.pk)) {
+      core.onCounter?.('coding_prove.db_canary_locate.planted_row_moved')
+      return []
+    }
+    const owner = { principal: c.owner.principal, tenant: c.owner.tenant }
+    return [{ target: { table: at.table, pk: at.pk, owner }, plaintext: c.plaintext }]
+  })
+}
+
+/**
+ * The live scope of a DB bracket (module doc): every planted row plus every `located` row, and the round personas each
+ * capture resolves custody against (`null`: no bound port).
+ */
+export function buildLiveDbBracketScope(
+  core: ProveHostCore,
+  round: RoundState,
+  located: readonly DbRowTarget[],
+): Omit<DbBracketScope, 'target'> | null {
+  if (boundSnapshotPort(core) === null || round.explore) return null
+  const targets = claimedTargets([...plantedTargetsOf(core), ...located])
+  return { targets, ownership: { personas: roundLabPersonasOf(core) } }
+}
+
+/**
+ * The hop as the kernel's DB row-diff stages read its probe (`probeRequestValues`), so the host brackets exactly the
+ * rows the kernel can judge addressed. The hop is not sent yet: it is sealed alone in a throwaway request-plane view
+ * whose `status: 0` only marks "no response" (only request planes are read, and the view is never cited). `null`: the
+ * request side does not decode whole.
+ */
+export function hopRequestValues(
+  hop: Pick<PreProbeHop, 'method' | 'resolvedUrl' | 'resolvedHeaders' | 'resolvedBody'>,
+): ProbeRequestValues | null {
+  const graph = buildEvidenceFactGraph({
+    exchanges: [
+      {
+        exchangeId: 'db-row-bracket-hop',
+        seq: 1,
+        status: 0,
+        origin: hop.resolvedUrl.origin,
+        method: hop.method,
+        pathAndQuery: hop.resolvedUrl.pathname + hop.resolvedUrl.search,
+        requestHeaders: hop.resolvedHeaders ?? {},
+        requestBody: hop.resolvedBody ?? null,
+      },
+    ],
+  })
+  const [fact] = graph.exchanges
+  const arm =
+    fact === undefined ? null : projectFactEvidence([fact], sealLiveEvidenceView)?.arm(fact)
+  return arm === null || arm === undefined ? null : probeRequestValues(arm)
+}
+
+const UNQUIESCED: DbRowDiffOriginQuiesce = Object.freeze({
+  kind: 'unquiesced',
+  uncertainEpoch: true,
+  foreignMutationsInWindow: 0,
+  ownMutatingExchanges: 0,
+  epochDelta: 0,
+  windowStartOrder: 0,
+  windowEndOrder: 0,
+})
+
+/**
+ * The broker's origin quiescence over `judged` (the bracket's anchor, cited and later round exchanges). Its window runs
+ * from the earliest judged fact's landing to the latest's: on the round's host counter, the `doneOrder` of the judged
+ * exchange of lowest and highest `seq` (an unstamped one bounds nothing: unquiesced).
+ */
+export function originQuiesceOf(
+  core: ProveHostCore,
+  state: RoundState,
+  judged: readonly RecordedProveExchange[],
+): DbRowDiffOriginQuiesce {
+  const bySeq = [...judged].sort((a, b) => a.seq - b.seq)
+  const [first, last] = [bySeq[0], bySeq.at(-1)]
+  const start = first === undefined ? null : roundHostOrder(state, first.exchangeId).doneOrder
+  const end = last === undefined ? null : roundHostOrder(state, last.exchangeId).doneOrder
+  if (start === null || end === null) return UNQUIESCED
+  const q = proveOriginQuiesceWindow(
+    core.evidence,
+    state.exchanges,
+    judgedQuiesceSpan(judged),
+    roundQuiesceScopeOf(core, state.session),
+  )
+  if (q.kind !== 'run_window' || q.proof.kind !== 'broker_origin_quiesced') return UNQUIESCED
+  const p = q.proof
+  return {
+    kind: 'broker_origin_quiesced',
+    uncertainEpoch: p.uncertainEpoch,
+    foreignMutationsInWindow: p.foreignMutationsInWindow,
+    ownMutatingExchanges: p.ownMutatingExchanges,
+    epochDelta: p.epochEnd - p.epochStart,
+    windowStartOrder: start,
+    windowEndOrder: end,
+  }
+}
+
+/** The round exchanges sent after `openEnd` and landed before `closeStart` on the round's host counter. */
+export function exchangesBetween(
+  state: RoundState,
+  openEnd: number,
+  closeStart: number,
+): RecordedProveExchange[] {
+  return state.exchanges.filter(e => {
+    const o = roundHostOrder(state, e.exchangeId)
+    return o.sentOrder !== null && o.doneOrder !== null && o.sentOrder > openEnd && o.doneOrder < closeStart
+  })
+}
+
+/** The bracket's sealed ledger, or the host producer miss that leaves it unarmed. */
+export type SealedRoundLedger =
+  | { readonly kind: 'unarmed'; readonly reason: string }
+  | {
+      readonly kind: 'sealed'
+      readonly ledger: CrossTenantDeltaRequest['ledger']
+      readonly priorRunExchanges: NonNullable<CrossTenantDeltaRequest['runWide']>['priorRunExchanges']
+      readonly originQuiesce: DbRowDiffOriginQuiesce
+    }
+
+/**
+ * The round's hops on its host ticks (the one counter the bracket's snapshot spans share), stamped with their round
+ * persona custody (tenant / role), and every prior-run hop unstamped on that axis (never ordered after the probe or a
+ * snapshot; `proveCausalRunLedger` stamps its attested tenant / role). The broker's quiesce window opens on the last
+ * round exchange landed before the bracket's first read (`openStart`), so it covers that read.
+ */
+export function sealedRoundLedgerOf(
+  core: ProveHostCore,
+  state: RoundState,
+  probe: RecordedProveExchange,
+  controls: readonly RecordedProveExchange[],
+  openStart: number,
+): SealedRoundLedger {
+  const roundLedger = roundFactExchanges(core, state)
+  const run = proveCausalRunLedger(
+    core.evidence,
+    state.exchanges,
+    roundLedger,
+    priorRunPersonasOf(core),
+  )
+  if (run.kind === 'round_unstamped') return { kind: 'unarmed', reason: 'run_ledger_round_unstamped' }
+  const byId = new Map(state.exchanges.map(e => [e.exchangeId, e] as const))
+  const ledger = (run.kind === 'run_window' ? run.ledger : roundLedger).map(raw => {
+    const ex = byId.get(raw.exchangeId)
+    return {
+      ...raw,
+      ...roundHostOrder(state, raw.exchangeId),
+      tenant: ex?.actorTenant ?? null,
+      role: ex?.actorRole ?? null,
+    }
+  })
+  const priorRunExchanges = (run.kind === 'run_window' ? run.priorRunExchanges : []).map(raw => ({
+    ...raw,
+    sentOrder: null,
+    doneOrder: null,
+  }))
+  const anchors = state.exchanges.filter(e => {
+    const done = roundHostOrder(state, e.exchangeId).doneOrder
+    return done !== null && done < openStart
+  })
+  const anchor = anchors.length === 0 ? [] : [Math.max(...anchors.map(e => e.seq))]
+  const first = Math.min(probe.seq, ...controls.map(e => e.seq), ...anchor)
+  const judged = state.exchanges.filter(e => e.seq >= first)
+  return { kind: 'sealed', ledger, priorRunExchanges, originQuiesce: originQuiesceOf(core, state, judged) }
+}

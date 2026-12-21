@@ -3,12 +3,17 @@
  * databases once (`connections`: `discoverKovoLabDbConnections` in production, expanded to every PostgreSQL server's
  * sibling databases by `expandPostgresSiblingDatabases`), introspects each candidate through a
  * `DbPlant`, and reads every capture through `captureDbRowSnapshot` on the ONE plant whose catalog holds every target
- * table (several or none: a `refused` capture naming why, never a guess). A failed discovery is not cached: the next
- * capture retries it. The port never throws: every failure is a typed `refused` / `truncated` capture.
+ * table (several or none: a `refused` capture naming why, never a guess), and every canary location through
+ * `locateDbCanaries` across ALL reachable databases. DJ-DB-OWNERSHIP-PLANE S2 (CE-5): a candidate database that fails
+ * introspection is unverified, never skipped: it may hold a target table, the canary or a foreign copy of it, so while
+ * one stands every capture is refused `database_unverified` and every location refuses `database_unverified`. A failed
+ * discovery is not cached: the next read retries it. The port never throws: every failure is a typed refusal.
  */
 import { createDbPlant, type DbConnection, type DbPlant, type DbPlantExecutor } from './db-plant.ts'
 import {
   captureDbRowSnapshot,
+  locateDbCanaries,
+  type CanaryLocation,
   type DbSnapshotPort,
   type DbSnapshotReadOutcome,
 } from './db-row-snapshot.ts'
@@ -22,7 +27,7 @@ export interface LabDbSnapshotBindingArgs {
 
 interface Resolved {
   readonly plants: readonly { readonly plant: DbPlant; readonly tables: ReadonlySet<string> }[]
-  /** Candidates whose catalog introspection failed (`<engine>: <error>`), named on an unmatched capture. */
+  /** Candidates whose catalog introspection failed (`<engine>: <error>`): any one refuses every read (CE-5). */
   readonly skipped: readonly string[]
 }
 
@@ -61,6 +66,7 @@ export function bindLabDbSnapshotPort(args: LabDbSnapshotBindingArgs): DbSnapsho
     })
     return resolving
   }
+  const unverified = 'database_unverified'
   return {
     kind: 'bound',
     capture: async (targets, ownership, signal): Promise<DbSnapshotReadOutcome> => {
@@ -68,7 +74,9 @@ export function bindLabDbSnapshotPort(args: LabDbSnapshotBindingArgs): DbSnapsho
       const refused = (reason: string): DbSnapshotReadOutcome => ({
         catalogDigest: '',
         tables,
+        ownershipDigest: '',
         capture: { kind: 'refused', reason },
+        ownerParents: new Map(),
       })
       let resolved: Resolved
       try {
@@ -76,17 +84,29 @@ export function bindLabDbSnapshotPort(args: LabDbSnapshotBindingArgs): DbSnapsho
       } catch (err) {
         if (signal.aborted)
           return {
-            catalogDigest: '',
-            tables,
+            ...refused(''),
             capture: { kind: 'truncated', cause: 'read_aborted' },
           }
         return refused(`lab_db_discovery_failed: ${errText(err)}`)
       }
+      if (resolved.skipped.length > 0) return refused([unverified, ...resolved.skipped].join('; '))
       const holding = resolved.plants.filter(p => tables.every(t => p.tables.has(t)))
-      if (holding.length === 0)
-        return refused(['lab_db_tables_unmatched', ...resolved.skipped].join('; '))
+      if (holding.length === 0) return refused('lab_db_tables_unmatched')
       if (holding.length > 1) return refused('lab_db_ambiguous')
       return captureDbRowSnapshot(holding[0]!.plant, targets, ownership, signal)
+    },
+    locate: async (canaries, ownership, signal): Promise<readonly CanaryLocation[]> => {
+      const all = (reason: Extract<CanaryLocation, { kind: 'refused' }>['reason']) =>
+        canaries.map((): CanaryLocation => ({ kind: 'refused', reason }))
+      try {
+        const resolved = await resolve(signal)
+        if (resolved.skipped.length > 0) return all(unverified)
+        const plants = resolved.plants.map(p => p.plant)
+        return await locateDbCanaries(plants, canaries, ownership, signal)
+      } catch {
+        // A discovery or read failure leaves every database unverified: no location is provable (fail closed).
+        return all(unverified)
+      }
     },
   }
 }
