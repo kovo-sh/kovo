@@ -284,9 +284,25 @@ export function canaryTokensOf(v: string): readonly string[] {
 }
 
 /**
+ * `t` was on no wire before owner exchange `x` sent it: every other exchange of the run whose request or response
+ * carries it in any spelling (`foldedId`), or whose wire is not whole (it may), is sealed strictly after `x`
+ * (`view.order`; an unordered pair, a prior-run arm against a round arm included, is no order: fail closed). An id the
+ * application served a party before the owner named it (a share to the actor's issued id) is never the owner's draw.
+ */
+function freshAt(input: PartySource, x: CustodyArm, t: string): boolean {
+  return input.run.every(y => {
+    if (y.fact.exchangeId === x.fact.exchangeId) return true
+    const w = wholeWire(y)
+    const carries =
+      w === null || [...w.request, ...w.response].some(v => foldedId(v.value).includes(t))
+    return !carries || input.p.view.order(x.ref, y.ref) === 'before'
+  })
+}
+
+/**
  * Every >= 127-bit lowercase-hex draw (`canaryTokensOf`) an owner party sent on the sealed run in a whole request's
- * path, query or body (never a header or cookie): a value the owner chose, never an id the application issued another
- * party.
+ * path, query or body (never a header or cookie), fresh at that send (`freshAt`): a value the owner chose, never an id
+ * the application issued another party.
  */
 function ownerOriginated(input: PartySource, parties: readonly Party[]): ReadonlySet<string> {
   const out = new Set<string>()
@@ -295,7 +311,7 @@ function ownerOriginated(input: PartySource, parties: readonly Party[]): Readonl
     if (s.kind !== 'party' || s.party.role !== 'owner') continue
     for (const v of wholeWire(x)?.request ?? [])
       if (v.plane !== 'request_header' && v.plane !== 'cookie')
-        for (const t of canaryTokensOf(v.value)) out.add(t)
+        for (const t of canaryTokensOf(v.value)) if (freshAt(input, x, t)) out.add(t)
   }
   return out
 }
@@ -303,7 +319,7 @@ function ownerOriginated(input: PartySource, parties: readonly Party[]): Readonl
 /**
  * `party`'s identities on the sealed run (module doc). `judged` are the exchanges the stage judges (the probe and the
  * discharging `peerOwn`): never an issuer of identity, nor is a byte-exact replay of one. DJ-DB-OWNERSHIP-PLANE G3a: a
- * non-owner's served leaf that is (whole, or as its tail after the last `_`) a draw the owner itself sent
+ * non-owner's served leaf that is (whole, or as its tail after the last `_`) a draw the owner itself sent fresh
  * (`ownerOriginated`: a prior round's disclosed canary) is the owner's value shown to it, never an id issued to it.
  */
 export function partyIdentitiesOf(
