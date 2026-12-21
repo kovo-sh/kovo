@@ -33,7 +33,11 @@ function ledgerOf() {
   return { ledger, counters }
 }
 
-const hopOf = (exchangeId: string, persona: string, ex: RecordedProveExchange): ProofScriptTimelineExchange => ({
+const hopOf = (
+  exchangeId: string,
+  persona: string,
+  ex: RecordedProveExchange,
+): ProofScriptTimelineExchange => ({
   exchangeId,
   persona,
   method: 'GET',
@@ -48,7 +52,9 @@ describe('wireRouteOf: the host-sent route, substituted segments folded', () => 
   })
 
   test('a mint-substituted segment folds to :id (neither handle nor plaintext)', () => {
-    const route = wireRouteOf(recorded(`/api/items/${HANDLE_A}/notes`, '/api/items/slug-owner-x/notes'))
+    const route = wireRouteOf(
+      recorded(`/api/items/${HANDLE_A}/notes`, '/api/items/slug-owner-x/notes'),
+    )
     assert.equal(route, '/api/items/:id/notes')
   })
 
@@ -84,7 +90,9 @@ describe('foldProveSightings keys on the wire route', () => {
 
   test('an unaligned wire route is counted and never sighted', () => {
     const { ledger, counters } = ledgerOf()
-    ledger.foldProveSightings('root', 'prove-r1', [hopOf('x1', 'alice', recorded(`/files/${HANDLE_A}`, '/files/a/b'))])
+    ledger.foldProveSightings('root', 'prove-r1', [
+      hopOf('x1', 'alice', recorded(`/files/${HANDLE_A}`, '/files/a/b')),
+    ])
     assert.equal(counters.get('route_ledger.unaligned_prove_wire_route'), 1)
     assert.equal(ledger.unprovedLive2xxOps().length, 0)
   })
