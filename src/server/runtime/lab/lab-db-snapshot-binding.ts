@@ -147,7 +147,7 @@ export function bindLabDbSnapshotPort(args: LabDbSnapshotBindingArgs): DbSnapsho
       if (holding.length === 0)
         return refused(resolved.skipped.length > 0 ? unverifiedReason : 'lab_db_tables_unmatched')
       if (holding.length > 1) return refused('lab_db_ambiguous')
-      return captureDbRowSnapshot(holding[0]!.plant, targets, ownership, signal)
+      return captureDbRowSnapshot(holding[0]!.plant, targets, ownership, signal, holding[0]!.graph)
     },
     locate: async (canaries, ownership, signal): Promise<readonly CanaryLocation[]> => {
       // Every refusal here fails closed with its cause named (`detail`), never an erased exception.

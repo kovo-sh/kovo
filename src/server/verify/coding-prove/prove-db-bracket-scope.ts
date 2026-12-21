@@ -229,9 +229,17 @@ export function filterCanariesInResponse(
  * Which rounds locate their canaries: `every_round`, or `when_disclosed_by` a recorded exchange (a replayed read): no
  * round canary in its response locates nothing (no DB read), else every round canary is located as `every_round` (the
  * live scope and the probe's addressing judge always see every located row, never only the disclosed ones).
+ *   - `fresh_only` (a write bracket): only the round's freshly HTTP-created canaries are located. Every planted row
+ *     already rides the live scope by its sealed `(table, pk)` (`plantedTargetsOf`) and is read live in every capture
+ *     (a deleted row reads `absent`), so a planted locate adds no target; no fresh canary reads nothing DB-wide;
+ *   - `when_addressed` (a read bracket's pre-window): with no fresh canary, the only rows a locate can name are the
+ *     planted canaries' sealed rows, so when `addresses` names none of their keys no bracket target can exist and
+ *     nothing is read; otherwise every round canary is located as `every_round` (DB-wide uniqueness still checked).
  */
 export type CanaryLocateGate =
   | { readonly kind: 'every_round' }
+  | { readonly kind: 'fresh_only' }
+  | { readonly kind: 'when_addressed'; readonly addresses: (pk: string) => boolean }
   | {
       readonly kind: 'when_disclosed_by'
       readonly probe: Pick<RecordedProveExchange, 'responseBody' | 'responseHeaders'>
@@ -245,13 +253,21 @@ export async function locatedTargetsOf(
   gate: CanaryLocateGate,
 ): Promise<LocatedTarget[]> {
   const port = boundSnapshotPort(core)
-  const canaries = roundCanariesOf(core, state)
+  const round = roundCanariesOf(core, state)
+  const canaries = gate.kind === 'fresh_only' ? round.filter(c => c.planted === null) : round
   if (port === null || canaries.length === 0) return []
   if (
     gate.kind === 'when_disclosed_by' &&
     filterCanariesInResponse(canaries, gate.probe).size === 0
   ) {
     core.onCounter?.('coding_prove.db_canary_locate.undisclosed')
+    return []
+  }
+  if (
+    gate.kind === 'when_addressed' &&
+    canaries.every(c => c.planted !== null && !gate.addresses(c.planted.pk))
+  ) {
+    core.onCounter?.('coding_prove.db_canary_locate.unaddressed')
     return []
   }
   const ownership: DbSnapshotOwnershipContext = { personas: roundLabPersonasOf(core) }

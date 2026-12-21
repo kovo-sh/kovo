@@ -29,7 +29,7 @@ import { assertNever } from '../../../shared/run-status.ts'
 import type { DbPlant, DbRowRef, DbSchemaGraph } from './db-plant.ts'
 import { singlePkOf } from './db-plant-reads.ts'
 import type { LabPlantPersona } from './lab-db-plant-startup.ts'
-import { classifyRowWithFrontier } from './lab-db-row-frontier.ts'
+import { classifyLocated, type Located } from './lab-db-row-frontier-batch.ts'
 import {
   anchoredCustodyOf,
   fkEdgesOf,
@@ -44,7 +44,6 @@ import {
   type LiveOwnershipResolution,
   type RequestPick,
 } from './lab-db-row-ownership.ts'
-import { rowKey } from './lab-db-seed-adoption-fk-walk.ts'
 import { lookupMultiColumnKeyRows, markerColumns } from './lab-db-seed-adoption-keyed.ts'
 
 /** One keyed row the host snapshots, with the host persona its sealed custody names as owner (`null`: none / several). */
@@ -139,12 +138,6 @@ function catalogDigestOf(graph: DbSchemaGraph, tables: readonly string[]): strin
   return sha256(JSON.stringify(slice))
 }
 
-interface Located {
-  readonly target: DbRowTarget
-  readonly columns: readonly [string, ...string[]]
-  readonly values: readonly (string | null)[] | null
-}
-
 type Read =
   | { readonly kind: 'located'; readonly rows: readonly Located[] }
   | { readonly kind: 'failed'; readonly capture: DbRowRead }
@@ -193,52 +186,6 @@ async function readTargets(
   return { kind: 'located', rows: located }
 }
 
-/** Each present located row's live custody, the union of their grant frontiers, and each owned row's proof. */
-type Classified =
-  | {
-      readonly kind: 'classified'
-      readonly custody: readonly (RowOwnerCustody | null)[]
-      readonly links: readonly DbRowObservation[]
-      readonly ownerProofs: ReadonlyMap<string, LiveOwnershipProof>
-    }
-  | { readonly kind: 'truncated'; readonly cause: 'row_ceiling' | 'cell_ceiling' }
-
-/**
- * One frontier row two targets' walks both read: a live-attested `owned` custody (`classifyFrontierSiblings`) is never
- * erased by another target's unclassified copy; two walks naming different owners leave it unproven (fail closed).
- */
-function mergedLink(prior: DbRowObservation | undefined, next: DbRowObservation): DbRowObservation {
-  if (prior === undefined || prior.owner.kind !== 'owned') return next
-  if (next.owner.kind !== 'owned') return prior
-  const same =
-    prior.owner.principal === next.owner.principal && prior.owner.tenant === next.owner.tenant
-  return same ? next : { ...next, owner: { kind: 'owner_fk_unproven', reason: 'U6' } }
-}
-
-async function classifyLocated(
-  plant: DbPlant,
-  located: readonly Located[],
-  resolution: LiveOwnershipResolution,
-  signal: AbortSignal,
-): Promise<Classified> {
-  const custody: (RowOwnerCustody | null)[] = located.map(() => null)
-  const links = new Map<string, DbRowObservation>()
-  const ownerProofs = new Map<string, LiveOwnershipProof>()
-  for (const [at, l] of located.entries()) {
-    if (l.values === null) continue
-    const c = await classifyRowWithFrontier(plant, l.target, resolution, signal)
-    if (c.kind === 'truncated') return c
-    custody[at] = c.custody.owner
-    if (c.custody.kind === 'owned') ownerProofs.set(rowKey(l.target), c.custody.proof)
-    for (const r of c.links) links.set(rowKey(r), mergedLink(links.get(rowKey(r)), r))
-  }
-  // A frontier row is never also a bracket row (the kernel refuses one row read twice).
-  for (const l of located) links.delete(rowKey(l.target))
-  if (links.size > DB_ROW_SNAPSHOT_MAX_ROWS) return { kind: 'truncated', cause: 'row_ceiling' }
-  const sorted = [...links.values()].sort((a, b) => byText(a.table, b.table) || byText(a.pk, b.pk))
-  return { kind: 'classified', custody, links: sorted, ownerProofs }
-}
-
 /** The sorted, catalog-typed row observations of the located targets. */
 function observationsOf(
   graph: DbSchemaGraph,
@@ -263,7 +210,8 @@ function distinctTargets(targets: readonly DbRowTarget[]): DbRowTarget[] {
 }
 
 /**
- * Capture one keyed snapshot of `targets` (module doc). Never throws for a read or walk error (a `refused` capture
+ * Capture one keyed snapshot of `targets` (module doc) under `knownGraph` (the catalog the binding introspected once
+ * for this plant: never re-introspected per capture). Never throws for a read or walk error (a `refused` capture
  * naming it); an aborted read is `truncated` (`read_aborted`).
  */
 export async function captureDbRowSnapshot(
@@ -271,6 +219,7 @@ export async function captureDbRowSnapshot(
   targets: readonly DbRowTarget[],
   ownershipContext: DbSnapshotOwnershipContext,
   signal: AbortSignal,
+  knownGraph: DbSchemaGraph,
 ): Promise<DbSnapshotReadOutcome> {
   const keyed = distinctTargets(targets)
   const tables = [...new Set(keyed.map(t => t.table))].sort(byText)
@@ -293,7 +242,7 @@ export async function captureDbRowSnapshot(
     return outcome('', { kind: 'truncated', cause: 'row_ceiling' })
   let resolution: LiveOwnershipResolution
   try {
-    resolution = await resolveLiveRowOwnership(plant, ownershipContext.personas, signal)
+    resolution = await resolveLiveRowOwnership(plant, ownershipContext.personas, signal, knownGraph)
   } catch (err) {
     if (signal.aborted) return outcome('', { kind: 'truncated', cause: 'read_aborted' })
     return outcome('', { kind: 'refused', reason: `ownership_unresolved: ${errText(err)}` })
