@@ -112,7 +112,9 @@ export function queryRbacPremiseOnHost(
 
 /**
  * The run's live denial ledger minus every witness naming (as owner or member) a principal with an open grant epoch on
- * the witness's origin (pending restore or quarantined): a pre-grant denial of an unrestored grantee is stale.
+ * the witness's origin (pending restore or quarantined): a pre-grant denial of an unrestored grantee is stale. The
+ * epoch filter applies to credit witnesses only: the soft-200 veto transcript (`sameOriginExchanges`) is forwarded
+ * verbatim and unfiltered (a dropped hop could be the template's refuting receipt).
  */
 export function epochFilteredRoleWitnesses(core: ProveHostCore): ProveRoleWitnessPort {
   const port = core.roleWitnesses
@@ -121,6 +123,7 @@ export function epochFilteredRoleWitnesses(core: ProveHostCore): ProveRoleWitnes
     kind: 'bound',
     aliveProbeTarget: port.aliveProbeTarget,
     dispatchOrderOf: port.dispatchOrderOf,
+    sameOriginExchanges: port.sameOriginExchanges,
     witnesses: filter => {
       const all = port.witnesses(filter)
       const open = new Map<string, ReadonlySet<string>>()

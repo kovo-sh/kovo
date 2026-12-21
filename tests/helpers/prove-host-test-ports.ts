@@ -25,6 +25,7 @@ import {
   type ProveRoleWitnessPort,
   type ProveRoleWitnesses,
   type ProveSessionEndingRoundPort,
+  type SameOriginTranscript,
 } from '../../src/server/verify/coding-prove/prove-host-ports.ts'
 import { NO_REDEEMED_TOKEN_BROKER } from '../../src/server/verify/coding-prove/prove-redeemed-token-custody.ts'
 import type {
@@ -119,7 +120,8 @@ export function proveHostTestPorts(
 /**
  * The ONE canonical test factory for a `bound` role-witness port over a fake witness source (a test with a real
  * `LiveRoleDenialLedger` binds it through the production `createRoleWitnessPort`). `aliveProbeTarget` defaults to no
- * observed alive probe target; `dispatchOrderOf` to {@link sequentialTestDispatchOrder}.
+ * observed alive probe target; `dispatchOrderOf` to {@link sequentialTestDispatchOrder}; `sameOriginExchanges` to a
+ * `truncated` transcript (a fake witness source records no veto transcript: no soft-200 witness ever verifies).
  */
 export function boundRoleWitnessTestPort(
   witnesses: ProveRoleWitnesses,
@@ -127,8 +129,9 @@ export function boundRoleWitnessTestPort(
   dispatchOrderOf: (
     exchange: RecordedRequestExchange,
   ) => WitnessDispatchOrder | null = sequentialTestDispatchOrder(),
+  sameOriginExchanges: (origin: string) => SameOriginTranscript = () => ({ kind: 'truncated' }),
 ): ProveRoleWitnessPort {
-  return { kind: 'bound', witnesses, aliveProbeTarget, dispatchOrderOf }
+  return { kind: 'bound', witnesses, aliveProbeTarget, dispatchOrderOf, sameOriginExchanges }
 }
 
 /**

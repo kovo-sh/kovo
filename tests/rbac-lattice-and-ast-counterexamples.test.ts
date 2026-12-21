@@ -28,6 +28,7 @@ const witness = (owner: string, member: string, path: string): PersonaDenialWitn
 describe('subtractive declared-rank persona lattice', () => {
   it('equal declared member vs member behind a feature-flag 200/403 never promotes', () => {
     const port = createPersonaRankPort({
+      verifiedSoftWitnesses: [],
       roleOf: () => 'member',
       witnesses: [witness('flagged', 'plain', '/api/beta/export')],
     })
@@ -38,14 +39,16 @@ describe('subtractive declared-rank persona lattice', () => {
   it('a declared order never promotes without behavioral evidence, and a lower rank never inverts it', () => {
     const roles: Record<string, string> = { boss: 'owner', staffer: 'member' }
     const roleOf = (p: string) => roles[p] ?? null
-    const bare = createPersonaRankPort({ roleOf, witnesses: [] })
+    const bare = createPersonaRankPort({ roleOf, witnesses: [], verifiedSoftWitnesses: [] })
     assert.equal(bare.outranks('boss', 'staffer', 'tenant-a'), false)
     const inverted = createPersonaRankPort({
+      verifiedSoftWitnesses: [],
       roleOf,
       witnesses: [witness('staffer', 'boss', '/api/a')],
     })
     assert.equal(inverted.outranks('staffer', 'boss', 'tenant-a'), false, 'declared veto')
     const witnessed = createPersonaRankPort({
+      verifiedSoftWitnesses: [],
       roleOf,
       witnesses: [witness('boss', 'staffer', '/api/a')],
     })
@@ -61,6 +64,7 @@ describe('subtractive declared-rank persona lattice', () => {
     const roleOf = (p: string) => roles[p] ?? null
     assert.equal(rankRole('clinical_reviewer'), -1, 'undeclared roles stay opaque')
     const bidirectional = createPersonaRankPort({
+      verifiedSoftWitnesses: [],
       roleOf,
       witnesses: [witness('rev', 'bill', '/api/charts'), witness('bill', 'rev', '/api/invoices')],
     })
@@ -68,6 +72,7 @@ describe('subtractive declared-rank persona lattice', () => {
     assert.equal(bidirectional.outranks('bill', 'rev', 'tenant-a'), false)
     // `bill` holds an exclusive capability over `intern` that was never probed against `rev`.
     const unprobed = createPersonaRankPort({
+      verifiedSoftWitnesses: [],
       roleOf,
       witnesses: [
         witness('rev', 'bill', '/api/charts'),
@@ -76,6 +81,7 @@ describe('subtractive declared-rank persona lattice', () => {
     })
     assert.equal(unprobed.outranks('rev', 'bill', 'tenant-a'), false)
     const covered = createPersonaRankPort({
+      verifiedSoftWitnesses: [],
       roleOf,
       witnesses: [
         witness('rev', 'bill', '/api/charts'),

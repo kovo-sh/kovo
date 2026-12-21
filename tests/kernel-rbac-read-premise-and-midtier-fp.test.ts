@@ -52,6 +52,7 @@ describe('persona-rank: functional mid-tier comparability', () => {
 
   it('a clean asymmetric manager-over-editor witness orders the distinct mid-tier pair', () => {
     const port = createPersonaRankPort({
+      verifiedSoftWitnesses: [],
       roleOf: roles,
       witnesses: [rankWitness('mgr', 'ed', '/api/billing')],
     })
@@ -61,6 +62,7 @@ describe('persona-rank: functional mid-tier comparability', () => {
 
   it('FP pin: feature-flagged member vs member never orders (same-name ladder veto)', () => {
     const port = createPersonaRankPort({
+      verifiedSoftWitnesses: [],
       roleOf: roles,
       witnesses: [rankWitness('m1', 'm2', '/api/beta/reports')],
     })
@@ -69,6 +71,7 @@ describe('persona-rank: functional mid-tier comparability', () => {
 
   it('same-name editor vs editor never orders either', () => {
     const port = createPersonaRankPort({
+      verifiedSoftWitnesses: [],
       roleOf: roles,
       witnesses: [rankWitness('ed2', 'ed', '/api/beta/drafts')],
     })
@@ -77,6 +80,7 @@ describe('persona-rank: functional mid-tier comparability', () => {
 
   it('FP pin: horizontal editor / manager with a reverse allow vetoes both directions (Rule 2)', () => {
     const port = createPersonaRankPort({
+      verifiedSoftWitnesses: [],
       roleOf: roles,
       witnesses: [
         rankWitness('mgr', 'ed', '/api/billing'),
@@ -89,6 +93,7 @@ describe('persona-rank: functional mid-tier comparability', () => {
 
   it('an unprobed exclusive allow of the editor keeps the manager from covering it (Rule 4)', () => {
     const port = createPersonaRankPort({
+      verifiedSoftWitnesses: [],
       roleOf: rankOf({ mgr: 'manager', ed: 'editor', v: 'viewer' }),
       witnesses: [rankWitness('mgr', 'ed', '/api/billing'), rankWitness('ed', 'v', '/api/drafts')],
     })
@@ -97,6 +102,7 @@ describe('persona-rank: functional mid-tier comparability', () => {
 
   it('the declared ladder still orders across tiers (admin over editor, never editor over admin)', () => {
     const port = createPersonaRankPort({
+      verifiedSoftWitnesses: [],
       roleOf: rankOf({ adm: 'admin', ed: 'editor' }),
       witnesses: [rankWitness('adm', 'ed', '/api/settings'), rankWitness('ed', 'adm', '/api/x')],
     })

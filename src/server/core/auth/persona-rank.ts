@@ -60,6 +60,16 @@ export interface PersonaDenialWitness {
 export const isDenialWitness = (w: Pick<PersonaDenialWitness, 'softCorroboration'>): boolean =>
   w.softCorroboration === undefined
 
+/**
+ * DJ-SDR S2: a soft-200 pair the host PROVED (`assessSoftDenial` over the complete same-origin transcript, the member's
+ * persona the only non-veto principal and the owner's the only replay one): it orders exactly like a hard denial.
+ * `softVerified` names the differential's template skeleton and every corroborating exchange id.
+ */
+export interface VerifiedSoftWitness extends PersonaDenialWitness {
+  readonly softCorroboration?: undefined
+  readonly softVerified: { readonly skeleton: string; readonly corroboratingIds: readonly string[] }
+}
+
 /** A member side that was only redirected (3xx, no 401 / 403 / typed denial): a soft, context-dependent witness. */
 const isRedirectOnly = (w: PersonaDenialWitness): boolean => {
   const s = w.memberExchange.status
@@ -88,11 +98,14 @@ const norm = (s: string | null | undefined): string => (s ?? '').trim().toLowerC
  *   4. an undeclared side (never vetoes nor promotes by name): every operation B was witnessed exclusively allowed on,
  *      A was witnessed allowed on too (an unprobed horizontal capability of B never lets A dominate it).
  * Only REAL denial witnesses order: an unproven `softCorroboration` pair (no denial observed, recorded in both
- * orientations) is ignored entirely, so it can never cancel a real asymmetric denial pair via the (2) veto.
+ * orientations) is ignored entirely, so it can never cancel a real asymmetric denial pair via the (2) veto. A host
+ * VERIFIED soft-200 pair (`verifiedSoftWitnesses`) is a real denial: it joins Rules 1-4 exactly like a hard witness
+ * (it establishes, vetoes in reverse, is vetoed by a declared inversion, and counts toward coverage).
  */
 export function createPersonaRankPort(input: {
   readonly roleOf: (persona: string) => string | null
   readonly witnesses: readonly PersonaDenialWitness[]
+  readonly verifiedSoftWitnesses: readonly VerifiedSoftWitness[]
 }): PersonaRankPort {
   const pairKey = (tenant: string | null, a: string, b: string): string =>
     JSON.stringify([norm(tenant), norm(a), norm(b)])
@@ -105,8 +118,7 @@ export function createPersonaRankPort(input: {
     forbidden = new Set<string>()
   /** Operations a persona was witnessed allowed on (as the 2xx side), keyed by tenant + persona. */
   const allowedOps = new Map<string, Set<string>>()
-  for (const w of input.witnesses) {
-    if (!isDenialWitness(w)) continue
+  for (const w of [...input.witnesses.filter(isDenialWitness), ...input.verifiedSoftWitnesses]) {
     const owner = w.ownerExchange.persona,
       member = w.memberExchange.persona
     if (!owner || !member) continue

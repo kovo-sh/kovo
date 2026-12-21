@@ -353,6 +353,7 @@ const ledger = (all: readonly LiveDynamicDenialWitness[]): ProveRoleWitnessPort 
   witnesses: () => all,
   aliveProbeTarget: () => '/api/me',
   dispatchOrderOf: () => null,
+  sameOriginExchanges: () => ({ kind: 'truncated' }),
 })
 
 async function planned(all: readonly LiveDynamicDenialWitness[]): Promise<readonly DenialReplay[]> {

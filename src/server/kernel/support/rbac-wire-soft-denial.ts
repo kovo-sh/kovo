@@ -15,7 +15,12 @@
  *      validation, login-shell and request-reflected templates);
  *  (d) the same principal still gets a substantive 2xx with a different skeleton after its last template receipt
  *      (the session is alive, so an expired-session shell never qualifies).
- * The host ledger / resolver and the kernel premise validators call this same function.
+ * The host ledger / resolver, the kernel premise validators and the role-order sealer call this same core.
+ *
+ * DJ-SDR S2: a caller may split the rank predicate in two (`SoftDenialRole`): `veto` (whose 2xx carrying the template
+ * refutes it, condition (c)) and `replay` (whose exact-input 2xx may corroborate it, condition (a)), so a persona order
+ * never has to be known before it is proven. A `credit: false` sample (a hop after the role-order probe, a Phase-0
+ * backfill the round never sequenced) still vetoes but never corroborates.
  */
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import {
@@ -37,12 +42,18 @@ import {
 } from '../support/response-skeleton.ts'
 import { canonicalBodyText } from '../fact-graph/oracle-fact-adapter.ts'
 
-/** One recorded exchange as the differential sees it; the caller decides principal identity and rank. */
-export interface SoftDenialSample {
+/**
+ * The split differential role of one sample (DJ-SDR S2): `veto` = its 2xx carrying the template refutes it (c);
+ * `replay` = its exact-input substantive 2xx may stand as the owner replay (a); `credit` = it may corroborate at all.
+ */
+export interface SoftDenialRole {
+  readonly veto: boolean
+  readonly replay: boolean
+  readonly credit: boolean
+}
+interface SoftDenialSampleBase {
   /** Credential identity; `''` = anonymous / credential-free. */
   readonly principal: string
-  /** Strictly outranks the candidate's principal in the candidate's tenant. */
-  readonly outranks: boolean
   /** 2xx with no redirect header. */
   readonly ok2xx: boolean
   /** Decoded semantic success carrying substantive data. */
@@ -50,6 +61,14 @@ export interface SoftDenialSample {
   /** The recorded exchange (`seq` = recorded order). Its order and bodies are read only through a sealed view. */
   readonly exchange: OutcomeOracleSealExchange
 }
+/**
+ * One recorded exchange as the differential sees it; the caller decides principal identity and rank: either one
+ * `outranks` flag (strictly outranks the candidate's principal in its tenant: vetoes AND may replay) or a split
+ * {@link SoftDenialRole}.
+ */
+export type SoftDenialSample =
+  | (SoftDenialSampleBase & { readonly outranks: boolean })
+  | (SoftDenialSampleBase & { readonly role: SoftDenialRole })
 export type SoftDenialUnprovenCode =
   | 'soft_denial_candidate_ineligible'
   | 'soft_denial_skeleton_undecodable'
@@ -60,6 +79,8 @@ export type SoftDenialUnprovenCode =
   | 'soft_denial_owner_structure_shared'
   | 'soft_denial_shares_owner_content'
   | 'soft_denial_session_unproven'
+  | 'soft_denial_corroboration_post_probe'
+  | 'soft_denial_replay_unbound'
 export type SoftDenialVerdict =
   | {
       readonly ok: true
@@ -82,7 +103,7 @@ const OPERATION: readonly EvidenceBindingDimension[] = ['operation']
 interface ViewSample {
   readonly id: string
   readonly principal: string
-  readonly outranks: boolean
+  readonly role: SoftDenialRole
   readonly ok2xx: boolean
   readonly substantive: boolean
   readonly method: string
@@ -102,6 +123,19 @@ interface Sealed {
   /** Exact-input identity (`null` = unseen request: never an exact replay). */
   readonly input: string | null
 }
+/**
+ * Credit bounds of one judgement: `legacy` (every sample may credit; a missing non-candidate replay is just a lost
+ * pair) or `bound` (DJ-SDR S2: the candidate's owner replay is exactly `replayId`, and a pair lost to a non-credit
+ * sample names `soft_denial_corroboration_post_probe`).
+ */
+type CreditBounds = { readonly kind: 'legacy' } | { readonly kind: 'bound'; readonly replayId: string }
+const LEGACY: CreditBounds = Object.freeze({ kind: 'legacy' })
+const singleFlagRole = (outranks: boolean): SoftDenialRole => ({
+  veto: outranks,
+  replay: outranks,
+  credit: true,
+})
+
 /** A decoded sample: its whole-wire response beside the sample it came from. */
 interface Decoded {
   readonly e: Sealed
@@ -157,6 +191,7 @@ function assessViewSoftDenial(
   candidateId: string,
   samples: readonly ViewSample[],
   view: EvidenceView | null,
+  bounds: CreditBounds,
 ): SoftDenialVerdict {
   if (view === null) return unproven('soft_denial_candidate_ineligible')
   const all = samples.map((s): Sealed => {
@@ -177,10 +212,11 @@ function assessViewSoftDenial(
     return isMiss(m) && m.fact.kind === 'contradicted' && m.fact.suffix === 'operation_unbound'
   }
   const candE = all.find(e => e.s.id === candidateId)
-  if (!candE || !candE.s.principal || candE.s.outranks || !candE.s.ok2xx)
+  if (!candE || !candE.s.principal || candE.s.role.replay || !candE.s.ok2xx)
     return unproven('soft_denial_candidate_ineligible')
   const cand = decodedOf(candE)[0]
   if (!cand) return unproven('soft_denial_skeleton_undecodable')
+  if (!candE.s.role.credit) return unproven('soft_denial_corroboration_post_probe')
   const tpl = cand.seen.res.skeleton
   const isTemplate = (d: Decoded): boolean => d.e.s.ok2xx && d.seen.res.skeleton === tpl
   const decodedAll = all.flatMap(decodedOf)
@@ -188,32 +224,55 @@ function assessViewSoftDenial(
   // anonymous 2xx body may carry it, so it vetoes too (never credits).
   for (const e of all) {
     if (!(e.s.ok2xx && (e.unseen || decodedOf(e).some(isTemplate)))) continue
-    if (e.s.outranks) return unproven('soft_denial_template_seen_by_owner')
+    if (e.s.role.veto) return unproven('soft_denial_template_seen_by_owner')
     if (!e.s.principal) return unproven('soft_denial_template_seen_anonymously')
   }
-  const lows: Decoded[] = [
-    cand,
-    ...decodedAll.filter(
-      d => d.e !== candE && d.e.s.principal === candE.s.principal && isTemplate(d),
-    ),
-  ]
-  // (a) + (d) One owner exact-input replay per operation-distinct lower template receipt.
-  const pairs: { readonly low: Decoded; readonly owner: Decoded }[] = []
-  for (const low of lows) {
-    if (pairs.some(p => !operationDistinct(p.low, low))) continue
-    const owner = decodedAll.find(
+  const sameLow = (d: Decoded): boolean =>
+    d.e !== candE && d.e.s.principal === candE.s.principal && isTemplate(d)
+  const lows: Decoded[] = [cand, ...decodedAll.filter(d => sameLow(d) && d.e.s.role.credit)]
+  const ownerOf = (low: Decoded, credit: boolean): Decoded | undefined =>
+    decodedAll.find(
       o =>
-        o.e.s.outranks &&
+        o.e.s.role.replay &&
+        o.e.s.role.credit === credit &&
         o.e.s.principal !== '' &&
         o.e.s.principal !== candE.s.principal &&
         o.e.s.ok2xx &&
         o.e.s.substantive &&
-        replays(low, o),
+        replays(low, o) &&
+        (bounds.kind === 'legacy' || low !== cand || o.e.s.id === bounds.replayId),
     )
+  if (bounds.kind === 'bound') {
+    const bound = decodedAll.find(d => d.e.s.id === bounds.replayId)
+    const replayed =
+      bound !== undefined &&
+      bound.e.s.role.replay &&
+      bound.e.s.ok2xx &&
+      bound.e.s.substantive &&
+      replays(cand, bound)
+    if (!replayed)
+      return unproven('soft_denial_replay_unbound')
+    if (!bound.e.s.role.credit) return unproven('soft_denial_corroboration_post_probe')
+  }
+  // (a) + (d) One owner exact-input replay per operation-distinct lower template receipt.
+  const pairs: { readonly low: Decoded; readonly owner: Decoded }[] = []
+  for (const low of lows) {
+    if (pairs.some(p => !operationDistinct(p.low, low))) continue
+    const owner = ownerOf(low, true)
     if (owner) pairs.push({ low, owner })
     else if (low === cand) return unproven('soft_denial_owner_replay_missing')
   }
-  if (pairs.length < 2) return unproven('soft_denial_single_operation')
+  if (pairs.length < 2) {
+    if (bounds.kind === 'legacy') return unproven('soft_denial_single_operation')
+    // Bound: a second operation the bounds withheld (a receipt or its replay past the cutoff) or one no replay persona
+    // replayed is named, never read as a single operation.
+    const others = decodedAll.filter(d => sameLow(d) && pairs.every(p => operationDistinct(p.low, d)))
+    if (others.some(d => !d.e.s.role.credit || ownerOf(d, false) !== undefined))
+      return unproven('soft_denial_corroboration_post_probe')
+    return unproven(
+      others.length > 0 ? 'soft_denial_owner_replay_missing' : 'soft_denial_single_operation',
+    )
+  }
   // A lower structure equal to (collections collapsed) or contained in the owner's is never a refusal template.
   if (
     pairs.some(
@@ -226,20 +285,29 @@ function assessViewSoftDenial(
   // (b) No owner content atom (owner chrome removed) reaches any lower template receipt.
   const ownerAtoms = pairs.map(p => p.owner.seen.res.atoms)
   const chrome = (a: string): boolean => ownerAtoms.every(set => set.has(a))
-  for (const low of lows)
+  // Every receipt of the template counts here, a non-credit one included (it only ever refutes).
+  for (const low of [cand, ...decodedAll.filter(sameLow)])
     for (const a of low.seen.res.atoms)
       if (!chrome(a) && ownerAtoms.some(set => set.has(a)))
         return unproven('soft_denial_shares_owner_content')
   // (d) Session liveness: a substantive 2xx of the same principal off the template, host-ordered after every receipt.
-  const alive = decodedAll.find(
-    d =>
-      d.e.s.principal === candE.s.principal &&
-      d.e.s.ok2xx &&
-      d.e.s.substantive &&
-      !isTemplate(d) &&
-      lows.every(l => view.order(d.seen.ref, l.seen.ref) === 'after'),
-  )
-  if (!alive) return unproven('soft_denial_session_unproven')
+  const aliveOf = (credit: boolean): Decoded | undefined =>
+    decodedAll.find(
+      d =>
+        d.e.s.role.credit === credit &&
+        d.e.s.principal === candE.s.principal &&
+        d.e.s.ok2xx &&
+        d.e.s.substantive &&
+        !isTemplate(d) &&
+        lows.every(l => view.order(d.seen.ref, l.seen.ref) === 'after'),
+    )
+  const alive = aliveOf(true)
+  if (!alive)
+    return unproven(
+      bounds.kind === 'bound' && aliveOf(false) !== undefined
+        ? 'soft_denial_corroboration_post_probe'
+        : 'soft_denial_session_unproven',
+    )
   return {
     ok: true,
     skeleton: tpl,
@@ -263,13 +331,14 @@ export function assessSoftDenial(
     samples.map(s => ({
       id: s.exchange.exchangeId,
       principal: s.principal,
-      outranks: s.outranks,
+      role: 'role' in s ? s.role : singleFlagRole(s.outranks),
       ok2xx: s.ok2xx,
       substantive: s.substantive,
       method: s.exchange.method,
       pathAndQuery: s.exchange.pathAndQuery,
     })),
     view,
+    LEGACY,
   )
 }
 
@@ -311,14 +380,70 @@ export function assessFactSoftDenial(
   outranks: (f: FactExchange) => boolean,
 ): SoftDenialVerdict {
   const facts = exchanges.filter(f => f.origin === denied.origin)
-  const samples = facts.map((f): ViewSample => ({
+  const samples = facts.map(
+    (f): ViewSample => factSample(f, principalOf, singleFlagRole(!f.isAnonymous && outranks(f))),
+  )
+  return assessViewSoftDenial(denied.exchangeId, samples, sealFacts(facts), LEGACY)
+}
+
+function factSample(
+  f: FactExchange,
+  principalOf: (f: FactExchange) => string,
+  role: SoftDenialRole,
+): ViewSample {
+  return {
     id: f.exchangeId,
     principal: f.isAnonymous ? '' : principalOf(f),
-    outranks: !f.isAnonymous && outranks(f),
+    role,
     ok2xx: isHttp2xx(f.status) && !hasRedirectHeader(f),
     substantive: isSubstantiveSuccess(f),
     method: f.method,
     pathAndQuery: f.pathAndQuery,
-  }))
-  return assessViewSoftDenial(denied.exchangeId, samples, sealFacts(facts))
+  }
+}
+
+/** The caller's own sealed view, its credit cutoff and split persona-only predicates (DJ-SDR S2). */
+export interface SealedSoftDenialInput {
+  /** The caller's sealed view (never re-sealed here: one clock axis for the verdict and its caller). */
+  readonly view: EvidenceView
+  /** Every credit arm must sit strictly before it (`null`: unbounded); the cutoff itself never credits. */
+  readonly cutoff: AttestedExchangeRef | null
+  readonly principalOf: (f: FactExchange) => string
+  /** A credentialed sender whose 2xx carrying the template refutes it (anonymous senders always veto). */
+  readonly vetoPrincipal: (f: FactExchange) => boolean
+  /** A credentialed sender whose exact-input substantive 2xx may corroborate (never by a declared rank). */
+  readonly replayPrincipal: (f: FactExchange) => boolean
+}
+
+/**
+ * DJ-SDR S2: the soft-denial differential of `denied` read through the caller's own sealed `input.view` (never a fresh
+ * `legacy_host_window` seal), with `replay` its one bound owner replay: every corroborating receipt, owner replay and
+ * the liveness read sit strictly before `input.cutoff`, the veto scan (c) covers the whole same-origin transcript, and
+ * veto / replay are separate persona-only predicates (a role name never enters).
+ */
+export function assessSealedViewSoftDenial(
+  denied: FactExchange,
+  replay: FactExchange,
+  exchanges: readonly FactExchange[],
+  input: SealedSoftDenialInput,
+): SoftDenialVerdict {
+  const { view, cutoff } = input
+  const credit = (f: FactExchange): boolean => {
+    if (cutoff === null) return true
+    const r = view.ref(f.exchangeId)
+    return !('kind' in r) && view.order(r, cutoff) === 'before'
+  }
+  const samples = exchanges
+    .filter(f => f.origin === denied.origin)
+    .map(f =>
+      factSample(f, input.principalOf, {
+        veto: !f.isAnonymous && input.vetoPrincipal(f),
+        replay: !f.isAnonymous && input.replayPrincipal(f),
+        credit: credit(f),
+      }),
+    )
+  return assessViewSoftDenial(denied.exchangeId, samples, view, {
+    kind: 'bound',
+    replayId: replay.exchangeId,
+  })
 }

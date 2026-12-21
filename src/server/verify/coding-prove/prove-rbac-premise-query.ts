@@ -12,7 +12,7 @@
  * `resolve` binds to a verified route guard (`guardAnchors.list()`): equally zero-send, read-only and kernel-free.
  */
 import { createPersonaRankPort, isDenialWitness } from '../../core/auth/persona-rank.ts'
-import type { PersonaRankPort } from '../../core/auth/persona-rank.ts'
+import type { PersonaRankPort, VerifiedSoftWitness } from '../../core/auth/persona-rank.ts'
 import type {
   RbacPremiseOperationQuery,
   RbacPremiseQuery,
@@ -22,7 +22,12 @@ import type {
 import { assertNever } from '../../run-status.ts'
 import type { LiveDynamicDenialWitness } from '../inline/live-dynamic-role-premises.ts'
 import { isRoleDenialWitness } from '../inline/live-dynamic-role-premises-helpers.ts'
-import type { ProveRoleWitnessPort, ProveRoleWitnesses } from './prove-host-ports.ts'
+import { personaSoftDenial } from '../inline/live-dynamic-soft-denial-proof.ts'
+import type {
+  ProveRoleWitnessPort,
+  ProveRoleWitnesses,
+  SameOriginTranscript,
+} from './prove-host-ports.ts'
 import { resolveProbeLivePremise } from './prove-rbac-cutover-wiring.ts'
 import { adviseNamedAnchor, autoResolvedGuardPremise } from './prove-rbac-premise-source.ts'
 import type { ProveRbacSettlementDeps } from './prove-rbac-settlement.ts'
@@ -66,16 +71,47 @@ export function ledgerWitnessesOf(
 
 /**
  * The settlement's persona privilege order: declared roles + the live ledger's ROLE plane (declared roles alone without
- * one). A `visibility_not_found` witness (ownership 404) never orders personas nor vetoes a real dominance pair.
+ * one). A `visibility_not_found` witness (ownership 404) never orders personas nor vetoes a real dominance pair. A
+ * soft-200 ledger pair orders only once {@link verifiedSoftWitnesses} proves it; unproven it stays quarantined.
  */
 export function settlementPersonaOrder(
   deps: Pick<RbacPremiseQueryDeps, 'roleWitnesses' | 'personaInfoOf'>,
 ): PersonaRankPort {
+  const witnesses = (ledgerWitnessesOf(deps.roleWitnesses, undefined)?.list ?? []).filter(
+    isRoleDenialWitness,
+  )
   return createPersonaRankPort({
-    witnesses: (ledgerWitnessesOf(deps.roleWitnesses, undefined)?.list ?? []).filter(
-      isRoleDenialWitness,
-    ),
+    witnesses,
+    verifiedSoftWitnesses: verifiedSoftWitnesses(deps.roleWitnesses, witnesses),
     roleOf: p => deps.personaInfoOf(p).role,
+  })
+}
+
+/**
+ * DJ-SDR S2: every ledger soft-200 candidate the host proves over its origin's complete same-origin transcript
+ * (`personaSoftDenial`, rank-free split predicates; both orientations, as the ledger emits each). Any candidate origin
+ * whose transcript is `truncated` proves none at all (the persona order is run-wide, so one unverifiable reverse pair
+ * could have vetoed any forward one: fail closed). Count and `pairs()` stay untouched: only the rank port reads these.
+ */
+function verifiedSoftWitnesses(
+  port: ProveRoleWitnessPort,
+  witnesses: readonly LiveDynamicDenialWitness[],
+): readonly VerifiedSoftWitness[] {
+  if (port.kind !== 'bound') return []
+  const soft = witnesses.filter(w => !isDenialWitness(w))
+  const transcripts = new Map<string, Extract<SameOriginTranscript, { kind: 'complete' }>>()
+  for (const w of soft) {
+    if (transcripts.has(w.origin)) continue
+    const t = port.sameOriginExchanges(w.origin)
+    if (t.kind === 'truncated') return []
+    transcripts.set(w.origin, t)
+  }
+  return soft.flatMap((w): VerifiedSoftWitness[] => {
+    const t = transcripts.get(w.origin)
+    const v = t ? personaSoftDenial(w, t.exchanges, t.backfilled) : null
+    if (!v?.ok) return []
+    const softVerified = { skeleton: v.skeleton, corroboratingIds: v.corroboratingIds }
+    return [{ ...w, softCorroboration: undefined, softVerified }]
   })
 }
 

@@ -103,7 +103,7 @@ describe('a redirect-only reverse witness never inverts a declared 403-backed or
     memberExchange: { persona: member, status },
   })
   const rank = (witnesses: ReturnType<typeof w>[]) =>
-    createPersonaRankPort({ roleOf: p => ROLES[p] ?? null, witnesses })
+    createPersonaRankPort({ roleOf: p => ROLES[p] ?? null, witnesses, verifiedSoftWitnesses: [] })
 
   it('admin outranks user despite a reverse GET / 302 witness when a 403 witness backs it', () => {
     const port = rank([w('admin', 'user', 403, '/admin/users'), w('user', 'admin', 302, '/')])
@@ -128,6 +128,7 @@ describe('a redirect-only reverse witness never inverts a declared 403-backed or
 
   it('a reverse witness of unknown status stays a hard veto', () => {
     const port = createPersonaRankPort({
+      verifiedSoftWitnesses: [],
       roleOf: p => ROLES[p] ?? null,
       witnesses: [
         w('admin', 'user', 403, '/admin/users'),

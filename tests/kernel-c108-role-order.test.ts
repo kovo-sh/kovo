@@ -99,6 +99,9 @@ function fixture(specs: readonly Spec[], opts: PortOpts = {}): Fixture {
     view,
     served: a => a.spec.status >= 200 && a.spec.status < 300,
     forbidden: a => a.spec.status === 403,
+    // Wire-403 fixtures: no soft-200 reading ever holds (`tests/dj-sdr-s2-soft-denial-rank.test.ts` pins soft arms).
+    separatingSoftForbidden: () => ({ kind: 'not_soft', code: 'soft_denial_candidate_ineligible' }),
+    softTemplated: () => false,
     requestBytes: a => ({
       kind: 'bytes',
       key: JSON.stringify([a.spec.target, a.spec.body ?? null]),
@@ -146,6 +149,7 @@ const arm = (f: Fixture, id: string): Arm => {
 const rejectOf = <K extends RoleOrderWitnessKind>(r: RoleOrderResult<K>): string => {
   assert.equal(r.ok, false, 'expected the witness to fail closed')
   if (r.ok) return ''
+  if (r.miss.kind === 'soft_denial') return `soft_denial:${r.miss.code}`
   return r.miss.kind === 'primitive' ? r.miss.reason : `obligation:${r.miss.unsat.code}`
 }
 const expectReject = <K extends RoleOrderWitnessKind>(
@@ -199,6 +203,7 @@ const globalWitness = (
     probe: arm(f, 'probe'),
     superiorServed: arm(f, 'del-s'),
     actorDenied: arm(f, 'del-a'),
+    actorDeniedBasis: 'wire_403',
     coverage: coverage.map(([a, s]) => ({ actor: arm(f, a!), superior: arm(f, s!) })),
   }) as const satisfies RoleOrderWitness<Arm>
 
@@ -451,6 +456,7 @@ describe('judgeRoleOrderWitness: scoped capability dominance', () => {
       superiorProbe: arm(f, `${probe}-s`),
       superiorServed: arm(f, 'own-del'),
       actorDenied: arm(f, 'act-del'),
+      actorDeniedBasis: 'wire_403',
     }) as const satisfies RoleOrderWitness<Arm>
   const SCOPED = [PROJ, patch('actor', 'p'), patch('superior', 'p-s'), ACTOR_DEL, OWNER_DEL]
 

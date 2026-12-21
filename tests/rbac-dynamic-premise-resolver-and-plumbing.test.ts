@@ -208,6 +208,7 @@ describe('ensureMemberAlive', () => {
     witnesses: () => [],
     aliveProbeTarget: () => target,
     dispatchOrderOf: () => null,
+    sameOriginExchanges: () => ({ kind: 'truncated' }),
   })
 
   it('sends one id-free GET with no re-auth / redirects inside the exclusive hold', async () => {
