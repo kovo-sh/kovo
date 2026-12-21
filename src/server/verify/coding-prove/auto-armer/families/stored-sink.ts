@@ -3,7 +3,8 @@
  * committed write carried a host-minted handle (`browserExecNonce` / `oobCanary`) is re-armed by the host with the
  * second principal the kernel asked for, instead of relaying a reject the script could not have avoided.
  *
- *   - `frame_is_writer_self_render` (and a manual probe's `binding_not_invoked`, which bypassed the host render sweep):
+ *   - `frame_is_writer_self_render` (and a manual probe's `binding_not_invoked` / `browser_exec_clean_twin_missing`,
+ *     which bypassed the host render sweep and its pre-write twins):
  *     `render_as` the first configured persona that is a host-attested distinct principal (`principal_b`); the sweep
  *     also renders the write's created `Location` document and parent collection.
  *   - `xss_stored_privileged_writer` / `xss_stored_writer_undeclared`: `replant_as` the lowest declared `anon` / `low`
@@ -190,8 +191,10 @@ export function planStoredSinkArm(input: StoredSinkPlanInput): StoredSinkPlan {
   switch (surface.kind) {
     case 'browser':
       if (code === 'frame_is_writer_self_render') return asPrincipalB('render_as')
-      // A manual probe bypassed the host sweep: render the created document / parent collection as `principal_b`.
-      if (code === 'binding_not_invoked' && surface.manualProbe) return asPrincipalB('render_as')
+      // A manual probe bypassed the host sweep (and its pre-write twins): render the created document / parent
+      // collection as `principal_b`, the sweep pairing it with that viewer's own pre-write clean twin.
+      const sweepable = code === 'binding_not_invoked' || code === 'browser_exec_clean_twin_missing'
+      if (sweepable && surface.manualProbe) return asPrincipalB('render_as')
       if (code === 'xss_stored_privileged_writer' || code === 'xss_stored_writer_undeclared') {
         if (hasCallerAuthHeaders(write)) return declined('write_carries_caller_auth_headers')
         return replantPlan(write, input.personas)

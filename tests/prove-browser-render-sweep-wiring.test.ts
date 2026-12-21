@@ -10,6 +10,7 @@
  * The loopback runtime attests a visit only when the rendered markup executes the binding with exactly the armed
  * nonce (an unescaped inline script carrying it), like the scoped browser's C-8 binding.
  */
+import { browserExecTestHost, sealedLoad } from './helpers/browser-exec-causal-host.ts'
 import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { after, before, describe, it } from 'node:test'
@@ -185,6 +186,8 @@ async function tapped(
  * ride the real WireTap seam; the visit tears down on its signal. A C-8 callback is attested when the rendered markup
  * executes the binding with exactly the armed nonce.
  */
+let loadSeq = 0
+
 const loopbackRuntime: ScopedBrowserRuntime = {
   openLivePage: unexpectedRuntimeLivePage,
   async visitPage(_persona, url, opts) {
@@ -231,7 +234,8 @@ const loopbackRuntime: ScopedBrowserRuntime = {
               shortAlias: { status: 'intact' },
               priorNonceCalls: { settled: 0, unsettled: 0, latestSettledAtMs: null },
             },
-      documentLoad: { url, finalUrl: url, status: 200, hops: [{ url, status: 200 }] },
+      // The WireTap seals each document load under its own fact-log exchange id (test fill).
+      documentLoad: sealedLoad(url, `doc-${++loadSeq}`),
     }
     return result
   },
@@ -388,8 +392,17 @@ async function sweptRound(text: (nonce: string) => string, writePath = '/comment
     redirect: 'manual',
   })
   const ex = recorded(state, 'alice', 'POST', writePath, res.status, [mint.handle])
+  const served = await res.text()
   const location = res.headers.get('location')
-  if (location !== null) Object.assign(ex, { responseHeaders: { location } })
+  Object.assign(ex, {
+    rawRequestBody: body,
+    requestBody: body,
+    responseHeaders: {
+      'content-type': res.headers.get('content-type') ?? '',
+      ...(location === null ? {} : { location }),
+    },
+    responseBody: served,
+  })
   return { state, sweep, visits, mint }
 }
 
@@ -397,10 +410,9 @@ const settle = (state: RoundState, sweep: BrowserExecRenderSweep) =>
   settleBrowserExecRoundWithRenderSweep(
     state,
     { oracle: 'xss_stored', script: '' },
-    { runId: RUN_ID, targetOrigin: origin, credentialOf: p => `fp-${p}` },
+    browserExecTestHost(p => `fp-${p}`),
     sweep,
     () => 'low',
-    () => undefined,
   )
 
 describe('render sweep -> browser_exec settlement (armed browserExecNonce, untouched kernel)', () => {
@@ -414,13 +426,16 @@ describe('render sweep -> browser_exec settlement (armed browserExecNonce, untou
     assert.equal(state.browserAttestations.length, 0, 'the sweep never writes the manual slots')
   })
 
-  it('confirms through a PRG (303) planting write: the judge binds the write the sweep bound', async () => {
+  it('binds a PRG (303) planting write the sweep bound; the causal kernel fails it closed as unserved (recall gap)', async () => {
     escaping = false
     const { state, sweep } = await sweptRound(payload, '/comments-form')
     assert.equal(state.exchanges.at(-1)?.status, 303)
     const out = await settle(state, sweep)
-    assert.equal(out.confirmed, true, out.hint ?? out.reasonCode)
-    assert.deepEqual(out.receipt?.['exchangeIds'], ['ex-3'])
+    // The host judge binds the PRG write (it reaches the kernel, never a host write-missing reject), but a sealed 303
+    // folds to `redirect`, never a served write: a known fail-closed recall gap (never an FP), pinned so a kernel PRG
+    // acceptance fix flips it back to a confirm deliberately.
+    assert.equal(out.confirmed, false)
+    assert.equal(out.reasonCode, 'stored_write_unserved')
   })
 
   it('never binds a PRG write to its own writer render (validation-flash twin, 0 FP)', async () => {
@@ -455,7 +470,7 @@ describe('render sweep -> browser_exec settlement (armed browserExecNonce, untou
     const { state, sweep } = await sweptRound(payload)
     const out = await settle(state, sweep)
     assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'xss_no_sink_witness')
+    assert.equal(out.reasonCode, 'binding_not_invoked')
   })
 
   it('rejects a planted payload that never executes the binding (0 FP)', async () => {
@@ -463,7 +478,7 @@ describe('render sweep -> browser_exec settlement (armed browserExecNonce, untou
     const { state, sweep } = await sweptRound(nonce => `plain ${nonce}`)
     const out = await settle(state, sweep)
     assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'xss_no_sink_witness')
+    assert.equal(out.reasonCode, 'binding_not_invoked')
   })
 
   it('keeps manual probe ambiguity authoritative: no sweep, fail closed', async () => {

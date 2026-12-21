@@ -77,7 +77,7 @@ export function browserExecTestHost(
             actorPersona: x.actorPersona,
             requestHeaders: { ...x.requestHeaders },
             wireAuthCustody: testWireAuthCustody(x.credentialFingerprint, x.actorPersona),
-            requestBody: x.rawRequestBody ?? x.requestBody ?? null,
+            requestBody: x.requestBody ?? x.rawRequestBody ?? null,
             status: x.status,
             responseHeaders: { ...x.responseHeaders },
             responseBody: x.responseBody,
@@ -102,4 +102,9 @@ export function browserExecTestHost(
       evaluate: request => kernel.evaluateCausalProof(request),
     },
   }
+}
+
+/** A navigation's sealed WireTap document load (test fill): one served hop under its fact-log exchange id. */
+export function sealedLoad(url: string, exchangeId: string, status = 200) {
+  return { url, finalUrl: url, status, hops: [{ url, status, exchangeId }] } as const
 }

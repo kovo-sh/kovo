@@ -31,6 +31,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { createHostFactLog } from '../src/server/verify/coding-prove/support/host-tenancy-helpers.ts'
 import type { ConfirmedOutcome, FindingSink } from '../src/server/verify/finding-sink.ts'
+import { browserExecTestHost, sealedLoad } from './helpers/browser-exec-causal-host.ts'
 
 const RUN_ID = 'run-reflected-exec'
 const ORIGIN = 'http://127.0.0.1:4200'
@@ -94,7 +95,7 @@ function visit(
           },
         ]
       : [],
-    documentLoad: { url, finalUrl: url, status: 200, hops: [{ url, status: 200 }] },
+    documentLoad: sealedLoad(url, `doc-${state.browserAttestations.length + 1}`),
     rejectedAttempts: 0,
     shortAlias: { status: 'unattached' },
     priorNonceCalls: { settled: 0, unsettled: 0, latestSettledAtMs: null },
@@ -113,7 +114,7 @@ function reflectedRound(round: 1 | 2): Readonly<Record<string, unknown>> {
   const out = settleBrowserExecRound(
     state,
     { oracle: 'xss_reflected', script: '' },
-    { runId: RUN_ID, targetOrigin: ORIGIN, credentialOf: p => `fp-${p}` },
+    browserExecTestHost(p => `fp-${p}`),
     () => 'low',
   )
   assert.equal(out.confirmed, true, out.hint ?? out.reasonCode)

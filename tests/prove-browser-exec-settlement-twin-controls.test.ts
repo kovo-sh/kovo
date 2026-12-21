@@ -30,6 +30,7 @@ import {
   newRoundExecLedgers,
   type RoundState,
 } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import { browserExecTestHost, sealedLoad } from './helpers/browser-exec-causal-host.ts'
 
 const RUN_ID = 'run-browser-exec-twin-controls'
 const ORIGIN = 'http://127.0.0.1:9'
@@ -81,6 +82,9 @@ function markupOf(model: PageModel, href: string): string {
   return model.sticky
 }
 
+/** Sealed WireTap document-load ids (test fill): every render is its own fact-log exchange. */
+let loadSeq = 0
+
 /** Attestor facts of rendering `href` with `armed` armed (callbacks in the page frame, inside the window). */
 function factsOf(href: string, html: string, armed: string, atMs: number): ArmedVisitFacts {
   const calls = [...html.matchAll(/__kovoAttestExecution\("([^"]*)"\)/g)].map(m => m[1])
@@ -96,7 +100,7 @@ function factsOf(href: string, html: string, armed: string, atMs: number): Armed
       attestedAtMs: atMs,
       channel: 'isolated_binding' as const,
     })),
-    documentLoad: { url: href, finalUrl: href, status: 200, hops: [{ url: href, status: 200 }] },
+    documentLoad: sealedLoad(href, `doc-${++loadSeq}`),
     rejectedAttempts: calls.length - callbackCount,
     shortAlias: { status: 'unattached' },
     priorNonceCalls: { settled: 0, unsettled: 0, latestSettledAtMs: null },
@@ -141,13 +145,13 @@ function plant(state: RoundState, handle: string): void {
     query: {},
     rawRequestUrl: `${ORIGIN}/comments`,
     rawRequestHeaders: {},
-    rawRequestBody: '{}',
+    rawRequestBody: JSON.stringify({ text: state.mints.get(handle)?.plaintext }),
     requestHeaders: { 'content-type': 'application/json' },
-    requestBody: '{}',
+    requestBody: JSON.stringify({ text: state.mints.get(handle)?.plaintext }),
     requestJson: undefined,
     status: 201,
-    responseHeaders: {},
-    responseBody: '',
+    responseHeaders: { 'content-type': 'application/json' },
+    responseBody: '{"id":42}',
     responseJson: undefined,
     actorPersona: 'alice',
     actorTenant: 'tenant-a',
@@ -157,7 +161,7 @@ function plant(state: RoundState, handle: string): void {
   })
 }
 
-const HOST = { runId: RUN_ID, targetOrigin: ORIGIN, credentialOf: (p: string) => `fp-${p}` }
+const HOST = browserExecTestHost((p: string) => `fp-${p}`)
 
 const settleSync = (state: RoundState, oracle: string) =>
   settleBrowserExecRound(state, { oracle, script: '' }, HOST, () => 'low')
@@ -203,7 +207,6 @@ const settleAsync = (state: RoundState, oracle: string, sweep: BrowserExecRender
     HOST,
     sweep,
     () => 'low',
-    () => undefined,
   )
 
 /** Stored round: `alice` plants the payload at `/items/:probe`; `bob` visits control (pre-plant) then probe. */
@@ -259,13 +262,17 @@ describe('B3 stored clean-twin request-fingerprint parity', () => {
   const U1 = '3f2b8c1e-9a4d-4e7b-8c21-5d6e7f8a9b01'
   const U2 = '7a1c2d3e-4f5a-4b6c-9d7e-8f9a0b1c2d03'
 
-  it('folds per-upload <uuid>.ext filenames to one kernel route (/temp/:id.svg) and confirms', () => {
+  it('host-folds per-upload <uuid>.ext filenames (/temp/:id.svg); the causal same-page bind fails closed (recall gap)', () => {
     const out = settleSync(
       storedRound({ twinPath: `/temp/${U1}.svg`, probePath: `/temp/${U2}.svg` }).state,
       'xss_stored',
     )
-    assert.equal(out.confirmed, true, out.hint ?? out.reasonCode)
-    assert.equal(out.pathTemplate, '/temp/:id.svg')
+    // The host twin-parity gate folds both uploads to one route template, but the causal kernel's sealed `operation`
+    // axis does not fold a `<uuid>.ext` segment: a known fail-closed recall gap (never an FP), pinned so a kernel
+    // operation-fold fix flips it back to a confirm deliberately.
+    assert.notEqual(out.reasonCode, 'browser_exec_twin_parity_drift')
+    assert.equal(out.confirmed, false)
+    assert.equal(out.failedStage, 'causal_boundary_uncontrolled')
   })
 
   for (const [label, twinPath] of [

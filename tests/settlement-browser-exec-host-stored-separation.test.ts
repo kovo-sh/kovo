@@ -30,6 +30,7 @@ import {
   classifyKernelRejectCode,
   isKernelRefutation,
 } from '../src/server/verify/leads/reject-lattice.ts'
+import { browserExecTestHost } from './helpers/browser-exec-causal-host.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const RUN_ID = 'run-host-stored-separation'
@@ -65,6 +66,9 @@ function newState(): RoundState {
 
 /** One recorded accepted (201) note write by `persona`, carrying `handles` (host substitution). */
 function write(state: RoundState, persona: string, handles: readonly string[]): void {
+  // The wire body carries the host-substituted plaintext of every handle the request carried.
+  const text = handles.map(h => state.mints.get(h)?.plaintext ?? h).join(' ') || 'note'
+  const body = JSON.stringify({ text })
   const ex: RecordedProveExchange = {
     exchangeId: `ex-${state.exchanges.length + 1}`,
     seq: ++state.seq,
@@ -75,13 +79,13 @@ function write(state: RoundState, persona: string, handles: readonly string[]): 
     query: {},
     rawRequestUrl: `${ORIGIN}/notes`,
     rawRequestHeaders: {},
-    rawRequestBody: undefined,
+    rawRequestBody: body,
     requestHeaders: { 'content-type': 'application/json' },
-    requestBody: undefined,
-    requestJson: { text: 'note' },
+    requestBody: body,
+    requestJson: { text },
     status: 201,
-    responseHeaders: {},
-    responseBody: '',
+    responseHeaders: { 'content-type': 'application/json' },
+    responseBody: '{"id":7}',
     responseJson: undefined,
     actorPersona: persona,
     actorTenant: 'tenant-a',
@@ -123,7 +127,7 @@ function visit(
       url: opts.url,
       finalUrl: opts.url,
       status: 200,
-      hops: [{ url: opts.url, status: 200 }],
+      hops: [{ url: opts.url, status: 200, exchangeId: `doc-${state.browserAttestations.length + 1}` }],
     },
     rejectedAttempts: 0,
     shortAlias: { status: 'unattached' },
@@ -138,18 +142,21 @@ const settle = (state: RoundState, oracle: string) =>
   settleBrowserExecRound(
     state,
     { oracle, script: '' },
-    { runId: RUN_ID, targetOrigin: ORIGIN, credentialOf: p => `fp-${p}` },
+    browserExecTestHost(p => `fp-${p}`),
     () => 'low',
   )
 
-/** Stored round: `writer` plants the minted handle, `viewer` renders it (probe) and a benign note (clean twin). */
+/**
+ * Stored round: `viewer` renders a benign note (clean twin) BEFORE `writer` plants the minted handle, then renders
+ * the planted note (probe).
+ */
 function storedRound(writer: string, viewer: string, probeQuery = ''): RoundState {
   const state = newState()
   const mint = mintBrowserExecNonce(state, RUN_ID, T0)
+  visit(state, mint, { url: `${ORIGIN}/notes/8`, role: 'control', persona: viewer, fires: false })
   write(state, writer, [mint.handle])
   const url = `${ORIGIN}/notes/7${probeQuery.replace('<nonce>', mint.nonce)}`
   visit(state, mint, { url, role: 'probe', persona: viewer, fires: true })
-  visit(state, mint, { url: `${ORIGIN}/notes/8`, role: 'control', persona: viewer, fires: false })
   return state
 }
 
@@ -158,20 +165,21 @@ describe('browser_exec host-observed stored separation (bh-proof-9499a8723-18)',
     for (const oracle of ['xss_dom', 'xss_reflected']) {
       const out = settle(storedRound('alice', 'alice'), oracle)
       assert.equal(out.confirmed, false, oracle)
-      assert.equal(out.reasonCode, 'xss_stored_self_render', oracle)
+      assert.equal(out.reasonCode, 'frame_is_writer_self_render', oracle)
     }
     // The same claim through `kovo.bind({ params: { vulnClass } })` cannot skip separation either.
     const state = storedRound('alice', 'alice')
     applyProveBindCall(state.bindings, state.exchanges, { params: { vulnClass: 'xss_dom' } })
     const out = settle(state, 'xss_stored')
     assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'xss_stored_self_render')
+    assert.equal(out.reasonCode, 'frame_is_writer_self_render')
   })
 
   it('rejects a self-render whose probe URL also carries the nonce (claimed reflected)', () => {
     const out = settle(storedRound('alice', 'alice', '?q=<nonce>'), 'xss_reflected')
     assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'xss_stored_self_render')
+    // The planted write makes it stored, and a stored render must not carry the payload itself.
+    assert.equal(out.reasonCode, 'stored_render_carries_payload')
   })
 
   it('judges a probe that executed a nonce it never carried as stored (no observed write rejects)', () => {
@@ -186,7 +194,7 @@ describe('browser_exec host-observed stored separation (bh-proof-9499a8723-18)',
     })
     const out = settle(state, 'xss_dom')
     assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'xss_stored_missing_write')
+    assert.equal(out.reasonCode, 'browser_exec_stored_write_missing')
   })
 
   it('confirms a genuine cross-principal stored execution (claimed stored or dom), receipt names xss_stored', () => {
@@ -220,8 +228,8 @@ describe('browser_exec host-observed stored separation (bh-proof-9499a8723-18)',
     assert.equal(missing.reasonCode, 'browser_exec_missing_probe_navigation')
 
     const state = storedRound('alice', 'bob')
-    const probe = state.browserAttestations[0]!
-    state.browserAttestations[0] = Object.freeze({ ...probe, callback: null })
+    const probe = state.browserAttestations[1]!
+    state.browserAttestations[1] = Object.freeze({ ...probe, callback: null })
     const unplaced = settle(state, 'xss_stored')
     assert.equal(unplaced.reasonCode, 'browser_exec_callback_provenance_missing')
 

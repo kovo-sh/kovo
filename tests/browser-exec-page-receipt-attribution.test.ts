@@ -43,6 +43,7 @@ import { createHostFactLog } from '../src/server/verify/coding-prove/support/hos
 import type { ConfirmedOutcome, FindingSink } from '../src/server/verify/finding-sink.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+import { browserExecTestHost } from './helpers/browser-exec-causal-host.ts'
 
 const RUN_ID = 'run-page-attribution'
 const ORIGIN = 'http://127.0.0.1:4100'
@@ -145,7 +146,13 @@ function visit(
       url: urls[0],
       finalUrl: urls.at(-1) ?? urls[0],
       status: 200,
-      hops: [{ url: urls.at(-1) ?? urls[0], status: 200 }],
+      hops: [
+        {
+          url: urls.at(-1) ?? urls[0],
+          status: 200,
+          exchangeId: `doc-${state.browserAttestations.length + 1}`,
+        },
+      ],
     },
     rejectedAttempts: 0,
     shortAlias: { status: 'unattached' },
@@ -163,20 +170,26 @@ function visit(
 function multiRouteRound() {
   const state = newState()
   const mint = mintBrowserExecNonce(state, RUN_ID, Date.now())
+  // bob's clean twin renders the silent print page before alice's planting write.
+  visit(state, [`${ORIGIN}/en/43/print-email/8`], 'control', mint.nonce, null)
+  const body = JSON.stringify({ text: mint.nonce })
   exchange(state, {
     pathAndQuery: '/api/notes',
     method: 'POST',
     status: 201,
+    rawRequestBody: body,
+    requestBody: body,
+    responseHeaders: { 'content-type': 'application/json' },
+    responseBody: '{"id":7}',
     usedHandles: [mint.handle],
   })
   exchange(state, { pathAndQuery: '/en/42/' })
   const page = `${ORIGIN}/en/42/print-email/7?ref=mail#top`
   visit(state, [`${ORIGIN}/en/42/`, page], 'probe', mint.nonce, page)
-  visit(state, [`${ORIGIN}/en/43/print-email/8`], 'control', mint.nonce, null)
   const out = settleBrowserExecRound(
     state,
     { oracle: 'xss_stored', script: '' },
-    { runId: RUN_ID, targetOrigin: ORIGIN, credentialOf: p => `fp-${p}` },
+    browserExecTestHost(p => `fp-${p}`),
     () => 'low',
   )
   return { state, out }

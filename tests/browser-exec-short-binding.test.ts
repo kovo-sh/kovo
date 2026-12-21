@@ -33,6 +33,7 @@ import {
   type RoundState,
 } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { FakeCdpBrowserPage } from './helpers/scoped-browser-port-fake.ts'
+import { browserExecTestHost, sealedLoad } from './helpers/browser-exec-causal-host.ts'
 
 const APP = 'https://app.short-binding.example'
 const ALIAS = KOVO_SHORT_EXECUTION_ATTESTATION_BINDING
@@ -301,8 +302,11 @@ function unattestedVisit(
 ): void {
   const startedAtMs = Date.now()
   const voided = shortAlias.status === 'collided' ? shortAlias.voidedCalls : 0
+  // A reflected round: only the probe navigation carries the nonce (sealed loads: test fill).
+  const page = `${APP}/inbox${roleTag === 'probe' ? `?q=${nonce}` : ''}`
   recordBrowserAttestation(state, {
-    navigatedUrls: [`${APP}/inbox`],
+    navigatedUrls: [page],
+    documentLoad: sealedLoad(page, `doc-${roleTag}`),
     entry: 'visit',
     renderedMarkupCarriesNonce: false,
     stepsCarryNonce: false,
@@ -324,7 +328,7 @@ const settleReflected = (state: RoundState) =>
   settleBrowserExecRound(
     state,
     { oracle: 'xss_reflected', script: '' },
-    { runId: 'run-short-binding', targetOrigin: APP, credentialOf: p => `fp-${p}` },
+    browserExecTestHost(p => `fp-${p}`),
   )
 
 describe('prove settlement surfaces the alias', () => {
@@ -334,7 +338,7 @@ describe('prove settlement surfaces the alias', () => {
     const out = settleBrowserExecRound(
       state,
       { oracle: 'xss_stored', script: '' },
-      { runId: 'run-short-binding', targetOrigin: APP, credentialOf: () => null },
+      browserExecTestHost(() => null),
     )
     assert.equal(out.confirmed, false)
     assert.ok(out.hint?.includes(`${ALIAS}\`<handle>\``), String(out.hint))
@@ -352,7 +356,7 @@ describe('prove settlement surfaces the alias', () => {
     unattestedVisit(state, 'control', mint.nonce, { status: 'intact' })
     const out = settleReflected(state)
     assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'xss_no_sink_witness', JSON.stringify(out))
+    assert.equal(out.reasonCode, 'binding_not_invoked', JSON.stringify(out))
     const hint = String(out.hint)
     assert.doesNotMatch(hint, /never called/)
     assert.ok(
@@ -370,6 +374,7 @@ describe('prove settlement surfaces the alias', () => {
     const shadowed = newState()
     const m1 = mintBrowserExecNonce(shadowed, 'run-short-binding', Date.now())
     unattestedVisit(shadowed, 'probe', m1.nonce, { status: 'collided', voidedCalls: 0 })
+    unattestedVisit(shadowed, 'control', m1.nonce, { status: 'intact' })
     const a = String(settleReflected(shadowed).hint)
     assert.ok(a.includes(`defines its own global named ${ALIAS}`), a)
     assert.doesNotMatch(a, /DID call/)
@@ -377,6 +382,7 @@ describe('prove settlement surfaces the alias', () => {
     const intact = newState()
     const m2 = mintBrowserExecNonce(intact, 'run-short-binding', Date.now())
     unattestedVisit(intact, 'probe', m2.nonce, { status: 'intact' })
+    unattestedVisit(intact, 'control', m2.nonce, { status: 'intact' })
     const b = String(settleReflected(intact).hint)
     assert.ok(b.includes(`never called ${KOVO_EXECUTION_ATTESTATION_BINDING}(<handle>)`), b)
     assert.doesNotMatch(b, /defines its own global/)

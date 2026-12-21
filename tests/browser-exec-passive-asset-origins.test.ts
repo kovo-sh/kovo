@@ -46,6 +46,7 @@ import {
   type RoundState,
 } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { UNGUARDED_REQUESTS } from '../src/server/boundary/browser/wire-tap-request-guard.ts'
+import { browserExecTestHost, sealedLoad } from './helpers/browser-exec-causal-host.ts'
 
 const APP = 'https://app.fixture.test'
 const CDN = 'https://cdn.fixture.test'
@@ -349,8 +350,11 @@ describe('browser_exec xss_no_sink_witness diagnostics', () => {
     const custody = roundBrowserCustody(state, APP, unboundBrowserTraces())
     const navigate = (roleTag: string, denied: { origin: string; count: number }[]) => {
       const startedAtMs = Date.now()
+      // A reflected round: only the probe navigation carries the minted nonce (sealed loads: test fill).
+      const page = `${APP}/page${roleTag === 'probe' ? `?q=${mint.nonce}` : ''}`
       custody.recordNavigation({
-        navigatedUrls: [`${APP}/page`],
+        navigatedUrls: [page],
+        documentLoad: sealedLoad(page, `doc-${roleTag}`),
         entry: 'visit',
         renderedMarkupCarriesNonce: false,
         stepsCarryNonce: false,
@@ -373,10 +377,10 @@ describe('browser_exec xss_no_sink_witness diagnostics', () => {
     const out = settleBrowserExecRound(
       state,
       { oracle: 'xss_reflected', script: '' },
-      { runId: 'run-passive-assets', targetOrigin: APP, credentialOf: p => `fp-${p}` },
+      browserExecTestHost(p => `fp-${p}`),
     )
     assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'xss_no_sink_witness')
+    assert.equal(out.reasonCode, 'binding_not_invoked')
     assert.ok(
       (out.hint ?? '').includes(`probeDocumentBytes=4096 subresourceDenied=[${CDN} x 3]`),
       out.hint ?? 'no hint',

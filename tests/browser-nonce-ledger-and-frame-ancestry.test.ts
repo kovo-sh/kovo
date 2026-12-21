@@ -42,6 +42,7 @@ import {
   type CustodyAttestedNavigation,
 } from '../src/server/verify/inline/non-authz-custody-observations.ts'
 import { callLongBinding, FakeCdpBrowserPage } from './helpers/scoped-browser-port-fake.ts'
+import { browserExecTestHost } from './helpers/browser-exec-causal-host.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const RUN_ID = 'run-nonce-ledger'
@@ -285,7 +286,7 @@ const settle = (state: RoundState) =>
   settleBrowserExecRound(
     state,
     { oracle: 'xss_stored', script: '' },
-    { runId: RUN_ID, targetOrigin: ORIGIN, credentialOf: p => `fp-${p}` },
+    browserExecTestHost(p => `fp-${p}`),
     () => 'low',
   )
 

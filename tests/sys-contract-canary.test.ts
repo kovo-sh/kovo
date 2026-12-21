@@ -46,6 +46,7 @@ import test, { after, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { runInContext } from 'node:vm'
 import ts from 'typescript-v6'
+import { browserExecTestHost } from './helpers/browser-exec-causal-host.ts'
 
 import { coordinatorInstructions } from '../src/server/runtime/agent/agent-prompts.ts'
 import {
@@ -1900,9 +1901,9 @@ test('Check 21: the browser_exec recipe and the xss_no_sink_witness hint name th
   const out = settleBrowserExecRound(
     state,
     { oracle: 'xss_reflected', script: '' },
-    { runId: 'run-canary-21', targetOrigin: origin, credentialOf: p => `fp-${p}` },
+    browserExecTestHost(p => `fp-${p}`),
   )
-  assert.equal(out.reasonCode, 'xss_no_sink_witness', JSON.stringify(out))
+  assert.equal(out.reasonCode, 'binding_not_invoked', JSON.stringify(out))
   assert.ok(out.hint?.includes(call), String(out.hint))
 })
 

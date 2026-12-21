@@ -27,6 +27,7 @@ import {
   newRoundExecLedgers,
   type RoundState,
 } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import { browserExecTestHost, sealedLoad } from './helpers/browser-exec-causal-host.ts'
 
 const RUN_ID = 'run-browser-exec-recipe'
 const ORIGIN = 'http://127.0.0.1:9'
@@ -65,6 +66,7 @@ function silentVisit(state: RoundState, roleTag: string, nonce: string, path: st
   const startedAtMs = Date.now()
   recordBrowserAttestation(state, {
     navigatedUrls: [`${ORIGIN}${path}`],
+    documentLoad: sealedLoad(`${ORIGIN}${path}`, `doc-${roleTag}`),
     entry: 'visit',
     renderedMarkupCarriesNonce: false,
     stepsCarryNonce: false,
@@ -86,7 +88,7 @@ const settle = (state: RoundState) =>
   settleBrowserExecRound(
     state,
     { oracle: 'xss_reflected', script: '' },
-    { runId: RUN_ID, targetOrigin: ORIGIN, credentialOf: p => `fp-${p}` },
+    browserExecTestHost(p => `fp-${p}`),
   )
 
 describe('browser_exec recipe names the executing attestation call', () => {
@@ -125,15 +127,15 @@ describe('browser_exec settlement hints', () => {
     assert.ok(out.hint?.includes(CALL), String(out.hint))
   })
 
-  it('xss_no_sink_witness relays the kernel reason verbatim, then names the executing call', () => {
+  it('binding_not_invoked relays the kernel reason verbatim, then names the executing call', () => {
     const state = newState()
     const mint = mintBrowserExecNonce(state, RUN_ID, Date.now())
     silentVisit(state, 'probe', mint.nonce, `/search?q=${mint.nonce}`)
     silentVisit(state, 'control', mint.nonce, '/search?q=plain')
     const out = settle(state)
     assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'xss_no_sink_witness', JSON.stringify(out))
-    assert.match(String(out.hint), /^no sink binding call was observed on the probe navigation\. /)
+    assert.equal(out.reasonCode, 'binding_not_invoked', JSON.stringify(out))
+    assert.match(String(out.hint), /^causal causal_effect_unwitnessed \(primitive:binding_not_invoked\)/)
     assert.ok(out.hint?.includes(`never called ${CALL}`), String(out.hint))
   })
 })

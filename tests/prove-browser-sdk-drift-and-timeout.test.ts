@@ -9,6 +9,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
+import { browserExecTestHost, sealedLoad } from './helpers/browser-exec-causal-host.ts'
 
 import { maxBrowserTimeoutMs } from '../src/server/boundary/browser/scoped-browser-visit-validation.ts'
 import type { RuntimeBrowserVisitResult } from '../src/server/core/ports/kovo-scan-runtime.ts'
@@ -70,6 +71,7 @@ function silentVisit(state: RoundState, roleTag: string, nonce: string, path: st
   const startedAtMs = Date.now()
   recordBrowserAttestation(state, {
     navigatedUrls: [`${ORIGIN}${path}`],
+    documentLoad: sealedLoad(`${ORIGIN}${path}`, `doc-${roleTag}`),
     entry: 'visit',
     renderedMarkupCarriesNonce: false,
     stepsCarryNonce: false,
@@ -152,9 +154,9 @@ describe('browser_exec settlement guidance matches the --prove browser contract'
     const out = settleBrowserExecRound(
       state,
       { oracle: 'xss_reflected', script: '' },
-      { runId: RUN_ID, targetOrigin: ORIGIN, credentialOf: p => `fp-${p}` },
+      browserExecTestHost(p => `fp-${p}`),
     )
-    assert.equal(out.reasonCode, 'xss_no_sink_witness', JSON.stringify(out))
+    assert.equal(out.reasonCode, 'binding_not_invoked', JSON.stringify(out))
     const hint = String(out.hint)
     assert.ok(!hint.includes('domSnapshot'), hint)
     assert.ok(hint.includes('domHtml'), hint)

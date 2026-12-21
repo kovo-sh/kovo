@@ -14,6 +14,7 @@
  * option, a stored inline payload attests on a clean URL, a fragment-delivered DOM payload and a `page.route` lease are
  * tainted, the live surface exposes no `addInitScript`, and a lease opened before any mint stays unarmed.
  */
+import { browserExecTestHost, sealedLoad } from './helpers/browser-exec-causal-host.ts'
 import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -99,6 +100,11 @@ function recorded(
   usedHandles: string[] = [],
   credentialFingerprint: string | null = `fp-${persona}`,
 ): RecordedProveExchange {
+  // A write's wire body carries the host-substituted plaintext of every handle it used; its served answer is JSON.
+  const write = method !== 'GET'
+  const body = write
+    ? JSON.stringify({ text: usedHandles.map(h => state.mints.get(h)?.plaintext ?? h).join(' ') })
+    : undefined
   const ex: RecordedProveExchange = {
     exchangeId: `ex-${state.exchanges.length + 1}`,
     seq: ++state.seq,
@@ -109,13 +115,13 @@ function recorded(
     query: {},
     rawRequestUrl: `${ORIGIN}${path}`,
     rawRequestHeaders: {},
-    rawRequestBody: method === 'GET' ? undefined : '{}',
-    requestHeaders: method === 'GET' ? {} : { 'content-type': 'application/json' },
-    requestBody: method === 'GET' ? undefined : '{}',
+    rawRequestBody: body,
+    requestHeaders: write ? { 'content-type': 'application/json' } : {},
+    requestBody: body,
     requestJson: undefined,
     status,
-    responseHeaders: {},
-    responseBody: '',
+    responseHeaders: write ? { 'content-type': 'application/json' } : {},
+    responseBody: write ? '{"id":1}' : '',
     responseJson: undefined,
     actorPersona: persona,
     actorTenant: 'tenant-a',
@@ -164,7 +170,7 @@ function silentSweep(
             twinCalls > 0 ? { frameOrigin: ORIGIN, attestedAtMs: now, frameUrl: req.url } : null,
           callbackCount: twinCalls,
           callbacks: fired,
-          documentLoad: { url: req.url, finalUrl: req.url, status: 200, hops: [] },
+          documentLoad: sealedLoad(req.url, `doc-sweep-${visits.length}`),
           rejectedAttempts: 0,
           shortAlias: { status: 'intact' },
           priorNonceCalls: { settled: 0, unsettled: 0, latestSettledAtMs: null },
@@ -298,7 +304,7 @@ async function liveRound(
     await withLiveWitnessEntry(state, async (_p, _c, op) => op())(v, custody, async () => {
       lease.noteUrl(new URL(FEED))
       lease.noteScriptNavigation()
-      lease.noteRootDocument(FEED, 200, null)
+      lease.noteRootDocument(FEED, 200, `doc-live-${v}`)
       lease.noteCommitted(FEED)
       attestor.execute()
       await taint(lease, mint.nonce)
@@ -307,10 +313,9 @@ async function liveRound(
   const out = await settleBrowserExecRoundWithRenderSweep(
     state,
     { oracle: 'xss_stored', script: '' },
-    { runId: RUN_ID, targetOrigin: ORIGIN, credentialOf },
+    browserExecTestHost(credentialOf),
     sweep,
     () => 'low',
-    () => undefined,
   )
   return { out, visits }
 }
@@ -328,12 +333,14 @@ describe('live witness -> browser_exec settlement (hermetic, untouched kernel)',
     assert.deepEqual(out.receipt?.['exchangeIds'], ['ex-3'])
   })
 
-  test("same-principal execution (the writer's own live page) is rejected by the kernel", async () => {
+  test("same-principal execution (the writer's own live page) never confirms", async () => {
     const { out } = await liveRound('alice', 1)
     assert.equal(out.confirmed, false)
+    // The writer's own render has no distinct-viewer pre-write twin, so the round fails closed before the kernel
+    // (with a twin, the kernel's `frame_is_writer_self_render` rejects it: the stored-separation settlement test).
     assert.equal(
       out.reasonCode,
-      'xss_stored_self_render',
+      'browser_exec_clean_twin_missing',
       'the writer persona rendered its own stored content',
     )
   })
@@ -345,8 +352,8 @@ describe('live witness -> browser_exec settlement (hermetic, untouched kernel)',
     assert.equal(out.confirmed, false, 'one credential behind two labels never confirms')
     assert.equal(
       out.reasonCode,
-      'xss_stored_same_context',
-      'the shared credential reuses the writer browser context',
+      'browser_exec_clean_twin_missing',
+      'the shared credential reuses the writer browser context: no distinct viewer twin',
     )
     assert.deepEqual(visits, [], 'no distinct principal_b: the host renders no pre-write twin')
     const fresh = await liveRound('bob', 1)
@@ -390,7 +397,7 @@ describe('live witness -> browser_exec settlement (hermetic, untouched kernel)',
       false,
       'two labels with no attested credential never confirm',
     )
-    assert.equal(neither.out.reasonCode, 'xss_missing_clean_twin')
+    assert.equal(neither.out.reasonCode, 'browser_exec_clean_twin_missing')
     assert.deepEqual(
       neither.visits,
       [],
@@ -403,7 +410,7 @@ describe('live witness -> browser_exec settlement (hermetic, untouched kernel)',
       false,
       'an unattested viewer is never a distinct principal',
     )
-    assert.equal(oneSided.out.reasonCode, 'xss_missing_clean_twin')
+    assert.equal(oneSided.out.reasonCode, 'browser_exec_clean_twin_missing')
     assert.deepEqual(oneSided.visits, [])
     // Twin: the same round with both sides attested on distinct credentials confirms.
     const attested = await liveRound('bob', 1)
@@ -430,8 +437,8 @@ describe('live witness -> browser_exec settlement (hermetic, untouched kernel)',
     )
     const silent = await liveRound('bob', 1, () => undefined, { twin: 'silent' })
     assert.equal(silent.out.confirmed, true, silent.out.hint ?? silent.out.reasonCode)
-    assert.equal(fired.out.reasonCode, 'xss_clean_twin_fired')
-    assert.equal(missing.out.reasonCode, 'xss_missing_clean_twin')
+    assert.equal(fired.out.reasonCode, 'clean_twin_fired')
+    assert.equal(missing.out.reasonCode, 'browser_exec_clean_twin_missing')
   })
 
   test('nonce-carrying fill / setInputFiles / route.continue values taint the lease', async () => {
@@ -491,7 +498,7 @@ describe('live witness -> browser_exec settlement (hermetic, untouched kernel)',
     assert.equal(out.confirmed, false)
     assert.equal(
       out.reasonCode,
-      'xss_no_sink_witness',
+      'binding_not_invoked',
       'the swept (paired, silent) render is judged instead',
     )
     assert.equal(visits.length, 2, 'pre-write twin + the post-write sweep render')

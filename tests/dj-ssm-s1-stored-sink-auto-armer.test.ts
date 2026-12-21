@@ -5,7 +5,7 @@
  *
  *   (a) a stored binding call the writer only self-rendered confirms once the host renders it as `principal_b`, and a
  *       privileged writer's stored markup confirms once a low persona replants it; the escaped-markup clean twin and
- *       the escape-low-writers clean twin (privileged HTML authoring by design) reject with `xss_no_sink_witness`.
+ *       the escape-low-writers clean twin (privileged HTML authoring by design) reject with `binding_not_invoked`.
  *   (b) a stored outbound flow triggered by its own creator is re-sequenced control-first with `principal_b` sending
  *       every trigger; the clean twin whose re-armed flow is never fetched settles the kernel's `oob_no_hit`.
  *   (c) a write carrying another persona's seed marker (any run persona, the round's or a cross-round one) is never
@@ -17,12 +17,13 @@
  * The loopback runtime attests a visit only when the rendered markup executes the binding with exactly the armed
  * nonce (an unescaped inline script carrying it), like the scoped browser's C-8 binding.
  */
+import { browserExecTestHost, sealedLoad } from './helpers/browser-exec-causal-host.ts'
 import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { after, before, describe, it } from 'node:test'
 import type { ScopedBrowserRuntime } from '../src/server/boundary/browser/scoped-browser-grant.ts'
 import type { RuntimeBrowserVisitResult } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import type { BrowserWriterPrivilege } from '../src/server/kernel/oracles/browser-exec.ts'
+import type { BrowserWriterPrivilege } from '../src/server/kernel/causal/adapters/browser-exec-parity.ts'
 import { HostMintedOracle } from '../src/server/proof-receipt.ts'
 import {
   armStoredSink,
@@ -119,6 +120,8 @@ after(
 const settledAtByNonce = new Map<string, number>()
 
 /** Loopback runtime: a real GET of the page; a C-8 callback per inline binding call carrying exactly the armed nonce. */
+let loadSeq = 0
+
 const loopbackRuntime: ScopedBrowserRuntime = {
   openLivePage: unexpectedRuntimeLivePage,
   async visitPage(_persona, url, opts) {
@@ -163,7 +166,8 @@ const loopbackRuntime: ScopedBrowserRuntime = {
                 latestSettledAtMs: prior.length === 0 ? null : Math.max(...prior),
               },
             },
-      documentLoad: { url, finalUrl: url, status: 200, hops: [{ url, status: 200 }] },
+      // The WireTap seals each document load under its own fact-log exchange id (test fill).
+      documentLoad: sealedLoad(url, `doc-${++loadSeq}`),
     }
     return result
   },
@@ -212,8 +216,8 @@ function recorded(
     ...{
       requestJson: undefined,
       status,
-      responseHeaders: {},
-      responseBody: '',
+      responseHeaders: write === undefined ? {} : { 'content-type': 'application/json' },
+      responseBody: write === undefined ? '' : '{"id":1}',
       responseJson: undefined,
     },
     ...{ actorPersona: persona, actorTenant: 'tenant-a', actorRole: null },
@@ -306,10 +310,9 @@ const settleWith = (privilege: (writer: string) => BrowserWriterPrivilege) => (r
   settleBrowserExecRoundWithRenderSweep(
     round,
     INPUT,
-    { runId: RUN_ID, targetOrigin: origin, credentialOf },
+    browserExecTestHost(credentialOf),
     sweep,
     privilege,
-    () => undefined,
   )
 const ALL_LOW = () => 'low' as const
 const ADMIN_ALICE = (w: string) => (w === 'alice' ? 'privileged' : 'low') as BrowserWriterPrivilege
@@ -359,7 +362,8 @@ describe('(a) stored browser sink: principal_b render / low replant vs escaped c
     const { state, mint, write } = await storedRound('alice')
     await manualSelfProbe(state, 'alice', mint.nonce)
     const { rejected, plan, out, counters } = await armRound(state, write, ALL_LOW)
-    assert.equal(rejected.reasonCode, 'xss_stored_self_render')
+    // The writer's own manual render has no viewer pre-write twin of its own: the host fails it closed pre-kernel.
+    assert.equal(rejected.reasonCode, 'browser_exec_clean_twin_missing')
     assert.deepEqual(plan, { kind: 'steps', steps: [{ kind: 'render_as', persona: 'bob' }] })
     assert.equal(out.confirmed, true, out.hint ?? out.reasonCode)
     assert.deepEqual(out.receipt?.['exchangeIds'], [write.exchangeId])
@@ -371,15 +375,15 @@ describe('(a) stored browser sink: principal_b render / low replant vs escaped c
     )
   })
 
-  it('escaped-markup clean twin: the principal_b render rejects with xss_no_sink_witness (0 FP)', async () => {
+  it('escaped-markup clean twin: the principal_b render rejects with binding_not_invoked (0 FP)', async () => {
     mode = 'escape_all'
     const { state, mint, write } = await storedRound('alice')
     await manualSelfProbe(state, 'alice', mint.nonce)
     const { plan, out, counters } = await armRound(state, write, ALL_LOW)
     assert.equal(plan.kind, 'steps')
     assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'xss_no_sink_witness')
-    assert.ok(counters.includes(`${STORED_SINK}.rejected.xss_no_sink_witness`))
+    assert.equal(out.reasonCode, 'browser_exec_clean_twin_missing', 'the original rejection is relayed verbatim')
+    assert.ok(counters.includes(`${STORED_SINK}.rejected.binding_not_invoked`), counters.join())
   })
 
   it('confirms a privileged writer stored sink once a low persona replants it with a fresh host nonce', async () => {
@@ -399,7 +403,7 @@ describe('(a) stored browser sink: principal_b render / low replant vs escaped c
     assert.ok(counters.includes(`${STORED_SINK}.confirmed`))
   })
 
-  it('escape-low-writers clean twin (by-design admin markup): the low replant rejects xss_no_sink_witness (0 FP)', async () => {
+  it('escape-low-writers clean twin (by-design admin markup): the low replant rejects binding_not_invoked (0 FP)', async () => {
     mode = 'escape_low_writers'
     const { state, write } = await storedRound('alice')
     const { rejected, out, counters } = await armRound(state, write, ADMIN_ALICE)
@@ -410,7 +414,7 @@ describe('(a) stored browser sink: principal_b render / low replant vs escaped c
       'xss_stored_privileged_writer',
       'the original rejection is relayed verbatim',
     )
-    assert.ok(counters.includes(`${STORED_SINK}.rejected.xss_no_sink_witness`), counters.join())
+    assert.ok(counters.includes(`${STORED_SINK}.rejected.binding_not_invoked`), counters.join())
   })
 })
 
@@ -652,7 +656,7 @@ describe('(c2) state safety: a cross-round run persona seed marker is never repl
     })
     assert.deepEqual(replant, { kind: 'declined', reason: 'no_low_or_anon_writer' })
     const render = planStoredSinkArm({
-      rejectCode: 'xss_stored_self_render',
+      rejectCode: 'frame_is_writer_self_render',
       write,
       personas,
       surface: { kind: 'browser', manualProbe: false },
