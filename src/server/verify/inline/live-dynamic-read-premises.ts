@@ -359,7 +359,9 @@ const getOn = (e: Addressable, origin: string): boolean =>
 
 /**
  * DJ-VIS S1: resolve a `visibility_item_collection_parity` premise for a READ probe `GET P?<k>=R` from a ledger
- * `visibility_not_found` (or JSON GET 403) witness on `GET P/R`, else name the first missing leg. Diagnostics only: the
+ * `visibility_not_found` (or JSON GET 403) witness on `GET P/R`, else name the first missing leg. DJ-SDR S1: the
+ * specificity control is preferably a sibling `R_own` with an in-round owner + probe-persona `GET P?<k>=R_own` pair
+ * (already transcript hops, so nothing is injected for them). Diagnostics only: the
  * untouched kernel re-derives every invariant (first-touch bracket, lifecycle, request-plane closure, filtered list,
  * full-record parity, anonymous veto) from the transcript.
  */
@@ -378,6 +380,7 @@ export function resolveLiveVisibilityItemCollectionPremise(
     origin = normOrigin(probe.origin)
   const { query } = splitTarget(rbacPathAndQuery(probe))
   const ids = new Set([...query.values()].map(norm))
+  const probeKey = query.size === 1 ? [...query.keys()][0] : undefined
   const rid = ids.size === 1 ? [...ids][0]! : ''
   const probeSegs = segsOf(rbacPathAndQuery(probe)),
     itemSegs = [...probeSegs, rid]
@@ -428,7 +431,7 @@ export function resolveLiveVisibilityItemCollectionPremise(
   for (const w of preProbe) {
     const memSeq = inRoundSeq(w)
     const reDenied = mine.find(e => refused(e) && at(e, itemSegs) && seqOf(e) > seqOf(probe))
-    const control = mine.find(e => {
+    const controls = mine.filter(e => {
       const s = segsOf(rbacPathAndQuery(e))
       return (
         is2xx(e.status) &&
@@ -440,6 +443,26 @@ export function resolveLiveVisibilityItemCollectionPremise(
         (reDenied === undefined || seqOf(e) < seqOf(reDenied))
       )
     })
+    // DJ-SDR S1: prefer the sibling `R_own` the round also read as `GET P?<k>=R_own` under both the owner and the probe
+    // persona before the probe (the kernel's leaf `D_cal` pair, re-derived there from the whole transcript).
+    const calibrates = (e: IntraTenantRbacExchange): boolean => {
+      const own = segsOf(rbacPathAndQuery(e)).at(-1)
+      const read = (by: string | null | undefined) =>
+        others.some(x => {
+          const t = splitTarget(rbacPathAndQuery(x))
+          return (
+            norm(x.actorPersona) === norm(by) &&
+            is2xx(x.status) &&
+            seqOf(x) < seqOf(probe) &&
+            sameSegs(segsOf(t.base), probeSegs) &&
+            t.query.size === 1 &&
+            probeKey !== undefined &&
+            norm(t.query.get(probeKey)) === own
+          )
+        })
+      return read(probe.actorPersona) && read(w.ownerExchange.persona)
+    }
+    const control = controls.find(calibrates) ?? controls[0]
     if (!control) {
       missAt('visibility_no_specificity_control')
       continue
