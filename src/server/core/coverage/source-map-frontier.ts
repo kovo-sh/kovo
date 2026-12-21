@@ -61,93 +61,189 @@ export interface SourceModuleIndex {
  * in code (view templates bound to controllers, XML handler/route/config descriptors, SQL and GraphQL / protobuf
  * operation schemas), so the frontier and the repo topology digest never treat them as inert data.
  */
-export const SERVER_TEMPLATE_SOURCE_EXTS: ReadonlySet<string> = new Set([
-  '.xml',
-  '.vm',
-  '.ftl',
-  '.erb',
-  '.ejs',
-  '.hbs',
-  '.jinja',
-  '.j2',
-  '.twig',
-  '.jsp',
-  '.gsp',
-  '.liquid',
-  '.graphql',
-  '.proto',
-  '.sql',
-])
+const SERVER_TEMPLATE_EXT_TABLE: Readonly<Record<string, true>> = {
+  '.xml': true,
+  '.vm': true,
+  '.ftl': true,
+  '.erb': true,
+  '.ejs': true,
+  '.hbs': true,
+  '.jinja': true,
+  '.j2': true,
+  '.twig': true,
+  '.jsp': true,
+  '.gsp': true,
+  '.liquid': true,
+  '.graphql': true,
+  '.proto': true,
+  '.sql': true,
+}
+export const SERVER_TEMPLATE_SOURCE_EXTS: ReadonlySet<string> = new Set(Object.keys(SERVER_TEMPLATE_EXT_TABLE))
 
 /** Server-side source extensions across mainstream languages plus executable templates / schemas (lockfiles never match). */
+const POLYGLOT_CODE_EXT_TABLE: Readonly<Record<string, true>> = {
+  '.ts': true,
+  '.tsx': true,
+  '.mts': true,
+  '.cts': true,
+  '.js': true,
+  '.jsx': true,
+  '.mjs': true,
+  '.cjs': true,
+  '.py': true,
+  '.rb': true,
+  '.go': true,
+  '.java': true,
+  '.kt': true,
+  '.kts': true,
+  '.scala': true,
+  '.groovy': true,
+  '.php': true,
+  '.rs': true,
+  '.cs': true,
+  '.fs': true,
+  '.vb': true,
+  '.ex': true,
+  '.exs': true,
+  '.erl': true,
+  '.clj': true,
+  '.swift': true,
+  '.dart': true,
+  '.cr': true,
+  '.nim': true,
+  '.lua': true,
+  '.pl': true,
+  '.pm': true,
+  '.hs': true,
+  '.ml': true,
+  '.c': true,
+  '.cc': true,
+  '.cpp': true,
+  '.h': true,
+  '.hpp': true,
+  '.zig': true,
+}
 export const POLYGLOT_SOURCE_EXTS: ReadonlySet<string> = new Set([
   ...SERVER_TEMPLATE_SOURCE_EXTS,
-  '.ts',
-  '.tsx',
-  '.mts',
-  '.cts',
-  '.js',
-  '.jsx',
-  '.mjs',
-  '.cjs',
-  '.py',
-  '.rb',
-  '.go',
-  '.java',
-  '.kt',
-  '.kts',
-  '.scala',
-  '.groovy',
-  '.php',
-  '.rs',
-  '.cs',
-  '.fs',
-  '.vb',
-  '.ex',
-  '.exs',
-  '.erl',
-  '.clj',
-  '.swift',
-  '.dart',
-  '.cr',
-  '.nim',
-  '.lua',
-  '.pl',
-  '.pm',
-  '.hs',
-  '.ml',
-  '.c',
-  '.cc',
-  '.cpp',
-  '.h',
-  '.hpp',
-  '.zig',
+  ...Object.keys(POLYGLOT_CODE_EXT_TABLE),
 ])
 
 /** Toolchain output / dependency trees beyond the shared walker's skip set (incl. exported framework build assets). */
-const POLYGLOT_EXTRA_SKIP_DIRS: ReadonlySet<string> = new Set([
-  '_next',
-  '_build',
-  'deps',
-  '.gradle',
-  'bower_components',
-  'Pods',
-  '.dart_tool',
-  'zig-cache',
-  'zig-out',
-  'Debug',
-  'Release',
-])
+const POLYGLOT_EXTRA_SKIP_DIR_TABLE: Readonly<Record<string, true>> = {
+  '_next': true,
+  '_build': true,
+  'deps': true,
+  '.gradle': true,
+  'bower_components': true,
+  'Pods': true,
+  '.dart_tool': true,
+  'zig-cache': true,
+  'zig-out': true,
+  'Debug': true,
+  'Release': true,
+}
+const POLYGLOT_EXTRA_SKIP_DIRS: ReadonlySet<string> = new Set(Object.keys(POLYGLOT_EXTRA_SKIP_DIR_TABLE))
 
-/** HTTP-method token (optionally `*Mapping`) applied directly to a path literal. */
-const ROUTE_REGISTRATION_RE =
-  /\b(?:get|post|put|patch|delete|head|options|any|all)(?:Mapping)?\b\s*[(!]?\s*(?:[A-Za-z_]+\s*=\s*)?["'`]\/[\w\-.:{}<>[\]*/]*["'`]/gi
-/** Any call whose first argument is a path literal (`HandleFunc("/x"`, `.route("/x"`). */
-const PATH_LITERAL_CALL_RE = /[A-Za-z_]\w*\s*\(\s*["'`]\/[\w\-.:{}<>[\]*/]*["'`]/g
+/** HTTP-method tokens (case-insensitive, optionally `*Mapping`) that register a route when applied to a path literal. */
+const ROUTE_METHOD_TOKENS: Readonly<Record<string, true>> = {
+  get: true,
+  post: true,
+  put: true,
+  patch: true,
+  delete: true,
+  head: true,
+  options: true,
+  any: true,
+  all: true,
+}
+const MAPPING_SUFFIX = 'mapping'
 
-const countMatches = (re: RegExp, text: string): number => {
+const isSpace = (ch: string): boolean => ch !== '' && ch.trim() === ''
+const isAsciiLetter = (ch: string): boolean => (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')
+const isAsciiDigit = (ch: string): boolean => ch >= '0' && ch <= '9'
+const isIdentStart = (ch: string): boolean => isAsciiLetter(ch) || ch === '_'
+const isWordChar = (ch: string): boolean => isIdentStart(ch) || isAsciiDigit(ch)
+const isQuote = (ch: string): boolean => ch === '"' || ch === "'" || ch === '`'
+/** Path-literal body characters after the leading `/` (`\w`, `-`, `.`, `:`, `{}`, `<>`, `[]`, `*`, `/`). */
+const isPathLiteralChar = (ch: string): boolean => isWordChar(ch) || '-.:{}<>[]*/'.includes(ch)
+
+interface PathLiteral {
+  /** Index of the opening quote. */
+  readonly open: number
+  /** Index just past the closing quote. */
+  readonly end: number
+}
+
+/** Every quoted path literal (`"/x"`, `'/x/:id'`, `` `/x` ``; open and close quote may differ), in source order. */
+function pathLiterals(text: string): PathLiteral[] {
+  const out: PathLiteral[] = []
+  for (let i = 0; i + 1 < text.length; i += 1) {
+    if (!isQuote(text[i]!) || text[i + 1] !== '/') continue
+    let j = i + 2
+    while (j < text.length && isPathLiteralChar(text[j]!)) j += 1
+    if (j < text.length && isQuote(text[j]!)) out.push({ open: i, end: j + 1 })
+  }
+  return out
+}
+
+const skipSpaceBack = (text: string, at: number): number => {
+  let i = at
+  while (i >= 0 && isSpace(text[i]!)) i -= 1
+  return i
+}
+/** Start index of the maximal run of `pred` characters ending at `at` (inclusive); `at + 1` when the run is empty. */
+const runStartBack = (text: string, at: number, pred: (ch: string) => boolean): number => {
+  let i = at
+  while (i >= 0 && pred(text[i]!)) i -= 1
+  return i + 1
+}
+
+/**
+ * Start of a call whose first argument is the literal opening at `open` (`HandleFunc("/x"`, `.route("/x"`): the first
+ * identifier-start character of the word run directly before `(`; `-1` when the literal is no call argument.
+ */
+function pathLiteralCallStart(text: string, open: number): number {
+  const paren = skipSpaceBack(text, open - 1)
+  if (paren < 0 || text[paren] !== '(') return -1
+  const wordEnd = skipSpaceBack(text, paren - 1)
+  for (let i = runStartBack(text, wordEnd, isWordChar); i <= wordEnd; i += 1) if (isIdentStart(text[i]!)) return i
+  return -1
+}
+
+/**
+ * Start of an HTTP-method registration applied to the literal opening at `open`: a whole method word (optionally
+ * `*Mapping`), then optional whitespace, an optional `(` / `!`, and an optional `name =` keyword argument
+ * (`app.get("/x"`, `@GetMapping(value = "/x"`, `get!("/x"`, `get '/x'`); `-1` otherwise.
+ */
+function routeRegistrationStart(text: string, open: number): number {
+  let i = skipSpaceBack(text, open - 1)
+  if (i >= 0 && text[i] === '=') {
+    const nameEnd = skipSpaceBack(text, i - 1)
+    const nameStart = runStartBack(text, nameEnd, isIdentStart)
+    if (nameStart > nameEnd) return -1
+    i = nameStart - 1
+    // The method word's trailing word boundary needs whitespace or `(` / `!` before the keyword name.
+    if (i < 0 || !(isSpace(text[i]!) || text[i] === '(' || text[i] === '!')) return -1
+    i = skipSpaceBack(text, i)
+  }
+  if (i >= 0 && (text[i] === '(' || text[i] === '!')) i = skipSpaceBack(text, i - 1)
+  const wordStart = runStartBack(text, i, isWordChar)
+  if (wordStart > i) return -1
+  const word = text.slice(wordStart, i + 1).toLowerCase()
+  const method = word.endsWith(MAPPING_SUFFIX) ? word.slice(0, -MAPPING_SUFFIX.length) : ''
+  return Object.hasOwn(ROUTE_METHOD_TOKENS, word) || Object.hasOwn(ROUTE_METHOD_TOKENS, method) ? wordStart : -1
+}
+
+/** Non-overlapping, leftmost-first count of literals whose `startOf` shape matches (a later match never reuses text). */
+function countShapes(text: string, literals: readonly PathLiteral[], startOf: (text: string, open: number) => number): number {
   let n = 0
-  for (const _ of text.matchAll(re)) n += 1
+  let lastEnd = 0
+  for (const lit of literals) {
+    const start = startOf(text, lit.open)
+    if (start < 0 || start < lastEnd) continue
+    n += 1
+    lastEnd = lit.end
+  }
   return n
 }
 
@@ -167,8 +263,9 @@ export function indexSourceModules(
   const languages: Record<string, number> = {}
   const modules: SourceModuleRank[] = result.files.map(file => {
     languages[file.ext] = (languages[file.ext] ?? 0) + 1
-    const routeRegistrations = countMatches(ROUTE_REGISTRATION_RE, file.text)
-    const pathLiteralCalls = countMatches(PATH_LITERAL_CALL_RE, file.text)
+    const literals = pathLiterals(file.text)
+    const routeRegistrations = countShapes(file.text, literals, routeRegistrationStart)
+    const pathLiteralCalls = countShapes(file.text, literals, pathLiteralCallStart)
     const score = routeRegistrations * 4 + pathLiteralCalls
     return { rel: file.rel, ext: file.ext, score, routeRegistrations, pathLiteralCalls }
   })

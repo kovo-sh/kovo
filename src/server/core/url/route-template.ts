@@ -32,30 +32,191 @@ export interface RouteTemplateOptions {
   collapseConcreteIds?: boolean
 }
 
-const EXPRESS_PARAM_RE = /^:([A-Za-z_][A-Za-z0-9_-]{0,63})$/
-const NEXT_PARAM_RE = /^\[{1,2}(?:\.\.\.)?([A-Za-z_][A-Za-z0-9_-]{0,63})\]{1,2}$/
-const OPENAPI_PARAM_RE = /^\{([A-Za-z_][A-Za-z0-9_-]{0,63})\}$/
-const DJANGO_PARAM_RE = /^<(?:[A-Za-z0-9_]+:)?([A-Za-z_][A-Za-z0-9_-]{0,63})>$/
-const GENERIC_BRACKET_PARAM_RE = /^(?:\[[^\]]{1,64}\]|\{[^}]{1,64}\}|<[^>]{1,64}>)$/
+const isLower = (ch: string): boolean => ch >= 'a' && ch <= 'z'
+const isUpper = (ch: string): boolean => ch >= 'A' && ch <= 'Z'
+const isLetter = (ch: string): boolean => isLower(ch) || isUpper(ch)
+const isDigit = (ch: string): boolean => ch >= '0' && ch <= '9'
+const isAlnum = (ch: string): boolean => isLetter(ch) || isDigit(ch)
+const isHex = (ch: string): boolean => isDigit(ch) || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F')
+const isIdSep = (ch: string): boolean => ch === '_' || ch === '-'
+const isAlnumOrSep = (ch: string): boolean => isAlnum(ch) || isIdSep(ch)
+const every = (v: string, pred: (ch: string) => boolean): boolean => [...v].every(pred)
+const some = (v: string, pred: (ch: string) => boolean): boolean => [...v].some(pred)
+const countOf = (v: string, pred: (ch: string) => boolean): number => [...v].filter(pred).length
+/** Length of the leading run of `pred` characters. */
+const leadRun = (v: string, pred: (ch: string) => boolean): number => {
+  let i = 0
+  while (i < v.length && pred(v[i]!)) i += 1
+  return i
+}
+/** ASCII-only lowercase (a non-ASCII letter never folds into an ASCII one, matching regex `/i` without `u`). */
+const asciiLower = (v: string): string => [...v].map(ch => (isUpper(ch) ? ch.toLowerCase() : ch)).join('')
 
-const VERSION_OR_PROTOCOL_SEGMENT_RE =
-  /^(?:api[_-]?v\d+|v\d+(?:[_-](?:alpha|beta|rc)\d*)?|oauth[_-]?2|http[_-]?2|utf[_-]?8|sha[_-]?256|base[_-]?64)$/i
-const ULID_SEGMENT_RE = /^(?=.*\d)[0-9A-HJKMNP-TV-Z]{26}$/i
-const PREFIXED_OR_BARE_HEX_RE = /^(?:[a-z]{1,10}[_-])?[0-9a-f]{8,}$/i
-const PREFIXED_DIGIT_ID_RE = /^[a-z]{1,12}[_-][0-9a-z]*\d[0-9a-z_-]*$/i
-const PREFIXED_MIXED_CASE_ID_RE = /^[a-z]{2,6}_(?=.*[A-Z])(?=.*[a-z])[A-Za-z0-9]{4,}$/
-// Multi-word prefixed opaque IDs (`envelope_item_ylfvlhhyhfvvbvxd`, `job-export-a1b2c3d4e5f6`): one or more letter
-// words joined by `_`/`-`, then a separator-free trailing token that is either >= 16 alphanumerics (random-alphabet
-// ids, letters-only included) or >= 12 alphanumerics mixing digits and letters. Static snake/kebab route words
-// (`user_profile`, `export_csv`, `health_check`) never carry such a token, so they stay literal.
-const PREFIXED_OPAQUE_ID_RE = /^[a-z]+(?:[_-][a-z]+)*[_-](?:[a-z0-9]{16,}|(?=[a-z0-9]*\d)(?=[a-z0-9]*[a-z])[a-z0-9]{12,})$/i
-const COMPACT_PREFIX_NUM_ID_RE = /^(?!es20\d\d$)[a-z]{2,8}\d{3,}$/i
-const OPAQUE_TOKEN_RE =
-  /^(?:(?=.*\d)(?=.*[a-zA-Z])[a-zA-Z0-9]{14,}|(?=(?:.*\d){2})(?=.*[a-zA-Z])[a-zA-Z0-9_-]{14,}|(?=.*[a-z])(?=.*[A-Z])(?=.*\d)[A-Za-z0-9_-]{12,})$/
+const MAX_PARAM_NAME_LENGTH = 64
+/** Route parameter name: an identifier start, then `[A-Za-z0-9_-]`, at most 64 characters. */
+const isParamName = (v: string): boolean =>
+  v.length >= 1 &&
+  v.length <= MAX_PARAM_NAME_LENGTH &&
+  (isLetter(v[0]!) || v[0] === '_') &&
+  every(v, ch => isAlnum(ch) || isIdSep(ch))
+
+/** Express `:name`. */
+function expressParamName(segment: string): string | undefined {
+  const name = segment.slice(1)
+  return segment.startsWith(':') && isParamName(name) ? name : undefined
+}
+
+/** Next.js `[id]` / `[...slug]` / `[[...slug]]` (one or two brackets on each side, counted independently). */
+function nextParamName(segment: string): string | undefined {
+  const open = leadRun(segment, ch => ch === '[')
+  let close = 0
+  while (close < segment.length - open && segment[segment.length - 1 - close] === ']') close += 1
+  if (open < 1 || open > 2 || close < 1 || close > 2) return undefined
+  const inner = segment.slice(open, segment.length - close)
+  const name = inner.startsWith('...') ? inner.slice(3) : inner
+  return isParamName(name) ? name : undefined
+}
+
+/** Text between a one-character `open` / `close` delimiter pair spanning the whole segment, else `undefined`. */
+function enclosed(segment: string, open: string, close: string): string | undefined {
+  return segment.length >= 2 && segment.startsWith(open) && segment.endsWith(close) ? segment.slice(1, -1) : undefined
+}
+
+/** OpenAPI `{id}`. */
+function openApiParamName(segment: string): string | undefined {
+  const inner = enclosed(segment, '{', '}')
+  return inner !== undefined && isParamName(inner) ? inner : undefined
+}
+
+/** Django / Flask `<id>` / `<int:id>` (converter `[A-Za-z0-9_]+`). */
+function djangoParamName(segment: string): string | undefined {
+  const inner = enclosed(segment, '<', '>')
+  if (inner === undefined) return undefined
+  const colon = inner.indexOf(':')
+  const converter = colon < 0 ? null : inner.slice(0, colon)
+  if (converter !== null && (converter === '' || !every(converter, ch => isAlnum(ch) || ch === '_'))) return undefined
+  const name = inner.slice(colon + 1)
+  return isParamName(name) ? name : undefined
+}
+
+/** Any `[...]` / `{...}` / `<...>` placeholder of 1-64 characters that never contain the closing delimiter. */
+function isGenericBracketParam(segment: string): boolean {
+  for (const [open, close] of [['[', ']'], ['{', '}'], ['<', '>']] as const) {
+    const inner = enclosed(segment, open, close)
+    if (inner !== undefined && inner.length >= 1 && inner.length <= MAX_PARAM_NAME_LENGTH && !inner.includes(close))
+      return true
+  }
+  return false
+}
+
+/** Protocol / encoding literal words and the number each pairs with (`oauth2`, `http_2`, `utf-8`, `sha256`, `base64`). */
+const PROTOCOL_LITERAL_NUMBERS: Readonly<Record<string, string>> = {
+  oauth: '2',
+  http: '2',
+  utf: '8',
+  sha: '256',
+  base: '64',
+}
+/** Pre-release labels of a `v<n>` version segment (`v2-beta`, `v1_rc3`). */
+const PRE_RELEASE_LABELS: Readonly<Record<string, true>> = { alpha: true, beta: true, rc: true }
+const isDigits = (v: string): boolean => v.length > 0 && every(v, isDigit)
+const withoutOptionalSep = (v: string): string => (v.length > 0 && isIdSep(v[0]!) ? v.slice(1) : v)
+
+/** `v<n>` optionally followed by `[_-]alpha|beta|rc<n?>` (input already ASCII-lowercased). */
+function isVersionWord(lower: string): boolean {
+  if (!lower.startsWith('v')) return false
+  const digits = leadRun(lower.slice(1), isDigit)
+  if (digits === 0) return false
+  const rest = lower.slice(1 + digits)
+  if (rest === '') return true
+  if (!isIdSep(rest[0]!)) return false
+  const label = rest.slice(1)
+  const labelEnd = leadRun(label, isLower)
+  return Object.hasOwn(PRE_RELEASE_LABELS, label.slice(0, labelEnd)) && every(label.slice(labelEnd), isDigit)
+}
+
+/** API version (`v2`, `api_v1`, `v3-beta2`) and protocol / encoding literals that look numeric but are route words. */
+function isVersionOrProtocolSegment(decoded: string): boolean {
+  const lower = asciiLower(decoded)
+  if (lower.startsWith('api')) {
+    const rest = withoutOptionalSep(lower.slice(3))
+    if (rest.startsWith('v') && isDigits(rest.slice(1))) return true
+  }
+  if (isVersionWord(lower)) return true
+  const wordEnd = leadRun(lower, isLower)
+  const word = lower.slice(0, wordEnd)
+  return Object.hasOwn(PROTOCOL_LITERAL_NUMBERS, word) && withoutOptionalSep(lower.slice(wordEnd)) === PROTOCOL_LITERAL_NUMBERS[word]
+}
+
+const ULID_LENGTH = 26
+/** Crockford base32 (case-insensitive; `I`, `L`, `O`, `U` excluded). */
+const isCrockfordChar = (ch: string): boolean => {
+  if (isDigit(ch)) return true
+  const upper = isLower(ch) ? ch.toUpperCase() : ch
+  return isUpper(upper) && upper !== 'I' && upper !== 'L' && upper !== 'O' && upper !== 'U'
+}
+const isUlidSegment = (v: string): boolean => v.length === ULID_LENGTH && every(v, isCrockfordChar) && some(v, isDigit)
+
+/** Optional `<1-10 letters>[_-]` prefix, then >= 8 hex digits (`deadbeef01`, `ord_9f86d081`). */
+function isPrefixedOrBareHex(v: string): boolean {
+  const prefix = leadRun(v, isLetter)
+  const hex = prefix >= 1 && prefix <= 10 && isIdSep(v[prefix] ?? '') ? v.slice(prefix + 1) : v
+  return hex.length >= 8 && every(hex, isHex)
+}
+
+/** `<1-12 letters>[_-]` then `[0-9a-z_-]*` whose first digit precedes its first separator (`inv_2024a`, `job-7`). */
+function isPrefixedDigitId(v: string): boolean {
+  const prefix = leadRun(v, isLetter)
+  if (prefix < 1 || prefix > 12 || !isIdSep(v[prefix] ?? '')) return false
+  const rest = v.slice(prefix + 1)
+  return every(rest, isAlnumOrSep) && leadRun(rest, isAlnum) > leadRun(rest, isLetter)
+}
+
+/** `<2-6 lowercase>_` then >= 4 alphanumerics mixing upper and lower case (`cus_NffrFeUfNV2Hib`). */
+function isPrefixedMixedCaseId(v: string): boolean {
+  const prefix = leadRun(v, isLower)
+  if (prefix < 2 || prefix > 6 || v[prefix] !== '_') return false
+  const rest = v.slice(prefix + 1)
+  return rest.length >= 4 && every(rest, isAlnum) && some(rest, isUpper) && some(rest, isLower)
+}
+
+/**
+ * Multi-word prefixed opaque IDs (`envelope_item_ylfvlhhyhfvvbvxd`, `job-export-a1b2c3d4e5f6`): one or more letter
+ * words joined by `_`/`-`, then a separator-free trailing token that is either >= 16 alphanumerics (random-alphabet
+ * ids, letters-only included) or >= 12 alphanumerics mixing digits and letters. Static snake/kebab route words
+ * (`user_profile`, `export_csv`, `health_check`) never carry such a token, so they stay literal.
+ */
+function isPrefixedOpaqueId(v: string): boolean {
+  const words: string[] = ['']
+  for (const ch of v) {
+    if (isIdSep(ch)) words.push('')
+    else words[words.length - 1] += ch
+  }
+  const token = words.pop()!
+  if (words.length === 0 || !words.every(w => w.length > 0 && every(w, isLetter))) return false
+  if (!every(token, isAlnum)) return false
+  return token.length >= 16 || (token.length >= 12 && some(token, isDigit) && some(token, isLetter))
+}
+
+/** `<2-8 letters><3+ digits>` (`inv00042`), except an `es20xx` language-edition literal. */
+function isCompactPrefixNumId(v: string): boolean {
+  const prefix = leadRun(v, isLetter)
+  if (prefix < 2 || prefix > 8 || !isDigits(v.slice(prefix)) || v.length - prefix < 3) return false
+  return !(v.length === 6 && asciiLower(v.slice(0, 4)) === 'es20')
+}
+
+/** Random-alphabet opaque tokens: >= 14 alphanumerics with a digit and a letter, with `_`/`-` and >= 2 digits, or >= 12 mixed-case. */
+function isOpaqueToken(v: string): boolean {
+  if (!every(v, isAlnumOrSep)) return false
+  const hasLetter = some(v, isLetter)
+  if (v.length >= 14 && hasLetter && every(v, isAlnum) && some(v, isDigit)) return true
+  if (v.length >= 14 && hasLetter && countOf(v, isDigit) >= 2) return true
+  return v.length >= 12 && some(v, isLower) && some(v, isUpper) && some(v, isDigit)
+}
 
 /** Framework (non-Express) named param: Next.js `[id]` / `[...slug]` / `[[...slug]]`, OpenAPI `{id}`, Django `<int:id>`. */
 function frameworkParamName(segment: string): string | undefined {
-  return (NEXT_PARAM_RE.exec(segment) ?? OPENAPI_PARAM_RE.exec(segment) ?? DJANGO_PARAM_RE.exec(segment))?.[1]
+  return nextParamName(segment) ?? openApiParamName(segment) ?? djangoParamName(segment)
 }
 
 /**
@@ -63,7 +224,21 @@ function frameworkParamName(segment: string): string | undefined {
  * segment (`:orgId`, `[...slug]`, `{orgId}`, `<int:id>` -> `orgId` / `slug` / `orgId` / `id`); `undefined` otherwise.
  */
 export function placeholderName(segment: string): string | undefined {
-  return EXPRESS_PARAM_RE.exec(segment)?.[1] ?? frameworkParamName(segment)
+  return expressParamName(segment) ?? frameworkParamName(segment)
+}
+
+/** Length of a leading RFC 3986 `scheme://` (`scheme = ALPHA *( ALPHA / DIGIT / "+" / "-" / "." )`), else `0`. */
+export function urlSchemePrefixLength(text: string): number {
+  if (!isLetter(text[0] ?? '')) return 0
+  const end = 1 + leadRun(text.slice(1), ch => isAlnum(ch) || ch === '+' || ch === '.' || ch === '-')
+  return text.startsWith('://', end) ? end + 3 : 0
+}
+
+/** Collapse every run of two or more `/` into one. */
+export function collapseSlashRuns(text: string): string {
+  let out = ''
+  for (const ch of text) if (ch !== '/' || !out.endsWith('/')) out += ch
+  return out
 }
 
 function decodeSegmentSafe(segment: string): string {
@@ -76,17 +251,17 @@ function decodeSegmentSafe(segment: string): string {
 }
 
 function isConcreteIdSegment(decoded: string): boolean {
-  if (VERSION_OR_PROTOCOL_SEGMENT_RE.test(decoded)) return false
+  if (isVersionOrProtocolSegment(decoded)) return false
   return (
     isUuidSegment(decoded) ||
-    ULID_SEGMENT_RE.test(decoded) ||
+    isUlidSegment(decoded) ||
     isNumericSegment(decoded) ||
-    PREFIXED_OR_BARE_HEX_RE.test(decoded) ||
-    PREFIXED_DIGIT_ID_RE.test(decoded) ||
-    PREFIXED_MIXED_CASE_ID_RE.test(decoded) ||
-    PREFIXED_OPAQUE_ID_RE.test(decoded) ||
-    COMPACT_PREFIX_NUM_ID_RE.test(decoded) ||
-    OPAQUE_TOKEN_RE.test(decoded) ||
+    isPrefixedOrBareHex(decoded) ||
+    isPrefixedDigitId(decoded) ||
+    isPrefixedMixedCaseId(decoded) ||
+    isPrefixedOpaqueId(decoded) ||
+    isCompactPrefixNumId(decoded) ||
+    isOpaqueToken(decoded) ||
     isRedactedPlaceholderSegment(decoded) ||
     isCapabilityHandleSegment(decoded)
   )
@@ -126,7 +301,7 @@ function canonicalRouteTemplateText(path: string, options?: RouteTemplateOptions
   if (!raw) return '/'
 
   let pathname = raw
-  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(raw)) {
+  if (urlSchemePrefixLength(raw) > 0) {
     try {
       pathname = new URL(raw).pathname || '/'
     } catch {
@@ -139,7 +314,7 @@ function canonicalRouteTemplateText(path: string, options?: RouteTemplateOptions
   if (hIdx >= 0) pathname = pathname.slice(0, hIdx)
 
   if (!pathname.startsWith('/')) pathname = `/${pathname}`
-  pathname = pathname.replace(/\/{2,}/g, '/')
+  pathname = collapseSlashRuns(pathname)
   if (pathname.length > 1 && pathname.endsWith('/')) {
     pathname = pathname.slice(0, -1)
   }
@@ -150,7 +325,7 @@ function canonicalRouteTemplateText(path: string, options?: RouteTemplateOptions
 
     const decoded = decodeSegmentSafe(seg)
 
-    const expressName = EXPRESS_PARAM_RE.exec(decoded)?.[1]
+    const expressName = expressParamName(decoded)
     if (expressName !== undefined) {
       return preserveParamNames || preserveColonParams ? `:${expressName}` : ':id'
     }
@@ -159,7 +334,7 @@ function canonicalRouteTemplateText(path: string, options?: RouteTemplateOptions
     if (frameworkName !== undefined) {
       return preserveParamNames && !preserveColonParams ? `:${frameworkName}` : ':id'
     }
-    if (GENERIC_BRACKET_PARAM_RE.test(decoded)) {
+    if (isGenericBracketParam(decoded)) {
       return ':id'
     }
 
