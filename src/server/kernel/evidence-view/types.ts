@@ -309,8 +309,12 @@ export type DecodeContradiction =
   | 'query_duplicate_key'
   | 'query_second_question_mark'
 
-/** Body-only decode reasons (`decodeRawWireJson`). */
-export type BodyDecodeReason = 'json_malformed' | 'envelope_truncated' | 'envelope_absent'
+/** Body-only decode reasons (`decodeRawWireJson`): a repeated JSON key is two readings, never a last-wins fold. */
+export type BodyDecodeReason =
+  | 'json_malformed'
+  | 'json_duplicate_key'
+  | 'envelope_truncated'
+  | 'envelope_absent'
 
 /** Raw-wire decode result. `ok: true` is only representable for a raw-wire source, never `pre_parsed_lossy`. */
 export type DecodedValue<
@@ -391,7 +395,7 @@ export interface EvidenceView extends EvidenceViewSeal {
     x: AttestedExchangeRef,
   ): Attested<ReadonlyMap<string, string>> | UnobservedFact | ContradictedFact
   envelope(x: AttestedExchangeRef): EnvelopeCompleteness
-  responseJson(x: AttestedExchangeRef): Attested<unknown> | UnobservedFact
+  responseJson(x: AttestedExchangeRef): Attested<unknown> | UnobservedFact | ContradictedFact
   walk<T extends WireScalar>(payload: Attested<unknown>, needle: T): WalkPresence<T>
   /**
    * The request's protocol operation, decoded only from raw wire custody. A repeated JSON key (in any carrier), a

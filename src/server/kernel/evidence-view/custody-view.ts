@@ -16,7 +16,8 @@ import type { EvidenceView } from './types.ts'
 
 /**
  * A request body as the sealed view shows it: raw wire text (`json` = its JSON decode, `undefined` when not JSON), no
- * body sent, a body kept only pre-parsed (`lossy`: never decoded by the view), or unobservable (unsealed exchange).
+ * body sent, a body kept only pre-parsed (`lossy`: never decoded by the view), or unobservable (unsealed exchange, or
+ * a body that repeats a JSON key: two readings).
  */
 export type SealedRequestBody =
   | { readonly kind: 'wire'; readonly text: string; readonly json: unknown }
@@ -68,9 +69,16 @@ const CUSTODY_EPOCH = Object.freeze({ id: 'fact-transcript' })
 const NO_BODY = Object.freeze({ kind: 'none' } as const)
 const LOSSY_BODY = Object.freeze({ kind: 'lossy' } as const)
 const UNOBSERVED_BODY = Object.freeze({ kind: 'unobserved' } as const)
-/** The fact graph's own raw-wire request decode (same ceiling), so a sealed body reads as the builder decoded it. */
-const wireJson = (text: string): unknown =>
-  requestWireJson(readRequestWireBody(text, undefined), MAX_WIRE_BODY_CHARS)
+/**
+ * The fact graph's own raw-wire request decode (same ceiling), so a sealed body reads as the builder decoded it. A body
+ * repeating a JSON key has two readings (first-wins / last-wins): it is unobserved, never the last-wins fold.
+ */
+const wirePayload = (text: string): SealedRequestBody => {
+  const wire = readRequestWireBody(text, undefined)
+  if (wire.kind === 'raw_wire' && !wire.decoded.ok && wire.decoded.reason === 'json_duplicate_key')
+    return UNOBSERVED_BODY
+  return { kind: 'wire', text, json: requestWireJson(wire, MAX_WIRE_BODY_CHARS) }
+}
 
 /** Seals `exchanges` (`null` when an empty, duplicate or unsequenced exchange id makes the seal refuse: fail closed). */
 export function sealFactCustodyView(exchanges: readonly FactExchange[]): FactCustodyView | null {
@@ -112,8 +120,7 @@ export function sealFactCustodyView(exchanges: readonly FactExchange[]): FactCus
       if (text.suffix === 'envelope_absent') return NO_BODY
       return text.suffix === 'pre_parsed_lossy' ? LOSSY_BODY : UNOBSERVED_BODY
     }
-    const wire = view.read(text)
-    return { kind: 'wire', text: wire, json: wireJson(wire) }
+    return wirePayload(view.read(text))
   }
   const responsePayload = (f: FactExchange): SealedResponseBody => {
     const r = refOf(f)

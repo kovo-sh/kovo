@@ -249,19 +249,23 @@ test('R3-05 review: repeated-key JSON, truncated/malformed JSON, object keys, ca
         createResponse: { pk: 42 },
       },
     ],
-    [
-      'duplicate JSON key in create request body',
-      {
-        createResponse: { pk: 42 },
-        createReq: `{"account":42,"account":99,"name":"${CANARY}"}`,
-      },
-    ],
   ]
   for (const [label, opts] of cases) {
     const v = evaluateTenancyCanary(wireReadInput(opts))
     assert.equal(v.confirmed, false, label)
     assert.equal(v.rejectedBy, UNBOUND, `${label}: ${v.reason}`)
   }
+  // A repeated key in the create request body leaves the setup request undecodable
+  // (`json_duplicate_key`), so the victim anchor cannot be proven private: it fails
+  // closed at the earlier anchor gate instead of the freshness gate.
+  const dupReq = evaluateTenancyCanary(
+    wireReadInput({
+      createResponse: { pk: 42 },
+      createReq: `{"account":42,"account":99,"name":"${CANARY}"}`,
+    }),
+  )
+  assert.equal(dupReq.confirmed, false, 'duplicate JSON key in create request body')
+  assert.equal(dupReq.rejectedBy, 'victim_anchor_public_or_shared', dupReq.reason)
 })
 
 test('R3-05 review clean twins: distinct object key, distinct Location and distinct case-folded string pk still confirm', () => {

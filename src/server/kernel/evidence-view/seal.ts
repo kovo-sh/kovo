@@ -413,7 +413,7 @@ function decodeRequestOperation(p: Placed): DecodedRequestValue<DecodedRequest> 
   return { ok: true, source: 'raw_wire', value: op }
 }
 
-/** One plane's raw-wire JSON; a body that repeats a key decodes to a last-wins fold, so it is contradicted. */
+/** One plane's raw-wire JSON; a body that repeats a key is contradicted (`json_duplicate_key`), never a fold. */
 function planeJson(p: Placed, plane: WirePlane): DecodedRequestValue<unknown> {
   let body: WireBody = p.x.responseBody
   if (plane === 'request') {
@@ -422,11 +422,7 @@ function planeJson(p: Placed, plane: WirePlane): DecodedRequestValue<unknown> {
     if (p.req.body === null) return decodeFailure('envelope_absent')
     body = sentBody(p.req.body)
   }
-  const decoded = decodeRawWireJson(body)
-  const content = contentBody(body)
-  if (decoded.ok && content.kind === 'raw_wire' && repeatsJsonKey(content.text))
-    return decodeFailure('json_duplicate_key')
-  return decoded
+  return decodeRawWireJson(body)
 }
 
 /** The recorded header lines of one plane (`null` = never recorded). */
@@ -726,7 +722,9 @@ function sealView(
     },
     envelope: (handle: AttestedExchangeRef) =>
       assessEnvelopeCompleteness(placed(handle, 'envelope').x.responseBody),
-    responseJson: (handle: AttestedExchangeRef): Attested<unknown> | UnobservedFact => {
+    responseJson: (
+      handle: AttestedExchangeRef,
+    ): Attested<unknown> | UnobservedFact | ContradictedFact => {
       const folded = assessDecodedValue(
         decodeRawWireJson(placed(handle, 'responseJson').x.responseBody),
       )

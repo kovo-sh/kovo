@@ -575,8 +575,9 @@ describe('evaluateCausalProof: rejecting clean-twin counterexamples', () => {
     })
     const { s, spec } = crossTenantDelta({ readback })
     const r = rejected(evaluate(spec, s.p), 'causal_effect_unwitnessed')
-    // The obligation `delta` leaf binds over the last-wins fold; the evaluator's own codec read refuses the document.
-    assert.equal(why(r), 'readback_entity_unbound')
+    // P0 c60-8b0e09c90d: the sealed view's own decoder refuses the repeated key (`json_duplicate_key`), so the obligation
+    // `delta` leaf never binds a last-wins fold: no delta is witnessed.
+    assert.equal(why(r), 'effect_no_delta')
   })
 
   test('intervening grant: an owner share write inside the window intrudes', () => {

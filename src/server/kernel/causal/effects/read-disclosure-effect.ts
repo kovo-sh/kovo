@@ -286,6 +286,9 @@ export function requestCarries(
   if (hit !== false) return hit
   const wire = readRequestWireBody(text, undefined)
   if (wire.kind === 'raw_wire' && wire.decoded.ok) return jsonCarries(wire.decoded.value, needle)
+  // A repeated JSON key (two readings) may carry `needle` under any escape spelling: unknown.
+  if (wire.kind === 'raw_wire' && !wire.decoded.ok && wire.decoded.reason === 'json_duplicate_key')
+    return null
   return text.includes('\\u') ? null : false
 }
 

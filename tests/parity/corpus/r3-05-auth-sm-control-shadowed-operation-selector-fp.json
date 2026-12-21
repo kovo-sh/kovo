@@ -146,7 +146,7 @@
         "id": "control-repeats-method-selector-last-wins-matches-transition",
         "expected": {
           "confirmed": false,
-          "rejectedBy": "auth_state_machine_control_operation_unobserved"
+          "rejectedBy": "json_walk_budget_exhausted"
         },
         "exchanges": [
           {
@@ -257,7 +257,7 @@
         "id": "control-repeats-escaped-method-selector",
         "expected": {
           "confirmed": false,
-          "rejectedBy": "auth_state_machine_control_operation_unobserved"
+          "rejectedBy": "json_walk_budget_exhausted"
         },
         "exchanges": [
           {

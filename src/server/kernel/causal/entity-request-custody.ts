@@ -124,6 +124,9 @@ function requestCarries(p: FactEvidenceProjection, arm: CustodyArm, needle: stri
   if (textCarries(text, needle)) return true
   const wire = readRequestWireBody(text, undefined)
   if (wire.kind === 'raw_wire' && wire.decoded.ok) return jsonCarries(wire.decoded.value, needle)
+  // A repeated JSON key (two readings) may carry `needle` under any escape spelling: fail closed.
+  if (wire.kind === 'raw_wire' && !wire.decoded.ok && wire.decoded.reason === 'json_duplicate_key')
+    return true
   return text.includes('\\u')
 }
 

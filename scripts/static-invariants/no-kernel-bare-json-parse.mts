@@ -22,7 +22,6 @@ const CODECS: ReadonlySet<string> = new Set([
 const SHRINK_ONLY_DEBT: Readonly<Record<string, number>> = {
   'src/server/kernel/causal/anon-create-entitlement.ts': 1,
   'src/server/kernel/causal/anon-read-entitlement.ts': 2,
-  'src/server/kernel/evidence-view/wire-completeness.ts': 1,
   'src/server/kernel/fact-graph/builder.ts': 1,
   'src/server/kernel/fact-graph/predicates.ts': 1,
   'src/server/kernel/invariants/baseline-disclosure.ts': 1,

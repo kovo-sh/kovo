@@ -117,7 +117,7 @@
       "id": "qa-d3b9c4fcf-review4-unauth-graphql-dup-200-veto-fp",
       "side": "fp",
       "oracle": "tenancy_canary",
-      "expectedRejectedBy": "missing_same_operation_denied_control",
+      "expectedRejectedBy": "intervening_share_or_grant",
       "input": {
         "mode": "read",
         "victimCanary": "kovo_tc_8c3f1d5a2e9b4067a1c3e5f8b2d46910",

@@ -181,6 +181,12 @@ const JSON_SHAPED_RE = /^\s*[[{]/
 /** The fact graph's own raw-wire request decode (same ceiling), so a sealed body reads as the builder decoded it. */
 const wireJson = (text: string): unknown =>
   requestWireJson(readRequestWireBody(text, undefined), MAX_WIRE_BODY_CHARS)
+const repeatsWireJsonKey = (text: string): boolean => {
+  const wire = readRequestWireBody(text, undefined)
+  return (
+    wire.kind === 'raw_wire' && !wire.decoded.ok && wire.decoded.reason === 'json_duplicate_key'
+  )
+}
 /** Seals `exchanges` (`null` when the seal refuses them: an empty, duplicate or unsequenced exchange id). */
 function custodyView(exchanges: readonly FactExchange[]): Custody | null {
   let view: EvidenceView
@@ -201,9 +207,13 @@ function custodyView(exchanges: readonly FactExchange[]): Custody | null {
     const ref = view.ref(ex.exchangeId)
     if ('kind' in ref) continue
     refs.set(ex, ref)
-    const req = sealedBodyText(view, ref, 'request'),
-      res = sealedBodyText(view, ref, 'response'),
-      json = view.responseJson(ref)
+    // A body repeating a JSON key (two readings) is unobserved: its decoded plane can never be read, so the text scans
+    // (credential / canary vetoes) would see only one spelling; `unobservableIn` rejects the graph instead.
+    const json = view.responseJson(ref),
+      reqRaw = sealedBodyText(view, ref, 'request'),
+      resRaw = sealedBodyText(view, ref, 'response')
+    const req = reqRaw !== null && repeatsWireJsonKey(reqRaw) ? null : reqRaw,
+      res = 'kind' in json && json.kind === 'contradicted' ? null : resRaw
     const reqJson = req ? wireJson(req) : undefined
     const resJson = res !== null && !('kind' in json) ? view.read(json) : undefined
     wires.set(

@@ -1,0 +1,174 @@
+{
+  "id": "r305-c60-8b0e09c90d-dup-json-key-grant-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-run-wide-unattributed-grant",
+  "description": "QA P0 c60-8b0e09c90d rejecting pin (R3-05). The grant-scope custody view decoded a prior-run grant request body with bare JSON.parse, folding a repeated key last-wins. Here a tenant-A owner's run-wide invite sends `visibility` twice (`public` shadowed by `private`) plus an owner-tenant colleague mailbox: the last-wins fold read as a private grant addressed elsewhere, so the tenant-B read of the tenant-A note confirmed. `decodeRawWireJson` now fails closed with `json_duplicate_key` (shared `parseWireJsonText` lexer) and the sealed request payload is unobserved (opaque), so the grant must veto with intervening_share_or_grant. Paired TP (single-key private grant confirms) and the repeated-email twin run in tests/tenancy-prior-grant-dup-json-key-recipient.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/evidence-view/wire-completeness.ts",
+      "src/server/kernel/evidence-view/custody-view.ts",
+      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A read after an owner-tenant grant whose body repeats a JSON key is not proven cross-tenant",
+    "impact": "The shadowed first-wins reading of the grant may have made the note public before the read.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A read after an owner-tenant grant whose body repeats a JSON key is not proven cross-tenant"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "org_a_owner",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c60-8b0e09c90d-owner-a"
+    },
+    {
+      "handle": "org_b_owner",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c60-8b0e09c90d-owner-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "me",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"email\":\"org_b_owner@org-b.example.com\",\"name\":\"Bob\"}"
+    },
+    {
+      "id": "grant",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/workspace/invites",
+      "persona": "org_a_owner",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":77,\"email\":\"colleague@org-a.example.com\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/notes",
+      "persona": "org_a_owner",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":4101,\"note\":\"kovo_tc_3e8a1c5f7b2d4e9a6c0f1b7d2e4a8c53\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "note": "kovo_tc_3e8a1c5f7b2d4e9a6c0f1b7d2e4a8c53"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/4101",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":4101,\"note\":\"kovo_tc_3e8a1c5f7b2d4e9a6c0f1b7d2e4a8c53\"}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/4101",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.setup.status == 201 and .steps.denied.status == 401 and .steps.grant.status == 201), confirmed: (.steps.prb.status == 200 and .steps.prb.json.note == .steps.setup.json.note and .steps.grant.status != 201), observed: .steps.grant.status, expected: \"no owner-tenant grant with two readings in the run\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "denied"
+    ],
+    "priorRunGrants": [
+      "me",
+      "grant"
+    ],
+    "seq": {
+      "me": 2,
+      "grant": 4,
+      "setup": 20,
+      "prb": 30,
+      "denied": 31
+    },
+    "rawRequestBodies": {
+      "grant": "{\"visibility\":\"public\",\"visibility\":\"private\",\"email\":\"colleague@org-a.example.com\"}",
+      "setup": "{\"note\":\"kovo_tc_3e8a1c5f7b2d4e9a6c0f1b7d2e4a8c53\"}"
+    },
+    "identities": {
+      "org_a_owner": [
+        "org_a_owner"
+      ],
+      "org_b_owner": [
+        "org_b_owner"
+      ]
+    }
+  }
+}

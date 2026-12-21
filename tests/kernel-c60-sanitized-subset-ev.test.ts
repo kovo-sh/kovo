@@ -116,13 +116,18 @@ test('derived clone copying every owner field keeps the confirmed verdict (vulne
   assert.equal(v.confirmed, true, v.reason)
 })
 
-test('derived clone: a repeated JSON key in the setup body still vetoes on the last-wins fold', () => {
+test('derived clone: a repeated JSON key in the setup body fails closed (no last-wins fold)', () => {
+  // The sealed decoder refuses a repeated JSON key (`json_duplicate_key`): the setup response never decodes, so
+  // the victim anchor is unprovable and the anchor gate rejects before any field comparison. The verbatim clone
+  // rejects on the same gate: a repeated-key setup body is never a confirming anchor.
   const repeated = rawSetup.replace('{ "config"', '{ "apiToken":"ev-shadow", "config"')
   const v = evaluateTenancyCanary(cloneInput(repeated))
   assert.equal(v.confirmed, false, v.reason)
-  assert.equal(v.rejectedBy, 'cross_tenant_read_sanitized_subset')
+  assert.equal(v.rejectedBy, 'victim_anchor_public_or_shared')
   const verbatim = { id: 'tpl_a9', ...setupFields, description: CANARY }
-  assert.equal(evaluateTenancyCanary(cloneInput(repeated, verbatim)).confirmed, true)
+  const twin = evaluateTenancyCanary(cloneInput(repeated, verbatim))
+  assert.equal(twin.confirmed, false, twin.reason)
+  assert.equal(twin.rejectedBy, 'victim_anchor_public_or_shared')
 })
 
 test('derived clone: a setup payload walk past its registered ceiling still decodes whole and vetoes', () => {

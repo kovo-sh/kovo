@@ -1171,7 +1171,8 @@ describe('@kernel R3-05 review #2: non-REST dup/case body keys, asymmetric bodie
         secondaryFkGqlPinInput({ requestBody: REVIEW2_PIN.secondaryFkGqlPin.cleanTwinAnonBody }),
       ),
     )
-    rejects(evaluateTenancyCanary(secondaryFkGqlPinInput()), 'missing_same_operation_anon_control')
+    // P0 c60-8b0e09c90d: the sealed decoder refuses the repeated-key anon body, so it may carry the mutation canary.
+    rejects(evaluateTenancyCanary(secondaryFkGqlPinInput()), 'mutation_canary_provenance_tainted')
     const caseColliding = REVIEW2_PIN.secondaryFkGqlPin.cleanTwinAnonBody.replace(
       '{"query":',
       '{"Query":"mutation AdminOnly { purgeTenant }","query":',
@@ -1504,10 +1505,8 @@ describe('@kernel R3-05 review #3: probe dup-key body, REST form dup keys, REST 
     assert.equal(REVIEW3_PIN.expected.confirmed, false)
     const cleanProbe = REVIEW3_PIN.secondaryFkGqlProbePin.cleanTwinProbeBody
     confirms(evaluateTenancyCanary(secondaryFkGqlProbePinInput({ probeBody: cleanProbe })))
-    rejects(
-      evaluateTenancyCanary(secondaryFkGqlProbePinInput()),
-      'missing_same_operation_anon_control',
-    )
+    // P0 c60-8b0e09c90d: a repeated-key probe body never attests the victim FK it submitted.
+    rejects(evaluateTenancyCanary(secondaryFkGqlProbePinInput()), 'probe_victim_fk_not_submitted')
     const caseProbe = cleanProbe.replace(
       '"variables":{"team_id":',
       '"variables":{"Team_id":"team_b_11aa22bb","team_id":',
@@ -2698,7 +2697,8 @@ describe('@kernel R3-05 review #5: tenancy-handle-squat handlePositions binds on
       evaluateTenancyHandleSquat(
         mkGqlSeq('7731', `{"query":"${q}","variables":{"id":"other","id":"7731"}}`),
       ),
-      'handle_commit_invalid',
+      // P0 c60-8b0e09c90d: the sealed decoder refuses the repeated key, so the witness target is ambiguous.
+      'ambiguous_target',
     )
     // Lossy 64-bit numeral (9007199254740993 rounds to 9007199254740992 in IEEE-754 double) rejects.
     rejects(

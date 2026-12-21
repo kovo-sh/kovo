@@ -356,17 +356,19 @@ describe('OB R6-1: ledger-parent credit is strict and lossless @kernel', () => {
     assert.equal(verdict(input({ over: { probe, anonDerive } })), 'confirmed')
   })
 
+  // A repeated JSON key leaves the derivation request undecodable (`json_duplicate_key`):
+  // the opaque request may carry the canary, so it fails closed as request reflection.
   it('duplicate JSON key smuggling (first-wins vs last-wins source) never binds the parent', () => {
     for (const raw of [
       `{"source":"${PARENT}","source":"fld_a1"}`,
       `{"source":"fld_a1","source":"${PARENT}"}`,
     ])
-      assert.equal(verdict(input({ over: bodyClone(raw) })), 'derivation_source_unbound', raw)
+      assert.equal(verdict(input({ over: bodyClone(raw) })), 'canary_reflected_from_request', raw)
   })
 
   it('a duplicate key smuggled past the legacy depth-6 walk never binds the parent', () => {
     const raw = `{"m":{"a":{"b":{"c":{"d":{"e":{"f":{"source":"${PARENT}","source":"fld_a1"}}}}}}}}`
-    assert.equal(verdict(input({ over: bodyClone(raw) })), 'derivation_source_unbound')
+    assert.equal(verdict(input({ over: bodyClone(raw) })), 'canary_reflected_from_request')
   })
 
   it('a parent id embedded in another body value (no address slot) never binds the parent', () => {
@@ -386,7 +388,7 @@ describe('OB R6-1: ledger-parent credit is strict and lossless @kernel', () => {
     }
     assert.equal(
       verdict(input({ over: { probe, anonDerive }, drop: ['parentRead'] })),
-      'derivation_source_unbound',
+      'canary_reflected_from_request',
     )
   })
 })
