@@ -100,8 +100,9 @@ const span = (exchangeId: string, startedAtMs: number) => ({
 /** The row's sealed host stamps are the window its leaf `span` declares (every leaf span is its arm's sealed stamps). */
 const at = (startedAtMs: number, raw: Raw): Raw => ({
   ...raw,
-  sentOrder: startedAtMs,
-  doneOrder: startedAtMs + 10,
+  // One stamp pair as both the causal host order and the host-ms window (P2-2B-Pre-5k3 seals them apart).
+  ...{ sentOrder: startedAtMs, doneOrder: startedAtMs + 10 },
+  ...{ startedAtMs, endedAtMs: startedAtMs + 10 },
 })
 const store = (tokens: readonly string[], status = 201): Raw => ({
   method: 'POST',

@@ -51,6 +51,7 @@ import {
   type OobCallbackEffectInput,
 } from '../effects/oob-blind-exec-effect.ts'
 import type { ReadDisclosureEffect } from '../effects/read-disclosure-effect.ts'
+import { oobTwinShape } from './oob-boundary-tier.ts'
 import {
   evaluateCausalProof,
   type ActorEntitlement,
@@ -439,13 +440,6 @@ export type OobControlTwin =
   | { readonly kind: 'stored_trigger'; readonly write: CustodyArm; readonly trigger: CustodyArm }
   | { readonly kind: 'missing' }
 
-/** The control arm repeats its probe counterpart's shape (same origin, operation, principal). */
-const TWIN_SHAPE = all(
-  need(
-    { kind: 'same', a: 'probe', b: 'ctrl', axis: ['origin', 'operation', 'principal'] },
-    'control_twin_shape_unbound',
-  ),
-)
 /** The whole control twin completes before the probe's first arm (control-first, sealed host order). */
 const TWIN_FIRST = all(need({ kind: 'before', a: 'ctrl', b: 'probe' }, 'control_twin_unordered'))
 
@@ -455,9 +449,9 @@ const twinArms = (t: OobControlTwin): readonly CustodyArm[] =>
 /**
  * The one sealed-span binding of every causal adapter leaf (QA-F25EF5CEB n5 `oob_custody`, QA-05f8bdf44
  * `blind_exec`): a leaf's host-ms spans are their sealed arms' host stamps, never caller-declared ms. Each span names
- * exactly its arm, in order, and its `[startedAtMs, endedAtMs]` is that arm's sealed `[sent, done]`; an unstamped arm
- * binds no span (fail closed), so every leaf's control-first, pre-probe/pre-trigger veto and latency arithmetic runs
- * on the host clock alone. No adapter reads a leaf span this binding has not discharged.
+ * exactly its arm, in order; its `[startedAtMs, endedAtMs]` is that arm's sealed ms window (`hostMs`, `<=`: a 0 ms
+ * loopback binds) AND the arm carries sealed causal order (`hostOrder`, `sent < done`); either unstamped binds no span
+ * (fail closed). Latency arithmetic runs on the host ms clock, causal order on host order alone.
  */
 const bindSealedArmSpans = (
   arms: readonly CustodyArm[],
@@ -465,14 +459,14 @@ const bindSealedArmSpans = (
 ): boolean =>
   arms.length === spans.length &&
   arms.every((arm, i) => {
-    const s = spans[i]
-    const o = arm.fact.hostOrder
+    const [s, o, ms] = [spans[i], arm.fact.hostOrder, arm.fact.hostMs]
     return (
       s !== undefined &&
       o !== null &&
+      ms !== null &&
       s.exchangeId === arm.fact.exchangeId &&
-      s.startedAtMs === o.sent &&
-      s.endedAtMs === o.done
+      s.startedAtMs === ms.startedAtMs &&
+      s.endedAtMs === ms.endedAtMs
     )
   })
 
@@ -542,7 +536,7 @@ function controlTwinGate(
     const arms = { probe: probeArms[i]!.fact.exchangeId, ctrl: arm.fact.exchangeId }
     const shaped = obligationGate(
       p,
-      TWIN_SHAPE,
+      oobTwinShape(probeArms[i]!, arm),
       { arms, groups: {} },
       'causal_boundary_uncontrolled',
     )

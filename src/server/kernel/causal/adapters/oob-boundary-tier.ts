@@ -48,6 +48,9 @@ import {
   type CustodyArm,
   type FactEvidenceProjection,
 } from '../../support/typed-outcome.ts'
+import { credentialHeaderEntries } from '../../support/request-credentials.ts'
+import { all, need } from '../../primitives/obligation-core.ts'
+import type { ObligationNode } from '../../primitives/obligation-types.ts'
 
 /** The host boundary tier a direct-trigger OOB callback needs (the legacy K4 `OobBoundaryTier` set). */
 export type OobBoundaryTier =
@@ -151,9 +154,10 @@ const isLowerHex = (s: unknown, n: number): boolean => {
   return true
 }
 
-/** One sealed ledger exchange as the tier reads it: host stamps plus its request / response plane text. */
+/** One sealed ledger exchange as the tier reads it: host-ms stamps plus its request / response plane text. */
 interface SealedPlanes {
   readonly arm: CustodyArm
+  /** Sealed host-ms window (`FactExchange.hostMs`): `sent <= done`. */
   readonly sent: number
   readonly done: number
   readonly request: string
@@ -167,16 +171,17 @@ function bodyText(p: FactEvidenceProjection, arm: CustodyArm, plane: 'request' |
   return t.suffix === 'envelope_absent' ? '' : null
 }
 
+/** Host-ms sealed planes (receipts are host-ms instants); an arm without sealed causal order stays unsealed too. */
 function sealedPlanesOf(p: FactEvidenceProjection, arm: CustodyArm | null): SealedPlanes | null {
-  const o = arm?.fact.hostOrder ?? null
-  if (arm === null || o === null) return null
+  const o = arm?.fact.hostMs ?? null
+  if (arm === null || o === null || arm.fact.hostOrder === null) return null
   const req = bodyText(p, arm, 'request')
   const res = bodyText(p, arm, 'response')
   if (req === null || res === null) return null
   const f = arm.fact
   const head = Object.entries(f.requestHeaders).map(([k, v]) => `${k}: ${v}`)
   const request = [`${f.method} ${f.pathAndQuery}`, ...head, req].join('\n')
-  return { arm, sent: o.sent, done: o.done, request, response: res }
+  return { arm, sent: o.startedAtMs, done: o.endedAtMs, request, response: res }
 }
 
 const sealedById = (p: FactEvidenceProjection, id: string): SealedPlanes | null => {
@@ -423,3 +428,39 @@ export function deriveOobBoundaryTier(p: FactEvidenceProjection, c: OobTierClaim
   const covered = http !== null && atOrBefore(control.sent + (http - probe.sent), c.watchUntilMs)
   return covered ? derived : fail('oob_control_window_too_short')
 }
+
+/**
+ * P2-2B-Pre-5k3: a genuinely credential-free arm: no principal credential header, no attested actor and no attested
+ * wire credential atom or persona binding (an unattested custody plane reads the wire headers alone).
+ */
+function credentialFree(a: CustodyArm): boolean {
+  const c = a.fact.wireAuthCustody
+  return (
+    a.fact.canonicalActor === null &&
+    credentialHeaderEntries(a.fact).length === 0 &&
+    (c === null || (c.wireCredentialAtoms.length === 0 && c.hostPersonaBinding.kind !== 'persona'))
+  )
+}
+
+/** The control arm repeats its probe counterpart's shape (same origin, operation, principal). */
+const TWIN_SHAPE = all(
+  need(
+    { kind: 'same', a: 'probe', b: 'ctrl', axis: ['origin', 'operation', 'principal'] },
+    'control_twin_shape_unbound',
+  ),
+)
+/** Both arms credential-free: no principal exists to bind, so the twin repeats origin and operation only. */
+const CREDENTIAL_FREE_TWIN_SHAPE = all(
+  need(
+    { kind: 'same', a: 'probe', b: 'ctrl', axis: ['origin', 'operation'] },
+    'control_twin_shape_unbound',
+  ),
+)
+
+/**
+ * The OOB control twin's shape obligation: a zero-credential probe paired with a zero-credential control twin binds
+ * origin and operation (two anonymous sends share no credential atom to contrast); any credentialed side keeps the
+ * sealed `principal` axis, so a credentialed probe beside an anonymous or mismatched control fails closed.
+ */
+export const oobTwinShape = (probe: CustodyArm, ctrl: CustodyArm): ObligationNode =>
+  credentialFree(probe) && credentialFree(ctrl) ? CREDENTIAL_FREE_TWIN_SHAPE : TWIN_SHAPE

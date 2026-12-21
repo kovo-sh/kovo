@@ -391,11 +391,14 @@ const trigger = (who: string): Raw => ({
 const PROBE_TOKEN = 'probeCanaryAlpha7Q2mX9vL4kT8wN3z'
 const CONTROL_TOKEN = 'controlCanaryBeta5R1nY6pJ2hD7sK0'
 const minted = (value: string) => ({ kind: 'host_minted', value, entropyBits: 128 }) as const
-/** A row sealed with host stamps `[sentOrder, doneOrder]` (every leaf span is its arm's sealed stamps). */
+/**
+ * A row sealed with host stamps `[sentOrder, doneOrder]` on one axis: its causal host order and its host-ms window
+ * (every leaf span is its arm's sealed ms window; P2-2B-Pre-5k3 separates the two, these rows share one value).
+ */
 const stamped = (raw: Raw, sentOrder: number, doneOrder: number): Raw => ({
   ...raw,
-  sentOrder,
-  doneOrder,
+  ...{ sentOrder, doneOrder },
+  ...{ startedAtMs: sentOrder, endedAtMs: doneOrder },
 })
 const span = (exchangeId: string, startedAtMs: number, endedAtMs: number) => ({
   exchangeId,

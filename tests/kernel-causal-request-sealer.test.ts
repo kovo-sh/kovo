@@ -656,8 +656,9 @@ const couponState = (seeds: readonly number[]): Raw => ({
 /** QA-36471066E n4: host-order stamps (every leaf tick / span is its exchange's sealed stamp). */
 const stamped = (raw: Raw, sentOrder: number, doneOrder: number): Raw => ({
   ...raw,
-  sentOrder,
-  doneOrder,
+  // One stamp pair as both the causal host order and the host-ms window (P2-2B-Pre-5k3 seals them apart).
+  ...{ sentOrder, doneOrder },
+  ...{ startedAtMs: sentOrder, endedAtMs: doneOrder },
 })
 function mixedOpRace(burstWinners: readonly number[] = [11, 12]) {
   const ledger = ledgerOf([

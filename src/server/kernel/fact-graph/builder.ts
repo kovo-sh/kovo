@@ -120,6 +120,12 @@ function lowerHeaders(
   }
   return { headers: Object.freeze(out), repeats }
 }
+const msStamp = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0
+/** Validated host ms window (non-negative safe integers, `startedAtMs <= endedAtMs`), else `null` (unstamped). */
+const hostMsOf = (startedAtMs: unknown, endedAtMs: unknown): FactExchange['hostMs'] =>
+  msStamp(startedAtMs) && msStamp(endedAtMs) && startedAtMs <= endedAtMs
+    ? Object.freeze({ startedAtMs, endedAtMs })
+    : null
 const isObj = (v: unknown): v is Record<string, unknown> =>
   Boolean(v && typeof v === 'object' && !Array.isArray(v))
 function parseJsonSafe(raw: string | null | undefined): unknown {
@@ -498,6 +504,7 @@ function normalizeExchange(raw: RawFactExchangeInput): NormalizedExchange {
         ? raw.timestampMs
         : null,
     hostOrder: hostOrderOf(raw.sentOrder, raw.doneOrder),
+    hostMs: hostMsOf(raw.startedAtMs, raw.endedAtMs),
     origin,
     method,
     pathAndQuery,

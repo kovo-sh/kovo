@@ -42,6 +42,9 @@ export interface RawFactExchangeInput {
   /** Prove-host event-order stamps; validated into `FactExchange.hostOrder` (absent / malformed = unstamped). */
   readonly sentOrder?: number | null
   readonly doneOrder?: number | null
+  /** Host wall-clock ms window (`startedAtMs <= endedAtMs`); validated into `FactExchange.hostMs` (else unstamped). */
+  readonly startedAtMs?: number | null
+  readonly endedAtMs?: number | null
   readonly origin?: string | null
   readonly method: string
   readonly pathAndQuery?: string | null
@@ -97,6 +100,11 @@ export interface FactExchange {
    * stamps (`sent < done`, non-negative safe integers) as data only: the EvidenceView seal alone compares them.
    */
   readonly hostOrder: { readonly sent: number; readonly done: number } | null
+  /**
+   * Host wall-clock ms window (latency, listener receipts; `startedAtMs <= endedAtMs`, so a 0 ms loopback exchange
+   * stays stamped). Never causal order: `hostOrder` alone orders exchanges (`null` = unstamped).
+   */
+  readonly hostMs: { readonly startedAtMs: number; readonly endedAtMs: number } | null
   readonly origin: string
   readonly method: string
   readonly pathAndQuery: string

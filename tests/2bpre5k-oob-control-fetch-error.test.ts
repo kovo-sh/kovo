@@ -81,6 +81,9 @@ const ledger = (rows: readonly Row[]): RawFactExchangeInput[] =>
     seq: i + 1,
     sentOrder: sent,
     doneOrder: done,
+    // One stamp pair as both the causal host order and the host-ms window (P2-2B-Pre-5k3 seals them apart).
+    startedAtMs: sent,
+    endedAtMs: done,
   }))
 const minted = (value: string) => ({ kind: 'host_minted', value, entropyBits: 128 }) as const
 const span = (exchangeId: string, [startedAtMs, endedAtMs]: readonly [number, number]) =>

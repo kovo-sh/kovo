@@ -36,6 +36,7 @@ import {
   type RoundState,
 } from './prove-round-state.ts'
 import { dispatchExchange } from './prove-host-dispatch.ts'
+import { roundHostOrder } from './prove-host-order.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 
 /** The round's OOB host-arm port: the kernel attestation over the round as it stands, plus host mint / dispatch. */
@@ -81,6 +82,7 @@ function oobHostArmPort(
         drain,
         onKernelEvaluated: nonAuthzKernelTap(core),
         causalCore: core,
+        hostOrder: id => roundHostOrder(state, id),
         onCounter: core.onCounter,
       }),
     sinkPersonasOf: actor =>

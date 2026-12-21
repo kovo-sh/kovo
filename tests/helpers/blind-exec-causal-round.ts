@@ -38,7 +38,9 @@ export function causalLedger(
     ({
       exchangeId,
       seq,
-      ...(o.unstamped ? {} : { sentOrder: at, doneOrder: at + 10 }),
+      ...(o.unstamped
+        ? {}
+        : { sentOrder: at, doneOrder: at + 10, startedAtMs: at, endedAtMs: at + 10 }),
       origin: ORIGIN,
       method: 'POST',
       pathAndQuery: '/api/reports/preview',

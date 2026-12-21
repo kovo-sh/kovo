@@ -138,10 +138,11 @@ function rejected(r: CausalAdapterEvaluation, code: CausalRejectCode, reason: st
     'kind' in u && (u.kind === 'adapter' || u.kind === 'primitive') ? u.reason : String(u.code)
   assert.equal(why, reason, JSON.stringify(u))
 }
+/** One stamp pair as both the causal host order and the host-ms window (P2-2B-Pre-5k3 seals them apart). */
 const stamped = (raw: Raw, sentOrder: number, doneOrder: number): Raw => ({
   ...raw,
-  sentOrder,
-  doneOrder,
+  ...{ sentOrder, doneOrder },
+  ...{ startedAtMs: sentOrder, endedAtMs: doneOrder },
 })
 const span = (exchangeId: string, startedAtMs: number, endedAtMs: number) => ({
   exchangeId,

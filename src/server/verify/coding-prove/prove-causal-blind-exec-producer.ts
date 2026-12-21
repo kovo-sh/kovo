@@ -63,8 +63,9 @@ const unarmed = (reason: BlindExecCausalUnarmedReason): BlindExecCausalArming =>
 })
 
 /**
- * The round's ledger rows re-stamped onto each exchange's host-ms window (`sentOrder` = started, `doneOrder` = ended);
- * an exchange without a host window stays unstamped (it binds no span, so a cited arm fails closed as `arm_untimed`).
+ * The round's ledger rows re-stamped onto each exchange's host-ms window (`startedAtMs` / `endedAtMs`, reused as its
+ * `sentOrder` / `doneOrder`): an exchange without a host window stays unstamped (it binds no span, so a cited arm
+ * fails closed as `arm_untimed`).
  */
 export function hostMsLedger<R extends RawFactExchangeInput>(
   rows: readonly R[],
@@ -73,14 +74,19 @@ export function hostMsLedger<R extends RawFactExchangeInput>(
   return rows.map(r => {
     const t = timingOf(r.exchangeId)
     return t?.kind === 'windowed'
-      ? { ...r, sentOrder: t.startedAtMs, doneOrder: t.endedAtMs }
-      : { ...r, sentOrder: null, doneOrder: null }
+      ? { ...r, ...{ sentOrder: t.startedAtMs, doneOrder: t.endedAtMs }, ...msOf(t) }
+      : { ...r, ...{ sentOrder: null, doneOrder: null, startedAtMs: null, endedAtMs: null } }
   })
 }
 
+const msOf = (t: { readonly startedAtMs: number; readonly endedAtMs: number }) => ({
+  startedAtMs: t.startedAtMs,
+  endedAtMs: t.endedAtMs,
+})
+
 /** The row's host-ms span (`null`: unstamped, so it binds no sealed span). */
 function spanOf(r: RawFactExchangeInput): HostExchangeSpan | null {
-  const [startedAtMs, endedAtMs] = [r.sentOrder, r.doneOrder]
+  const [startedAtMs, endedAtMs] = [r.startedAtMs, r.endedAtMs]
   return Number.isSafeInteger(startedAtMs) && Number.isSafeInteger(endedAtMs)
     ? { exchangeId: r.exchangeId, startedAtMs: startedAtMs!, endedAtMs: endedAtMs! }
     : null

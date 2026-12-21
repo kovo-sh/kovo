@@ -76,6 +76,7 @@ import {
 import type { CausalKisCore } from './prove-causal-authz-settlement.ts'
 import type { OobCustodyInput } from '../../kernel/oracles/oob-custody.ts'
 import { countRoundOobCausal } from './prove-causal-oob-producer.ts'
+import type { HostOrderFields } from './prove-host-order.ts'
 
 /**
  * Wall-clock a settling OOB round waits for an async broker callback: the registered host OOB custody grace
@@ -607,6 +608,8 @@ export async function attestRoundOobCustody(args: {
   readonly onKernelEvaluated: NonAuthzSnapshotTap
   /** The run's KIS-tapped causal evaluator (`evaluateCausalProofWithKis`): the round's causal settlement persists too. */
   readonly causalCore: CausalKisCore
+  /** The round's monotonic host order stamps (`roundHostOrder`): the causal ledger's order, never wall-clock ms. */
+  readonly hostOrder: (exchangeId: string) => HostOrderFields
   readonly onCounter?: ((name: string, delta?: number) => void) | undefined
 }): Promise<ProveOobRoundAttestation> {
   const { port } = args
@@ -690,7 +693,10 @@ export async function attestRoundOobCustody(args: {
   const { verdict } = settled
   args.onKernelEvaluated({ family: 'oob_custody', input: settled.input }, verdict)
   await countRoundOobCausal(
-    { port, runId: args.runId, mints: args.mints, facts, settled, readbackRefs: args.readbackRefs },
+    {
+      ...{ port, runId: args.runId, mints: args.mints, facts, settled },
+      ...{ readbackRefs: args.readbackRefs, hostOrder: args.hostOrder },
+    },
     {
       reread: drain.reread,
       ...{ onCounter: args.onCounter, causalCore: args.causalCore },
