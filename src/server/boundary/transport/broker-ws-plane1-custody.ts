@@ -194,6 +194,7 @@ export function attestWsUpgradeCredentials(
     jar: { kind: 'other' },
     callerAuthHeaderNames: [],
     authMutated: false,
+    hostCookieSlotSwapped: false,
   })
   const wireBindingHmac =
     wireCredentialAtoms.length === 0

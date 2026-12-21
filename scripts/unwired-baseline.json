@@ -68,6 +68,8 @@
     "src/server/storage/repos/findings.ts::floorEnvelopeTrustForFinding",
     "src/server/storage/store-session.ts::STORE_SCHEMA_VERSION",
     "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
+    "src/server/verify/coding-prove/prove-anti-abuse-wire-custody.ts::projectAntiAbuseWireParityFacts",
+    "src/server/verify/coding-prove/prove-control-replay.ts::replayExchangeWithHostCookieSwap",
     "src/server/verify/coding-prove/prove-webauthn-mint.ts::mintWebauthnCredential",
     "src/server/verify/coding-prove/prove-wire-diff.ts::PUBLIC_ANCHOR_PIVOT",
     "src/server/verify/inline/role-premise-projection.ts::buildHostRolePremisesFromPolicy",
@@ -236,6 +238,18 @@
       "owner": "c57-w1-resolver-auth",
       "ticket": "c57-w2-lab-runner-resolver-wire",
       "expires": "2026-12-25"
+    },
+    {
+      "key": "src/server/verify/coding-prove/prove-anti-abuse-wire-custody.ts::projectAntiAbuseWireParityFacts",
+      "owner": "dj-afl-s2.5-host-cookie-slot-swap",
+      "ticket": "dj-afl-s3b-wire-cookie-ablated-readback-bracket",
+      "expires": "2027-01-17"
+    },
+    {
+      "key": "src/server/verify/coding-prove/prove-control-replay.ts::replayExchangeWithHostCookieSwap",
+      "owner": "dj-afl-s2.5-host-cookie-slot-swap",
+      "ticket": "dj-afl-s3b-wire-cookie-ablated-readback-bracket",
+      "expires": "2027-01-17"
     },
     {
       "key": "src/server/verify/coding-prove/prove-webauthn-mint.ts::mintWebauthnCredential",

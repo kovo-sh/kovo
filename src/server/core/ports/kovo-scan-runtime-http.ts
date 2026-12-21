@@ -64,6 +64,18 @@ export interface RuntimeHttpRequest {
    * the bytes as a digest only). Absent => no prove round sent the hop (only `kovo_*` seed canaries are attested).
    */
   readonly roundMints?: readonly string[]
+  /**
+   * DJ-AFL S2.5 host-only (set by the prove host's own control replay, never by a script): send one jar cookie of the
+   * hop with a host-minted stand-in value in its own `Cookie` slot, on a `frozen_jar` fork of `frozenForkFromSession`.
+   */
+  readonly hostCookieSlotSwap?: RuntimeHostCookieSlotSwap
+}
+
+/** DJ-AFL S2.5: one host cookie slot swap and the round session key whose jar its frozen fork clones. */
+export interface RuntimeHostCookieSlotSwap {
+  readonly name: string
+  readonly value: string
+  readonly frozenForkFromSession: string
 }
 
 /**

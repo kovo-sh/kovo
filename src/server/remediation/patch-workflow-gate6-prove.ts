@@ -15,7 +15,10 @@
 import type { HttpMethod } from '../../domain.ts'
 import type { Grant, RequestBroker } from '../boundary/transport/broker.ts'
 import type { BrokerHttpRequest } from '../boundary/transport/broker-types.ts'
-import { roundSessionBrokerHandle } from '../broker-session-isolation.ts'
+import {
+  hostCookieSlotSwapBrokerFields,
+  roundSessionBrokerHandle,
+} from '../broker-session-isolation.ts'
 import type { HostFactLog } from '../host-fact-log.ts'
 import type { RuntimeHttpRequest, RuntimeHttpResponse } from '../core/ports/kovo-scan-runtime.ts'
 import type { Store } from '../store.ts'
@@ -79,6 +82,7 @@ function brokerProveSend(
       ...(req.session ? { session: roundSessionBrokerHandle(req.session) } : {}),
       ...(req.disableAutoReauth === true ? { disableAutoReauth: true } : {}),
       ...(req.rawRateLimitProbe === true ? { rawRateLimitProbe: true } : {}),
+      ...hostCookieSlotSwapBrokerFields(req.hostCookieSlotSwap),
       runId: scope.runId,
       ...(scope.assignmentId ? { assignmentId: scope.assignmentId } : {}),
       followRedirects: false,

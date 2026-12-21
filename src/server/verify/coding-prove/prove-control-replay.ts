@@ -8,6 +8,8 @@
  * the identical anti-forgery binding fixed before the first send (the sources' broker-attested binding; the broker
  * re-binds the persona jar's live token per hop under `auto`). The kernel judges the replayed sequence unchanged.
  */
+import type { HostCookieSlotSwap } from '../../boundary/transport/broker-types.ts'
+import { roundReadbackJarSessionKey } from '../../broker-session-isolation.ts'
 import type { RuntimeCsrfMode } from '../../core/ports/kovo-scan-runtime.ts'
 import { assertNever } from '../../run-status.ts'
 import {
@@ -16,7 +18,11 @@ import {
   type BooleanPairBaselineGap,
 } from './prove-byte-parity.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
-import { dispatchExchange } from './prove-host-dispatch.ts'
+import {
+  dispatchExchange,
+  dispatchPreparedExchange,
+  prepareExchange,
+} from './prove-host-dispatch.ts'
 import type { ResolveQueryDiffArmsResult } from './prove-query-diff-arms.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
@@ -176,6 +182,45 @@ export function replayExchange(
   swaps: readonly HandleSwap[],
 ): Promise<RecordedRoundExchange> {
   return dispatchExchange(core, state, src.actorPersona, replayRequestOf(src, swaps))
+}
+
+/** A host cookie-swap replay: the recorded replayed exchange, or why the host sent nothing. */
+export type ReplayResult =
+  | { readonly kind: 'replayed'; readonly exchange: RecordedRoundExchange }
+  | { readonly kind: 'refused'; readonly refusal: 'source_unrecorded' }
+
+/**
+ * DJ-AFL S2.5: re-send the round's recorded exchange `sourceExchangeId` verbatim (as {@link replayExchange}) with ONE
+ * jar cookie's value swapped for the host stand-in `swap` in its own `Cookie` slot. The hop rides the round's
+ * `frozen_jar` readback session as a fork of the `frozenForkFromJarId` round session's jar (cloned on first use, keyed
+ * by that source), so a server clearing the bad cookie never moves the source jar before a liveness replay. The swap
+ * rides only the host's internal prepared hop (never the script's `ProveHttpRequest`); the broker refuses the hop
+ * (sending nothing) unless the cookie is one jar-only pair of the hop. Transport failures throw, like `replayExchange`.
+ */
+export async function replayExchangeWithHostCookieSwap(
+  core: ProveHostCore,
+  state: RoundState,
+  sourceExchangeId: string,
+  swap: HostCookieSlotSwap,
+  frozenForkFromJarId: string,
+): Promise<ReplayResult> {
+  const src = state.exchanges.find(e => e.exchangeId === sourceExchangeId)
+  if (src === undefined) {
+    core.onCounter?.('coding_prove.control_replay.cookie_swap_refused.source_unrecorded')
+    return { kind: 'refused', refusal: 'source_unrecorded' }
+  }
+  const req = replayRequestOf(src, [])
+  const prepared = await prepareExchange(core, state, src.actorPersona, req, false)
+  const exchange = await dispatchPreparedExchange(core, state, {
+    ...prepared,
+    sessionKey: roundReadbackJarSessionKey(state.session),
+    cookieSlotSwap: {
+      kind: 'host_swap',
+      swap: { name: swap.name, value: swap.value, frozenForkFromSession: frozenForkFromJarId },
+    },
+  })
+  core.onCounter?.('coding_prove.control_replay.cookie_swap_dispatched')
+  return { kind: 'replayed', exchange }
 }
 
 /** The one binding every arm rides, fixed before any send: all sources attested and identical, else refused. */

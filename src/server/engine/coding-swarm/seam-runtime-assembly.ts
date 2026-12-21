@@ -327,6 +327,7 @@ export function createSeamSend(
       ...(proveHop ? { followRedirects: follow } : {}),
       ...(proveHop && req.disableAutoReauth === true ? { disableAutoReauth: true } : {}),
       ...(proveHop && req.rawRateLimitProbe === true ? { rawRateLimitProbe: true } : {}),
+      ...(proveHop && req.hostCookieSlotSwap ? { hostCookieSlotSwap: req.hostCookieSlotSwap } : {}),
       ...(custody ? { hostCustody: custody } : {}),
       // The round's host canary ledger: the egress attests exactly these values inside a binary upload's bytes.
       ...(req.roundMints !== undefined ? { roundMints: req.roundMints } : {}),
