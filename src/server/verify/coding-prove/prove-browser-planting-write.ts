@@ -82,10 +82,15 @@ export function bindPlantingWriteViewer(
 
 const resourceSegmentsOf = (path: string): string[] => pathSegmentsOf(path).filter(s => s !== '')
 
-/** The write path equals the read-back path or extends it segment-wise (an action on the read resource). */
+/**
+ * The write path equals the read-back path or extends it segment-wise (an action on the read resource). A root read
+ * (`/`, zero segments) names no resource, so it binds only a write that is itself the root: the empty prefix never
+ * vacuously matches every write path.
+ */
 function writeActsOnReadResource(writePath: string, readPath: string): boolean {
   const write = resourceSegmentsOf(writePath)
   const read = resourceSegmentsOf(readPath)
+  if (read.length === 0) return write.length === 0
   return read.length <= write.length && read.every((s, i) => write[i] === s)
 }
 
