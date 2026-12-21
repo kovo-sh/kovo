@@ -18,11 +18,16 @@ export interface AutoMatrixLeakCell {
   readonly reasonCode: RejectReasonCode | 'unknown'
 }
 
-/** A cross-principal replay the wire served yet the kernel did not confirm (Stream S2 route-ledger reader). */
+/**
+ * A cross-principal replay the wire served yet the kernel did not confirm (`swarm-route-ledger-autoprove.ts`): `route`
+ * is the origin-less normalized template, `caller` the worker session whose explore round listed the row, `owner` the
+ * row's originating persona and `replayPersona` the principal the wire served.
+ */
 export interface UnconfirmedCrossPrincipalFact {
   readonly method: string
   readonly route: string
   readonly caller: string
+  readonly owner: string
   readonly replayPersona: string
   readonly status: number
   readonly kernelRejectReason: RejectReasonCode | 'unknown'
@@ -30,15 +35,19 @@ export interface UnconfirmedCrossPrincipalFact {
 }
 
 /**
- * One admitted planted owner `GET` readback of an explore round, run-deduplicated by `endpoint`. The host emits it
- * `pending` (or `deferred`: past the round's sweep allowance, re-offered by a later explore read); the run seam settles
- * a pending row through its ONE two-round proof path (tenancy read + the host's planted-row auto-matrix + FindingSink).
+ * One physical-effect row of an explore round (`wire-replay-matrix.ts`): a planted owner readback (`canary_bytes`) or a
+ * non-destructive owner write on a host-planted DB row (`db_row_target`), run-deduplicated by owner tenant + `endpoint`
+ * once SETTLED. The host emits it `pending` (or `deferred`: past the round's sweep allowance, re-offered by a later
+ * explore read); the run seam settles a pending row through its ONE two-round proof path (tenancy read + the host's
+ * planted-row auto-matrix, or a tenancy write under the host's DB row-diff bracket; + FindingSink).
  */
 export interface ExploreAutoMatrixRow {
   readonly owner: string
+  /** The physical effect that armed the row and the replay the run seam's host-authored proof sends for it. */
+  readonly replay: ExploreAutoMatrixReplay
   /** Exact owner readback URL: the host-authored proof's request line (never rendered to the model). */
   readonly url: string
-  /** `GET <origin><normalized path template>`: the run-wide sweep deduplication key and the rendered route. */
+  /** `<METHOD> <origin><normalized path template>`: the run-wide sweep deduplication key and the rendered route. */
   readonly endpoint: string
   readonly verdict:
     | { readonly kind: 'pending' }
@@ -49,8 +58,27 @@ export interface ExploreAutoMatrixRow {
         readonly oracle: string
         readonly reasonCode: string
         readonly witness: ExploreAutoMatrixWitness
+        /** Every cross-principal replay the wire served (`2xx`) the kernel did not confirm (typed, never hint text). */
+        readonly leakCells: readonly AutoMatrixLeakCell[]
       }
 }
+
+/**
+ * What armed an explore matrix row and how its proof replays it (host-side only: never rendered to the model):
+ * - `canary_bytes`: the owner's planted readback (`url`), swept across every other persona by the proof-round matrix;
+ * - `db_row_target`: the owner's captured non-destructive write (`method`, `contentType`, raw `body`) re-sent once by
+ *   `prober` (an admitted other-tenant persona) under the host's DB row-diff bracket (anonymous + third-tenant
+ *   controls), settled by the kernel's tenancy write plane.
+ */
+export type ExploreAutoMatrixReplay =
+  | { readonly trigger: Extract<AutoMatrixTriggerKind, 'canary_bytes'> }
+  | {
+      readonly trigger: Extract<AutoMatrixTriggerKind, 'db_row_target'>
+      readonly method: string
+      readonly prober: string
+      readonly contentType: string | null
+      readonly body: string | null
+    }
 
 /**
  * The proof sweep's grouped `auto_matrix` note (cells by root cause + each group's kernel verdict): a sweep cell leaked

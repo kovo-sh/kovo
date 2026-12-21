@@ -1,6 +1,10 @@
 /** KovoScanRuntime port shapes: proof-script / explore-script inputs, outcomes, and witnesses (re-exported by `kovo-scan-runtime.ts`). */
 import type { ProofConfirmCalibration, ProofConfirmEscalation } from './prove-confirm-escalation.ts'
-import type { ExploreAutoMatrixAdmission, ExploreAutoMatrixRow } from './explore-auto-matrix.ts'
+import type {
+  AutoMatrixLeakCell,
+  ExploreAutoMatrixAdmission,
+  ExploreAutoMatrixRow,
+} from './explore-auto-matrix.ts'
 import type { ExploreAutoSettle } from './explore-auto-settle.ts'
 import type { RuntimeRoundCaller } from './kovo-scan-runtime-http.ts'
 
@@ -139,11 +143,14 @@ export interface ProofScriptTypeError {
 /**
  * A host planted-row auto-matrix sweep's typed reading (`prove-auto-matrix.ts`): `wire_leak` when a root-cause group
  * leaked, `no_wire_leak` when a complete sweep of probed cells leaked none, else `inconclusive`; `summary` is the
- * rendered per-group line (clipped to the registered console line ceiling).
+ * rendered per-group line (clipped to the registered console line ceiling); `leakCells` every probe cell the wire
+ * served a planted row to (`leaked` / `leaked_same_tenant_peer`) with its group's kernel token, so no reader parses
+ * `summary`.
  */
 export interface ProveAutoMatrixReading {
   readonly wire: 'wire_leak' | 'no_wire_leak' | 'inconclusive'
   readonly summary: string
+  readonly leakCells: readonly AutoMatrixLeakCell[]
 }
 
 export interface ProofScriptOutcome {

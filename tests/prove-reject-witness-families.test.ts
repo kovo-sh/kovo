@@ -20,6 +20,7 @@ import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runt
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
 import { settleExploreAutoMatrix } from '../src/server/verify/coding-prove/prove-explore-auto-matrix.ts'
+import { ExploreReplayLedger } from '../src/server/verify/coding-prove/wire-replay-matrix.ts'
 import { settleFieldScopeRls } from '../src/server/verify/coding-prove/prove-field-scope-settlement.ts'
 import { settleHandleSquat } from '../src/server/verify/coding-prove/prove-handle-squat-settlement.ts'
 import { oracleModeContractsOf } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
@@ -518,6 +519,7 @@ describe('readback witnesses', () => {
 describe('typed autoMatrixSweep', () => {
   const row = {
     owner: 'alice',
+    replay: { trigger: 'canary_bytes' as const },
     url: `${ORIGIN}/api/docs/1`,
     endpoint: `GET ${ORIGIN}/api/docs/:id`,
   }
@@ -536,6 +538,7 @@ describe('typed autoMatrixSweep', () => {
       { kind: 'ungated', reason: 'no_engine_stop_gate' },
       async () => outcome,
       () => assert.fail('ungated'),
+      new ExploreReplayLedger(() => new Map()),
     )
     return out.autoMatrix![0]!.verdict
   }
@@ -545,17 +548,18 @@ describe('typed autoMatrixSweep', () => {
     const leak = await settle({
       ...rejected,
       reasonCode: 'r',
-      autoMatrixSweep: { wire: 'wire_leak', summary: 'S' },
+      autoMatrixSweep: { wire: 'wire_leak', summary: 'S', leakCells: [] },
     })
     assert.deepEqual(leak, {
       kind: 'rejected',
       oracle: 'cross_tenant_read',
       reasonCode: 'r',
       witness: { kind: 'wire_leak_unconfirmed', note: 'S' },
+      leakCells: [],
     })
     const clean = await settle({
       ...rejected,
-      autoMatrixSweep: { wire: 'no_wire_leak', summary: 'T' },
+      autoMatrixSweep: { wire: 'no_wire_leak', summary: 'T', leakCells: [] },
     })
     assert.deepEqual(clean.kind === 'rejected' && clean.witness, {
       kind: 'no_wire_leak',

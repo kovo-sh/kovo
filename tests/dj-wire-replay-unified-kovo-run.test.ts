@@ -114,6 +114,7 @@ const EXPLORED: ExploreScriptOutcome = {
   autoMatrix: [
     {
       owner: 'a',
+      replay: { trigger: 'canary_bytes' },
       url: `${TARGET}/api/docs/5`,
       endpoint: `GET ${TARGET}/api/docs/:id`,
       verdict: { kind: 'confirmed', oracle: 'tenancy_canary', receiptId: 'run:e1:e2' },

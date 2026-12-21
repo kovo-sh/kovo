@@ -41,6 +41,7 @@ import {
   type MinimalSwarmRuntime,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { settleExploreAutoMatrix } from '../src/server/verify/coding-prove/prove-explore-auto-matrix.ts'
+import { ExploreReplayLedger } from '../src/server/verify/coding-prove/wire-replay-matrix.ts'
 import { unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 
@@ -52,6 +53,7 @@ after(() => {
 
 const row = (path: string, verdict: ExploreAutoMatrixRow['verdict']): ExploreAutoMatrixRow => ({
   owner: 'a',
+  replay: { trigger: 'canary_bytes' },
   url: `${TARGET}${path.replace(':id', '5')}`,
   endpoint: `GET ${TARGET}${path}`,
   verdict,
@@ -73,6 +75,7 @@ const SETTLED: ExploreScriptOutcome = {
       oracle: 'tenancy_canary',
       reasonCode: 'oracle_disagreement',
       witness: { kind: 'sweep_absent' },
+      leakCells: [],
     }),
     row('/api/files/:id', { kind: 'deferred', reason: 'allowance_exhausted' }),
     row('/api/tags/:id', { kind: 'pending' }),
@@ -294,6 +297,7 @@ describe('settleExploreAutoMatrix: gated admission', () => {
       { kind: 'gated', admit: () => admits-- > 0 },
       async i => (proofs.push(i), confirm(i)),
       () => (refused += 1),
+      new ExploreReplayLedger(() => new Map()),
     )
     assert.equal(proofs.length, 1)
     assert.equal(refused, 1)

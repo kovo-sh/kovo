@@ -32,6 +32,7 @@ import {
   writeSiblingShapesOf,
   templateOf,
 } from './route-write-siblings.ts'
+import type { UnconfirmedCrossPrincipalFact } from '../../core/ports/explore-auto-matrix.ts'
 import type { RouteLedgerCoverage, RouteStrataGap } from './swarm-route-ledger.ts'
 import type { ThrashRoute } from './root-route-probe-coverage.ts'
 
@@ -423,6 +424,15 @@ export interface RouteCoverageFacts extends RouteLedgerCoverage {
   readonly thrashRoutes: readonly ThrashRoute[]
 }
 
+/**
+ * The coordinator's `route-coverage.json` document: the coverage matrix plus the run's raw Option C facts
+ * (`unconfirmedCrossPrincipal2xx`: cross-principal replays the wire served that the kernel did not confirm; never a
+ * lead, a ledger row or a footer count).
+ */
+export interface RouteCoverageSpill extends RouteCoverageFacts {
+  readonly unconfirmedCrossPrincipal2xx: readonly UnconfirmedCrossPrincipalFact[]
+}
+
 /** Distinct operations carrying a `kind` strata gap row (raw: complete, never a gate). */
 const strataGapOps = (f: RouteLedgerCoverage, kind: RouteStrataGap['kind']): string[] => [
   ...new Set(f.routeStrataGaps.filter(g => g.kind === kind).map(g => g.op)),
@@ -449,8 +459,14 @@ export const noWriteSiblingRowsOf = (f: RouteLedgerCoverage): NoWriteSiblingRow[
 export const noWriteSiblingOpCount = (f: RouteLedgerCoverage): number =>
   noWriteSiblingOpsOf(f).length
 
-/** Atomically (re)write `route-coverage.json`; returns the path commands read it at. */
-export function writeRouteCoverage(plane: RunSharedPlane, facts: RouteCoverageFacts): string {
+/**
+ * Atomically (re)write `route-coverage.json` (every field of `facts`: a coordinator host's `RouteCoverageSpill` adds
+ * its raw `unconfirmedCrossPrincipal2xx` facts); returns the path commands read it at.
+ */
+export function writeRouteCoverage(
+  plane: RunSharedPlane,
+  facts: RouteCoverageFacts | RouteCoverageSpill,
+): string {
   mkdirShared(plane.hostDir)
   const json = `${JSON.stringify(facts, null, 2)}\n`
   writeFileAtomic(join(plane.hostDir, ROUTE_COVERAGE_FILE), json, SHARED_FILE_MODE)

@@ -109,6 +109,7 @@ import type { OriginDispatch } from '../verify/coding-prove/prove-origin-dispatc
 import { sendRecordedWsConversation, wsHostHooksOf } from '../verify/coding-prove/prove-ws-fact.ts'
 import type { WsHostHooks } from '../verify/coding-prove/prove-ws-fact.ts'
 import { bodyTruncatedMark } from '../verify/coding-prove/prove-web-response.ts'
+import { recordPhysicalEffectCandidate } from '../verify/coding-prove/wire-replay-matrix.ts'
 import type {
   HopCustody,
   RuntimeHostCookieCustody,
@@ -643,6 +644,8 @@ function recordV9Exchange(
       { runId: run.id, trace: host.trace, storage: host.storage },
       { exchangeId: saved.id, fact, originKind: req.originKind, usePersona, res },
     )
+    if (e.factLog && req.originKind === 'explore')
+      recordPhysicalEffectCandidate({ factLog: e.factLog, source: 'explore_egress', fact })
   }
   if (fact && e.liveRoleDenial)
     recordLiveRoleDenialWitness(e.liveRoleDenial, {

@@ -86,6 +86,7 @@ import { openRoundSandbox } from './prove-host-sandbox.ts'
 import { receiptExchangeIdsOf, receiptProbeExchangeIdOf } from './prove-receipt-probe.ts'
 import { settledRoundTwo, settleRound, verdictOracleOf } from './prove-host-settlement.ts'
 import { withExploreAutoMatrixRows } from './prove-explore-auto-matrix.ts'
+import { ExploreReplayLedger } from './wire-replay-matrix.ts'
 import { autoSettleOfExploreRound } from './prove-auto-settle.ts'
 import type { DiffCallRecord } from './prove-diff.ts'
 import { mintedRedirectCanaryOrigins } from './prove-explore-redirect-canary.ts'
@@ -363,8 +364,8 @@ export class CodingProveHost {
   private sessionSeq = 0
   /** The proof-round runner over this host's run-scoped state (`prove-round-runner.ts`). */
   private readonly rounds: ProveRoundRunner
-  /** Run ledger of explore auto-matrix endpoints already handed to the seam (`prove-explore-auto-matrix.ts`). */
-  private readonly exploreSweptEndpoints = new Set<string>()
+  /** Run ledger of SETTLED explore matrix rows: the run seam marks it at settlement (`wire-replay-matrix.ts`). */
+  readonly exploreReplay = new ExploreReplayLedger(() => this.core.personaMap)
   /** Run-scoped: auto refused-then-done candidates whose kernel confirmation was already filed. */
   private readonly autoRefusedThenDoneFiled = new Set<string>()
 
@@ -571,8 +572,7 @@ export class CodingProveHost {
     )
     // Admitted planted owner readbacks: rows the run seam settles through its two-round proof path.
     try {
-      const swept = this.exploreSweptEndpoints
-      const listed = withExploreAutoMatrixRows(this.core, opened, await out, swept)
+      const listed = withExploreAutoMatrixRows(this.core, opened, await out, this.exploreReplay)
       if (opened === undefined) return listed
       const rows = autoRefusedThenDoneOfRound(this.core, opened, this.autoRefusedThenDoneFiled)
       // The round's `kovo.diff` reading: the worker promotes a `promote` into its own `--prove` (never settled here).

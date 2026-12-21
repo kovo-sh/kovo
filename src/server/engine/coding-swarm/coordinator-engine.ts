@@ -54,10 +54,20 @@ import type { RepoMapOutcome } from './repo-map/repo-map-types.ts'
 import { boardFloorConfirmations, reconcileBoardLedger } from './host-confirmation-boarding.ts'
 import { runFocusReportAuthPreflight } from './focus-report-boot.ts'
 import { absorbRootProviderOutages } from './root-provider-outage.ts'
-import { ProveRejectTally, ProveTransportErrorLedger } from './root-finish-telemetry.ts'
+import {
+  ProveRejectTally,
+  ProveTransportErrorLedger,
+  type RouteCoverageSpill,
+} from './root-finish-telemetry.ts'
 import { ProveThrashTally } from './root-route-probe-coverage.ts'
 import { foldExploreRound } from './kovo-run-diff.ts'
 import { SwarmRouteLedger } from './swarm-route-ledger.ts'
+import {
+  extractUnconfirmedCrossPrincipalFacts,
+  formatHostAutoProveLines,
+  hostAutoProveNotesOf,
+  UnconfirmedCrossPrincipalLedger,
+} from './swarm-route-ledger-autoprove.ts'
 import { exploreExchangesHostDir } from '../../verify/coding-prove/prove-explore.ts'
 import { postWireFactLead } from './source-leads.ts'
 import { proveDispositionOf } from './prove-rejection-disposition.ts'
@@ -282,6 +292,7 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
     const wireLeads = { rt: srt, board: ctx.board, workerId: HOST_ID, area: ROOT_AREA }
     const onAnomaly = (a: Parameters<typeof postWireFactLead>[1]) => postWireFactLead(wireLeads, a)
     const routeLedger = new SwarmRouteLedger({ target: cfg.target, counter, personas, onAnomaly })
+    const unconfirmed2xx = new UnconfirmedCrossPrincipalLedger()
     const kernel: MinimalSwarmRuntime['kernel'] = {
       ...srt.kernel,
       runProofScript: async input => {
@@ -328,8 +339,12 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
             plane: shared.dir,
           })
         }
+        // DJ-WRM S2: inline host auto-prove lines + raw Option C facts (never leads / ledger rows / footer counts).
+        const crossPrincipal = extractUnconfirmedCrossPrincipalFacts(autoMatrix, workerId)
+        unconfirmed2xx.fold(autoMatrix, crossPrincipal)
         orchestrator.spillRouteCoverage() // `/kovo-shared/route-coverage.json` after every round fold
-        return folded
+        const autoProve = hostAutoProveNotesOf(formatHostAutoProveLines(autoMatrix, crossPrincipal))
+        return { ...folded, notes: [...folded.notes, ...autoProve] }
       },
     }
     const art: MinimalSwarmRuntime = { ...srt, kernel }
@@ -382,10 +397,11 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
         personaExchanges: () => personaExchangeCounts(ctx.ledger.sendsByPersona, srt.personas),
         ...coverage,
         unprobedRouteFamilies: () => routeLedger.unprobedRouteFamilies(),
-        routeCoverage: () => ({
+        routeCoverage: (): RouteCoverageSpill => ({
           ...routeLedger.coverage(),
           untouchedDirs: coverage.untouchedDirs(),
           thrashRoutes: thrash.routes(),
+          unconfirmedCrossPrincipal2xx: unconfirmed2xx.facts(),
         }),
         spendUsd: () => srt.telemetry.spendUsd(),
         elapsedSec: () => srt.telemetry.elapsedSec(),
