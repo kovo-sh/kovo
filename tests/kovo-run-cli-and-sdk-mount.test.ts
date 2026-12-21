@@ -129,7 +129,7 @@ describe('zero-LLM registry help', () => {
     assert.match(doc, /- aliases: .*`singleton_subresource_write`/)
     for (const m of write.modes) {
       assert.ok(doc.includes(`## Mode \`${m.mode}\` (dialect \`${m.dialectId}\`)`), m.mode)
-      assert.ok(doc.includes(`--prove cross_tenant_write --mode ${m.mode} | mint `), m.mode)
+      assert.ok(doc.includes(`--oracle cross_tenant_write --mode ${m.mode} | mint `), m.mode)
       assert.ok(doc.includes(m.exampleScript.split('\n')[1]!), 'example script rendered')
     }
     assert.match(doc, /roles victimSetup > beforeRead > probe > afterRead \? attackerBaseline/)

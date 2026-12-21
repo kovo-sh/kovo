@@ -51,9 +51,11 @@ function isKovoProveCallee(callee: ts.Expression): boolean {
 /** True when the script's syntax tree holds a `kovo.prove(...)` call (comments, strings and templates never count). */
 export function scriptCallsKovoProve(scriptSource: string): boolean {
   if (scriptSource.length === 0) return false
+  // A script is the BODY of an async function (the round realm's compile shape): parse it as one, so a top-level
+  // `await (kovo.prove)(...)` or `return` reads exactly as the host runs it (never `await` as an identifier).
   const sf = ts.createSourceFile(
     '/kovo-run-script.ts',
-    scriptSource,
+    `(async () => {\n${scriptSource}\n})`,
     ts.ScriptTarget.Latest,
     false,
     ts.ScriptKind.TS,

@@ -15,7 +15,10 @@ import {
   parseKovoRunArgv,
   renderKovoRunUsage,
 } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
-import { KOVO_RUN_FLAG_SPEC } from '../src/server/verify/coding-prove/kovo-run-grammar.ts'
+import {
+  KOVO_RUN_FLAG_SPEC,
+  KOVO_RUN_ORACLE_FLAG,
+} from '../src/server/verify/coding-prove/kovo-run-grammar.ts'
 import {
   CODING_SWARM_BASH_PI_TOOL,
   CODING_SWARM_TOOLS,
@@ -126,7 +129,9 @@ describe('single-source KOVO_RUN_FLAG_SPEC', () => {
   test('every `kovo-run --<flag>` the production source renders or documents is a flag the parser accepts', () => {
     // A host-published plane doc (or a comment) must never instruct a command the grammar rejects: a retired flag
     // (e.g. the guard-anchor pair) is retired together with every doc that still prints it.
-    const accepted = new Set<string>([...Object.keys(KOVO_RUN_FLAG_SPEC), 'help'])
+    // `--oracle <o>` is the parser's `--prove <o>` alias (`KOVO_RUN_ORACLE_FLAG`), the unified command's family flag.
+    const oracleAlias = KOVO_RUN_ORACLE_FLAG.slice('--'.length)
+    const accepted = new Set<string>([...Object.keys(KOVO_RUN_FLAG_SPEC), 'help', oracleAlias])
     const stale: string[] = []
     for (const root of ['src', 'worker']) {
       for (const rel of readdirSync(root, { recursive: true, encoding: 'utf8' })) {
