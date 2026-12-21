@@ -4,10 +4,12 @@
  * sibling databases by `expandPostgresSiblingDatabases`), introspects each candidate through a
  * `DbPlant`, and reads every capture through `captureDbRowSnapshot` on the ONE plant whose catalog holds every target
  * table (several or none: a `refused` capture naming why, never a guess), and every canary location through
- * `locateDbCanaries` across ALL reachable databases. DJ-DB-OWNERSHIP-PLANE S2 (CE-5): a candidate database that fails
- * introspection is unverified, never skipped: it may hold a target table, the canary or a foreign copy of it, so while
- * one stands every capture is refused `database_unverified` and every location refuses `database_unverified`. A failed
- * discovery is not cached: the next read retries it. The port never throws: every failure is a typed refusal.
+ * `locateDbCanaries` across ALL reachable databases. Verification is tracked per database (PULSE13 S3, narrowing
+ * DJ-DB-OWNERSHIP-PLANE CE-5): a candidate that fails introspection is unverified, so a capture whose target tables no
+ * verified database holds (they may sit in an unverified one), and a canary no verified database holds, refuse
+ * `database_unverified`, as does every read when zero candidates verified; one unintrospectable auxiliary database
+ * never blanks out a verified database that holds the read. A failed discovery is not cached: the next read retries
+ * it. The port never throws: every failure is a typed refusal.
  */
 import { createDbPlant, type DbConnection, type DbPlant, type DbPlantExecutor } from './db-plant.ts'
 import {
@@ -27,7 +29,10 @@ export interface LabDbSnapshotBindingArgs {
 
 interface Resolved {
   readonly plants: readonly { readonly plant: DbPlant; readonly tables: ReadonlySet<string> }[]
-  /** Candidates whose catalog introspection failed (`<engine>: <error>`): any one refuses every read (CE-5). */
+  /**
+   * Candidates whose catalog introspection failed (`<engine>: <error>`): a read no verified database answers (or every
+   * read, when no candidate verified) refuses `database_unverified` naming them.
+   */
   readonly skipped: readonly string[]
 }
 
@@ -90,9 +95,13 @@ export function bindLabDbSnapshotPort(args: LabDbSnapshotBindingArgs): DbSnapsho
           }
         return refused(`lab_db_discovery_failed: ${errText(err)}`)
       }
-      if (resolved.skipped.length > 0) return refused([unverified, ...resolved.skipped].join('; '))
+      const unverifiedReason = [unverified, ...resolved.skipped].join('; ')
+      if (resolved.plants.length === 0 && resolved.skipped.length > 0)
+        return refused(unverifiedReason)
       const holding = resolved.plants.filter(p => tables.every(t => p.tables.has(t)))
-      if (holding.length === 0) return refused('lab_db_tables_unmatched')
+      // The tables may sit in an unverified candidate: never `unmatched` while one stands.
+      if (holding.length === 0)
+        return refused(resolved.skipped.length > 0 ? unverifiedReason : 'lab_db_tables_unmatched')
       if (holding.length > 1) return refused('lab_db_ambiguous')
       return captureDbRowSnapshot(holding[0]!.plant, targets, ownership, signal)
     },
@@ -101,9 +110,16 @@ export function bindLabDbSnapshotPort(args: LabDbSnapshotBindingArgs): DbSnapsho
         canaries.map((): CanaryLocation => ({ kind: 'refused', reason }))
       try {
         const resolved = await resolve(signal)
-        if (resolved.skipped.length > 0) return all(unverified)
+        if (resolved.plants.length === 0) return all(unverified)
         const plants = resolved.plants.map(p => p.plant)
-        return await locateDbCanaries(plants, canaries, ownership, signal)
+        const located = await locateDbCanaries(plants, canaries, ownership, signal)
+        // A canary no verified database holds may sit in an unverified one: never `row_absent` while one stands.
+        if (resolved.skipped.length === 0) return located
+        return located.map((l): CanaryLocation =>
+          l.kind === 'refused' && l.reason === 'row_absent'
+            ? { kind: 'refused', reason: unverified }
+            : l,
+        )
       } catch {
         // A discovery or read failure leaves every database unverified: no location is provable (fail closed).
         return all(unverified)

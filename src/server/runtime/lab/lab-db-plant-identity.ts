@@ -32,7 +32,8 @@
  * (`withOneToOneFacets`); a shared (non-UNIQUE) FK child is never a facet.
  * Every resolved identity row then gets its proven exclusive tenant-root rows (`lab-db-plant-tenant-root.ts`); an
  * identity row holding several rows of a proven tenant-root table refuses the persona as `identity_shared`
- * (`multi_tenant_root_shared`, naming that root table). A catalog
+ * (`multi_tenant_root_shared`, naming that root table), unless one of them is its tenant's exclusive row and the
+ * others free-standing role rows personas of other tenants share (ignored, never planted under). A catalog
  * declaring no FK at all refuses every persona `no_declared_fk_graph` before any read.
  */
 import type {

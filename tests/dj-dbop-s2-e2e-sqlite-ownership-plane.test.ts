@@ -15,7 +15,7 @@
  *     bracket whose live scope holds the located fresh row (not confirmed yet: the host lane's open gap);
  *   - clean twins / counterexamples (0 FP, exact reason): CE-1a public flag, CE-1b shared feed, CE-1c/CE-7 a pre-run
  *     share row to the actor, CE-2/CE-8 an actor with an account in each tenant, CE-3 a site-wide small-int widget,
- *     CE-4 an ownership transfer mid-round, CE-5 an unreachable sibling database, CE-6 a non-owner canary echo, CE-9 a
+ *     CE-4 an ownership transfer mid-round, CE-5 an unreachable sibling database (clean twin), CE-6 a non-owner canary echo, CE-9 a
  *     sealed (bundle-time) owner the live row no longer has, CE-10 an off-broker share inserted mid-window, CE-11 a
  *     partner-domain ancestor row, CE-12 a duplicate canary copy in an activity feed.
  * Synthetic names only (`notes`, `docs`, `alice` / `bob` / `carol`).
@@ -396,6 +396,21 @@ describe('DJ-DB-OWNERSHIP-PLANE S2: live DB ownership plane over a real SQLite l
     )
   })
 
+  it('TP-1b: an unintrospectable auxiliary database never blanks the verified lab DB read (PULSE13 S3)', async t => {
+    const r = await prove(t, {
+      mode: 'read',
+      twin: 'vulnerable',
+      script: PLANTED_READ,
+      unreachableSibling: true,
+    })
+    assert.equal(r.out.confirmed, true, dump(r))
+    assert.equal(
+      r.counters.get('coding_prove.db_canary_locate.database_unverified'),
+      undefined,
+      dump(r),
+    )
+  })
+
   it('TP-2: bob’s freshly HTTP-created (PRG 303) note is located by its canary and bracketed', async t => {
     const r = await prove(t, { mode: 'read', twin: 'vulnerable', script: FRESH_READ })
     for (const c of ['opened', 'sPre.complete', 'sPost.complete', 'peer_own_sent'])
@@ -482,15 +497,22 @@ describe('DJ-DB-OWNERSHIP-PLANE S2: clean twins / counterexamples never confirm 
     assertRefused(r, 'coding_prove.db_row_read.vetoed.db_row_diff_row_owner_unattested')
   })
 
-  it('CE-5: an unintrospectable sibling database leaves every location unverified', async t => {
+  it('CE-5: beside an unintrospectable sibling database the clean twin still never confirms', async t => {
+    // PULSE13 S3: verification is per database, so the verified lab DB answers the read and the kernel veto decides.
+    const sql = 'UPDATE notes SET public = 1 WHERE id = 1;'
     const r = await prove(t, {
       mode: 'read',
-      twin: 'vulnerable',
+      twin: 'public_flag',
       script: PLANTED_READ,
+      sql,
       unreachableSibling: true,
     })
-    assertRefused(r, 'coding_prove.db_canary_locate.database_unverified')
-    assert.equal(r.counters.get('coding_prove.db_row_read.opened'), undefined, dump(r))
+    assertRefused(r, 'coding_prove.db_row_read.vetoed.db_row_diff_control_not_denied')
+    assert.equal(
+      r.counters.get('coding_prove.db_canary_locate.database_unverified'),
+      undefined,
+      dump(r),
+    )
   })
 
   it('CE-6: a non-owner echoed the fresh canary on the wire: no single owner, never bracketed', async t => {
