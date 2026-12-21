@@ -77,10 +77,15 @@ function headerTargets(value: string, request: URL | null): readonly string[] {
   })
 }
 
-/** `arm`'s request URL: its recorded path and query resolved on its origin (`null` when either does not parse). */
+/**
+ * `arm`'s request URL: its recorded path and query resolved on its origin; `null` when either does not parse or the
+ * resolution leaves the origin (a `//host/...` pathname reads as a network-path reference), so the same-origin filter
+ * never compares against a foreign origin (fail closed).
+ */
 function requestUrlOf(arm: CustodyArm): URL | null {
   const origin = URL.parse(arm.fact.origin)
-  return origin === null ? null : URL.parse(arm.fact.pathAndQuery, origin)
+  const request = origin === null ? null : URL.parse(arm.fact.pathAndQuery, origin)
+  return request !== null && request.origin === origin!.origin ? request : null
 }
 
 /** The readings of `v` through which it may address an object (module doc). */

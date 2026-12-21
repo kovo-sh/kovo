@@ -127,6 +127,20 @@ describe('E5: a small integer key reaches the row on address slots and body leav
       assert.equal(rejectOf(settle(widget(pk, [served('/v1/me', headers)]))), veto)
     })
 
+  test('clean twin: a `//`-pathname request never re-bases the same-origin filter onto a foreign origin', () => {
+    // `https://app.example.test//cdn.other.test/v1/latest` records pathAndQuery `//cdn.other.test/v1/latest`; read as a
+    // network-path reference it would move the request onto cdn.other.test and drop the app's own absolute URL.
+    for (const headers of [
+      { 'content-location': 'https://app.example.test/v1/widgets/21' },
+      { link: '<https://app.example.test/v1/widgets/21>; rel="item"' },
+      { 'content-location': 'widgets/21' },
+    ])
+      assert.equal(
+        rejectOf(settle(widget('21', [withClock, served('//cdn.other.test/v1/latest', headers)]))),
+        veto,
+      )
+  })
+
   test('clean twin: a cross-origin Content-Location names no row of this app', () => {
     assertConfirmed(
       widget('21', [
