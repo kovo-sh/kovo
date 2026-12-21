@@ -200,6 +200,7 @@ describe('cookie persona vault custody fails closed (clean twin)', () => {
       jar: { kind: 'other' },
       callerAuthHeaderNames: [],
       authMutated: false,
+      hostCookieSlotSwapped: false,
       vault: {
         kind: 'persona_vault',
         personaHandle: 'owner_a',

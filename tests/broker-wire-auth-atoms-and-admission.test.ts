@@ -75,6 +75,7 @@ describe('projectWireAuthCustody: run-scoped broker HMAC atoms', () => {
     jar: { kind: 'other' },
     callerAuthHeaderNames: [],
     authMutated: false,
+    hostCookieSlotSwapped: false,
     vault: { kind: 'no_vault_credential' },
     ...overrides,
   })
@@ -151,6 +152,7 @@ describe('DJ-7 S2 guest cookie provenance (jar ledger, never a cookie name)', ()
     jar: { kind: 'round_ephemeral', session: CONTROL },
     callerAuthHeaderNames: [],
     authMutated: false,
+    hostCookieSlotSwapped: false,
     ...over,
   })
   const mint = (...lines: string[]) => ({ rawResponseHeaders: { 'set-cookie': lines } })

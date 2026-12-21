@@ -533,6 +533,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyB
           : { kind: 'other' },
       callerAuthHeaderNames: s.wireCredentialProvenance.callerAuthHeaderNames,
       authMutated: s.wireCredentialProvenance.authMutated,
+      hostCookieSlotSwapped: req.hostCookieSlotSwap !== undefined,
     })
     // C100 M2 (E1): every projected exchange lands on the run's ONE HMAC-sealed wire-event axis (secret-free payload).
     const principalCredentialFingerprint = computeCredentialFingerprint(
