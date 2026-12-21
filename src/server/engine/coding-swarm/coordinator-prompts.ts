@@ -179,6 +179,14 @@ export interface WorkerFocusFacts {
   readonly leadLine: string | null
 }
 
+/**
+ * W5-5: a lens-scoped worker's out-of-lens hand-off (brief only, never the KV-cached system prompt): a concrete defect
+ * outside its lens becomes a board lead another lane verifies instead of being dropped.
+ */
+const OUT_OF_LENS_HANDOFF =
+  'If you spot a concrete defect outside your lens, post it with ' +
+  "`kovo-board lead <area> --route 'METHOD /path' <text>` so another lane verifies it."
+
 /** The focus lines that open a sub-worker brief (none for a general, primary, lead-less spawn). */
 export function renderWorkerFocusLines(f: WorkerFocusFacts): string[] {
   const { lens, attempt, leadLine } = f
@@ -189,6 +197,7 @@ export function renderWorkerFocusLines(f: WorkerFocusFacts): string[] {
       : `[attempt ${attempt.group} slot ${attempt.slot}/${attempt.k}] ${attempt.k} independent attempts share ` +
         "this area and lens; a sibling's confirmation reaches you as an attempt_group board fact.",
     leadLine === null ? '' : `[lead] ${leadLine}`,
+    lens === null ? '' : OUT_OF_LENS_HANDOFF,
   ].filter(Boolean)
 }
 

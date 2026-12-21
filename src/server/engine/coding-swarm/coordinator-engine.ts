@@ -79,8 +79,8 @@ import {
   withRefusedWriteFrontier,
   type CoverageFacts,
 } from './root-coverage-frontier.ts'
-import { RefusedWriteFrontier } from './refused-write-lead.ts'
-import { callerWorkerIdOf } from './seam-worker-identity.ts'
+import { RefusedWriteFrontier, refusedWriteLeadSink } from './refused-write-lead.ts'
+import { callerWorkerIdOf, withRootIdentity } from './seam-worker-identity.ts'
 import { planeOpenapiRoutesOf } from './seam-surface.ts'
 import {
   RootOrchestrator,
@@ -112,7 +112,7 @@ import {
   SharedFactMirror,
 } from './shared-plane-surface.ts'
 import { SharedReceiptCapsules } from './shared-plane-receipts.ts'
-import { buildBoardVaultScrubber, SwarmBoard } from './swarm-board.ts'
+import { buildBoardVaultScrubber, SwarmBoard, WHOLE_TARGET_LEASE_AREA } from './swarm-board.ts'
 import {
   floorSummaryFact,
   isSwarmNonAuthzOracle,
@@ -148,7 +148,7 @@ const HOST_ID = 'host'
 /** The Root's worker / board / conversation id (its role-meter family: `coordinator`, `coordinator.r<n>`). */
 const ROOT_ID = COORDINATOR_BOARD_ID
 /** The Root's area label: the whole authorized target (it holds no lease; sub-workers lease sub-areas). */
-const ROOT_AREA = 'whole-target'
+const ROOT_AREA = WHOLE_TARGET_LEASE_AREA
 
 /** The engine result with the measured per-role LLM cost of the run. */
 export type CoordinatorEngineResult = KovoEngineResult &
@@ -450,8 +450,9 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
     ) => {
       const activity = new WorkerActivity()
       const rootDeadline = deadlineMs() // the Root session's progress line (the stop gate enforces the live one)
+      const refused = refusedWriteLeadSink(ctx.board, ctx.refusedWrites, workerId, counter)
       const root = await runMinimalCodingWorker({
-        rt: observeWorkerRuntime(art, activity, counter),
+        rt: observeWorkerRuntime(withRootIdentity(art, workerId, refused), activity, counter),
         // A soft provider outage is slept through within the run horizon; anything else still throws (`root_failed`).
         llm: absorbRootProviderOutages(llm, {
           signal: gate.signal,

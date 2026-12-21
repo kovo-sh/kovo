@@ -147,6 +147,15 @@ export type RuntimeRoundCaller =
       readonly refusedWrites: RefusedWriteSink
     }
   /**
+   * W5-5: the Root agent's own session (one per outer wave). It sends under the run-session assignment and run signal
+   * (no tenant lane), but its shared-explore write refusals reach the board through `refusedWrites` like a worker's.
+   */
+  | {
+      readonly kind: 'root_agent'
+      readonly workerId: string
+      readonly refusedWrites: RefusedWriteSink
+    }
+  /**
    * The Tier 2 Defense-Attorney's read-only explore round after every worker settled (`post-worker-adjudicator.ts`):
    * the seam send refuses every method but `GET` / `HEAD` before the wire; `signal` is the attorney call's own.
    */

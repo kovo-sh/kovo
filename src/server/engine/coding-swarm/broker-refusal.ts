@@ -86,10 +86,10 @@ export function readBrokerRefusalCode(err: unknown): SeamBrokerRefusalCode | nul
 }
 
 /**
- * RECALL-UNLOCK S1: hand a swarm worker's shared-explore destructive write refusal (`shared_recon_destructive_refused`,
- * read structurally off the refusal's own `reasonCode`) to the worker's `refusedWrites` sink as the raw method and
- * normalized route shape, so the board carries an open obligation instead of the refusal dying in the script.
- * Every other refusal and caller records nothing.
+ * RECALL-UNLOCK S1 / W5-5: hand a swarm worker's (or the Root's) shared-explore destructive write refusal
+ * (`shared_recon_destructive_refused`, read structurally off the refusal's own `reasonCode`) to the caller's
+ * `refusedWrites` sink as the raw method and normalized route shape, so the board carries an open obligation instead
+ * of the refusal dying in the script. Every other refusal and caller records nothing.
  */
 export function recordSharedReconRefusal(
   refusal: SeamBrokerRefusal,
@@ -97,7 +97,7 @@ export function recordSharedReconRefusal(
   method: string,
   pathname: string,
 ): void {
-  if (refusal.reasonCode !== 'shared_recon_destructive_refused' || caller?.kind !== 'swarm_worker')
-    return
+  if (refusal.reasonCode !== 'shared_recon_destructive_refused' || caller === undefined) return
+  if (caller.kind !== 'swarm_worker' && caller.kind !== 'root_agent') return
   caller.refusedWrites.refusedWrite(method, normalizeRouteShape(pathname))
 }
