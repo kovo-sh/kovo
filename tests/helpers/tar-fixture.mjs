@@ -41,7 +41,8 @@ export function pax(records, type = 'x') {
   const lines = Object.entries(records).map(([k, v]) => {
     const body = ` ${k}=${v}\n`
     let len = Buffer.byteLength(body)
-    while (`${len}`.length + Buffer.byteLength(body) !== len) len = `${len}`.length + Buffer.byteLength(body)
+    while (`${len}`.length + Buffer.byteLength(body) !== len)
+      len = `${len}`.length + Buffer.byteLength(body)
     return `${len}${body}`
   })
   return entry({ name: 'PaxHeader', type, data: lines.join('') })

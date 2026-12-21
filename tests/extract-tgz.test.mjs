@@ -2,7 +2,20 @@
 // member filter, long names, symlinks, hard links, exec bits) and refuse hostile archives before writing outside dest.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readlinkSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
@@ -24,7 +37,14 @@ function fresh(members) {
     calls.push([cmd, args, opts])
     return { code: 0, stdout: '', stderr: '' }
   }
-  return { dir, file, dest: join(dir, 'dest'), outside: join(dir, 'outside'), calls, host: { env: { PATH: join(dir, 'emptybin') }, exec } }
+  return {
+    dir,
+    file,
+    dest: join(dir, 'dest'),
+    outside: join(dir, 'outside'),
+    calls,
+    host: { env: { PATH: join(dir, 'emptybin') }, exec },
+  }
 }
 
 test('without tar on PATH the built-in reader strips components, keeps exec bits, dirs, symlinks and hard links', async () => {
@@ -58,15 +78,21 @@ test('the built-in reader extracts only the requested member (docker/docker with
     entry({ name: 'docker/docker-proxy', mode: 0o755, data: 'proxy' }),
   ]
   const c = fresh(members)
-  assert.deepEqual(await extractTarGz(c.host, c.file, c.dest, { stripComponents: 1, only: ['docker/docker'] }), {
-    kind: 'extracted',
-    via: 'builtin',
-  })
+  assert.deepEqual(
+    await extractTarGz(c.host, c.file, c.dest, { stripComponents: 1, only: ['docker/docker'] }),
+    {
+      kind: 'extracted',
+      via: 'builtin',
+    },
+  )
   assert.deepEqual(readdirSync(c.dest), ['docker'])
   assert.equal(statSync(join(c.dest, 'docker')).mode & 0o111, 0o111)
 
   const d = fresh(members)
-  const res = await extractTarGz(d.host, d.file, d.dest, { stripComponents: 1, only: ['docker/nope'] })
+  const res = await extractTarGz(d.host, d.file, d.dest, {
+    stripComponents: 1,
+    only: ['docker/nope'],
+  })
   assert.equal(res.kind, 'failed')
   assert.match(res.reason, /has no docker\/nope/)
 })
@@ -86,7 +112,10 @@ test('the built-in reader honors GNU long names, pax paths, ustar prefixes and s
     gnuLong(longTarget, 'K'),
     entry({ name: 'root/to-long', type: '2', linkname: 'x' }),
   ])
-  assert.deepEqual(await extractTarGz(c.host, c.file, c.dest, { stripComponents: 1 }), { kind: 'extracted', via: 'builtin' })
+  assert.deepEqual(await extractTarGz(c.host, c.file, c.dest, { stripComponents: 1 }), {
+    kind: 'extracted',
+    via: 'builtin',
+  })
   assert.equal(readFileSync(join(c.dest, deep.slice(5)), 'utf8'), 'gnu')
   assert.equal(readFileSync(join(c.dest, paxDeep.slice(5)), 'utf8'), 'pax')
   assert.equal(readFileSync(join(c.dest, 'from-prefix/prefixed.txt'), 'utf8'), 'ustar')
@@ -109,7 +138,9 @@ const hostile = {
     entry({ name: 'pkg/d/ln/ln2', type: '2', linkname: '../../outside' }),
   ],
   'a hard link outside dest': [entry({ name: 'pkg/hl', type: '1', linkname: '../outside/secret' })],
-  'a hard link to an absolute path': [entry({ name: 'pkg/hl', type: '1', linkname: '/etc/passwd' })],
+  'a hard link to an absolute path': [
+    entry({ name: 'pkg/hl', type: '1', linkname: '/etc/passwd' }),
+  ],
   'a character device': [entry({ name: 'pkg/null', type: '3' })],
   'a block device': [entry({ name: 'pkg/sda', type: '4' })],
   'a FIFO': [entry({ name: 'pkg/fifo', type: '6' })],
@@ -131,8 +162,14 @@ for (const [label, members] of Object.entries(hostile)) {
 }
 
 test('the built-in reader refuses a hostile member even when it is filtered out by only', async () => {
-  const c = fresh([entry({ name: 'docker/docker', data: 'cli' }), entry({ name: '../evil', data: 'x' })])
-  const res = await extractTarGz(c.host, c.file, c.dest, { stripComponents: 1, only: ['docker/docker'] })
+  const c = fresh([
+    entry({ name: 'docker/docker', data: 'cli' }),
+    entry({ name: '../evil', data: 'x' }),
+  ])
+  const res = await extractTarGz(c.host, c.file, c.dest, {
+    stripComponents: 1,
+    only: ['docker/docker'],
+  })
   assert.equal(res.kind, 'failed')
 })
 
@@ -149,7 +186,10 @@ test('the built-in reader replaces an existing symlink at a file path instead of
   const c = fresh([entry({ name: 'pkg/target', data: 'new' })])
   writeFileSync(join(c.outside, 'victim'), 'keep')
   symlinkSync(join(c.outside, 'victim'), join(c.dest, 'target'))
-  assert.equal((await extractTarGz(c.host, c.file, c.dest, { stripComponents: 1 })).kind, 'extracted')
+  assert.equal(
+    (await extractTarGz(c.host, c.file, c.dest, { stripComponents: 1 })).kind,
+    'extracted',
+  )
   assert.equal(readFileSync(join(c.outside, 'victim'), 'utf8'), 'keep')
   assert.ok(!lstatSync(join(c.dest, 'target')).isSymbolicLink())
   assert.equal(readFileSync(join(c.dest, 'target'), 'utf8'), 'new')
@@ -182,16 +222,28 @@ test('with tar on PATH the CLI runs it with the same arguments and reports its f
   writeFileSync(join(bin, 'tar'), '#!/bin/sh\nexit 0\n')
   chmodSync(join(bin, 'tar'), 0o755)
   const host = { ...c.host, env: { PATH: `${c.dir}/emptybin:${bin}` } }
-  const res = await extractTarGz(host, c.file, c.dest, { stripComponents: 1, only: ['docker/docker'], timeoutMs: 1234 })
+  const res = await extractTarGz(host, c.file, c.dest, {
+    stripComponents: 1,
+    only: ['docker/docker'],
+    timeoutMs: 1234,
+  })
   assert.deepEqual(res, { kind: 'extracted', via: 'tar' })
   assert.deepEqual(c.calls, [
-    ['tar', ['-xzf', c.file, '-C', c.dest, '--strip-components=1', 'docker/docker'], { timeoutMs: 1234 }],
+    [
+      'tar',
+      ['-xzf', c.file, '-C', c.dest, '--strip-components=1', 'docker/docker'],
+      { timeoutMs: 1234 },
+    ],
   ])
   assert.deepEqual(readdirSync(c.dest), [], 'the built-in reader did not run')
 
   const failing = {
     env: host.env,
-    exec: async () => ({ code: 2, stdout: '', stderr: 'tar: x: Not found in archive\ntar: Exiting with failure status' }),
+    exec: async () => ({
+      code: 2,
+      stdout: '',
+      stderr: 'tar: x: Not found in archive\ntar: Exiting with failure status',
+    }),
   }
   assert.deepEqual(await extractTarGz(failing, c.file, c.dest), {
     kind: 'failed',
@@ -204,28 +256,44 @@ test('a non-executable file named tar on PATH does not count as tar', async () =
   const c = fresh([entry({ name: 'pkg/file', data: 'x' })])
   writeFileSync(join(c.dir, 'emptybin', 'tar'), 'not a program')
   chmodSync(join(c.dir, 'emptybin', 'tar'), 0o644)
-  assert.deepEqual(await extractTarGz(c.host, c.file, c.dest, { stripComponents: 1 }), { kind: 'extracted', via: 'builtin' })
+  assert.deepEqual(await extractTarGz(c.host, c.file, c.dest, { stripComponents: 1 }), {
+    kind: 'extracted',
+    via: 'builtin',
+  })
   assert.deepEqual(c.calls, [])
 })
 
 const systemTar = spawnSync('tar', ['--version'], { encoding: 'utf8' })
-test('the built-in reader unpacks archives written by the system tar (gnu and posix formats)', { skip: systemTar.status !== 0 && 'no system tar' }, async () => {
-  for (const format of ['gnu', 'posix']) {
-    const c = fresh()
-    const src = join(c.dir, 'src')
-    const longDir = join(src, 'app', 'x'.repeat(90), 'y'.repeat(90))
-    mkdirSync(longDir, { recursive: true })
-    writeFileSync(join(longDir, 'deep.txt'), 'deep')
-    writeFileSync(join(src, 'app', 'run.sh'), '#!/bin/sh\n')
-    chmodSync(join(src, 'app', 'run.sh'), 0o755)
-    symlinkSync('run.sh', join(src, 'app', 'run'))
-    writeFileSync(join(src, 'app', 'big.bin'), Buffer.alloc(300_000, 7))
-    const made = spawnSync('tar', [`--format=${format}`, '-czf', c.file, '-C', src, 'app'], { encoding: 'utf8' })
-    assert.equal(made.status, 0, made.stderr)
-    assert.deepEqual(await extractTarGz(c.host, c.file, c.dest, { stripComponents: 1 }), { kind: 'extracted', via: 'builtin' })
-    assert.equal(readFileSync(join(c.dest, 'x'.repeat(90), 'y'.repeat(90), 'deep.txt'), 'utf8'), 'deep', format)
-    assert.equal(statSync(join(c.dest, 'run.sh')).mode & 0o111, 0o111, format)
-    assert.equal(readlinkSync(join(c.dest, 'run')), 'run.sh', format)
-    assert.deepEqual(readFileSync(join(c.dest, 'big.bin')), Buffer.alloc(300_000, 7), format)
-  }
-})
+test(
+  'the built-in reader unpacks archives written by the system tar (gnu and posix formats)',
+  { skip: systemTar.status !== 0 && 'no system tar' },
+  async () => {
+    for (const format of ['gnu', 'posix']) {
+      const c = fresh()
+      const src = join(c.dir, 'src')
+      const longDir = join(src, 'app', 'x'.repeat(90), 'y'.repeat(90))
+      mkdirSync(longDir, { recursive: true })
+      writeFileSync(join(longDir, 'deep.txt'), 'deep')
+      writeFileSync(join(src, 'app', 'run.sh'), '#!/bin/sh\n')
+      chmodSync(join(src, 'app', 'run.sh'), 0o755)
+      symlinkSync('run.sh', join(src, 'app', 'run'))
+      writeFileSync(join(src, 'app', 'big.bin'), Buffer.alloc(300_000, 7))
+      const made = spawnSync('tar', [`--format=${format}`, '-czf', c.file, '-C', src, 'app'], {
+        encoding: 'utf8',
+      })
+      assert.equal(made.status, 0, made.stderr)
+      assert.deepEqual(await extractTarGz(c.host, c.file, c.dest, { stripComponents: 1 }), {
+        kind: 'extracted',
+        via: 'builtin',
+      })
+      assert.equal(
+        readFileSync(join(c.dest, 'x'.repeat(90), 'y'.repeat(90), 'deep.txt'), 'utf8'),
+        'deep',
+        format,
+      )
+      assert.equal(statSync(join(c.dest, 'run.sh')).mode & 0o111, 0o111, format)
+      assert.equal(readlinkSync(join(c.dest, 'run')), 'run.sh', format)
+      assert.deepEqual(readFileSync(join(c.dest, 'big.bin')), Buffer.alloc(300_000, 7), format)
+    }
+  },
+)
