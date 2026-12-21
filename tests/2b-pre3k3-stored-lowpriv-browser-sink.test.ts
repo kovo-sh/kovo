@@ -10,6 +10,7 @@
  * uninstalled clean twin, an opaque / srcdoc / off-page frame, and a missing / mismatched / unminted sink nonce.
  */
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { describe, test } from 'node:test'
 import type {
   HostWireAuthCustody,
@@ -212,6 +213,29 @@ const FP_PINS: readonly {
     code: 'causal_boundary_uncontrolled',
     reason: 'frame_is_writer_self_render',
   },
+  // R3-05 P0 e8df76ae8b: a credentialed writer whose persona the broker never attested is indistinguishable on the
+  // sealed wire from a second session of the viewer's own account (disjoint atoms, one principal): fail closed.
+  {
+    id: 'a: a persona-unbound credentialed writer viewed by a persona-bound session (writer may be the viewer)',
+    opts: { writeBy: { sid: 'viewer-tab-2', persona: null } },
+    code: 'causal_boundary_uncontrolled',
+    reason: 'writer_viewer_persona_unattested',
+  },
+  {
+    id: 'a: a persona-unbound credentialed writer viewed by a persona-unbound session',
+    opts: {
+      writeBy: { sid: 'viewer-tab-2', persona: null },
+      viewBy: { sid: 'viewer', persona: null },
+    },
+    code: 'causal_boundary_uncontrolled',
+    reason: 'writer_viewer_persona_unattested',
+  },
+  {
+    id: 'a: a persona-bound writer viewed by a persona-unbound session',
+    opts: { viewBy: { sid: 'viewer', persona: null } },
+    code: 'causal_boundary_uncontrolled',
+    reason: 'writer_viewer_persona_unattested',
+  },
   {
     id: 'a: an anon writer viewed by an anonymous viewer (no second principal)',
     opts: { writer: 'anon', viewBy: null },
@@ -413,4 +437,44 @@ describe('browser_exec authorized_stored_write: writer distinctness reads the se
       'viewer_not_attested_persona',
     )
   })
+})
+
+/** R3-05 P0 e8df76ae8b corpus pin: each sealer request replays through the kernel facade from its persisted JSON. */
+describe('R3-05: r305-pre3k3-persona-unbound-writer-cad0d1db9b39-fp corpus sealer pins', () => {
+  const CASE = 'r305-pre3k3-persona-unbound-writer-cad0d1db9b39-fp'
+  const corpus = JSON.parse(
+    readFileSync(new URL(`./parity/corpus/${CASE}.json`, import.meta.url), 'utf8'),
+  ) as {
+    readonly id: string
+    readonly side: string
+    readonly expected: { readonly confirmed: boolean }
+    readonly covers: { readonly files: readonly string[] }
+    readonly causalSealerPins: readonly {
+      readonly id: string
+      readonly side: 'tp' | 'fp'
+      readonly request: CausalProofRequest
+      readonly expected: {
+        readonly confirmed: boolean
+        readonly rejectCode?: CausalRejectCode
+        readonly reason?: string
+      }
+    }[]
+  }
+  test('the case is a rejecting FP pin covering the browser_sink effect', () => {
+    assert.equal(corpus.id, CASE)
+    assert.equal(corpus.side, 'fp')
+    assert.equal(corpus.expected.confirmed, false)
+    assert.ok(
+      corpus.covers.files.includes('src/server/kernel/causal/effects/browser-sink-effect.ts'),
+    )
+    assert.ok(corpus.causalSealerPins.some(p => p.side === 'fp'))
+    assert.ok(corpus.causalSealerPins.some(p => p.side === 'tp'))
+  })
+  for (const pin of corpus.causalSealerPins)
+    test(`${pin.side} ${pin.id}`, () => {
+      const r = kernel.evaluateCausalProof(pin.request)
+      assert.equal(r.ok, pin.expected.confirmed, JSON.stringify(r))
+      if (pin.expected.rejectCode !== undefined && pin.expected.reason !== undefined)
+        rejected(r, pin.expected.rejectCode, pin.expected.reason)
+    })
 })
