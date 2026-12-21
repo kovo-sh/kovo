@@ -42,7 +42,8 @@ test('the projection keeps an attested sibling premise on any resource name; una
   const attested = buildHostRolePremisesFromPolicy([{ ...sibling, siblingAttested: true }])
   assert.deepEqual(
     attested.map(p => [p.kind, p.requiredRole, p.kind === 'whitebox_guard' ? p.scope : '']),
-    [['whitebox_guard', 'manager', 'target']],
+    // WAVE-BL12 S2: `manager` is opaque off the closed ladder, so the least privileged RANKED guard role binds.
+    [['whitebox_guard', 'owner', 'target']],
   )
   // A typed role-defining target mutation binds the sibling lattice guard instead of the target relabel.
   const typed = buildHostRolePremisesFromPolicy([

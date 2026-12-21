@@ -59,8 +59,6 @@ const RANK_TABLES = new Set(['ROLE_RANK', 'CANONICAL_RANK'])
  */
 const QUARANTINED_RANK_READERS_IN_CLOSURE = [
   'src/server/composite-terminal.ts',
-  // WRU-K4c: the declared table moved out of persona-rank.ts (same single reader, renamed file).
-  'src/server/core/auth/declared-role-rank.ts',
   'src/server/oracle-invariants.ts',
   'src/server/v8-oracle-families.ts',
   'src/server/v8-oracle-hydrate.ts',

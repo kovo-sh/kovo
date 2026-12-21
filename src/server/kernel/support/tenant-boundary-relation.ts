@@ -11,7 +11,7 @@
  *   - `rejected`: anything else (anonymous / public tenant, one persona on both sides, an unclaimed or asymmetric pair).
  * The relation is a classification of host-attested actor facts only; it never credits a claim by itself.
  */
-import { isPlatformScopeRole, rankRole } from '../../core/auth/declared-role-rank.ts'
+import { canonicalRole, isPlatformScopeToken } from '../../core/auth/declared-role-rank.ts'
 import { isAnonExchange, isNamedTenant, normStr, PUBLIC_TENANTS } from './tenant-identity.ts'
 
 /** One side of the boundary, read off host-attested actor facts (`actorPersona` / `actorTenant` / `actorRole`). */
@@ -89,20 +89,31 @@ export type PeerWitnessVerdict =
     }
 
 /**
- * Same-tenant peer tier of a principal_b / principal_a role pair, or `null` (elevated, unranked, unequal or role-name
- * drift): both roles ranked, equal and below admin; the plain tiers (<= member) are `base`, and a mid-tier pair (rank
- * above member, below admin) must carry the EXACT same role name. WRU-K4c: reads the host's one declared order
- * (`core/auth/persona-rank.ts`) until it moves onto the wire `equal_tier_peer` witness: without role names an editor /
- * editor peer write and an admin / admin moderation write carry identical wire evidence.
+ * Same-tenant peer tier of a principal_b / principal_a role pair, or `null` (elevated, opaque or unequal): both roles
+ * name the SAME closed `PersonaPrivilege` tier below admin (`viewer` / `viewer`, `member` / `member` -> `base`;
+ * `editor` / `editor` -> `mid_tier`); `admin`, `owner`, platform scope and every opaque label (`manager`, `user`) are
+ * never a peer. WAVE-BL12: reads the closed typed ladder (`core/auth/declared-role-rank.ts`) until it moves onto the
+ * wire `equal_tier_peer` witness: without role names an editor / editor peer write and an admin / admin moderation
+ * write carry identical wire evidence.
  */
 export function peerTierOf(
   victimRole: string | null | undefined,
   attackerRole: string | null | undefined,
 ): PeerTier | null {
-  const rank = rankRole(attackerRole)
-  if (rank < 0 || rank >= rankRole('admin') || rank !== rankRole(victimRole)) return null
-  if (rank <= rankRole('member')) return 'base'
-  return normStr(attackerRole) === normStr(victimRole) ? 'mid_tier' : null
+  const tier = canonicalRole(attackerRole)
+  if (tier === null || tier !== canonicalRole(victimRole)) return null
+  switch (tier) {
+    case 'viewer':
+    case 'member':
+      return 'base'
+    case 'editor':
+      return 'mid_tier'
+    case 'admin':
+    case 'owner':
+      return null
+    default:
+      return assertNeverPrivilege(tier)
+  }
 }
 
 /** DET-M2: a ranked non-elevated prober (peer ladder) and a named holder off that ladder (admin / owner / server). */
@@ -119,8 +130,17 @@ export interface BoundaryActor {
   readonly actorPersona?: string | null
   readonly actorTenant?: string | null
   readonly actorRole?: string | null
+  /**
+   * Host-attested (vault `platformScope`) platform scope of the actor; absent on legacy string-only vaults, whose
+   * `actorRole` platform-scope token ({@link isPlatformScopeToken}) still seals them.
+   */
+  readonly actorPlatformScope?: boolean
   readonly credentialFingerprint?: string | null
 }
+
+/** True when an actor holds platform scope: the host-attested typed flag, or the legacy platform-scope role token. */
+const holdsPlatformScope = (ex: BoundaryActor): boolean =>
+  ex.actorPlatformScope === true || isPlatformScopeToken(ex.actorRole)
 
 /** The boundary party of an oracle-shaped actor (anonymous when persona / tenant / role is public). */
 export function boundaryPartyOf(ex: BoundaryActor): BoundaryParty {
@@ -194,7 +214,7 @@ export function isAncestorTenant(
 
 /**
  * DJ-GFT S3 (fail closed): `prober_platform_scope` when the prober, or any exchange of the pool sent by the same
- * principal, carries a declared platform-scope role (`isPlatformScopeRole`). The principal is keyed by its non-empty,
+ * principal, holds platform scope (`actorPlatformScope`, or an `isPlatformScopeToken` role). The principal is keyed by its non-empty,
  * non-public `actorPersona` OR its non-empty `credentialFingerprint` (never its tenant, so a wider match only rejects
  * more): a platform-scope role the prober shows anywhere in the round is never a cross-tenant isolation break.
  */
@@ -208,9 +228,7 @@ export function proberScopeReject(
   const samePrincipal = (x: Parameters<typeof boundaryPartyOf>[0]): boolean =>
     (named && normStr(x.actorPersona) === persona) ||
     (fingerprint !== '' && normStr(x.credentialFingerprint) === fingerprint)
-  const platform = (x: Parameters<typeof boundaryPartyOf>[0]): boolean =>
-    isPlatformScopeRole(x.actorRole)
-  return platform(prober) || pool.some(x => samePrincipal(x) && platform(x))
+  return holdsPlatformScope(prober) || pool.some(x => samePrincipal(x) && holdsPlatformScope(x))
     ? 'prober_platform_scope'
     : null
 }
@@ -298,7 +316,7 @@ export function assessTenantBoundaryRelation(
       detail: 'two named, authenticated principals required',
     }
   if (owner.tenant !== prober.tenant) {
-    if (isPlatformScopeRole(prober.role))
+    if (holdsPlatformScope(proberActor))
       return { kind: 'rejected', code: 'prober_platform_scope', detail: PLATFORM_SCOPE_DETAIL }
     const anc = isAncestorTenant(prober.tenant, owner.tenant, hierarchy)
     if (anc.ancestor)
@@ -381,6 +399,10 @@ export function boundarySideOf(
  */
 export const onOwnerSide = (rel: AdmittedBoundaryRelation, side: BoundarySide): boolean =>
   side === 'owner' || (rel.kind === 'cross_tenant' && side === 'owner_tenant_other')
+
+function assertNeverPrivilege(p: never): never {
+  throw new Error(`unhandled persona privilege: ${String(p)}`)
+}
 
 function assertNeverRelation(r: never): never {
   throw new Error(`tenant boundary: unhandled relation ${JSON.stringify(r)}`)
