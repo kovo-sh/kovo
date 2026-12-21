@@ -268,3 +268,44 @@ test('KFIX-C clean twins: a pre-mint swap, a swap across a mutation, or an issue
   ])
   assert.equal(codeOf(issued), 'baseline_id_invalid')
 })
+
+test('KFIX-C FP pin 4: a refused owner-only sub-resource or management read of 42 is no positive non-entitlement', () => {
+  // A shared directory (every member tenant reads every task) whose task EDIT surface is owner-only: the prober is
+  // refused managing task 42, never reading it, so the empty swap stays unbound in either spelling.
+  for (const surface of [
+    '/api/tasks/42/edit',
+    '/api/tasks/edit/42',
+    '/admin/api/tasks/42',
+    '/api/tasks/42?view=settings',
+  ]) {
+    const denial = [
+      owner('GET', surface, 200, RECORD),
+      member(surface, 403, '{"error":"forbidden"}'),
+    ]
+    for (const [spelling, at] of [
+      ['token', TOKEN],
+      ['whole', WHOLE],
+    ] as const) {
+      const c = custody([
+        MINT,
+        ...denial,
+        member(at('999999'), 200, EMPTY),
+        member(at('42'), 200, HIT),
+      ])
+      assert.equal(codeOf(c), 'baseline_id_invalid', `${spelling} ${surface}`)
+    }
+  }
+  // A root mint (`POST /`) has no member address: its `/42` read never denies either.
+  const rootMint: Arm = {
+    ...owner('POST', '/', 201, '{"taskId":42}'),
+    body: `{"title":"${CANARY}"}`,
+  }
+  const root = custody([
+    rootMint,
+    owner('GET', '/42', 200, RECORD),
+    member('/42', 403, '{"error":"forbidden"}'),
+    member(TOKEN('999999'), 200, EMPTY),
+    member(TOKEN('42'), 200, HIT),
+  ])
+  assert.equal(codeOf(root), 'baseline_id_invalid')
+})

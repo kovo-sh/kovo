@@ -1,0 +1,4 @@
+{
+  "id": "r305-kfix-c-swap-member-view-query-fp",
+  "signature": "tenancy_canary/victim_object_binding_missing"
+}
