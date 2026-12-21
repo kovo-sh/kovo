@@ -247,7 +247,10 @@ export async function locatedTargetsOf(
   const port = boundSnapshotPort(core)
   const canaries = roundCanariesOf(core, state)
   if (port === null || canaries.length === 0) return []
-  if (gate.kind === 'when_disclosed_by' && filterCanariesInResponse(canaries, gate.probe).size === 0) {
+  if (
+    gate.kind === 'when_disclosed_by' &&
+    filterCanariesInResponse(canaries, gate.probe).size === 0
+  ) {
     core.onCounter?.('coding_prove.db_canary_locate.undisclosed')
     return []
   }

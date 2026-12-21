@@ -430,7 +430,12 @@ async function scanPlant(
     return { ref, t, markers, columns, keyColumn: singlePkOf(graph, ref.table)! }
   })
   const outs = await plant.selectRows(
-    specs.map(s => ({ table: s.ref.table, keyColumn: s.keyColumn, key: s.ref.pk, columns: s.columns })),
+    specs.map(s => ({
+      table: s.ref.table,
+      keyColumn: s.keyColumn,
+      key: s.ref.pk,
+      columns: s.columns,
+    })),
     signal,
   )
   const rows = specs.map((s, i): ScannedRow => {
@@ -491,9 +496,7 @@ export async function locateDbCanaries(
   const scans =
     first === undefined
       ? []
-      : await Promise.all(
-          plants.map(p => scanPlant(p, [first, ...rest], ownershipContext, signal)),
-        )
+      : await Promise.all(plants.map(p => scanPlant(p, [first, ...rest], ownershipContext, signal)))
   const out: CanaryLocation[] = []
   for (const [c, canary] of canaries.entries()) {
     const token = tokenOf[c] ?? null
