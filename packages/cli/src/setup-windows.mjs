@@ -7,10 +7,12 @@ import { prepareEmulateBuild } from './lab-emulate.mjs'
 import { onKovoVm } from './lab-vm.mjs'
 import { isPidAlive, pendingKeyFile, readSignInState, waitingResult } from './openrouter-signin.mjs'
 import { emitKeySaved, emitTypedKeyIssue } from './setup-key-prompt.mjs'
+import { PERSON_NEXT, readyReader } from './setup-ready.mjs'
 import { liveSignInUrl, normalizeRemediation, modelOutcome } from './setup-recovery.mjs'
 import { isPassed, loadSetupState, saveSetupState, statusData } from './setup-state.mjs'
 import { recordSignInFailure } from './signin-failure.mjs'
 import { resolveStackConfig } from './stack.mjs'
+import { CliError } from './util.mjs'
 
 export const restartChoices = [
   { text: 'Restart now', command: 'kovo setup --restart-now' },
@@ -91,17 +93,31 @@ export function toastText(message) {
   return first && first.length <= TOAST_MAX ? first : 'The Kovo setup window shows what went wrong.'
 }
 
-/** The ready toast after a restart: setup ends in the chat, so it sends the user back there (no dashboard opens). */
-const READY_TOAST = Object.freeze({ title: 'Kovo is ready', body: 'Go back to your coding agent to continue.' })
+/**
+ * The ready toast after a restart. With an agent driving, setup ends in the chat, so it sends the user back there (no
+ * dashboard opens); with no agent it says what to run next in a terminal.
+ */
+const READY_TITLE = 'Kovo is ready'
+const READY_BODY = Object.freeze({
+  person_with_agent: 'Go back to your coding agent to continue.',
+  person: PERSON_NEXT,
+})
 
 /**
- * The resume window's final word: once setup is complete, a toast that sends the user back to their coding agent;
- * whenever setup stopped without finishing (needs_human, error, env_missing, lab_boot_failed, ...), a toast
- * (attributed to "Kovo") whose click opens the sign-in page when one is waiting. The window prints the same message.
+ * The resume window's final word: once setup is complete, a toast with the next step (back to the coding agent when
+ * one drives setup, see `readyReader`); whenever setup stopped without finishing (needs_human, error, env_missing,
+ * lab_boot_failed, ...), a toast (attributed to "Kovo") whose click opens the sign-in page when one is waiting. The
+ * window prints the same message.
+ * @param {{ status: string, message: string, data: Record<string, any> }} stop
+ * @param {string} home the Kovo home (its setup state says who drives setup)
  */
-export async function notifyStopped(ctx, deps, stop) {
-  if (stop.status === 'ok')
-    return stop.data?.complete === true ? deps.notify(ctx, READY_TOAST.title, READY_TOAST.body) : { kind: 'none' }
+export async function notifyStopped(ctx, deps, stop, home) {
+  if (stop.status === 'ok') {
+    if (stop.data?.complete !== true) return { kind: 'none' }
+    const reader = readyReader('resume_window', loadSetupState(home, ctx.now()))
+    if (reader === 'agent') throw new CliError('The resume window is never read by an agent.')
+    return deps.notify(ctx, READY_TITLE, READY_BODY[reader])
+  }
   const title = stop.status === 'needs_human' ? 'Kovo setup needs you' : 'Kovo setup stopped'
   const url = typeof stop.data?.signInUrl === 'string' ? stop.data.signInUrl : undefined
   return deps.notify(ctx, title, toastText(stop.message), url)

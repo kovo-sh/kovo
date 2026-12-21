@@ -112,7 +112,8 @@ export function cmdPersonaList(ctx, flags, positionals) {
       if (!personas.length) {
         return emit('ok', `Project ${project.projectId} has no test accounts yet. Add one with kovo persona add.`, data)
       }
-      const thin = coverage.hint ? ` ${coverage.hint}` : ''
+      // The coverage note is said once, in data.coverage.hint.
+      const thin = coverage.hint ? ` Coverage is ${coverage.kind}: read data.coverage.hint.` : ''
       const message = `Project ${project.projectId} has ${personas.length} test account(s): `
         + `${personas.map(describe).join(', ')}. Scan signed in with kovo scan --persona <handle>.${thin}`
       return emit('ok', message, data)
@@ -290,8 +291,9 @@ export function cmdPersonaAdd(ctx, flags, positionals, io = PROCESS_IO) {
       const secret = await readSecret(flags, io)
       if (secret.kind === 'missing') {
         const command = userPromptCommand(ctx, flags, project)
-        const message = `${secret.reason} The user (not the agent) runs this in their own terminal and types it at a `
-          + `hidden prompt: ${command} Agents: relay that line in full and wait; never ask for the secret in chat or `
+        // The line itself is said once, as the remediation command (a terminal prints it under the message).
+        const message = `${secret.reason} The user (not the agent) runs the line below in their own terminal and types `
+          + 'it at a hidden prompt. Agents: relay that line in full and wait; never ask for the secret in chat or '
           + 'put it on a command line.'
         return emit('needs_human', message, { projectId: project.projectId, handle: flags.handle },
           [{ text: 'The user runs this in their own terminal', command }])
@@ -404,15 +406,18 @@ export function cmdPersonaTest(ctx, flags, positionals) {
     } catch (error) {
       // The sign-in itself threw on the server: report its words (no internal RPC name) as a failed check.
       if (!(error instanceof RpcServerError)) throw error
-      const check = { outcome: 'failed', origin: null, path: null, httpStatus: null, hint: error.message }
+      // The server's words are said once, in the message.
+      const check = { outcome: 'failed', origin: null, path: null, httpStatus: null }
       const message = `Persona ${persona.handle} did not sign in: ${error.message} ${signInNextStep('failed')}`
       const data = { projectId: project.projectId, persona, check }
       return emit('error', message, data, signInRemediation('failed', persona, project.projectId))
     }
     const check = {
       outcome: String(result?.outcome ?? 'failed'), origin: result?.origin ?? null, path: result?.path ?? null,
-      httpStatus: typeof result?.status === 'number' ? result.status : null, hint: result?.authHint ?? null,
+      httpStatus: typeof result?.status === 'number' ? result.status : null,
     }
+    // The server's observation (`authHint`) is said once, in the message.
+    const hint = typeof result?.authHint === 'string' && result.authHint ? result.authHint : null
     const data = { projectId: project.projectId, persona, check }
     const where = `${check.origin ?? ''}${check.path ?? ''} (HTTP ${check.httpStatus ?? '?'})`
     if (check.outcome === 'ok') {
@@ -428,13 +433,13 @@ export function cmdPersonaTest(ctx, flags, positionals) {
     if (check.outcome === 'refused') {
       // A policy refusal: Kovo never sent the secret, so the secret is not the problem.
       const message = `Kovo refused to send persona ${persona.handle}'s credentials to ${check.origin ?? 'its origin'}; `
-        + `the secret was never sent and is not the problem. ${check.hint ?? ''}`.trimEnd()
+        + `the secret was never sent and is not the problem. ${hint ?? ''}`.trimEnd()
       return emit('error', message, data, [
         { text: 'Sign in through the lab origin (http://<service>:<port> on a local-lab project) or an HTTPS origin, '
           + `then retry: ${again}`, command: null },
       ])
     }
-    const observed = check.hint ? ` Kovo observed: ${check.hint}.`.replace(/\.\.$/, '.') : ''
+    const observed = hint ? ` Kovo observed: ${hint}.`.replace(/\.\.$/, '.') : ''
     const message = `Persona ${persona.handle} did not sign in (${check.outcome}) at ${where}.${observed} `
       + signInNextStep(check.outcome)
     return emit('error', message, data, signInRemediation(check.outcome, persona, project.projectId))

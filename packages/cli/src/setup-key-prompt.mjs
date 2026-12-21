@@ -54,13 +54,16 @@ export function emitKeyPromptIssue(ctx, emit, got) {
 
 /**
  * The OpenRouter key is saved (or, before a Windows restart, kept until Kovo runs): stop and hand the user back to
- * their coding agent, which resumes setup. The user's terminal gets one plain line; the `--json` envelope names the
- * agent's next command.
+ * their coding agent, which resumes setup (with no agent driving setup, the line names `kovo setup` instead). The
+ * user's terminal gets one plain line; the `--json` envelope names the agent's next command.
  */
 export function emitKeySaved(emit, flags, state) {
+  const next = agentDriven(state)
+    ? "Go back to your coding agent and tell it you're done."
+    : 'Run `kovo setup` to continue setup.'
   return emit(
     'ok',
-    "OpenRouter key saved. Go back to your coding agent and tell it you're done.",
+    `OpenRouter key saved. ${next}`,
     statusData(state),
     flags.json ? [remediation('The agent continues setup', STEP_COMMAND_RESUME)] : [],
   )

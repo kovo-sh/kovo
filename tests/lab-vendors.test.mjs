@@ -264,9 +264,10 @@ test('kovo lab vendor and kovo lab boot --json speak kovo.agent/v1', async t => 
   assert.deepEqual(human.data.vendorQuestions, [
     { ...questions[0], options: [{ ...questions[0].options[0], command: option.command }] },
   ])
-  assert.match(
-    human.envelope.remediation[0].command,
-    /^kovo lab vendor .*stripe --use fake .*--json$/,
+  // Each option's command is said once, in data.vendorQuestions; the remediation is the boot after the choice.
+  assert.deepEqual(
+    human.envelope.remediation.map(fix => fix.command),
+    [`kovo lab boot --repo ${h.repo} --json`],
   )
 
   const report = {

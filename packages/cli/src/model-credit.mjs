@@ -60,7 +60,7 @@ export async function recheckModelCredit(ctx, home, state, testModel) {
 /**
  * Every setup/status envelope names an open low-credit warning (read from disk at emit time, so a warning recorded
  * or cleared earlier in the same call is current) as a warning plus `data.modelCredit` (cause, amount, fix URL); a
- * complete setup also says it in `message`.
+ * terminal prints the warning under the message.
  * @param {(status: string, message: string, data?: object, fixes?: object[], warnings?: object[]) => number} emit
  * @param {string} home @param {() => number} now
  */
@@ -70,9 +70,9 @@ export function withCreditWarning(emit, home, now) {
     if (low === null) return emit(status, message, data, fixes, warnings)
     const notice = lowCreditNotice(low)
     const text = `${notice.reason} ${notice.action}`
-    const shown = status === 'ok' && /** @type {any} */ (data).complete === true ? `${message} ${text}` : message
+    // The sentence is said once, as the warning (a terminal prints warnings under the message).
     const modelCredit = { ...low, url: notice.url }
-    return emit(status, shown, { ...data, modelCredit }, fixes, [...warnings, { code: 'model_credit_low', message: text }])
+    return emit(status, message, { ...data, modelCredit }, fixes, [...warnings, { code: 'model_credit_low', message: text }])
   }
 }
 

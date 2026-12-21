@@ -110,10 +110,10 @@ Stop the stack. Data volumes (projects, runs, findings) are kept unless --volume
       json: bool, resume: bool, reset: bool, 'restart-now': bool, 'restart-later': bool, 'key-stdin': bool,
       'browser-signin': bool, 'key-prompt': bool,
       'skip-model-key': bool, 'model-key': bool, 'app-current': bool, 'app-folder': str, 'app-github': str, 'app-url': str,
-      runtime: str,
+      runtime: str, full: bool,
     },
     run: (ctx, flags, overrides) => cmdSetup(ctx, flags, overrides.setup),
-    help: `Usage: kovo setup [--json] [--resume]
+    help: `Usage: kovo setup [--json] [--full] [--resume]
 
 Install or resume the sandbox and Kovo stack, connect OpenRouter, and choose an app.
 Use --app-current, --app-folder <path>, --app-github <url>, or --app-url <url> to select the app.
@@ -128,14 +128,16 @@ Use --skip-model-key to continue without a key (add it later in the dashboard, o
 On Windows, use --restart-now or --restart-later when Kovo asks about restarting.
 On Linux, Kovo runs in its own small VM (no password needed). Use --runtime native to use Docker on this
 machine instead (Kovo also falls back to it when this user cannot use KVM), or --runtime vm to switch back.
-Use --reset to clear setup progress and start the steps again.`,
+Use --reset to clear setup progress and start the steps again.
+With --json, the envelope holds only what comes next; add --full for every step's record and details.`,
   },
   status: {
-    options: { ...DIR, url: str, json: bool },
+    options: { ...DIR, url: str, json: bool, full: bool },
     run: (ctx, flags, overrides) => flags.url ? cmdStatus(ctx, flags) : cmdSetupStatus(ctx, flags, overrides.setup),
-    help: `Usage: kovo status [--json] [--dir <path>]
+    help: `Usage: kovo status [--json] [--full] [--dir <path>]
 
-Show setup progress and the next command. Pass --url <url> for the stack health report.`,
+Show setup progress and the next command. Pass --url <url> for the stack health report.
+With --json, the envelope holds only what comes next; add --full for every step's record and details.`,
   },
   lab: {
     subcommands: {
