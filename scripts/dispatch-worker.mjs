@@ -638,10 +638,13 @@ export function terminateChild(child, graceMs = DEFAULT_KILL_GRACE_MS) {
   child.once?.('close', () => clearTimeout(timer))
 }
 
-/** buildClaudeInvocation model + auth fields for `opts` (plain opus: the `opus` alias, no auth env). */
+/**
+ * buildClaudeInvocation model + auth fields for `opts`. Plain opus passes the full expected model id, never the `opus`
+ * alias: a CLI update re-points the alias at a newer model and every job then stops on model-mismatch:init.
+ */
 const claudeTarget = (opts) => ({
   promptCacheTtl: opts.promptCacheTtl,
-  ...(opts.cyber ? { claudeModel: opts.cyber.model, authEnv: opts.cyber.authEnv } : {}),
+  ...(opts.cyber ? { claudeModel: opts.cyber.model, authEnv: opts.cyber.authEnv } : { claudeModel: opts.expectedModel }),
 })
 
 /** Build the structured `--dry-run` plan (pure). */
