@@ -795,11 +795,18 @@ function scanCostRepo(): { dir: string; tickets: Ticket[] } {
     )
     const ts = at++
     const who = `t <t@t> ${ts} +0000`
-    const head = [`tree ${tree}`, ...parents.map(p => `parent ${p}`), `author ${who}`, `committer ${who}`]
+    const head = [
+      `tree ${tree}`,
+      ...parents.map(p => `parent ${p}`),
+      `author ${who}`,
+      `committer ${who}`,
+    ]
     const id = objectId('commit', Buffer.from(`${head.join('\n')}\n\n${msg}`))
     const mark = nextMark()
     commitMarks.set(id, mark)
-    out(`commit ${ref}\nmark ${mark}\nauthor ${who}\ncommitter ${who}\ndata ${Buffer.byteLength(msg)}\n${msg}\n`)
+    out(
+      `commit ${ref}\nmark ${mark}\nauthor ${who}\ncommitter ${who}\ndata ${Buffer.byteLength(msg)}\n${msg}\n`,
+    )
     const [first, ...merges] = parents
     if (first) out(`from ${commitMarks.get(first)}\n`)
     for (const m of merges) out(`merge ${commitMarks.get(m)}\n`)
@@ -850,7 +857,11 @@ function scanCostRepo(): { dir: string; tickets: Ticket[] } {
     appendFileSync(file, `${e.old} ${e.id} t <t@t> ${e.ts} +0000\t${e.msg}\n`)
   }
   // The computed ids name what git stored: the tip id hashes the whole chain (every revert body's sha included).
-  assert.equal(git(dir, 'rev-parse', 'main'), main, 'fast-import history matches the computed commit ids')
+  assert.equal(
+    git(dir, 'rev-parse', 'main'),
+    main,
+    'fast-import history matches the computed commit ids',
+  )
   git(dir, 'reset', '-q', '--hard', 'main')
   git(dir, 'revert', '--no-edit', '-m', '1', merges[0]!)
   return { dir, tickets }
@@ -890,7 +901,9 @@ describe('landedOnMain revert scan cost is linear in tickets + revert commits', 
    * The cold 40-ticket pass on a fresh counting GitRun (so its own empty revert index), run once on first use and
    * shared: case 1 judges its cost, case 2 reruns the same tickets on the same GitRun as its warm pass.
    */
-  let coldMemo: { warm: ReturnType<typeof counting>; calls: string[][]; verdicts: LandedOnMain[] } | undefined
+  let coldMemo:
+    | { warm: ReturnType<typeof counting>; calls: string[][]; verdicts: LandedOnMain[] }
+    | undefined
   const coldPass = () => {
     if (coldMemo) return coldMemo
     const warm = counting(base)
