@@ -255,7 +255,7 @@ describe('G10 persistent read session', () => {
       assert.equal(await run('SELECT count(*) FROM t', 'read', live()), '2\n')
       assert.equal(e.spawned.length, 2)
       // The refused read probes the ladder once (`sqlite3 -version`, present), so the error is re-thrown verbatim.
-    assert.deepEqual(e.oneShot, [['exec', 'app-c', 'sqlite3', '-version']])
+      assert.deepEqual(e.oneShot, [['exec', 'app-c', 'sqlite3', '-version']])
     },
   )
 })

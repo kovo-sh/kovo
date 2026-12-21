@@ -137,8 +137,7 @@ export function persistentReadFrame(
   }
 }
 
-const freshReadSentinel = (): string =>
-  `__KOVO_DB_READ_END_${randomBytes(16).toString('hex')}__`
+const freshReadSentinel = (): string => `__KOVO_DB_READ_END_${randomBytes(16).toString('hex')}__`
 
 interface Job {
   readonly sql: string
