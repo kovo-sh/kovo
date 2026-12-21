@@ -33,7 +33,8 @@
  * none stays `planted_row_reread_missing`.
  * A setup-less round that minted an owner canary which never bound still settles here on such a planted anchor (the
  * planted row, not the unbound mint, is the owner object), and only then.
- * DJ-DBDIFF S2: where no owner anchor exists (a blind write) or no owner readback does, a probe the host bracketed with
+ * DJ-DBDIFF S2: where no owner anchor exists (a blind write), no owner readback does, or (DJ-BHW F2) the causal arming
+ * names a producer miss (a map-key entity with no sealed key control), a probe the host bracketed with
  * signed lab DB row snapshots (`prove-db-row-bracket.ts`) settles on the kernel's DB row-diff plane instead; with an
  * `unavailable` snapshot port (or no bracket) both exits stand exactly as before.
  * Here a typed-delta arm confirms ALONE (no legacy canary kernel behind it), so it must bind the entity's own tenant:
@@ -185,7 +186,9 @@ export async function settleCanarylessCausalWrite(
     case 'not_applicable':
       return NOT_APPLICABLE
     case 'unarmed':
-      return unarmed(arming.reason)
+      // DJ-BHW F2: a causal producer miss (e.g. a map-key entity with no sealed key control) never shadows the DB
+      // row-diff plane: a bracketed probe still settles there; no bracket keeps the named causal miss.
+      return (await dbRowDiff()) ?? unarmed(arming.reason)
     case 'armed':
     case 'armed_small_domain': {
       const verdict = evaluateCausalProofWithKis(core, arming.request)

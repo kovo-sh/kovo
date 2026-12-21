@@ -413,8 +413,9 @@ function crossTenantBoundary(
 /**
  * K6: the host DB custody of a cross-tenant small-domain row with no seed create. The claim's create is the owner's
  * planted-row read (`plantedWriteAnchorOf`: `db_plant_custody` only, never an unattested read seed or a legacy pk-only
- * handle; its pk a probe path segment; its marker never sent by a non-owner), the pk read typed at the entity path (a
- * pk the read does not hold keeps its string reading, so the kernel refuses it). `null`: no planted custody applies.
+ * handle; its pk a probe path segment or map-key carrier; its marker never sent by a non-owner), the pk read typed at
+ * the entity path (a pk the read does not hold keeps its string reading, so the kernel refuses it). `null`: no planted
+ * custody applies.
  */
 function plantedSmallDomainRowOf(
   core: ProveHostCore,
