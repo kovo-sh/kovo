@@ -109,7 +109,11 @@ test('lab project + lab origin over http: the sign-in proxy keeps the Secure ses
     roleLabel: 'User A',
     originAllowlist: [origin],
     authKind: 'login',
-    loginConfig: { adapter: 'browser_session', email: 'alice@lab.test', loginUrl: `${origin}/login` },
+    loginConfig: {
+      adapter: 'browser_session',
+      email: 'alice@lab.test',
+      loginUrl: `${origin}/login`,
+    },
     secret: 'lab-pass-1',
     canaryMarkers: [],
   })
@@ -127,7 +131,10 @@ test('lab project + lab origin over http: the sign-in proxy keeps the Secure ses
     launchBrowser: async () => browser,
     resolveHost: async host => (host === 'app' ? ['127.0.0.1'] : []),
   })
-  await assert.rejects(manager.authenticatePersona(storage, projectId, persona.id), /probe-complete/)
+  await assert.rejects(
+    manager.authenticatePersona(storage, projectId, persona.id),
+    /probe-complete/,
+  )
   assert.deepEqual(lines, [
     'sid=lab_session_0123456789abcdef; Path=/; HttpOnly; SameSite=Lax',
     // A `__Host-` cookie requires `Secure`: stripping it would make the browser reject the cookie anyway.
@@ -151,7 +158,11 @@ test('outside the lab scope the Secure attribute is untouched (non-lab, https, a
  * A form login whose submit returns a `Set-Cookie` line from `origin` the browser never kept (`context.cookies()`
  * stays empty), so the page stays on the password form.
  */
-async function signInDroppingCookie(origin: string, line: string, plaintext: CredentialPlaintextGrant) {
+async function signInDroppingCookie(
+  origin: string,
+  line: string,
+  plaintext: CredentialPlaintextGrant,
+) {
   const listeners: Array<(value: unknown) => void> = []
   const loginResponse = {
     url: () => `${origin}/login`,
@@ -220,12 +231,20 @@ async function signInDroppingCookie(origin: string, line: string, plaintext: Cre
     launchBrowser: async () => browser,
     mfaAbortMessage: (email: string) => `MFA required for ${email}`,
     async assertCredentialTarget(rawUrl: string) {
-      return { url: new URL(rawUrl), addresses: ['10.0.0.5'], exactAllowlisted: true, labOrigin: true }
+      return {
+        url: new URL(rawUrl),
+        addresses: ['10.0.0.5'],
+        exactAllowlisted: true,
+        labOrigin: true,
+      }
     },
     finishSession: (_path: string | undefined, session: unknown) => session,
     browserHostSafety: async () => ({ safe: true, addresses: ['10.0.0.5'] }),
     createFormLoopbackProxy: async () =>
-      ({ proxyConfig: { server: 'http://127.0.0.1:9' }, close: async () => {} }) as unknown as EgressLoopbackProxy,
+      ({
+        proxyConfig: { server: 'http://127.0.0.1:9' },
+        close: async () => {},
+      }) as unknown as EgressLoopbackProxy,
   } as unknown as PersonaAuthStrategyDeps
   const persona = {
     id: 'persona-a',
@@ -302,7 +321,11 @@ function staleCookieProject(t: TestContext, withLoginPersona: boolean) {
       roleLabel: 'User A',
       originAllowlist: [origin],
       authKind: 'login',
-      loginConfig: { adapter: 'browser_session', email: 'alice@app-a.example', loginUrl: `${origin}/sign-in` },
+      loginConfig: {
+        adapter: 'browser_session',
+        email: 'alice@app-a.example',
+        loginUrl: `${origin}/sign-in`,
+      },
       secret: 'login-pass-1',
       canaryMarkers: [],
     })
@@ -321,10 +344,18 @@ function staleCookieProject(t: TestContext, withLoginPersona: boolean) {
     async executeHttp(req: { pathAndQuery: string }) {
       return req.pathAndQuery === '/dashboard'
         ? exchange(302, { location: '/sign-in' }, '')
-        : exchange(200, { 'content-type': 'text/html' }, '<!doctype html><form><input type="password"></form>')
+        : exchange(
+            200,
+            { 'content-type': 'text/html' },
+            '<!doctype html><form><input type="password"></form>',
+          )
     },
   } as unknown as RequestBroker
-  return { storage, broker, input: { projectId, personaId: persona.id, origin, path: '/dashboard' } }
+  return {
+    storage,
+    broker,
+    input: { projectId, personaId: persona.id, origin, path: '/dashboard' },
+  }
 }
 
 test('a stale cookie test account redirected to the recorded sign-in page reports expired', async t => {

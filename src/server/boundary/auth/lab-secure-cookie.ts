@@ -86,7 +86,7 @@ export function droppedSecureCookieReason(
     ? 'A __Secure- or __Host- cookie requires HTTPS even in a local lab: serve the lab app over HTTPS or let it use ' +
       'unprefixed cookie names over plain HTTP.'
     : 'Serve the app over HTTPS, or use a local-lab project with a lab origin (localhost, a private IP, or a lab ' +
-      'service name such as http://app:3000), where Kovo keeps the lab app\'s Secure cookies.'
+      "service name such as http://app:3000), where Kovo keeps the lab app's Secure cookies."
   return (
     `Browser login on ${loginUrl} did not keep a session: ${origins.join(', ')} set a Secure cookie over plain ` +
     `HTTP, which the browser drops. This is not evidence of a wrong password. ${remedy}`
