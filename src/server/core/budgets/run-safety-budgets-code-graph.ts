@@ -43,3 +43,22 @@ export function resolveCodeGraphSqlBudgets(): CodeGraphSqlBudgets {
     ),
   }
 }
+
+/**
+ * Wall-clock ceiling the run-shared plane's first preparation waits on the white-box code-graph build, so the Root's
+ * one-time orientation card and opening turn see `code-graph.md`. An untrusted repository must never stall the scan:
+ * past it the plane opens without a graph (counted `surface.code_graph.stage_wait_timeout`); the build keeps running
+ * and publishes later, and the bridge joins it at close.
+ */
+// kovo-cap: physical:CODE_GRAPH_STAGE_WAIT (host stall ceiling on plane preparation; past it fails open, counted)
+const CODE_GRAPH_STAGE_WAIT_MS = 30_000
+
+/** Resolve the plane-preparation wait on the code-graph build (`KOVO_CODE_GRAPH_STAGE_WAIT_MS` may only lower it). */
+export function resolveCodeGraphStageWaitMs(): number {
+  return resolveBoundedBudgetCap(
+    undefined,
+    'KOVO_CODE_GRAPH_STAGE_WAIT_MS',
+    CODE_GRAPH_STAGE_WAIT_MS,
+    CODE_GRAPH_STAGE_WAIT_MS,
+  )
+}

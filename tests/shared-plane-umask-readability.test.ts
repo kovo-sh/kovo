@@ -57,7 +57,7 @@ function makeRepo(root: string): string {
   return repo
 }
 
-test('every host-written /kovo-shared file and subdir is container-readable under umask 0077', t => {
+test('every host-written /kovo-shared file and subdir is container-readable under umask 0077', async t => {
   const root = mkdtempSync(join(tmpdir(), 'kovo-shared-umask-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const repo = makeRepo(root)
@@ -69,13 +69,13 @@ test('every host-written /kovo-shared file and subdir is container-readable unde
     const plane = { hostDir: shared, mountedAt: '/kovo-shared' }
 
     assert.equal(publishRepoTree(plane, '# canary tree\n'), '/kovo-shared/repo-tree.md')
-    createSeamSurface({
+    await createSeamSurface({
       repoRoot: repo,
       externalReport: null,
       listTemplates: () => [],
       rolePairs: () => [],
       bump: () => {},
-    }).seedSharedPlane(shared)
+    }).seedSharedPlane(shared, new AbortController().signal)
     writeRepoTopologyDocs(buildRepoTopologyDigest(repo), shared) // a topology reseed overwrites in place
     // All three closed ObservedSurfaceLine arms (wire template, projected template, role denial) in one publish.
     const observedAt = publishObservedSurface(plane, [
@@ -141,6 +141,8 @@ test('every host-written /kovo-shared file and subdir is container-readable unde
         .filter(f => !f.startsWith('bundles/'))
         .sort(),
       [
+        'code-graph.md', // the seed awaits the code-graph build: both files are on the plane when it resolves
+        'code-graph.sqlite',
         'nested/plane/wire-index.jsonl',
         'observed-surface.jsonl',
         'openapi-routes.jsonl',
@@ -156,6 +158,10 @@ test('every host-written /kovo-shared file and subdir is container-readable unde
     }
     for (const file of files) {
       const mode = statSync(file).mode & 0o777
+      if (rel(file) === 'code-graph.sqlite') {
+        assert.equal(mode, 0o444, 'the published graph is immutable and readable by every uid')
+        continue
+      }
       assert.equal(mode & 0o644, 0o644, `file ${rel(file)} readable by uid 10001`)
       assert.equal(mode & 0o022, 0, `file ${rel(file)} never group/world-writable`)
     }

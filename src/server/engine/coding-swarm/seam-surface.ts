@@ -59,6 +59,7 @@ import {
   type CodingProvePersonaInfo,
 } from '../../verify/coding-prove/prove-host-core.ts'
 import { countHostMarkers, publishSeedManifest, type SeedManifest } from './shared-plane-surface.ts'
+import { resolveCodeGraphStageWaitMs } from '../../core/budgets/run-safety-budgets-code-graph.ts'
 import { stageCodeGraph } from './code-graph-plane.ts'
 
 /** Advisory declared-spec route doc: one JSON row per OpenAPI / Swagger operation (`/kovo-shared` + `/surface/`). */
@@ -175,10 +176,13 @@ export interface SeamSurfaceBinding {
   readonly port: KovoScanRuntime['surface']
   /**
    * Write the topology docs (white-box only), the stamped external report and the seed manifest (any mode) into the
-   * run-shared plane's host dir; write failures and seed-manifest refusals throw. White-box: also starts the
-   * code-graph build (never awaited, fail-open).
+   * run-shared plane's host dir; write failures and seed-manifest refusals throw. White-box: also builds the code
+   * graph and resolves once it is published (`code-graph.md` on disk BEFORE the Root's turn 1), or fails open on a
+   * build error, `signal` abort or the registered stage-wait ceiling (`awaitCodeGraphStage`); never rejects for it.
    */
-  seedSharedPlane(sharedDir: string): void
+  seedSharedPlane(sharedDir: string, signal: AbortSignal): Promise<void>
+  /** Teardown join: resolves once every code-graph build this surface started has settled (never rejects). */
+  drainCodeGraph(): Promise<void>
   /** The `repo-files.txt` projection lines (the walk's admitted files; `[]` on a black-box run). */
   readonly repoFiles: readonly string[]
 }
@@ -210,10 +214,11 @@ export function createSeamSurface(deps: SeamSurfaceDeps): SeamSurfaceBinding {
     priorityHints: { variantLeads: [] },
     repoTree: topology?.digest.repoTree ?? null,
   })
+  const builds = new Set<Promise<void>>() // in-flight code-graph builds (run-scoped; emptied as each settles)
   return {
     port: { read },
     repoFiles: topology === null ? [] : topology.digest.repoFiles.split('\n'),
-    seedSharedPlane(sharedDir) {
+    async seedSharedPlane(sharedDir, signal) {
       if (deps.externalReport !== null) {
         stageExternalReport(deps.externalReport, sharedDir)
         deps.bump('surface.external_report.staged')
@@ -226,10 +231,50 @@ export function createSeamSurface(deps: SeamSurfaceDeps): SeamSurfaceBinding {
       writeSurfaceTopologyDocs(topology, sharedDir, row => row)
       writeStage1StructuralIndex(index, sharedDir)
       deps.bump('surface.mounted')
-      // Beside the scan, never awaited: `code-graph.md` appears once the graph is ready; a failed build is fail-open.
-      if (deps.repoRoot !== null) void stageCodeGraph(deps.repoRoot, sharedDir, deps.bump)
+      if (deps.repoRoot === null) return
+      // `stageCodeGraph` never rejects (a failed build is counted, fail-open); the set tracks it for the teardown join.
+      const build = stageCodeGraph(deps.repoRoot, sharedDir, deps.bump)
+      builds.add(build)
+      void build.finally(() => builds.delete(build))
+      await awaitCodeGraphStage(build, signal, deps.bump)
+    },
+    async drainCodeGraph() {
+      await Promise.all([...builds])
     },
   }
+}
+
+type CodeGraphStageWait = 'settled' | 'timeout' | 'aborted'
+
+/**
+ * Wait for `build` unless `signal` aborts or the registered stage-wait ceiling passes first; the two fail-open
+ * outcomes are counted (`surface.code_graph.stage_wait_{timeout,aborted}`). The timer and the abort listener are
+ * released on every outcome, so nothing outlives the wait.
+ */
+async function awaitCodeGraphStage(
+  build: Promise<void>,
+  signal: AbortSignal,
+  bump: (name: string, delta?: number) => void,
+): Promise<void> {
+  if (signal.aborted) {
+    bump('surface.code_graph.stage_wait_aborted')
+    return
+  }
+  let timer: NodeJS.Timeout | undefined
+  let onAbort: () => void = () => {}
+  const outcome = await Promise.race<CodeGraphStageWait>([
+    build.then(() => 'settled' as const),
+    new Promise(resolve => {
+      timer = setTimeout(() => resolve('timeout'), resolveCodeGraphStageWaitMs())
+    }),
+    new Promise(resolve => {
+      onAbort = () => resolve('aborted')
+      signal.addEventListener('abort', onAbort, { once: true })
+    }),
+  ])
+  clearTimeout(timer)
+  signal.removeEventListener('abort', onAbort)
+  if (outcome !== 'settled') bump(`surface.code_graph.stage_wait_${outcome}`)
 }
 
 /** Plane file holding the run's persona views (`/kovo-shared/personas.json`, the `kovo.personas` projection). */

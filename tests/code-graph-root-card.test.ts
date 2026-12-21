@@ -1,16 +1,26 @@
 /**
  * The Root's `[orientation card]` carries the plane's `code-graph.md` summary once the graph is built, sharing the
  * card's byte ceiling with the namespace and topology sections (`proportionalByteShares`); without a summary the card
- * is unchanged. No retired lead-doc vocabulary ever renders.
+ * is unchanged. No retired lead-doc vocabulary ever renders. End to end (no pre-written summary): the REAL
+ * `createSeamSurface` -> `createSeamSandbox.openWorkspace` (first workspace prepares + seeds the plane) path resolves only
+ * after `code-graph.sqlite` + `code-graph.md` are on disk, so the Root's one-time card and opening line see the graph on
+ * turn 1; a failed build or an aborted seed fails open and `dispose()` joins cleanly.
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 import { resolveSwarmSessionBriefMaxBytes } from '../src/server/core/budgets/run-safety-budgets-llm.ts'
-import { CODE_GRAPH_SUMMARY_FILE } from '../src/server/engine/coding-swarm/shared-plane-readme.ts'
+import { codeGraphOpeningLine } from '../src/server/engine/coding-swarm/code-graph-plane.ts'
+import { createSeamSurface } from '../src/server/engine/coding-swarm/seam-surface.ts'
+import { createSeamSandbox } from '../src/server/engine/coding-swarm/seam-workspace.ts'
+import {
+  CODE_GRAPH_DB_FILE,
+  CODE_GRAPH_SUMMARY_FILE,
+} from '../src/server/engine/coding-swarm/shared-plane-readme.ts'
 import { buildRootOrientationCard } from '../src/server/engine/coding-swarm/shared-plane-surface.ts'
+import { writeCodeGraphCorpus } from './helpers/code-graph-corpus.ts'
 
 const dirs: string[] = []
 after(() => {
@@ -85,5 +95,91 @@ describe('Root orientation card: code graph section', () => {
       /line\(s\) omitted \(opening byte share\); full doc: repo-tree\.md on the plane/,
     )
     assert.ok(c.omittedLines > 0)
+  })
+})
+
+type Counters = Record<string, number>
+
+/** The live seam wiring: the surface seeds the plane the sandbox prepares on its first `openWorkspace`. */
+const liveSeam = (repoRoot: string, seedThrows = false) => {
+  const counters: Counters = {}
+  const bump = (name: string, delta = 1) => void (counters[name] = (counters[name] ?? 0) + delta)
+  const surface = createSeamSurface({
+    repoRoot,
+    externalReport: null,
+    listTemplates: () => [],
+    rolePairs: () => [],
+    bump,
+  })
+  const session = {
+    shellExec: async () => ({ exitCode: 0, stdout: '', stderr: '', truncated: false as const }),
+  }
+  const sandbox = createSeamSandbox({
+    pool: { acquire: async () => ({ session, release: async () => undefined }) as never },
+    bump,
+    seedSharedPlane: async (sharedDir, signal) => {
+      await surface.seedSharedPlane(sharedDir, signal)
+      if (seedThrows) throw new Error('seed refused')
+    },
+  })
+  return { counters, surface, sandbox }
+}
+
+describe('Root turn 1 sees the code graph (real seam-surface -> openWorkspace path)', () => {
+  test('the first openWorkspace resolves with code-graph.sqlite + code-graph.md already on the plane', async () => {
+    const repo = writeCodeGraphCorpus()
+    dirs.push(repo)
+    const { counters, surface, sandbox } = liveSeam(repo)
+    const ac = new AbortController()
+    const ws = await sandbox.openWorkspace('root', ac.signal)
+    try {
+      const planeDir = ws.shared.hostDir
+      // No polling, no pre-written summary: the files exist the moment `openWorkspace` returns.
+      assert.equal(counters['surface.code_graph.built'], 1)
+      assert.ok(statSync(join(planeDir, CODE_GRAPH_DB_FILE)).isFile())
+      assert.ok(statSync(join(planeDir, CODE_GRAPH_SUMMARY_FILE)).isFile())
+      const repoTree = surface.port.read()?.repoTree ?? null
+      assert.ok(repoTree !== null, 'white-box topology digest')
+      const c = card(planeDir, repoTree, resolveSwarmSessionBriefMaxBytes(128_000))
+      assert.match(c.text, /^Code graph \(code-graph\.md; query: kovo-graph\):$/m)
+      assert.match(c.text, /^# code graph · \d+ files/m)
+      assert.match(codeGraphOpeningLine(ws.shared), /^Code graph: kovo-graph overview/)
+      for (const b of BANNED) assert.ok(!c.text.includes(b), b)
+      // A second workspace reuses the same seeded plane (no second build).
+      const ws2 = await sandbox.openWorkspace('w2', ac.signal)
+      assert.equal(ws2.shared.hostDir, planeDir)
+      assert.equal(counters['surface.code_graph.built'], 1)
+    } finally {
+      await surface.drainCodeGraph()
+      await sandbox.dispose()
+    }
+    assert.ok(!existsSync(ws.shared.hostDir), 'dispose cleaned the plane after the join')
+  })
+
+  test('a disposed sandbox aborts the seed wait: openWorkspace fails closed, dispose joins and cleans', async () => {
+    const repo = writeCodeGraphCorpus()
+    dirs.push(repo)
+    const { counters, surface, sandbox } = liveSeam(repo)
+    const opening = sandbox.openWorkspace('root', new AbortController().signal)
+    const disposing = sandbox.dispose()
+    await assert.rejects(opening, /closed or aborted/)
+    await disposing
+    await surface.drainCodeGraph()
+    assert.equal(counters['surface.code_graph.stage_wait_aborted'], 1)
+    assert.equal(counters['workspace.opened'], undefined)
+  })
+
+  test('a seed failure after the graph build releases the plane and never opens the workspace', async () => {
+    const repo = writeCodeGraphCorpus()
+    dirs.push(repo)
+    const { counters, surface, sandbox } = liveSeam(repo, true)
+    await assert.rejects(
+      sandbox.openWorkspace('root', new AbortController().signal),
+      /seed refused/,
+    )
+    await surface.drainCodeGraph()
+    await sandbox.dispose()
+    assert.equal(counters['workspace.shared_plane_prepared'], undefined)
+    assert.equal(counters['workspace.opened'], undefined)
   })
 })

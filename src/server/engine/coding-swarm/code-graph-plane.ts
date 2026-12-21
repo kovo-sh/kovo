@@ -4,7 +4,8 @@
  *   - stage: `seedSharedPlane` (`seam-surface.ts`) starts ONE Tree-sitter build (`discovery/code-graph/`) over the
  *     staged repository into `<plane>/code-graph.sqlite` (atomic temp + rename, rollback journal, then mode `0444`),
  *     and only then writes `code-graph.md` (the `kovo-graph overview` text), so the summary's presence means the graph
- *     is ready. The build runs beside the scan and is fail-open: a failure is counted
+ *     is ready. Plane preparation awaits it (bounded by the run signal and the registered stage-wait ceiling), so the
+ *     Root's turn 1 sees the graph; it is fail-open: a failure is counted
  *     (`surface.code_graph.build_failed`) and leaves no graph on the plane; it never fails plane preparation;
  *   - builtin: `kovo-graph <cmd> ...` is served host-side, in process, against the plane's graph opened
  *     `{ readOnly: true }` + `PRAGMA query_only` (ATTACH denied by the query engine's authorizer). The graph path is

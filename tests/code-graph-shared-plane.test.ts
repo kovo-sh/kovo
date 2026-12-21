@@ -41,24 +41,22 @@ const tmp = (prefix: string): string => {
 
 type Counters = Record<string, number>
 
-/** Seed a plane from `repoRoot` and wait for the code-graph build to settle (built or failed: never a hang). */
-async function seed(repoRoot: string | null, sharedDir: string): Promise<Counters> {
+/** Seed a plane from `repoRoot`: the seed itself resolves once the code-graph build settled (built or failed). */
+async function seed(
+  repoRoot: string | null,
+  sharedDir: string,
+  signal: AbortSignal = new AbortController().signal,
+): Promise<{ counters: Counters; drain: () => Promise<void> }> {
   const counters: Counters = {}
-  let settle: () => void = () => {}
-  const settled = new Promise<void>(r => (settle = r))
-  createSeamSurface({
+  const surface = createSeamSurface({
     repoRoot,
     externalReport: null,
     listTemplates: () => [],
     rolePairs: () => [],
-    bump: (name, delta = 1) => {
-      counters[name] = (counters[name] ?? 0) + delta
-      if (name === 'surface.code_graph.built' || name === 'surface.code_graph.build_failed')
-        settle()
-    },
-  }).seedSharedPlane(sharedDir)
-  if (repoRoot !== null) await settled
-  return counters
+    bump: (name, delta = 1) => void (counters[name] = (counters[name] ?? 0) + delta),
+  })
+  await surface.seedSharedPlane(sharedDir, signal)
+  return { counters, drain: () => surface.drainCodeGraph() }
 }
 
 const viewsGetLine = (): number =>
@@ -75,7 +73,7 @@ describe('code graph on the run-shared plane', () => {
     dirs.push(repo)
     shared = tmp('kovo-cg-plane-')
     plane = { hostDir: shared, mountedAt: '/kovo-shared' }
-    counters = await seed(repo, shared)
+    counters = (await seed(repo, shared)).counters
   })
   after(() => {
     for (const d of dirs) rmSync(d, { recursive: true, force: true })
@@ -106,7 +104,7 @@ describe('code graph on the run-shared plane', () => {
     // A non-empty directory where the database must land: the builder's final rename fails.
     mkdirSync(join(broken, CODE_GRAPH_DB_FILE))
     writeFileSync(join(broken, CODE_GRAPH_DB_FILE, 'occupied'), '')
-    const c = await seed(repo, broken)
+    const c = (await seed(repo, broken)).counters
     assert.equal(c['surface.code_graph.build_failed'], 1)
     assert.equal(c['surface.code_graph.built'], undefined)
     assert.equal(c['surface.mounted'], 1, 'the topology docs were still seeded')
@@ -121,9 +119,42 @@ describe('code graph on the run-shared plane', () => {
     assert.ok(!r.text.includes(broken), 'never a host path')
   })
 
+  it('fail-open abort: an aborted seed resolves at once, counted; the teardown join awaits the build', async () => {
+    const aborted = tmp('kovo-cg-aborted-')
+    const ac = new AbortController()
+    ac.abort(new Error('run stopped'))
+    const { counters: c, drain } = await seed(repo, aborted, ac.signal)
+    assert.equal(c['surface.code_graph.stage_wait_aborted'], 1)
+    assert.equal(c['surface.code_graph.built'], undefined, 'the seed did not wait for the build')
+    assert.equal(c['surface.mounted'], 1, 'the topology docs were still seeded')
+    await drain()
+    assert.equal(c['surface.code_graph.built'], 1, 'drainCodeGraph joined the in-flight build')
+    assert.ok(statSync(join(aborted, CODE_GRAPH_SUMMARY_FILE)).isFile())
+  })
+
+  it('fail-open abort mid-build: aborting the signal releases the wait before the build settles', async () => {
+    const mid = tmp('kovo-cg-mid-')
+    const ac = new AbortController()
+    const counters: Counters = {}
+    const surface = createSeamSurface({
+      repoRoot: repo,
+      externalReport: null,
+      listTemplates: () => [],
+      rolePairs: () => [],
+      bump: (name, delta = 1) => void (counters[name] = (counters[name] ?? 0) + delta),
+    })
+    const seeding = surface.seedSharedPlane(mid, ac.signal)
+    ac.abort(new Error('sandbox disposed'))
+    await seeding
+    assert.equal(counters['surface.code_graph.stage_wait_aborted'], 1)
+    assert.equal(counters['surface.code_graph.built'], undefined)
+    await surface.drainCodeGraph()
+    assert.equal(counters['surface.code_graph.built'], 1)
+  })
+
   it('a black-box run stages no graph', async () => {
     const bb = tmp('kovo-cg-bb-')
-    const c = await seed(null, bb)
+    const c = (await seed(null, bb)).counters
     assert.equal(c['surface.code_graph.built'], undefined)
     assert.equal(c['surface.code_graph.build_failed'], undefined)
     assert.equal(codeGraphOpeningLine({ hostDir: bb, mountedAt: '/kovo-shared' }), '')

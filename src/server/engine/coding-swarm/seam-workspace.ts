@@ -79,9 +79,11 @@ export interface SeamSandboxDeps {
   readonly bump: (name: string, delta?: number) => void
   /**
    * Host-side seeding of the run-shared plane, called once right after it is prepared (the live seam writes the `$0`
-   * repo topology docs here, `seam-surface.ts`); a throw fails the workspace open and releases the plane.
+   * repo topology docs and builds the code graph here, `seam-surface.ts`); the first `openWorkspace` awaits it, so the
+   * Root's turn 1 sees every seeded file. `signal` aborts with the sandbox (run abort or `dispose()`); a throw or
+   * rejection fails the workspace open and releases the plane.
    */
-  readonly seedSharedPlane: (sharedDir: string) => void
+  readonly seedSharedPlane: (sharedDir: string, signal: AbortSignal) => Promise<void> | void
   /** The run's persistent scratch root (`resolveRunScratchRoot`); absent/null => ephemeral per-workspace scratch. */
   readonly runScratchDir?: string | null
 }
@@ -165,11 +167,18 @@ export function createSeamSandbox(deps: SeamSandboxDeps): SeamSandbox {
   const open = new Set<SwarmWorkspace>()
   // The run-shared plane: prepared once (first workspace), mounted read-only into every workspace, cleaned on dispose.
   let shared: { readonly plane: RunSharedPlane; readonly cleanup: () => void } | null = null
-  const sharedPlane = (): RunSharedPlane => {
+  // One preparation at a time: concurrent first `openWorkspace` calls share it; a failed one is retried by the next.
+  let preparing: Promise<RunSharedPlane> | null = null
+  const sharedPlane = (): Promise<RunSharedPlane> =>
+    (preparing ??= prepareSharedPlane().catch((err: unknown) => {
+      preparing = null
+      throw err
+    }))
+  const prepareSharedPlane = async (): Promise<RunSharedPlane> => {
     if (shared) return shared.plane
     const dir = prepareRunSharedDir(runtimeConfigEnv(), deps.runScratchDir ?? undefined)
     try {
-      deps.seedSharedPlane(dir.sharedDir)
+      await deps.seedSharedPlane(dir.sharedDir, closed)
       // Read-only proof-script SDK (`kovo.d.ts`, `oracles/*.md`, `examples/*`) at `/kovo-sdk` and
       // `/kovo-shared/kovo-sdk`; nested doc dirs (`examples/`) are created shared-mode like the SDK dir itself.
       const sdkDir = join(dir.sharedDir, RUN_SHARED_SDK_DIRNAME)
@@ -226,7 +235,8 @@ export function createSeamSandbox(deps: SeamSandboxDeps): SeamSandbox {
       bump('workspace.run_scratch_unmountable')
     let plane: RunSharedPlane
     try {
-      plane = sharedPlane()
+      plane = await sharedPlane()
+      assertOpen(laneSignal) // aborted / disposed while the plane was seeding: never open past it
     } catch (err) {
       scratch.cleanup()
       throw err
@@ -384,6 +394,9 @@ export function createSeamSandbox(deps: SeamSandboxDeps): SeamSandbox {
     async dispose() {
       controller.abort(new Error('coding-swarm seam sandbox closed.'))
       await Promise.allSettled([...open].map(w => w.release()))
+      // Join a preparation still seeding (its waits abort with `closed`) so the plane it publishes is cleaned here.
+      await Promise.allSettled([preparing])
+      preparing = null
       const held = shared
       shared = null
       held?.cleanup()

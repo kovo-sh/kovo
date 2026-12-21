@@ -445,10 +445,14 @@ export function buildCodingSwarmRuntimeFromSeam(
     coverage.observeSourceRead(path)
     sourceModules.observeRead(path)
   }
-  const workspace = bindSeamWorkspace(st, resolveRunWorkspacePort(seam.swarmRuntime), sharedDir => {
-    surface.seedSharedPlane(sharedDir)
-    publishPlanePersonas(sharedDir, personas.prove) // every run: the `kovo.personas` views (sanitized labels)
-  })
+  const workspace = bindSeamWorkspace(
+    st,
+    resolveRunWorkspacePort(seam.swarmRuntime),
+    async (sharedDir, signal) => {
+      publishPlanePersonas(sharedDir, personas.prove) // every run: the `kovo.personas` views (sanitized labels)
+      await surface.seedSharedPlane(sharedDir, signal) // white-box: resolves once code-graph.md is on the plane
+    },
+  )
   const factLog = seam.swarmRuntime!.factLog!
   const startedAtMs = Date.now()
   // A re-proof of an already-confirmed finding row carries the `duplicate_of_confirmed` host fact (never refused).
@@ -546,6 +550,7 @@ export function buildCodingSwarmRuntimeFromSeam(
       try {
         await transcript.close()
       } finally {
+        await surface.drainCodeGraph() // teardown join: no code-graph build writes into a plane being cleaned
         await disposeSeamWorkspace(workspace)
       }
       mirrorSeamCoverage(st, coverage)
