@@ -132,7 +132,10 @@ type Ctx = {
 const say = (line: string) => void process.stderr.write(`${line}\n`)
 
 /** The unwired-baseline lists whose new rows need an `Allow-unwired-ticket` trailer (unwired-ticket-gate.mts). */
-const TICKET_GATED_FIELDS: ReadonlySet<string> = new Set([TICKETED_ADDITIONS_FIELD, KEEP_UNWIRED_FIELD])
+const TICKET_GATED_FIELDS: ReadonlySet<string> = new Set([
+  TICKETED_ADDITIONS_FIELD,
+  KEEP_UNWIRED_FIELD,
+])
 
 /**
  * Every member's committed copy of `path` that differs from the copy at its fork point from `c.base` (the members that
