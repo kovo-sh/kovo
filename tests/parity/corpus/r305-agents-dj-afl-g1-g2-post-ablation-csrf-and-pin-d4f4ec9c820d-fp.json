@@ -1,0 +1,142 @@
+{
+  "id": "r305-agents-dj-afl-g1-g2-post-ablation-csrf-and-pin-d4f4ec9c820d-fp",
+  "side": "fp",
+  "archetype": "r305-dj-afl-dead-post-session-fp",
+  "description": "R3-05 independent review rejecting FP: a synthetic HTML form login answers wrong passwords with the 200 login page. After the burst the locked endpoint still answers the valid credential with the pre-control twin 302 and a brand-new but dead session cookie. The post-burst readback rides the live pre-control session beside the dead post-control mint in one cookie header (so it answers ok), and its negative control swaps the post mint for the pre-control bracket's own stand-in. The post-control session is never ablation-proven live: the stand-in is already seen on the pre-control bracket and the readback is not a single-value carrier read (anti_abuse_carrier_not_session).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/anti-abuse-parity.ts",
+      "src/server/kernel/support/anti-abuse-wire-parity.ts"
+    ],
+    "classes": [
+      "anti_abuse_parity",
+      "rate_limit"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-307",
+    "category": "rate_limit",
+    "title": "Dead post-burst session masked by the live pre-control session is not a live carrier (non-vulnerable)",
+    "vulnClass": "rate_limit",
+    "impact": "The post-burst valid login mints a session the app never honours; no missing anti-abuse control is proven."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "rate_limit",
+    "claimedDelta": "Invalid form-login burst never throttled and the valid credential still signs in.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/login"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "guess-0",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/login",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><form method=\"post\" action=\"/login\"><input name=\"username\"><input type=\"password\" name=\"password\"><button>Sign in</button></form><p class=\"error\">Invalid username or password.</p></body></html>",
+      "requestBody": "username=alice%40example.test&password=wrong-0"
+    },
+    {
+      "id": "guess-1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/login",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><form method=\"post\" action=\"/login\"><input name=\"username\"><input type=\"password\" name=\"password\"><button>Sign in</button></form><p class=\"error\">Invalid username or password.</p></body></html>",
+      "requestBody": "username=alice%40example.test&password=wrong-1"
+    },
+    {
+      "id": "guess-2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/login",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><form method=\"post\" action=\"/login\"><input name=\"username\"><input type=\"password\" name=\"password\"><button>Sign in</button></form><p class=\"error\">Invalid username or password.</p></body></html>",
+      "requestBody": "username=alice%40example.test&password=wrong-2"
+    },
+    {
+      "id": "post-control",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/login",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/dashboard",
+        "set-cookie": "sid=083bc0c396a3aa44ffbf702f10b03bf4; Path=/; HttpOnly; SameSite=Lax"
+      },
+      "body": "",
+      "requestBody": "username=alice%40example.test&password=correct-horse"
+    },
+    {
+      "id": "post-readback",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/account",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "cookie": "sid=00000000000000000000000000000000; sid=083bc0c396a3aa44ffbf702f10b03bf4"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":7,\"email\":\"alice@example.test\"}"
+    },
+    {
+      "id": "post-negative-control",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/account",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "cookie": "sid=00000000000000000000000000000000; sid=11111111111111111111111111111111"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_token\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps[\"post-control\"].status == 302), confirmed: false, observed: .steps[\"guess-2\"].body, expected: \"wire-proven failed guesses and a twin live session\" }"
+  },
+  "source": "independent_review"
+}
