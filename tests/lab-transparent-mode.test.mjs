@@ -638,7 +638,11 @@ test('boot: the build gate blocks the faked vendor host, and a build failing onl
   const f = bootFixture(t)
   const calls = []
   const { engine } = bootEngine(f, {
-    build: { code: 1, stdout: '', stderr: 'Error: fetch failed (getaddrinfo ENOTFOUND api.stripe.com)\n' },
+    build: {
+      code: 1,
+      stdout: '',
+      stderr: 'Error: fetch failed (getaddrinfo ENOTFOUND api.stripe.com)\n',
+    },
     egress: { calls, buildLog: blockedLine('build', 'api.stripe.com', 'dns') },
   })
   const result = await boot(f, engine)
@@ -648,7 +652,9 @@ test('boot: the build gate blocks the faked vendor host, and a build failing onl
   assert.match(result.hint, /blocked api\.stripe\.com: the build calls Stripe, which the lab fakes/)
   assert.match(result.hint, /"Faked vendor hosts \(transparent mode\)" section/)
   assert.doesNotMatch(result.hint, /using the log tail/, 'not the generic lab-file hint')
-  assert.deepEqual(result.blockedHosts, [{ host: 'api.stripe.com', phase: 'build', via: 'dns', count: 1 }])
+  assert.deepEqual(result.blockedHosts, [
+    { host: 'api.stripe.com', phase: 'build', via: 'dns', count: 1 },
+  ])
   const run = calls.find(c => c[0] === 'run' && c.includes('-d'))
   const config = JSON.parse(run[run.indexOf('-e') + 1].replace(/^KOVO_EGRESS_GATE=/, ''))
   assert.ok(!config.allow.includes('api.stripe.com'), 'the build never forwards the faked host')

@@ -442,22 +442,38 @@ test('a vendor host both faked and listed in externalServices is refused; a test
     const repo = repoWith(t, manifest)
     const settled = await vendors.settleLabVendors(repo)
     assert.equal(settled.kind, 'invalid', JSON.stringify(stripe))
-    assert.match(settled.reason, /^\.kovo\/lab\.json lists api\.stripe\.com under externalServices, but the lab fakes Stripe/)
+    assert.match(
+      settled.reason,
+      /^\.kovo\/lab\.json lists api\.stripe\.com under externalServices, but the lab fakes Stripe/,
+    )
     assert.match(settled.reason, /kovo lab vendor stripe --use test/)
     assert.deepEqual(readManifest(repo), manifest, 'nothing is recorded')
   }
   const test = repoWith(t, {
-    vendors: { stripe: { uses: ['checkout_sessions'], use: 'test', decidedBy: 'user', accepted: [] } },
+    vendors: {
+      stripe: { uses: ['checkout_sessions'], use: 'test', decidedBy: 'user', accepted: [] },
+    },
     externalServices: [listing],
   })
   assert.equal((await vendors.settleLabVendors(test)).kind, 'settled')
 })
 
 test('fakedVendorHosts lists every host of each faked vendor, and none of a test or off vendor', async () => {
-  const report = (vendor, use) => ({ vendor, use, decidedBy: 'user', untested: [], note: '', routes: [] })
+  const report = (vendor, use) => ({
+    vendor,
+    use,
+    decidedBy: 'user',
+    untested: [],
+    note: '',
+    routes: [],
+  })
   const catalog = await vendors.vendorCatalog()
   assert.deepEqual(
-    await vendors.fakedVendorHosts([report('stripe', 'fake'), report('github', 'test'), report('slack', 'off')]),
+    await vendors.fakedVendorHosts([
+      report('stripe', 'fake'),
+      report('github', 'test'),
+      report('slack', 'off'),
+    ]),
     catalog.get('stripe').hosts.map(host => ({ host, vendor: 'stripe', label: 'Stripe' })),
   )
 })
@@ -497,5 +513,8 @@ test('install guide: the agent fills vendors uses, relays vendor questions and n
   ])
     assert.ok(guide.includes(pin), pin)
   // The build-time vendor advice stays framework-blind: no framework-specific build commands.
-  assert.doesNotMatch(guide.slice(guide.indexOf('Build-time vendor calls')).split('####')[0], /next build/)
+  assert.doesNotMatch(
+    guide.slice(guide.indexOf('Build-time vendor calls')).split('####')[0],
+    /next build/,
+  )
 })
