@@ -42,6 +42,7 @@ import {
   type DbRowTarget,
   type DbSnapshotOwnershipContext,
 } from '../../runtime/lab/db-row-snapshot.ts'
+import { ownerFkParentsOf } from '../../runtime/lab/lab-db-row-ownership.ts'
 import { rowKey } from '../../runtime/lab/lab-db-seed-adoption-fk-walk.ts'
 import type { CausalArm, CounterSink } from './prove-arm-plan.ts'
 import { runArmSandwich, type ArmDispatch } from './prove-arm-sandwich.ts'
@@ -397,7 +398,7 @@ async function sendPeerOwn(
 }
 
 /** The host's live row-bound custody premise of the bracket's row, minted from `sPre` (never bundle-time custody). */
-function readPremiseOf(b: ReadBracketState): DbRowGrantPremise {
+function readPremiseOf(core: ProveHostCore, b: ReadBracketState): DbRowGrantPremise {
   const pre = b.reads.get('sPre')
   const owner = b.target.owner
   if (
@@ -410,7 +411,12 @@ function readPremiseOf(b: ReadBracketState): DbRowGrantPremise {
   const row = pre.read.rows.find(r => r.table === b.target.table && r.pk === b.target.pk)
   if (row?.owner.kind !== 'owned' || norm(row.owner.principal) !== owner.principal)
     return hostPlantedRowCustodyOf(null)
-  const fkParents = b.planes.get('sPre')?.ownerParents.get(rowKey(b.target)) ?? []
+  const proof = b.planes.get('sPre')?.ownerProofs.get(rowKey(b.target))
+  if (proof === undefined) return hostPlantedRowCustodyOf(null)
+  core.onCounter?.(`coding_prove.db_row_read.premise.${proof.kind}`)
+  // An identity row carries no fresh-tenant attestation: no row-bound premise is minted from it.
+  if (proof.kind === 'identity_row') return hostPlantedRowCustodyOf(null)
+  const fkParents = ownerFkParentsOf(proof)
   return hostPlantedRowCustodyOf({
     table: b.target.table,
     pk: b.target.pk,
@@ -478,7 +484,7 @@ async function settleOnce(
     controlsInPreWindow: controls.map(e => e.exchangeId),
     probeExchangeId: probe.exchangeId,
     originQuiesce: sealed.originQuiesce,
-    grantPremise: readPremiseOf(b),
+    grantPremise: readPremiseOf(core, b),
   }
   const request: CrossTenantDeltaRequest = {
     family: 'tenancy_canary',

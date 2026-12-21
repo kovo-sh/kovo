@@ -260,7 +260,10 @@ async function adoptionVerdict(
   unkeyed: readonly string[],
   wire: (owned: readonly Hit<DbAdoption>[]) => Promise<Hit<DbAdoption> | null>,
 ): Promise<DbAdoption> {
-  const pick = await requestVerdict(hits, unkeyed, v => v.kind === 'row', wire)
+  const pick = await requestVerdict(hits, unkeyed, v => (v.kind === 'row' ? 'owned' : 'unowned'), {
+    kind: 'owner_readback',
+    readback: wire,
+  })
   switch (pick.kind) {
     case 'absent':
       return ABSENT

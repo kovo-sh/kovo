@@ -44,6 +44,7 @@ import { comparePrivilege, normalizeRole } from '../../kernel/invariants/oracle-
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import type { DbRowTarget } from '../../runtime/lab/db-row-snapshot.ts'
 
+import { ownerFkParentsOf, proofRowsOf } from '../../runtime/lab/lab-db-row-ownership.ts'
 import { rowKey } from '../../runtime/lab/lab-db-seed-adoption-fk-walk.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { CausalArm, CounterSink } from './prove-arm-plan.ts'
@@ -175,7 +176,10 @@ export function livePremiseOf(
   const custody = row?.owner
   if (custody?.kind !== 'owned' || norm(custody.principal) !== owner.principal)
     return hostPlantedRowCustodyOf(null)
-  const fkParents = READ_PLANES.get(first)?.ownerParents.get(rowKey(target)) ?? []
+  const proof = READ_PLANES.get(first)?.ownerProofs.get(rowKey(target))
+  // An identity row carries no fresh-tenant attestation: no row-bound premise is minted from it.
+  if (proof === undefined || proof.kind === 'identity_row') return hostPlantedRowCustodyOf(null)
+  const fkParents = ownerFkParentsOf(proof)
   const foreign = new Set(
     plantedPersonasOf(core)
       .filter(p => p.tenant !== owner.tenant)
@@ -186,7 +190,8 @@ export function livePremiseOf(
         ]),
       ),
   )
-  const foreignParent = fkParents.some(e => foreign.has(rowKey(e)))
+  // Every vetted ancestor (a walked lineage's intermediate containers included) is checked against foreign custody.
+  const foreignParent = proofRowsOf(proof).some(e => foreign.has(rowKey(e)))
   return hostPlantedRowCustodyOf({
     table: target.table,
     pk: target.pk,
