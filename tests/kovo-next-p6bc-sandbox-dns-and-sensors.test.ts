@@ -593,7 +593,7 @@ function talk(port: number, steps: ReadonlyArray<Buffer>, awaitReplies: boolean)
 }
 
 describe('kovo-db-tap: the real tee script over TCP loopback, host-decoded and sealed', () => {
-  test('Postgres Query + Parse witnesses are attested, host-ordered and tagged with watched canaries', async t => {
+  test('Postgres Query + Parse witnesses are attested, host-ordered, tagged and redacted of watched canaries', async t => {
     const dispose = registerWatchedRunSecret(RUN_ID, {
       secretKind: 'principal_b_canary',
       value: 'canary-p6bc-7f3a',
@@ -628,7 +628,7 @@ describe('kovo-db-tap: the real tee script over TCP loopback, host-decoded and s
           {
             protocol: 'postgres',
             message: 'query',
-            sql: "SELECT body FROM notes WHERE owner = 'canary-p6bc-7f3a'",
+            sql: "SELECT body FROM notes WHERE owner = '[kovo-watched-run-secret]'",
           },
           {
             protocol: 'postgres',
@@ -655,6 +655,7 @@ describe('kovo-db-tap: the real tee script over TCP loopback, host-decoded and s
       assert.deepEqual(witnesses[0]?.watchedSecrets, [])
       assert.equal(witnesses[1]?.watchedSecrets.length, 1)
       assert.equal(witnesses[1]?.watchedSecrets[0]?.secretKind, 'principal_b_canary')
+      assert.equal(JSON.stringify(witnesses).includes('canary-p6bc-7f3a'), false)
       const run = engine.runs[0] ?? []
       assert.equal(run.includes('--read-only') && run.includes('ALL') && run.includes('none'), true)
       assert.deepEqual(

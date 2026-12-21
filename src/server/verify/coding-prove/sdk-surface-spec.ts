@@ -28,6 +28,7 @@ import { exchangeRoleCatalog } from './sdk-exchange-roles.ts'
 import { TYPED_MINT_SPECS, type SdkTypedMintSpec } from './sdk-typed-mints-spec.ts'
 import { CROSS_SITE_MEMBER } from './sdk-cross-site-spec.ts'
 import { TARGET_LOGS_MEMBER } from './sdk-logs-spec.ts'
+import { PROVE_SLOT_MEMBER, SOLVE_BASELINE_MEMBER } from './sdk-prove-slot-spec.ts'
 import {
   KOVO_EVENT_SOURCE_DECLARATIONS,
   KOVO_WEB_PLATFORM_DECLARATIONS,
@@ -428,6 +429,8 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     "(`ambiguous_multi_oracle`). Add `witness: { kind }` (or the bare kind: `witness: 'secondary_fk'`) only for a",
     'physical transducer or a clean-twin family (`handle_squat`, `field_scope`).',
   ),
+  solveBaseline: SOLVE_BASELINE_MEMBER,
+  proveSlot: PROVE_SLOT_MEMBER,
   settle: member(
     '<R>(read: () => R | Promise<R>, opts?: { windowMs?: number }) => Promise<KovoSettleResult<Awaited<R>>>',
     'Sleep-free convergence poll: the host re-runs `read` (each run awaits >= 1 `kovo.http`) every registered',

@@ -67,6 +67,7 @@
     "src/server/kernel/causal/db-row-ownership.ts",
     "src/server/kernel/causal/db-row-read-stage.ts",
     "src/server/kernel/causal/delta-witness.ts",
+    "src/server/kernel/causal/effects/algebraic-eval-effect.ts",
     "src/server/kernel/causal/effects/effect-module-contract.ts",
     "src/server/kernel/causal/effects/event-plane-race-effect.ts",
     "src/server/kernel/causal/effects/generated-effects-index.ts",
@@ -1711,6 +1712,14 @@
     },
     {
       "file": "src/server/kernel/causal/delta-witness.ts",
+      "reasons": [
+        "kernel_directory"
+      ],
+      "matchedExports": [],
+      "reachableFrom": []
+    },
+    {
+      "file": "src/server/kernel/causal/effects/algebraic-eval-effect.ts",
       "reasons": [
         "kernel_directory"
       ],

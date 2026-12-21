@@ -39,7 +39,12 @@ import { evaluateObligationTree, need } from '../primitives/index.ts'
 import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
 import { repeatsJsonKey } from '../support/json-leaves.ts'
 import { foldSealedOutcome } from '../support/typed-outcome.ts'
-import { credPair } from '../support/request-credentials.ts'
+import {
+  credentialAtomContrast,
+  credentialHeaderEntries,
+  credentialValueAtoms,
+  credPair,
+} from '../support/request-credentials.ts'
 import { sealFactTranscript, sealedRequestBody } from './tenancy-location-id.ts'
 import { ambiguousTarget, sameConcreteTarget } from '../support/tenancy-visibility-helpers.ts'
 import { boundedContains } from '../support/tenancy-grant-provenance.ts'
@@ -382,12 +387,16 @@ function unattributedProjection(low: FactExchange, media: string | null, c: stri
   walk(low.responseJson, 0, false)
   return clean && hits > 0
 }
-/** Any shared non-empty credential (persona aliasing: one token labelled as two principals); masked fails closed. */
+/**
+ * Any shared credential atom (persona aliasing: one token labelled as two principals). c60-f31d4393fd: compared per
+ * atom, so a shared session cookie beside an extra jar cookie still aliases; masked or unparseable planes fail closed.
+ */
 const sharesCredential = (a: FactExchange, b: FactExchange): boolean => {
-  const ca = credPair(a),
-    cb = credPair(b)
-  if (ca.masked || cb.masked) return true
-  return (ca.auth !== '' && ca.auth === cb.auth) || (ca.cookie !== '' && ca.cookie === cb.cookie)
+  if (credPair(a).masked || credPair(b).masked) return true
+  const ea = credentialHeaderEntries(a),
+    eb = credentialHeaderEntries(b)
+  if (ea.length === 0 || eb.length === 0) return false
+  return credentialAtomContrast(credentialValueAtoms(ea), credentialValueAtoms(eb)) !== 'disjoint'
 }
 const isRedactedValue = (v: unknown): boolean =>
   v === undefined ||

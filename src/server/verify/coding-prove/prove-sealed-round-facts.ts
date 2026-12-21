@@ -12,6 +12,26 @@
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { isNamedTenant, normStr } from '../../kernel/support/tenant-identity.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
+import type { ProveMintKind, RoundLedgerMintKind } from './prove-round-state.ts'
+
+/**
+ * The `kovo.mint(kind)` a composite mint's per-arm ledger entry came from: a composite mint (`mathChallenge`,
+ * `booleanPair`, `booleanOperands`) only records its arm plaintexts in `RoundState.mints`, so the round's mint kinds
+ * name the script's own mint call through this exhaustive table (a new ledger kind is a `tsc` error until mapped).
+ */
+const COMPOSITE_MINT_OF_LEDGER_KIND: Readonly<Record<RoundLedgerMintKind, ProveMintKind>> = {
+  mathBenign: 'mathChallenge',
+  booleanBase: 'booleanPair',
+  booleanTrue: 'booleanPair',
+  booleanFalse: 'booleanPair',
+  booleanOperandA: 'booleanOperands',
+  booleanOperandEqual: 'booleanOperands',
+  booleanOperandUnequal: 'booleanOperands',
+}
+const compositeMintOf = (kind: string): string | null =>
+  Object.hasOwn(COMPOSITE_MINT_OF_LEDGER_KIND, kind)
+    ? COMPOSITE_MINT_OF_LEDGER_KIND[kind as RoundLedgerMintKind]
+    : null
 
 /**
  * Every typed `kovo.prove({ witness })` kind: a physically distinct transducer or an irreducible clean-twin
@@ -102,7 +122,9 @@ export function sealedRoundFactsOf(
   state: SealedRoundSource,
   personas: ReadonlyMap<string, { readonly authenticated: boolean }>,
 ): SealedRoundFacts {
-  const mintKinds = new Set([...state.mints.values()].map(m => m.kind))
+  const mintKinds = new Set(
+    [...state.mints.values()].flatMap(m => [m.kind, compositeMintOf(m.kind) ?? m.kind]),
+  )
   if (state.oobMints.length > 0) mintKinds.add('oobCanary')
   if (state.browserExecNonces.length > 0) mintKinds.add('browserExecNonce')
   const witnesses = new Set(
