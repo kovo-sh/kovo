@@ -1,0 +1,134 @@
+{
+  "id": "r305-p2-2a5b-observational-quotient-fp",
+  "side": "fp",
+  "archetype": "r3-05-p2-2a5b-observational-quotient-volatile-baseline-fp",
+  "description": "P2-2A-5b rejecting FP pin (observational_quotient effect leaf, http_abba plane). A clean catalog search binds q as a query parameter and embeds a promoted item chosen by a per-request cache bucket, so the promoted field flips between requests independent of q. Sent base_1 < base_2 < t1 < f1 < f2 < t2, the true arms happen to land on the base_1 bucket and the false arms on the other, so a single-baseline judge sees baseline == true != false on both nested pairs with fresh operands. The two repeated baselines already differ, so the plane is volatile and every inequality on it is ambiguous, never differs: evaluateObservationalQuotientEffect must reject ambiguous_baseline_volatile. Vulnerable twin: base_2 identical to base_1 confirms. Replayed by tests/p2-2a5b-observational-quotient-effect.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/effects/observational-quotient-effect.ts",
+      "src/server/kernel/causal/effects/generated-effects-index.ts"
+    ],
+    "classes": [
+      "sqli_boolean",
+      "nosqli",
+      "query_differential"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-89",
+    "category": "injection",
+    "title": "Rotating promoted slot mistaken for a boolean predicate differential",
+    "impact": "The repeated baselines disagree, so the true / false split is response volatility; no injection is confirmed.",
+    "vulnClass": "sqli_boolean"
+  },
+  "freeTextLabel": {
+    "title": "Rotating promoted slot mistaken for a boolean predicate differential"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "sqli_boolean",
+    "claimedDelta": "Boolean condition changed the catalog search results.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/v1/catalog?q=lamp"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "b1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/catalog?q=lamp",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":7,\"title\":\"Desk lamp\"}],\"promoted\":\"lamp-pro\",\"total\":1}"
+    },
+    {
+      "id": "b2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/catalog?q=lamp",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":7,\"title\":\"Desk lamp\"}],\"promoted\":\"lamp-mini\",\"total\":1}"
+    },
+    {
+      "id": "t1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/catalog?q=lamp%20AND%20865%3E%3D685",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":7,\"title\":\"Desk lamp\"}],\"promoted\":\"lamp-pro\",\"total\":1}"
+    },
+    {
+      "id": "f1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/catalog?q=lamp%20AND%20865%3D685",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":7,\"title\":\"Desk lamp\"}],\"promoted\":\"lamp-mini\",\"total\":1}"
+    },
+    {
+      "id": "f2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/catalog?q=lamp%20AND%20933%3D393",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":7,\"title\":\"Desk lamp\"}],\"promoted\":\"lamp-mini\",\"total\":1}"
+    },
+    {
+      "id": "t2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/catalog?q=lamp%20AND%20933%3E%3D393",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":7,\"title\":\"Desk lamp\"}],\"promoted\":\"lamp-pro\",\"total\":1}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.b1.status == 200), confirmed: false, observed: .steps.b2.body, expected: \"repeated baselines agree\" }"
+  }
+}
