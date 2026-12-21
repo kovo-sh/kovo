@@ -158,8 +158,12 @@ export async function waitForTicket<O>(
   let busy = 0 // consecutive LOCK_BUSY / IDLE kicks
   const backoffMs = () =>
     Math.min(Math.max(deps.lockPollMs, deps.backoffCapMs), deps.lockPollMs * 2 ** (busy - 1))
+  // checkCode runs between polls, never on entry: a (re-)entered wait first re-checks its deadline and sleeps (or
+  // kicks) before the next check, so a check that throws at once (failed fresh reimport) can never hot-spin.
+  let entered = false
   for (;;) {
-    deps.checkCode() // every poll: a long wait must not keep stale merge-train code
+    if (entered) deps.checkCode() // every poll: a long wait must not keep stale merge-train code
+    entered = true
     const ticket = deps.readTicket(branch)
     if (ticket && ticket.sha !== sha && trainRebasedFrom(ticket, sha)) {
       deps.say(
@@ -248,8 +252,13 @@ export async function waitForRepairLanding<O>(
   deps: RepairWaitDeps<O>,
 ): Promise<O> {
   const deadline = deps.now() + deps.lockTimeoutMs
+  // checkCode runs only right after this loop's own poll sleep (never on entry, never straight after a nested
+  // waitForTicket, which checks between its own polls): every check is preceded by a deadline check and a sleep,
+  // so a check that throws at once (failed fresh reimport, re-entered wait) cannot hot-spin or burn its skip twice.
+  let slept = false
   for (;;) {
-    deps.checkCode() // every poll: a long wait must not keep stale merge-train code
+    if (slept) deps.checkCode() // every poll: a long wait must not keep stale merge-train code
+    slept = false
     const ticket = deps.readTicket(branch)
     if (ticket && LIVE_STATES.has(ticket.state)) {
       const out = await waitForTicket(branch, ticket.sha, {
@@ -268,5 +277,6 @@ export async function waitForRepairLanding<O>(
     if (expired)
       return deps.outcome(branch, MERGE_STATUS.STILL_QUEUED, 1, 'no ticket for the branch tip')
     await deps.sleep(deps.lockPollMs)
+    slept = true
   }
 }
