@@ -19,8 +19,12 @@
  * catch-all (QA 9bbe1d4c0: the static-lane classifier's `code => code === 0` graded a check's usage exit 2 as a branch
  * FAIL). A gate-exit predicate is a closed function (its body reads only its own bindings and literals) that never
  * returns null, so it names a verdict for EVERY exit; `code => (code === 0 ? out : null)` (reads the run) and
- * `() => null` (never a verdict) stay legal. Tool probes (`childVerdict(closeExit(...))` of git / systemctl) relay
- * a tool's own exit, not a gate's, and are out of scope.
+ * `() => null` (never a verdict) stay legal. The same holds for a spawned child's exit handed in as a function
+ * parameter typed `ChildExit` (QA 0c835546a: the post-merge replay child's `noOutcomeError(id, exit: ChildExit)`
+ * graded `code => code`, so a crash exit 1 / 2 without a ledgered row became a non-replayable `review_failed`): the
+ * grader cannot know the child's exit contract, so a non-zero exit outside it must stay inconclusive. Tool probes
+ * (`childVerdict(closeExit(...))` of git / systemctl, or a local `const exit: ChildExit` built from one) relay a
+ * tool's own exit, not a gate's, and are out of scope.
  *
  * Auto-discovered over every `scripts/**` module (`.mts` / `.ts` / `.mjs` / `.js`: the untyped `.mjs` callers are
  * covered here, and at runtime by gateVerdict's brand check). AST check: a call to one of the gate-verdict functions
@@ -45,6 +49,7 @@ const GATE_VERDICT_FNS: ReadonlyMap<string, number> = new Map([
 const CHILD_VERDICT = 'childVerdict'
 const CHILD_VERDICT_PARSE_AT = 2
 const SHELL_EXIT = 'shellExit'
+const CHILD_EXIT_TYPE = 'ChildExit'
 
 const calleeName = (call: ts.CallExpression): string | null => {
   const callee = call.expression
@@ -94,13 +99,31 @@ function isReference(id: ts.Identifier): boolean {
  * looks at the run's output) and that never yields null, so it names a verdict for every exit
  * (`code => code`, `c => c === 0`, `() => true`).
  */
-/** The exit argument is a gate's shell status: `shellExit(rc)`, directly or through a local `const`. */
+/** A function parameter named `name` annotated `ChildExit`: a spawned child's exit handed in by the caller. */
+function isChildExitParam(fn: ts.Node, name: string): boolean {
+  if (!ts.isFunctionLike(fn)) return false
+  return fn.parameters.some(
+    p =>
+      ts.isIdentifier(p.name) &&
+      p.name.text === name &&
+      p.type !== undefined &&
+      ts.isTypeReferenceNode(p.type) &&
+      ts.isIdentifier(p.type.typeName) &&
+      p.type.typeName.text === CHILD_EXIT_TYPE,
+  )
+}
+
+/**
+ * The exit argument is a graded child exit: a gate's shell status (`shellExit(rc)`, directly or through a local
+ * `const`) or a spawned child's exit received as a `ChildExit`-typed parameter.
+ */
 function isGateShellExit(arg: ts.Expression | undefined): boolean {
   if (arg === undefined) return false
   const inner = unwrapExpression(arg)
   if (ts.isCallExpression(inner)) return calleeName(inner) === SHELL_EXIT
   if (!ts.isIdentifier(inner)) return false
   for (let scope: ts.Node | undefined = inner.parent; scope; scope = scope.parent) {
+    if (isChildExitParam(scope, inner.text)) return true
     if (!ts.isBlock(scope) && !ts.isSourceFile(scope)) continue
     for (const st of scope.statements) {
       if (!ts.isVariableStatement(st)) continue
@@ -325,7 +348,7 @@ const CLEAN = [
 
 /** childVerdict parses that read the run's output, or never name a verdict: not gate-exit predicates. */
 const CHILD_VERDICT_CLEAN = [
-  "import { childVerdict, closeExit, shellExit } from './merge-infra-verdict.mts'",
+  "import { childVerdict, closeExit, shellExit, type ChildExit } from './merge-infra-verdict.mts'",
   'export function read(rc, run) {',
   "  return childVerdict(shellExit(rc), 'plan', code => (code === 0 ? run.stdout : null))",
   '}',
@@ -334,6 +357,9 @@ const CHILD_VERDICT_CLEAN = [
   '}',
   'export function gitOk(r) {',
   "  return childVerdict(closeExit(r.status, r.signal, ''), 'git', code => code === 0)",
+  '}',
+  'export function replayed(id, exit: ChildExit) {',
+  "  return childVerdict(exit, 'replay child', code => (code === 0 ? id : null))",
   '}',
   'export function summary(rc, out) {',
   '  const exit = shellExit(rc)',
@@ -347,7 +373,7 @@ const CHILD_VERDICT_CLEAN = [
 
 /** The bug: childVerdict graded by an exit predicate, so a usage exit 2 is a FAIL verdict. */
 const CHILD_VERDICT_VIOLATING = [
-  "import { childVerdict, shellExit } from './merge-infra-verdict.mts'",
+  "import { childVerdict, shellExit, type ChildExit } from './merge-infra-verdict.mts'",
   'export function lane(rc) {',
   "  return childVerdict(shellExit(rc), 'static lane', code => code === 0)",
   '}',
@@ -357,6 +383,9 @@ const CHILD_VERDICT_VIOLATING = [
   'export function always(rc) {',
   '  const exit = shellExit(rc)',
   "  return childVerdict(exit, 'always', () => true)",
+  '}',
+  'export function replayed(id, exit: ChildExit) {',
+  "  return childVerdict(exit, 'replay child', code => code)",
   '}',
   '',
 ].join('\n')
@@ -376,7 +405,7 @@ const VIOLATING = [
 export const invariant: RepoInvariant = {
   id: 'gate-exit-verdict-allowlist',
   description:
-    'every gateVerdict / syncGateVerdict / execVerdict call under scripts/ maps exits through an explicit verdict-exit allow-list (verdictExits / verdictExitsReading), never an identity or catch-all function, and no childVerdict grades a gate shell status (shellExit) with a closed total predicate; a gate declares its exits once (exported gateExits) and callers naming it import that declaration',
+    'every gateVerdict / syncGateVerdict / execVerdict call under scripts/ maps exits through an explicit verdict-exit allow-list (verdictExits / verdictExitsReading), never an identity or catch-all function, and no childVerdict grades a gate shell status (shellExit) or a ChildExit-typed parameter with a closed total predicate; a gate declares its exits once (exported gateExits) and callers naming it import that declaration',
   check(ctx) {
     return candidates(ctx).flatMap(file => {
       const sf = ctx.sourceFile(file)

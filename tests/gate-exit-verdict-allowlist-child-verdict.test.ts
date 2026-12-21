@@ -85,6 +85,34 @@ test('a gate-exit predicate grading a shell status is flagged; a parse that read
   )
 })
 
+test('a closed predicate grading a ChildExit-typed parameter is flagged; a tool probe local is not', () => {
+  const head = "import { childVerdict, closeExit, type ChildExit } from './merge-infra-verdict.mts'\n"
+  const flagged = (body: string) => check(exitAllowlist, { 'scripts/lib/x.mts': head + body })
+  // QA 0c835546a: the replay child's crash exit 1 / 2 graded as a review outcome.
+  assert.equal(
+    flagged(
+      "export function f(id: string, exit: ChildExit) {\n  return childVerdict(exit, 'replay child', code => code)\n}\n",
+    ).length,
+    1,
+  )
+  assert.equal(
+    flagged("export const f = (exit: ChildExit) => childVerdict(exit, 'c', () => true)\n").length,
+    1,
+  )
+  assert.deepEqual(
+    flagged(
+      "export function f(exit: ChildExit) {\n  return childVerdict(exit, 'c', code => (code === 0 ? code : null))\n}\n",
+    ),
+    [],
+  )
+  assert.deepEqual(
+    flagged(
+      "export function f(r) {\n  const exit: ChildExit = closeExit(r.status, r.signal, '')\n  return childVerdict(exit, 'git', c => c === 0)\n}\n",
+    ),
+    [],
+  )
+})
+
 test('the live tree: no gate grades a shell status with a predicate; no gate runs a for-of guard from the candidate', () => {
   const ctx = createRepoContext(ROOT)
   assert.deepEqual(exitAllowlist.check(ctx), [])
