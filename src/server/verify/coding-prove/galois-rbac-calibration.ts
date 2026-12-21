@@ -12,7 +12,10 @@
  * ever removes dominance candidates (it never mints, pairs or confirms): the untouched kernel still judges every pair.
  */
 import { assertNever } from '../../run-status.ts'
-import { canonicalLeadOperationKey, splitLeadOperationKey } from '../../core/url/lead-operation-key.ts'
+import {
+  canonicalLeadOperationKey,
+  splitLeadOperationKey,
+} from '../../core/url/lead-operation-key.ts'
 
 /** One recorded safe read on the probe origin as calibration reads it (persona + status over an exact path). */
 export interface CalibrationRead {
@@ -91,7 +94,10 @@ export function calibrateRoleDominance(input: {
         readTemplateOf(r.pathAndQuery) === template,
     )
     if (served !== undefined) {
-      const confound = { kind: 'probe_served_instance', path: pathOnly(served.pathAndQuery) } as const
+      const confound = {
+        kind: 'probe_served_instance',
+        path: pathOnly(served.pathAndQuery),
+      } as const
       out.set(template, { kind: 'object_acl_confounded', confound })
       continue
     }

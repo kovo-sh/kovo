@@ -11,6 +11,8 @@
  */
 import { assertNever } from '../../run-status.ts'
 import type { AutoArmerPlan } from './auto-armer/types.ts'
+import type { PersonaPairing } from './oracle-spec-persona-preamble.ts'
+import { resolveOracleRoute } from './prove-oracle-routing.ts'
 import type { RoundExecutionResult } from './prove-round-state.ts'
 
 /** Every host tactic an open goal can dispatch to (closed). */
@@ -57,17 +59,27 @@ export type TacticDeclineReason =
   /** No host broker exists for this tactic on the call's arm: the script must bind the arm. */
   | 'no_host_broker'
 /** What one broker discharge did: sent its arm (re-judge), or found nothing to send. */
-export type TacticDischarge = { readonly kind: 'sent' } | { readonly kind: 'unavailable'; readonly reason: string }
+export type TacticDischarge =
+  | { readonly kind: 'sent' }
+  | { readonly kind: 'unavailable'; readonly reason: string }
 export type HostTacticTable = { readonly [T in HostTactic]: HostTacticBinding }
 
 type Unsat = NonNullable<RoundExecutionResult['obligationUnsat']>
 
-/** The principal-dimension control tactic of a settlement arm (tenant boundary, role boundary, else anonymous). */
+/** The persona pairing the plan's route row declares (`null`: unrouted, the script binds every control). */
+const pairingOf = (plan: AutoArmerPlan): PersonaPairing | null =>
+  plan.kind === 'resolved' ? (resolveOracleRoute(plan.route.canonical)?.spec.personas ?? null) : null
+
+/** A route row pairing same-tenant principals: its principal boundary is a role boundary. */
+const roleBoundary = (plan: AutoArmerPlan): boolean => {
+  const pairing = pairingOf(plan)
+  return pairing === 'same_tenant' || pairing === 'same_tenant_principals'
+}
+
+/** The principal-dimension control tactic of a route row's pairing (tenant boundary, role boundary, else anonymous). */
 function principalTacticOf(plan: AutoArmerPlan): HostTactic {
-  if (plan.kind !== 'resolved') return 'NeedAnonControl'
-  if (plan.route.settlement === 'tenancy') return 'NeedThirdTenantControl'
-  if (plan.route.settlement === 'intra_tenant_rbac') return 'NeedRoleDominanceWitness'
-  return 'NeedAnonControl'
+  if (pairingOf(plan) === 'cross_tenant') return 'NeedThirdTenantControl'
+  return roleBoundary(plan) ? 'NeedRoleDominanceWitness' : 'NeedAnonControl'
 }
 
 /** The goal state one obligation UNSAT names (its injective `nextMove`, refined by the cause's own fields). */
@@ -84,7 +96,10 @@ function goalOfUnsat(unsat: Unsat, plan: AutoArmerPlan): GoalState {
   switch (cause.kind) {
     case 'control_not_contrasted':
       if (cause.reading.kind === 'bound')
-        return { kind: 'refuted', refutation: { kind: 'control_contradicts_claim', code: unsat.code } }
+        return {
+          kind: 'refuted',
+          refutation: { kind: 'control_contradicts_claim', code: unsat.code },
+        }
       switch (cause.dimension) {
         case 'principal':
           return open(principalTacticOf(plan))
@@ -125,7 +140,7 @@ export function goalStateOf(result: RoundExecutionResult, plan: AutoArmerPlan): 
 
 /**
  * The production tactic bindings of a plan: the host tactics its settlement arm already brokers before the verdict
- * (the armed anonymous replay, the RBAC dominance pair) are `brokered_in_settlement`, a declined anonymous gate is
+ * (the armed anonymous replay, a same-tenant row's RBAC dominance pair) are `brokered_in_settlement`, a declined anonymous gate is
  * `gate_declined`, every other tactic has no host broker on this arm (the script binds it).
  */
 export function settlementTacticTableOf(plan: AutoArmerPlan): HostTacticTable {
@@ -136,7 +151,7 @@ export function settlementTacticTableOf(plan: AutoArmerPlan): HostTacticTable {
       : plan.anonControl.kind === 'armed'
         ? { kind: 'declined', reason: 'brokered_in_settlement' }
         : none
-  const rbac = plan.kind === 'resolved' && plan.route.settlement === 'intra_tenant_rbac'
+  const rbac = roleBoundary(plan)
   return {
     NeedAnonControl: anon,
     NeedThirdTenantControl: none,
@@ -211,7 +226,8 @@ export async function runOpenGoalTactics(input: {
         return assertNever(goal, 'GoalState')
     }
     const [open] = goal.goals
-    if (discharged.includes(open.tactic)) return finish({ kind: 'no_progress', tactic: open.tactic })
+    if (discharged.includes(open.tactic))
+      return finish({ kind: 'no_progress', tactic: open.tactic })
     const binding = input.tactics[open.tactic]
     if (binding.kind === 'declined')
       return finish({ kind: 'declined', tactic: open.tactic, reason: binding.reason })

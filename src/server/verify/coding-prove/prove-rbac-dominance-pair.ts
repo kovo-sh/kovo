@@ -25,7 +25,11 @@ import type { ProveRoleWitnessPort } from './prove-host-ports.ts'
 import type { RbacMemberAlivePort } from './prove-rbac-cutover-wiring.ts'
 import { sendWithinBudget, type AliveProbeRequest } from './prove-rbac-witness-plumbing.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
-import { calibrateRoleDominance, calibrationTag, readTemplateOf } from './galois-rbac-calibration.ts'
+import {
+  calibrateRoleDominance,
+  calibrationTag,
+  readTemplateOf,
+} from './galois-rbac-calibration.ts'
 
 /** The resolver's "no dominance pair for the probe persona" checks (a ledger pair is what each one lacks). */
 export function isDominancePairMiss(r: DynamicPremiseUnresolvedReason | null): boolean {

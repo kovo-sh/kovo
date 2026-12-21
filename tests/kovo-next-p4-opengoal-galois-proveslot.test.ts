@@ -33,10 +33,10 @@ const HOST_TACTICS = Object.keys(
 
 type Unsat = NonNullable<RoundExecutionResult['obligationUnsat']>
 
-const plan = (settlement: string, anon: AutoArmerPlan['anonControl']): AutoArmerPlan =>
+const plan = (canonical: string, anon: AutoArmerPlan['anonControl']): AutoArmerPlan =>
   ({
     kind: 'resolved',
-    route: { canonical: settlement, settlement },
+    route: { canonical, settlement: canonical },
     mode: undefined,
     anonControl: anon,
   }) as AutoArmerPlan
@@ -105,15 +105,18 @@ test('goal states: confirmed is qed, a stage reject is refuted, a missing contro
   const open = goalStateOf(rejected(missingControl('principal')), p)
   assert.equal(open.kind, 'open_goals')
   if (open.kind === 'open_goals') assert.equal(open.goals[0].tactic, 'NeedAnonControl')
-  const rbac = goalStateOf(rejected(missingControl('principal')), plan('intra_tenant_rbac', p.anonControl))
+  const rbac = goalStateOf(
+    rejected(missingControl('principal')),
+    plan('intra_tenant_rbac', p.anonControl),
+  )
   if (rbac.kind !== 'open_goals') assert.fail(rbac.kind)
   assert.equal(rbac.goals[0].tactic, 'NeedRoleDominanceWitness')
-  const tenancy = goalStateOf(rejected(missingControl('principal')), plan('tenancy', p.anonControl))
+  const tenancy = goalStateOf(rejected(missingControl('principal')), plan('cross_tenant_read', p.anonControl))
   if (tenancy.kind !== 'open_goals') assert.fail(tenancy.kind)
   assert.equal(tenancy.goals[0].tactic, 'NeedThirdTenantControl')
 })
 
-for (const [settlement, tactic] of [
+for (const [canonical, tactic] of [
   ['header_contract', 'NeedAnonControl'],
   ['intra_tenant_rbac', 'NeedRoleDominanceWitness'],
 ] as const) {
@@ -123,7 +126,7 @@ for (const [settlement, tactic] of [
     const { seen, onCounter } = counterSink()
     const out = await runOpenGoalTactics({
       initial: rejected(missingControl('principal')),
-      plan: plan(settlement, { kind: 'armed', modes: ['m'] }),
+      plan: plan(canonical, { kind: 'armed', modes: ['m'] }),
       tactics: brokerTable(sends, tactic),
       rejudge: async () => {
         rejudged += 1
@@ -185,9 +188,15 @@ test('a tactic the re-judged round re-opens is never discharged twice (structura
 })
 
 test('the production table never re-sends an in-settlement tactic: the loop halts declined', async () => {
-  const p = plan('intra_tenant_rbac', { kind: 'declined', reason: 'kernel_consumes_no_anon_control' })
+  const p = plan('intra_tenant_rbac', {
+    kind: 'declined',
+    reason: 'kernel_consumes_no_anon_control',
+  })
   const table = settlementTacticTableOf(p)
-  assert.deepEqual(table.NeedRoleDominanceWitness, { kind: 'declined', reason: 'brokered_in_settlement' })
+  assert.deepEqual(table.NeedRoleDominanceWitness, {
+    kind: 'declined',
+    reason: 'brokered_in_settlement',
+  })
   assert.deepEqual(table.NeedAnonControl, { kind: 'declined', reason: 'gate_declined' })
   assert.ok(HOST_TACTICS.every(t => table[t].kind === 'declined'))
   let rejudged = 0
@@ -221,9 +230,10 @@ test('Galois: an object-scoped 403 with a single attested owner is object-ACL co
     probePersona: 'member',
     reads: [read('member', '/api/docs/101', 403), read('alice', '/api/docs/101', 200)],
   })
-  assert.deepEqual([...cal.values()], [
-    { kind: 'object_acl_confounded', confound: { kind: 'owners_below_two', owners: ['alice'] } },
-  ])
+  assert.deepEqual(
+    [...cal.values()],
+    [{ kind: 'object_acl_confounded', confound: { kind: 'owners_below_two', owners: ['alice'] } }],
+  )
 })
 
 test('Galois: a refusal uniform across two distinct owners calibrates role dominance', () => {
@@ -236,9 +246,10 @@ test('Galois: a refusal uniform across two distinct owners calibrates role domin
       read('bob', '/api/docs/202', 200),
     ],
   })
-  assert.deepEqual([...cal.values()], [
-    { kind: 'calibrated', basis: 'uniform_multi_owner', owners: ['alice', 'bob'] },
-  ])
+  assert.deepEqual(
+    [...cal.values()],
+    [{ kind: 'calibrated', basis: 'uniform_multi_owner', owners: ['alice', 'bob'] }],
+  )
 })
 
 test('Galois: the probe persona served one instance confounds the template (per-object refusal)', () => {
@@ -251,9 +262,15 @@ test('Galois: the probe persona served one instance confounds the template (per-
       read('bob', '/api/docs/101', 200),
     ],
   })
-  assert.deepEqual([...cal.values()], [
-    { kind: 'object_acl_confounded', confound: { kind: 'probe_served_instance', path: '/api/docs/303' } },
-  ])
+  assert.deepEqual(
+    [...cal.values()],
+    [
+      {
+        kind: 'object_acl_confounded',
+        confound: { kind: 'probe_served_instance', path: '/api/docs/303' },
+      },
+    ],
+  )
 })
 
 test('Galois: an object-unscoped 403 always calibrates; mutating 403s are never calibrated', () => {
@@ -264,7 +281,8 @@ test('Galois: an object-unscoped 403 always calibrates; mutating 403s are never 
       { method: 'DELETE', pathAndQuery: '/api/teams', persona: 'member', status: 403 },
     ],
   })
-  assert.deepEqual([...cal.entries()], [
-    ['GET /api/admin/audit', { kind: 'calibrated', basis: 'object_unscoped' }],
-  ])
+  assert.deepEqual(
+    [...cal.entries()],
+    [['GET /api/admin/audit', { kind: 'calibrated', basis: 'object_unscoped' }]],
+  )
 })
