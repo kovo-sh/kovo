@@ -104,7 +104,9 @@ test('an operator account set while a refresh probes survives the refresh write'
     join(f.dir, AGY_NODES_FILE),
     JSON.stringify({
       updatedAt: '2026-01-01T00:00:00.000Z',
-      nodes: [{ node: 'w0', account: 'acct-old', online: false, updatedAt: '2026-01-01T00:00:00.000Z' }],
+      nodes: [
+        { node: 'w0', account: 'acct-old', online: false, updatedAt: '2026-01-01T00:00:00.000Z' },
+      ],
     }),
   )
   let probing = false
@@ -138,7 +140,10 @@ test('clean twin: a pool-configured agy.account still wins over the registry lab
   }
   writeFileSync(
     join(f.dir, AGY_NODES_FILE),
-    JSON.stringify({ updatedAt: null, nodes: [{ node: 'w0', account: 'acct-old', online: false }] }),
+    JSON.stringify({
+      updatedAt: null,
+      nodes: [{ node: 'w0', account: 'acct-old', online: false }],
+    }),
   )
   const records = await refreshAgyNodes({ env, now: () => B_AT, execCmd: f.slowExec })
   assert.equal(records.find(r => r.node === 'w0')?.account, 'acct-pool')
