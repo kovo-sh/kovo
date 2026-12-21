@@ -16,7 +16,10 @@
 import { createHash } from 'node:crypto'
 import type { JwtOauthBypassCausalRequest } from '../../kernel/index.ts'
 import { evaluateCausalProofWithKis } from './prove-causal-authz-settlement.ts'
-import { type CausalDeltaEffectRound, typedDeltaEffectOf } from './prove-causal-temporal-producer.ts'
+import {
+  type CausalDeltaEffectRound,
+  typedDeltaEffectOf,
+} from './prove-causal-temporal-producer.ts'
 import { causalMissRejection } from './prove-causal-veto.ts'
 import { roundFactExchanges } from './prove-fact-exchange-views.ts'
 import type { ProveHostCore } from './prove-host-core.ts'

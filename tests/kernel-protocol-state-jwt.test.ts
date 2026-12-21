@@ -458,7 +458,9 @@ function jwtRound(t: JwtTwin = {}) {
 }
 const kernelOf = (a: JwtCausalArming) => {
   assert.equal(a.kind, 'armed', JSON.stringify(a))
-  return createKernel().evaluateCausalProof((a as Extract<JwtCausalArming, { kind: 'armed' }>).request)
+  return createKernel().evaluateCausalProof(
+    (a as Extract<JwtCausalArming, { kind: 'armed' }>).request,
+  )
 }
 
 describe('P2-2B-Pre-2h jwt causal producer: JwtOauthBypassCausalRequest -> settleCausalProofRequest', () => {
@@ -470,7 +472,10 @@ describe('P2-2B-Pre-2h jwt causal producer: JwtOauthBypassCausalRequest -> settl
     assert.equal(a.request.probe, 'ex-5')
     assert.deepEqual(a.request.carrier, { kind: 'authorization_bearer' })
     assert.deepEqual(a.request.control, { kind: 'anon_denied', ctrl: 'ex-3' })
-    assert.equal(a.request.forgery.kind === 'host_forged' && a.request.forgery.invalidControl, 'ex-2')
+    assert.equal(
+      a.request.forgery.kind === 'host_forged' && a.request.forgery.invalidControl,
+      'ex-2',
+    )
     const v = kernelOf(a)
     assert.equal(v.ok, true, JSON.stringify(v))
   })
