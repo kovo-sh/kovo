@@ -1,0 +1,209 @@
+/**
+ * P2-2D-4a1 prereq: the `algebraic_eval` causal adapter (`layer: kernel` k2; pure, sync, zero-I/O, zero-LLM,
+ * zero-regex, zero-wordlist). It settles one host-sealed expression-evaluation round on the `algebraic_eval` effect
+ * (`../effects/algebraic-eval-effect.ts`): the round is a ledger of sealed arms (`EvalArm`: `NsSpan` on one
+ * `OrderEpochId`, the host's single-pass `EvalRequest` decode, the whole-or-truncated `EvalResponse`) plus cited
+ * deliveries (`same_exchange | stored`) for the benign control, every challenge and BOTH per-challenge twins (the
+ * byte-exact separator twin and the malformed-eval deletion twin; a twin the host never recorded is `missing`).
+ *
+ * The adapter only resolves citations and seals the ledger clock; every evaluation rule is the effect's. It adds:
+ *  - citation custody: every cited exchange id resolves to exactly one ledger arm (`arm_uncited`, `ledger_duplicate`);
+ *  - clock custody: every ledger span sits on one epoch, is canonical decimal with `start < end`, and no reading
+ *    repeats (one strictly monotonic host clock never returns a reading twice: `span_not_monotonic`);
+ *  - the shared raw-echo veto (`rawExpressionEchoExplainsOutput`): a challenge response whose echo of the expression
+ *    explains the answer is never an evaluation witness (`raw_expression_echoed`).
+ */
+import type { OrderEpochId } from '../../../core/ports/kernel-host-ports.ts'
+import { rawExpressionEchoExplainsOutput } from '../../support/compute-expr-wire.ts'
+import {
+  evaluateAlgebraicEvalEffect,
+  type AlgebraicChallenge,
+  type AlgebraicEvalEffectInput,
+  type AlgebraicEvalEffectResult,
+  type AlgebraicOp,
+  type EvalActorBoundary,
+  type EvalArm,
+  type EvalDelivery,
+  type HostOperands,
+  type TwinDelivery,
+} from '../effects/algebraic-eval-effect.ts'
+
+/** A host exchange id of the round's sealed ledger (the adapter resolves it to the arm the host sealed). */
+type ArmId = string
+
+export type CitedEvalDelivery =
+  | { readonly kind: 'same_exchange'; readonly arm: ArmId }
+  | { readonly kind: 'stored'; readonly store: ArmId; readonly render: ArmId }
+export type CitedTwin =
+  | { readonly kind: 'observed'; readonly delivery: CitedEvalDelivery }
+  | { readonly kind: 'missing' }
+export interface CitedAlgebraicChallenge {
+  readonly op: AlgebraicOp
+  readonly operands: HostOperands
+  readonly prefix: string
+  readonly separator: string
+  readonly suffix: string
+  readonly delivery: CitedEvalDelivery
+  readonly separatorTwin: CitedTwin
+  readonly malformedTwin: CitedTwin
+}
+export type CitedActorBoundary =
+  | { readonly actor: 'anon' | 'low' | 'undeclared' }
+  | {
+      readonly actor: 'privileged'
+      readonly lowerReplay:
+        | { readonly kind: 'observed'; readonly privilege: 'low' | 'anon'; readonly arm: ArmId }
+        | { readonly kind: 'not_replayed' }
+    }
+/** One host-sealed expression-evaluation round. */
+export interface AlgebraicEvalRound {
+  /** Every sealed arm the round cites, each exchange id once. */
+  readonly ledger: readonly EvalArm[]
+  /** The claim's probe: one challenge's evaluated arm. */
+  readonly probe: ArmId
+  /** The decoded leaf path every control, challenge and twin fills. */
+  readonly slot: string
+  readonly control: { readonly literal: string; readonly delivery: CitedEvalDelivery }
+  readonly challenges: readonly CitedAlgebraicChallenge[]
+  readonly actorBoundary: CitedActorBoundary
+}
+
+type Fail = Extract<AlgebraicEvalEffectResult, { readonly ok: false }>
+type Code = Fail['rejectCode']
+const fail = (rejectCode: Code, reason: string, nextMove: Fail['unsat']['nextMove']): Fail =>
+  Object.freeze({
+    ok: false,
+    rejectCode,
+    unsat: Object.freeze({
+      ok: false,
+      kind: 'primitive',
+      primitive: 'algebraic_eval',
+      reason,
+      nextMove,
+    }),
+  })
+const spec = (reason: string): Fail => fail('causal_spec_malformed', reason, 'cite_projected_arms')
+
+const isDigit = (c: number): boolean => c >= 0x30 && c <= 0x39
+const canonicalNs = (raw: string): bigint | null => {
+  if (raw.length === 0 || (raw.length > 1 && raw[0] === '0')) return null
+  for (let i = 0; i < raw.length; i++) if (!isDigit(raw.charCodeAt(i))) return null
+  return BigInt(raw)
+}
+
+/** One epoch, canonical `start < end`, and no reading twice across the whole ledger. */
+function clockFault(ledger: readonly EvalArm[]): string | null {
+  const epoch: OrderEpochId | undefined = ledger[0]?.span.orderEpochId
+  const seen = new Set<bigint>()
+  for (const a of ledger) {
+    if (a.span.orderEpochId !== epoch) return 'span_epoch_mixed'
+    const [s, e] = [canonicalNs(a.span.startNs), canonicalNs(a.span.endNs)]
+    if (s === null || e === null || s >= e || seen.has(s) || seen.has(e)) return 'span_not_monotonic'
+    seen.add(s)
+    seen.add(e)
+  }
+  return null
+}
+
+/** The answer the effect computes for a host-minted challenge (`null`: the effect rejects the shape itself). */
+function answerOf(ch: AlgebraicChallenge): string | null {
+  const o = ch.operands
+  if (o.kind !== 'host_minted') return null
+  const op: AlgebraicOp = ch.op
+  switch (op) {
+    case 'mul':
+    case 'add': {
+      if (canonicalNs(o.left) === null || canonicalNs(o.right) === null) return null
+      const [l, r] = [BigInt(o.left), BigInt(o.right)]
+      return String(op === 'mul' ? l * r : l + r)
+    }
+    case 'split_concat':
+      return o.left + o.right
+    case 'reverse_concat':
+      return [...(o.left + o.right)].reverse().join('')
+    default:
+      return null
+  }
+}
+
+const deliveryIds = (d: CitedEvalDelivery): ArmId[] =>
+  d.kind === 'stored' ? [d.store, d.render] : [d.arm]
+const twinIds = (t: CitedTwin): ArmId[] => (t.kind === 'observed' ? deliveryIds(t.delivery) : [])
+
+/** Every exchange id the round cites (the probe, control, challenges, both twins and the lower-tier replay). */
+function citedIds(round: AlgebraicEvalRound): ArmId[] {
+  const b = round.actorBoundary
+  return [
+    round.probe,
+    ...deliveryIds(round.control.delivery),
+    ...round.challenges.flatMap(c => [
+      ...deliveryIds(c.delivery),
+      ...twinIds(c.separatorTwin),
+      ...twinIds(c.malformedTwin),
+    ]),
+    ...(b.actor === 'privileged' && b.lowerReplay.kind === 'observed' ? [b.lowerReplay.arm] : []),
+  ]
+}
+
+function actorOf(b: CitedActorBoundary, arm: (id: ArmId) => EvalArm): EvalActorBoundary {
+  if (b.actor !== 'privileged') return { actor: b.actor }
+  const r = b.lowerReplay
+  return r.kind === 'observed'
+    ? { actor: 'privileged', lowerReplay: { kind: 'observed', privilege: r.privilege, arm: arm(r.arm) } }
+    : { actor: 'privileged', lowerReplay: { kind: 'not_replayed' } }
+}
+
+/** Settles one sealed `algebraic_eval` round (module doc); pure: the same round always yields the same result. */
+export function settleAlgebraicEvalRound(round: AlgebraicEvalRound): AlgebraicEvalEffectResult {
+  const byId = new Map<string, EvalArm>()
+  for (const a of round.ledger) {
+    if (byId.has(a.exchangeId)) return spec(`ledger_duplicate:${a.exchangeId}`)
+    byId.set(a.exchangeId, a)
+  }
+  const uncited = citedIds(round).find(id => !byId.has(id))
+  if (uncited !== undefined) return spec(`arm_uncited:${uncited}`)
+  const clock = clockFault(round.ledger)
+  if (clock !== null) return spec(clock)
+  const arm = (id: ArmId): EvalArm => byId.get(id)!
+  const delivery = (d: CitedEvalDelivery): EvalDelivery =>
+    d.kind === 'stored'
+      ? { kind: 'stored', store: arm(d.store), render: arm(d.render) }
+      : { kind: 'same_exchange', arm: arm(d.arm) }
+  const twin = (t: CitedTwin): TwinDelivery =>
+    t.kind === 'observed' ? { kind: 'observed', delivery: delivery(t.delivery) } : t
+  const challenges = round.challenges.map(
+    (c): AlgebraicChallenge => ({
+      op: c.op,
+      operands: c.operands,
+      prefix: c.prefix,
+      separator: c.separator,
+      suffix: c.suffix,
+      delivery: delivery(c.delivery),
+      separatorTwin: twin(c.separatorTwin),
+      malformedTwin: twin(c.malformedTwin),
+    }),
+  )
+  const input: AlgebraicEvalEffectInput = {
+    slot: round.slot,
+    control: { literal: round.control.literal, delivery: delivery(round.control.delivery) },
+    challenges,
+    actorBoundary: actorOf(round.actorBoundary, arm),
+    sink: { kind: 'http_response' },
+  }
+  const verdict = evaluateAlgebraicEvalEffect(round.probe, input)
+  if (!verdict.ok) return verdict
+  // The effect confirmed: every challenge is host-minted and solved in its own observed response.
+  for (const c of challenges) {
+    const o = c.operands
+    const answer = answerOf(c)
+    if (o.kind !== 'host_minted' || answer === null) return spec('operands_not_host_minted')
+    const seen = c.delivery.kind === 'stored' ? c.delivery.render : c.delivery.arm
+    const expr = c.prefix + o.left + c.separator + o.right + c.suffix
+    if (
+      seen.response.kind !== 'whole' ||
+      rawExpressionEchoExplainsOutput(seen.response.text, expr, answer)
+    )
+      return fail('causal_effect_unwitnessed', 'raw_expression_echoed', 'redraw_host_entropy')
+  }
+  return verdict
+}

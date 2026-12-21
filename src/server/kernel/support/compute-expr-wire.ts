@@ -452,3 +452,30 @@ export function operandOutsideExpr<E extends OutcomeExchange>(
   const factors = cs.flatMap(c => c.factors)
   return twins.find(([a, b]) => spans || !armsAgree(a, b, masks, factors))?.[1].exchange
 }
+
+const ECHO_GAP_RE = /[<>\n\r"{}[\]]/
+function echoExplainsOutputIn(v: string, expr: string, out: string): boolean {
+  const ech: number[] = []
+  for (let i = v.indexOf(expr); i >= 0; i = v.indexOf(expr, i + 1))
+    if (ech.push(i) > 4096) return true
+  const far = (lo: number, hi: number): boolean => hi - lo > 64 && ECHO_GAP_RE.test(v.slice(lo, hi))
+  for (
+    let o = v.indexOf(out), k = 0, n = 0;
+    ech.length && o >= 0 && n < 32;
+    o = v.indexOf(out, o + 1)
+  ) {
+    const end = o + out.length
+    if (isDigitCode(v.charCodeAt(o - 1)) || isDigitCode(v.charCodeAt(end))) continue
+    n += 1
+    while (k < ech.length && ech[k]! < end) k += 1
+    if ((!k || far(ech[k - 1]! + expr.length, o)) && (k === ech.length || far(end, ech[k]!)))
+      return false
+  }
+  return ech.length > 0
+}
+
+/** Shared echo veto (compute_expr, R4-C-2): true if a raw/decoded `body` view echoes `expr` and no digit-bounded
+ * `out` is > 64 chars and a markup/JSON boundary away from every echo. Echo-free => false. */
+export function rawExpressionEchoExplainsOutput(body: string, expr: string, out: string): boolean {
+  return !expr || !out || echoViews(body).some(v => echoExplainsOutputIn(v, expr, out))
+}
