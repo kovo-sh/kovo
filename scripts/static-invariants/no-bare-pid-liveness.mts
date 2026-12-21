@@ -13,7 +13,9 @@
  *   - a probe is `process.kill(<x>, 0)` or `ownerAlive(<x>, null | undefined)` / `ownerAlive(<x>)` (no identity: it
  *     judges the PID alone, QA bug-hunt c5f18ef02). A probe wrapper is a function that probes one of its parameters,
  *     directly or through another probe wrapper, while judging nothing else (no other parameter of its own reaches its
- *     body: `ownerAlive(pid, id)` judges `id` too, so it is no bare wrapper). Wrappers are followed across files: an
+ *     body). A two-parameter identity wrapper hands its identity parameter to the identity slot
+ *     (`(pid, owner) => ownerAlive(pid, parseBootIdentity(owner))`): a probe whenever a caller leaves that slot absent
+ *     or nullish (`isAlive(owner.pid)`), clean once it passes the record's identity. Wrappers are followed across files: an
  *     exported wrapper (`export function`, `export const`, `export { a as b }`, `export { a } from`) is a wrapper in
  *     every importer (named, renamed or namespace import), to a fixed point;
  *   - an injected probe is a parameter (positional, or a destructured option) whose value is a probe: its default
@@ -179,37 +181,56 @@ function namedSig(callee: ts.Expression, local: Named<ProbeSig>, imported: Impor
   return undefined
 }
 
-/** Index of the parameter `fn` probes bare (directly, or through a wrapper while judging nothing else), or -1. */
-function probedParamIndex(
+/**
+ * The probe `fn` is over its own parameters, or null: it probes parameter `slot` bare (directly, or through a wrapper
+ * while judging nothing else), or hands parameter `slot` to a probe whose identity is built from parameter `identity`
+ * alone (`(pid, owner) => ownerAlive(pid, parseBootIdentity(owner))`: bare whenever a caller omits `owner`).
+ */
+function probedParam(
   fn: FunctionLike,
   wrappers: Named<ProbeSig>,
   imported: Imported<ProbeSig>,
-): number {
+): ProbeSig | null {
   const names = fn.parameters.map(p => (ts.isIdentifier(p.name) ? p.name.text : null))
   const used = new Set<string>()
   let direct = -1
-  let derived = -1
+  let derived = null as ProbeSig | null
   const paramAt = (e: ts.Expression | undefined): number => {
     const t = e === undefined ? undefined : unwrapExpression(e)
     return t !== undefined && ts.isIdentifier(t) ? names.indexOf(t.text) : -1
+  }
+  /** The one own parameter an identity expression is built from (`parseBootIdentity(owner)`), or -1. */
+  const identityParam = (e: ts.Expression): number => {
+    const refs = new Set<number>()
+    const scan = (n: ts.Node): void => {
+      if (ts.isIdentifier(n) && names.includes(n.text)) refs.add(names.indexOf(n.text))
+      ts.forEachChild(n, scan)
+    }
+    scan(e)
+    return refs.size === 1 ? [...refs][0]! : -1
   }
   const visit = (n: ts.Node): void => {
     if (ts.isIdentifier(n) && names.includes(n.text)) used.add(n.text)
     if (ts.isCallExpression(n)) {
       if (isBareKillProbe(n)) direct = direct >= 0 ? direct : paramAt(n.arguments[0])
       const sig = namedSig(n.expression, wrappers, imported)
-      if (
-        sig !== undefined &&
-        derived < 0 &&
-        (sig.identity === null || isNullish(n.arguments[sig.identity]))
-      )
-        derived = paramAt(n.arguments[sig.slot])
+      const slot = sig === undefined ? -1 : paramAt(n.arguments[sig.slot])
+      const idArg =
+        sig === undefined || sig.identity === null ? undefined : n.arguments[sig.identity]
+      if (sig !== undefined && derived === null && slot >= 0)
+        if (sig.identity === null || isNullish(idArg)) derived = { slot, identity: null }
+        else {
+          const identity = identityParam(idArg!)
+          if (identity >= 0 && identity !== slot) derived = { slot, identity }
+        }
     }
     ts.forEachChild(n, visit)
   }
   if (fn.body) visit(fn.body)
-  if (direct >= 0) return direct
-  return derived >= 0 && used.size === 1 ? derived : -1
+  if (direct >= 0) return { slot: direct, identity: null }
+  if (derived === null) return null
+  const judged = [derived.slot, derived.identity].flatMap(i => (i === null ? [] : [names[i]]))
+  return [...used].every(u => judged.includes(u)) ? derived : null
 }
 
 /** Wrapper functions and aliases of `sf` (to a same-file fixed point) and the names it exports them under. */
@@ -246,9 +267,9 @@ function fileWrappers(
       if (SPAWNED_CHILD_PROBES.has(c.name) && !exportedLocals.has(c.name)) continue
       const sig =
         c.fn !== null
-          ? { slot: probedParamIndex(c.fn, local, imported), identity: null }
+          ? probedParam(c.fn, local, imported)
           : (local.get(c.alias!) ?? imported.named.get(c.alias!))
-      if (sig !== undefined && sig.slot >= 0) {
+      if (sig !== undefined && sig !== null) {
         local.set(c.name, sig)
         grew = true
       }
@@ -334,10 +355,7 @@ function probeOf(
   const n = unwrapExpression(e)
   if (seen.has(n)) return null
   seen.add(n)
-  if (isFunctionLiteral(n)) {
-    const slot = probedParamIndex(n, v.local, v.imported)
-    return slot >= 0 ? { slot, identity: null } : null
-  }
+  if (isFunctionLiteral(n)) return probedParam(n, v.local, v.imported)
   if (ts.isConditionalExpression(n))
     return probeOf(n.whenTrue, v, seen) ?? probeOf(n.whenFalse, v, seen)
   if (ts.isBinaryExpression(n)) {
@@ -635,6 +653,14 @@ export function readHolder(file, { isAlive = ownerAlive } = {}) {
 }
 export const holderAlive = file => readHolder(file, { isAlive: ownerAlive })
 `,
+      'scripts/lib/queue-owner.mts': `import { readFileSync } from 'node:fs'
+import { ownerAlive, parseBootIdentity } from './boot-safe-lock.mts'
+const ownerLive = (pid, owner) => ownerAlive(pid, parseBootIdentity(owner))
+export function holdsToken(file, nonce, { isAlive = ownerLive } = {}) {
+  const owner = JSON.parse(readFileSync(file, 'utf8'))
+  return owner.nonce === nonce && isAlive(owner.pid, owner.owner) && ownerLive(owner.pid, owner)
+}
+`,
     },
     violating: {
       'scripts/lib/run-meta.mts': `import { readFileSync, renameSync, writeFileSync } from 'node:fs'
@@ -721,6 +747,19 @@ export function readClaim(file, isAlive = pidLive) {
       'scripts/lib/injected-option.mts': `import { ownerAlive } from './boot-safe-lock.mts'
 import { readHolder } from './pid-holder.mts'
 export const holderLive = file => readHolder(file, { isAlive: pid => ownerAlive(pid, undefined) })
+`,
+      'scripts/lib/identity-wrapper.mts': `import { readFileSync } from 'node:fs'
+import { ownerAlive, parseBootIdentity } from './boot-safe-lock.mts'
+const ownerLive = (pid, owner) => ownerAlive(pid, parseBootIdentity(owner))
+export function holdsToken(file, nonce, { isAlive = ownerLive } = {}) {
+  const owner = JSON.parse(readFileSync(file, 'utf8'))
+  return owner.nonce === nonce && isAlive(owner.pid)
+}
+`,
+      'scripts/lib/identity-wrapper-null.mts': `import { readFileSync } from 'node:fs'
+import { ownerAlive, parseBootIdentity } from './boot-safe-lock.mts'
+const ownerLive = (pid, owner) => ownerAlive(pid, parseBootIdentity(owner))
+export const holderLive = file => ownerLive(JSON.parse(readFileSync(file, 'utf8')).pid, null)
 `,
       'scripts/lib/legacy-injected.mts': `import { legacyPidOnlyAlive } from './boot-safe-lock.mts'
 import { readHolder } from './pid-holder.mts'

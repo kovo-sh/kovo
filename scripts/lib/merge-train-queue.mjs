@@ -229,7 +229,8 @@ export function acquireQueueLock(lockPath, waitSeconds = 0) {
   try {
     writeFileSync(
       `${lockPath}.owner`,
-      `pid=${process.pid}\nsince=${new Date().toISOString()}\nnonce=${lease.nonce}\n`,
+      `pid=${process.pid}\nsince=${new Date().toISOString()}\nnonce=${lease.nonce}\n` +
+        `owner=${JSON.stringify(bootIdentity(process.pid))}\n`,
     )
   } catch (err) {
     log(`notice — could not write lock owner file: ${err.message}`)

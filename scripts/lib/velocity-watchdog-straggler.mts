@@ -18,7 +18,7 @@
 import { spawnSync } from 'node:child_process'
 import { lstatSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { sameOwner } from './boot-safe-lock.mts'
+import { type BootIdentity, sameOwner } from './boot-safe-lock.mts'
 import { readDagRunMeta } from './kovo-dispatch-dag-inbox.mts'
 import { branchCandidates } from './kovo-dispatch-lease-queue.mts'
 
@@ -153,7 +153,8 @@ export interface StragglerScanOptions {
   dagRunsDir: string
   registryRows: readonly StragglerRegistryRow[]
   nowMs: number
-  isAlive: (pid: number) => boolean
+  /** The owner probe, judged with the run's recorded boot identity (null = pre-boot-id meta: the PID probe). */
+  isAlive: (pid: number, owner: BootIdentity | null) => boolean
   stragglerThresholdMs: number
   /** HEAD committer time (ms) of a worker worktree; null when the worktree is gone. */
   commitProbe?: (worktree: string) => number | null
@@ -217,7 +218,8 @@ export function scanCriticalPathStragglers(o: StragglerScanOptions): CriticalPat
       throw new Error(`dag run ${name}: ${read.why}`)
     }
     const { meta } = read
-    if (meta.closed || !o.isAlive(meta.pid) || !sameOwner(meta.pid, meta.owner)) continue // boot-safe
+    if (meta.closed || !o.isAlive(meta.pid, meta.owner) || !sameOwner(meta.pid, meta.owner))
+      continue // boot-safe
     const nodes = meta.nodes.map(n => {
       const row = n.status === RUNNING && n.stream ? rowByStream.get(n.stream) : undefined
       if (!row) return n

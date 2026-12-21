@@ -31,7 +31,12 @@ import {
 import { hostname } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { bootIdentity, ownerAlive, parseBootIdentity } from './boot-safe-lock.mts'
+import {
+  bootIdentity,
+  ownerAlive,
+  parseBootIdentity,
+  parseBootIdentityText,
+} from './boot-safe-lock.mts'
 import { readFileTextOrNull } from './file-lock.mts'
 
 export const MERGE_LOCK_NAME = 'kovo-dispatch-merge.lock'
@@ -264,7 +269,10 @@ export function queueLockTokenEnv(lease) {
   return { [QUEUE_LOCK_TOKEN_ENV]: JSON.stringify({ lockPath, pid, nonce }) }
 }
 
-/** `<lockPath>.owner` (`pid=` / `nonce=` lines), or null when absent / without a pid. */
+/**
+ * `<lockPath>.owner` (`pid=` / `nonce=` / boot-safe `owner=` lines), or null when absent / without a pid. `owner` is
+ * null for a record written before boot identities (judged by the PID probe, the nonce and the flock probe).
+ */
 function readQueueOwner(lockPath) {
   const text = readFileTextOrNull(`${lockPath}.owner`)
   if (text === null) return null
@@ -274,7 +282,8 @@ function readQueueOwner(lockPath) {
       .find(l => l.startsWith(`${name}=`))
       ?.slice(name.length + 1)
   const pid = Number(field('pid'))
-  return Number.isSafeInteger(pid) && pid > 0 ? { pid, nonce: field('nonce') ?? '' } : null
+  if (!Number.isSafeInteger(pid) || pid <= 0) return null
+  return { pid, nonce: field('nonce') ?? '', owner: parseBootIdentityText(field('owner')) }
 }
 
 /**
@@ -288,7 +297,8 @@ export function holdsQueueLockToken(lockPath, encoded, { isAlive = ownerLive } =
   if (typeof token?.nonce !== 'string' || !token.nonce) return false
   if (token.lockPath !== realpathOrNull(lockPath)) return false
   const owner = readQueueOwner(lockPath)
-  if (owner?.pid !== token.pid || owner.nonce !== token.nonce || !isAlive(owner.pid)) return false
+  if (owner?.pid !== token.pid || owner.nonce !== token.nonce || !isAlive(owner.pid, owner.owner))
+    return false
   return withFlock(lockPath, () => {}, { wait: false }).busy
 }
 
