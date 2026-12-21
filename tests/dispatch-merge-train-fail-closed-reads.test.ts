@@ -14,7 +14,10 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { RESULT_LOG_UNREADABLE, readWorkerResult as readResult } from '../scripts/lib/worker-result-relay.mts'
+import {
+  RESULT_LOG_UNREADABLE,
+  readWorkerResult as readResult,
+} from '../scripts/lib/worker-result-relay.mts'
 import { parseAppendArgs } from '../scripts/lib/kovo-dispatch-dag-append-args.mts'
 import {
   WATCHDOG_READ_FAULT,
@@ -32,7 +35,8 @@ function scratch(t: { after: (fn: () => void) => void }, prefix: string): string
   return dir
 }
 
-const readWorkerResult = (res: Parameters<typeof readResult>[0]) => readResult(res, log => (log.startsWith('R:') ? log.slice(2).trim() : null))
+const readWorkerResult = (res: Parameters<typeof readResult>[0]) =>
+  readResult(res, log => (log.startsWith('R:') ? log.slice(2).trim() : null))
 
 test('1. RESULT relay: an unreadable worker log is an infra fault; a readable one relays its result', t => {
   const dir = scratch(t, 'kovo-result-relay-')
