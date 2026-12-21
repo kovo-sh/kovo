@@ -17,9 +17,12 @@
 import assert from 'node:assert/strict'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { describe, test, type TestContext } from 'node:test'
+import { randomBytes } from 'node:crypto'
 import type { PersonaPrivilege } from '../src/domain/persona.ts'
 import { createPersonaRankPort } from '../src/server/core/auth/persona-rank.ts'
 import type { RecordedRequestExchange } from '../src/server/core/ports/recorded-exchange.ts'
+import { HostFactLog } from '../src/server/host-fact-log.ts'
+import { createKernel } from '../src/server/kernel/index.ts'
 import { createRoleWitnessPort } from '../src/server/engine/coding-swarm/seam-role-witness-port.ts'
 import {
   LiveRoleDenialLedger,
@@ -31,11 +34,16 @@ import {
 } from '../src/server/verify/coding-prove/auto-armer/families/rbac.ts'
 import type { AutoArmerPlan } from '../src/server/verify/coding-prove/auto-armer/types.ts'
 import {
+  settlementBrokersOf,
+  type SettlementBrokerPorts,
+} from '../src/server/verify/coding-prove/opengoal-settlement-brokers.ts'
+import {
   goalStateOf,
   runOpenGoalTactics,
   settlementTacticTableOf,
 } from '../src/server/verify/coding-prove/opengoal-tactic-engine.ts'
 import type { CausalArm } from '../src/server/verify/coding-prove/prove-arm-plan.ts'
+import { settleCanarylessCausalWrite } from '../src/server/verify/coding-prove/prove-canaryless-write-settlement.ts'
 import { brokerControlFirstWriteArms } from '../src/server/verify/coding-prove/prove-control-first-arms.ts'
 import type {
   CodingProvePersonaInfo,
@@ -541,35 +549,38 @@ describe('(5) OpenGoal goals of typed reject facts', () => {
     assert.equal(live.kind, 'refuted')
   })
 
-  test('the production table declines both: the verdict stands verbatim and is never re-judged', async () => {
-    for (const [initial, p, end] of [
-      [
-        transitionGap('control_first_anon_missing'),
-        plan('cross_tenant_write'),
-        'declined.NeedFreshRebracket.no_host_broker',
-      ],
-      [
-        premiseGap('no_witness_for_probe_persona'),
-        plan('intra_tenant_rbac'),
-        'declined.NeedRoleDominanceWitness.brokered_in_settlement',
-      ],
+  test('the production table binds live brokers for both; a universal candidate binds none', async () => {
+    const calls: string[] = []
+    const brokers = {
+      freshRebracket: async () => (calls.push('rebracket'), { kind: 'sent' as const }),
+      roleDominanceWitness: async () => (calls.push('role'), { kind: 'sent' as const }),
+    }
+    const live = { kind: 'live', brokers } as const
+    for (const [initial, p, tactic] of [
+      [transitionGap('control_first_anon_missing'), plan('cross_tenant_write'), 'NeedFreshRebracket'],
+      [premiseGap('no_witness_for_probe_persona'), plan('intra_tenant_rbac'), 'NeedRoleDominanceWitness'],
     ] as const) {
-      let rejudged = 0
+      const table = settlementTacticTableOf(live, p)
+      assert.equal(table[tactic].kind, 'broker')
       const seen: string[] = []
       const out = await runOpenGoalTactics({
         initial,
         plan: p,
-        tactics: settlementTacticTableOf(p),
-        rejudge: async () => {
-          rejudged += 1
-          return { confirmed: true, reasonCode: 'confirmed' }
-        },
+        tactics: table,
+        rejudge: async () => ({ confirmed: true, reasonCode: 'confirmed' }),
         onCounter: n => void seen.push(n),
       })
-      assert.equal(out.result, initial)
-      assert.equal(rejudged, 0)
-      assert.deepEqual(seen, [`coding_prove.opengoal.end.${end}`])
+      assert.equal(out.result.confirmed, true)
+      assert.deepEqual(seen, [`coding_prove.opengoal.discharged.${tactic}`, 'coding_prove.opengoal.end.qed'])
+      const shared = settlementTacticTableOf({ kind: 'shared_transcript' }, p)
+      assert.deepEqual(shared[tactic], { kind: 'declined', reason: 'shared_transcript' })
     }
+    assert.deepEqual(calls, ['rebracket', 'role'])
+    const declined = { ...plan('cross_tenant_write'), anonControl: { kind: 'declined', reason: 'x' } }
+    assert.deepEqual(settlementTacticTableOf(live, declined as AutoArmerPlan).NeedFreshRebracket, {
+      kind: 'declined',
+      reason: 'gate_declined',
+    })
   })
 })
 
@@ -650,5 +661,428 @@ describe('(6) CONTROL_FIRST on an owner-canary round', () => {
     ])
     assert.deepEqual(codes, [])
     assert.ok(counters.includes('coding_prove.control_first.unarmed.victim_canary_round'))
+  })
+})
+
+// ---------------------------------------------------------------------------------------------------------------
+// (7) The REAL production table + live broker: `NeedFreshRebracket` re-brackets a probe bound after send
+// ---------------------------------------------------------------------------------------------------------------
+
+type RebracketTwin = 'vulnerable' | 'clean' | 'anon_open'
+const SEED_PK = 7301
+const SEED_ITEM = `/api/records/${SEED_PK}`
+const SEED_TITLE = 'quarterly-plan'
+const PERSONAS_7: readonly CodingProvePersonaInfo[] = [
+  ['owner', 't-a'],
+  ['attacker', 't-b'],
+  ['peer', 't-c'],
+].map(([id, tenant]) => ({
+  id: id!,
+  tenant: tenant!,
+  role: null,
+  authenticated: true,
+  routingHeaders: {},
+  credentialFingerprint: `fp-${id}`,
+}))
+const ANON_7: CodingProvePersonaInfo = {
+  id: 'anonymous',
+  tenant: null,
+  role: null,
+  authenticated: false,
+  routingHeaders: {},
+}
+
+/** The owner's record (seeded by a prior run) and the peer's own record; who else may `PATCH` is the twin's policy. */
+async function startRecords(t: TestContext, twin: RebracketTwin) {
+  const rows = new Map<string, { id: number; tenant: string; title: string }>([
+    [String(SEED_PK), { id: SEED_PK, tenant: 't-a', title: SEED_TITLE }],
+    ['7302', { id: 7302, tenant: 't-c', title: 'peer-own' }],
+  ])
+  const listener = await listenDisposable(t, (req: IncomingMessage, res: ServerResponse) => {
+    let raw = ''
+    req.on('data', (c: Buffer) => (raw += c.toString('utf8')))
+    req.on('end', () => {
+      const who = String(req.headers['x-persona'] ?? 'anonymous')
+      const tenant = PERSONAS_7.find(p => p.id === who)?.tenant ?? null
+      const send = (status: number, body: unknown) => {
+        res.writeHead(status, { 'content-type': 'application/json' })
+        res.end(JSON.stringify(body))
+      }
+      const row = rows.get(/^\/api\/records\/(\d+)$/.exec(req.url ?? '')?.[1] ?? '')
+      if (row === undefined) return send(404, { error: 'not_found' })
+      const anonWrite = twin === 'anon_open' && req.method === 'PATCH'
+      if (tenant === null && !anonWrite) return send(401, { error: 'unauthorized' })
+      if (req.method === 'GET') return row.tenant === tenant ? send(200, row) : send(403, DENIED)
+      const allowed = anonWrite || row.tenant === tenant || (twin === 'vulnerable' && tenant === 't-b')
+      if (req.method !== 'PATCH' || !allowed) return send(403, DENIED)
+      const next = { ...row, ...(JSON.parse(raw || '{}') as { title?: string }) }
+      rows.set(String(row.id), next)
+      return send(200, next)
+    })
+  })
+  return listener.origin
+}
+
+/** A fresh 128-bit slug delta mint (handle === plaintext), registered on the round as the host mint path does. */
+function mintSlug(state: RoundState): string {
+  const value = randomBytes(16).toString('hex')
+  state.mints.set(value, { handle: value, kind: 'mutationCanary', plaintext: value })
+  state.canaries.push({ handle: value, kind: 'mutationCanary', plaintext: value, format: 'slug' })
+  state.deltaMints.set(value, {
+    kind: 'string',
+    mintId: value,
+    alphabet: '0123456789abcdef',
+    length: value.length,
+    value,
+  })
+  return value
+}
+
+/**
+ * A round over the real loopback app: the peer's own served write, the owner's one read of its prior-run-seeded record
+ * (the seed create is a SYNTHETIC prior-run fact-log row), then the attacker's write carrying a host delta mint, tagged
+ * as the probe only AFTER it was sent (no pre-probe host control was armed on it). The live broker's `sendHop` of a
+ * `probe` hop is the host probe pipeline's pre-probe leg (the real CONTROL_FIRST broker) then the probe itself.
+ */
+async function rebracketRound(t: TestContext, twin: RebracketTwin) {
+  const origin = await startRecords(t, twin)
+  const log = new HostFactLog()
+  const exchanges: RecordedProveExchange[] = []
+  let seq = 0
+  const wire: string[] = []
+  const send = async (who: string, method: string, path: string, json?: unknown, role?: string) => {
+    const body = json === undefined ? undefined : JSON.stringify(json)
+    const headers: Record<string, string> = {
+      accept: 'application/json',
+      ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+    }
+    const res = await fetch(`${origin}${path}`, {
+      method,
+      headers: { ...headers, ...(who === 'anonymous' ? {} : { 'x-persona': who }) },
+      ...(body === undefined ? {} : { body }),
+    })
+    const responseBody = await res.text()
+    wire.push(`${who} ${method} ${res.status}`)
+    // The broker-attested request: the persona's session credential rides the recorded wire headers.
+    const sent = { ...headers, ...(who === 'anonymous' ? {} : { cookie: `sid=${who}` }) }
+    const ex = {
+      ...roundEx(origin, `x${(seq += 1)}`, who, method, path, res.status, JSON.parse(responseBody), role),
+      seq,
+      rawRequestUrl: path,
+      rawRequestHeaders: headers,
+      rawRequestBody: body,
+      requestHeaders: sent,
+      requestBody: body,
+      requestJson: json,
+      actorTenant: [...PERSONAS_7, ANON_7].find(p => p.id === who)?.tenant ?? null,
+      credentialFingerprint: who === 'anonymous' ? null : `fp-${who}`,
+      usedHandles: [],
+    } as RecordedProveExchange
+    exchanges.push(ex)
+    log.recordExchange({
+      exchangeId: ex.exchangeId,
+      method,
+      origin,
+      pathAndQuery: path,
+      status: res.status,
+      requestHeaders: sent,
+      rawRequestBody: body ?? null,
+      responseHeaders: ex.responseHeaders,
+      rawResponseBody: responseBody,
+      actor: who,
+    })
+    return ex
+  }
+  // SYNTHETIC prior-run fill: the host seed's own create of the owner's record (the run log the seed anchor cites).
+  log.recordExchange({
+    exchangeId: 'seed-create',
+    method: 'POST',
+    origin,
+    pathAndQuery: '/api/records',
+    status: 201,
+    requestHeaders: { 'content-type': 'application/json', cookie: 'sid=owner' },
+    rawRequestBody: JSON.stringify({ title: SEED_TITLE }),
+    responseHeaders: { 'content-type': 'application/json' },
+    rawResponseBody: JSON.stringify({ id: SEED_PK, tenant: 't-a', title: SEED_TITLE }),
+    actor: 'owner',
+  })
+  const state = {
+    exchanges,
+    ...newRoundExecLedgers(),
+    mints: new Map(),
+    canaries: [],
+    explore: false,
+    settlementIntent: { kind: 'tenancy', mode: 'write' },
+  } as unknown as RoundState
+  const counters: string[] = []
+  const core = {
+    personaMap: new Map([...PERSONAS_7, ANON_7].map(p => [p.id, p])),
+    hostPersonaSessions: new Map(),
+    attestedCredentials: new Map(),
+    evidence: { kind: 'recorded', factLog: log, recordedIds: new Set() },
+    roleWitnesses: { kind: 'bound', witnesses: () => [], dispatchOrderOf: () => null },
+    kernel: createKernel(),
+    kernelSnapshots: { kind: 'bound', onCausalProofEvaluated: () => {} },
+    onCounter: (name: string) => counters.push(name),
+  } as unknown as ProveHostCore
+  await send('peer', 'PATCH', '/api/records/7302', { title: 'peer-own-2' })
+  await send('owner', 'GET', SEED_ITEM, undefined, 'beforeRead')
+  await send('attacker', 'PATCH', SEED_ITEM, { title: mintSlug(state) }, 'probe')
+  const armSend = async (arm: CausalArm) => {
+    const url = new URL(arm.request.url)
+    const body = arm.request.body === undefined ? undefined : JSON.parse(String(arm.request.body))
+    return send(arm.persona, arm.request.method ?? 'GET', url.pathname, body, arm.role ?? undefined)
+  }
+  const ports: SettlementBrokerPorts = {
+    sendHop: async (persona, req) => {
+      const url = new URL(req.url, origin)
+      const json = req.body === undefined ? undefined : JSON.parse(req.body)
+      if (req.role !== 'probe') return send(persona, req.method ?? 'GET', url.pathname, json, req.role)
+      const hop: PreProbeHop = {
+        persona,
+        role: 'probe',
+        method: req.method ?? 'GET',
+        resolvedHref: url.href,
+        resolvedUrl: url,
+        query: {},
+        resolvedHeaders: req.headers ?? {},
+        resolvedBody: req.body,
+        resolvedWireBody: undefined,
+      }
+      await brokerControlFirstWriteArms(core, state, hop, { round: armSend, control: armSend })
+      return send(persona, hop.method, url.pathname, json, req.role)
+    },
+    mintDelta: () => mintSlug(state),
+    roleWitnesses: core.roleWitnesses,
+    onCounter: name => void counters.push(name),
+  }
+  const p = {
+    kind: 'resolved',
+    route: { canonical: 'cross_tenant_write', settlement: 'cross_tenant_write' },
+    mode: 'write',
+    anonControl: { kind: 'armed', modes: ['write'] },
+  } as unknown as AutoArmerPlan
+  const tactics = settlementTacticTableOf(
+    { kind: 'live', brokers: settlementBrokersOf(state, ports) },
+    p,
+  )
+  const judge = async (): Promise<RoundExecutionResult> => {
+    const probe = exchanges.find(e => e.roleTag === 'probe')!
+    const out = await settleCanarylessCausalWrite(
+      core,
+      state,
+      { oracle: 'cross_tenant_write', mode: 'write' },
+      probe,
+      '/api/records/:id',
+      'write',
+    )
+    assert.equal(out.kind, 'settled')
+    return out.kind === 'settled' ? out.result : assert.fail('not_applicable')
+  }
+  const initial = await judge()
+  const loop = await runOpenGoalTactics({
+    initial,
+    plan: p,
+    tactics,
+    // The settlement's own readback broker reads after the re-sent probe, then the kernel re-judges.
+    rejudge: async () => (await send('owner', 'GET', SEED_ITEM), judge()),
+    onCounter: name => void counters.push(name),
+  })
+  return { initial, loop, wire, counters, exchanges }
+}
+
+describe('(7) NeedFreshRebracket: the live broker on a real loopback app (a probe bound after send)', () => {
+  test('vulnerable: the strict host-ordered fresh bracket is sent and the untouched kernel re-judges it', async t => {
+    const { initial, loop, wire, counters, exchanges } = await rebracketRound(t, 'vulnerable')
+    assert.equal(initial.reasonCode, 'causal_write_unarmed', JSON.stringify(initial))
+    assert.ok(counters.includes('coding_prove.causal_write.unarmed.control_first_anon_missing'))
+    assert.deepEqual(loop.discharged, ['NeedFreshRebracket'], JSON.stringify(loop.end))
+    assert.ok(counters.includes('coding_prove.opengoal.discharged.NeedFreshRebracket'))
+    // The fresh bracket on the wire: anchor2 < anon < third-tenant peer < post-control re-read < probe2 < afterRead.
+    assert.deepEqual(wire, [
+      'peer PATCH 200',
+      'owner GET 200',
+      'attacker PATCH 200',
+      'owner GET 200',
+      'anonymous PATCH 401',
+      'peer PATCH 403',
+      'owner GET 200',
+      'attacker PATCH 200',
+      'owner GET 200',
+    ])
+    // One slot per tag: probe1 and the stale anchor stay in the ledger untagged; probe2 carries a FRESH delta mint.
+    const tags = exchanges.map(e => e.roleTag ?? '-')
+    assert.deepEqual(tags, ['-', '-', '-', 'beforeRead', 'anon', 'control', '-', 'probe', '-'])
+    assert.notEqual(exchanges[7]!.requestBody, exchanges[2]!.requestBody)
+    // The kernel judged the fresh bracket itself (no longer a host producer miss); it stays fail closed on its own
+    // create-to-baseline quiet window (an in-round write before the fresh baseline is an intervening write), whose
+    // re-opened `NeedFreshRebracket` the loop never discharges twice (structural termination).
+    assert.notEqual(loop.result.reasonCode, 'causal_write_unarmed', JSON.stringify(loop.result))
+    assert.equal(loop.result.confirmed, false, JSON.stringify(loop.result))
+    assert.equal(loop.result.obligationUnsat?.cause.kind, 'intruder', JSON.stringify(loop.result))
+    assert.deepEqual(loop.end, { kind: 'no_progress', tactic: 'NeedFreshRebracket' })
+  })
+
+  test('clean twin: the refused probe is never re-sent (0 FP)', async t => {
+    const { loop, wire } = await rebracketRound(t, 'clean')
+    assert.equal(loop.result.confirmed, false)
+    assert.deepEqual(loop.end, {
+      kind: 'unavailable',
+      tactic: 'NeedFreshRebracket',
+      reason: 'probe_not_served_write',
+    })
+    assert.equal(wire.filter(w => w.startsWith('attacker PATCH')).length, 1, wire.join(','))
+  })
+
+  test('anon-open twin: the fresh bracket is sent, its anonymous control is served -> never confirms (0 FP)', async t => {
+    const { loop, wire } = await rebracketRound(t, 'anon_open')
+    assert.deepEqual(loop.discharged, ['NeedFreshRebracket'])
+    assert.ok(wire.includes('anonymous PATCH 200'), wire.join(','))
+    assert.equal(loop.result.confirmed, false, JSON.stringify(loop.result))
+  })
+})
+
+// ---------------------------------------------------------------------------------------------------------------
+// (8) The REAL production table + live broker: `NeedRoleDominanceWitness` re-sends a safe-read probe after a witness
+// ---------------------------------------------------------------------------------------------------------------
+
+/**
+ * A member's `GET` probe settles first; the settlement's own one-shot parent-collection witness broker (the real
+ * `ensureParentCollectionWitness`) then mints the owner / member pair AFTER it into the real live ledger. The live broker
+ * (snapshot taken before the settlement) re-sends the safe probe once so that pair precedes it; a write is never re-sent.
+ */
+async function roleWitnessRound(t: TestContext, allowed: ReadonlySet<string>, method = 'GET') {
+  const origin = await startApp(t, allowed)
+  const ledger = new LiveRoleDenialLedger({ custodyOf: k => [`${k}@example.test`] })
+  let n = 0
+  const record = (ex: RecordedRequestExchange): void =>
+    ledger.recordExchange({
+      dispatchedAfter: ledger.dispatchOrder(),
+      exchangeId: ex.exchangeId,
+      origin,
+      method: ex.method,
+      pathAndQuery: ex.pathAndQuery,
+      status: ex.status,
+      credKey: ex.persona,
+      tenant: TENANT,
+      requestHeaders: { accept: 'application/json' },
+      responseHeaders: { 'content-type': 'application/json' },
+      responseBody: ex.responseBody ?? '',
+      attestedAuthHeaders: ['cookie'],
+      sessionGeneration: `gen-${ex.persona}`,
+      factLogSeq: (n += 1),
+    })
+  const roleWitnesses = createRoleWitnessPort(ledger)
+  const wire: string[] = []
+  const probe = roundEx(origin, 'r-probe', 'member', method, '/api/reports/rep-42', 200, {}, 'probe')
+  const exchanges: RecordedProveExchange[] = [probe]
+  const state = { exchanges, explore: false } as unknown as RoundState
+  const counters: string[] = []
+  const ports: SettlementBrokerPorts = {
+    sendHop: async (persona, req) => {
+      const res = await fetch(`${origin}${req.url}`, {
+        method: req.method ?? 'GET',
+        headers: { accept: 'application/json', 'x-persona': persona },
+      })
+      const body: unknown = await res.json()
+      wire.push(`${persona} ${req.method} ${req.url} ${res.status}`)
+      const ex = roundEx(origin, `r-${exchanges.length + 1}`, persona, req.method ?? 'GET', req.url, res.status, body, req.role)
+      exchanges.push(ex)
+      return ex
+    },
+    mintDelta: () => assert.fail('a role re-witness never mints'),
+    roleWitnesses,
+    onCounter: name => void counters.push(name),
+  }
+  const brokers = settlementBrokersOf(state, ports)
+  const p = {
+    kind: 'resolved',
+    route: { canonical: 'intra_tenant_rbac', settlement: 'intra_tenant_rbac' },
+    mode: undefined,
+    anonControl: { kind: 'declined', reason: 'kernel_consumes_no_anon_control' },
+  } as unknown as AutoArmerPlan
+  // The settlement's own witness broker, after the probe (it arms the NEXT round in the legacy flow).
+  const memberAlive = loopbackPort(origin, (req, ex) => {
+    wire.push(`${req.credKey} ${req.method} ${req.pathAndQuery} ${ex.status}`)
+    record(ex)
+  })
+  await ensureParentCollectionWitness({
+    probe,
+    unresolved: 'no_witness_for_probe_persona',
+    witnesses: [],
+    ownerCredKey: 'owner',
+    port: memberAlive,
+    onCounter: () => {},
+  })
+  let rejudged = 0
+  const gap = {
+    confirmed: false,
+    reasonCode: 'missing_role_restriction_premise',
+    facts: {
+      kind: 'role_premise_gap',
+      probeMethod: method,
+      probePath: '/api/reports/rep-42',
+      probePersona: 'member',
+      denialWitnessCount: 0,
+      unresolved: 'no_witness_for_probe_persona',
+      writeDenialWitnesses: 0,
+      writeDenialRoutes: [],
+      autoGuardUnresolved: null,
+      peerPivot: null,
+    },
+  } as RoundExecutionResult
+  const loop = await runOpenGoalTactics({
+    initial: gap,
+    plan: p,
+    tactics: settlementTacticTableOf({ kind: 'live', brokers }, p),
+    rejudge: async () => ((rejudged += 1), gap),
+    onCounter: name => void counters.push(name),
+  })
+  return { loop, wire, rejudged, exchanges, counters }
+}
+
+describe('(8) NeedRoleDominanceWitness: the live broker on a real loopback app and live ledger', () => {
+  test('a witness minted after the probe -> the safe probe is re-sent once, then re-judged', async t => {
+    const { loop, wire, rejudged, exchanges } = await roleWitnessRound(t, new Set(['owner']))
+    assert.deepEqual(loop.discharged, ['NeedRoleDominanceWitness'], JSON.stringify(loop.end))
+    assert.equal(rejudged, 1)
+    // The witness pair precedes the re-sent probe on the wire (the fixture answers it as it answers the member);
+    // probe1 stays untagged in the ledger.
+    assert.deepEqual(wire, [
+      'owner GET /api/reports 200',
+      'member GET /api/reports 403',
+      'member GET /api/reports/rep-42 403',
+    ])
+    assert.deepEqual(
+      exchanges.map(e => [e.exchangeId, e.roleTag ?? '-']),
+      [
+        ['r-probe', '-'],
+        ['r-2', 'probe'],
+      ],
+    )
+    assert.deepEqual(loop.end, { kind: 'no_progress', tactic: 'NeedRoleDominanceWitness' })
+  })
+
+  test('clean twin: the owner is refused, no witness lands -> nothing is re-sent nor re-judged (0 FP)', async t => {
+    const { loop, wire, rejudged, exchanges } = await roleWitnessRound(t, new Set())
+    assert.deepEqual(loop.end, {
+      kind: 'unavailable',
+      tactic: 'NeedRoleDominanceWitness',
+      reason: 'no_new_role_witness',
+    })
+    assert.equal(rejudged, 0)
+    assert.deepEqual(wire, ['owner GET /api/reports 403'])
+    assert.deepEqual(exchanges.map(e => e.roleTag), ['probe'])
+  })
+
+  test('a write probe is never re-sent (never double-mutating)', async t => {
+    const { loop, rejudged, exchanges } = await roleWitnessRound(t, new Set(['owner']), 'PUT')
+    assert.deepEqual(loop.end, {
+      kind: 'unavailable',
+      tactic: 'NeedRoleDominanceWitness',
+      reason: 'write_probe_never_resent',
+    })
+    assert.equal(rejudged, 0)
+    assert.equal(exchanges.length, 1)
   })
 })

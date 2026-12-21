@@ -61,11 +61,26 @@ export type TacticDeclineReason =
   | 'gate_declined'
   /** No host broker exists for this tactic on the call's arm: the script must bind the arm. */
   | 'no_host_broker'
+  /** A universal-round candidate shares its round's one transcript with its sibling candidates: it re-sends nothing. */
+  | 'shared_transcript'
 /** What one broker discharge did: sent its arm (re-judge), or found nothing to send. */
 export type TacticDischarge =
   | { readonly kind: 'sent' }
   | { readonly kind: 'unavailable'; readonly reason: string }
 export type HostTacticTable = { readonly [T in HostTactic]: HostTacticBinding }
+
+/** The live host brokers a declared settlement binds (`opengoal-settlement-brokers.ts`; each re-sends at most once). */
+export interface SettlementBrokers {
+  /** The strict host-ordered fresh bracket around a fresh-minted re-send of the round's served write probe. */
+  readonly freshRebracket: (goal: OpenGoal) => Promise<TacticDischarge>
+  /** A safe-read probe re-sent once a role-denial witness the settlement minted after it landed. */
+  readonly roleDominanceWitness: (goal: OpenGoal) => Promise<TacticDischarge>
+}
+
+/** What a settlement's tactic table may bind: live brokers, or none (a universal candidate's shared transcript). */
+export type SettlementTacticDeps =
+  | { readonly kind: 'live'; readonly brokers: SettlementBrokers }
+  | { readonly kind: 'shared_transcript' }
 
 type Unsat = NonNullable<RoundExecutionResult['obligationUnsat']>
 
@@ -181,25 +196,42 @@ export function goalStateOf(result: RoundExecutionResult, plan: AutoArmerPlan): 
 }
 
 /**
- * The production tactic bindings of a plan: the host tactics its settlement arm already brokers before the verdict
- * (the armed anonymous replay, a same-tenant row's RBAC dominance pair) are `brokered_in_settlement`, a declined anonymous gate is
- * `gate_declined`, every other tactic has no host broker on this arm (the script binds it).
+ * The production tactic bindings of a plan. Live: `NeedFreshRebracket` (an armed anonymous gate) and a same-tenant
+ * row's `NeedRoleDominanceWitness` bind their host brokers; the armed anonymous replay stays `brokered_in_settlement`,
+ * a declined anonymous gate is `gate_declined`, a universal candidate's shared transcript binds no broker, and every
+ * other tactic has no host broker on this arm (the script binds it).
  */
-export function settlementTacticTableOf(plan: AutoArmerPlan): HostTacticTable {
+export function settlementTacticTableOf(
+  deps: SettlementTacticDeps,
+  plan: AutoArmerPlan,
+): HostTacticTable {
   const none: HostTacticBinding = { kind: 'declined', reason: 'no_host_broker' }
+  const shared: HostTacticBinding = { kind: 'declined', reason: 'shared_transcript' }
+  const gate = plan.anonControl.kind
   const anon: HostTacticBinding =
-    plan.anonControl.kind === 'declined'
+    gate === 'declined'
       ? { kind: 'declined', reason: 'gate_declined' }
-      : plan.anonControl.kind === 'armed'
+      : gate === 'armed'
         ? { kind: 'declined', reason: 'brokered_in_settlement' }
         : none
-  const rbac = roleBoundary(plan)
+  const live = deps.kind === 'live' ? deps.brokers : null
+  const rebracket: HostTacticBinding =
+    gate !== 'armed'
+      ? anon
+      : live === null
+        ? shared
+        : { kind: 'broker', discharge: live.freshRebracket }
+  const role: HostTacticBinding = !roleBoundary(plan)
+    ? none
+    : live === null
+      ? shared
+      : { kind: 'broker', discharge: live.roleDominanceWitness }
   return {
     NeedAnonControl: anon,
     NeedThirdTenantControl: none,
     NeedPeerOwnTwin: none,
-    NeedRoleDominanceWitness: rbac ? { kind: 'declined', reason: 'brokered_in_settlement' } : none,
-    NeedFreshRebracket: none,
+    NeedRoleDominanceWitness: role,
+    NeedFreshRebracket: rebracket,
     NeedSecondMetamorphicPair: none,
     NeedFreshPersistenceRead: none,
   }

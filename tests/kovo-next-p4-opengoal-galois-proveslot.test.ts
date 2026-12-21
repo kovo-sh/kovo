@@ -2,7 +2,8 @@
  * KOVO-NEXT-P4 Rung-1 (<5s, $0, no network) pins:
  *   - the `OpenGoal` tactic loop discharges `NeedAnonControl` / `NeedRoleDominanceWitness` to `qed` through the
  *     caller's re-judge only, halts at once on `refuted` (a control that bound on the claimed dimension), and never
- *     re-dispatches a tactic it already discharged; the production table of a plan declines every tactic;
+ *     re-dispatches a tactic it already discharged; a universal candidate's table (shared transcript) declines every
+ *     tactic;
  *   - Active Galois RBAC calibration (Object-ACL Separation): object-scoped `403`s calibrate role dominance only when
  *     uniform across >= 2 distinct attested owners; object-unscoped ones always calibrate.
  */
@@ -22,8 +23,9 @@ import {
 } from '../src/server/verify/coding-prove/opengoal-tactic-engine.ts'
 import type { RoundExecutionResult } from '../src/server/verify/coding-prove/prove-round-state.ts'
 
+const SHARED = { kind: 'shared_transcript' } as const
 const HOST_TACTICS = Object.keys(
-  settlementTacticTableOf({
+  settlementTacticTableOf(SHARED, {
     kind: 'unrouted',
     oracle: 'x',
     mode: undefined,
@@ -190,15 +192,15 @@ test('a tactic the re-judged round re-opens is never discharged twice (structura
   assert.deepEqual(sends, ['NeedAnonControl'])
 })
 
-test('the production table never re-sends an in-settlement tactic: the loop halts declined', async () => {
+test('a universal candidate (shared transcript) binds no broker: the loop halts declined', async () => {
   const p = plan('intra_tenant_rbac', {
     kind: 'declined',
     reason: 'kernel_consumes_no_anon_control',
   })
-  const table = settlementTacticTableOf(p)
+  const table = settlementTacticTableOf(SHARED, p)
   assert.deepEqual(table.NeedRoleDominanceWitness, {
     kind: 'declined',
-    reason: 'brokered_in_settlement',
+    reason: 'shared_transcript',
   })
   assert.deepEqual(table.NeedAnonControl, { kind: 'declined', reason: 'gate_declined' })
   assert.ok(HOST_TACTICS.every(t => table[t].kind === 'declined'))
@@ -216,7 +218,7 @@ test('the production table never re-sends an in-settlement tactic: the loop halt
   assert.deepEqual(out.end, {
     kind: 'declined',
     tactic: 'NeedRoleDominanceWitness',
-    reason: 'brokered_in_settlement',
+    reason: 'shared_transcript',
   })
   assert.equal(rejudged, 0)
 })
