@@ -273,6 +273,34 @@ const byMember = (arr: Slot): Map<string, unknown> => {
   return m
 }
 
+/** A count key: base and every touched fork / head is a count or absent (no hits), and one of them is a count. */
+const isCountKey = (base: Slot, touched: readonly Change[]): boolean => {
+  const vals = [base, ...touched.flatMap(c => [c.fork, c.head])]
+  return vals.every(v => v === ABSENT || typeof v === 'number') && vals.some(v => v !== ABSENT)
+}
+
+/**
+ * A count key's seed: base plus every member's own fork-to-head delta (absent = 0: a fork without the key adds the
+ * member's whole head, a head without it drops the member's whole fork), so a raise that landed on main after a member
+ * forked survives that member's lowering or prune. Never below the tightest committed value either (a stale fork whose
+ * drop base already holds): base and the heads, a key new over base the members that added it, none for a pruned key.
+ * A seed of no hits drops the key unless that tightest value keeps it.
+ */
+function seedCount(base: Slot, touched: readonly Change[]): Slot {
+  const n = (v: Slot): number => (typeof v === 'number' ? v : 0)
+  const composed = touched.reduce((s, c) => s + n(c.head) - n(c.fork), n(base))
+  const added = touched.filter(c => c.fork === ABSENT).map(c => n(c.head))
+  const tightest: Slot = touched.some(c => c.fork !== ABSENT && c.head === ABSENT)
+    ? ABSENT
+    : base !== ABSENT
+      ? Math.min(n(base), ...touched.map(c => n(c.head)))
+      : added.length
+        ? Math.min(...added)
+        : ABSENT
+  const seeded = Math.max(composed, n(tightest))
+  return tightest === ABSENT && seeded <= 0 ? ABSENT : seeded
+}
+
 /** See `seedShrinkOnlyCopy`: the seeded value at one key from `base` and the members' changes there. */
 function seedAt(
   base: Slot,
@@ -282,27 +310,13 @@ function seedAt(
 ): Slot {
   const touched = changes.filter(c => canon(c.fork) !== canon(c.head))
   if (touched.length === 0) return base
+  if (isCountKey(base, touched)) return seedCount(base, touched)
   // A member pruned the key (held at its fork, gone at its head): the tightest value is none.
   if (touched.some(c => c.fork !== ABSENT && c.head === ABSENT)) return ABSENT
   if (base === ABSENT) {
-    // A key new over base: carried from the members that added it (a key only an older fork held stays pruned).
+    // A key new over base: carried from the first member that added it (a key only an older fork held stays pruned).
     const added = touched.filter(c => c.fork === ABSENT).map(c => c.head)
-    if (added.length === 0) return ABSENT
-    return added.every(h => typeof h === 'number') ? Math.min(...(added as number[])) : added[0]
-  }
-  if (typeof base === 'number') {
-    const heads = touched.map(c => c.head)
-    if (!heads.every(h => typeof h === 'number')) return base
-    // The merged tree composes every member's delta on base (a raise is a committed move, e.g. a regex moved between
-    // files of one subdir; a fork without the key adds the member's whole head). The seed never drops below that
-    // composition, nor below the tightest of base and the committed heads: one member's lowering never erases
-    // another's raise at the same key (the regen only prunes the seed, so a seed under the merged scan refuses a
-    // clean batch).
-    const composed = touched.reduce(
-      (n, c) => n + (c.head as number) - (typeof c.fork === 'number' ? c.fork : 0),
-      base,
-    )
-    return Math.max(composed, Math.min(base, ...(heads as number[])))
+    return added.length === 0 ? ABSENT : added[0]
   }
   if (Array.isArray(base)) {
     const live = touched.filter(c => Array.isArray(c.head))
@@ -347,12 +361,12 @@ function seedAt(
  * The reset copy of a shrink-only ratchet row (merge-train-generated-reset.mts): never looser than any member's
  * committed version. Each member's change is read against its own fork point (`fork` -> `head`), per structural key
  * (the fence's keys: object fields, array members by `memberId`, counts):
- *   - a key a member pruned is gone;
- *   - a count members changed takes the tightest of base and their committed values, but never less than base plus
- *     the sum of every member's delta over its own fork (the merged tree's composition: one member's lowering never
- *     erases another's committed move into the same key);
- *   - a key new over base is carried as committed (the tightest count among the members that added it); a new array
- *     member only when `admit(path, el)` (the caller's own admission gate);
+ *   - a count members changed (absent = no hits) is base plus every member's delta over its own fork: lowered stays
+ *     lowered, raised by a member carries the raise, and a raise that landed on main after a member forked survives
+ *     that member's lowering or prune (the merged tree's composition); never below the tightest of base and the
+ *     committed values (a key new over base: the members that added it); a count of no hits drops the key;
+ *   - any other key a member pruned is gone; any other key new over base is carried as committed; a new array member
+ *     only when `admit(path, el)` (the caller's own admission gate);
  *   - every key no member changed, and every non-count scalar, keeps base's value.
  * The regen then only prunes the seed, and the merged-tree gate's own check reports real growth over base. Encoded as
  * the fence encodes a subset (a bl baseline's subdirs / total re-derived from its per-file counts); `base` verbatim when
