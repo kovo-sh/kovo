@@ -115,10 +115,13 @@ test('c60: a fresh checkout never re-issues held-out seeds another checkout alre
       [],
       'fresh checkout never re-issues an exposed certifying seed',
     )
-    assert.ok(first.seeds.every(seed => loadExposedSeedState(undefined, checkoutB).exposedSeeds.has(seed)))
+    assert.ok(
+      first.seeds.every(seed => loadExposedSeedState(undefined, checkoutB).exposedSeeds.has(seed)),
+    )
   } finally {
     if (prior === undefined) delete process.env.KOVO_BENCH_STATE_DIR
     else process.env.KOVO_BENCH_STATE_DIR = prior
-    for (const dir of [stateDir, checkoutA, checkoutB]) rmSync(dir, { recursive: true, force: true })
+    for (const dir of [stateDir, checkoutA, checkoutB])
+      rmSync(dir, { recursive: true, force: true })
   }
 })
