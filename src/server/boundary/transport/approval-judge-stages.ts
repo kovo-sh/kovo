@@ -19,6 +19,7 @@ import {
   isGraphqlReadOnlyQuery,
 } from './approval-judge-request-shape.ts'
 import { filterPatternsForScopeRevision } from './approval-judge-state-change.ts'
+import type { SharedReconStateChangeRefusal } from './approval-judge-state-change.ts'
 import {
   isLocalLabAutoApprovalOrigin,
   stripBracketsAndZone,
@@ -421,5 +422,35 @@ export function applyAlwaysAskPolicy(
       `${verdict.reason} (Auto mode always asks the user before a request that may delete data, send email or text ` +
       'messages, move money, or change an account, role or permission: ' +
       `${eligibility.code ?? 'not_non_destructive'}${eligibility.reason ? `, ${eligibility.reason}` : ''}.)`,
+  }
+}
+
+/**
+ * Local-lab recon guard: a `shared_explore` hop's state change is auto-approved only when the one authoritative
+ * non-destructive predicate, `evaluateLeaseEligibility({ scope: 'host_nondestructive' })`, admits it (it refuses
+ * deletes, structural / destructive JSON-RPC and GraphQL mutations, and account, role or credential changes). Returns
+ * the typed refusal, or `null` when the hop may proceed. Only the caller decides that the hop is `shared_explore`; an
+ * `isolated_prove` round never reaches this predicate.
+ */
+export function sharedReconStateChangeRefusal(
+  origin: string,
+  facts: ApprovalRequestFacts,
+  pathAndQuery: string,
+): SharedReconStateChangeRefusal | null {
+  const eligibility = evaluateLeaseEligibility({
+    ...leaseMatchContext(origin, facts, facts.environmentMode ?? null),
+    scope: 'host_nondestructive',
+    method: facts.effectiveMethod,
+    pathAndQuery,
+  })
+  if (eligibility.eligible) return null
+  const eligibilityCode = eligibility.code ?? 'not_non_destructive'
+  return {
+    code: 'shared_recon_destructive_refused',
+    eligibilityCode,
+    reason:
+      `Local-lab shared explore/recon hop refused: ${facts.effectiveMethod} ${pathAndQuery} is not host-classified ` +
+      `non-destructive (${eligibilityCode}${eligibility.reason ? `, ${eligibility.reason}` : ''}); destructive ` +
+      'state changes run only inside an isolated `kovo-run --prove` round so seeded world state survives recon.',
   }
 }

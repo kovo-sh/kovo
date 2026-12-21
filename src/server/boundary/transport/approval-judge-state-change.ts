@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import type { ApprovedEndpointPattern } from '../../../domain.ts'
 import { computeApprovalHeadersDigest, normalizeOriginKey } from '../../approval-pattern.ts'
+import type { LeaseEligibilityCode } from '../../approval-pattern.ts'
 import { detectMethodOverride } from '../../core/scope/policy.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import type { EnvironmentMode } from '../../core/scope/policy.ts'
@@ -11,6 +12,7 @@ import {
 } from './approval-judge-request-shape.ts'
 import type { MultipartRequestKind } from './approval-judge-request-shape.ts'
 import type { RequestMutationKind } from './request-admission-types.ts'
+import type { HopCustody } from '../../core/ports/kovo-scan-runtime-http.ts'
 
 // ---------------------------------------------------------------------------
 // Exact-fingerprint, single-use Tier-3 approvals
@@ -53,6 +55,16 @@ export interface StateChangeApprovalContext {
   confirmedGraphqlEndpoints?: readonly string[] | undefined
   /** Optional assignment ID binding a grant to a specific worker assignment (`H-4`). */
   assignmentId?: string | undefined
+  /** Host-stamped custody of the sending hop (`HopCustody`); absent = undeclared (no local-lab recon guard). */
+  hopCustody?: HopCustody | undefined
+}
+
+/** Typed refusal of a local-lab state change from a `shared_explore` hop that is not host-classified non-destructive. */
+export interface SharedReconStateChangeRefusal {
+  readonly code: 'shared_recon_destructive_refused'
+  /** The `host_nondestructive` eligibility code that refused the request (e.g. `structural_mutation`). */
+  readonly eligibilityCode: LeaseEligibilityCode | 'not_non_destructive'
+  readonly reason: string
 }
 
 export interface StateChangeFingerprintInput extends StateChangeApprovalContext {
@@ -205,7 +217,12 @@ export class StateChangeApprovalLedger {
   }
 }
 
-export type StateChangeAuthorizationVia = 'local_lab' | 'operator_pattern' | 'one_shot' | 'none'
+export type StateChangeAuthorizationVia =
+  | 'local_lab'
+  | 'local_lab_recon_refused'
+  | 'operator_pattern'
+  | 'one_shot'
+  | 'none'
 
 /**
  * Filter approved patterns strictly to `scopeRevision`: a pattern whose `scopeRevision` is

@@ -32,6 +32,7 @@ import type { MultipartRequestKind } from './approval-judge-request-shape.ts'
 import type {
   StateChangeApprovalContext,
   StateChangeApprovalLedger,
+  SharedReconStateChangeRefusal,
   StateChangeAuthorizationVia,
 } from './approval-judge-state-change.ts'
 import {
@@ -41,6 +42,7 @@ import {
   evaluatePolicyStage,
   evaluateRouteAndFastPathStage,
   matchOperatorLease,
+  sharedReconStateChangeRefusal,
 } from './approval-judge-stages.ts'
 import {
   applySafetyJudgeVerdictPolicy,
@@ -245,12 +247,52 @@ export function authorizeStateChange(input: {
   ledger?: StateChangeApprovalLedger | undefined
   localLabAutoApproval?: boolean | undefined
   now?: number | undefined
-}): { approved: boolean; via: StateChangeAuthorizationVia; pattern?: ApprovedEndpointPattern } {
+}): {
+  approved: boolean
+  via: StateChangeAuthorizationVia
+  pattern?: ApprovedEndpointPattern
+  refusal?: SharedReconStateChangeRefusal
+} {
+  const context = input.context
+  const factsOf = (ctx: StateChangeApprovalContext): ApprovalRequestFacts =>
+    input.facts ?? buildApprovalRequestFacts({
+      origin: input.origin,
+      method: input.method,
+      pathAndQuery: input.pathAndQuery,
+      personaHandle: ctx.personaHandle ?? null,
+      bodyPreview: ctx.body ?? null,
+      headers: ctx.headers,
+      hasMultipart: ctx.hasMultipart,
+      multipartKind: ctx.multipartKind,
+      isRceProof: ctx.isRceProof,
+      isRaceBurst: ctx.isRaceBurst,
+      hasCompressedBody: ctx.hasCompressedBody,
+      hasMethodOverride: ctx.hasMethodOverride,
+      effectiveMethod: ctx.effectiveMethod,
+      isStructuralMutation: ctx.isStructuralMutation,
+      mutationKind: ctx.mutationKind ?? classifyRequestMutation({
+        origin: input.origin,
+        method: input.method,
+        pathAndQuery: input.pathAndQuery,
+        body: ctx.body ?? null,
+        headers: ctx.headers,
+        confirmedGraphqlEndpoints: ctx.confirmedGraphqlEndpoints,
+      }).kind,
+      hostFloor: ctx.hostFloor,
+      environmentMode: ctx.environmentMode,
+      confirmedGraphqlEndpoints: ctx.confirmedGraphqlEndpoints,
+    })
   if (input.localLabAutoApproval) {
-    return { approved: true, via: 'local_lab' }
+    // A shared explore/recon hop never destroys the seeded world state; an isolated prove round stays unrestricted.
+    const refusal =
+      context?.hopCustody === 'shared_explore'
+        ? sharedReconStateChangeRefusal(input.origin, factsOf(context), input.pathAndQuery)
+        : null
+    return refusal
+      ? { approved: false, via: 'local_lab_recon_refused', refusal }
+      : { approved: true, via: 'local_lab' }
   }
 
-  const context = input.context
   // Non-overridable structural invariants are ALWAYS evaluated before durable leases:
   // RCE proof, compressed or over-cap bodies, malformed multipart uploads, race bursts, and
   // context-less calls can never be pre-authorized by a lease or pattern.
@@ -268,33 +310,7 @@ export function authorizeStateChange(input: {
   // R3-03: `approval_leases` (via `leaseAuthorizes`) is the ONLY durable operator authorization.
   // Never return approved from an unbounded `approvedPatterns` entry without a live lease check.
   if (context && !context.isRaceBurst && !nonOverridable && input.leaseAuthorizes) {
-    const facts = input.facts ?? buildApprovalRequestFacts({
-      origin: input.origin,
-      method: input.method,
-      pathAndQuery: input.pathAndQuery,
-      personaHandle: context.personaHandle ?? null,
-      bodyPreview: context.body ?? null,
-      headers: context.headers,
-      hasMultipart: context.hasMultipart,
-      multipartKind: context.multipartKind,
-      isRceProof: context.isRceProof,
-      isRaceBurst: context.isRaceBurst,
-      hasCompressedBody: context.hasCompressedBody,
-      hasMethodOverride: context.hasMethodOverride,
-      effectiveMethod: context.effectiveMethod,
-      isStructuralMutation: context.isStructuralMutation,
-      mutationKind: context.mutationKind ?? classifyRequestMutation({
-        origin: input.origin,
-        method: input.method,
-        pathAndQuery: input.pathAndQuery,
-        body: context.body ?? null,
-        headers: context.headers,
-        confirmedGraphqlEndpoints: context.confirmedGraphqlEndpoints,
-      }).kind,
-      hostFloor: context.hostFloor,
-      environmentMode: context.environmentMode,
-      confirmedGraphqlEndpoints: context.confirmedGraphqlEndpoints,
-    })
+    const facts = factsOf(context)
     const match = matchOperatorLease({
       origin: input.origin,
       pathAndQuery: input.pathAndQuery,

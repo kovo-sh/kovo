@@ -604,6 +604,7 @@ export function admitStateChange(
         effectiveMethod: classification.effectiveMethod,
         hostFloor,
         ...(request.assignmentId ? { assignmentId: request.assignmentId } : {}),
+        ...(request.hopCustody !== undefined ? { hopCustody: request.hopCustody } : {}),
       }
       if (evaluateConsuming) {
         const approved = grant.isStateChangeApproved

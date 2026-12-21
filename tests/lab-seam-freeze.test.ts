@@ -249,7 +249,7 @@ const FROZEN: Record<string, FrozenSurface> = {
         'function loadPersonaBundleFile(filePath: string): PersonaBundleEntry[];',
     },
     localClosure: ['PersonaBundleEntryBase'],
-    localClosureSha256: '0e16dfffb44f83089479fd1b6a9854133e013fa0e52e6a5423568dd69ef03956',
+    localClosureSha256: '088b1d7e7c3d619cd88f5a40009804865a33689c33f24c8c4ac6c4112f02f94f',
   },
   'src/domain/seed-recipe.ts': {
     exports: {
