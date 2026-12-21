@@ -52,18 +52,23 @@ const boundaryDenied = (probeBody: string, foldedJson?: unknown): boolean => {
     ...(foldedJson !== undefined ? { json: foldedJson } : {}),
     seq: 2,
   }
-  return assessAuthorizationImpact({ impactClass: 'authorization', steps: [control, probe] }).evidence
-    .boundaryControlDenied
+  return assessAuthorizationImpact({ impactClass: 'authorization', steps: [control, probe] })
+    .evidence.boundaryControlDenied
 }
 
 describe('assessAuthorizationImpact: the self-read excuse survives a repeated JSON key in the probe body', () => {
   test('unique-key clean twin: the owner reads its own record, so the peer denial is no boundary', () => {
-    assert.equal(boundaryDenied('{"id":2002,"owner":"member_a","bio":"Hello there friends"}'), false)
+    assert.equal(
+      boundaryDenied('{"id":2002,"owner":"member_a","bio":"Hello there friends"}'),
+      false,
+    )
   })
 
   test('the same own record with one key repeated at an identical value still vetoes', () => {
     assert.equal(
-      boundaryDenied('{"id":2002,"owner":"member_a","owner":"member_a","bio":"Hello there friends"}'),
+      boundaryDenied(
+        '{"id":2002,"owner":"member_a","owner":"member_a","bio":"Hello there friends"}',
+      ),
       false,
     )
   })
@@ -71,11 +76,15 @@ describe('assessAuthorizationImpact: the self-read excuse survives a repeated JS
   test('repeated key whose readings differ: either reading being the own record vetoes (fail closed)', () => {
     // First-wins reads the owner's own handle; last-wins does not: one reading is a self-read, so the excuse holds.
     assert.equal(
-      boundaryDenied('{"id":2002,"owner":"member_a","owner":"someone","bio":"Hello there friends"}'),
+      boundaryDenied(
+        '{"id":2002,"owner":"member_a","owner":"someone","bio":"Hello there friends"}',
+      ),
       false,
     )
     assert.equal(
-      boundaryDenied('{"id":2002,"owner":"someone","owner":"member_a","bio":"Hello there friends"}'),
+      boundaryDenied(
+        '{"id":2002,"owner":"someone","owner":"member_a","bio":"Hello there friends"}',
+      ),
       false,
     )
   })

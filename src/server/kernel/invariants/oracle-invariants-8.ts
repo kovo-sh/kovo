@@ -155,8 +155,9 @@ function stepWithDecodedJson(step: ImpactStep): ImpactStep {
 function selfReadJsonReadings(step: ImpactStep): readonly unknown[] {
   const given = step.json !== undefined ? [step.json] : []
   const raw = decodeStepBodyJson(step)
-  if (raw?.decoded.ok) return step.json !== undefined ? given : [raw.decoded.value]
-  const wj = raw?.decoded.reason === 'json_duplicate_key' ? parseWireJsonText(raw.trimmed) : null
+  if (!raw) return given
+  if (raw.decoded.ok) return step.json !== undefined ? given : [raw.decoded.value]
+  const wj = raw.decoded.reason === 'json_duplicate_key' ? parseWireJsonText(raw.trimmed) : null
   return wj?.kind === 'duplicate_key' ? [...given, wj.firstWins, wj.lastWins] : given
 }
 
@@ -166,7 +167,10 @@ function probeSelfRead(step: ImpactStep, steps: readonly ImpactStep[]): boolean 
   if (readings.length === 0) return probeOwnsServedRecord(step, steps)
   return readings.some(json => {
     const read: ImpactStep = { ...step, json }
-    return probeOwnsServedRecord(read, steps.map(s => (s === step ? read : s)))
+    return probeOwnsServedRecord(
+      read,
+      steps.map(s => (s === step ? read : s)),
+    )
   })
 }
 
