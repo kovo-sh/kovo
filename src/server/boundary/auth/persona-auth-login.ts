@@ -85,7 +85,8 @@ function loginFieldSelector(declared: string | undefined, affordance: string): L
 /**
  * Universal browser credential login through the persona's existing origin allowlist (the `authOrigins`
  * contract), with optional TOTP generation. Every navigation/subresource is origin-guarded and DNS-pinned.
- * Without a configured `loginUrl` the login page is `<targetOrigin>/login` (the historical default).
+ * Without a configured `loginUrl` the login page is the app root (`<targetOrigin>/`): an app signing in elsewhere
+ * sets `loginUrl` (`kovo persona add --login-url`); Kovo never guesses sign-in paths.
  */
 export async function browserLoginStrategy(
   deps: PersonaAuthStrategyDeps,
@@ -111,7 +112,7 @@ export async function browserLoginStrategy(
     headers?: Record<string, string>
     postLoginUrl?: string
   }
-  const loginUrl = config.loginUrl || `${targetOrigin}/login`
+  const loginUrl = config.loginUrl || `${targetOrigin}/`
   const loginTarget = await deps.assertCredentialTarget(
     loginUrl,
     { allowlist: persona.originAllowlist, plaintext },
@@ -294,7 +295,8 @@ export async function browserLoginStrategy(
       throw new PersonaAuthError(
         'INVALID_CREDENTIALS',
         `Browser login on ${validatedLoginUrl} did not complete (credentials rejected or an interactive challenge ` +
-          'blocked the submit; Kovo never bypasses CAPTCHA / anti-bot challenges — use a Session Cookie / Bearer persona).',
+          'blocked the submit; Kovo never bypasses CAPTCHA / anti-bot challenges — use a cookie-based or token-based ' +
+          'persona instead).',
       )
     }
 

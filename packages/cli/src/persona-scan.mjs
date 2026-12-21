@@ -1,14 +1,23 @@
 // Test accounts ("personas") as the CLI shows and picks them: the public view of `projectData().personas` and the
 // handle/id resolution shared by `kovo persona …` and `kovo scan --persona`. Leaf module: no I/O.
+import { createHash } from 'node:crypto'
 
 /**
  * @typedef {{ id: string, handle: string, roleLabel: string, tenantRef: string | null, privilege: string | null,
- *   authKind: string, adapter: string | null, originAllowlist: string[] }} PersonaView
- *   `adapter` is the stored login adapter (`browser_session`, `json`, `imported`), null for cookie/bearer/header
+ *   authKind: string, adapter: string | null, originAllowlist: string[], accountKey: string | null }} PersonaView
+ *   `adapter` is the stored login adapter (`browser_session`, `json`, `imported`), null for cookie/bearer/header;
+ *   `accountKey` is a SHA-256 digest of the account the persona signs in as (its stored sign-in email), null when the
+ *   server holds no sign-in identity for it (cookie, bearer, header and captured-session personas)
+ * @typedef {{ duplicates: string[][], unconfirmed: string[] }} PersonaAccounts `duplicates`: handles that sign in as
+ *   one account (counted once); `unconfirmed`: handles Kovo cannot tell apart from the others (no sign-in identity)
  * @typedef {{ kind: 'resolved', personas: PersonaView[] } | { kind: 'unknown', refs: string[] }} PersonaResolution
  * @typedef {'cross_tenant' | 'privilege'} PersonaPair
- * @typedef {{ kind: 'covered', pairs: PersonaPair[] }
- *   | { kind: 'thin', pairs: PersonaPair[], missing: PersonaPair[], hint: string }} PersonaCoverage
+ * @typedef {{ kind: 'covered', pairs: PersonaPair[], notApplicable: PersonaPair[], accounts: PersonaAccounts,
+ *     hint: string }
+ *   | { kind: 'thin', pairs: PersonaPair[], missing: PersonaPair[], accounts: PersonaAccounts, hint: string }
+ * } PersonaCoverage `covered`: `notApplicable` lists the pairs the set shows the app has no use for (`cross_tenant`
+ *   when every account shares one tenant and roles cover `privilege`); `hint` says that and any duplicate or
+ *   unconfirmed accounts ('' when there is nothing to say)
  * @typedef {{ kind: 'planned', approvedIds: string[], tier: 0 | 1 | 2 | 3 | undefined,
  *     summary: { approved: string[], available: PersonaView[], coverage: PersonaCoverage } }
  *   | { kind: 'usage', message: string, hint: string }} ScanPersonaPlan
@@ -28,7 +37,14 @@ export function personaView(p) {
     authKind: String(p?.authKind ?? ''),
     adapter: typeof p?.loginConfig?.adapter === 'string' ? p.loginConfig.adapter : null,
     originAllowlist: Array.isArray(p?.originAllowlist) ? p.originAllowlist.map(String) : [],
+    accountKey: accountKey(p),
   }
+}
+
+/** Digest of the stored sign-in email of a login persona (exact, as the server stores it), else null. @param {any} p */
+function accountKey(p) {
+  const email = p?.authKind === 'login' ? p?.loginConfig?.email : undefined
+  return typeof email === 'string' && email ? createHash('sha256').update(email).digest('hex') : null
 }
 
 /** @param {any} detail `projectData()` result, or null for a project that does not exist yet @returns {PersonaView[]} */
@@ -55,21 +71,28 @@ const COVERAGE_HINT = Object.freeze({
   empty: 'No test accounts: add two in different tenants (three when the app has roles: an admin and a member in '
     + 'one tenant, a member in another) and pass each with --persona.',
   cross_tenant: 'Add a test account in another tenant (kovo persona add --tenant <other-tenant> ...) so Kovo can test '
-    + 'cross-tenant access; in an app without tenants, give each user its own --tenant.',
+    + 'cross-tenant access. In an app without tenants: with roles, add an account with a different --privilege in the '
+    + 'same --tenant; without roles, give each user its own --tenant.',
   privilege: 'Add a test account with a different --privilege in the same --tenant as an existing one so Kovo can '
     + 'test access between roles.',
 })
+const SINGLE_TENANT_NOTE = 'Cross-tenant access is not applicable: every account is in one tenant, as in a single-tenant '
+  + 'app with roles. If the app has tenants, add a member in another tenant (kovo persona add --tenant <other-tenant> '
+  + '...).'
 
 /**
  * The comparison pairs a persona set covers, from the attested `tenantRef` and `privilege` fields only (the topology
  * the lab seeding reports): `cross_tenant` = two personas with different tenants; `privilege` = two personas in one
  * tenant with different privileges. A persona without a tenant joins no pair, and one without a privilege joins no
  * privilege pair. `privilege` counts as missing only when the set itself shows roles (two different privileges) and
- * no tenant holds two of them. Advisory: it never blocks a scan.
+ * no tenant holds two of them. Two roles in one tenant with no second tenant is a single-tenant app with roles: it
+ * covers `privilege`, and `cross_tenant` is not applicable. Advisory: it never blocks a scan.
  * @param {PersonaView[]} personas @returns {PersonaCoverage}
  */
 export function personaCoverage(personas) {
-  const attributed = personas.filter(p => p.tenantRef !== null)
+  const accounts = distinctAccounts(personas)
+  const counted = personas.filter(p => !accounts.repeats.has(p.id))
+  const attributed = counted.filter(p => p.tenantRef !== null)
   let crossTenant = false
   let privilege = false
   attributed.forEach((a, i) => {
@@ -78,14 +101,46 @@ export function personaCoverage(personas) {
       else if (a.privilege !== null && b.privilege !== null && a.privilege !== b.privilege) privilege = true
     }
   })
-  const hasRoles = new Set(personas.map(p => p.privilege).filter(p => p !== null)).size > 1
+  const hasRoles = new Set(counted.map(p => p.privilege).filter(p => p !== null)).size > 1
   /** @type {PersonaPair[]} */
   const pairs = [...(crossTenant ? ['cross_tenant'] : []), ...(privilege ? ['privilege'] : [])]
   /** @type {PersonaPair[]} */
   const missing = [...(crossTenant ? [] : ['cross_tenant']), ...(hasRoles && !privilege ? ['privilege'] : [])]
-  if (!missing.length) return { kind: 'covered', pairs }
-  const hint = personas.length ? missing.map(m => COVERAGE_HINT[m]).join(' ') : COVERAGE_HINT.empty
-  return { kind: 'thin', pairs, missing, hint }
+  const { duplicates, unconfirmed, note } = accounts
+  const said = notes => notes.filter(Boolean).join(' ')
+  if (!missing.length) return { kind: 'covered', pairs, notApplicable: [], accounts: { duplicates, unconfirmed }, hint: note }
+  if (privilege && !crossTenant) {
+    return { kind: 'covered', pairs, notApplicable: ['cross_tenant'], accounts: { duplicates, unconfirmed },
+      hint: said([SINGLE_TENANT_NOTE, note]) }
+  }
+  const hint = personas.length ? said([...missing.map(m => COVERAGE_HINT[m]), note]) : COVERAGE_HINT.empty
+  return { kind: 'thin', pairs, missing, accounts: { duplicates, unconfirmed }, hint }
+}
+
+/**
+ * Which personas are one account: the same {@link PersonaView} `accountKey` (exact sign-in identity, never a name)
+ * is one account however many handles or tenants it is added under; only its first persona counts. A persona with no
+ * sign-in identity cannot be told apart, so a set holding one says so instead of claiming distinct accounts.
+ * @param {PersonaView[]} personas
+ * @returns {{ duplicates: string[][], unconfirmed: string[], repeats: Set<string>, note: string }}
+ */
+function distinctAccounts(personas) {
+  const byAccount = new Map()
+  for (const p of personas) {
+    if (typeof p.accountKey !== 'string') continue
+    byAccount.set(p.accountKey, [...(byAccount.get(p.accountKey) ?? []), p])
+  }
+  const groups = [...byAccount.values()].filter(group => group.length > 1)
+  const duplicates = groups.map(group => group.map(p => p.handle))
+  const repeats = new Set(groups.flatMap(group => group.slice(1).map(p => p.id)))
+  const unconfirmed = personas.length > 1 ? personas.filter(p => typeof p.accountKey !== 'string').map(p => p.handle) : []
+  const notes = duplicates.map(handles => `${handles.join(' and ')} sign in as the same account (one sign-in email), `
+    + 'so coverage counts them once: add a different user instead.')
+  if (unconfirmed.length) {
+    notes.push(`Coverage could not confirm that ${unconfirmed.join(', ')} ${unconfirmed.length > 1 ? 'are' : 'is a'} `
+      + `distinct account${unconfirmed.length > 1 ? 's' : ''} (no sign-in email): make sure each persona is a different user.`)
+  }
+  return { duplicates, unconfirmed, repeats, note: notes.join(' ') }
 }
 
 /**

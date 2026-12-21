@@ -49,7 +49,11 @@ import {
 } from './persona-refresh-flight.ts'
 
 function captchaAbortMessage(target: string): string {
-  return `Authentication aborted: CAPTCHA / Cloudflare Turnstile challenge detected on ${target}. Kovo never bypasses CAPTCHA or anti-bot challenges — use a Session Cookie / Bearer persona or disable CAPTCHA for dedicated test accounts.`
+  return (
+    `Authentication aborted: CAPTCHA / Cloudflare Turnstile challenge detected on ${target}. Kovo never bypasses ` +
+    'CAPTCHA or anti-bot challenges — use a cookie-based or token-based persona, or disable CAPTCHA for dedicated ' +
+    'test accounts.'
+  )
 }
 
 function rejectUnexpectedRedirect(res: Response, label: string): void {

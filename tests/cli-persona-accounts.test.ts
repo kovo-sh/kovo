@@ -251,7 +251,17 @@ test('persona list in a lab repo shows the lab project personas without credenti
       ['bob', 'org-b', 'cookie'],
     ],
   )
-  assert.deepEqual(env.data.coverage, { kind: 'covered', pairs: ['cross_tenant'] })
+  assert.deepEqual(
+    { ...env.data.coverage, hint: undefined },
+    {
+      kind: 'covered',
+      pairs: ['cross_tenant'],
+      notApplicable: [],
+      accounts: { duplicates: [], unconfirmed: ['bob'] },
+      hint: undefined,
+    },
+  )
+  assert.match(env.data.coverage.hint, /could not confirm that bob is a distinct account/)
   assert.ok(!r.stdout.includes('alice@app-a.test'), 'login emails stay out of the list')
 })
 
@@ -289,6 +299,34 @@ test('persona add --secret-stdin registers the login and never prints the secret
   assert.equal(env.data.persona.authKind, 'login')
   assert.equal(env.data.persona.tenantRef, 'org-a')
   assert.equal(env.data.persona.adapter, 'browser_session')
+})
+
+test('persona add refuses a --login-url outside the persona origins and names the lab origin to use', async t => {
+  const { home, repo } = labRepo(t)
+  const fake = await fakeKovo(t)
+  const flags = {
+    dir: home,
+    url: fake.url,
+    token: TOKEN,
+    handle: 'carol',
+    kind: 'login',
+    email: 'carol@app-a.test',
+    tenant: 'org-a',
+    'secret-stdin': true,
+  }
+  const stdin = { ...noPrompt, readStdin: async () => ({ kind: 'text', text: SECRET }) }
+  const wrong = await add(repo, { ...flags, 'login-url': 'http://web:3000/account/login' }, stdin)
+  assert.equal(wrong.code, 8, wrong.stdout)
+  const env = JSON.parse(wrong.stdout)
+  assert.match(env.data.message, new RegExp(`not on this persona's origin \\(${LAB_ORIGIN}\\)`))
+  assert.ok(env.data.message.includes(`--login-url ${LAB_ORIGIN}/account/login`), env.data.message)
+  assert.equal(fake.calls.find(c => c.name === 'registerPersona'), undefined, 'refused before registering')
+  const right = await add(repo, { ...flags, 'login-url': `${LAB_ORIGIN}/account/login` }, stdin)
+  assert.equal(right.code, 0, right.stdout)
+  assert.equal(
+    fake.calls.find(c => c.name === 'registerPersona')?.data.loginConfig.loginUrl,
+    `${LAB_ORIGIN}/account/login`,
+  )
 })
 
 test('a server error that echoes the secret is scrubbed', async t => {
@@ -483,7 +521,8 @@ test('persona test: a policy refusal never blames the secret; a thrown sign-in e
   assert.doesNotMatch(JSON.stringify(thrown), /testPersonaAuthAction/)
   assert.equal(
     thrown.remediation[0].command,
-    `kovo persona remove alice --project ${PROJECT_ID} --json`,
+    `kovo persona test alice --project ${PROJECT_ID} --json`,
+    'a failure that is not a credential refusal is fixed and tested again, never removed',
   )
 })
 
@@ -524,7 +563,8 @@ test('scan --persona approves the personas at create and scope time and raises t
   assert.equal(scope.capabilityTier, 2)
   const env = JSON.parse(r.stdout)
   assert.deepEqual(env.data.personas.approved, ['alice', 'bob'])
-  assert.deepEqual(env.data.personas.coverage, { kind: 'covered', pairs: ['cross_tenant'] })
+  assert.equal(env.data.personas.coverage.kind, 'covered')
+  assert.deepEqual(env.data.personas.coverage.pairs, ['cross_tenant'])
   assert.match(env.data.message, /signed in as alice, bob/)
 })
 
