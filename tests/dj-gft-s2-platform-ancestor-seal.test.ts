@@ -8,7 +8,7 @@
  * builder (`tenancyKernelInputOf` -> `evaluateTenancyCanaryWithKis`) stamps the host-sealed tenant hierarchy into the
  * kernel input; every tapped input is replayed through a fresh kernel AND a full KIS capture -> JSON -> read -> hydrate.
  *   - TP: a tenant-scoped `admin` of a sibling tenant, and a child branch probing its parent office, confirm.
- *   - clean_twin_negative_control: a platform-scope prober (direct, and a `platform_admin` label shadowed by an `owner`
+ *   - clean_twin_negative_control: a platform-scope prober (direct, and a `Super Admin` label shadowed by an `owner`
  *     privilege) rejects `prober_platform_scope`; a parent office probing its branch (single parent, conflicting
  *     multimap, raw `Acme_Corp` / `HQ_Org` normalization, and a cycle) rejects `prober_tenant_ancestor`.
  */
@@ -159,7 +159,11 @@ async function proveRead(t: T, declared: readonly Declared[], owner: string, rea
         headers: { ...(req.headers ?? {}), ...(token ? { 'x-session': token } : {}) },
         ...(req.body !== undefined ? { body: req.body } : {}),
       })
-      return { status: res.status, headers: Object.fromEntries(res.headers), body: await res.text() }
+      return {
+        status: res.status,
+        headers: Object.fromEntries(res.headers),
+        body: await res.text(),
+      }
     },
     personas: provePersonasOf(declared),
   })
@@ -271,14 +275,18 @@ describe('DJ-GFT S3 clean_twin_negative_control: prober_platform_scope', () => {
     assertSettled(tapped, PLATFORM)
   })
 
-  it('a platform_admin role label shadowed by an owner privilege still stamps superadmin and rejects', async t => {
+  it('a Super Admin role label shadowed by an owner privilege still stamps superadmin and rejects', async t => {
     const shadowed: Declared = {
       handle: 'ops_a',
       tenantRef: 'tenant-a',
-      roleLabel: 'platform_admin',
+      roleLabel: 'Super Admin',
       privilege: 'owner',
     }
-    assert.equal(provePersonasOf([shadowed])[0]?.role, 'superadmin', 'never shadowed by the owner privilege')
+    assert.equal(
+      provePersonasOf([shadowed])[0]?.role,
+      'superadmin',
+      'never shadowed by the owner privilege',
+    )
     const { out, tapped } = await proveRead(t, [OWNER_B, shadowed], 'owner_b', 'ops_a')
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assertSettled(tapped, PLATFORM)
@@ -287,7 +295,13 @@ describe('DJ-GFT S3 clean_twin_negative_control: prober_platform_scope', () => {
   it('every platform-scope spelling on the probe (or on any same-principal pool exchange) rejects', async t => {
     const { tapped } = await proveRead(t, [OWNER_B, ADMIN_A], 'owner_b', 'admin_a')
     const base = tapped[0]!.input
-    for (const role of ['superadmin', 'Super Admin', 'super-admin', 'platform_admin', 'sysadmin', 'global_admin']) {
+    for (const role of [
+      'superadmin',
+      'Super Admin',
+      'super-admin',
+      'super_admin',
+      'superadmin@acme',
+    ]) {
       assert.equal(isPlatformScopeRole(role), true, role)
       const direct = { ...base, probeExchange: { ...base.probeExchange, actorRole: role } }
       const v = createKernel().evaluateTenancyCanary(direct)
@@ -317,7 +331,12 @@ describe('DJ-GFT S3 clean_twin_negative_control: prober_tenant_ancestor', () => 
   it('conflicting parent declarations keep every edge: either declared parent rejects', async t => {
     const declared: Declared[] = [
       ownerIn('branch-b', 'hq-a'),
-      { ...ownerIn('branch-b', 'hq-z'), handle: 'member_x', roleLabel: 'member', privilege: 'member' },
+      {
+        ...ownerIn('branch-b', 'hq-z'),
+        handle: 'member_x',
+        roleLabel: 'member',
+        privilege: 'member',
+      },
       adminIn('hq-z'),
     ]
     const { out, tapped } = await proveRead(t, declared, 'owner_x', 'admin_y')
@@ -359,7 +378,10 @@ describe('DJ-GFT S3 hierarchy seal + KIS codec units', () => {
       ['branch-b', ['hq-a', 'hq-z']],
       ['constructor', ['__proto__']],
     ])
-    assert.deepEqual(isAncestorTenant('__proto__', 'constructor', h), { ancestor: true, cycle: false })
+    assert.deepEqual(isAncestorTenant('__proto__', 'constructor', h), {
+      ancestor: true,
+      cycle: false,
+    })
     assert.deepEqual(isAncestorTenant('branch-b', 'hq-a', h), { ancestor: false, cycle: false })
     assert.deepEqual(isAncestorTenant('hq-a', 'hq-a', h), { ancestor: false, cycle: false })
     assert.equal(buildTenantHierarchyAttestation([]).kind, 'unattested')
@@ -392,7 +414,11 @@ describe('DJ-GFT S3 hierarchy seal + KIS codec units', () => {
         ['a', ['y']],
       ],
     ])
-      assert.equal(decodeKisTenantHierarchy({ tenantHierarchy: bad }).kind, 'malformed', JSON.stringify(bad))
+      assert.equal(
+        decodeKisTenantHierarchy({ tenantHierarchy: bad }).kind,
+        'malformed',
+        JSON.stringify(bad),
+      )
     assert.equal(decodeKisTenantHierarchy({ probe: 'p' }).kind, 'absent')
     const ok = decodeKisTenantHierarchy({ tenantHierarchy: [['branch-b', ['hq-a', 'hq-z']]] })
     assert.equal(ok.kind, 'recorded')
@@ -402,7 +428,10 @@ describe('DJ-GFT S3 hierarchy seal + KIS codec units', () => {
     const declared = [ownerIn('branch-b', 'head-office'), adminIn('head-office')]
     const { tapped } = await proveRead(t, declared, 'owner_x', 'admin_y')
     const snapshot = captureTenancyCanarySnapshot(tapped[0]!.input, tapped[0]!.verdict)
-    const tampered = { ...snapshot, claims: { ...snapshot.claims, tenantHierarchy: [['branch-b', 'x']] } }
+    const tampered = {
+      ...snapshot,
+      claims: { ...snapshot.claims, tenantHierarchy: [['branch-b', 'x']] },
+    }
     assert.equal(readKernelInputSnapshot(JSON.stringify(tampered), KIS_INLINE_ONLY).ok, false)
     const { tenantHierarchy: _dropped, ...legacyClaims } = snapshot.claims
     const legacy = readKernelInputSnapshot(

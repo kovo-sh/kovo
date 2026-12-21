@@ -215,6 +215,62 @@ export function proberScopeReject(
     : null
 }
 
+/** The exchanges of a tenancy claim (the `TenancyCanaryInput` shape) the prober seal and the holder witness read. */
+export interface ClaimExchanges<E extends BoundaryActor> {
+  readonly victimSetupExchange?: E
+  readonly probeExchange: E
+  readonly attackerBaselineExchange?: E
+  readonly beforeReadExchange?: E
+  readonly afterReadExchange?: E
+  readonly controlExchanges?: readonly E[]
+  readonly anonExchanges?: readonly E[]
+  readonly transcript?: readonly E[]
+  readonly priorRunGrants: readonly E[]
+  readonly tenantHierarchy?: TenantHierarchyAttestation
+}
+
+/** A claim's round exchanges in order: setup, probe, baseline, readbacks, controls, anon pool, transcript. */
+export function claimExchanges<E extends BoundaryActor>(input: ClaimExchanges<E>): E[] {
+  const hops = [
+    input.victimSetupExchange,
+    input.probeExchange,
+    input.attackerBaselineExchange,
+    input.beforeReadExchange,
+    input.afterReadExchange,
+  ]
+  return [
+    ...hops.filter((x): x is E => x !== undefined),
+    ...(input.controlExchanges ?? []),
+    ...(input.anonExchanges ?? []),
+    ...(input.transcript ?? []),
+  ]
+}
+
+/** A claim's host-sealed tenant hierarchy (absent: `unattested`, no ancestor veto). */
+export const hierarchyOf = (input: ClaimExchanges<BoundaryActor>): TenantHierarchyAttestation =>
+  input.tenantHierarchy ?? UNATTESTED_TENANT_HIERARCHY
+
+/**
+ * DJ-GFT S3: the cross-tenant prober seal of a tenancy claim: `prober_platform_scope` over the claim's round exchanges
+ * and run-wide prior grants ({@link proberScopeReject}), else `prober_tenant_ancestor` when the caller's ancestor walk
+ * (`anc`, {@link isAncestorTenant} over {@link hierarchyOf}) holds; `null` when neither applies.
+ */
+export function proberSealReject<E extends BoundaryActor>(
+  input: ClaimExchanges<E>,
+  anc: { readonly ancestor: boolean; readonly cycle: boolean },
+): {
+  readonly code: Extract<
+    TenantBoundaryRejectCode,
+    'prober_platform_scope' | 'prober_tenant_ancestor'
+  >
+  readonly detail: string
+} | null {
+  const pool = [...claimExchanges(input), ...input.priorRunGrants]
+  if (proberScopeReject(input.probeExchange, pool))
+    return { code: 'prober_platform_scope', detail: PLATFORM_SCOPE_DETAIL }
+  return anc.ancestor ? { code: 'prober_tenant_ancestor', detail: ancestorDetail(anc) } : null
+}
+
 /**
  * Classify the owner / prober pair. `claim` is the caller's host-attested peer claim (`peerIsolation: true`): an
  * unclaimed same-tenant pair is never a peer, whatever its roles (fail closed). A holder-custody pair is classified
@@ -267,9 +323,9 @@ export function assessTenantBoundaryRelation(
 }
 
 /** The reject detail of a platform-scope prober. */
-export const PLATFORM_SCOPE_DETAIL = 'prober holds a declared platform-scope role'
+const PLATFORM_SCOPE_DETAIL = 'prober holds a declared platform-scope role'
 /** The reject detail of an ancestor prober (a hierarchy cycle names itself: the direction is ambiguous). */
-export const ancestorDetail = (anc: { readonly cycle: boolean }): string =>
+const ancestorDetail = (anc: { readonly cycle: boolean }): string =>
   anc.cycle
     ? 'tenant hierarchy cycle between prober and owner tenants (fail closed)'
     : 'prober tenant is a host-attested ancestor of the owner tenant'

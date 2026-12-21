@@ -53,10 +53,16 @@ export function decodeKisTenantHierarchy(claims: unknown): KisTenantHierarchyRea
     if (!isCanonicalTenant(tenant))
       return { kind: 'malformed', reason: 'tenantHierarchy tenant is not a canonical named tenant' }
     if (!Array.isArray(parents) || parents.length === 0 || !parents.every(isCanonicalTenant))
-      return { kind: 'malformed', reason: 'tenantHierarchy parents are not canonical named tenants' }
+      return {
+        kind: 'malformed',
+        reason: 'tenantHierarchy parents are not canonical named tenants',
+      }
     const ps = parents as readonly string[]
     if (ps.includes(tenant) || !strictlyAscending(ps))
-      return { kind: 'malformed', reason: 'tenantHierarchy parents are not sorted, unique and non-self' }
+      return {
+        kind: 'malformed',
+        reason: 'tenantHierarchy parents are not sorted, unique and non-self',
+      }
     parentsOf.set(tenant, Object.freeze([...ps]))
   }
   if (!strictlyAscending([...parentsOf.keys()]) || parentsOf.size !== raw.length)

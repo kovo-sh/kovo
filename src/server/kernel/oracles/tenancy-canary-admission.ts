@@ -19,15 +19,7 @@ import {
   type AnchorBinding,
 } from './tenancy-created-id.ts'
 import { assessUnauthClaim } from './tenancy-peer-unauth.ts'
-import {
-  ancestorDetail,
-  holderOutranks,
-  isAncestorTenant,
-  PLATFORM_SCOPE_DETAIL,
-  peerClaimReject,
-  proberScopeReject,
-  UNATTESTED_TENANT_HIERARCHY,
-} from '../support/tenant-boundary-relation.ts'
+import * as boundary from '../support/tenant-boundary-relation.ts'
 import * as locationId from './tenancy-location-id.ts'
 import { victimNodeBinding } from '../support/tenancy-graph-binding.ts'
 import { bracketCreditedId } from '../support/object-binding-bracket-credit.ts'
@@ -198,11 +190,9 @@ function holderConfinesValue(
 /** DET-M2: a read-seed holder-custody claim (holder off the peer ladder, ranked prober) and its server witness. */
 function heldAbove(input: TenancyCanaryInput, seed: HostCanaryMintRecord | undefined): boolean {
   const { victimSetupExchange: anchor, probeExchange: probe } = input
-  const ranked = anchor !== undefined && holderOutranks(anchor.actorRole, probe.actorRole)
+  const ranked = anchor !== undefined && boundary.holderOutranks(anchor.actorRole, probe.actorRole)
   if (input.mode !== 'read' || !seed || !anchor || !ranked) return false
-  const extra = [input.attackerBaselineExchange, input.beforeReadExchange, input.afterReadExchange]
-  const pool = [anchor, probe, ...extra.flatMap(opt), ...(input.controlExchanges ?? [])]
-  pool.push(...(input.anonExchanges ?? []), ...(input.transcript ?? []))
+  const pool = boundary.claimExchanges(input)
   const graph = buildOracleFactGraph(pool)
   return graph.integrity.ok && holderConfinesValue(graph, pool, anchor, probe, input.victimCanary)
 }
@@ -221,20 +211,6 @@ export const consAnon = (
   c.kind !== 'conserved' ||
   (a.exchangeId === c.anonExchangeId &&
     new Set(pool.filter(x => x.exchangeId === c.anonExchangeId).map(oracleFactId)).size === 1)
-
-/** Every exchange of the claim's input a prober principal may also have sent (the platform-scope pool). */
-const tenancyScopePool = (input: TenancyCanaryInput): readonly TenancyCanaryExchange[] => [
-  ...[
-    input.victimSetupExchange,
-    input.attackerBaselineExchange,
-    input.beforeReadExchange,
-    input.afterReadExchange,
-  ].filter((x): x is TenancyCanaryExchange => x !== undefined),
-  ...(input.controlExchanges ?? []),
-  ...(input.anonExchanges ?? []),
-  ...(input.transcript ?? []),
-  ...input.priorRunGrants,
-]
 
 /** Stage 1: admit the claim (mint custody -> attribution -> sequenced pool -> fact graph -> anchor -> principal_b node). */
 export function admitTenancyClaim(
@@ -281,26 +257,18 @@ export function admitTenancyClaim(
       attackerTenant: attackerTenant || null,
     })
   }
-  // DJ-GFT S3: a cross-tenant prober with declared platform scope (anywhere in the round's pool) or of a host-attested
-  // ancestor tenant reads the owner's object under its own declared authority, never across an isolation boundary.
-  if (!unauth && !peer) {
-    if (proberScopeReject(probe, tenancyScopePool(input)))
-      return no('prober_platform_scope', PLATFORM_SCOPE_DETAIL, { victimTenant, attackerTenant })
-    const hierarchy = input.tenantHierarchy ?? UNATTESTED_TENANT_HIERARCHY
-    const anc = isAncestorTenant(attackerTenant, victimTenant, hierarchy)
-    if (anc.ancestor)
-      return no('prober_tenant_ancestor', ancestorDetail(anc), { victimTenant, attackerTenant })
-  }
+  const anc = boundary.isAncestorTenant(attackerTenant, victimTenant, boundary.hierarchyOf(input))
+  const seal = unauth || peer ? null : boundary.proberSealReject(input, anc) // DJ-GFT S3 prober seal
+  if (seal) return no(seal.code, seal.detail, { victimTenant, attackerTenant })
   if (peer && (input.peerIsolation !== true || !seedMint) && !heldAbove(input, seedMint))
     return no('same_tenant_not_cross_tenant', 'same tenant', { victimTenant, attackerTenant })
   const mutErr = mode === 'write' ? mutationCanaryReject(input, attackerTenant, preBirthVeto) : null
   if (mutErr) return no(...mutErr, { victimTenant, attackerTenant, victimCanaryVerified: true })
-  const mutationCanaryVerified = mode === 'write'
   const ev: Partial<TenancyCanaryEvidence> = {
     victimTenant,
     attackerTenant,
     victimCanaryVerified: true,
-    mutationCanaryVerified,
+    mutationCanaryVerified: mode === 'write',
   }
   const anchor = mode === 'read' ? input.victimSetupExchange : input.beforeReadExchange
   if (!anchor)
@@ -319,7 +287,7 @@ export function admitTenancyClaim(
     return no('victim_anchor_persona_mismatch', 'ownerPersona mismatch', ev)
   // DJ6-S3: a same-tenant claim is an equal peer (the one relation) or DET-M2 holder custody (`heldAbove`).
   const peerReject =
-    peer && peerClaimReject(anchor, probe, input.peerIsolation === true && !!seedMint)
+    peer && boundary.peerClaimReject(anchor, probe, input.peerIsolation === true && !!seedMint)
   if (peerReject && !heldAbove(input, seedMint)) return no(peerReject, 'peer tier', ev)
   if (
     victimMint.mintedInExchangeId !== anchor.exchangeId &&

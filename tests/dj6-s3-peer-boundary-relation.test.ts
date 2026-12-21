@@ -103,7 +103,8 @@ test('assessTenantBoundaryRelation: cross tenant, claimed peer tiers, holder cus
   const claimed = { sameTenantPeer: 'claimed' } as const
   const plain = { sameTenantPeer: 'not_claimed' } as const
   assert.equal(
-    assessTenantBoundaryRelation(party('a', 't1', 'member'), party('b', 't2', 'admin'), plain, NO_H).kind,
+    assessTenantBoundaryRelation(party('a', 't1', 'member'), party('b', 't2', 'admin'), plain, NO_H)
+      .kind,
     'cross_tenant',
   )
   const peer = assessTenantBoundaryRelation(

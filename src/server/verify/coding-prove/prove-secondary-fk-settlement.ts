@@ -178,7 +178,12 @@ const ownerRelationOf = (
   probe: RecordedProveExchange,
 ): TenantBoundaryRelation =>
   // Owner selection only: the kernel judges the ancestor veto over the host's sealed hierarchy at settlement.
-  assessTenantBoundaryRelation(ex, probe, { sameTenantPeer: 'claimed' }, UNATTESTED_TENANT_HIERARCHY)
+  assessTenantBoundaryRelation(
+    ex,
+    probe,
+    { sameTenantPeer: 'claimed' },
+    UNATTESTED_TENANT_HIERARCHY,
+  )
 const isOwnerExchange = (ex: RecordedProveExchange, probe: RecordedProveExchange): boolean => {
   const rel = ownerRelationOf(ex, probe).kind
   return (

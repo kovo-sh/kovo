@@ -58,9 +58,26 @@ describe('sweepProbesOf: outranking authority is never an auto-matrix prober', (
 
   it('folds every declared platform-scope spelling, never a tenant-scoped admin / owner / staff role', () => {
     const at = (role: string) => persona('x', 'tenant-x', role)
-    for (const role of ['Super Admin', 'super-admin', 'platform_admin', 'sysadmin', 'global_admin', 'root@acme'])
+    for (const role of [
+      'Super Admin',
+      'super-admin',
+      'super_admin',
+      'SUPERADMIN',
+      'superadmin@acme',
+    ])
       assert.equal(holdsPlatformScope(at(role)), true, role)
-    for (const role of ['admin', 'owner', 'org_admin', 'tenant_admin', 'branch_admin', 'staff', 'operator', 'manager'])
+    for (const role of [
+      'admin',
+      'owner',
+      'org_admin',
+      'tenant_admin',
+      'branch_admin',
+      'staff',
+      'operator',
+      'manager',
+      'Billing Manager',
+    ])
+      // Structural only: a tenant-scoped / opaque label is never platform scope (no role-name word list).
       assert.equal(holdsPlatformScope(at(role)), false, role)
     assert.equal(holdsPlatformScope({ ...of('global'), authenticated: false }), false)
   })
