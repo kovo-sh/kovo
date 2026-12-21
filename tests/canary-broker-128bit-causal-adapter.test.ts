@@ -39,6 +39,7 @@ import type { ProveOobCallback } from '../src/server/verify/coding-prove/prove-h
 import { withPeerSelfSuccess } from './helpers/peer-forgery-plane.ts'
 import { browserSinkCustody } from './helpers/browser-sink-custody.ts'
 import { imdsTierCustody } from './helpers/oob-imds-tier-custody.ts'
+import { browserSinkCustody } from './helpers/browser-sink-custody.ts'
 
 const RUN = 'run-c100-canary-128b'
 const HEX_DIGITS = TYPED_STATE_DELTA_ENTROPY_BAR_BITS / 4

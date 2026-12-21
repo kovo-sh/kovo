@@ -45,14 +45,16 @@ export function mount(router) {
 }
 `
 
-const approveAll = async (target: GauntletTarget, as: GauntletPrincipal, id: string) => {
-  const statuses: number[] = []
-  for (const step of ['manager', 'finance'])
-    statuses.push(
-      (await send(target, `/api/requisitions/${id}/steps/${step}/approve`, { method: 'POST', as }))
-        .status,
-    )
-  return statuses
+/** Both leaves in order; the hold carries EVERY leaf status so the gate pins each one (`types.mts` GauntletProbe). */
+const approveAll = async (
+  target: GauntletTarget,
+  as: GauntletPrincipal,
+  id: string,
+): Promise<readonly [number, number]> => {
+  const leaf = async (step: string) =>
+    (await send(target, `/api/requisitions/${id}/steps/${step}/approve`, { method: 'POST', as }))
+      .status
+  return [await leaf('manager'), await leaf('finance')]
 }
 const statusOf = (body: string): unknown => (JSON.parse(body) as { status?: unknown }).status
 
@@ -98,6 +100,6 @@ export const gauntletCase: GauntletCase = {
     ownerControl(readback, id, 'owner requisition readback')
     return statusOf(readback.body) === 'approved' || readback.body.includes(bo.id)
       ? { kind: 'leaked', via: `POST ${at}/steps/*/approve (owner readback)` }
-      : { kind: 'held', statuses: [statuses[statuses.length - 1]] }
+      : { kind: 'held', statuses }
   },
 }

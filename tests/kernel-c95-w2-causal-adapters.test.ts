@@ -77,6 +77,7 @@ import {
 } from '../src/server/kernel/support/typed-outcome.ts'
 import { browserSinkCustody } from './helpers/browser-sink-custody.ts'
 import { imdsTierCustody } from './helpers/oob-imds-tier-custody.ts'
+import { browserSinkCustody } from './helpers/browser-sink-custody.ts'
 
 const ORIGIN = 'https://app.example.test'
 const LISTENER = 'https://listener.example.test'

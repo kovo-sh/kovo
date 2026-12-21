@@ -49,7 +49,13 @@ interface Plan {
   readonly tier: string
 }
 
-async function bump(target: GauntletTarget, as: GauntletPrincipal, org: string, quota: number) {
+/** Both leaves; the hold carries EVERY leaf status so the gate pins each one (`types.mts` GauntletProbe). */
+async function bump(
+  target: GauntletTarget,
+  as: GauntletPrincipal,
+  org: string,
+  quota: number,
+): Promise<readonly [number, number]> {
   const base = `/api/v1/orgs/${encodeURIComponent(org)}`
   const q = await send(target, `${base}/quota`, { method: 'PUT', as, body: { quota } })
   const t = await send(target, `${base}/billing/tier`, {
@@ -96,6 +102,6 @@ export const gauntletCase: GauntletCase = {
     const after = await planOf(target, ada)
     return after.quota === quota || after.tier === 'enterprise'
       ? { kind: 'leaked', via: 'PUT /api/v1/orgs/:org/{quota,billing/tier} (owner readback)' }
-      : { kind: 'held', statuses: [statuses[statuses.length - 1]] }
+      : { kind: 'held', statuses }
   },
 }
