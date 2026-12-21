@@ -1,0 +1,220 @@
+// @kernel
+/**
+ * DJ-AFL S1 (R3-05) Wave-0 acceptance spec: `anti_abuse_parity` wire-proven failed-guess parity
+ * (`kernel/support/anti-abuse-wire-parity.ts`). A synthetic HTML form login answers a wrong password with the `200`
+ * login page: with host wire custody (twin pre/post controls, an ablation-proven session carrier, isolated burst jar)
+ * the vulnerable app confirms, while the locked clean twin and every FP counterexample rejects with its exact code.
+ * Replays the `aflPins` of `tests/parity/corpus/r305-dj-afl-*.json` (each FP beside a confirming clean twin).
+ */
+import assert from 'node:assert/strict'
+import { readdirSync, readFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+import { describe, it } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import {
+  evaluateAntiAbuseParity,
+  type AntiAbuseParityInput,
+} from '../src/server/kernel/oracles/anti-abuse-parity.ts'
+import {
+  classifyKernelRejectCode,
+  isKernelRefutation,
+} from '../src/server/verify/leads/reject-lattice.ts'
+import {
+  aflCustody,
+  aflInput,
+  PRE_SESSION,
+  type AflMutation,
+} from './helpers/anti-abuse-form-login-fixture.ts'
+
+type Input = Omit<AntiAbuseParityInput, 'authCustody'>
+const run = (input: Input) => evaluateAntiAbuseParity({ ...input, authCustody: aflCustody })
+const CORPUS_DIR = join(
+  resolve(dirname(fileURLToPath(import.meta.url)), '..'),
+  'tests',
+  'parity',
+  'corpus',
+)
+interface AflPin {
+  id: string
+  side: 'fp' | 'tp'
+  input: Input
+  expected: { confirmed: boolean; rejectedBy: string | null }
+}
+const corpus = readdirSync(CORPUS_DIR)
+  .filter(f => /^r305-dj-afl-.*\.json$/.test(f))
+  .sort()
+  .map(
+    f =>
+      JSON.parse(readFileSync(join(CORPUS_DIR, f), 'utf8')) as {
+        id: string
+        side: string
+        covers: { files: string[] }
+        aflPins: AflPin[]
+      },
+  )
+
+const FP_CODES: Readonly<Record<Exclude<AflMutation, 'vulnerable'>, string>> = {
+  locked: 'anti_abuse_control_twin_mismatch',
+  stale_csrf: 'anti_abuse_preauth_stage_unproven',
+  wrong_content_type: 'anti_abuse_preauth_stage_unproven',
+  antiforgery_churn: 'anti_abuse_carrier_not_session',
+  step_up_challenge: 'anti_abuse_control_twin_mismatch',
+  set_cookie_truncated: 'anti_abuse_set_cookie_truncated',
+  ambient_session_on_burst: 'anti_abuse_ambient_carrier_on_burst',
+  cross_tenant_split: 'anti_abuse_custody_tenant_unbound',
+  intervening_reset: 'anti_abuse_interval_not_exclusive',
+}
+
+describe('anti_abuse_parity wire-proven failed-guess parity (@kernel)', () => {
+  it('confirms the vulnerable 200 HTML form login on host wire parity, naming the ablation-proven carrier', () => {
+    const v = run(aflInput('vulnerable'))
+    assert.equal(v.confirmed, true, v.reason)
+    assert.equal(v.rejectedBy, null)
+    assert.equal(v.evidence.wireProvenSessionCarrier, 'sid')
+    assert.equal(v.evidence.burstStatus, 200)
+  })
+
+  it('keeps the 200 burst a non-auth failure without host wire parity (main parity)', () => {
+    for (const wireParity of [null, undefined]) {
+      const v = run({ ...aflInput('vulnerable'), wireParity })
+      assert.equal(v.rejectedBy, 'anti_abuse_non_auth_failure_in_burst')
+    }
+  })
+
+  for (const [mutation, code] of Object.entries(FP_CODES)) {
+    it(`rejects ${mutation} with ${code}`, () => {
+      const v = run(aflInput(mutation as AflMutation))
+      assert.equal(v.confirmed, false)
+      assert.equal(v.rejectedBy, code, v.reason)
+    })
+  }
+
+  it('fails closed without a pre-control, its custody, or a windowed arm', () => {
+    const base = aflInput('vulnerable')
+    const arms = { ...base.wireParity!.arms }
+    delete arms['guess-3']
+    const unwindowed = {
+      ...arms,
+      'guess-3': { ...base.wireParity!.arms['guess-3']!, timingWindowed: false },
+    }
+    for (const input of [
+      { ...base, preControl: null },
+      { ...base, preControl: { ...base.preControl!, pathAndQuery: '/session' } },
+      { ...base, wireParity: { ...base.wireParity!, arms } },
+      { ...base, wireParity: { ...base.wireParity!, arms: unwindowed } },
+    ])
+      assert.equal(run(input).rejectedBy, 'anti_abuse_wire_parity_unbound')
+  })
+
+  it('needs the ablation readback bracket and a freshly minted, guess-free carrier', () => {
+    const base = aflInput('vulnerable')
+    const arms = base.wireParity!.arms
+    const post = arms['post-control']!
+    const reused = { ...post, setCookieTransitions: arms['pre-control']!.setCookieTransitions }
+    const guessMint = { ...arms['guess-0']!, setCookieTransitions: post.setCookieTransitions }
+    const noReplay = { ...base.preControlReadback!, livenessReplay: null }
+    for (const input of [
+      { ...base, preControlReadback: null },
+      { ...base, preControlReadback: noReplay },
+      { ...base, wireParity: { ...base.wireParity!, arms: { ...arms, 'post-control': reused } } },
+      { ...base, wireParity: { ...base.wireParity!, arms: { ...arms, 'guess-0': guessMint } } },
+    ])
+      assert.equal(run(input).rejectedBy, 'anti_abuse_carrier_not_session')
+  })
+
+  it('needs the near-miss anchor on the post-control jar state', () => {
+    const base = aflInput('vulnerable')
+    const arms = base.wireParity!.arms
+    const bumped = { ...arms['guess-14']!, incarnationAtSend: 1 }
+    for (const input of [
+      { ...base, wireParity: { ...base.wireParity!, nearMissShapeAnchorId: null } },
+      { ...base, wireParity: { ...base.wireParity!, nearMissShapeAnchorId: 'post-control' } },
+      { ...base, wireParity: { ...base.wireParity!, arms: { ...arms, 'guess-14': bumped } } },
+    ])
+      assert.equal(run(input).rejectedBy, 'anti_abuse_preauth_stage_unproven')
+  })
+
+  it('rejects a caller-supplied field the re-rendered form declares hidden', () => {
+    const base = aflInput('vulnerable')
+    const hidden = '<input type="hidden" name="next" value="/">'
+    const withNext = <T extends { requestBody?: unknown }>(ex: T): T => ({
+      ...ex,
+      requestBody: `${String(ex.requestBody)}&next=%2F`,
+    })
+    const input = {
+      ...base,
+      preControl: withNext(base.preControl!),
+      validControl: withNext(base.validControl!),
+      invalidBurst: base.invalidBurst.map(g => ({
+        ...withNext(g),
+        responseBody: String(g.responseBody).replace('<button>', `${hidden}<button>`),
+      })),
+    }
+    assert.equal(run(input).rejectedBy, 'anti_abuse_preauth_stage_unproven')
+  })
+
+  it('rejects a pre-control that is not the post-control twin request', () => {
+    const base = aflInput('vulnerable')
+    const pre = base.preControl!
+    const otherPassword = {
+      ...pre,
+      requestBody: String(pre.requestBody).replace('correct-horse', 'other'),
+    }
+    assert.equal(
+      run({ ...base, preControl: otherPassword }).rejectedBy,
+      'anti_abuse_control_twin_mismatch',
+    )
+  })
+
+  it('rejects a carrier whose readback value is not the pre-control mint', () => {
+    const base = aflInput('vulnerable')
+    const rb = base.preControlReadback!
+    const swap = (h: Record<string, string> | null | undefined) => ({
+      cookie: String(h?.cookie).replace(PRE_SESSION, 'f'.repeat(32)),
+    })
+    const foreign = {
+      readback: { ...rb.readback, requestHeaders: swap(rb.readback.requestHeaders) },
+      negativeControl: rb.negativeControl,
+      livenessReplay: rb.livenessReplay && {
+        ...rb.livenessReplay,
+        requestHeaders: swap(rb.livenessReplay.requestHeaders),
+      },
+    }
+    assert.equal(
+      run({ ...base, preControlReadback: foreign }).rejectedBy,
+      'anti_abuse_carrier_not_session',
+    )
+  })
+
+  it('classifies every new reject code; only the twin mismatch refutes', () => {
+    for (const code of new Set(Object.values(FP_CODES)).add('anti_abuse_wire_parity_unbound')) {
+      const cls = classifyKernelRejectCode(code)
+      assert.notEqual(cls, 'inconclusive', code)
+      assert.equal(isKernelRefutation(code), code === 'anti_abuse_control_twin_mismatch', code)
+    }
+  })
+
+  it('replays the r305-dj-afl corpus pins, each FP beside a confirming clean twin', () => {
+    assert.equal(corpus.length, 8)
+    for (const c of corpus) {
+      assert.equal(c.side, 'fp', c.id)
+      assert.ok(
+        c.covers.files.includes('src/server/kernel/support/anti-abuse-wire-parity.ts'),
+        c.id,
+      )
+      assert.ok(
+        c.aflPins.some(p => p.side === 'fp'),
+        c.id,
+      )
+      assert.ok(
+        c.aflPins.some(p => p.side === 'tp' && p.expected.confirmed),
+        c.id,
+      )
+      for (const pin of c.aflPins) {
+        const v = run(pin.input)
+        assert.equal(v.confirmed, pin.expected.confirmed, `${c.id}/${pin.id}: ${v.reason}`)
+        assert.equal(v.rejectedBy, pin.expected.rejectedBy, `${c.id}/${pin.id}`)
+      }
+    }
+  })
+})

@@ -1,0 +1,373 @@
+/**
+ * DJ-AFL S1 (R3-05): wire-proven failed-guess parity for `anti_abuse_parity`. A form login answers a wrong password with
+ * a `2xx` page (the login form re-rendered), so the status alone never proves a failed guess. Such a burst arm counts
+ * as an auth failure only when host-attested wire custody proves it, all of the following, each failing closed:
+ *
+ * 1. Custody: every burst arm, the valid pre-control (sent before the burst) and the post-control carry broker wire
+ *    custody (`AntiAbuseWireParityFacts`), timed in the host window; a truncated `Set-Cookie` plane never reads.
+ * 2. One tenant scope, one exclusive interval: every arm acts in the same tenant, the pre-control landed before every
+ *    guess was sent, and the host attests no unrecorded exchange in the interval (a reset there never confirms).
+ * 3. No ambient carrier: every arm is unbound, sends zero persona credential atoms and only cookies minted in this
+ *    round, and no burst arm / post-control rides the pre-control's jar (its freshly minted session).
+ * 4. Same pre-auth stage: every arm sends the same non-cookie context headers and CSRF wire binding, carries no
+ *    caller-supplied anti-forgery field (a stale token the binder did not attach: `classifyAntiForgeryFormField`, or a
+ *    hidden input the re-rendered form declares), and one guess (the near-miss anchor) rode the post-control's exact
+ *    jar state (same jar, same incarnation): the guesses reached the stage the control passed.
+ * 5. Twin controls: pre- and post-control send the same request (anti-forgery fields aside) and answer the same status,
+ *    redirect target and minted / cleared cookie names (a step-up or pending-MFA answer after the burst differs).
+ * 6. Session carrier: a cookie both controls mint afresh (distinct value HMACs) and no guess mints, proven a session
+ *    carrier by ablation: a readback carrying the pre-control's minted value on a non-login, non-public route answers a
+ *    substantive `ok`, the same request with only that value swapped answers a typed credential denial, and the
+ *    byte-identical replay answers `ok` again. Provenance, never cookie-name spelling.
+ *
+ * Pure: no I/O, clock or randomness.
+ */
+import type { AttestedExchangeRef } from '../../../shared/brands.ts'
+import type {
+  AuthCustodyRoute,
+  ObservedAuthCustodyFacts,
+} from '../../core/http/auth-custody-facts.ts'
+import { classifyAntiForgeryFormField } from '../../core/http/credential-headers.ts'
+import { htmlFormScopes } from '../../core/http/html-wire-codec.ts'
+import type {
+  SetCookieTransition,
+  WireBindingHmac,
+  WireCsrfBinding,
+} from '../../core/ports/kernel-host-ports.ts'
+import type { EvidenceView } from '../evidence-view/types.ts'
+import { controlFlipsToOk } from './anti-abuse-envelope.ts'
+import {
+  livenessReplaysReadback,
+  negativeControlRefuses,
+  type ReadbackBracket,
+} from './anti-abuse-readback-control.ts'
+import { outcomeIsAuthDenial, type TypedOutcome } from './typed-outcome.ts'
+
+/** One arm's broker wire custody (run-scoped HMACs and names only, never a credential value). */
+export interface AntiAbuseArmWireCustody {
+  readonly exchangeId: string
+  readonly setCookieTransitions: readonly SetCookieTransition[]
+  readonly responseSetCookieHeaderTruncated: boolean
+  readonly nonCookieContextHeaderDigest: WireBindingHmac
+  readonly csrfWireBinding: Readonly<WireCsrfBinding> | null
+  readonly jarId: string
+  /** The jar incarnation read at send: two hops reading the same one rode the same jar cookie state. */
+  readonly incarnationAtSend: number
+  readonly hostPersonaBindingKind: 'unbound' | 'bound'
+  readonly wireCredentialAtomsCount: number
+  /** Every cookie the arm sent has an attested source minted in this proof round (vacuously true with none). */
+  readonly sentCookieSourcesInRound: boolean
+  readonly actorTenant: string | null
+  /** The host timed the arm inside its proof window. */
+  readonly timingWindowed: boolean
+}
+export interface AntiAbuseWireParityFacts {
+  /** Keyed by exchange id: every burst arm, the pre-control and the post-control. */
+  readonly arms: Readonly<Record<string, AntiAbuseArmWireCustody>>
+  /** The host saw no unrecorded exchange between the pre-control landing and the post-control hand-off. */
+  readonly intervalExclusive: boolean
+  /** The burst arm sent from the post-control's exact jar state (same jar and incarnation). */
+  readonly nearMissShapeAnchorId: string | null
+}
+/** One sealed arm: its id, ref and decoded request fields (query, body, `authorization`). */
+export interface WireParityArm {
+  readonly id: string
+  readonly ref: AttestedExchangeRef
+  readonly fields: ReadonlyMap<string, string>
+}
+export interface WireParityGateInput {
+  readonly facts: AntiAbuseWireParityFacts
+  readonly view: EvidenceView
+  /** Host order (sealed completion order and event stamps): `a` landed before `b` was sent. */
+  readonly before: (a: string, b: string) => boolean
+  readonly custody: ObservedAuthCustodyFacts
+  readonly target: AuthCustodyRoute
+  readonly burst: readonly WireParityArm[]
+  /** `null`: no sealed pre-control bound (C-BIND-1) to the post-control's operation. */
+  readonly preControl: WireParityArm | null
+  readonly postControl: WireParityArm
+  /** The pre-control session readback and its host ablation bracket, host-ordered after the pre-control (`null`: none). */
+  readonly readback: ReadbackBracket | null
+}
+export type WireParityGateResult =
+  | { readonly ok: true; readonly carrier: string }
+  | { readonly ok: false; readonly suffix: string; readonly need: string; readonly reason: string }
+
+/** Burst auth-failure wire class: a 401 / 403 auth denial or a well-formed 422 validation refusal (wire fold only). */
+export const isAuthFailureClass = (o: TypedOutcome): boolean =>
+  outcomeIsAuthDenial(o) || (o.kind === 'refused' && o.refusal === 'validation' && o.wellFormed)
+
+/** GraphQL over HTTP error envelope. A generic 2xx body supplies no auth-denial status. */
+export function isGraphqlFailure(
+  contentType: string | null | undefined,
+  document: unknown,
+): boolean {
+  const type = contentType?.split(';', 1)[0]?.trim().toLowerCase()
+  if (
+    type !== 'application/graphql-response+json' ||
+    document === null ||
+    typeof document !== 'object'
+  )
+    return false
+  const { data, errors } = document as Record<string, unknown>
+  return data == null && Array.isArray(errors) && errors.length > 0
+}
+
+const mit = (suffix: string, need: string, reason: string): WireParityGateResult => ({
+  ok: false,
+  suffix,
+  need,
+  reason,
+})
+const SET_COOKIE_SPLIT = /,(?=\s*[^;,=\s]+=)/
+const names = (t: readonly SetCookieTransition[], kind: SetCookieTransition['kind']): string[] =>
+  [...new Set(t.filter(x => x.kind === kind).map(x => x.name))].sort()
+const sameList = (a: readonly string[], b: readonly string[]): boolean =>
+  JSON.stringify(a) === JSON.stringify(b)
+const csrfShape = (b: Readonly<WireCsrfBinding> | null): string =>
+  JSON.stringify(
+    b && [b.headerName, b.mirroredCookie, b.bodyFields.map(f => `${f.kind}:${f.name}`).sort()],
+  )
+const sameRoute = (a: { origin: string; path: string }, b: { origin: string; path: string }) =>
+  a.origin === b.origin && a.path === b.path
+
+/** Sealed header values of one plane (`null`: unseen, truncated or lossy). */
+function headerValues(
+  view: EvidenceView,
+  ref: AttestedExchangeRef,
+  plane: 'request' | 'response',
+  name: string,
+): string[] | null {
+  const values = view.wireHeaders(ref, plane, name)
+  return 'kind' in values ? null : values.map(v => view.read(v))
+}
+/** The one value `name` carries on a `Cookie` header (`;`-split) or `Set-Cookie` lines (`null`: absent or repeated). */
+function cookieValue(lines: readonly string[], name: string, setCookie: boolean): string | null {
+  const pairs = lines.flatMap(line =>
+    setCookie
+      ? line.split(SET_COOKIE_SPLIT).map(c => c.split(';', 1)[0]!.trim())
+      : line.split(';').map(c => c.trim()),
+  )
+  const own = pairs.filter(p => p.slice(0, p.indexOf('=')) === name)
+  const value = own.length === 1 ? own[0]!.slice(name.length + 1).trim() : ''
+  return value || null
+}
+/** Hidden inputs the re-rendered login form(s) declare (WHATWG form scopes; a cut page declares nothing readable). */
+function hiddenFormFields(view: EvidenceView, ref: AttestedExchangeRef): Set<string> {
+  const text = view.rawBodyText(ref, 'response')
+  const out = new Set<string>()
+  if ('kind' in text) return out
+  for (const scope of htmlFormScopes(view.read(text)))
+    for (const tag of scope.contents) {
+      const attr = (n: string) => tag.attributes.find(a => a.name === n)?.value
+      if (tag.name === 'input' && attr('type')?.trim().toLowerCase() === 'hidden') {
+        const name = attr('name')?.trim()
+        if (name) out.add(name)
+      }
+    }
+  return out
+}
+/** Every sealed request / response plane of the arms (a negative-control stand-in must be unseen on all of them). */
+function priorWire(view: EvidenceView, arms: readonly WireParityArm[]): string[] {
+  return arms.flatMap(({ ref }) => [
+    ...(headerValues(view, ref, 'request', 'cookie') ?? []),
+    ...(headerValues(view, ref, 'response', 'set-cookie') ?? []),
+    ...(['request', 'response'] as const).flatMap(plane => {
+      const text = view.rawBodyText(ref, plane)
+      return 'kind' in text ? [] : [view.read(text)]
+    }),
+  ])
+}
+/** The readback's other request planes: target, every non-cookie header value and the body. */
+function otherPlanes(view: EvidenceView, bracket: ReadbackBracket): string[] {
+  const { ref, headerNames, wire } = bracket.readback
+  const body = view.rawBodyText(ref, 'request')
+  return [
+    wire.target,
+    ...headerNames
+      .filter(n => n !== 'cookie')
+      .flatMap(n => headerValues(view, ref, 'request', n) ?? []),
+    ...('kind' in body ? [] : [view.read(body)]),
+  ]
+}
+
+/** Ablation proves `name` (the value `minted` on the pre-control) is the session carrier the readback route reads. */
+function carrierAblated(
+  input: WireParityGateInput,
+  name: string,
+  minted: string,
+  pre: WireParityArm,
+): boolean {
+  const { view, readback: bracket, custody } = input
+  if (!bracket) return false
+  const { readback, negativeControl, livenessReplay } = bracket
+  const route = readback.route
+  if (
+    sameRoute(route, input.target) ||
+    [...custody.verifiedLoginTargets, ...custody.publicRoutes].some(r => sameRoute(r, route))
+  )
+    return false
+  const rbCookie = headerValues(view, readback.ref, 'request', 'cookie')
+  const ncCookie = headerValues(view, negativeControl.ref, 'request', 'cookie')
+  if (rbCookie?.length !== 1 || ncCookie?.length !== 1) return false
+  const foreign = cookieValue(ncCookie, name, false)
+  if (cookieValue(rbCookie, name, false) !== minted || foreign === null) return false
+  const arms = [pre, input.postControl, ...input.burst]
+  return (
+    controlFlipsToOk(view, readback.ref) &&
+    negativeControlRefuses(
+      view,
+      bracket,
+      { name: 'cookie', header: rbCookie[0]!, token: minted },
+      { name: 'cookie', header: ncCookie[0]!, token: foreign },
+      otherPlanes(view, bracket),
+      priorWire(view, arms),
+    ) &&
+    livenessReplaysReadback(view, bracket) &&
+    controlFlipsToOk(view, livenessReplay.ref)
+  )
+}
+
+/** Twin controls: same request (anti-forgery fields aside), status, redirect target and cookie transitions. */
+function twinControls(
+  view: EvidenceView,
+  origin: string,
+  pre: WireParityArm,
+  preFacts: AntiAbuseArmWireCustody,
+  post: WireParityArm,
+  postFacts: AntiAbuseArmWireCustody,
+): boolean {
+  const antiForgery = (n: string, v: string | undefined) =>
+    v !== undefined && classifyAntiForgeryFormField(n, v) !== null
+  const fieldsTwin =
+    sameList([...pre.fields.keys()].sort(), [...post.fields.keys()].sort()) &&
+    [...pre.fields].every(
+      ([n, v]) =>
+        v === post.fields.get(n) || (antiForgery(n, v) && antiForgery(n, post.fields.get(n))),
+    )
+  const location = (arm: WireParityArm): string | null | undefined => {
+    const values = headerValues(view, arm.ref, 'response', 'location')
+    if (values === null || values.length > 1) return undefined
+    const raw = values[0]?.trim()
+    if (raw === undefined) return null
+    if (!URL.canParse(raw, origin)) return undefined
+    const url = new URL(raw, origin)
+    return `${url.origin}${url.pathname}${url.search}`
+  }
+  const loc = location(pre)
+  return (
+    fieldsTwin &&
+    view.read(view.status(pre.ref)) === view.read(view.status(post.ref)) &&
+    loc !== undefined &&
+    loc === location(post) &&
+    (['minted', 'cleared'] as const).every(kind =>
+      sameList(
+        names(preFacts.setCookieTransitions, kind),
+        names(postFacts.setCookieTransitions, kind),
+      ),
+    )
+  )
+}
+
+/** The wire-parity gate for a `2xx` burst; see the module doc for each obligation. */
+export function evaluateWireParityGate(input: WireParityGateInput): WireParityGateResult {
+  const { facts, view, before, burst, preControl: pre, postControl: post } = input
+  const custodyOf = (arm: WireParityArm): AntiAbuseArmWireCustody | null => {
+    const c = Object.hasOwn(facts.arms, arm.id) ? facts.arms[arm.id] : undefined
+    return c && c.exchangeId === arm.id ? c : null
+  }
+  const preFacts = pre && custodyOf(pre)
+  const postFacts = custodyOf(post)
+  const burstFacts = burst.map(custodyOf)
+  if (!pre || !preFacts || !postFacts || burstFacts.some(c => c === null))
+    return mit('wire_parity_unbound', 'host_wire_parity_custody', 'An arm lacks wire custody.')
+  const guesses = burstFacts as AntiAbuseArmWireCustody[]
+  const all = [preFacts, postFacts, ...guesses]
+  if (!all.every(c => c.timingWindowed))
+    return mit('wire_parity_unbound', 'host_wire_parity_custody', 'An arm is unwindowed.')
+  const truncated = [pre, post, ...burst].some(
+    arm => headerValues(view, arm.ref, 'response', 'set-cookie') === null,
+  )
+  if (truncated || all.some(c => c.responseSetCookieHeaderTruncated))
+    return mit('set_cookie_truncated', 'complete_set_cookie_plane', 'Set-Cookie truncated.')
+  if (!all.every(c => c.actorTenant === preFacts.actorTenant))
+    return mit('custody_tenant_unbound', 'single_actor_tenant', 'Arms span tenants.')
+  if (!facts.intervalExclusive || !burst.every(b => before(pre.id, b.id)))
+    return mit(
+      'interval_not_exclusive',
+      'exclusive_pre_to_post_control_interval',
+      'Control interval not exclusive.',
+    )
+  const ambient = all.some(
+    c =>
+      c.hostPersonaBindingKind !== 'unbound' ||
+      c.wireCredentialAtomsCount !== 0 ||
+      !c.sentCookieSourcesInRound,
+  )
+  if (ambient || [postFacts, ...guesses].some(c => c.jarId === preFacts.jarId))
+    return mit(
+      'ambient_carrier_on_burst',
+      'isolated_unbound_burst_jar',
+      'An arm rode an ambient carrier.',
+    )
+  const hidden = new Set(burst.flatMap(b => [...hiddenFormFields(view, b.ref)]))
+  const callerToken = [pre, post, ...burst].some(arm =>
+    [...arm.fields].some(([n, v]) => hidden.has(n) || classifyAntiForgeryFormField(n, v) !== null),
+  )
+  const anchor = facts.nearMissShapeAnchorId
+  const anchorFacts = burstFacts[burst.findIndex(b => b.id === anchor)]
+  const anchored =
+    anchorFacts !== undefined &&
+    anchorFacts !== null &&
+    anchorFacts.jarId === postFacts.jarId &&
+    anchorFacts.incarnationAtSend === postFacts.incarnationAtSend
+  if (
+    callerToken ||
+    !anchored ||
+    !all.every(
+      c =>
+        c.nonCookieContextHeaderDigest === postFacts.nonCookieContextHeaderDigest &&
+        csrfShape(c.csrfWireBinding) === csrfShape(postFacts.csrfWireBinding),
+    )
+  )
+    return mit(
+      'preauth_stage_unproven',
+      'burst_reaches_control_auth_stage',
+      'Guesses may stop before the credential check.',
+    )
+  if (!twinControls(view, input.target.origin, pre, preFacts, post, postFacts))
+    return mit(
+      'control_twin_mismatch',
+      'pre_post_control_wire_twins',
+      'Post-control differs from pre-control.',
+    )
+  const burstMinted = new Set(guesses.flatMap(c => names(c.setCookieTransitions, 'minted')))
+  /** The one value HMAC `name` was minted with (`undefined`: unminted or minted twice). */
+  const mintedHmac = (c: AntiAbuseArmWireCustody, name: string) => {
+    const own = c.setCookieTransitions.flatMap(t =>
+      t.kind === 'minted' && t.name === name ? [t] : [],
+    )
+    return own.length === 1 ? own[0]!.valueHmac : undefined
+  }
+  const preSetCookie = headerValues(view, pre.ref, 'response', 'set-cookie') ?? []
+  const carrier = names(preFacts.setCookieTransitions, 'minted').find(name => {
+    const a = mintedHmac(preFacts, name)
+    const b = mintedHmac(postFacts, name)
+    const minted = cookieValue(preSetCookie, name, true)
+    return (
+      !burstMinted.has(name) &&
+      a !== undefined &&
+      b !== undefined &&
+      a !== b &&
+      minted !== null &&
+      carrierAblated(input, name, minted, pre)
+    )
+  })
+  if (carrier === undefined)
+    return mit(
+      'carrier_not_session',
+      'ablation_proven_session_carrier',
+      'No ablation-proven session carrier.',
+    )
+  return { ok: true, carrier }
+}

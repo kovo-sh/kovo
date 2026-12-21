@@ -14,6 +14,24 @@ export const ANTI_ABUSE_REJECT_CODES: OracleRejectCodes = {
     // is missing evidence the host re-supplies, like `missing_valid_control`, never a refutation (a retest stays
     // inconclusive). The decoded contradiction `anti_abuse_operation_unbound` is in the refuted table.
     anti_abuse_operation_unobserved: 'flash_suppliable',
+    // DJ-AFL wire-proven failed-guess parity (`kernel/support/anti-abuse-wire-parity.ts`, a `2xx` form-login burst):
+    // absent or truncated host wire custody is missing evidence; an unproven pre-auth stage, ambient carrier, tenant
+    // split, non-exclusive interval or unproven session carrier is a script fix. None refutes the claim. The literal and
+    // its runtime `anti_abuse_` spelling are both classified.
+    wire_parity_unbound: 'integrity',
+    anti_abuse_wire_parity_unbound: 'integrity',
+    set_cookie_truncated: 'integrity',
+    anti_abuse_set_cookie_truncated: 'integrity',
+    custody_tenant_unbound: 'flash_suppliable',
+    anti_abuse_custody_tenant_unbound: 'flash_suppliable',
+    interval_not_exclusive: 'flash_suppliable',
+    anti_abuse_interval_not_exclusive: 'flash_suppliable',
+    ambient_carrier_on_burst: 'flash_suppliable',
+    anti_abuse_ambient_carrier_on_burst: 'flash_suppliable',
+    preauth_stage_unproven: 'flash_suppliable',
+    anti_abuse_preauth_stage_unproven: 'flash_suppliable',
+    carrier_not_session: 'flash_suppliable',
+    anti_abuse_carrier_not_session: 'flash_suppliable',
   },
   // Settlement stage codes (`oracles/anti-abuse-parity.variant.ts`), before or around the kernel call: a missing / ambiguous
   // role-tagged arm, a control sent before the burst landed or a foreign exchange inside the burst -> control window is a script fix; an arm the host never
@@ -37,6 +55,9 @@ export const ANTI_ABUSE_REJECT_CODES: OracleRejectCodes = {
     // contradicting observation like `target_mismatch`. An opaque decode is `anti_abuse_operation_unobserved` (lattice F).
     anti_abuse_operation_unbound: true,
     control_cadence_mismatch: true,
+    // DJ-AFL: the post-burst valid credential no longer answers like its pre-burst twin (step-up, lockout page).
+    control_twin_mismatch: true,
+    anti_abuse_control_twin_mismatch: true,
     control_fixed_field_mismatch: true,
     control_matches_invalid_guess: true,
     control_not_after_burst: true,
