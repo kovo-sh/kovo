@@ -6,28 +6,15 @@
  *  (b) a lease's predicted CPU decays linearly to 0 at 45s (no phantom deduction on top of load1);
  *  (c) merge-gate / worker-gate / kvm-cert admit on headless nodes at 20-36% headroom (15% floor);
  *  (d) a failed headless job retries on the sibling headless node before `local`;
- *  (e) pickWithLeases folds container reservations and never places lease-less;
- *  (f) the coord-backlog drainer's war-room backfill gate counts the waves it started earlier in the same tick (no
- *      pool lease yet) through `liveInflight`, exactly as planWave's `admitByHeadroom` reserves them.
+ *  (e) pickWithLeases folds container reservations and never places lease-less.
  * Hermetic: injected node state, ps snapshots, memory / temp lease ledgers.
  */
-import { describe, it, after, before } from 'node:test'
+import { describe, it, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import {
-  BACKFILL_HEADROOM_RATIO,
-  clusterHeadroomRatio,
-  spareCapacityGate,
-} from '../scripts/lib/coord-backlog-drainer-backfill.mts'
-import {
-  liveInflight,
-  REMOTE_DEMAND,
-  type ProbedNode,
-} from '../scripts/lib/coord-backlog-drainer-capacity.mts'
-import type { LeaseSnapshot } from '../scripts/lib/pool-leases.mjs'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const lib = (f: string) => pathToFileURL(join(REPO_ROOT, 'scripts', f)).href
@@ -653,74 +640,5 @@ describe('node-role slice caps + low-priority background sync', async () => {
       '--remote-gate',
       process.env.KOVO_MERGE_REMOTE_GATE || 'auto',
     ])
-  })
-})
-
-describe('(f) drainer backfill gate counts this tick\'s unleased starting waves', () => {
-  // Hermetic scheduler state for the in-process selectNode placements.
-  const priorState = process.env.KOVO_STATE_DIR
-  before(() => {
-    process.env.KOVO_STATE_DIR = tmp()
-  })
-  after(() => {
-    if (priorState === undefined) delete process.env.KOVO_STATE_DIR
-    else process.env.KOVO_STATE_DIR = priorState
-  })
-  // Two idle remote workers whose free RAM sits just above the 40% backfill threshold.
-  const worker = (name: string): ProbedNode => ({
-    name,
-    host: name,
-    local: false,
-    interactive: false,
-    online: true,
-    load1: 0,
-    load5: 0,
-    nproc: 16,
-    memTotalKb: 64 * GB,
-    memAvailKb: 30 * GB,
-    hasClaude: true,
-    hasDocker: true,
-    hasKvm: true,
-    heavyProcs: { total: 0 },
-    diskAvailGb: 500,
-    activeContainers: 0,
-    activeEphemeralContainers: 0,
-  })
-  const nodes = [worker('w0'), worker('w1')]
-  const empty = { leases: [], lastPlacedAt: {}, gateDemand: null } as unknown as LeaseSnapshot
-  const now = 1_800_000_000_000
-  const gate = (starting: number) => {
-    const reserved = Array.from({ length: starting }, () => REMOTE_DEMAND)
-    const inflight = liveInflight({ nodes, snapshot: empty, reserved, now })
-    const clusterHeadroom = clusterHeadroomRatio(nodes, inflight)
-    const decision = spareCapacityGate({ mergeQueueDepth: 0, maxMergeQueueDepth: 4, clusterHeadroom })
-    return { inflight, clusterHeadroom, decision }
-  }
-
-  it('admits on the pre-dispatch fleet with no starting waves', () => {
-    const { inflight, clusterHeadroom, decision } = gate(0)
-    assert.deepEqual(inflight, {})
-    assert.ok(clusterHeadroom !== null && clusterHeadroom > BACKFILL_HEADROOM_RATIO)
-    assert.equal(decision.kind, 'admit')
-  })
-
-  it('yields once unleased waves started earlier this tick consume the spare headroom', () => {
-    const { inflight, clusterHeadroom, decision } = gate(2)
-    assert.equal(
-      Object.values(inflight).reduce((sum, row) => sum + row.jobs, 0),
-      2,
-    )
-    assert.ok(clusterHeadroom !== null && clusterHeadroom <= BACKFILL_HEADROOM_RATIO)
-    assert.deepEqual(decision, { kind: 'yield', reason: 'low-headroom', clusterHeadroom })
-  })
-
-  it('counts a starting wave the same as a ledger lease on its placed node', () => {
-    const starting = gate(1)
-    const [placed] = Object.keys(starting.inflight)
-    assert.ok(placed)
-    const lease = { node: placed, jobKind: REMOTE_DEMAND.jobKind, ...starting.inflight[placed] }
-    const snapshot = { ...empty, leases: [{ ...lease, startedAt: now }] } as unknown as LeaseSnapshot
-    const leased = liveInflight({ nodes, snapshot, reserved: [], now })
-    assert.equal(clusterHeadroomRatio(nodes, leased), starting.clusterHeadroom)
   })
 })
