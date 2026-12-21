@@ -51,6 +51,19 @@ function authorizePublicStateChange(host: LiveRunGraph, f: Run, assignmentId: st
   return false
 }
 
+/** Local-lab Tier-3 state change: the shared `authorizeStateChange` auto-approval, which refuses a host-stamped
+ * `shared_explore` hop's destructive write (typed `refusal`, emitted as an explicit event; never silent). */
+function authorizeLocalLabStateChange(host: LiveRunGraph, f: Run, assignmentId: string, secrets: readonly NamedSecret[],
+  origin: string, method: string, pathAndQuery: string, c?: StateChangeApprovalContext): boolean {
+  const verdict = authorizeStateChange({ runId: f.id, origin, method, pathAndQuery, scopeRevision: f.scopeRevision, context: c ?? null, localLabAutoApproval: true })
+  if (verdict.refusal) {
+    const preview = redact(`${method.toUpperCase()} ${origin}${pathAndQuery}`, secrets).slice(0, 400)
+    host.storage.event(f.id, 'v9.state_change_denied', `v9 state change denied (${verdict.refusal.code}): ${preview}`, { assignmentId, origin, method: method.toUpperCase(),
+      path: redact(pathAndQuery, secrets).slice(0, 512), reason: verdict.refusal.code, code: verdict.refusal.code, eligibilityCode: verdict.refusal.eligibilityCode, detail: verdict.refusal.reason })
+  }
+  return verdict.approved
+}
+
 /**
  * Connect ports the broker must admit for the approved origins: once any names an explicit non-default port (an `:8443`
  * target), every approved origin's effective port — so the explicit target is admitted and the default-port origins are
@@ -88,7 +101,10 @@ export function buildV9Grant(
       try {
         const f = host.storage.run(run.id)
         if (f.status !== 'running' || !permittedAtAdmission.has(origin) || !host.permitted(f, origin)) return false
-        if (allowLocalLab) return isLocalLabAllowed() && f.capabilityTier >= 3 && (f.approvalPolicy ?? 'auto_review') !== 'strict'
+        if (allowLocalLab) {
+          if (!isLocalLabAllowed() || f.capabilityTier < 3 || (f.approvalPolicy ?? 'auto_review') === 'strict') return false
+          return authorizeLocalLabStateChange(host, f, assignmentId, secrets, origin, method, pathAndQuery, context)
+        }
         return authorizePublicStateChange(host, f, assignmentId, secrets, deniedStateChanges, origin, method, pathAndQuery, context)
       } catch { return false }
     },
