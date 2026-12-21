@@ -15,8 +15,8 @@
  *  6. On the REAL repo, the merge-gate graph lane (`selectGraphTests`) runs the DJ-PROVE cross-oracle parity shards
  *     (`tests/dj-prove-cross-oracle-parity-shard-<k>.test.ts`, ~200 CPU-s) only when their static import closure or
  *     `tests/parity/corpus/**` changes, never for an unrelated scripts / test-file diff (each shard used to list
- *     `tests/`, a directory edge every test-file change hit); an added-only corpus case (PARITY-PIN-SCOPE) runs only
- *     its owning shard, a modified case / pin-signature edit / kernel co-change keeps every shard.
+ *     `tests/`, a directory edge every test-file change hit); an added or modified corpus case (PARITY-PIN-SCOPE) runs
+ *     only its owning shard, a deleted case / pin-signature edit / kernel co-change keeps every shard.
  *  7. A changed TP scenario record (`tests/parity/tp-scenarios/<file>.json`) keeps its scoped floor route AND seeds
  *     every walker of the scenario directory from the graph's directory references (no hand-written list): the
  *     clean-twin fuzzer CLI's suite and the recall-stack suites; a scripts-only change selects none of them.
@@ -406,10 +406,13 @@ describe('real repo: the dj-prove parity shards run only when their closure or c
     return `tests/parity/corpus/${corpus}`
   }
 
-  test('a modified parity corpus file (present at the base, or no git base) selects every shard', () => {
+  test('a parity corpus file with no git base selects every shard; present at the base, only its owning shard', () => {
     const corpus = firstCorpus()
-    assert.deepEqual(selectedShards([corpus]), allShards())
-    assert.deepEqual(selectedShards([corpus], { kind: 'git', ref: 'HEAD' }), allShards())
+    const shards = allShards()
+    assert.deepEqual(selectedShards([corpus]), shards)
+    const name = corpus.slice(corpus.lastIndexOf('/') + 1)
+    const own = `tests/dj-prove-cross-oracle-parity-shard-${parityShardOf(name, shards.length)}.test.ts`
+    assert.deepEqual(selectedShards([corpus], { kind: 'git', ref: 'HEAD' }), [own])
   })
 
   test('a pin-signature edit or a kernel co-change beside a corpus file keeps every shard / FULL', () => {

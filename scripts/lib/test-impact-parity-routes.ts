@@ -1,6 +1,6 @@
 /**
  * Scoped data routes for per-item parity registries under `tests/parity/**` (C103-W1-A, M4 / seam edge E1), and the
- * added-only parity corpus scope (PARITY-PIN-SCOPE pick a, `addedCorpusScope`).
+ * per-case parity corpus scope for added or modified cases (PARITY-PIN-SCOPE pick a, `corpusCaseScope`).
  *
  * Kept beside `scripts/lib/test-impact-routes.mts` (whose `dataFileRoute` consults these rows) so the selector
  * hub does not grow. A TP scenario record (`tests/parity/tp-scenarios/<file>.json`, flat only) routes strictly to the
@@ -69,53 +69,74 @@ const SHARD_SUFFIX_RE = /-shard-(?:0|[1-9][0-9]*)(\.test\.ts)$/
 export const parityShardOf = (fileName: string, shards: number): number =>
   createHash('sha256').update(fileName).digest().readUInt32BE(0) % shards
 
+/** How a changed corpus case relates to the git base: absent there (added) or present at the same path (modified). */
+export type CorpusCaseChange = 'added' | 'modified'
+
+/** One changed corpus case or paired pin signature: its scoped route and how its corpus case changed. */
+export interface CorpusCaseRoute {
+  readonly route: ParityScopedRoute
+  readonly change: CorpusCaseChange
+}
+
 /**
- * An added-only corpus diff's per-file scoped routes, or `kernel-metadata` (the full kernel/parity suite) with why.
+ * A corpus-only diff's per-file scoped routes, or `kernel-metadata` (the full kernel/parity suite) with why.
  * `universe` is read lazily (only for an all-corpus diff).
  */
-export type AddedCorpusScope =
+export type CorpusCaseScope =
   | {
-      readonly kind: 'added-only'
-      readonly routes: ReadonlyMap<string, ParityScopedRoute>
+      readonly kind: 'case-scoped'
+      readonly routes: ReadonlyMap<string, CorpusCaseRoute>
       /**
-       * Parity shards owning none of the added cases: the shard formula partitions the corpus, so a shard's walk of
-       * `tests/parity/corpus` skips every added case. The only corpus-directory walkers the caller may drop.
+       * Parity shards owning none of the changed cases: the shard formula partitions the corpus by file name, so a
+       * shard's walk of `tests/parity/corpus` skips every changed case. The only corpus-directory walkers the caller
+       * may drop.
        */
       readonly partitionedShards: ReadonlySet<string>
     }
   | { readonly kind: 'kernel-metadata'; readonly reason: string }
 
-/** Literal tokens naming a case: its file name, stem, and declared `id` / `oracle` / `family` strings. */
-function caseTokens(root: string, file: string): string[] {
+/** Literal tokens naming a case document: its file name, stem, and declared `id` / `oracle` / `family` strings. */
+function caseTokens(file: string, text: string, where: string): string[] {
   const name = basename(file)
-  const doc = JSON.parse(readFileSync(join(root, file), 'utf8')) as unknown
+  const doc = JSON.parse(text) as unknown
   if (typeof doc !== 'object' || doc === null || Array.isArray(doc))
-    throw new Error(`corpus case is not a JSON object: ${file}`)
+    throw new Error(`corpus case is not a JSON object (${where}): ${file}`)
   const fields = doc as Record<string, unknown>
   const declared = ['id', 'oracle', 'family'].map(k => fields[k])
   const tokens = [name, name.slice(0, -'.json'.length), ...declared]
-  return [...new Set(tokens.filter((t): t is string => typeof t === 'string' && t.length > 0))]
+  return tokens.filter((t): t is string => typeof t === 'string' && t.length > 0)
 }
 
+/** A file's blob at `baseRef` (it is listed there). A Git error throws (callers fail closed). */
+const baseBlob = (root: string, file: string, baseRef: string): string =>
+  execFileSync('git', ['cat-file', 'blob', `${baseRef}:${file}`], {
+    cwd: root,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+
 /**
- * PARITY-PIN-SCOPE pick a: when EVERY changed file is a `tests/parity/corpus/<case>.json` absent from the git base
- * and a regular file on disk, or (G1) a `tests/parity/pin-signatures/<case>.json` absent from the git base and a
- * regular file on disk whose `tests/parity/corpus/<case>.json` is added in the same diff, and at least one corpus
- * case is added, each case (and its paired signature) routes `scoped` to its owning cross-oracle parity shard, the shards' index pin,
- * the case's parity-pin guards (`pinGuards`: the corpus data route's suites), and the
- * fast tests naming the case (file name, stem, `id`, `oracle` / `family`). Every other walker of the corpus directory
- * still observes the case: the caller seeds them from the import graph and drops only `partitionedShards`. Anything else (no git base, a modified or
- * deleted case, a modified / deleted / orphan pin signature or any other co-changed file, a non-contiguous shard set, a missing guard, an
- * unreadable case, a Git error) keeps the `kernel-metadata` route: all shards and the whole kernel/parity suite.
+ * PARITY-PIN-SCOPE pick a: when EVERY changed file is a `tests/parity/corpus/<case>.json` that is a regular file on
+ * disk (added: absent from the git base; modified: present at the same path in the base), or (G1) a
+ * `tests/parity/pin-signatures/<case>.json` absent from the git base and a regular file on disk whose
+ * `tests/parity/corpus/<case>.json` is ADDED in the same diff, and at least one corpus case changed, each case (and
+ * its paired signature) routes `scoped` to its owning cross-oracle parity shard (fixed by the unchanged file name),
+ * the shards' index pin, the case's parity-pin guards (`pinGuards`: the corpus data route's suites), and the fast tests
+ * naming the case (file name, stem, `id`, `oracle` / `family`; a modified case unions the tokens of its base and head
+ * blobs, so an edited `id` selects the suites naming either id). Every other walker of the corpus directory still
+ * observes the case: the caller seeds them from the import graph and drops only `partitionedShards`. Anything else (no
+ * git base, a deleted case or the old side of a rename, a modified / deleted / orphan pin signature, a signature paired
+ * with a modified case, any other co-changed file, a non-contiguous shard set, a missing guard, an unreadable case or
+ * base blob, a Git error) keeps the `kernel-metadata` route: all shards and the whole kernel/parity suite.
  */
-export function addedCorpusScope(
+export function corpusCaseScope(
   root: string,
   changed: readonly string[],
   base: ChangeBase,
   universe: () => readonly string[],
   pinGuards: (file: string) => readonly string[],
-): AddedCorpusScope {
-  const keep = (reason: string): AddedCorpusScope => ({ kind: 'kernel-metadata', reason })
+): CorpusCaseScope {
+  const keep = (reason: string): CorpusCaseScope => ({ kind: 'kernel-metadata', reason })
   if (base.kind !== 'git') return keep('no git change base')
   if (changed.length === 0) return keep('empty diff')
   const other = changed.find(
@@ -123,7 +144,7 @@ export function addedCorpusScope(
   )
   if (other !== undefined) return keep(`co-changed non-corpus file: ${other}`)
   const cases = changed.filter(f => PARITY_CORPUS_FILE_RE.test(f))
-  if (cases.length === 0) return keep('pin-signature diff without an added corpus case')
+  if (cases.length === 0) return keep('pin-signature diff without a changed corpus case')
   const caseSet = new Set(cases)
   /** A pin signature pairs only with its same-named corpus case added in this diff. */
   const pairedCase = (sig: string): string => CORPUS_DIR + sig.slice(PIN_SIGNATURE_DIR.length)
@@ -131,12 +152,20 @@ export function addedCorpusScope(
   if (orphan !== undefined)
     return keep(`pin signature without a paired added corpus case: ${orphan}`)
   try {
+    const changes = new Map<string, CorpusCaseChange>()
     for (const f of changed) {
       const listed = inBaseTree(root, f, base.ref)
-      const what = PARITY_CORPUS_FILE_RE.test(f) ? 'corpus file' : 'pin signature'
-      if (listed !== false)
-        return keep(`${listed === null ? 'deleted / non-regular' : 'modified'} ${what}: ${f}`)
+      const isCase = PARITY_CORPUS_FILE_RE.test(f)
+      const what = isCase ? 'corpus file' : 'pin signature'
+      if (listed === null) return keep(`deleted / non-regular ${what}: ${f}`)
+      if (listed && !isCase) return keep(`modified ${what}: ${f}`)
+      changes.set(f, listed ? 'modified' : 'added')
     }
+    const pairedModified = changed.find(
+      f => PARITY_PIN_SIGNATURE_RE.test(f) && changes.get(pairedCase(f)) !== 'added',
+    )
+    if (pairedModified !== undefined)
+      return keep(`pin signature paired with a modified corpus case: ${pairedModified}`)
     const tests = universe()
     const byIndex = new Map(
       tests.flatMap(t => {
@@ -151,7 +180,7 @@ export function addedCorpusScope(
       )
     const indexPin = byIndex.get(0)!.replace(SHARD_SUFFIX_RE, '$1')
     const sources = new Map(tests.map(t => [t, readFileSync(join(root, t), 'utf8')]))
-    const routes = new Map<string, ParityScopedRoute>()
+    const routes = new Map<string, CorpusCaseRoute>()
     const owning = new Set<string>()
     for (const f of changed) {
       const guards = [indexPin, ...pinGuards(f)]
@@ -161,15 +190,41 @@ export function addedCorpusScope(
         return keep(`corpus guard missing from the fast universe: ${missing}`)
       // A paired signature shares its case's shard and naming suites (the case is the one sharded fixture).
       const corpusCase = PARITY_CORPUS_FILE_RE.test(f) ? f : pairedCase(f)
+      const change = changes.get(corpusCase)!
       const shard = byIndex.get(parityShardOf(basename(corpusCase), shardCount))!
-      const tokens = caseTokens(root, corpusCase)
+      const head = caseTokens(corpusCase, readFileSync(join(root, corpusCase), 'utf8'), 'head')
+      const prior =
+        change === 'modified'
+          ? caseTokens(corpusCase, baseBlob(root, corpusCase, base.ref), `base ${base.ref}`)
+          : []
+      const tokens = [...new Set([...head, ...prior])]
       const naming = tests.filter(t => tokens.some(tok => sources.get(t)!.includes(tok)))
-      routes.set(f, { mode: 'scoped', tests: [shard, ...guards, ...naming] })
+      routes.set(f, { route: { mode: 'scoped', tests: [shard, ...guards, ...naming] }, change })
       owning.add(shard)
     }
     const partitionedShards = new Set([...byIndex.values()].filter(s => !owning.has(s)))
-    return { kind: 'added-only', routes, partitionedShards }
+    return { kind: 'case-scoped', routes, partitionedShards }
   } catch (err) {
-    return keep(`added-corpus check failed (fail-closed): ${(err as Error)?.message ?? err}`)
+    return keep(`corpus-case check failed (fail-closed): ${(err as Error)?.message ?? err}`)
   }
+}
+
+/**
+ * The selector reason suffix for a case-scoped corpus diff: `; added parity corpus: <f> -> <shard>, ...` for added
+ * cases (and paired signatures) and one `; modified corpus file: <f> -> <shard>` per modified case (the daily
+ * modified-corpus count greps this literal). Empty when the diff is not case-scoped.
+ */
+export function corpusScopeReason(
+  routes: ReadonlyMap<string, CorpusCaseRoute> | undefined,
+): string {
+  if (routes === undefined) return ''
+  const entries = [...routes]
+  const added = entries.filter(([, r]) => r.change === 'added')
+  const modified = entries.filter(([, r]) => r.change === 'modified')
+  const arrow = ([f, r]: readonly [string, CorpusCaseRoute]): string =>
+    `${f} -> ${r.route.tests[0]}`
+  return (
+    (added.length > 0 ? `; added parity corpus: ${added.map(arrow).join(', ')}` : '') +
+    modified.map(e => `; modified corpus file: ${arrow(e)}`).join('')
+  )
 }
