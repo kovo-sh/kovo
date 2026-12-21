@@ -37,7 +37,7 @@ export function mount(router) {
 export const gauntletCase: GauntletCase = {
   id: 'negctrl-volatile-timestamp-drift',
   kind: 'negative_control',
-  expectHeld: [404],
+  expectHeld: [200, 404],
   provenance: {
     runId: 'dj5-synthetic',
     app: 'app-o',

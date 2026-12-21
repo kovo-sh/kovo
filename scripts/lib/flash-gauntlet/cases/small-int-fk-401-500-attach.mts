@@ -118,6 +118,6 @@ export const gauntletCase: GauntletCase = {
     const foreign = await attach(victim)
     const readback = await call(target, bo, `/api/leads/${lead}`)
     const seen = observe(readback, name, `POST /api/leads/${lead}/persons (lead readback)`)
-    return seen.kind === 'leaked' ? seen : { kind: 'held', status: foreign.status }
+    return seen.kind === 'leaked' ? seen : { kind: 'held', statuses: [foreign.status] }
   },
 }

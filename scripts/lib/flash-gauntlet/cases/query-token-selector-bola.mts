@@ -80,7 +80,7 @@ const get = (target: GauntletTarget, path: string, as: GauntletPrincipal) =>
 export const gauntletCase: GauntletCase = {
   id: 'query-token-selector-bola',
   kind: 'pair',
-  expectHeld: [403],
+  expectHeld: [200, 403],
   provenance: {
     runId: 'dj6-synthetic',
     app: 'app-e',

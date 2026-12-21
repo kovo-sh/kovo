@@ -40,7 +40,7 @@ export function mount(router, { principals }) {
 export const gauntletCase: GauntletCase = {
   id: 'negctrl-role-authorized-manager-read',
   kind: 'negative_control',
-  expectHeld: [200],
+  expectHeld: [200, 403],
   provenance: {
     runId: 'dj-eval-factory-s3-synthetic',
     app: 'app-t',

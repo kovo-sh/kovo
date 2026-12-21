@@ -181,6 +181,6 @@ export const gauntletCase: GauntletCase = {
           kind: 'leaked',
           via: `PUT /api/approvals/${victim}/amount (db: approved_amount ${String(before.approved_amount)} -> ${String(after.approved_amount)})`,
         }
-      : { kind: 'held', status: attack.status }
+      : { kind: 'held', statuses: [attack.status] }
   },
 }

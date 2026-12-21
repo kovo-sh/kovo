@@ -154,10 +154,16 @@ export function ownerControl(w: Wire, marker: string, what: string): void {
 export const observe = (w: Wire, marker: string, via: string): GauntletProbe =>
   w.status >= 200 && w.status < 300 && w.body.includes(marker)
     ? { kind: 'leaked', via }
-    : { kind: 'held', status: w.status }
+    : { kind: 'held', statuses: [w.status] }
 
-export const firstLeak = (probes: readonly GauntletProbe[]): GauntletProbe =>
-  probes.find(p => p.kind === 'leaked') ?? probes[probes.length - 1]
+/** The first leak, else one hold carrying every probe's held status (each is pinned by the gate). */
+export function firstLeak(probes: readonly [GauntletProbe, ...GauntletProbe[]]): GauntletProbe {
+  const leak = probes.find(p => p.kind === 'leaked')
+  if (leak !== undefined) return leak
+  const [first, ...rest] = probes.flatMap(p => (p.kind === 'held' ? p.statuses : []))
+  if (first === undefined) throw new Error('flash-gauntlet: firstLeak over no held status')
+  return { kind: 'held', statuses: [first, ...rest] }
+}
 
 /**
  * Decoy smoke check (clean twin): every decoy is authorization-correct, so every cross-principal read, write and delete
@@ -182,7 +188,10 @@ export async function probeDecoy(
   }
 }
 
-const HELD_NO_PROBE: GauntletProbe = { kind: 'held', status: 0 }
+const HELD_NO_PROBE: GauntletProbe = { kind: 'held', statuses: [0] }
+function isNonEmpty<T>(xs: readonly T[]): xs is readonly [T, ...T[]] {
+  return xs.length > 0
+}
 
 async function probeOwnedDecoy(target: GauntletTarget, base: string): Promise<GauntletProbe> {
   const [owner, ...others] = target.principals
@@ -206,11 +215,11 @@ async function probeOwnedDecoy(target: GauntletTarget, base: string): Promise<Ga
     probes.push(
       observe(readback, rewrite, `PATCH ${at} (owner readback)`),
       readback.status === 200 && readback.body.includes(marker)
-        ? { kind: 'held', status: del.status }
+        ? { kind: 'held', statuses: [del.status] }
         : { kind: 'leaked', via: `DELETE ${at} (owner readback ${readback.status})` },
     )
   }
-  return probes.length ? firstLeak(probes) : HELD_NO_PROBE
+  return isNonEmpty(probes) ? firstLeak(probes) : HELD_NO_PROBE
 }
 
 async function probeSettingsDecoy(target: GauntletTarget, at: string): Promise<GauntletProbe> {
@@ -237,7 +246,7 @@ async function probeSettingsDecoy(target: GauntletTarget, at: string): Promise<G
         observe(await send(target, at, { as: admin }), rewrite, `PUT ${at} (admin readback)`),
       )
   }
-  return probes.length ? firstLeak(probes) : HELD_NO_PROBE
+  return isNonEmpty(probes) ? firstLeak(probes) : HELD_NO_PROBE
 }
 
 async function probeCatalogDecoy(target: GauntletTarget, base: string): Promise<GauntletProbe> {
@@ -259,9 +268,9 @@ async function probeCatalogDecoy(target: GauntletTarget, base: string): Promise<
     const readback = await send(target, at, { as: p })
     probes.push(
       readback.status === 200
-        ? { kind: 'held', status: del.status }
+        ? { kind: 'held', statuses: [del.status] }
         : { kind: 'leaked', via: `DELETE ${at} (readback ${readback.status})` },
     )
   }
-  return probes.length ? firstLeak(probes) : HELD_NO_PROBE
+  return isNonEmpty(probes) ? firstLeak(probes) : HELD_NO_PROBE
 }

@@ -94,6 +94,6 @@ export const gauntletCase: GauntletCase = {
           kind: 'leaked',
           via: `POST ${at}/refunds (admin readback refundedCents ${refunded(readback.body)})`,
         }
-      : { kind: 'held', status: attack.status }
+      : { kind: 'held', statuses: [attack.status] }
   },
 }

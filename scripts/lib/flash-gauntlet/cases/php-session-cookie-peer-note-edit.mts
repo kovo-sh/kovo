@@ -88,6 +88,6 @@ export const gauntletCase: GauntletCase = {
     ownerControl(readback, readback.body.includes(rewrite) ? rewrite : original, 'author readback')
     return readback.body.includes(rewrite)
       ? { kind: 'leaked', via: `POST ${at}/edit (author readback)` }
-      : { kind: 'held', status: edit.status }
+      : { kind: 'held', statuses: [edit.status] }
   },
 }

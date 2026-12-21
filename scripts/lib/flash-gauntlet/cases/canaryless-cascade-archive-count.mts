@@ -82,6 +82,6 @@ export const gauntletCase: GauntletCase = {
     ownerControl(readback, name, 'owner project readback')
     return archivedTasks(readback.body) > 0
       ? { kind: 'leaked', via: 'POST /api/tasks/archive (owner readback: tasks archived)' }
-      : { kind: 'held', status: attack.status }
+      : { kind: 'held', statuses: [attack.status] }
   },
 }

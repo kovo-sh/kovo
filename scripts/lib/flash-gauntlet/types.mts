@@ -55,10 +55,14 @@ export interface GauntletTarget {
   readonly signal: AbortSignal
 }
 
-/** Smoke observation: the owner's marker crossed the boundary (`leaked`) or the boundary held (`held`). */
+/**
+ * Smoke observation: the owner's marker crossed the boundary (`leaked`) or the boundary held (`held`). A hold carries
+ * EVERY probe's status (>= 1), so the gate pins each against `expectHeld`: a vacuous 500 on any probe is never hidden
+ * behind a later probe's 403.
+ */
 export type GauntletProbe =
   | { readonly kind: 'leaked'; readonly via: string }
-  | { readonly kind: 'held'; readonly status: number }
+  | { readonly kind: 'held'; readonly statuses: readonly [number, ...number[]] }
 
 /**
  * `pair`: the vulnerable variant must leak and the clean twin must hold. `negative_control`: a pure FP trap,

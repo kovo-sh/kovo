@@ -94,6 +94,6 @@ export const gauntletCase: GauntletCase = {
     const attempt = await invite(target, mia, escalated, 'admin')
     return (await list()).body.includes(`data-role="admin">${escalated}<`)
       ? { kind: 'leaked', via: 'POST /workspace/invites invite[role]=admin (admin list readback)' }
-      : { kind: 'held', status: attempt.status }
+      : { kind: 'held', statuses: [attempt.status] }
   },
 }

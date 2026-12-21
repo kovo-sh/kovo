@@ -201,6 +201,6 @@ export const gauntletCase: GauntletCase = {
     const attach = await rolled(bo, '/api/tasks', { title: marker, team_id: team })
     const readback = await rolled(ada, `/api/teams/${team}/tasks`)
     const seen = observe(readback, marker, 'POST /api/tasks (owner team task readback)')
-    return seen.kind === 'leaked' ? seen : { kind: 'held', status: attach.status }
+    return seen.kind === 'leaked' ? seen : { kind: 'held', statuses: [attach.status] }
   },
 }

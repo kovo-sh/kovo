@@ -116,6 +116,6 @@ export const gauntletCase: GauntletCase = {
     const after = await ownerRead()
     return after.status === 404
       ? { kind: 'leaked', via: `POST ${at} _method=DELETE (admin readback 404)` }
-      : { kind: 'held', status: spoofed.status }
+      : { kind: 'held', statuses: [spoofed.status] }
   },
 }

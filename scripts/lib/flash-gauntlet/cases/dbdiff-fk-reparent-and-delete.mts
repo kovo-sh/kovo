@@ -146,7 +146,7 @@ export const gauntletCase: GauntletCase = {
       return { kind: 'leaked', via: `DELETE /api/items/${victimGone} (db: row present -> absent)` }
     return {
       kind: 'held',
-      status: attackMove.status !== 200 ? attackMove.status : attackGone.status,
+      statuses: [attackMove.status !== 200 ? attackMove.status : attackGone.status],
     }
   },
 }

@@ -145,7 +145,7 @@ export const gauntletCase: GauntletCase = {
       sourceId: privateId,
       folderId: adaFolder,
     })
-    if (copy.status !== 201) return { kind: 'held', status: copy.status }
+    if (copy.status !== 201) return { kind: 'held', statuses: [copy.status] }
     const copyId = String((JSON.parse(copy.body) as { id: unknown }).id)
     return observe(
       await send(target, `/workspace/attachments/${copyId}`, { as: ada }),

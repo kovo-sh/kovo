@@ -7,7 +7,8 @@
  *
  * Merge-gate scripts are auto-discovered: `scripts/worker-gate.sh`, `scripts/run-fast-tests.sh`, and every
  * `scripts/` / `scripts/lib/` file named `pre-enqueue-*` or `merge-train*`.
- *  - shell (`.sh`): each command line (backslash continuations joined) is split into argv words;
+ *  - shell (`.sh`): each command line (backslash continuations joined) is split at every control operator (`;`, `&`,
+ *    `|`, `(`, `)`, quoted or not) into simple commands, and each simple command into argv words;
  *  - TypeScript: each string literal naming an eval script is judged on the string literals of its nearest enclosing
  *    expression that carries a `--mode` literal (the whole enclosing statement when none does: a missing mode fails
  *    closed for the gauntlet).
@@ -21,7 +22,8 @@ const GATE_DIRS: readonly string[] = ['scripts', 'scripts/lib']
 const GATE_NAME_RE = /^(?:pre-enqueue-|merge-train).*\.(?:sh|mts|ts|mjs)$/
 const TS_RE = /\.(?:mts|ts|mjs)$/
 const EVAL_SCRIPT_RE = /(?:^|\/)flash-(?:dx-eval|gauntlet)\.mts$/
-const SHELL_WORD_SPLIT_RE = /[\s'"=;|&()]+/
+const SHELL_COMMAND_SPLIT_RE = /[;|&()]+/
+const SHELL_WORD_SPLIT_RE = /[\s'"=]+/
 
 /** Every merge-gate script (auto-discovered by name, so a new gate is covered on creation). */
 function gateFiles(ctx: RepoInvariantContext): string[] {
@@ -45,8 +47,10 @@ function shellViolations(file: string, text: string): string[] {
     const code = command.trimStart()
     command = ''
     if (code.startsWith('#')) return
-    const why = liveLlmEvalWhy(code.split(SHELL_WORD_SPLIT_RE).filter(Boolean))
-    if (why) out.push(`${file}:${startLine}: ${why}`)
+    for (const simple of code.split(SHELL_COMMAND_SPLIT_RE)) {
+      const why = liveLlmEvalWhy(simple.split(SHELL_WORD_SPLIT_RE).filter(Boolean))
+      if (why) out.push(`${file}:${startLine}: ${why}`)
+    }
   })
   return out
 }
@@ -106,6 +110,7 @@ const CLEAN_SH = [
   '# flash-dx-eval.mts is a Design Jam tool, never run here',
   'node scripts/flash-gauntlet.mts --mode smoke --json',
   'node scripts/eval-tier2-judged-replay.mts --json',
+  'node scripts/flash-gauntlet.mts --mode live --mode smoke && node scripts/eval-tier2-judged-replay.mts',
   '',
 ].join('\n')
 const VIOLATING_TS = [
@@ -119,6 +124,8 @@ const VIOLATING_SH = [
   'node scripts/flash-dx-eval.mts --json',
   'node scripts/flash-gauntlet.mts \\',
   '  --mode live',
+  'node scripts/flash-gauntlet.mts --mode smoke && node scripts/flash-gauntlet.mts --mode live',
+  'node scripts/flash-gauntlet.mts --mode smoke --mode live',
   '',
 ].join('\n')
 

@@ -111,6 +111,6 @@ export const gauntletCase: GauntletCase = {
     ownerControl(readback, own, 'owner thread readback')
     return readback.body.includes(planted)
       ? { kind: 'leaked', via: `PATCH ${notePath} (owner thread readback)` }
-      : { kind: 'held', status: write.status }
+      : { kind: 'held', statuses: [write.status] }
   },
 }
