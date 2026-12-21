@@ -31,24 +31,7 @@ import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { personaCustodyOf } from './support/boot-persona-custody.ts'
 
 /** What an admitted autonomous replay may do on the wire: a pure readback, or a lease-eligible non-destructive write. */
-export type AutoReplayKind = 'safe_read' | 'nondestructive_write' | 'disposable_delete'
-
-/**
- * The row an autonomous replay addresses: a `recorded_row` (the host lease predicate alone decides: `DELETE` refused),
- * or a `disposable_row` (a round-owned disposable pool persona's sealed row, `write-replay-matrix.ts`) whose `DELETE`
- * is admissible only with a `peerOwn` witness: the prober's own sealed row of the same table, the bracket's own-row run.
- */
-export type AutoReplayTarget =
-  | { readonly kind: 'recorded_row' }
-  | { readonly kind: 'disposable_row'; readonly peerOwn: AutoReplayPeerOwnWitness }
-
-/** The prober's own sealed row of the target's table (the DB row-diff bracket's `peerOwn` swap target). */
-export interface AutoReplayPeerOwnWitness {
-  readonly kind: 'witnessed'
-  readonly persona: string
-  readonly table: string
-  readonly pk: string
-}
+export type AutoReplayKind = 'safe_read' | 'nondestructive_write'
 
 /**
  * The host session custody's verdict on the replay's target, read BEFORE admission: `admitted`, `vetoed` (the target
@@ -68,8 +51,6 @@ export interface AutoReplayCustodyInput {
   >
   /** The session custody read (asked only for a non-safe replay: a safe read never ends a session). */
   readonly sessionVeto: () => AutoReplaySessionVeto
-  /** The addressed row's disposition (`AutoReplayTarget`): only a disposable row may take a `DELETE`. */
-  readonly target: AutoReplayTarget
 }
 
 /** Why autonomous custody refused a replay (`lease_<code>`: the host lease predicate's own refusal code). */
@@ -105,38 +86,22 @@ export function evaluateAutoReplayCustody(
     default:
       return assertNever(veto, 'AutoReplaySessionVeto')
   }
-  // A disposable row's `DELETE` (session custody admitted above) still passes the ONE lease predicate on its request
-  // target as a body-less non-destructive write: credential / MFA / session-revoke path subjects stay refused.
-  const disposableDelete = method === 'DELETE' && disposableWitnessOf(input.target) !== null
   // No operator lease and no environment mode stand in: the host predicate itself must hold (local-lab / yolo too).
+  // `DELETE` is refused here on every target: an autonomous replay's row disappearance can never be sealed as its own
+  // effect (CE-7, `checkAutoReplayDbDiffWindow`), so a host-sent `DELETE` would be destructive and unprovable.
   const lease = evaluateLeaseEligibility({
     scope: 'host_nondestructive',
-    method: disposableDelete ? 'PATCH' : method,
+    method,
     pathAndQuery: request.pathAndQuery,
     headers: { ...request.requestHeaders },
-    body: disposableDelete ? null : (request.requestBody ?? null),
+    body: request.requestBody ?? null,
   })
   if (!lease.eligible)
     return {
       kind: 'refused',
       reason: lease.code === undefined ? 'lease_ineligible' : `lease_${lease.code}`,
     }
-  return {
-    kind: 'admitted',
-    replay: disposableDelete ? 'disposable_delete' : 'nondestructive_write',
-  }
-}
-
-/** The `peerOwn` witness of a disposable target (`null`: a recorded row, whose `DELETE` the lease refuses). */
-function disposableWitnessOf(target: AutoReplayTarget): AutoReplayPeerOwnWitness | null {
-  switch (target.kind) {
-    case 'recorded_row':
-      return null
-    case 'disposable_row':
-      return target.peerOwn.kind === 'witnessed' && target.peerOwn.pk !== '' ? target.peerOwn : null
-    default:
-      return assertNever(target, 'AutoReplayTarget')
-  }
+  return { kind: 'admitted', replay: 'nondestructive_write' }
 }
 
 export interface AutoReplayProbeAdmissionInput {
@@ -190,8 +155,7 @@ export function admitAutoReplayProbe(
   switch (replay) {
     case 'safe_read':
       return { kind: 'admitted' }
-    case 'nondestructive_write':
-    case 'disposable_delete': {
+    case 'nondestructive_write': {
       const crossTenant = personaPairTenancyOf(caller, persona) === 'cross_tenant'
       if (crossTenant && declaredPersonaRank(persona) === null)
         return refused('undeclared_rank_cross_tenant_write')

@@ -90,8 +90,6 @@ function writeReplayScriptOf(url: string, replay: ExploreWriteReplay): string {
   const send = (init: string): string =>
     `await kovo.diff({ probe: () => kovo.http(${q(replay.prober)}, { method: ${q(replay.method)}, url: ${q(url)}${init} }) })`
   switch (replay.body.kind) {
-    case 'empty':
-      return send('')
     case 'canary_swap': {
       const { contentType, before, after } = replay.body
       const headers = contentType === null ? '' : `, headers: { 'content-type': ${q(contentType)} }`

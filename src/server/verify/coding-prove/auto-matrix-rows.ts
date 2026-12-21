@@ -120,7 +120,6 @@ function custodyIneligibility(
   const custody = evaluateAutoReplayCustody({
     request: e,
     sessionVeto: () => sessionVetoOf(core, personas, e),
-    target: { kind: 'recorded_row' },
   })
   switch (custody.kind) {
     case 'refused':

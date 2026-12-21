@@ -263,9 +263,9 @@ describe('CE-1..CE-4 loopback: autonomous read replay custody on the real explor
 
 const custodyInput = (
   over: Partial<AutoReplayCustodyInput['request']> &
-    Pick<Partial<AutoReplayCustodyInput>, 'sessionVeto' | 'target'>,
+    Pick<Partial<AutoReplayCustodyInput>, 'sessionVeto'>,
 ): AutoReplayCustodyInput => {
-  const { sessionVeto, target, ...request } = over
+  const { sessionVeto, ...request } = over
   return {
     request: {
       method: 'PUT',
@@ -275,14 +275,7 @@ const custodyInput = (
       ...request,
     },
     sessionVeto: sessionVeto ?? (() => ({ kind: 'admitted' })),
-    target: target ?? { kind: 'recorded_row' },
   }
-}
-
-/** A disposable pool row target with the prober's own-row `peerOwn` witness (KOVO-NEXT-P5A). */
-const DISPOSABLE: AutoReplayCustodyInput['target'] = {
-  kind: 'disposable_row',
-  peerOwn: { kind: 'witnessed', persona: 'alice', table: 'notes', pk: '7301' },
 }
 
 describe('CE-5 / CE-6 evaluateAutoReplayCustody: DELETE and session-ending hops are never autonomous', () => {
@@ -298,34 +291,6 @@ describe('CE-5 / CE-6 evaluateAutoReplayCustody: DELETE and session-ending hops 
       custodyInput({ method: 'DELETE', requestBody: undefined }),
     )
     assert.equal(out.kind === 'refused' && out.reason, 'lease_structural_mutation')
-  })
-
-  it('P5A true positive: DELETE on a disposable row with a peerOwn witness is a disposable_delete', () => {
-    const out = evaluateAutoReplayCustody(
-      custodyInput({ method: 'DELETE', requestBody: undefined, target: DISPOSABLE }),
-    )
-    assert.deepEqual(out, { kind: 'admitted', replay: 'disposable_delete' })
-  })
-
-  it('P5A clean twin: a disposable DELETE the session custody vetoes stays refused (ironclad veto)', () => {
-    for (const veto of [
-      { kind: 'vetoed', reason: 'shared_principal_addressed' },
-      { kind: 'unavailable', reason: 'no_port' },
-    ] as const) {
-      const out = evaluateAutoReplayCustody(
-        custodyInput({ method: 'DELETE', target: DISPOSABLE, sessionVeto: () => veto }),
-      )
-      assert.equal(out.kind, 'refused', veto.kind)
-    }
-  })
-
-  it('P5A clean twin: a disposable DELETE on a session / credential subject stays lease-refused', () => {
-    for (const pathAndQuery of ['/api/sessions/revoke', '/api/account/2fa/disable']) {
-      const out = evaluateAutoReplayCustody(
-        custodyInput({ method: 'DELETE', pathAndQuery, target: DISPOSABLE }),
-      )
-      assert.equal(out.kind === 'refused' && out.reason, 'lease_high_risk_path', pathAndQuery)
-    }
   })
 
   it('CE-6 clean twin: a session revoke / two-factor disable path is refused (lease_high_risk_path)', () => {

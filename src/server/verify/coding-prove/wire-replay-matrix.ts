@@ -170,7 +170,6 @@ function foreignSeedListings(
     const custody = evaluateAutoReplayCustody({
       request: e,
       sessionVeto: () => sessionVetoOf(core, personas, e),
-      target: { kind: 'recorded_row' },
     })
     if (custody.kind !== 'admitted') continue
     for (const id of foreignSeedHoldersOf(e, core.personaMap.values())) {

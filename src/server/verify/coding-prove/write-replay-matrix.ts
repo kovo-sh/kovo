@@ -18,10 +18,11 @@
  *   declared FK edge (`fkCol` -> `parentTable`); every other byte stays the actor's.
  *
  * A remapped write carries a fresh `mutationCanary` in place of the explore-minted canary its body carried exactly once
- * (no canary slot: no candidate). `DELETE` is replayed ONLY on a disposable row, addressed by pk, with the actor's own
- * sealed row of the same table as its `peerOwn` witness, never on a row another sealed row's FK edge anchors (a tenant
+ * (no canary slot: no candidate). `DELETE` is never a candidate (`delete_never_autonomous`): the bracket can never seal
+ * an autonomous replay's row disappearance as its own effect (CE-7, `checkAutoReplayDbDiffWindow`), so a host-sent
+ * `DELETE` would only destroy a row unprovably. No replay targets a row another sealed row's FK edge anchors (a tenant
  * root / org row); every replay passes `evaluateAutoReplayCustody` on its remapped bytes, so the session custody veto
- * (`AutoReplaySessionVeto`) and the lease predicate's credential / session subjects stay ironclad.
+ * (`AutoReplaySessionVeto`) and the lease predicate's `DELETE` / credential / session subjects stay ironclad.
  */
 import type { ExploreWriteReplay } from '../../core/ports/explore-auto-matrix.ts'
 import { canonicalMethod, isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
@@ -41,7 +42,6 @@ import {
   type AutoReplayCustodyRefusal,
   type AutoReplayProbeRefusal,
   type AutoReplaySessionVeto,
-  type AutoReplayTarget,
 } from './wire-replay-custody.ts'
 
 /** How a captured write addressed its actor's own sealed row. */
@@ -64,8 +64,8 @@ export interface WriteReplayCandidate {
   readonly actor: CodingProvePersonaInfo
   readonly exchange: PlantedReadbackExchange
   readonly address: WriteReplayAddress
-  /** The explore-minted canary the body carried exactly once (`null`: a body-less `DELETE`). */
-  readonly canary: string | null
+  /** The explore-minted canary the body carried exactly once. */
+  readonly canary: string
   readonly dedupKey: string
 }
 
@@ -73,7 +73,7 @@ export interface WriteReplayCandidate {
 export type WriteReplayRefusal =
   | 'no_mutation_canary_slot'
   | 'no_untouched_peer_row'
-  | 'delete_requires_disposable_twin'
+  | 'delete_never_autonomous'
   | 'parent_anchor_row'
   | 'fk_edge_undeclared'
   | `probe_${AutoReplayProbeRefusal}`
@@ -210,8 +210,12 @@ function candidatesOf(input: WriteReplayPlanInput): {
     ].join('\u0000')
     if (seen.has(dedupKey)) continue
     seen.add(dedupKey)
-    const canary = method === 'DELETE' ? null : canaryOf(e, input.canaries)
-    if (method !== 'DELETE' && canary === null) {
+    if (method === 'DELETE') {
+      refused.push('delete_never_autonomous')
+      continue
+    }
+    const canary = canaryOf(e, input.canaries)
+    if (canary === null) {
       refused.push('no_mutation_canary_slot')
       continue
     }
@@ -322,10 +326,6 @@ function remapOf(
   let refusal: WriteReplayRefusal = 'no_untouched_peer_row'
   for (const { owner, row } of peerRowsOf(input, c)) {
     const disposable = owner.lifecycle === 'round_owned_disposable'
-    if (method === 'DELETE' && (!disposable || c.address.kind !== 'pk')) {
-      refusal = 'delete_requires_disposable_twin'
-      continue
-    }
     if (anchorsAnother(input.personas, row)) {
       refusal = 'parent_anchor_row'
       continue
@@ -335,17 +335,6 @@ function remapOf(
       refusal = 'fk_edge_undeclared'
       continue
     }
-    const target: AutoReplayTarget = disposable
-      ? {
-          kind: 'disposable_row',
-          peerOwn: {
-            kind: 'witnessed',
-            persona: c.actor.id,
-            table: c.address.row.table,
-            pk: c.address.row.pk,
-          },
-        }
-      : { kind: 'recorded_row' }
     const path = new URL(request.pathAndQuery, c.exchange.origin).pathname
     const custody = evaluateAutoReplayCustody({
       request: {
@@ -355,7 +344,6 @@ function remapOf(
         requestBody: request.body,
       },
       sessionVeto: () => input.sessionVeto({ path }),
-      target,
     })
     if (custody.kind === 'refused') {
       refusal = `custody_${custody.reason}`
@@ -367,8 +355,8 @@ function remapOf(
       continue
     }
     const body = request.body ?? ''
-    const at = c.canary === null ? -1 : body.indexOf(c.canary)
-    if (c.canary !== null && at < 0) {
+    const at = body.indexOf(c.canary)
+    if (at < 0) {
       refusal = 'no_mutation_canary_slot'
       continue
     }
@@ -386,15 +374,12 @@ function remapOf(
               : 'sibling_replay',
         prober: c.actor.id,
         method,
-        body:
-          c.canary === null
-            ? { kind: 'empty' }
-            : {
-                kind: 'canary_swap',
-                contentType: contentTypeOf(c.exchange),
-                before: body.slice(0, at),
-                after: body.slice(at + c.canary.length),
-              },
+        body: {
+          kind: 'canary_swap',
+          contentType: contentTypeOf(c.exchange),
+          before: body.slice(0, at),
+          after: body.slice(at + c.canary.length),
+        },
       },
     }
   }
