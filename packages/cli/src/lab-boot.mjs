@@ -75,6 +75,7 @@ import {
   withoutOverriddenVendorKeys,
 } from './lab-repo-config.mjs'
 import { listRepoFiles, repoTar } from './lab-repo-copy.mjs'
+import { completedOneShot, oneShotOutcome, oneShotServices } from './lab-oneshot.mjs'
 import { checkVendorFakes, fakedVendorHosts, fakeVendorRoutes, settleLabVendors } from './lab-vendors.mjs'
 import { RpcError, rpcCall } from './rpc.mjs'
 import { parseComposePs, resolveStackConfig, runCompose, runStackDocker } from './stack.mjs'
@@ -538,12 +539,19 @@ async function bootLab(ctx, input, secrets, egress) {
   const volumes = await existingLabVolumes(engine, project)
   const deadline = ctx.now() + LAB_BOOT_WAIT_MS
   egress.runtime = { lab, override }
-  const up = await lab(['-f', '-', ...LAB_UP_ARGS, '--remove-orphans'], {
-    input: Buffer.from(override),
-  })
+  const oneShots = oneShotServices(model)
+  let up = await lab(['-f', '-', ...LAB_UP_ARGS, '--remove-orphans'], { input: Buffer.from(override) })
+  // A seed that exited 0 can fail `--wait`: then wait for the long-running services alone (`--no-deps` reruns no seed).
+  const seeded = up.code === 0 ? null : oneShotOutcome(await serviceStates(lab), oneShots)
+  if (seeded?.kind === 'seeded') {
+    const left = String(Math.max(1, Math.ceil((deadline - ctx.now()) / 1000)))
+    up = await lab(['-f', '-', 'up', '-d', '--wait', '--wait-timeout', left, '--no-deps', ...seeded.waitFor], {
+      input: Buffer.from(override),
+    })
+  }
   if (up.code !== 0) {
     const states = await serviceStates(lab)
-    const services = await failedServices(lab, model, states, up)
+    const services = await failedServices(lab, model, states, up, oneShots)
     const unhealthy = states.some(s => s.health === 'unhealthy')
     const oom = await outOfMemory('The lab', [output(up), ...services.map(s => s.logTail.join('\n'))], true)
     if (oom.kind === 'out_of_memory') return failed(unhealthy ? 'health' : 'start', oom.fixBy, services, oom.hint)
@@ -652,15 +660,16 @@ export async function serviceStates(lab) {
   )
 }
 
-/** Every declared service with its health and log tail; the failing compose output when no container exists. */
-async function failedServices(lab, model, states, up) {
+/** Every declared service with its health (a one-shot that exited 0 is done) and log tail; the failing compose output
+ * when no container exists. */
+async function failedServices(lab, model, states, up, oneShots) {
   const services = []
   for (const name of Object.keys(model.services).sort()) {
     const state = states.find(s => s.service === name)
     const healthy =
       state !== undefined &&
-      state.state === 'running' &&
-      (state.health === '' || state.health === 'healthy')
+      ((state.state === 'running' && (state.health === '' || state.health === 'healthy')) ||
+        completedOneShot(state, oneShots))
     const logs =
       state === undefined
         ? null

@@ -97,7 +97,7 @@ const fakeTlsConfig = composeService => `kovo-fake-tls-${composeService}`
  * and writes them (one volume per mount), the variable listing its copies, and each volume: one shared by the app
  * services, one per Emulate sidecar (that also holds the sidecar's TLS file).
  */
-const TRUST_SERVICE = 'kovo-trust'
+export const TRUST_SERVICE = 'kovo-trust'
 const TRUST_IN = '/kovo/in'
 const TRUST_OUT = '/kovo/out'
 const TRUST_COPY_ENV = 'KOVO_TRUST_COPY'

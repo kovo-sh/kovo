@@ -268,6 +268,30 @@ If the app needs a lab file, write `<repo>/.kovo/lab.compose.yml`: a Docker Comp
 its dependencies (database, cache). Read the repo's README, Dockerfile and existing compose files to write it.
 Relative paths in it are relative to `<repo>/.kovo/` (so the repo root is `..`).
 
+**Seed test data with a one-shot service.** When the app has its own seed or migration command, run it in a service
+that waits for a healthy database, runs once and exits, and make the app wait for it to finish:
+
+```yaml
+services:
+  db:
+    image: postgres:16
+    environment: { POSTGRES_PASSWORD: lab }
+    healthcheck: { test: ['CMD-SHELL', 'pg_isready -U postgres'], interval: 2s, retries: 30 }
+  seed:
+    build: ..
+    command: ['npm', 'run', 'db:seed'] # the app's own seed command
+    environment: { DATABASE_URL: 'postgres://postgres:lab@db:5432/postgres' }
+    depends_on: { db: { condition: service_healthy } }
+  web:
+    build: ..
+    environment: { DATABASE_URL: 'postgres://postgres:lab@db:5432/postgres' }
+    depends_on: { seed: { condition: service_completed_successfully } }
+```
+
+`kovo lab boot` treats a service that another service depends on with `condition: service_completed_successfully`
+as a one-shot: exiting 0 means done. A seed that exits non-zero fails the boot, and its log tail is in
+`data.services`. Make the seed safe to run again (it runs on every boot), or let it skip data that already exists.
+
 ### The lab lives in the repo
 
 Write the whole lab setup into `<repo>/.kovo/`, so the user or a teammate can boot the same lab again from a fresh
@@ -612,7 +636,7 @@ Then suggest that the user commit the lab setup. Ask, and never commit for them:
 Do you want to commit it so anyone can boot the same lab? Secrets stay in `.kovo/.env`, which git ignores."
 
 **What the user will see:** one question about which app to test. Then you working on the lab file, if needed. The
-app starts empty: Kovo does not add test data to it yet (that comes in a later version).
+app holds only the data your lab file seeds (see the one-shot seed above), so seed the test data and accounts there.
 
 ### Test accounts (personas)
 
@@ -630,6 +654,8 @@ roles (admin and member, owner and viewer):
 - Roles: three accounts: an admin and an ordinary member in tenant A, and a member in tenant B. This covers one
   tenant reaching into another, a member doing what only an admin may, and two people in the same tenant. Give each
   account its role with `--privilege viewer|member|editor|admin|owner`.
+- Roles but no tenants: two accounts with different roles (for example an admin and a member), both with the same
+  `--tenant` (for example `--tenant app`), each with its `--privilege`.
 
 Tell the user in one plain sentence which accounts and why, for example: "I'll test with three accounts, an admin
 and a member in one organization and a member in another, so Kovo can check that nobody reaches data or actions they
