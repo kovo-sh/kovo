@@ -1,8 +1,9 @@
 /**
  * PULSE13 S3 (Rung 1, hermetic, `$0`, < 5s; real SQLite via node:sqlite behind the SANDBOX-RULE admission):
  *   - per-database `database_unverified` scoping: one unintrospectable auxiliary database never blanks out the verified
- *     app database that holds the read (capture and locate both answer); zero verified databases, or a read no
- *     verified database holds while an unverified one stands, still refuse `database_unverified`;
+ *     app database that holds the read (capture and locate both answer); zero verified databases, or a capture no
+ *     verified database holds while an unverified one stands, still refuse `database_unverified` (a locate keeps
+ *     the verified databases' `row_absent`);
  *   - a shared non-partitioning role group (one `groups` row held by personas of >= 2 tenants, no persona's root)
  *     beside each persona's mutually exclusive tenant group is ignored: every persona anchors its exclusive group and
  *     adopts the rows planted under it; genuinely shared principals (no exclusive group, two exclusive groups, or a
@@ -96,14 +97,14 @@ describe('per-database database_unverified scoping', () => {
     ])
   })
 
-  test('a read no verified DB holds, while an unverified DB stands, refuses database_unverified', async () => {
+  test('a capture no verified DB holds refuses database_unverified; a locate keeps the verified row_absent', async () => {
     const p = port([conn(appDb(), 'lab-app'), conn(junk(), 'lab-aux')])
     const cap = await p.capture([{ table: 'invoices', pk: '1', owner: BOB }], ctx, signal)
     assert.equal(cap.capture.kind, 'refused')
     assert.match(JSON.stringify(cap.capture), /database_unverified/)
     const absent = `kovo_tc_${randomBytes(17).toString('hex')}`
     assert.deepEqual(await p.locate([{ owner: 'bob', plaintext: absent }], ctx, signal), [
-      { kind: 'refused', reason: 'database_unverified' },
+      { kind: 'refused', reason: 'row_absent' },
     ])
   })
 
@@ -112,9 +113,9 @@ describe('per-database database_unverified scoping', () => {
     const cap = await p.capture([{ table: 'items', pk: '1', owner: BOB }], ctx, signal)
     assert.equal(cap.capture.kind, 'refused')
     assert.match(JSON.stringify(cap.capture), /database_unverified/)
-    assert.deepEqual(await p.locate([{ owner: 'bob', plaintext: marker }], ctx, signal), [
-      { kind: 'refused', reason: 'database_unverified' },
-    ])
+    const [loc, ...rest] = await p.locate([{ owner: 'bob', plaintext: marker }], ctx, signal)
+    assert.equal(rest.length, 0)
+    assert.equal(loc?.kind === 'refused' ? loc.reason : loc?.kind, 'database_unverified')
   })
 })
 
