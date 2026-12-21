@@ -5,12 +5,28 @@
  * - `bind` validates the canonical origins through {@link LabExtResolverMap.fromEndpoints}; a refused origin, or a
  *   second binding for the same run, closes the handed-in host before rethrowing (fail closed, nothing left listening).
  * - `resolverFor` is the run's map, or the empty map when the run has no external services (never `undefined`).
+ * - `planeCapturesFor` is the run's read-only SMTP / HTTP / physical-sensor capture planes, else `unbound`.
  * - `release` / `releaseAll` close every bound host exactly once and forget the run (LabRunner stop / stopAll).
  */
 import { LabExtResolverMap } from './lab-ext-resolver.ts'
 import type { LabExtCanonicalOrigin } from './lab-ext-resolver.ts'
 import type { LabExternalEndpoints } from './lab-external-host.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
+import type { MockHttpSink } from './ext-mock-http.ts'
+import type { MockSmtpInbox } from './ext-mock-smtp.ts'
+import type { LabPhysicalSensorJournal } from './physical-sensor-envelope.ts'
+
+/** Read-only views of the ext host's sealed capture planes (cross-plane bindings read them; nothing here writes). */
+export interface LabExtPlaneCapturePort {
+  readonly smtp: Pick<MockSmtpInbox, 'list' | 'get' | 'extractLinks' | 'telemetry'>
+  readonly http: Pick<MockHttpSink, 'exchanges' | 'exchange' | 'telemetry'>
+  readonly sensors: Pick<LabPhysicalSensorJournal, 'envelope' | 'status' | 'telemetry'>
+}
+
+/** A run's capture planes: `bound` once its ext host is bound, else `unbound` (never a silent empty plane). */
+export type LabExtPlaneCaptures =
+  | { readonly kind: 'bound'; readonly port: LabExtPlaneCapturePort }
+  | { readonly kind: 'unbound'; readonly reason: 'no_ext_services_bound' }
 
 /** The run's live target containers (app + worker sidecars; never Kovo's proxy / runner / browser) and their engine. */
 export interface LabRunSensorContainers {
@@ -22,6 +38,8 @@ export interface LabRunSensorContainers {
 export interface LabRunExtServicesBinding {
   readonly endpoints: LabExternalEndpoints
   readonly canonical: readonly LabExtCanonicalOrigin[]
+  /** The host's own SMTP inbox / HTTP sink / physical-sensor journal, read-only. */
+  readonly planeCaptures: LabExtPlaneCapturePort
   /** Attach the host's physical (eBPF) sensors to the run's target containers; an unavailable sensor never throws. */
   attachSensors(targets: LabRunSensorContainers): Promise<void>
   close(): Promise<void>
@@ -30,7 +48,14 @@ export interface LabRunExtServicesBinding {
 const EMPTY_LAB_EXT_RESOLVER_MAP = new LabExtResolverMap([])
 
 export class LabRunExtServices {
-  readonly #runs = new Map<string, { resolver: LabExtResolverMap; close: () => Promise<void> }>()
+  readonly #runs = new Map<
+    string,
+    {
+      resolver: LabExtResolverMap
+      planeCaptures: LabExtPlaneCapturePort
+      close: () => Promise<void>
+    }
+  >()
 
   /** Validate + record the binding, then attach its sensors to `targets` (a failed attach releases the binding). */
   async bind(
@@ -54,7 +79,11 @@ export class LabRunExtServices {
       }
       throw err
     }
-    this.#runs.set(runId, { resolver, close: () => binding.close() })
+    this.#runs.set(runId, {
+      resolver,
+      planeCaptures: binding.planeCaptures,
+      close: () => binding.close(),
+    })
     try {
       await binding.attachSensors(targets)
     } catch (err) {
@@ -66,6 +95,13 @@ export class LabRunExtServices {
 
   resolverFor(runId: string): LabExtResolverMap {
     return this.#runs.get(runId)?.resolver ?? EMPTY_LAB_EXT_RESOLVER_MAP
+  }
+
+  planeCapturesFor(runId: string): LabExtPlaneCaptures {
+    const bound = this.#runs.get(runId)
+    return bound === undefined
+      ? { kind: 'unbound', reason: 'no_ext_services_bound' }
+      : { kind: 'bound', port: bound.planeCaptures }
   }
 
   async release(runId: string): Promise<void> {

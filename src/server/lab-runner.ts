@@ -20,7 +20,6 @@ import type {
 import * as targetLogs from './runtime/lab/target-log-reader.ts'
 import { resolveLiveLabLogContext } from './runtime/lab/target-log-discovery.ts'
 import {
-  LAB_DB_VOLUMES_ENV,
   LAB_LABELS,
   LAB_PATHS,
   LAB_PROXY_IMAGE_DEFAULT,
@@ -34,7 +33,6 @@ import {
   defaultLabDatabasePort,
   deriveHealthPathFromHealthcheck,
   detectLabDatabaseKind,
-  labDataVolumeName,
   labProxySocketMode,
   resolveLabContainerUser,
   resolveLabStackServices,
@@ -45,19 +43,18 @@ import {
   waitForLabProxySocket,
   writeLabProxyTarget,
 } from './lab-proxy.ts'
-import type { DockerRunner, LabConfig, LabServiceSpec, LabWritableOverlay } from './lab-proxy.ts'
+import type { LabConfig, LabContainerRunArgsInput, LabWritableOverlay } from './lab-proxy.ts'
 import { LAB_PROXY_SOCKET_FILE } from './runtime/lab/lab-proxy-spec.ts'
 import {
-  LAB_SERVICE_MEMORY_DEFAULT_CEILING_BYTES, MAX_LAB_CONTAINER_MEMORY_BYTES, MAX_LAB_CONTAINER_NANO_CPUS,
-  MAX_LAB_CONTAINER_PIDS,
-} from './run-safety-budgets.ts'
-import { labRunEvent, parseLabCompose, proveLabRuntime, resolveLabBootEnv } from './runtime/lab/lab-runner-boot.ts'
+  DEFAULT_LAB_BUILD_TIMEOUT_MS, DEFAULT_LAB_HEALTH_TIMEOUT_MS, labRunEvent, parseLabCompose, primaryDataBacking, proveLabRuntime,
+  resolveLabBootEnv, resolveLabServiceResourceLimits,
+} from './runtime/lab/lab-runner-boot.ts'
 import { closeForwarderBounded, trackForwarderSockets } from './runtime/sandbox/container-supervisor-reaper.ts'
 import {
   LabRunnerBase, assertLabRunnerAllowed, assertLocalLabAllowed, provisionLabNamedVolumes, withLabContainerExitDiagnostics,
   labServiceMemoryRequest, withLabSidecarExitDiagnostics,
 } from './runtime/lab/lab-runner-base.ts'
-import { assertLabNamedVolumesUnshared, parseDockerMemoryLimitMb } from './runtime/lab/lab-proxy-compose.ts'
+import { assertLabNamedVolumesUnshared } from './runtime/lab/lab-proxy-compose.ts'
 import { resolveLabConfigBootSource } from './runtime/lab/lab-boot-plan.ts'
 import { resolveLabServiceUser } from './runtime/lab/lab-service-launch.ts'
 import type { LabPrimaryData, LabPrimaryVolumePort } from './runtime/lab/lab-runner-base.ts'
@@ -68,7 +65,10 @@ import { bindLabProxyEgressSink } from './runtime/lab/lab-proxy-egress-sink.ts'
 import type { LabProxyEgressSink } from './runtime/lab/lab-proxy-egress-sink.ts'
 import { forgetLabProvisioning, provisionLabPersonasAndCustody } from './runtime/lab/lab-persona-provisioner.ts'
 import { LabRunExtServices } from './runtime/lab/lab-run-ext-services.ts'
-import type { LabRunExtServicesBinding } from './runtime/lab/lab-run-ext-services.ts'
+import type { LabExtPlaneCaptures, LabRunExtServicesBinding } from './runtime/lab/lab-run-ext-services.ts'
+import { LabForkRouter, discoverLabForkLiveDbs, labForkTemplateOf } from './runtime/lab/lab-fork-router.ts'
+import type { DbPlantExecutor } from './runtime/lab/db-plant.ts'
+import type { LabForkPort, LabForkPrimaryLaunch } from './runtime/lab/lab-fork-router.ts'
 import type { LabExtResolverMap } from './runtime/lab/lab-ext-resolver.ts'
 import {
   LAB_HEALTH_PATH_CANDIDATES,
@@ -76,7 +76,9 @@ import {
   buildLabFsSentinelMountArgs,
   labFsSentinelHostView,
 } from './runtime/lab/oss-onboarder.ts'
-import { reapLabLaunchContainers, resolveLabServiceImage, writeAheadLabContainer } from './runtime/lab/lab-runner-launch.ts'
+import {
+  cloneLabPrimaryVolume, reapLabLaunchContainers, resolveLabServiceImage, writeAheadLabContainer,
+} from './runtime/lab/lab-runner-launch.ts'
 import type {
   LabFsSentinelHostView,
   LabFsSentinelMount,
@@ -151,80 +153,10 @@ export type {
   StartLabTargetParams,
 } from './runtime/lab/lab-runner-types.ts'
 
-/** Default (sidecar) and bounded resource limits for local-lab target containers; the primary default is larger. */
-export const DEFAULT_LAB_MEMORY_LIMIT = '512m'
-export const MAX_LAB_MEMORY_LIMIT_MB = LAB_SERVICE_MEMORY_DEFAULT_CEILING_BYTES / 1024 ** 2
-export const DEFAULT_LAB_CPUS = '1.0'
-export const MAX_LAB_CPUS = MAX_LAB_CONTAINER_NANO_CPUS / 1_000_000_000
-export const DEFAULT_LAB_PIDS_LIMIT = 128
-export const MAX_LAB_PIDS_LIMIT = 512
-/** Per-image build deadline when `labConfig.buildTimeoutMs` is unset (each Dockerfile build is bounded separately). */
-const DEFAULT_LAB_BUILD_TIMEOUT_MS = 120_000
-const DEFAULT_LAB_HEALTH_TIMEOUT_MS = 30_000
-/** Whole-boot slack beyond builds + health: image pulls, proxy socket wait, container starts. */
-const LAB_BOOT_OVERHEAD_MS = 120_000
-/** Wall-clock bound on the `cp -a` helper that clones a primary's baseline data volume for a patch swap. */
-const LAB_VOLUME_CLONE_TIMEOUT_MS = 120_000
-/** Read-only mount point of the baseline volume inside the clone helper. */
-const LAB_VOLUME_CLONE_SOURCE = '/kovo-baseline'
-
-/**
- * Whole-boot deadline for `startLabTarget`, derived from the operator's lab budgets so the outer boot signal never
- * aborts a build the per-build `buildTimeoutMs` still allows (every declared service may build its own image).
- */
-export function labBootTimeoutMs(labConfig: Pick<LabConfig, 'buildTimeoutMs' | 'healthTimeoutMs' | 'services'>): number {
-  const builds = Math.max(1, labConfig.services?.length ?? 0)
-  return builds * (labConfig.buildTimeoutMs ?? DEFAULT_LAB_BUILD_TIMEOUT_MS)
-    + (labConfig.healthTimeoutMs ?? DEFAULT_LAB_HEALTH_TIMEOUT_MS) + LAB_BOOT_OVERHEAD_MS
-}
-
-/** Resolve bounded memory, CPU, and PIDs limits for a local-lab service container. */
-export function resolveLabServiceResourceLimits(
-  service: Pick<LabServiceSpec, 'memoryLimit' | 'cpus' | 'pidsLimit'>,
-  labConfig: Pick<LabConfig, 'memoryLimit' | 'cpus' | 'pidsLimit'>,
-  env: NodeJS.ProcessEnv = process.env,
-): { memoryLimit: string; cpus: string; pidsLimit: number } {
-  const maxMemMbRaw = parseDockerMemoryLimitMb(env.KOVO_LAB_MAX_MEMORY_LIMIT)
-  const maxMemMb = maxMemMbRaw ? Math.max(128, Math.min(MAX_LAB_CONTAINER_MEMORY_BYTES / 1024 ** 2, maxMemMbRaw)) : MAX_LAB_MEMORY_LIMIT_MB
-  const rawMemory = (service.memoryLimit ?? labConfig.memoryLimit ?? '').trim()
-  const parsedMemMb = parseDockerMemoryLimitMb(rawMemory)
-  const memoryLimit = parsedMemMb !== null
-    ? `${Math.max(64, Math.min(maxMemMb, parsedMemMb))}m`
-    : DEFAULT_LAB_MEMORY_LIMIT
-
-  const rawCpus = Number((service.cpus ?? labConfig.cpus ?? '').trim())
-  const cpus = Number.isFinite(rawCpus) && rawCpus > 0
-    ? Math.max(0.25, Math.min(MAX_LAB_CPUS, rawCpus)).toFixed(2).replace(/\.00$/, '.0')
-    : DEFAULT_LAB_CPUS
-
-  // Operator ceiling for real multi-service OSS stacks (JVM / worker pools), mirroring KOVO_LAB_MAX_MEMORY_LIMIT.
-  const maxPidsRaw = Number(env.KOVO_LAB_MAX_PIDS_LIMIT)
-  const maxPids = Number.isInteger(maxPidsRaw) && maxPidsRaw > 0
-    ? Math.max(32, Math.min(MAX_LAB_CONTAINER_PIDS, maxPidsRaw))
-    : MAX_LAB_PIDS_LIMIT
-  const rawPids = service.pidsLimit ?? labConfig.pidsLimit
-  const pidsLimit = typeof rawPids === 'number' && Number.isFinite(rawPids) && rawPids > 0
-    ? Math.max(32, Math.min(maxPids, Math.floor(rawPids)))
-    : DEFAULT_LAB_PIDS_LIMIT
-
-  return { memoryLimit, cpus, pidsLimit }
-}
-
-/**
- * DB backing of a lab service's writable data overlay. A seed-bound lab (`labConfig.seedRecipe`) puts its primary DB on
- * a named volume by default, so seeded object ids survive every `rebuildWithPatch` baseline clone; a patch swap keeps
- * the carried volume; `KOVO_LAB_DB_VOLUMES=1` opts an unseeded lab in; everything else stays on tmpfs.
- */
-function primaryDataBacking(input: {
-  carried: boolean
-  isPrimary: boolean
-  labConfig: Pick<LabConfig, 'seedRecipe'>
-  env: NodeJS.ProcessEnv
-}): 'volume' | 'tmpfs' {
-  if (input.carried) return 'volume'
-  if (input.isPrimary && input.labConfig.seedRecipe !== undefined) return 'volume'
-  return input.env[LAB_DB_VOLUMES_ENV] === '1' ? 'volume' : 'tmpfs'
-}
+export {
+  DEFAULT_LAB_CPUS, DEFAULT_LAB_MEMORY_LIMIT, DEFAULT_LAB_PIDS_LIMIT, MAX_LAB_CPUS, MAX_LAB_MEMORY_LIMIT_MB, MAX_LAB_PIDS_LIMIT,
+  labBootTimeoutMs, resolveLabServiceResourceLimits,
+} from './runtime/lab/lab-runner-boot.ts'
 
 // ===========================================================================
 // LabRunner lifecycle orchestrator (service launch + target start; shared state lives in LabRunnerBase)
@@ -234,7 +166,12 @@ export class LabRunner extends LabRunnerBase {
   /** Per-run launch profile (FS sentinels + `t=0` boot origins on every service); reused by patch rebuilds. */
   private readonly launchProfiles = new Map<
     string,
-    { fsSentinelMount?: LabFsSentinelMount; bootOrigins: ReadonlyMap<string, string>; primaryData: LabPrimaryData }
+    {
+      fsSentinelMount?: LabFsSentinelMount
+      bootOrigins: ReadonlyMap<string, string>
+      primaryData: LabPrimaryData
+      primaryLaunch: LabForkPrimaryLaunch
+    }
   >()
 
   /** Host view of the run's out-of-root FS sentinels (`ctx.prove.fileBoundary`); undefined when none was minted. */
@@ -293,7 +230,9 @@ export class LabRunner extends LabRunnerBase {
   /** Bind sentinels of a lab launched elsewhere (CLI boot id, scan-child hand-off) to `runId`; cleared on stop/stopAll. */
   adoptFsSentinel(runId: string, fsSentinelMount: LabFsSentinelMount): void {
     if (!this.launchProfiles.has(runId)) {
-      this.launchProfiles.set(runId, { fsSentinelMount, bootOrigins: new Map(), primaryData: { kind: 'none' } })
+      this.launchProfiles.set(runId, {
+        fsSentinelMount, bootOrigins: new Map(), primaryData: { kind: 'none' }, primaryLaunch: { kind: 'none' },
+      })
     }
   }
 
@@ -307,36 +246,36 @@ export class LabRunner extends LabRunnerBase {
       if (!profile) throw new Error(`Lab run ${runId} has no launch profile to re-point its primary data.`)
       profile.primaryData = data
     },
-    clone: async (runId, data, fromVolume, imageName, signal) => {
-      const service = this.supervisor.getActiveRun(runId)?.primaryService.name
-      if (!service) throw new Error(`No active local-lab target found for run ${runId}.`)
-      const volumeNonce = randomBytes(4).toString('hex')
-      const volumeName = labDataVolumeName(runId, service, volumeNonce)
-      const labels = [`${LAB_LABELS.lab}=1`, `${LAB_LABELS.run}=${runId}`, `${LAB_LABELS.service}=${service}`]
-        .flatMap(label => ['--label', label])
-      await this.docker(['volume', 'create', ...labels, volumeName], signal)
-      // Mounting the fresh volume at the primary's data dir seeds the image's ownership; `cp -a` as the lab user.
-      const cloneSignal = AbortSignal.any([AbortSignal.timeout(LAB_VOLUME_CLONE_TIMEOUT_MS), ...(signal ? [signal] : [])])
-      try {
-        await this.docker([
-          'run', '--rm', '--pull=never', '--network', 'none',
-          '--user', data.user, '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
-          '--read-only', ...labels, '--entrypoint', 'cp',
-          '--mount', `type=volume,source=${fromVolume},target=${LAB_VOLUME_CLONE_SOURCE},readonly`,
-          '--mount', `type=volume,source=${volumeName},target=${data.dataDir}`,
-          '--', assertSafeLabImageReference(imageName, `lab volume clone "${service}"`),
-          '-a', `${LAB_VOLUME_CLONE_SOURCE}/.`, `${data.dataDir}/`,
-        ], cloneSignal)
-      } catch (err) {
-        await this.supervisor.cleanupDockerArtifacts({ runId, volumes: [volumeName] })
-        throw err
-      }
-      return { ...data, volumeName, volumeNonce }
-    },
+    clone: (runId, data, fromVolume, imageName, signal) =>
+      cloneLabPrimaryVolume({ docker: this.docker, supervisor: this.supervisor }, { runId, data, fromVolume, imageName, signal }),
   }
 
   /** Per-run lab external services + resolver maps; closed on stop and stopAll. */
   private readonly extServices = new LabRunExtServices()
+  /** The run's read-only ext-host capture planes (SMTP / HTTP sink / physical sensors), else `unbound`. */
+  extPlaneCapturesFor(runId: string): LabExtPlaneCaptures {
+    return this.extServices.planeCapturesFor(runId)
+  }
+
+  /** Per-run fork universes (isolated primary + DB fork behind the run's proxy `fork.sock`); torn down on stop/stopAll. */
+  private readonly forkExec: DbPlantExecutor = { run: (argv, signal) => this.docker([...argv], signal) }
+  private readonly forks = new LabForkRouter({
+    docker: this.docker,
+    exec: this.forkExec,
+    discover: (runId, signal) => discoverLabForkLiveDbs(this.forkExec, runId, signal),
+    supervisor: this.supervisor,
+    universe: this.universePort,
+    templateFor: runId => labForkTemplateOf({
+      launch: this.launchProfiles.get(runId)?.primaryLaunch,
+      primaryData: this.primaryDataOf(runId),
+      target: this.getTarget(runId),
+      proxyDir: this.supervisor.getActiveRun(runId)?.proxyDir,
+      healthTimeoutMs: this.supervisor.getActiveRun(runId)?.labConfig.healthTimeoutMs ?? DEFAULT_LAB_HEALTH_TIMEOUT_MS,
+    }),
+  })
+  forkPortFor(runId: string): LabForkPort {
+    return this.forks.portFor(runId)
+  }
 
   /** Per-run `kovo-net-sinkhole` + `kovo-db-tap` host streams; closed on stop, stopAll, and a failed boot. */
   private readonly wireSensors = new LabRunWireSensors((runId, names) => reapLabLaunchContainers(this.supervisor, undefined, runId, names))
@@ -362,7 +301,7 @@ export class LabRunner extends LabRunnerBase {
 
   private async stopActiveStack(runId: string): Promise<void> {
     try {
-      await super.stopLabTarget(runId)
+      await this.forks.disposeRun(runId).finally(() => super.stopLabTarget(runId))
     } finally {
       try {
         await closeRunEgressSink(this.egressSinks, runId)
@@ -381,7 +320,7 @@ export class LabRunner extends LabRunnerBase {
     await Promise.all(boots.map(([, boot]) => boot.settled))
     const runIds = [...this.launchProfiles.keys()]
     try {
-      await super.stopAll()
+      await this.forks.disposeAll().finally(() => super.stopAll())
     } finally {
       try {
         await Promise.all([...this.egressSinks.keys()].map(runId => closeRunEgressSink(this.egressSinks, runId)))
@@ -485,7 +424,7 @@ export class LabRunner extends LabRunnerBase {
       imageName = assertSafeLabImageReference(imageName, `lab service "${service.name}"`)
 
       const wire = this.wireSensors.launchPlanFor(runId, { kind: dbKind, isPrimary })
-      const runArgs = buildLabContainerRunArgs({
+      const runInput: LabContainerRunArgsInput = {
         containerName,
         networkName,
         runId,
@@ -507,7 +446,8 @@ export class LabRunner extends LabRunnerBase {
         resolver: wire.resolver,
         networkIdentity: wire.networkIdentity,
         ...(entrypointArg ? { entrypoint: entrypointArg } : {}),
-      })
+      }
+      const runArgs = buildLabContainerRunArgs(runInput)
 
       writeAheadLabContainer(this.supervisor, runId, containerName)
       named = true
@@ -529,6 +469,9 @@ export class LabRunner extends LabRunnerBase {
         port: internalPort, upstreamContainer: containerName, ownerLabels: this.supervisor.ownerExtraLabels(), signal,
         onContainerNamed: name => { writeAheadLabContainer(this.supervisor, runId, name); sensorContainers.push(name) },
       })
+      if (isPrimary && profile) {
+        profile.primaryLaunch = { kind: 'launched', runArgs: runInput, container: { name: containerName, id: containerId } }
+      }
       return { containerName, containerId, containerIp: rawIp, imageName, builtImage, volumes }
     } catch (err) {
       // A boot failure after `docker run` folds the container State in BEFORE the container is reaped.
@@ -613,6 +556,7 @@ export class LabRunner extends LabRunnerBase {
         ...(params.fsSentinelMount ? { fsSentinelMount: params.fsSentinelMount } : {}),
         bootOrigins: new Map(Object.entries(baseUrls)),
         primaryData: { kind: 'none' },
+        primaryLaunch: { kind: 'none' },
       })
       const subnetSlot = await createLabNetworkOnSubnetSlot({
         docker: this.docker, runId: params.runId, networkName, serviceCount: 1 + sidecarServices.length, signal: params.signal,

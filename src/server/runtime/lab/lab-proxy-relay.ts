@@ -49,13 +49,17 @@ export function labProxySocketMode(_containerUser?: string): '600' | '666' {
 
 /** Atomically retarget the proxy (used on start and after a patch rebuild). */
 export function writeLabProxyTarget(dir: string, host: string, port: number): void {
+  writeLabProxyTargetFile(dir, LAB_PROXY_TARGET_FILE, host, port)
+}
+
+function writeLabProxyTargetFile(dir: string, file: string, host: string, port: number): void {
   if (!SAFE_SERVICE_NAME.test(host) && !/^\d{1,3}(?:\.\d{1,3}){3}$/.test(host)) {
     throw new Error(`Unsafe lab proxy target host "${host}" rejected.`)
   }
   if (!Number.isInteger(port) || port < 1 || port > 65_535) {
     throw new Error(`Unsafe lab proxy target port "${port}" rejected.`)
   }
-  const targetPath = join(dir, LAB_PROXY_TARGET_FILE)
+  const targetPath = join(dir, file)
   const tmpPath = join(dir, `.target-${randomUUID()}.tmp`)
   writeFileSync(tmpPath, `${host}:${port}\n`, { encoding: 'utf8', mode: 0o644, flag: 'wx' })
   try {
@@ -93,9 +97,54 @@ export async function waitForLabProxySocket(
 export function createLoopbackSocketForwarder(
   socketPath: string,
 ): Promise<{ server: TcpServer; port: number }> {
+  return bindLoopbackForwarder(socketPath, { kind: 'live' })
+}
+
+/**
+ * Fork universes share the run's one proxy container: its `fork.sock` listener reads ONE host-written `FORK <forkId>\n`
+ * preamble per connection and dials the fork container named only by the host-written `fork-<forkId>.target` file
+ * (the live `target` file is never touched, no engine port is published).
+ */
+export const LAB_FORK_SOCKET_FILE = 'fork.sock'
+/** Fork ids are host-minted universe ids (`kovo_fork_<hex>` / `kovo-fork-<hex>`); the proxy re-validates the shape. */
+// @syntactic-regex: host-minted fork id alphabet (`[a-z0-9_-]`), not a semantic classifier.
+const SAFE_LAB_FORK_ID = /^[a-z0-9][a-z0-9_-]{0,63}$/
+
+const labForkTargetFile = (forkId: string): string => {
+  if (!SAFE_LAB_FORK_ID.test(forkId))
+    throw new Error(`Unsafe lab fork id "${forkId.slice(0, 64)}" rejected.`)
+  return `fork-${forkId}.target`
+}
+
+/** Host loopback forwarder to one fork universe: every connection is prefixed with its `FORK <forkId>\n` preamble. */
+export function createForkLoopbackForwarder(
+  proxyDir: string,
+  forkId: string,
+): Promise<{ server: TcpServer; port: number }> {
+  labForkTargetFile(forkId)
+  return bindLoopbackForwarder(join(proxyDir, LAB_FORK_SOCKET_FILE), { kind: 'fork', forkId })
+}
+
+/** Atomically point fork `forkId` at `<host>:<port>` (`0o644`, rename-into-place; same host/port rules as the live target). */
+export function writeLabForkTarget(dir: string, forkId: string, host: string, port: number): void {
+  writeLabProxyTargetFile(dir, labForkTargetFile(forkId), host, port)
+}
+
+/** Remove fork `forkId`'s target file (idempotent): the proxy then refuses every connection naming it. */
+export function removeLabForkTarget(dir: string, forkId: string): void {
+  rmSync(join(dir, labForkTargetFile(forkId)), { force: true })
+}
+
+type LoopbackRoute = { readonly kind: 'live' } | { readonly kind: 'fork'; readonly forkId: string }
+
+function bindLoopbackForwarder(
+  socketPath: string,
+  route: LoopbackRoute,
+): Promise<{ server: TcpServer; port: number }> {
   return new Promise((resolvePromise, reject) => {
     const server = createTcpServer(clientSocket => {
       const upstream = connectTcp({ path: socketPath })
+      if (route.kind === 'fork') upstream.write(`FORK ${route.forkId}\n`)
       clientSocket.pipe(upstream)
       upstream.pipe(clientSocket)
       const teardown = () => {

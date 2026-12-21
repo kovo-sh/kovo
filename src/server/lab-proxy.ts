@@ -8,6 +8,7 @@ import type { SandboxRuleRole } from './runtime/lab/sandbox-rule.ts'
 import { MAX_SERVICE_COUNT } from './core/compose/compose-parse-limits.ts'
 import type { ComposeHealthcheckSpec, ParsedComposeDocument } from './compose-parse.ts'
 import { choosePrimaryService, validateComposeServiceSource } from './runtime/lab/lab-proxy-compose.ts'
+import { LAB_FORK_SOCKET_FILE } from './runtime/lab/lab-proxy-relay.ts'
 import type { LabProxyRunArgsInput } from './runtime/lab/lab-proxy-relay.ts'
 import {
   LAB_EGRESS_PREAMBLE_HOST,
@@ -279,6 +280,7 @@ export const LAB_PROXY_SCRIPT = [
   "  }catch{}",
   "  return{host:process.env.KOVO_PROXY_TARGET_HOST||'127.0.0.1',port:Number(process.env.KOVO_PROXY_TARGET_PORT||'8080')}",
   "}",
+  "const sockMode=process.env.KOVO_PROXY_SOCKET_MODE==='666'?0o666:0o600",
   "try{fs.unlinkSync(sock)}catch{}",
   "net.createServer(client=>{",
   "  const {host,port}=target()",
@@ -293,7 +295,7 @@ export const LAB_PROXY_SCRIPT = [
   "  upstream.setTimeout(120000,teardown)",
   "  client.setTimeout(120000,teardown)",
   "}).listen(sock,()=>{",
-  "  try{fs.chmodSync(sock,process.env.KOVO_PROXY_SOCKET_MODE==='666'?0o666:0o600)}catch{}",
+  "  try{fs.chmodSync(sock,sockMode)}catch{}",
   "  console.log('kovo-lab-proxy-ready')",
   "})",
   // Reverse egress sink: lab peers dial the proxy; the kernel-observed peer IP precedes every relayed byte.
@@ -307,6 +309,43 @@ export const LAB_PROXY_SCRIPT = [
   "  upstream.pipe(client)",
   "  for(const s of [client,upstream]){s.on('error',teardown);s.on('close',teardown);s.setTimeout(120000,teardown)}",
   "}).listen(egressPort,'0.0.0.0')",
+  // Fork universes: ONE host-written `FORK <id>\n` preamble (<= 70 bytes) names a host-written `fork-<id>.target`;
+  // an unknown / malformed id is refused (never the live target, never an env fallback).
+  "const forkSock=dir+'/" + LAB_FORK_SOCKET_FILE + "'",
+  "function forkTarget(id){",
+  "  try{",
+  "    const raw=fs.readFileSync(dir+'/fork-'+id+'.target','utf8').trim()",
+  "    const idx=raw.lastIndexOf(':'),host=raw.slice(0,idx),port=Number(raw.slice(idx+1))",
+  "    if(idx>0&&/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(host)&&Number.isInteger(port)&&port>0&&port<65536)return{host,port}",
+  "  }catch{}",
+  "  return null",
+  "}",
+  "try{fs.unlinkSync(forkSock)}catch{}",
+  "net.createServer(client=>{",
+  "  let head=Buffer.alloc(0)",
+  "  const refuse=()=>{try{client.destroy()}catch{}}",
+  "  client.on('error',refuse)",
+  "  client.setTimeout(120000,refuse)",
+  "  const onData=chunk=>{",
+  "    head=Buffer.concat([head,chunk])",
+  "    const nl=head.indexOf(10)",
+  "    if(nl<0){if(head.length>70)refuse();return}",
+  "    client.removeListener('data',onData)",
+  "    client.pause()",
+  "    const m=/^FORK ([a-z0-9][a-z0-9_-]{0,63})$/.exec(head.subarray(0,nl).toString('latin1'))",
+  "    const t=m?forkTarget(m[1]):null",
+  "    if(!t)return refuse()",
+  "    const upstream=net.connect({host:t.host,port:t.port})",
+  "    const teardown=()=>{try{client.destroy()}catch{};try{upstream.destroy()}catch{}}",
+  "    if(nl+1<head.length)upstream.write(head.subarray(nl+1))",
+  "    client.pipe(upstream)",
+  "    upstream.pipe(client)",
+  "    for(const s of [client,upstream]){s.on('error',teardown);s.on('close',teardown);s.setTimeout(120000,teardown)}",
+  "  }",
+  "  client.on('data',onData)",
+  "}).listen(forkSock,()=>{",
+  "  try{fs.chmodSync(forkSock,sockMode)}catch{}",
+  "})",
 ].join('\n')
 
 /**
