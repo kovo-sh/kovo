@@ -2,8 +2,8 @@
  * KOVO-NEXT-P5A (Rung 1, <1s, `$0`): the non-destructive write auto-replay matrix (`write-replay-matrix.ts`) on its
  * production entrypoint `planWriteReplays`, plus the host-authored proof its `write_replay` rows settle through
  * (`settleExploreAutoMatrix`). Paired true positives and clean twins: candidate capture + dedup, pk remap onto an
- * untouched sibling / disposable twin row with a fresh `mutationCanary` slot, `DELETE` only on a disposable twin with a
- * `peerOwn` witness (`AutoReplaySessionVeto` ironclad), and the secondary-FK swap of ONLY the declared parent edge.
+ * untouched sibling / disposable twin row with a fresh `mutationCanary` slot, `DELETE` never replayed (CE-7: the
+ * bracket can never arm an autonomous row disappearance), and the secondary-FK swap of ONLY the declared parent edge.
  * Defensive QA verification only: synthetic personas, synthetic rows, no network.
  */
 import assert from 'node:assert/strict'
@@ -177,43 +177,32 @@ describe('P5A WriteReplayCandidate capture, dedup and pk remap', () => {
   })
 })
 
-describe('P5A DELETE only on a disposable twin row with a peerOwn witness', () => {
+describe('P5A DELETE is never autonomously replayed (pmr-444540360684 / CE-7)', () => {
   const DELETE_OWN = write('DELETE', `/api/notes/${PK.alice}`, undefined)
 
-  it('true positive: DELETE remaps onto the disposable pool row (body-less probe)', () => {
+  it('clean twin: DELETE onto a disposable pool row is never planned (the bracket could never arm it)', () => {
+    // The CE-7 window guard refuses any host-autonomous row disappearance, so a planned DELETE would be a real
+    // destructive send whose proof is unarmed by construction: never a candidate, counted, never silent.
     const out = plan({ personas: [ALICE, POOL], wire: [DELETE_OWN] })
-    assert.deepEqual(out.refused, [])
-    assert.equal(out.rows[0]!.replay.remap, 'disposable_twin_write')
-    assert.equal(out.rows[0]!.replay.method, 'DELETE')
-    assert.deepEqual(out.rows[0]!.replay.body, { kind: 'empty' })
+    assert.deepEqual(out.rows, [])
+    assert.deepEqual(out.refused, ['delete_never_autonomous'])
   })
 
   it('clean twin: DELETE onto a shared (non-disposable) sibling row is refused', () => {
     const out = plan({ personas: [ALICE, BOB], wire: [DELETE_OWN] })
     assert.deepEqual(out.rows, [])
-    assert.deepEqual(out.refused, ['delete_requires_disposable_twin'])
-  })
-
-  it('clean twin: DELETE on a disposable row the session custody vetoes or cannot read stays refused', () => {
-    for (const veto of [
-      { kind: 'vetoed', reason: 'shared_principal_addressed' },
-      { kind: 'unavailable', reason: 'no_session_port' },
-    ] as const) {
-      const out = plan({ personas: [ALICE, POOL], wire: [DELETE_OWN], sessionVeto: () => veto })
-      assert.deepEqual(out.rows, [], veto.kind)
-      assert.equal(out.refused[0]?.startsWith('custody_'), true, veto.kind)
-    }
+    assert.deepEqual(out.refused, ['delete_never_autonomous'])
   })
 
   it('clean twin: a disposable row another sealed row anchors by FK (a tenant root / org row) is refused', () => {
-    // pool1's row is the parent another sealed row hangs under: deleting it would cascade.
+    // pool1's row is the parent another sealed row hangs under: never a replay target.
     const child: PersonaPlantedRow = {
       ...sealed('bob', 'tasks'),
       fkParents: [{ fkCol: 'note_id', parentTable: 'notes', parentPkCol: 'id', parentPk: PK.pool }],
     }
     const out = plan({
       personas: [ALICE, POOL, persona('bob', 'tenant-b', [child])],
-      wire: [DELETE_OWN],
+      wire: [PATCH_OWN],
     })
     assert.deepEqual(out.rows, [])
     assert.deepEqual(out.refused, ['parent_anchor_row'])

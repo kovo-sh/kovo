@@ -78,21 +78,20 @@ type ExploreAutoMatrixReplay =
  * A remapped write replay (`write-replay-matrix.ts`): `prober` re-sends its captured write (`method`, the row's `url`)
  * onto the row owner's untouched sealed row: `sibling_replay` (a shared persona's row), `disposable_twin_write` (a
  * round-owned disposable pool row) or `secondary_fk_swap` (only the declared parent FK value swapped). Its body is the
- * captured bytes with a fresh `mutationCanary` in the explore canary's one slot (`canary_swap`), or none (`empty`).
+ * captured bytes with a fresh `mutationCanary` in the explore canary's one slot (`canary_swap`); a `DELETE` is never
+ * replayed autonomously (CE-7: its row disappearance is unprovable as the replay's own effect).
  */
 export interface ExploreWriteReplay {
   readonly trigger: Extract<AutoMatrixTriggerKind, 'write_replay'>
   readonly remap: 'sibling_replay' | 'disposable_twin_write' | 'secondary_fk_swap'
   readonly prober: string
   readonly method: string
-  readonly body:
-    | { readonly kind: 'empty' }
-    | {
-        readonly kind: 'canary_swap'
-        readonly contentType: string | null
-        readonly before: string
-        readonly after: string
-      }
+  readonly body: {
+    readonly kind: 'canary_swap'
+    readonly contentType: string | null
+    readonly before: string
+    readonly after: string
+  }
 }
 
 /**
