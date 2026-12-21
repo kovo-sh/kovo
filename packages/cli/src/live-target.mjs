@@ -18,6 +18,13 @@ const LIVE_TARGET_FILE = 'live-target.json'
  * src/domain/primitives.ts (this zero-dependency package cannot import src/); tests/cli-live-target.test.ts pins it.
  */
 export const LIVE_DEFAULT_MAX_RPS = 10
+/**
+ * Named spend caps (USD). Mirrors `budgetPresets` in src/domain/primitives.ts (this zero-dependency
+ * package cannot import src/); tests/budget-presets.test.ts pins the two tables equal.
+ */
+export const BUDGET_PRESETS = Object.freeze({ quick: 10, standard: 25, deep: 50 })
+/** Spend preset for a lab scan (the server default) unless the user picks `--budget` / `--budget-usd`. */
+export const LAB_DEFAULT_BUDGET_PRESET = 'standard'
 /** Spend preset for live targets unless the user picks `--budget` / `--budget-usd`. */
 export const LIVE_DEFAULT_BUDGET_PRESET = 'quick'
 const MAX_REASON_CHARS = 500

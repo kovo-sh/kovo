@@ -5,10 +5,10 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { AGENT_EXIT_CODES } from './agent-envelope.mjs'
 import { dirname, isAbsolute, resolve } from 'node:path'
 import { SEVERITY_RANK, findingProjection, isListedFinding, isReportableFinding, redactText } from './fix-prompt.mjs'
-import { assertModelCredit } from './model-credit.mjs'
+import { assertModelCredit, scanCreditBelowCap } from './model-credit.mjs'
 import {
-  LIVE_DEFAULT_BUDGET_PRESET, LIVE_DEFAULT_MAX_RPS, confirmationQuestion, confirmationRemediation, gateScanTarget, liveApprovalPolicy,
-  normalizeOrigin, unscannableLiveMessage,
+  BUDGET_PRESETS, LAB_DEFAULT_BUDGET_PRESET, LIVE_DEFAULT_BUDGET_PRESET, LIVE_DEFAULT_MAX_RPS, confirmationQuestion,
+  confirmationRemediation, gateScanTarget, liveApprovalPolicy, normalizeOrigin, unscannableLiveMessage,
 } from './live-target.mjs'
 import { labProjectName, readLabRecord } from './lab-boot.mjs'
 import { planScanPersonas } from './persona-scan.mjs'
@@ -22,12 +22,9 @@ import { CliError, parseIntOption, parseNumberOption, table } from './util.mjs'
 export const FAIL_ON_LEVELS = Object.freeze(['critical', 'high', 'medium', 'low'])
 export const TERMINAL_STATUSES = Object.freeze(['complete', 'failed', 'stopped', 'paused', 'budget_paused'])
 export const DEFAULT_GOAL = 'Find, verify, and report exploitable security vulnerabilities in the approved origins.'
-/**
- * Named spend caps (USD). Mirrors `budgetPresets` in src/domain/primitives.ts (this zero-dependency
- * package cannot import src/); tests/budget-presets.test.ts pins the two tables equal.
- */
-export const BUDGET_PRESETS = Object.freeze({ quick: 10, standard: 25, deep: 50 })
-const DEFAULT_BUDGET_PRESET = 'standard'
+/** Named spend caps (USD); live-target.mjs holds the table (setup's ready step reads it too). */
+export { BUDGET_PRESETS }
+const DEFAULT_BUDGET_PRESET = LAB_DEFAULT_BUDGET_PRESET
 
 /**
  * Resolve `--budget <preset>` / `--budget-usd <n>` (mutually exclusive; usage exit 8) to the run's cap.
@@ -474,6 +471,14 @@ async function scan(ctx, flags, emit) {
     : { kind: 'local_lab' }
   if (target.kind === 'live') log(`[kovo] Live target ${target.confirmation.origin} (${target.confirmation.kind}); ${maxRps} req/s max.`)
   await assertModelCredit(ctx, home, conn)
+  // A known balance below this scan's cap: said once (envelope warning or one stderr line); the scan still starts.
+  const capCredit = scanCreditBelowCap(ctx, home, conn, budgetUsd)
+  if (capCredit.kind === 'below_cap') {
+    if (emit) {
+      const plain = emit
+      emit = (status, message, data, fixes, warnings = []) => plain(status, message, data, fixes, [...warnings, capCredit.warning])
+    } else ctx.err(`[kovo] ${capCredit.warning.message}`)
+  }
 
   // 1. Project: reuse --project or the lab's project (adding any new origin as a first-party asset), or create one.
   if (projectId) {

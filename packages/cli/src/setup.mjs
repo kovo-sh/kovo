@@ -40,7 +40,7 @@ import {
 } from './setup-state.mjs'
 import { askApp, assertSameApp, probeRunningApp, registerRunningApp } from './setup-app.mjs'
 import { acquireSetupLock, activeSetupRun } from './setup-lock.mjs'
-import { readyReader, readyReport } from './setup-ready.mjs'
+import { readyCreditWarnings, readyReader, readyReport } from './setup-ready.mjs'
 import { chooseLinuxRuntime, runtimeChoiceDeps, runtimeFlag, withNote } from './setup-runtime.mjs'
 import { appendSetupLog } from './setup-log.mjs'
 import { onboardingCommand } from './setup-envelope.mjs'
@@ -527,7 +527,7 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
   return emit('ok', report.message, { ...statusData(state), dashboardUrl, ...report.data }, [
     ...report.fixes,
     ...skippedFixes(state),
-  ])
+  ], readyCreditWarnings(state))
 }
 
 /** A lab revival that did not end live. @param {Exclude<import('./setup-jobs.mjs').LabRevival, { kind: 'live' | 'unrecorded' }>} lab */

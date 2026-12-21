@@ -5,7 +5,7 @@
 // `kovo setup --json`, `kovo status --json` and `kovo scan` runs re-check through the server's `testModel` function
 // against the stored profile (the CLI never holds the key again); once a check passes the warning is cleared.
 import { redactText } from './fix-prompt.mjs'
-import { lowCreditNotice, OPENROUTER_DEFAULT_PROFILE } from './openrouter-auth.mjs'
+import { lowCreditNotice, OPENROUTER_CREDITS_URL, OPENROUTER_DEFAULT_PROFILE } from './openrouter-auth.mjs'
 import { rpcCall } from './rpc.mjs'
 import { localConnection } from './setup-recovery.mjs'
 import { isPassed, loadSetupState, saveSetupState } from './setup-state.mjs'
@@ -91,4 +91,42 @@ export async function assertModelCredit(ctx, home, conn, testModel = testModelPr
   const notice = lowCreditNotice(low)
   const detail = check.kind === 'still_low' ? ` (last check: ${check.reason})` : ''
   throw new CliError(`${notice.reason}${detail}`, { hint: notice.action })
+}
+
+/**
+ * @typedef {{kind:'none'}
+ *   | {kind:'below_cap', balanceUsd:number, capUsd:number, warning:{code:'model_credit_below_cap', message:string}}} CapCredit
+ */
+
+/**
+ * A saved key whose last known spendable credit (balance or per-key limit, whichever is lower) is below a scan's
+ * spend cap: the scan still starts and stops when credit runs out. An unknown balance (OpenRouter did not report it,
+ * or a re-check cleared an old low warning) and an open `model_credit_low` warning (said already) say nothing.
+ * @param {SetupState} state @param {number} capUsd the scan's spend cap
+ * @param {(usd: string) => string} lowerCommand the exact command that runs the scan with a lower cap
+ * @returns {CapCredit}
+ */
+export function creditBelowCap(state, capUsd, lowerCommand) {
+  const rec = state.steps.model_key
+  if (rec.status !== 'done') return { kind: 'none' }
+  const credit = /** @type {any} */ (rec.details.credit)
+  const balanceUsd = credit !== null && typeof credit === 'object' && credit.kind === 'ok' ? credit.balanceUsd : null
+  if (typeof balanceUsd !== 'number' || !Number.isFinite(balanceUsd) || balanceUsd >= capUsd) return { kind: 'none' }
+  // `--budget-usd` takes at least 0.1: whole cents at or below the balance.
+  const lower = Math.max(0.1, Math.floor(balanceUsd * 100) / 100).toFixed(2)
+  const message =
+    `Your OpenRouter balance ($${balanceUsd.toFixed(2)}) is below this scan's cap ($${capUsd.toFixed(2)}); the scan ` +
+    `stops when credit runs out. Add credit at ${OPENROUTER_CREDITS_URL} or lower the cap with \`${lowerCommand(lower)}\`.`
+  return { kind: 'below_cap', balanceUsd, capUsd, warning: { code: 'model_credit_below_cap', message } }
+}
+
+/**
+ * `kovo scan` against the local Kovo (whose saved key setup checked): the below-cap warning for this scan's cap.
+ * A scan of another Kovo uses that server's key, which this machine knows nothing about.
+ * @param {object} ctx @param {string} home @param {{url: string}} conn the scan's connection @param {number} capUsd
+ * @returns {CapCredit}
+ */
+export function scanCreditBelowCap(ctx, home, conn, capUsd) {
+  if (localConnection(ctx, home).url !== conn.url) return { kind: 'none' }
+  return creditBelowCap(loadSetupState(home, ctx.now()), capUsd, usd => `kovo scan --budget-usd ${usd}`)
 }
