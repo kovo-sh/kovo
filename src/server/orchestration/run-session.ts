@@ -547,8 +547,16 @@ export function openRunSession(
         adjudicator: { kind: 'unavailable', reason: 'session_disposed' },
       })
       if (closing !== null) await closing
-      await labRunner?.disposeAttachForks(run.id) // attach-mode forks + DB universe (a booted lab drops them on stop)
-      return graph.scope.drainAndDispose()
+      // Attach-mode forks + DB universe (a booted lab drops them on stop). A teardown fault never skips the scope
+      // drain nor replaces the turn source's outcome: it surfaces on the drain report's `errors` (and stderr).
+      const forkFault = await labRunner?.disposeAttachForks(run.id).then(
+        () => null,
+        (err: unknown) => `lab.attach_forks: ${err instanceof Error ? err.message : String(err)}`,
+      )
+      const report = await graph.scope.drainAndDispose()
+      if (forkFault == null) return report
+      console.warn(`[run-session] ${forkFault}`)
+      return { ...report, errors: [...report.errors, forkFault] }
     },
   }
   return session
