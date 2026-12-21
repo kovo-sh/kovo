@@ -8,7 +8,10 @@
  * transcript that may be missing the template's refuting receipt. A Phase-0 backfilled hop (fed without a fact-log
  * `seq`: the round's fact log never sequenced it) is recorded but named `backfilled`, so it vetoes and never credits.
  */
-import { ANONYMOUS_PERSONA, isUnauthenticatedPersonaId } from '../core/auth/unauthenticated-persona.ts'
+import {
+  ANONYMOUS_PERSONA,
+  isUnauthenticatedPersonaId,
+} from '../core/auth/unauthenticated-persona.ts'
 import { LIVE_ROLE_DENIAL_LEDGER_BUDGETS } from '../core/budgets/run-safety-budgets-witness.ts'
 import { carriesBrokerCutMark } from '../core/http/stream-horizon.ts'
 import type { RecordedRequestExchange } from '../core/ports/recorded-exchange.ts'

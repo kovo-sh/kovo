@@ -6161,6 +6161,7 @@
       ],
       "matchedExports": [
         "assessFactSoftDenial",
+        "assessSealedViewSoftDenial",
         "assessSoftDenial"
       ],
       "reachableFrom": [

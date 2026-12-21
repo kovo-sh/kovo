@@ -8,13 +8,13 @@
  * every anonymous caller vetoes the template, only the witness's own owner persona may replay it, and a Phase-0
  * backfilled hop vetoes but never corroborates (a declared rank never credits a replay).
  */
+import type { VerifiedSoftWitness } from '../../core/auth/persona-rank.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import {
   assessSoftDenial,
   type SoftDenialRole,
   type SoftDenialSample,
   type SoftDenialUnprovenCode,
-  type SoftDenialVerdict,
 } from '../../kernel/support/rbac-wire-soft-denial.ts'
 import type { ResponseCarrier } from '../../kernel/support/response-leaves.ts'
 import { decodeProtocolResponse, isSemanticSuccess } from '../../protocol/operation-ir.ts'
@@ -134,17 +134,17 @@ export function provenSoftDenial(
 /**
  * DJ-SDR S2: the soft-200 differential of one ledger soft pair (`w`: owner 2xx, member 2xx template) over the complete
  * same-origin transcript `exchanges` (host order). The member persona is the only non-veto principal and the witness's
- * owner persona the only replay one; a `backfilled` hop never credits.
+ * owner persona the only replay one; a `backfilled` hop never credits. Returns the proven template and its
+ * corroborating exchange ids, or `null` (unproven: the pair stays quarantined; the kernel owns every verdict).
  */
 export function personaSoftDenial(
   w: Pick<LiveDynamicDenialWitness, 'ownerExchange' | 'memberExchange'>,
   exchanges: readonly RecordedRequestExchange[],
   backfilled: ReadonlySet<string>,
-): SoftDenialVerdict {
+): VerifiedSoftWitness['softVerified'] | null {
   const owner = norm(w.ownerExchange.persona),
     member = norm(w.memberExchange.persona)
-  if (!owner || !member || owner === member || owner === 'anonymous')
-    return { ok: false, code: 'soft_denial_candidate_ineligible' }
+  if (!owner || !member || owner === member || owner === 'anonymous') return null
   const samples = exchanges.map((e, i) =>
     softSample(e, i, (p, ex) => ({
       role: {
@@ -154,5 +154,6 @@ export function personaSoftDenial(
       },
     })),
   )
-  return assessSoftDenial(w.memberExchange.exchangeId, samples)
+  const v = assessSoftDenial(w.memberExchange.exchangeId, samples)
+  return v.ok ? { skeleton: v.skeleton, corroboratingIds: v.corroboratingIds } : null
 }

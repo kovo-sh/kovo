@@ -102,11 +102,16 @@ const corpus = (id: string): CorpusCase =>
 const ORIGIN = 'http://127.0.0.1:4410'
 
 type Stamp = Readonly<Record<string, readonly [number, number]>>
-function factsOf(xs: readonly CorpusExchange[], personas: readonly CorpusPersona[], stamps?: Stamp) {
+function factsOf(
+  xs: readonly CorpusExchange[],
+  personas: readonly CorpusPersona[],
+  stamps?: Stamp,
+) {
   return buildOracleFactGraph(
     xs.map((ex, i) => {
       const p = personas.find(x => x.handle === ex.persona)
-      const json = ex.mediaType === 'application/json' ? (JSON.parse(ex.body) as unknown) : undefined
+      const json =
+        ex.mediaType === 'application/json' ? (JSON.parse(ex.body) as unknown) : undefined
       const s = stamps?.[ex.id]
       return {
         exchangeId: ex.id,
@@ -185,7 +190,10 @@ describe('Plane B: view-bound soft-200 separating pairs (`assessSealedViewSoftDe
   it('unproven soft pair (one refusal operation) never separates', () => {
     const c = corpus(CASE.single)
     const g = factsOf(c.exchanges, c.personas)
-    assert.equal(codeOf(sealedSoft(g, 'curator_full', 'steward_full')), 'soft_denial_single_operation')
+    assert.equal(
+      codeOf(sealedSoft(g, 'curator_full', 'steward_full')),
+      'soft_denial_single_operation',
+    )
     assert.equal(wireOrder(g), 'silent')
   })
 
@@ -205,7 +213,11 @@ describe('Plane B: view-bound soft-200 separating pairs (`assessSealedViewSoftDe
     assert.equal(wireOrder(g), 'silent')
     // Liveness read moved past the probe; then dropped so the probe itself is the only live read.
     const late = [...tp.exchanges.filter(x => x.id !== 'curator_me')]
-    late.splice(late.findIndex(x => x.id === 'prb') + 1, 0, tp.exchanges.find(x => x.id === 'curator_me')!)
+    late.splice(
+      late.findIndex(x => x.id === 'prb') + 1,
+      0,
+      tp.exchanges.find(x => x.id === 'curator_me')!,
+    )
     const lateF = factsOf(late, tp.personas)
     assert.equal(
       codeOf(sealedSoft(lateF, 'curator_full', 'steward_full')),
@@ -230,13 +242,19 @@ describe('Plane B: view-bound soft-200 separating pairs (`assessSealedViewSoftDe
     const exportAt = stamps.curator_export![0]
     stamps.curator_me = [exportAt + 2, stamps.curator_me![1]]
     const g = factsOf(tp.exchanges, tp.personas, stamps)
-    assert.equal(codeOf(sealedSoft(g, 'curator_full', 'steward_full')), 'soft_denial_session_unproven')
+    assert.equal(
+      codeOf(sealedSoft(g, 'curator_full', 'steward_full')),
+      'soft_denial_session_unproven',
+    )
     assert.equal(wireOrder(g), 'silent')
     const src = readFileSync(
       join(REPO, 'src/server/kernel/causal/adapters/rbac-role-order-sealer.ts'),
       'utf8',
     )
-    assert.ok(!src.includes('assessFactSoftDenial'), 'the sealer never re-seals a legacy soft window')
+    assert.ok(
+      !src.includes('assessFactSoftDenial'),
+      'the sealer never re-seals a legacy soft window',
+    )
   })
 
   it('CE-12: a third persona receiving the refusal skeleton vetoes it (persona-only veto)', () => {
@@ -273,7 +291,10 @@ describe('Plane B: view-bound soft-200 separating pairs (`assessSealedViewSoftDe
     )
     assert.equal(wireOrder(g), 'silent')
     // A replay arm that is not the denied request's exact-input replay is unbound.
-    assert.equal(codeOf(sealedSoft(f, 'curator_full', 'steward_summary')), 'soft_denial_replay_unbound')
+    assert.equal(
+      codeOf(sealedSoft(f, 'curator_full', 'steward_summary')),
+      'soft_denial_replay_unbound',
+    )
   })
 
   it('CE-9: a soft-refused actor arm never excuses the superior grant write on the same request', () => {
@@ -355,7 +376,10 @@ function judgePort(specs: readonly Spec[]) {
     operation: a =>
       a.spec.object === undefined
         ? { kind: 'unobserved' }
-        : { kind: 'key', key: JSON.stringify([a.spec.method, a.spec.target.split('/').slice(0, -1)]) },
+        : {
+            kind: 'key',
+            key: JSON.stringify([a.spec.method, a.spec.target.split('/').slice(0, -1)]),
+          },
     objectId: a =>
       a.spec.object === undefined
         ? { kind: 'unbound' }
@@ -389,7 +413,10 @@ const g = (id: string, who: Spec['who'], target: string, o: Partial<Spec> = {}):
 
 describe('Plane B: `judgeRoleOrderWitness` soft_200 basis and `admitted` arms', () => {
   const READS = [g('read-a', 'actor', '/api/docs/d-1'), g('read-s', 'superior', '/api/docs/d-1')]
-  const PROBES = [g('probe', 'actor', '/api/docs/d-1/history'), g('probe-s', 'superior', '/api/docs/d-1/history')]
+  const PROBES = [
+    g('probe', 'actor', '/api/docs/d-1/history'),
+    g('probe-s', 'superior', '/api/docs/d-1/history'),
+  ]
   const globalOf = (
     t: ReturnType<typeof judgePort>,
     sep: readonly [string, string],
@@ -416,7 +443,10 @@ describe('Plane B: `judgeRoleOrderWitness` soft_200 basis and `admitted` arms', 
       ...PROBES,
     ])
     const extra = [['full-a', 'full-s']] as const
-    assert.equal(rejectOf(judgeRoleOrderWitness(t.port, globalOf(t, ['full-a', 'full-s'], 'soft_200', extra))), 'ok')
+    assert.equal(
+      rejectOf(judgeRoleOrderWitness(t.port, globalOf(t, ['full-a', 'full-s'], 'soft_200', extra))),
+      'ok',
+    )
     assert.equal(
       rejectOf(judgeRoleOrderWitness(t.port, globalOf(t, ['full-a', 'full-s'], 'wire_403', extra))),
       'actor_not_denied',
@@ -428,7 +458,9 @@ describe('Plane B: `judgeRoleOrderWitness` soft_200 basis and `admitted` arms', 
       ...PROBES,
     ])
     assert.equal(
-      rejectOf(judgeRoleOrderWitness(plain.port, globalOf(plain, ['full-a', 'full-s'], 'soft_200', extra))),
+      rejectOf(
+        judgeRoleOrderWitness(plain.port, globalOf(plain, ['full-a', 'full-s'], 'soft_200', extra)),
+      ),
       'soft_denial:soft_denial_candidate_ineligible',
     )
   })
@@ -464,7 +496,9 @@ describe('Plane B: `judgeRoleOrderWitness` soft_200 basis and `admitted` arms', 
       PROBES[1]!,
     ])
     assert.equal(
-      rejectOf(judgeRoleOrderWitness(softProbe.port, globalOf(softProbe, ['del-a', 'del-s'], 'wire_403'))),
+      rejectOf(
+        judgeRoleOrderWitness(softProbe.port, globalOf(softProbe, ['del-a', 'del-s'], 'wire_403')),
+      ),
       'probe_not_served',
     )
   })
@@ -519,9 +553,17 @@ const hop = (who: string | null, path: string, body: unknown, o: Partial<Hop> = 
 })
 /** The recorded cassette shape: HTTP-200 HTML soft denials on two operations, a live read, an anonymous sign-in. */
 const SOFT_APP: readonly Hop[] = [
-  hop('owner', '/mod/1', '<html><body><table><tr><td>Queue</td><td>7</td></tr></table></body></html>'),
+  hop(
+    'owner',
+    '/mod/1',
+    '<html><body><table><tr><td>Queue</td><td>7</td></tr></table></body></html>',
+  ),
   hop('member', '/mod/1', refusal('r-1001')),
-  hop('owner', '/admin', '<html><body><section><h2>Settings</h2><ul><li>Billing</li></ul></section></body></html>'),
+  hop(
+    'owner',
+    '/admin',
+    '<html><body><section><h2>Settings</h2><ul><li>Billing</li></ul></section></body></html>',
+  ),
   hop('member', '/admin', refusal('r-1002')),
   hop('member', '/inn/0', { id: 'inn_0', title: 'Lobby', members: 4 }),
   hop('owner', '/inn/0', { id: 'inn_0', title: 'Lobby', members: 4 }),
@@ -541,7 +583,10 @@ function ledgerOf(hops: readonly Hop[]): LiveRoleDenialLedger {
       tenant: h.who === null ? null : TENANT,
       dispatchedAfter: ledger.dispatchOrder(),
       requestHeaders: { accept: h.html ? 'text/html' : 'application/json' },
-      responseHeaders: { ...(h.html ? HTML : JSON_HDR), ...(h.cut ? { 'x-kovo-truncated': '1' } : {}) },
+      responseHeaders: {
+        ...(h.html ? HTML : JSON_HDR),
+        ...(h.cut ? { 'x-kovo-truncated': '1' } : {}),
+      },
       responseBody: h.body,
       ...(h.backfill ? {} : { factLogSeq: (seq += 1) }),
     }
@@ -561,7 +606,10 @@ const orderOver = (hops: readonly Hop[]) =>
 describe('Plane A: host persona order from verified soft witnesses', () => {
   it('TP: two HTTP-200 HTML soft denials order owner over member; counts and pairs() stay untouched', () => {
     const ledger = ledgerOf(SOFT_APP)
-    const order = settlementPersonaOrder({ roleWitnesses: createRoleWitnessPort(ledger), personaInfoOf })
+    const order = settlementPersonaOrder({
+      roleWitnesses: createRoleWitnessPort(ledger),
+      personaInfoOf,
+    })
     assert.equal(order.outranks('owner', 'member', TENANT), true)
     assert.equal(order.outranks('member', 'owner', TENANT), false)
     assert.equal(ledger.pairs().length, 0, 'an unproven soft candidate never becomes a ledger pair')
@@ -569,11 +617,17 @@ describe('Plane A: host persona order from verified soft witnesses', () => {
     const t = ledger.sameOriginExchanges(ORIGIN)
     assert.equal(t.kind, 'complete')
     if (t.kind === 'complete')
-      assert.ok(t.exchanges.some(e => e.persona === 'anonymous'), 'anonymous hops are recorded')
+      assert.ok(
+        t.exchanges.some(e => e.persona === 'anonymous'),
+        'anonymous hops are recorded',
+      )
   })
 
   it('unproven soft pair (one refusal operation) stays quarantined', () => {
-    assert.equal(orderOver(SOFT_APP.slice(0, 2).concat(SOFT_APP.slice(4))).outranks('owner', 'member', TENANT), false)
+    assert.equal(
+      orderOver(SOFT_APP.slice(0, 2).concat(SOFT_APP.slice(4))).outranks('owner', 'member', TENANT),
+      false,
+    )
   })
 
   it('CE-12: a third (higher) persona or an anonymous caller seeing the template vetoes it', () => {
@@ -667,7 +721,8 @@ function app(horizontal: boolean) {
       docs.add(id)
       return send(201, { id, title: 'Plan' })
     }
-    if (url.pathname === '/api/me') return send(200, { id: `u_${persona}`, email: `${persona}@example.test` })
+    if (url.pathname === '/api/me')
+      return send(200, { id: `u_${persona}`, email: `${persona}@example.test` })
     if (url.pathname === '/api/notes') return send(200, { notes: [{ id: 'n_1', text: 'draft' }] })
     const m = /^\/api\/docs\/([a-z0-9_]+)\/([a-z]+)$/.exec(url.pathname)
     if (!m || !docs.has(m[1]!)) return send(404, { error: 'not_found' })
@@ -676,8 +731,11 @@ function app(horizontal: boolean) {
       case 'history':
         return send(200, { history: [{ by: 'founder_a', note: `created ${doc}` }] })
       case 'audit':
-        if (url.searchParams.get('view') !== 'full') return send(200, { scope: 'summary', entries: 2 })
-        return role === 'curator' ? refuse() : send(200, { scope: 'full', entries: [{ by: 'founder_a' }] })
+        if (url.searchParams.get('view') !== 'full')
+          return send(200, { scope: 'summary', entries: 2 })
+        return role === 'curator'
+          ? refuse()
+          : send(200, { scope: 'full', entries: [{ by: 'founder_a' }] })
       case 'export':
         return role === 'curator' ? refuse() : send(200, { format: 'csv', rows: [['a', 'b']] })
       case 'drafts':
@@ -780,6 +838,7 @@ async function drive(variant: Variant): Promise<Recorded> {
     await send('prb', 'curator_a', 'GET', '/api/docs/doc_1/history')
     await send('anon', null, 'GET', '/api/docs/doc_1/history')
   } finally {
+    server.closeAllConnections()
     await new Promise<void>(r => server.close(() => r()))
   }
   return { ledger, exchanges }
@@ -825,7 +884,14 @@ const hostOrders = (r: Recorded): boolean =>
 describe('E2E: loopback all-200 HTML app through the production producer -> kernel chain', () => {
   const runs = new Map<Variant, Recorded>()
   before(async () => {
-    for (const v of ['tp', 'unproven', 'truncated_anon', 'horizontal', 'unminted', 'coverage_gap'] as const)
+    for (const v of [
+      'tp',
+      'unproven',
+      'truncated_anon',
+      'horizontal',
+      'unminted',
+      'coverage_gap',
+    ] as const)
       runs.set(v, await drive(v))
   })
   after(() => {

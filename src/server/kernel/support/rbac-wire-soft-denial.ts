@@ -128,7 +128,9 @@ interface Sealed {
  * pair) or `bound` (DJ-SDR S2: the candidate's owner replay is exactly `replayId`, and a pair lost to a non-credit
  * sample names `soft_denial_corroboration_post_probe`).
  */
-type CreditBounds = { readonly kind: 'legacy' } | { readonly kind: 'bound'; readonly replayId: string }
+type CreditBounds =
+  | { readonly kind: 'legacy' }
+  | { readonly kind: 'bound'; readonly replayId: string }
 const LEGACY: CreditBounds = Object.freeze({ kind: 'legacy' })
 const singleFlagRole = (outranks: boolean): SoftDenialRole => ({
   veto: outranks,
@@ -250,8 +252,7 @@ function assessViewSoftDenial(
       bound.e.s.ok2xx &&
       bound.e.s.substantive &&
       replays(cand, bound)
-    if (!replayed)
-      return unproven('soft_denial_replay_unbound')
+    if (!replayed) return unproven('soft_denial_replay_unbound')
     if (!bound.e.s.role.credit) return unproven('soft_denial_corroboration_post_probe')
   }
   // (a) + (d) One owner exact-input replay per operation-distinct lower template receipt.
@@ -266,7 +267,9 @@ function assessViewSoftDenial(
     if (bounds.kind === 'legacy') return unproven('soft_denial_single_operation')
     // Bound: a second operation the bounds withheld (a receipt or its replay past the cutoff) or one no replay persona
     // replayed is named, never read as a single operation.
-    const others = decodedAll.filter(d => sameLow(d) && pairs.every(p => operationDistinct(p.low, d)))
+    const others = decodedAll.filter(
+      d => sameLow(d) && pairs.every(p => operationDistinct(p.low, d)),
+    )
     if (others.some(d => !d.e.s.role.credit || ownerOf(d, false) !== undefined))
       return unproven('soft_denial_corroboration_post_probe')
     return unproven(
@@ -367,8 +370,12 @@ const sealFacts = (exchanges: readonly FactExchange[]): EvidenceView | null =>
 export function softTemplateOf(f: FactExchange): string | null {
   const view = sealFacts([f]),
     r = view?.ref(f.exchangeId)
-  if (!view || !r || 'kind' in r) return null
-  const res = viewResponse(view, r)
+  return !view || !r || 'kind' in r ? null : sealedViewTemplate(view, r)
+}
+
+/** {@link responseTemplate} of one arm read through the caller's own sealed view (`null`: no whole decodable body). */
+export function sealedViewTemplate(view: EvidenceView, ref: AttestedExchangeRef): string | null {
+  const res = viewResponse(view, ref)
   return res === null || res === UNSEEN ? null : res.skeleton
 }
 
@@ -389,8 +396,8 @@ export function assessFactSoftDenial(
   outranks: (f: FactExchange) => boolean,
 ): SoftDenialVerdict {
   const facts = exchanges.filter(f => f.origin === denied.origin)
-  const samples = facts.map(
-    (f): ViewSample => factSample(f, principalOf, singleFlagRole(!f.isAnonymous && outranks(f))),
+  const samples = facts.map((f): ViewSample =>
+    factSample(f, principalOf, singleFlagRole(!f.isAnonymous && outranks(f))),
   )
   return assessViewSoftDenial(denied.exchangeId, samples, sealFacts(facts), LEGACY)
 }

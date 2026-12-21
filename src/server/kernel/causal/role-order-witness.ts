@@ -71,7 +71,11 @@ export type RoleOrderWitnessKind = RoleOrderWitness<RoleOrderArm>['kind']
 
 /** The port's soft-200 reading of a separating arm (the soft-denial differential's own verdict, arms resolved). */
 export type SoftDenialReading<A> =
-  | { readonly kind: 'soft_denied'; readonly skeleton: string; readonly corroborating: readonly A[] }
+  | {
+      readonly kind: 'soft_denied'
+      readonly skeleton: string
+      readonly corroborating: readonly A[]
+    }
   | { readonly kind: 'not_soft'; readonly code: SoftDenialUnprovenCode }
 
 /** Sealed readings the evaluator builds from its fact projection (no reading defaults to a positive). */
@@ -368,8 +372,8 @@ function quietSpan<A extends RoleOrderArm>(
 
 /**
  * The separating pair: the superior served and the actor denied (its `basis`) the same exact request; returns both arm
- * sets. A soft-200 denial is the port's probe-bounded differential replayed by `superiorServed` itself, every
- * corroborating arm inside the complete ledger.
+ * sets. A soft-200 basis is proven last ({@link softDenialProven}): the differential reads the whole transcript, so it
+ * only runs once every structural obligation already holds.
  */
 function separates<A extends RoleOrderArm>(
   port: RoleOrderPort<A>,
@@ -383,7 +387,7 @@ function separates<A extends RoleOrderArm>(
 ): { readonly actor: A[]; readonly superior: A[] } {
   const { superiorServed, actorDenied } = w
   if (!admitted(port, superiorServed)) fail('superior_not_served')
-  const actorFlips = deniedBy(port, ledger, w)
+  const actorFlips = deniedBy(port, w)
   distinctPersonas(port, superiorServed, actorDenied)
   sameRequest(port, superiorServed, actorDenied)
   const superior = personaArms(port, ledger, superiorServed)
@@ -397,6 +401,26 @@ function separates<A extends RoleOrderArm>(
 /** The actor's separating denial on its basis; returns the actor arms that contradict it on a repeat of its bytes. */
 function deniedBy<A extends RoleOrderArm>(
   port: RoleOrderPort<A>,
+  w: { readonly actorDenied: A; readonly actorDeniedBasis: ActorDeniedBasis },
+): (x: A) => boolean {
+  switch (w.actorDeniedBasis) {
+    case 'wire_403':
+      if (!port.forbidden(w.actorDenied)) fail('actor_not_denied')
+      return x => !port.forbidden(x)
+    case 'soft_200':
+      if (port.forbidden(w.actorDenied)) fail('actor_not_denied')
+      return x => !port.forbidden(x) && !port.softTemplated(x)
+    default:
+      return assertNeverBasis(w.actorDeniedBasis)
+  }
+}
+
+/**
+ * A `soft_200` separating arm is the port's probe-bounded differential replayed by `superiorServed` itself, every
+ * corroborating arm inside the complete ledger (a `wire_403` basis needs nothing more).
+ */
+function softDenialProven<A extends RoleOrderArm>(
+  port: RoleOrderPort<A>,
   ledger: readonly A[],
   w: {
     readonly superiorServed: A
@@ -404,22 +428,12 @@ function deniedBy<A extends RoleOrderArm>(
     readonly actorDeniedBasis: ActorDeniedBasis
     readonly probe: A
   },
-): (x: A) => boolean {
-  switch (w.actorDeniedBasis) {
-    case 'wire_403':
-      if (!port.forbidden(w.actorDenied)) fail('actor_not_denied')
-      return x => !port.forbidden(x)
-    case 'soft_200': {
-      if (port.forbidden(w.actorDenied)) fail('actor_not_denied')
-      const r = port.separatingSoftForbidden(w.actorDenied, w.superiorServed, w.probe)
-      if (r.kind === 'not_soft') throw new Reject({ kind: 'soft_denial', code: r.code })
-      const sealed = new Set(ledger.map(id))
-      if (!r.corroborating.every(a => sealed.has(id(a)))) fail('arm_outside_ledger')
-      return x => !port.forbidden(x) && !port.softTemplated(x)
-    }
-    default:
-      return assertNeverBasis(w.actorDeniedBasis)
-  }
+): void {
+  if (w.actorDeniedBasis !== 'soft_200') return
+  const r = port.separatingSoftForbidden(w.actorDenied, w.superiorServed, w.probe)
+  if (r.kind === 'not_soft') throw new Reject({ kind: 'soft_denial', code: r.code })
+  const sealed = new Set(ledger.map(id))
+  if (!r.corroborating.every(a => sealed.has(id(a)))) fail('arm_outside_ledger')
 }
 
 function assertNeverBasis(b: never): never {
@@ -452,6 +466,7 @@ function judgeGlobal<A extends RoleOrderArm>(
   if (sides.actor.some(x => !port.forbidden(x) && !covered.has(id(x)))) fail('coverage_gap')
   const separating = { actor: w.actorDenied, superior: w.superiorServed }
   quietSpan(port, arms, [separating, ...w.coverage])
+  softDenialProven(port, ledger, w)
 }
 
 /**
@@ -512,6 +527,7 @@ function judgeScoped<A extends RoleOrderArm>(
     [...arms, ...coverage.flatMap(c => [c.actor, c.superior])],
     [separating, probe, ...coverage],
   )
+  softDenialProven(port, ledger, w)
 }
 
 function boundObject<A extends RoleOrderArm>(

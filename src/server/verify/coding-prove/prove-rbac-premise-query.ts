@@ -108,10 +108,8 @@ function verifiedSoftWitnesses(
   }
   return soft.flatMap((w): VerifiedSoftWitness[] => {
     const t = transcripts.get(w.origin)
-    const v = t ? personaSoftDenial(w, t.exchanges, t.backfilled) : null
-    if (!v?.ok) return []
-    const softVerified = { skeleton: v.skeleton, corroboratingIds: v.corroboratingIds }
-    return [{ ...w, softCorroboration: undefined, softVerified }]
+    const softVerified = t ? personaSoftDenial(w, t.exchanges, t.backfilled) : null
+    return softVerified ? [{ ...w, softCorroboration: undefined, softVerified }] : []
   })
 }
 
