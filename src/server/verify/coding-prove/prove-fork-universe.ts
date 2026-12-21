@@ -1,0 +1,316 @@
+/**
+ * Live lab fork universes in a prove round (KOVO-NEXT-P5C, `layer: verify`): `kovo.fork(fn)` and `kovo.raceFork(fn)`
+ * over the run's `ProveHostCore.forkUniverse` (`LabRunner.forkPortFor`). Each checkout is a fresh copy of the booted
+ * target on a DB fork of the frozen `S_0`, behind its own host loopback forwarder. Selection and custody only: the
+ * untouched kernels still judge every round.
+ *
+ * Canonical-origin routing: inside a fork every script URL, recorded exchange, cookie jar, `Host` / `Origin` header
+ * and allowed-origin check stays on the canonical `core.targetOrigin`; only the physical socket dial of each prepared
+ * hop moves to the fork (`PreparedExchange.dial` -> `RuntimeHttpRequest.forkDial` -> the broker's `preserve_logical`
+ * remap). The dial is captured when the hop is prepared, so a concurrent hop never borrows another arm's universe.
+ *
+ *   - `kovo.fork(fn)`: runs `fn` on one probe fork (always disposed). Before a chain value consumer hop inside it, the
+ *     decoy-first ablation control runs on its OWN sibling fork of `S_0` that first replays every earlier probe-fork hop
+ *     verbatim ({@link sendForkIsolatedDecoy}): the decoy sees the probe's state minus the chain value and never
+ *     mutates the probe's universe. A replay answering another status than its original refuses the ablation
+ *     (`fork_replay_diverged`), so a sibling that never reached the probe's state cannot pass a state-gated,
+ *     value-blind endpoint off as value-causal.
+ *   - `kovo.raceFork(fn)`: runs `fn('serial')` then `fn('parallel')`, each on its own fresh fork of `S_0`; a race run
+ *     wholly inside one stamps the host-attested `freshStateId = fork:<forkId>` ({@link forkFreshStateOf}).
+ *
+ * Fail closed: no fork universe, a failed checkout, a nested fork, or a non-HTTP plane (`kovo.ws`, `kovo.browser`)
+ * inside a fork is a catchable `sandbox_api_misuse`; a chain whose hops straddle universes refuses before the kernel.
+ */
+import type { RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts'
+import type { LabForkUniverse } from '../../runtime/lab/lab-fork-router.ts'
+import { ChainAblationNotSent } from './prove-chain-ablation.ts'
+import type { ProveHostCore } from './prove-host-core.ts'
+import type { PreparedExchange, SentExchange } from './prove-host-dispatch.ts'
+import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
+import type { RoundState } from './prove-round-state.ts'
+import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
+
+/** Live counter prefix (`.checked_out` / `.unavailable` / `.sibling_checked_out` / `.replay_diverged`). */
+const FORK_COUNTER = 'coding_prove.fork'
+
+export const KOVO_FORK_USAGE =
+  'await kovo.fork(async () => { ... }) -> the callback result (its hops run on a fresh fork of the booted target)'
+export const KOVO_RACE_FORK_USAGE =
+  "await kovo.raceFork(async twin => { ... }) (runs twice: twin 'serial' then 'parallel', each on a fresh fork)"
+
+/** What a fork-dialed exchange was: a probe-fork hop, a race twin hop, or a chain ablation decoy on its sibling. */
+export type ForkScopeRole = 'probe' | 'race_parallel' | 'race_serial' | 'ablation'
+
+/** Where one prepared hop's socket dials: the live target, or one host-checked-out fork universe. */
+export type HopDial =
+  | { readonly kind: 'canonical' }
+  | { readonly kind: 'fork'; readonly role: ForkScopeRole; readonly fork: RuntimeForkDial }
+
+const CANONICAL_DIAL: HopDial = Object.freeze({ kind: 'canonical' })
+
+/** One recorded round exchange that dialed a fork. */
+export interface ForkScopedExchange {
+  readonly exchangeId: string
+  readonly forkId: string
+  readonly role: ForkScopeRole
+}
+
+/** One answered probe-fork hop: the verbatim prepared request a sibling replays and the status it must reproduce. */
+interface ForkProbeSend {
+  readonly hop: PreparedExchange
+  readonly status: number
+}
+
+/** The round's fork ledger (`RoundState.fork`): where new hops dial, and which recorded exchanges dialed a fork. */
+export interface RoundForkLedger {
+  /** `true` from a `kovo.fork` / `kovo.raceFork` entry until its last fork is disposed (refuses a second entry). */
+  entered: boolean
+  active: HopDial
+  readonly scopes: ForkScopedExchange[]
+  /** The active probe fork's answered hops in record order (cleared when the probe fork is disposed). */
+  readonly probeSends: ForkProbeSend[]
+}
+
+export const newRoundForkLedger = (): RoundForkLedger => ({
+  entered: false,
+  active: CANONICAL_DIAL,
+  scopes: [],
+  probeSends: [],
+})
+
+/** The dial a hop prepared now rides. */
+export const roundHopDialOf = (state: Pick<RoundState, 'fork'>): HopDial => state.fork.active
+
+/** The transport request field of a hop's dial (`{}`: the canonical dial). */
+export const forkDialWireOf = (dial: HopDial): { readonly forkDial?: RuntimeForkDial } =>
+  dial.kind === 'fork' ? { forkDial: dial.fork } : {}
+
+/** Scope one recorded exchange to the fork its prepared hop dialed (a probe-fork hop also becomes replayable). */
+export function recordForkScope(
+  state: Pick<RoundState, 'fork'>,
+  exchangeId: string,
+  hop: PreparedExchange,
+  status: number,
+): void {
+  const { dial } = hop
+  if (dial.kind === 'canonical') return
+  state.fork.scopes.push({ exchangeId, forkId: dial.fork.forkId, role: dial.role })
+  const { active } = state.fork
+  if (dial.role === 'probe' && active.kind === 'fork' && active.fork.forkId === dial.fork.forkId)
+    state.fork.probeSends.push({ hop, status })
+}
+
+const forkMisuse = (entry: string, problem: string, usage: string, code = 'sandbox_api_misuse') =>
+  new ProveSandboxApiMisuseError(`${entry}: ${problem}`, usage, code)
+
+/** Refuse a plane the fork dial does not reroute (`kovo.ws`, `kovo.browser`) while a fork is entered. */
+export function assertCanonicalUniverse(state: Pick<RoundState, 'fork'>, entry: string): void {
+  if (!state.fork.entered) return
+  const problem = 'fork_scope_unsupported — only kovo.http / kovo.sync hops dial the fork universe'
+  throw forkMisuse(entry, problem, KOVO_FORK_USAGE, 'fork_scope_unsupported')
+}
+
+type ForkCheckout =
+  | { readonly kind: 'forked'; readonly fork: LabForkUniverse }
+  | { readonly kind: 'unavailable'; readonly reason: string }
+
+/** Check out one fresh fork of `S_0` (a failed launch is `unavailable` with its message, never a bare throw). */
+async function checkoutFork(
+  core: Pick<ProveHostCore, 'forkUniverse'>,
+  state: Pick<RoundState, 'signal'>,
+): Promise<ForkCheckout> {
+  const universe = core.forkUniverse
+  if (universe.kind === 'unavailable') return universe
+  try {
+    const outcome = await universe.port.fork(effectiveRoundSignal(state.signal))
+    return outcome.kind === 'forked' ? outcome : { kind: 'unavailable', reason: outcome.reason }
+  } catch (err) {
+    return { kind: 'unavailable', reason: `checkout failed: ${(err as Error).message ?? String(err)}` }
+  }
+}
+
+const dialOf = (role: ForkScopeRole, fork: LabForkUniverse): HopDial => ({
+  kind: 'fork',
+  role,
+  fork: { forkId: fork.forkId, loopbackOrigin: fork.origin },
+})
+
+/** Run `body` on one checked-out fork as `role`, always disposing it (a teardown failure surfaces). */
+async function onFork<T>(
+  core: Pick<ProveHostCore, 'forkUniverse' | 'onCounter'>,
+  state: Pick<RoundState, 'fork' | 'signal'>,
+  entry: string,
+  usage: string,
+  role: ForkScopeRole,
+  body: () => Promise<T>,
+): Promise<T> {
+  const checkout = await checkoutFork(core, state)
+  if (checkout.kind === 'unavailable') {
+    core.onCounter?.(`${FORK_COUNTER}.unavailable`)
+    throw forkMisuse(entry, `fork_unavailable — ${checkout.reason}`, usage, 'fork_unavailable')
+  }
+  const { fork } = checkout
+  core.onCounter?.(`${FORK_COUNTER}.checked_out`)
+  state.fork.active = dialOf(role, fork)
+  try {
+    return await body()
+  } finally {
+    state.fork.active = CANONICAL_DIAL
+    state.fork.probeSends.length = 0
+    await fork.dispose()
+  }
+}
+
+/** Enter the round's one fork scope (a second, nested or concurrent entry fails closed as `fork_nested`). */
+async function withForkEntry<T>(
+  state: Pick<RoundState, 'fork'>,
+  entry: string,
+  usage: string,
+  body: () => Promise<T>,
+): Promise<T> {
+  if (state.fork.entered) throw forkMisuse(entry, 'fork_nested — a fork is already entered', usage)
+  state.fork.entered = true
+  try {
+    return await body()
+  } finally {
+    state.fork.entered = false
+  }
+}
+
+/** `kovo.fork(fn)`: run `fn` on one fresh probe fork of the booted target; resolves to `fn`'s result. */
+export function runInFork(
+  core: Pick<ProveHostCore, 'forkUniverse' | 'onCounter'>,
+  state: Pick<RoundState, 'fork' | 'signal'>,
+  rawFn: unknown,
+  call: (fn: (...a: unknown[]) => unknown) => Promise<unknown>,
+): Promise<unknown> {
+  if (typeof rawFn !== 'function')
+    throw forkMisuse('kovo.fork', 'expected a callback', KOVO_FORK_USAGE)
+  const fn = rawFn as (...a: unknown[]) => unknown
+  return withForkEntry(state, 'kovo.fork', KOVO_FORK_USAGE, () =>
+    onFork(core, state, 'kovo.fork', KOVO_FORK_USAGE, 'probe', () => call(fn)),
+  )
+}
+
+/** `kovo.raceFork(fn)`: `fn('serial')` on one fresh fork, then `fn('parallel')` on another (never interleaved). */
+export function runRaceFork(
+  core: Pick<ProveHostCore, 'forkUniverse' | 'onCounter'>,
+  state: Pick<RoundState, 'fork' | 'signal'>,
+  rawFn: unknown,
+  call: (fn: (...a: unknown[]) => unknown, args: readonly unknown[]) => Promise<unknown>,
+): Promise<void> {
+  if (typeof rawFn !== 'function')
+    throw forkMisuse('kovo.raceFork', 'expected a callback', KOVO_RACE_FORK_USAGE)
+  const fn = rawFn as (...a: unknown[]) => unknown
+  return withForkEntry(state, 'kovo.raceFork', KOVO_RACE_FORK_USAGE, async () => {
+    for (const twin of ['serial', 'parallel'] as const) {
+      const role = twin === 'parallel' ? 'race_parallel' : 'race_serial'
+      await onFork(core, state, 'kovo.raceFork', KOVO_RACE_FORK_USAGE, role, () => call(fn, [twin]))
+    }
+  })
+}
+
+/**
+ * Send one chain ablation decoy in its hop's universe: as is on the canonical dial; inside a probe fork, on a fresh
+ * sibling fork of `S_0` after every earlier probe-fork hop replayed there verbatim (each on the sibling's own copy of
+ * its jar, with no custody stamp) and reproduced its original status. Returns the decoy as sent (sibling dial + jar),
+ * which the caller records. A decoy inside a race twin, an unavailable sibling and a diverged replay all leave the
+ * hop's ablation `not_sent` ({@link ChainAblationNotSent}); the sibling and its jars are always released.
+ */
+export async function sendForkIsolatedDecoy(
+  core: Pick<ProveHostCore, 'forkUniverse' | 'onCounter' | 'wire'>,
+  state: Pick<RoundState, 'fork' | 'signal'>,
+  decoy: PreparedExchange,
+  send: (hop: PreparedExchange) => Promise<SentExchange>,
+): Promise<{ readonly decoy: PreparedExchange; readonly sent: SentExchange }> {
+  const { dial } = decoy
+  if (dial.kind === 'canonical') return { decoy, sent: await send(decoy) }
+  if (dial.role !== 'probe') throw new ChainAblationNotSent('fork_scope_unsupported')
+  const checkout = await checkoutFork(core, state)
+  if (checkout.kind === 'unavailable') throw new ChainAblationNotSent('fork_sibling_unavailable')
+  const sibling = checkout.fork
+  core.onCounter?.(`${FORK_COUNTER}.sibling_checked_out`)
+  const onSibling = dialOf('ablation', sibling)
+  const jars = new Set<string>()
+  const jarOf = (sessionKey: string): string => {
+    const jar = `fork:${sibling.forkId}\0${sessionKey}`
+    jars.add(jar)
+    return jar
+  }
+  const prior = state.fork.probeSends.filter(
+    s => s.hop.dial.kind === 'fork' && s.hop.dial.fork.forkId === dial.fork.forkId,
+  )
+  try {
+    for (const { hop, status } of prior) {
+      const replay: PreparedExchange = {
+        ...hop,
+        dial: onSibling,
+        sessionKey: jarOf(hop.sessionKey),
+        wireArm: 'fork_replay',
+      }
+      if ((await send(replay)).res.status !== status) {
+        core.onCounter?.(`${FORK_COUNTER}.replay_diverged`)
+        throw new ChainAblationNotSent('fork_replay_diverged')
+      }
+    }
+    const sent: PreparedExchange = { ...decoy, dial: onSibling, sessionKey: jarOf(decoy.sessionKey) }
+    return { decoy: sent, sent: await send(sent) }
+  } finally {
+    for (const jar of jars) core.wire.endSession(jar)
+    await sibling.dispose()
+  }
+}
+
+/** A race run's fork identity: wholly on the canonical (or one probe) universe, one race twin fork, or split. */
+export type ForkFreshState =
+  | { readonly kind: 'unforked' }
+  | { readonly kind: 'forked'; readonly freshStateId: string }
+  | { readonly kind: 'split' }
+
+/**
+ * The host-attested fork identity of one race run (its fresh-state setup + arms): every exchange on ONE race twin fork
+ * -> `fork:<forkId>`; none on a race twin fork -> `unforked` (the run keeps its minted / served identity); anything else
+ * (a run straddling universes or twins) -> `split`, which binds no fresh state (fail closed).
+ */
+export function forkFreshStateOf(
+  scopes: readonly ForkScopedExchange[],
+  run: readonly { readonly exchangeId: string }[],
+): ForkFreshState {
+  const isRace = (s: ForkScopedExchange | undefined) =>
+    s?.role === 'race_parallel' || s?.role === 'race_serial'
+  const scoped = run.map(ex => scopes.find(s => s.exchangeId === ex.exchangeId))
+  if (!scoped.some(isRace)) {
+    const [first] = scoped
+    const oneUniverse = scoped.every(s => s?.forkId === first?.forkId)
+    return oneUniverse ? { kind: 'unforked' } : { kind: 'split' }
+  }
+  const [first] = scoped
+  if (first === undefined || scoped.some(s => s?.forkId !== first.forkId || s.role !== first.role))
+    return { kind: 'split' }
+  return { kind: 'forked', freshStateId: `fork:${first.forkId}` }
+}
+
+/**
+ * Host refusal of a chain's universe scope (`null`: in scope): every hop and decoy on the canonical dial, or every hop
+ * on ONE probe fork with each decoy on an ablation sibling distinct from it.
+ */
+export function chainForkScopeRefusalOf(
+  scopes: readonly ForkScopedExchange[],
+  hopIds: readonly string[],
+  decoyIds: readonly string[],
+): string | null {
+  const scopeOf = (id: string) => scopes.find(s => s.exchangeId === id)
+  const hops = hopIds.map(scopeOf)
+  const [first] = hops
+  if (hops.every(s => s === undefined))
+    return decoyIds.every(id => scopeOf(id) === undefined)
+      ? null
+      : 'an ablation decoy ran on a fork while the chain hops ran on the live target'
+  if (first === undefined || hops.some(s => s?.role !== 'probe' || s.forkId !== first.forkId))
+    return 'the chain hops did not all run inside one kovo.fork() probe fork'
+  const stray = decoyIds.find(id => {
+    const s = scopeOf(id)
+    return s?.role !== 'ablation' || s.forkId === first.forkId
+  })
+  return stray === undefined ? null : `ablation decoy ${stray} did not run on its own sibling fork`
+}

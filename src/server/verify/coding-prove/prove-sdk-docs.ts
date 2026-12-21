@@ -192,6 +192,21 @@ const syncAndConcurrency = (): string =>
     '',
     'Partial barriers, too many arms, 5xx / 429 arms and a serial replay after release all fail closed with a',
     'typed reason. Use `kovo.settle(read)` instead of sleeps to wait for an eventually consistent read.',
+    '',
+    "`kovo.raceFork(fn)` runs a race twin pair on two fresh copies of the booted target: `fn('serial')`, then",
+    "`fn('parallel')` (the host stamps each twin's fresh state with its own copy: neither twin sees the other's writes).",
+    '',
+    ...fence(
+      'await kovo.raceFork(async twin => {',
+      "  const code = kovo.mint('mutationCanary')",
+      "  kovo.bind({ freshState: await owner.fetch('/api/coupons', { method: 'POST', json: { code } }) })",
+      "  kovo.bind({ beforeRead: await owner.fetch('/api/coupons/' + code) })",
+      "  const redeem = () => owner.fetch('/api/redeem', { method: 'POST', json: { code } })",
+      "  if (twin === 'parallel') kovo.bind({ parallel: await kovo.sync([redeem, redeem, redeem]) })",
+      '  else kovo.bind({ serial: [await redeem(), await redeem(), await redeem()] })',
+      "  kovo.bind({ afterRead: await owner.fetch('/api/coupons/' + code) })",
+      '})',
+    ),
   )
 
 const cleanupAfterEach = (): string =>
@@ -416,6 +431,9 @@ const verdictAndSettlement = (): string =>
       'kovo.hop(sent)',
       "const token = kovo.bindFromHop(sent, '/links/0/token', { from: 'smtp' })",
     ),
+    '',
+    'Wrap a destructive chain in `await kovo.fork(async () => { ... })`: its hops run on a fresh copy of the booted',
+    "target (same URLs), and each chain decoy on its own copy that first replays the fork's earlier hops.",
   )
 
 /** The eleven topic docs in file order (deterministic: a pure render of the host catalogs). */

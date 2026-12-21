@@ -254,7 +254,7 @@ export function settleMixedOpRaceCausal(
     ledger: roundFactExchanges(core, state),
     canaryMints: state.deltaMints,
     releases: burstReleasesOf(state),
-    freshStateOf: (fresh, arms) => freshStateOf(fresh, arms, canaries)?.id ?? null,
+    freshStateOf: (fresh, arms) => freshStateOf(fresh, arms, canaries, state.fork.scopes)?.id ?? null,
     batchId: `${core.runId}:r${state.round}:causal-race`,
   })
   switch (arming.kind) {

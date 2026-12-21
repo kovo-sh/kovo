@@ -10,9 +10,19 @@
  *
  * Both ends must be literal loopback HTTP origins (`127.0.0.1` / `[::1]`) with an explicit port; anything else fails
  * closed at construction. The physical origin is dial-only: a hop addressing it directly is denied.
+ *
+ * KOVO-NEXT-P5C per-hop fork dial (`BrokerHttpRequest.forkDial`, {@link exchangeOriginRemapOf}): the same wire swap onto
+ * a lab fork universe's host loopback forwarder, in `preserve_logical` header mode: the hop keeps its canonical `Host`
+ * (pinned explicitly, since the transport would default it to the dialed authority), `Origin`, `Referer` and cookies,
+ * so the fork serves the request exactly as the live target would (CSRF / CORS origin checks, host-bound cookies).
  */
 import { bindRawWirePath, rawWirePathOf } from '../egress/gateway-http1.ts'
-import { BrokerDenied, type PublicAddress, type RawHttpResponse } from './broker-types.ts'
+import {
+  BrokerDenied,
+  type BrokerHttpRequest,
+  type PublicAddress,
+  type RawHttpResponse,
+} from './broker-types.ts'
 import type { ExchangeCtx, ExchangeHooks, WireRequest } from './spi.ts'
 
 /** Literal loopback hosts (no DNS names: `localhost` resolution is not attested) mapped to their dial address. */
@@ -74,21 +84,28 @@ function swapAuthority(value: string, from: LoopbackEndpoint, to: LoopbackEndpoi
 export class GrantLoopbackOriginRemap {
   readonly #logical: LoopbackEndpoint
   readonly #physical: LoopbackEndpoint
+  readonly #headers: OriginRemapHeaderMode
 
-  private constructor(logical: LoopbackEndpoint, physical: LoopbackEndpoint) {
+  private constructor(
+    logical: LoopbackEndpoint,
+    physical: LoopbackEndpoint,
+    headers: OriginRemapHeaderMode,
+  ) {
     this.#logical = logical
     this.#physical = physical
+    this.#headers = headers
   }
 
   static create(input: {
     readonly logicalOrigin: string
     readonly physicalOrigin: string
+    readonly headers: OriginRemapHeaderMode
   }): GrantLoopbackOriginRemap {
     const logical = parseLoopbackEndpoint('logical', input.logicalOrigin)
     const physical = parseLoopbackEndpoint('physical', input.physicalOrigin)
     if (logical.host === physical.host)
       throw new BrokerDenied('Origin remap logical and physical origins are identical.')
-    return new GrantLoopbackOriginRemap(logical, physical)
+    return new GrantLoopbackOriginRemap(logical, physical, input.headers)
   }
 
   get logicalOrigin(): string {
@@ -144,15 +161,26 @@ export class GrantLoopbackOriginRemap {
     return logical ? { ...raw, headers: { ...raw.headers, location: logical.href } } : raw
   }
 
-  /** HTTP wire options carry headers optionally: re-address them only when staged. */
+  /**
+   * HTTP wire options carry headers optionally: re-address them only when staged. A `preserve_logical` hop always
+   * stages them (its canonical `Host` must be explicit, else the transport defaults it to the dialed authority).
+   */
   #optionalHeaders(headers: Readonly<Record<string, string>> | undefined): {
     headers?: Record<string, string>
   } {
+    if (this.#headers === 'preserve_logical') return { headers: this.#requestHeaders(headers ?? {}) }
     return headers ? { headers: this.#requestHeaders(headers) } : {}
   }
 
-  /** Copy of the outbound headers with logical `Host` / `Origin` / `Referer` values re-addressed to the dial origin. */
+  /**
+   * Copy of the outbound headers: `readdress` maps logical `Host` / `Origin` / `Referer` values to the dial origin;
+   * `preserve_logical` keeps every header verbatim and pins `Host` to the logical authority when none is staged.
+   */
   #requestHeaders(headers: Readonly<Record<string, string>>): Record<string, string> {
+    if (this.#headers === 'preserve_logical') {
+      const staged = Object.keys(headers).some(name => name.toLowerCase() === 'host')
+      return staged ? { ...headers } : { ...headers, Host: this.#logical.host }
+    }
     const out: Record<string, string> = {}
     for (const [name, value] of Object.entries(headers)) {
       const lower = name.toLowerCase()
@@ -168,12 +196,38 @@ export class GrantLoopbackOriginRemap {
   }
 }
 
+/**
+ * How a remapped hop's `Host` / `Origin` / `Referer` headers travel: `readdress` (a retest replay onto a restarted lab:
+ * the app now lives at the physical origin) or `preserve_logical` (a fork dial: the app still answers the logical one).
+ */
+export type OriginRemapHeaderMode = 'readdress' | 'preserve_logical'
+
 /** Validate and build a grant-scoped loopback origin remap (fails closed on non-loopback / non-HTTP origins). */
 export function createGrantLoopbackOriginRemap(input: {
   readonly logicalOrigin: string
   readonly physicalOrigin: string
 }): GrantLoopbackOriginRemap {
-  return GrantLoopbackOriginRemap.create(input)
+  return GrantLoopbackOriginRemap.create({ ...input, headers: 'readdress' })
+}
+
+/**
+ * The origin remap one exchange rides: its grant's (`Grant.originRemap`), or for a host-stamped fork dial hop
+ * (`BrokerHttpRequest.forkDial`) a `preserve_logical` remap of the hop's canonical origin onto the fork's loopback
+ * forwarder. Both at once is refused (a retest grant never checks out a fork), as is a non-loopback endpoint.
+ */
+export function exchangeOriginRemapOf(
+  grantRemap: GrantLoopbackOriginRemap | undefined,
+  http: Pick<BrokerHttpRequest, 'origin' | 'forkDial'>,
+): GrantLoopbackOriginRemap | undefined {
+  const dial = http.forkDial
+  if (dial === undefined) return grantRemap
+  if (grantRemap !== undefined)
+    throw new BrokerDenied('Fork dial refused: the grant already remaps its origin.')
+  return GrantLoopbackOriginRemap.create({
+    logicalOrigin: http.origin,
+    physicalOrigin: dial.loopbackOrigin,
+    headers: 'preserve_logical',
+  })
 }
 
 /**

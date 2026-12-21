@@ -11,7 +11,10 @@ import type { ReauthOutcome } from '../auth/session-liveness.ts'
 import type { BrokerWireCustody } from './broker-wire-custody.ts'
 import type { WireAuthCustody } from './wire-auth-atoms.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
-import type { RuntimeHostCookieSlotSwap } from '../../core/ports/kovo-scan-runtime-http.ts'
+import type {
+  RuntimeForkDial,
+  RuntimeHostCookieSlotSwap,
+} from '../../core/ports/kovo-scan-runtime-http.ts'
 import type {
   JarLineage,
   WireCredentialProvenance,
@@ -134,6 +137,12 @@ export interface BrokerHttpRequest {
    * first use (keyed by that source; no baseline fallback). It never absorbs a response `Set-Cookie`.
    */
   frozenForkFromJarId?: string
+  /**
+   * KOVO-NEXT-P5C host-only (a prove round inside `kovo.fork` / `kovo.raceFork`; never on the caller plane): the hop's
+   * socket dials this lab fork universe's loopback forwarder while every layer keeps the canonical `origin`
+   * (`exchangeOriginRemapOf`, `preserve_logical` headers). Absent = the canonical dial.
+   */
+  forkDial?: RuntimeForkDial
   /**
    * DJ-AFL S3b host-only (the prove host's own anti-abuse readback bracket, never a script hop): hand this hop's
    * pre-scrub outbound `Cookie` to `onRawResponse` (`requestCookie`) when it rides a round-ephemeral jar (or its frozen

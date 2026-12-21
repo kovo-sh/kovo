@@ -10,6 +10,7 @@ import { createKernel, type BoundKernel } from '../../kernel/index.ts'
 import type { LabFsSentinelMount } from '../../runtime/lab/lab-runner-types.ts'
 import type { DbSnapshotPort } from '../../runtime/lab/db-row-snapshot.ts'
 import type { LabExtPlaneCapturePort } from '../../runtime/lab/lab-run-ext-services.ts'
+import type { LabForkPort } from '../../runtime/lab/lab-fork-router.ts'
 import { processHostOrderClock } from '../../runtime/lab/physical-sensor-envelope.ts'
 import type {
   InternalSentinelPort,
@@ -373,4 +374,14 @@ export type ProveDbSnapshotPort = DbSnapshotPort
  */
 export type ProvePlaneCapturePort =
   | { readonly kind: 'bound'; readonly port: LabExtPlaneCapturePort }
+  | { readonly kind: 'unavailable'; readonly reason: string }
+
+/**
+ * KOVO-NEXT-P5C: the run's lab fork universe (`LabRunner.forkPortFor`): every `fork(signal)` checks out a fresh copy of
+ * the booted target (its own primary on a DB fork of the frozen `S_0`, behind its own host loopback forwarder) a
+ * `kovo.fork` / `kovo.raceFork` round dials. `unavailable`: no lab (a retest, a read-only re-adjudication, an
+ * in-process cell): every fork request fails closed as `fork_unavailable`.
+ */
+export type ProveForkUniversePort =
+  | { readonly kind: 'bound'; readonly port: LabForkPort }
   | { readonly kind: 'unavailable'; readonly reason: string }

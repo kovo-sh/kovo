@@ -5,12 +5,16 @@
  * in `kovo.fork` and bind values `{ from: 'smtp' | 'db' | 'dom' }`: a guaranteed `fork_unavailable` /
  * `plane_capture_unavailable` rejection in every production run. Until a real lab adapter exists, no round ledger may
  * be a hard-wired `detached` port and the LLM-facing surface may not advertise a member that can only reject.
+ * KOVO-NEXT-P5C: `kovo.fork` / `kovo.raceFork` now ride the live `LabRunner.forkPortFor` -> `ProveHostCore.forkUniverse`
+ * port; the round only carries its fork ledger (where hops dial), never a port.
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { renderKovoSdkDts } from '../src/server/verify/coding-prove/kovo-sdk-dts.ts'
 import { renderProveSdkDocs } from '../src/server/verify/coding-prove/prove-sdk-docs.ts'
 import { newRoundExecLedgers } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import { runForkUniverseBinding } from '../src/server/orchestration/run-session.ts'
+import type { LabForkPort } from '../src/server/runtime/lab/lab-fork-router.ts'
 
 test('newRoundExecLedgers builds no hard-wired detached port', () => {
   const ledgers = newRoundExecLedgers() as unknown as Record<string, unknown>
@@ -20,6 +24,7 @@ test('newRoundExecLedgers builds no hard-wired detached port', () => {
     'chain',
     'dbRowSnapshots',
     'deltaMints',
+    'fork',
     'openWsSockets',
     'proveCalls',
   ])
@@ -31,17 +36,26 @@ test('newRoundExecLedgers builds no hard-wired detached port', () => {
     assert.equal(detached(value), false, `${key} is a detached port`)
 })
 
-test('the kovo SDK surface advertises no fork or sealed-plane binding without a production port', () => {
+test('the kovo SDK surface advertises kovo.fork / kovo.raceFork only over the live LabRunner fork port', () => {
   const dts = renderKovoSdkDts()
-  assert.doesNotMatch(dts, /readonly fork\s*:/)
+  // P5C: `kovo.fork` / `kovo.raceFork` ride `ProveHostCore.forkUniverse` (`LabRunner.forkPortFor`), never a round port.
+  assert.match(dts, /readonly fork: <T>\(fn: \(\) => Promise<T> \| T\) => Promise<T>/)
+  assert.match(dts, /readonly raceFork: \(fn: \(twin: 'parallel' \| 'serial'\) => /)
+  const fork = newRoundExecLedgers().fork
+  assert.deepEqual(Object.keys(fork).sort(), ['active', 'entered', 'probeSends', 'scopes'])
+  assert.equal(fork.active.kind, 'canonical')
+  const port: LabForkPort = { fork: async () => ({ kind: 'unavailable', reason: 'no_lab_db' }) }
+  const bound = runForkUniverseBinding({ forkPortFor: () => port }, 'run-1')
+  assert.equal(bound.kind === 'bound' && bound.port, port)
+  assert.deepEqual(runForkUniverseBinding(undefined, 'run-1'), {
+    kind: 'unavailable',
+    reason: 'run_no_lab_runner',
+  })
   // P8B-1: `smtp` / `webhook` ride the live `ProveHostCore.planeCaptures` port (`LabRunner.extPlaneCapturesFor`).
   assert.match(
     dts,
     /readonly bindFromHop: \(hop: KovoExchangeRef, pointer: string, options\?: \{ from\?: 'body' \| 'location' \| 'smtp' \| 'webhook' \}\)/,
   )
   for (const plane of ['dom', 'db']) assert.ok(!dts.includes(`from: '${plane}'`), plane)
-  for (const doc of renderProveSdkDocs()) {
-    assert.ok(!doc.markdown.includes('kovo.fork'), doc.file)
-    assert.ok(!doc.markdown.includes('fork_unavailable'), doc.file)
-  }
+  assert.ok(renderProveSdkDocs().some(doc => doc.markdown.includes('kovo.fork')))
 })

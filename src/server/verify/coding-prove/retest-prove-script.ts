@@ -344,6 +344,8 @@ export async function retestProveScript(
     dbSnapshots: { kind: 'unavailable', reason: 'retest_no_lab_db' },
     // Nor any lab ext host: a retest's cross-plane chain binds fail closed (`plane_capture_unavailable`).
     planeCaptures: { kind: 'unavailable', reason: 'retest_no_lab_ext' },
+    // Nor any lab fork universe: a retest's `kovo.fork` / `kovo.raceFork` fail closed (`fork_unavailable`).
+    forkUniverse: { kind: 'unavailable', reason: 'retest_no_lab_fork' },
     onCounter,
   })
   if (!host.routesOracle(artifact.oracle)) {

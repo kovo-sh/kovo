@@ -49,6 +49,7 @@ function harness() {
         v9TargetLogs: { kind: 'unavailable', reason: 'no_lab_target' },
         v9DbSnapshot: { kind: 'unavailable', reason: 'no_lab_db' },
         v9PlaneCaptures: { kind: 'unavailable', reason: 'no_lab_ext' },
+        v9ForkUniverse: { kind: 'unavailable', reason: 'no_lab_fork' },
         v9AdjudicatorTransportOf: () => () =>
           Promise.reject(new Error('fixture: no adjudicator egress')),
         onEvent: (kind, _message, detail) => {

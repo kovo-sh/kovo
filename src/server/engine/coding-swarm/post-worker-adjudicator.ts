@@ -93,6 +93,8 @@ export function createPostWorkerAdjudicator(
     dbSnapshots: { kind: 'unavailable', reason: 'post_worker_adjudicator' },
     // A read-only re-adjudication declares no proof chain: no SMTP / webhook delivery is ever bound.
     planeCaptures: { kind: 'unavailable', reason: 'post_worker_adjudicator' },
+    // Nor any fork: a re-adjudication sends nothing, so no fork universe is ever checked out.
+    forkUniverse: { kind: 'unavailable', reason: 'post_worker_adjudicator' },
     getRoleDenialWitnesses: NO_ROLE_DENIAL_WITNESSES,
     sourceRepo: unavailable,
     kernelSnapshots: unavailable,

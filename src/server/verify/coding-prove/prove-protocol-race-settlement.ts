@@ -28,6 +28,8 @@ import { evidenceFactLog } from './prove-host-ports.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import { servedFreshStateValue } from './prove-race-fresh-state.ts'
 import type { RoundState } from './prove-round-state.ts'
+import { forkFreshStateOf, type ForkScopedExchange } from './prove-fork-universe.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 
 type MixedOpRaceInput = Extract<ProtocolStateOracleRequest, { oracle: 'mixed_op_race' }>['input']
 type MixedRaceRun = MixedOpRaceInput['parallel']
@@ -102,9 +104,31 @@ export const mutationCanariesOf = (state: RoundState): ReadonlyMap<string, strin
 /**
  * The fresh-state identity a `role:'freshState'` setup minted: the host-minted `mutationCanary` handle its request
  * carried, else the ONE value its own 2xx JSON response served that every race arm of its run transmits
- * (`servedFreshStateValue`).
+ * (`servedFreshStateValue`). P5C: a run wholly on one `kovo.raceFork` twin fork is identified by that host-checked-out
+ * fork (`fork:<forkId>`, the token unchanged); a run straddling universes binds nothing (`forkFreshStateOf`).
  */
 export function freshStateOf(
+  fresh: RecordedRoundExchange,
+  arms: readonly RecordedRoundExchange[],
+  canaryPlaintexts: ReadonlyMap<string, string>,
+  forkScopes: readonly ForkScopedExchange[],
+): { readonly id: string; readonly token: string } | null {
+  const own = ownFreshStateOf(fresh, arms, canaryPlaintexts)
+  if (own === null) return null
+  const fork = forkFreshStateOf(forkScopes, [fresh, ...arms])
+  switch (fork.kind) {
+    case 'unforked':
+      return own
+    case 'split':
+      return null
+    case 'forked':
+      return { id: fork.freshStateId, token: own.token }
+    default:
+      return assertNever(fork)
+  }
+}
+
+function ownFreshStateOf(
   fresh: RecordedRoundExchange,
   arms: readonly RecordedRoundExchange[],
   canaryPlaintexts: ReadonlyMap<string, string>,
@@ -152,7 +176,7 @@ export function shapeSerialTwinRace(
     const before = xs.filter(e => e.roleTag === 'beforeRead' && e.seq < lo).at(-1)
     const after = xs.find(e => e.roleTag === 'afterRead' && e.seq > hi)
     const fresh = xs.filter(e => e.roleTag === 'freshState' && e.seq < (before?.seq ?? lo)).at(-1)
-    const freshState = fresh ? freshStateOf(fresh, batch, canaryPlaintexts) : null
+    const freshState = fresh ? freshStateOf(fresh, batch, canaryPlaintexts, state.fork.scopes) : null
     return { before, after, fresh, freshState }
   }
   const [p, s] = [twin(parallel), twin(serial)]
@@ -297,7 +321,9 @@ export function shapeMixedOpRace(
     return { kind: 'burst_missing', gap }
   }
   const canaries = mutationCanariesOf(state)
-  const fresh = new Map(runs.map(r => [r, freshStateOf(r.fresh, r.arms, canaries)] as const))
+  const fresh = new Map(
+    runs.map(r => [r, freshStateOf(r.fresh, r.arms, canaries, state.fork.scopes)] as const),
+  )
   const unfresh = runs.filter(r => fresh.get(r) === null).map(r => r.fresh.exchangeId)
   if (unfresh.length > 0) {
     const gap =

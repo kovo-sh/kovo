@@ -147,6 +147,11 @@ import { openPlaywrightRoundRecorder } from './prove-playwright-round-recorder.t
 import { assertNoStringifiedPathSegment } from './prove-url-literal-segments.ts'
 import { appendChainHop, bindChainValueFromHop, declareRoundChain } from './prove-chain-ledger.ts'
 import { chainPlaneBindPortsOf } from './prove-chain-plane-capture.ts'
+import {
+  assertCanonicalUniverse,
+  runInFork,
+  runRaceFork,
+} from './prove-fork-universe.ts'
 import { openRoundAuthHandshake } from './prove-auth-handshake-round.ts'
 import { openRoundAuthJars } from './prove-auth-jar-transition.ts'
 
@@ -683,7 +688,8 @@ export function openRoundSandbox(
     }),
     targetLogs: (opts?: unknown) => callGate(() => targetLogs(opts)),
     mint,
-    ws: (...args: unknown[]) => callGate(() => runProveWebsocket(core, args, state)),
+    ws: (...args: unknown[]) =>
+      callGate(() => (assertCanonicalUniverse(state, 'kovo.ws'), runProveWebsocket(core, args, state))),
     bind,
     chain: (...args: unknown[]) =>
       declareRoundChain(state, args, (name, delta) => core.onCounter?.(name, delta)),
@@ -693,7 +699,11 @@ export function openRoundSandbox(
         maskMinted: t => scrubMintedSecretsFromBody(t, state),
         plane: chainPlaneBindPortsOf(core, state),
       }),
-    browser: roundBrowserApi(core.browser, op => callGate(op), io, {
+    // P5C: `kovo.fork` / `kovo.raceFork` run the callback's hops on fresh lab forks of the booted target.
+    fork: (fn: unknown) =>
+      callGate(async () => unboxRealmValue(await runInFork(core, state, fn, f => callScript(f, [])))),
+    raceFork: (fn: unknown) => callGate(() => runRaceFork(core, state, fn, callScript)),
+    browser: roundBrowserApi(core.browser, op => callGate(() => (assertCanonicalUniverse(state, 'kovo.browser'), op())), io, {
       origin: core.targetOrigin,
       origins: core.allowedOrigins,
       personas: sendablePersonasOf(core, state).map(p => p.id),

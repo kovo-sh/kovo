@@ -76,6 +76,17 @@ export interface RuntimeHttpRequest {
    * `shared_explore` itself and every other prove-host send `isolated_prove` (proof rounds, auth handshakes).
    */
   readonly hopCustody?: HopCustody
+  /**
+   * KOVO-NEXT-P5C host-only (the prove host's `kovo.fork` / `kovo.raceFork` round, never a script; the seam forwards it
+   * on prove hops only): dial a host-checked-out lab fork universe instead of the live target. `url` stays canonical.
+   */
+  readonly forkDial?: RuntimeForkDial
+}
+
+/** One host-checked-out lab fork universe a hop dials: its host-minted id and its literal loopback forwarder origin. */
+export interface RuntimeForkDial {
+  readonly forkId: string
+  readonly loopbackOrigin: string
 }
 
 /** DJ-AFL S2.5: one jar cookie's host-minted stand-in value, sent in that cookie's own `Cookie` pair slot. */
