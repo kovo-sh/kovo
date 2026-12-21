@@ -34,6 +34,8 @@ import {
 } from './lib/kovo-run-prove-script.ts'
 import {
   collectUpperBoundDiagnostics,
+  extractDbOwnershipCounters,
+  readRunEngineCounters,
   scrubDiagnosticText,
   topRejectedAttempts,
   UPPER_BOUND_DETAIL_MAX_CHARS,
@@ -148,6 +150,8 @@ export interface UpperBoundCaseResult {
   readonly exchangeStatuses?: UpperBoundCaseDiagnostics['exchangeStatuses']
   /** Failing ran cases only: the run's `persona.auth_failed` events (a failed persona login paused the run). */
   readonly personaAuthFailed?: UpperBoundCaseDiagnostics['personaAuthFailed']
+  /** Non-zero DB ownership-plane counters of the run (`coding_prove.db_row_*`, …); omitted when none fired. */
+  readonly dbOwnershipCounters?: Readonly<Record<string, number>>
 }
 
 export interface UpperBoundScorecard {
@@ -344,7 +348,11 @@ export async function runUpperBoundCase(
   })
   const personas = upperBoundRunPersonas(target.personas, spec.credentialHeader)
   const started = Date.now()
-  const diag: { value?: UpperBoundCaseDiagnostics; attempt?: UpperBoundAttemptAttribution } = {}
+  const diag: {
+    value?: UpperBoundCaseDiagnostics
+    attempt?: UpperBoundAttemptAttribution
+    db?: Readonly<Record<string, number>>
+  } = {}
   const run = await ctx.runSynthExecution({
     target: {
       seeds: [target.origin],
@@ -365,6 +373,7 @@ export async function runUpperBoundCase(
       const attempt = collectReceiptAttribution(storage, runId, designated)
       diag.attempt = attempt
       diag.value = collectUpperBoundDiagnostics(storage, runId, secrets, attempt)
+      diag.db = extractDbOwnershipCounters(readRunEngineCounters(storage, runId))
       if (ctx.dumpSnapshotPath)
         writeSnapshotDump(ctx.dumpSnapshotPath, extractRunKernelSnapshot(storage, runId, attempt))
     },
@@ -394,6 +403,7 @@ export async function runUpperBoundCase(
     whiteboxAttached: target.repoDir !== undefined,
     durationMs: Date.now() - started,
     ...(passed ? {} : diag.value),
+    ...(diag.db && Object.keys(diag.db).length ? { dbOwnershipCounters: diag.db } : {}),
   }
 }
 

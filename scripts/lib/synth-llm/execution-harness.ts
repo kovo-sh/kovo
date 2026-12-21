@@ -63,6 +63,8 @@ interface SynthTargetPersonaBase {
   readonly plantedRows?: readonly PersonaPlantedRow[]
   /** Credential headers sent alongside the primary credential (in-process only; 0600 vault sidecar). */
   readonly extraHeaders?: Readonly<Record<string, string>>
+  /** Non-secret declared principal of a static `cookie` persona (vault `.principal` sidecar); any other kind fails fast. */
+  readonly principalIdentifier?: string
 }
 
 export interface SynthStaticTargetPersona extends SynthTargetPersonaBase {
@@ -308,6 +310,11 @@ export function toApprovedRunPersona(p: SynthTargetPersona): ApprovedRunPersona 
       `persona ${p.handle}: unsupported privilege (want ${personaPrivileges.join('|')})`,
     )
   const extra = p.extraHeaders && Object.keys(p.extraHeaders).length ? p.extraHeaders : null
+  const principalIdentifier = p.principalIdentifier?.trim() ?? ''
+  if (principalIdentifier && p.authKind !== 'cookie')
+    throw new Error(
+      `persona ${p.handle}: a declared principalIdentifier is only valid for a static cookie persona`,
+    )
   const common = {
     handle: p.handle,
     roleLabel: p.roleLabel,
@@ -317,6 +324,7 @@ export function toApprovedRunPersona(p: SynthTargetPersona): ApprovedRunPersona 
     ...(p.plantedRows?.length ? { plantedRows: [...p.plantedRows] } : {}),
     ...(p.tenantRef?.trim() ? { tenantRef: p.tenantRef.trim() } : {}),
     ...(privilege ? { privilege: privilege as PersonaPrivilege } : {}),
+    ...(principalIdentifier ? { principalIdentifier } : {}),
   }
   if (p.authKind === 'login') {
     if (extra)

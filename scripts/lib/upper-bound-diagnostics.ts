@@ -9,9 +9,12 @@
  *   - `exchangeStatuses`: the last `16` broker exchanges of the run's `Store` as `{ persona, method, path, status }`.
  *   - `personaAuthFailed`: the run's `persona.auth_failed` events (a persona login failed and paused the run), also
  *     appended to `detail` so an auth-paused case never reads as a bare verifier rejection.
+ *   - `dbOwnershipCounters`: the run's non-zero DB ownership-plane counters (`coding_prove.db_row_*`, …), read from the
+ *     cumulative `engineCounters` snapshots of its counters-checkpoint / terminal events (names and counts only).
  * Header / body / preview columns are never selected; query strings are dropped; known persona secrets and
  * token-shaped values are redacted.
  */
+import { COUNTERS_CHECKPOINT_EVENT } from '../../src/server/engine/coding-swarm/seam-counters-checkpoint.ts'
 import { PERSONA_AUTH_FAILED_EVENT } from './infra-error-counters.mts'
 import type { SynthExecutionResult } from './synth-llm/execution-harness.ts'
 
@@ -164,4 +167,62 @@ export function topRejectedAttempts(topRejected: SynthExecutionResult['topReject
       const [failedStage = '-', reasonCode = '-'] = key.split('|')
       return { failedStage, reasonCode, count }
     })
+}
+
+/** Engine events whose detail carries the run's cumulative `engineCounters` snapshot. */
+const ENGINE_COUNTER_EVENT_KINDS = [
+  COUNTERS_CHECKPOINT_EVENT,
+  'v9.option7.completed',
+  'v9.option7.failed',
+] as const
+
+/**
+ * The run's engine counters: per-name maximum over every cumulative `engineCounters` snapshot (checkpoints + terminal
+ * event), so a run that failed before its terminal event still reports its last checkpoint. A malformed detail throws.
+ */
+export function readRunEngineCounters(
+  storage: UpperBoundDiagnosticsStore,
+  runId: string,
+): ReadonlyMap<string, number> {
+  const rows = storage.client
+    .prepare(
+      `SELECT detail FROM events WHERE run_id = ? AND kind IN (${ENGINE_COUNTER_EVENT_KINDS.map(() => '?').join(', ')})`,
+    )
+    .all(runId, ...ENGINE_COUNTER_EVENT_KINDS) as Array<{ detail?: unknown }>
+  const out = new Map<string, number>()
+  for (const row of rows) {
+    const detail: unknown = JSON.parse(String(row.detail))
+    const counters =
+      detail !== null && typeof detail === 'object' && 'engineCounters' in detail
+        ? detail.engineCounters
+        : null
+    if (counters === null || typeof counters !== 'object') continue
+    for (const [name, v] of Object.entries(counters))
+      if (typeof v === 'number' && Number.isFinite(v)) out.set(name, Math.max(out.get(name) ?? 0, v))
+  }
+  return out
+}
+
+/** DB ownership-plane counter namespaces (DB read bracket, canaryless causal-write row diff, DB canary locate). */
+const DB_OWNERSHIP_COUNTER_PREFIXES = [
+  'coding_prove.db_row_',
+  'coding_prove.causal_write.db_row_diff.',
+  'coding_prove.db_canary_locate.',
+] as const
+
+/** Non-zero DB ownership-plane counters (`coding_prove.db_row_*`, …) for Gate B diagnostics, sorted by name. */
+export function extractDbOwnershipCounters(
+  counters: ReadonlyMap<string, number> | Readonly<Record<string, number>>,
+): Readonly<Record<string, number>> {
+  const entries = counters instanceof Map ? [...counters] : Object.entries(counters)
+  return Object.fromEntries(
+    entries
+      .filter(
+        ([name, n]) =>
+          typeof n === 'number' &&
+          n !== 0 &&
+          DB_OWNERSHIP_COUNTER_PREFIXES.some(prefix => name.startsWith(prefix)),
+      )
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+  )
 }

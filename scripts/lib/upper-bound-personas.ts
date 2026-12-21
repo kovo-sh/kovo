@@ -24,6 +24,11 @@ interface UpperBoundPersonaBase {
   readonly plantedRows?: readonly PersonaPlantedRow[]
   /** Persona extra headers from `personas.json` (`headers`): credential material, in-process only. */
   readonly extraHeaders?: Readonly<Record<string, string>>
+  /**
+   * Non-secret declared DB/login principal (`personas.json` `principalIdentifier`, else `email`) of a static `cookie`
+   * persona, persisted as the vault `.principal` sidecar; the vault accepts it for `cookie` personas only.
+   */
+  readonly principalIdentifier?: string
 }
 
 /** Static-credential persona (`bearer` / `header` / `cookie`): the secret is sent as-is. */
@@ -94,6 +99,12 @@ export function parseFarmPersonas(raw: unknown): UpperBoundPersona[] {
         ? p.canaryMarkers.filter((m): m is string => typeof m === 'string' && m.length > 0)
         : []
       const plantedRows = farmPlantedRows(handle, p.plantedRows, canaryMarkers)
+      const principalIdentifier =
+        authKind === 'cookie'
+          ? (typeof p.principalIdentifier === 'string' && p.principalIdentifier.trim()) ||
+            (typeof p.email === 'string' && p.email.trim()) ||
+            ''
+          : ''
       const base: UpperBoundPersonaBase = {
         handle,
         roleLabel: String(p.roleLabel ?? handle),
@@ -104,6 +115,7 @@ export function parseFarmPersonas(raw: unknown): UpperBoundPersona[] {
         ...(canaryMarkers.length ? { canaryMarkers } : {}),
         ...(plantedRows.length ? { plantedRows } : {}),
         ...(extraHeaders ? { extraHeaders } : {}),
+        ...(principalIdentifier ? { principalIdentifier } : {}),
       }
       return login
         ? { ...base, authKind: 'login', loginConfig: parseLoginConfig(handle, p.loginConfig) }
@@ -124,8 +136,9 @@ export function projectPersonaCredential(
   const want = headerName.toLowerCase()
   const hit = Object.entries(persona.extraHeaders ?? {}).find(([k]) => k.toLowerCase() === want)
   if (!hit) return persona
-  // The projected header replaces the persona's credential: a `login` persona's sign-in config no longer applies.
-  const { extraHeaders: _h, loginConfig: _l, authKind: _k, ...rest } = persona
+  // The projected header replaces the persona's credential: a `login` persona's sign-in config and a cookie persona's
+  // declared principal (vault-attested only alongside its cookie jar) no longer apply.
+  const { extraHeaders: _h, loginConfig: _l, authKind: _k, principalIdentifier: _p, ...rest } = persona
   return { ...rest, authKind: 'header', headerName: hit[0], secret: hit[1] }
 }
 
