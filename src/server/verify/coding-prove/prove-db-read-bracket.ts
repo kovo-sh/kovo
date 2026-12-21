@@ -94,11 +94,23 @@ interface ReadBracketState {
 const READ_BRACKETS = new WeakMap<RoundState, ReadBracketState>()
 
 /**
- * The canaries a G5b replay already located for its own probe (`replayBracketedDbRowRead`), handed to the pre-window
- * the replay's dispatch opens so the round locates once: consumed by the first eligible pre-window, and always deleted
- * when the replay's dispatch returns.
+ * The canaries a G5b replay already located for its own probe (`replayBracketedDbRowRead`) and the ONE row among
+ * them whose canary that probe disclosed, handed to the pre-window the replay's dispatch opens so the round locates
+ * once: consumed by the first eligible pre-window, and always deleted when the replay's dispatch returns.
  */
-const REPLAY_LOCATED = new WeakMap<RoundState, readonly LocatedTarget[]>()
+interface ReplayLocated {
+  /** Every located row: the bracket's live scope, so the kernel still checks DB-wide canary uniqueness. */
+  readonly located: readonly LocatedTarget[]
+  /** The probe-disclosed row the replay addresses (`readTargetOf` over the disclosed rows only). */
+  readonly target: LocatedTarget
+}
+
+const REPLAY_LOCATED = new WeakMap<RoundState, ReplayLocated>()
+
+/** The pre-window's located rows: a pending replay's own locate (its disclosed target), or a fresh locate. */
+type PreWindowLocated =
+  | { readonly kind: 'replay'; readonly located: readonly LocatedTarget[]; readonly target: LocatedTarget }
+  | { readonly kind: 'fresh'; readonly located: readonly LocatedTarget[] }
 
 /** The settlement of a round's read bracket: none opened, a named host producer miss, or the kernel's verdict. */
 export type DbRowReadSettleOutcome =
@@ -227,11 +239,29 @@ async function preWindowLocated(
   core: ProveHostCore,
   state: RoundState,
   signal: AbortSignal,
-): Promise<readonly LocatedTarget[]> {
+): Promise<PreWindowLocated> {
   const replayed = REPLAY_LOCATED.get(state)
-  if (replayed === undefined) return locatedTargetsOf(core, state, signal, { kind: 'every_round' })
+  if (replayed === undefined)
+    return { kind: 'fresh', located: await locatedTargetsOf(core, state, signal, { kind: 'every_round' }) }
   REPLAY_LOCATED.delete(state)
-  return replayed
+  return { kind: 'replay', ...replayed }
+}
+
+/**
+ * The pre-window's bracket target: a replay's disclosed row (re-checked against this hop: addressed, another
+ * principal's), else the ONE located row the hop addresses (`readTargetOf`).
+ */
+function preWindowTargetOf(found: PreWindowLocated, hop: PreProbeHop): LocatedTarget | null {
+  switch (found.kind) {
+    case 'replay':
+      return readTargetOf([found.target], hop)
+    case 'fresh':
+      return readTargetOf(found.located, hop)
+    default: {
+      const unknown: never = found
+      throw new TypeError(`unknown pre-window locate ${JSON.stringify(unknown)}`)
+    }
+  }
 }
 
 /**
@@ -255,8 +285,11 @@ export async function bracketDbRowReadPreWindow(
     !READ_BRACKETS.has(state) &&
     intent.kind === 'tenancy' &&
     intent.mode === 'read'
-  const located = eligible ? await preWindowLocated(core, state, signal) : []
-  const hit = readTargetOf(located, hop)
+  const found: PreWindowLocated = eligible
+    ? await preWindowLocated(core, state, signal)
+    : { kind: 'fresh', located: [] }
+  const located = found.located
+  const hit = preWindowTargetOf(found, hop)
   // Located rows the probe names none (or several) of exactly: never bracketed, and the miss is named.
   if (located.length > 0 && hit === null) core.onCounter?.('coding_prove.db_row_read.unaddressed')
   const canary = hit === null ? null : canaryTokenOf(hit.plaintext)
@@ -520,19 +553,20 @@ export async function replayBracketedDbRowRead(
     resolvedWireBody: undefined,
   }
   // Nothing is re-sent unless the probe addresses exactly one located row of another principal (the bracket's own bar)
-  // whose canary the served probe disclosed (the kernel judges the replay's response for that canary): a probe that
-  // disclosed no round canary locates nothing at all.
+  // among the rows whose canary the served probe disclosed (the kernel judges the replay's response for that canary):
+  // rows of other tables sharing the addressed key stay in the live scope but never block that row. A probe that
+  // disclosed no round canary locates nothing at all; 0 or >= 2 disclosed rows on the addressed key fail closed.
   const located = await locatedTargetsOf(core, state, effectiveRoundSignal(state.signal), {
     kind: 'when_disclosed_by',
     probe,
   })
-  const target = readTargetOf(located, hop)
+  const disclosed = filterCanariesInResponse(located, probe)
+  const target = readTargetOf(
+    located.filter(l => disclosed.has(l.plaintext)),
+    hop,
+  )
   if (target === null) {
     core.onCounter?.('coding_prove.db_row_read.replay.unaddressed')
-    return { kind: 'not_applicable' }
-  }
-  if (!filterCanariesInResponse([target], probe).has(target.plaintext)) {
-    core.onCounter?.('coding_prove.db_row_read.replay.target_undisclosed')
     return { kind: 'not_applicable' }
   }
   const onCounter: CounterSink = (name, delta) => core.onCounter?.(name, delta)
@@ -546,7 +580,7 @@ export async function replayBracketedDbRowRead(
   }
   const dispatch = hostPreProbeArmDispatch(core, state, 'round')
   // The replay's pre-window reuses this locate (one locate per replay), never a stale one past this dispatch.
-  REPLAY_LOCATED.set(state, located)
+  REPLAY_LOCATED.set(state, { located, target })
   const [sent] = await runArmSandwich(
     state.exchanges,
     { intent, arms: [replay], onCounter },

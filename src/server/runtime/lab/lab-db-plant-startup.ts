@@ -315,11 +315,10 @@ async function composeContainers(
     ).split('\n'))
       if (id.trim().length > 0) ids.add(id.trim())
   }
-  const metas: ContainerMeta[] = []
-  for (const id of ids) {
-    const meta = await inspectContainerMeta(exec, id, signal)
-    if (meta !== null) metas.push(meta)
-  }
+  // Every container is inspected concurrently; `metas` keeps the listing order.
+  const metas = (
+    await Promise.all([...ids].map(id => inspectContainerMeta(exec, id, signal)))
+  ).filter((meta): meta is ContainerMeta => meta !== null)
   const { anchored, gaps } = await dsnAliasAnchors(exec, metas, signal)
   return { metas, anchored, gaps }
 }
@@ -528,8 +527,11 @@ export async function labDbConnections(
   const gaps: LabDbGap[] = [...found.gaps]
   const unsearchable: string[] = []
   const conns: DbConnection[] = []
-  for (const meta of [...found.metas, ...found.anchored]) {
-    const candidates = await candidateConnections(meta, exec, signal)
+  const metas = [...found.metas, ...found.anchored]
+  // Every container's candidates are discovered concurrently, then merged in container order (deterministic).
+  const discovered = await Promise.all(metas.map(meta => candidateConnections(meta, exec, signal)))
+  for (const [i, meta] of metas.entries()) {
+    const candidates = discovered[i]!
     conns.push(...candidates.conns)
     gaps.push(...candidates.gaps)
     unsearchable.push(...candidates.unsearchable)

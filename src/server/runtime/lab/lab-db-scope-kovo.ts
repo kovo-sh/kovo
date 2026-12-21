@@ -63,12 +63,14 @@ export async function discoverKovoLabDbConnections(
         .split('\n')
         .map(id => id.trim())
         .filter(id => id.length > 0)
-      const conns: DbConnection[] = []
-      for (const id of [...new Set(ids)]) {
-        const meta = await inspectContainerMeta(exec, id, signal)
-        if (meta !== null) conns.push(...(await candidateConnections(meta, exec, signal)).conns)
-      }
-      return conns
+      // Every container is inspected and searched concurrently; connections keep the container order.
+      const perContainer = await Promise.all(
+        [...new Set(ids)].map(async (id): Promise<readonly DbConnection[]> => {
+          const meta = await inspectContainerMeta(exec, id, signal)
+          return meta === null ? [] : (await candidateConnections(meta, exec, signal)).conns
+        }),
+      )
+      return perContainer.flat()
     }
     default: {
       const unreachable: never = scope
