@@ -33,10 +33,7 @@ import {
 } from '../scripts/lib/kovo-dispatch-queue-claim.mts'
 import { readFastLaneWait } from '../scripts/lib/merge-train-fast-lane-wait.mts'
 import { judgeUnreadableOwner, readStateRecord } from '../scripts/lib/state-record-read.mts'
-import {
-  acquireSubsystemLock,
-  transferSubsystemLock,
-} from '../scripts/lib/subsystem-bot-lock.mts'
+import { acquireSubsystemLock, transferSubsystemLock } from '../scripts/lib/subsystem-bot-lock.mts'
 import { readLivenessStatus } from '../scripts/merge-train-liveness.mts'
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
@@ -276,7 +273,10 @@ test('a torn holder whose marker owner is dead is reclaimed: the next owner acqu
 
 test('a hand-torn holder.json beside a dead-owner marker is reclaimed (no lock writer involved)', t => {
   const dir = lockDir(t)
-  const key = join(dir, `k-${createHash('sha256').update(`file:${LOCK_FILES[0]}`).digest('hex').slice(0, 32)}`)
+  const key = join(
+    dir,
+    `k-${createHash('sha256').update(`file:${LOCK_FILES[0]}`).digest('hex').slice(0, 32)}`,
+  )
   mkdirSync(key, { recursive: true })
   writeFileSync(join(key, 'holder.json'), '{"key":"file:scr')
   const owner = Buffer.from(JSON.stringify({ pid: deadPid(), boot: null })).toString('base64url')
