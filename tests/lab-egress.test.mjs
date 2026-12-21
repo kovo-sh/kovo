@@ -14,7 +14,7 @@ import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { listenDisposable } from './helpers/disposable.ts'
-import { BUILD_GATE_IP, blockedLine, withEgressFakes } from './helpers/lab-egress-engine.ts'
+import { blockedLine, withEgressFakes } from './helpers/lab-egress-engine.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const CLI = join(ROOT, 'packages', 'cli')
@@ -33,7 +33,7 @@ const MAPS = { name: 'Maps', host: 'maps.example.com', mode: 'test' }
 /** Start the real gate on loopback ports; every log line is kept. */
 async function realGate(t, config) {
   const lines = []
-  const started = await gate.startGate({ port: 0, relays: [], ...config }, line =>
+  const started = await gate.startGate({ port: 0, relays: [], resolve: [], dns: [], tls: null, http: null, ...config }, line =>
     lines.push(JSON.parse(line)),
   )
   t.after(() => started.close())
@@ -103,8 +103,8 @@ test('the gate forwards an allowed host and refuses, with 403, every other one, 
   assert.deepEqual(
     g.lines.filter(l => l.kovoEgress === 'blocked'),
     [
-      { kovoEgress: 'blocked', phase: 'runtime', host: 'api.vendor.example' },
-      { kovoEgress: 'blocked', phase: 'runtime', host: 'api.vendor.example' },
+      { kovoEgress: 'blocked', phase: 'runtime', host: 'api.vendor.example', via: 'proxy' },
+      { kovoEgress: 'blocked', phase: 'runtime', host: 'api.vendor.example', via: 'proxy' },
     ],
   )
 })
@@ -255,12 +255,15 @@ function boot(f, engine) {
   )
 }
 
-/** The compose override as data: `!reset []` read back as the string 'RESET'. */
-const parseOverride = text => JSON.parse(text.replaceAll('!reset []', '"RESET"'))
+/** The compose override as data: `!reset []` read back as 'RESET', `!override [...]` as `{ override: [...] }`. */
+const parseOverride = text =>
+  JSON.parse(
+    text.replaceAll('!reset []', '"RESET"').replace(/!override (\[[^\]]*\])/g, '{"override":$1}'),
+  )
 /** The gate config inside a `docker run` (build) or the compose override (runtime). */
 const runConfig = args => JSON.parse(args[args.indexOf('-e') + 1].replace(/^KOVO_EGRESS_GATE=/, ''))
 
-test('boot: internal lab networks, proxy env on every app service, and a runtime gate allowing lab names, Kovo fakes and listed hosts only', async t => {
+test('boot: internal lab networks on fixed subnets, proxy env and the gate as name server on every app service, and a runtime gate allowing lab names, Kovo fakes and listed hosts only', async t => {
   const f = fixture(t)
   const { engine, overrides } = baseEngine(f)
   const result = await boot(f, withEgressFakes(engine))
@@ -268,11 +271,24 @@ test('boot: internal lab networks, proxy env on every app service, and a runtime
   assert.deepEqual(result.blockedHosts, [])
 
   const override = parseOverride(overrides.at(-1))
-  assert.deepEqual(override.networks, {
-    default: { internal: true },
-    internal: { internal: true },
-    'kovo-egress-out': {},
-  })
+  assert.deepEqual(Object.keys(override.networks).sort(), ['default', 'internal', 'kovo-egress-out'])
+  assert.deepEqual(override.networks['kovo-egress-out'], {})
+  const nets = {}
+  for (const key of ['default', 'internal']) {
+    const { internal, ipam } = override.networks[key]
+    assert.equal(internal, true, key)
+    const [{ subnet, ip_range, gateway }] = ipam.config
+    const prefix = subnet.replace(/\.0\/24$/, '')
+    assert.match(subnet, /^10\.\d+\.\d+\.0\/24$/, key)
+    assert.equal(ip_range, `${prefix}.0/25`, key)
+    assert.equal(gateway, `${prefix}.1`, key)
+    nets[key] = `${prefix}.254`
+  }
+  assert.notEqual(nets.default, nets.internal)
+  // Every app service asks the gate (its address on each network the service joins) for outside names.
+  assert.deepEqual(override.services.web.dns, { override: [nets.default] })
+  assert.deepEqual(override.services.cache.dns, { override: [nets.default] })
+  assert.deepEqual(override.services.db.dns, { override: [nets.default, nets.internal] })
   for (const name of ['web', 'cache', 'db']) {
     const env = override.services[name].environment
     assert.equal(env.HTTPS_PROXY, 'http://kovo-egress:3128', name)
@@ -300,7 +316,12 @@ test('boot: internal lab networks, proxy env on every app service, and a runtime
   assert.deepEqual(gateSvc.ports, [
     { target: 20000, host_ip: '127.0.0.1', protocol: 'tcp', published: '3000' },
   ])
-  assert.deepEqual(Object.keys(gateSvc.networks).sort(), ['default', 'internal', 'kovo-egress-out'])
+  assert.deepEqual(gateSvc.networks, {
+    default: { ipv4_address: nets.default },
+    internal: { ipv4_address: nets.internal },
+    'kovo-egress-out': {},
+  })
+  assert.deepEqual(gateSvc.sysctls, { 'net.ipv4.ip_unprivileged_port_start': '0' })
   assert.equal(gateSvc.read_only, true)
   assert.deepEqual(gateSvc.cap_drop, ['ALL'])
   const config = JSON.parse(gateSvc.environment.KOVO_EGRESS_GATE)
@@ -310,12 +331,20 @@ test('boot: internal lab networks, proxy env on every app service, and a runtime
     assert.ok(config.allow.includes(allowed), `runtime allows ${allowed}`)
   for (const refused of ['registry.npmjs.org', 'api.stripe.com', 'localhost'])
     assert.ok(!config.allow.includes(refused), `runtime refuses ${refused}`)
+  // The gate's DNS resolves only the listed outside host; lab names stay with Docker's resolver.
+  assert.deepEqual(config.resolve, ['maps.example.com'])
+  assert.deepEqual(config.dns, [
+    { address: nets.default, port: 53 },
+    { address: nets.internal, port: 53 },
+  ])
+  assert.deepEqual(config.tls, { port: 443, upstreamPort: 443 })
+  assert.deepEqual(config.http, { port: 80, upstreamPort: 80 })
   // The real gate, given this config, forwards the listed host and refuses an unlisted one.
   assert.equal(gate.gateAllows(config, 'Maps.Example.com.'), true)
   assert.equal(gate.gateAllows(config, 'api.stripe.com'), false)
 })
 
-test('boot: builds go through the build gate (registries and listed hosts only), and blocked hosts of both phases are reported without failing the boot', async t => {
+test('boot: builds go through the sealed build network and its gate (registries and listed hosts only), and blocked hosts of both phases are reported without failing the boot', async t => {
   const f = fixture(t)
   const { engine, calls } = baseEngine(f)
   const gateCalls = []
@@ -335,12 +364,15 @@ test('boot: builds go through the build gate (registries and listed hosts only),
     { host: 'api.stripe.com', phase: 'runtime', count: 6 },
   ])
 
-  const run = gateCalls.find(c => c[0] === 'run')
+  const run = gateCalls.find(c => c[0] === 'run' && c.includes('-d'))
   assert.ok(run, 'the build gate ran')
+  const buildNet = `${f.project}_kovo-build`
   assert.deepEqual(run.slice(run.indexOf('--network'), run.indexOf('--network') + 2), [
     '--network',
-    'bridge',
+    buildNet,
   ])
+  const gateIp = run[run.indexOf('--ip') + 1]
+  assert.match(gateIp, /^10\.\d+\.\d+\.254$/)
   const config = runConfig(run)
   assert.equal(config.phase, 'build')
   for (const allowed of [
@@ -355,7 +387,11 @@ test('boot: builds go through the build gate (registries and listed hosts only),
     assert.ok(!config.allow.includes(refused), `build refuses ${refused}`)
 
   const build = calls.find(c => c[0] === 'compose' && c.includes('build'))
-  const proxy = `http://${BUILD_GATE_IP}:3128`
+  assert.deepEqual(build.slice(build.indexOf('--builder'), build.indexOf('--builder') + 2), [
+    '--builder',
+    `${f.project}-build`,
+  ])
+  const proxy = `http://${gateIp}:3128`
   for (const v of ['HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy'])
     assert.ok(build.includes(`${v}=${proxy}`), `build arg ${v}`)
   assert.ok(build.includes('NODE_USE_ENV_PROXY=1'), 'Node build steps honour the proxy build args')
@@ -465,7 +501,118 @@ test('egressOverride escapes dollar signs so compose keeps Kovo-written values l
     services: { web$x: { networks: { default: null } } },
     networks: { default: { name: 'p_default' } },
   }
-  const text = egress.egressOverride('{"services":{}}', model, [])
+  const text = egress.egressOverride('{"services":{}}', model, [], {
+    default: { subnet: '10.9.9.0/24', ipRange: '10.9.9.0/25', gateway: '10.9.9.1', gate: '10.9.9.254' },
+  })
   const parsed = parseOverride(text)
   assert.match(parsed.services['kovo-egress'].environment.KOVO_EGRESS_GATE, /web\$\$x/)
+})
+
+test('boot: the builder is a pinned buildx docker-container builder on the sealed build network, looking names up at the gate, removed after the builds', async t => {
+  const f = fixture(t)
+  const { engine, calls, overrides } = baseEngine(f)
+  const gateCalls = []
+  const buildkitdConfigs = []
+  const result = await boot(f, withEgressFakes(engine, { calls: gateCalls, buildkitdConfigs }))
+  assert.equal(result.kind, 'ready', JSON.stringify(result))
+  const buildNet = `${f.project}_kovo-build`
+  const builder = `${f.project}-build`
+  const at = pred => gateCalls.findIndex(pred)
+  const create = gateCalls[at(c => c[0] === 'network' && c[1] === 'create')]
+  const flag = (args, name) => args[args.indexOf(name) + 1]
+  assert.ok(create.includes('--internal'), 'the build network has no route out')
+  assert.equal(create.at(-1), buildNet)
+  const subnet = flag(create, '--subnet')
+  const prefix = subnet.replace(/\.0\/24$/, '')
+  assert.equal(flag(create, '--ip-range'), `${prefix}.0/25`)
+  assert.equal(flag(create, '--gateway'), `${prefix}.1`)
+  assert.ok(create.includes(`com.docker.compose.project=${f.project}`), 'kovo lab down removes it with the lab')
+
+  const run = gateCalls[at(c => c[0] === 'run' && c.includes('-d'))]
+  assert.equal(flag(run, '--ip'), `${prefix}.254`)
+  assert.ok(run.includes('net.ipv4.ip_unprivileged_port_start=0'))
+  const config = runConfig(run)
+  assert.deepEqual(config.dns, [{ address: `${prefix}.254`, port: 53 }])
+  assert.ok(config.resolve.includes('registry.npmjs.org') && config.resolve.includes('maps.example.com'))
+  assert.ok(config.resolve.includes('registry-1.docker.io'), 'base images pull through the gate')
+
+  const buildx = gateCalls[at(c => c[0] === 'buildx' && c[1] === 'create')]
+  const opts = buildx.flatMap((a, i) => (a === '--driver-opt' ? [buildx[i + 1]] : []))
+  assert.equal(flag(buildx, '--name'), builder)
+  assert.equal(flag(buildx, '--driver'), 'docker-container')
+  assert.ok(opts.includes(`network=${buildNet}`))
+  assert.ok(opts.includes('default-load=true'))
+  assert.ok(opts.some(o => /^image=moby\/buildkit:v\d+\.\d+\.\d+@sha256:[0-9a-f]{64}$/.test(o)), 'BuildKit pinned by digest')
+  for (const v of ['HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy'])
+    assert.ok(opts.includes(`env.${v}=http://${prefix}.254:3128`), `BuildKit pulls through the gate (${v})`)
+  assert.ok(buildx.includes('--buildkitd-flags=--oci-worker-net=host'))
+  assert.equal(flag(buildx, '--buildkitd-config'), '/dev/stdin')
+  assert.ok(buildx.includes('--bootstrap'))
+  assert.deepEqual(buildkitdConfigs, [`[dns]\n  nameservers = ["${prefix}.254"]\n`])
+
+  // Order: network, gate, builder, builds, then the builder (cache kept), the gate and the network go.
+  const gateConnect = at(c => c.join(' ') === 'network connect bridge egressbuild0001')
+  assert.ok(at(c => c[1] === 'create' && c[0] === 'network') < at(c => c[0] === 'run' && c.includes('-d')))
+  assert.ok(gateConnect > at(c => c[0] === 'run' && c.includes('-d')), 'the gate gets its route out')
+  assert.ok(gateConnect < at(c => c[0] === 'buildx' && c[1] === 'create'))
+  const removedBuilder = gateCalls.findLastIndex(c => c.join(' ') === `buildx rm --keep-state ${builder}`)
+  const removedNet = gateCalls.findLastIndex(c => c.join(' ') === `network rm ${buildNet}`)
+  assert.ok(removedBuilder > at(c => c[0] === 'buildx' && c[1] === 'create'))
+  assert.ok(removedNet > removedBuilder)
+  assert.ok(calls.some(c => c[0] === 'compose' && c.includes('build') && c.includes(builder)))
+  // The lab networks' subnets differ from the build network's.
+  const labSubnets = Object.values(parseOverride(overrides.at(-1)).networks).map(n => n?.ipam?.config?.[0]?.subnet)
+  assert.equal(labSubnets.filter(Boolean).length, 2)
+  assert.ok(!labSubnets.includes(subnet))
+})
+
+test('boot: when buildx cannot set up the sealed builder, the boot fails with a clear message and never builds with open access', async t => {
+  const f = fixture(t)
+  const { engine, calls } = baseEngine(f)
+  const gateCalls = []
+  const result = await boot(
+    f,
+    withEgressFakes(engine, {
+      calls: gateCalls,
+      buildx: { code: 1, stdout: '', stderr: "ERROR: unknown flag: --buildkitd-config\n" },
+    }),
+  )
+  assert.equal(result.kind, 'failed')
+  assert.equal(result.stage, 'build')
+  assert.equal(result.fixBy, 'kovo')
+  assert.match(result.hint, /could not set up its lab builder: ERROR: unknown flag: --buildkitd-config/)
+  assert.match(result.hint, /never with open network access/)
+  assert.ok(!calls.some(c => c[0] === 'compose' && c.includes('build')), 'nothing was built')
+  assert.ok(!calls.some(c => c[0] === 'compose' && c.includes('up')), 'nothing was started')
+  const tail = gateCalls.map(c => c.join(' ')).slice(-3)
+  assert.equal(tail.at(-1), `network rm ${f.project}_kovo-build`, 'the build network is removed')
+  assert.ok(tail.includes('rm -f egressbuild0001'), 'the build gate is removed')
+})
+
+test('lab down removes the lab builder and its cache volume with the lab', async t => {
+  const f = fixture(t)
+  const calls = []
+  const engine = {
+    kovoProject: 'kovo',
+    compose: async () => assert.fail('no compose'),
+    docker: async args => {
+      calls.push(args.join(' '))
+      return ok('')
+    },
+  }
+  const result = await lab.labDown(engine, f.home, f.project)
+  assert.equal(result.kind, 'down', JSON.stringify(result))
+  assert.ok(calls.includes(`buildx rm ${f.project}-build`))
+  assert.ok(calls.includes(`volume rm -f buildx_buildkit_${f.project}-build0_state`))
+  assert.ok(calls.includes(`ps -aq --filter label=sh.kovo.lab-build=${f.project}`))
+})
+
+test('boot: a lab network may not set its own subnet, which Kovo fixes for the egress gate', async t => {
+  const f = fixture(t)
+  f.model.networks.internal.ipam = { config: [{ subnet: '172.30.0.0/16' }] }
+  const { engine } = baseEngine(f)
+  const result = await boot(f, withEgressFakes(engine))
+  assert.equal(result.kind, 'failed')
+  assert.equal(result.stage, 'validate')
+  assert.match(result.hint, /networks\.internal\.ipam\) sets its own subnet/)
 })
