@@ -44,9 +44,7 @@ function app(req: IncomingMessage, res: ServerResponse): void {
   // The confirmation window's "Continue" drives its opener off-grant.
   if (url.pathname === '/confirm')
     return send(
-      html(
-        `<button id="go" onclick="opener.location = '${OFF_GRANT}'">Continue</button>`,
-      ),
+      html(`<button id="go" onclick="opener.location = '${OFF_GRANT}'">Continue</button>`),
     )
   // An automatic redirect: the document navigates itself off-grant on load.
   if (url.pathname === '/auto')
