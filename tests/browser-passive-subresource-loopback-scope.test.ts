@@ -2,8 +2,8 @@
  * Proof harness (P1 candidate 4, scope escape via the passive subresource gate): an attestation-armed isolated visit
  * whose in-scope document references a script on a host-loopback literal (`https://127.0.0.1:<any port>/y.js`) must
  * never get that page-chosen origin through broker admission as a granted loopback origin (any port + loopback DNS
- * pin). Rung-1: fake Chromium (real ScopedBrowser / WireTap / gate); every hop the WireTap hands the broker is replayed
- * through the real RequestAdmissionEngine with the exact grant the WireTap passed (what the broker admits on).
+ * pin). Rung-1: fake Chromium (real ScopedBrowser / WireTap / gate) over a real RequestBroker whose only stubs are the
+ * outer-edge resolver and wire transport: admission, DNS pin and dial are the broker's own.
  *   - legacy grant (no scopePolicy): the asset hop's `assetScopedGrant` widened canRead to the loopback origin (fixed:
  *     the gate never owns a non-public literal outside local lab); clean twin: the https CDN reference stays admitted.
  *   - scopePolicy grant: no loopback hop reaches the broker; a one-hop asset grant stays refused at admission.
@@ -16,17 +16,13 @@ import {
   passiveSubresourceGrant,
 } from '../src/server/boundary/browser/scoped-browser-request-policy.ts'
 import type { PlaywrightBrowserLike } from '../src/server/boundary/browser/scoped-browser-types.ts'
+import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type {
-  BrokerExchangeResult,
-  BrokerHttpRequest,
   Grant,
-  RequestBroker,
+  PublicAddress,
+  RawHttpResponse,
 } from '../src/server/boundary/transport/broker.ts'
 import { RequestAdmissionEngine } from '../src/server/boundary/transport/request-admission.ts'
-import {
-  isGrantedLoopbackOrigin,
-  isOriginInGrantScope,
-} from '../src/server/boundary/transport/request-admission-scope.ts'
 import { UNGUARDED_REQUESTS } from '../src/server/boundary/browser/wire-tap-request-guard.ts'
 
 const APP = 'https://app.fixture.test'
@@ -109,35 +105,28 @@ function fakeChromium(subrequests: readonly string[]): PlaywrightBrowserLike {
   }
 }
 
-interface Hop {
-  readonly req: BrokerHttpRequest
-  readonly grant: Grant
+/** One request the real `RequestBroker` put on the outer-edge wire: its URL and the address it dialed. */
+interface WireHop {
+  readonly origin: string
+  readonly href: string
+  readonly dialed: string
 }
 
-function fakeBroker(sent: Hop[]): RequestBroker {
-  return {
-    executeHttp: async (req: BrokerHttpRequest, grant: Grant) => {
-      sent.push({ req, grant })
-      const body = req.origin === APP ? DOCUMENT : 'globalThis.local = 1'
-      return {
-        origin: req.origin,
-        method: req.method,
-        pathAndQuery: req.pathAndQuery,
-        status: 200,
-        mediaType: req.origin === APP ? 'text/html' : 'application/javascript',
-        reqHeaders: {},
-        respHeaders: {},
-        setCookies: [],
-        bodyPreview: '',
-        body,
-        bodyBytes: Buffer.byteLength(body),
-        durationMs: 1,
-      } as unknown as BrokerExchangeResult
-    },
-    sessionCookiesForBrowser: () => [],
-    getRegisteredSecrets: () => [],
-    getStorage: () => undefined,
-  } as unknown as RequestBroker
+const publicAddr: PublicAddress = { address: '93.184.216.34', family: 4 }
+
+/** Real `RequestBroker` (admission + DNS pin) over a stub outer-edge resolver and wire transport. */
+function wireBroker(sent: WireHop[]): RequestBroker {
+  const transport = async (url: URL, address: PublicAddress): Promise<RawHttpResponse> => {
+    sent.push({ origin: url.origin, href: url.href, dialed: address.address })
+    const body = url.origin === APP ? DOCUMENT : 'globalThis.local = 1'
+    return {
+      status: 200,
+      headers: { 'content-type': url.origin === APP ? 'text/html' : 'application/javascript' },
+      body,
+      bodyBytes: Buffer.byteLength(body),
+    }
+  }
+  return new RequestBroker({ resolve: async () => [publicAddr], transport })
 }
 
 const legacyGrant = (): Grant => ({
@@ -154,10 +143,17 @@ const scopedGrant = (): Grant => ({
 
 const isLoopbackLiteralOrigin = (origin: string) => new URL(origin).hostname === '127.0.0.1'
 
-/** One armed visit; every broker hop replayed through real admission + the broker's DNS-pin loopback predicate. */
-async function armedVisitHops(grant: Grant) {
-  const sent: Hop[] = []
-  const browser = new ScopedBrowser(fakeBroker(sent), {
+/** One armed visit through the real broker; returns every wire hop plus every broker/WireTap audit decision. */
+async function armedVisitHops(base: Grant) {
+  const sent: WireHop[] = []
+  // Browser-gate refusals audit without meta; the broker's admission decision always carries its `reasonCode`.
+  const audits: Array<{ outcome: string; origin: string; reasonCode: string | null }> = []
+  const grant: Grant = {
+    ...base,
+    audit: (outcome, origin, _status, meta) =>
+      void audits.push({ outcome, origin, reasonCode: meta?.reasonCode ?? null }),
+  }
+  const browser = new ScopedBrowser(wireBroker(sent), {
     launchBrowser: async () =>
       fakeChromium([`${HOST_LOOPBACK}/x.js`, `${HOST_LOOPBACK_TLS}/y.js`, `${CDN}/w.js`]),
   })
@@ -177,49 +173,51 @@ async function armedVisitHops(grant: Grant) {
   } finally {
     await browser.close()
   }
-  const engine = new RequestAdmissionEngine()
-  return sent.map(({ req, grant: g }) => {
-    const decision = engine.admit(
-      { kind: 'http', origin: req.origin, method: req.method, pathAndQuery: req.pathAndQuery },
-      g,
-    )
-    return {
-      href: `${req.origin}${req.pathAndQuery}`,
-      origin: req.origin,
-      admitted: decision.allowed,
-      reasonCode: decision.reasonCode,
-      loopbackPin: isGrantedLoopbackOrigin(req.origin, o => isOriginInGrantScope(g, o)),
-    }
-  })
+  return { sent, audits }
 }
 
 describe('passive subresource gate: page-referenced host-loopback literals', () => {
   test('legacy grant: no loopback-literal hop is admitted by the broker (https CDN twin still admitted)', async () => {
-    const hops = await armedVisitHops(legacyGrant())
+    const { sent, audits } = await armedVisitHops(legacyGrant())
     assert.deepEqual(
-      hops.filter(h => h.origin === CDN).map(h => [h.href, h.admitted]),
-      [[`${CDN}/w.js`, true]],
-      'clean twin: the referenced https CDN script is an admitted passive asset hop',
-    )
-    const escaped = hops.filter(
-      h => isLoopbackLiteralOrigin(h.origin) && (h.admitted || h.loopbackPin),
+      sent.map(h => h.href),
+      [`${APP}/page`, `${CDN}/w.js`],
+      'clean twin: the referenced https CDN script is an admitted passive asset hop on the wire',
     )
     assert.deepEqual(
-      escaped,
+      sent.filter(h => isLoopbackLiteralOrigin(h.origin) || h.dialed === '127.0.0.1'),
       [],
-      'a page-chosen host-loopback origin must never pass broker admission or widen the loopback DNS pin',
+      'a page-chosen host-loopback origin must never reach the wire or widen the loopback DNS pin',
+    )
+    assert.ok(audits.some(a => a.origin === CDN && a.outcome === 'allowed'))
+    assert.deepEqual(
+      audits.filter(a => isLoopbackLiteralOrigin(a.origin)).map(a => [a.origin, a.outcome]),
+      [
+        [HOST_LOOPBACK, 'denied'],
+        [HOST_LOOPBACK_TLS, 'denied'],
+      ],
+      'every page-chosen host-loopback reference is refused, never admitted',
     )
   })
 
   test('scopePolicy grant: no loopback-literal hop reaches the broker (https CDN twin still forwarded)', async () => {
-    const hops = await armedVisitHops(scopedGrant())
+    const { sent, audits } = await armedVisitHops(scopedGrant())
     assert.deepEqual(
-      hops.filter(h => isLoopbackLiteralOrigin(h.origin)),
-      [],
+      sent.map(h => h.href),
+      [`${APP}/page`],
     )
     assert.deepEqual(
-      hops.filter(h => h.origin === CDN).map(h => h.href),
-      [`${CDN}/w.js`],
+      audits.filter(a => isLoopbackLiteralOrigin(a.origin)),
+      [
+        { outcome: 'denied', origin: HOST_LOOPBACK, reasonCode: null },
+        { outcome: 'denied', origin: HOST_LOOPBACK_TLS, reasonCode: null },
+      ],
+      'loopback references are refused at the browser gate, before broker admission',
+    )
+    assert.deepEqual(
+      audits.filter(a => a.origin === CDN),
+      [{ outcome: 'denied', origin: CDN, reasonCode: 'asset_origin_active_probe' }],
+      'the https CDN twin is forwarded to the broker (refused there as a one-hop asset grant)',
     )
   })
 
