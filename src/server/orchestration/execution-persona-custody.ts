@@ -13,8 +13,6 @@ import type { PersonaSessionPool } from '../boundary/auth/persona-auth-pool.ts'
 import type { RequestBroker } from '../boundary/transport/broker.ts'
 import type { PersonaReauth } from '../boundary/transport/persona-auth-custody.ts'
 
-const BROKER_WIDE_REAUTH: ReadonlyMap<string, PersonaReauth> = new Map()
-
 /** Run id -> unbind of that run's custody binding; released with the run's broker state (`cleanupRunState`). */
 export class ExecutionPersonaCustody {
   private readonly unbinds = new Map<string, () => void>()
@@ -29,7 +27,8 @@ export class ExecutionPersonaCustody {
   /** Bind `runId`'s custody once (idempotent: every grant / session start of the run shares one binding). */
   bind(runId: string): void {
     if (this.unbinds.has(runId)) return
-    const binding = { reauth: BROKER_WIDE_REAUTH, pool: this.pool }
+    // No run-bound `PersonaReauth`: every persona re-auths through the broker-wide handler (one path).
+    const binding = { reauth: new Map<string, PersonaReauth>(), pool: this.pool }
     this.unbinds.set(runId, this.broker.bindRunPersonaCustody(runId, binding))
   }
 

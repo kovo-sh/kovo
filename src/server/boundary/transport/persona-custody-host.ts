@@ -14,6 +14,7 @@ import {
 import { assertNever } from '../../../shared/run-status.ts'
 import { BROKER_REAUTH_DEADLINE_MS } from '../../broker-session-isolation.ts'
 import type { ResolvedPersona } from '../custody/vault-types.ts'
+import { capturedBodyText, readCompleteBrokerBody } from './broker-captured-body.ts'
 import type { BrokerHttpRequest } from './broker-types.ts'
 
 export type LivenessProbeOutcome = 'alive' | 'dead' | 'drifted' | 'inconclusive'
@@ -103,9 +104,12 @@ function firstHopOf(
   )?.[1]
   const base = `${liveness.origin}${liveness.pathAndQuery}`
   const url = new URL(base)
+  // A broker-cut body is incomplete evidence (fail closed): the classifier never reads a prefix as a whole shell.
+  const body = readCompleteBrokerBody(res)
   const verdict = classifyAuthState({
     ...calibrationForRequest(persona?.livenessCalibration, 'GET', url, liveness.pathAndQuery),
-    ...{ status, headers: res.respHeaders, body: res.body, bodyIncomplete: res.bodyTruncated },
+    ...{ status, headers: res.respHeaders, body: capturedBodyText(body) },
+    bodyIncomplete: body.kind === 'truncated',
     requestOrigin: liveness.origin,
     loginUrl: persona?.loginConfig?.loginUrl,
     request: { method: 'GET', pathAndQuery: liveness.pathAndQuery },
@@ -122,10 +126,7 @@ function firstHopOf(
  * with the same status as the control is the login redirect of a dead session (the persona answered as anonymous);
  * every other answer is {@link livenessProbeOutcome} on the known-good template (classified expiry included).
  */
-function firstHopOutcome(
-  hop: LivenessFirstHop,
-  control: LivenessFirstHop,
-): LivenessProbeOutcome {
+function firstHopOutcome(hop: LivenessFirstHop, control: LivenessFirstHop): LivenessProbeOutcome {
   const anonymousRedirect =
     hop.redirect !== null && hop.status === control.status && hop.redirect === control.redirect
   return anonymousRedirect ? 'dead' : livenessProbeOutcome(hop.status, true, hop.expiry)
@@ -171,7 +172,10 @@ export function createCustodyHost(io: {
     'runId' | 'assignmentId' | 'scopeRevision' | 'hopCustody'
   >
   /** Send through the full broker pipeline without auto re-auth; `headers` = candidate persona headers (or `null`). */
-  send(probe: BrokerHttpRequest, headers: Record<string, string> | null): Promise<LivenessProbeResponse>
+  send(
+    probe: BrokerHttpRequest,
+    headers: Record<string, string> | null,
+  ): Promise<LivenessProbeResponse>
   registerSecret(label: string, value: string): void
   event: CustodyHost['event']
   readonly callerSignal: AbortSignal | undefined

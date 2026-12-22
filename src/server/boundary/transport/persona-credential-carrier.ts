@@ -59,7 +59,8 @@ function loginCarrier(persona: ResolvedPersona): PersonaCredentialCarrier | null
       (cookies?.length ?? 0) + Object.keys(headers ?? {}).length + (attachments?.length ?? 0)
     return { kind: 'bundle', frames }
   }
-  const adopt = (token: string): void => adoptPersonaSession(persona, adoptedSession(session, token))
+  const adopt = (token: string): void =>
+    adoptPersonaSession(persona, adoptedSession(session, token))
   if (session.headerType === 'cookie')
     return { kind: 'cookie', header: 'Cookie', bearer: false, current: session.value, adopt }
   const header =

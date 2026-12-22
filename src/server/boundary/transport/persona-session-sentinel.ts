@@ -146,7 +146,8 @@ export async function runPersonaSessionSentinel(
   const refreshFailed = !runReauth && x.refresh !== null
   const recovery = await keeper.refresh(
     personaKey,
-    () => custody.recover(exchange, signal.reason, x.personaHeaders, runReauth, refreshFailed, host),
+    () =>
+      custody.recover(exchange, signal.reason, x.personaHeaders, runReauth, refreshFailed, host),
     x.callerSignal,
   )
   return recovery.kind === 'settled' && recovery.result.kind === 'recovered'

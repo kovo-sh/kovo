@@ -676,7 +676,9 @@ export class PersonaAuthCustody {
     const pool = this.bindings.get(x.runKey)?.pool
     const poolRunId = x.runKey === 'default' ? undefined : x.runKey
     const prev = pool?.has(x.handle, poolRunId) ? pool.session(x.handle, poolRunId) : null
-    const rotated = prev ? (pool?.rotate(x.handle, adoptedSession(prev, token), poolRunId) ?? null) : null
+    const rotated = prev
+      ? (pool?.rotate(x.handle, adoptedSession(prev, token), poolRunId) ?? null)
+      : null
     return this.healed(x, via, rotated, host)
   }
 

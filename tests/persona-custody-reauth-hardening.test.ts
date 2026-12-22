@@ -57,9 +57,11 @@ const jwt = (expSec: number): string =>
   `${b64u({ sub: 'member', exp: Math.floor(Date.now() / 1000) + expSec, jti: randomBytes(6).toString('hex') })}.` +
   randomBytes(18).toString('base64url')
 const expMs = (token: string): number =>
-  (JSON.parse(Buffer.from(token.split('.')[1]!, 'base64url').toString()) as { exp: number }).exp * 1000
+  (JSON.parse(Buffer.from(token.split('.')[1]!, 'base64url').toString()) as { exp: number }).exp *
+  1000
 
-const ALIVE_HTML = '<!doctype html><html><body><h1>orders for member</h1><p>3 open</p></body></html>'
+const ALIVE_HTML =
+  '<!doctype html><html><body><h1>orders for member</h1><p>3 open</p></body></html>'
 const SHELL_HTML =
   '<!doctype html><html><body><form action="/login"><input type="password"></form></body></html>'
 
@@ -121,7 +123,10 @@ before(async () => {
   await once(server, 'listening')
   origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
 })
-after(() => new Promise<void>(r => server.close(() => r())))
+after(() => {
+  server.closeAllConnections()
+  return new Promise<void>(r => server.close(() => r()))
+})
 
 function harness(t: TestContext, runId: string, persona: ResolvedPersona) {
   const events: Array<{ kind: string; detail: Record<string, unknown> }> = []
@@ -148,7 +153,9 @@ function harness(t: TestContext, runId: string, persona: ResolvedPersona) {
       {
         ...{ hopCustody: 'host_choreography', origin, method, pathAndQuery },
         ...{ personaHandle: persona.handle, runId },
-        ...(method === 'POST' ? { body: '{}', headers: { 'content-type': 'application/json' } } : {}),
+        ...(method === 'POST'
+          ? { body: '{}', headers: { 'content-type': 'application/json' } }
+          : {}),
       },
       grant,
       AbortSignal.timeout(4_000),
@@ -163,7 +170,12 @@ test('1. production run custody rotates the pool with the adopted JWT exp; a con
   const token0 = jwt(3600)
   valid.add(token0)
   const staleExpiry = Date.now() - 60_000
-  const session0 = { headerType: 'bearer' as const, value: token0, adapterUsed: 'json', expiresAt: staleExpiry }
+  const session0 = {
+    headerType: 'bearer' as const,
+    value: token0,
+    adapterUsed: 'json',
+    expiresAt: staleExpiry,
+  }
   const sessionPath = join(dir, 'session.json')
   writeFileSync(sessionPath, JSON.stringify(session0), { mode: 0o600 })
   const persona: ResolvedPersona = {
@@ -181,7 +193,9 @@ test('1. production run custody rotates the pool with the adopted JWT exp; a con
   // A concurrent writer persists the old snapshot while the custody proves the escrowed candidate (before it adopts).
   onRequest = (path, token) => {
     if (path !== '/api/me' || token === null || token === token0) return
-    writeFileSync(sessionPath, JSON.stringify({ ...session0, updatedAt: Date.now() }), { mode: 0o600 })
+    writeFileSync(sessionPath, JSON.stringify({ ...session0, updatedAt: Date.now() }), {
+      mode: 0o600,
+    })
     chmodSync(sessionPath, 0o600)
   }
   t.after(() => (onRequest = () => {}))
@@ -196,7 +210,11 @@ test('1. production run custody rotates the pool with the adopted JWT exp; a con
   assert.equal(persona.session?.expiresAt, expMs(adopted), 'the adopted token carries its OWN exp')
   assert.equal(pool.session('member', runId)?.value, adopted, 'the run binding rotated the pool')
   assert.equal(pool.session('member', runId)?.expiresAt, expMs(adopted))
-  assert.equal(pool.isExpired('member', runId), false, 'the stale expiry never re-expires the adoption')
+  assert.equal(
+    pool.isExpired('member', runId),
+    false,
+    'the stale expiry never re-expires the adoption',
+  )
   assert.ok(h.kinds().includes('auth.rotation_escrow_adopted'))
   // The session file still holds the dead token0: the adopted credential stays on the wire.
   assert.equal((await h.send('GET', '/api/orders')).status, 200)
@@ -219,9 +237,16 @@ for (const answer of ['302', 'shell', '407', '403'] as const) {
     assert.equal((await h.send('GET', '/app')).status, 200, 'the liveness template answers 2xx')
     valid.delete(token)
     const res = await h.send('GET', '/api/orders')
-    assert.equal(res.status, 200, `the ${answer} liveness answer is a confirmed death: re-minted + retried`)
+    assert.equal(
+      res.status,
+      200,
+      `the ${answer} liveness answer is a confirmed death: re-minted + retried`,
+    )
     assert.equal(mints, 1)
-    assert.ok(!h.kinds().includes('broker.persona_auth.privilege_drift'), 'a session expiry is never drift')
+    assert.ok(
+      !h.kinds().includes('broker.persona_auth.privilege_drift'),
+      'a session expiry is never drift',
+    )
     assert.ok(!h.kinds().includes('broker.persona_auth.degraded'))
   })
 }
@@ -241,7 +266,11 @@ test('2b. a soft-200 login shell on the liveness GET itself re-mints instead of 
   valid.delete(token)
   const res = await h.send('GET', '/app')
   assert.equal(res.status, 200)
-  assert.match(res.body, /orders for member/, 'retried with the re-minted credential (not the login shell)')
+  assert.match(
+    res.body,
+    /orders for member/,
+    'retried with the re-minted credential (not the login shell)',
+  )
   assert.equal(mints, 1)
 })
 
@@ -251,7 +280,8 @@ test('3. one shared re-auth flight heals the custody once; a joiner of another o
   const runKey = `p1-joiner-${randomUUID()}`
   const personaKey = personaSessionKeeperKey(runKey, 'member', null)
   const host = createCustodyHost({
-    ...{ personaHandle: 'member', persona: undefined, request: {}, callerSignal: undefined },
+    ...{ personaHandle: 'member', persona: undefined, callerSignal: undefined },
+    request: { hopCustody: 'host_choreography' },
     send: async () => assert.fail('a broker-wide refresh never probes liveness'),
     registerSecret: () => {},
     event: () => {},
@@ -292,7 +322,11 @@ test('3. one shared re-auth flight heals the custody once; a joiner of another o
   assert.equal(refreshes, 1, 'single-flighted')
   assert.deepEqual(l, recoveredWith({ Authorization: 'Bearer leader-origin-token' }))
   assert.deepEqual(same, recoveredWith({ Authorization: 'Bearer leader-origin-token' }))
-  assert.deepEqual(other, recoveredWith(null), 'the cross-origin joiner rebuilds for its own origin')
+  assert.deepEqual(
+    other,
+    recoveredWith(null),
+    'the cross-origin joiner rebuilds for its own origin',
+  )
   assert.equal(
     custody.supersedingGeneration({ personaKey, startedAt: 0 }),
     1,
@@ -366,7 +400,13 @@ test('4b. an expired warm session refreshes proactively at run start; a live one
       sourceMode: 'public',
       capabilityTier: 2,
       approvedPersonaIds: [created.id],
-      ...{ budgetUsd: 5, budgetRequests: 0, maxRpsPerOrigin: 5, workerConcurrency: 1, workerMaxTurns: 5 },
+      ...{
+        budgetUsd: 5,
+        budgetRequests: 0,
+        maxRpsPerOrigin: 5,
+        workerConcurrency: 1,
+        workerMaxTurns: 5,
+      },
     })
     const minted: string[] = []
     const manager = new PersonaAuthManager({
@@ -374,7 +414,10 @@ test('4b. an expired warm session refreshes proactively at run start; a live one
       fetchImpl: async () => {
         const token = jwt(minted.length === 0 ? firstExpSec : 3600)
         minted.push(token)
-        return Response.json({ access_token: token, refresh_token: `refresh_${minted.length}_value` })
+        return Response.json({
+          access_token: token,
+          refresh_token: `refresh_${minted.length}_value`,
+        })
       },
       sessionPoolOptions: { minRefreshIntervalMs: 0, failureBackoffBaseMs: 0 },
     })
@@ -405,7 +448,12 @@ function livenessPersona(token: string): ResolvedPersona {
     ...{ authKind: 'bearer', headerName: null, secret: token, canaryMarkers: [] },
     loginConfig: { adapter: 'json', email: 'member@app-a.test', loginUrl: `${origin}/login` },
     livenessCalibration: {
-      ...{ url: `${origin}/app`, bodySource: 'response', expectedStatus: 200, anonymousStatus: 401 },
+      ...{
+        url: `${origin}/app`,
+        bodySource: 'response',
+        expectedStatus: 200,
+        anonymousStatus: 401,
+      },
       authenticatedBodyFp: fingerprintLoginShell(ALIVE_HTML) ?? '',
       loginShellFp: fingerprintLoginShell(SHELL_HTML) ?? undefined,
     },
@@ -435,6 +483,7 @@ async function formLoginApp(t: TestContext, sid: string): Promise<string> {
   })
   app.listen(0, '127.0.0.1')
   await once(app, 'listening')
+  t.after(() => app.closeAllConnections())
   t.after(() => app.close())
   const appOrigin = `http://127.0.0.1:${(app.address() as AddressInfo).port}`
   sids.set(appOrigin, sid)
@@ -459,7 +508,11 @@ function formLoginBrowser(appOrigin: string): PlaywrightFormBrowserLike {
       url = `${appOrigin}/home`
     }
   }
-  const field = (present: () => boolean, fill?: (v: string) => void, click?: () => Promise<void>) => {
+  const field = (
+    present: () => boolean,
+    fill?: (v: string) => void,
+    click?: () => Promise<void>,
+  ) => {
     const locator = {
       count: async () => (present() ? 1 : 0),
       first: () => locator,

@@ -247,7 +247,14 @@ test('no sibling escrow (isolated re-login path): the eviction is classified and
     kind: 'remint',
     mint: async () => ({ secret: await app.login() }),
   }
-  const recovered = await custody.recover(dead, 'http_401', currentHeaders(p), reauth, false, w.host)
+  const recovered = await custody.recover(
+    dead,
+    'http_401',
+    currentHeaders(p),
+    reauth,
+    false,
+    w.host,
+  )
   assert.equal(recovered.kind === 'recovered', true)
   assert.ok(w.kinds().includes('broker.persona_session_evicted_by_sibling_mint'))
   assert.ok(!w.kinds().includes('broker.session_self_brick_quarantined'), 'zero quarantine')
