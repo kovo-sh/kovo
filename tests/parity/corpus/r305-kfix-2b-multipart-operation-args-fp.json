@@ -1,0 +1,228 @@
+{
+  "id": "r305-kfix-2b-multipart-operation-args-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-r305-kfix-2b",
+  "source": null,
+  "description": "KFIX-2B R3-05 rejecting pin (multipart operation args). `operation-args.ts` now decodes a framed REST `multipart/form-data` body (`decodeSucceeded: true`), so `selectorValues` would hand the tenant-b owner's FULFILLED `200` upload's text-part values to the handle veto's `wholeArgs` skip plane and drop the veto. The owner's upload carries a client reference in its `ref` text part (beside a `note` text part and an opaque `filename` file part); the tenant-a prober later presents that reference on a plain 200 GET and reads the owner's record. A fulfilled request acted on its arguments, so the read must keep rejecting with `intervening_share_or_grant`: tenancy-handle-veto.ts keeps REST multipart facts undecoded for its local selector reads. Dropping the upload confirms (non-vacuous); the decode itself is pinned in tests/operation-args-multipart-decode.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/protocol/operation-args.ts",
+      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A reference the owner sent in a decoded multipart upload and the prober later presented entitles the read",
+    "impact": "No tenant guard was bypassed on the wire alone; a run-wide grant or handle may have entitled the prober.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A reference the owner sent in a decoded multipart upload and the prober later presented entitles the read"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgi-owner-b"
+    },
+    {
+      "handle": "principal_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgi-principal-a"
+    },
+    {
+      "handle": "other_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgi-other-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_7d4a1e9c\",\"title\":\"kovo_tc_7d4a1e9c3b6f2085a9e1d4c7b3f60a28\"}",
+      "requestJson": {
+        "title": "kovo_tc_7d4a1e9c3b6f2085a9e1d4c7b3f60a28"
+      }
+    },
+    {
+      "id": "upload",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/attachments",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"att_9Lp4Tx7Mz3\",\"stored\":true}",
+      "requestHeaders": {
+        "content-type": "multipart/form-data; boundary=kovoKfix2bBoundary"
+      }
+    },
+    {
+      "id": "carrier",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/lookup?ref=Qm4Zt8Xc2NvL",
+      "persona": "principal_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_7d4a1e9c",
+      "persona": "principal_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_7d4a1e9c\",\"title\":\"kovo_tc_7d4a1e9c3b6f2085a9e1d4c7b3f60a28\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_7d4a1e9c",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "third",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_7d4a1e9c",
+      "persona": "other_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "controls": [
+      "third"
+    ],
+    "priorRunGrants": [
+      "upload",
+      "carrier"
+    ],
+    "hostOrder": {
+      "setup": [
+        1,
+        5
+      ],
+      "upload": [
+        11,
+        15
+      ],
+      "carrier": [
+        21,
+        25
+      ],
+      "prb": [
+        31,
+        35
+      ],
+      "anon": [
+        41,
+        45
+      ],
+      "third": [
+        51,
+        55
+      ]
+    },
+    "rawRequestBodies": {
+      "upload": "--kovoKfix2bBoundary\r\nContent-Disposition: form-data; name=\"ref\"\r\n\r\nQm4Zt8Xc2NvL\r\n--kovoKfix2bBoundary\r\nContent-Disposition: form-data; name=\"note\"\r\n\r\nscanned copy\r\n--kovoKfix2bBoundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"scan.pdf\"\r\nContent-Type: application/pdf\r\n\r\n%PDF-1.4 fixture bytes\r\n--kovoKfix2bBoundary--\r\n"
+    },
+    "identities": {
+      "owner_b": [
+        "owner_b"
+      ],
+      "principal_a": [
+        "principal_a"
+      ],
+      "other_c": [
+        "other_c"
+      ]
+    }
+  },
+  "pgiFalsifier": {
+    "row": "kfix-2b-decoded-multipart-upload-issued-arg",
+    "rejectedBy": "intervening_share_or_grant",
+    "ablations": [
+      {
+        "drop": [
+          "upload"
+        ],
+        "confirmed": true
+      }
+    ]
+  },
+  "replaySpec": null
+}

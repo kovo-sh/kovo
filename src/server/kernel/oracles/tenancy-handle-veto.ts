@@ -1,6 +1,7 @@
 /** tenancy_canary stage: owner-issued handle detection and provenance (pure, moved verbatim). */
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
-import { selectorValues } from '../fact-graph/builder.ts'
+import { selectorValues as factSelectorValues } from '../fact-graph/builder.ts'
+import { hasMediaType } from '../../core/http/header-read.ts'
 import { servedRecord, servedWithoutRefusal } from '../fact-graph/predicates.ts'
 import { buildOracleFactGraph } from './tenancy-visibility.ts'
 import { isAnonExchange, normStr, PUBLIC_TENANTS } from '../support/tenant-identity.ts'
@@ -113,7 +114,7 @@ function sealCustody(timelines: readonly (readonly FactExchange[])[]): Custody {
     req: f => {
       const b = viewOf(f)?.requestPayload(f)
       // An undecoded statusless body (opaque text, a repeated form key, a content-encoded body) stays blind.
-      if (f.status === null && !f.decodeSucceeded) return null
+      if (f.status === null && (!f.decodeSucceeded || restMultipart(f))) return null
       if (b?.kind === 'wire') return { text: b.text, json: b.json }
       return b?.kind === 'none' ? { text: '', json: undefined } : null
     },
@@ -175,6 +176,12 @@ const isHandleGradeToken = (t: string, url?: string): boolean =>
   isValidBaselineObjectId(t) ||
   (!!url &&
     splitToks(url).some(r => r.length >= 6 && r.toLowerCase() === t && isMixedCaseHandle(r)))
+/** KFIX-2B (R3-05): `operation-args.ts` now decodes a framed REST `multipart/form-data` body, but this veto keeps reading it as
+ * undecoded: principal_b's upload values never join `skip` (`wholeArgs`) and file bytes stay excluded via {@link issuerArgText}. */
+const restMultipart = (f: FactExchange): boolean =>
+  f.transport === 'rest' && hasMediaType(f.requestHeaders, 'multipart/form-data')
+const selectorValues = (f: FactExchange): readonly string[] | null =>
+  restMultipart(f) ? null : factSelectorValues(f)
 const argText = (cx: Custody, f: FactExchange): readonly string[] | null => {
   const sel = selectorValues(f)
   if (sel) return sel

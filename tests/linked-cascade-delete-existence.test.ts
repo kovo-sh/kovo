@@ -238,14 +238,22 @@ describe('Track 3 linked cascade delete: confirming TPs', () => {
     assert.equal(r.evidence.effect, 'small_domain_transition')
     assert.equal(r.evidence.entropyBits, 0)
   })
-  test('recall gap (fail closed): a multipart form probe is no decoded write on the sealed view yet', () => {
+  test('a framed multipart form probe naming only P1 is a decoded write (KFIX-2B): same cascade confirms', () => {
     const boundary = 'xYz'
     const body = `--${boundary}\r\nContent-Disposition: form-data; name="project_id"\r\n\r\np-1\r\n--${boundary}--\r\n`
     const r = cascade({
       probe: { body, status: 302 },
       contentType: `multipart/form-data; boundary=${boundary}`,
     })
-    // The value layer reads multipart (`readFormBodyField`); the sealed request decode refuses the body first.
+    // The sealed request decode reads a header-framed multipart envelope (`operation-args.ts`); the value layer reads
+    // the same field (`readFormBodyField`).
+    assert.equal(r.ok, true, JSON.stringify(r))
+    assert.ok(r.ok)
+    assert.equal(r.evidence.effect, 'small_domain_transition')
+  })
+  test('a multipart form probe without a header-declared boundary stays undecoded (fail closed)', () => {
+    const body = `--xYz\r\nContent-Disposition: form-data; name="project_id"\r\n\r\np-1\r\n--xYz--\r\n`
+    const r = cascade({ probe: { body, status: 302 }, contentType: 'multipart/form-data' })
     assert.equal(rejectedWhy(r), 'probe_not_decoded_write')
   })
 })
