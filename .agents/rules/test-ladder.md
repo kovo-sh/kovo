@@ -25,6 +25,8 @@ A live run is never the first test. Climb in order — never jump up a rung to t
 3. **Rung 3 (`~2m`, 1 engine × 1 target):** verify target ground truth (air-gapped foundry manifest), then prove `>= 1` finding at `0` FP / `0` twin FP on the `default` arm (`kovo-bench run --suite mechanism-kit --target <app> --mode agentic --profile-filter OpenRouter`, keeping `kovo.sqlite`), or run a single-target warm-farm E2E (`$15–$25` / app, re-recording cassettes with live multi-provider failover and stall circuit breaker).
 4. **Rung 4 (multi-engine / multi-app bake-off & clean-room KVM):** only after Rungs 1–3 are green. Reserve clean-room KVM (`~/foundry/scripts/oss-dogfood-vm.sh --local-images --parallel-vms`, async on pool) for milestone and release certification — never re-run a gauntlet or VM to debug a fix.
 
+**No internal mocks in `tests/`:** never mock Kovo's own seams (`live-egress`, `seal`, `prove-host`, `seam-workspace`, `swarm-route-ledger`, `lab-fork-router`, `lab-attach-fork`, `operation-args`). Fakes are allowed only at the 3 outer process edges: external LLM APIs, `127.0.0.1` loopback HTTP targets or the Docker exec boundary, and clocks or fault injection. Delete redundant mock-only tests, or replace them with fast (~50 ms) unmocked loopback tests.
+
 ## 5-hop funnel check & shared runtime spine
 
 - **5-hop funnel check before any live-run fix:** read structured, secret-free top-rejected-attempt tuples from retained `kovo.sqlite` via `node scripts/wave-forensics-summary.mjs --db <kovo.sqlite> --json` (never raw logs/bodies). Fix the earliest broken hop in order: `1 target truth` → `2 surface/protocol capture` → `3 route/exploration selection` → `4 prove choreography` → `5 kernel verdict`.
