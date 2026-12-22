@@ -11,6 +11,7 @@
  */
 import {
   closeSync,
+  fchmodSync,
   fsyncSync,
   openSync,
   readFileSync,
@@ -80,6 +81,7 @@ export function updatePoolRegistry<T>(
       try {
         const fd = openSync(tmp, 'wx', mode)
         try {
+          fchmodSync(fd, mode) // the open mode is umask-filtered; the registry keeps its exact mode
           writeSync(fd, change.text)
           fsyncSync(fd)
         } finally {

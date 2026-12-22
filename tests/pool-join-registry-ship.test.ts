@@ -359,6 +359,7 @@ describe('compute-pool.json has one locked read-modify-write; pool-join step 3 h
       ],
     }
     writeFileSync(poolConfig, `${JSON.stringify(seed)}\n`)
+    chmodSync(poolConfig, 0o640) // umask-independent: the writer keeps the registry's existing mode
     const writer = pathToFileURL(join(REPO_ROOT, 'scripts', 'lib', 'pool-registry-write.mts')).href
     const children: Promise<SpawnAsyncResult>[] = []
     // This process holds the registry lock with a stale read while both real writers start and block on it.
@@ -387,7 +388,7 @@ describe('compute-pool.json has one locked read-modify-write; pool-join step 3 h
     assert.equal((byName.get('test-worker-8') as { state?: string }).state, 'terminated')
     assert.equal((byName.get('test-worker-7') as { state?: string }).state, 'draining')
     assert.ok(byName.has(NODE), 'the pool-join upsert survived')
-    assert.equal(statSync(poolConfig).mode & 0o777, 0o600)
+    assert.equal(statSync(poolConfig).mode & 0o777, 0o640, 'the existing file mode is kept')
     assert.throws(() => statSync(`${poolConfig}.lock`), /ENOENT/, 'the registry lock is released')
   })
 
