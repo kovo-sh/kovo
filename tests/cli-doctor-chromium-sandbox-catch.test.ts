@@ -23,9 +23,14 @@ function runner(onProbe: () => Promise<DockerResult>) {
   return async (_cmd: string, args: string[]): Promise<DockerResult> => {
     if (isSandboxProbe(args)) return onProbe()
     if (args[0] === 'info') return { code: 0, stdout: '27.3.1\n', stderr: '' }
-    if (args[0] === 'compose' && args[1] === 'version') return { code: 0, stdout: 'v2.29.1\n', stderr: '' }
+    if (args[0] === 'compose' && args[1] === 'version')
+      return { code: 0, stdout: 'v2.29.1\n', stderr: '' }
     if (args[0] === 'version') {
-      return { code: 0, stdout: JSON.stringify({ Server: { Version: '27.3.1', ApiVersion: '1.47' } }), stderr: '' }
+      return {
+        code: 0,
+        stdout: JSON.stringify({ Server: { Version: '27.3.1', ApiVersion: '1.47' } }),
+        stderr: '',
+      }
     }
     return { code: 0, stdout: '', stderr: '' }
   }
@@ -62,14 +67,30 @@ async function doctor(t: TestContext, onProbe: () => Promise<DockerResult>) {
   const envelope = JSON.parse(stdout)
   assert.equal(code, envelope.exitCode)
   const checks: Check[] = envelope.data.checks
-  return { code, ok: envelope.data.ok as boolean, checks, row: checks.find(c => c.id === 'apparmor-userns') }
+  return {
+    code,
+    ok: envelope.data.ok as boolean,
+    checks,
+    row: checks.find(c => c.id === 'apparmor-userns'),
+  }
 }
 
-const OTHER_CHECKS = ['node', 'docker', 'docker-api', 'compose', 'buildx', 'stack-files', 'health', 'isolation']
+const OTHER_CHECKS = [
+  'node',
+  'docker',
+  'docker-api',
+  'compose',
+  'buildx',
+  'stack-files',
+  'health',
+  'isolation',
+]
 
 test('a CliError from the sandbox probe is one required FAIL row; the other checks still run', async t => {
   const { code, ok, checks, row } = await doctor(t, async () => {
-    throw new CliError('Kovo engine socket is unreachable.', { hint: 'Run `kovo setup` to repair the engine.' })
+    throw new CliError('Kovo engine socket is unreachable.', {
+      hint: 'Run `kovo setup` to repair the engine.',
+    })
   })
   assert.equal(ok, false)
   assert.equal(code, 1)
@@ -84,7 +105,10 @@ test('a CliError from the sandbox probe is one required FAIL row; the other chec
 
 test('a spawn failure thrown by the runner is a FAIL row too, never an abort', async t => {
   const { row, checks } = await doctor(t, async () => {
-    throw Object.assign(new Error('spawn docker ENOENT'), { code: 'ENOENT', syscall: 'spawn docker' })
+    throw Object.assign(new Error('spawn docker ENOENT'), {
+      code: 'ENOENT',
+      syscall: 'spawn docker',
+    })
   })
   assert.equal(row?.status, 'FAIL')
   assert.match(row?.detail ?? '', /spawn docker ENOENT/)
@@ -102,7 +126,11 @@ test('an unexpected programming error still propagates (not swallowed into a row
 })
 
 test('a passing sandbox probe stays a PASS row (clean twin)', async t => {
-  const { row } = await doctor(t, async () => ({ code: 0, stdout: 'kovo-sandbox-probe: ok\n', stderr: '' }))
+  const { row } = await doctor(t, async () => ({
+    code: 0,
+    stdout: 'kovo-sandbox-probe: ok\n',
+    stderr: '',
+  }))
   assert.equal(row?.status, 'PASS')
   assert.equal(row?.hint, undefined)
 })
