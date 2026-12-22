@@ -3,7 +3,8 @@
  * measured-vs-unavailable terminal metrics.
  *
  *   (b) a REAL pool sub-worker: the Root's `wait_for_workers` facts carry its raw `{ workerId, area, status, turns,
- *       elapsedSec }` (the per-worker activity tally was retired), and the loop emits `tool_batch.*`;
+ *       wireHops, proves, confirmed, elapsedSec }` (host-counted; the per-worker activity tally was retired), and the
+ *       loop emits `tool_batch.*`;
  *   (c) terminal metrics are `measured` (with the seam's numbers) or explicitly `unavailable`, never a silent `0`.
  */
 import { unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
@@ -198,7 +199,16 @@ describe('Root wait_for_workers: raw Law-3 live facts', () => {
       workers: Record<string, unknown>[]
     }
     const w1 = raw.workers.find(w => w['workerId'] === 'w1')!
-    assert.deepEqual(Object.keys(w1).sort(), ['area', 'elapsedSec', 'status', 'turns', 'workerId'])
+    assert.deepEqual(Object.keys(w1).sort(), [
+      'area',
+      'confirmed',
+      'elapsedSec',
+      'proves',
+      'status',
+      'turns',
+      'wireHops',
+      'workerId',
+    ])
     assert.deepEqual([w1['area'], w1['status'], w1['turns']], ['items', 'running', 2])
     release()
     await pool.drain()

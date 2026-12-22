@@ -14,7 +14,8 @@
  *   - Root messages are targeted board notes (`SwarmBoard.postMessage`); a child reads them through its O(N) scoped
  *     board view before its next turn, in the same session (its KV-cached prefix stays byte-identical).
  *   - `wait()` wakes on ANY swarm event — a child exits, posts to the board, or a finding is confirmed — or a physical
- *     heartbeat, and returns raw per-child facts `{ workerId, area, status, turns, elapsedSec }`, plus the board's
+ *     heartbeat, and returns raw per-child facts `{ workerId, area, status, turns, wireHops, proves, confirmed,
+ *     elapsedSec }` (host-counted at the child's own runtime / board seams, never model claims), plus the board's
  *     `openLeadCount` (every `kovo-board lead` note) plus the delta `openLeads` posted since the previous wake
  *     (`boardLeadRows`; a surfaced non-empty delta counts `root.host_facts_injected`).
  *   - A settled child's report `summary` is its actual final text, else an explicit `empty_exit (...)` fact line.
@@ -246,12 +247,17 @@ export interface SwarmWorkerFacts {
   readonly area: string
   readonly status: SwarmWorkerStatus
   readonly turns: number
+  /** Host-recorded wire exchanges: direct broker sends + explore-round exchanges + non-dry-run prove timelines. */
+  readonly wireHops: number
+  /** Non-dry-run `kovo-run --prove` rounds the host ran for this child. */
+  readonly proves: number
+  /** Board `confirmed` events attributed to this child (live, one per boarded receipt). */
+  readonly confirmed: number
   readonly elapsedSec: number
 }
 
-/** A settled worker: its final facts plus confirmations and its final reply (or an explicit `empty_exit` line). */
+/** A settled worker: its final facts plus its final reply (or an explicit `empty_exit` line). */
 export interface SwarmWorkerReport extends SwarmWorkerFacts {
-  readonly confirmed: number
   readonly summary: string
 }
 
@@ -310,6 +316,9 @@ interface PoolWorker {
   readonly grace: WorkerSettlementGrace
   /** Host-isolation M3: the tenant lane this child holds until it settles (stamped on its every send / round). */
   readonly lane: WorkerTenantLane
+  wireHops: number
+  proves: number
+  /** Live count of this child's board `confirmed` events (the pool's `listen()` binding is its only writer). */
   confirmed: number
   summary: string
   done: Promise<void>
@@ -340,7 +349,11 @@ export class SwarmWorkerPool {
     this.forks = new AttemptGroupForks(o.counter)
     this.notePeak(1)
     o.board.listen(e => {
-      if (e.kind === 'confirmed') this.forks.onConfirmed(e.workerId)
+      if (e.kind === 'confirmed') {
+        this.forks.onConfirmed(e.workerId)
+        const w = this.workers.get(e.workerId)
+        if (w !== undefined) w.confirmed += 1
+      }
       const reason = boardWake(e)
       if (reason !== null) this.notify(reason)
     })
@@ -384,6 +397,8 @@ export class SwarmWorkerPool {
       stopReason: null,
       grace: new WorkerSettlementGrace(counter),
       lane: this.lanes.acquire(),
+      wireHops: 0,
+      proves: 0,
       confirmed: 0,
       summary: '',
       done: Promise.resolve(),
@@ -555,13 +570,16 @@ export class SwarmWorkerPool {
       const deadlineMs = o.deadlineMs() // its progress line at launch (the engine's stop gate enforces the live one)
       const result = await runMinimalCodingWorker({
         // C93 M1: the worker's sends / rounds carry its own broker assignment (jar budget + quiesce bucket).
-        rt: w.grace.wrap(
-          withWorkerIdentity(
-            o.rt,
-            workerId,
-            w.signal,
-            w.lane,
-            refusedWriteLeadSink(o.board, o.refusedWrites, workerId, o.counter),
+        rt: this.meteredRuntime(
+          w,
+          w.grace.wrap(
+            withWorkerIdentity(
+              o.rt,
+              workerId,
+              w.signal,
+              w.lane,
+              refusedWriteLeadSink(o.board, o.refusedWrites, workerId, o.counter),
+            ),
           ),
         ),
         llm: this.meteredLlm(w),
@@ -582,8 +600,8 @@ export class SwarmWorkerPool {
         toolOutputMaxBytes: o.toolOutputMaxBytes,
         nowMs: o.now,
       })
+      // `w.confirmed` is already live: each boarded confirmation reached the pool's `listen()` binding.
       w.status = result.stopReason === 'aborted' ? this.abortedStatus(w) : result.stopReason
-      w.confirmed = result.confirmed.length
       w.summary = result.summary
     } catch (err) {
       w.summary = describeFailure(err)
@@ -657,13 +675,45 @@ export class SwarmWorkerPool {
 
   private facts(w: PoolWorker): SwarmWorkerFacts {
     const elapsedSec = Math.round(((w.endedMs ?? this.o.now()) - w.startedMs) / 1000)
-    const { status, turns } = w
+    const { status, turns, wireHops, proves, confirmed } = w
     const { workerId, area } = w.spec
-    return { workerId, area, status, turns, elapsedSec }
+    return { workerId, area, status, turns, wireHops, proves, confirmed, elapsedSec }
   }
 
   private report(w: PoolWorker): SwarmWorkerReport {
-    return { ...this.facts(w), confirmed: w.confirmed, summary: w.summary }
+    return { ...this.facts(w), summary: w.summary }
+  }
+
+  /** The worker's runtime: every host-recorded wire exchange and non-dry-run prove round counted (ports unchanged). */
+  private meteredRuntime(w: PoolWorker, rt: MinimalSwarmRuntime): MinimalSwarmRuntime {
+    const { broker, kernel } = rt
+    return {
+      ...rt,
+      broker: {
+        ...broker,
+        send: async (persona, req) => {
+          const res = await broker.send(persona, req)
+          w.wireHops += 1
+          return res
+        },
+      },
+      kernel: {
+        ...kernel,
+        runExploreScript: async input => {
+          const out = await kernel.runExploreScript(input)
+          w.wireHops += out.exchanges.length + out.browserExchanges
+          return out
+        },
+        runProofScript: async input => {
+          const out = await kernel.runProofScript(input)
+          if (input.dryRun !== true) {
+            w.proves += 1
+            w.wireHops += out.timeline?.length ?? 0
+          }
+          return out
+        },
+      },
+    }
   }
 
   /** The worker's LLM port: every served turn counted. */
