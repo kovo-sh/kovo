@@ -23,7 +23,7 @@ console.log(JSON.stringify({runningWorkers:r.length,mergeReady:q,mainRed:red,p0O
 
 ### A1. Structured metrics check (~1s, `$0` LLM, zero raw logs)
 
-Run from a repo checkout (reads `scripts/unwired-baseline.json` and `git`). Parses **only** structured state: `worker-registry.json` fields, one-line `worker-gate:` / `run-fast-tests:` / `run-static-checks:` summary lines from merge logs, and `type` counts plus `swarm` `add` arguments from the room transcript. Never prints bodies, prompts, briefs, diffs, or test output (`unjustified_gemini_spawns` reports worker names only). Set `RETRO_HOURS=168` for weekly. `KOVO_ROOM_TRANSCRIPT` is optional. Ops-mode live jobs (`mode: 'ops'`, e.g. `ops:oss-verify-*`) are reported as `opsWorkers` and excluded from exit-42 and straggler metrics.
+Run from a repo checkout (reads `scripts/unwired-baseline.json` and `git`). Parses **only** structured state: `worker-registry.json` fields, one-line `worker-gate:` / `run-fast-tests:` / `run-static-checks:` summary lines from merge logs, and `type` counts plus `swarm` `add` arguments from the room transcript. Never prints bodies, prompts, briefs, diffs, or test output (`unjustified_gemini_spawns` reports worker names only). Set `RETRO_HOURS=168` for weekly. Nightly runs must set `KOVO_ROOM_TRANSCRIPT` (without it `unjustified_gemini_spawns` is `null`). Ops-mode live jobs (`mode: 'ops'`, e.g. `ops:oss-verify-*`) are reported as `opsWorkers` and excluded from exit-42 and straggler metrics.
 
 ```bash
 node -e "$(cat <<'JS'
@@ -82,7 +82,7 @@ JS
 - `unwiredBaselineDelta` (`scripts/unwired-baseline.json` entries vs `main` `RETRO_HOURS` ago): **green** `<= 0`; lens: Playbook B (`scripts/skills` + owning slice).
 - `unjustified_gemini_spawns` (room-transcript `swarm` `add` with `model` `gemini-*` excluding read-only `c*-carbon`/`c*-neon` seats, agent-docs workers carrying `Agent-docs-author: gemini-4-neon`, and briefs citing `exit=42` + `worker-logs/…log` + `.kovo-handoff.json`; `null` = no transcript): **green** `0` (`> 0` trips the morning anomaly card); lens: `coord` + card lists `unjustifiedGeminiWorkers`.
 
-Static `FAIL-FAST` guards are deterministic worker errors, not flakes: count them in `staticFails`; recurring guards go to `coord`. `unjustified_gemini_spawns` enforces [`gemini-workers.md`](../room-manager/rules/gemini-workers.md): agent-docs-only Gemini Neon spawns ([`agent-docs-authorship.md`](../room-manager/rules/agent-docs-authorship.md)) and read-only `consult-neon` stay uncounted. Always set `KOVO_ROOM_TRANSCRIPT` on nightly runs.
+Static `FAIL-FAST` guards are deterministic worker errors, not flakes: count them in `staticFails`; recurring guards go to `coord`. `unjustified_gemini_spawns` enforces [`gemini-workers.md`](../room-manager/rules/gemini-workers.md): agent-docs-only Gemini Neon spawns ([`agent-docs-authorship.md`](../room-manager/rules/agent-docs-authorship.md)) and read-only `consult-neon` stay uncounted.
 
 ### A2b. `$0` 5-tripwire velocity gate (daily 06:00 retro + 6h Velocity Kaizen cron)
 
@@ -188,7 +188,7 @@ Tighten baselines removal-only on one `agents/ratchet-<date>` branch after delet
 - `scripts/unwired-baseline.json`: `node scripts/check-unwired.ts --write-baseline` (entry count drops; `check-unwired.ts` green).
 - `scripts/check-empty-catch.ts` `BASELINE_EMPTY_CATCH_BY_FILE`: lower per-file counts to retired counts printed by `node scripts/check-empty-catch.ts`; drop zeroed keys (`BASELINE_EMPTY_CATCH_TOTAL` drops; check green).
 
-Never raise a count or add an entry here (`Split-ticket:` / `--allow-add-with-ticket` belongs to feature streams). Record moved files in `scripts/path-moves.json`. Log before/after totals; validate with `bash scripts/worker-gate.sh --preflight`.
+Never raise a count or add an entry here (`--allow-add-with-ticket` belongs to feature streams). Record moved files in `scripts/path-moves.json`. Log before/after totals; validate with `bash scripts/worker-gate.sh --preflight`.
 
 ## Playbook E — Prompt ↔ runtime ↔ skill drift audit
 
@@ -219,7 +219,7 @@ Dry-run first, print counts only, then delete (never touch live work):
 
 1. **Warm farm healthy:** `foundry/scripts/warm-oss-farm.sh status --json` on each headless node per `~/.config/kovo/warm-farm-topology.json` (`appToNode`, `<= maxStandingContainers`). Down/unhealthy target → one `warm-oss-farm.sh up --targets <app>` retry, then `reset --target <app>`; second failure → card.
 2. **`kovo:local-dev` matches `origin/main`:** after `git fetch origin main`, compare `docker image inspect kovo:local-dev --format '{{.Created}}'` on `kovo-worker-1` vs `git log -1 --format=%cI origin/main -- src worker Dockerfile package.json package-lock.json`. If older, sync with `~/foundry/scripts/remote-lab-exec.sh --host kovo-worker-1 --sync-repo` and rebuild via `--local-images` (never pull GHCR for dev).
-3. **Committed cassettes green in `$0` playback:** `node --test tests/sim/v9-cassette-replay.test.ts tests/sim/recall-default-on-replay.test.ts` (~3s) or `bash scripts/sim-gate.sh`. Red replay → `merge/flakes` lens as a deterministic regression; never re-record until root cause is known. Keep `<= 8` cassettes / `<= 100 KB` caps.
+3. **Committed cassettes green in `$0` playback:** `node --test tests/sim/v9-cassette-replay.test.ts tests/sim/recall-default-on-replay.test.ts` (~3s) or `bash scripts/sim-gate.sh`. Red replay → `merge/flakes` lens as a deterministic regression; never re-record until root cause is known.
 4. Log `{farm: up/total, imageFresh, cassettes: pass/total}`. Silent when all three green.
 
 ## Playbook I — Idle-Cluster Single-Read File Diet (`scripts/single-read-diet-gate.mjs`)

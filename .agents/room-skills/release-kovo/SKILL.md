@@ -145,11 +145,11 @@ bash scripts/release-smoke-vm.sh --version <ver>
 
 Boots a disposable keyless KVM VM on the cached read-only Docker-ready base (`--rebuild-base` re-bakes; `--no-docker-cache` = slow no-base path), runs the released compose stack behind `docker-proxy` (`EXEC: "0"`), does one bounded scan and checks `GET /runs/<runId>` ([`reference.md` §1](reference.md#1-stage-4-clean-room-vm-architecture--base-bake-details)).
 
-Require `SMOKE: PASS` with all hard invariants true: `composeTopologyOk == true`, `dockerProxyExecBlocked == true`, `workerImageHandshakeOk == true`, `browserSandboxOk == true`, `zeroInternalProviderStrings == true`, `durableTranscriptTurns > 0` (when `turnsUsed > 0`), `phase0Completed == true` (or `endpointsCount >= 1`), and `runUiHttp == 200`.
+Require `SMOKE: PASS` with every pass criterion and hard invariant in [`reference.md` §1](reference.md#1-stage-4-clean-room-vm-architecture--base-bake-details).
 
 ## Stage 5 — Guaranteed Teardown & Release Smoke Scorecard
 
-1. Confirm `teardown: vm=destroyed workdir=removed` (kill QEMU / remove workdir if still present).
+1. Confirm teardown per [`reference.md` §3](reference.md#3-teardown-promotion-fallback--failure-follow-up).
 2. Report the **Release Smoke Scorecard** ([`reference.md` §2](reference.md#2-stage-5-release-smoke-scorecard-template)).
 3. **Prerelease promotion (default `-rc.1` flow):** after `SMOKE: PASS`, post the Stage 1 step 5 `RELEASE-PROMOTE` card.
    On explicit `yes`, verify tag absence and promote by digest (~15 seconds, re-tagging the exact, already-smoke-tested multi-arch manifest digests on the same `TARGET_SHA`):
