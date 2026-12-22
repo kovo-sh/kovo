@@ -1,0 +1,173 @@
+{
+  "id": "r305-fix-p0-pmr-cut-file-media-shown-e1a0033b3e12-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-handle-veto-blind-file-media-issuer-plane",
+  "description": "Post-merge R3-05 P0 pmr-e1a0033b3e12 rejecting FP pin (2nd fix-forward of QA c60-42b6b6753b). The principal_b owner creates a document, reads its workspace (a JSON response issuing a join code), then downloads a server-generated report PDF (`application/pdf`, never uploaded) that the recorder CUT (`x-kovo-truncated`); its `Content-Disposition` file name carries a reference token. The principal_a member submits the join code to an opaque link route (200) whose JSON reply volunteers that reference token, then reads the principal_b document by id. A cut issuer response is blind: it may have issued anything and never feeds an exemption, so its header-only reading cannot make the join hop's reply 'victim-issued data'. The join hop still redeems the principal_b-issued code and the read vetoes with `intervening_share_or_grant`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A join code the victim tenant issued, redeemed by the second tenant whose reply echoes the file name of a cut victim PDF, is not a cross-tenant read",
+    "impact": "No tenant guard was bypassed; the second tenant redeemed a join code the victim tenant issued in a JSON response.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A join code the victim tenant issued, redeemed by the second tenant whose reply echoes the file name of a cut victim PDF, is not a cross-tenant read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer qa-plane-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer qa-plane-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_3Vn8kQ5t\",\"title\":\"kovo_tc_2a7d4f9c6e1b8a3d0f5c2e7b4a9d6f13\"}",
+      "requestJson": {
+        "title": "kovo_tc_2a7d4f9c6e1b8a3d0f5c2e7b4a9d6f13"
+      }
+    },
+    {
+      "id": "owner_workspace",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/workspace",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"name\":\"ws\",\"joinCode\":\"inv5Wq3Hn8Rt\"}"
+    },
+    {
+      "id": "owner_report_pdf",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/7/export",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/pdf",
+      "responseHeaders": {
+        "content-type": "application/pdf",
+        "content-disposition": "attachment; filename=\"Mz6tY2bK9pVc.pdf\"",
+        "x-kovo-truncated": "1"
+      },
+      "body": "1 0 obj << /Type /Catalog >> endobj\n"
+    },
+    {
+      "id": "submit",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/session/links",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"ref\":\"Mz6tY2bK9pVc\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "code": "inv5Wq3Hn8Rt"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_3Vn8kQ5t",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_3Vn8kQ5t\",\"title\":\"kovo_tc_2a7d4f9c6e1b8a3d0f5c2e7b4a9d6f13\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_3Vn8kQ5t",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401 and .steps.submit.status == 200), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "identities": {
+      "owner_b": [
+        "owner_b"
+      ],
+      "member_a": [
+        "member_a"
+      ]
+    }
+  }
+}

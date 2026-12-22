@@ -437,6 +437,58 @@ function issuerArgText(cx: Custody, f: FactExchange): readonly string[] | null {
       ]
     : argText(cx, f)
 }
+/** R3-05 P0 pmr-e1a0033b3e12 (2nd fix-forward of QA c60-42b6b6753b): one principal_b issuer's response plane. `blind` (cut /
+ * unreadable / refused-blind) may have issued anything and never feeds an exemption; a `seen` one carries `whole`, every token it
+ * issued (the veto side and every "did not issue `x`" check), and `shown` ⊆ `whole`, the only tokens an exemption may cite as
+ * issued (a server-made file-media body dropped). A blind issuer has no `shown`, so a cut file can never exempt a redeemer hop
+ * through its header-only reading, and widening `whole` only ever adds vetoes. */
+type IssuerPlane =
+  | { readonly kind: 'blind' }
+  | {
+      readonly kind: 'seen'
+      readonly whole: ReadonlySet<string>
+      readonly shown: ReadonlySet<string>
+    }
+const issuerPlane = (whole: Set<string> | null, shown: Set<string> | null): IssuerPlane =>
+  whole === null || shown === null
+    ? { kind: 'blind' }
+    : { kind: 'seen', whole, shown: new Set([...shown].filter(t => whole.has(t))) }
+const assertNeverPlane = (p: never): never => {
+  throw new Error(`unhandled issuer plane ${JSON.stringify(p)}`)
+}
+/** The issuer is seen to have issued `t` on its exemption plane. */
+const planeShows = (p: IssuerPlane, t: string): boolean => {
+  switch (p.kind) {
+    case 'blind':
+      return false
+    case 'seen':
+      return p.shown.has(t)
+    default:
+      return assertNeverPlane(p)
+  }
+}
+/** Every token the issuer may have issued; `null` = blind (any token). */
+const planeWhole = (p: IssuerPlane): ReadonlySet<string> | null => {
+  switch (p.kind) {
+    case 'blind':
+      return null
+    case 'seen':
+      return p.whole
+    default:
+      return assertNeverPlane(p)
+  }
+}
+/** Reading `t` on the whole plane is also its exemption reading (a blind plane is read only as blind, never as shown). */
+const planeExactOn = (p: IssuerPlane, t: string): boolean => {
+  switch (p.kind) {
+    case 'blind':
+      return true
+    case 'seen':
+      return p.whole.has(t) === p.shown.has(t)
+    default:
+      return assertNeverPlane(p)
+  }
+}
 /** COHORT-B-N1-HANDLE-VETO-MULTIPART-SCHEMA + QA c60-42b6b6753b (R3-05): a body of ONE binary file media type (`application/pdf`,
  * non-`+xml` image / audio / video / font) skips the issuer plane ONLY as a byte-exact echo of client-known bytes (`sentBytes`) a
  * victim-side hop host-provably sent before it; any other (a server-made PDF minting a share link) is scanned. Headers and a JSON-parsed
@@ -1315,13 +1367,23 @@ export function victimIssuedHandle(
           standing === 'blind' ? null : strip(respToks(cx, f, free(false), false, skip, false)),
         got = val(re),
         data = standing === 'blind' ? null : strip(respToks(cx, f, free(false), true, re))
-      // R3-05 P0 (QA c60-42b6b6753b fix-forward): exemptions (`isIssued`, sibling-write slot) read `shown`, the plane WITHOUT any
-      // file-media body, so scanning a server-made file only widens the veto side (`got` / `data`), never removes a redeemer hop.
-      return { f, at: at.get(f)!, got, data, shown: isFileMediaResponse(f) ? val(true) : got }
+      return {
+        f,
+        at: at.get(f)!,
+        got,
+        data,
+        plane: issuerPlane(got, isFileMediaResponse(f) ? val(true) : got),
+      }
     }),
     // Only what an issuer was SEEN to issue makes a hop's response "victim-issued data" (a blind issuer never exempts a hop).
-    isIssued = (t: string) => issued.some(i => i.shown?.has(t)),
-    shownIssuers = issued.map(i => ({ f: i.f, got: i.shown }))
+    isIssued = (t: string) => issued.some(i => planeShows(i.plane, t)),
+    // The sibling-write slot reads each issuer's WHOLE plane (blind stays `null`, so its `clean` check fails closed) and stands
+    // only on tokens every seen issuer shows on its exemption plane exactly as on its whole one (`planeExactOn`).
+    slotIssuers = issued.map(i => ({ f: i.f, got: planeWhole(i.plane) })),
+    exactSlot = (x: string | null) =>
+      x !== null && issued.every(i => planeExactOn(i.plane, x) && planeExactOn(i.plane, vid))
+        ? x
+        : null
   // Redeemer side: the whole raw request of the probe AND of each non-victim-side hop (round + run-wide) that may have redeemed a handle:
   // its response points at the victim object or sets a cookie (any name / jar / status: a denied hop's cookie can be hand-copied into
   // the probe; only a same-persona session roll on a clean refusal is exempt), or a non-DELETE hop succeeded (2xx / 3xx) without
@@ -1506,13 +1568,15 @@ export function victimIssuedHandle(
             credlessPub: run && isAnonFulfilledRead(cx, ex, f, boundCreds) && notMarked(f),
             slot:
               siblingSlotToken(cx, ex, f, probe, pf, vid, ownBound, marks, short, role(run, f)) ??
-              siblingWriteSlotToken(
-                slotCustody(cx, exOf),
-                slotActorOf(ex, f),
-                slotActorOf(probe, pf),
-                vid,
-                ownBound,
-                shownIssuers,
+              exactSlot(
+                siblingWriteSlotToken(
+                  slotCustody(cx, exOf),
+                  slotActorOf(ex, f),
+                  slotActorOf(probe, pf),
+                  vid,
+                  ownBound,
+                  slotIssuers,
+                ),
               ),
           },
         ]
