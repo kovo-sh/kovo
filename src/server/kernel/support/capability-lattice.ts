@@ -51,7 +51,10 @@ export type TenantCapabilityLattice =
       readonly principals: readonly string[]
       /** `edgeKey(p, q)` present iff `p ≺ q` after closure and fail-closed pruning. */
       readonly dominance: ReadonlySet<string>
-      /** `edgeKey(p, q)` present iff p succeeded where q was denied on one operation (`p ≺ q` contradicted). */
+      /**
+       * Veto polarity: `edgeKey(p, q)` present iff `p ≺ q` may be contradicted: p may have succeeded where q may have
+       * been denied on one operation, or q may sit below p under some resolution of `unstable` readings.
+       */
       readonly counter: ReadonlySet<string>
     }
   | {
@@ -574,11 +577,16 @@ const link = (g: Map<string, Set<string>>, p: string, q: string): void => {
  *     `unstable` readings (a witness cell where `p` may read pure denied and `q` pure served, operation-wide too, cut
  *     only by a decisive counter: `p` served and `q` denied on one operation). An ambiguous closing edge therefore keeps
  *     a cycle closed, incomparable peers stay acyclic, and on decisive cells it is exactly the credit graph.
+ *   - `mayDominance` (veto polarity, P0 f059c642b8): `p -> q` when `p` MAY sit below `q` under some resolution of the `unstable`
+ *     readings: `q` reachable from `p` on the veto graph with no decisive counter. No cycle prunes it (a decisive credit
+ *     cycle through a holder poisons it on the credit side only; facts that never touch the actor must not lift its
+ *     refutation). It contains the credit dominance of every resolution and only grows with ambiguity.
  */
 export interface LatticeWitnessGraphs {
   readonly counter: ReadonlySet<string>
   readonly credit: ReadonlyMap<string, ReadonlySet<string>>
   readonly poisoned: ReadonlySet<string>
+  readonly mayDominance: ReadonlyMap<string, ReadonlySet<string>>
 }
 export function latticeWitnessGraphs(
   ops: Iterable<ReadonlyMap<string, CellStats>>,
@@ -617,7 +625,12 @@ export function latticeWitnessGraphs(
     }
   }
   const poisoned = new Set([...veto.keys()].filter(p => reachable(veto, p).has(p)))
-  return { counter, credit, poisoned }
+  // Veto polarity never prunes a cycle (credit or veto): poisoning is a credit-side cut only.
+  const mayDominance = new Map<string, Set<string>>()
+  for (const p of veto.keys())
+    for (const q of reachable(veto, p))
+      if (p !== q && !confirmed.has(edgeKey(p, q))) link(mayDominance, p, q)
+  return { counter, credit, poisoned, mayDominance }
 }
 
 function buildTenantLattice(cells: TenantCells): TenantCapabilityLattice {
@@ -628,8 +641,10 @@ function buildTenantLattice(cells: TenantCells): TenantCapabilityLattice {
     return { kind: 'unobserved', reason, principals: Object.freeze(principals), dominance }
   }
   // Counter cells are operation-wide (any object); witness cells are byte-identical requests.
-  const { counter, credit, poisoned } = latticeWitnessGraphs(cells.op.values(), cells.exact, ek =>
-    cells.exactOps.get(ek)!.map(k => cells.op.get(k)!),
+  const { counter, credit, poisoned, mayDominance } = latticeWitnessGraphs(
+    cells.op.values(),
+    cells.exact,
+    ek => cells.exactOps.get(ek)!.map(k => cells.op.get(k)!),
   )
   // Veto-cycle principals are poisoned; inferred edges contradicted by a counter cell are dropped.
   const dominance = new Set<string>()
@@ -638,7 +653,16 @@ function buildTenantLattice(cells: TenantCells): TenantCapabilityLattice {
     for (const q of reachable(credit, p))
       if (p !== q && !poisoned.has(q) && !counter.has(edgeKey(p, q))) dominance.add(edgeKey(p, q))
   }
-  return { kind: 'observed', principals: Object.freeze(principals), dominance, counter }
+  // Veto polarity reads `q` MAY sit below `p` as a refutation of `p ≺ q`: poisoning a principal on an ambiguous veto
+  // cycle shrinks `dominance` and must never delete a reverse-dominance refutation (P0 f059c642b8).
+  const vetoCounter = new Set(counter)
+  for (const [q, above] of mayDominance) for (const p of above) vetoCounter.add(edgeKey(p, q))
+  return {
+    kind: 'observed',
+    principals: Object.freeze(principals),
+    dominance,
+    counter: vetoCounter,
+  }
 }
 
 /** Shared closure primitive: every node reachable from `from` over >= 1 edge (`from` itself only through a cycle). */

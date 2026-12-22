@@ -67,6 +67,7 @@ test('stack size derives the bridge prefix: /28 to 5 services, /27 to 13, /26 fr
       runId: 'run-size',
       networkName: c.name,
       serviceCount: c.services,
+      extraLabelArgs: [],
     })
     assert.equal(a.prefix, c.prefix, `${c.containers} containers -> /${c.prefix}`)
     assert.ok(a.subnet.endsWith(`/${c.prefix}`))
@@ -97,6 +98,7 @@ test('stack size derives the bridge prefix: /28 to 5 services, /27 to 13, /26 fr
       runId: 'run-size',
       networkName: 'kovo-lab-net-none',
       serviceCount: 0,
+      extraLabelArgs: [],
     }),
     /positive integer/,
   )
@@ -106,6 +108,7 @@ test('stack size derives the bridge prefix: /28 to 5 services, /27 to 13, /26 fr
       runId: 'run-size',
       networkName: 'kovo-lab-net-huge',
       serviceCount: 20_000,
+      extraLabelArgs: [],
     }),
     /more than the whole 10\.220\.0\.0\/18 lab pool/,
   )

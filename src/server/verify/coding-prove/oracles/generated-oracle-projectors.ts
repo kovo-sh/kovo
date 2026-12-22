@@ -11,6 +11,7 @@ import { projector as browser_exec_projector } from './browser_exec.projector.ts
 import { projector as browser_sso_projector } from './browser_sso.projector.ts'
 import { projector as cross_tenant_causal_projector } from './cross_tenant_causal.projector.ts'
 import { projector as economic_conservation_projector } from './economic_conservation.projector.ts'
+import { projector as exported_artifact_read_projector } from './exported_artifact_read.projector.ts'
 import { projector as field_scope_rls_projector } from './field_scope_rls.projector.ts'
 import { projector as file_boundary_projector } from './file_boundary.projector.ts'
 import { projector as flow_canary_projector } from './flow_canary.projector.ts'
@@ -48,6 +49,7 @@ const ORACLE_PROJECTORS = {
   browser_sso: browser_sso_projector,
   cross_tenant_causal: cross_tenant_causal_projector,
   economic_conservation: economic_conservation_projector,
+  exported_artifact_read: exported_artifact_read_projector,
   field_scope_rls: field_scope_rls_projector,
   file_boundary: file_boundary_projector,
   flow_canary: flow_canary_projector,

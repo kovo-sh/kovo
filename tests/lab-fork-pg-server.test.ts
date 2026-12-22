@@ -42,6 +42,7 @@ import type {
   PgLiveConnection,
   PgServerS0,
 } from '../src/server/runtime/lab/lab-fork-pg-server.ts'
+import { releaseLabNetworkSubnet } from '../src/server/runtime/lab/lab-proxy-container-args.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import {
   PG_FORK_ENGINE_DATA_DIR,
@@ -380,8 +381,10 @@ test('startForkPgIsolation runs a hardened clone only on a fresh --internal brid
   assert.ok(create)
   assertSandboxRuleArgv(create, 'lab')
   assert.ok(create.includes('--internal') && create.includes('dev.kovo.run=run-iso'))
-  // No gateway address on the bridge: a fork reaches no host service through it.
-  assert.deepEqual(flagValues(create, '--opt'), ['com.docker.network.bridge.inhibit_ipv4=true'])
+  // The one lab-bridge path: IPv4 gateway inhibited and an allocator-pinned 10.220.0.0/18 block.
+  assert.deepEqual(flagValues(create, '-o'), ['com.docker.network.bridge.inhibit_ipv4=true'])
+  assert.match(flagValues(create, '--subnet')[0] ?? '', /^10\.220\.\d{1,3}\.\d{1,3}\/2[6-8]$/)
+  assert.ok(flagValues(create, '--label').includes('dev.kovo.role=fork'))
   const [clone] = h.engine.clones
   assert.ok(clone)
   assertSandboxRuleArgv(clone, 'lab')
@@ -418,6 +421,7 @@ test('startForkPgIsolation runs a hardened clone only on a fresh --internal brid
   await stopForkPgIsolation(h.io, ledger)
   assert.deepEqual(ledger.created, [])
   assert.deepEqual(h.engine.removedNetworks, [iso.network])
+  assert.equal(releaseLabNetworkSubnet(iso.network), false, 'stop returned the bridge subnet block')
   assert.ok(h.calls.some(a => a[0] === 'container' && a[1] === 'rm' && a.includes(cloneName)))
   assert.deepEqual(readLabRunRecord(h.stateDir, 'run-iso')?.volumes, [s0.volume])
   const rmCalls = h.calls.length
