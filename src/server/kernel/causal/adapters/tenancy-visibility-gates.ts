@@ -18,7 +18,7 @@
  */
 import { isReplaySafeReadMethod } from '../../../core/http/method-semantics.ts'
 import { safeSerialize } from '../../fact-graph/oracle-fact-adapter.ts'
-import { detectShareOrGrantSignals } from '../../fact-graph/predicates.ts'
+import { detectShareOrGrantSignals, sealedMayHaveLanded } from '../../fact-graph/predicates.ts'
 import type { FactExchange } from '../../fact-graph/types.ts'
 import { all, evaluateObligationTree, need } from '../../primitives/obligation-core.ts'
 import { custodyWitness, isOpaqueCustodyValue } from '../../support/custody-token.ts'
@@ -48,7 +48,6 @@ import {
   documentOf,
   isAnonymous,
   requestCarries,
-  served,
   wireDenied,
 } from '../effects/read-disclosure-effect.ts'
 
@@ -196,7 +195,7 @@ const gqlSurvivingData = (j: unknown): boolean =>
 function tookGrantEffect(p: FactEvidenceProjection, arm: CustodyArm): boolean {
   const f = arm.fact
   if (isSafeRead(f)) {
-    if (!safeReadGrantVerb(f, pathOf(f)) || !served(p, arm)) return false
+    if (!safeReadGrantVerb(f, pathOf(f)) || !sealedMayHaveLanded(p, arm)) return false
     const res = new Set(splitKeyTokens(`${pathOf(f)} ${f.opId}`).map(sing))
     return scanEntries(f.responseJson, (k, v) => audienceEntry(f, res, k, v))
   }
@@ -384,7 +383,7 @@ export function tenancyVisibilityGateMiss(
   )
     return 'victim_anchor_public_or_shared'
   const ownTenant = (arm: CustodyArm): boolean =>
-    !anonymous(arm) && normStr(arm.fact.tenant) === prober && served(p, arm)
+    !anonymous(arm) && normStr(arm.fact.tenant) === prober && sealedMayHaveLanded(p, arm)
   const elsewhere = (arm: CustodyArm): boolean => !sameConcreteTarget(arm.fact, r.probe.fact)
   if (others.some(arm => ownTenant(arm) && elsewhere(arm) && servedMayHold(p, arm, r.seed)))
     return 'attacker_already_entitled'

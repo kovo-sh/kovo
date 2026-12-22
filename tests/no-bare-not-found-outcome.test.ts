@@ -44,6 +44,8 @@ test('the violating fixture names every bare read by file and line; the clean fi
       `${ORACLE}:10`,
       `${ORACLE}:11`,
       `${ORACLE}:14`,
+      `${ORACLE}:17`,
+      `${ORACLE}:19`,
     ],
   )
   assert.deepEqual(check(t, invariant.fixtures.clean), [])
@@ -137,6 +139,48 @@ test('QA-4F35-A: positive refusal reads, the served-record readings and unrelate
     }),
     [],
   )
+})
+
+test('QA-7D42-A: each credit-polarity served reading inside a veto scope is caught on its own', t => {
+  for (const body of [
+    'export function tookGrantEffect(p, arm) {\n  return served(p, arm)\n}',
+    'export function tenancyVisibilityGateMiss(p, r) {\n  const own = arm => !anon(arm) && served(p, arm)\n  return own(r)\n}',
+    'export function handleFlows(p, r) {\n  const servedOutsiders = r.round.filter(arm => served(p, arm))\n  return servedOutsiders\n}',
+    "export function wireVeto(p, x) {\n  return foldSealedOutcome(p.view, x.ref).kind === 'ok'\n}",
+    "export function wireVeto(p, x) {\n  const o = foldSealedOutcome(p.view, x.ref)\n  return 'ok' !== o.kind\n}",
+    'export const runVetoes = f => servedWithoutRefusal(f)',
+    'export const attackerAlreadyEntitled = f => TV.servedRecord(f)',
+    'export const scope_gate = f => servedRecord(f)',
+    "export const isEntitled = (p, a) => outcomeAdmits(foldSealedOutcome(p.view, a.ref), 'ok', 'credit')",
+  ]) {
+    assert.equal(check(t, { [ORACLE]: `${body}\n` }).length, 1, body)
+  }
+})
+
+test('QA-7D42-A: veto-polarity reads, credit reads outside veto scopes, and credit-premise gates stay legal', t => {
+  const premise = 'src/server/kernel/causal/adapters/temporal-revocation-adapter.ts'
+  const frozen = 'src/server/kernel/oracles/legacy-scope.ts'
+  const vetoCredit = 'export function causalVeto(f) {\n  return !servedRecord(f)\n}\n'
+  assert.deepEqual(
+    check(t, {
+      [ORACLE]: [
+        'export const tookGrantEffect = (p, arm) => sealedMayHaveLanded(p, arm)',
+        "export const wireVeto = (p, x) => outcomeAdmits(foldSealedOutcome(p.view, x.ref), 'ok', 'veto')",
+        "export const deleteCreate = (p, arm) => served(p, arm) && foldSealedOutcome(p.view, arm.ref).kind === 'ok'",
+        "export const aggregateGateway = o => o.kind === 'ok'",
+        "export const kindVeto = (p, x) => foldSealedOutcome(p.view, x.ref).kind === 'denied'",
+        '',
+      ].join('\n'),
+      [premise]:
+        "function anonControlGate(p, a) {\n  return foldSealedOutcome(p.view, a.ref).kind !== 'ok'\n}\n",
+      'src/server/kernel/support/typed-outcome.ts':
+        "export function sealedPartialOkVeto(p, a) {\n  return foldSealedOutcome(p.view, a.ref).kind === 'ok'\n}\n",
+      [frozen]: vetoCredit,
+      'scripts/legacy-oracle-freeze.json': JSON.stringify({ files: [{ file: frozen }] }),
+    }),
+    [],
+  )
+  assert.equal(check(t, { [frozen]: vetoCredit }).length, 1, 'unfrozen, the same read is flagged')
 })
 
 test('the predicates module may negate its own refusal predicates', t => {

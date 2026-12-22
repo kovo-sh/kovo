@@ -35,6 +35,7 @@ import {
   type CustodyArm,
   type FactEvidenceProjection,
 } from '../support/typed-outcome.ts'
+import { sealedMayHaveLanded } from '../fact-graph/predicates.ts'
 import { isValidBaselineObjectId } from '../support/value-provenance.ts'
 import { isCleanClientRejection } from './adapters/authz-causal-bridge-helpers.ts'
 import { extractMailboxes } from '../support/wire-identity-floor.ts'
@@ -161,7 +162,7 @@ function wireVeto(
       x.fact.exchangeId !== probe.fact.exchangeId &&
       o.third &&
       o.addressed &&
-      foldSealedOutcome(p.view, x.ref).kind === 'ok' &&
+      sealedMayHaveLanded(p, x) &&
       canaryOn(x, bracket.canary)?.response === true
     )
   })
@@ -181,7 +182,8 @@ function wireVeto(
     if (x.fact.exchangeId === probe.fact.exchangeId) continue
     const s = senderOf(x, parties)
     if (s.kind === 'party' && s.party.role === 'owner') continue
-    const served = foldSealedOutcome(p.view, x.ref).kind === 'ok'
+    // QA-7D42-A veto polarity: served, served beside a refusal, or unknown; a typed denial this stage credits is not.
+    const served = sealedMayHaveLanded(p, x) && !denied(x)
     if (served && outsider(x).addressed && !(s.kind === 'party' && s.party.role === 'actor'))
       return 'db_row_diff_control_not_denied'
     const inRound = roundIds.has(x.fact.exchangeId)

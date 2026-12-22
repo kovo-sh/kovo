@@ -19,12 +19,16 @@ import {
 } from './bounded-json-walk.ts'
 import {
   codecRequestBody,
+  foldSealedOutcome,
   foldStatus,
+  outcomeAdmits,
   outcomeIsAuthDenial,
   outcomeIsDeniedOrNotFound,
   outcomeIsNotFound,
   outcomeIsOk,
   readRequestWireBody,
+  type CustodyArm,
+  type FactEvidenceProjection,
   type TypedOutcome,
 } from '../support/typed-outcome.ts'
 import type { UnobservedFact } from '../evidence-view/types.ts'
@@ -238,13 +242,24 @@ export const servesRecordBesideRefusal = (f: FactExchange): boolean =>
  * ({@link servesRecordBesideRefusal}). Readers asking "was it served / did it leak / did it redeem" ask this, never a
  * negated veto-polarity refusal predicate (`no-bare-not-found-outcome`): a served refusal never drops a veto.
  */
-export const servedRecord = (fact: FactExchange): boolean =>
-  !isDeniedOrNotFoundFact(fact) || servesRecordBesideRefusal(fact)
+export const servedRecord = (fact: FactExchange): Served =>
+  (!isDeniedOrNotFoundFact(fact) || servesRecordBesideRefusal(fact)) as Served
 /**
  * Fail-closed CREDIT polarity: answered with no refusal reading of any kind. A served refusal is ambiguous, so it credits
  * neither a refusal ({@link isRefusalOutcome}) nor a clean answer (a liveness, baseline or replay-safe-read credit).
  */
-export const servedWithoutRefusal = (fact: FactExchange): boolean => !isDeniedOrNotFoundFact(fact)
+export const servedWithoutRefusal = (fact: FactExchange): Served =>
+  !isDeniedOrNotFoundFact(fact) as Served
+declare const POLARITY: unique symbol
+/** QA-7D42-A CREDIT polarity (positive evidence it was served); never drops a veto (`no-bare-not-found-outcome`). */
+export type Served = boolean & { readonly [POLARITY]: 'credit' }
+/**
+ * QA-7D42-A VETO polarity: served, served beside a refusal member, or unknown (unsealed, ambiguous, error, envelope);
+ * false only when the sealed wire rules a served `ok` out. Every veto / gate asks this, never a {@link Served} reading.
+ */
+export type MayHaveLanded = boolean & { readonly [POLARITY]: 'veto' }
+export const sealedMayHaveLanded = (p: FactEvidenceProjection, arm: CustodyArm): MayHaveLanded =>
+  outcomeAdmits(foldSealedOutcome(p.view, arm.ref), 'ok', 'veto') as MayHaveLanded
 interface RequestParts {
   readonly parts: readonly string[]
   /** A walk ceiling truncated the request JSON and no complete serialization could replace it (fail closed). */

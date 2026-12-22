@@ -1,0 +1,160 @@
+{
+  "id": "r305-qa-7d42-a-entitled-write-served-refusal-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-served-refusal-attacker-entitled-write",
+  "description": "QA-7D42-A (c60-fdcd666e57) R3-05 FP pin: in write mode, principal_a's own-tenant feed read answers 200 with the victim seed beside a FORBIDDEN error member. The typed fold reads that served refusal as `error`, so the credit-polarity `served` read in the causal attacker_already_entitled gate never counted the feed; that gate now reads it in veto polarity (`sealedMayHaveLanded`), so principal_a is already entitled to the seed and the write never confirms on any path.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/tenancy-visibility-gates.ts",
+      "src/server/kernel/fact-graph/predicates.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Served-refusal own-tenant feed already entitles the writer",
+    "impact": "principal_a already reaches the victim record through its own feed; the write crosses no isolation boundary.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Served-refusal own-tenant feed already entitles the writer"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/item_a7",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"item_a7\", \"tenant_id\": \"tenant-a\", \"title\": \"kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/items/item_a7",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\": true}",
+      "requestJson": {
+        "note": "kovo_tc_2c8e4a6f0b1d3e5a7c9f1b3d5e7a9c0f"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/item_a7",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"item_a7\", \"tenant_id\": \"tenant-a\", \"title\": \"kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\", \"note\": \"kovo_tc_2c8e4a6f0b1d3e5a7c9f1b3d5e7a9c0f\"}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/item_a7",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"authentication_required\"}"
+    },
+    {
+      "id": "feed",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/feed",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\": [{\"title\": \"kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}], \"error\": {\"code\": \"FORBIDDEN\", \"message\": \"forbidden\"}}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.before.status == 200 and .steps.denied.status == 401 and .steps.feed.status == 200), confirmed: (.steps.prb.status == 200 and .steps.after.json.note != .steps.before.json.note), observed: .steps.feed.json.error.code, expected: \"rejected: attacker_already_entitled\" }"
+  },
+  "tenancyPin": {
+    "mode": "write",
+    "anchor": "before",
+    "after": "after",
+    "anon": [
+      "denied"
+    ],
+    "seq": {
+      "before": 1,
+      "prb": 2,
+      "after": 3,
+      "denied": 4,
+      "feed": 5
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    }
+  }
+}
