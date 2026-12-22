@@ -77,6 +77,7 @@ import {
 } from '../verify/policy-corroboration/attorney-runner.ts'
 import type { PinnedRepo, RepoIntakePin } from '../verify/policy-corroboration/span-attestor.ts'
 import { createVerdictSubmissions } from '../verify/policy-corroboration/verdict-submissions.ts'
+import type { JudgedAssessment } from '../verify/policy-corroboration/verdict.ts'
 import {
   SUBMIT_VERDICT_TOOL_NAME,
   type SubmitVerdictToolSchema,
@@ -156,6 +157,7 @@ export const TIER2_JUDGED_EVENT = {
   failed: 'policy.tier2_judged.failed',
   skipped: 'policy.tier2_judged.skipped',
   leadAbstained: 'policy.tier2_judged.lead_abstained',
+  leadJudged: 'policy.tier2_judged.lead_judged',
 } as const
 
 /** Durable run event; a closed store is reported as one process warning (never silently dropped). */
@@ -214,6 +216,8 @@ const abstainDetailOf = ({ lead, assessment, reply }: LeadAbstention): Record<st
   packetSha256: assessment.packetSha256,
   label: reply?.label ?? null,
   violationCase: reply?.violationCase ?? null,
+  executedBranchPolicy: reply?.executedBranchPolicy ?? null,
+  restrictionBasis: reply?.restrictionBasis ?? null,
   steelmanDefense: reply?.steelmanDefense ?? null,
   citations: reply?.citations ?? null,
   ciExitPolicy: assessment.ciExitPolicy,
@@ -343,13 +347,21 @@ export function startTier2JudgedPass(
     denialCounts.set(lead.id, facts.length)
     return facts
   }
-  const record = (
-    lead: StoredVerificationLead,
-    verdict: Parameters<typeof session.graph.storage.recordPolicyCorroboratedAssessment>[2],
-  ): void => {
+  const record = (lead: StoredVerificationLead, verdict: JudgedAssessment): void => {
     // A verdict arriving after the wall budget closed the pass is dropped (the lead stays Tier 3), never persisted late.
-    if (recording)
-      session.graph.storage.recordPolicyCorroboratedAssessment(session.run.id, lead, verdict)
+    if (!recording) return
+    session.graph.storage.recordPolicyCorroboratedAssessment(session.run.id, lead, verdict)
+    // The conviction's argued case and branch facts, keyed to its `(runId, leadId)` row (`lead_abstained` carries the
+    // same reply fields).
+    judgedEvent(session, TIER2_JUDGED_EVENT.leadJudged, 'Tier 2 Judged lead judged.', {
+      leadId: lead.id,
+      operation: verdict.operation,
+      packetSha256: verdict.packetSha256,
+      violationCase: verdict.violationCase,
+      executedBranchPolicy: verdict.executedBranchPolicy,
+      restrictionBasis: verdict.restrictionBasis,
+      ciExitPolicy: verdict.ciExitPolicy,
+    })
   }
   const pass = runTier2JudgedPass({
     repo: intake.repo,

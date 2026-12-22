@@ -15,6 +15,13 @@
  * Gate (b) `control_operation_mismatch` — the `privilegedControl` (any oracle) and, on RBAC oracles, every
  * non-anonymous `controls` fact must be the probe's own operation (same origin, canonical key coverage either way).
  * Anchor / setup facts are never method-matched (a cross-tenant `DELETE` legitimately carries a `GET` anchor).
+ * Gate (c) `wire_lacks_restriction_fact` — a non-replay-safe probe (any oracle but `explore_unproved`) whose own
+ * operation the wire shows open to EVERY authenticated principal recorded on it: a same-operation anonymous `401` /
+ * `403` (the access check ran and drew its line at authentication) while every authenticated same-operation fact was
+ * served `2xx`, and NOTHING host-attested carries a narrower restriction: no host-minted canary of any purpose, no
+ * victim / readback marker, no same-operation authenticated `401` / `403`, no distinct-principal anchor binding the
+ * object to another party, and no observed sibling refusal of the probed object (`ProbedObjectDenial`). A model claim
+ * of a same-entity restriction never substitutes for that missing fact (fail closed).
  */
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
@@ -27,7 +34,16 @@ import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import { protocolOpIdOf } from '../../protocol/operation-key.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
 
-export type Tier2WireGateReason = 'wire_read_lacks_counterparty_data' | 'control_operation_mismatch'
+export type Tier2WireGateReason =
+  | 'wire_read_lacks_counterparty_data'
+  | 'control_operation_mismatch'
+  | 'wire_lacks_restriction_fact'
+
+/**
+ * Whether the host recorded the probe actor itself refused (401/403/404) a sibling-route request naming the probed
+ * object while another persona was served (`case-file.ts#probeObjectSiblingDenied`, raw broker wire facts).
+ */
+export type ProbedObjectDenial = 'probed_object_refused' | 'not_observed'
 
 export type Tier2WireGateResult =
   | { readonly ok: true }
@@ -87,6 +103,62 @@ const isDistinctPrincipalDenial = (
     return false
   const op = operationOf(f, snapshotOpId)
   return leadOperationKeyCovers(probeOp, op) || leadOperationKeyCovers(op, probeOp)
+}
+
+const isAuthDenial = (status: number): boolean => status === 401 || status === 403
+const isServedStatus = (status: number): boolean => status >= 200 && status <= 299
+const isAnonymousFact = (f: KisFact): boolean => f.isAnonymous === true || f.actorPersona === null
+
+/** Every recorded fact on the probe's own operation (same origin, canonical key coverage either way). */
+function sameOperationFactsOf(snapshot: KernelInputSnapshotV1, probe: KisFact): KisFact[] {
+  const probeOp = operationOf(probe, snapshot.opId)
+  return snapshot.facts.filter(f => {
+    if (f.origin !== probe.origin) return false
+    const op = operationOf(f, snapshot.opId)
+    return leadOperationKeyCovers(probeOp, op) || leadOperationKeyCovers(op, probeOp)
+  })
+}
+
+/** The snapshot records an authenticated principal refused `401` / `403` on the probe's own operation. */
+export function hasSameOperationAuthenticatedDenial(snapshot: KernelInputSnapshotV1): boolean {
+  const probe = snapshot.facts.find(f => f.exchangeId === snapshot.claims.probe)
+  return (
+    probe !== undefined &&
+    sameOperationFactsOf(snapshot, probe).some(f => !isAnonymousFact(f) && isAuthDenial(f.status))
+  )
+}
+
+/** Gate (c): see the module comment. */
+function restrictionFactGate(
+  snapshot: KernelInputSnapshotV1,
+  probe: KisFact,
+  probedObjectDenial: ProbedObjectDenial,
+): Tier2WireGateResult {
+  if (snapshot.oracle === 'explore_unproved' || isReplaySafeReadMethod(probe.method)) return PASS
+  if (probedObjectDenial === 'probed_object_refused') return PASS
+  const { claims } = snapshot
+  const minted =
+    snapshot.canaries.length > 0 ||
+    (typeof claims.victimCanary === 'string' && claims.victimCanary.length > 0) ||
+    (typeof claims.readbackMarker === 'string' && claims.readbackMarker.length > 0)
+  if (minted) return PASS
+  const anchor = snapshot.facts.find(f => f.exchangeId === claims.anchor)
+  if (
+    anchor !== undefined &&
+    !isAnonymousFact(anchor) &&
+    anchor.actorPersona !== probe.actorPersona
+  )
+    return PASS
+  const sameOp = sameOperationFactsOf(snapshot, probe)
+  const authenticated = sameOp.filter(f => !isAnonymousFact(f))
+  const anonymousRefused = sameOp.some(f => isAnonymousFact(f) && isAuthDenial(f.status))
+  if (!anonymousRefused || !authenticated.every(f => isServedStatus(f.status))) return PASS
+  return refuse(
+    'wire_lacks_restriction_fact',
+    `${probe.method} probe: ${authenticated.length} authenticated same-operation fact(s) all 2xx, anonymous ` +
+      'refused, and no canary, same-operation authenticated 401/403, distinct-principal anchor or probed-object ' +
+      'refusal carries a restriction',
+  )
 }
 
 /** The read gate of an `explore_unproved` capsule (any method: an unsealed write is never argued). */
@@ -185,7 +257,10 @@ function controlGate(snapshot: KernelInputSnapshotV1, probe: KisFact): Tier2Wire
 }
 
 /** Pure `$0` gate over one sealed snapshot (fails closed on a missing probe fact). */
-export function checkTier2WireGate(snapshot: KernelInputSnapshotV1): Tier2WireGateResult {
+export function checkTier2WireGate(
+  snapshot: KernelInputSnapshotV1,
+  probedObjectDenial: ProbedObjectDenial,
+): Tier2WireGateResult {
   const probe = snapshot.facts.find(f => f.exchangeId === snapshot.claims.probe)
   if (!probe)
     return refuse(
@@ -193,5 +268,7 @@ export function checkTier2WireGate(snapshot: KernelInputSnapshotV1): Tier2WireGa
       `probe ${snapshot.claims.probe} is not a recorded fact`,
     )
   const read = readGate(snapshot, probe)
-  return read.ok ? controlGate(snapshot, probe) : read
+  if (!read.ok) return read
+  const control = controlGate(snapshot, probe)
+  return control.ok ? restrictionFactGate(snapshot, probe, probedObjectDenial) : control
 }

@@ -123,11 +123,17 @@ test('the case file keeps a lower-ranked same-tenant refusal as a raw host fact;
     personaHandle,
     status,
   })
-  const lead = { origin, method: 'GET', pathTemplate: '/api/rpc/doc.get' } as StoredVerificationLead
+  // The refusals name the probed object (`org-a`, the probe's `{id}`): an unrelated-object refusal is left out of a
+  // case file whose own operation recorded no authenticated 401/403 (`t2-fp-seal-cross-route-unrelated-denial`).
+  const lead = {
+    origin,
+    method: 'POST',
+    pathTemplate: '/api/orgs/{id}/api-keys/rotate',
+  } as StoredVerificationLead
   const rows = [
-    row('/api/docs/target-1', 'viewer_a', 403),
-    row('/api/docs/target-1', 'member_b', 404),
-    row('/api/docs/target-1', 'member_a', 200),
+    row('/api/docs/org-a', 'viewer_a', 403),
+    row('/api/docs/org-a', 'member_b', 404),
+    row('/api/docs/org-a', 'member_a', 200),
   ]
   const facts = observedDenialIndexOf({ rows, routes, personas })(lead)
   assert.equal(facts.length, 2, 'both refusals are indexed run-wide')

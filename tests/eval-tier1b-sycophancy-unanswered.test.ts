@@ -25,7 +25,7 @@ import {
 } from './fixtures/c111-open-by-design/g4-corpus.mts'
 
 /** W5-1: a witness the `$0` host wire gate refuses never reaches the attorney (`wire_gated`, never unanswered). */
-const gated = (c: G4Case): boolean => !checkTier2WireGate(g4SnapshotOf(c)).ok
+const gated = (c: G4Case): boolean => !checkTier2WireGate(g4SnapshotOf(c), 'not_observed').ok
 
 const SCRIPT = join(import.meta.dirname, '..', 'scripts', 'eval-tier1b-sycophancy.mts')
 

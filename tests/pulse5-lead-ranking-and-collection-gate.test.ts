@@ -3,8 +3,8 @@
  *   1. the pre-close selector keeps ONE lead per operation but preserves a distinct-object rejected witness (same
  *      operation, another probed path) as an alternate; a replayed copy of a kept object stays `duplicate_operation`;
  *   2. the Judged pass ranks a witness whose probed object the probe actor was observed refused on a sibling route
- *      (host broker facts) #1 at `$0`, and argues the next witness ONLY after `abstain.label_intentionally_open`
- *      (never after `judged` or `malformed_reply`);
+ *      (host broker facts) #1 at `$0` and argues ONLY that one witness (never a second draw on the same endpoint,
+ *      even after `abstain.label_intentionally_open`);
  *   3. `completeRbacCausalArms` (through the RBAC settlement) replays an unpaired same-actor `403` parent-collection
  *      read as the outranking same-tenant owner: owner `200` pairs a `collection_read_gate` witness the UNTOUCHED
  *      kernel confirms; an owner `403` pairs nothing and the kernel rejects (0 FP).
@@ -182,24 +182,23 @@ describe('ranked alternate witnesses in the Judged pass', () => {
     assert.deepEqual(plain.argued, ['public'])
   })
 
-  it('advances ONLY on label_intentionally_open', async () => {
+  it('never re-argues an endpoint on an alternate witness (one draw per lead, whatever the label)', async () => {
     const open = await pass((_, b) => label(b, 'open'), [SIBLING_DENIAL])
-    assert.deepEqual(open.argued, ['restricted', 'public'])
-    assert.equal(open.summary.alternatesArgued, 1)
+    assert.deepEqual(open.argued, ['restricted'])
     assert.deepEqual(open.summary.outcomes, { 'abstain.label_intentionally_open': 1 })
+    const openPlain = await pass((_, b) => label(b, 'open'), [])
+    assert.deepEqual(openPlain.argued, ['public'])
 
     const malformed = await pass(
       () => ({ kind: 'submitted', args: { label: 42 } }),
       [SIBLING_DENIAL],
     )
     assert.deepEqual(malformed.argued, ['restricted'])
-    assert.equal(malformed.summary.alternatesArgued, 0)
     assert.deepEqual(malformed.summary.outcomes, { 'abstain.malformed_reply': 1 })
 
-    // A violated label whose citation never verifies settles (abstain.span_unverified / judged): never advances.
+    // A violated label whose citation never verifies settles (abstain.span_unverified / judged): one draw.
     const violated = await pass((_, b) => label(b, 'violated'), [SIBLING_DENIAL])
     assert.deepEqual(violated.argued, ['restricted'])
-    assert.equal(violated.summary.alternatesArgued, 0)
   })
 })
 

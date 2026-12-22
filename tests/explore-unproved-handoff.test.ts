@@ -69,7 +69,7 @@ const capsule = (
 
 describe('wire gate: explore_unproved reads', () => {
   test('admits a decodable 2xx read with a same-operation distinct-principal 403', () => {
-    assert.deepEqual(checkTier2WireGate(capsule([PROBE, DENIED], ['x-deny'])), { ok: true })
+    assert.deepEqual(checkTier2WireGate(capsule([PROBE, DENIED], ['x-deny']), 'not_observed'), { ok: true })
   })
 
   const refusals: Array<[string, KernelInputSnapshotV1]> = [
@@ -116,7 +116,7 @@ describe('wire gate: explore_unproved reads', () => {
   ]
   for (const [name, snapshot] of refusals)
     test(`fails closed: ${name}`, () => {
-      const gate = checkTier2WireGate(snapshot)
+      const gate = checkTier2WireGate(snapshot, 'not_observed')
       assert.equal(gate.ok, false)
       assert.equal(!gate.ok && gate.reason, 'wire_read_lacks_counterparty_data')
     })

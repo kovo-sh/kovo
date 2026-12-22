@@ -359,6 +359,7 @@ export function decodeSubmitVerdict(raw: unknown, offered: LabelPermutation): Su
       violationCase,
       steelmanDefense,
       executedBranchPolicy: policy,
+      restrictionBasis: basis,
       label: chosen,
       citations: parsed,
     },
