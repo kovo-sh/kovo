@@ -4,6 +4,11 @@
  * script strings: every route segment, header, and field is a closed `neutral-tokens.ts` token, every binding is
  * declared before use with a checked kind, and every ill-formed plan fails closed with a thrown error (never a
  * silently dropped step). Output is a deterministic function of `(plan, wire)`: same input, byte-identical script.
+ *
+ * The emitted script speaks the universal SDK only (DJBLH W0-E): every request is `kovo.user(id).fetch(url, init)`,
+ * and the plan's arm-tagged requests settle through ONE `kovo.prove({ setup?, control?, before?, probe, after? })`
+ * call: arms sent before the probe are recorded responses, the probe (and an `after` readback sent right after it)
+ * are thunks the host runs in its own order (`setup < control < before < probe < after`).
  */
 import type { ProofScriptInput } from '../../../src/server/core/ports/kovo-scan-runtime.ts'
 import type { ProveOobCarrier } from '../../../src/server/verify/coding-prove/prove-host-ports.ts'
@@ -22,7 +27,7 @@ import {
 export type BindingName = string & { readonly __brand: 'ProofPlanBindingName' }
 
 const IDENTIFIER = /^[a-z][A-Za-z0-9]*$/
-const RESERVED = new Set(['kovo', 'p', 'await', 'const', 'let', 'var', 'new', 'this', 'return'])
+const RESERVED = new Set(['kovo', 'await', 'const', 'let', 'var', 'new', 'this', 'return'])
 
 export function bindingName(name: string): BindingName {
   if (!IDENTIFIER.test(name) || RESERVED.has(name))
@@ -67,8 +72,6 @@ export type Expr =
   | { readonly kind: 'adopt'; readonly of: BindingName; readonly source: AdoptSource }
   | { readonly kind: 'origin' }
   | { readonly kind: 'concat'; readonly parts: readonly Expr[] }
-  /** The fresh-state value inside a `burst` request (the race's per-twin `mutationCanary`). */
-  | { readonly kind: 'param' }
 
 export type FieldPair = readonly [NeutralField, Expr]
 
@@ -93,22 +96,11 @@ export type ProofBody =
 
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
 
-/** Closed settlement role tags the TP plans use (`null` = untagged exchange). */
-export type ExchangeRole =
-  | 'victimSetup'
-  | 'probe'
-  | 'control'
-  | 'variant'
-  | 'baseline'
-  | 'trueArm'
-  | 'falseArm'
-  | 'benignControl'
-  | 'beforeRead'
-  | 'afterRead'
-  | 'unauthControl'
-  | 'freshState'
-  | 'serial'
-  | 'parallel'
+/** The `kovo.prove` arm a request fills (`null` = an unmarked exchange). */
+export type ProveArmKey = 'setup' | 'control' | 'before' | 'probe' | 'after'
+
+/** Host order of the arms: a plan sends them in this order (`setup < control < before < probe < after`). */
+const ARM_ORDER: readonly ProveArmKey[] = ['setup', 'control', 'before', 'probe', 'after']
 
 export interface HttpRequest {
   readonly persona: NeutralPersona
@@ -116,7 +108,7 @@ export interface HttpRequest {
   readonly url: ProofUrl
   readonly body: ProofBody
   readonly headers: readonly (readonly [NeutralHeader, Expr])[]
-  readonly role: ExchangeRole | null
+  readonly arm: ProveArmKey | null
   /** `omit`: sent exactly as written (no host anti-forgery binding); `auto`: the host default. */
   readonly csrf: 'auto' | 'omit'
 }
@@ -130,26 +122,6 @@ export type ProofStep =
   | { readonly kind: 'defer'; readonly request: HttpRequest }
   /** Binds a scalar (an adopted id / token) so later steps and deferred closures reuse one value. */
   | { readonly kind: 'capture'; readonly bind: BindingName; readonly value: Expr }
-  | {
-      readonly kind: 'bind'
-      readonly params: readonly (readonly ['statePath' | 'effect', string])[]
-    }
-  | {
-      readonly kind: 'browser'
-      readonly bind: BindingName | null
-      readonly persona: NeutralPersona
-      readonly url: ProofUrl
-      readonly nonce: BindingName
-      readonly role: 'probe' | 'control'
-    }
-  /** Serial-twin race: fresh state, observe, `n` sends of `request` (serial twin, then one `kovo.sync` parallel twin). */
-  | {
-      readonly kind: 'burst'
-      readonly n: number
-      readonly fresh: HttpRequest
-      readonly observe: HttpRequest
-      readonly request: HttpRequest
-    }
 
 // ---- wire selection ---------------------------------------------------------------------------------------------------
 
@@ -174,14 +146,11 @@ export const DEFAULT_WIRE: Omit<WireSelection, 'oracle'> = {
 type BindingKind =
   | { readonly kind: 'handle' }
   | { readonly kind: 'structured'; readonly mint: StructuredMint }
-  | { readonly kind: 'nonce' }
   | { readonly kind: 'response' }
   | { readonly kind: 'scalar' }
 
 interface Scope {
   readonly bindings: ReadonlyMap<BindingName, BindingKind>
-  /** Inside a `burst` request: `{ kind: 'param' }` resolves to the arrow parameter. */
-  readonly inBurst: boolean
 }
 
 const str = (v: string): string => `'${JSON.stringify(v).slice(1, -1).replace(/'/g, "\\'")}'`
@@ -220,9 +189,6 @@ function compileExpr(e: Expr, scope: Scope): string {
     case 'concat':
       if (e.parts.length < 2) throw new Error('proof-plan: concat needs >= 2 parts')
       return `(${e.parts.map(p => compileExpr(p, scope)).join(' + ')})`
-    case 'param':
-      if (!scope.inBurst) throw new Error('proof-plan: param outside a burst request')
-      return 'p'
     default:
       return assertNever(e)
   }
@@ -280,10 +246,11 @@ function compilePath(url: ProofUrl, scope: Scope, inlineQuery: boolean): string 
   return pieces.join(' + ')
 }
 
-function compileRequestOptions(r: HttpRequest, wire: WireSelection, scope: Scope): string[] {
-  const inline = wire.queryCarrier === 'inline'
-  const opts = [`method: ${str(r.method)}`, `url: ${compilePath(r.url, scope, inline)}`]
-  if (!inline && r.url.query.length > 0) opts.push(`query: ${compileFields(r.url.query, scope)}`)
+/** The Fetch `init` of one request: `method` plus the host's brokered `query` / `json` / `form` / `csrf` options. */
+function compileInit(r: HttpRequest, wire: WireSelection, scope: Scope): string {
+  const opts = [`method: ${str(r.method)}`]
+  if (wire.queryCarrier === 'option' && r.url.query.length > 0)
+    opts.push(`query: ${compileFields(r.url.query, scope)}`)
   switch (r.body.kind) {
     case 'none':
       break
@@ -309,19 +276,13 @@ function compileRequestOptions(r: HttpRequest, wire: WireSelection, scope: Scope
     )
   }
   if (r.csrf === 'omit') opts.push("csrf: 'omit'")
-  return opts
+  return `{ ${opts.join(', ')} }`
 }
 
-const httpCall = (r: HttpRequest, wire: WireSelection, scope: Scope): string =>
-  `kovo.http(${str(r.persona)}, { ${compileRequestOptions(r, wire, scope).join(', ')} })`
-
-/** The awaited response of one request filling its slot: `probe` is a `kovo.diff` probe arm, any other a `kovo.bind`. */
-function slottedHttp(r: HttpRequest, wire: WireSelection, scope: Scope): string {
-  const call = httpCall(r, wire, scope)
-  if (r.role === null) return `await ${call}`
-  if (r.role === 'probe') return `(await kovo.diff({ probe: () => ${call} })).probe`
-  return `await ${call}.then(res => (kovo.bind({ ${r.role}: res }), res))`
-}
+/** `kovo.user(id).fetch(url, init)`: the request as its persona (an `inline` query rides the URL string). */
+const fetchCall = (r: HttpRequest, wire: WireSelection, scope: Scope): string =>
+  `kovo.user(${str(r.persona)}).fetch(${compilePath(r.url, scope, wire.queryCarrier === 'inline')}, ` +
+  `${compileInit(r, wire, scope)})`
 
 function declare(
   bindings: Map<BindingName, BindingKind>,
@@ -337,11 +298,10 @@ const mintKind = (m: MintSpec): BindingKind => {
     case 'booleanPair':
     case 'mathChallenge':
       return { kind: 'structured', mint: m.kind }
-    case 'browserExecNonce':
-      return { kind: 'nonce' }
     case 'victimCanary':
     case 'mutationCanary':
     case 'redirectCanary':
+    case 'browserExecNonce':
     case 'oobCanary':
       return { kind: 'handle' }
     default:
@@ -370,12 +330,13 @@ function compileMint(m: MintSpec): string {
   }
 }
 
+/** A step outside the `kovo.prove` arms: a mint, an unmarked request, a cleanup, or a captured scalar. */
 function compileStep(
   step: ProofStep,
   wire: WireSelection,
   bindings: Map<BindingName, BindingKind>,
 ): string {
-  const scope: Scope = { bindings, inBurst: false }
+  const scope: Scope = { bindings }
   switch (step.kind) {
     case 'mint': {
       const line = `const ${step.bind} = ${compileMint(step.mint)};`
@@ -383,64 +344,64 @@ function compileStep(
       return line
     }
     case 'http': {
-      const call = `${slottedHttp(step.request, wire, scope)};`
+      if (step.request.arm !== null)
+        throw new Error(`proof-plan: ${step.request.arm} arm outside its kovo.prove call`)
+      const call = `await ${fetchCall(step.request, wire, scope)};`
       if (step.bind === null) return call
       declare(bindings, step.bind, { kind: 'response' })
       return `const ${step.bind} = ${call}`
     }
     case 'defer':
-      return `afterEach(() => ${httpCall(step.request, wire, scope)});`
+      if (step.request.arm !== null)
+        throw new Error(`proof-plan: deferred cleanup marked as the ${step.request.arm} arm`)
+      return `afterEach(() => ${fetchCall(step.request, wire, scope)});`
     case 'capture': {
       const line = `const ${step.bind} = ${compileExpr(step.value, scope)};`
       declare(bindings, step.bind, { kind: 'scalar' })
       return line
-    }
-    case 'bind': {
-      if (step.params.length === 0) throw new Error('proof-plan: empty bind')
-      const params = step.params.map(([k, v]) => `${k}: ${str(v)}`)
-      if (new Set(step.params.map(([k]) => k)).size !== params.length)
-        throw new Error('proof-plan: duplicate bind param')
-      return `kovo.bind({ params: { ${params.join(', ')} } });`
-    }
-    case 'browser': {
-      if (lookup(scope, step.nonce).kind !== 'nonce')
-        throw new Error(`proof-plan: ${step.nonce} is not a browserExecNonce mint`)
-      const call =
-        `await kovo.browser.visit(${str(step.persona)}, ${compilePath(step.url, scope, true)}, ` +
-        `{ attestationNonce: ${step.nonce}, role: ${str(step.role)} });`
-      if (step.bind === null) return call
-      declare(bindings, step.bind, { kind: 'response' })
-      return `const ${step.bind} = ${call}`
-    }
-    case 'burst': {
-      if (!Number.isInteger(step.n) || step.n < 2)
-        throw new Error(`proof-plan: burst n=${step.n} < 2`)
-      const inner: Scope = { bindings, inBurst: true }
-      const at = (r: HttpRequest) => httpCall({ ...r, role: null }, wire, inner)
-      const bind = (slot: ExchangeRole, r: HttpRequest) => `kovo.bind({ ${slot}: await ${at(r)} });`
-      // Serial twin first: a released barrier arm is never replayed serially afterwards.
-      const twin = (cadence: 'serial' | 'parallel') => [
-        '{',
-        "  const p = kovo.mint('mutationCanary');",
-        `  ${bind('freshState', step.fresh)}`,
-        `  ${bind('beforeRead', step.observe)}`,
-        cadence === 'serial'
-          ? `  for (let i = 0; i < ${step.n}; i++) kovo.bind({ serial: [await ${at(step.request)}] });`
-          : `  kovo.bind({ parallel: await kovo.sync(Array.from({ length: ${step.n} }, () => () => ${at(step.request)})) });`,
-        `  ${bind('afterRead', step.observe)}`,
-        '}',
-      ]
-      return [...twin('serial'), ...twin('parallel')].join('\n')
     }
     default:
       return assertNever(step)
   }
 }
 
+type HttpStep = Extract<ProofStep, { readonly kind: 'http' }>
+type MarkedStep = HttpStep & { readonly request: { readonly arm: ProveArmKey } }
+
+const markedArm = (step: ProofStep | undefined): ProveArmKey | null =>
+  step?.kind === 'http' ? step.request.arm : null
+
+/**
+ * The plan's ONE `kovo.prove` call at its probe step. Arms sent before the probe (`setup` / `control` / `before`) were
+ * already recorded (`recorded`: arm -> response binding); the probe and the `after` readback that directly follows it
+ * are thunks the host runs. Bound probe / after responses are destructured off the call's result.
+ */
+function compileProve(
+  probe: HttpStep,
+  after: HttpStep | null,
+  recorded: ReadonlyMap<ProveArmKey, string>,
+  wire: WireSelection,
+  bindings: Map<BindingName, BindingKind>,
+): string {
+  const scope: Scope = { bindings }
+  const arms = [...recorded].map(([arm, name]) => `${arm}: ${name}`)
+  arms.push(`probe: () => ${fetchCall(probe.request, wire, scope)}`)
+  if (after !== null) arms.push(`after: () => ${fetchCall(after.request, wire, scope)}`)
+  const call = `await kovo.prove({ ${arms.join(', ')} });`
+  const bound = [
+    ...(probe.bind === null ? [] : [`probe: ${probe.bind}`]),
+    ...(after === null || after.bind === null ? [] : [`after: ${after.bind}`]),
+  ]
+  for (const step of after === null ? [probe] : [probe, after])
+    if (step.bind !== null) declare(bindings, step.bind, { kind: 'response' })
+  return bound.length === 0 ? call : `const { ${bound.join(', ')} } = ${call}`
+}
+
 /**
  * Compile a plan to the prove host's input. Pure and deterministic; throws on any ill-formed plan (unbound or
- * re-bound names, kind-mismatched references, bodies on GET/DELETE, a burst below
- * two sends, an empty plan) so a broken scenario never reaches the kernel as a silently different proof.
+ * re-bound names, kind-mismatched references, bodies on GET/DELETE, an arm marked twice or out of host order, an
+ * `after` arm not sent right after the probe, no probe, an empty plan) so a broken scenario never reaches the kernel
+ * as a silently different proof.
  */
 export function compileProofScript(
   plan: readonly ProofStep[],
@@ -450,7 +411,37 @@ export function compileProofScript(
   if (wire.oracle === '') throw new Error('proof-plan: empty oracle')
   const resolved: WireSelection = { ...DEFAULT_WIRE, ...wire }
   const bindings = new Map<BindingName, BindingKind>()
-  const lines = plan.map(step => compileStep(step, resolved, bindings))
+  const recorded = new Map<ProveArmKey, string>()
+  const lines: string[] = []
+  let lastArm = -1
+  let proved = false
+  for (let i = 0; i < plan.length; i++) {
+    const step = plan[i]!
+    const arm = markedArm(step)
+    if (arm === null) {
+      lines.push(compileStep(step, resolved, bindings))
+      continue
+    }
+    const marked = step as MarkedStep
+    const at = ARM_ORDER.indexOf(arm)
+    if (proved || at <= lastArm)
+      throw new Error(`proof-plan: ${arm} arm marked twice or out of host order`)
+    lastArm = at
+    if (arm === 'after') throw new Error('proof-plan: after arm not sent right after the probe')
+    if (arm !== 'probe') {
+      const name = marked.bind ?? `_${arm}`
+      lines.push(`const ${name} = await ${fetchCall(marked.request, resolved, { bindings })};`)
+      if (marked.bind !== null) declare(bindings, marked.bind, { kind: 'response' })
+      recorded.set(arm, name)
+      continue
+    }
+    const next = plan[i + 1]
+    const after = markedArm(next) === 'after' ? (next as MarkedStep) : null
+    if (after !== null) i++
+    lines.push(compileProve(marked, after, recorded, resolved, bindings))
+    proved = true
+  }
+  if (!proved) throw new Error('proof-plan: no probe arm (kovo.prove needs one)')
   return {
     oracle: resolved.oracle,
     script: `${lines.join('\n')}\n`,

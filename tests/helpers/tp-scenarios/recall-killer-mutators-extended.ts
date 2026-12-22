@@ -9,7 +9,7 @@
  *
  * Contract (same as the base library): the access decision always comes from the inner app — a vuln twin keeps its flaw
  * and a clean twin keeps its denial — and a plan transform only re-addresses the re-dressed app (moved id pointers,
- * route prefixes, a CSRF bootstrap). No mutator adds a role tag, canary, or verdict hint. Every mutator is composable:
+ * route prefixes, a CSRF bootstrap). No mutator adds a `kovo.prove` arm, canary, or verdict hint. Every mutator is composable:
  * response reshapers only touch the shapes they declare, and plan transforms rewrite pointers / prefixes relative to
  * whatever the inner mutators already produced.
  */
@@ -99,15 +99,13 @@ function cookiesOf(req: QuirkRequest): Map<string, string> {
   return out
 }
 
-/** Map every request step (http / defer / burst legs) of a plan. */
+/** Map every request step (http / defer) of a plan. */
 function mapRequests(steps: readonly ProofStep[], f: (r: HttpRequest) => HttpRequest): ProofStep[] {
   return steps.map((s): ProofStep => {
     switch (s.kind) {
       case 'http':
       case 'defer':
         return { ...s, request: f(s.request) }
-      case 'burst':
-        return { ...s, fresh: f(s.fresh), observe: f(s.observe), request: f(s.request) }
       default:
         return s
     }
@@ -427,7 +425,7 @@ const doubleSubmitXsrfHeader: Mutator = {
             url: { route: XSRF_ROUTE, query: [] },
             body: { kind: 'none' },
             headers: [],
-            role: null,
+            arm: null,
             csrf: 'omit',
           },
         })
