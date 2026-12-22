@@ -242,7 +242,8 @@ function requestBodyOf(p: FactEvidenceProjection, x: CustodyArm): string | null 
  *  - structurally: no query, no URL userinfo, only well-formed transport request headers, and no consumed capability;
  *  - by value: on its path, every header value and its whole request body, no capability any exchange emitted, no
  *    credential header or `Set-Cookie` value of a credentialed exchange, and (path and body) no id-grade token a
- *    credentialed exchange not after the probe was served (an unattested share / upload token handed in a body).
+ *    credentialed exchange not after the probe was served in its body or any response header value (an unattested
+ *    share / upload token, a resumable-upload session URI in `Location`).
  */
 function probeCarriesNothingHanded(
   p: FactEvidenceProjection,
@@ -272,7 +273,8 @@ function probeCarriesNothingHanded(
     if (p.view.order(x.ref, probe.ref) === 'after') continue
     const text = bodyOf(p, x)
     if (text === null) return false
-    served.push(text)
+    // R3-05 review: a resumable-upload mint serves its session URI in a header (`Location`) over an empty body.
+    served.push(text, ...Object.values(x.fact.responseHeaders))
   }
   if (secrets.some(v => sent.some(s => carriesToken(s, v)))) return false
   const ids = [f.pathAndQuery, body].flatMap(idRuns).filter(isValidBaselineObjectId)

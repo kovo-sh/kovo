@@ -472,6 +472,24 @@ describe('KU-3 db_row_insert: credential-free binary upload persistence witness'
       'an attested owner capability in the upload body',
       presenting({ requestBody: `PK\u0003\u0004${CAPABILITY}` }),
     ],
+    [
+      // R3-05 review: a resumable-upload mint serves its session URI in a `Location` header over an empty body.
+      'an unattested owner-served token from a response header in the upload body',
+      [
+        owner({
+          exchangeId: 'mintUploadLink',
+          at: 20,
+          method: 'POST',
+          pathAndQuery: '/api/v1/media/upload-links',
+          requestHeaders: JSON_CT,
+          requestBody: '{}',
+          status: 201,
+          responseHeaders: { location: `/api/v1/media/upload-links/${CAPABILITY}` },
+          responseBody: '',
+        }),
+        ...patch('probe', { requestBody: `PK\u0003\u0004${CAPABILITY}` }),
+      ],
+    ],
   ] as const) {
     it(`capability_gated_upload: ${label} is no anonymous create`, () => {
       const e = settle(rows)
