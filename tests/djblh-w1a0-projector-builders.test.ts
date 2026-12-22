@@ -39,10 +39,13 @@ const ex = (exchangeId: string, actorPersona: string | null = 'alice'): Ex => ({
 })
 const fact = (id: string, ...arms: (string | [string, number])[]): ProveFact<Ex> => ({
   exchange: ex(id),
-  arms: arms.map(a => (typeof a === 'string' ? { key: a, ordinal: 0 } : { key: a[0], ordinal: a[1] })),
+  arms: arms.map(a =>
+    typeof a === 'string' ? { key: a, ordinal: 0 } : { key: a[0], ordinal: a[1] },
+  ),
 })
 const base = { anonControls: { kind: 'explicit' } as const, meta: META, kernel: KERNEL }
-const refusal = (out: ProjectionOutcome): unknown => (out.kind === 'refused' ? out.refusal : out.kind)
+const refusal = (out: ProjectionOutcome): unknown =>
+  out.kind === 'refused' ? out.refusal : out.kind
 const direct = (out: ProjectionOutcome): unknown => {
   assert.equal(out.kind, 'projected', JSON.stringify(out))
   assert.ok(out.kind === 'projected' && out.result.kind === 'direct')
@@ -232,7 +235,8 @@ describe('defineGraphProjector', () => {
     inputs: { graph: 'required', claim: 'optional' },
     pointers: { witnessId: { kind: 'one', required: true } },
     sdkAliases: { probe: 'witnessId' },
-    settle: input => (input.claim === 'kis' ? { kind: 'kis', snapshot } : { kind: 'direct', verdict: input }),
+    settle: input =>
+      input.claim === 'kis' ? { kind: 'kis', snapshot } : { kind: 'direct', verdict: input },
   })
 
   test('settles host custody plus the witness pointer, as a direct verdict or a KIS', () => {
@@ -248,7 +252,11 @@ describe('defineGraphProjector', () => {
   })
 
   test('a direct verdict carries the family the builder stamped', () => {
-    const out = graph.project({ ...base, custody: { graph: { nodes: 1 }, claim: null }, facts: [fact('w', 'witnessId')] })
+    const out = graph.project({
+      ...base,
+      custody: { graph: { nodes: 1 }, claim: null },
+      facts: [fact('w', 'witnessId')],
+    })
     assert.ok(out.kind === 'projected' && out.result.kind === 'direct')
     assert.equal(out.result.family, 'fixture_graph')
   })

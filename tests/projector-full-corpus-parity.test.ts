@@ -586,7 +586,9 @@ describe('control synthesizer and minimal SDK surface', () => {
     const r = gen(['--check'])
     assert.equal(r.status, 0, r.stderr)
     assert.ok(
-      r.stdout.includes('projectors: field_scope_rls, intra_tenant_rbac, self_role_grant, tenancy_canary'),
+      r.stdout.includes(
+        'projectors: field_scope_rls, intra_tenant_rbac, self_role_grant, tenancy_canary',
+      ),
       r.stdout,
     )
   })

@@ -60,7 +60,10 @@ export interface ProjectionMeta {
 }
 
 /** One projection request: host facts in host order, the sealed non-exchange kernel inputs, and the host's kernel. */
-export interface UniversalProjectionInput<E extends ExchangeRef = ProjectableExchange, C = unknown> {
+export interface UniversalProjectionInput<
+  E extends ExchangeRef = ProjectableExchange,
+  C = unknown,
+> {
   readonly facts: readonly ProveFact<E>[]
   /** The kernel input's non-exchange fields (mint ledger, premise, fact graph, claim, ...), sealed by the host. */
   readonly custody: C
@@ -128,7 +131,9 @@ type Refused = { readonly kind: 'refused'; readonly refusal: ProjectionRefusal }
 export function tagFacts<E extends ExchangeRef>(
   facts: readonly ProveFact<E>[],
   isIntentKey: (key: string) => boolean,
-): { readonly kind: 'tagged'; readonly byKey: ReadonlyMap<string, readonly ProveFact<E>[]> } | Refused {
+):
+  | { readonly kind: 'tagged'; readonly byKey: ReadonlyMap<string, readonly ProveFact<E>[]> }
+  | Refused {
   const byKey = new Map<string, { fact: ProveFact<E>; ordinal: number }[]>()
   for (const fact of facts)
     for (const { key, ordinal } of fact.arms) {
@@ -170,13 +175,14 @@ export function pickSingle<E extends ExchangeRef>(
 }
 
 /** The presence rule of kernel input field `I[K]`, read off its declaration (`?:`, `| null`, or required). */
-export type PresenceOf<I, K extends keyof I> = {} extends Pick<I, K>
-  ? 'optional'
-  : null extends I[K]
-    ? 'nullable'
-    : undefined extends I[K]
+export type PresenceOf<I, K extends keyof I> =
+  {} extends Pick<I, K>
+    ? 'optional'
+    : null extends I[K]
       ? 'nullable'
-      : 'required'
+      : undefined extends I[K]
+        ? 'nullable'
+        : 'required'
 
 /** A single slot's presence as table data: `required: true`, `required: false`, or `required: false, absent: 'null'`. */
 export type PresenceRule<P extends SinglePresence> = P extends 'required'
@@ -217,7 +223,9 @@ export type SlotTable<I, E> = {
     : OneSlot<PresenceOf<I, K>>
 }
 
-type SlotRule = ({ readonly kind: 'one'; readonly transcript: TranscriptRule } & AnyPresenceRule) | ManySlot
+type SlotRule =
+  | ({ readonly kind: 'one'; readonly transcript: TranscriptRule } & AnyPresenceRule)
+  | ManySlot
 
 /** The custody half of kernel input `I`: every non-exchange field. */
 export type CustodyOf<I, E> = Omit<I, IntentKeysOf<I, E>>

@@ -138,7 +138,9 @@ export function defineIdSlotProjector<
 >(spec: IdSlotProjectorSpec<F, I, E, K, T>): UniversalProjectorModule<F, E, Omit<I, K | T>> {
   const rules = new Map<string, IdRule>(Object.entries(spec.ids) as [string, IdRule][])
   if (rules.has(spec.transcript))
-    throw new Error(`${spec.family}.projector: transcript field ${spec.transcript} is also an id slot`)
+    throw new Error(
+      `${spec.family}.projector: transcript field ${spec.transcript} is also an id slot`,
+    )
   return Object.freeze({
     family: spec.family,
     intentKeys: Object.freeze([...rules.keys()]),
