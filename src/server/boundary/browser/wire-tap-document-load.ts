@@ -35,13 +35,15 @@ export interface DeclaredDocumentRequest {
 
 /**
  * The tapped navigation's method and RAW request target (origin + `pathname` + `search`), host facts read from the
- * request the WireTap itself brokered. The walk joins on this target, never on the exchange's projected
- * `pathAndQuery`, which the broker already redacted (`?token=…` → `?token=[redacted]`).
+ * request the WireTap itself brokered, plus the RAW 3xx target the WireTap handed Chromium to follow (`null` = none).
+ * The walk joins raw-to-raw on every hop, never on the exchange's projected `pathAndQuery` / `respHeaders.location`,
+ * which the broker already redacted (`?token=…` → `?token=[redacted]`).
  */
 interface BoundNavigation {
   readonly method: string
   readonly origin: string
   readonly pathAndQuery: string
+  readonly redirect: URL | null
 }
 
 const topLevelNavigations = new WeakMap<BrokerExchangeResult, BoundNavigation>()
@@ -97,13 +99,15 @@ export function isTopLevelDocumentExchange(exchange: BrokerExchangeResult): bool
 }
 
 /**
- * Bind a top-level document navigation's method and raw request `target` to the exchange that served it (no-op for any
- * other request).
+ * Bind a top-level document navigation's method, raw request `target` and the raw `redirect` target Chromium was
+ * fulfilled with (`null` when the response is not a followed document 3xx) to the exchange that served it (no-op for
+ * any other request).
  */
 export function bindDocumentNavigation(
   exchange: BrokerExchangeResult,
   nav: TappedNavigation,
   target: URL,
+  redirect: URL | null,
 ): void {
   switch (nav.kind) {
     case 'top_level_document':
@@ -111,6 +115,7 @@ export function bindDocumentNavigation(
         method: nav.method,
         origin: target.origin,
         pathAndQuery: `${target.pathname}${target.search}`,
+        redirect,
       })
       return
     case 'not_top_level_document':
@@ -135,13 +140,6 @@ export function documentHopOf(
   exchangeId: string | null | undefined,
 ): RuntimeBrowserDocumentHop {
   return exchangeId ? { url, status, exchangeId } : { url, status }
-}
-
-/** A brokered document hop's `Location` target (resolved like the WireTap's 3xx passthrough), else `null`. */
-function locationOf(hop: BrokerExchangeResult, hopUrl: URL): URL | null {
-  const raw = Object.entries(hop.respHeaders).find(([k]) => k.toLowerCase() === 'location')?.[1]
-  if (!raw || !URL.canParse(raw, hopUrl)) return null
-  return new URL(raw, hopUrl)
 }
 
 /** The method Chromium sends on the hop following a `status` redirect of a `method` hop. */
@@ -180,12 +178,13 @@ export function documentLoadOf(
         bound.pathAndQuery === pathAndQuery
       )
     })
-    if (!hop) break
+    const bound = hop === undefined ? undefined : topLevelNavigations.get(hop)
+    if (!hop || !bound) break
     used.add(hop)
     const url = scrub(`${hop.origin}${hop.pathAndQuery}`)
     hops.push(documentHopOf(url, hop.status, recordedExchangeIds.get(hop)))
-    const redirect = hop.status >= 300 && hop.status < 400
-    target = redirect ? locationOf(hop, target) : null
+    // The next hop is the RAW target Chromium was handed (never the redacted `respHeaders.location`).
+    target = hop.status >= 300 && hop.status < 400 ? bound.redirect : null
     method = redirectedMethod(expected, hop.status)
   }
   const first = hops[0]

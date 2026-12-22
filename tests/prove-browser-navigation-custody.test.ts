@@ -107,6 +107,7 @@ const documentExchange = (
     e,
     { kind: 'top_level_document', method: 'GET' },
     new URL(pathAndQuery, origin),
+    location === null ? null : new URL(location, new URL(pathAndQuery, origin)),
   )
   return e
 }
