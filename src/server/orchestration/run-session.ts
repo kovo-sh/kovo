@@ -351,6 +351,7 @@ export function openRunSession(
   })
   // P24-BS1b: run-created disposable objects; every pre-session world ID (seeds, samples, Phase-0 wire) is baseline.
   const disposableObjects = openRunDisposableObjects({
+    environment: storage.project(run.projectId).environment,
     approvedOrigins,
     personas,
     resourceSamples: storage.listResourceSamples(run.id),

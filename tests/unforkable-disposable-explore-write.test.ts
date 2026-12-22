@@ -298,7 +298,15 @@ describe('P24-BS1b: run session seeds + live egress feed + production v9 grant (
       signal: new AbortController().signal,
       permitted: () => true,
     } as unknown as LiveRunGraph
-    const grant = buildV9Grant(host, run, 'asg-lab', new Map(), [], 'prove_or_fork', disposableObjects)
+    const grant = buildV9Grant(
+      host,
+      run,
+      'asg-lab',
+      new Map(),
+      [],
+      'prove_or_fork',
+      disposableObjects,
+    )
     return { approve: grant.isStateChangeApproved!, events }
   }
   const explore = (body: string | null = null): StateChangeApprovalContext => ({
@@ -329,9 +337,20 @@ describe('P24-BS1b: run session seeds + live egress feed + production v9 grant (
       if (prior === undefined) delete process.env.KOVO_ALLOW_LOCAL_LAB
       else process.env.KOVO_ALLOW_LOCAL_LAB = prior
     })
+    const seeds = { approvedOrigins: [LAB], resourceSamples: [], phase0Frames: [], personas: new Map() }
+    assert.equal(openRunDisposableObjects({ ...seeds, environment: 'public' }), UNTRACKED_DISPOSABLE_OBJECTS)
     const port = openRunDisposableObjects({
+      environment: 'local-lab',
       approvedOrigins: [LAB],
-      personas: new Map([['alice', { canaryMarkers: ['cnry_a1'], plantedRows: [{ plaintext: 'cnry_a1', table: 'items', pk: '41' }] }]]),
+      personas: new Map([
+        [
+          'alice',
+          {
+            canaryMarkers: ['cnry_a1'],
+            plantedRows: [{ plaintext: 'cnry_a1', table: 'items', pk: '41' }],
+          },
+        ],
+      ]),
       resourceSamples: [{ origin: LAB, resourceId: '42' }],
       phase0Frames: [{ origin: LAB, entityIds: ['43'] }],
     })
@@ -355,7 +374,10 @@ describe('P24-BS1b: run session seeds + live egress feed + production v9 grant (
     for (const id of ['41', '42', '43', '44']) {
       const verdict = approve(LAB, 'DELETE', `/api/items/${id}`, explore())
       assert.equal(verdict.kind, 'denied', id)
-      assert.equal(verdict.kind === 'denied' ? verdict.reason : null, 'shared_recon_destructive_refused')
+      assert.equal(
+        verdict.kind === 'denied' ? verdict.reason : null,
+        'shared_recon_destructive_refused',
+      )
     }
     // An untracked run and a forged caller-supplied attestation stay refused: the host stamps the target.
     const untracked = labGrant(UNTRACKED_DISPOSABLE_OBJECTS)

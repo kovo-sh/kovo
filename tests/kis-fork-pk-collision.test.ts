@@ -447,7 +447,15 @@ describe('DJBLH W0-B: the local-lab approval judge admits a destructive isolated
       signal: new AbortController().signal,
       permitted: () => true,
     } as unknown as LiveRunGraph
-    const grant = buildV9Grant(host, runRow, 'asg-lab', new Map(), [], 'prove_or_fork', UNTRACKED_DISPOSABLE_OBJECTS)
+    const grant = buildV9Grant(
+      host,
+      runRow,
+      'asg-lab',
+      new Map(),
+      [],
+      'prove_or_fork',
+      UNTRACKED_DISPOSABLE_OBJECTS,
+    )
     const approve = grant.isStateChangeApproved!
     const ctx = (hopCustody: HopCustody): StateChangeApprovalContext => ({
       hopCustody,

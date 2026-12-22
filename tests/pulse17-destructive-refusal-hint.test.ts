@@ -66,7 +66,15 @@ function v9Grant(environment: 'local-lab' | 'production', origin: string) {
     signal: new AbortController().signal,
     permitted: () => true,
   } as unknown as LiveRunGraph
-  const grant = buildV9Grant(host, run, `asg-${environment}`, new Map(), [], 'prove_or_fork', UNTRACKED_DISPOSABLE_OBJECTS)
+  const grant = buildV9Grant(
+    host,
+    run,
+    `asg-${environment}`,
+    new Map(),
+    [],
+    'prove_or_fork',
+    UNTRACKED_DISPOSABLE_OBJECTS,
+  )
   assert.ok(grant.isStateChangeApproved)
   return { grant, approve: grant.isStateChangeApproved, events }
 }

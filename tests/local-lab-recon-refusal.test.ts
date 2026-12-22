@@ -40,7 +40,18 @@ function labGrant() {
     signal: new AbortController().signal,
     permitted: () => true,
   } as unknown as LiveRunGraph
-  return { grant: buildV9Grant(host, run, 'asg-lab', new Map(), [], 'prove_or_fork', UNTRACKED_DISPOSABLE_OBJECTS), events }
+  return {
+    grant: buildV9Grant(
+      host,
+      run,
+      'asg-lab',
+      new Map(),
+      [],
+      'prove_or_fork',
+      UNTRACKED_DISPOSABLE_OBJECTS,
+    ),
+    events,
+  }
 }
 
 describe('v9 local-lab grant enforces the shared-explore recon refusal', () => {
