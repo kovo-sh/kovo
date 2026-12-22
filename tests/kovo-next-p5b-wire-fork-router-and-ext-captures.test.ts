@@ -503,7 +503,10 @@ test('LabForkRouter refuses an isolated fork that would lose a live peer or the 
   const env = { DATABASE_URL: 'postgres://app:pw@db:5432/appdb', CACHE_URL: 'redis://cache:6379' }
   const ours = { 'dev.kovo.lab': '1', 'dev.kovo.run': 'run-fork-a' }
   // A primary launched with the run's sinkhole resolver: its Layer 6C witnesses never reach a fork bridge.
-  const sinkhole = { kind: 'lab_sinkhole', ip: '10.220.63.14' } as LabContainerRunArgsInput['resolver']
+  const sinkhole = {
+    kind: 'lab_sinkhole',
+    ip: '10.220.63.14',
+  } as LabContainerRunArgsInput['resolver']
   const armed = await routerHarness(t, env, [], [], sinkhole)
   assert.deepEqual(await armed.router.portFor('run-fork-a').fork(AbortSignal.timeout(2_000)), {
     kind: 'unavailable',
