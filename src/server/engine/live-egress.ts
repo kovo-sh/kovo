@@ -32,7 +32,6 @@ import {
   responseWireRequestAttestationOf,
 } from '../boundary/transport/broker-response-custody.ts'
 import { octetFaithfulResponseBody } from '../boundary/transport/broker-octet-text.ts'
-import { factRequestHeadersWithDeclaredRouting } from '../boundary/transport/broker-request-send.ts'
 import { personaRoutingHeaders } from '../boundary/custody/vault-secret-needles.ts'
 import { isCrudMutationMethod } from '../core/http/crud-methods.ts'
 import { asRawCallerHeaders, asScrubbedOutboundHeaders } from '../core/http/header-planes.ts'
@@ -84,6 +83,7 @@ import {
 import {
   brokerBodyFields,
   projectExactScrubbedWireView,
+  factWireRequestHeaders,
   recordedRequestBody,
   requestBinaryPayloads,
   requestBodyTextView,
@@ -543,7 +543,7 @@ function recordV9Exchange(
       : {}),
   }
   const callerHeaders = asRawCallerHeaders(sent.headers ?? {})
-  const sentBody = recordedRequestBody(req)
+  const sentBody = recordedRequestBody(req, plane.headers)
   // The fact keeps a binary wire body as a digest only: attest its carried canaries while the sent bytes are in hand.
   const binaryUploadCanariesCarried = attestBinaryUpload(
     requestBinaryPayloads(req),
@@ -620,7 +620,7 @@ function recordV9Exchange(
     status: res.status,
     // C10V13-P0-1: the actor's declared routing headers as the broker's scrubbed outbound headers carried them.
     requestHeaders: factRequestHeadersWithRawCookie(
-      factRequestHeadersWithDeclaredRouting(callerHeaders, plane.headers, plane.routingHeaders),
+      factWireRequestHeaders(req, callerHeaders, plane),
       raw?.requestCookie,
       req.hostCookieCustody !== undefined,
     ),

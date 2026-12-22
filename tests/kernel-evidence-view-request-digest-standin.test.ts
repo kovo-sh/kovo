@@ -42,12 +42,14 @@ const FILE_PART = {
 const TEXT_PART = { name: 'file', filename: 'scan.txt', contentType: 'text/plain', value: 'ok' }
 const TITLE = { name: 'title', value: 'scan' }
 
-/** The live recorder's multipart part list (JSON): the file part kept only as its digest. */
-const LIVE_DIGEST = recordedRequestBody({ multipartParts: [TITLE, FILE_PART] })!
+/** The broker's outbound multipart `content-type` (its generated boundary frames the live envelope). */
+const WIRE_MULTIPART = { 'content-type': 'multipart/form-data; boundary=x' }
+/** The live recorder's RFC 2046 multipart envelope: the file part kept only as its digest. */
+const LIVE_DIGEST = recordedRequestBody({ multipartParts: [TITLE, FILE_PART] }, WIRE_MULTIPART)!
 /** Clean twin: the same part list with a text file part. */
-const LIVE_TEXT = recordedRequestBody({ multipartParts: [TITLE, TEXT_PART] })!
+const LIVE_TEXT = recordedRequestBody({ multipartParts: [TITLE, TEXT_PART] }, WIRE_MULTIPART)!
 const PROVE_DIGEST = proveWireBodyTranscript({ multipartParts: [TITLE, FILE_PART] })
-const WHOLE_DIGEST = recordedRequestBody({ bodyBase64: PNG.toString('base64') })!
+const WHOLE_DIGEST = recordedRequestBody({ bodyBase64: PNG.toString('base64') }, {})!
 /** A JSON record whose `file` field holds a digest leaf, and its clean (text) twin. */
 const DIGEST = renderRecordedBody({ kind: 'digest', sha256: 'ab'.repeat(32), bytes: PNG.length })
 const JSON_DIGEST = JSON.stringify({ title: 'scan', file: DIGEST })
@@ -62,7 +64,12 @@ const RAW_BYTES = Buffer.from([
 const RAW_BESIDE_DIGEST = `${RAW_BYTES}${DIGEST}`
 
 const EPOCH = { id: 'c60-9eb05ce9a4' }
-const exchange = (id: string, seq: number, body: string): SealInput => ({
+const exchange = (
+  id: string,
+  seq: number,
+  body: string,
+  contentType = 'application/json',
+): SealInput => ({
   exchangeId: id,
   epoch: EPOCH,
   seq,
@@ -80,13 +87,16 @@ const exchange = (id: string, seq: number, body: string): SealInput => ({
   request: {
     origin: 'https://app-a.test',
     method: 'POST',
-    headers: { 'content-type': 'application/json', authorization: 'Bearer tok-a' },
+    headers: { 'content-type': contentType, authorization: 'Bearer tok-a' },
     attestedAuthHeaders: ['authorization'],
     body,
   },
 })
-const sealOne = (body: string): readonly [EvidenceView, AttestedExchangeRef] => {
-  const view = sealOfflineSnapshotForTests([exchange('x1', 1, body)])
+const sealOne = (
+  body: string,
+  contentType?: string,
+): readonly [EvidenceView, AttestedExchangeRef] => {
+  const view = sealOfflineSnapshotForTests([exchange('x1', 1, body, contentType)])
   return [view, view.ref('x1') as AttestedExchangeRef]
 }
 const isUnobserved = (v: object): boolean => Reflect.get(v, 'kind') === 'unobserved'
@@ -99,7 +109,7 @@ describe('EvidenceView seal: a digest stand-in request body is never wire text',
       assert.ok(isUnobserved(raw), `stand-in attested as text: ${body.slice(0, 40)}`)
       assert.deepEqual(raw, { kind: 'unobserved', suffix: 'pre_parsed_lossy' })
     }
-    const [view, ref] = sealOne(LIVE_TEXT)
+    const [view, ref] = sealOne(LIVE_TEXT, WIRE_MULTIPART['content-type'])
     const raw = view.rawBodyText(ref, 'request')
     assert.ok(!isUnobserved(raw))
     assert.equal(view.read(raw as never), LIVE_TEXT)
@@ -118,7 +128,7 @@ describe('EvidenceView seal: a digest stand-in request body is never wire text',
   })
 
   it('walkPayload over a live part list with a digest part is unwalked: the presence veto fires, never credits', () => {
-    const [view, ref] = sealOne(LIVE_DIGEST)
+    const [view, ref] = sealOne(LIVE_DIGEST, WIRE_MULTIPART['content-type'])
     const walk = view.walkPayload(ref, 'request', ID)
     assert.equal(walk.kind, 'unwalked', 'the hashed file may carry the needle: never `absent`')
     assert.equal(view.foldWalkForVeto(walk, 'present'), true)
@@ -128,8 +138,17 @@ describe('EvidenceView seal: a digest stand-in request body is never wire text',
     })
   })
 
-  it('clean twin: the text-only part list walks to `absent` and credits', () => {
-    const [view, ref] = sealOne(LIVE_TEXT)
+  it('a text-only live envelope is observed wire but no JSON payload: unwalked, the veto fires, never credits', () => {
+    // The live recorder frames multipart as the RFC 2046 envelope the target parsed (like every other multipart
+    // spelling), never a JSON wrapper the server did not read, so the JSON payload walk stays fail-closed on it.
+    const [view, ref] = sealOne(LIVE_TEXT, WIRE_MULTIPART['content-type'])
+    const walk = view.walkPayload(ref, 'request', ID)
+    assert.equal(walk.kind, 'unwalked')
+    assert.equal(view.foldWalkForVeto(walk, 'present'), true)
+  })
+
+  it('clean twin: a text-only JSON body walks to `absent` and credits', () => {
+    const [view, ref] = sealOne(JSON_TEXT)
     const walk = view.walkPayload(ref, 'request', ID)
     assert.equal(walk.kind, 'absent')
     assert.equal(view.foldWalkForVeto(walk, 'present'), false)

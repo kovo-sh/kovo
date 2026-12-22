@@ -52,6 +52,8 @@ const FILE_PART = {
   contentBase64: PNG.toString('base64'),
 }
 
+/** The broker's outbound multipart `content-type` (its generated boundary frames the live envelope). */
+const WIRE_MULTIPART = { 'content-type': 'multipart/form-data; boundary=x' }
 /** Every recorded spelling of a request that uploaded `PNG` (current producers + legacy persisted snapshots). */
 const SPELLINGS: readonly (readonly [string, string])[] = [
   ['prove whole body', proveWireBodyTranscript({ bodyBase64: PNG.toString('base64') })],
@@ -59,10 +61,13 @@ const SPELLINGS: readonly (readonly [string, string])[] = [
     'prove multipart transcript',
     proveWireBodyTranscript({ multipartParts: [{ name: 'title', value: 'scan' }, FILE_PART] }),
   ],
-  ['live whole body', recordedRequestBody({ bodyBase64: PNG.toString('base64') })!],
+  ['live whole body', recordedRequestBody({ bodyBase64: PNG.toString('base64') }, {})!],
   [
     'live multipart part list',
-    recordedRequestBody({ multipartParts: [{ name: 'title', value: 'scan' }, FILE_PART] })!,
+    recordedRequestBody(
+      { multipartParts: [{ name: 'title', value: 'scan' }, FILE_PART] },
+      WIRE_MULTIPART,
+    )!,
   ],
   ['legacy live whole body', `[binary body sha256:${HEX} bytes:12]`],
   [
@@ -256,7 +261,7 @@ const createBodies = (withFile: boolean): readonly (readonly [string, string])[]
   ]
   return [
     ['prove multipart transcript', proveWireBodyTranscript({ multipartParts: parts })],
-    ['live multipart part list', recordedRequestBody({ multipartParts: parts })!],
+    ['live multipart part list', recordedRequestBody({ multipartParts: parts }, WIRE_MULTIPART)!],
     ['legacy live multipart part list', JSON.stringify(legacy)],
   ]
 }

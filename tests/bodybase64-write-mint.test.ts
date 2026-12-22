@@ -102,12 +102,15 @@ const writeScript = (prefix: string): string => `
 describe('c60: write-mode mint carried in bodyBase64', () => {
   it('records UTF-8 bodyBase64 bytes verbatim and non-UTF-8 bytes as a digest stand-in only', () => {
     const text = JSON.stringify({ body: 'm-0123456789abcdef' })
-    const utf8 = recordedRequestBody({ bodyBase64: Buffer.from(text, 'utf8').toString('base64') })
+    const utf8 = recordedRequestBody(
+      { bodyBase64: Buffer.from(text, 'utf8').toString('base64') },
+      {},
+    )
     assert.equal(utf8, text)
     assert.deepEqual(decodeRecordedBody(utf8!), { kind: 'text', text })
 
     const bytes = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(text, 'utf8')])
-    const binary = recordedRequestBody({ bodyBase64: bytes.toString('base64') })
+    const binary = recordedRequestBody({ bodyBase64: bytes.toString('base64') }, {})
     assert.ok(!binary!.includes('m-0123456789abcdef'), 'the hashed bytes are never recorded')
     assert.deepEqual(decodeRecordedBody(binary!), {
       kind: 'digest',

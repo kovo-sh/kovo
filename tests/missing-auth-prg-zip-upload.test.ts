@@ -385,7 +385,7 @@ function upload(
     },
   ]
   return {
-    requestBody: recordedRequestBody({ multipartParts: parts })!,
+    requestBody: recordedRequestBody({ multipartParts: parts }, { 'content-type': MULTIPART })!,
     attestation: attest ? attestBinaryUpload([zip], roundMints) : undefined,
   }
 }
