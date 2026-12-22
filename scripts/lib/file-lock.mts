@@ -17,7 +17,8 @@
  *   on a busy lock — acquire throws `busyCode`; release leaves its own lock to the `staleMs` reclaim. The exported
  *   building blocks carry no wait budget, so they wait while the guard's holder is alive.
  *
- * `withFileLockSync(path, fn)` holds `<path>.lock` (`pid:nonce`) across `fn()`; a lock whose holder PID is dead, or
+ * `withFileLockSync(path, fn)` holds `<path>.lock` (`pid:nonce`) across `fn()` (`withFileLock`: until an async
+ * `fn()` settles); a lock whose holder PID is dead, or
  * whose mtime is older than `staleMs`, is reclaimed. Waiting past `timeoutMs` throws a coded error (`busyCode`);
  * every other fs error propagates.
  */
@@ -33,6 +34,7 @@ import {
 } from 'node:fs'
 import { hostname } from 'node:os'
 import { dirname } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 
 export interface FileLockOptions {
   /** A lock untouched for longer than this is reclaimed even when its holder PID looks alive. */
@@ -221,8 +223,8 @@ function staleTokenLock(cur: LockFileView, staleMs: number): boolean {
   return deadHolder || Date.now() - cur.mtimeMs > staleMs
 }
 
-/** Run `fn()` while holding the owner-checked exclusive lock `<path>.lock`. */
-export function withFileLockSync<T>(path: string, fn: () => T, opts: FileLockOptions): T {
+/** One held `<path>.lock`: the create-or-reclaim attempt and the owner-checked release shared by both holders. */
+function lockSession(path: string, opts: FileLockOptions) {
   const lock = `${path}.lock`
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
   const token = `${process.pid}:${nonce()}`
@@ -232,25 +234,55 @@ export function withFileLockSync<T>(path: string, fn: () => T, opts: FileLockOpt
       code: opts.busyCode,
     })
   const wait: GuardWait = { kind: 'until', deadline }
-  while (!createLockFile(lock, token)) {
-    const reclaimed = removeWithin(lock, cur => staleTokenLock(cur, opts.staleMs), wait)
-    if (reclaimed.kind === 'guard_busy') throw busy('reclaim guard')
-    if (reclaimed.value !== null) continue
-    if (Date.now() > deadline) throw busy('lock')
-    sleepSync(opts.retryMs)
+  return {
+    /** `true` once the lock is ours; `false` means sleep `retryMs` and try again. Throws `busyCode` past the deadline. */
+    tryAcquire(): boolean {
+      for (;;) {
+        if (createLockFile(lock, token)) return true
+        const reclaimed = removeWithin(lock, cur => staleTokenLock(cur, opts.staleMs), wait)
+        if (reclaimed.kind === 'guard_busy') throw busy('reclaim guard')
+        if (reclaimed.value !== null) continue
+        if (Date.now() > deadline) throw busy('lock')
+        return false
+      }
+    },
+    release(): void {
+      // fn() already ran: a release whose guard stays busy never throws over its result. The lock (ours, still
+      // fresh) is left to the staleMs reclaim, and waiters fail closed with busyCode meanwhile.
+      const released = removeWithin(lock, cur => cur.text === token, {
+        kind: 'until',
+        deadline: Date.now() + opts.timeoutMs,
+      })
+      if (released.kind === 'guard_busy')
+        process.stderr.write(
+          `${opts.label}: release guard busy for ${opts.timeoutMs}ms; ${lock} left to its ${opts.staleMs}ms stale reclaim\n`,
+        )
+    },
   }
+}
+
+/** Run `fn()` while holding the owner-checked exclusive lock `<path>.lock`. */
+export function withFileLockSync<T>(path: string, fn: () => T, opts: FileLockOptions): T {
+  const session = lockSession(path, opts)
+  while (!session.tryAcquire()) sleepSync(opts.retryMs)
   try {
     return fn()
   } finally {
-    // fn() already ran: a release whose guard stays busy never throws over its result. The lock (ours, still
-    // fresh) is left to the staleMs reclaim, and waiters fail closed with busyCode meanwhile.
-    const released = removeWithin(lock, cur => cur.text === token, {
-      kind: 'until',
-      deadline: Date.now() + opts.timeoutMs,
-    })
-    if (released.kind === 'guard_busy')
-      process.stderr.write(
-        `${opts.label}: release guard busy for ${opts.timeoutMs}ms; ${lock} left to its ${opts.staleMs}ms stale reclaim\n`,
-      )
+    session.release()
+  }
+}
+
+/** `withFileLockSync` for an async `fn`: the lock stays held until `fn()`'s promise settles; waits never block. */
+export async function withFileLock<T>(
+  path: string,
+  fn: () => Promise<T>,
+  opts: FileLockOptions,
+): Promise<T> {
+  const session = lockSession(path, opts)
+  while (!session.tryAcquire()) await delay(opts.retryMs)
+  try {
+    return await fn()
+  } finally {
+    session.release()
   }
 }
