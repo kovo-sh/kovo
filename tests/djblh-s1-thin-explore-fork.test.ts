@@ -96,8 +96,14 @@ function localLabJudge() {
     signal: new AbortController().signal,
     permitted: () => true,
   } as unknown as LiveRunGraph
-  const approve = buildV9Grant(host, runRow, 'asg-lab', new Map(), [], 'prove_or_fork')
-    .isStateChangeApproved!
+  const approve = buildV9Grant(
+    host,
+    runRow,
+    'asg-lab',
+    new Map(),
+    [],
+    'prove_or_fork',
+  ).isStateChangeApproved!
   return (method: string, path: string, hopCustody: HopCustody) =>
     approve(ORIGIN, method, path, { hopCustody, body: null, headers: {} })
 }
@@ -210,7 +216,8 @@ describe('DJBLH S1: runExploreScript auto-forks on a forkable lab', () => {
     assert.equal(lab.sent.length, 6)
     assert.ok(
       lab.sent.every(
-        h => h.universe === 'kovo_fork_0000000000000001' && h.hopCustody === 'isolated_fork_explore',
+        h =>
+          h.universe === 'kovo_fork_0000000000000001' && h.hopCustody === 'isolated_fork_explore',
       ),
       JSON.stringify(lab.sent),
     )

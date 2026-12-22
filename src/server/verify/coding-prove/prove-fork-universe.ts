@@ -194,7 +194,8 @@ export const newRoundForkLedger = (explore: ExploreForkState): RoundForkLedger =
 })
 
 /** A ledger for a round state no fork universe backs (`newRoundExecLedgers`): shared recon custody. */
-export const newSharedRoundForkLedger = (): RoundForkLedger => newRoundForkLedger(SHARED_EXPLORE_FORK)
+export const newSharedRoundForkLedger = (): RoundForkLedger =>
+  newRoundForkLedger(SHARED_EXPLORE_FORK)
 
 const FORKED_ROUND_LIVE_HOP =
   'fork_scope_unsupported — this round ran on a fork universe: no later hop may reach the live target'
@@ -258,7 +259,12 @@ export async function exploreHopDialOf(
   const out = await checkout
   if (out.kind === 'unavailable') {
     core.onCounter?.(`${FORK_COUNTER}.explore_unavailable`)
-    throw forkMisuse('kovo.http', `fork_unavailable — ${out.reason}`, EXPLORE_FORK_USAGE, 'fork_unavailable')
+    throw forkMisuse(
+      'kovo.http',
+      `fork_unavailable — ${out.reason}`,
+      EXPLORE_FORK_USAGE,
+      'fork_unavailable',
+    )
   }
   if (ledger.explore.kind === 'fork_released')
     throw forkMisuse(

@@ -129,12 +129,23 @@ describe('pmr-7b57b29db99b: an explore round sends as its own external sign-in b
 
     const ids = sendablePersonasOf(core, round, 'round_dial').map(p => p.id)
     assert.deepEqual([...ids].sort(), ['auth-handshake:alice', 'recon_r1', 'recon_r2'])
-    assert.equal(dispatchPersonaOf(core, round, 'auth-handshake:alice', 'round_dial'), 'auth-handshake:alice')
-    assert.throws(() => dispatchPersonaOf(core, round, 'shared_s1', 'round_dial'), /persona_reserved_for_prove/)
-    assert.throws(() => dispatchPersonaOf(core, round, 'auth-handshake:bob', 'round_dial'), /unknown/)
+    assert.equal(
+      dispatchPersonaOf(core, round, 'auth-handshake:alice', 'round_dial'),
+      'auth-handshake:alice',
+    )
+    assert.throws(
+      () => dispatchPersonaOf(core, round, 'shared_s1', 'round_dial'),
+      /persona_reserved_for_prove/,
+    )
+    assert.throws(
+      () => dispatchPersonaOf(core, round, 'auth-handshake:bob', 'round_dial'),
+      /unknown/,
+    )
 
     const view = sandboxPersonasOf(core, round).find(v => v.id === 'auth-handshake:alice')
     assert.equal(view?.exploreSendable, true)
-    assert.ok(!sendablePersonasOf(core, other, 'round_dial').some(p => p.id === 'auth-handshake:alice'))
+    assert.ok(
+      !sendablePersonasOf(core, other, 'round_dial').some(p => p.id === 'auth-handshake:alice'),
+    )
   })
 })
