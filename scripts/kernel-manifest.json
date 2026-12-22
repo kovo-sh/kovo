@@ -56,8 +56,10 @@
     "src/server/kernel/causal/adapters/rbac-role-order-sealer.ts",
     "src/server/kernel/causal/adapters/stream-wire-event-adapter.ts",
     "src/server/kernel/causal/adapters/temporal-revocation-adapter.ts",
+    "src/server/kernel/causal/adapters/tenancy-anon-refusal.ts",
     "src/server/kernel/causal/adapters/tenancy-object-binding-gates.ts",
     "src/server/kernel/causal/adapters/tenancy-visibility-gates.ts",
+    "src/server/kernel/causal/adapters/tenancy-window-grant.ts",
     "src/server/kernel/causal/anon-create-entitlement.ts",
     "src/server/kernel/causal/anon-mutation-entitlement.ts",
     "src/server/kernel/causal/anon-read-entitlement.ts",
@@ -1584,6 +1586,14 @@
       ]
     },
     {
+      "file": "src/server/kernel/causal/adapters/tenancy-anon-refusal.ts",
+      "reasons": [
+        "kernel_directory"
+      ],
+      "matchedExports": [],
+      "reachableFrom": []
+    },
+    {
       "file": "src/server/kernel/causal/adapters/tenancy-object-binding-gates.ts",
       "reasons": [
         "kernel_directory"
@@ -1593,6 +1603,14 @@
     },
     {
       "file": "src/server/kernel/causal/adapters/tenancy-visibility-gates.ts",
+      "reasons": [
+        "kernel_directory"
+      ],
+      "matchedExports": [],
+      "reachableFrom": []
+    },
+    {
+      "file": "src/server/kernel/causal/adapters/tenancy-window-grant.ts",
       "reasons": [
         "kernel_directory"
       ],

@@ -7,7 +7,8 @@
  *  - `canary_only_in_error_envelope`: the probe's response is no decoded JSON document, or no object node of it holds the
  *    seed as a direct string leaf (an export / mislabeled body is no addressed object read).
  *  - `victim_object_binding_missing` (created-ID custody): an exchange the host does not place surely after the anchor
- *    spells the id (it pre-existed the anchor, so the anchor never minted it), or a non-owner was served it.
+ *    spells the id (it pre-existed the anchor, so the anchor never minted it), or a non-owner was served it (P-2b-6: a
+ *    non-owner's inert refusal naming it, `./tenancy-window-grant.ts`, served nothing).
  *  - `intervening_share_or_grant` (handle flow): a value principal_b's other exchanges were served is named by a served
  *    non-owner request (an owner-issued share ref / capability redeemed), a served non-owner query value names a token of
  *    a leaf or a key principal_b was served (P-2b-4), or a value only a non-owner was served is named by principal_b's
@@ -34,6 +35,7 @@ import {
   wireDenied,
 } from '../effects/read-disclosure-effect.ts'
 import { anchorSent, liveAnchorIds, locationIds } from './tenancy-visibility-gates.ts'
+import { inertRefusal } from './tenancy-window-grant.ts'
 
 export type TenancyObjectBindingReject =
   | 'probe_target_object_mismatch'
@@ -112,6 +114,15 @@ function targetNames(arm: CustodyArm, id: string): boolean {
   if (tokenIn(target, id)) return true
   const decoded = target.includes('%') ? decodeComponentOrNull(target) : null
   return decoded !== null && tokenIn(decoded, id)
+}
+/**
+ * Credit polarity: a non-REST read (GraphQL / RPC: its endpoint target is the transport, its request body the operation)
+ * names `id` as a whole token of its read request body.
+ */
+function operationNames(p: FactEvidenceProjection, arm: CustodyArm, id: string): boolean {
+  if (arm.fact.transport === 'rest') return false
+  const body = p.view.rawBodyText(arm.ref, 'request')
+  return !('kind' in body) && tokenIn(p.view.read(body), id)
 }
 /** Veto polarity: `text` may spell `needle` (lower-cased) as a substring, raw or percent-decoded. */
 function spells(text: string, needle: string): boolean {
@@ -222,7 +233,9 @@ function idCustodyBroken(
     const preexisting =
       p.view.order(r.anchor.ref, arm.ref) !== 'before' &&
       (responseMaySpell(p, arm, id) || requestMayName(p, arm, id, spells))
-    return preexisting || (arm !== r.probe && !owned(arm) && responseMaySpell(p, arm, id))
+    // P-2b-6: a non-owner's inert refusal (`inertRefusal`) naming the id served it nothing and handed nothing on.
+    const sighted = responseMaySpell(p, arm, id) && !inertRefusal(p, arm, r)
+    return preexisting || (arm !== r.probe && !owned(arm) && sighted)
   })
 }
 /** Handle flow (module doc) between principal_b's exchanges and any other principal's, outside the anchor -> probe. */
@@ -293,7 +306,7 @@ export function tenancyObjectBindingMiss(
   const showing = objectNodes(doc.root).filter(n => ownStrings(n).some(v => v.includes(r.seed)))
   if (showing.length === 0) return 'canary_only_in_error_envelope'
   const minted = mintedIds(p, r)
-  const named = minted.filter(id => targetNames(r.probe, id))
+  const named = minted.filter(id => targetNames(r.probe, id) || operationNames(p, r.probe, id))
   const holds = (id: string) => (n: JsonNode) => keysHolding(n, id) !== NO_KEYS
   // An addressed read binds every seed node to every named id; an unaddressed listing, each to some minted id.
   const ids = named.length > 0 ? named : minted.filter(id => showing.some(holds(id)))

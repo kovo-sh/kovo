@@ -39,6 +39,10 @@ export type TenancyReplayUnmapped =
   | { readonly kind: 'arm_unsealed'; readonly slot: string }
   | { readonly kind: 'no_anchor' }
   | { readonly kind: 'no_anon_control' }
+  /** The anonymous-labelled control carries a broker credential fingerprint the sealed fact never records. */
+  | { readonly kind: 'anon_credentialed' }
+  /** A recorded header plane repeats a name: the projection's case-folded facts have no single reading of it. */
+  | { readonly kind: 'header_plane_repeated' }
   | { readonly kind: 'no_readback' }
   | { readonly kind: 'no_seed_mint' }
   | { readonly kind: 'seed_mint_ambiguous' }
@@ -99,6 +103,8 @@ export function replayTenancyCanaryCausal(c: PinnedCorpusCase): TenancyCausalRep
   if (anchorEx === undefined) return unmapped({ kind: 'no_anchor' })
   const anonEx = input.anonExchanges?.[0]
   if (anonEx === undefined) return unmapped({ kind: 'no_anon_control' })
+  if ((anonEx.credentialFingerprint ?? '').trim() !== '')
+    return unmapped({ kind: 'anon_credentialed' })
   const readbackEx = input.mode === 'read' ? undefined : input.afterReadExchange
   if (input.mode !== 'read' && readbackEx === undefined) return unmapped({ kind: 'no_readback' })
   const beforeEx =
@@ -120,6 +126,8 @@ export function replayTenancyCanaryCausal(c: PinnedCorpusCase): TenancyCausalRep
     ...input.priorRunGrants,
   ]
   const graph = buildOracleFactGraph(all)
+  if (graph.integrity.repeatedHeaderExchangeIds.length > 0)
+    return unmapped({ kind: 'header_plane_repeated' })
   const p = projectFactEvidence(graph.exchanges, sealLiveEvidenceView)
   if (p === null) return unmapped({ kind: 'projection_refused' })
   const armOf = (ex: TenancyCanaryExchange): CustodyArm | null => {

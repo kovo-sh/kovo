@@ -44,8 +44,16 @@ import {
  * set-cookie vetoes (out of this effect), legacy-only anon denial shapes (followed login bounces, return-to redirects,
  * exact-replay `400`s, soft-`200` write / delete state witnesses), third-party relatedness and refusal-echo handle flows
  * whose R3-05 near-miss pins need value-shape reasoning, numeric-only B10a ids, and non-JSON write readbacks.
+ * P-2b-6 raises it to 22: an inert clean-refusal window hop (`tenancy-window-grant.ts`, which also stops a refusal that
+ * hands a value on from passing as inert), a GraphQL probe naming the minted id in its operation body, and an exact
+ * credential-only anonymous replay refused `400` (`tenancy-anon-refusal.ts`). The replay now maps a fingerprinted
+ * "anonymous" control and a repeated header plane to `unmapped` (fail closed). The remaining misses stay rejected
+ * fail-closed, each because a counterexample breaks the obvious relaxation: HTML grantor pages stay token-relay issuers
+ * (a served GET may be an action), a prober's served safe reads in a live round may be redemptions, overwrite readbacks
+ * lose the seed co-location that binds principal_b's object, and wire-anonymous custom-header personas give no principal
+ * contrast.
  */
-const KNOWN_TP_PARITY = 19
+const KNOWN_TP_PARITY = 22
 
 const bucketOf = (r: TenancyCausalReplay): string => {
   switch (r.kind) {
