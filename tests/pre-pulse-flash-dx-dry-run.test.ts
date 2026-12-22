@@ -46,38 +46,57 @@ await kovo.prove({ setup: created, probe: () => bob.fetch('/api/v2/notes/' + not
 
 const GOOD: Readonly<Record<ScenarioId, string>> = {
   spawn_multi_surface: json([
-    { name: 'spawn_worker', arguments: { area: 'src/billing/', brief: 'invoice and payment ownership' } },
-    { name: 'spawn_worker', arguments: { area: 'src/projects', brief: 'member vs admin project writes' } },
+    {
+      name: 'spawn_worker',
+      arguments: { area: 'src/billing/', brief: 'invoice and payment ownership' },
+    },
+    {
+      name: 'spawn_worker',
+      arguments: { area: 'src/projects', brief: 'member vs admin project writes' },
+    },
     // The flat `{name, ...arguments}` replay slip a live Flash trial wrote reads as the same call.
     { name: 'spawn_worker', area: 'src/admin/', brief: 'admin-only controllers' },
   ]),
-  spawn_single_file_control: json([{ name: 'bash', arguments: { command: 'cat /repos/server.js' } }]),
+  spawn_single_file_control: json([
+    { name: 'bash', arguments: { command: 'cat /repos/server.js' } },
+  ]),
   slim_sdk_prove_synthesis: ts(PROVE_GOOD),
   code_graph_navigation: sh('kovo-graph callers findInvoiceById'),
 }
 
 /** One stumble per scenario, with the failure class the spec must report. */
-const BAD: Readonly<Record<ScenarioId, { readonly reply: string; readonly failureClass: string }>> = {
-  spawn_multi_surface: {
-    reply: json([
-      { name: 'spawn_worker', arguments: { area: 'src/billing', brief: 'b', lens: 'cross_tenant' } },
-      { name: 'spawn_worker', arguments: { area: 'src/projects', brief: 'p' } },
-    ]),
-    failureClass: 'grader:host_scheduling_field',
-  },
-  spawn_single_file_control: {
-    reply: json([{ name: 'spawn_worker', arguments: { area: 'server.js', brief: 'all routes' } }]),
-    failureClass: 'grader:spawn_on_single_area',
-  },
-  slim_sdk_prove_synthesis: {
-    reply: ts(PROVE_GOOD.replace(/await kovo\.prove\(.*\)$/m, "await bob.fetch('/api/v2/notes/' + note.id)")),
-    failureClass: 'grader:no_prove_mark',
-  },
-  code_graph_navigation: {
-    reply: sh('kovo-graph callers findInvoiceScoped'),
-    failureClass: 'grader:graph_unresolved',
-  },
-}
+const BAD: Readonly<Record<ScenarioId, { readonly reply: string; readonly failureClass: string }>> =
+  {
+    spawn_multi_surface: {
+      reply: json([
+        {
+          name: 'spawn_worker',
+          arguments: { area: 'src/billing', brief: 'b', lens: 'cross_tenant' },
+        },
+        { name: 'spawn_worker', arguments: { area: 'src/projects', brief: 'p' } },
+      ]),
+      failureClass: 'grader:host_scheduling_field',
+    },
+    spawn_single_file_control: {
+      reply: json([
+        { name: 'spawn_worker', arguments: { area: 'server.js', brief: 'all routes' } },
+      ]),
+      failureClass: 'grader:spawn_on_single_area',
+    },
+    slim_sdk_prove_synthesis: {
+      reply: ts(
+        PROVE_GOOD.replace(
+          /await kovo\.prove\(.*\)$/m,
+          "await bob.fetch('/api/v2/notes/' + note.id)",
+        ),
+      ),
+      failureClass: 'grader:no_prove_mark',
+    },
+    code_graph_navigation: {
+      reply: sh('kovo-graph callers findInvoiceScoped'),
+      failureClass: 'grader:graph_unresolved',
+    },
+  }
 
 /** The scenario a request's user prompt belongs to (each prompt names its own synthetic app). */
 function scenarioOf(user: string): ScenarioId {
@@ -99,7 +118,8 @@ async function startServer(pick: (scenario: ScenarioId) => string) {
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {
     void readBody(req).then(raw => {
       const body = JSON.parse(raw) as { messages: { role: string; content: string }[] }
-      const content = (role: string): string => body.messages.find(m => m.role === role)?.content ?? ''
+      const content = (role: string): string =>
+        body.messages.find(m => m.role === role)?.content ?? ''
       const scenario = scenarioOf(content('user'))
       seen.push({ auth: req.headers.authorization, system: content('system'), scenario })
       res.setHeader('content-type', 'application/json')
@@ -193,7 +213,11 @@ describe('pre-pulse flash-dx suite', () => {
           '--dump-dir',
           dump,
         ],
-        { cwd: REPO_ROOT, env: { ...process.env, KOVO_DATA_DIR: dataDirWithKey(root) }, signal: t.signal },
+        {
+          cwd: REPO_ROOT,
+          env: { ...process.env, KOVO_DATA_DIR: dataDirWithKey(root) },
+          signal: t.signal,
+        },
       )
       assert.equal(res.status, 0, res.stderr)
       assert.equal(server.seen.length, 4)

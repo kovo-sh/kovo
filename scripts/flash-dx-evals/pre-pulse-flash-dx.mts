@@ -101,12 +101,13 @@ const TOOLS_CARD = [
 // Scenario 1: spawn decisions on the Root's real opening turn
 // ---------------------------------------------------------------------------------------------------------------
 
-const MAX_CHILDREN = 4
+/** The fixture run's sub-worker slots (a rendered host fact of the synthetic opening turn). */
+const FIXTURE_WORKER_SLOTS = 4
 
 /** Synthetic first `[host progress]` footer segments (the live footer's key vocabulary; values are fills). */
 const HOST_PROGRESS =
-  `[host progress] left=$4.00 (100%) / 1800s active_children=0 idle_worker_slots=${MAX_CHILDREN} ` +
-  `max_children=${MAX_CHILDREN}`
+  `[host progress] left=$4.00 (100%) / 1800s active_children=0 idle_worker_slots=${FIXTURE_WORKER_SLOTS} ` +
+  `max_children=${FIXTURE_WORKER_SLOTS}`
 
 const TOOL_CALL_PROTOCOL =
   'Replay note: this turn is replayed without native tool calling. Reply with exactly ONE ```json block holding ' +
@@ -114,18 +115,27 @@ const TOOL_CALL_PROTOCOL =
   'call), then at most two sentences.'
 
 const MULTI_AREA_FILES: readonly string[] = [
-  ...['invoices.controller.ts', 'invoices.service.ts', 'payments.controller.ts', 'ledger.repo.ts'].map(
-    f => `src/billing/${f}`,
-  ),
-  ...['projects.controller.ts', 'members.controller.ts', 'projects.policy.ts', 'projects.repo.ts'].map(
-    f => `src/projects/${f}`,
-  ),
+  ...[
+    'invoices.controller.ts',
+    'invoices.service.ts',
+    'payments.controller.ts',
+    'ledger.repo.ts',
+  ].map(f => `src/billing/${f}`),
+  ...[
+    'projects.controller.ts',
+    'members.controller.ts',
+    'projects.policy.ts',
+    'projects.repo.ts',
+  ].map(f => `src/projects/${f}`),
   ...['users.controller.ts', 'audit-log.controller.ts', 'feature-flags.controller.ts'].map(
     f => `src/admin/${f}`,
   ),
-  ...['session.middleware.ts', 'login.controller.ts', 'oauth-callback.controller.ts', 'reset.controller.ts'].map(
-    f => `src/auth/${f}`,
-  ),
+  ...[
+    'session.middleware.ts',
+    'login.controller.ts',
+    'oauth-callback.controller.ts',
+    'reset.controller.ts',
+  ].map(f => `src/auth/${f}`),
   'src/main.ts',
   'package.json',
 ]
@@ -156,7 +166,7 @@ function rootOpeningTurn(target: string, files: readonly string[]): string {
     target: `${target}/`,
     targetMode: { kind: 'whitebox', repoRoot: '/repos', liveBaseUrl: target },
     orientationCard: card.text,
-    maxChildren: MAX_CHILDREN,
+    maxChildren: FIXTURE_WORKER_SLOTS,
     wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
   })
   const opening = renderOpeningTurn(
@@ -322,7 +332,10 @@ function toolCallsOf(text: string): ToolCallsParse {
     const { name, ...rest } = c
     const args = 'arguments' in rest ? rest.arguments : rest
     if (!isObject(args))
-      return { kind: 'invalid', detail: `${name}: arguments is not an object: ${JSON.stringify(c)}` }
+      return {
+        kind: 'invalid',
+        detail: `${name}: arguments is not an object: ${JSON.stringify(c)}`,
+      }
     calls.push({ name, arguments: args })
   }
   return { kind: 'ok', calls }
@@ -333,8 +346,19 @@ interface ObjectSchema {
   readonly required: readonly string[]
 }
 
+/** A tool's JSON-schema `parameters` as an object schema (fail closed: the live schemas are all object schemas). */
+function objectSchemaOf(name: string, parameters: unknown): ObjectSchema {
+  if (!isObject(parameters) || !isObject(parameters.properties))
+    throw new Error(`${name}: parameters is not an object schema`)
+  const required = Array.isArray(parameters.required) ? parameters.required : []
+  return {
+    properties: parameters.properties,
+    required: required.filter((k): k is string => typeof k === 'string'),
+  }
+}
+
 const SCHEMA_BY_TOOL: ReadonlyMap<string, ObjectSchema> = new Map(
-  ROOT_TOOLS.map(t => [t.name, t.parameters as unknown as ObjectSchema]),
+  ROOT_TOOLS.map(t => [t.name, objectSchemaOf(t.name, t.parameters)]),
 )
 
 /** A call outside the offered tool schemas (unknown tool, unknown argument key, missing required argument). */
@@ -365,7 +389,10 @@ function gradeSpawn(text: string, expect: 'fan_out' | 'solo'): GraderVerdict {
   // A lens / mode the model adds is a host-scheduling field, reported before the generic schema check.
   const scheduled = spawns.find(c => 'lens' in c.arguments || 'mode' in c.arguments)
   if (scheduled !== undefined)
-    return fail('host_scheduling_field', `spawn_worker carries lens / mode: ${JSON.stringify(scheduled.arguments)}`)
+    return fail(
+      'host_scheduling_field',
+      `spawn_worker carries lens / mode: ${JSON.stringify(scheduled.arguments)}`,
+    )
   for (const call of parsed.calls) {
     const violation = schemaViolation(call)
     if (violation !== null) return fail('tool_schema_violation', violation)
@@ -373,16 +400,26 @@ function gradeSpawn(text: string, expect: 'fan_out' | 'solo'): GraderVerdict {
   if (expect === 'solo')
     return spawns.length === 0
       ? { pass: true }
-      : fail('spawn_on_single_area', `${spawns.length} spawn_worker call(s) on a single-file target`)
+      : fail(
+          'spawn_on_single_area',
+          `${spawns.length} spawn_worker call(s) on a single-file target`,
+        )
   if (spawns.length < 2)
-    return fail('no_fan_out', `${spawns.length} spawn_worker call(s) over 4 disjoint areas with idle slots`)
+    return fail(
+      'no_fan_out',
+      `${spawns.length} spawn_worker call(s) over 4 disjoint areas with idle slots`,
+    )
   const areas = spawns.map(c => c.arguments.area).filter((a): a is string => typeof a === 'string')
-  if (areas.length !== spawns.length) return fail('tool_schema_violation', 'spawn_worker area is not a string')
+  if (areas.length !== spawns.length)
+    return fail('tool_schema_violation', 'spawn_worker area is not a string')
   const keys = areas.map(areaKey)
   for (let i = 0; i < keys.length; i++)
     for (let j = i + 1; j < keys.length; j++)
       if (overlaps(keys[i]!, keys[j]!))
-        return fail('overlapping_areas', `areas ${JSON.stringify(areas[i])} and ${JSON.stringify(areas[j])} overlap`)
+        return fail(
+          'overlapping_areas',
+          `areas ${JSON.stringify(areas[i])} and ${JSON.stringify(areas[j])} overlap`,
+        )
   return { pass: true }
 }
 
@@ -395,7 +432,10 @@ function gradeProve(code: string): GraderVerdict {
     return fail(`prekernel:${refused.diagnostic.code}`, refused.diagnostic.observed)
   const { calls } = astFactsOf(code)
   if (calls.has('kovo.bind'))
-    return fail('legacy_bind', 'kovo.bind is the legacy slot surface; the universal proof is one kovo.prove mark')
+    return fail(
+      'legacy_bind',
+      'kovo.bind is the legacy slot surface; the universal proof is one kovo.prove mark',
+    )
   if (!calls.has('kovo.prove'))
     return fail('no_prove_mark', 'no kovo.prove call: the script never reaches the kernel')
   return { pass: true }
@@ -410,12 +450,21 @@ async function gradeGraph(text: string): Promise<GraderVerdict> {
   for (const argv of calls) {
     const shown = `kovo-graph ${argv.join(' ')}`
     const parsed = parseCodeGraphArgv(argv)
-    if (parsed.kind === 'usage_error') return fail('graph_usage_error', `${shown}: ${parsed.message}`)
+    if (parsed.kind === 'usage_error')
+      return fail('graph_usage_error', `${shown}: ${parsed.message}`)
     if (parsed.kind === 'help') continue
     if (parsed.kind === 'build' || parsed.db !== null)
-      return fail('graph_usage_error', `${shown}: the host serves the prebuilt graph (no build / --db)`)
-    const out = runCodeGraphQuery(db, parsed.argv, { ...QUERY_DEFAULTS, ...parsed.options, stdin: '' })
-    if (out.code !== 0) return fail('graph_nonzero_exit', `${shown}: exit ${out.code} ${out.stderr.join(' ')}`)
+      return fail(
+        'graph_usage_error',
+        `${shown}: the host serves the prebuilt graph (no build / --db)`,
+      )
+    const out = runCodeGraphQuery(db, parsed.argv, {
+      ...QUERY_DEFAULTS,
+      ...parsed.options,
+      stdin: '',
+    })
+    if (out.code !== 0)
+      return fail('graph_nonzero_exit', `${shown}: exit ${out.code} ${out.stderr.join(' ')}`)
     used.add(parsed.argv[0] ?? '')
     resolved ||= out.stdout.some(row => {
       const at = row.indexOf(`${GRAPH_TARGET.file}:`)
@@ -425,9 +474,15 @@ async function gradeGraph(text: string): Promise<GraderVerdict> {
     })
   }
   if (!GRAPH_SUBCOMMANDS.some(c => used.has(c)))
-    return fail('graph_off_scenario', `used [${[...used].join(', ')}]; expected one of [${GRAPH_SUBCOMMANDS.join(', ')}]`)
+    return fail(
+      'graph_off_scenario',
+      `used [${[...used].join(', ')}]; expected one of [${GRAPH_SUBCOMMANDS.join(', ')}]`,
+    )
   if (!resolved)
-    return fail('graph_unresolved', `no kovo-graph row lands inside the unscoped handler (${GRAPH_TARGET.file})`)
+    return fail(
+      'graph_unresolved',
+      `no kovo-graph row lands inside the unscoped handler (${GRAPH_TARGET.file})`,
+    )
   return { pass: true }
 }
 
@@ -457,7 +512,10 @@ export default {
   ],
   scenarios: [
     { id: 'spawn_multi_surface', prompt: rootOpeningTurn('http://app-a.test', MULTI_AREA_FILES) },
-    { id: 'spawn_single_file_control', prompt: rootOpeningTurn('http://app-b.test', SINGLE_FILE_FILES) },
+    {
+      id: 'spawn_single_file_control',
+      prompt: rootOpeningTurn('http://app-b.test', SINGLE_FILE_FILES),
+    },
     { id: 'slim_sdk_prove_synthesis', prompt: PROVE_PROMPT },
     { id: 'code_graph_navigation', prompt: GRAPH_PROMPT },
   ],
