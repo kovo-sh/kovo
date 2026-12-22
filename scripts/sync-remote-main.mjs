@@ -50,7 +50,7 @@ import { createLockFile, readLockFile, removeLockIf, replaceLockIf } from './lib
 import { resolveKovoTmpDir } from './lib/kovo-tmpdir.mjs'
 import { findRemoteNode, remoteLayoutDir, remoteTmpExpr, resolveLocalPath } from './lib/kovo-paths.mts'
 // One installer per tree: the coordinator's root-deps repair runs the same command under the same lock.
-import { NPM_INSTALL_LOCK, NPM_INSTALL_LOCK_STALE_MIN, REMOTE_NPM_CI_SH, ROOT_DEPS_STAMP } from './lib/pool-sync-deps.mts'
+import { NPM_INSTALL_LOCK, REMOTE_NPM_CI_SH, ROOT_DEPS_STAMP, npmInstallLockReapSh } from './lib/pool-sync-deps.mts'
 import { BUILD_INPUT_RE_SRC } from './lib/build-inputs.mts'
 import { BUILD_SHA_STAMP, REMOTE_DEFERRED_GC_SH, TRANSIENT_FETCH_GIT_CONFIG_SH } from './lib/remote-bundle-fetch.mts'
 import { remoteBuildInstallLines } from './lib/remote-bundle-fetch.mts'
@@ -336,7 +336,7 @@ export function buildApplyScript({ repoDir, branch, remoteBundle, bundleRef, old
   }).filter(Boolean)
   // Shared mkdir install lock (pool-sync-deps repair waits on it): never two `npm ci` in one tree; held -> skip.
   const L = `"$G/${NPM_INSTALL_LOCK}"`
-  const reapStale = `find ${L} -maxdepth 0 -mmin +${NPM_INSTALL_LOCK_STALE_MIN} -exec rmdir {} + 2>/dev/null`
+  const reapStale = npmInstallLockReapSh(L)
   const bg = `${reapStale}; mkdir ${L} 2>/dev/null || exit 0; trap 'rmdir ${L}' EXIT; ${ci.join(' && ')} && ${stampCmd}`
   const nohup = `$LP nohup sh -c ${shellQuote(`G="$1"; ${bg}`)} sh "$G" </dev/null >"$G/kovo-sync-npm.log" 2>&1 &`
   return [...lines, nohup, 'echo NPM=triggered'].join('\n')

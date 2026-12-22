@@ -8,6 +8,7 @@
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import {
   chmodSync,
   mkdirSync,
@@ -22,6 +23,7 @@ import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { after, describe, it } from 'node:test'
 import { hermeticHostEnv } from './helpers/hermetic-host-env.ts'
+import { spawnAsync, type SpawnAsyncResult } from './helpers/spawn-async.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
 // Script modules load by URL, as tests/worker-memcap-host-shape.test.ts does: the scripts run as real processes below.
@@ -336,5 +338,115 @@ describe('kovo-pool-sync keeps each registered node on its own entry', () => {
       detail: 'not_provisioned',
     })
     assert.throws(() => statSync(sb.remoteRegistry), /ENOENT/)
+  })
+})
+
+describe('compute-pool.json has one locked read-modify-write; pool-join step 3 holds the npm install lock', () => {
+  const sleepMs = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+
+  it('pool-join upsert and writeNodeLifecycle racing a held write both land (no lost update)', async t => {
+    const { updatePoolRegistry } = await import(
+      pathToFileURL(join(REPO_ROOT, 'scripts', 'lib', 'pool-registry-write.mts')).href
+    )
+    const sb = sandbox('rmw')
+    const poolConfig = join(sb.env.KOVO_STATE_DIR!, 'compute-pool.json')
+    mkdirSync(sb.env.KOVO_STATE_DIR!, { recursive: true })
+    const seed = {
+      nodes: [
+        { name: 'local', interactive: true },
+        { name: 'test-worker-7', host: 'test-worker-7', interactive: false },
+        { name: 'test-worker-8', host: 'test-worker-8', interactive: false },
+      ],
+    }
+    writeFileSync(poolConfig, `${JSON.stringify(seed)}\n`)
+    chmodSync(poolConfig, 0o640) // umask-independent: the writer keeps the registry's existing mode
+    const writer = pathToFileURL(join(REPO_ROOT, 'scripts', 'lib', 'pool-registry-write.mts')).href
+    const children: Promise<SpawnAsyncResult>[] = []
+    // This process holds the registry lock with a stale read while both real writers start and block on it.
+    updatePoolRegistry(poolConfig, (text: string | null) => {
+      const opts = { cwd: REPO_ROOT, env: sb.env, signal: t.signal }
+      const lifecycle = `const m = await import(${JSON.stringify(writer)}); m.writeNodeLifecycle('test-worker-7', 'draining')`
+      children.push(
+        spawnAsync(
+          t,
+          'bash',
+          [POOL_JOIN, NODE, '--register-only', '--pool-config', poolConfig],
+          opts,
+        ),
+        spawnAsync(t, process.execPath, ['--input-type=module', '-e', lifecycle], opts),
+      )
+      sleepMs(1500)
+      const doc = JSON.parse(text!)
+      doc.nodes[2].state = 'terminated'
+      return { kind: 'write', text: `${JSON.stringify(doc, null, 2)}\n`, result: null }
+    })
+    for (const r of await Promise.all(children))
+      assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`)
+    const byName = new Map(
+      JSON.parse(readFileSync(poolConfig, 'utf8')).nodes.map((n: { name: string }) => [n.name, n]),
+    )
+    assert.equal((byName.get('test-worker-8') as { state?: string }).state, 'terminated')
+    assert.equal((byName.get('test-worker-7') as { state?: string }).state, 'draining')
+    assert.ok(byName.has(NODE), 'the pool-join upsert survived')
+    assert.equal(statSync(poolConfig).mode & 0o777, 0o640, 'the existing file mode is kept')
+    assert.throws(() => statSync(`${poolConfig}.lock`), /ENOENT/, 'the registry lock is released')
+  })
+
+  it('step 3 waits while a peer holds kovo-sync-npm.lock, then installs and releases it', async t => {
+    const { NPM_INSTALL_LOCK, REMOTE_DEPS_INSTALL_SH, ROOT_DEPS_STAMP } = await import(
+      pathToFileURL(join(REPO_ROOT, 'scripts', 'lib', 'pool-sync-deps.mts')).href
+    )
+    assert.match(
+      readFileSync(POOL_JOIN, 'utf8'),
+      /\.REMOTE_DEPS_INSTALL_SH\)/,
+      'pool-join splices it',
+    )
+    const sb = sandbox('npm-lock')
+    const tree = join(sb.dir, 'checkout')
+    gitRepo(tree, sb.env)
+    mkdirSync(join(tree, 'worker'))
+    writeFileSync(join(tree, 'package-lock.json'), '{"root":1}\n')
+    writeFileSync(join(tree, 'worker', 'package-lock.json'), '{"worker":1}\n')
+    const npmLog = join(sb.dir, 'npm.log')
+    // npm + sandbox-dev stubs: record the call and materialize the tree npm ci would create.
+    const stubBin = join(sb.dir, 'stub-bin')
+    writeFileSync(
+      join(stubBin, 'npm'),
+      `#!/bin/sh\necho "$PWD $*" >>"${npmLog}"\nmkdir -p node_modules/just-bash\n`,
+    )
+    writeFileSync(join(stubBin, 'sandbox-dev'), '#!/bin/sh\nexec "$@"\n')
+    for (const f of ['npm', 'sandbox-dev']) chmodSync(join(stubBin, f), 0o755)
+    const lock = join(tree, '.git', NPM_INSTALL_LOCK)
+    mkdirSync(lock) // a sync's detached `npm ci` holds the tree
+    let settled = false
+    const done = spawnAsync(t, 'bash', ['-c', `set -e\n${REMOTE_DEPS_INSTALL_SH}`], {
+      cwd: tree,
+      env: { ...sb.env, PATH: `${stubBin}:${sb.env.PATH}` },
+      signal: t.signal,
+    }).finally(() => (settled = true))
+    await new Promise(r => setTimeout(r, 800))
+    assert.equal(settled, false, 'still waiting on the held lock')
+    assert.throws(() => statSync(npmLog), /ENOENT/, 'no npm ci while the peer holds the lock')
+    rmSync(lock, { recursive: true })
+    const r = await done
+    assert.equal(r.status, 0, r.stderr)
+    assert.match(r.stdout, /^npm=installed$/m)
+    assert.match(r.stdout, /^worker_npm=installed$/m)
+    const calls = readFileSync(npmLog, 'utf8').trim().split('\n')
+    assert.equal(calls.length, 2, calls.join('\n'))
+    assert.match(calls[1]!, /\/worker ci /)
+    const sha = createHash('sha256').update('{"root":1}\n').digest('hex')
+    assert.equal(readFileSync(join(tree, ROOT_DEPS_STAMP), 'utf8'), `${sha}\n`)
+    assert.throws(() => statSync(lock), /ENOENT/, 'the install lock is released')
+    // Re-run: both stamps match, so nothing installs (the lock is taken and released around the check).
+    const again = spawnSync('bash', ['-c', `set -e\n${REMOTE_DEPS_INSTALL_SH}`], {
+      cwd: tree,
+      env: { ...sb.env, PATH: `${stubBin}:${sb.env.PATH}` },
+      encoding: 'utf8',
+    })
+    assert.equal(again.status, 0, again.stderr)
+    assert.match(again.stdout, /^npm=skip\nworker_npm=skip$/m)
+    assert.equal(readFileSync(npmLog, 'utf8').trim().split('\n').length, 2)
+    assert.throws(() => statSync(lock), /ENOENT/)
   })
 })

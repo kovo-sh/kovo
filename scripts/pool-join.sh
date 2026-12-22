@@ -53,7 +53,8 @@
 #   3. deps       `npm ci` only when node_modules is missing or the package-lock.json sha256 stamp changed; the same
 #                 for worker/node_modules (`npm ci --prefix worker`, lockfile-exact `npm run worker:install`) when
 #                 worker/node_modules/just-bash is missing or the worker/package-lock.json stamp changed (stamp shared
-#                 with kovo-pool-sync.mjs); build kovo-worker:v4 only when it is missing or its kovo.worker.source_hash
+#                 with kovo-pool-sync.mjs), both under the shared <git-dir>/kovo-sync-npm.lock (waited for, like
+#                 pool-sync-deps repair; a sync's detached install holds it); build kovo-worker:v4 only when it is missing or its kovo.worker.source_hash
 #                 label != the worker/ hash. Then scripts/lib/kovo-bench-slice.sh (idempotent, user-level, no root):
 #                 kovo.slice children at 8:1 CPUWeight (gates 800, workers 100, advisory 50, kovo-bench 50) and rootless
 #                 Podman in kovo-bench.slice (containers.conf cgroup_manager=systemd, podman.service/.socket Slice=,
@@ -62,8 +63,8 @@
 #                 Playwright headless-shell parity + scripts/preflight-node-capabilities.ts in the remote checkout as
 #                 step 2 left it, incl. an --allow-ahead newer checkout); any failure -> NOT_READY.
 #   5. creds      optional (--with-creds): kovo-pool-sync.mjs syncs credentials and lab manifests before registration.
-#   6. register   atomic upsert (temp file + fsync + rename, via node) of the node entry; other nodes and unknown
-#                 keys are preserved, the result is validated with the scheduler's own parser before the rename.
+#   6. register   locked upsert (pool-registry-write: lock, re-read, temp file + fsync + rename) of the node entry;
+#                 other nodes and unknown keys are preserved, the result is validated with the scheduler's own parser before the rename.
 #                 The node gets ONLY its own entry as ~/.config/kovo/compute-pool.json (0600, atomic) so nodeRole -> headless.
 #                 Then one `SANDBOX_POOL consumer=<c> kinds=<JOB_PROFILES> nodes=<eligible>` line per container
 #                 consumer, discovered from the registry (loadPoolConfig + sandboxEligibleNodes).
@@ -164,76 +165,79 @@ REMOTE_FOUNDRY="$(node_dir foundry)" || exit 1
 REMOTE_DATA="$(node_dir data)" || exit 1
 
 # ---------------------------------------------------------------------------------------------------------------
-# Step 4 helper: pool registry upsert (plan = read-only, write = atomic temp file + fsync + rename).
+# Step 4 helper: pool registry upsert (plan = read-only, write = pool-registry-write's locked read-modify-write).
 # ---------------------------------------------------------------------------------------------------------------
 # shellcheck disable=SC2016 # JavaScript source, not shell
 REGISTER_JS='
-import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeSync } from "node:fs"
-import { dirname } from "node:path"
 import { pathToFileURL } from "node:url"
-const [mode, path, name, host, repoDir, schedulerPath, sandboxRuntime] = process.argv.slice(1)
+const [mode, path, name, host, repoDir, schedulerPath, sandboxRuntime, writerPath] = process.argv.slice(1)
 const { loadPoolConfig } = await import(pathToFileURL(schedulerPath).href)
-const die = (msg) => { process.stderr.write(`pool-join: FAILED step=register reason=${msg}\n`); process.exit(1) }
-let text = null
-try { text = readFileSync(path, "utf8") } catch (err) { if (err?.code !== "ENOENT") die(`unreadable ${err?.code ?? err}`) }
-let doc
-let seeded = false
-let converted = false
-const t = (text ?? "").trim()
-if (!t) {
-  // The registry-absent pool, resolved by loadPoolConfig itself (never a second hardcoded node list).
-  doc = { nodes: loadPoolConfig({ env: {}, exists: () => false }).map(({ local, ...n }) => ({ ...n })) }
-  seeded = true
-} else if (t.startsWith("[") || t.startsWith("{")) {
-  try { doc = JSON.parse(t) } catch { die("existing registry is not valid JSON; refusing to rewrite it") }
-} else {
-  doc = { nodes: t.split(/[\s,]+/).filter(Boolean) }
-  converted = true
-}
-const list = Array.isArray(doc) ? doc : doc?.nodes
-if (!Array.isArray(list)) die("existing registry is neither a JSON array nor {\"nodes\": [...]}; refusing to rewrite it")
-const nameOf = (e) => (typeof e === "string" ? e.trim() : e?.name)
-const idx = list.findIndex((e) => nameOf(e) === name)
-const prev = idx < 0 ? undefined : list[idx]
-const base = prev === undefined ? { name } : typeof prev === "string" ? { name } : { ...prev }
-const reenabled = base.disabled === true
-delete base.disabled
-// A re-join keeps the node layout: the legacy repoDir is only written when no layout.repo names the checkout.
-const layoutRepo = base.layout && typeof base.layout === "object" && typeof base.layout.repo === "string"
-const entry = { ...base, host, interactive: typeof base.interactive === "boolean" ? base.interactive : false, ...(layoutRepo ? {} : { repoDir }) }
-// Only a step-1 probe sets sandboxRuntime; --register-only / --dry-run keep the recorded value.
-if (sandboxRuntime) entry.sandboxRuntime = sandboxRuntime
-let status = "added"
-if (idx >= 0) {
-  status = JSON.stringify(prev) === JSON.stringify(entry) ? "unchanged" : "updated"
-  list[idx] = entry
-} else {
-  list.push(entry)
-}
-const out = `${JSON.stringify(doc, null, 2)}\n`
-try { loadPoolConfig({ env: {}, exists: () => true, readFile: () => out }) } catch (err) { die(`merged registry fails scheduler validation (${err?.message ?? err})`) }
-const writes = mode === "write" && (status !== "unchanged" || seeded || converted)
-if (writes) {
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
-  const fileMode = text === null ? 0o600 : statSync(path).mode & 0o777
-  const tmp = `${path}.pool-join.${process.pid}.tmp`
-  try {
-    const fd = openSync(tmp, "wx", fileMode)
-    try { writeSync(fd, out); fsyncSync(fd) } finally { closeSync(fd) }
-    renameSync(tmp, path)
-  } catch (err) {
-    rmSync(tmp, { force: true })
-    die(`atomic write failed (${err?.code ?? err})`)
+const { readPoolRegistryText, updatePoolRegistry } = await import(pathToFileURL(writerPath).href)
+class Refusal extends Error {}
+const die = (msg) => { throw new Refusal(msg) }
+// The upsert of the registry text read (under the registry lock when writing): pool-registry-write owns the write.
+function upsert(text) {
+  let doc
+  let seeded = false
+  let converted = false
+  const t = (text ?? "").trim()
+  if (!t) {
+    // The registry-absent pool, resolved by loadPoolConfig itself (never a second hardcoded node list).
+    doc = { nodes: loadPoolConfig({ env: {}, exists: () => false }).map(({ local, ...n }) => ({ ...n })) }
+    seeded = true
+  } else if (t.startsWith("[") || t.startsWith("{")) {
+    try { doc = JSON.parse(t) } catch { die("existing registry is not valid JSON; refusing to rewrite it") }
+  } else {
+    doc = { nodes: t.split(/[\s,]+/).filter(Boolean) }
+    converted = true
   }
+  const list = Array.isArray(doc) ? doc : doc?.nodes
+  if (!Array.isArray(list)) die("existing registry is neither a JSON array nor {\"nodes\": [...]}; refusing to rewrite it")
+  const nameOf = (e) => (typeof e === "string" ? e.trim() : e?.name)
+  const idx = list.findIndex((e) => nameOf(e) === name)
+  const prev = idx < 0 ? undefined : list[idx]
+  const base = prev === undefined ? { name } : typeof prev === "string" ? { name } : { ...prev }
+  const reenabled = base.disabled === true
+  delete base.disabled
+  // A re-join keeps the node layout: the legacy repoDir is only written when no layout.repo names the checkout.
+  const layoutRepo = base.layout && typeof base.layout === "object" && typeof base.layout.repo === "string"
+  const entry = { ...base, host, interactive: typeof base.interactive === "boolean" ? base.interactive : false, ...(layoutRepo ? {} : { repoDir }) }
+  // Only a step-1 probe sets sandboxRuntime; --register-only / --dry-run keep the recorded value.
+  if (sandboxRuntime) entry.sandboxRuntime = sandboxRuntime
+  let status = "added"
+  if (idx >= 0) {
+    status = JSON.stringify(prev) === JSON.stringify(entry) ? "unchanged" : "updated"
+    list[idx] = entry
+  } else {
+    list.push(entry)
+  }
+  const out = `${JSON.stringify(doc, null, 2)}\n`
+  try { loadPoolConfig({ env: {}, exists: () => true, readFile: () => out }) } catch (err) { die(`merged registry fails scheduler validation (${err?.message ?? err})`) }
+  const writes = mode === "write" && (status !== "unchanged" || seeded || converted)
+  const enabled = list.filter((e) => !(e && typeof e === "object" && e.disabled === true)).length
+  const result = { status, seeded, converted, reenabled, written: writes, nodes: enabled, entry }
+  return writes ? { kind: "write", text: out, result } : { kind: "keep", result }
 }
-const enabled = list.filter((e) => !(e && typeof e === "object" && e.disabled === true)).length
-process.stdout.write(`${JSON.stringify({ status, seeded, converted, reenabled, written: writes, nodes: enabled, entry })}\n`)
+let result
+try {
+  if (mode === "write") result = updatePoolRegistry(path, upsert)
+  else {
+    let text = null
+    try { text = readPoolRegistryText(path) } catch (err) { die(`unreadable ${err?.code ?? err}`) }
+    result = upsert(text).result
+  }
+} catch (err) {
+  const why = err instanceof Refusal ? err.message : `write failed (${err?.code ?? err?.message ?? err})`
+  process.stderr.write(`pool-join: FAILED step=register reason=${why}\n`)
+  process.exit(1)
+}
+process.stdout.write(`${JSON.stringify(result)}\n`)
 '
 
 REG_JSON="" REG_INTERACTIVE=0 SANDBOX_RUNTIME=""
 register() { # $1 = plan|write
   REG_JSON="$(node --input-type=module -e "$REGISTER_JS" "$1" "$POOL_CONFIG" "$NAME" "$TARGET" "$REMOTE_REPO" \
-    "$SCRIPT_DIR/pool-scheduler.mjs" "$SANDBOX_RUNTIME")" || exit 1
+    "$SCRIPT_DIR/pool-scheduler.mjs" "$SANDBOX_RUNTIME" "$SCRIPT_DIR/lib/pool-registry-write.mts")" || exit 1
   local fields
   fields="$(node -e 'const r = JSON.parse(process.argv[1]); console.log(`${r.status} ${r.nodes} ${r.seeded} ${r.written} ${r.entry.interactive === true ? 1 : 0}`)' "$REG_JSON")"
   read -r REG_STATUS REG_NODES REG_SEEDED REG_WRITTEN REG_INTERACTIVE <<<"$fields"
@@ -660,29 +664,15 @@ sync_repo() { # $1 = label, $2 = local checkout, $3 = remote dir, $4 = ref
 sync_repo guardian "$REPO_DIR" "$REMOTE_REPO" "$REF"
 sync_repo foundry "$FOUNDRY_DIR" "$REMOTE_FOUNDRY" "$FOUNDRY_REF"
 
-# 3. deps: npm ci on lockfile change, worker image on worker/ source-hash change.
+# 3. deps: npm ci on lockfile change under the shared install lock (pool-sync-deps REMOTE_DEPS_INSTALL_SH), worker
+# image on worker/ source-hash change.
+DEPS_INSTALL_SH="$(node --input-type=module -e 'const { pathToFileURL } = await import("node:url")
+process.stdout.write((await import(pathToFileURL(process.argv[1]).href)).REMOTE_DEPS_INSTALL_SH)' \
+  "$SCRIPT_DIR/lib/pool-sync-deps.mts")" || fail "node=${NAME} step=deps reason=install-script-unresolved"
 DEPS_SH=": pool-join:deps
 ${DIRS_SH}"'
 set -e; kovo_checkout_enter "$repo_dir" || exit $?
-h="$(sha256sum package-lock.json | cut -d" " -f1)"
-stamp=node_modules/.kovo-pool-join-lock.sha256
-if [ -d node_modules ] && [ "$(cat "$stamp" 2>/dev/null)" = "$h" ]; then echo npm=skip
-else
-  if command -v sandbox-dev >/dev/null 2>&1; then sandbox-dev npm ci --no-audit --no-fund >&2
-  else npm ci --ignore-scripts --no-audit --no-fund >&2; fi
-  printf "%s\n" "$h" >"$stamp"; echo npm=installed
-fi
-# worker/node_modules: worker/bridge.ts compiles against it (TS2307 just-bash without it); stamp shared with kovo-pool-sync.
-wh="$(sha256sum worker/package-lock.json | cut -d" " -f1)"
-wstamp=worker/node_modules/.kovo-worker-lock.sha256
-if [ -d worker/node_modules/just-bash ] && [ "$(cat "$wstamp" 2>/dev/null)" = "$wh" ]; then echo worker_npm=skip
-else
-  if command -v sandbox-dev >/dev/null 2>&1; then sandbox-dev npm ci --prefix worker --no-audit --no-fund >&2
-  else npm ci --prefix worker --ignore-scripts --no-audit --no-fund >&2; fi
-  [ -d worker/node_modules/just-bash ] \
-    || { echo "pool-join: worker/node_modules/just-bash missing after npm ci --prefix worker" >&2; exit 1; }
-  printf "%s\n" "$wh" >"$wstamp"; echo worker_npm=installed
-fi
+'"${DEPS_INSTALL_SH}"'
 want="$(bash scripts/worker-source-hash.sh --print-hash)"
 have="$(docker image inspect -f "{{ index .Config.Labels \"kovo.worker.source_hash\" }}" kovo-worker:v4 2>/dev/null || true)"
 if [ "$have" = "$want" ]; then echo image=fresh; else bash scripts/worker-source-hash.sh --tag kovo-worker:v4 --tag kovo-worker:local >&2; echo image=built; fi
