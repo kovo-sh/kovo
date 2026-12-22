@@ -33,10 +33,14 @@ import {
   slotsFromRecord,
   valueTypeOf,
   worstErrorHit,
-  worstOutcome,
 } from './rest.ts'
-import { decodeWsArrayReplyFrame, wsArrayFrameArgs } from './ws-array-frame.ts'
-import { wsFrameEnvelopeFailure } from './ws-frame-outcome.ts'
+import {
+  decodeWsArrayReplyFrame,
+  foldWsMemberOutcomes,
+  wsArrayFrameArgs,
+  type WsMemberOutcome,
+} from './ws-array-frame.ts'
+import { type WsFrameEnvelope, wsFrameEnvelopeFailure } from './ws-frame-outcome.ts'
 
 const MAX_BATCH = 32
 const METHOD_RE = /^[A-Za-z_][\w.:/-]{0,127}$/
@@ -46,8 +50,57 @@ const INVALID_RPC_CODES: ReadonlySet<number> = new Set([-32600, -32601, -32602, 
 const WS_TYPE_KEYS = ['type', 'event', 'action', 'op'] as const
 /** Socket.IO v4 EVENT packet: Engine.IO `4` + Socket.IO `2`, optional `/namespace,` and ack id, then a JSON array. */
 const SOCKET_IO_EVENT_RE = /^42(?:(\/[^,[]{0,64}),)?\d{0,16}(\[[\s\S]*\])$/
-const OVERFLOW_MARKER = '+overflow'
 const camelToSnake = (t: string): string => t.replace(/([a-z\d])([A-Z])/g, '$1_$2')
+
+declare const WIRE_OP_ID: unique symbol
+/** A JSON-RPC / WebSocket codec op id: minted only by {@link wireOpId}. */
+type WireOpId = string & { readonly [WIRE_OP_ID]: true }
+const brandOpId = (s: string): WireOpId => s as WireOpId
+/** One wire-supplied op-id token (method, frame type, Socket.IO namespace / event): `\`, `:` and `,` escaped. */
+const escToken = (t: string): string =>
+  t.replaceAll('\\', '\\\\').replaceAll(':', '\\:').replaceAll(',', '\\,')
+/** One whole op id as a member of a `,`-joined list: batch / GraphQL op ids carry `,` themselves. */
+const escListMember = (opId: string): string => opId.replaceAll('\\', '\\\\').replaceAll(',', '\\,')
+/** Reserved batch members start with `+`, which no token grammar (`METHOD_RE`) admits and no escape produces. */
+const REFUSAL_SIGIL = '+'
+const INVALID_MEMBER = `${REFUSAL_SIGIL}invalid`
+const OVERFLOW_MARKER = `${REFUSAL_SIGIL}overflow`
+const RPC_CALL_PREFIX = 'jsonrpc:'
+const RPC_BATCH_PREFIX = `${RPC_CALL_PREFIX}batch:`
+
+/**
+ * THE op-id constructor of this codec: every wire token is escaped, so a token never forges a delimiter. A frame typed
+ * `jsonrpc:a` (`msg:jsonrpc\:a`) never aliases the JSON-RPC call `a` (`msg:jsonrpc:a`), nor the single method `batch:a`
+ * (`jsonrpc:batch\:a`) the batch `[a]` (`jsonrpc:batch:a`), nor the Socket.IO event `b:c` in `/a` the event `c` in `/a:b`.
+ */
+const wireOpId = Object.freeze({
+  rpcCall: (method: string): WireOpId => brandOpId(`${RPC_CALL_PREFIX}${escToken(method)}`),
+  /** Position-preserving batch op id: an undecodable member is `+invalid`, an overflow appends `+overflow:<n>`. */
+  rpcBatch: (calls: readonly (RpcCall | null)[], total: number): WireOpId => {
+    const members = calls.map(c => (c === null ? INVALID_MEMBER : escToken(c.method)))
+    if (total > calls.length) members.push(`${OVERFLOW_MARKER}:${total}`)
+    return brandOpId(`${RPC_BATCH_PREFIX}${members.join(',')}`)
+  },
+  rpcInvalidMember: brandOpId(`${RPC_CALL_PREFIX}${INVALID_MEMBER}`),
+  inWs: (opId: WireOpId): WireOpId => brandOpId(`msg:${opId}`),
+  wsTyped: (type: string): WireOpId => brandOpId(`msg:${escToken(type)}`),
+  wsGraphql: (typed: WireOpId, gqlOpId: string): WireOpId => brandOpId(`${typed}|${gqlOpId}`),
+  socketIo: (ns: string | null, event: string): WireOpId =>
+    brandOpId(`msg:${ns === null ? '' : `${escToken(ns)}:`}${escToken(event)}`),
+  conversation: (subs: readonly string[]): WireOpId =>
+    brandOpId(`msg:[${subs.map(escListMember).join(',')}]`),
+  handshake: brandOpId('msg:handshake'),
+  unknown: brandOpId('msg:unknown'),
+})
+
+/** The request batch op id carries a refusal member (`+invalid` / `+overflow:<n>`): its response fails closed. */
+function rpcBatchRefused(opId: string | undefined): boolean {
+  if (opId === undefined || !opId.startsWith(RPC_BATCH_PREFIX)) return false
+  return opId
+    .slice(RPC_BATCH_PREFIX.length)
+    .split(',')
+    .some(m => m.startsWith(REFUSAL_SIGIL))
+}
 
 /** Stable JSON-RPC id key for batch correlation (`''` = notification, i.e. no `id` member). */
 export function rpcIdKey(v: unknown): string {
@@ -101,55 +154,69 @@ export function jsonRpcArgsOverflow(bodyJson: unknown): boolean {
 }
 
 /**
- * Decode a JSON-RPC 2.0 request (single or batch); `null` when the body is not explicitly JSON-RPC framed. Never a read:
+ * Decode a JSON-RPC 2.0 request (single or batch); `null` when no member is explicitly JSON-RPC framed. Never a read:
  * a body-carried procedure is opaque — neither its NAME nor a replay-safe HTTP method (`GET` + body) makes it a
- * readback. A batch over MAX_BATCH carries an overflow marker instead of silently dropping the tail calls.
+ * readback. Fail closed, never a REST fallback: once one batch member is framed, the array is a JSON-RPC batch, an
+ * undecodable member keeps its position as `+invalid`, and a batch over MAX_BATCH carries an overflow marker; both make
+ * the response an `error` ({@link rpcBatchRefused}).
  */
 export function decodeJsonRpcRequest(req: ProtocolRequestView): CodecRequestMatch | null {
   const isBatch = Array.isArray(req.bodyJson)
   const all = isBatch ? (req.bodyJson as unknown[]) : [req.bodyJson]
-  const overflow = all.length > MAX_BATCH
-  const raw = all.slice(0, MAX_BATCH)
   const declared = declaresJsonRpc(req)
-  const calls = raw.map(v => asRpcCall(v, declared))
-  if (calls.length === 0 || calls.some(c => c === null)) return null
+  const framed = all.map(v => asRpcCall(v, declared))
+  if (!framed.some(c => c !== null)) return null
+  const calls = framed.slice(0, MAX_BATCH)
   const args: Record<string, unknown> = {}
-  const argSlots = (calls as RpcCall[]).flatMap((c, i) =>
-    paramSlots(c.params, isBatch ? `${i}.` : '', args),
+  const argSlots = calls.flatMap((c, i) =>
+    c === null ? [] : paramSlots(c.params, isBatch ? `${i}.` : '', args),
   )
-  const methods = (calls as RpcCall[]).map(c => c.method)
-  const subOperations = methods.map(m => `jsonrpc:${m}`)
-  const batchId = `jsonrpc:batch:${methods.join(',')}${overflow ? `,${OVERFLOW_MARKER}:${all.length}` : ''}`
+  const subOperations = calls.map(c =>
+    c === null ? wireOpId.rpcInvalidMember : wireOpId.rpcCall(c.method),
+  )
   return {
     // Position-preserving batch opId so slot swaps never collide on operationKey.
-    opId: isBatch ? batchId : subOperations[0]!,
+    opId: isBatch ? wireOpId.rpcBatch(calls, all.length) : subOperations[0]!,
     isReadOperation: false,
     ...(isBatch ? { isBatch: true, subOperations } : {}),
     args,
     argSlots,
-    rpcIds: raw.map(rpcIdKey),
+    rpcIds: calls.map((_, i) => rpcIdKey(all[i])),
   }
 }
 
-function decodeRpcOne(item: unknown): {
-  outcome: SemanticOutcome
-  reason?: string
-  substantive: boolean
-} {
-  if (!isRecord(item))
-    return { outcome: 'error', reason: 'unrecognized_envelope', substantive: false }
-  if (item.error !== undefined && item.error !== null) {
-    const err = item.error
-    const code = isRecord(err) ? err.code : undefined
-    if (typeof code === 'number' && INVALID_RPC_CODES.has(code))
-      return { outcome: 'invalid', reason: `rpc_${code}`, substantive: false }
-    const hit = classifyErrorObject(err)
-    return hit
-      ? { outcome: hit.outcome, reason: hit.reason, substantive: false }
-      : { outcome: 'error', reason: 'rpc_error', substantive: false }
+/** Inverse of `escToken`: a `\` escapes the next character. */
+function unescToken(token: string): string {
+  let out = ''
+  for (let i = 0; i < token.length; i += 1) out += token[i] === '\\' ? (token[++i] ?? '') : token[i]
+  return out
+}
+
+/**
+ * Methods of decoded JSON-RPC call op ids (unescaped, in order) — the one reader of the op-id grammar outside its
+ * constructor. `null` when any op is not one decodable call: another transport, a batch op id, or a `+invalid` member.
+ */
+export function jsonRpcCallMethods(ops: readonly string[]): string[] | null {
+  const methods: string[] = []
+  for (const op of ops) {
+    const token = op.startsWith(RPC_CALL_PREFIX) ? op.slice(RPC_CALL_PREFIX.length) : null
+    if (token === null || token.startsWith(REFUSAL_SIGIL) || op.startsWith(RPC_BATCH_PREFIX))
+      return null
+    methods.push(unescToken(token))
   }
-  if ('result' in item) return { outcome: 'ok', substantive: isSubstantive(item.result) }
-  return { outcome: 'error', reason: 'unrecognized_envelope', substantive: false }
+  return methods
+}
+
+const UNRECOGNIZED_RPC_MEMBER: WsMemberOutcome = Object.freeze({
+  envelope: Object.freeze({ outcome: 'error' }),
+  substantive: false,
+})
+
+/** One JSON-RPC response item: a `result` / `error` member reduces through the one frame reducer, else `error`. */
+function rpcResponseMember(item: unknown): WsMemberOutcome {
+  const answered =
+    isRecord(item) && ('result' in item || (item.error !== undefined && item.error !== null))
+  return answered ? decodeWsFrameOutcome(item) : UNRECOGNIZED_RPC_MEMBER
 }
 
 /** 3xx to a login / IdP page -> `denied` (`auth_redirect`); `null` for every other status. */
@@ -190,21 +257,22 @@ export function decodeJsonRpcResponse(
       hasSubstantiveData: false,
     }
   }
-  const items = Array.isArray(res.json) ? res.json.slice(0, MAX_BATCH) : [res.json]
-  const decoded = items.map(decodeRpcOne)
-  const overflow =
-    (Array.isArray(res.json) && res.json.length > MAX_BATCH) ||
-    (req.opId ?? '').includes(`,${OVERFLOW_MARKER}:`)
-  const outcome = worstOutcome([
-    ...decoded.map(d => d.outcome),
-    ...(overflow ? ['error' as const] : []),
+  const items = Array.isArray(res.json) ? res.json : [res.json]
+  const refused = items.length > MAX_BATCH || rpcBatchRefused(req.opId)
+  const fold = foldWsMemberOutcomes([
+    ...items.map(rpcResponseMember),
+    ...(refused ? [UNRECOGNIZED_RPC_MEMBER] : []),
   ])
-  const reason = decoded.find(d => d.outcome === outcome)?.reason
+  return { ...toCodecDecode(fold, 'rpc_error'), dataPayload: res.json }
+}
+
+/** A reduced reading as a codec decode: the transport's denial label backs a reason-less `denied`. */
+function toCodecDecode(o: WsMemberOutcome, fallbackReason: string): CodecResponseDecode {
+  const { outcome, denialReason } = o.envelope
   return {
     outcome,
-    ...(outcome === 'denied' ? { denialReason: reason ?? 'rpc_error' } : {}),
-    hasSubstantiveData: decoded.some(d => d.substantive),
-    dataPayload: res.json,
+    ...(outcome === 'denied' ? { denialReason: denialReason ?? fallbackReason } : {}),
+    hasSubstantiveData: o.substantive,
   }
 }
 
@@ -219,10 +287,11 @@ function frameType(frame: unknown): string | null {
 
 /**
  * Socket.IO `42[/ns,][ack]["evt", ...args]` -> `{ event, args }` (`/ns:evt`); `null` for any other text. The namespace
- * escapes `\` and `:` (QA lossy-identity-keys), so its first bare `:` ends it: `42/a:b,["c"]` (`/a\:b:c`) never aliases
- * `42/a,["b:c"]` (`/a:b:c`). An event always starts with a letter or `_` (`METHOD_RE`), never a namespace's `/`.
+ * and the event escape `\` and `:` (QA lossy-identity-keys; {@link wireOpId}), so the one bare `:` ends the namespace:
+ * `42/a:b,["c"]` (`/a\:b:c`) never aliases `42/a,["b:c"]` (`/a:b\:c`). An event always starts with a letter or `_`
+ * (`METHOD_RE`), never a namespace's `/`.
  */
-function socketIoEvent(text: string | undefined): { event: string; args: unknown[] } | null {
+function socketIoEvent(text: string | undefined): { opId: WireOpId; args: unknown[] } | null {
   const m = typeof text === 'string' ? SOCKET_IO_EVENT_RE.exec(text.trim()) : null
   if (!m) return null
   let arr: unknown
@@ -232,19 +301,17 @@ function socketIoEvent(text: string | undefined): { event: string; args: unknown
     return null
   }
   if (!Array.isArray(arr) || typeof arr[0] !== 'string' || !METHOD_RE.test(arr[0])) return null
-  const ns = m[1] && m[1] !== '/' ? `${m[1].replaceAll('\\', '\\\\').replaceAll(':', '\\:')}:` : ''
-  return { event: `${ns}${arr[0]}`, args: arr.slice(1) }
+  return { opId: wireOpId.socketIo(m[1] && m[1] !== '/' ? m[1] : null, arr[0]), args: arr.slice(1) }
 }
 
 /** GraphQL-over-WS `subscribe` / `start` frame -> `msg:<type>|gql:<op>` (`|` is no type char) with variables as args; `null` when not GraphQL. */
 function wsGraphqlOp(
   req: ProtocolRequestView,
-  type: string | null,
-  frame: Record<string, unknown>,
+  typed: WireOpId | null,
+  payload: unknown,
 ): CodecRequestMatch | null {
-  const payload = frame.payload
   if (
-    type === null ||
+    typed === null ||
     !isRecord(payload) ||
     (typeof payload.query !== 'string' && !isRecord(payload.extensions))
   )
@@ -258,7 +325,7 @@ function wsGraphqlOp(
     bodyJson: payload,
   })
   return gql
-    ? { ...gql, opId: `msg:${type}|${gql.opId}`, isReadOperation: false, method: 'WS' }
+    ? { ...gql, opId: wireOpId.wsGraphql(typed, gql.opId), isReadOperation: false, method: 'WS' }
     : null
 }
 
@@ -357,9 +424,6 @@ function wsFramesOf(json: unknown, text: string | undefined): readonly unknown[]
   return isWsFramesEnvelope(encoded) ? encoded.frames : null
 }
 
-/** Escape a frame opId for the multi-frame join: batch / GraphQL opIds carry `,` themselves. */
-const escFrameOpId = (opId: string): string => opId.replaceAll('\\', '\\\\').replaceAll(',', '\\,')
-
 /**
  * WebSocket conversation -> non-read operation. A multi-frame conversation decodes EVERY frame on its own and keeps
  * each real sub-operation in order (`msg:[msg:connection_init,msg:subscribe|gql:<op>]`), its args prefixed by frame
@@ -382,7 +446,7 @@ export function decodeWsRequest(wire: ProtocolRequestView): CodecRequestMatch {
     for (const slot of sub.argSlots) argSlots.push({ ...slot, name: `${i}.${slot.name}` })
   })
   return {
-    opId: `msg:[${subs.map(sub => escFrameOpId(sub.opId)).join(',')}]`,
+    opId: wireOpId.conversation(subs.map(sub => sub.opId)),
     isReadOperation: false,
     args,
     argSlots,
@@ -392,14 +456,21 @@ export function decodeWsRequest(wire: ProtocolRequestView): CodecRequestMatch {
 
 /**
  * One WebSocket frame -> distinct non-read sub-operation: `msg:jsonrpc:<method>`, `msg:subscribe|gql:<op>`, Socket.IO
- * `msg:<evt>`, else `msg:<type>` (`msg:handshake` for an empty upgrade body, `msg:unknown` for opaque frames).
+ * `msg:<evt>`, else `msg:<type>` (`msg:handshake` for an empty upgrade body, `msg:unknown` for opaque frames). The
+ * frame's type op and arg source come from the one reducer ({@link decodeWsFrameOutcome}).
  */
 function decodeWsFrame(req: ProtocolRequestView): CodecRequestMatch {
   const frame = req.bodyJson
-  const type = frameType(frame)
-  const rpc = type === null ? decodeJsonRpcRequest(req) : null
-  if (rpc) return { ...rpc, opId: `msg:${rpc.opId}`, isReadOperation: false, method: 'WS' }
-  const gql = isRecord(frame) ? wsGraphqlOp(req, type, frame) : null
+  const reduced = decodeWsFrameOutcome(frame)
+  const rpc = reduced.opId === null ? decodeJsonRpcRequest(req) : null
+  if (rpc)
+    return {
+      ...rpc,
+      opId: wireOpId.inWs(rpc.opId as WireOpId),
+      isReadOperation: false,
+      method: 'WS',
+    }
+  const gql = reduced.kind === 'record' ? wsGraphqlOp(req, reduced.opId, reduced.payload) : null
   if (gql) return gql
   const args: Record<string, unknown> = {}
   const argSlots: ArgSlot[] = []
@@ -410,40 +481,18 @@ function decodeWsFrame(req: ProtocolRequestView): CodecRequestMatch {
       assignArgs(args, first)
       argSlots.push(...slotsFromRecord(first, 'body'))
     } else argSlots.push(...paramSlots(sio.args, '$', args))
-    return { opId: `msg:${sio.event}`, isReadOperation: false, args, argSlots, method: 'WS' }
+    return { opId: sio.opId, isReadOperation: false, args, argSlots, method: 'WS' }
   }
-  if (isRecord(frame)) {
-    const payload = isRecord(frame.payload)
-      ? frame.payload
-      : isRecord(frame.data)
-        ? frame.data
-        : undefined
-    const src =
-      payload ??
-      Object.fromEntries(
-        Object.entries(frame).filter(([k]) => !(WS_TYPE_KEYS as readonly string[]).includes(k)),
-      )
-    assignArgs(args, src)
-    argSlots.push(...slotsFromRecord(src, 'body'))
+  if (reduced.kind === 'record') {
+    assignArgs(args, reduced.argSource)
+    argSlots.push(...slotsFromRecord(reduced.argSource, 'body'))
   } else if (Array.isArray(frame)) argSlots.push(...wsArrayFrameArgs(frame, args))
   const opId =
-    type !== null
-      ? `msg:${type}`
-      : (req.bodyText ?? '').trim() === '' && frame === undefined
-        ? 'msg:handshake'
-        : 'msg:unknown'
+    reduced.opId ??
+    ((req.bodyText ?? '').trim() === '' && frame === undefined
+      ? wireOpId.handshake
+      : wireOpId.unknown)
   return { opId, isReadOperation: false, args, argSlots, method: 'WS' }
-}
-
-/** Error-shaped WS payload: GraphQL `payload.errors[]` on `next` / `data` frames, or a REST error envelope on payload/data. */
-function payloadErrorHit(frame: Record<string, unknown>): ReturnType<typeof worstErrorHit> | null {
-  for (const p of [frame.payload, frame.data]) {
-    if (isRecord(p) && Array.isArray(p.errors) && p.errors.length > 0)
-      return worstErrorHit(p.errors)
-    const env = classifyErrorEnvelope(p)
-    if (env) return env
-  }
-  return null
 }
 
 /** Classify a WebSocket reply (single frame, multi-frame envelope, or a rejected handshake), fail-closed. */
@@ -460,33 +509,16 @@ export function decodeWsResponse(wire: ProtocolResponseView): CodecResponseDecod
       hasSubstantiveData: false,
     }
   }
+  // A multi-frame reply folds every frame's reduction: a refused subscription `error` frame after an `ack` is never `ok`.
   const frames = wsFramesOf(res.json, res.bodyText)
-  if (frames !== null) return decodeWsReplyFrames(frames, res.json ?? { frames })
+  if (frames !== null) {
+    const fold = foldWsMemberOutcomes(frames.map(decodeWsFrameOutcome))
+    return { ...toCodecDecode(fold, 'ws_error'), dataPayload: res.json ?? { frames } }
+  }
   if (res.status === 101 && res.json === undefined && !res.bodyText)
     return { outcome: 'ok', hasSubstantiveData: false }
-  return decodeWsReplyFrame(res.json)
-}
-
-/**
- * Multi-frame reply: every frame classified on its own, the worst outcome wins (a refused subscription `error` frame
- * after an `ack` is never `ok`); substantive only when an `ok` frame carries a substantive `payload` / `data` member
- * (a bare control frame such as `connection_ack` is protocol chatter, never data).
- */
-function decodeWsReplyFrames(frames: readonly unknown[], payload: unknown): CodecResponseDecode {
-  const decoded = frames.map(decodeWsReplyFrame)
-  const outcome = worstOutcome(decoded.map(d => d.outcome))
-  const reason = decoded.find(d => d.outcome === outcome)?.denialReason
-  // A tuple frame's own decode already weighs only its container members (`$[i]`).
-  const carriesData = (frame: unknown, d: CodecResponseDecode): boolean =>
-    Array.isArray(frame)
-      ? d.hasSubstantiveData
-      : isRecord(frame) && isSubstantive(frame.payload ?? frame.data)
-  return {
-    outcome,
-    ...(outcome === 'denied' ? { denialReason: reason ?? 'ws_error' } : {}),
-    hasSubstantiveData: decoded.some((d, i) => d.outcome === 'ok' && carriesData(frames[i], d)),
-    dataPayload: payload,
-  }
+  const one = toCodecDecode(decodeWsFrameOutcome(res.json), 'ws_error')
+  return one.outcome === 'ok' ? { ...one, dataPayload: res.json } : one
 }
 
 /**
@@ -499,55 +531,116 @@ function typeTokenFailure(type: string): SemanticOutcome | null {
   return GENERIC_FAILURE_TOKEN_RE.test(camelToSnake(type)) ? (coded ?? 'error') : null
 }
 const WS_TUPLE_MEMBERS = Object.freeze({
-  record: (member: Record<string, unknown>) => decodeWsReplyFrame(member),
+  record: (member: Record<string, unknown>): WsMemberOutcome => decodeWsFrameOutcome(member),
   token: typeTokenFailure,
 })
 
-/** Classify one WebSocket reply frame (a JSON-array tuple decodes positionally), fail-closed on unrecognized frames. */
-function decodeWsReplyFrame(frame: unknown): CodecResponseDecode {
-  if (Array.isArray(frame)) return decodeWsArrayReplyFrame(frame, WS_TUPLE_MEMBERS)
-  if (!isRecord(frame)) return { outcome: 'error', hasSubstantiveData: false }
-  // A bare record reply reads as a top-level error envelope exactly as the same record as a tuple member does.
-  const env = wsFrameEnvelopeFailure(frame)
-  if (env) {
-    return {
-      outcome: env.outcome,
-      ...(env.outcome === 'denied' ? { denialReason: env.denialReason ?? 'ws_error' } : {}),
-      hasSubstantiveData: false,
-    }
+/**
+ * One frame's reduction (request and reply paths read the same one). A record frame also yields its typed op
+ * (`msg:<type>`, `null` when untyped), its GraphQL-over-WS `payload`, and its request arg source.
+ */
+type WsFrameOutcome =
+  | (WsMemberOutcome & { readonly kind: 'tuple' | 'opaque'; readonly opId: null })
+  | (WsMemberOutcome & {
+      readonly kind: 'record'
+      readonly opId: WireOpId | null
+      readonly payload: unknown
+      readonly argSource: Readonly<Record<string, unknown>>
+    })
+
+const OPAQUE_FRAME: WsFrameOutcome = Object.freeze({
+  kind: 'opaque',
+  envelope: Object.freeze({ outcome: 'error' }),
+  substantive: false,
+  opId: null,
+})
+const OK_ENVELOPE: WsFrameEnvelope = Object.freeze({ outcome: 'ok' })
+const WS_TYPE_KEY_SET: ReadonlySet<string> = new Set(WS_TYPE_KEYS)
+const withoutTypeKeys = (frame: Record<string, unknown>): Record<string, unknown> =>
+  Object.fromEntries(Object.entries(frame).filter(([k]) => !WS_TYPE_KEY_SET.has(k)))
+
+/**
+ * THE per-frame reducer: every entry point (single reply, multi-frame frame, tuple member, JSON-RPC batch item, request
+ * frame) reads a frame only here, and this is the only place a frame's `payload` / `data` / `result` members are
+ * weighed (`scripts/static-invariants/no-ws-frame-payload-bypass.mts`). A tuple folds member by member; a non-record,
+ * non-array frame is undecodable (`error`). A record's data member is the first present of `payload` / `data` /
+ * `result` (a present `null` member is no data), else the frame without its type keys: a bare `{type:"pong"}` is
+ * chatter, never data. Substantive only on an `ok` reading.
+ */
+function decodeWsFrameOutcome(frame: unknown): WsFrameOutcome {
+  if (Array.isArray(frame))
+    return { kind: 'tuple', ...decodeWsArrayReplyFrame(frame, WS_TUPLE_MEMBERS), opId: null }
+  if (!isRecord(frame)) return OPAQUE_FRAME
+  const type = frameType(frame)
+  const payload = frame.payload
+  const data = frame.data
+  const members = [payload, data, frame.result]
+  const present = members.find(v => v !== undefined && v !== null)
+  const carriesMember = 'payload' in frame || 'data' in frame || 'result' in frame
+  const dataMember = present ?? (carriesMember ? null : withoutTypeKeys(frame))
+  const envelope = recordFrameEnvelope(frame, type ?? '', frame.error ?? payload ?? frame, [
+    payload,
+    data,
+  ])
+  return {
+    kind: 'record',
+    envelope,
+    substantive: envelope.outcome === 'ok' && isSubstantive(dataMember),
+    opId: type === null ? null : wireOpId.wsTyped(type),
+    payload,
+    argSource: isRecord(payload) ? payload : isRecord(data) ? data : withoutTypeKeys(frame),
   }
-  const type = frameType(frame) ?? ''
+}
+
+/** A frame `error` member carrying a JSON-RPC reserved request-error code (`-32600` .. `-32700`) -> `invalid`. */
+function rpcInvalidCode(err: unknown): boolean {
+  return isRecord(err) && typeof err.code === 'number' && INVALID_RPC_CODES.has(err.code)
+}
+
+/**
+ * Outcome of one record frame, worst evidence first: a JSON-RPC reserved request-error code, the top-level error
+ * envelope, an error member or a failure type token, an error envelope on a data carrier; else `ok`.
+ */
+function recordFrameEnvelope(
+  frame: Record<string, unknown>,
+  type: string,
+  errSrc: unknown,
+  carriers: readonly unknown[],
+): WsFrameEnvelope {
+  const err = frame.error
+  if (rpcInvalidCode(err)) return { outcome: 'invalid' }
+  const env = wsFrameEnvelopeFailure(frame)
+  if (env) return env
   // A frame type spelling an auth-denial table key (`SESSION_EXPIRED`, `error:unauthorized`) or a generic failure token
   // is an error frame; the denial kind is read off the code table, never an English rewrite of the type.
-  const typeOutcome = codeOutcomeOfSegments(type)
-  const errLike =
-    typeTokenFailure(type) !== null ||
-    (frame.error !== undefined && frame.error !== null && frame.error !== false)
-  if (errLike) {
-    const errSrc = frame.error ?? frame.payload ?? frame
+  if (typeTokenFailure(type) !== null || (err !== undefined && err !== null && err !== false)) {
     const errHit = Array.isArray(errSrc) ? worstErrorHit(errSrc) : classifyErrorObject(errSrc)
+    const typeOutcome = codeOutcomeOfSegments(type)
     const hit =
       (errHit && errHit.outcome !== 'error' ? errHit : null) ??
       (typeOutcome ? { outcome: typeOutcome, reason: type } : null)
-    const outcome = hit?.outcome ?? 'error'
-    return {
-      outcome,
-      ...(outcome === 'denied' ? { denialReason: hit?.reason ?? 'ws_error' } : {}),
-      hasSubstantiveData: false,
-    }
+    return hitEnvelope(hit)
   }
-  const payloadHit = payloadErrorHit(frame)
-  if (payloadHit) {
-    const { outcome, reason } = payloadHit
-    return {
-      outcome,
-      ...(outcome === 'denied' ? { denialReason: reason ?? 'ws_error' } : {}),
-      hasSubstantiveData: false,
-    }
+  const carrierHit = carrierErrorHit(carriers)
+  return carrierHit ? hitEnvelope(carrierHit) : OK_ENVELOPE
+}
+
+function hitEnvelope(
+  hit: { readonly outcome: SemanticOutcome; readonly reason?: string | undefined } | null,
+): WsFrameEnvelope {
+  const outcome = hit?.outcome ?? 'error'
+  return outcome === 'denied' && hit?.reason !== undefined
+    ? { outcome, denialReason: hit.reason }
+    : { outcome }
+}
+
+/** Error-shaped data carrier: GraphQL `errors[]` on `next` / `data` frames, or a REST error envelope. */
+function carrierErrorHit(carriers: readonly unknown[]): ReturnType<typeof worstErrorHit> | null {
+  for (const p of carriers) {
+    if (isRecord(p) && Array.isArray(p.errors) && p.errors.length > 0)
+      return worstErrorHit(p.errors)
+    const env = classifyErrorEnvelope(p)
+    if (env) return env
   }
-  return {
-    outcome: 'ok',
-    hasSubstantiveData: isSubstantive(frame.payload ?? frame.data ?? frame),
-    dataPayload: frame,
-  }
+  return null
 }

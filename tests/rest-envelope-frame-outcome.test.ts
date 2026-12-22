@@ -12,9 +12,12 @@ import {
   decodeRestResponse,
 } from '../src/server/protocol/codecs/rest.ts'
 import { envelopeFailureOf, envelopeHitOf } from '../src/server/protocol/codecs/rest-envelope.ts'
-import { decodeWsArrayReplyFrame } from '../src/server/protocol/codecs/ws-array-frame.ts'
 import {
-  decodeWsFrameOutcome,
+  decodeWsArrayReplyFrame,
+  type WsMemberOutcome,
+} from '../src/server/protocol/codecs/ws-array-frame.ts'
+import {
+  decodeWsFrameEnvelope,
   wsFrameEnvelopeFailure,
 } from '../src/server/protocol/codecs/ws-frame-outcome.ts'
 
@@ -33,7 +36,7 @@ const decode = (status: number, json: unknown, isReadOperation = true): CodecRes
 
 /** Transport stand-in: a record member reads `ok` with data, no scalar spells a failure token. */
 const OK_MEMBERS = Object.freeze({
-  record: (): CodecResponseDecode => ({ outcome: 'ok', hasSubstantiveData: true }),
+  record: (): WsMemberOutcome => ({ envelope: { outcome: 'ok' }, substantive: true }),
   token: () => null,
 })
 
@@ -220,7 +223,7 @@ describe('ws-frame-outcome: the dedicated frame outcome source', () => {
       'scalar',
       [1, 2],
     ]) {
-      const frame = decodeWsFrameOutcome(json)
+      const frame = decodeWsFrameEnvelope(json)
       const body = decodeErrorEnvelope(json, 'envelope')
       assert.equal(frame.source, 'frame')
       assert.equal(frame.kind, body.kind, JSON.stringify(json))
@@ -230,7 +233,7 @@ describe('ws-frame-outcome: the dedicated frame outcome source', () => {
 
   test('a reason-less classified frame denial falls back to ws_error, an HTTP body one to envelope', () => {
     const json = { success: false, status: 403 }
-    assert.equal(decodeWsFrameOutcome(json).kind, 'classified')
+    assert.equal(decodeWsFrameEnvelope(json).kind, 'classified')
     assert.deepEqual(wsFrameEnvelopeFailure(json), {
       outcome: 'denied',
       denialReason: 'status_403',
@@ -245,20 +248,20 @@ describe('ws-frame-outcome: the dedicated frame outcome source', () => {
       [null, 'r1', { Success: false, Data: { requestedId: 42 } }],
       OK_MEMBERS,
     )
-    assert.notEqual(pascal.outcome, 'ok')
-    assert.equal(pascal.hasSubstantiveData, false)
+    assert.notEqual(pascal.envelope.outcome, 'ok')
+    assert.equal(pascal.substantive, false)
     const opaque = decodeWsArrayReplyFrame(
       ['r2', { code: 40004, msg: 'Object not exist' }],
       OK_MEMBERS,
     )
-    assert.equal(opaque.outcome, 'error')
-    assert.equal(opaque.denialReason, undefined)
+    assert.equal(opaque.envelope.outcome, 'error')
+    assert.equal(opaque.envelope.denialReason, undefined)
     const denied = decodeWsArrayReplyFrame(
       ['r3', { success: false, code: 'FORBIDDEN' }],
       OK_MEMBERS,
     )
-    assert.equal(denied.outcome, 'denied')
-    assert.equal(denied.denialReason, 'FORBIDDEN')
+    assert.equal(denied.envelope.outcome, 'denied')
+    assert.equal(denied.envelope.denialReason, 'FORBIDDEN')
   })
 
   test('clean twin: a tuple whose container member is a success envelope stays ok', () => {
@@ -266,7 +269,7 @@ describe('ws-frame-outcome: the dedicated frame outcome source', () => {
       ['r4', { Success: true, Data: { requestedId: 42 } }],
       OK_MEMBERS,
     )
-    assert.equal(d.outcome, 'ok')
-    assert.equal(d.hasSubstantiveData, true)
+    assert.equal(d.envelope.outcome, 'ok')
+    assert.equal(d.substantive, true)
   })
 })
