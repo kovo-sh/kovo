@@ -170,6 +170,19 @@ export const PROVIDER_FAILBACK_BACKOFF_BOUNDS = Object.freeze({
 } as const)
 
 /**
+ * Turn-boundary failback of a fallback sticky pin (`engine/provider-circuit-breaker.ts` `orderCandidates`). A session
+ * pinned to a lower-priority fallback after a transient primary fault would otherwise stay KV-pinned to it for the
+ * whole continuous session. Once the higher-priority lead is `CLOSED` and undemoted again, the pin is released at the
+ * next turn boundary (never mid-turn) when EITHER the fallback's rolling median served latency is at least
+ * `slowFallbackLatencyRatio` times the lead's, OR the pin is `fallbackPinMaxMs` old. One cold prefill on the lead is
+ * the bounded cost; the per-profile served-prefix tracking keeps a return to a warm profile cache-aware.
+ */
+export const PROVIDER_FALLBACK_PIN_BOUNDS = Object.freeze({
+  fallbackPinMaxMs: 120_000,
+  slowFallbackLatencyRatio: 2,
+} as const)
+
+/**
  * Active-streaming provider deadline (`runtime/llm/provider-stream-deadline.ts`, the `live-turn-driver.ts` hard guard).
  * An attempt's `totalTimeoutMs` bounds the wait before substantive output. Once the stream emits its first substantive
  * frame, its total deadline (still measured from request send) extends to `max(totalTimeoutMs,
@@ -277,6 +290,7 @@ export const LLM_CONCURRENCY_GOVERNOR_BOUNDS = Object.freeze({
  *     multiplicative decreases trip the circuit (for `rateLimitCooldownMs`, or `Retry-After`);
  *   - `serverErrorTripThreshold` consecutive 5xx trip;
  *   - `failback` (`PROVIDER_FAILBACK_BACKOFF_BOUNDS`) demotes a faulting profile behind healthy siblings without shedding it.
+ *   - `fallbackPin` (`PROVIDER_FALLBACK_PIN_BOUNDS`) releases a slow or aged fallback sticky pin at a turn boundary.
  */
 // kovo-cap: physical:RUN_SHARED_PROVIDER_CIRCUIT
 export const RUN_SHARED_COOLDOWN_POLICY = Object.freeze({
@@ -289,6 +303,7 @@ export const RUN_SHARED_COOLDOWN_POLICY = Object.freeze({
   rateLimitCooldownMs: 30_000,
   serverErrorTripThreshold: 2,
   failback: PROVIDER_FAILBACK_BACKOFF_BOUNDS,
+  fallbackPin: PROVIDER_FALLBACK_PIN_BOUNDS,
 } as const)
 
 /**

@@ -8,6 +8,7 @@
  */
 import type { Run, Store } from '../store.ts'
 import { assertNever } from './coding-swarm/seam-contracts.ts'
+import type { ProviderFailbackRelease } from './provider-circuit-breaker.ts'
 import type {
   ProviderFailbackDemotedLead,
   ProviderFailbackEvent,
@@ -18,6 +19,7 @@ const PROVIDER_FAILBACK_DEMOTED_COUNTER = 'provider.failback_backoff_demoted'
 
 const BACKOFF_EVENT = 'v9.option7.provider_failback_backoff'
 const RECOVERED_EVENT = 'v9.option7.provider_failback_backoff_recovered'
+const RELEASED_EVENT = 'v9.option7.provider_failback_released'
 
 /** Turn coordinates stamped on telemetry. */
 interface FailbackTurnRef {
@@ -60,6 +62,35 @@ export function noteFailbackDemotedLead(
     profileId: lead.profileId,
     toProfileId: lead.toProfileId,
   })
+}
+
+/** Report a fallback sticky pin the shared circuit released at this turn boundary (the lead serves this turn first). */
+export function noteFailbackPinReleased(
+  sink: FailbackTelemetrySink,
+  ref: FailbackTurnRef,
+  release: ProviderFailbackRelease | null,
+): void {
+  if (release === null) return
+  try {
+    sink.storage.event(
+      sink.run.id,
+      RELEASED_EVENT,
+      `Option 7 v9 released the ${release.reason} fallback pin ${release.fromProfileId} -> ${release.toProfileId} ` +
+        `at ${ref.asset.assetId} turn ${ref.turn} (pinned ${release.pinAgeMs}ms).`,
+      {
+        assetId: ref.asset.assetId,
+        turn: ref.turn,
+        reason: release.reason,
+        fromProfileId: release.fromProfileId,
+        toProfileId: release.toProfileId,
+        pinAgeMs: release.pinAgeMs,
+        pinnedMedianMs: release.pinnedMedianMs,
+        leadMedianMs: release.leadMedianMs,
+      },
+    )
+  } catch {
+    /* telemetry is additive; the shared circuit's routing stays authoritative */
+  }
 }
 
 function describe(
