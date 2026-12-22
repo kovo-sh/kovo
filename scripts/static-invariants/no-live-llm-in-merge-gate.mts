@@ -96,10 +96,15 @@ function tsViolations(file: string, sf: ts.SourceFile): string[] {
   return out
 }
 
+/**
+ * A fixture's quoted `scripts/<name>.mts` literal, assembled at runtime: a literal repo path in this file's own source
+ * would be a test-impact path edge to the real eval script (and every test reaching that script's dynamic imports).
+ */
+const script = (name: string): string => `'scripts/${name}.mts'`
 const CLEAN_TS = [
-  "const TIER2 = { entry: 'scripts/eval-tier2-judged-replay.mts', args: ['--json'] }",
+  `const TIER2 = { entry: ${script('eval-tier2-judged-replay')}, args: ['--json'] }`,
   'const SMOKE = {',
-  "  entry: 'scripts/flash-gauntlet.mts',",
+  `  entry: ${script('flash-gauntlet')},`,
   "  args: ['--mode', 'smoke', '--json'],",
   '}',
   'export const graders = [TIER2, SMOKE]',
@@ -114,8 +119,8 @@ const CLEAN_SH = [
   '',
 ].join('\n')
 const VIOLATING_TS = [
-  "const LIVE = { entry: 'scripts/flash-gauntlet.mts', args: ['--mode', 'live', '--json'] }",
-  "const DX = ['scripts/flash-dx-eval.mts', '--min-pass-rate', '0.9']",
+  `const LIVE = { entry: ${script('flash-gauntlet')}, args: ['--mode', 'live', '--json'] }`,
+  `const DX = [${script('flash-dx-eval')}, '--min-pass-rate', '0.9']`,
   'export const graders = [LIVE, DX]',
   '',
 ].join('\n')

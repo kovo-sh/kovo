@@ -5,6 +5,7 @@ import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import { join, resolve } from 'node:path'
 import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { getAppRuntime } from '../src/server/app-runtime.ts'
 import type { AppRuntime } from '../src/server/app-runtime.ts'
 import { BrowserCaptureManager } from '../src/server/boundary/auth/browser-session-auth.ts'
@@ -671,6 +672,14 @@ export function installHostUncaughtExceptionGuard(options: HostUncaughtGuardOpti
   }
 }
 
+/**
+ * The vite SSR bundle `<buildDir>/server/server.js` (`npm run build`), the one loader of both `kovo serve` (the repo's
+ * `build/`) and `kovo inspect serve` (`--ui-build`, scripts/lib/inspect-ui-host.ts).
+ */
+export async function importBuildServer(buildDir: string): Promise<Record<string, unknown>> {
+  return await import(pathToFileURL(join(buildDir, 'server', 'server.js')).href) as Record<string, unknown>
+}
+
 async function main() {
   hardenHostProcess()
   const servePaths = resolveServeStatePaths(process.env)
@@ -687,8 +696,7 @@ async function main() {
     killSwitchFilePath,
     autoRecoverStore: false,
   })
-  const serverEntry = new URL('../build/server/server.js', import.meta.url).href
-  const { default: app, initialize } = await import(serverEntry) as {
+  const { default: app, initialize } = await importBuildServer(fileURLToPath(new URL('../build', import.meta.url))) as {
     default: LocalApp
     initialize: (options?: { dataDir?: string; killSwitchFilePath?: string }) => AppRuntime | void
   }
