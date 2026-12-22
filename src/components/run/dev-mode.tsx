@@ -269,11 +269,16 @@ export type InspectOverlayState =
 
 const optText = (v: unknown): string | null | undefined =>
   v === undefined ? null : typeof v === 'string' ? v : undefined
-const VERDICTS: readonly InspectFindingVerdict[] = ['true_positive', 'false_positive', 'needs_review']
+const VERDICTS: readonly InspectFindingVerdict[] = [
+  'true_positive',
+  'false_positive',
+  'needs_review',
+]
 const isVerdict = (v: unknown): v is InspectFindingVerdict => VERDICTS.some(x => x === v)
 
 function targetOf(v: unknown): InspectExpectedTarget | null {
-  if (!isObject(v) || typeof v.method !== 'string' || typeof v.pathAndQuery !== 'string') return null
+  if (!isObject(v) || typeof v.method !== 'string' || typeof v.pathAndQuery !== 'string')
+    return null
   const origin = optText(v.origin)
   const note = optText(v.note)
   return origin === undefined || note === undefined
@@ -299,7 +304,10 @@ function overlayOf(raw: unknown): InspectOverlayState {
   for (const [id, l] of Object.entries(labels)) {
     const note = isObject(l) ? optText(l.note) : undefined
     if (!isObject(l) || !isVerdict(l.verdict) || note === undefined)
-      return { kind: 'invalid', detail: `overlay findingLabels[${JSON.stringify(id)}] is malformed` }
+      return {
+        kind: 'invalid',
+        detail: `overlay findingLabels[${JSON.stringify(id)}] is malformed`,
+      }
     findingLabels[id] = { verdict: l.verdict, note }
   }
   const expectedTargets = targets.filter(t => t !== null)
@@ -441,7 +449,9 @@ export function InspectDevBadge() {
     mode.overlay.kind === 'overlay'
       ? `overlay ${mode.overlay.path} (${mode.overlay.keys.length} keys)`
       : 'no overlay'
-  const bundle = annotation?.compareBundlePath ? ` · compare bundle ${annotation.compareBundlePath}` : ''
+  const bundle = annotation?.compareBundlePath
+    ? ` · compare bundle ${annotation.compareBundlePath}`
+    : ''
   return (
     <Tag
       tone="warn"
@@ -511,7 +521,9 @@ export function InspectDevPanel({
           () => sessionId && show('turn', `turn ${turn}`, () => inspectApi.turn(sessionId, turn)),
           sessionId === null,
         )}
-        {btn('why', 'Why', () => show('why', 'why', () => inspectApi.why(runId, { oracle: '', op: '' })))}
+        {btn('why', 'Why', () =>
+          show('why', 'why', () => inspectApi.why(runId, { oracle: '', op: '' })),
+        )}
         {btn('timeline', 'Timeline', () =>
           show('timeline', 'timeline', () => inspectApi.timeline(runId, noFilter)),
         )}

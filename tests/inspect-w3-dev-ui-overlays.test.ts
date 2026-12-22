@@ -55,7 +55,9 @@ function ensureFreshBuild(): void {
     existsSync(join(BUILD, 'server', 'server.js')) &&
     existsSync(assets) &&
     readdirSync(assets).some(
-      f => f.endsWith('.js') && readFileSync(join(assets, f), 'utf8').includes('dev-session-inspector'),
+      f =>
+        f.endsWith('.js') &&
+        readFileSync(join(assets, f), 'utf8').includes('dev-session-inspector'),
     )
   if (!fresh) execFileSync('npm', ['run', 'build'], { cwd: ROOT, stdio: 'pipe' })
 }
@@ -89,67 +91,178 @@ function seed(t: { after(fn: () => void): void }): Seeded {
   let workerId: string
   try {
     const run = store.run(f.runId)
-    workerId = store.client.prepare('SELECT id FROM assignments WHERE run_id = ?').get(f.runId)!.id as string
-    store.event(f.runId, 'worker.probe', 'probe sent', { assignmentId: workerId, exchangeId: 'ex-a' })
+    workerId = store.client.prepare('SELECT id FROM assignments WHERE run_id = ?').get(f.runId)!
+      .id as string
+    store.event(f.runId, 'worker.probe', 'probe sent', {
+      assignmentId: workerId,
+      exchangeId: 'ex-a',
+    })
     store.event(f.runId, 'finding.proposed', 'finding proposed', { findingId })
-    const insertX = store.client.prepare(`INSERT INTO broker_exchanges (id, run_id, assignment_id, scope_revision, origin,
+    const insertX = store.client
+      .prepare(`INSERT INTO broker_exchanges (id, run_id, assignment_id, scope_revision, origin,
       final_origin, redirect_origins, method, path_and_query, persona_handle, status, media_type, req_headers, resp_headers,
       body_preview, body_artifact_id, body_sha256, duration_ms, created_at)
       VALUES (?, ?, ?, 0, ?, ?, '[]', 'GET', ?, ?, ?, 'application/json', '{}', ?, '{}', NULL, ?, 9, ?)`)
-    insertX.run('ex-a', f.runId, workerId, ORIGIN, ORIGIN, '/api/notes/n1', 'alice', 200, '{"x-a":"1"}', 'aa', Date.now() - 2000)
-    insertX.run('ex-b', f.runId, workerId, ORIGIN, ORIGIN, '/api/notes/n2', 'mallory', 403, '{"x-b":"2"}', 'bb', Date.now() - 1000)
+    insertX.run(
+      'ex-a',
+      f.runId,
+      workerId,
+      ORIGIN,
+      ORIGIN,
+      '/api/notes/n1',
+      'alice',
+      200,
+      '{"x-a":"1"}',
+      'aa',
+      Date.now() - 2000,
+    )
+    insertX.run(
+      'ex-b',
+      f.runId,
+      workerId,
+      ORIGIN,
+      ORIGIN,
+      '/api/notes/n2',
+      'mallory',
+      403,
+      '{"x-b":"2"}',
+      'bb',
+      Date.now() - 1000,
+    )
     store.client
       .prepare(`INSERT INTO findings (id, run_id, asset_id, goal_revision, check_id, case_id, finding_kind, source_origins,
         finding) VALUES (?, ?, ?, ?, 'chain', 'w3-case', 'multi_step_chain', ?, ?)`)
-      .run(findingId, f.runId, 'asset-w3', run.goalRevision, JSON.stringify([ORIGIN]), JSON.stringify({
-        id: findingId, origin: ORIGIN, title: 'Overlay labelled cross-account read', status: 'static_verified',
-        severity: 'high', reason: 'Fixture.', remediation: 'Fixture.', evidenceIds: [], exchangeIds: ['ex-a'],
-        scopeRevision: run.scopeRevision,
-      }))
+      .run(
+        findingId,
+        f.runId,
+        'asset-w3',
+        run.goalRevision,
+        JSON.stringify([ORIGIN]),
+        JSON.stringify({
+          id: findingId,
+          origin: ORIGIN,
+          title: 'Overlay labelled cross-account read',
+          status: 'static_verified',
+          severity: 'high',
+          reason: 'Fixture.',
+          remediation: 'Fixture.',
+          evidenceIds: [],
+          exchangeIds: ['ex-a'],
+          scopeRevision: run.scopeRevision,
+        }),
+      )
     store.client.prepare("UPDATE assignments SET status = 'failed' WHERE id = ?").run(workerId)
-    store.client.prepare("UPDATE runs SET status = 'stopped', phase = 'investigation' WHERE id = ?").run(f.runId)
+    store.client
+      .prepare("UPDATE runs SET status = 'stopped', phase = 'investigation' WHERE id = ?")
+      .run(f.runId)
   } finally {
     store.close()
   }
   mkdirSync(join(f.dataDir, 'agent-sessions'), { recursive: true })
   const sessionDb = new DatabaseSync(join(f.dataDir, 'agent-sessions', `${f.sessionId}.sqlite`))
-  sessionDb.exec('CREATE TABLE entries (id TEXT PRIMARY KEY, commit_seq INTEGER NOT NULL, record TEXT NOT NULL)')
-  const usage = { input: 1200, output: 340, cacheRead: 800, cacheWrite: 0, reasoning: 90, totalTokens: 2340, cost: { total: 0.0123 } }
+  sessionDb.exec(
+    'CREATE TABLE entries (id TEXT PRIMARY KEY, commit_seq INTEGER NOT NULL, record TEXT NOT NULL)',
+  )
+  const usage = {
+    input: 1200,
+    output: 340,
+    cacheRead: 800,
+    cacheWrite: 0,
+    reasoning: 90,
+    totalTokens: 2340,
+    cost: { total: 0.0123 },
+  }
   const turn = (stopReason: string, content: unknown[], extra: unknown[] = []) =>
-    JSON.stringify({ model: [{ role: 'assistant', timestamp: Date.now(), durationMs: 250, model: 'fixture-model', provider: 'fixture', stopReason, usage, content }, ...extra] })
+    JSON.stringify({
+      model: [
+        {
+          role: 'assistant',
+          timestamp: Date.now(),
+          durationMs: 250,
+          model: 'fixture-model',
+          provider: 'fixture',
+          stopReason,
+          usage,
+          content,
+        },
+        ...extra,
+      ],
+    })
   const insert = sessionDb.prepare('INSERT INTO entries (id, commit_seq, record) VALUES (?, ?, ?)')
-  insert.run('e1', 1, turn('toolUse', [
-    { type: 'thinking', thinking: 'plan the differential probe' },
-    { type: 'text', text: 'Reading note n1 as alice.' },
-    { type: 'toolCall', id: 'call-1', name: 'bash', arguments: { command: 'kovo-run probe.js' } },
-  ], [{ role: 'toolResult', toolCallId: 'call-1', isError: false, durationMs: 42, content: [{ type: 'text', text: BIG_RESULT }] }]))
+  insert.run(
+    'e1',
+    1,
+    turn(
+      'toolUse',
+      [
+        { type: 'thinking', thinking: 'plan the differential probe' },
+        { type: 'text', text: 'Reading note n1 as alice.' },
+        {
+          type: 'toolCall',
+          id: 'call-1',
+          name: 'bash',
+          arguments: { command: 'kovo-run probe.js' },
+        },
+      ],
+      [
+        {
+          role: 'toolResult',
+          toolCallId: 'call-1',
+          isError: false,
+          durationMs: 42,
+          content: [{ type: 'text', text: BIG_RESULT }],
+        },
+      ],
+    ),
+  )
   insert.run('e2', 2, turn('length', [{ type: 'text', text: 'Output limit reached mid-sentence' }]))
   sessionDb.close()
   const ex = join(f.dataDir, 'scratch', f.runId, 'exchanges')
   mkdirSync(ex, { recursive: true })
-  writeFileSync(join(ex, 'r1.call.json'), JSON.stringify({ toolCallId: 'call-1', sessionId: f.sessionId }))
+  writeFileSync(
+    join(ex, 'r1.call.json'),
+    JSON.stringify({ toolCallId: 'call-1', sessionId: f.sessionId }),
+  )
   writeFileSync(join(ex, 'r1-e1.meta.json'), JSON.stringify({ exchangeId: 'ex-a' }))
   const overlayPath = join(f.dir, 'overlay.json')
-  writeFileSync(overlayPath, JSON.stringify({
-    schemaVersion: 1,
-    label: 'W3 overlay label',
-    expectedTargets: [
-      { method: 'GET', pathAndQuery: '/api/notes/n1', origin: ORIGIN, note: 'owner read' },
-      { method: 'DELETE', pathAndQuery: '/api/notes/n9' },
-    ],
-    findingLabels: { [findingId]: { verdict: 'true_positive', note: 'operator confirmed' } },
-    compareBundlePath: '/bundles/compare-w3.json',
-  }))
+  writeFileSync(
+    overlayPath,
+    JSON.stringify({
+      schemaVersion: 1,
+      label: 'W3 overlay label',
+      expectedTargets: [
+        { method: 'GET', pathAndQuery: '/api/notes/n1', origin: ORIGIN, note: 'owner read' },
+        { method: 'DELETE', pathAndQuery: '/api/notes/n9' },
+      ],
+      findingLabels: { [findingId]: { verdict: 'true_positive', note: 'operator confirmed' } },
+      compareBundlePath: '/bundles/compare-w3.json',
+    }),
+  )
   return { ...f, workerId, findingId, overlayPath }
 }
 
 async function startInspectCli(t: { after(fn: () => void): void }, s: Seeded): Promise<string> {
-  const args = ['scripts/cli.ts', 'inspect', 'serve', '--port', '0', '--data-dir', s.dataDir, '--ui-build', BUILD]
-  const { child } = spawnDisposable(t, process.execPath, [...HARDENED, ...args, '--overlay', s.overlayPath], {
-    cwd: ROOT,
-    env: { ...process.env, NODE_ENV: 'test', KOVO_ALLOW_UNHARDENED_NODE_FOR_TEST: '1' },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  })
+  const args = [
+    'scripts/cli.ts',
+    'inspect',
+    'serve',
+    '--port',
+    '0',
+    '--data-dir',
+    s.dataDir,
+    '--ui-build',
+    BUILD,
+  ]
+  const { child } = spawnDisposable(
+    t,
+    process.execPath,
+    [...HARDENED, ...args, '--overlay', s.overlayPath],
+    {
+      cwd: ROOT,
+      env: { ...process.env, NODE_ENV: 'test', KOVO_ALLOW_UNHARDENED_NODE_FOR_TEST: '1' },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    },
+  )
   let out = ''
   child.stderr?.on('data', chunk => (out += chunk))
   return new Promise<string>((resolveUrl, rejectUrl) => {
@@ -164,109 +277,172 @@ async function startInspectCli(t: { after(fn: () => void): void }, s: Seeded): P
 
 /** Open a run URL and wait until the page has hydrated and settled its one dev-mode capabilities probe. */
 async function openRun(page: Page, url: string): Promise<number> {
-  const probed = page.waitForResponse(r => new URL(r.url()).pathname === '/api/inspect/capabilities')
+  const probed = page.waitForResponse(
+    r => new URL(r.url()).pathname === '/api/inspect/capabilities',
+  )
   await page.goto(url, { waitUntil: 'load' })
   return (await probed).status()
 }
 
-test('inspect serve renders the dev session inspector + overlay badges; kovo serve renders zero dev chrome', { timeout: 240_000 }, async t => {
-  const browser = await launchChromium()
-  if (typeof browser === 'string') return t.skip(browser)
-  t.after(() => browser.close())
-  ensureFreshBuild()
-  const s = seed(t)
-  const plain = join(s.dir, 'plain-data')
-  cpSync(s.dataDir, plain, { recursive: true })
-  const before = sqliteTree(s.dataDir)
-  assert.ok(Object.keys(before).some(k => k.startsWith('agent-sessions/')), 'the session DB is hashed too')
-  const errors: string[] = []
+test(
+  'inspect serve renders the dev session inspector + overlay badges; kovo serve renders zero dev chrome',
+  { timeout: 240_000 },
+  async t => {
+    const browser = await launchChromium()
+    if (typeof browser === 'string') return t.skip(browser)
+    t.after(() => browser.close())
+    ensureFreshBuild()
+    const s = seed(t)
+    const plain = join(s.dir, 'plain-data')
+    cpSync(s.dataDir, plain, { recursive: true })
+    const before = sqliteTree(s.dataDir)
+    assert.ok(
+      Object.keys(before).some(k => k.startsWith('agent-sessions/')),
+      'the session DB is hashed too',
+    )
+    const errors: string[] = []
 
-  const origin = await startInspectCli(t, s)
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
-  page.on('pageerror', e => errors.push(e.message))
-  const base = `${origin}/runs/${s.runId}`
-  assert.equal(await openRun(page, `${base}?view=findings&sel=session:${s.workerId}`), 200)
+    const origin = await startInspectCli(t, s)
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+    page.on('pageerror', e => errors.push(e.message))
+    const base = `${origin}/runs/${s.runId}`
+    assert.equal(await openRun(page, `${base}?view=findings&sel=session:${s.workerId}`), 200)
 
-  const inspector = page.getByTestId('dev-session-inspector')
-  await inspector.waitFor()
-  await page.getByTestId('inspect-overlay-label').filter({ hasText: 'W3 overlay label' }).waitFor()
-  await page.locator('[data-testid="dev-session-turn"][data-turn="2"]').waitFor()
-  const banner = await page.getByTestId('dev-stop-banner').innerText()
-  assert.match(banner, /worker failed/i)
-  assert.match(banner, /Turn 2 hit the model output limit/)
-  assert.equal(await page.getByTestId('dev-session-turn').count(), 2)
-  assert.ok((await page.getByTestId('dev-tool-result').innerText()).endsWith(':end-of-unclipped-result'), 'unclipped')
-  assert.match(await inspector.innerText(), /1,200 in · 340 out · 800 cached/)
-  assert.match(await inspector.innerText(), /\$0\.0246 · 500 ms/, 'per-session cost + latency totals')
-  assert.equal(await page.getByTestId('dev-overlay-label').innerText(), 'W3 overlay label')
-  assert.equal(await page.getByTestId('dev-compare-bundle').count(), 1)
-  assert.match(await page.getByTestId('dev-overlay-summary').innerText(), /\/bundles\/compare-w3\.json/)
-  const states = await page.getByTestId('dev-target').evaluateAll(els => els.map(e => e.getAttribute('data-state')))
-  assert.deepEqual(states, ['reached', 'missed'])
-  assert.deepEqual(
-    await inspector.getByTestId('dev-verdict-badge').evaluateAll(els => els.map(e => e.getAttribute('data-verdict'))),
-    ['true_positive'],
-  )
-  await page.getByTestId('dev-finding-link').filter({ hasText: 'Overlay labelled' }).waitFor()
+    const inspector = page.getByTestId('dev-session-inspector')
+    await inspector.waitFor()
+    await page
+      .getByTestId('inspect-overlay-label')
+      .filter({ hasText: 'W3 overlay label' })
+      .waitFor()
+    await page.locator('[data-testid="dev-session-turn"][data-turn="2"]').waitFor()
+    const banner = await page.getByTestId('dev-stop-banner').innerText()
+    assert.match(banner, /worker failed/i)
+    assert.match(banner, /Turn 2 hit the model output limit/)
+    assert.equal(await page.getByTestId('dev-session-turn').count(), 2)
+    assert.ok(
+      (await page.getByTestId('dev-tool-result').innerText()).endsWith(':end-of-unclipped-result'),
+      'unclipped',
+    )
+    assert.match(await inspector.innerText(), /1,200 in · 340 out · 800 cached/)
+    assert.match(
+      await inspector.innerText(),
+      /\$0\.0246 · 500 ms/,
+      'per-session cost + latency totals',
+    )
+    assert.equal(await page.getByTestId('dev-overlay-label').innerText(), 'W3 overlay label')
+    assert.equal(await page.getByTestId('dev-compare-bundle').count(), 1)
+    assert.match(
+      await page.getByTestId('dev-overlay-summary').innerText(),
+      /\/bundles\/compare-w3\.json/,
+    )
+    const states = await page
+      .getByTestId('dev-target')
+      .evaluateAll(els => els.map(e => e.getAttribute('data-state')))
+    assert.deepEqual(states, ['reached', 'missed'])
+    assert.deepEqual(
+      await inspector
+        .getByTestId('dev-verdict-badge')
+        .evaluateAll(els => els.map(e => e.getAttribute('data-verdict'))),
+      ['true_positive'],
+    )
+    await page.getByTestId('dev-finding-link').filter({ hasText: 'Overlay labelled' }).waitFor()
+    const shots = process.env.KOVO_UI_SHOTS_DIR
+    if (shots) {
+      await page.screenshot({ path: join(shots, 'w3-session-1440x900.png') })
+      await page.setViewportSize({ width: 1280, height: 720 })
+      await page.screenshot({ path: join(shots, 'w3-session-1280x720.png') })
+      await page.setViewportSize({ width: 1440, height: 900 })
+    }
 
-  const timeline = page.getByTestId('dev-timeline')
-  await timeline.getByTestId('dev-timeline-event').first().waitFor()
-  await timeline.getByLabel('Event kind').selectOption('worker.probe')
-  await timeline.locator('[data-testid="dev-timeline-event"][data-kind="worker.probe"]').waitFor()
-  assert.deepEqual(
-    [...new Set(await timeline.getByTestId('dev-timeline-event').evaluateAll(els => els.map(e => e.getAttribute('data-kind'))))],
-    ['worker.probe'],
-  )
-  await page.getByTestId('dev-why').getByRole('button', { name: 'Run why' }).click()
-  assert.match(await page.getByTestId('dev-why-report').innerText(), /0 read · 0 invalid · 0 matched/)
+    const timeline = page.getByTestId('dev-timeline')
+    await timeline.getByTestId('dev-timeline-event').first().waitFor()
+    await timeline.getByLabel('Event kind').selectOption('worker.probe')
+    await timeline.locator('[data-testid="dev-timeline-event"][data-kind="worker.probe"]').waitFor()
+    assert.deepEqual(
+      [
+        ...new Set(
+          await timeline
+            .getByTestId('dev-timeline-event')
+            .evaluateAll(els => els.map(e => e.getAttribute('data-kind'))),
+        ),
+      ],
+      ['worker.probe'],
+    )
+    await page.getByTestId('dev-why').getByRole('button', { name: 'Run why' }).click()
+    assert.match(
+      await page.getByTestId('dev-why-report').innerText(),
+      /0 read · 0 invalid · 0 matched/,
+    )
 
-  // tool call -> round -> exchange -> (exchange inspector) round -> session focused on the tool call
-  await page.getByTestId('dev-tool-call').getByRole('button', { name: 'Rounds' }).click()
-  await page.getByTestId('dev-exchange-link').filter({ hasText: 'ex-a' }).click()
-  await page.waitForURL(/view=exchanges&sel=exchange%3Aex-a|view=exchanges&sel=exchange:ex-a/)
-  const joins = page.getByTestId('dev-exchange-joins')
-  await joins.getByTestId('dev-round-link').waitFor()
-  await joins.getByLabel('Diff with exchange id').fill('ex-b')
-  await joins.getByRole('button', { name: 'Diff' }).click()
-  assert.match(await page.getByTestId('dev-exchange-diff').innerText(), /200 → 403 \(differs\)/)
-  assert.equal(await page.locator('[data-testid="dev-row-badge"][data-target="reached"]').count(), 1, 'ex-a row')
-  await joins.getByTestId('dev-round-link').click()
-  await page.waitForURL(new RegExp(`sel=session(%3A|:)${s.workerId}(%2F|/)call-1`))
-  await page.locator('[data-testid="dev-tool-call"][data-tool-call-id="call-1"]').waitFor()
+    // tool call -> round -> exchange -> (exchange inspector) round -> session focused on the tool call
+    await page.getByTestId('dev-tool-call').getByRole('button', { name: 'Rounds' }).click()
+    await page.getByTestId('dev-exchange-link').filter({ hasText: 'ex-a' }).click()
+    await page.waitForURL(/view=exchanges&sel=exchange%3Aex-a|view=exchanges&sel=exchange:ex-a/)
+    const joins = page.getByTestId('dev-exchange-joins')
+    await joins.getByTestId('dev-round-link').waitFor()
+    await joins.getByLabel('Diff with exchange id').fill('ex-b')
+    await joins.getByRole('button', { name: 'Diff' }).click()
+    assert.match(await page.getByTestId('dev-exchange-diff').innerText(), /200 → 403 \(differs\)/)
+    assert.equal(
+      await page.locator('[data-testid="dev-row-badge"][data-target="reached"]').count(),
+      1,
+      'ex-a row',
+    )
+    await joins.getByTestId('dev-round-link').click()
+    await page.waitForURL(new RegExp(`sel=session(%3A|:)${s.workerId}(%2F|/)call-1`))
+    await page.locator('[data-testid="dev-tool-call"][data-tool-call-id="call-1"]').waitFor()
 
-  // finding row verdict badge + finding inspector -> session link
-  assert.equal(await openRun(page, `${base}?view=findings&sel=finding:${s.findingId}`), 200)
-  await page.locator('[data-testid="dev-row-badge"] [data-verdict="true_positive"]').first().waitFor()
-  await page.getByTestId('dev-finding-overlay').getByTestId('dev-session-link').click()
-  await inspector.waitFor()
-  assert.deepEqual(errors, [], 'no page errors on inspect serve')
-  await page.close()
+    // finding row verdict badge + finding inspector -> session link
+    assert.equal(await openRun(page, `${base}?view=findings&sel=finding:${s.findingId}`), 200)
+    await page
+      .locator('[data-testid="dev-row-badge"] [data-verdict="true_positive"]')
+      .first()
+      .waitFor()
+    await page.getByTestId('dev-finding-overlay').getByTestId('dev-session-link').click()
+    await inspector.waitFor()
+    assert.deepEqual(errors, [], 'no page errors on inspect serve')
+    await page.close()
 
-  // normal `kovo serve` over a copy of the same data: 404 probe, zero dev chrome
-  const kovo = await spawnKovoServer({
-    dataDir: plain,
-    cwd: ROOT,
-    env: { KOVO_ALLOW_LOCAL_LAB: '1', KOVO_OFFLINE: '', KOVO_PUBLIC_ORIGIN: '' },
-  })
-  t.after(() => kovo.stop())
-  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } })
-  const normal = await ctx.newPage()
-  const normalErrors: string[] = []
-  normal.on('pageerror', e => normalErrors.push(e.message))
-  await normal.goto(`${kovo.origin}/?bootstrap=${encodeURIComponent(await kovo.readBootstrapSecret())}`, { waitUntil: 'load' })
-  const caps = await normal.request.get(`${kovo.origin}/api/inspect/capabilities`)
-  assert.equal(caps.status(), 404, 'normal kovo serve has no /api/inspect/* route (signed-in session)')
-  for (const path of [`?view=findings&sel=finding:${s.findingId}`, '?view=exchanges', `?view=findings&sel=session:${s.workerId}`]) {
-    const probe = await openRun(normal, `${kovo.origin}/runs/${s.runId}${path}`)
-    assert.ok(probe >= 400 && probe < 500, `in-page capabilities probe is refused on kovo serve (${probe}) ${path}`)
-    await normal.locator('main').first().waitFor()
-    await normal.waitForTimeout(300)
-    const dev = await normal.locator('[data-testid^="dev-"], [data-testid^="inspect-"]').count()
-    assert.equal(dev, 0, `zero dev chrome on kovo serve ${path}`)
-  }
-  await normal.getByText('Details unavailable').waitFor()
-  assert.deepEqual(normalErrors, [], 'no page errors on kovo serve')
-  await ctx.close()
+    // normal `kovo serve` over a copy of the same data: 404 probe, zero dev chrome
+    const kovo = await spawnKovoServer({
+      dataDir: plain,
+      cwd: ROOT,
+      env: { KOVO_ALLOW_LOCAL_LAB: '1', KOVO_OFFLINE: '', KOVO_PUBLIC_ORIGIN: '' },
+    })
+    t.after(() => kovo.stop())
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } })
+    const normal = await ctx.newPage()
+    const normalErrors: string[] = []
+    normal.on('pageerror', e => normalErrors.push(e.message))
+    await normal.goto(
+      `${kovo.origin}/?bootstrap=${encodeURIComponent(await kovo.readBootstrapSecret())}`,
+      { waitUntil: 'load' },
+    )
+    const caps = await normal.request.get(`${kovo.origin}/api/inspect/capabilities`)
+    assert.equal(
+      caps.status(),
+      404,
+      'normal kovo serve has no /api/inspect/* route (signed-in session)',
+    )
+    for (const path of [
+      `?view=findings&sel=finding:${s.findingId}`,
+      '?view=exchanges',
+      `?view=findings&sel=session:${s.workerId}`,
+    ]) {
+      const probe = await openRun(normal, `${kovo.origin}/runs/${s.runId}${path}`)
+      assert.ok(
+        probe >= 400 && probe < 500,
+        `in-page capabilities probe is refused on kovo serve (${probe}) ${path}`,
+      )
+      await normal.locator('main').first().waitFor()
+      await normal.waitForTimeout(300)
+      const dev = await normal.locator('[data-testid^="dev-"], [data-testid^="inspect-"]').count()
+      assert.equal(dev, 0, `zero dev chrome on kovo serve ${path}`)
+    }
+    await normal.getByText('Details unavailable').waitFor()
+    assert.deepEqual(normalErrors, [], 'no page errors on kovo serve')
+    await ctx.close()
 
-  assert.deepEqual(sqliteTree(s.dataDir), before, 'SQLite SHA-256 unchanged, no -wal / -shm')
-})
+    assert.deepEqual(sqliteTree(s.dataDir), before, 'SQLite SHA-256 unchanged, no -wal / -shm')
+  },
+)

@@ -1,7 +1,7 @@
 // Generic `AnnotationOverlayV1` UI for `kovo inspect serve` (`scripts/lib/inspect-overlay.ts`): the operator's overlay
 // rides BESIDE every inspect answer (`{ result, overlay }`) and is rendered here as badges, never merged into a scan
 // fact. Everything in this module renders `null` unless inspect dev mode is on (`../dev-mode.tsx`), so normal
-// `kovo serve` (no `/api/inspect/capabilities`) shows zero dev chrome.
+// `kovo serve` (no inspect capabilities route) shows zero dev chrome.
 //
 //   <DevRowBadge kind="finding" findingId={f.id} />                       // overlay verdict tag on a finding row
 //   <DevRowBadge kind="exchange" method="GET" origin={o} pathAndQuery={p} /> // expected-target marker on an exchange
@@ -38,16 +38,21 @@ export function useOpenSession() {
     nav.select({ kind: 'session', id: sessionSelId(workerId, toolCallId) }, { push: true })
 }
 
-const VERDICT: Record<InspectFindingVerdict, { label: string; tone: 'accent' | 'warn' | 'solid' }> = {
-  true_positive: { label: 'True positive', tone: 'accent' },
-  false_positive: { label: 'False positive', tone: 'warn' },
-  needs_review: { label: 'Needs review', tone: 'solid' },
-}
+const VERDICT: Record<InspectFindingVerdict, { label: string; tone: 'accent' | 'warn' | 'solid' }> =
+  {
+    true_positive: { label: 'True positive', tone: 'accent' },
+    false_positive: { label: 'False positive', tone: 'warn' },
+    needs_review: { label: 'Needs review', tone: 'solid' },
+  }
 
 function VerdictTag({ verdict, note }: { verdict: InspectFindingVerdict; note: string | null }) {
   const v = VERDICT[verdict]
   return (
-    <Tag tone={v.tone} className="flex-none" title={[`Overlay verdict: ${v.label}`, note].filter(Boolean).join(' · ')}>
+    <Tag
+      tone={v.tone}
+      className="flex-none"
+      title={[`Overlay verdict: ${v.label}`, note].filter(Boolean).join(' · ')}
+    >
       <span data-testid="dev-verdict-badge" data-verdict={verdict}>
         {v.label}
       </span>
@@ -58,7 +63,10 @@ function VerdictTag({ verdict, note }: { verdict: InspectFindingVerdict; note: s
 const originOf = (raw: string) => (URL.canParse(raw) ? new URL(raw).origin : raw)
 
 /** An expected target matches an exchange on method + exact path-and-query (+ origin when the target names one). */
-function matchesTarget(t: InspectExpectedTarget, x: { method: string; origin: string; pathAndQuery: string }) {
+function matchesTarget(
+  t: InspectExpectedTarget,
+  x: { method: string; origin: string; pathAndQuery: string },
+) {
   return (
     t.method === x.method &&
     t.pathAndQuery === x.pathAndQuery &&
@@ -89,7 +97,10 @@ export function DevRowBadge(props: DevRowBadgeProps) {
   if (!target) return null
   return (
     <span data-testid="dev-row-badge" data-target="reached" className="flex flex-none">
-      <Tag tone="accent" title={['Overlay expected target reached', target.note].filter(Boolean).join(' · ')}>
+      <Tag
+        tone="accent"
+        title={['Overlay expected target reached', target.note].filter(Boolean).join(' · ')}
+      >
         Expected
       </Tag>
     </span>
@@ -97,7 +108,10 @@ export function DevRowBadge(props: DevRowBadgeProps) {
 }
 
 type TargetState = 'reached' | 'missed' | 'unverified'
-const TARGET_STATE: Record<TargetState, { label: string; tone: 'accent' | 'warn' | 'solid'; why: string }> = {
+const TARGET_STATE: Record<
+  TargetState,
+  { label: string; tone: 'accent' | 'warn' | 'solid'; why: string }
+> = {
   reached: { label: 'Reached', tone: 'accent', why: 'a recorded exchange matches it' },
   missed: { label: 'Missed', tone: 'warn', why: 'no recorded exchange matches it' },
   unverified: {
@@ -137,7 +151,10 @@ export function DevOverlaySummary() {
     xs.some(x => matchesTarget(t, x)) ? 'reached' : complete ? 'missed' : 'unverified'
   const labelled = Object.entries(a.findingLabels)
   return (
-    <Section title="Overlay" right={<span title={overlay.path}>{overlay.path.split('/').pop()}</span>}>
+    <Section
+      title="Overlay"
+      right={<span title={overlay.path}>{overlay.path.split('/').pop()}</span>}
+    >
       <div data-testid="dev-overlay-summary">
         <div className="mb-2 flex min-w-0 flex-wrap gap-1.5">
           {a.label && (
@@ -152,7 +169,15 @@ export function DevOverlaySummary() {
           )}
         </div>
         {a.compareBundlePath && (
-          <Props rows={[['Compare bundle', <span className="break-all font-mono text-[12px]">{a.compareBundlePath}</span>]]} wrap />
+          <Props
+            rows={[
+              [
+                'Compare bundle',
+                <span className="break-all font-mono text-[12px]">{a.compareBundlePath}</span>,
+              ],
+            ]}
+            wrap
+          />
         )}
         {a.expectedTargets.length > 0 && (
           <div className="mb-2">
@@ -169,10 +194,17 @@ export function DevOverlaySummary() {
                   <Tag tone={s.tone} className="flex-none" title={`Expected target ${s.why}`}>
                     {s.label}
                   </Tag>
-                  <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-fg" title={targetText(t)}>
+                  <span
+                    className="min-w-0 flex-1 truncate font-mono text-[12px] text-fg"
+                    title={targetText(t)}
+                  >
                     {targetText(t)}
                   </span>
-                  {t.note && <span className="min-w-0 max-w-[40%] truncate text-fg-subtle" title={t.note}>{t.note}</span>}
+                  {t.note && (
+                    <span className="min-w-0 max-w-[40%] truncate text-fg-subtle" title={t.note}>
+                      {t.note}
+                    </span>
+                  )}
                 </div>
               )
             })}
@@ -198,12 +230,19 @@ export function DevOverlaySummary() {
 }
 
 /** Finding inspector: the overlay verdict for this finding and finding -> session deep links (dev mode only). */
-export function DevFindingOverlay({ findingId, workerIds }: { findingId: string; workerIds: readonly string[] }) {
+export function DevFindingOverlay({
+  findingId,
+  workerIds,
+}: {
+  findingId: string
+  workerIds: readonly string[]
+}) {
   const model = useRunModel()
   const overlay = useInspectOverlay(model.detail.run.id)
   const openSession = useOpenSession()
   if (overlay.kind === 'off') return null
-  const label = overlay.kind === 'annotation' ? overlay.annotation.findingLabels[findingId] : undefined
+  const label =
+    overlay.kind === 'annotation' ? overlay.annotation.findingLabels[findingId] : undefined
   return (
     <Section title="Inspect" right={label ? undefined : 'no overlay label'}>
       <div data-testid="dev-finding-overlay">
@@ -214,7 +253,13 @@ export function DevFindingOverlay({ findingId, workerIds }: { findingId: string;
           </div>
         )}
         {workerIds.map(id => (
-          <LinkRow key={id} icon="workflow" trailing="chevR" right="session" onClick={() => openSession(id)}>
+          <LinkRow
+            key={id}
+            icon="workflow"
+            trailing="chevR"
+            right="session"
+            onClick={() => openSession(id)}
+          >
             <span data-testid="dev-session-link">{model.workerById.get(id)?.title ?? id}</span>
           </LinkRow>
         ))}
@@ -237,7 +282,10 @@ function DiffView({ q }: { q: InspectQuery<InspectLookup<InspectExchangeDiff>> }
       <Props
         rows={[
           ['Status', `${d.status.a} → ${d.status.b} (${same(d.status.same)})`],
-          ['Test account', `${d.persona.a ?? 'anonymous'} → ${d.persona.b ?? 'anonymous'} (${same(d.persona.same)})`],
+          [
+            'Test account',
+            `${d.persona.a ?? 'anonymous'} → ${d.persona.b ?? 'anonymous'} (${same(d.persona.same)})`,
+          ],
           ['Target', same(d.target.same)],
           ['Body', same(d.bodySame)],
           ['Headers', `+${h.added.length} −${h.removed.length} ~${h.changed.length}`],
@@ -248,24 +296,42 @@ function DiffView({ q }: { q: InspectQuery<InspectLookup<InspectExchangeDiff>> }
 }
 
 /** Exchange inspector: exchange -> explore round -> tool call -> session deep links, plus a field-level diff. */
-export function DevExchangeJoins({ exchangeId, workerId }: { exchangeId: string; workerId: string | null }) {
+export function DevExchangeJoins({
+  exchangeId,
+  workerId,
+}: {
+  exchangeId: string
+  workerId: string | null
+}) {
   const runId = useNav().runId
   const links = useLinks()
   const openSession = useOpenSession()
   const on = useInspectDevMode().kind === 'on'
-  const join = useInspectQuery(on ? `${runId}/${exchangeId}` : null, () => inspectApi.exchange(runId, exchangeId))
+  const join = useInspectQuery(on ? `${runId}/${exchangeId}` : null, () =>
+    inspectApi.exchange(runId, exchangeId),
+  )
   const [other, setOther] = useState('')
   const [diffKey, setDiffKey] = useState<string | null>(null)
-  const diff = useInspectQuery(on && diffKey ? diffKey : null, () => inspectApi.diff(runId, exchangeId, other.trim()))
+  const diff = useInspectQuery(on && diffKey ? diffKey : null, () =>
+    inspectApi.diff(runId, exchangeId, other.trim()),
+  )
   if (!on) return null
   const rounds = join.kind === 'ok' ? join.result.rounds : []
   const visits = join.kind === 'ok' ? join.result.visits : []
   const siblings = [...new Set(rounds.flatMap(r => r.exchangeIds))].filter(id => id !== exchangeId)
   return (
-    <Section title="Inspect joins" right={join.kind === 'ok' ? `${rounds.length} rounds · ${visits.length} visits` : undefined}>
+    <Section
+      title="Inspect joins"
+      right={join.kind === 'ok' ? `${rounds.length} rounds · ${visits.length} visits` : undefined}
+    >
       <div data-testid="dev-exchange-joins">
         {workerId && (
-          <LinkRow icon="workflow" trailing="chevR" right="session" onClick={() => openSession(workerId)}>
+          <LinkRow
+            icon="workflow"
+            trailing="chevR"
+            right="session"
+            onClick={() => openSession(workerId)}
+          >
             Worker session
           </LinkRow>
         )}
@@ -278,13 +344,25 @@ export function DevExchangeJoins({ exchangeId, workerId }: { exchangeId: string;
             trailing={r.kind === 'linked' && workerId ? 'chevR' : null}
             right={r.kind === 'linked' ? r.toolCallId : r.kind.replaceAll('_', ' ')}
             title={r.scratchRoot}
-            onClick={r.kind === 'linked' && workerId ? () => openSession(workerId, r.toolCallId) : undefined}
+            onClick={
+              r.kind === 'linked' && workerId
+                ? () => openSession(workerId, r.toolCallId)
+                : undefined
+            }
           >
-            <span data-testid="dev-round-link">Round {r.round} · {fmtN(r.exchangeIds.length)} exchanges</span>
+            <span data-testid="dev-round-link">
+              Round {r.round} · {fmtN(r.exchangeIds.length)} exchanges
+            </span>
           </LinkRow>
         ))}
         {visits.map(v => (
-          <LinkRow key={`${v.scratchRoot}#${v.visitId}`} icon="globe" trailing={null} right={`${fmtN(v.frames)} frames`} title={v.scratchRoot}>
+          <LinkRow
+            key={`${v.scratchRoot}#${v.visitId}`}
+            icon="globe"
+            trailing={null}
+            right={`${fmtN(v.frames)} frames`}
+            title={v.scratchRoot}
+          >
             Browser visit {v.visitId}
           </LinkRow>
         ))}
@@ -309,9 +387,15 @@ export function DevExchangeJoins({ exchangeId, workerId }: { exchangeId: string;
             onChange={e => setOther(e.target.value)}
           />
           <datalist id={`dev-diff-${exchangeId}`}>
-            {siblings.map(id => <option key={id} value={id} />)}
+            {siblings.map(id => (
+              <option key={id} value={id} />
+            ))}
           </datalist>
-          <button type="submit" className={runBtn({ variant: 'ghost', size: 'xs' })} disabled={!other.trim()}>
+          <button
+            type="submit"
+            className={runBtn({ variant: 'ghost', size: 'xs' })}
+            disabled={!other.trim()}
+          >
             Diff
           </button>
         </form>
