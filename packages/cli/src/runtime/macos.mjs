@@ -13,6 +13,7 @@ import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { extractTarGz } from '../extract-tgz.mjs'
 import { readUsernsRepair, usernsRepairCommand } from './chromium-userns.mjs'
+import { mirrorRegistryLogins } from './docker-registry-logins.mjs'
 
 /** Colima profile Kovo owns; never the user's `default` profile. */
 export const COLIMA_PROFILE = 'kovo'
@@ -35,7 +36,8 @@ const SIGKILL_EXIT = 137
  * @typedef {{ kind: 'raw', name: string } | { kind: 'tar', stripComponents: number }} AssetLayout
  * @typedef {{ id: string, version: string, url: string, sha256: string, layout: AssetLayout, dest: (p: MacPaths) => string }} PinnedAsset
  * @typedef {{ root: string, bin: string, dockerConfig: string, plugins: string, downloads: string, colima: string,
- *   limactl: string, docker: string, compose: string, buildx: string, colimaProfileDir: string, kovoSocket: string, logFile: string, colimaLogDir: string }} MacPaths
+ *   limactl: string, docker: string, compose: string, buildx: string, userDockerConfig: string,
+ *   colimaProfileDir: string, kovoSocket: string, logFile: string, colimaLogDir: string }} MacPaths
  * @typedef {{ title: string, command: string }} Remediation
  * @typedef {{ code: number, stdout: string, stderr: string }} ExecResult
  * @typedef {{ env: Record<string, string | undefined>, timeoutMs: number }} ExecOpts
@@ -133,6 +135,7 @@ export function macPaths(ctx) {
   const plugins = join(dockerConfig, 'cli-plugins')
   return {
     root, bin, dockerConfig, plugins,
+    userDockerConfig: join(home, '.docker'),
     downloads: join(root, 'downloads'),
     colima: join(bin, 'colima'),
     limactl: join(bin, 'limactl'),
@@ -204,7 +207,10 @@ async function hardwareArch(ctx) {
  * the `--config` flag: CLI plugins (compose, buildx) read DOCKER_CONFIG, not the parent's flag, so `docker compose
  * build --builder <name>` finds the builders `docker buildx create` made, and a DOCKER_CONFIG in the user's shell never
  * replaces Kovo's.
- * @typedef {{ kind: 'system' } | { kind: 'system_managed', config: string } | { kind: 'kovo', docker: string, config: string }} DockerCli
+ * Before a command runs with Kovo's config dir, the user's registry logins are mirrored into it
+ * ({@link mirrorRegistryLogins}), so private base-image pulls see the user's `docker login`.
+ * @typedef {{ kind: 'system' } | { kind: 'system_managed', config: string, userConfig: string }
+ *   | { kind: 'kovo', docker: string, config: string, userConfig: string }} DockerCli
  * @typedef {{ host: string, source: string }} Endpoint
  */
 /** @param {DockerCli} cli @param {string} host @returns {string[]} */
@@ -213,8 +219,10 @@ function cliArgv(cli, host) {
     case 'system':
       return ['docker', '--host', host]
     case 'system_managed':
+      mirrorRegistryLogins(cli.userConfig, cli.config)
       return ['env', `DOCKER_CONFIG=${cli.config}`, 'docker', '--host', host]
     case 'kovo':
+      mirrorRegistryLogins(cli.userConfig, cli.config)
       return ['env', `DOCKER_CONFIG=${cli.config}`, cli.docker, '--host', host]
     default:
       throw new Error(`unknown docker client ${JSON.stringify(cli)}`)
@@ -319,9 +327,9 @@ function readyFor(endpoint, cli, reuse) {
 async function availableClis(ctx, paths) {
   /** @type {DockerCli[]} */
   const clis = [{ kind: 'system' }]
-  if (await exists(ctx, paths.buildx)) clis.push({ kind: 'system_managed', config: paths.dockerConfig })
+  if (await exists(ctx, paths.buildx)) clis.push({ kind: 'system_managed', config: paths.dockerConfig, userConfig: paths.userDockerConfig })
   if ((await exists(ctx, paths.docker)) && (await exists(ctx, paths.compose))) {
-    clis.push({ kind: 'kovo', docker: paths.docker, config: paths.dockerConfig })
+    clis.push({ kind: 'kovo', docker: paths.docker, config: paths.dockerConfig, userConfig: paths.userDockerConfig })
   }
   return clis
 }
@@ -610,7 +618,7 @@ async function installWith(ctx, assets) {
     )
   }
 
-  const kovoCli = { kind: 'kovo', docker: paths.docker, config: paths.dockerConfig }
+  const kovoCli = { kind: 'kovo', docker: paths.docker, config: paths.dockerConfig, userConfig: paths.userDockerConfig }
   const endpoint = { host: `unix://${paths.kovoSocket}`, source: KOVO_ENGINE_SOURCE }
   const [cmd, ...base] = cliArgv(kovoCli, endpoint.host)
   const info = await run(ctx, cmd, [...base, 'info', '--format', '{{.ServerVersion}}'], { env })

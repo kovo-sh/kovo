@@ -9,6 +9,7 @@ import { extractTarGz } from '../extract-tgz.mjs'
 import {
   APPARMOR_RESTRICT_SYSCTL, CHROMIUM_PROFILE_NAME, CHROMIUM_PROFILE_PATH, chromiumProfileLines, profileLines,
 } from './chromium-userns.mjs'
+import { mirrorRegistryLogins } from './docker-registry-logins.mjs'
 import { dockerdDns } from './linux-dns.mjs'
 import { cgroupDriverArgs, kvmGroupRoute, stopDockerd, waitForUserManager } from './linux-session.mjs'
 
@@ -104,6 +105,8 @@ export function linuxPaths(home) {
   const run = join(home, '.kovo', 'run')
   return {
     root,
+    /** The user's own docker config dir, read (never written) for registry logins ({@link mirrorRegistryLogins}). */
+    userDockerConfig: join(home, '.docker'),
     bin: join(root, 'bin'),
     docker: join(root, 'bin', 'docker'),
     rootlesskit: join(root, 'bin', 'rootlesskit'),
@@ -198,10 +201,14 @@ async function dockerClients(ctx) {
 /**
  * Kovo's pinned docker CLI, run with DOCKER_CONFIG = the runtime root so it finds the pinned compose and buildx plugins
  * in `cli-plugins/` (a user-owned client keeps the user's `~/.docker`). The one argv prefix for every command Kovo's
- * client runs (plain docker, buildx and compose alike).
+ * client runs (plain docker, buildx and compose alike). The user's registry logins are mirrored into that dir first, so
+ * private base-image pulls see the user's `docker login`.
  * @param {ReturnType<typeof linuxPaths>} p @returns {string[]}
  */
-const managedDocker = p => ['env', `DOCKER_CONFIG=${p.root}`, p.docker]
+const managedDocker = p => {
+  mirrorRegistryLogins(p.userDockerConfig, p.root)
+  return ['env', `DOCKER_CONFIG=${p.root}`, p.docker]
+}
 
 /**
  * Readiness with a known engine + compose, as the Ready ADT. `docker` is the client argv prefix; compose defaults to
