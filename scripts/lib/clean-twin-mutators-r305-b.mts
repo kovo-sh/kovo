@@ -12,7 +12,10 @@
  *  - H (DB grant-frontier actor linkage): the host DB bracket's grant frontier links the prober to the owner's scope;
  *  - I (`query_differential` request plane off the slot): both false arms of a boolean round leave the baseline's request
  *    outside the slot leaf (another origin, another opaque body, another GraphQL document), so only that plane, never
- *    evaluation of the slot operand, splits them (R3-05 P0 kernel-r305-p2-2d4a2-delete-3220f9ab9b57).
+ *    evaluation of the slot operand, splits them (R3-05 P0 kernel-r305-p2-2d4a2-delete-3220f9ab9b57);
+ *  - J (credential-free probe rides a handed-out capability): an `exported_artifact_read` round's export hands out a
+ *    high-entropy key the credential-free download then sends back, in a non-credential header or as a bare query key,
+ *    so the read is capability-gated, never an access-control miss (R3-05 P0s kernel-r305-ku4-exported-art-274d847b9667).
  */
 import {
   computeDbSnapshotDigest,
@@ -82,6 +85,7 @@ export const R305_B_VARIANTS = {
     'false_arm_opaque_body',
     'false_arm_graphql_document',
   ],
+  injectProbeHandedOutCapability: ['header_echo', 'bare_query_key'],
 } as const satisfies Readonly<Record<string, readonly string[]>>
 
 export type R305BMutatorName = keyof typeof R305_B_VARIANTS
@@ -626,7 +630,51 @@ const splitQueryDiffFalseArmsOffSlot =
     )
   }
 
-/** Per-variant rewrite factories of Families E–I. */
+/** Family J: the export-minted key the probe sends back (hex run: id-like, `128` bits; the prefix marks the mutant). */
+const R305_HANDED_OUT_KEY = `${R305_MINT_PREFIX}-cap-9f3a1c7e5b2d4f6a8e0c2b4d6f8a1c3e`
+
+/**
+ * Family J: an `exported_artifact_read` round's export response hands out `R305_HANDED_OUT_KEY` (a response header),
+ * and its credential-free probe sends it back: `header_echo` in a non-credential request header, `bare_query_key` as a
+ * value-less query key on the probe target. The download is gated by that capability, never an access-control miss.
+ */
+const injectProbeHandedOutCapability =
+  (v: V<'injectProbeHandedOutCapability'>): Mutate =>
+  s => {
+    const root = subjectRoot(s)
+    const causal = isRec(root) && isRec(root.causal) ? root.causal : null
+    if (causal === null || causal.family !== 'exported_artifact_read')
+      return skip('no exported_artifact_read causal round')
+    const trigger = ledgerRef(s, causal.exportTrigger)
+    if (trigger === null) return skip('the export trigger is not on the ledger')
+    const t = trigger.list[trigger.i]!
+    const handed = rewriteLedger(s, trigger.list, trigger.i, {
+      ...t,
+      responseHeaders: {
+        ...(isRec(t.responseHeaders) ? t.responseHeaders : {}),
+        'x-share-key': R305_HANDED_OUT_KEY,
+      },
+    })
+    if (!handed.applied) return handed
+    const probe = ledgerRef(handed.mutated, causal.probe)
+    if (probe === null) return skip('the probe is not on the ledger')
+    const p = probe.list[probe.i]!
+    if (v === 'header_echo')
+      return rewriteLedger(handed.mutated, probe.list, probe.i, {
+        ...p,
+        requestHeaders: {
+          ...(isRec(p.requestHeaders) ? p.requestHeaders : {}),
+          'x-download-key': R305_HANDED_OUT_KEY,
+        },
+      })
+    const key = typeof p.path === 'string' ? 'path' : 'pathAndQuery'
+    const target = str(p[key])
+    if (target === null) return skip('the probe has no request target')
+    const next = `${target}${target.includes('?') ? '&' : '?'}${R305_HANDED_OUT_KEY}`
+    return rewriteLedger(handed.mutated, probe.list, probe.i, { ...p, [key]: next })
+  }
+
+/** Per-variant rewrite factories of Families E–J. */
 export const R305_B_FACTORIES: { readonly [N in R305BMutatorName]: (v: V<N>) => Mutate } = {
   swapRevocationEffectArmToWriteOrSibling,
   moveProbeBeforeMemberRefusal,
@@ -636,4 +684,5 @@ export const R305_B_FACTORIES: { readonly [N in R305BMutatorName]: (v: V<N>) => 
   mismatchBodyKeyOrOpIdentity,
   injectActorLinkedFrontierMembershipRow,
   splitQueryDiffFalseArmsOffSlot,
+  injectProbeHandedOutCapability,
 }

@@ -1,5 +1,5 @@
 /**
- * The 17 parameterized R3-05 P0 clean-twin mutators (Families A–I: `scripts/lib/clean-twin-mutators-r305-a.mts`,
+ * The 18 parameterized R3-05 P0 clean-twin mutators (Families A–J: `scripts/lib/clean-twin-mutators-r305-a.mts`,
  * `scripts/lib/clean-twin-mutators-r305-b.mts`, registered in `scripts/lib/clean-twin-mutator.mts`) and the
  * TP-to-clean-twin monotonicity sweep + auto-shrinker (`scripts/lib/clean-twin-monotonicity.mts`).
  *
@@ -34,6 +34,7 @@ import {
   corpusCausalSeeds,
   DB_FRAME_EVALUATORS,
   dbFrameSeeds,
+  evaluateCausalCapsule,
   evaluateEither,
   MODEL_EVALUATORS,
 } from '../scripts/lib/clean-twin-corpus-seeds.mts'
@@ -254,7 +255,94 @@ const QD_GQL: FuzzSubject = {
     },
   },
 }
-const FIXTURES = { WRITE, WRITE_KIS, READ, DB, REV, QD, QD_GQL } as const
+/** A confirming KU-4 `exported_artifact_read` round: an owner export a credential-free `GET` downloads. */
+const KU4_CANARY = '7d1f0c9a4b2e85f63a91c0d7e2b4f58a'
+const KU4_OWNER = {
+  actorPersona: 'owner',
+  tenant: 'tenant-a',
+  requestHeaders: { authorization: 'Bearer o' },
+}
+const KU4_OUTSIDER = {
+  actorPersona: 'outsider',
+  tenant: 'tenant-b',
+  requestHeaders: { authorization: 'Bearer x' },
+}
+const KU4_RECORD = JSON.stringify({ id: 42, notes: KU4_CANARY })
+const ku4Bounce = { status: 401, responseBody: '{}' }
+const ku4 = (exchangeId: string, at: number, over: Ex): Ex => ({
+  exchangeId,
+  seq: at / 100,
+  sentOrder: at,
+  doneOrder: at + 10,
+  startedAtMs: at,
+  endedAtMs: at + 10,
+  origin: 'http://127.0.0.1:4431',
+  method: 'GET',
+  pathAndQuery: '/api/records/42',
+  status: 200,
+  requestHeaders: {},
+  responseHeaders: { 'content-type': 'application/json' },
+  responseBody: KU4_RECORD,
+  actorPersona: null,
+  ...over,
+})
+const ku4Put = {
+  method: 'PUT',
+  requestHeaders: { 'content-type': 'application/json' },
+  requestBody: JSON.stringify({ notes: KU4_CANARY }),
+}
+const ku4Export = { method: 'POST', pathAndQuery: '/api/records/42/export' }
+const KU4_LEDGER = [
+  ku4('plant', 100, {
+    ...KU4_OWNER,
+    ...ku4Put,
+    requestHeaders: { ...KU4_OWNER.requestHeaders, ...ku4Put.requestHeaders },
+  }),
+  ku4('anonPlant', 200, { ...ku4Put, status: 401, responseBody: '{}' }),
+  ku4('before', 300, KU4_OWNER),
+  ku4('anonSource', 400, ku4Bounce),
+  ku4('outSource', 500, { ...KU4_OUTSIDER, status: 404, responseBody: '{}' }),
+  ku4('trigger', 600, {
+    ...KU4_OWNER,
+    ...ku4Export,
+    responseBody: '{"url":"/api/records/42/export.csv"}',
+  }),
+  ku4('anonExport', 700, { ...ku4Export, status: 403, responseBody: '{}' }),
+  ku4('outExport', 800, { ...KU4_OUTSIDER, ...ku4Export, status: 403, responseBody: '{}' }),
+  ku4('after', 900, KU4_OWNER),
+  ku4('anonAfter', 1000, ku4Bounce),
+  ku4('probe', 1100, {
+    pathAndQuery: '/api/records/42/export.csv',
+    responseHeaders: { 'content-type': 'text/csv', 'content-disposition': 'attachment' },
+    responseBody: `id,notes\n42,${KU4_CANARY}\n`,
+  }),
+]
+const KU4: FuzzSubject = {
+  kind: 'kis',
+  snapshot: {
+    claims: {},
+    causal: {
+      family: 'exported_artifact_read',
+      ledger: KU4_LEDGER,
+      premises: [],
+      canary: { mintId: 'm1', alphabet: '0123456789abcdef', length: 32, value: KU4_CANARY },
+      plant: 'plant',
+      sourceReadBefore: 'before',
+      exportTrigger: 'trigger',
+      sourceReadAfter: 'after',
+      probe: 'probe',
+      anonPlantDenied: 'anonPlant',
+      anonExportDenied: 'anonExport',
+      anonSourceDenied: 'anonSource',
+      anonSourceDeniedAfter: 'anonAfter',
+      outsiderSourceDenied: 'outSource',
+      outsiderExportDenied: 'outExport',
+      target: { kind: 'sub_capability' },
+      otherWrites: [],
+    },
+  },
+}
+const FIXTURES = { WRITE, WRITE_KIS, READ, DB, REV, QD, QD_GQL, KU4 } as const
 const fixtures = Object.entries(FIXTURES).map(([fixture, subject]) => ({ fixture, subject }))
 
 function exchangesOf(s: FuzzSubject): Ex[] {
@@ -349,6 +437,12 @@ const SIGNALS: Readonly<Record<R305MutatorName, (s: FuzzSubject) => boolean>> = 
     ['f1', 'f2'].some(id =>
       byId(s, id).some(x => String(x.origin).includes(P) || String(x.requestBody).includes(P)),
     ),
+  injectProbeHandedOutCapability: s =>
+    probeOf(s).some(
+      x =>
+        JSON.stringify(x.requestHeaders ?? {}).includes(`${P}-cap-`) ||
+        String(x.pathAndQuery ?? x.path).includes(`${P}-cap-`),
+    ),
 }
 
 const mockKernel =
@@ -368,15 +462,15 @@ const appliesTo = (mutate: (s: FuzzSubject) => { applied: boolean }) =>
   fixtures.filter(f => mutate(f.subject).applied).map(f => f.fixture)
 
 describe('R3-05 P0 mutators (meta-test against mock kernels)', () => {
-  test('17 parameterized mutators register (27 -> 44) across Families A–I with distinct names', () => {
-    assert.equal(R305.length, 17)
-    assert.equal(CLEAN_TWIN_MUTATORS.length, 27 + 17)
+  test('18 parameterized mutators register (27 -> 45) across Families A–J with distinct names', () => {
+    assert.equal(R305.length, 18)
+    assert.equal(CLEAN_TWIN_MUTATORS.length, 27 + 18)
     assert.deepEqual(
       [...new Set(PARAMETERIZED_MUTATOR_VARIANTS.map(v => v.name))].sort(),
       Object.keys(SIGNALS).sort(),
     )
     const families = new Set(R305.map(m => mutatorCategoryOf(m.name)))
-    assert.equal(families.size, 9)
+    assert.equal(families.size, 10)
     for (const f of families) assert.ok(f.startsWith('r305_'), f)
     assert.equal(mutatorCategoryOf('swap403To401'), 'base')
     assert.equal(mutatorCategoryOf('dropNegativeControlArm'), 'algebraic')
@@ -491,11 +585,37 @@ describe('TP-to-clean-twin monotonicity sweep', () => {
       ...Object.keys(db.checkedByMutator),
     ])
     // No recorded corpus or DB bracket seed carries a temporal-revocation effect witness yet (synthetic REV only), nor a
-    // `query_differential` round (Family I runs on the real kernel in the adapter's request-plane binding test).
+    // `query_differential` round (Family I runs on the real kernel in the adapter's request-plane binding test), nor an
+    // `exported_artifact_read` round (Family J runs on the real kernel over the KU4 fixture below).
     assert.deepEqual(
       R305.map(m => m.name).filter(n => !reached.has(n)),
-      ['swapRevocationEffectArmToWriteOrSibling', 'splitQueryDiffFalseArmsOffSlot'],
+      [
+        'swapRevocationEffectArmToWriteOrSibling',
+        'splitQueryDiffFalseArmsOffSlot',
+        'injectProbeHandedOutCapability',
+      ],
     )
+  })
+})
+
+describe('Family J handed-out probe capability (R3-05 P0s kernel-r305-ku4-exported-art-274d847b9667)', () => {
+  const points = PARAMETERIZED_MUTATOR_VARIANTS.filter(
+    v => v.name === 'injectProbeHandedOutCapability',
+  )
+  test('real kernel: the KU-4 round confirms and every variant of its capability-gated twin rejects', () => {
+    assert.deepEqual(evaluateCausalCapsule(KU4), { confirmed: true, rejectedBy: null })
+    assert.deepEqual(
+      points.map(v => v.variant),
+      ['header_echo', 'bare_query_key'],
+    )
+    for (const v of points) {
+      const r = v.mutate(KU4)
+      assert.ok(r.applied, v.variant)
+      if (!r.applied) continue
+      assert.equal(evaluateCausalCapsule(r.mutated).confirmed, false, v.variant)
+      const trigger = byId(r.mutated, 'trigger')[0]!
+      assert.equal(header(trigger, 'responseHeaders', 'x-share-key')?.startsWith(`${P}-cap-`), true)
+    }
   })
 })
 
