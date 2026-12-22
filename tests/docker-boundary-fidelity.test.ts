@@ -502,6 +502,9 @@ describe('merge-stream.sh docker boundary lane (real script, PATH-shim docker, s
             PATH: `${bin}:${GIT_ENV.PATH ?? ''}`,
             KOVO_GATE_STATE_DIR: state,
             KOVO_NO_REMOTE_SYNC: '1',
+            // Hermetic: never read the host's live compute-pool registry (it may park `local`, and this lane
+            // pins `--remote-gate local`).
+            KOVO_POOL_OFF: '1',
             FIDELITY_STUB_LOG: stubLog,
             ...env,
           },
