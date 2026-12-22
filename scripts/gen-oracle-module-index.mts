@@ -14,8 +14,13 @@
  *   - `oracles/generated-oracle-settlements.ts`: `GENERATED_ROUTE_SETTLEMENTS`, every flat route settlement keyed by its
  *     snake_case settlement arm (`<name>` with `-` -> `_`; `route-settlement-dispatch.ts` settles that arm there); it
  *     value-imports settlement modules only.
+ *   - `oracles/generated-oracle-projectors.ts`: `GENERATED_ORACLE_PROJECTORS`, every DJBLH universal fact projector
+ *     `oracles/<family>.projector.ts` keyed by family (sorted); `sdk-minimal-surface.ts` settles `kovo.prove` through it,
+ *   - and, for this checkout only (never under `--root`), `projector/generated-kovo-minimal.d.ts`: the 8-member minimal
+ *     `kovo.d.ts` rendered by `sdk-minimal-surface.ts` from the freshly indexed projectors' kernel-generated intent keys
+ *     (loaded only once the projector index is fresh, so a stale index never breaks its own regeneration).
  * A new oracle is one new route row (+ its settlement) plus a regen; no settlement table or hub is hand-edited, so
- * parallel oracle lanes never contend (the merge train regenerates both outputs on a conflict).
+ * parallel oracle lanes never contend (the merge train regenerates the outputs on a conflict).
  *
  * Discovery is AST-only (TypeScript parser, no evaluation) and fails closed on any ambiguity:
  *   - every entry of `oracles/` is a `<canonical>.route.ts` route row, a flat `<name>.settle.ts` route settlement, a
@@ -29,7 +34,9 @@
  *     `menuRank` is a non-negative integer literal, unique across route rows (its canonical name is checked at load),
  *     and exactly one top-level `export const canSettle` (its universal set-settlement candidate predicate);
  *   - a v8 family candidate `<family>.candidate.ts` (`[a-z][a-z0-9_]*`, never a route row's name) declares exactly one
- *     top-level `export const canSettle` and one `export const roleSlots` (its family is checked at load).
+ *     top-level `export const canSettle` and one `export const roleSlots` (its family is checked at load);
+ *   - a universal fact projector `<family>.projector.ts` (`[a-z][a-z0-9_]*`) declares exactly one top-level
+ *     `export const projector = defineSlotProjector({ family: '<family>', ... })` whose `family` literal is its file name.
  * The typed index (`RouteSettlementIndex`) makes a settlement arm without a flat route settlement a tsc error.
  *
  * Usage:
@@ -48,8 +55,13 @@ import type { GeneratedIndexCheck, GeneratedIndexDrift } from './lib/zero-conten
 const ORACLES_DIR_REL = 'src/server/verify/coding-prove/oracles'
 const SPECS_FILE = 'generated-oracle-specs.ts'
 const SETTLEMENTS_FILE = 'generated-oracle-settlements.ts'
+const PROJECTORS_FILE = 'generated-oracle-projectors.ts'
 const SPECS_REL = `${ORACLES_DIR_REL}/${SPECS_FILE}`
 const SETTLEMENTS_REL = `${ORACLES_DIR_REL}/${SETTLEMENTS_FILE}`
+const PROJECTORS_REL = `${ORACLES_DIR_REL}/${PROJECTORS_FILE}`
+const MINIMAL_DTS_REL = 'src/server/verify/coding-prove/projector/generated-kovo-minimal.d.ts'
+const PROJECTOR_SUFFIX = '.projector.ts'
+const OWN_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const ROUTE_SPEC_SUFFIX = '.route.ts'
 const ROUTE_SETTLE_SUFFIX = '.settle.ts'
 const CANDIDATE_SUFFIX = '.candidate.ts'
@@ -84,6 +96,8 @@ export interface DiscoveredOracleIndex {
   readonly candidates: readonly string[]
   /** Sorted by key. */
   readonly routeSettlements: readonly DiscoveredRouteSettlement[]
+  /** Universal fact projector families `oracles/<family>.projector.ts`, sorted. */
+  readonly projectors: readonly string[]
 }
 
 type DiscoveryResult =
@@ -148,6 +162,23 @@ function scanCandidate(rel: string, text: string): string[] {
       ? []
       : [`${rel}: expected exactly one top-level \`export const ${name}\`, found ${n}`]
   })
+}
+
+/** The fail-closed reasons one universal fact projector `oracles/<family>.projector.ts` cannot be discovered. */
+function scanProjector(rel: string, family: string, text: string): string[] {
+  const decls = exportedConsts(parse(rel, text), 'projector')
+  if (decls.length !== 1)
+    return [
+      `${rel}: expected exactly one top-level \`export const projector\`, found ${decls.length}`,
+    ]
+  const init = decls[0]!.initializer
+  const call = init === undefined ? null : unwrapExpression(init)
+  const spec = call !== null && ts.isCallExpression(call) ? call.arguments[0] : undefined
+  const obj = spec === undefined ? null : unwrapExpression(spec)
+  const lit = obj !== null && ts.isObjectLiteralExpression(obj) ? propertyOf(obj, 'family') : null
+  return lit !== null && ts.isStringLiteral(lit) && lit.text === family
+    ? []
+    : [`${rel}: \`projector\` must be \`defineSlotProjector({ family: '${family}', ... })\``]
 }
 
 /** The `menuRank` of one route row `oracles/<id>.route.ts` (or the fail-closed reasons it cannot be discovered). */
@@ -259,9 +290,24 @@ export function discoverOracleModules(rootDir: string): DiscoveryResult {
   const routes: DiscoveredRouteSpec[] = []
   const candidates: string[] = []
   const routeSettlements: DiscoveredRouteSettlement[] = []
+  const projectors: string[] = []
   const errors: string[] = []
   for (const entry of readdirSync(oraclesDir).sort(byCodePoint)) {
-    if (entry === SPECS_FILE || entry === SETTLEMENTS_FILE) continue
+    if (entry === SPECS_FILE || entry === SETTLEMENTS_FILE || entry === PROJECTORS_FILE) continue
+    if (entry.endsWith(PROJECTOR_SUFFIX)) {
+      const id = entry.slice(0, -PROJECTOR_SUFFIX.length)
+      const rel = `${ORACLES_DIR_REL}/${entry}`
+      if (!isOracleName(id) || !statSync(join(oraclesDir, entry)).isFile()) {
+        errors.push(
+          `${rel}: projector is not a file named <lowercase [a-z][a-z0-9_]* family>.projector.ts`,
+        )
+        continue
+      }
+      const errs = scanProjector(rel, id, readFileSync(join(oraclesDir, entry), 'utf8'))
+      if (errs.length > 0) errors.push(...errs)
+      else projectors.push(id)
+      continue
+    }
     if (entry.endsWith(ROUTE_SPEC_SUFFIX)) {
       const id = entry.slice(0, -ROUTE_SPEC_SUFFIX.length)
       const rel = `${ORACLES_DIR_REL}/${entry}`
@@ -308,12 +354,13 @@ export function discoverOracleModules(rootDir: string): DiscoveryResult {
     errors.push(
       `${ORACLES_DIR_REL}/${entry}: not a route spec (oracles/<id>.route.ts), v8 candidate ` +
         '(oracles/<id>.candidate.ts), route settlement (oracles/<name>.settle.ts), variant ' +
-        '(oracles/<name>.variant.ts) or companion helper directory',
+        '(oracles/<name>.variant.ts), projector (oracles/<family>.projector.ts) or companion helper directory',
     )
   }
   routes.sort((a, b) => a.menuRank - b.menuRank)
   routeSettlements.sort((a, b) => byCodePoint(a.key, b.key) || byCodePoint(a.file, b.file))
   candidates.sort(byCodePoint)
+  projectors.sort(byCodePoint)
   errors.push(...claimErrors(routes, routeSettlements))
   for (const id of candidates)
     if (routes.some(r => r.id === id))
@@ -322,7 +369,7 @@ export function discoverOracleModules(rootDir: string): DiscoveryResult {
       )
   return errors.length > 0
     ? { ok: false, errors }
-    : { ok: true, routes, candidates, routeSettlements }
+    : { ok: true, routes, candidates, routeSettlements, projectors }
 }
 
 /** One single-binding import (oxfmt never wraps a one-specifier import, whatever its width). */
@@ -430,12 +477,33 @@ export function renderSettlementsIndex({ routeSettlements }: DiscoveredOracleInd
   ].join('\n')
 }
 
+/** The generated projector index source for a discovered projector set (pure; byte-stable for the same set). */
+export function renderProjectorsIndex({ projectors }: DiscoveredOracleIndex): string {
+  return [
+    ...GENERATED_HEADER,
+    '/** Every universal fact projector `oracles/<family>.projector.ts`, keyed by family (sorted). */',
+    ...projectors.map(f =>
+      importLine(`projector as ${f}_projector`, `./${f}${PROJECTOR_SUFFIX}`, false),
+    ),
+    '',
+    ...objectLiteral(
+      'ORACLE_PROJECTORS',
+      projectors.flatMap(f => entryLines(f, `${f}_projector`)),
+    ),
+    '',
+    '/** The auto-discovered projectors `sdk-minimal-surface.ts` settles a `kovo.prove` round through. */',
+    'export const GENERATED_ORACLE_PROJECTORS = Object.freeze(ORACLE_PROJECTORS)',
+    '',
+  ].join('\n')
+}
+
 type Rendered = readonly { readonly path: string; readonly text: string }[]
 
 function renderAll(index: DiscoveredOracleIndex): Rendered {
   return [
     { path: SPECS_REL, text: renderSpecsIndex(index) },
     { path: SETTLEMENTS_REL, text: renderSettlementsIndex(index) },
+    { path: PROJECTORS_REL, text: renderProjectorsIndex(index) },
   ]
 }
 
@@ -473,7 +541,33 @@ function parseArgs(argv: readonly string[]): Args | string {
   return { mode, rootDir }
 }
 
-export function main(argv: readonly string[]): number {
+/**
+ * The minimal `kovo.d.ts` drift of this checkout (`null` = fresh). Loaded lazily from the freshly indexed projectors
+ * (a stale index must never break its own regeneration); `--root` trees never ship it. A load fault is returned as a
+ * failure line, never swallowed.
+ */
+async function minimalDts(
+  rootDir: string,
+  write: boolean,
+): Promise<{ kind: 'skipped' | 'fresh' | 'wrote' } | { kind: 'stale' | 'failed'; detail: string }> {
+  if (rootDir !== OWN_ROOT) return { kind: 'skipped' }
+  let text: string
+  try {
+    const { MINIMAL_KOVO_SDK } =
+      await import('../src/server/verify/coding-prove/sdk-minimal-surface.ts')
+    text = MINIMAL_KOVO_SDK.renderDts()
+  } catch (err) {
+    return { kind: 'failed', detail: `cannot render ${MINIMAL_DTS_REL}: ${String(err)}` }
+  }
+  const path = join(rootDir, MINIMAL_DTS_REL)
+  const fresh = existsSync(path) && readFileSync(path, 'utf8') === text
+  if (fresh) return { kind: 'fresh' }
+  if (!write) return { kind: 'stale', detail: `${MINIMAL_DTS_REL} is stale` }
+  writeFileSync(path, text, 'utf8')
+  return { kind: 'wrote' }
+}
+
+export async function main(argv: readonly string[]): Promise<number> {
   const args = parseArgs(argv)
   if (typeof args === 'string') {
     process.stderr.write(`oracle-module-index: FAIL (${args})\n`)
@@ -488,26 +582,39 @@ export function main(argv: readonly string[]): number {
   const drift = driftOf(args.rootDir, rendered)
   const ids =
     `routes: ${found.routes.length}; candidates: ${found.candidates.join(', ') || 'none'}; ` +
-    `route settlements: ${found.routeSettlements.map(r => r.key).join(', ') || 'none'}`
+    `route settlements: ${found.routeSettlements.map(r => r.key).join(', ') || 'none'}; ` +
+    `projectors: ${found.projectors.join(', ') || 'none'}`
+  const regen = 'run "node scripts/gen-oracle-module-index.mts --write"'
   if (args.mode === 'write') {
     for (const r of rendered)
       if (drift.some(d => d.path === r.path))
         writeFileSync(join(args.rootDir, r.path), r.text, 'utf8')
-    process.stdout.write(`oracle-module-index: WROTE ${SPECS_REL} + ${SETTLEMENTS_REL} (${ids})\n`)
+    const dts = await minimalDts(args.rootDir, true)
+    if (dts.kind === 'failed' || dts.kind === 'stale') {
+      process.stderr.write(`oracle-module-index: FAIL (${dts.detail})\n`)
+      return 1
+    }
+    process.stdout.write(
+      `oracle-module-index: WROTE ${SPECS_REL} + ${SETTLEMENTS_REL} + ${PROJECTORS_REL}` +
+        `${dts.kind === 'skipped' ? '' : ` + ${MINIMAL_DTS_REL}`} (${ids})\n`,
+    )
     return 0
   }
   if (drift.length > 0) {
     for (const d of drift)
-      process.stderr.write(
-        `oracle-module-index: FAIL (${d.path} is ${d.state}; run "node scripts/gen-oracle-module-index.mts --write")\n`,
-      )
+      process.stderr.write(`oracle-module-index: FAIL (${d.path} is ${d.state}; ${regen})\n`)
     return 1
   }
-  process.stdout.write(`oracle-module-index: PASS (both outputs fresh; ${ids})\n`)
+  const dts = await minimalDts(args.rootDir, false)
+  if (dts.kind === 'failed' || dts.kind === 'stale') {
+    process.stderr.write(`oracle-module-index: FAIL (${dts.detail}; ${regen})\n`)
+    return 1
+  }
+  process.stdout.write(`oracle-module-index: PASS (all outputs fresh; ${ids})\n`)
   return 0
 }
 
 const isMain = process.argv[1]
   ? import.meta.url === pathToFileURL(resolve(process.argv[1])).href
   : false
-if (isMain) process.exit(main(process.argv.slice(2)))
+if (isMain) process.exitCode = await main(process.argv.slice(2))
