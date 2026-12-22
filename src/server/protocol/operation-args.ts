@@ -271,8 +271,7 @@ export function decodeRequestArgsMeta(
     if (hasOwn.call(v.query, 'input')) return ret(false)
     return ret(!hasB || (v.bodyJson !== undefined && (!decoded.isBatch || okBatch(v.bodyJson))))
   }
-  if (decoded.transport === 'next-action')
-    return ret(!hasB || nextActionArgsDecodable(v))
+  if (decoded.transport === 'next-action') return ret(!hasB || nextActionArgsDecodable(v))
   // Packet / call / positional-param overflow keeps only a decoded prefix: never a full (succeeded) argument decode.
   if (decoded.transport === 'socketio')
     return ret(!isSocketIoDecodeFailure(decoded.opId) && !isSocketIoOverflow(decoded.opId))
