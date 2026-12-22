@@ -87,11 +87,13 @@ function wireHost(origin: string, p: ResolvedPersona) {
       return livenessProbeOutcome(
         await get(liveness.pathAndQuery, headers ?? currentHeaders(p)),
         true,
+        null,
       )
     },
     probeAnonymous: async liveness => ({
       status: await get(liveness.pathAndQuery, {}),
       redirect: null,
+      expiry: null,
     }),
     registerSecret: () => {},
     event: (kind, _message, detail) => void events.push({ kind, detail }),
@@ -188,7 +190,7 @@ test('isolated bearer mint 6s after the last shared 2xx: single_session, header 
   }
   w.set(16_200)
   const raced = exchange(p, app.origin, { template: '/api/feed', status: 401, startedAt: 15_900 })
-  const recovered = await custody.recover(raced, sharedBefore, reauth, false, w.host)
+  const recovered = await custody.recover(raced, 'http_401', sharedBefore, reauth, false, w.host)
   assert.deepEqual(recovered, { kind: 'recovered', rebuilt: { Authorization: `Bearer ${minted}` } })
   assert.equal(relogins, 0, 'no shared re-login (no ping-pong eviction / 429 storm)')
   assert.equal(app.logins(), 2, 'exactly the shared + the one isolated login')
@@ -245,7 +247,14 @@ test('no sibling escrow (isolated re-login path): the eviction is classified and
     kind: 'remint',
     mint: async () => ({ secret: await app.login() }),
   }
-  const recovered = await custody.recover(dead, currentHeaders(p), reauth, false, w.host)
+  const recovered = await custody.recover(
+    dead,
+    'http_401',
+    currentHeaders(p),
+    reauth,
+    false,
+    w.host,
+  )
   assert.equal(recovered.kind === 'recovered', true)
   assert.ok(w.kinds().includes('broker.persona_session_evicted_by_sibling_mint'))
   assert.ok(!w.kinds().includes('broker.session_self_brick_quarantined'), 'zero quarantine')

@@ -764,7 +764,7 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
     const runKey = this.resolveScopeRunKey(req, grant)
     const storage = this.options.storage ?? grant.storage
     return createCustodyHost({
-      ...{ personaHandle, request: req, callerSignal, now: () => this.now() },
+      ...{ personaHandle, persona: grant.personas?.get(personaHandle), request: req, callerSignal, now: () => this.now() },
       send: (probe, headers) =>
         this.executePreparedHttp(null, probe, grant, callerSignal ?? fallbackSignal, {
           ...{ bypassConcurrency: true, reauthAttempted: true },

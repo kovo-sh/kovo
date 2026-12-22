@@ -159,6 +159,25 @@ export function refreshPersonaSecret(persona: ResolvedPersona): string {
   return persona.secret
 }
 
+/**
+ * Install a custody-adopted session (rotation escrow / re-mint) on the persona and pin the session file's CURRENT
+ * `mtimeMs` / `ino`, so {@link refreshPersonaSession} never silently overwrites the adopted credential with the older
+ * file; a later rewrite of the file (a newer credential) still wins. An absent file leaves the stamp as is.
+ */
+export function adoptPersonaSession(persona: ResolvedPersona, session: MintedPersonaSession): void {
+  persona.session = session
+  if (!persona.sessionPath) return
+  let stat: ReturnType<typeof statSync>
+  try {
+    stat = statSync(persona.sessionPath)
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return
+    throw err
+  }
+  persona.sessionMtimeMs = stat.mtimeMs
+  persona.sessionIno = stat.ino
+}
+
 export function refreshPersonaSession(persona: ResolvedPersona): MintedPersonaSession | null {
   if (persona.authKind !== 'login') return null
   if (!persona.sessionPath) return persona.session ?? null

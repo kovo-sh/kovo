@@ -121,6 +121,7 @@ import type { OobDrainOptions, OobDrainResult } from './orchestration/assignment
 import type { DerivedCapabilityVault } from './boundary/custody/derived.ts'
 import type { LabTargetHandle } from './lab-runner.ts'
 import { isExecutionRunTrackedActive } from './orchestration/run-actor-helpers.ts'
+import { ExecutionPersonaCustody } from './orchestration/execution-persona-custody.ts'
 import { lookupRunTokenTelemetry, type RunTelemetryLookup } from './runtime/llm/token-telemetry.ts'
 
 type Active = ExecActiveJob
@@ -280,6 +281,7 @@ export class Execution {
   readonly canaryBroker: CanaryBroker
   readonly backend: WorkerBackend
   readonly personaAuth: PersonaAuthManager
+  private readonly personaCustody: ExecutionPersonaCustody // run-scoped custody <-> session pool binding (in-process parity)
   readonly labRunner: LabRunner
   readonly active = new Map<string, Active>()
   /** Unified per-run orchestration state (Move O5: single-call atomic cleanup on run disposal). */
@@ -420,6 +422,7 @@ export class Execution {
     })
     this.personaAuth = services.personaAuth
     this.broker = services.broker
+    this.personaCustody = new ExecutionPersonaCustody(services.broker, services.personaAuth.sessions)
     this.ownsBrowser = services.ownsBrowser
     this.browser = services.browser
     this.backend = services.backend
@@ -543,6 +546,7 @@ export class Execution {
     this.runState.disposeRun(runId, { onDetLeadConsumedIds: ids => { for (const factId of ids) this.detLeadConsumed.delete(factId) } })
     this.budgetTracker.deleteRun(runId)
     this.board.cleanupRun(runId)
+    this.personaCustody.release(runId)
     this.broker.disposeRun(runId)
     disposeRunWorkerSessionClones(this, runId)
     deferRunCleanup(runId, 'scoped-browser:release', () => releaseScopedBrowserForRun(this.browser, runId)) // fx-4: awaited in the LIFO scope drain below (no-op if adopted at actor start); per-run contexts only, the shared pool stays warm
@@ -575,6 +579,7 @@ export class Execution {
   } {
     const project = this.storage.project(run.projectId)
     const resolvedPersonas = resolveRunPersonas(this.storage, run.projectId, run.approvedPersonaIds)
+    this.personaCustody.bind(run.id)
     const custody = getOrCreatePrincipalCustodyStore(run.id, { persistDir: this.storage.directory })
     custody.registerPersonas(resolvedPersonas)
     if (!this.capabilityVaults.has(run.id)) this.capabilityVaults.set(run.id, custody.vault)
@@ -700,6 +705,7 @@ export class Execution {
           explicitOverride: this.workerConcurrencyOverride,
         }
         // ONE composition root per run (`RunGraph`) + ONE shared `RunSession`; the mode is only the `TurnSource`.
+        this.personaCustody.bind(run.id) // before any persona exchange of the run (in-process seam parity)
         const deps = this.runComposeDeps(run, profiles, signal, (hardStop = this.runHardStops.get(run.id)))
         const graph = this.runtime.composeRun(deps, prepared)
         const source = useV9 ? createLlmTurnSource(concurrency, this.engine) : createNullTurnSource(this.engine)
