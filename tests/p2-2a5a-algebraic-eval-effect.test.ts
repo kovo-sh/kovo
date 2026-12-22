@@ -24,6 +24,7 @@ import {
 } from '../src/server/kernel/causal/effects/algebraic-eval-effect.ts'
 import type { EffectContext } from '../src/server/kernel/causal/effects/effect-module-contract.ts'
 import { CAUSAL_EFFECT_REGISTRY } from '../src/server/kernel/causal/effects/generated-effects-index.ts'
+import { CLEAN_TWIN_MUTATORS, mutatorCategoryOf } from '../scripts/lib/clean-twin-mutator.mts'
 
 type Draft<T> = T extends string | number | boolean | bigint | null
   ? T
@@ -702,6 +703,32 @@ describe('algebraic_eval: a leaf frame around the slot value fails closed (separ
       if (declared === 'omitted') delete input.frame
       else input.frame = { before: '', after: '' }
       rejects(b, 'slot_value_mismatch', 'causal_spec_malformed')
+    }
+  })
+  test('clean-twin mutator frameAlgebraicEvalSlotLeaf frames every slot leaf; the kernel rejects the mutant', () => {
+    const m = CLEAN_TWIN_MUTATORS.find(x => x.name === 'frameAlgebraicEvalSlotLeaf')
+    assert.ok(m !== undefined)
+    assert.equal(mutatorCategoryOf(m.name), 'eval_frame')
+    for (const mode of ['same_exchange', 'stored'] as const) {
+      const b = build({ mode })
+      assert.equal(reasonOf(run(b)), 'confirmed')
+      const r = m.mutate({ kind: 'oracle_input', oracle: 'algebraic_eval', input: b.input })
+      assert.ok(r.applied, r.applied ? '' : r.reason)
+      const mutant: Input = (r.mutated as { input: Input }).input
+      assert.deepEqual(mutant.frame, { before: '"', after: '"' })
+      assert.equal(mutant.control.literal, '"kovo-inert-literal"')
+      const sepTwin = mutant.challenges[0]!.separatorTwin as { delivery: Delivery }
+      const [l, r0] = b.operands[0]!
+      const leaves = (req(sepTwin.delivery).request as Extract<Arm['request'], { kind: 'decoded' }>)
+        .leaves
+      assert.equal(
+        leaves.find(x => x.path === SLOT)!.value,
+        `"${l}${mutant.challenges[0]!.separator}${r0}"`,
+      )
+      const v = evaluateAlgebraicEvalEffect(b.probeId, mutant as AlgebraicEvalEffectInput)
+      assert.equal(reasonOf(v), 'separator_twin_framed')
+      // Already framed: the mutator skips rather than returning its input as a mutant.
+      assert.equal(m.mutate(r.mutated).applied, false)
     }
   })
 })
