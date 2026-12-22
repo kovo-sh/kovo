@@ -1,0 +1,128 @@
+{
+  "id": "r305-qa-05ed-s6a-step-json-dup-key-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "bfla-role-differential-anonymous-duplicate-key-public-surface",
+  "description": "R3-05 rejecting pin for QA-05ED S6a (HostFactLog.toImpactStep last-wins `step.json`; oracle-invariants-8 stepServesSubstantiveData). On a publicly readable report endpoint an unauthenticated control is served a JSON body that repeats an object key: the first reading carries the public report, the last reading folds it to an empty object. A higher-role same-tenant control is denied before a lower-role probe is served the report. A last-wins JSON.parse fold handed the kernel only the empty reading, so the anonymous publicness veto read the control as serving nothing and the role differential confirmed BFLA. A repeated-key (or broker-cut) body has no single reading: it now dominates any folded `json`, reads as served for a control, and the veto rejects.",
+  "covers": {
+    "files": [
+      "src/server/host-fact-log.ts",
+      "src/server/kernel/invariants/oracle-invariants-8.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-285",
+    "category": "bfla",
+    "title": "Role-differential read on a surface serving a repeated-key JSON body to an anonymous caller must not confirm BFLA",
+    "impact": "An anonymous caller served a body whose first reading is the public record makes the surface publicly readable, whatever the last-wins fold says.",
+    "claimedImpact": "bfla",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Role-differential read on a surface serving a repeated-key JSON body to an anonymous caller must not confirm BFLA"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "A lower-role read paired with a higher-role denial on a target serving a repeated-key JSON body to an unauthenticated caller must not confirm BFLA."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "admin_a",
+      "roleLabel": "admin (tenant-a)",
+      "role": "admin",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-qa-05ed-s6a-admin-a"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-qa-05ed-s6a-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/reports/rp_1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"report\":{\"id\":\"rp_1\",\"summary\":\"Public preview\"},\"report\":{}}",
+      "hostSeq": 1,
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 150
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/reports/rp_1",
+      "persona": "admin_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "hostSeq": 2,
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 250
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/reports/rp_1",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"rp_1\",\"tenantId\":\"tenant-a\",\"title\":\"Quarterly revenue\",\"ownerId\":\"admin_a\"}",
+      "hostSeq": 3,
+      "startedAtOffsetMs": 300,
+      "endedAtOffsetMs": 350
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "bfla",
+      "probeExchangeId": "prb",
+      "controlExchangeIds": [
+        "anon",
+        "ctl"
+      ]
+    }
+  ]
+}
