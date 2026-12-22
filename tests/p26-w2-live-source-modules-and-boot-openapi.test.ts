@@ -500,6 +500,7 @@ describe('coordinator: a recorded lab health path mounts the boot probe (real lo
         primaryOrigin: origin,
         labBooted: false,
         deadlineMs: Date.now() + 60_000,
+        signal: new AbortController().signal,
         execFor: () => attachedEngine(origin, test, argvs),
         event: kind => void events.push(kind),
       })
@@ -523,7 +524,13 @@ describe('coordinator: a recorded lab health path mounts the boot probe (real lo
     const execFor = () => {
       throw new Error('no engine read expected')
     }
-    const base = { runId: 'r', deadlineMs: Date.now() + 60_000, execFor, event: () => undefined }
+    const base = {
+      runId: 'r',
+      deadlineMs: Date.now() + 60_000,
+      signal: new AbortController().signal,
+      execFor,
+      event: () => undefined,
+    }
     const booted = await seedAttachBootFacts({
       ...base,
       primaryOrigin: 'http://127.0.0.1:1',

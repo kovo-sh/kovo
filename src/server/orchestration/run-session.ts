@@ -747,6 +747,7 @@ export async function runRunSession<R>(
       primaryOrigin: session.primaryOrigin,
       labBooted: peekSharedLabRunner()?.oobPeerTopologyFor(run.id) !== undefined,
       deadlineMs: session.deadlineMs,
+      signal: graph.signal,
       execFor: signal => createLabDbExecutor(runtimeConfigEnv(), signal),
       event: (kind, message, detail) => graph.storage.event(run.id, kind, message, detail),
     })
