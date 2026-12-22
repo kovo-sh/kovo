@@ -33,6 +33,7 @@ import {
 } from '../support/typed-outcome.ts'
 import type { UnobservedFact } from '../evidence-view/types.ts'
 import { precedes } from '../support/host-window.ts'
+import { sealedResponseJsonReadings } from '../support/principal-planes.ts'
 import {
   CANARY_REFLECTION_MIN_SECRET_CHARS,
   MIN_SLIDING_WINDOW,
@@ -161,13 +162,17 @@ export const isSubstantiveSuccess = (exchange: FactExchange): boolean =>
   exchange.isSubstantive &&
   !exchange.isJobStub &&
   !exchange.isMasked
-/** Dual-polarity strict auth denial: 401/403 or typed structured denial without substantive data. */
+/**
+ * Dual-polarity strict auth denial: 401/403 or typed structured denial without substantive data. A typed denial served
+ * beside a `data` / `result` member in any sealed reading or batch member ({@link servedBesideRefusal}) never credits.
+ */
 export const isAuthDenied = (exchange: FactExchange): boolean =>
   isHttpAuthDenied(exchange.status) ||
   (STRUCTURED_TRANSPORTS.has(exchange.transport) &&
     decodesDenied(exchange) &&
     exchange.hasTypedDenialError &&
-    !exchange.isSubstantive)
+    !exchange.isSubstantive &&
+    !servedBesideRefusal(exchange))
 /**
  * The ONE credit-polarity not-found reading: 404/410 or typed structured not_found without substantive data. A served
  * 2xx whose body decodes `not_found` (an error member beside the record) is never a not-found answer (c60-481b8fb72b).
@@ -177,7 +182,8 @@ export const isNotFoundOutcome = (exchange: FactExchange): boolean =>
   (STRUCTURED_TRANSPORTS.has(exchange.transport) &&
     decodesNotFound(exchange) &&
     exchange.hasTypedDenialError &&
-    !exchange.isSubstantive)
+    !exchange.isSubstantive &&
+    !servedBesideRefusal(exchange))
 /**
  * QA-5A51-A (c60-d2fd53434a): the ONE credit-polarity refusal reading of a fact: a wire 401 / 403 / 404 / 410, or a typed
  * structured denial / not-found carrying no substantive data ({@link isAuthDenied} / {@link isNotFoundOutcome}). A served
@@ -220,30 +226,76 @@ export const isDeniedOrNotFoundFact = (fact: FactExchange): boolean =>
   isAuthDenied(fact) ||
   isNotFoundOutcome(fact) ||
   decodesRefusal(fact)
+const isPlainRecord = (v: unknown): v is Record<string, unknown> =>
+  v !== null && typeof v === 'object' && !Array.isArray(v)
+/** A tRPC streaming batch body indexes its members by canonical decimal keys (`{ "0": .., "1": .. }`). */
+const isIndexedBatch = (v: Record<string, unknown>): boolean => {
+  const keys = Object.keys(v)
+  return keys.length > 0 && keys.every(k => /^(?:0|[1-9]\d*)$/.test(k))
+}
+/** Every batch member of one JSON reading (an array batch, a tRPC indexed batch, or the single body). */
+const responseMembers = (transport: string, json: unknown): readonly unknown[] =>
+  Array.isArray(json)
+    ? json
+    : transport === 'trpc' && isPlainRecord(json) && isIndexedBatch(json)
+      ? Object.values(json)
+      : [json]
 /**
- * QA-4F35-A: a REST 2xx serving the record beside a refusal error member (the typed fold's `servedRefusal`). Its decode
- * reads a refusal, yet the record reached the reader on the wire.
+ * Whether one structured batch member serves data: a GraphQL `data` that is a non-object or holds a non-`null` root
+ * besides `__typename`; a tRPC / JSON-RPC non-`null` `result` (a tRPC `result.data`, SuperJSON-framed or not, or any
+ * other `result` shape: fail closed). A JSON-RPC 1.0 `result: null` beside its `error` serves nothing.
  */
-export const servesRecordBesideRefusal = (f: FactExchange): boolean =>
-  f.transport === 'rest' &&
-  decodesRefusal(f) &&
-  f.status !== null &&
-  restResponseServesRecord(
+function memberServes(transport: string, member: unknown): boolean {
+  if (!isPlainRecord(member)) return false
+  if (transport !== 'graphql') return member.result !== undefined && member.result !== null
+  const data = member.data
+  if (data === undefined || data === null) return false
+  if (!isPlainRecord(data)) return true
+  return Object.entries(data).some(([k, v]) => k !== '__typename' && v !== null)
+}
+/** One sealed JSON reading serves data: a structured batch member (above), or a REST record beside its error member. */
+function readingServes(f: FactExchange, status: number, json: unknown): boolean {
+  if (OVERLAP_TRANSPORTS.has(f.transport))
+    return responseMembers(f.transport, json).some(m => memberServes(f.transport, m))
+  return restResponseServesRecord(
     { origin: f.origin, method: f.method, path: f.pathAndQuery, headers: f.requestHeaders },
     {
-      status: f.status,
+      status,
       headers: f.responseHeaders,
       ...(f.responseBody === null ? {} : { body: f.responseBody }),
-      json: f.responseJson,
+      json,
     },
   )
+}
+/**
+ * QA-CF0E-A (c60-37a3d3f261, Leak 6): the ONE transport-independent "served beside a refusal" reading, VETO polarity. A
+ * response whose decode reads a refusal (or carries a typed structured denial error) while ANY sealed JSON reading
+ * ({@link sealedResponseJsonReadings}: both readings of a repeated key, never the last-wins fold alone) serves data in
+ * ANY batch member: a GraphQL `data` root, a tRPC `result` (`result.data`, SuperJSON `json` / `meta` framed or not), a
+ * JSON-RPC `result`, or a REST record beside its error member. A cut / truncated body, or a structured body no reading
+ * parses, may serve one, so it reads served (fail closed). A served refusal never credits a refusal
+ * ({@link isRefusalOutcome}), never drops a public-access veto ({@link servedRecord}) and never closes a commit window.
+ */
+export const servedBesideRefusal = (f: FactExchange): boolean => {
+  if (f.status === null || !(decodesRefusal(f) || f.hasTypedDenialError)) return false
+  const status = f.status
+  const sealed = sealedResponseJsonReadings(f)
+  if (sealed.kind === 'cut') return true
+  if (
+    OVERLAP_TRANSPORTS.has(f.transport) &&
+    Boolean(f.responseBody?.trim()) &&
+    sealed.readings.every(r => r === undefined)
+  )
+    return true
+  return sealed.readings.some(r => readingServes(f, status, r))
+}
 /**
  * QA-4F35-A: the ONE "it served the record" reading: no refusal reading at all, or a served refusal
- * ({@link servesRecordBesideRefusal}). Readers asking "was it served / did it leak / did it redeem" ask this, never a
+ * ({@link servedBesideRefusal}). Readers asking "was it served / did it leak / did it redeem" ask this, never a
  * negated veto-polarity refusal predicate (`no-bare-not-found-outcome`): a served refusal never drops a veto.
  */
 export const servedRecord = (fact: FactExchange): Served =>
-  (!isDeniedOrNotFoundFact(fact) || servesRecordBesideRefusal(fact)) as Served
+  (!isDeniedOrNotFoundFact(fact) || servedBesideRefusal(fact)) as Served
 /**
  * Fail-closed CREDIT polarity: answered with no refusal reading of any kind. A served refusal is ambiguous, so it credits
  * neither a refusal ({@link isRefusalOutcome}) nor a clean answer (a liveness, baseline or replay-safe-read credit).

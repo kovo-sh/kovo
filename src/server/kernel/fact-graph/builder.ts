@@ -23,7 +23,7 @@ import {
   isSubstantiveSuccess,
   servedRecord,
   servedWithoutRefusal,
-  servesRecordBesideRefusal,
+  servedBesideRefusal,
 } from './predicates.ts'
 import {
   isFactExchangeArm,
@@ -209,20 +209,25 @@ export function gqlPartialSurvivingData(
     ? (responseJson.map(pick).find(Boolean) ?? null)
     : pick(responseJson)
 }
-/** Sole admission rule for graph.interveningMutations (C47): true unless cleanly refused (4xx non-ok, auth-redirect 3xx, or 2xx typed denial). */
+/**
+ * Sole admission rule for graph.interveningMutations (C47): true unless cleanly refused (4xx non-ok, auth-redirect 3xx, or
+ * 2xx typed denial serving nothing beside it: {@link servedBesideRefusal}).
+ */
 export function mutationMayHaveCommitted(f: FactExchange): boolean {
   const s = f.status
   if (s === null || s === 202 || f.semanticOutcome === 'ok') return true
   if ((s >= 400 && s < 500) || (s >= 300 && s < 400 && decodesDenied(f))) return false
   if (s < 200 || s >= 300 || !f.hasTypedDenialError || f.semanticOutcome === 'error') return true
-  // c60-9ec9e66aef: refused only when EVERY sealed JSON reading refuses (a repeated `data` key's first-wins served root
-  // is a commit); a cut wire text may hold a committed root (fail closed).
-  const refusedIn = (json: unknown): boolean =>
-    f.transport === 'graphql'
-      ? gqlCleanlyRefused(json, e => errorObjMatchesTypedCode(e, 'any'))
-      : gqlPartialSurvivingData(json, 'control') === null
+  // QA-CF0E-A (Leak 6): a `data` root, tRPC / JSON-RPC `result` or REST record served beside the typed refusal in ANY
+  // sealed reading or batch member (a cut body included) is a commit on every transport.
+  if (servedBesideRefusal(f)) return true
+  // c60-9ec9e66aef: a GraphQL write is refused only when EVERY sealed JSON reading refuses cleanly (every error typed).
+  if (f.transport !== 'graphql') return false
   const sealed = sealedResponseJsonReadings(f)
-  return sealed.kind === 'cut' || !sealed.readings.every(refusedIn)
+  return (
+    sealed.kind === 'cut' ||
+    !sealed.readings.every(json => gqlCleanlyRefused(json, e => errorObjMatchesTypedCode(e, 'any')))
+  )
 }
 /**
  * QA-4F35-A: the ONE "this write may have landed" reading: no refusal reading at all, or the C47 commit reading
@@ -573,11 +578,11 @@ function normalizeExchange(raw: RawFactExchangeInput): NormalizedExchange {
   })
   const repeatedHeaders = lReq.repeats || lRes.repeats,
     roots = [requestJson, responseJson, decodedJson, args]
-  // QA-4F35-A (veto polarity): a served refusal's record member is substance (the REST `mixed` envelope reading attests
-  // it; the JSON walk reads the error envelope as empty). `isSubstantive` stays credit-strict.
+  // QA-4F35-A / QA-CF0E-A (veto polarity): data served beside a refusal on any transport is substance (a REST record, a
+  // tRPC / JSON-RPC `result` or a GraphQL root, in any sealed reading or batch member). `isSubstantive` stays credit-strict.
   const vetoSub =
     vetoSubstantive ||
-    (!isMasked && servesRecordBesideRefusal(fact)) ||
+    (!isMasked && servedBesideRefusal(fact)) ||
     payload === 'truncated' ||
     (!isMasked && vetoTextSub)
   return { fact, vetoSub, oversizedJson, repeatedHeaders, roots }

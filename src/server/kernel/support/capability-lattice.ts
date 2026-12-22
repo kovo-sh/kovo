@@ -22,7 +22,7 @@ import {
 } from '../../core/http/decoded-param-plane.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import { sealFactCustodyView } from '../evidence-view/custody-view.ts'
-import { isHttp2xx, isHttpAuthDenied } from '../fact-graph/predicates.ts'
+import { isHttp2xx, isHttpAuthDenied, servedBesideRefusal } from '../fact-graph/predicates.ts'
 import type { FactExchange, FactPredicateOutcome } from '../fact-graph/types.ts'
 import { extractWireLeafSet } from '../wire-leaves.ts'
 import { collectLeaves, type LeafWalk } from './json-leaves.ts'
@@ -155,7 +155,8 @@ export function soleResponseJson(f: FactExchange): unknown {
 /**
  * Only 401/403 or an all-authz GraphQL envelope (in its one sealed reading) is `denied`. pmr-5b283de37076: an ambiguous
  * GraphQL 2xx body (cut, or readings that differ) is `unstable` (it may be a denial): never a not-denied `neutral` /
- * `success` fall-through, so every veto position that reads `denied` or `unstable` still fires.
+ * `success` fall-through, so every veto position that reads `denied` or `unstable` still fires. QA-CF0E-A: so is a 2xx
+ * serving data beside a refusal on any transport ({@link servedBesideRefusal}), never a `neutral` fall-through.
  */
 export function classifyCapabilityOutcome(f: CapabilityFact): CapabilityOutcome {
   if (f.replayVerified === false) return 'unstable'
@@ -166,6 +167,8 @@ export function classifyCapabilityOutcome(f: CapabilityFact): CapabilityOutcome 
     if (sole.kind === 'ambiguous') return 'unstable'
     if (isGraphqlAuthzDenial(sole.json)) return 'denied'
   }
+  // QA-CF0E-A: data served beside a refusal (any transport, sealed reading or batch member) may be a served capability.
+  if (servedBesideRefusal(f)) return 'unstable'
   return f.semanticOutcome === 'ok' && f.isSubstantive && !f.hasTypedDenialError
     ? 'success'
     : 'neutral'

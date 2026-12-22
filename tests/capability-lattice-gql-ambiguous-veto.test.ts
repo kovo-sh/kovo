@@ -100,6 +100,31 @@ test('an ambiguous duplicate-key GraphQL 2xx envelope classifies unstable; its u
   )
 })
 
+test('QA-CF0E-A: a non-GraphQL 2xx serving data beside a typed refusal classifies unstable, never neutral', () => {
+  seq = 0
+  const forbidden =
+    '{"message":"no","code":-32003,"data":{"code":"FORBIDDEN","httpStatus":403,"path":"org.settings"}}'
+  const trpcPath = '/api/trpc/org.settings?input=%7B%7D'
+  const rpcErr = '{"code":-32003,"message":"no","data":{"code":"FORBIDDEN"}}'
+  const rpcReq = '{"jsonrpc":"2.0","id":1,"method":"org.settings","params":{}}'
+  const facts = buildEvidenceFactGraph({
+    exchanges: [
+      ex(TARGET, 'GET', trpcPath, `{"result":{"data":{"id":"o1","plan":"gold"}},"error":${forbidden}}`, ''),
+      ex(TARGET, 'GET', trpcPath, `{"error":${forbidden}}`, ''),
+      ex(TARGET, 'POST', '/rpc', `{"jsonrpc":"2.0","id":1,"result":{"plan":"gold"},"error":${rpcErr}}`, rpcReq),
+      ex(TARGET, 'POST', '/rpc', `{"jsonrpc":"2.0","id":1,"error":${rpcErr}}`, rpcReq),
+    ],
+  }).exchanges as SealedCapabilityFact[]
+  assert.deepEqual(
+    facts.map(f => f.transport),
+    ['trpc', 'trpc', 'jsonrpc', 'jsonrpc'],
+  )
+  assert.deepEqual(
+    facts.map(f => classifyCapabilityOutcome(f)),
+    ['unstable', 'neutral', 'unstable', 'neutral'],
+  )
+})
+
 test('clean twin: the owner demotion confirms with no peer and no prior target fact', () => {
   assert.deepEqual(verdict(null, null), {
     ok: true,

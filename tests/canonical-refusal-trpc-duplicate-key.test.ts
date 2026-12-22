@@ -94,6 +94,40 @@ describe('canonical refusal: tRPC served result beside FORBIDDEN', () => {
   })
 })
 
+describe('canonical refusal: JSON-RPC served result beside a typed refusal (QA-CF0E-A)', () => {
+  const RPC_ERR = '{"code":-32003,"message":"no","data":{"code":"FORBIDDEN"}}'
+  const rpcFact = (responseBody: string) => {
+    const f = buildEvidenceFactGraph({
+      exchanges: [
+        {
+          ...trpcExchange('x', responseBody, 'POST'),
+          pathAndQuery: '/rpc',
+          requestBody: '{"jsonrpc":"2.0","id":1,"method":"note.get","params":{"id":"n-1"}}',
+        },
+      ],
+      mintedCanaries: [],
+    }).exchanges[0]
+    assert.ok(f)
+    assert.equal(f.transport, 'jsonrpc')
+    return f
+  }
+
+  test('clean twin: a typed FORBIDDEN JSON-RPC error serving no result is an attested refusal', () => {
+    assert.equal(exchangeRefusal(rpcFact(`{"jsonrpc":"2.0","id":1,"error":${RPC_ERR}}`)), 'auth_denied')
+  })
+
+  test('a JSON-RPC result served beside the typed error is never a refusal', () => {
+    const body = `{"jsonrpc":"2.0","id":1,"result":${REC},"error":${RPC_ERR}}`
+    assert.equal(exchangeRefusal(rpcFact(body)), 'none')
+    assert.equal(isAttestedRefusal(rpcFact(body)), false)
+  })
+
+  test('a repeated result key whose last-wins copy is null never hides the served result', () => {
+    const body = `{"jsonrpc":"2.0","id":1,"result":${REC},"result":null,"error":${RPC_ERR}}`
+    assert.equal(exchangeRefusal(rpcFact(body)), 'none')
+  })
+})
+
 describe('enumPriorRoleContradicted: sealed role observation', () => {
   const restExchange = (
     id: string,
