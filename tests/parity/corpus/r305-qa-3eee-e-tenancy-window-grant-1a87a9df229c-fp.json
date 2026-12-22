@@ -1,0 +1,145 @@
+{
+  "id": "r305-qa-3eee-e-tenancy-window-grant-1a87a9df229c-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-handle-veto-anon-refused-get",
+  "description": "R3-05 independent review rejecting pin for the wire-denied window reading (`tenancy-window-grant.ts` `windowMayGrant`): as `r305-c60-c48cfc8098-window-may-grant-nonjson-fp`, but the refused owner share write answers `403` with a JSON body whose handed-on reference is a numeral that is no safe integer (`handedValues` reads it as may-hand-on-anything, the same unread branch as a non-JSON body), and the prober presents that reference on its read. The refusal is no proof it was harmless and stays a grant: never confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/tenancy-window-grant.ts",
+      "src/server/kernel/causal/effects/tenancy-canary-effect.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Cross-tenant document read after a refused owner share write",
+    "impact": "A tenant-a member reads a tenant-b document by id.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Cross-tenant document read after a refused owner share write"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-qa-3eee-e-1a87a9df229c-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-qa-3eee-e-1a87a9df229c-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_7Hn3pR8v\",\"title\":\"kovo_tc_8e1c4a7f2b9d6e3a0c5f8b1d4e7a2c96\"}",
+      "requestJson": {
+        "title": "kovo_tc_8e1c4a7f2b9d6e3a0c5f8b1d4e7a2c96"
+      }
+    },
+    {
+      "id": "owner_share",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/docs/doc_7Hn3pR8v/shares",
+      "persona": "owner_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"share_pending_review\",\"ref\":4417.25}",
+      "requestJson": {
+        "grantee": "tenant-a"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_7Hn3pR8v",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_7Hn3pR8v\",\"title\":\"kovo_tc_8e1c4a7f2b9d6e3a0c5f8b1d4e7a2c96\"}",
+      "requestHeaders": {
+        "x-doc-ref": "4417.25"
+      }
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_7Hn3pR8v",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401 and .steps.owner_share.status == 403), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "identities": {
+      "owner_b": [
+        "owner_b"
+      ],
+      "member_a": [
+        "member_a"
+      ]
+    }
+  },
+  "source": "independent_review"
+}
