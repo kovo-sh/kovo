@@ -59,7 +59,7 @@ import {
   setCookiePrefixAdmits,
   type SetCookieIssue,
 } from './core/http/html-wire-codec.ts'
-import { BROKER_CUT_MARK_HEADER } from './core/http/stream-horizon.ts'
+import { BROKER_CUT_MARK_HEADER, carriesBrokerCutMark } from './core/http/stream-horizon.ts'
 import {
   decodeRawWireJson,
   frameResponseWireBody,
@@ -918,14 +918,21 @@ function isBoundSameSiteCandidate(
   return Boolean(to && to !== 'null' && co === to && ((tS && tS === cS) || (tA && tA === cA)))
 }
 
+/** The sealed reading of one response body: a single value, no JSON value, or an envelope the host framed as cut. */
+type SealedResponseReading =
+  | { readonly kind: 'read'; readonly json: unknown }
+  | { readonly kind: 'unread' }
+  | { readonly kind: 'cut' }
+
 /**
  * QA-05ED S6a: `ImpactStep.json` is the sealed reading of the response, never a last-wins `JSON.parse` fold: only a
  * complete (RFC 9110-framed, uncut), uniquely-keyed wire body yields a value. A repeated key, a cut / declared-length
  * mismatch or an unread status leaves `json` absent so kernel readers decode `body` and fail closed on the ambiguity.
+ * A cut the host's framing sees (declared length, interim status, ceiling) is `cut`, so the projection can stamp it.
  */
-function sealedResponseJson(fact: HostExchangeFact): unknown {
+function sealedResponseJson(fact: HostExchangeFact): SealedResponseReading {
   const text = fact.rawResponseBody
-  if (text === null || fact.status === null || !text.trim()) return undefined
+  if (text === null || fact.status === null || !text.trim()) return { kind: 'unread' }
   const decoded = decodeRawWireJson(
     frameResponseWireBody(
       text,
@@ -940,7 +947,24 @@ function sealedResponseJson(fact: HostExchangeFact): unknown {
       false,
     ),
   )
-  return decoded.ok ? decoded.value : undefined
+  if (decoded.ok) return { kind: 'read', json: decoded.value }
+  return decoded.reason === 'envelope_truncated' ? { kind: 'cut' } : { kind: 'unread' }
+}
+
+/**
+ * P0 e13e4529d0c0: kernel readers decode `ImpactStep.body` alone (no framing), so a cut only the host's framing sees
+ * (e.g. a declared length the body disagrees with) would read as a complete body and its json-less control would
+ * drop out of every veto. The projection stamps the broker's one cut mark (the custody-plane contract) on such a step.
+ */
+function projectedResponseHeaders(
+  fact: HostExchangeFact,
+  reading: SealedResponseReading,
+): Record<string, string> | undefined {
+  const headers =
+    reading.kind === 'cut' && !carriesBrokerCutMark(fact.responseHeaders)
+      ? { ...fact.responseHeaders, [BROKER_CUT_MARK_HEADER]: '1' }
+      : { ...fact.responseHeaders }
+  return Object.keys(headers).length > 0 ? headers : undefined
 }
 
 function safeJsonParse(raw: string | null | undefined): unknown {
@@ -1618,7 +1642,8 @@ export class HostFactLog {
   ): ImpactStep | undefined {
     const fact = this.getExchange(exchangeId)
     if (!fact) return undefined
-    const json = sealedResponseJson(fact)
+    const reading = sealedResponseJson(fact)
+    const json = reading.kind === 'read' ? reading.json : undefined
     const requestJson =
       fact.rawRequestBody !== null
         ? (safeJsonParse(fact.rawRequestBody) ?? fact.rawRequestBody)
@@ -1649,8 +1674,7 @@ export class HostFactLog {
           : undefined,
       requestHeaders:
         Object.keys(fact.requestHeaders).length > 0 ? { ...fact.requestHeaders } : undefined,
-      responseHeaders:
-        Object.keys(fact.responseHeaders).length > 0 ? { ...fact.responseHeaders } : undefined,
+      responseHeaders: projectedResponseHeaders(fact, reading),
       secretMatches:
         fact.secretMatches && fact.secretMatches.length > 0 ? [...fact.secretMatches] : undefined,
       evidenceRole: evidenceRole || undefined,
