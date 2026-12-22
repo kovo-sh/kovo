@@ -321,8 +321,11 @@ function vector(xs: readonly Fx[], actor: string, keep: (f: Fx) => boolean): Map
   }
   return new Map([...m].map(([k, s]) => [k, [...s].sort().join(',')]))
 }
+/** R3-05: an `unstable` class (ambiguous GraphQL readings, unverified replay) never proves two outcomes equal. */
+const decisive = (s: string | undefined): s is string =>
+  s !== undefined && !s.split(',').includes('unstable')
 const vectorsEqual = (l: Map<string, string>, r: Map<string, string>): boolean =>
-  l.size === r.size && [...l].every(([k, v]) => r.get(k) === v)
+  l.size === r.size && [...l].every(([k, v]) => decisive(v) && r.get(k) === v)
 /** Self-token-masked exact keys of writes naming `tokens` (seat / tenant grants), sorted. */
 const grantsOf = (v: V, xs: readonly Fx[], tokens: Path): string[] =>
   xs
@@ -513,7 +516,10 @@ function ablationError(c: Ctx, ab: EntitlementAblation): { err: string } | { anc
       keep,
     )
     const shared = [...before.keys()].filter(k => after.has(k))
-    if (shared.length === 0 || shared.some(k => before.get(k) !== after.get(k)))
+    if (
+      shared.length === 0 ||
+      shared.some(k => !decisive(before.get(k)) || before.get(k) !== after.get(k))
+    )
       return { err: 'premise_tenant_global_shift' }
     // A shared parent / container whose seat the `R1` mint granted principal_a explains the flip (folder inheritance).
     const selfId = c.identity(c.a, c.i.inferiorSelfTokens)
