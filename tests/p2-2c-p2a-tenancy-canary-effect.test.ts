@@ -76,6 +76,8 @@ interface Fixture {
   readonly between?: readonly Raw[]
   readonly priorGrants?: readonly Raw[]
   readonly probeRes?: unknown
+  /** Query appended to the read probe's (and the default anon control's) target. */
+  readonly probeQuery?: string
   readonly readbackRes?: unknown
   readonly badStampOn?: 'probe'
   readonly seedOwner?: string
@@ -115,9 +117,10 @@ function round(f: Fixture): {
   ]
   if (f.mode === 'read') {
     const res = f.probeRes ?? { id: 'it-7f3k', title: SEED }
-    raws.push({ raw: hop(prober, 'GET', ITEM, 200, res), tag: 'probe' })
+    const target = `${ITEM}${f.probeQuery ?? ''}`
+    raws.push({ raw: hop(prober, 'GET', target, 200, res), tag: 'probe' })
     raws.push({
-      raw: f.anon ?? hop(null, 'GET', ITEM, 401, { error: 'unauthorized' }),
+      raw: f.anon ?? hop(null, 'GET', target, 401, { error: 'unauthorized' }),
       tag: 'anon',
     })
   } else {
@@ -259,6 +262,19 @@ describe('tenancy_canary effect: rejecting FP controls', () => {
     rejects(round({ mode: 'read', between: [prgLoc] }).result, 'grant_window_intruded')
     const prior = hop(OWNER, 'POST', '/api/shares', 200, { ok: true }, { tenant: 'tenant-a' })
     rejects(round({ mode: 'read', priorGrants: [prior] }).result, 'prior_run_grant')
+  })
+
+  test('P-2b-1: a probe relaying a share key an owner read issued in the window rejects (grant window)', () => {
+    // A served owner safe read passes the quiet window; `evaluateGrantWindow` sees the probe send back its issued key.
+    const key = 'Vq8nL3xT6pRz2KwY9mHc'
+    const issued = hop(OWNER, 'GET', ITEM, 200, { id: 'it-7f3k', title: SEED, shareKey: key })
+    const relayed = round({ mode: 'read', between: [issued], probeQuery: `?share=${key}` })
+    rejects(relayed.result, 'grant_window_token_relay', 'causal_boundary_uncontrolled')
+    // Clean twin: the same served owner read without the relayed key still confirms.
+    assert.deepEqual(round({ mode: 'read', between: [issued] }).result, {
+      ok: true,
+      entropyBits: 128,
+    })
   })
 
   test('missing object-binding custody rejects (unserved seed, reflection, unbound owner, self read)', () => {

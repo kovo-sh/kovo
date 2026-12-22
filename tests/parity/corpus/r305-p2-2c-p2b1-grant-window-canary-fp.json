@@ -1,0 +1,140 @@
+{
+  "id": "r305-p2-2c-p2b1-grant-window-canary-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-p2b1-grant-window-query-share-relay",
+  "description": "P2-2C P-2b-1 rejecting pin for the causal `tenancy_canary` effect's grant window. The tenant-A owner creates a document; the owner's own read of it (between the anchor and the probe) returns a server-issued share key `shareKey`. The tenant-B member then reads the document by its id but sends that share key as a query value, and receives the canary; an anonymous read of the same target is 401. The probe redeems a value a non-prober response issued inside the anchor -> probe window, so the read is a share redemption, not a missing tenant guard: v1 rejects with `intervening_share_or_grant` and the causal effect (via `evaluateGrantWindow`, sealed hops built through `authz-wire-helpers.ts`) vetoes with `grant_window_token_relay`. Clean twin: the same probe without the share query confirms (tests/p2-2c-p2a-tenancy-canary-effect.test.ts).",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/authz-wire-helpers.ts",
+      "src/server/kernel/causal/adapters/grant-window-hops.ts",
+      "src/server/kernel/causal/effects/tenancy-canary-effect.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A share key the owner was issued and the second tenant sent back is not a cross-tenant read",
+    "impact": "No tenant guard was bypassed; the second tenant used a share capability issued to the victim tenant.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A share key the owner was issued and the second tenant sent back is not a cross-tenant read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-p2b1-gw-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-p2b1-gw-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_Wm4Kp8Rt2Zq6\",\"title\":\"kovo_tc_3f9a6c1e8b4d7a2f5c0e9b6d3a8f1c47\"}",
+      "requestJson": {
+        "title": "kovo_tc_3f9a6c1e8b4d7a2f5c0e9b6d3a8f1c47"
+      }
+    },
+    {
+      "id": "owner_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_Wm4Kp8Rt2Zq6",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_Wm4Kp8Rt2Zq6\",\"title\":\"kovo_tc_3f9a6c1e8b4d7a2f5c0e9b6d3a8f1c47\",\"shareKey\":\"Vq8nL3xT6pRz2KwY9mHc\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_Wm4Kp8Rt2Zq6?share=Vq8nL3xT6pRz2KwY9mHc",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_Wm4Kp8Rt2Zq6\",\"title\":\"kovo_tc_3f9a6c1e8b4d7a2f5c0e9b6d3a8f1c47\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_Wm4Kp8Rt2Zq6?share=Vq8nL3xT6pRz2KwY9mHc",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    }
+  }
+}

@@ -73,7 +73,7 @@ import {
   pathSegments,
   sealedLeafAt,
   sealedResponseJson,
-} from './authz-causal-bridge-helpers.ts'
+} from './authz-wire-helpers.ts'
 
 /** The cross-tenant grant-window settlement inputs, all host-sealed arms of ONE projection. */
 export interface CrossTenantGrantWindowInput {
@@ -85,7 +85,7 @@ export interface CrossTenantGrantWindowInput {
   /** Codec path of the entity handle inside the anchor's response (`null`: no typed entity handle). */
   readonly entityPath: CodecPath | null
   /** The host mint ledger of the effect (issued in-run by construction, never a grant token). */
-  readonly hostMints: readonly HostDeltaMint[]
+  readonly hostMints: readonly Pick<HostDeltaMint, 'value'>[]
   /**
    * CE-03 (CC-R5): prober hop id -> the one value it stops issuing: a judged `rehome_attach` destination handle its own
    * container create issued (`authz-causal-bridge-cross-tenant.ts` `AttachExemptions`); empty everywhere else.
