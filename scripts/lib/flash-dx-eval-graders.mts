@@ -45,7 +45,62 @@ export function fencedBlocks(text: string): {
   return { blocks, unclosed: open !== null }
 }
 
-/** Classify one reply BEFORE grading: truncated / abnormal finish / unclosed fence / empty fail closed. */
+/** A `kovo-run --prove` heredoc opener: `<<'EOF'`, `<<"EOF"`, `<<EOF` or `<<-EOF` (group 2 = the delimiter). */
+const PROVE_HEREDOC = /\bkovo-run\b.*\s--prove\b.*<<-?\s*(['"]?)([\w.-]+)\1/
+
+/**
+ * The `kovo-run --prove` heredoc bodies of one shell command. A heredoc whose delimiter line never comes is cut off
+ * (`unterminated`), never graded as a partial script.
+ */
+export function proveHeredocsOf(command: string): { scripts: string[]; unterminated: boolean } {
+  const scripts: string[] = []
+  const lines = command.split(/\r?\n/)
+  for (let i = 0; i < lines.length; i++) {
+    const open = PROVE_HEREDOC.exec(lines[i]!)
+    if (!open) continue
+    const close = lines.findIndex((l, j) => j > i && l.trim() === open[2])
+    if (close < 0) return { scripts, unterminated: true }
+    scripts.push(lines.slice(i + 1, close).join('\n'))
+    i = close
+  }
+  return { scripts, unterminated: false }
+}
+
+/** DSML tool-call markup (`<｜DSML｜invoke name="bash">` ... `</｜DSML｜invoke>`) a DeepSeek reply may carry raw. */
+const DSML_BASH_INVOKE =
+  /<[｜|]DSML[｜|]\s*invoke\s+name\s*=\s*"bash"\s*>([\s\S]*?)(?:<\/[｜|]DSML[｜|]\s*invoke\s*>|$)/g
+const DSML_PARAMETER =
+  /<[｜|]DSML[｜|]\s*parameter\b[^>]*>([\s\S]*?)(?:<\/[｜|]DSML[｜|]\s*parameter\s*>|$)/g
+
+/** The parameter bodies (the shell commands) of every raw DSML `bash` invoke in `text`. */
+export function dsmlBashCommandsOf(text: string): string[] {
+  return [...text.matchAll(DSML_BASH_INVOKE)].flatMap(invoke =>
+    [...invoke[1]!.matchAll(DSML_PARAMETER)].map(param => param[1]!),
+  )
+}
+
+const SHELL_LANGS = new Set(['sh', 'bash', 'shell', 'zsh', 'console'])
+
+/**
+ * Every proof script one reply carries, in order of preference: TS/JS fenced blocks, then `kovo-run --prove`
+ * heredocs inside sh fences or raw DSML `bash` tool calls. `unterminated` when a prove heredoc is cut off.
+ */
+export function proofScriptsOf(text: string): { scripts: string[]; unterminated: boolean } {
+  const { blocks } = fencedBlocks(text)
+  const heredocs = [
+    ...blocks.filter(b => SHELL_LANGS.has(b.lang)).map(b => b.body),
+    ...dsmlBashCommandsOf(text),
+  ].map(proveHeredocsOf)
+  return {
+    scripts: [
+      ...blocks.filter(b => CODE_LANGS.has(b.lang)).map(b => b.body),
+      ...heredocs.flatMap(h => h.scripts),
+    ],
+    unterminated: heredocs.some(h => h.unterminated),
+  }
+}
+
+/** Classify one reply BEFORE grading: truncated / abnormal finish / unclosed fence or heredoc / empty fail closed. */
 export function outputShapeOf(text: string, finishReason: string | null): OutputShape {
   if (finishReason === 'length')
     return {
@@ -68,8 +123,17 @@ export function outputShapeOf(text: string, finishReason: string | null): Output
       failureClass: 'unclosed_fence',
       detail: 'a code fence is never closed',
     }
+  const proof = proofScriptsOf(text)
+  if (proof.unterminated)
+    return {
+      kind: 'malformed',
+      failureClass: 'unterminated_heredoc',
+      detail: 'a kovo-run --prove heredoc never reaches its delimiter line',
+    }
+  const [script] = proof.scripts
+  if (script !== undefined) return { kind: 'ok', code: script }
   if (blocks.length === 0) return { kind: 'ok', code: text.trim() }
-  return { kind: 'ok', code: (blocks.find(b => CODE_LANGS.has(b.lang)) ?? blocks[0]!).body }
+  return { kind: 'ok', code: blocks[0]!.body }
 }
 
 // ---------------------------------------------------------------------------------------------------------------
