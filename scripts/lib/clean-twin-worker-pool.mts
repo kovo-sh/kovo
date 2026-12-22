@@ -23,7 +23,7 @@ import type { FuzzFixture, FuzzReport } from './clean-twin-mutator.mts'
 import type { ModelReport, ModelSeed } from './clean-twin-model-checker.mts'
 import type { PropertyJob, PropertyShard } from './clean-twin-property-fuzzer.mts'
 
-/** `modelCheck(seeds, MODEL_EVALUATORS)` (the whole relational model check is one job). */
+/** `modelCheck(seeds, MODEL_EVALUATORS)` over one seed (`runModelShards` in `clean-twin-model-shards.mts`). */
 export interface ModelJob {
   readonly kind: 'model'
   readonly seeds: readonly ModelSeed[]
