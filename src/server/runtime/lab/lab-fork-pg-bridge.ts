@@ -3,7 +3,7 @@
  * `startForkPgIsolation` / `stopForkPgIsolation` steps of `lab-fork-pg-server.ts`):
  *
  *   - {@link connectForkBridgePeers}: every attested bridgeable live peer (`lab-fork-pg-peers.ts`: the lab proxy's
- *     `kovo-egress` sink, a `kovo-ext` pipe, a non-PostgreSQL compose sibling) is dual-homed onto the fork bridge under
+ *     `kovo-egress` sink, a `kovo-ext` pipe; never a live compose sibling) is dual-homed onto the fork bridge under
  *     exactly the names it answers on the live network, each attachment recorded in the fork's ledger BEFORE its
  *     `network connect`. {@link disconnectForkBridgePeer} detaches it again (`network disconnect --force`) before the
  *     bridge is removed; a supervisor crash is covered by the recovery sweep detaching every endpoint of a run-owned

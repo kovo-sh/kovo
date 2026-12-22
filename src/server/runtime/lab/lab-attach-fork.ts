@@ -8,13 +8,13 @@
  *     volume / bind mounts, compose networks and the container port behind the origin. The primary's user is resolved
  *     to a numeric `uid:gid` (`Config.User`, else `exec id -u` / `id -g`); a root primary forks as the unprivileged
  *     lab user, which cannot share a root-owned SQLite file (`sqlite_root_owned`).
- *   - DB: the attached stack's live DBs (each Postgres server expanded to its sibling databases; a listing gap is
- *     `db_sibling_discovery_gap`) are selected ({@link selectForkDbConnections}: every Postgres database, or the one
+ *   - DB: the attached stack's live DBs (each Postgres server expanded to its sibling databases; a discovery gap is
+ *     `db_discovery_incomplete`, a listing gap `db_sibling_discovery_gap`) are selected ({@link selectForkDbConnections}: every Postgres database, or the one
  *     SQLite file), with ONE `S_0` per engine. Postgres (never the pool): each live server is frozen once per run into
  *     an `S_0` volume and every fork runs ONLY on its own `--internal` bridge with a clone of each server answering its
  *     names (`lab-fork-pg-route.ts`: env verbatim; a primary sharing a socket dir or mount source with a live server is
- *     `db_env_unrewritable`; the bridge carries each attested non-PostgreSQL compose sibling under its live names, and a
- *     peer it never could, e.g. another run's container, is `fork_peers_unreachable`). SQLite
+ *     `db_env_unrewritable`; the bridge carries only this run's host-stamped relays, so any live compose sibling the
+ *     primary could dial, or another run's container, is `fork_peers_unreachable`). SQLite
  *     freezes into the shared universe pool (`LabUniversePort`, `VACUUM INTO` a sibling file). A SQLite file
  *     on a writable named volume of the primary (at any depth beneath its target) forks into a per-fork clone of that volume with `S_0` moved over the live file
  *     path (`lab-fork-volume-clone.ts`; the env rides verbatim); a tmpfs / bind / rootfs data dir of the primary
@@ -191,7 +191,7 @@ type AttachForkDb =
       readonly kind: 'pg_cloned_server'
       readonly forkId: string
       readonly servers: readonly [PgServerS0, ...PgServerS0[]]
-      /** Live compose siblings the fork bridge carries under their live names (`attestPgForkPeers`). */
+      /** This run's own relays the fork bridge carries under their live names (`attestPgForkPeers`). */
       readonly peers: readonly PgForkBridgePeer[]
     }
 
@@ -205,7 +205,7 @@ interface AttachRun {
 
 /**
  * The attached stack's candidate live DBs (the DB snapshot's `attach_origin` discovery), each Postgres server expanded
- * to its sibling databases; a listing gap makes the candidate set unattestable (`db_sibling_discovery_gap`).
+ * to its sibling databases; any discovery or listing gap makes the candidate set unattestable (refuse the fork).
  */
 export function discoverAttachLiveDbs(
   exec: DbPlantExecutor,
@@ -330,8 +330,7 @@ export class LabAttachForkRouter {
     if (resolved.kind === 'unresolved') return { kind: 'unavailable', reason: 'no_lab_target' }
     const template = await this.#inspectPrimary(resolved.server, origin, signal)
     const discovery = await this.#deps.discover(origin, signal)
-    if (discovery.kind === 'gaps')
-      return { kind: 'unavailable', reason: 'db_sibling_discovery_gap' }
+    if (discovery.kind === 'gaps') return { kind: 'unavailable', reason: discovery.reason }
     const selected = selectForkDbConnections(discovery.conns)
     if (selected.kind === 'unavailable') return selected
     const { live } = selected

@@ -18,6 +18,7 @@ import { isAbsolute, join } from 'node:path'
 import { DEFAULT_UNPRIVILEGED_LAB_USER } from '../../lab-proxy.ts'
 import {
   LAB_LABELS,
+  LAB_RELAY_ROLES,
   SAFE_LABEL_VALUE,
   assertSafeLabImageReference,
   assertValidNonRootNumericUser,
@@ -145,7 +146,8 @@ function buildLabExternalSidecarRunArgs(input: {
     ...['--tmpfs', '/tmp:rw,nosuid,nodev,size=16m'],
     ...['--memory', '128m', '--memory-swap', '128m', '--cpus', '0.5', '--pids-limit', '64'],
     ...['--label', `${LAB_LABELS.lab}=1`, '--label', `${LAB_LABELS.run}=${input.runId}`],
-    ...['--label', `${LAB_LABELS.role}=ext-sidecar`, ...ownerLabelArgs(input.ownerLabels)],
+    ...['--label', `${LAB_LABELS.role}=${LAB_RELAY_ROLES.extSidecar}`],
+    ...ownerLabelArgs(input.ownerLabels),
     ...['--mount', `type=bind,source=${input.socketDir},target=${SIDECAR_SOCKET_MOUNT},readonly`],
     ...['--', input.image, 'node', '-e', LAB_EXTERNAL_SIDECAR_SCRIPT],
     ...[SIDECAR_SOCKET_MOUNT, JSON.stringify(pipes)],

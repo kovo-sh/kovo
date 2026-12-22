@@ -4,7 +4,7 @@
  * origin, while the live run's primary, DB and proxy target stay untouched.
  *
  *   - Universe: the first `fork` of a run discovers the run's own lab DBs (`kovo_lab` scope, `dev.kovo.run` label,
- *     each Postgres server expanded to its sibling databases; a listing gap is `db_sibling_discovery_gap`) and selects
+ *     each Postgres server expanded to its sibling databases; any discovery / listing gap refuses the fork) and selects
  *     them ({@link selectForkDbConnections}: every Postgres database, or the one SQLite file), so `S_0` is frozen after
  *     boot AND after any seed adoption. ONE `S_0` per engine: a Postgres universe freezes each live server once into
  *     an `S_0` volume (`lab-fork-pg-route.ts`) and never touches the warm DB pool; any other universe starts the pool
@@ -14,9 +14,9 @@
  *     and every fork runs ONLY on its own `--internal` bridge, where a clone of each server answers every name the
  *     live server and its `kovo-db-tap` front answer; a primary sharing a PostgreSQL socket dir or mount source is
  *     `db_env_unrewritable`. The bridge also carries the fork's own `kovo-net-sinkhole` when the live launch names
- *     the run's (its Layer 6C witnesses) and every attested live peer it can dial (a compose sibling, the lab proxy's
- *     `kovo-egress` sink, a `kovo-ext` pipe; `lab-fork-pg-peers.ts`); a peer it can never carry (another run's
- *     container, an uninspectable one, a partial live-server front) is `fork_peers_unreachable`. A volume-backed SQLite primary keeps its env verbatim and mounts its own clone of the
+ *     the run's (its Layer 6C witnesses) and ONLY this run's host-stamped relays (the lab proxy's `kovo-egress` sink,
+ *     a `kovo-ext` pipe; `lab-fork-pg-peers.ts`); any other peer (a live compose sibling, another run's container, an
+ *     uninspectable one, a live-server front) is `fork_peers_unreachable`. A volume-backed SQLite primary keeps its env verbatim and mounts its own clone of the
  *     data volume with `S_0` installed over the live file path (`lab-fork-volume-clone.ts`); any other SQLite
  *     placement is `sqlite_tmpfs_unshareable`.
  *   - Container: the primary's own launch input (already-built image, non-root `--user`, `--cap-drop ALL`,
@@ -133,8 +133,8 @@ export type LabForkUnavailableReason =
   | 'no_lab_target'
   | 'no_lab_db'
   | 'db_connections_ambiguous'
-  /** A Postgres server's sibling databases could not all be listed: an unlisted DB could still be reached live. */
-  | 'db_sibling_discovery_gap'
+  /** A discovery gap or an unlisted sibling database: an undiscovered live DB could still be reached by a fork. */
+  | Extract<LabForkLiveDbDiscovery, { kind: 'gaps' }>['reason']
   /** The run was disposed while this fork was starting; anything it launched is already torn down. */
   | 'run_disposed'
   /** Attach mode: the primary joins several networks and none is the ONE it shares with the live DB. */
@@ -637,8 +637,7 @@ export class LabForkRouter {
   async #startUniverse(runId: string, signal: AbortSignal): Promise<UniverseStart> {
     const { exec, universe } = this.#deps
     const discovery = await this.#deps.discover(runId, signal)
-    if (discovery.kind === 'gaps')
-      return { kind: 'unavailable', reason: 'db_sibling_discovery_gap' }
+    if (discovery.kind === 'gaps') return { kind: 'unavailable', reason: discovery.reason }
     const template = this.#deps.templateFor(runId)
     if (template === undefined) return { kind: 'unavailable', reason: 'no_lab_target' }
     const selected = selectForkDbConnections(discovery.conns)

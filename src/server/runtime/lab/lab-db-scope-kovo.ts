@@ -7,10 +7,13 @@
  *  - `attach_origin`: a running target attached by its loopback origin, resolved to its compose project through the
  *    container publishing its port (`resolveAttachContainersByOrigin`, podman label parity as the target log reader).
  * Zero app / ORM / table names; every engine argv passes the lab sandbox rule (`ps --filter`, `inspect`, `exec`).
- * A discovery that cannot list its containers throws (the caller's binding refuses every capture naming it).
+ * A discovery that cannot list its containers throws (the caller's binding refuses every capture naming it). Every
+ * typed discovery gap (a refused `_FILE` secret, an unreachable or unresolved SQLite path, an engine-less DSN anchor) is
+ * returned beside the connections, never dropped: a caller that must see every live DB (a fork) refuses on any gap.
  */
 import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
-import { inspectContainerMeta } from './lab-db-anchor.ts'
+import { inspectContainerMeta, shortId } from './lab-db-anchor.ts'
+import type { LabDbGap } from './lab-db-anchor.ts'
 import {
   candidateConnections,
   labDbConnections,
@@ -30,17 +33,23 @@ export type KovoLabDbScope =
     }
   | { readonly kind: 'attach_origin'; readonly origin: string }
 
-/** Every candidate DB connection of `scope` (each is verified later by catalog introspection). */
+/** Every candidate DB connection of `scope`, and every typed gap that leaves a candidate DB undiscovered. */
+export interface KovoLabDbDiscovery {
+  readonly conns: readonly DbConnection[]
+  readonly gaps: readonly LabDbGap[]
+}
+
+/** Every candidate DB connection of `scope` (each is verified later by catalog introspection), with its gaps. */
 export async function discoverKovoLabDbConnections(
   exec: DbPlantExecutor,
   scope: KovoLabDbScope,
   signal: AbortSignal,
-): Promise<readonly DbConnection[]> {
+): Promise<KovoLabDbDiscovery> {
   switch (scope.kind) {
     case 'compose_project': {
       const found = await labDbConnections(exec, scope, signal)
       if (found.kind === 'skipped') throw new Error(`lab db discovery skipped: ${found.reason}`)
-      return found.conns
+      return { conns: found.conns, gaps: found.gaps }
     }
     case 'attach_origin': {
       const attached = await resolveAttachContainersByOrigin(exec, scope.origin, signal)
@@ -65,12 +74,17 @@ export async function discoverKovoLabDbConnections(
         .filter(id => id.length > 0)
       // Every container is inspected and searched concurrently; connections keep the container order.
       const perContainer = await Promise.all(
-        [...new Set(ids)].map(async (id): Promise<readonly DbConnection[]> => {
+        [...new Set(ids)].map(async (id): Promise<KovoLabDbDiscovery> => {
           const meta = await inspectContainerMeta(exec, id, signal)
-          return meta === null ? [] : (await candidateConnections(meta, exec, signal)).conns
+          if (meta !== null) return candidateConnections(meta, exec, signal)
+          const detail = `inspect@${shortId(id)}: no container document`
+          return { conns: [], gaps: [{ reason: 'db_unreachable', detail }] }
         }),
       )
-      return perContainer.flat()
+      return {
+        conns: perContainer.flatMap(found => found.conns),
+        gaps: perContainer.flatMap(found => found.gaps),
+      }
     }
     default: {
       const unreachable: never = scope

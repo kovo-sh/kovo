@@ -9,6 +9,8 @@
  * - Several discovered DBs (any servers): all are selected; each server's members map onto that server's clone.
  * - A SQLite DB among several stays ambiguous (a code-configured file is reachable without any env value).
  * - A pair that is not Postgres on both sides cannot be isolated by a server clone: the rewrite refuses.
+ * - Booted-lab discovery never drops a gap: a second live Postgres whose `_FILE` secret is refused (or a run container
+ *   no inspect can read) is `db_discovery_incomplete`, before any sibling listing (the fork never starts).
  * - Crash recovery detaches every endpoint still on a run-owned fork bridge (an attached stack's compose sibling the
  *   run never owned) before `network rm`, so no sibling stays dual-homed and the bridge is not pinned.
  */
@@ -19,8 +21,9 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor, writeLabRunRecord } from '../src/server/lab-runner.ts'
-import type { DbConnection } from '../src/server/runtime/lab/db-plant.ts'
+import type { DbConnection, DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import { pgForkConnections } from '../src/server/runtime/lab/lab-fork-pg-route.ts'
+import { discoverLabForkLiveDbs } from '../src/server/runtime/lab/lab-fork-universe-discovery.ts'
 import {
   rewriteForkDbEnv,
   selectForkDbConnections,
@@ -207,4 +210,65 @@ test('crash recovery detaches a foreign sibling still on a run fork bridge befor
   assert.ok(at(detach) >= 0 && at(detach) < at(`network rm ${forkNet}`))
   assert.equal(members.size, 0, 'no endpoint is left on the bridge')
   for (const argv of calls) assertSandboxRuleArgv(argv, 'lab')
+})
+
+/** A booted lab (`kovo_lab`): `ps` lists the run's containers, `inspect` answers each one's env / workdir / mounts. */
+function bootedLab(docs: Readonly<Record<string, readonly unknown[] | null>>) {
+  const calls: string[][] = []
+  const exec: DbPlantExecutor = {
+    async run(argv) {
+      calls.push([...argv])
+      assertSandboxRuleArgv(argv, 'lab')
+      if (argv[0] === 'ps') return `${Object.keys(docs).join('\n')}\n`
+      if (argv[0] === 'inspect') return JSON.stringify(docs[argv.at(-1)!] ?? null)
+      return assert.fail(`unexpected engine argv ${argv.join(' ')}`)
+    },
+  }
+  return { exec, calls }
+}
+
+test('booted-lab discovery gaps fail closed: an undiscovered second Postgres never lets a fork start', async () => {
+  const app = 'a'.repeat(64)
+  const db2 = 'd'.repeat(64)
+  // The second server's password is a `_FILE` secret outside any read-only `/run/` mount: refused, so undiscovered.
+  const lab = bootedLab({
+    [app]: ['/kovo-lab-app-1', ['NODE_ENV=production'], '/', [], {}],
+    [db2]: ['/kovo-lab-db2-1', ['POSTGRES_PASSWORD_FILE=/etc/pw'], '/', [], {}],
+  })
+  const found = await discoverLabForkLiveDbs(
+    lab.exec,
+    { kind: 'kovo_lab', runId: 'run-gap' },
+    AbortSignal.timeout(2_000),
+  )
+  assert.equal(found.kind, 'gaps')
+  assert.equal(found.kind === 'gaps' ? found.reason : '', 'db_discovery_incomplete')
+  assert.match(
+    found.kind === 'gaps' ? found.gaps.join('\n') : '',
+    /secret_file_refused: postgres@d{12}/,
+  )
+  assert.ok(!lab.calls.some(a => a[0] === 'exec'), 'no sibling listing over an incomplete DB set')
+
+  // A run container no inspect can read is a gap too (it could be a live DB), never silently skipped.
+  const unreadable = bootedLab({ [app]: ['/kovo-lab-app-1', [], '/', [], {}], [db2]: null })
+  const gap = await discoverLabForkLiveDbs(
+    unreadable.exec,
+    { kind: 'kovo_lab', runId: 'run-gap' },
+    AbortSignal.timeout(2_000),
+  )
+  assert.deepEqual(gap, {
+    kind: 'gaps',
+    reason: 'db_discovery_incomplete',
+    gaps: [`db_unreachable: inspect@${'d'.repeat(12)}: no container document`],
+  })
+
+  // Zero gaps and zero DBs: discovery completes (the router then refuses `no_lab_db`, never a fork on a guess).
+  const clean = bootedLab({ [app]: ['/kovo-lab-app-1', ['NODE_ENV=production'], '/', [], {}] })
+  assert.deepEqual(
+    await discoverLabForkLiveDbs(
+      clean.exec,
+      { kind: 'kovo_lab', runId: 'run-ok' },
+      AbortSignal.timeout(2_000),
+    ),
+    { kind: 'discovered', conns: [] },
+  )
 })

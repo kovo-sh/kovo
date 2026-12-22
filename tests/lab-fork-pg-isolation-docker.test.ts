@@ -282,13 +282,22 @@ test(
     assert.equal(spec.user, PG_USER)
     assert.deepEqual(spec.rolePasswords, { kind: 'dumped_hashes' })
     const s0 = await freezePgServerS0(io, { runId, spec, identities: [live], signal })
-    // A non-PostgreSQL compose sibling the app dials as `cache`: attested bridgeable, dual-homed onto the fork bridge.
+    // This run's own `kovo-ext` relay (host-stamped `dev.kovo.role=ext-sidecar`) the app dials as `cache`: attested
+    // bridgeable, dual-homed onto the fork bridge (no live compose sibling ever is).
     const sibling = `kovo-lab-cache-${runId}`
     const cacheJs = "require('net').createServer(c=>c.end('cache-ok')).listen(6379)"
     await docker(
       [
         ...['run', '-d', '--pull=never', '--name', sibling, '--network', liveNet],
-        ...['--network-alias', 'cache', ...hardened, ...labels, '--', RELAY_IMAGE],
+        ...[
+          '--network-alias',
+          'cache',
+          ...hardened,
+          ...labels,
+          '--label',
+          'dev.kovo.role=ext-sidecar',
+        ],
+        ...['--', RELAY_IMAGE],
         ...['node', '-e', cacheJs],
       ],
       signal,

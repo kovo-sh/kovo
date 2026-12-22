@@ -24,6 +24,7 @@
 import { posix } from 'node:path'
 import { checkLabAddHost, checkNetworkAlias } from './sandbox-rule-add-host.ts'
 import { checkLabBridgeIp, checkLabDnsServer } from './sandbox-rule-dns.ts'
+import { checkContainerNetwork, checkNetworkConnectTarget } from './sandbox-rule-network.ts'
 
 /** Engine verbs with a reviewed grammar; `volume` / `network` / `image` / `container` dispatch on a sub-verb. */
 export type SandboxRuleVerb =
@@ -128,12 +129,6 @@ function nonRootUser(requireGroup: boolean): FlagSpec {
   })
 }
 
-const checkContainerNetwork: ValueCheck = value => {
-  if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(value)) {
-    return `network "${value}" is not a plain network name (host/container:/ns: modes are forbidden)`
-  }
-  return value.toLowerCase() === 'host' ? 'host networking is forbidden' : null
-}
 const CONTAINER_NETWORK = valueFlag(checkContainerNetwork)
 
 const CAP_DROP_ALL = valueFlag(value =>
@@ -562,10 +557,11 @@ const VOLUME_CREATE = grammar(
   positionals(0, 1, 'at most one volume name'),
 )
 
-/** `network connect <network> <container>`: a plain lab network (never `host`), exactly one container. */
-const finishNetworkConnect: Grammar['finish'] = (parsed, role, fail) => {
+/** `network connect <network> <container>`: one Kovo lab network and one Kovo-managed container (name or engine id). */
+const finishNetworkConnect: Grammar['finish'] = (parsed, _role, fail) => {
   requirePositionals(parsed, fail, 2, 2, 'a network and a container')
-  const reason = checkContainerNetwork(parsed.positionals[0] ?? '', role)
+  const [network = '', container = ''] = parsed.positionals
+  const reason = checkNetworkConnectTarget(network, container)
   if (reason !== null) fail('forbidden_value', `network connect: ${reason}`)
 }
 
