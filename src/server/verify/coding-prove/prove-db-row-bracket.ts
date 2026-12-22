@@ -67,14 +67,14 @@ import {
   swapTargetSlot,
 } from './prove-db-bracket-scope.ts'
 import { bracketDbRowReadPreWindow } from './prove-db-read-bracket.ts'
-import { credentialFingerprintOf, type ProveHostCore } from './prove-host-core.ts'
+import { credentialFingerprintOf, personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { nextHostTick, roundHostOrder } from './prove-host-order.ts'
 import { anonDeleteControlArm, type PreProbeHop } from './prove-pre-probe-arms.ts'
 import type { HopPlantProvenance } from './prove-quiet-window.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { canonicalPersonaId } from './persona-aliases.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
-import type { DbBracketPhase, RoundState } from './prove-round-state.ts'
+import type { DbBracketPhase, DbBracketScope, RoundState } from './prove-round-state.ts'
 import { liveTenantOf, thirdTenantPeerOf } from './support/prove-armer-helpers.ts'
 import { scriptFrameOf } from './unsat-callsite-table.ts'
 import {
@@ -329,11 +329,45 @@ export async function captureRoundDbSnapshot(
   return fact
 }
 
+/** Whether a hop opened the round's write bracket on itself (its landing then reads `s2PostProbe`, seam edge E8). */
+export type DbWriteBracketOpening = 'opened_on_hop' | 'not_opened'
+
+/**
+ * Which hop may open the round's write bracket: a claimed `probe` hop (a `kovo.diff` probe phase's first hop, or a host
+ * arm tagged `probe`), or (P27-KU1) an untagged authenticated hop, a write the script may bind as its probe only after
+ * sending it (`kovo.bind({ probe: r })`: no role rides it at send time, so the bracket is captured speculatively).
+ * `null`: any other tagged or anonymous hop never opens one.
+ */
+function bracketOpenerOf(
+  core: ProveHostCore,
+  hop: PreProbeHop,
+): DbBracketScope['opener'] | null {
+  if (hop.role === 'probe') return 'claimed_probe'
+  if (hop.role !== undefined || !personaInfoOf(core, hop.persona).authenticated) return null
+  return 'unclaimed_write'
+}
+
+/**
+ * The round's open write bracket a hop may open anew (`null`: none open): only a claimed probe supersedes an unclaimed
+ * one, whose unbound reads are dropped unsealed (the kernel never sees them; its hops stay on the round's run, judged
+ * by the new bracket's run veto). `blocked`: a bracket the hop may not replace.
+ */
+function supersededScopeOf(
+  state: RoundState,
+  opener: DbBracketScope['opener'],
+): 'none' | 'superseded' | 'blocked' {
+  const open = state.dbRowSnapshots.scope
+  if (open === null) return 'none'
+  return open.opener === 'unclaimed_write' && opener === 'claimed_probe' ? 'superseded' : 'blocked'
+}
+
 /**
  * Bracket a probe hop's pre-probe window: `s0PreControl`, the round's own pre-probe arms (`arms`), the probe's
  * anonymous replay and its third-tenant peer replay (G1: the authenticated non-entitled outsider the kernel requires;
- * each adopted when an arm already sent that demand), then `s1PreProbe`. Any other hop, round or intent, an unbound
- * port, or a probe addressing no single foreign planted row only runs `arms`.
+ * each adopted when an arm already sent that demand), then `s1PreProbe`. P27-KU1: an untagged authenticated write the
+ * script may bind as its probe later opens the same bracket (`bracketOpenerOf`), and a later claimed probe hop
+ * supersedes it (`supersededScopeOf`: `kovo.diff` parity). Any other hop, round or intent, an unbound port, or a hop
+ * addressing no single foreign planted row only runs `arms`.
  */
 export async function bracketDbRowPreWindow(
   core: ProveHostCore,
@@ -343,15 +377,19 @@ export async function bracketDbRowPreWindow(
   arms: () => Promise<void>,
   dispatch: ArmDispatch<CausalArm>,
   plant: HopPlantProvenance,
-): Promise<void> {
+): Promise<DbWriteBracketOpening> {
   const intent = state.settlementIntent
-  if (intent.kind === 'tenancy' && intent.mode === 'read')
-    return bracketDbRowReadPreWindow(core, state, hop, { signal, arms, dispatch, plant })
+  if (intent.kind === 'tenancy' && intent.mode === 'read') {
+    await bracketDbRowReadPreWindow(core, state, hop, { signal, arms, dispatch, plant })
+    return 'not_opened'
+  }
+  const opener = bracketOpenerOf(core, hop)
+  const open = opener === null ? 'blocked' : supersededScopeOf(state, opener)
   const eligible =
-    hop.role === 'probe' &&
+    opener !== null &&
+    open !== 'blocked' &&
     !state.explore &&
     boundSnapshotPort(core) !== null &&
-    state.dbRowSnapshots.scope === null &&
     intent.kind === 'tenancy' &&
     !isReplaySafeReadMethod(hop.method)
   const located = eligible
@@ -365,15 +403,24 @@ export async function bracketDbRowPreWindow(
       )
     : null
   const target = planted === null ? null : bracketTargetOf(planted.targets, hop)
-  if (planted === null || target === null || intent.kind !== 'tenancy') return arms()
+  if (planted === null || target === null || opener === null || intent.kind !== 'tenancy') {
+    await arms()
+    return 'not_opened'
+  }
+  if (open === 'superseded') {
+    core.onCounter?.('coding_prove.db_row_bracket.unclaimed_superseded')
+    state.dbRowSnapshots.snapshots.splice(0)
+    state.dbRowSnapshots.peerReplay = null
+  }
   core.onCounter?.('coding_prove.db_row_bracket.opened')
+  if (opener === 'unclaimed_write') core.onCounter?.('coding_prove.db_row_bracket.opened.unclaimed')
   // DBOP M2 (E7): the round's lease and the broker's seq cursor open before `s0` (no warmup hop anchors the window).
   const cursor = await openDbBracketCursor(core, state, hop.resolvedUrl.origin, signal, plant)
-  state.dbRowSnapshots.scope = { ...planted, target, cursor }
+  state.dbRowSnapshots.scope = { ...planted, target, cursor, opener }
   const s0 = await captureRoundDbSnapshot(core, state, 's0PreControl', signal)
   await arms()
   // An unreadable lab DB opens no claim: the round's own arms ran, nothing more is sent or read.
-  if (s0?.capture.kind !== 'complete') return
+  if (s0?.capture.kind !== 'complete') return 'opened_on_hop'
   const onCounter: CounterSink = (name, delta) => core.onCounter?.(name, delta)
   const decoded = decodeProtocolRequest({
     origin: hop.resolvedUrl.origin,
@@ -410,6 +457,7 @@ export async function bracketDbRowPreWindow(
   const controlArms = peerArm === null ? [arm] : [arm, peerArm]
   await runArmSandwich(state.exchanges, { intent, arms: controlArms, onCounter }, dispatch)
   await captureRoundDbSnapshot(core, state, 's1PreProbe', signal)
+  return 'opened_on_hop'
 }
 
 /** The ONE snapshot of `phase` (`null`: missing or read twice). */
@@ -529,7 +577,9 @@ export async function armDbRowDiffRequest(
   // No bracket (or one whose pre-control read failed, so no control was sent for it): the round settles as before.
   if (scope === null || s0 === undefined || s1 === undefined || order.sentOrder === null)
     return { kind: 'not_applicable' }
-  if (order.sentOrder <= s1.endOrder)
+  // P27-KU1: a bracket an earlier unclaimed write opened (its `s2` read on that write's landing) never wraps a later probe.
+  const s2 = at('s2PostProbe')
+  if (order.sentOrder <= s1.endOrder || (s2 !== undefined && order.sentOrder >= s2.startOrder))
     return { kind: 'unarmed', reason: 'db_bracket_probe_unbracketed' }
   const signal = effectiveRoundSignal(state.signal)
   await captureRoundDbSnapshot(core, state, 's2PostProbe', signal)

@@ -312,6 +312,11 @@ export interface DbBracketScope {
   readonly ownership: DbSnapshotOwnershipContext
   /** The broker seq cursor opened on the round's lease right before `s0PreControl` (DBOP M2). */
   readonly cursor: DbBracketQuiesceCursor
+  /**
+   * The hop that opened it: a claimed `probe` hop, or (P27-KU1) an untagged write the script may bind as its probe
+   * only after sending it (`kovo.bind({ probe: r })`), which a later claimed probe hop supersedes.
+   */
+  readonly opener: 'claimed_probe' | 'unclaimed_write'
 }
 
 /**
