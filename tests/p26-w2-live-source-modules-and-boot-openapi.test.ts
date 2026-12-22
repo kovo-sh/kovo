@@ -8,14 +8,19 @@
  *       `openapi-routes.jsonl` rows and a `route-coverage.json` carrying real `untouchedDirs`; a stopped run's signal
  *       cancels the walk before any GET;
  *   (c) a Basic-Auth target with no auth path, no floor `2xx` and a `404` root still mounts the boot probe from the
- *       Phase-0 vault's same-origin concrete GETs, or from a non-root target pathname alone.
+ *       Phase-0 vault's same-origin concrete GETs, or from a non-root target pathname alone;
+ *   (d) the same target with an empty vault mounts the boot probe from the lab health check's recorded health pathname
+ *       (`recordOriginBootFacts`), walking a real loopback Swagger-UI chain (initializer -> config -> spec) pre-Turn-0.
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { after, describe, it } from 'node:test'
 
+import { recordOriginBootFacts } from '../src/server/boundary/transport/origin-recovery-probe.ts'
 import { createCodingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
 import { buildCodingSwarmRuntimeFromSeam } from '../src/server/engine/coding-swarm/seam-runtime-bridge.ts'
 import { OPENAPI_ROUTES_DOC } from '../src/server/engine/coding-swarm/seam-surface.ts'
@@ -356,6 +361,59 @@ describe('coordinator: the boot mount-spec probe runs before the Root Turn 0', (
       vault: { listTemplates: () => [], listConcreteGets: () => [] },
     })
     assertProbeBeforeTurn0(order)
+    assert.equal(turn0?.counters.get('coding_swarm.route_ledger.served_spec_ops'), 2)
+  })
+})
+
+describe('coordinator: a recorded lab health path mounts the boot probe (real loopback HTTP)', () => {
+  it('Basic-Auth, `/` root 404, no auth path, empty vault: the health path walks the Swagger-UI chain pre-Turn-0', async () => {
+    // A context-mounted target whose only pre-Turn-0 fact is its health path; the spec sits at a non-conventional
+    // location, so only the initializer -> swagger-config -> spec chain under the health-derived mount reaches it.
+    const served: Record<string, { type: string; body: string }> = {
+      '/app-ctx/swagger-ui/swagger-initializer.js': {
+        type: 'application/javascript',
+        body: 'window.ui = SwaggerUIBundle({ configUrl: "/app-ctx/ui-config/app-a", dom_id: "#ui" })',
+      },
+      '/app-ctx/ui-config/app-a': {
+        type: 'application/json',
+        body: JSON.stringify({ url: '/app-ctx/specs/app-a.json' }),
+      },
+      '/app-ctx/specs/app-a.json': { type: 'application/json', body: SPEC },
+    }
+    const server = createServer((req, res) => {
+      const hit = served[new URL(req.url ?? '/', 'http://x').pathname]
+      res.writeHead(hit ? 200 : 404, { 'content-type': hit?.type ?? 'text/plain' })
+      res.end(hit?.body ?? 'not found')
+    })
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+    after(() => server.close())
+    const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+    recordOriginBootFacts(origin, { healthPath: '/app-ctx/actuator/health', observedColdBootMs: 1 })
+    const order: string[] = []
+    const send: MountSpecProbePort['send'] = async (_persona, req) => {
+      order.push(`send ${new URL(req.url).pathname}`)
+      const res = await fetch(req.url)
+      return { status: res.status, headers: Object.fromEntries(res.headers), body: await res.text() }
+    }
+    const turn0 = await runToTurn0({
+      order,
+      target: `${origin}/`,
+      send,
+      vault: { listTemplates: () => [], listConcreteGets: () => [] },
+    })
+    const at = (s: string): number => order.indexOf(`send ${s}`)
+    const llmAt = order.indexOf('llm turn0')
+    const chain = [
+      '/app-ctx/swagger-ui/swagger-initializer.js',
+      '/app-ctx/ui-config/app-a',
+      '/app-ctx/specs/app-a.json',
+    ].map(at)
+    assert.ok(llmAt > 0, `the Root ran: ${order}`)
+    assert.ok(chain.every((i, k) => i >= 0 && (k === 0 || i > chain[k - 1]!)), `chain order: ${order}`)
+    assert.ok(chain[2]! < llmAt, `spec fetched before Turn 0: ${order}`)
+    const offMount = order.filter(s => s !== 'llm turn0' && s !== 'send /' && !s.startsWith('send /app-ctx/'))
+    assert.deepEqual(offMount, [], 'the boot probe stays under the health-derived mount')
+    assert.equal(turn0?.openapiRows, 2)
     assert.equal(turn0?.counters.get('coding_swarm.route_ledger.served_spec_ops'), 2)
   })
 })

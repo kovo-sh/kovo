@@ -61,6 +61,18 @@ describe('core mount-prefix inference', () => {
       ['/svc/api', '/app-ctx/api/v1/auth', '/web'],
     )
   })
+
+  it('reads a host-recorded health pathname as its literal directory, 2- and 3-segment alike', () => {
+    assert.deepEqual(
+      inferObservedLiveMountPrefixes([
+        { kind: 'health_path', path: '/app-ctx/actuator/health' },
+        { kind: 'health_path', path: '/app-b/health' },
+        { kind: 'health_path', path: '/health' },
+        { kind: 'health_path', path: '/7/health' },
+      ]),
+      ['/app-ctx/actuator', '/app-b'],
+    )
+  })
 })
 
 describe('mounted spec probe plan', () => {

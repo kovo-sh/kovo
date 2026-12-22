@@ -28,6 +28,7 @@ import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { WIRE_INDEX_FILE } from '../../boundary/browser/har-scratch-sink.ts'
+import { originBootFactsOf } from '../../boundary/transport/origin-recovery-probe.ts'
 import {
   resolveSwarmSessionBriefMaxBytes,
   resolveToolOutputMaxBytes,
@@ -427,6 +428,7 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
       target: cfg.target,
       vault: srt.vault,
       ok2xxOps: ctx.ledger.ok2xxOps,
+      healthPath: originBootFactsOf(cfg.target)?.healthPath ?? null,
     })
     const bootProbe = mountSpecProbePortOf(srt, gate.signal)
     await routeLedger.probeMountSpecs(bootProbe, scratch.shared.hostDir, bootEvidence)
