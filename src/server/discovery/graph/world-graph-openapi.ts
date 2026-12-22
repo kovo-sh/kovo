@@ -10,9 +10,12 @@ export { isOpenApiDocument } from '../../core/http/openapi-document.ts'
 
 const MAX_BODY_KEYS_PER_OP = 10
 
-function cleanToken(value: string, max: number): string {
-  const flat = value.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim()
-  return flat.length <= max ? flat : `${flat.slice(0, Math.max(0, max - 1)).trimEnd()}…`
+/**
+ * A declared parameter name / body key binds verbatim on the wire, so it is kept byte-exact (never truncated or
+ * whitespace-folded); a name carrying control characters or edge whitespace cannot be a wire name and is refused whole.
+ */
+function wireName(value: string): string {
+  return value !== '' && value === value.trim() && !/[\u0000-\u001f\u007f]/.test(value) ? value : ''
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -42,7 +45,7 @@ function extractSchemaPropertyKeys(root: Record<string, unknown>, schema: unknow
   const props = asRecord(rec.properties)
   if (props) {
     for (const key of Object.keys(props)) {
-      const clean = cleanToken(key, 40)
+      const clean = wireName(key)
       if (clean && !keys.includes(clean)) keys.push(clean)
       if (keys.length >= MAX_BODY_KEYS_PER_OP) return keys
     }
@@ -233,7 +236,7 @@ export function declaredSpecDocumentOperations(root: Record<string, unknown>): D
       for (const list of [pathItem.parameters, op.parameters]) {
         for (const item of Array.isArray(list) ? list : []) {
           const rec = resolveRef(root, item)
-          const name = typeof rec?.name === 'string' ? cleanToken(rec.name, 40) : ''
+          const name = typeof rec?.name === 'string' ? wireName(rec.name) : ''
           const location = typeof rec?.in === 'string' && Object.hasOwn(DECLARED_PARAM_LOCATIONS, rec.in)
             ? DECLARED_PARAM_LOCATIONS[rec.in] : undefined
           if (name && location) params.push({ name, location })
