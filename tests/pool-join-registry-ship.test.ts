@@ -8,16 +8,26 @@
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { after, describe, it } from 'node:test'
 import { loadPoolConfig } from '../scripts/lib/pool-registry.mts'
-import { RESERVES } from '../scripts/lib/pool-profiles.mjs'
-import { nodeRole, proportionalSliceCaps } from '../scripts/lib/worker-memcap.mjs'
 import { hermeticHostEnv } from './helpers/hermetic-host-env.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
+// Untyped .mjs modules: loaded by URL, as tests/worker-memcap-host-shape.test.ts does.
+const memcap = await import(pathToFileURL(join(REPO_ROOT, 'scripts', 'lib', 'worker-memcap.mjs')).href)
+const { RESERVES } = await import(pathToFileURL(join(REPO_ROOT, 'scripts', 'lib', 'pool-profiles.mjs')).href)
 const POOL_JOIN = join(REPO_ROOT, 'scripts', 'pool-join.sh')
 const POOL_SYNC = join(REPO_ROOT, 'scripts', 'kovo-pool-sync.mjs')
 const NODE_REGISTRY_CLI = join(REPO_ROOT, 'scripts', 'lib', 'pool-node-registry.mts')
@@ -72,8 +82,8 @@ function assertOwnHeadlessRegistry(remoteRegistry: string, remoteHome: string) {
   // On the node: the live registry read nodeRole() falls back to, from that node's own $HOME.
   const env = { HOME: remoteHome, KOVO_POOL_NODE: NODE }
   const registry = loadPoolConfig({ env })
-  assert.equal(nodeRole(env, registry), 'headless')
-  const caps = proportionalSliceCaps('headless', { totalMemBytes: 64 * GIB, cpuCount: 20 })
+  assert.equal(memcap.nodeRole(env, registry), 'headless')
+  const caps = memcap.proportionalSliceCaps('headless', { totalMemBytes: 64 * GIB, cpuCount: 20 })
   assert.equal(caps.kind, 'proportional')
   assert.equal(caps.budgetBytes, (64 - RESERVES.headless.ramGb) * GIB, '6 GiB headless RAM reserve')
   assert.equal(RESERVES.headless.ramGb, 6)
@@ -94,7 +104,15 @@ describe('pool-join ships the node its own single-entry registry', () => {
     writeFileSync(poolConfig, `${JSON.stringify(coordinator)}\n`)
     const plan = run(
       'bash',
-      [POOL_JOIN, NODE, '--dry-run', '--pool-config', poolConfig, '--foundry-dir', join(sb.dir, 'none')],
+      [
+        POOL_JOIN,
+        NODE,
+        '--dry-run',
+        '--pool-config',
+        poolConfig,
+        '--foundry-dir',
+        join(sb.dir, 'none'),
+      ],
       sb.env,
     )
     assert.equal(plan.code, 0, plan.stderr)
@@ -103,16 +121,29 @@ describe('pool-join ships the node its own single-entry registry', () => {
     assert.ok(line, plan.stdout)
     assert.match(line, / path=~\/\.config\/kovo\/compute-pool\.json mode=0600 /)
     const doc = JSON.parse(/ doc=(\{.*\}) [0-9a-f]{64}$/.exec(line)![1]!)
-    assert.deepEqual(doc, { nodes: [{ name: NODE, host: NODE, interactive: false, layout: doc.nodes[0].layout }] })
-    assert.equal(readFileSync(poolConfig, 'utf8'), `${JSON.stringify(coordinator)}\n`, 'dry-run writes nothing')
+    assert.deepEqual(doc, {
+      nodes: [{ name: NODE, host: NODE, interactive: false, layout: doc.nodes[0].layout }],
+    })
+    assert.equal(
+      readFileSync(poolConfig, 'utf8'),
+      `${JSON.stringify(coordinator)}\n`,
+      'dry-run writes nothing',
+    )
     assert.throws(() => statSync(sb.remoteRegistry), /ENOENT/, 'dry-run never touches the node')
 
     // Step 6 live: the register JSON from the ENTRY line -> the CLI's remote step -> ssh, as remote_step sends it.
-    const regJson = plan.stdout.split('\n').find(l => l.startsWith('pool-join: ENTRY '))!.slice(17)
+    const regJson = plan.stdout
+      .split('\n')
+      .find(l => l.startsWith('pool-join: ENTRY '))!
+      .slice(17)
     const script = run(process.execPath, [NODE_REGISTRY_CLI, 'script', regJson], sb.env)
     assert.equal(script.code, 0, script.stderr)
     const quoted = `'${script.stdout.replace(/'/g, "'\\''")}'`
-    const ship = run(sb.env.KOVO_SSH_BIN!, ['-o', 'BatchMode=yes', '--', NODE, `bash -c ${quoted}`], sb.env)
+    const ship = run(
+      sb.env.KOVO_SSH_BIN!,
+      ['-o', 'BatchMode=yes', '--', NODE, `bash -c ${quoted}`],
+      sb.env,
+    )
     assert.equal(ship.code, 0, ship.stderr)
     assert.match(ship.stdout, /^NODE_REGISTRY=[0-9a-f]{64} 600$/m)
     assertOwnHeadlessRegistry(sb.remoteRegistry, sb.remoteHome)
@@ -130,7 +161,10 @@ describe('kovo-pool-sync keeps each registered node on its own entry', () => {
     const sb = sandbox('sync')
     const repo = join(sb.dir, 'guardian')
     mkdirSync(repo)
-    for (const args of [['init', '-q', '-b', 'main'], ['commit', '-q', '--allow-empty', '-m', 'seed']])
+    for (const args of [
+      ['init', '-q', '-b', 'main'],
+      ['commit', '-q', '--allow-empty', '-m', 'seed'],
+    ])
       assert.equal(run('git', ['-C', repo, ...args], sb.env).code, 0)
     const registry = {
       nodes: [
@@ -155,9 +189,14 @@ describe('kovo-pool-sync keeps each registered node on its own entry', () => {
     const sb = sandbox('sync-unregistered')
     const repo = join(sb.dir, 'guardian')
     mkdirSync(repo)
-    for (const args of [['init', '-q', '-b', 'main'], ['commit', '-q', '--allow-empty', '-m', 'seed']])
+    for (const args of [
+      ['init', '-q', '-b', 'main'],
+      ['commit', '-q', '--allow-empty', '-m', 'seed'],
+    ])
       assert.equal(run('git', ['-C', repo, ...args], sb.env).code, 0)
-    const registry = { nodes: [{ name: 'test-worker-8', host: 'test-worker-8', interactive: false }] }
+    const registry = {
+      nodes: [{ name: 'test-worker-8', host: 'test-worker-8', interactive: false }],
+    }
     const env = { ...sb.env, KOVO_SYNC_REPO: repo, KOVO_COMPUTE_POOL: JSON.stringify(registry) }
     const sync = run(process.execPath, [POOL_SYNC, '--nodes', NODE, '--json'], env)
     assert.deepEqual(JSON.parse(sync.stdout).nodes[0].nodeRegistry, {

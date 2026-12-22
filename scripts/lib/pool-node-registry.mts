@@ -13,7 +13,7 @@
 import { createHash } from 'node:crypto'
 import { PoolConfigError, loadPoolConfig } from './pool-registry.mts'
 import { shellQuote } from './pool-remote-run.mts'
-import { buildStateFileScript } from './pool-sync-state-files.mjs'
+import { buildStateFileScript } from './pool-sync-state-files.mts'
 
 /** The registry file name inside the node's canonical state dir (`CANONICAL_LAYOUT.state`, `~/.config/kovo`). */
 export const NODE_REGISTRY_FILENAME = 'compute-pool.json'
@@ -52,7 +52,12 @@ export function ownNodeRegistry(entry: unknown): OwnNodeRegistry {
 
 /** pool-join's remote step: the shared state-file `apply` script, its stdin bound to the inline base64 payload. */
 function shipScript(own: OwnNodeRegistry): string {
-  const apply = buildStateFileScript(NODE_REGISTRY_FILENAME, NODE_REGISTRY_MARKER, 'apply', own.digest)
+  const apply = buildStateFileScript(
+    NODE_REGISTRY_FILENAME,
+    NODE_REGISTRY_MARKER,
+    'apply',
+    own.digest,
+  )
   return [': pool-join:registry-ship', `exec <<<${shellQuote(own.b64)}`, apply].join('\n')
 }
 
@@ -66,13 +71,21 @@ function main(argv: readonly string[]): number {
   try {
     const value: unknown = JSON.parse(json)
     const entry =
-      value && typeof value === 'object' && 'entry' in value ? (value as { entry: unknown }).entry : value
+      value && typeof value === 'object' && 'entry' in value
+        ? (value as { entry: unknown }).entry
+        : value
     own = ownNodeRegistry(entry)
   } catch (err) {
-    process.stderr.write(`pool-node-registry: ${err instanceof Error ? err.message : String(err)}\n`)
+    process.stderr.write(
+      `pool-node-registry: ${err instanceof Error ? err.message : String(err)}\n`,
+    )
     return 1
   }
-  process.stdout.write(cmd === 'doc' ? `${JSON.stringify(JSON.parse(own.text))} ${own.digest}\n` : `${shipScript(own)}\n`)
+  process.stdout.write(
+    cmd === 'doc'
+      ? `${JSON.stringify(JSON.parse(own.text))} ${own.digest}\n`
+      : `${shipScript(own)}\n`,
+  )
   return 0
 }
 

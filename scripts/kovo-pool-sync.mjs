@@ -30,7 +30,7 @@ import { findRemoteNode, remoteLayoutDir } from './lib/kovo-paths.mts'
 import { CYBER_ENV_FILENAME, cyberEnvFile } from './lib/dispatch-cyber-env.mts'
 import { resolveKovoStateDir } from './lib/kovo-state-dir.mts'
 import * as ownRegistry from './lib/pool-node-registry.mts'
-import * as stateFiles from './lib/pool-sync-state-files.mjs'
+import * as stateFiles from './lib/pool-sync-state-files.mts'
 import {
   PoolConfigError,
   REMOTE_PATH_PREFIX,
@@ -337,7 +337,11 @@ const STATE_FILES = [
   ['frozenBlindTargets', 'frozen-blind-targets.json', 'FROZEN_BLIND_TARGETS'],
   ['ossCorpusManifest', 'oss-corpus-manifest.json', 'OSS_CORPUS_MANIFEST'],
 ]
-const NODE_REGISTRY_FILE = ['nodeRegistry', ownRegistry.NODE_REGISTRY_FILENAME, ownRegistry.NODE_REGISTRY_MARKER]
+const NODE_REGISTRY_FILE = [
+  'nodeRegistry',
+  ownRegistry.NODE_REGISTRY_FILENAME,
+  ownRegistry.NODE_REGISTRY_MARKER,
+]
 
 export const readLocalCyberEnv = (env, readFile = readFileSync) =>
   stateFiles.readLocalStateFile(cyberEnvFile(env), 'CYBER_ENV', readFile)
@@ -506,13 +510,21 @@ export async function syncNode(node, ctx) {
       ...(await syncNodeCreds(node, ctx)),
       ...Object.fromEntries(
         await Promise.all(
-          STATE_FILES.map(async file => [file[0], await stateFiles.syncNodeStateFile(node, ctx, file)]),
+          STATE_FILES.map(async file => [
+            file[0],
+            await stateFiles.syncNodeStateFile(node, ctx, file),
+          ]),
         ),
       ),
     }
   }
   // The node's own single-entry registry (never a sibling's): skip for a node absent from the registry.
-  result.nodeRegistry = await stateFiles.syncNodeStateFile(node, ctx, NODE_REGISTRY_FILE, node.ownRegistry)
+  result.nodeRegistry = await stateFiles.syncNodeStateFile(
+    node,
+    ctx,
+    NODE_REGISTRY_FILE,
+    node.ownRegistry,
+  )
   const stateFileCells = [...STATE_FILES.map(([key]) => result.creds[key]), result.nodeRegistry]
   const cells = [result.guardian, result.foundry, result.image, result.creds, ...stateFileCells]
   const states = cells.filter(Boolean).map(c => c.state)
@@ -587,7 +599,11 @@ export async function poolSync(opts, deps = {}) {
       local.stateFiles[key] =
         key === 'cyberEnv'
           ? readLocalCyberEnv(env)
-          : stateFiles.readLocalStateFile(join(stateDir, name), marker, stateFiles.readManifestBytes)
+          : stateFiles.readLocalStateFile(
+              join(stateDir, name),
+              marker,
+              stateFiles.readManifestBytes,
+            )
       if (key !== 'cyberEnv' && !local.stateFiles[key])
         warnings.push(
           `coordinator ${name} missing: workers fail closed at lab admission without it`,
