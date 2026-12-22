@@ -496,10 +496,15 @@ describe('P26: a retained fork teardown never voids a drained explore round', ()
     assert.equal(out.returnValue, 200)
     assert.equal(lab.sent.length, 1)
     assert.deepEqual(lab.forks.disposed, lab.forks.checkedOut, 'teardown was attempted once')
-    assert.ok(lab.counters.includes('coding_prove.fork.dispose_retained'), JSON.stringify(lab.counters))
+    assert.ok(
+      lab.counters.includes('coding_prove.fork.dispose_retained'),
+      JSON.stringify(lab.counters),
+    )
     const warned = warn.mock.calls.map(c => String(c.arguments[0]))
     assert.ok(
-      warned.some(w => w.includes('kovo_fork_0000000000000001') && w.includes('kovo-lab-fork-0a1b2c')),
+      warned.some(
+        w => w.includes('kovo_fork_0000000000000001') && w.includes('kovo-lab-fork-0a1b2c'),
+      ),
       JSON.stringify(warned),
     )
   })

@@ -182,20 +182,30 @@ describe('removeContainerOutcome surfaces docker rm failures and retries one tra
       },
     })
     const rmCalls = () => calls.filter(a => a[0] === 'container' && a[1] === 'rm').length
-    return { supervisor, rmCalls, cleanup: () => rmSync(stateDir, { recursive: true, force: true }) }
+    return {
+      supervisor,
+      rmCalls,
+      cleanup: () => rmSync(stateDir, { recursive: true, force: true }),
+    }
   }
 
   test('a removal already in progress is re-issued once and then settles removed', async t => {
     const busy = `Error response from daemon: removal of container ${NAME} is already in progress`
     const lab = supervisorOf([busy, null], null)
     t.after(lab.cleanup)
-    assert.equal(await lab.supervisor.removeContainerOutcome(undefined, 'run-busy', NAME), 'removed')
+    assert.equal(
+      await lab.supervisor.removeContainerOutcome(undefined, 'run-busy', NAME),
+      'removed',
+    )
     assert.equal(lab.rmCalls(), 2)
   })
 
   test('a busy container gone by the retry still settles absent through inspect', async t => {
     const busy = `Error response from daemon: removal of container ${NAME} is already in progress`
-    const lab = supervisorOf([busy, `Error response from daemon: No such container: ${NAME}`], 'No such object')
+    const lab = supervisorOf(
+      [busy, `Error response from daemon: No such container: ${NAME}`],
+      'No such object',
+    )
     t.after(lab.cleanup)
     assert.equal(await lab.supervisor.removeContainerOutcome(undefined, 'run-busy', NAME), 'absent')
     assert.equal(lab.rmCalls(), 2)
@@ -206,7 +216,10 @@ describe('removeContainerOutcome surfaces docker rm failures and retries one tra
     const stderr = `Error response from daemon: cannot remove container ${NAME}: could not kill: permission denied`
     const lab = supervisorOf([stderr], null)
     t.after(lab.cleanup)
-    assert.equal(await lab.supervisor.removeContainerOutcome(undefined, 'run-hard', NAME), 'retained')
+    assert.equal(
+      await lab.supervisor.removeContainerOutcome(undefined, 'run-hard', NAME),
+      'retained',
+    )
     assert.equal(lab.rmCalls(), 1)
     const warned = warn.mock.calls.map(c => String(c.arguments[0]))
     assert.ok(
