@@ -115,15 +115,6 @@ function targetNames(arm: CustodyArm, id: string): boolean {
   const decoded = target.includes('%') ? decodeComponentOrNull(target) : null
   return decoded !== null && tokenIn(decoded, id)
 }
-/**
- * Credit polarity: a non-REST read (GraphQL / RPC: its endpoint target is the transport, its request body the operation)
- * names `id` as a whole token of its read request body.
- */
-function operationNames(p: FactEvidenceProjection, arm: CustodyArm, id: string): boolean {
-  if (arm.fact.transport === 'rest') return false
-  const body = p.view.rawBodyText(arm.ref, 'request')
-  return !('kind' in body) && tokenIn(p.view.read(body), id)
-}
 /** Veto polarity: `text` may spell `needle` (lower-cased) as a substring, raw or percent-decoded. */
 function spells(text: string, needle: string): boolean {
   if (text.toLowerCase().includes(needle)) return true
@@ -285,7 +276,9 @@ export function tenancyObjectBindingMiss(
   const showing = objectNodes(doc.root).filter(n => ownStrings(n).some(v => v.includes(r.seed)))
   if (showing.length === 0) return 'canary_only_in_error_envelope'
   const minted = mintedIds(p, r)
-  const named = minted.filter(id => targetNames(r.probe, id) || operationNames(p, r.probe, id))
+  // Only the request target addresses an object. A whole-token mention in a GraphQL / RPC body (an unused or undeclared
+  // variable, a comment, an unrelated argument) is no proof the operation selects it: such a read stays a listing.
+  const named = minted.filter(id => targetNames(r.probe, id))
   const holds = (id: string) => (n: JsonNode) => keysHolding(n, id) !== NO_KEYS
   // An addressed read binds every seed node to every named id; an unaddressed listing, each to some minted id.
   const ids = named.length > 0 ? named : minted.filter(id => showing.some(holds(id)))

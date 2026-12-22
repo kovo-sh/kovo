@@ -49,8 +49,8 @@ import {
  * exact-replay `400`s, soft-`200` write / delete state witnesses), third-party relatedness and refusal-echo handle flows
  * whose R3-05 near-miss pins need value-shape reasoning, numeric-only B10a ids, and non-JSON write readbacks.
  * P-2b-6 raises it to 22: an inert clean-refusal window hop (`tenancy-window-grant.ts`, which also stops a refusal that
- * hands a value on from passing as inert), a GraphQL probe naming the minted id in its operation body, and an exact
- * credential-only anonymous replay refused `400` (`tenancy-anon-refusal.ts`). The replay now maps a fingerprinted
+ * hands a value on from passing as inert), a GraphQL probe naming the minted id in its operation body (reverted below),
+ * and an exact credential-only anonymous replay refused `400` (`tenancy-anon-refusal.ts`). The replay now maps a fingerprinted
  * "anonymous" control and a repeated header plane to `unmapped` (fail closed). The remaining misses stay rejected
  * fail-closed, each because a counterexample breaks the obvious relaxation: HTML grantor pages stay token-relay issuers
  * (a served GET may be an action), a prober's served safe reads in a live round may be redemptions, overwrite readbacks
@@ -59,8 +59,12 @@ import {
  * The P0 956001b7294b fail-closed prior-run veto (every non-refused prior-run hop, principal_b's own served `GET` too:
  * a one-click share may grant) lowers it to 19: `r305-pgi-s2-unrelated-json-list-tp` and both
  * `r305-third-party-reach-*-tp` carry served prior-run reads and reject with `prior_run_grant`.
+ * The R3-05 P0 fix-forward (kernel-r305-p2-2c-p2b6-tp-pa-68ed0a982454-p0-63f4fd5e3b) lowers it to 18: a whole-token
+ * mention of the minted id in a GraphQL / RPC request body (an undeclared variable, a comment, an unrelated argument) is
+ * no proof the operation selects that object, so a body-only GraphQL read stays an unaddressed listing
+ * (`p2b6-gql-inert-id-mention-listing-392872e34772-fp`).
  */
-const KNOWN_TP_PARITY = 19
+const KNOWN_TP_PARITY = 18
 
 const bucketOf = (r: TenancyCausalReplay): string => {
   switch (r.kind) {
