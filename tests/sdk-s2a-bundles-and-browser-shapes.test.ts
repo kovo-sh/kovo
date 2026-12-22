@@ -28,6 +28,7 @@ import { frameProveHttpResponse } from '../src/server/verify/coding-prove/prove-
 import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 import { UNGUARDED_REQUESTS } from '../src/server/boundary/browser/wire-tap-request-guard.ts'
 import { unexpectedHandleLivePage } from './helpers/live-page-test-fakes.ts'
+import { QUIESCED_VISIT_OUTCOME } from './helpers/browser-visit-outcome.ts'
 
 const APP = 'https://app.example'
 
@@ -72,6 +73,7 @@ describe('browser grant result shape', () => {
           openLivePage: unexpectedHandleLivePage,
           visitPage: async (req: BrowserVisitRequest) =>
             ({
+              ...QUIESCED_VISIT_OUTCOME,
               status: 200,
               finalUrl: `${APP}/`,
               title: 't',

@@ -36,7 +36,7 @@ import {
   unexpectedHandleLivePage,
   unexpectedRuntimeLivePage,
 } from './helpers/live-page-test-fakes.ts'
-import { QUIESCED_HYDRATION } from './helpers/browser-visit-outcome.ts'
+import { QUIESCED_HYDRATION, QUIESCED_VISIT_OUTCOME } from './helpers/browser-visit-outcome.ts'
 
 const APP = 'http://127.0.0.1:9'
 
@@ -72,6 +72,7 @@ function recordingGrant(): { runtime: ScopedBrowserRuntime; seen: BrowserVisitRe
         visitPage: async (req: BrowserVisitRequest) => {
           seen.push(req)
           return {
+            ...QUIESCED_VISIT_OUTCOME,
             status: 200,
             finalUrl: `${APP}/`,
             title: 't',

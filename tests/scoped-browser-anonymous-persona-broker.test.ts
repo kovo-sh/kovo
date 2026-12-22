@@ -37,6 +37,7 @@ import { createProveBrowserApi } from '../src/server/verify/coding-prove/prove-b
 import { testBrowserCustody } from './helpers/prove-browser-custody.ts'
 import { UNGUARDED_REQUESTS } from '../src/server/boundary/browser/wire-tap-request-guard.ts'
 import { unexpectedHandleLivePage } from './helpers/live-page-test-fakes.ts'
+import { QUIESCED_VISIT_OUTCOME } from './helpers/browser-visit-outcome.ts'
 
 const APP = 'https://app.anon-parity.example'
 const APPROVED = new Set(['owner'])
@@ -127,6 +128,7 @@ function runtimeOf(trace: Trace) {
           await interceptBrowserRequest(route(`${APP}/home`, 'document', trace), ctx, deps, site)
           await interceptBrowserRequest(route(`${APP}/api/me`, 'fetch', trace), ctx, deps, site)
           return {
+            ...QUIESCED_VISIT_OUTCOME,
             status: 200,
             finalUrl: `${APP}/home`,
             title: 'Public',

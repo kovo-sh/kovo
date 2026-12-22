@@ -37,7 +37,7 @@ import {
   unexpectedHandleLivePage,
   unexpectedRuntimeLivePage,
 } from './helpers/live-page-test-fakes.ts'
-import { QUIESCED_HYDRATION } from './helpers/browser-visit-outcome.ts'
+import { QUIESCED_HYDRATION, QUIESCED_VISIT_OUTCOME } from './helpers/browser-visit-outcome.ts'
 
 const APP = 'http://127.0.0.1:9'
 
@@ -120,6 +120,7 @@ describe('scoped browser grant hover action', () => {
           visitPage: async (req: BrowserVisitRequest) => {
             seen.push(...(req.actions ?? []))
             return {
+              ...QUIESCED_VISIT_OUTCOME,
               status: 200,
               finalUrl: `${APP}/`,
               title: 't',

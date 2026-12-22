@@ -29,6 +29,7 @@ import type {
   RuntimeBrowserStep,
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { unexpectedHandleLivePage } from './helpers/live-page-test-fakes.ts'
+import { QUIESCED_VISIT_OUTCOME } from './helpers/browser-visit-outcome.ts'
 
 const ORIGIN = 'http://127.0.0.1:13191'
 const MARKER = 'kovo-canary-input-fakes-91c0'
@@ -65,6 +66,7 @@ function recordingPage(uploads: UploadCall[]): PlaywrightPage {
 
 function visitResult(actionResults: BrowserVisitResult['actionResults']): BrowserVisitResult {
   const result = {
+    ...QUIESCED_VISIT_OUTCOME,
     origin: ORIGIN,
     finalUrl: `${ORIGIN}/upload`,
     title: 'upload',

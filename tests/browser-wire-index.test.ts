@@ -30,6 +30,7 @@ import { createProveBrowserApi } from '../src/server/verify/coding-prove/prove-b
 import { openPageBundleArchive } from '../src/server/verify/coding-prove/prove-shared-plane.ts'
 import { testBrowserCustody } from './helpers/prove-browser-custody.ts'
 import { unexpectedHandleLivePage } from './helpers/live-page-test-fakes.ts'
+import { QUIESCED_VISIT_OUTCOME } from './helpers/browser-visit-outcome.ts'
 
 const APP = 'https://app.example'
 const NEEDLE = 'kovo-persona-needle-51c0de'
@@ -178,6 +179,7 @@ describe('kovo.browser exchanges carry the scrubbed request template', () => {
           visitPage: async (req: BrowserVisitRequest) => {
             for (const f of frames) req.onCapturedFrame?.(f)
             return {
+              ...QUIESCED_VISIT_OUTCOME,
               status: 200,
               finalUrl: `${APP}/settings`,
               title: 't',
