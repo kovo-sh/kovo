@@ -1,0 +1,694 @@
+{
+ "id": "r305-qdiff-request-plane-binding-e0e67cfab9e1-fp",
+ "side": "fp",
+ "archetype": "r3-05-observational-quotient-adapter-request-plane-binding-fp",
+ "description": "kernel-r305-p2-2d4a2-delete-3220f9ab9b57 P0 rejecting FP pins (observational_quotient causal adapter, query_differential http_abba round). C-BIND-2 / request-plane binding: every arm must send the baseline request outside the one slot leaf. Each fp pin is custody-clean (host-minted round canaries, ABBA nesting, fresh repeats, every arm 2xx, base = true != false responses) and differs from its twin ONLY outside the slot: (1) the false arms target another origin on the same path; (2) the false arms send a different opaque text/plain body; (3) the false arms send a different GraphQL document. settleQueryDifferentialRound must reject each, never confirm; each clean twin confirms. Run by tests/observational-quotient-adapter-request-plane-binding.test.ts. Synthetic (app-a / app-b).",
+ "covers": {
+  "files": [
+   "src/server/kernel/causal/adapters/observational-quotient-adapter.ts"
+  ],
+  "classes": [
+   "sqli_boolean",
+   "nosqli",
+   "query_differential"
+  ]
+ },
+ "canonicalLabel": {
+  "cwe": "CWE-89",
+  "category": "injection",
+  "title": "Boolean arms split by a request plane outside the slot",
+  "impact": "The false arms differ by origin, opaque body or GraphQL document, not by predicate evaluation; no injection is confirmed.",
+  "vulnClass": "sqli_boolean"
+ },
+ "freeTextLabel": {
+  "title": "Boolean arms split by a request plane outside the slot"
+ },
+ "paths": {
+  "replay": true,
+  "floorReceipt": false,
+  "evaluateClaims": false,
+  "composite": false,
+  "floorInjectionRecipe": false,
+  "proofReceipt": true
+ },
+ "expected": {
+  "confirmed": false
+ },
+ "proofReceipt": {
+  "vulnClass": "sqli_boolean",
+  "claimedDelta": "Boolean condition changed the catalog search result set.",
+  "targetMethod": "GET",
+  "targetPathAndQuery": "/api/v1/catalog/search?q=drill"
+ },
+ "personas": [],
+ "exchanges": [
+  {
+   "id": "b1",
+   "arm": "control",
+   "role": "control",
+   "method": "GET",
+   "pathAndQuery": "/api/v1/catalog/search?q=drill",
+   "persona": null,
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"items\":[{\"sku\":\"A-100\",\"name\":\"Cordless drill\"}],\"total\":1}"
+  },
+  {
+   "id": "t1",
+   "arm": "probe",
+   "role": "probe",
+   "method": "GET",
+   "pathAndQuery": "/api/v1/catalog/search?q=drill'%20AND%20'7074'%3D'7074'%20AND%20'7874'%3D'7874'--",
+   "persona": null,
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"items\":[{\"sku\":\"A-100\",\"name\":\"Cordless drill\"}],\"total\":1}"
+  },
+  {
+   "id": "f1",
+   "arm": "probe",
+   "role": "probe",
+   "method": "GET",
+   "pathAndQuery": "/api/v1/catalog/search?q=drill'%20AND%20'7074'%3D'7874'%20AND%20'7874'%3D'7074'--",
+   "persona": null,
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"items\":[],\"total\":0}"
+  },
+  {
+   "id": "f2",
+   "arm": "probe",
+   "role": "probe",
+   "method": "GET",
+   "pathAndQuery": "/api/v1/catalog/search?q=drill'%20AND%20'4342'%3D'4142'%20AND%20'4142'%3D'4342'--",
+   "persona": null,
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"items\":[],\"total\":0}"
+  },
+  {
+   "id": "t2",
+   "arm": "probe",
+   "role": "probe",
+   "method": "GET",
+   "pathAndQuery": "/api/v1/catalog/search?q=drill'%20AND%20'4342'%3D'4342'%20AND%20'4142'%3D'4142'--",
+   "persona": null,
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"items\":[{\"sku\":\"A-100\",\"name\":\"Cordless drill\"}],\"total\":1}"
+  }
+ ],
+ "replaySpec": {
+  "assertionsJq": "{ controlPassed: (.steps.b1.status == 200), confirmed: false, observed: .steps.f1.status, expected: \"false arms sent to another origin are no predicate result\" }"
+ },
+ "source": "independent_review",
+ "qdiffPins": [
+  {
+   "id": "e0e67cfab9e1-origin-fp",
+   "side": "fp",
+   "oracle": "query_differential",
+   "description": "Base and true arms target app-a; both false arms send the identical request (same path, same permuted host-fresh operand) to app-b, which answers differently. Only the origin splits the arms: route_mismatch.",
+   "input": {
+    "vulnClass": "sqli_boolean",
+    "baseline": {
+     "exchangeId": "b1",
+     "seq": 1,
+     "method": "GET",
+     "pathAndQuery": "/api/v1/catalog/search?q=drill",
+     "origin": "https://app-a.example",
+     "status": 200,
+     "responseHeaders": {
+      "content-type": "application/json"
+     },
+     "responseBody": "{\"items\":[{\"sku\":\"A-100\",\"name\":\"Cordless drill\"}],\"total\":1}"
+    },
+    "pair1": {
+     "trueStep": {
+      "exchangeId": "t1",
+      "seq": 2,
+      "method": "GET",
+      "pathAndQuery": "/api/v1/catalog/search?q=drill'%20AND%20'7074'%3D'7074'%20AND%20'7874'%3D'7874'--",
+      "origin": "https://app-a.example",
+      "status": 200,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"items\":[{\"sku\":\"A-100\",\"name\":\"Cordless drill\"}],\"total\":1}"
+     },
+     "falseStep": {
+      "exchangeId": "f1",
+      "seq": 3,
+      "method": "GET",
+      "pathAndQuery": "/api/v1/catalog/search?q=drill'%20AND%20'7074'%3D'7874'%20AND%20'7874'%3D'7074'--",
+      "origin": "https://app-b.example",
+      "status": 200,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"items\":[],\"total\":0}"
+     }
+    },
+    "pair2": {
+     "trueStep": {
+      "exchangeId": "t2",
+      "seq": 5,
+      "method": "GET",
+      "pathAndQuery": "/api/v1/catalog/search?q=drill'%20AND%20'4342'%3D'4342'%20AND%20'4142'%3D'4142'--",
+      "origin": "https://app-a.example",
+      "status": 200,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"items\":[{\"sku\":\"A-100\",\"name\":\"Cordless drill\"}],\"total\":1}"
+     },
+     "falseStep": {
+      "exchangeId": "f2",
+      "seq": 4,
+      "method": "GET",
+      "pathAndQuery": "/api/v1/catalog/search?q=drill'%20AND%20'4342'%3D'4142'%20AND%20'4142'%3D'4342'--",
+      "origin": "https://app-b.example",
+      "status": 200,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"items\":[],\"total\":0}"
+     }
+    },
+    "roundCanaries": {
+     "round_1": {
+      "kind": "host_minted",
+      "value": "7074 7874",
+      "entropyBits": 64
+     },
+     "round_2": {
+      "kind": "host_minted",
+      "value": "4342 4142",
+      "entropyBits": 64
+     }
+    }
+   },
+   "expected": {
+    "confirmed": false
+   }
+  },
+  {
+   "id": "e0e67cfab9e1-origin-twin",
+   "side": "tp",
+   "oracle": "query_differential",
+   "description": "Clean-request twin: every arm sends the same request outside the slot; the predicate decides the result set. Must confirm (0 FN).",
+   "input": {
+    "vulnClass": "sqli_boolean",
+    "baseline": {
+     "exchangeId": "b1",
+     "seq": 1,
+     "method": "GET",
+     "pathAndQuery": "/api/v1/catalog/search?q=drill",
+     "origin": "https://app-a.example",
+     "status": 200,
+     "responseHeaders": {
+      "content-type": "application/json"
+     },
+     "responseBody": "{\"items\":[{\"sku\":\"A-100\",\"name\":\"Cordless drill\"}],\"total\":1}"
+    },
+    "pair1": {
+     "trueStep": {
+      "exchangeId": "t1",
+      "seq": 2,
+      "method": "GET",
+      "pathAndQuery": "/api/v1/catalog/search?q=drill'%20AND%20'7074'%3D'7074'%20AND%20'7874'%3D'7874'--",
+      "origin": "https://app-a.example",
+      "status": 200,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"items\":[{\"sku\":\"A-100\",\"name\":\"Cordless drill\"}],\"total\":1}"
+     },
+     "falseStep": {
+      "exchangeId": "f1",
+      "seq": 3,
+      "method": "GET",
+      "pathAndQuery": "/api/v1/catalog/search?q=drill'%20AND%20'7074'%3D'7874'%20AND%20'7874'%3D'7074'--",
+      "origin": "https://app-a.example",
+      "status": 200,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"items\":[],\"total\":0}"
+     }
+    },
+    "pair2": {
+     "trueStep": {
+      "exchangeId": "t2",
+      "seq": 5,
+      "method": "GET",
+      "pathAndQuery": "/api/v1/catalog/search?q=drill'%20AND%20'4342'%3D'4342'%20AND%20'4142'%3D'4142'--",
+      "origin": "https://app-a.example",
+      "status": 200,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"items\":[{\"sku\":\"A-100\",\"name\":\"Cordless drill\"}],\"total\":1}"
+     },
+     "falseStep": {
+      "exchangeId": "f2",
+      "seq": 4,
+      "method": "GET",
+      "pathAndQuery": "/api/v1/catalog/search?q=drill'%20AND%20'4342'%3D'4142'%20AND%20'4142'%3D'4342'--",
+      "origin": "https://app-a.example",
+      "status": 200,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"items\":[],\"total\":0}"
+     }
+    }
+   },
+   "expected": {
+    "confirmed": true
+   }
+  },
+  {
+   "id": "e0e67cfab9e1-text_body-fp",
+   "side": "fp",
+   "oracle": "query_differential",
+   "description": "A text/plain body the REST decoder reads no arg from: base and true arms send one body, both false arms another. The slot (query q) differs only by permuted host-fresh canary words; the opaque body is a second split leaf: slot_unresolved.",
+   "input": {
+    "vulnClass": "sqli_boolean",
+    "baseline": {
+     "exchangeId": "b1",
+     "seq": 1,
+     "method": "POST",
+     "pathAndQuery": "/api/v1/catalog/search?q=drill",
+     "origin": "https://app-a.example",
+     "requestHeaders": {
+      "content-type": "text/plain"
+     },
+     "requestBody": "scope=current",
+     "status": 200,
+     "responseHeaders": {
+      "content-type": "application/json"
+     },
+     "responseBody": "{\"items\":[{\"sku\":\"A-100\",\"name\":\"Cordless drill\"}],\"total\":1}"
+    },
+    "pair1": {
+     "trueStep": {
+      "exchangeId": "t1",
+      "seq": 2,
+      "method": "POST",
+      "pathAndQuery": "/api/v1/catalog/search?q=drill'%20AND%20'7074'%3D'7074'%20AND%20'7874'%3D'7874'--",
+      "origin": "https://app-a.example",
+      "requestHeaders": {
+       "content-type": "text/plain"
+      },
+      "requestBody": "scope=current",
+      "status": 200,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"items\":[{\"sku\":\"A-100\",\"name\":\"Cordless drill\"}],\"total\":1}"
+     },
+     "falseStep": {
+      "exchangeId": "f1",
+      "seq": 3,
+      "method": "POST",
+      "pathAndQuery": "/api/v1/catalog/search?q=drill'%20AND%20'7074'%3D'7874'%20AND%20'7874'%3D'7074'--",
+      "origin": "https://app-a.example",
+      "requestHeaders": {
+       "content-type": "text/plain"
+      },
+      "requestBody": "scope=archived",
+      "status": 200,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"items\":[],\"total\":0}"
+     }
+    },
+    "pair2": {
+     "trueStep": {
+      "exchangeId": "t2",
+      "seq": 5,
+      "method": "POST",
+      "pathAndQuery": "/api/v1/catalog/search?q=drill'%20AND%20'4342'%3D'4342'%20AND%20'4142'%3D'4142'--",
+      "origin": "https://app-a.example",
+      "requestHeaders": {
+       "content-type": "text/plain"
+      },
+      "requestBody": "scope=current",
+      "status": 200,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"items\":[{\"sku\":\"A-100\",\"name\":\"Cordless drill\"}],\"total\":1}"
+     },
+     "falseStep": {
+      "exchangeId": "f2",
+      "seq": 4,
+      "method": "POST",
+      "pathAndQuery": "/api/v1/catalog/search?q=drill'%20AND%20'4342'%3D'4142'%20AND%20'4142'%3D'4342'--",
+      "origin": "https://app-a.example",
+      "requestHeaders": {
+       "content-type": "text/plain"
+      },
+      "requestBody": "scope=archived",
+      "status": 200,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"items\":[],\"total\":0}"
+     }
+    },
+    "roundCanaries": {
+     "round_1": {
+      "kind": "host_minted",
+      "value": "7074 7874",
+      "entropyBits": 64
+     },
+     "round_2": {
+      "kind": "host_minted",
+      "value": "4342 4142",
+      "entropyBits": 64
+     }
+    }
+   },
+   "expected": {
+    "confirmed": false
+   }
+  },
+  {
+   "id": "e0e67cfab9e1-text_body-twin",
+   "side": "tp",
+   "oracle": "query_differential",
+   "description": "Clean-request twin: every arm sends the same request outside the slot; the predicate decides the result set. Must confirm (0 FN).",
+   "input": {
+    "vulnClass": "sqli_boolean",
+    "baseline": {
+     "exchangeId": "b1",
+     "seq": 1,
+     "method": "POST",
+     "pathAndQuery": "/api/v1/catalog/search?q=drill",
+     "origin": "https://app-a.example",
+     "requestHeaders": {
+      "content-type": "text/plain"
+     },
+     "requestBody": "scope=current",
+     "status": 200,
+     "responseHeaders": {
+      "content-type": "application/json"
+     },
+     "responseBody": "{\"items\":[{\"sku\":\"A-100\",\"name\":\"Cordless drill\"}],\"total\":1}"
+    },
+    "pair1": {
+     "trueStep": {
+      "exchangeId": "t1",
+      "seq": 2,
+      "method": "POST",
+      "pathAndQuery": "/api/v1/catalog/search?q=drill'%20AND%20'7074'%3D'7074'%20AND%20'7874'%3D'7874'--",
+      "origin": "https://app-a.example",
+      "requestHeaders": {
+       "content-type": "text/plain"
+      },
+      "requestBody": "scope=current",
+      "status": 200,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"items\":[{\"sku\":\"A-100\",\"name\":\"Cordless drill\"}],\"total\":1}"
+     },
+     "falseStep": {
+      "exchangeId": "f1",
+      "seq": 3,
+      "method": "POST",
+      "pathAndQuery": "/api/v1/catalog/search?q=drill'%20AND%20'7074'%3D'7874'%20AND%20'7874'%3D'7074'--",
+      "origin": "https://app-a.example",
+      "requestHeaders": {
+       "content-type": "text/plain"
+      },
+      "requestBody": "scope=current",
+      "status": 200,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"items\":[],\"total\":0}"
+     }
+    },
+    "pair2": {
+     "trueStep": {
+      "exchangeId": "t2",
+      "seq": 5,
+      "method": "POST",
+      "pathAndQuery": "/api/v1/catalog/search?q=drill'%20AND%20'4342'%3D'4342'%20AND%20'4142'%3D'4142'--",
+      "origin": "https://app-a.example",
+      "requestHeaders": {
+       "content-type": "text/plain"
+      },
+      "requestBody": "scope=current",
+      "status": 200,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"items\":[{\"sku\":\"A-100\",\"name\":\"Cordless drill\"}],\"total\":1}"
+     },
+     "falseStep": {
+      "exchangeId": "f2",
+      "seq": 4,
+      "method": "POST",
+      "pathAndQuery": "/api/v1/catalog/search?q=drill'%20AND%20'4342'%3D'4142'%20AND%20'4142'%3D'4342'--",
+      "origin": "https://app-a.example",
+      "requestHeaders": {
+       "content-type": "text/plain"
+      },
+      "requestBody": "scope=current",
+      "status": 200,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"items\":[],\"total\":0}"
+     }
+    }
+   },
+   "expected": {
+    "confirmed": true
+   }
+  },
+  {
+   "id": "e0e67cfab9e1-graphql_document-fp",
+   "side": "fp",
+   "oracle": "query_differential",
+   "description": "A GraphQL round whose slot is the variable q: both false arms send a different document (an extra inline argument literal) with the same operation. The document is a non-slot body leaf: slot_unresolved.",
+   "input": {
+    "vulnClass": "sqli_boolean",
+    "baseline": {
+     "exchangeId": "b1",
+     "seq": 1,
+     "method": "POST",
+     "pathAndQuery": "/graphql",
+     "origin": "https://app-a.example",
+     "requestHeaders": {
+      "content-type": "application/json"
+     },
+     "requestBody": "{\"query\":\"query S($q: String) { search(q: $q) { sku } }\",\"variables\":{\"q\":\"drill\"}}",
+     "status": 200,
+     "responseHeaders": {
+      "content-type": "application/json"
+     },
+     "responseBody": "{\"data\":{\"search\":[{\"sku\":\"A-100\"}]}}"
+    },
+    "pair1": {
+     "trueStep": {
+      "exchangeId": "t1",
+      "seq": 2,
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "origin": "https://app-a.example",
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": "{\"query\":\"query S($q: String) { search(q: $q) { sku } }\",\"variables\":{\"q\":\"drill' AND '7074'='7074' AND '7874'='7874'--\"}}",
+      "status": 200,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"data\":{\"search\":[{\"sku\":\"A-100\"}]}}"
+     },
+     "falseStep": {
+      "exchangeId": "f1",
+      "seq": 3,
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "origin": "https://app-a.example",
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": "{\"query\":\"query S($q: String) { search(q: $q, inStock: true) { sku } }\",\"variables\":{\"q\":\"drill' AND '7074'='7874' AND '7874'='7074'--\"}}",
+      "status": 200,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"data\":{\"search\":[]}}"
+     }
+    },
+    "pair2": {
+     "trueStep": {
+      "exchangeId": "t2",
+      "seq": 5,
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "origin": "https://app-a.example",
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": "{\"query\":\"query S($q: String) { search(q: $q) { sku } }\",\"variables\":{\"q\":\"drill' AND '4342'='4342' AND '4142'='4142'--\"}}",
+      "status": 200,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"data\":{\"search\":[{\"sku\":\"A-100\"}]}}"
+     },
+     "falseStep": {
+      "exchangeId": "f2",
+      "seq": 4,
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "origin": "https://app-a.example",
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": "{\"query\":\"query S($q: String) { search(q: $q, inStock: true) { sku } }\",\"variables\":{\"q\":\"drill' AND '4342'='4142' AND '4142'='4342'--\"}}",
+      "status": 200,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"data\":{\"search\":[]}}"
+     }
+    },
+    "roundCanaries": {
+     "round_1": {
+      "kind": "host_minted",
+      "value": "7074 7874",
+      "entropyBits": 64
+     },
+     "round_2": {
+      "kind": "host_minted",
+      "value": "4342 4142",
+      "entropyBits": 64
+     }
+    }
+   },
+   "expected": {
+    "confirmed": false
+   }
+  },
+  {
+   "id": "e0e67cfab9e1-graphql_document-twin",
+   "side": "tp",
+   "oracle": "query_differential",
+   "description": "Clean-request twin: every arm sends the same request outside the slot; the predicate decides the result set. Must confirm (0 FN).",
+   "input": {
+    "vulnClass": "sqli_boolean",
+    "baseline": {
+     "exchangeId": "b1",
+     "seq": 1,
+     "method": "POST",
+     "pathAndQuery": "/graphql",
+     "origin": "https://app-a.example",
+     "requestHeaders": {
+      "content-type": "application/json"
+     },
+     "requestBody": "{\"query\":\"query S($q: String) { search(q: $q) { sku } }\",\"variables\":{\"q\":\"drill\"}}",
+     "status": 200,
+     "responseHeaders": {
+      "content-type": "application/json"
+     },
+     "responseBody": "{\"data\":{\"search\":[{\"sku\":\"A-100\"}]}}"
+    },
+    "pair1": {
+     "trueStep": {
+      "exchangeId": "t1",
+      "seq": 2,
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "origin": "https://app-a.example",
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": "{\"query\":\"query S($q: String) { search(q: $q) { sku } }\",\"variables\":{\"q\":\"drill' AND '7074'='7074' AND '7874'='7874'--\"}}",
+      "status": 200,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"data\":{\"search\":[{\"sku\":\"A-100\"}]}}"
+     },
+     "falseStep": {
+      "exchangeId": "f1",
+      "seq": 3,
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "origin": "https://app-a.example",
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": "{\"query\":\"query S($q: String) { search(q: $q) { sku } }\",\"variables\":{\"q\":\"drill' AND '7074'='7874' AND '7874'='7074'--\"}}",
+      "status": 200,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"data\":{\"search\":[]}}"
+     }
+    },
+    "pair2": {
+     "trueStep": {
+      "exchangeId": "t2",
+      "seq": 5,
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "origin": "https://app-a.example",
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": "{\"query\":\"query S($q: String) { search(q: $q) { sku } }\",\"variables\":{\"q\":\"drill' AND '4342'='4342' AND '4142'='4142'--\"}}",
+      "status": 200,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"data\":{\"search\":[{\"sku\":\"A-100\"}]}}"
+     },
+     "falseStep": {
+      "exchangeId": "f2",
+      "seq": 4,
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "origin": "https://app-a.example",
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": "{\"query\":\"query S($q: String) { search(q: $q) { sku } }\",\"variables\":{\"q\":\"drill' AND '4342'='4142' AND '4142'='4342'--\"}}",
+      "status": 200,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"data\":{\"search\":[]}}"
+     }
+    }
+   },
+   "expected": {
+    "confirmed": true
+   }
+  }
+ ]
+}

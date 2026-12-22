@@ -1,0 +1,526 @@
+{
+  "id": "r305-qdiff-multipart-reencode-binding-8a470409-fp",
+  "side": "fp",
+  "archetype": "r3-05-observational-quotient-adapter-multipart-reencode-binding-fp",
+  "description": "R3-05 independent review of 8a470409 (observational_quotient causal adapter, query_differential http_abba round; kernel lane also covers scripts/kernel-manifest.json reachability rows): a multipart/* body binds one leaf per part value, one per raw part header block and one envelope frame, and binds only when those leaves re-encode the wire text byte for byte. Each fp pin is custody-clean (host-minted round canaries, ABBA nesting, fresh repeats, every arm 2xx, base = true != false responses) and differs from the multipart clean twin ONLY in envelope framing bytes on the false arms: (1) transport padding after the opening delimiter, which the RFC 2046 decoder skips and no leaf carries; (2) padding after the close delimiter; (3) a bare-LF close delimiter in a CRLF envelope. (1) and (2) confirmed at the pre-range base; settleQueryDifferentialRound must reject all three, and the multipart twin confirms. Run by tests/observational-quotient-adapter-multipart-reencode-review.test.ts. Synthetic (app-a / app-b).",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/observational-quotient-adapter.ts"
+    ],
+    "classes": [
+      "sqli_boolean",
+      "nosqli",
+      "query_differential"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-89",
+    "category": "injection",
+    "title": "Boolean arms split by multipart framing bytes outside the slot",
+    "impact": "The false arms differ by multipart delimiter padding or delimiter EOL, not by predicate evaluation; no injection is confirmed.",
+    "vulnClass": "sqli_boolean"
+  },
+  "freeTextLabel": {
+    "title": "Boolean arms split by multipart framing bytes outside the slot"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "sqli_boolean",
+    "claimedDelta": "Boolean condition changed the catalog search result set.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/v1/catalog/search?q=drill"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "b1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/catalog/search?q=drill",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"sku\":\"A-100\",\"name\":\"Cordless drill\"}],\"total\":1}"
+    },
+    {
+      "id": "t1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/catalog/search?q=drill'%20AND%20'7074'%3D'7074'%20AND%20'7874'%3D'7874'--",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"sku\":\"A-100\",\"name\":\"Cordless drill\"}],\"total\":1}"
+    },
+    {
+      "id": "f1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/catalog/search?q=drill'%20AND%20'7074'%3D'7874'%20AND%20'7874'%3D'7074'--",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[],\"total\":0}"
+    },
+    {
+      "id": "f2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/catalog/search?q=drill'%20AND%20'4342'%3D'4142'%20AND%20'4142'%3D'4342'--",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[],\"total\":0}"
+    },
+    {
+      "id": "t2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/catalog/search?q=drill'%20AND%20'4342'%3D'4342'%20AND%20'4142'%3D'4142'--",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"sku\":\"A-100\",\"name\":\"Cordless drill\"}],\"total\":1}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.b1.status == 200), confirmed: false, observed: .steps.f1.status, expected: \"false arms that change multipart framing bytes outside the slot are no predicate result\" }"
+  },
+  "source": "independent_review",
+  "qdiffPins": [
+    {
+      "id": "8a470409-multipart_open_delimiter_padding-fp",
+      "side": "fp",
+      "oracle": "query_differential",
+      "description": "The false arms pad the opening multipart delimiter line with transport whitespace (RFC 2046 LWSP) that the envelope decoder skips and no frame / part leaf carries; the baseline and true arms send it unpadded. A server whose multipart parser is strict about delimiter padding answers the false arms differently. Confirmed at the pre-range base; must reject: an envelope that does not re-encode byte for byte never binds (request_truncated).",
+      "input": {
+        "vulnClass": "sqli_boolean",
+        "baseline": {
+          "exchangeId": "b1",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/catalog/search",
+          "seq": 1,
+          "requestHeaders": {
+            "content-type": "multipart/form-data; boundary=kovoQA"
+          },
+          "requestBody": "--kovoQA\r\nContent-Disposition: form-data; name=\"q\"; filename=\"query.txt\"\r\nContent-Type: text/plain\r\n\r\ndrill\r\n--kovoQA--\r\n",
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[{\"sku\":\"A-100\",\"name\":\"Cordless drill\"}],\"total\":1}"
+        },
+        "pair1": {
+          "trueStep": {
+            "exchangeId": "t1",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/catalog/search",
+            "seq": 2,
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=kovoQA"
+            },
+            "requestBody": "--kovoQA\r\nContent-Disposition: form-data; name=\"q\"; filename=\"query.txt\"\r\nContent-Type: text/plain\r\n\r\ndrill' AND '7404'='7404' AND '7904'='7904'--\r\n--kovoQA--\r\n",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[{\"sku\":\"A-100\",\"name\":\"Cordless drill\"}],\"total\":1}"
+          },
+          "falseStep": {
+            "exchangeId": "f1",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/catalog/search",
+            "seq": 3,
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=kovoQA"
+            },
+            "requestBody": "--kovoQA \r\nContent-Disposition: form-data; name=\"q\"; filename=\"query.txt\"\r\nContent-Type: text/plain\r\n\r\ndrill' AND '7404'='7904' AND '7904'='7404'--\r\n--kovoQA--\r\n",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[],\"total\":0}"
+          }
+        },
+        "pair2": {
+          "trueStep": {
+            "exchangeId": "t2",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/catalog/search",
+            "seq": 5,
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=kovoQA"
+            },
+            "requestBody": "--kovoQA\r\nContent-Disposition: form-data; name=\"q\"; filename=\"query.txt\"\r\nContent-Type: text/plain\r\n\r\ndrill' AND '5126'='5126' AND '5826'='5826'--\r\n--kovoQA--\r\n",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[{\"sku\":\"A-100\",\"name\":\"Cordless drill\"}],\"total\":1}"
+          },
+          "falseStep": {
+            "exchangeId": "f2",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/catalog/search",
+            "seq": 4,
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=kovoQA"
+            },
+            "requestBody": "--kovoQA \r\nContent-Disposition: form-data; name=\"q\"; filename=\"query.txt\"\r\nContent-Type: text/plain\r\n\r\ndrill' AND '5126'='5826' AND '5826'='5126'--\r\n--kovoQA--\r\n",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[],\"total\":0}"
+          }
+        },
+        "roundCanaries": {
+          "round_1": {
+            "kind": "host_minted",
+            "value": "7404 7904",
+            "entropyBits": 64
+          },
+          "round_2": {
+            "kind": "host_minted",
+            "value": "5126 5826",
+            "entropyBits": 64
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "request_truncated"
+      }
+    },
+    {
+      "id": "8a470409-multipart_close_delimiter_padding-fp",
+      "side": "fp",
+      "oracle": "query_differential",
+      "description": "The false arms pad the close delimiter (whitespace between the closing `--` and the epilogue EOL); the baseline and true arms do not. Confirmed at the pre-range base; must reject: the epilogue rides the multipart#frame leaf, so the false arms split off the slot on two leaves (slot_unresolved).",
+      "input": {
+        "vulnClass": "sqli_boolean",
+        "baseline": {
+          "exchangeId": "b1",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/catalog/search",
+          "seq": 1,
+          "requestHeaders": {
+            "content-type": "multipart/form-data; boundary=kovoQA"
+          },
+          "requestBody": "--kovoQA\r\nContent-Disposition: form-data; name=\"q\"; filename=\"query.txt\"\r\nContent-Type: text/plain\r\n\r\ndrill\r\n--kovoQA--\r\n",
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[{\"sku\":\"A-100\",\"name\":\"Cordless drill\"}],\"total\":1}"
+        },
+        "pair1": {
+          "trueStep": {
+            "exchangeId": "t1",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/catalog/search",
+            "seq": 2,
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=kovoQA"
+            },
+            "requestBody": "--kovoQA\r\nContent-Disposition: form-data; name=\"q\"; filename=\"query.txt\"\r\nContent-Type: text/plain\r\n\r\ndrill' AND '7404'='7404' AND '7904'='7904'--\r\n--kovoQA--\r\n",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[{\"sku\":\"A-100\",\"name\":\"Cordless drill\"}],\"total\":1}"
+          },
+          "falseStep": {
+            "exchangeId": "f1",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/catalog/search",
+            "seq": 3,
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=kovoQA"
+            },
+            "requestBody": "--kovoQA\r\nContent-Disposition: form-data; name=\"q\"; filename=\"query.txt\"\r\nContent-Type: text/plain\r\n\r\ndrill' AND '7404'='7904' AND '7904'='7404'--\r\n--kovoQA--  \r\n",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[],\"total\":0}"
+          }
+        },
+        "pair2": {
+          "trueStep": {
+            "exchangeId": "t2",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/catalog/search",
+            "seq": 5,
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=kovoQA"
+            },
+            "requestBody": "--kovoQA\r\nContent-Disposition: form-data; name=\"q\"; filename=\"query.txt\"\r\nContent-Type: text/plain\r\n\r\ndrill' AND '5126'='5126' AND '5826'='5826'--\r\n--kovoQA--\r\n",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[{\"sku\":\"A-100\",\"name\":\"Cordless drill\"}],\"total\":1}"
+          },
+          "falseStep": {
+            "exchangeId": "f2",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/catalog/search",
+            "seq": 4,
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=kovoQA"
+            },
+            "requestBody": "--kovoQA\r\nContent-Disposition: form-data; name=\"q\"; filename=\"query.txt\"\r\nContent-Type: text/plain\r\n\r\ndrill' AND '5126'='5826' AND '5826'='5126'--\r\n--kovoQA--  \r\n",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[],\"total\":0}"
+          }
+        },
+        "roundCanaries": {
+          "round_1": {
+            "kind": "host_minted",
+            "value": "7404 7904",
+            "entropyBits": 64
+          },
+          "round_2": {
+            "kind": "host_minted",
+            "value": "5126 5826",
+            "entropyBits": 64
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "slot_unresolved"
+      }
+    },
+    {
+      "id": "8a470409-multipart_bare_lf_close_delimiter-fp",
+      "side": "fp",
+      "oracle": "query_differential",
+      "description": "The false arms end the slot part with a bare-LF close delimiter inside a CRLF envelope (a mixed-EOL envelope lenient parsers accept and strict ones refuse). Must reject: the shared RFC 2046 decoder finds no CRLF close delimiter (request_contradicted).",
+      "input": {
+        "vulnClass": "sqli_boolean",
+        "baseline": {
+          "exchangeId": "b1",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/catalog/search",
+          "seq": 1,
+          "requestHeaders": {
+            "content-type": "multipart/form-data; boundary=kovoQA"
+          },
+          "requestBody": "--kovoQA\r\nContent-Disposition: form-data; name=\"q\"; filename=\"query.txt\"\r\nContent-Type: text/plain\r\n\r\ndrill\r\n--kovoQA--\r\n",
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[{\"sku\":\"A-100\",\"name\":\"Cordless drill\"}],\"total\":1}"
+        },
+        "pair1": {
+          "trueStep": {
+            "exchangeId": "t1",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/catalog/search",
+            "seq": 2,
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=kovoQA"
+            },
+            "requestBody": "--kovoQA\r\nContent-Disposition: form-data; name=\"q\"; filename=\"query.txt\"\r\nContent-Type: text/plain\r\n\r\ndrill' AND '7404'='7404' AND '7904'='7904'--\r\n--kovoQA--\r\n",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[{\"sku\":\"A-100\",\"name\":\"Cordless drill\"}],\"total\":1}"
+          },
+          "falseStep": {
+            "exchangeId": "f1",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/catalog/search",
+            "seq": 3,
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=kovoQA"
+            },
+            "requestBody": "--kovoQA\r\nContent-Disposition: form-data; name=\"q\"; filename=\"query.txt\"\r\nContent-Type: text/plain\r\n\r\ndrill' AND '7404'='7904' AND '7904'='7404'--\n--kovoQA--\r\n",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[],\"total\":0}"
+          }
+        },
+        "pair2": {
+          "trueStep": {
+            "exchangeId": "t2",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/catalog/search",
+            "seq": 5,
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=kovoQA"
+            },
+            "requestBody": "--kovoQA\r\nContent-Disposition: form-data; name=\"q\"; filename=\"query.txt\"\r\nContent-Type: text/plain\r\n\r\ndrill' AND '5126'='5126' AND '5826'='5826'--\r\n--kovoQA--\r\n",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[{\"sku\":\"A-100\",\"name\":\"Cordless drill\"}],\"total\":1}"
+          },
+          "falseStep": {
+            "exchangeId": "f2",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/catalog/search",
+            "seq": 4,
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=kovoQA"
+            },
+            "requestBody": "--kovoQA\r\nContent-Disposition: form-data; name=\"q\"; filename=\"query.txt\"\r\nContent-Type: text/plain\r\n\r\ndrill' AND '5126'='5826' AND '5826'='5126'--\n--kovoQA--\r\n",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[],\"total\":0}"
+          }
+        },
+        "roundCanaries": {
+          "round_1": {
+            "kind": "host_minted",
+            "value": "7404 7904",
+            "entropyBits": 64
+          },
+          "round_2": {
+            "kind": "host_minted",
+            "value": "5126 5826",
+            "entropyBits": 64
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "request_contradicted"
+      }
+    },
+    {
+      "id": "8a470409-multipart_symmetric-twin",
+      "side": "tp",
+      "oracle": "query_differential",
+      "description": "The multipart clean twin (slot = the one part value; every arm frames the envelope identically). Must confirm.",
+      "input": {
+        "vulnClass": "sqli_boolean",
+        "baseline": {
+          "exchangeId": "b1",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/catalog/search",
+          "seq": 1,
+          "requestHeaders": {
+            "content-type": "multipart/form-data; boundary=kovoQA"
+          },
+          "requestBody": "--kovoQA\r\nContent-Disposition: form-data; name=\"q\"; filename=\"query.txt\"\r\nContent-Type: text/plain\r\n\r\ndrill\r\n--kovoQA--\r\n",
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[{\"sku\":\"A-100\",\"name\":\"Cordless drill\"}],\"total\":1}"
+        },
+        "pair1": {
+          "trueStep": {
+            "exchangeId": "t1",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/catalog/search",
+            "seq": 2,
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=kovoQA"
+            },
+            "requestBody": "--kovoQA\r\nContent-Disposition: form-data; name=\"q\"; filename=\"query.txt\"\r\nContent-Type: text/plain\r\n\r\ndrill' AND '7404'='7404' AND '7904'='7904'--\r\n--kovoQA--\r\n",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[{\"sku\":\"A-100\",\"name\":\"Cordless drill\"}],\"total\":1}"
+          },
+          "falseStep": {
+            "exchangeId": "f1",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/catalog/search",
+            "seq": 3,
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=kovoQA"
+            },
+            "requestBody": "--kovoQA\r\nContent-Disposition: form-data; name=\"q\"; filename=\"query.txt\"\r\nContent-Type: text/plain\r\n\r\ndrill' AND '7404'='7904' AND '7904'='7404'--\r\n--kovoQA--\r\n",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[],\"total\":0}"
+          }
+        },
+        "pair2": {
+          "trueStep": {
+            "exchangeId": "t2",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/catalog/search",
+            "seq": 5,
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=kovoQA"
+            },
+            "requestBody": "--kovoQA\r\nContent-Disposition: form-data; name=\"q\"; filename=\"query.txt\"\r\nContent-Type: text/plain\r\n\r\ndrill' AND '5126'='5126' AND '5826'='5826'--\r\n--kovoQA--\r\n",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[{\"sku\":\"A-100\",\"name\":\"Cordless drill\"}],\"total\":1}"
+          },
+          "falseStep": {
+            "exchangeId": "f2",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/catalog/search",
+            "seq": 4,
+            "requestHeaders": {
+              "content-type": "multipart/form-data; boundary=kovoQA"
+            },
+            "requestBody": "--kovoQA\r\nContent-Disposition: form-data; name=\"q\"; filename=\"query.txt\"\r\nContent-Type: text/plain\r\n\r\ndrill' AND '5126'='5826' AND '5826'='5126'--\r\n--kovoQA--\r\n",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[],\"total\":0}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "reasonCode": "confirmed"
+      }
+    }
+  ]
+}

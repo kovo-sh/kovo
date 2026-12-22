@@ -1,5 +1,5 @@
 /**
- * The 16 parameterized R3-05 P0 clean-twin mutators (Families A–H: `scripts/lib/clean-twin-mutators-r305-a.mts`,
+ * The 17 parameterized R3-05 P0 clean-twin mutators (Families A–I: `scripts/lib/clean-twin-mutators-r305-a.mts`,
  * `scripts/lib/clean-twin-mutators-r305-b.mts`, registered in `scripts/lib/clean-twin-mutator.mts`) and the
  * TP-to-clean-twin monotonicity sweep + auto-shrinker (`scripts/lib/clean-twin-monotonicity.mts`).
  *
@@ -203,7 +203,58 @@ const REV: FuzzSubject = {
     },
   },
 }
-const FIXTURES = { WRITE, WRITE_KIS, READ, DB, REV } as const
+const qd = (exchangeId: string, seq: number, q: string, body: string): Ex => ({
+  exchangeId,
+  seq,
+  method: 'GET',
+  pathAndQuery: `/api/v1/search?q=${q}`,
+  status: 200,
+  responseHeaders: { 'content-type': 'application/json' },
+  responseBody: body,
+})
+const QD: FuzzSubject = {
+  kind: 'oracle_input',
+  oracle: 'query_differential',
+  input: {
+    vulnClass: 'sqli_boolean',
+    baseline: qd('base', 1, 'drill', '{"items":[1]}'),
+    pair1: {
+      trueStep: qd('t1', 2, 't', '{"items":[1]}'),
+      falseStep: qd('f1', 3, 'f', '{"items":[]}'),
+    },
+    pair2: {
+      trueStep: qd('t2', 5, 't2', '{"items":[1]}'),
+      falseStep: qd('f2', 4, 'f2', '{"items":[]}'),
+    },
+  },
+}
+const gqlArm = (x: Ex): Ex => ({
+  ...x,
+  method: 'POST',
+  pathAndQuery: '/graphql',
+  requestHeaders: { 'content-type': 'application/json' },
+  requestBody: JSON.stringify({
+    query: 'query S($q: String) { search(q: $q) { sku } }',
+    variables: { q: x.exchangeId },
+  }),
+})
+const QD_GQL: FuzzSubject = {
+  kind: 'oracle_input',
+  oracle: 'query_differential',
+  input: {
+    vulnClass: 'sqli_boolean',
+    baseline: gqlArm(qd('base', 1, '', '{"data":{"search":[1]}}')),
+    pair1: {
+      trueStep: gqlArm(qd('t1', 2, '', '{"data":{"search":[1]}}')),
+      falseStep: gqlArm(qd('f1', 3, '', '{"data":{"search":[]}}')),
+    },
+    pair2: {
+      trueStep: gqlArm(qd('t2', 5, '', '{"data":{"search":[1]}}')),
+      falseStep: gqlArm(qd('f2', 4, '', '{"data":{"search":[]}}')),
+    },
+  },
+}
+const FIXTURES = { WRITE, WRITE_KIS, READ, DB, REV, QD, QD_GQL } as const
 const fixtures = Object.entries(FIXTURES).map(([fixture, subject]) => ({ fixture, subject }))
 
 function exchangesOf(s: FuzzSubject): Ex[] {
@@ -293,6 +344,10 @@ const SIGNALS: Readonly<Record<R305MutatorName, (s: FuzzSubject) => boolean>> = 
     ),
   injectActorLinkedFrontierMembershipRow: s =>
     [`${P}-member`, `${P}-team`, `${P}-acl`].some(k => JSON.stringify(s).includes(k)),
+  splitQueryDiffFalseArmsOffSlot: s =>
+    ['f1', 'f2'].some(id =>
+      byId(s, id).some(x => String(x.origin).includes(P) || String(x.requestBody).includes(P)),
+    ),
 }
 
 const mockKernel =
@@ -312,15 +367,15 @@ const appliesTo = (mutate: (s: FuzzSubject) => { applied: boolean }) =>
   fixtures.filter(f => mutate(f.subject).applied).map(f => f.fixture)
 
 describe('R3-05 P0 mutators (meta-test against mock kernels)', () => {
-  test('16 parameterized mutators register (27 -> 43) across Families A–H with distinct names', () => {
-    assert.equal(R305.length, 16)
-    assert.equal(CLEAN_TWIN_MUTATORS.length, 27 + 16)
+  test('17 parameterized mutators register (27 -> 44) across Families A–I with distinct names', () => {
+    assert.equal(R305.length, 17)
+    assert.equal(CLEAN_TWIN_MUTATORS.length, 27 + 17)
     assert.deepEqual(
       [...new Set(PARAMETERIZED_MUTATOR_VARIANTS.map(v => v.name))].sort(),
       Object.keys(SIGNALS).sort(),
     )
     const families = new Set(R305.map(m => mutatorCategoryOf(m.name)))
-    assert.equal(families.size, 8)
+    assert.equal(families.size, 9)
     for (const f of families) assert.ok(f.startsWith('r305_'), f)
     assert.equal(mutatorCategoryOf('swap403To401'), 'base')
     assert.equal(mutatorCategoryOf('dropNegativeControlArm'), 'algebraic')
@@ -434,10 +489,11 @@ describe('TP-to-clean-twin monotonicity sweep', () => {
       ...Object.keys(causal.checkedByMutator),
       ...Object.keys(db.checkedByMutator),
     ])
-    // No recorded corpus or DB bracket seed carries a temporal-revocation effect witness yet (synthetic REV only).
+    // No recorded corpus or DB bracket seed carries a temporal-revocation effect witness yet (synthetic REV only), nor a
+    // `query_differential` round (Family I runs on the real kernel in the adapter's request-plane binding test).
     assert.deepEqual(
       R305.map(m => m.name).filter(n => !reached.has(n)),
-      ['swapRevocationEffectArmToWriteOrSibling'],
+      ['swapRevocationEffectArmToWriteOrSibling', 'splitQueryDiffFalseArmsOffSlot'],
     )
   })
 })

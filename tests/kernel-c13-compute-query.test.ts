@@ -299,11 +299,19 @@ describe('c13 oracle purity (@kernel)', () => {
       [COMPUTE_EXPR_WIRE]: [],
       [QD_ADAPTER]: [
         '../effects/observational-quotient-effect.ts',
+        // a form body binds its lossless decoded pairs (repeated key / malformed escape fail closed)
+        '../../../core/http/decoded-param-plane.ts',
+        // a multipart body binds per part through the shared RFC 2046 envelope codec (byte-exact re-encode or fail closed)
+        '../../../protocol/codecs/multipart-envelope.ts',
         '../../../protocol/operation-ir.ts',
         // C60: raw request / response bodies are read through one sealed EvidenceView
         '../../evidence-view/seal.ts',
         '../../evidence-view/types.ts',
+        // the request body plane parses through the canonical JSON codec (C-BIND-2 whole-request binding)
+        '../../support/json-leaves.ts',
         '../../support/typed-outcome.ts',
+        // JSON body leaves bind their wire text (repeated key / folded number lexeme fail closed)
+        '../../support/wire-text-identity.ts',
         '../../wire-leaves.ts',
       ],
     }
