@@ -1,0 +1,114 @@
+{
+  "id": "r305-p2-2d4a1-delete-compute-expr-v4-d92a1a540a7b-fp",
+  "side": "fp",
+  "archetype": "r3-05-p2-2d4a1-delete-compute-expr-v4-delimiter-stripping-calculator-fp",
+  "description": "P2-2D-4a1 cutover rejecting FP pin (compute_expr now settles on the sealed algebraic_eval round). A clean pricing-note preview app runs a plain calculator over the submitted note: it strips every non-calculator character (template delimiters included) and evaluates the remaining arithmetic by design, rendering only the bare result with no echo of the expression. It never evaluates template syntax. Both in-band (8/9-digit) host-minted mul challenges render their products, the benign control precedes them and is clean, and no raw echo explains the answer, so only the per-challenge separator twin (bare left*right, which this app also evaluates) and malformed-eval deletion twin separate it from template evaluation. With no twin recorded (or the separator twin evaluated) the round must reject (separator_twin_missing / separator_twin_evaluated). Clean twin: a template engine that evaluates only the wrapped expression, with observed twins that render the bare arithmetic verbatim and a refused malformed twin, confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/algebraic-eval-adapter.ts",
+      "src/server/kernel/support/compute-expr-wire.ts"
+    ],
+    "classes": [
+      "ssti",
+      "code_eval",
+      "compute_expr"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-1336",
+    "category": "injection",
+    "title": "Delimiter-stripping calculator mistaken for template evaluation",
+    "impact": "The app evaluates bare arithmetic by design; without a non-evaluating separator twin no injection is confirmed.",
+    "vulnClass": "ssti"
+  },
+  "freeTextLabel": {
+    "title": "Delimiter-stripping calculator mistaken for template evaluation"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "ssti",
+    "claimedDelta": "Pricing note preview rendered two host-minted products from wrapped expressions.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/notes/price-preview"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/notes/price-preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "note",
+        "tpl": "note-inert-literal"
+      },
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<p>note-inert-literal</p>"
+    },
+    {
+      "id": "p_a",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/notes/price-preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "note",
+        "tpl": "{{73920415*618304927}}"
+      },
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<p>Total: 45705356800384705</p>"
+    },
+    {
+      "id": "p_b",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/notes/price-preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "note",
+        "tpl": "{{50817364*942716038}}"
+      },
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<p>Total: 47906344051683832</p>"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.ctl.status == 200), confirmed: false, observed: .steps.p_a.status, expected: \"calculator app arithmetic without a non-evaluating separator twin\" }"
+  },
+  "source": "independent_review"
+}
