@@ -1,13 +1,15 @@
 /**
- * C85-W1-K3C (@kernel): `compute_expr` and `timing_dose` carry the typed `ObligationUnsat` from
- * `evaluateObligationTree` onto a reject that an unmet host-order obligation decided (both relayed by
- * `non-authz-dispatch` as `obligationUnsat`), and export their control specs frozen end to end. Verdict-neutral:
+ * C85-W1-K3C (@kernel): `timing_dose` carries the typed `ObligationUnsat` from
+ * `evaluateObligationTree` onto a reject that an unmet host-order obligation decided (relayed by
+ * `non-authz-dispatch` as `obligationUnsat`), and exports its control spec frozen end to end. Verdict-neutral:
  * `confirmed`, the reject code and the witness are unchanged; `unsat` is present only on those rejects.
  *
  * `identity_binding` and `temporal_revocation` carry NO `unsat` (post-merge P0s
  * pmr-1574986ad0b0 / pmr-7a183445ee19): their settlements rebuild the reject (`rejectedSettlement`,
  * `UniversalImpactVerdict`) and dropped the field, so it was hollow wiring. A settlement that relays it must re-add it
- * together with its reader. Since 2B-4 the temporal pins settle on the causal kernel (the legacy oracle is deleted).
+ * together with its reader. Since 2B-4 the temporal pins settle on the causal kernel (the legacy oracle is deleted);
+ * since 2D-4a1 the `compute_expr` pins settle on the `algebraic_eval` adapter, where every legacy pin (3-4 digit
+ * operands, no twins) rejects, so its former TP twins are pinned rejecting too.
  * Rejecting FP pin: `tests/parity/corpus/r305-c85-w1-k3c-unsat-fp.json`.
  */
 import assert from 'node:assert/strict'
@@ -23,12 +25,6 @@ import {
   type MintedCanaryInput,
   type RawFactExchangeInput,
 } from '../src/server/kernel/index.ts'
-import {
-  COMPUTE_EXPR_BEFORE,
-  evaluateComputeExprOracle,
-  type ComputeExprInput,
-  type ComputeExprStoredInput,
-} from '../src/server/kernel/oracles/compute-expr.ts'
 import * as identityBindingModule from '../src/server/kernel/oracles/identity-binding.ts'
 import {
   evaluateTimingDose,
@@ -39,6 +35,13 @@ import {
   settleLegacyTemporalPin,
   type LegacyTemporalInput as TemporalRevocationInput,
 } from './helpers/temporal-legacy-causal.ts'
+import {
+  buildAlgebraicRound,
+  observedId,
+  reasonOf,
+  replayLegacyComputeExprPin,
+  settleBuilt,
+} from './helpers/algebraic-eval-round-kit.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const readCorpus = (id: string): Record<string, unknown> =>
@@ -77,8 +80,7 @@ function assertUnsat(u: unknown, code: string, cause: string): void {
 }
 
 describe('C85-W1-K3C frozen control specs (@kernel)', () => {
-  it('the compute_expr and timing_dose specs are frozen end to end', () => {
-    assertDeepFrozen(COMPUTE_EXPR_BEFORE, 'COMPUTE_EXPR_BEFORE')
+  it('the timing_dose spec is frozen end to end', () => {
     assertDeepFrozen(TIMING_DOSE_BEFORE, 'TIMING_DOSE_BEFORE')
   })
 
@@ -90,46 +92,27 @@ describe('C85-W1-K3C frozen control specs (@kernel)', () => {
   })
 })
 
-describe('C85-W1-K3C compute_expr carries the Before UNSAT (@kernel)', () => {
+describe('C85-W1-K3C compute_expr straddle pins on the algebraic_eval round (@kernel)', () => {
+  // 2D-4a1: the legacy oracle is deleted; its pins replay through the adapter (twins missing) and all reject.
   const corpus = readCorpus('r305-c60-compute-expr-straddle-fp') as {
-    kernelPins: {
-      id: string
-      input: ComputeExprInput | ComputeExprStoredInput
-      expected: { reasonCode: string }
-    }[]
+    kernelPins: { id: string; input: unknown }[]
   }
-  const ORDER_CODES = new Set(['control_not_prior', 'order_violation'])
-
-  for (const p of corpus.kernelPins) {
-    it(`${p.id}: verdict unchanged, unsat exactly on order rejects`, () => {
-      const v = evaluateComputeExprOracle(clone(p.input))
-      assert.equal(v.reasonCode, p.expected.reasonCode)
-      assert.equal('unsat' in v, ORDER_CODES.has(v.reasonCode), `${p.id}: unsat presence`)
-      if (v.unsat) {
-        assertUnsat(v.unsat, 'compute_expr_arm_not_before', v.unsat.cause.kind)
-        assert.ok(
-          v.unsat.citations.exchangeIds.includes(v.witnessExchangeId!),
-          'the witness is a cited arm',
-        )
-      }
-      assert.deepEqual(evaluateComputeExprOracle(clone(p.input)), v, 'deterministic')
+  for (const p of corpus.kernelPins)
+    it(`${p.id}: rejects, deterministically`, () => {
+      const v = replayLegacyComputeExprPin(clone(p.input))
+      assert.equal(v.ok, false, p.id)
+      assert.deepEqual(replayLegacyComputeExprPin(clone(p.input)), v, 'deterministic')
     })
-  }
 
-  it('a control concurrent with challenge A cites the control and A with relation concurrent', () => {
-    const twin = clone(
-      corpus.kernelPins.find(p => p.id === 'c60-ce-same-exchange-clean-twin')!.input,
-    ) as ComputeExprInput
-    const ctl = twin.benignControl.exchange as { seq: number }
-    ctl.seq = (twin.challengeA.exchange as { seq: number }).seq
-    const v = evaluateComputeExprOracle(twin)
-    assert.equal(v.reasonCode, 'control_not_prior')
-    assertUnsat(v.unsat, 'compute_expr_arm_not_before', 'not_before')
-    assert.deepEqual(v.unsat!.cause, { kind: 'not_before', relation: 'concurrent' })
-    assert.deepEqual(v.unsat!.citations.exchangeIds, [
-      twin.benignControl.exchange.exchangeId,
-      twin.challengeA.exchange.exchangeId,
-    ])
+  it('a control concurrent with challenge A rejects as an order violation', () => {
+    const b = buildAlgebraicRound()
+    assert.equal(settleBuilt(b).ok, true)
+    const ctl = b.arm(observedId(b.round.control.delivery))
+    const a = b.arm(observedId(b.round.challenges[0]!.delivery))
+    // Nested inside A's span on the one clock: distinct readings, but the control no longer completes before A's send.
+    const start = BigInt(a.span.startNs)
+    ctl.span = { ...a.span, startNs: String(start + 1n), endNs: String(start + 2n) }
+    assert.equal(reasonOf(settleBuilt(b)).split(':')[0], 'order_violation')
   })
 })
 
@@ -325,7 +308,7 @@ const ALL_FOUR_ORACLES = [
 ] as const
 const BOUNDARY_PIN_ORACLES = ['temporal_revocation', 'timing_dose', 'identity_binding'] as const
 const MIXED_STAMP_PIN_ORACLES = ['temporal_revocation', 'identity_binding'] as const
-const UNSAT_RELAYING_ORACLES: ReadonlySet<string> = new Set(['compute_expr', 'timing_dose'])
+const UNSAT_RELAYING_ORACLES: ReadonlySet<string> = new Set(['timing_dose'])
 const UNSAT_CASES = [
   { id: 'r305-c85-w1-k3c-unsat-fp', oracles: ALL_FOUR_ORACLES },
   { id: 'r305-c85-w1-k3c-review-moved-order-leaves-fp', oracles: ALL_FOUR_ORACLES },
@@ -361,8 +344,9 @@ for (const { id: CASE_ID, oracles } of UNSAT_CASES)
           // 2B-4: the legacy oracle is deleted; the causal kernel settles the pin and attaches no unsat.
           return settleLegacyTemporalPin(CASE_ID, p.request!.input)
         case 'compute_expr': {
-          const v = evaluateComputeExprOracle(clone(p.input) as ComputeExprInput)
-          return { ...v, rejectedBy: v.rejectedBy }
+          // 2D-4a1: the algebraic_eval adapter settles the legacy pin (twins missing) and relays no obligation unsat.
+          const v = replayLegacyComputeExprPin(clone(p.input))
+          return v.ok ? { confirmed: true, rejectedBy: null } : { confirmed: false, rejectedBy: v.unsat.reason }
         }
         case 'timing_dose': {
           const v = evaluateTimingDose(clone(p.input) as TimingDoseInput)
@@ -399,9 +383,14 @@ for (const { id: CASE_ID, oracles } of UNSAT_CASES)
     for (const p of doc.k3cUnsatPins) {
       it(`${p.side.toUpperCase()} ${p.id}`, () => {
         const v = evaluate(p)
+        if (p.oracle === 'compute_expr') {
+          assert.equal(v.confirmed, false, `${p.id}: the algebraic_eval round rejects every legacy pin`)
+          assert.equal('unsat' in v, false)
+          return
+        }
         assert.equal(v.confirmed, p.expected.confirmed, `${p.id}: ${v.rejectedBy}`)
         assert.equal(v.rejectedBy, p.expected.rejectedBy)
-        // Only compute_expr and timing_dose relay their UNSAT; identity_binding and temporal_revocation never attach one.
+        // Only timing_dose relays its UNSAT; the other three never attach one.
         if (!UNSAT_RELAYING_ORACLES.has(p.oracle) || p.expected.unsatCode === null)
           assert.equal('unsat' in v, false)
         else

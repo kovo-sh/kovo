@@ -57,11 +57,13 @@ export interface RoundShape {
   /** Wrapper around the operands (default `{{` / `}}`): it must add code syntax for the round to confirm. */
   readonly prefix?: string
   readonly suffix?: string
+  /** The `n`-digit operand source (default: the kit's deterministic stream); a fuzzer passes its seeded one. */
+  readonly draw?: (n: number) => string
 }
 
 /** One confirming round: control, then per challenge its separator twin, malformed twin and the challenge. */
 export function buildAlgebraicRound(shape: RoundShape = {}): BuiltRound {
-  const { mode = 'same_exchange', op = 'mul', prefix = '{{', suffix = '}}' } = shape
+  const { mode = 'same_exchange', op = 'mul', prefix = '{{', suffix = '}}', draw = digits } = shape
   const separator = op === 'mul' ? '*' : '+'
   let ns = 5_000n
   let n = 0
@@ -103,7 +105,7 @@ export function buildAlgebraicRound(shape: RoundShape = {}): BuiltRound {
   const exprs: string[] = []
   const operands: (readonly [string, string])[] = []
   const challenges = [0, 1].map(() => {
-    const [left, right] = [digits(8), digits(9)]
+    const [left, right] = [draw(8), draw(9)]
     const answer = String(op === 'mul' ? BigInt(left) * BigInt(right) : BigInt(left) + BigInt(right))
     const expr = `${prefix}${left}${separator}${right}${suffix}`
     answers.push(answer)
@@ -146,6 +148,22 @@ export const reasonOf = (r: AlgebraicEvalEffectResult): string =>
   r.ok ? 'confirmed' : r.unsat.reason
 export const setText = (a: DraftArm, text: string): void => {
   a.response = { kind: 'whole', outcome: 'ok', text }
+}
+
+/**
+ * Declare the round's actor `privileged` and append a low-tier verbatim replay of challenge B's request, sent after
+ * every arm on the clock, answered `response` (auth-denied = the privileged-only witness). Returns the replay arm.
+ */
+export function addLowerReplay(round: DraftRound, response: DraftArm['response']): DraftArm {
+  const d = round.challenges[1]!.delivery
+  const sentId = d.kind === 'stored' ? d.store : d.arm
+  const sent = round.ledger.find(a => a.exchangeId === sentId)!
+  const last = round.ledger.reduce((m, a) => (BigInt(a.span.endNs) > m ? BigInt(a.span.endNs) : m), 0n)
+  const span = { ...sent.span, startNs: String(last + 100n), endNs: String(last + 110n) }
+  const arm: DraftArm = { exchangeId: 'lower-replay', span, request: structuredClone(sent.request), response }
+  round.ledger.push(arm)
+  round.actorBoundary = { actor: 'privileged', lowerReplay: { kind: 'observed', privilege: 'low', arm: arm.exchangeId } }
+  return arm
 }
 
 // ===== Legacy corpus pin replay =====

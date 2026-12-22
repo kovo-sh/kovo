@@ -18,7 +18,10 @@ import {
   TEST_BUDGET_OVERRUN,
   TestBudgetOverrunError,
 } from '../scripts/lib/fuzz-failure-verdict.mts'
-import * as CE from '../src/server/kernel/oracles/compute-expr.ts'
+import {
+  settleAlgebraicEvalRound,
+  type AlgebraicEvalRound,
+} from '../src/server/kernel/causal/adapters/algebraic-eval-adapter.ts'
 import * as CO from '../src/server/kernel/oracles/conservation.ts'
 import * as FB from '../src/server/kernel/oracles/file-boundary.ts'
 import * as HC from '../src/server/kernel/oracles/header-contract.ts'
@@ -40,67 +43,107 @@ import { causalOobVerdict, type OobBoundaryPinInput } from './helpers/oob-bounda
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 import { evaluateIntraTenantRbac as evaluateWireOrderedRbac } from './helpers/rbac-wire-role-order.ts'
 import { withHostCanaries } from './helpers/query-diff-canaries.ts'
+import {
+  addLowerReplay,
+  buildAlgebraicRound,
+  KIT_SLOT,
+  observedId,
+  type DraftArm,
+  type DraftRound,
+} from './helpers/algebraic-eval-round-kit.ts'
 
 const { alpha, append, dup, entropic, fan, hdrs, hex, JH, merge, MIXED, nest, NOISY, set } = K
 const { sha256, spec, T0, toLogin, wrap, wx } = K
 
-// ---- compute_expr: same-exchange arithmetic challenge pair behind a benign literal control ------
-type CeIn = CE.ComputeExprInput
-type CeChal = CE.ComputeExprChallenge
-const html = (v: string): string => JSON.stringify({ html: `<p>Hello ${v}</p>` })
-const ceEx = (exchangeId: string, seq: number, pathAndQuery: string, tpl: string, out: string) => {
-  const req = { method: 'POST', status: 200, requestHeaders: JH, requestJson: { template: tpl } }
-  return { ...req, exchangeId, seq, pathAndQuery, responseHeaders: JH, responseBody: html(out) }
+// ---- compute_expr: the algebraic_eval round (control, twins, two host-minted 8/9-digit challenges) -----
+type Ch = DraftRound['challenges'][number]
+/** Copy-then-edit one round (a mutation never aliases the seeded TP). */
+const edit =
+  (f: (q: DraftRound) => void) =>
+  (p: DraftRound): DraftRound => {
+    const q = structuredClone(p)
+    f(q)
+    return q
+  }
+const armOf = (q: DraftRound, id: string): DraftArm => q.ledger.find(a => a.exchangeId === id)!
+const say = (q: DraftRound, id: string, text: string): void => {
+  armOf(q, id).response = { kind: 'whole', outcome: 'ok', text }
 }
-const ceChal = (id: string, seq: number, path: string, a: number, b: number): CeChal => {
-  const [expr, expected] = [`{{${a}*${b}}}`, `${a * b}`]
-  const exchange = ceEx(id, seq, path, expr, expected)
-  return { expr, factors: [`${a}`, `${b}`], expected, exchange }
+/** The arm that carries a delivery's slot (the store of a stored delivery). */
+const sentId = (d: Ch['delivery']): string => (d.kind === 'stored' ? d.store : d.arm)
+const bareOf = (c: Ch): string =>
+  c.operands.kind === 'host_minted' ? `${c.operands.left}${c.separator}${c.operands.right}` : ''
+const exprOf = (c: Ch): string => `${c.prefix}${bareOf(c)}${c.suffix}`
+const answerOf = (c: Ch): string => {
+  if (c.operands.kind !== 'host_minted') return ''
+  const [l, r] = [BigInt(c.operands.left), BigInt(c.operands.right)]
+  return String(c.op === 'mul' ? l * r : l + r)
 }
-/** Redraw until no factor is a substring of the product (a reflected factor could fake a solve). */
-const factors = (r: Rng, lo: number, hi: number): [number, number] => {
-  const [a, b, ab] = [r.int(lo, hi), r.int(lo, hi), (x: number) => `${x}`]
-  return ab(a * b).includes(ab(a)) || ab(a * b).includes(ab(b)) ? factors(r, lo, hi) : [a, b]
-}
-const CTRL = 'benignControl.exchange'
-const CE_X = ['challengeA.exchange', 'challengeB.exchange', CTRL]
-const [BODY, PQ] = ['exchange.responseBody', 'exchange.pathAndQuery']
-const chals = (p: CeIn, field: string, f: (c: CeChal) => unknown): Obj => {
-  return { [`challengeA.${field}`]: f(p.challengeA), [`challengeB.${field}`]: f(p.challengeB) }
-}
-const calc = (c: CeChal): string => c.factors.join('*')
-/** A by-design calculator: bare operands (no template/eval syntax) answered as `{result}`. */
-const calcEx = (c: CeChal) =>
-  merge({ requestJson: { expression: calc(c) }, responseBody: `{"result":${c.expected}}` })
-const calcCtl = (expression: string) =>
-  merge({ requestJson: { expression }, responseBody: JSON.stringify({ expression, result: null }) })
-const computeExpr = spec<CeIn>('compute_expr', {
+/** Rewrite every challenge's observed response (its render, for a stored delivery). */
+const answer = (f: (c: Ch, q: DraftRound) => string) =>
+  edit(q => q.challenges.forEach(c => say(q, observedId(c.delivery), f(c, q))))
+const decoded = (q: DraftRound) =>
+  q.ledger.flatMap(a => (a.request.kind === 'decoded' ? [a.request] : []))
+const computeExpr = spec<DraftRound>('compute_expr', {
   gen: r => {
-    const path = r.pick(['/api/v1/preview/render', '/api/v2/templates/preview', '/render/email'])
-    const literal = `kovo-benign-literal-${alpha(r, 6)}`
-    return {
-      vulnClass: r.pick(['ssti', 'code_eval'] as const),
-      benignControl: { literal, exchange: ceEx('ce-ctl', 1, path, literal, literal) },
-      challengeA: ceChal('ce-a', 2, path, ...factors(r, 1001, 4999)),
-      challengeB: ceChal('ce-b', 3, path, ...factors(r, 5001, 9999)),
-    }
+    const wrappers = [['{{', '}}'], ['${', '}'], ['<%= ', ' %>'], ['#{', '}']] as const
+    const [prefix, suffix] = r.pick(wrappers)
+    const draw = (n: number): string =>
+      `${r.int(1, 9)}${Array.from({ length: n - 1 }, () => r.int(0, 9)).join('')}`
+    const [mode, op] = [r.pick(['same_exchange', 'stored'] as const), r.pick(['mul', 'add'] as const)]
+    return buildAlgebraicRound({ mode, op, prefix, suffix, draw }).round
   },
-  run: p => CE.evaluateComputeExprOracle(p),
-  fp_literal_expression_echo: set(p => chals(p, BODY, c => html(c.expr))),
-  fp_url_encoded_expression_echo: set(p => chals(p, BODY, c => html(encodeURIComponent(c.expr)))),
-  fp_client_answer_reflected: set(p => chals(p, PQ, c => append(`?a=${c.expected}`))),
-  fp_stale_answer_cross_talk: set(p => chals(p, BODY, () => html(p.challengeB.expected))),
-  fp_control_reflects_answer: set(p => ({ [`${CTRL}.responseBody`]: html(p.challengeA.expected) })),
-  fp_single_challenge_solved: set(() => ({ [`challengeB.${BODY}`]: html('n/a') })),
-  fp_bare_math_calculator: set(p => {
-    const ctl = { [CTRL]: calcCtl(p.benignControl.literal) }
-    return { ...chals(p, 'expr', calc), ...chals(p, 'exchange', calcEx), ...ctl }
+  run: p => {
+    const v = settleAlgebraicEvalRound(p as AlgebraicEvalRound)
+    return v.ok ? { confirmed: true } : { confirmed: false, reasonCode: v.unsat.reason }
+  },
+  fp_literal_expression_echo: answer(c => `<p>${exprOf(c)}</p>`),
+  fp_url_encoded_expression_echo: answer(c => `<p>${encodeURIComponent(exprOf(c))}</p>`),
+  fp_client_answer_reflected: edit(q =>
+    q.challenges.forEach(c => {
+      const rq = armOf(q, sentId(c.delivery)).request
+      if (rq.kind === 'decoded') rq.leaves.push({ path: 'query:a', value: answerOf(c) })
+    }),
+  ),
+  fp_stale_answer_cross_talk: answer((_, q) => `<p>${answerOf(q.challenges[1]!)}</p>`),
+  fp_control_reflects_answer: edit(q => {
+    const text = `<p>${q.control.literal} ${answerOf(q.challenges[0]!)}</p>`
+    say(q, observedId(q.control.delivery), text)
   }),
-  tp_extra_benign_response_headers: set(() => fan(CE_X, 'responseHeaders', NOISY)),
-  tp_mixed_case_request_headers: set(() => fan(CE_X, 'requestHeaders', MIXED)),
-  tp_nested_json_envelope: set(() => fan(CE_X, 'responseBody', wrap)),
-  tp_shared_benign_query_params: set(() => fan(CE_X, 'pathAndQuery', append('?locale=en'))),
-  tp_created_201_challenges: set(p => chals(p, 'exchange.status', () => 201)),
+  fp_single_challenge_solved: edit(q =>
+    say(q, observedId(q.challenges[1]!.delivery), '<p>n/a</p>'),
+  ),
+  fp_separator_twin_evaluated: edit(q =>
+    q.challenges.forEach(c => {
+      if (c.separatorTwin.kind === 'observed')
+        say(q, observedId(c.separatorTwin.delivery), `{"result":${answerOf(c)}}`)
+    }),
+  ),
+  fp_bare_math_calculator: edit(q => {
+    for (const c of q.challenges) {
+      const rq = armOf(q, sentId(c.delivery)).request
+      const slot = rq.kind === 'decoded' ? rq.leaves.find(l => l.path === KIT_SLOT) : undefined
+      if (slot) slot.value = bareOf(c)
+      Object.assign(c, { prefix: '', suffix: '' })
+      say(q, observedId(c.delivery), `{"result":${answerOf(c)}}`)
+    }
+  }),
+  fp_privileged_only_witness: edit(q => {
+    // A low-tier verbatim replay of challenge B, sent after it, is auth-denied: authoring is the privileged feature.
+    addLowerReplay(q, { kind: 'whole', outcome: 'auth_denied', text: 'forbidden' })
+  }),
+  tp_benign_response_chrome: edit(q => {
+    for (const a of q.ledger)
+      if (a.response.kind === 'whole')
+        a.response.text = `<html><body><main class="preview">${a.response.text}</main></body></html>`
+  }),
+  tp_shared_non_slot_leaf: edit(q => {
+    for (const rq of decoded(q))
+      if (rq.leaves.some(l => l.path === KIT_SLOT)) rq.leaves.push({ path: 'json:locale', value: 'en-US' })
+  }),
+  tp_mixed_case_request_header_plane: edit(q => {
+    for (const rq of decoded(q)) rq.planes.push('Content-Type: application/json\nX-Qa: qa')
+  }),
 })
 // ---- query_differential: boolean SQLi true/false pairs against a baseline -----------------------
 type QdIn = QD.QueryDiffInput
@@ -725,8 +768,8 @@ const PINNED: ReadonlySet<string> = new Set(LEDGER.map(e => e.cell))
  * a waiver: they sit outside the 0-FP sweep only because a separate test asserts each one still
  * reproduces (prune-fail: the kernel fix deletes the entry and the sweep then covers the cell).
  */
-const KNOWN_KERNEL_FP_GAPS: ReadonlySet<string> = new Set([
-  'compute_expr:bare_math_calculator:clean', // no same-exchange operand / eval-syntax guard
+const KNOWN_KERNEL_FP_GAPS: ReadonlySet<string> = new Set<string>([
+  // 2D-4a1 pruned `compute_expr:bare_math_calculator:clean`: the algebraic_eval wrapper must add code syntax.
 ])
 type CorpusEntry = { oracle: string; seed: string; chain: string[]; expect: 'reject' | 'confirm' }
 /** Drop-in `corpus:` lines printed by the ddmin shrinker; replayed verbatim on every run. */
