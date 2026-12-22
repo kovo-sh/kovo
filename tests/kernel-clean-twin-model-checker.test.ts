@@ -20,8 +20,9 @@
  * - Auth-Lifecycle & Evaluation invariants (`false_arm_400`, `bare_arithmetic`, `403_revocation`): every invariant is
  *   realized on the corpus and rejected by its family's real oracle; a blind oracle is caught with a skeleton.
  * - Budget: the relational model, the DB sub-cube and the lifecycle invariants together run in < 3s.
- * - Real process: `node scripts/kernel-clean-twin-fuzzer.mts --fast` exits 0 with the model summary. It is the first
- *   test and runs alone (no in-process suite contends for the CPU or blocks the event loop while it runs).
+ * - Real process: `node scripts/kernel-clean-twin-fuzzer.mts --fast --worlds 0` exits 0 with the model summary. It is
+ *   the first test and runs alone (no in-process suite contends for the CPU or blocks the event loop while it runs).
+ *   The 10k property worlds run once, in `tests/pre-enqueue-clean-twin-fuzz.test.ts`, never again here.
  */
 import assert from 'node:assert/strict'
 import { dirname, join, resolve } from 'node:path'
@@ -65,13 +66,13 @@ const lifecycleSeeds = corpusLifecycleSeeds(REPO)
 
 // First and alone: no in-process suite of this file runs (or blocks this event loop) while the real CLI runs, so its
 // wall clock measures the fuzzer, not this file's own contention.
-describe('kernel-clean-twin-fuzzer --fast (real process)', () => {
+describe('kernel-clean-twin-fuzzer --fast --worlds 0 (real process)', () => {
   test('exits 0 with the relational model summary', async t => {
     const started = performance.now()
     const r = await spawnAsync(
       t,
       process.execPath,
-      [join('scripts', 'kernel-clean-twin-fuzzer.mts'), '--fast'],
+      [join('scripts', 'kernel-clean-twin-fuzzer.mts'), '--fast', '--worlds', '0'],
       { cwd: REPO, signal: t.signal },
     )
     checkPerfBudget({
@@ -85,6 +86,7 @@ describe('kernel-clean-twin-fuzzer --fast (real process)', () => {
       r.stdout,
       /OK fixtures=\d+ applied=\d+ skipped=\d+ fp=0 model_seeds=\d+ model_cells=1024 model_checked=\d+ .*db_frame_cells=48 db_frame_realized=\d+ known_live_p0=0 lifecycle_checked=\d+/,
     )
+    assert.doesNotMatch(r.stdout, /property_worlds=/)
     assert.doesNotMatch(r.stderr, /CLEAN_TWIN_FP/)
     assert.equal((r.stderr.match(/^KNOWN_LIVE_P0 /gm) ?? []).length, 0, r.stderr)
   })
