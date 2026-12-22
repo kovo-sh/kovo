@@ -84,6 +84,10 @@ import {
   type MissingAuthnCausalRequest,
 } from './missing-authn-causal-adapter.ts'
 import {
+  adaptExportedArtifactRead,
+  type ExportedArtifactCausalRequest,
+} from './exported-artifact-causal-adapter.ts'
+import {
   assertNever,
   bridgeControl,
   peerEntitlement,
@@ -315,6 +319,7 @@ export type CausalProofRequest =
   | JwtOauthBypassCausalRequest
   | MixedOpRaceCausalRequest
   | MissingAuthnCausalRequest
+  | ExportedArtifactCausalRequest
 export type CausalProofFamily = CausalProofRequest['family']
 
 /** A settled request: its family plus the evaluation (only an `evaluateCausalProof` discharge confirms). */
@@ -637,6 +642,8 @@ function settleSealed(
       const resolve = { ...cite, delta: (d: CitedTypedStateDelta) => typedStateDelta(d, cite) }
       return tag(adaptMissingAuthn(req, p, resolve, ledger, handoffs))
     }
+    case 'exported_artifact_read':
+      return tag(adaptExportedArtifactRead(req, p, cite, handoffs))
     default:
       return assertNever(req)
   }

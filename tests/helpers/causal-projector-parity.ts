@@ -48,8 +48,11 @@ const pins: readonly SealerPin[] = readdirSync(CORPUS)
     return doc.causalSealerPins ?? []
   })
 
-/** The projector family each request family settles through (one projector per `CausalProofRequest` variant). */
-const PROJECTOR_OF: Readonly<Record<CausalProofRequest['family'], Family>> = {
+/**
+ * The projector family each request family settles through (one projector per `CausalProofRequest` variant; `null`:
+ * no host projector yet, so a corpus `causalSealerPins` entry of that family fails as unmapped).
+ */
+const PROJECTOR_OF: Readonly<Record<CausalProofRequest['family'], Family | null>> = {
   tenancy_canary: 'cross_tenant_causal',
   field_scope_rls: 'cross_tenant_causal',
   tenancy_numeric_delta: 'cross_tenant_causal',
@@ -65,6 +68,12 @@ const PROJECTOR_OF: Readonly<Record<CausalProofRequest['family'], Family>> = {
   jwt_oauth_bypass: 'jwt_oauth_bypass',
   mixed_op_race: 'mixed_op_race',
   missing_authentication: 'missing_authentication',
+  exported_artifact_read: null,
+}
+function projectorOf(pin: SealerPin): Family {
+  const family = PROJECTOR_OF[pin.request.family]
+  assert.ok(family !== null && family !== undefined, `${pin.id}: unmapped family`)
+  return family
 }
 
 /** Deep key-sorted copy (array order kept): the value of a record, independent of its key insertion order. */
@@ -83,7 +92,7 @@ function canonical(v: unknown): unknown {
  * pin the incumbent path itself throws on (a retired shape), which the projector path must fail on identically.
  */
 export function assertCausalPinParity(pin: SealerPin): boolean | null {
-  const req = idSlotRequest(PROJECTOR_OF[pin.request.family], pin.request, 'ledger')
+  const req = idSlotRequest(projectorOf(pin), pin.request, 'ledger')
   const capture = settled(() =>
     captureCausalProofSnapshot(pin.request, kernel.evaluateCausalProof(pin.request), META),
   )
@@ -115,18 +124,17 @@ export function assertCausalPinParity(pin: SealerPin): boolean | null {
 
 /** Register one shard: every corpus pin of the projector families `shard` keeps, one test per family. */
 export function describeCausalParity(shard: (family: Family) => boolean): void {
-  const families = [...new Set(pins.map(p => PROJECTOR_OF[p.request.family]))].filter(shard).sort()
+  const families = [...new Set(pins.map(projectorOf))].filter(shard).sort()
   describe('DJBLH W1-A1 causal projector parity (causalSealerPins corpus)', () => {
     test('every corpus pin names a request family with a projector; the shard is not empty', () => {
       assert.ok(families.length > 0)
-      for (const pin of pins)
-        assert.ok(PROJECTOR_OF[pin.request.family] !== undefined, `${pin.id}: unmapped family`)
+      for (const pin of pins) projectorOf(pin)
     })
 
     for (const family of families)
       test(`${family}: every corpus pin projects to the reference causal KIS`, () => {
         const outcomes = pins
-          .filter(p => PROJECTOR_OF[p.request.family] === family)
+          .filter(p => projectorOf(p) === family)
           .map(assertCausalPinParity)
           .filter(confirmed => confirmed !== null)
           .map(confirmed => ({ confirmed }))

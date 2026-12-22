@@ -313,6 +313,7 @@ export interface CausalPrimitiveMiss<C extends CausalRejectCode = CausalRejectCo
     | 'event_plane'
     | 'mixed_op_race'
     | 'browser_sink'
+    | 'exported_artifact_read'
     | 'premise_chain'
   readonly reason: string
   readonly nextMove: CausalStageMoveByCode[C]
@@ -637,6 +638,8 @@ export function leafNamesProbe(effect: SelfControlledCausalEffect, probe: Custod
       return effect.input.invariant.burst.slots.some(slot => slot.id === probeId)
     case 'browser_sink':
       return effect.input.custody?.probe?.frameLoad === probeId
+    case 'exported_artifact_read':
+      return effect.input.probe === probeId
     default:
       return assertNeverEffect(effect)
   }

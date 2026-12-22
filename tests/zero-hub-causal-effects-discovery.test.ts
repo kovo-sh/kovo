@@ -160,7 +160,13 @@ describe('zero-hub causal effects discovery', () => {
   })
 
   it('derives the self-controlled effect union from the discovered modules (compile-time pin)', () => {
-    type Expected = 'blind_exec' | 'browser_sink' | 'event_plane' | 'mixed_op_race' | 'oob_callback'
+    type Expected =
+      | 'blind_exec'
+      | 'browser_sink'
+      | 'event_plane'
+      | 'exported_artifact_read'
+      | 'mixed_op_race'
+      | 'oob_callback'
     const exact: [SelfControlledCausalEffectKind] extends [Expected]
       ? [Expected] extends [SelfControlledCausalEffectKind]
         ? true
@@ -171,7 +177,14 @@ describe('zero-hub causal effects discovery', () => {
       .filter(m => m.boundary === 'effect_controlled')
       .map(m => m.kind)
       .sort()
-    const expected = ['blind_exec', 'browser_sink', 'event_plane', 'mixed_op_race', 'oob_callback']
+    const expected = [
+      'blind_exec',
+      'browser_sink',
+      'event_plane',
+      'exported_artifact_read',
+      'mixed_op_race',
+      'oob_callback',
+    ]
     assert.deepEqual(selfControlled, expected)
   })
 })
