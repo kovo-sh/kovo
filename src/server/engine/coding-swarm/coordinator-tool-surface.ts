@@ -111,8 +111,10 @@ export const WAIT_FOR_WORKERS_PI_TOOL: Tool = {
     '{wokeOn, reports, workers, openLeadCount, openLeads, idleSurface}. wokeOn lists what woke it since your ' +
     'previous call: worker_exit, board_post (a worker board note), confirmed (a kernel confirmation) or heartbeat ' +
     '(bounded host timer). reports are workers settled since your previous call (each frees its slot), each ' +
-    '{workerId, area, status, turns, elapsedSec, confirmed, summary}; workers are the raw live counters of every ' +
-    'running worker, each {workerId, area, status, turns, elapsedSec}. openLeadCount counts every kovo-board lead note posted so far (the host ' +
+    '{workerId, area, status, turns, wireHops, proves, confirmed, elapsedSec, summary}; workers are the raw live ' +
+    'counters of every running worker, each {workerId, area, status, turns, wireHops, proves, confirmed, elapsedSec} ' +
+    '(wireHops: host-recorded wire exchanges; proves: host-run prove rounds; confirmed: kernel ' +
+    'confirmations so far). openLeadCount counts every kovo-board lead note posted so far (the host ' +
     'never marks a lead covered: judge that from reports and confirmations); openLeads lists only the leads posted ' +
     'since your previous call. idleSurface ' +
     '(slots idle) names the untouched surface: idleWorkerSlots, remainingWallSec, tier0Open, unprovedLive2xxOps, ' +
@@ -157,8 +159,8 @@ export const STOP_WORKER_PI_TOOL: Tool = {
   description:
     'Cancel one running worker (e.g. a stuck or off-track one): its in-flight turn is aborted, it settles, its area ' +
     'lease frees, and its report arrives through wait_for_workers. Other workers and the scan keep running. ' +
-    'Before cancelling, read its raw counters in wait_for_workers (status, turns, elapsedSec): a worker still ' +
-    'taking turns may be mid prove. The host enforces the wall deadline, so never stop a worker just to wrap up. ' +
+    'Before cancelling, read its raw counters in wait_for_workers (status, turns, wireHops, proves, confirmed, ' +
+    'elapsedSec): a worker still taking turns may be mid prove. The host enforces the wall deadline, so never stop a worker just to wrap up. ' +
     'Refused with host facts when the worker is no longer running.',
   parameters: {
     type: 'object',
