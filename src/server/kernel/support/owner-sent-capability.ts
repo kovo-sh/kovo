@@ -15,6 +15,11 @@ import {
   type PrincipalRequestPlanes,
 } from './principal-planes.ts'
 import { isVolatileTransportHeader } from './request-credentials.ts'
+import {
+  decodeUrlencodedPlane,
+  type DecodedPair,
+  type UrlencodedPlusReading,
+} from './decoded-request-plane.ts'
 
 /** A request the seal reads whole (every plane attributed). */
 type SealedPlanes = Extract<PrincipalRequestPlanes, { readonly kind: 'sealed' }>
@@ -77,24 +82,29 @@ function ownerSentValues(r: SealedPlanes): OwnerSentValue[] {
   ]
 }
 /**
- * The raw query (`r.query`) as its `&`-separated pairs: each key (raw and form-decoded) an argument name, each value (raw
- * and form-decoded) an argument value. A segment with no `=` may be a capability itself (`?Xk3p9q`): a value (fail closed).
+ * The raw query (`r.query`) as its `&`-separated pairs, each read raw and through the shared urlencoded codec under both
+ * `+` readings ({@link decodeUrlencodedPlane}): each key an argument name, each value an argument value. A segment with no
+ * `=` may be a capability itself (`?Xk3p9q`): a value (fail closed).
  */
 function queryPairs(query: string): { names: string[]; values: string[] } {
   const names: string[] = []
   const values: string[] = []
-  const spellings = (s: string): string[] => [s, ...new URLSearchParams(`k=${s}`).getAll('k')]
   for (const seg of query.split('&')) {
     if (seg === '') continue
     const eq = seg.indexOf('=')
-    if (eq < 0) values.push(...spellings(seg))
-    else {
-      names.push(...spellings(seg.slice(0, eq)))
-      values.push(...spellings(seg.slice(eq + 1)))
+    const raw: DecodedPair = eq < 0 ? [seg, ''] : [seg.slice(0, eq), seg.slice(eq + 1)]
+    const decoded = PLUS_READINGS.flatMap(plus => {
+      const r = decodeUrlencodedPlane(seg, plus)
+      return r.kind === 'pairs' ? r.pairs : r.segmentPairs
+    })
+    for (const [k, v] of [raw, ...decoded]) {
+      if (eq >= 0) names.push(k)
+      values.push(eq < 0 ? k : v)
     }
   }
   return { names, values }
 }
+const PLUS_READINGS: readonly UrlencodedPlusReading[] = ['form', 'literal']
 /** One owner-sent capability token and whether it was sent as a value or only as a decoded argument name. */
 type OwnerToken = { readonly plane: 'value' | 'name'; readonly token: string }
 function ownerCapabilityTokens(v: OwnerSentValue): OwnerToken[] {
