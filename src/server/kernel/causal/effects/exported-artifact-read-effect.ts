@@ -25,14 +25,19 @@
  *  6. capability-free request planes: the probe (and an `anon_index` listing) sends no body, and its header values carry
  *     no run (beyond its own origin and target) an exchange not sealed after it handed out (any response header or body,
  *     or a credentialed request's credential) unless a refused credential-free control was shown that run without
- *     sending it: no id-like such run, and such runs total `< CAPABILITY_FLOOR_CHARS` characters.
+ *     sending it: no id-like such run, and such runs total `< CAPABILITY_FLOOR_CHARS` characters. A header the caller
+ *     chose (not a host-volatile transport / trace header) carries no id-like non-public run at all, handed out
+ *     verbatim or not: a key reassembled or derived from what the round handed out is still a capability.
  * Every failure is a typed UNSAT in the evaluator's `CausalRejectCode` shape; a discharge carries the canary's bits.
  */
 import { all, evaluateObligationTree, need, quiet } from '../../primitives/obligation-core.ts'
 import type { ObligationUnsat } from '../../primitives/obligation-types.ts'
 import { boundedCanonicalEqual } from '../../support/bounded-json-walk.ts'
 import { requestPathSegments } from '../../support/object-address.ts'
-import { credentialHeaderEntries } from '../../support/request-credentials.ts'
+import {
+  credentialHeaderEntries,
+  isVolatileTransportHeader,
+} from '../../support/request-credentials.ts'
 import {
   foldSealedOutcome,
   outcomeAdmits,
@@ -389,19 +394,33 @@ function spells(text: string, run: string): boolean | null {
   return decodeComponentOrNull(text)?.includes(run) ?? null
 }
 
-/** The runs a credential-free request sends outside its target (`null`: a body, or an unreadable plane, fails closed). */
-function sentRuns(p: FactEvidenceProjection, arm: CustodyArm): string[] | null {
+/** The runs a credential-free request sends outside its target: every header's, and those of headers it chose. */
+interface SentRuns {
+  readonly all: readonly string[]
+  /** Runs of headers that are not host-volatile transport / trace headers (module doc, 6). */
+  readonly chosen: ReadonlySet<string>
+}
+
+/** Module doc, 6: the request's header runs (`null`: a body, or an unreadable plane, fails closed). */
+function sentRuns(p: FactEvidenceProjection, arm: CustodyArm): SentRuns | null {
   const body = p.view.rawBodyText(arm.ref, 'request')
   const bodyless = 'kind' in body ? body.suffix === 'envelope_absent' : p.view.read(body) === ''
-  const values = planeHeaderValues(p, arm, 'request')
-  if (!bodyless || values === null) return null
-  const out: string[] = []
-  for (const v of values) {
-    const decoded = v.includes('%') ? decodeComponentOrNull(v) : v
-    if (decoded === null || v.includes('\\u')) return null
-    out.push(...runsOf(v), ...runsOf(decoded))
+  if (!bodyless) return null
+  const all: string[] = []
+  const chosen = new Set<string>()
+  for (const name of Object.keys(arm.fact.requestHeaders)) {
+    const got = p.view.wireHeaders(arm.ref, 'request', name)
+    if ('kind' in got) return null
+    for (const wire of got) {
+      const v = p.view.read(wire)
+      const decoded = v.includes('%') ? decodeComponentOrNull(v) : v
+      if (decoded === null || v.includes('\\u')) return null
+      const runs = [...runsOf(v), ...runsOf(decoded)]
+      all.push(...runs)
+      if (!isVolatileTransportHeader(name.toLowerCase())) for (const r of runs) chosen.add(r)
+    }
   }
-  return out
+  return { all, chosen }
 }
 
 /** `arm` handed `run` out: a response header or body shows it, or its credential sent it (unobserved: shown). */
@@ -435,9 +454,9 @@ function sendsHandedOutCapability(
   sender: CustodyArm,
   controls: readonly CustodyArm[],
 ): boolean {
-  const runs = sentRuns(p, sender)
+  const sent = sentRuns(p, sender)
   const target = targetTokens(p, sender)
-  if (runs === null || target === null) return true
+  if (sent === null || target === null) return true
   // Its own origin and target are judged by law 5 (and a `Host` / `Referer` repeat adds no capability).
   const own = new Set([sender.fact.origin, sender.fact.pathAndQuery, ...target].flatMap(runsOf))
   const issuers: CustodyArm[] = []
@@ -448,11 +467,12 @@ function sendsHandedOutCapability(
     if (p.view.order(arm.ref, sender.ref) !== 'after') issuers.push(arm)
   }
   let handed = 0
-  for (const run of new Set(runs)) {
-    if (own.has(run) || !issuers.some(a => handedOut(p, a, run))) continue
-    if (publicRun(p, controls, run)) continue
-    if (idLike(run)) return true
-    handed += run.length
+  for (const run of new Set(sent.all)) {
+    if (own.has(run) || publicRun(p, controls, run)) continue
+    const handedVerbatim = issuers.some(a => handedOut(p, a, run))
+    // A chosen header's id-like run is a capability even when no exchange spelled it verbatim (reassembled / derived).
+    if (idLike(run) && (handedVerbatim || sent.chosen.has(run))) return true
+    if (handedVerbatim) handed += run.length
   }
   return handed >= CAPABILITY_FLOOR_CHARS
 }

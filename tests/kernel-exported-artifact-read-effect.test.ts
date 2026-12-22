@@ -478,3 +478,49 @@ describe('KU-4 exported_artifact_read: capability-free request planes (R3-05 P0 
     assert.equal(publicHint.ok, true, reason(publicHint))
   })
 })
+
+describe('KU-4 exported_artifact_read: transformed header capabilities (R3-05 review)', () => {
+  it('a handed-out key reassembled from its minted halves in a header is capability-gated', () => {
+    const r = settleCausalProofRequest(
+      request({
+        trigger: {
+          responseBody: JSON.stringify({
+            url: '/api/records/42/export.csv',
+            keyId: '9f3a1c7e5b2d4f6a',
+            keySecret: '8e0c2b4d6f8a1c3e',
+          }),
+        },
+        probe: { requestHeaders: { 'x-download-key': '9f3a1c7e5b2d4f6a8e0c2b4d6f8a1c3e' } },
+      }),
+    )
+    rejects(r, 'probe_sends_capability')
+  })
+
+  it('an id-like header value no exchange spelled verbatim (a derived signature) is capability-gated', () => {
+    const r = settleCausalProofRequest(
+      request({
+        trigger: {
+          responseBody: JSON.stringify({ url: '/api/records/42/export.csv', secret: 'Zq8xW2pL' }),
+        },
+        probe: { requestHeaders: { 'x-signature': 'b5d1e09a7c3f42e8a6d0c4b2f1e3a597' } },
+      }),
+    )
+    rejects(r, 'probe_sends_capability')
+  })
+
+  it('still confirms a probe carrying only host-volatile trace ids', () => {
+    const r = settleCausalProofRequest(
+      request({
+        probe: {
+          requestHeaders: {
+            'x-kovo-trace-id': '3c9e7a51-0b2d-4f86-9a1e-c4d7b20f6e83',
+            traceparent: '00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01',
+            'user-agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/120.0.0.0',
+            'accept-encoding': 'gzip, deflate, br',
+          },
+        },
+      }),
+    )
+    assert.equal(r.ok, true, reason(r))
+  })
+})
