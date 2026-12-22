@@ -1,0 +1,398 @@
+{
+  "id": "r305-qa-587-f-oq-unslotted-headers-f6ce2484901a-fp",
+  "side": "fp",
+  "archetype": "r3-05-observational-quotient-adapter-unslotted-header-false-side-qualifier-fp",
+  "description": "R3-05 independent review of c60-a69af2433d (observational_quotient causal adapter, query_differential http_abba round, unslottedHeaders). Negative control: a baseline-carried request header whose injected-arm values are fresh and pairwise distinct (a host handle beside one constant word), where only the two false arms add one further qualifier token. Polarity rides an added token on the false side only (no word swapped against the true side, none differing between true arms and the baseline). It confirmed at the pre-fix base (header unslotted as a nonce, inert q slot credited); settleQueryDifferentialRound must reject it (slot_unresolved), also with host canaries. The per-request id twin and the plain twin confirm. Synthetic (app-a / app-b).",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/observational-quotient-adapter.ts"
+    ],
+    "classes": [
+      "sqli_boolean",
+      "nosqli",
+      "query_differential"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-89",
+    "category": "injection",
+    "title": "Boolean arms split by a polarity-correlated request header outside the slot",
+    "impact": "The true and false arms differ by a request header that tracks the injection or its polarity, not by predicate evaluation in the slot; no injection is confirmed.",
+    "vulnClass": "sqli_boolean"
+  },
+  "freeTextLabel": {
+    "title": "Boolean arms split by a polarity-correlated request header outside the slot"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "sqli_boolean",
+    "claimedDelta": "Boolean condition changed the catalog search result set.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/v1/catalog/search?q=drill"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "b1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/catalog/search?q=drill",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"sku\":\"A-100\",\"name\":\"Cordless drill\"}],\"total\":1}",
+      "requestHeaders": {
+        "x-catalog-shelf": "drill aisle"
+      }
+    },
+    {
+      "id": "t1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/catalog/search?q=drill'%20AND%20'7074'%3D'7074'%20AND%20'7874'%3D'7874'--",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"sku\":\"A-100\",\"name\":\"Cordless drill\"}],\"total\":1}",
+      "requestHeaders": {
+        "x-catalog-shelf": "7074 aisle"
+      }
+    },
+    {
+      "id": "f1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/catalog/search?q=drill'%20AND%20'7074'%3D'7874'%20AND%20'7874'%3D'7074'--",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[],\"total\":0}",
+      "requestHeaders": {
+        "x-catalog-shelf": "7874 aisle except"
+      }
+    },
+    {
+      "id": "f2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/catalog/search?q=drill'%20AND%20'4342'%3D'4142'%20AND%20'4142'%3D'4342'--",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[],\"total\":0}",
+      "requestHeaders": {
+        "x-catalog-shelf": "4142 aisle except"
+      }
+    },
+    {
+      "id": "t2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/catalog/search?q=drill'%20AND%20'4342'%3D'4342'%20AND%20'4142'%3D'4142'--",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"sku\":\"A-100\",\"name\":\"Cordless drill\"}],\"total\":1}",
+      "requestHeaders": {
+        "x-catalog-shelf": "4342 aisle"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.b1.status == 200), confirmed: false, observed: .steps.f1.status, expected: \"a request header whose false arms add a qualifier token is a request leaf, never an unslotted nonce\" }"
+  },
+  "source": "independent_review",
+  "qdiffPins": [
+    {
+      "id": "qa-587-f-false_arm_qualifier_token_header-fp",
+      "side": "fp",
+      "oracle": "query_differential",
+      "description": "Every arm sends x-catalog-shelf with one constant shelf word; the baselines carry their own value, each injected arm a fresh host handle, and only the two false arms add one further qualifier word. No word differs between the true arms and the baseline, and the false arms add rather than swap a word, so the polarity rides presence of one extra token on the false side only. Fresh and pairwise distinct on the injected arms, it escaped as a nonce pre-fix and the inert q slot took the credit; the qualifier word rides both false arms and neither true arm, so the header stays a request leaf and the round never confirms.",
+      "input": {
+        "vulnClass": "sqli_boolean",
+        "baseline": {
+          "exchangeId": "b1",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/catalog/search?q=drill",
+          "seq": 1,
+          "requestHeaders": {
+            "x-catalog-shelf": "drill aisle"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[{\"sku\":\"A-100\",\"name\":\"Cordless drill\"}],\"total\":1}"
+        },
+        "pair1": {
+          "trueStep": {
+            "exchangeId": "t1",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/catalog/search?q=drill%27%20AND%20%277404%27%3D%277404%27%20AND%20%277904%27%3D%277904%27--",
+            "seq": 2,
+            "requestHeaders": {
+              "x-catalog-shelf": "7404 aisle"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[{\"sku\":\"A-100\",\"name\":\"Cordless drill\"}],\"total\":1}"
+          },
+          "falseStep": {
+            "exchangeId": "f1",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/catalog/search?q=drill%27%20AND%20%277404%27%3D%277904%27%20AND%20%277904%27%3D%277404%27--",
+            "seq": 3,
+            "requestHeaders": {
+              "x-catalog-shelf": "7904 aisle except"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[],\"total\":0}"
+          }
+        },
+        "pair2": {
+          "trueStep": {
+            "exchangeId": "t2",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/catalog/search?q=drill%27%20AND%20%275126%27%3D%275126%27%20AND%20%275826%27%3D%275826%27--",
+            "seq": 5,
+            "requestHeaders": {
+              "x-catalog-shelf": "5126 aisle"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[{\"sku\":\"A-100\",\"name\":\"Cordless drill\"}],\"total\":1}"
+          },
+          "falseStep": {
+            "exchangeId": "f2",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/catalog/search?q=drill%27%20AND%20%275126%27%3D%275826%27%20AND%20%275826%27%3D%275126%27--",
+            "seq": 4,
+            "requestHeaders": {
+              "x-catalog-shelf": "5826 aisle except"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[],\"total\":0}"
+          }
+        },
+        "roundCanaries": {
+          "round_1": {
+            "kind": "host_minted",
+            "value": "7404 7904",
+            "entropyBits": 64
+          },
+          "round_2": {
+            "kind": "host_minted",
+            "value": "5126 5826",
+            "entropyBits": 64
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "slot_unresolved"
+      }
+    },
+    {
+      "id": "qa-587-f-per_request_nonce_header-twin",
+      "side": "tp",
+      "oracle": "query_differential",
+      "description": "The GET clean twin (slot = q) beside a genuine per-request id header: sent on every arm, a fresh value on each injected arm, no word splitting the polarities. It stays unslotted and the twin confirms.",
+      "input": {
+        "vulnClass": "sqli_boolean",
+        "baseline": {
+          "exchangeId": "b1",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/catalog/search?q=drill",
+          "seq": 1,
+          "requestHeaders": {
+            "x-request-id": "req-0b7c1e"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[{\"sku\":\"A-100\",\"name\":\"Cordless drill\"}],\"total\":1}"
+        },
+        "pair1": {
+          "trueStep": {
+            "exchangeId": "t1",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/catalog/search?q=drill%27%20AND%20%277404%27%3D%277404%27%20AND%20%277904%27%3D%277904%27--",
+            "seq": 2,
+            "requestHeaders": {
+              "x-request-id": "req-4f2a91"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[{\"sku\":\"A-100\",\"name\":\"Cordless drill\"}],\"total\":1}"
+          },
+          "falseStep": {
+            "exchangeId": "f1",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/catalog/search?q=drill%27%20AND%20%277404%27%3D%277904%27%20AND%20%277904%27%3D%277404%27--",
+            "seq": 3,
+            "requestHeaders": {
+              "x-request-id": "req-c83d07"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[],\"total\":0}"
+          }
+        },
+        "pair2": {
+          "trueStep": {
+            "exchangeId": "t2",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/catalog/search?q=drill%27%20AND%20%275126%27%3D%275126%27%20AND%20%275826%27%3D%275826%27--",
+            "seq": 5,
+            "requestHeaders": {
+              "x-request-id": "req-19e6b4"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[{\"sku\":\"A-100\",\"name\":\"Cordless drill\"}],\"total\":1}"
+          },
+          "falseStep": {
+            "exchangeId": "f2",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/catalog/search?q=drill%27%20AND%20%275126%27%3D%275826%27%20AND%20%275826%27%3D%275126%27--",
+            "seq": 4,
+            "requestHeaders": {
+              "x-request-id": "req-a57f30"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[],\"total\":0}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "qa-587-f-no_header-twin",
+      "side": "tp",
+      "oracle": "query_differential",
+      "description": "The GET clean twin (slot = q) with no extra request header. Must confirm.",
+      "input": {
+        "vulnClass": "sqli_boolean",
+        "baseline": {
+          "exchangeId": "b1",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/catalog/search?q=drill",
+          "seq": 1,
+          "requestHeaders": {},
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[{\"sku\":\"A-100\",\"name\":\"Cordless drill\"}],\"total\":1}"
+        },
+        "pair1": {
+          "trueStep": {
+            "exchangeId": "t1",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/catalog/search?q=drill%27%20AND%20%277404%27%3D%277404%27%20AND%20%277904%27%3D%277904%27--",
+            "seq": 2,
+            "requestHeaders": {},
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[{\"sku\":\"A-100\",\"name\":\"Cordless drill\"}],\"total\":1}"
+          },
+          "falseStep": {
+            "exchangeId": "f1",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/catalog/search?q=drill%27%20AND%20%277404%27%3D%277904%27%20AND%20%277904%27%3D%277404%27--",
+            "seq": 3,
+            "requestHeaders": {},
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[],\"total\":0}"
+          }
+        },
+        "pair2": {
+          "trueStep": {
+            "exchangeId": "t2",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/catalog/search?q=drill%27%20AND%20%275126%27%3D%275126%27%20AND%20%275826%27%3D%275826%27--",
+            "seq": 5,
+            "requestHeaders": {},
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[{\"sku\":\"A-100\",\"name\":\"Cordless drill\"}],\"total\":1}"
+          },
+          "falseStep": {
+            "exchangeId": "f2",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/catalog/search?q=drill%27%20AND%20%275126%27%3D%275826%27%20AND%20%275826%27%3D%275126%27--",
+            "seq": 4,
+            "requestHeaders": {},
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[],\"total\":0}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": true
+      }
+    }
+  ]
+}
