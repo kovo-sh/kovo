@@ -48,14 +48,6 @@ interface BrowserExecInput {
   readonly [k: string]: unknown
 }
 
-/**
- * Known causal recall gaps (fail closed, never an FP): the causal same-page bind folds a route's numeric / hex ids but
- * not a per-upload `<uuid>.<ext>` filename, so the legacy-confirmed uploaded-object twin rejects. Pinned with its exact
- * causal reason so a kernel operation-fold fix flips it back to a confirm deliberately.
- */
-const CAUSAL_RECALL_GAPS: ReadonlyMap<string, string> = new Map([
-  ['peel4-uploaded-object-route-twin', 'clean_twin_not_same_page'],
-])
 const ORIGIN = 'http://127.0.0.1:9'
 const BINDING = '__kovoAttestExecution'
 
@@ -97,9 +89,8 @@ describe('browser_exec executing context + writer privilege pins (@kernel)', () 
       it(`${p.side.toUpperCase()} ${p.id}`, () => {
         assert.equal(p.expected.confirmed, p.side === 'tp', p.id)
         const v = evaluateBrowserExec(p.input)
-        const gap = CAUSAL_RECALL_GAPS.get(p.id)
-        if (gap !== undefined) assert.deepEqual(v, { confirmed: false, reasonCode: gap })
-        else assert.equal(v.confirmed, p.expected.confirmed, `${p.id}: ${v.reasonCode}`)
+        // kfix-mk-browser-prg-page: the uploaded-object twin (`<uuidA>.svg` vs `<uuidB>.svg`) is one `pageRoute`.
+        assert.equal(v.confirmed, p.expected.confirmed, `${p.id}: ${v.reasonCode}`)
       })
     }
   }

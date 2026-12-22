@@ -428,16 +428,14 @@ describe('render sweep -> browser_exec settlement (armed browserExecNonce, untou
     assert.equal(state.browserAttestations.length, 0, 'the sweep never writes the manual slots')
   })
 
-  it('binds a PRG (303) planting write the sweep bound; the causal kernel fails it closed as unserved (recall gap)', async () => {
+  it('binds a PRG (303) planting write the sweep bound; the causal kernel credits it and confirms', async () => {
     escaping = false
     const { state, sweep } = await sweptRound(payload, '/comments-form')
     assert.equal(state.exchanges.at(-1)?.status, 303)
     const out = await settle(state, sweep)
-    // The host judge binds the PRG write (it reaches the kernel, never a host write-missing reject), but a sealed 303
-    // folds to `redirect`, never a served write: a known fail-closed recall gap (never an FP), pinned so a kernel PRG
-    // acceptance fix flips it back to a confirm deliberately.
-    assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'stored_write_unserved')
+    // The host judge binds the PRG write and the kernel commits a decoded non-read POST -> 303 same-origin redirect
+    // as a stored write (twin < write < probe and writer-not-viewer stay strict; see the validation-flash twin below).
+    assert.equal(out.confirmed, true, out.hint ?? out.reasonCode)
   })
 
   it('never binds a PRG write to its own writer render (validation-flash twin, 0 FP)', async () => {

@@ -260,17 +260,14 @@ describe('B3 stored clean-twin request-fingerprint parity', () => {
   const U1 = '3f2b8c1e-9a4d-4e7b-8c21-5d6e7f8a9b01'
   const U2 = '7a1c2d3e-4f5a-4b6c-9d7e-8f9a0b1c2d03'
 
-  it('host-folds per-upload <uuid>.ext filenames (/temp/:id.svg); the causal same-page bind fails closed (recall gap)', () => {
+  it('host-folds per-upload <uuid>.ext filenames (/temp/:id.svg); the causal same-page bind confirms (pageRoute parity)', () => {
     const out = settleSync(
       storedRound({ twinPath: `/temp/${U1}.svg`, probePath: `/temp/${U2}.svg` }).state,
       'xss_stored',
     )
-    // The host twin-parity gate folds both uploads to one route template, but the causal kernel's sealed `operation`
-    // axis does not fold a `<uuid>.ext` segment: a known fail-closed recall gap (never an FP), pinned so a kernel
-    // operation-fold fix flips it back to a confirm deliberately.
-    assert.notEqual(out.reasonCode, 'browser_exec_twin_parity_drift')
-    assert.equal(out.confirmed, false)
-    assert.equal(out.failedStage, 'causal_boundary_uncontrolled')
+    // kfix-mk-browser-prg-page: the host twin-parity gate and the causal kernel's `pageOfHttpUrl` same-page bind fold
+    // both uploads to one `/temp/:id.svg` page; extension, directory and literal-name drift still fail closed below.
+    assert.equal(out.confirmed, true, out.hint ?? out.reasonCode)
   })
 
   for (const [label, twinPath] of [
