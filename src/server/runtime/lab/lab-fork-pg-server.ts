@@ -41,7 +41,11 @@ import {
   createLabVolumeClone,
   labVolumeCloneLabels,
 } from './lab-fork-volume-clone.ts'
-import { labOwnerLabelArgs } from './lab-proxy-container-args.ts'
+import {
+  createLabNetworkOnSubnetSlot,
+  labOwnerLabelArgs,
+  releaseLabNetworkSubnet,
+} from './lab-proxy-container-args.ts'
 import {
   LAB_LABELS,
   assertSafeLabImageReference,
@@ -437,13 +441,17 @@ export async function startForkPgIsolation(
 ): Promise<ForkPgIsolation> {
   const { runId, signal } = input
   const network = `kovo-lab-forknet-${hex()}`
-  const netArgs = ['network', 'create', '--driver', 'bridge', '--internal']
-  const netLabels = [`${LAB_LABELS.lab}=1`, `${LAB_LABELS.run}=${runId}`, `${LAB_LABELS.role}=fork`]
+  // The one lab-bridge path: an allocator-pinned `10.220.0.0/18` block, `inhibit_ipv4` (no host gateway address).
+  // The bridge holds the fork app and one clone per server (the relay rides the allocator's infra headroom).
   const owner = labOwnerLabelArgs(io.supervisor.ownerExtraLabels())
-  await io.docker(
-    [...netArgs, ...netLabels.flatMap(l => ['--label', l]), ...owner, network],
+  await createLabNetworkOnSubnetSlot({
+    docker: io.docker,
+    runId,
+    networkName: network,
+    serviceCount: 1 + input.servers.length,
+    extraLabelArgs: ['--label', `${LAB_LABELS.role}=fork`, ...owner],
     signal,
-  )
+  })
   ledger.created.push({ kind: 'network', name: network })
   const clones: { live: PgLiveConnection; container: string }[] = []
   for (const { spec, volume: s0 } of input.servers) {
@@ -594,6 +602,7 @@ export async function stopForkPgIsolation(io: PgForkIo, ledger: ForkPgLedger): P
           break
         case 'network':
           await io.docker(['network', 'rm', resource.name], signal)
+          releaseLabNetworkSubnet(resource.name)
           break
         default:
           assertNever(resource)
