@@ -81,7 +81,7 @@ import { spawn as nodeSpawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { accessSync, closeSync, constants as fsConstants, existsSync, mkdirSync, openSync, readFileSync, renameSync, statSync, writeFileSync, writeSync } from 'node:fs'
 import { tmpdir, totalmem } from 'node:os'
-import { basename, dirname, join, resolve } from 'node:path'
+import { basename, delimiter, dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { resolveKovoStateDir } from './lib/kovo-state-dir.mts'
 import { buildScopeArgs, createMemCap, DEFAULT_WORKER_MEM_MAX, memCapToken, MEM_TIERS, OOM_EXIT_CODE, parseMemSize, resolveMemCapConfig, WORKERS_SLICE } from './lib/worker-memcap.mjs'
@@ -138,6 +138,7 @@ import { AUTH_MISSING, AUTH_MISSING_EXIT_CODE, claudeAuthWarning, isClaudeAuthMi
 import { createFrameInspector as inspectorFor, createStreamParser as parserFor, isExpectedModel, SUBAGENT_MODEL_RE } from './lib/dispatch-frame-inspector.mts'
 import { installHangupAsTerm } from './lib/dispatch-teardown.mts'
 import { resolveGateBaseEnv } from './lib/dispatch-gate-base.mts'
+import { NODE_RUNTIME_MISMATCH, NODE_RUNTIME_MISMATCH_EXIT, resolveWorkerNodeBin } from './lib/node-runtime-pin.mts'
 export { isExpectedModel, SUBAGENT_MODEL_RE }
 export { createSubagentInvocationCounter }
 export { classifyDispatchOutcome, isTransientViolation }
@@ -452,11 +453,17 @@ export function resolvePrompt(opts, readFile = (p) => readFileSync(p, 'utf8')) {
  * Env forced into every worker child (claude + opencode). The coordinator's own
  * `KOVO_FAST_TEST_JOBS` (sized for the merge gate) is deliberately NOT inherited;
  * `KOVO_DISPATCH_FAST_TEST_JOBS` (positive integer) overrides the worker cap.
+ * PATH starts with the `mise.toml`-pinned Node bin dir (`resolveWorkerNodeBin`), so a worker's ad-hoc
+ * `node --test` runs the gate's runtime; a host without it throws NODE_RUNTIME_MISMATCH (runDispatchOnce
+ * refuses the worker before any build), never a silent system-node fallback.
  */
-export function resolveWorkerEnv(baseEnv = process.env) {
+export function resolveWorkerEnv(baseEnv = process.env, runtime = process) {
   const raw = baseEnv?.KOVO_DISPATCH_FAST_TEST_JOBS
   const jobs = typeof raw === 'string' && /^[1-9]\d{0,2}$/.test(raw.trim()) ? raw.trim() : WORKER_FAST_TEST_JOBS
-  return { KOVO_FAST_TEST_JOBS: jobs }
+  const node = resolveWorkerNodeBin(baseEnv, runtime)
+  if (node.kind === 'missing') throw Object.assign(new Error(node.line), { code: NODE_RUNTIME_MISMATCH })
+  const PATH = baseEnv?.PATH ? `${node.binDir}${delimiter}${baseEnv.PATH}` : node.binDir
+  return { KOVO_FAST_TEST_JOBS: jobs, PATH }
 }
 
 /** Explicit Claude reasoning effort per mode (`--effort` overrides); never inherit a host default. */
@@ -1124,7 +1131,8 @@ function runClaude({ worktree, prompt, opts, env, claudeBin, spawnImpl, stderr, 
 /**
  * Run a dispatch. Returns `{ exitCode, action, reason?, handoffPath? }`.
  * deps: { claudeBin, opencodeBin, spawnImpl, stdout, stderr, env, killGraceMs, signal, onWorkerStart,
- *         memCapRun, platform, memCapReadFile, cgroupRoot } (memCap* = scripts/lib/worker-memcap.mjs seams)
+ *         memCapRun, platform, memCapReadFile, cgroupRoot, nodeRuntime } (memCap* = scripts/lib/worker-memcap.mjs seams;
+ *         nodeRuntime = `{ version, execPath }` checked against the mise.toml Node pin, default this process)
  * A memory-cap kill returns `{ exitCode: 137, action: 'oom', oom: true, oomUnit, memPeak }` (no handoff).
  * Returns also `{ logPath, summary }` for real (non-dry-run) dispatches; `summary` is what was
  * printed to stdout (quiet mode: the ONLY stdout output).
@@ -1203,6 +1211,12 @@ async function runDispatchOnce(options, deps) {
     throw err
   }
 
+  // Fail closed before any worker build: a host without the pinned Node never runs a worker on the system node.
+  const nodeBin = resolveWorkerNodeBin(env, deps.nodeRuntime ?? process)
+  if (nodeBin.kind === 'missing') {
+    writeLine(stderr, `[dispatch-worker] ${nodeBin.line}`)
+    return { exitCode: NODE_RUNTIME_MISMATCH_EXIT, action: NODE_RUNTIME_MISMATCH, reason: nodeBin.line }
+  }
   const velocity = prepareWorkerPrompt(prompt, opts, { worktree, baseEnv: env })
   // Neutral defensive-QA context (implement/research, Kovo checkouts, same opt-out as the velocity preamble).
   const bannerOn = opts.preamble !== false && isKovoWorktree(worktree)
