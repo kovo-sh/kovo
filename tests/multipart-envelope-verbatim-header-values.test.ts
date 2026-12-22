@@ -23,7 +23,7 @@ const pinned = (): PinnedCorpusCase => JSON.parse(readFileSync(PIN, 'utf8')) as 
 const B = 'kovoVerbatimBoundary'
 
 describe('P0 be7201957292: multipart part headerValues are verbatim wire segments @kernel', () => {
-  it('keeps disposition parameter key case, quotes and escapes; drops only the field `name`', () => {
+  it('keeps each disposition parameter verbatim (key case, quotes, escapes) plus its decoded value; drops only the field `name`', () => {
     const body =
       `--${B}\r\nContent-Disposition: form-data; NAME="f"; FileName="a\\"Bq9"; capKey7Qx=1\r\n` +
       `Content-Type: text/plain; Charset=UTF-8\r\n\r\nx\r\n--${B}--\r\n`
@@ -35,7 +35,9 @@ describe('P0 be7201957292: multipart part headerValues are verbatim wire segment
     assert.deepEqual(part?.headerValues, [
       'form-data',
       'FileName="a\\"Bq9"',
+      'a"Bq9',
       'capKey7Qx=1',
+      '1',
       'Content-Type: text/plain; Charset=UTF-8',
     ])
   })

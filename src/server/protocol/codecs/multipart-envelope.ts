@@ -15,8 +15,9 @@ export interface MultipartPart {
   readonly partContentType?: string
   /**
    * Every part header value the sender chose except the `Content-Disposition` field `name` (a field name is schema, like a
-   * JSON object key), all verbatim wire text (never case-folded or unescaped): each other header line, the disposition
-   * type, and each other disposition parameter segment (`filename`, RFC 5987 `filename*`, any extension parameter).
+   * JSON object key): each other header line verbatim, the disposition type, and each other disposition parameter
+   * (`filename`, RFC 5987 `filename*`, any extension parameter) as BOTH its verbatim wire segment (key case, quotes and
+   * escapes kept) and its decoded value (quoted-pairs unescaped, as a server parser stores it).
    */
   readonly headerValues: readonly string[]
 }
@@ -135,9 +136,10 @@ function decodePart(chunk: string, eol: string): MultipartPart | null {
     // A repeated disposition (parsers disagree on first- vs last-wins) or an unparseable one makes the part ambiguous.
     if (cd !== undefined || (cd = headerParams(v)) === null) return null
     headerValues.push(v.split(';', 1)[0] ?? '')
-    // Verbatim segments (QA-7D42-B P0 be7201957292): a parameter rebuilt from its lower-cased key / unescaped value would
-    // case-fold an owner-chosen token the prober then presents exactly as sent.
-    for (const [k, p] of cd) if (k !== 'name') headerValues.push(p.raw)
+    // Verbatim segment (QA-7D42-B P0 be7201957292): a parameter rebuilt from its lower-cased key would case-fold an
+    // owner-chosen token the prober presents exactly as sent. Decoded value too: a quoted-pair escape splits the verbatim
+    // segment, yet the server stores (and the prober presents) the unescaped value. Both planes only widen the veto.
+    for (const [k, p] of cd) if (k !== 'name') headerValues.push(p.raw, p.value)
   }
   // RFC 5987 `name*` is decoded by some server parsers and ignored by others: the field name is ambiguous.
   if (cd && [...cd.keys()].some(k => k.startsWith('name*'))) return null
