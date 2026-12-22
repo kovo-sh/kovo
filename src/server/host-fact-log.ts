@@ -60,6 +60,10 @@ import {
   type SetCookieIssue,
 } from './core/http/html-wire-codec.ts'
 import { BROKER_CUT_MARK_HEADER } from './core/http/stream-horizon.ts'
+import {
+  decodeRawWireJson,
+  frameResponseWireBody,
+} from './kernel/evidence-view/wire-completeness.ts'
 
 type HostTranscriptEntry = SignedEntry<ReceiptTranscriptEntry, HostCryptoAttestation>
 
@@ -914,6 +918,31 @@ function isBoundSameSiteCandidate(
   return Boolean(to && to !== 'null' && co === to && ((tS && tS === cS) || (tA && tA === cA)))
 }
 
+/**
+ * QA-05ED S6a: `ImpactStep.json` is the sealed reading of the response, never a last-wins `JSON.parse` fold: only a
+ * complete (RFC 9110-framed, uncut), uniquely-keyed wire body yields a value. A repeated key, a cut / declared-length
+ * mismatch or an unread status leaves `json` absent so kernel readers decode `body` and fail closed on the ambiguity.
+ */
+function sealedResponseJson(fact: HostExchangeFact): unknown {
+  const text = fact.rawResponseBody
+  if (text === null || fact.status === null || !text.trim()) return undefined
+  const decoded = decodeRawWireJson(
+    frameResponseWireBody(
+      text,
+      undefined,
+      {
+        method: fact.method.toUpperCase(),
+        status: fact.status,
+        target: fact.pathAndQuery,
+        requestHeaders: Object.entries(fact.requestHeaders),
+        responseHeaders: Object.entries(fact.responseHeaders),
+      },
+      false,
+    ),
+  )
+  return decoded.ok ? decoded.value : undefined
+}
+
 function safeJsonParse(raw: string | null | undefined): unknown {
   if (typeof raw !== 'string' || !raw.trim()) return undefined
   try {
@@ -1589,7 +1618,7 @@ export class HostFactLog {
   ): ImpactStep | undefined {
     const fact = this.getExchange(exchangeId)
     if (!fact) return undefined
-    const json = safeJsonParse(fact.rawResponseBody)
+    const json = sealedResponseJson(fact)
     const requestJson =
       fact.rawRequestBody !== null
         ? (safeJsonParse(fact.rawRequestBody) ?? fact.rawRequestBody)

@@ -1,4 +1,5 @@
 import { DEFAULT_ORACLE_SPEC_REGISTRY } from '../../oracle-spec.ts'
+import { BROKER_CUT_MARK_HEADER } from '../../core/http/stream-horizon.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import { decodeRawWireJson } from '../evidence-view/wire-completeness.ts'
 import { isSubstantiveMetaKey, jsonSubstantiveness } from '../fact-graph/predicates.ts'
@@ -126,11 +127,14 @@ const SUBSTANTIVE_JSON: SubstantiveJsonVocabulary = Object.freeze({
   maxNodes: KERNEL_JSON_WALK_MAX_NODES,
 })
 
-/** Decode raw wire JSON from `step.body` when `step.json` is absent. */
+/** Decode raw wire JSON from `step.body`; the broker's cut mark on the response plane reads as a cut envelope. */
 function decodeStepBodyJson(step: ImpactStep) {
   if (typeof step.body !== 'string') return null
   const trimmed = step.body.trim()
   if (trimmed.length === 0) return null
+  const cut = Object.keys(step.responseHeaders ?? {}).some(
+    name => name.trim().toLowerCase() === BROKER_CUT_MARK_HEADER,
+  )
   return {
     trimmed,
     decoded: decodeRawWireJson({
@@ -138,9 +142,19 @@ function decodeStepBodyJson(step: ImpactStep) {
       text: trimmed,
       wireBytes: new TextEncoder().encode(trimmed).length,
       declaredBytes: null,
-      captureTruncated: false,
+      captureTruncated: cut,
     }),
   }
+}
+
+/** QA-05ED S6a: a body repeating a key (two readings) or cut by the broker has no single reading, whatever `json` says. */
+function stepBodyAmbiguous(step: ImpactStep): boolean {
+  const raw = decodeStepBodyJson(step)
+  return (
+    raw !== null &&
+    !raw.decoded.ok &&
+    (raw.decoded.reason === 'json_duplicate_key' || raw.decoded.reason === 'envelope_truncated')
+  )
 }
 
 /** Ensure self-read and publicness checks inspect wire JSON even when only `step.body` was populated. */
@@ -150,14 +164,22 @@ function stepWithDecodedJson(step: ImpactStep): ImpactStep {
   return raw?.decoded.ok ? { ...step, json: raw.decoded.value } : step
 }
 
-/** Self-read readings: `step.json` (else the decoded body) plus BOTH readings of a raw body repeating a key. */
+/** Self-read readings: `step.json` (else the decoded body) plus EVERY reading of a raw body repeating a key or cut. */
 function selfReadJsonReadings(step: ImpactStep): readonly unknown[] {
   const given = step.json !== undefined ? [step.json] : []
   const raw = decodeStepBodyJson(step)
   if (!raw) return given
   if (raw.decoded.ok) return step.json !== undefined ? given : [raw.decoded.value]
-  const wj = raw.decoded.reason === 'json_duplicate_key' ? parseWireJsonText(raw.trimmed) : null
-  return wj?.kind === 'duplicate_key' ? [...given, wj.firstWins, wj.lastWins] : given
+  const wj = parseWireJsonText(raw.trimmed)
+  if (wj.kind === 'duplicate_key') return [...given, wj.firstWins, wj.lastWins]
+  return wj.kind === 'unique' && step.json === undefined ? [wj.value] : given
+}
+
+/** One copy per reading of a `json`-less step whose body has no single reading (veto inputs see every reading). */
+function ambiguousReadingSteps(step: ImpactStep): readonly ImpactStep[] {
+  if (step.json !== undefined || !stepBodyAmbiguous(step)) return [step]
+  const readings = selfReadJsonReadings(step)
+  return readings.length > 0 ? readings.map(json => ({ ...step, json })) : [step]
 }
 
 /** Self-read veto over every reading (replacing `step` in `steps` so reference exclusion holds); ANY own reading vetoes. */
@@ -180,16 +202,12 @@ function stepServesSubstantiveData(
 ): boolean {
   if (!stepServesRecord(step)) return false
   if (polarity === 'probe' && foldedReadback(step)) return false
+  // A cut or repeated-key (two readings) body dominates any `json` fold: it may serve data (control), proves none (probe).
+  if (stepBodyAmbiguous(step)) return polarity === 'control'
   if (step.json !== undefined) return jsonValueSubstantive(step.json, SUBSTANTIVE_JSON, polarity)
   const raw = decodeStepBodyJson(step)
   if (!raw) return false
   if (raw.decoded.ok) return jsonValueSubstantive(raw.decoded.value, SUBSTANTIVE_JSON, polarity)
-  // A cut or repeated-key (two readings) control body may serve data: fail closed for the control side.
-  if (
-    polarity === 'control' &&
-    (raw.decoded.reason === 'envelope_truncated' || raw.decoded.reason === 'json_duplicate_key')
-  )
-    return true
   return (
     raw.decoded.reason === 'json_malformed' && jsonSubstantiveness(raw.trimmed) === 'substantive'
   )
@@ -241,12 +259,12 @@ function anonymousServedSameTarget(allSteps: readonly ImpactStep[], probe: Impac
   )
   if (anonSteps.length === 0) return false
   if (anonSteps.some(step => sameImpactTarget(step, probe))) return true
-  const withJson = anonSteps.map(step => {
-    if (step.json !== undefined && step.json !== null) return step
+  const withJson = anonSteps.flatMap(step => {
+    if (step.json !== undefined && step.json !== null) return [step]
     const decoded = stepWithDecodedJson(step)
-    return decoded.json !== undefined && decoded.json !== null
-      ? decoded
-      : { ...step, json: step.body ?? '' }
+    if (decoded.json !== undefined && decoded.json !== null) return [decoded]
+    const read = ambiguousReadingSteps(step).filter(s => s.json !== undefined && s.json !== null)
+    return read.length > 0 ? read : [{ ...step, json: step.body ?? '' }]
   })
   const anonOnly = anonSteps.includes(probe) ? withJson : [probe, ...withJson]
   return assessPublicness({ steps: anonOnly, probe }).public
@@ -374,14 +392,20 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
     actorsAreCrossTenant(control.actor, probe.actor) &&
     !(mutatingProbe && responseScopedToOwnTenant({ ...control, actor: probe.actor }, steps))
   const crossTenantControlRead = controls.some(isCrossTenantVictimRead)
+  const sameTenantControlServed = (control: ImpactStep): boolean =>
+    stepReadsState(control) &&
+    isSuccess(control.status) &&
+    relatedRoute(control, probe) &&
+    actorsShareTenant(control.actor, probe.actor)
   const sameTenantControlRead = controls.some(
-    control =>
-      stepReadsState(control) &&
-      isSuccess(control.status) &&
-      control.json !== undefined &&
-      relatedRoute(control, probe) &&
-      actorsShareTenant(control.actor, probe.actor),
+    c => sameTenantControlServed(c) && c.json !== undefined,
   )
+  // QA-05ED S6a: a same-tenant control whose body has no single reading may or may not be that read: both filters hold.
+  const sameTenantControlUnread = controls.some(
+    c => sameTenantControlServed(c) && c.json === undefined && stepBodyAmbiguous(c),
+  )
+  // Publicness is a veto: a `json`-less step whose body repeats a key or was cut is read under every reading.
+  const publicnessSteps = steps.flatMap(s => (s === probe ? [s] : ambiguousReadingSteps(s)))
   // A claim-declared `resourceTenant` is model-supplied; it only counts when a signed control arm
   // corroborates the boundary (a denial on the same route, or a read served to the other tenant).
   const crossTenant =
@@ -645,7 +669,11 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
     }
     // Evidence-based publicness: a non-owner/anon caller served the owner's *same* payload reads a public
     // (catalog) object; a real crossing differs or binds owner-scoped data.
-    const publicness = assessPublicness({ steps, probe, canaryMarkers: hostCanaries })
+    const publicness = assessPublicness({
+      steps: publicnessSteps,
+      probe,
+      canaryMarkers: hostCanaries,
+    })
     if (publicness.public && !roleDifferential) {
       return no(`Cross-tenant claim dismissed (publicness): ${publicness.reason}.`)
     }
@@ -811,7 +839,11 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
   // Impact first: a read with no disclosure has nothing for the publicness veto (owner-mirrored = public) to veto.
   if (!disclosure.satisfied)
     return no(`Read-only proof lacks impact evidence: ${disclosure.reason}`)
-  const publicness = assessPublicness({ steps, probe, canaryMarkers: hostCanaries })
+  const publicness = assessPublicness({
+    steps: publicnessSteps,
+    probe,
+    canaryMarkers: hostCanaries,
+  })
   if (publicness.public && !roleDifferential)
     return no(`Read claim dismissed (publicness): ${publicness.reason}.`)
   if (disclosure.satisfied && !roleDifferential && !crossTenant && !boundaryControlDenied) {
@@ -822,10 +854,12 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
     // metadata (single-tenant user-vs-user apps), retain the broader private-data check.
     const sameTenantOrgRead =
       sameTenantControlRead || responseScopedToOwnTenant(probe, steps, resourceTenant)
-    const fieldFilter = sameTenantOrgRead ? SAME_TENANT_SECRET_FIELD_RE : PRIVATE_DATA_RE
-    const privateFields = disclosure.fields.filter(path =>
-      fieldFilter.test(path.split('.').pop() ?? ''),
-    )
+    const privateFields = disclosure.fields.filter(path => {
+      const leaf = path.split('.').pop() ?? ''
+      const secret = SAME_TENANT_SECRET_FIELD_RE.test(leaf),
+        priv = PRIVATE_DATA_RE.test(leaf)
+      return sameTenantOrgRead ? secret : sameTenantControlUnread ? secret && priv : priv
+    })
     if (privateFields.length === 0) {
       return no(
         sameTenantOrgRead
