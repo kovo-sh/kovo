@@ -41,7 +41,9 @@ function hasAttributedId(frame: Record<string, unknown>): boolean {
 
 /** An HTTP JSON-RPC body is exactly one reply: a batch array (its members) or one item. */
 export function httpRpcReplyItems(json: unknown): RpcReplyItems {
-  return Array.isArray(json) ? { items: json, idShaped: true } : { items: [json], idShaped: isRecord(json) && hasAttributedId(json) }
+  return Array.isArray(json)
+    ? { items: json, idShaped: true }
+    : { items: [json], idShaped: isRecord(json) && hasAttributedId(json) }
 }
 
 /**
