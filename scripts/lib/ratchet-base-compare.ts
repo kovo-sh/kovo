@@ -14,7 +14,7 @@
  */
 import { existsSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
-import { blobAt, gitVerdict, trainGit } from './merge-infra-git.mts'
+import { blobAt, trainGit } from './merge-infra-git.mts'
 import { MergeInfraFault } from './merge-train-thrown-fail.mts'
 import { evaluateAliasedCountBaseline, EMPTY_MOVE_LEDGER } from './path-aliases.ts'
 import type { PathMoveLedger } from './path-aliases.ts'
@@ -39,9 +39,12 @@ const errText = (err: unknown) => (err instanceof Error ? err.message : String(e
 
 /**
  * Read and parse `<baseRef>:<baselineRel>` (`absent` when the base predates the baseline; `error` fails closed). Git
- * runs through merge-infra-git, so only git's own answers are verdicts: `not-a-checkout` = `--is-inside-work-tree`
- * exited 0 without `true`, or exited non-zero where no `.git` exists at all; `absent` = an `ls-tree` listing that exited
- * 0 without the blob (`blobAt`). Any other git end (missing object, killed child, stale lock) is `error`, never a skip.
+ * runs through merge-infra-git, so only git's own answers are verdicts. One `rev-parse --is-inside-work-tree --verify
+ * --quiet <baseRef>^{commit}` answers both probes: git prints the work-tree line before resolving the ref, so
+ * `not-a-checkout` = a first line of `false` (exit 0 or 1), or a non-zero exit without a work-tree line where no `.git`
+ * exists at all; a `true` line with exit 1 = the base ref does not resolve; `absent` = an `ls-tree` listing that
+ * exited 0 without the blob (`blobAt`). Any other git end (missing object, killed child, stale lock) is `error`,
+ * never a skip.
  */
 function loadBaseBaseline<T>(
   root: string,
@@ -50,31 +53,33 @@ function loadBaseBaseline<T>(
   parse: (text: string, label: string) => T,
 ): BaseBaselineLoad<T> {
   const env = process.env
-  const inside = trainGit(root, ['rev-parse', '--is-inside-work-tree'], env)
-  if (inside.kind === 'exited' && inside.code === 0) {
-    if (inside.stdout.trim() !== 'true') return { kind: 'not-a-checkout' }
-  } else if (inside.kind === 'exited' && noGitAncestor(root)) {
-    return { kind: 'not-a-checkout' }
-  } else {
-    const why =
-      inside.kind === 'fault' ? inside.detail : `exited ${inside.code}: ${inside.stderr.trim()}`
-    return { kind: 'error', message: `git rev-parse --is-inside-work-tree failed: ${why}` }
-  }
-  const ref = gitVerdict(
-    trainGit(root, ['rev-parse', '--verify', '--quiet', `${baseRef}^{commit}`], env),
-    `git rev-parse ${baseRef}`,
-    [0, 1],
+  const probe = trainGit(
+    root,
+    ['rev-parse', '--is-inside-work-tree', '--verify', '--quiet', `${baseRef}^{commit}`],
+    env,
   )
-  if (ref.kind === 'infra_fault') return { kind: 'error', message: ref.detail }
-  if (ref.code !== 0)
+  const probeFailed = (why: string): BaseBaselineLoad<T> => ({
+    kind: 'error',
+    message: `git rev-parse --is-inside-work-tree failed: ${why}`,
+  })
+  if (probe.kind === 'fault') return probeFailed(probe.detail)
+  const [workTree = '', commit = ''] = probe.stdout.split('\n').map(line => line.trim())
+  const answered = (probe.code === 0 || probe.code === 1) && (workTree === 'true' || workTree === 'false')
+  if (!answered) {
+    if (probe.code !== 0 && noGitAncestor(root)) return { kind: 'not-a-checkout' }
+    return probeFailed(`exited ${probe.code}: ${probe.stderr.trim()}`)
+  }
+  if (workTree === 'false') return { kind: 'not-a-checkout' }
+  if (probe.code === 1)
     return {
       kind: 'error',
       message: `${GATE_BASE_REF_ENV} ${baseRef} does not resolve to a commit`,
     }
+  if (commit === '') return probeFailed(`exited 0 without resolving ${baseRef}`)
   const rel = baselineRel.split('\\').join('/')
   let text: string | null
   try {
-    text = blobAt(root, ref.stdout.trim(), rel, env)
+    text = blobAt(root, commit, rel, env)
   } catch (err) {
     return { kind: 'error', message: `git read ${baseRef}:${rel} failed: ${errText(err)}` }
   }
