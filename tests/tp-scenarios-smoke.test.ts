@@ -7,7 +7,6 @@
  */
 import assert from 'node:assert/strict'
 import { after, before, describe, it } from 'node:test'
-import { applyMatrixEnv } from './helpers/quirk-kit/matrix-runner.ts'
 import {
   createSeamPool,
   settledTcpHandleLeaks,
@@ -33,7 +32,6 @@ let cells: readonly TwinCellResult[]
 let cost: Parameters<typeof checkShardBudget>[0]
 
 before(async () => {
-  applyMatrixEnv()
   baseline = tcpHandleCounts()
   pool = await createSeamPool()
   const measured = await measureShardCost(() =>

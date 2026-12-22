@@ -54,7 +54,6 @@ import {
   sanitizeKernelInputSnapshot,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
-import { applyMatrixEnv } from './helpers/quirk-kit/matrix-runner.ts'
 import { createSeamPool } from './helpers/quirk-kit/seam-pool.ts'
 import { loadScenarioCatalog, recipeOf } from './helpers/tp-scenarios/record-cell.ts'
 import { runTwinCell } from './helpers/tp-scenarios/twin-cell.ts'
@@ -684,7 +683,6 @@ describe('kernel-clean-twin-fuzzer CLI main (in-process, untouched kernel)', () 
       e => e.scenario.status.kind === 'active' && recipeOf(e).kind === 'runnable',
     )
     assert.ok(seed, 'no active runnable TP scenario')
-    applyMatrixEnv()
     const pool = await createSeamPool()
     let cell
     try {

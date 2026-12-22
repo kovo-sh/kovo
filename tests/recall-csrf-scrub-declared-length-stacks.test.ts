@@ -19,7 +19,6 @@ import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { assessEnvelopeCompleteness } from '../src/server/kernel/evidence-view/wire-completeness.ts'
 import type { BrokerRawCapture } from '../src/server/boundary/transport/broker-exact-wire-view.ts'
 import { recordBrokerProveHop } from '../src/server/verify/replay/broker-prove-hop.ts'
-import { applyMatrixEnv } from './helpers/quirk-kit/matrix-runner.ts'
 import { createSeamPool, type SeamPool } from './helpers/quirk-kit/seam-pool.ts'
 import { loadExpandedRecallSeeds } from './helpers/tp-scenarios/recall-fuzzer-seeds.ts'
 import { fuzzRecallKillers, parseMutation } from './helpers/tp-scenarios/recall-killer-mutators.ts'
@@ -135,7 +134,6 @@ describe('recordBrokerProveHop projects the live-seam exact wire view', () => {
 describe('CSRF-scrubbed owner page keeps PRG create binding (loopback, untouched kernel)', () => {
   let pool: SeamPool
   before(async () => {
-    applyMatrixEnv()
     pool = await createSeamPool()
   })
   after(async () => {

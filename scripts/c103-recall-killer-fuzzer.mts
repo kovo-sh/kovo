@@ -37,7 +37,6 @@ import { addItem, defaultBacklogPath, mutateBacklog, validateInput } from './lib
 import type { AddAction } from './lib/coord-backlog.mts'
 import { childVerdict, closeExit, foldInfraVerdict } from './lib/merge-infra-verdict.mts'
 import type { ChildExit } from './lib/merge-infra-verdict.mts'
-import { applyMatrixEnv } from '../tests/helpers/quirk-kit/matrix-runner.ts'
 import { createSeamPool } from '../tests/helpers/quirk-kit/seam-pool.ts'
 import { loadExpandedRecallSeeds } from '../tests/helpers/tp-scenarios/recall-fuzzer-seeds.ts'
 import {
@@ -358,7 +357,6 @@ export async function main(argv: readonly string[], io: FuzzerIo): Promise<numbe
 
   if (args.shard !== null) {
     // Internal worker mode: print the raw shard report; the parent merges and judges.
-    applyMatrixEnv()
     const seam = await createSeamPool()
     try {
       const report = await fuzzRecallKillers(seam, picked, mutations, {
@@ -387,7 +385,6 @@ export async function main(argv: readonly string[], io: FuzzerIo): Promise<numbe
     }
     report = mergeRecallReports(outcomes.flatMap(o => (o.kind === 'ok' ? [o.report] : [])))
   } else {
-    applyMatrixEnv()
     const seam = await createSeamPool()
     try {
       report = await fuzzRecallKillers(seam, picked, mutations, {

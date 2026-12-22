@@ -14,7 +14,6 @@ import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 
 import { bodyHash16 } from '../scripts/lib/tp-scenario.ts'
-import { applyMatrixEnv } from './helpers/quirk-kit/matrix-runner.ts'
 import { createSeamPool } from './helpers/quirk-kit/seam-pool.ts'
 import {
   loadExpandedRecallSeeds,
@@ -141,7 +140,6 @@ describe('recall-fuzzer seed pool: real-seam baseline', () => {
     const pool = await loadExpandedRecallSeeds()
     const registry = pool.seeds.filter(s => pool.origins.get(s.stem) === 'registry')
     const quirk = pool.seeds.filter(s => pool.origins.get(s.stem) === 'quirkDerived').slice(0, 8)
-    applyMatrixEnv()
     const seam = await createSeamPool()
     let report
     try {

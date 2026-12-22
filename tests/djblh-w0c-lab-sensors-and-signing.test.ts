@@ -37,7 +37,6 @@ import {
 } from '../src/server/runtime/lab/physical-sensor-envelope.ts'
 import { Store } from '../src/server/store.ts'
 import { watchRunSecret } from '../src/server/verify/coding-prove/prove-host-mints-nonauthz.ts'
-import { applyMatrixEnv } from './helpers/quirk-kit/matrix-runner.ts'
 import { createSeamPool, type SeamPool } from './helpers/quirk-kit/seam-pool.ts'
 import { loadScenarioCatalog } from './helpers/tp-scenarios/record-cell.ts'
 import {
@@ -274,7 +273,6 @@ describe('W0-C signing key ON vs OFF: zero verdict flips across the TP scenario 
   const selection = smokeSelection(loadScenarioCatalog())
   let pool: SeamPool
   before(async () => {
-    applyMatrixEnv()
     pool = await createSeamPool()
   })
   after(() => pool?.dispose())

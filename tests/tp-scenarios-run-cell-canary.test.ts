@@ -12,7 +12,6 @@
  */
 import assert from 'node:assert/strict'
 import { after, before, describe, it } from 'node:test'
-import { applyMatrixEnv } from './helpers/quirk-kit/matrix-runner.ts'
 import {
   createSeamPool,
   settledTcpHandleLeaks,
@@ -42,7 +41,6 @@ let baseline: ReadonlyMap<string, number>
 let pairs: readonly LanePair[]
 
 before(async () => {
-  applyMatrixEnv()
   baseline = tcpHandleCounts()
   pool = await createSeamPool()
   pairs = await Promise.all(

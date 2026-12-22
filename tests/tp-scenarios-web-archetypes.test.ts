@@ -14,7 +14,6 @@
 import assert from 'node:assert/strict'
 import { after, before, describe, it } from 'node:test'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
-import { applyMatrixEnv } from './helpers/quirk-kit/matrix-runner.ts'
 import {
   createSeamPool,
   settledTcpHandleLeaks,
@@ -46,7 +45,6 @@ let pairs: readonly ArchetypePair[]
 let wallMs: number
 
 before(async () => {
-  applyMatrixEnv()
   items = await loadWebArchetypes()
   baseline = tcpHandleCounts()
   pool = await createSeamPool()

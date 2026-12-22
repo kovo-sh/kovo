@@ -14,7 +14,6 @@
 import assert from 'node:assert/strict'
 import { after, before, describe, test } from 'node:test'
 
-import { applyMatrixEnv } from './helpers/quirk-kit/matrix-runner.ts'
 import { createSeamPool, type SeamPool } from './helpers/quirk-kit/seam-pool.ts'
 import { loadExpandedRecallSeeds } from './helpers/tp-scenarios/recall-fuzzer-seeds.ts'
 import { fuzzRecallKillers, parseMutation } from './helpers/tp-scenarios/recall-killer-mutators.ts'
@@ -28,7 +27,6 @@ const STACKS = [
 describe('stacked CSRF bootstraps stay satisfiable (loopback, untouched kernel)', () => {
   let pool: SeamPool
   before(async () => {
-    applyMatrixEnv()
     pool = await createSeamPool()
   })
   after(async () => {

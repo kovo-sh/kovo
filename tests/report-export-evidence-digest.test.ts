@@ -15,14 +15,15 @@ import { exportReportMarkdown } from '../src/server/report-export.ts'
 import { eq } from 'drizzle-orm'
 import { findings as findingsTable, replaySpecs, reports } from '../src/server/storage/schema.ts'
 import { Store } from '../src/server/store.ts'
-import { withEnv } from './helpers/with-env.ts'
+import { holdEnv } from './helpers/env-hold.ts'
 
 type After = { after: (fn: () => void) => void }
 
 const ORIGIN = 'http://127.0.0.1:4495'
 
 function seedReport(t: After, exchange: { pathAndQuery: string; body: string }) {
-  const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
+  // Refcounted: a test seeds twice and `t.after` releases its holds in registration (non-LIFO) order.
+  const env = holdEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
   t.after(() => env[Symbol.dispose]())
   const dir = mkdtempSync(join(tmpdir(), 'kovo-report-digest-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))

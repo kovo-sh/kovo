@@ -33,7 +33,6 @@ import {
 import { PROOF_GT_AUTHZ_BUCKET_SUBSTRATES } from '../tests/helpers/quirk-kit/substrates/proof-gt-buckets.ts'
 import { OOB_BROWSER_ACCESS_SUBSTRATES } from '../tests/helpers/quirk-kit/substrates/oob-browser.ts'
 import { scenariosOf, type Substrate } from '../tests/helpers/quirk-kit/substrates/contract.ts'
-import { applyMatrixEnv } from '../tests/helpers/quirk-kit/matrix-runner.ts'
 import { createSeamPool, type SeamPool } from '../tests/helpers/quirk-kit/seam-pool.ts'
 import { recipeOf, type ScenarioEntry } from '../tests/helpers/tp-scenarios/record-cell.ts'
 import { InvalidTwinCell, runTwinCell } from '../tests/helpers/tp-scenarios/twin-cell.ts'
@@ -279,7 +278,6 @@ export async function distill(opts: {
   let alreadyPresent = 0
   const newlyDistillable = new Map<TpScenario['status']['kind'], number>()
   if (realized.size > 0) {
-    applyMatrixEnv()
     const pool = await createSeamPool()
     try {
       for (const entry of [...realized.values()].sort((a, b) => (a.stem < b.stem ? -1 : 1))) {

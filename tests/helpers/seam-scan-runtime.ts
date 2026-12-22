@@ -28,6 +28,7 @@ import {
 } from '../../src/server/engine/coding-swarm/seam-runtime-bridge.ts'
 import { saveModelProfile } from '../../src/server/runtime/llm/model-settings.ts'
 import { assertNever } from '../../src/shared/run-status.ts'
+import { holdEnv } from './env-hold.ts'
 import { Store } from '../../src/server/store.ts'
 import { STORE_SCRATCH_ROOT } from './store-scratch-root.ts'
 import { openPrimedStore } from './store-template.ts'
@@ -107,9 +108,12 @@ export type SeamScanHostChoice =
   | { readonly kind: 'fresh' }
   | { readonly kind: 'shared'; readonly host: SeamScanSharedHost }
 
+/** Loopback lab targets are admitted while any seam host or cell is live (released on its `dispose()`). */
+const LOCAL_LAB_ENV = { KOVO_ALLOW_LOCAL_LAB: '1' } as const
+
 /** Mint one shared host: a primed Store with the inert profile and a CanaryBroker whose listener is already running. */
 export async function createSeamScanSharedHost(): Promise<SeamScanSharedHost> {
-  process.env.KOVO_ALLOW_LOCAL_LAB = '1'
+  const env = holdEnv(LOCAL_LAB_ENV)
   const dataDir = mkdtempSync(join(STORE_SCRATCH_ROOT, 'kovo-seam-scan-shared-'))
   const storage = openPrimedStore(dataDir)
   const canaryBroker = new CanaryBroker({ storage })
@@ -120,6 +124,7 @@ export async function createSeamScanSharedHost(): Promise<SeamScanSharedHost> {
     } finally {
       storage.close()
       rmSync(dataDir, { recursive: true, force: true })
+      env[Symbol.dispose]()
     }
   }
   try {
@@ -200,9 +205,23 @@ export async function createSeamScanRuntimeOnHost(
   choice: SeamScanHostChoice,
   opts: SeamScanRuntimeOptions,
 ): Promise<SeamScanRuntime> {
-  process.env.KOVO_ALLOW_LOCAL_LAB = '1'
   if (choice.kind === 'shared' && opts.canaryBroker)
     throw new Error('seam-scan-runtime: a shared host already owns its CanaryBroker')
+  const env = holdEnv(LOCAL_LAB_ENV)
+  try {
+    return await bindSeamScanRuntime(choice, opts, env)
+  } catch (err) {
+    env[Symbol.dispose]()
+    throw err
+  }
+}
+
+/** The cell behind {@link createSeamScanRuntimeOnHost}; its `dispose()` releases `env` last. */
+async function bindSeamScanRuntime(
+  choice: SeamScanHostChoice,
+  opts: SeamScanRuntimeOptions,
+  env: Disposable,
+): Promise<SeamScanRuntime> {
   const { storage, canaryBroker, release: removeStore } = await cellHost(choice, opts.canaryBroker)
   let cell: InProcessExecutionSeam
   // Caller-composed (not cell-owned): the warm pooled Chromium lives until this runtime closes it.
@@ -257,7 +276,9 @@ export async function createSeamScanRuntimeOnHost(
         try {
           await cell.dispose()
         } finally {
-          await closeBrowser().finally(removeStore)
+          await closeBrowser()
+            .finally(removeStore)
+            .finally(() => env[Symbol.dispose]())
         }
       }
     })())

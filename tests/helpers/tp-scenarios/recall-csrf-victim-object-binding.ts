@@ -19,7 +19,6 @@
 import assert from 'node:assert/strict'
 import { after, before, describe, test } from 'node:test'
 
-import { applyMatrixEnv } from '../quirk-kit/matrix-runner.ts'
 import { createSeamPool, type SeamPool } from '../quirk-kit/seam-pool.ts'
 import { discoverFilePart, partItems, partLabel } from '../test-file-parts.ts'
 import { loadExpandedRecallSeeds } from './recall-fuzzer-seeds.ts'
@@ -80,7 +79,6 @@ export function defineCsrfVictimBindingPart(fileUrl: string): void {
 function defineSeeds(seedIds: readonly string[]): void {
   let pool: SeamPool
   before(async () => {
-    applyMatrixEnv()
     pool = await createSeamPool()
   })
   after(async () => {
