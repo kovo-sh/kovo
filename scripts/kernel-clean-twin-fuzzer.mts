@@ -30,8 +30,9 @@
  * that threw inside a worker is a deterministic fault instead: exit 2).
  *
  * Pool (`clean-twin-worker-pool.mts`): the model check, the property world chunks and the single-mutator fuzz shards
- * all queue on one `worker_threads` pool spawned at start; this thread walks the corpus, computes the world tables once
- * (`worldTables`) and runs the DB frame and lifecycle lanes while the workers load, then merges every lane in order.
+ * all queue on one `worker_threads` pool whose workers start as jobs queue (the model check first, right after the
+ * corpus walk); this thread computes the world tables once (`worldTables`) and runs the DB frame and lifecycle lanes
+ * while the workers load and run, then merges every lane in order and drains the pool (`close`).
  *
  * Flags: `--input <path>` (KIS snapshot or `{ oracle, vulnerable: { input } }` case JSON), `--no-scenarios` (only
  * `--input` subjects: no scenario, corpus or model seeds), `--fast` (corpus seeds + model checker, no twin cells),
@@ -223,8 +224,8 @@ export async function main(argv: readonly string[], io: FuzzerIo): Promise<numbe
     io.stderr(`kernel-clean-twin-fuzzer: ${err instanceof Error ? err.message : String(err)}\n`)
     return 2
   }
-  // Every CPU lane (model check, property worlds, single-mutator fuzz) queues on this one pool; its workers load
-  // while this thread walks the corpus and computes the world tables.
+  // Every CPU lane (model check, property worlds, single-mutator fuzz) queues on this one pool; a worker starts when a
+  // queued job finds none idle, so a lone `--input` case loads the kernel graph on one thread, not on every core.
   const pool = createCleanTwinPool()
   try {
     return await runLanes(args, pool, io, started)
@@ -252,7 +253,7 @@ async function runLanes(
     if (args.scenarios) {
       const corpus = loadAllCorpusSeeds(REPO)
       modelRun = pool.submit({ kind: 'model', seeds: modelSeedsOf(corpus.causal) })
-      // The world tables are computed here, on this thread, while the pool's workers start up.
+      // The world tables are computed here, on this thread, while the model check's worker starts up.
       worlds =
         args.worlds > 0
           ? runPropertyWorlds(pool, corpus.causal, { worlds: args.worlds, seed: args.seed })

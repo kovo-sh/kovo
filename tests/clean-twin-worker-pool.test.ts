@@ -5,21 +5,36 @@
  *   depth 1 although the seeds admit deeper stacks;
  * - the fuzz lane on the pool is exactly one `fuzzCleanTwins` pass over the same fixtures;
  * - a job that throws rejects with `PoolJobThrew` (a deterministic fault, CLI exit 2) and its worker keeps serving;
- * - shard ranges tile `[0, count)` contiguously.
+ * - shard ranges tile `[0, count)` contiguously;
+ * - a world's verdict never depends on the partition: the pool's chunks merge to the one-range in-thread report;
+ * - the real CLI (`--no-scenarios --input`, one fuzz job): the job that throws exits 2, the pool starts one worker for
+ *   it and `close()` drains it (its `process` `exit` hooks run: a terminated worker leaves the gate unit tracer's exit
+ *   handshake unwritten and the unit uncacheable), and a worker that cannot start exits 75 (pmr-2070c21535ae);
+ * - the 100-second pre-enqueue suite (`tests/pre-enqueue-clean-twin-fuzz.test.ts`) never loads the pool or its worker
+ *   body in its own process (its module-load closure as the gate's selector scans it, `scanSource`), so it reaches the
+ *   pool only through the spawned CLI; this suite's own closure reaches both (the control).
  */
 import assert from 'node:assert/strict'
-import { resolve } from 'node:path'
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, posix, resolve } from 'node:path'
 import { after, test } from 'node:test'
 
 import { loadAllCorpusSeeds } from '../scripts/lib/clean-twin-corpus-seeds.mts'
 import { evaluateFuzzSubject, runFuzzShards } from '../scripts/lib/clean-twin-fuzz-shards.mts'
 import { fuzzCleanTwins } from '../scripts/lib/clean-twin-mutator.mts'
-import { worldTables } from '../scripts/lib/clean-twin-property-fuzzer.mts'
+import {
+  runPropertyWorlds,
+  runWorldRange,
+  worldTables,
+} from '../scripts/lib/clean-twin-property-fuzzer.mts'
 import {
   createCleanTwinPool,
   PoolJobThrew,
   shardRanges,
 } from '../scripts/lib/clean-twin-worker-pool.mts'
+import { scanSource } from '../scripts/lib/test-impact-graph.ts'
 
 const REPO = resolve(import.meta.dirname, '..')
 const pool = createCleanTwinPool(2)
@@ -96,4 +111,112 @@ test('a job that cannot be cloned to a worker rejects PoolJobThrew and leaves th
   await assert.rejects(pool.submit({ kind: 'fuzz', fixtures: [unclonable] }), PoolJobThrew)
   const r = await pool.submit({ ...job, to: 10, tables })
   assert.equal(r.applied + r.vacant, 10)
+})
+
+test("a world's verdict never depends on the partition: pool chunks merge to the one-range report, 0 FP", async () => {
+  const report = await runPropertyWorlds(pool, causal, { worlds: 240, seed: 42 })
+  const { worlds, seed, workers, ...merged } = report
+  assert.deepEqual({ worlds, seed, workers }, { worlds: 240, seed: 42, workers: 2 })
+  assert.deepEqual(merged, runWorldRange({ ...job, tables, seed: 42, to: 240 }))
+  assert.equal(merged.applied + merged.vacant, 240)
+  assert.ok(
+    merged.depths.every(n => n > 0),
+    `every stack depth 1..3 realized: ${merged.depths.join(',')}`,
+  )
+  assert.deepEqual(merged.counterexamples, [])
+})
+
+const scratch = mkdtempSync(join(tmpdir(), 'kovo-ct-pool-'))
+after(() => rmSync(scratch, { recursive: true, force: true }))
+const { NODE_TEST_CONTEXT: _parent, ...baseEnv } = process.env
+const unsupported = join(scratch, 'unsupported-oracle.json')
+writeFileSync(unsupported, JSON.stringify({ oracle: 'not_an_oracle', vulnerable: { input: {} } }))
+
+/** The real CLI over the one `--input` case `unsupported`, with `preload` imported by every thread. */
+const cliWithPreload = (preload: string, env: Readonly<Record<string, string>> = {}) =>
+  spawnSync(
+    process.execPath,
+    [
+      '--import',
+      preload,
+      join('scripts', 'kernel-clean-twin-fuzzer.mts'),
+      '--no-scenarios',
+      '--input',
+      unsupported,
+    ],
+    { cwd: REPO, env: { ...baseEnv, ...env }, encoding: 'utf8' },
+  )
+
+test('one fuzz job that throws: the CLI exits 2, starts one worker and drains it (its exit hooks run)', () => {
+  const preload = join(scratch, 'worker-lifecycle.mjs')
+  const lifecycle = join(scratch, 'worker-lifecycle.log')
+  writeFileSync(lifecycle, '')
+  writeFileSync(
+    preload,
+    "import { appendFileSync } from 'node:fs'\n" +
+      "import { isMainThread } from 'node:worker_threads'\n" +
+      'if (!isMainThread) {\n' +
+      "  appendFileSync(process.env.POOL_LIFECYCLE, 'start\\n')\n" +
+      "  process.once('exit', () => appendFileSync(process.env.POOL_LIFECYCLE, 'exit\\n'))\n" +
+      '}\n',
+  )
+  const r = cliWithPreload(preload, { POOL_LIFECYCLE: lifecycle })
+  assert.equal(r.status, 2, r.stderr)
+  assert.match(r.stderr, /fuzz: unsupported oracle-input oracle "not_an_oracle"/)
+  assert.deepEqual(readFileSync(lifecycle, 'utf8').split('\n').filter(Boolean), ['start', 'exit'])
+})
+
+test('a pool worker that cannot start exits the real CLI 75 (inconclusive), never 2', () => {
+  const preload = join(scratch, 'worker-crash.mjs')
+  writeFileSync(
+    preload,
+    "import { isMainThread } from 'node:worker_threads'\n" +
+      "if (!isMainThread) throw new Error('injected worker init fault')\n",
+  )
+  const r = cliWithPreload(preload)
+  assert.equal(r.status, 75, r.stderr)
+  assert.match(r.stderr, /fuzz: injected worker init fault/)
+})
+
+const POOL_MODULES = [
+  'scripts/lib/clean-twin-worker-pool.mts',
+  'scripts/lib/clean-twin-property-worker.mts',
+]
+const CODE_RE = /\.(?:[mc]?ts|[mc]?js|tsx)$/
+const isFile = (rel: string): boolean =>
+  existsSync(resolve(REPO, rel)) && statSync(resolve(REPO, rel)).isFile()
+
+/**
+ * Every repo module `root` loads: relative static / literal dynamic imports, and a non-test module's relative code-file
+ * path literals (its `new URL(..., import.meta.url)` Worker entries). A test's path literals are spawn / read arguments.
+ */
+function moduleClosure(root: string): Set<string> {
+  const seen = new Set([root])
+  for (const file of seen) {
+    const testSide = file.startsWith('tests/')
+    const src = readFileSync(resolve(REPO, file), 'latin1')
+    for (const dep of scanSource(src, testSide).deps) {
+      if (!dep.spec.startsWith('.') || (dep.kind === 'path' && testSide)) continue
+      const target = posix.normalize(posix.join(posix.dirname(file), dep.spec))
+      if (CODE_RE.test(target) && isFile(target)) seen.add(target)
+    }
+  }
+  return seen
+}
+
+test('the pre-enqueue clean-twin fuzz suite never loads the pool or its worker body; this suite does', () => {
+  const preEnqueue = moduleClosure('tests/pre-enqueue-clean-twin-fuzz.test.ts')
+  assert.ok(
+    preEnqueue.has('scripts/lib/pre-enqueue-clean-twin-fuzz.mts'),
+    [...preEnqueue].join('\n'),
+  )
+  assert.deepEqual(
+    POOL_MODULES.filter(m => preEnqueue.has(m)),
+    [],
+  )
+  const own = moduleClosure('tests/clean-twin-worker-pool.test.ts')
+  assert.deepEqual(
+    POOL_MODULES.filter(m => own.has(m)),
+    POOL_MODULES,
+  )
 })

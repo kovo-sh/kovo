@@ -2,17 +2,16 @@
  * S2 shift-left clean-twin gate, real processes end to end:
  * - single-pass corpus load: `loadAllCorpusSeeds` is exactly the two historical lanes (`corpusCausalSeeds`,
  *   `corpusLifecycleSeeds`) from one walk;
- * - the seeded `worker_threads` property fuzzer: the real `--fast --worlds 10000` CLI exits 0 (0 FP) with
- *   `property_worlds=10000`, the same `--seed` reproduces the same report on pools of different sizes, bad flags exit
- *   2, a fuzz job that throws exits 2;
+ * - the seeded property fuzzer: the real `--fast --worlds 10000` CLI exits 0 (0 FP) with `property_worlds=10000`, bad
+ *   flags exit 2 (the worker pool itself, in process and through the CLI, and the guard that this file never loads it:
+ *   `tests/clean-twin-worker-pool.test.ts`);
  * - base-pinned grader `extraBasePaths`: the base's helper is what the base grader reads, never the candidate's;
  * - `PRE_ENQUEUE_CLEAN_TWIN_FUZZ`: a scratch repo whose base fuzzer exits as told (0 pass, 1 / 2 `static`, 75 / 3
  *   inconclusive), a non-kernel diff runs nothing, and the real base-pinned fuzzer passes this checkout's kernel with
  *   the CLI run's exact summary (the CLI runs first and alone: the file's two 10k runs never contend for the CPU);
  * - the R3-05 `Mutator-family:` closed loop: a kernel P0 fix (a `Fixes-kernel-review:` trailer or a `Fixes-post-merge:`
  *   kernel P0 id) passes with a registered mutator trailer or a mutator diff and fails closed without (or with an
- *   unknown name); a host branch ref is never consulted (pmr-3bee25ff84d1: a pool node holds no such ref);
- * - a property worker that cannot start exits the real CLI 75 (inconclusive), never 2 / `static` (pmr-2070c21535ae).
+ *   unknown name); a host branch ref is never consulted (pmr-3bee25ff84d1: a pool node holds no such ref).
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -26,8 +25,6 @@ import {
   corpusLifecycleSeeds,
   loadAllCorpusSeeds,
 } from '../scripts/lib/clean-twin-corpus-seeds.mts'
-import { runPropertyWorlds } from '../scripts/lib/clean-twin-property-fuzzer.mts'
-import { createCleanTwinPool } from '../scripts/lib/clean-twin-worker-pool.mts'
 import {
   CLEAN_TWIN_FUZZ_TAG,
   cleanTwinFuzzFailure,
@@ -97,23 +94,6 @@ test('single-pass corpus load is exactly the causal and lifecycle seed lanes', (
   assert.deepEqual(ids(all.lifecycle), ids(corpusLifecycleSeeds(REPO)))
 })
 
-test('the worker pool replays the same seeded worlds to the same report, 0 FP', async () => {
-  const { causal } = loadAllCorpusSeeds(REPO)
-  // Two pool sizes partition the worlds differently: a world's verdict never depends on the partition.
-  const [two, three] = [createCleanTwinPool(2), createCleanTwinPool(3)]
-  after(() => Promise.all([two.close(), three.close()]))
-  const a = await runPropertyWorlds(two, causal, { worlds: 240, seed: 42 })
-  const b = await runPropertyWorlds(three, causal, { worlds: 240, seed: 42 })
-  assert.deepEqual({ ...a, workers: 3 }, b)
-  assert.deepEqual([a.workers, b.workers], [2, 3])
-  assert.equal(a.applied + a.vacant, 240)
-  assert.ok(
-    a.depths.every(n => n > 0),
-    `every stack depth 1..3 realized: ${a.depths.join(',')}`,
-  )
-  assert.deepEqual(a.counterexamples, [])
-})
-
 test('bad --worlds / --seed values exit 2', () => {
   for (const args of [
     ['--worlds', 'x'],
@@ -128,29 +108,6 @@ test('bad --worlds / --seed values exit 2', () => {
     assert.equal(r.status, 2, `${args.join(' ')}: ${r.stderr}`)
     assert.match(r.stderr, /needs an integer/)
   }
-})
-
-test('a property worker that cannot start exits the real CLI 75 (inconclusive), never 2', () => {
-  const preload = join(root, 'worker-crash.mjs')
-  writeFileSync(
-    preload,
-    "import { isMainThread } from 'node:worker_threads'\n" +
-      "if (!isMainThread) throw new Error('injected worker init fault')\n",
-  )
-  const r = spawnSync(
-    process.execPath,
-    [
-      '--import',
-      preload,
-      join('scripts', 'kernel-clean-twin-fuzzer.mts'),
-      '--fast',
-      '--worlds',
-      '16',
-    ],
-    { cwd: REPO, env: baseEnv, encoding: 'utf8' },
-  )
-  assert.equal(r.status, 75, r.stderr)
-  assert.match(r.stderr, /property worlds: injected worker init fault/)
 })
 
 /** A scratch repo whose `main` holds a stub base fuzzer reading a base helper and the candidate kernel. */
@@ -351,16 +308,4 @@ test("the real base-pinned fuzzer passes this checkout's kernel (0 FP) with the 
   assert.deepEqual(verdict, { kind: 'conclusive', value: null }, lines.join('\n'))
   assert.match(lines.join('\n'), /status=pass/)
   assert.equal(summaryOf(stdout), cliSummary)
-})
-
-test('a fuzz job that throws (an unsupported oracle-input case) exits the real CLI 2, never 75', () => {
-  const input = join(root, 'unsupported-oracle.json')
-  writeFileSync(input, JSON.stringify({ oracle: 'not_an_oracle', vulnerable: { input: {} } }))
-  const r = spawnSync(
-    process.execPath,
-    [join('scripts', 'kernel-clean-twin-fuzzer.mts'), '--no-scenarios', '--input', input],
-    { cwd: REPO, env: baseEnv, encoding: 'utf8' },
-  )
-  assert.equal(r.status, 2, r.stderr)
-  assert.match(r.stderr, /fuzz: unsupported oracle-input oracle "not_an_oracle"/)
 })
