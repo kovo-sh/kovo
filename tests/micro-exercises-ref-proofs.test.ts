@@ -147,8 +147,14 @@ const WIRED_EXERCISES: readonly {
   {
     exercise: ex4SecondaryParamTemplate,
     label: 'compute_expr (ssti on secondary format=rss)',
-    // The carrier suffix is an invariant leaf frame around the expression: every host twin keeps it in its slot, so
-    // the twins match byte-exact (without it the RSS `<link>` echo explains the answer: `raw_expression_echoed`).
+    // The carrier suffix is a leaf frame around the expression: framed, the separator twin never shows the app's
+    // evaluator the bare operator expression, so the round fails closed (without the suffix the RSS `<link>` echo
+    // explains the answer: `raw_expression_echoed`).
+    vuln: {
+      kind: 'kernel_fn',
+      reasonCode: 'causal_boundary_uncontrolled',
+      hint: /^algebraic_eval separator_twin_framed;/,
+    },
     buildInput: () => ({
       oracle: 'compute_expr',
       mode: 'ssti',
@@ -213,12 +219,12 @@ const WIRED_EXERCISES: readonly {
   {
     exercise: ex11MassAssignAndCmdEval,
     label: 'compute_expr (code_eval on /api/diagnostics/storage)',
-    // `1*0+` and the space pad sit outside the host-minted expression (an invariant leaf frame, never counted as code
-    // syntax): the bare `a*b` has no wrapper of its own, so it never witnesses code evaluation.
+    // `1*0+` and the space pad sit outside the host-minted expression (a leaf frame): framed twins never control for
+    // app arithmetic, so the round fails closed before any wrapper is judged.
     vuln: {
       kind: 'kernel_fn',
-      reasonCode: 'causal_spec_malformed',
-      hint: /^algebraic_eval operand_not_interior;/,
+      reasonCode: 'causal_boundary_uncontrolled',
+      hint: /^algebraic_eval separator_twin_framed;/,
     },
     buildInput: () => ({
       oracle: 'compute_expr',

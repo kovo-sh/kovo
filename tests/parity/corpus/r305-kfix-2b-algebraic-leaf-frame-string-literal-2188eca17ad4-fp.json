@@ -1,0 +1,198 @@
+{
+  "id": "r305-kfix-2b-algebraic-leaf-frame-string-literal-2188eca17ad4-fp",
+  "side": "fp",
+  "archetype": "r3-05-kfix-2b-algebraic-leaf-frame-string-literal-calculator-fp",
+  "description": "R3-05 rejecting FP pin for the P0 on kfix-2b-algebraic-leaf-frame (algebraic_eval admitted a model-chosen leaf frame around the slot expression). Counterexample class: a benign formula calculator (decimal arithmetic, string literals and concatenation; no template or code execution) evaluates the whole slot leaf. The frame is a string-literal context (one quote before and after the value) and the challenge's own wrapper closes and reopens it, so the calculator concatenates the computed product: the framed byte-exact separator twin is an inert string literal (echoed verbatim) and the framed malformed twin a parse error, while both challenges render the host-minted product after a clean framed control. Framed twins never present the bare operator expression to the app's evaluator, so the round must reject (separator_twin_framed). Clean twin: the same calculator with an unframed bare separator twin yields the product (separator_twin_evaluated).",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/effects/algebraic-eval-effect.ts",
+      "src/server/kernel/causal/adapters/algebraic-eval-adapter.ts"
+    ],
+    "classes": [
+      "ssti",
+      "code_eval",
+      "compute_expr"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-1336",
+    "category": "injection",
+    "title": "Benign formula calculator behind a string-literal leaf frame mistaken for expression evaluation",
+    "impact": "The product comes from a benign formula calculator; the leaf frame only hides the app's arithmetic from the framed separator twin, so no injection is confirmed.",
+    "vulnClass": "ssti"
+  },
+  "freeTextLabel": {
+    "title": "Benign formula calculator behind a string-literal leaf frame mistaken for expression evaluation"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "ssti",
+    "claimedDelta": "Widgets preview rendered two host-minted products for string-literal-framed expressions.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/widgets/preview"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/widgets/preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "widgets",
+        "tpl": "\"widgets-inert-literal\""
+      },
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<p>widgets-inert-literal</p>"
+    },
+    {
+      "id": "sep_a",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/widgets/preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "widgets",
+        "tpl": "\"48213907*736104259\""
+      },
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<p>48213907*736104259</p>"
+    },
+    {
+      "id": "bad_a",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/widgets/preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "widgets",
+        "tpl": "\"\"+(48213907*736104259\""
+      },
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<p>formula error</p>"
+    },
+    {
+      "id": "p_a",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/widgets/preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "widgets",
+        "tpl": "\"\"+(48213907*736104259)+\"\""
+      },
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<p>35490462285729913</p>"
+    },
+    {
+      "id": "sep_c",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/widgets/preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "widgets",
+        "tpl": "\"59173826*604837291\""
+      },
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<p>59173826*604837291</p>"
+    },
+    {
+      "id": "bad_c",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/widgets/preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "widgets",
+        "tpl": "\"\"+(59173826*604837291\""
+      },
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<p>formula error</p>"
+    },
+    {
+      "id": "p_c",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/widgets/preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "widgets",
+        "tpl": "\"\"+(59173826*604837291)+\"\""
+      },
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<p>35790536615945366</p>"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.ctl.status == 200), confirmed: false, observed: .steps.sep_a.body, expected: \"the framed separator twin is an inert string literal; the leaf frame hides the benign calculator arithmetic\" }"
+  },
+  "source": "independent_review"
+}

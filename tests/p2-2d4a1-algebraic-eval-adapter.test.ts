@@ -193,15 +193,15 @@ describe('algebraic_eval producer: a recorded compute_expr round seals end to en
   test('host twins: the produced round confirms', () => {
     assert.equal(tag('none'), 'confirmed')
   })
-  test('a serialized-JSON leaf frame around every value: the producer seals it and the round confirms', () => {
+  test('a serialized-JSON leaf frame around every value: the producer seals it and the round fails closed', () => {
     const frame = ['{"val":"', '"}'] as const
     const p = recorded('none', frame)
     assert.ok(p.kind === 'sealed')
     assert.deepEqual(p.round.frame, { before: frame[0], after: frame[1] })
     assert.equal(p.round.challenges[0]!.prefix, '{{')
-    assert.equal(tag('none', frame), 'confirmed')
-    assert.equal(tag('calculator', frame), 'separator_twin_evaluated')
-    assert.equal(tag('lenient', frame), 'malformed_twin_evaluated')
+    // Framed twins never show the app's evaluator the bare operator expression (no arithmetic control).
+    for (const fault of ['none', 'calculator', 'lenient'] as const)
+      assert.equal(tag(fault, frame), 'separator_twin_framed')
   })
   test('a host twin that also evaluates (calculator / lenient parse) rejects', () => {
     assert.equal(tag('calculator'), 'separator_twin_evaluated')
