@@ -37,7 +37,6 @@ const SHRINK_ONLY_DEBT: Readonly<Record<string, number>> = {
   'src/server/kernel/oracles/protocol-state-helpers.ts': 2,
   'src/server/kernel/oracles/protocol-state-reauth.ts': 1,
   'src/server/kernel/oracles/protocol-state.ts': 1,
-  'src/server/kernel/oracles/query-differential.ts': 1,
   'src/server/kernel/oracles/resource-scoped-rbac.ts': 1,
   'src/server/kernel/oracles/signed-url-upload-policy.ts': 1,
   'src/server/kernel/oracles/tenancy-sanitized-subset.ts': 1,

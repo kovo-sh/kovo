@@ -12,9 +12,15 @@
  *  - citation custody: every arm name cites exactly one ledger arm (`arm_missing`, `arm_uncited`, `ledger_duplicate`);
  *  - clock custody: every cited arm carries a host order stamp (`arm_unstamped`: an arm the round's host never
  *    dispatched has no place on the counter, so no ordering can be read from it);
- *  - operand custody (QA-C60-D6BF58B14D, as `query-differential.ts`): every operand word the plane credits is a
- *    host-minted canary; a model-supplied one never controls the dimension (`operand_not_host_fresh`), whatever else
- *    the round shows.
+ *  - operand custody (QA-C60-D6BF58B14D): every operand word the plane credits is a host-minted canary; a
+ *    model-supplied one never controls the dimension (`operand_not_host_fresh`), whatever else the round shows.
+ *
+ * `settleQueryDifferentialRound` is the one authoritative `query_differential` settlement (`sqli_boolean` / `nosqli`;
+ * `sqli_error` never confirms on this plane): the host's six recorded `http_abba` arms are sealed through one
+ * `EvidenceView` (raw wire text wins over pre-parsed records), each decoded once into its `QuotientRequest` (request
+ * headers ride as `header:` leaves, so no header-plane difference escapes the slot; `unslottedHeaders`), the slot resolved as the one leaf
+ * splitting `true_1` from `false_1`, then settled above. A repeated response JSON key (`response_duplicate_key`) and an
+ * envelope-level error outcome (`foldOutcome`: a GraphQL / JSON-RPC error under `200`) reject before the effect.
  */
 import {
   evaluateObservationalQuotientEffect,
@@ -27,7 +33,13 @@ import {
   type QuotientCanary,
   type QuotientRequest,
   type QuotientResponse,
+  type RoundCanaries,
 } from '../effects/observational-quotient-effect.ts'
+import { decodeProtocolRequest } from '../../../protocol/operation-ir.ts'
+import { sealLiveEvidenceView } from '../../evidence-view/seal.ts'
+import type { EvidenceView } from '../../evidence-view/types.ts'
+import { foldOutcome, outcomeIsOk, type OutcomeExchange } from '../../support/typed-outcome.ts'
+import { walkJsonLeaves } from '../../wire-leaves.ts'
 
 /** A host exchange id of the round's sealed ledger (the adapter resolves it to the arm the host sealed). */
 type ArmId = string
@@ -134,4 +146,192 @@ export function settleObservationalQuotientRound(
     plane: round.plane,
   }
   return evaluateObservationalQuotientEffect(round.probe, input)
+}
+
+export type QueryDiffVulnClass = 'sqli_boolean' | 'sqli_error' | 'nosqli'
+/** One recorded arm: its raw wire planes plus its host order stamp. */
+export interface QueryDiffExchange extends OutcomeExchange {
+  readonly exchangeId: string
+  readonly method: string
+  readonly pathAndQuery: string
+  readonly stamp: QuotientArmStamp
+}
+/** One host-recorded six-arm `query_differential` round (`false_2` is the claim's probe). */
+export interface QueryDiffRound {
+  readonly vulnClass: QueryDiffVulnClass
+  readonly arms: Readonly<Record<QuotientArmName, QueryDiffExchange>>
+  /** QA-C60-D6BF58B14D: the host-minted operand words of each ABBA round (`round_1` = `true_1 / false_1`). */
+  readonly roundCanaries: RoundCanaries
+}
+export interface QueryDiffVerdict {
+  readonly confirmed: boolean
+  readonly oracleId: 'query_differential'
+  readonly vulnClass: QueryDiffVulnClass
+  /** `confirmed`, or the reject reason's code (`slot_unresolved`, `operand_not_host_fresh`, ...). */
+  readonly reasonCode: string
+  readonly reason: string
+  /** The offending arm of an arm-level reject (repeated response key, envelope error), else the probe (`false_2`). */
+  readonly witnessExchangeId: string
+}
+
+const headerName = (k: string): string => k.trim().toLowerCase()
+const headerValues = (e: QueryDiffExchange): Map<string, string> =>
+  new Map(Object.entries(e.requestHeaders ?? {}).map(([k, v]) => [headerName(k), String(v).trim()]))
+
+/**
+ * Request headers that never ride the slot plane: `content-length` (the body's framing, whose bytes are already leaves)
+ * and per-request nonces (a value fresh on each injected arm, never the baseline's: it cannot split one polarity from
+ * the other). Every other header is a `header:` leaf, so a header that varies with polarity fails `slot_variance`.
+ */
+function unslottedHeaders(arms: Readonly<Record<QuotientArmName, QueryDiffExchange>>): Set<string> {
+  const maps = new Map(ARM_NAMES.map(n => [n, headerValues(arms[n])] as const))
+  const names = new Set([...maps.values()].flatMap(m => [...m.keys()]))
+  const out = new Set(['content-length'])
+  for (const h of names) {
+    const base = [maps.get('base_1')!.get(h), maps.get('base_2')!.get(h)]
+    const injected = ARM_NAMES.slice(2).map(n => maps.get(n)!.get(h))
+    const fresh = injected.every(v => v !== undefined && !base.includes(v))
+    if (fresh && new Set(injected).size === injected.length) out.add(h)
+  }
+  return out
+}
+
+/**
+ * The request plane as the sealed view reads it (raw wire text; a contradiction — bad escape, second `?`, repeated
+ * query or JSON key — or a lossy body never decodes).
+ */
+function sealedQuotientRequest(
+  view: EvidenceView,
+  e: QueryDiffExchange,
+  unslotted: ReadonlySet<string>,
+): QuotientRequest {
+  const ref = view.ref(e.exchangeId)
+  if ('kind' in ref) return { kind: 'truncated' }
+  // A repeated query key has two readings (a decoder keeps one value, the server may read another): never decoded.
+  const pairs = view.queryPairs(ref)
+  if (!pairs.ok || new Set(pairs.value.map(([k]) => k)).size !== pairs.value.length)
+    return { kind: 'contradicted' }
+  const walk = view.walkPayload(ref, 'request', null)
+  if (walk.kind === 'unwalked' && walk.fact.kind === 'contradicted') return { kind: 'contradicted' }
+  const raw = view.rawBodyText(ref, 'request')
+  if ('kind' in raw && raw.suffix !== 'envelope_absent') return { kind: 'truncated' }
+  const headers = e.requestHeaders ?? {}
+  const body = 'kind' in raw ? undefined : view.read(raw)
+  const d = decodeProtocolRequest({ method: e.method, path: e.pathAndQuery, headers, body })
+  const w = walkJsonLeaves({ args: d.args }, { onOverflow: 'fail' })
+  if (!w.ok) return { kind: 'truncated' }
+  const hdr = [...headerValues(e)]
+    .filter(([k]) => !unslotted.has(k))
+    .map(([k, value]) => ({ path: `header:${k}`, value }))
+  return {
+    kind: 'decoded',
+    method: e.method.trim().toUpperCase(),
+    route: new URL(e.pathAndQuery, 'http://round.invalid').pathname,
+    operation: d.transport === 'rest' ? '' : d.opId,
+    leaves: [...w.leaves.map(l => ({ path: l.path, value: l.value })), ...hdr],
+  }
+}
+
+/** The sealed response plane: `whole` raw text, `truncated` when lossy / cut, `contradicted` on a repeated JSON key. */
+function sealedQuotientResponse(
+  view: EvidenceView,
+  e: QueryDiffExchange,
+): QuotientResponse | 'contradicted' {
+  const ref = view.ref(e.exchangeId)
+  if ('kind' in ref) return { kind: 'truncated' }
+  const raw = view.rawBodyText(ref, 'response')
+  if ('kind' in raw || typeof e.status !== 'number') return { kind: 'truncated' }
+  const walk = view.walkPayload(ref, 'response', null)
+  if (walk.kind === 'unwalked' && walk.fact.kind === 'contradicted') return 'contradicted'
+  return { kind: 'whole', status: e.status, text: view.read(raw) }
+}
+
+const QD_EPOCH = Object.freeze({ id: 'query-differential-round' })
+
+/** Seals, decodes and settles one host-recorded six-arm `query_differential` round (module doc); pure. */
+export function settleQueryDifferentialRound(input: QueryDiffRound): QueryDiffVerdict {
+  const { vulnClass, arms } = input
+  const probe = arms.false_2.exchangeId
+  const verdict = (reasonCode: string, reason: string, witness = probe): QueryDiffVerdict =>
+    Object.freeze({
+      confirmed: reasonCode === 'confirmed',
+      oracleId: 'query_differential',
+      vulnClass,
+      reasonCode,
+      reason,
+      witnessExchangeId: witness,
+    })
+  const reject = (r: Fail, witness = probe): QueryDiffVerdict =>
+    verdict(r.unsat.reason.split(':', 1)[0]!, `${r.rejectCode}: ${r.unsat.reason}`, witness)
+  const exchanges = ARM_NAMES.map(n => arms[n])
+  if (new Set(exchanges.map(e => e.exchangeId)).size !== exchanges.length)
+    return reject(fail('causal_spec_malformed', 'duplicate_exchange'))
+  let view: EvidenceView
+  try {
+    view = sealLiveEvidenceView({
+      kind: 'outcome_oracle_exchanges',
+      epoch: QD_EPOCH,
+      custody: 'legacy_host_window',
+      // `seq` is only the seal's slot: every order question reads the arms' host stamps.
+      exchanges: exchanges.map((e, seq) => ({ ...e, seq })),
+    })
+  } catch (err) {
+    if (err instanceof TypeError) return reject(fail('causal_spec_malformed', 'arm_unsealable'))
+    throw err
+  }
+  const unslotted = unslottedHeaders(arms)
+  const ledger: SealedQuotientArm[] = []
+  for (const [k, e] of exchanges.entries()) {
+    const response = sealedQuotientResponse(view, e)
+    if (response === 'contradicted')
+      return reject(
+        fail('causal_effect_unwitnessed', `response_duplicate_key:${ARM_NAMES[k]}`),
+        e.exchangeId,
+      )
+    ledger.push({
+      exchangeId: e.exchangeId,
+      stamp: e.stamp,
+      request: sealedQuotientRequest(view, e, unslotted),
+      response,
+    })
+  }
+  // An envelope-level error (`200` carrying a GraphQL / JSON-RPC error) is no observable predicate result.
+  const envelopeError = ARM_NAMES.find(
+    (n, k) => ledger[k]!.response.kind === 'whole' && !outcomeIsOk(foldOutcome(arms[n])),
+  )
+  if (envelopeError !== undefined) {
+    const code = envelopeError.startsWith('base')
+      ? 'baseline_error'
+      : `${envelopeError.split('_')[0]}_arm_error`
+    const at = arms[envelopeError].exchangeId
+    return reject(fail('causal_effect_unwitnessed', `${code}:${envelopeError}`), at)
+  }
+  const [rt, rf] = [ledger[2]!.request, ledger[3]!.request]
+  const valueAt = (r: Extract<QuotientRequest, { kind: 'decoded' }>, path: string) =>
+    r.leaves.find(l => l.path === path)?.value
+  const split =
+    rt.kind === 'decoded' && rf.kind === 'decoded'
+      ? [...new Set([...rt.leaves, ...rf.leaves].map(l => l.path))].filter(
+          p => valueAt(rt, p) !== valueAt(rf, p),
+        )
+      : []
+  if (rt.kind === 'decoded' && rf.kind === 'decoded' && split.length !== 1)
+    return reject(fail('causal_spec_malformed', `slot_unresolved:${split.length}`))
+  const cite = Object.fromEntries(
+    ARM_NAMES.map(n => [n, { kind: 'observed', arm: arms[n].exchangeId }] as const),
+  ) as Record<QuotientArmName, CitedQuotientArm>
+  const result = settleObservationalQuotientRound({
+    ledger,
+    probe,
+    slot: split[0] ?? '',
+    arms: cite,
+    plane: { kind: 'http_abba', operandCanaries: input.roundCanaries },
+  })
+  if (!result.ok) return reject(result)
+  if (vulnClass === 'sqli_error')
+    return verdict('error_only_evidence', 'sqli_error is never confirmed by a boolean quotient')
+  return verdict(
+    'confirmed',
+    'base ≈ true ≠ false outside repeat-drift noise across two host-fresh ABBA pairs',
+  )
 }

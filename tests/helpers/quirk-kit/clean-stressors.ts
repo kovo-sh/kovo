@@ -19,7 +19,6 @@ import * as FB from '../../../src/server/kernel/oracles/file-boundary.ts'
 import { evaluateHeaderContract } from '../../../src/server/kernel/oracles/header-contract.ts'
 import * as RB from '../../../src/server/kernel/oracles/intra-tenant-rbac.ts'
 import * as PS from '../../../src/server/kernel/oracles/protocol-state.ts'
-import * as QD from '../../../src/server/kernel/oracles/query-differential.ts'
 import { createHostVerifiedExchangeWitness } from '../../../src/server/kernel/oracles/sca-corroborated-cve.ts'
 import * as TC from '../../../src/server/kernel/oracles/tenancy-canary.ts'
 import { evaluateTimingDose } from '../../../src/server/kernel/oracles/timing-dose.ts'
@@ -38,7 +37,12 @@ import { causalOobVerdict } from '../oob-boundary-causal-replay.ts'
 import { hostVerifiedPremiseForTest } from '../host-verified-premise.ts'
 // WRU-K4c: the kernel keeps no role ladder; the owner > member order rides a pre-probe wire separating pair.
 import { evaluateIntraTenantRbac as evaluateWireOrderedRbac } from '../rbac-wire-role-order.ts'
-import { withHostCanaries } from '../query-diff-canaries.ts'
+import {
+  settleQueryDiffFixture,
+  withHostCanaries,
+  type QueryDiffExchange,
+  type QueryDiffInput,
+} from '../query-diff-canaries.ts'
 
 /** Normalized kernel outcome: `reasonCode` is the oracle's own rejection / confirmation code. */
 export interface KernelOutcome {
@@ -595,7 +599,7 @@ const DUAL_ORG = fact('org-a invited the org-b prober (dual membership)', () => 
 const ARMS = ['b', 't1', 'f1', 't2', 'f2'] as const
 type ArmKey = (typeof ARMS)[number]
 type Q = Record<ArmKey, string>
-const qx = (id: string, query: string, body: unknown): QD.QueryDiffExchange => {
+const qx = (id: string, query: string, body: unknown): QueryDiffExchange => {
   const res = { status: 200, responseHeaders: J, responseBody: js(body) }
   return {
     exchangeId: id,
@@ -605,7 +609,7 @@ const qx = (id: string, query: string, body: unknown): QD.QueryDiffExchange => {
     ...res,
   }
 }
-const qd = (q: Q, body: (a: ArmKey) => unknown): QD.QueryDiffInput => {
+const qd = (q: Q, body: (a: ArmKey) => unknown): QueryDiffInput => {
   const x = (a: ArmKey) => qx(a, q[a], body(a))
   const pair = (t: ArmKey, f: ArmKey) => ({ trueStep: x(t), falseStep: x(f) })
   // Arms model host-minted operands (the host's round canaries): a stressor must reject before freshness.
@@ -639,7 +643,7 @@ const rows = (vanish: boolean) => (a: ArmKey) => {
   return { rows: vanish && a[0] === 'f' ? [] : [ROW], nextCursor: CURSOR[ARMS.indexOf(a)] }
 }
 const diff = (q: Q, body: (a: ArmKey) => unknown): Thunk =>
-  k(QD.evaluateQueryDifferentialOracle, () => qd(q, body))
+  k(settleQueryDiffFixture, () => qd(q, body))
 const IS_DSL = fact('the baseline q value is itself a documented filter-DSL expression', () => {
   return decodeURIComponent(DSL.b).includes(' AND ')
 })
@@ -863,7 +867,8 @@ export const CLEAN_STRESSORS: readonly CleanStressor[] = Object.freeze([
     diff(SCALAR, rows(true)),
     [
       V('documented-filter-dsl', 'intentional_query_dsl_slot', diff(DSL, rows(true)), IS_DSL),
-      V('base64-cursor-jitter', 'volatile_only_divergence', diff(SCALAR, rows(false)), ROWS_EQUAL),
+      // P2-2D-4a2: rows never change; only the opaque cursor jitters across the same-request true / false repeats.
+      V('base64-cursor-jitter', 'ambiguous_repeat_volatile', diff(SCALAR, rows(false)), ROWS_EQUAL),
     ],
   ),
   S(

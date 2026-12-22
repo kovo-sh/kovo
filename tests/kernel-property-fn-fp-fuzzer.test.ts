@@ -27,7 +27,6 @@ import * as FB from '../src/server/kernel/oracles/file-boundary.ts'
 import * as HC from '../src/server/kernel/oracles/header-contract.ts'
 import * as RB from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
 import * as PS from '../src/server/kernel/oracles/protocol-state.ts'
-import * as QD from '../src/server/kernel/oracles/query-differential.ts'
 import * as TC from '../src/server/kernel/oracles/tenancy-canary.ts'
 import * as K from './helpers/quirk-kit/kernel-mutators-v2.ts'
 import type { Rng } from './kernel-prop/generators.ts'
@@ -42,7 +41,12 @@ import { judgeLegacyBrowserPin } from './helpers/browser-exec-legacy-pin.ts'
 import { causalOobVerdict, type OobBoundaryPinInput } from './helpers/oob-boundary-causal-replay.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 import { evaluateIntraTenantRbac as evaluateWireOrderedRbac } from './helpers/rbac-wire-role-order.ts'
-import { withHostCanaries } from './helpers/query-diff-canaries.ts'
+import {
+  settleQueryDiffFixture,
+  withHostCanaries,
+  type QueryDiffExchange,
+  type QueryDiffInput,
+} from './helpers/query-diff-canaries.ts'
 import {
   addLowerReplay,
   buildAlgebraicRound,
@@ -155,7 +159,7 @@ const computeExpr = spec<DraftRound>('compute_expr', {
   }),
 })
 // ---- query_differential: boolean SQLi true/false pairs against a baseline -----------------------
-type QdIn = QD.QueryDiffInput
+type QdIn = QueryDiffInput
 const QD_X = ['baseline', 'pair1.trueStep', 'pair1.falseStep', 'pair2.trueStep', 'pair2.falseStep']
 const qdBody = (items: unknown[], n: number, extra: object = {}): string => {
   const requestId = `3f2a9c1e-4b1d-4e8a-9c7f-00000000000${n}`
@@ -173,12 +177,13 @@ const queryDiff = spec<QdIn>('query_differential', {
   gen: r => {
     const path = r.pick(['/api/v1/catalog/items', '/api/v2/products/search', '/shop/listing'])
     const item = { id: r.int(2, 9_999), name: `widget-${alpha(r, 5)}`, price: r.int(100, 99_999) }
-    const qx = (n: number, items: unknown[]): QD.QueryDiffExchange => {
+    const qx = (n: number, items: unknown[]): QueryDiffExchange => {
       // Nested (ABBA) send order: baseline 1, t1 2, f1 3, f2 4, t2 5 (arm numbers 1..5 = b, t1, f1, t2, f2).
       const seq = [0, 1, 2, 3, 5, 4][n]!
       const base = { exchangeId: `qd-${n}`, seq, method: 'GET', status: 200, responseHeaders: JH }
-      // Arm marker: fresh per arm, one word-token multiset per pair (t `2.3` / f `3.2`; operand_token_asymmetry).
-      const arm = n === 1 ? '1' : n % 2 === 0 ? `${n}.${n + 1}` : `${n}.${n - 1}`
+      // Arm marker: the baseline `1` carried verbatim, then fresh words per arm, one word-token multiset per pair
+      // (t `1-2.3` / f `1-3.2`; operand_token_asymmetry, baseline_not_carried).
+      const arm = n === 1 ? '1' : n % 2 === 0 ? `1-${n}.${n + 1}` : `1-${n}.${n - 1}`
       const pathAndQuery = `${path}?id=${item.id}&arm=${arm}`
       return { ...base, pathAndQuery, responseBody: qdBody(items, n) }
     }
@@ -191,7 +196,7 @@ const queryDiff = spec<QdIn>('query_differential', {
       pair2: pair(4),
     })
   },
-  run: p => QD.evaluateQueryDifferentialOracle(p),
+  run: p => settleQueryDiffFixture(p),
   // Non-vulnerable endpoints: the injected suffix is ignored (all arms = baseline) or never matches.
   fp_injected_arms_ignore_payload: set(p => qd('responseBody', i => qdBody([qdItem(p)], i + 1))),
   fp_injected_arms_all_empty: set(() => qd('responseBody', i => qdBody([], i + 1), [1, 2, 3, 4])),

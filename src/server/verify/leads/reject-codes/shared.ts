@@ -51,6 +51,9 @@ export const SHARED_REJECT_CODES: OracleRejectCodes = {
     // C-BIND-2: an undecoded control / arm operation (codec sentinel, repeated JSON key) is missing evidence, never a
     // refutation (query_differential unprefixed; protocol-state oracles prefix their id: `prefixedKernelLiteral`).
     operation_unobserved: 'flash_suppliable',
+    // P2-2D-4a1 / 4a2: no single decoded request leaf carries the varying slot (the `compute_expr` host producer's
+    // operand leaf, the `query_differential` adapter's true / false split): re-send one value in exactly one leaf.
+    slot_unresolved: 'flash_suppliable',
     // C23 W0: malformed / mis-shaped conservation or temporal-revocation evidence (never a lead).
     missing_input: 'integrity',
     // BH76 review: never a refutation (a retest reads only a refutation as `fixed`). An uncited concurrent mutation in

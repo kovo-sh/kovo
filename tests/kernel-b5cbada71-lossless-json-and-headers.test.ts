@@ -34,17 +34,18 @@ import {
   type TenancyCanaryInput,
 } from '../src/server/kernel/index.ts'
 import {
-  evaluateQueryDifferentialOracle,
+  qdiffPinInput,
+  settleQueryDiffFixture,
+  withHostCanaries,
   type QueryDiffExchange,
   type QueryDiffInput,
-} from '../src/server/kernel/oracles/query-differential.ts'
+} from './helpers/query-diff-canaries.ts'
 import {
   assessInjectionImpact,
   type ActorIdentity,
   type ImpactStep,
 } from '../src/server/oracle-invariants.ts'
 import { runCliInProcess } from './helpers/run-cli-in-process.ts'
-import { qdiffPinInput, withHostCanaries } from './helpers/query-diff-canaries.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -156,11 +157,11 @@ describe('n3 query-differential: a duplicate-key response arm is contradicted, n
     })
 
   test('TP twin: single-reading responses confirm', () => {
-    assert.equal(evaluateQueryDifferentialOracle(input(HIT)).reasonCode, 'confirmed')
+    assert.equal(settleQueryDiffFixture(input(HIT)).reasonCode, 'confirmed')
   })
 
   test('FP: a true arm whose fold equals the baseline is response_duplicate_key', () => {
-    const v = evaluateQueryDifferentialOracle(input(FOLDED_HIT))
+    const v = settleQueryDiffFixture(input(FOLDED_HIT))
     assert.deepEqual(
       [v.confirmed, v.reasonCode, v.witnessExchangeId],
       [false, 'response_duplicate_key', 't1'],
@@ -187,7 +188,7 @@ describe('n3 corpus pin r305-b5cbada71-dup-key-response-fold-fp: qdiffPins keep 
   })
   for (const p of doc.qdiffPins)
     test(p.id, () => {
-      const v = evaluateQueryDifferentialOracle(qdiffPinInput(p))
+      const v = settleQueryDiffFixture(qdiffPinInput(p))
       assert.deepEqual([v.confirmed, v.reasonCode], [p.expected.confirmed, p.expected.reasonCode])
     })
 })

@@ -1,19 +1,90 @@
 /**
+ * `query_differential` fixture factory (`settleQueryDifferentialRound`, `kernel/causal/adapters/observational-quotient-
+ * adapter.ts`). A fixture is a baseline plus two ABBA true / false pairs in host send order (`seq`); `sixArmRound`
+ * seals it as the host's six-arm round, `base_2` a SYNTHETIC verbatim repeat of the baseline sent right after it (a
+ * stable baseline: only ever easier to confirm, so an FP fixture that still rejects rejects on its own defect).
+ *
  * QA-C60-D6BF58B14D fixture factory: the host-minted round canaries a live prove round hands `query_differential`
  * (`prove-query-diff-settlement.ts` `roundCanaryOf`). A fixture's true / false arms model a host mint, so each round's
  * canary is the words whose position differs between the two arms' request planes (`t1 f1` / `f1 t1` -> `t1 f1`),
  * exactly the host's `mintedCanary` over the minted operand pair. Use only on arms that model host-minted operands
  * (TP twins); an FP fixture keeps its own (missing / model-supplied) canaries.
  */
+import type { OrderEpochId } from '../../src/server/core/ports/kernel-host-ports.ts'
 import { unicodeTokens } from '../../src/server/core/text/unicode-tokens.ts'
+import {
+  settleQueryDifferentialRound,
+  type QueryDiffRound,
+  type QueryDiffVerdict,
+  type QueryDiffVulnClass,
+} from '../../src/server/kernel/causal/adapters/observational-quotient-adapter.ts'
 import type {
+  QuotientArmName,
   QuotientCanary,
   RoundCanaries,
 } from '../../src/server/kernel/causal/effects/observational-quotient-effect.ts'
-import type {
-  QueryDiffExchange,
-  QueryDiffInput,
-} from '../../src/server/kernel/oracles/query-differential.ts'
+import type { OutcomeExchange } from '../../src/server/kernel/support/typed-outcome.ts'
+
+export type { QueryDiffVerdict, QueryDiffVulnClass }
+
+/** One fixture read: raw wire planes plus the host send order `seq`. */
+export interface QueryDiffExchange extends OutcomeExchange {
+  readonly exchangeId: string
+  readonly seq: number
+  readonly method: string
+  readonly pathAndQuery: string
+}
+export interface QueryDiffPair {
+  readonly trueStep: QueryDiffExchange
+  readonly falseStep: QueryDiffExchange
+}
+export interface QueryDiffInput {
+  readonly vulnClass: QueryDiffVulnClass
+  readonly baseline: QueryDiffExchange
+  readonly pair1: QueryDiffPair
+  readonly pair2: QueryDiffPair
+  /** Absent (a legacy corpus input) = no host mint record: `model_supplied`. */
+  readonly roundCanaries?: RoundCanaries
+}
+
+const FIXTURE_EPOCH = 'query-diff-fixture' as OrderEpochId
+
+/** The fixture as the host's six-arm round (module doc): each arm stamped by its `seq` rank on one counter. */
+export function sixArmRound(input: QueryDiffInput): QueryDiffRound {
+  const { baseline, pair1, pair2 } = input
+  const repeat = {
+    ...baseline,
+    exchangeId: `${baseline.exchangeId}#repeat`,
+    seq: baseline.seq + 0.5,
+  }
+  const reads: Record<QuotientArmName, QueryDiffExchange> = {
+    base_1: baseline,
+    base_2: repeat,
+    true_1: pair1.trueStep,
+    false_1: pair1.falseStep,
+    true_2: pair2.trueStep,
+    false_2: pair2.falseStep,
+  }
+  const rank = Object.values(reads)
+    .map(e => e.seq)
+    .sort((a, b) => a - b)
+  const arms = Object.fromEntries(
+    Object.entries(reads).map(([n, { seq, ...e }]) => {
+      const at = 2 * rank.indexOf(seq)
+      const span = { orderEpochId: FIXTURE_EPOCH, startOrder: at, endOrder: at + 1 }
+      return [n, { ...e, stamp: { kind: 'stamped', span } }]
+    }),
+  ) as unknown as QueryDiffRound['arms']
+  return {
+    vulnClass: input.vulnClass,
+    arms,
+    roundCanaries: input.roundCanaries ?? MODEL_SUPPLIED_CANARIES,
+  }
+}
+
+/** Settles a fixture through the one authoritative `query_differential` path. */
+export const settleQueryDiffFixture = (input: QueryDiffInput): QueryDiffVerdict =>
+  settleQueryDifferentialRound(sixArmRound(input))
 
 /** Entropy a fixture attests for its minted words (a host `booleanOperands` alnum draw attests ~70 bits). */
 export const FIXTURE_CANARY_BITS = 64
@@ -77,3 +148,30 @@ export const qdiffPinInput = (p: {
   readonly side?: string
   readonly input: QueryDiffInput
 }): QueryDiffInput => (p.side === 'tp' ? withHostCanaries(p.input) : p.input)
+
+/** One corpus `qdiffPins` entry (its `expected.reasonCode` names the deleted five-read oracle's code). */
+export interface QdiffPin {
+  readonly id: string
+  readonly side?: string
+  readonly input: QueryDiffInput
+  readonly expected: { readonly confirmed: boolean; readonly reasonCode?: string }
+}
+
+/**
+ * P2-2D-4a2: a corpus `qdiffPins` entry on the six-arm adapter pins its verdict, never the deleted oracle's code: a
+ * `tp` twin confirms; an `fp` pin rejects as recorded AND again with the host canaries its arms would carry, so it
+ * rejects on its own request / response defect — unless that defect is canary custody itself
+ * (`operand_not_host_fresh`). Returns the as-recorded verdict.
+ */
+export function assertQdiffPin(p: QdiffPin): QueryDiffVerdict {
+  const v = settleQueryDiffFixture(qdiffPinInput(p))
+  if (v.confirmed !== p.expected.confirmed)
+    throw new Error(
+      `${p.id}: expected confirmed=${p.expected.confirmed}, got ${v.reasonCode} (${v.reason})`,
+    )
+  if (!p.expected.confirmed && p.expected.reasonCode !== 'operand_not_host_fresh') {
+    const minted = settleQueryDiffFixture(withHostCanaries(p.input))
+    if (minted.confirmed) throw new Error(`${p.id}: confirms once its arms carry host canaries`)
+  }
+  return v
+}

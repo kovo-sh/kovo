@@ -148,7 +148,7 @@ function quoteBalancedFrame({ style, sqlBreakout }: PairFrame): PairFrame | null
 }
 
 /**
- * `identical_error_envelopes` on a 2xx baseline: the minted boolean frame broke the statement for both arms (a
+ * `true_arm_error` on a 2xx baseline: the minted boolean frame broke the statement for the true arms (a
  * quote style on a numeric slot, or a `--` tail swallowing trailing SQL). For each `ALLOWED_BOOLEAN_STYLES` style the
  * round never sent and the pair's `baseValue` admits (`untriedStyleFrame`), then the recorded comment-tailed quoted
  * style's quote-balanced frame (`quoteBalancedFrame`), mint TWO fresh host pairs (same baseValue / param, one per

@@ -35,10 +35,11 @@ import {
   type FileBoundaryReadInput,
 } from '../src/server/kernel/oracles/file-boundary.ts'
 import {
-  evaluateQueryDifferentialOracle,
+  MODEL_SUPPLIED_CANARIES,
+  settleQueryDiffFixture,
   type QueryDiffExchange,
   type QueryDiffInput,
-} from '../src/server/kernel/oracles/query-differential.ts'
+} from './helpers/query-diff-canaries.ts'
 import { createHostVerifiedExchangeWitness } from '../src/server/kernel/oracles/sca-corroborated-cve.ts'
 import { verifyBooleanArmBaseParity } from '../src/server/kernel/support/boolean-pair.ts'
 import {
@@ -60,7 +61,6 @@ import { nestedArmSeq } from './helpers/query-diff-send-order.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 import { causalOobVerdict } from './helpers/oob-boundary-causal-replay.ts'
 import { withWireRoleOrder } from './helpers/rbac-wire-role-order.ts'
-import { MODEL_SUPPLIED_CANARIES } from './helpers/query-diff-canaries.ts'
 import {
   buildAlgebraicRound,
   observedId,
@@ -403,13 +403,26 @@ const searchDifferential = (baselineTerm: string, baselineRows: number): QueryDi
 })
 
 test('#1 query_differential: two plain search terms with different row counts are rejected (no base-parity pair)', () => {
-  const replay = evaluateQueryDifferentialOracle(searchDifferential('alpha', 2))
+  // Plain search terms carry no host mint: custody rejects them, and so does the quotient under minted canaries.
+  const minted = {
+    round_1: { kind: 'host_minted', value: 'kq7', entropyBits: 64 },
+    round_2: { kind: 'host_minted', value: 'mx9', entropyBits: 64 },
+  } as const
+  const replay = settleQueryDiffFixture(searchDifferential('alpha', 2))
   assert.equal(replay.confirmed, false)
-  assert.equal(replay.reasonCode, 'true_arm_replays_baseline')
-  assert.equal(replay.witnessExchangeId, 't1')
-  const unrelated = evaluateQueryDifferentialOracle(searchDifferential('gamma', 1))
+  assert.equal(replay.reasonCode, 'operand_not_host_fresh')
+  const replayMinted = settleQueryDiffFixture({
+    ...searchDifferential('alpha', 2),
+    roundCanaries: minted,
+  })
+  assert.equal(replayMinted.reasonCode, 'true_arm_replays_baseline')
+  const unrelated = settleQueryDiffFixture(searchDifferential('gamma', 1))
   assert.equal(unrelated.confirmed, false)
-  assert.equal(unrelated.reasonCode, 'true_not_baseline_equivalent')
+  const unrelatedMinted = settleQueryDiffFixture({
+    ...searchDifferential('gamma', 1),
+    roundCanaries: minted,
+  })
+  assert.equal(unrelatedMinted.confirmed, false, unrelatedMinted.reason)
   // Twin property: plain arms carry no boolean predicate, so there is no shared base / opposing truth pair to bind.
   const parity = verifyBooleanArmBaseParity({ controlValue: 'alpha', variantValue: 'beta' })
   assert.ok(parity.ok)

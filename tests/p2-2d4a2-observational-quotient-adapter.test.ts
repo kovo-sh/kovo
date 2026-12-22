@@ -4,8 +4,8 @@
  * adapter.ts`) and its six-arm host producer (`prove-query-diff-settlement.ts`). A host-minted six-arm round
  * (`base_1 < base_2 < t1 < f1 < f2 < t2`) confirms; the rejecting FP pin (an order-sensitive phrase lookup over
  * model-supplied operand words) rejects `operand_not_host_fresh`, and so do an unstable baseline, a missing / uncited /
- * unstamped arm and a truncated / contradicted request with typed misses. The producer reports one telemetry tag per
- * `query_differential` settlement beside the authoritative kernel verdict; a round that never repeated its baseline is
+ * unstamped arm and a truncated / contradicted request with typed misses. The producer's settled round is the one
+ * authoritative `query_differential` verdict (one telemetry tag per settlement); a round that never repeated its baseline is
  * host-replayed as a full fresh six-arm window (`replayHostSixArmWindow`). HTTP boolean-pair operands (numeric, 64-bit
  * safe) clear the plane's 16-bit round floor (the 127-bit floor binds `db_wire_ast` digests), and a volatile request-id
  * / timestamp is projected out as repeat-drift Noise; a clean twin whose true / false arms differ only inside Noise

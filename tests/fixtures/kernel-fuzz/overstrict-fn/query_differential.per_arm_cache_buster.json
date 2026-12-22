@@ -1,0 +1,8 @@
+{
+  "cell": "query_differential:per_arm_cache_buster",
+  "status": {
+    "bucket": "slot_unresolved",
+    "kind": "tdd_target"
+  },
+  "ticket": "R3-05 burndown (P2-2D-4a2): the six-arm observational_quotient round credits exactly one varying request leaf (the slot); a per-arm cache-buster leaf varies beside it, so the round rejects slot_unresolved"
+}
