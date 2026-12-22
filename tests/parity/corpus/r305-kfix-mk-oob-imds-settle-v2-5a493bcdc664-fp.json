@@ -1,0 +1,81 @@
+{
+  "id": "r305-kfix-mk-oob-imds-settle-v2-5a493bcdc664-fp",
+  "side": "fp",
+  "archetype": "r3-05-oob-custody-blind-webhook-fp",
+  "description": "R3-05 rejecting FP (kfix-mk-oob-imds-settle-v2 independent review): a direct-trigger OOB round whose inert control twin completed in the SAME host millisecond the probe was sent (equal stamps are no host order), so the control never provably finished before the probe and keeps its full round-end listener watch. The only boundary evidence is an HTTP IMDS sentinel receipt stamped well past the latency-matched close a strictly-ordered control would have claimed, but still inside the full watch: it overlaps the control and rejects as oob_imds_control_overlap, never internal_imds_boundary. Guards the msStrictlyBefore(control.done, probe.sent) precondition of the narrowed IMDS watch against an at-or-before relaxation.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/oob-boundary-tier.ts"
+    ],
+    "classes": [
+      "oob_custody",
+      "ssrf",
+      "blind_oob"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-918",
+    "category": "ssrf",
+    "title": "Direct-trigger Tier B IMDS sentinel credited to the probe when the control ended in the probe-send millisecond",
+    "vulnClass": "ssrf",
+    "impact": "An unordered control (done == probe sent) keeps its full listener watch, so a late IMDS sentinel receipt it could have caused is never attributed to the probe."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "ssrf",
+    "claimedDelta": "Target fetched the cloud metadata endpoint after the probe preview request; the control preview finished in the same millisecond the probe was sent.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/preview"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"preview\":\"\",\"queued\":false}",
+      "requestJson": {
+        "url": "https://control.kovo.invalid/"
+      }
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"queued\":true}",
+      "requestJson": {
+        "url": "https://collector.kovo.invalid/t/probe"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.c1.status == 200), confirmed: false, observed: .steps.p1.status, expected: \"rejected: a control that ended in the probe-send ms is unordered, keeps its full watch, and a late IMDS sentinel inside it overlaps (oob_imds_control_overlap)\" }"
+  },
+  "source": "independent_review"
+}
