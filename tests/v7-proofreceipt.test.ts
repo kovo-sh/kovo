@@ -18,7 +18,6 @@ import type { DeclarativeReplaySpec } from '../src/replay-spec.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import { Execution } from '../src/server/execution.ts'
-import type { ExecVerifier } from '../src/server/verify/inline/exec-verify.ts'
 import { RETIRED_LEGACY_SPEC_REASON, verifyReplaySpec } from '../src/server/verify/replay/replay-verifier.ts'
 import { proofReceiptMode } from '../src/server/proof-receipt.ts'
 import {
@@ -574,22 +573,6 @@ test('M0: a late blind pending_oob callback for an SSRF canary never becomes a c
     respHeaders: { 'content-type': 'application/json' },
     body: JSON.stringify({ status: 'queued' }),
     durationMs: 9,
-  })
-  // H-20: broker exchanges keep only the request path/headers, so an XML request body carrier
-  // is indexed through the run-scoped request-side carrier map (as `kovo_verify` / `prove.oob` do).
-  const { verifier } = execution as unknown as { verifier: Pick<ExecVerifier, 'recordOobCarrier'> }
-  verifier.recordOobCarrier(runId, xxe.token, {
-    exchangeId: xxeCarrier.id,
-    origin,
-    method: 'POST',
-    pathAndQuery: '/v1/import/preview',
-    status: 202,
-    personaHandle: null,
-    assignmentId: worker.id,
-    reqHeaders: { 'content-type': 'application/xml' },
-    respHeaders: { 'content-type': 'application/json' },
-    requestBody: `<?xml version="1.0"?><!DOCTYPE root [<!ENTITY x SYSTEM "${xxe.httpUrl}">]><root>&x;</root>`,
-    responseBody: JSON.stringify({ status: 'queued' }),
   })
   assert.equal(canaryBroker.recordCallback({
     token: xxe.token,

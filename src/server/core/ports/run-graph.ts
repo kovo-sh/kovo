@@ -146,7 +146,6 @@ const SEAM_COUNTERS = [
   'seam.lead.write_through.retracted',
   'seam.lead.write_through.failed',
   'finding.cvss_v31.calibrated',
-  'seam.oob_custody.unbound',
   ...C22_LLM_SEAM_COUNTERS,
   ...C29_C30_SWARM_SEAM_COUNTERS,
   ...C32_RBAC_SEAM_COUNTERS,
@@ -344,7 +343,6 @@ interface RunGraphBindings {
   readonly frontierStore: unknown
   readonly findingSink: unknown
   readonly exchangeRecorder: unknown
-  readonly oobCustodySink: unknown
 }
 
 /** The frozen, zero-optional per-run service graph built once by `composeRun`. */
@@ -369,8 +367,6 @@ export interface RunGraph<T extends RunGraphBindings> {
   readonly frontierStore: T['frontierStore']
   readonly findingSink: T['findingSink']
   readonly exchangeRecorder: T['exchangeRecorder']
-  /** SL2-01: the run's ONE OOB custody sink (K4-confirmed boundaries -> the late-promotion drain). */
-  readonly oobCustodySink: T['oobCustodySink']
   /** C24 W0-A: the run's ONE Plane-1 lossless wire capture store (shared by browser, broker, and replay lanes). */
   readonly capturedWireVault: CapturedWireVaultPort
   readonly scope: RunScope

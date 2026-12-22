@@ -32,7 +32,6 @@ import type { Assignment, Run, Store } from '../store.ts'
 import type { RecordedRequestExchange } from '../core/ports/recorded-exchange.ts'
 import type { recordWireExchange } from '../verify/exchange-recorder.ts'
 import type { createFindingSink, FindingSink } from '../verify/finding-sink.ts'
-import type { OobCustodyAttestation } from '../verify/inline/exec-verify-oob.ts'
 import type { OobTargetScope } from '../verify/coding-prove/oob-round-drain.ts'
 import type { IntraTenantRolePremise } from '../kernel/oracles/intra-tenant-rbac.ts'
 import type { ConfirmedOperationLedger } from '../verify/leads/lead-admission.ts'
@@ -85,8 +84,6 @@ export interface RunFindingSinkSlot {
 export interface RunExchangeRecorder {
   record(input: Omit<Parameters<typeof recordWireExchange>[1], 'run'>): { readonly id: string }
 }
-/** SL2-01: run-bound `ExecVerifier.attestOobCustody` (verify-RPC `oobCustodySink`). */
-export type RunOobCustodySink = (attestation: OobCustodyAttestation) => void
 export type LiveRunGraph = RunGraph<{
   readonly config: LiveRunConfig
   readonly storage: Store
@@ -106,7 +103,6 @@ export type LiveRunGraph = RunGraph<{
   readonly frontierStore: AssetFrontierStoreOptions
   readonly findingSink: RunFindingSinkSlot
   readonly exchangeRecorder: RunExchangeRecorder
-  readonly oobCustodySink: RunOobCustodySink
 }>
 /**
  * DJBLH W0-C: a run's sensor custody. `signingKey` is the run's fresh 256-bit host key (its ONE fact log signs every
