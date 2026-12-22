@@ -7,7 +7,10 @@ import { classifyBrowserHttpRequest, resolvePersonaForBrowserRequest, ScopedBrow
 import type { PlaywrightBrowserLike } from '../src/server/boundary/browser/scoped-browser.ts'
 import { HOP_LEASE_ONLY, affordanceFingerprint, installWireTap, interceptBrowserRequest, routerTrailInitScript } from '../src/server/boundary/browser/wire-tap.ts'
 import type { WireTapContext, WireTapDeps, WireTapRecord, WireTapRoute, WireTapSite } from '../src/server/boundary/browser/wire-tap.ts'
-import type { BrokerExchangeResult, Grant, RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import type { Grant, PublicAddress, RawHttpResponse } from '../src/server/boundary/transport/broker.ts'
+import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
+import type { ScopePolicy } from '../src/server/core/scope/policy.ts'
 import { classifyApqTier1Negotiation, evaluateReadOnlyPrivilegedGuard, isVerifiedReadOnlyGraphqlQuery } from '../src/server/core/scope/policy.ts'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import { mintOperationKey } from '../src/server/protocol/operation-key.ts'
@@ -40,20 +43,33 @@ function fakeRoute(init: { url: string; method?: string; headers?: Record<string
   return { route, out }
 }
 
-function fakeBroker(body = '{"items":[{"id":1}]}') {
+const publicAddr: PublicAddress = { address: '93.184.216.34', family: 4 }
+const ADMIN_SESSION = 'sid=admin-session-token-0001'
+const adminPersona: ResolvedPersona = {
+  id: 'id-admin', handle: 'admin', roleLabel: 'admin', originAllowlist: [APP, API], authKind: 'cookie',
+  headerName: null, secret: ADMIN_SESSION, canaryMarkers: [],
+}
+
+/**
+ * Real `RequestBroker` over a stub outer-edge transport. `calls` records every hop that actually reached the wire;
+ * `persona` is attributed from the custodied session cookie the broker put on that wire request.
+ */
+function wireBroker(body = '{"items":[{"id":1}]}') {
   const calls: Array<{ origin: string; method: string; pathAndQuery: string; persona?: string }> = []
-  const broker = {
-    executeHttp: async (req: { origin: string; method: string; pathAndQuery: string; persona?: string }) => {
-      calls.push({ origin: req.origin, method: req.method, pathAndQuery: req.pathAndQuery, ...(req.persona ? { persona: req.persona } : {}) })
-      return { status: 200, respHeaders: { 'content-type': 'application/json' }, mediaType: 'application/json', body } as unknown as BrokerExchangeResult
-    },
-    sessionCookiesForBrowser: () => [],
+  const transport = async (
+    url: URL, _addr: PublicAddress, _signal: AbortSignal, options?: { method?: string; headers?: Record<string, string> },
+  ): Promise<RawHttpResponse> => {
+    const cookie = Object.entries(options?.headers ?? {}).find(([k]) => k.toLowerCase() === 'cookie')?.[1] ?? ''
+    const persona = cookie.includes(ADMIN_SESSION) ? { persona: 'admin' } : {}
+    calls.push({ origin: url.origin, method: options?.method ?? 'GET', pathAndQuery: `${url.pathname}${url.search}`, ...persona })
+    return { status: 200, headers: { 'content-type': 'application/json' }, body, bodyBytes: Buffer.byteLength(body) }
   }
-  return { broker: broker as unknown as RequestBroker, calls }
+  return { broker: new RequestBroker({ resolve: async () => [publicAddr], transport }), calls }
 }
 
 function makeSite(opts: {
   runId: string; tier?: number; persona?: string; readOnlyPrivileged?: { primaryHref: string } | null; broker?: RequestBroker
+  scopePolicy?: ScopePolicy
 }) {
   const denied: string[] = []
   const records: WireTapRecord[] = []
@@ -61,10 +77,12 @@ function makeSite(opts: {
   const grant = {
     canRead: (origin: string) => origin === APP || origin === API,
     audit: (decision: string, origin: string) => { audits.push(`${decision}:${origin}`) },
-    scopePolicy: undefined,
+    tier: opts.tier ?? 1,
+    personas: new Map([['admin', adminPersona]]),
+    scopePolicy: opts.scopePolicy,
   } as unknown as Grant
   const site: WireTapSite = {
-    broker: opts.broker ?? fakeBroker().broker,
+    broker: opts.broker ?? wireBroker().broker,
     grant,
     tier: opts.tier ?? 1,
     allowLocalLab: false,
@@ -136,7 +154,7 @@ describe('boundary Operation Ledger: opKey parity with the Operation IR', () => 
 describe('boundary WireTap -> Operation Ledger', () => {
   test('Tier-1 policy denial records a shape-only denied_policy row (zero raw values) and never reaches the broker', async () => {
     const runId = `run-${randomUUID()}`
-    const { broker, calls } = fakeBroker()
+    const { broker, calls } = wireBroker()
     const { site, denied, audits } = makeSite({ runId, broker })
     const out = await tap(site, {
       url: `${APP}/api/users/42?token=${SECRET}`, method: 'PATCH',
@@ -163,7 +181,7 @@ describe('boundary WireTap -> Operation Ledger', () => {
 
   test('cross-origin XHR rows are attributed to the TRUE origin (api.lab, zero rows on app.lab) and keep in-grant previews', async () => {
     const runId = `run-${randomUUID()}`
-    const { broker, calls } = fakeBroker()
+    const { broker, calls } = wireBroker()
     const { site, records } = makeSite({ runId, broker })
     const out = await tap(site, { url: `${API}/v1/items?page=2`, headers: { referer: `${APP}/dashboard` }, resourceType: 'xhr' })
     assert.equal(out.fulfilled?.status, 200)
@@ -183,8 +201,10 @@ describe('boundary WireTap -> Operation Ledger', () => {
 
   test('Apollo APQ: hash-only Tier-1 request is negotiated locally, full read re-send is sent, mutation re-send is denied + recorded', async () => {
     const runId = `run-${randomUUID()}`
-    const { broker, calls } = fakeBroker()
-    const { site } = makeSite({ runId, broker })
+    const { broker, calls } = wireBroker()
+    // A verified GraphQL read is a POST: the real broker admits it at Tier 1 only under a host-confirmed read-only contract.
+    const scopePolicy: ScopePolicy = { mode: 'prod_readonly', targetOrigins: [APP, API], confirmedGraphqlEndpoints: ['/graphql'] }
+    const { site } = makeSite({ runId, broker, scopePolicy })
     const query = 'query Feed { feed { id title } }'
     const hash = sha256(query)
     const ext = { persistedQuery: { version: 1, sha256Hash: hash } }
@@ -195,6 +215,7 @@ describe('boundary WireTap -> Operation Ledger', () => {
     assert.equal(calls.length, 0, 'hash-only APQ is never sent blind')
 
     const resend = await tap(site, { url: `${API}/graphql`, method: 'POST', headers, body: JSON.stringify({ query, operationName: 'Feed', variables: {}, extensions: ext }) })
+    console.error("DBG", JSON.stringify(operationLedgerForRun(runId).snapshot().rows.map(r => [r.disposition, r.denyReason, r.source])))
     assert.equal(resend.fulfilled?.status, 200)
     assert.equal(calls.length, 1)
 
@@ -249,9 +270,9 @@ describe('boundary WireTap -> Operation Ledger', () => {
 
   test('readOnlyPrivileged WireTap: persona SPA logout XHR is denied + recorded; the explicitly requested navigation is exempt', async () => {
     const runId = `run-${randomUUID()}`
-    const { broker, calls } = fakeBroker()
+    const { broker, calls } = wireBroker()
     const primaryHref = `${APP}/account/delete-confirm`
-    const { site } = makeSite({ runId, broker, persona: 'admin', readOnlyPrivileged: { primaryHref } })
+    const { site } = makeSite({ runId, broker, tier: 2, persona: 'admin', readOnlyPrivileged: { primaryHref } })
     const logout = await tap(site, { url: `${APP}/api/session/logout`, resourceType: 'fetch' })
     assert.equal(logout.aborted, 'blockedbyclient')
     const nav = await tap(site, { url: primaryHref, resourceType: 'document' })
@@ -310,8 +331,7 @@ describe('boundary WireTap -> Operation Ledger', () => {
       isConnected: () => true,
       close: async () => undefined,
     }
-    const { broker, calls } = fakeBroker()
-    Object.assign(broker, { getRegisteredSecrets: () => [], getStorage: () => undefined })
+    const { broker, calls } = wireBroker()
     const scoped = new ScopedBrowser(broker, { launchBrowser: async () => fakeBrowser as unknown as PlaywrightBrowserLike })
     t.after(() => scoped.close())
     const grant = { canRead: (o: string) => o === APP || o === API, audit: () => undefined, allowLocalLab: false, tier: 1 } as unknown as Grant

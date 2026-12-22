@@ -1,7 +1,7 @@
 /**
  * Rung-1 (<5s, no Chromium, no network) contract of the isolated visit's document-referenced passive subresource gate;
  * the real-Chromium execution twin is `tests/ui/browser-exec-passive-asset-origins.test.ts`.
- *   - gate (real `ScopedBrowser` + WireTap over a fake Playwright context and fake broker): on an attestation-armed
+ *   - gate (real `ScopedBrowser` + WireTap over a fake Playwright context and a real broker on a stub wire): on an attestation-armed
  *     visit only the exact `<script src>` URL the in-scope document references reaches the broker, as a passive asset
  *     hop (no persona, no session label / CSRF binding); its first bytes are SHA-256 pinned and served to the next
  *     visit without a re-fetch even when the origin now serves other bytes; an SRI mismatch, an unreferenced URL on
@@ -25,12 +25,8 @@ import type {
   BrowserVisitResult,
   PlaywrightBrowserLike,
 } from '../src/server/boundary/browser/scoped-browser-types.ts'
-import type {
-  BrokerExchangeResult,
-  BrokerHttpRequest,
-  Grant,
-  RequestBroker,
-} from '../src/server/boundary/transport/broker.ts'
+import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import type { Grant, PublicAddress, RawHttpResponse } from '../src/server/boundary/transport/broker.ts'
 import { HostMintedOracle } from '../src/server/proof-receipt.ts'
 import {
   mintBrowserExecNonce,
@@ -145,30 +141,41 @@ function fakeChromium(subrequests: readonly Sub[], outcomes: Outcome[]): Playwri
   }
 }
 
-function fakeBroker(sent: BrokerHttpRequest[], bodyFor: (path: string) => string): RequestBroker {
-  return {
-    executeHttp: async (req: BrokerHttpRequest) => {
-      sent.push(req)
-      const body = bodyFor(req.pathAndQuery)
-      return {
-        origin: req.origin,
-        method: req.method,
-        pathAndQuery: req.pathAndQuery,
-        status: 200,
-        mediaType: req.origin === APP ? 'text/html' : 'application/javascript',
-        reqHeaders: {},
-        respHeaders: {},
-        setCookies: [],
-        bodyPreview: '',
-        body,
-        bodyBytes: Buffer.byteLength(body),
-        durationMs: 1,
-      } as unknown as BrokerExchangeResult
-    },
-    sessionCookiesForBrowser: () => [],
-    getRegisteredSecrets: () => [],
-    getStorage: () => undefined,
-  } as unknown as RequestBroker
+/** One request that reached the outer-edge wire transport, as the real `RequestBroker` sent it. */
+interface WireHop {
+  readonly origin: string
+  readonly pathAndQuery: string
+  readonly cookie: string | null
+  readonly authorization: string | null
+}
+
+const publicAddr: PublicAddress = { address: '93.184.216.34', family: 4 }
+
+/**
+ * Real `RequestBroker` over a stub outer-edge transport. Every response sets a per-origin cookie, so a hop that rode
+ * a session jar carries it on the wire on the next visit; a passive asset hop never may.
+ */
+function wireBroker(sent: WireHop[], bodyFor: (path: string) => string): RequestBroker {
+  const transport = async (
+    url: URL, _addr: PublicAddress, _signal: AbortSignal, options?: { headers?: Record<string, string> },
+  ): Promise<RawHttpResponse> => {
+    const header = (name: string) =>
+      Object.entries(options?.headers ?? {}).find(([k]) => k.toLowerCase() === name)?.[1] ?? null
+    sent.push({
+      origin: url.origin, pathAndQuery: `${url.pathname}${url.search}`, cookie: header('cookie'), authorization: header('authorization'),
+    })
+    const body = bodyFor(`${url.pathname}${url.search}`)
+    return {
+      status: 200,
+      headers: {
+        'content-type': url.origin === APP ? 'text/html' : 'application/javascript',
+        'set-cookie': [`sid_${url.hostname.split('.')[0]}=jar-bound; Path=/`],
+      },
+      body,
+      bodyBytes: Buffer.byteLength(body),
+    }
+  }
+  return new RequestBroker({ resolve: async () => [publicAddr], transport })
 }
 
 const appGrant = (): Grant => ({
@@ -181,9 +188,9 @@ const appGrant = (): Grant => ({
 
 describe('passive subresource gate (fake Chromium, real WireTap)', () => {
   test('armed visits: exact referenced script only, credential-free, pinned; everything else refused', async () => {
-    const sent: BrokerHttpRequest[] = []
+    const sent: WireHop[] = []
     let cdnVersion = 1
-    const broker = fakeBroker(sent, path =>
+    const broker = wireBroker(sent, path =>
       path === '/page' ? DOCUMENT : path === '/w.js' ? `${WIDGET}//v${cdnVersion}` : 'tampered',
     )
     const outcomes: Outcome[] = []
@@ -220,11 +227,10 @@ describe('passive subresource gate (fake Chromium, real WireTap)', () => {
         'only referenced URLs reach the broker',
       )
       for (const hop of cdnHops) {
-        assert.equal(hop.persona, undefined)
-        assert.equal(hop.session, undefined, 'no session jar on a passive hop')
-        assert.equal(hop.csrfBind, undefined)
+        assert.equal(hop.authorization, null, 'no persona credential on a passive hop')
+        assert.equal(hop.cookie, null, 'no session jar on a passive hop')
       }
-      assert.equal(sent.find(r => r.origin === APP)?.session, 'probe-session')
+      assert.equal(sent.find(r => r.origin === APP)?.cookie, null, 'fresh probe-session jar')
       assert.equal(sent.filter(r => r.origin === FOREIGN).length, 0)
       const served = outcomes.filter(o => o.fulfilled !== null).map(o => o.url)
       assert.deepEqual(
@@ -246,9 +252,11 @@ describe('passive subresource gate (fake Chromium, real WireTap)', () => {
       sent.length = 0
       const second = await visit(NONCE)
       assert.deepEqual(
-        sent.filter(r => r.origin === CDN).map(r => r.pathAndQuery),
-        ['/sri.js'],
+        sent.filter(r => r.origin === CDN).map(r => ({ path: r.pathAndQuery, cookie: r.cookie })),
+        [{ path: '/sri.js', cookie: null }],
+        'the CDN Set-Cookie from visit one never rides a passive hop',
       )
+      assert.equal(sent.find(r => r.origin === APP)?.cookie, 'sid_app=jar-bound', 'the document hop rides the probe-session jar')
       assert.equal(outcomes.find(o => o.url === `${CDN}/w.js`)?.fulfilled, `${WIDGET}//v1`)
       assert.deepEqual(second.subresources?.pinned, first.subresources?.pinned)
 

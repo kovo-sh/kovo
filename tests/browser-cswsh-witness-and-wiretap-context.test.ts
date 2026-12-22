@@ -23,27 +23,22 @@ import type {
   WireTapRoute,
   WireTapSite,
 } from '../src/server/boundary/browser/wire-tap.ts'
-import type {
-  BrokerExchangeResult,
-  Grant,
-  RequestBroker,
-} from '../src/server/boundary/transport/broker.ts'
+import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import type { Grant, PublicAddress, RawHttpResponse } from '../src/server/boundary/transport/broker.ts'
 
 const APP = 'https://app.example.test'
 const API = 'https://api.example.test'
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 
-const fakeBroker = {
-  executeHttp: async () =>
-    ({
-      status: 200,
-      respHeaders: { 'content-type': 'application/json' },
-      mediaType: 'application/json',
-      body: '{"ok":true}',
-      bodyBytes: 11,
-    }) as unknown as BrokerExchangeResult,
-  sessionCookiesForBrowser: () => [],
-} as unknown as RequestBroker
+const publicAddr: PublicAddress = { address: '93.184.216.34', family: 4 }
+const jsonOk = async (): Promise<RawHttpResponse> => ({
+  status: 200,
+  headers: { 'content-type': 'application/json' },
+  body: '{"ok":true}',
+  bodyBytes: 11,
+})
+/** Real `RequestBroker`; only the outer-edge DNS resolver and wire transport are stubbed (200 JSON). */
+const wireBroker = new RequestBroker({ resolve: async () => [publicAddr], transport: jsonOk })
 
 function tapGrant(): Grant {
   return {
@@ -67,7 +62,7 @@ async function tappedContext(): Promise<{
   }
   const records: WireTapRecord[] = []
   const site: WireTapSite = {
-    broker: fakeBroker,
+    broker: wireBroker,
     grant: tapGrant(),
     tier: 1,
     allowLocalLab: false,
@@ -208,7 +203,7 @@ const probeReq = (url = `ws://127.0.0.1:${wsPort}/socket`) => ({
 describe('ScopedBrowser.runCrossOriginWsProbe witness contract (Mode 2, real Chromium)', () => {
   test('connected socket from the virtual cross-site page: frame digests, close code, Lax-seeded persona cookie', async t => {
     if (chromiumGap) return t.skip(chromiumGap)
-    const scoped = new ScopedBrowser(fakeBroker)
+    const scoped = new ScopedBrowser(wireBroker)
     const w = await scoped.runCrossOriginWsProbe(
       probeReq(),
       probeGrant(),
@@ -301,7 +296,7 @@ describe('ScopedBrowser.runCrossOriginWsProbe witness contract (Mode 2, real Chr
       await reason(probeReq(), probeGrant({ cookies: false })),
       'cswsh_probe_persona_no_browser_cookies',
     )
-    const scoped = new ScopedBrowser(fakeBroker)
+    const scoped = new ScopedBrowser(wireBroker)
     await assert.rejects(
       scoped.runCrossOriginWsProbe(probeReq(), probeGrant({ tier: 0 }), signal),
       /Tier 0/,

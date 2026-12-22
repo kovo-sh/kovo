@@ -21,12 +21,8 @@ import {
 import type { WireTapRoute } from '../src/server/boundary/browser/wire-tap.ts'
 import { resolveAndValidateHost } from '../src/server/boundary/egress/gateway-address.ts'
 import { EgressDeniedError } from '../src/server/boundary/egress/gateway-types.ts'
-import type {
-  BrokerExchangeResult,
-  BrokerHttpRequest,
-  Grant,
-  RequestBroker,
-} from '../src/server/boundary/transport/broker.ts'
+import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { UNGUARDED_REQUESTS } from '../src/server/boundary/browser/wire-tap-request-guard.ts'
 
 const GRANTED = 'http://127.0.0.1:13501'
@@ -44,8 +40,9 @@ function withoutLocalLab(t: TestContext): void {
   })
 }
 
-async function startTarget(t: TestContext): Promise<number> {
-  const server = createServer((_req, res) => {
+async function startTarget(t: TestContext, hits: string[] = []): Promise<number> {
+  const server = createServer((req, res) => {
+    hits.push(req.url ?? '')
     res.writeHead(200, { 'content-type': 'text/html' })
     res.end('<html><body>lab</body></html>')
   })
@@ -80,35 +77,6 @@ function proxiedGet(
     req.on('error', reject)
     req.end()
   })
-}
-
-function fakeBroker(): RequestBroker {
-  return {
-    executeHttp: async (req: BrokerHttpRequest) =>
-      ({
-        origin: req.origin,
-        finalOrigin: req.origin,
-        redirectOrigins: [],
-        method: req.method,
-        pathAndQuery: req.pathAndQuery,
-        personaHandle: null,
-        status: 200,
-        mediaType: 'text/html',
-        reqHeaders: {},
-        respHeaders: { 'content-type': 'text/html' },
-        setCookies: [],
-        bodyPreview: '',
-        body: '<html></html>',
-        bodySha256: '0'.repeat(64),
-        bodyBytes: 13,
-        bodyTruncated: false,
-        durationMs: 1,
-        observation: { source: 'loopback-fixture' },
-      }) as unknown as BrokerExchangeResult,
-    sessionCookiesForBrowser: () => [],
-    getRegisteredSecrets: () => [],
-    getStorage: () => undefined,
-  } as unknown as RequestBroker
 }
 
 describe('browser egress: explicitly granted plaintext loopback origin', () => {
@@ -185,10 +153,12 @@ describe('browser egress: explicitly granted plaintext loopback origin', () => {
 
   test('ScopedBrowser visit: proxy serves the granted origin, refuses others, and the visit records exchanges', async t => {
     withoutLocalLab(t)
-    const port = await startTarget(t)
+    const targetHits: string[] = []
+    const port = await startTarget(t, targetHits)
     const target = `http://127.0.0.1:${port}`
     const proxyConfigs: Array<{ server: string; username: string; password: string }> = []
     let wireTap: ((route: WireTapRoute) => Promise<void>) | null = null
+    let documentStatus = 0
     const proxied: Record<string, { status: number; body: string }> = {}
 
     const fakeBrowser: PlaywrightBrowserLike = {
@@ -221,6 +191,7 @@ describe('browser egress: explicitly granted plaintext loopback origin', () => {
                 abort: async () => undefined,
                 fulfill: async init => {
                   status = init.status ?? 200
+                  documentStatus = status
                 },
               })
               proxied.granted = await proxiedGet(proxy, `${target}/projects/1/data/`)
@@ -260,7 +231,9 @@ describe('browser egress: explicitly granted plaintext loopback origin', () => {
       close: async () => undefined,
     }
 
-    const scoped = new ScopedBrowser(fakeBroker(), { launchBrowser: async () => fakeBrowser })
+    // Real broker dialing the real loopback target: the document hop rides the broker wire, not a fake exchange.
+    const broker = new RequestBroker({ resolve: async () => [{ address: '127.0.0.1', family: 4 }] })
+    const scoped = new ScopedBrowser(broker, { launchBrowser: async () => fakeBrowser })
     t.after(() => scoped.close())
     const grant: Grant = {
       canRead: o => o === target,
@@ -282,6 +255,8 @@ describe('browser egress: explicitly granted plaintext loopback origin', () => {
     assert.equal(proxyConfigs.length, 1)
     assert.ok(result, 'visit result')
     assert.ok(result.exchanges.length >= 1, 'browserExchanges >= 1 for the granted loopback origin')
+    assert.equal(documentStatus, 200, 'the WireTap fulfills the document from the real broker exchange')
+    assert.deepEqual(targetHits, ['/projects/1/data/', '/projects/1/data/'], 'broker document hop + granted proxy hop')
     assert.equal(proxied.granted?.status, 200, proxied.granted?.body)
     assert.match(proxied.granted?.body ?? '', /lab/)
     assert.equal(proxied.otherPort?.status, 403)

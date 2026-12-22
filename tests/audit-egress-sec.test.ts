@@ -43,7 +43,7 @@ import { eq } from 'drizzle-orm'
 
 import { providerSettings } from '../src/domain.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
-import type { BrokerExchangeResult, BrokerHttpRequest, Grant } from '../src/server/boundary/transport/broker.ts'
+import type { Grant, PublicAddress, RawHttpResponse } from '../src/server/boundary/transport/broker.ts'
 import {
   DerivedCapabilityVault,
   DerivedCustodyError,
@@ -226,32 +226,15 @@ function sseResponseBody(text = 'ready'): string {
   return events.map(ev => `event: ${ev.type}\ndata: ${JSON.stringify(ev)}\n\n`).join('')
 }
 
-function makeFakeBroker(): RequestBroker {
-  return {
-    executeHttp: async (req: BrokerHttpRequest): Promise<BrokerExchangeResult> => ({
-      origin: req.origin,
-      finalOrigin: req.origin,
-      redirectOrigins: [req.origin],
-      method: req.method,
-      pathAndQuery: req.pathAndQuery,
-      personaHandle: req.persona ?? null,
-      status: 200,
-      mediaType: 'text/html',
-      reqHeaders: {},
-      respHeaders: {},
-      setCookies: [],
-      bodyPreview: '',
-      body: '<html><body>ok</body></html>',
-      bodySha256: '0'.repeat(64),
-      bodyBytes: 26,
-      bodyTruncated: false,
-      durationMs: 1,
-      observation: { source: 'audit-fixture' },
-    } as unknown as BrokerExchangeResult),
-    sessionCookiesForBrowser: () => [],
-    getRegisteredSecrets: () => [],
-    getStorage: () => undefined,
-  } as unknown as RequestBroker
+const publicAddr: PublicAddress = { address: '93.184.216.34', family: 4 }
+
+/** Real `RequestBroker` over a stub outer-edge transport that answers every hop with a 200 HTML document. */
+function makeHtmlBroker(): RequestBroker {
+  const transport = async (): Promise<RawHttpResponse> => {
+    const body = '<html><body>ok</body></html>'
+    return { status: 200, headers: { 'content-type': 'text/html' }, body, bodyBytes: Buffer.byteLength(body) }
+  }
+  return new RequestBroker({ resolve: async () => [publicAddr], transport })
 }
 
 // ---------------------------------------------------------------------------
@@ -651,7 +634,7 @@ describe('C5 & H9: ScopedBrowser isolation, cookie filtering, ScopePolicy, WS gu
       close: async () => undefined,
     }
 
-    const scoped = new ScopedBrowser(makeFakeBroker(), {
+    const scoped = new ScopedBrowser(makeHtmlBroker(), {
       launchBrowser: async () => fakeBrowser,
       proxyResolveHost: async host => host === '127.0.0.1' ? ['127.0.0.1'] : ['93.184.216.34'],
     })
@@ -801,7 +784,14 @@ describe('C5 & H9: ScopedBrowser isolation, cookie filtering, ScopePolicy, WS gu
       tier: 3,
       scopePolicy,
     }
-    const scoped = new ScopedBrowser(makeFakeBroker(), { launchBrowser: async () => fakeBrowser })
+    const sentUrls: string[] = []
+    const transport = async (url: URL, _addr: PublicAddress, _signal: AbortSignal, options?: { method?: string }): Promise<RawHttpResponse> => {
+      sentUrls.push(`${options?.method ?? 'GET'} ${url.href}`)
+      const body = '<html><body>ok</body></html>'
+      return { status: 200, headers: { 'content-type': 'text/html' }, body, bodyBytes: Buffer.byteLength(body) }
+    }
+    const broker = new RequestBroker({ resolve: async () => [publicAddr], transport })
+    const scoped = new ScopedBrowser(broker, { launchBrowser: async () => fakeBrowser })
     t.after(() => scoped.close())
 
     await scoped.visitPage(
@@ -814,6 +804,13 @@ describe('C5 & H9: ScopedBrowser isolation, cookie filtering, ScopePolicy, WS gu
     assert.ok(abortedUrls.includes('POST https://target.example/admin/nuke'), 'ScopePolicy must block POST /admin in visitPage')
     assert.ok(abortedUrls.includes('POST https://target.example/api/orders'), 'prod_readonly must block POST mutation in visitPage')
     assert.ok(abortedUrls.includes('POST https://auth.example/api/probe'), 'ScopePolicy must block active POST on auth origin in visitPage')
+    assert.deepEqual(fulfilledUrls, ['GET https://target.example/app'])
+    assert.deepEqual(abortedUrls, [
+      'POST https://target.example/admin/nuke',
+      'POST https://target.example/api/orders',
+      'POST https://auth.example/api/probe',
+    ])
+    assert.deepEqual(sentUrls, ['GET https://target.example/app'], 'only the admitted document read reaches the wire')
   })
 
   test('H9: installScopedBrowserEgressGuards enforces connect ports, allowedPorts, and ScopePolicy', async () => {
