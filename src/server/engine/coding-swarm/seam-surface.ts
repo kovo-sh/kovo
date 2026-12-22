@@ -345,8 +345,10 @@ export function personaLabelOf(
 }
 
 /**
- * Atomically publish `<sharedDir>/personas.json` (`{ personas: SandboxPersonaView[] }`, byte-identical to what
- * `kovo.personas` returns). Fails closed BEFORE any write when the serialized body still holds a host canary marker.
+ * Atomically publish `<sharedDir>/personas.json` (`{ personas: SandboxPersonaView[] }`, the whole-roster projection
+ * `kovo.personas` scopes per round). `exploreSendable` follows `sharedReconExplorePersonasOf` (P25-3b: elevated
+ * `shared_any` accounts are explore-sendable; explicit `prove_lane` / `round_disposable_pool` seats never are).
+ * Fails closed BEFORE any write when the serialized body still holds a host canary marker.
  */
 export function publishPlanePersonas(
   sharedDir: string,

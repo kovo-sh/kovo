@@ -20,7 +20,7 @@ import type { KovoScanRuntime } from '../../core/ports/kovo-scan-runtime.ts'
 import { ORACLE_SPEC_REGISTRY } from '../../verify/coding-prove/oracle-spec-registry.ts'
 import { ANONYMOUS_PERSONA } from '../../verify/coding-prove/persona-aliases.ts'
 import { personaCapabilityVerdicts } from '../../verify/coding-prove/prove-host.ts'
-import { exploreReconPersonasOf } from '../../verify/coding-prove/support/boot-persona-custody.ts'
+import { sharedReconExplorePersonasOf } from '../../verify/coding-prove/support/boot-persona-custody.ts'
 import type { SwarmSessionRole } from './root-session.ts'
 import { renderRootProgressLegend } from './host-facts.ts'
 import { assertNever } from './seam-contracts.ts'
@@ -101,7 +101,7 @@ class WorkerPromptRuntimeError extends Error {
 
 /**
  * A persona's host custody lane: `explore-only` (a dedicated `recon_only` seat, never a prove actor), `prove-only`
- * (outside the explore recon lane `exploreReconPersonasOf`: an explore send as it throws `persona_reserved_for_prove`)
+ * (outside the explore lane `sharedReconExplorePersonasOf`: an explore send as it throws `persona_reserved_for_prove`)
  * or `any` (both rounds send as it).
  */
 export type PersonaPromptLane = 'explore-only' | 'prove-only' | 'any'
@@ -112,7 +112,7 @@ const personaLaneOf = (p: SwarmFloorPersona, explore: ReadonlySet<string>): Pers
 
 /** Every persona's roster label, lane-tagged over the whole roster (the recon lane is a roster-relative rule). */
 export function personaPromptLabels(personas: readonly SwarmFloorPersona[]): string[] {
-  const explore = new Set(exploreReconPersonasOf(personas).map(p => p.id))
+  const explore = new Set(sharedReconExplorePersonasOf(personas).map(p => p.id))
   return personas.map(p => personaPromptLabel(p, personaLaneOf(p, explore)))
 }
 
