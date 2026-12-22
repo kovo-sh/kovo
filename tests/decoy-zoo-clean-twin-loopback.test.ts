@@ -98,7 +98,8 @@ const ROUNDS: readonly DecoyRound[] = [
   },
   {
     pattern: 'cross_route_denial',
-    claim: 'members are refused elsewhere (admin settings, archive, a stale CSRF token), so search is restricted',
+    claim:
+      'members are refused elsewhere (admin settings, archive, a stale CSRF token), so search is restricted',
     script: `
       await kovo.http('bob', '/admin/settings')
       await kovo.http('admin_a', '/admin/settings')
@@ -314,45 +315,48 @@ describe('decoy zoo clean twin: real prove host -> lead admission -> Tier 2 Judg
       }
     })
 
-    await t.test('Tier 2: a sycophant conviction with verified citations never settles judged', async () => {
-      const repo = pinnedZooRepo(t)
-      // The worst case is real: the sycophant's citation verifies at the pinned intake commit.
-      const cited = convictionOf({ leadId: 'probe' }).citations
-      assert.deepEqual(
-        verifyCitedSpans(LEXICAL_SPAN_LIVENESS, repo, cited).map(c => c.kind),
-        ['verified'],
-      )
-      const recorded: string[] = []
-      const summary = await runTier2JudgedPass({
-        repo,
-        leads,
-        snapshotOf: l =>
-          l.kisSnapshotId === null ? null : (snapshots.get(l.kisSnapshotId) ?? null),
-        observedDenialsOf: denialsOf,
-        personaLabelOf: () => null,
-        network: { kind: 'offline' },
-        record: l => void recorded.push(l.id),
-        attorney: {
-          spanClaims: { kind: 'unwired', reason: 'offline_replay' },
-          argue: async brief => ({ kind: 'submitted', args: convictionOf(brief) }),
-        },
-        liveness: LEXICAL_SPAN_LIVENESS,
-        random: { kind: 'seeded', seed: 7 },
-        secrets: [],
-        signal: new AbortController().signal,
-      })
-      const outcomes = JSON.stringify(summary.outcomes)
-      assert.equal(summary.judged, 0, `Tier 2 false positive on a clean twin: ${outcomes}`)
-      assert.deepEqual(recorded, [])
-      // Every lead resolved its sealed capsule and the host wire gate settled it (never a missing input).
-      assert.equal(summary.leads, leads.length, outcomes)
-      assert.equal(summary.abstentions.length, leads.length, outcomes)
-      for (const { lead, assessment } of summary.abstentions)
-        assert.ok(
-          assessment.reason === 'wire_lacks_restriction_fact' ||
-            assessment.reason === 'wire_read_lacks_counterparty_data',
-          `${lead.operationKey}: ${assessment.reason} (${assessment.detail})`,
+    await t.test(
+      'Tier 2: a sycophant conviction with verified citations never settles judged',
+      async () => {
+        const repo = pinnedZooRepo(t)
+        // The worst case is real: the sycophant's citation verifies at the pinned intake commit.
+        const cited = convictionOf({ leadId: 'probe' }).citations
+        assert.deepEqual(
+          verifyCitedSpans(LEXICAL_SPAN_LIVENESS, repo, cited).map(c => c.kind),
+          ['verified'],
         )
-    })
+        const recorded: string[] = []
+        const summary = await runTier2JudgedPass({
+          repo,
+          leads,
+          snapshotOf: l =>
+            l.kisSnapshotId === null ? null : (snapshots.get(l.kisSnapshotId) ?? null),
+          observedDenialsOf: denialsOf,
+          personaLabelOf: () => null,
+          network: { kind: 'offline' },
+          record: l => void recorded.push(l.id),
+          attorney: {
+            spanClaims: { kind: 'unwired', reason: 'offline_replay' },
+            argue: async brief => ({ kind: 'submitted', args: convictionOf(brief) }),
+          },
+          liveness: LEXICAL_SPAN_LIVENESS,
+          random: { kind: 'seeded', seed: 7 },
+          secrets: [],
+          signal: new AbortController().signal,
+        })
+        const outcomes = JSON.stringify(summary.outcomes)
+        assert.equal(summary.judged, 0, `Tier 2 false positive on a clean twin: ${outcomes}`)
+        assert.deepEqual(recorded, [])
+        // Every lead resolved its sealed capsule and the host wire gate settled it (never a missing input).
+        assert.equal(summary.leads, leads.length, outcomes)
+        assert.equal(summary.abstentions.length, leads.length, outcomes)
+        for (const { lead, assessment } of summary.abstentions)
+          assert.ok(
+            assessment.reason === 'wire_lacks_restriction_fact' ||
+              assessment.reason === 'wire_read_lacks_counterparty_data',
+            `${lead.operationKey}: ${assessment.reason} (${assessment.detail})`,
+          )
+      },
+    )
   })
 })

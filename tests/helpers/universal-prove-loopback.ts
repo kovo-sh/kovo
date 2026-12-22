@@ -228,7 +228,12 @@ export function loopbackKisCapture(origin: string, personas: readonly LoopbackPe
     const out = readKernelInputSnapshot(row.snapshotJson, sha256 => bodies.get(sha256) ?? null)
     return out.ok ? out.snapshot : null
   }
-  return { port, rows: rows as readonly LoopbackKisRow[], failures: failures as readonly string[], read }
+  return {
+    port,
+    rows: rows as readonly LoopbackKisRow[],
+    failures: failures as readonly string[],
+    read,
+  }
 }
 
 /**
