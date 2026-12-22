@@ -522,7 +522,12 @@ test('attach fork (SQLite staged) fails closed: truncated stream, foreign contai
   assert.ok(!existsSync(stagedDirOf(h3.stateDir)))
 })
 
-const SHARED_DATA_BIND = { Type: 'bind', Source: '/srv/checkout/data', Destination: '/data', RW: true }
+const SHARED_DATA_BIND = {
+  Type: 'bind',
+  Source: '/srv/checkout/data',
+  Destination: '/data',
+  RW: true,
+}
 const CODE_CONFIGURED_SQLITE: PrimaryShape = { ...TMPFS_SQLITE, env: ['NODE_ENV=production'] }
 
 test('attach fork (SQLite, code-configured path): the staged file is bind-mounted at the exact live path', async t => {

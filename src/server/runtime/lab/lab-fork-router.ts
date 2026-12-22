@@ -461,7 +461,8 @@ export function selectPrimaryDbConnection(
   if (conns.length === 1) return { kind: 'selected', live: first }
   const reached: DbConnection[] = []
   for (const conn of conns) {
-    if (conn.engine !== 'postgres') return { kind: 'unavailable', reason: 'db_connections_ambiguous' }
+    if (conn.engine !== 'postgres')
+      return { kind: 'unavailable', reason: 'db_connections_ambiguous' }
     if (envReachesPostgres(env, conn) || envReachesPostgres(extraEnv, conn)) reached.push(conn)
   }
   const [only] = reached
@@ -655,7 +656,11 @@ export class LabForkRouter {
     const conns = await this.#deps.discover(runId, signal)
     const template = this.#deps.templateFor(runId)
     if (template === undefined) return { kind: 'unavailable', reason: 'no_lab_target' }
-    const selected = selectPrimaryDbConnection(conns, template.runArgs.env, template.runArgs.extraEnv)
+    const selected = selectPrimaryDbConnection(
+      conns,
+      template.runArgs.env,
+      template.runArgs.extraEnv,
+    )
     if (selected.kind === 'unavailable') return selected
     const { live } = selected
     const outcome = await universe.start(runId, live, exec, signal)

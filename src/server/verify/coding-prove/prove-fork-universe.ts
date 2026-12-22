@@ -291,7 +291,8 @@ function forkReasonToken(reason: string): string {
   const colon = reason.indexOf(':')
   const head = (colon === -1 ? reason : reason.slice(0, colon)).trim().toLowerCase()
   let token = ''
-  for (const c of head) token += (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c === '_' ? c : '_'
+  for (const c of head)
+    token += (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c === '_' ? c : '_'
   return token === '' ? 'unknown' : token
 }
 
