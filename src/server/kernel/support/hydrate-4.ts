@@ -442,6 +442,7 @@ function hasNegativeRequestAmount(node: unknown): boolean {
 /** QA-55351BC6B prosecutor 9: the one id-keyed leaf (depth <= 2) the response echoes; `undefined` when it echoes none or
  * two distinct ones (a credit's own id beside a shared parent / currency id is no proof which one names the credit). */
 function serverEchoedEntityId(e: HEntry): string | undefined {
+  if (repeatsJsonKey(e.step.body)) return undefined // qa-05ed: a repeated key echoes no single id
   const ids = new Set<string>()
   const walk = (node: unknown, depth: number): void => {
     if (depth > 2 || !isPlainRec(node)) return
@@ -549,7 +550,7 @@ function authorizedCreditTotal(
     // sibling's amount). A request naming an amount under no credit key is `unread`, never "no credit" (the caller decides
     // which licenses may stand beside it); a request naming no amount at all authorizes no credit.
     const req = reqFields(e.step), // pair only in decoded form: internal transfer or external top-up, unattested
-      echoedAmt = echoedCredit(e.step.json),
+      echoedAmt = repeatsJsonKey(e.step.body) ? NaN : echoedCredit(e.step.json), // qa-05ed: two echoes = unread
       amt = isInternalTransferRequest(req) ? NaN : (echoedAmt ?? requestCredit(req))
     if (amt === undefined && namesAnAmount(e.step, req)) unread.push(e)
     if (amt === undefined || amt <= 0) continue
@@ -655,6 +656,9 @@ export function deriveBalanceConservationOperands(params: {
   if (unread.some(e => !actIds.has(e.exchangeId) && e.step.arm !== 'control'))
     return done('unexplained_credit_amount', false)
   if (probeOk.length === 0) return done('no_mutating_probe_actions', false)
+  // qa-05ed: a repeated-key baseline / final read is parser-ambiguous (a last-wins fold picks one balance): no account set
+  if ([baseRec, finRec].some(r => repeatsJsonKey(r?.body)))
+    return done('balance_account_set_unbound', false)
   const lr: unknown[] = [],
     snaps = [extractBalanceMap(baseRec, lr) ?? {}, extractBalanceMap(finRec, lr) ?? {}] as const
   const legs = [...win.values(), ...[...all.values()].filter(e => inWin(e) && isRealMut(e))]
@@ -702,7 +706,8 @@ export function deriveBalanceConservationOperands(params: {
           (!rbActor || !normLow(actorOfEntry(e)) || normLow(actorOfEntry(e)) === rbActor),
       )
       .sort(compareChronoAsc)
-    const bal = (e: HEntry): number | null => sumBalance(extractBalanceMap(params.toRecord(e)))
+    const bal = (e: HEntry, r = params.toRecord(e)): number | null =>
+      repeatsJsonKey(r.body) ? null : sumBalance(extractBalanceMap(r)) // qa-05ed: a repeated key reads no balance
     const credit = (es: readonly HEntry[]): number => authorizedCreditTotal(es, all).total
     for (const ctrl of entries) {
       if (

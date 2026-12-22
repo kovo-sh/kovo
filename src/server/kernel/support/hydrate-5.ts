@@ -353,8 +353,10 @@ function hydrateEconomicOperands(
     if ([c.baseRec, c.finRec].some(r => repeatsJsonKey(r?.body)) || (baseRefRead ?? 0) < 0) return
     const baseRef = observedFiniteNonNeg(baseRefRead, 'baseline_refund_unobserved'),
       finTotal = baseRef.kind === 'observed' ? hostFinRef : undefined
-    const actRefs = c.actRecs
-      .filter(a => is2xx(a.status) && !isReadMethod(a.method))
+    // qa-05ed: a refund response repeating a JSON key folds last-wins (`"amount":100,"amount":1000`), so it binds none
+    const refActs = c.actRecs.filter(a => is2xx(a.status) && !isReadMethod(a.method)),
+      actsSealed = !refActs.some(a => repeatsJsonKey(a.body))
+    const actRefs = refActs
       .map(a => refundOn(c, a, findNumericField(parseRecJson(a), K.actRefund)))
       .filter((n): n is number => n !== undefined && n >= 0)
     const derived =
@@ -375,7 +377,7 @@ function hydrateEconomicOperands(
       Array.isArray(rr) && rr.length > 0 && rr.every(n => pickFiniteNonNeg(n) !== undefined)
         ? (rr as number[])
         : undefined
-    if (derived?.length)
+    if (derived?.length && actsSealed)
       out.refundedAmounts = rawRefs && sumNums(rawRefs) < sumNums(derived) ? rawRefs : derived
   } else if (eq === 'balance_minting') {
     // c60-7b2d4de90b: a repeated-key baseline / final read is parser-ambiguous (a last-wins fold picks one balance)
