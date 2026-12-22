@@ -423,7 +423,7 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     'jars, two writes or a request after the write fail closed (re-read in `observe`); `probe` sends ONE request',
     '(no preparation: it goes in `setup`), after host controls.',
     "Owner `observe` reads bracket a write probe. Setup with `kovo.mint.canary({ kind: 'owner' })` binds `victimSetup`.",
-    'Explore reads one diff: a cross-principal 2xx prints its kovo-run --prove command; 401/403/404 bails.',
+    'Explore reads one diff: a cross-principal 2xx prints its copy-paste proof command; 401/403/404 bails.',
   ),
   prove: member(
     '(input: KovoProveInput) => Promise<KovoProveResult>',

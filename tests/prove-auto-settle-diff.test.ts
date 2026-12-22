@@ -401,7 +401,9 @@ describe('worker: every kovo.diff reading renders raw facts; the host never runs
     const [r1, r2, r3] = seen.slice(1)
     const prove = "kovo-run --prove cross_tenant_read --mode read --op 'GET /items/:id' --from"
     assert.ok(
-      r1?.includes(`diff_settle: GET /items/:id control=alice probe=bob 2xx; one registry fit, prove it: ${prove} r1`),
+      r1?.includes(
+        `diff_settle: GET /items/:id control=alice probe=bob 2xx; one registry fit, prove it: ${prove} r1`,
+      ),
       r1,
     )
     assert.ok(r1?.includes('exit=0'), 'the round keeps its explore exit code')
@@ -420,7 +422,10 @@ describe('worker: every kovo.diff reading renders raw facts; the host never runs
   it('surfaces every unsettled cross-principal match; a bail or no reading surfaces none', () => {
     assert.deepEqual(crossPrincipalMatchesOf(PROMOTE), [match])
     assert.deepEqual(crossPrincipalMatchesOf(BAIL), [])
-    assert.deepEqual(crossPrincipalMatchesOf(AMBIGUOUS), AMBIGUOUS.kind === 'ambiguous' ? AMBIGUOUS.matches : [])
+    assert.deepEqual(
+      crossPrincipalMatchesOf(AMBIGUOUS),
+      AMBIGUOUS.kind === 'ambiguous' ? AMBIGUOUS.matches : [],
+    )
     assert.deepEqual(crossPrincipalMatchesOf({ kind: 'none' }), [])
   })
 })

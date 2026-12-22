@@ -151,7 +151,9 @@ export function renderDiffSettle(id: string, settle: ExploreAutoSettle): readonl
       return []
     case 'bail_denied': {
       const { op, probe, status } = settle
-      return [`diff_settle: bail_denied ${op} probe=${probe} status=${status} (refused: nothing to prove)`]
+      return [
+        `diff_settle: bail_denied ${op} probe=${probe} status=${status} (refused: nothing to prove)`,
+      ]
     }
     case 'promote':
       return [
@@ -178,7 +180,10 @@ export function renderDiffSettle(id: string, settle: ExploreAutoSettle): readonl
       const head = `diff_settle: ambiguous ${ops}: ${why}`
       // No registry fit: no concrete proof command to cite (never a placeholder `--prove` line).
       if (candidates.length === 0) return [head]
-      return [`${head}; pass one explicitly:`, ...candidates.map(c => `  ${diffSettleProveOf(id, c)}`)]
+      return [
+        `${head}; pass one explicitly:`,
+        ...candidates.map(c => `  ${diffSettleProveOf(id, c)}`),
+      ]
     }
     default:
       return assertNever(settle, 'ExploreAutoSettle')

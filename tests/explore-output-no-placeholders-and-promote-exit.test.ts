@@ -118,7 +118,9 @@ describe('promote reading: a raw fact + copy-paste command, never a host-run pro
     })
     const cmd = "kovo-run --prove cross_tenant_read --mode read --op 'GET /items/:id' --from r3"
     assert.ok(
-      text.includes(`diff_settle: GET /items/:id control=alice probe=bob 2xx; one registry fit, prove it: ${cmd}`),
+      text.includes(
+        `diff_settle: GET /items/:id control=alice probe=bob 2xx; one registry fit, prove it: ${cmd}`,
+      ),
       text,
     )
     const doc = JSON.parse(json) as { diffSettle: { reading: string; prove: string[] } }
