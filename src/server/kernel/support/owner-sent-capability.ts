@@ -15,6 +15,11 @@ import {
   type PrincipalRequestPlanes,
 } from './principal-planes.ts'
 import { isVolatileTransportHeader } from './request-credentials.ts'
+import {
+  decodeUrlencodedPlane,
+  type DecodedPair,
+  type UrlencodedPlusReading,
+} from './decoded-request-plane.ts'
 
 /** A request the seal reads whole (every plane attributed). */
 type SealedPlanes = Extract<PrincipalRequestPlanes, { readonly kind: 'sealed' }>
@@ -54,12 +59,21 @@ const isClientFramingHeader = (name: string): boolean => {
  * values and names plus every multipart plane no decoded arg carries (R3-05 P0 6d8a517d38b4 / 3eecb7ba2b, QA-9D39-A: a
  * GraphQL upload file part stays unread even when its name collides with the `null` upload variable the codec copies into
  * the args), else its raw query and body planes whole. Codec envelopes such as a GraphQL document are schema, not values.
+ * QA-CAAB-B: the raw query is read on EVERY hop, decoded or not. A decoded hop's args hold only what its codec reads: a
+ * REST decode reads a bare `?<token>` segment as an argument NAME, and a transport whose decode leaves the query out holds
+ * none of it, so an owner-chosen share token sent there never reached the veto and a clean-twin clone confirmed. A decoded
+ * hop reads the query as its `&`-separated pairs ({@link queryPairs}): each key an argument name, each value and each
+ * bare segment (it may be the capability itself) an argument value.
  */
 function ownerSentValues(r: SealedPlanes): OwnerSentValue[] {
-  const args = r.decoded ? [...r.decoded.values, ...r.framing] : [r.query, r.bodyText, r.bodyJson]
+  const pairs = r.decoded ? queryPairs(r.query) : { names: [], values: [r.query] }
+  const args = r.decoded
+    ? [...r.decoded.values, ...r.framing, ...pairs.values]
+    : [...pairs.values, r.bodyText, r.bodyJson]
+  const names = [...(r.decoded?.keys ?? []), ...pairs.names]
   return [
     ...args.map((value): OwnerSentValue => ({ kind: 'argument', value })),
-    ...(r.decoded?.keys ?? []).map((value): OwnerSentValue => ({ kind: 'argument_name', value })),
+    ...names.map((value): OwnerSentValue => ({ kind: 'argument_name', value })),
     ...r.headers.map(([name, value]): OwnerSentValue =>
       isClientFramingHeader(name)
         ? { kind: 'client_framing_header', name }
@@ -67,6 +81,30 @@ function ownerSentValues(r: SealedPlanes): OwnerSentValue[] {
     ),
   ]
 }
+/**
+ * The raw query (`r.query`) as its `&`-separated pairs, each read raw and through the shared urlencoded codec under both
+ * `+` readings ({@link decodeUrlencodedPlane}): each key an argument name, each value an argument value. A segment with no
+ * `=` may be a capability itself (`?Xk3p9q`): a value (fail closed).
+ */
+function queryPairs(query: string): { names: string[]; values: string[] } {
+  const names: string[] = []
+  const values: string[] = []
+  for (const seg of query.split('&')) {
+    if (seg === '') continue
+    const eq = seg.indexOf('=')
+    const raw: DecodedPair = eq < 0 ? [seg, ''] : [seg.slice(0, eq), seg.slice(eq + 1)]
+    const decoded = PLUS_READINGS.flatMap(plus => {
+      const r = decodeUrlencodedPlane(seg, plus)
+      return r.kind === 'pairs' ? r.pairs : r.segmentPairs
+    })
+    for (const [k, v] of [raw, ...decoded]) {
+      if (eq >= 0) names.push(k)
+      values.push(eq < 0 ? k : v)
+    }
+  }
+  return { names, values }
+}
+const PLUS_READINGS: readonly UrlencodedPlusReading[] = ['form', 'literal']
 /** One owner-sent capability token and whether it was sent as a value or only as a decoded argument name. */
 type OwnerToken = { readonly plane: 'value' | 'name'; readonly token: string }
 function ownerCapabilityTokens(v: OwnerSentValue): OwnerToken[] {
@@ -84,14 +122,14 @@ function ownerCapabilityTokens(v: OwnerSentValue): OwnerToken[] {
 }
 /**
  * Whether prober request `r` carries `token` anywhere but its own decoded argument names: a decoded arg value, a multipart
- * framing value, the route path, or any header name / value. An unsealed or undecoded request is read whole (fail closed).
+ * framing value, a raw query value or bare segment (QA-CAAB-B), the route path, or any header name / value. An unsealed
+ * or undecoded request is read whole (fail closed).
  */
 function presentsOutsideNames(r: PrincipalRequestPlanes, token: string): boolean {
   if (!requestCarriesLiteral(r, token)) return false
   if (r.kind === 'unsealed' || !r.decoded) return true
-  return [...r.decoded.values, ...r.framing, r.path, ...r.headers.flat()].some(s =>
-    s.includes(token),
-  )
+  const outside = [...r.decoded.values, ...r.framing, ...queryPairs(r.query).values, r.path]
+  return [...outside, ...r.headers.flat()].some(s => s.includes(token))
 }
 function assertNeverOwnerSent(v: never): never {
   throw new Error(`owner-sent capability: unhandled owner-sent value ${JSON.stringify(v)}`)

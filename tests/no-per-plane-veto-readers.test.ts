@@ -117,6 +117,47 @@ test('pmr-1f8aa17ad3d5: a second sealed-request or literal-token request reader 
     assert.deepEqual(check(t, { ...invariant.fixtures.clean, [OTHER]: body }), [], body)
 })
 
+test('QA-CAAB-B: a hand-picked plane subset (a ternary query drop, a body read without response headers)', t => {
+  const DB = 'src/server/kernel/causal/db-row-insert-stage.ts'
+  const BRIDGE = 'src/server/kernel/causal/adapters/authz-causal-bridge-cross-tenant.ts'
+  const v = check(t, invariant.fixtures.violating)
+  assert.ok(
+    v.some(x => x.startsWith(`${DB}:`) && x.includes('response-headers-dropped')),
+    v.join('\n'),
+  )
+  assert.ok(
+    v.some(x => x.startsWith(`${BRIDGE}:`) && x.includes('query-plane-dropped')),
+    v.join('\n'),
+  )
+  const cases: readonly (readonly [string, string, readonly string[]])[] = [
+    [
+      OWNER,
+      'export const b = r => (r.decoded ? [...r.decoded.values] : [r.query, r.bodyText])',
+      ['query-plane-dropped'],
+    ],
+    [OWNER, 'export const b = r => (r.decoded ? [r.query, ...r.decoded.values] : [r.query])', []],
+    [OWNER, 'export const b = r => (r.ok ? r.decoded : r.framing)', []],
+    [DB, 'export const b = x => principalPlanesOf(x).response.text', ['response-headers-dropped']],
+    [
+      DB,
+      'export const b = x => {\n  const p = principalPlanesOf(x)\n  return [p.response.text, ...Object.values(x.responseHeaders)]\n}',
+      [],
+    ],
+    // The header read must sit in the same function as the body read: a sibling reading headers does not cover it.
+    [
+      BRIDGE,
+      'export const h = x => x.responseHeaders\nexport const b = x => [principalPlanesOf(x).response.text]',
+      ['response-headers-dropped'],
+    ],
+    // Only migrated veto modules are held to the full-plane read.
+    [OTHER, 'export const b = r => (r.decoded ? [] : [r.query])', []],
+  ]
+  for (const [file, body, want] of cases) {
+    const v2 = check(t, { ...invariant.fixtures.clean, [file]: routed(body) })
+    assert.deepEqual(shapes(v2), want, `${file}: ${body}`)
+  }
+})
+
 test('the real runner passes this rule over the checkout', () => {
   const r = spawnSync(
     process.execPath,

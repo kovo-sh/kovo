@@ -32,6 +32,7 @@ import {
   type ProvenanceExchange,
 } from '../../support/tenancy-grant-provenance.ts'
 import { decodeOnce } from '../../support/compute-expr-wire.ts'
+import { principalPlanesOf, requestPlaneTexts } from '../../support/principal-planes.ts'
 import type { HostDeltaMint } from '../delta-witness.ts'
 import type { CodecPath } from '../entity-binding.ts'
 import { crossTenantControlArms } from '../cross-tenant-control.ts'
@@ -95,7 +96,9 @@ interface VictimEntity {
 /**
  * C95-S4 entity custody: the create response holds exactly principal_b's tenant handle at `tenantPath`, and the actor's
  * tenant handle sits on no target, request header or body of the create or any round read (an entry a cross-tenant
- * owner files INTO the actor's workspace or inbox names it; an unreadable body may, so it fails closed).
+ * owner files INTO the actor's workspace or inbox names it; an unreadable body may, so it fails closed). QA-CAAB-B: every
+ * plane is read through {@link principalPlanesOf} (decoded args and multipart framing too) plus every response header
+ * name and value (a `303 Location` naming the actor's tenant), as the sibling `carries` reads them.
  */
 function entityTenantMiss(
   p: FactEvidenceProjection,
@@ -114,9 +117,12 @@ function entityTenantMiss(
     return entityMiss('entity_tenant_unbound')
   const needle = String(actor.value)
   for (const arm of [effect.create, ...effect.reads]) {
-    const bodies = [bodyText(p, arm, 'request'), bodyText(p, arm, 'response')]
-    const texts = [arm.fact.pathAndQuery, ...Object.values(arm.fact.requestHeaders), ...bodies]
-    if (texts.some(t => t === null || withDecoded([t]).some(d => boundedContains(d, needle))))
+    const planes = principalPlanesOf(arm.fact)
+    const req = requestPlaneTexts(planes.request)
+    if (req === null || planes.response.kind === 'unreadable')
+      return entityMiss('entity_in_actor_tenant')
+    const res = [planes.response.text, ...Object.entries(arm.fact.responseHeaders).flat()]
+    if (withDecoded([...req, ...res]).some(d => boundedContains(d, needle)))
       return entityMiss('entity_in_actor_tenant')
   }
   return null
