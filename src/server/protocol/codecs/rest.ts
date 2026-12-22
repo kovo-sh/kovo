@@ -450,7 +450,8 @@ function jsonBodyArgs(
   query: Readonly<Record<string, string>>,
 ): Record<string, unknown> {
   const out: Record<string, unknown> = {}
-  for (const [k, v] of Object.entries(body)) setArg(out, k, Object.hasOwn(query, k) ? [query[k], v] : v)
+  for (const [k, v] of Object.entries(body))
+    setArg(out, k, Object.hasOwn(query, k) ? [query[k], v] : v)
   return out
 }
 
