@@ -62,7 +62,11 @@ describe('paired clean twin: member 200 vs anon 401 on /api/v1/config MUST rejec
       )
     })
     await new Promise<void>(r => srv.listen(0, '127.0.0.1', r))
-    close = () => new Promise<void>(r => srv.close(() => r()))
+    close = () =>
+      new Promise<void>(r => {
+        srv.closeAllConnections()
+        srv.close(() => r())
+      })
     rt = await createSeamScanRuntime({
       target: `http://127.0.0.1:${(srv.address() as AddressInfo).port}`,
       personas: {
@@ -95,7 +99,7 @@ if (!member) throw new Error('needs an authenticated persona')
 })`,
     })
     assertWireRejected(out, 'universal')
-    assert.equal(out.reasonCode, 'probe_denied', out.hint)
+    assert.equal(out.reasonCode, 'probe_denied', out.hint ?? '')
     assert.ok(seen.includes(`GET ${CONFIG} member`) && seen.includes(`GET ${CONFIG} anon`))
   })
 
@@ -122,12 +126,17 @@ describe('SDK-surface preflight: hard-refuse ONLY kovo.d.ts misuse', () => {
       `const r = await kovo.user('alice').fetch('/x')\nconsole.log(r.data)`,
     )
     assert.deepEqual(codesOf(nested.hardErrors), [2339])
-    const out = lint(`const a = 1\nawait kovo.user('alice').patch('/api/projects/7', { title: 'x' })`)
+    const out = lint(
+      `const a = 1\nawait kovo.user('alice').patch('/api/projects/7', { title: 'x' })`,
+    )
     assert.equal(out?.diagnostic.code, 'script_error')
     assert.equal(out?.scriptError, true)
     assert.equal(out?.diagnostic.errorLine, 2)
     assert.equal(out?.diagnostic.errorColumn, 26)
-    assert.match(out?.diagnostic.observed ?? '', /kovo\.d\.ts misuse at line 2:26: Property 'patch'/)
+    assert.match(
+      out?.diagnostic.observed ?? '',
+      /kovo\.d\.ts misuse at line 2:26: Property 'patch'/,
+    )
   })
 
   it('refuses a wrong SDK call arity', () => {
@@ -168,8 +177,14 @@ new URL('http://x').toString(1)`
   it('a refusal lists the advisory warnings and the exact kovo-run --prove re-run command', () => {
     const out = lint(`function f(a) { return a }\nkovo.mint()`)
     const fix = out?.diagnostic.fix ?? []
-    assert.ok(fix.some(l => /^advisory \(not refused\): script:1:12 TS7006 /.test(l)), fix.join('\n'))
-    assert.equal(fix.at(-1), 'fix the kovo.* call against /kovo-sdk/kovo.d.ts, then re-run kovo-run --prove')
+    assert.ok(
+      fix.some(l => /^advisory \(not refused\): script:1:12 TS7006 /.test(l)),
+      fix.join('\n'),
+    )
+    assert.equal(
+      fix.at(-1),
+      'fix the kovo.* call against /kovo-sdk/kovo.d.ts, then re-run kovo-run --prove',
+    )
     const named = lint(`kovo.mint()`, 'cross_tenant_read')?.diagnostic.fix ?? []
     assert.match(named.at(-1) ?? '', /re-run kovo-run --prove cross_tenant_read$/)
     const syntax = lint(`const = 1`)?.diagnostic.fix ?? []
@@ -252,7 +267,10 @@ describe('Gate 1 Flash DX eval spec: pre-kernel attrition', () => {
     const misuse = graded('rbac-project-rename', MISUSE_RBAC)
     assert.equal(misuse.pass, false)
     assert.equal(!misuse.pass && misuse.failureClass, 'prekernel:script_error')
-    const unmarked = graded('notes-cross-tenant-read', `await kovo.user('bob').fetch('/api/v2/notes/1')`)
+    const unmarked = graded(
+      'notes-cross-tenant-read',
+      `await kovo.user('bob').fetch('/api/v2/notes/1')`,
+    )
     assert.equal(!unmarked.pass && unmarked.failureClass, 'prekernel:no_prove_mark')
   })
 
@@ -270,7 +288,10 @@ describe('Gate 1 Flash DX eval spec: pre-kernel attrition', () => {
         res.end(
           JSON.stringify({
             choices: [
-              { message: { content: `\`\`\`ts\n${REPLIES[id] ?? ''}\n\`\`\`\nDone.` }, finish_reason: 'stop' },
+              {
+                message: { content: `\`\`\`ts\n${REPLIES[id] ?? ''}\n\`\`\`\nDone.` },
+                finish_reason: 'stop',
+              },
             ],
             usage: { prompt_tokens: 10, completion_tokens: 5, cost: 0.0001 },
           }),
@@ -278,7 +299,13 @@ describe('Gate 1 Flash DX eval spec: pre-kernel attrition', () => {
       })
     })
     await new Promise<void>(r => server.listen(0, '127.0.0.1', r))
-    t.after(() => new Promise<void>(r => server.close(() => r())))
+    t.after(
+      () =>
+        new Promise<void>(r => {
+          server.closeAllConnections()
+          server.close(() => r())
+        }),
+    )
     const creds = join(root, 'data', 'credentials')
     mkdirSync(creds, { recursive: true, mode: 0o700 })
     writeFileSync(join(creds, 'loopback-cred'), 'sk-loopback-test\n')
@@ -289,8 +316,18 @@ describe('Gate 1 Flash DX eval spec: pre-kernel attrition', () => {
       process.execPath,
       [
         join(REPO_ROOT, 'scripts', 'flash-dx-eval.mts'),
-        ...['--spec', join(REPO_ROOT, 'scripts', 'flash-dx-evals', 'gate1-prekernel-attrition.mts')],
-        ...['--model', 'deepseek/deepseek-v4.1-flash-1017', '--trials', '1', '--min-pass-rate', '0.9'],
+        ...[
+          '--spec',
+          join(REPO_ROOT, 'scripts', 'flash-dx-evals', 'gate1-prekernel-attrition.mts'),
+        ],
+        ...[
+          '--model',
+          'deepseek/deepseek-v4.1-flash-1017',
+          '--trials',
+          '1',
+          '--min-pass-rate',
+          '0.9',
+        ],
         ...['--base-url', `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`],
         ...['--credential-id', 'loopback-cred', '--dump-dir', dump],
       ],

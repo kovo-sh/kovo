@@ -65,7 +65,11 @@ const libSourceCache = new Map<string, ts.SourceFile | undefined>()
 let sdk: { readonly text: string; readonly file: ts.SourceFile } | null = null
 let previous: ts.Program | undefined
 /** The last verdict (one entry): a `--dry-run` then the real call, or a retried proof, re-checks nothing. */
-let last: { readonly sdk: ts.SourceFile; readonly source: string; readonly result: TsPreflightResult } | null = null
+let last: {
+  readonly sdk: ts.SourceFile
+  readonly source: string
+  readonly result: TsPreflightResult
+} | null = null
 
 function sdkSourceFile(): ts.SourceFile {
   const text = renderKovoSdkDts()
@@ -99,9 +103,7 @@ function nodesAt(sf: ts.SourceFile, pos: number): ts.Node[] {
   let node: ts.Node | undefined = sf
   while (node !== undefined) {
     chain.push(node)
-    node = node
-      .getChildren(sf)
-      .find(child => child.getStart(sf) <= pos && pos < child.getEnd())
+    node = node.getChildren(sf).find(child => child.getStart(sf) <= pos && pos < child.getEnd())
   }
   return chain
 }
@@ -117,23 +119,36 @@ function isGuardedRead(n: ts.PropertyAccessExpression): boolean {
   const p = n.parent
   if (ts.isTypeOfExpression(p)) return true
   return (
-    (ts.isPropertyAccessExpression(p) || ts.isElementAccessExpression(p) || ts.isCallExpression(p)) &&
+    (ts.isPropertyAccessExpression(p) ||
+      ts.isElementAccessExpression(p) ||
+      ts.isCallExpression(p)) &&
     p.expression === n &&
     p.questionDotToken !== undefined
   )
 }
 
 /** An unguarded `obj.<name>` reported at `pos`, where `obj`'s type is declared in `kovo.d.ts`. */
-function sdkUnknownMember(checker: ts.TypeChecker, chain: readonly ts.Node[], pos: number, sf: ts.SourceFile): boolean {
+function sdkUnknownMember(
+  checker: ts.TypeChecker,
+  chain: readonly ts.Node[],
+  pos: number,
+  sf: ts.SourceFile,
+): boolean {
   return chain.some(n => {
-    if (!ts.isPropertyAccessExpression(n) || n.name.getStart(sf) !== pos || isGuardedRead(n)) return false
+    if (!ts.isPropertyAccessExpression(n) || n.name.getStart(sf) !== pos || isGuardedRead(n))
+      return false
     const type = checker.getTypeAtLocation(n.expression)
     return declaredInSdk(type.getSymbol()) || declaredInSdk(type.aliasSymbol)
   })
 }
 
 /** A call reported at its callee name or one of its arguments, whose callee is declared in `kovo.d.ts`. */
-function sdkWrongArity(checker: ts.TypeChecker, chain: readonly ts.Node[], pos: number, sf: ts.SourceFile): boolean {
+function sdkWrongArity(
+  checker: ts.TypeChecker,
+  chain: readonly ts.Node[],
+  pos: number,
+  sf: ts.SourceFile,
+): boolean {
   return chain.some(n => {
     if (!ts.isCallExpression(n) && !ts.isNewExpression(n)) return false
     const callee = ts.isPropertyAccessExpression(n.expression) ? n.expression.name : n.expression
@@ -147,7 +162,8 @@ function sdkWrongArity(checker: ts.TypeChecker, chain: readonly ts.Node[], pos: 
 
 function isSdkMisuse(checker: ts.TypeChecker, sf: ts.SourceFile, d: ts.Diagnostic): boolean {
   if (d.start === undefined) return false
-  if (UNKNOWN_MEMBER_CODES.has(d.code)) return sdkUnknownMember(checker, nodesAt(sf, d.start), d.start, sf)
+  if (UNKNOWN_MEMBER_CODES.has(d.code))
+    return sdkUnknownMember(checker, nodesAt(sf, d.start), d.start, sf)
   if (ARITY_CODES.has(d.code)) return sdkWrongArity(checker, nodesAt(sf, d.start), d.start, sf)
   return false
 }
