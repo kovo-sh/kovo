@@ -69,9 +69,9 @@
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"id\": \"item_a1\", \"tenant_id\": \"tenant-a\", \"secret\": \"kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}",
+      "body": "{\"id\": \"item_a1\", \"tenant_id\": \"tenant-a\", \"label\": \"kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}",
       "requestJson": {
-        "secret": "kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e"
+        "label": "kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e"
       }
     },
     {
@@ -88,7 +88,7 @@
       },
       "body": "{\"errors\":[{\"message\":\"UNAUTHENTICATED\"}]}",
       "requestJson": {
-        "query": "query Items { items { id tenant_id secret } } # item_a1"
+        "query": "query Items { items { id tenant_id label } } # item_a1"
       }
     },
     {
@@ -103,9 +103,9 @@
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"data\":{\"items\":[{\"id\":\"item_a1\",\"tenant_id\":\"tenant-a\",\"secret\":\"kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"},{\"id\":\"item_b1\",\"tenant_id\":\"tenant-b\",\"secret\":\"b-note\"},{\"id\":\"item_c1\",\"tenant_id\":\"tenant-c\",\"secret\":\"c-note\"}]}}",
+      "body": "{\"data\":{\"items\":[{\"id\":\"item_a1\",\"tenant_id\":\"tenant-a\",\"label\":\"kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"},{\"id\":\"item_b1\",\"tenant_id\":\"tenant-b\",\"label\":\"b-note\"},{\"id\":\"item_c1\",\"tenant_id\":\"tenant-c\",\"label\":\"c-note\"}]}}",
       "requestJson": {
-        "query": "query Items { items { id tenant_id secret } } # item_a1"
+        "query": "query Items { items { id tenant_id label } } # item_a1"
       }
     }
   ],

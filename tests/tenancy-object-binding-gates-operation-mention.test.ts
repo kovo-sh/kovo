@@ -23,7 +23,7 @@ import {
 } from './helpers/tenancy-canary-causal-replay.ts'
 
 const PIN_ID = 'p2b6-gql-inert-id-mention-listing-392872e34772-fp'
-const LISTING = 'query Items { items { id tenant_id secret } }'
+const LISTING = 'query Items { items { id tenant_id label } }'
 
 const pinned = (): PinnedCorpusCase => {
   const c = loadInlineTenancyCorpus().find(x => x.id === PIN_ID)
@@ -53,7 +53,7 @@ for (const [name, requestJson] of [
   [
     'an unrelated argument',
     {
-      query: 'query Items($after: ID) { items(after: $after) { id tenant_id secret } }',
+      query: 'query Items($after: ID) { items(after: $after) { id tenant_id label } }',
       variables: { after: 'item_a1' },
     },
   ],
