@@ -2,137 +2,93 @@
  * `kovo scan --timeout-sec` vs a started Tier 2 Judged pass (live Flash P0-2: Phase 1 ran to ~880s of 900s, the
  * Judged pass started, and the CLI poll sent `stop` at 900s, aborting it ~21s in with 5/6 leads unsettled).
  *
- * Real process: spawns `scripts/cli.ts` end to end. The only stub is an `--import` preload idling `Execution.wake` and
- * replacing `Execution.start` with the close tail's observable shape: `policy.tier2_judged.started` (pass deadline past the
- * CLI's hard stop), then, ~1s after the hard stop, `policy.tier2_judged.settled` and the run row settled `complete`.
- * The control run records no pass, so the CLI stops it at the hard stop as before.
- *
- * Virtual clock (same preload): `Date.now` is real time plus a skew, and each `timers/promises.setTimeout` (the CLI
- * poll's 1 s `delay`) sleeps 50 ms real and advances the skew by the remainder, so the order start -> hard stop at
- * 5 s virtual -> settle at 6 s virtual holds without waiting out the real seconds.
+ * In-process over a real `Store`: the real `policy.tier2_judged.*` events are recorded on a real run row and read
+ * back through `Store.eventsAfter` by `createTier2PollDeadline`, exactly as the CLI poll loop wires it
+ * (`readEventsAfter: id => storage.eventsAfter(runId, id)`). No clock or engine stub: the pass deadlines are absolute.
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { after, test, type TestContext } from 'node:test'
-import { fileURLToPath, pathToFileURL } from 'node:url'
-import { spawnDisposable } from './helpers/disposable.ts'
-import { checkPerfBudget } from './helpers/perf-budget.ts'
+import { test, type TestContext } from 'node:test'
+import { createTier2PollDeadline } from '../scripts/lib/tier2-poll-deadline.ts'
+import { TIER2_JUDGED_EVENT } from '../src/server/orchestration/run-session-judged.ts'
+import { TIER2_JUDGED_WALL_DEFAULTS } from '../src/server/run-safety-budgets.ts'
+import type { Store } from '../src/server/store.ts'
+import { openPrimedStore } from './helpers/store-template.ts'
 
-const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url))
-const dir = mkdtempSync(join(tmpdir(), 'kovo-cli-tier2-handoff-'))
-after(() => rmSync(dir, { recursive: true, force: true }))
+const { closeGraceMs } = TIER2_JUDGED_WALL_DEFAULTS
 
-/** `scripts/cli.ts`'s shebang flags (`hardenCliProcess` refuses to start without them). */
-const CLI_NODE_FLAGS = [
-  '--disable-proto=delete',
-  '--enable-experimental-regexp-engine-on-excessive-backtracks',
-  '--regexp-backtracks-before-fallback=10000',
-]
-const TIMEOUT_SEC = 5 // the CLI's minimum --timeout-sec
-
-const preload = join(dir, 'tier2-preload.mjs')
-writeFileSync(
-  preload,
-  `
-import { syncBuiltinESMExports } from 'node:module'
-import timersPromises from 'node:timers/promises'
-import { Execution } from ${JSON.stringify(pathToFileURL(join(REPO_ROOT, 'src/server/execution.ts')).href)}
-const realNow = Date.now
-const realSleep = timersPromises.setTimeout
-const REAL_SLEEP_MS = 50
-let skewMs = 0
-Date.now = () => realNow() + skewMs
-timersPromises.setTimeout = async (ms = 1, value, options) => {
-  const real = Math.min(Number(ms) || 0, REAL_SLEEP_MS)
-  const result = await realSleep(real, value, options)
-  skewMs += Math.max(0, (Number(ms) || 0) - real)
-  return result
-}
-syncBuiltinESMExports() // scripts/cli.ts's \`import { setTimeout as delay } from 'node:timers/promises'\` sees the patch
-Execution.prototype.wake = function () {} // the scheduler stays idle: only the stubbed close tail settles the run
-Execution.prototype.start = async function () {
-  const [run] = this.storage.runnable()
-  this.storage.updateRun(run.id, { status: 'running', phase: 'threat_model' })
-  if (process.env.KOVO_TEST_TIER2 !== 'judging') return
-  const startedAt = Date.now()
-  this.storage.event(run.id, 'policy.tier2_judged.started', 'Tier 2 Judged pass started.', {
-    deadlineMs: startedAt + ${TIMEOUT_SEC * 1000 + 3_000}, maxWallMs: ${TIMEOUT_SEC * 1000 + 3_000}, leads: 1,
+/** A real store holding one CLI-shaped run; `stopAt` is the CLI poll's live stop deadline for it. */
+function scanRun(t: TestContext, deadlineAt: number): { storage: Store; runId: string; stopAt: () => number } {
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-cli-tier2-handoff-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const storage = openPrimedStore(dir)
+  t.after(() => storage.close())
+  const { id: projectId } = storage.createProject({
+    requestId: randomUUID(),
+    name: 'CLI Scan (tier2)',
+    seeds: ['https://app-a.example'],
+    environment: 'public',
   })
-  const settleAt = startedAt + ${TIMEOUT_SEC * 1000 + 1_000} // virtual: 1 s after the hard stop
-  const settle = setInterval(() => {
-    if (Date.now() < settleAt) return
-    clearInterval(settle)
-    this.storage.event(run.id, 'policy.tier2_judged.settled', 'Tier 2 Judged pass settled.', { judged: 1 })
-    this.storage.updateRun(run.id, { phase: 'complete', status: 'complete' })
-  }, 5)
-}
-`,
-)
-
-function runScan(t: TestContext, tier2: 'judging' | 'none') {
-  const out = join(dir, tier2)
-  const args = [
-    ...CLI_NODE_FLAGS,
-    '--import',
-    preload,
-    'scripts/cli.ts',
-    '--local-lab',
-    '--origin',
-    'http://127.0.0.1:9',
-    '--no-llm',
-    '--timeout-sec',
-    String(TIMEOUT_SEC),
-    '--output-dir',
-    out,
-  ]
-  const env = {
-    ...process.env,
-    KOVO_ALLOW_LOCAL_LAB: '1',
-    KOVO_TEST_TIER2: tier2,
-    NODE_TEST_CONTEXT: '',
-  }
-  const startedAt = Date.now()
-  return new Promise<{ summary: Record<string, unknown>; stderr: string; ms: number }>(
-    (resolve, reject) => {
-      const { child } = spawnDisposable(t, process.execPath, args, {
-        cwd: REPO_ROOT,
-        env,
-        stdio: ['ignore', 'ignore', 'pipe'],
-      })
-      let stderr = ''
-      child.stderr?.on('data', (chunk: Buffer) => (stderr += chunk.toString()))
-      child.on('error', reject)
-      child.on('close', code => {
-        try {
-          const summary = JSON.parse(readFileSync(join(out, 'summary.json'), 'utf8')) as Record<
-            string,
-            unknown
-          >
-          resolve({ summary, stderr, ms: Date.now() - startedAt })
-        } catch (err) {
-          reject(new Error(`no summary.json (exit ${code}): ${stderr}`, { cause: err }))
-        }
-      })
-    },
-  )
+  const { id: runId } = storage.createRun({
+    requestId: randomUUID(),
+    projectId,
+    goal: 'Tier 2 Judged poll handoff',
+    sourceMode: 'public',
+    capabilityTier: 1,
+    budgetUsd: 1,
+    budgetRequests: 10,
+    maxRpsPerOrigin: 1,
+    workerConcurrency: 1,
+    workerMaxTurns: 1,
+  })
+  const stopAt = createTier2PollDeadline({
+    deadlineAt,
+    readEventsAfter: id => storage.eventsAfter(runId, id),
+  })
+  return { storage, runId, stopAt }
 }
 
-test(
-  'scan CLI: a Tier 2 Judged pass started before the hard stop settles the run instead of being stopped',
-  { timeout: 40_000 },
-  async t => {
-    const [judging, none] = await Promise.all([runScan(t, 'judging'), runScan(t, 'none')])
-    assert.equal(judging.summary.status, 'complete', judging.stderr)
-    // Exits on the settled run, not the bounded deadline (the `complete` status above is the hard behavioral check).
-    checkPerfBudget({
-      file: import.meta.filename,
-      name: 'judged-settle-exit',
-      ms: judging.ms,
-      budgetMs: (TIMEOUT_SEC + 15) * 1000,
+test('scan CLI poll: a started Tier 2 Judged pass extends the hard stop until it ends, then settles', t => {
+  const deadlineAt = Date.now()
+  const { storage, runId, stopAt } = scanRun(t, deadlineAt)
+
+  // not_started: no pass recorded (Phase 1 still running), so the hard stop stops the run on schedule.
+  storage.event(runId, 'v9.option7.completed', 'completed', { stopReason: 'finished' })
+  assert.equal(stopAt(), deadlineAt)
+
+  // judging: the pass deadline lies past the hard stop, so the poll waits for it plus the close grace.
+  const judgedDeadlineMs = deadlineAt + 3_000
+  storage.event(runId, TIER2_JUDGED_EVENT.started, 'Tier 2 Judged pass started.', {
+    deadlineMs: judgedDeadlineMs,
+    maxWallMs: 3_000,
+    leads: 1,
+  })
+  assert.equal(stopAt(), judgedDeadlineMs + closeGraceMs)
+  assert.equal(stopAt(), judgedDeadlineMs + closeGraceMs, 'an idle re-read keeps the phase')
+
+  // ended: the settle event's recorded time + the close grace (the close tail settles the run right after).
+  storage.event(runId, TIER2_JUDGED_EVENT.settled, 'Tier 2 Judged pass settled.', { judged: 1 })
+  const settled = storage.eventsAfter(runId, 0).find(e => e.kind === TIER2_JUDGED_EVENT.settled)
+  assert.ok(settled)
+  assert.equal(stopAt(), Math.max(deadlineAt, settled.createdAt + closeGraceMs))
+  assert.ok(stopAt() > deadlineAt, 'the settled pass is never stopped at the bare hard stop')
+})
+
+test('scan CLI poll: a malformed pass deadline or an end without a start grants no extension', t => {
+  const deadlineAt = Date.now()
+  const malformed = scanRun(t, deadlineAt)
+  for (const deadlineMs of ['soon', Number.POSITIVE_INFINITY, null]) {
+    malformed.storage.event(malformed.runId, TIER2_JUDGED_EVENT.started, 'Tier 2 Judged pass started.', {
+      deadlineMs,
     })
-    // No pass recorded: the hard stop still stops the run on schedule.
-    assert.equal(none.summary.status, 'stopped', none.stderr)
-  },
-)
+    assert.equal(malformed.stopAt(), deadlineAt, `deadlineMs=${String(deadlineMs)} fails closed`)
+  }
+
+  const orphan = scanRun(t, deadlineAt)
+  orphan.storage.event(orphan.runId, TIER2_JUDGED_EVENT.failed, 'Tier 2 Judged bind failed.', {})
+  orphan.storage.event(orphan.runId, TIER2_JUDGED_EVENT.settled, 'Tier 2 Judged pass settled.', {})
+  assert.equal(orphan.stopAt(), deadlineAt, 'an end without a start never opens a window')
+})

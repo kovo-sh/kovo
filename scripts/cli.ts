@@ -29,7 +29,7 @@ import { projectReposDir } from '../src/server/remediation/github-connector.ts'
 import { assertLocalLabAllowed, getSharedLabRunner, LabRunner } from '../src/server/lab-runner.ts'
 import { labRunAttachScope } from '../src/server/runtime/lab/lab-attach-fork.ts'
 import { acquireScanFsSentinel, type ScanFsSentinel } from '../src/server/runtime/lab/lab-fs-sentinel-handoff.ts'
-import { LAB_SENSORS_FILE_ENV, openLabSensorsHandoff, type LabSensorsHandoff } from '../src/server/runtime/lab/lab-sensors-handoff.ts'
+import type { LabSensorsHandoff } from '../src/server/runtime/lab/lab-sensors-handoff.ts'
 import { createProjectPersona } from '../src/server/boundary/custody/vault.ts'
 import { exportReportMarkdown } from '../src/server/report-export.ts'
 import { exportReportSarif } from '../src/server/sarif-export.ts'
@@ -39,9 +39,8 @@ import { hydrateCliResumeRun, loadCliResumeRun } from './lib/cli-resume-run.ts'
 import { engineRunDurationMs } from './lib/engine-run-duration.ts'
 import { createTier2PollDeadline } from './lib/tier2-poll-deadline.ts'
 import { armRunCodeAuditorBackend, disarmRunCodeAuditorBackend } from '../src/server/engine/code-auditor-backend.ts'
-import type { SwarmStopReason } from '../src/server/engine/coding-swarm/types.ts'
-import { assertNever } from '../src/shared/run-status.ts'
-import type { SwarmRunFailureSettlement } from '../src/server/engine/coding-swarm/run-failure-settlement.ts'
+import { cliScanVerdict } from './lib/cli-scan-termination.ts'
+import { openCliLabSensorsHandoff } from './lib/cli-lab-sensors.ts'
 import {
   CLI_DEFAULT_BUDGET_REQUESTS, CLI_DEFAULT_LAB_HEALTH_PATH, CLI_DEFAULT_LAB_PORT, CLI_DEFAULT_LOCAL_LAB_BUDGET_REQUESTS,
   formatCliHelp, parseCliArgs, validateOriginForCli, type CliOptions,
@@ -121,135 +120,6 @@ function warnRecoveryFailure(step: string): (err: unknown) => void {
 /** `summary.json` spend: the run row's `spentUsd` when numeric and finite, else `null` (unknown, never a fake 0). */
 export function cliSummarySpentUsd(run: { spentUsd?: unknown }): number | null {
   return typeof run.spentUsd === 'number' && Number.isFinite(run.spentUsd) ? run.spentUsd : null
-}
-
-/** The engine's terminal report events (`runCodingSwarmOnSeam`), by the outcome each one reports. */
-const CLI_ENGINE_TERMINAL_EVENTS: Readonly<Record<string, 'completed' | 'failed'>> = {
-  'v9.option7.completed': 'completed',
-  'v9.option7.failed': 'failed',
-}
-
-/**
- * How each recorded `SwarmStopReason` ends a scan, exhaustive over the closed union (a new reason fails `tsc` here until
- * it is classified). `concluded`: the engine finished, ran its `--no-llm` floor, or spent an operator budget (USD,
- * deadline, turns). `abnormal`: it stopped without concluding (every target origin lost, a failed persona-auth preflight,
- * a failed worker / Root / engine, an upstream abort, or a Root that stopped on empty responses).
- */
-const CLI_STOP_REASON_ENDING: Readonly<Record<SwarmStopReason, 'concluded' | 'abnormal'>> = {
-  finished: 'concluded',
-  floor_complete: 'concluded',
-  usd_budget: 'concluded',
-  deadline: 'concluded',
-  turn_budget: 'concluded',
-  origin_liveness_lost: 'abnormal',
-  persona_auth_unhealthy_preflight: 'abnormal',
-  worker_failed: 'abnormal',
-  root_failed: 'abnormal',
-  engine_error: 'abnormal',
-  upstream_aborted: 'abnormal',
-  root_empty_response: 'abnormal',
-}
-
-/**
- * The terminal event's `stopReason`, decoded against the closed `SwarmStopReason` union: `absent` when the engine
- * reported none, `unrecognized` (verbatim) when the string is not a member, i.e. producer / consumer drift.
- */
-type CliStopReason =
-  | { readonly kind: 'absent' }
-  | { readonly kind: 'reported'; readonly reason: SwarmStopReason }
-  | { readonly kind: 'unrecognized'; readonly raw: string }
-
-const isSwarmStopReason = (raw: string): raw is SwarmStopReason => Object.hasOwn(CLI_STOP_REASON_ENDING, raw)
-
-function decodeCliStopReason(raw: unknown): CliStopReason {
-  if (typeof raw !== 'string') return { kind: 'absent' }
-  return isSwarmStopReason(raw) ? { kind: 'reported', reason: raw } : { kind: 'unrecognized', raw }
-}
-
-/** The stop reason as `summary.json` / stderr name it: the member or the verbatim unrecognized string, else `null`. */
-function cliStopReasonName(stop: CliStopReason): string | null {
-  switch (stop.kind) {
-    case 'absent':
-      return null
-    case 'reported':
-      return stop.reason
-    case 'unrecognized':
-      return stop.raw
-    default:
-      return assertNever(stop, 'CliStopReason')
-  }
-}
-
-/** An abnormal member or an unrecognized reason (fail closed) stops the scan abnormally; an absent one does not. */
-function cliStopIsAbnormal(stop: CliStopReason): boolean {
-  switch (stop.kind) {
-    case 'absent':
-      return false
-    case 'reported':
-      return CLI_STOP_REASON_ENDING[stop.reason] === 'abnormal'
-    case 'unrecognized':
-      return true
-    default:
-      return assertNever(stop, 'CliStopReason')
-  }
-}
-
-/**
- * How the scan's engine ended, from the run's LATEST terminal event: `outcome` is the event kind (`unreported` when the
- * engine never reported one), `stop` its measured `coding_swarm.stop.<reason>` decoded against `SwarmStopReason`,
- * `settlement` the failed run's typed `SwarmRunFailureSettlement` (`null` when the engine reported none). The run row
- * alone cannot tell: a failed engine with partial progress (e.g. `origin_liveness_lost`) still settles the run
- * `complete`.
- */
-interface CliScanTermination {
-  readonly outcome: 'completed' | 'failed' | 'unreported'
-  readonly stop: CliStopReason
-  readonly settlement: SwarmRunFailureSettlement | null
-}
-
-/** Every settlement kind, exhaustive at compile time (a new kind must be decoded here, never read as `null`). */
-const SWARM_RUN_FAILURE_KINDS: Readonly<Record<SwarmRunFailureSettlement['kind'], true>> = {
-  engine_failure: true,
-  provider_outage_no_progress: true,
-  sandbox_unavailable: true,
-  sandbox_dead_shell_mid_run: true,
-  infra_dead_shell: true,
-}
-
-function isSwarmRunFailureSettlement(v: unknown): v is SwarmRunFailureSettlement {
-  const kind = v && typeof v === 'object' ? (v as { kind?: unknown }).kind : undefined
-  return typeof kind === 'string' && Object.hasOwn(SWARM_RUN_FAILURE_KINDS, kind)
-}
-
-function readCliScanTermination(storage: Store, runId: string): CliScanTermination {
-  let last: { outcome: 'completed' | 'failed'; detail: unknown } | null = null
-  for (let after = 0; ;) {
-    const page = storage.eventsAfter(runId, after)
-    if (page.length === 0) break
-    for (const ev of page) {
-      const outcome = CLI_ENGINE_TERMINAL_EVENTS[ev.kind]
-      if (outcome) last = { outcome, detail: ev.detail }
-    }
-    after = page[page.length - 1]!.id
-  }
-  if (last === null) return { outcome: 'unreported', stop: { kind: 'absent' }, settlement: null }
-  const detail = (last.detail && typeof last.detail === 'object' ? last.detail : {}) as Record<string, unknown>
-  return {
-    outcome: last.outcome,
-    stop: decodeCliStopReason(detail.stopReason),
-    settlement: isSwarmRunFailureSettlement(detail.settlement) ? detail.settlement : null,
-  }
-}
-
-/**
- * The scan stopped abnormally: its engine reported a failure (any failure settlement) or an abnormal / unrecognized
- * stop reason (`CLI_STOP_REASON_ENDING`). Such a scan never exits `0`; a concluded scan keeps the `--fail-on` `0` / `2`
- * contract and reportable findings keep exit `2` either way. `unreported` (no terminal event) is surfaced in
- * `summary.json` but judged on the run row alone.
- */
-function cliScanExitCode(findingsExit: 0 | 1 | 2, termination: CliScanTermination): 0 | 1 | 2 {
-  const abnormal = termination.outcome === 'failed' || cliStopIsAbnormal(termination.stop)
-  return findingsExit === 0 && abnormal ? 1 : findingsExit
 }
 
 /** The shared lab runner's Docker CLI (same DooD host as every lab boot). */
@@ -464,10 +334,8 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
     })
     if (scanSentinel.refused) console.error(`[kovo] FS sentinel hand-off refused (${scanSentinel.refused}).`)
     // External `--local-lab --origin` stack: its SMTP / webhook sinks bind host-side from a 0600 descriptor hand-off.
-    const attachOrigin = opts.localLab && validatedOrigins.length > 0 && !shouldBootLab && !opts.seedManifestDir
-    if (!attachOrigin && process.env[LAB_SENSORS_FILE_ENV]?.trim())
-      throw new Error(`${LAB_SENSORS_FILE_ENV} needs --local-lab --origin <url> without --seed-manifest or a booted lab.`)
-    sensorsHandoff = await openLabSensorsHandoff({
+    sensorsHandoff = await openCliLabSensorsHandoff({
+      attachOrigin: opts.localLab && validatedOrigins.length > 0 && !shouldBootLab && !opts.seedManifestDir,
       origins: validatedOrigins, env: process.env, workBaseDir: dataDir, signal: AbortSignal.timeout(discoveryMs),
     })
     const labPort = opts.labPort ?? CLI_DEFAULT_LAB_PORT
@@ -648,13 +516,9 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
     const scopedOrigins = finalRun.candidates.filter(c => finalRun.approved.includes(c.id)).map(c => c.origin)
     const approvedOrigins = scopedOrigins.length ? scopedOrigins : undefined
     const findingsView = projectCliFindings(detail.findings, approvedOrigins)
-    const termination = readCliScanTermination(storage, runId)
-    const exitCode = cliScanExitCode(determineExitCodeFromSarif(sarif.log, opts.failOn, finalRun.status), termination)
-    if (exitCode === 1 && finalRun.status === 'complete') {
-      const stopReason = cliStopReasonName(termination.stop) ?? 'none'
-      console.error(`[kovo] Scan stopped abnormally: outcome=${termination.outcome} stopReason=${stopReason}` +
-        ` settlement=${termination.settlement?.kind ?? 'none'}.`)
-    }
+    const findingsExit = determineExitCodeFromSarif(sarif.log, opts.failOn, finalRun.status)
+    const verdict = cliScanVerdict(storage, runId, findingsExit, finalRun.status)
+    if (verdict.abnormalNotice !== null) console.error(`[kovo] ${verdict.abnormalNotice}`)
     const sarifReportable = sarifReportableFindings(sarif.log)
     const unverifiedLeads = selectUnverifiedLeads(findingsView.unverified)
     // C19: kernel-rejected verification leads (finding-free store) join the same leads file.
@@ -669,11 +533,11 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
       status: finalRun.status,
       phase: finalRun.phase,
       // How the engine ended (explicit `null`s, never omitted): a failed / unreported engine never exits 0.
-      outcome: termination.outcome,
-      stopReason: cliStopReasonName(termination.stop),
-      settlement: termination.settlement,
+      outcome: verdict.outcome,
+      stopReason: verdict.stopReason,
+      settlement: verdict.settlement,
       failOn: opts.failOn,
-      exitCode,
+      exitCode: verdict.exitCode,
       // Reportable = runtime-confirmed + static-verified; unverified leads are counted separately.
       findingsTotal: sarifReportable.length,
       confirmedCount: sarifReportable.filter(f => f.runtimeConfirmed).length,
@@ -688,7 +552,7 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
     }
     writeFileSync(join(opts.outputDir, 'summary.json'), JSON.stringify(summary, null, 2) + '\n', { mode: 0o600 })
     console.log(JSON.stringify(summary))
-    return exitCode
+    return verdict.exitCode
   } catch (err) {
     console.error(`[kovo] Scan failed: ${err instanceof Error ? err.message : String(err)}`)
     return 1
