@@ -521,6 +521,11 @@ test('boot: the faked vendor host resolves to the gate and reaches the fake over
   const stripe = result.vendors.find(v => v.vendor === 'stripe')
   assert.deepEqual(stripe.routes, ['api.stripe.com -> Kovo fake Stripe'])
   assert.deepEqual(result.vendors.find(v => v.vendor === 'github').routes, [])
+  assert.deepEqual(
+    result.externalServices.map(s => s.host),
+    ['api.github.com'],
+    'the lab reaches only the test-mode host; a faked one is never an external service',
+  )
 
   const override = parseOverride(overrides.at(-1))
   const config = JSON.parse(override.services['kovo-egress'].environment.KOVO_EGRESS_GATE)
