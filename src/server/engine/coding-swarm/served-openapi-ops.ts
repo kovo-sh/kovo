@@ -21,8 +21,13 @@ import { declaredReferenceOrigins } from '../../discovery/providers/phase0/decla
 import type { RouteIRTruncation } from '../../discovery/route-ir/types.ts'
 import {
   buildMountedSpecProbePlan,
-  extractSwaggerSpecLinks,
+  walkMountedSpecPlan,
+  type MountedSpecFetchOutcome,
 } from '../../discovery/providers/runtime-spec-discovery.ts'
+import { readCompleteBrokerBody } from '../../boundary/transport/broker-captured-body.ts'
+import { assertNever } from '../../../shared/run-status.ts'
+import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
+import { readBrokerRefusalCode, type SeamBrokerRefusalCode } from './broker-refusal.ts'
 import type { KovoScanRuntime } from '../../core/ports/kovo-scan-runtime.ts'
 import { ANONYMOUS_PERSONA } from '../../core/ports/kernel-host-ports.ts'
 import type { MinimalSwarmRuntime } from './worker-loop.ts'
@@ -179,24 +184,33 @@ export function mountSpecProbePortOf(
   }
 }
 
+/** Why a mount-spec probe walk stopped: the run's stop signal, or a structural broker refusal (circuit open, denied). */
+type MountSpecProbeStop = 'aborted' | SeamBrokerRefusalCode
+
 /**
  * Live-observed mount-prefix spec probing: once live traffic reveals mount prefixes Phase-0 never saw, GET the
  * conventional spec locations under each (`buildMountedSpecProbePlan`, root locations dropped: Phase-0 owns them)
- * through the run broker, then the discovery-config locations with one hop to each same-origin spec they name
- * (`extractSwaggerSpecLinks`). The first body the ONE declared-spec codec admits wins (`servedSpecRoutesOf`). Each path
- * is sent at most once per run (`mountProbed`); a non-`2xx`, a body shorter than its `content-length` (clipped: never
- * parsed) or a refused send is skipped and counted.
+ * through the run broker, walked by the ONE mounted spec-probe loop Phase-0 uses (`walkMountedSpecPlan`: direct
+ * locations, then discovery-config locations with one hop). The first body the ONE declared-spec codec admits wins
+ * (`servedSpecRoutesOf`). Each path is sent at most once per run (`mountProbed`). A non-`2xx`, a broker-cut body (the
+ * reserved cut mark, or fewer bytes than its `content-length`: never parsed) or a transport error is skipped and
+ * counted; a structural broker refusal or the run's stop signal ends the walk (`mount_spec_probe_stopped.<reason>`).
  */
 export async function probeObservedMountSpecs(
   port: MountSpecProbePort,
   prefixes: readonly string[],
   s: ServedSpecScan,
 ): Promise<ServedSpecRoutes['rows'][number][]> {
-  const plan = buildMountedSpecProbePlan(prefixes)
+  const full = buildMountedSpecProbePlan(prefixes)
   const mounted = (path: string): boolean => prefixes.some(p => path.startsWith(`${p}/`))
+  const plan = {
+    directPaths: full.directPaths.filter(mounted),
+    discoveryConfigPaths: full.discoveryConfigPaths.filter(mounted),
+  }
   const origin = new URL(s.target).origin
-  const fetchBody = async (path: string): Promise<string | null> => {
-    if (s.mountProbed.has(path) || port.signal.aborted) return null
+  const fetchBody = async (path: string): Promise<MountedSpecFetchOutcome<MountSpecProbeStop>> => {
+    if (port.signal.aborted) return { kind: 'stop', reason: 'aborted' }
+    if (s.mountProbed.has(path)) return { kind: 'skip' }
     s.mountProbed.add(path)
     s.counter('route_ledger.mount_spec_probe_sends')
     let res: Awaited<ReturnType<MountSpecProbePort['send']>>
@@ -206,41 +220,46 @@ export async function probeObservedMountSpecs(
         url: new URL(path, origin).href,
         followRedirects: true,
       })
-    } catch {
-      s.counter('route_ledger.mount_spec_probe_send_failed') // broker refusal / transport error: counted, skipped
-      return null
+    } catch (err) {
+      if (port.signal.aborted) return { kind: 'stop', reason: 'aborted' }
+      const refusal = readBrokerRefusalCode(err)
+      if (refusal !== null) return { kind: 'stop', reason: refusal }
+      s.counter('route_ledger.mount_spec_probe_send_failed') // transport error: counted, skipped
+      return { kind: 'skip' }
     }
-    if (statusBucketOf(res.status) !== '2xx') return null
+    if (statusBucketOf(res.status) !== '2xx') return { kind: 'skip' }
     const declared = Number(res.headers['content-length'])
-    if (Number.isFinite(declared) && Buffer.byteLength(res.body) < declared) {
+    const captured = readCompleteBrokerBody({
+      body: res.body,
+      bodyTruncated:
+        carriesBrokerCutMark(res.headers) ||
+        (Number.isFinite(declared) && Buffer.byteLength(res.body) < declared),
+    })
+    if (captured.kind === 'truncated') {
       s.counter('route_ledger.mount_spec_probe_body_truncated')
-      return null
+      return { kind: 'skip' }
     }
-    return res.body
+    return { kind: 'body', text: captured.text }
   }
-  const project = (path: string, body: string): ServedSpecRoutes['rows'][number][] => {
+  const project = (path: string, body: string): ServedSpecRoutes['rows'][number][] | null => {
     const digest = createHash('sha256').update(body).digest('hex')
-    if (s.digests.has(digest)) return []
+    if (s.digests.has(digest)) return null
     const href = new URL(path, origin).href
-    return admitServedSpec(s, digest, servedSpecRoutesOf(body, href, s.target, s.wireOrigins))
+    const rows = admitServedSpec(s, digest, servedSpecRoutesOf(body, href, s.target, s.wireOrigins))
+    return rows.length > 0 ? rows : null
   }
-  for (const path of plan.directPaths.filter(mounted)) {
-    const body = await fetchBody(path)
-    const rows = body === null ? [] : project(path, body)
-    if (rows.length > 0) return rows
+  const walked = await walkMountedSpecPlan(plan, origin, fetchBody, project)
+  switch (walked.kind) {
+    case 'found':
+      return walked.hit
+    case 'absent':
+      return []
+    case 'stopped':
+      s.counter(`route_ledger.mount_spec_probe_stopped.${walked.reason}`)
+      return []
+    default:
+      return assertNever(walked)
   }
-  for (const configPath of plan.discoveryConfigPaths.filter(mounted)) {
-    const body = await fetchBody(configPath)
-    if (body === null) continue
-    const self = project(configPath, body)
-    if (self.length > 0) return self
-    for (const link of extractSwaggerSpecLinks(body, origin, configPath)) {
-      const hop = await fetchBody(link) // one hop: a linked document is never followed again
-      const rows = hop === null ? [] : project(link, hop)
-      if (rows.length > 0) return rows
-    }
-  }
-  return []
 }
 
 /** The two `Store` reads `projectSpecOpenapiRowsOf` needs (the project's stored specs + the run event log). */

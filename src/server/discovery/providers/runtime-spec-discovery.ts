@@ -17,6 +17,7 @@
 import { BrokerCircuitOpen, BrokerDenied } from '../../boundary/transport/broker.ts'
 import { hardMaxBodyBytes } from '../../boundary/transport/broker-types.ts'
 import { readCompleteBrokerBody } from '../../boundary/transport/broker-captured-body.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 import { DECLARED_SPEC_MAX_FILE_BYTES } from '../../core/budgets/run-safety-budgets-repo-topology.ts'
 import {
   expandMountPrefixAncestors,
@@ -281,10 +282,59 @@ type OriginOutcome =
     }
 
 /** One spec-location fetch: a complete 2xx body, a skipped location (non-2xx / clipped / transport error), or a stop. */
-type FetchOutcome =
+export type MountedSpecFetchOutcome<Stop> =
   | { readonly kind: 'body'; readonly text: string }
   | { readonly kind: 'skip' }
-  | { readonly kind: 'stop'; readonly reason: Phase0ProbeStopReason }
+  | { readonly kind: 'stop'; readonly reason: Stop }
+
+/** The walk's end: the first projected document, no document on the plan, or the fetch adapter's stop. */
+export type MountedSpecWalkOutcome<Hit, Stop> =
+  | { readonly kind: 'found'; readonly hit: Hit }
+  | { readonly kind: 'absent' }
+  | { readonly kind: 'stopped'; readonly reason: Stop }
+
+/**
+ * The ONE mounted spec-probe walk (Phase-0 `probeOrigin` and the swarm's live-observed mount probe): each direct spec
+ * location in plan order, then each discovery-config location (the body itself projected first) with one hop to every
+ * same-origin spec / config location it names (`extractSwaggerSpecLinks`, never followed again). The first non-null
+ * projection wins; a fetch `stop` ends the walk at once. The caller's `fetch` adapter owns egress, ceilings and the
+ * complete-body check (a clipped body is a `skip`, never projected).
+ */
+export async function walkMountedSpecPlan<Hit, Stop>(
+  plan: MountedSpecProbePlan,
+  origin: string,
+  fetch: (path: string) => Promise<MountedSpecFetchOutcome<Stop>>,
+  project: (path: string, body: string) => Hit | null,
+): Promise<MountedSpecWalkOutcome<Hit, Stop>> {
+  const probed = new Set<string>()
+  const visit = async (path: string): Promise<MountedSpecFetchOutcome<Stop>> => {
+    probed.add(path)
+    return fetch(path)
+  }
+  for (const path of plan.directPaths) {
+    const fetched = await visit(path)
+    if (fetched.kind === 'stop') return { kind: 'stopped', reason: fetched.reason }
+    if (fetched.kind === 'skip') continue
+    const hit = project(path, fetched.text)
+    if (hit !== null) return { kind: 'found', hit }
+  }
+  for (const configPath of plan.discoveryConfigPaths) {
+    const fetched = await visit(configPath)
+    if (fetched.kind === 'stop') return { kind: 'stopped', reason: fetched.reason }
+    if (fetched.kind === 'skip') continue
+    const self = project(configPath, fetched.text)
+    if (self !== null) return { kind: 'found', hit: self }
+    for (const link of extractSwaggerSpecLinks(fetched.text, origin, configPath)) {
+      if (probed.has(link)) continue
+      const hop = await visit(link)
+      if (hop.kind === 'stop') return { kind: 'stopped', reason: hop.reason }
+      if (hop.kind === 'skip') continue
+      const found = project(link, hop.text)
+      if (found !== null) return { kind: 'found', hit: found }
+    }
+  }
+  return { kind: 'absent' }
+}
 
 async function probeOrigin(
   input: RuntimeSpecProjectionInput,
@@ -292,9 +342,9 @@ async function probeOrigin(
 ): Promise<OriginOutcome> {
   const { params, ledger } = input
   let transportErrors = 0
-  const probed = new Set<string>()
-  const fetchLocation = async (path: string): Promise<FetchOutcome> => {
-    probed.add(path)
+  const fetchLocation = async (
+    path: string,
+  ): Promise<MountedSpecFetchOutcome<Phase0ProbeStopReason>> => {
     if (params.signal.aborted) return { kind: 'stop', reason: 'aborted' }
     if (ledger.requestsUsed >= ledger.ceiling) {
       ledger.truncations.push({
@@ -347,7 +397,7 @@ async function probeOrigin(
       return { kind: 'skip' }
     }
   }
-  const projectSpec = (path: string, body: string): OriginOutcome | null => {
+  const projectSpec = (path: string, body: string): RuntimeSpecHit | null => {
     const delta = extractRuntimeSpecRoutesDelta(
       origin,
       { path: specSourcePath(origin, path), content: body },
@@ -356,42 +406,20 @@ async function probeOrigin(
     if (delta.endpoints.length === 0) return null
     const { storage, runId, grant, scopeRevision } = params
     const persisted = persistRuntimeSpecSurface({ storage, runId, grant, scopeRevision }, delta)
-    return {
-      kind: 'found',
-      hit: { origin, path, ...persisted, truncations: delta.truncations },
-      transportErrors,
-    }
+    return { origin, path, ...persisted, truncations: delta.truncations }
   }
-  const stopped = (reason: Phase0ProbeStopReason): OriginOutcome => ({
-    kind: 'stopped',
-    reason,
-    transportErrors,
-  })
   const plan = buildMountedSpecProbePlan(input.prefixesByOrigin(origin))
-  for (const path of plan.directPaths) {
-    const fetched = await fetchLocation(path)
-    if (fetched.kind === 'stop') return stopped(fetched.reason)
-    if (fetched.kind === 'skip') continue
-    const found = projectSpec(path, fetched.text)
-    if (found !== null) return found
+  const walked = await walkMountedSpecPlan(plan, origin, fetchLocation, projectSpec)
+  switch (walked.kind) {
+    case 'found':
+      return { kind: 'found', hit: walked.hit, transportErrors }
+    case 'absent':
+      return { kind: 'absent', transportErrors }
+    case 'stopped':
+      return { kind: 'stopped', reason: walked.reason, transportErrors }
+    default:
+      return assertNever(walked)
   }
-  for (const configPath of plan.discoveryConfigPaths) {
-    const fetched = await fetchLocation(configPath)
-    if (fetched.kind === 'stop') return stopped(fetched.reason)
-    if (fetched.kind === 'skip') continue
-    const self = projectSpec(configPath, fetched.text)
-    if (self !== null) return self
-    // One hop: each same-origin spec / config location the landing page names, fetched once and never followed again.
-    for (const link of extractSwaggerSpecLinks(fetched.text, origin, configPath)) {
-      if (probed.has(link)) continue
-      const hop = await fetchLocation(link)
-      if (hop.kind === 'stop') return stopped(hop.reason)
-      if (hop.kind === 'skip') continue
-      const found = projectSpec(link, hop.text)
-      if (found !== null) return found
-    }
-  }
-  return { kind: 'absent', transportErrors }
 }
 
 /**
