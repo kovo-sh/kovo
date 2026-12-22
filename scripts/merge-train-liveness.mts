@@ -86,7 +86,11 @@ export type LivenessState =
   | { readonly kind: 'idle_queue' }
   | { readonly kind: 'no_holder'; readonly liveTickets: number }
   /** Live tickets with no live holder (no lock, or a dead / recycled local owner) on consecutive ticks. */
-  | { readonly kind: 'orphaned_queue'; readonly liveTickets: number; readonly ownerPid: number | null }
+  | {
+      readonly kind: 'orphaned_queue'
+      readonly liveTickets: number
+      readonly ownerPid: number | null
+    }
   | { readonly kind: 'progressing'; readonly holderPid: number; readonly idleMs: number }
   | {
       readonly kind: 'stall'
@@ -323,7 +327,8 @@ export async function runLivenessTick(ports: LivenessPorts): Promise<TickResult>
     case 'orphaned_queue':
       // One row per orphaned episode: the queue holds live tickets and no live process holds the merge lock.
       if (prior?.state !== 'orphaned_queue') {
-        const owner = state.ownerPid === null ? 'no merge-lock owner' : `owner pid=${state.ownerPid} not alive`
+        const owner =
+          state.ownerPid === null ? 'no merge-lock owner' : `owner pid=${state.ownerPid} not alive`
         ledger({
           stream: '-',
           streams: [],

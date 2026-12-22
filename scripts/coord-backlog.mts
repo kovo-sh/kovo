@@ -316,7 +316,8 @@ export function main(
       })
       for (const i of changed)
         stdout.write(`${i.status} ${i.id}${i.landedSha ? ` @${i.landedSha}` : ''}\n`)
-      if (cmd === 'done') markRoomSignoffsDue(closed, after, { env, cwd, now: now(), stdout, stderr })
+      if (cmd === 'done')
+        markRoomSignoffsDue(closed, after, { env, cwd, now: now(), stdout, stderr })
       return 0
     }
     if (cmd === PRUNE) {

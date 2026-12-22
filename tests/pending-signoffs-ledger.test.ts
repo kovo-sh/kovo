@@ -368,7 +368,11 @@ describe('pending-signoffs mark-due room scope', () => {
     mkdirSync(repo)
     const g = gitRepo(repo)
     const branches = ['--branches', 'agents/gone', '--base', g.base]
-    const reg = run(LEDGER_CLI, ['register', '--room', 'jam-g', '--milestone', 'gone-m', ...branches], env)
+    const reg = run(
+      LEDGER_CLI,
+      ['register', '--room', 'jam-g', '--milestone', 'gone-m', ...branches],
+      env,
+    )
     assert.equal(reg.code, 0, reg.stderr)
     const r = run(LEDGER_CLI, ['mark-due', '--room', 'jam-g', '--repo', repo], env)
     assert.equal(r.code, 0, r.stderr)

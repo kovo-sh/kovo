@@ -494,8 +494,7 @@ function normalizeIn(c: Ctx, wt: string, rows: readonly RegistryRow[]): Generate
     r => [r, blobAt(c.repo, c.base, r.path, c.env), blobAt(c.repo, c.tip, r.path, c.env)] as const,
   )
   for (const [r, b, t] of copies)
-    if (b === null || t === null)
-      return oneSided(c, r.path, b === null ? 'tip' : 'base')
+    if (b === null || t === null) return oneSided(c, r.path, b === null ? 'tip' : 'base')
   linkWorktreeDeps(c.repo, wt)
   const refusedRows: string[] = []
   for (const [r, b, t] of copies) {

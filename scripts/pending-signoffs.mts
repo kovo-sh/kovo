@@ -580,7 +580,11 @@ export function main(
     if (cmd === 'mark-due') {
       const scope: MarkDueScope =
         milestone === null
-          ? { kind: 'room', repoRoot: resolve(cwd, v.repo ?? '.'), warn: line => stderr.write(`${line}\n`) }
+          ? {
+              kind: 'room',
+              repoRoot: resolve(cwd, v.repo ?? '.'),
+              warn: line => stderr.write(`${line}\n`),
+            }
           : { kind: 'milestone', milestoneId: milestone }
       const input = { scope, landedShas: v.sha ?? [], dagRunIds: v.dag ?? [] }
       const due = markSignoffDue({ ...input, originRoom: room(), now: now() }, file)

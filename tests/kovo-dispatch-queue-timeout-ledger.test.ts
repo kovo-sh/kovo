@@ -188,7 +188,10 @@ describe('ledgerNodeWaitFailures', () => {
     await host.exclusiveWait({ id: 'cmd' }, signal)
     await host.exclusiveWait({ id: 'late' }, signal)
     assert.deepEqual(seen, [
-      [[{ stream: 's-a' }], 'queue-wait node=a reason=timeout waited=7200s pending=branch:agents/up'],
+      [
+        [{ stream: 's-a' }],
+        'queue-wait node=a reason=timeout waited=7200s pending=branch:agents/up',
+      ],
       [[{ stream: 'cmd' }], 'exclusive-wait node=cmd reason=timeout waited=5s pending=lease'],
       [
         [{ stream: 's-late', promptFile: 'late.md' }],

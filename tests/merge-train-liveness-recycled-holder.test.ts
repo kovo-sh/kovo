@@ -74,7 +74,7 @@ function tick(s: Sandbox) {
   assert.equal(r.status, 0, r.stdout + r.stderr)
   const out = JSON.parse(r.stdout) as {
     state: { kind: string; holderPid?: number }
-    record: { state: string; holderPid: number | null }
+    record: { state: string; holderPid: number | null; streak: number; backlog: string | null }
   }
   // The persisted tick is what `merge-queue-daemon.mjs --status` reads back.
   const status = readLivenessStatus(s.state)
@@ -147,7 +147,7 @@ test(
       ledger.map(r => [r.reason, r.ownerPid]),
       [['train_orphaned', deadPid]], // one row per episode
     )
-    const backlog = (ticks[3]!.record as { backlog: string | null }).backlog
+    const backlog = ticks[3]!.record.backlog
     assert.ok(backlog, 'the third consecutive unhealthy tick files the backlog row')
     assert.match(readFileSync(join(s.state, 'coord-backlog.jsonl'), 'utf8'), /orphaned_queue/)
   },

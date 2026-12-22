@@ -452,7 +452,11 @@ test('a branch deleting a train-owned generated JSON is blamed (exit 1, ledgered
     assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`)
     return r.stdout.trim()
   }
-  const commit = (msg: string) => (git('add', '-A'), git('commit', '-qm', msg), git('rev-parse', 'HEAD'))
+  const commit = (msg: string) => (
+    git('add', '-A'),
+    git('commit', '-qm', msg),
+    git('rev-parse', 'HEAD')
+  )
   git('init', '-q', '-b', 'main')
   writeFileSync(join(repo, 'scripts/unwired-baseline.json'), '{}\n')
   writeFileSync(join(repo, 'other.txt'), 'a\n')
