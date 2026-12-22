@@ -578,9 +578,9 @@ const link = (g: Map<string, Set<string>>, p: string, q: string): void => {
  *     only by a decisive counter: `p` served and `q` denied on one operation). An ambiguous closing edge therefore keeps
  *     a cycle closed, incomparable peers stay acyclic, and on decisive cells it is exactly the credit graph.
  *   - `mayDominance` (veto polarity, P0 f059c642b8): `p -> q` when `p` MAY sit below `q` under some resolution of the `unstable`
- *     readings: `q` reachable from `p` on the veto graph, no decisive counter, and neither on a cycle of the CREDIT graph
- *     (a credit cycle survives every resolution; a veto cycle may not, so `poisoned` never prunes a refutation). It
- *     contains the credit dominance of every resolution, only grows with ambiguity, and on decisive cells equals it.
+ *     readings: `q` reachable from `p` on the veto graph with no decisive counter. No cycle prunes it (a decisive credit
+ *     cycle through a holder poisons it on the credit side only; facts that never touch the actor must not lift its
+ *     refutation). It contains the credit dominance of every resolution and only grows with ambiguity.
  */
 export interface LatticeWitnessGraphs {
   readonly counter: ReadonlySet<string>
@@ -625,13 +625,11 @@ export function latticeWitnessGraphs(
     }
   }
   const poisoned = new Set([...veto.keys()].filter(p => reachable(veto, p).has(p)))
-  const creditCycle = new Set([...credit.keys()].filter(p => reachable(credit, p).has(p)))
+  // Veto polarity never prunes a cycle (credit or veto): poisoning is a credit-side cut only.
   const mayDominance = new Map<string, Set<string>>()
-  for (const p of veto.keys()) {
-    if (creditCycle.has(p)) continue
+  for (const p of veto.keys())
     for (const q of reachable(veto, p))
-      if (p !== q && !creditCycle.has(q) && !confirmed.has(edgeKey(p, q))) link(mayDominance, p, q)
-  }
+      if (p !== q && !confirmed.has(edgeKey(p, q))) link(mayDominance, p, q)
   return { counter, credit, poisoned, mayDominance }
 }
 

@@ -115,6 +115,38 @@ test('P0 f059c642b8: two ambiguous bystander readings closing a veto cycle never
     assert.equal(latticeRoleOrder(lattice(one[0], one[1]), T1, MEMBER, [ADMIN]).kind, 'refuted')
 })
 
+test('R3-05 review: a decisive bystander credit cycle through the holder never deletes the reverse refutation', () => {
+  const X = 'r_cx05',
+    Y = 'r_cy06'
+  const build = (cycle: boolean) => {
+    seq = 0
+    const raws = [
+      rest(ADMIN, '/api/a', false),
+      rest(MID, '/api/a', true),
+      rest(MID, '/api/b', false),
+      rest(MEMBER, '/api/b', true),
+    ]
+    // ADMIN < X < Y < ADMIN: decisive, and no cell touches MEMBER.
+    if (cycle)
+      raws.push(
+        rest(ADMIN, '/api/p', false),
+        rest(X, '/api/p', true),
+        rest(X, '/api/q', false),
+        rest(Y, '/api/q', true),
+        rest(Y, '/api/r', false),
+        rest(ADMIN, '/api/r', true),
+      )
+    return buildCapabilityLattice(facts(raws))
+  }
+  assert.equal(latticeRoleOrder(build(false), T1, MEMBER, [ADMIN]).kind, 'refuted')
+  const lat = build(true)
+  // Credit polarity: the decisive cycle poisons ADMIN.
+  assert.equal(assessCapabilityDominance(lat, T1, ADMIN, MEMBER), false)
+  // Veto polarity: ADMIN still sits below MEMBER on the chain, so MEMBER below ADMIN stays contradicted.
+  assert.equal(assessCapabilityCounter(lat, T1, MEMBER, ADMIN), true)
+  assert.equal(latticeRoleOrder(lat, T1, MEMBER, [ADMIN]).kind, 'refuted')
+})
+
 test('clean twin: without the MID < MEMBER link no reverse path exists and the pair stays silent', () => {
   seq = 0
   const raws = [rest(ADMIN, '/api/a', false), rest(MID, '/api/a', true)]
