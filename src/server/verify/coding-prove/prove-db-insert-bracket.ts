@@ -20,7 +20,10 @@
  * missing round role, an incomplete read or a failed send leaves the bracket unarmed (the caller keeps its own verdict).
  */
 import { ANONYMOUS_PERSONA } from '../../core/ports/kernel-host-ports.ts'
-import { signHostDbRowSnapshotFact, type HostDbRowSnapshotFact } from '../../host-db-snapshot-log.ts'
+import {
+  signHostDbRowSnapshotFact,
+  type HostDbRowSnapshotFact,
+} from '../../host-db-snapshot-log.ts'
 import type { MissingAuthnCausalRequest } from '../../kernel/causal/adapters/missing-authn-causal-adapter.ts'
 import { isDirectSiblingRoute } from '../../kernel/causal/anon-create-entitlement.ts'
 import type { DbRowInsertBracket } from '../../kernel/causal/db-row-diff-types.ts'
@@ -31,7 +34,12 @@ import { runArmSandwich } from './prove-arm-sandwich.ts'
 import { scriptAnonReplayHeaders } from './prove-anon-replay-headers.ts'
 import type { CausalProofFacadeResult } from '../../kernel/index.ts'
 import { evaluateCausalProofWithKis } from './prove-causal-authz-settlement.ts'
-import { boundSnapshotPort, openDbBracketCursor, sealedCapture, sealedRoundLedgerOf } from './prove-db-bracket-scope.ts'
+import {
+  boundSnapshotPort,
+  openDbBracketCursor,
+  sealedCapture,
+  sealedRoundLedgerOf,
+} from './prove-db-bracket-scope.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { hostPreProbeArmDispatch } from './prove-host-dispatch.ts'
 import { nextHostTick } from './prove-host-order.ts'
@@ -87,7 +95,12 @@ function roundRolesOf(state: RoundState, probe: RecordedProveExchange): RoundRol
   const round = state.exchanges
   const same = (e: RecordedProveExchange) => e.origin === probe.origin && verb(e) === verb(probe)
   const control = round.findLast(
-    e => !isAnon(e) && same(e) && e.path === probe.path && accepted(e) && e.exchangeId !== probe.exchangeId,
+    e =>
+      !isAnon(e) &&
+      same(e) &&
+      e.path === probe.path &&
+      accepted(e) &&
+      e.exchangeId !== probe.exchangeId,
   )
   if (control === undefined) return { kind: 'none', reason: 'db_insert_auth_create_missing' }
   const readback = round.findLast(
@@ -159,7 +172,11 @@ export async function settleDbInsertBracket(
       },
       demandKey: `db_insert\0${tag}\0${ledger.epochId}`,
     }
-    const [sent] = await runArmSandwich(state.exchanges, { intent: state.settlementIntent, arms: [arm], onCounter }, dispatch)
+    const [sent] = await runArmSandwich(
+      state.exchanges,
+      { intent: state.settlementIntent, arms: [arm], onCounter },
+      dispatch,
+    )
     return sent?.kind === 'dispatched' ? sent.exchange.exchangeId : null
   }
   const facts = new Map<Slot, HostDbRowSnapshotFact>()
@@ -242,13 +259,27 @@ export async function settleDbInsertBracket(
     },
   }
   const verdict = evaluateCausalProofWithKis(core, request)
-  onCounter(`coding_prove.db_row_insert.${verdict.ok ? 'confirmed' : `vetoed.${vetoReasonOf(verdict)}`}`)
-  const exchangeIds = [served, ownerBefore, anonSafeGet, authControl, negControl, probeId, ownerAfter, anonRead, outsiderRead]
+  onCounter(
+    `coding_prove.db_row_insert.${verdict.ok ? 'confirmed' : `vetoed.${vetoReasonOf(verdict)}`}`,
+  )
+  const exchangeIds = [
+    served,
+    ownerBefore,
+    anonSafeGet,
+    authControl,
+    negControl,
+    probeId,
+    ownerAfter,
+    anonRead,
+    outsiderRead,
+  ]
   return { kind: 'settled', verdict, exchangeIds }
 }
 
 /** The KU-3 stage's reject code of a vetoed verdict (a primitive miss's `reason`), else the causal reject code. */
-function vetoReasonOf(verdict: Extract<CausalProofFacadeResult, { readonly ok: false }>): DbRowInsertRejectReason | string {
+function vetoReasonOf(
+  verdict: Extract<CausalProofFacadeResult, { readonly ok: false }>,
+): DbRowInsertRejectReason | string {
   const u = verdict.unsat
   return 'reason' in u ? u.reason : verdict.rejectCode
 }

@@ -77,7 +77,8 @@ export async function settleMissingAuthentication(
   const resolvedPath = probe ? normalizePathTemplate(probe.path) : pathTemplate
   if (!res.confirmed && probe !== undefined) {
     const insert = await settleDbInsertBracket(core, state, probe)
-    if (insert.kind === 'unarmed') core.onCounter?.(`coding_prove.db_row_insert.unarmed.${insert.reason}`)
+    if (insert.kind === 'unarmed')
+      core.onCounter?.(`coding_prove.db_row_insert.unarmed.${insert.reason}`)
     if (insert.kind === 'settled') {
       const v = insert.verdict
       if (!v.ok) return causalMissRejection(resolvedPath, v)

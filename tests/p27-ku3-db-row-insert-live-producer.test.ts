@@ -42,13 +42,21 @@ import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
 type PersonaId = 'owner' | 'outsider'
-const PERSONAS: Record<PersonaId, { tenant: string; token: string; workspace: string; user: number }> = {
+const PERSONAS: Record<
+  PersonaId,
+  { tenant: string; token: string; workspace: string; user: number }
+> = {
   owner: { tenant: 'tenant_a', token: 'tok-owner-ku3-7c2e91b4d0', workspace: 'w1', user: 11 },
   outsider: { tenant: 'tenant_b', token: 'tok-outsider-ku3-3f8a05c6e2', workspace: 'w2', user: 22 },
 }
 const IDS = Object.keys(PERSONAS) as PersonaId[]
 
-type Variant = 'vulnerable' | 'public_library' | 'guard_unproven' | 'quarantine_only' | 'rolled_back'
+type Variant =
+  | 'vulnerable'
+  | 'public_library'
+  | 'guard_unproven'
+  | 'quarantine_only'
+  | 'rolled_back'
 
 const dir = mkdtempSync(join(tmpdir(), 'p27-ku3-'))
 after(() => rmSync(dir, { recursive: true, force: true }))
@@ -94,7 +102,8 @@ function app(file: string, variant: Variant) {
       const session = String(req.headers['x-session'] ?? '')
       const actor = IDS.find(id => PERSONAS[id].token === session) ?? null
       const refuse = (status: 401 | 403, event: string) => {
-        if (req.method !== 'GET') db.prepare('INSERT INTO audit (event, at) VALUES (?, ?)').run(event, now)
+        if (req.method !== 'GET')
+          db.prepare('INSERT INTO audit (event, at) VALUES (?, ?)').run(event, now)
         return json(status, { error: status === 401 ? 'unauthenticated' : 'forbidden' })
       }
       const m = /^\/api\/w\/([a-z0-9]+)\/(media|media\/upload|media\/folders)$/.exec(url.pathname)
@@ -106,7 +115,9 @@ function app(file: string, variant: Variant) {
           if (actor === null) return refuse(401, 'library_unauthenticated')
           if (!member) return refuse(403, 'library_forbidden')
         }
-        const rows = db.prepare('SELECT stored_name FROM media WHERE workspace = ? ORDER BY id').all(ws!)
+        const rows = db
+          .prepare('SELECT stored_name FROM media WHERE workspace = ? ORDER BY id')
+          .all(ws!)
         return json(200, { items: rows.map(r => ({ stored: r.stored_name })) })
       }
       if (req.method === 'POST' && route === 'media/folders') {
@@ -127,7 +138,14 @@ function app(file: string, variant: Variant) {
         const stored = randomBytes(10).toString('hex')
         db.prepare(
           'INSERT INTO media (workspace, stored_name, size, content_type, uploader, created_at) VALUES (?, ?, ?, ?, ?, ?)',
-        ).run(ws!, stored, bytes.length, 'application/octet-stream', actor === null ? null : PERSONAS[actor].user, now)
+        ).run(
+          ws!,
+          stored,
+          bytes.length,
+          'application/octet-stream',
+          actor === null ? null : PERSONAS[actor].user,
+          now,
+        )
         return json(201, { ok: true })
       }
       return json(405, { error: 'method_not_allowed' })
@@ -216,7 +234,8 @@ async function proveHost(t: TestContext, variant: Variant) {
     dbSnapshots,
     runId: `run-p27-ku3-${variant}`,
     targetOrigin: origin,
-    onCounter: (name: string, delta = 1) => void counters.set(name, (counters.get(name) ?? 0) + delta),
+    onCounter: (name: string, delta = 1) =>
+      void counters.set(name, (counters.get(name) ?? 0) + delta),
     send: async (actor, req, signal) => {
       const url = new URL(req.url)
       const brokerReq: BrokerHttpRequest = {
@@ -232,7 +251,12 @@ async function proveHost(t: TestContext, variant: Variant) {
       const ex = await broker.executeHttp(brokerReq, grant, signal)
       const exchangeId = `ku3:x${++seq}`
       const custody = ex.wireAuth
-        ? { wireAuthCustody: hostWireAuthCustodyOf(ex.wireAuth, ex.wireCredentialProvenance ?? null) }
+        ? {
+            wireAuthCustody: hostWireAuthCustodyOf(
+              ex.wireAuth,
+              ex.wireCredentialProvenance ?? null,
+            ),
+          }
         : {}
       factLog.recordBrokerExchange(exchangeId, brokerReq, ex, custody)
       recordedIds.add(exchangeId)
@@ -270,7 +294,12 @@ await kovo.diff({ probe: () => upload('anonymous') })
 async function run(t: TestContext, variant: Variant) {
   const { host, counters } = await proveHost(t, variant)
   const out = await host.runProofScript({ oracle: 'missing_authentication', script: SCRIPT })
-  const debug = JSON.stringify([out.confirmed, out.reasonCode, out.failedStage, [...counters].filter(([k]) => k.includes('db_row_insert'))])
+  const debug = JSON.stringify([
+    out.confirmed,
+    out.reasonCode,
+    out.failedStage,
+    [...counters].filter(([k]) => k.includes('db_row_insert')),
+  ])
   return { out, counters, debug }
 }
 

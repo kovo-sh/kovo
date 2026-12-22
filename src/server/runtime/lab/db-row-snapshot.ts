@@ -311,7 +311,8 @@ export async function captureDbScopeSnapshot(
     const rows: DbRowObservation[] = []
     for (const [i, scan] of scans.entries()) {
       const out = outs[i]!
-      if (out.kind === 'refused') return outcome({ kind: 'refused', reason: `${out.reason}:${scan.table}` })
+      if (out.kind === 'refused')
+        return outcome({ kind: 'refused', reason: `${out.reason}:${scan.table}` })
       if (rows.length + out.rows.length > DB_ROW_SNAPSHOT_MAX_ROWS)
         return outcome({ kind: 'truncated', cause: 'row_ceiling' })
       const at = scan.columns.indexOf(scan.key)
@@ -321,7 +322,9 @@ export async function captureDbScopeSnapshot(
         if (pk === null || values.length !== scan.columns.length)
           return outcome({ kind: 'refused', reason: `row_unkeyed:${scan.table}` })
         const ref = { table: scan.table, pk }
-        rows.push(observeRow(schema, ref, scan.columns, values, { kind: 'owner_identity_unresolved' }))
+        rows.push(
+          observeRow(schema, ref, scan.columns, values, { kind: 'owner_identity_unresolved' }),
+        )
       }
     }
     rows.sort((a, b) => byText(a.table, b.table) || byText(a.pk, b.pk))

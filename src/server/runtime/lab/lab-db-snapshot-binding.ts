@@ -164,7 +164,8 @@ export function bindLabDbSnapshotPort(args: LabDbSnapshotBindingArgs): DbSnapsho
       try {
         resolved = await raceAbort(resolve(signal), signal)
       } catch (err) {
-        if (signal.aborted) return { ...refused(''), capture: { kind: 'truncated', cause: 'read_aborted' } }
+        if (signal.aborted)
+          return { ...refused(''), capture: { kind: 'truncated', cause: 'read_aborted' } }
         return refused(`lab_db_discovery_failed: ${errText(err)}`)
       }
       if (resolved.skipped.length > 0) return refused([unverified, ...resolved.skipped].join('; '))
