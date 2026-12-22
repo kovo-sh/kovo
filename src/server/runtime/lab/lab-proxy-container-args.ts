@@ -353,11 +353,15 @@ export function buildLabContainerRunArgs(input: LabContainerRunArgsInput): strin
   return args
 }
 
-/** Pure builder for the per-run `--internal` bridge network argv (`subnet` pins an allocator pool block). */
+/**
+ * Pure builder for the ONE lab `--internal` bridge network argv (`subnet` pins an allocator pool block;
+ * `extraLabelArgs` are pre-validated `--label` pairs, e.g. a fork bridge's role and owner labels).
+ */
 export function buildLabNetworkCreateArgs(
   runId: string,
   networkName: string,
   subnet?: string,
+  extraLabelArgs: readonly string[] = [],
 ): string[] {
   if (!SAFE_SERVICE_NAME.test(networkName)) {
     throw new Error(`Unsafe lab network name "${networkName}" rejected.`)
@@ -378,6 +382,7 @@ export function buildLabNetworkCreateArgs(
     `${LAB_LABELS.lab}=1`,
     '--label',
     `${LAB_LABELS.run}=${runId}`,
+    ...extraLabelArgs,
     networkName,
   ]
 }
@@ -573,6 +578,8 @@ export async function createLabNetworkOnSubnetSlot(input: {
   networkName: string
   /** Resolved stack services that join the bridge (primary + compose sidecars). */
   serviceCount: number
+  /** Extra `--label` argv pairs stamped at the bridge's atomic creation (`[]` for none). */
+  extraLabelArgs: readonly string[]
   signal?: AbortSignal
 }): Promise<LabSubnetAllocation> {
   const allocator = sharedLabSubnetAllocator
@@ -582,7 +589,12 @@ export async function createLabNetworkOnSubnetSlot(input: {
     if (!claim) break
     try {
       await input.docker(
-        buildLabNetworkCreateArgs(input.runId, input.networkName, claim.subnet),
+        buildLabNetworkCreateArgs(
+          input.runId,
+          input.networkName,
+          claim.subnet,
+          input.extraLabelArgs,
+        ),
         input.signal,
       )
     } catch (err) {
