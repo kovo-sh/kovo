@@ -1,7 +1,7 @@
 {
   "id": "r305-qa-caab-c-dup-json-refusal-fp",
   "side": "fp",
-  "archetype": "r305-qa-caab-c-dup-json-key-refusal-fold",
+  "archetype": "v10-tenancy-canary-qa-caab-c-dup-json-key-refusal-fold",
   "description": "QA caab-c (c60-9ec9e66aef) FP pin, mutated from r305-dj-k1-anon-read-soft-200-typed-denial-tp. The credential-free anonymous replay of the probe read is answered 200 with a body that repeats `data`: first the served record (id + tenant, no canary), then `data: null`, beside a typed FORBIDDEN error. The builder's last-wins fold reads only `data: null`, so the canonical refusal reading filed the replay as a bare code-attested denial envelope and the cross-tenant read confirmed; a first-wins client was served the record anonymously, so nothing witnesses that the record is not public. Every sealed JSON reading must refuse before a 2xx denial envelope refuses: fail closed. Clean twin: r305-dj-k1-anon-read-soft-200-typed-denial-tp (single `data: null`) still confirms.",
   "covers": {
     "files": [
