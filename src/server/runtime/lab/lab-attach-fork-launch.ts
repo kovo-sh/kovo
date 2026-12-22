@@ -140,6 +140,8 @@ export function buildAttachForkRunArgs(input: {
   /** The streamed SQLite fork snapshot's mount (its private host dir at `/kovo-sqlite-fork`, or its file). */
   readonly staged: StagedForkMount
   readonly volume: AttachForkVolumeMount
+  /** `<alias>:<ipv4>` `/etc/hosts` pins (a per-fork wire proxy answering a DB alias); SANDBOX-RULE checks each. */
+  readonly addHosts: readonly string[]
   readonly owner: Record<string, string>
 }): string[] {
   const { template: t } = input
@@ -160,6 +162,7 @@ export function buildAttachForkRunArgs(input: {
     input.forkUser,
     '--network',
     input.network,
+    ...input.addHosts.flatMap(entry => ['--add-host', entry]),
     '--publish',
     `127.0.0.1:0:${t.internalPort}`,
     '--pull',

@@ -20,7 +20,8 @@ type LabBridgeIpv4Parse =
   | { readonly kind: 'admitted'; readonly ip: LabBridgeIpv4 }
   | { readonly kind: 'rejected'; readonly reason: string }
 
-function parseDottedQuad(value: string): number | null {
+/** RFC 791 dotted-quad (module doc) as its 32-bit value, else null. */
+export function parseDottedQuad(value: string): number | null {
   const parts = value.split('.')
   if (parts.length !== 4) return null
   let address = 0
