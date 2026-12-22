@@ -38,10 +38,11 @@ import {
   buildCapabilityLattice,
   bump,
   classifyCapabilityOutcome,
+  edgeKey,
   exactKey,
+  latticeWitnessGraphs,
   opKey,
-  pureDenied,
-  pureSuccess,
+  reachable,
   unobservedCapabilityLattice,
   type CapabilityFact,
   type CellStats,
@@ -335,17 +336,6 @@ function tally(cells: Cells, key: string, actor: string, o: CapabilityOutcome): 
   return fresh ? 1 : 0
 }
 
-function reachable(edges: ReadonlyMap<string, ReadonlySet<string>>, from: string): Set<string> {
-  const seen = new Set<string>(),
-    queue = [...(edges.get(from) ?? [])]
-  for (let n = queue.shift(); n !== undefined; n = queue.shift()) {
-    if (seen.has(n)) continue
-    seen.add(n)
-    queue.push(...(edges.get(n) ?? []))
-  }
-  return seen
-}
-
 /** `P <_(T,S) Q`: principal_a strictly below principal_b inside tenant T on scope S (never cross-tenant). */
 export function assessScopedCapabilityDominance(q: ScopedDominanceQuery): FactPredicateOutcome {
   const tenant = norm(q.tenant),
@@ -408,30 +398,12 @@ export function assessScopedCapabilityDominance(q: ScopedDominanceQuery): FactPr
     }
     if (cells > KERNEL_MAX_SCOPE_CELLS) return fail('scope_cells_oversized', 'scoped_lattice')
   }
-  // Replay-unstable evidence counts on BOTH counter sides (it may be either outcome).
-  const succOps = new Map<string, Set<string>>(),
-    denOps = new Map<string, Set<string>>()
-  for (const [k, byActor] of op) {
-    for (const [p, st] of byActor) {
-      if (st.s > 0 || st.u > 0) succOps.set(p, (succOps.get(p) ?? new Set()).add(k))
-      if (st.d > 0 || st.u > 0) denOps.set(p, (denOps.get(p) ?? new Set()).add(k))
-    }
-  }
-  const counter = (p: string, s: string): boolean =>
-    [...(succOps.get(p) ?? [])].some(k => denOps.get(s)?.has(k))
-  if (counter(a, b)) return fail('counter_cell_veto', 'scoped_lattice')
-  const edges = new Map<string, Set<string>>()
-  for (const [ek, byActor] of exact) {
-    const sc = exactKeys.get(ek)!.map(ck => scoped.get(ck)!)
-    for (const [p, sp] of byActor) {
-      if (!pureDenied(sp) || !sc.every(m => pureDenied(m.get(p)))) continue
-      for (const [s, ss] of byActor)
-        if (p !== s && pureSuccess(ss) && sc.every(m => pureSuccess(m.get(s))) && !counter(p, s))
-          edges.set(p, (edges.get(p) ?? new Set()).add(s))
-    }
-  }
-  const fromA = reachable(edges, a)
-  if (!fromA.has(b)) return fail('not_dominated_on_scope', 'scoped_lattice')
-  if (fromA.has(a) || reachable(edges, b).has(b)) return fail('dominance_cycle', 'scoped_lattice')
+  // Replay-unstable evidence counts on BOTH counter sides and closes veto cycles (it may be either outcome).
+  const g = latticeWitnessGraphs(op.values(), exact, ek =>
+    exactKeys.get(ek)!.map(ck => scoped.get(ck)!),
+  )
+  if (g.counter.has(edgeKey(a, b))) return fail('counter_cell_veto', 'scoped_lattice')
+  if (!reachable(g.credit, a).has(b)) return fail('not_dominated_on_scope', 'scoped_lattice')
+  if (g.poisoned.has(a) || g.poisoned.has(b)) return fail('dominance_cycle', 'scoped_lattice')
   return pass('scoped_resource_dominance')
 }

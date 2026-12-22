@@ -95,7 +95,8 @@ const SEP = '\u0000'
 
 const norm = (v: string | null | undefined): string =>
   typeof v === 'string' ? v.trim().toLowerCase() : ''
-const edgeKey = (inferior: string, superior: string): string => `${inferior}${SEP}${superior}`
+export const edgeKey = (inferior: string, superior: string): string =>
+  `${inferior}${SEP}${superior}`
 const isRec = (v: unknown): v is Record<string, unknown> =>
   Boolean(v) && typeof v === 'object' && !Array.isArray(v)
 /** Veto polarity: `success`, or an `unstable` outcome that may be one. */
@@ -549,6 +550,76 @@ export const pureDenied = (st: CellStats | undefined): boolean =>
 export const pureSuccess = (st: CellStats | undefined): boolean =>
   Boolean(st && st.s > 0 && st.d === 0 && st.u === 0)
 
+/**
+ * Ambiguity-monotone veto polarity: the cell may read pure under SOME resolution of its `unstable` readings (no decisive
+ * opposite reading). Turning a decisive reading `unstable` only ever GROWS these; on decisive cells they are the pure
+ * readings.
+ */
+const mayBePureDenied = (st: CellStats | undefined): boolean =>
+  Boolean(st && st.s === 0 && st.d + st.u > 0)
+const mayBePureServed = (st: CellStats | undefined): boolean =>
+  Boolean(st && st.d === 0 && st.s + st.u > 0)
+const link = (g: Map<string, Set<string>>, p: string, q: string): void => {
+  g.set(p, (g.get(p) ?? new Set()).add(q))
+}
+
+/**
+ * The witness graphs of one lattice, split by polarity (R3-05 r305-qa-05ed-cap-lattice-rbac-v2) so ambiguity is
+ * monotone: an `unstable` reading in place of a decisive one only shrinks `credit` and only grows `counter` and
+ * `poisoned`, so it never flips a reject into a confirm.
+ *   - `counter` (veto polarity): `p` may be served and `q` may be denied on one operation-wide cell.
+ *   - `credit`: a stable witness cell (`p` only denied, `q` only served, operation-wide purity for both), never
+ *     against a counter.
+ *   - `poisoned`: principals on a cycle of the VETO graph: the credit graph under its most permissive resolution of
+ *     `unstable` readings (a witness cell where `p` may read pure denied and `q` pure served, operation-wide too, cut
+ *     only by a decisive counter: `p` served and `q` denied on one operation). An ambiguous closing edge therefore keeps
+ *     a cycle closed, incomparable peers stay acyclic, and on decisive cells it is exactly the credit graph.
+ */
+export interface LatticeWitnessGraphs {
+  readonly counter: ReadonlySet<string>
+  readonly credit: ReadonlyMap<string, ReadonlySet<string>>
+  readonly poisoned: ReadonlySet<string>
+}
+export function latticeWitnessGraphs(
+  ops: Iterable<ReadonlyMap<string, CellStats>>,
+  exact: ReadonlyMap<string, ReadonlyMap<string, CellStats>>,
+  purityCells: (exactKey: string) => readonly ReadonlyMap<string, CellStats>[],
+): LatticeWitnessGraphs {
+  const counter = new Set<string>(),
+    confirmed = new Set<string>()
+  for (const byActor of ops)
+    for (const [p, sp] of byActor)
+      for (const [q, sq] of byActor) {
+        if (p === q) continue
+        if (sp.s + sp.u > 0 && sq.d + sq.u > 0) counter.add(edgeKey(p, q))
+        if (sp.s > 0 && sq.d > 0) confirmed.add(edgeKey(p, q))
+      }
+  const credit = new Map<string, Set<string>>(),
+    veto = new Map<string, Set<string>>()
+  for (const [ek, byActor] of exact) {
+    const pure = purityCells(ek)
+    for (const [p, sp] of byActor) {
+      const denied = pureDenied(sp) && pure.every(m => pureDenied(m.get(p))),
+        mayDeny = mayBePureDenied(sp) && pure.every(m => mayBePureDenied(m.get(p)))
+      for (const [q, sq] of byActor) {
+        if (p === q) continue
+        const key = edgeKey(p, q)
+        if (mayDeny && mayBePureServed(sq) && pure.every(m => mayBePureServed(m.get(q))))
+          if (!confirmed.has(key)) link(veto, p, q)
+        if (
+          denied &&
+          pureSuccess(sq) &&
+          pure.every(m => pureSuccess(m.get(q))) &&
+          !counter.has(key)
+        )
+          link(credit, p, q)
+      }
+    }
+  }
+  const poisoned = new Set([...veto.keys()].filter(p => reachable(veto, p).has(p)))
+  return { counter, credit, poisoned }
+}
+
 function buildTenantLattice(cells: TenantCells): TenantCapabilityLattice {
   const principals = [...new Set([...cells.op.values()].flatMap(m => [...m.keys()]))].sort()
   if (principals.length > MAX_LATTICE_PRINCIPALS) {
@@ -556,42 +627,22 @@ function buildTenantLattice(cells: TenantCells): TenantCapabilityLattice {
     const dominance = new Set<string>()
     return { kind: 'unobserved', reason, principals: Object.freeze(principals), dominance }
   }
-  const counter = new Set<string>(),
-    edges = new Map<string, Set<string>>()
-  // Counter cells are operation-wide (any object). An `unstable` fact (replay disagreement, ambiguous GraphQL body) may be
-  // either outcome: it counts on BOTH counter sides (veto polarity), never silently.
-  for (const byActor of cells.op.values()) {
-    for (const [p, sp] of byActor)
-      for (const [q, sq] of byActor)
-        if (p !== q && sp.s + sp.u > 0 && sq.d + sq.u > 0) counter.add(edgeKey(p, q))
-  }
-  // Witness edge: byte-identical request AND operation-wide purity for both principals, never against a counter.
-  for (const [exact, byActor] of cells.exact) {
-    const opStatsList = cells.exactOps.get(exact)!.map(k => cells.op.get(k)!)
-    for (const [p, sp] of byActor) {
-      if (!pureDenied(sp) || !opStatsList.every(os => pureDenied(os.get(p)))) continue
-      for (const [q, sq] of byActor)
-        if (
-          p !== q &&
-          pureSuccess(sq) &&
-          opStatsList.every(os => pureSuccess(os.get(q))) &&
-          !counter.has(edgeKey(p, q))
-        )
-          edges.set(p, (edges.get(p) ?? new Set()).add(q))
-    }
-  }
-  // Closure-cycle principals are poisoned; inferred edges contradicted by a counter cell are dropped.
-  const reach = new Map(principals.map(p => [p, reachable(edges, p)] as const))
+  // Counter cells are operation-wide (any object); witness cells are byte-identical requests.
+  const { counter, credit, poisoned } = latticeWitnessGraphs(cells.op.values(), cells.exact, ek =>
+    cells.exactOps.get(ek)!.map(k => cells.op.get(k)!),
+  )
+  // Veto-cycle principals are poisoned; inferred edges contradicted by a counter cell are dropped.
   const dominance = new Set<string>()
-  for (const [p, from] of reach)
-    for (const q of from)
-      if (p !== q && !counter.has(edgeKey(p, q)) && !from.has(p) && !reach.get(q)!.has(q))
-        dominance.add(edgeKey(p, q))
+  for (const p of principals) {
+    if (poisoned.has(p)) continue
+    for (const q of reachable(credit, p))
+      if (p !== q && !poisoned.has(q) && !counter.has(edgeKey(p, q))) dominance.add(edgeKey(p, q))
+  }
   return { kind: 'observed', principals: Object.freeze(principals), dominance, counter }
 }
 
 /** Shared closure primitive: every node reachable from `from` over >= 1 edge (`from` itself only through a cycle). */
-function reachable<T>(edges: ReadonlyMap<T, ReadonlySet<T>>, from: T): Set<T> {
+export function reachable<T>(edges: ReadonlyMap<T, ReadonlySet<T>>, from: T): Set<T> {
   const seen = new Set<T>(),
     queue = [...(edges.get(from) ?? [])]
   for (let n = queue.shift(); n !== undefined; n = queue.shift()) {

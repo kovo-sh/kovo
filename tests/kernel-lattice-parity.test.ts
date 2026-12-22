@@ -83,18 +83,40 @@ interface Stats {
 }
 const pureDenied = (st: Stats | undefined): boolean => Boolean(st && st.d > 0 && !st.s && !st.u)
 const pureSuccess = (st: Stats | undefined): boolean => Boolean(st && st.s > 0 && !st.d && !st.u)
+// R3-05 r305-qa-05ed: the veto graph reads each witness cell under its most permissive `unstable` resolution.
+const mayPureDenied = (st: Stats | undefined): boolean => Boolean(st && !st.s && st.d + st.u > 0)
+const mayPureServed = (st: Stats | undefined): boolean => Boolean(st && !st.d && st.s + st.u > 0)
+
+function closure(direct: boolean[][]): boolean[][] {
+  const n = direct.length,
+    reach = direct.map(row => [...row])
+  for (let k = 0; k < n; k += 1)
+    for (let i = 0; i < n; i += 1) {
+      if (!reach[i]![k]) continue
+      for (let j = 0; j < n; j += 1) if (reach[k]![j]) reach[i]![j] = true
+    }
+  return reach
+}
+
+interface RefTenant {
+  principals: string[]
+  /** Credit closure, poisoned by veto-graph cycles (R3-05 r305-qa-05ed credit / veto split). */
+  dom: string[]
+  /** Frozen pre-split dominance: poisoned by credit-graph cycles only. */
+  legacy: string[]
+  decisive: boolean
+}
 
 /** Frozen pre-W2-K4A reference: cell tally + Floyd–Warshall closure, poisoned cycles, counter-pruned edges. */
-function referenceLattice(
-  cells: readonly Cell[],
-): Map<string, { principals: string[]; dom: string[] }> {
+function referenceLattice(cells: readonly Cell[]): Map<string, RefTenant> {
   const byTenant = new Map<string, Cell[]>()
   for (const c of cells) {
     if (c.outcome === 'neutral') continue
     byTenant.set(c.tenant, [...(byTenant.get(c.tenant) ?? []), c])
   }
-  const out = new Map<string, { principals: string[]; dom: string[] }>()
+  const out = new Map<string, RefTenant>()
   for (const [tenant, rows] of byTenant) {
+    const decisive = rows.every(c => c.outcome !== 'unstable')
     const op = new Map<string, Map<string, Stats>>(),
       exact = new Map<string, Map<string, Stats>>()
     const tally = (m: Map<string, Map<string, Stats>>, k: string, c: Cell): void => {
@@ -113,42 +135,53 @@ function referenceLattice(
     const principals = [...new Set(rows.map(c => c.actor))].sort()
     const n = principals.length
     if (n > MAX_PRINCIPALS) {
-      out.set(tenant, { principals, dom: [] })
+      out.set(tenant, { principals, dom: [], legacy: [], decisive })
       continue
     }
     const idx = new Map(principals.map((p, i) => [p, i] as const))
     const witness = principals.map(() => new Array<boolean>(n).fill(false))
     const counter = principals.map(() => new Array<boolean>(n).fill(false))
+    const confirmed = principals.map(() => new Array<boolean>(n).fill(false))
+    const veto = principals.map(() => new Array<boolean>(n).fill(false))
     for (const by of op.values())
       for (const [p, sp] of by)
-        for (const [q, sq] of by)
+        for (const [q, sq] of by) {
           // pmr-5b283de37076 review: an `unstable` tally may be either outcome (both counter sides).
           if (p !== q && sp.s + sp.u > 0 && sq.d + sq.u > 0)
             counter[idx.get(p)!]![idx.get(q)!] = true
+          if (p !== q && sp.s > 0 && sq.d > 0) confirmed[idx.get(p)!]![idx.get(q)!] = true
+        }
     for (const [k, by] of exact) {
       const opStats = op.get(k.split('/')[0]!)!
-      for (const [p, sp] of by) {
-        if (!pureDenied(sp) || !pureDenied(opStats.get(p))) continue
-        for (const [q, sq] of by)
-          if (p !== q && pureSuccess(sq) && pureSuccess(opStats.get(q)))
-            witness[idx.get(p)!]![idx.get(q)!] = true
-      }
+      for (const [p, sp] of by)
+        for (const [q, sq] of by) {
+          if (p === q) continue
+          const i = idx.get(p)!,
+            j = idx.get(q)!
+          if (pureDenied(sp) && pureDenied(opStats.get(p)))
+            if (pureSuccess(sq) && pureSuccess(opStats.get(q))) witness[i]![j] = true
+          if (mayPureDenied(sp) && mayPureDenied(opStats.get(p)))
+            if (mayPureServed(sq) && mayPureServed(opStats.get(q)) && !confirmed[i]![j])
+              veto[i]![j] = true
+        }
     }
-    const reach = principals.map((_, i) =>
-      principals.map((__, j) => i !== j && witness[i]![j]! && !counter[i]![j]!),
+    const reach = closure(
+      principals.map((_, i) =>
+        principals.map((__, j) => i !== j && witness[i]![j]! && !counter[i]![j]!),
+      ),
     )
-    for (let k = 0; k < n; k += 1)
-      for (let i = 0; i < n; i += 1) {
-        if (!reach[i]![k]) continue
-        for (let j = 0; j < n; j += 1) if (reach[k]![j]) reach[i]![j] = true
-      }
-    const poisoned = principals.map((_, i) => reach[i]![i]!)
-    const dom: string[] = []
-    for (let i = 0; i < n; i += 1)
-      for (let j = 0; j < n; j += 1)
-        if (i !== j && reach[i]![j] && !counter[i]![j] && !poisoned[i] && !poisoned[j])
-          dom.push(`${principals[i]}${SEP}${principals[j]}`)
-    out.set(tenant, { principals, dom: dom.sort() })
+    const vetoReach = closure(veto)
+    const pairs = (poisoned: (i: number) => boolean): string[] => {
+      const dom: string[] = []
+      for (let i = 0; i < n; i += 1)
+        for (let j = 0; j < n; j += 1)
+          if (i !== j && reach[i]![j] && !counter[i]![j] && !poisoned(i) && !poisoned(j))
+            dom.push(`${principals[i]}${SEP}${principals[j]}`)
+      return dom.sort()
+    }
+    const dom = pairs(i => vetoReach[i]![i]!),
+      legacy = pairs(i => reach[i]![i]!)
+    out.set(tenant, { principals, dom, legacy, decisive })
   }
   return out
 }
@@ -163,6 +196,13 @@ function assertParity(cells: readonly Cell[], label: string): number {
     const t = got.tenants.get(tenant)!
     assert.deepEqual([...t.principals], ref.principals, `${label}: principals ${tenant}`)
     assert.deepEqual([...t.dominance].sort(), ref.dom, `${label}: dominance ${tenant}`)
+    // Ambiguity monotonicity: the veto split only ever drops legacy dominance, and never on decisive cells.
+    const legacy = new Set(ref.legacy)
+    assert.ok(
+      ref.dom.every(e => legacy.has(e)),
+      `${label}: split dominance within legacy ${tenant}`,
+    )
+    if (ref.decisive) assert.deepEqual(ref.dom, ref.legacy, `${label}: decisive parity ${tenant}`)
     const domSet = new Set(ref.dom)
     for (const p of ref.principals)
       for (const q of ref.principals)

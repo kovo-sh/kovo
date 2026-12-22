@@ -14,6 +14,7 @@
  */
 import type { FactCustodyView } from '../evidence-view/custody-view.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
+import { sealedResponseJsonReadings } from './principal-planes.ts'
 import { storeJsonOf } from './html-store-readback.ts'
 import { hasFieldWithMarker } from './rbac-probe-marker.ts'
 import { principalCredParity } from './request-credentials.ts'
@@ -93,9 +94,32 @@ export type MarkerReading =
 
 const UNBOUND: MarkerReading = Object.freeze({ kind: 'unbound' })
 
+/**
+ * `f`'s native JSON over its sealed readings ({@link sealedResponseJsonReadings}): `none` when no reading holds JSON,
+ * `sole` when every reading (both copies of a repeated key, the builder's fold) serializes identically, else
+ * `ambiguous` (a repeated key whose copies differ, or a cut / unobserved body). R3-05 (r305-qa-05ed P1): never the
+ * last-wins fold alone. Identity is exact serialization, so a deep record past a canonical walk ceiling still reads.
+ */
+type NativeJson =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'sole'; readonly json: unknown }
+  | { readonly kind: 'ambiguous' }
+function nativeJson(f: FactExchange): NativeJson {
+  const sealed = sealedResponseJsonReadings(f)
+  if (sealed.kind === 'cut') return { kind: 'ambiguous' }
+  const { readings } = sealed
+  if (readings.every(r => r === undefined)) return { kind: 'none' }
+  const texts = new Set(readings.map(r => (r === undefined ? null : JSON.stringify(r))))
+  return texts.size === 1 && !texts.has(null)
+    ? { kind: 'sole', json: readings[readings.length - 1] }
+    : { kind: 'ambiguous' }
+}
+
 /** `f`'s marker reading over the sealed custody view `cv` (see {@link MarkerReading}). */
 export function markerReading(cv: FactCustodyView, f: FactExchange): MarkerReading {
-  if (f.responseJson !== undefined) return { kind: 'native', json: f.responseJson }
+  const native = nativeJson(f)
+  if (native.kind === 'ambiguous') return UNBOUND
+  if (native.kind === 'sole') return { kind: 'native', json: native.json }
   const rawText = cv.responseText(f)
   if (rawText === null) return UNBOUND
   const store = storeJsonOf(f, rawText)

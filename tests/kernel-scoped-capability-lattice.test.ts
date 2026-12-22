@@ -624,3 +624,41 @@ test('QA c60-2e65175823: an entitled-success served as HTML naming a principal_b
   const own = `<nav><a href="/projects/${R1}">A sandbox</a></nav><p>visibility: team</p>`
   assert.equal(run(page(own, 'text/html')), null)
 })
+
+test('R3-05 r305-qa-05ed: an unstable closing edge keeps a scoped 3-cycle poisoned (matches its decisive twin)', () => {
+  const C = 'p_c5d7'
+  const read = (id: string, actor: string, op: string, status: number) =>
+    rawEx(
+      id,
+      actor,
+      'GET',
+      `/api/projects/${R2}/${op}`,
+      status,
+      status < 300 ? { id: 7302, [op]: { rows: 3 } } : { error: 'forbidden' },
+    )
+  // A < B (settings), B < C (audit), C < A (export): the closing edge's C denial is replay-unstable or decisive.
+  const raws = [
+    ...CREATES,
+    ...WITNESS,
+    read('b_audit', B, 'audit', 403),
+    read('c_audit', C, 'audit', 200),
+    read('c_export', C, 'export', 403),
+    read('a_export', A, 'export', 200),
+  ]
+  const verdict = (unstable: boolean, drop: readonly string[] = []) => {
+    const q = query(raws.filter(r => !drop.includes(r.exchangeId)))
+    const fs = unstable
+      ? q.facts.map(f => (f.exchangeId === 'c_export' ? { ...f, replayVerified: false } : f))
+      : q.facts
+    return rejectedBy({ ...q, facts: fs })
+  }
+  assert.equal(verdict(false), 'dominance_cycle', 'decisive twin: the witness cycle poisons A < B')
+  assert.equal(
+    verdict(true),
+    'dominance_cycle',
+    'an unstable closing denial may be a denial: still a cycle',
+  )
+  // Control: with the closing edge gone the chain is acyclic and A < B confirms.
+  assert.equal(verdict(false, ['c_export', 'a_export']), null)
+  assert.equal(verdict(true, ['a_export']), null)
+})
