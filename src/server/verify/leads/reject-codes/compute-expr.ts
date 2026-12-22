@@ -20,5 +20,23 @@ export const COMPUTE_EXPR_REJECT_CODES: OracleRejectCodes = {
     twin_unresolved: 'inconclusive',
     slot_unresolved: 'inconclusive',
   },
-  refuted: {},
+  refuted: {
+    // `algebraic_eval` effect refutations (`kernel/causal/effects/algebraic-eval-effect.ts`, raw-echo veto in
+    // `algebraic-eval-adapter.ts`): the kernel judged the claim and the wire explains the answer without evaluation.
+    answer_in_baseline: true,
+    answer_in_request: true,
+    challenge_not_distinct: true,
+    challenge_trivial: true,
+    challenge_unsolved: true,
+    control_lacks_literal: true,
+    control_not_ok: true,
+    eval_request_carries_expr: true,
+    operand_outside_expr: true,
+    // ADMIN-TEMPLATE-PREVIEW-STAGE2: a privileged actor's arithmetic on a surface a declared low/anon replay is denied.
+    // Refuted as an injection claim; its reason names the Stage-2 next move (`file_boundary` / `oob_custody`).
+    privileged_actor_arithmetic_only: true,
+    raw_expression_echoed: true,
+    single_challenge_only: true,
+    stale_answer_cross_talk: true,
+  },
 }
