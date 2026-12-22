@@ -2,7 +2,7 @@
  * @kernel
  * R3-05 independent review of the `query_differential` request-plane binding fix: a JSON body leaf is `String(value)`,
  * so `body#shape` carries each scalar's type and a number lexeme the decode folds never binds (`wireTextIdentity`), and
- * a multipart body's part headers ride no name -> value decode, so a multipart body is one opaque leaf. Each fp pin of
+ * a multipart body's part headers ride no name -> value decode, so each part header block is its own leaf. Each fp pin of
  * `r305-qdiff-body-lexeme-binding-ef387efaab-fp` confirmed before; it rejects now, and each JSON clean twin confirms.
  * Synthetic (`app-a` / `app-b`).
  */

@@ -301,6 +301,8 @@ describe('c13 oracle purity (@kernel)', () => {
         '../effects/observational-quotient-effect.ts',
         // a form body binds its lossless decoded pairs (repeated key / malformed escape fail closed)
         '../../../core/http/decoded-param-plane.ts',
+        // a multipart body binds per part through the shared RFC 2046 envelope codec (byte-exact re-encode or fail closed)
+        '../../../protocol/codecs/multipart-envelope.ts',
         '../../../protocol/operation-ir.ts',
         // C60: raw request / response bodies are read through one sealed EvidenceView
         '../../evidence-view/seal.ts',

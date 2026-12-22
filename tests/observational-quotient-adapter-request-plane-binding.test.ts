@@ -3,7 +3,7 @@
  * kernel-r305-p2-2d4a2-delete-3220f9ab9b57 P0s (C-BIND-2 origin binding + request-plane binding): every arm of a
  * `query_differential` round must send the baseline's request outside the one slot leaf. `sealedQuotientRequest` now
  * carries the recorded origin in the route and decodes the whole request plane (sealed query pairs, every JSON body
- * leaf plus its shape, decoder-read form / multipart args, or one opaque `body:` leaf), so a false arm sent to another
+ * leaf plus its shape, lossless form pairs, per-part multipart leaves, or one opaque `body:` leaf), so a false arm sent to another
  * origin, with another opaque body, or with another GraphQL document never confirms. The rejecting FP pin is
  * `r305-qdiff-request-plane-binding-e0e67cfab9e1-fp`; each fp pin confirmed before the fix and its clean twin still
  * confirms. Synthetic (`app-a` / `app-b`).
