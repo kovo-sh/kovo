@@ -119,7 +119,15 @@ export function inferObservedLiveMountPrefixes(evidence: Iterable<MountPrefixEvi
     }
   }
   const live = dominantLiveRunOf(shapes)
-  return [...new Set([...(live === null ? [] : [live]), ...authDirs, ...redirects, ...targets, ...healthDirs])]
+  return [
+    ...new Set([
+      ...(live === null ? [] : [live]),
+      ...authDirs,
+      ...redirects,
+      ...targets,
+      ...healthDirs,
+    ]),
+  ]
 }
 
 /**

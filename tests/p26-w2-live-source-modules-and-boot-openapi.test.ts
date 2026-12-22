@@ -386,14 +386,21 @@ describe('coordinator: a recorded lab health path mounts the boot probe (real lo
       res.end(hit?.body ?? 'not found')
     })
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
-    after(() => server.close())
+    after(() => {
+      server.closeAllConnections()
+      server.close()
+    })
     const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
     recordOriginBootFacts(origin, { healthPath: '/app-ctx/actuator/health', observedColdBootMs: 1 })
     const order: string[] = []
     const send: MountSpecProbePort['send'] = async (_persona, req) => {
       order.push(`send ${new URL(req.url).pathname}`)
       const res = await fetch(req.url)
-      return { status: res.status, headers: Object.fromEntries(res.headers), body: await res.text() }
+      return {
+        status: res.status,
+        headers: Object.fromEntries(res.headers),
+        body: await res.text(),
+      }
     }
     const turn0 = await runToTurn0({
       order,
@@ -409,9 +416,14 @@ describe('coordinator: a recorded lab health path mounts the boot probe (real lo
       '/app-ctx/specs/app-a.json',
     ].map(at)
     assert.ok(llmAt > 0, `the Root ran: ${order}`)
-    assert.ok(chain.every((i, k) => i >= 0 && (k === 0 || i > chain[k - 1]!)), `chain order: ${order}`)
+    assert.ok(
+      chain.every((i, k) => i >= 0 && (k === 0 || i > chain[k - 1]!)),
+      `chain order: ${order}`,
+    )
     assert.ok(chain[2]! < llmAt, `spec fetched before Turn 0: ${order}`)
-    const offMount = order.filter(s => s !== 'llm turn0' && s !== 'send /' && !s.startsWith('send /app-ctx/'))
+    const offMount = order.filter(
+      s => s !== 'llm turn0' && s !== 'send /' && !s.startsWith('send /app-ctx/'),
+    )
     assert.deepEqual(offMount, [], 'the boot probe stays under the health-derived mount')
     assert.equal(turn0?.openapiRows, 2)
     assert.equal(turn0?.counters.get('coding_swarm.route_ledger.served_spec_ops'), 2)
