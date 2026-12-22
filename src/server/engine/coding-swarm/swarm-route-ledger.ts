@@ -35,8 +35,7 @@ import { verticalCanaryHitsOf } from '../../verify/coding-prove/prove-explore-fo
 import { statusBucketOf } from './kovo-run-render.ts'
 import { proveDispositionOf, type ProveDisposition } from './prove-rejection-disposition.ts'
 import { routeShapeKeyOf, unprobedRoutesOf } from './route-mount-prefix.ts'
-import { observedLivePrefixCoverageOf } from './route-mount-prefix.ts'
-import { expandMountPrefixAncestors, inferObservedLiveMountPrefixes } from './route-mount-prefix.ts'
+import { expandMountPrefixAncestors, inferObservedLiveMountPrefixes, observedLivePrefixCoverageOf } from './route-mount-prefix.ts'
 import { isLiveWriteFoothold, isStateChangingOp } from './route-write-siblings.ts'
 import { methodClassFamilyOf, observedReadOnlyIdRoutesOf } from './route-write-siblings.ts'
 import { unsentWriteSiblingsOf, type ObservedReadOnlyIdRouteGap } from './route-write-siblings.ts'
@@ -45,6 +44,7 @@ import { OPENAPI_ROUTES_DOC, type OpenapiRouteRow } from './seam-surface.ts'
 import { servedSpecOpsOf, type ServedSpecFold, type ServedSpecScan } from './served-openapi-ops.ts'
 import { probeObservedMountSpecs, type MountSpecProbePort } from './served-openapi-ops.ts'
 import { assertNever } from './seam-contracts.ts'
+import { MountPrefixSingleFlight } from './mount-prefix-single-flight.ts'
 import { operationMatchesLeadRoute } from './swarm-board.ts'
 
 /** `/kovo-shared/<file>`: one raw JSONL line per explored exchange of the whole run. */
@@ -216,8 +216,8 @@ export class SwarmRouteLedger {
   private readonly declaredShapes = new Set<string>()
   /** Served OpenAPI / Swagger scan state: folded document digests + in-scope wire origins (`servedSpecOpsOf`). */
   private readonly servedSpecs: ServedSpecScan
-  /** Observed mount prefixes (ancestors included) whose spec locations were already probed (`probeMountSpecs`). */
-  private readonly mountPrefixesProbed = new Set<string>()
+  /** Observed mount prefixes (ancestors included): single-flight in-flight + settled probes (`probeMountSpecs`). */
+  private readonly mountSpecFlights = new MountPrefixSingleFlight()
   /** Bytes of the run's `wire-index.jsonl` already folded (complete lines only). */
   private wireIndexOffset = 0
   private readonly target: string
@@ -336,7 +336,7 @@ export class SwarmRouteLedger {
 
   /**
    * With no declared or served spec, probe each observed mount prefix and ancestor (`probeObservedMountSpecs`) like
-   * `foldServedSpecs`; a prefix retires only once its walk settles: an `unsettled` walk retries its unanswered paths.
+   * `foldServedSpecs`, single-flight per prefix (`MountPrefixSingleFlight`): an `unsettled` walk retries next round.
    */
   async probeMountSpecs(port: MountSpecProbePort, plane: string): Promise<void> {
     if (this.declaredShapes.size > 0 || this.servedSpecs.digests.size > 0) return
@@ -344,12 +344,12 @@ export class SwarmRouteLedger {
       ...observedLivePrefixCoverageOf(this.routes, []).observedLivePrefixes,
       ...inferObservedLiveMountPrefixes(port.authPaths.map(path => ({ kind: 'auth_path', path }))),
     ]
-    const fresh = expandMountPrefixAncestors(prefixes).filter(p => !this.mountPrefixesProbed.has(p))
-    if (fresh.length === 0) return
-    this.counter('route_ledger.mount_spec_probe_prefixes', fresh.length)
-    const probed = await probeObservedMountSpecs(port, fresh, this.servedSpecs)
-    if (probed.kind !== 'unsettled') for (const p of fresh) this.mountPrefixesProbed.add(p)
-    this.admitServedOps(probed.kind === 'found' ? probed.rows : [], plane)
+    await this.mountSpecFlights.run(expandMountPrefixAncestors(prefixes), async fresh => {
+      this.counter('route_ledger.mount_spec_probe_prefixes', fresh.length)
+      const probed = await probeObservedMountSpecs(port, fresh, this.servedSpecs)
+      this.admitServedOps(probed.kind === 'found' ? probed.rows : [], plane)
+      return probed.kind === 'unsettled' ? 'unsettled' : 'settled'
+    })
   }
 
   /** Seed `discovered` with served-spec ops and append their rows to the plane's `openapi-routes.jsonl`. */
