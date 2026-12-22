@@ -8,7 +8,8 @@
  *   3. past the adjudicator's own pass deadline, the hop fails with the typed `run_duration_limit` code (and an
  *      exhausted run budget with `run_budget_limit`), never a generic `transport_error`.
  *
- * Real loopback: a production `RequestBroker` behind `createV9BrokerTransport` / `openAdjudicatorEgress` against one
+ * Real loopback: a production `RequestBroker` behind `createV9BrokerTransport` (fresh adjudicator run limit, as
+ * `buildV9LiveSeam` wires `v9AdjudicatorTransportOf`) against one
  * host-owned 127.0.0.1 HTTP fixture. Defensive QA verification only.
  */
 import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
@@ -23,7 +24,6 @@ import {
   resolveHostTimeoutConfig,
 } from '../src/server/boundary/transport/origin-budget-breaker.ts'
 import type { PostWorkerAdjudicator } from '../src/server/core/ports/post-worker-adjudicator.ts'
-import { openAdjudicatorEgress } from '../src/server/engine/adjudicator-egress.ts'
 import { createPostWorkerAdjudicator } from '../src/server/engine/coding-swarm/post-worker-adjudicator.ts'
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
 import { createV9BrokerTransport, type V9EgressCtx } from '../src/server/engine/live-egress.ts'
@@ -103,7 +103,12 @@ function phase1TimedOut(): Fixture {
   const seam = {
     storage: { event: () => {}, run: (id: string) => ({ id, approvedPersonaIds: [] }) },
     v9Transport: createV9BrokerTransport(egress),
-    v9AdjudicatorTransportOf: deadline => openAdjudicatorEgress(egress, deadline),
+    v9AdjudicatorTransportOf: deadline =>
+      createV9BrokerTransport({
+        ...egress,
+        metrics: { ...egress.metrics, probesSent: 0, terminationReason: 'completed' },
+        deadlineMs: deadline,
+      }),
     allowedOrigins: [origin],
     swarmRuntime: { persistSwarmLead: () => {}, factLog, personas: new Map() },
   } as Partial<V9Option7ExecutionSeam> as V9Option7ExecutionSeam

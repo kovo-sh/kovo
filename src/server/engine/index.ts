@@ -102,7 +102,7 @@ export interface V9Option7ExecutionSeam {
   readonly v9Llm?: V9SeamLlm | null
   readonly v9Transport?: V9BrokerHttpTransport | null
   /**
-   * Opens the post-worker adjudicator's OWN egress over the run broker (`openAdjudicatorEgress`): a fresh run-limit
+   * Opens the post-worker adjudicator's OWN egress over the run broker: a fresh run-limit
    * context bound to the Tier 2 pass `deadline`, never Phase 1's latched `timed_out` (same signal, budget, grant,
    * breaker and fact log).
    */
