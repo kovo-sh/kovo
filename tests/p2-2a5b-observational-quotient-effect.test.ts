@@ -680,11 +680,28 @@ describe('observational_quotient: operand control on the observational planes (p
         c.operandCanaries.round_1 = { kind: 'host_minted', value: 'k3q.m7z.v5w', entropyBits: 128 }
       })
       assert.equal(reason(partial), 'operand_not_host_fresh')
+      // A non-canary word placed differently in the two operands splits them beyond the canary order (both planes).
+      const moved = withSlots({
+        true_1: 'widget~lamp~k3q.m7z~k3q.m7z',
+        false_1: 'widget~k3q.m7z~m7z.k3q~lamp',
+      })
+      assert.equal(reason(run(plane, moved)), 'operand_not_host_fresh')
+      // One extra non-canary word at one position in both operands (a boolean pair's `AND`): the HTTP plane's masked
+      // rule credits it (only the canary order splits the arms); the snapshot plane's exact rule does not.
       const extra = withSlots({
         true_1: 'widget~k3q.m7z~k3q.m7z~lamp',
         false_1: 'widget~k3q.m7z~m7z.k3q~lamp',
       })
-      assert.equal(reason(run(plane, extra)), 'operand_not_host_fresh')
+      const want = plane === 'http' ? 'confirmed' : 'operand_not_host_fresh'
+      assert.equal(reason(run(plane, extra)), want)
+      // The two rounds' canaries share a word: not pairwise-fresh.
+      const shared = run(plane, i => {
+        const c = i.plane as Extract<Input['plane'], { kind: 'http_abba' | 'db_snapshot_diff' }>
+        c.operandCanaries.round_2 = { kind: 'host_minted', value: 'p4r.k3q', entropyBits: 128 }
+        setSlot(i, 'true_2', 'widget~p4r.k3q~p4r.k3q')
+        setSlot(i, 'false_2', 'widget~p4r.k3q~k3q.p4r')
+      })
+      assert.equal(reason(shared), 'operand_not_host_fresh')
     })
     test(`${plane}: a model-supplied or narrow round canary rejects`, () => {
       const canaries = (i: Input) =>
@@ -693,9 +710,14 @@ describe('observational_quotient: operand control on the observational planes (p
       const model = run(plane, i => void (canaries(i).round_2 = { kind: 'model_supplied' }))
       assert.equal(reason(model), 'canary_not_host_minted')
       const narrow = run(plane, i => {
-        canaries(i).round_1 = { kind: 'host_minted', value: 'k3q.m7z', entropyBits: 30 }
+        canaries(i).round_1 = { kind: 'host_minted', value: 'k3q.m7z', entropyBits: 15 }
       })
       assert.equal(reason(narrow), 'canary_entropy_too_narrow')
+      // The 127-bit floor binds the snapshot plane only; an HTTP boolean-pair round clears the 16-bit round floor.
+      const draw = run(plane, i => {
+        canaries(i).round_1 = { kind: 'host_minted', value: 'k3q.m7z', entropyBits: 30 }
+      })
+      assert.equal(reason(draw), plane === 'http' ? 'confirmed' : 'canary_entropy_too_narrow')
       const inBase = run(plane, i => {
         canaries(i).round_1 = { kind: 'host_minted', value: 'widget.k3q.m7z', entropyBits: 128 }
       })

@@ -6,7 +6,10 @@
  * model-supplied operand words) rejects `operand_not_host_fresh`, and so do an unstable baseline, a missing / uncited /
  * unstamped arm and a truncated / contradicted request with typed misses. The producer reports one telemetry tag per
  * `query_differential` settlement beside the authoritative kernel verdict; a round that never repeated its baseline is
- * host-replayed as a full fresh six-arm window (`replayHostSixArmWindow`). All fixtures are synthetic (`app-a`).
+ * host-replayed as a full fresh six-arm window (`replayHostSixArmWindow`). HTTP boolean-pair operands (numeric, 64-bit
+ * safe) clear the plane's 16-bit round floor (the 127-bit floor binds `db_wire_ast` digests), and a volatile request-id
+ * / timestamp is projected out as repeat-drift Noise; a clean twin whose true / false arms differ only inside Noise
+ * rejects `ambiguous_*`. All fixtures are synthetic (`app-a`).
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -249,6 +252,127 @@ describe('observational_quotient adapter: six-arm host round', () => {
   })
 })
 
+/** Host `booleanPair` operands (`a=a AND b=b` / `a=b AND b=a`, four-digit draws); the canary is the draw's words. */
+const DRAWS = { round_1: ['4537', '4637'], round_2: ['7102', '7802'] } as const
+const DRAW_BITS = Math.log2(9 * 10 * 9 * 100)
+const pair = ([x, y]: readonly string[], equal: boolean) =>
+  equal ? `1 AND ${x}=${x} AND ${y}=${y}` : `1 AND ${x}=${y} AND ${y}=${x}`
+const drawCanary = (r: keyof typeof DRAWS): QuotientCanary => ({
+  kind: 'host_minted',
+  value: DRAWS[r].join(' '),
+  entropyBits: DRAW_BITS,
+})
+/** Six send-ordered boolean-pair arms; each response carries its own request id and timestamp (volatile fields). */
+function booleanPairRound(rows: (id: string) => string, canaries?: RoundCanaries): Round {
+  const slot: Record<string, string> = {
+    b1: '1',
+    b2: '1',
+    t1: pair(DRAWS.round_1, true),
+    f1: pair(DRAWS.round_1, false),
+    f2: pair(DRAWS.round_2, false),
+    t2: pair(DRAWS.round_2, true),
+  }
+  const exchanges = Object.keys(slot).map((id, k) => ({
+    id,
+    method: 'GET',
+    pathAndQuery: `/api/v1/rows?q=${encodeURIComponent(slot[id]!)}`,
+    status: 200,
+    body: `{"rows":${rows(id)},"requestId":"rq${7 * k + 3}z","ts":${1_700_000_000 + 37 * k}}`,
+  }))
+  return sealedRound(
+    exchanges,
+    canaries ?? { round_1: drawCanary('round_1'), round_2: drawCanary('round_2') },
+  )
+}
+const FILTERED = (id: string) => (id.startsWith('f') ? '[]' : '[{"id":1,"label":"alpha"}]')
+
+describe('observational_quotient adapter: HTTP boolean-pair operands and repeat-drift Noise', () => {
+  it('(a) 64-bit-safe boolean-pair TP: request-id / timestamp drift is projected out, the round confirms', () => {
+    const r = booleanPairRound(FILTERED)
+    assert.ok(DRAW_BITS < 127 && Number.isSafeInteger(Number(DRAWS.round_2[1])))
+    assert.equal(reason(settle(r)), 'confirmed')
+  })
+
+  it('(b) volatile-only clean twin: every true / false difference lies in Noise, rejects ambiguous', () => {
+    const out = settle(booleanPairRound(() => '[{"id":1,"label":"alpha"}]'))
+    assert.equal(out.ok ? 'confirmed' : out.rejectCode, 'causal_effect_unwitnessed')
+    assert.equal(reason(out), 'ambiguous_baseline_volatile')
+    // Stable baselines, volatile arms only: still ambiguous, never differs.
+    const armsOnly = edit(
+      x => {
+        for (const id of ['b1', 'b2'])
+          arm(x, id).response = { kind: 'whole', status: 200, text: '{"rows":[],"nonce":"n0"}' }
+        for (const id of ['t1', 'f1', 'f2', 't2'])
+          arm(x, id).response = { kind: 'whole', status: 200, text: `{"rows":[],"nonce":"n${id}"}` }
+      },
+      () => booleanPairRound(FILTERED),
+    )
+    assert.equal(reason(settle(armsOnly)), 'ambiguous_repeat_volatile')
+    // Identical responses on every arm: no difference at all.
+    const same = edit(
+      x => {
+        for (const a of x.ledger) a.response = { kind: 'whole', status: 200, text: '{"rows":[]}' }
+      },
+      () => booleanPairRound(FILTERED),
+    )
+    assert.equal(reason(settle(same)), 'false_arm_not_differs')
+  })
+
+  it('(c) model-supplied, cross-round duplicate or repeated operands reject', () => {
+    const model = booleanPairRound(FILTERED, { round_1: drawCanary('round_1'), round_2: MODEL })
+    assert.equal(reason(settle(model)), 'operand_not_host_fresh')
+    // Both rounds cite one draw's canary: not pairwise-fresh.
+    const dup = booleanPairRound(FILTERED, {
+      round_1: drawCanary('round_1'),
+      round_2: drawCanary('round_1'),
+    })
+    assert.equal(reason(settle(dup)), 'operand_not_host_fresh')
+    // The second round repeats the first round's operands verbatim.
+    const repeated = edit(
+      x => {
+        const req = (id: string) =>
+          arm(x, id).request as Extract<Round['ledger'][number]['request'], { kind: 'decoded' }>
+        req('t2').leaves = req('t1').leaves.map(l => ({ ...l }))
+        req('f2').leaves = req('f1').leaves.map(l => ({ ...l }))
+      },
+      () => booleanPairRound(FILTERED),
+    )
+    assert.equal(reason(settle(repeated)), 'same_request_repeats')
+    // A round canary below the 16-bit boolean-pair floor.
+    const narrow = booleanPairRound(FILTERED, {
+      round_1: { ...drawCanary('round_1'), entropyBits: 15 } as QuotientCanary,
+      round_2: drawCanary('round_2'),
+    })
+    assert.equal(reason(settle(narrow)), 'canary_entropy_too_narrow')
+  })
+
+  it('(d) db_wire_ast digests keep the 127-bit floor: a narrower host-minted canary rejects', () => {
+    const envelope = {
+      orderEpochId: EPOCH,
+      status: 'complete',
+      records: [],
+    } as unknown as SensorFactEnvelope
+    for (const bits of [DRAW_BITS, 64, 126.9]) {
+      const wire = edit(x => {
+        x.plane = {
+          kind: 'db_wire_ast_diff',
+          epoch: EPOCH,
+          envelope,
+          canaries: {
+            true_1: { kind: 'host_minted', value: 'a'.repeat(32), entropyBits: bits },
+            false_1: minted('b'.repeat(32)),
+            true_2: minted('c'.repeat(32)),
+            false_2: minted('d'.repeat(32)),
+          },
+        } as Round['plane']
+      })
+      const out = settle(wire)
+      assert.equal(reason(out), 'canary_entropy_too_narrow')
+      assert.equal(out.ok ? 'confirmed' : out.rejectCode, 'causal_spec_malformed')
+    }
+  })
+})
+
 describe('observational_quotient producer: query_differential round telemetry (loopback)', () => {
   const disposers: Array<() => Promise<void> | void> = []
   after(async () => {
@@ -321,11 +445,11 @@ describe('observational_quotient producer: query_differential round telemetry (l
     assert.equal(vuln.out.confirmed, true, JSON.stringify(vuln.out))
     // One fresh window per settlement (a confirmed round settles again on the host's reproduce round).
     assert.equal(vuln.windows, vuln.settlements)
-    // Every ordering, baseline, decode, slot and response rule holds on the host-replayed window: the vulnerable
-    // round stops only at the effect's 127-bit canary floor (a host `booleanPair` draw attests ~16.3 bits).
+    // Every ordering, baseline, decode, slot, response and operand rule holds on the host-replayed window: a host
+    // `booleanPair` draw (~16.3 bits, 64-bit-safe numeric operands) clears the HTTP plane's round floor.
     assert.deepEqual(
       vuln.tags.map(([k]) => k),
-      [`${PREFIX}canary_entropy_too_narrow`],
+      [`${PREFIX}confirmed`],
     )
     const [b1, b2, t1, f1, f2, t2] = seen.slice(-6)
     assert.equal(b1, b2)
@@ -340,7 +464,7 @@ describe('observational_quotient producer: query_differential round telemetry (l
     for (const a of arms) assert.equal(seen.slice(0, -6).includes(a), false, a)
   })
 
-  it('clean twin and unstable baseline: the host-replayed window never confirms (0 FP, fail closed)', async () => {
+  it('clean twin never confirms (0 FP); a genuine filter stamped with a per-request nonce confirms modulo Noise', async () => {
     const clean = await proveOn('clean')
     assert.equal(clean.out.confirmed, false, JSON.stringify(clean.out))
     assert.equal(clean.windows, clean.settlements)
@@ -349,23 +473,22 @@ describe('observational_quotient producer: query_differential round telemetry (l
       [`${PREFIX}false_arm_not_differs`],
     )
     const volatile = await proveOn('volatile')
-    // The volatile twin genuinely filters (the authoritative kernel's verdict is its own); the six-arm window's
-    // repeated baselines differ, so the quotient fails closed on `base_1 !== base_2` observations.
+    // The volatile twin genuinely filters; its per-request nonce drifts between every same-request repeat, so it is
+    // Noise and the row difference outside it is the witness.
     assert.equal(volatile.windows, volatile.settlements)
     assert.deepEqual(
       volatile.tags.map(([k]) => k),
-      [`${PREFIX}ambiguous_baseline_volatile`],
+      [`${PREFIX}confirmed`],
     )
   })
 
   it('a repeated recorded baseline becomes base_2: the round reaches the plane and operand rules', async () => {
-    // Every ordering, decode, slot and response rule holds on the host-recorded six arms; the vulnerable round stops
-    // only at the effect's 127-bit canary floor (a host `booleanPair` draw attests ~16.3 bits), never `confirmed`.
+    // Every ordering, decode, slot, response and operand rule holds on the host-recorded six arms.
     const vuln = await proveOn('vulnerable', REPEATED_BASE)
     assert.equal(vuln.out.confirmed, true, JSON.stringify(vuln.out))
     assert.deepEqual(
       vuln.tags.map(([k]) => k),
-      [`${PREFIX}canary_entropy_too_narrow`],
+      [`${PREFIX}confirmed`],
     )
     // The recorded window is sealed as-is: the host never replays a window the round already holds.
     assert.equal(vuln.windows, 0)

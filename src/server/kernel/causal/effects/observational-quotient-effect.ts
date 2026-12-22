@@ -4,8 +4,13 @@
  * six host-sealed arms on the one shared host order counter: two repeated baselines then two true / false pairs nested
  * ABBA (`base_1 < base_2 < t1 < f1 < f2 < t2`, or the `f1 < t1 < t2 < f2` mirror). Each arm maps to an exact
  * observation class on ONE plane, or to `ambiguous`; only a `differs` relation is ever credited (`ambiguous !==
- * differs`), and any volatility between same-request repeats is ambiguous:
- *  - `http_abba`: the whole response (status + bytes); confirms `base ≈ true ≠ false` across both pairs;
+ * differs`):
+ *  - `http_abba`: the response (status + Unicode tokens) modulo repeat drift `Noise = Drift(base_1, base_2) ∪
+ *    Drift(t1, t2) ∪ Drift(f1, f2)` (`httpQuotient`); confirms `base ≈ true ≠ false` across both pairs only on a
+ *    true / false difference outside Noise (every difference inside Noise is `ambiguous`). Its boolean-pair operands
+ *    are numeric (they must fit a 64-bit integer), so the 127-bit canary floor binds the wire plane's digests and the
+ *    snapshot plane only; the HTTP operands stay pairwise-fresh host-minted, token-symmetric and ABBA-ordered
+ *    (`OperandRule`);
  *  - `db_wire_ast_diff` (2A-1 sealed `db_wire_ast` envelope): the arm's correlated commands' normalized AST skeletons.
  *    Every injected arm's own host-minted canary rides the raw command text (`rawCommandCanaryDigests`: the host
  *    excludes bind parameters and string literals, so a bound slot is `baseline_is_bound_param`), every command in an
@@ -24,13 +29,24 @@ import { createHash } from 'node:crypto'
 import type { OrderEpochId, SensorFactEnvelope } from '../../../core/ports/kernel-host-ports.ts'
 import type { DbRowObservation, HostDbRowSnapshotFact } from '../../../host-db-snapshot-log.ts'
 import type { DbRowDiffOriginQuiesce } from '../db-row-diff-types.ts'
-import { operandSymmetryKey, unicodeTokens } from '../../../core/text/unicode-tokens.ts'
+import {
+  deriveRepeatDrift,
+  operandSymmetryKey,
+  unexplainedDrift,
+  unicodeTokens,
+  type DriftRead,
+} from '../../../core/text/unicode-tokens.ts'
 import { booleanCarrierRejection } from '../../support/boolean-pair.ts'
 import { foldStatus, outcomeIsOk } from '../../support/typed-outcome.ts'
 import { definePureEffectModule, type EffectDischarge } from './effect-module-contract.ts'
 
 /** Uniform canary floor (bits): a coincidental raw-command hit occurs with probability <= 2^-127. */
 const CANARY_FLOOR_BITS = 127
+/**
+ * Per-round floor of an `http_abba` boolean-pair canary (as `query-differential.ts`): the weakest host mint
+ * (`booleanPair`, 81,000 draws) clears it; two independent rounds leave <= 2^-32 per stored phrase.
+ */
+const HTTP_ROUND_FLOOR_BITS = 16
 
 const ARM_NAMES = ['base_1', 'base_2', 'true_1', 'false_1', 'true_2', 'false_2'] as const
 export type QuotientArmName = (typeof ARM_NAMES)[number]
@@ -233,15 +249,11 @@ export function evaluateObservationalQuotientEffect(
   const p = i.plane
   switch (p.kind) {
     case 'http_abba':
-      return controlled(
-        v,
-        p.operandCanaries,
-        booleanQuotient(n => httpClass(a[n].response), 0),
-      )
+      return controlled(v, p.operandCanaries, 'http_boolean_pair', httpQuotient(a))
     case 'db_wire_ast_diff':
       return wireAstQuotient(p, a, v)
     case 'db_snapshot_diff':
-      return controlled(v, p.operandCanaries, snapshotQuotient(p, a))
+      return controlled(v, p.operandCanaries, 'exact_canary_words', snapshotQuotient(p, a))
     default: {
       const unknown: never = p
       return spec(`plane_unsupported:${canon(unknown)}`)
@@ -269,17 +281,27 @@ function sharedRegion(t: string, f: string): readonly [string, string] {
  *  - `baseline_not_carried`: the baseline value rides verbatim in the bytes both operands share, so a case-folding,
  *    stripping or otherwise normalizing store / search cannot collapse a true arm onto the baseline while its
  *    permuted false twin stays apart;
- *  - `operand_not_host_fresh`: every word an operand adds beyond the baseline's is one of the round's host-minted
- *    canary words, each of them present and none in the baseline. Symmetry alone never stops an order-sensitive
- *    match (a substring / phrase / trigram search over `base w1 w2` vs `base w2 w1` with `w1 w2` in the data); a
- *    fresh word no stored value carries (probability <= 2^-127) leaves only evaluation to split the arms.
+ *  - `operand_not_host_fresh`: each round's host-minted canary words ride both operands, none in the baseline nor in
+ *    the other round's canary (pairwise-fresh); `exact_canary_words` (snapshot plane, 127-bit floor): every word an
+ *    operand adds beyond the baseline is a canary word; `http_boolean_pair` (16-bit round floor, as
+ *    `query-differential.ts`): with the canary words masked the two operands are token-identical, so only the canary
+ *    words' order splits them. Symmetry alone never stops an order-sensitive match (a substring / phrase / trigram
+ *    search over `base w1 w2` vs `base w2 w1` with `w1 w2` in the data); a fresh word no stored value carries leaves
+ *    only evaluation to split the arms.
  */
+type OperandRule = 'exact_canary_words' | 'http_boolean_pair'
+const FLOOR_BITS: Readonly<Record<OperandRule, number>> = Object.freeze({
+  exact_canary_words: CANARY_FLOOR_BITS,
+  http_boolean_pair: HTTP_ROUND_FLOOR_BITS,
+})
 function operandControl(
   v: Readonly<Record<QuotientArmName, string>>,
   canaries: RoundCanaries,
+  rule: OperandRule,
 ): Fail | null {
   if (booleanCarrierRejection(v.base_1) !== null) return uncontrolled('intentional_query_dsl_slot')
   const baseTokens = unicodeTokens(v.base_1)
+  const seen: string[] = []
   for (const [t, f, c] of [
     [v.true_1, v.false_1, canaries.round_1],
     [v.true_2, v.false_2, canaries.round_2],
@@ -289,26 +311,78 @@ function operandControl(
     if (!sharedRegion(t, f).some(r => r.includes(v.base_1)))
       return uncontrolled('baseline_not_carried')
     if (c.kind !== 'host_minted' || c.value.length === 0) return spec('canary_not_host_minted')
-    if (!(c.entropyBits >= CANARY_FLOOR_BITS)) return spec('canary_entropy_too_narrow')
+    if (!(c.entropyBits >= FLOOR_BITS[rule])) return spec('canary_entropy_too_narrow')
     const fresh = unicodeTokens(c.value)
-    const added = unicodeTokens(t).filter(x => !baseTokens.includes(x))
+    const [tt, ft] = [unicodeTokens(t), unicodeTokens(f)]
+    const masked = (ts: readonly string[]): string =>
+      canon(ts.map(x => (fresh.includes(x) ? '' : x)))
     if (
       fresh.length === 0 ||
-      fresh.some(x => baseTokens.includes(x) || !added.includes(x)) ||
-      added.some(x => !fresh.includes(x))
+      fresh.some(
+        x => baseTokens.includes(x) || seen.includes(x) || !tt.includes(x) || !ft.includes(x),
+      ) ||
+      (rule === 'http_boolean_pair'
+        ? masked(tt) !== masked(ft)
+        : tt.some(x => !baseTokens.includes(x) && !fresh.includes(x)))
     )
       return uncontrolled('operand_not_host_fresh')
+    seen.push(...fresh)
   }
   return null
 }
 const controlled = (
   v: Readonly<Record<QuotientArmName, string>>,
   canaries: RoundCanaries,
+  rule: OperandRule,
   r: ObservationalQuotientResult,
-): ObservationalQuotientResult => (r.ok ? (operandControl(v, canaries) ?? r) : r)
+): ObservationalQuotientResult => (r.ok ? (operandControl(v, canaries, rule) ?? r) : r)
 
 const httpClass = (r: QuotientResponse): Obs =>
   r.kind === 'whole' ? cls(canon([r.status, r.text])) : AMBIGUOUS
+
+/**
+ * `http_abba` modulo repeat drift (module doc). An arm's read carries the token slots where its same-request repeat
+ * drifted (`noiseFloor(arm, repeat)`); `true ≈ base` is checked modulo the two pairs' own drift, then each true read
+ * also carries the baseline's drift (aligned onto its own tokens), so `true ≠ false` is credited only on a hunk that
+ * neither lies in nor touches a Noise slot. Over the alignment ceiling fails closed.
+ */
+function httpQuotient(
+  a: Readonly<Record<QuotientArmName, QuotientArm>>,
+): ObservationalQuotientResult {
+  const toks = (n: QuotientArmName): readonly string[] => {
+    const r = a[n].response
+    return r.kind === 'whole' ? [`status:${r.status}`, ...unicodeTokens(r.text)] : []
+  }
+  const noiseFloor = (...repeats: QuotientArmName[]): DriftRead | null => {
+    const d = deriveRepeatDrift(repeats.map(toks))
+    return d.kind === 'derived' ? d.reference : null
+  }
+  const relation = (x: DriftRead | null, y: DriftRead | null): Relation | null => {
+    const d = x !== null && y !== null ? unexplainedDrift(x, y) : null
+    if (d === null || d.kind === 'over_ceiling') return null
+    return d.unexplained.length === 0 ? 'equal' : d.evidence.length > 0 ? 'differs' : 'ambiguous'
+  }
+  const base = noiseFloor('base_1', 'base_2')
+  const pairs = [
+    ['true_1', 'true_2', 'false_1', 'false_2'],
+    ['true_2', 'true_1', 'false_2', 'false_1'],
+  ] as const
+  for (const [t, t2] of pairs) {
+    const r = relation(noiseFloor(t, t2), base)
+    if (r === null) return unwitnessed('response_over_ceiling')
+    if (r !== 'equal') return unwitnessed('true_not_baseline_equivalent')
+  }
+  const baseDrift = relate(httpClass(a.base_1.response), httpClass(a.base_2.response)) !== 'equal'
+  for (const [t, t2, f, f2] of pairs) {
+    const r = relation(noiseFloor(t, t2, 'base_1', 'base_2'), noiseFloor(f, f2))
+    if (r === null) return unwitnessed('response_over_ceiling')
+    if (r === 'differs') continue
+    if (relate(httpClass(a[t].response), httpClass(a[f].response)) === 'equal')
+      return unwitnessed('false_arm_not_differs')
+    return unwitnessed(baseDrift ? 'ambiguous_baseline_volatile' : 'ambiguous_repeat_volatile')
+  }
+  return Object.freeze({ ok: true, entropyBits: 0 })
+}
 
 /** `base ≈ true ≠ false` on both pairs; every same-request repeat stable (`equal`), every inequality `differs`. */
 function booleanQuotient(
