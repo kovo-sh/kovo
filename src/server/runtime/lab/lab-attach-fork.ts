@@ -144,8 +144,21 @@ type AttachStart =
       readonly network: string
       readonly forkUser: string
       readonly primaryData: LabPrimaryData
+      /** Every fork's health probe path, resolved once per run ({@link attachForkHealthPath}). */
+      readonly healthPath: string
     }
   | { readonly kind: 'unavailable'; readonly reason: LabForkUnavailableReason }
+
+/**
+ * The path a fork of the attached `origin` is health-probed on: the one the lab health check saw the origin answer on
+ * (`originBootFactsOf`), or the origin root when no check recorded one (a stack booted outside kovo, or its facts
+ * evicted). Resolved once per run, so every fork of a run is probed on one path whatever the process-wide boot-facts
+ * map evicts later.
+ */
+function attachForkHealthPath(origin: string): string {
+  const facts = originBootFactsOf(origin)
+  return facts === null ? '/' : facts.healthPath
+}
 
 interface AttachRun {
   readonly origin: string
@@ -292,7 +305,8 @@ export class LabAttachForkRouter {
     if (outcome.kind !== 'warm') return { kind: 'unavailable', reason: outcome.reason }
     const forkUser =
       template.user.kind === 'non_root' ? template.user.user : DEFAULT_UNPRIVILEGED_LAB_USER
-    return { kind: 'ready', live, template, network, forkUser, primaryData }
+    const healthPath = attachForkHealthPath(origin)
+    return { kind: 'ready', live, template, network, forkUser, primaryData, healthPath }
   }
 
   #run(argv: string[], signal: AbortSignal): Promise<string> {
@@ -570,9 +584,13 @@ export class LabAttachForkRouter {
       await this.#deps.exec.run(argv, signal)
       const port = await this.#publishedPort(containerName, started.template.internalPort, signal)
       const origin = `http://127.0.0.1:${port}`
-      // The attached origin's recorded health path (its own lab health check), else the root.
-      const healthPath = originBootFactsOf(run.origin)?.healthPath ?? '/'
-      await waitForHealthCheck(origin, healthPath, this.#deps.healthTimeoutMs, Date.now(), signal)
+      await waitForHealthCheck(
+        origin,
+        started.healthPath,
+        this.#deps.healthTimeoutMs,
+        Date.now(),
+        signal,
+      )
       return {
         forkId,
         backend: handle.backend,

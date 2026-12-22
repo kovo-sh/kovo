@@ -15,9 +15,10 @@
  *     respawns lazily on the next read), so the run's own idle `psql` client never blocks the clone.
  *   - A live database the app's own pool holds open refuses the template clone (SQLSTATE `55006`, "is being accessed
  *     by other users"). `freeze` then copies it without touching any live session: an empty `S_0` from `template0`,
- *     populated from one MVCC `pg_dump` snapshot (non-blocking) written to a container-local file and replayed by
- *     `psql --file` (separate admitted exec argvs, never a shell), then closed to connections. Any failure on that path
- *     drops `S_0` (`WITH (FORCE)`) and removes the dump file, so it fails closed exactly like the fast path.
+ *     populated from one MVCC `pg_dump` snapshot (non-blocking; owners and privileges kept, as `FILE_COPY` keeps them)
+ *     written to a container-local file and replayed by `psql --file` (separate admitted exec argvs, never a shell),
+ *     then closed to connections. Any failure on that path drops `S_0` (`WITH (FORCE)`) and removes the dump file, on
+ *     a teardown signal that outlives a cancelled caller, so it fails closed exactly like the fast path.
  *   - A Postgres older than 15 (no `STRATEGY`) or a role without `CREATEDB` rejects with the engine's own error: the
  *     fork fails closed, the live database is never mutated.
  */
@@ -39,6 +40,9 @@ export interface LabUniverseForker {
   drop(forkId: string, signal: AbortSignal): Promise<void>
   dropFrozen(signal: AbortSignal): Promise<void>
 }
+
+/** A never-aborted signal: teardown of a failed or cancelled freeze must run to completion. */
+const TEARDOWN_SIGNAL = new AbortController().signal
 
 type PostgresBackend = Extract<LabUniverseBackend, { kind: 'postgres_template' }>
 
@@ -75,7 +79,8 @@ function dumpFallbackArgv(conn: PostgresConn, frozen: string, dumpFile: string) 
     ...rest,
   ]
   return {
-    dump: client('pg_dump', conn.database, '--no-owner', '--no-privileges', `--file=${dumpFile}`),
+    // Owners and ACLs ride the dump as `FILE_COPY` keeps them: a role unable to restore them fails the freeze closed.
+    dump: client('pg_dump', conn.database, `--file=${dumpFile}`),
     restore: client(
       'psql',
       frozen,
@@ -112,9 +117,10 @@ export function createPostgresTemplateForker(backend: PostgresBackend): LabUnive
       await argv(steps.remove, signal)
       await statement(`ALTER DATABASE ${quoteIdent(frozen)} WITH ALLOW_CONNECTIONS false`, signal)
     } catch (err) {
+      // Cleanup outlives the caller's signal: a cancelled freeze still drops `S_0` and removes its dump file.
       const cleanup = await Promise.allSettled([
-        statement(postgresDropForkSql(frozen), signal),
-        argv(steps.remove, signal),
+        statement(postgresDropForkSql(frozen), TEARDOWN_SIGNAL),
+        argv(steps.remove, TEARDOWN_SIGNAL),
       ])
       const failed = cleanup.flatMap(r => (r.status === 'rejected' ? [r.reason] : []))
       if (failed.length > 0)

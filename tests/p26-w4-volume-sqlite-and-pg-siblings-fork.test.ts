@@ -222,6 +222,24 @@ test('forkVolumeMountArgs swaps exactly the live data-volume mount and throws wh
   )
 })
 
+test('forkVolumeMountArgs matches the live volume name component-exactly, never as a substring', () => {
+  // A sibling volume whose name extends the live one is a different volume: the swap keeps it verbatim.
+  const sibling = ['--mount', `type=volume,source=${VOLUME.volumeName}-cache,target=/cache`]
+  assert.deepEqual(
+    forkVolumeMountArgs(['--mount', LIVE_MOUNT, ...sibling], VOLUME, CLONE.volumeName),
+    ['--mount', CLONE_MOUNT, ...sibling],
+  )
+  // Any other argument naming the live volume itself (a second `-v` mount, a host path into it) still throws.
+  for (const residual of [
+    ['-v', `${VOLUME.volumeName}:/backup`],
+    ['--mount', `type=bind,source=/var/lib/docker/volumes/${VOLUME.volumeName}/_data,target=/x`],
+  ])
+    assert.throws(
+      () => forkVolumeMountArgs(['--mount', LIVE_MOUNT, ...residual], VOLUME, CLONE.volumeName),
+      /not mounted exactly once/,
+    )
+})
+
 // --- universe pool: atomic multi-DB tuples -------------------------------------------------------------------------
 
 function postgresEngine(failOn: (sql: string) => boolean = () => false) {

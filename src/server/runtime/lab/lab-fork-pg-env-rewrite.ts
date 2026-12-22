@@ -191,15 +191,38 @@ export function rewritePostgresEnvValue(
   return carriesComponent(value, db) ? { kind: 'refused' } : { kind: 'unchanged' }
 }
 
-/** Whether `env` names `conn` at all: any value the rewrite would touch (or refuse) reaches that live DB. */
+/**
+ * The database `initdb` creates on every Postgres server for clients and utilities to connect to (Postgres docs,
+ * "Creating a Database" / `initdb`): sibling discovery always lists it, whether or not the app uses it.
+ */
+const POSTGRES_MAINTENANCE_DATABASE = 'postgres'
+
+/**
+ * Whether `key=value` names its database by spec syntax: a postgres / JDBC URL, a libpq conninfo, or a spec database
+ * slot ({@link POSTGRES_ENV_SLOTS}); a bare value or a token of an unrecognized DSN does not.
+ */
+const namesDatabaseBySpec = (key: string, value: string): boolean =>
+  parsePostgresUrl(value) !== null ||
+  parseLibpqConninfo(value) !== null ||
+  POSTGRES_ENV_SLOTS.get(key) === 'database'
+
+/**
+ * Whether `env` names `conn` at all: any value the rewrite would touch (or refuse) reaches that live DB. The server's
+ * maintenance database is reached only through a spec-syntax database component ({@link namesDatabaseBySpec}): its
+ * name is also the engine / driver / dialect name and the conventional compose host, so a bare `postgres` value
+ * (`DB_DIALECT`, `DB_CLIENT`, `DB_HOST`, `postgres:5432`) never makes the always-present maintenance DB a fork member.
+ */
 export function envReachesPostgres(
   env: Readonly<Record<string, string>>,
   conn: Exclude<DbConnection, { readonly engine: 'sqlite' }>,
 ): boolean {
   // A synthetic target no env value can carry: only whether a value is touched matters, never the rewritten text.
   const target = `${conn.database}_kovo_fork_dry_run`
+  const specOnly = conn.database === POSTGRES_MAINTENANCE_DATABASE
   return Object.entries(env).some(
-    ([key, value]) => rewritePostgresEnvValue(key, value, conn, target).kind !== 'unchanged',
+    ([key, value]) =>
+      (!specOnly || namesDatabaseBySpec(key, value)) &&
+      rewritePostgresEnvValue(key, value, conn, target).kind !== 'unchanged',
   )
 }
 
