@@ -9,6 +9,10 @@
  *     conversation to a cold KV cache; recovery happens at session boundaries instead (a new session has no pin
  *     and routes by candidate order). The session leaves its pin only when the pin itself is shed (`OPEN` /
  *     probe-busy), or when the pin fails and the turn's next hop succeeds (`recordSuccess` re-pins).
+ *   - Fallback failback (opt-in `fallbackPin`, `PROVIDER_FALLBACK_PIN_BOUNDS`): a pin on a lower-priority fallback is
+ *     released at the next turn boundary (`orderCandidates`, never mid-turn) once the higher-priority lead is `CLOSED`
+ *     and undemoted AND either the fallback's rolling median served latency is `slowFallbackLatencyRatio` x the lead's
+ *     or the pin is `fallbackPinMaxMs` old, so one transient primary blip never KV-pins a long session to a slow fallback.
  *   - Per-provider sliding-window circuit breaker (`CLOSED` -> `OPEN` -> `HALF_OPEN` -> `CLOSED`):
  *     trips ONLY on `>= consecutiveFailureThreshold` consecutive provider errors (429 / quota / auth /
  *     5xx / stall / stream drop / other) inside `windowMs`, on a windowed error rate, or on an explicit
@@ -28,8 +32,8 @@
  *   - Per-kind cooldown policy (opt-in; defaults reproduce the legacy curve exactly): stall trips use
  *     `stallCooldownMs` scaled by a stall strike count that survives intermittent successes until
  *     `stallStrikeDecayMs` of quiet (`maxStallCooldownMs` cap); a stall trips only at `stallTripThreshold`
- *     independent stalls in the window, or on ONE stall that outlasted the profile's rolling served-latency
- *     p99 (`rollingLatencyP99Ms`); `rate_limited` / `server` streaks trip at their own thresholds
+ *     independent stalls in the window, or on ONE stall that reached `stallTimeoutMs` AND outlasted the profile's
+ *     rolling served-latency p99 (`rollingLatencyP99Ms`; a shorter transient blip only demotes); `rate_limited` / `server` streaks trip at their own thresholds
  *     (`rateLimitTripThreshold` / `serverErrorTripThreshold`), a 429 burst inside `rateLimitStrikeSpacingMs`
  *     is one strike, and rate-limit trips use `rateLimitCooldownMs`. `RUN_SHARED_COOLDOWN_POLICY` (registered
  *     in `core/budgets/run-safety-budgets-llm.ts`) is the run-wide profile shared by every parallel hunter /
@@ -40,6 +44,7 @@
 import { RUN_SHARED_COOLDOWN_POLICY } from '../core/budgets/run-safety-budgets-llm.ts'
 import {
   createFailbackDemotionState,
+  failbackDemotedUntilMs,
   noteFailbackFaultEpisode,
   noteFailbackSuccess,
   rankFailbackCandidates,
@@ -119,7 +124,26 @@ export interface ProviderCircuitBreakerOptions {
   serverErrorTripThreshold?: number
   /** Failback demotion bounds; `null` (default) keeps pure candidate order (per-call `providerPool` routers). */
   failback?: ProviderFailbackPolicy | null
+  /** Turn-boundary fallback pin release bounds; `null` (default) keeps every routable pin (no failback release). */
+  fallbackPin?: ProviderFallbackPinPolicy | null
 }
+
+/** Fallback sticky-pin release bounds (`PROVIDER_FALLBACK_PIN_BOUNDS`). */
+export interface ProviderFallbackPinPolicy {
+  readonly fallbackPinMaxMs: number
+  readonly slowFallbackLatencyRatio: number
+}
+
+/** A session's fallback pin released at a turn boundary in favor of the recovered higher-priority lead. */
+export type ProviderFailbackRelease = {
+  readonly sessionKey: string
+  readonly fromProfileId: string
+  readonly toProfileId: string
+  readonly pinAgeMs: number
+} & (
+  | { readonly reason: 'slow_fallback'; readonly pinnedMedianMs: number; readonly leadMedianMs: number }
+  | { readonly reason: 'pin_age'; readonly pinnedMedianMs: number | null; readonly leadMedianMs: number | null }
+)
 
 export interface ProviderCircuitOutcome {
   atMs: number
@@ -161,6 +185,8 @@ export interface ProviderCircuitOrderResult<T> {
   sessionKey: string | null
   /** Set when the leading candidate was demoted behind a non-demoted sibling (failback suppressed). */
   failbackDemoted: ProviderFailbackDemotedLead | null
+  /** Set when this turn boundary released the session's fallback pin (the lead routes first again). */
+  failbackReleased: ProviderFailbackRelease | null
 }
 
 interface ProviderCircuitConfig {
@@ -184,6 +210,13 @@ interface ProviderCircuitConfig {
   rateLimitStrikeSpacingMs: number
   serverErrorTripThreshold: number
   failback: ProviderFailbackPolicy | null
+  fallbackPin: ProviderFallbackPinPolicy | null
+}
+
+/** A session pin: the provider that last served it and when the session first pinned to that provider. */
+interface SessionPin {
+  readonly providerId: string
+  readonly pinnedAtMs: number
 }
 
 interface ProviderCircuitRecord {
@@ -250,6 +283,7 @@ function resolveConfig(options: ProviderCircuitBreakerOptions): ProviderCircuitC
     rateLimitStrikeSpacingMs: finiteAtLeast(options.rateLimitStrikeSpacingMs, 0, 0),
     serverErrorTripThreshold: Math.floor(finiteAtLeast(options.serverErrorTripThreshold, consecutiveFailureThreshold, 1)),
     failback: options.failback ?? null,
+    fallbackPin: options.fallbackPin ?? null,
   }
 }
 
@@ -265,6 +299,14 @@ function latencyP99(samples: readonly number[]): number | null {
   if (!samples.length) return null
   const sorted = [...samples].sort((a, b) => a - b)
   return sorted[Math.max(0, Math.ceil(sorted.length * 0.99) - 1)] ?? null
+}
+
+/** Median of latency samples (`null` when none were observed). */
+function latencyMedian(samples: readonly number[]): number | null {
+  if (!samples.length) return null
+  const sorted = [...samples].sort((a, b) => a - b)
+  const mid = sorted.length >> 1
+  return sorted.length % 2 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2
 }
 
 function emptyRecord(): ProviderCircuitRecord {
@@ -290,7 +332,7 @@ function emptyRecord(): ProviderCircuitRecord {
 export class ProviderCircuitBreakerRouter {
   static readonly DEFAULTS: Readonly<Required<Omit<ProviderCircuitBreakerOptions,
     | 'now' | 'stallCooldownMs' | 'maxStallCooldownMs' | 'stallStrikeDecayMs' | 'stallTripThreshold' | 'rateLimitTripThreshold'
-    | 'rateLimitCooldownMs' | 'rateLimitStrikeSpacingMs' | 'serverErrorTripThreshold' | 'failback'>>> = Object.freeze({
+    | 'rateLimitCooldownMs' | 'rateLimitStrikeSpacingMs' | 'serverErrorTripThreshold' | 'failback' | 'fallbackPin'>>> = Object.freeze({
     windowMs: 60_000,
     cooldownMs: 30_000,
     maxCooldownMs: 120_000,
@@ -314,7 +356,7 @@ export class ProviderCircuitBreakerRouter {
   private readonly now: () => number
   private readonly config: ProviderCircuitConfig
   private readonly providers = new Map<string, ProviderCircuitRecord>()
-  private readonly sessionAffinity = new Map<string, string>()
+  private readonly sessionAffinity = new Map<string, SessionPin>()
   private readonly totals: Omit<ProviderCircuitTotals, 'activeStickySessions'> = {
     trips: 0, stickyHits: 0, stickyFailovers: 0, avoidedRetries: 0, allOpenFallbacks: 0,
   }
@@ -341,7 +383,7 @@ export class ProviderCircuitBreakerRouter {
   /** Pinned provider for a session, if any. */
   getStickyProvider(session: SessionKeyInput): string | null {
     const key = this.resolveSessionKey(session)
-    return key ? this.sessionAffinity.get(key) ?? null : null
+    return key ? this.sessionAffinity.get(key)?.providerId ?? null : null
   }
 
   /**
@@ -351,7 +393,9 @@ export class ProviderCircuitBreakerRouter {
    */
   orderCandidates<T extends ProviderCircuitCandidate>(candidates: readonly T[], session?: SessionKeyInput): ProviderCircuitOrderResult<T> {
     const sessionKey = this.resolveSessionKey(session)
-    if (!candidates.length) return { ordered: [], allOpenFallback: false, probeProviderId: null, sessionKey, failbackDemoted: null }
+    if (!candidates.length) {
+      return { ordered: [], allOpenFallback: false, probeProviderId: null, sessionKey, failbackDemoted: null, failbackReleased: null }
+    }
     const now = this.now()
     const failbackOf = (id: string) => this.providers.get(id)?.failback
     const { ranked, failbackDemoted } = rankFailbackCandidates(this.config.failback, candidates, failbackOf, now)
@@ -369,19 +413,43 @@ export class ProviderCircuitBreakerRouter {
     if (!routable.length) return { ...this.allOpenFallback(shed, sessionKey), failbackDemoted }
     this.totals.avoidedRetries += openSkipped
     const pinned = sessionKey ? this.sessionAffinity.get(sessionKey) : undefined
-    if (pinned !== undefined) {
+    let failbackReleased: ProviderFailbackRelease | null = null
+    if (sessionKey !== null && pinned !== undefined) {
       // KV-warm stickiness: a routable pin leads even when a higher-priority candidate has recovered (no mid-session
       // failback). A shed pin falls through to candidate order; the turn's next successful hop re-pins the session.
-      const pinnedIdx = routable.findIndex(c => c.id === pinned)
+      // A slow or aged FALLBACK pin is released here, at the turn boundary, once the lead is healthy again.
+      const pinnedIdx = routable.findIndex(c => c.id === pinned.providerId)
       if (pinnedIdx < 0) this.totals.stickyFailovers++
-      else {
+      else if (pinnedIdx > 0 && (failbackReleased = this.releaseFallbackPin(sessionKey, pinned, routable[0].id, now)) !== null) {
+        this.sessionAffinity.delete(sessionKey)
+      } else {
         this.totals.stickyHits++
         if (pinnedIdx > 0) routable.unshift(...routable.splice(pinnedIdx, 1))
       }
     }
     const first = routable[0]
     const probeProviderId = this.availability(first.id, now) === 'probe' ? this.claimProbe(first.id, now) : null
-    return { ordered: routable, allOpenFallback: false, probeProviderId, sessionKey, failbackDemoted }
+    return { ordered: routable, allOpenFallback: false, probeProviderId, sessionKey, failbackDemoted, failbackReleased }
+  }
+
+  /**
+   * Turn-boundary fallback failback: the pin sits behind a higher-priority `lead` that is `CLOSED` (not `OPEN`, not a
+   * `HALF_OPEN` probe) and undemoted; release it when the pinned fallback is slow relative to the lead (rolling median)
+   * or the pin outlived `fallbackPinMaxMs`. `null` keeps the pin (policy off, lead unhealthy, fallback healthy and young).
+   */
+  private releaseFallbackPin(sessionKey: string, pinned: SessionPin, leadId: string, now: number): ProviderFailbackRelease | null {
+    const policy = this.config.fallbackPin
+    if (policy === null) return null
+    const lead = this.providers.get(leadId)
+    if (this.availability(leadId, now) !== 'routable' || now < failbackDemotedUntilMs(lead?.failback)) return null
+    const pinnedMedianMs = latencyMedian(this.providers.get(pinned.providerId)?.latencySamples ?? [])
+    const leadMedianMs = latencyMedian(lead?.latencySamples ?? [])
+    const base = { sessionKey, fromProfileId: pinned.providerId, toProfileId: leadId, pinAgeMs: now - pinned.pinnedAtMs }
+    if (pinnedMedianMs !== null && leadMedianMs !== null && pinnedMedianMs >= policy.slowFallbackLatencyRatio * leadMedianMs) {
+      return { ...base, reason: 'slow_fallback', pinnedMedianMs, leadMedianMs }
+    }
+    if (base.pinAgeMs >= policy.fallbackPinMaxMs) return { ...base, reason: 'pin_age', pinnedMedianMs, leadMedianMs }
+    return null
   }
 
   /**
@@ -404,7 +472,7 @@ export class ProviderCircuitBreakerRouter {
       if (rec.latencySamples.length > this.config.maxWindowSamples) rec.latencySamples.shift()
     }
     if (rec.state !== 'CLOSED' && typeof opts.startedAtMs === 'number' && rec.lastTripAtMs !== null && opts.startedAtMs < rec.lastTripAtMs) {
-      this.pin(session, providerId)
+      this.pin(session, providerId, now)
       return events
     }
     if (rec.state !== 'CLOSED') {
@@ -418,7 +486,7 @@ export class ProviderCircuitBreakerRouter {
     rec.kindStreak = null
     if (this.config.stallStrikeDecayMs === 0) rec.stallStrikes = 0
     this.pushOutcome(rec, { atMs: now, ok: true, retryableError: false }, now)
-    this.pin(session, providerId)
+    this.pin(session, providerId, now)
     return events
   }
 
@@ -473,6 +541,7 @@ export class ProviderCircuitBreakerRouter {
     const streak = prior ? prior.count + 1 : 1
     rec.kindStreak = { kind: streakKind, count: streak, lastAtMs: now }
     if (rec.state === 'OPEN') return events
+    // The one-stall p99 bypass needs a stall that reached `stallTimeoutMs`: a shorter transient blip only demotes.
     const stallTrips = severity === 'stall'
       && (streak >= this.config.stallTripThreshold || this.outlastsRollingP99(rec, failure.stallDurationMs))
     if (rec.state === 'HALF_OPEN' || stallTrips || this.shouldTrip(rec) || this.kindStreakTrips(failure.kind, streak)) {
@@ -484,6 +553,7 @@ export class ProviderCircuitBreakerRouter {
   /** A stall that waited longer than the provider's rolling served-latency p99 is anomalous on its own (one strike). */
   private outlastsRollingP99(rec: ProviderCircuitRecord, stallDurationMs: number | null | undefined): boolean {
     if (typeof stallDurationMs !== 'number' || !Number.isFinite(stallDurationMs)) return false
+    if (stallDurationMs < this.config.stallTimeoutMs) return false
     const p99 = latencyP99(rec.latencySamples)
     return p99 !== null && stallDurationMs > p99
   }
@@ -518,7 +588,7 @@ export class ProviderCircuitBreakerRouter {
       .map((candidate, idx) => ({ candidate, idx, until: cooldownOf(candidate.id) }))
       .sort((a, b) => (a.until - b.until) || (a.idx - b.idx))
       .map(entry => entry.candidate)
-    return { ordered, allOpenFallback: true, probeProviderId: null, sessionKey, failbackDemoted: null }
+    return { ordered, allOpenFallback: true, probeProviderId: null, sessionKey, failbackDemoted: null, failbackReleased: null }
   }
 
   private availability(providerId: string, now: number): CandidateAvailability {
@@ -626,15 +696,18 @@ export class ProviderCircuitBreakerRouter {
     return rec
   }
 
-  private pin(session: SessionKeyInput, providerId: string): void {
+  /** Pin (LRU-refresh) a session; the pin age restarts only when the session moves to a different provider. */
+  private pin(session: SessionKeyInput, providerId: string, now: number): void {
     const key = this.resolveSessionKey(session)
     if (!key) return
+    const prior = this.sessionAffinity.get(key)
+    const pinnedAtMs = prior?.providerId === providerId ? prior.pinnedAtMs : now
     this.sessionAffinity.delete(key)
     while (this.sessionAffinity.size >= this.config.maxStickySessions) {
       const oldest = this.sessionAffinity.keys().next()
       if (oldest.done) break
       this.sessionAffinity.delete(oldest.value)
     }
-    this.sessionAffinity.set(key, providerId)
+    this.sessionAffinity.set(key, { providerId, pinnedAtMs })
   }
 }

@@ -47,7 +47,9 @@ import {
 } from './live-turn-sibling-preempt.ts'
 import { awaitCoolingSibling } from './live-turn-cooldown-wait.ts'
 import { earliestPoolRecovery, exhaustedTurnError, TurnExhaustion } from './live-turn-exhaustion.ts'
-import { emitFailbackEvents, type FailbackTelemetrySink, noteFailbackDemotedLead } from './live-turn-failback-telemetry.ts'
+import {
+  emitFailbackEvents, type FailbackTelemetrySink, noteFailbackDemotedLead, noteFailbackPinReleased,
+} from './live-turn-failback-telemetry.ts'
 import { PROVIDER_FAILOVER_WINDOW_BOUNDS, resolveActiveStreamTotalTimeoutMs } from '../core/budgets/run-safety-budgets-llm.ts'
 import { defaultRuntimeEnv } from '../core/fx/runtime-env.ts'
 import { createLlmSpendLedger, LLM_SPEND_PERSIST_FAILED_COUNTER, type LlmSpendLedger } from './llm-spend-ledger.ts'
@@ -546,10 +548,13 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
     // Prefill-aware first-event window: only the tail appended since this conversation's last served prompt ON THE
     // SAME profile is uncached (resolved per candidate below; a cold failover backup prefills everything).
     const promptTokens = estimateRequestTokens(sendReq.messages)
-    const { ordered, allOpenFallback, failbackDemoted } = circuitRouter.orderCandidates(
+    // Turn boundary: the only place a slow / aged fallback pin is released (`v9.option7.provider_failback_released`);
+    // mid-turn re-routes below pass no session, so the KV prefix never moves inside a turn.
+    const { ordered, allOpenFallback, failbackDemoted, failbackReleased } = circuitRouter.orderCandidates(
       hardFailed.route(activePool), oneShotPlanner ? undefined : { sessionId: sessionKey },
     )
     noteFailbackDemotedLead(failback, req, failbackDemoted)
+    noteFailbackPinReleased(failback, req, failbackReleased)
     if (allOpenFallback && ordered.length > 1) noteAllCooling(req, ordered.map(c => c.id))
     // A lone-profile pool re-sends every transient failure to it, bounded only by the run horizon, aborts and backoff;
     // a multi-profile pool walks its routed hops, then waits (horizon-bounded) for any untried cooling sibling before

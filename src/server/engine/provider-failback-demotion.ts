@@ -161,6 +161,12 @@ export function noteFailbackSuccess(
   return events
 }
 
+/** When a profile's current failback demotion expires (`-Infinity` when it was never demoted). */
+export function failbackDemotedUntilMs(state: FailbackDemotionState | undefined): number {
+  const d = state?.demotion
+  return d ? d.lastFaultAtMs + d.cooldownMs : Number.NEGATIVE_INFINITY
+}
+
 /**
  * Stable failback partition: non-demoted candidates first, demoted ones after them (never dropped), the earliest-
  * expiring demotion leading the tail (and the whole list when every candidate is demoted: fail-available).
@@ -175,8 +181,7 @@ export function rankFailbackCandidates<T extends { readonly id: string }>(
   const lead: T[] = []
   const demoted: { readonly c: T; readonly until: number }[] = []
   for (const c of candidates) {
-    const d = stateOf(c.id)?.demotion
-    const until = d ? d.lastFaultAtMs + d.cooldownMs : Number.NEGATIVE_INFINITY
+    const until = failbackDemotedUntilMs(stateOf(c.id))
     if (now < until) demoted.push({ c, until })
     else lead.push(c)
   }
