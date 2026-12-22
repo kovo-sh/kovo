@@ -134,7 +134,15 @@ describe('mutate-fp-guards (real process)', { concurrency: true }, () => {
   })
 
   it('exits 0 when every selected mutant is killed (--limit, explicit --test)', async t => {
-    const r = await run(t, '--target', 'src/guard.ts', '--test', 'tests/guard.test.ts', '--limit', '1')
+    const r = await run(
+      t,
+      '--target',
+      'src/guard.ts',
+      '--test',
+      'tests/guard.test.ts',
+      '--limit',
+      '1',
+    )
     assert.equal(r.status, 0, r.stdout + r.stderr)
     assert.match(r.stdout, /KILLED\s+src\/guard\.ts:2:16:equality-invert/)
     assert.match(r.stdout, /--limit 1: running 1 of 4 generated mutants/)
