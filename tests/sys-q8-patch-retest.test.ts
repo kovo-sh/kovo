@@ -30,11 +30,8 @@ import { fileURLToPath } from 'node:url'
 import { desc, eq } from 'drizzle-orm'
 import type { Finding } from '../src/domain.ts'
 import type { DeclarativeReplaySpec } from '../src/replay-spec.ts'
-import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import type { CompositeProofReceipt } from '../src/server/composite-receipt.ts'
-import { applyUnifiedDiffToDirectory } from '../src/server/lab-runner.ts'
-import type { LabRunner } from '../src/server/lab-runner.ts'
 import {
   generateAndReviewPatch,
   retestCompositeChainPatch,
@@ -48,6 +45,7 @@ import {
 import { findings as findingsTable, replaySpecs, retestRuns } from '../src/server/storage/schema.ts'
 import { Store } from '../src/server/store.ts'
 import type { WorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
+import { startScriptedPatchLab } from './helpers/scripted-patch-lab.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { verifyProofReceiptBundle } from './helpers/receipt-bundle-verify.ts'
 
@@ -130,28 +128,15 @@ function stubBackend(): WorkerBackend {
   }
 }
 
-function makeRepoAndLab(t: { after: (fn: () => void) => void }, origin: string) {
+/** Source repo for the patch author + a real scripted lab serving the same vulnerable tree on a loopback origin. */
+async function makeRepoAndLab(t: { after: (fn: () => void | Promise<void>) => void }) {
   const reposDir = makeTempDir('repos', t)
   const repoDir = join(reposDir, 'svc')
-  const liveDir = makeTempDir('live', t)
   mkdirSync(join(repoDir, 'src'), { recursive: true })
-  mkdirSync(join(liveDir, 'src'), { recursive: true })
   const vulnCode = 'export function downloadExport(ownerTenant: string, callerTenant: string) {\n  return { ok: true, ownerTenant }\n}\n'
   writeFileSync(join(repoDir, 'src/export.ts'), vulnCode)
-  writeFileSync(join(liveDir, 'src/export.ts'), vulnCode)
-
-  const labRunner = {
-    rebuildWithPatch: async (_runId: string, diff: string) => {
-      applyUnifiedDiffToDirectory(liveDir, diff)
-      return {
-        targetId: 't-q8', origin, containerName: 'c-q8', containerNames: ['c-q8'], containerIp: '127.0.0.1',
-        internalPort: 4480, healthPath: '/health', networkName: 'net', imageName: 'img',
-        sanitizedRepoDir: liveDir, startedAt: Date.now(),
-      }
-    },
-  } as unknown as LabRunner
-
-  return { reposDir, liveDir, vulnCode, labRunner }
+  const lab = await startScriptedPatchLab(t, { files: { 'src/export.ts': vulnCode } })
+  return { reposDir, liveDir: lab.liveDir, vulnCode, lab, origin: lab.origin }
 }
 
 function makePlaceholderReplaySpec(origin: string, writeOnly = false): DeclarativeReplaySpec {
@@ -372,40 +357,35 @@ function seedThreeHopCompositeFinding(params: {
 // ============================================================================
 
 test('Q8-1: Production Gate-6 composite retest reproduces on unpatched lab, confirms genuine fix at hop-3, keeps Gate-6 proposal-scoped, and exports authoritative Verify Fix cleanly', async (t) => {
-  const origin = 'http://127.0.0.1:4480'
+  const { reposDir, liveDir, vulnCode, lab, origin } = await makeRepoAndLab(t)
   const { storage, run, worker } = makeStoreWithRun(t, origin)
-  const { reposDir, liveDir, vulnCode, labRunner } = makeRepoAndLab(t, origin)
+  const labRunner = lab.attach(run.id)
   const { finding, specRow, spec, compositeReceipt } = seedThreeHopCompositeFinding({ storage, run, worker, origin })
 
   // Stateful lab target reflecting liveDir:
   // - Before patch (unpatched control): pre-chain control returns 403, then hop-1 -> hop-2 -> hop-3 reproduces org-a leak (200)!
   // - After candidate patch is applied to liveDir: hop-1 (200), hop-2 (200), hop-3 -> 403 Forbidden!
   let mintCalled = false
-  const origRebuild = labRunner.rebuildWithPatch.bind(labRunner)
-  labRunner.rebuildWithPatch = async (runIdArg, diffArg, sigArg) => {
+  lab.onContainerStart(() => {
     mintCalled = false
-    return origRebuild(runIdArg, diffArg, sigArg)
-  }
+  })
   const isPatched = () => readFileSync(join(liveDir, 'src/export.ts'), 'utf8').includes('ownerTenant !== callerTenant')
-  const broker = new RequestBroker({
-    rejectUnauthorized: false,
-    transport: async (url) => {
-      const path = new URL(url).pathname
-      if (path === '/api/v1/org/directory') {
-        return { status: 200, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ tenant: 'org-b', directoryToken: 'dir-tok-fresh' }) }
+  const broker = lab.broker(async (url) => {
+    const path = new URL(url).pathname
+    if (path === '/api/v1/org/directory') {
+      return { status: 200, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ tenant: 'org-b', directoryToken: 'dir-tok-fresh' }) }
+    }
+    if (path === '/api/v1/exports/mint') {
+      mintCalled = true
+      return { status: 200, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ exportToken: 'exp-tok-fresh' }) }
+    }
+    if (path === '/api/v1/exports/exp-900/download') {
+      if (isPatched() || !mintCalled) {
+        return { status: 403, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ error: 'forbidden_tenant_mismatch' }) }
       }
-      if (path === '/api/v1/exports/mint') {
-        mintCalled = true
-        return { status: 200, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ exportToken: 'exp-tok-fresh' }) }
-      }
-      if (path === '/api/v1/exports/exp-900/download') {
-        if (isPatched() || !mintCalled) {
-          return { status: 403, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ error: 'forbidden_tenant_mismatch' }) }
-        }
-        return { status: 200, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ tenantId: 'org-a', invoiceId: 'inv-100', amount: 9500 }) }
-      }
-      return { status: 404, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ error: 'not_found' }) }
-    },
+      return { status: 200, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ tenantId: 'org-a', invoiceId: 'inv-100', amount: 9500 }) }
+    }
+    return { status: 404, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ error: 'not_found' }) }
   })
 
   const res = await generateAndReviewPatch({
@@ -528,44 +508,39 @@ test('Q8-1: Production Gate-6 composite retest reproduces on unpatched lab, conf
 // ============================================================================
 
 test('Q8-2: Write-only composite chain detects 200-sanitized intermediate hop fix but withholds Gate-6 without a read-only baseline caller (R4-H-9)', async (t) => {
-  const origin = 'http://127.0.0.1:4481'
+  const { reposDir, liveDir, lab, origin } = await makeRepoAndLab(t)
   const { storage, run, worker } = makeStoreWithRun(t, origin)
-  const { reposDir, liveDir, labRunner } = makeRepoAndLab(t, origin)
+  const labRunner = lab.attach(run.id)
   const { finding, specRow, spec } = seedThreeHopCompositeFinding({ storage, run, worker, origin, writeOnly: true })
 
   // Stateful target: unpatched reproduces 3-hop chain; patched returns HTTP 200 on hop-1 (benign)
   // and HTTP 200 with redacted/null exportToken on hop-2!
   const isPatched = () => readFileSync(join(liveDir, 'src/export.ts'), 'utf8').includes('ownerTenant !== callerTenant')
   let mintCalled = false
-  const origRebuild2 = labRunner.rebuildWithPatch.bind(labRunner)
-  labRunner.rebuildWithPatch = async (runIdArg, diffArg, sigArg) => {
+  lab.onContainerStart(() => {
     mintCalled = false
-    return origRebuild2(runIdArg, diffArg, sigArg)
-  }
+  })
   const postPatchPaths: string[] = []
-  const broker = new RequestBroker({
-    rejectUnauthorized: false,
-    transport: async (url) => {
-      const path = new URL(url).pathname
-      if (isPatched()) postPatchPaths.push(path)
-      if (path === '/api/v1/org/directory') {
-        return { status: 200, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ tenant: 'org-b', directoryToken: 'dir-tok-2' }) }
+  const broker = lab.broker(async (url) => {
+    const path = new URL(url).pathname
+    if (isPatched()) postPatchPaths.push(path)
+    if (path === '/api/v1/org/directory') {
+      return { status: 200, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ tenant: 'org-b', directoryToken: 'dir-tok-2' }) }
+    }
+    if (path === '/api/v1/exports/mint') {
+      if (isPatched()) {
+        return { status: 200, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ status: 'ok', exportToken: '[redacted]' }) }
       }
-      if (path === '/api/v1/exports/mint') {
-        if (isPatched()) {
-          return { status: 200, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ status: 'ok', exportToken: '[redacted]' }) }
-        }
-        mintCalled = true
-        return { status: 200, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ exportToken: 'exp-tok-live' }) }
+      mintCalled = true
+      return { status: 200, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ exportToken: 'exp-tok-live' }) }
+    }
+    if (path === '/api/v1/exports/exp-900/download') {
+      if (!mintCalled) {
+        return { status: 403, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ error: 'forbidden_before_mint' }) }
       }
-      if (path === '/api/v1/exports/exp-900/download') {
-        if (!mintCalled) {
-          return { status: 403, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ error: 'forbidden_before_mint' }) }
-        }
-        return { status: 200, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ tenantId: 'org-a', invoiceId: 'inv-100' }) }
-      }
-      return { status: 404, headers: { 'content-type': 'application/json' }, body: '{}' }
-    },
+      return { status: 200, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ tenantId: 'org-a', invoiceId: 'inv-100' }) }
+    }
+    return { status: 404, headers: { 'content-type': 'application/json' }, body: '{}' }
   })
 
   const res = await generateAndReviewPatch({
@@ -612,21 +587,18 @@ test('Q8-2: Write-only composite chain detects 200-sanitized intermediate hop fi
 // ============================================================================
 
 test('Q8-3: Production Gate-6 composite retest fails closed on precondition_changed (HTTP 404/410 drift -> withheld & inconclusive, NEVER fixed, and never pollutes finding records)', async (t) => {
-  const origin = 'http://127.0.0.1:4482'
+  const { reposDir, liveDir, lab, origin } = await makeRepoAndLab(t)
   const { storage, run, worker } = makeStoreWithRun(t, origin)
-  const { reposDir, liveDir, labRunner } = makeRepoAndLab(t, origin)
+  const labRunner = lab.attach(run.id)
   const { finding, specRow, spec } = seedThreeHopCompositeFinding({ storage, run, worker, origin })
 
   // Simulated environment drift: upstream setup hop-1 endpoint moved (HTTP 404 Cannot GET /api/v1/org/directory).
-  const broker = new RequestBroker({
-    rejectUnauthorized: false,
-    transport: async (url) => {
-      const path = new URL(url).pathname
-      if (path === '/api/v1/org/directory') {
-        return { status: 404, headers: { 'content-type': 'text/plain' }, body: 'Cannot GET /api/v1/org/directory' }
-      }
-      return { status: 403, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ error: 'forbidden' }) }
-    },
+  const broker = lab.broker(async (url) => {
+    const path = new URL(url).pathname
+    if (path === '/api/v1/org/directory') {
+      return { status: 404, headers: { 'content-type': 'text/plain' }, body: 'Cannot GET /api/v1/org/directory' }
+    }
+    return { status: 403, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ error: 'forbidden' }) }
   })
 
   const res = await generateAndReviewPatch({
@@ -676,39 +648,34 @@ test('Q8-3: Production Gate-6 composite retest fails closed on precondition_chan
 // ============================================================================
 
 test('Q8-4: Production Gate-6 composite retest detects still-reproducing chain (still_vulnerable -> rejected & reproduced, proposal-scoped)', async (t) => {
-  const origin = 'http://127.0.0.1:4483'
+  const { reposDir, liveDir, lab, origin } = await makeRepoAndLab(t)
   const { storage, run, worker } = makeStoreWithRun(t, origin)
-  const { reposDir, liveDir, labRunner } = makeRepoAndLab(t, origin)
+  const labRunner = lab.attach(run.id)
   const { finding, specRow, spec } = seedThreeHopCompositeFinding({ storage, run, worker, origin })
 
   // Unpatched target: pre-chain direct download is 403 (denied before minting), then hop-1 -> hop-2 -> hop-3
   // still discloses foreign tenant org-a data (200 OK)!
   let mintCalled = false
-  const origRebuild4 = labRunner.rebuildWithPatch.bind(labRunner)
-  labRunner.rebuildWithPatch = async (runIdArg, diffArg, sigArg) => {
+  lab.onContainerStart(() => {
     mintCalled = false
-    return origRebuild4(runIdArg, diffArg, sigArg)
-  }
-  const broker = new RequestBroker({
-    rejectUnauthorized: false,
-    transport: async (url) => {
-      const path = new URL(url).pathname
-      if (path === '/api/v1/org/directory') {
-        mintCalled = false
-        return { status: 200, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ tenant: 'org-b', directoryToken: 'dir-tok-live' }) }
+  })
+  const broker = lab.broker(async (url) => {
+    const path = new URL(url).pathname
+    if (path === '/api/v1/org/directory') {
+      mintCalled = false
+      return { status: 200, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ tenant: 'org-b', directoryToken: 'dir-tok-live' }) }
+    }
+    if (path === '/api/v1/exports/mint') {
+      mintCalled = true
+      return { status: 200, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ exportToken: 'exp-tok-live' }) }
+    }
+    if (path === '/api/v1/exports/exp-900/download') {
+      if (!mintCalled) {
+        return { status: 403, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ error: 'forbidden_before_mint' }) }
       }
-      if (path === '/api/v1/exports/mint') {
-        mintCalled = true
-        return { status: 200, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ exportToken: 'exp-tok-live' }) }
-      }
-      if (path === '/api/v1/exports/exp-900/download') {
-        if (!mintCalled) {
-          return { status: 403, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ error: 'forbidden_before_mint' }) }
-        }
-        return { status: 200, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ tenantId: 'org-a', invoiceId: 'inv-100', amount: 9500 }) }
-      }
-      return { status: 404, headers: { 'content-type': 'application/json' }, body: '{}' }
-    },
+      return { status: 200, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ tenantId: 'org-a', invoiceId: 'inv-100', amount: 9500 }) }
+    }
+    return { status: 404, headers: { 'content-type': 'application/json' }, body: '{}' }
   })
 
   const res = await generateAndReviewPatch({
@@ -753,15 +720,12 @@ test('Q8-4: Production Gate-6 composite retest detects still-reproducing chain (
 // ============================================================================
 
 test('Q8-5: Composite retest fails closed on untrusted envelopeTrust (H-5) and missing persona auth setup', async (t) => {
-  const origin = 'http://127.0.0.1:4484'
+  const { reposDir, liveDir, lab, origin } = await makeRepoAndLab(t)
   const { storage, run, worker } = makeStoreWithRun(t, origin)
-  const { reposDir, liveDir, labRunner } = makeRepoAndLab(t, origin)
+  const labRunner = lab.attach(run.id)
   const { finding, spec, compositeReceipt } = seedThreeHopCompositeFinding({ storage, run, worker, origin })
 
-  const broker = new RequestBroker({
-    rejectUnauthorized: false,
-    transport: async () => ({ status: 403, headers: { 'content-type': 'application/json' }, body: '{"error":"forbidden"}' }),
-  })
+  const broker = lab.broker(async () => ({ status: 403, headers: { 'content-type': 'application/json' }, body: '{"error":"forbidden"}' }))
 
   // H-5: untrusted envelopeTrust must withhold even if compositeReceipt is supplied!
   const untrustedRes = await generateAndReviewPatch({
