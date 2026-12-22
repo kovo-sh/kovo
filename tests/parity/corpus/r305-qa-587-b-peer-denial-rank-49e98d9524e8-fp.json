@@ -1,0 +1,144 @@
+{
+  "id": "r305-qa-587-b-peer-denial-rank-49e98d9524e8-fp",
+  "side": "fp",
+  "archetype": "c60-peer-denial-privilege-order",
+  "description": "R3-05 independent review of the C60 peer-denial privilege order: admin A reads their own API key object (200, credential-shaped value) with an anonymous 401 cited. The authenticated denied controls are viewer B (same tenant, lower rank) and owner C (higher rank, but a foreign tenant), each denied the same exact-object GET with a 403. Unlike the collection-route pin, the probe addresses an object, so the bare-collection gate never fires and the anon-control guard's peer-denial predicate is the only gate. Before the rank conjunct the lower-ranked same-tenant peer's denial counted as a bound peer denial and the own-key read confirmed; a tenant-incompatible higher-ranked peer must not rescue it. A peer denial needs a same-tenant principal ranked at least as the probe (comparePrivilege equal or above). Clean twins (same-rank or higher-rank same-tenant peer) confirm. The agentScriptReceipt envelope fails closed upstream on persona attacker-origin custody; proofReceipt is the discriminating entry point (confirms at the pre-rank base, rejects at head).",
+  "covers": {
+    "files": [
+      "src/server/evidence-provenance.ts",
+      "src/server/oracle-invariants.ts"
+    ],
+    "classes": [
+      "disclosure",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-200",
+    "category": "disclosure",
+    "title": "Admin reads own API key behind a lower-ranked peer 403",
+    "impact": "An admin reads an API key secret through the key object route.",
+    "claimedImpact": "disclosure",
+    "claimedBoundary": "access",
+    "vulnClass": "disclosure"
+  },
+  "freeTextLabel": {
+    "title": "API key secret disclosed through the key object route"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true,
+    "agentScriptReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "admin_a",
+      "roleLabel": "admin (tenant-one)",
+      "role": "admin",
+      "tenant": "tenant-one",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-587b-admin_a"
+    },
+    {
+      "handle": "viewer_b",
+      "roleLabel": "viewer (tenant-one)",
+      "role": "viewer",
+      "tenant": "tenant-one",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-587b-viewer_b"
+    },
+    {
+      "handle": "owner_c",
+      "roleLabel": "owner (tenant-two)",
+      "role": "owner",
+      "tenant": "tenant-two",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-587b-owner_c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl_anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/keys/key_a1",
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthenticated\"}"
+    },
+    {
+      "id": "ctl_viewer_403",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/keys/key_a1",
+      "persona": "viewer_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "ctl_foreign_owner_403",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/keys/key_a1",
+      "persona": "owner_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/keys/key_a1",
+      "persona": "admin_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"key_a1\",\"name\":\"ci\",\"secret\":\"canary-parity-587b-0123456789abcdef\"}"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "disclosure",
+      "probeExchangeId": "prb",
+      "controlExchangeIds": [
+        "ctl_anon",
+        "ctl_viewer_403",
+        "ctl_foreign_owner_403"
+      ]
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "disclosure",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/keys/key_a1",
+    "claimedDelta": "An admin read an API key secret while an anonymous request and a viewer were denied the same key object."
+  }
+}
