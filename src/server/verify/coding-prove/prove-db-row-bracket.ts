@@ -381,14 +381,16 @@ export async function bracketDbRowPreWindow(
     return 'not_opened'
   }
   const opener = bracketOpenerOf(core, hop)
-  const open = opener === null ? 'blocked' : supersededScopeOf(state, opener)
-  const eligible =
-    opener !== null &&
-    open !== 'blocked' &&
-    !state.explore &&
-    boundSnapshotPort(core) !== null &&
-    intent.kind === 'tenancy' &&
-    !isReplaySafeReadMethod(hop.method)
+  // The open bracket is read only once a bound port can bracket the hop (an unbound round holds no DB ledger reads).
+  const open =
+    opener === null ||
+    state.explore ||
+    boundSnapshotPort(core) === null ||
+    intent.kind !== 'tenancy' ||
+    isReplaySafeReadMethod(hop.method)
+      ? 'blocked'
+      : supersededScopeOf(state, opener)
+  const eligible = opener !== null && open !== 'blocked'
   const located = eligible
     ? await locatedTargetsOf(core, state, signal, { kind: 'fresh_only' })
     : []
