@@ -32,15 +32,23 @@ import {
 } from './pool-registry.mts'
 import { NPM_INSTALL_LOCK_STALE_MIN } from './pool-sync-deps.mts'
 
-/** kovo-cap: physical: poll period while a peer holds the registry lock (held across a few fs calls only). */
-const POOL_REGISTRY_LOCK_POLL_MS = 5
-const POOL_REGISTRY_LOCK = Object.freeze({
-  staleMs: NPM_INSTALL_LOCK_STALE_MIN * 60_000,
-  timeoutMs: Number.POSITIVE_INFINITY,
-  retryMs: POOL_REGISTRY_LOCK_POLL_MS,
-  label: 'pool-registry',
-  busyCode: 'EPOOLREGISTRYBUSY',
-})
+/** kovo-cap: physical: poll period while a peer holds a state-file lock (held across a few fs calls only). */
+const STATE_FILE_LOCK_POLL_MS = 5
+
+/**
+ * The shared locked state-file write (`<path>.lock`, file-lock.mts): no wait deadline, a dead holder reclaimed at once,
+ * a live holder older than the install lock's steal age stolen. Every pool/gate state file rewritten in place by more
+ * than one process (compute-pool.json, gate-worker-health.jsonl's compaction) writes under it.
+ */
+export function withStateFileLockSync<T>(path: string, label: string, fn: () => T): T {
+  return withFileLockSync(path, fn, {
+    staleMs: NPM_INSTALL_LOCK_STALE_MIN * 60_000,
+    timeoutMs: Number.POSITIVE_INFINITY,
+    retryMs: STATE_FILE_LOCK_POLL_MS,
+    label,
+    busyCode: 'ESTATEFILEBUSY',
+  })
+}
 
 /** A caller's change to the registry text read under the lock (`null` = no file yet). */
 export type PoolRegistryEdit<T> =
@@ -62,8 +70,9 @@ export function updatePoolRegistry<T>(
   path: string,
   edit: (text: string | null) => PoolRegistryEdit<T>,
 ): T {
-  return withFileLockSync(
+  return withStateFileLockSync(
     path,
+    'pool-registry',
     () => {
       const text = readPoolRegistryText(path)
       const change = edit(text)
@@ -93,7 +102,6 @@ export function updatePoolRegistry<T>(
       }
       return change.result
     },
-    POOL_REGISTRY_LOCK,
   )
 }
 

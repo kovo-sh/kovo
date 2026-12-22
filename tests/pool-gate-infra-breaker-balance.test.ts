@@ -6,15 +6,21 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { Worker } from 'node:worker_threads'
 import {
+  GATE_HEALTH_LEDGER_READ_BYTES,
+  appendHealthRows,
   computeBreaker,
+  gateWorkerHealthPath,
   readHealthRows,
   recordGateHostOutcome,
 } from '../scripts/lib/gate-worker-health.mts'
 
+/** How long the mid-compaction append waits for the unlocked peer to land (it never lands while the lock holds). */
+const PEER_WINDOW_MS = 500
 const NOW = Date.parse('2026-12-01T12:00:00Z')
 const PASS = { ok: true, fallbackLocal: false, reason: 'pass' }
 const BLIP = { ok: false, fallbackLocal: true, reason: 'ssh_unreachable' }
@@ -69,4 +75,50 @@ test('a failing verdict and a non-host no-verdict write no row', t => {
   assert.equal(record(FAILED, 2), false)
   assert.equal(record(SPAWN, 1), false)
   assert.equal(breaker(), undefined)
+})
+
+test('two concurrent appends past the read ceiling both survive the compaction (shared state-file lock)', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'gate-health-concurrent-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  // Seed a ledger past the read ceiling: every append compacts it (readTail, tmp, rename).
+  const filler = `${JSON.stringify({ kind: 'gate_pass', at: '2026-12-01T00:00:00Z', node: 'kovo-filler' })}\n`
+  writeFileSync(
+    gateWorkerHealthPath(dir),
+    filler.repeat(Math.ceil(GATE_HEALTH_LEDGER_READ_BYTES / filler.length) + 16),
+  )
+  const row = (node: string) => ({ kind: 'gate_pass' as const, at: '2026-12-01T11:00:00Z', node })
+  // Peer appender on its own thread: it appends `kovo-peer` as soon as the main append is mid-compaction.
+  const cell = new Int32Array(new SharedArrayBuffer(4))
+  const peer = new Worker(
+    `const { workerData: w } = require('node:worker_threads')
+     import(w.mod).then(m => {
+       Atomics.wait(w.cell, 0, 0)
+       m.appendHealthRows(w.dir, [w.row], () => {})
+       Atomics.store(w.cell, 0, 2)
+       Atomics.notify(w.cell, 0)
+     })`,
+    {
+      eval: true,
+      workerData: {
+        mod: new URL('../scripts/lib/gate-worker-health.mts', import.meta.url).href,
+        cell,
+        dir,
+        row: row('kovo-peer'),
+      },
+    },
+  )
+  const exited = new Promise<number>(res => peer.once('exit', res))
+  // The main append's tail read reports truncation between reading the tail and renaming the compacted copy: release
+  // the peer there and give it a window to finish. Unlocked, the peer lands in the file the rename then replaces;
+  // locked, it waits for this append to release and appends after it.
+  appendHealthRows(dir, [row('kovo-main')], () => {
+    if (Atomics.load(cell, 0) !== 0) return
+    Atomics.store(cell, 0, 1)
+    Atomics.notify(cell, 0)
+    Atomics.wait(cell, 0, 1, PEER_WINDOW_MS)
+  })
+  assert.equal(await exited, 0)
+  const nodes = readHealthRows(dir, () => {}).map(r => r.node)
+  assert.ok(nodes.includes('kovo-main'), 'the main append was lost')
+  assert.ok(nodes.includes('kovo-peer'), 'the concurrent peer append was lost to the compaction rename')
 })

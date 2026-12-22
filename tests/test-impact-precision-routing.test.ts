@@ -437,6 +437,8 @@ describe('pre-enqueue scope: the worker-preflight selector (fixture repo)', () =
     const head = git('rev-parse', 'HEAD')
     const state = join(repo, 'state')
     const failure = (sha: string, status = 'GATE_FAILED') => ({
+      branch: `agents/x-${status}-${sha.slice(0, 4)}`,
+      state: 'failed',
       failure: {
         branch: 'agents/x',
         sha,
@@ -461,6 +463,53 @@ describe('pre-enqueue scope: the worker-preflight selector (fixture repo)', () =
       readGateFailureHistory(repo, { KOVO_STATE_DIR: join(repo, 'none') }),
       NO_GATE_FAILURE_HISTORY,
     )
+  })
+
+  test('only OPEN failures are promoted: a landed, dropped, superseded or re-landed ticket never runs its git diff', () => {
+    const state = mkdtempSync(join(tmpdir(), 'gate-failure-open-'))
+    try {
+      const sha = (c: string) => c.repeat(40)
+      const ticket = (branch: string, st: string, head: string, updatedAt: string, extra = {}) => ({
+        branch,
+        state: st,
+        updatedAt,
+        ...extra,
+        failure: {
+          status: 'GATE_FAILED',
+          sha: head,
+          failedMainSha: sha('0'),
+          failedTests: [`tests/${branch.slice(7)}.test.ts`],
+        },
+      })
+      const entries = [
+        ticket('agents/open', 'failed', sha('1'), '2026-12-01T00:00:00Z'),
+        ticket('agents/landed', 'landed', sha('2'), '2026-12-01T00:00:00Z'),
+        ticket('agents/dropped', 'dropped', sha('3'), '2026-12-01T00:00:00Z'),
+        ticket('agents/superseded', 'superseded', sha('4'), '2026-12-01T00:00:00Z'),
+        // Failed, then a renamed re-dispatch of the same stream landed after it: closed.
+        ticket('agents/fix', 'failed', sha('5'), '2026-12-01T00:00:00Z'),
+        { branch: 'agents/fix-v2', stream: 'fix-v2', slice: { base: 'fix', n: 2 }, state: 'landed', updatedAt: '2026-12-02T00:00:00Z' },
+        // Failed AFTER its stream's earlier landing: still open.
+        ticket('agents/again', 'failed', sha('6'), '2026-12-03T00:00:00Z'),
+        { branch: 'agents/again-old', slice: { base: 'again', n: 1 }, state: 'landed', updatedAt: '2026-12-02T00:00:00Z' },
+      ]
+      writeFileSync(join(state, 'merge-train-queue.json'), JSON.stringify({ entries }))
+      const diffed: string[] = []
+      const history = readGateFailureHistory('/nonexistent', { KOVO_STATE_DIR: state }, (_r, _b, head) => {
+        diffed.push(head)
+        return [`src/${head.slice(0, 1)}.ts`]
+      })
+      assert.deepEqual(diffed, [sha('1'), sha('6')])
+      assert.deepEqual(history, {
+        records: [
+          { changedFiles: ['src/1.ts'], failedTests: ['tests/open.test.ts'] },
+          { changedFiles: ['src/6.ts'], failedTests: ['tests/again.test.ts'] },
+        ],
+        unreadable: 0,
+      })
+    } finally {
+      rmSync(state, { recursive: true, force: true })
+    }
   })
 })
 
