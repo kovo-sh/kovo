@@ -40,6 +40,7 @@ import {
   multiplexedEnvelopeHasPartialData,
 } from './typed-outcome-control.ts'
 import { headerCI } from '../../core/http/header-read.ts'
+import { isCanonicalPathMove, normRedirectPath } from './canonical-path-redirect.ts'
 
 /** Re-exported: the ONE structured unauthenticated-vs-forbidden denial-reason classifier lives in the protocol IR. */
 export { isUnauthenticatedDenialReason }
@@ -123,11 +124,6 @@ const REDIRECT_BASE = 'http://kernel.invalid'
 /** Only an integer status is an HTTP status; absent / non-finite / fractional values fold fail-closed to `ambiguous`. */
 const wireStatus = (status: number | null | undefined): number | null =>
   typeof status === 'number' && Number.isInteger(status) ? status : null
-
-const normRedirectPath = (p: string): string => {
-  const t = p.toLowerCase().replace(/\/+$/, '')
-  return t.length > 0 ? t : '/'
-}
 
 /**
  * Classify a `3xx` by its `Location`: a login/SSO sink (decided by the ONE protocol-codec auth-redirect classifier,
@@ -382,27 +378,47 @@ export const outcomeIsDeniedOrNotFound = (o: TypedOutcome): boolean =>
 /** Redirect of any kind (login bounce, canonicalization, other). */
 export const outcomeIsRedirect = (o: TypedOutcome): boolean => o.kind === 'redirect'
 
-/**
- * Post-Redirect-Get bounce of a write: a method-rewriting `302` / `303` that is NOT a login/SSO sink and whose
- * `Location` resolves on the exchange's own bare http(s) origin. `301` / `307` / `308`, a missing/unparseable
- * `Location`, a missing origin, or a cross-origin hop are never a PRG. Never proves the write persisted by itself.
- */
-export function exchangeIsPostRedirectGet(ex: OutcomeExchange): boolean {
+/** Origin + resolved `Location` of a same-origin, non-login-sink `302` / `303` (the PRG / canonical-move frame). */
+function sameOriginBounce(
+  ex: OutcomeExchange,
+): { readonly origin: URL; readonly target: URL } | null {
   const o = foldOutcome(ex)
   if (o.kind !== 'redirect' || o.redirect === 'auth_sink' || (o.status !== 302 && o.status !== 303))
-    return false
+    return null
   const location = headerCI(ex.responseHeaders, 'location')
-  if (!location || typeof ex.origin !== 'string') return false
+  if (!location || typeof ex.origin !== 'string') return null
   let origin: URL, target: URL
   try {
     origin = new URL(ex.origin.trim())
     target = new URL(location, origin)
   } catch {
-    return false
+    return null
   }
-  return (
-    (origin.protocol === 'http:' || origin.protocol === 'https:') && target.origin === origin.origin
-  )
+  return (origin.protocol === 'http:' || origin.protocol === 'https:') &&
+    target.origin === origin.origin
+    ? { origin, target }
+    : null
+}
+
+/**
+ * P25-1: a same-origin, non-login-sink `302` / `303` whose `Location` only canonicalizes the request path (a prepended
+ * locale / mount prefix, or a trailing-slash / case fold, query unchanged: {@link isCanonicalPathMove}). The server
+ * answered before routing, so the write never ran; never a PRG.
+ */
+export function exchangeIsCanonicalPathRedirect(ex: OutcomeExchange): boolean {
+  const b = sameOriginBounce(ex)
+  return b !== null && isCanonicalPathMove(ex.pathAndQuery, b.origin, b.target)
+}
+
+/**
+ * Post-Redirect-Get bounce of a write: a method-rewriting `302` / `303` that is NOT a login/SSO sink and whose
+ * `Location` resolves on the exchange's own bare http(s) origin. `301` / `307` / `308`, a missing/unparseable
+ * `Location`, a missing origin, a cross-origin hop, or a canonical-path move of the request target
+ * ({@link exchangeIsCanonicalPathRedirect}) are never a PRG. Never proves the write persisted by itself.
+ */
+export function exchangeIsPostRedirectGet(ex: OutcomeExchange): boolean {
+  const b = sameOriginBounce(ex)
+  return b !== null && !isCanonicalPathMove(ex.pathAndQuery, b.origin, b.target)
 }
 const hasCtrlOrWsOrBackslash = (s: string): boolean => {
   for (let i = 0; i < s.length; i++) {
