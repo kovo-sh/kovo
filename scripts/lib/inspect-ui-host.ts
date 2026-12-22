@@ -19,7 +19,7 @@ import { join, resolve } from 'node:path'
 import { Readable } from 'node:stream'
 import type { ReadableStream as NodeReadableStream } from 'node:stream/web'
 import { pipeline } from 'node:stream/promises'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { fileURLToPath } from 'node:url'
 import type { AppRuntime } from '../../src/server/app-runtime.ts'
 import type { Store } from '../../src/server/store.ts'
 import { mime } from './serve-http-guards.ts'
@@ -107,8 +107,11 @@ async function loadInspectEntry(
   if (!existsSync(join(buildDir, CLIENT_DIR))) {
     return { kind: 'missing', detail: `${join(buildDir, CLIENT_DIR)} not found` }
   }
-  const mod = (await import(pathToFileURL(serverEntry).href)) as { inspectEntry?: unknown }
-  const entry = mod.inspectEntry as Partial<InspectEntry> | undefined
+  // A literal lazy import: `kovo` starts without serve.ts, and test impact resolves the bundle as serve.ts's.
+  const { importBuildServer } = await import('../serve.ts')
+  const entry = (await importBuildServer(buildDir)).inspectEntry as
+    | Partial<InspectEntry>
+    | undefined
   if (typeof entry?.fetch !== 'function') {
     return { kind: 'missing', detail: `${serverEntry} has no inspectEntry export (stale build)` }
   }
