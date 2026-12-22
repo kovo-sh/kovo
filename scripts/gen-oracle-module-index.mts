@@ -16,9 +16,10 @@
  *     value-imports settlement modules only.
  *   - `oracles/generated-oracle-projectors.ts`: `GENERATED_ORACLE_PROJECTORS`, every DJBLH universal fact projector
  *     `oracles/<family>.projector.ts` keyed by family (sorted); `sdk-minimal-surface.ts` settles `kovo.prove` through it,
- *   - and, for this checkout only (never under `--root`), `projector/generated-kovo-minimal.d.ts`: the 8-member minimal
- *     `kovo.d.ts` rendered by `sdk-minimal-surface.ts` from the freshly indexed projectors' kernel-generated intent keys
- *     (loaded only once the projector index is fresh, so a stale index never breaks its own regeneration).
+ *   - and, for this checkout only (never under another `--root`), `projector/generated-kovo-minimal.d.ts`: the
+ *     8-member minimal `kovo.d.ts` rendered by `sdk-minimal-surface.ts` from the freshly indexed projectors'
+ *     kernel-generated intent keys (loaded only once the projector index is fresh, so a stale index never breaks its
+ *     own regeneration). `--check` and `checkGeneratedIndex` (the zero-contention kind contract) gate all four.
  * A new oracle is one new route row (+ its settlement) plus a regen; no settlement table or hub is hand-edited, so
  * parallel oracle lanes never contend (the merge train regenerates the outputs on a conflict).
  *
@@ -60,8 +61,8 @@ const SPECS_REL = `${ORACLES_DIR_REL}/${SPECS_FILE}`
 const SETTLEMENTS_REL = `${ORACLES_DIR_REL}/${SETTLEMENTS_FILE}`
 const PROJECTORS_REL = `${ORACLES_DIR_REL}/${PROJECTORS_FILE}`
 const MINIMAL_DTS_REL = 'src/server/verify/coding-prove/projector/generated-kovo-minimal.d.ts'
-const PROJECTOR_SUFFIX = '.projector.ts'
 const OWN_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
+const PROJECTOR_SUFFIX = '.projector.ts'
 const ROUTE_SPEC_SUFFIX = '.route.ts'
 const ROUTE_SETTLE_SUFFIX = '.settle.ts'
 const CANDIDATE_SUFFIX = '.candidate.ts'
@@ -515,11 +516,39 @@ function driftOf(rootDir: string, rendered: Rendered): GeneratedIndexDrift[] {
   })
 }
 
-/** The zero-contention kind contract (`scripts/lib/zero-contention-kinds.mts`): freshness of both outputs. */
-export function checkGeneratedIndex(rootDir: string): GeneratedIndexCheck {
+/**
+ * The minimal `kovo.d.ts` this checkout's `sdk-minimal-surface.ts` renders (`not_shipped` under any other `--root`:
+ * the surface is this checkout's, loaded through a string-literal import). Loaded lazily, after `--write` refreshed
+ * the projector index, so a stale index never breaks its own regeneration; a load fault fails closed with its cause.
+ */
+async function renderMinimalDts(
+  rootDir: string,
+): Promise<
+  | { readonly kind: 'not_shipped' }
+  | { readonly kind: 'rendered'; readonly text: string }
+  | { readonly kind: 'failed'; readonly error: string }
+> {
+  if (rootDir !== OWN_ROOT) return { kind: 'not_shipped' }
+  try {
+    const { MINIMAL_KOVO_SDK } =
+      await import('../src/server/verify/coding-prove/sdk-minimal-surface.ts')
+    return { kind: 'rendered', text: MINIMAL_KOVO_SDK.renderDts() }
+  } catch (err) {
+    return { kind: 'failed', error: `cannot render ${MINIMAL_DTS_REL}: ${String(err)}` }
+  }
+}
+
+/**
+ * The zero-contention kind contract (`scripts/lib/zero-contention-kinds.mts`): freshness of every output the kind
+ * declares, the three per-oracle indexes and the minimal `kovo.d.ts`.
+ */
+export async function checkGeneratedIndex(rootDir: string): Promise<GeneratedIndexCheck> {
   const found = discoverOracleModules(rootDir)
   if (!found.ok) return { kind: 'invalid', errors: found.errors }
-  const drift = driftOf(rootDir, renderAll(found))
+  const dts = await renderMinimalDts(rootDir)
+  if (dts.kind === 'failed') return { kind: 'invalid', errors: [dts.error] }
+  const rendered = dts.kind === 'rendered' ? [{ path: MINIMAL_DTS_REL, text: dts.text }] : []
+  const drift = driftOf(rootDir, [...renderAll(found), ...rendered])
   return drift.length === 0 ? { kind: 'fresh' } : { kind: 'drift', drift }
 }
 
@@ -527,7 +556,7 @@ type Args = { readonly mode: 'check' | 'write'; readonly rootDir: string }
 
 function parseArgs(argv: readonly string[]): Args | string {
   let mode: Args['mode'] = 'check'
-  let rootDir = resolve(fileURLToPath(new URL('..', import.meta.url)))
+  let rootDir = OWN_ROOT
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
     if (a === '--check') mode = 'check'
@@ -539,32 +568,6 @@ function parseArgs(argv: readonly string[]): Args | string {
     } else return `unknown argument ${a}`
   }
   return { mode, rootDir }
-}
-
-/**
- * The minimal `kovo.d.ts` drift of this checkout (`null` = fresh). Loaded lazily from the freshly indexed projectors
- * (a stale index must never break its own regeneration); `--root` trees never ship it. A load fault is returned as a
- * failure line, never swallowed.
- */
-async function minimalDts(
-  rootDir: string,
-  write: boolean,
-): Promise<{ kind: 'skipped' | 'fresh' | 'wrote' } | { kind: 'stale' | 'failed'; detail: string }> {
-  if (rootDir !== OWN_ROOT) return { kind: 'skipped' }
-  let text: string
-  try {
-    const { MINIMAL_KOVO_SDK } =
-      await import('../src/server/verify/coding-prove/sdk-minimal-surface.ts')
-    text = MINIMAL_KOVO_SDK.renderDts()
-  } catch (err) {
-    return { kind: 'failed', detail: `cannot render ${MINIMAL_DTS_REL}: ${String(err)}` }
-  }
-  const path = join(rootDir, MINIMAL_DTS_REL)
-  const fresh = existsSync(path) && readFileSync(path, 'utf8') === text
-  if (fresh) return { kind: 'fresh' }
-  if (!write) return { kind: 'stale', detail: `${MINIMAL_DTS_REL} is stale` }
-  writeFileSync(path, text, 'utf8')
-  return { kind: 'wrote' }
 }
 
 export async function main(argv: readonly string[]): Promise<number> {
@@ -589,25 +592,25 @@ export async function main(argv: readonly string[]): Promise<number> {
     for (const r of rendered)
       if (drift.some(d => d.path === r.path))
         writeFileSync(join(args.rootDir, r.path), r.text, 'utf8')
-    const dts = await minimalDts(args.rootDir, true)
-    if (dts.kind === 'failed' || dts.kind === 'stale') {
-      process.stderr.write(`oracle-module-index: FAIL (${dts.detail})\n`)
+    const dts = await renderMinimalDts(args.rootDir)
+    if (dts.kind === 'failed') {
+      process.stderr.write(`oracle-module-index: FAIL (${dts.error})\n`)
       return 1
     }
+    if (dts.kind === 'rendered')
+      for (const d of driftOf(args.rootDir, [{ path: MINIMAL_DTS_REL, text: dts.text }]))
+        writeFileSync(join(args.rootDir, d.path), dts.text, 'utf8')
     process.stdout.write(
       `oracle-module-index: WROTE ${SPECS_REL} + ${SETTLEMENTS_REL} + ${PROJECTORS_REL}` +
-        `${dts.kind === 'skipped' ? '' : ` + ${MINIMAL_DTS_REL}`} (${ids})\n`,
+        `${dts.kind === 'not_shipped' ? '' : ` + ${MINIMAL_DTS_REL}`} (${ids})\n`,
     )
     return 0
   }
-  if (drift.length > 0) {
-    for (const d of drift)
-      process.stderr.write(`oracle-module-index: FAIL (${d.path} is ${d.state}; ${regen})\n`)
-    return 1
-  }
-  const dts = await minimalDts(args.rootDir, false)
-  if (dts.kind === 'failed' || dts.kind === 'stale') {
-    process.stderr.write(`oracle-module-index: FAIL (${dts.detail}; ${regen})\n`)
+  const check = await checkGeneratedIndex(args.rootDir)
+  if (check.kind !== 'fresh') {
+    const lines =
+      check.kind === 'invalid' ? check.errors : check.drift.map(d => `${d.path} is ${d.state}`)
+    for (const l of lines) process.stderr.write(`oracle-module-index: FAIL (${l}; ${regen})\n`)
     return 1
   }
   process.stdout.write(`oracle-module-index: PASS (all outputs fresh; ${ids})\n`)
