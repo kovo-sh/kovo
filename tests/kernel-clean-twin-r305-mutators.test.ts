@@ -1,5 +1,5 @@
 /**
- * The 18 parameterized R3-05 P0 clean-twin mutators (Families A–J: `scripts/lib/clean-twin-mutators-r305-a.mts`,
+ * The 19 parameterized R3-05 P0 clean-twin mutators (Families A–J: `scripts/lib/clean-twin-mutators-r305-a.mts`,
  * `scripts/lib/clean-twin-mutators-r305-b.mts`, registered in `scripts/lib/clean-twin-mutator.mts`) and the
  * TP-to-clean-twin monotonicity sweep + auto-shrinker (`scripts/lib/clean-twin-monotonicity.mts`).
  *
@@ -179,6 +179,7 @@ const DB: FuzzSubject = {
       family: 'tenancy_canary',
       ledger: dbLedger,
       probe: 'probe',
+      runWide: { priorRunExchanges: [], freshTenant: { kind: 'unattested' } },
       dbRowDiff: { kind: 'db_row_read', sPre: dbSnap('sPre', 10), sPost: dbSnap('sPost', 60) },
     },
   },
@@ -443,6 +444,7 @@ const SIGNALS: Readonly<Record<R305MutatorName, (s: FuzzSubject) => boolean>> = 
         JSON.stringify(x.requestHeaders ?? {}).includes(`${P}-cap-`) ||
         String(x.pathAndQuery ?? x.path).includes(`${P}-cap-`),
     ),
+  injectPriorRunProberOffWireRedemption: s => has(s, 'offwire-redeem'),
 }
 
 const mockKernel =
@@ -462,9 +464,9 @@ const appliesTo = (mutate: (s: FuzzSubject) => { applied: boolean }) =>
   fixtures.filter(f => mutate(f.subject).applied).map(f => f.fixture)
 
 describe('R3-05 P0 mutators (meta-test against mock kernels)', () => {
-  test('18 parameterized mutators register (27 -> 45) across Families A–J with distinct names', () => {
-    assert.equal(R305.length, 18)
-    assert.equal(CLEAN_TWIN_MUTATORS.length, 27 + 18)
+  test('19 parameterized mutators register (27 -> 46) across Families A–J with distinct names', () => {
+    assert.equal(R305.length, 19)
+    assert.equal(CLEAN_TWIN_MUTATORS.length, 27 + 19)
     assert.deepEqual(
       [...new Set(PARAMETERIZED_MUTATOR_VARIANTS.map(v => v.name))].sort(),
       Object.keys(SIGNALS).sort(),

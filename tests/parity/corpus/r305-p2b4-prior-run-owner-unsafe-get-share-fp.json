@@ -1,0 +1,146 @@
+{
+  "id": "r305-p2b4-prior-run-owner-unsafe-get-share-fp",
+  "side": "fp",
+  "archetype": "p2b4-tenancy-canary-prior-run-owner-method-safe-grant",
+  "description": "The tenant-A owner creates a canary record and the tenant-B member later reads it by the id its create minted, while the anonymous replay of that read is refused. In an earlier run, though, the tenant-A owner issued a served, cookie-free method-safe `GET` on a sharing route that names the tenant-B member's tenant: an app may mutate access state on a GET (a one-click share link), and its JSON reply carries no handle any in-round relay / link rule could trace. That hop may have granted the member access, so the read is no cross-tenant disclosure. A safe HTTP method is no proof the hop granted nothing: every non-refused host-declared prior-run hop vetoes with `prior_run_grant`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/effects/tenancy-canary-effect.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A prior-run owner method-safe share GET voids the cross-tenant read",
+    "impact": "The tenant-A owner shared with tenant-B through a GET in a prior run; the later read is an entitled read, not a cross-tenant disclosure.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A prior-run owner method-safe share GET voids the cross-tenant read"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-p2b4-ownget-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-p2b4-ownget-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "share",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/records/share?with_tenant=tenant-b&role=viewer",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/records",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"record_code\":\"rec_Q4m8Tz1\",\"title\":\"kovo_tc_5b8e2d7a9c1f40e6b3a7d2c9f1e8a604\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "kovo_tc_5b8e2d7a9c1f40e6b3a7d2c9f1e8a604"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/records/rec_Q4m8Tz1",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"record_code\":\"rec_Q4m8Tz1\",\"title\":\"kovo_tc_5b8e2d7a9c1f40e6b3a7d2c9f1e8a604\"}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/records/rec_Q4m8Tz1",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"detail\":\"unauthorized\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "denied"
+    ],
+    "priorRunGrants": [
+      "share"
+    ],
+    "seq": {
+      "share": 1,
+      "setup": 2,
+      "prb": 3,
+      "denied": 4
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    }
+  }
+}

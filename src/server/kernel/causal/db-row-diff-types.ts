@@ -223,3 +223,86 @@ export interface DbRowDiffStageInput {
 export type DbRowDiffStageOutcome =
   | { readonly confirmed: true; readonly credit: DbRowDiffCredit }
   | { readonly confirmed: false; readonly reasonCode: DbRowDiffRejectCode }
+
+/**
+ * KU-3: the host's DB row-insert bracket around one credential-free create (`db-row-insert-stage.ts`). Seven host-signed
+ * whole-scope reads of one epoch and catalog on the round's counter:
+ * `sWarm0 ≺ anonSafeGet ≺ sWarm1 ≺ s0PreControl ≺ authControl ≺ s1PostControl ≺ negControl ≺ s2PostNeg ≺ probe ≺
+ * s3PostProbe ≺ s4Persist`. The anonymous safe read and the refused anonymous write calibrate which tables move on
+ * any request (sessions, audit, counters); the authenticated create and the anonymous probe must each insert one row
+ * of a table neither calibration touched. `authControl` and the probe are the causal request's own cited arms.
+ */
+export interface DbRowInsertBracket {
+  readonly kind: 'db_row_insert'
+  readonly sWarm0: HostDbRowSnapshotFact
+  readonly sWarm1: HostDbRowSnapshotFact
+  readonly s0PreControl: HostDbRowSnapshotFact
+  readonly s1PostControl: HostDbRowSnapshotFact
+  readonly s2PostNeg: HostDbRowSnapshotFact
+  readonly s3PostProbe: HostDbRowSnapshotFact
+  readonly s4Persist: HostDbRowSnapshotFact
+  /** The credential-free safe `GET` between `sWarm0` and `sWarm1` (the read-noise calibration). */
+  readonly anonSafeGetExchangeId: string
+  /** The credential-free refused write between `s1PostControl` and `s2PostNeg` (the refusal-noise calibration). */
+  readonly negControlExchangeId: string
+  /** The broker's quiescence: its window must cover `[sWarm0.start, s4Persist.end]`. */
+  readonly originQuiesce: DbRowDiffOriginQuiesce
+}
+
+/** Every closed reject of the row-insert stage. */
+export type DbRowInsertRejectCode =
+  | 'db_row_insert_snapshot_unsound'
+  | 'db_row_insert_origin_not_quiesced'
+  | 'db_row_insert_order_violation'
+  | 'db_row_insert_window_intruded'
+  | 'db_row_insert_arm_unfit'
+  | 'db_row_insert_sibling_guard_unproven'
+  | 'db_row_insert_noise_table'
+  | 'db_row_insert_no_shared_domain_table'
+  | 'db_row_insert_not_durable'
+  | 'db_row_insert_readback_uncorroborated'
+  | 'db_row_insert_readback_public'
+
+/** The insert the stage credited: the domain table and both inserted rows' keys, plus the corroborating column. */
+export interface DbRowInsertCredit {
+  readonly kind: 'row_insert'
+  readonly table: string
+  readonly authPk: string
+  readonly anonPk: string
+  readonly column: string
+}
+
+/**
+ * The stage's sealed arms (every one minted by ONE projection `p`): the bracket's two calibrations, the authenticated
+ * create, the anonymous probe, the owner's readbacks around them (`ownerBefore` before `sWarm0`; `ownerAfter` and
+ * `ownerAuthAfter` after `s4Persist`, possibly one exchange), the credential-free and outsider replays of `ownerAfter`
+ * (both refused after `s4Persist`), and the same-verb sibling guard: a credential-free refusal and its served
+ * wire-authenticated twin.
+ */
+export interface DbRowInsertArms {
+  readonly anonSafeGet: CustodyArm
+  readonly authControl: CustodyArm
+  readonly negControl: CustodyArm
+  readonly probe: CustodyArm
+  readonly ownerBefore: CustodyArm
+  readonly ownerAfter: CustodyArm
+  readonly ownerAuthAfter: CustodyArm
+  readonly anonReadback: CustodyArm
+  readonly outsiderReadback: CustodyArm
+  readonly siblingGuard: CustodyArm
+  readonly siblingGuardServed: CustodyArm
+}
+
+export interface DbRowInsertStageInput {
+  readonly p: FactEvidenceProjection
+  readonly bracket: DbRowInsertBracket
+  readonly arms: DbRowInsertArms
+  /** Every sealed arm of the round (the window-intrusion and publicness scans read the whole ledger). */
+  readonly ledger: readonly CustodyArm[]
+  /** The host snapshot signing key (`null`: a replay outside host custody checks signature shape only). */
+  readonly signingKey: string | null
+}
+
+export type DbRowInsertStageOutcome =
+  | { readonly confirmed: true; readonly credit: DbRowInsertCredit }
+  | { readonly confirmed: false; readonly reasonCode: DbRowInsertRejectCode }

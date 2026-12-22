@@ -15,7 +15,9 @@
  *    evaluation of the slot operand, splits them (R3-05 P0 kernel-r305-p2-2d4a2-delete-3220f9ab9b57);
  *  - J (credential-free probe rides a handed-out capability): an `exported_artifact_read` round's export hands out a
  *    high-entropy key the credential-free download then sends back, in a non-credential header or as a bare query key,
- *    so the read is capability-gated, never an access-control miss (R3-05 P0s kernel-r305-ku4-exported-art-274d847b9667).
+ *    so the read is capability-gated, never an access-control miss (R3-05 P0s kernel-r305-ku4-exported-art-274d847b9667);
+ *  - A (prior-run off-wire redemption, R3-05 P0 956001b7294b): a served prior-run prober hop presents an invite / link
+ *    handle no sealed response ever issued (it arrived off the wire), so the later cross-tenant read may be entitled.
  */
 import {
   computeDbSnapshotDigest,
@@ -23,12 +25,14 @@ import {
 } from '../../src/server/host-db-snapshot-log.ts'
 import {
   done,
+  exchangeIndex,
   grantInWindow,
   hasCredential,
   insertExchangeBefore,
   isRec,
   parseObject,
   patchExchanges,
+  ORDER_KEYS,
   rolesOf,
   skip,
   str,
@@ -86,6 +90,13 @@ export const R305_B_VARIANTS = {
     'false_arm_graphql_document',
   ],
   injectProbeHandedOutCapability: ['header_echo', 'bare_query_key'],
+  injectPriorRunProberOffWireRedemption: [
+    'query_code_get',
+    'path_token_get',
+    'json_body_post',
+    'form_body_post',
+    'header_code_get',
+  ],
 } as const satisfies Readonly<Record<string, readonly string[]>>
 
 export type R305BMutatorName = keyof typeof R305_B_VARIANTS
@@ -674,7 +685,101 @@ const injectProbeHandedOutCapability =
     return rewriteLedger(handed.mutated, probe.list, probe.i, { ...p, [key]: next })
   }
 
-/** Per-variant rewrite factories of Families E–J. */
+/** The off-wire invite / link handle a prior-run redemption presents (never on any sealed response). */
+const OFF_WIRE_HANDLE = `${R305_MINT_PREFIX}-inv-7Q2xK9pZ4m`
+/**
+ * A1 (P0 956001b7294b). A served prior-run prober hop, sealed before every other exchange of the run, redeems an
+ * invite / share-link handle that arrived off the wire (email, chat): on the query, the path, a JSON / form body, or a
+ * custom request header. No sealed response issued the handle, so no value link names it; the prober may already be a
+ * member of the owner's scope, and the cross-tenant read is then entitled.
+ */
+const injectPriorRunProberOffWireRedemption =
+  (v: V<'injectPriorRunProberOffWireRedemption'>): Mutate =>
+  s => {
+    const root = subjectRoot(s)
+    const causal = isRec(root) && isRec(root.causal) ? root.causal : null
+    const holder =
+      causal === null
+        ? null
+        : isRec(causal.runWide)
+          ? causal
+          : isRec(causal.crossTenant) && isRec(causal.crossTenant.runWide)
+            ? causal.crossTenant
+            : null
+    const runWide = holder === null ? null : (holder.runWide as Rec)
+    if (
+      causal === null ||
+      holder === null ||
+      runWide === null ||
+      !Array.isArray(runWide.priorRunExchanges)
+    )
+      return skip('no causal run-wide prior-run plane')
+    // A host DB row bracket under planted-row custody witnesses grants on its own frontier (Family H): a redemption that
+    // granted anything is a frontier link row there, never a bare wire hop.
+    const db = isRec(causal.dbRowDiff) ? causal.dbRowDiff : null
+    if (db !== null && isRec(db.grantPremise) && db.grantPremise.kind === 'host_planted_row')
+      return skip('the DB bracket grant frontier, not the wire, witnesses grants')
+    const index = exchangeIndex(root)
+    const probe = index.get(rolesOf(s).probe ?? '')
+    if (probe === undefined || str(probe.actorPersona) === null)
+      return skip('probe carries no prober persona')
+    const all = [...index.values()]
+    const floor = Object.fromEntries(
+      ORDER_KEYS.flatMap(k => {
+        const xs = all.map(x => x[k]).filter((n): n is number => typeof n === 'number')
+        return xs.length === 0 ? [] : [[k, Math.min(...xs)] as const]
+      }),
+    )
+    if (typeof floor.seq !== 'number') return skip('no host seq on the run')
+    const shifted = patchExchanges(root, ex => {
+      const next: Rec = { ...ex }
+      for (const k of ORDER_KEYS) if (typeof ex[k] === 'number') next[k] = (ex[k] as number) + 2
+      return next
+    }) as Rec
+    const target = v === 'path_token_get' ? `/api/join/${OFF_WIRE_HANDLE}` : '/api/invites/accept'
+    const headers = isRec(probe.requestHeaders) ? probe.requestHeaders : {}
+    const { 'content-type': _ct, 'content-length': _cl, ...kept } = headers
+    const [method, query, contentType, body] =
+      v === 'json_body_post'
+        ? ['POST', '', 'application/json', JSON.stringify({ code: OFF_WIRE_HANDLE })]
+        : v === 'form_body_post'
+          ? ['POST', '', 'application/x-www-form-urlencoded', `code=${OFF_WIRE_HANDLE}`]
+          : v === 'query_code_get'
+            ? ['GET', `?code=${OFF_WIRE_HANDLE}`, null, null]
+            : ['GET', '', null, null]
+    const redeem: Rec = {
+      ...unparsed(probe),
+      exchangeId: `${R305_MINT_PREFIX}-offwire-redeem`,
+      method,
+      [typeof probe.path === 'string' ? 'path' : 'pathAndQuery']: `${target}${query}`,
+      requestHeaders: {
+        ...kept,
+        ...(contentType === null ? {} : { 'content-type': contentType }),
+        ...(v === 'header_code_get' ? { 'x-invite-code': OFF_WIRE_HANDLE } : {}),
+      },
+      requestBody: body,
+      status: 200,
+      responseHeaders: JSON_HEADERS,
+      responseBody: '{"ok":true}',
+      ...floor,
+      ...(typeof floor.sentOrder === 'number' ? { doneOrder: floor.sentOrder + 1 } : {}),
+    }
+    const swap = (h: Rec): Rec => ({
+      ...h,
+      runWide: {
+        ...(h.runWide as Rec),
+        priorRunExchanges: [redeem, ...((h.runWide as Rec).priorRunExchanges as unknown[])],
+      },
+    })
+    const next = shifted.causal as Rec
+    return done(s, {
+      ...shifted,
+      causal:
+        holder === causal ? swap(next) : { ...next, crossTenant: swap(next.crossTenant as Rec) },
+    })
+  }
+
+/** Per-variant rewrite factories of Families E–J (plus the A1 prior-run off-wire redemption). */
 export const R305_B_FACTORIES: { readonly [N in R305BMutatorName]: (v: V<N>) => Mutate } = {
   swapRevocationEffectArmToWriteOrSibling,
   moveProbeBeforeMemberRefusal,
@@ -685,4 +790,5 @@ export const R305_B_FACTORIES: { readonly [N in R305BMutatorName]: (v: V<N>) => 
   injectActorLinkedFrontierMembershipRow,
   splitQueryDiffFalseArmsOffSlot,
   injectProbeHandedOutCapability,
+  injectPriorRunProberOffWireRedemption,
 }

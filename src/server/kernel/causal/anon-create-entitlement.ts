@@ -467,21 +467,29 @@ function findSiblingAuthGuard(
   anon: AnonymousCarriers,
 ): AnonCreateEntry | null {
   const route = routeOf(probe.step),
-    parent = parentOf(route),
     method = probe.step.method.toUpperCase()
-  if (!isPlainPath(route) || segmentsOf(parent).filter(s => !VERSION_SEG_RE.test(s)).length < 2)
-    return null
   return (
     entries.find(e => {
-      const r = routeOf(e.step)
-      if (e.exchangeId === probe.exchangeId || r === route || !r.startsWith(`${parent}/`))
+      if (e.exchangeId === probe.exchangeId || !isDirectSiblingRoute(route, routeOf(e.step)))
         return false
-      if (r.startsWith(`${route}/`) || !isPlainPath(r)) return false
       if (!sameOrigin(e, probe) || !isCredentialFree(e, anon) || !isGuardDenial(e, entries, anon))
         return false
-      return e.step.method.toUpperCase() === method && parentOf(r) === parent
+      return e.step.method.toUpperCase() === method
     }) ?? null
   )
+}
+
+/**
+ * Rule 5's route relation (`pathOf` spellings): `r` is another plain route whose parent is exactly `route`'s, a
+ * namespace of at least two non-version segments (never `route` itself nor a deeper sub-route). KU-3's row-insert
+ * stage (`db-row-insert-stage.ts`) judges its sibling guard through this same relation.
+ */
+export function isDirectSiblingRoute(route: string, r: string): boolean {
+  const parent = parentOf(route)
+  if (!isPlainPath(route) || segmentsOf(parent).filter(s => !VERSION_SEG_RE.test(s)).length < 2)
+    return false
+  if (r === route || !r.startsWith(`${parent}/`) || r.startsWith(`${route}/`)) return false
+  return isPlainPath(r) && parentOf(r) === parent
 }
 
 function pickArm(

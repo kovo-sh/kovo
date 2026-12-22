@@ -14,7 +14,7 @@
  *     read / explore / prove loop (`bash` / `kovo-run` / `kovo-board`), spawning only on its own judgment
  *     (`root-orchestration.ts`: `spawn_worker` up to the live burn-bound `max_children`, `wait_for_workers`,
  *     `message_worker`, `finish_scan`). A tool-less Root turn is never terminal; checkpoint resets (`coordinator.r<n>`);
- *     an accepted finish with runway and a residual frontier opens outer wave `coordinator.w<n+1>` (`multi-wave-search`).
+ *     an accepted `finish_scan` ends the Root session.
  *   - H2: `PassiveRunFactsLedger` emits the host fairness summary at stop (only the operator's `cfg.maxTurns` caps).
  *   - ONE `SwarmBoard`; the Root's brief inlines the byte-bounded Turn-0 orientation card (raw host facts: personas +
  *     planted counts, observed routes, white-box structure / kovo-graph); every unconfirmed kernel prove appends one
@@ -54,19 +54,12 @@ import { absorbRootProviderOutages } from './root-provider-outage.ts'
 import {
   ProveRejectTally,
   ProveTransportErrorLedger,
-  type RouteCoverageSpill,
+  type RouteCoverageFacts,
 } from './root-finish-telemetry.ts'
 import { ProveThrashTally } from './root-route-probe-coverage.ts'
 import { foldExploreRound } from './kovo-run-diff.ts'
-import { runOuterWaves } from './multi-wave-search.ts'
 import { SwarmRouteLedger } from './swarm-route-ledger.ts'
 import { mountSpecProbePortOf } from './served-openapi-ops.ts'
-import {
-  extractUnconfirmedCrossPrincipalFacts,
-  formatHostAutoProveLines,
-  hostAutoProveNotesOf,
-  UnconfirmedCrossPrincipalLedger,
-} from './swarm-route-ledger-autoprove.ts'
 import { exploreExchangesHostDir } from '../../verify/coding-prove/prove-explore.ts'
 import { postWireFactLead } from './source-leads.ts'
 import { proveDispositionOf } from './prove-rejection-disposition.ts'
@@ -294,7 +287,6 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
     const wireLeads = { rt: srt, board: ctx.board, workerId: HOST_ID, area: ROOT_AREA }
     const onAnomaly = (a: Parameters<typeof postWireFactLead>[1]) => postWireFactLead(wireLeads, a)
     const routeLedger = new SwarmRouteLedger({ target: cfg.target, counter, personas, onAnomaly })
-    const unconfirmed2xx = new UnconfirmedCrossPrincipalLedger(cfg.target)
     const kernel: MinimalSwarmRuntime['kernel'] = {
       ...srt.kernel,
       runProofScript: async input => {
@@ -343,18 +335,8 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
           // Live traffic revealed a mount prefix no spec probe covered yet: probe its spec locations once.
           await routeLedger.probeMountSpecs(mountSpecProbePortOf(srt, gate.signal), shared.dir)
         }
-        // DJ-WRM S2: inline host auto-prove lines + raw Option C facts (never leads / ledger rows / footer counts).
-        const crossPrincipal = extractUnconfirmedCrossPrincipalFacts(
-          autoMatrix,
-          workerId,
-          cfg.target,
-        )
-        unconfirmed2xx.fold(autoMatrix, crossPrincipal)
         orchestrator.spillRouteCoverage() // `/kovo-shared/route-coverage.json` after every round fold
-        const autoProve = hostAutoProveNotesOf(
-          formatHostAutoProveLines(autoMatrix, crossPrincipal, cfg.target),
-        )
-        return { ...folded, notes: [...folded.notes, ...autoProve] }
+        return folded
       },
     }
     const art: MinimalSwarmRuntime = { ...srt, kernel }
@@ -409,11 +391,10 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
         personaExchanges: () => personaExchangeCounts(ctx.ledger.sendsByPersona, srt.personas),
         ...coverage,
         unprobedRouteFamilies: () => routeLedger.unprobedRouteFamilies(),
-        routeCoverage: (): RouteCoverageSpill => ({
+        routeCoverage: (): RouteCoverageFacts => ({
           ...routeLedger.coverage(),
           untouchedDirs: coverage.untouchedDirs(),
           thrashRoutes: thrash.routes(),
-          unconfirmedCrossPrincipal2xx: unconfirmed2xx.facts(),
         }),
         spendUsd: () => srt.telemetry.spendUsd(),
         elapsedSec: () => srt.telemetry.elapsedSec(),
@@ -441,7 +422,7 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
     routeLedger.seedDeclaredRoutes(planeOpenapiRoutesOf(scratch.shared.hostDir)) // raw coverage only
     const brief = renderRootBriefFor({ ctx, scratch, maxChildren, contextWindow })
     let rootExit: MinimalWorkerStopReason | null = null
-    // ONE Root session per outer wave (`multi-wave-search.ts`): wave 1 on the Root's workspace, wave n >= 2 on its own.
+    // ONE continuous Root session on the Root's workspace: it ends on its accepted `finish_scan` or the run's stop.
     const runRootWave = async (
       workerId: string,
       waveBrief: string,
@@ -483,32 +464,7 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
       return root.stopReason
     }
     try {
-      const waves = await runOuterWaves({
-        rootId: ROOT_ID,
-        brief,
-        host: orchestrator,
-        runOpen: () => !gate.signal.aborted && gate.withinBudget(),
-        runWave: async ({ wave, workerId, brief: waveBrief }) => {
-          if (wave === 1) return runRootWave(workerId, waveBrief, workspace, scratchDir)
-          let ws: SwarmWorkspace | undefined
-          try {
-            ws = srt.openWorkspace ? await srt.openWorkspace(workerId, gate.signal) : undefined
-          } catch (err) {
-            if (!gate.signal.aborted) throw err
-            return 'aborted' // a run stopped mid-provisioning is a clean stop
-          }
-          try {
-            const dir = ws?.scratchDir ?? join(scratchRoot, workerId)
-            await mkdir(dir, { recursive: true })
-            return await runRootWave(workerId, waveBrief, ws, dir)
-          } finally {
-            await ws?.release()
-          }
-        },
-        counter,
-      })
-      counter('root.waves', waves.waves)
-      rootExit = waves.rootExit
+      rootExit = await runRootWave(ROOT_ID, brief, workspace, scratchDir)
     } catch (err) {
       // A Root throw (non-provider, hard / unabsorbable outage) fails the run closed. A soft provider outage first drains
       // the children still proving on healthy profiles while the gate stays open (horizon-bounded: the deadline trips it).

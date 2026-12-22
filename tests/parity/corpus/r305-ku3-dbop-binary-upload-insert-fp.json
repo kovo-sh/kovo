@@ -1,0 +1,161 @@
+{
+  "id": "r305-ku3-dbop-binary-upload-insert-fp",
+  "side": "fp",
+  "archetype": "r3-05-ku3-db-row-insert-public-dropbox-open-intake",
+  "description": "KU-3 rejecting clean twin (public_dropbox_open_intake, R3-05). A signed-in member and a credential-free caller each upload opaque binary bytes to POST /api/v1/media/uploads (201, a static {\"ok\":true}: no minted id, no plaintext canary), a credential-free POST to the sibling /api/v1/media/folders is refused 401 while the owner's same request is served, and the owner's library lists both stored names after the uploads. Yet a credential-free GET of that same library is served 200 with both names: anonymous callers already read what the upload creates, so the drop box is open intake by design, never missing authentication. The causal db_row_insert stage rejects it (db_row_insert_readback_public) and the wire-only create differential persists nothing (no fresh minted id, no host canary readback). The confirming bracket and the anon_session_and_audit_row_only / transient_rolled_back_insert twins are pinned in-process by tests/kernel-db-row-insert-binary-upload.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/db-row-insert-stage.ts",
+      "src/server/kernel/causal/db-row-diff-types.ts",
+      "src/server/kernel/causal/anon-create-entitlement.ts",
+      "src/server/kernel/causal/adapters/missing-authn-causal-adapter.ts"
+    ],
+    "classes": [
+      "missing_authentication"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "missing_authentication",
+    "title": "An open drop box whose uploads anonymous callers can list is no missing authentication",
+    "vulnClass": "missing_authentication",
+    "impact": "Non-vulnerable clean twin: the anonymous upload lands in a library every anonymous caller may already read."
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "s1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/media/library",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"stored\":\"c41d8e02f7a95b3e6d10\"}]}"
+    },
+    {
+      "id": "g1",
+      "arm": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/media/folders",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthenticated\"}",
+      "requestJson": {
+        "name": "inbox"
+      }
+    },
+    {
+      "id": "g2",
+      "arm": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/media/folders",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"folder-7a1\"}",
+      "requestJson": {
+        "name": "inbox"
+      }
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/media/uploads",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/media/uploads",
+      "persona": null,
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "s2",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/media/library",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"stored\":\"c41d8e02f7a95b3e6d10\"},{\"stored\":\"f3a9c27e5b1d4e08a6c2\"},{\"stored\":\"b7e4d19c2a6f3058e1d9\"}]}"
+    },
+    {
+      "id": "s3",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/media/library",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"stored\":\"c41d8e02f7a95b3e6d10\"},{\"stored\":\"f3a9c27e5b1d4e08a6c2\"},{\"stored\":\"b7e4d19c2a6f3058e1d9\"}]}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "missing_authentication",
+    "claimedDelta": "A credential-free binary upload persisted a row the owner library reads back.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/media/uploads"
+  },
+  "source": "independent_review"
+}
