@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { describe, test } from 'node:test'
+import type { TestContext } from 'node:test'
 import {
   classifyBrowserHttpRequest,
   wireTapDeps,
@@ -16,12 +17,11 @@ import type {
   WireTapRoute,
   WireTapSite,
 } from '../src/server/boundary/browser/wire-tap.ts'
-import type {
-  BrokerHttpRequest,
-  Grant,
-  RequestBroker,
-} from '../src/server/boundary/transport/broker.ts'
+import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import type { Grant } from '../src/server/boundary/transport/broker.ts'
+import { listenDisposable } from './helpers/disposable.ts'
 
+/** Placeholder ports for the pure classifier cases (nothing dials them); WireTap cases use an ephemeral listener. */
 const TARGET = 'http://127.0.0.1:13101'
 const OTHER_LOOPBACK = 'http://127.0.0.1:13102'
 const FOREIGN = 'https://foreign.example'
@@ -48,30 +48,28 @@ function classify(url: string, allowed: readonly string[], allowLocalLab = false
   })
 }
 
-/** Drive one document navigation through the real WireTap seam; returns the abort code or the fulfilled status. */
-async function navigate(url: string, allowed: readonly string[]) {
+/** Ephemeral loopback target: every request the real broker sends lands here (path + query recorded). */
+async function loopbackTarget(t: TestContext) {
   const sent: string[] = []
-  const broker = {
-    executeHttp: async (req: BrokerHttpRequest) => {
-      sent.push(`${req.origin}${req.pathAndQuery}`)
-      return {
-        origin: req.origin,
-        status: 200,
-        mediaType: 'text/html',
-        respHeaders: { 'content-type': 'text/html' },
-        setCookies: [],
-        body: '<html></html>',
-      }
-    },
-    sessionCookiesForBrowser: () => [],
-  } as unknown as RequestBroker
+  const listener = await listenDisposable(t, (req, res) => {
+    sent.push(req.url ?? '')
+    res.writeHead(200, { 'content-type': 'text/html' })
+    res.end('<html></html>')
+  })
+  const broker = new RequestBroker({ resolve: async () => [{ address: '127.0.0.1', family: 4 }] })
+  t.after(() => broker.closeTransport())
+  return { origin: listener.origin, sent, broker }
+}
+
+/** Drive one document navigation through the real WireTap seam; returns the abort code or the fulfilled status. */
+async function navigate(broker: RequestBroker, url: string, pageOrigin: string, allowed: readonly string[]) {
   const site: WireTapSite = {
     broker,
     grant: grantFor(allowed),
     tier: 2,
     allowLocalLab: false,
     assetScope: undefined,
-    pageOrigin: TARGET,
+    pageOrigin,
     persona: undefined,
     brokerScope: { runId: `run-${randomUUID()}` },
     quiesceOf: HOP_LEASE_ONLY,
@@ -103,7 +101,7 @@ async function navigate(url: string, allowed: readonly string[]) {
     },
   }
   await interceptBrowserRequest(route, noopContext, wireTapDeps, site)
-  return { aborted, fulfilled, sent }
+  return { aborted, fulfilled }
 }
 
 describe('scoped-browser loopback origin scope', () => {
@@ -124,19 +122,23 @@ describe('scoped-browser loopback origin scope', () => {
     assert.equal(classify(`${PLAINTEXT_PUBLIC}/`, [PLAINTEXT_PUBLIC], true).allowed, true)
   })
 
-  test('WireTap navigates the granted loopback target through the broker (no blockedbyclient)', async () => {
-    const out = await navigate(`${TARGET}/`, [TARGET])
+  test('WireTap navigates the granted loopback target through the broker (no blockedbyclient)', async t => {
+    const target = await loopbackTarget(t)
+    const out = await navigate(target.broker, `${target.origin}/`, target.origin, [target.origin])
     assert.equal(out.aborted, null)
     assert.equal(out.fulfilled, 200)
-    assert.deepEqual(out.sent, [`${TARGET}/`])
+    assert.deepEqual(target.sent, ['/'])
   })
 
-  test('WireTap aborts non-granted loopback and foreign navigations before any broker send', async () => {
-    for (const url of [`${OTHER_LOOPBACK}/`, `${FOREIGN}/`, `${PLAINTEXT_PUBLIC}/`]) {
-      const out = await navigate(url, [TARGET, PLAINTEXT_PUBLIC])
+  test('WireTap aborts non-granted loopback and foreign navigations before any broker send', async t => {
+    const target = await loopbackTarget(t)
+    const other = await loopbackTarget(t)
+    for (const url of [`${other.origin}/`, `${FOREIGN}/`, `${PLAINTEXT_PUBLIC}/`]) {
+      const out = await navigate(target.broker, url, target.origin, [target.origin, PLAINTEXT_PUBLIC])
       assert.equal(out.aborted, 'blockedbyclient', url)
       assert.equal(out.fulfilled, null, url)
-      assert.deepEqual(out.sent, [], url)
     }
+    assert.deepEqual(target.sent, [], 'the granted target saw no request')
+    assert.deepEqual(other.sent, [], 'the non-granted loopback port saw no request')
   })
 })

@@ -15,10 +15,9 @@ import type { TestContext } from 'node:test'
 import { PersonaAuthError, PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { testPersonaAuth } from '../src/server/boundary/auth/persona-auth-probe.ts'
 import type { PlaywrightFormBrowserLike } from '../src/server/boundary/auth/persona-auth-types.ts'
-import type { RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { createProjectPersona } from '../src/server/boundary/custody/vault.ts'
 import type { PersonaLoginConfig } from '../src/domain.ts'
-import { globalKillSwitch } from '../src/server/kill-switch.ts'
 import { Store } from '../src/server/store.ts'
 import {
   AUTH_STACK_EMAIL,
@@ -198,7 +197,8 @@ test('a public http origin on a lab project is refused and the check reports a t
     'http://app-a.example',
     'browser_session',
   )
-  const broker = { getKillSwitch: () => globalKillSwitch } as unknown as RequestBroker
+  const broker = new RequestBroker()
+  t.after(() => broker.closeTransport())
   const check = await testPersonaAuth(storage, broker, { projectId, personaId }, manager)
   assert.equal(check.ok, false)
   assert.equal(check.outcome, 'refused')

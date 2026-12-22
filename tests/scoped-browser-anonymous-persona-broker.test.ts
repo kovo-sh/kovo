@@ -4,11 +4,13 @@
  * WireTap never hands the broker a handle no vault entry backs. Before the fix the handle rode every same-origin
  * request, the broker failed to resolve it (BrokerDenied), and the WireTap aborted the page document itself.
  *
- * Hermetic, defensive QA only: the REAL grant binding + REAL WireTap interceptor over a fake broker that resolves
- * personas like `broker-http` (unknown handle => BrokerDenied). No Chromium, no network, well under 5s.
+ * Hermetic, defensive QA only: the REAL grant binding + REAL WireTap interceptor + REAL `RequestBroker` whose grant
+ * approves only `owner` (`grant.personas`), so an unknown handle is the broker's own BrokerDenied. The target is a
+ * `127.0.0.1` loopback listener that records which credential reached the wire. No Chromium, well under 5s.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
+import type { TestContext } from 'node:test'
 
 import { createBrowserPort } from '../src/server/boundary/browser/port.ts'
 import { bindScopedBrowserGrant } from '../src/server/boundary/browser/scoped-browser-grant.ts'
@@ -27,23 +29,21 @@ import {
   type WireTapRoute,
   type WireTapSite,
 } from '../src/server/boundary/browser/wire-tap.ts'
-import type {
-  BrokerExchangeResult,
-  Grant,
-  RequestBroker,
-} from '../src/server/boundary/transport/broker.ts'
-import { BrokerDenied } from '../src/server/boundary/transport/broker-types.ts'
+import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
+import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { createProveBrowserApi } from '../src/server/verify/coding-prove/prove-browser.ts'
 import { testBrowserCustody } from './helpers/prove-browser-custody.ts'
 import { UNGUARDED_REQUESTS } from '../src/server/boundary/browser/wire-tap-request-guard.ts'
 import { unexpectedHandleLivePage } from './helpers/live-page-test-fakes.ts'
 import { QUIESCED_VISIT_OUTCOME } from './helpers/browser-visit-outcome.ts'
+import { listenDisposable } from './helpers/disposable.ts'
 
-const APP = 'https://app.anon-parity.example'
-const APPROVED = new Set(['owner'])
+const OWNER_TOKEN = 'owner-loopback-token-4d1e'
 
 interface Trace {
-  /** Persona each broker call carried (`-` = none). */
+  readonly app: string
+  /** Persona whose credential each request reaching the loopback target carried (`-` = none). */
   readonly broker: string[]
   /** Per-request WireTap disposition (`fulfilled` | `aborted`). */
   readonly routes: string[]
@@ -52,6 +52,7 @@ interface Trace {
 }
 
 function route(url: string, resourceType: string, trace: Trace): WireTapRoute {
+  const APP = trace.app
   return {
     request: () => ({
       url: () => url,
@@ -68,34 +69,23 @@ function route(url: string, resourceType: string, trace: Trace): WireTapRoute {
   }
 }
 
-/** Resolves personas the way `broker-http` does: a handle the run grant does not approve is BrokerDenied. */
-function brokerOf(trace: Trace): RequestBroker {
+/** The run's one approved persona: a static bearer credential scoped to the loopback target. */
+function ownerPersona(app: string): ResolvedPersona {
   return {
-    executeHttp: async (req: { pathAndQuery: string; persona?: string }) => {
-      trace.broker.push(req.persona ?? '-')
-      if (req.persona !== undefined && !APPROVED.has(req.persona)) {
-        throw new BrokerDenied(`Persona "${req.persona}" is not approved for this run.`)
-      }
-      return {
-        origin: APP,
-        method: 'GET',
-        pathAndQuery: req.pathAndQuery,
-        status: 200,
-        mediaType: 'text/html',
-        respHeaders: { 'content-type': 'text/html' },
-        reqHeaders: {},
-        body: '<html>public</html>',
-        setCookies: [],
-        redirectOrigins: [APP],
-      } as unknown as BrokerExchangeResult
-    },
-    sessionCookiesForBrowser: () => [],
-  } as unknown as RequestBroker
+    id: 'p-owner',
+    handle: 'owner',
+    roleLabel: 'owner',
+    originAllowlist: [app],
+    authKind: 'bearer',
+    headerName: null,
+    secret: OWNER_TOKEN,
+    canaryMarkers: [],
+  }
 }
 
 /** A BrowserPort whose visit drives the REAL WireTap interceptor with the site the isolated visit builds. */
-function runtimeOf(trace: Trace) {
-  const broker = brokerOf(trace)
+function runtimeOf(trace: Trace, broker: RequestBroker) {
+  const APP = trace.app
   const ctx: WireTapContext = { addInitScript: async () => undefined, route: async () => undefined }
   const port = createBrowserPort({
     openBrowser: async () => ({
@@ -141,52 +131,71 @@ function runtimeOf(trace: Trace) {
       close: async () => undefined,
     }),
   })
-  const grant = {
+  // Tier 2: the real broker refuses any persona-authenticated request below it.
+  const grant: Grant = {
+    tier: 2,
     canRead: (origin: string) => origin === APP,
     audit: () => undefined,
-    scopePolicy: undefined,
-  } as unknown as Grant
+    personas: new Map([['owner', ownerPersona(APP)]]),
+  }
   return bindScopedBrowserGrant({ port, grant, allowedOrigins: [APP], maxConcurrent: 1 })
 }
 
-const trace = (): Trace => ({ broker: [], routes: [], visit: [] })
+/** A fresh loopback target + real broker; the target records the credential each request presented. */
+async function harness(t: TestContext) {
+  const broker: string[] = []
+  const listener = await listenDisposable(t, (req, res) => {
+    const auth = req.headers.authorization
+    broker.push(auth === undefined ? '-' : auth === `Bearer ${OWNER_TOKEN}` ? 'owner' : `?${auth}`)
+    res.writeHead(200, { 'content-type': 'text/html' })
+    res.end('<html>public</html>')
+  })
+  const real = new RequestBroker({ resolve: async () => [{ address: '127.0.0.1', family: 4 }] })
+  t.after(() => real.closeTransport())
+  const trace: Trace = { app: listener.origin, broker, routes: [], visit: [] }
+  return { trace, app: listener.origin, runtime: runtimeOf(trace, real) }
+}
 const OK_ROUTES = ['fulfilled:document', 'fulfilled:fetch']
 
 describe('scoped-browser unauthenticated persona reaches the broker as no persona', () => {
   for (const alias of ['anonymous', 'anon', 'unauthenticated']) {
-    test(`kovo.browser visit + session as '${alias}' attach zero credentials and load`, async () => {
-      const t = trace()
+    test(`kovo.browser visit + session as '${alias}' attach zero credentials and load`, async t => {
+      const { trace, app, runtime } = await harness(t)
       const api = createProveBrowserApi({
-        browserPort: runtimeOf(t),
+        browserPort: runtime,
         emitCounter: () => undefined,
         onCapturedExchange: () => undefined,
-        allowedOrigins: [APP],
+        allowedOrigins: [app],
         personas: ['owner'],
         custody: testBrowserCustody(),
       })
       assert.equal((await api.visit(alias, '/home')).title, 'Public')
       await api.session(alias, '/home', [{ kind: 'click', selector: '#go' }])
-      assert.deepEqual(t.visit, ['-', '-'], 'the visit request carries no persona')
-      assert.deepEqual(t.broker, ['-', '-', '-', '-'], 'no broker call names a persona')
-      assert.deepEqual(t.routes, [...OK_ROUTES, ...OK_ROUTES], 'nothing is aborted')
+      assert.deepEqual(trace.visit, ['-', '-'], 'the visit request carries no persona')
+      assert.deepEqual(trace.broker, ['-', '-', '-', '-'], 'no request on the wire carries a credential')
+      assert.deepEqual(trace.routes, [...OK_ROUTES, ...OK_ROUTES], 'nothing is aborted')
     })
   }
 
-  test('the bound seam browser runtime strips the alias too', async () => {
-    const t = trace()
-    await runtimeOf(t).visitPage('anon', `${APP}/home`, { requestGuard: UNGUARDED_REQUESTS })
-    assert.deepEqual([t.visit, t.broker, t.routes], [['-'], ['-', '-'], OK_ROUTES])
+  test('the bound seam browser runtime strips the alias too', async t => {
+    const { trace, app, runtime } = await harness(t)
+    await runtime.visitPage('anon', `${app}/home`, { requestGuard: UNGUARDED_REQUESTS })
+    assert.deepEqual([trace.visit, trace.broker, trace.routes], [['-'], ['-', '-'], OK_ROUTES])
   })
 
-  test('a configured persona still rides every same-origin request to the broker', async () => {
-    const t = trace()
-    await runtimeOf(t).visitPage('owner', `${APP}/home`, { requestGuard: UNGUARDED_REQUESTS })
-    assert.deepEqual([t.visit, t.broker, t.routes], [['owner'], ['owner', 'owner'], OK_ROUTES])
+  test('a configured persona still rides every same-origin request to the broker', async t => {
+    const { trace, app, runtime } = await harness(t)
+    await runtime.visitPage('owner', `${app}/home`, { requestGuard: UNGUARDED_REQUESTS })
+    assert.deepEqual(
+      [trace.visit, trace.broker, trace.routes],
+      [['owner'], ['owner', 'owner'], OK_ROUTES],
+    )
   })
 
-  test('an unapproved handle reaching the binding is still denied by the broker (fail closed)', async () => {
-    const t = trace()
-    await runtimeOf(t).visitPage('mallory', `${APP}/home`, { requestGuard: UNGUARDED_REQUESTS })
-    assert.deepEqual(t.routes, ['aborted:document', 'aborted:fetch'])
+  test('an unapproved handle reaching the binding is still denied by the broker (fail closed)', async t => {
+    const { trace, app, runtime } = await harness(t)
+    await runtime.visitPage('mallory', `${app}/home`, { requestGuard: UNGUARDED_REQUESTS })
+    assert.deepEqual(trace.routes, ['aborted:document', 'aborted:fetch'])
+    assert.deepEqual(trace.broker, [], 'the real broker denied before any request reached the wire')
   })
 })
