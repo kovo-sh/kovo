@@ -50,6 +50,7 @@ import {
   type TenantBoundaryRejectCode,
   type TenantHierarchyAttestation,
 } from '../../support/tenant-boundary-relation.ts'
+import { exchangeRefusal } from '../../support/canonical-refusal.ts'
 import { normStr } from '../../support/tenant-identity.ts'
 import {
   exchangeIsPostRedirectGet,
@@ -78,6 +79,7 @@ import {
 } from './read-disclosure-effect.ts'
 import { decodeComponentOrNull } from '../../wire-leaves.ts'
 import {
+  anchorDeclaresAudience,
   anchorSent,
   tenancyVisibilityGateMiss,
   type TenancyVisibilityGateReject,
@@ -87,6 +89,7 @@ import {
   NO_KEYS,
   objectNodes,
   ownStrings,
+  requestNamesOutsider,
   tenancyDeleteBinding,
   tenancyObjectBindingMiss,
   type TenancyObjectBindingReject,
@@ -341,6 +344,13 @@ function coLocated(
     keysHolding(showing[0]!, created.id) === created.keys
   )
 }
+/**
+ * P-2b-5 `read`: the anonymous replay was refused on the canonical exchange reading (`exchangeRefusal`: a code-basis
+ * `2xx` denial that served nothing, a GraphQL no-data result, a login / IdP bounce), never a not-found answer (an
+ * owner delete or privatize after the probe meets the same `404`).
+ */
+const withheld = (arm: CustodyArm): boolean =>
+  ['auth_denied', 'untyped_denial'].includes(exchangeRefusal(arm.fact))
 /** A window exchange that may have granted access: anything but a refusal or a cookie-free served safe read. */
 const mayGrant = (p: FactEvidenceProjection, arm: CustodyArm): boolean =>
   !wireDenied(p, arm) && !(arm.fact.isReadOperation && served(p, arm) && !setsCookie(arm))
@@ -406,7 +416,8 @@ export function evaluateTenancyCanaryEffect(
   if (scope !== null) return uncontrolled(scope)
   // P-2b-4: a prior-run hop is a grant on the in-round window's own predicate (`mayGrant`); a cookie-free served safe
   // read still feeds the grant window's relay / action-read / link rules and the object-binding handle flows below.
-  if (e.priorRunGrants.some(g => mayGrant(p, g))) return uncontrolled('prior_run_grant')
+  if (e.priorRunGrants.some(g => mayGrant(p, g) && !ownerPrivateHop(p, e, g)))
+    return uncontrolled('prior_run_grant')
   if (e.anchor.fact.isReadOperation && m.kind === 'read' && liveRoundMayGrant(p, e))
     return uncontrolled('live_anchor_round_may_grant')
   const arms = {
@@ -442,6 +453,7 @@ export function evaluateTenancyCanaryEffect(
     return uncontrolled('anon_not_anonymous')
   if (
     !wireDenied(p, e.anonControl) &&
+    !(m.kind === 'read' && withheld(e.anonControl)) &&
     !(swap !== null && anonWithholdsKey(p, e.anonControl, swap.key))
   )
     return uncontrolled('anon_not_denied')
@@ -580,6 +592,23 @@ const liveAnchor = (p: FactEvidenceProjection, e: TenancyCanaryEffect): boolean 
   bodyCarries(p, e.anchor, e.seed.canary) &&
   requestCarries(p, e.anchor, e.seed.canary) === false
 
+/**
+ * P-2b-5: a prior-run hop of principal_b's own (persona and tenant) that grants no other principal: a served safe read
+ * (its `Set-Cookie` re-scopes principal_b only), or a served write declaring no audience (no grant route, share signal
+ * or visibility key) whose request names neither the prober nor a value only another principal was served.
+ */
+function ownerPrivateHop(p: FactEvidenceProjection, e: TenancyCanaryEffect, g: CustodyArm): boolean {
+  const own =
+    !isAnonymous(g) &&
+    !g.fact.isAnonymous &&
+    normStr(g.fact.actorPersona) === normStr(e.anchor.fact.actorPersona) &&
+    normStr(g.fact.tenant) === normStr(e.anchor.fact.tenant)
+  if (!own || !served(p, g)) return false
+  if (g.fact.isReadOperation) return true
+  const round = [e.anchor, e.probe, e.anonControl, ...e.window, ...e.priorRunGrants]
+  const r = { seed: e.seed.canary, anchor: e.anchor, probe: e.probe, round }
+  return !anchorDeclaresAudience(g.fact) && !requestNamesOutsider(p, g, r)
+}
 /**
  * P-2b-5 `read` with a live anchor (principal_b's served safe read: it bounds no creation, so an earlier share is
  * possible): every window or prior-run exchange but the probe is a wire refusal, or principal_b's own cookie-free served
