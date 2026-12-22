@@ -355,6 +355,89 @@ describe('postgres_template universe (admitted psql argv)', () => {
   })
 })
 
+/**
+ * A Postgres whose live database the app's pool holds open: the template clone of `app` answers `55006`; `failArgv`
+ * rejects any other admitted argv it matches (the engine's own error).
+ */
+function busyPostgresEngine(failArgv: (argv: readonly string[]) => boolean = () => false) {
+  const calls: string[][] = []
+  const executor: DbPlantExecutor = {
+    async run(argv) {
+      assertSandboxRuleArgv(argv, 'lab')
+      calls.push([...argv])
+      if (argv.at(-1)!.includes('WITH TEMPLATE "app"'))
+        throw new Error('psql: ERROR:  source database "app" is being accessed by other users')
+      if (failArgv(argv)) throw new Error(`${argv[2]}: engine failure`)
+      return ''
+    },
+  }
+  const sqls = () => calls.flatMap(argv => (argv.at(-1)!.startsWith('--command=') ? [argv.at(-1)!.slice(10)] : []))
+  return { calls, executor, sqls }
+}
+
+describe('postgres_template S_0 freeze on a live database other sessions hold open (55006)', () => {
+  it('falls back to a non-shell pg_dump -> psql --file copy, closes S_0, and mints from it', async () => {
+    const engine = busyPostgresEngine()
+    const port = createLabUniversePort({ standby: 1 })
+    assert.deepEqual(await port.start('run-pg-busy', [pgConn('app')], engine.executor, signal), {
+      kind: 'warm',
+      backend: 'postgres_template',
+      standby: 1,
+    })
+    const s0 = /^CREATE DATABASE "(kovo_s0_[0-9a-f]{16})" WITH TEMPLATE "app"/.exec(engine.sqls()[0]!)?.[1]
+    assert.ok(s0)
+    assert.equal(engine.sqls()[1], `CREATE DATABASE "${s0}" WITH TEMPLATE template0`)
+    const tools = engine.calls.map(argv => argv[2])
+    assert.deepEqual(tools, ['psql', 'psql', 'pg_dump', 'psql', 'rm', 'psql', 'psql'])
+    const dump = engine.calls[2]!
+    const restore = engine.calls[3]!
+    assert.ok(dump.includes('--dbname=app'), 'the dump reads the live database (MVCC snapshot)')
+    assert.ok(restore.includes(`--dbname=${s0}`), 'the restore writes only S_0')
+    assert.ok(restore.includes('--set=ON_ERROR_STOP=1'))
+    const file = dump.find(a => a.startsWith('--file='))
+    assert.equal(restore.find(a => a.startsWith('--file=')), file)
+    assert.deepEqual(engine.calls[4]!.slice(-2), ['--', file!.slice('--file='.length)])
+    assert.ok(!engine.calls.flat().some(a => a === 'sh' || a === '-c' || a === 'bash'), 'no shell')
+    assert.ok(!engine.sqls().some(sql => /pg_terminate_backend|WITH \(FORCE\)/.test(sql) && sql.includes('"app"')))
+    assert.equal(engine.sqls()[2], `ALTER DATABASE "${s0}" WITH ALLOW_CONNECTIONS false`)
+    assert.match(
+      engine.sqls()[3]!,
+      new RegExp(`^CREATE DATABASE "kovo_fork_[0-9a-f]{16}" WITH TEMPLATE "${s0}" STRATEGY = FILE_COPY$`),
+    )
+    await port.disposeRun('run-pg-busy')
+  })
+
+  it('a mid-dump failure fails start closed and drops S_0 WITH (FORCE) plus the dump file', async () => {
+    const engine = busyPostgresEngine(argv => argv[2] === 'pg_dump')
+    const port = createLabUniversePort({ standby: 1 })
+    await assert.rejects(
+      port.start('run-pg-busy-fail', [pgConn('app')], engine.executor, signal),
+      /pg_dump: engine failure/,
+    )
+    const s0 = /^CREATE DATABASE "(kovo_s0_[0-9a-f]{16})"/.exec(engine.sqls()[0]!)?.[1]
+    assert.ok(engine.sqls().includes(`DROP DATABASE IF EXISTS "${s0}" WITH (FORCE)`))
+    assert.ok(engine.calls.some(argv => argv[2] === 'rm' && argv.at(-1) === `/tmp/${s0}.sql`))
+    assert.ok(!engine.calls.some(argv => argv.at(-1)!.includes('ALLOW_CONNECTIONS')))
+    assert.ok(!engine.sqls().some(sql => sql.includes('kovo_fork_')), 'nothing is minted')
+    assert.deepEqual(port.checkout('run-pg-busy-fail'), { kind: 'unsupported', reason: 'not_started' })
+  })
+
+  it('any other freeze error fails closed without the dump fallback', async () => {
+    const calls: string[][] = []
+    const failing: DbPlantExecutor = {
+      async run(argv) {
+        calls.push([...argv])
+        if (argv.at(-1)!.includes('WITH TEMPLATE "app"'))
+          throw new Error('psql: ERROR:  permission denied to create database')
+        return ''
+      },
+    }
+    const port = createLabUniversePort({ standby: 1 })
+    await assert.rejects(port.start('run-pg-denied', [pgConn('app')], failing, signal), /permission denied/)
+    assert.ok(!calls.some(argv => argv[2] === 'pg_dump' || argv.at(-1)!.includes('template0')))
+  })
+})
+
 describe('unforkable engines', () => {
   it('mysql / mariadb answer engine_unforkable without any engine exec', async () => {
     const engine = postgresEngine()

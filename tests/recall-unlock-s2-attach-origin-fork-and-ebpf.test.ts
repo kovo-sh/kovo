@@ -20,6 +20,7 @@ import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor, LabRunner, readLabRunRecord } from '../src/server/lab-runner.ts'
+import { recordOriginBootFacts } from '../src/server/boundary/transport/origin-recovery-probe.ts'
 import type { DbConnection } from '../src/server/runtime/lab/db-plant.ts'
 import {
   LabAttachForkRouter,
@@ -262,6 +263,27 @@ test('attach fork (Postgres): hardened loopback-published fork against the forke
   assert.equal(readLabRunRecord(h.stateDir, 'run-attach-pg'), null)
   assert.deepEqual(universe.drops, ['fork-00112233aabbccdd'])
   assert.deepEqual(universe.disposedRuns, ['run-attach-pg'])
+})
+
+test('attach fork probes the attached origin\'s recorded health path, not the root', async t => {
+  // The attached stack answered its own lab health check on `/readyz`; its root is a 5xx while it warms up.
+  recordOriginBootFacts(ORIGIN, { healthPath: '/readyz', observedColdBootMs: 1 })
+  const probed: string[] = []
+  const { port } = await listenDisposable(t, (req, res) => {
+    probed.push(req.url ?? '')
+    res.statusCode = req.url === '/readyz' ? 200 : 503
+    res.end()
+  })
+  const engine = fakeEngine(
+    { env: ['DATABASE_URL=postgres://app:pw@db:5432/appdb'], user: 'node', mounts: [], networks: ['n'] },
+    port,
+  )
+  const universe = fakeUniverse(FORK_PG)
+  const h = harness(t, engine, LIVE_PG, universe)
+  const outcome = await h.router.portFor('run-health-path', ORIGIN).fork(AbortSignal.timeout(4_000))
+  assert.equal(outcome.kind, 'forked', JSON.stringify(outcome))
+  assert.deepEqual(probed, ['/readyz'])
+  await h.router.disposeRun('run-health-path')
 })
 
 const REPORTS_PG: DbConnection = { ...LIVE_PG, database: 'reports' }
