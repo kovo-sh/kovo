@@ -6,7 +6,9 @@
  *   (b) the route ledger's `probeMountSpecs` merges floor-observed `extra` paths as live mount evidence, and the
  *       coordinator runs that probe BEFORE the Root's Turn 0, so the first LLM call already sees the context-mounted
  *       `openapi-routes.jsonl` rows and a `route-coverage.json` carrying real `untouchedDirs`; a stopped run's signal
- *       cancels the walk before any GET.
+ *       cancels the walk before any GET;
+ *   (c) a Basic-Auth target with no auth path, no floor `2xx` and a `404` root still mounts the boot probe from the
+ *       Phase-0 vault's same-origin concrete GETs, or from a non-root target pathname alone.
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -127,13 +129,14 @@ const SPEC = JSON.stringify({
   paths: { '/items/{id}': { get: {} }, '/items': { post: {} } },
 })
 const LIVE = ['/app-ctx/api/v1/items', '/app-ctx/api/v1/orders', '/app-ctx/api/v1/users']
+const LIVE_EVIDENCE = LIVE.map(path => ({ kind: 'live_shape' as const, path }))
 
 /** Loopback broker: the floor's three live routes 2xx, the mounted spec served, every other path 404. */
-function loopbackBroker(order: string[]) {
+function loopbackBroker(order: string[], liveStatus = 200) {
   const send: MountSpecProbePort['send'] = async (_persona, req) => {
     const path = new URL(req.url).pathname
     order.push(`send ${path}`)
-    if (LIVE.includes(path)) return { status: 200, headers: {}, body: '[]' }
+    if (LIVE.includes(path)) return { status: liveStatus, headers: {}, body: '[]' }
     if (path === '/app-ctx/v3/api-docs') {
       const headers = { 'content-length': String(Buffer.byteLength(SPEC)) }
       return { status: 200, headers, body: SPEC }
@@ -166,7 +169,7 @@ describe('probeMountSpecs: floor-observed extra paths', () => {
     const ledger = ledgerOf()
     await ledger.probeMountSpecs(port, plane)
     assert.equal(order.length, 0, 'no round sighting and no auth path: nothing to probe')
-    await ledger.probeMountSpecs(port, plane, LIVE)
+    await ledger.probeMountSpecs(port, plane, LIVE_EVIDENCE)
     assert.ok(order.includes('send /app-ctx/v3/api-docs'))
     assert.ok(
       order.every(s => s.startsWith('send /app-ctx/')),
@@ -188,7 +191,7 @@ describe('probeMountSpecs: floor-observed extra paths', () => {
       },
       ctl.signal,
     )
-    await ledgerOf().probeMountSpecs(port, tmp('plane'), LIVE)
+    await ledgerOf().probeMountSpecs(port, tmp('plane'), LIVE_EVIDENCE)
     assert.deepEqual(order, [])
   })
 })
@@ -199,96 +202,160 @@ const findAll = (root: string, name: string): string[] =>
     .filter(rel => rel.split('/').at(-1) === name)
     .map(rel => join(root, rel))
 
+/** What the Root's Turn 0 saw: plane rows, `route-coverage.json` dirs, and the run counters recorded before it. */
+interface Turn0View {
+  readonly openapiRows: number
+  readonly untouchedDirs: unknown
+  readonly counters: ReadonlyMap<string, number>
+}
+
+/** Run the coordinator until the Root's first LLM call, recording `order` (broker sends, `llm turn0`). */
+async function runToTurn0(o: {
+  order: string[]
+  target: string
+  send: MountSpecProbePort['send']
+  vault: Pick<MinimalSwarmRuntime['vault'], 'listTemplates' | 'listConcreteGets'>
+}): Promise<Turn0View | null> {
+  const runScratch = tmp('scratch')
+  const coverage = createRuntimeCoverageBinding({
+    origin: TARGET,
+    personas: [{ id: 'alice', authenticated: true }],
+    whiteBox: true,
+    factLog: inertFactLog,
+    bump: () => {},
+  })
+  after(() => coverage.dispose())
+  const mod = (rel: string) => ({
+    rel,
+    ext: '.ts',
+    score: 1,
+    routeRegistrations: 1,
+    pathLiteralCalls: 0,
+  })
+  coverage.seedSourceModules([mod('src/routes/items.ts'), mod('src/lib/db.ts')])
+  const ctl = new AbortController()
+  const counters = new Map<string, number>()
+  let turn0: Turn0View | null = null
+  const stop: SwarmLlmResponse = {
+    text: 'stopping',
+    toolCalls: [],
+    finishReason: 'stop',
+    usage: { inputTokens: 1, cachedInputTokens: 0, outputTokens: 1, costUsd: 0 },
+    model: 'mock',
+  }
+  const llm: SwarmLlmPort = {
+    model: 'mock',
+    contextWindow: 200_000,
+    calls: () => 0,
+    spendUsd: () => 0,
+    async complete() {
+      if (turn0 === null) {
+        o.order.push('llm turn0')
+        const [routes] = findAll(runScratch, OPENAPI_ROUTES_DOC)
+        const [cov] = findAll(runScratch, 'route-coverage.json')
+        turn0 = {
+          openapiRows: routes ? readFileSync(routes, 'utf8').trim().split('\n').length : 0,
+          untouchedDirs: cov ? JSON.parse(readFileSync(cov, 'utf8')).untouchedDirs : null,
+          counters: new Map(counters),
+        }
+      }
+      ctl.abort()
+      return stop
+    },
+  }
+  const rt = {
+    ...inertScanRuntimePorts(),
+    coverage: coverage.port,
+    getCoverageSummary: () => coverage.port.getSummary(),
+    allowedOrigins: [TARGET],
+    llm,
+    runScratchDir: runScratch,
+    personas: [{ id: 'alice', authenticated: true, tenant: null, role: null }],
+    authPaths: [],
+    broker: { send: o.send, factLogCount: () => 0 },
+    kernel: {
+      queryRbacPremise: unwiredPremiseQuery,
+      postSourceLead: () => {},
+      prove: async (input: { oracle: string }) => ({
+        confirmed: false,
+        oracle: input.oracle,
+        reasonCode: 'insufficient',
+      }),
+      listOracles: () => ['cross_tenant_read'],
+    },
+    vault: { ...o.vault, roleDenialCount: () => 0 },
+    surface: { read: () => null },
+    repo: null,
+    telemetry: {
+      recordEvent: () => undefined,
+      recordCounter: (name: string, delta = 1) =>
+        void counters.set(name, (counters.get(name) ?? 0) + delta),
+      spendUsd: () => 0,
+      elapsedSec: () => 1,
+    },
+  } as unknown as MinimalSwarmRuntime
+  await createCodingSwarmEngine('skip')
+    .run(rt, { target: o.target, budgetUsd: 5, signal: ctl.signal })
+    .catch(() => null) // the stop's settlement is not under test; Turn 0's view is
+  return turn0
+}
+
+/** The boot probe GET of the mounted spec precedes the Root's Turn 0. */
+function assertProbeBeforeTurn0(order: readonly string[]): void {
+  const probeAt = order.indexOf('send /app-ctx/v3/api-docs')
+  const llmAt = order.indexOf('llm turn0')
+  assert.ok(llmAt > 0, `the Root ran: ${order}`)
+  assert.ok(probeAt >= 0 && probeAt < llmAt, `boot probe precedes Turn 0: ${order}`)
+}
+
 describe('coordinator: the boot mount-spec probe runs before the Root Turn 0', () => {
   it('Turn 0 sees context-mounted openapi-routes.jsonl and route-coverage.json untouchedDirs', async () => {
     const order: string[] = []
-    const runScratch = tmp('scratch')
-    const coverage = createRuntimeCoverageBinding({
-      origin: TARGET,
-      personas: [{ id: 'alice', authenticated: true }],
-      whiteBox: true,
-      factLog: inertFactLog,
-      bump: () => {},
-    })
-    after(() => coverage.dispose())
-    const mod = (rel: string) => ({
-      rel,
-      ext: '.ts',
-      score: 1,
-      routeRegistrations: 1,
-      pathLiteralCalls: 0,
-    })
-    coverage.seedSourceModules([mod('src/routes/items.ts'), mod('src/lib/db.ts')])
-    const ctl = new AbortController()
-    let turn0: { openapiRows: number; untouchedDirs: unknown } | null = null
-    const stop: SwarmLlmResponse = {
-      text: 'stopping',
-      toolCalls: [],
-      finishReason: 'stop',
-      usage: { inputTokens: 1, cachedInputTokens: 0, outputTokens: 1, costUsd: 0 },
-      model: 'mock',
-    }
-    const llm: SwarmLlmPort = {
-      model: 'mock',
-      contextWindow: 200_000,
-      calls: () => 0,
-      spendUsd: () => 0,
-      async complete() {
-        if (turn0 === null) {
-          order.push('llm turn0')
-          const [routes] = findAll(runScratch, OPENAPI_ROUTES_DOC)
-          const [cov] = findAll(runScratch, 'route-coverage.json')
-          turn0 = {
-            openapiRows: routes ? readFileSync(routes, 'utf8').trim().split('\n').length : 0,
-            untouchedDirs: cov ? JSON.parse(readFileSync(cov, 'utf8')).untouchedDirs : null,
-          }
-        }
-        ctl.abort()
-        return stop
-      },
-    }
     const templates = LIVE.map(pathTemplate => ({ method: 'GET', pathTemplate }))
-    const rt = {
-      ...inertScanRuntimePorts(),
-      coverage: coverage.port,
-      getCoverageSummary: () => coverage.port.getSummary(),
-      allowedOrigins: [TARGET],
-      llm,
-      runScratchDir: runScratch,
-      personas: [{ id: 'alice', authenticated: true, tenant: null, role: null }],
-      authPaths: [],
-      broker: { send: loopbackBroker(order), factLogCount: () => 0 },
-      kernel: {
-        queryRbacPremise: unwiredPremiseQuery,
-        postSourceLead: () => {},
-        prove: async (input: { oracle: string }) => ({
-          confirmed: false,
-          oracle: input.oracle,
-          reasonCode: 'insufficient',
-        }),
-        listOracles: () => ['cross_tenant_read'],
-      },
-      vault: {
-        listTemplates: () => templates,
-        listConcreteGets: () => [],
-        roleDenialCount: () => 0,
-      },
-      surface: { read: () => null },
-      repo: null,
-      telemetry: {
-        recordEvent: () => undefined,
-        recordCounter: () => {},
-        spendUsd: () => 0,
-        elapsedSec: () => 1,
-      },
-    } as unknown as MinimalSwarmRuntime
-    await createCodingSwarmEngine('skip')
-      .run(rt, { target: `${TARGET}/`, budgetUsd: 5, signal: ctl.signal })
-      .catch(() => null) // the stop's settlement is not under test; Turn 0's view is
-    const probeAt = order.indexOf('send /app-ctx/v3/api-docs')
-    const llmAt = order.indexOf('llm turn0')
-    assert.ok(llmAt > 0, `the Root ran: ${order}`)
-    assert.ok(probeAt >= 0 && probeAt < llmAt, `boot probe precedes Turn 0: ${order}`)
-    assert.deepEqual(turn0, { openapiRows: 2, untouchedDirs: ['src/lib/', 'src/routes/'] })
+    const turn0 = await runToTurn0({
+      order,
+      target: `${TARGET}/`,
+      send: loopbackBroker(order),
+      vault: { listTemplates: () => templates, listConcreteGets: () => [] },
+    })
+    assertProbeBeforeTurn0(order)
+    assert.equal(turn0?.openapiRows, 2)
+    assert.deepEqual(turn0?.untouchedDirs, ['src/lib/', 'src/routes/'])
+  })
+
+  it('Basic-Auth, no auth path, no floor 2xx: Phase-0 vault concrete GETs mount the probe before Turn 0', async () => {
+    const order: string[] = []
+    // The floor replays draw no 2xx and `GET /` is a 404: only the Phase-0 vault frames carry the mount.
+    const concrete = [...LIVE, 'http://127.0.0.2:9/app-other/a/b'].map(path => ({
+      method: 'GET' as const,
+      origin: path.startsWith('/') ? TARGET : new URL(path).origin,
+      pathAndQuery: path.startsWith('/') ? `${path}?page=1` : new URL(path).pathname,
+      pathTemplate: path,
+    }))
+    const turn0 = await runToTurn0({
+      order,
+      target: `${TARGET}/`,
+      send: loopbackBroker(order, 404),
+      vault: { listTemplates: () => [], listConcreteGets: () => concrete },
+    })
+    assertProbeBeforeTurn0(order)
+    assert.ok(
+      order.every(s => !s.startsWith('send /app-other')),
+      `off-origin frame probed: ${order}`,
+    )
+    assert.equal(turn0?.openapiRows, 2)
+    assert.equal(turn0?.counters.get('coding_swarm.route_ledger.served_spec_ops'), 2)
+  })
+
+  it('a non-root target pathname alone mounts the boot probe before Turn 0', async () => {
+    const order: string[] = []
+    const turn0 = await runToTurn0({
+      order,
+      target: `${TARGET}/app-ctx/`,
+      send: loopbackBroker(order, 404),
+      vault: { listTemplates: () => [], listConcreteGets: () => [] },
+    })
+    assertProbeBeforeTurn0(order)
+    assert.equal(turn0?.counters.get('coding_swarm.route_ledger.served_spec_ops'), 2)
   })
 })

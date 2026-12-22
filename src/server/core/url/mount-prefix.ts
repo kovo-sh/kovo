@@ -7,13 +7,14 @@ import { assertNever } from '../../../shared/run-status.ts'
 import { normalizeRouteShape } from '../coverage/obligation-priority.ts'
 
 /**
- * One piece of base-prefix evidence: a live non-404 same-origin path shape, an attested persona auth pathname, or the
- * same-origin path the root `GET /` redirected to.
+ * One piece of base-prefix evidence: a live non-404 same-origin path shape, an attested persona auth pathname, the
+ * same-origin path the root `GET /` redirected to, or the operator target URL's own non-root pathname.
  */
 export type MountPrefixEvidence =
   | { readonly kind: 'live_shape'; readonly path: string }
   | { readonly kind: 'auth_path'; readonly path: string }
   | { readonly kind: 'root_redirect'; readonly path: string }
+  | { readonly kind: 'target_path'; readonly path: string }
 
 /** Distinct live shapes a leading literal run must explain before it is the dominant base prefix. */
 const MIN_DOMINANT_MOUNT_MATCHES = 3
@@ -72,13 +73,15 @@ export function rootRedirectMountPrefix(finalPathAndQuery: string): string | nul
 /**
  * Observed live base / mount prefixes, from wire facts only: the dominant leading literal run of the distinct live
  * same-origin shapes (`dominantLiveRunOf`), then each attested auth pathname's directory with `>= 2` literal segments
- * before its leaf (`/ctx/api/v1/auth` -> `/ctx/api/v1`), then each root-redirect mount (`rootRedirectMountPrefix`).
+ * before its leaf (`/ctx/api/v1/auth` -> `/ctx/api/v1`), then each root-redirect mount (`rootRedirectMountPrefix`), then
+ * the leading literal run of each operator target pathname (`/app-ctx/` -> `/app-ctx`).
  * Query and fragment never reach a prefix; a cross-origin (`//host`) or relative path is skipped.
  */
 export function inferObservedLiveMountPrefixes(evidence: Iterable<MountPrefixEvidence>): string[] {
   const shapes = new Set<string>()
   const authDirs = new Set<string>()
   const redirects = new Set<string>()
+  const targets = new Set<string>()
   for (const e of evidence) {
     if (!e.path.startsWith('/') || e.path.startsWith('//')) continue
     switch (e.kind) {
@@ -95,12 +98,18 @@ export function inferObservedLiveMountPrefixes(evidence: Iterable<MountPrefixEvi
         if (prefix !== null) redirects.add(prefix)
         break
       }
+      case 'target_path': {
+        const segs = shapeSegmentsOf(e.path)
+        const literal = segs.slice(0, segs.includes('{id}') ? segs.indexOf('{id}') : segs.length)
+        if (literal.length > 0) targets.add(`/${literal.join('/')}`)
+        break
+      }
       default:
         assertNever(e, 'MountPrefixEvidence')
     }
   }
   const live = dominantLiveRunOf(shapes)
-  return [...new Set([...(live === null ? [] : [live]), ...authDirs, ...redirects])]
+  return [...new Set([...(live === null ? [] : [live]), ...authDirs, ...redirects, ...targets])]
 }
 
 /**
