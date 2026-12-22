@@ -1,8 +1,8 @@
 /**
  * QA-7D42-B (c60-2046d38526 part 2): a REST JSON body key shadowing a same-named query arg has two readings (the server may
  * bind either one), like a repeated form key. The REST codec keeps both readings (`[query, body]`, never overwriting the
- * query value) and the argument decode fails closed (`decodeSucceeded: false`), so no kernel selector plane (the owner-sent
- * capability veto included) reads a single guessed value. Pure, in-process, no network.
+ * query value), so every kernel selector plane (the owner-sent capability veto included) reads both values, never a single
+ * guessed one; the kernel address surface refuses the collision itself (`duplicate_key`). Pure, in-process, no network.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -23,13 +23,13 @@ const req = (path: string, body: unknown): ProtocolRequestInput => ({
 })
 const meta = (r: ProtocolRequestInput) => decodeRequestArgsMeta(r, decodeProtocolRequest(r))
 
-describe('REST JSON body shadowing a query arg fails closed', () => {
-  it('a body key shadowing a query key keeps both readings and is not a succeeded decode', () => {
+describe('REST JSON body shadowing a query arg never overwrites the query reading', () => {
+  it('a body key shadowing a query key keeps both readings on the selector plane (never overwritten)', () => {
     const r = req('/api/v1/folders?folderId=fld_a7', { folderId: 'fld_b1', name: 'quarterly' })
     assert.deepEqual(decodeProtocolRequest(r).args.folderId, ['fld_a7', 'fld_b1'])
     const m = meta(r)
-    assert.equal(m.decodeSucceeded, false)
-    assert.equal(extractSelectorPlanes(m.args, m.decodeSucceeded), null)
+    assert.deepEqual(m.args.folderId, ['fld_a7', 'fld_b1'])
+    assert.deepEqual(extractSelectorPlanes(m.args, m.decodeSucceeded)?.values, ['fld_a7', 'fld_b1', 'quarterly'])
   })
 
   it('control: disjoint query and body keys decode with both values', () => {

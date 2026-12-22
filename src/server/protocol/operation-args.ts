@@ -15,7 +15,6 @@ import {
   headerCI,
   isOversizedJsonText,
   isRecord,
-  jsonBodyShadowsQuery,
   MAX_JSON_PARSE_CHARS,
   multipartJsonField,
   parseJsonLoose,
@@ -204,9 +203,9 @@ export function decodeRequestArgsMeta(
   )
     return ret(false)
   if (decoded.transport === 'rest') {
-    if (!hasB) return ret(true)
-    // A JSON body key shadowing a query arg is ambiguous (the server may bind either reading), like a repeated form key.
-    if (isRecord(v.bodyJson)) return ret(!jsonBodyShadowsQuery(v.bodyJson, v.query))
+    // A JSON body key shadowing a query arg decodes to both readings (`[query, body]`, `decodeRestRequest`): every value
+    // stays on the selector plane, and the kernel address surface refuses the collision with its own `duplicate_key` gap.
+    if (!hasB || isRecord(v.bodyJson)) return ret(true)
     if (
       typeof req.body === 'string' &&
       hasMediaType(v.headers, 'application/x-www-form-urlencoded')

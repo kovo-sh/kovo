@@ -436,14 +436,6 @@ export function decodeFormFields(
   return { fields, dup }
 }
 
-/** Whether a JSON body key shadows a same-named query arg (two readings: the server may bind either one). */
-export function jsonBodyShadowsQuery(
-  body: Readonly<Record<string, unknown>>,
-  query: Readonly<Record<string, string>>,
-): boolean {
-  return Object.keys(body).some(k => Object.hasOwn(query, k))
-}
-
 /** JSON body args; a key shadowing a query arg keeps both readings as `[query, body]`, never overwriting the query value. */
 function jsonBodyArgs(
   body: Readonly<Record<string, unknown>>,
