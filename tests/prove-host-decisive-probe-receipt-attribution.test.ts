@@ -6,23 +6,31 @@
  */
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
-import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import {
   bindHostReceiptPersistence,
   hostReceiptTargetOf,
 } from '../src/server/engine/coding-swarm/seam-host-receipt.ts'
 import { createSeamKernelPort } from '../src/server/engine/coding-swarm/seam-kernel-port.ts'
-import { CodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import {
   receiptProbeExchangeIdOf,
   withSettledProbe,
 } from '../src/server/verify/coding-prove/prove-receipt-probe.ts'
 import { createHostFactLog } from '../src/server/verify/coding-prove/support/host-tenancy-helpers.ts'
 import type { ConfirmedOutcome, FindingSink } from '../src/server/verify/finding-sink.ts'
+import {
+  loopbackBrokerSend,
+  loopbackPersonaInfos,
+  startJsonFixture,
+  type FixtureReply,
+  type FixtureRequest,
+  type LoopbackPersona,
+} from './helpers/universal-prove-loopback.ts'
 
-const origin = 'http://127.0.0.1:1'
+process.env.KOVO_ALLOW_LOCAL_LAB = '1'
+
 const LEDGER = '/api/v1/ledgers/8'
 const VAULT = '/api/v1/vaults/1'
+const COLLECTION = '/api/v1/vaults'
 
 /** One round's raw script exchanges: the baseline ledger read is tagged first; the vault pair is what the kernel cites. */
 const roundExchanges = (r: string) => [
@@ -46,18 +54,45 @@ test('decisive probe of a confirmed round is always a member of the confirming r
   assert.equal(receiptProbeExchangeIdOf(roundExchanges('r2'), undefined), null)
 })
 
-function harness() {
+const PERSONAS: readonly LoopbackPersona[] = [
+  { handle: 'alice', tenant: 'tenant-a', role: 'member', token: 'sess-alice-7c41e9a2d3' },
+  { handle: 'bob', tenant: 'tenant-b', role: 'member', token: 'sess-bob-2f86b0c5e1' },
+]
+
+/**
+ * Vault 1 is alice's (tenant-a); the flaw: any authenticated caller reads it (`clean`: only alice). The ledger and the
+ * collection serve every authenticated caller.
+ */
+function vaultApp(twin: 'vulnerable' | 'clean') {
+  let note = ''
+  return ({ actor, method, url, json }: FixtureRequest): FixtureReply => {
+    if (actor === null) return [401, { error: 'unauthorized' }]
+    if (url.pathname === LEDGER) return [200, { id: 8, entries: [] }]
+    if (url.pathname === COLLECTION) return [200, { items: [{ id: 1 }] }]
+    if (url.pathname !== VAULT) return [404, { error: 'not_found' }]
+    if (twin === 'clean' && actor !== 'alice') return [403, { error: 'forbidden' }]
+    if (method === 'PUT') {
+      if (actor !== 'alice') return [403, { error: 'forbidden' }]
+      note = String(json['note'] ?? '')
+    }
+    return [200, { id: 1, tenant: 'tenant-a', note }]
+  }
+}
+
+/** alice plants a canary in vault 1; bob reads the baseline ledger, then probes vault 1 (a trailing collection read). */
+const script = (trailing: boolean) => `
+  const canary = kovo.mint('victimCanary')
+  kovo.bind({ victimSetup: await kovo.http('alice', { method: 'PUT', url: '${VAULT}', json: { note: canary } }) })
+  await kovo.http('bob', '${LEDGER}')
+  kovo.bind({ control: await kovo.http('alice', '${VAULT}') })
+  await kovo.diff({ probe: () => kovo.http('bob', '${VAULT}') })
+  ${trailing ? `await kovo.http('bob', '${COLLECTION}')` : ''}
+`
+
+/** The real seam kernel port over the brokered loopback fixture, persisting into a recording `FindingSink`. */
+async function harness(t: TestContext, twin: 'vulnerable' | 'clean' = 'vulnerable') {
+  const origin = await startJsonFixture(t, PERSONAS, vaultApp(twin))
   const factLog = createHostFactLog()
-  for (const r of ['r1', 'r2'])
-    for (const e of roundExchanges(r))
-      factLog.recordExchange({
-        exchangeId: e.exchangeId,
-        origin,
-        method: 'GET',
-        pathAndQuery: e.path,
-        status: 200,
-        actor: 'alice',
-      })
   const confirms: ConfirmedOutcome[] = []
   const sink: FindingSink = {
     confirm: outcome => {
@@ -91,64 +126,43 @@ function harness() {
       },
       bump: (name, delta = 1) => void counters.set(name, (counters.get(name) ?? 0) + delta),
     },
-    async () => {
-      throw new Error('Unexpected network request')
-    },
+    loopbackBrokerSend(t, origin, PERSONAS, factLog),
     [origin],
-    [],
+    loopbackPersonaInfos(PERSONAS),
   )
   return { kernel, confirms, counters, factLog }
 }
 
-const confirmed: ProofScriptOutcome = {
-  confirmed: true,
-  oracle: 'tenancy_canary',
-  round: 2,
-  reasonCode: 'kernel_confirmed',
-  receiptId: 'run-1:r1-control+r1-probe+r2-control+r2-probe',
-  receipt: { round1: receiptOf('r1'), round2: receiptOf('r2') },
-}
+const prove = (h: Awaited<ReturnType<typeof harness>>, trailing = false) =>
+  h.kernel.runProofScript({ oracle: 'tenancy_canary', mode: 'read', script: script(trailing) })
 
-function stubHost(t: TestContext, probeExchangeId: string | null): void {
-  t.mock.method(
-    CodingProveHost.prototype,
-    'runProofScriptDecisive',
-    async (): ReturnType<CodingProveHost['runProofScriptDecisive']> => ({
-      outcome: confirmed,
-      probeExchangeId,
-    }),
-  )
-}
-
-const prove = (h: ReturnType<typeof harness>) =>
-  h.kernel.runProofScript({ oracle: 'tenancy_canary', script: "await fetch(kovo.origin + '/')" })
+const pathOf = (h: Awaited<ReturnType<typeof harness>>, id: string | null | undefined) =>
+  id ? new URL(h.factLog.getExchange(id)?.pathAndQuery ?? '', 'http://x').pathname : null
 
 test('multi-endpoint proof persists on the confirmed vault route, never the baseline ledger', async t => {
-  const h = harness()
-  stubHost(t, receiptProbeExchangeIdOf(roundExchanges('r2'), receiptOf('r2')))
+  const h = await harness(t)
   const out = await prove(h)
-  assert.equal(out.confirmed, true)
+  assert.equal(out.confirmed, true, JSON.stringify(out))
   assert.equal(h.confirms.length, 1)
   assert.equal(h.confirms[0]!.path, VAULT)
   assert.equal(h.counters.get('kernel.script_probe_outside_receipt'), undefined)
-})
-
-test('defense in depth: a decisive probe outside the receipt never names the finding', async t => {
-  const h = harness()
-  stubHost(t, 'r2-baseline')
-  const out = await prove(h)
-  assert.equal(out.confirmed, true)
-  assert.equal(h.confirms.length, 1)
-  assert.notEqual(h.confirms[0]!.path, LEDGER)
-  assert.equal(h.confirms[0]!.path, VAULT)
-  assert.equal(h.counters.get('kernel.script_probe_outside_receipt'), 1)
+  // The round cites its baseline ledger read too; the kernel-settled probe stamp names bob's vault read, never it.
+  const round2 = (out.receipt as { round2?: Record<string, unknown> }).round2 ?? {}
+  const cited = (round2['exchangeIds'] ?? []) as readonly string[]
+  assert.ok(cited.some(id => pathOf(h, id) === LEDGER))
+  const probe = receiptProbeExchangeIdOf(
+    cited.map(exchangeId => ({ exchangeId, path: pathOf(h, exchangeId) ?? '' })),
+    round2,
+  )
+  assert.equal(probe, round2['probeExchangeId'])
+  assert.equal(pathOf(h, probe), VAULT)
+  assert.equal(h.factLog.getExchange(probe ?? '')?.actor, 'bob')
 })
 
 /**
  * Untagged 4-exchange receipt: the kernel settled `probe` on the item route, but the round's last cited exchange is a
  * trailing collection control. The settlement's stamped `probeExchangeId` names the item probe, never the control.
  */
-const COLLECTION = '/api/v1/vaults'
 const untagged = [
   { exchangeId: 'u-anchor', path: VAULT },
   { exchangeId: 'u-probe', path: VAULT },
@@ -185,33 +199,19 @@ test('clean twin: a probe stamp outside the receipt is never stamped nor honored
   assert.ok(untaggedExchangeIds.includes(probe!))
 })
 
-test('seam port persists a stamped untagged receipt on the item probe route, never the trailing control', async t => {
-  const h = harness()
-  for (const e of untagged)
-    h.factLog.recordExchange({
-      exchangeId: e.exchangeId,
-      origin,
-      method: 'GET',
-      pathAndQuery: e.path,
-      status: e.exchangeId === 'u-anon-401' ? 401 : 200,
-      actor: e.exchangeId === 'u-anon-401' ? 'anonymous' : 'alice',
-    })
-  const stamped = withSettledProbe({ confirmed: true, receipt: untaggedReceipt }, 'u-probe').receipt
-  t.mock.method(
-    CodingProveHost.prototype,
-    'runProofScriptDecisive',
-    async (): ReturnType<CodingProveHost['runProofScriptDecisive']> => ({
-      outcome: {
-        ...confirmed,
-        receiptId: `run-1:${untaggedExchangeIds.join('+')}`,
-        receipt: { round1: stamped, round2: stamped },
-      },
-      probeExchangeId: receiptProbeExchangeIdOf(untagged, stamped),
-    }),
-  )
-  const out = await prove(h)
-  assert.equal(out.confirmed, true)
+test('seam port persists on the item probe route, never a trailing collection read', async t => {
+  const h = await harness(t)
+  const out = await prove(h, true)
+  assert.equal(out.confirmed, true, JSON.stringify(out))
   assert.equal(h.confirms.length, 1)
   assert.equal(h.confirms[0]!.path, VAULT)
   assert.equal(h.counters.get('kernel.script_probe_outside_receipt'), undefined)
+  assert.ok(h.factLog.orderedExchanges().some(f => f.pathAndQuery === COLLECTION))
+})
+
+test('clean twin: the vault refuses the peer, so nothing confirms or persists (0 FP)', async t => {
+  const h = await harness(t, 'clean')
+  const out = await prove(h, true)
+  assert.equal(out.confirmed, false, JSON.stringify(out))
+  assert.equal(h.confirms.length, 0)
 })

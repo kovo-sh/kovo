@@ -34,22 +34,16 @@ import { unwrapExpression } from '../lib/ts-unwrap-expression.mts'
  * stem (`testStem`: the path under `tests/` without `.test.{ts,mts}`): a debt ledger, never a suite selector.
  */
 export const INTERNAL_MOCK_BASELINE: Readonly<Record<string, number>> = {
-  'chain-composite-persistence': 1,
   'dag-zero-nonkernel-storage': 2,
   'djlogs-sdk-and-wire-parity': 1,
   'esa-atomic-sink-drain-and-abort-race': 2,
   'host-receipt-oob-and-actor-provenance': 1,
   'persona-auth-session-hardening': 2,
-  'prove-host-decisive-probe-receipt-attribution': 2,
   'prove-host-ergonomics-settlement': 1,
   'prove-reason-code-telemetry-preservation': 1,
-  'pulse6-universal-host-receipt-identity': 1,
   'replay-retest-broker-cut-body-mark': 1,
   'run-session-dispose-attach-fork-teardown': 1,
-  'seam-host-receipt-browser-exec': 1,
-  'seam-host-receipt-persistence': 3,
   'seam-oob-custody-and-arena-listener': 1,
-  'seam-verdict-target-route': 2,
 }
 
 export type InternalMockKind = 'mock-module' | 'mock-method' | 'prototype-patch' | 'define-property'

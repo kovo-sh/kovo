@@ -26,23 +26,16 @@ import {
   bindHostReceiptPersistence,
   type HostConfirmedProofReceipt,
 } from '../src/server/engine/coding-swarm/seam-host-receipt.ts'
-import { createSeamKernelPort } from '../src/server/engine/coding-swarm/seam-kernel-port.ts'
+import {
+  createSeamKernelPort,
+  type SeamProveSend,
+} from '../src/server/engine/coding-swarm/seam-kernel-port.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { Store } from '../src/server/store.ts'
-import { CodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import type { ConfirmedChainComposite } from '../src/server/verify/coding-prove/prove-chain-settlement.ts'
-import {
-  createCodingProveHost,
-  type CodingProveHostOptions,
-} from '../src/server/verify/coding-prove/prove-host.ts'
-import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import type { CompositeGradeInput } from '../src/server/verify/composite-grade.ts'
 import { createRecordingFindingSink } from './helpers/finding-sink-fake.ts'
-import {
-  attestedPersonas,
-  fakeBrokerPersonaAttestation,
-  proveHostTestPorts,
-} from './helpers/prove-host-test-ports.ts'
+import { attestedPersonas, fakeBrokerPersonaAttestation } from './helpers/prove-host-test-ports.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 
@@ -89,15 +82,16 @@ async function startTarget(decoy: 'denied' | 'served') {
 }
 
 /**
- * A real prove host on `origin` whose transport records every hop (host-stamped tenant) into `factLog`. Its host clock
- * is strictly monotone, so a hop sent after another completed gets a span strictly after it (the kernel's strict
- * `done < sent` host order; a millisecond clock would tie the decoy-first ablation control with its consumer).
+ * The loopback transport the real seam kernel port binds: it records every hop (host-stamped tenant) into `factLog`.
+ * Its host clock is strictly monotone, so a hop sent after another completed gets a span strictly after it (the
+ * kernel's strict `done < sent` host order; a millisecond clock would tie the decoy-first ablation control with its
+ * consumer).
  */
-function recordingHost(origin: string, factLog: HostFactLog): CodingProveHost {
+function recordingSend(factLog: HostFactLog): SeamProveSend {
   let seq = 0
   let clock = 0
   const tick = () => (clock = Math.max(Date.now(), clock + 1))
-  const send: CodingProveHostOptions['send'] = async (persona, req, signal, custody) => {
+  return async (persona, req, signal, custody) => {
     const declared = PERSONAS.find(p => p.id === persona)
     const headers = {
       ...(req.headers ?? {}),
@@ -145,14 +139,6 @@ function recordingHost(origin: string, factLog: HostFactLog): CodingProveHost {
       ...(attestation ? { credentialFingerprint: attestation.credentialFingerprint } : {}),
     }
   }
-  const recording = bindRecordedEvidence(factLog, send)
-  return createCodingProveHost({
-    ...proveHostTestPorts(recording.evidence),
-    runId: RUN_ID,
-    targetOrigin: origin,
-    personas: PERSONAS,
-    send: recording.send,
-  })
 }
 
 /** `producer`'s leak hop, then `consumer`'s `/act` hop (`method`) carrying the bound token. */
@@ -184,8 +170,8 @@ async function persistenceRun(t: TestContext, origin: string) {
 }
 
 /**
- * Run the real chain proof on a real target, then settle that exact outcome through the real seam kernel port into
- * the real FindingSink (only the host verdict boundary is replayed: the seam re-uses the real round outcome).
+ * Run the real chain proof on a real target through the real seam kernel port (its own prove host over the recording
+ * loopback transport), settling into the real FindingSink.
  */
 async function proveAndPersist(
   t: TestContext,
@@ -194,12 +180,7 @@ async function proveAndPersist(
   const target = await startTarget(opts.decoy)
   t.after(() => target.close())
   const factLog = new HostFactLog({ runId: RUN_ID })
-  const decisive = await recordingHost(target.origin, factLog).runProofScriptDecisive({
-    oracle: opts.oracle,
-    script: opts.script,
-  })
   const run = await persistenceRun(t, target.origin)
-  t.mock.method(CodingProveHost.prototype, 'runProofScriptDecisive', async () => decisive)
   const counters: string[] = []
   const kernel = createSeamKernelPort(
     {
@@ -228,11 +209,9 @@ async function proveAndPersist(
       },
       bump: name => counters.push(name),
     },
-    async () => {
-      throw new Error('Unexpected network request')
-    },
+    recordingSend(factLog),
     [target.origin],
-    [],
+    PERSONAS,
   )
   const out = await kernel.runProofScript({ oracle: opts.oracle, script: opts.script })
   return { ...run, out, counters, factLog }
