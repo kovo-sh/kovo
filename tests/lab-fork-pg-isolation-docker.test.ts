@@ -289,7 +289,14 @@ test(
     await docker(
       [
         ...['run', '-d', '--pull=never', '--name', sibling, '--network', liveNet],
-        ...['--network-alias', 'cache', ...hardened, ...labels, '--label', 'dev.kovo.role=ext-sidecar'],
+        ...[
+          '--network-alias',
+          'cache',
+          ...hardened,
+          ...labels,
+          '--label',
+          'dev.kovo.role=ext-sidecar',
+        ],
         ...['--', RELAY_IMAGE],
         ...['node', '-e', cacheJs],
       ],

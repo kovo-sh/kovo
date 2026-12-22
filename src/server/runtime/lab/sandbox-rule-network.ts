@@ -6,9 +6,16 @@
  */
 import { isPlainHostAlias } from './sandbox-rule-add-host.ts'
 
+const isNetworkNameChar = (ch: string, first: boolean): boolean =>
+  (ch >= 'a' && ch <= 'z') ||
+  (ch >= 'A' && ch <= 'Z') ||
+  (ch >= '0' && ch <= '9') ||
+  (!first && (ch === '_' || ch === '.' || ch === '-'))
+
 /** `--network` value check: `null` for a plain, non-`host` network name, else why it is refused. */
 export function checkContainerNetwork(value: string): string | null {
-  if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(value)) {
+  const chars = [...value]
+  if (chars.length === 0 || !chars.every((ch, i) => isNetworkNameChar(ch, i === 0))) {
     return `network "${value}" is not a plain network name (host/container:/ns: modes are forbidden)`
   }
   return value.toLowerCase() === 'host' ? 'host networking is forbidden' : null

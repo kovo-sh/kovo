@@ -242,7 +242,10 @@ test('booted-lab discovery gaps fail closed: an undiscovered second Postgres nev
   )
   assert.equal(found.kind, 'gaps')
   assert.equal(found.kind === 'gaps' ? found.reason : '', 'db_discovery_incomplete')
-  assert.match(found.kind === 'gaps' ? found.gaps.join('\n') : '', /secret_file_refused: postgres@d{12}/)
+  assert.match(
+    found.kind === 'gaps' ? found.gaps.join('\n') : '',
+    /secret_file_refused: postgres@d{12}/,
+  )
   assert.ok(!lab.calls.some(a => a[0] === 'exec'), 'no sibling listing over an incomplete DB set')
 
   // A run container no inspect can read is a gap too (it could be a live DB), never silently skipped.
@@ -261,7 +264,11 @@ test('booted-lab discovery gaps fail closed: an undiscovered second Postgres nev
   // Zero gaps and zero DBs: discovery completes (the router then refuses `no_lab_db`, never a fork on a guess).
   const clean = bootedLab({ [app]: ['/kovo-lab-app-1', ['NODE_ENV=production'], '/', [], {}] })
   assert.deepEqual(
-    await discoverLabForkLiveDbs(clean.exec, { kind: 'kovo_lab', runId: 'run-ok' }, AbortSignal.timeout(2_000)),
+    await discoverLabForkLiveDbs(
+      clean.exec,
+      { kind: 'kovo_lab', runId: 'run-ok' },
+      AbortSignal.timeout(2_000),
+    ),
     { kind: 'discovered', conns: [] },
   )
 })

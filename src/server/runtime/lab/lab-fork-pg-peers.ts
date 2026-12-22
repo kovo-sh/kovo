@@ -10,8 +10,8 @@
  *     `dev.kovo.lab` / `dev.kovo.run` labels: the run's relays, sinkhole and other forks; nothing dials them by a service
  *     name).
  *   - {@link PgForkBridgePeer bridgeable}: ONLY this run's own host-stamped infrastructure answering service names: a
- *     container labelled `dev.kovo.lab=1`, `dev.kovo.run=<runId>` AND a bridge role the host itself stamps at launch
- *     (`dev.kovo.role` = `proxy`, the lab proxy's `kovo-egress` sink; `ext-sidecar`, the `kovo-ext` pipes), none of
+ *     container labelled `dev.kovo.lab=1`, `dev.kovo.run=<runId>` AND a relay role the host itself stamps at launch
+ *     (`LAB_RELAY_ROLES`: the lab proxy's `kovo-egress` sink, the `kovo-ext` pipes), none of
  *     whose names a clone answers. The fork bridge carries it, dual-homed under exactly those names
  *     (`lab-fork-pg-bridge.ts`); a container never forwards packets between its networks, so no live server becomes
  *     L3-reachable through it.
@@ -25,16 +25,9 @@
 import type { DbPlantExecutor } from './db-plant.ts'
 import { shortId } from './lab-db-anchor.ts'
 import type { PgServerS0 } from './lab-fork-pg-server.ts'
-import { LAB_LABELS } from './lab-proxy-spec.ts'
+import { LAB_LABELS, LAB_RELAY_ROLES } from './lab-proxy-spec.ts'
 import { isPlainHostAlias } from './sandbox-rule-add-host.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
-
-/**
- * The `dev.kovo.role` values of this run's own relays the fork bridge may carry: the lab proxy (`kovo-egress` sink) and
- * the `kovo-ext` sidecar. Each is stamped by the host at launch (`lab-proxy.ts`, `lab-external-sidecar.ts`) and
- * forwards only to host-owned sinks, never to a live database.
- */
-const PG_FORK_BRIDGE_ROLES: ReadonlySet<string> = new Set(['proxy', 'ext-sidecar'])
 
 /** A live-network peer the fork bridge carries: its engine id and every service name it answers on the live network. */
 export interface PgForkBridgePeer {
@@ -135,7 +128,8 @@ export async function attestPgForkPeers(
     if ([...served, name, shortId(id)].every(n => n === '' || cloned.has(n))) continue
     const frontsLive = known.some(n => cloned.has(n)) || served.some(n => cloned.has(n))
     // The absolute invariant: only this run's host-stamped bridge relays ever join a fork bridge, never a live sibling.
-    const relay = ours && PG_FORK_BRIDGE_ROLES.has(asString(labels[LAB_LABELS.role]))
+    const role = labels[LAB_LABELS.role]
+    const relay = ours && (role === LAB_RELAY_ROLES.proxy || role === LAB_RELAY_ROLES.extSidecar)
     if (!relay || frontsLive || name === '' || !served.every(isPlainHostAlias)) {
       unreachable.push(label)
       continue

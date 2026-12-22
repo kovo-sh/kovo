@@ -504,6 +504,7 @@ test('LabForkRouter refuses a multi-DB fork whose primary mounts a PostgreSQL so
   const gap = await routerHarness(t, {
     discovery: {
       kind: 'gaps',
+      reason: 'db_sibling_discovery_gap',
       gaps: ['postgres@kovo-lab-db-0011aabbcc databases: permission denied'],
     },
     forks: [pg('kovo_fork_a')],

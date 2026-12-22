@@ -521,7 +521,10 @@ test('bridged peers: each attachment is ledgered before connect and detached bef
     { kind: 'network', name: network },
     { kind: 'attachment', network, container: mail.container },
   ])
-  assert.ok(!h.calls.some(a => a[0] === 'network' && a[1] === 'rm'), 'no network rm after a failed detach')
+  assert.ok(
+    !h.calls.some(a => a[0] === 'network' && a[1] === 'rm'),
+    'no network rm after a failed detach',
+  )
   // Once the engine no longer lists it, stop settles; `cache` was detached before the bridge `rm`.
   mailListed = false
   await stopForkPgIsolation(h.io, ledger)

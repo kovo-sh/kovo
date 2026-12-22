@@ -448,12 +448,15 @@ test('attach fork (Postgres sibling cluster) fails closed: a sibling listing gap
   for (const reason of ['db_sibling_discovery_gap', 'db_discovery_incomplete'] as const) {
     const gapped = fakeEngine({ env: SIBLING_ENV, user: 'node', mounts: [], networks: ['n'] }, port)
     const h1 = harness(t, gapped, { kind: 'gaps', reason, gaps: [`${DB_ID}: permission denied`] })
-    assert.deepEqual(
-      await h1.router.portFor('run-gap', ORIGIN).fork(AbortSignal.timeout(2_000)),
-      { kind: 'unavailable', reason },
-    )
+    assert.deepEqual(await h1.router.portFor('run-gap', ORIGIN).fork(AbortSignal.timeout(2_000)), {
+      kind: 'unavailable',
+      reason,
+    })
     assert.deepEqual(h1.ledger().frozen, [], `${reason}: no universe starts over an unattested set`)
-    assert.ok(!gapped.calls.some(a => a[0] === 'run'), `${reason}: no fork launched, no server dumped`)
+    assert.ok(
+      !gapped.calls.some(a => a[0] === 'run'),
+      `${reason}: no fork launched, no server dumped`,
+    )
     await h1.router.disposeRun('run-gap')
   }
 

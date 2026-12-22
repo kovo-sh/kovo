@@ -278,7 +278,10 @@ describe('SANDBOX-RULE argv monitor: network connect', () => {
       [['network', 'connect', fork, 'kovo-'], /forbidden_value/],
       [['network', 'connect', fork, '--privileged'], /flag_not_allowlisted|malformed/],
       // Any network that is not a Kovo lab bridge (a live compose network, a bare name).
-      [['network', 'connect', 'app-a_default', 'kovo-lab-forkrelay-1'], /forbidden_value.*lab network/],
+      [
+        ['network', 'connect', 'app-a_default', 'kovo-lab-forkrelay-1'],
+        /forbidden_value.*lab network/,
+      ],
       [['network', 'connect', 'bridge', 'c'.repeat(64)], /forbidden_value/],
     ]
     for (const [argv, code] of forbidden) rejects('network', argv, 'lab', code)
