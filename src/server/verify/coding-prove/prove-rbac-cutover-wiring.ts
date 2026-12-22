@@ -9,6 +9,8 @@
  *     unsequenced hop or a seq collision fails the merge closed.
  *   - {@link resolveProbeLivePremise}: the live premise resolver over the round as it stands (re-run after an alive read),
  *     fed only the ledger witnesses that precede the probe in the same fact-log order (`witnessesBeforeProbe`).
+ *   - {@link resolveRoundWireRoleDominance}: KU-2 `wire_role_dominance` arms of a write probe, proposed from the round's
+ *     own complete transcript (`live-wire-role-dominance.ts`) when no ledger tier binds.
  *   - {@link probeMemberAlive}: the host-brokered `memberAlive` read (`ensureMemberAlive`) of the probe persona when the
  *     live premise resolver found no post-denial liveness read.
  *   - {@link controlExchangesFor}: the round's kernel control hops minus an H2 premise's own specificity control.
@@ -26,6 +28,10 @@ import {
   type DynamicPremiseOutcome,
   type LiveDynamicDenialWitness,
 } from '../inline/live-dynamic-role-premises.ts'
+import {
+  resolveLiveWireRoleDominance,
+  type WireRoleDominanceOutcome,
+} from '../inline/live-wire-role-dominance.ts'
 import { queryPairsOfPathAndQuery, toRbacExchange } from './prove-exchange-views.ts'
 import type { ProveRoleWitnessPort, SameOriginTranscript } from './prove-host-ports.ts'
 import {
@@ -180,14 +186,7 @@ export function resolveProbeLivePremise(
   const before = witnessesBeforeProbe(ledger.witnesses, probe.exchangeId, host.factLogSeqOf)
   return resolveLiveDynamicRolePremise({
     probe: toRbacExchange(probe),
-    probeReq: decodeProtocolRequest({
-      origin: probe.origin,
-      method: probe.method,
-      path: probe.path,
-      query: probe.query,
-      headers: probe.requestHeaders,
-      body: probe.requestJson ?? probe.requestBody,
-    }),
+    probeReq: decodeProbe(probe),
     allExchanges: exchanges.map(ex => toRbacExchange(ex)),
     witnesses: before,
     // Relative rank against the probe persona: 1 iff the privilege order says this persona outranks it.
@@ -203,6 +202,35 @@ export function resolveProbeLivePremise(
     probeRank: 0,
     tenant,
     sameOriginExchanges: ledger.sameOriginExchanges,
+  })
+}
+
+const decodeProbe = (probe: RecordedProveExchange) =>
+  decodeProtocolRequest({
+    origin: probe.origin,
+    method: probe.method,
+    path: probe.path,
+    query: probe.query,
+    headers: probe.requestHeaders,
+    body: probe.requestJson ?? probe.requestBody,
+  })
+
+/**
+ * KU-2: the `wire_role_dominance` arms of `probe` proposed from the round's own exchanges (`not_write`: a read probe,
+ * whose separating effect can never sit strictly below its own, so the premise never applies).
+ */
+export function resolveRoundWireRoleDominance(
+  probe: RecordedProveExchange,
+  exchanges: readonly RecordedProveExchange[],
+  tenant: string,
+): WireRoleDominanceOutcome | { readonly kind: 'not_write' } {
+  const probeReq = decodeProbe(probe)
+  if (probeReq.isReadOperation) return { kind: 'not_write' }
+  return resolveLiveWireRoleDominance({
+    probe: toRbacExchange(probe),
+    operationKey: probeReq.operationKey,
+    round: exchanges.map(ex => toRbacExchange(ex)),
+    tenant,
   })
 }
 

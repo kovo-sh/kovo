@@ -2,8 +2,10 @@
  * C93 M4 unified RBAC causal-arm broker (`layer: verify`; selection + host-brokered liveness reads only, the untouched
  * kernel re-derives every invariant from the transcript it is handed).
  *
- * {@link completeRbacCausalArms} resolves the probe's live dynamic role premise from the run's role-denial ledger and
- * completes the liveness arms the resolver reports missing, whichever liveness sub-reason fired:
+ * {@link completeRbacCausalArms} resolves the probe's live dynamic role premise from the run's role-denial ledger; when
+ * no ledger tier binds a WRITE probe, the KU-2 `wire_role_dominance` arms are proposed from the round's own complete
+ * transcript (`resolveRoundWireRoleDominance`, zero sends) before any brokered send. Otherwise it completes the liveness
+ * arms the resolver reports missing, whichever liveness sub-reason fired:
  *   1. `missing_member_active_exchange` / `missing_actor_subject`: ONE host-brokered `memberAlive` read of the ledger's
  *      attested alive target as the probe persona (`probeMemberAlive`; a prove-lane persona with no anchored read of its
  *      own reads another same-origin principal's observed target, judged by the kernel's `differentialSelfIdentity`),
@@ -52,6 +54,7 @@ import {
   mergeRbacWitnessTranscript,
   probeMemberAlive,
   resolveProbeLivePremise,
+  resolveRoundWireRoleDominance,
   type RbacMemberAlivePort,
 } from './prove-rbac-cutover-wiring.ts'
 import { ledgerWitnessesOf } from './prove-rbac-premise-query.ts'
@@ -269,6 +272,10 @@ function custodyWithoutSessionSecrets(
   })
 }
 
+const wireDominanceLabel = (
+  d: Exclude<ReturnType<typeof resolveRoundWireRoleDominance>, { readonly kind: 'not_write' }>,
+): string => (d.kind === 'bound' ? `bound.${d.premise.scope.kind}` : d.reason)
+
 const isMarkupRead = (ex: RecordedRequestExchange): boolean =>
   responseLeaves(carrierOf(ex.responseJson, ex.responseBody), 'folded').kind === 'markup'
 
@@ -307,6 +314,19 @@ export async function completeRbacCausalArms(
       (persona, than, t) => outranks(persona, than, t),
     )
   let resolved = resolve()
+  if (resolved.premise === null) {
+    // KU-2: a write round that already carries a complete wire-dominance arm set binds before any brokered send.
+    const dominance = resolveRoundWireRoleDominance(probe, exchanges, tenant)
+    if (dominance.kind !== 'not_write')
+      deps.onCounter(`coding_prove.rbac.wire_role_dominance.${wireDominanceLabel(dominance)}`)
+    if (dominance.kind === 'bound')
+      resolved = {
+        premise: dominance.premise,
+        injectedExchanges: [],
+        aliveSource: 'round',
+        unresolved: null,
+      }
+  }
   if (resolved.unresolved === 'soft_denial_single_operation' && deps.memberAlive.kind === 'bound') {
     // One non-adaptive second-operation read; the kernel's >= 2 operation-distinct rule judges the refreshed ledger.
     // Run scope: the bound ledger port's `dispatchOrderOf` passes through every per-round `roleWitnesses` wrapper
