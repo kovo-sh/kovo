@@ -9,7 +9,8 @@
  * - The fork primary argv passes `assertSandboxRuleArgv` (non-root, `--cap-drop ALL`, `no-new-privileges`,
  *   `--read-only`, no live alias, no published port, `dev.kovo.role=fork`, no `--add-host`); an isolated fork joins
  *   only its own bridge with the engine resolver.
- * - `LabForkRouter` launches a fork end to end over a scripted engine + stub `fork.sock`: the live server is frozen once
+ * - `LabForkRouter` launches a fork end to end over a scripted engine + stub `fork.sock` and the REAL universe pool
+ *   (`createLabUniversePort`, its `psql` statements read back by `labUniverseLedger`): the live server is frozen once
  *   (`pg_dumpall` -> `S_0` volume), the fork runs ONLY on its own `--internal` bridge where a hardened clone answers
  *   every name of the live server AND its `kovo-db-tap` front, `fork-<id>.target` names the one-way ingress relay, the
  *   env rides verbatim, teardown reaps fork + relay + clone + bridge + volumes, and a primary sharing a PostgreSQL
@@ -47,14 +48,12 @@ import {
 } from '../src/server/runtime/lab/lab-proxy-relay.ts'
 import type { LabExtPlaneCapturePort } from '../src/server/runtime/lab/lab-run-ext-services.ts'
 import { LabRunWireSensors } from '../src/server/runtime/lab/lab-run-wire-sensors.ts'
-import type {
-  LabUniverseForkHandle,
-  LabUniversePort,
-} from '../src/server/runtime/lab/lab-runner-types.ts'
+import { createLabUniversePort } from '../src/server/runtime/lab/lab-universe-pool.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { listenDisposableStream } from '../src/server/runtime/disposable-handles.ts'
 import type { DisposableStreamListener } from '../src/server/runtime/disposable-handles.ts'
 import { fromTest, spawnDisposable } from './helpers/disposable.ts'
+import { labUniverseLedger } from './helpers/lab-universe-ledger.ts'
 import { flagValues, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 
 const LIVE_PG = {
@@ -305,25 +304,6 @@ test('the fork primary argv is SANDBOX-RULE compliant, unaliased and labelled ro
 /** The live server answers only its container name; its `kovo-db-tap` front answers the service alias `db`. */
 const TAP = { container: 'kovo-lab-dbtap-0123456789ab', aliases: ['db'] }
 
-function fakeUniverse(): { port: Pick<LabUniversePort, 'start' | 'checkout'>; drops: string[] } {
-  const drops: string[] = []
-  const handle: LabUniverseForkHandle = {
-    forkId: FORK_PG.database,
-    backend: 'postgres_template',
-    connections: [FORK_PG],
-    dispose: async () => {
-      drops.push(FORK_PG.database)
-    },
-  }
-  return {
-    drops,
-    port: {
-      start: async () => ({ kind: 'warm', backend: 'postgres_template', standby: 1 }),
-      checkout: () => ({ kind: 'forked', handle, checkoutMs: 0, backend: 'postgres_template' }),
-    },
-  }
-}
-
 async function routerHarness(
   t: TestContext,
   env: Record<string, string>,
@@ -366,7 +346,9 @@ async function routerHarness(
     })
   }
   await listen(t, onFork, { socketPath: join(proxyDir, LAB_FORK_SOCKET_FILE) })
-  const universe = fakeUniverse()
+  // The REAL universe pool over the same scripted engine edge: `S_0`, standby forks and drops are `psql` statements.
+  const universe = createLabUniversePort({ standby: 1 })
+  t.after(() => universe.disposeAll())
   const template: LabForkTemplate = {
     runArgs: { ...runArgsInput(env), mountArgs: [...mountArgs] },
     primaryContainer: PRIMARY,
@@ -381,19 +363,25 @@ async function routerHarness(
     exec: {
       run: async argv => {
         calls.push([...argv])
-        return engine.answer(argv) ?? assert.fail(argv.join(' '))
+        // The live server's own `psql` client answers the universe pool's CREATE / ALTER / DROP DATABASE statements.
+        const poolStatement =
+          argv[0] === 'exec' &&
+          argv[1] === LIVE_PG.container &&
+          argv.some(a => a.startsWith('--command='))
+        return engine.answer(argv) ?? (poolStatement ? '' : assert.fail(argv.join(' ')))
       },
     },
     discover: async () => ({ kind: 'discovered', conns: [LIVE_PG] }),
     volumes: { clone: () => assert.fail('a postgres fork never clones the primary volume') },
     supervisor,
-    universe: universe.port,
+    universe,
     templateFor: runId => (runId === 'run-fork-a' ? template : undefined),
     dbFronts: runId => names =>
       runId === 'run-fork-a' && names.includes(LIVE_PG.container) ? [TAP.container] : [],
     relayImage: { kind: 'lab_proxy_default' },
   })
-  return { router, calls, preambles, universe, engine, stateDir, proxyDir }
+  const ledger = () => labUniverseLedger(calls)
+  return { router, calls, preambles, universe, ledger, engine, stateDir, proxyDir }
 }
 
 test('LabForkRouter launches an isolated fork behind fork.sock and tears every piece down', async t => {
@@ -457,13 +445,17 @@ test('LabForkRouter launches an isolated fork behind fork.sock and tears every p
   const order = (name: string): number => h.calls.findIndex(a => a[0] === 'run' && a.includes(name))
   assert.ok(order(cloneName) < order(fork.containerName), 'the clone runs before the fork')
   assert.ok(order(fork.containerName) < order(relayName), 'the relay dials the started fork')
-  assert.deepEqual(h.preambles, [`FORK ${FORK_PG.database} -> ${relayName}:3000`])
+  // The live DB froze once into `S_0`; the checked-out fork is the pool's first standby mint (its tuple id).
+  assert.deepEqual(h.ledger().frozenFrom, [LIVE_PG.database])
+  const forkId = h.ledger().forks[0]
+  assert.match(forkId ?? '', /^kovo_fork_[0-9a-f]{16}$/)
+  assert.deepEqual(h.preambles, [`FORK ${forkId} -> ${relayName}:3000`])
   const record = readLabRunRecord(h.stateDir, 'run-fork-a')
   for (const name of [fork.containerName, relayName, cloneName])
     assert.ok(record?.containerNames.includes(name), `${name} is named write-ahead`)
 
   await h.router.disposeRun('run-fork-a')
-  assert.equal(existsSync(join(h.proxyDir, `fork-${FORK_PG.database}.target`)), false)
+  assert.equal(existsSync(join(h.proxyDir, `fork-${forkId}.target`)), false)
   for (const name of [fork.containerName, relayName, cloneName])
     assert.ok(
       h.calls.some(argv => argv[0] === 'container' && argv[1] === 'rm' && argv.includes(name)),
@@ -477,9 +469,13 @@ test('LabForkRouter launches an isolated fork behind fork.sock and tears every p
   )
   assert.deepEqual(readLabRunRecord(h.stateDir, 'run-fork-a')?.containerNames, [PRIMARY.name])
   assert.deepEqual(readLabRunRecord(h.stateDir, 'run-fork-a')?.volumes, [])
-  assert.deepEqual(h.universe.drops, [FORK_PG.database])
+  assert.deepEqual(h.ledger().dropped, [forkId], 'the checked-out DB fork is dropped')
   await fork.dispose() // idempotent
-  assert.deepEqual(h.universe.drops, [FORK_PG.database])
+  assert.deepEqual(h.ledger().dropped, [forkId])
+  // The run's universe teardown drops the refilled standby and `S_0` too: nothing minted outlives the run.
+  await h.universe.disposeRun('run-fork-a')
+  const { forks, frozen, dropped } = h.ledger()
+  assert.deepEqual([...dropped].sort(), [...forks, ...frozen].sort())
 })
 
 test('LabForkRouter refuses a primary sharing a PostgreSQL socket dir or mount source, before any fork launch', async t => {
@@ -495,7 +491,7 @@ test('LabForkRouter refuses a primary sharing a PostgreSQL socket dir or mount s
     })
     assert.deepEqual(h.engine.networks, [], 'no fork bridge')
     assert.ok(!h.calls.some(argv => argv[0] === 'run' && argv.includes('-d')), 'nothing launched')
-    assert.deepEqual(h.universe.drops, [FORK_PG.database])
+    assert.deepEqual(h.ledger().dropped, [h.ledger().forks[0]], 'the DB fork is dropped')
     await h.router.disposeRun('run-fork-a')
     assert.deepEqual(h.engine.removedVolumes, h.engine.volumes, 'the run S_0 is removed')
   }

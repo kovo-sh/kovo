@@ -17,10 +17,11 @@ import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { after, describe, test, type TestContext } from 'node:test'
 import { DatabaseSync } from 'node:sqlite'
-import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
+import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
+import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
+import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { resolvePersonas } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
 import { buildWorkerSystemPrompt } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
-import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
 import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import { runLabDbPlantStartup } from '../src/server/runtime/lab/lab-db-plant-startup.ts'
 import {
@@ -28,8 +29,13 @@ import {
   type PersonaBundleEntry,
 } from '../src/server/runtime/lab/persona-bundle.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
+import type { ResolvedModelProfile } from '../src/server/runtime/llm/model-settings.ts'
+import { disposeRunScope } from '../src/server/run-disposers.ts'
+import { Store } from '../src/server/store.ts'
 import { ownerPlantedMarkers } from '../src/server/verify/coding-prove/prove-planted-matrix.ts'
+import { buildLiveTestSeam } from './helpers/live-run-graph.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
+import { setupApprovedRun } from './v4-tier-helpers.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -122,36 +128,76 @@ function stubEngine(dbFile: string, argvLog: string[][]): DbPlantExecutor {
   }
 }
 
-const personaOf = (e: PersonaBundleEntry): ResolvedPersona =>
-  ({
-    id: `persona-${e.handle}`,
-    handle: e.handle,
-    roleLabel: e.roleLabel,
-    tenantRef: e.tenantRef,
-    originAllowlist: e.originAllowlist,
-    authKind: e.authKind,
-    secret: e.secret,
-    canaryMarkers: e.canaryMarkers,
-    plantedRows: e.plantedRows,
-    ...(e.authKind === 'login' ? { loginConfig: e.loginConfig } : {}),
-  }) as ResolvedPersona
+/** The tactical provider the live seam binds (the external LLM edge): no turn runs, so it is never dialed. */
+const UNCALLED_PROFILE: ResolvedModelProfile = {
+  id: 'prof-matrix-wire-p1',
+  name: 'Matrix wire P1 fixture',
+  model: 'fixture-model',
+  key: 'fixture-key-matrix-wire',
+  endpoint: 'http://127.0.0.1:9/v1',
+  protocol: 'chat-completions',
+  enabled: true,
+  priority: 100,
+  contextWindow: 128_000,
+  maxTokens: 4096,
+  thinkingLevel: 'medium',
+  roleAffinity: 'any',
+  inputCostPerMtok: 0,
+  cachedInputCostPerMtok: 0,
+  outputCostPerMtok: 0,
+  healthState: 'closed',
+  cooldownUntil: null,
+  lastError: null,
+}
 
-/** The bridge's own persona projection over the enriched grant personas (+ grid principals' tenants). */
-function seamPersonas(entries: readonly PersonaBundleEntry[]) {
-  const seam = {
-    principals: entries.map(e => ({
-      id: e.handle,
-      tenantId: e.tenantRef,
-      role: 'member',
-      privilegeTier: 'mid',
-    })),
-    swarmRuntime: { personas: new Map(entries.map(e => [e.handle, personaOf(e)])) },
-  } as unknown as V9Option7ExecutionSeam
+/**
+ * The live seam's own persona projection over the enriched personas: each is vaulted into a real `Store` project and
+ * granted to an approved local-lab run, and the production composition root (`buildLiveTestSeam`) builds the seam
+ * whose grant personas + grid principals `resolvePersonas` projects.
+ */
+async function seamPersonas(t: TestContext, entries: readonly PersonaBundleEntry[]) {
+  const dir = mkdtempSync(join(root, 'seam-'))
+  const storage = new Store(dir)
+  const { runId } = await setupApprovedRun(storage, {
+    environment: 'local-lab',
+    seeds: [ORIGIN],
+    personas: entries.map(e => {
+      const base = {
+        handle: e.handle,
+        roleLabel: e.roleLabel,
+        tenantRef: e.tenantRef,
+        secret: e.secret,
+        canaryMarkers: [...e.canaryMarkers],
+        plantedRows: [...e.plantedRows],
+      }
+      assert.equal(e.authKind, 'login')
+      if (e.authKind !== 'login') throw new Error(`${e.handle}: login persona expected`)
+      return { ...base, authKind: 'login' as const, loginConfig: e.loginConfig }
+    }),
+  })
+  storage.updateRun(runId, { status: 'running', phase: 'threat_model' })
+  t.after(() => {
+    disposeRunScope(runId)
+    storage.close()
+  })
+  const seam = buildLiveTestSeam(
+    {
+      storage,
+      broker: new RequestBroker(),
+      personaAuth: new PersonaAuthManager(),
+      canaryBroker: new CanaryBroker({ storage }),
+      profiles: [UNCALLED_PROFILE],
+      signal: new AbortController().signal,
+      maxDurationMs: 60_000,
+      permitted: () => true,
+    },
+    storage.run(runId),
+  )
   return resolvePersonas(seam)
 }
 
 describe('lab-startup DB plant -> enriched persona bundle -> Turn 0 + host planted matrix', () => {
-  test('plants FK-owned rows, refuses the shared row, and both markers stay custody and feed the planted matrix', async () => {
+  test('plants FK-owned rows, refuses the shared row, and both markers stay custody and feed the planted matrix', async t => {
     const dir = mkdtempSync(join(root, 'inproc-'))
     const dbFile = join(dir, 'lab.sqlite')
     seedLabDb(dbFile)
@@ -250,7 +296,7 @@ describe('lab-startup DB plant -> enriched persona bundle -> Turn 0 + host plant
         ['bob', bob],
       ],
     )
-    const { summaries, prove } = seamPersonas(enriched)
+    const { summaries, prove } = await seamPersonas(t, enriched)
     for (const kind of ['root', 'child_verify'] as const) {
       const prompt = buildWorkerSystemPrompt(
         {
