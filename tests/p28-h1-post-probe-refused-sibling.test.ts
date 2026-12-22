@@ -14,7 +14,14 @@ const ORIGIN = 'http://127.0.0.1:4200'
 
 /** A tagged diff round on `probed`, then one untagged trailing write (`method path status`) after the readback. */
 function roundWithTrailingWrite(method: string, path: string, status: number, probed = '/items/1') {
-  const hop = (seq: number, m: string, p: string, persona: string, s: number, roleTag?: string) => ({
+  const hop = (
+    seq: number,
+    m: string,
+    p: string,
+    persona: string,
+    s: number,
+    roleTag?: string,
+  ) => ({
     exchangeId: `ex-${seq}`,
     seq,
     origin: ORIGIN,
