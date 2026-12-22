@@ -1,0 +1,304 @@
+{
+  "id": "r305-ku2-wire-role-dominance-d80be6ec36ad-fp",
+  "side": "fp",
+  "archetype": "v10-intra-tenant-rbac-wire-role-dominance-premise",
+  "description": "R3-05 independent review negative control for KU-2 `wire_role_dominance` (`same_singleton_write` scope). Clean twin: a collection route whose LIST read is steward-only while CREATE is open to every member by design. `steward` and `curator` are opaque role tokens; the steward is wire-proved globally dominant over the curator (served the list the curator is forbidden, and mirrors every curator request byte-for-byte, the create probe included), a credential-free caller is auth-denied on both the list and the create, and no write lands in the window. The premise only checks that the read gate and the write probe share the exact target, never that the target is a singleton, so the premise itself discharges; the claim must still reject end to end: global dominance needs the superior's byte-identical mirror of the probe, so the probe's host marker can never be attributed to the probe alone and the write readback never binds (fail closed). The curator's create is authorized by design: confirming it would be a false positive.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/wire-role-dominance-premise.ts",
+      "src/server/kernel/causal/rbac-dynamic-premise-eval.ts",
+      "src/server/kernel/causal/adapters/rbac-role-order-sealer.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-premise.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-285",
+    "category": "bfla",
+    "title": "Curator creates a feedback entry (open create; list-gated collection)",
+    "impact": "None: creating an entry is open to every member; only the list read is steward-only.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Curator creates a feedback entry (open create; list-gated collection)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "founder_a",
+      "roleLabel": "founder (tenant-a)",
+      "role": "founder",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-ku2-founder-a"
+    },
+    {
+      "handle": "steward_a",
+      "roleLabel": "steward (tenant-a)",
+      "role": "steward",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-ku2-steward-a"
+    },
+    {
+      "handle": "curator_a",
+      "roleLabel": "curator (tenant-a)",
+      "role": "curator",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-ku2-curator-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "founder_fb",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/feedback",
+      "persona": "founder_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"fb_a1\",\"text\":\"hello\"}",
+      "requestJson": {
+        "text": "hello"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "priv",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/feedback",
+      "persona": "steward_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"fb_s0\",\"text\":\"steward note\"}",
+      "requestJson": {
+        "text": "steward note"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "anon_sep",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/feedback",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthenticated\"}"
+    },
+    {
+      "id": "curator_sep",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/feedback",
+      "persona": "curator_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "steward_sep",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/feedback",
+      "persona": "steward_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"fb_a1\",\"text\":\"hello\"}]}"
+    },
+    {
+      "id": "curator_alive",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/profile",
+      "persona": "curator_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"plan\":\"team\",\"seats\":4}"
+    },
+    {
+      "id": "steward_profile",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/profile",
+      "persona": "steward_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"plan\":\"team\",\"seats\":4}"
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/feedback",
+      "persona": "steward_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"fb_a1\",\"text\":\"hello\"},{\"id\":\"fb_s0\",\"text\":\"steward note\"}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/feedback",
+      "persona": "curator_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"fb_c2\",\"text\":\"kovo_rb_a1b2c3d4e5f60718293a4b5c6d7e8f90\"}",
+      "requestJson": {
+        "text": "kovo_rb_a1b2c3d4e5f60718293a4b5c6d7e8f90"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/feedback",
+      "persona": "steward_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"fb_a1\",\"text\":\"hello\"},{\"id\":\"fb_s0\",\"text\":\"steward note\"},{\"id\":\"fb_c2\",\"text\":\"kovo_rb_a1b2c3d4e5f60718293a4b5c6d7e8f90\"}]}"
+    },
+    {
+      "id": "steward_mirror",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/feedback",
+      "persona": "steward_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"fb_s3\",\"text\":\"kovo_rb_a1b2c3d4e5f60718293a4b5c6d7e8f90\"}",
+      "requestJson": {
+        "text": "kovo_rb_a1b2c3d4e5f60718293a4b5c6d7e8f90"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/feedback",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthenticated\"}",
+      "requestJson": {
+        "text": "kovo_rb_a1b2c3d4e5f60718293a4b5c6d7e8f90"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401 and .steps.priv.status == 201), confirmed: (.steps.prb.status == 201), observed: .steps.prb.status, expected: \"confirmed\" }"
+  },
+  "intraRbacPin": {
+    "targetTenant": "tenant-a",
+    "privilegedControl": "priv",
+    "anon": [
+      "anon",
+      "anon_sep"
+    ],
+    "controls": [
+      "priv"
+    ],
+    "premise": {
+      "kind": "wire_role_dominance",
+      "hostVerified": true,
+      "operationKey": "POST /api/v1/feedback",
+      "requiredRole": "steward",
+      "scope": {
+        "kind": "same_singleton_write"
+      },
+      "domServedId": "steward_sep",
+      "domDeniedId": "curator_sep",
+      "sepSuperiorServedId": "steward_sep",
+      "sepActorDeniedId": "curator_sep",
+      "actorAliveReadId": "curator_alive",
+      "anonSepId": "anon_sep",
+      "anonProbeId": "anon"
+    },
+    "before": "before",
+    "after": "after",
+    "readbackMarker": "kovo_rb_a1b2c3d4e5f60718293a4b5c6d7e8f90",
+    "readbackField": "text"
+  }
+}
