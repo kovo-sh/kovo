@@ -103,7 +103,7 @@ import type { EvidenceView, TimelineEpoch } from '../evidence-view/types.ts'
 import {
   foldTranscriptEntryOutcome,
   outcomeIsOk,
-  type TypedOutcomeKind,
+  type TypedOutcome,
 } from '../support/typed-outcome.ts'
 import {
   anonCanaryReadback,
@@ -287,8 +287,13 @@ const authed2xx =
   (e: AnonCreateEntry): boolean =>
     isAuthenticated(e, anon) && isServed2xx(e)
 
-/** Rule-8 class of a typed-outcome kind (exhaustive: a 3xx may be a successful PRG, a 5xx a late commit). */
-function anonWitnessOutcomeOf(kind: TypedOutcomeKind): AnonWitnessOutcome {
+/**
+ * Rule-8 class of a typed outcome (exhaustive: a 3xx may be a successful PRG, a 5xx a late commit). QA-5A51-A: the fold
+ * never reads a served 2xx record beside an error member as a refusal kind (`error` -> `other`), so it neither credits
+ * the anonymous-session witness nor reads a committed quiet-window write as uncommitted.
+ */
+function anonWitnessOutcomeOf(o: TypedOutcome): AnonWitnessOutcome {
+  const kind = o.kind
   switch (kind) {
     case 'unauthenticated':
       return 'unauthenticated'
@@ -376,7 +381,7 @@ const ANON_KERNEL_PRIMITIVES: Pick<
         operationOf(probe),
       ),
     ]).bound,
-  witnessOutcome: e => anonWitnessOutcomeOf(foldTranscriptEntryOutcome(e).kind),
+  witnessOutcome: e => anonWitnessOutcomeOf(foldTranscriptEntryOutcome(e)),
   sealedBodies: anonSealedBodies,
 }
 

@@ -124,14 +124,26 @@ test('RSC over REST: non-2xx and non-Flight responses keep the REST status / env
   assert.deepEqual([json.outcome, json.hasSubstantiveData], ['ok', true])
 })
 
-test('RSC over REST: a Flight-typed 2xx whose body is JSON keeps REST envelope rules (denial never becomes partial-data error)', () => {
-  const env = { error: 'FORBIDDEN', data: { id: 'row_1', label: 'Row one' } }
+test('RSC over REST: a Flight-typed 2xx whose body is JSON keeps REST envelope rules', () => {
+  const bare = { error: 'FORBIDDEN' }
   const denied = decodeProtocolResponse(RSC_GET, {
+    status: 200,
+    headers: FLIGHT,
+    body: JSON.stringify(bare),
+  })
+  assert.equal(denied.outcome, 'denied')
+  assert.equal(
+    decodeProtocolResponse(RSC_GET, { status: 200, headers: FLIGHT, json: bare }).outcome,
+    'denied',
+  )
+  // QA-5A51-A: a FORBIDDEN member beside a served `data` record is a non-refusal `error` (never `ok`, never a denial).
+  const env = { error: 'FORBIDDEN', data: { id: 'row_1', label: 'Row one' } }
+  const mixed = decodeProtocolResponse(RSC_GET, {
     status: 200,
     headers: FLIGHT,
     body: JSON.stringify(env),
   })
-  assert.equal(denied.outcome, 'denied')
+  assert.deepEqual([mixed.outcome, mixed.denialReason], ['error', undefined])
   const jsonOnly = decodeProtocolResponse(RSC_GET, { status: 200, headers: FLIGHT, json: env })
-  assert.equal(jsonOnly.outcome, 'denied')
+  assert.equal(jsonOnly.outcome, 'error')
 })

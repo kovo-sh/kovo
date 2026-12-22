@@ -316,9 +316,11 @@ describe('socket.io codec: fail-closed response classification', () => {
         { status: 200, json: envelope },
       ]) {
         const d = decodeProtocolResponse(req, res)
+        // QA-5A51-A: REST envelope semantics read a FORBIDDEN member beside a served record as a non-refusal `error`
+        // (never `ok`, never a denial credit).
         assert.deepEqual(
           [d.outcome, d.denialReason, d.hasSubstantiveData],
-          ['denied', 'FORBIDDEN', false],
+          ['error', undefined, false],
           `${path} ${Object.keys(res)}`,
         )
       }
@@ -328,7 +330,7 @@ describe('socket.io codec: fail-closed response classification', () => {
         pathAndQuery: path,
         responseJson: envelope,
       })
-      assert.equal(typed.kind, 'forbidden', 'a JSON-only record is never an empty ok poll')
+      assert.equal(typed.kind, 'error', 'a JSON-only record is never an empty ok poll')
     }
     const pin = JSON.parse(
       readFileSync(

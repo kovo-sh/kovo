@@ -15,6 +15,7 @@ import {
   type ProtocolRequestInput,
 } from '../src/server/protocol/operation-ir.ts'
 import {
+  classifyErrorEnvelope,
   classifyErrorObject,
   classifyErrorText,
   isAuthRedirect,
@@ -59,9 +60,27 @@ describe('REST codec: error-envelope classification (RJ-04, RJ-10, WD-15, GQL-14
     assert.equal(restOutcome({ status: 403, message: 'Forbidden' }), 'denied')
     assert.equal(
       restOutcome({ id: 1, errors: [{ message: 'Forbidden' }] }),
-      'denied',
-      'a classified error on a domain record is still a denial',
+      'error',
+      'QA-5A51-A: a refusal member on a served domain record is a non-refusal error (never ok, never a denial)',
     )
+    assert.equal(restOutcome({ errors: [{ message: 'Forbidden' }] }), 'denied')
+  })
+
+  test('QA-5A51-A: a refusal member beside a served record never decodes to a refusal', () => {
+    for (const json of [
+      { id: 'imp-1', status: 'import ready', error: { code: 'UNAUTHENTICATED' } },
+      { role: 'admin', error: { code: 'FORBIDDEN', message: 'denied' } },
+      { id: 'acct-1', errors: [{ code: 'NOT_FOUND' }] },
+      { success: false, error: 'FORBIDDEN', data: { id: 'row_1' } },
+    ]) {
+      const d = decodeProtocolResponse(REST_GET, { status: 200, json })
+      assert.deepEqual([d.outcome, d.denialReason], ['error', undefined], JSON.stringify(json))
+      const hit = classifyErrorEnvelope(json)?.outcome
+      assert.ok(hit === 'denied' || hit === 'not_found', `status-free hit kept: ${hit}`)
+    }
+    // Bare envelopes (no record) and request-id metadata keep the typed refusal.
+    assert.equal(restOutcome({ error: { code: 'FORBIDDEN' }, request_id: 'r-1' }), 'denied')
+    assert.equal(restOutcome({ error: { code: 'UNAUTHENTICATED' }, data: null }), 'denied')
   })
 
   test('error: 0 / "0" is success, not an error envelope', () => {

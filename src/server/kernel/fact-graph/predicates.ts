@@ -2,7 +2,10 @@
  * Micro-Kernel v2 Cut C3a — Pure Authoritative `EvidenceFactGraph` Predicates. Strictly pure: zero I/O, zero
  * Date.now(), zero Math.random(), zero module-level mutable state, static regex literals only (WS-20).
  */
-import { protocolOperationsOverlapForPublicVeto } from '../../protocol/operation-ir.ts'
+import {
+  classifyErrorEnvelope,
+  protocolOperationsOverlapForPublicVeto,
+} from '../../protocol/operation-ir.ts'
 import {
   canonicalizeReflectionText,
   decodeBase64Ascii,
@@ -22,6 +25,7 @@ import {
   outcomeIsNotFound,
   outcomeIsOk,
   readRequestWireBody,
+  type TypedOutcome,
 } from '../support/typed-outcome.ts'
 import type { UnobservedFact } from '../evidence-view/types.ts'
 import { precedes } from '../support/host-window.ts'
@@ -157,7 +161,7 @@ export const isSubstantiveSuccess = (exchange: FactExchange): boolean =>
 export const isAuthDenied = (exchange: FactExchange): boolean =>
   isHttpAuthDenied(exchange.status) ||
   (STRUCTURED_TRANSPORTS.has(exchange.transport) &&
-    exchange.semanticOutcome === 'denied' &&
+    decodesDenied(exchange) &&
     exchange.hasTypedDenialError &&
     !exchange.isSubstantive)
 /**
@@ -167,13 +171,39 @@ export const isAuthDenied = (exchange: FactExchange): boolean =>
 export const isNotFoundOutcome = (exchange: FactExchange): boolean =>
   outcomeIsNotFound(foldStatus(exchange.status)) ||
   (STRUCTURED_TRANSPORTS.has(exchange.transport) &&
-    exchange.semanticOutcome === 'not_found' &&
+    decodesNotFound(exchange) &&
     exchange.hasTypedDenialError &&
     !exchange.isSubstantive)
 /**
+ * QA-5A51-A (c60-d2fd53434a): the ONE credit-polarity refusal reading of a fact: a wire 401 / 403 / 404 / 410, or a typed
+ * structured denial / not-found carrying no substantive data ({@link isAuthDenied} / {@link isNotFoundOutcome}). A served
+ * 2xx whose body carries an `UNAUTHENTICATED` / `FORBIDDEN` / `NOT_FOUND` member beside its record never credits: the
+ * REST decode reads it `error` (`mixed` envelope), and a structured 2xx refusal also needs its complete JSON body (a cut
+ * or undecoded body never credits).
+ */
+export const isRefusalOutcome = (fact: FactExchange): boolean =>
+  (isAuthDenied(fact) || isNotFoundOutcome(fact)) &&
+  (!isHttp2xx(fact.status) || fact.responseJson !== undefined)
+/**
+ * The ONE refusal reading of a typed fold (auth denial or not-found, wire or envelope). Since QA-5A51-A the REST decode
+ * folds a served 2xx record beside a refusal error member to `error` (never a refusal kind), so an envelope-sourced
+ * refusal here is a bare, record-free envelope.
+ */
+export const typedOutcomeIsRefusal = (o: TypedOutcome): boolean =>
+  outcomeIsAuthDenial(o) || outcomeIsNotFound(o)
+/**
+ * VETO / gate polarity only: the protocol decode reads `denied` on any basis (prose, login bounce, untyped code). It may
+ * withhold credit or gate a stricter reading, never credits alone (`no-bare-not-found-outcome`).
+ */
+export const decodesDenied = (exchange: FactExchange): boolean =>
+  exchange.semanticOutcome === 'denied'
+/** VETO / gate polarity: the decode reads a refusal (`denied` or `not_found`); credit needs {@link isRefusalOutcome}. */
+export const decodesRefusal = (exchange: FactExchange): boolean =>
+  decodesDenied(exchange) || decodesNotFound(exchange)
+/**
  * VETO / gate polarity only: the protocol decode reads `not_found` on any basis, a served 2xx (an error member beside the
  * record) included. It may withhold credit, gate a stricter reading or label an already-credited refusal, and never
- * credits alone. The only reader of the loose decode outside this module is this function (`no-bare-not-found-outcome`).
+ * credits alone. The decode's refusal values are read only through this module (`no-bare-not-found-outcome`).
  */
 export const decodesNotFound = (exchange: FactExchange): boolean =>
   exchange.semanticOutcome === 'not_found'
@@ -185,8 +215,20 @@ export const isDeniedOrNotFoundFact = (fact: FactExchange): boolean =>
   isHttpDeniedOrNotFound(fact.status) ||
   isAuthDenied(fact) ||
   isNotFoundOutcome(fact) ||
-  fact.semanticOutcome === 'denied' ||
-  decodesNotFound(fact)
+  decodesDenied(fact) ||
+  decodesNotFound(fact) ||
+  servesRefusalMemberBesideRecord(fact)
+/**
+ * VETO polarity only (QA-5A51-A): a served REST 2xx whose JSON body carries a refusal error member (denied / not-found
+ * hit) beside its record. The decode reads it `error` (never a refusal credit), yet a veto reader that withheld credit
+ * from it before the decode split keeps withholding (veto monotonicity).
+ */
+const servesRefusalMemberBesideRecord = (fact: FactExchange): boolean => {
+  if (fact.transport !== 'rest' || fact.semanticOutcome !== 'error' || !isHttp2xx(fact.status))
+    return false
+  const hit = fact.responseJson === undefined ? null : classifyErrorEnvelope(fact.responseJson)
+  return hit !== null && (hit.outcome === 'denied' || hit.outcome === 'not_found')
+}
 interface RequestParts {
   readonly parts: readonly string[]
   /** A walk ceiling truncated the request JSON and no complete serialization could replace it (fail closed). */

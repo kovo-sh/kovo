@@ -13,6 +13,7 @@ import {
   hasShareOrGrantInput,
   isHttp2xx as is2xx,
   isHttpDeniedOrNotFound,
+  typedOutcomeIsRefusal,
 } from '../fact-graph/predicates.ts'
 import { decodeBase64Ascii } from '../fact-graph/text-codecs.ts'
 import {
@@ -565,7 +566,10 @@ export function isBoundProtocolSemanticDenial(
     ).matched
   )
 }
-/** Effective HTTP status of a control: a 2xx whose re-folded envelope is a denial / not-found reads as 401/403/404. */
+/**
+ * Effective HTTP status of a control: a 2xx whose re-folded envelope is a refusal ({@link typedOutcomeIsRefusal}) reads
+ * as 401/403/404. QA-5A51-A: a served 2xx record beside an error member folds `error`, so it keeps its wire 2xx.
+ */
 export const effectiveProtocolControlStatus = (
   c: HostTranscriptEntry,
   decodedReq?: DecodedRequest,
@@ -573,7 +577,7 @@ export const effectiveProtocolControlStatus = (
   const raw = c.step.status
   if (typeof raw !== 'number') return null
   const o = foldTranscriptEntryOutcome(c, decodedReq)
-  return outcomeIsAuthDenial(o) || outcomeIsNotFound(o) ? (outcomeHttpStatus(o) ?? raw) : raw
+  return typedOutcomeIsRefusal(o) ? (outcomeHttpStatus(o) ?? raw) : raw
 }
 
 export interface VictimSetupActorHelpers {
