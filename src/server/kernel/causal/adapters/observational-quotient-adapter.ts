@@ -19,8 +19,9 @@
  * `sqli_error` never confirms on this plane): the host's six recorded `http_abba` arms are sealed through one
  * `EvidenceView` (raw wire text wins over pre-parsed records), each decoded once into its `QuotientRequest` (request
  * headers ride as `header:` leaves, so no header-plane difference escapes the slot; `unslottedHeaders`), the slot resolved as the one leaf
- * splitting `true_1` from `false_1`, then settled above. A repeated response JSON key (`response_duplicate_key`) and an
- * envelope-level error outcome (`foldOutcome`: a GraphQL / JSON-RPC error under `200`) reject before the effect.
+ * splitting `true_1` from `false_1`, then settled above. A repeated response JSON key (`response_duplicate_key`) rejects
+ * before the effect; an error outcome (`foldOutcome`: also a GraphQL / JSON-RPC error under `200`) rejects only once
+ * custody, order and the request plane hold, in the effect's baseline / true / false group order.
  */
 import {
   evaluateObservationalQuotientEffect,
@@ -247,6 +248,13 @@ function sealedQuotientResponse(
 }
 
 const QD_EPOCH = Object.freeze({ id: 'query-differential-round' })
+const UNREAD_RESPONSE: QuotientResponse = Object.freeze({ kind: 'truncated' })
+/** The effect's response-plane groups, judged in this order (`true_arm_error` before `false_arm_error`). */
+const OUTCOME_GROUPS: readonly (readonly [string, readonly QuotientArmName[]])[] = [
+  ['baseline_error', ['base_1', 'base_2']],
+  ['true_arm_error', ['true_1', 'true_2']],
+  ['false_arm_error', ['false_1', 'false_2']],
+]
 
 /** Seals, decodes and settles one host-recorded six-arm `query_differential` round (module doc); pure. */
 export function settleQueryDifferentialRound(input: QueryDiffRound): QueryDiffVerdict {
@@ -295,17 +303,6 @@ export function settleQueryDifferentialRound(input: QueryDiffRound): QueryDiffVe
       response,
     })
   }
-  // An envelope-level error (`200` carrying a GraphQL / JSON-RPC error) is no observable predicate result.
-  const envelopeError = ARM_NAMES.find(
-    (n, k) => ledger[k]!.response.kind === 'whole' && !outcomeIsOk(foldOutcome(arms[n])),
-  )
-  if (envelopeError !== undefined) {
-    const code = envelopeError.startsWith('base')
-      ? 'baseline_error'
-      : `${envelopeError.split('_')[0]}_arm_error`
-    const at = arms[envelopeError].exchangeId
-    return reject(fail('causal_effect_unwitnessed', `${code}:${envelopeError}`), at)
-  }
   const [rt, rf] = [ledger[2]!.request, ledger[3]!.request]
   const valueAt = (r: Extract<QuotientRequest, { kind: 'decoded' }>, path: string) =>
     r.leaves.find(l => l.path === path)?.value
@@ -320,13 +317,32 @@ export function settleQueryDifferentialRound(input: QueryDiffRound): QueryDiffVe
   const cite = Object.fromEntries(
     ARM_NAMES.map(n => [n, { kind: 'observed', arm: arms[n].exchangeId }] as const),
   ) as Record<QuotientArmName, CitedQuotientArm>
-  const result = settleObservationalQuotientRound({
-    ledger,
-    probe,
-    slot: split[0] ?? '',
-    arms: cite,
-    plane: { kind: 'http_abba', operandCanaries: input.roundCanaries },
-  })
+  const settle = (sealed: readonly SealedQuotientArm[]) =>
+    settleObservationalQuotientRound({
+      ledger: sealed,
+      probe,
+      slot: split[0] ?? '',
+      arms: cite,
+      plane: { kind: 'http_abba', operandCanaries: input.roundCanaries },
+    })
+  // Custody, order and the request plane judge before any response (the effect's own precedence): the round settled
+  // with every response unread stops at its first earlier miss, else at `response_truncated`. A response-plane error
+  // read first would refute a round whose arms the host never stamped or whose request is lossy / contradicted.
+  const unread = settle(ledger.map(arm => ({ ...arm, response: UNREAD_RESPONSE })))
+  if (!unread.ok && unread.unsat.reason !== 'response_truncated') return reject(unread)
+  // Then the folded outcome, in the effect's group order (baseline, true, false): an envelope-level error (`200`
+  // carrying a GraphQL / JSON-RPC error) is no observable predicate result. A cut response is the effect's to judge.
+  if (ledger.every(arm => arm.response.kind === 'whole')) {
+    for (const [code, names] of OUTCOME_GROUPS) {
+      const errored = names.find(n => !outcomeIsOk(foldOutcome(arms[n])))
+      if (errored !== undefined)
+        return reject(
+          fail('causal_effect_unwitnessed', `${code}:${errored}`),
+          arms[errored].exchangeId,
+        )
+    }
+  }
+  const result = settle(ledger)
   if (!result.ok) return reject(result)
   if (vulnClass === 'sqli_error')
     return verdict('error_only_evidence', 'sqli_error is never confirmed by a boolean quotient')

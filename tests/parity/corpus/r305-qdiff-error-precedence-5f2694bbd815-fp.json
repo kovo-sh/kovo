@@ -1,0 +1,120 @@
+{
+ "id": "r305-qdiff-error-precedence-5f2694bbd815-fp",
+ "side": "fp",
+ "archetype": "r3-05-observational-quotient-adapter-error-before-request-plane-fp",
+ "description": "pmr-5f2694bbd815 rejecting FP pin (observational_quotient causal adapter, query_differential http_abba round). A clean label lookup answers five arms with 200 and the false_1 arm with a plain 500. That false_1 request repeats its query key (name twice: a decoder keeps one value, the server may read the other), so its request plane is contradicted and the round carries no attested predicate input at all. settleQueryDifferentialRound must judge custody, host order and the request plane before any response outcome: the round rejects request_contradicted (flash_suppliable), never false_arm_error, a refutation a retest would read as fixed. The same holds for an arm the round host never stamped (arm_unstamped, integrity) and a mis-ordered window (arms_not_ordered). Run by tests/observational-quotient-adapter-error-precedence.test.ts; vulnerable twin: the same window with every arm a single-key 200 that splits true from false confirms.",
+ "covers": {
+  "files": [
+   "src/server/kernel/causal/adapters/observational-quotient-adapter.ts"
+  ],
+  "classes": [
+   "sqli_boolean",
+   "nosqli",
+   "query_differential"
+  ]
+ },
+ "canonicalLabel": {
+  "cwe": "CWE-89",
+  "category": "injection",
+  "title": "Server error on a contradicted request arm read as a refuted boolean differential",
+  "impact": "The round carries no attested predicate input; no verdict either way, and no refutation.",
+  "vulnClass": "sqli_boolean"
+ },
+ "freeTextLabel": {
+  "title": "Server error on a contradicted request arm read as a refuted boolean differential"
+ },
+ "paths": {
+  "replay": true,
+  "floorReceipt": false,
+  "evaluateClaims": false,
+  "composite": false,
+  "floorInjectionRecipe": false,
+  "proofReceipt": true
+ },
+ "expected": {
+  "confirmed": false
+ },
+ "proofReceipt": {
+  "vulnClass": "sqli_boolean",
+  "claimedDelta": "Boolean condition changed the label lookup result.",
+  "targetMethod": "GET",
+  "targetPathAndQuery": "/api/v1/labels/lookup?name=north"
+ },
+ "personas": [],
+ "exchanges": [
+  {
+   "id": "b1",
+   "arm": "control",
+   "role": "control",
+   "method": "GET",
+   "pathAndQuery": "/api/v1/labels/lookup?name=north",
+   "persona": null,
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"found\":true}"
+  },
+  {
+   "id": "t1",
+   "arm": "probe",
+   "role": "probe",
+   "method": "GET",
+   "pathAndQuery": "/api/v1/labels/lookup?name=north%20k3qz7v%20m9xw2p",
+   "persona": null,
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"found\":true}"
+  },
+  {
+   "id": "f1",
+   "arm": "probe",
+   "role": "probe",
+   "method": "GET",
+   "pathAndQuery": "/api/v1/labels/lookup?name=north%20m9xw2p%20k3qz7v&name=north",
+   "persona": null,
+   "status": 500,
+   "mediaType": "text/plain",
+   "responseHeaders": {
+    "content-type": "text/plain"
+   },
+   "body": "internal error"
+  },
+  {
+   "id": "f2",
+   "arm": "probe",
+   "role": "probe",
+   "method": "GET",
+   "pathAndQuery": "/api/v1/labels/lookup?name=north%20s6dq1j%20r4ty8n",
+   "persona": null,
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"found\":false}"
+  },
+  {
+   "id": "t2",
+   "arm": "probe",
+   "role": "probe",
+   "method": "GET",
+   "pathAndQuery": "/api/v1/labels/lookup?name=north%20r4ty8n%20s6dq1j",
+   "persona": null,
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"found\":true}"
+  }
+ ],
+ "replaySpec": {
+  "assertionsJq": "{ controlPassed: (.steps.b1.status == 200), confirmed: false, observed: .steps.f1.status, expected: \"request plane judged before response outcome\" }"
+ },
+ "source": "independent_review"
+}

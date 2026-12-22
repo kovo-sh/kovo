@@ -10,6 +10,7 @@ import {
 import {
   MODEL_SUPPLIED_CANARIES,
   settleQueryDiffFixture,
+  withHostCanaries,
   type QueryDiffExchange,
 } from './helpers/query-diff-canaries.ts'
 
@@ -159,7 +160,9 @@ test('a repeatable server error without independent semantic evidence rejects', 
         ? '{"items":["item"]}'
         : '{"error":"PrismaClientKnownRequestError: invalid cast"}',
   })
-  const input = {
+  // pmr-5f2694bbd815: host-minted round canaries, so custody holds and the response plane is what rejects (a
+  // model-supplied canary now rejects `operand_not_host_fresh` first: custody judges before any response outcome).
+  const input = withHostCanaries({
     vulnClass: 'sqli_error',
     baseline: exchange('base', 'item', 1),
     pair1: {
@@ -170,8 +173,9 @@ test('a repeatable server error without independent semantic evidence rejects', 
       trueStep: exchange('accepted2', `d${quote.repeat(2)}`, 5),
       falseStep: exchange('refused2', `c${quote}`, 4, 500),
     },
-    roundCanaries: MODEL_SUPPLIED_CANARIES,
-  } as const
+  } as const)
+  assert.equal(input.roundCanaries.round_1.kind, 'host_minted')
+  assert.equal(input.roundCanaries.round_2.kind, 'host_minted')
   const verdict = settleQueryDiffFixture(input)
   assert.equal(verdict.confirmed, false)
   // P2-2D-4a2: a non-2xx false arm is no observable predicate result on the six-arm round.
