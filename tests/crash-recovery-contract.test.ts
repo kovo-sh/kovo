@@ -8,14 +8,15 @@
  *       - `AppRuntime.startupRecover()` reconciles persisted SQLite state without prematurely
  *         wiping `lab_containers` in the `Store` constructor,
  *       - hands EVERY reclaimed `lab_containers` row (across ALL 7 statuses!) to
- *         `labRunner.ensureStartupRecovery(store, { persistedContainers })`,
+ *         `labRunner.recoverOnStartup(store, { persistedContainers })` (a real `LabRunner` over a recording container
+ *         CLI: each reclaimed container gets exactly one `container rm --force --volumes <name>`),
  *       - preserves parked `waiting_approval` assignments on non-terminal runs and permanently
  *         `failed` assignments across all runs,
  *       - requeues non-parked `running` chain steps on non-terminal runs to `ready` and closes
  *         stranded rows on terminal runs (`stopped`, `failed`, `complete`),
  *       - leaves 0 `checkRunLiveness` violations on every recovered run, and is idempotent.
  *  2. Standalone `new Store(dir)` handoff: containers reclaimed during standalone Store construction
- *     are stashed and STILL delivered to `labRunner.ensureStartupRecovery` when `AppRuntime.startupRecover()` runs.
+ *     are stashed and STILL delivered to `labRunner.recoverOnStartup` when `AppRuntime.startupRecover()` runs.
  *  3. `Execution.start()` triggers `AppRuntime.startupRecover({ labRunner })` so web/server boot
  *     reaps crashed lab containers automatically.
  */
@@ -28,10 +29,9 @@ import { describe, test } from 'node:test'
 
 import { newProject, newRun, runCommand, type RunStatus } from '../src/domain.ts'
 import { AppRuntime } from '../src/server/app-runtime.ts'
-import type { RequestBroker } from '../src/server/boundary/transport/broker.ts'
-import type { LabRecoveryResult, PersistedLabContainerRef } from '../src/server/runtime/sandbox/container-supervisor.ts'
+import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { Execution } from '../src/server/execution.ts'
-import type { LabRunner } from '../src/server/lab-runner.ts'
+import { LabRunner } from '../src/server/lab-runner.ts'
 import { checkRunLiveness } from '../src/server/lifecycle.ts'
 import { isTerminalRunStatus, RUN_STATUSES } from '../src/server/run-status.ts'
 import { Store } from '../src/server/store.ts'
@@ -45,40 +45,35 @@ function makeTempDir(t: test.TestContext, prefix = 'kovo-crash-matrix-'): string
   return dir
 }
 
-function makeMockLabRunner() {
-  const calls: Array<{
-    persistedContainers: PersistedLabContainerRef[]
-    includeLiveOwners?: boolean
-  }> = []
-  const ensureStartupRecovery = async (
-    _storage: unknown,
-    options: { includeLiveOwners?: boolean; persistedContainers?: ReadonlyArray<PersistedLabContainerRef> } = {},
-  ): Promise<LabRecoveryResult[]> => {
-    const list = [...(options.persistedContainers ?? [])]
-    calls.push({ persistedContainers: list, includeLiveOwners: options.includeLiveOwners })
-    return list.map(ref => ({
-      runId: ref.runId,
-      containersRemoved: 1,
-      networksRemoved: 1,
-      volumesRemoved: 0,
-      tempDirsRemoved: 0,
-      recoveredFromRecord: true,
-    }))
+/**
+ * A real `LabRunner` over a temp crash-recovery state dir whose container CLI is a recording exec (the Docker exec
+ * outer edge): every argv is kept and answered with empty stdout (no labelled leftovers on the engine).
+ */
+function recordingLabRunner(t: test.TestContext, onExec: (args: readonly string[]) => void = () => undefined) {
+  const argv: string[][] = []
+  const labRunner = new LabRunner({
+    docker: async args => {
+      onExec(args)
+      argv.push([...args])
+      return ''
+    },
+    stateDir: makeTempDir(t, 'kovo-crash-lab-state-'),
+  })
+  return {
+    labRunner,
+    /** Container names the runner force-removed, in issue order (each argv pinned to the exact `rm` shape). */
+    removed: (): string[] =>
+      argv
+        .filter(a => a[0] === 'container' && a[1] === 'rm')
+        .map(a => {
+          assert.deepEqual(a.slice(0, 4), ['container', 'rm', '--force', '--volumes'])
+          assert.equal(a.length, 5)
+          return a[4]!
+        }),
+    /** Startup recoveries run: each opens with one engine-wide `dev.kovo.lab=1` container sweep. */
+    recoveries: (): number =>
+      argv.filter(a => a.join(' ') === 'ps -aq --filter label=dev.kovo.lab=1').length,
   }
-  const labRunner = {
-    recoverOnStartup: ensureStartupRecovery,
-    ensureStartupRecovery,
-    async recoverAll(): Promise<LabRecoveryResult[]> {
-      return []
-    },
-    async stopLabTarget(): Promise<void> {
-      return undefined
-    },
-    async stopAll(): Promise<void> {
-      return undefined
-    },
-  } as unknown as LabRunner
-  return { labRunner, calls }
 }
 
 function stubBackend(): WorkerBackend {
@@ -90,15 +85,6 @@ function stubBackend(): WorkerBackend {
       }
     },
   }
-}
-
-function stubBroker(): RequestBroker {
-  return {
-    send: async () => { throw new Error('stub broker') },
-    disposeRun: () => undefined,
-    isCircuitOpen: () => false,
-    close: () => undefined,
-  } as unknown as RequestBroker
 }
 
 interface SeededCrashRun {
@@ -280,17 +266,17 @@ describe('R3-20: Crash-Recovery Contract Matrix (all 7 RunStatus values)', () =>
       'AppRuntime.store lazy init must NOT prematurely wipe lab_containers before startupRecover() runs',
     )
 
-    // 3. Execute AppRuntime.startupRecover() with mock LabRunner
-    const { labRunner, calls } = makeMockLabRunner()
+    // 3. Execute AppRuntime.startupRecover() with a real LabRunner over a recording container CLI
+    const { labRunner, removed, recoveries } = recordingLabRunner(t)
     const recovery = await runtime.startupRecover({ labRunner, now })
 
     assert.equal(recovery.alreadyRecovered, false)
     assert.equal(recovery.storeReport.pausedRuns, 1, 'only the running run transitions to paused')
     assert.equal(recovery.reclaimedContainers.length, RUN_STATUSES.length * 2, 'ALL lab_containers across ALL 7 RunStatus values must be reclaimed')
-    assert.equal(calls.length, 1, 'labRunner.ensureStartupRecovery must be invoked once')
-    assert.equal(calls[0]!.persistedContainers.length, RUN_STATUSES.length * 2, 'all reclaimed containers must be handed to labRunner.ensureStartupRecovery')
+    assert.equal(recoveries(), 1, 'labRunner startup recovery must run once')
+    assert.equal(removed().length, RUN_STATUSES.length * 2, 'every reclaimed container is force-removed exactly once')
 
-    const handedNames = new Set(calls[0]!.persistedContainers.map(c => c.containerName))
+    const handedNames = new Set(removed())
     for (const status of RUN_STATUSES) {
       const fx = seeded.get(status)!
       assert.ok(handedNames.has(fx.runningContainerName), `running container for status="${status}" must be handed to LabRunner`)
@@ -387,15 +373,15 @@ describe('R3-20: Crash-Recovery Contract Matrix (all 7 RunStatus values)', () =>
       if (!runtime.isDisposed) await runtime.dispose()
     })
 
-    const { labRunner, calls } = makeMockLabRunner()
+    const { labRunner, removed, recoveries } = recordingLabRunner(t)
     const report = await runtime.startupRecover({ labRunner })
-    assert.equal(calls.length, 1)
+    assert.equal(recoveries(), 1)
     assert.deepEqual(
       report.reclaimedContainers,
       [{ runId, containerName: 'kovo-lab-stashed-1' }],
       'stashed containers from standalone Store constructor must still reach LabRunner.ensureStartupRecovery',
     )
-    assert.deepEqual(calls[0]!.persistedContainers, [{ runId, containerName: 'kovo-lab-stashed-1' }])
+    assert.deepEqual(removed(), ['kovo-lab-stashed-1'], 'the stashed container is force-removed by the real runner')
   })
 
   test('Execution.start() hands stashed startup lab containers to LabRunner without re-pausing newly created live runs', async t => {
@@ -426,10 +412,15 @@ describe('R3-20: Crash-Recovery Contract Matrix (all 7 RunStatus values)', () =>
     })).id
     runtime.store.updateRun(liveRunId, { status: 'running', phase: 'investigation' })
 
-    const { labRunner, calls } = makeMockLabRunner()
+    // The live run's status the instant the lab recovery reaches the container CLI (after its store pass).
+    const statusAtRecovery: string[] = []
+    const { labRunner, removed } = recordingLabRunner(t, () => {
+      statusAtRecovery.push(runtime.store.run(liveRunId).status)
+    })
     const exec = new Execution(runtime.store, {
       runtime,
-      broker: stubBroker(),
+      // Offline resolver: any accidental dial fails closed without a DNS lookup.
+      broker: new RequestBroker({ resolve: async () => [] }),
       backend: stubBackend(),
       labRunner,
     })
@@ -440,16 +431,21 @@ describe('R3-20: Crash-Recovery Contract Matrix (all 7 RunStatus values)', () =>
 
     exec.start()
     const deadline = Date.now() + 2_000
-    while (calls.length === 0 && Date.now() < deadline) {
+    while (!removed().includes('kovo-lab-web-orphan') && Date.now() < deadline) {
       await new Promise(resolve => setTimeout(resolve, 15))
     }
 
-    assert.ok(calls.length >= 1, 'Execution.start() must hand stashed lab containers to labRunner')
+    assert.deepEqual(removed(), ['kovo-lab-web-orphan'], 'only the crashed container is removed (never the live run)')
     assert.ok(
-      calls.some(c => c.persistedContainers.some(p => p.containerName === 'kovo-lab-web-orphan')),
+      removed().includes('kovo-lab-web-orphan'),
       'crashed lab container must be delivered to labRunner.ensureStartupRecovery on Execution.start()',
     )
     assert.equal(runtime.store.run(crashedRunId).status, 'paused', 'pre-crash run stays paused')
-    assert.equal(runtime.store.run(liveRunId).status, 'running', 'freshly seeded live run MUST NOT be paused by Execution.start()')
+    assert.equal(
+      statusAtRecovery[0],
+      'running',
+      'freshly seeded live run MUST NOT be paused by Execution.start()',
+    )
+    assert.ok(!statusAtRecovery.includes('paused'), 'the lab recovery never pauses the live run')
   })
 })

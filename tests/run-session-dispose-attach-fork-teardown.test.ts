@@ -1,14 +1,24 @@
 /**
- * Session close with a failing attach-fork teardown (`--local-lab --origin` + `kovo.fork()`): the run's scope is
+ * Session close with a failing attach-fork teardown (`--local-lab --origin` + `kovo.fork()`, over a real shared
+ * LabRunner whose container CLI is a PATH shim that refuses to remove the frozen DB baseline): the run's scope is
  * still drained, and a turn source that settled cleanly keeps its own result (the teardown fault never replaces it).
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { composeRun } from '../src/server/app/compose/compose-run.ts'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
+import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import { getSharedLabRunner } from '../src/server/lab-runner.ts'
 import { runRunSession } from '../src/server/orchestration/run-session.ts'
@@ -18,9 +28,75 @@ import { Store } from '../src/server/store.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 
+const PORT = 18_500 + (process.pid % 1_000)
+
+/**
+ * A `docker` CLI shim on PATH (the container exec outer edge): one attached compose container publishing PORT with a
+ * SQLite DB at `/data/app.db`; `DB_FILE` keeps the live file name, so a fork stops at the env rewrite. Every argv is
+ * logged; an `rm` of the frozen `kovo-s0-*` baseline exits 1, anything unhandled exits 1.
+ */
+function writeDockerShim(dir: string): void {
+  const shim = `#!${process.execPath}
+const fs = require('node:fs'), path = require('node:path')
+const a = process.argv.slice(2)
+fs.appendFileSync(path.join(path.dirname(process.argv[1]), 'calls.jsonl'), JSON.stringify(a) + '\\n')
+const ID = ${JSON.stringify('c0ffee'.padEnd(64, '0'))}, PROJECT = 'app-a'
+const PORTS = { '8080/tcp': [{ HostIp: '127.0.0.1', HostPort: ${JSON.stringify(String(PORT))} }] }
+const ENV = ['DATABASE_URL=sqlite:///data/app.db', 'DB_FILE=app.db']
+const ok = (s = '') => { process.stdout.write(s); process.exit(0) }
+const fail = m => { process.stderr.write(m); process.exit(1) }
+if (a[0] === 'ps') {
+  const f = a.indexOf('--filter')
+  if (f === -1) ok(ID + '\\n')
+  const v = a[f + 1]
+  ok(v === 'label=io.podman.compose.project=' + PROJECT || v === 'label=com.docker.compose.project=' + PROJECT ? ID + '\\n' : '')
+}
+if (a[0] === 'inspect') {
+  const fmt = a[a.indexOf('--format') + 1]
+  if (fmt.startsWith('[{{json .Id}},{{json .NetworkSettings.Ports}}'))
+    ok(JSON.stringify([ID, PORTS, { 'com.docker.compose.project': PROJECT }]) + '\\n')
+  if (fmt === '{{json .}}')
+    ok(JSON.stringify({
+      Id: ID, Name: '/app-a-web-1', Image: 'sha256:' + 'a'.repeat(64),
+      Config: { Env: ENV, Entrypoint: null, Cmd: ['node', 'server.js'], WorkingDir: '/', User: '1000:1000' },
+      Mounts: [],
+      NetworkSettings: { Ports: PORTS, Networks: { 'app-a_default': {} } },
+    }) + '\\n')
+  if (fmt.startsWith('[{{json .Name}}')) ok(JSON.stringify(['/app-a-web-1', ENV, '/', [], null]) + '\\n')
+}
+if (a[0] === 'exec' && a[1] === ID) {
+  if (a[2] === 'od') ok(' 53 51 4c 69 74 65 20 66 6f 72 6d 61 74 20 33 00\\n')
+  if (a[2] === 'sqlite3' && String(a.at(-1)).startsWith('VACUUM INTO ')) ok('')
+  if (a[2] === 'rm') {
+    if (a.some(p => p.includes('/kovo-s0-'))) fail('rm: cannot remove: Read-only file system')
+    ok('')
+  }
+}
+fail('unhandled ' + JSON.stringify(a))
+`
+  writeFileSync(join(dir, 'docker'), shim)
+  chmodSync(join(dir, 'docker'), 0o755)
+}
+
+const callsOf = (dir: string): string[][] =>
+  existsSync(join(dir, 'calls.jsonl'))
+    ? readFileSync(join(dir, 'calls.jsonl'), 'utf8')
+        .split('\n')
+        .filter(l => l.length > 0)
+        .map(l => JSON.parse(l) as string[])
+    : []
+
 test('a failing attach-fork teardown still drains the session scope and keeps the drive result', async t => {
-  const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
   const dir = mkdtempSync(join(tmpdir(), 'kovo-dispose-attach-fork-'))
+  const shimDir = join(dir, 'bin')
+  mkdirSync(shimDir)
+  writeDockerShim(shimDir)
+  const env = withEnv({
+    KOVO_ALLOW_LOCAL_LAB: '1',
+    PATH: `${shimDir}:${process.env.PATH ?? ''}`,
+    DOCKER_HOST: 'unix:///run/kovo-test/docker.sock',
+    KOVO_LAB_STATE_DIR: join(dir, 'lab-state'),
+  })
   const storage = new Store(dir)
   const { runId } = await setupApprovedRun(storage, {
     environment: 'public',
@@ -36,21 +112,23 @@ test('a failing attach-fork teardown still drains the session scope and keeps th
     env[Symbol.dispose]()
   })
 
-  // The shape LabAttachForkRouter.disposeRun throws when a fork reap is retained AND universe.disposeRun fails.
+  // A real attach fork universe over the container-CLI shim: the run's SQLite DB is frozen and its standby minted,
+  // the fork itself stops at the env rewrite (no container launch), and teardown's frozen-baseline `rm` exits 1.
   const labRunner = getSharedLabRunner()
-  const disposeCalls: string[] = []
-  t.mock.method(labRunner, 'disposeAttachForks', async (id: string) => {
-    disposeCalls.push(id)
-    throw new AggregateError(
-      [new Error('fork container reap retained'), new Error('universe disposeRun failed')],
-      `lab attach fork teardown of run ${id} failed`,
-    )
+  const forked = await labRunner
+    .forkPortFor(runId, { kind: 'attach_origin', origin: `http://127.0.0.1:${PORT}` })
+    .fork(new AbortController().signal)
+  assert.deepEqual(forked, { kind: 'unavailable', reason: 'db_env_unrewritable' })
+  const warnings: string[] = []
+  t.mock.method(console, 'warn', (...args: unknown[]) => {
+    warnings.push(args.map(String).join(' '))
   })
+  const callsBeforeClose = callsOf(shimDir).length
 
   const graph = composeRun(
     {
       storage,
-      broker: { executeHttp: async () => Promise.reject(new Error('no network')) } as never,
+      broker: new RequestBroker({ resolve: async () => [] }),
       personaAuth: new PersonaAuthManager(),
       canaryBroker: new CanaryBroker({ storage }),
       profiles: [],
@@ -80,7 +158,16 @@ test('a failing attach-fork teardown still drains the session scope and keeps th
     outcome = { kind: 'rejected', error }
   }
 
-  assert.deepEqual(disposeCalls, [runId], 'session close tears down the run attach forks')
+  const teardown = callsOf(shimDir).slice(callsBeforeClose)
+  assert.ok(
+    teardown.some(c => c[0] === 'exec' && c[2] === 'rm' && c.some(p => p.includes('/kovo-s0-'))),
+    `session close tears down the run attach forks: ${JSON.stringify(teardown)}`,
+  )
+  assert.deepEqual(
+    warnings.filter(w => w.includes('lab.attach_forks')),
+    ['[run-session] lab.attach_forks: lab universe teardown: 1 drop(s) failed'],
+    'the real teardown fault surfaces once on the drain report',
+  )
   assert.equal(
     scopeResourceDisposed,
     true,

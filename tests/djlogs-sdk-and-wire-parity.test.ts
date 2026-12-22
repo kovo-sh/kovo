@@ -485,6 +485,8 @@ if (a[0] === 'inspect') {
     out(ids.map(id => JSON.stringify([id, ctr(id).ports, { 'com.docker.compose.project': sc.project }])).join('\\n') + '\\n')
   if (fmt.startsWith('[{{json .Name}}')) out(JSON.stringify(['/' + ids[0], ctr(ids[0]).env, '/', [], null]) + '\\n')
 }
+// Supervisor teardown of the registered boot run (stopRun): nothing left to remove.
+if (['container', 'image', 'volume', 'network'].includes(a[0])) out('')
 if (a[0] === 'logs')
   out(ctr(a.at(-1)).logs.map(l => l.replace('@T0@', stamp(-1000)).replace('@T@', stamp(5000))).join('\\n') + '\\n')
 if (a[0] === 'exec') {
@@ -541,17 +543,23 @@ const LIVE_SECRETS = Object.values(LIVE)
 describe('(g) sessionTargetLogs live wiring over a real docker CLI shim', () => {
   const port = 18_000 + (process.pid % 1_000)
   let dir = ''
-  const saved = { PATH: process.env.PATH, DOCKER_HOST: process.env.DOCKER_HOST }
+  const saved = {
+    PATH: process.env.PATH,
+    DOCKER_HOST: process.env.DOCKER_HOST,
+    KOVO_LAB_STATE_DIR: process.env.KOVO_LAB_STATE_DIR,
+  }
   before(() => {
     dir = mkdtempSync(join(tmpdir(), 'kovo-djlogs-live-'))
     writeDockerShim(dir, port)
     process.env.PATH = `${dir}:${saved.PATH ?? ''}`
     process.env.DOCKER_HOST = 'unix:///run/kovo-test/docker.sock'
+    process.env.KOVO_LAB_STATE_DIR = join(dir, 'lab-state')
   })
   after(() => {
-    process.env.PATH = saved.PATH
-    if (saved.DOCKER_HOST === undefined) delete process.env.DOCKER_HOST
-    else process.env.DOCKER_HOST = saved.DOCKER_HOST
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
     rmSync(dir, { recursive: true, force: true })
   })
 
@@ -595,14 +603,46 @@ describe('(g) sessionTargetLogs live wiring over a real docker CLI shim', () => 
   })
 
   test('LabRunner mode: the CLI boot lab adopted by the scan run is read directly (its own server container)', async t => {
+    // The shared runner's supervisor records crash-recovery state under the temp KOVO_LAB_STATE_DIR (set in before()).
     const runner = getSharedLabRunner()
     const containerNames = ['web-1-lab', 'db-pg', 'db-my']
-    const state = {
-      handle: { containerName: 'web-1-lab', containerNames },
-      containerIds: containerNames,
-    }
-    t.mock.method(runner.supervisor, 'getActiveRun', (id: string) =>
-      id === 'boot-1' ? state : undefined,
+    // The boot's (never-listening) host forwarder; stopRun closes it, the explicit teardown drops any socket.
+    const forwarder = createServer()
+    t.after(() => forwarder.closeAllConnections())
+    runner.supervisor.registerActiveRun('boot-1', {
+      handle: {
+        targetId: 'boot-1:web-1',
+        runId: 'boot-1',
+        networkName: '',
+        containerName: 'web-1-lab',
+        containerNames,
+        containerIp: '10.0.0.2',
+        imageName: '',
+        origin: `http://127.0.0.1:${port}`,
+        baseUrls: {},
+        hostPort: port,
+        internalPort: 8080,
+        healthPath: '/',
+        sanitizedRepoDir: '',
+        seededPersonas: [],
+        startedAt: Date.now(),
+        stop: async () => undefined,
+      },
+      labConfig: {},
+      primaryService: { name: 'web-1' },
+      builtImages: [],
+      // Containers the boot launched are reaped by the boot itself; this record only binds the log reader.
+      containerNames: [],
+      containerIds: [],
+      volumes: [],
+      forwarder,
+      proxyContainerName: '',
+      proxyDir: '',
+    })
+    t.after(() => runner.supervisor.stopRun('boot-1'))
+    assert.ok(
+      existsSync(join(dir, 'lab-state')),
+      'the active run is recorded under the temp lab state dir',
     )
     runner.adoptLabTarget('run-lab', 'boot-1')
     // A public primary origin: the adopted lab target still binds (never the attach resolver).
