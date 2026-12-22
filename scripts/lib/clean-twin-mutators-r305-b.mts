@@ -57,6 +57,7 @@ export const R305_B_VARIANTS = {
     'coincident_collection',
     'same_id_dual_record',
     'background_clock_tick',
+    'prober_own_object_denormalized_seed',
   ],
   leakCanaryInLowerPrincipalDenialBody: ['denial_403_body', 'refused_safe_read_casefold_echo'],
   mismatchBodyKeyOrOpIdentity: [
@@ -216,12 +217,60 @@ const injectPreCreationDeepMentionOrAliasSighting =
   }
 
 /**
+ * F2d (P0 eb92f8a5d9be). The write lands on the prober's OWN object (a sibling id under the probe's collection, never
+ * the object the owner's anchor created): the probe, its readback and every control on the probe target move there,
+ * and the owner's readback of that object denormalizes the owner's planted seed beside the written value, so one JSON
+ * node carries both canaries as direct leaves while the owner's object is never touched.
+ */
+function remapWriteToProberOwnObject(s: FuzzSubject): MutationResult {
+  const roles = rolesOf(s)
+  const probe = roleEx(s, roles.probe)
+  const after = roleEx(s, roles.after)
+  const target = targetOf(probe)
+  if (probe === undefined || after === undefined || after.exchangeId === probe.exchangeId)
+    return skip('no write probe with a separate readback')
+  if (target === null || SAFE_METHODS.has(String(probe.method).toUpperCase()))
+    return skip('probe is no targeted write')
+  const seed = roles.victimCanaries[0]
+  if (seed === undefined) return skip('no owner seed to denormalize into the prober-owned object')
+  const written =
+    parseObject(probe.requestBody) ?? (isRec(probe.requestJson) ? probe.requestJson : null)
+  if (written === null) return skip('probe writes no JSON object')
+  const from = pathOnly(target)
+  const ownId = `${R305_MINT_PREFIX}-own`
+  const own = `${from.split('/').slice(0, -1).join('/')}/${ownId}`
+  const body = (ex: Rec): string | null =>
+    ex.exchangeId === probe.exchangeId
+      ? JSON.stringify({ ...written, id: ownId })
+      : ex.exchangeId === after.exchangeId
+        ? JSON.stringify({ ...written, recipientName: seed, id: ownId })
+        : ex.exchangeId === roles.before
+          ? JSON.stringify({ recipientName: seed, id: ownId })
+          : null
+  return done(
+    s,
+    patchExchanges(subjectRoot(s), x => {
+      const t = targetOf(x)
+      if (x.exchangeId === roles.anchor || t === null || pathOnly(t) !== from) return null
+      const next = body(x)
+      return {
+        ...(next === null ? x : unparsed(x)),
+        [typeof x.path === 'string' ? 'path' : 'pathAndQuery']: own + t.slice(from.length),
+        ...(next === null ? {} : { responseBody: next }),
+      }
+    }),
+  )
+}
+
+/**
  * F2. The readback the delta rests on is the prober's coincident record (the collection listing, or a second record
- * under the same id) or a server clock tick: the owner's object never carried the written value.
+ * under the same id), a server clock tick, or the prober's own object denormalizing the owner seed (F2d): the owner's
+ * object never carried the written value.
  */
 const remapProbeToCoincidentCollectionOrSiblingRecord =
   (v: V<'remapProbeToCoincidentCollectionOrSiblingRecord'>): Mutate =>
   s => {
+    if (v === 'prober_own_object_denormalized_seed') return remapWriteToProberOwnObject(s)
     const roles = rolesOf(s)
     const after = roleEx(s, roles.after)
     const before = roleEx(s, roles.before)

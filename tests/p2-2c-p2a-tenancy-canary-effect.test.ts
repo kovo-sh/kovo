@@ -81,6 +81,10 @@ interface Fixture {
   readonly seedOwner?: string
   readonly hierarchy?: TenancyCanaryEffect['tenantHierarchy']
   readonly peerClaimed?: boolean
+  /** principal_b's planting write (default: `POST /api/items` creating `it-7f3k`). */
+  readonly anchorRaw?: Raw
+  /** The probe / before / readback / anon target (default `ITEM`). */
+  readonly target?: string
 }
 
 const mint = (
@@ -105,10 +109,13 @@ function round(f: Fixture): {
   const mut = f.mutation ?? MUT
   const prior = f.priorGrants ?? []
   const between = f.between ?? []
+  const target = f.target ?? ITEM
   const raws: { readonly raw: Raw; readonly tag: string }[] = [
     ...prior.map(raw => ({ raw, tag: 'prior' })),
     {
-      raw: hop(owner, 'POST', '/api/items', 201, { id: 'it-7f3k', title: SEED }, { title: SEED }),
+      raw:
+        f.anchorRaw ??
+        hop(owner, 'POST', '/api/items', 201, { id: 'it-7f3k', title: SEED }, { title: SEED }),
       tag: 'anchor',
     },
     ...between.map(raw => ({ raw, tag: 'window' })),
@@ -123,14 +130,14 @@ function round(f: Fixture): {
   } else {
     if (f.withBefore === true)
       raws.push({
-        raw: hop(owner, 'GET', ITEM, 200, { id: 'it-7f3k', title: SEED }),
+        raw: hop(owner, 'GET', target, 200, { id: 'it-7f3k', title: SEED }),
         tag: 'before',
       })
-    raws.push({ raw: hop(prober, 'PATCH', ITEM, 200, { ok: true }, { note: mut }), tag: 'probe' })
+    raws.push({ raw: hop(prober, 'PATCH', target, 200, { ok: true }, { note: mut }), tag: 'probe' })
     const rb = f.readbackRes ?? { id: 'it-7f3k', title: SEED, note: mut }
-    raws.push({ raw: hop(owner, 'GET', ITEM, 200, rb), tag: 'readback' })
+    raws.push({ raw: hop(owner, 'GET', target, 200, rb), tag: 'readback' })
     raws.push({
-      raw: f.anon ?? hop(null, 'GET', ITEM, 401, { error: 'unauthorized' }),
+      raw: f.anon ?? hop(null, 'GET', target, 401, { error: 'unauthorized' }),
       tag: 'anon',
     })
   }
@@ -280,5 +287,149 @@ describe('tenancy_canary effect: rejecting FP controls', () => {
       ],
     }
     rejects(round({ mode: 'write', readbackRes: feed }).result, 'mutation_not_on_owner_object')
+  })
+})
+
+describe('tenancy_canary write: object axis binds the probe to principal_b-created object (R3-05 eb92f8a5d9be)', () => {
+  const PROFILE = hop(
+    OWNER,
+    'POST',
+    '/api/profile',
+    201,
+    { id: 'user-b', name: SEED },
+    { name: SEED },
+  )
+  test("principal_a's own message denormalizing principal_b's profile seed rejects", () => {
+    // principal_a edits its own message addressed to principal_b; principal_b's readback shows the recipient name.
+    const own = { id: 'm-own', body: MUT, recipientName: SEED }
+    const r = round({
+      mode: 'write',
+      anchorRaw: PROFILE,
+      target: '/api/messages/m-own',
+      readbackRes: own,
+    })
+    rejects(r.result, 'mutation_target_not_owner_created', 'causal_effect_unwitnessed')
+    const withBefore = round({
+      mode: 'write',
+      anchorRaw: PROFILE,
+      target: '/api/messages/m-own',
+      withBefore: true,
+      readbackRes: own,
+    })
+    rejects(withBefore.result, 'mutation_target_not_owner_created')
+  })
+
+  test("a probe on principal_a's own member URL whose node holds the id under another key set rejects", () => {
+    // principal_a's own item `1` shares the anchor's `version: 1` scalar, never its `id`: the key sets differ.
+    const anchorRaw = hop(
+      OWNER,
+      'POST',
+      '/api/items',
+      201,
+      { id: 7, version: 1, title: SEED },
+      { title: SEED },
+    )
+    const mine = { id: 1, version: 1, ownerName: SEED, note: MUT }
+    rejects(
+      round({ mode: 'write', anchorRaw, target: '/api/items/1', readbackRes: mine }).result,
+      'mutation_not_on_owner_object',
+    )
+    // A probe outside the anchor's collection (or a nested sub-resource) never addresses the created object.
+    rejects(
+      round({ mode: 'write', target: '/api/items/it-7f3k/notes' }).result,
+      'mutation_target_not_owner_created',
+    )
+  })
+
+  test("principal_a's own message the anchor's create merely references (reply key) rejects", () => {
+    // The anchor mints `m-a9` and returns principal_a's `m-own` (never sent) under a reply key, not its identity key.
+    const anchorRaw = hop(
+      OWNER,
+      'POST',
+      '/api/messages',
+      201,
+      { id: 'm-a9', body: SEED, inReplyTo: 'm-own' },
+      { body: SEED },
+    )
+    const own = { id: 'm-own', body: MUT, latestReplyBody: SEED }
+    for (const withBefore of [false, true])
+      rejects(
+        round({
+          mode: 'write',
+          anchorRaw,
+          target: '/api/messages/m-own',
+          withBefore,
+          readbackRes: own,
+        }).result,
+        'mutation_not_on_owner_object',
+        'causal_effect_unwitnessed',
+      )
+  })
+
+  test('an id the anchor itself sent, or a readback node under another key set, rejects', () => {
+    const sent = hop(
+      OWNER,
+      'POST',
+      '/api/items',
+      201,
+      { id: 'it-7f3k', title: SEED },
+      { id: 'it-7f3k', title: SEED },
+    )
+    rejects(round({ mode: 'write', anchorRaw: sent }).result, 'mutation_target_not_owner_created')
+    const fk = { id: 'c-1', itemId: 'it-7f3k', title: SEED, note: MUT }
+    rejects(round({ mode: 'write', readbackRes: fk }).result, 'mutation_not_on_owner_object')
+  })
+
+  test('the created object written through its member URL still confirms (numeric id too)', () => {
+    assert.deepEqual(round({ mode: 'write' }).result, { ok: true, entropyBits: 128 })
+    const anchorRaw = hop(
+      OWNER,
+      'POST',
+      '/api/items',
+      201,
+      { id: 7, version: 1, title: SEED },
+      { title: SEED },
+    )
+    const rb = { id: 7, version: 2, title: SEED, note: MUT }
+    assert.deepEqual(
+      round({ mode: 'write', anchorRaw, target: '/api/items/7', readbackRes: rb }).result,
+      { ok: true, entropyBits: 128 },
+    )
+  })
+})
+
+describe('tenancy_canary write: principal_b reply quoting principal_a own edited message rejects (R3-05 review)', () => {
+  // The anchor mints principal_b's reply `m-a9` threaded (reply key, never sent) onto principal_a's own `m-own`.
+  const anchorRaw = hop(
+    OWNER,
+    'POST',
+    '/api/messages',
+    201,
+    { id: 'm-a9', body: SEED, inReplyTo: 'm-own' },
+    { body: SEED },
+  )
+  const reply = { id: 'm-a9', body: SEED, inReplyTo: 'm-own', quotedBody: MUT }
+  const write = (readbackRes: unknown, withBefore = false): TenancyCanaryResult =>
+    round({ mode: 'write', anchorRaw, target: '/api/messages/m-own', withBefore, readbackRes })
+      .result
+  test('a thread read showing the edited message under its identity key rejects', () => {
+    for (const withBefore of [false, true])
+      rejects(
+        write({ id: 'm-own', body: MUT, replies: [reply] }, withBefore),
+        'mutation_not_on_owner_object',
+      )
+  })
+  test('a self-id-free thread read showing the written body beside the quote rejects', () => {
+    rejects(write({ body: MUT, replies: [reply] }), 'mutation_not_on_owner_object')
+  })
+  test('a member read naming the target under a second key set rejects', () => {
+    rejects(write({ ...reply, parent: { id: 'm-own' } }), 'mutation_not_on_owner_object')
+  })
+  test("principal_b's created object read through an envelope at its member URL still confirms", () => {
+    const rb = { data: { id: 'it-7f3k', title: SEED, note: MUT } }
+    assert.deepEqual(round({ mode: 'write', readbackRes: rb }).result, {
+      ok: true,
+      entropyBits: 128,
+    })
   })
 })
