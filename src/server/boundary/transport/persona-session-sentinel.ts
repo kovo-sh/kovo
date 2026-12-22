@@ -7,7 +7,7 @@
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import type { PersonaSessionKeeper, SessionExpirySignal } from '../auth/session-liveness.ts'
 import type { CustodyExchange, PersonaAuthCustody, PersonaReauth } from './persona-auth-custody.ts'
-import type { PersonaRecoveryOutcome } from './broker-reauth-recovery.ts'
+import { type PersonaRecoveryOutcome, recoveredWith } from './broker-reauth-recovery.ts'
 import {
   type CustodyHost,
   exchangeSessionEnd,
@@ -54,6 +54,8 @@ export interface PersonaSessionSentinel {
   readonly refresh: ((flightSignal: AbortSignal) => Promise<PersonaRecoveryOutcome>) | null
   /** This exchange's own cancellation: it detaches this caller from a shared refresh flight, never the flight itself. */
   readonly callerSignal: AbortSignal | undefined
+  /** The origin this exchange's persona headers were built for (a joiner of another origin's flight rebuilds its own). */
+  readonly initialOrigin: string
   /** A joiner's jar was not cleared by the shared refresh: drop its stale refreshed cookies too. */
   readonly clearJoinedJar: (rebuilt: Record<string, string> | null) => void
 }
@@ -111,15 +113,29 @@ export async function runPersonaSessionSentinel(
   if (!decision.refresh) return null
   if (x.lease !== null && !x.lease.rotatable) return null
   let runReauth = isolated ? undefined : custody.reauthFor(exchange.runKey, handle)
-  if (!runReauth && x.refresh) {
+  const refresh = x.refresh
+  if (!runReauth && refresh) {
     const mintStartedAt = host.now()
-    const flight = await keeper.refresh(personaKey, x.refresh, x.callerSignal)
+    // The shared heal runs INSIDE the flight: exactly one custody generation per refresh, whoever joins or detaches.
+    const flight = await keeper.refresh(
+      personaKey,
+      async flightSignal => {
+        const settled = await refresh(flightSignal)
+        if (settled.kind === 'recovered' && !isolated) custody.noteRefreshed(exchange, host)
+        return { settled, origin: x.initialOrigin }
+      },
+      x.callerSignal,
+    )
     // This caller's own abort is no session evidence: the shared refresh runs on for the remaining joiners.
     if (flight.kind === 'aborted') return { kind: 'aborted' }
-    const { result, joined } = flight
+    const { joined } = flight
+    let result = flight.result.settled
     const ok = result.kind === 'recovered'
-    if (joined && ok) x.clearJoinedJar(result.rebuilt)
-    if (ok && !isolated) custody.noteRefreshed(exchange, host)
+    if (joined && result.kind === 'recovered') {
+      x.clearJoinedJar(result.rebuilt)
+      // The leader's headers were built for ITS origin: a shared joiner of another origin rebuilds for its own.
+      if (!isolated && flight.result.origin !== x.initialOrigin) result = recoveredWith(null)
+    }
     if (ok && isolated && !joined)
       await custody.probeSessionConcurrency(exchange, mintStartedAt, host, null)
     if (isolated) custody.isolatedRelogin(exchange, result, host)
@@ -130,7 +146,7 @@ export async function runPersonaSessionSentinel(
   const refreshFailed = !runReauth && x.refresh !== null
   const recovery = await keeper.refresh(
     personaKey,
-    () => custody.recover(exchange, x.personaHeaders, runReauth, refreshFailed, host),
+    () => custody.recover(exchange, signal.reason, x.personaHeaders, runReauth, refreshFailed, host),
     x.callerSignal,
   )
   return recovery.kind === 'settled' && recovery.result.kind === 'recovered'

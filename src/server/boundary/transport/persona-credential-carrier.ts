@@ -11,7 +11,9 @@
 import { bearerToken68 } from '../../core/http/auth-credentials.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import type { ResolvedPersona } from '../custody/vault-types.ts'
-import { decodeJwtClaims } from '../auth/auth-credential-codec.ts'
+import type { MintedPersonaSession } from '../custody/vault-bundle.ts'
+import { adoptPersonaSession } from '../custody/vault-credential-files.ts'
+import { decodeJwtClaims, earliestJwtExpMs } from '../auth/auth-credential-codec.ts'
 import { extractCandidateEphemeralTokens } from './broker-ephemeral-tokens.ts'
 
 /** A carrier whose credential is one header value the custody can replace and write back. */
@@ -35,6 +37,19 @@ function assertNeverCarrier(value: never): never {
   throw new Error(`unhandled persona credential carrier ${String(value)}`)
 }
 
+/**
+ * `prev` with an adopted credential `token` (prior value kept for redaction): its expiry is the token's OWN JWT `exp`
+ * (`undefined` = unknown), never `prev`'s, so a stale expiry never re-expires the adopted credential.
+ */
+export function adoptedSession(prev: MintedPersonaSession, token: string): MintedPersonaSession {
+  return {
+    ...prev,
+    value: token,
+    expiresAt: earliestJwtExpMs([token]) ?? undefined,
+    scrubTokens: [...(prev.scrubTokens ?? []), prev.value],
+  }
+}
+
 function loginCarrier(persona: ResolvedPersona): PersonaCredentialCarrier | null {
   const session = persona.session
   if (!session) return null
@@ -44,13 +59,7 @@ function loginCarrier(persona: ResolvedPersona): PersonaCredentialCarrier | null
       (cookies?.length ?? 0) + Object.keys(headers ?? {}).length + (attachments?.length ?? 0)
     return { kind: 'bundle', frames }
   }
-  const adopt = (token: string): void => {
-    persona.session = {
-      ...session,
-      value: token,
-      scrubTokens: [...(session.scrubTokens ?? []), session.value],
-    }
-  }
+  const adopt = (token: string): void => adoptPersonaSession(persona, adoptedSession(session, token))
   if (session.headerType === 'cookie')
     return { kind: 'cookie', header: 'Cookie', bearer: false, current: session.value, adopt }
   const header =

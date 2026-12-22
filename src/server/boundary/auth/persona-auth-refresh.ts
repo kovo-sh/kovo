@@ -207,6 +207,19 @@ export async function startPersonaRunRefreshers(
                 },
                 runId,
               )
+              // A warm / imported snapshot already past its `expiresAt` refreshes NOW, not as a mid-scan expiry.
+              if (host.sessionPool.isExpired(persona.handle, runId)) {
+                const outcome = await host.sessionPool.refresh(persona.handle, undefined, runId, {
+                  force: true,
+                  signal: runController.signal,
+                })
+                storage.event(
+                  runId,
+                  'persona.session_expired_preflight',
+                  `Persona ${persona.handle} session was expired at run start; refresh ${outcome}.`,
+                  { personaId: persona.id, handle: persona.handle, outcome },
+                )
+              }
             }
             storage.event(
               runId,
@@ -221,7 +234,8 @@ export async function startPersonaRunRefreshers(
               },
             )
 
-            if (result.refresh && result.refreshIntervalSec && result.refreshIntervalSec > 0) {
+            // A login without a distinct renewer (`refresh` absent) re-runs its login on the interval (`runRefresh`).
+            if (result.refreshIntervalSec && result.refreshIntervalSec > 0) {
               const intervalMs = result.refreshIntervalSec * 1000
               const timer = setInterval(() => {
                 if (runController.signal.aborted || host.killSwitch.isActive(tenantId)) {

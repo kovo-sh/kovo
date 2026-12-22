@@ -377,6 +377,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyB
               prepared: s.prepared, // request-time `personaServedGeneration` = the 401's re-auth dedup baseline
               urlOrigin: s.url.origin,
             }),
+      initialOrigin: s.initialOrigin,
       clearJoinedJar: rebuilt => this.clearRefreshedJarCookies(s.jar, rebuilt),
     })
     // A recovery that kept the credential in the persona (stale generation, bundle carrier) retries on its current one.

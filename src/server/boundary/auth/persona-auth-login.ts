@@ -17,6 +17,7 @@ import type {
   PlaywrightFormPage,
 } from './persona-auth-types.ts'
 import { decodeJwtPayload } from './auth-credential-codec.ts'
+import { refreshIntervalSecOf, resolveRefreshCadence } from './persona-refresh-flight.ts'
 import type { EgressLoopbackProxy } from '../egress/gateway.ts'
 import type { MintedPersonaSession, ResolvedPersona } from '../custody/vault.ts'
 import type { PersonaLoginConfig } from '../../../domain.ts'
@@ -374,6 +375,11 @@ export async function browserLoginStrategy(
       adapterUsed: 'browser_session',
       headerType: session.headerType,
       ...(claims?.exp ? { expiresAt: claims.exp * 1000 } : {}),
+      // Same wire credentials the session carries: the bearer + jar cookie values (JWT-shaped ones schedule).
+      ...passwordLoginCadence(config, [
+        ...(bearerToken ? [bearerToken] : []),
+        ...cookieRecords.map(c => c.value),
+      ]),
       session,
     }
   } finally {
@@ -382,6 +388,26 @@ export async function browserLoginStrategy(
     await browser?.close().catch(() => undefined)
     await loopbackProxy?.close().catch(() => undefined)
   }
+}
+
+/**
+ * Proactive re-login cadence of a password login (the run refresher re-runs this login on the interval): only when a
+ * JWT was minted (its own `iat`/`exp` refresh point via `resolveRefreshCadence`) or the operator configured one; a
+ * cookie session without either keeps the reactive expiry re-auth (no Chromium relaunch loop).
+ */
+function passwordLoginCadence(
+  config: PersonaLoginConfig,
+  credentials: readonly string[],
+): { refreshIntervalSec?: number } {
+  const cadence = resolveRefreshCadence('browser_session', {
+    credentials,
+    configuredSec: config.refreshIntervalSec,
+    nowMs: Date.now(),
+  })
+  // The `exp`-less browser band interval is no JWT evidence: unconfigured, it schedules nothing.
+  if (cadence.kind === 'fixed' && config.refreshIntervalSec === undefined) return {}
+  const refreshIntervalSec = refreshIntervalSecOf('browser_session', cadence)
+  return refreshIntervalSec === undefined ? {} : { refreshIntervalSec }
 }
 
 /** RFC 6238 TOTP over HMAC-SHA1 (6 digits / 30 s by default). */

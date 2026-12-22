@@ -23,7 +23,7 @@
  * - Carrier: an exchange with a caller-set credential header is never session evidence (`persona-caller-carrier.ts`).
  */
 import type { PersonaSessionPool } from '../auth/persona-auth-pool.ts'
-import { reauthErrorClass } from '../auth/session-liveness.ts'
+import { reauthErrorClass, type SessionExpiryReason } from '../auth/session-liveness.ts'
 import { PERSONA_SESSION_KEEPER_LIMITS } from '../../core/budgets/run-safety-budgets-auth.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import type { ResolvedPersona } from '../custody/vault-types.ts'
@@ -32,6 +32,7 @@ import { IsolatedSelfPrincipalLedger } from './isolated-self-principal.ts'
 import {
   type AdoptablePersonaCarrier,
   adoptableCarrier,
+  adoptedSession,
   carrierRotationCandidates,
   type PersonaCredentialCarrier,
   personaCredentialCarrier,
@@ -328,7 +329,8 @@ export class PersonaAuthCustody {
   }
 
   /**
-   * Expired-session signal with no successful refresh: a stale-generation expiry retries with the current credential;
+   * Expired-session signal (`expiry`: its classified reason, so the exchange's own verdict is dead, never `alive`)
+   * with no successful refresh: a stale-generation expiry retries with the current credential;
    * otherwise confirm death on the liveness template (paced after an `alive` verdict by the keeper's soft-refresh
    * interval) corroborated on another known-good GET, quarantine the blamed mutation, adopt an escrowed credential or
    * re-mint, else publish ONE degraded event for the current generation (a degraded persona that cannot re-mint is
@@ -336,6 +338,7 @@ export class PersonaAuthCustody {
    */
   async recover(
     x: CustodyExchange,
+    expiry: SessionExpiryReason,
     personaHeaders: Record<string, string> | undefined,
     reauth: PersonaReauth | undefined,
     refreshFailed: boolean,
@@ -350,7 +353,7 @@ export class PersonaAuthCustody {
         personaHeaders
         ? this.pacedRemint(x, personaHeaders, reauth, host)
         : this.reprobeDegraded(x, host)
-    const ownVerdict = livenessProbeOutcome(x.status, false)
+    const ownVerdict = livenessProbeOutcome(x.status, false, expiry)
     const isGet = x.method.toUpperCase() === 'GET'
     const knownOk = this.okGets.get(`${pk}\0${x.template}`)
     if (isGet && ownVerdict === 'dead' && sameLivenessRequest(knownOk, x))
@@ -673,13 +676,7 @@ export class PersonaAuthCustody {
     const pool = this.bindings.get(x.runKey)?.pool
     const poolRunId = x.runKey === 'default' ? undefined : x.runKey
     const prev = pool?.has(x.handle, poolRunId) ? pool.session(x.handle, poolRunId) : null
-    const rotated = prev
-      ? (pool?.rotate(
-          x.handle,
-          { ...prev, value: token, scrubTokens: [...(prev.scrubTokens ?? []), prev.value] },
-          poolRunId,
-        ) ?? null)
-      : null
+    const rotated = prev ? (pool?.rotate(x.handle, adoptedSession(prev, token), poolRunId) ?? null) : null
     return this.healed(x, via, rotated, host)
   }
 
