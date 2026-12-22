@@ -104,17 +104,24 @@ import {
   sameQueryReading,
 } from '../support/tenancy-visibility-helpers.ts'
 import { isAnonExchange, normStr } from '../support/tenant-identity.ts'
+import {
+  evaluateWireRoleDominancePremise,
+  verifyWireRoleDominanceReadback,
+  type WireRoleDominancePremise,
+} from './wire-role-dominance-premise.ts'
 
 export type DynamicRolePremise =
   | ServerPageGatePremise
   | DynamicSiblingDenialPremise
   | SameHandlerReadFramingPremise
   | VisibilityItemCollectionPremise
+  | WireRoleDominancePremise
 export const isDynamicRolePremise = (p: { readonly kind: string }): p is DynamicRolePremise =>
   p.kind === 'server_page_gate' ||
   p.kind === 'dynamic_sibling_denial' ||
   p.kind === 'same_handler_read_framing' ||
-  p.kind === 'visibility_item_collection_parity'
+  p.kind === 'visibility_item_collection_parity' ||
+  p.kind === 'wire_role_dominance'
 export type { DynamicPremiseContext }
 /** The context with its sealed custody view (minted once per premise / readback check). */
 type Ctx = DynamicPremiseContext & { readonly v: FactCustodyView }
@@ -1334,6 +1341,7 @@ export function validateDynamicPremise(
   if (!ctx) return UNSEALED
   if (p.kind === 'server_page_gate') return validateServerPageGate(p, ctx)
   if (p.kind === 'dynamic_sibling_denial') return validateDynamicSiblingDenial(p, ctx)
+  if (p.kind === 'wire_role_dominance') return evaluateWireRoleDominancePremise(p, ctx)
   if (p.kind === 'visibility_item_collection_parity') {
     const memKey = credId(ctx.probe, ctx.pf),
       ck = txCredKey(ctx),
@@ -1380,6 +1388,8 @@ export function verifyDynamicReadback(
   ) {
     return no('readback_persona_mismatch', 'readback not owner session')
   }
+  if (p.kind === 'wire_role_dominance')
+    return verifyWireRoleDominanceReadback(p, ctx.pf, bF, aF, delEffect)
   const tx = indexTx(ctx.graph, ctx.transcript),
     alive = getTx(tx, p.memberAliveId, ctx.probe.exchangeId),
     self = alive ? aliveSelfIds(alive, p, ctx) : null

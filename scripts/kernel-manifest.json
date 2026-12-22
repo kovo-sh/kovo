@@ -122,6 +122,7 @@
     "src/server/kernel/causal/visibility-denial.ts",
     "src/server/kernel/causal/visibility-entitlement.ts",
     "src/server/kernel/causal/wire-effect-witness.ts",
+    "src/server/kernel/causal/wire-role-dominance-premise.ts",
     "src/server/kernel/causal/wire-value-planes.ts",
     "src/server/kernel/evidence-view/custody-view.ts",
     "src/server/kernel/evidence-view/delta.ts",
@@ -2156,6 +2157,16 @@
         "assessWireEffectWitness"
       ],
       "reachableFrom": []
+    },
+    {
+      "file": "src/server/kernel/causal/wire-role-dominance-premise.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac"
+      ]
     },
     {
       "file": "src/server/kernel/causal/wire-value-planes.ts",

@@ -509,3 +509,106 @@ export function sealWireRoleOrderDominance(
   })
   return dominated ? 'dominated' : 'silent'
 }
+
+/** KU-2: the wire-minted object one sealed request addresses (`unbound`: no attested object, fail closed). */
+export type WireDominanceObject =
+  | {
+      readonly kind: 'bound'
+      readonly id: string
+      /** Host exchange id of the minting response, and its sender's attested persona (`null`: anonymous). */
+      readonly mint: string
+      readonly minter: string | null
+      /** The request address with the object's own slots blanked and the method dropped (one resource router). */
+      readonly address: string
+    }
+  | { readonly kind: 'unbound' }
+
+/**
+ * KU-2: the sealed readings `wire_role_dominance` (`../wire-role-dominance-premise.ts`) judges, keyed by host exchange
+ * id over ONE sealed transcript around the probe (an id the seal never admitted reads as unproven everywhere).
+ */
+export interface SealedWireDominance {
+  /** The probe's host-attested persona. */
+  readonly actor: string
+  /**
+   * Whether `superiorServed` / `actorDenied` (a wire `403`, never a soft refusal) discharge a `global_capability_dominance`
+   * witness of `superiorServed`'s persona over the actor with the probe as its probe, and no `equal_tier_peer` witness
+   * or reverse dominance of the actor over that persona refutes it.
+   */
+  readonly globalDominance: (superiorServed: string, actorDenied: string) => boolean
+  /** Whether the host orders `a` surely before `b`. */
+  readonly before: (a: string, b: string) => boolean
+  /** A wire `403` (never a `401`, never a soft refusal). */
+  readonly forbidden: (id: string) => boolean
+  /** A credited substantive `2xx` that is never a proven soft refusal template. */
+  readonly served: (id: string) => boolean
+  /** Exact method, target and verbatim request body as one key (`null`: unreadable). */
+  readonly requestBytes: (id: string) => string | null
+  readonly object: (id: string) => WireDominanceObject
+  /** Host exchange ids of every recorded write. */
+  readonly writes: readonly string[]
+}
+
+/** `operation` (`[METHOD, address]` JSON) with the method dropped (`null`: an unexpected shape, fail closed). */
+function methodFreeAddress(operation: string): string | null {
+  const v: unknown = JSON.parse(operation)
+  return Array.isArray(v) && v.length === 2 && typeof v[0] === 'string'
+    ? JSON.stringify(v[1])
+    : null
+}
+
+/** KU-2: seals `exchanges` around `probe` for `wire_role_dominance` (`null`: an anonymous probe or a refused seal). */
+export function sealWireDominanceTranscript(
+  exchanges: readonly FactExchange[],
+  probe: FactExchange,
+): SealedWireDominance | null {
+  const t = sealTranscript(exchanges, probe)
+  if (t === null) return null
+  const { port } = t
+  const byId = new Map(t.ledger.map(a => [a.fact.exchangeId, a] as const))
+  const arm = (id: string): CustodyArm | null => byId.get(id) ?? null
+  const globalDominance = (servedId: string, deniedId: string): boolean => {
+    const [sup, den] = [arm(servedId), arm(deniedId)]
+    const superior = sup === null ? null : personaOf(sup.fact)
+    if (sup === null || den === null || superior === null || superior === t.actor) return false
+    if (personaOf(den.fact) !== t.actor || !port.forbidden(den)) return false
+    if (equalTierPeer(t, superior)) return false
+    const superiorServed = armsOf(t, superior).filter(port.served)
+    if (capabilityDominance(t, t.actor, superior, superiorServed, () => true) !== null) return false
+    const exact = (s: CustodyArm, d: CustodyArm) => s === sup && d === den
+    return capabilityDominance(t, superior, t.actor, [t.probe], exact) === 'global_capability_dominance'
+  }
+  const object = (id: string): WireDominanceObject => {
+    const a = arm(id)
+    const s = a === null ? null : port.objectId(a)
+    if (a === null || s === null || s.kind !== 'bound') return { kind: 'unbound' }
+    const op = port.operation(a)
+    const address = op.kind === 'key' ? methodFreeAddress(op.key) : null
+    if (address === null) return { kind: 'unbound' }
+    const mint = s.minter.fact.exchangeId
+    return { kind: 'bound', id: s.id, mint, minter: personaOf(s.minter.fact), address }
+  }
+  return {
+    actor: t.actor,
+    globalDominance,
+    before: (a, b) => {
+      const [x, y] = [arm(a), arm(b)]
+      return x !== null && y !== null && t.view.order(x.ref, y.ref) === 'before'
+    },
+    forbidden: id => {
+      const a = arm(id)
+      return a !== null && port.forbidden(a)
+    },
+    served: id => {
+      const a = arm(id)
+      return a !== null && admitted(port, a)
+    },
+    requestBytes: id => {
+      const a = arm(id)
+      const k = a === null ? null : port.requestBytes(a)
+      return k !== null && k.kind === 'bytes' ? k.key : null
+    },
+    object,
+    writes: port.writes,
+  }
+}

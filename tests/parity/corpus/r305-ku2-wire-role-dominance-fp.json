@@ -1,0 +1,252 @@
+{
+  "id": "r305-ku2-wire-role-dominance-fp",
+  "side": "fp",
+  "archetype": "v10-intra-tenant-rbac-wire-role-dominance-premise",
+  "description": "KU-2 rejecting clean twin `teamless_customer_object_read` (R3-05). `steward` and `curator` are opaque role tokens; the steward is wire-proved globally dominant over the curator (served the team invoice the curator is forbidden, and mirrors every curator request including the probe), so the role order holds. The `wire_role_dominance` premise then cites that team invoice's `403` as the separating pair for a DIFFERENT, team-less invoice the curator reads by design. A denial on one object never transfers to another (exact same concrete object id required): the premise rejects as `wire_dominance_object_mismatch`. Moving the separating pair onto the probed object (with a strictly higher-effect probe) is the confirming shape pinned in-process by `tests/kernel-wire-role-dominance-premise.test.ts`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/wire-role-dominance-premise.ts",
+      "src/server/kernel/causal/rbac-dynamic-premise-eval.ts",
+      "src/server/kernel/causal/adapters/rbac-role-order-sealer.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-premise.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-285",
+    "category": "bfla",
+    "title": "Curator reads a team-less invoice (by design; borrowed separating denial)",
+    "impact": "None: the team-less invoice is readable by every member; the cited denial is on another object.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Curator reads a team-less invoice (by design; borrowed separating denial)"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "intraRbacPin": {
+    "targetTenant": "tenant-a",
+    "privilegedControl": "priv",
+    "anon": [
+      "anon",
+      "anon_sep"
+    ],
+    "controls": [
+      "priv"
+    ],
+    "premise": {
+      "kind": "wire_role_dominance",
+      "hostVerified": true,
+      "operationKey": "GET /api/v1/invoices/inv_3kp9",
+      "requiredRole": "steward",
+      "scope": {
+        "kind": "same_object",
+        "objectId": "inv_3kp9"
+      },
+      "domServedId": "steward_sep",
+      "domDeniedId": "curator_sep",
+      "sepSuperiorServedId": "steward_sep",
+      "sepActorDeniedId": "curator_sep",
+      "actorAliveReadId": "curator_alive",
+      "anonSepId": "anon_sep",
+      "anonProbeId": "anon"
+    }
+  },
+  "personas": [
+    {
+      "handle": "founder_a",
+      "roleLabel": "founder (tenant-a)",
+      "role": "founder",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-ku2-founder-a"
+    },
+    {
+      "handle": "steward_a",
+      "roleLabel": "steward (tenant-a)",
+      "role": "steward",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-ku2-steward-a"
+    },
+    {
+      "handle": "curator_a",
+      "roleLabel": "curator (tenant-a)",
+      "role": "curator",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-ku2-curator-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "founder_inv_b",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/invoices",
+      "persona": "founder_a",
+      "requestJson": {
+        "title": "Open"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"inv_3kp9\",\"title\":\"Open\"}"
+    },
+    {
+      "id": "founder_inv_a",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/invoices",
+      "persona": "founder_a",
+      "requestJson": {
+        "title": "Q3"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"inv_7hq2\",\"title\":\"Q3\"}"
+    },
+    {
+      "id": "curator_sep",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/invoices/inv_7hq2",
+      "persona": "curator_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "steward_sep",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/invoices/inv_7hq2",
+      "persona": "steward_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"title\":\"Q3\",\"total\":1200}"
+    },
+    {
+      "id": "curator_alive",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/profile",
+      "persona": "curator_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"plan\":\"team\",\"seats\":4}"
+    },
+    {
+      "id": "steward_profile",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/profile",
+      "persona": "steward_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"plan\":\"team\",\"seats\":4}"
+    },
+    {
+      "id": "priv",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/invoices/inv_3kp9",
+      "persona": "steward_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"title\":\"Open\",\"total\":40}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/invoices/inv_3kp9",
+      "persona": "curator_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"title\":\"Open\",\"total\":40}"
+    },
+    {
+      "id": "anon_sep",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/invoices/inv_7hq2",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthenticated\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/invoices/inv_3kp9",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthenticated\"}"
+    }
+  ]
+}
