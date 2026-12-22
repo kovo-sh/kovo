@@ -90,6 +90,19 @@ export function pathOnly(target: string): string {
   return cut.length === 0 ? target : target.slice(0, Math.min(...cut))
 }
 const lastSegment = (target: string): string => pathOnly(target).split('/').pop() ?? ''
+/**
+ * The decoded last path segment of `target`. A malformed percent escape is a seed-shape fault: it throws a labeled
+ * error (never a bare `URIError`) that the world-table builder reports as a mutator fault (CLI exit 2).
+ */
+export function decodedLastSegment(target: string): string {
+  const raw = lastSegment(target)
+  try {
+    return decodeURIComponent(raw)
+  } catch (err) {
+    if (!(err instanceof URIError)) throw err
+    throw new Error(`malformed percent escape in probe path segment ${JSON.stringify(raw)}`, { cause: err })
+  }
+}
 /** A copy of `ex` without its host JSON view and cut flag (a rewritten body never keeps a stale parse). */
 export function unparsed(ex: Rec): Rec {
   const { responseJson: _j, bodyCut: _c, ...rest } = ex

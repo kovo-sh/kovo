@@ -88,7 +88,8 @@ export class ReviewerEnvelopeError extends Error {
 
 /**
  * Parse reviewer stdout: a claude `--output-format json` envelope (checked for is_error / model downgrade)
- * or a bare verdict object. Throws on anything malformed (the caller degrades to DEGRADED_ASYNC); an `is_error`
+ * or a bare verdict object. Throws on anything malformed (the caller degrades to DEGRADED_ASYNC), including a payload
+ * whose every finding is out of contract (a lone out-of-contract finding is dropped with a stderr warning); an `is_error`
  * envelope throws a ReviewerEnvelopeError carrying its typed class and the sanitized result text. `expectedModel` is
  * the pinned reviewer model (opus-diff-review `parseReviewOutput` binds REVIEW_MODEL).
  */
@@ -113,11 +114,16 @@ export function parseReviewerStdout(
   }
   if (!obj || !['PASS', 'BLOCK'].includes(obj.verdict) || !Array.isArray(obj.findings))
     throw new Error('reviewer JSON missing verdict/findings')
-  const findings = obj.findings.map((f: any, i: number) => {
+  // One out-of-contract finding (a stray P2, an unknown ruleId) is dropped with a warning, never allowed to erase the
+  // valid P0/P1 findings beside it; a payload whose every finding is out of contract stays malformed (fail closed).
+  const invalid: string[] = []
+  const findings = obj.findings.flatMap((f: any, i: number): ReviewFinding[] => {
     const ruleId = String(f?.ruleId || '').toUpperCase()
     const severity = String(f?.severity || '').toUpperCase()
-    if (!SEAM_RULE_IDS.includes(ruleId) || !['P0', 'P1'].includes(severity))
-      throw new Error(`finding #${i} has invalid ruleId/severity`)
+    if (!SEAM_RULE_IDS.includes(ruleId) || !['P0', 'P1'].includes(severity)) {
+      invalid.push(`finding #${i} has invalid ruleId/severity (${ruleId || '?'}/${severity || '?'})`)
+      return []
+    }
     const out: ReviewFinding = {
       severity: SEAM_ADVISORY_RULE_IDS.includes(ruleId) ? 'P1' : severity,
       ruleId,
@@ -126,8 +132,10 @@ export function parseReviewerStdout(
       proof: String(f.proof || ''),
     }
     if (f.edge) out.edge = String(f.edge)
-    return out
+    return [out]
   })
+  if (invalid.length > 0 && findings.length === 0) throw new Error(invalid.join('; '))
+  for (const why of invalid) process.stderr.write(`opus-review: dropped out-of-contract ${why}\n`)
   return { reviewerVerdict: obj.verdict, findings }
 }
 

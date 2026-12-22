@@ -14,7 +14,7 @@
 import { CLEAN_TWIN_MUTATORS, type FuzzFixture, type MutatorName } from './clean-twin-mutator.mts'
 import { MODEL_EVALUATORS } from './clean-twin-corpus-seeds.mts'
 import type { FuzzSubject } from './clean-twin-subject.mts'
-import { type CleanTwinPool, shardRanges } from './clean-twin-worker-pool.mts'
+import { type CleanTwinPool, PoolJobThrew, shardRanges } from './clean-twin-worker-pool.mts'
 
 /** The stack depths a world draws from: 1..STACK_DEPTHS mutators (a world-shape parameter, not a ceiling). */
 const STACK_DEPTHS = 3
@@ -63,15 +63,25 @@ export interface PropertyJob {
   readonly to: number
 }
 
-/** The {@link WorldTables} of `fixtures`: each baseline verdict and each single-mutator application, exactly once. */
+/**
+ * The {@link WorldTables} of `fixtures`: each baseline verdict and each single-mutator application, exactly once. A
+ * mutator that throws here is the same deterministic harness fault as a job that throws inside a pool worker, so it
+ * rethrows as {@link PoolJobThrew} (CLI exit 2), never a plain error the CLI reads as a dead worker (exit 75).
+ */
 export function worldTables(fixtures: readonly FuzzFixture[]): WorldTables {
+  const applies = (m: (typeof CLEAN_TWIN_MUTATORS)[number], f: FuzzFixture): boolean => {
+    try {
+      return m.mutate(f.subject).applied
+    } catch (err) {
+      const why = err instanceof Error ? err.message : String(err)
+      throw new PoolJobThrew(`${why} (mutator ${m.name} on ${f.fixture})`, { cause: err })
+    }
+  }
   return {
     baselines: MODEL_EVALUATORS.map(e =>
       fixtures.flatMap((f, i) => (e.evaluate(f.subject).confirmed ? [i] : [])),
     ),
-    applicable: fixtures.map(f =>
-      CLEAN_TWIN_MUTATORS.flatMap((m, k) => (m.mutate(f.subject).applied ? [k] : [])),
-    ),
+    applicable: fixtures.map(f => CLEAN_TWIN_MUTATORS.flatMap((m, k) => (applies(m, f) ? [k] : []))),
   }
 }
 
@@ -177,7 +187,8 @@ export function runWorldRange(job: PropertyJob): PropertyShard {
 /**
  * `worlds` seeded worlds over `fixtures`, split into contiguous chunks queued on `pool`; the merged report lists every
  * counterexample in world order. The tables are computed here, synchronously, while the pool runs earlier jobs. A
- * dead worker rejects (the CLI exits 75: no verdict, never a blame).
+ * mutator throw while building them rejects as {@link PoolJobThrew} (the CLI exits 2, a blame); a dead worker rejects
+ * plainly (the CLI exits 75: no verdict, never a blame).
  */
 export async function runPropertyWorlds(
   pool: CleanTwinPool,

@@ -44,6 +44,7 @@ import {
   type Rec,
 } from './clean-twin-subject.mts'
 import {
+  decodedLastSegment,
   is2xx,
   pathOnly,
   indexOf,
@@ -375,7 +376,7 @@ function remapReadToInertMentionListing(s: FuzzSubject): MutationResult {
     !SAFE_METHODS.has(String(probe.method).toUpperCase())
   )
     return skip('probe is no targeted safe read')
-  const id = decodeURIComponent(pathOnly(target).split('/').pop() ?? '')
+  const id = decodedLastSegment(target)
   const record = parseObject(probe.responseBody)
   if (id === '' || record === null) return skip('probe serves no JSON record at an addressed id')
   const fields = Object.keys(record).filter(k => /^[A-Za-z_][A-Za-z0-9_]*$/.test(k))
