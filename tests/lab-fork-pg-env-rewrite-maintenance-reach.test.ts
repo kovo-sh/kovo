@@ -40,7 +40,11 @@ test('spec-syntax maintenance DB reach is reached; unrelated env is unreached', 
   const env = { ...BASE, PGDATABASE: 'postgres' }
   assert.equal(envReachesPostgres(env, MAINT), 'reached')
   assert.deepEqual(
-    selectForkDbConnections([APP, MAINT], { ...BASE, ADMIN_URL: 'postgres://app:pw@db/postgres' }, {}),
+    selectForkDbConnections(
+      [APP, MAINT],
+      { ...BASE, ADMIN_URL: 'postgres://app:pw@db/postgres' },
+      {},
+    ),
     { kind: 'selected', live: [APP, MAINT] },
   )
   assert.deepEqual(selectForkDbConnections([APP, MAINT], BASE, {}), {
