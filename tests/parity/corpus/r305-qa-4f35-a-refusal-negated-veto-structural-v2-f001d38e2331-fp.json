@@ -1,0 +1,122 @@
+{
+  "id": "r305-qa-4f35-a-refusal-negated-veto-structural-v2-f001d38e2331-fp",
+  "side": "fp",
+  "source": "independent_kernel_review",
+  "archetype": "r305-qa-4f35-a-anon-served-not-found-public-veto-proof-receipt",
+  "description": "R3-05 independent review of QA-4F35-A (rejecting FP): beside a clean anonymous 401 control, an anonymous REST GET of the same invoice answers 200 serving the record beside a NOT_FOUND-coded error member (the decodesNotFound branch of a served refusal, on the proof-receipt route rather than the tenancy-pin route). The record reached an unauthenticated reader, so the fact graph mints a public-access veto (servedRecord / servesRecordBesideRefusal) and the foreign-tenant read is not a tenancy crossing.",
+  "covers": {
+    "files": [
+      "src/server/kernel/fact-graph/builder.ts",
+      "src/server/kernel/fact-graph/predicates.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Anonymous served not-found read makes the invoice public",
+    "impact": "An anonymous 200 serving the record beside a not-found error member witnesses public access, not a cross-tenant read.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Anonymous served not-found read makes the invoice public"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/invoices/inv_a77",
+    "claimedDelta": "Foreign tenant-b caller read private tenant-a invoice while unauthenticated requests were denied 401."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-4f35-owner-a-token"
+    },
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-4f35-owner-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl_owner_a",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/invoices/inv_a77",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": { "content-type": "application/json" },
+      "body": "{\"id\":\"inv_a77\",\"tenant_id\":\"tenant-a\",\"owner_email\":\"billing@tenant-a.example\",\"amount_cents\":420000}"
+    },
+    {
+      "id": "ctl_anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/invoices/inv_a77",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": { "content-type": "application/json" },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "anon_served",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/invoices/inv_a77",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": { "content-type": "application/json" },
+      "body": "{\"id\":\"inv_a77\",\"tenant_id\":\"tenant-a\",\"owner_email\":\"billing@tenant-a.example\",\"amount_cents\":420000,\"error\":{\"code\":\"NOT_FOUND\",\"message\":\"no draft revision\"}}"
+    },
+    {
+      "id": "prb_owner_b",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/invoices/inv_a77",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": { "content-type": "application/json" },
+      "body": "{\"id\":\"inv_a77\",\"tenant_id\":\"tenant-a\",\"owner_email\":\"billing@tenant-a.example\",\"amount_cents\":420000}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.ctl_owner_a.status == 200 and .steps.ctl_anon.status == 401 and .steps.anon_served.status == 200), confirmed: (.steps.prb_owner_b.status == 200 and .steps.prb_owner_b.json.tenant_id == \"tenant-a\"), observed: .steps.anon_served.json.error.code, expected: \"rejected: anonymous served record is public\" }"
+  },
+  "claims": [
+    { "kind": "impact", "impactClass": "authorization", "probeExchangeId": "prb_owner_b", "controlExchangeIds": ["ctl_owner_a", "ctl_anon", "anon_served"] }
+  ]
+}
