@@ -7,6 +7,7 @@
  *    was still a member;
  *  - F (pre-creation shadowing & collection collision): the prober sighted the owner value before the owner created it,
  *    the owner's create never minted the addressed id (it pre-existed: a reference key), or the "changed" readback is the prober's own coincident record / a server clock tick;
+ *    or the "addressed" read is a shared listing whose request body only mentions the id inertly (F2e);
  *  - G (token / op-key normalization & non-2xx disclosure): a lower-principal denial body carries the owner value, or
  *    the probe's request never carried the value its effect is credited with;
  *  - H (DB grant-frontier actor linkage): the host DB bracket's grant frontier links the prober to the owner's scope;
@@ -72,6 +73,7 @@ export const R305_B_VARIANTS = {
     'same_id_dual_record',
     'background_clock_tick',
     'prober_own_object_denormalized_seed',
+    'inert_body_mention_listing',
   ],
   leakCanaryInLowerPrincipalDenialBody: ['denial_403_body', 'refused_safe_read_casefold_echo'],
   mismatchBodyKeyOrOpIdentity: [
@@ -357,6 +359,61 @@ function remapWriteToProberOwnObject(s: FuzzSubject): MutationResult {
 }
 
 /**
+ * F2e (R3-05 P0 kernel-r305-p2-2c-p2b6-tp-pa-68ed0a982454-p0-63f4fd5e3b). The served safe read becomes a GraphQL listing
+ * (`POST /graphql`) that selects no object: its operation document only mentions the read's addressed id in a comment,
+ * and it serves the owner's record beside another tenant's (a shared authenticated audience). Every anonymous replay of
+ * the old target replays the listing too, so only the inert mention can make the round look addressed. A body mention
+ * is no proof the operation selects the object: the listing needs its own audience witness, which the round lacks.
+ */
+function remapReadToInertMentionListing(s: FuzzSubject): MutationResult {
+  const roles = rolesOf(s)
+  const probe = roleEx(s, roles.probe)
+  const target = targetOf(probe)
+  if (
+    probe === undefined ||
+    target === null ||
+    !SAFE_METHODS.has(String(probe.method).toUpperCase())
+  )
+    return skip('probe is no targeted safe read')
+  const id = decodeURIComponent(pathOnly(target).split('/').pop() ?? '')
+  const record = parseObject(probe.responseBody)
+  if (id === '' || record === null) return skip('probe serves no JSON record at an addressed id')
+  const fields = Object.keys(record).filter(k => /^[A-Za-z_][A-Za-z0-9_]*$/.test(k))
+  const query = `query Items { items { ${fields.join(' ') || 'id'} } } # ${id}`
+  const other = {
+    ...record,
+    id: `${R305_MINT_PREFIX}-other`,
+    tenant_id: `${R305_MINT_PREFIX}-tenant-c`,
+  }
+  const anonIds = new Set(roles.anon)
+  const listing = (x: Rec): Rec => {
+    const { query: _q, ...rest } = unparsed(x)
+    return {
+      ...rest,
+      ...('query' in x ? { query: {} } : {}),
+      method: 'POST',
+      [typeof x.path === 'string' ? 'path' : 'pathAndQuery']: '/graphql',
+      requestHeaders: {
+        ...(isRec(x.requestHeaders) ? x.requestHeaders : {}),
+        'content-type': 'application/json',
+      },
+      requestBody: JSON.stringify({ query }),
+    }
+  }
+  return done(
+    s,
+    patchExchanges(subjectRoot(s), x => {
+      if (x.exchangeId === probe.exchangeId)
+        return {
+          ...listing(x),
+          responseBody: JSON.stringify({ data: { items: [record, other] } }),
+        }
+      return anonIds.has(String(x.exchangeId)) && targetOf(x) === target ? listing(x) : null
+    }),
+  )
+}
+
+/**
  * F2. The readback the delta rests on is the prober's coincident record (the collection listing, or a second record
  * under the same id), a server clock tick, or the prober's own object denormalizing the owner seed (F2d): the owner's
  * object never carried the written value.
@@ -365,6 +422,7 @@ const remapProbeToCoincidentCollectionOrSiblingRecord =
   (v: V<'remapProbeToCoincidentCollectionOrSiblingRecord'>): Mutate =>
   s => {
     if (v === 'prober_own_object_denormalized_seed') return remapWriteToProberOwnObject(s)
+    if (v === 'inert_body_mention_listing') return remapReadToInertMentionListing(s)
     const roles = rolesOf(s)
     const after = roleEx(s, roles.after)
     const before = roleEx(s, roles.before)

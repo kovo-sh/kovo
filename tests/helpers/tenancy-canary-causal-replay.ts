@@ -92,10 +92,13 @@ const unmapped = (u: TenancyReplayUnmapped): TenancyCausalReplay => ({
 })
 
 /** The causal `tenancy_canary` verdict of one pinned corpus capsule (see the module doc). */
-export function replayTenancyCanaryCausal(c: PinnedCorpusCase): TenancyCausalReplay {
+export const replayTenancyCanaryCausal = (c: PinnedCorpusCase): TenancyCausalReplay =>
+  replayTenancyCanaryInput(corpusTenancyInput(c))
+
+/** The causal `tenancy_canary` verdict of one v1 oracle input (a corpus capsule's, or a clean-twin mutant of it). */
+export function replayTenancyCanaryInput(raw: TenancyCanaryInput): TenancyCausalReplay {
   // Lossless: seq stamps stand in for host order only in a wholly unstamped capsule; in a host-stamped one an unstamped
   // arm stays unplaced (its send time is unknown) and fails closed in the effect's `host_order_unstamped` seal.
-  const raw = corpusTenancyInput(c)
   const input = hostStamped(raw) ? raw : stampHostOrderBySeq(raw)
   if (input.mode !== 'read' && input.mode !== 'write' && input.mode !== 'delete')
     return unmapped({ kind: 'mode_outside_effect', mode: input.mode })

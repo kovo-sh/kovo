@@ -108,22 +108,14 @@ function tokenIn(text: string, id: string): boolean {
     if (!isAlnum(text[i - 1]) && !isAlnum(text[i + id.length])) return true
   return false
 }
-/** Credit polarity: the probe's request target names `id` as a whole token (raw or percent-decoded). */
-function targetNames(arm: CustodyArm, id: string): boolean {
-  const target = arm.fact.pathAndQuery
-  if (tokenIn(target, id)) return true
-  const decoded = target.includes('%') ? decodeComponentOrNull(target) : null
+/** `text` names `id` as a case-exact whole token, raw or percent-decoded (an undecodable text names nothing). */
+function namesExact(text: string, id: string): boolean {
+  if (tokenIn(text, id)) return true
+  const decoded = text.includes('%') ? decodeComponentOrNull(text) : null
   return decoded !== null && tokenIn(decoded, id)
 }
-/**
- * Credit polarity: a non-REST read (GraphQL / RPC: its endpoint target is the transport, its request body the operation)
- * names `id` as a whole token of its read request body.
- */
-function operationNames(p: FactEvidenceProjection, arm: CustodyArm, id: string): boolean {
-  if (arm.fact.transport === 'rest') return false
-  const body = p.view.rawBodyText(arm.ref, 'request')
-  return !('kind' in body) && tokenIn(p.view.read(body), id)
-}
+/** Credit polarity: the probe's request target names `id` as a whole token (raw or percent-decoded). */
+const targetNames = (arm: CustodyArm, id: string): boolean => namesExact(arm.fact.pathAndQuery, id)
 /** Veto polarity: `text` may spell `needle` (lower-cased) as a substring, raw or percent-decoded. */
 function spells(text: string, needle: string): boolean {
   if (text.toLowerCase().includes(needle)) return true
@@ -151,21 +143,24 @@ function responseMaySpell(p: FactEvidenceProjection, arm: CustodyArm, id: string
   ]
   return planes.some(t => spells(t, needle))
 }
+/**
+ * Which request planes `requestMayName` reads: `every_plane` (target, header values, body) or `target_and_body`, the
+ * planes the B10a visibility gate reads as addressing an object (an ambient header value selects none).
+ */
+type RequestPlanes = 'every_plane' | 'target_and_body'
 /** Veto polarity: `arm`'s request (target, a header value or the body) may name `value`; an unread body may. */
 function requestMayName(
   p: FactEvidenceProjection,
   arm: CustodyArm,
   value: string,
   match: (text: string, needle: string) => boolean,
+  read: RequestPlanes,
 ): boolean {
   const needle = value.toLowerCase()
   const body = p.view.rawBodyText(arm.ref, 'request')
   if ('kind' in body && body.suffix !== 'envelope_absent') return true
-  const planes = [
-    arm.fact.pathAndQuery,
-    ...Object.values(arm.fact.requestHeaders),
-    ...('kind' in body ? [] : [p.view.read(body)]),
-  ]
+  const headers = read === 'every_plane' ? Object.values(arm.fact.requestHeaders) : []
+  const planes = [arm.fact.pathAndQuery, ...headers, ...('kind' in body ? [] : [p.view.read(body)])]
   return planes.some(t => match(t, needle))
 }
 /** The string leaves of `arm`'s decoded JSON response (an unread or non-JSON body has none to issue). */
@@ -221,6 +216,31 @@ const pathOf = (pathAndQuery: string): string => {
 const unfilteredCollectionRead = (r: TenancyObjectBindingRound): boolean =>
   !r.probe.fact.pathAndQuery.includes('?') &&
   pathOf(r.probe.fact.pathAndQuery) === pathOf(r.anchor.fact.pathAndQuery)
+/**
+ * Veto polarity: an unaddressed listing's request target or body may name a seed-free value a planted anchor minted or
+ * served. The B10a visibility gate credits such a mention as addressing the minted object and then demands no named
+ * third-tenant denial, so a listing carrying one (an inert GraphQL comment, an unused variable or body field naming an
+ * id the seed node does not even hold) would have no audience witness at all. Header values are left to B10a: it never
+ * reads them as addressing (c60-5029b44728 item 5), so a header mention keeps B10a's third-tenant demand. A live anchor
+ * (a read) is out of scope here: its probe mirrors the anchor's own request, which names its ids by construction.
+ */
+function listingMentionsAnchor(p: FactEvidenceProjection, r: TenancyObjectBindingRound): boolean {
+  if (r.anchor.fact.isReadOperation) return false
+  return [...locationIds(p, r.anchor), ...servedLeaves(p, r.anchor)].some(
+    // Case-folded OR case-exact: a fold may shift a token boundary (U+212A folds to an ASCII `k`, U+0130 to an `i` and a
+    // combining dot), and B10a credits the case-exact reading, so the veto must cover it.
+    v =>
+      v !== '' &&
+      !v.includes(r.seed) &&
+      requestMayName(
+        p,
+        r.probe,
+        v,
+        (t, needle) => namesToken(t, needle) || namesExact(t, v),
+        'target_and_body',
+      ),
+  )
+}
 /** Created-ID custody of `id` (module doc): every sighting is principal_b's own or surely after the anchor. */
 function idCustodyBroken(
   p: FactEvidenceProjection,
@@ -232,7 +252,7 @@ function idCustodyBroken(
     if (arm === r.anchor) return false
     const preexisting =
       p.view.order(r.anchor.ref, arm.ref) !== 'before' &&
-      (responseMaySpell(p, arm, id) || requestMayName(p, arm, id, spells))
+      (responseMaySpell(p, arm, id) || requestMayName(p, arm, id, spells, 'every_plane'))
     // P-2b-6: a non-owner's inert refusal (`inertRefusal`) naming the id served it nothing and handed nothing on.
     const sighted = responseMaySpell(p, arm, id) && !inertRefusal(p, arm, r)
     return preexisting || (arm !== r.probe && !owned(arm) && sighted)
@@ -249,7 +269,7 @@ function handleFlows(
   const handle = (v: string): boolean =>
     v !== '' && !v.includes(r.seed) && !folded.includes(v.toLowerCase())
   const named = (arms: readonly CustodyArm[], v: string): boolean =>
-    arms.some(arm => requestMayName(p, arm, v, namesToken))
+    arms.some(arm => requestMayName(p, arm, v, namesToken, 'every_plane'))
   const servedOutsiders = r.round.filter(arm => !owned(arm) && served(p, arm))
   const issued = r.round
     .filter(arm => arm !== r.anchor && owned(arm))
@@ -285,11 +305,14 @@ export function tenancyObjectBindingMiss(
   const showing = objectNodes(doc.root).filter(n => ownStrings(n).some(v => v.includes(r.seed)))
   if (showing.length === 0) return 'canary_only_in_error_envelope'
   const minted = mintedIds(p, r)
-  const named = minted.filter(id => targetNames(r.probe, id) || operationNames(p, r.probe, id))
+  // Only the request target addresses an object. A whole-token mention in a GraphQL / RPC body (an unused or undeclared
+  // variable, a comment, an unrelated argument) is no proof the operation selects it: such a read stays a listing.
+  const named = minted.filter(id => targetNames(r.probe, id))
   const holds = (id: string) => (n: JsonNode) => keysHolding(n, id) !== NO_KEYS
   // An addressed read binds every seed node to every named id; an unaddressed listing, each to some minted id.
   const ids = named.length > 0 ? named : minted.filter(id => showing.some(holds(id)))
-  if (named.length === 0 && !unfilteredCollectionRead(r)) return 'probe_target_object_mismatch'
+  if (named.length === 0 && (!unfilteredCollectionRead(r) || listingMentionsAnchor(p, r)))
+    return 'probe_target_object_mismatch'
   // P-2b-5: a live anchor's probe is its identical request served identical bytes (the effect's `mirrored`), so it
   // reads the very object the anchor addressed; its seed node may nest below the node holding the id.
   const bound = r.anchor.fact.isReadOperation

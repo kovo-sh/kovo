@@ -422,7 +422,10 @@ const SIGNALS: Readonly<Record<R305MutatorName, (s: FuzzSubject) => boolean>> = 
         bodyOf(x).startsWith('[') ||
         bodyOf(x).includes('"items"') ||
         bodyOf(x).includes('updated_at'),
-    ) || probeOf(s).some(x => String(x.path).endsWith(`/${P}-own`)),
+    ) ||
+    probeOf(s).some(
+      x => String(x.path).endsWith(`/${P}-own`) || bodyOf(x).includes(`"${P}-other"`),
+    ),
   leakCanaryInLowerPrincipalDenialBody: s =>
     probeOf(s).some(x => [403, 404].includes(x.status as number) && String(x.path).includes('q=')),
   mismatchBodyKeyOrOpIdentity: s =>
