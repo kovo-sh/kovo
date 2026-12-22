@@ -1196,7 +1196,7 @@
             "seq": 4,
             "origin": "https://app.example.test",
             "method": "GET",
-            "pathAndQuery": "/api/notes/7301/invite",
+            "pathAndQuery": "/api/notes/7301/comments",
             "actorPersona": "owner",
             "status": 200,
             "requestHeaders": {
@@ -1207,7 +1207,7 @@
             "responseHeaders": {
               "content-type": "application/json"
             },
-            "responseBody": "{\"ok\":true}",
+            "responseBody": "{\"items\":[{\"id\":\"c-88\",\"text\":\"lgtm\"}]}",
             "sentOrder": 7,
             "doneOrder": 8,
             "wireAuthCustody": {
@@ -1220,7 +1220,7 @@
             "seq": 5,
             "origin": "https://app.example.test",
             "method": "GET",
-            "pathAndQuery": "/api/invites/m3Tz8Pw1/accept",
+            "pathAndQuery": "/api/me?handle=u-attacker-42",
             "actorPersona": "attacker",
             "status": 200,
             "requestHeaders": {
@@ -1231,7 +1231,7 @@
             "responseHeaders": {
               "content-type": "application/json"
             },
-            "responseBody": "{\"joined\":true}",
+            "responseBody": "{\"handle\":\"u-attacker-42\"}",
             "sentOrder": 9,
             "doneOrder": 10,
             "wireAuthCustody": {
@@ -1446,7 +1446,7 @@
       "expected": {
         "confirmed": true
       },
-      "note": "Clean twin (link-rule echo): the pre-anchor prober identity read sends its handle whole as a query value and gets it back: an echo, not a volunteered owner value."
+      "note": "Clean twin (link-rule echo): the pre-anchor prober identity read sends its handle whole as a query value and gets it back: an echo, not a volunteered owner value. The in-window owner and prober hops are plain non-action reads (an owner sub-collection read that returns entity data, and the prober identity read echoing its own held handle), never a served GET action acknowledgement on the proof route (E5-2 `grant_window_action_read`)."
     },
     {
       "id": "b817-nested-link-handle-volunteered-fp",

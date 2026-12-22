@@ -31,6 +31,19 @@
  *     issues: both responses carry the same claimed leak, so dropping that hop leaves the verdict unchanged (the H2
  *     rule's prior-round exemption, `support/tenancy-grant-provenance.ts`).
  *
+ *   - `grant_window_action_read` (E5-2, the wire-only `bareObjectActionGet`): a served safe read by any principal, not
+ *     surely after the probe, whose response acknowledges (no JSON string / number leaf, no body) on
+ *     `<probe route prefix ending at an object segment>/<one other segment>` (`GET /docs/9/invite -> {"ok":true}`): a
+ *     fused action route may flip access on a `GET`. An object segment is a probed object id or a value a response
+ *     issued, never a segment's shape; a listing under route vocabulary (`GET /api/v1/shares -> []`) never qualifies.
+ *
+ * E5-3 (run-wide, `priorRunGrantVeto`): the relay rule's redeemers are every unrefused prober hop not surely after the
+ * probe, pre-anchor and prior-round hops included (an earlier round's probe of the same claim, `isPriorRoundProbe`,
+ * addresses its own owner object and redeems nothing), and a value a non-prober response may have handed out before
+ * the prober held it is never persona-static. A prior non-prober write that names the prober only by an off-wire
+ * account name has no wire witness here; `tenancy-prior-grant-scope.ts` stays authoritative for it until a host
+ * primitive attests it.
+ *
  * Scope (`GrantWindowScope`): `cross_tenant` has no attestation field, so Wave 0 cannot turn the link rule off.
  * `same_tenant` (intra-tenant RBAC) drops only the link rule, because peers of one tenant share its data by
  * construction. It also exempts exactly one value, the shared tenant handle, from the relay and single-use rules.
@@ -118,8 +131,22 @@ export interface GrantWindowHop {
    * body leaf (`null`: no segment, or an undecodable one). Read only by the prior-round exemption (narrowing only).
    */
   readonly addressed: string | null
+  /** E5-2: the request target's decoded non-empty path segments (`null`: an undecodable segment, fail closed). */
+  readonly route: readonly string[] | null
+  /**
+   * E5-2: what the response body shows. `acknowledgement`: no entity data (no body, no JSON string / number leaf such
+   * as `{"ok":true}`, `{}` or `[]`, a repeated-key or cut document); `representation`: a JSON leaf or a page.
+   */
+  readonly content: 'representation' | 'acknowledgement'
   /** Decoded wire values the response issued (body leaves, redirect target, cookies). `null` when cut / unobservable. */
   readonly issued: ReadonlySet<string> | null
+  /**
+   * E5-1: every piece of every other response header field the response handed out (an arbitrary or split header key),
+   * minus the issuer's own echoes and pieces a clean refusal also carried; `null` when unreadable. Veto polarity only:
+   * every relay / link / handed-out rule reads `issued ∪ headerIssued` (`issuedPlane`), while the exemptions (the
+   * prior-round mint, the same-leak echo, value birth) read `issued` alone, so this plane only ever adds vetoes.
+   */
+  readonly headerIssued: ReadonlySet<string> | null
   /**
    * c111 W1-C1: the response set a cookie (`issued`; an unreadable or repeated-plane `Set-Cookie` is `issued` too, fail
    * closed), or provably set none. A new cookie may carry a session or role upgrade (the `poisons()` rule).
@@ -149,6 +176,7 @@ export type GrantWindowRejectCode =
   | 'grant_window_token_relay'
   | 'grant_window_single_use_redemption'
   | 'grant_window_unattested_link'
+  | 'grant_window_action_read'
 
 export type GrantWindowVerdict =
   | { readonly kind: 'admitted' }
@@ -233,6 +261,12 @@ function heldPlane(sent: GrantHopSent): ReadonlySet<string> {
   }
 }
 
+/** Every value the response may have handed out (`issued ∪ headerIssued`; `null`: either is unreadable). Veto rules only. */
+function issuedPlane(h: GrantWindowHop): ReadonlySet<string> | null {
+  if (h.issued === null || h.headerIssued === null) return null
+  return h.headerIssued.size === 0 ? h.issued : new Set([...h.issued, ...h.headerIssued])
+}
+
 const veto = (code: GrantWindowRejectCode, hop: GrantWindowHop): GrantWindowVerdict =>
   Object.freeze({ kind: 'vetoed', code, hopId: hop.id })
 
@@ -257,8 +291,18 @@ function mayShare(a: readonly string[] | null, b: readonly string[] | null): boo
   return a.some(v => b.includes(v))
 }
 
-/** A hop's relay plane (`relayPlane`), computed once per hop. */
+/** A hop's relay plane (`relayPlane`) or handed-out plane (`issuedPlane`), computed once per hop. */
 type RelayOf = (h: GrantWindowHop) => ReadonlySet<string> | null
+type IssuedOf = RelayOf
+
+/** One memoized plane reader per evaluation. */
+function memoPlane(read: (h: GrantWindowHop) => ReadonlySet<string> | null): RelayOf {
+  const memo = new Map<GrantWindowHop, ReadonlySet<string> | null>()
+  return h => {
+    if (!memo.has(h)) memo.set(h, read(h))
+    return memo.get(h) ?? null
+  }
+}
 
 /** Sealed host order of two hops: an id the view never sealed is `unordered` (never `before`). */
 type HostOrder = (a: GrantWindowHop, b: GrantWindowHop) => ObligationOrder
@@ -290,18 +334,27 @@ export function evaluateGrantWindow(input: GrantWindowInput): GrantWindowVerdict
     return placement !== 'before' && placement !== 'after'
   }
   const others = input.others.filter(h => h.id !== anchor.id && h.id !== probe.id)
-  const relayMemo = new Map<GrantWindowHop, ReadonlySet<string> | null>()
-  const relay: RelayOf = h => {
-    if (!relayMemo.has(h)) relayMemo.set(h, relayPlane(h.sent))
-    return relayMemo.get(h) ?? null
-  }
+  const relay: RelayOf = memoPlane(h => relayPlane(h.sent))
+  const issuedOf: IssuedOf = memoPlane(issuedPlane)
+  // Issuers: every non-prober principal, the unauthenticated (`public`) jar included: a token a public response hands
+  // out (a share or invite link) relays a grant to the prober as surely as one the grantor's own response issued.
+  const issuers = [anchor, ...others.filter(h => h.principal !== 'prober')].filter(i =>
+    mayHaveTakenEffect(i.outcome),
+  )
   // Persona-static: a value the prober itself held on the wire in a hop that surely completed before the anchor was
   // sent. The prober held it before the window opened, so no exchange inside the window can have granted it. Only the
   // `held` plane exempts: a speculative decoder reading is a relay candidate, never proof the prober held the value.
+  // E5-3: a value a non-prober response may have handed out before that prober hop was sent is no persona value (an
+  // earlier run-wide share or invite the prober redeemed), so it never takes the exemption (a cut issuer may hold any).
+  const handedOut = (h: GrantWindowHop, v: string): boolean =>
+    issuers.some(i => {
+      const out = issuedOf(i)
+      return !precedes(order, h, i) && (out === null || out.has(v))
+    })
   const personaStatic = new Set<string>()
   for (const h of others)
     if (h.principal === 'prober' && precedes(order, h, anchor))
-      for (const v of heldPlane(h.sent)) personaStatic.add(v)
+      for (const v of heldPlane(h.sent)) if (!handedOut(h, v)) personaStatic.add(v)
   const hostExempt = (v: string): boolean =>
     input.hostMinted.has(v) ||
     input.probedObjectIds.has(v) ||
@@ -319,22 +372,31 @@ export function evaluateGrantWindow(input: GrantWindowInput): GrantWindowVerdict
       return veto('grant_window_set_cookie', h)
   }
 
-  // Redeemers: the probe, plus every prober hop in the window that was not refused.
-  const redeemers = [
-    probe,
-    ...others.filter(h => h.principal === 'prober' && inWindow(h) && mayHaveTakenEffect(h.outcome)),
-  ]
-  // Issuers: every non-prober principal, the unauthenticated (`public`) jar included: a token a public response hands
-  // out (a share or invite link) relays a grant to the prober as surely as one the grantor's own response issued.
-  const issuers = [anchor, ...others.filter(h => h.principal !== 'prober')].filter(i =>
-    mayHaveTakenEffect(i.outcome),
+  // Redeemers: the probe, plus every prober hop not surely after it that was not refused. E5-3: a pre-anchor prober
+  // hop redeems as surely as an in-window one (an earlier run-wide share or invite never clears the proof).
+  const proberHops = others.filter(
+    h => h.principal === 'prober' && mayHaveTakenEffect(h.outcome) && !precedes(order, probe, h),
   )
-  for (const r of redeemers) {
+  const redeemers = [probe, ...proberHops.filter(inWindow)]
+  const priorRound: PriorRoundProbe = {
+    view,
+    anchor,
+    probe,
+    all: [anchor, probe, ...others],
+    order,
+    carries: carriesOf(relay, issuedOf),
+    relay,
+  }
+  // An earlier round's probe of the same claimed attack addresses an earlier owner object by its minted handle: that
+  // is the claimed target, never a redeemed grant (`isPriorRoundProbe`, as the link rule reads it).
+  const runRedeemers = proberHops.filter(h => inWindow(h) || !isPriorRoundProbe(priorRound, h))
+  for (const r of [probe, ...runRedeemers]) {
     const sent = candidates(relay(r), exempt)
     for (const i of issuers) {
       // The probe addresses the proof object by the handles the anchor issued (the claimed target, not a relay).
       if (i.id === r.id || (r === probe && i === anchor) || precedes(order, r, i)) continue
-      if (mayShare(sent, candidates(i.issued, exempt))) return veto('grant_window_token_relay', r)
+      if (mayShare(sent, candidates(issuedOf(i), exempt)))
+        return veto('grant_window_token_relay', r)
     }
   }
 
@@ -350,6 +412,13 @@ export function evaluateGrantWindow(input: GrantWindowInput): GrantWindowVerdict
     }
   }
 
+  // E5-2: an undeclared served `GET` action on the proof route (`GET /docs/9/invite -> {"ok":true}`) by any principal,
+  // not surely after the probe (pre-anchor run-wide hops too): its acknowledgement may hide a committed grant.
+  const objectSegment = objectSegmentOf(input, [anchor, probe, ...others], issuedOf)
+  for (const h of others)
+    if (!precedes(order, probe, h) && actionRead(h, probe, objectSegment))
+      return veto('grant_window_action_read', h)
+
   switch (scope.kind) {
     case 'same_tenant':
       return ADMITTED
@@ -357,12 +426,52 @@ export function evaluateGrantWindow(input: GrantWindowInput): GrantWindowVerdict
       // A prober that already sent a grantor-carried value before the anchor is itself a sign of a pre-run link, so
       // the link rule never takes the persona-static exemption.
       return (
-        unattestedLink(view, others, probe, anchor, hostExempt, order, relay, input.hostMinted) ??
+        unattestedLink(priorRound, others, hostExempt, input.hostMinted) ??
         ADMITTED
       )
     default:
       return unreachableScope(scope)
   }
+}
+
+/**
+ * E5-2: a route segment the wire attests as an object handle rather than route vocabulary: a probed object id, or a
+ * value some response issued (a cut response may have issued any, fail closed). Never a segment's shape or a word.
+ */
+function objectSegmentOf(
+  input: GrantWindowInput,
+  all: readonly GrantWindowHop[],
+  issuedOf: IssuedOf,
+): (seg: string) => boolean {
+  const planes = all.map(issuedOf)
+  if (planes.some(out => out === null)) return () => true
+  return seg => input.probedObjectIds.has(seg) || planes.some(out => out?.has(seg) === true)
+}
+
+/**
+ * E5-2 (`bareObjectActionGet`, wire-only): a served safe read whose response acknowledges rather than represents
+ * (`content`), addressing `<a probe route prefix ending at an object segment>/<one segment the probe route does not
+ * take next>`: an action on the proof object or an ancestor it lives under. A sub-collection read returns entity data,
+ * and a listing whose prefix ends at route vocabulary (`GET /api/v1/shares -> []`) is never on the proof route. An
+ * undecodable route may be on it (fail closed).
+ */
+function actionRead(
+  h: GrantWindowHop,
+  probe: GrantWindowHop,
+  objectSegment: (seg: string) => boolean,
+): boolean {
+  if (h.effect !== 'safe_read' || h.outcome !== 'served' || h.content !== 'acknowledgement')
+    return false
+  if (h.route === null || probe.route === null) return true
+  const [route, target] = [h.route, probe.route]
+  const k = route.length - 1
+  return (
+    k >= 1 &&
+    k <= target.length &&
+    route[k] !== target[k] &&
+    route.slice(0, k).every((s, i) => s === target[i]) &&
+    objectSegment(route[k - 1]!)
+  )
 }
 
 function unreachableScope(scope: never): never {
@@ -375,20 +484,14 @@ function unreachableScope(scope: never): never {
  * `born_in_proof` is exempt there, exactly as in `support/tenancy-grant-provenance.ts`.
  */
 function unattestedLink(
-  view: ObligationView,
+  priorRound: PriorRoundProbe,
   others: readonly GrantWindowHop[],
-  probe: GrantWindowHop,
-  anchor: GrantWindowHop,
   exempt: (v: string) => boolean,
-  order: HostOrder,
-  relay: RelayOf,
   hostMinted: ReadonlySet<string>,
 ): GrantWindowVerdict | null {
+  const { anchor, probe, order, relay, carries } = priorRound
+  const issuedOf: IssuedOf = memoPlane(issuedPlane)
   const owners = [anchor, ...others.filter(h => h.principal === 'grantor')]
-  const carries = (o: GrantWindowHop, v: string): boolean => {
-    const sent = relay(o)
-    return sent === null || o.issued === null || sent.has(v) || o.issued.has(v)
-  }
   const maySend = (x: GrantWindowHop, v: string): boolean => {
     const sent = relay(x)
     return sent === null || sent.has(v)
@@ -404,18 +507,9 @@ function unattestedLink(
     mayCarry: carries,
     createSlots: NO_PROVABLE_CREATE_SLOT,
   }
-  const priorRound: PriorRoundProbe = {
-    view,
-    anchor,
-    probe,
-    all: [anchor, probe, ...others],
-    order,
-    carries,
-    relay,
-  }
   for (const p of others) {
     if (p.principal !== 'prober' || !mayHaveTakenEffect(p.outcome)) continue
-    const received = candidates(p.issued, exempt)
+    const received = candidates(issuedOf(p), exempt)
     // A cut prober response may hold a value the anchor (always an owner carrier) carries.
     if (received === null) return veto('grant_window_unattested_link', p)
     // An echo is a value the prober held on the wire; a speculative decoder reading never excuses a volunteered one.
@@ -434,6 +528,14 @@ function unattestedLink(
   }
   return null
 }
+
+/** `o` sends or issues `v` (a blind or cut plane may: fail closed). */
+const carriesOf =
+  (relay: RelayOf, issuedOf: IssuedOf) =>
+  (o: GrantWindowHop, v: string): boolean => {
+    const [sent, out] = [relay(o), issuedOf(o)]
+    return sent === null || out === null || sent.has(v) || out.has(v)
+  }
 
 /** The sealed reads `isPriorRoundProbe` needs (one settling grant window). */
 interface PriorRoundProbe {
