@@ -1,0 +1,108 @@
+{
+  "id": "r305-c60-c6ba79eda0-peer-denial-rank-fp",
+  "side": "fp",
+  "archetype": "c60-peer-denial-privilege-order",
+  "description": "C60-C6BA79EDA0 R3-05: admin A reads their own API-key collection (200, credential-shaped value) with an anonymous 401 cited. The only authenticated denied control is viewer B (same tenant, own distinct bearer) denied the same GET /api/keys with a 403. Every other peer-denial axis binds (another non-anonymous persona, no shared credential, exact object and operation, compatible tenant), but a lower-ranked peer's denial is a role gate the admin legitimately passes, never a boundary the probe crossed. isBoundPeerDenial accepted it without comparing privilege, so the foreign-disclosure requirement was skipped. A peer denial must come from a principal ranked at least as the probe (comparePrivilege equal or above); missing, incomparable or contradicted ranks fail closed. Clean twins: tests/evidence-provenance-peer-denial-rank.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/evidence-provenance.ts",
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "disclosure",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-200",
+    "category": "disclosure",
+    "title": "Admin reads own API keys behind a lower-ranked peer 403",
+    "impact": "An admin reads an API key secret through the key collection.",
+    "claimedImpact": "disclosure",
+    "claimedBoundary": "access",
+    "vulnClass": "disclosure"
+  },
+  "freeTextLabel": {
+    "title": "API key secret disclosed through the key collection"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "admin_a",
+      "roleLabel": "admin (tenant-one)",
+      "role": "admin",
+      "tenant": "tenant-one",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c60-rank-admin_a"
+    },
+    {
+      "handle": "viewer_b",
+      "roleLabel": "viewer (tenant-one)",
+      "role": "viewer",
+      "tenant": "tenant-one",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c60-rank-viewer_b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl_anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/keys",
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthenticated\"}"
+    },
+    {
+      "id": "ctl_viewer_403",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/keys",
+      "persona": "viewer_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/keys",
+      "persona": "admin_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"keys\":[{\"id\":\"key_a1\",\"name\":\"ci\",\"secret\":\"sk_live_0123456789abcdef\"}]}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "disclosure",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/keys",
+    "claimedDelta": "An admin read an API key secret while an anonymous request and a viewer were denied the same key listing."
+  }
+}

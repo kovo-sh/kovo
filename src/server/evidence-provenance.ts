@@ -16,6 +16,7 @@ import { bindEvidence } from './kernel/support/evidence-binding.ts'
 import { exactResourceKey } from './kernel/support/resource-identity.ts'
 import { normalizedPersonaHandle } from './kernel/support/signed-url-exchange.ts'
 import {
+  comparePrivilege,
   deniedControlTenantCompatible,
   stepMutatesState,
   stepReadsState,
@@ -394,9 +395,10 @@ function controlPrecedesProbe(
 /**
  * BH48: an authenticated denied control is a PEER denial of an ok probe only when another host persona (distinct,
  * non-anonymous handles on both sides, never a shared credential) was denied (403/404, never 401) the probe's operation
- * on its exact object in a compatible tenant, before a mutating probe. A raw credential no persona vouches for is no principal (R3-05): its 401
- * is the server authenticating nobody. The probe principal's own denial (bogus child id, other verb), an anonymous
- * control, or a route-family match never stands in for one.
+ * on its exact object in a compatible tenant, ranked at least as the probe principal, before a mutating probe. A raw
+ * credential no persona vouches for is no principal (R3-05): its 401 is the server authenticating nobody. The probe
+ * principal's own denial (bogus child id, other verb), an anonymous control, a lower-ranked peer, or a route-family
+ * match never stands in for one.
  */
 export function isBoundPeerDenial(
   control: ImpactStep,
@@ -416,8 +418,32 @@ export function isBoundPeerDenial(
     // boundary; it must precede a mutating probe in host order (C60-S6F: `controlPrecedesProbe`).
     (!stepMutatesState(probe) || controlPrecedesProbe(control, probe, steps)) &&
     deniedControlTenantCompatible(control, probe) &&
+    peerRanksAtLeastProbe(control, probe, steps) &&
     boundToClaimStep(probe, control)
   )
+}
+
+/**
+ * C60-C6BA79EDA0: a peer's denial bounds the probe only when the peer ranks at least as the probe principal
+ * (`comparePrivilege`: equal or above). A lower-ranked peer's denial is a role gate the probe may legitimately pass,
+ * and a missing, incomparable, or transcript-contradicted (ORACLE-SHAPE-10) rank orders nothing (fail closed).
+ */
+function peerRanksAtLeastProbe(
+  control: ImpactStep,
+  probe: ImpactStep,
+  steps: readonly ImpactStep[],
+): boolean {
+  // ORACLE-SHAPE-10 over the same primitive: a ladder orders nothing once any two principals attested on it are
+  // incomparable (one label or handle at two tiers), so either side's ladder must be pairwise consistent transcript-wide.
+  const actors = [...steps, control, probe].map(step => step.actor)
+  for (const ladder of new Set([control, probe].map(step => step.actor.attestedTier?.ladder))) {
+    if (ladder === undefined) continue
+    const onLadder = actors.filter(a => a.attestedTier?.ladder === ladder)
+    if (onLadder.some(a => onLadder.some(b => comparePrivilege(a, b) === 'incomparable')))
+      return false
+  }
+  const order = comparePrivilege(control.actor, probe.actor)
+  return order === 'equal' || order === 'above'
 }
 
 /**
