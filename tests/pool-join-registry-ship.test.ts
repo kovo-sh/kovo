@@ -366,7 +366,12 @@ describe('compute-pool.json has one locked read-modify-write; pool-join step 3 h
       const opts = { cwd: REPO_ROOT, env: sb.env, signal: t.signal }
       const lifecycle = `const m = await import(${JSON.stringify(writer)}); m.writeNodeLifecycle('test-worker-7', 'draining')`
       children.push(
-        spawnAsync(t, 'bash', [POOL_JOIN, NODE, '--register-only', '--pool-config', poolConfig], opts),
+        spawnAsync(
+          t,
+          'bash',
+          [POOL_JOIN, NODE, '--register-only', '--pool-config', poolConfig],
+          opts,
+        ),
         spawnAsync(t, process.execPath, ['--input-type=module', '-e', lifecycle], opts),
       )
       sleepMs(1500)
@@ -374,7 +379,8 @@ describe('compute-pool.json has one locked read-modify-write; pool-join step 3 h
       doc.nodes[2].state = 'terminated'
       return { kind: 'write', text: `${JSON.stringify(doc, null, 2)}\n`, result: null }
     })
-    for (const r of await Promise.all(children)) assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`)
+    for (const r of await Promise.all(children))
+      assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`)
     const byName = new Map(
       JSON.parse(readFileSync(poolConfig, 'utf8')).nodes.map((n: { name: string }) => [n.name, n]),
     )
