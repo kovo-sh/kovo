@@ -46,7 +46,7 @@ import {
 } from './kovo-run-render.ts'
 import type { KovoRunArgs } from './kovo-run-render.ts'
 import { kovoRunScriptOf } from './kovo-run-inline.ts'
-import { crossPrincipalMatchesOf, renderExploreOutput } from './kovo-run-explore-output.ts'
+import { renderExploreOutput } from './kovo-run-explore-output.ts'
 import { premiseQueryOf, renderPremiseQuery } from './kovo-run-premise.ts'
 import {
   dispatchCodingSwarmToolCall,
@@ -63,8 +63,7 @@ import {
 import { kovoRunHostError, WorkerScratch, type SwarmWorkspace } from './run-artifacts.ts'
 import { readExploreStateSnapshot } from '../../verify/coding-prove/prove-explore-state.ts'
 import { SessionShell } from './session-shell.ts'
-import { postUnprovedSignalLeads, WorkerActivity } from './worker-activity.ts'
-import { HostFactDelta, renderHostFacts, type WorkerProgressKey } from './host-facts.ts'
+import { WorkerTurnShape } from './worker-turn-shape.ts'
 import { FRESH_ROOT_FOOTER, type RootFooterDeltaState } from './root-finish-telemetry.ts'
 import { renderCheckpointResumeFacts } from './worker-checkpoint-state.ts'
 import { SourceLeadEmitter } from './source-leads.ts'
@@ -161,8 +160,6 @@ export interface MinimalWorkerOptions {
   readonly toolOutputMaxBytes: number
   /** Root (control tools, non-terminal narration) or a Root-spawned child (`audit` | `verify`) with its brief. */
   readonly role: role.SwarmSessionRole
-  /** Live raw activity tally a pool reads while the worker runs (the pool's observed kernel records exchanges + proves). */
-  readonly activity?: WorkerActivity
   /** Run USD budget + absolute deadline (epoch ms): when either is bound, each turn appends a host progress line. */
   readonly budgetUsd?: number
   readonly deadlineMs?: number
@@ -181,6 +178,8 @@ export interface MinimalWorkerResult {
   readonly checkpointResets: number
   readonly confirmed: readonly MinimalConfirmation[]
   readonly stopReason: MinimalWorkerStopReason
+  /** The session's final text reply, else an explicit `empty_exit` fact line (`WorkerTurnShape.exitSummary`). */
+  readonly summary: string
 }
 
 type ToolOutput = CodingSwarmToolOutput
@@ -202,11 +201,9 @@ class MinimalCodingWorker {
   private proveSeq = 0
   /** Host progress meter; `null` when the engine bound no budget / deadline into this worker. */
   private readonly progress: TurnProgress | null
-  /** Session-scoped delta of the `[host progress]` activity facts (re-based by each checkpoint's resume facts). */
-  private readonly progressDelta = new HostFactDelta<WorkerProgressKey>()
   private seenResets = 0 // the checkpoint reset whose resume facts were appended
   private rootFooter: RootFooterDeltaState = FRESH_ROOT_FOOTER // the Root's per-session footer baseline
-  private readonly activity: WorkerActivity
+  private readonly turnShape = new WorkerTurnShape()
   private readonly leads: SourceLeadEmitter // own board leads + final reply -> the durable run board at emission
   private readonly shellExec: SessionShell // sandbox shell + spill-before-append (feeds the run ledger's shell tally)
   /** Per-worker billed usage + true last-active time, emitted once at the session's end (`worker-usage-telemetry.ts`). */
@@ -228,7 +225,6 @@ class MinimalCodingWorker {
     this.scratch = new WorkerScratch(o.scratchDir, o.workspace)
     this.systemPrompt = buildWorkerSystemPrompt(o.rt, o.target, sessionKindOf(o.role))
     this.now = o.nowMs ?? Date.now
-    this.activity = o.activity ?? new WorkerActivity()
     this.leads = new SourceLeadEmitter(o)
     this.shellExec = new SessionShell({
       scratch: this.scratch,
@@ -299,10 +295,7 @@ class MinimalCodingWorker {
       if (this.progress && session.sessionTurns > 0) {
         const roleFacts = role.roleProgressFacts(this.o.role, this.swarmCounter, this.rootFooter)
         this.rootFooter = roleFacts.footer
-        const facts = roleFacts.text
-        const changed = this.progressDelta.changed(this.activity.progressFactList())
-        const tail = changed.length > 0 ? ` · ${renderHostFacts(changed, 'progress_tail')}` : ''
-        const content = `${this.progress.line(this.turns)}${tail}${facts}`
+        const content = `${this.progress.line(this.turns)}${roleFacts.text}`
         await session.append({ role: 'user', content }, { metadata: { hostProgress: true } })
       }
       let res: SwarmLlmResponse
@@ -332,7 +325,7 @@ class MinimalCodingWorker {
       }
       this.usage.noteServed(res) // billed even when served after the stop
       if (signal.aborted) {
-        // Served after the stop: no turn, no transcript record, no activity (its tool calls would never run).
+        // Served after the stop: no turn, no transcript record (its tool calls would never run).
         this.counter('turn.served_after_stop')
         stopReason = 'aborted'
         break
@@ -346,7 +339,7 @@ class MinimalCodingWorker {
       const { cachedInputTokens } = res.usage
       this.counter('llm.cached_input_tokens', cachedInputTokens)
       if (cachedInputTokens > 0) this.o.rt.telemetry.recordCounter(PREFIX_CACHE_HIT_TURNS_COUNTER)
-      this.activity.noteTurn(res)
+      this.turnShape.noteTurn(res)
       await session.append(
         {
           role: 'assistant',
@@ -376,23 +369,15 @@ class MinimalCodingWorker {
       }
       if (res.toolCalls.length === 0) {
         // An empty glitch (0 tool calls, 0 text) is re-asked with one appended host notice, never a clean finish.
-        const textOnly = this.activity.textOnlyTurn()
+        const textOnly = this.turnShape.textOnlyTurn()
         if (textOnly.kind === 'retry') {
           this.counter('llm.empty_response_retry')
           const metadata = { emptyResponseNotice: true }
           await session.append({ role: 'user', content: textOnly.notice }, { metadata })
           continue
         }
-        // A Root reply never ends the scan; a child's ends its session unless its open leads earn one fact notice.
-        const notice =
-          textOnly.kind === 'reply'
-            ? role.narrationNotice(
-                this.o.role,
-                this.activity,
-                this.swarmCounter,
-                this.runwayRemains(),
-              )
-            : null
+        // A Root reply never ends the scan; a child's reply ends its session.
+        const notice = textOnly.kind === 'reply' ? role.narrationNotice(this.o.role) : null
         if (notice !== null) {
           await session.append({ role: 'user', content: notice }, { metadata: { narration: true } })
           continue
@@ -404,29 +389,19 @@ class MinimalCodingWorker {
       await runToolCallBatch(res.toolCalls, this.toolBatch)
       if (this.finished) break // the Root's accepted finish_scan (stopReason stays `finished`)
     }
-    const sink = { ...this.o, workerId: 'host' } // host-authored: never the settling worker's own lead
-    const posted = postUnprovedSignalLeads(sink, workerId, this.activity)
-    if (posted > 0) this.swarmCounter('worker.unproved_signal_leads_posted', posted)
     const { turns, toolCalls, confirmed, o } = this
     const spills = this.shellExec.spills
     const counts = { turns, toolCalls, spills, checkpointResets: session.checkpointResets }
-    return { workerId, area: o.area, ...counts, confirmed, stopReason }
+    const summary = this.turnShape.exitSummary()
+    return { workerId, area: o.area, ...counts, confirmed, stopReason, summary }
   }
 
-  /** A fresh `wN.rK` session's resume facts (latest `r<N>` + full activity facts) re-base the progress delta. */
+  /** A fresh `wN.rK` session's resume facts (latest `r<N>`); the Root's footer re-bases to a full one. */
   private async appendResumeFacts(): Promise<void> {
     this.seenResets = this.session.checkpointResets
     const latestRound = this.exploreSeq > 0 ? `r${this.exploreSeq}` : null
-    const facts = this.activity.progressFactList()
-    this.progressDelta.reset()
-    this.progressDelta.changed(facts)
     this.rootFooter = FRESH_ROOT_FOOTER
-    const progressFacts = renderHostFacts(facts, 'progress_tail')
-    const content = renderCheckpointResumeFacts({
-      reset: this.seenResets,
-      latestRound,
-      progressFacts,
-    })
+    const content = renderCheckpointResumeFacts({ reset: this.seenResets, latestRound })
     await this.session.append(
       { role: 'user', content },
       { metadata: { checkpointResumeFacts: true } },
@@ -477,14 +452,11 @@ class MinimalCodingWorker {
     // Unmounted host scratch / `/kovo-sdk` are invisible to the run sandbox: only those reads are served host-side.
     if (sandbox && (workspace || !argv.slice(1).some(p => this.scratch.servesHostSide(p)))) {
       const r = await this.shellExec.exec(sandbox, command, stdin, timeout)
-      // A shell command is a source read (`source_reads`), never live-probe progress: only `kovo-run` explores
-      // advance `explores_since_prove`, so a source-read loop never reads as probing in [host progress].
-      if (r.kind === 'answered') this.activity.noteCommand()
+      // A shell command is never live-probe progress: only `kovo-run` explores advance `explores_since_prove`.
       return r.output
     }
     this.counter('tool.read_only')
     const served = await this.scratch.readOnly(argv, rt.repo)
-    if (served !== null) this.activity.noteCommand()
     return (
       served ?? {
         exitCode: 127,
@@ -582,10 +554,8 @@ class MinimalCodingWorker {
     this.boardAutoRefusedThenDone(out, script)
     // Run-wide differentials (`/kovo-shared/route-ledger.jsonl`) ride the round's host notes (`kovo-run-diff.ts`).
     this.recordRunExchanges(out.exchanges)
-    this.activity.noteRoundSignals(id, out.exchanges)
     // `kovo.diff` reading: raw facts + copy-paste `--prove` commands; the agent decides whether to prove.
     this.counter(`kovo_run.diff_settle.${out.autoSettle.kind}`)
-    this.activity.noteCrossPrincipalMatches(id, crossPrincipalMatchesOf(out.autoSettle))
     const text = renderExploreOutput(id, out, this.scratch.shared, a.json)
     try {
       this.scratch.shareExploreArchive(out.exchanges)
@@ -709,11 +679,6 @@ class MinimalCodingWorker {
   }
 
   /** The run signal is live and the bound deadline (if any) has not passed (the zero-prove notice's runway fact). */
-  private runwayRemains(): boolean {
-    const { deadlineMs, signal } = this.o
-    return !signal.aborted && (deadlineMs === undefined || this.now() < deadlineMs)
-  }
-
   private refuseAfterStop(builtin: string): ToolOutput | null {
     if (this.o.signal.aborted) this.counter('tool.refused_after_abort') // relayed: until unbind
     return this.o.signal.aborted ? usageError(`${builtin}: refused: the run was aborted`) : null

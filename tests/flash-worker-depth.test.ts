@@ -1,11 +1,9 @@
 /**
  * Flash scaling W2 worker depth (`<5s`, `$0`, the real worker loop over a scripted LLM):
- *   1. a child's prose-only reply with an open `unproved_signals` / `last_reject` gets ONE append-only raw-fact
- *      `[host notice]` (every prior message byte-identical) and the session ends on the 2nd consecutive prose reply;
- *      with nothing open the first prose reply ends it;
- *   2. the `[host progress]` activity tail carries only the facts that changed since the previous line;
- *   3. a checkpoint reset appends the latest `r<N>` + the full activity facts to the fresh session, and surviving
- *      unproved signals post as durable host-authored (`host`) leads anchored to their route when the worker exits;
+ *   1. a child's prose-only reply ends its session (no host nudge); its text is the report summary;
+ *   2. the `[host progress]` line carries the run's spend / elapsed / turns / `explores_since_prove` facts only (the
+ *      per-worker activity tail was retired);
+ *   3. a checkpoint reset appends the latest `r<N>` to the fresh session and the worker posts no host-authored leads;
  *   4. turn admission is the run's one shared `admitTurn` gate (no hollow per-worker USD slice option):
  *      a refusal stops the worker cleanly (`budget`) regardless of its own billed USD.
  */
@@ -15,9 +13,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 import type { RuntimeSourceLead } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import { HostFactDelta } from '../src/server/engine/coding-swarm/host-facts.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
-import { WorkerActivity } from '../src/server/engine/coding-swarm/worker-activity.ts'
 import {
   createSwarmRunLedger,
   runMinimalCodingWorker,
@@ -55,20 +51,6 @@ const reply = (
   usage: { inputTokens: 10, cachedInputTokens: 0, outputTokens: 5, costUsd },
   model: 'flash',
 })
-
-/** A worker activity holding one open structural signal (another persona's canary in `GET /api/docs/7`). */
-function signalledActivity(): WorkerActivity {
-  const a = new WorkerActivity()
-  const hit = {
-    relation: 'foreign_canary',
-    source: 'round_mint',
-    persona: 'bob',
-    offset: 0,
-    snippet: '',
-  } as const
-  a.noteRoundSignals('r1', [{ method: 'GET', path: '/api/docs/7', foreignCanaryHits: [hit] }])
-  return a
-}
 
 interface Harness {
   readonly result: Awaited<ReturnType<typeof runMinimalCodingWorker>>
@@ -144,112 +126,49 @@ const progressTailOf = (m: SwarmLlmMessage | undefined): string => {
   return content
 }
 
-describe('child prose-only reply with open leads', () => {
-  test('one append-only [host notice], then the 2nd consecutive prose reply ends the session', async () => {
-    const h = await runWorker(n => reply(n === 1 ? 'I think GET /api/docs/7 leaks.' : 'Done.'), {
-      activity: signalledActivity(),
-    })
+describe('child prose-only reply', () => {
+  test('the first prose reply ends the session; its text is the summary', async () => {
+    const h = await runWorker(() => reply('I think GET /api/docs/7 leaks.'))
     assert.equal(h.result.stopReason, 'finished')
-    assert.equal(h.result.turns, 2)
-    const [first, second] = h.requests as [SwarmLlmMessage[], SwarmLlmMessage[]]
-    assert.equal(h.requests.length, 2)
-    assert.deepEqual(second.slice(0, first.length), first, 'every prior message byte-identical')
-    const appended = second.slice(first.length)
-    assert.equal(appended.length, 2)
-    assert.equal(appended[0]!.role, 'assistant')
-    assert.equal(
-      appended[1]!.content,
-      '[host notice] No tool called (prose only). live_probes=0 prove_calls=0 source_reads=0 ' +
-        'unproved_signals=[r1 GET /api/docs/:id foreign_canary(bob)]',
-    )
-    assert.equal(h.counters.get('coding_swarm.worker.prose_reply_notice'), 1)
-  })
-
-  test('a tool call between prose replies re-arms the single notice', async () => {
-    const h = await runWorker(n => (n === 2 ? reply('look', [bash('c1', 'ls')]) : reply('prose')), {
-      activity: signalledActivity(),
-    })
-    assert.equal(h.result.turns, 4, 'prose -> notice, tool, prose -> notice, prose -> end')
-    assert.equal(h.counters.get('coding_swarm.worker.prose_reply_notice'), 2)
-  })
-
-  test('nothing open and a prove already ran: the first prose reply ends the session', async () => {
-    const proved = new WorkerActivity()
-    proved.noteProveAttempt()
-    const h = await runWorker(() => reply('Nothing here.'), { activity: proved })
     assert.equal(h.result.turns, 1)
-    assert.equal(h.result.stopReason, 'finished')
-    assert.equal(h.counters.get('coding_swarm.worker.prose_reply_notice'), undefined)
+    assert.equal(h.result.summary, 'I think GET /api/docs/7 leaks.')
+    assert.equal(h.requests.length, 1)
   })
 })
 
-describe('delta [host progress]', () => {
-  test('HostFactDelta emits only changed keys and clears vanished ones to 0 / none', () => {
-    const d = new HostFactDelta<'a' | 'b' | 's'>()
-    const all = [
-      { key: 'a', value: 1 },
-      { key: 'b', value: 2 },
-      { key: 's', value: '[x]' },
-    ] as const
-    assert.deepEqual(d.changed(all), all, 'the first line carries every fact')
-    assert.deepEqual(d.changed(all), [], 'nothing changed')
-    assert.deepEqual(d.changed([{ key: 'a', value: 3 }]), [
-      { key: 'a', value: 3 },
-      { key: 'b', value: 0 },
-      { key: 's', value: 'none' },
-    ])
-    d.reset()
-    assert.deepEqual(d.changed([{ key: 'a', value: 3 }]), [{ key: 'a', value: 3 }])
-  })
-
-  test('the per-turn tail repeats no unchanged key', async () => {
+describe('[host progress] line', () => {
+  test('carries the run facts and no per-worker activity tail', async () => {
     const h = await runWorker(n => (n <= 2 ? reply('', [bash(`c${n}`, 'ls')]) : reply('done')), {
       budgetUsd: 1,
     })
-    // Turn 4: the zero-prove verify child's first prose reply earns one raw-count notice; the 2nd ends the session.
-    assert.equal(h.result.turns, 4)
-    const full = progressTailOf(h.requests[1]!.at(-1))
-    assert.match(full, / · reads_since_live_probe 1 · browser_exchanges 0 · .* · source_reads 1 · /)
-    assert.match(full, /prove_calls 0$/)
-    const delta = progressTailOf(h.requests[2]!.at(-1))
-    assert.match(delta, / · reads_since_live_probe 2 · source_reads 2$/)
-    assert.doesNotMatch(delta, /browser_exchanges|live_2xx|prove_calls/)
+    assert.equal(h.result.turns, 3)
+    for (const n of [1, 2]) {
+      const line = progressTailOf(h.requests[n]!.at(-1))
+      assert.match(line, / · explores_since_prove 0$/)
+      assert.doesNotMatch(line, /source_reads|reads_since_live_probe|prove_calls|live_2xx/)
+    }
   })
 })
 
-describe('checkpoint continuity and durable unproved signals', () => {
-  test('a fresh wN.rK session appends the latest round + full facts; exit posts host leads', async () => {
+describe('checkpoint continuity', () => {
+  test('a fresh wN.rK session appends the latest round; exit posts no host leads', async () => {
     const overflow = new ProviderFailureError('context too long', { kind: 'context_overflow' })
-    const h = await runWorker(
-      n => {
-        if (n === 1) return reply('', [bash('c1', "kovo-run -e 'console.log(1)'")])
-        if (n === 2) throw overflow
-        return reply(n === 3 ? 'prose' : 'Done.')
-      },
-      { activity: signalledActivity() },
-    )
+    const h = await runWorker(n => {
+      if (n === 1) return reply('', [bash('c1', "kovo-run -e 'console.log(1)'")])
+      if (n === 2) throw overflow
+      return reply('Done.')
+    })
     assert.equal(h.result.checkpointResets, 1)
-    const fresh = h.requests[2]!
-    const resume = fresh.at(-1)!
+    const resume = h.requests[2]!.at(-1)!
     assert.equal(resume.role, 'user')
-    assert.match(
-      resume.content!,
-      /^\[host progress\] checkpoint 1 · latest_round r1 · reads_since_live_probe 0 · /,
-    )
-    assert.match(
-      resume.content!,
-      / · unproved_signals \[r1 GET \/api\/docs\/:id foreign_canary\(bob\)\]$/,
-    )
-    const leads = h.board.readDeltaSince(0).events.filter(e => e.workerId === 'host')
-    assert.equal(leads.length, 1)
-    const [lead] = leads
-    assert.ok(lead?.kind === 'note' && lead.audience === 'lead')
-    assert.equal(lead.route, 'GET /api/docs/:id')
-    assert.equal(lead.targetArea, 'src/api')
-    assert.equal(lead.text, '[unproved_signal w1] r1 GET /api/docs/:id foreign_canary(bob)')
+    assert.equal(resume.content, '[host progress] checkpoint 1 · latest_round r1')
     assert.deepEqual(
-      h.sourceLeads.filter(l => l.workerId === 'host').map(l => [l.source, l.text]),
-      [['wire_fact', lead.text]],
+      h.board.readDeltaSince(0).events.filter(e => e.workerId === 'host'),
+      [],
+    )
+    assert.deepEqual(
+      h.sourceLeads.filter(l => l.workerId === 'host'),
+      [],
     )
   })
 })

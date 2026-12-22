@@ -11,8 +11,7 @@
  *      never one of several).
  *   3. Real worker over a scripted kernel: NO reading calls the kernel's proof path (the agent proves itself); a
  *      `promote` renders its one `--prove ... --from r<N>` command and keeps the explore exit code, `bail_denied`
- *      renders its bail, `ambiguous` its copy-paste override list, and every cross-principal `2xx` match rides
- *      `unproved_signals` as `cross_principal_2xx`.
+ *      renders its bail, and `ambiguous` its copy-paste override list.
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -26,7 +25,6 @@ import type {
   ProofScriptInput,
   RuntimeHttpRequest,
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import { crossPrincipalMatchesOf } from '../src/server/engine/coding-swarm/kovo-run-explore-output.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import type { SwarmLlmPort } from '../src/server/engine/coding-swarm/swarm-llm-types.ts'
 import {
@@ -407,7 +405,6 @@ describe('worker: every kovo.diff reading renders raw facts; the host never runs
       r1,
     )
     assert.ok(r1?.includes('exit=0'), 'the round keeps its explore exit code')
-    assert.ok(r1?.includes('cross_principal_2xx(bob)'), 'the unproved match rides unproved_signals')
     assert.ok(r2?.includes('diff_settle: bail_denied GET /items/:id probe=bob status=403'), r2)
     for (const c of AMBIGUOUS.kind === 'ambiguous' ? AMBIGUOUS.candidates : [])
       assert.ok(
@@ -416,16 +413,5 @@ describe('worker: every kovo.diff reading renders raw facts; the host never runs
         ),
         r3,
       )
-    assert.ok(r3?.includes('cross_principal_2xx(bob)'), r3)
-  })
-
-  it('surfaces every unsettled cross-principal match; a bail or no reading surfaces none', () => {
-    assert.deepEqual(crossPrincipalMatchesOf(PROMOTE), [match])
-    assert.deepEqual(crossPrincipalMatchesOf(BAIL), [])
-    assert.deepEqual(
-      crossPrincipalMatchesOf(AMBIGUOUS),
-      AMBIGUOUS.kind === 'ambiguous' ? AMBIGUOUS.matches : [],
-    )
-    assert.deepEqual(crossPrincipalMatchesOf({ kind: 'none' }), [])
   })
 })

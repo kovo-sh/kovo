@@ -22,7 +22,7 @@ import type {
   SwarmLlmResponse,
 } from '../src/server/engine/coding-swarm/swarm-llm-types.ts'
 import { SwarmWorkerPool } from '../src/server/engine/coding-swarm/swarm-worker-loop.ts'
-import { WorkerActivity } from '../src/server/engine/coding-swarm/worker-activity.ts'
+import { WorkerTurnShape } from '../src/server/engine/coding-swarm/worker-turn-shape.ts'
 import {
   createSwarmRunLedger,
   type MinimalSwarmRuntime,
@@ -143,12 +143,12 @@ describe('wait_for_workers heartbeat: no Zeno divisor', () => {
   })
 })
 
-describe('WorkerActivity: thinking-only turns are non-empty', () => {
+describe('WorkerTurnShape: thinking-only turns are non-empty', () => {
   const glitch = { text: '', toolCalls: [] }
   const thought = { text: '', toolCalls: [], thinking: 'weighing the items handler' }
 
   it('a thinking-only turn is re-asked without advancing the glitch streak', () => {
-    const a = new WorkerActivity()
+    const a = new WorkerTurnShape()
     for (let i = 0; i < SWARM_EMPTY_RESPONSE_RETRIES + 3; i++) {
       a.noteTurn(thought)
       assert.equal(a.textOnlyTurn().kind, 'retry', `thinking-only turn ${i + 1}`)
@@ -162,7 +162,7 @@ describe('WorkerActivity: thinking-only turns are non-empty', () => {
   })
 
   it('a thinking-only turn resets a glitch streak in progress', () => {
-    const a = new WorkerActivity()
+    const a = new WorkerTurnShape()
     for (let i = 0; i < SWARM_EMPTY_RESPONSE_RETRIES; i++) {
       a.noteTurn(glitch)
       assert.equal(a.textOnlyTurn().kind, 'retry')

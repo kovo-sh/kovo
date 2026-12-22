@@ -343,7 +343,6 @@ describe('(b) stop_worker grants an active settlement round its grace', () => {
     assert.equal(f.round.rejectedOnAbort(), false)
     assert.equal(rep.status, 'stopped_by_root')
     assert.match(rep.summary, /stopped_by_root \(reason: area covered elsewhere\)/)
-    assert.equal(rep.proveCalls, 1)
     assert.equal(f.childTurns(), 1, 'the child never starts another turn after its settled round')
     assert.equal(f.c('worker.stop_deferred_active_settlement'), 1)
     assert.equal(f.c('worker.stop_grace_round_settled'), 1)

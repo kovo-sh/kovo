@@ -5,8 +5,7 @@
  *   - `wait_for_workers` appends the untouched tier-0 / unprobed route-family names only while a worker slot is idle;
  *   - the run route ledger keys families by the one shared `extractRouteFamily` (any template-placeholder syntax folds),
  *     and any settled prove retires its family;
- *   - a `verify` child's FIRST prose-only reply with `prove_calls=0` and runway left earns ONE raw-count notice; a second
- *     prose-only reply ends the session cleanly; the Turn-0 prompt head never carries these facts.
+ *   - a child's prose-only reply ends its session cleanly (no host nudge); the Turn-0 prompt head is byte-identical.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -31,7 +30,6 @@ import {
   type WorkerPromptRuntime,
 } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
 import { SwarmRouteLedger } from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
-import { WorkerActivity } from '../src/server/engine/coding-swarm/worker-activity.ts'
 
 const NOW = 1_000_000
 const dirs: string[] = []
@@ -204,56 +202,10 @@ describe('Root untouched-surface raw facts', () => {
   })
 })
 
-describe('zero-prove child prose-reply notice', () => {
-  const proseTurn = (a: WorkerActivity): 'reply' | string => {
-    a.noteTurn({ text: 'Done: the routes answered 302/404.', toolCalls: [] })
-    return a.textOnlyTurn().kind
-  }
-  const child = { kind: 'child', mode: 'verify', brief: 'probe' } as const
-
-  it('first prose reply of a zero-prove verify child gets one raw-count notice; the second ends cleanly', () => {
-    const a = new WorkerActivity()
-    a.noteCommand()
-    a.noteCommand()
-    a.noteExplore([{ method: 'GET', path: '/api/x', status: 302 }], 0)
-    const counters: string[] = []
-    assert.equal(proseTurn(a), 'reply')
-    const first = narrationNotice(child, a, n => void counters.push(n), true)
-    assert.equal(
-      first,
-      '[host notice] No tool called (prose only). live_probes=1 prove_calls=0 source_reads=2',
-    )
-    assert.equal(proseTurn(a), 'reply')
-    assert.equal(
-      narrationNotice(child, a, () => {}, true),
-      null,
-      'second prose reply: session ends',
-    )
-    assert.deepEqual(counters, ['worker.prose_reply_notice'])
-  })
-
-  it('no notice once a prove ran, for an audit child, or with no runway left', () => {
-    const proved = new WorkerActivity()
-    proved.noteProveAttempt()
-    proseTurn(proved)
-    assert.equal(proved.proseReplyNotice({ mode: 'verify', runwayRemains: true }), null)
-    const audit = new WorkerActivity()
-    proseTurn(audit)
-    assert.equal(audit.proseReplyNotice({ mode: 'audit', runwayRemains: true }), null)
-    const late = new WorkerActivity()
-    proseTurn(late)
-    assert.equal(late.proseReplyNotice({ mode: 'verify', runwayRemains: false }), null)
-  })
-
-  it('a tool call re-arms exactly one notice (append-only, never a cage)', () => {
-    const a = new WorkerActivity()
-    proseTurn(a)
-    assert.notEqual(a.proseReplyNotice({ mode: 'verify', runwayRemains: true }), null)
-    a.noteTurn({ text: '', toolCalls: [{}] })
-    proseTurn(a)
-    assert.notEqual(a.proseReplyNotice({ mode: 'verify', runwayRemains: true }), null)
-    proseTurn(a)
-    assert.equal(a.proseReplyNotice({ mode: 'verify', runwayRemains: true }), null)
+describe('child prose-only reply', () => {
+  it('ends the session of either child mode with no host notice', () => {
+    for (const mode of ['verify', 'audit'] as const)
+      assert.equal(narrationNotice({ kind: 'child', mode, brief: 'probe' }), null, mode)
   })
 
   it('the Turn-0 prompt head is byte-identical and carries no per-session counts', () => {
@@ -273,9 +225,6 @@ describe('zero-prove child prose-reply notice', () => {
       telemetry: { recordCounter: () => {} },
     } as unknown as WorkerPromptRuntime
     const before = buildWorkerSystemPrompt(rt, 'http://a.test/', 'child_verify')
-    const a = new WorkerActivity()
-    proseTurn(a)
-    a.proseReplyNotice({ mode: 'verify', runwayRemains: true })
     assert.equal(buildWorkerSystemPrompt(rt, 'http://a.test/', 'child_verify'), before)
     assert.equal(before.includes('prove_calls=0'), false)
   })

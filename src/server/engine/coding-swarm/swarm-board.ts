@@ -5,8 +5,7 @@
  *   - `note`      — free text a worker or the host posts with an explicit `SwarmNoteAudience` (bounded at the
  *                   registered `SWARM_BOARD_ENTRY_TEXT_MAX_BYTES` ceiling; every cut is reported to the truncation
  *                   sink and marked inline);
- *   - `lifecycle` — a worker was `spawned` in a `RootWorkerMode` on an area or `stopped` with its raw stop reason and
- *                   settled `kovo-run --prove` call count (the coverage facts `openBoardLeads` folds);
+ *   - `lifecycle` — a worker was `spawned` in a `RootWorkerMode` on an area or `stopped` with its raw stop reason;
  *   - `confirmed` — a kernel-settled confirmation, deduplicated STRICTLY by its host-minted receipt id and, when the
  *                   caller has one, by `oracle` + kernel `operationKey`. No route families, path regexes or text
  *                   parsing: two confirmations are the same only when the kernel says so. Each NEW confirmation
@@ -163,8 +162,6 @@ export type SwarmBoardEvent =
       readonly workerId: string
       readonly phase: 'stopped'
       readonly reason: string
-      /** Non-dry-run `kovo-run --prove` calls the worker made (`0`: it never attempted a proof). */
-      readonly proveCalls: number
     }
   | {
       readonly seq: number
@@ -179,7 +176,7 @@ export type SwarmBoardEvent =
 
 export type SwarmWorkerLifecycle =
   | { readonly phase: 'spawned'; readonly mode: RootWorkerMode; readonly area: string }
-  | { readonly phase: 'stopped'; readonly reason: string; readonly proveCalls: number }
+  | { readonly phase: 'stopped'; readonly reason: string }
 
 export interface SwarmBoardDelta {
   /** Head sequence number after this delta; pass it back as the next cursor. */
@@ -297,7 +294,7 @@ export function renderSwarmBoardEvent(e: SwarmBoardEvent): string {
     case 'lifecycle':
       return e.phase === 'spawned'
         ? `#${e.seq} ${e.workerId} spawned (${e.mode}) on ${e.area}`
-        : `#${e.seq} ${e.workerId} stopped: ${e.reason} (prove_calls=${e.proveCalls})`
+        : `#${e.seq} ${e.workerId} stopped: ${e.reason}`
     case 'confirmed': {
       const op = e.operationKey === undefined ? '' : ` on ${e.operationKey}`
       const capsule = e.capsule.kind === 'written' ? ` ${e.capsule.label} -> ${e.capsule.path}` : ''

@@ -35,7 +35,7 @@ import {
   SwarmRouteLedger,
   type WireAnomaly,
 } from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
-import { runKovoBoardCommand } from '../src/server/engine/coding-swarm/worker-activity.ts'
+import { runKovoBoardCommand } from '../src/server/engine/coding-swarm/kovo-board-command.ts'
 import type { MinimalSwarmRuntime } from '../src/server/engine/coding-swarm/worker-loop.ts'
 
 const TARGET = 'http://127.0.0.1:9'
@@ -173,7 +173,7 @@ describe('D1–D7 lead pipeline', () => {
     board.postLead('w9', 'src/billing', 'tenant id flows unchecked')
     board.recordWorkerLifecycle('w1', { phase: 'spawned', mode: 'verify', area: 'src/billing' })
     board.markConfirmed(confirm('w1', 'r1', 'GET /billing'))
-    board.recordWorkerLifecycle('w1', { phase: 'stopped', reason: 'finished', proveCalls: 1 })
+    board.recordWorkerLifecycle('w1', { phase: 'stopped', reason: 'finished' })
     assert.deepEqual(boardLeadRows(board.readDeltaSince(0).events), [
       {
         seq: 1,

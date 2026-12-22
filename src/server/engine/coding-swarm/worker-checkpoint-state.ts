@@ -109,18 +109,14 @@ export function renderCheckpointHeader(s: CheckpointHostState): string {
 
 /**
  * The resume facts a fresh `wN.rK` session appends right after its opening turn (append-only; the resume header itself
- * is built where the closing session is archived): the latest explore round handle and the FULL activity facts, which
- * also re-base the session's delta `[host progress]` tail.
+ * is built where the closing session is archived): the latest explore round handle.
  */
 export function renderCheckpointResumeFacts(f: {
   readonly reset: number
   /** Latest `r<N>` explore round (`null` = none yet). */
   readonly latestRound: string | null
-  /** `WorkerActivity.progressFacts()`: the full snapshot. */
-  readonly progressFacts: string
 }): string {
-  const round = f.latestRound ?? 'none'
-  return `[host progress] checkpoint ${f.reset} · latest_round ${round} · ${f.progressFacts}`
+  return `[host progress] checkpoint ${f.reset} · latest_round ${f.latestRound ?? 'none'}`
 }
 
 /** The write-once ledger body: the header, own board events, and the verbatim last prose when there was one. */

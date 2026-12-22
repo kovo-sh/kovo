@@ -62,7 +62,7 @@ describe('SwarmBoard', () => {
     assert.equal(first.cursor, 2)
     const firstBytes = JSON.stringify(first.events)
     board.postNote('w2', 'second note')
-    board.recordWorkerLifecycle('w1', { phase: 'stopped', reason: 'finished', proveCalls: 0 })
+    board.recordWorkerLifecycle('w1', { phase: 'stopped', reason: 'finished' })
     const second = board.readDeltaSince(first.cursor)
     assert.deepEqual(
       second.events.map(e => [e.seq, e.kind]),
@@ -174,7 +174,7 @@ describe('PassiveRunFactsLedger', () => {
       receiptId: 'r1',
       operationKey: null,
     })
-    board.recordWorkerLifecycle('w1', { phase: 'stopped', reason: 'finished', proveCalls: 0 })
+    board.recordWorkerLifecycle('w1', { phase: 'stopped', reason: 'finished' })
     assert.deepEqual(calls, ['prove', 'script'])
     const tel = telemetry(0.5, 3.25)
     const summary = facts.emitHostSummary(tel.port, {
@@ -220,7 +220,7 @@ describe('PassiveRunFactsLedger', () => {
       receiptId: 'r1',
       operationKey: null,
     })
-    board.recordWorkerLifecycle('ghost', { phase: 'stopped', reason: 'finished', proveCalls: 0 })
+    board.recordWorkerLifecycle('ghost', { phase: 'stopped', reason: 'finished' })
     const tel = telemetry()
     const summary = facts.emitHostSummary(tel.port, {
       distinct2xxOps: 0,

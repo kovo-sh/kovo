@@ -20,10 +20,7 @@ import type { AuthMutation } from '../src/replay-spec.ts'
 import { resolveIsolatedSessionKey } from '../src/server/broker-session-isolation.ts'
 import type { ExploreAutoSettle } from '../src/server/core/ports/explore-auto-settle.ts'
 import type { RuntimeHttpRequest } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import {
-  crossPrincipalMatchesOf,
-  renderDiffSettle,
-} from '../src/server/engine/coding-swarm/kovo-run-explore-output.ts'
+import { renderDiffSettle } from '../src/server/engine/coding-swarm/kovo-run-explore-output.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import type { CodingProvePersonaInfo } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import {
@@ -313,7 +310,6 @@ describe('auto-settle: a lone fit is held when its explore round left state a re
       op: 'GET /items/:id',
       match,
     }
-    assert.deepEqual(crossPrincipalMatchesOf(held), [match])
     const [line] = renderDiffSettle('r3', held)
     assert.match(line ?? '', /^diff_settle: held GET \/items\/:id .*replay explicitly/)
     assert.ok(line?.includes('kovo-run --prove cross_tenant_read --mode read'))

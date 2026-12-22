@@ -114,7 +114,6 @@ import {
 import {
   COORDINATOR_BOARD_ID,
   isolatableOutageStatus,
-  observeWorkerRuntime,
   SwarmWorkerPool,
 } from './swarm-worker-loop.ts'
 import { bindTargetCollapseWatchdog } from './target-collapse-watchdog.ts'
@@ -124,7 +123,6 @@ import {
   TERMINAL_DISPOSITION_COUNTER_PREFIX,
   type SwarmRoleCost,
 } from './types.ts'
-import { WorkerActivity } from './worker-activity.ts'
 import { createSwarmRunLedger, runMinimalCodingWorker } from './worker-loop.ts'
 import type {
   MinimalSwarmRuntime,
@@ -428,11 +426,10 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
       ws: SwarmWorkspace | undefined,
       dir: string,
     ) => {
-      const activity = new WorkerActivity()
       const rootDeadline = deadlineMs() // the Root session's progress line (the stop gate enforces the live one)
       const refused = refusedWriteLeadSink(ctx.board, ctx.refusedWrites, workerId, counter)
       const root = await runMinimalCodingWorker({
-        rt: observeWorkerRuntime(withRootIdentity(art, workerId, refused), activity, counter),
+        rt: withRootIdentity(art, workerId, refused),
         // A soft provider outage is slept through within the run horizon; anything else still throws (`root_failed`).
         llm: absorbRootProviderOutages(llm, {
           signal: gate.signal,
@@ -447,7 +444,6 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
         area: ROOT_AREA,
         target: cfg.target,
         role: { kind: 'root', orchestrator, brief: waveBrief },
-        activity,
         sessionId: `${srt.runId ?? CODING_SWARM_COORDINATOR_ID}:${workerId}`,
         scratchDir: dir,
         ...(ws ? { workspace: ws } : {}),

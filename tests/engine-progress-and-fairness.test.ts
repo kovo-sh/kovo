@@ -238,8 +238,8 @@ describe('minimal worker progress + sandbox resilience', () => {
       nowMs: () => 940_000,
     })
     assert.equal(r.stopReason, 'finished')
-    // Turn 5: this unobserved activity counts no prove, so the verify child's first prose reply earns one notice.
-    assert.equal(r.turns, 5)
+    // Turn 4: the child's prose reply ends its session.
+    assert.equal(r.turns, 4)
     // Append-only: every request extends the previous one byte-for-byte (no rewrite, no compaction).
     for (let i = 1; i < seen.length; i += 1) {
       const prev = JSON.stringify(seen[i - 1])
@@ -250,11 +250,8 @@ describe('minimal worker progress + sandbox resilience', () => {
     assert.ok(progress.every(m => m.role === 'user' && m.content!.startsWith('[host progress]')))
     assert.equal(
       progress[0]!.content,
-      '[host progress] spend $0.25/$5.00 · elapsed 12s/72s · turns 1 · explores_since_prove 1 · ' +
-        'reads_since_live_probe 0 · browser_exchanges 0 · live_2xx 0 · live_3xx 0 · live_401 0 · live_4xx 0 · ' +
-        'live_5xx 0 · live_other 0 · probes_since_prove 0 · source_reads 0 · live_probes 0 · prove_calls 0',
+      '[host progress] spend $0.25/$5.00 · elapsed 12s/72s · turns 1 · explores_since_prove 1',
     )
-    // A turn whose activity facts all stayed unchanged carries no activity tail (delta `[host progress]`).
     assert.equal(
       progress[2]!.content,
       '[host progress] spend $0.25/$5.00 · elapsed 12s/72s · turns 3 · explores_since_prove 0',
