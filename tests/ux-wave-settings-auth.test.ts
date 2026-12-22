@@ -130,12 +130,13 @@ test('A7: creating a second OpenRouter profile without id never overwrites or un
   assert.equal(publicProfiles.find(p => p.id === first.id)?.name, DEFAULT_PROVIDER.name)
   assert.equal(publicProfiles.find(p => p.id === second.id)?.name, `${DEFAULT_PROVIDER.name} (2)`)
 
-  // Same endpoint + protocol: the second key rotates the one provider key, which both models now share
+  // Same endpoint + protocol, another key: a second provider; the first model keeps its own key (never rotated)
   assert.deepEqual(first.provider.kind, 'created')
-  assert.deepEqual(second.provider, { kind: 'rotated', providerId: first.provider.providerId })
+  assert.equal(second.provider.kind, 'created')
+  assert.notEqual(second.provider.providerId, first.provider.providerId)
   const privateProfiles = privateModelProfiles(storage)
   assert.equal(privateProfiles.length, 2)
-  assert.equal(privateProfiles.find(p => p.id === first.id)?.key, key2)
+  assert.equal(privateProfiles.find(p => p.id === first.id)?.key, key1)
   assert.equal(privateProfiles.find(p => p.id === second.id)?.key, key2)
 
   // Trip the first profile's circuit breaker (hard failure -> open + cooldownUntil + lastError)

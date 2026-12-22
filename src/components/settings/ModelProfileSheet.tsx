@@ -306,15 +306,20 @@ export function ModelProfileSheet({
               roleAffinity: pickOption(roleAffinities, form.get('roleAffinity'), DEFAULT_PROVIDER.roleAffinity),
               ...readAutoLimitFields(form),
             }
-            // A saved provider supplies endpoint, protocol and key; a new one sends them (the server creates it).
-            const data = chosenProvider === NEW_PROVIDER
-              ? {
-                  ...model,
-                  endpoint: String(form.get('endpoint') ?? DEFAULT_PROVIDER.endpoint),
-                  protocol: pickOption(providerProtocols, form.get('protocol'), DEFAULT_PROVIDER.protocol),
-                  key: String(form.get('key') ?? ''),
-                }
-              : { ...model, providerId: chosenProvider }
+            // A saved provider supplies endpoint, protocol and key. A new key for the saved default provider is an
+            // explicit rotation (`providerId` + `key`); "Add a new provider…" sends endpoint, protocol and key, which
+            // reuses the provider holding that exact key or creates a new one (never rotates another provider's key).
+            const key = String(form.get('key') ?? '')
+            const data = chosenProvider !== NEW_PROVIDER
+              ? { ...model, providerId: chosenProvider }
+              : savedDefault
+                ? { ...model, providerId: savedDefault.id, key }
+                : {
+                    ...model,
+                    endpoint: String(form.get('endpoint') ?? DEFAULT_PROVIDER.endpoint),
+                    protocol: pickOption(providerProtocols, form.get('protocol'), DEFAULT_PROVIDER.protocol),
+                    key,
+                  }
             const element = event.currentTarget
             void action.submit(
               () => command === 'test' ? testModel({ data }) : saveModel({ data }),
