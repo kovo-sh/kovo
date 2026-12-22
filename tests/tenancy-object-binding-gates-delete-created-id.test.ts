@@ -161,8 +161,17 @@ describe('tenancyDeleteBinding requires the owner create that minted the deleted
     // principal_b's create names no id but its root echoes the team id under the seed node's key set; principal_a was
     // served that id before the create, so it pre-existed (a reference), never minted by it (`idCustodyBroken`).
     const sighted = hop(PROBER, 'GET', '/api/me', 200, { handle: 'prober-a', teams: 't9,t3' })
-    const create = hop(OWNER, 'POST', '/api/notes', 201, { teamId: 't9', body: SEED }, { body: SEED })
-    rejectsUnbound(deleteRound({ preAnchor: [sighted, create], ...TEAM_NOTE, probePath: '/api/teams/t9' }))
+    const create = hop(
+      OWNER,
+      'POST',
+      '/api/notes',
+      201,
+      { teamId: 't9', body: SEED },
+      { body: SEED },
+    )
+    rejectsUnbound(
+      deleteRound({ preAnchor: [sighted, create], ...TEAM_NOTE, probePath: '/api/teams/t9' }),
+    )
   })
 
   test('clean twin: principal_a deletes its own container holding principal_b record (container id sent on create)', () => {
