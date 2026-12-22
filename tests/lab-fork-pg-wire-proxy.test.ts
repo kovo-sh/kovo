@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
-import { connect, createServer } from 'node:net'
-import type { AddressInfo, Socket } from 'node:net'
+import { connect } from 'node:net'
+import type { Socket } from 'node:net'
 import { setTimeout as delay } from 'node:timers/promises'
 import { after, describe, test } from 'node:test'
 import { RunScope } from '../src/server/core/fx/run-scope.ts'
-import { listenDisposableStream } from '../src/server/runtime/disposable-handles.ts'
+import { listenDisposableStream, spawnDisposable } from '../src/server/runtime/disposable-handles.ts'
 import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import {
   LAB_FORK_PG_WIRE_PROXY_SCRIPT,
@@ -23,7 +22,10 @@ const DB_MAP = new Map([
   ['postgres', 'kovo_fork_pg'],
 ])
 
-function startupMessage(params: readonly (readonly [string, string])[], version = PROTOCOL_V3): Buffer {
+function startupMessage(
+  params: readonly (readonly [string, string])[],
+  version = PROTOCOL_V3,
+): Buffer {
   const body = Buffer.concat([
     ...params.flatMap(([k, v]) => [Buffer.from(`${k}\0${v}\0`, 'utf8')]),
     Buffer.alloc(1),
@@ -44,7 +46,10 @@ function codePacket(code: number, len = 8): Buffer {
 function parseStartup(packet: Buffer): [string, string][] {
   assert.equal(packet.readUInt32BE(0), packet.length)
   assert.equal(packet.readUInt32BE(4), PROTOCOL_V3)
-  const parts = packet.subarray(8, packet.length - 2).toString('utf8').split('\0')
+  const parts = packet
+    .subarray(8, packet.length - 2)
+    .toString('utf8')
+    .split('\0')
   const pairs: [string, string][] = []
   for (let i = 0; i < parts.length; i += 2) pairs.push([parts[i]!, parts[i + 1]!])
   return pairs
@@ -106,7 +111,10 @@ function errorFields(reply: Buffer): Map<string, string> {
   assert.equal(String.fromCharCode(reply[0]!), 'E')
   assert.equal(reply.readUInt32BE(1), reply.length - 1)
   const fields = new Map<string, string>()
-  for (const part of reply.subarray(5, reply.length - 2).toString('utf8').split('\0'))
+  for (const part of reply
+    .subarray(5, reply.length - 2)
+    .toString('utf8')
+    .split('\0'))
     fields.set(part[0]!, part.slice(1))
   return fields
 }
@@ -231,9 +239,27 @@ describe('pg wire proxy over loopback TCP', async () => {
       /other_live_db.*no fork/,
     )
     await refused(startupMessage([['user', 'other_role']]), /other_role.*no fork/)
-    await refused(startupMessage([['user', 'app'], ['database', 'constructor']]), /no fork/)
-    await refused(startupMessage([['user', 'app'], ['database', '__proto__']]), /no fork/)
-    await refused(startupMessage([['user', 'app'], ['database', 'kovo_fork_app']]), /no fork/)
+    await refused(
+      startupMessage([
+        ['user', 'app'],
+        ['database', 'constructor'],
+      ]),
+      /no fork/,
+    )
+    await refused(
+      startupMessage([
+        ['user', 'app'],
+        ['database', '__proto__'],
+      ]),
+      /no fork/,
+    )
+    await refused(
+      startupMessage([
+        ['user', 'app'],
+        ['database', 'kovo_fork_app'],
+      ]),
+      /no fork/,
+    )
     await refused(startupMessage([['application_name', 'x']]), /no database or user/)
   })
 
@@ -262,7 +288,10 @@ describe('pg wire proxy over loopback TCP', async () => {
       ]),
       /replication/,
     )
-    await refused(Buffer.concat([codePacket(80877103), startupMessage([['user', 'app']])]), /after ssl/)
+    await refused(
+      Buffer.concat([codePacket(80877103), startupMessage([['user', 'app']])]),
+      /after ssl/,
+    )
     await refused(codePacket(80877102, 12), /cancel/)
     // A direct-TLS ClientHello reads as an impossible length.
     await refused(Buffer.from([0x16, 0x03, 0x01, 0x02, 0x00, 0x01, 0x00, 0x01]), /length/)
@@ -303,24 +332,24 @@ test('the sidecar script runs the same codec in a real node process', async () =
   const scope = new RunScope()
   try {
     const upstream = await fakeUpstream(scope)
-    const probe = createServer()
-    await new Promise<void>(resolve => probe.listen(0, '127.0.0.1', resolve))
-    const listenPort = (probe.address() as AddressInfo).port
-    await new Promise<void>(resolve => probe.close(() => resolve()))
-    const child = spawn(process.execPath, ['-e', LAB_FORK_PG_WIRE_PROXY_SCRIPT], {
-      env: {
-        KOVO_PG_WIRE_PROXY: JSON.stringify({
-          listenPort,
-          upstreamHost: '127.0.0.1',
-          upstreamPort: upstream.port,
-          dbMap: { app: 'kovo_fork_app' },
-        }),
-      },
-      stdio: ['ignore', 'ignore', 'pipe'],
-    })
+    // A free loopback port for the script (it binds the port itself, as in its container).
+    const probe = await listenDisposableStream(scope, s => s.destroy(), { host: '127.0.0.1', port: 0 })
+    const listenPort = probe.kind === 'tcp' ? probe.port : assert.fail('tcp probe')
+    await probe.close()
+    const config = {
+      listenPort,
+      upstreamHost: '127.0.0.1',
+      upstreamPort: upstream.port,
+      dbMap: { app: 'kovo_fork_app' },
+    }
+    const { child } = spawnDisposable(
+      scope,
+      process.execPath,
+      ['-e', LAB_FORK_PG_WIRE_PROXY_SCRIPT, JSON.stringify(config)],
+      { stdio: ['ignore', 'ignore', 'pipe'] },
+    )
     let stderr = ''
-    child.stderr.on('data', (d: Buffer) => (stderr += d.toString()))
-    scope.defer(() => void child.kill('SIGKILL'))
+    child.stderr?.on('data', (d: Buffer) => (stderr += d.toString()))
     let c: Awaited<ReturnType<typeof dial>> | null = null
     for (let attempt = 0; c === null; attempt += 1) {
       assert.equal(child.exitCode, null, `sidecar script exited: ${stderr}`)
@@ -340,7 +369,12 @@ test('the sidecar script runs the same codec in a real node process', async () =
       ['database', 'kovo_fork_app'],
     ])
     const r = await dial(listenPort)
-    r.sock.write(startupMessage([['user', 'app'], ['database', 'live']]))
+    r.sock.write(
+      startupMessage([
+        ['user', 'app'],
+        ['database', 'live'],
+      ]),
+    )
     assert.equal(errorFields(await r.untilClosed()).get('C'), '28000')
     assert.equal(upstream.conns.length, 1)
   } finally {
@@ -381,7 +415,13 @@ test('buildPgWireProxyRunArgs is SANDBOX-RULE hardened (relay role)', () => {
   assert.equal(at('--log-driver'), 'none')
   assert.ok(args.includes('--read-only'))
   assert.ok(!args.some(a => a.startsWith('--publish') || a === '-p'))
-  assert.equal(args.at(-1), LAB_FORK_PG_WIRE_PROXY_SCRIPT)
+  assert.equal(args.at(-2), LAB_FORK_PG_WIRE_PROXY_SCRIPT)
+  assert.deepEqual(JSON.parse(args.at(-1)!), {
+    listenPort: 5432,
+    upstreamHost: '172.18.0.2',
+    upstreamPort: 5432,
+    dbMap: { app: 'kovo_fork_app', postgres: 'kovo_fork_pg' },
+  })
   assert.throws(
     () =>
       buildPgWireProxyRunArgs({
@@ -424,7 +464,12 @@ test('inspectPgServerEndpoint reads engine-attested names, IPv4s and SHOW port',
     database: 'postgres',
     auth: { kind: 'container_local' },
   } as const
-  const endpoint = await inspectPgServerEndpoint(exec, 'app_default', conn, AbortSignal.timeout(5_000))
+  const endpoint = await inspectPgServerEndpoint(
+    exec,
+    'app_default',
+    conn,
+    AbortSignal.timeout(5_000),
+  )
   assert.deepEqual(endpoint, {
     aliases: ['abcdef012345', 'app-db-1', 'db'],
     ipv4s: ['10.88.0.7', '172.18.0.2'],

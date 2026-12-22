@@ -32,6 +32,7 @@ import { listenDisposableStream } from '../disposable-handles.ts'
 import { sqlRunner } from './db-plant.ts'
 import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
 import { forgetAttachForkArtifact, writeAheadAttachFork } from './lab-attach-fork-launch.ts'
+import { shortId } from './lab-db-anchor.ts'
 import { labOwnerLabelArgs } from './lab-proxy-container-args.ts'
 import { waitForContainerPort } from './lab-proxy-relay.ts'
 import {
@@ -77,6 +78,7 @@ export function pgStartupStep(
   negotiated: readonly PgEncryptionRequest[],
 ): PgStartupStep {
   // PostgreSQL `MAX_STARTUP_PACKET_LENGTH` (src/include/libpq/pqcomm.h) and the startup request codes.
+  // kovo-cap: physical:PG_PROTOCOL_MAX_STARTUP_PACKET_LENGTH
   const maxStartupPacketLength = 10000
   const protocolV3 = 196608
   const cancelCode = 80877102
@@ -85,8 +87,7 @@ export function pgStartupStep(
   const refuse = (reason: string): PgStartupStep => ({ kind: 'refuse', reason })
   if (buf.length < 4) return { kind: 'need_more' }
   const len = buf.readUInt32BE(0)
-  if (len < 8 || len > maxStartupPacketLength)
-    return refuse(`invalid startup packet length ${len}`)
+  if (len < 8 || len > maxStartupPacketLength) return refuse(`invalid startup packet length ${len}`)
   if (buf.length < len) return { kind: 'need_more' }
   const code = buf.readUInt32BE(4)
   const extra = buf.length - len
@@ -140,7 +141,13 @@ export function pgStartupStep(
   const out = Buffer.concat([head, ...body])
   out.writeUInt32BE(out.length, 0)
   out.writeUInt32BE(protocolV3, 4)
-  return { kind: 'forward', packet: out, rest: Buffer.from(buf.subarray(len)), database, forkDatabase }
+  return {
+    kind: 'forward',
+    packet: out,
+    rest: Buffer.from(buf.subarray(len)),
+    database,
+    forkDatabase,
+  }
 }
 
 /** A FATAL `ErrorResponse` (severity, SQLSTATE 28000, message) as the server sends one during startup. */
@@ -224,17 +231,17 @@ function handlePgWireClient(
   client.on('data', onData)
 }
 
-/** Env key carrying the sidecar's JSON config (`PgWireProxyRoute` + `listenPort`). */
-const PG_WIRE_PROXY_CONFIG_ENV = 'KOVO_PG_WIRE_PROXY'
-
-/** The sidecar's script: the codec functions above verbatim, listening on every interface of its network. */
+/**
+ * The sidecar's script: the codec functions above verbatim, listening on every interface of its network. Its one
+ * argument is the JSON config (`PgWireProxyRoute` + `listenPort`).
+ */
 export const LAB_FORK_PG_WIRE_PROXY_SCRIPT = [
   "'use strict'",
   pgStartupStep.toString(),
   pgFatalErrorResponse.toString(),
   handlePgWireClient.toString(),
   "const net=require('net')",
-  `const cfg=JSON.parse(process.env.${PG_WIRE_PROXY_CONFIG_ENV})`,
+  'const cfg=JSON.parse(process.argv[1])',
   'net.createServer(c=>handlePgWireClient((p,h)=>net.connect(p,h),cfg,c))',
   "  .listen(cfg.listenPort,'0.0.0.0')",
 ].join('\n')
@@ -358,11 +365,15 @@ export async function inspectPgServerEndpoint(
   if (typeof id !== 'string' || id.length < 12 || typeof name !== 'string')
     throw new Error('container engine: inspect has no container id / name')
   const endpoints = parseNetworkEndpoints(networks)
-  const target = endpointOn(endpoints, networkName, `postgres container ${id.slice(0, 12)}`)
-  const aliases = [...new Set([...target.names, name.startsWith('/') ? name.slice(1) : name, id.slice(0, 12)])]
+  const target = endpointOn(endpoints, networkName, `postgres container ${shortId(id)}`)
+  const aliases = [
+    ...new Set([...target.names, name.startsWith('/') ? name.slice(1) : name, shortId(id)]),
+  ]
   const unpinnable = aliases.filter(alias => !isPlainHostAlias(alias))
   if (unpinnable.length > 0)
-    throw new Error(`pg wire proxy: DNS names ${unpinnable.join(', ')} cannot be pinned in /etc/hosts`)
+    throw new Error(
+      `pg wire proxy: DNS names ${unpinnable.join(', ')} cannot be pinned in /etc/hosts`,
+    )
   const portText = (await sqlRunner(dbConn, exec)('SHOW port', 'read', signal)).trim()
   const port = Number(portText)
   if (!Number.isInteger(port) || port < 1 || port > 65535 || String(port) !== portText)
@@ -416,7 +427,10 @@ export function buildPgWireProxyRunArgs(input: {
   readonly ownerLabels: Readonly<Record<string, string>>
 }): string[] {
   const image = assertSafeLabImageReference(input.proxyImage, 'kovo pg wire proxy')
-  const user = assertValidNonRootNumericUser(DEFAULT_UNPRIVILEGED_LAB_USER, 'kovo pg wire proxy user')
+  const user = assertValidNonRootNumericUser(
+    DEFAULT_UNPRIVILEGED_LAB_USER,
+    'kovo pg wire proxy user',
+  )
   if (!isRfc1918Ipv4(input.upstreamHost))
     throw new Error(`pg wire proxy: upstream ${input.upstreamHost} is not a private bridge IPv4`)
   const config = {
@@ -431,8 +445,7 @@ export function buildPgWireProxyRunArgs(input: {
     ...['--read-only', '--log-driver', 'none'],
     ...['--label', `${LAB_LABELS.lab}=1`, '--label', `${LAB_LABELS.run}=${input.runId}`],
     ...['--label', `${LAB_LABELS.role}=pg-wire-proxy`, ...labOwnerLabelArgs(input.ownerLabels)],
-    ...['--env', `${PG_WIRE_PROXY_CONFIG_ENV}=${JSON.stringify(config)}`],
-    ...['--', image, 'node', '-e', LAB_FORK_PG_WIRE_PROXY_SCRIPT],
+    ...['--', image, 'node', '-e', LAB_FORK_PG_WIRE_PROXY_SCRIPT, JSON.stringify(config)],
   ]
 }
 
@@ -519,20 +532,37 @@ export async function startPgWireProxySidecar(
       signal: input.signal,
     })
     const raw = await docker(
-      ['inspect', '--format', '[{{json .State.Running}},{{json .NetworkSettings.Networks}}]', containerName],
+      [
+        'inspect',
+        '--format',
+        '[{{json .State.Running}},{{json .NetworkSettings.Networks}}]',
+        containerName,
+      ],
       input.signal,
     )
     const [running, networks] = JSON.parse(raw.trim()) as unknown[]
-    if (running !== true) throw new Error(`pg wire proxy: container ${containerName} is not running`)
-    const proxyIp = endpointOn(parseNetworkEndpoints(networks), input.networkName, containerName).ipv4
+    if (running !== true)
+      throw new Error(`pg wire proxy: container ${containerName} is not running`)
+    const proxyIp = endpointOn(
+      parseNetworkEndpoints(networks),
+      input.networkName,
+      containerName,
+    ).ipv4
     if (endpoint.ipv4s.includes(proxyIp))
       throw new Error(`pg wire proxy: proxy IPv4 ${proxyIp} is a live server address`)
-    return { containerName, proxyIp, addHosts: endpoint.aliases.map(alias => `${alias}:${proxyIp}`) }
+    return {
+      containerName,
+      proxyIp,
+      addHosts: endpoint.aliases.map(alias => `${alias}:${proxyIp}`),
+    }
   } catch (err) {
     try {
       await stopPgWireProxySidecar(supervisor, input.runId, containerName)
     } catch (reapErr) {
-      throw new AggregateError([err, reapErr], `pg wire proxy: start and reap of ${containerName} failed`)
+      throw new AggregateError(
+        [err, reapErr],
+        `pg wire proxy: start and reap of ${containerName} failed`,
+      )
     }
     throw err
   }

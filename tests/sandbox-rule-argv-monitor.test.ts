@@ -229,6 +229,14 @@ describe('SANDBOX-RULE argv monitor: --add-host targets', () => {
       admits('run', withFlags(labRunArgs(), [`--add-host=${entry}`]))
     }
   })
+
+  test('worker and relay containers stay loopback-only', () => {
+    for (const role of ['worker', 'relay'] as const) {
+      const base = withFlags(labRunArgs(), ['--log-driver', 'none'])
+      admits('run', withFlags(base, ['--add-host', 'svc:127.0.0.1']), role)
+      rejects('run', withFlags(base, ['--add-host', 'postgres:172.18.0.9']), role, /forbidden_value/)
+    }
+  })
 })
 
 describe('SANDBOX-RULE argv monitor: rejected run/create flags', () => {
