@@ -197,7 +197,7 @@ export function decodeGraphqlWsResponse(
   res: ProtocolResponseView,
   op: GraphqlWsOperation,
 ): CodecResponseDecode {
-  const handshake = decodeWsResponse({ status: res.status, headers: res.headers })
+  const handshake = decodeWsResponse({ status: res.status, headers: res.headers }, {})
   const frames = directionFrames(res.json, res.bodyText)
   const g = GRAMMARS[op.subprotocol]
   const ids = new Set(op.operationIds)

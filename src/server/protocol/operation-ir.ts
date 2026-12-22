@@ -236,7 +236,7 @@ export function decodeProtocolResponse(
     case 'ws':
       body = decoded.graphqlWs
         ? decodeGraphqlWsResponse(view, decoded.graphqlWs)
-        : decodeWsResponse(view)
+        : decodeWsResponse(view, decoded)
       break
     case 'socketio':
       body = decodeSocketIoResponse(view, decoded)

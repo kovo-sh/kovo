@@ -40,6 +40,7 @@ import {
   wsArrayFrameArgs,
   type WsMemberOutcome,
 } from './ws-array-frame.ts'
+import { socketIoEventFrame } from './socketio-packet.ts'
 import { type WsFrameEnvelope, wsFrameEnvelopeFailure } from './ws-frame-outcome.ts'
 
 const MAX_BATCH = 32
@@ -48,8 +49,6 @@ const METHOD_RE = /^[A-Za-z_][\w.:/-]{0,127}$/
 const JSON_RPC_MEDIA_TYPE = 'application/json-rpc'
 const INVALID_RPC_CODES: ReadonlySet<number> = new Set([-32600, -32601, -32602, -32700])
 const WS_TYPE_KEYS = ['type', 'event', 'action', 'op'] as const
-/** Socket.IO v4 EVENT packet: Engine.IO `4` + Socket.IO `2`, optional `/namespace,` and ack id, then a JSON array. */
-const SOCKET_IO_EVENT_RE = /^42(?:(\/[^,[]{0,64}),)?\d{0,16}(\[[\s\S]*\])$/
 const camelToSnake = (t: string): string => t.replace(/([a-z\d])([A-Z])/g, '$1_$2')
 
 declare const WIRE_OP_ID: unique symbol
@@ -94,12 +93,45 @@ const wireOpId = Object.freeze({
 })
 
 /** The request batch op id carries a refusal member (`+invalid` / `+overflow:<n>`): its response fails closed. */
-function rpcBatchRefused(opId: string | undefined): boolean {
-  if (opId === undefined || !opId.startsWith(RPC_BATCH_PREFIX)) return false
-  return opId
-    .slice(RPC_BATCH_PREFIX.length)
-    .split(',')
-    .some(m => m.startsWith(REFUSAL_SIGIL))
+function rpcBatchRefused(opId: string): boolean {
+  if (!opId.startsWith(RPC_BATCH_PREFIX)) return false
+  return splitEscapedList(opId.slice(RPC_BATCH_PREFIX.length)).some(m =>
+    m.startsWith(REFUSAL_SIGIL),
+  )
+}
+
+/** Members of a `,`-joined op-id list, each unescaped (inverse of {@link escListMember} / `escToken` joins). */
+function splitEscapedList(text: string): string[] {
+  const out: string[] = []
+  let cur = ''
+  for (let i = 0; i < text.length; i += 1) {
+    const c = text[i]!
+    if (c === '\\') cur += text[++i] ?? ''
+    else if (c === ',') {
+      out.push(cur)
+      cur = ''
+    } else cur += c
+  }
+  out.push(cur)
+  return out
+}
+
+const WS_OP_PREFIX = 'msg:'
+const WS_CONVERSATION_PREFIX = `${WS_OP_PREFIX}[`
+
+/**
+ * The JSON-RPC op ids a WebSocket request op id carries ({@link wireOpId}`.inWs`): its own `msg:jsonrpc:...` op, or each
+ * conversation frame's (`msg:[...]`, members unescaped), in order. Every wire token is escaped, so no frame type, event
+ * or namespace spells a bare `msg:jsonrpc:` member.
+ */
+function wsRpcOpIds(opId: string): string[] {
+  const members =
+    opId.startsWith(WS_CONVERSATION_PREFIX) && opId.endsWith(']')
+      ? splitEscapedList(opId.slice(WS_CONVERSATION_PREFIX.length, -1))
+      : [opId]
+  return members
+    .filter(m => m.startsWith(`${WS_OP_PREFIX}${RPC_CALL_PREFIX}`))
+    .map(m => m.slice(WS_OP_PREFIX.length))
 }
 
 /** Stable JSON-RPC id key for batch correlation (`''` = notification, i.e. no `id` member). */
@@ -212,11 +244,37 @@ const UNRECOGNIZED_RPC_MEMBER: WsMemberOutcome = Object.freeze({
   substantive: false,
 })
 
-/** One JSON-RPC response item: a `result` / `error` member reduces through the one frame reducer, else `error`. */
+/**
+ * THE reading of a frame / reply `error` member: it signals a failure unless absent, `null`, or the literal `false`
+ * (`{ error: false, data }` / `{ result, error: false }` are success shapes). Fail closed: any other value (`0`, `""`,
+ * `{}`) signals an error.
+ */
+function errorSignals(err: unknown): boolean {
+  return err !== undefined && err !== null && err !== false
+}
+
+/** A JSON-RPC reply answers its call: a `result` member (even `null`) or an `error` member that signals a failure. */
+function rpcAnswered(item: Record<string, unknown>): boolean {
+  return 'result' in item || errorSignals(item.error)
+}
+
+/**
+ * One JSON-RPC response item: an answered item reduces through the one frame reducer, else `error` (a non-record, or a
+ * record carrying neither a `result` nor a signalling `error`, e.g. `{ id, error: false }`).
+ */
 function rpcResponseMember(item: unknown): WsMemberOutcome {
-  const answered =
-    isRecord(item) && ('result' in item || (item.error !== undefined && item.error !== null))
-  return answered ? decodeWsFrameOutcome(item) : UNRECOGNIZED_RPC_MEMBER
+  return isRecord(item) && rpcAnswered(item) ? decodeWsFrameOutcome(item) : UNRECOGNIZED_RPC_MEMBER
+}
+
+/**
+ * THE fold of one JSON-RPC reply (HTTP body or WS frame): every item through {@link rpcResponseMember}; a refused request
+ * batch or a reply over the batch bound adds an `error` member, so no sibling's data is credited.
+ */
+function foldRpcReply(items: readonly unknown[], refused: boolean): WsMemberOutcome {
+  return foldWsMemberOutcomes([
+    ...items.map(rpcResponseMember),
+    ...(refused || items.length > MAX_BATCH ? [UNRECOGNIZED_RPC_MEMBER] : []),
+  ])
 }
 
 /** 3xx to a login / IdP page -> `denied` (`auth_redirect`); `null` for every other status. */
@@ -258,11 +316,7 @@ export function decodeJsonRpcResponse(
     }
   }
   const items = Array.isArray(res.json) ? res.json : [res.json]
-  const refused = items.length > MAX_BATCH || rpcBatchRefused(req.opId)
-  const fold = foldWsMemberOutcomes([
-    ...items.map(rpcResponseMember),
-    ...(refused ? [UNRECOGNIZED_RPC_MEMBER] : []),
-  ])
+  const fold = foldRpcReply(items, req.opId !== undefined && rpcBatchRefused(req.opId))
   return { ...toCodecDecode(fold, 'rpc_error'), dataPayload: res.json }
 }
 
@@ -286,22 +340,22 @@ function frameType(frame: unknown): string | null {
 }
 
 /**
- * Socket.IO `42[/ns,][ack]["evt", ...args]` -> `{ event, args }` (`/ns:evt`); `null` for any other text. The namespace
- * and the event escape `\` and `:` (QA lossy-identity-keys; {@link wireOpId}), so the one bare `:` ends the namespace:
- * `42/a:b,["c"]` (`/a\:b:c`) never aliases `42/a,["b:c"]` (`/a:b\:c`). An event always starts with a letter or `_`
- * (`METHOD_RE`), never a namespace's `/`.
+ * Socket.IO `42[/ns,][ack]["evt", ...args]` -> `{ opId, args }` (`/ns:evt`); `null` for any other text. The frame is read
+ * by THE Socket.IO packet grammar (`socketio-packet.ts`, shared with the Socket.IO codec): the namespace runs to the
+ * first `,` (any length the grammar admits, a `[` included, its `?query` dropped), the root namespace `/` is no namespace,
+ * and the ack id is no identity. The namespace and the event escape `\` and `:` (QA lossy-identity-keys; {@link wireOpId}),
+ * so the one bare `:` ends the namespace: `42/a:b,["c"]` (`/a\:b:c`) never aliases `42/a,["b:c"]` (`/a:b\:c`). An event
+ * always starts with a letter or `_` (`METHOD_RE`), never a namespace's `/`.
  */
-function socketIoEvent(text: string | undefined): { opId: WireOpId; args: unknown[] } | null {
-  const m = typeof text === 'string' ? SOCKET_IO_EVENT_RE.exec(text.trim()) : null
-  if (!m) return null
-  let arr: unknown
-  try {
-    arr = JSON.parse(m[2]!)
-  } catch {
-    return null
+function socketIoEvent(
+  text: string | undefined,
+): { opId: WireOpId; args: readonly unknown[] } | null {
+  const p = typeof text === 'string' ? socketIoEventFrame(text.trim()) : null
+  if (p === null || !METHOD_RE.test(p.event)) return null
+  return {
+    opId: wireOpId.socketIo(p.namespace === '/' ? null : p.namespace, p.event),
+    args: p.args,
   }
-  if (!Array.isArray(arr) || typeof arr[0] !== 'string' || !METHOD_RE.test(arr[0])) return null
-  return { opId: wireOpId.socketIo(m[1] && m[1] !== '/' ? m[1] : null, arr[0]), args: arr.slice(1) }
 }
 
 /** GraphQL-over-WS `subscribe` / `start` frame -> `msg:<type>|gql:<op>` (`|` is no type char) with variables as args; `null` when not GraphQL. */
@@ -495,8 +549,16 @@ function decodeWsFrame(req: ProtocolRequestView): CodecRequestMatch {
   return { opId, isReadOperation: false, args, argSlots, method: 'WS' }
 }
 
-/** Classify a WebSocket reply (single frame, multi-frame envelope, or a rejected handshake), fail-closed. */
-export function decodeWsResponse(wire: ProtocolResponseView): CodecResponseDecode {
+/**
+ * Classify a WebSocket reply (single frame, multi-frame envelope, or a rejected handshake), fail-closed, against its
+ * request facts (`{}` for a frameless handshake). A request carrying a JSON-RPC batch reads every array reply frame as
+ * that batch's reply ({@link foldRpcReply}, exactly as over HTTP), and a refused batch (`+invalid` / `+overflow`, in a
+ * conversation too) fails the whole reply closed, so a WS batch never reads `ok` where the same batch over HTTP is `error`.
+ */
+export function decodeWsResponse(
+  wire: ProtocolResponseView,
+  req: JsonRpcRequestFacts,
+): CodecResponseDecode {
   const joined = joinedTextFrames(wire.json)
   const res = joined === null ? wire : { ...wire, bodyText: joined, json: parseJsonLoose(joined) }
   const redirect = authRedirectDecode(res)
@@ -509,15 +571,20 @@ export function decodeWsResponse(wire: ProtocolResponseView): CodecResponseDecod
       hasSubstantiveData: false,
     }
   }
+  const rpcOps = req.opId === undefined ? [] : wsRpcOpIds(req.opId)
+  const refusal = rpcOps.some(rpcBatchRefused) ? [UNRECOGNIZED_RPC_MEMBER] : []
+  const rpcBatch = rpcOps.some(op => op.startsWith(RPC_BATCH_PREFIX))
+  const frameOutcome = (frame: unknown): WsMemberOutcome =>
+    rpcBatch && Array.isArray(frame) ? foldRpcReply(frame, false) : decodeWsFrameOutcome(frame)
   // A multi-frame reply folds every frame's reduction: a refused subscription `error` frame after an `ack` is never `ok`.
   const frames = wsFramesOf(res.json, res.bodyText)
   if (frames !== null) {
-    const fold = foldWsMemberOutcomes(frames.map(decodeWsFrameOutcome))
+    const fold = foldWsMemberOutcomes([...frames.map(frameOutcome), ...refusal])
     return { ...toCodecDecode(fold, 'ws_error'), dataPayload: res.json ?? { frames } }
   }
   if (res.status === 101 && res.json === undefined && !res.bodyText)
-    return { outcome: 'ok', hasSubstantiveData: false }
-  const one = toCodecDecode(decodeWsFrameOutcome(res.json), 'ws_error')
+    return { outcome: refusal.length > 0 ? 'error' : 'ok', hasSubstantiveData: false }
+  const one = toCodecDecode(foldWsMemberOutcomes([frameOutcome(res.json), ...refusal]), 'ws_error')
   return one.outcome === 'ok' ? { ...one, dataPayload: res.json } : one
 }
 
@@ -555,9 +622,34 @@ const OPAQUE_FRAME: WsFrameOutcome = Object.freeze({
   opId: null,
 })
 const OK_ENVELOPE: WsFrameEnvelope = Object.freeze({ outcome: 'ok' })
+const UNANSWERED_ENVELOPE: WsFrameEnvelope = Object.freeze({ outcome: 'error' })
 const WS_TYPE_KEY_SET: ReadonlySet<string> = new Set(WS_TYPE_KEYS)
 const withoutTypeKeys = (frame: Record<string, unknown>): Record<string, unknown> =>
   Object.fromEntries(Object.entries(frame).filter(([k]) => !WS_TYPE_KEY_SET.has(k)))
+
+/**
+ * A record member that is the frame's own outcome flag, never its data: a boolean `ok` / `success` or a non-signalling
+ * `error` ({@link errorSignals}). The envelope grammar reads these same members as the frame's verdict, so an ack
+ * `{ type: "subscribed", ok: true }` or `{ type: "reply", error: false }` is chatter, never a data-bearing reply.
+ */
+const isOutcomeFlag = (k: string, v: unknown): boolean =>
+  k === 'error' ? !errorSignals(v) : (k === 'ok' || k === 'success') && typeof v === 'boolean'
+
+/** A carrier-less record's data: the frame without its type keys and its outcome flags. */
+const recordRemainder = (frame: Record<string, unknown>): Record<string, unknown> =>
+  Object.fromEntries(
+    Object.entries(frame).filter(([k, v]) => !WS_TYPE_KEY_SET.has(k) && !isOutcomeFlag(k, v)),
+  )
+
+/**
+ * JSON-RPC 2.0 framing of a record frame: a `reply` (no `method`) weighs only its `result` and answers nothing without
+ * a `result` or a signalling `error` ({@link rpcAnswered}); a `push` (a server-sent request / notification carrying a
+ * `method`) is control traffic in the reply direction, never the reply's data; `none` for a frame without the framing.
+ */
+function rpcFraming(frame: Record<string, unknown>): 'reply' | 'push' | 'none' {
+  if (frame.jsonrpc !== '2.0') return 'none'
+  return 'method' in frame ? 'push' : 'reply'
+}
 
 /**
  * THE per-frame reducer: every entry point (single reply, multi-frame frame, tuple member, JSON-RPC batch item, request
@@ -577,11 +669,15 @@ function decodeWsFrameOutcome(frame: unknown): WsFrameOutcome {
   const members = [payload, data, frame.result]
   const present = members.find(v => v !== undefined && v !== null)
   const carriesMember = 'payload' in frame || 'data' in frame || 'result' in frame
-  const dataMember = present ?? (carriesMember ? null : withoutTypeKeys(frame))
-  const envelope = recordFrameEnvelope(frame, type ?? '', frame.error ?? payload ?? frame, [
+  const rpc = rpcFraming(frame)
+  const dataMember =
+    rpc !== 'none' ? frame.result : (present ?? (carriesMember ? null : recordRemainder(frame)))
+  const read = recordFrameEnvelope(frame, type ?? '', frame.error ?? payload ?? frame, [
     payload,
     data,
   ])
+  const envelope =
+    read.outcome === 'ok' && rpc === 'reply' && !rpcAnswered(frame) ? UNANSWERED_ENVELOPE : read
   return {
     kind: 'record',
     envelope,
@@ -613,7 +709,7 @@ function recordFrameEnvelope(
   if (env) return env
   // A frame type spelling an auth-denial table key (`SESSION_EXPIRED`, `error:unauthorized`) or a generic failure token
   // is an error frame; the denial kind is read off the code table, never an English rewrite of the type.
-  if (typeTokenFailure(type) !== null || (err !== undefined && err !== null && err !== false)) {
+  if (typeTokenFailure(type) !== null || errorSignals(err)) {
     const errHit = Array.isArray(errSrc) ? worstErrorHit(errSrc) : classifyErrorObject(errSrc)
     const typeOutcome = codeOutcomeOfSegments(type)
     const hit =

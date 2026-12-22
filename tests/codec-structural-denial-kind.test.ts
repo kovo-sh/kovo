@@ -194,7 +194,7 @@ describe('one denial-code table behind REST prose, WS frame types and envelope s
   const rest = (json: unknown) =>
     decodeRestResponse({ status: 200, headers: {}, json, bodyText: JSON.stringify(json) }, READ)
   const ws = (json: unknown) =>
-    decodeWsResponse({ status: 101, headers: {}, json, bodyText: JSON.stringify(json) })
+    decodeWsResponse({ status: 101, headers: {}, json, bodyText: JSON.stringify(json) }, {})
 
   test('a 2xx whole-message table code reads its kind (401 vs. 403), never a flat forbidden', () => {
     for (const message of ['Session expired', 'Login required', 'Unauthenticated']) {
@@ -436,7 +436,7 @@ describe('one auth-redirect target + one denial-code table (BL-UNIFY-FLIGHT-REST
         `rest 3xx ${target}`,
       )
       for (const [name, d] of [
-        ['jsonrpc-ws', decodeWsResponse(res)],
+        ['jsonrpc-ws', decodeWsResponse(res, {})],
         ['socketio', decodeSocketIoResponse(res, READ)],
       ] as const)
         assert.equal(d.denialReason === 'auth_redirect', want, `${name} ${target}`)
