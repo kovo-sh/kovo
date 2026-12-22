@@ -463,6 +463,7 @@ const VISIT_FIELD_COPIERS: {
   c8Attestation: v => (v === null ? null : plainAttestation(v)),
   documentLoad: v => (v ? plainDocumentLoad(v) : undefined),
   subresources: v => (v ? plainSubresources(v) : undefined),
+  hydration: v => (v ? Object.freeze({ ...v }) : undefined),
   har: v =>
     v ? Object.freeze({ path: v.path, frames: v.frames, wireIndex: v.wireIndex }) : undefined,
 }
@@ -486,6 +487,7 @@ export type ArmedVisitFacts = Pick<
   | 'callbackCount'
   | 'callbacks'
   | 'documentLoad'
+  | 'hydration'
   | 'rejectedAttempts'
   | 'shortAlias'
   | 'priorNonceCalls'
@@ -500,7 +502,7 @@ export type ArmedVisitFacts = Pick<
 export function armedVisitFactsOf(
   result: Pick<
     RuntimeBrowserVisitResult,
-    'c8Attested' | 'c8Attestation' | 'domHtml' | 'documentLoad'
+    'c8Attested' | 'c8Attestation' | 'domHtml' | 'documentLoad' | 'hydration'
   >,
   nonce: string,
   emitCounter: (name: string) => void,
@@ -530,6 +532,7 @@ export function armedVisitFactsOf(
     // Every verified tuple (not just the first): the kernel judges each executing context's runtime origin.
     callbacks: Object.freeze((a?.callbacks ?? []).map(c => Object.freeze({ ...c }))),
     documentLoad: result.documentLoad ? plainDocumentLoad(result.documentLoad) : null,
+    hydration: result.hydration ? Object.freeze({ ...result.hydration }) : null,
     rejectedAttempts: a?.rejectedAttempts ?? 0,
     shortAlias: a?.shortAlias ?? { status: 'unattached' },
     priorNonceCalls: a?.priorNonceCalls ?? { settled: 0, unsettled: 0, latestSettledAtMs: null },

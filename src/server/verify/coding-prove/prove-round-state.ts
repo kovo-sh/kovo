@@ -12,6 +12,7 @@ import type {
   RuntimeBrowserAttestedCallback,
   RuntimeBrowserPriorNonceCalls,
   RuntimeBrowserDocumentLoad,
+  RuntimeBrowserHydration,
   RuntimeBrowserShortAlias,
   RuntimeRoundCaller,
 } from '../../core/ports/kovo-scan-runtime.ts'
@@ -178,6 +179,11 @@ export interface BrowserAttestationRecord {
   readonly callbacks?: readonly RuntimeBrowserAttestedCallback[]
   /** The visit's WireTap top-level document load; `null` = the port recorded none, absent = never recorded. */
   readonly documentLoad?: RuntimeBrowserDocumentLoad | null
+  /**
+   * The visit's host-observed hydration outcome; `null` = the port reported none (no isolated visit), absent = never
+   * recorded. A silent binding on a `budget_exhausted` visit was never observed settled: the settlement fails closed.
+   */
+  readonly hydration?: RuntimeBrowserHydration | null
   /** Host-counted rejected binding calls (wrong / missing nonce, foreign or opaque frame), relayed verbatim. */
   readonly rejectedAttempts: number
   /** Host outcome of the visit's C-8 short alias (a `collided` alias voided its nonce-matching calls), relayed. */

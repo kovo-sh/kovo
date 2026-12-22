@@ -127,6 +127,14 @@ const REDIRECTED_VISIT_HINT =
   'executing at attestation time is unattributable. Arm a kovo.browser.visit of the final rendering page itself. ' +
   BROWSER_EXEC_HINT
 
+const HYDRATION_UNSETTLED_HINT =
+  'The visit budget closed before the page settled (requests still in flight), so a silent binding was never ' +
+  'observed: re-run the visit earlier in the round or with a larger timeoutMs. '
+
+/** A silent armed visit whose hydration budget closed first was never observed settled: its silence proves nothing. */
+const silentUnsettled = (rec: BrowserAttestationRecord) =>
+  rec.callbackCount === 0 && rec.hydration?.kind === 'budget_exhausted'
+
 /**
  * Host guidance appended to the kernel's relayed `binding_not_invoked` reason: nothing on the probe page called the
  * binding, so either the variant input never contained the executing call or the target neutralised it.
@@ -454,6 +462,13 @@ function judgeBrowserExecNavigations(
   // Counted callbacks without the verified callback's frame provenance cannot be placed in a frame: fail closed.
   if (probe.callbackCount > 0 && probe.callback === null) {
     return reject('browser_exec_callback_provenance_missing')
+  }
+  // Never refute (probe) or confirm (clean twin) on a silence the host never observed settle: fail closed.
+  if (silentUnsettled(probe)) {
+    return reject('browser_exec_probe_hydration_unsettled', fallbackPath, HYDRATION_UNSETTLED_HINT)
+  }
+  if (twin !== null && silentUnsettled(twin)) {
+    return reject('browser_exec_twin_hydration_unsettled', fallbackPath, HYDRATION_UNSETTLED_HINT)
   }
   const probePage = executingPageOf(probe)
   const twinPage = twin === null ? null : executingPageOf(twin)

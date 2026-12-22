@@ -185,6 +185,26 @@ export interface RuntimeBrowserDocumentLoad {
   readonly hops: readonly RuntimeBrowserDocumentHop[]
 }
 
+/**
+ * Host-observed hydration outcome of one isolated visit (relayed verbatim from the visit's structural quiescence):
+ * `quiesced` = a full DOM idle cycle with zero in-flight requests; `budget_exhausted` = the visit budget closed first
+ * (`inflightRequests` still pending), so the page was never observed settled; `unreadable` = the cycle read failed.
+ */
+export type RuntimeBrowserHydration =
+  | {
+      readonly kind: 'quiesced'
+      readonly cycles: number
+      readonly network: 'observed' | 'unobserved'
+      readonly elapsedMs: number
+    }
+  | {
+      readonly kind: 'budget_exhausted'
+      readonly cycles: number
+      readonly inflightRequests: number
+      readonly elapsedMs: number
+    }
+  | { readonly kind: 'unreadable'; readonly reason: string; readonly elapsedMs: number }
+
 /** Rendered (post-JS) page state from a real broker-proxied browser visit; zero credential material. */
 export interface RuntimeBrowserVisitResult {
   readonly status: number | null
@@ -211,6 +231,8 @@ export interface RuntimeBrowserVisitResult {
   readonly documentLoad?: RuntimeBrowserDocumentLoad
   /** Passive subresource gate facts; absent when the port drove no isolated scoped-browser visit. */
   readonly subresources?: RuntimeBrowserSubresources
+  /** Hydration quiescence outcome; absent when the port drove no isolated scoped-browser visit. */
+  readonly hydration?: RuntimeBrowserHydration
   /**
    * Lossless redacted wire frames of the visit (one JSONL record per frame), when a scratch dir was bound, plus the
    * run-shared append-only wire index (`/kovo-shared/wire-index.jsonl`) every frame's request template joined.
