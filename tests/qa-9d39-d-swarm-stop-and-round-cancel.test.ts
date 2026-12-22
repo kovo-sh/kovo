@@ -6,7 +6,10 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { BrokerCircuitOpen } from '../src/server/boundary/transport/broker-types.ts'
-import type { KovoScanRuntime, RuntimeProveInput } from '../src/server/core/ports/kovo-scan-runtime.ts'
+import type {
+  KovoScanRuntime,
+  RuntimeProveInput,
+} from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { SeamBrokerRefusal } from '../src/server/engine/coding-swarm/broker-refusal.ts'
 import {
   createSeamSend,
