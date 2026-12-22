@@ -257,7 +257,11 @@ describe('denied_read_pair_gap: shared numeric mount prefixes are never the smal
   it('a mount prefix shared by unrelated routes is excluded (it is never the owner GET id)', () => {
     const list = ex({ seq: 1, path: '/1/projects', responseBody: `<li>${CANARY}</li>` })
     const out = facts([me, list, writeProbe('/1/projects/7/rename')], list)
-    assert.notEqual(out?.kind === 'denied_read_pair_gap' ? out.smallIntId : null, '1', JSON.stringify(out))
+    assert.notEqual(
+      out?.kind === 'denied_read_pair_gap' ? out.smallIntId : null,
+      '1',
+      JSON.stringify(out),
+    )
   })
 
   it('the genuine leaf id is still selected, even when it equals the mount value', () => {

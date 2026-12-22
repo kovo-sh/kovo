@@ -168,7 +168,9 @@ async function settleTenancyCanary(
   // An unbound PRG create whose only echo is the flash-prone first read: the host's one bare owner re-read decides it.
   const boundSeed =
     bindOwnerCanary(state.canaries, state.exchanges) ??
-    ((await drainPrgFlash(core, state)) ? bindOwnerCanary(state.canaries, state.exchanges) : undefined)
+    ((await drainPrgFlash(core, state))
+      ? bindOwnerCanary(state.canaries, state.exchanges)
+      : undefined)
   // Read: a formatted seed the probe itself addresses is the requested object id, a baseline id (`readSeedOf`).
   const { seedMint, formattedLane } = readSeedLane(mode, state.exchanges, boundSeed)
   // Read: explicit adopted bindings win; with none, the host's unambiguous firstSight binding fills the same slot.

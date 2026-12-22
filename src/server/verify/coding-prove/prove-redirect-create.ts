@@ -232,7 +232,10 @@ export function redirectCreatedSetupOf<E extends RecordedProveExchange>(
 }
 
 /** The tenant-owner PRG (302 / 303) non-read setups carrying `mint` whose `Location` custody holds, in `seq` order. */
-function prgSetupsOf<E extends RecordedProveExchange>(exchanges: readonly E[], mint: SeedMint): E[] {
+function prgSetupsOf<E extends RecordedProveExchange>(
+  exchanges: readonly E[],
+  mint: SeedMint,
+): E[] {
   return exchanges.filter(
     e =>
       exchangeIsPostRedirectGet(e) &&

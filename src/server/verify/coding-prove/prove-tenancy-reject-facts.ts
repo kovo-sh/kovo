@@ -195,10 +195,12 @@ function isStrictDenialRedirect(d: RecordedProveExchange, id: string): boolean {
 }
 
 /** A path segment the route-shape normalizer folds to `:id` (UUID / pure-numeric / long-hex token). */
-const isIdShaped = (seg: string): boolean => normalizePathTemplate(`/${encodeURIComponent(seg)}`) === '/:id'
+const isIdShaped = (seg: string): boolean =>
+  normalizePathTemplate(`/${encodeURIComponent(seg)}`) === '/:id'
 
 /** The prefix key of a path's non-empty segments through slot `i` (that slot included). */
-const prefixKeyOf = (segs: readonly string[], i: number): string => JSON.stringify(segs.slice(0, i + 1))
+const prefixKeyOf = (segs: readonly string[], i: number): string =>
+  JSON.stringify(segs.slice(0, i + 1))
 
 /**
  * Prefix keys ({@link prefixKeyOf}) of the small-int path segments the round's recorded request paths share as a static
@@ -225,7 +227,9 @@ function sharedNumericPrefixesOf(exchanges: readonly RecordedProveExchange[]): R
       children.set(key, { ...kids, next: kids.next.add(next) })
     })
   }
-  const shared = [...children].filter(([, c]) => c.next.size >= 2 && slotValues.get(c.parent)?.size === 1)
+  const shared = [...children].filter(
+    ([, c]) => c.next.size >= 2 && slotValues.get(c.parent)?.size === 1,
+  )
   return new Set(shared.map(([key]) => key))
 }
 
