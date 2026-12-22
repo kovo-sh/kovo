@@ -42,13 +42,17 @@ test('form body: content-type parameters and case are ignored; unknown handles s
   const other = '__KOVO_MINT_fedcba9876543210__'
   const mints = new Map([[h, { plaintext: 'a\tb' }]])
   assert.equal(
-    substituteBodyHandles(`a=${h}&b=${other}`, { 'content-type': `${FORM.toUpperCase()}; charset=UTF-8` }, mints),
+    substituteBodyHandles(
+      `a=${h}&b=${other}`,
+      { 'content-type': `${FORM.toUpperCase()}; charset=UTF-8` },
+      mints,
+    ),
     `a=a%09b&b=${other}`,
   )
 })
 
 test('resolveProveWire threads the hop content-type into body substitution', () => {
-  const mints = new Map([[h, { plaintext: 'p q' }]])
+  const mints = new Map([[h, { handle: h, kind: 'chainValue' as const, plaintext: 'p q' }]])
   const resolved = resolveProveWire('http://127.0.0.1', mints, {
     url: '/submit',
     headers: { 'content-type': FORM },
@@ -64,5 +68,8 @@ test('JSON bodies stay JSON-escaped; non-form text bodies stay raw', () => {
   const json = { 'content-type': 'application/json' }
   assert.equal(substituteBodyHandles(`{"v":"${h}"}`, json, mints), '{"v":"a\\tb \\"c\\""}')
   assert.equal(substituteBodyHandles(`{"v":"${h}"}`, {}, mints), '{"v":"a\\tb \\"c\\""}')
-  assert.equal(substituteBodyHandles(`x ${h}`, { 'content-type': 'text/plain' }, mints), 'x a\tb "c"')
+  assert.equal(
+    substituteBodyHandles(`x ${h}`, { 'content-type': 'text/plain' }, mints),
+    'x a\tb "c"',
+  )
 })
