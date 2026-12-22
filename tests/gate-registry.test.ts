@@ -235,6 +235,18 @@ describe('CI <-> worker-gate.sh static-check parity (single-source registry)', (
     }
   })
 
+  test('CI runs the registry in the gate shared-parse lane split, never one unsharded process', () => {
+    // One process for the whole registry retains every check's ASTs in one ~4 GB default V8 heap (exit 134 OOM).
+    const gateDefault = readFileSync(join(REPO_ROOT, 'scripts/lib/gate-static.sh'), 'utf8').match(
+      /KOVO_GATE_STATIC_LANES:-(\d+)/,
+    )?.[1]
+    assert.ok(gateDefault, 'scripts/lib/gate-static.sh must default KOVO_GATE_STATIC_LANES')
+    assert.equal(staticJob.match(/^\s+KOVO_GATE_STATIC_LANES: (\d+)$/m)?.[1], gateDefault, 'CI lane count = gate default')
+    assert.match(staticJob, /for k in \$\(seq 1 "\$KOVO_GATE_STATIC_LANES"\); do/)
+    assert.match(staticJob, /run-static-checks\.ts --from-gate --shard "\$k\/\$KOVO_GATE_STATIC_LANES"/)
+    assert.doesNotMatch(staticJob, /run-static-checks\.ts --from-gate(?! --shard)/, 'no unsharded registry run')
+  })
+
   test('verify.yml never re-lists a registry check inline (no drift path)', () => {
     const inline = nodeScriptCommands(verifyYml).map(cmd => cmd.split(/\s+/)[1]!)
     const duplicated = inline.filter(script => registryScripts.has(script))

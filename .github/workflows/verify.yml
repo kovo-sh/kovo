@@ -70,15 +70,25 @@ jobs:
         run: node scripts/run-static-checks.ts --resolve-ci-base "$EVENT_BASE" >> "$GITHUB_ENV"
       # `--require` is a fail-closed floor: the run aborts (exit 2) if the registry ever stops declaring one
       # of these mandatory ratchets / explicit-base trailer guards, so a registry edit cannot silently drop them.
+      # Same shared-parse lane split as the gate (scripts/lib/gate-static.sh, KOVO_GATE_STATIC_LANES default 4): each
+      # `--shard k/N` lane is its own process with its own parse cache, so retained ASTs never accumulate across the
+      # whole registry in one ~4 GB default V8 heap (one unsharded process OOM-crashed with exit 134).
       - name: Static ratchets + git-trailer guards (worker-gate.sh registry, single-source)
-        run: >-
-          node scripts/run-static-checks.ts --from-gate
-          --require 'node scripts/check-v8-contamination.ts'
-          --require 'node scripts/check-fixture-contamination.ts'
-          --require 'node scripts/check-kernel-purity.ts --strict-verdict-core'
-          --require 'node scripts/check-contract-change.ts --base'
-          --require 'node scripts/check-verdict-flip.ts --base'
-          --require 'node scripts/check-no-oss-vuln-leaks.mts --base'
+        env:
+          KOVO_GATE_STATIC_LANES: 4
+        run: |
+          failed=0
+          for k in $(seq 1 "$KOVO_GATE_STATIC_LANES"); do
+            node scripts/run-static-checks.ts --from-gate --shard "$k/$KOVO_GATE_STATIC_LANES" \
+              --require 'node scripts/check-v8-contamination.ts' \
+              --require 'node scripts/check-fixture-contamination.ts' \
+              --require 'node scripts/check-kernel-purity.ts --strict-verdict-core' \
+              --require 'node scripts/check-contract-change.ts --base' \
+              --require 'node scripts/check-verdict-flip.ts --base' \
+              --require 'node scripts/check-no-oss-vuln-leaks.mts --base' \
+              || { rc=$?; [ "$failed" -ne 0 ] || failed=$rc; }
+          done
+          exit "$failed"
       # Not in the static registry: the gate runs check-unwired as its own phase and the strict-scope job
       # (`strict_scope_job` in scripts/lib/gate-strict-scope.sh, every command mirrored here) beside tsc; the
       # kernel review lane runs in merge-stream.sh / merge-batch.mjs (a direct PR must not bypass it).
