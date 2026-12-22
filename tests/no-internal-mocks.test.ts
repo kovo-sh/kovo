@@ -66,6 +66,134 @@ describe('scanInternalMockHits: banned internal mocks', () => {
   })
 })
 
+describe('scanInternalMockHits: TM-1b fake doubles and internal-class casts', () => {
+  const BROKER = "import { RequestBroker } from '../src/server/engine/request-broker.ts'\n"
+  const STORE = "import type { Store } from '../src/server/storage/store.ts'\n"
+
+  test('every named internal fake double is flagged once at its declaration', () => {
+    const names = [
+      'fakeHost',
+      'fakeBroker',
+      'brokerDouble',
+      'recordingBroker',
+      'throwingBroker',
+      'stubBroker',
+      'rawCaptureBroker',
+      'makeFakeBroker',
+      'makeMockLabRunner',
+      'fakeUniverse',
+    ]
+    for (const name of names) {
+      const fn = `${BROKER}function ${name}(): RequestBroker {\n  return { executeHttp: async () => null } as never\n}\n${name}()\n`
+      assert.deepEqual(
+        scanInternalMockHits(fn, REL).filter(h => h.kind === 'fake-double').map(h => [h.target, h.line]),
+        [[name, 2]],
+        `function ${name}`,
+      )
+      const arrow = `${STORE}const ${name} = (rows: unknown[]) => ({ rows, all: () => rows }) satisfies Partial<Store>\n`
+      assert.deepEqual(kinds(arrow), ['fake-double'], `const ${name}`)
+    }
+  })
+
+  test('a fake double declared as a variable, property or parameter impersonating an internal port', () => {
+    const src =
+      BROKER +
+      'const fakeBroker = { setReauth: () => {} } as unknown as RequestBroker\n' +
+      'class H {\n  stubBroker: Pick<RequestBroker, "executeHttp"> = { executeHttp: async () => null as never }\n}\n' +
+      'function run(throwingBroker: RequestBroker = fakeBroker) { void throwingBroker }\n' +
+      'run({ recordingBroker: fakeBroker } as never)\n'
+    assert.deepEqual(
+      scanInternalMockHits(src, REL).map(h => [h.kind, h.target.split(' ')[0]]),
+      [
+        ['fake-double', 'fakeBroker'],
+        ['internal-cast', '{'],
+        ['fake-double', 'stubBroker'],
+        ['fake-double', 'throwingBroker'],
+      ],
+    )
+  })
+
+  test('as unknown as RequestBroker / Store / a *Seam* type, and a forged port handed over as never', () => {
+    const src =
+      BROKER +
+      STORE +
+      "import type { V9Option7ExecutionSeam, ProveSeamPort } from '../src/server/runtime/seam.ts'\n" +
+      "import { composeExecutionServices } from '../src/server/runtime/compose.ts'\n" +
+      'const b = {} as unknown as RequestBroker\n' +
+      'const s = { all: () => [] } as unknown as Store\n' +
+      'const v = {} as unknown as V9Option7ExecutionSeam\n' +
+      'const p = {} as unknown as ProveSeamPort\n' +
+      'const storage = { event: () => {} }\n' +
+      'composeExecutionServices({ storage: storage as never, broker: { executeHttp: async () => null } as never })\n' +
+      'new RequestBroker({ resolve: (async () => []) as never } as never)\n'
+    assert.deepEqual(kinds(src), [
+      'internal-cast',
+      'internal-cast',
+      'internal-cast',
+      'internal-cast',
+      'internal-cast',
+      'internal-cast',
+      'internal-cast',
+    ])
+  })
+
+  test('data-shaped casts, external types and casts outside an internal call are not internal forges', () => {
+    const src =
+      "import type { Server } from 'node:http'\n" +
+      "import type { Store } from './helpers/fake-store.ts'\n" +
+      "import type { BrokerExchangeResult } from '../src/server/engine/request-broker.ts'\n" +
+      "import { evaluateOracle } from '../src/server/kernel/oracle.ts'\n" +
+      'const a = {} as unknown as Server\n' +
+      'const h = {} as unknown as Store\n' +
+      'const r = { status: 200 } as unknown as BrokerExchangeResult\n' +
+      "evaluateOracle({ mode: 'x' } as never, 'not_a_family' as never)\n" +
+      'const local = (x: unknown) => x\n' +
+      'local({ event: () => {} } as never)\n'
+    assert.deepEqual(kinds(src), [])
+  })
+})
+
+describe('scanInternalMockHits: TM-1b allowed outer edges stay clean', () => {
+  test('a real RequestBroker over a scripted resolve / transport is the network edge, not a double', () => {
+    const src =
+      "import { RequestBroker } from '../src/server/engine/request-broker.ts'\n" +
+      'function recordingBroker(calls: string[]): RequestBroker {\n' +
+      '  return new RequestBroker({\n' +
+      "    resolve: async () => ['127.0.0.1'],\n" +
+      "    transport: async (url: URL) => (calls.push(url.href), { status: 200, headers: {}, body: '' }),\n" +
+      '  })\n' +
+      '}\n' +
+      'const fakeBroker = new RequestBroker({ resolve: async () => [] })\n' +
+      'void recordingBroker, fakeBroker\n'
+    assert.deepEqual(kinds(src), [])
+  })
+
+  test('browser page, Docker exec and installer exec-host fakes touch no internal seam', () => {
+    const src =
+      "import { FakeCdpBrowserPage } from './helpers/fake-cdp-browser-page.ts'\n" +
+      "import { execFile } from 'node:child_process'\n" +
+      'const page = new FakeCdpBrowserPage()\n' +
+      'const dockerExec = async (argv: string[]) => ({ stdout: argv.join(" "), stderr: "", code: 0 })\n' +
+      'function fakeHost(windowsBusy: boolean) {\n' +
+      '  return { exec: dockerExec, fs: { readFile: async () => "" }, windowsBusy, execFile }\n' +
+      '}\n' +
+      'void page, fakeHost\n'
+    assert.deepEqual(kinds(src), [])
+  })
+
+  test('clock, console silencing and fault injection stay clean beside the widened shapes', () => {
+    const src =
+      "import { test } from 'node:test'\n" +
+      "test('edges', t => {\n" +
+      "  t.mock.method(Date, 'now', () => 0)\n" +
+      "  t.mock.method(console, 'error', () => undefined)\n" +
+      "  const failingFs = { writeFile: async () => { throw Object.assign(new Error('EIO'), { code: 'EIO' }) } }\n" +
+      '  void (failingFs as never)\n' +
+      '})\n'
+    assert.deepEqual(kinds(src), [])
+  })
+})
+
 describe('scanInternalMockHits: allowed outer-edge fakes', () => {
   test('external LLM provider HTTP / stream fake', () => {
     const src =
@@ -167,6 +295,15 @@ describe('internalMockViolations: shrink-only baseline', () => {
     ])
     assert.deepEqual(internalMockViolations(live, { 'sub/a': 2 }), [])
     assert.match(internalMockViolations(live, { 'sub/a': 1 }).join('\n'), /\(baseline 1\)/)
+  })
+
+  test('a stale TM-1b pin (fake double / cast fixed, or the file deleted) is rejected', () => {
+    const cast = (line: number): InternalMockHit => ({ kind: 'internal-cast', line, target: 'x as never' })
+    const pins = { 'fakes/a': 2, 'fakes/gone': 1 }
+    const out = internalMockViolations(new Map([['tests/fakes/a.test.ts', [cast(4)]]]), pins)
+    assert.deepEqual(out.length, 2)
+    assert.match(out[0]!, /^tests\/fakes\/a\.test\.ts: internal mocks shrank to 1 \(baseline 2\)/)
+    assert.match(out[1]!, /^tests\/fakes\/gone: internal mocks shrank to 0 \(baseline 1\): lower or drop/)
   })
 
   test('the inline baseline pins only positive counts on bare test stems', () => {
