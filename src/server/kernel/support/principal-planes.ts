@@ -7,6 +7,9 @@
  *    and bodies the args do not hold, every part header value, preamble and epilogue);
  *  - response: the raw sealed wire text, never a last-wins folded record (a repeated JSON key has two readings).
  *
+ * It is also the ONE sealed request reader (`sealedRequestOf`) and the ONE literal-token request reader
+ * (`requestContainsLiteral`, `requestCarriesLiteral`); `tenancy-visibility-helpers.ts` only re-exports them.
+ *
  * Fail closed: a request body the seal cannot read whole is `unsealed` (it may carry anything), and a response body kept
  * only pre-parsed, cut or unobservable is `unreadable`.
  *
@@ -104,17 +107,36 @@ function requestPlanes(f: FactExchange, text: string, json: unknown): PrincipalR
   })
 }
 
+/** A request as the sealed EvidenceView reads it: raw wire text (`null` = no body) and the builder's own decode of it. */
+export interface SealedRequest {
+  readonly text: string | null
+  readonly json: unknown
+}
+const NO_REQUEST_BODY: SealedRequest = Object.freeze({ text: null, json: undefined })
+type CustodyView = NonNullable<ReturnType<typeof sealFactCustodyView>>
+
+/** The ONE sealed request-body reader: `null` when the seal cannot read the body whole (fail closed). */
+function sealedRequestIn(view: CustodyView | null, f: FactExchange): SealedRequest | null {
+  const body = view?.requestPayload(f)
+  if (body?.kind === 'wire') return Object.freeze({ text: body.text, json: body.json })
+  return body?.kind === 'none' ? NO_REQUEST_BODY : null
+}
+const requestPlanesIn = (view: CustodyView | null, f: FactExchange): PrincipalRequestPlanes => {
+  const req = sealedRequestIn(view, f)
+  return req === null ? UNSEALED : requestPlanes(f, req.text ?? '', req.json)
+}
+
+/** C60-S6B: `f`'s request body read through the sealed view, or `null` when the view cannot read it (a body kept only
+ * pre-parsed, or an exchange the seal does not admit). Every caller folds `null` fail closed. */
+export function sealedRequestOf(f: FactExchange): SealedRequest | null {
+  return sealedRequestIn(sealFactCustodyView([f]), f)
+}
+
 /** Every plane principal `f` chose on its request and every byte served on its response (module doc). */
 export function principalPlanesOf(f: FactExchange): PrincipalPlanes {
   const view = sealFactCustodyView([f])
   if (view === null) return Object.freeze({ request: UNSEALED, response: UNREADABLE })
-  const req = view.requestPayload(f)
-  const request =
-    req.kind === 'wire'
-      ? requestPlanes(f, req.text, req.json)
-      : req.kind === 'none'
-        ? requestPlanes(f, '', undefined)
-        : UNSEALED
+  const request = requestPlanesIn(view, f)
   const res = view.responsePayload(f)
   const response: PrincipalResponsePlanes =
     res.kind === 'wire'
@@ -150,6 +172,16 @@ export function requestPlaneTexts(r: PrincipalRequestPlanes): readonly string[] 
 export function requestCarriesLiteral(r: PrincipalRequestPlanes, token: string): boolean {
   const texts = requestPlaneTexts(r)
   return texts === null || texts.some(s => s.includes(token))
+}
+
+/**
+ * pmr-1f8aa17ad3d5: the ONE fact-level "request carries literal `token`" reader every kernel veto and attribution guard
+ * calls (re-exported by `tenancy-visibility-helpers.ts`): {@link requestCarriesLiteral} over `f`'s request planes, so a
+ * token a host decode alone shows (a percent-decoded query or form value, a decoded argument key) reads the same for
+ * every caller. Reads the request side only (no response parse).
+ */
+export function requestContainsLiteral(f: FactExchange, token: string): boolean {
+  return requestCarriesLiteral(requestPlanesIn(sealFactCustodyView([f]), f), token)
 }
 
 /** Every reading of a JSON response: the one value, or BOTH the first-wins and last-wins readings of a repeated key. */

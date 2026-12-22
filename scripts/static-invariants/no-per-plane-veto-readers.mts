@@ -11,7 +11,9 @@
  *    readings of the raw wire text). `tenancy-visibility-defaults.ts` keeps its value-at-path credit reads and the
  *    union readings beside its raw sealed text, so only the plane decoders are banned there.
  * Anywhere under `src/server/kernel/**` but the primitive, a declared `multipartFramingValues` is the deleted ad-hoc
- * reader coming back (`ad-hoc-request-plane`).
+ * reader coming back (`ad-hoc-request-plane`), and a declared sealed-request or literal-token request reader
+ * (`sealedRequestOf`, `requestContainsLiteral`, `requestCarriesLiteral`, `requestPlaneTexts`) is a second implementation
+ * beside the primitive's (`second-request-reader`, pmr-1f8aa17ad3d5): every kernel caller reads one answer per exchange.
  */
 import ts from 'typescript-v6'
 import type { RepoInvariant, RepoInvariantContext } from '../check-repo-invariants.mts'
@@ -25,6 +27,13 @@ const PLANE_DECODERS: ReadonlySet<string> = new Set([
   'extractSelectorPlanes',
 ])
 const ADHOC_READER = 'multipartFramingValues'
+/** pmr-1f8aa17ad3d5: the request readers only the primitive declares (other modules import or re-export them). */
+const PRIMITIVE_READERS: ReadonlySet<string> = new Set([
+  'sealedRequestOf',
+  'requestContainsLiteral',
+  'requestCarriesLiteral',
+  'requestPlaneTexts',
+])
 
 /** Whether a migrated module may still read the builder's folded `responseJson` record. */
 type FoldedRecord = { readonly kind: 'banned' } | { readonly kind: 'kept'; readonly why: string }
@@ -69,7 +78,9 @@ function scan(sf: ts.SourceFile, folded: FoldedRecord | null): { hits: Hit[]; ro
       text: n.getText(sf).split('\n', 1)[0]!,
     })
   const visit = (n: ts.Node): void => {
-    if (declaredName(n) === ADHOC_READER) at(n, 'ad-hoc-request-plane')
+    const declared = declaredName(n)
+    if (declared === ADHOC_READER) at(n, 'ad-hoc-request-plane')
+    if (declared !== null && PRIMITIVE_READERS.has(declared)) at(n, 'second-request-reader')
     if (folded !== null && ts.isCallExpression(n)) {
       const name = calledName(n)
       if (name === ENTRY) routed = true
@@ -97,7 +108,9 @@ function check(ctx: RepoInvariantContext): string[] {
   for (const rel of ctx.files(KERNEL)) {
     if (!rel.endsWith('.ts') || rel === PRIMITIVE) continue
     const folded = migrated.get(rel) ?? null
-    if (folded === null && !ctx.read(rel).includes(ADHOC_READER)) continue
+    const text = ctx.read(rel)
+    if (folded === null && ![ADHOC_READER, ...PRIMITIVE_READERS].some(r => text.includes(r)))
+      continue
     const { hits, routed } = scan(ctx.sourceFile(rel), folded)
     if (folded !== null && !routed)
       out.push(
@@ -105,8 +118,11 @@ function check(ctx: RepoInvariantContext): string[] {
       )
     for (const h of hits)
       out.push(
-        `${rel}:${h.line} ${h.shape}: \`${h.text}\` reads one plane at a time; read every request plane and the raw ` +
-          `response wire through \`${ENTRY}\` (${PRIMITIVE})`,
+        h.shape === 'second-request-reader'
+          ? `${rel}:${h.line} ${h.shape}: \`${h.text}\` re-implements a request reader the primitive owns; ` +
+              `import it from ${PRIMITIVE}`
+          : `${rel}:${h.line} ${h.shape}: \`${h.text}\` reads one plane at a time; read every request plane and ` +
+              `the raw response wire through \`${ENTRY}\` (${PRIMITIVE})`,
       )
   }
   return out
@@ -116,8 +132,15 @@ const PRIMITIVE_STUB =
   'export function principalPlanesOf(f) {\n  return { request: f, response: f }\n}\n'
 const routedModule = (body: string): string =>
   `import { principalPlanesOf } from './principal-planes.ts'\n${body}\n`
+const HELPERS = `${KERNEL}/support/tenancy-visibility-helpers.ts`
 const CLEAN: Readonly<Record<string, string>> = {
   [PRIMITIVE]: PRIMITIVE_STUB,
+  [HELPERS]: [
+    "import { sealedRequestOf } from './principal-planes.ts'",
+    "export { requestContainsLiteral, sealedRequestOf } from './principal-planes.ts'",
+    'export const sameBody = (a, b) => sealedRequestOf(a)?.text === sealedRequestOf(b)?.text',
+    '',
+  ].join('\n'),
   [`${KERNEL}/support/owner-sent-capability.ts`]: routedModule(
     'export const sent = f => principalPlanesOf(f).request',
   ),
@@ -134,6 +157,13 @@ const CLEAN: Readonly<Record<string, string>> = {
 }
 const VIOLATING: Readonly<Record<string, string>> = {
   ...CLEAN,
+  [HELPERS]: [
+    'export function sealedRequestOf(f) {',
+    '  return f.body',
+    '}',
+    'export const requestContainsLiteral = (f, t) => f.pathAndQuery.includes(t)',
+    '',
+  ].join('\n'),
   [`${KERNEL}/support/owner-sent-capability.ts`]: [
     'function multipartFramingValues(f, text) {',
     '  return decodeMultipartEnvelope(f.ct, text)?.parts ?? []',

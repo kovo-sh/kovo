@@ -20,7 +20,7 @@ import {
   wireJsonCaseFoldedRoots,
   wireJsonHasCaseCollision,
 } from './capability-lattice.ts'
-import { sealFactCustodyView } from './scoped-capability-lattice.ts'
+import { sealedRequestOf, type SealedRequest } from './principal-planes.ts'
 import { normStr } from './tenant-identity.ts'
 
 /** R305-GUARD-AUDIT-R3 open share / grant / redemption / visibility route token. Residual Heuristic (Debt): wordlist. */
@@ -250,28 +250,8 @@ export const CAPABILITY_FLOOR_CHARS = 8
 // c60-481b8fb72b: the denied / not-found reading lives with the one not-found predicate pair.
 export { isDeniedOrNotFoundFact } from '../fact-graph/predicates.ts'
 
-/** A request as the sealed EvidenceView reads it: raw wire text (`null` = no body) and the builder's own decode of it. */
-export interface SealedRequest {
-  readonly text: string | null
-  readonly json: unknown
-}
-const NO_REQUEST_BODY: SealedRequest = Object.freeze({ text: null, json: undefined })
-/** C60-S6B: `f`'s request body read through the sealed view, or `null` when the view cannot read it (a body kept only
- * pre-parsed, or an exchange the seal does not admit). Every caller folds `null` fail closed. */
-export function sealedRequestOf(f: FactExchange): SealedRequest | null {
-  const body = sealFactCustodyView([f])?.requestPayload(f)
-  if (body?.kind === 'wire') return { text: body.text, json: body.json }
-  return body?.kind === 'none' ? NO_REQUEST_BODY : null
-}
-/** Literal marker/canary in a request (an unreadable body may carry it: fail closed). */
-export function requestContainsLiteral(fact: FactExchange, token: string): boolean {
-  const req = sealedRequestOf(fact)
-  if (req === null || fact.pathAndQuery.includes(token) || req.text?.includes(token)) return true
-  if (req.json !== undefined && safeSerialize(req.json).includes(token)) return true
-  return Object.entries(fact.requestHeaders).some(
-    ([k, v]) => k.includes(token) || v.includes(token),
-  )
-}
+// pmr-1f8aa17ad3d5: the sealed request reader and the literal-token request reader live once, in principal-planes.
+export { requestContainsLiteral, sealedRequestOf, type SealedRequest } from './principal-planes.ts'
 
 /** The raw (undecoded) query of a target: fragment dropped, `''` when there is no `?`. */
 const rawQueryOf = (pathAndQuery: string): string => {
