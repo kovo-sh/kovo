@@ -11,10 +11,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { assessAuthorizationImpact, type ImpactStep } from '../src/server/oracle-invariants.ts'
-import {
-  verifyReceipt,
-  type ReceiptTranscriptEntry,
-} from '../src/server/proof-receipt.ts'
+import { verifyReceipt, type ReceiptTranscriptEntry } from '../src/server/proof-receipt.ts'
 import { buildProofReceipt } from './helpers/proof-receipt-fixture.ts'
 import '../src/server/terminal-oracle-registry.ts'
 

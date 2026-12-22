@@ -16,10 +16,7 @@ import {
 import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import { isReadOnlyGraphqlRequest } from '../src/server/oracle-invariants.ts'
-import {
-  verifyReceipt,
-  type ReceiptTranscriptEntry,
-} from '../src/server/proof-receipt.ts'
+import { verifyReceipt, type ReceiptTranscriptEntry } from '../src/server/proof-receipt.ts'
 import { buildProofReceipt } from './helpers/proof-receipt-fixture.ts'
 import { loadCorpusFiles, type CorpusFile } from './helpers/lateral-same-cwe-sweep.ts'
 
