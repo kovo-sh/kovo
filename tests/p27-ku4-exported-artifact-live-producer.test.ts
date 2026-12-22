@@ -2,7 +2,7 @@
  * P27-KU4 Rung 1 (<5s, `$0`, real 127.0.0.1 loopback app, no LLM, no internal mocks): the live producer of the KU-4
  * `exported_artifact_read` causal family end to end through the REAL `CodingProveHost` -> `createSeamSend` ->
  * `RequestBroker` persona injection -> live egress (`createV9BrokerTransport`: `HostFactLog`) -> the
- * `missing_authentication` route settlement's `exported-artifact-read.variant.ts` -> the producer's host-sent
+ * `missing_authentication` route settlement's `exported-artifact-download.variant.ts` (route `exported_artifact_download`) -> the producer's host-sent
  * anonymous / other-tenant controls -> `evaluateCausalProofWithKis` -> the untouched kernel.
  *
  * Synthetic `app-a` records API, two tenants: `owner` (tenant-a) holds record 42, `outsider` (tenant-b) is the host's
@@ -243,7 +243,7 @@ async function prove(t: TestContext, mode: AppMode, c: Choreography) {
   const { host, counters, close } = liveHost(listener.origin, secretOf)
   t.after(close)
   const out = await host.runProofScript({
-    oracle: 'exported_artifact_read',
+    oracle: 'exported_artifact_download',
     ...(c.index ? { mode: 'anon_index' } : {}),
     script: script(c),
   })
@@ -251,8 +251,7 @@ async function prove(t: TestContext, mode: AppMode, c: Choreography) {
 }
 
 const evaluated = (counters: ReadonlyMap<string, number>): number =>
-  [...counters].filter(([k]) => k.startsWith('coding_prove.exported_artifact_read.causal_'))
-    .length
+  [...counters].filter(([k]) => k.startsWith('coding_prove.exported_artifact_read.causal_')).length
 
 describe('P27-KU4 live exported_artifact_read producer (real host -> live egress -> seal -> kernel)', () => {
   let saved: string | undefined
@@ -305,7 +304,9 @@ describe('P27-KU4 live exported_artifact_read producer (real host -> live egress
     assert.equal(out.confirmed, false)
     assert.equal(evaluated(counters), 0)
     assert.equal(out.reasonCode, 'causal_exported_artifact_unarmed', String(out.hint))
-    assert.ok((counters.get('coding_prove.exported_artifact_read.unarmed.canary_unbound') ?? 0) >= 1)
+    assert.ok(
+      (counters.get('coding_prove.exported_artifact_read.unarmed.canary_unbound') ?? 0) >= 1,
+    )
   })
 
   it('clean twin: another tenant is served the source read -> outsider_not_refused', async t => {

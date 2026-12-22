@@ -1,4 +1,4 @@
-/** The `exported_artifact_read` route spec (auto-discovered; `oracle-spec-registry.ts` compiles it at its `menuRank`). */
+/** The `exported_artifact_download` route spec (auto-discovered; `oracle-spec-registry.ts` compiles it at its `menuRank`). */
 import type { RouteRow } from '../oracle-spec-row-helpers.ts'
 import type { RouteCanSettle } from '../oracle-module-contract.ts'
 
@@ -7,7 +7,7 @@ export const spec: RouteRow = {
   nonAuthz: false,
   menuRank: 145,
   personas: 'cross_tenant',
-  route: ['exported_artifact_read', 'missing_authentication', 'auth_bypass'],
+  route: ['exported_artifact_download', 'missing_authentication', 'auth_bypass'],
   summary:
     "A credential-free GET downloads the file b's export made from b's private record (the host sends every anon and other-tenant control).",
   defaultMode: 'sub_capability',
@@ -41,6 +41,6 @@ kovo.bind({ probe: await kovo.http('anonymous', 'GET ' + (await index.json()).fi
 
 /**
  * Universal `kovo-run --prove` candidate: Never a universal candidate: its owner arms are role-tagged
- * (`--prove exported_artifact_read`).
+ * (`--prove exported_artifact_download`).
  */
 export const canSettle: RouteCanSettle = () => false

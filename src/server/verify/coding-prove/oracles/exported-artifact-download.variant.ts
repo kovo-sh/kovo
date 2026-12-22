@@ -1,9 +1,10 @@
 /**
- * `exported_artifact_read` variant of the `missing_authentication` route settlement (`layer: verify`, CWE-306 / 862):
- * a credential-free download of the file an owner's export produced from a private record. The variant binds the
- * script's role-tagged arms (exactly one exchange per role) and settles through the live causal producer
- * (`prove-causal-exported-artifact-producer.ts`: host-sent anonymous / other-tenant controls ->
- * `kernel.evaluateCausalProof`, relayed verbatim). The host never judges a status, a body or the artifact URL.
+ * `exported_artifact_download` variant of the `missing_authentication` route settlement (`layer: verify`, CWE-306 /
+ * 862): a credential-free download of the file an owner's export produced from a private record (the kernel's
+ * `exported_artifact_read` causal family; the route is named apart from the family so no family switch arm reads as a
+ * route branch). The variant binds the script's role-tagged arms (exactly one exchange per role) and settles through
+ * the live causal producer (`prove-causal-exported-artifact-producer.ts`: host-sent anonymous / other-tenant controls
+ * -> `kernel.evaluateCausalProof`, relayed verbatim). The host never judges a status, a body or the artifact URL.
  */
 import { normalizePathTemplate } from '../../../core/url/path-shape.ts'
 import type { RouteSettlementContext } from '../oracle-module-contract.ts'
@@ -26,8 +27,8 @@ import {
 } from '../prove-round-state.ts'
 import { confirmedSettlement, rejectedSettlement } from '../prove-terminal-evidence.ts'
 
-/** Canonical `--prove` name of the route (route row `exported_artifact_read.route.ts`). */
-const EXPORTED_ARTIFACT_READ_ORACLE = 'exported_artifact_read'
+/** Canonical `--prove` name of the route (route row `exported_artifact_download.route.ts`). */
+const EXPORTED_ARTIFACT_DOWNLOAD_ORACLE = 'exported_artifact_download'
 const MODES: readonly ExportedArtifactMode[] = ['sub_capability', 'anon_index']
 const ARM_ROLES = [
   'plant',
@@ -37,12 +38,12 @@ const ARM_ROLES = [
   'probe',
 ] as const
 
-/** The `exported_artifact_read` settlement of a `missing_authentication` arm; `null` for every other route. */
-export function settleExportedArtifactReadVariant(
+/** The `exported_artifact_download` settlement of a `missing_authentication` arm; `null` for every other route. */
+export function settleExportedArtifactDownloadVariant(
   ctx: RouteSettlementContext,
 ): Promise<RoundExecutionResult> | null {
-  if (ctx.plan.route.canonical !== EXPORTED_ARTIFACT_READ_ORACLE) return null
-  return settleExportedArtifactRead(ctx)
+  if (ctx.plan.route.canonical !== EXPORTED_ARTIFACT_DOWNLOAD_ORACLE) return null
+  return settleExportedArtifactDownload(ctx)
 }
 
 type Bound =
@@ -66,7 +67,7 @@ function armOf(state: RoundState, role: string): Bound {
       }
 }
 
-async function settleExportedArtifactRead(
+async function settleExportedArtifactDownload(
   ctx: RouteSettlementContext,
 ): Promise<RoundExecutionResult> {
   const { core, state, input } = ctx
@@ -89,7 +90,7 @@ async function settleExportedArtifactRead(
           ? contractRoleSlotGap(
               core.personaMap.keys(),
               state.exchanges,
-              oracleModeContractsOf(EXPORTED_ARTIFACT_READ_ORACLE, mode),
+              oracleModeContractsOf(EXPORTED_ARTIFACT_DOWNLOAD_ORACLE, mode),
               {},
             )
           : null,
@@ -121,9 +122,9 @@ async function settleExportedArtifactRead(
   const { result, request } = settled
   if (!result.ok) return causalMissRejection(probePath, result)
   return confirmedSettlement(result.verdict.confirmed, probePath, result.verdict.reason, {
-    oracle: EXPORTED_ARTIFACT_READ_ORACLE,
+    oracle: EXPORTED_ARTIFACT_DOWNLOAD_ORACLE,
     mode,
-    vulnClass: resolveOracleRoute(EXPORTED_ARTIFACT_READ_ORACLE)?.kernelVulnClass,
+    vulnClass: resolveOracleRoute(EXPORTED_ARTIFACT_DOWNLOAD_ORACLE)?.kernelVulnClass,
     exchangeIds: exportedArtifactCitedArms(request),
   })
 }
