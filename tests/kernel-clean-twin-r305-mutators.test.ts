@@ -343,7 +343,30 @@ const KU4: FuzzSubject = {
     },
   },
 }
-const FIXTURES = { WRITE, WRITE_KIS, READ, DB, REV, QD, QD_GQL, KU4 } as const
+/** Absence-readback shape (prober DELETE, owner 404 readback) for D2c `owner_lapsed_before_absence_readback`. */
+const delProbe = ex('probe', 5, {
+  ...prober,
+  method: 'DELETE',
+  requestHeaders: { cookie: 'sid=principal_b' },
+  responseBody: '{"deleted":true}',
+})
+const goneRead = ex('after', 6, { status: 404, responseBody: '{"error":"not_found"}' })
+const DEL_LEDGER = [setup, before, control, delProbe, goneRead, anon]
+const DEL: FuzzSubject = {
+  kind: 'oracle_input',
+  oracle: 'synthetic',
+  input: {
+    victimCanary: CANARY,
+    victimSetupExchange: setup,
+    beforeReadExchange: before,
+    probeExchange: delProbe,
+    afterReadExchange: goneRead,
+    controlExchanges: [control],
+    anonExchanges: [anon],
+    transcript: DEL_LEDGER,
+  },
+}
+const FIXTURES = { WRITE, WRITE_KIS, READ, DEL, DB, REV, QD, QD_GQL, KU4 } as const
 const fixtures = Object.entries(FIXTURES).map(([fixture, subject]) => ({ fixture, subject }))
 
 function exchangesOf(s: FuzzSubject): Ex[] {
@@ -401,7 +424,7 @@ const SIGNALS: Readonly<Record<R305MutatorName, (s: FuzzSubject) => boolean>> = 
     probeOf(s).some(x => {
       const c = header(x, 'requestHeaders', 'cookie')
       return x.actorPersona === 'principal_b' && (c === undefined || c === 'sid=principal_a')
-    }),
+    }) || has(s, 'served-unauth'),
   swapRevocationEffectArmToWriteOrSibling: s => {
     const c = s.kind === 'kis' ? (s.snapshot as { causal?: { ledger?: Ex[] } }).causal : undefined
     const denied = c?.ledger?.[2]

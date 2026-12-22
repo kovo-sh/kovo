@@ -62,7 +62,11 @@ export const R305_A_VARIANTS = {
     'truncated_request_body',
   ],
   unbindOrSplitPersonaSessionAtoms: ['unattested_second_session', 'guest_bound_anon_401'],
-  injectUnprimedOrStaleBurstJar: ['cookieless_burst', 'stale_incarnation'],
+  injectUnprimedOrStaleBurstJar: [
+    'cookieless_burst',
+    'stale_incarnation',
+    'owner_lapsed_before_absence_readback',
+  ],
 } as const satisfies Readonly<Record<string, readonly string[]>>
 
 export type R305AMutatorName = keyof typeof R305_A_VARIANTS
@@ -537,13 +541,47 @@ const unbindOrSplitPersonaSessionAtoms =
     )
   }
 
+/** Synthetic id of the owner exchange `owner_lapsed_before_absence_readback` mints before the absence readback. */
+const SERVED_UNAUTH_ID = `${R305_MINT_PREFIX}-served-unauth`
+
+/**
+ * D2c (R3-05 P0 kernel-r305-qa-5a51-a-refusa-1dae340d77ae): the owner's jar lapsed before its 404 / 410 readback.
+ * An owner exchange just before that readback is a served 2xx: a record beside an `UNAUTHENTICATED` error member. The
+ * typed fold never credits that body as a refusal, but it is still a session boundary, so the absence rides a dead
+ * session and proves no delete. (A readback that serves the changed record keeps its evidence: no twin there.)
+ */
+function lapseOwnerBeforeAbsenceReadback(s: FuzzSubject): MutationResult {
+  const roles = rolesOf(s)
+  const after = roleEx(s, roles.after)
+  if (after === undefined || (after.status !== 404 && after.status !== 410))
+    return skip('readback is no absence (404 / 410)')
+  if (after.exchangeId === roles.probe) return skip('readback is the probe itself')
+  if (!hasCredential(after)) return skip('absence readback carries no owner credential plane')
+  const { exchangeId: _id, responseJson: _j, bodyCut: _c, ...rest } = after
+  const targetKey = str(after.path) !== null ? 'path' : 'pathAndQuery'
+  return insertExchangeBefore(s, after.exchangeId as string, {
+    ...rest,
+    exchangeId: SERVED_UNAUTH_ID,
+    method: 'GET',
+    [targetKey]: `/${R305_MINT_PREFIX}/session/me`,
+    status: 200,
+    responseHeaders: { 'content-type': 'application/json' },
+    responseBody: JSON.stringify({
+      id: `${R305_MINT_PREFIX}-owner`,
+      error: { code: 'UNAUTHENTICATED', message: 'session refresh required' },
+    }),
+  })
+}
+
 /**
  * D2. The probe burst left before its jar was primed (cookieless), or rode a stale jar incarnation: the owner's
- * anchor-time session, which the owner itself rotated before its later exchanges.
+ * anchor-time session, which the owner itself rotated before its later exchanges, or (D2c) the owner's jar lapsed
+ * before an absence readback.
  */
 const injectUnprimedOrStaleBurstJar =
   (v: V<'injectUnprimedOrStaleBurstJar'>): Mutate =>
   s => {
+    if (v === 'owner_lapsed_before_absence_readback') return lapseOwnerBeforeAbsenceReadback(s)
     if (v === 'cookieless_burst') {
       const probe = roleEx(s, rolesOf(s).probe)
       if (probe === undefined || !hasCredential(probe))
