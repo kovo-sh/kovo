@@ -102,7 +102,13 @@ describe('boardLeadRows: raw lead notes, no host claim fold', () => {
     assert.deepEqual(
       rows.map(({ seq: _seq, ...row }) => row),
       [
-        { workerId: 'w9', targetArea: 'src/billing', route: 'GET /billing', oracle: null, text: 'lead' },
+        {
+          workerId: 'w9',
+          targetArea: 'src/billing',
+          route: 'GET /billing',
+          oracle: null,
+          text: 'lead',
+        },
         { workerId: 'w1', targetArea: 'src', route: null, oracle: 'bola', text: 'second' },
       ],
     )
