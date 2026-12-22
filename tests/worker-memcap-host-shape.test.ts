@@ -42,7 +42,8 @@ function recorder() {
   }
   return { calls, run }
 }
-const setProps = (calls: string[][]) => calls.filter(c => c[0] === 'systemctl' && c.includes('set-property'))
+const setProps = (calls: string[][]) =>
+  calls.filter(c => c[0] === 'systemctl' && c.includes('set-property'))
 
 describe('worker-memcap host shape + role fail closed', () => {
   it('host shape is the online CPU count, never the caller-constrained availableParallelism', () => {
@@ -73,7 +74,11 @@ describe('worker-memcap host shape + role fail closed', () => {
     assert.equal(r.role, 'unknown')
     assert.deepEqual(r.argv, ['--slice=kovo-gates.slice'])
     assert.deepEqual(setProps(calls), [])
-    const direct = memcap.applySliceCaps('gates', 'unknown', { run, host: HOST_24, log: (l: string) => lines.push(l) })
+    const direct = memcap.applySliceCaps('gates', 'unknown', {
+      run,
+      host: HOST_24,
+      log: (l: string) => lines.push(l),
+    })
     assert.equal(direct.ok, false)
     assert.match(direct.reason, /^role-unknown:/)
     assert.match(lines.join('\n'), /slice_caps_failed .*"role":"unknown"/)
@@ -103,7 +108,9 @@ function runGateSliceCli(node: string, { pin }: { pin: string | null }) {
     KOVO_COMPUTE_POOL: JSON.stringify({ nodes: REGISTRY }),
     KOVO_CGROUP_ROOT: join(root, 'cgroup'),
   })
-  const [cmd, args] = pin ? ['taskset', ['-c', pin, process.execPath, MEMCAP]] : [process.execPath, [MEMCAP]]
+  const [cmd, args] = pin
+    ? ['taskset', ['-c', pin, process.execPath, MEMCAP]]
+    : [process.execPath, [MEMCAP]]
   const r = spawnSync(cmd, [...args, 'gate-slice-argv'], { env, encoding: 'utf8', timeout: 20_000 })
   let calls: string[] = []
   try {
@@ -122,15 +129,22 @@ describe('gate-slice-argv CLI (real process, PATH shims)', () => {
     assert.equal(r.status, 0, r.stderr)
     assert.equal(r.stdout.trim(), '--slice=kovo-gates.slice')
     assert.match(r.stderr, /slice_caps_failed .*role-unknown/)
-    assert.deepEqual(calls.filter(c => c.includes('set-property')), [])
+    assert.deepEqual(
+      calls.filter(c => c.includes('set-property')),
+      [],
+    )
   })
 
-  it('a caller pinned to 2 CPUs sizes kovo.slice from every online CPU', { skip: !hasTaskset || cpus().length <= 2 }, () => {
-    const { r, calls } = runGateSliceCli('kovo-worker-1', { pin: '0-1' })
-    assert.equal(r.status, 0, r.stderr)
-    const kovo = calls.find(c => c.includes('set-property --runtime kovo.slice '))
-    assert.ok(kovo, calls.join('\n'))
-    const quota = Math.floor(cpus().length * (1 - 0.15) * 100)
-    assert.match(kovo, new RegExp(` CPUQuota=${quota}% `))
-  })
+  it(
+    'a caller pinned to 2 CPUs sizes kovo.slice from every online CPU',
+    { skip: !hasTaskset || cpus().length <= 2 },
+    () => {
+      const { r, calls } = runGateSliceCli('kovo-worker-1', { pin: '0-1' })
+      assert.equal(r.status, 0, r.stderr)
+      const kovo = calls.find(c => c.includes('set-property --runtime kovo.slice '))
+      assert.ok(kovo, calls.join('\n'))
+      const quota = Math.floor(cpus().length * (1 - 0.15) * 100)
+      assert.match(kovo, new RegExp(` CPUQuota=${quota}% `))
+    },
+  )
 })
