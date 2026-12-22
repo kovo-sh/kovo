@@ -95,7 +95,7 @@ describe('compute_expr documented-calculator FP-02 guard (@kernel)', () => {
       ['documented-calculator', 'separator_twin_evaluated'],
       ['calculator-grammar-wrapper', 'adds_no_code_syntax'],
     ] as const) {
-      const v = s.variants.find(x => x.name === name)
+      const v: (typeof s.variants)[number] | undefined = s.variants.find(x => x.name === name)
       assert.ok(v, name)
       assert.equal(v.verifyCleanFact().holds, true)
       const out = v.run()

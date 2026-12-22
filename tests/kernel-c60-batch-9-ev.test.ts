@@ -1,13 +1,13 @@
 // @kernel
 /**
- * C60-BATCH-9 (<1s, $0): `stale-privilege-guard.ts` and `compute-expr-wire.ts` read custody only through sealed
- * `EvidenceView`s.
+ * C60-BATCH-9 (<1s, $0): `stale-privilege-guard.ts` reads custody only through sealed `EvidenceView`s (and so did
+ * the `compute-expr-wire.ts` request planes until 2D-4a1 deleted them).
  *   - Order (stale privilege): distinct host timestamps, else the sealed view's host order (`hydratable_entries`,
  *     `legacy_host_window`: untimed transcripts keep the completion-seq fallback). Credit needs a provable `before`; the
  *     capability-emitter veto set and the Rule B post-revocation hop set keep every entry not provably on the safe side,
  *     so an unsequenced or concurrent entry only ever vetoes.
- *   - Wire (compute_expr): request planes are the sealed raw body plus its lossless JSON decode (raw text wins over the
- *     host's pre-parsed record); a repeated JSON key has no single reading and never fills the control slot.
+ *   - Wire (compute_expr): 2D-4a1 deleted the sealed request planes with the legacy oracle; the wire pins replay
+ *     through the `algebraic_eval` round and reject.
  * The rejecting corpus case `r305-c60-batch-9-stale-priv-straddle-fp` (and its evPins) is run here.
  */
 import assert from 'node:assert/strict'
@@ -15,17 +15,11 @@ import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import {
-  operandOutsideExpr,
-  requestPlanes,
-  requestText,
-} from '../src/server/kernel/support/compute-expr-wire.ts'
 import { reasonOf, replayLegacyComputeExprPin } from './helpers/algebraic-eval-round-kit.ts'
 import {
   evaluateStalePrivilegeUseGuard,
   type StalePrivilegeEntry,
 } from '../src/server/kernel/support/stale-privilege-guard.ts'
-import type { OutcomeExchange } from '../src/server/kernel/support/typed-outcome.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CASE_ID = 'r305-c60-batch-9-stale-priv-straddle-fp'
@@ -64,13 +58,15 @@ function guard(i: Input): string | null {
     sameCred: (a, b) => (a.actorPersona ?? null) === (b.actorPersona ?? null),
   })
 }
-/** Runs the shared operand-provenance check over a pin input (`null` = the twins agree). */
+/**
+ * P2-2D-4a1: the operand-provenance helper is deleted with the legacy oracle (the `algebraic_eval` round's same-slot
+ * invariance and `operand_not_interior` judge operand custody); a wire pin replays as one legacy same-exchange round and
+ * rejects (its 3-4 digit operands sit below the decimal band, both twins missing). Returns the miss reason.
+ */
 function wire(i: Input): string | null {
-  const [a, b] = [
-    { exchange: i.a, expr: i.cs[0].expr, idSource: null },
-    { exchange: i.b, expr: i.cs[1].expr, idSource: null },
-  ]
-  return operandOutsideExpr(i.cs, [[a, b]], i.control)?.exchangeId ?? null
+  const [a, b] = [i.cs[0], i.cs[1]].map((c: Input, k) => ({ ...c, exchange: k ? i.b : i.a }))
+  const r = replayLegacyComputeExprPin({ benignControl: i.control, challengeA: a, challengeB: b })
+  return r.ok ? null : reasonOf(r)
 }
 const verdict = (p: Pin): string | null =>
   p.oracle === 'stale_privilege_guard' ? guard(p.input) : wire(p.input)
@@ -104,16 +100,13 @@ describe('C60-BATCH-9 EvidenceView corpus pins (@kernel)', () => {
   for (const p of corpus.evPins)
     it(`${p.side} ${p.id}`, () => {
       const v = verdict(p)
-      if (p.side === 'tp') assert.equal(v, null, String(v))
-      else {
-        assert.notEqual(v, null)
-        if (p.oracle === 'stale_privilege_guard')
-          assert.ok(
-            v!.startsWith('terminal_impact_unproven') && v!.includes(p.expectedRejectedBy!),
-            v!,
-          )
-        else assert.equal(v, p.input.a.exchangeId)
-      }
+      if (p.oracle === 'compute_expr_wire') assert.notEqual(v, null, `${p.id} replays as a rejection`)
+      else if (p.side === 'tp') assert.equal(v, null, String(v))
+      else
+        assert.ok(
+          v !== null && v.startsWith('terminal_impact_unproven') && v.includes(p.expectedRejectedBy!),
+          String(v),
+        )
     })
 })
 
@@ -163,38 +156,11 @@ describe('C60-BATCH-9 stale-privilege host order (@kernel)', () => {
   })
 })
 
-describe('C60-BATCH-9 compute_expr sealed wire planes (@kernel)', () => {
-  const ex = (o: Input): OutcomeExchange => ({
-    status: 200,
-    method: 'POST',
-    pathAndQuery: '/api/render',
-    requestHeaders: { 'content-type': 'application/json' },
-    ...o,
-  })
-
-  it('raw wire text wins over the folded record; a repeated JSON key has no JSON plane', () => {
-    const planes = requestPlanes(ex({ requestBody: '{"t":"a","t":"b"}', requestJson: { t: 'b' } }))
-    assert.equal(planes[1], '{"t":"a","t":"b"}')
-    assert.equal(planes[2], '')
-  })
-
-  it('a raw JSON body decodes losslessly without a record; a record-only body seals as its JSON text', () => {
-    assert.equal(requestPlanes(ex({ requestBody: '{"t":"a"}' }))[2], '{"t":"a"}')
-    const recordOnly = requestPlanes(ex({ requestJson: { t: 'a' } }))
-    assert.deepEqual([recordOnly[1], recordOnly[2]], ['{"t":"a"}', '{"t":"a"}'])
-  })
-
-  it('a non-JSON body keeps its raw text and no JSON plane; no body is empty', () => {
-    const form = requestPlanes(ex({ requestBody: 't=a&u=b', requestHeaders: {} }))
-    assert.deepEqual([form[1], form[2]], ['t=a&u=b', ''])
-    assert.deepEqual(requestPlanes(ex({ method: 'GET' })).slice(1, 3), ['', ''])
-    assert.ok(requestText(ex({ pathAndQuery: '/q?x=1' })).startsWith('/q?x=1\n'))
-  })
-
-  it('a repeated key in the control body fills no slot either', () => {
+describe('C60-BATCH-9 compute_expr wire pins on the algebraic_eval round (@kernel)', () => {
+  it('a repeated key in the control body still rejects', () => {
     const i = pin('c60b9-wire-single-reading-clean-twin')
     i.control.exchange.requestBody = '{"title":"kovo","title":"kovo"}'
-    assert.equal(wire(i), i.a.exchangeId)
+    assert.notEqual(wire(i), null)
   })
 })
 

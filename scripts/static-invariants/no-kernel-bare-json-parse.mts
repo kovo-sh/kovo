@@ -47,7 +47,6 @@ const SHRINK_ONLY_DEBT: Readonly<Record<string, number>> = {
   'src/server/kernel/receipts/proof-receipt-2.ts': 1,
   'src/server/kernel/receipts/proof-receipt-3.ts': 1,
   'src/server/kernel/receipts/proof-receipt-4.ts': 1,
-  'src/server/kernel/support/compute-expr-wire.ts': 1,
   'src/server/kernel/support/hydrate-4.ts': 1,
   'src/server/kernel/support/hydrated-entry-primitives.ts': 1,
   'src/server/kernel/support/missing-authentication-anon-carriers.ts': 1,

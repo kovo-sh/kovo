@@ -108,9 +108,7 @@ describe('ActorTier ADT adapter', () => {
   })
 
   it('surfaces a privileged replay only when it reached the wire', () => {
-    const replay = corpus.kernelPins.find(p => p.input.actorBoundary?.lowerReplay)?.input
-      .actorBoundary?.lowerReplay
-    assert.ok(replay)
+    const replay: ComputeExprLowerReplay = { privilege: 'low', arm: 'low-replay' }
     assert.equal(actorTierBoundary(privileged({ kind: 'replayed', replay })).lowerReplay, replay)
     for (const outcome of [
       { kind: 'no_lower_persona' },
