@@ -33,6 +33,7 @@ import {
   captureRefNames,
   loginHeaderTemplates,
 } from '../../src/server/boundary/custody/vault-login-headers.ts'
+import { normalizeBrowserStorageBundle } from '../../src/server/boundary/custody/vault-browser-session.ts'
 import {
   loadPersonaBundleFile,
   PersonaBundleError,
@@ -93,6 +94,14 @@ export interface ParsedLoginPersonaConfig extends ParsedPersonaBase {
 export type ParsedPersonaConfig = ParsedStaticPersonaConfig | ParsedLoginPersonaConfig
 
 const STATIC_AUTH_KINDS = ['cookie', 'bearer', 'header'] as const
+/**
+ * Persona-file-only kind for a captured browser session (`kovo auth-capture`): the file carries the captured
+ * `storageState` bundle and loads as the vault's `login` persona with the `browser_session` adapter.
+ */
+export const BROWSER_SESSION_PERSONA_FILE_KIND = 'browser_session'
+type PersonaFileAuthKind =
+  | ParsedPersonaConfig['authKind']
+  | typeof BROWSER_SESSION_PERSONA_FILE_KIND
 /** `--persona @<file>` loads a multi-persona bundle instead of one `<handle>:<file>` credential. */
 const PERSONA_BUNDLE_SPEC_PREFIX = '@'
 
@@ -125,14 +134,51 @@ function staticPersonaHeaders(
   return headers
 }
 
-function parseAuthKind(filePath: string, raw: unknown): ParsedPersonaConfig['authKind'] {
+function parseAuthKind(filePath: string, raw: unknown): PersonaFileAuthKind {
   if (raw === undefined) return 'bearer'
-  if (raw === 'login') return raw
+  if (raw === 'login' || raw === BROWSER_SESSION_PERSONA_FILE_KIND) return raw
   const kind = STATIC_AUTH_KINDS.find(k => k === raw)
   if (kind) return kind
   throw new Error(
-    `Persona JSON file "${filePath}": unsupported "authKind" (expected cookie, bearer, header, or login).`,
+    `Persona JSON file "${filePath}": unsupported "authKind" (expected cookie, bearer, header, login, or browser_session).`,
   )
+}
+
+/**
+ * A `browser_session` persona file's captured `storageState` (a `BrowserStorageBundle` or a plain Playwright
+ * `storageState`), normalized by the vault's own bundle normalizer and serialized as the vault secret. Errors never
+ * echo the bundle (it holds cookies).
+ */
+function browserSessionSecret(
+  filePath: string,
+  parsed: Record<string, unknown>,
+  targetOrigin: string,
+): string {
+  if (parsed.secret !== undefined)
+    throw new Error(
+      `Persona JSON file "${filePath}": authKind "browser_session" takes "storageState", not "secret".`,
+    )
+  if (parsed.storageState === undefined || parsed.storageState === null)
+    throw new Error(
+      `Persona JSON file "${filePath}": authKind "browser_session" requires a "storageState" object.`,
+    )
+  try {
+    return JSON.stringify(normalizeBrowserStorageBundle(parsed.storageState, targetOrigin))
+  } catch (err) {
+    throw new Error(
+      `Persona JSON file "${filePath}": invalid "storageState" (${(err as Error).message})`,
+    )
+  }
+}
+
+/** A `browser_session` persona file's `verifyPath`, parsed by the vault's own login-config field schema. */
+function browserSessionLoginConfig(filePath: string, raw: unknown): PersonaLoginConfig {
+  const verifyPath = personaLoginConfigSchema.shape.verifyPath.safeParse(raw)
+  if (!verifyPath.success)
+    throw new Error(
+      `Persona JSON file "${filePath}": "verifyPath" must be a path starting with "/".`,
+    )
+  return { adapter: 'browser_session', ...(verifyPath.data ? { verifyPath: verifyPath.data } : {}) }
 }
 
 /** Validate a `login` persona's `loginConfig` against the vault's own schema; malformed configs fail closed. */
@@ -187,11 +233,18 @@ export function loadPersonaFile(
       // Never forward the SyntaxError message: V8 embeds an input excerpt (credential bytes) in it.
       throw new Error(`Persona JSON file "${filePath}" is not valid JSON.`)
     }
-    const secret = typeof parsed.secret === 'string' ? parsed.secret.trim() : ''
-    if (!secret)
+    const fileAuthKind = parseAuthKind(filePath, parsed.authKind)
+    const browserSession = fileAuthKind === BROWSER_SESSION_PERSONA_FILE_KIND
+    // A captured browser session is the vault's `login` persona with the `browser_session` adapter.
+    const authKind = browserSession ? 'login' : fileAuthKind
+    const plainSecret = typeof parsed.secret === 'string' ? parsed.secret.trim() : ''
+    if (!browserSession && !plainSecret)
       throw new Error(`Persona JSON file "${filePath}" missing non-empty "secret" field.`)
-    const authKind = parseAuthKind(filePath, parsed.authKind)
-    if (authKind !== 'login' && parsed.loginConfig !== undefined) {
+    if (browserSession && (parsed.headers !== undefined || parsed.headerName !== undefined))
+      throw new Error(
+        `Persona JSON file "${filePath}": "headers" / "headerName" are not valid with authKind "browser_session".`,
+      )
+    if (fileAuthKind !== 'login' && parsed.loginConfig !== undefined) {
       throw new Error(
         `Persona JSON file "${filePath}": "loginConfig" is only valid with authKind "login".`,
       )
@@ -229,7 +282,9 @@ export function loadPersonaFile(
       ...(platformScope !== undefined ? { platformScope } : {}),
       ...(custody !== undefined ? { custody } : {}),
       originAllowlist: rawAllowlist,
-      secret,
+      secret: browserSession
+        ? browserSessionSecret(filePath, parsed, rawAllowlist[0] ?? '')
+        : plainSecret,
       canaryMarkers,
       plantedRows: personaFilePlantedRows(filePath, parsed.plantedRows, canaryMarkers),
     }
@@ -264,7 +319,9 @@ export function loadPersonaFile(
       return {
         ...base,
         authKind,
-        loginConfig: parseLoginConfig(filePath, parsed.loginConfig),
+        loginConfig: browserSession
+          ? browserSessionLoginConfig(filePath, parsed.verifyPath)
+          : parseLoginConfig(filePath, parsed.loginConfig),
         ...(Object.keys(headers).length > 0 ? { headers } : {}),
       }
     }

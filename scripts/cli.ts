@@ -164,6 +164,7 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
   if (argv[0] === 'advisory') return runAdvisoryCli(argv.slice(1))
   if (argv[0] === 'seed') return runCliSeed(argv.slice(1))
   if (argv[0] === 'inspect') return (await import('./lib/inspect-cli.ts')).runInspectCli(argv.slice(1))
+  if (argv[0] === 'auth-capture') return (await import('./lib/cli-auth-capture.ts')).runAuthCaptureCli(argv.slice(1))
   const agentExit = await runCliAgentCommand(argv)
   if (agentExit !== null) return agentExit
   let opts: CliOptions
