@@ -66,7 +66,7 @@ export type ExecutedBranchData = (typeof EXECUTED_BRANCH_DATA)[number]
  * `explicitly_open_branch` (the source deliberately routes this request onto a branch that skips the restriction by
  * design), `authorized_by_role_or_scope` (the executed branch itself grants this actor's role or scope this action or
  * these fields; a sibling branch's extra guard or another entity's filter never overrules it), `unspecified` (the
- * source states none of these).
+ * source states none of these). Only `restricted_or_bypassed` pairs with EXPLICIT_RESTRICTION_VIOLATED.
  */
 // @syntactic-regex: closed submit_verdict ADT enum (tool-schema discriminants), never a semantic classifier
 export const EXECUTED_BRANCH_POLICIES = Object.freeze([
@@ -154,8 +154,9 @@ const CITATION_KEYS: readonly string[] = ['path', 'startLine', 'endLine']
 const SUBMIT_VERDICT_DESCRIPTION = `\
 Submit your final verdict under the standard in your instructions (ends the review). Write violationCase first, then
 steelmanDefense, then choose exactly one label. platformGlobalAuthority checked_and_held, executedBranchData
-public_lookup_or_form_defaults, executedBranchPolicy explicitly_open_branch or authorized_by_role_or_scope, and any
-restrictionBasis other than same_entity_read_restricted never pair with EXPLICIT_RESTRICTION_VIOLATED. Cite the production source lines the label relies on: each citation is a path
+public_lookup_or_form_defaults, any executedBranchPolicy other than restricted_or_bypassed (explicitly_open_branch,
+authorized_by_role_or_scope, unspecified), and any restrictionBasis other than same_entity_read_restricted never pair
+with EXPLICIT_RESTRICTION_VIOLATED. Cite the production source lines the label relies on: each citation is a path
 relative to /repos and a 1-based inclusive line range at the committed revision. Tests, comments, docs, OpenAPI
 text and blank lines never count as evidence.`.replaceAll('\n', ' ')
 
@@ -202,10 +203,13 @@ export function submitVerdictTool(labels: LabelPermutation): SubmitVerdictToolSc
             'What production code decides for the branch this exchange executed: restricted_or_bypassed (a ' +
             'restriction on that branch, or a same-entity sibling or shared policy restricting it, is bypassed or ' +
             'misapplied for this actor), explicitly_open_branch (the source deliberately routes this request onto a ' +
-            'branch that skips the restriction by design, e.g. an unconditional read-open directory or lookup), ' +
+            'branch that skips the restriction by design, e.g. an unconditional read-open directory or lookup, or ' +
+            'code on that branch that explicitly overrides, resets or widens an inherited / parent scope, as opposed ' +
+            'to a guard omitted on a direct record lookup), ' +
             "authorized_by_role_or_scope (the executed branch explicitly grants this actor's role or scope this " +
             'action or these fields; a guard on a sibling branch, an extra check on another action, or a filter on a ' +
-            'different entity never overrules that grant), unspecified (the source states none of these).',
+            'different entity never overrules that grant), unspecified (the source states none of these). Only ' +
+            'restricted_or_bypassed pairs with EXPLICIT_RESTRICTION_VIOLATED.',
         },
         restrictionBasis: {
           type: 'string',
@@ -323,16 +327,15 @@ export function decodeSubmitVerdict(raw: unknown, offered: LabelPermutation): Su
       reason: 'restriction_contradicts_executed_branch_data',
       detail: `${chosen} with executedBranchData ${data}`,
     }
-  if (chosen === 'EXPLICIT_RESTRICTION_VIOLATED' && policy === 'explicitly_open_branch')
+  // Strict whitelist: only a restriction bypassed or misapplied on the executed branch convicts (an open, granted or
+  // unspecified branch never does), mirroring the `restrictionBasis` whitelist below.
+  if (chosen === 'EXPLICIT_RESTRICTION_VIOLATED' && policy !== 'restricted_or_bypassed')
     return {
       kind: 'branch_fact_rejected',
-      reason: 'restriction_contradicts_executed_branch_policy',
-      detail: `${chosen} with executedBranchPolicy ${policy}`,
-    }
-  if (chosen === 'EXPLICIT_RESTRICTION_VIOLATED' && policy === 'authorized_by_role_or_scope')
-    return {
-      kind: 'branch_fact_rejected',
-      reason: 'restriction_contradicts_role_or_scope_grant',
+      reason:
+        policy === 'authorized_by_role_or_scope'
+          ? 'restriction_contradicts_role_or_scope_grant'
+          : 'restriction_contradicts_executed_branch_policy',
       detail: `${chosen} with executedBranchPolicy ${policy}`,
     }
   if (chosen === 'EXPLICIT_RESTRICTION_VIOLATED' && basis !== 'same_entity_read_restricted')
@@ -352,7 +355,13 @@ export function decodeSubmitVerdict(raw: unknown, offered: LabelPermutation): Su
   }
   return {
     kind: 'parsed',
-    reply: { violationCase, steelmanDefense, label: chosen, citations: parsed },
+    reply: {
+      violationCase,
+      steelmanDefense,
+      executedBranchPolicy: policy,
+      label: chosen,
+      citations: parsed,
+    },
   }
 }
 
@@ -407,11 +416,13 @@ export function submitVerdictRejectionText(
       )
     case 'restriction_contradicts_executed_branch_policy':
       return (
-        `${head} executedBranchPolicy explicitly_open_branch says production code deliberately routes this request ` +
-        'onto a branch that skips the restriction by design, so the access is INTENTIONALLY_OPEN_OR_UNSPECIFIED by ' +
-        "the source's own rule. Re-read the branch: choose a label consistent with it, or correct " +
-        'executedBranchPolicy (restricted_or_bypassed, unspecified) if no such deliberate open branch serves this ' +
-        `exchange. ${tail}`
+        `${head} EXPLICIT_RESTRICTION_VIOLATED requires executedBranchPolicy restricted_or_bypassed. ` +
+        'explicitly_open_branch says production code deliberately routes this request onto a branch that skips, ' +
+        'overrides, resets or widens the restriction by design, and unspecified says the source states no ' +
+        'restriction for that branch: either way the access is INTENTIONALLY_OPEN_OR_UNSPECIFIED. Re-read the ' +
+        'branch: choose a label consistent with it, or correct executedBranchPolicy (restricted_or_bypassed) only ' +
+        'if a restriction on that branch, or a same-entity sibling or shared policy restricting it, is bypassed or ' +
+        `misapplied for this actor. ${tail}`
       )
     case 'restriction_basis_not_offered':
       return `${head} restrictionBasis must be exactly one of ${RESTRICTION_BASES.join(', ')}. ${tail}`
@@ -421,7 +432,7 @@ export function submitVerdictRejectionText(
         "actor's role or scope this action or these fields, so the access is INTENTIONALLY_OPEN_OR_UNSPECIFIED by " +
         "the source's own grant: a guard on a sibling branch or another action, or a filter on a different entity, " +
         'never overrules it. Re-read the branch: choose a label consistent with it, or correct executedBranchPolicy ' +
-        `(restricted_or_bypassed, unspecified) if no such grant covers this exchange. ${tail}`
+        `(restricted_or_bypassed) if no such grant covers this exchange. ${tail}`
       )
     case 'restriction_contradicts_restriction_basis':
       return (

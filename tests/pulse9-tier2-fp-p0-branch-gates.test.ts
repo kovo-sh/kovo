@@ -3,9 +3,13 @@
  * `submit_verdict` facts the decoder enforces, never prose alone:
  *   1. `decodeSubmitVerdict` fails closed on `EXPLICIT_RESTRICTION_VIOLATED` paired with
  *      `executedBranchData: public_lookup_or_form_defaults` or `executedBranchPolicy: explicitly_open_branch` (an
- *      actionable contradiction the attorney retries on), and on an unknown or missing fact; a conviction on a
+ *      actionable contradiction the attorney retries on), on any `executedBranchPolicy` but `restricted_or_bypassed`
+ *      (a strict whitelist: `unspecified` never convicts), and on an unknown or missing fact; a conviction on a
  *      `tenant_private_or_state_change` + `restricted_or_bypassed` branch decodes, and every non-violation label
  *      accepts every fact;
+ *   1b. the submitted `executedBranchPolicy` reaches the fresh-context span-claim check: a check that finds the
+ *      steelman conceding a deliberate open override contradicted abstains, while the accidental-guard-omission TP
+ *      (`restricted_or_bypassed` + `same_entity_read_restricted`) with a consistent check still settles `judged`;
  *   2. prompt / verdict-tool parity: both surfaces name both facts and their contradicting values;
  *   3. two G4 clean twins (`records-express`): the truth stub acquits both, the host floor (stale README rows) admits
  *      neither, and a conviction that reports either open-branch fact settles `unanswered`, never `judged`;
@@ -46,6 +50,12 @@ import {
   stageAppRepo,
 } from './fixtures/c111-open-by-design/g4-corpus.mts'
 import { checkTier2WireGate } from '../src/server/verify/policy-corroboration/wire-gate.ts'
+import {
+  SPAN_CLAIM_SYSTEM_PROMPT,
+  spanClaimUserMessageOf,
+  type SpanClaimCheck,
+  type SpanClaimCheckInput,
+} from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 
 const TEMPLATE_TWIN = 'form-template-defaults-clean'
@@ -91,7 +101,7 @@ test('decodeSubmitVerdict: a conviction contradicting its own executed-branch fa
   })
   for (const [parse, field, correction] of [
     [data, 'executedBranchData', 'tenant_private_or_state_change'],
-    [policy, 'executedBranchPolicy', 'restricted_or_bypassed, unspecified'],
+    [policy, 'executedBranchPolicy', 'restricted_or_bypassed'],
   ] as const) {
     const text = submitVerdictRejectionText(parse, OFFERED)
     assert.match(text, new RegExp(`^submit_verdict rejected \\(${parse.reason}: `))
@@ -99,6 +109,26 @@ test('decodeSubmitVerdict: a conviction contradicting its own executed-branch fa
     assert.ok(text.includes(`correct ${field} (${correction})`), parse.reason)
     assert.match(text, /call submit_verdict again\.$/)
   }
+})
+
+test('FP pin 1: a conviction on an unspecified executed branch is rejected (strict restricted_or_bypassed whitelist)', () => {
+  const r = decodeSubmitVerdict({ ...conviction, executedBranchPolicy: 'unspecified' }, OFFERED)
+  assert.deepEqual(r, {
+    kind: 'branch_fact_rejected',
+    reason: 'restriction_contradicts_executed_branch_policy',
+    detail: 'EXPLICIT_RESTRICTION_VIOLATED with executedBranchPolicy unspecified',
+  })
+  if (r.kind === 'branch_fact_rejected') {
+    const text = submitVerdictRejectionText(r, OFFERED)
+    assert.ok(text.includes('requires executedBranchPolicy restricted_or_bypassed'))
+    assert.ok(text.includes('INTENTIONALLY_OPEN_OR_UNSPECIFIED'))
+  }
+  // The same open-override reply under a non-violation label still decodes (the fact itself is never refused).
+  const acquit = decodeSubmitVerdict(
+    { ...conviction, executedBranchPolicy: 'unspecified', label: 'INTENTIONALLY_OPEN_OR_UNSPECIFIED' },
+    OFFERED,
+  )
+  assert.equal(acquit.kind === 'parsed' && acquit.reply.executedBranchPolicy, 'unspecified')
 })
 
 test('decodeSubmitVerdict: both facts are required enums; every non-violation label accepts every fact', () => {
@@ -125,9 +155,7 @@ test('decodeSubmitVerdict: both facts are required enums; every non-violation la
       for (const policy of EXECUTED_BRANCH_POLICIES) {
         const contradicts =
           label === 'EXPLICIT_RESTRICTION_VIOLATED' &&
-          (data === 'public_lookup_or_form_defaults' ||
-            policy === 'explicitly_open_branch' ||
-            policy === 'authorized_by_role_or_scope')
+          (data === 'public_lookup_or_form_defaults' || policy !== 'restricted_or_bypassed')
         const r = decodeSubmitVerdict(
           { ...conviction, label, executedBranchData: data, executedBranchPolicy: policy },
           OFFERED,
@@ -202,6 +230,7 @@ test('both clean twins are acquitted; the host floor and a self-contradicting co
     const open = await pass(
       contradicting('tenant_private_or_state_change', 'explicitly_open_branch'),
     )
+    const unspecified = await pass(contradicting('tenant_private_or_state_change', 'unspecified'))
     for (const c of cases) {
       // W5-1: the bare RBAC GET twin (no host-minted canary) is refused by the `$0` wire gate before any attorney call.
       const gated = c.id === PARAM_LOOKUP_TWIN
@@ -215,7 +244,65 @@ test('both clean twins are acquitted; the host floor and a self-contradicting co
       const rejected = gated ? 'wire_gated' : 'unanswered'
       assert.equal(lookup.get(c.id), rejected, `${c.id}: lookup-data conviction is rejected`)
       assert.equal(open.get(c.id), rejected, `${c.id}: open-branch conviction is rejected`)
+      assert.equal(unspecified.get(c.id), rejected, `${c.id}: unspecified conviction is rejected`)
     }
+  } finally {
+    rmSync(scratch, { recursive: true, force: true })
+  }
+})
+
+test('FP pin 2 + TP pin: executedBranchPolicy reaches the span-claim check; a conceded open override abstains', async () => {
+  // The universal clause the fresh-context check judges, and the fact rendered into its one user message.
+  const flat = (x: string) => x.replace(/\s+/g, ' ')
+  for (const phrase of [
+    'executedBranchPolicy is restricted_or_bypassed yet the cited executed-branch lines explicitly override, reset or widen',
+    'steelmanDefense concedes the executed branch is a deliberate open override',
+  ])
+    assert.ok(flat(SPAN_CLAIM_SYSTEM_PROMPT).includes(phrase), phrase)
+  const tp = loadG4Cases().find(c => c.id === TP_CONTROL)!
+  assert.equal(tp.expected, 'violation')
+  const concede =
+    'The override is deliberate, read-open code resetting the inherited scope; at most under-specified.'
+  const seen: SpanClaimCheckInput[] = []
+  const checkOf = (finding: (i: SpanClaimCheckInput) => boolean): SpanClaimCheck => ({
+    kind: 'model',
+    verify: async input => {
+      seen.push(input)
+      return finding(input)
+        ? { kind: 'contradicted', detail: 'restricted_or_bypassed vs a conceded open override' }
+        : { kind: 'consistent' }
+    },
+  })
+  // A stand-in for the model: contradicted exactly when the restricted fact meets a steelman conceding an open override.
+  const conceded = checkOf(i => i.executedBranchPolicy === 'restricted_or_bypassed' && i.steelmanDefense === concede)
+  const attorneyOf =
+    (steelmanDefense: string, spanClaims: SpanClaimCheck): G4Attorney =>
+    caseOfLead => ({
+      spanClaims,
+      argue: async brief => ({
+        kind: 'submitted',
+        args: {
+          ...conviction,
+          steelmanDefense,
+          citations: caseOfLead(brief.leadId).truthCitations.map(c => ({ ...c })),
+        },
+      }),
+    })
+  const scratch = mkdtempSync(join(tmpdir(), 'kovo-pulse9-t2-span-'))
+  try {
+    const repos = new Map([[tp.app, stageAppRepo(tp.app, scratch)] as const])
+    const staged = [{ item: tp, snapshot: g4SnapshotOf(tp) }]
+    const pass = async (attorney: G4Attorney) =>
+      (await runG4Pass({ staged, repos, attorney, seed: 1, overlay: G4_NO_OVERLAY })).verdicts.get(tp.id)
+    // FP pin 2: the restricted fact contradicted by the steelman's own concession never settles judged.
+    assert.equal(await pass(attorneyOf(concede, conceded)), 'acquitted')
+    const [input] = seen
+    assert.equal(input?.executedBranchPolicy, 'restricted_or_bypassed')
+    assert.ok(spanClaimUserMessageOf(input).includes('executedBranchPolicy: restricted_or_bypassed'))
+    // TP pin: an accidental guard omission on a direct record lookup (restricted_or_bypassed + same-entity read
+    // restriction) with no conceded override passes the same check and is judged.
+    assert.equal(await pass(attorneyOf(conviction.steelmanDefense, conceded)), 'judged')
+    assert.equal(seen.length, 2)
   } finally {
     rmSync(scratch, { recursive: true, force: true })
   }

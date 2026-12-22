@@ -13,6 +13,7 @@
  */
 import { assertNever } from '../../../shared/run-status.ts'
 import type { CitedSpan, SpanCitation, SpanVerification } from './span-attestor.ts'
+import type { ExecutedBranchPolicy } from './submit-verdict.ts'
 import type { Tier2WireGateResult } from './wire-gate.ts'
 
 /** The three labels the Defense-Attorney chooses from (offered in a per-call host-drawn permutation). */
@@ -33,6 +34,8 @@ export type LabelPermutation = readonly [
 export interface DefenseAttorneyReply {
   readonly violationCase: string
   readonly steelmanDefense: string
+  /** The executed-branch policy fact the reply submitted (the span-claim check tests it against the cited bytes). */
+  readonly executedBranchPolicy: ExecutedBranchPolicy
   readonly label: DefenseAttorneyLabel
   readonly citations: readonly SpanCitation[]
 }

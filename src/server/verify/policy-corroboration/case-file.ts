@@ -123,7 +123,9 @@ or metadata. Submit production code's decision for that branch as executedBranch
 restriction on that branch, or a same-entity sibling or shared policy restricting it, is bypassed or misapplied for this
 actor; explicitly_open_branch when the source deliberately routes this request onto a branch that skips the
 restriction by design (e.g. a lookup or options branch that serves dropdown values without the guard its other
-branches run, or an unconditional read-open directory whose reads skip the guard its writes run);
+branches run, an unconditional read-open directory whose reads skip the guard its writes run, or a search or
+directory branch whose code explicitly overrides, resets or widens an inherited / parent query scope by design, as
+opposed to a guard omitted on a direct record lookup);
 authorized_by_role_or_scope when the executed branch explicitly grants this actor's role or scope (e.g. a scoped
 role with an explicit action or field-read grant) this action or these fields — a guard on a sibling branch or
 another action (e.g. an edit refused to that role), or a filter on a different entity, never overrules that grant;
@@ -133,8 +135,11 @@ returned or mutated denies or filters out this actor class; explicit_read_grant_
 entity are granted unconditionally or explicitly to this actor and only writes are guarded (a read-open /
 write-restricted split); different_entity_only when the only restriction found filters or guards a different
 entity (e.g. a sibling model's scope); none when no restriction is found. public_lookup_or_form_defaults,
-explicitly_open_branch, authorized_by_role_or_scope and every restrictionBasis other than
-same_entity_read_restricted never pair with EXPLICIT_RESTRICTION_VIOLATED.
+every executedBranchPolicy other than restricted_or_bypassed (explicitly_open_branch, authorized_by_role_or_scope,
+unspecified) and every restrictionBasis other than same_entity_read_restricted never pair with
+EXPLICIT_RESTRICTION_VIOLATED. If your steelmanDefense concedes the executed branch is a deliberate open or
+read-only override of the restriction (at most under-specified rather than a proven misapplied restriction), the
+label MUST be INTENTIONALLY_OPEN_OR_UNSPECIFIED.
 Active runtime grants that justify INTENTIONALLY_OPEN_OR_UNSPECIFIED are: a verified capability/share token for
 this request, an isPublic/visibility check satisfied by this record, a matched collaborator/ACL/role grant for this
 actor, or self-scoping to the caller's own records. A tenant-scoped role (an organization or tenant role such as an

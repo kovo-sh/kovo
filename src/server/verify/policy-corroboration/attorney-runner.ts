@@ -303,6 +303,7 @@ async function spanClaimGated(
       {
         violationCase: reply.violationCase,
         steelmanDefense: reply.steelmanDefense,
+        executedBranchPolicy: reply.executedBranchPolicy,
         citedSpans: verdict.citedSpans.map(({ path, startLine, endLine, text }) => ({
           path,
           startLine,
