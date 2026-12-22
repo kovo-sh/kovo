@@ -8,15 +8,15 @@
 # The trusted classifier beside this file (never the merged tree's copy, and independent of the sourcing script).
 MERGE_RC_VERDICT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-# rc_verdict <rc> <exits> <label>: THE child-exit classifier of every merge-stream check (scripts/lib/merge-infra-verdict.mts
-# gateVerdict; QA 12c462955). <exits> names the calling gate's OWN exit declaration as `scripts/<module>#<EXPORT>`
+# rc_verdict <rc> <exits> <label>: THE child-exit classifier of every merge-stream check (scripts/lib/merge-rc-verdict.mts ->
+# merge-infra-verdict.mts gateVerdict; QA 12c462955). <exits> names the calling gate's OWN exit declaration as `scripts/<module>#<EXPORT>`
 # (e.g. scripts/lib/merge-infra-verdict.mts#WORKER_GATE_EXITS), imported from the trusted tree beside this file —
 # never a shell literal list. Prints `conclusive` (a declared verdict exit) or `inconclusive <fault>: <detail>`: every
 # exit outside the declared verdict set (a setup / usage exit 2, 75, 124, 126 / 127, > 128) and a missing rc named no
 # verdict on the branch. A classifier that cannot run (or a missing / bad <exits>) is inconclusive too (fail closed:
 # retried, never blamed).
 rc_verdict() {
-  node "${MERGE_RC_VERDICT_DIR}/merge-infra-verdict.mts" rc-verdict "$1" "$3" "$2" 2>/dev/null \
+  node "${MERGE_RC_VERDICT_DIR}/merge-rc-verdict.mts" rc-verdict "$1" "$3" "$2" 2>/dev/null \
     || echo "inconclusive no_verdict: ${3}: exit-status classifier did not run (rc=${1})"
 }
 
