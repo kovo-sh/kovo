@@ -43,7 +43,7 @@ import {
 } from './route-mount-prefix.ts'
 import { isLiveWriteFoothold, isStateChangingOp } from './route-write-siblings.ts'
 import { methodClassFamilyOf, observedReadOnlyIdRoutesOf } from './route-write-siblings.ts'
-import { unsentWriteSiblingsOf, type ObservedReadOnlyIdRouteGap } from './route-write-siblings.ts'
+import { unsentWriteSiblingsOf } from './route-write-siblings.ts'
 import type { NotFoundOnlyRoute, RouteLedgerProbeCoverage } from './root-route-probe-coverage.ts'
 import { OPENAPI_ROUTES_DOC, type OpenapiRouteRow } from './seam-surface.ts'
 import { servedSpecOpsOf, type ServedSpecFold, type ServedSpecScan } from './served-openapi-ops.ts'
@@ -51,59 +51,41 @@ import { probeObservedMountSpecs, type MountSpecProbePort } from './served-opena
 import { assertNever } from './seam-contracts.ts'
 import { MountPrefixSingleFlight } from './mount-prefix-single-flight.ts'
 import { operationMatchesLeadRoute } from './swarm-board.ts'
+import type {
+  RouteSighting,
+  LedgerPersona,
+  UnprovedLive2xxOp,
+  RouteStrataGap,
+  RouteLedgerCoverage,
+  WireAnomalyKind,
+  WireAnomalyOrigin,
+  WireAnomaly,
+  RouteLedgerRoundFold,
+  RouteLedgerFactKind,
+  RouteLedgerFact,
+  RouteLedgerDelta,
+  RouteLedgerFold,
+  SwarmRouteLedgerOptions,
+} from './swarm-route-ledger-types.ts'
+export type {
+  RouteSighting,
+  LedgerPersona,
+  UnprovedLive2xxOp,
+  RouteStrataGap,
+  RouteLedgerCoverage,
+  WireAnomalyKind,
+  WireAnomalyOrigin,
+  WireAnomaly,
+  RouteLedgerRoundFold,
+  RouteLedgerFactKind,
+  RouteLedgerFact,
+  RouteLedgerDelta,
+  RouteLedgerFold,
+  SwarmRouteLedgerOptions,
+} from './swarm-route-ledger-types.ts'
 
 /** `/kovo-shared/<file>`: one raw JSONL line per explored exchange of the whole run. */
 export const ROUTE_LEDGER_FILE = 'route-ledger.jsonl'
-
-/** One first-seen `(persona, status)` sighting of a route: who sent it and which worker round showed it. */
-export interface RouteSighting {
-  readonly persona: string
-  readonly status: number
-  readonly workerId: string
-  readonly roundId: string
-  /** The host fact-log exchange id of the first such sighting (`''`: unbound, never folded into a wire lead). */
-  readonly exchangeId: string
-  /** Host-attested: the persona is an `authenticated` roster persona (`false`: anonymous or not on the roster). */
-  readonly authenticated: boolean
-}
-
-/** The attested persona roster facts a sighting's `authenticated` tag reads (a subset of `SwarmFloorPersona`). */
-export interface LedgerPersona {
-  readonly id: string
-  readonly authenticated: boolean
-  /** Host-attested tenant / role of the persona's principal (`null`: anonymous or unresolved, never guessed). */
-  readonly tenant: string | null
-  readonly role: string | null
-}
-
-/** Unproved `METHOD /template` with an anonymous, >= 2 strata or single-stratum write (`isLiveWriteFoothold`) `2xx`. */
-export interface UnprovedLive2xxOp {
-  readonly op: string
-  /** The distinct strata (`stratumOf`) answered `2xx`, first-seen order. */
-  readonly strata2xx: readonly string[]
-  /** Every `2xx` sighting (`renderSighting`), first-seen order. */
-  readonly sightings: readonly string[]
-}
-
-/**
- * One untested boundary on an observed operation: configured authenticated strata no sighting came from, a live-`2xx`
- * `GET` whose discovered state-changing siblings on its shape were never sent, one per method (`unsentWriteSiblingsOf`),
- * or, with no discovered write route at all, a live-`2xx` id `GET` no write was sent on (`observedReadOnlyIdRoutesOf`).
- */
-export type RouteStrataGap =
-  | { readonly kind: 'missing_strata'; readonly op: string; readonly missing: readonly string[] }
-  | {
-      readonly kind: 'no_write_sibling'
-      readonly op: string
-      readonly unsentWriteSiblings: readonly string[]
-    }
-  | ObservedReadOnlyIdRouteGap
-
-/** The ledger's raw route-coverage queries (complete, unclipped; never a gate). */
-export interface RouteLedgerCoverage extends RouteLedgerProbeCoverage {
-  readonly unprovedLive2xxOps: readonly UnprovedLive2xxOp[]
-  readonly routeStrataGaps: readonly RouteStrataGap[]
-}
 
 /**
  * A persona's boundary stratum: `tenant=<t>,role=<r>` from the attested roster, `anonymous` for an unauthenticated
@@ -114,66 +96,6 @@ function stratumOf(persona: LedgerPersona | undefined, id: string): string {
   if (persona === undefined || (persona.tenant === null && persona.role === null))
     return `persona=${id}`
   return `tenant=${persona.tenant ?? '-'},role=${persona.role ?? '-'}`
-}
-
-export type WireAnomalyKind =
-  | RouteLedgerFactKind
-  | 'foreign_canary'
-  | 'redirect_canary'
-  | 'vertical_canary'
-  | 'unexplored_template'
-  | 'wire_leak_unconfirmed'
-
-/** Where an anomaly's wire evidence lives: an explore round (replayed `--from r<N>`) or a browser capture line. */
-export type WireAnomalyOrigin =
-  | { readonly kind: 'round'; readonly workerId: string; readonly roundId: string }
-  | { readonly kind: 'browser'; readonly visit: string; readonly line: number }
-
-/** One bound, unretired wire anomaly on one exact `(method, pathTemplate)` (raw wire values, never a verdict). */
-export interface WireAnomaly {
-  readonly kind: WireAnomalyKind
-  readonly method: string
-  readonly pathTemplate: string
-  /** Host fact-log exchange ids (browser: `<visit>#L<line>` capture refs) the anomaly rests on; never empty. */
-  readonly exchangeIds: readonly string[]
-  readonly origin: WireAnomalyOrigin
-  /** Raw wire values: sightings with their attested auth tag, canary owners, redirect origin, auto-matrix note. */
-  readonly detail: string
-}
-
-/** One explore round's non-exchange outputs to fold: its auto-matrix rows and the run's browser wire index. */
-export interface RouteLedgerRoundFold {
-  readonly workerId: string
-  readonly roundId: string
-  readonly autoMatrix: readonly ExploreAutoMatrixRow[]
-  /** Host path of the run-shared `wire-index.jsonl` (`null` before the run plane exists). */
-  readonly wireIndexFile: string | null
-}
-
-export type RouteLedgerFactKind = 'status_split' | 'multi_persona_write'
-
-/** One cross-round differential on one exact `(method, pathTemplate)`; `sightings` in first-seen order. */
-export interface RouteLedgerFact {
-  readonly kind: RouteLedgerFactKind
-  readonly method: string
-  readonly pathTemplate: string
-  readonly sightings: readonly RouteSighting[]
-}
-
-/** The differentials one fold newly opened (`[]`: nothing changed across rounds). */
-export interface RouteLedgerDelta {
-  readonly roundId: string
-  readonly facts: readonly RouteLedgerFact[]
-}
-
-/** One explore round to fold: its exchanges, the run's configured persona count, and the run plane host dir. */
-export interface RouteLedgerFold {
-  readonly workerId: string
-  readonly roundId: string
-  readonly exchanges: readonly ExploreScriptExchange[]
-  readonly personaCount: number
-  /** Host directory of the run-shared plane (`/kovo-shared`) the JSONL line lands in. */
-  readonly plane: string
 }
 
 interface RouteEntry {
@@ -188,15 +110,6 @@ interface AnomalyState {
   readonly kind: WireAnomalyKind
   readonly route: string
   retired: boolean
-}
-
-export interface SwarmRouteLedgerOptions {
-  readonly target: string
-  readonly counter: (name: string, delta?: number) => void
-  /** The run's attested persona roster (`SwarmFloorPersona`): tags each sighting `authenticated`. */
-  readonly personas: readonly LedgerPersona[]
-  /** Receives each bound, unretired anomaly exactly once (the host-authored `wire_fact` board lead). */
-  readonly onAnomaly: (anomaly: WireAnomaly) => void
 }
 
 /** Run-scoped `(method, pathTemplate)` ledger shared by every worker of one run (disposed with the run). */
