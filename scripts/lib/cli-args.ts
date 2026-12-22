@@ -101,6 +101,7 @@ export function formatCliHelp(): string {
     'Usage:',
     '  kovo scan [options]',
     '  kovo seed synthesize | apply | verify [options]   (see "kovo seed --help")',
+    '  kovo auth-capture --origin <url> --persona <handle> --out <file>   Capture a signed-in browser persona',
     '  kovo doctor --json                                Host readiness + model source (one kovo.agent/v1 envelope)',
     '  kovo agent-help [--json]                          Print the coding-agent guide (docs/agent/SKILL.md)',
     '',
