@@ -255,8 +255,16 @@ describe('browser egress: explicitly granted plaintext loopback origin', () => {
     assert.equal(proxyConfigs.length, 1)
     assert.ok(result, 'visit result')
     assert.ok(result.exchanges.length >= 1, 'browserExchanges >= 1 for the granted loopback origin')
-    assert.equal(documentStatus, 200, 'the WireTap fulfills the document from the real broker exchange')
-    assert.deepEqual(targetHits, ['/projects/1/data/', '/projects/1/data/'], 'broker document hop + granted proxy hop')
+    assert.equal(
+      documentStatus,
+      200,
+      'the WireTap fulfills the document from the real broker exchange',
+    )
+    assert.deepEqual(
+      targetHits,
+      ['/projects/1/data/', '/projects/1/data/'],
+      'broker document hop + granted proxy hop',
+    )
     assert.equal(proxied.granted?.status, 200, proxied.granted?.body)
     assert.match(proxied.granted?.body ?? '', /lab/)
     assert.equal(proxied.otherPort?.status, 403)

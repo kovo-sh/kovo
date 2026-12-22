@@ -24,7 +24,11 @@ import type {
   WireTapSite,
 } from '../src/server/boundary/browser/wire-tap.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
-import type { Grant, PublicAddress, RawHttpResponse } from '../src/server/boundary/transport/broker.ts'
+import type {
+  Grant,
+  PublicAddress,
+  RawHttpResponse,
+} from '../src/server/boundary/transport/broker.ts'
 
 const APP = 'https://app.example.test'
 const API = 'https://api.example.test'

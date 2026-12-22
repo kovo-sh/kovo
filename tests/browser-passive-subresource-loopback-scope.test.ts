@@ -17,7 +17,11 @@ import {
 } from '../src/server/boundary/browser/scoped-browser-request-policy.ts'
 import type { PlaywrightBrowserLike } from '../src/server/boundary/browser/scoped-browser-types.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
-import type { Grant, PublicAddress, RawHttpResponse } from '../src/server/boundary/transport/broker.ts'
+import type {
+  Grant,
+  PublicAddress,
+  RawHttpResponse,
+} from '../src/server/boundary/transport/broker.ts'
 import { RequestAdmissionEngine } from '../src/server/boundary/transport/request-admission.ts'
 import { UNGUARDED_REQUESTS } from '../src/server/boundary/browser/wire-tap-request-guard.ts'
 
@@ -146,7 +150,8 @@ async function armedVisitHops(base: Grant) {
   const audits: Array<{ outcome: string; origin: string; reasonCode: string | null }> = []
   const grant: Grant = {
     ...base,
-    audit: (outcome, origin, _status, meta) => void audits.push({ outcome, origin, reasonCode: meta?.reasonCode ?? null }),
+    audit: (outcome, origin, _status, meta) =>
+      void audits.push({ outcome, origin, reasonCode: meta?.reasonCode ?? null }),
   }
   const browser = new ScopedBrowser(wireBroker(sent), {
     launchBrowser: async () =>
@@ -197,7 +202,10 @@ describe('passive subresource gate: page-referenced host-loopback literals', () 
 
   test('scopePolicy grant: no loopback-literal hop reaches the broker (https CDN twin still forwarded)', async () => {
     const { sent, audits } = await armedVisitHops(scopedGrant())
-    assert.deepEqual(sent.map(h => h.href), [`${APP}/page`])
+    assert.deepEqual(
+      sent.map(h => h.href),
+      [`${APP}/page`],
+    )
     assert.deepEqual(
       audits.filter(a => isLoopbackLiteralOrigin(a.origin)),
       [

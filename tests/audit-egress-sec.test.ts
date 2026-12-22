@@ -785,7 +785,9 @@ describe('C5 & H9: ScopedBrowser isolation, cookie filtering, ScopePolicy, WS gu
       scopePolicy,
     }
     const sentUrls: string[] = []
-    const transport = async (url: URL, _addr: PublicAddress, _signal: AbortSignal, options?: { method?: string }): Promise<RawHttpResponse> => {
+    const transport = async (
+      url: URL, _addr: PublicAddress, _signal: AbortSignal, options?: { method?: string },
+    ): Promise<RawHttpResponse> => {
       sentUrls.push(`${options?.method ?? 'GET'} ${url.href}`)
       const body = '<html><body>ok</body></html>'
       return { status: 200, headers: { 'content-type': 'text/html' }, body, bodyBytes: Buffer.byteLength(body) }

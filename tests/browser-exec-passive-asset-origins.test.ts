@@ -26,7 +26,11 @@ import type {
   PlaywrightBrowserLike,
 } from '../src/server/boundary/browser/scoped-browser-types.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
-import type { Grant, PublicAddress, RawHttpResponse } from '../src/server/boundary/transport/broker.ts'
+import type {
+  Grant,
+  PublicAddress,
+  RawHttpResponse,
+} from '../src/server/boundary/transport/broker.ts'
 import { HostMintedOracle } from '../src/server/proof-receipt.ts'
 import {
   mintBrowserExecNonce,
@@ -157,12 +161,18 @@ const publicAddr: PublicAddress = { address: '93.184.216.34', family: 4 }
  */
 function wireBroker(sent: WireHop[], bodyFor: (path: string) => string): RequestBroker {
   const transport = async (
-    url: URL, _addr: PublicAddress, _signal: AbortSignal, options?: { headers?: Record<string, string> },
+    url: URL,
+    _addr: PublicAddress,
+    _signal: AbortSignal,
+    options?: { headers?: Record<string, string> },
   ): Promise<RawHttpResponse> => {
     const header = (name: string) =>
       Object.entries(options?.headers ?? {}).find(([k]) => k.toLowerCase() === name)?.[1] ?? null
     sent.push({
-      origin: url.origin, pathAndQuery: `${url.pathname}${url.search}`, cookie: header('cookie'), authorization: header('authorization'),
+      origin: url.origin,
+      pathAndQuery: `${url.pathname}${url.search}`,
+      cookie: header('cookie'),
+      authorization: header('authorization'),
     })
     const body = bodyFor(`${url.pathname}${url.search}`)
     return {
@@ -256,7 +266,11 @@ describe('passive subresource gate (fake Chromium, real WireTap)', () => {
         [{ path: '/sri.js', cookie: null }],
         'the CDN Set-Cookie from visit one never rides a passive hop',
       )
-      assert.equal(sent.find(r => r.origin === APP)?.cookie, 'sid_app=jar-bound', 'the document hop rides the probe-session jar')
+      assert.equal(
+        sent.find(r => r.origin === APP)?.cookie,
+        'sid_app=jar-bound',
+        'the document hop rides the probe-session jar',
+      )
       assert.equal(outcomes.find(o => o.url === `${CDN}/w.js`)?.fulfilled, `${WIDGET}//v1`)
       assert.deepEqual(second.subresources?.pinned, first.subresources?.pinned)
 
