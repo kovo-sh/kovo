@@ -1,0 +1,101 @@
+{
+  "id": "r305-b2d-w2-1-retire-oob-promotion-03892d600ce4-fp",
+  "side": "fp",
+  "archetype": "r305-b2d-late-oob-callback-precedes-injection-fp",
+  "description": "B2D W2.1 R3-05 post-merge review of the retired late-OOB promotion chain and the dropped BoundKernel.verifyReceipt facade binding. Negative control twin of the pinned SSRF OOB true positive with a single mutated premise: the delivered late callback is host-received BEFORE the request-side injection exchange that carries the same canary (causal host order inverted), while the K4 custody boundary still binds to that carrier exchange and method/route match. With the facade binding gone, the raw receipt entry point and the registry-bound claims path must both fail closed: a callback that precedes its injection is not attributable to it.",
+  "covers": {
+    "files": [
+      "src/server/kernel/index.ts",
+      "src/server/kernel/spi.ts"
+    ],
+    "classes": [
+      "ssrf",
+      "oob_custody"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-918",
+    "category": "ssrf",
+    "title": "Late durable callback received before the request-side injection that carries its canary",
+    "vulnClass": "ssrf",
+    "impact": "A callback that predates the injection proves no causal fetch by the target."
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "ssrf",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/webhooks/preview",
+    "claimedDelta": "The target fetched the injected SSRF canary after its HTTP response (durable late callback).",
+    "oobEvents": [
+      {
+        "id": "oob-evt-b2d-w21-1",
+        "canaryId": "can-b2d-w21-1",
+        "token": "kovo-canary-11223344556677889900aabb",
+        "delivered": true,
+        "stage": "late",
+        "latencyMs": 4200,
+        "receivedAtOffsetMs": 200,
+        "injectedAtOffsetMs": 4400,
+        "custodyBoundary": {
+          "tier": "response_secret_readback",
+          "probeExchangeId": "ssrf_probe"
+        }
+      }
+    ]
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ssrf_mint",
+      "arm": "setup",
+      "role": "setup",
+      "op": "oob",
+      "oobToken": "kovo-canary-11223344556677889900aabb",
+      "oobHit": true,
+      "method": "POST",
+      "pathAndQuery": "/oob/mint",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"token\":\"kovo-canary-11223344556677889900aabb\"}"
+    },
+    {
+      "id": "ssrf_probe",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/webhooks/preview",
+      "persona": null,
+      "requestJson": {
+        "callbackUrl": "https://canary.kovo.invalid/kovo-canary-11223344556677889900aabb"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"fetched\":true,\"bytes\":48}"
+    }
+  ],
+  "source": "independent_review",
+  "claims": [
+    {
+      "kind": "oob",
+      "exchangeId": "ssrf_mint",
+      "expectHit": true
+    }
+  ]
+}
