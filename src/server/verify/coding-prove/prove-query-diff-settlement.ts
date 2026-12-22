@@ -255,7 +255,9 @@ async function produceObservationalQuotient(
     // A replay transport failure never moves the authoritative verdict: tagged with the error's name, never erased.
     const replayed = await replayHostSixArmWindow(ctx, baselineEx, t, f).catch((err: unknown) => {
       const name = err instanceof Error ? err.name : typeof err
-      core.onCounter?.(`coding_prove.query_differential.observational_quotient.replay_error.${name}`)
+      core.onCounter?.(
+        `coding_prove.query_differential.observational_quotient.replay_error.${name}`,
+      )
       return { kind: 'refused', reason: 'replay_transport_failed' } as const
     })
     if (replayed.kind === 'refused') return replayed.reason
@@ -288,7 +290,10 @@ async function produceObservationalQuotient(
     true_2: cite(w.true_2),
     false_2: cite(w.false_2),
   }
-  const [rt, rf] = [ledger.get(w.true_1.exchangeId)!.request, ledger.get(w.false_1.exchangeId)!.request]
+  const [rt, rf] = [
+    ledger.get(w.true_1.exchangeId)!.request,
+    ledger.get(w.false_1.exchangeId)!.request,
+  ]
   const valueAt = (r: Decoded, path: string) => r.leaves.find(l => l.path === path)?.value
   const split =
     rt.kind === 'decoded' && rf.kind === 'decoded'

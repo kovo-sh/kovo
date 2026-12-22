@@ -307,7 +307,12 @@ describe('observational_quotient producer: query_differential round telemetry (l
     const counters = rt.counters()
     const tags = Object.entries(counters).filter(([k]) => k.startsWith(PREFIX))
     const settlements = tags.reduce((n, [, c]) => n + c, 0)
-    return { out, tags, settlements, windows: counters['coding_prove.query_diff.six_arm_replay'] ?? 0 }
+    return {
+      out,
+      tags,
+      settlements,
+      windows: counters['coding_prove.query_diff.six_arm_replay'] ?? 0,
+    }
   }
 
   it('no recorded baseline repeat: the host replays a fresh six-arm window base_1 < base_2 < t1 < f1 < f2 < t2', async () => {
@@ -412,7 +417,7 @@ describe('replayHostSixArmWindow: host choreography (unit)', () => {
       aHandle: 'hA',
       bEqualHandle: 'hEq',
       bUnequalHandle: 'hNe',
-      format: 'string',
+      format: 'alphanumeric',
       aValue: 'x.y',
       bEqualValue: 'x.y',
       bUnequalValue: 'y.x',
@@ -428,13 +433,12 @@ describe('replayHostSixArmWindow: host choreography (unit)', () => {
     assert.equal(out.kind, 'replayed')
     if (out.kind !== 'replayed') return
     assert.deepEqual(
-      [out.window.base_1, out.window.base_2, out.window.true_1, out.window.false_1].map(e => e.exchangeId),
+      [out.window.base_1, out.window.base_2, out.window.true_1, out.window.false_1].map(
+        e => e.exchangeId,
+      ),
       ['r1', 'r2', 'r3', 'r4'],
     )
-    assert.deepEqual(
-      [out.window.false_2.exchangeId, out.window.true_2.exchangeId],
-      ['r5', 'r6'],
-    )
+    assert.deepEqual([out.window.false_2.exchangeId, out.window.true_2.exchangeId], ['r5', 'r6'])
     assert.deepEqual(
       sent.map(x => x.src),
       ['b', 'b', 't', 'f', 'f', 't'],
@@ -442,10 +446,34 @@ describe('replayHostSixArmWindow: host choreography (unit)', () => {
     assert.equal(sent[0]!.swaps.size + sent[1]!.swaps.size, 0)
     const [p1, p2] = state.booleanOperands.slice(1)
     assert.ok(p1 && p2 && state.booleanOperands.length === 3)
-    assert.deepEqual([...sent[2]!.swaps], [['hA', p1.aHandle], ['hEq', p1.bEqualHandle]])
-    assert.deepEqual([...sent[3]!.swaps], [['hA', p1.aHandle], ['hNe', p1.bUnequalHandle]])
-    assert.deepEqual([...sent[4]!.swaps], [['hA', p2.aHandle], ['hNe', p2.bUnequalHandle]])
-    assert.deepEqual([...sent[5]!.swaps], [['hA', p2.aHandle], ['hEq', p2.bEqualHandle]])
+    assert.deepEqual(
+      [...sent[2]!.swaps],
+      [
+        ['hA', p1.aHandle],
+        ['hEq', p1.bEqualHandle],
+      ],
+    )
+    assert.deepEqual(
+      [...sent[3]!.swaps],
+      [
+        ['hA', p1.aHandle],
+        ['hNe', p1.bUnequalHandle],
+      ],
+    )
+    assert.deepEqual(
+      [...sent[4]!.swaps],
+      [
+        ['hA', p2.aHandle],
+        ['hNe', p2.bUnequalHandle],
+      ],
+    )
+    assert.deepEqual(
+      [...sent[5]!.swaps],
+      [
+        ['hA', p2.aHandle],
+        ['hEq', p2.bEqualHandle],
+      ],
+    )
     assert.notEqual(p1.aValue, p2.aValue)
   })
 })
