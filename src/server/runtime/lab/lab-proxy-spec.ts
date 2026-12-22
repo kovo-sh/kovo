@@ -378,15 +378,16 @@ export function composeHealthcheckToSpec(
   return spec
 }
 
-/** Shell word separators: whitespace and quote characters (a healthcheck is argv or one `CMD-SHELL` string). */
-const HEALTHCHECK_WORD_SEPARATORS = new Set([' ', '\t', '\n', '\r', "'", '"', '`'])
+/** A shell word separator: whitespace or a quote character (a healthcheck is argv or one `CMD-SHELL` string). */
+const isHealthcheckWordSeparator = (ch: string): boolean =>
+  ch.trim() === '' || ch === "'" || ch === '"' || ch === '`'
 
 /** The words of one healthcheck argv part, split on whitespace and shell quotes. */
 function healthcheckWords(part: string): string[] {
   const words: string[] = []
   let word = ''
   for (const ch of part) {
-    if (HEALTHCHECK_WORD_SEPARATORS.has(ch)) {
+    if (isHealthcheckWordSeparator(ch)) {
       if (word.length > 0) words.push(word)
       word = ''
     } else word += ch

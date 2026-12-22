@@ -373,67 +373,69 @@ describe('coordinator: the boot mount-spec probe runs before the Root Turn 0', (
 })
 
 /** Serve a context-mounted Swagger-UI chain on loopback, seed its boot facts via `seed`, and walk it pre-Turn-0. */
-async function walkSwaggerChainFromBootFacts(seed: (origin: string) => Promise<void>): Promise<void> {
-    // A context-mounted target whose only pre-Turn-0 fact is its health path; the spec sits at a non-conventional
-    // location, so only the initializer -> swagger-config -> spec chain under the health-derived mount reaches it.
-    const served: Record<string, { type: string; body: string }> = {
-      '/app-ctx/swagger-ui/swagger-initializer.js': {
-        type: 'application/javascript',
-        body: 'window.ui = SwaggerUIBundle({ configUrl: "/app-ctx/ui-config/app-a", dom_id: "#ui" })',
-      },
-      '/app-ctx/ui-config/app-a': {
-        type: 'application/json',
-        body: JSON.stringify({ url: '/app-ctx/specs/app-a.json' }),
-      },
-      '/app-ctx/specs/app-a.json': { type: 'application/json', body: SPEC },
+async function walkSwaggerChainFromBootFacts(
+  seed: (origin: string) => Promise<void>,
+): Promise<void> {
+  // A context-mounted target whose only pre-Turn-0 fact is its health path; the spec sits at a non-conventional
+  // location, so only the initializer -> swagger-config -> spec chain under the health-derived mount reaches it.
+  const served: Record<string, { type: string; body: string }> = {
+    '/app-ctx/swagger-ui/swagger-initializer.js': {
+      type: 'application/javascript',
+      body: 'window.ui = SwaggerUIBundle({ configUrl: "/app-ctx/ui-config/app-a", dom_id: "#ui" })',
+    },
+    '/app-ctx/ui-config/app-a': {
+      type: 'application/json',
+      body: JSON.stringify({ url: '/app-ctx/specs/app-a.json' }),
+    },
+    '/app-ctx/specs/app-a.json': { type: 'application/json', body: SPEC },
+  }
+  const server = createServer((req, res) => {
+    const hit = served[new URL(req.url ?? '/', 'http://x').pathname]
+    res.writeHead(hit ? 200 : 404, { 'content-type': hit?.type ?? 'text/plain' })
+    res.end(hit?.body ?? 'not found')
+  })
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  after(() => {
+    server.closeAllConnections()
+    server.close()
+  })
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  await seed(origin)
+  const order: string[] = []
+  const send: MountSpecProbePort['send'] = async (_persona, req) => {
+    order.push(`send ${new URL(req.url).pathname}`)
+    const res = await fetch(req.url)
+    return {
+      status: res.status,
+      headers: Object.fromEntries(res.headers),
+      body: await res.text(),
     }
-    const server = createServer((req, res) => {
-      const hit = served[new URL(req.url ?? '/', 'http://x').pathname]
-      res.writeHead(hit ? 200 : 404, { 'content-type': hit?.type ?? 'text/plain' })
-      res.end(hit?.body ?? 'not found')
-    })
-    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
-    after(() => {
-      server.closeAllConnections()
-      server.close()
-    })
-    const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
-    await seed(origin)
-    const order: string[] = []
-    const send: MountSpecProbePort['send'] = async (_persona, req) => {
-      order.push(`send ${new URL(req.url).pathname}`)
-      const res = await fetch(req.url)
-      return {
-        status: res.status,
-        headers: Object.fromEntries(res.headers),
-        body: await res.text(),
-      }
-    }
-    const turn0 = await runToTurn0({
-      order,
-      target: `${origin}/`,
-      send,
-      vault: { listTemplates: () => [], listConcreteGets: () => [] },
-    })
-    const at = (s: string): number => order.indexOf(`send ${s}`)
-    const llmAt = order.indexOf('llm turn0')
-    const chain = [
-      '/app-ctx/swagger-ui/swagger-initializer.js',
-      '/app-ctx/ui-config/app-a',
-      '/app-ctx/specs/app-a.json',
-    ].map(at)
-    assert.ok(llmAt > 0, `the Root ran: ${order}`)
-    assert.ok(
-      chain.every((i, k) => i >= 0 && (k === 0 || i > chain[k - 1]!)),
-      `chain order: ${order}`,
-    )
-    assert.ok(chain[2]! < llmAt, `spec fetched before Turn 0: ${order}`)
-    const offMount = order.filter(
-      s => s !== 'llm turn0' && s !== 'send /' && !s.startsWith('send /app-ctx/'),
-    )
-    assert.deepEqual(offMount, [], 'the boot probe stays under the health-derived mount')
-    assert.equal(turn0?.openapiRows, 2)
-    assert.equal(turn0?.counters.get('coding_swarm.route_ledger.served_spec_ops'), 2)
+  }
+  const turn0 = await runToTurn0({
+    order,
+    target: `${origin}/`,
+    send,
+    vault: { listTemplates: () => [], listConcreteGets: () => [] },
+  })
+  const at = (s: string): number => order.indexOf(`send ${s}`)
+  const llmAt = order.indexOf('llm turn0')
+  const chain = [
+    '/app-ctx/swagger-ui/swagger-initializer.js',
+    '/app-ctx/ui-config/app-a',
+    '/app-ctx/specs/app-a.json',
+  ].map(at)
+  assert.ok(llmAt > 0, `the Root ran: ${order}`)
+  assert.ok(
+    chain.every((i, k) => i >= 0 && (k === 0 || i > chain[k - 1]!)),
+    `chain order: ${order}`,
+  )
+  assert.ok(chain[2]! < llmAt, `spec fetched before Turn 0: ${order}`)
+  const offMount = order.filter(
+    s => s !== 'llm turn0' && s !== 'send /' && !s.startsWith('send /app-ctx/'),
+  )
+  assert.deepEqual(offMount, [], 'the boot probe stays under the health-derived mount')
+  assert.equal(turn0?.openapiRows, 2)
+  assert.equal(turn0?.counters.get('coding_swarm.route_ledger.served_spec_ops'), 2)
 }
 
 /** The container-engine argv edge of ONE attached container publishing `origin`'s port with `Healthcheck.Test`. */
@@ -454,29 +456,45 @@ function attachedEngine(origin: string, test: readonly string[], argvs: string[]
 describe('attach health path: the declared container healthcheck yields the context mount', () => {
   it('deriveHealthPathFromHealthcheck reads raw HTTP request lines and URLs, never a bare TCP check', () => {
     const derive = (test: string[]) => deriveHealthPathFromHealthcheck({ test })
-    const raw = 'exec 3<>/dev/tcp/127.0.0.1/8080 && printf "GET /app-ctx/actuator/health HTTP/1.0\\r\\n\\r\\n" >&3'
+    const raw =
+      'exec 3<>/dev/tcp/127.0.0.1/8080 && printf "GET /app-ctx/actuator/health HTTP/1.0\\r\\n\\r\\n" >&3'
     assert.equal(derive(['CMD-SHELL', raw]), '/app-ctx/actuator/health')
-    assert.equal(derive(['CMD', 'curl', '-fsS', 'http://localhost:8080/app-ctx/health?full=1']), '/app-ctx/health')
-    assert.equal(derive(['CMD-SHELL', "wget -qO- 'http://localhost:${PORT}/app-ctx/ready' || exit 1"]), '/app-ctx/ready')
+    assert.equal(
+      derive(['CMD', 'curl', '-fsS', 'http://localhost:8080/app-ctx/health?full=1']),
+      '/app-ctx/health',
+    )
+    assert.equal(
+      derive(['CMD-SHELL', "wget -qO- 'http://localhost:${PORT}/app-ctx/ready' || exit 1"]),
+      '/app-ctx/ready',
+    )
     assert.equal(derive(['CMD-SHELL', 'curl -f http://localhost:8080 || exit 1']), '/')
     assert.equal(derive(['CMD-SHELL', 'nc -z 127.0.0.1 8080']), undefined)
-    assert.equal(deriveHealthPathFromHealthcheck({ test: ['CMD-SHELL', raw], disabled: true }), undefined)
+    assert.equal(
+      deriveHealthPathFromHealthcheck({ test: ['CMD-SHELL', raw], disabled: true }),
+      undefined,
+    )
   })
 })
 
 describe('coordinator: a recorded lab health path mounts the boot probe (real loopback HTTP)', () => {
   it('Basic-Auth, `/` root 404, no auth path, empty vault: the health path walks the Swagger-UI chain pre-Turn-0', async () => {
     await walkSwaggerChainFromBootFacts(async origin => {
-      recordOriginBootFacts(origin, { healthPath: '/app-ctx/actuator/health', observedColdBootMs: 1 })
+      recordOriginBootFacts(origin, {
+        healthPath: '/app-ctx/actuator/health',
+        observedColdBootMs: 1,
+      })
     })
   })
 
-  it('attach mode: the attached container\'s raw-HTTP healthcheck seeds the same walk before Turn 0', async () => {
+  it("attach mode: the attached container's raw-HTTP healthcheck seeds the same walk before Turn 0", async () => {
     await walkSwaggerChainFromBootFacts(async origin => {
       assert.equal(originBootFactsOf(origin), null, 'nothing recorded before the attach step')
       const argvs: string[][] = []
       const events: string[] = []
-      const test = ['CMD-SHELL', 'printf "GET /app-ctx/actuator/health HTTP/1.0\\r\\n\\r\\n" | nc 127.0.0.1 8080']
+      const test = [
+        'CMD-SHELL',
+        'printf "GET /app-ctx/actuator/health HTTP/1.0\\r\\n\\r\\n" | nc 127.0.0.1 8080',
+      ]
       const outcome = await seedAttachBootFacts({
         runId: 'run-p26w2-attach',
         primaryOrigin: origin,
@@ -485,10 +503,19 @@ describe('coordinator: a recorded lab health path mounts the boot probe (real lo
         execFor: () => attachedEngine(origin, test, argvs),
         event: kind => void events.push(kind),
       })
-      assert.deepEqual(outcome, { kind: 'recorded', container: 'c-app-a', healthPath: '/app-ctx/actuator/health' })
+      assert.deepEqual(outcome, {
+        kind: 'recorded',
+        container: 'c-app-a',
+        healthPath: '/app-ctx/actuator/health',
+      })
       assert.deepEqual(events, ['lab.attach.boot_facts'])
-      assert.deepEqual(originBootFactsOf(origin), { healthPath: '/app-ctx/actuator/health', observedColdBootMs: 0 })
-      assert.ok(argvs.some(a => a.includes('c-app-a') && a.includes('{{json .Config.Healthcheck}}')))
+      assert.deepEqual(originBootFactsOf(origin), {
+        healthPath: '/app-ctx/actuator/health',
+        observedColdBootMs: 0,
+      })
+      assert.ok(
+        argvs.some(a => a.includes('c-app-a') && a.includes('{{json .Config.Healthcheck}}')),
+      )
     })
   })
 
@@ -497,8 +524,16 @@ describe('coordinator: a recorded lab health path mounts the boot probe (real lo
       throw new Error('no engine read expected')
     }
     const base = { runId: 'r', deadlineMs: Date.now() + 60_000, execFor, event: () => undefined }
-    const booted = await seedAttachBootFacts({ ...base, primaryOrigin: 'http://127.0.0.1:1', labBooted: true })
-    const remote = await seedAttachBootFacts({ ...base, primaryOrigin: 'https://app-a.example', labBooted: false })
+    const booted = await seedAttachBootFacts({
+      ...base,
+      primaryOrigin: 'http://127.0.0.1:1',
+      labBooted: true,
+    })
+    const remote = await seedAttachBootFacts({
+      ...base,
+      primaryOrigin: 'https://app-a.example',
+      labBooted: false,
+    })
     assert.deepEqual([booted, remote], [{ kind: 'not_attached' }, { kind: 'not_attached' }])
     assert.equal(originBootFactsOf('https://app-a.example'), null)
   })
