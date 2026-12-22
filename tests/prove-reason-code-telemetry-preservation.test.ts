@@ -229,7 +229,10 @@ describe('rejected single-hop prove: structured reasonCode survives seam -> sqli
       machineCode('kernel_rejected', 'composite:control_legitimacy', undefined, PROSE, undefined),
       'composite:control_legitimacy',
     )
-    assert.equal(machineCode('kernel_rejected', undefined, undefined, PROSE, undefined), 'kernel_rejected')
+    assert.equal(
+      machineCode('kernel_rejected', undefined, undefined, PROSE, undefined),
+      'kernel_rejected',
+    )
     const rejected = {
       verified: false,
       outcome: 'rejected',
@@ -238,7 +241,11 @@ describe('rejected single-hop prove: structured reasonCode survives seam -> sqli
     }
     assert.deepEqual(
       deathMapVerifyHistogram([
-        { ...rejected, rejectedBy: 'composite:control_legitimacy', reason: 'composite:control_legitimacy' },
+        {
+          ...rejected,
+          rejectedBy: 'composite:control_legitimacy',
+          reason: 'composite:control_legitimacy',
+        },
         { ...rejected, rejectedBy: 'kernel_rejected', reason: 'kernel_rejected' },
       ]),
       [

@@ -25,7 +25,10 @@ import {
   buildPersistedProveArtifact,
   proveArtifactStorageRow,
 } from '../src/server/verify/coding-prove/prove-artifact.ts'
-import { armRawCapture, recordBrokerProveHop } from '../src/server/verify/replay/broker-prove-hop.ts'
+import {
+  armRawCapture,
+  recordBrokerProveHop,
+} from '../src/server/verify/replay/broker-prove-hop.ts'
 import {
   provePersonasOfGrant,
   retestFactLogOf,

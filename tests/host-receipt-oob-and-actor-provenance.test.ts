@@ -241,7 +241,11 @@ describe('2-round seam threads the round receipts OOB ids into the persisted rec
     const rt = await createSeamScanRuntime({
       target: origin,
       personas: {
-        alice: { headers: { authorization: 'Bearer alice-oob-token' }, tenant: 't-a', role: 'member' },
+        alice: {
+          headers: { authorization: 'Bearer alice-oob-token' },
+          tenant: 't-a',
+          role: 'member',
+        },
       },
       canaryBroker: broker,
     })
@@ -253,10 +257,13 @@ describe('2-round seam threads the round receipts OOB ids into the persisted rec
     )
     const round = (rounds[1] ?? rounds[0])!
     for (const r of rounds) {
-      if (r) assert.equal((r['oobEventIds'] as string[]).length, 1, 'each round cites its own callback')
+      if (r)
+        assert.equal((r['oobEventIds'] as string[]).length, 1, 'each round cites its own callback')
     }
     // The persisted receipt threads every round's kernel-cited callback ids (round order, de-duplicated).
-    const cited = [...new Set(rounds.flatMap(r => (r?.['oobEventIds'] as string[] | undefined) ?? []))]
+    const cited = [
+      ...new Set(rounds.flatMap(r => (r?.['oobEventIds'] as string[] | undefined) ?? [])),
+    ]
 
     const store = rt.cell.seam.storage
     assert.ok(store instanceof Store, 'the in-process seam persists into a real sqlite Store')
@@ -273,7 +280,11 @@ describe('2-round seam threads the round receipts OOB ids into the persisted rec
     const proof = store.replaySpecProof(runId, finding.replaySpecId)
     const row = proof?.receipt
     assert.ok(row, 'the persisted replay spec carries the kernel custody receipt')
-    assert.deepEqual(row.receipt.oobEventIds, cited, 'persisted oobEventIds == kernel-cited round ids')
+    assert.deepEqual(
+      row.receipt.oobEventIds,
+      cited,
+      'persisted oobEventIds == kernel-cited round ids',
+    )
     // Host-resolved actor of the decisive probe: the in-process cell declares alice's role label but no grant
     // `privilege`, so the bearer-authenticated probe is `unattested` (ambiguity fails closed to PR:L), never the
     // anonymous PR:N tier. The attested-privilege projection (`requiredRole`) is pinned over a real fact log above.
