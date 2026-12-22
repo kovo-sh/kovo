@@ -29,8 +29,6 @@
  *     is the model's advisory
  *     label, recorded with the receipt-derived `hostVerified` and every raw list (unclipped) in
  *     `/kovo-shared/finish-facts.json` (`root-finish-telemetry.ts`) once the run plane is bound (`bindSharedPlane`).
- *     The accepted finish ends the WAVE: the outer search (`multi-wave-search.ts`, `OuterWaveHost`) may open the next
- *     Root wave with one raw-fact reflection in its opening turn (`openNextWave` re-arms `finish_scan`).
  *   - `hostFacts()`: the raw per-turn `[host progress]` footer (`renderRootFooter`), appended to the Root's turn
  *     (never a prefix rewrite).
  *   - `narrationOnly()`: a tool-less Root turn is NEVER terminal: it yields one `[host notice]` fact line to append.
@@ -116,12 +114,6 @@ import {
   resolvedMassOf,
   type ProofProximityFacts,
 } from './proof-proximity.ts'
-import {
-  residualFrontierOf,
-  type AcceptedFinish,
-  type OuterWaveHost,
-  type WaveSnapshot,
-} from './multi-wave-search.ts'
 import { forkBranchFactor } from './worker-prefix-fork.ts'
 
 // ---- Root orchestration port ----
@@ -292,7 +284,7 @@ const nonEmpty = (v: unknown): string | null =>
 const isWorkerMode = (v: unknown): v is RootWorkerMode => ROOT_WORKER_MODES.some(m => m === v)
 
 /** The Root Agent's control-tool state machine (one per run; holds counters only, no per-worker buffers). */
-export class RootOrchestrator implements OuterWaveHost {
+export class RootOrchestrator {
   private readonly o: RootOrchestratorOptions
   private readonly topologyResolved: ResolvedMaxSubWorkers
   private readonly burnMeter: AgentBurnMeter
@@ -300,13 +292,8 @@ export class RootOrchestrator implements OuterWaveHost {
   /** Board leads already counted `board.lead_settled_structural` (settled is final, so a count suffices). */
   private settledLeads = 0
   private finished: TerminalDisposition | null = null
-  /** The current wave's accepted finish, and the latest one any wave accepted (the run's disposition fallback). */
-  private accepted: AcceptedFinish | null = null
-  private lastAccepted: AcceptedFinish | null = null
   /** Resolved-mass samples, one per Root turn (`info_gain_5t`). */
   private readonly infoGain = new InfoGainWindow()
-  /** Path of the latest `finish-facts.json` spill (`null` until the first). */
-  private finishFactsPath: string | null = null
   /** Results `wait_for_workers` delivered since the Root's current turn began (`beginTurn`). */
   private turnDelivery: TurnDelivery = NO_TURN_DELIVERY
   /** The run-shared plane `finish-facts.json` is spilled into (`null` until `bindSharedPlane`). */
@@ -343,38 +330,7 @@ export class RootOrchestrator implements OuterWaveHost {
 
   /** Accepted terminal disposition (`null` while the scan is still running). */
   get disposition(): TerminalDisposition | null {
-    return this.finished ?? this.lastAccepted?.disposition ?? null
-  }
-
-  /** `OuterWaveHost`: the current wave's accepted finish (`multi-wave-search.ts`). */
-  acceptedFinish(): AcceptedFinish | null {
-    return this.accepted
-  }
-
-  finishFactsFile(): string | null {
-    return this.finishFactsPath
-  }
-
-  /** Run state at a wave boundary: residual frontier, confirmations, runway and the radar facts. */
-  waveSnapshot(): WaveSnapshot {
-    const { host, cfg } = this.o
-    const routes = host.routeCoverage()
-    const budget = cfg.budgetUsd
-    return {
-      residual: residualFrontierOf(routes, host.openFrontier().tier0Open.length),
-      confirmed: this.o.board.confirmedCount,
-      budgetLeftUsd:
-        budget > 0 && Number.isFinite(budget) ? Math.max(0, budget - host.spendUsd()) : null,
-      secondsLeft: this.secondsLeft(),
-      proximity: this.proximity(routes),
-    }
-  }
-
-  /** Re-arm `finish_scan` for the next outer wave (the accepted disposition stays the fallback). */
-  openNextWave(): void {
-    this.finished = null
-    this.accepted = null
-    this.o.host.counter('root.wave.opened')
+    return this.finished
   }
 
   /** Bind the run-shared plane (known once the Root's workspace opens) every later `finish_scan` spills into. */
@@ -664,7 +620,6 @@ export class RootOrchestrator implements OuterWaveHost {
     if (held !== null)
       return output(spill === null ? held : `${held}\n[host facts] finish_facts=${spill}`)
     this.finished = disposition
-    this.accepted = this.lastAccepted = { disposition, summary }
     host.counter(`root.finish.${disposition}`)
     return { kind: 'finished', disposition, summary }
   }
@@ -693,7 +648,6 @@ export class RootOrchestrator implements OuterWaveHost {
       tier0Open: host.openFrontier().tier0Open,
     })
     host.counter('root.finish.facts_spilled')
-    this.finishFactsPath = path
     return path
   }
 
