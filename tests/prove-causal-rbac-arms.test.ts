@@ -317,6 +317,7 @@ describe('C93 M4 fresh-proof peer tenancy retarget', () => {
       writeDenialRoutes: [],
       autoGuardUnresolved: null,
       peerPivot,
+      aliveProbe: { kind: 'not_probed' },
     },
   })
   const rejected = gap(null)

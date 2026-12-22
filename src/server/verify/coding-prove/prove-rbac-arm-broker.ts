@@ -21,6 +21,7 @@
  * witness's member custody before the resolver (and the kernel premise it builds) sees it, so a per-session-stable
  * CSRF token can never stand in for the user's custody identity.
  */
+import { assertNever } from '../../../shared/run-status.ts'
 import { CSRF_RESPONSE_HEADER_NAMES, extractCsrfFromBody } from '../../core/http/csrf-extract.ts'
 import {
   decodeHtmlWireCharRefs,
@@ -46,6 +47,7 @@ import type {
 } from '../inline/live-dynamic-role-premises.ts'
 import { carrierOf } from '../inline/live-dynamic-soft-denial-proof.ts'
 import type { ProveRoleWitnessPort } from './prove-host-ports.ts'
+import type { RbacAliveProbeFact } from './prove-reject-facts-types.ts'
 import {
   mergeRbacWitnessTranscript,
   probeMemberAlive,
@@ -169,6 +171,26 @@ export interface RbacCausalArms {
   readonly witnesses: readonly LiveDynamicDenialWitness[]
   readonly unresolved: DynamicPremiseUnresolvedReason | null
   readonly live: RbacLivePremise
+  /** The broker's `memberAlive` read outcome (`not_probed`: the resolver named no liveness miss). */
+  readonly aliveProbe: RbacAliveProbeFact
+}
+
+/** A `probeMemberAlive` outcome reduced to host codes + host-minted ids (never the target path or body). */
+function aliveProbeFactOf(alive: Awaited<ReturnType<typeof probeMemberAlive>>): RbacAliveProbeFact {
+  switch (alive.kind) {
+    case 'alive':
+      return { kind: 'alive', status: alive.exchange.status, exchangeId: alive.exchange.exchangeId }
+    case 'not_alive':
+      return { kind: 'not_alive', status: alive.status, exchangeId: alive.exchangeId }
+    case 'unavailable':
+      return { kind: 'unavailable', reason: alive.reason }
+    case 'seam_unavailable':
+      return { kind: 'seam_unavailable', reason: alive.reason }
+    case 'budget_exhausted':
+      return { kind: 'budget_exhausted' }
+    default:
+      return assertNever(alive, 'member alive outcome')
+  }
 }
 
 /** The resolver's liveness sub-reasons (no post-denial alive read, or an alive read that anchors no actor subject). */
@@ -333,6 +355,7 @@ export async function completeRbacCausalArms(
       resolved = resolve()
     }
   }
+  let aliveProbe: RbacAliveProbeFact = { kind: 'not_probed' }
   if (isLivenessMiss(resolved.unresolved)) {
     // No post-denial liveness read: one host-brokered `memberAlive` read joins the round, then re-resolve.
     const alive = await probeMemberAlive(
@@ -341,6 +364,7 @@ export async function completeRbacCausalArms(
       probe.actorPersona,
       probe.origin,
     )
+    aliveProbe = aliveProbeFactOf(alive)
     deps.onCounter(`coding_prove.rbac.member_alive_probe.${alive.kind}`)
     if (alive.kind === 'alive') {
       outranks = orderOf()
@@ -399,6 +423,7 @@ export async function completeRbacCausalArms(
     witnesses,
     unresolved: resolved.unresolved,
     live: bindLivePremise(deps, resolved, exchanges, ledger),
+    aliveProbe,
   }
 }
 

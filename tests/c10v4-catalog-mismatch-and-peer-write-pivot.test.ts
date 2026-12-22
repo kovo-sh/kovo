@@ -192,7 +192,9 @@ describe('equal-tier peer-write pivot across every unresolved sub-reason', () =>
     assert.equal(peerWritePivotOf(put, ['ben'], null, infoOf), null)
     for (const reason of REASONS) {
       assert.match(
-        missingPremiseHint('x', { method: 'PUT', template: '/a/:id', status: 200 }, 0, reason),
+        missingPremiseHint('x', { method: 'PUT', template: '/a/:id', status: 200 }, 0, reason, {
+          kind: 'not_probed',
+        }),
         new RegExp(`denialWitnessCount=0 unresolved=${reason}$`),
       )
     }

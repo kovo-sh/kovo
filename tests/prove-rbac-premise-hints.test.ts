@@ -19,6 +19,7 @@ describe('missing_role_restriction_premise hint facts', () => {
       { method: 'patch', template: '/api/teams/{id}', status: 403 },
       0,
       null,
+      { kind: 'not_probed' },
     )
     assert.match(
       hint,
@@ -33,6 +34,7 @@ describe('missing_role_restriction_premise hint facts', () => {
       { method: 'DELETE', template: '/api/teams/{id}', status: 204 },
       1,
       'read_premise_no_same_handler_denial',
+      { kind: 'not_probed' },
     )
     assert.equal(
       hint,

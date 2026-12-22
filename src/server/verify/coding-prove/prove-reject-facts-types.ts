@@ -25,6 +25,21 @@ export interface RolePremisePeerPivot {
 }
 
 /**
+ * The RBAC broker's host-brokered `memberAlive` read outcome, reduced to host codes + host-minted ids (no target path).
+ * `not_probed`: the resolver named no liveness miss, so the broker sent no alive read.
+ */
+export type RbacAliveProbeFact =
+  | { readonly kind: 'not_probed' }
+  | { readonly kind: 'alive'; readonly status: number; readonly exchangeId: string }
+  | { readonly kind: 'not_alive'; readonly status: number; readonly exchangeId: string }
+  | {
+      readonly kind: 'unavailable'
+      readonly reason: 'no_live_role_denial_ledger' | 'no_alive_probe_target' | 'invalid_budget'
+    }
+  | { readonly kind: 'seam_unavailable'; readonly reason: string }
+  | { readonly kind: 'budget_exhausted' }
+
+/**
  * Typed host facts of a `missing_role_restriction_premise` settlement, the same values its hint prints: the probe
  * method, the host-ledger denial witness count, the resolver's first unresolved check, the write-side denial witnesses
  * (count + deduplicated `METHOD <path template>` routes), the mounted repo's auto-guard miss reason, the peer pivot,
@@ -44,6 +59,8 @@ export interface RolePremiseGapFacts {
   /** Why the mounted repo auto-bound no route guard (`null`: bound, or no repo / fact view). */
   readonly autoGuardUnresolved: string | null
   readonly peerPivot: RolePremisePeerPivot | null
+  /** The broker's `memberAlive` read outcome for the probe persona (`not_probed`: no liveness miss to broker). */
+  readonly aliveProbe: RbacAliveProbeFact
 }
 
 /** The grant exchange a re-anchored round could cite instead (`none`: the round recorded no eligible grant). */

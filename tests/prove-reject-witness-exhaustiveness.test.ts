@@ -147,6 +147,7 @@ const roleGap: RolePremiseGapFacts = {
   writeDenialRoutes: ['DELETE T/keys/{id}'],
   autoGuardUnresolved: null,
   peerPivot: { route: 'T/keys', mode: 'write', peers: ['carol'] },
+  aliveProbe: { kind: 'not_probed' },
 }
 
 const tag = (s: string): string => (s.startsWith('T') ? `<${s}>` : s)

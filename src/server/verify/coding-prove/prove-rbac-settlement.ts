@@ -12,6 +12,7 @@
  * script-named `kovo.bind({ guardAnchor })` never binds and falls through (`RETIRED_GUARD_ANCHOR`, kept as telemetry).
  * The untouched kernel judges premise, control and probe.
  */
+import { assertNever } from '../../../shared/run-status.ts'
 import { isDenialWitness } from '../../core/auth/persona-rank.ts'
 import type { WireAuthCustodyPlane } from '../../core/ports/kernel-host-ports.ts'
 import type {
@@ -65,7 +66,11 @@ import {
   type RbacRefusedThenDone,
 } from './prove-rbac-refused-then-done.ts'
 import { ambiguousProbeTagRejection } from './prove-probe-tag.ts'
-import type { TenancyTopologyGapFacts, TopologyPivot } from './prove-reject-facts-types.ts'
+import type {
+  RbacAliveProbeFact,
+  TenancyTopologyGapFacts,
+  TopologyPivot,
+} from './prove-reject-facts-types.ts'
 import { tenancyTopologyGapOf } from './prove-tenancy-reject-facts.ts'
 import type {
   RolePremiseGapFacts,
@@ -247,11 +252,31 @@ export function missingPremiseHint(
   probe: PremiseHintProbe,
   denialWitnessCount: number,
   unresolved: DynamicPremiseUnresolvedReason | null,
+  aliveProbe: RbacAliveProbeFact,
 ): string {
   return (
     `${reason} veto=${MISSING_ROLE_PREMISE_CODE} ${probeFacts(probe.method, probe.template, probe.status, false)} ` +
-    `denialWitnessCount=${denialWitnessCount}${unresolved ? ` unresolved=${unresolved}` : ''}`
+    `denialWitnessCount=${denialWitnessCount}${unresolved ? ` unresolved=${unresolved}` : ''}` +
+    aliveProbeNote(aliveProbe)
   )
+}
+
+/** ` aliveProbe=<kind>[:<reason>|:<status>@<exchangeId>]` when the broker sent (or tried) an alive read, else ''. */
+function aliveProbeNote(a: RbacAliveProbeFact): string {
+  switch (a.kind) {
+    case 'not_probed':
+      return ''
+    case 'alive':
+    case 'not_alive':
+      return ` aliveProbe=${a.kind}:${a.status}@${a.exchangeId}`
+    case 'unavailable':
+    case 'seam_unavailable':
+      return ` aliveProbe=${a.kind}:${a.reason}`
+    case 'budget_exhausted':
+      return ` aliveProbe=${a.kind}`
+    default:
+      return assertNever(a, 'alive probe fact')
+  }
 }
 
 const normId = (s: string | null | undefined): string => (s ?? '').trim().toLowerCase()
@@ -543,6 +568,7 @@ export async function settleProveIntraTenantRbac(
   const denialWitnessCount = witnesses.filter(isDenialWitness).length
   const writeDenial = writeDenialFactsOf(witnesses)
   const unresolved = arms?.unresolved ?? null
+  const aliveProbe: RbacAliveProbeFact = arms?.aliveProbe ?? { kind: 'not_probed' }
   // Same-tenant personas the premise resolver paired against the probe (witness owners) + the round's control.
   const pairedPersonas = [
     privControl?.actorPersona,
@@ -637,6 +663,7 @@ export async function settleProveIntraTenantRbac(
           ...writeDenial,
           autoGuardUnresolved: null,
           peerPivot: pivot ? { route: pivot.route, mode: pivot.mode, peers: pivot.peers } : null,
+          aliveProbe,
         }
       : null
     const topology =
@@ -662,6 +689,7 @@ export async function settleProveIntraTenantRbac(
               { method: probe.method, template: resolvedPath, status: probe.status },
               gap.denialWitnessCount,
               gap.unresolved,
+              gap.aliveProbe,
             ) +
             writeDenialFactsNote(gap) +
             transcriptMiss
