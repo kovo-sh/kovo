@@ -1,191 +1,213 @@
 /**
- * Header-carried (bearer / API-key) credential death attribution (in-process, no network): a bearer persona whose
- * credential-dependent known-`2xx` liveness route answers `401` after a same-tenant persona's `2xx` mutation (a cascade
- * delete revoking sibling tokens) emits `broker.persona_credential_died` blaming that `(method, template)` and
- * quarantines it for EVERY shared persona of the run. FP pins: a one-off `401` on a foreign route while the liveness
- * route still answers `2xx` blames nothing; a shareable (`Cache-Control: public`) `200` never becomes liveness; a
- * mutation of another declared tenant is never blamed. The safety prompt stays within its pinned token budget.
+ * Header-carried (bearer / API-key) credential death attribution (in-process real `RequestBroker`, table-driven
+ * transport, no network): a bearer persona whose credential-dependent known-`2xx` liveness route answers `401` after a
+ * same-tenant persona's `2xx` mutation (a cascade `DELETE /api/orgs/7` revoking sibling tokens) emits
+ * `broker.persona_credential_died` blaming that `(method, template)` and quarantines it for EVERY shared persona of the
+ * run. FP pins: a one-off `401` on a foreign route while the liveness route still answers `2xx` blames nothing; a
+ * shareable (`Cache-Control: public`) `200` never becomes liveness; a mutation of another declared tenant is never
+ * blamed. The safety prompt stays within its pinned token budget.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import test from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import {
-  type CustodyExchange,
-  type CustodyHost,
-  PersonaAuthCustody,
-  type PersonaReauth,
-} from '../src/server/boundary/transport/persona-auth-custody.ts'
-import type { WireSessionCookies } from '../src/server/boundary/transport/persona-death-attribution.ts'
-import { personaSessionKeeperKey } from '../src/server/broker-session-isolation.ts'
+import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import type { Grant, PublicAddress } from '../src/server/boundary/transport/broker.ts'
+import { BrokerDenied, type BrokerHttpRequest } from '../src/server/boundary/transport/broker-types.ts'
+import type { SecondOrderStore } from '../src/server/boundary/transport/canary-broker.ts'
+import { brokerSessionHandle } from '../src/server/broker-session-isolation.ts'
 import { NON_DESTRUCTIVE_SAFETY_RULES } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
 
-const ORIGIN = 'http://127.0.0.1:1'
-const RUN = 'run-bearer-credential-death'
-const STATIC: PersonaReauth = { kind: 'static_unrecoverable', reason: 'static' }
-const NO_JAR: WireSessionCookies = { sent: new Map(), jarAdopts: false }
-const NO_HEADERS = { headers: {}, body: '', mediaType: 'application/json' }
-const PUBLIC_200 = { ...NO_HEADERS, headers: { 'cache-control': 'public, max-age=600' } }
+const ORIGIN = 'https://app.bearer-death.example'
+const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
 const ROUTE_A = '/api/me'
-const ROUTE_B = '/api/orgs/{id}'
-const ROUTE_C = '/api/orgs/{id}/members'
+const ROUTE_B = '/api/orgs/7'
+const ROUTE_C = '/api/orgs/7/members'
 
-const bearer = (handle: string, tenantRef: string | null): ResolvedPersona =>
-  ({
-    ...{ id: `p_${handle}`, handle, authKind: 'bearer', secret: `Bearer tok-${handle}` },
-    ...{ headerName: null, tenantRef },
-  }) as unknown as ResolvedPersona
+/** The persona path of a custody route template (`origin\0path\0METHOD`). */
+const pathOf = (template: unknown): string => String(template).split('\0')[1] ?? ''
+/** A distinct send-time ms between steps (custody blame orders exchanges by send time). */
+const tick = () => new Promise<void>(r => setTimeout(r, 3))
 
-type Verdict = 'alive' | 'dead' | 'drifted' | 'inconclusive'
-function fakeHost(verdicts: Verdict[] = []) {
-  let clock = 0
+const bearer = (handle: string, tenantRef: string | null): ResolvedPersona => ({
+  id: `p_${handle}`,
+  handle,
+  roleLabel: handle,
+  originAllowlist: [ORIGIN],
+  authKind: 'bearer',
+  headerName: null,
+  secret: `tok-${handle}-aaaaaaaaaaaa`,
+  canaryMarkers: [],
+  tenantRef,
+})
+
+/**
+ * Real broker over a table-driven app: `GET /api/me` answers each live bearer (`Cache-Control: public` when
+ * `publicMe`); `GET /api/orgs/7/members` is foreign to `member` (always 401); a `2xx` `DELETE /api/orgs/7` revokes every
+ * OTHER token of the caller's app tenant when `cascade` (the sibling-token cascade delete).
+ */
+function harness(personas: readonly ResolvedPersona[], opts: { cascade: boolean; publicMe?: boolean }) {
+  const runId = `run-bearer-death-${randomUUID()}`
+  const tenantOf = new Map(personas.map(p => [p.secret, (p.tenantRef ?? '').trim().toLowerCase()]))
+  const live = new Set(personas.map(p => p.secret))
+  const wire: string[] = []
   const events: Array<{ kind: string; detail: Record<string, unknown> }> = []
-  const probed: string[] = []
-  const host: CustodyHost = {
-    probe: async liveness => {
-      probed.push(liveness.template)
-      return verdicts.shift() ?? 'inconclusive'
+  const storage = {
+    insertSecondOrderCanary: () => assert.fail('no canary'),
+    event: (_run: string | null, kind: string, _msg: string, detail?: Record<string, unknown>) =>
+      void events.push({ kind, detail: detail ?? {} }),
+  } as unknown as SecondOrderStore
+  const grant: Grant = {
+    origin: ORIGIN,
+    tier: 3,
+    allowLocalLab: false,
+    maxRpsPerOrigin: 500,
+    canRead: o => o === ORIGIN,
+    audit: () => {},
+    isStateChangeApproved: () => ({ kind: 'approved' as const }),
+    personas: new Map(personas.map(p => [p.handle, p])),
+  }
+  const json = { 'content-type': 'application/json' }
+  const broker = new RequestBroker({
+    storage,
+    resolve: async () => [PUBLIC_ADDR],
+    mintIsolatedSession: async ({ personaHandle }) => ({
+      headers: { Authorization: `Bearer iso-${personaHandle}` },
+    }),
+    transport: async (url, _address, _signal, options) => {
+      const token = /^Bearer (\S+)$/.exec(options?.headers?.Authorization ?? '')?.[1] ?? ''
+      const method = options?.method ?? 'GET'
+      wire.push(`${method} ${url.pathname} ${token || 'anon'}`)
+      const deny = { status: 401, headers: json, body: '{"error":"unauthenticated"}' }
+      if (token.startsWith('iso-')) return { status: 200, headers: json, body: '{"ok":true}' }
+      if (!live.has(token)) return deny
+      if (url.pathname === ROUTE_C && token.startsWith('tok-member')) return deny
+      if (method === 'DELETE' && url.pathname === ROUTE_B && opts.cascade)
+        for (const [t, tenant] of tenantOf) if (t !== token && tenant === tenantOf.get(token)) live.delete(t)
+      const headers = url.pathname === ROUTE_A && opts.publicMe ? { ...json, 'cache-control': 'public, max-age=600' } : json
+      return { status: 200, headers, body: '{"ok":true}' }
     },
-    registerSecret: () => {},
-    event: (kind, _message, detail) => void events.push({ kind, detail }),
-    probeAnonymous: async () => ({ status: 401, redirect: null }),
-    reauthSignal: () => new AbortController().signal,
-    now: () => clock,
+  })
+  const send = (
+    persona: string,
+    method: BrokerHttpRequest['method'],
+    pathAndQuery: string,
+    extra: Partial<BrokerHttpRequest> = {},
+  ) =>
+    broker.executeHttp(
+      { hopCustody: 'host_choreography', origin: ORIGIN, persona, runId, method, pathAndQuery, ...extra },
+      grant,
+      AbortSignal.timeout(4_000),
+    )
+  /** `null` = admitted to the wire; else the pre-wire denial. */
+  const deniedPreWire = async (persona: string, method: BrokerHttpRequest['method'], path: string, extra = {}) => {
+    const before = wire.length
+    try {
+      await send(persona, method, path, extra)
+      assert.ok(wire.length > before, 'an admitted send reaches the wire')
+      return null
+    } catch (err) {
+      assert.ok(err instanceof BrokerDenied, String(err))
+      assert.equal(wire.length, before, 'a denied send never reaches the wire')
+      return err
+    }
   }
   const all = (kind: string) => events.filter(e => e.kind === kind)
-  return { host, all, probed, set: (ms: number) => void (clock = ms) }
+  return { runId, wire, live, all, send, deniedPreWire, dispose: () => broker.disposeRun(runId) }
 }
 
-function exchange(
-  p: ResolvedPersona,
-  template: string,
-  status: number,
-  startedAt: number,
-  method = 'GET',
-): CustodyExchange {
-  const handle = String((p as { handle: string }).handle)
-  return {
-    ...{ runKey: RUN, personaKey: personaSessionKeeperKey(RUN, handle, null), handle, persona: p },
-    ...{ origin: ORIGIN, pathAndQuery: template.replace('{id}', '7'), template, method },
-    ...{
-      mutating: method !== 'GET',
-      status,
-      startedAt,
-      wireCookies: NO_JAR,
-      callerAuthHeaders: [],
-    },
-  }
-}
+test('a same-tenant 2xx mutation followed by a 401 on the known-2xx liveness route is blamed and quarantined', async t => {
+  const h = harness([bearer('member', 't1'), bearer('owner', 'T1 '), bearer('other', 't2')], { cascade: true })
+  t.after(h.dispose)
+  assert.equal((await h.send('member', 'GET', ROUTE_A)).status, 200)
+  await tick()
+  assert.equal((await h.send('owner', 'DELETE', ROUTE_B)).status, 200, 'the cascade delete reaches the app')
+  await tick()
+  assert.equal((await h.send('member', 'GET', ROUTE_A)).status, 401, 'the revoked sibling token')
 
-const hop = (handle: string, template: string, method: string) => ({
-  ...{ runKey: RUN, handle, isolated: false, method, lane: null, origin: ORIGIN },
-  ...{ template, pathname: template.replace('{id}', '7') },
-})
-
-const recover = (c: PersonaAuthCustody, x: CustodyExchange, host: CustodyHost) =>
-  c.recover(x, { Authorization: 'Bearer t' }, STATIC, false, host)
-
-test('a same-tenant 2xx mutation followed by a 401 on the known-2xx liveness route is blamed and quarantined', async () => {
-  const [member, owner, other] = [
-    bearer('member', 't1'),
-    bearer('owner', 'T1 '),
-    bearer('other', 't2'),
-  ]
-  const custody = new PersonaAuthCustody()
-  const { host, all, set } = fakeHost()
-  set(10)
-  custody.observe(exchange(member, ROUTE_A, 200, 10), NO_HEADERS, host)
-  set(20)
-  custody.observe(exchange(owner, ROUTE_B, 200, 20, 'DELETE'), NO_HEADERS, host)
-  set(30)
-  await recover(custody, exchange(member, ROUTE_A, 401, 30), host)
-
-  const died = all('broker.persona_credential_died')
+  const died = h.all('broker.persona_credential_died')
   assert.equal(died.length, 1)
-  assert.deepEqual(
-    { ...died[0]?.detail },
-    {
-      ...{ persona: 'member', livenessTemplate: ROUTE_A, blamedPersona: 'owner' },
-      ...{ method: 'DELETE', template: ROUTE_B, origin: ORIGIN, pathname: '/api/orgs/7' },
-    },
-  )
-  assert.equal(all('broker.persona_dead').length, 1, 'the death itself stays a raw host fact')
+  const { livenessTemplate, template, ...rest } = died[0]?.detail ?? {}
+  assert.equal(pathOf(livenessTemplate), ROUTE_A)
+  assert.equal(pathOf(template), '/api/orgs/*', 'the blamed route template')
+  assert.deepEqual(rest, {
+    ...{ persona: 'member', blamedPersona: 'owner', method: 'DELETE' },
+    ...{ origin: ORIGIN, pathname: ROUTE_B },
+  })
+  assert.equal(h.all('broker.persona_dead').length, 1, 'the death itself stays a raw host fact')
   // Every shared persona — the killer, the dead one and other tenants alike — is denied the route before the wire.
   for (const handle of ['owner', 'member', 'other']) {
-    const denial = custody.preWireDenial(hop(handle, ROUTE_B, 'DELETE'), {}, 40)
-    assert.match(denial?.message ?? '', /Quarantined: DELETE \/api\/orgs\/\{id\}/, handle)
+    const denial = await h.deniedPreWire(handle, 'DELETE', ROUTE_B)
+    assert.match(denial?.message ?? '', /^Quarantined: DELETE \S+\/api\/orgs\/\*\0DELETE /, handle)
+    assert.equal(denial?.reasonCode, 'persona_custody_shield', handle)
   }
-  assert.equal((other as { tenantRef: string }).tenantRef, 't2', 'quarantine crosses tenants')
-  assert.equal(custody.preWireDenial(hop('other', ROUTE_C, 'DELETE'), {}, 40), null)
+  // Isolated sessions and explicit opt-ins stay admitted; other routes stay admitted.
+  assert.equal(await h.deniedPreWire('other', 'DELETE', ROUTE_C), null)
   assert.equal(
-    custody.preWireDenial(hop('other', ROUTE_B, 'DELETE'), {}, 40)?.reasonCode,
-    'broker_denied',
-  )
-  // Isolated sessions and explicit opt-ins stay admitted; the quarantine is run-scoped.
-  assert.equal(
-    custody.preWireDenial({ ...hop('other', ROUTE_B, 'DELETE'), isolated: true }, {}, 40),
+    await h.deniedPreWire('other', 'DELETE', ROUTE_B, { session: brokerSessionHandle('r1:7') }),
     null,
   )
-  custody.disposeRun(RUN)
-  assert.equal(custody.preWireDenial(hop('other', ROUTE_B, 'DELETE'), {}, 40), null)
+  // The quarantine is run-scoped.
+  h.dispose()
+  assert.equal(await h.deniedPreWire('other', 'DELETE', ROUTE_B), null)
 })
 
-test('FP pin: a one-off 401 on a foreign-tenant route while the liveness route still answers 2xx blames nothing', async () => {
-  const [member, owner] = [bearer('member', 't1'), bearer('owner', 't1')]
-  const custody = new PersonaAuthCustody()
-  const { host, all, probed, set } = fakeHost(['alive'])
-  set(10)
-  custody.observe(exchange(member, ROUTE_A, 200, 10), NO_HEADERS, host)
-  set(20)
-  custody.observe(exchange(owner, ROUTE_B, 200, 20, 'DELETE'), NO_HEADERS, host)
-  set(30)
-  await recover(custody, exchange(member, ROUTE_C, 401, 30), host)
-  assert.deepEqual(probed, [ROUTE_A], 'the wire liveness route is re-probed and answers 2xx')
+test('FP pin: a one-off 401 on a foreign-tenant route while the liveness route still answers 2xx blames nothing', async t => {
+  const h = harness([bearer('member', 't1'), bearer('owner', 't1')], { cascade: false })
+  t.after(h.dispose)
+  assert.equal((await h.send('member', 'GET', ROUTE_A)).status, 200)
+  await tick()
+  assert.equal((await h.send('owner', 'DELETE', ROUTE_B)).status, 200)
+  await tick()
+  const mark = h.wire.length
+  assert.equal((await h.send('member', 'GET', ROUTE_C)).status, 401)
+  assert.deepEqual(
+    h.wire.slice(mark).filter(w => w.startsWith(`GET ${ROUTE_A} tok-`)),
+    [`GET ${ROUTE_A} tok-member-aaaaaaaaaaaa`],
+    'the wire liveness route is re-probed and answers 2xx',
+  )
   for (const kind of [
     'broker.persona_credential_died',
     'broker.session_route_quarantined',
     'broker.session_self_brick_quarantined',
     'broker.persona_dead',
   ])
-    assert.equal(all(kind).length, 0, kind)
+    assert.equal(h.all(kind).length, 0, kind)
   for (const handle of ['owner', 'member'])
-    assert.equal(custody.preWireDenial(hop(handle, ROUTE_B, 'DELETE'), {}, 40), null, handle)
-  custody.disposeRun(RUN)
+    assert.equal(await h.deniedPreWire(handle, 'DELETE', ROUTE_B), null, handle)
 })
 
-test('FP pin: a shareable public 200 on route A never counts as credential-dependent liveness', async () => {
-  const [member, owner] = [bearer('member', 't1'), bearer('owner', 't1')]
-  const custody = new PersonaAuthCustody()
-  const { host, all, probed, set } = fakeHost(['dead'])
-  set(10)
-  custody.observe(exchange(member, ROUTE_A, 200, 10), PUBLIC_200, host)
-  set(20)
-  custody.observe(exchange(owner, ROUTE_B, 200, 20, 'DELETE'), NO_HEADERS, host)
-  set(30)
-  await recover(custody, exchange(member, ROUTE_A, 401, 30), host)
-  assert.deepEqual(probed, [], 'no liveness template, no probe')
-  assert.equal(all('broker.persona_credential_died').length, 0)
-  assert.equal(all('broker.session_self_brick_quarantined').length, 0)
-  assert.equal(custody.preWireDenial(hop('owner', ROUTE_B, 'DELETE'), {}, 40), null)
-  custody.disposeRun(RUN)
+test('FP pin: a shareable public 200 on route A never counts as credential-dependent liveness', async t => {
+  const h = harness([bearer('member', 't1'), bearer('owner', 't1')], { cascade: true, publicMe: true })
+  t.after(h.dispose)
+  assert.equal((await h.send('member', 'GET', ROUTE_A)).status, 200)
+  await tick()
+  assert.equal((await h.send('owner', 'DELETE', ROUTE_B)).status, 200)
+  await tick()
+  const mark = h.wire.length
+  assert.equal((await h.send('member', 'GET', ROUTE_A)).status, 401)
+  assert.deepEqual(h.wire.slice(mark), [`GET ${ROUTE_A} tok-member-aaaaaaaaaaaa`], 'no liveness template, no probe')
+  assert.equal(h.all('broker.persona_credential_died').length, 0)
+  assert.equal(h.all('broker.session_self_brick_quarantined').length, 0)
+  assert.equal(await h.deniedPreWire('owner', 'DELETE', ROUTE_B), null)
 })
 
-test("FP pin: another declared tenant's 2xx mutation is never blamed as the credential killer", async () => {
-  const [member, foreign] = [bearer('member', 't1'), bearer('foreign', 't2')]
-  const custody = new PersonaAuthCustody()
-  const { host, all, set } = fakeHost()
-  set(10)
-  custody.observe(exchange(member, ROUTE_A, 200, 10), NO_HEADERS, host)
-  set(20)
-  custody.observe(exchange(foreign, ROUTE_B, 200, 20, 'DELETE'), NO_HEADERS, host)
-  set(30)
-  await recover(custody, exchange(member, ROUTE_A, 401, 30), host)
-  assert.equal(all('broker.persona_dead').length, 1)
-  assert.equal(all('broker.persona_credential_died').length, 0)
-  assert.equal(all('broker.session_route_quarantined').length, 0)
+test("FP pin: another declared tenant's 2xx mutation is never blamed as the credential killer", async t => {
+  const h = harness([bearer('member', 't1'), bearer('foreign', 't2'), bearer('bystander', 't3')], { cascade: true })
+  t.after(h.dispose)
+  assert.equal((await h.send('member', 'GET', ROUTE_A)).status, 200)
+  await tick()
+  assert.equal((await h.send('foreign', 'DELETE', ROUTE_B)).status, 200)
+  await tick()
+  // The member's credential dies for a reason unrelated to the foreign tenant's mutation.
+  h.live.delete('tok-member-aaaaaaaaaaaa')
+  assert.equal((await h.send('member', 'GET', ROUTE_A)).status, 401)
+  assert.equal(h.all('broker.persona_dead').length, 1)
+  assert.equal(h.all('broker.persona_credential_died').length, 0)
+  assert.equal(h.all('broker.session_route_quarantined').length, 0)
   // Only the pre-existing per-persona self-brick quarantine of the on-origin mutator applies (no shared quarantine).
-  assert.equal(custody.preWireDenial(hop('bystander', ROUTE_B, 'DELETE'), {}, 40), null)
-  custody.disposeRun(RUN)
+  assert.equal(await h.deniedPreWire('bystander', 'DELETE', ROUTE_B), null)
 })
 
 test('the safety rule routes destructive writes to isolated prove rounds within the pinned prompt token budget', () => {
