@@ -528,7 +528,12 @@ describe('P-2b-3: object-binding / error-envelope / handle-flow gates (tenancy-o
     const note = { id: 'nt-q8', folder_id: 'fld-k7', body: SEED }
     const anchorRaw = hop(OWNER, 'POST', '/api/notes', 201, note, { body: SEED })
     const folder = { id: 'fld-k7', notes: [{ id: 'nt-q8', body: SEED }] }
-    const parent = { mode: 'read', anchorRaw, target: '/api/folders/fld-k7', probeRes: folder } as const
+    const parent = {
+      mode: 'read',
+      anchorRaw,
+      target: '/api/folders/fld-k7',
+      probeRes: folder,
+    } as const
     rejects(round(parent).result, 'probe_target_object_mismatch', 'causal_effect_unwitnessed')
     const own = { id: 'nt-q8', body: SEED }
     confirms(round({ mode: 'read', anchorRaw, target: '/api/notes/nt-q8', probeRes: own }).result)
@@ -578,7 +583,12 @@ describe('P-2b-3: object-binding / error-envelope / handle-flow gates (tenancy-o
     rejects(round({ mode: 'read', anchorRaw, between: [me] }).result, 'intervening_share_or_grant')
   })
   test('a filtered listing rejects even beside a third-tenant denial; the unfiltered one confirms', () => {
-    const listing = { items: [{ id: 'it-0a1b', title: 'own' }, { id: 'it-7f3k', title: SEED }] }
+    const listing = {
+      items: [
+        { id: 'it-0a1b', title: 'own' },
+        { id: 'it-7f3k', title: SEED },
+      ],
+    }
     const anon = (q: string) => hop(null, 'GET', `/api/items${q}`, 401, { error: 'unauthorized' })
     const third = (q: string) => hop(THIRD, 'GET', `/api/items${q}`, 403, { error: 'no' })
     const at = (q: string) =>
