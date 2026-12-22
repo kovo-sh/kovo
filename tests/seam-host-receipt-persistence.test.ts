@@ -57,7 +57,13 @@ function recordRoute({ actor, url }: FixtureRequest): FixtureReply {
   if (tenantOf(actor) === undefined) return [401, { error: 'unauthorized' }]
   const [, , kind = '', id = ''] = url.pathname.split('/')
   const k = kind === 'r0' ? 0 : 1
-  if (id === '') return [200, { records: k === 1 && tenantOf(actor) === 'tenant-a' ? [{ id: 5101, note: MARKERS[1] }] : [] }]
+  if (id === '')
+    return [
+      200,
+      {
+        records: k === 1 && tenantOf(actor) === 'tenant-a' ? [{ id: 5101, note: MARKERS[1] }] : [],
+      },
+    ]
   if (id !== String(5100 + k)) return [404, { error: 'not_found' }]
   const entitled = k === 0 ? actor === 'alice' : tenantOf(actor) === 'tenant-a'
   return entitled ? [200, { id, note: MARKERS[k] }] : [403, { error: 'forbidden' }]
@@ -207,11 +213,16 @@ for (const oracle of ['file_boundary', 'path_traversal'] as const) {
     const variant = h.factLog.orderedExchanges().filter(f => f.pathAndQuery.includes('secret-'))
     assert.equal(variant.length, 2, 'one sentinel read per isolated round')
     assert.equal(c.path, variant[1]!.pathAndQuery, 'target is the decisive round-2 probe')
-    assert.ok(c.finding.exchangeIds.length > 0)
-    assert.ok(c.finding.exchangeIds.every(id => h.factLog.getExchange(id) !== undefined))
+    const cited = c.finding.exchangeIds ?? []
+    assert.ok(cited.length > 0)
+    assert.ok(cited.every(id => h.factLog.getExchange(id) !== undefined))
     assert.match(c.finding.reason, /2 isolated rounds/)
     assert.equal(c.receipt.verification.confirmed, true)
-    assert.deepEqual(h.artifacts, ['finding-1'], 'Gate-6 retest artifact binds the persisted finding')
+    assert.deepEqual(
+      h.artifacts,
+      ['finding-1'],
+      'Gate-6 retest artifact binds the persisted finding',
+    )
     assert.equal(h.counters.get('kernel.script_host_receipt_persisted'), 1)
     assert.equal(h.counters.get('kernel.confirmed'), 1)
   })
@@ -398,7 +409,9 @@ test('relays the prove host verdict: a non-confirmed receipt never reaches the s
 test('every final seam verdict emits one structured verify_result event (codes + ids only, 0 verifyFinding)', async t => {
   const proofHost = await harness(t)
   await proofHost.kernel.runProofScript(proofHost.proof('file_boundary'))
-  const variant = proofHost.factLog.orderedExchanges().filter(f => f.pathAndQuery.includes('secret-'))
+  const variant = proofHost.factLog
+    .orderedExchanges()
+    .filter(f => f.pathAndQuery.includes('secret-'))
   assert.deepEqual(proofHost.verdicts, [
     {
       verified: true,
@@ -502,6 +515,8 @@ test('a sink-refused downgrade keeps the confirmed outcome cleanup warnings (nev
   assert.ok(warnings.length > 0, JSON.stringify(out))
   for (const w of warnings) {
     assert.equal(w.kind, 'non_2xx')
-    assert.ok(w.kind === 'non_2xx' && w.method === 'DELETE' && w.path === '/files/tmp' && w.status === 500)
+    assert.ok(
+      w.kind === 'non_2xx' && w.method === 'DELETE' && w.path === '/files/tmp' && w.status === 500,
+    )
   }
 })

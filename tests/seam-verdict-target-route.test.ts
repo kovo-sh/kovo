@@ -59,7 +59,8 @@ function filesApp(twin: 'vulnerable' | 'clean') {
   return ({ actor, method, url, json }: FixtureRequest): FixtureReply => {
     if (actor === null) return [401, { error: 'unauthorized' }]
     if (url.pathname !== '/files/7') return [404, { error: 'not_found' }]
-    if (actor !== 'alice' && (twin === 'clean' || method !== 'GET')) return [403, { error: 'forbidden' }]
+    if (actor !== 'alice' && (twin === 'clean' || method !== 'GET'))
+      return [403, { error: 'forbidden' }]
     if (method === 'PUT') note = String(json['note'] ?? '')
     return [200, { id: 7, owner: 'alice', note }]
   }
@@ -219,7 +220,9 @@ describe('seam verify_result rows carry target-route attribution', () => {
     assert.equal(fact?.pathAndQuery, '/files/7?[redacted]')
     assert.equal(fact?.actor, 'bob')
     // The round-2 probe: the last bob read the transport sealed.
-    const bobReads = h.factLog.orderedExchanges().filter(f => f.actor === 'bob' && f.method === 'GET')
+    const bobReads = h.factLog
+      .orderedExchanges()
+      .filter(f => f.actor === 'bob' && f.method === 'GET')
     assert.equal(v?.['targetExchangeId'], bobReads.at(-1)?.exchangeId)
   })
 
