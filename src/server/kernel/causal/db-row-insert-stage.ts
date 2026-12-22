@@ -448,6 +448,8 @@ function served(p: FactEvidenceProjection, x: CustodyArm): boolean {
  * body or, when served, in any request plane it chose (QA c60-c52718f3c5: `GET /files/<r_anon>` served an opaque body
  * that never echoes the id; QA-9D39-A: the id in a request header or body, read through {@link principalPlanesOf}). Each
  * plane is read raw and percent-decoded (`decodedPlaneSpellings`); an unreadable body may carry anything (fail closed).
+ * QA-CAAB-B: every response header name and value is a served plane too (a `302 Location: /files/<r_anon>` hands the id
+ * out with no body), read beside the primitive's raw response wire whether or not the exchange was served.
  */
 function publicReadback(
   input: DbRowInsertStageInput,
@@ -462,6 +464,8 @@ function publicReadback(
     if (!credentialFree(x)) return false
     const planes = principalPlanesOf(x.fact)
     if (planes.response.kind === 'unreadable' || carries(planes.response.text, x)) return true
+    const headers = Object.entries(x.fact.responseHeaders).map(([n, v]) => `${n}: ${v}`)
+    if (carries(decodedPlaneSpellings(headers.join('\n'), ''), x)) return true
     if (!served(p, x)) return false
     const req = planes.request
     if (req.kind === 'unsealed') return true

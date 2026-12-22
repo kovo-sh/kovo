@@ -9,7 +9,12 @@
  *    declares a local multipart framing reader (`multipartFramingValues`) instead of reading the primitive's planes;
  *  - `folded-record-read`: a module whose folded `responseJson` record is banned reads it (the primitive reads both
  *    readings of the raw wire text). `tenancy-visibility-defaults.ts` keeps its value-at-path credit reads and the
- *    union readings beside its raw sealed text, so only the plane decoders are banned there.
+ *    union readings beside its raw sealed text, so only the plane decoders are banned there;
+ *  - `query-plane-dropped` (QA-CAAB-B): a conditional whose one branch reads a `.query` plane and the other does not (a
+ *    hand-picked plane subset: `r.decoded ? [...r.decoded.values] : [r.query, r.bodyText]` dropped the raw query of
+ *    every decoded hop, so an owner key sent only as `?<key>` never reached the owner-sent veto);
+ *  - `response-headers-dropped` (QA-CAAB-B): a function reading a response body plane (`<planes>.response.text`) that
+ *    never reads `responseHeaders` (a `302 Location` names an id with no body; the primitive keeps the body only).
  * Anywhere under `src/server/kernel/**` but the primitive, a declared `multipartFramingValues` is the deleted ad-hoc
  * reader coming back (`ad-hoc-request-plane`), and a declared sealed-request or literal-token request reader
  * (`sealedRequestOf`, `requestContainsLiteral`, `requestCarriesLiteral`, `requestPlaneTexts`) is a second implementation
@@ -42,6 +47,10 @@ const MIGRATED: readonly (readonly [string, FoldedRecord])[] = [
   [`${KERNEL}/causal/db-row-insert-stage.ts`, { kind: 'banned' }],
   [`${KERNEL}/support/clean-wire-refusal.ts`, { kind: 'banned' }],
   [
+    `${KERNEL}/causal/adapters/authz-causal-bridge-cross-tenant.ts`,
+    { kind: 'kept', why: 'attach-exemption leaf rewrites and codec-root projections, never a veto plane' },
+  ],
+  [
     `${KERNEL}/support/tenancy-visibility-defaults.ts`,
     { kind: 'kept', why: 'value-at-path credit reads and union readings beside raw sealed text' },
   ],
@@ -68,6 +77,32 @@ function declaredName(n: ts.Node): string | null {
   return null
 }
 
+/** Whether `n`'s subtree accesses a property named `name`. */
+function reads(n: ts.Node, name: string): boolean {
+  if (ts.isPropertyAccessExpression(n) && n.name.text === name) return true
+  return ts.forEachChild(n, c => (reads(c, name) ? true : undefined)) ?? false
+}
+/** The innermost function-like node enclosing `n`, else the source file. */
+function enclosingFunction(n: ts.Node): ts.Node {
+  for (let p = n.parent; p !== undefined; p = p.parent)
+    if (ts.isFunctionLike(p) || ts.isSourceFile(p)) return p
+  return n.getSourceFile()
+}
+/** QA-CAAB-B: the hand-picked plane subsets a migrated veto module may not read (module doc). */
+function planeSubset(n: ts.Node): string | null {
+  if (ts.isConditionalExpression(n) && reads(n.whenTrue, 'query') !== reads(n.whenFalse, 'query'))
+    return 'query-plane-dropped'
+  if (
+    ts.isPropertyAccessExpression(n) &&
+    n.name.text === 'text' &&
+    ts.isPropertyAccessExpression(n.expression) &&
+    n.expression.name.text === 'response' &&
+    !reads(enclosingFunction(n), 'responseHeaders')
+  )
+    return 'response-headers-dropped'
+  return null
+}
+
 function scan(sf: ts.SourceFile, folded: FoldedRecord | null): { hits: Hit[]; routed: boolean } {
   const hits: Hit[] = []
   let routed = false
@@ -86,6 +121,8 @@ function scan(sf: ts.SourceFile, folded: FoldedRecord | null): { hits: Hit[]; ro
       if (name === ENTRY) routed = true
       if (name !== null && PLANE_DECODERS.has(name)) at(n, 'ad-hoc-request-plane')
     }
+    const subset = folded === null ? null : planeSubset(n)
+    if (subset !== null) at(n, subset)
     if (
       folded?.kind === 'banned' &&
       ts.isPropertyAccessExpression(n) &&
@@ -121,8 +158,8 @@ function check(ctx: RepoInvariantContext): string[] {
         h.shape === 'second-request-reader'
           ? `${rel}:${h.line} ${h.shape}: \`${h.text}\` re-implements a request reader the primitive owns; ` +
               `import it from ${PRIMITIVE}`
-          : `${rel}:${h.line} ${h.shape}: \`${h.text}\` reads one plane at a time; read every request plane and ` +
-              `the raw response wire through \`${ENTRY}\` (${PRIMITIVE})`,
+          : `${rel}:${h.line} ${h.shape}: \`${h.text}\` reads one plane at a time; read every request plane, ` +
+              `the raw response wire through \`${ENTRY}\` (${PRIMITIVE}) and every response header`,
       )
   }
   return out
@@ -145,7 +182,11 @@ const CLEAN: Readonly<Record<string, string>> = {
     'export const sent = f => principalPlanesOf(f).request',
   ),
   [`${KERNEL}/causal/db-row-insert-stage.ts`]: routedModule(
-    'export const pub = x => principalPlanesOf(x.fact).response',
+    'export const pub = x => [principalPlanesOf(x.fact).response.text, ...Object.values(x.fact.responseHeaders)]',
+  ),
+  [`${KERNEL}/causal/adapters/authz-causal-bridge-cross-tenant.ts`]: routedModule(
+    'const req = f => principalPlanesOf(f).request\n' +
+      'export const sent = f => (req(f).decoded ? [req(f).query, ...req(f).framing] : [req(f).query])',
   ),
   [`${KERNEL}/support/clean-wire-refusal.ts`]: routedModule(
     'export const has = f => structuredResultOf(f, principalPlanesOf(f)) === "served"',
@@ -173,6 +214,13 @@ const VIOLATING: Readonly<Record<string, string>> = {
   ].join('\n'),
   [`${KERNEL}/support/clean-wire-refusal.ts`]: routedModule(
     'export const has = f => principalPlanesOf(f) && f.responseJson?.result != null',
+  ),
+  [`${KERNEL}/causal/db-row-insert-stage.ts`]: routedModule(
+    'export const pub = x => principalPlanesOf(x.fact).response.text',
+  ),
+  [`${KERNEL}/causal/adapters/authz-causal-bridge-cross-tenant.ts`]: routedModule(
+    'const req = f => principalPlanesOf(f).request\n' +
+      'export const sent = f => (req(f).decoded ? [...req(f).framing] : [req(f).query, req(f).bodyText])',
   ),
 }
 
