@@ -3,6 +3,7 @@
  * `hopCustody`, must route local-lab Tier-3 state changes through `authorizeStateChange` so a `shared_explore` hop's
  * destructive write is refused with a typed, evented refusal, while an `isolated_prove` hop stays auto-approved.
  */
+import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { StateChangeApprovalContext } from '../src/server/boundary/transport/approval-judge.ts'
@@ -39,7 +40,18 @@ function labGrant() {
     signal: new AbortController().signal,
     permitted: () => true,
   } as unknown as LiveRunGraph
-  return { grant: buildV9Grant(host, run, 'asg-lab', new Map(), [], 'prove_or_fork'), events }
+  return {
+    grant: buildV9Grant(
+      host,
+      run,
+      'asg-lab',
+      new Map(),
+      [],
+      'prove_or_fork',
+      UNTRACKED_DISPOSABLE_OBJECTS,
+    ),
+    events,
+  }
 }
 
 describe('v9 local-lab grant enforces the shared-explore recon refusal', () => {

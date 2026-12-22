@@ -181,7 +181,8 @@ export function sharedReconDestructiveRefused(
     message:
       `${refusal.code}: destructive DELETE/state-change probes are disallowed in shared explore ` +
       `(${method.toUpperCase()} ${pathAndQuery} is ${refusal.eligibilityCode}). Re-send it inside an isolated ` +
-      `${isolatedAlternativeHint(alternative)} so the seeded world state survives recon.`,
+      `${isolatedAlternativeHint(alternative)} so the seeded world state survives recon. In local-lab explore, ` +
+      'a DELETE/PATCH of an object this run freshly POST-created (its ID read from the create response) is admitted.',
   }
 }
 

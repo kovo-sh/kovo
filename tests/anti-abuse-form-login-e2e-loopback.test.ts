@@ -24,6 +24,7 @@
  * exchange recorder, every round exchange the script can read, and every other fact keep the broker-scrubbed plane.
  * Defensive QA verification only: synthetic app, synthetic credentials.
  */
+import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
@@ -195,6 +196,7 @@ function liveProveCore(origin: string) {
     metrics: { terminationReason: 'completed', probesSent: 0 },
     recordedExchanges: [],
     exchangeMeta: new Map(),
+    disposableObjects: UNTRACKED_DISPOSABLE_OBJECTS,
     principalTiers: new Map(),
     deadlineMs: Date.now() + 60_000,
     breaker: new OriginBudgetBreaker(resolveHostTimeoutConfig()),

@@ -2,6 +2,8 @@
  * C17 Live Broker Egress — HTTP, synchronized race burst, WebSocket transport adapters,
  * verbatim `hostExchangeId` + `arm` recording, and `HostFactLog` mirroring (split from `live-adapters.ts`).
  */
+import type { RunDisposableObjectPort } from '../boundary/transport/run-disposable-objects.ts'
+import { feedDisposableObjects } from './live-egress-disposable.ts'
 import {
   assertNoCrossTenantSelfGrant,
   CROSS_TENANT_SELF_GRANT_BLOCKED_EVENT,
@@ -208,6 +210,7 @@ export interface V9EgressCtx {
   readonly nonProbeArms?: Map<string, NonProbeArm>
   /** Same-tenant live role-denial store + its closed-world page exclusivity: fed every fact-logged exchange. */
   readonly liveRoleDenial?: LiveRoleDenialSink
+  readonly disposableObjects: RunDisposableObjectPort // P24-BS1b: run-created object custody
 }
 
 function buildPathAndQuery(path: string, query?: Readonly<Record<string, string>>): string {
@@ -599,6 +602,7 @@ function recordV9Exchange(
   e.exchangeMeta.set(saved.id, meta)
   if (req.arm) e.nonProbeArms?.set(saved.id, req.arm)
   e.recordedExchanges.push(recorded)
+  feedDisposableObjects(e.disposableObjects, res, respJson, saved.id, req.roundMints ?? [])
   const custody = req.hostCustody?.({
     exchangeId: saved.id,
     origin: res.origin,

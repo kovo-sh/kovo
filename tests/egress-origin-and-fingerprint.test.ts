@@ -5,6 +5,7 @@
  * Real loopback: a production `RequestBroker` behind `createV9BrokerTransport` against one host-owned HTTP fixture, and
  * the real layer-boundary script spawned against a temp fixture repo. Defensive QA verification only.
  */
+import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -128,6 +129,7 @@ function egressCtx(factLog: HostFactLog) {
     metrics: { terminationReason: 'completed', probesSent: 0 },
     recordedExchanges: [],
     exchangeMeta: new Map(),
+    disposableObjects: UNTRACKED_DISPOSABLE_OBJECTS,
     principalTiers: new Map(),
     deadlineMs: Date.now() + 60_000,
     breaker: new OriginBudgetBreaker(resolveHostTimeoutConfig()),

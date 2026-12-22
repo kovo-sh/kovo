@@ -312,6 +312,7 @@ export function buildV9LiveSeam(
     wireCatalog,
     hostMintLedger,
     liveRoleDenial: { ledger: session.liveRoleDenialLedger, pageExclusive },
+    disposableObjects: session.disposableObjects,
     get deadlineMs() {
       return horizon.deadlineMs
     }, // live: broker run-limit checks honor the stall credit too

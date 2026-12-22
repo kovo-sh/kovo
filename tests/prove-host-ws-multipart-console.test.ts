@@ -10,6 +10,7 @@
  *   6. the production seam's brokered WebSocket port (`createV9BrokerWebSocketTransport`) serves `kovo.ws` through
  *      the real `RequestBroker`, records the conversation into `HostFactLog`, and refuses unconfigured personas.
  */
+import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { once } from 'node:events'
@@ -690,6 +691,7 @@ test('seam kovo.ws: brokered conversation with persona auth, fact-log record, an
     metrics: { terminationReason: 'completed', probesSent: 0 },
     recordedExchanges: [],
     exchangeMeta: new Map(),
+    disposableObjects: UNTRACKED_DISPOSABLE_OBJECTS,
     principalTiers: new Map(),
     deadlineMs: Date.now() + 60_000,
     breaker: new OriginBudgetBreaker(resolveHostTimeoutConfig()),

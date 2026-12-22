@@ -21,6 +21,7 @@ import type {
   Tier3ApprovalEvaluation,
 } from './approval-judge-types.ts'
 import { maxApprovalRiskLevel } from './approval-judge-types.ts'
+import { NOT_DISPOSABLE_TARGET } from './run-disposable-objects.ts'
 import { classifyRequestMutation } from './request-admission-mutation.ts'
 import type { RequestMutationKind } from './request-admission-types.ts'
 import {
@@ -312,7 +313,12 @@ export function authorizeStateChange(input: {
     // a disposable `S_0` fork universe stays unrestricted.
     const refusal = context
       ? localLabCustodyRefusal(context.hopCustody, () =>
-          sharedReconStateChangeRefusal(input.origin, factsOf(context), input.pathAndQuery),
+          sharedReconStateChangeRefusal(
+            input.origin,
+            factsOf(context),
+            input.pathAndQuery,
+            context.disposableTarget ?? NOT_DISPOSABLE_TARGET,
+          ),
         )
       : null
     return refusal

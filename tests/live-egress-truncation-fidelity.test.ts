@@ -8,6 +8,7 @@
  * Real loopback: a production `RequestBroker` behind `createV9BrokerTransport` against one host-owned HTTP fixture; the
  * only shim lowers the per-exchange body ceiling so a tiny body crosses it. Defensive QA verification only.
  */
+import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -78,6 +79,7 @@ function egressCtx(maxBodyBytes: number | null, factLog: HostFactLog): V9EgressC
     metrics: { terminationReason: 'completed', probesSent: 0 },
     recordedExchanges: [],
     exchangeMeta: new Map(),
+    disposableObjects: UNTRACKED_DISPOSABLE_OBJECTS,
     principalTiers: new Map(),
     deadlineMs: Date.now() + 60_000,
     breaker: new OriginBudgetBreaker(resolveHostTimeoutConfig()),
