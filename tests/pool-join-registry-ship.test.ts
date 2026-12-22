@@ -36,7 +36,6 @@ const { RESERVES } = await import(
 )
 const POOL_JOIN = join(REPO_ROOT, 'scripts', 'pool-join.sh')
 const POOL_SYNC = join(REPO_ROOT, 'scripts', 'kovo-pool-sync.mjs')
-const NODE_REGISTRY_CLI = join(REPO_ROOT, 'scripts', 'lib', 'pool-node-registry.mts')
 const NODE = 'test-worker-9'
 const GIB = 1024 ** 3
 
@@ -76,6 +75,114 @@ function run(cmd: string, args: string[], env: Record<string, string>, input?: s
   return { code: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '' }
 }
 
+/**
+ * Live-join ssh shim (PATH-style: `-o k=v` pairs, optional `--`, host, command; pool-join's remote_step and
+ * sync-warm-farm pass `--`, the runtime smoke CLI does not). Bootstrap, the git-bundle syncs, registry-ship and
+ * verify run for real under REMOTE_HOME. Only the probes of node hardware / toolchains this host may lack are
+ * answered on the wire: preflight facts, the deps install, and the node-check browser, runtime and node probes.
+ * SHIP_MODE scripts the registry-ship hop: `real`, `unreachable` (ssh rc 255) or `mode-644` (a probe off 0600).
+ */
+const LIVE_SSH_SHIM = `#!/usr/bin/env bash
+while [[ $# -gt 0 ]]; do
+  case "$1" in -o) shift 2 ;; --) shift; break ;; -*) shift ;; *) break ;; esac
+done
+shift # host
+[[ $# -eq 0 ]] && exit 0
+cmd="$*"
+printf '%s\\0' "$cmd" >>"$SSH_LOG"
+case "$cmd" in
+  *": pool-join:preflight"*) cat "$PREFLIGHT_FACTS"; exit 0 ;;
+  *": pool-join:deps"*) printf 'npm=skip\\nworker_npm=skip\\nimage=fresh\\nworker_hash=%s\\ndaemon_reload=skipped\\n' "$WORKER_HASH"; exit 0 ;;
+  *": pool-join:registry-ship"*)
+    case "$SHIP_MODE" in
+      unreachable) exit 255 ;;
+      mode-644) printf 'NODE_REGISTRY=%064d 644\\n' 0; exit 0 ;;
+    esac ;;
+  *"kovo-runtime-smoke.mts --host local"*) echo '{"ok":true,"runtime":"podman","image":"kovo-worker:v4","elapsedMs":1}'; exit 0 ;;
+  *"preflight-node-capabilities.ts --json"*) echo '{"ok":true,"codes":[]}'; exit 0 ;;
+  *"chrome-headless-shell"*) exit 0 ;;
+esac
+exec env HOME="$REMOTE_HOME" PATH="$STUB_BIN:$PATH" bash -c "$cmd"
+`
+const WORKER_HASH = 'f'.repeat(64)
+/** Remote docker: verify's `docker info` / `image inspect` read back the deps step's worker hash. */
+const LIVE_DOCKER_STUB = `#!/bin/sh
+case "$1" in info) exit 0 ;; image) echo "$WORKER_HASH" ;; *) exit 1 ;; esac
+`
+
+function gitRepo(dir: string, env: Record<string, string>) {
+  mkdirSync(dir, { recursive: true })
+  for (const args of [
+    ['init', '-q', '-b', 'main'],
+    ['commit', '-q', '--allow-empty', '-m', 'seed'],
+  ])
+    assert.equal(run('git', ['-C', dir, ...args], env).code, 0)
+}
+
+/** Runs the real `pool-join.sh <node>` (no --dry-run) against a fresh fake node. */
+function liveJoin(label: string, shipMode: 'real' | 'unreachable' | 'mode-644') {
+  const sb = sandbox(label)
+  const liveBin = join(sb.dir, 'live-bin')
+  mkdirSync(liveBin)
+  writeFileSync(join(liveBin, 'ssh'), LIVE_SSH_SHIM)
+  writeFileSync(join(sb.dir, 'stub-bin', 'docker'), LIVE_DOCKER_STUB)
+  for (const f of [join(liveBin, 'ssh'), join(sb.dir, 'stub-bin', 'docker')]) chmodSync(f, 0o755)
+  const gitV = /(\d+\.\d+\.\d+)/.exec(run('git', ['--version'], sb.env).stdout)![1]
+  const facts = join(sb.dir, 'preflight.facts')
+  writeFileSync(
+    facts,
+    [
+      'cpus=512',
+      `ram_kb=${4096 * 1048576}`,
+      'docker=ok',
+      `node=${process.version}`,
+      `git=${gitV}`,
+      'fstype=btrfs',
+      'cow=reflink',
+      'rsync=ok',
+      'claude=ok',
+      'qemu=ok',
+      'user=kovo',
+      'podman=rootless',
+      'cgroup=v2',
+      'cgroup_delegate=cpu,memory,pids',
+      'userns=enabled',
+      'subids=allocated',
+      'linger=yes',
+      'kvm=rw',
+      'npmrc=ok',
+      'uvtoml=ok',
+      'pkg=pacman',
+      '',
+    ].join('\n'),
+  )
+  const repo = join(sb.dir, 'guardian')
+  const foundry = join(sb.dir, 'foundry')
+  gitRepo(repo, sb.env)
+  gitRepo(foundry, sb.env)
+  const poolConfig = join(sb.env.KOVO_STATE_DIR!, 'compute-pool.json')
+  const sshLog = join(sb.dir, 'ssh.log')
+  const env = {
+    ...sb.env,
+    KOVO_SSH_BIN: join(liveBin, 'ssh'),
+    SSH_LOG: sshLog,
+    PREFLIGHT_FACTS: facts,
+    WORKER_HASH,
+    SHIP_MODE: shipMode,
+  }
+  const args = [POOL_JOIN, NODE, '--pool-config', poolConfig, '--repo-dir', repo]
+  const r = run('bash', [...args, '--foundry-dir', foundry], env)
+  const log = (() => {
+    try {
+      return readFileSync(sshLog, 'utf8').split('\0').filter(Boolean)
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return []
+      throw err
+    }
+  })()
+  return { ...r, sb, poolConfig, sshLog: log }
+}
+
 function assertOwnHeadlessRegistry(remoteRegistry: string, remoteHome: string) {
   assert.equal(statSync(remoteRegistry).mode & 0o777, 0o600)
   const doc = JSON.parse(readFileSync(remoteRegistry, 'utf8'))
@@ -97,7 +204,7 @@ function assertOwnHeadlessRegistry(remoteRegistry: string, remoteHome: string) {
 }
 
 describe('pool-join ships the node its own single-entry registry', () => {
-  it('dry-run plans the single-entry doc; the live step writes it 0600 and nodeRole -> headless', () => {
+  it('dry-run plans the single-entry doc and touches neither the coordinator registry nor the node', () => {
     const sb = sandbox('join')
     const poolConfig = join(sb.dir, 'coordinator', 'compute-pool.json')
     mkdirSync(join(sb.dir, 'coordinator'), { recursive: true })
@@ -136,29 +243,48 @@ describe('pool-join ships the node its own single-entry registry', () => {
       'dry-run writes nothing',
     )
     assert.throws(() => statSync(sb.remoteRegistry), /ENOENT/, 'dry-run never touches the node')
+  })
 
-    // Step 6 live: the register JSON from the ENTRY line -> the CLI's remote step -> ssh, as remote_step sends it.
-    const regJson = plan.stdout
-      .split('\n')
-      .find(l => l.startsWith('pool-join: ENTRY '))!
-      .slice(17)
-    const script = run(process.execPath, [NODE_REGISTRY_CLI, 'script', regJson], sb.env)
-    assert.equal(script.code, 0, script.stderr)
-    const quoted = `'${script.stdout.replace(/'/g, "'\\''")}'`
-    const ship = run(
-      sb.env.KOVO_SSH_BIN!,
-      ['-o', 'BatchMode=yes', '--', NODE, `bash -c ${quoted}`],
-      sb.env,
+  it('a live join (no --dry-run) ships it through remote_step: 0600, PATH-injected, READY', () => {
+    const live = liveJoin('live', 'real')
+    assert.equal(live.code, 0, `${live.stdout}\n${live.stderr}`)
+    assert.match(
+      live.stdout,
+      /^pool-join: NODE_REGISTRY node=test-worker-9 .* probe=[0-9a-f]{64} 600$/m,
     )
-    assert.equal(ship.code, 0, ship.stderr)
-    assert.match(ship.stdout, /^NODE_REGISTRY=[0-9a-f]{64} 600$/m)
-    assertOwnHeadlessRegistry(sb.remoteRegistry, sb.remoteHome)
+    assert.match(live.stdout, /^pool-join: READY node=test-worker-9 /m)
+    assertOwnHeadlessRegistry(live.sb.remoteRegistry, live.sb.remoteHome)
+    // remote_step's rewrite: the marker line, then the scheduler's REMOTE_PATH_PREFIX, then the CLI's script body.
+    const ship = live.sshLog.find(c => c.includes(': pool-join:registry-ship'))
+    assert.ok(ship, live.sshLog.join('\n'))
+    assert.match(
+      ship,
+      /: pool-join:registry-ship\nexport PATH="\$HOME\/\.local\/bin:[^\n]*:\$PATH"\nexec <<</,
+    )
+    const coordinator = JSON.parse(readFileSync(live.poolConfig, 'utf8'))
+    assert.ok(
+      coordinator.nodes.some((n: { name: string }) => n.name === NODE),
+      'coordinator upsert ran first',
+    )
+  })
 
-    // pool-join.sh wires exactly this step after the coordinator upsert.
-    const src = readFileSync(POOL_JOIN, 'utf8')
-    const step6 = src.slice(src.indexOf('\n# 6. register\n'), src.indexOf('\n# 7. warm-farm'))
-    assert.match(step6, /own_registry script/)
-    assert.match(step6, /remote_step registry-ship "\$OWN_REGISTRY_SH"/)
+  it('fails closed: ssh rc 255 -> UNREACHABLE exit 75; a non-0600 probe -> FAILED reason=unverified', () => {
+    const unreachable = liveJoin('ship-255', 'unreachable')
+    assert.equal(unreachable.code, 75, unreachable.stdout)
+    assert.match(
+      unreachable.stdout,
+      /^pool-join: UNREACHABLE node=test-worker-9 .* step=registry-ship /m,
+    )
+    assert.doesNotMatch(unreachable.stdout, /^pool-join: (NODE_REGISTRY|READY) /m)
+
+    const badMode = liveJoin('ship-0644', 'mode-644')
+    assert.equal(badMode.code, 1, badMode.stdout)
+    assert.match(badMode.stdout, / probe=[0-9a-f]{64} 644$/m)
+    assert.match(
+      badMode.stdout,
+      /^pool-join: FAILED node=test-worker-9 step=registry-ship reason=unverified$/m,
+    )
+    assert.doesNotMatch(badMode.stdout, /^pool-join: READY /m)
   })
 })
 
