@@ -20,7 +20,8 @@
  *    exact target): the inserted table is the one the owner reads back, never a side table;
  *  - private readback guard: credential-free and outsider replays of `ownerAfter` after `s4Persist` are bound denials
  *    (`401` / `403` / auth-sink bounce, `assessBoundDenialControl`), and no credential-free exchange but the probe
- *    itself carries `r_anon`'s value, and none carries `r_auth`'s (a public drop box is open intake by design);
+ *    itself carries `r_anon`'s value, and none carries `r_auth`'s, in its response body or, served, in its request
+ *    target (a public drop box is open intake by design);
  *  - sibling auth guard (`anon-create-entitlement.ts` rule 5): a credential-free same-verb direct sibling of the probe's
  *    route was refused while its wire-authenticated twin of the same request was served;
  *  - anonymous carriers (`anon-create-entitlement.ts` rules 2 / 3): the probe carries nothing a principal handed it
@@ -51,6 +52,7 @@ import {
 } from '../support/typed-outcome.ts'
 import { isValidBaselineObjectId } from '../support/value-provenance.ts'
 import { isDirectSiblingRoute } from './anon-create-entitlement.ts'
+import { decodedPlaneSpellings } from './anon-read-entitlement.ts'
 import { sameOperation } from './db-row-diff-parties.ts'
 import { armPlace, before, quiescedOver, snapPlace } from './db-row-diff-run-vetoes.ts'
 import type {
@@ -431,8 +433,19 @@ function corroborated(
 }
 
 /**
+ * Served on the wire: no `4xx` / `5xx` status and no credited denial (an auth-sink bounce). A missing status is no
+ * witnessed refusal, so it reads as served (fail closed).
+ */
+function served(p: FactEvidenceProjection, x: CustodyArm): boolean {
+  const s = x.fact.status
+  return (s === null || s < 400) && foldSealedOutcome(p.view, x.ref).kind !== 'denied'
+}
+
+/**
  * The readback is not private: the credential-free or outsider replay of `ownerAfter` is no bound denial, or a
- * credential-free exchange other than the probe carries `r_anon`'s value, or any carries `r_auth`'s.
+ * credential-free exchange other than the probe carries `r_anon`'s value, or any carries `r_auth`'s, in its response
+ * body or, when served, in its request target (QA c60-c52718f3c5: `GET /files/<r_anon>` served an opaque body that
+ * never echoes the id; the target is read raw and percent-decoded, `decodedPlaneSpellings`).
  */
 function publicReadback(
   input: DbRowInsertStageInput,
@@ -441,13 +454,13 @@ function publicReadback(
   const { p, arms: a } = input
   if (!boundDenial(p, a.anonReadback, a.ownerAfter)) return true
   if (!boundDenial(p, a.outsiderReadback, a.ownerAfter)) return true
+  const carries = (text: string, x: CustodyArm) =>
+    carriesToken(text, values.auth) || (x.ref !== a.probe.ref && carriesToken(text, values.anon))
   return input.ledger.some(x => {
     if (!credentialFree(x)) return false
     const body = bodyOf(p, x)
-    if (body === null) return true
-    return (
-      carriesToken(body, values.auth) || (x.ref !== a.probe.ref && carriesToken(body, values.anon))
-    )
+    if (body === null || carries(body, x)) return true
+    return served(p, x) && carries(decodedPlaneSpellings(x.fact.pathAndQuery, ''), x)
   })
 }
 
