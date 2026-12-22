@@ -190,22 +190,6 @@ export function renderDiffSettle(id: string, settle: ExploreAutoSettle): readonl
   }
 }
 
-/** The cross-principal `2xx` matches a reading leaves unproved (`unproved_signals` until a settled verdict). */
-export function crossPrincipalMatchesOf(settle: ExploreAutoSettle): readonly CrossPrincipalMatch[] {
-  switch (settle.kind) {
-    case 'ambiguous':
-      return settle.matches
-    case 'promote':
-    case 'held_destructive':
-      return [settle.match]
-    case 'none':
-    case 'bail_denied':
-      return []
-    default:
-      return assertNever(settle, 'ExploreAutoSettle')
-  }
-}
-
 /** JSON view of a round's `kovo.diff` reading: the reading's raw facts and its proof command(s). */
 function diffSettleJson(id: string, settle: ExploreAutoSettle) {
   const { kind: reading, ...facts } = settle

@@ -18,7 +18,7 @@ import { renderWireAnomaly, type WireAnomaly } from './swarm-route-ledger.ts'
 import type { SwarmSessionRole } from './root-session.ts'
 import { assertNever } from './seam-contracts.ts'
 import type { CodingSwarmToolOutput } from './tool-surface.ts'
-import { runKovoBoardCommand } from './worker-activity.ts'
+import { runKovoBoardCommand } from './kovo-board-command.ts'
 
 export interface SourceLeadEmitterOptions {
   readonly rt: MinimalSwarmRuntime

@@ -22,7 +22,7 @@ import { ANONYMOUS_PERSONA } from '../../verify/coding-prove/persona-aliases.ts'
 import { personaCapabilityVerdicts } from '../../verify/coding-prove/prove-host.ts'
 import { exploreReconPersonasOf } from '../../verify/coding-prove/support/boot-persona-custody.ts'
 import type { SwarmSessionRole } from './root-session.ts'
-import { renderRootProgressLegend, renderWorkerProgressLegend } from './host-facts.ts'
+import { renderRootProgressLegend } from './host-facts.ts'
 import { assertNever } from './seam-contracts.ts'
 import { codingSwarmProofApiPreamble, type SwarmFloorPersona } from './swarm-floor.ts'
 import type { SwarmModelRole } from './swarm-llm-types.ts'
@@ -216,7 +216,6 @@ const SESSION_STATIC_HEAD: Readonly<Record<SwarmSessionKind, string>> = {
     'Work source-first: post each concrete lead with `kovo-board lead <targetArea> <text>`, check or prove it with ' +
       'kovo-run when a cheap differential settles it, and report your findings in a text-only reply.',
     BOARD_VISIBILITY_LINE,
-    renderWorkerProgressLegend(),
   ].join('\n'),
   child_verify: [
     'You are a verification worker in a defensive QA swarm. Work within your assigned area of the authorized target.',
@@ -228,7 +227,6 @@ const SESSION_STATIC_HEAD: Readonly<Record<SwarmSessionKind, string>> = {
     POST_CONFIRM_ESCALATION_LINE,
     codingSwarmProofApiPreamble('bash'),
     BOARD_VISIBILITY_LINE,
-    renderWorkerProgressLegend(),
     'When high-value leads are exhausted, reply without a tool call: a text-only summary of what you covered, ' +
       'confirmed, ruled out and left open.',
   ].join('\n'),

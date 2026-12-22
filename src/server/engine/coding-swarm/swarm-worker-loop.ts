@@ -14,12 +14,9 @@
  *   - Root messages are targeted board notes (`SwarmBoard.postMessage`); a child reads them through its O(N) scoped
  *     board view before its next turn, in the same session (its KV-cached prefix stays byte-identical).
  *   - `wait()` wakes on ANY swarm event — a child exits, posts to the board, or a finding is confirmed — or a physical
- *     heartbeat, and returns raw per-child facts `{ workerId, area, status, turns, sourceReads, liveProbes,
- *     proveCalls, live401, live5xx, probesSinceProve, unprovedDiffs, lastReject, ... }` in native units (one shared
- *     `WorkerActivity` tally per child: the same counts its own `[host progress]` line shows), plus the board's
+ *     heartbeat, and returns raw per-child facts `{ workerId, area, status, turns, elapsedSec }`, plus the board's
  *     `openLeadCount` (every `kovo-board lead` note) plus the delta `openLeads` posted since the previous wake
- *     (`boardLeadRows`; a surfaced non-empty delta counts `root.host_facts_injected`). A settled child's
- *     `stopped` board event carries its `proveCalls`.
+ *     (`boardLeadRows`; a surfaced non-empty delta counts `root.host_facts_injected`).
  *   - A settled child's report `summary` is its actual final text, else an explicit `empty_exit (...)` fact line.
  *   - Isolated child failure (edge `C43-E7`): a child whose LLM provider failed in a way the priority pool could not
  *     route around (typed `ProviderFailureError` with a failover status, or a status-less transport-retryable kind)
@@ -43,12 +40,7 @@ import {
   SWARM_DRAIN_FLUSH_GRACE_MS,
   SWARM_WAIT_HEARTBEAT_MAX_MS,
 } from '../../core/budgets/run-safety-budgets-swarm.ts'
-import { exploreAutoMatrixProofsOf } from '../../core/ports/explore-auto-matrix.ts'
-import type {
-  ProofScriptInput,
-  ProofScriptOutcome,
-  WorkerTenantLane,
-} from '../../core/ports/kovo-scan-runtime.ts'
+import type { WorkerTenantLane } from '../../core/ports/kovo-scan-runtime.ts'
 import { ProviderFailureError } from '../../runtime/llm/provider-core-errors.ts'
 import { isolatableOutageStatus } from '../live-turn-exhaustion.ts'
 import { workerSandboxStartupFailureOf } from '../../runtime/sandbox/worker-sandbox-startup-error.ts'
@@ -72,7 +64,6 @@ import {
   SWARM_COORDINATOR_CONVERSATION_ID,
 } from './types.ts'
 import { AttemptGroupForks } from './worker-prefix-fork.ts'
-import { WorkerActivity, type WorkerLastReject } from './worker-activity.ts'
 import { runMinimalCodingWorker } from './worker-loop.ts'
 import {
   createTenantLanePool,
@@ -255,30 +246,6 @@ export interface SwarmWorkerFacts {
   readonly area: string
   readonly status: SwarmWorkerStatus
   readonly turns: number
-  /** Executed non-`kovo-run` bash commands (source / scratch reads). */
-  readonly sourceReads: number
-  readonly readsSinceLiveProbe: number
-  readonly browserExchanges: number
-  /** Live exchanges (HTTP + browser) of its `kovo-run` explore scripts. */
-  readonly liveProbes: number
-  /** Live HTTP exchanges; `live2xx + live3xx + live401 + live4xx + live5xx + liveOther` sums to it exactly. */
-  readonly httpExchanges: number
-  readonly live2xx: number
-  readonly live3xx: number
-  readonly live401: number
-  /** 4xx statuses other than 401. */
-  readonly live4xx: number
-  readonly live5xx: number
-  /** Statuses outside 200–599. */
-  readonly liveOther: number
-  /** `kovo-run --prove` calls. */
-  readonly proveCalls: number
-  /** Live exchanges since its latest prove attempt. */
-  readonly probesSinceProve: number
-  /** Kernel-view route keys with a live 2xx/5xx flip or 2xx byte delta and no prove attempt targeting them. */
-  readonly unprovedDiffs: readonly string[]
-  /** The outstanding kernel rejection streak (`null` when none, or after a confirmation). */
-  readonly lastReject: WorkerLastReject | null
   readonly elapsedSec: number
 }
 
@@ -333,8 +300,6 @@ interface PoolWorker {
   readonly startedMs: number
   endedMs: number | null
   turns: number
-  /** Live raw activity tally shared with the worker session (its `[host progress]` counts). */
-  readonly activity: WorkerActivity
   /** This child's own abort (the Root's `stop_worker`); its session runs on `signal`. */
   readonly controller: AbortController
   /** `AbortSignal.any([runSignal, controller.signal])`. */
@@ -376,9 +341,6 @@ export class SwarmWorkerPool {
     this.notePeak(1)
     o.board.listen(e => {
       if (e.kind === 'confirmed') this.forks.onConfirmed(e.workerId)
-      // A child's own `kovo-board lead` feeds its per-turn `leads_posted` / `reads_since_lead` tail facts.
-      if (e.kind === 'note' && e.audience === 'lead')
-        this.workers.get(e.workerId)?.activity.noteLead()
       const reason = boardWake(e)
       if (reason !== null) this.notify(reason)
     })
@@ -417,7 +379,6 @@ export class SwarmWorkerPool {
       startedMs: this.o.now(),
       endedMs: null,
       turns: 0,
-      activity: new WorkerActivity(),
       controller,
       signal: AbortSignal.any([this.o.signal, controller.signal]),
       stopReason: null,
@@ -596,7 +557,7 @@ export class SwarmWorkerPool {
         // C93 M1: the worker's sends / rounds carry its own broker assignment (jar budget + quiesce bucket).
         rt: w.grace.wrap(
           withWorkerIdentity(
-            observeWorkerRuntime(o.rt, w.activity, o.counter),
+            o.rt,
             workerId,
             w.signal,
             w.lane,
@@ -610,7 +571,6 @@ export class SwarmWorkerPool {
         area,
         target: o.target,
         role: { kind: 'child', mode, brief: workerBriefOf(workerId, w) },
-        activity: w.activity,
         sessionId: `${o.sessionPrefix}:${workerId}`,
         scratchDir,
         ...(workspace ? { workspace } : {}),
@@ -624,7 +584,7 @@ export class SwarmWorkerPool {
       })
       w.status = result.stopReason === 'aborted' ? this.abortedStatus(w) : result.stopReason
       w.confirmed = result.confirmed.length
-      w.summary = w.activity.exitSummary()
+      w.summary = result.summary
     } catch (err) {
       w.summary = describeFailure(err)
       if (w.signal.aborted) {
@@ -687,11 +647,7 @@ export class SwarmWorkerPool {
     o.board.releaseArea(workerId, area)
     this.forks.leave(workerId)
     w.endedMs = o.now()
-    o.board.recordWorkerLifecycle(workerId, {
-      phase: 'stopped',
-      reason: w.status,
-      proveCalls: w.activity.proveCalls,
-    })
+    o.board.recordWorkerLifecycle(workerId, { phase: 'stopped', reason: w.status })
     this.running.delete(w)
     this.lanes.release(w.lane)
     o.counter(`worker.stop.${w.status}`)
@@ -703,36 +659,14 @@ export class SwarmWorkerPool {
     const elapsedSec = Math.round(((w.endedMs ?? this.o.now()) - w.startedMs) / 1000)
     const { status, turns } = w
     const { workerId, area } = w.spec
-    const a = w.activity
-    return {
-      workerId,
-      area,
-      status,
-      turns,
-      sourceReads: a.sourceReads,
-      readsSinceLiveProbe: a.readsSinceLiveProbe,
-      browserExchanges: a.browserExchanges,
-      liveProbes: a.liveProbes,
-      httpExchanges: a.httpExchanges,
-      live2xx: a.live2xx,
-      live3xx: a.live3xx,
-      live401: a.live401,
-      live4xx: a.live4xx,
-      live5xx: a.live5xx,
-      liveOther: a.liveOther,
-      proveCalls: a.proveCalls,
-      probesSinceProve: a.probesSinceProve,
-      unprovedDiffs: a.unprovedDiffRoutes(),
-      lastReject: a.lastReject,
-      elapsedSec,
-    }
+    return { workerId, area, status, turns, elapsedSec }
   }
 
   private report(w: PoolWorker): SwarmWorkerReport {
     return { ...this.facts(w), confirmed: w.confirmed, summary: w.summary }
   }
 
-  /** The worker's LLM port: every served turn counted (the summary comes from its `WorkerActivity`). */
+  /** The worker's LLM port: every served turn counted. */
   private meteredLlm(w: PoolWorker): SwarmLlmPort {
     const { llm } = this.o
     const forks = this.forks
@@ -749,36 +683,4 @@ export class SwarmWorkerPool {
       spendUsd: () => llm.spendUsd(),
     }
   }
-}
-
-/**
- * A session's runtime view: identical ports; the ONE writer of its exchange / prove activity facts into `activity`
- * (results untouched). The pool observes every child; the engine observes the Root the same way.
- */
-export function observeWorkerRuntime(
-  rt: MinimalSwarmRuntime,
-  activity: WorkerActivity,
-  counter: (name: string, delta?: number) => void,
-): MinimalSwarmRuntime {
-  const { runProofScript: prove, runExploreScript: explore } = rt.kernel
-  const kernel: MinimalSwarmRuntime['kernel'] = {
-    ...rt.kernel,
-    runExploreScript: async input => {
-      const outcome = await explore.call(rt.kernel, input)
-      const before = activity.live5xx
-      activity.noteExplore(outcome.exchanges, outcome.browserExchanges)
-      if (activity.live5xx > before) counter('activity.http_5xx', activity.live5xx - before)
-      // The seam's auto-matrix proofs of the round are prove attempts too (settled inside the round, not via `prove`).
-      for (const proof of exploreAutoMatrixProofsOf(outcome)) activity.noteAutoMatrixProof(proof)
-      return outcome
-    },
-    runProofScript: async (input: ProofScriptInput): Promise<ProofScriptOutcome> => {
-      if (input.dryRun === true) return prove.call(rt.kernel, input) // static preflight, not an attempt
-      activity.noteProveAttempt()
-      const outcome = await prove.call(rt.kernel, input)
-      activity.noteProveOutcome(input, outcome)
-      return outcome
-    },
-  }
-  return { ...rt, kernel }
 }

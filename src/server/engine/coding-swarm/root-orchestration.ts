@@ -459,11 +459,7 @@ export class RootOrchestrator {
       host.launch({ workerId, mode, area, brief: focusedWorkerBrief(focus, lease, brief) })
     } catch (err) {
       board.releaseArea(workerId, area)
-      board.recordWorkerLifecycle(workerId, {
-        phase: 'stopped',
-        reason: 'launch_failed',
-        proveCalls: 0,
-      })
+      board.recordWorkerLifecycle(workerId, { phase: 'stopped', reason: 'launch_failed' })
       throw err
     }
     host.counter(`root.spawn.${mode}`)

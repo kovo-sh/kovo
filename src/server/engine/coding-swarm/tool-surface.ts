@@ -41,7 +41,7 @@ import {
 } from './builtin-command-parser.ts'
 import { KOVO_RUN_INLINE_FLAG } from './kovo-run-inline.ts'
 import { renderKovoRunDiscoveryLine } from './kovo-run-render.ts'
-import { KOVO_BOARD_USAGE } from './worker-activity.ts'
+import { KOVO_BOARD_USAGE } from './kovo-board-command.ts'
 
 export type CodingSwarmToolOutput = { readonly text: string; readonly exitCode: number }
 
