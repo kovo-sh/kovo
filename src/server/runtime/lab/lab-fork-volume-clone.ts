@@ -95,6 +95,14 @@ export async function copyIntoLabVolumeClone(
   )
 }
 
+/**
+ * Whether a mount argv entry names `name` as one whole component of `--mount` / `-v` syntax (`source=<name>,...`,
+ * `<name>:/path`, a `/.../<name>/_data` path): `app_data_cache` never names `app_data`, `app_data` always does.
+ */
+const namesMountComponent = (arg: string, name: string): boolean =>
+  // @syntactic-regex: docker `--mount` / `-v` argv separators (`,` `=` `:` `/`), not a semantic classifier.
+  arg.split(/[,=:/]/).includes(name)
+
 /** The primary's mount argv with its live data volume swapped for `forkVolume` (throws unless exactly one match). */
 export function forkVolumeMountArgs(
   mountArgs: readonly string[],
@@ -108,7 +116,7 @@ export function forkVolumeMountArgs(
     swapped++
     return volumeMount(forkVolume, live.dataDir)
   })
-  const residual = next.filter(arg => arg.includes(live.volumeName))
+  const residual = next.filter(arg => namesMountComponent(arg, live.volumeName))
   if (swapped !== 1 || residual.length > 0)
     throw new Error(
       `lab fork: the primary's data volume ${live.volumeName} is not mounted exactly once at ${live.dataDir}`,

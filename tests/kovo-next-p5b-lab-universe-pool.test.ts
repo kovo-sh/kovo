@@ -395,6 +395,10 @@ describe('postgres_template S_0 freeze on a live database other sessions hold op
     const dump = engine.calls[2]!
     const restore = engine.calls[3]!
     assert.ok(dump.includes('--dbname=app'), 'the dump reads the live database (MVCC snapshot)')
+    assert.ok(
+      !dump.includes('--no-owner') && !dump.includes('--no-privileges'),
+      'S_0 keeps owners and privileges, as the FILE_COPY clone does',
+    )
     assert.ok(restore.includes(`--dbname=${s0}`), 'the restore writes only S_0')
     assert.ok(restore.includes('--set=ON_ERROR_STOP=1'))
     const file = dump.find(a => a.startsWith('--file='))
@@ -435,6 +439,34 @@ describe('postgres_template S_0 freeze on a live database other sessions hold op
       kind: 'unsupported',
       reason: 'not_started',
     })
+  })
+
+  it('a freeze cancelled mid-dump still drops S_0 and removes the dump file', async () => {
+    const calls: string[][] = []
+    const cancel = new AbortController()
+    const executor: DbPlantExecutor = {
+      async run(argv, runSignal) {
+        assertSandboxRuleArgv(argv, 'lab')
+        // The engine honours its signal: an aborted one never reaches the container.
+        runSignal?.throwIfAborted()
+        calls.push([...argv])
+        if (argv.at(-1)!.includes('WITH TEMPLATE "app"'))
+          throw new Error('psql: ERROR:  source database "app" is being accessed by other users')
+        if (argv[2] === 'pg_dump') {
+          cancel.abort(new Error('run cancelled'))
+          throw new Error('pg_dump: interrupted')
+        }
+        return ''
+      },
+    }
+    const port = createLabUniversePort({ standby: 1 })
+    await assert.rejects(port.start('run-pg-busy-cancel', [pgConn('app')], executor, cancel.signal))
+    const s0 = /^CREATE DATABASE "(kovo_s0_[0-9a-f]{16})"/.exec(calls[0]!.at(-1)!.slice(10))?.[1]
+    assert.ok(s0)
+    assert.ok(
+      calls.some(argv => argv.at(-1) === `--command=DROP DATABASE IF EXISTS "${s0}" WITH (FORCE)`),
+    )
+    assert.ok(calls.some(argv => argv[2] === 'rm' && argv.at(-1) === `/tmp/${s0}.sql`))
   })
 
   it('any other freeze error fails closed without the dump fallback', async () => {
