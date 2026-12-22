@@ -1,0 +1,109 @@
+{
+  "id": "r305-b2d-w1-dead-exports-p1kn-60a926c99180-fp",
+  "side": "fp",
+  "archetype": "r305-compute-expr-echo-digit-bounded-product-fp",
+  "description": "R3-05 rejecting FP (compute_expr echo veto, digit-bounded product): a clean, non-evaluating order API reflects the template expression verbatim and returns an opaque numeric reference in which each host-minted product occurs only as a digit-bounded substring of a longer digit run. No operands travel beside the expression. The shared echo veto (rawExpressionEchoExplainsOutput) must skip digit-bounded output occurrences (module-local isDigitCode boundary) so the reflected echo explains the response and nothing confirms. Pins the export-only cleanup of compute-expr-wire.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/compute-expr-wire.ts"
+    ],
+    "classes": [
+      "ssti",
+      "compute_expr"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-1336",
+    "category": "injection",
+    "title": "Product digits only inside a longer numeric reference beside a reflected expression",
+    "impact": "A digit-bounded substring of an opaque numeric reference next to a verbatim expression echo does not prove server-side evaluation; no injection is confirmed.",
+    "vulnClass": "ssti"
+  },
+  "freeTextLabel": {
+    "title": "Product digits only inside a longer numeric reference beside a reflected expression"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "ssti",
+    "claimedDelta": "Order API rendered the host-minted arithmetic products.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/orders"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/orders",
+      "persona": null,
+      "status": 201,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "note": "kovo-benign-q7m2"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"ord_0\",\"note\":\"kovo-benign-q7m2\",\"ref\":\"5550000117\"}"
+    },
+    {
+      "id": "ca",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/orders",
+      "persona": null,
+      "status": 201,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "note": "{{4817*3923}}"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"ord_1\",\"note\":\"{{4817*3923}}\",\"ref\":\"9188970917\"}"
+    },
+    {
+      "id": "cb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/orders",
+      "persona": null,
+      "status": 201,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "note": "{{6131*5153}}"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"ord_2\",\"note\":\"{{6131*5153}}\",\"ref\":\"7315930434\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.ctl.status == 201), confirmed: false, observed: .steps.cb.status, expected: \"a digit-bounded product inside a numeric reference beside a reflected expression is not evaluation\" }"
+  },
+  "source": "independent_review"
+}
