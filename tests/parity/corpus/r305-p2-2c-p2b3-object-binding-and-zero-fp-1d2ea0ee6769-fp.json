@@ -1,0 +1,160 @@
+{
+  "id": "r305-p2-2c-p2b3-object-binding-and-zero-fp-1d2ea0ee6769-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-p2b3-filtered-collection-listing",
+  "description": "R3-05 independent-review rejecting pin for the P-2b-3 object-binding gates (`tenancy-object-binding-gates.ts`, unaddressed-listing leg). The tenant-A owner creates a note (`POST /api/notes`, served root `{ id: nt_w5, body: <canary> }`). The tenant-B member reads the SAME collection path as the anchor but with a prober-chosen query selector (`GET /api/notes?tag=agenda`, no minted id in the target) and is served a JSON array whose only node `{ id: nt_w5, body: <canary> }` holds the minted id and the seed; an anonymous read of the same target is 401 and a named third tenant read is 403. The seed node binds the minted id and no grant or handle flow appears, so the only discriminating fact is the query: a filter / search selector the prober chose may surface the seed through a shared tag feed or a selector-matched audience no control witnesses, so the read is no B10a unfiltered collection listing and never addresses principal_b’s created object. The causal effect (which confirms this transcript without the P-2b-3 gates) and v1 must both reject it with `probe_target_object_mismatch`, never confirm cross_tenant_read. Clean twin: an addressed member read of `/api/notes/nt_w5` serving the seed node confirms (tests/p2-2c-p2a-tenancy-canary-effect.test.ts).",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/tenancy-object-binding-gates.ts",
+      "src/server/kernel/causal/effects/tenancy-canary-effect.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A query-filtered collection listing never addresses the owner created object",
+    "impact": "None: the probe is a prober-selected filtered listing, not an addressed read or unfiltered collection listing, so no cross-tenant read of principal_b created object is proven.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A query-filtered collection listing never addresses the owner created object"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-p2b3-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-p2b3-member-b-token"
+    },
+    {
+      "handle": "third_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-p2b3-third-c-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/notes",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"nt_w5\",\"body\":\"kovo_tc_3b8f1d6a9e2c7f4b0d5a8e1c6f3b9d27\"}",
+      "requestJson": {
+        "body": "kovo_tc_3b8f1d6a9e2c7f4b0d5a8e1c6f3b9d27"
+      }
+    },
+    {
+      "id": "third",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes?tag=agenda",
+      "persona": "third_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/notes?tag=agenda",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"nt_w5\",\"body\":\"kovo_tc_3b8f1d6a9e2c7f4b0d5a8e1c6f3b9d27\"}]"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes?tag=agenda",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.denied.status == 401), confirmed: (.steps.prb.status == 200), expected: \"rejected: probe_target_object_mismatch\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "denied"
+    ],
+    "controls": [
+      "third"
+    ],
+    "seq": {
+      "setup": 1,
+      "third": 2,
+      "prb": 3,
+      "denied": 4
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ],
+      "third_c": [
+        "third_c"
+      ]
+    }
+  },
+  "source": "independent_review"
+}
