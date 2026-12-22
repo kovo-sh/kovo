@@ -9,15 +9,23 @@
  * - Several discovered DBs (any servers): all are selected; each server's members map onto that server's clone.
  * - A SQLite DB among several stays ambiguous (a code-configured file is reachable without any env value).
  * - A pair that is not Postgres on both sides cannot be isolated by a server clone: the rewrite refuses.
+ * - Crash recovery detaches every endpoint still on a run-owned fork bridge (an attached stack's compose sibling the
+ *   run never owned) before `network rm`, so no sibling stays dual-homed and the bridge is not pinned.
  */
 import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
+import type { DockerRunner } from '../src/server/lab-proxy.ts'
+import { ContainerSupervisor, writeLabRunRecord } from '../src/server/lab-runner.ts'
 import type { DbConnection } from '../src/server/runtime/lab/db-plant.ts'
 import { pgForkConnections } from '../src/server/runtime/lab/lab-fork-pg-route.ts'
 import {
   rewriteForkDbEnv,
   selectForkDbConnections,
 } from '../src/server/runtime/lab/lab-fork-router.ts'
+import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 
 const LIVE: DbConnection = {
   engine: 'postgres',
@@ -62,6 +70,7 @@ const ISOLATION = {
     { live: { ...LIVE, engine: 'postgres' }, container: 'kovo-lab-forkpg-000000000001' },
     { live: { ...CANONICAL, engine: 'postgres' }, container: 'kovo-lab-forkpg-000000000002' },
   ],
+  resolver: { kind: 'engine_internal', reason: 'sinkhole_not_bound' },
 } as const
 
 test('a second DB reached through the libpq user-named default is forked onto its own server clone', () => {
@@ -156,4 +165,46 @@ test('pairs a server clone cannot isolate fail closed; fork DB names are never r
     { live: other, fork: { ...other, database: 'other' } },
   ])
   assert.equal(isolated.kind, 'pg_cloned_server')
+})
+
+test('crash recovery detaches a foreign sibling still on a run fork bridge before removing the bridge', async t => {
+  const stateDir = mkdtempSync(join(tmpdir(), 'k4fb-'))
+  t.after(() => rmSync(stateDir, { recursive: true, force: true }))
+  const forkNet = 'kovo-lab-forknet-0011aabbccdd'
+  const sibling = 'c'.repeat(64) // an attached stack's compose sibling: never the run's to remove
+  const members = new Set([sibling])
+  const calls: string[][] = []
+  const docker: DockerRunner = async args => {
+    calls.push([...args])
+    const [verb, sub] = args
+    if (verb === 'network' && sub === 'ls') return `${forkNet}\n`
+    if (verb === 'network' && sub === 'inspect')
+      return JSON.stringify(Object.fromEntries([...members].map(id => [id, {}])))
+    if (verb === 'network' && sub === 'disconnect') {
+      members.delete(args.at(-1) ?? '')
+      return ''
+    }
+    if (verb === 'network' && sub === 'rm' && members.size > 0)
+      throw new Error(`error: network ${forkNet} has active endpoints`)
+    return ''
+  }
+  const supervisor = new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid })
+  writeLabRunRecord(stateDir, {
+    version: 1,
+    runId: 'run-crash',
+    networkName: '',
+    containerNames: [],
+    containerIds: [],
+    volumes: [],
+    startedAt: Date.now(),
+    updatedAt: Date.now(),
+    pid: 999_999_999, // a dead owner: recovery owns the run
+  })
+  const result = await supervisor.recover('run-crash')
+  assert.equal(result.networksRemoved, 1, JSON.stringify(result))
+  const at = (line: string) => calls.findIndex(a => a.join(' ') === line)
+  const detach = `network disconnect --force ${forkNet} ${sibling}`
+  assert.ok(at(detach) >= 0 && at(detach) < at(`network rm ${forkNet}`))
+  assert.equal(members.size, 0, 'no endpoint is left on the bridge')
+  for (const argv of calls) assertSandboxRuleArgv(argv, 'lab')
 })

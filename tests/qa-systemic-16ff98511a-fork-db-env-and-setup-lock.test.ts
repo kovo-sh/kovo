@@ -210,6 +210,7 @@ async function routerHarness(
     templateFor: runId => (runId === 'run-fork-a' ? template : undefined),
     dbFronts: () => () => [],
     relayImage: { kind: 'lab_proxy_default' },
+    forkResolverFor: () => ({ kind: 'engine_internal' }),
   })
   return { router, calls, startSignals, proxyDir, engine }
 }

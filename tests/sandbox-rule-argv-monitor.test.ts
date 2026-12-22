@@ -278,6 +278,26 @@ describe('SANDBOX-RULE argv monitor: network connect', () => {
   })
 })
 
+describe('SANDBOX-RULE argv monitor: network disconnect', () => {
+  test('admits detaching one container (by name or engine id) from one network, `--force` only', () => {
+    const fork = 'kovo-lab-forknet-0011aabbccdd'
+    admits('network', ['network', 'disconnect', fork, 'app-a-cache-1'])
+    admits('network', ['network', 'disconnect', '--force', fork, 'c'.repeat(64)])
+    admits('network', ['network', 'disconnect', '-f', fork, 'kovo-lab-proxy-abc'])
+  })
+
+  test('refuses a missing or extra positional and every other flag', () => {
+    const forbidden: readonly (readonly [readonly string[], RegExp])[] = [
+      [['network', 'disconnect', '--force', 'n'], /missing_required/],
+      [['network', 'disconnect', 'n', 'c', 'd'], /malformed/],
+      [['network', 'disconnect', '--alias', 'db', 'n', 'c'], /flag_not_allowlisted/],
+      [['network', 'disconnect', '--ip', '10.220.0.9', 'n', 'c'], /flag_not_allowlisted/],
+      [['network', 'disconnect', '--link', 'db:db', 'n', 'c'], /flag_not_allowlisted/],
+    ]
+    for (const [argv, code] of forbidden) rejects('network', argv, 'lab', code)
+  })
+})
+
 describe('SANDBOX-RULE argv monitor: rejected run/create flags', () => {
   const forbidden: readonly (readonly string[])[] = [
     ['--privileged'],

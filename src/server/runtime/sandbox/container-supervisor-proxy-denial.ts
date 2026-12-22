@@ -33,3 +33,28 @@ export async function removeDockerArtifact(
     return 'retained'
   }
 }
+
+/**
+ * Detach every endpoint still on a run-owned network before its `network rm`: a container the run does not own (an
+ * attached stack's compose sibling dual-homed onto a fork bridge) survives the run's container sweep and would both
+ * pin the bridge and stay attached to it. Each detach is a removal verb (a gone endpoint is `absent`); the following
+ * `network rm` reports whatever the engine still holds (`retained`: the run record keeps the network for a later
+ * sweep), so an unreadable member list only leaves that remove to fail visibly.
+ */
+export async function detachRunNetworkEndpoints(
+  docker: DockerRunner,
+  network: string,
+  denied: Set<string>,
+): Promise<void> {
+  const inspect = ['network', 'inspect', '--format', '{{json .Containers}}', network]
+  let members: unknown = null
+  try {
+    members = JSON.parse((await docker(inspect, AbortSignal.timeout(10_000))).trim() || 'null')
+  } catch (err) {
+    if (isDockerProxyDeniedError(err)) denied.add('network inspect')
+    return // the `network rm` that follows reports the network's real state
+  }
+  const ids = members !== null && typeof members === 'object' ? Object.keys(members) : []
+  for (const id of ids)
+    await removeDockerArtifact(docker, ['network', 'disconnect', '--force', network, id], denied)
+}

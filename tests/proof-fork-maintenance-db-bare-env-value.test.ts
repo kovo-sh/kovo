@@ -161,6 +161,7 @@ async function bootedRun(
     templateFor: runId => (runId === 'run-pf' ? template : undefined),
     dbFronts: () => () => [],
     relayImage: { kind: 'lab_proxy_default' },
+    forkResolverFor: () => ({ kind: 'engine_internal' }),
   })
   t.after(() => router.disposeAll())
   return { router, engine, calls }

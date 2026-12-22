@@ -13,7 +13,8 @@
  *     SQLite file), with ONE `S_0` per engine. Postgres (never the pool): each live server is frozen once per run into
  *     an `S_0` volume and every fork runs ONLY on its own `--internal` bridge with a clone of each server answering its
  *     names (`lab-fork-pg-route.ts`: env verbatim; a primary sharing a socket dir or mount source with a live server is
- *     `db_env_unrewritable`, one whose network holds a peer that bridge lacks is `fork_peers_unreachable`). SQLite
+ *     `db_env_unrewritable`; the bridge carries each attested non-PostgreSQL compose sibling under its live names, and a
+ *     peer it never could, e.g. another run's container, is `fork_peers_unreachable`). SQLite
  *     freezes into the shared universe pool (`LabUniversePort`, `VACUUM INTO` a sibling file). A SQLite file
  *     on a writable named volume of the primary (at any depth beneath its target) forks into a per-fork clone of that volume with `S_0` moved over the live file
  *     path (`lab-fork-volume-clone.ts`; the env rides verbatim); a tmpfs / bind / rootfs data dir of the primary
@@ -66,12 +67,8 @@ import type {
   LabForkUnavailableReason,
   LabForkUniverse,
 } from './lab-fork-router.ts'
-import { pgForkUnreachablePeers } from './lab-fork-pg-peers.ts'
-import {
-  dropPgForkServers,
-  freezePgForkServers,
-  pgForkSharesLiveMount,
-} from './lab-fork-pg-route.ts'
+import type { PgForkBridgePeer } from './lab-fork-pg-peers.ts'
+import { admitPgFork, dropPgForkServers, freezePgForkServers } from './lab-fork-pg-route.ts'
 import type { PgForkRunServers } from './lab-fork-pg-route.ts'
 import {
   startForkIngressRelay,
@@ -194,6 +191,8 @@ type AttachForkDb =
       readonly kind: 'pg_cloned_server'
       readonly forkId: string
       readonly servers: readonly [PgServerS0, ...PgServerS0[]]
+      /** Live compose siblings the fork bridge carries under their live names (`attestPgForkPeers`). */
+      readonly peers: readonly PgForkBridgePeer[]
     }
 
 interface AttachRun {
@@ -466,17 +465,13 @@ export class LabAttachForkRouter {
     const { template, pg } = started
     if (pg.kind === 'frozen') {
       const { servers } = pg
-      if (await pgForkSharesLiveMount(this.#io, template.mounts, servers, launchSignal))
-        return { kind: 'unavailable', reason: 'db_env_unrewritable' }
-      const {
-        network: networkName,
-        template: { primaryContainer: primary },
-      } = started
-      const peers = { runId, networkName, primary, servers, signal: launchSignal }
-      if ((await pgForkUnreachablePeers(this.#deps.exec, peers)).length > 0)
-        return { kind: 'unavailable', reason: 'fork_peers_unreachable' }
+      const { network: networkName } = started
+      const { primaryContainer: primary, mounts: primaryMounts } = template
+      const admit = { runId, networkName, primary, primaryMounts, servers, signal: launchSignal }
+      const admission = await admitPgFork(this.#io, admit)
+      if (admission.kind === 'unavailable') return admission
       const forkId = `kovo-pgfork-${randomBytes(8).toString('hex')}`
-      const db = { kind: 'pg_cloned_server', forkId, servers } as const
+      const db = { kind: 'pg_cloned_server', forkId, servers, peers: admission.peers } as const
       return this.#settle(runId, run, await this.#launch(runId, run, started, db, launchSignal))
     }
     const checkout = this.#deps.universe.checkout(runId)
@@ -609,8 +604,10 @@ export class LabAttachForkRouter {
       let isolation: ForkPgIsolation | null = null
       let connections: LabUniverseMembers | null = null
       if (db.kind === 'pg_cloned_server') {
-        const { servers } = db
-        const isolate = { runId, servers, readyTimeoutMs, signal }
+        // An attached stack has no run sinkhole: the fork keeps the engine resolver, as its live primary does.
+        const { servers, peers } = db
+        const resolver = { kind: 'engine_internal' } as const
+        const isolate = { runId, servers, peers, resolver, readyTimeoutMs, signal }
         isolation = await startForkPgIsolation(this.#io, isolate, ledger)
         const { env, primaryContainer } = started.template
         const launch = { env, extraEnv: {}, primaryContainer, live: started.live, isolation }

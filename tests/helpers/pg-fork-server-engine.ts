@@ -5,10 +5,11 @@
  * privilege through its client, and its `pg_hba.conf` through `cat`; `volume inspect` answers a plain local volume
  * (or a test's `volumes` doc); `stat`,
  * `pg_dumpall`, the `S_0` init container, volume / network creation, the cloned servers, their readiness probes, the
- * ingress relay, its probe and `network connect` all succeed and are recorded. A fork app launched on a fork bridge
+ * ingress relay, its probe, a fork bridge's own `kovo-net-sinkhole`, `network connect` and `network disconnect` all
+ * succeed and are recorded. A fork app launched on a fork bridge
  * answers its endpoint inspect at the next bridge IPv4. `network inspect` of the live network lists, by engine id, every
  * server the fork inspected (the discovered universe), every front and every extra `peers` member (a compose sibling, a
- * run infra container with its labels).
+ * run infra container with its labels) and every `uninspectable` member (listed, but its `inspect` answers nothing).
  *
  * `answer(argv)` returns the engine's stdout for those argvs and `undefined` for anything else, so a test's own
  * scripted docker / exec answers the rest.
@@ -24,7 +25,8 @@ export interface PgForkEngineHost {
   readonly labels?: Readonly<Record<string, string>>
 }
 
-const idOf = (container: string): string => createHash('sha256').update(container).digest('hex')
+export const idOf = (container: string): string =>
+  createHash('sha256').update(container).digest('hex')
 
 export interface PgForkEngine {
   answer(argv: readonly string[]): string | undefined
@@ -36,10 +38,14 @@ export interface PgForkEngine {
   readonly clones: string[][]
   /** Every ingress relay `run` argv. */
   readonly relays: string[][]
+  /** Every fork bridge sinkhole `run` argv. */
+  readonly sinkholes: string[][]
   /** Every fork app `run` argv on a fork bridge. */
   readonly forkApps: string[][]
   /** Every `network connect` argv. */
   readonly connects: string[][]
+  /** Every `network disconnect` argv. */
+  readonly disconnects: string[][]
   /** Fork bridges / volumes the engine created, and those removed since. */
   readonly networks: string[]
   readonly volumes: string[]
@@ -80,6 +86,8 @@ export function pgForkEngine(input: {
   readonly fronts?: readonly PgForkEngineHost[]
   /** Other live-network members (neither a server nor a front of one). */
   readonly peers?: readonly PgForkEngineHost[]
+  /** Live-network members the engine lists but cannot inspect. */
+  readonly uninspectable?: readonly string[]
   readonly port?: number
   /** The live identity's `pg_authid` read privilege (default `t`: a superuser). */
   readonly authid?: 't' | 'f'
@@ -94,8 +102,10 @@ export function pgForkEngine(input: {
     s0Inits: [],
     clones: [],
     relays: [],
+    sinkholes: [],
     forkApps: [],
     connects: [],
+    disconnects: [],
     networks: [],
     volumes: [],
     removedNetworks: [],
@@ -113,6 +123,7 @@ export function pgForkEngine(input: {
             ...input.servers.filter(h => inspected.has(h.container)),
             ...(input.fronts ?? []),
             ...(input.peers ?? []),
+            ...(input.uninspectable ?? []).map(container => ({ container })),
           ].map(h => [idOf(h.container), { Name: h.container }]),
         ),
       )
@@ -183,12 +194,17 @@ export function pgForkEngine(input: {
       engine.connects.push([...argv])
       return ''
     }
+    if (verb === 'network' && sub === 'disconnect') {
+      engine.disconnects.push([...argv])
+      return ''
+    }
     if (verb === 'run') {
       const name = nameOf(argv)
       const recorded: readonly (readonly [string, string[][]])[] = [
         ['kovo-lab-pgs0init-', engine.s0Inits],
         ['kovo-lab-forkpg-', engine.clones],
         ['kovo-lab-forkrelay-', engine.relays],
+        ['kovo-lab-sinkhole-', engine.sinkholes],
       ]
       for (const [prefix, list] of recorded)
         if (name.startsWith(prefix)) {
