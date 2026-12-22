@@ -10,7 +10,7 @@ import { describe, it } from 'node:test'
 import {
   OOB_CALLBACK_UNATTRIBUTED,
   oobRejectCodeOf,
-} from '../src/server/verify/coding-prove/prove-oob-custody.ts'
+} from '../src/server/verify/coding-prove/oob-round-drain.ts'
 import {
   classifyKernelRejectCode,
   isClassifiedRejectCode,

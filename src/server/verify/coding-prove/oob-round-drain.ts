@@ -142,7 +142,7 @@ export async function drainOobRound<W, S>(args: {
   const callbacks = await port.drainOobEvents(args.roundTokens, drain.reread)
   let settled = args.settle.run()
   let waitMs = args.settle.pendingMs(settled)
-  for (; waitMs !== null && waitMs <= drain.remainingMs() && !drain.bound.signal.aborted;) {
+  while (waitMs !== null && waitMs <= drain.remainingMs() && !drain.bound.signal.aborted) {
     await waitWithinDrain(waitMs, drain.bound.signal)
     settled = args.settle.run()
     waitMs = args.settle.pendingMs(settled)
@@ -153,21 +153,33 @@ export async function drainOobRound<W, S>(args: {
 }
 
 /** Host code: the registered drain window closed before the control watch the kernel needs (`inconclusive`). */
-export const OOB_DRAIN_WINDOW_SHORTFALL = 'oob_drain_window_shortfall'
-/** The kernel's control-watch coverage reason (`oob_control_window_too_short`). */
+const OOB_DRAIN_WINDOW_SHORTFALL = 'oob_drain_window_shortfall'
+/** The kernel's control-watch coverage reason. */
 const OOB_CONTROL_WINDOW_TOO_SHORT = 'oob_control_window_too_short'
 
 /**
- * The round's reject code after the drain: a kernel `oob_control_window_too_short` is a target refutation only when
- * the drain left no control-watch shortfall; a host drain-window cutoff settles as `oob_drain_window_shortfall`.
+ * Host reject code when the broker observed >= 1 callback the round could not bind to the kernel's probe carrier: a
+ * causal `oob_no_connection_hit` with host-observed callbacks, or a kernel-confirmed callback the carrier re-drain no
+ * longer sees. Outbound reachability was observed, so this must never read as a target refutation (`integrity`).
  */
-export function oobDrainRejectCodeOf(
-  kernelCode: string,
-  controlWatchShortfallMs: number | null,
+export const OOB_CALLBACK_UNATTRIBUTED = 'oob_callback_unattributed'
+/** The causal `oob_callback` leaf's reason for a probe canary no connecting listener receipt carried. */
+export const OOB_NO_CONNECTION_HIT = 'oob_no_connection_hit'
+
+/**
+ * The round's reject code after the drain: a no-hit refutes only with zero drained callbacks, and a kernel
+ * `oob_control_window_too_short` refutes only when the drain left no control-watch shortfall (a host drain-window
+ * cutoff settles as `oob_drain_window_shortfall`, retryable, never a refutation).
+ */
+export function oobRejectCodeOf(
+  code: string,
+  callbacks: number,
+  shortfallMs: number | null,
 ): string {
-  return kernelCode === OOB_CONTROL_WINDOW_TOO_SHORT && controlWatchShortfallMs !== null
+  if (code === OOB_NO_CONNECTION_HIT && callbacks >= 1) return OOB_CALLBACK_UNATTRIBUTED
+  return code === OOB_CONTROL_WINDOW_TOO_SHORT && shortfallMs !== null
     ? OOB_DRAIN_WINDOW_SHORTFALL
-    : kernelCode
+    : code
 }
 
 /** A round-close drain that did not complete: its host facts are the rejection's structured witness. */

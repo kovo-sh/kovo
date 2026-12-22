@@ -9,7 +9,7 @@ import { describe, it } from 'node:test'
 import {
   drainOobRound,
   OOB_DIRECT_TARGET,
-  OOB_DRAIN_WINDOW_SHORTFALL,
+  oobRejectCodeOf,
 } from '../src/server/verify/coding-prove/oob-round-drain.ts'
 import type {
   ProveOobCallback,
@@ -17,7 +17,6 @@ import type {
   ProveOobMint,
 } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import {
-  oobRejectCodeOf,
   openOobDrainWindow,
   PROVE_OOB_DRAIN_WINDOW,
 } from '../src/server/verify/coding-prove/prove-oob-custody.ts'
@@ -76,7 +75,7 @@ describe('OOB drain-window shortfall settles inconclusive, never refuted', () =>
 
   it('the kernel window-too-short reason under a host shortfall is retryable inconclusive', () => {
     const code = oobRejectCodeOf('oob_control_window_too_short', 0, 60_000)
-    assert.equal(code, OOB_DRAIN_WINDOW_SHORTFALL)
+    assert.equal(code, 'oob_drain_window_shortfall')
     assert.equal(isClassifiedRejectCode(code), true)
     assert.equal(classifyKernelRejectCode(code), 'inconclusive')
     assert.equal(isKernelRefutation(code), false, 'a host drain cutoff never poisons the lead')
