@@ -23,6 +23,7 @@ export const vendor = {
   // mode); with `use: 'test'` the egress gate lets them out to the real vendor.
   hosts: ['api.github.com'],
   testKey: null,
+  webhookSecret: null,
   features: [
     { id: 'users', fake: 'works' },
     { id: 'repos', fake: 'works' },
@@ -89,6 +90,9 @@ const answersFullRepository = req => {
 
 /** RFC 6749 2.3.1: Basic client credentials are form-encoded before base64. @param {string} value */
 const formDecode = value => decodeURIComponent(value.replaceAll('+', ' '))
+
+/** The seed entry Emulate reads: all of it. @param {Record<string, any>} seed */
+export const emulateSeed = seed => seed
 
 /**
  * @param {{ seed: Record<string, any>, tokens: unknown }} ctx the `github` seed entry and the seed's top-level tokens

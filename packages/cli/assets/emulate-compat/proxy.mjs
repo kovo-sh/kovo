@@ -12,10 +12,11 @@ import { brotliDecompressSync, gunzipSync, inflateSync } from 'node:zlib'
  *   url: URL,
  *   headers: Headers,
  *   body: () => Promise<Buffer>,
- *   emulate: (path: string, init: { method: string, headers: Headers }) => Promise<Response>,
+ *   emulate: (path: string, init: SubRequestInit) => Promise<Response>,
  * }} FixRequest the request as the fixes see it: `url` holds only the path and query (its origin is a placeholder),
  *   `body()` buffers on first use, `emulate()` sends a sub-request to this service's Emulate on loopback (a fix that
- *   needs a linked object reads it from Emulate, never from anywhere else)
+ *   needs a linked object reads or writes it in Emulate, never anywhere else)
+ * @typedef {{ method: string, headers: Headers, body: string | null }} SubRequestInit
  * @typedef {{ status: number, headers: Headers, body: () => Promise<Buffer> }} FixResponse Emulate's answer, or the
  *   previous fix's replacement of it
  * @typedef {{ kind: 'forward' }
@@ -289,12 +290,12 @@ function forward(port, method, url, headers, body) {
 /**
  * A fix's own request to Emulate on loopback, as a Web `Response`. Only a path (`/v1/...`) is accepted, so the origin
  * is always 127.0.0.1 and the layer's port; the response body is decoded by `fetch`.
- * @param {number} port @param {string} path @param {{ method: string, headers: Headers }} init
+ * @param {number} port @param {string} path @param {SubRequestInit} init
  * @returns {Promise<Response>}
  */
 function subRequest(port, path, init) {
   const origin = `http://127.0.0.1:${port}`
   const url = path.startsWith('/') && !path.startsWith('//') ? new URL(path, origin) : null
   if (url === null || url.origin !== origin) throw new Error(`a fix may only request a path on Emulate, not ${JSON.stringify(path)}`)
-  return fetch(url, { method: init.method, headers: init.headers, redirect: 'manual' })
+  return fetch(url, { method: init.method, headers: init.headers, body: init.body, redirect: 'manual' })
 }
