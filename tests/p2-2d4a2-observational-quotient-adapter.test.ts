@@ -5,7 +5,8 @@
  * (`base_1 < base_2 < t1 < f1 < f2 < t2`) confirms; the rejecting FP pin (an order-sensitive phrase lookup over
  * model-supplied operand words) rejects `operand_not_host_fresh`, and so do an unstable baseline, a missing / uncited /
  * unstamped arm and a truncated / contradicted request with typed misses. The producer reports one telemetry tag per
- * `query_differential` settlement beside the authoritative kernel verdict. All fixtures are synthetic (`app-a`).
+ * `query_differential` settlement beside the authoritative kernel verdict; a round that never repeated its baseline is
+ * host-replayed as a full fresh six-arm window (`replayHostSixArmWindow`). All fixtures are synthetic (`app-a`).
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -26,6 +27,13 @@ import type {
   QuotientCanary,
   RoundCanaries,
 } from '../src/server/kernel/causal/effects/observational-quotient-effect.ts'
+import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
+import {
+  replayHostSixArmWindow,
+  type QueryDiffReplayContext,
+} from '../src/server/verify/coding-prove/prove-query-diff-replays.ts'
+import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
+import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
 type Draft<T> = T extends string | number | boolean | bigint | null
@@ -248,14 +256,20 @@ describe('observational_quotient producer: query_differential round telemetry (l
   })
   const PREFIX = 'coding_prove.query_differential.observational_quotient.'
 
-  /** Loopback `/rows?id=` that filters rows by the `a = b` predicate in `id` when `filters` (vulnerable twin). */
-  async function loopback(filters: boolean): Promise<string> {
+  type Twin = 'vulnerable' | 'clean' | 'volatile'
+  /**
+   * Loopback `/rows?id=` (every received `id` logged in order): `vulnerable` filters rows by the `a = b` predicate in
+   * `id`, `clean` ignores it, `volatile` filters but stamps every response with a per-request nonce (unstable baseline).
+   */
+  async function loopback(twin: Twin, seen: string[] = []): Promise<string> {
     const srv = createServer((req, res) => {
       const raw = new URL(req.url ?? '/', 'http://x').searchParams.get('id') ?? ''
+      seen.push(raw)
       const eq = /(\d+)\s*=\s*(\d+)/.exec(raw)
-      const matches = !filters || !eq || Number(eq[1]) === Number(eq[2])
+      const matches = twin === 'clean' || !eq || Number(eq[1]) === Number(eq[2])
+      const rows = matches ? [{ id: 1, label: 'alpha-record' }] : []
       res.writeHead(200, { 'content-type': 'application/json' })
-      res.end(JSON.stringify({ rows: matches ? [{ id: 1, label: 'alpha-record' }] : [] }))
+      res.end(JSON.stringify(twin === 'volatile' ? { rows, nonce: seen.length } : { rows }))
     })
     await new Promise<void>(resolve => srv.listen(0, '127.0.0.1', resolve))
     disposers.push(
@@ -282,45 +296,184 @@ describe('observational_quotient producer: query_differential round telemetry (l
     await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.falseArm) });
   `
 
-  async function proveOn(filters: boolean, script = SCRIPT) {
-    const rt = await createSeamScanRuntime({ target: await loopback(filters) })
+  async function proveOn(twin: Twin, script = SCRIPT, seen: string[] = []) {
+    const rt = await createSeamScanRuntime({ target: await loopback(twin, seen) })
     disposers.push(() => rt.dispose())
     const out = await rt.kernel.runProofScript({
       oracle: 'query_differential',
       mode: 'sqli_boolean',
       script,
     })
-    const tags = Object.entries(rt.counters()).filter(([k]) => k.startsWith(PREFIX))
-    return { out, tags }
+    const counters = rt.counters()
+    const tags = Object.entries(counters).filter(([k]) => k.startsWith(PREFIX))
+    const settlements = tags.reduce((n, [, c]) => n + c, 0)
+    return {
+      out,
+      tags,
+      settlements,
+      windows: counters['coding_prove.query_diff.six_arm_replay'] ?? 0,
+    }
   }
 
-  it('reports one tag per settlement beside the unchanged authoritative verdict (vulnerable + clean twin)', async () => {
-    const vuln = await proveOn(true)
+  it('no recorded baseline repeat: the host replays a fresh six-arm window base_1 < base_2 < t1 < f1 < f2 < t2', async () => {
+    const seen: string[] = []
+    const vuln = await proveOn('vulnerable', SCRIPT, seen)
     assert.equal(vuln.out.confirmed, true, JSON.stringify(vuln.out))
-    assert.equal(vuln.tags.length, 1, JSON.stringify(vuln.tags))
-    assert.ok(vuln.tags[0]![1] >= 1)
-    // A single host-replayed baseline has no recorded repeat: the round is never credited.
-    assert.equal(vuln.tags[0]![0], `${PREFIX}arm_missing`)
-    const clean = await proveOn(false)
+    // One fresh window per settlement (a confirmed round settles again on the host's reproduce round).
+    assert.equal(vuln.windows, vuln.settlements)
+    // Every ordering, baseline, decode, slot and response rule holds on the host-replayed window: the vulnerable
+    // round stops only at the effect's 127-bit canary floor (a host `booleanPair` draw attests ~16.3 bits).
+    assert.deepEqual(
+      vuln.tags.map(([k]) => k),
+      [`${PREFIX}canary_entropy_too_narrow`],
+    )
+    const [b1, b2, t1, f1, f2, t2] = seen.slice(-6)
+    assert.equal(b1, b2)
+    const evaluates = (v: string) => {
+      const eq = /(\d+)\s*=\s*(\d+)/.exec(v)
+      return eq !== null && Number(eq[1]) === Number(eq[2])
+    }
+    assert.deepEqual([t1, f1, f2, t2].map(evaluates), [true, false, false, true])
+    // Freshly host-minted operands: four distinct arms, none ever sent before the window.
+    const arms = [t1!, f1!, f2!, t2!]
+    assert.equal(new Set([b1, ...arms]).size, 5)
+    for (const a of arms) assert.equal(seen.slice(0, -6).includes(a), false, a)
+  })
+
+  it('clean twin and unstable baseline: the host-replayed window never confirms (0 FP, fail closed)', async () => {
+    const clean = await proveOn('clean')
     assert.equal(clean.out.confirmed, false, JSON.stringify(clean.out))
-    assert.equal(clean.tags.length, 1, JSON.stringify(clean.tags))
-    assert.notEqual(clean.tags[0]![0], `${PREFIX}confirmed`)
+    assert.equal(clean.windows, clean.settlements)
+    assert.deepEqual(
+      clean.tags.map(([k]) => k),
+      [`${PREFIX}false_arm_not_differs`],
+    )
+    const volatile = await proveOn('volatile')
+    // The volatile twin genuinely filters (the authoritative kernel's verdict is its own); the six-arm window's
+    // repeated baselines differ, so the quotient fails closed on `base_1 !== base_2` observations.
+    assert.equal(volatile.windows, volatile.settlements)
+    assert.deepEqual(
+      volatile.tags.map(([k]) => k),
+      [`${PREFIX}ambiguous_baseline_volatile`],
+    )
   })
 
   it('a repeated recorded baseline becomes base_2: the round reaches the plane and operand rules', async () => {
     // Every ordering, decode, slot and response rule holds on the host-recorded six arms; the vulnerable round stops
     // only at the effect's 127-bit canary floor (a host `booleanPair` draw attests ~16.3 bits), never `confirmed`.
-    const vuln = await proveOn(true, REPEATED_BASE)
+    const vuln = await proveOn('vulnerable', REPEATED_BASE)
     assert.equal(vuln.out.confirmed, true, JSON.stringify(vuln.out))
     assert.deepEqual(
       vuln.tags.map(([k]) => k),
       [`${PREFIX}canary_entropy_too_narrow`],
     )
-    const clean = await proveOn(false, REPEATED_BASE)
+    // The recorded window is sealed as-is: the host never replays a window the round already holds.
+    assert.equal(vuln.windows, 0)
+    const clean = await proveOn('clean', REPEATED_BASE)
     assert.equal(clean.out.confirmed, false, JSON.stringify(clean.out))
     assert.deepEqual(
       clean.tags.map(([k]) => k),
       [`${PREFIX}false_arm_not_differs`],
     )
+  })
+})
+
+describe('replayHostSixArmWindow: host choreography (unit)', () => {
+  const exchange = (id: string, handles: readonly string[]): RecordedProveExchange =>
+    ({ exchangeId: id, seq: 0, usedHandles: handles }) as unknown as RecordedProveExchange
+  function harness(state: Partial<RoundState>) {
+    const sent: Array<{ src: string; swaps: ReadonlyMap<string, string> }> = []
+    const full = { booleanPairs: [], booleanOperands: [], mints: new Map(), ...state } as RoundState
+    const ctx: QueryDiffReplayContext = {
+      core: { runId: 'run-6arm' } as unknown as ProveHostCore,
+      state: full,
+      input: { oracle: 'query_differential', mode: 'sqli_boolean', script: '' },
+      usedPlaintexts: new Set(),
+      trueEx: exchange('t', []),
+      falseEx: exchange('f', []),
+      replay: async (src, swaps) => {
+        sent.push({ src: src.exchangeId, swaps: new Map(swaps) })
+        return exchange(`r${sent.length}`, [])
+      },
+    }
+    return { ctx, sent, state: full }
+  }
+
+  it('arms carrying no host mint record are refused operand_not_host_fresh before any send', async () => {
+    const { ctx, sent } = harness({})
+    const out = await replayHostSixArmWindow(
+      ctx,
+      exchange('b', []),
+      exchange('t', ['model-literal']),
+      exchange('f', ['model-literal']),
+    )
+    assert.deepEqual(out, { kind: 'refused', reason: 'operand_not_host_fresh' })
+    assert.deepEqual(sent, [])
+  })
+
+  it('booleanOperands arms: two fresh records, sent base base t f f t with only the minted handles swapped', async () => {
+    const prev = {
+      challengeId: 'bo_prev',
+      aHandle: 'hA',
+      bEqualHandle: 'hEq',
+      bUnequalHandle: 'hNe',
+      format: 'alphanumeric',
+      aValue: 'x.y',
+      bEqualValue: 'x.y',
+      bUnequalValue: 'y.x',
+      entropyBits: 64,
+    } as const
+    const { ctx, sent, state } = harness({ booleanOperands: [prev] })
+    const out = await replayHostSixArmWindow(
+      ctx,
+      exchange('b', []),
+      exchange('t', ['hA', 'hEq']),
+      exchange('f', ['hA', 'hNe']),
+    )
+    assert.equal(out.kind, 'replayed')
+    if (out.kind !== 'replayed') return
+    assert.deepEqual(
+      [out.window.base_1, out.window.base_2, out.window.true_1, out.window.false_1].map(
+        e => e.exchangeId,
+      ),
+      ['r1', 'r2', 'r3', 'r4'],
+    )
+    assert.deepEqual([out.window.false_2.exchangeId, out.window.true_2.exchangeId], ['r5', 'r6'])
+    assert.deepEqual(
+      sent.map(x => x.src),
+      ['b', 'b', 't', 'f', 'f', 't'],
+    )
+    assert.equal(sent[0]!.swaps.size + sent[1]!.swaps.size, 0)
+    const [p1, p2] = state.booleanOperands.slice(1)
+    assert.ok(p1 && p2 && state.booleanOperands.length === 3)
+    assert.deepEqual(
+      [...sent[2]!.swaps],
+      [
+        ['hA', p1.aHandle],
+        ['hEq', p1.bEqualHandle],
+      ],
+    )
+    assert.deepEqual(
+      [...sent[3]!.swaps],
+      [
+        ['hA', p1.aHandle],
+        ['hNe', p1.bUnequalHandle],
+      ],
+    )
+    assert.deepEqual(
+      [...sent[4]!.swaps],
+      [
+        ['hA', p2.aHandle],
+        ['hNe', p2.bUnequalHandle],
+      ],
+    )
+    assert.deepEqual(
+      [...sent[5]!.swaps],
+      [
+        ['hA', p2.aHandle],
+        ['hEq', p2.bEqualHandle],
+      ],
+    )
+    assert.notEqual(p1.aValue, p2.aValue)
   })
 })

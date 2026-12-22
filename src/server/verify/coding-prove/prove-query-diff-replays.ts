@@ -76,6 +76,20 @@ function freshPairSwaps(
   ]
 }
 
+/** One replayed pair's handle swaps: the true arm's and the false arm's. */
+interface ArmSwaps {
+  readonly t: HandleSwaps
+  readonly f: HandleSwaps
+}
+
+/** Mint a fresh `booleanOperands` record (`rec`'s format) and map `rec`'s true / false arm handles onto it. */
+function freshOperandSwaps(ctx: QueryDiffReplayContext, rec: BooleanOperandsMintRecord): ArmSwaps {
+  const fresh = mintBooleanOperandsRecord(ctx.state, ctx.usedPlaintexts, rec.format)
+  const map = (key: 'bEqualHandle' | 'bUnequalHandle'): HandleSwaps =>
+    (['aHandle', key] as const).map(k => [rec[k], fresh[k]] as const)
+  return { t: map('bEqualHandle'), f: map('bUnequalHandle') }
+}
+
 /**
  * Pair 2 for a round that recorded only pair 1, sent nested (ABBA, mirroring pair 1's order) with fresh operands:
  * a new `booleanOperands` record (in-URL / body handles) or a new `booleanPair` (same baseValue / style / param /
@@ -90,10 +104,7 @@ export async function replayFreshSecondPair(
   let swapsT: HandleSwaps = []
   let swapsF: HandleSwaps = []
   if (prevOperands) {
-    const fresh = mintBooleanOperandsRecord(state, usedPlaintexts, prevOperands.format)
-    const map = (key: 'bEqualHandle' | 'bUnequalHandle'): HandleSwaps =>
-      (['aHandle', key] as const).map(k => [prevOperands[k], fresh[k]] as const)
-    ;[swapsT, swapsF] = [map('bEqualHandle'), map('bUnequalHandle')]
+    ;({ t: swapsT, f: swapsF } = freshOperandSwaps(ctx, prevOperands))
   } else if (rec) {
     const mint = roundMintApi(ctx.core, state, usedPlaintexts, ctx.input.mode)
     swapsT = swapsF = freshPairSwaps(ctx, mint, rec, recordedFrame(rec))
@@ -175,4 +186,64 @@ export async function* untriedBooleanStyleReplays(
     const tB = await ctx.replay(trueEx, b)
     yield { style, arms: [tA, fA, tB, fB] }
   }
+}
+
+/** The six host-replayed arms of one causal window, in send order `base_1 < base_2 < t1 < f1 < f2 < t2`. */
+export interface HostSixArmWindow {
+  readonly base_1: RecordedRoundExchange
+  readonly base_2: RecordedRoundExchange
+  readonly true_1: RecordedRoundExchange
+  readonly false_1: RecordedRoundExchange
+  readonly false_2: RecordedRoundExchange
+  readonly true_2: RecordedRoundExchange
+}
+export type HostSixArmReplay =
+  | { readonly kind: 'replayed'; readonly window: HostSixArmWindow }
+  | { readonly kind: 'refused'; readonly reason: 'operand_not_host_fresh' }
+
+/**
+ * P2-2D-4a2: the host-replayed full six-arm causal window for a round whose recorded exchanges never repeated the
+ * baseline. The host first mints two fresh operand records (one per pair) from the host record the settled true /
+ * false arms `t` / `f` carry (the latest `booleanPair` with the same baseValue / style / param / sqlBreakout, else a
+ * `booleanOperands` record of the same format), then sends, strictly one after another on the round's host order
+ * counter: `baselineEx` verbatim twice (`base_1`, `base_2`), then `t` / `f` with only their minted handles swapped,
+ * nested `t1 f1 f2 t2`. Arms carrying no host record are never replayed: the round is refused
+ * `operand_not_host_fresh` (a model-supplied operand never controls the dimension). Transport failures throw, like
+ * `replayExchange`. The caller seals the six recorded arms for the untouched `observational_quotient` kernel, which
+ * judges ordering, baseline stability, slot shape and canary freshness itself.
+ */
+export async function replayHostSixArmWindow(
+  ctx: QueryDiffReplayContext,
+  baselineEx: RecordedRoundExchange,
+  t: RecordedRoundExchange,
+  f: RecordedRoundExchange,
+): Promise<HostSixArmReplay> {
+  const { state } = ctx
+  const carries = (e: RecordedRoundExchange, ...hs: string[]) =>
+    hs.some(h => e.usedHandles.includes(h))
+  const bp = state.booleanPairs.findLast(r => carries(t, r.trueHandle) && carries(f, r.falseHandle))
+  const ops = state.booleanOperands.findLast(
+    r => carries(t, r.aHandle, r.bEqualHandle) && carries(f, r.aHandle, r.bUnequalHandle),
+  )
+  let fresh: () => ArmSwaps
+  if (bp !== undefined) {
+    const mint = roundMintApi(ctx.core, state, ctx.usedPlaintexts, ctx.input.mode)
+    fresh = () => {
+      const swaps = freshPairSwaps(ctx, mint, bp, recordedFrame(bp))
+      return { t: swaps, f: swaps }
+    }
+  } else if (ops !== undefined) {
+    fresh = () => freshOperandSwaps(ctx, ops)
+  } else {
+    return { kind: 'refused', reason: 'operand_not_host_fresh' }
+  }
+  const [p1, p2] = [fresh(), fresh()]
+  ctx.core.onCounter?.('coding_prove.query_diff.six_arm_replay')
+  const base_1 = await ctx.replay(baselineEx, [])
+  const base_2 = await ctx.replay(baselineEx, [])
+  const true_1 = await ctx.replay(t, p1.t)
+  const false_1 = await ctx.replay(f, p1.f)
+  const false_2 = await ctx.replay(f, p2.f)
+  const true_2 = await ctx.replay(t, p2.t)
+  return { kind: 'replayed', window: { base_1, base_2, true_1, false_1, false_2, true_2 } }
 }

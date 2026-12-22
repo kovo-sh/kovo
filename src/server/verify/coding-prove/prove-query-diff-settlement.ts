@@ -40,7 +40,13 @@ import {
   type RoundExecutionResult,
   type RoundState,
 } from './prove-round-state.ts'
-import { replayFreshSecondPair, untriedBooleanStyleReplays } from './prove-query-diff-replays.ts'
+import {
+  replayFreshSecondPair,
+  replayHostSixArmWindow,
+  untriedBooleanStyleReplays,
+  type HostSixArmWindow,
+  type QueryDiffReplayContext,
+} from './prove-query-diff-replays.ts'
 import { isHttp2xx } from './prove-request-targets.ts'
 
 /** The kernel class domain of the query-differential settlement (exhaustive over the kernel type). */
@@ -147,7 +153,7 @@ export async function settleQueryDifferential(
       break
     }
   }
-  recordObservationalQuotientRound(core, state, baselineEx, arms)
+  await recordObservationalQuotientRound(replayCtx, baselineEx, arms)
   const replayNote =
     replays.length > 0 ? `; host replayed untried boolean styles: ${replays.join(', ')}` : ''
   const receipt = {
@@ -164,25 +170,29 @@ export async function settleQueryDifferential(
 }
 
 /**
- * P2-2D-4a2 prereq: the host producer of the six-arm `observational_quotient` round (`kernel/causal/adapters/
- * observational-quotient-adapter.ts`) over the settled `query_differential` round's recorded exchanges:
- *  - `base_1 / base_2`: the round's baseline and its nearest recorded repeat (same method, request target and body;
- *    the later one when the baseline has one, else the earlier one), `missing` when the round never repeated it;
- *  - `true_1 / false_1 / true_2 / false_2`: the four settled ABBA arms, `false_2` the claim's probe;
+ * P2-2D-4a2: the host producer of the six-arm `observational_quotient` round (`kernel/causal/adapters/
+ * observational-quotient-adapter.ts`) for the settled `query_differential` round:
+ *  - recorded window: when the round recorded a repeat of its baseline (same method, request target and body; the
+ *    later one when the baseline has one, else the earlier one), `base_1 / base_2` are the two recorded baselines and
+ *    `true_1 / false_1 / true_2 / false_2` the four settled ABBA arms, `false_2` the claim's probe;
+ *  - host-replayed window: otherwise the host replays a complete fresh window `base_1 < base_2 < t1 < f1 < f2 < t2`
+ *    (`replayHostSixArmWindow`: two fresh host mints, the baseline sent twice), or refuses `operand_not_host_fresh`
+ *    when the settled arms carry no host mint record;
  *  - each arm's host order stamp on the round counter (`prove-host-order.ts`, one round epoch) and the host's
  *    single-pass decode (second `?`, repeated query key or repeated JSON key = `contradicted`; over the leaf ceiling =
  *    `truncated`); the slot is the one decoded leaf whose value splits `true_1` from `false_1`;
  *  - the `http_abba` plane over the arms' host-minted round canaries (`roundCanaryOf`).
- * The settled result is host telemetry beside the authoritative `query_differential` kernel verdict (never an input).
+ * The kernel alone judges ordering, baseline stability (`base_1 === base_2`), slot shape and canary freshness. The
+ * settled result is host telemetry beside the authoritative `query_differential` kernel verdict (never an input); a
+ * replay transport failure is tagged `replay_transport_failed` (the authoritative verdict stands).
  */
-function recordObservationalQuotientRound(
-  core: ProveHostCore,
-  state: RoundState,
+async function recordObservationalQuotientRound(
+  ctx: QueryDiffReplayContext,
   baselineEx: RecordedRoundExchange,
   abba: readonly RecordedRoundExchange[],
-): void {
-  const tag = produceObservationalQuotient(core, state, baselineEx, abba)
-  core.onCounter?.(`coding_prove.query_differential.observational_quotient.${tag}`)
+): Promise<void> {
+  const tag = await produceObservationalQuotient(ctx, baselineEx, abba)
+  ctx.core.onCounter?.(`coding_prove.query_differential.observational_quotient.${tag}`)
 }
 
 type Decoded = Extract<QuotientRequest, { kind: 'decoded' }>
@@ -211,29 +221,51 @@ function decodeQuotientRequest(ex: RecordedRoundExchange): QuotientRequest {
   }
 }
 
-/** Seals and settles the round (module doc above); the telemetry tag: `confirmed` or the miss's reason code. */
-function produceObservationalQuotient(
-  core: ProveHostCore,
+/** The recorded six-arm window (module doc above), or `null` when the round never repeated its baseline. */
+function recordedWindow(
   state: RoundState,
   baselineEx: RecordedRoundExchange,
-  abba: readonly RecordedRoundExchange[],
-): string {
-  const epoch = `round-host-order:${core.runId}:${state.round}` as OrderEpochId
+  [true_1, false_1, true_2, false_2]: readonly RecordedRoundExchange[],
+): HostSixArmWindow | null {
   const requestKey = (e: RecordedRoundExchange) =>
     JSON.stringify([e.method.toUpperCase(), e.pathAndQuery, e.requestBody ?? null])
   const repeats = state.exchanges.filter(e => requestKey(e) === requestKey(baselineEx))
   const at = repeats.findIndex(e => e.exchangeId === baselineEx.exchangeId)
-  const [b1, b2] =
+  const [base_1, base_2] =
     at >= 0 && repeats[at + 1] !== undefined
-      ? [baselineEx, repeats[at + 1]]
+      ? [baselineEx, repeats[at + 1]!]
       : at > 0
         ? [repeats[at - 1]!, baselineEx]
         : [baselineEx, undefined]
-  const [t1, f1, t2, f2] = abba
-  if (!t1 || !f1 || !t2 || !f2) return 'arms_unresolved'
+  if (base_2 === undefined || !true_1 || !false_1 || !true_2 || !false_2) return null
+  return { base_1, base_2, true_1, false_1, false_2, true_2 }
+}
+
+/** Seals and settles the round (module doc above); the telemetry tag: `confirmed` or the miss's reason code. */
+async function produceObservationalQuotient(
+  ctx: QueryDiffReplayContext,
+  baselineEx: RecordedRoundExchange,
+  abba: readonly RecordedRoundExchange[],
+): Promise<string> {
+  const { core, state } = ctx
+  const [t, f] = abba
+  if (abba.length !== 4 || !t || !f) return 'arms_unresolved'
+  let window = recordedWindow(state, baselineEx, abba)
+  if (window === null) {
+    // A replay transport failure never moves the authoritative verdict: tagged with the error's name, never erased.
+    const replayed = await replayHostSixArmWindow(ctx, baselineEx, t, f).catch((err: unknown) => {
+      const name = err instanceof Error ? err.name : typeof err
+      core.onCounter?.(
+        `coding_prove.query_differential.observational_quotient.replay_error.${name}`,
+      )
+      return { kind: 'refused', reason: 'replay_transport_failed' } as const
+    })
+    if (replayed.kind === 'refused') return replayed.reason
+    window = replayed.window
+  }
+  const epoch = `round-host-order:${core.runId}:${state.round}` as OrderEpochId
   const ledger = new Map<string, SealedQuotientArm>()
-  const cite = (ex: RecordedRoundExchange | undefined): CitedQuotientArm => {
-    if (ex === undefined) return { kind: 'missing' }
+  const cite = (ex: RecordedRoundExchange): CitedQuotientArm => {
     const { sentOrder, doneOrder } = roundHostOrder(state, ex.exchangeId)
     ledger.set(ex.exchangeId, {
       exchangeId: ex.exchangeId,
@@ -249,15 +281,19 @@ function produceObservationalQuotient(
     })
     return { kind: 'observed', arm: ex.exchangeId }
   }
+  const w = window
   const arms: Record<QuotientArmName, CitedQuotientArm> = {
-    base_1: cite(b1),
-    base_2: cite(b2),
-    true_1: cite(t1),
-    false_1: cite(f1),
-    true_2: cite(t2),
-    false_2: cite(f2),
+    base_1: cite(w.base_1),
+    base_2: cite(w.base_2),
+    true_1: cite(w.true_1),
+    false_1: cite(w.false_1),
+    true_2: cite(w.true_2),
+    false_2: cite(w.false_2),
   }
-  const [rt, rf] = [ledger.get(t1.exchangeId)!.request, ledger.get(f1.exchangeId)!.request]
+  const [rt, rf] = [
+    ledger.get(w.true_1.exchangeId)!.request,
+    ledger.get(w.false_1.exchangeId)!.request,
+  ]
   const valueAt = (r: Decoded, path: string) => r.leaves.find(l => l.path === path)?.value
   const split =
     rt.kind === 'decoded' && rf.kind === 'decoded'
@@ -268,10 +304,13 @@ function produceObservationalQuotient(
   if (split.length !== 1) return 'slot_unresolved'
   const result = settleObservationalQuotientRound({
     ledger: [...ledger.values()],
-    probe: f2.exchangeId,
+    probe: w.false_2.exchangeId,
     slot: split[0]!,
     arms,
-    plane: { kind: 'http_abba', operandCanaries: roundCanariesOf(state, abba) },
+    plane: {
+      kind: 'http_abba',
+      operandCanaries: roundCanariesOf(state, [w.true_1, w.false_1, w.true_2, w.false_2]),
+    },
   })
   return result.ok ? 'confirmed' : result.unsat.reason.split(':', 1)[0]!
 }
