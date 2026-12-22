@@ -88,7 +88,10 @@ test('the live DB reached only through the user-named default cannot be redirect
   const refused = { kind: 'refused', reason: 'db_env_unrewritable' } as const
   // The URL is redirected, but a libpq client reading `PGUSER` alone would still open the live `app` DB.
   assert.deepEqual(rewrite({ DATABASE_URL: 'postgres://app:pw@db/app', PGUSER: 'app' }), refused)
-  assert.deepEqual(rewrite({ DATABASE_URL: 'postgres://app:pw@db/app' }, { POSTGRES_USER: 'app' }), refused)
+  assert.deepEqual(
+    rewrite({ DATABASE_URL: 'postgres://app:pw@db/app' }, { POSTGRES_USER: 'app' }),
+    refused,
+  )
   // A database slot pins the database explicitly and is itself redirected: admitted.
   const pinned = rewrite({ PGDATABASE: 'app', PGUSER: 'app' })
   assert.equal(pinned.kind, 'rewritten', JSON.stringify(pinned))

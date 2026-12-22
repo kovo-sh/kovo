@@ -24,5 +24,7 @@ export function envDefaultsToDatabase(
 ): boolean {
   const entries = maps.flatMap(map => Object.entries(map))
   if (entries.some(([key]) => POSTGRES_ENV_SLOTS.get(key) === 'database')) return false
-  return entries.some(([key, value]) => POSTGRES_ENV_SLOTS.get(key) === 'user' && value === database)
+  return entries.some(
+    ([key, value]) => POSTGRES_ENV_SLOTS.get(key) === 'user' && value === database,
+  )
 }

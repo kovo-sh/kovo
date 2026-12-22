@@ -350,7 +350,10 @@ export function rewriteForkDbEnv(input: {
     case 'mariadb':
       return { kind: 'refused', reason: 'db_env_unrewritable' }
     case 'postgres': {
-      if (fork.engine !== 'postgres' || envDefaultsToDatabase([input.env, input.extraEnv], live.database))
+      if (
+        fork.engine !== 'postgres' ||
+        envDefaultsToDatabase([input.env, input.extraEnv], live.database)
+      )
         return { kind: 'refused', reason: 'db_env_unrewritable' }
       rewrite = (key, value) => rewritePostgresEnvValue(key, value, live, fork.database)
       break
