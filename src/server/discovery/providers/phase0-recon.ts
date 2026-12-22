@@ -9,8 +9,8 @@
  *      the active-discovery hand-off (legacy dead-host / edge-wall quarantine facts ride along until W1-S3).
  *   3. Surface tail (`finalizePhase0DiscoverySurface`): operation ledger + declared RouteGuardIR folded into `endpoints`
  *      BEFORE `phase0CompletedAt` is set. An aborted run never marks Phase 0 complete, so a resume re-runs it.
- *   4. Active-discovery hand-off (`Phase0ReconResult.activeDiscovery`): reachable origins, static row count and pre-pass
- *      requests used. Phase-0 stays passive (one root probe per live origin); the runtime declared-spec projection
+ *   4. Active-discovery hand-off (`Phase0ReconResult.activeDiscovery`): reachable origins, static row count, pre-pass
+ *      requests used and the same-origin root-redirect landing paths (mount-prefix evidence). Phase-0 stays passive (one root probe per live origin); the runtime declared-spec projection
  *      (`runRuntimeDeclaredSpecDiscovery`) consumes the hand-off only after Phase-0 completes.
  *
  * Navigation, ID resolution, parameter discovery and payload synthesis belong to the agent (`kovo.get`, `kovo.browser`,
@@ -19,6 +19,7 @@
 import { existsSync } from 'node:fs'
 import { assertNever } from '../../../shared/run-status.ts'
 import { UntrustedComputeAbortedError } from '../../core/ports/runtime-discovery.ts'
+import type { MountPrefixEvidence } from '../../core/url/mount-prefix.ts'
 import { resolvePrepassRequestCeiling } from '../../run-safety-budgets.ts'
 import { getOrBuildStaticWorkspaceSnapshot, type StaticWorkspaceSnapshot } from '../../static-workspace-snapshot.ts'
 import { finalizePhase0DiscoverySurface } from './index.ts'
@@ -104,6 +105,7 @@ export async function runPhase0Recon(params: Phase0ReconParams): Promise<Phase0R
   const skippedDeadHosts: Phase0DeadHostRecord[] = []
   const stops: Array<{ origin: string; reason: Phase0ProbeStopReason }> = []
   const liveOrigins: string[] = []
+  const observedPathsByOrigin: Record<string, MountPrefixEvidence[]> = {}
   if (params.tier > 0) {
     const timeoutMs = resolvePhase0RequestTimeoutMs(params.requestTimeoutMs)
     let hostsDone = 0
@@ -113,6 +115,7 @@ export async function runPhase0Recon(params: Phase0ReconParams): Promise<Phase0R
       if (outcome.kind === 'stopped') stops.push({ origin, reason: outcome.reason })
       else {
         const { reachability, requestsUsed } = outcome
+        observedPathsByOrigin[origin] = outcome.rootRedirectPaths.map(path => ({ kind: 'root_redirect', path }))
         // Host acts ONLY on transport_dead: 401/403/52x roots and foreign redirects stay reachable for active discovery.
         switch (reachability.kind) {
           case 'reachable': liveOrigins.push(origin); break
@@ -139,6 +142,7 @@ export async function runPhase0Recon(params: Phase0ReconParams): Promise<Phase0R
     staticRowsByOrigin: Object.fromEntries(origins.map(o =>
       [o, (declared.endpointsByOrigin[o] ?? 0) + (repoSpecRowsByOrigin[o] ?? 0)])),
     prepassRequestsUsed: ledger.requestsUsed,
+    observedPathsByOrigin,
   })
   if (signal.aborted) return { skippedDeadHosts, activeDiscovery: handoff({}) }
   const surface = finalizePhase0DiscoverySurface({

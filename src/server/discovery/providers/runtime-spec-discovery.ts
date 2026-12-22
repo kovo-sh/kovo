@@ -3,7 +3,9 @@
  * (Phase-0 sends only one root liveness probe per origin) on every live origin whose static surface is empty (black-box
  * target, or a stack that builds its OpenAPI / Swagger document at runtime instead of shipping it in the repo). The gate
  * is per origin: static rows attached to another origin (a foreign IdP reference, a sibling target) never suppress it.
- * Fetch the conventional spec locations on each such origin through the broker and feed each body through the ONE declared-spec
+ * Fetch the conventional spec locations on each such origin, at the root and under every observed live mount prefix
+ * (`buildMountedSpecProbePlan`), through the broker, follow Swagger-UI / API-doc landing pages one hop to the
+ * same-origin spec they name (`extractSwaggerSpecLinks`), and feed each body through the ONE declared-spec
  * codec (`extractDeclaredRouteIR` via `extractRuntimeSpecRoutesDelta`). Non-spec bodies (HTML shells, 404s, arbitrary
  * JSON) fail the structural document test and inject zero rows. The raw `static_coverage` fact (`none` when neither a
  * static nor a runtime declared surface exists) is emitted as `discovery.static_coverage` telemetry: advisory only.
@@ -16,6 +18,10 @@ import { BrokerCircuitOpen, BrokerDenied } from '../../boundary/transport/broker
 import { hardMaxBodyBytes } from '../../boundary/transport/broker-types.ts'
 import { readCompleteBrokerBody } from '../../boundary/transport/broker-captured-body.ts'
 import { DECLARED_SPEC_MAX_FILE_BYTES } from '../../core/budgets/run-safety-budgets-repo-topology.ts'
+import {
+  expandMountPrefixAncestors,
+  inferObservedLiveMountPrefixes,
+} from '../../core/url/mount-prefix.ts'
 import { resolvePrepassRequestCeiling } from '../../run-safety-budgets.ts'
 import { extractRuntimeSpecRoutesDelta } from './code-routes.ts'
 import { persistRuntimeSpecSurface } from './index.ts'
@@ -50,12 +56,164 @@ const RUNTIME_DECLARED_SPEC_PATH_TABLE: Readonly<Record<string, true>> = {
 const RUNTIME_DECLARED_SPEC_PATHS: readonly string[] = Object.keys(RUNTIME_DECLARED_SPEC_PATH_TABLE)
 
 /**
- * True when `pathTemplate` is one of the host's own spec-discovery probe locations. Every probe exchange is recorded
- * (and so replayed into the run's wire templates) whether or not its body was a structural spec document; a spec
- * location is a discovery resource, never an application operation, so consumers of wire templates drop it.
+ * Conventional Swagger-UI / API-doc landing locations (framework-default discovery resources, not app routes). Their
+ * bodies name the served spec (`url`, `urls[].url`, `configUrl`, `spec-url`), followed at most one hop.
+ */
+const RUNTIME_SPEC_DISCOVERY_CONFIG_PATHS: readonly string[] = [
+  '/v3/api-docs/swagger-config',
+  '/swagger-config',
+  '/swagger-ui/swagger-initializer.js',
+  '/swagger-ui/index.html',
+  '/swagger-ui.html',
+  '/swagger-ui/',
+  '/docs',
+]
+
+/** Self-named spec documents under a mount prefix (`/app-ctx/app-ctx.json`): URL-segment arithmetic, no app names. */
+const SELF_NAMED_SPEC_EXTS: readonly string[] = ['.json', '.yaml']
+
+/** The per-origin probe plan: spec documents first, then discovery-config locations whose links are followed. */
+export interface MountedSpecProbePlan {
+  readonly directPaths: readonly string[]
+  readonly discoveryConfigPaths: readonly string[]
+}
+
+/** `prefix + path`, or `null` when the prefix's last segment repeats the path's first (`/x/api` + `/api/...`). */
+function mountedPath(prefix: string, path: string): string | null {
+  if (prefix === '') return path
+  const last = prefix.slice(prefix.lastIndexOf('/') + 1)
+  const first = path.split('/')[1]
+  return first === last ? null : `${prefix}${path}`
+}
+
+/**
+ * The spec probe plan for observed mount prefixes: every ancestor of each prefix (shallowest first), then the origin
+ * root. Per prefix `P`: each conventional spec location under `P`, the self-named `P/<leaf>.json|yaml` (`<leaf>` = the
+ * last segment of `P`), and each discovery-config location under `P`. Deduplicated in plan order.
+ */
+export function buildMountedSpecProbePlan(prefixes: readonly string[]): MountedSpecProbePlan {
+  const direct = new Set<string>()
+  const config = new Set<string>()
+  for (const prefix of [...expandMountPrefixAncestors(prefixes), '']) {
+    for (const path of RUNTIME_DECLARED_SPEC_PATHS) {
+      const mounted = mountedPath(prefix, path)
+      if (mounted !== null) direct.add(mounted)
+    }
+    if (prefix !== '') {
+      const leaf = prefix.slice(prefix.lastIndexOf('/') + 1)
+      for (const ext of SELF_NAMED_SPEC_EXTS) direct.add(`${prefix}/${leaf}${ext}`)
+    }
+    for (const path of RUNTIME_SPEC_DISCOVERY_CONFIG_PATHS) {
+      const mounted = mountedPath(prefix, path)
+      if (mounted !== null) config.add(mounted)
+    }
+  }
+  return { directPaths: [...direct], discoveryConfigPaths: [...config] }
+}
+
+/** True when every segment of `prefix` is a literal (never a `{param}` / `:param` template slot). */
+function isLiteralPrefix(prefix: string): boolean {
+  if (prefix === '') return true
+  if (!prefix.startsWith('/')) return false
+  return prefix
+    .split('/')
+    .slice(1)
+    .every(seg => seg !== '' && !seg.includes('{') && !seg.startsWith(':'))
+}
+
+/** True when `path` is a self-named spec document `/<literal prefix>/<leaf>/<leaf>.json|yaml`. */
+function isSelfNamedSpecPath(path: string): boolean {
+  const slash = path.lastIndexOf('/')
+  const file = path.slice(slash + 1)
+  const dir = path.slice(0, slash)
+  const ext = SELF_NAMED_SPEC_EXTS.find(e => file.endsWith(e))
+  if (ext === undefined || dir === '' || !isLiteralPrefix(dir)) return false
+  return dir.slice(dir.lastIndexOf('/') + 1) === file.slice(0, -ext.length)
+}
+
+/**
+ * True when `pathTemplate` is one of the host's own spec-discovery probe locations: a conventional spec or
+ * discovery-config location at the root or under a literal mount prefix, or a self-named mounted spec document. Every
+ * probe exchange is recorded (and so replayed into the run's wire templates) whether or not its body was a structural
+ * spec document; a spec location is a discovery resource, never an application operation, so consumers drop it.
  */
 export function isRuntimeDeclaredSpecProbePath(pathTemplate: string): boolean {
-  return Object.hasOwn(RUNTIME_DECLARED_SPEC_PATH_TABLE, pathTemplate)
+  if (isSelfNamedSpecPath(pathTemplate)) return true
+  return [...RUNTIME_DECLARED_SPEC_PATHS, ...RUNTIME_SPEC_DISCOVERY_CONFIG_PATHS].some(
+    suffix =>
+      pathTemplate.endsWith(suffix) && isLiteralPrefix(pathTemplate.slice(0, -suffix.length)),
+  )
+}
+
+/** Swagger-UI / API-doc keys whose string value names a spec or config document (JSON keys, JS props, HTML attrs). */
+const SPEC_LINK_KEYS: readonly string[] = ['configUrl', 'url', 'spec-url', 'data-url']
+
+/** ASCII letter / digit / `_` / `$` / `-`: a key preceded by one is part of a longer identifier. */
+function isIdentifierChar(ch: string | undefined): boolean {
+  if (ch === undefined) return false
+  const c = ch.charCodeAt(0)
+  return (
+    (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || ch === '_' || ch === '$' || ch === '-'
+  )
+}
+
+const isBlank = (ch: string | undefined): boolean =>
+  ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r'
+
+/** Every quoted string value assigned to `key` (`key: "v"`, `"key": "v"`, `key='v'`) in `body`, in order. */
+function quotedValuesOf(body: string, key: string): string[] {
+  const out: string[] = []
+  for (let at = body.indexOf(key); at !== -1; at = body.indexOf(key, at + key.length)) {
+    if (isIdentifierChar(body[at - 1])) continue
+    let i = at + key.length
+    if (isIdentifierChar(body[i])) continue
+    if (body[i] === '"' || body[i] === "'") i += 1
+    while (isBlank(body[i])) i += 1
+    if (body[i] !== ':' && body[i] !== '=') continue
+    i += 1
+    while (isBlank(body[i])) i += 1
+    const quote = body[i]
+    if (quote !== '"' && quote !== "'" && quote !== '`') continue
+    const end = body.indexOf(quote, i + 1)
+    if (end === -1) continue
+    out.push(body.slice(i + 1, end))
+  }
+  return out
+}
+
+/** `url`, `configUrl` and each `urls[].url` string of a parsed swagger-config JSON object. */
+function swaggerConfigJsonLinks(body: string): string[] | null {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(body)
+  } catch {
+    return null // not JSON: the caller falls back to the JS / HTML scan
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return null
+  const cfg = parsed as Record<string, unknown>
+  const urls = Array.isArray(cfg['urls']) ? cfg['urls'] : []
+  return [cfg['url'], cfg['configUrl'], ...urls.map(u => (typeof u === 'object' && u ? (u as Record<string, unknown>)['url'] : null))]
+    .filter((v): v is string => typeof v === 'string')
+}
+
+/**
+ * Same-origin spec / config links a discovery-config body names, as `pathname + search` in first-seen order: a
+ * swagger-config JSON object's `url` / `urls[].url` / `configUrl`, else JS / HTML `configUrl:` / `url:` /
+ * `spec-url=` / `data-url=` string values. Each resolves against `origin + probePath`; a cross-origin value (an
+ * external default like a public demo spec) or a non-HTTP scheme is dropped. Character-level scan, no regex.
+ */
+export function extractSwaggerSpecLinks(body: string, origin: string, probePath: string): string[] {
+  const raw = swaggerConfigJsonLinks(body) ?? SPEC_LINK_KEYS.flatMap(key => quotedValuesOf(body, key))
+  const base = new URL(probePath, origin)
+  const out = new Set<string>()
+  for (const value of raw) {
+    if (value.trim() === '') continue
+    if (!URL.canParse(value.trim(), base)) continue // an unparseable value names no location
+    const resolved = new URL(value.trim(), base)
+    if (resolved.origin !== origin) continue
+    out.add(`${resolved.pathname}${resolved.search}`)
+  }
+  return [...out]
 }
 
 /** Response bytes kept per spec fetch: the declared-spec document ceiling, clamped by the broker's hard body window. */
@@ -85,6 +243,8 @@ type RuntimeSpecProjectionSummary = {
   readonly staticRows: number
   readonly staticRowsByOrigin: Readonly<Record<string, number>>
   readonly originsProbed: number
+  /** Observed live mount prefixes each probed origin's spec plan was built under (empty: root locations only). */
+  readonly mountPrefixesByOrigin: Readonly<Record<string, readonly string[]>>
   readonly requestsUsed: number
   readonly specs: readonly RuntimeSpecHit[]
   /** Spec fetches that failed at the transport (counted, never silently dropped). */
@@ -115,11 +275,14 @@ interface RuntimeSpecProjectionInput {
   readonly params: RuntimeSpecDiscoveryParams
   readonly ledger: Phase0ProbeLedger
   readonly timeoutMs: number
+  /** Observed live mount prefixes of `origin` (`inferObservedLiveMountPrefixes` over the hand-off evidence). */
+  readonly prefixesByOrigin: (origin: string) => readonly string[]
 }
 
 /** Route-IR source path for a fetched document: the walker admits declared specs by extension only. */
 function specSourcePath(origin: string, path: string): string {
-  const rel = `runtime-spec/${new URL(origin).host.replace(/[^A-Za-z0-9.-]/g, '_')}${path}`
+  const pathname = new URL(path, origin).pathname
+  const rel = `runtime-spec/${new URL(origin).host.replace(/[^A-Za-z0-9.-]/g, '_')}${pathname}`
   return SPEC_PATH_EXTS.some(ext => rel.endsWith(ext)) ? rel : `${rel}.json`
 }
 
@@ -132,32 +295,33 @@ type OriginOutcome =
       readonly transportErrors: number
     }
 
+/** One spec-location fetch: a complete 2xx body, a skipped location (non-2xx / clipped / transport error), or a stop. */
+type FetchOutcome =
+  | { readonly kind: 'body'; readonly text: string }
+  | { readonly kind: 'skip' }
+  | { readonly kind: 'stop'; readonly reason: Phase0ProbeStopReason }
+
 async function probeOrigin(
   input: RuntimeSpecProjectionInput,
   origin: string,
 ): Promise<OriginOutcome> {
   const { params, ledger } = input
   let transportErrors = 0
-  const stopped = (reason: Phase0ProbeStopReason): OriginOutcome => ({
-    kind: 'stopped',
-    reason,
-    transportErrors,
-  })
-  for (const path of RUNTIME_DECLARED_SPEC_PATHS) {
-    if (params.signal.aborted) return stopped('aborted')
+  const probed = new Set<string>()
+  const fetchLocation = async (path: string): Promise<FetchOutcome> => {
+    probed.add(path)
+    if (params.signal.aborted) return { kind: 'stop', reason: 'aborted' }
     if (ledger.requestsUsed >= ledger.ceiling) {
-      const record = {
+      ledger.truncations.push({
         category: 'prepass_request_ceiling',
         cap: ledger.ceiling,
         observed: ledger.requestsUsed + 1,
         dropped: 1,
         origin,
-      }
-      ledger.truncations.push(record)
-      return stopped('request_ceiling')
+      })
+      return { kind: 'stop', reason: 'request_ceiling' }
     }
     ledger.requestsUsed += 1
-    let body: string
     try {
       const ex = await params.broker.executeHttp(
         {
@@ -176,40 +340,70 @@ async function probeOrigin(
         params.signal,
       )
       params.onExchange(ex)
-      if (ex.status < 200 || ex.status >= 300) continue
+      if (ex.status < 200 || ex.status >= 300) return { kind: 'skip' }
       const captured = readCompleteBrokerBody(ex)
       if (captured.kind === 'truncated') {
-        const dropped = Math.max(0, ex.bodyBytes - RUNTIME_SPEC_MAX_BODY_BYTES)
         ledger.truncations.push({
           category: 'runtime_spec_body_bytes',
           cap: RUNTIME_SPEC_MAX_BODY_BYTES,
           observed: ex.bodyBytes,
-          dropped,
+          dropped: Math.max(0, ex.bodyBytes - RUNTIME_SPEC_MAX_BODY_BYTES),
           origin,
         })
-        continue
+        return { kind: 'skip' }
       }
-      body = captured.text
+      if (params.signal.aborted) return { kind: 'stop', reason: 'aborted' }
+      return { kind: 'body', text: captured.text }
     } catch (err) {
-      if (params.signal.aborted) return stopped('aborted')
-      if (err instanceof BrokerCircuitOpen) return stopped('circuit_open')
-      if (err instanceof BrokerDenied) return stopped('broker_denied')
+      if (params.signal.aborted) return { kind: 'stop', reason: 'aborted' }
+      if (err instanceof BrokerCircuitOpen) return { kind: 'stop', reason: 'circuit_open' }
+      if (err instanceof BrokerDenied) return { kind: 'stop', reason: 'broker_denied' }
       transportErrors += 1
-      continue
+      return { kind: 'skip' }
     }
-    if (params.signal.aborted) return stopped('aborted')
+  }
+  const projectSpec = (path: string, body: string): OriginOutcome | null => {
     const delta = extractRuntimeSpecRoutesDelta(
       origin,
       { path: specSourcePath(origin, path), content: body },
       params.signal,
     )
-    if (delta.endpoints.length === 0) continue
+    if (delta.endpoints.length === 0) return null
     const { storage, runId, grant, scopeRevision } = params
     const persisted = persistRuntimeSpecSurface({ storage, runId, grant, scopeRevision }, delta)
     return {
       kind: 'found',
       hit: { origin, path, ...persisted, truncations: delta.truncations },
       transportErrors,
+    }
+  }
+  const stopped = (reason: Phase0ProbeStopReason): OriginOutcome => ({
+    kind: 'stopped',
+    reason,
+    transportErrors,
+  })
+  const plan = buildMountedSpecProbePlan(input.prefixesByOrigin(origin))
+  for (const path of plan.directPaths) {
+    const fetched = await fetchLocation(path)
+    if (fetched.kind === 'stop') return stopped(fetched.reason)
+    if (fetched.kind === 'skip') continue
+    const found = projectSpec(path, fetched.text)
+    if (found !== null) return found
+  }
+  for (const configPath of plan.discoveryConfigPaths) {
+    const fetched = await fetchLocation(configPath)
+    if (fetched.kind === 'stop') return stopped(fetched.reason)
+    if (fetched.kind === 'skip') continue
+    const self = projectSpec(configPath, fetched.text)
+    if (self !== null) return self
+    // One hop: each same-origin spec / config location the landing page names, fetched once and never followed again.
+    for (const link of extractSwaggerSpecLinks(fetched.text, origin, configPath)) {
+      if (probed.has(link)) continue
+      const hop = await fetchLocation(link)
+      if (hop.kind === 'stop') return stopped(hop.reason)
+      if (hop.kind === 'skip') continue
+      const found = projectSpec(link, hop.text)
+      if (found !== null) return found
     }
   }
   return { kind: 'absent', transportErrors }
@@ -236,6 +430,8 @@ export async function runRuntimeDeclaredSpecDiscovery(
     params,
     ledger,
     timeoutMs: resolvePhase0RequestTimeoutMs(params.requestTimeoutMs),
+    prefixesByOrigin: origin =>
+      inferObservedLiveMountPrefixes(handoff.observedPathsByOrigin[origin] ?? []),
   }
   const staticRowsOn = (origin: string): number => handoff.staticRowsByOrigin[origin] ?? 0
   const origins = params.tier > 0 ? handoff.liveOrigins.filter(o => staticRowsOn(o) === 0) : []
@@ -259,6 +455,7 @@ export async function runRuntimeDeclaredSpecDiscovery(
     staticRows,
     staticRowsByOrigin: handoff.staticRowsByOrigin,
     originsProbed: origins.length,
+    mountPrefixesByOrigin: Object.fromEntries(origins.map(o => [o, input.prefixesByOrigin(o)])),
     requestsUsed: ledger.requestsUsed - handoff.prepassRequestsUsed,
     specs,
     transportErrors,

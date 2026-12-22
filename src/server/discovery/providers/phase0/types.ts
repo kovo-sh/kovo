@@ -8,6 +8,7 @@ import type {
   Grant,
   RequestBroker,
 } from '../../../boundary/transport/broker.ts'
+import type { MountPrefixEvidence } from '../../../core/url/mount-prefix.ts'
 import type { BrowserHandle } from '../../../boundary/browser/port.ts'
 import type { StaticWorkspaceSnapshot } from '../../../static-workspace-snapshot.ts'
 import type { Store } from '../../../store.ts'
@@ -69,6 +70,11 @@ export interface Phase0ActiveDiscoveryHandoff {
    */
   readonly staticRowsByOrigin: Readonly<Record<string, number>>
   readonly prepassRequestsUsed: number
+  /**
+   * Same-origin mount-prefix evidence per origin: Phase-0 records the root `GET /` redirect landing paths
+   * (`root_redirect`); the planner adds attested persona auth pathnames and live wire paths before active discovery.
+   */
+  readonly observedPathsByOrigin: Readonly<Record<string, readonly MountPrefixEvidence[]>>
 }
 
 export interface Phase0ReconResult {
