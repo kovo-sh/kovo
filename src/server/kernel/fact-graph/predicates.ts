@@ -271,7 +271,7 @@ function readingServes(f: FactExchange, status: number, json: unknown): boolean 
 }
 /**
  * QA-CF0E-A (c60-37a3d3f261, Leak 6): the ONE transport-independent "served beside a refusal" reading, VETO polarity. A
- * response whose decode reads a refusal (or carries a typed structured denial error) while ANY sealed JSON reading
+ * `2xx` response whose decode reads a refusal (or carries a typed structured denial error) while ANY sealed JSON reading
  * ({@link sealedResponseJsonReadings}: both readings of a repeated key, never the last-wins fold alone) serves data in
  * ANY batch member: a GraphQL `data` root, a tRPC `result` (`result.data`, SuperJSON `json` / `meta` framed or not), a
  * JSON-RPC `result`, or a REST record beside its error member. A cut / truncated body, or a structured body no reading
@@ -281,8 +281,9 @@ function readingServes(f: FactExchange, status: number, json: unknown): boolean 
  */
 export const servedBesideRefusal = (f: FactExchange): boolean => {
   if (!SERVED_READING_TRANSPORTS.has(f.transport)) return false
-  if (f.status === null || !(decodesRefusal(f) || f.hasTypedDenialError)) return false
   const status = f.status
+  if (status === null || !isHttp2xx(status) || !(decodesRefusal(f) || f.hasTypedDenialError))
+    return false
   const sealed = sealedResponseJsonReadings(f)
   if (sealed.kind === 'cut') return true
   if (
