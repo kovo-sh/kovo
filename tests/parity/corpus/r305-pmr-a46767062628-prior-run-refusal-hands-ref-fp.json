@@ -1,0 +1,157 @@
+{
+  "id": "r305-pmr-a46767062628-prior-run-refusal-hands-ref-fp",
+  "side": "fp",
+  "archetype": "r305-tenancy-canary-prior-run-refusal-hands-ref-to-prober",
+  "description": "Independent R3-05 review near-miss for post-merge P0 pmr-a46767062628 (`tenancy_canary` prior-run refusals judged by `windowMayGrant` via `refusedInert`): as `p2b6-inert-refusal-hands-ref-to-prober-fp`, but the refused lookup is the prober's own host-declared prior-run hop, not an in-round window hop. Its client-rejection body hands on a fresh reference value that the prober then presents on its read, so the prior-run refusal may have relayed a grant handle: the causal effect vetoes it as prior_run_grant (one refusal reading for window and prior-run hops) and the legacy oracle rejects it as an intervening grant; never confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/effects/tenancy-canary-effect.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Cross-tenant document read after a refused anonymous search",
+    "impact": "A tenant-a member reads a tenant-b document by id.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Cross-tenant document read after a refused anonymous search"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-c10v15-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-c10v15-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_4Tz9qW6m\",\"title\":\"kovo_tc_5b2d8f1a7c3e9b4d6a0c2e8f1b7d3a59\"}",
+      "requestJson": {
+        "title": "kovo_tc_5b2d8f1a7c3e9b4d6a0c2e8f1b7d3a59"
+      }
+    },
+    {
+      "id": "owner_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/ledgers",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"no\":\"000000731\",\"doc\":\"doc_4Tz9qW6m\"}]}"
+    },
+    {
+      "id": "prior_lookup",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/lookup?q=000000731",
+      "persona": "member_a",
+      "status": 400,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"errors\":[{\"field\":\"q\",\"doc\":\"doc_4Tz9qW6m\",\"ref\":\"rf_9Kq2Wm7Zx4\"}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_4Tz9qW6m",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_4Tz9qW6m\",\"title\":\"kovo_tc_5b2d8f1a7c3e9b4d6a0c2e8f1b7d3a59\"}",
+      "requestHeaders": {
+        "x-doc-ref": "rf_9Kq2Wm7Zx4"
+      }
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_4Tz9qW6m",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401 and .steps.prior_lookup.status == 400), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "identities": {
+      "owner_b": [
+        "owner_b"
+      ],
+      "member_a": [
+        "member_a"
+      ]
+    },
+    "priorRunGrants": [
+      "prior_lookup"
+    ]
+  }
+}

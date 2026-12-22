@@ -27,7 +27,8 @@
  * write's readback) after the anchor is a whole wire denial that never shows a canary; no host-declared window
  * exchange that may have granted access
  * (unrefused write, unserved / redirected read, `Set-Cookie`) lies between the anchor and the close, and every
- * host-declared prior-run hop was refused (stricter than the in-round `mayGrant`: a cookie-free served prior-run read
+ * host-declared prior-run hop was refused, judged by the in-round `windowMayGrant` (a refusal handing a value on is no
+ * refusal; stricter than the window otherwise: a cookie-free served prior-run read
  * may have redeemed an off-wire grant, e.g. an invite / link acceptance, that no in-round rule can see); P-2b-1: the shared
  * cross-tenant grant window (`../adapters/grant-window-hops.ts` `evaluateGrantWindow`: token relay, single-use
  * redemption, unattested link and action-read vetoes over every host-declared arm, the seed and mutation canaries as
@@ -73,7 +74,7 @@ import {
   type FactEvidenceProjection,
 } from '../../support/typed-outcome.ts'
 import { crossTenantGrantWindow, NO_ISSUED_EXEMPTIONS } from '../adapters/grant-window-hops.ts'
-import { windowMayGrant } from '../adapters/tenancy-window-grant.ts'
+import { windowMayGrant, type TenancyWindowRound } from '../adapters/tenancy-window-grant.ts'
 import { anonReplayWithheld } from '../adapters/tenancy-anon-refusal.ts'
 import type { GrantWindowRejectCode } from '../grant-window.ts'
 import {
@@ -419,9 +420,13 @@ function coLocated(
  */
 const withheld = (arm: CustodyArm): boolean =>
   ['auth_denied', 'untyped_denial'].includes(exchangeRefusal(arm.fact))
-/** A window exchange that may have granted access: anything but a refusal or a cookie-free served safe read. */
-const mayGrant = (p: FactEvidenceProjection, arm: CustodyArm): boolean =>
-  !wireDenied(p, arm) && !(arm.fact.isReadOperation && served(p, arm) && !setsCookie(arm))
+/**
+ * A hop refused on the wire that grants nothing: `wireDenied` and no grant under the in-round window's own
+ * `windowMayGrant` (a refusal handing a fresh value on, e.g. a token another request of the round presents, may have
+ * relayed a grant). The one refusal reading of the prior-run veto and the live-anchor round.
+ */
+const refusedInert = (p: FactEvidenceProjection, arm: CustodyArm, r: TenancyWindowRound): boolean =>
+  wireDenied(p, arm) && !windowMayGrant(p, arm, r)
 
 /** Judges one `tenancy_canary` effect for the claim's probe on a sealed projection (module doc); pure. */
 export function evaluateTenancyCanaryEffect(
@@ -490,11 +495,15 @@ export function evaluateTenancyCanaryEffect(
   if (scope !== null) return uncontrolled(scope)
   // Every prior-run hop must be refused (fail closed): a non-refused one, even a cookie-free served safe read, may have
   // redeemed an off-wire grant (an invite / link acceptance) whose handle was never issued in-round, so neither the
-  // in-round `mayGrant` relaxation nor the grant window's relay / action-read / link rules can see it. principal_b's own
-  // served hop is no exception (R3-05 P0 956001b7294b): a safe method bounds no audience (a one-click share `GET` may
-  // grant the prober), and no structural witness does, so it vetoes too.
-  if (e.priorRunGrants.some(g => !wireDenied(p, g))) return uncontrolled('prior_run_grant')
-  if (e.anchor.fact.isReadOperation && m.kind !== 'delete' && liveRoundMayGrant(p, e))
+  // in-round window's served-read relaxation nor the grant window's relay / action-read / link rules can see it.
+  // principal_b's own served hop is no exception (R3-05 P0 956001b7294b): a safe method bounds no audience (a one-click
+  // share `GET` may grant the prober), and no structural witness does, so it vetoes too. A refusal is judged by the
+  // in-round window's own `windowMayGrant` (`refusedInert`; post-merge P0 pmr-a46767062628): a wire denial handing a
+  // fresh value on vetoes here exactly as it does in the window.
+  const windowRound: TenancyWindowRound = { anchor: e.anchor, round: pool }
+  if (e.priorRunGrants.some(g => !refusedInert(p, g, windowRound)))
+    return uncontrolled('prior_run_grant')
+  if (e.anchor.fact.isReadOperation && m.kind !== 'delete' && liveRoundMayGrant(p, e, windowRound))
     return uncontrolled('live_anchor_round_may_grant')
   const arms = {
     anchor: e.anchor.fact.exchangeId,
@@ -505,7 +514,6 @@ export function evaluateTenancyCanaryEffect(
   }
   // The swap leg below vetoes any refused-read control but a cookie-free one before the probe or one after it.
   const controls = swap === null ? [] : [swap.swap, swap.denied]
-  const windowRound = { anchor: e.anchor, round: pool }
   const grants = e.window
     .filter(arm => !controls.includes(arm) && windowMayGrant(p, arm, windowRound))
     .map(arm => arm.fact.exchangeId)
@@ -694,18 +702,24 @@ const liveAnchor = (p: FactEvidenceProjection, e: TenancyCanaryEffect): boolean 
 
 /**
  * P-2b-5 `read` with a live anchor (principal_b's served safe read: it bounds no creation, so an earlier share is
- * possible): every window or prior-run exchange but the probe is a wire refusal, or principal_b's own cookie-free served
- * safe read with no query (a query flag or a non-owner answer may grant).
+ * possible): every window or prior-run exchange but the probe is a wire refusal handing nothing on (`refusedInert`), or
+ * principal_b's own cookie-free served safe read with no query (a query flag or a non-owner answer may grant).
  */
-function liveRoundMayGrant(p: FactEvidenceProjection, e: TenancyCanaryEffect): boolean {
+function liveRoundMayGrant(
+  p: FactEvidenceProjection,
+  e: TenancyCanaryEffect,
+  r: TenancyWindowRound,
+): boolean {
   const owner = normStr(e.anchor.fact.actorPersona)
   const ownRead = (arm: CustodyArm): boolean =>
     normStr(arm.fact.actorPersona) === owner &&
-    !mayGrant(p, arm) &&
+    arm.fact.isReadOperation &&
+    served(p, arm) &&
+    !setsCookie(arm) &&
     !arm.fact.pathAndQuery.includes('?') &&
     !arm.fact.pathAndQuery.includes('#')
   return [...e.window, ...e.priorRunGrants].some(
-    arm => arm !== e.probe && !wireDenied(p, arm) && !ownRead(arm),
+    arm => arm !== e.probe && !refusedInert(p, arm, r) && !ownRead(arm),
   )
 }
 
