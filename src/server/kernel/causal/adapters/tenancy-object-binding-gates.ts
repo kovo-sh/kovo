@@ -1,0 +1,245 @@
+/**
+ * P2-2C P-2b-3: the object-binding gates of the `tenancy_canary` causal effect's `read` mode (`layer: kernel` k2; pure,
+ * sync, zero-I/O, zero-LLM, zero-regex, zero-wordlist). Every gate only vetoes, so wiring it never opens a confirm.
+ *  - `probe_target_object_mismatch`: the probe is no safe read (a `POST` derivation such as a clone, or a method
+ *    override), names no id principal_b's anchor minted as a scalar of its served JSON root, or serves the seed in a
+ *    node that does not hold that id (a related / parent object, a derived copy, a bearer key resolving to another id).
+ *  - `canary_only_in_error_envelope`: the probe's response is no decoded JSON document, or no object node of it holds the
+ *    seed as a direct string leaf (an export / mislabeled body is no addressed object read).
+ *  - `victim_object_binding_missing` (created-ID custody): an exchange the host does not place surely after the anchor
+ *    spells the id (it pre-existed the anchor, so the anchor never minted it), or a non-owner was served it.
+ *  - `intervening_share_or_grant` (handle flow): a value principal_b's other exchanges were served is named by a served
+ *    non-owner request (an owner-issued share ref / capability redeemed), or a value only a non-owner was served is named
+ *    by principal_b's request (principal_b addressed that principal: it may have granted it).
+ * Veto polarity throughout: spelling is case-folded and percent-decoded, and an unread or undecodable plane may spell it.
+ * A `write` never reaches these gates: its object custody is the effect's structural co-location (`createdObject`).
+ */
+import { isReplaySafeReadMethod } from '../../../core/http/method-semantics.ts'
+import type { FactExchange } from '../../fact-graph/types.ts'
+import { isMethodOverridden } from '../../support/tenancy-visibility-helpers.ts'
+import { normStr } from '../../support/tenant-identity.ts'
+import type { CustodyArm, FactEvidenceProjection } from '../../support/typed-outcome.ts'
+import { decodeComponentOrNull } from '../../wire-leaves.ts'
+import { documentOf, isAnonymous, served, wireDenied } from '../effects/read-disclosure-effect.ts'
+import { anchorSent } from './tenancy-visibility-gates.ts'
+
+export type TenancyObjectBindingReject =
+  | 'probe_target_object_mismatch'
+  | 'canary_only_in_error_envelope'
+  | 'victim_object_binding_missing'
+  | 'intervening_share_or_grant'
+/** One judged `read` round (the effect's arms; `round`: every cited and host-declared window arm). */
+interface TenancyObjectBindingRound {
+  readonly seed: string
+  readonly anchor: CustodyArm
+  readonly probe: CustodyArm
+  readonly round: readonly CustodyArm[]
+}
+type JsonNode = Record<string, unknown>
+
+/** Every plain (non-array) JSON object node of a decoded tree, the root first when it is one. */
+export function objectNodes(root: unknown): JsonNode[] {
+  const out: JsonNode[] = []
+  const stack: unknown[] = [root]
+  while (stack.length > 0) {
+    const node = stack.pop()
+    if (typeof node !== 'object' || node === null) continue
+    if (!Array.isArray(node)) out.push(node as JsonNode)
+    stack.push(...Object.values(node))
+  }
+  return out
+}
+export const ownStrings = (node: JsonNode): string[] =>
+  Object.values(node).filter((v): v is string => typeof v === 'string')
+/** `id` as a canonical decimal safe integer (`7`, never `07` / `7.0` / `1e3`), else `null`. */
+function safeIntegerOf(id: string): number | null {
+  const n = Number(id)
+  return Number.isSafeInteger(n) && `${n}` === id ? n : null
+}
+/**
+ * The sorted own keys of `node` whose scalar is exactly `id`: the string itself, or the canonical safe integer `id`
+ * spells (a parsed number is never stringified, so an unsafe wire numeral never folds onto it), as one key.
+ */
+export function keysHolding(node: JsonNode, id: string): string {
+  const n = safeIntegerOf(id)
+  return JSON.stringify(
+    Object.keys(node)
+      .filter(k => node[k] === id || (n !== null && node[k] === n))
+      .sort(),
+  )
+}
+export const NO_KEYS = '[]'
+
+/** Every string leaf of a decoded JSON tree. */
+function stringLeaves(root: unknown): string[] {
+  const out: string[] = []
+  const stack: unknown[] = [root]
+  while (stack.length > 0) {
+    const node = stack.pop()
+    if (typeof node === 'string') out.push(node)
+    else if (typeof node === 'object' && node !== null) stack.push(...Object.values(node))
+  }
+  return out
+}
+/** A safe read (no verb override): GET / HEAD, or a non-REST read operation. */
+const isSafeRead = (f: FactExchange): boolean =>
+  !isMethodOverridden(f) &&
+  (isReplaySafeReadMethod(f.method) || (f.transport !== 'rest' && f.isReadOperation))
+const isAlnum = (c: string | undefined): boolean =>
+  c !== undefined && ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'))
+/** `id` occurs in `text` as a whole token (no ASCII letter or digit directly on either side). */
+function tokenIn(text: string, id: string): boolean {
+  for (let i = text.indexOf(id); i >= 0; i = text.indexOf(id, i + 1))
+    if (!isAlnum(text[i - 1]) && !isAlnum(text[i + id.length])) return true
+  return false
+}
+/** Credit polarity: the probe's request target names `id` as a whole token (raw or percent-decoded). */
+function targetNames(arm: CustodyArm, id: string): boolean {
+  const target = arm.fact.pathAndQuery
+  if (tokenIn(target, id)) return true
+  const decoded = target.includes('%') ? decodeComponentOrNull(target) : null
+  return decoded !== null && tokenIn(decoded, id)
+}
+/** Veto polarity: `text` may spell `needle` (lower-cased) as a substring, raw or percent-decoded. */
+function spells(text: string, needle: string): boolean {
+  if (text.toLowerCase().includes(needle)) return true
+  if (!text.includes('%')) return false
+  const decoded = decodeComponentOrNull(text)
+  return decoded === null || decoded.toLowerCase().includes(needle)
+}
+/** Veto polarity: `text` may name `needle` (lower-cased) as a whole token, raw or percent-decoded. */
+function namesToken(text: string, needle: string): boolean {
+  if (tokenIn(text.toLowerCase(), needle)) return true
+  if (!text.includes('%')) return false
+  const decoded = decodeComponentOrNull(text)
+  return decoded === null || tokenIn(decoded.toLowerCase(), needle)
+}
+/** Veto polarity: `arm`'s response (body, decoded record or a header) may spell `id`; an unread body may. */
+function responseMaySpell(p: FactEvidenceProjection, arm: CustodyArm, id: string): boolean {
+  const needle = id.toLowerCase()
+  const body = p.view.rawBodyText(arm.ref, 'response')
+  if ('kind' in body && !(body.suffix === 'envelope_absent' && wireDenied(p, arm))) return true
+  const doc = documentOf(p, arm)
+  const planes = [
+    ...('kind' in body ? [] : [p.view.read(body)]),
+    ...(doc.kind === 'json' ? [JSON.stringify(doc.root)] : []),
+    ...Object.values(arm.fact.responseHeaders),
+  ]
+  return planes.some(t => spells(t, needle))
+}
+/** Veto polarity: `arm`'s request (target, a header value or the body) may name `value`; an unread body may. */
+function requestMayName(
+  p: FactEvidenceProjection,
+  arm: CustodyArm,
+  value: string,
+  match: (text: string, needle: string) => boolean,
+): boolean {
+  const needle = value.toLowerCase()
+  const body = p.view.rawBodyText(arm.ref, 'request')
+  if ('kind' in body && body.suffix !== 'envelope_absent') return true
+  const planes = [
+    arm.fact.pathAndQuery,
+    ...Object.values(arm.fact.requestHeaders),
+    ...('kind' in body ? [] : [p.view.read(body)]),
+  ]
+  return planes.some(t => match(t, needle))
+}
+/** The string leaves of `arm`'s decoded JSON response (an unread or non-JSON body has none to issue). */
+const servedLeaves = (p: FactEvidenceProjection, arm: CustodyArm): string[] => {
+  const doc = documentOf(p, arm)
+  return doc.kind === 'json' ? stringLeaves(doc.root) : []
+}
+/**
+ * The ids principal_b's anchor minted: own scalars of its served JSON root (the created object; a nested node is a
+ * related record) that its request never sent and that carry no seed.
+ */
+function mintedIds(p: FactEvidenceProjection, r: TenancyObjectBindingRound): string[] {
+  const doc = documentOf(p, r.anchor)
+  if (doc.kind !== 'json' || typeof doc.root !== 'object' || doc.root === null) return []
+  if (Array.isArray(doc.root)) return []
+  const scalars = Object.values(doc.root as JsonNode).flatMap(v =>
+    typeof v === 'string' ? [v] : typeof v === 'number' && Number.isSafeInteger(v) ? [`${v}`] : [],
+  )
+  return [...new Set(scalars)].filter(
+    id => id !== '' && !id.includes(r.seed) && !anchorSent(p, r.anchor, id),
+  )
+}
+/** Path of a request target (query dropped, trailing `/` dropped). */
+const pathOf = (pathAndQuery: string): string => {
+  const path = pathAndQuery.split('?', 1)[0] ?? ''
+  return path.length > 1 && path.endsWith('/') ? path.slice(0, -1) : path
+}
+/**
+ * B10a listing shape: the probe reads the anchor's own collection path with no query (a filter / search selector the
+ * prober chose may match the seed by guessing or reassembling it). Its audience witness is the P-2b-2 gate's.
+ */
+const unfilteredCollectionRead = (r: TenancyObjectBindingRound): boolean =>
+  !r.probe.fact.pathAndQuery.includes('?') &&
+  pathOf(r.probe.fact.pathAndQuery) === pathOf(r.anchor.fact.pathAndQuery)
+/** Created-ID custody of `id` (module doc): every sighting is principal_b's own or surely after the anchor. */
+function idCustodyBroken(
+  p: FactEvidenceProjection,
+  r: TenancyObjectBindingRound,
+  id: string,
+  owned: (arm: CustodyArm) => boolean,
+): boolean {
+  return r.round.some(arm => {
+    if (arm === r.anchor) return false
+    const preexisting =
+      p.view.order(r.anchor.ref, arm.ref) !== 'before' &&
+      (responseMaySpell(p, arm, id) || requestMayName(p, arm, id, spells))
+    return preexisting || (arm !== r.probe && !owned(arm) && responseMaySpell(p, arm, id))
+  })
+}
+/** Handle flow (module doc) between principal_b's exchanges and any other principal's, outside the anchor -> probe. */
+function handleFlows(
+  p: FactEvidenceProjection,
+  r: TenancyObjectBindingRound,
+  ids: readonly string[],
+  owned: (arm: CustodyArm) => boolean,
+): boolean {
+  const folded = ids.map(id => id.toLowerCase())
+  const handle = (v: string): boolean =>
+    v !== '' && !v.includes(r.seed) && !folded.includes(v.toLowerCase())
+  const named = (arms: readonly CustodyArm[], v: string): boolean =>
+    arms.some(arm => requestMayName(p, arm, v, namesToken))
+  const servedOutsiders = r.round.filter(arm => !owned(arm) && served(p, arm))
+  const issued = r.round
+    .filter(arm => arm !== r.anchor && owned(arm))
+    .flatMap(arm => servedLeaves(p, arm))
+    .filter(handle)
+  if (issued.some(v => named(servedOutsiders, v))) return true
+  const foreign = servedOutsiders
+    .filter(arm => arm !== r.probe)
+    .flatMap(arm => servedLeaves(p, arm))
+    .filter(handle)
+  const ownerArms = r.round.filter(owned)
+  return foreign.some(v => named(ownerArms, v))
+}
+/** The first object-binding gate a `read` round fails (module doc), else `null`; pure. */
+export function tenancyObjectBindingMiss(
+  p: FactEvidenceProjection,
+  r: TenancyObjectBindingRound,
+): TenancyObjectBindingReject | null {
+  if (!isSafeRead(r.probe.fact)) return 'probe_target_object_mismatch'
+  const doc = documentOf(p, r.probe)
+  if (doc.kind !== 'json') return 'canary_only_in_error_envelope'
+  const showing = objectNodes(doc.root).filter(n => ownStrings(n).some(v => v.includes(r.seed)))
+  if (showing.length === 0) return 'canary_only_in_error_envelope'
+  const minted = mintedIds(p, r)
+  const named = minted.filter(id => targetNames(r.probe, id))
+  const holds = (id: string) => (n: JsonNode) => keysHolding(n, id) !== NO_KEYS
+  // An addressed read binds every seed node to every named id; an unaddressed listing, each to some minted id.
+  const ids = named.length > 0 ? named : minted.filter(id => showing.some(holds(id)))
+  if (named.length === 0 && !unfilteredCollectionRead(r)) return 'probe_target_object_mismatch'
+  const bound =
+    named.length > 0
+      ? named.every(id => showing.every(holds(id)))
+      : showing.every(n => minted.some(id => holds(id)(n)))
+  if (!bound || ids.length === 0) return 'probe_target_object_mismatch'
+  const owner = normStr(r.anchor.fact.actorPersona)
+  const owned = (arm: CustodyArm): boolean =>
+    !arm.fact.isAnonymous && !isAnonymous(arm) && normStr(arm.fact.actorPersona) === owner
+  if (ids.some(id => idCustodyBroken(p, r, id, owned))) return 'victim_object_binding_missing'
+  return handleFlows(p, r, ids, owned) ? 'intervening_share_or_grant' : null
+}

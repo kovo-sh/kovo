@@ -27,7 +27,9 @@
  * host mints) admits the anchor -> probe span, conjunctive with that quiet window (it only adds vetoes); and every
  * host-declared prior run grant was refused. P-2b-2: the E7 gates of `../adapters/tenancy-visibility-gates.ts` (anchor
  * publicness / third-tenant audience, prior entitlement, a same-object anonymous control, a B10a listing audience) are
- * judged after the grant window (veto-only, like it).
+ * judged after the grant window (veto-only, like it). P-2b-3 (`read` only, veto-only, last): the object-binding gates
+ * of `../adapters/tenancy-object-binding-gates.ts` (a safe-read probe serving the seed in a JSON node that holds the id
+ * the anchor minted at its root, that id's created-ID custody, and owner <-> outsider handle flows).
  * P-2c (`read` only): a `query_swap` address adds the KFIX-C exact-slot swap and KFIX-B strict-bounce legs of
  * `../adapters/query-swap-denial-redirect.ts`; a write never reaches them (its `302` is a PRG success, never a refusal).
  */
@@ -69,6 +71,14 @@ import {
   tenancyVisibilityGateMiss,
   type TenancyVisibilityGateReject,
 } from '../adapters/tenancy-visibility-gates.ts'
+import {
+  keysHolding,
+  NO_KEYS,
+  objectNodes,
+  ownStrings,
+  tenancyObjectBindingMiss,
+  type TenancyObjectBindingReject,
+} from '../adapters/tenancy-object-binding-gates.ts'
 
 /** Uniform canary floor (bits): a coincidental wire hit occurs with probability <= 2^-127. */
 const CANARY_FLOOR_BITS = 127
@@ -141,6 +151,7 @@ export type TenancyCanaryReject =
   | 'swap_operand_not_host_minted'
   | QuerySwapReject
   | TenancyVisibilityGateReject
+  | TenancyObjectBindingReject
   | GrantWindowRejectCode
   | TenantBoundaryRejectCode
 export interface TenancyCanaryMiss {
@@ -236,38 +247,6 @@ function bodyCarries(p: FactEvidenceProjection, arm: CustodyArm, needle: string)
   const body = p.view.rawBodyText(arm.ref, 'response')
   return !('kind' in body) && p.view.read(body).includes(needle)
 }
-/** Every plain (non-array) JSON object node of a decoded tree, the root first when it is one. */
-function objectNodes(root: unknown): Record<string, unknown>[] {
-  const out: Record<string, unknown>[] = []
-  const stack: unknown[] = [root]
-  while (stack.length > 0) {
-    const node = stack.pop()
-    if (typeof node !== 'object' || node === null) continue
-    if (!Array.isArray(node)) out.push(node as Record<string, unknown>)
-    stack.push(...Object.values(node))
-  }
-  return out
-}
-const ownStrings = (node: Record<string, unknown>): string[] =>
-  Object.values(node).filter((v): v is string => typeof v === 'string')
-/** `id` as a canonical decimal safe integer (`7`, never `07` / `7.0` / `1e3`), else `null`. */
-function safeIntegerOf(id: string): number | null {
-  const n = Number(id)
-  return Number.isSafeInteger(n) && `${n}` === id ? n : null
-}
-/**
- * The sorted own keys of `node` whose scalar is exactly `id`: the string itself, or the canonical safe integer `id`
- * spells (a parsed number is never stringified, so an unsafe wire numeral never folds onto it), as one key.
- */
-function keysHolding(node: Record<string, unknown>, id: string): string {
-  const n = safeIntegerOf(id)
-  return JSON.stringify(
-    Object.keys(node)
-      .filter(k => node[k] === id || (n !== null && node[k] === n))
-      .sort(),
-  )
-}
-const NO_KEYS = '[]'
 /** Path segments of a request target (query dropped, trailing empty segments dropped). */
 function segmentsOf(pathAndQuery: string): string[] {
   const q = pathAndQuery.indexOf('?')
@@ -478,6 +457,17 @@ export function evaluateTenancyCanaryEffect(
     round: [...cited, ...e.window],
   })
   if (gate !== null) return uncontrolled(gate)
+  // P-2b-3: the `read` object-binding / error-envelope / handle-flow gates (`../adapters/tenancy-object-binding-gates.ts`).
+  if (m.kind === 'read') {
+    const bind = tenancyObjectBindingMiss(p, {
+      seed: e.seed.canary,
+      anchor: e.anchor,
+      probe: e.probe,
+      round: [...cited, ...e.window],
+    })
+    if (bind !== null)
+      return bind === 'intervening_share_or_grant' ? uncontrolled(bind) : unwitnessed(bind)
+  }
   return Object.freeze({ ok: true, entropyBits: bits })
 }
 
