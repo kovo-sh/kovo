@@ -47,11 +47,11 @@ import {
 import { SWARM_COORDINATOR_CONVERSATION_ID } from '../src/server/engine/coding-swarm/types.ts'
 import { parseSessionId } from '../src/server/core/ids/custody-ids.ts'
 import {
-  readSessionDb,
-  SessionDbUnreadableError,
   type SessionRead,
+  SessionDbUnreadableError,
   type SessionTurn,
-} from '../src/server/session-query/session-db.ts'
+} from '../src/server/session-query/index.ts'
+import { readSessionDb } from '../src/server/session-query/session-db.ts'
 import { classifyPairMember } from './lib/arena-pair-eligibility.mts'
 import {
   type HostEventRef,
