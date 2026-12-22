@@ -183,3 +183,146 @@ describe('branded op ids: no wire token forges the `:` delimiter', () => {
     assert.deepEqual(jsonRpcCallMethods(['jsonrpc:a.b', 'jsonrpc:c']), ['a.b', 'c'])
   })
 })
+
+describe('c60-5029b44728 item 1: a mixed / refused JSON-RPC batch fails closed over HTTP and WS alike', () => {
+  const answered = { jsonrpc: '2.0', id: 1, result: { secret: 'x' } }
+  test('a refused WS batch (`+invalid` / `+overflow`) never reads ok, whatever its reply', () => {
+    const invalid = ws([call('a', 1), { id: 2, method: 'b' }])
+    assert.equal(invalid.opId, 'msg:jsonrpc:batch:a,+invalid')
+    const over = ws(Array.from({ length: 33 }, (_, i) => call('a', i)))
+    for (const req of [invalid, over]) {
+      for (const body of [[answered], answered, { frames: [answered] }]) {
+        const d = reply(req, body, 101)
+        assert.equal(d.outcome, 'error', `${req.opId} ${JSON.stringify(body)}`)
+        assert.equal(d.hasSubstantiveData, false)
+      }
+      const empty = decodeProtocolResponse(req, { status: 101, headers: {}, body: '' })
+      assert.equal(empty.outcome, 'error')
+    }
+    // Inside a multi-frame conversation the refused batch frame still fails the reply closed.
+    const conv = ws({ frames: [{ type: 'auth', token: 't' }, [call('a', 1), { id: 2, method: 'b' }]] })
+    assert.equal(reply(conv, { frames: [{ type: 'ok' }, [answered]] }, 101).outcome, 'error')
+  })
+
+  test('a WS batch reply array reads item by item exactly as over HTTP (no scalar member is chatter)', () => {
+    const wsReq = ws([call('a', 1), call('b', 2)])
+    const httpReq = rpc([call('a', 1), call('b', 2)])
+    for (const second of [null, 'x', 7, { jsonrpc: '2.0', id: 2 }, { jsonrpc: '2.0', id: 2, error: false }]) {
+      const body = [answered, second]
+      for (const d of [reply(wsReq, body, 101), reply(httpReq, body)]) {
+        assert.equal(d.outcome, 'error', JSON.stringify(second))
+        assert.equal(d.hasSubstantiveData, false, JSON.stringify(second))
+      }
+    }
+    // A partial error + partial result item, and a mixed result / denial batch, never read ok.
+    const partial = [{ ...answered, error: { code: 403, message: 'forbidden' } }]
+    assert.notEqual(reply(rpc(call('a', 1)), partial[0]).outcome, 'ok')
+    const mixed = [answered, { jsonrpc: '2.0', id: 2, error: { code: 403, message: 'forbidden' } }]
+    assert.equal(reply(wsReq, mixed, 101).outcome, 'denied')
+    assert.equal(reply(wsReq, mixed, 101).hasSubstantiveData, false)
+    // Clean twin: a fully answered batch is ok with data on both transports.
+    const ok = [answered, { jsonrpc: '2.0', id: 2, result: { id: 2 } }]
+    for (const d of [reply(wsReq, ok, 101), reply(httpReq, ok)]) {
+      assert.equal(d.outcome, 'ok')
+      assert.equal(d.hasSubstantiveData, true)
+    }
+  })
+})
+
+describe('c60-5029b44728 item 2: control frames never masquerade as reply data', () => {
+  const wsRpc = ws(call('get', 1))
+  test('a server-pushed JSON-RPC request / notification is chatter, never the reply data', () => {
+    const push = { jsonrpc: '2.0', method: 'push', params: { secret: 'x' } }
+    const d = reply(wsRpc, { frames: [push, { jsonrpc: '2.0', id: 1, result: null }] }, 101)
+    assert.equal(d.outcome, 'ok')
+    assert.equal(d.hasSubstantiveData, false)
+    assert.equal(reply(wsRpc, push, 101).hasSubstantiveData, false)
+    // Clean twin: the reply's own result is data.
+    const real = reply(wsRpc, { frames: [push, { jsonrpc: '2.0', id: 1, result: { id: 7 } }] }, 101)
+    assert.equal(real.outcome, 'ok')
+    assert.equal(real.hasSubstantiveData, true)
+  })
+
+  test('an ack carrying only its outcome flag is chatter on every path', () => {
+    for (const frame of [
+      { type: 'subscribed', ok: true },
+      { type: 'pong', success: true },
+      { event: 'ack', error: null },
+    ]) {
+      for (const [path, d] of Object.entries(everyPath(frame))) {
+        assert.equal(d.outcome, 'ok', `${path} ${JSON.stringify(frame)}`)
+        assert.equal(d.hasSubstantiveData, false, `${path} ${JSON.stringify(frame)}`)
+      }
+    }
+    // Clean twin: an ack that also carries a record field is data.
+    for (const d of Object.values(everyPath({ type: 'subscribed', ok: true, id: 7 })))
+      assert.equal(d.hasSubstantiveData, true)
+  })
+
+  test('an Engine.IO ping / pong text frame never reads as an ok data reply', () => {
+    for (const text of ['2', '3', '2\n3']) {
+      const d = decodeProtocolResponse(WS_REQ, { status: 101, headers: {}, body: text })
+      assert.notEqual(d.hasSubstantiveData, true, text)
+    }
+  })
+})
+
+describe('c60-5029b44728 item 3: literal `error: false` is no error, and never data', () => {
+  test('a JSON-RPC reply with only `error: false` answers nothing: error over HTTP and WS', () => {
+    const item = { jsonrpc: '2.0', id: 1, error: false }
+    for (const d of [reply(rpc(call('a', 1)), item), reply(ws(call('a', 1)), item, 101)]) {
+      assert.equal(d.outcome, 'error')
+      assert.equal(d.hasSubstantiveData, false)
+    }
+  })
+
+  test('`error: false` beside a result / data member is a success shape', () => {
+    const item = { jsonrpc: '2.0', id: 1, result: { id: 7 }, error: false }
+    for (const d of [reply(rpc(call('a', 1)), item), reply(ws(call('a', 1)), item, 101)]) {
+      assert.equal(d.outcome, 'ok')
+      assert.equal(d.hasSubstantiveData, true)
+    }
+    for (const [path, d] of Object.entries(everyPath({ type: 'reply', error: false, data: { id: 7 } }))) {
+      assert.equal(d.outcome, 'ok', path)
+      assert.equal(d.hasSubstantiveData, true, path)
+    }
+    // A bare `{type, error:false}` ack carries no data on any path.
+    for (const [path, d] of Object.entries(everyPath({ type: 'reply', error: false }))) {
+      assert.equal(d.outcome, 'ok', path)
+      assert.equal(d.hasSubstantiveData, false, path)
+    }
+  })
+
+  test('fail closed: every other error value signals an error', () => {
+    for (const error of [0, '', {}, true, 'forbidden']) {
+      const item = { jsonrpc: '2.0', id: 1, result: { id: 7 }, error }
+      assert.notEqual(reply(rpc(call('a', 1)), item).outcome, 'ok', JSON.stringify(error))
+      assert.notEqual(reply(ws(call('a', 1)), item, 101).outcome, 'ok', JSON.stringify(error))
+    }
+  })
+})
+
+describe('c60-5029b44728 item 4: Socket.IO frames parse through the one packet grammar', () => {
+  test('a namespace of any admitted length or with `[` keeps its own op id (never the opaque `msg:unknown`)', () => {
+    const long = `/${'n'.repeat(100)}`
+    assert.equal(ws(`42${long},["evt"]`).opId, `msg:${long}:evt`)
+    assert.equal(ws('42/a[b,["evt"]').opId, 'msg:/a[b:evt')
+    assert.notEqual(ws(`42/${'m'.repeat(100)},["evt"]`).opId, ws(`42${long},["evt"]`).opId)
+  })
+
+  test('the ack id and a namespace query are no identity; the root namespace is no namespace', () => {
+    assert.equal(ws('42/ops,7["evt",1]').opId, 'msg:/ops:evt')
+    assert.equal(ws('42/ops?x=1,["evt",1]').opId, 'msg:/ops:evt')
+    assert.equal(ws('42/,["evt"]').opId, ws('42["evt"]').opId)
+  })
+
+  test('fail closed: malformed framing stays opaque', () => {
+    for (const text of ['42/a,["e"]x', '42/a', '42/a b,["e"]', `42/a,${'1'.repeat(17)}["e"]`, '451-["e",{}]'])
+      assert.equal(ws(text).opId, 'msg:unknown', text)
+  })
+
+  test('escaped `\\` / `:` in a namespace never trade with the event', () => {
+    assert.notEqual(ws('42/a\\:b,["c"]').opId, ws('42/a\\,["b:c"]').opId)
+    assert.notEqual(ws('42/a:b,["c"]').opId, ws('42/a,["b:c"]').opId)
+  })
+})

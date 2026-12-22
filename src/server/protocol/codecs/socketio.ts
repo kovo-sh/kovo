@@ -42,6 +42,7 @@ import {
   worstOutcome,
 } from './rest.ts'
 import { splitWsFrameText, wsTextFramesOf } from './jsonrpc-ws.ts'
+import { parseSocketIoPacket, readDigits, type SocketIoPacket } from './socketio-packet.ts'
 
 /** Engine.IO protocol revisions this codec frames (`EIO=3` length-prefixed polling, `EIO=4` record-separated polling). */
 const ENGINE_IO_VERSIONS: ReadonlySet<string> = new Set(['3', '4'])
@@ -53,14 +54,10 @@ const SOCKET_IO_SEGMENT = 'socket.io'
 const MAX_PAYLOAD_CHARS = 262_144 // kovo-cap: physical:SOCKETIO_FRAME_DOS_GUARD
 const MAX_PACKETS = 32 // kovo-cap: physical:SOCKETIO_FRAME_DOS_GUARD
 const MAX_V3_LENGTH_DIGITS = 9 // kovo-cap: physical:SOCKETIO_FRAME_DOS_GUARD
-const MAX_ACK_ID_DIGITS = 16 // kovo-cap: physical:SOCKETIO_FRAME_DOS_GUARD
-const MAX_ATTACHMENT_DIGITS = 4 // kovo-cap: physical:SOCKETIO_FRAME_DOS_GUARD
 const RECORD_SEPARATOR = '\x1e'
 const OVERFLOW_MARKER = '+overflow'
-const NAMESPACE_RE = /^\/[^,?#|\s]{0,127}$/
 const MAX_EVENT_NAME_CHARS = 128 // kovo-cap: physical:SOCKETIO_FRAME_DOS_GUARD
 const SAFE_EVENT_RE = /^[\w.:/@$-]{1,128}$/
-const DIGIT_RE = /^\d$/
 const V3_FRAMING_RE = /^\d{1,9}:/
 /** Event names the Socket.IO client API reserves for error delivery (protocol grammar, not app vocabulary). */
 const RESERVED_ERROR_EVENTS: ReadonlySet<string> = new Set(['error', 'connect_error'])
@@ -86,26 +83,6 @@ const ENGINE_TYPES: Readonly<Record<string, EnginePacketType>> = Object.freeze({
   6: 'noop',
   b: 'binary',
 })
-type SocketPacketKind = 'CONNECT' | 'DISCONNECT' | 'EVENT' | 'ACK' | 'CONNECT_ERROR'
-const SOCKET_KINDS: Readonly<Record<string, SocketPacketKind>> = Object.freeze({
-  0: 'CONNECT',
-  1: 'DISCONNECT',
-  2: 'EVENT',
-  3: 'ACK',
-  4: 'CONNECT_ERROR',
-  5: 'EVENT',
-  6: 'ACK',
-})
-
-/** One decoded Socket.IO packet carried in an Engine.IO `message` packet. */
-interface SocketIoPacket {
-  readonly kind: SocketPacketKind
-  readonly namespace: string
-  readonly ackId: string | null
-  readonly event: string | null
-  readonly args: readonly unknown[]
-  readonly payload: unknown
-}
 
 type EnginePacket =
   | { readonly type: Exclude<EnginePacketType, 'message'> }
@@ -146,13 +123,6 @@ export function isSocketIoDecodeFailure(opId: string): boolean {
 /** True when a decoded Socket.IO opId carries the packet-count overflow marker (its args are a truncated prefix). */
 export function isSocketIoOverflow(opId: string): boolean {
   return opId.endsWith(`,${OVERFLOW_MARKER}`)
-}
-
-/** Read up to `max` ASCII digits starting at `i`; returns the digit string and the next index. */
-function readDigits(text: string, i: number, max: number): { digits: string; next: number } {
-  let j = i
-  while (j < text.length && j - i < max && DIGIT_RE.test(text[j]!)) j += 1
-  return { digits: text.slice(i, j), next: j }
 }
 
 /** Split an Engine.IO v3 `<len>:<packet>` polling payload (UTF-16 length units); `null` on broken framing. */
@@ -202,40 +172,6 @@ function wsPayload(frames: readonly string[] | null, text: string): EnginePayloa
     frames: splitWsFrameText(text, MAX_PACKETS + 1),
     chars: text.length,
   }
-}
-
-/** Parse the Socket.IO packet inside an Engine.IO `message` (`<type>[<n>-][/ns,][ackId][json]`); `null` when malformed. */
-function parseSocketIoPacket(data: string): SocketIoPacket | null {
-  const kind = SOCKET_KINDS[data[0] ?? '']
-  if (!kind) return null
-  let i = 1
-  if (data[0] === '5' || data[0] === '6') {
-    const att = readDigits(data, i, MAX_ATTACHMENT_DIGITS)
-    if (att.digits.length === 0 || data[att.next] !== '-') return null
-    i = att.next + 1
-  }
-  let namespace = '/'
-  if (data[i] === '/') {
-    const comma = data.indexOf(',', i)
-    const end = comma < 0 ? data.length : comma
-    namespace = data.slice(i, end).split('?')[0]!
-    if (!NAMESPACE_RE.test(namespace)) return null
-    i = comma < 0 ? end : comma + 1
-  }
-  const ack = readDigits(data, i, MAX_ACK_ID_DIGITS)
-  if (DIGIT_RE.test(data[ack.next] ?? '')) return null
-  const rest = data.slice(ack.next)
-  const payload = rest.length > 0 ? parseJsonLoose(rest) : undefined
-  if (rest.length > 0 && payload === undefined) return null
-  const ackId = ack.digits.length > 0 ? ack.digits : null
-  if (kind === 'EVENT') {
-    if (!Array.isArray(payload) || typeof payload[0] !== 'string' || payload[0].length === 0)
-      return null
-    return { kind, namespace, ackId, event: payload[0], args: payload.slice(1), payload }
-  }
-  if (kind === 'ACK' && !Array.isArray(payload)) return null
-  const args = Array.isArray(payload) ? payload : payload === undefined ? [] : [payload]
-  return { kind, namespace, ackId, event: null, args, payload }
 }
 
 function decodeFrame(payload: EnginePayload): FrameDecode {
