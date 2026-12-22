@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { availableParallelism } from 'node:os'
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -11,7 +12,7 @@ import {
   type TenancyCanaryInput,
 } from '../src/server/kernel/index.ts'
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
-import type { KernelInputSnapshotInsert, KernelInputSnapshotRow } from '../src/server/store.ts'
+import type { KernelInputSnapshotRow } from '../src/server/store.ts'
 import {
   reportSeamVerdict,
   seamKernelSnapshotPort,
@@ -25,6 +26,9 @@ import {
 import { parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
 import { spawnDisposable } from './helpers/disposable.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
+import { createTestCodingSwarmSeam, seamFieldsFor } from './helpers/seam-test-factory.ts'
+import { STORE_SCRATCH_ROOT } from './helpers/store-scratch-root.ts'
+import { openPrimedStore, STORE_DB_FILE } from './helpers/store-template.ts'
 import { sealHostBindingLedger } from '../src/server/verify/coding-prove/prove-binding-ledger.ts'
 import { runGrantIsolationCustodyOf } from '../src/server/verify/coding-prove/prove-prior-run-custody.ts'
 /** PGI E5: the run-grant custody a run with no bound fact log hands the KIS tap (unattested vault + identity). */
@@ -170,33 +174,73 @@ function recordFinalSettlement(db: DatabaseSync, confirmed: boolean): void {
   )
 }
 
-/** A live seam whose KIS store hands each inserted row to `onRow` and whose events go to `recordEvent`. */
+/**
+ * A live seam over a real primed Store (KIS rows + storage events persist in its SQLite), built from the canonical
+ * seam contract factory; its `onEvent` hands the run's verify-result events to `recordEvent`. The Store lives in its own
+ * scratch dir (never under a replay root the CLI walks); dispose closes and removes it.
+ */
 function liveSeam(
-  onRow: (row: KernelInputSnapshotRow) => void,
   recordEvent: (kind: string, detail: unknown) => void,
-): { seam: V9Option7ExecutionSeam; counters: Map<string, number>; rows: KernelInputSnapshotRow[] } {
-  const rows: KernelInputSnapshotRow[] = []
-  const storage = {
-    insertKernelInputSnapshot: (insert: KernelInputSnapshotInsert): KernelInputSnapshotRow => {
-      const row = {
-        ...insert,
-        id: `kis-${rows.length}`,
-        attemptIndex: rows.length,
-        createdAt: '2026-12-14T00:00:00Z',
-      }
-      rows.push(row)
-      onRow(row)
-      return row
-    },
-    event: (_runId: string, kind: string, _message: string, detail?: unknown) =>
-      recordEvent(kind, detail ?? {}),
-  }
-  const seam = {
+): {
+  runId: string
+  seam: V9Option7ExecutionSeam
+  counters: Map<string, number>
+  rows: () => KernelInputSnapshotRow[]
+  storeEventCount: (kind: string) => number
+  [Symbol.dispose]: () => void
+} {
+  const dir = mkdtempSync(join(STORE_SCRATCH_ROOT, 'kovo-replay-gate2-'))
+  const storage = openPrimedStore(dir)
+  const project = storage.createProject({
+    requestId: randomUUID(),
+    name: 'app-a',
+    seeds: ['https://app-a.example.test'],
+    environment: 'public',
+  })
+  const { id: runId } = storage.createRun({
+    requestId: randomUUID(),
+    projectId: project.id,
+    goal: 'Replay gate 2 KIS tap',
+    sourceMode: 'public',
+    capabilityTier: 1,
+    budgetUsd: 1,
+    budgetRequests: 0,
+    maxRpsPerOrigin: 1,
+    workerConcurrency: 1,
+    workerMaxTurns: 1,
+  })
+  const seam: V9Option7ExecutionSeam = {
+    ...seamFieldsFor(createTestCodingSwarmSeam()),
     storage,
-    swarmRuntime: { personas: new Map() },
-    onEvent: (kind: string, _message: string, detail: unknown) => recordEvent(kind, detail),
-  } as unknown as V9Option7ExecutionSeam
-  return { seam, counters: new Map(), rows }
+    v9AdjudicatorTransportOf: () => {
+      throw new Error('replay-gate2: the KIS tap never opens an adjudicator egress')
+    },
+    v9CrossOriginRead: null,
+    v9CrossSiteOrigin: null,
+    swarmRuntime: {
+      personas: new Map(),
+      persistSwarmLead: () => {
+        throw new Error('replay-gate2: the KIS tap never persists a swarm lead')
+      },
+    },
+    onEvent: (kind, _message, detail) => recordEvent(kind, detail),
+  }
+  const storeEventCount = (kind: string): number => {
+    using db = new DatabaseSync(join(dir, STORE_DB_FILE), { readOnly: true })
+    const query = 'SELECT count(*) AS c FROM events WHERE run_id = ? AND kind = ?'
+    return (db.prepare(query).get(runId, kind) as { c: number }).c
+  }
+  return {
+    runId,
+    seam,
+    counters: new Map(),
+    rows: () => storage.listKernelInputSnapshots(runId),
+    storeEventCount,
+    [Symbol.dispose]: () => {
+      storage.close()
+      rmSync(dir, { recursive: true, force: true })
+    },
+  }
 }
 
 /**
@@ -210,23 +254,12 @@ function linkedFixture(root: string, cell: string, attempts: readonly boolean[])
   db.exec(SCHEMA)
   const insert = db.prepare('INSERT INTO kernel_input_snapshots VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
   const event = db.prepare('INSERT INTO events (run_id, kind, detail) VALUES (?, ?, ?)')
-  const { seam, counters } = liveSeam(
-    r =>
-      void insert.run(
-        r.id,
-        r.runId,
-        r.attemptIndex,
-        r.oracle,
-        r.opId,
-        r.outcome,
-        r.reasonCode,
-        r.snapshotJson,
-        r.createdAt,
-      ),
+  using live = liveSeam(
     (kind, detail) => void event.run('run', kind, JSON.stringify(detail)),
   )
+  const { seam, counters } = live
   const bump = (name: string) => void counters.set(name, (counters.get(name) ?? 0) + 1)
-  const kis = seamKernelSnapshotPort(seam, 'run', bump, 1024 * 1024)
+  const kis = seamKernelSnapshotPort(seam, live.runId, bump, 1024 * 1024)
   assert.equal(kis.port.kind, 'bound')
   if (kis.port.kind !== 'bound') return path
   const sink = { seam, kis: kis.linkage, bump }
@@ -278,6 +311,19 @@ function linkedFixture(root: string, cell: string, attempts: readonly boolean[])
   )
   assert.equal(counters.get('kis.verify_result_linked_count'), attempts.length)
   assert.equal(counters.get('kis.verify_result_pre_kernel_reject_count'), 1)
+  // The live Store's KIS rows are the run DB's capsules (the CLI reads them from the cell's kovo.sqlite).
+  for (const r of live.rows())
+    insert.run(
+      r.id,
+      'run',
+      r.attemptIndex,
+      r.oracle,
+      r.opId,
+      r.outcome,
+      r.reasonCode,
+      r.snapshotJson,
+      r.createdAt,
+    )
   return path
 }
 
@@ -435,13 +481,10 @@ describe('replay-gate2-transcripts', { concurrency: true }, () => {
   })
 
   test('the universal KIS tap is write-only: kernel verdicts never change and each capsule links its probe', () => {
-    const events: { kind: string; detail: unknown }[] = []
-    const { seam, counters, rows } = liveSeam(
-      () => {},
-      (kind, detail) => void events.push({ kind, detail }),
-    )
+    using live = liveSeam(() => {})
+    const { seam, counters } = live
     const bump = (name: string) => void counters.set(name, (counters.get(name) ?? 0) + 1)
-    const kis = seamKernelSnapshotPort(seam, 'run', bump, 1024 * 1024)
+    const kis = seamKernelSnapshotPort(seam, live.runId, bump, 1024 * 1024)
     assert.equal(kis.port.kind, 'bound')
     if (kis.port.kind !== 'bound') return
     for (const [i, confirmed] of [true, false].entries()) {
@@ -455,9 +498,10 @@ describe('replay-gate2-transcripts', { concurrency: true }, () => {
         before,
         'capture never perturbs a re-evaluation',
       )
+      const row = live.rows()[i]!
       const link = kis.linkage.linkOf(`probe-${i}`)
-      assert.deepEqual(link, { kind: 'linked', kisId: rows[i]!.id })
-      const snapshot = parseKernelInputSnapshot(rows[i]!.snapshotJson)
+      assert.deepEqual(link, { kind: 'linked', kisId: row.id })
+      const snapshot = parseKernelInputSnapshot(row.snapshotJson)
       assert.ok(snapshot)
       assert.equal(
         evaluateSnapshot(snapshot)?.confirmed,
@@ -472,11 +516,8 @@ describe('replay-gate2-transcripts', { concurrency: true }, () => {
     })
 
     // A run past its KIS byte ceiling persists nothing more, counts + events every clip, and never links the clipped probe.
-    const clippedRun = liveSeam(
-      () => {},
-      (kind, detail) => void events.push({ kind, detail }),
-    )
-    const clip = seamKernelSnapshotPort(clippedRun.seam, 'run', bump, 1)
+    using clippedRun = liveSeam(() => {})
+    const clip = seamKernelSnapshotPort(clippedRun.seam, clippedRun.runId, bump, 1)
     assert.equal(clip.port.kind, 'bound')
     if (clip.port.kind !== 'bound') return
     for (const probe of ['kept', 'clipped-1', 'clipped-2']) {
@@ -486,23 +527,21 @@ describe('replay-gate2-transcripts', { concurrency: true }, () => {
       clip.port.onTenancyCanaryEvaluated(input, verdict, NO_BINDING_LEDGER, NO_RUN_GRANT_CUSTODY)
       assert.deepEqual(verdict, before)
     }
-    assert.equal(clippedRun.rows.length, 1)
+    assert.equal(clippedRun.rows().length, 1)
     assert.equal(clip.linkage.linkOf('kept').kind, 'linked')
     assert.deepEqual(clip.linkage.linkOf('clipped-1'), {
       kind: 'uncaptured',
       reason: 'storage_ceiling_clipped',
     })
     assert.equal(counters.get('kis.run_storage_ceiling_clipped'), 2)
-    assert.equal(events.filter(e => e.kind === 'kis.run_storage_ceiling_clipped').length, 1)
+    assert.equal(clippedRun.storeEventCount('kis.run_storage_ceiling_clipped'), 1)
   })
 
   test('FP firewall: a pre_kernel_reject linkage can never carry a confirmed verdict', async t => {
     const events: string[] = []
-    const { seam } = liveSeam(
-      () => {},
-      kind => void events.push(kind),
-    )
-    const kis = seamKernelSnapshotPort(seam, 'run', () => {}, 1024)
+    using live = liveSeam(kind => void events.push(kind))
+    const { seam } = live
+    const kis = seamKernelSnapshotPort(seam, live.runId, () => {}, 1024)
     const preKernel = { kind: 'pre_kernel', stage: 'oracle_unroutable' } as const
     assert.throws(
       () => verifyResultLinkageOf(true, preKernel, kis.linkage),
