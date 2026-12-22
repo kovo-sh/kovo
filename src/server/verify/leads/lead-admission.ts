@@ -369,6 +369,7 @@ const CAUSAL_ANON_VETO: Readonly<Record<CausalProofFamily, AnonVetoScope>> = {
   jwt_oauth_bypass: 'non_authz',
   mixed_op_race: 'non_authz',
   missing_authentication: 'non_authz',
+  exported_artifact_read: 'non_authz',
 }
 /** The capsule family's discriminant: exchange-fact (flow / tenancy / RBAC) and scenario capsules are authz claims. */
 function anonVetoScopeOf(s: KernelInputSnapshotV1): AnonVetoScope {

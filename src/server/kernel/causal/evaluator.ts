@@ -387,6 +387,7 @@ const EFFECT_BOUNDARY: {
   event_plane: 'effect_controlled',
   mixed_op_race: 'effect_controlled',
   browser_sink: 'effect_controlled',
+  exported_artifact_read: 'effect_controlled',
 })
 
 /**

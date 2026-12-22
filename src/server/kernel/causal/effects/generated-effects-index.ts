@@ -8,6 +8,7 @@ import type { EffectClaimUnionOf, EffectRegistryOf } from './effect-module-contr
 import { algebraicEvalEffectModule } from './algebraic-eval-effect.ts'
 import { browserSinkEffectModule } from './browser-sink-effect.ts'
 import { eventPlaneEffectModule, mixedOpRaceEffectModule } from './event-plane-race-effect.ts'
+import { exportedArtifactReadEffectModule } from './exported-artifact-read-effect.ts'
 import { observationalQuotientEffectModule } from './observational-quotient-effect.ts'
 import { blindExecEffectModule, oobCallbackEffectModule } from './oob-blind-exec-effect.ts'
 import { readDisclosureEffectModule } from './read-disclosure-effect.ts'
@@ -19,6 +20,7 @@ const MODULES = {
   blind_exec: blindExecEffectModule,
   browser_sink: browserSinkEffectModule,
   event_plane: eventPlaneEffectModule,
+  exported_artifact_read: exportedArtifactReadEffectModule,
   mixed_op_race: mixedOpRaceEffectModule,
   observational_quotient: observationalQuotientEffectModule,
   oob_callback: oobCallbackEffectModule,

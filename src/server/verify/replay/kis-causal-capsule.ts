@@ -32,6 +32,7 @@ import {
   isTenancy,
 } from './kis-causal-capsule-upcast.ts'
 import { isPrivateLeafReadEffect } from './kis-causal-jwt.ts'
+import { isExportedArtifactRound } from './kis-causal-exported-artifact.ts'
 
 /** The causal kernel input as persisted (already plain data: no Map / Set / brand / symbol survives or is needed). */
 export type KisCausalProofInput = CausalProofRequest
@@ -532,6 +533,8 @@ function isFamilyBody(v: Record<string, unknown>): boolean {
         isRec(v.race) &&
         isKinded(v.race.invariant, 'single_winner', 'conserved_quantity')
       )
+    case 'exported_artifact_read':
+      return isExportedArtifactRound(v)
     default:
       return false
   }
@@ -629,6 +632,8 @@ function causalRequestMints(c: KisCausalProofInput): readonly string[] {
         ...(c.mutation.kind === 'update' ? deltaMints(c.mutation.delta.hostMints) : []),
         ...anonProbeValues(c),
       ]
+    case 'exported_artifact_read':
+      return [c.canary.value]
     default:
       return assertNever(c)
   }
@@ -723,6 +728,13 @@ export function causalCapsuleClaimsOf(c: KisCausalProofInput): {
         c.mutation.kind === 'update' ? c.mutation.delta.create : c.mutation.create,
         [c.control.outsiderRead],
         [c.control.anonRead],
+      )
+    case 'exported_artifact_read':
+      return claims(
+        c.probe,
+        c.plant,
+        [c.outsiderSourceDenied, c.outsiderExportDenied],
+        [c.anonPlantDenied, c.anonExportDenied, c.anonSourceDenied, c.anonSourceDeniedAfter],
       )
     default:
       return assertNever(c)
