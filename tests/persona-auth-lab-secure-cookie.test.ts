@@ -165,7 +165,9 @@ async function signInDroppingCookie(
   t: TestContext,
   line: string,
   cookieOrigin = LAB_ORIGIN,
-  opts: { labEnabledAtSignIn: boolean; launches?: { count: number } } = { labEnabledAtSignIn: true },
+  opts: { labEnabledAtSignIn: boolean; launches?: { count: number } } = {
+    labEnabledAtSignIn: true,
+  },
 ) {
   using _env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
   const origin = LAB_ORIGIN
@@ -177,7 +179,11 @@ async function signInDroppingCookie(
     roleLabel: 'User A',
     originAllowlist: [...new Set([origin, cookieOrigin])],
     authKind: 'login',
-    loginConfig: { adapter: 'browser_session', email: 'alice@lab.test', loginUrl: `${origin}/login` },
+    loginConfig: {
+      adapter: 'browser_session',
+      email: 'alice@lab.test',
+      loginUrl: `${origin}/login`,
+    },
     secret: 'lab-pass-1',
     canaryMarkers: [],
   })

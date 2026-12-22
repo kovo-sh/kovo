@@ -14,7 +14,10 @@ import test from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant, PublicAddress } from '../src/server/boundary/transport/broker.ts'
-import { BrokerDenied, type BrokerHttpRequest } from '../src/server/boundary/transport/broker-types.ts'
+import {
+  BrokerDenied,
+  type BrokerHttpRequest,
+} from '../src/server/boundary/transport/broker-types.ts'
 import type { SecondOrderStore } from '../src/server/boundary/transport/canary-broker.ts'
 import { brokerSessionHandle } from '../src/server/broker-session-isolation.ts'
 import { NON_DESTRUCTIVE_SAFETY_RULES } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
@@ -47,7 +50,10 @@ const bearer = (handle: string, tenantRef: string | null): ResolvedPersona => ({
  * `publicMe`); `GET /api/orgs/7/members` is foreign to `member` (always 401); a `2xx` `DELETE /api/orgs/7` revokes every
  * OTHER token of the caller's app tenant when `cascade` (the sibling-token cascade delete).
  */
-function harness(personas: readonly ResolvedPersona[], opts: { cascade: boolean; publicMe?: boolean }) {
+function harness(
+  personas: readonly ResolvedPersona[],
+  opts: { cascade: boolean; publicMe?: boolean },
+) {
   const runId = `run-bearer-death-${randomUUID()}`
   const tenantOf = new Map(personas.map(p => [p.secret, (p.tenantRef ?? '').trim().toLowerCase()]))
   const live = new Set(personas.map(p => p.secret))
@@ -84,8 +90,12 @@ function harness(personas: readonly ResolvedPersona[], opts: { cascade: boolean;
       if (!live.has(token)) return deny
       if (url.pathname === ROUTE_C && token.startsWith('tok-member')) return deny
       if (method === 'DELETE' && url.pathname === ROUTE_B && opts.cascade)
-        for (const [t, tenant] of tenantOf) if (t !== token && tenant === tenantOf.get(token)) live.delete(t)
-      const headers = url.pathname === ROUTE_A && opts.publicMe ? { ...json, 'cache-control': 'public, max-age=600' } : json
+        for (const [t, tenant] of tenantOf)
+          if (t !== token && tenant === tenantOf.get(token)) live.delete(t)
+      const headers =
+        url.pathname === ROUTE_A && opts.publicMe
+          ? { ...json, 'cache-control': 'public, max-age=600' }
+          : json
       return { status: 200, headers, body: '{"ok":true}' }
     },
   })
@@ -96,12 +106,25 @@ function harness(personas: readonly ResolvedPersona[], opts: { cascade: boolean;
     extra: Partial<BrokerHttpRequest> = {},
   ) =>
     broker.executeHttp(
-      { hopCustody: 'host_choreography', origin: ORIGIN, persona, runId, method, pathAndQuery, ...extra },
+      {
+        hopCustody: 'host_choreography',
+        origin: ORIGIN,
+        persona,
+        runId,
+        method,
+        pathAndQuery,
+        ...extra,
+      },
       grant,
       AbortSignal.timeout(4_000),
     )
   /** `null` = admitted to the wire; else the pre-wire denial. */
-  const deniedPreWire = async (persona: string, method: BrokerHttpRequest['method'], path: string, extra = {}) => {
+  const deniedPreWire = async (
+    persona: string,
+    method: BrokerHttpRequest['method'],
+    path: string,
+    extra = {},
+  ) => {
     const before = wire.length
     try {
       await send(persona, method, path, extra)
@@ -118,11 +141,17 @@ function harness(personas: readonly ResolvedPersona[], opts: { cascade: boolean;
 }
 
 test('a same-tenant 2xx mutation followed by a 401 on the known-2xx liveness route is blamed and quarantined', async t => {
-  const h = harness([bearer('member', 't1'), bearer('owner', 'T1 '), bearer('other', 't2')], { cascade: true })
+  const h = harness([bearer('member', 't1'), bearer('owner', 'T1 '), bearer('other', 't2')], {
+    cascade: true,
+  })
   t.after(h.dispose)
   assert.equal((await h.send('member', 'GET', ROUTE_A)).status, 200)
   await tick()
-  assert.equal((await h.send('owner', 'DELETE', ROUTE_B)).status, 200, 'the cascade delete reaches the app')
+  assert.equal(
+    (await h.send('owner', 'DELETE', ROUTE_B)).status,
+    200,
+    'the cascade delete reaches the app',
+  )
   await tick()
   assert.equal((await h.send('member', 'GET', ROUTE_A)).status, 401, 'the revoked sibling token')
 
@@ -179,7 +208,10 @@ test('FP pin: a one-off 401 on a foreign-tenant route while the liveness route s
 })
 
 test('FP pin: a shareable public 200 on route A never counts as credential-dependent liveness', async t => {
-  const h = harness([bearer('member', 't1'), bearer('owner', 't1')], { cascade: true, publicMe: true })
+  const h = harness([bearer('member', 't1'), bearer('owner', 't1')], {
+    cascade: true,
+    publicMe: true,
+  })
   t.after(h.dispose)
   assert.equal((await h.send('member', 'GET', ROUTE_A)).status, 200)
   await tick()
@@ -187,14 +219,20 @@ test('FP pin: a shareable public 200 on route A never counts as credential-depen
   await tick()
   const mark = h.wire.length
   assert.equal((await h.send('member', 'GET', ROUTE_A)).status, 401)
-  assert.deepEqual(h.wire.slice(mark), [`GET ${ROUTE_A} tok-member-aaaaaaaaaaaa`], 'no liveness template, no probe')
+  assert.deepEqual(
+    h.wire.slice(mark),
+    [`GET ${ROUTE_A} tok-member-aaaaaaaaaaaa`],
+    'no liveness template, no probe',
+  )
   assert.equal(h.all('broker.persona_credential_died').length, 0)
   assert.equal(h.all('broker.session_self_brick_quarantined').length, 0)
   assert.equal(await h.deniedPreWire('owner', 'DELETE', ROUTE_B), null)
 })
 
 test("FP pin: another declared tenant's 2xx mutation is never blamed as the credential killer", async t => {
-  const h = harness([bearer('member', 't1'), bearer('foreign', 't2'), bearer('bystander', 't3')], { cascade: true })
+  const h = harness([bearer('member', 't1'), bearer('foreign', 't2'), bearer('bystander', 't3')], {
+    cascade: true,
+  })
   t.after(h.dispose)
   assert.equal((await h.send('member', 'GET', ROUTE_A)).status, 200)
   await tick()

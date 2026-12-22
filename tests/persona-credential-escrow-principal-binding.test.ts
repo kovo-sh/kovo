@@ -84,7 +84,8 @@ function harness(p: ResolvedPersona, reauth: PersonaReauth) {
       const token = /^Bearer (\S+)$/.exec(options?.headers?.Authorization ?? '')?.[1] ?? ''
       const method = options?.method ?? 'GET'
       wire.push({ method, path: url.pathname, token })
-      if (!valid.has(token)) return { status: 401, headers: json, body: '{"error":"unauthenticated"}' }
+      if (!valid.has(token))
+        return { status: 401, headers: json, body: '{"error":"unauthenticated"}' }
       if (method === 'POST') {
         valid.add(issued)
         return { status: 201, headers: json, body: JSON.stringify({ id: 7, token: issued }) }
@@ -99,7 +100,14 @@ function harness(p: ResolvedPersona, reauth: PersonaReauth) {
   const send = (method: 'GET' | 'POST', pathAndQuery: string) =>
     broker.executeHttp(
       {
-        ...{ hopCustody: 'host_choreography', origin: ORIGIN, persona: 'admin', runId, method, pathAndQuery },
+        ...{
+          hopCustody: 'host_choreography',
+          origin: ORIGIN,
+          persona: 'admin',
+          runId,
+          method,
+          pathAndQuery,
+        },
         ...(method === 'POST' ? { body: '{"name":"new-user"}', headers: json } : {}),
       },
       grant,
@@ -159,7 +167,10 @@ test('foreign-sub JWT from an admin mutation is never adopted; recovery re-mints
   t.after(dead.dispose)
   const out = await dead.escrowThenDie('/api/users', foreign)
   assert.equal(out.res.status, 401)
-  assert.deepEqual(out.probes.map(w => w.token), [original])
+  assert.deepEqual(
+    out.probes.map(w => w.token),
+    [original],
+  )
   assert.ok(!dead.kinds().includes(ADOPTED))
   assert.ok(dead.kinds().includes(DEGRADED))
   assert.equal(unrecoverable.secret, original, 'the persona never runs as the other user')
@@ -172,7 +183,10 @@ test('clean twin: a same-sub rotated JWT is still escrowed and adopted after con
   const h = harness(p, STATIC)
   t.after(h.dispose)
   const { res, probes } = await h.escrowThenDie('/api/users', rotated)
-  assert.deepEqual(probes.map(w => w.token), [admin, rotated])
+  assert.deepEqual(
+    probes.map(w => w.token),
+    [admin, rotated],
+  )
   assert.equal(res.status, 200, 'the request retried on the adopted rotation')
   assert.equal(h.kinds().filter(k => k === ADOPTED).length, 1)
   assert.equal(p.secret, rotated)
@@ -208,7 +222,10 @@ test('opaque live credential: nothing is escrowed and recovery degrades instead 
   t.after(h.dispose)
   const { res, probes } = await h.escrowThenDie('/api/account/regenerate', issued)
   assert.equal(res.status, 401)
-  assert.deepEqual(probes.map(w => w.token), [opaque])
+  assert.deepEqual(
+    probes.map(w => w.token),
+    [opaque],
+  )
   assert.ok(!h.kinds().includes(ADOPTED))
   assert.ok(h.kinds().includes(DEGRADED))
   assert.equal(p.secret, opaque)

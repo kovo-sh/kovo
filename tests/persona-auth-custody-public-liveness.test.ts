@@ -74,7 +74,8 @@ function harness() {
       const token = /^Bearer (\S+)$/.exec(options?.headers?.Authorization ?? '')?.[1] ?? ''
       const path = url.pathname
       wire.push({ path, as: token ? 'persona' : 'anon', token })
-      if (!token && anonFails.has(path)) throw Object.assign(new Error('reset'), { code: 'ECONNRESET' })
+      if (!token && anonFails.has(path))
+        throw Object.assign(new Error('reset'), { code: 'ECONNRESET' })
       if (PUBLIC_ROUTES.has(path)) return { status: 200, headers: json, body: '{"ok":true}' }
       if (path === '/api/feed' || !live.has(token))
         return { status: 401, headers: json, body: '{"error":"unauthenticated"}' }
@@ -145,7 +146,11 @@ test('a public-only persona has no liveness witness until an auth-gated GET appe
   await h.observeAll(['/', '/api/status'])
   let mark = h.wire.length
   assert.equal((await h.get('/api/feed')).status, 401)
-  assert.deepEqual(h.since(mark, '/api/feed').probed, [], 'a public 200 never answers alive for a dead session')
+  assert.deepEqual(
+    h.since(mark, '/api/feed').probed,
+    [],
+    'a public 200 never answers alive for a dead session',
+  )
   assert.equal(h.find('broker.persona_dead'), undefined)
   // A later public GET never re-becomes the liveness template; the first gated GET does.
   await h.observeAll(['/', '/api/me'])
@@ -164,12 +169,18 @@ test('session concurrency is never classified on a public route; /api/me detects
   let mark = pub.wire.length
   assert.equal((await pub.get('/api/me', 'r1:7')).status, 200, 'the isolated sibling session works')
   assert.deepEqual(
-    pub.wire.slice(mark).filter(w => w.token === SHARED_TOKEN).map(w => w.path),
+    pub.wire
+      .slice(mark)
+      .filter(w => w.token === SHARED_TOKEN)
+      .map(w => w.path),
     [],
     'GET / answering 200 never classifies the app as concurrent',
   )
   assert.deepEqual(
-    pub.wire.slice(mark).filter(w => w.as === 'anon').map(w => w.path),
+    pub.wire
+      .slice(mark)
+      .filter(w => w.as === 'anon')
+      .map(w => w.path),
     ['/', '/api/status'],
     'both public witnesses fail their anonymous control',
   )
@@ -183,7 +194,10 @@ test('session concurrency is never classified on a public route; /api/me detects
   mark = gated.wire.length
   assert.equal((await gated.get('/api/me', 'r1:7')).status, 200)
   assert.deepEqual(
-    gated.wire.slice(mark).filter(w => w.token === SHARED_TOKEN).map(w => w.path),
+    gated.wire
+      .slice(mark)
+      .filter(w => w.token === SHARED_TOKEN)
+      .map(w => w.path),
     ['/api/me'],
   )
   const classified = gated.find('broker.persona_session_concurrency_classified')
@@ -201,7 +215,10 @@ test('a failed anonymous control proves nothing: the witness stays untrusted and
   assert.equal((await h.get('/api/feed')).status, 401)
   const first = h.since(mark, '/api/feed')
   assert.deepEqual(first.probed, [], 'an unproven witness is never trusted')
-  assert.ok(h.find('broker.persona_liveness_anonymous_probe_failed'), 'the failed control is reported')
+  assert.ok(
+    h.find('broker.persona_liveness_anonymous_probe_failed'),
+    'the failed control is reported',
+  )
   assert.equal(h.find('broker.persona_dead'), undefined)
   h.anonFails.delete('/api/me')
   mark = h.wire.length

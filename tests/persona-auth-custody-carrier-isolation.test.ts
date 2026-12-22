@@ -13,7 +13,10 @@ import { PersonaSessionPool } from '../src/server/boundary/auth/persona-auth-poo
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant, PublicAddress } from '../src/server/boundary/transport/broker.ts'
-import { BrokerDenied, type BrokerHttpRequest } from '../src/server/boundary/transport/broker-types.ts'
+import {
+  BrokerDenied,
+  type BrokerHttpRequest,
+} from '../src/server/boundary/transport/broker-types.ts'
 import type { SecondOrderStore } from '../src/server/boundary/transport/canary-broker.ts'
 import type { PersonaReauth } from '../src/server/boundary/transport/persona-auth-custody.ts'
 
@@ -111,7 +114,14 @@ function harness(opts: { remint: boolean }) {
   ) =>
     broker.executeHttp(
       {
-        ...{ hopCustody: 'host_choreography', origin: ORIGIN, persona, runId, method, pathAndQuery },
+        ...{
+          hopCustody: 'host_choreography',
+          origin: ORIGIN,
+          persona,
+          runId,
+          method,
+          pathAndQuery,
+        },
         ...(method === 'POST' ? { body: '{"name":"item"}' } : {}),
         ...(headers || method === 'POST' ? { headers: { ...json, ...headers } } : {}),
       },
@@ -119,7 +129,16 @@ function harness(opts: { remint: boolean }) {
       AbortSignal.timeout(4_000),
     )
   const kinds = () => events.map(e => e.kind)
-  return { alice, valid, counts, wire, events, kinds, send, dispose: () => (unbind(), broker.disposeRun(runId)) }
+  return {
+    alice,
+    valid,
+    counts,
+    wire,
+    events,
+    kinds,
+    send,
+    dispose: () => (unbind(), broker.disposeRun(runId)),
+  }
 }
 
 test('a script-set X-API-Key 401 never kills the cookie session or quarantines another persona POST', async t => {
@@ -127,7 +146,10 @@ test('a script-set X-API-Key 401 never kills the cookie session or quarantines a
   t.after(h.dispose)
   // Alice's vault cookie authenticates `/api/me`; the script's key authenticates `/api/v1/media` once.
   assert.equal((await h.send('alice', 'GET', '/api/me')).status, 200)
-  assert.equal((await h.send('alice', 'GET', '/api/v1/media', { 'X-API-Key': GOOD_KEY })).status, 200)
+  assert.equal(
+    (await h.send('alice', 'GET', '/api/v1/media', { 'X-API-Key': GOOD_KEY })).status,
+    200,
+  )
   await tick()
   assert.equal((await h.send('bob', 'POST', '/api/items')).status, 201)
   await tick()
@@ -159,12 +181,18 @@ test('a caller-override 2xx never becomes the persona liveness template', async 
   const h = harness({ remint: false })
   t.after(h.dispose)
   // The override GET is Alice's FIRST 2xx GET: pre-fix it became the liveness template the vault cookie cannot pass.
-  assert.equal((await h.send('alice', 'GET', '/api/v1/media', { 'X-API-Key': GOOD_KEY })).status, 200)
+  assert.equal(
+    (await h.send('alice', 'GET', '/api/v1/media', { 'X-API-Key': GOOD_KEY })).status,
+    200,
+  )
   assert.equal((await h.send('alice', 'GET', '/api/me')).status, 200)
   const mark = h.wire.length
   assert.equal((await h.send('alice', 'GET', '/api/feed')).status, 401)
   assert.deepEqual(
-    h.wire.slice(mark).filter(w => w.cookie !== '' && w.path !== '/api/feed').map(w => w.path),
+    h.wire
+      .slice(mark)
+      .filter(w => w.cookie !== '' && w.path !== '/api/feed')
+      .map(w => w.path),
     ['/api/me'],
     'only the vault-proven route is the liveness template',
   )
@@ -183,7 +211,11 @@ test('a real 401 on the unmodified vault session still confirms death, blames th
   h.valid.delete('sessionid=alice-s1')
   const res = await h.send('alice', 'GET', '/api/me')
 
-  assert.equal(res.status, 200, 'the re-minted cookie session rebuilds the persona headers and retries')
+  assert.equal(
+    res.status,
+    200,
+    'the re-minted cookie session rebuilds the persona headers and retries',
+  )
   assert.equal(h.alice.secret, 'sessionid=alice-s2')
   assert.equal(h.wire.at(-1)?.cookie, 'sessionid=alice-s2', 'the retry rode the re-minted cookie')
   assert.equal(h.counts.mints, 1)
