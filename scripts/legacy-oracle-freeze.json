@@ -90,6 +90,30 @@
       "maxLines": 757,
       "replacement": "object-binding graph (src/server/kernel/support/tenancy-graph-binding.ts) via ob-non-prg-html-and-echoed-create-cutover",
       "sunsetTicket": "ob-non-prg-html-and-echoed-create-cutover"
+    },
+    {
+      "file": "src/server/kernel/oracles/file-boundary.ts",
+      "maxLines": 1109,
+      "replacement": "causal file-boundary effects (evaluateCausalProof via src/server/kernel/causal/); Batch 2D Z0 freeze while the legacy oracle remains held",
+      "sunsetTicket": "P2-BATCH-2D"
+    },
+    {
+      "file": "src/server/kernel/oracles/file-boundary-async.ts",
+      "maxLines": 266,
+      "replacement": "causal file-boundary effects (evaluateCausalProof via src/server/kernel/causal/); Batch 2D Z0 freeze while the legacy oracle remains held",
+      "sunsetTicket": "P2-BATCH-2D"
+    },
+    {
+      "file": "src/server/kernel/oracles/missing-authentication-unauth-read.ts",
+      "maxLines": 489,
+      "replacement": "causal anon-private-read effect (evaluateCausalProof via src/server/kernel/causal/); Batch 2D Z0 freeze while the legacy oracle remains held",
+      "sunsetTicket": "P2-BATCH-2D"
+    },
+    {
+      "file": "src/server/kernel/oracles/missing-authentication-unauth-tokens.ts",
+      "maxLines": 351,
+      "replacement": "causal anon-private-read effect (evaluateCausalProof via src/server/kernel/causal/); Batch 2D Z0 freeze while the legacy oracle remains held",
+      "sunsetTicket": "P2-BATCH-2D"
     }
   ]
 }
