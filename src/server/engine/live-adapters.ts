@@ -322,7 +322,14 @@ export function buildV9LiveSeam(
   const v9AdjudicatorTransportOf = (deadline: RunDeadline) =>
     createV9BrokerTransport({
       ...egress,
-      metrics: { probesSent: 0, costUsd: 0, tokens: 0, confirmedPersisted: 0, startedAt: Date.now(), terminationReason: 'completed' },
+      metrics: {
+        probesSent: 0,
+        costUsd: 0,
+        tokens: 0,
+        confirmedPersisted: 0,
+        startedAt: Date.now(),
+        terminationReason: 'completed',
+      },
       deadlineMs: deadline,
     })
   const v9WebSocketTransport = createV9BrokerWebSocketTransport(egress)
