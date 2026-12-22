@@ -549,11 +549,14 @@ export interface SealedWireDominance {
   readonly writes: readonly string[]
 }
 
-/** `operation` (`[METHOD, address]` JSON) with the method dropped (`null`: an unexpected shape, fail closed). */
-function methodFreeAddress(operation: string): string | null {
-  const v: unknown = JSON.parse(operation)
-  return Array.isArray(v) && v.length === 2 && typeof v[0] === 'string'
-    ? JSON.stringify(v[1])
+/**
+ * `operation` (the `[METHOD, address]` JSON key `request-subject-ids.ts` serializes) with the arm's own method prefix
+ * dropped, by exact text (never re-decoded): `null` when the key does not open with that method (fail closed).
+ */
+function methodFreeAddress(operation: string, method: string): string | null {
+  const head = `${JSON.stringify([method.toUpperCase()]).slice(0, -1)},`
+  return operation.startsWith(head) && operation.endsWith(']')
+    ? operation.slice(head.length, -1)
     : null
 }
 
@@ -576,14 +579,16 @@ export function sealWireDominanceTranscript(
     const superiorServed = armsOf(t, superior).filter(port.served)
     if (capabilityDominance(t, t.actor, superior, superiorServed, () => true) !== null) return false
     const exact = (s: CustodyArm, d: CustodyArm) => s === sup && d === den
-    return capabilityDominance(t, superior, t.actor, [t.probe], exact) === 'global_capability_dominance'
+    return (
+      capabilityDominance(t, superior, t.actor, [t.probe], exact) === 'global_capability_dominance'
+    )
   }
   const object = (id: string): WireDominanceObject => {
     const a = arm(id)
     const s = a === null ? null : port.objectId(a)
     if (a === null || s === null || s.kind !== 'bound') return { kind: 'unbound' }
     const op = port.operation(a)
-    const address = op.kind === 'key' ? methodFreeAddress(op.key) : null
+    const address = op.kind === 'key' ? methodFreeAddress(op.key, a.fact.method) : null
     if (address === null) return { kind: 'unbound' }
     const mint = s.minter.fact.exchangeId
     return { kind: 'bound', id: s.id, mint, minter: personaOf(s.minter.fact), address }

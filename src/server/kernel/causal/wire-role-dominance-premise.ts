@@ -33,7 +33,10 @@ import type { DynamicPremiseContext } from '../support/rbac-wire-principal.ts'
 import { getTx, indexTx, sameCred, type TxEntry } from '../support/rbac-wire-read-premise.ts'
 import { requestTokens } from '../support/rbac-wire-readback.ts'
 import { normStr } from '../support/tenant-identity.ts'
-import { sealWireDominanceTranscript, type SealedWireDominance } from './adapters/rbac-role-order-sealer.ts'
+import {
+  sealWireDominanceTranscript,
+  type SealedWireDominance,
+} from './adapters/rbac-role-order-sealer.ts'
 
 /** The resource the separating pair binds: one wire-minted object, or the probe's exact singleton target. */
 export type WireRoleDominanceScope =
@@ -132,7 +135,10 @@ function personasHold(a: Arms, ctx: WireRoleDominanceContext): boolean {
   if (actor === null || superior === null || actor === superior) return false
   if (!ctx.atLeast(a.domServed.fact.role)) return false
   const of = (e: TxEntry) => (e.fact.isAnonymous ? null : e.fact.canonicalActor)
-  const facts = [pf, ...[a.domServed, a.domDenied, a.sepServed, a.sepDenied, a.alive].map(e => e.fact)]
+  const facts = [
+    pf,
+    ...[a.domServed, a.domDenied, a.sepServed, a.sepDenied, a.alive].map(e => e.fact),
+  ]
   return (
     of(a.sepServed) === superior &&
     [a.domDenied, a.sepDenied, a.alive].every(e => of(e) === actor) &&
@@ -141,15 +147,21 @@ function personasHold(a: Arms, ctx: WireRoleDominanceContext): boolean {
 }
 
 /** The separating pair, the alive read and the never-flipping actor denial (all on the probe's own credential). */
-function separatingPairHolds(a: Arms, ctx: WireRoleDominanceContext, s: SealedWireDominance): boolean {
+function separatingPairHolds(
+  a: Arms,
+  ctx: WireRoleDominanceContext,
+  s: SealedWireDominance,
+): boolean {
   const [served, denied, alive] = [a.sepServed.fact, a.sepDenied.fact, a.alive.fact]
   const key = s.requestBytes(denied.exchangeId)
   if (!s.served(served.exchangeId) || !s.forbidden(denied.exchangeId)) return false
   if (key === null || s.requestBytes(served.exchangeId) !== key) return false
-  if (!sameCred(a.sepDenied, ctx.probe, ctx.pf) || !sameCred(a.alive, ctx.probe, ctx.pf)) return false
+  if (!sameCred(a.sepDenied, ctx.probe, ctx.pf) || !sameCred(a.alive, ctx.probe, ctx.pf))
+    return false
   if (effectCeiling(alive) !== 0 || !s.served(alive.exchangeId)) return false
   const pid = ctx.pf.exchangeId
-  if (!s.before(served.exchangeId, pid) || !s.before(denied.exchangeId, alive.exchangeId)) return false
+  if (!s.before(served.exchangeId, pid) || !s.before(denied.exchangeId, alive.exchangeId))
+    return false
   if (!s.before(alive.exchangeId, pid)) return false
   // No actor arm repeating the separating request (an unreadable one counts) ever stands not forbidden.
   return ctx.graph.exchanges.every(f => {
@@ -197,10 +209,16 @@ function scopeHolds(
     }
     case 'same_singleton_write':
       if (effectFloor(pf) === 0 || effectCeiling(sep) !== 0)
-        return miss('wire_dominance_non_monotonic_effect', 'singleton needs a read gate and a write probe')
+        return miss(
+          'wire_dominance_non_monotonic_effect',
+          'singleton needs a read gate and a write probe',
+        )
       return sep.origin === pf.origin && sep.pathAndQuery === pf.pathAndQuery
         ? { ok: true, mint: null }
-        : miss('wire_dominance_object_mismatch', 'singleton separating read not on the probe target')
+        : miss(
+            'wire_dominance_object_mismatch',
+            'singleton separating read not on the probe target',
+          )
     default:
       return assertNeverScope(scope)
   }
@@ -251,10 +269,16 @@ export function evaluateWireRoleDominancePremise(
   const a = resolveArms(p, ctx)
   if (a === null) return no('wire_dominance_arm_unresolved', 'premise arm not in host custody')
   if (!personasHold(a, ctx))
-    return no('wire_dominance_personas_invalid', 'superior / actor personas not attested and distinct')
+    return no(
+      'wire_dominance_personas_invalid',
+      'superior / actor personas not attested and distinct',
+    )
   const s = sealWireDominanceTranscript(ctx.graph.exchanges, ctx.pf)
   if (s === null || !s.globalDominance(a.domServed.fact.exchangeId, a.domDenied.fact.exchangeId))
-    return no('wire_dominance_role_order_unproven', 'no global wire dominance of superior over actor')
+    return no(
+      'wire_dominance_role_order_unproven',
+      'no global wire dominance of superior over actor',
+    )
   if (!separatingPairHolds(a, ctx, s))
     return no('wire_dominance_separating_pair_unproven', 'separating pair / alive read unproven')
   const scope = scopeHolds(p, a, ctx, s)

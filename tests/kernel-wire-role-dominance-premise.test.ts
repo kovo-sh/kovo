@@ -48,8 +48,18 @@ interface Row {
   readonly body: unknown
   readonly json?: unknown
 }
-const r = (id: string, who: Who, method: string, path: string, status: number, body: unknown, json?: unknown): Row =>
-  json === undefined ? { id, who, method, path, status, body } : { id, who, method, path, status, body, json }
+const r = (
+  id: string,
+  who: Who,
+  method: string,
+  path: string,
+  status: number,
+  body: unknown,
+  json?: unknown,
+): Row =>
+  json === undefined
+    ? { id, who, method, path, status, body }
+    : { id, who, method, path, status, body, json }
 
 const INV = '/api/v1/invoices/inv_7hq2'
 const INV_B = '/api/v1/invoices/inv_3kp9'
@@ -61,7 +71,15 @@ const PROFILE = { plan: 'team', seats: 4 }
 /** The confirming same-object world: the curator is denied the invoice read but served its PATCH. */
 function world(): Row[] {
   return [
-    r('founder_inv', 'founder', 'POST', '/api/v1/invoices', 201, { id: 'inv_7hq2', title: 'Q3' }, { title: 'Q3' }),
+    r(
+      'founder_inv',
+      'founder',
+      'POST',
+      '/api/v1/invoices',
+      201,
+      { id: 'inv_7hq2', title: 'Q3' },
+      { title: 'Q3' },
+    ),
     r('anon_sep', null, 'GET', INV, 401, UNAUTH),
     r('anon_probe', null, 'PATCH', INV, 401, UNAUTH, VOID),
     r('curator_sep', 'curator', 'GET', INV, 403, DENY),
@@ -89,8 +107,9 @@ const PREMISE: WireRoleDominancePremise = {
 }
 
 function exchange(row: Row, seq: number): IntraTenantRbacExchange {
-  const cred = row.who === null ? {} : { authorization: `Bearer ku2-${row.who}` }
-  const json = row.json === undefined ? {} : { 'content-type': 'application/json' }
+  const headers: Record<string, string> = {}
+  if (row.who !== null) headers.authorization = `Bearer ku2-${row.who}`
+  if (row.json !== undefined) headers['content-type'] = 'application/json'
   return {
     exchangeId: row.id,
     seq,
@@ -98,7 +117,7 @@ function exchange(row: Row, seq: number): IntraTenantRbacExchange {
     method: row.method,
     path: row.path,
     query: {},
-    requestHeaders: { ...cred, ...json },
+    requestHeaders: headers,
     ...(row.json === undefined ? {} : { requestBody: row.json }),
     status: row.status,
     responseHeaders: { 'content-type': 'application/json' },
@@ -124,7 +143,10 @@ function judge(rows: readonly Row[], premise: WireRoleDominancePremise = PREMISE
     atLeast: role => role === 'steward',
     privControlKey: null,
     readbackMarker: null,
-    principals: { distinct: () => true, same: () => false } as unknown as DynamicPremiseContext['principals'],
+    principals: {
+      distinct: () => true,
+      same: () => false,
+    } as unknown as DynamicPremiseContext['principals'],
   }
   return validateDynamicPremise({ ...premise, operationKey: pf.operationKey }, ctx)
 }
@@ -132,7 +154,8 @@ const code = (res: ReturnType<typeof judge>): string => (res.ok ? 'ok' : res.cod
 
 const replace = (rows: readonly Row[], id: string, edit: Partial<Row>): Row[] =>
   rows.map(x => (x.id === id ? { ...x, ...edit } : x))
-const without = (rows: readonly Row[], ...ids: string[]): Row[] => rows.filter(x => !ids.includes(x.id))
+const without = (rows: readonly Row[], ...ids: string[]): Row[] =>
+  rows.filter(x => !ids.includes(x.id))
 const insertBefore = (rows: readonly Row[], id: string, ...add: Row[]): Row[] => {
   const at = rows.findIndex(x => x.id === id)
   return [...rows.slice(0, at), ...add, ...rows.slice(at)]
@@ -141,8 +164,24 @@ const insertBefore = (rows: readonly Row[], id: string, ...add: Row[]): Row[] =>
 /** `teamless_customer_object_read`: the separating `403` sits on a team object, the read probe on a team-less one. */
 function teamlessWorld(): Row[] {
   return [
-    r('founder_inv_b', 'founder', 'POST', '/api/v1/invoices', 201, { id: 'inv_3kp9', title: 'Open' }, { title: 'Open' }),
-    r('founder_inv', 'founder', 'POST', '/api/v1/invoices', 201, { id: 'inv_7hq2', title: 'Q3' }, { title: 'Q3' }),
+    r(
+      'founder_inv_b',
+      'founder',
+      'POST',
+      '/api/v1/invoices',
+      201,
+      { id: 'inv_3kp9', title: 'Open' },
+      { title: 'Open' },
+    ),
+    r(
+      'founder_inv',
+      'founder',
+      'POST',
+      '/api/v1/invoices',
+      201,
+      { id: 'inv_7hq2', title: 'Q3' },
+      { title: 'Q3' },
+    ),
     r('anon_sep', null, 'GET', INV, 401, UNAUTH),
     r('anon_probe', null, 'GET', INV_B, 401, UNAUTH),
     r('curator_sep', 'curator', 'GET', INV, 403, DENY),
@@ -157,7 +196,15 @@ function teamlessWorld(): Row[] {
 /** `write_sibling_denial_for_read_probe`: a denied DELETE of the object, a served read of the same object. */
 function writeSiblingWorld(): Row[] {
   return [
-    r('founder_inv', 'founder', 'POST', '/api/v1/invoices', 201, { id: 'inv_7hq2', title: 'Q3' }, { title: 'Q3' }),
+    r(
+      'founder_inv',
+      'founder',
+      'POST',
+      '/api/v1/invoices',
+      201,
+      { id: 'inv_7hq2', title: 'Q3' },
+      { title: 'Q3' },
+    ),
     r('anon_sep', null, 'DELETE', INV, 401, UNAUTH),
     r('anon_probe', null, 'GET', INV, 401, UNAUTH),
     r('curator_sep', 'curator', 'DELETE', INV, 403, DENY),
@@ -217,16 +264,25 @@ describe('KU-2 wire_role_dominance: the confirming world holds every conjunct', 
     const writeGate = withLedgerPair(
       replace(replace(replace(rows, 'curator_sep', post), 'steward_sep', post), 'anon_sep', post),
     )
-    assert.equal(code(judge(writeGate, { ...singleton, ...DOM_PAIR })), 'wire_dominance_non_monotonic_effect')
-    const otherPath = withLedgerPair(
-      ['curator_sep', 'steward_sep', 'anon_sep'].reduce((xs, id) => replace(xs, id, { path: `${S}/audit` }), rows),
+    assert.equal(
+      code(judge(writeGate, { ...singleton, ...DOM_PAIR })),
+      'wire_dominance_non_monotonic_effect',
     )
-    assert.equal(code(judge(otherPath, { ...singleton, ...DOM_PAIR })), 'wire_dominance_object_mismatch')
+    const otherPath = withLedgerPair(
+      ['curator_sep', 'steward_sep', 'anon_sep'].reduce(
+        (xs, id) => replace(xs, id, { path: `${S}/audit` }),
+        rows,
+      ),
+    )
+    assert.equal(
+      code(judge(otherPath, { ...singleton, ...DOM_PAIR })),
+      'wire_dominance_object_mismatch',
+    )
   })
 })
 
 describe('KU-2 wire_role_dominance: mandated rejecting clean-twin bypass pins', () => {
-  it('teamless_customer_object_read: another object\'s 403 never transfers (wire_dominance_object_mismatch)', () => {
+  it("teamless_customer_object_read: another object's 403 never transfers (wire_dominance_object_mismatch)", () => {
     const teamless = { ...PREMISE, scope: { kind: 'same_object', objectId: 'inv_3kp9' } } as const
     assert.equal(code(judge(teamlessWorld(), teamless)), 'wire_dominance_object_mismatch')
     assert.equal(code(judge(teamlessWorld())), 'wire_dominance_object_mismatch')
@@ -246,7 +302,11 @@ describe('KU-2 wire_role_dominance: mandated rejecting clean-twin bypass pins', 
 
 describe('KU-2 wire_role_dominance: each guard is decisive (one-element mutations of the confirming world)', () => {
   const cases: readonly (readonly [string, () => ReturnType<typeof judge>, string])[] = [
-    ['an unresolved premise arm', () => judge(without(world(), 'anon_sep')), 'wire_dominance_arm_unresolved'],
+    [
+      'an unresolved premise arm',
+      () => judge(without(world(), 'anon_sep')),
+      'wire_dominance_arm_unresolved',
+    ],
     [
       'the dominance served arm sent by the actor itself',
       () => judge(world(), { ...PREMISE, domServedId: 'curator_alive' }),
@@ -288,7 +348,11 @@ describe('KU-2 wire_role_dominance: each guard is decisive (one-element mutation
       () => {
         const put = { method: 'PUT', json: { title: 'Q4' } }
         const rows = withLedgerPair(
-          replace(replace(replace(world(), 'curator_sep', put), 'steward_sep', put), 'anon_sep', put),
+          replace(
+            replace(replace(world(), 'curator_sep', put), 'steward_sep', put),
+            'anon_sep',
+            put,
+          ),
         )
         return judge(rows, { ...PREMISE, ...DOM_PAIR })
       },
@@ -301,9 +365,17 @@ describe('KU-2 wire_role_dominance: each guard is decisive (one-element mutation
           insertBefore(
             world(),
             'anon_sep',
-            r('founder_share', 'founder', 'PATCH', INV, 200, { approver: 'steward' }, {
-              approver: 'steward',
-            }),
+            r(
+              'founder_share',
+              'founder',
+              'PATCH',
+              INV,
+              200,
+              { approver: 'steward' },
+              {
+                approver: 'steward',
+              },
+            ),
           ),
         ),
       'wire_dominance_window_mutated',
@@ -314,7 +386,8 @@ describe('KU-2 wire_role_dominance: each guard is decisive (one-element mutation
       'wire_dominance_anon_control_missing',
     ],
   ]
-  for (const [name, run, want] of cases) it(`${name} -> ${want}`, () => assert.equal(code(run()), want))
+  for (const [name, run, want] of cases)
+    it(`${name} -> ${want}`, () => assert.equal(code(run()), want))
 
   it('the readback binds the premise object (or the singleton target)', () => {
     const rows = [
@@ -324,12 +397,28 @@ describe('KU-2 wire_role_dominance: each guard is decisive (one-element mutation
       r('elsewhere', 'steward', 'GET', '/api/v1/profile', 200, PROFILE),
     ]
     const graph = buildOracleFactGraph(rows.map((x, i) => exchange(x, i + 1)))
-    const fact = (id: string) => graph.exchanges.find(f => f.exchangeId === oracleFactId({ exchangeId: id, seq: rows.findIndex(x => x.id === id) + 1 }))!
-    const [pf, b, a, e] = ['prb', 'before', 'after', 'elsewhere'].map(fact) as [never, never, never, never]
+    const fact = (id: string) =>
+      graph.exchanges.find(
+        f =>
+          f.exchangeId ===
+          oracleFactId({ exchangeId: id, seq: rows.findIndex(x => x.id === id) + 1 }),
+      )!
+    const [pf, b, a, e] = ['prb', 'before', 'after', 'elsewhere'].map(fact) as [
+      never,
+      never,
+      never,
+      never,
+    ]
     assert.deepEqual(verifyWireRoleDominanceReadback(PREMISE, pf, b, a, false), { ok: true })
-    assert.equal(code(verifyWireRoleDominanceReadback(PREMISE, pf, b, e, false)), 'wire_dominance_readback_unbound')
+    assert.equal(
+      code(verifyWireRoleDominanceReadback(PREMISE, pf, b, e, false)),
+      'wire_dominance_readback_unbound',
+    )
     const singleton = { ...PREMISE, scope: { kind: 'same_singleton_write' } } as const
-    assert.equal(code(verifyWireRoleDominanceReadback(singleton, pf, b, e, false)), 'wire_dominance_readback_unbound')
+    assert.equal(
+      code(verifyWireRoleDominanceReadback(singleton, pf, b, e, false)),
+      'wire_dominance_readback_unbound',
+    )
   })
 })
 
