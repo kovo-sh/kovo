@@ -3,12 +3,16 @@
  * the untouched `assessMissingAuthenticationDifferential` kernel evaluator. The control arm is the round's
  * role:'control' exchange (else the first authenticated 2xx), the probe its role:'probe' exchange (else the first
  * anonymous one); both are rebuilt solely from the host fact log. The round's host canary ledger (`state.canaries`
- * plaintexts, including `slug` / `uuid` formatted mints) is the kernel's `hostMints` attestation. Never decides a
- * verdict itself.
+ * plaintexts, including `slug` / `uuid` formatted mints) is the kernel's `hostMints` attestation. KU-3: a rejected
+ * credential-free accepted write (an opaque upload carries no canary the wire could witness) is re-judged on the host's
+ * DB row-insert bracket (`prove-db-insert-bracket.ts`) when the lab DB is bound; an unarmed bracket keeps the
+ * differential's own rejection. Never decides a verdict itself.
  */
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { assessMissingAuthenticationDifferential } from '../../kernel/causal/anon-create-entitlement.ts'
+import { causalMissRejection } from './prove-causal-veto.ts'
+import { settleDbInsertBracket } from './prove-db-insert-bracket.ts'
 import type { ImpactStep } from '../../oracle-invariants.ts'
 import { assertNever } from '../../run-status.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
@@ -21,11 +25,11 @@ import {
 import { confirmedSettlement, machineCode, rejectedSettlement } from './prove-terminal-evidence.ts'
 
 /** `missing_authentication` (CWE-306) -> `assessMissingAuthenticationDifferential` over round fact-log entries. */
-export function settleMissingAuthentication(
+export async function settleMissingAuthentication(
   core: ProveHostCore,
   state: RoundState,
   input: ProofScriptInput,
-): RoundExecutionResult {
+): Promise<RoundExecutionResult> {
   const pathTemplate = inferPathTemplate(input, state.exchanges)
   switch (core.evidence.kind) {
     case 'recorded':
@@ -71,6 +75,22 @@ export function settleMissingAuthentication(
     hostMints: state.canaries.map(c => c.plaintext),
   })
   const resolvedPath = probe ? normalizePathTemplate(probe.path) : pathTemplate
+  if (!res.confirmed && probe !== undefined) {
+    const insert = await settleDbInsertBracket(core, state, probe)
+    if (insert.kind === 'unarmed')
+      core.onCounter?.(`coding_prove.db_row_insert.unarmed.${insert.reason}`)
+    if (insert.kind === 'settled') {
+      const v = insert.verdict
+      if (!v.ok) return causalMissRejection(resolvedPath, v)
+      return confirmedSettlement(v.verdict.confirmed, resolvedPath, v.verdict.reason, {
+        oracle: 'missing_authentication',
+        vulnClass: 'missing_authentication',
+        causalFamily: v.family,
+        plane: 'db_row_insert',
+        exchangeIds: insert.exchangeIds,
+      })
+    }
+  }
   if (!res.confirmed) {
     return rejectedSettlement(
       resolvedPath,

@@ -57,6 +57,7 @@ import {
   type SelectSpec,
   singlePkOf as singlePk,
   str,
+  tableScanSpec,
   walkClosures,
 } from './db-plant-reads.ts'
 import { raiseSequenceFloors, type SequenceFloorReport } from './db-plant-sequence-floor.ts'
@@ -253,6 +254,12 @@ export type DbRowSelectOutcome =
       readonly reason: Extract<DbPlantRefusal, 'table_unknown' | 'column_unknown'>
     }
 
+/** KU-3 whole-table scan: `columns` of EVERY row of `table` (`db-row-snapshot.ts` whole-scope reads). */
+export interface DbTableScan {
+  readonly table: string
+  readonly columns: readonly [string, ...string[]]
+}
+
 export type DbReadback =
   | { readonly kind: 'value'; readonly value: string | null }
   | { readonly kind: 'row_absent' }
@@ -276,6 +283,8 @@ export interface DbPlant {
   ): Promise<DbKeyLookupOutcome[]>
   /** Batched exact row selects (FK graph walks): one outcome per request, admitted requests in batched reads. */
   selectRows(reqs: readonly DbRowSelect[], signal: AbortSignal): Promise<DbRowSelectOutcome[]>
+  /** Batched whole-table scans: one outcome per request, every row of each table. */
+  scanRows(reqs: readonly DbTableScan[], signal: AbortSignal): Promise<DbRowSelectOutcome[]>
   /**
    * Raises every engine-allocated integer key counter upward to its high-entropy floor from `floorBase`
    * (`db-plant-sequence-floor.ts`): fresh app keys never repeat short warmup tokens; existing rows are never written.
@@ -677,6 +686,7 @@ export function createDbPlant(conn: DbConnection, executor: DbPlantExecutor): Db
   const selectRows = async (
     reqs: readonly DbRowSelect[],
     signal: AbortSignal,
+    scans: readonly DbTableScan[] = [],
   ): Promise<DbRowSelectOutcome[]> => {
     const graph = schema ?? (await introspect(signal))
     const staged = reqs.map((req): DbRowSelectOutcome | SelectSpec => {
@@ -687,6 +697,7 @@ export function createDbPlant(conn: DbConnection, executor: DbPlantExecutor): Db
       const { keyColumn, key, columns } = req
       return { table: req.table, keyColumns: [keyColumn], keys: [key], columns, match: 'exact' }
     })
+    staged.push(...scans.map(req => tableScanSpec(graph, req)))
     const specs = staged.filter((s): s is SelectSpec => !('kind' in s))
     const rows = await read(specs, signal)
     return staged.map(s => ('kind' in s ? s : { kind: 'rows', rows: rows[specs.indexOf(s)]! }))
@@ -709,7 +720,8 @@ export function createDbPlant(conn: DbConnection, executor: DbPlantExecutor): Db
     readback,
     lookupKeys: (reqs, signal) => keyLookups(reqs, 'exact', signal),
     lookupContainingKeys: (reqs, signal) => keyLookups(reqs, 'contains', signal),
-    selectRows,
+    selectRows: (reqs, signal) => selectRows(reqs, signal),
+    scanRows: (reqs, signal) => selectRows([], signal, reqs),
     raiseSequenceFloors: async (floorBase, signal) => {
       const graph = schema ?? (await introspect(signal))
       return raiseSequenceFloors({ engine: conn.engine, d, graph, query, write }, floorBase, signal)

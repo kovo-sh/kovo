@@ -27,7 +27,9 @@ export type CounterSink = (name: string, delta?: number) => void
  *   (the owner's bodiless `beforeRead` replayed after a write / delete probe) and `after_read_reread` (DJ-3: that
  *   owner readback replayed once more after it, the persistence witness `afterAgain` of a write);
  * - `db_read_probe_replay` (`prove-db-read-bracket.ts`, G5b): a `kovo.bind` read probe's byte-exact replay by its own
- *   actor at settlement, re-sent as the round's `probe` hop so the host's DB read bracket opens around it.
+ *   actor at settlement, re-sent as the round's `probe` hop so the host's DB read bracket opens around it;
+ * - `db_insert_bracket_arm` (`prove-db-insert-bracket.ts`, KU-3): a recorded round exchange's replay inside the host's
+ *   DB row-insert bracket (each bracket member its own `demandKey`).
  */
 export type ArmDemandCode =
   | 'delete_anon_control'
@@ -45,6 +47,7 @@ export type ArmDemandCode =
   | 'after_read_replay'
   | 'after_read_reread'
   | 'db_read_probe_replay'
+  | 'db_insert_bracket_arm'
 
 /** Where an arm sits relative to the probe on the host order. */
 export type ArmPlacement = 'pre_probe' | 'post_probe' | 'sandwich_replay'

@@ -365,6 +365,7 @@ async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
       return read
     },
     locate: (canaries, ownership, signal) => lab.locate(canaries, ownership, signal),
+    captureScope: signal => lab.captureScope(signal),
   }
   const seedRows: Record<PersonaId, readonly PersonaPlantedRow[]> = {
     principal_a: [plantedRow('principal_a', 'notes', '5', M.alice)],

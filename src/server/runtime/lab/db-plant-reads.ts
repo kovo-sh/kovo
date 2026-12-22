@@ -12,7 +12,14 @@ import {
   DB_PLANT_READ_SQL_MAX_BYTES,
 } from '../../core/budgets/run-safety-budgets-lab.ts'
 import type { dialectOf } from './db-plant-dialects.ts'
-import type { DbPlantRefusal, DbPlantScope, DbRowRef, DbSchemaGraph } from './db-plant.ts'
+import type {
+  DbPlantRefusal,
+  DbPlantScope,
+  DbRowRef,
+  DbRowSelectOutcome,
+  DbSchemaGraph,
+  DbTableScan,
+} from './db-plant.ts'
 
 type Dialect = ReturnType<typeof dialectOf>
 
@@ -60,14 +67,14 @@ export function num(row: JsonRow, key: string, what: string): number {
 
 /**
  * Text values of `columns` on every row of `table` where any of `keyColumns` matches any of `keys` (`exact`: binary
- * equality; `contains`: binary containment of a key in the cell's text form). Several keys ride ONE branch (one table scan), so a many-value probe of a table costs one compound term.
+ * equality; `contains`: binary containment of a key in the cell's text form; `all`: every row, the keys unread). Several keys ride ONE branch (one table scan), so a many-value probe of a table costs one compound term.
  */
 export interface SelectSpec {
   readonly table: string
   readonly keyColumns: readonly [string, ...string[]]
   readonly keys: readonly [string, ...string[]]
   readonly columns: readonly string[]
-  readonly match: 'exact' | 'contains'
+  readonly match: 'exact' | 'contains' | 'all'
 }
 
 export type SelectedRows = (string | null)[][]
@@ -160,11 +167,26 @@ function matcherOf(
       return d.equals
     case 'contains':
       return d.contains
+    case 'all':
+      return () => '1 = 1'
     default:
       throw new DbPlantProtocolError(
         `unhandled select match ${JSON.stringify(match satisfies never)}`,
       )
   }
+}
+
+/** KU-3: one whole-table scan as a keyless `all` select (`DbPlant.scanRows`), or the catalog's refusal. */
+export function tableScanSpec(
+  graph: DbSchemaGraph,
+  req: DbTableScan,
+): Extract<DbRowSelectOutcome, { readonly kind: 'refused' }> | SelectSpec {
+  const table = graph.tables.get(req.table)
+  if (!table) return { kind: 'refused', reason: 'table_unknown' }
+  if (!req.columns.every(c => table.columns.has(c)))
+    return { kind: 'refused', reason: 'column_unknown' }
+  const { columns } = req
+  return { table: req.table, keyColumns: [columns[0]], keys: [''], columns, match: 'all' }
 }
 
 /** Each selected row cut back to its own spec's columns (the batch pads every branch to the widest spec). */

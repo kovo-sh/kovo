@@ -297,6 +297,7 @@ describe('W2-3 (c): canary locate gating', () => {
     const port: DbSnapshotPort = {
       kind: 'bound',
       capture: () => Promise.reject(new Error('unused')),
+      captureScope: () => Promise.reject(new Error('unused')),
       locate: async canaries => {
         located.push(canaries.map(c => c.plaintext))
         return canaries.map((c): CanaryLocation => {
