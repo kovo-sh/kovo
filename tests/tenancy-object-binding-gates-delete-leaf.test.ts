@@ -99,6 +99,7 @@ function deleteRound(o: {
       ownerPersona: OWNER.persona,
       ownerTenant: OWNER.tenant,
       purpose: 'victim_seed',
+      draw: null,
     },
     anchor: one('anchor'),
     probe: one('probe'),

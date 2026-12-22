@@ -15,6 +15,8 @@
  * Veto polarity throughout: spelling is case-folded and percent-decoded, and an unread or undecodable plane may spell it.
  * A `write` never reaches these gates: its object custody is the effect's structural co-location (`createdObject`).
  * P-2b-4 `delete` binds through `tenancyDeleteBinding` (its live anchor is a read, so it mints no id to bind to).
+ * P-2b-5: a `read` live anchor binds the ids its own request names (`liveAnchorIds`; its probe mirrors it, so a seed
+ * node may nest below the id's node); a planted anchor also mints its canonical `Location` id (`locationIds`).
  */
 import { isReplaySafeReadMethod } from '../../../core/http/method-semantics.ts'
 import type { FactExchange } from '../../fact-graph/types.ts'
@@ -24,7 +26,7 @@ import { normStr } from '../../support/tenant-identity.ts'
 import type { CustodyArm, FactEvidenceProjection } from '../../support/typed-outcome.ts'
 import { decodeComponentOrNull } from '../../wire-leaves.ts'
 import { documentOf, isAnonymous, served, wireDenied } from '../effects/read-disclosure-effect.ts'
-import { anchorSent } from './tenancy-visibility-gates.ts'
+import { anchorSent, liveAnchorIds, locationIds } from './tenancy-visibility-gates.ts'
 
 export type TenancyObjectBindingReject =
   | 'probe_target_object_mismatch'
@@ -176,15 +178,18 @@ function queryValues(pathAndQuery: string): string[] | null {
  * related record) that its request never sent and that carry no seed.
  */
 function mintedIds(p: FactEvidenceProjection, r: TenancyObjectBindingRound): string[] {
+  if (r.anchor.fact.isReadOperation) return liveAnchorIds(p, r.anchor, r.seed)
+  const located = locationIds(p, r.anchor).filter(id => !id.includes(r.seed))
   const doc = documentOf(p, r.anchor)
-  if (doc.kind !== 'json' || typeof doc.root !== 'object' || doc.root === null) return []
-  if (Array.isArray(doc.root)) return []
+  if (doc.kind !== 'json' || typeof doc.root !== 'object' || doc.root === null) return located
+  if (Array.isArray(doc.root)) return located
   const scalars = Object.values(doc.root as JsonNode).flatMap(v =>
     typeof v === 'string' ? [v] : typeof v === 'number' && Number.isSafeInteger(v) ? [`${v}`] : [],
   )
-  return [...new Set(scalars)].filter(
+  const rooted = [...new Set(scalars)].filter(
     id => id !== '' && !id.includes(r.seed) && !anchorSent(p, r.anchor, id),
   )
+  return [...new Set([...rooted, ...located])]
 }
 /** Path of a request target (query dropped, trailing `/` dropped). */
 const pathOf = (pathAndQuery: string): string => {
@@ -249,6 +254,27 @@ function handleFlows(
   const ownerArms = r.round.filter(owned)
   return foreign.some(v => named(ownerArms, v))
 }
+/**
+ * P-2b-5 (veto polarity): `arm`'s request may name the prober's persona or tenant, or a value only principals other than
+ * the owner were served (a leaf or a key no owner arm was served): principal_b may have addressed another principal.
+ */
+export function requestNamesOutsider(
+  p: FactEvidenceProjection,
+  arm: CustodyArm,
+  r: TenancyObjectBindingRound,
+): boolean {
+  const owner = normStr(r.anchor.fact.actorPersona)
+  const owned = (a: CustodyArm): boolean =>
+    !isAnonymous(a) && normStr(a.fact.actorPersona) === owner
+  const values = (arms: readonly CustodyArm[]): string[] =>
+    arms.flatMap(a => [...servedLeaves(p, a), ...servedKeys(p, a)])
+  const own = new Set(values(r.round.filter(owned)).map(v => v.toLowerCase()))
+  const foreign = values(r.round.filter(a => a !== r.probe && !owned(a))).filter(
+    v => v !== '' && !own.has(v.toLowerCase()),
+  )
+  const prober = [r.probe.fact.actorPersona, r.probe.fact.tenant].map(normStr)
+  return [...prober, ...foreign].some(v => v !== '' && requestMayName(p, arm, v, namesToken))
+}
 /** The first object-binding gate a `read` round fails (module doc), else `null`; pure. */
 export function tenancyObjectBindingMiss(
   p: FactEvidenceProjection,
@@ -265,8 +291,11 @@ export function tenancyObjectBindingMiss(
   // An addressed read binds every seed node to every named id; an unaddressed listing, each to some minted id.
   const ids = named.length > 0 ? named : minted.filter(id => showing.some(holds(id)))
   if (named.length === 0 && !unfilteredCollectionRead(r)) return 'probe_target_object_mismatch'
-  const bound =
-    named.length > 0
+  // P-2b-5: a live anchor's probe is its identical request served identical bytes (the effect's `mirrored`), so it
+  // reads the very object the anchor addressed; its seed node may nest below the node holding the id.
+  const bound = r.anchor.fact.isReadOperation
+    ? ids.length > 0
+    : named.length > 0
       ? named.every(id => showing.every(holds(id)))
       : showing.every(n => minted.some(id => holds(id)(n)))
   if (!bound || ids.length === 0) return 'probe_target_object_mismatch'

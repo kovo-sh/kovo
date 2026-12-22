@@ -9,6 +9,7 @@
  *  - `missing_same_object_anon_control`: the anonymous control misses the read target's concrete object.
  *  - `collection_audience_unscoped` (B10a, `read`): a probe naming no id the anchor minted is an unaddressed listing and
  *    needs a named third tenant's authenticated `403` / `404` of its exact request after the anchor (a `401` never scopes).
+ *    P-2b-5: a planted anchor also mints the id of its canonical `Location`; a live anchor (a read) names its object.
  * Only k2 leaves are read; `../../oracles/tenancy-visibility.ts` is the frozen v1 reference (read-only), whose five
  * R3-05 vetoes are kept verbatim: the exact-match conjunct beside the case-folded custody carrier (`servedMayHold`), the
  * raw-byte body bind (`sameConcreteObject`, byte-identical bodies), the fail-closed scan ceiling (`scanEntries`), the GraphQL
@@ -21,6 +22,8 @@ import { detectShareOrGrantSignals } from '../../fact-graph/predicates.ts'
 import type { FactExchange } from '../../fact-graph/types.ts'
 import { all, evaluateObligationTree, need } from '../../primitives/obligation-core.ts'
 import { custodyWitness, isOpaqueCustodyValue } from '../../support/custody-token.ts'
+import { bindEvidence, operationRequirement } from '../../support/evidence-binding.ts'
+import { requestCarriesCanary } from '../../support/formatted-canary-custody.ts'
 import { isGrantRouteWord } from '../../support/tenancy-third-party-reach.ts'
 import {
   isMethodOverridden,
@@ -41,7 +44,13 @@ import {
   type FactEvidenceProjection,
 } from '../../support/typed-outcome.ts'
 import { decodeComponentOrNull, MAX_WIRE_BODY_CHARS } from '../../wire-leaves.ts'
-import { documentOf, isAnonymous, served, wireDenied } from '../effects/read-disclosure-effect.ts'
+import {
+  documentOf,
+  isAnonymous,
+  requestCarries,
+  served,
+  wireDenied,
+} from '../effects/read-disclosure-effect.ts'
 
 export type TenancyVisibilityGateReject =
   | 'victim_anchor_public_or_shared'
@@ -154,7 +163,7 @@ function audienceEntry(f: FactExchange, res: Nouns, k: string, v: unknown): bool
   )
 }
 /** principal_b's anchor declares an audience (module doc); an unreadable or over-ceiling request body may (veto). */
-function anchorDeclaresAudience(f: FactExchange): boolean {
+export function anchorDeclaresAudience(f: FactExchange): boolean {
   const sent = sealedRequestOf(f)
   if (sent === null || (sent.json === undefined && (sent.text?.length ?? 0) > MAX_WIRE_BODY_CHARS))
     return true
@@ -227,6 +236,10 @@ function stringLeaves(root: unknown): string[] {
  * sent and that is no seed carrier. A non-JSON or unread anchor response mints nothing readable (an unaddressed listing).
  */
 function addressesMintedObject(p: FactEvidenceProjection, r: TenancyVisibilityRound): boolean {
+  if (r.anchor.fact.isReadOperation)
+    return liveAnchorIds(p, r.anchor, r.seed).some(id => requestNames(p, r.probe, id, false))
+  const located = locationIds(p, r.anchor).filter(id => [...id].some(c => c < '0' || c > '9'))
+  if (located.some(id => !id.includes(r.seed) && requestNames(p, r.probe, id, false))) return true
   const doc = documentOf(p, r.anchor)
   if (doc.kind !== 'json') return false
   return [...new Set(stringLeaves(doc.root))].some(
@@ -235,6 +248,96 @@ function addressesMintedObject(p: FactEvidenceProjection, r: TenancyVisibilityRo
       !id.includes(r.seed) &&
       requestNames(p, r.probe, id, false) &&
       !anchorSent(p, r.anchor, id),
+  )
+}
+/**
+ * Credit polarity: `arm`'s request exactly sends `needle` (`requestCarries` and the shared `requestCarriesCanary`
+ * reading, which percent-decodes a body only under one form-urlencoded `Content-Type`: a JSON `%40` is three literal
+ * characters, never a formatted mint's `@`). An unread body credits nothing.
+ */
+export function sends(p: FactEvidenceProjection, arm: CustodyArm, needle: string): boolean {
+  const raw = p.view.rawBodyText(arm.ref, 'request')
+  if ('kind' in raw && raw.suffix !== 'envelope_absent') return false
+  const types = new Set(
+    Object.entries(arm.fact.requestHeaders).flatMap(([k, v]) =>
+      k.trim().toLowerCase() === 'content-type' ? [v] : [],
+    ),
+  )
+  const request = {
+    target: arm.fact.pathAndQuery,
+    contentType: types.size === 1 ? [...types][0]! : null,
+    body: 'kind' in raw ? '' : p.view.read(raw),
+  }
+  return requestCarries(p, arm, needle) === true && requestCarriesCanary(request, needle)
+}
+/**
+ * P-2b-5 live anchor: principal_a's probe is principal_b's identical request (its decoded operation bound through
+ * `bindEvidence`, the same concrete target, a byte-identical body) and
+ * was served the byte-identical raw response, so it addresses the shown object and is no per-caller projection of it.
+ */
+export function mirrored(p: FactEvidenceProjection, a: CustodyArm, b: CustodyArm): boolean {
+  const bound = bindEvidence([operationRequirement(a.fact, b.fact)]).bound
+  if (!bound || !sameConcreteTarget(a.fact, b.fact)) return false
+  const same = (plane: 'request' | 'response'): boolean => {
+    const [x, y] = [p.view.rawBodyText(a.ref, plane), p.view.rawBodyText(b.ref, plane)]
+    if ('kind' in x || 'kind' in y)
+      return (
+        plane === 'request' &&
+        'kind' in x &&
+        'kind' in y &&
+        x.suffix === 'envelope_absent' &&
+        y.suffix === 'envelope_absent'
+      )
+    return p.view.read(x) === p.view.read(y)
+  }
+  return same('request') && same('response')
+}
+/**
+ * P-2b-5: the id principal_b's anchor minted in its ONE same-origin `Location` response header (a `201` / PRG answer
+ * naming the created object, query-free): `<a leading prefix of the anchor's path>/<its trailing collection segment>/<id>`
+ * (a skipped or reordered prefix segment names another route), with `id` never sent by the anchor (veto polarity
+ * `anchorSent`). A missing, repeated, cross-origin, undecodable or otherwise shaped `Location` mints nothing.
+ */
+export function locationIds(p: FactEvidenceProjection, anchor: CustodyArm): string[] {
+  const f = anchor.fact
+  const locs = Object.entries(f.responseHeaders).filter(
+    ([k]) => k.trim().toLowerCase() === 'location',
+  )
+  const base = URL.parse(f.origin)
+  const url = locs.length === 1 && base !== null ? URL.parse(locs[0]![1].trim(), base) : null
+  if (url === null || url.origin !== base?.origin || url.search !== '' || url.hash !== '') return []
+  const segs = url.pathname.split('/').map(decodeComponentOrNull)
+  const own = (f.pathAndQuery.split('?', 1)[0] ?? '').split('/').map(decodeComponentOrNull)
+  while (own.length > 1 && own[own.length - 1] === '') own.pop()
+  const [id, coll] = [segs[segs.length - 1], segs[segs.length - 2]]
+  const prefix = segs.slice(0, -2)
+  if (id === null || id === undefined || id === '' || coll !== own[own.length - 1]) return []
+  if (prefix.length >= own.length || prefix.some((s, i) => s === null || s !== own[i])) return []
+  return anchorSent(p, anchor, id) ? [] : [id]
+}
+/**
+ * P-2b-5: the ids principal_b's live anchor (a served safe read showing its seed: it mints nothing) addresses: an own
+ * string leaf of a decoded JSON node holding the seed in its subtree (the seed's node or an ancestor), seed-free, that
+ * the anchor's request names as a whole token (credit polarity; a parsed number is never an identity, as in B10a).
+ */
+export function liveAnchorIds(
+  p: FactEvidenceProjection,
+  anchor: CustodyArm,
+  seed: string,
+): string[] {
+  const doc = documentOf(p, anchor)
+  if (doc.kind !== 'json') return []
+  const ids = new Set<string>()
+  const stack: unknown[] = [doc.root]
+  while (stack.length > 0) {
+    const node = stack.pop()
+    if (typeof node !== 'object' || node === null) continue
+    stack.push(...Object.values(node))
+    if (Array.isArray(node) || !stringLeaves(node).some(v => v.includes(seed))) continue
+    for (const v of Object.values(node)) if (typeof v === 'string') ids.add(v)
+  }
+  return [...ids].filter(
+    id => id !== '' && !id.includes(seed) && requestNames(p, anchor, id, false),
   )
 }
 /** B10a: a named third tenant's authenticated refusal of the probe's exact request, after the anchor, seed-free. */

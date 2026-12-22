@@ -37,11 +37,21 @@
  * the anchor minted at its root, that id's created-ID custody, and owner <-> outsider handle flows).
  * P-2c (`read` only): a `query_swap` address adds the KFIX-C exact-slot swap and KFIX-B strict-bounce legs of
  * `../adapters/query-swap-denial-redirect.ts`; a write never reaches them (its `302` is a PRG success, never a refusal).
+ * P-2b-5: a planting write lands on any wire `2xx` or a PRG bounce; a `read` / `write` anchor may be principal_b's live
+ * read instead (its probe the identical request, `read`: served identical bytes, the anon denial after it; a round whose
+ * other hops are not all refusals or principal_b's own query-free reads vetoes); seeds may be host-drawn formatted mints;
+ * a `read` anon control may be a canonical refusal (`exchangeRefusal`, never a `404`); a `write` one may replay the
+ * probe strictly after the readback; principal_b's own audience-free prior-run hop naming no outsider is no grant.
  */
 import { all, evaluateObligationTree, need, quiet } from '../../primitives/obligation-core.ts'
 import type { ObligationUnsat } from '../../primitives/obligation-types.ts'
-import type { HostCanaryPurpose } from '../../support/formatted-canary-custody.ts'
-import { isPrefixedSeedCanary } from '../../support/formatted-canary-custody.ts'
+import {
+  admitsSeedCanary,
+  formattedDrawRandomBits,
+  mintRecordDrawOf,
+  type HostCanaryDraw,
+  type HostCanaryPurpose,
+} from '../../support/formatted-canary-custody.ts'
 import {
   assessTenantBoundaryRelation,
   proberScopeReject,
@@ -50,6 +60,7 @@ import {
   type TenantBoundaryRejectCode,
   type TenantHierarchyAttestation,
 } from '../../support/tenant-boundary-relation.ts'
+import { exchangeRefusal } from '../../support/canonical-refusal.ts'
 import { normStr } from '../../support/tenant-identity.ts'
 import {
   exchangeIsPostRedirectGet,
@@ -78,7 +89,11 @@ import {
 } from './read-disclosure-effect.ts'
 import { decodeComponentOrNull } from '../../wire-leaves.ts'
 import {
+  anchorDeclaresAudience,
   anchorSent,
+  liveAnchorIds,
+  mirrored,
+  sends,
   tenancyVisibilityGateMiss,
   type TenancyVisibilityGateReject,
 } from '../adapters/tenancy-visibility-gates.ts'
@@ -87,6 +102,7 @@ import {
   NO_KEYS,
   objectNodes,
   ownStrings,
+  requestNamesOutsider,
   tenancyDeleteBinding,
   tenancyObjectBindingMiss,
   type TenancyObjectBindingReject,
@@ -103,6 +119,8 @@ export interface TenancyCanaryMint {
   readonly ownerPersona: string
   readonly ownerTenant: string
   readonly purpose: HostCanaryPurpose
+  /** The record's explicit host draw (P-2b-5: a strict-field `formatted_mint`); `null`: none recorded. */
+  readonly draw: HostCanaryDraw | null
 }
 export type TenancyCanaryMode =
   /** P-2c: `address` is the probe's own target (`direct`) or a KFIX-C / KFIX-B exact-slot query swap (`query_swap`). */
@@ -166,6 +184,8 @@ export type TenancyCanaryReject =
   | 'before_shows_mutation'
   | 'before_omits_seed'
   | 'anchor_not_live'
+  | 'live_anchor_round_may_grant'
+  | 'live_anchor_not_mirrored'
   | 'probe_not_landed'
   | 'readback_not_gone'
   | 'swap_operand_not_host_minted'
@@ -247,6 +267,12 @@ const DELETE_EFFECT = all(
   need({ kind: 'whole', a: 'anchor' }, 'anchor_not_whole'),
   need({ kind: 'whole', a: 'close' }, 'readback_not_whole'),
 )
+/** P-2b-5 live anchor: the anonymous control's denial strictly follows the probe (a concurrent one may predate it). */
+const LIVE_READ = all(need({ kind: 'before', a: 'probe', b: 'anon' }, 'anon_not_after_probe'))
+/** P-2b-5: a `write` anonymous control replaying the probe write lies strictly after the readback. */
+const WRITE_REPLAY = all(
+  need({ kind: 'before', a: 'close', b: 'anon' }, 'anon_replay_before_readback'),
+)
 const WRITE_BEFORE = all(
   need({ kind: 'before', a: 'anchor', b: 'before' }, 'before_precedes_anchor'),
   need({ kind: 'before', a: 'before', b: 'probe' }, 'before_after_probe'),
@@ -254,11 +280,34 @@ const WRITE_BEFORE = all(
   need({ kind: 'whole', a: 'before' }, 'before_not_whole'),
 )
 
-/** Host entropy of a `kovo_tc_<hex>` seed of the given purpose, else `null` (unminted, wrong purpose, short body). */
+/**
+ * Host entropy of a seed of the given purpose, else `null` (unminted, wrong purpose, short body, unattested draw): a
+ * `kovo_tc_<hex>` seed, or (P-2b-5) a record's host-attested strict-field formatted mint (`mintRecordDrawOf`,
+ * `admitsSeedCanary`) whose draw clears the same floor (a 122-bit v4 UUID never does).
+ */
 function mintBits(m: TenancyCanaryMint, purpose: HostCanaryPurpose): number | null {
-  if (m.purpose !== purpose || !m.canary.startsWith(TENANCY_SEED_PREFIX)) return null
-  if (!isPrefixedSeedCanary(m.canary)) return null
-  const bits = (m.canary.length - TENANCY_SEED_PREFIX.length) * HEX_BITS_PER_CHAR
+  if (m.purpose !== purpose) return null
+  const record = {
+    canary: m.canary,
+    purpose: m.purpose,
+    ...(m.draw === null ? {} : { draw: m.draw }),
+  }
+  const draw = mintRecordDrawOf(record)
+  let bits: number
+  switch (draw.kind) {
+    case 'prefixed_seed':
+      if (!m.canary.startsWith(TENANCY_SEED_PREFIX)) return null
+      bits = (m.canary.length - TENANCY_SEED_PREFIX.length) * HEX_BITS_PER_CHAR
+      break
+    case 'formatted_mint':
+      if (!admitsSeedCanary(m.canary, record)) return null
+      bits = formattedDrawRandomBits(draw.format)
+      break
+    case 'unattested':
+      return null
+    default:
+      return assertNeverDraw(draw)
+  }
   return bits >= CANARY_FLOOR_BITS ? bits : null
 }
 const actorOf = (arm: CustodyArm): BoundaryActor => ({
@@ -266,7 +315,10 @@ const actorOf = (arm: CustodyArm): BoundaryActor => ({
   actorTenant: arm.fact.tenant,
   actorRole: arm.fact.role,
 })
-const ownedBy = (m: TenancyCanaryMint, arm: CustodyArm): boolean =>
+const ownedBy = (
+  m: Pick<TenancyCanaryMint, 'ownerPersona' | 'ownerTenant'>,
+  arm: CustodyArm,
+): boolean =>
   normStr(m.ownerPersona) !== '' &&
   normStr(m.ownerPersona) === normStr(arm.fact.actorPersona) &&
   normStr(m.ownerTenant) === normStr(arm.fact.tenant)
@@ -310,6 +362,26 @@ function createdObject(p: FactEvidenceProjection, e: TenancyCanaryEffect): Creat
   return sets.size === 1 && keys !== undefined && keys !== NO_KEYS ? { id, keys } : null
 }
 /**
+ * P-2b-5 `write` with a live anchor (principal_b's served safe read showing its seed): the probe writes the anchor's
+ * exact target, and the anchor's ONE seed node holds an id the anchor's own request names (`liveAnchorIds`) under one
+ * key set. `null` on any doubt (another target, a non-JSON anchor, two seed nodes, no or two such ids).
+ */
+function liveObject(p: FactEvidenceProjection, e: TenancyCanaryEffect): CreatedObject | null {
+  if (e.anchor.fact.pathAndQuery !== e.probe.fact.pathAndQuery) return null
+  const doc = documentOf(p, e.anchor)
+  if (doc.kind !== 'json') return null
+  const nodes = objectNodes(doc.root).filter(n =>
+    ownStrings(n).some(v => v.includes(e.seed.canary)),
+  )
+  const [node] = nodes
+  if (nodes.length !== 1 || node === undefined) return null
+  const ids = liveAnchorIds(p, e.anchor, e.seed.canary).filter(
+    id => keysHolding(node, id) !== NO_KEYS,
+  )
+  const [id] = ids
+  return ids.length === 1 && id !== undefined ? { id, keys: keysHolding(node, id) } : null
+}
+/**
  * Object custody of a write: the readback reads the probe's own member URL `<anchor path>/<id>`; every JSON object
  * node of it holding `id` holds it under the anchor's exact key set; and exactly ONE node shows the mutation canary,
  * holding it beside the seed and that `id` as direct scalar leaves. The anchor's key set may be a reference (a reply
@@ -337,6 +409,13 @@ function coLocated(
     keysHolding(showing[0]!, created.id) === created.keys
   )
 }
+/**
+ * P-2b-5 `read`: the anonymous replay was refused on the canonical exchange reading (`exchangeRefusal`: a code-basis
+ * `2xx` denial that served nothing, a GraphQL no-data result, a login / IdP bounce), never a not-found answer (an
+ * owner delete or privatize after the probe meets the same `404`).
+ */
+const withheld = (arm: CustodyArm): boolean =>
+  ['auth_denied', 'untyped_denial'].includes(exchangeRefusal(arm.fact))
 /** A window exchange that may have granted access: anything but a refusal or a cookie-free served safe read. */
 const mayGrant = (p: FactEvidenceProjection, arm: CustodyArm): boolean =>
   !wireDenied(p, arm) && !(arm.fact.isReadOperation && served(p, arm) && !setsCookie(arm))
@@ -349,8 +428,13 @@ export function evaluateTenancyCanaryEffect(
 ): TenancyCanaryResult {
   const m = e.mode
   const close = m.kind === 'read' ? e.probe : m.readback
-  // The anonymous control replays the read target (`read` / `write`) or the delete itself (`delete`).
-  const target = m.kind === 'delete' ? e.probe : close
+  // The anonymous control replays the read target (`read` / `write`) or the delete itself (`delete`); P-2b-5: a `write`
+  // control may replay the probe write itself, strictly after the readback (it never planted the readback's canary).
+  const replaysWrite =
+    m.kind === 'write' &&
+    e.anonControl.fact.method === e.probe.fact.method &&
+    e.anonControl.fact.pathAndQuery === e.probe.fact.pathAndQuery
+  const target = m.kind === 'delete' || replaysWrite ? e.probe : close
   const before = m.kind === 'write' ? m.before : null
   const swap = m.kind === 'read' && m.address.kind === 'query_swap' ? m.address : null
   const cited = [
@@ -381,7 +465,8 @@ export function evaluateTenancyCanaryEffect(
   // P-2c: the swap operand is a fresh host mint of principal_a (a model-picked value may name a real object).
   if (
     swap !== null &&
-    (mintBits(swap.operand, 'attacker_mutation') === null || !ownedBy(swap.operand, e.probe))
+    (mintBits({ ...swap.operand, draw: null }, 'attacker_mutation') === null ||
+      !ownedBy(swap.operand, e.probe))
   )
     return unwitnessed('swap_operand_not_host_minted')
   // Tenant boundary: a cross-tenant pair only (platform scope / ancestor / same tenant / same persona reject).
@@ -402,7 +487,10 @@ export function evaluateTenancyCanaryEffect(
   if (scope !== null) return uncontrolled(scope)
   // P-2b-4: a prior-run hop is a grant on the in-round window's own predicate (`mayGrant`); a cookie-free served safe
   // read still feeds the grant window's relay / action-read / link rules and the object-binding handle flows below.
-  if (e.priorRunGrants.some(g => mayGrant(p, g))) return uncontrolled('prior_run_grant')
+  if (e.priorRunGrants.some(g => mayGrant(p, g) && !ownerPrivateHop(p, e, g)))
+    return uncontrolled('prior_run_grant')
+  if (e.anchor.fact.isReadOperation && m.kind !== 'delete' && liveRoundMayGrant(p, e))
+    return uncontrolled('live_anchor_round_may_grant')
   const arms = {
     anchor: e.anchor.fact.exchangeId,
     probe: e.probe.fact.exchangeId,
@@ -418,6 +506,11 @@ export function evaluateTenancyCanaryEffect(
   const boundary = evaluateObligationTree(BOUNDARY, p.view, { arms, groups: { grants } })
   if (!boundary.ok)
     return Object.freeze({ ok: false, rejectCode: 'causal_boundary_uncontrolled', unsat: boundary })
+  const replay = replaysWrite
+    ? evaluateObligationTree(WRITE_REPLAY, p.view, { arms, groups: {} })
+    : null
+  if (replay !== null && !replay.ok)
+    return Object.freeze({ ok: false, rejectCode: 'causal_boundary_uncontrolled', unsat: replay })
   if (swap !== null) {
     const ctx = {
       arms: { ...arms, swap: swap.swap.fact.exchangeId, denied: swap.denied.fact.exchangeId },
@@ -436,22 +529,36 @@ export function evaluateTenancyCanaryEffect(
     return uncontrolled('anon_not_anonymous')
   if (
     !wireDenied(p, e.anonControl) &&
+    !(m.kind === 'read' && withheld(e.anonControl)) &&
     !(swap !== null && anonWithholdsKey(p, e.anonControl, swap.key))
   )
     return uncontrolled('anon_not_denied')
   const canaries = m.kind === 'write' ? [e.seed.canary, m.mutation.canary] : [e.seed.canary]
+  // A replayed probe write resends the mutation canary by construction (it is after the readback, so never its source).
+  const resent = (c: string): boolean =>
+    replaysWrite && m.kind === 'write' && c === m.mutation.canary
   const exposed = (c: string): boolean =>
-    responseShows(p, e.anonControl, c) || requestCarries(p, e.anonControl, c) !== false
+    responseShows(p, e.anonControl, c) ||
+    (requestCarries(p, e.anonControl, c) !== false && !resent(c))
   if (canaries.some(exposed)) return uncontrolled('anon_exposed')
   // Object custody: the owner's served write planted the seed (`delete`: the owner's served read shows it live, never
   // having sent it); no other principal ever sent it.
   if (m.kind === 'delete') {
     if (!liveAnchor(p, e)) return unwitnessed('anchor_not_live')
-  } else {
-    const planted = requestCarries(p, e.anchor, e.seed.canary) === true
-    if (e.anchor.fact.isReadOperation || !served(p, e.anchor) || !planted)
-      return unwitnessed('anchor_unplanted')
+  } else if (e.anchor.fact.isReadOperation) {
+    if (!liveAnchor(p, e)) return unwitnessed('anchor_unplanted')
   }
+  if (m.kind === 'read' && e.anchor.fact.isReadOperation) {
+    if (!mirrored(p, e.anchor, e.probe)) return unwitnessed('live_anchor_not_mirrored')
+    const ctx = {
+      arms: { probe: e.probe.fact.exchangeId, anon: e.anonControl.fact.exchangeId },
+      groups: {},
+    }
+    const after = evaluateObligationTree(LIVE_READ, p.view, ctx)
+    if (!after.ok)
+      return Object.freeze({ ok: false, rejectCode: 'causal_boundary_uncontrolled', unsat: after })
+  } else if (m.kind !== 'delete' && !e.anchor.fact.isReadOperation && !plantedAnchor(p, e))
+    return unwitnessed('anchor_unplanted')
   const owner = normStr(e.anchor.fact.actorPersona)
   if (
     [...cited, ...e.window].some(
@@ -474,7 +581,12 @@ export function evaluateTenancyCanaryEffect(
     m.kind === 'read'
       ? readMiss(p, e)
       : m.kind === 'write'
-        ? writeMiss(p, e, m, [...cited, ...e.window])
+        ? writeMiss(
+            p,
+            e,
+            m,
+            [...cited, ...e.window].filter(a => !replaysWrite || a !== e.anonControl),
+          )
         : deleteMiss(p, e, m)
   if (effect !== null) return effect
   // P-2b-1: the shared grant window is judged last (it only adds vetoes, so a settled miss keeps its earlier reason).
@@ -536,7 +648,7 @@ function writeMiss(
   const mut = m.mutation.canary
   if (e.probe.fact.isReadOperation || !served(p, e.probe))
     return unwitnessed('probe_not_served_write')
-  if (requestCarries(p, e.probe, mut) !== true) return unwitnessed('probe_omits_mutation')
+  if (!sends(p, e.probe, mut)) return unwitnessed('probe_omits_mutation')
   // Freshness: the probe is the only exchange that ever sent the mutation canary (so `before: null` stays sound).
   if (round.some(arm => arm !== e.probe && requestCarries(p, arm, mut) !== false))
     return unwitnessed('mutation_not_fresh')
@@ -547,11 +659,24 @@ function writeMiss(
   }
   if (!ownedBy(e.seed, m.readback) || !served(p, m.readback))
     return unwitnessed('readback_not_landed')
-  const created = createdObject(p, e)
+  const created = e.anchor.fact.isReadOperation ? liveObject(p, e) : createdObject(p, e)
   if (created === null) return unwitnessed('mutation_target_not_owner_created')
   return coLocated(p, e, m.readback, mut, created)
     ? null
     : unwitnessed('mutation_not_on_owner_object')
+}
+
+/**
+ * principal_b's write that sent its seed landed: a wire `2xx` (a `201` / `204` with no body still stores it, never a
+ * partial denial envelope) or a same-origin Post-Redirect-Get bounce.
+ */
+function plantedAnchor(p: FactEvidenceProjection, e: TenancyCanaryEffect): boolean {
+  if (e.anchor.fact.isReadOperation || !sends(p, e.anchor, e.seed.canary)) return false
+  const o = foldSealedOutcome(p.view, e.anchor.ref)
+  return (
+    (o.kind === 'ok' && o.payload !== 'partial' && o.outcome.source === 'wire') ||
+    postRedirectGet(p, e.anchor)
+  )
 }
 
 /** `delete`: principal_b's served safe read of the anchor shows its own seed and never sent it (a live object). */
@@ -560,6 +685,44 @@ const liveAnchor = (p: FactEvidenceProjection, e: TenancyCanaryEffect): boolean 
   served(p, e.anchor) &&
   bodyCarries(p, e.anchor, e.seed.canary) &&
   requestCarries(p, e.anchor, e.seed.canary) === false
+
+/**
+ * P-2b-5: a prior-run hop of principal_b's own (persona and tenant) that grants no other principal: a served safe read
+ * (its `Set-Cookie` re-scopes principal_b only), or a served write declaring no audience (no grant route, share signal
+ * or visibility key) whose request names neither the prober nor a value only another principal was served.
+ */
+function ownerPrivateHop(
+  p: FactEvidenceProjection,
+  e: TenancyCanaryEffect,
+  g: CustodyArm,
+): boolean {
+  const own =
+    !isAnonymous(g) &&
+    !g.fact.isAnonymous &&
+    normStr(g.fact.actorPersona) === normStr(e.anchor.fact.actorPersona) &&
+    normStr(g.fact.tenant) === normStr(e.anchor.fact.tenant)
+  if (!own || !served(p, g)) return false
+  if (g.fact.isReadOperation) return true
+  const round = [e.anchor, e.probe, e.anonControl, ...e.window, ...e.priorRunGrants]
+  const r = { seed: e.seed.canary, anchor: e.anchor, probe: e.probe, round }
+  return !anchorDeclaresAudience(g.fact) && !requestNamesOutsider(p, g, r)
+}
+/**
+ * P-2b-5 `read` with a live anchor (principal_b's served safe read: it bounds no creation, so an earlier share is
+ * possible): every window or prior-run exchange but the probe is a wire refusal, or principal_b's own cookie-free served
+ * safe read with no query (a query flag or a non-owner answer may grant).
+ */
+function liveRoundMayGrant(p: FactEvidenceProjection, e: TenancyCanaryEffect): boolean {
+  const owner = normStr(e.anchor.fact.actorPersona)
+  const ownRead = (arm: CustodyArm): boolean =>
+    normStr(arm.fact.actorPersona) === owner &&
+    !mayGrant(p, arm) &&
+    !arm.fact.pathAndQuery.includes('?') &&
+    !arm.fact.pathAndQuery.includes('#')
+  return [...e.window, ...e.priorRunGrants].some(
+    arm => arm !== e.probe && !wireDenied(p, arm) && !ownRead(arm),
+  )
+}
 
 /** A wire `404` / `410` (never an envelope guess, an auth denial, a redirect or a served answer). */
 function wireGone(p: FactEvidenceProjection, arm: CustodyArm): boolean {
@@ -591,6 +754,10 @@ function deleteMiss(
   )
     return unwitnessed('readback_not_gone')
   return null
+}
+
+function assertNeverDraw(draw: never): never {
+  throw new TypeError(`unknown mint draw ${JSON.stringify(draw)}`)
 }
 
 function assertNeverRelation(rel: never): never {
