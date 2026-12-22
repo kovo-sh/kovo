@@ -7,22 +7,17 @@
  * principal_b request may have sent any value (fail closed). Client framing headers ({@link OwnerSentValue}) are never a
  * capability plane. Exempt: the caller's bound ids / sources / host mints and every principal_b route (path) value.
  */
-import { headerCI } from '../../core/http/header-read.ts'
-import {
-  decodeMultipartEnvelope,
-  extractSelectorPlanes,
-  type MultipartPart,
-} from '../../protocol/operation-ir.ts'
 import { isTransportHeaderKey } from '../fact-graph/predicates.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
-import { safeSerialize } from '../fact-graph/oracle-fact-adapter.ts'
-import { isVolatileTransportHeader } from './request-credentials.ts'
 import {
-  requestContainsLiteral,
-  sealedRequestOf,
-  type SealedRequest,
-} from './tenancy-visibility-helpers.ts'
+  principalPlanesOf,
+  requestCarriesLiteral,
+  type PrincipalRequestPlanes,
+} from './principal-planes.ts'
+import { isVolatileTransportHeader } from './request-credentials.ts'
 
+/** A request the seal reads whole (every plane attributed). */
+type SealedPlanes = Extract<PrincipalRequestPlanes, { readonly kind: 'sealed' }>
 /** Handle-shaped wire tokens (`>= 6` chars with a digit or a lower->upper step), the legacy handle-veto floor. */
 const capToks = (s: string): string[] =>
   s.split(/[^A-Za-z0-9_-]+/).filter(t => t.length >= 6 && (/\d/.test(t) || /[a-z][A-Z]/.test(t)))
@@ -55,41 +50,17 @@ const isClientFramingHeader = (name: string): boolean => {
   )
 }
 /**
- * R3-05 P0 6d8a517d38b4: the selector args of a decoded `multipart/*` body are its part bodies only, yet every part header
- * value (a file part's `filename` / `filename*`, a part `Content-Type` parameter), the preamble and the epilogue are planes
- * principal_b chose too. QA-7D42-B: a `Content-Disposition` field `name` is an argument name only when the decoded args
- * read it as one (an own top-level arg key, as a REST form field decodes); R3-05 P0 3eecb7ba2b: any other part name (a
- * GraphQL multipart file part, whose args are the operation variables only) is a framing value, and so is the body of
- * such an unread RFC 7578 file part (a `filename` part: uploaded content principal_b chose that no decoded arg carries).
- * A body that is not one framed envelope keeps its raw text whole (fail closed).
+ * The attributed request values of a sealed principal_b hop (`r`, read through {@link principalPlanesOf}): decoded arg
+ * values and names plus every multipart plane no decoded arg carries (R3-05 P0 6d8a517d38b4 / 3eecb7ba2b, QA-9D39-A: a
+ * GraphQL upload file part stays unread even when its name collides with the `null` upload variable the codec copies into
+ * the args), else its raw query and body planes whole. Codec envelopes such as a GraphQL document are schema, not values.
  */
-function multipartFramingValues(f: FactExchange, req: SealedRequest): string[] {
-  const ct = headerCI(f.requestHeaders, 'content-type')
-  if (!(ct.split(';', 1)[0] ?? '').trim().toLowerCase().startsWith('multipart/')) return []
-  const env = decodeMultipartEnvelope(ct, req.text ?? undefined)
-  const unread = (p: MultipartPart): string[] =>
-    p.name !== null && Object.hasOwn(f.args, p.name)
-      ? []
-      : [...(p.name === null ? [] : [p.name]), ...(p.filename === undefined ? [] : [p.rawBody])]
-  return env === null
-    ? [req.text ?? '']
-    : [env.preamble, ...env.parts.flatMap(p => [...p.headerValues, ...unread(p)]), env.epilogue]
-}
-/**
- * The attributed request values of a sealed principal_b hop `f`: decoded arg values and names plus every multipart framing
- * plane, else its raw query and body planes whole.
- */
-function ownerSentValues(f: FactExchange, req: SealedRequest): OwnerSentValue[] {
-  // Codec envelopes such as a GraphQL document are schema, not values.
-  const query = f.pathAndQuery.split('#', 1)[0]!.split('?').slice(1).join('?')
-  const decoded = extractSelectorPlanes(f.args, f.decodeSucceeded)
-  const args = decoded
-    ? [...decoded.values, ...multipartFramingValues(f, req)]
-    : [query, req.text ?? '', req.json === undefined ? '' : safeSerialize(req.json)]
+function ownerSentValues(r: SealedPlanes): OwnerSentValue[] {
+  const args = r.decoded ? [...r.decoded.values, ...r.framing] : [r.query, r.bodyText, r.bodyJson]
   return [
     ...args.map((value): OwnerSentValue => ({ kind: 'argument', value })),
-    ...(decoded?.keys ?? []).map((value): OwnerSentValue => ({ kind: 'argument_name', value })),
-    ...Object.entries(f.requestHeaders).map(([name, value]): OwnerSentValue =>
+    ...(r.decoded?.keys ?? []).map((value): OwnerSentValue => ({ kind: 'argument_name', value })),
+    ...r.headers.map(([name, value]): OwnerSentValue =>
       isClientFramingHeader(name)
         ? { kind: 'client_framing_header', name }
         : { kind: 'application_header', value },
@@ -112,20 +83,15 @@ function ownerCapabilityTokens(v: OwnerSentValue): OwnerToken[] {
   }
 }
 /**
- * Whether prober request `p` carries `token` anywhere but its own decoded argument names: a decoded arg value, a multipart
+ * Whether prober request `r` carries `token` anywhere but its own decoded argument names: a decoded arg value, a multipart
  * framing value, the route path, or any header name / value. An unsealed or undecoded request is read whole (fail closed).
  */
-function presentsOutsideNames(p: FactExchange, token: string): boolean {
-  if (!requestContainsLiteral(p, token)) return false
-  const req = sealedRequestOf(p),
-    decoded = extractSelectorPlanes(p.args, p.decodeSucceeded)
-  if (!req || !decoded) return true
-  return [
-    ...decoded.values,
-    ...multipartFramingValues(p, req),
-    p.pathAndQuery.split(/[?#]/, 1)[0] ?? '',
-    ...Object.entries(p.requestHeaders).flat(),
-  ].some(s => s.includes(token))
+function presentsOutsideNames(r: PrincipalRequestPlanes, token: string): boolean {
+  if (!requestCarriesLiteral(r, token)) return false
+  if (r.kind === 'unsealed' || !r.decoded) return true
+  return [...r.decoded.values, ...r.framing, r.path, ...r.headers.flat()].some(s =>
+    s.includes(token),
+  )
 }
 function assertNeverOwnerSent(v: never): never {
   throw new Error(`owner-sent capability: unhandled owner-sent value ${JSON.stringify(v)}`)
@@ -152,15 +118,16 @@ export function findOwnerSentCapability(
       .concat(ownerHops.map(([, f]) => f?.pathAndQuery.split(/[?#]/, 1)[0] ?? ''))
       .flatMap(capToks),
   )
+  const prober = presented.map(p => principalPlanesOf(p).request)
   for (const [x, f] of ownerHops) {
-    const req = f ? sealedRequestOf(f) : null
-    if (!f || !req) return { kind: 'unsealed', exchangeId: x.exchangeId }
-    const sent = ownerSentValues(f, req)
+    const req = f ? principalPlanesOf(f).request : null
+    if (!req || req.kind === 'unsealed') return { kind: 'unsealed', exchangeId: x.exchangeId }
+    const sent = ownerSentValues(req)
       .flatMap(ownerCapabilityTokens)
       .filter(t => !exempt.has(t.token))
-    const presents = (p: FactExchange, t: OwnerToken): boolean =>
-      t.plane === 'value' ? requestContainsLiteral(p, t.token) : presentsOutsideNames(p, t.token)
-    if (sent.some(t => presented.some(p => presents(p, t))))
+    const presents = (p: PrincipalRequestPlanes, t: OwnerToken): boolean =>
+      t.plane === 'value' ? requestCarriesLiteral(p, t.token) : presentsOutsideNames(p, t.token)
+    if (sent.some(t => prober.some(p => presents(p, t))))
       return { kind: 'presented', exchangeId: x.exchangeId }
   }
   return null

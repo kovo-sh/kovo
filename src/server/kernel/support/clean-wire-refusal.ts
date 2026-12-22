@@ -15,6 +15,7 @@ import type { EnvelopeCompleteness } from '../evidence-view/types.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import { isSingleOperation } from './declared-policy-binding.ts'
 import { isMethodOverridden } from './tenancy-visibility-helpers.ts'
+import { principalPlanesOf, structuredResultOf } from './principal-planes.ts'
 import { respHdr } from './tenancy-static-media.ts'
 import { foldStatus, outcomeIsClientRejection, outcomeIsDeniedOrNotFound } from './typed-outcome.ts'
 import { BROKER_CUT_MARK_HEADER } from '../../core/http/stream-horizon.ts'
@@ -36,20 +37,13 @@ export type ResponseEnvelope = EnvelopeCompleteness['kind'] | 'unobserved'
 const FULL_ISSUER: IssuerStanding = Object.freeze({ kind: 'full_issuer' })
 const REFUSED_COMPLETE: IssuerStanding = Object.freeze({ kind: 'refused_complete' })
 
-/** Surviving GraphQL / tRPC / JSON-RPC result body: a partial-execution response is never a denied error page. */
+/**
+ * Surviving GraphQL / tRPC / JSON-RPC result body: a partial-execution response is never a denied error page. QA-9D39-A:
+ * read through {@link principalPlanesOf} (raw sealed wire text, both readings of a repeated `result` / `data` key, plus
+ * the folded record), never the builder's last-wins record alone; a cut text is left to the envelope check (`blind`).
+ */
 export const hasStructuredResult = (f: FactExchange): boolean =>
-  (f.transport === 'graphql' || f.transport === 'trpc' || f.transport === 'jsonrpc') &&
-  (Array.isArray(f.responseJson) ? f.responseJson : [f.responseJson]).some(r => {
-    if (!r || typeof r !== 'object') return false
-    const o = r as { data?: unknown; result?: unknown }
-    return (
-      (f.transport === 'graphql' &&
-        !!o.data &&
-        typeof o.data === 'object' &&
-        Object.values(o.data).some(v => v != null)) ||
-      (f.transport !== 'graphql' && o.result != null)
-    )
-  })
+  structuredResultOf(f, principalPlanesOf(f)) === 'served'
 
 const inScope = (f: FactExchange, scope: RefusalScope): boolean => {
   if (typeof f.status !== 'number' || !Number.isInteger(f.status)) return false

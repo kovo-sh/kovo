@@ -1,0 +1,95 @@
+/**
+ * scripts/static-invariants/no-per-plane-veto-readers.mts (QA-9D39-A): the migrated veto modules read request planes and
+ * raw response wire through `principalPlanesOf`. Fixtures over a temp tree (violating fails, clean passes), each shape on
+ * its own, and the real runner spawned over this checkout.
+ */
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { createRepoContext, type FixtureFiles } from '../scripts/check-repo-invariants.mts'
+import { invariant } from '../scripts/static-invariants/no-per-plane-veto-readers.mts'
+
+const ROOT = fileURLToPath(new URL('..', import.meta.url))
+const OWNER = 'src/server/kernel/support/owner-sent-capability.ts'
+const REFUSAL = 'src/server/kernel/support/clean-wire-refusal.ts'
+const DEFAULTS = 'src/server/kernel/support/tenancy-visibility-defaults.ts'
+const PRIMITIVE = 'src/server/kernel/support/principal-planes.ts'
+
+function check(t: { after: (fn: () => void) => void }, files: FixtureFiles): readonly string[] {
+  const root = mkdtempSync(join(tmpdir(), 'no-per-plane-veto-readers-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  for (const [rel, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, rel)), { recursive: true })
+    writeFileSync(join(root, rel), text)
+  }
+  return invariant.check(createRepoContext(root))
+}
+const shapes = (v: readonly string[]): string[] => v.map(x => x.split(' ')[1]!.replace(/:$/, ''))
+const routed = (body: string): string =>
+  `import { principalPlanesOf } from './principal-planes.ts'\nexport const a = f => principalPlanesOf(f)\n${body}\n`
+
+test('the violating fixture names each per-plane read; the clean fixture passes', t => {
+  const v = check(t, invariant.fixtures.violating)
+  assert.ok(
+    v.some(x => x.startsWith(`${OWNER}: principal-planes-unrouted`)),
+    v.join('\n'),
+  )
+  assert.equal(
+    v.filter(x => x.startsWith(`${OWNER}:`) && x.includes('ad-hoc-request-plane')).length,
+    3,
+  )
+  assert.ok(v.some(x => x.startsWith(`${REFUSAL}:`) && x.includes('folded-record-read')))
+  assert.deepEqual(check(t, invariant.fixtures.clean), [])
+})
+
+test('each per-plane shape is caught on its own', t => {
+  const cases: readonly (readonly [string, string, string])[] = [
+    [OWNER, 'export const b = (ct, t) => decodeMultipartEnvelope(ct, t)', 'ad-hoc-request-plane'],
+    [OWNER, 'export const b = f => extractSelectorPlanes(f.args, true)', 'ad-hoc-request-plane'],
+    [OWNER, 'function multipartFramingValues(f) {\n  return []\n}', 'ad-hoc-request-plane'],
+    [REFUSAL, 'export const b = f => f.responseJson', 'folded-record-read'],
+    [
+      DEFAULTS,
+      'export const b = (ct, t) => decodeMultipartEnvelope(ct, t)',
+      'ad-hoc-request-plane',
+    ],
+    [
+      'src/server/kernel/oracles/other.ts',
+      'const multipartFramingValues = f => []\nexport default multipartFramingValues',
+      'ad-hoc-request-plane',
+    ],
+  ]
+  for (const [file, body, shape] of cases) {
+    const v = check(t, { ...invariant.fixtures.clean, [file]: routed(body) })
+    assert.deepEqual(shapes(v), [shape], `${file}: ${body}`)
+  }
+})
+
+test('the kept folded record of tenancy-visibility-defaults and an unrouted or missing primitive', t => {
+  assert.deepEqual(
+    check(t, {
+      ...invariant.fixtures.clean,
+      [DEFAULTS]: routed('export const b = f => f.responseJson'),
+    }),
+    [],
+  )
+  const unrouted = check(t, { ...invariant.fixtures.clean, [REFUSAL]: 'export const b = 1\n' })
+  assert.deepEqual(shapes(unrouted), ['principal-planes-unrouted'])
+  const files = { ...invariant.fixtures.clean }
+  delete (files as Record<string, string>)[PRIMITIVE]
+  assert.ok(check(t, files).some(x => x.startsWith(`${PRIMITIVE}:`)))
+})
+
+test('the real runner passes this rule over the checkout', () => {
+  const r = spawnSync(
+    process.execPath,
+    ['scripts/check-repo-invariants.mts', '--only', invariant.id],
+    { cwd: ROOT, encoding: 'utf8' },
+  )
+  assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`)
+  assert.match(r.stdout, /OK 1 invariant/)
+})
