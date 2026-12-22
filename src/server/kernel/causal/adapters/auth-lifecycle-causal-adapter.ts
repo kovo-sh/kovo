@@ -60,7 +60,6 @@ import { requestLine } from './temporal-revocation-adapter.ts'
 export {
   adaptTemporalRevocation,
   mapRevocationScope,
-  type RevocationEffectWitness,
   type RevocationScope,
   type TemporalRevocationEvidence,
 } from './temporal-revocation-adapter.ts'
