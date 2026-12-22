@@ -27,9 +27,9 @@
  * `layout.repo`. Unknown `layout` keys are rejected; unknown node keys only warn. Every consumer discovers nodes through
  * `loadPoolConfig` and filters container placement with `sandboxEligibleNodes` (untrusted targets: rootless only).
  */
-import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, dirname, join, resolve } from 'node:path'
+import { join, resolve } from 'node:path'
 import { DEFAULT_POOL } from './pool-profiles.mjs'
 
 export class PoolConfigError extends Error {}
@@ -601,7 +601,7 @@ type PoolSpec =
   | { readonly form: 'array'; readonly list: unknown[] }
   | { readonly form: 'object'; readonly list: unknown[]; readonly top: Record<string, unknown> }
 
-function readPoolSpec(text: string, source: string): PoolSpec {
+export function readPoolSpec(text: string, source: string): PoolSpec {
   const t = text.trim()
   if (!(t.startsWith('[') || t.startsWith('{')))
     return { form: 'list', list: t.split(/[\s,]+/).filter(Boolean) }
@@ -728,46 +728,4 @@ export function loadPoolOptions(io: RegistryIo = {}): PoolOptions {
   if (auto !== undefined && typeof auto !== 'boolean')
     throw new PoolConfigError(`${src?.source}: autoBurstOnSaturation must be a boolean`)
   return { autoBurstOnSaturation: auto ?? false }
-}
-
-/**
- * Persist node `name`'s lifecycle `state` in compute-pool.json (temp file + rename; the rewritten registry is
- * re-validated first). KOVO_COMPUTE_POOL is an env literal nothing can write, so a transition then fails closed.
- * Returns the previous lifecycle.
- */
-export function writeNodeLifecycle(
-  name: string,
-  state: NodeLifecycle,
-  {
-    env = process.env,
-    readFile = (p: string) => readFileSync(p, 'utf8'),
-    writeFile = (p: string, text: string) => writeFileSync(p, text, { mode: 0o600 }),
-    rename = renameSync,
-  }: RegistryIo & {
-    writeFile?: (p: string, text: string) => void
-    rename?: (from: string, to: string) => void
-  } = {},
-): NodeLifecycle {
-  if (env.KOVO_COMPUTE_POOL?.trim())
-    throw new PoolConfigError(
-      'KOVO_COMPUTE_POOL is set: lifecycle transitions need compute-pool.json',
-    )
-  const path = poolConfigPath(env)
-  const text = readFile(path)
-  const spec = readPoolSpec(text, path)
-  if (spec.form === 'list')
-    throw new PoolConfigError(`${path}: lifecycle transitions need the JSON registry form`)
-  const quiet = { warn: () => {}, includeDisabled: true }
-  const prev = parsePoolSpec(text, path, quiet).find(n => n.name === name)
-  if (!prev) throw new PoolConfigError(`${path}: no node "${name}"`)
-  const nodes = spec.list.map(e => {
-    if (typeof e === 'string') return e.trim() === name ? { name, state } : e
-    return (e as { name?: unknown }).name === name ? { ...(e as object), state } : e
-  })
-  const next = `${JSON.stringify(spec.form === 'array' ? nodes : { ...spec.top, nodes }, null, 2)}\n`
-  parsePoolSpec(next, path, quiet)
-  const tmp = join(dirname(path), `.${basename(path)}.${process.pid}.tmp`)
-  writeFile(tmp, next)
-  rename(tmp, path)
-  return nodeLifecycle(prev)
 }

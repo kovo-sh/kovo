@@ -64,12 +64,12 @@ import {
   loadPoolOptions,
   nodeLifecycle,
   poolConfigPath,
-  writeNodeLifecycle,
   type NodeLifecycle,
   type PoolNodeConfig,
   type PoolOptions,
   type StandbySpec,
 } from './lib/pool-registry.mts'
+import { writeNodeLifecycle } from './lib/pool-registry-write.mts'
 
 type ProbedNode = { readonly name: string; readonly online: boolean }
 type ProbedPool = { readonly probedAt: number; readonly nodes: readonly ProbedNode[] }
