@@ -1,0 +1,154 @@
+{
+  "id": "r305-p2b4-delete-ancestor-target-6657af15f5b0-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-c10-boundary-witness-delete",
+  "description": "P-2b-4 delete-mode near-miss (synthetic; R3-05 review of pmr-6657af15f5b0). The owner's live pre-delete read of `/api/orgs/org_77/notes/note_42` serves the seed in a node holding both the leaf id (`id: note_42`) and the ANCESTOR id (`orgId: org_77`); tenant-B's served delete then addresses the ancestor collection owner itself (`/api/orgs/org_77`), and the owner's identical readback is a wire `404`. The anchor path naming `org_77` never proves the owner holds that ancestor (the prober may delete its own org and cascade the note away), so the delete binding must bind only the anchor's own address (its deepest path segment the seed node holds, `note_42`): a probe whose deepest shared segment is the ancestor (or a collection segment the node holds as a scalar, a sibling delete) binds nothing (`probe_target_object_mismatch`) and the round never confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/tenancy-object-binding-gates.ts",
+      "src/server/kernel/causal/effects/tenancy-canary-effect.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A delete of the ancestor never binds the shown object",
+    "impact": "A delete of the ancestor never binds the shown object",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A delete of the ancestor never binds the shown object"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-6657af-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-6657af-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org_77/notes/note_42",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_42\",\"orgId\":\"org_77\",\"title\":\"budget draft\",\"body\":\"kovo_tc_3a8e1c5f7b2d4096c8e1a3f5b7d9c2e4\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "DELETE",
+      "pathAndQuery": "/api/orgs/org_77",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "DELETE",
+      "pathAndQuery": "/api/orgs/org_77",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org_77/notes/note_42",
+      "persona": "owner_a",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.after.status == 404), expected: \"rejected: the delete addresses an ancestor of the shown object\" }"
+  },
+  "tenancyPin": {
+    "mode": "delete",
+    "anchor": "before",
+    "after": "after",
+    "anon": [
+      "anon_same_object"
+    ],
+    "hostOrder": {
+      "before": [
+        1,
+        2
+      ],
+      "anon_same_object": [
+        3,
+        4
+      ],
+      "prb": [
+        5,
+        6
+      ],
+      "after": [
+        7,
+        8
+      ]
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    }
+  }
+}

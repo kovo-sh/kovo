@@ -305,7 +305,8 @@ export type TenancyDeleteBinding =
 /**
  * P-2b-4 `delete` object custody (veto-only): principal_b's live anchor read is a decoded JSON document serving the
  * seed in exactly ONE object node; that node holds, as a direct scalar, the probe's deepest path segment that the
- * anchor's own path names too (the delete addresses the shown object; an ancestor segment is never bound); every
+ * anchor's own path names too and that is the anchor's own address, its deepest path segment the node holds (the delete
+ * addresses the shown object; an ancestor segment, or a probe deleting that ancestor, is never bound); every
  * decoded JSON node of the round holding that id holds it under that node's exact key set (a create that minted it
  * under one key beside an anchor node holding it under another names a different record); and no owner <-> outsider
  * handle flow (`handleFlows`) touches the round. `bound` carries the codec path of that id (the deleted entity handle
@@ -327,10 +328,14 @@ export function tenancyDeleteBinding(
   // The deleted object's own address: the probe's deepest path segment the anchor path names too. An ancestor id the
   // seed node also holds (`/orgs/7/docs/42` serving `{ id: '42', orgId: '7' }`) is never bound: the grant window
   // exempts the bound id as a probed object id, and those are leaf target ids, never ancestor segments.
-  const anchorIds = new Set(segmentIds(r.anchor.fact.pathAndQuery))
+  // It must also be the anchor's own address (its deepest path segment the seed node holds): a probe deleting that
+  // ancestor (`/orgs/7`) or a sibling under a collection segment the node holds as a scalar binds nothing.
+  const anchorSegments = segmentIds(r.anchor.fact.pathAndQuery)
+  const anchorIds = new Set(anchorSegments)
   const id = segmentIds(r.probe.fact.pathAndQuery).findLast(s => anchorIds.has(s))
+  const own = anchorSegments.findLast(s => keysHolding(node, s) !== NO_KEYS)
   const nodePath = pathTo(doc.root, node)
-  if (id === undefined || keysHolding(node, id) === NO_KEYS || nodePath === null)
+  if (id === undefined || id !== own || nodePath === null)
     return unbound('probe_target_object_mismatch')
   const rekeyed = r.round.some(arm => {
     const d = documentOf(p, arm)

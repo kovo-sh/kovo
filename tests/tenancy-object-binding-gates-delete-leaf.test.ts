@@ -137,6 +137,19 @@ describe('tenancyDeleteBinding binds the deleted object, never an ancestor id (p
     assert.deepEqual(b, { kind: 'bound', entityPath: [{ kind: 'key', key: 'id' }] })
   })
 
+  test('a probe deleting the ancestor itself (`/orgs/7`) binds nothing and never confirms', () => {
+    const r = deleteRound({ probePath: '/api/orgs/7' })
+    assert.deepEqual(binding(r), { kind: 'unbound', reason: 'probe_target_object_mismatch' })
+    assert.equal(r.result.ok, false)
+  })
+
+  test('a sibling probe binds no collection segment the seed node holds as a scalar', () => {
+    const anchor = hop(OWNER, 'GET', DOC, 200, { id: '42', kind: 'docs', title: SEED })
+    const r = deleteRound({ anchor, probePath: '/api/orgs/7/docs/99' })
+    assert.deepEqual(binding(r), { kind: 'unbound', reason: 'probe_target_object_mismatch' })
+    assert.equal(r.result.ok, false)
+  })
+
   test('vulnerable: the cross-tenant delete of the bound leaf confirms', () => {
     assert.deepEqual(deleteRound({}).result, { ok: true, entropyBits: 128 })
   })
