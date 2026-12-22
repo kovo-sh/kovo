@@ -58,7 +58,16 @@ interface Round {
   readonly all: readonly CustodyArm[]
 }
 
-/** anchor read -> window -> anon delete -> probe delete -> owner gone readback, sealed in host order. */
+/**
+ * principal_b's create planting the seed and minting the doc's own id (`42`) under org `7` (its created-ID custody). Its
+ * reply omits `orgId`: an owner reply serving the ancestor id the probe then names is a grant-window token relay.
+ */
+const OWNER_CREATE: Raw = {
+  ...hop(OWNER, 'POST', '/api/orgs/7/docs', 201, { id: '42', title: SEED }),
+  requestBody: JSON.stringify({ title: SEED }),
+}
+
+/** owner create -> window -> anchor read -> anon delete -> probe delete -> owner gone readback, in host order. */
 function deleteRound(o: {
   readonly anchor?: Raw
   readonly probePath?: string
@@ -66,7 +75,7 @@ function deleteRound(o: {
 }): Round {
   const probePath = o.probePath ?? DOC
   const raws: { readonly raw: Raw; readonly tag: string }[] = [
-    ...(o.preAnchor ?? []).map(raw => ({ raw, tag: 'window' })),
+    ...[OWNER_CREATE, ...(o.preAnchor ?? [])].map(raw => ({ raw, tag: 'window' })),
     {
       raw: o.anchor ?? hop(OWNER, 'GET', DOC, 200, { id: '42', orgId: '7', title: SEED }),
       tag: 'anchor',

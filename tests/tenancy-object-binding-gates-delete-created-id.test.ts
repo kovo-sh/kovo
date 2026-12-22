@@ -1,0 +1,177 @@
+/**
+ * @kernel
+ * P-2b-4 `delete` created-ID custody (post-merge P0 kernel-r305-p2-2c-p2b4-tp-pa-5e17fc7aeb47-p0-acdd9bb4de):
+ * `tenancyDeleteBinding` binds the address the delete names only when principal_b's recorded seed-planting create
+ * minted that id under the seed node's key set, exactly as `read` / `write` require of their anchor create. A seed node
+ * holding the address only as a reference (a team or container id) is no witness that the deleted object is
+ * principal_b's own: principal_a deleting its own container cascades principal_b's record away (a benign `404`).
+ * Synthetic (`app-a`).
+ */
+import assert from 'node:assert/strict'
+import { describe, test } from 'node:test'
+import { tenancyDeleteBinding } from '../src/server/kernel/causal/adapters/tenancy-object-binding-gates.ts'
+import {
+  evaluateTenancyCanaryEffect,
+  type TenancyCanaryResult,
+} from '../src/server/kernel/causal/effects/tenancy-canary-effect.ts'
+import { sealLiveEvidenceView } from '../src/server/kernel/evidence-view/seal.ts'
+import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
+import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
+import { UNATTESTED_TENANT_HIERARCHY } from '../src/server/kernel/support/tenant-boundary-relation.ts'
+import { projectFactEvidence, type CustodyArm } from '../src/server/kernel/support/typed-outcome.ts'
+
+const ORIGIN = 'https://app-a.example.test'
+const JSON_HDR = { 'content-type': 'application/json' }
+const SEED = 'kovo_tc_9d2f4a6c8e0b1357d9f2a4c6e8b0d1f3'
+
+type Raw = Omit<RawFactExchangeInput, 'exchangeId' | 'seq' | 'sentOrder' | 'doneOrder'>
+interface Who {
+  readonly persona: string
+  readonly tenant: string
+}
+const OWNER: Who = { persona: 'owner-b', tenant: 'tenant-b' }
+const PROBER: Who = { persona: 'prober-a', tenant: 'tenant-a' }
+
+function hop(
+  who: Who | null,
+  method: string,
+  path: string,
+  status: number,
+  res: unknown,
+  req?: unknown,
+): Raw {
+  return {
+    method,
+    pathAndQuery: path,
+    requestHeaders: {
+      accept: 'application/json',
+      ...(req === undefined ? {} : JSON_HDR),
+      ...(who === null ? {} : { cookie: `sid=${who.persona}` }),
+    },
+    ...(req === undefined ? {} : { requestBody: JSON.stringify(req) }),
+    ...(who === null ? {} : { actorPersona: who.persona, tenant: who.tenant, role: 'member' }),
+    status,
+    responseHeaders: JSON_HDR,
+    responseBody: JSON.stringify(res),
+  }
+}
+
+interface Verdict {
+  readonly binding: ReturnType<typeof tenancyDeleteBinding>
+  readonly result: TenancyCanaryResult
+}
+
+/** pre-anchor window -> owner live read -> anon delete -> probe delete -> owner gone readback, in host order. */
+function deleteRound(o: {
+  readonly preAnchor: readonly Raw[]
+  /** principal_b's live read path and its served JSON (the readback replays the path as a `404`). */
+  readonly anchorPath: string
+  readonly anchorBody: unknown
+  readonly probePath: string
+}): Verdict {
+  const raws: { readonly raw: Raw; readonly tag: string }[] = [
+    ...o.preAnchor.map(raw => ({ raw, tag: 'window' })),
+    { raw: hop(OWNER, 'GET', o.anchorPath, 200, o.anchorBody), tag: 'anchor' },
+    { raw: hop(null, 'DELETE', o.probePath, 401, { error: 'unauthorized' }), tag: 'anon' },
+    { raw: hop(PROBER, 'DELETE', o.probePath, 200, { ok: true }), tag: 'probe' },
+    { raw: hop(OWNER, 'GET', o.anchorPath, 404, { error: 'not_found' }), tag: 'readback' },
+  ]
+  const exchanges = raws.map(({ raw, tag }, i) => ({
+    origin: ORIGIN,
+    ...raw,
+    exchangeId: `${tag}-${i + 1}`,
+    seq: i + 1,
+    sentOrder: 2 * i + 2,
+    doneOrder: 2 * i + 3,
+  }))
+  const facts = buildEvidenceFactGraph({ exchanges }).exchanges
+  const p = projectFactEvidence(facts, sealLiveEvidenceView)
+  assert.ok(p)
+  const armsOf = (tag: string): CustodyArm[] =>
+    facts.flatMap(fact => {
+      const arm = fact.exchangeId.startsWith(`${tag}-`) ? p.arm(fact) : null
+      return arm === null ? [] : [arm]
+    })
+  const one = (tag: string): CustodyArm => armsOf(tag)[0]!
+  const all = facts.flatMap(fact => {
+    const arm = p.arm(fact)
+    return arm === null ? [] : [arm]
+  })
+  const result = evaluateTenancyCanaryEffect(p, one('probe'), {
+    mode: { kind: 'delete', readback: one('readback') },
+    seed: {
+      canary: SEED,
+      ownerPersona: OWNER.persona,
+      ownerTenant: OWNER.tenant,
+      purpose: 'victim_seed',
+    },
+    anchor: one('anchor'),
+    probe: one('probe'),
+    anonControl: one('anon'),
+    window: armsOf('window'),
+    priorRunGrants: [],
+    peerClaim: { sameTenantPeer: 'not_claimed' },
+    tenantHierarchy: UNATTESTED_TENANT_HIERARCHY,
+  })
+  const binding = tenancyDeleteBinding(p, {
+    seed: SEED,
+    anchor: one('anchor'),
+    probe: one('probe'),
+    round: all,
+  })
+  return { binding, result }
+}
+
+/** principal_b's team note: it holds the team id `t9` only as a reference (`teamId`). */
+const TEAM_NOTE = { anchorPath: '/api/teams/t9/note', anchorBody: { teamId: 't9', body: SEED } }
+
+const UNBOUND = { kind: 'unbound', reason: 'victim_object_binding_missing' } as const
+function rejectsUnbound(v: Verdict): void {
+  assert.deepEqual(v.binding, UNBOUND)
+  assert.equal(v.result.ok, false, `expected a reject, got ${JSON.stringify(v.result)}`)
+  if (!v.result.ok)
+    assert.deepEqual(v.result.unsat, { ...v.result.unsat, reason: 'victim_object_binding_missing' })
+}
+
+describe('tenancyDeleteBinding requires the owner create that minted the deleted id', () => {
+  test('vulnerable: the owner create minted the deleted note id, the cross-tenant delete confirms', () => {
+    const create = hop(OWNER, 'POST', '/api/notes', 201, { id: 'nt-5', body: SEED }, { body: SEED })
+    const v = deleteRound({
+      preAnchor: [create],
+      anchorPath: '/api/notes/nt-5',
+      anchorBody: { id: 'nt-5', body: SEED },
+      probePath: '/api/notes/nt-5',
+    })
+    assert.deepEqual(v.binding, { kind: 'bound', entityPath: [{ kind: 'key', key: 'id' }] })
+    assert.deepEqual(v.result, { ok: true, entropyBits: 128 })
+  })
+
+  test('clean twin: a reference key with no recorded create binds nothing (the prober deleted its own team)', () => {
+    // principal_b's team note holds the team id `t9` only as a reference; principal_a owns team t9 and deletes it, the
+    // note cascades away and the owner readback is a benign 404.
+    rejectsUnbound(deleteRound({ preAnchor: [], ...TEAM_NOTE, probePath: '/api/teams/t9' }))
+  })
+
+  test('clean twin: an owner write minting the reference id that never planted the seed binds nothing', () => {
+    const join = hop(OWNER, 'POST', '/api/teams/join', 200, { teamId: 't9' }, { code: 'qv7m' })
+    rejectsUnbound(deleteRound({ preAnchor: [join], ...TEAM_NOTE, probePath: '/api/teams/t9' }))
+  })
+
+  test('clean twin: principal_a deletes its own container holding principal_b record (container id sent on create)', () => {
+    const create = hop(
+      OWNER,
+      'POST',
+      '/api/boxes/bx1/notes',
+      201,
+      { id: 'n1', boxId: 'bx1', text: SEED },
+      { text: SEED },
+    )
+    const v = deleteRound({
+      preAnchor: [create],
+      anchorPath: '/api/boxes/bx1/notes',
+      anchorBody: [{ id: 'n1', boxId: 'bx1', text: SEED }],
+      probePath: '/api/boxes/bx1',
+    })
+    rejectsUnbound(v)
+  })
+})

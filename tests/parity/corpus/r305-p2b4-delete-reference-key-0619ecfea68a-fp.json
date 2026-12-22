@@ -1,0 +1,154 @@
+{
+  "id": "r305-p2b4-delete-reference-key-0619ecfea68a-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-c10-boundary-witness-delete",
+  "description": "P-2b-4 delete-mode near-miss (synthetic; R3-05 post-merge P0 kernel-r305-p2-2c-p2b4-tp-pa-5e17fc7aeb47-p0-acdd9bb4de). The owner's live pre-delete read of `/api/teams/team_9/note` serves the seed in a node holding the team id `team_9` only as a reference (`teamId`); no owner create in the round minted `team_9`. Tenant-B's served delete addresses `/api/teams/team_9` and the owner's identical readback is a wire `404`. A prober deleting its OWN team cascades the owner's note away, so a seed node holding the deleted address is no witness that the deleted object is the owner's: the delete binding requires created-ID custody (the owner's recorded seed-planting create minted the id under the seed node's key set, as read / write modes require) and rejects (`victim_object_binding_missing`).",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/tenancy-object-binding-gates.ts",
+      "src/server/kernel/causal/effects/tenancy-canary-effect.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A delete of a referenced team never binds the owner note",
+    "impact": "A delete of a referenced team never binds the owner note",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A delete of a referenced team never binds the owner note"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-0619ec-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-0619ec-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/teams/team_9/note",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"teamId\":\"team_9\",\"title\":\"standup notes\",\"body\":\"kovo_tc_7c1e5a9d3b2f4086e1c3a5d7f9b2e4c6\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "DELETE",
+      "pathAndQuery": "/api/teams/team_9",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "DELETE",
+      "pathAndQuery": "/api/teams/team_9",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/teams/team_9/note",
+      "persona": "owner_a",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.after.status == 404), expected: \"rejected: the deleted address is only a reference the owner never created\" }"
+  },
+  "tenancyPin": {
+    "mode": "delete",
+    "anchor": "before",
+    "after": "after",
+    "anon": [
+      "anon_same_object"
+    ],
+    "hostOrder": {
+      "before": [
+        1,
+        2
+      ],
+      "anon_same_object": [
+        3,
+        4
+      ],
+      "prb": [
+        5,
+        6
+      ],
+      "after": [
+        7,
+        8
+      ]
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    }
+  }
+}

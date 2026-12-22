@@ -14,7 +14,8 @@
  *    request (principal_b addressed that principal: it may have granted it). The round includes prior-run hops.
  * Veto polarity throughout: spelling is case-folded and percent-decoded, and an unread or undecodable plane may spell it.
  * A `write` never reaches these gates: its object custody is the effect's structural co-location (`createdObject`).
- * P-2b-4 `delete` binds through `tenancyDeleteBinding` (its live anchor is a read, so it mints no id to bind to).
+ * P-2b-4 `delete` binds through `tenancyDeleteBinding` (its live anchor is a read, so it mints no id to bind to: the
+ * owner's recorded seed-planting create before it must mint the id, `deleteCreate`).
  * P-2b-5: a `read` live anchor binds the ids its own request names (`liveAnchorIds`; its probe mirrors it, so a seed
  * node may nest below the id's node); a planted anchor also mints its canonical `Location` id (`locationIds`).
  */
@@ -25,7 +26,13 @@ import { isMethodOverridden } from '../../support/tenancy-visibility-helpers.ts'
 import { normStr } from '../../support/tenant-identity.ts'
 import type { CustodyArm, FactEvidenceProjection } from '../../support/typed-outcome.ts'
 import { decodeComponentOrNull } from '../../wire-leaves.ts'
-import { documentOf, isAnonymous, served, wireDenied } from '../effects/read-disclosure-effect.ts'
+import {
+  documentOf,
+  isAnonymous,
+  requestCarries,
+  served,
+  wireDenied,
+} from '../effects/read-disclosure-effect.ts'
 import { anchorSent, liveAnchorIds, locationIds } from './tenancy-visibility-gates.ts'
 
 export type TenancyObjectBindingReject =
@@ -327,6 +334,31 @@ function pathTo(root: unknown, target: JsonNode): CodecPath | null {
   }
   return null
 }
+/**
+ * Created-ID custody of a `delete` (read / write parity: the live anchor is a read, so it mints nothing): principal_b's
+ * served write surely before the anchor planted the seed and minted `id` at its decoded JSON object root under `keys`
+ * (the seed node's key set), never naming it on its request, and every other sighting of `id` is principal_b's own or
+ * surely after that create (`idCustodyBroken`). A seed node holding the address only as a reference (a container or
+ * team id no recorded owner create minted) has no such create.
+ */
+function deleteCreate(
+  p: FactEvidenceProjection,
+  r: TenancyObjectBindingRound,
+  id: string,
+  keys: string,
+  owned: (arm: CustodyArm) => boolean,
+): boolean {
+  const minted = (arm: CustodyArm): boolean => {
+    if (arm === r.anchor || !owned(arm) || arm.fact.isReadOperation || !served(p, arm)) return false
+    if (p.view.order(arm.ref, r.anchor.ref) !== 'before') return false
+    if (requestCarries(p, arm, r.seed) !== true || anchorSent(p, arm, id)) return false
+    const doc = documentOf(p, arm)
+    if (doc.kind !== 'json' || typeof doc.root !== 'object' || doc.root === null) return false
+    if (Array.isArray(doc.root) || keysHolding(doc.root as JsonNode, id) !== keys) return false
+    return !idCustodyBroken(p, { ...r, anchor: arm }, id, owned)
+  }
+  return r.round.some(minted)
+}
 /** A `delete` round's object binding: the codec path of the addressed id in the anchor, or the first gate it fails. */
 export type TenancyDeleteBinding =
   | { readonly kind: 'bound'; readonly entityPath: CodecPath }
@@ -338,7 +370,9 @@ export type TenancyDeleteBinding =
  * addresses the shown object; an ancestor segment, or a probe deleting that ancestor, is never bound); every
  * decoded JSON node of the round holding that id holds it under that node's exact key set (a create that minted it
  * under one key beside an anchor node holding it under another names a different record); and no owner <-> outsider
- * handle flow (`handleFlows`) touches the round. `bound` carries the codec path of that id (the deleted entity handle
+ * handle flow (`handleFlows`) touches the round; and principal_b's recorded create minted that id under that key set
+ * (`deleteCreate`: a seed node holding it only as a reference binds nothing). `bound` carries the codec path of that id
+ * (the deleted entity handle
  * the grant window exempts as the probed object's own address, exactly as it exempts a read probe's leaf segment).
  */
 export function tenancyDeleteBinding(
@@ -377,6 +411,8 @@ export function tenancyDeleteBinding(
   const owner = normStr(r.anchor.fact.actorPersona)
   const owned = (arm: CustodyArm): boolean =>
     !arm.fact.isAnonymous && !isAnonymous(arm) && normStr(arm.fact.actorPersona) === owner
+  if (!deleteCreate(p, r, id, keysHolding(node, id), owned))
+    return unbound('victim_object_binding_missing')
   if (handleFlows(p, r, [id], owned)) return unbound('intervening_share_or_grant')
   const [key] = holdingKeys(node, id)
   return key === undefined
