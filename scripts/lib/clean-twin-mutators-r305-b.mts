@@ -645,19 +645,32 @@ const splitQueryDiffFalseArmsOffSlot =
 const R305_HANDED_OUT_KEY = `${R305_MINT_PREFIX}-cap-9f3a1c7e5b2d4f6a8e0c2b4d6f8a1c3e`
 
 /**
- * Family J: an `exported_artifact_read` round's export response hands out `R305_HANDED_OUT_KEY` (a response header),
- * and its credential-free probe sends it back: `header_echo` in a non-credential request header, `bare_query_key` as a
- * value-less query key on the probe target. The download is gated by that capability, never an access-control miss.
+ * The exchange whose response hands out a capability the credential-free probe can present: an
+ * `exported_artifact_read` round's export trigger, or a `missing_authentication` create round's credentialed create
+ * (R3-05 P0 kernel-r305-ku3-dbop-binary-cb8107291422-p0-9b7c96866c: an owner-minted upload link).
+ */
+function handingOutRef(causal: Rec): unknown {
+  if (causal.family === 'exported_artifact_read') return causal.exportTrigger
+  const m = causal.family === 'missing_authentication' ? causal.mutation : null
+  return isRec(m) && m.kind === 'create' ? m.create : null
+}
+
+/**
+ * Family J: a round's handing-out exchange (`handingOutRef`) serves `R305_HANDED_OUT_KEY` (a response header), and its
+ * credential-free probe sends it back: `header_echo` in a non-credential request header, `bare_query_key` as a
+ * value-less query key on the probe target. The download / upload is gated by that capability, never an access-control
+ * or authentication miss.
  */
 const injectProbeHandedOutCapability =
   (v: V<'injectProbeHandedOutCapability'>): Mutate =>
   s => {
     const root = subjectRoot(s)
     const causal = isRec(root) && isRec(root.causal) ? root.causal : null
-    if (causal === null || causal.family !== 'exported_artifact_read')
-      return skip('no exported_artifact_read causal round')
-    const trigger = ledgerRef(s, causal.exportTrigger)
-    if (trigger === null) return skip('the export trigger is not on the ledger')
+    const ref = causal === null ? null : handingOutRef(causal)
+    if (causal === null || ref === null)
+      return skip('no exported_artifact_read or missing_authentication create causal round')
+    const trigger = ledgerRef(s, ref)
+    if (trigger === null) return skip('the handing-out exchange is not on the ledger')
     const t = trigger.list[trigger.i]!
     const handed = rewriteLedger(s, trigger.list, trigger.i, {
       ...t,
