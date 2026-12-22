@@ -111,38 +111,14 @@ export function buildMountedSpecProbePlan(prefixes: readonly string[]): MountedS
   return { directPaths: [...direct], discoveryConfigPaths: [...config] }
 }
 
-/** True when every segment of `prefix` is a literal (never a `{param}` / `:param` template slot). */
-function isLiteralPrefix(prefix: string): boolean {
-  if (prefix === '') return true
-  if (!prefix.startsWith('/')) return false
-  return prefix
-    .split('/')
-    .slice(1)
-    .every(seg => seg !== '' && !seg.includes('{') && !seg.startsWith(':'))
-}
-
-/** True when `path` is a self-named spec document `/<literal prefix>/<leaf>/<leaf>.json|yaml`. */
-function isSelfNamedSpecPath(path: string): boolean {
-  const slash = path.lastIndexOf('/')
-  const file = path.slice(slash + 1)
-  const dir = path.slice(0, slash)
-  const ext = SELF_NAMED_SPEC_EXTS.find(e => file.endsWith(e))
-  if (ext === undefined || dir === '' || !isLiteralPrefix(dir)) return false
-  return dir.slice(dir.lastIndexOf('/') + 1) === file.slice(0, -ext.length)
-}
-
 /**
- * True when `pathTemplate` is one of the host's own spec-discovery probe locations: a conventional spec or
- * discovery-config location at the root or under a literal mount prefix, or a self-named mounted spec document. Every
- * probe exchange is recorded (and so replayed into the run's wire templates) whether or not its body was a structural
- * spec document; a spec location is a discovery resource, never an application operation, so consumers drop it.
+ * True when `pathTemplate` is exactly one of the conventional root spec locations (`RUNTIME_DECLARED_SPEC_PATH_TABLE`).
+ * Exact match only: a suffix or self-named test over arbitrary literal prefixes would also drop never-probed
+ * application routes (`/api/docs`, `/reports/reports.json`). Mounted and discovery-config probe exchanges that reach
+ * the wire templates stay ordinary GETs; the floor's anonymous soft-404 body differential rejects them before the kernel.
  */
 export function isRuntimeDeclaredSpecProbePath(pathTemplate: string): boolean {
-  if (isSelfNamedSpecPath(pathTemplate)) return true
-  return [...RUNTIME_DECLARED_SPEC_PATHS, ...RUNTIME_SPEC_DISCOVERY_CONFIG_PATHS].some(
-    suffix =>
-      pathTemplate.endsWith(suffix) && isLiteralPrefix(pathTemplate.slice(0, -suffix.length)),
-  )
+  return Object.hasOwn(RUNTIME_DECLARED_SPEC_PATH_TABLE, pathTemplate)
 }
 
 /** Swagger-UI / API-doc keys whose string value names a spec or config document (JSON keys, JS props, HTML attrs). */

@@ -83,15 +83,18 @@ describe('mounted spec probe plan', () => {
     assert.equal(new Set(plan.directPaths).size, plan.directPaths.length)
   })
 
-  it('marks mounted and self-named probe paths as discovery resources, never application routes', () => {
-    for (const p of [
-      '/app-ctx/api-docs',
-      '/app-ctx/app-ctx.json',
-      '/app-ctx/swagger-ui/',
-      '/openapi.json',
-    ])
+  it('marks only the exact conventional root spec locations as probe paths, never suffix look-alikes', () => {
+    for (const p of ['/openapi.json', '/v3/api-docs', '/api/openapi.json'])
       assert.equal(isRuntimeDeclaredSpecProbePath(p), true, p)
-    for (const p of ['/api/orders', '/api/projects/{id}/docs', '/app-ctx/items.json'])
+    for (const p of [
+      '/api/orders',
+      '/api/projects/{id}/docs',
+      '/app-ctx/items.json',
+      '/api/docs',
+      '/reports/reports.json',
+      '/app-ctx/app-ctx.json',
+      '/app-ctx/api-docs',
+    ])
       assert.equal(isRuntimeDeclaredSpecProbePath(p), false, p)
   })
 })
