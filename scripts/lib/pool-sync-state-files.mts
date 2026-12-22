@@ -28,7 +28,11 @@ type Probe =
 export type StateFileCell =
   | { readonly state: 'skip' | 'missing' | 'drift' | 'synced' | 'error'; readonly detail: string }
   | { readonly state: 'ok'; readonly detail: null }
-type SshResult = { readonly code: number | null; readonly stdout: string; readonly stdinError?: string | null }
+type SshResult = {
+  readonly code: number | null
+  readonly stdout: string
+  readonly stdinError?: string | null
+}
 export interface StateFileSyncCtx<N> {
   readonly check: boolean
   readonly local: { readonly stateFiles: Readonly<Record<string, LocalStateFile | null>> }
@@ -60,7 +64,10 @@ export function readLocalStateFile(
   } catch (err) {
     const code = (err as NodeJS.ErrnoException | null)?.code
     if (code === 'ENOENT') return null
-    throw new PoolSyncError(`${marker.toLowerCase()}_unreadable`, `cannot read ${path} (${code ?? 'error'})`)
+    throw new PoolSyncError(
+      `${marker.toLowerCase()}_unreadable`,
+      `cannot read ${path} (${code ?? 'error'})`,
+    )
   }
 }
 

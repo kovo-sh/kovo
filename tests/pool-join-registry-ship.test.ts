@@ -26,8 +26,12 @@ import { hermeticHostEnv } from './helpers/hermetic-host-env.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
 // Untyped .mjs modules: loaded by URL, as tests/worker-memcap-host-shape.test.ts does.
-const memcap = await import(pathToFileURL(join(REPO_ROOT, 'scripts', 'lib', 'worker-memcap.mjs')).href)
-const { RESERVES } = await import(pathToFileURL(join(REPO_ROOT, 'scripts', 'lib', 'pool-profiles.mjs')).href)
+const memcap = await import(
+  pathToFileURL(join(REPO_ROOT, 'scripts', 'lib', 'worker-memcap.mjs')).href
+)
+const { RESERVES } = await import(
+  pathToFileURL(join(REPO_ROOT, 'scripts', 'lib', 'pool-profiles.mjs')).href
+)
 const POOL_JOIN = join(REPO_ROOT, 'scripts', 'pool-join.sh')
 const POOL_SYNC = join(REPO_ROOT, 'scripts', 'kovo-pool-sync.mjs')
 const NODE_REGISTRY_CLI = join(REPO_ROOT, 'scripts', 'lib', 'pool-node-registry.mts')
