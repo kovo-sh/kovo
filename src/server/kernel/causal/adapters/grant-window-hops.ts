@@ -415,7 +415,7 @@ function cookieValue(header: string): string {
 }
 
 /** One header field value's pieces: the whole value, its `;` / `,` / whitespace / `<>` runs, and each `k=v` run's `v`. */
-function headerPieces(value: string): readonly string[] {
+export function headerPieces(value: string): readonly string[] {
   const runs = [...value]
     .map(c => (';,<> \t'.includes(c) ? ' ' : c))
     .join('')

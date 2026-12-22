@@ -42,6 +42,8 @@
  * other hops are not all refusals or principal_b's own query-free reads vetoes); seeds may be host-drawn formatted mints;
  * a `read` anon control may be a canonical refusal (`exchangeRefusal`, never a `404`); a `write` one may replay the
  * probe strictly after the readback; principal_b's own served prior-run safe read is no grant.
+ * P-2b-6: window hops go through `windowMayGrant` (an inert clean refusal is no grant), and a `read` anon control may be
+ * the exact credential-only replay refused `400` (`anonReplayWithheld`).
  */
 import { all, evaluateObligationTree, need, quiet } from '../../primitives/obligation-core.ts'
 import type { ObligationUnsat } from '../../primitives/obligation-types.ts'
@@ -70,6 +72,8 @@ import {
   type FactEvidenceProjection,
 } from '../../support/typed-outcome.ts'
 import { crossTenantGrantWindow, NO_ISSUED_EXEMPTIONS } from '../adapters/grant-window-hops.ts'
+import { windowMayGrant } from '../adapters/tenancy-window-grant.ts'
+import { anonReplayWithheld } from '../adapters/tenancy-anon-refusal.ts'
 import type { GrantWindowRejectCode } from '../grant-window.ts'
 import {
   anonWithholdsKey,
@@ -498,8 +502,9 @@ export function evaluateTenancyCanaryEffect(
   }
   // The swap leg below vetoes any refused-read control but a cookie-free one before the probe or one after it.
   const controls = swap === null ? [] : [swap.swap, swap.denied]
+  const windowRound = { anchor: e.anchor, round: pool }
   const grants = e.window
-    .filter(arm => !controls.includes(arm) && mayGrant(p, arm))
+    .filter(arm => !controls.includes(arm) && windowMayGrant(p, arm, windowRound))
     .map(arm => arm.fact.exchangeId)
   const boundary = evaluateObligationTree(BOUNDARY, p.view, { arms, groups: { grants } })
   if (!boundary.ok)
@@ -527,7 +532,7 @@ export function evaluateTenancyCanaryEffect(
     return uncontrolled('anon_not_anonymous')
   if (
     !wireDenied(p, e.anonControl) &&
-    !(m.kind === 'read' && withheld(e.anonControl)) &&
+    !(m.kind === 'read' && (withheld(e.anonControl) || anonReplayWithheld(p, e, grants))) &&
     !(swap !== null && anonWithholdsKey(p, e.anonControl, swap.key))
   )
     return uncontrolled('anon_not_denied')
