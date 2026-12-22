@@ -7,6 +7,7 @@ import { flattenJson } from '../../proof-kernel/reflection.ts'
 import { statusFramesNoContent } from '../evidence-view/wire-completeness.ts'
 import {
   assessPublicness as assessPublicnessKernel,
+  isAnonymousActor,
   type PublicnessAssessment,
 } from '../../proof-kernel/publicness.ts'
 import { type PrivilegeOrder, sharedAttestedTiers } from './oracle-invariants-role-premise.ts'
@@ -379,6 +380,17 @@ export function isDeniedControlStatus(status: number | null): boolean {
   return outcomeIsDeniedOrNotFound(foldStatus(status))
 }
 export const isDenied = isDeniedControlStatus
+/**
+ * C60-87266B: the ONE peer-denial control predicate. An `unauthenticated` (401) outcome for an identified (named or
+ * tenanted) persona is the server authenticating nobody (expired session, unaccepted credential), never that peer's
+ * authorization decision (same axis as `isBoundPeerDenial`). An anonymous 401 stays the login-wall baseline that the
+ * callers' own anonymous-control rules already scope (an auth-bypass differential vs an anonymous probe).
+ */
+export function isPeerDenialControl(control: Pick<ImpactStep, 'status' | 'actor'>): boolean {
+  if (!isDeniedControlStatus(control.status)) return false
+  if (foldStatus(control.status).kind !== 'unauthenticated') return true
+  return isAnonymousActor(control.actor) && actorTenants(control.actor).size === 0
+}
 
 /** B1: a derived (capability) credential with no server-bound tenant is an UNKNOWN principal — it supports no peer-denial or cross-tenant inference. */
 export function isUnknownDerivedPrincipal(

@@ -22,7 +22,7 @@ import {
   stepReadsState,
   actorsShareTenant,
   actorsAreCrossTenant,
-  isDenied,
+  isPeerDenialControl,
   actorTenants,
   isMutatingMethod,
 } from './oracle-invariants-1.ts'
@@ -314,7 +314,7 @@ export function assessReadDisclosure(args: {
       control =>
         control.arm === 'control' &&
         control.actor.handle !== null &&
-        isDenied(control.status) &&
+        isPeerDenialControl(control) &&
         sameImpactTarget(control, probe) &&
         !isBogusIdSelectivity404(control, probe, steps) &&
         (actorsShareTenant(control.actor, probe.actor) ||
