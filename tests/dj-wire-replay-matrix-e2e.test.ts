@@ -292,6 +292,7 @@ async function rig(t: Pick<TestContext, 'after'>, twin: Twin, backgroundJob?: Ba
   })
   assert.equal(lab.kind, 'bound')
   let snapshots = 0
+  let scope: unknown = null
   const dbSnapshots: ProveDbSnapshotPort =
     lab.kind !== 'bound'
       ? { kind: 'unavailable', reason: 'test_no_lab_db' }
@@ -299,8 +300,11 @@ async function rig(t: Pick<TestContext, 'after'>, twin: Twin, backgroundJob?: Ba
           kind: 'bound',
           capture: async (targets, ownership, signal) => {
             backgroundJob?.(snapshots, file)
-            // A lab fixture reset before each bracket's `s0` (off the wire): every round re-proves from the seed.
-            if (snapshots % 4 === 0) {
+            // A lab fixture reset before each bracket's `s0` (off the wire): every round re-proves from the seed. A
+            // new bracket scope is a new bracket (a round reads `s0..s3` and, KU-1, its peer window `s4..s6`).
+            const fresh = targets !== scope
+            scope = targets
+            if (fresh) {
               const db = new DatabaseSync(file)
               db.exec(RESET_PLANTED)
               db.close()

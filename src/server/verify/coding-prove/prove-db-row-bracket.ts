@@ -14,7 +14,9 @@
  * after it the host sends the peer's own-row run of the probe's request (`peerOwn`: the probe's bytes with the victim
  * key swapped for the peer's planted row key, on the peer replay's own plane), the session-capability witness the
  * kernel's `canonical_op_denied` control needs, AFTER every bracket read (DJ-DBDIFF S8: it never spends a one-shot
- * capability before the denial nor leaks into a snapshot). `armDbRowDiffRequest` cites the probe, every round exchange
+ * capability before the denial nor leaks into a snapshot). KU-1: then `s4PeerPost` < `s5PeerPersist` < the peer's
+ * byte re-send of that run < `s6PeerRepeat` (the peer command-transition window, `DbRowDiffBracket.transition`).
+ * `armDbRowDiffRequest` cites the probe, every round exchange
  * inside `(s0, s1)` and the broker's origin quiescence (an inclusive seq span from the cursor the bracket opened on the
  * round's lease right before `s0`, no warmup hop: `openDbBracketCursor`), and hands the kernel a
  * `CrossTenantDbBracketRequest` carrying
@@ -32,6 +34,7 @@ import {
 import type {
   DbRowDiffBracket,
   DbRowDiffOriginQuiesce,
+  PeerCommandTransitionWindow,
 } from '../../kernel/causal/db-row-diff-types.ts'
 import type { CrossTenantDbBracketRequest } from '../../kernel/causal/adapters/authz-causal-bridge-helpers.ts'
 import type { DbRowGrantPremise } from '../../kernel/support/tenancy-grant-provenance.ts'
@@ -80,7 +83,9 @@ import {
   type AutoReplayAuthorship,
 } from './wire-replay-custody.ts'
 
-const PHASES: readonly DbBracketPhase[] = ['s0PreControl', 's1PreProbe', 's2PostProbe', 's3Persist']
+const PHASES = ['s0PreControl', 's1PreProbe', 's2PostProbe', 's3Persist'] as const
+/** KU-1: the peer command-transition window's reads, after `peerOwn` (`sendPeerTransitionWindow`). */
+const WINDOW_PHASES = ['s4PeerPost', 's5PeerPersist', 's6PeerRepeat'] as const
 
 /** The kernel's slot name of one write-bracket phase (`snapshotId` is `<epochId>:<slot>`). */
 function kernelPhaseOf(phase: DbBracketPhase): DbSnapshotPhase {
@@ -93,6 +98,12 @@ function kernelPhaseOf(phase: DbBracketPhase): DbSnapshotPhase {
       return 's2'
     case 's3Persist':
       return 's3'
+    case 's4PeerPost':
+      return 's4'
+    case 's5PeerPersist':
+      return 's5'
+    case 's6PeerRepeat':
+      return 's6'
     default:
       return assertNever(phase, 'DbBracketPhase')
   }
@@ -109,6 +120,12 @@ function predecessorOf(phase: DbBracketPhase): DbBracketPhase | null {
       return 's1PreProbe'
     case 's3Persist':
       return 's2PostProbe'
+    case 's4PeerPost':
+      return 's3Persist'
+    case 's5PeerPersist':
+      return 's4PeerPost'
+    case 's6PeerRepeat':
+      return 's5PeerPersist'
     default:
       return assertNever(phase, 'DbBracketPhase')
   }
@@ -118,8 +135,8 @@ function predecessorOf(phase: DbBracketPhase): DbBracketPhase | null {
  * The ONE planted row of another principal the hop addresses (`null`: none, several, or an ambiguous address), read
  * through the kernel's own row-address judges: a high-entropy key on the request target or as the body's one map key
  * (`probeAddressSlot`, never a value leaf), or (G2) a small integer key on exactly ONE decoded terminal request-target
- * slot (`smallIntAddressSlot`) of a hop carrying a fresh round `mutationCanary` (the kernel credits a small-int write
- * only on that canary's changed cell). G4: the address is disambiguated against EVERY planted row before the actor's own
+ * slot (`smallIntAddressSlot`): the kernel credits a small-int write only on the probe's own mutation canary's changed
+ * cell or (KU-1) on the peer command-transition window every write bracket reads (`sendPeerTransitionWindow`). G4: the address is disambiguated against EVERY planted row before the actor's own
  * rows are set aside, so a key the actor's row of another table shares (principal_a's `tasks/<k>` beside principal_b's
  * `projects/<k>`), or an address that also names an actor-owned or co-owned row, fails closed instead of cross-binding
  * to principal_b's row.
@@ -127,16 +144,14 @@ function predecessorOf(phase: DbBracketPhase): DbBracketPhase | null {
 function bracketTargetOf(
   targets: readonly DbRowTarget[],
   hop: Pick<PreProbeHop, 'persona' | 'method' | 'resolvedUrl' | 'resolvedHeaders' | 'resolvedBody'>,
-  mutationCanaries: readonly string[],
 ): DbRowTarget | null {
   const values = hopRequestValues(hop)
   if (values === null) return null
   const actor = norm(hop.persona)
-  const carriesCanary = mutationCanaries.some(c => [...values.carried].some(v => v.includes(c)))
   const addressed = (pk: string): boolean =>
     isValidBaselineObjectId(pk)
       ? probeAddressSlot(values, pk) !== null
-      : carriesCanary && hopSmallIntAddresses(hop, pk)
+      : hopSmallIntAddresses(hop, pk)
   const hits = targets.filter(t => addressed(t.pk))
   const foreign = hits.filter(t => t.owner !== null && t.owner.principal !== actor)
   const target = foreign.length === 1 ? foreign[0]! : null
@@ -218,11 +233,14 @@ async function sendPeerOwnRun(
   state: RoundState,
   target: DbRowTarget,
   onCounter: CounterSink,
-): Promise<void> {
+): Promise<CausalArm | null> {
   const replay = state.dbRowSnapshots.peerReplay
-  if (replay === null) return
+  if (replay === null) return null
   const pk = peerRowPkOf(core, target, replay.arm.persona)
-  if (pk === null) return onCounter('coding_prove.db_row_bracket.peer_own_row_missing')
+  if (pk === null) {
+    onCounter('coding_prove.db_row_bracket.peer_own_row_missing')
+    return null
+  }
   // G2: a small integer key swaps on its ONE request-target slot only (`1` in `127.0.0.1` or `/v1/` is no key).
   const high = isValidBaselineObjectId(target.pk)
   const swap = (v: string): string => v.replaceAll(target.pk, pk)
@@ -240,8 +258,33 @@ async function sendPeerOwnRun(
     demandKey: `${replay.arm.demandKey}\0peer_own\0${pk}`,
   }
   const plan = { intent: state.settlementIntent, arms: [arm], onCounter }
-  await runArmSandwich(state.exchanges, plan, replay.dispatch)
+  const [sent] = await runArmSandwich(state.exchanges, plan, replay.dispatch)
   onCounter('coding_prove.db_row_bracket.peer_own_sent')
+  return sent === undefined || sent.kind === 'failed' ? null : arm
+}
+
+/**
+ * KU-1: the peer command-transition window after `peerOwn` (`DbRowDiffBracket.transition`): `s4PeerPost`,
+ * `s5PeerPersist`, the peer's byte re-send of its own-row run (its own demand, so never adopted as `peerOwn`), then
+ * `s6PeerRepeat`. The kernel credits a canary-less state transition only on this window; any read missing leaves the
+ * bracket window-less (its other credits stand as before).
+ */
+async function sendPeerTransitionWindow(
+  core: ProveHostCore,
+  state: RoundState,
+  own: CausalArm,
+  signal: AbortSignal,
+): Promise<void> {
+  const replay = state.dbRowSnapshots.peerReplay
+  if (replay === null) return
+  await captureRoundDbSnapshot(core, state, 's4PeerPost', signal)
+  await captureRoundDbSnapshot(core, state, 's5PeerPersist', signal)
+  const onCounter: CounterSink = (name, delta) => core.onCounter?.(name, delta)
+  const repeat: CausalArm = { ...own, demandKey: `${own.demandKey}\0repeat` }
+  const plan = { intent: state.settlementIntent, arms: [repeat], onCounter }
+  await runArmSandwich(state.exchanges, plan, replay.dispatch)
+  onCounter('coding_prove.db_row_bracket.peer_own_repeat_sent')
+  await captureRoundDbSnapshot(core, state, 's6PeerRepeat', signal)
 }
 
 /**
@@ -321,10 +364,7 @@ export async function bracketDbRowPreWindow(
         located.map(l => l.target),
       )
     : null
-  const mutationCanaries = state.canaries.flatMap(c =>
-    c.kind === 'mutationCanary' ? [c.plaintext] : [],
-  )
-  const target = planted === null ? null : bracketTargetOf(planted.targets, hop, mutationCanaries)
+  const target = planted === null ? null : bracketTargetOf(planted.targets, hop)
   if (planted === null || target === null || intent.kind !== 'tenancy') return arms()
   core.onCounter?.('coding_prove.db_row_bracket.opened')
   // DBOP M2 (E7): the round's lease and the broker's seq cursor open before `s0` (no warmup hop anchors the window).
@@ -372,15 +412,29 @@ export async function bracketDbRowPreWindow(
   await captureRoundDbSnapshot(core, state, 's1PreProbe', signal)
 }
 
-/** The ONE snapshot of each phase (`null`: a phase missing or read twice). */
-function phaseFacts(state: RoundState): Record<DbBracketPhase, HostDbRowSnapshotFact> | null {
-  const one = (phase: DbBracketPhase): HostDbRowSnapshotFact | null => {
-    const read = state.dbRowSnapshots.snapshots.filter(s => s.phase === phase)
-    return read.length === 1 ? read[0]!.fact : null
-  }
-  const [s0PreControl, s1PreProbe, s2PostProbe, s3Persist] = PHASES.map(one)
+/** The ONE snapshot of `phase` (`null`: missing or read twice). */
+function onePhaseFact(state: RoundState, phase: DbBracketPhase): HostDbRowSnapshotFact | null {
+  const read = state.dbRowSnapshots.snapshots.filter(s => s.phase === phase)
+  return read.length === 1 ? read[0]!.fact : null
+}
+
+type BasePhase = (typeof PHASES)[number]
+
+/** The ONE snapshot of each base phase (`null`: a phase missing or read twice). */
+function phaseFacts(state: RoundState): Record<BasePhase, HostDbRowSnapshotFact> | null {
+  const [s0PreControl, s1PreProbe, s2PostProbe, s3Persist] = PHASES.map(p => onePhaseFact(state, p))
   if (!s0PreControl || !s1PreProbe || !s2PostProbe || !s3Persist) return null
   return { s0PreControl, s1PreProbe, s2PostProbe, s3Persist }
+}
+
+/** KU-1: the round's whole, host-signed peer command-transition window (`null`: any of its reads missing). */
+function transitionWindowOf(state: RoundState): PeerCommandTransitionWindow | null {
+  const [s4PeerPost, s5PeerPersist, s6PeerRepeat] = WINDOW_PHASES.map(p => onePhaseFact(state, p))
+  if (!s4PeerPost || !s5PeerPersist || !s6PeerRepeat) return null
+  const key = state.dbRowSnapshots.signingKey
+  const facts = [s4PeerPost, s5PeerPersist, s6PeerRepeat]
+  if (!facts.every(f => verifyHostDbRowSnapshotFact(f, key))) return null
+  return { kind: 'peer_command_transition', s4PeerPost, s5PeerPersist, s6PeerRepeat }
 }
 
 /**
@@ -397,6 +451,7 @@ export function buildDbRowDiffBracket(
   if (scope === null || facts === null) return null
   if (scope.target.table !== target.table || scope.target.pk !== target.pk) return null
   if (!PHASES.every(p => verifyHostDbRowSnapshotFact(facts[p], ledger.signingKey))) return null
+  const transition = transitionWindowOf(state)
   return {
     kind: 'db_row_diff',
     targetTable: target.table,
@@ -409,6 +464,7 @@ export function buildDbRowDiffBracket(
     probeExchangeId: probeId,
     originQuiesce,
     grantPremise,
+    ...(transition === null ? {} : { transition }),
   }
 }
 
@@ -485,7 +541,10 @@ export async function armDbRowDiffRequest(
   })
   if (window.kind === 'refused') return { kind: 'unarmed', reason: window.reason }
   await captureRoundDbSnapshot(core, state, 's3Persist', signal)
-  await sendPeerOwnRun(core, state, scope.target, (name, delta) => core.onCounter?.(name, delta))
+  const own = await sendPeerOwnRun(core, state, scope.target, (name, delta) =>
+    core.onCounter?.(name, delta),
+  )
+  if (own !== null) await sendPeerTransitionWindow(core, state, own, signal)
   const controls = exchangesBetween(state, s0.endOrder, s1.startOrder)
   const anon = controls.find(e => e.roleTag === 'anon')
   if (anon === undefined) return { kind: 'unarmed', reason: 'db_bracket_anon_control_missing' }
