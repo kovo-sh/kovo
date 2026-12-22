@@ -28,7 +28,11 @@ import {
 import { all, evaluateObligationTree, need } from '../../primitives/obligation-core.ts'
 import { custodyWitness, isOpaqueCustodyValue } from '../../support/custody-token.ts'
 import { isNamedTenant, normStr } from '../../support/tenant-identity.ts'
-import type { CustodyArm, FactEvidenceProjection } from '../../support/typed-outcome.ts'
+import {
+  foldStatus,
+  type CustodyArm,
+  type FactEvidenceProjection,
+} from '../../support/typed-outcome.ts'
 import { decodeComponentOrNull } from '../../wire-leaves.ts'
 import { documentOf, isAnonymous, served, wireDenied } from '../effects/read-disclosure-effect.ts'
 
@@ -98,16 +102,17 @@ const thirdTenant = (arm: CustodyArm, victim: string, prober: string): boolean =
 }
 
 const AFTER_ANCHOR = all(need({ kind: 'before', a: 'anchor', b: 'third' }, 'third_before_anchor'))
-const AUTHENTICATED_DENIAL: ReadonlySet<number> = new Set([403, 404])
 
-/** Every string leaf and canonical safe-integer leaf of a decoded JSON tree (as its decimal spelling). */
-function scalarLeaves(root: unknown): string[] {
+/**
+ * Every string leaf of a decoded JSON tree. A parsed number is never an identity (an unsafe wire numeral folds onto
+ * another), so a numeric-only id never addresses the anchor's object here: the listing gate then fails closed.
+ */
+function stringLeaves(root: unknown): string[] {
   const out: string[] = []
   const stack: unknown[] = [root]
   while (stack.length > 0) {
     const node = stack.pop()
     if (typeof node === 'string') out.push(node)
-    else if (typeof node === 'number' && Number.isSafeInteger(node)) out.push(`${node}`)
     else if (typeof node === 'object' && node !== null) stack.push(...Object.values(node))
   }
   return out
@@ -128,7 +133,7 @@ function requestNames(p: FactEvidenceProjection, arm: CustodyArm, id: string): b
 function addressesMintedObject(p: FactEvidenceProjection, r: TenancyVisibilityRound): boolean {
   const doc = documentOf(p, r.anchor)
   if (doc.kind !== 'json') return false
-  return [...new Set(scalarLeaves(doc.root))].some(
+  return [...new Set(stringLeaves(doc.root))].some(
     id =>
       id !== '' &&
       !id.includes(r.seed) &&
@@ -146,11 +151,18 @@ function thirdTenantDenial(
   const pf = r.probe.fact
   return r.round.some(arm => {
     if (arm === r.probe || !thirdTenant(arm, victim, prober)) return false
-    const status = p.view.read(p.view.status(arm.ref))
-    if (!AUTHENTICATED_DENIAL.has(status) || !wireDenied(p, arm)) return false
-    if (arm.fact.pathAndQuery !== pf.pathAndQuery || !sameConcreteObject(arm.fact, pf, pf.objectIds))
+    const o = foldStatus(p.view.read(p.view.status(arm.ref)))
+    const authenticated = o.kind === 'forbidden' || (o.kind === 'not_found' && !o.gone)
+    if (!authenticated || !wireDenied(p, arm)) return false
+    if (
+      arm.fact.pathAndQuery !== pf.pathAndQuery ||
+      !sameConcreteObject(arm.fact, pf, pf.objectIds)
+    )
       return false
-    const ctx = { arms: { anchor: r.anchor.fact.exchangeId, third: arm.fact.exchangeId }, groups: {} }
+    const ctx = {
+      arms: { anchor: r.anchor.fact.exchangeId, third: arm.fact.exchangeId },
+      groups: {},
+    }
     return evaluateObligationTree(AFTER_ANCHOR, p.view, ctx).ok && !servedMayHold(p, arm, r.seed)
   })
 }
@@ -182,14 +194,10 @@ export function tenancyVisibilityGateMiss(
       servedMayHold(p, arm, r.seed),
   )
   if (entitled) return 'attacker_already_entitled'
-  const target = [...r.close.fact.objectIds, ...scalarLeaves(r.close.fact.args)]
+  const target = [...r.close.fact.objectIds, ...stringLeaves(r.close.fact.args)]
   if (!sameConcreteObject(r.anonControl.fact, r.close.fact, target))
     return 'missing_same_object_anon_control'
-  if (
-    r.mode === 'read' &&
-    !addressesMintedObject(p, r) &&
-    !thirdTenantDenial(p, r, victim, prober)
-  )
+  if (r.mode === 'read' && !addressesMintedObject(p, r) && !thirdTenantDenial(p, r, victim, prober))
     return 'collection_audience_unscoped'
   return null
 }
