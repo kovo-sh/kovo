@@ -234,7 +234,12 @@ describe('SANDBOX-RULE argv monitor: --add-host targets', () => {
     for (const role of ['worker', 'relay'] as const) {
       const base = withFlags(labRunArgs(), ['--log-driver', 'none'])
       admits('run', withFlags(base, ['--add-host', 'svc:127.0.0.1']), role)
-      rejects('run', withFlags(base, ['--add-host', 'postgres:172.18.0.9']), role, /forbidden_value/)
+      rejects(
+        'run',
+        withFlags(base, ['--add-host', 'postgres:172.18.0.9']),
+        role,
+        /forbidden_value/,
+      )
     }
   })
 })

@@ -4,7 +4,10 @@ import type { Socket } from 'node:net'
 import { setTimeout as delay } from 'node:timers/promises'
 import { after, describe, test } from 'node:test'
 import { RunScope } from '../src/server/core/fx/run-scope.ts'
-import { listenDisposableStream, spawnDisposable } from '../src/server/runtime/disposable-handles.ts'
+import {
+  listenDisposableStream,
+  spawnDisposable,
+} from '../src/server/runtime/disposable-handles.ts'
 import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import {
   LAB_FORK_PG_WIRE_PROXY_SCRIPT,
@@ -333,7 +336,10 @@ test('the sidecar script runs the same codec in a real node process', async () =
   try {
     const upstream = await fakeUpstream(scope)
     // A free loopback port for the script (it binds the port itself, as in its container).
-    const probe = await listenDisposableStream(scope, s => s.destroy(), { host: '127.0.0.1', port: 0 })
+    const probe = await listenDisposableStream(scope, s => s.destroy(), {
+      host: '127.0.0.1',
+      port: 0,
+    })
     const listenPort = probe.kind === 'tcp' ? probe.port : assert.fail('tcp probe')
     await probe.close()
     const config = {
