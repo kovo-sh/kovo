@@ -14,9 +14,11 @@
  * SIGTERM, stdio pipes, cwd, and env all reach the worker unchanged.
  *
  * Proportional slice caps (`proportionalSliceCaps`, scripts/lib/worker-memcap-proportional.mts): both slices nest
- * under `kovo.slice`, sized from the live host (`os.totalmem()` / `os.availableParallelism()`) minus the node-role
- * reserve (pool-profiles RESERVES; role = `nodeRole`: the `KOVO_POOL_NODE` pool node's `interactive` flag,
- * unknown/unset -> `local`, the larger desktop reserve; `kovo.slice` runs at CPUWeight=100 on every role, never idle).
+ * under `kovo.slice`, sized from the HOST (`os.totalmem()` / `os.cpus().length`, the online CPUs; never the caller's
+ * affinity- or cgroup-quota-constrained `os.availableParallelism()`, which made a gate running inside a throttled
+ * `kovo.slice` re-size it from its own quota and ratchet it down) minus the node-role reserve (pool-profiles RESERVES;
+ * role = `nodeRole`: the `KOVO_POOL_NODE` pool node's `interactive` flag; unset or absent from the registry ->
+ * `unknown`, which fails closed: no slice is ever (re)sized for it; `kovo.slice` runs at CPUWeight=100, never idle).
  * `applySliceCaps` checks the user manager delegates cpu + memory, sets `kovo.slice` first (stderr event
  * `memcap.proportional_kovo_slice_applied`), then the child slice (`systemctl --user set-property --runtime`,
  * best-effort, one structured stderr line on failure). `KOVO_WORKERS_MEM_MAX` still overrides the worker
@@ -43,7 +45,7 @@
 
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { availableParallelism, totalmem } from 'node:os'
+import { cpus, totalmem } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { DEFAULT_POOL, KOVO_SLICE_MEMORY_HIGH_RATIO, nodeRole as placementRole, RESERVES } from './pool-profiles.mjs'
@@ -111,19 +113,25 @@ function hermeticTest(env) {
  * Node role from `KOVO_POOL_NODE` (set on pool-placed jobs) looked up in the pool registry (default: the
  * live compute-pool registry, pool-registry.mts `loadPoolConfig({ env })`, read only when `KOVO_POOL_NODE` is set,
  * so a node enrolled by scripts/pool-join.sh gets headless caps; a malformed registry throws PoolConfigError):
- * `interactive` (or `local` with `interactive` unset) -> 'local', else 'headless'. Unknown/unset -> 'local'.
+ * `interactive` (or `local` with `interactive` unset) -> 'local', else 'headless'. Unset, or a name the registry
+ * does not list (e.g. a node whose own registry is the DEFAULT_POOL fallback) -> 'unknown': never guessed as the
+ * desktop, so every slice sizer fails closed on it (`applySliceCaps` logs `slice_caps_failed`, changes nothing).
  */
 export function nodeRole(env = process.env, registry = undefined) {
   const name = String(env?.KOVO_POOL_NODE ?? '').trim()
-  if (!name) return 'local'
+  if (!name) return 'unknown'
   const node = (registry ?? loadPoolConfig({ env: env ?? {} })).find((n) => n?.name === name)
-  if (!node) return 'local'
+  if (!node) return 'unknown'
   return (node.interactive ?? node.local) ? 'local' : 'headless'
 }
 
-/** The live host shape the proportional caps derive from (tests pass `{ totalMemBytes, cpuCount }` fixtures). */
+/**
+ * The HOST shape the proportional caps derive from: total RAM and online CPUs. Never `availableParallelism()`: it
+ * honours the calling process's CPU affinity and its cgroup `cpu.max`, so a pinned caller (or a gate inside a
+ * throttled `kovo.slice`) would size the whole host as its own share. Tests pass `{ totalMemBytes, cpuCount }`.
+ */
 export function readHostShape() {
-  return { totalMemBytes: totalmem(), cpuCount: availableParallelism() }
+  return { totalMemBytes: totalmem(), cpuCount: cpus().length }
 }
 
 /** `kovo.slice` + child caps for `role` on `host`, net of the pool-profiles RESERVES. Throws on an unknown role. */
@@ -176,8 +184,8 @@ export function resolveMemCapConfig({ memTier } = {}, env = process.env, { regis
   const memMaxBytes = parseMemSize(size)
   if (memMaxBytes === null) throw new Error(`invalid ${source} "${size}" (expected a size like 12G, 4096M)`)
   const role = nodeRole(env, registry)
-  const plan = proportionalSliceCaps(role, host)
-  const roleCaps = plan.kind === 'proportional' ? plan.workers : null
+  const plan = role === 'unknown' ? null : proportionalSliceCaps(role, host)
+  const roleCaps = plan?.kind === 'proportional' ? plan.workers : null
   const sliceRaw = env?.KOVO_WORKERS_MEM_MAX?.trim() || roleCaps?.MemoryMax || null
   const sliceMaxBytes = sliceRaw === null ? null : parseMemSize(sliceRaw)
   if (sliceRaw !== null && sliceMaxBytes === null) throw new Error(`invalid KOVO_WORKERS_MEM_MAX "${sliceRaw}" (expected a size like 64G)`)
@@ -235,7 +243,8 @@ function setSliceProperties(run, slice, props) {
 }
 
 /**
- * Best-effort proportional caps for `kind`'s slice on `host`: verifies the user manager delegates cpu + memory
+ * Best-effort proportional caps for `kind`'s slice on `host`: an `unknown` role fails closed (`role-unknown`, nothing
+ * set: a misrouted caller never shrinks the node's slices); then verifies the user manager delegates cpu + memory
  * (`readDelegation`), sets the parent `kovo.slice` (MemoryMax / MemoryHigh / CPUQuota / CPUWeight; emits one
  * `memcap.proportional_kovo_slice_applied` line via `emit`), then the child slice MemoryMax / CPUQuota / CPUWeight.
  * `memoryMax` / `cpuQuota` override the child value; `null` omits that property. CPUWeight is always (re)applied:
@@ -260,6 +269,7 @@ export function applySliceCaps(
     log?.(`worker-memcap: slice_caps_failed ${JSON.stringify({ slice, kind, role, reason })}`)
     return { ok: false, reason, slice }
   }
+  if (role === 'unknown') return fail('role-unknown:KOVO_POOL_NODE unset or not in the pool registry', KOVO_SLICE)
   let plan
   let caps
   try {
@@ -306,7 +316,7 @@ export function probeSystemdScope({ config, run, platform = process.platform, ap
   const cpuNeedsSet = Boolean(config.sliceCpuQuota) && props.CPUQuotaPerSecUSec === 'infinity'
   const needsSet = memNeedsSet || cpuNeedsSet
   if (!needsSet || !apply) return { available: true, reason: null, sliceSet: false, sliceNeedsSet: needsSet, sliceCurrent: current || null }
-  const set = applySliceCaps('workers', config.role ?? 'local', {
+  const set = applySliceCaps('workers', config.role, {
     run,
     host: config.host,
     readDelegation,
@@ -324,8 +334,9 @@ const UNPINNED = 'unpinned'
 /**
  * Gate slice plan for `scripts/worker-gate.sh`: caps `kovo-gates.slice` for the node role (best-effort),
  * then proves a scope can be created there (`systemd-run --user --scope ... -- true`).
- * Returns `{ ok, role, reason, argv, cpuPin }`; `argv` = `systemdSliceArgs('gates', role)` when ok; `cpuPin` = the
- * gates slice's `applyGateCpuPin` range when ok, else `unpinned`.
+ * Returns `{ ok, role, reason, argv, cpuPin }`; `argv` = `systemdSliceArgs('gates', role)` when ok (an `unknown` role:
+ * only `--slice=kovo-gates.slice`, so the gate still runs bounded by the slices as they are, which it never re-sizes);
+ * `cpuPin` = the gates slice's `applyGateCpuPin` range when ok, else `unpinned`.
  */
 export function resolveGateSlice({
   env = process.env,
@@ -341,7 +352,7 @@ export function resolveGateSlice({
   if (platform !== 'linux') return none(`platform:${platform}`)
   let argv
   try {
-    argv = systemdSliceArgs('gates', role, host)
+    argv = role === 'unknown' ? [`--slice=${GATES_SLICE}`] : systemdSliceArgs('gates', role, host)
   } catch (err) {
     return none(`no-slice-budget:${err?.message ?? err}`)
   }
