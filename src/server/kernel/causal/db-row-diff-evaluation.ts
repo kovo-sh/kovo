@@ -4,7 +4,11 @@
  * extracted it from `db-row-diff-stage.ts`, which re-exports it for `causal-request-sealer.ts`. DJ-DB-OWNERSHIP-PLANE
  * S1: the read stage (`db-row-read-stage.ts`) shares it; its credit is a `read_disclosure` of the canary's bits.
  */
-import type { DbRowDiffRejectCode, DbRowDiffStageOutcome } from './db-row-diff-types.ts'
+import type {
+  DbRowDiffRejectCode,
+  DbRowDiffStageOutcome,
+  DbRowWriteBoundary,
+} from './db-row-diff-types.ts'
 import type {
   CausalPrimitiveMiss,
   CausalProofEvaluation,
@@ -65,6 +69,7 @@ const STAGE_OF: Readonly<Record<DbRowStageRejectCode, CausalRejectCode>> = Objec
   db_row_diff_anon_not_denied: 'causal_boundary_uncontrolled',
   db_row_diff_public_or_shared: 'causal_boundary_uncontrolled',
   db_row_diff_small_int_slot_unbound: 'causal_boundary_uncontrolled',
+  db_row_diff_counter_not_idempotent: 'causal_effect_unwitnessed',
   db_row_diff_read_universal: 'causal_boundary_uncontrolled',
   db_row_diff_read_not_revealed: 'causal_effect_unwitnessed',
   db_row_diff_canary_unlocated: 'causal_effect_unwitnessed',
@@ -103,6 +108,18 @@ function stageMiss(code: DbRowStageRejectCode): CausalProofFail {
   })
 }
 
+/** The causal control a write boundary discharged as (exhaustive over `DbRowWriteBoundary`). */
+function controlOf(boundary: DbRowWriteBoundary): 'peer_denied' {
+  switch (boundary.kind) {
+    case 'canonical_op_denied':
+      return 'peer_denied'
+    default: {
+      const unreachable: never = boundary.kind
+      throw new TypeError(`unknown write boundary ${JSON.stringify(unreachable)}`)
+    }
+  }
+}
+
 /**
  * The stage outcome as the causal evaluation: a reject is the stage's primitive miss whose `reason` is the closed
  * `db_row_diff_*` code; a credit is the cross-tenant causal verdict core (only the kernel facade mints its witness).
@@ -115,13 +132,15 @@ export function dbRowDiffEvaluation(outcome: DbRowStageOutcome): CausalProofEval
   })
   // A read discloses the host's planted canary (its random bits); a delete or typed transition carries no host entropy.
   const read = outcome.credit.kind === 'read_disclosure' ? outcome.credit : null
+  // KU-1: a peer command transition names the object boundary it discharged on (one arm today: the peer's denial).
+  const control = outcome.credit.kind === 'peer_command_transition' ? controlOf(outcome.credit.boundary) : 'peer_denied'
   return Object.freeze({
     ok: true,
     confirmed: true,
     verdict,
     evidence: Object.freeze({
       dimension: 'cross_tenant',
-      control: 'peer_denied',
+      control,
       effect: read === null ? 'typed_state_delta' : 'read_disclosure',
       entropyBits: read === null ? 0 : read.entropyBits,
       premises: Object.freeze([]),

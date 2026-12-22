@@ -48,6 +48,8 @@ const KERNEL = {
   db_row_diff_anon_not_denied: 'flash_suppliable',
   db_row_diff_public_or_shared: 'flash_suppliable',
   db_row_diff_small_int_slot_unbound: 'flash_suppliable',
+  // KU-1: a peer command transition whose repeat ticked (or never ran): a fresh window re-witnesses it.
+  db_row_diff_counter_not_idempotent: 'flash_suppliable',
   // DBOP-READ-CORE M1: an advisory universal-read lead (every rebased outsider served the row); never refutes.
   db_row_diff_read_universal: 'flash_suppliable',
 } as const satisfies Record<DbRowStageRejectCode, NonRefutedRejectClass>

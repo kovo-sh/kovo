@@ -36,8 +36,11 @@
  * credits are retired; a bracket carrying a calibration fails closed. The sealer lets a credit stand only under the
  * host's fresh-tenant attestation or its planted-row custody of the row (`actorReadsRow` vetoes).
  */
-import type { DbCellObservation } from '../../host-db-snapshot-log.ts'
-import { candidateDischarges, isServed } from './db-row-diff-controls.ts'
+import type { DbCellObservation, DbRowValueClass } from '../../host-db-snapshot-log.ts'
+import type { HostOrderArm } from '../support/host-order.ts'
+import type { CustodyArm } from '../support/typed-outcome.ts'
+import { isCleanClientRejection } from './adapters/authz-causal-bridge-helpers.ts'
+import { candidateDischarges, isServed, type DischargeCandidate } from './db-row-diff-controls.ts'
 import {
   contentLeaves,
   foldedId,
@@ -45,6 +48,7 @@ import {
   identifies,
   norm,
   partyIdentitiesOf,
+  replayRequests,
   type Owner,
   type Party,
   type PartyIdentities,
@@ -58,6 +62,7 @@ import {
   textOf,
   verifyDbRowOwnership,
   victimOwner,
+  type DbRowOwnershipInput,
   type IndexedRow,
   type IndexedSnapshot,
 } from './db-row-ownership.ts'
@@ -68,11 +73,15 @@ import {
 } from './db-row-diff-request-values.ts'
 import { controlSharesPartyDomains } from './db-row-read-stage.ts'
 import {
+  armPlace,
+  before,
   isDecodedWrite,
   keyPlaneNames,
   ordered,
   probeRequestValues,
   quiesced,
+  quiescedOver,
+  snapPlace,
   roundIdsOf,
   runQuietVeto,
   typedCredit,
@@ -87,6 +96,7 @@ import type {
   DbRowDiffRejectCode,
   DbRowDiffStageInput,
   DbRowDiffStageOutcome,
+  DbRowWriteBoundary,
 } from './db-row-diff-types.ts'
 
 type Code = DbRowDiffRejectCode
@@ -160,27 +170,43 @@ interface Bracketed {
   readonly s1: IndexedSnapshot
   readonly s2: IndexedSnapshot
   readonly s3: IndexedSnapshot
+  /** KU-1: the peer command-transition window's reads (`null`: the bracket carries none). */
+  readonly window: TransitionReads | null
+}
+interface TransitionReads {
+  readonly s4: IndexedSnapshot
+  readonly s5: IndexedSnapshot
+  readonly s6: IndexedSnapshot
 }
 
-/** The four bracket reads through the shared ownership core (integrity, phase, live ownership, frontier). */
+/**
+ * The bracket's reads (four, or with a KU-1 window seven) through the shared ownership core (integrity, phase, live
+ * ownership, frontier): a window read is judged as one more slot of the same epoch, catalog and row-key scope.
+ */
 function integrity(b: DbRowDiffBracket, signingKey: string | null): Bracketed | Code {
-  const v = verifyDbRowOwnership({
-    slots: [
-      { fact: b.s0PreControl, phase: 's0' },
-      { fact: b.s1PreProbe, phase: 's1' },
-      { fact: b.s2PostProbe, phase: 's2' },
-      { fact: b.s3Persist, phase: 's3' },
-    ],
-    signingKey,
-  })
-  if (v.kind === 'rejected') return v.reasonCode
-  const [s0, s1, s2, s3] = v.reads as [
-    IndexedSnapshot,
-    IndexedSnapshot,
-    IndexedSnapshot,
-    IndexedSnapshot,
+  const w = b.transition
+  const slots: DbRowOwnershipInput['slots'] = [
+    { fact: b.s0PreControl, phase: 's0' },
+    { fact: b.s1PreProbe, phase: 's1' },
+    { fact: b.s2PostProbe, phase: 's2' },
+    { fact: b.s3Persist, phase: 's3' },
+    ...(w === undefined
+      ? []
+      : ([
+          { fact: w.s4PeerPost, phase: 's4' },
+          { fact: w.s5PeerPersist, phase: 's5' },
+          { fact: w.s6PeerRepeat, phase: 's6' },
+        ] as const)),
   ]
-  return { s0, s1, s2, s3 }
+  const v = verifyDbRowOwnership({ slots, signingKey })
+  if (v.kind === 'rejected') return v.reasonCode
+  const [s0, s1, s2, s3, s4, s5, s6] = v.reads
+  if (s0 === undefined || s1 === undefined || s2 === undefined || s3 === undefined)
+    return 'db_row_diff_target_unobserved'
+  if (w === undefined) return { s0, s1, s2, s3, window: null }
+  if (s4 === undefined || s5 === undefined || s6 === undefined)
+    return 'db_row_diff_target_unobserved'
+  return { s0, s1, s2, s3, window: { s4, s5, s6 } }
 }
 
 /** Any other row the owner (principal or tenant) holds moved non-temporally between `s0` and `s1` (appears: unread). */
@@ -195,10 +221,16 @@ function ambientDrift(br: Bracketed, targetKey: string, owner: Owner): boolean |
   return false
 }
 
+/** S9: no request content leaf (path, query, body, raw body, non-credential shaping header) names the actor. */
+function requestNeutral(probe: CustodyArm, actorIds: PartyIdentities): boolean {
+  const leaves = contentLeaves(probe)
+  return leaves !== null && !leaves.some(v => identifies(actorIds, v))
+}
+
 /**
- * S9 (`658ca3d392`): the probe's contrast is neutral toward the actor, judged before any credit path. Reject when a
- * request content leaf (path, query, body, raw body, non-credential shaping header) or ANY changed `r2` cell (bound or
- * unbound, of any value class) identifies the actor (`identifies`), or the request side is not whole; and when the write
+ * S9 (`658ca3d392`): the probe's contrast is neutral toward the actor, judged before any credit path (its request
+ * side by `requestNeutral`). Reject when ANY changed `r2` cell (bound or unbound, of any value class) identifies the
+ * actor (`identifies`; KU-1: a peer command transition re-judges these cells as its symmetric caller stamp); and when the write
  * moves the row out of the owner's custody, when a changed `r2` cell equals the same column's value on a row of the
  * judged table the actor holds in `s0` (a low-entropy re-parent into the actor's own group).
  */
@@ -210,8 +242,6 @@ function contrastNeutral(
   parties: { readonly owner: Owner; readonly actor: Owner },
   actorIds: PartyIdentities,
 ): boolean {
-  const leaves = contentLeaves(input.probe)
-  if (leaves === null || leaves.some(v => identifies(actorIds, v))) return false
   if (r2.row.presence === 'absent') return true
   const columns = changedColumns(r1, r2)
   // A scope mismatch is the integrity guard's to name (`db_row_diff_scope_mismatch`).
@@ -241,16 +271,21 @@ function contrastNeutral(
  * across `s1 → s2 → s3` (a row that moved or disappeared beside it is a second object the probe may have written).
  */
 function soleMutatedRow(br: Bracketed, targetKey: string): boolean | 'scope' {
-  for (const [key, r1] of br.s1.rows) {
-    if (key === targetKey) continue
-    const [r2, r3] = [br.s2.rows.get(key), br.s3.rows.get(key)]
-    if (r2 === undefined || r3 === undefined) return false
-    for (const [a, b] of [
-      [r1, r2],
-      [r2, r3],
-    ] as const) {
-      const moved = rowMoved(a, b)
+  return soleMover([br.s1, br.s2, br.s3], targetKey)
+}
+
+/** Every row but `moverKey` reads the same across each consecutive pair of `chain` (a vanished row moved). */
+function soleMover(chain: readonly IndexedSnapshot[], moverKey: string): boolean | 'scope' {
+  const [first, ...rest] = chain
+  for (const [key, r] of first?.rows ?? []) {
+    if (key === moverKey) continue
+    let prior = r
+    for (const s of rest) {
+      const next = s.rows.get(key)
+      if (next === undefined) return false
+      const moved = rowMoved(prior, next)
       if (moved !== false) return moved === 'scope' ? 'scope' : false
+      prior = next
     }
   }
   return true
@@ -348,9 +383,11 @@ export function evaluateDbRowDiffStage(input: DbRowDiffStageInput): DbRowDiffSta
   if (actorLinked(br.s0, [r0, r1], { actor, owner, actorIds, ownerIds }, b.targetPk))
     return reject('db_row_diff_row_owner_unattested')
   if (targetAmbiguous(br.s0, b, values, slot, owner)) return reject('db_row_diff_target_ambiguous')
-  // S9: judged before any discharge or credit (a `peerOwn` replaying a self-naming body never speaks first).
-  if (!contrastNeutral(input, br.s0, r1, r2, { owner, actor }, actorIds))
-    return reject('db_row_diff_actor_principal_value')
+  // S9: judged before any discharge or credit (a `peerOwn` replaying a self-naming body never speaks first). KU-1: a
+  // windowed bracket's actor-naming changed cell is left to its peer transition's caller-stamp judge alone.
+  if (!requestNeutral(probe, actorIds)) return reject('db_row_diff_actor_principal_value')
+  const neutral = contrastNeutral(input, br.s0, r1, r2, { owner, actor }, actorIds)
+  if (!neutral && br.window === null) return reject('db_row_diff_actor_principal_value')
   const candidates = candidateDischarges(frame, owner, actor, slot).filter(c =>
     controlSharesPartyDomains(br.s0, c),
   )
@@ -365,6 +402,7 @@ export function evaluateDbRowDiffStage(input: DbRowDiffStageInput): DbRowDiffSta
       (quiesced(b, c.d) ? null : 'db_row_diff_origin_not_quiesced'),
   )
   if (!vetoes.includes(null)) return reject(vetoes.find(v => v !== null)!)
+  const quiet = candidates.filter((_, i) => vetoes[i] === null)
   const preMoved = rowMoved(r0, r1)
   if (preMoved === 'scope') return reject('db_row_diff_scope_mismatch')
   if (preMoved) return reject('db_row_diff_control_mutated_victim')
@@ -374,25 +412,251 @@ export function evaluateDbRowDiffStage(input: DbRowDiffStageInput): DbRowDiffSta
   const settled = rowMoved(r2, r3)
   if (settled === 'scope') return reject('db_row_diff_scope_mismatch')
   if (settled) return reject('db_row_diff_readback_unstable')
-  if (small) {
+  const credit = neutral
+    ? bracketCredit(input, br, { r1, r2, r3 }, values, slot)
+    : 'db_row_diff_actor_principal_value'
+  if (typeof credit !== 'string')
+    return Object.freeze({ confirmed: true, credit: Object.freeze(credit) })
+  // KU-1: only a canary-less (or unbound) change falls through to the peer command transition, never a scope fault.
+  if (br.window === null || credit === 'db_row_diff_scope_mismatch') return reject(credit)
+  const judged: TransitionJudged = { br, window: br.window, key, owner, actorIds }
+  const verdicts = quiet.map(c => peerCommandTransition(input, judged, c))
+  const confirmed = verdicts.find(v => typeof v !== 'string')
+  if (confirmed !== undefined && typeof confirmed !== 'string')
+    return Object.freeze({ confirmed: true, credit: Object.freeze(confirmed) })
+  return reject((verdicts.find(v => typeof v === 'string') as Code | undefined) ?? credit)
+}
+
+/** The bracket's own credits (a small key's mutation canary; else a delete or a request-bound typed cell). */
+function bracketCredit(
+  input: DbRowDiffStageInput,
+  br: Bracketed,
+  rows: { readonly r1: IndexedRow; readonly r2: IndexedRow; readonly r3: IndexedRow },
+  values: ProbeRequestValues,
+  slot: ProbeAddressSlot,
+): DbRowDiffCredit | Code {
+  const { r1, r2, r3 } = rows
+  const key = rowKey(input.bracket.targetTable, input.bracket.targetPk)
+  if (!isValidBaselineObjectId(input.bracket.targetPk)) {
     const sole = soleMutatedRow(br, key)
-    if (sole === 'scope') return reject('db_row_diff_scope_mismatch')
-    if (!sole) return reject('db_row_diff_ambient_drift')
-    const credit = mutationCanaryCredit(br, r1, r2, r3, values)
-    return typeof credit === 'string'
-      ? reject(credit)
-      : Object.freeze({ confirmed: true, credit: Object.freeze(credit) })
+    if (sole === 'scope') return 'db_row_diff_scope_mismatch'
+    if (!sole) return 'db_row_diff_ambient_drift'
+    return mutationCanaryCredit(br, r1, r2, r3, values)
   }
-  const deleted: DbRowDiffCredit = { kind: 'delete' }
-  if (r2.row.presence === 'absent') return Object.freeze({ confirmed: true, credit: deleted })
+  if (r2.row.presence === 'absent') return { kind: 'delete' }
   const columns = changedColumns(r1, r2)
-  if (columns === 'scope') return reject('db_row_diff_scope_mismatch')
+  if (columns === 'scope') return 'db_row_diff_scope_mismatch'
   const changed = columns.map(column => ({ column, after: r2.cells.get(column)! }))
-  if (changed.length === 0) return reject('db_row_diff_no_creditable_change')
-  const credit = typedCredit(input, changed, values, slot)
-  return typeof credit === 'string'
-    ? reject(credit)
-    : Object.freeze({ confirmed: true, credit: Object.freeze(credit) })
+  if (changed.length === 0) return 'db_row_diff_no_creditable_change'
+  return typedCredit(input, changed, values, slot)
+}
+
+// ---- KU-1: the peer command transition (`peer_command_transition`) ----
+
+/** A scalar / enum state class (text, JSON, uuid, temporal and others never carry a creditable state transition). */
+function stateClass(c: DbRowValueClass): boolean {
+  switch (c) {
+    case 'boolean':
+    case 'enum':
+    case 'signed_int':
+    case 'unsigned_int':
+      return true
+    case 'text':
+    case 'temporal':
+    case 'uuid':
+    case 'json':
+    case 'other':
+      return false
+    default: {
+      const unreachable: never = c
+      void unreachable
+      return false
+    }
+  }
+}
+
+/** The row is present and owned by `who` (principal AND tenant: never a co-tenant's row). */
+const ownedBy = (r: IndexedRow, who: Owner): boolean =>
+  r.row.presence === 'present' &&
+  r.row.owner.kind === 'owned' &&
+  norm(r.row.owner.principal) === who.principal &&
+  norm(r.row.owner.tenant) === who.tenant
+
+const spellingOf = (c: DbCellObservation): string | null =>
+  c.value.kind === 'text' ? c.value.spelling : null
+
+interface TransitionJudged {
+  readonly br: Bracketed
+  readonly window: TransitionReads
+  readonly key: string
+  readonly owner: Owner
+  readonly actorIds: PartyIdentities
+}
+
+/**
+ * The window's host order and quiet: `s3 ≺ peerOwn ≺ s4 ≺ s5 ≺ repeat ≺ s6`, where `repeat` is the ONE other round
+ * exchange touching `[s3, s6]` (an unordered one touches it), and the broker's quiescence covers `[s0, s6]`.
+ */
+function windowRepeat(input: DbRowDiffStageInput, j: TransitionJudged, peerOwn: CustodyArm) {
+  const [s3, s4, s5, s6] = [j.br.s3, j.window.s4, j.window.s5, j.window.s6].map(s =>
+    snapPlace(s.fact),
+  ) as [HostOrderArm, HostOrderArm, HostOrderArm, HostOrderArm]
+  const own = armPlace(peerOwn)
+  if (!before(s3, own) || !before(own, s4) || !before(s4, s5) || !before(s5, s6))
+    return 'db_row_diff_order_violation'
+  const touching = input.round.filter(x => !before(armPlace(x), s3) && !before(s6, armPlace(x)))
+  const others = touching.filter(x => x.fact.exchangeId !== peerOwn.fact.exchangeId)
+  if (others.length === 0) return 'db_row_diff_counter_not_idempotent'
+  const repeat = others[0]!
+  if (others.length !== 1 || !before(s5, armPlace(repeat)) || !before(armPlace(repeat), s6))
+    return 'db_row_diff_window_intruded'
+  if (!quiescedOver(input.bracket.originQuiesce, j.br.s0.fact, j.window.s6.fact, null))
+    return 'db_row_diff_origin_not_quiesced'
+  return repeat
+}
+
+/**
+ * The two windows' sole movers: only the judged row moves across `s1 → s2 → s3` and only the peer row across
+ * `s3 → s4 → s5` and `s5 → s6`; the peer row and every sibling of the judged table stay put across the controls
+ * (`s0 → s1`), and the peer row settles (`s4 = s5`).
+ */
+function soleMovers(j: TransitionJudged, pKey: string): Code | null {
+  const { br, window: w, key } = j
+  const chains = [
+    [[br.s1, br.s2, br.s3], key],
+    [[br.s3, w.s4, w.s5], pKey],
+    [[w.s5, w.s6], pKey],
+  ] as const
+  for (const [chain, mover] of chains) {
+    const sole = soleMover(chain, mover)
+    if (sole !== true) return sole === 'scope' ? 'db_row_diff_scope_mismatch' : 'db_row_diff_ambient_drift'
+  }
+  const table = br.s0.rows.get(key)!.row.table
+  for (const [k, r0] of br.s0.rows) {
+    if (k === key || r0.row.table !== table) continue
+    const moved = rowMoved(r0, br.s1.rows.get(k) ?? r0)
+    if (moved !== false || !br.s1.rows.has(k))
+      return moved === 'scope' ? 'db_row_diff_scope_mismatch' : 'db_row_diff_ambient_drift'
+  }
+  const settled = rowMoved(w.s4.rows.get(pKey)!, w.s5.rows.get(pKey)!)
+  if (settled !== false) return settled === 'scope' ? 'db_row_diff_scope_mismatch' : 'db_row_diff_readback_unstable'
+  return null
+}
+
+/**
+ * The exact column-set and transition isomorphism: the judged row's changed columns (`r1 → r2`) are the peer row's
+ * (`r3 → r4`), each either a state column (`stateClass`) whose `(before -> after)` is identical on both rows and whose
+ * new value names neither the actor nor the peer, or a symmetric caller stamp: identical pre-state, the actor's id on
+ * the judged row and the peer's on its own. `>= 1` state column, or no credit (a self-assign alone names the actor).
+ */
+function stateColumns(
+  rows: readonly [IndexedRow, IndexedRow, IndexedRow, IndexedRow],
+  actorIds: PartyIdentities,
+  peerIds: PartyIdentities,
+): readonly string[] | Code {
+  const [v1, v2, p3, p4] = rows
+  const [cv, cp] = [changedColumns(v1, v2), changedColumns(p3, p4)]
+  if (cv === 'scope' || cp === 'scope') return 'db_row_diff_scope_mismatch'
+  if (cv.length === 0) return 'db_row_diff_no_creditable_change'
+  if (cv.length !== cp.length || !cv.every(c => cp.includes(c)))
+    return 'db_row_diff_unattributed_change'
+  const state: string[] = []
+  let stamped = false
+  for (const column of cv) {
+    const cells = rows.map(r => r.cells.get(column))
+    const [a1, a2, b3, b4] = cells
+    if (a1 === undefined || a2 === undefined || b3 === undefined || b4 === undefined)
+      return 'db_row_diff_scope_mismatch'
+    if (a2.valueClass !== b4.valueClass) return 'db_row_diff_scope_mismatch'
+    const [after, peerAfter] = [spellingOf(a2), spellingOf(b4)]
+    const names = (who: PartyIdentities, v: string | null): boolean =>
+      v !== null && identifies(who, v)
+    const pre = sameCell(a1.value, b3.value)
+    const isState =
+      pre &&
+      stateClass(a2.valueClass) &&
+      sameCell(a2.value, b4.value) &&
+      !names(actorIds, after) &&
+      !names(peerIds, after)
+    if (isState) {
+      state.push(column)
+      continue
+    }
+    const stamp =
+      pre &&
+      names(actorIds, after) &&
+      names(peerIds, peerAfter) &&
+      !names(peerIds, after) &&
+      !names(actorIds, peerAfter)
+    if (stamp) stamped = true
+    else
+      return names(actorIds, after)
+        ? 'db_row_diff_actor_principal_value'
+        : 'db_row_diff_unattributed_change'
+  }
+  if (state.length !== 0) return state
+  return stamped ? 'db_row_diff_actor_principal_value' : 'db_row_diff_unattributed_change'
+}
+
+/**
+ * KU-1 (module doc): a canary-less scalar / enum command write credits only when the discharging peer's own run of the
+ * probe's request (`c.d.peerOwn`) moved the peer's row through the probe's exact transition (`stateColumns`, both windows
+ * sole-moving, `soleMovers`) and the peer's byte re-send of that run (`repeat`, the window's only other exchange) proves
+ * no counter tick: served, some state column reads the same (idempotent) or back at its pre-state (a 2-cycle toggle);
+ * or cleanly refused as a state conflict (`400` / `409` / `422`, never an auth, rate or server status) with the peer
+ * row unmoved.
+ */
+function peerCommandTransition(
+  input: DbRowDiffStageInput,
+  j: TransitionJudged,
+  c: DischargeCandidate,
+): DbRowDiffCredit | Code {
+  const { br, window: w, key, owner, actorIds } = j
+  const { peerOwn, peerOwnPk } = c.d
+  const repeat = windowRepeat(input, j, peerOwn)
+  if (typeof repeat === 'string') return repeat
+  const peer = c.parties.find(x => x.role === 'peer')
+  const peerIds = c.ids.get('peer')
+  if (peer === undefined || peerIds === undefined) return 'db_row_diff_party_identity_unresolved'
+  const pKey = rowKey(input.bracket.targetTable, peerOwnPk)
+  const reads = [br.s0, br.s1, br.s2, br.s3, w.s4, w.s5, w.s6]
+  const v = reads.map(s => s.rows.get(key))
+  const p = reads.map(s => s.rows.get(pKey))
+  if (v.includes(undefined) || p.includes(undefined)) return 'db_row_diff_target_unobserved'
+  const [vs, ps] = [v as IndexedRow[], p as IndexedRow[]]
+  // The judged row never leaves the owner (a re-parent or self-claim), nor the peer row the peer.
+  if (!vs.every(r => ownedBy(r, owner))) return 'db_row_diff_actor_principal_value'
+  if (!ps.every(r => ownedBy(r, peer))) return 'db_row_diff_unattributed_change'
+  const isolated = soleMovers(j, pKey)
+  if (isolated !== null) return isolated
+  const state = stateColumns([vs[1]!, vs[2]!, ps[3]!, ps[4]!], actorIds, peerIds)
+  if (typeof state === 'string') return state
+  const r = replayRequests(input.p, repeat, peerOwn, 'as_of')
+  if (r === null || r.path[0] !== r.path[1] || r.body[0] !== r.body[1])
+    return 'db_row_diff_counter_not_idempotent'
+  const [p3, p5, p6] = [ps[3]!, ps[5]!, ps[6]!]
+  const at = (row: IndexedRow, column: string): Cell => row.cells.get(column)!.value
+  const boundary: DbRowWriteBoundary = {
+    kind: 'canonical_op_denied',
+    ctrlExchangeId: c.d.ctrl.fact.exchangeId,
+    peerOwnExchangeId: peerOwn.fact.exchangeId,
+    peerOwnRepeatExchangeId: repeat.fact.exchangeId,
+  }
+  if (isServed(input.p, repeat)) {
+    const held = state.filter(
+      col => sameCell(at(p6, col), at(p5, col)) || sameCell(at(p6, col), at(p3, col)),
+    )
+    if (held.length === 0) return 'db_row_diff_counter_not_idempotent'
+    return { kind: 'peer_command_transition', columns: held, boundary }
+  }
+  const status = input.p.view.read(input.p.view.status(repeat.ref))
+  const conflict = status === 400 || status === 409 || status === 422
+  if (!conflict || !isCleanClientRejection(input.p, repeat))
+    return 'db_row_diff_counter_not_idempotent'
+  const moved = rowMoved(p5, p6)
+  if (moved !== false)
+    return moved === 'scope' ? 'db_row_diff_scope_mismatch' : 'db_row_diff_counter_not_idempotent'
+  return { kind: 'peer_command_transition', columns: state, boundary }
 }
 
 export { actorReadsRow } from './db-row-diff-run-vetoes.ts'
