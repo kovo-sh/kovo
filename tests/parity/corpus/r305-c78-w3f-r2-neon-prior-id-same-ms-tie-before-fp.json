@@ -8,7 +8,6 @@
     "files": [
       "src/server/kernel/invariants/oracle-invariants-6.ts",
       "src/server/kernel/invariants/oracle-invariants-7.ts",
-      "src/server/kernel/invariants/oracle-invariants-9.ts",
       "src/server/kernel/invariants/victim-setup-idor.ts",
       "src/server/kernel/oracles/family-2.ts"
     ],

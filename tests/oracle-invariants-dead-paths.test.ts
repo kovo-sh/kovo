@@ -32,6 +32,7 @@ test('dead helpers, the global canary registry and the v8/boolean barrels are go
     'classifyImpactDescriptor',
     'ACTIVE_MARKUP_RE',
     'assessBoundary',
+    'assessMfaBypass',
   ]
   for (const name of removed)
     assert.equal(name in oracleInvariants, false, `${name} must not be exported`)

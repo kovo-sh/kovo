@@ -149,20 +149,8 @@
       "kind": "split",
       "symbols": [
         "assessAuthorizationImpact",
-        "assessImpactEvidence",
-        "BoundaryArm",
-        "BoundaryAssessment",
-        "BoundaryInput"
+        "assessImpactEvidence"
       ],
-      "liveShimUntil": "c63-w1z"
-    },
-    {
-      "from": "src/server/oracle-invariants.ts",
-      "to": "src/server/kernel/invariants/oracle-invariants-9.ts",
-      "wave": "W5",
-      "shimExpiresWave": "W5",
-      "kind": "split",
-      "symbols": ["MfaAssessment", "assessMfaBypass"],
       "liveShimUntil": "c63-w1z"
     }
   ]

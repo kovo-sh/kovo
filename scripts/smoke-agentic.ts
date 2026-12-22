@@ -322,6 +322,11 @@ export function toCsv(rows: Array<Record<string, string | number | boolean | nul
 async function runTierZero(opts: SmokeArgs, report: SmokeReport): Promise<void> {
   const corpus = runCorpus(opts.corpusPath)
   report.tier0.corpus = corpus.results
+  if (corpus.terminalOracleOnly.length > 0) {
+    report.notes.push(
+      `Tier 0 archetype(s) not replayed (no direct assessor; evaluateTerminalOracle only): ${corpus.terminalOracleOnly.join(', ')}`,
+    )
+  }
   let gatePass: boolean | null = corpus.pass
   if (!opts.skipWorkerGate && !opts.dryRun) {
     const logPath = join(opts.outDir, 'tier0-worker-gate.log')

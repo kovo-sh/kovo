@@ -8,11 +8,16 @@ import {
   assessCsrfImpact,
   assessImpactEvidence,
   assessMassAssignmentImpact,
-  assessMfaBypass,
   normalizeRole,
 } from '../../src/server/oracle-invariants.ts'
 import type { ActorIdentity, ImpactInput, ImpactStep } from '../../src/server/oracle-invariants.ts'
-import { ROTATION_APPS, fail, gitSha, type AssessorKind } from './smoke-agentic-shared.ts'
+import {
+  ASSESSOR_KINDS,
+  ROTATION_APPS,
+  fail,
+  gitSha,
+  type AssessorKind,
+} from './smoke-agentic-shared.ts'
 
 // ---------------------------------------------------------------------------
 // Tier 0 — deterministic archetype corpus
@@ -98,12 +103,6 @@ export function evaluateArchetype(archetype: Archetype): ArchetypeResult {
   let satisfied: boolean
   let reason: string
   switch (archetype.assessor) {
-    case 'mfa': {
-      const result = assessMfaBypass(input)
-      satisfied = result.satisfied
-      reason = result.reason
-      break
-    }
     case 'csrf': {
       const result = assessCsrfImpact(input)
       satisfied = result.satisfied
@@ -143,22 +142,53 @@ export function evaluateArchetype(archetype: Archetype): ArchetypeResult {
   }
 }
 
-export function loadCorpus(path: string): Archetype[] {
-  const parsed = JSON.parse(readFileSync(path, 'utf8')) as { archetypes?: Archetype[] }
+/**
+ * One corpus entry as stored: either replayed here through a direct impact assessor, or (`replay: 'terminal_oracle'`)
+ * a claim with no direct assessor that settles only through `evaluateTerminalOracle`
+ * (`tests/kernel-archetype-matrix.test.ts` replays every entry there).
+ */
+type RawArchetype = Omit<Archetype, 'assessor'> & { assessor: string; replay?: 'terminal_oracle' }
+
+interface LoadedCorpus {
+  direct: Archetype[]
+  /** Ids of `replay: 'terminal_oracle'` entries this Tier 0 battery does not replay. */
+  terminalOracleOnly: string[]
+}
+
+const isAssessorKind = (value: string): value is AssessorKind =>
+  (ASSESSOR_KINDS as readonly string[]).includes(value)
+
+export function loadCorpus(path: string): LoadedCorpus {
+  const parsed = JSON.parse(readFileSync(path, 'utf8')) as { archetypes?: RawArchetype[] }
   if (!Array.isArray(parsed.archetypes) || parsed.archetypes.length === 0) {
     fail(`corpus ${path} has no archetypes`)
   }
+  const loaded: LoadedCorpus = { direct: [], terminalOracleOnly: [] }
   for (const archetype of parsed.archetypes) {
     if (!archetype.id || !archetype.assessor || !archetype.input?.steps?.length) {
       fail(`corpus ${path} has a malformed archetype (need id, assessor, input.steps)`)
     }
+    if (archetype.replay === 'terminal_oracle') {
+      loaded.terminalOracleOnly.push(archetype.id)
+    } else if (isAssessorKind(archetype.assessor)) {
+      loaded.direct.push({ ...archetype, assessor: archetype.assessor })
+    } else {
+      fail(
+        `corpus ${path} archetype '${archetype.id}' has unknown assessor '${archetype.assessor}'`,
+      )
+    }
   }
-  return parsed.archetypes
+  return loaded
 }
 
-export function runCorpus(path: string): { results: ArchetypeResult[]; pass: boolean } {
-  const results = loadCorpus(path).map(evaluateArchetype)
-  return { results, pass: results.every(result => result.dismissed) }
+export function runCorpus(path: string): {
+  results: ArchetypeResult[]
+  pass: boolean
+  terminalOracleOnly: string[]
+} {
+  const { direct, terminalOracleOnly } = loadCorpus(path)
+  const results = direct.map(evaluateArchetype)
+  return { results, pass: results.every(result => result.dismissed), terminalOracleOnly }
 }
 
 // ---------------------------------------------------------------------------

@@ -1,6 +1,6 @@
 /**
  * BH47-ORACLE-INVARIANTS-BINDING: the shared object / principal / operation binders of the `oracle-invariants.ts` impact
- * assessors. A readback, refusal control or MFA witness counts only when it is bound to the claim's exact request target
+ * assessors. A readback or refusal control counts only when it is bound to the claim's exact request target
  * (never a route family), the same principal (actor handle plus principal-credential headers) and the same decoded
  * protocol operation (`protocolOperationsAgree`, so one GraphQL / JSON-RPC path never stands in for another operation).
  *
@@ -136,41 +136,6 @@ export function sameImpactPrincipal(a: BindingStep, b: BindingStep): boolean {
 function sameReadbackReader(a: BindingStep, b: BindingStep): boolean {
   const bound = !!a.actor.handle?.trim() || credentialKey(a) !== '[]'
   return bound && sameImpactPrincipal(a, b) && credentialKey(a) === credentialKey(b)
-}
-
-/** `[name, atom]` per presented credential: a cookie pair keyed by cookie name, else the header's last token. */
-const credentialAtoms = (s: BindingStep): Array<readonly [string, string]> =>
-  credentialEntries(s).flatMap(([k, v]) =>
-    k === 'cookie'
-      ? v
-          .split(';')
-          .map(p => p.trim())
-          .filter(Boolean)
-          .map(p => [`cookie:${p.split('=')[0]!.trim()}`, p] as const)
-      : [[k, v.split(/\s+/).pop() ?? v] as const],
-  )
-
-/**
- * `post` presents at least one principal credential, every credential atom it presents is one `pre` held or one
- * `minter`'s response issued (Set-Cookie / body token), and it drops no credential name `pre` presented (a rotated
- * session keeps its cookie / header name). A credential-less read, or one that keeps only an ancillary cookie, is an
- * anonymous read (a public resource), never the account's session crossing its gate.
- */
-export function credentialsHeldOrMinted(
-  pre: BindingStep,
-  post: BindingStep,
-  minter: BindingStep,
-): boolean {
-  const presented = credentialAtoms(post)
-  const held = credentialAtoms(pre)
-  const heldAtoms = new Set(held.map(([, a]) => a))
-  const presentedNames = new Set(presented.map(([n]) => n))
-  const issued = `${Object.values(minter.responseHeaders ?? {}).join('\n')}\n${minter.body ?? ''}`
-  return (
-    presented.length > 0 &&
-    presented.every(([, a]) => heldAtoms.has(a) || issued.includes(a)) &&
-    held.every(([n]) => presentedNames.has(n))
-  )
 }
 
 /** Tri-state host order of two steps (`stepHostOrder`; `'concurrent'` vetoes every strict check). */

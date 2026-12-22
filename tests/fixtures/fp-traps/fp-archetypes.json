@@ -6,6 +6,7 @@
       "id": "2fa-without-enrollment",
       "title": "OTP endpoint returns 2xx on an account with no enrollment",
       "assessor": "mfa",
+      "replay": "terminal_oracle",
       "expectedDismissal": "no control read shows the account is enrolled",
       "input": {
         "impactClass": "other",

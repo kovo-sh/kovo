@@ -52,7 +52,6 @@ import {
   isMutatingMethod,
   assessPublicness,
   matchRegisteredCanary,
-  type BoundaryClass,
 } from './oracle-invariants-1.ts'
 import {
   type AuthorizationAssessment,
@@ -865,46 +864,4 @@ export function assessImpactEvidence(input: ImpactInput): ImpactAssessment {
     default:
       return { required: false, satisfied: true, reason: 'Not an authorization/impact claim.' }
   }
-}
-
-export type BoundaryArm = 'control_denied' | 'actor_differential' | 'auth_state_differential' | null
-
-export interface BoundaryAssessment {
-  required: boolean
-  satisfied: boolean
-  boundaryClass: BoundaryClass
-  /** A denied/challenged control (401/403, MFA challenge, negative id). */
-  controlDenied: boolean
-  controlKind: 'denied' | 'challenge' | 'negative_id' | null
-  /** A variant exchange that crossed the same route family with data/state proof. */
-  crossed: boolean
-  arm: BoundaryArm
-  reason: string
-  evidence: Record<string, unknown>
-}
-
-export interface BoundaryInput extends ImpactInput {
-  /**
-   * `true`: the control arm is expected to be denied/challenged; a 2xx control is a spec error. `false`: escape for
-   * `access` claims whose control is legitimately allowed (object differentials where both arms are served): the
-   * actor/precondition differential is the boundary; `auth` needs a denial (CWE-306 has its own kernel path). Unset:
-   * prefer a control denial; else the actor differential for `access`.
-   */
-  expectControlDenied?: boolean
-}
-
-export function headerField(
-  headers: Record<string, string> | null | undefined,
-  pattern: RegExp,
-): string | null {
-  if (!headers) return null
-  for (const [key, value] of Object.entries(headers)) {
-    if (pattern.test(key) && typeof value === 'string' && value.length > 0) return value
-  }
-  return null
-}
-
-export interface BoundarySignal {
-  step: ImpactStep
-  kind: 'denied' | 'challenge' | 'negative_id'
 }
