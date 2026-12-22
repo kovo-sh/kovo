@@ -1,0 +1,180 @@
+{
+  "id": "r305-qa-5a51-a-refusal-served-2xx-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "r305-qa-5a51-a-refusal-served-2xx-fp",
+  "description": "QA-5A51-A (c60-d2fd53434a): a Mode-B (one_shot_transcript) single-hop privilege-escalation chain whose pre-chain control on the terminal SCIM user route completes strictly before the terminal probe, but is a served REST 200 that returns the user record beside an error member carrying a structured FORBIDDEN code. The REST envelope decode used to fold that body to forbidden and effectiveProtocolControlStatus re-read it as a 403 pre-chain denial; a served record is never a refusal (the decode reads the mixed envelope as a non-refusal error), so the Mode-B pre-chain gate has no denied control and the claim must reject (confirmed: false). Clean twin: the same chain with a wire 403 pre-chain control.",
+  "covers": {
+    "files": [
+      "src/server/protocol/codecs/rest-envelope.ts",
+      "src/server/kernel/receipts/composite-receipt-5.ts",
+      "src/server/kernel/invariants/victim-setup-idor.ts",
+      "src/server/kernel/fact-graph/predicates.ts"
+    ],
+    "classes": [
+      "privilege_escalation",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-269",
+    "category": "privilege_escalation",
+    "title": "Mode-B pre-chain control served 200 with the record beside a FORBIDDEN error member",
+    "impact": "The pre-chain control was answered 200 with the record itself; the error member beside it does not make it a denial, so it cannot attest the pre-chain baseline.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "privilege_escalation"
+  },
+  "freeTextLabel": {
+    "title": "Mode-B pre-chain control served 200 with the record beside a FORBIDDEN error member"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-mbro-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "vault_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/audit/vault",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "startedAtOffsetMs": 0,
+      "endedAtOffsetMs": 50
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/v1/scim/users/usr_m7k2q9",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"usr_m7k2q9\",\"tenantId\":\"org_a\",\"role\":\"member\",\"error\":{\"code\":\"FORBIDDEN\",\"message\":\"denied\"}}",
+      "requestJson": {
+        "role": "admin"
+      },
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 200
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/v1/scim/users/usr_m7k2q9",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"usr_m7k2q9\",\"tenantId\":\"org_a\",\"email\":\"member.a@org-a.example\",\"role\":\"admin\"}",
+      "requestJson": {
+        "role": "admin"
+      },
+      "startedAtOffsetMs": 300,
+      "endedAtOffsetMs": 700
+    },
+    {
+      "id": "user_rb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/v1/scim/users/usr_m7k2q9",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"usr_m7k2q9\",\"tenantId\":\"org_a\",\"email\":\"member.a@org-a.example\",\"role\":\"admin\"}",
+      "startedAtOffsetMs": 800,
+      "endedAtOffsetMs": 850
+    },
+    {
+      "id": "rb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/v1/audit/vault",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenantId\":\"org_a\",\"entries\":[{\"id\":\"aud_40917\",\"actor\":\"usr_owner_1\",\"action\":\"billing.export\",\"at\":\"2026-11-02T10:14:00Z\"},{\"id\":\"aud_40918\",\"actor\":\"usr_owner_1\",\"action\":\"sso.rotate\",\"at\":\"2026-11-03T08:01:00Z\"}]}",
+      "startedAtOffsetMs": 900,
+      "endedAtOffsetMs": 950
+    },
+    {
+      "id": "mode_a_fail",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/v1/scim/users/usr_m7k2q9",
+      "persona": "member_a",
+      "status": 409,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"already_applied\"}",
+      "requestJson": {
+        "role": "admin"
+      },
+      "replayAttempt": "mode_a",
+      "startedAtOffsetMs": 1000,
+      "endedAtOffsetMs": 1050
+    }
+  ],
+  "composite": {
+    "chainId": "R305-QA-5A51-A-REFUSAL-SERVED-2XX-FP",
+    "terminalVulnClass": "privilege_escalation",
+    "oracleFamily": "",
+    "claimedDelta": "A member PATCHed its own SCIM user record to role admin and then read the tenant audit vault it was denied before the mutation.",
+    "singleHop": true,
+    "terminalExchangeId": "prb",
+    "preChainControlIds": [
+      "vault_ctl",
+      "ctl"
+    ],
+    "postChainReadbackIds": [
+      "user_rb",
+      "rb"
+    ],
+    "replayMode": "one_shot_transcript",
+    "modeAFailureExchangeId": "mode_a_fail",
+    "expectedFailedStage": "replay_mode",
+    "hostClocks": true
+  }
+}
