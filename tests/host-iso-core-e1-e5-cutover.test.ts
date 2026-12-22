@@ -46,7 +46,6 @@ import {
   releaseRoundQuiesce,
   roundQuiesceHoldOf,
   sandboxPersonaViews,
-  type ProveHostCore,
 } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { originDispatchLedgerOf } from '../src/server/verify/coding-prove/prove-origin-dispatch-ledger.ts'
 import {
@@ -59,7 +58,8 @@ import {
   PersonaCustodyTenantCollision,
   rosterPersonasOf,
 } from '../src/server/verify/coding-prove/support/host-persona-directory.ts'
-import { barrierQuiescePort } from './helpers/prove-host-test-ports.ts'
+import { barrierQuiescePort, testProveHostCore } from './helpers/prove-host-test-ports.ts'
+import { createTestExecutionSeam, createTestSeamBridgeState } from './helpers/seam-test-factory.ts'
 
 type Edge = 'E1' | 'E2' | 'E3' | 'E4' | 'E5'
 const edges: Record<Edge, number> = { E1: 0, E2: 0, E3: 0, E4: 0, E5: 0 }
@@ -135,15 +135,17 @@ const GRANT = [
 ]
 
 function seamOf(grant: readonly ResolvedPersona[]): V9Option7ExecutionSeam {
-  return {
-    swarmRuntime: { personas: new Map(grant.map(p => [p.id, p])) },
+  return createTestExecutionSeam({
+    swarmRuntime: { personas: new Map(grant.map(p => [p.id, p])), persistSwarmLead: () => {} },
     principals: grant.map(p => ({
       id: p.id,
-      privilegeTier: 'member',
-      tenantId: p.tenantRef,
+      privilegeTier: 'low',
+      tenantId: p.tenantRef ?? 'unresolved',
       role: 'member',
+      authState: 'active',
+      multiTenant: false,
     })),
-  } as unknown as V9Option7ExecutionSeam
+  })
 }
 
 /** The run's ONE fact log hop: dispatched + recorded through the dispatch ledger, sent on the real wire. */
@@ -226,14 +228,13 @@ describe('M2: multi-origin shared-store quiesce, tight window end', () => {
     const log = new HostFactLog()
     const barrier = new OriginQuiesceBarrierRegistry().forRun('host-iso-cutover')
     const counters: string[] = []
-    const core = {
+    const core = testProveHostCore({
+      targetOrigin: A,
       evidence: recorded(log),
-      allowedOrigins: new Set([A, B]),
+      allowedOrigins: [A, B],
       originQuiesce: barrierQuiescePort(barrier, 'w0'),
-      roundLeases: new Map(),
-      fsSentinelHolds: new Map(),
-      onCounter: (name: string) => void counters.push(name),
-    } as unknown as ProveHostCore
+      onCounter: name => void counters.push(name),
+    })
     const clock = { holdForQueueWait: () => () => ({ creditedMs: 0, uncreditedMs: 0 }) }
     const round = { session: 'round-1', clock, caller: { kind: 'test' } } as never
     const signal = AbortSignal.timeout(5_000)
@@ -313,15 +314,12 @@ describe('M3: worker identity lanes across Rounds 0-2 on the real seam send', ()
       const bodyText = await loopback(wire.origin, wire.method, wire.path, wire.body ?? '')
       return { exchangeId: `x${++seq}`, status: 200, headers: {}, bodyText }
     }
-    const st = {
-      runId: 'host-iso-cutover',
-      seam: { v9Transport: transport },
+    const st = createTestSeamBridgeState(
+      'host-iso-cutover',
+      createTestExecutionSeam({ v9Transport: transport }),
       counters,
-      refusals: new Map<string, number>(),
-      visited: new Set<string>(),
-      bump: (name: string, delta = 1) => counters.set(name, (counters.get(name) ?? 0) + delta),
-    }
-    const { send } = createSeamSend(st as never, personaTenants, () => {}, transport as never)
+    )
+    const { send } = createSeamSend(st, personaTenants, () => {}, transport)
     const hop = (persona: string, caller: RuntimeHttpRequest['caller']) =>
       send(persona, { method: 'GET', url: `${A}/rows`, caller })
     const rt = {

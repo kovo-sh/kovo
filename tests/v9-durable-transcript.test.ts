@@ -29,7 +29,6 @@ import { runCodingSwarmOnSeam } from '../src/server/engine/coding-swarm/index.ts
 import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
 import type { SwarmLlmPort, SwarmLlmRequest, SwarmLlmResponse } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import type { EngineHttpRequest, EngineHttpResponse } from '../src/server/engine/engine-contracts.ts'
-import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
 import { createV9DurableTranscriptWriter, type Option7TurnRecord } from '../src/server/engine/live-transcript-writer.ts'
 import { extractActionsFromContent } from '../src/server/engine/live-turn-driver.ts'
 import { attachAssistantOutput, MAX_TRANSCRIPT_STRING_CHARS } from '../src/server/engine/live-transcript-writer.ts'
@@ -40,13 +39,14 @@ import { RequestBroker, type Grant, type RawHttpResponse } from '../src/server/b
 import { attachRawCapture } from '../src/server/engine/engine-contracts.ts'
 import { currentWireSecrets } from '../src/server/boundary/transport/broker-exact-wire-view.ts'
 import { projectExactScrubbedWireView } from '../src/server/engine/live-wire-body.ts'
-import { createSeamTranscript, type SeamBridgeState } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
+import { createSeamTranscript } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
 import { summarizeExploreExchange } from '../src/server/verify/coding-prove/prove-explore.ts'
 import { redact, redactExactValues } from '../src/server/redact.ts'
 import { hasSecretLeak } from '../src/server/engine/cassette.ts'
 import { computeSubjectImpactRank } from '../src/server/core/dedup/root-violation-edge.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { createTestExecutionSeam, createTestSeamBridgeState } from './helpers/seam-test-factory.ts'
 import { attestedPersonas, testCredentialFingerprint } from './helpers/prove-host-test-ports.ts'
 
 const ORIGIN = 'http://127.0.0.1:49997'
@@ -136,8 +136,7 @@ test('1+2: coding swarm turns persist to the worker session sqlite and round-tri
       const observed: Option7TurnRecord[] = []
       let completed: { swarm: { turnsUsed: number; durableTranscriptTurns: number; transcriptInvariantOk: boolean } } | undefined
       let seq = 0
-      const seam = {
-        hostRolePremises: [],
+      const seam = createTestExecutionSeam({
         storage,
         v9AdjudicatorTransportOf: () => () => Promise.reject(new Error('fixture: no adjudicator egress')),
         v9Transport: async (req: EngineHttpRequest): Promise<EngineHttpResponse> => ({
@@ -154,8 +153,8 @@ test('1+2: coding swarm turns persist to the worker session sqlite and round-tri
         },
         transcript: { directory: storage.directory, sessionId: assignment.sessionId, secrets: [{ value: NAMED_SECRET, placeholder: '[redacted]' }] },
         onTurn: (record: Option7TurnRecord) => { observed.push(record) },
-        onComplete: (result: typeof completed) => { completed = result },
-      } as unknown as V9Option7ExecutionSeam
+        onComplete: result => { completed = result },
+      })
       const ok = await runCodingSwarmOnSeam(seam, { id: setup.runId }, engine)
       const failed = runEvents(storage, setup.runId).find(e => e.kind === 'v9.option7.failed')
       assert.equal(ok, true, `engine run should complete (${failed?.message ?? 'no failure event'})`)
@@ -516,8 +515,7 @@ test('redaction: onTurn receives the same sanitized turn record the durable writ
     durability,
     close: async () => {},
   }
-  const bridge = { runId: 'run-t', seam, counters: new Map(), refusals: new Map(), visited: new Set(), bump: () => {} }
-  const st = bridge as unknown as SeamBridgeState
+  const st = createTestSeamBridgeState('run-t', createTestExecutionSeam(seam))
   const binding = createSeamTranscript(st, writer)
   binding.port.recordTurn({ sessionId: 'w1', turnIndex: 1, role: 'assistant', content: `using ${NAMED_SECRET}`, metadata: {
     thinking: `trace ${NAMED_SECRET}`,

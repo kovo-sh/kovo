@@ -19,6 +19,8 @@ import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import { composeRun } from '../src/server/app/compose/compose-run.ts'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
+import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
+import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import type { KovoEngine } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import type { PostWorkerAdjudicator } from '../src/server/core/ports/post-worker-adjudicator.ts'
@@ -39,6 +41,7 @@ import { createLlmTurnSource } from '../src/server/orchestration/run-session-tur
 import { disposeRunScope } from '../src/server/run-disposers.ts'
 import { Store } from '../src/server/store.ts'
 import { defenseAttorneySystemPromptOf } from '../src/server/verify/policy-corroboration/case-file.ts'
+import { createTestExecutionSeam } from './helpers/seam-test-factory.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 
@@ -101,15 +104,26 @@ const loopbackTransport = async (wire: V9EngineHttpRequest) => {
 
 type SeamEvent = { kind: string; detail: Record<string, unknown> }
 
+/** The run grant's `alice` persona (a header credential scoped to the loopback origin). */
+const aliceGrant = (): ResolvedPersona => ({
+  id: 'alice',
+  handle: 'alice',
+  roleLabel: 'member',
+  originAllowlist: [origin],
+  authKind: 'header',
+  headerName: 'x-persona',
+  secret: 'alice-fixture-credential',
+  canaryMarkers: [],
+})
+
 function loopbackSeam(onComplete: V9Option7ExecutionSeam['onComplete']) {
   const dir = mkdtempSync(join(tmpdir(), 'dj1-s3-seam-'))
   dirs.push(dir)
   const events: SeamEvent[] = []
-  const seam = {
+  const seam = createTestExecutionSeam({
     storage: {
-      event: (_r: string | null, kind: string, _m: string, detail: Record<string, unknown> = {}) =>
-        void events.push({ kind, detail }),
-      run: (id: string) => ({ id, approvedPersonaIds: ['alice'], budgetUsd: 5, spentUsd: 0 }),
+      event: (_r, kind, _m, detail = {}) => void events.push({ kind, detail }),
+      run: id => ({ id, approvedPersonaIds: ['alice'], budgetUsd: 5, spentUsd: 0 }),
     },
     v9Transport: loopbackTransport,
     v9AdjudicatorTransportOf: () => loopbackTransport,
@@ -127,12 +141,12 @@ function loopbackSeam(onComplete: V9Option7ExecutionSeam['onComplete']) {
     swarmRuntime: {
       persistSwarmLead: () => {},
       factLog: new HostFactLog(),
-      personas: new Map([['alice', {}]]),
+      personas: new Map([['alice', aliceGrant()]]),
     },
     transcript: { directory: dir, sessionId: 'session-1' },
-    onComplete,
-  }
-  return { events, seam: seam as unknown as V9Option7ExecutionSeam }
+    ...(onComplete ? { onComplete } : {}),
+  })
+  return { events, seam }
 }
 
 const idleEngine: KovoEngine = {
@@ -304,7 +318,12 @@ describe('3. closeRunSession disposes the handle after the Judged pass, before t
       budgetRequests: 10,
     })
     storage.updateRun(runId, { status: 'running', phase: 'threat_model' })
-    t.after(() => {
+    // The run broker's outer wire edge refuses every hop: this fixture only closes the session.
+    const broker = new RequestBroker({
+      transport: async () => Promise.reject(new Error('no network')),
+    })
+    t.after(async () => {
+      await broker.closeTransport()
       disposeRunScope(runId)
       storage.close()
       rmSync(dir, { recursive: true, force: true })
@@ -313,7 +332,7 @@ describe('3. closeRunSession disposes the handle after the Judged pass, before t
     const graph = composeRun(
       {
         storage,
-        broker: { executeHttp: async () => Promise.reject(new Error('no network')) } as never,
+        broker,
         personaAuth: new PersonaAuthManager(),
         canaryBroker: new CanaryBroker({ storage }),
         profiles: [],

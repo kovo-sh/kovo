@@ -15,7 +15,8 @@ import type {
   TargetMode,
 } from '../../src/server/engine/coding-swarm/seam-contracts.ts'
 import { assertNever } from '../../src/server/engine/coding-swarm/seam-contracts.ts'
-import type { V9Option7ExecutionSeam } from '../../src/server/engine/index.ts'
+import type { SeamBridgeState } from '../../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
+import type { V9Option7ExecutionSeam, V9Option7StorageSeam } from '../../src/server/engine/index.ts'
 
 export const TEST_LIVE_BASE_URL = 'http://127.0.0.1:9'
 
@@ -65,5 +66,51 @@ export function seamFieldsFor(
       : {}),
     browser: browser.kind === 'available' ? browser.browser : null,
     v9RepoDir: repo.kind === 'mounted' ? repo.repoRoot : null,
+  }
+}
+
+/** A run storage seam that records no events and reads every run as approved for no persona. */
+export const INERT_TEST_SEAM_STORAGE: V9Option7StorageSeam = {
+  event: () => undefined,
+  run: id => ({ id, approvedPersonaIds: [] }),
+}
+
+/**
+ * The ONE canonical typed test `V9Option7ExecutionSeam`: every required member is an explicit, legal binding (an
+ * inert storage seam, no browser / cross-site reads, a refusing adjudicator egress, `unavailable` lab ports), so a
+ * test overrides exactly the members its subject reads and never forges a partial seam through `unknown`. Adding a
+ * required seam member breaks compilation HERE, once.
+ */
+export function createTestExecutionSeam(
+  overrides: Partial<V9Option7ExecutionSeam> = {},
+): V9Option7ExecutionSeam {
+  const defaults: V9Option7ExecutionSeam = {
+    storage: INERT_TEST_SEAM_STORAGE,
+    v9AdjudicatorTransportOf: () => () =>
+      Promise.reject(new Error('test seam: no adjudicator egress bound')),
+    browser: null,
+    v9CrossOriginRead: null,
+    v9CrossSiteOrigin: null,
+    v9TargetLogs: { kind: 'unavailable', reason: 'no_lab_target' },
+    v9DbSnapshot: { kind: 'unavailable', reason: 'no_lab_db' },
+    v9PlaneCaptures: { kind: 'unavailable', reason: 'no_lab_ext' },
+    v9ForkUniverse: { kind: 'unavailable', reason: 'no_lab_fork' },
+  }
+  return { ...defaults, ...overrides }
+}
+
+/** The seam bridge's run-scoped state (`SeamBridgeState`) over `seam`, counting every bump into `counters`. */
+export function createTestSeamBridgeState(
+  runId: string,
+  seam: V9Option7ExecutionSeam,
+  counters: Map<string, number> = new Map(),
+): SeamBridgeState {
+  return {
+    runId,
+    seam,
+    counters,
+    refusals: new Map(),
+    visited: new Set(),
+    bump: (name, delta = 1) => void counters.set(name, (counters.get(name) ?? 0) + delta),
   }
 }

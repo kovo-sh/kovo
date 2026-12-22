@@ -33,6 +33,12 @@ import {
   missingOwnerCanaryDiagnostic,
   type ProveCanaryMint,
 } from '../src/server/verify/coding-prove/prove-tenant-choreography.ts'
+import {
+  boundKernelSnapshotTestPort,
+  sealedRoundEvidence,
+  testProveHostCore,
+  testProvePersona,
+} from './helpers/prove-host-test-ports.ts'
 
 const ORIGIN = 'http://127.0.0.1:4317'
 
@@ -77,28 +83,11 @@ function recorded(steps: readonly Step[]): RecordedProveExchange[] {
 
 /** A recorded fact log holding a sealed row for every exchange except `unsealed`. */
 const stepUpCore = (exchanges: readonly RecordedProveExchange[], unsealed = ''): ProveHostCore =>
-  ({
-    evidence: {
-      kind: 'recorded',
-      factLog: {
-        getExchange: (id: string) => {
-          const ex = exchanges.find(e => e.exchangeId === id)
-          if (ex === undefined || id === unsealed) return undefined
-          return {
-            exchangeId: id,
-            method: ex.method,
-            pathAndQuery: ex.pathAndQuery,
-            requestHeaders: ex.requestHeaders,
-            status: ex.status,
-          }
-        },
-      },
-    },
-    personaMap: new Map([
-      ['alice', { id: 'alice', authenticated: true, tenant: 't-a', role: null }],
-    ]),
-    attestedCredentials: new Map(),
-  }) as unknown as ProveHostCore
+  testProveHostCore({
+    targetOrigin: ORIGIN,
+    evidence: sealedRoundEvidence(exchanges, new Set([unsealed])),
+    personas: [testProvePersona('alice', 't-a', null)],
+  })
 
 const stepUpState = (
   exchanges: readonly RecordedProveExchange[],
@@ -274,13 +263,14 @@ async function settleDelete(opts: {
   }
   const counters: string[] = []
   const evaluated: unknown[] = []
-  const core = {
-    personaMap: new Map(),
-    evidence: { kind: 'unbound' },
+  const core = testProveHostCore({
+    targetOrigin: ORIGIN,
     kernel: createKernel(),
-    kernelSnapshots: { kind: 'bound', onCausalProofEvaluated: (r: unknown) => evaluated.push(r) },
-    onCounter: (name: string) => counters.push(name),
-  } as unknown as ProveHostCore
+    kernelSnapshots: boundKernelSnapshotTestPort({
+      onCausalProofEvaluated: r => void evaluated.push(r),
+    }),
+    onCounter: name => void counters.push(name),
+  })
   const probe = exchanges.find(e => e.roleTag === 'probe')!
   const call = { oracle: 'cross_tenant_write', mode: opts.mode } as const
   const settled = await settleCanarylessCausalWrite(core, state, call, probe, ITEM, opts.mode)

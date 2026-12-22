@@ -17,7 +17,6 @@ import { describe, test, type TestContext } from 'node:test'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { brokerWireCustody } from './helpers/broker-wire-auth-custody.ts'
 import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
-import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import {
   bindRecordedEvidence,
   createProveHostKernel,
@@ -29,7 +28,12 @@ import {
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { settleTemporalSameSurface } from '../src/server/verify/coding-prove/prove-temporal-revocation-settlement.ts'
 import { listenDisposable } from './helpers/disposable.ts'
-import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import {
+  attestedPersonas,
+  proveHostTestPorts,
+  testProveHostCore,
+  testProvePersona,
+} from './helpers/prove-host-test-ports.ts'
 
 // ---------------------------------------------------------------- temporal_revocation (in-memory fact log, real kernel)
 
@@ -51,7 +55,8 @@ interface Hop {
 
 const temporalCustodyOf = brokerWireCustody('c2-temporal')
 function temporalRound(hops: readonly Hop[]) {
-  const facts = new Map<string, unknown>()
+  const factLog = new HostFactLog()
+  const recordedIds = new Set<string>()
   const exchanges = hops.map((h, i) => {
     const seq = i + 1
     const exchangeId = `c2-ex-${seq}`
@@ -63,7 +68,8 @@ function temporalRound(hops: readonly Hop[]) {
       ...(requestBody === '' ? {} : { 'content-type': 'application/json' }),
     }
     const responseHeaders = { 'content-type': 'application/json' }
-    facts.set(exchangeId, {
+    recordedIds.add(exchangeId)
+    factLog.recordExchange({
       // The broker's wire custody of the hop as live `recordV9Exchange` persists it.
       wireAuthCustody: temporalCustodyOf({
         persona: h.jar,
@@ -107,21 +113,13 @@ function temporalRound(hops: readonly Hop[]) {
       usedHandles: [] as string[],
     }
   })
-  const core = {
+  const core = testProveHostCore({
     runId: 'run-asj-c2-temporal',
     targetOrigin: ORIGIN,
     kernel,
-    evidence: {
-      kind: 'recorded',
-      factLog: { getExchange: (id: string) => facts.get(id) },
-      recordedIds: new Set(facts.keys()),
-    },
-    personaMap: new Map([
-      ['alice', { id: 'alice', authenticated: true, tenant: 't1', role: 'member' }],
-    ]),
-    kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis' },
-    onCounter: undefined,
-  } as unknown as ProveHostCore
+    evidence: { kind: 'recorded', factLog, recordedIds },
+    personas: [testProvePersona('alice', 't1')],
+  })
   const bindings = newProveRoundBindings({ revocationKind: 'logout' })
   const state = {
     ...{ round: 1, exchanges, canaries: [], bindings, seq: 100 },

@@ -22,10 +22,7 @@ import { createKernel } from '../src/server/kernel/index.ts'
 import type { CausalArm } from '../src/server/verify/coding-prove/prove-arm-plan.ts'
 import { settleCanarylessCausalWrite } from '../src/server/verify/coding-prove/prove-canaryless-write-settlement.ts'
 import { brokerControlFirstWriteArms } from '../src/server/verify/coding-prove/prove-control-first-arms.ts'
-import type {
-  CodingProvePersonaInfo,
-  ProveHostCore,
-} from '../src/server/verify/coding-prove/prove-host-core.ts'
+import type { CodingProvePersonaInfo } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import type { PreProbeHop } from '../src/server/verify/coding-prove/prove-pre-probe-arms.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import {
@@ -33,6 +30,11 @@ import {
   type RoundState,
 } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { withPeerSelfSuccess } from './helpers/peer-forgery-plane.ts'
+import {
+  boundKernelSnapshotTestPort,
+  boundRoleWitnessTestPort,
+  testProveHostCore,
+} from './helpers/prove-host-test-ports.ts'
 
 const TENANCY_WRITE_CALL = { oracle: 'cross_tenant_write', mode: 'write' } as const
 const ORIGIN = 'https://app.example.test'
@@ -226,21 +228,23 @@ async function settle(t: Twin) {
   if (t.mint) state.deltaMints.set(DELTA.mintId, DELTA)
   const captured: Record<string, unknown>[] = []
   const counters: string[] = []
-  const core = {
-    personaMap: new Map(personas.map(p => [p.id, p])),
-    hostPersonaSessions: new Map(),
+  const core = testProveHostCore({
+    personas,
     evidence:
       t.runLog === false
         ? { kind: 'unbound', reason: 'test' }
         : { kind: 'recorded', factLog: log, recordedIds: new Set() },
-    roleWitnesses: { kind: 'bound', witnesses: () => [], dispatchOrderOf: () => null },
+    getRoleDenialWitnesses: boundRoleWitnessTestPort(
+      () => [],
+      () => null,
+      () => null,
+    ),
     kernel: createKernel(),
-    kernelSnapshots: {
-      kind: 'bound',
-      onCausalProofEvaluated: (req: Record<string, unknown>) => captured.push(req),
-    },
-    onCounter: (name: string) => counters.push(name),
-  } as unknown as ProveHostCore
+    kernelSnapshots: boundKernelSnapshotTestPort({
+      onCausalProofEvaluated: req => void captured.push({ ...req }),
+    }),
+    onCounter: name => void counters.push(name),
+  })
   const probe = exchanges.find(e => e.exchangeId === 'probe')!
   const settled = await settleCanarylessCausalWrite(
     core,
@@ -343,13 +347,11 @@ describe('DJ-3 S2: CONTROL_FIRST owner_baseline_reread broker', () => {
       settlementIntent: { kind: 'tenancy', mode: 'write' },
     } as unknown as RoundState
     const counters: string[] = []
-    const core = {
-      personaMap: new Map(PERSONAS.map(p => [p.id, p])),
-      hostPersonaSessions: new Map(),
-      attestedCredentials: new Map(),
+    const core = testProveHostCore({
+      personas: PERSONAS,
       evidence: { kind: 'unbound', reason: 'test' },
-      onCounter: (name: string) => counters.push(name),
-    } as unknown as ProveHostCore
+      onCounter: name => void counters.push(name),
+    })
     const sent: CausalArm[] = []
     const dispatch = async (arm: CausalArm) => {
       sent.push(arm)

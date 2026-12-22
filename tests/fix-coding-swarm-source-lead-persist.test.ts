@@ -15,6 +15,7 @@
  */
 import { unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
+import { createTestExecutionSeam } from './helpers/seam-test-factory.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -200,14 +201,13 @@ describe('coding-swarm source leads persist at emission time', () => {
     const harness = (swarmRuntime: V9Option7ExecutionSeam['swarmRuntime']) => {
       const bumps: string[] = []
       const events: string[] = []
-      const seam = {
+      const seam = createTestExecutionSeam({
         storage: {
-          event: (_r: unknown, kind: string) => void events.push(kind),
+          event: (_r, kind) => void events.push(kind),
           run: () => assert.fail('no run read'),
         },
-        browser: null,
         ...(swarmRuntime ? { swarmRuntime } : {}),
-      } as unknown as V9Option7ExecutionSeam
+      })
       const port = createSeamKernelPort(
         { runId: 'run-1', seam, bump: name => void bumps.push(name) },
         async () => assert.fail('no send expected'),
@@ -236,11 +236,10 @@ describe('coding-swarm source leads persist at emission time', () => {
   it('leads quoting <form>/<a>/<script> excerpts persist through the real Store; raw-HTML board posts still reject', t => {
     const { store, runId } = storeWithRun(t)
     const bumps: string[] = []
-    const seam = {
+    const seam = createTestExecutionSeam({
       storage: { event: () => {}, run: () => assert.fail('no run read') },
-      browser: null,
       swarmRuntime: { persistSwarmLead: bindSwarmLeadPersistence(store, store.run(runId), []) },
-    } as unknown as V9Option7ExecutionSeam
+    })
     const kernel = createSeamKernelPort(
       { runId, seam, bump: name => void bumps.push(name) },
       async () => assert.fail('no send expected'),
@@ -323,11 +322,10 @@ describe('coding-swarm source leads persist at emission time', () => {
 describe('source-lead inert encoding keeps heuristic credential redaction custody', () => {
   it('quoted unregistered credential shapes in an emitted lead are redacted before markup encoding', t => {
     const { store, runId } = storeWithRun(t)
-    const seam = {
+    const seam = createTestExecutionSeam({
       storage: { event: () => {}, run: () => assert.fail('no run read') },
-      browser: null,
       swarmRuntime: { persistSwarmLead: bindSwarmLeadPersistence(store, store.run(runId), []) },
-    } as unknown as V9Option7ExecutionSeam
+    })
     const kernel = createSeamKernelPort(
       { runId, seam, bump: () => {} },
       async () => assert.fail('no send expected'),
