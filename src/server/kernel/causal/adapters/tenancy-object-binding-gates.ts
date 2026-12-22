@@ -304,12 +304,12 @@ export type TenancyDeleteBinding =
   | { readonly kind: 'unbound'; readonly reason: TenancyObjectBindingReject }
 /**
  * P-2b-4 `delete` object custody (veto-only): principal_b's live anchor read is a decoded JSON document serving the
- * seed in exactly ONE object node; that node holds, as a direct scalar, an id the anchor's own path names and the
- * probe's path names too (the delete addresses the shown object); every decoded JSON node of the round holding such an
- * id holds it under that node's exact key set (a create that minted it under one key beside an anchor node holding it
- * under another names a different record); and no owner <-> outsider handle flow (`handleFlows`) touches the round.
- * `bound` carries the codec path of the first bound id (the deleted entity handle the grant window exempts as the
- * probed object's own address, exactly as it exempts a read probe's leaf segment).
+ * seed in exactly ONE object node; that node holds, as a direct scalar, the probe's deepest path segment that the
+ * anchor's own path names too (the delete addresses the shown object; an ancestor segment is never bound); every
+ * decoded JSON node of the round holding that id holds it under that node's exact key set (a create that minted it
+ * under one key beside an anchor node holding it under another names a different record); and no owner <-> outsider
+ * handle flow (`handleFlows`) touches the round. `bound` carries the codec path of that id (the deleted entity handle
+ * the grant window exempts as the probed object's own address, exactly as it exempts a read probe's leaf segment).
  */
 export function tenancyDeleteBinding(
   p: FactEvidenceProjection,
@@ -324,26 +324,27 @@ export function tenancyDeleteBinding(
   const showing = objectNodes(doc.root).filter(n => ownStrings(n).some(v => v.includes(r.seed)))
   if (showing.length !== 1) return unbound('victim_object_binding_missing')
   const node = showing[0]!
-  const probeIds = new Set(segmentIds(r.probe.fact.pathAndQuery))
-  const ids = [...new Set(segmentIds(r.anchor.fact.pathAndQuery))].filter(
-    id => probeIds.has(id) && keysHolding(node, id) !== NO_KEYS,
-  )
+  // The deleted object's own address: the probe's deepest path segment the anchor path names too. An ancestor id the
+  // seed node also holds (`/orgs/7/docs/42` serving `{ id: '42', orgId: '7' }`) is never bound: the grant window
+  // exempts the bound id as a probed object id, and those are leaf target ids, never ancestor segments.
+  const anchorIds = new Set(segmentIds(r.anchor.fact.pathAndQuery))
+  const id = segmentIds(r.probe.fact.pathAndQuery).findLast(s => anchorIds.has(s))
   const nodePath = pathTo(doc.root, node)
-  if (ids.length === 0 || nodePath === null) return unbound('probe_target_object_mismatch')
-  const rekeyed = (id: string): boolean =>
-    r.round.some(arm => {
-      const d = documentOf(p, arm)
-      if (d.kind !== 'json') return false
-      return objectNodes(d.root).some(
-        n => ![NO_KEYS, keysHolding(node, id)].includes(keysHolding(n, id)),
-      )
-    })
-  if (ids.some(rekeyed)) return unbound('victim_object_binding_missing')
+  if (id === undefined || keysHolding(node, id) === NO_KEYS || nodePath === null)
+    return unbound('probe_target_object_mismatch')
+  const rekeyed = r.round.some(arm => {
+    const d = documentOf(p, arm)
+    if (d.kind !== 'json') return false
+    return objectNodes(d.root).some(
+      n => ![NO_KEYS, keysHolding(node, id)].includes(keysHolding(n, id)),
+    )
+  })
+  if (rekeyed) return unbound('victim_object_binding_missing')
   const owner = normStr(r.anchor.fact.actorPersona)
   const owned = (arm: CustodyArm): boolean =>
     !arm.fact.isAnonymous && !isAnonymous(arm) && normStr(arm.fact.actorPersona) === owner
-  if (handleFlows(p, r, ids, owned)) return unbound('intervening_share_or_grant')
-  const [key] = holdingKeys(node, ids[0]!)
+  if (handleFlows(p, r, [id], owned)) return unbound('intervening_share_or_grant')
+  const [key] = holdingKeys(node, id)
   return key === undefined
     ? unbound('probe_target_object_mismatch')
     : { kind: 'bound', entityPath: [...nodePath, { kind: 'key', key }] }
