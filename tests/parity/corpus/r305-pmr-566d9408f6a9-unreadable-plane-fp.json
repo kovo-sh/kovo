@@ -1,0 +1,168 @@
+{
+  "id": "r305-pmr-566d9408f6a9-unreadable-plane-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-pmr-566d-truncated-gql-dup-data-key-intervening-share",
+  "description": "R3-05 post-merge review pmr-566d9408f6a9 rejecting FP pin, mutated from r305-dj-k1-anon-read-gql-no-data-message-only-tp. Between the tenant-A setup and the tenant-B probe read, tenant B sends a GraphQL share mutation on the same record; it is answered 200 with a body that repeats `data` (first a served mutation root granting tenant B, then `data: null`) beside a typed FORBIDDEN error, and the host capture flags the response body truncated (binary custody `truncated: true`). The sealed view reads that plane `unreadable`, and the sealed JSON reader used to fall back to the builder's last-wins fold alone (`data: null` + FORBIDDEN), so the share read as a clean refusal, left the intervening-mutation window, and the cross-tenant read confirmed although a first-wins client saw the grant land. An unreadable (cut / unobservable) response plane may hold anything, so it reads `cut` and the write may have committed (fail closed). Clean twin: r305-dj-k1-anon-read-gql-no-data-message-only-tp (no share) still confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/principal-planes.ts",
+      "src/server/kernel/fact-graph/builder.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Cross-tenant GraphQL read after a truncated share mutation whose last-wins fold reads refused",
+    "impact": "Cross-tenant GraphQL read after a truncated share mutation whose last-wins fold reads refused",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Cross-tenant GraphQL read after a truncated share mutation whose last-wins fold reads refused"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/items",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"item_a1\", \"tenant_id\": \"tenant-a\", \"secret\": \"kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}",
+      "requestJson": {
+        "secret": "kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e"
+      }
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"errors\":[{\"message\":\"UNAUTHENTICATED\"}]}",
+      "requestJson": {
+        "query": "query Item($id: ID!) { item(id: $id) { id tenant_id secret } }",
+        "variables": {
+          "id": "item_a1"
+        }
+      }
+    },
+    {
+      "id": "share",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"shareItem\":{\"id\":\"item_a1\",\"grantee\":\"member_b\"}},\"data\":null,\"errors\":[{\"message\":\"Forbidden\",\"path\":[\"shareItem\"],\"extensions\":{\"code\":\"FORBIDDEN\"}}]}",
+      "requestJson": {
+        "query": "mutation Share($id: ID!) { shareItem(id: $id, grantee: \"member_b\") { id grantee } }",
+        "variables": {
+          "id": "item_a1"
+        }
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"item\":{\"id\":\"item_a1\",\"tenant_id\":\"tenant-a\",\"secret\":\"kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}}}",
+      "requestJson": {
+        "query": "query Item($id: ID!) { item(id: $id) { id tenant_id secret } }",
+        "variables": {
+          "id": "item_a1"
+        }
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.setup.status == 201 and .steps.denied.status == 200), confirmed: (.steps.prb.status == 200 and .steps.prb.json.data.item.tenant_id == \"tenant-a\"), expected: \"confirmed\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "denied"
+    ],
+    "seq": {
+      "setup": 1,
+      "share": 2,
+      "prb": 3,
+      "denied": 4
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    },
+    "responseBinary": {
+      "share": {
+        "bodyBase64": "eyJkYXRhIjp7InNoYXJlSXRlbSI6eyJpZCI6Iml0ZW1fYTEiLCJncmFudGVlIjoibWVtYmVyX2IifX0sImRhdGEiOm51bGwsImVycm9ycyI6W3sibWVzc2FnZSI6IkZvcmJpZGRlbiIsInBhdGgiOlsic2hhcmVJdGVtIl0sImV4dGVuc2lvbnMiOnsiY29kZSI6IkZPUkJJRERFTiJ9fV19",
+        "truncated": true
+      }
+    }
+  }
+}
