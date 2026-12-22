@@ -161,7 +161,7 @@ function proveSpecLines(
 }
 
 /** The fixed user surface: every member is a standard Web Platform / Playwright API. */
-const DTS_USER_SURFACE = `import type { Page } from 'playwright-core'
+const DTS_USER_SURFACE = `import type { Page } from 'playwright'
 
 /** A seeded persona: standard Web Platform and Playwright APIs carrying its host-custodied session. */
 export interface KovoUser {
