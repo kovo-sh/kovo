@@ -11,6 +11,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import type { EffectContext } from '../src/server/kernel/causal/effects/effect-module-contract.ts'
 import { CAUSAL_EFFECT_REGISTRY } from '../src/server/kernel/causal/effects/generated-effects-index.ts'
+import { tenancyVisibilityGateMiss } from '../src/server/kernel/causal/adapters/tenancy-visibility-gates.ts'
 import {
   evaluateTenancyCanaryEffect,
   type TenancyCanaryEffect,
@@ -459,18 +460,39 @@ describe('P-2b-2: E7 visibility / audience / entitlement gates (tenancy-visibili
     assert.deepEqual(r, { ok: true, entropyBits: 128 })
 
   test('an anchor declaring a public / shared audience rejects', () => {
-    const anchorRaw = hop(OWNER, 'POST', LIST, 201, { ...DOC, visibility: 'public' }, {
-      title: SEED,
-      visibility: 'public',
-    })
+    const anchorRaw = hop(
+      OWNER,
+      'POST',
+      LIST,
+      201,
+      { ...DOC, visibility: 'public' },
+      {
+        title: SEED,
+        visibility: 'public',
+      },
+    )
     rejects(round({ mode: 'read', anchorRaw }).result, 'victim_anchor_public_or_shared')
   })
   test('a third tenant served the seed rejects; its refusal of the same object still confirms', () => {
     const seen = hop(THIRD, 'GET', ITEM, 200, DOC)
     rejects(round({ mode: 'read', between: [seen] }).result, 'victim_anchor_public_or_shared')
-    confirms(round({ mode: 'read', between: [hop(THIRD, 'GET', ITEM, 403, { error: 'no' })] }).result)
+    confirms(
+      round({ mode: 'read', between: [hop(THIRD, 'GET', ITEM, 403, { error: 'no' })] }).result,
+    )
   })
-  test("principal_a served the seed on another route it is entitled to rejects (E2)", () => {
+  test('Pulse-18 pin #1: a read-only empty share listing never vetoes; a JSON publish answer on a GET does', () => {
+    const gate = (hopRaw: Raw) => {
+      const { ctx, e } = round({ mode: 'read', between: [hopRaw] })
+      const { anchor, probe, anonControl } = e
+      const arms = { anchor, probe, close: probe, anonControl }
+      const r = { mode: 'read', seed: SEED, ...arms, round: [anchor, probe, anonControl, ...e.window] } as const
+      return tenancyVisibilityGateMiss(ctx.projection, r)
+    }
+    assert.equal(gate(hop(OWNER, 'GET', `${ITEM}/share`, 200, [])), null)
+    const publish = hop(OWNER, 'GET', `${ITEM}/publish`, 200, { visibility: 'public' })
+    assert.equal(gate(publish), 'victim_anchor_public_or_shared')
+  })
+  test('principal_a served the seed on another route it is entitled to rejects (E2)', () => {
     const feed = hop(PROBER, 'GET', '/api/feed', 200, { items: [{ title: SEED }] })
     rejects(round({ mode: 'read', between: [feed] }).result, 'attacker_already_entitled')
   })
