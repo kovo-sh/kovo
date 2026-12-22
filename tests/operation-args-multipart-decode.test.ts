@@ -60,7 +60,7 @@ function sealedUpload(r: ProtocolRequestInput): SealedOutcome {
         origin: ORIGIN,
         exchangeId: 'up-1',
         seq: 1,
-        method: r.method,
+        method: r.method ?? 'POST',
         pathAndQuery: r.path,
         requestHeaders: r.headers,
         ...(typeof r.body === 'string' ? { requestBody: r.body } : {}),
