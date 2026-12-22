@@ -590,15 +590,26 @@ function parseArgs(argv: readonly string[]): Args | string {
   return { mode, rootDir }
 }
 
-export async function main(argv: readonly string[]): Promise<number> {
+/** The output streams `main` reports through: the process streams when run as a script, captured text in-process. */
+interface GeneratorIo {
+  readonly stdout: (text: string) => void
+  readonly stderr: (text: string) => void
+}
+
+const PROCESS_IO: GeneratorIo = {
+  stdout: text => void process.stdout.write(text),
+  stderr: text => void process.stderr.write(text),
+}
+
+export async function main(argv: readonly string[], io: GeneratorIo = PROCESS_IO): Promise<number> {
   const args = parseArgs(argv)
   if (typeof args === 'string') {
-    process.stderr.write(`oracle-module-index: FAIL (${args})\n`)
+    io.stderr(`oracle-module-index: FAIL (${args})\n`)
     return 2
   }
   const found = discoverOracleModules(args.rootDir)
   if (!found.ok) {
-    for (const e of found.errors) process.stderr.write(`oracle-module-index: FAIL ${e}\n`)
+    for (const e of found.errors) io.stderr(`oracle-module-index: FAIL ${e}\n`)
     return 1
   }
   const rendered = renderAll(found)
@@ -614,13 +625,13 @@ export async function main(argv: readonly string[]): Promise<number> {
         writeFileSync(join(args.rootDir, r.path), r.text, 'utf8')
     const dts = await renderMinimalDts(args.rootDir)
     if (dts.kind === 'failed') {
-      process.stderr.write(`oracle-module-index: FAIL (${dts.error})\n`)
+      io.stderr(`oracle-module-index: FAIL (${dts.error})\n`)
       return 1
     }
     if (dts.kind === 'rendered')
       for (const d of driftOf(args.rootDir, [{ path: MINIMAL_DTS_REL, text: dts.text }]))
         writeFileSync(join(args.rootDir, d.path), dts.text, 'utf8')
-    process.stdout.write(
+    io.stdout(
       `oracle-module-index: WROTE ${SPECS_REL} + ${SETTLEMENTS_REL} + ${PROJECTORS_REL}` +
         `${dts.kind === 'not_shipped' ? '' : ` + ${MINIMAL_DTS_REL}`} (${ids})\n`,
     )
@@ -630,10 +641,10 @@ export async function main(argv: readonly string[]): Promise<number> {
   if (check.kind !== 'fresh') {
     const lines =
       check.kind === 'invalid' ? check.errors : check.drift.map(d => `${d.path} is ${d.state}`)
-    for (const l of lines) process.stderr.write(`oracle-module-index: FAIL (${l}; ${regen})\n`)
+    for (const l of lines) io.stderr(`oracle-module-index: FAIL (${l}; ${regen})\n`)
     return 1
   }
-  process.stdout.write(`oracle-module-index: PASS (all outputs fresh; ${ids})\n`)
+  io.stdout(`oracle-module-index: PASS (all outputs fresh; ${ids})\n`)
   return 0
 }
 

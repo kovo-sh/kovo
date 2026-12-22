@@ -27,6 +27,7 @@ import {
   type TenancyCanaryExchange,
   type TenancyCanaryInput,
 } from '../src/server/kernel/index.ts'
+import { main as generatorMain } from '../scripts/gen-oracle-module-index.mts'
 import type { WithRunGrantCustody } from '../src/server/kernel/causal/run-grant-custody-input.ts'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import {
@@ -589,7 +590,19 @@ describe('control synthesizer and minimal SDK surface', () => {
     assert.ok(r.stdout.includes(`projectors: ${families})`), r.stdout)
   })
 
-  test('a new .projector.ts is indexed with zero hand edits; a mismatched family fails closed', t => {
+  // In-process `main()` for the temp-copy runs: a `--root` outside this checkout never loads the SDK surface, so each
+  // run skips a fresh Node + TypeScript boot; the real-process entry point stays covered by the `--check` run above.
+  const genInProcess = async (args: readonly string[]) => {
+    let stdout = ''
+    let stderr = ''
+    const status = await generatorMain(args, {
+      stdout: text => void (stdout += text),
+      stderr: text => void (stderr += text),
+    })
+    return { status, stdout, stderr }
+  }
+
+  test('a new .projector.ts is indexed with zero hand edits; a mismatched family fails closed', async t => {
     const oracles = 'src/server/verify/coding-prove/oracles'
     const root = mkdtempSync(join(tmpdir(), 'w0d-projectors-'))
     t.after(() => rmSync(root, { recursive: true, force: true }))
@@ -597,9 +610,9 @@ describe('control synthesizer and minimal SDK surface', () => {
     const file = (family: string) =>
       `export const projector = defineSlotProjector({ family: '${family}', slots: {} })\n`
     writeFileSync(join(root, oracles, 'fixture_family.projector.ts'), file('fixture_family'))
-    assert.equal(gen(['--root', root, '--check']).status, 1)
-    assert.equal(gen(['--root', root, '--write']).status, 0)
-    assert.equal(gen(['--root', root, '--check']).status, 0)
+    assert.equal((await genInProcess(['--root', root, '--check'])).status, 1)
+    assert.equal((await genInProcess(['--root', root, '--write'])).status, 0)
+    assert.equal((await genInProcess(['--root', root, '--check'])).status, 0)
     const index = readFileSync(join(root, oracles, 'generated-oracle-projectors.ts'), 'utf8')
     assert.ok(
       index.includes(
@@ -608,7 +621,7 @@ describe('control synthesizer and minimal SDK surface', () => {
     )
     assert.ok(index.includes('  fixture_family: fixture_family_projector,'))
     writeFileSync(join(root, oracles, 'twin_family.projector.ts'), file('other_family'))
-    const bad = gen(['--root', root, '--check'])
+    const bad = await genInProcess(['--root', root, '--check'])
     assert.equal(bad.status, 1)
     assert.ok(
       bad.stderr.includes("must be `define*Projector({ family: 'twin_family', ... })`"),
