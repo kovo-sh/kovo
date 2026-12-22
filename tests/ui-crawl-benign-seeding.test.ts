@@ -25,7 +25,11 @@ import type {
   WireTapSite,
 } from '../src/server/boundary/browser/wire-tap.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
-import type { Grant, PublicAddress, RawHttpResponse } from '../src/server/boundary/transport/broker.ts'
+import type {
+  Grant,
+  PublicAddress,
+  RawHttpResponse,
+} from '../src/server/boundary/transport/broker.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
 import { CapturedWireVault } from '../src/server/engine/captured-wire-vault.ts'
 import { getRunCanaryRegistry } from '../src/server/engine/entity-factory.ts'
@@ -97,14 +101,20 @@ interface WireHit {
 
 const publicAddr: PublicAddress = { address: '93.184.216.34', family: 4 }
 
-function tapSite(frames: WireTapCapturedFrame[], wire: WireHit[], owner: ResolvedPersona): WireTapSite {
+function tapSite(
+  frames: WireTapCapturedFrame[],
+  wire: WireHit[],
+  owner: ResolvedPersona,
+): WireTapSite {
   const transport = async (
     url: URL,
     _addr: PublicAddress,
     _signal: AbortSignal,
     options?: { method?: string; headers?: Record<string, string>; body?: string },
   ): Promise<RawHttpResponse> => {
-    const headers = Object.fromEntries(Object.entries(options?.headers ?? {}).map(([k, v]) => [k.toLowerCase(), v]))
+    const headers = Object.fromEntries(
+      Object.entries(options?.headers ?? {}).map(([k, v]) => [k.toLowerCase(), v]),
+    )
     wire.push({ url: url.href, method: options?.method ?? 'GET', headers })
     const res = reply(url, options?.body)
     return {
@@ -262,15 +272,35 @@ describe('benign UI-crawl frames seed EntityFactory recipes', () => {
       ['POST /notes/new', 'POST /api/trpc/project.create', 'POST /graphql'],
     )
     for (const w of wire) {
-      assert.equal(w.headers['authorization'], realBearer, 'the broker injects the persona bearer on the wire')
+      assert.equal(
+        w.headers['authorization'],
+        realBearer,
+        'the broker injects the persona bearer on the wire',
+      )
     }
     const onWire = JSON.stringify(wire)
-    assert.equal(onWire.includes(realCookie), false, 'the browser-held cookie value never reaches the wire')
-    assert.equal(onWire.includes('kovo_ph_'), false, 'browser placeholders never travel to the wire')
+    assert.equal(
+      onWire.includes(realCookie),
+      false,
+      'the browser-held cookie value never reaches the wire',
+    )
+    assert.equal(
+      onWire.includes('kovo_ph_'),
+      false,
+      'browser placeholders never travel to the wire',
+    )
     const captured = JSON.stringify(frames)
-    assert.equal(captured.includes(realBearer.split(' ')[1]!), false, 'the wire bearer never lands in a frame')
+    assert.equal(
+      captured.includes(realBearer.split(' ')[1]!),
+      false,
+      'the wire bearer never lands in a frame',
+    )
     assert.equal(captured.includes(realCookie), false, 'raw cookie value never lands in a frame')
-    assert.equal(wire[0]!.headers['next-action'], ACTION_ID, 'non-credential RPC headers are forwarded')
+    assert.equal(
+      wire[0]!.headers['next-action'],
+      ACTION_ID,
+      'non-credential RPC headers are forwarded',
+    )
 
     const vault = new CapturedWireVault()
     try {

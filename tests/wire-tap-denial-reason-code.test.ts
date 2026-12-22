@@ -18,7 +18,11 @@ import type {
   WireTapSite,
 } from '../src/server/boundary/browser/wire-tap.ts'
 import { BrokerDenied, RequestBroker } from '../src/server/boundary/transport/broker.ts'
-import type { Grant, PublicAddress, RawHttpResponse } from '../src/server/boundary/transport/broker.ts'
+import type {
+  Grant,
+  PublicAddress,
+  RawHttpResponse,
+} from '../src/server/boundary/transport/broker.ts'
 import { RequestAdmissionEngine } from '../src/server/boundary/transport/request-admission.ts'
 import type { RequestAdmissionEngineOptions } from '../src/server/boundary/transport/request-admission.ts'
 
@@ -115,8 +119,14 @@ function wireBroker(
   const transport = async (url: URL): Promise<RawHttpResponse> => {
     dialed.push(url.href)
     const body = location === null ? '{}' : ''
-    const headers: Record<string, string> = location === null ? { 'content-type': 'application/json' } : { location }
-    return { status: location === null ? 200 : 302, headers, body, bodyBytes: Buffer.byteLength(body) }
+    const headers: Record<string, string> =
+      location === null ? { 'content-type': 'application/json' } : { location }
+    return {
+      status: location === null ? 200 : 302,
+      headers,
+      body,
+      bodyBytes: Buffer.byteLength(body),
+    }
   }
   return new RequestBroker({
     resolve: async () => [publicAddr],
@@ -171,7 +181,9 @@ describe('WireTap broker-denial disposition is keyed on BrokerDenied.reasonCode'
     const offGrant = await tapOnce(wireBroker('https://quota.other.lab/rate-limit', {}, dialed))
     assert.deepEqual(offGrant, { disposition: 'denied_policy', denyReason: 'broker_denied' })
     assert.deepEqual(dialed, [`${APP}/api/orders`], 'the off-grant redirect hop is never dialed')
-    const denylisted = await tapOnce(wireBroker(null, { explicitDenylist: { pathPrefixes: ['/api/orders'] } }))
+    const denylisted = await tapOnce(
+      wireBroker(null, { explicitDenylist: { pathPrefixes: ['/api/orders'] } }),
+    )
     assert.deepEqual(denylisted, { disposition: 'denied_policy', denyReason: 'broker_denied' })
   })
 
@@ -199,7 +211,10 @@ describe('WireTap broker-denial disposition is keyed on BrokerDenied.reasonCode'
       scopePolicy: { mode: 'staging_isolated', targetOrigins: ['https://other.lab'] },
     }
     assert.equal(await codeOf(wireBroker(null), offPolicy), 'out_of_scope')
-    assert.equal(await codeOf(wireBroker('https://quota.other.lab/rate-limit')), 'exchange_hop_refused')
+    assert.equal(
+      await codeOf(wireBroker('https://quota.other.lab/rate-limit')),
+      'exchange_hop_refused',
+    )
     assert.equal(
       await codeOf(wireBroker(null, { explicitDenylist: { pathPrefixes: ['/api/orders'] } })),
       'explicit_denylist',
@@ -218,7 +233,13 @@ describe('WireTap broker-denial disposition is keyed on BrokerDenied.reasonCode'
     const headers = { 'X-Budget-Exhausted': '1', 'x-budget-exhausted': '1' }
     const thrown = await wireBroker(null)
       .executeHttp(
-        { hopCustody: 'host_choreography', origin: APP, method: 'GET', pathAndQuery: '/api/orders', headers },
+        {
+          hopCustody: 'host_choreography',
+          origin: APP,
+          method: 'GET',
+          pathAndQuery: '/api/orders',
+          headers,
+        },
         grant(),
         AbortSignal.timeout(5_000),
       )
