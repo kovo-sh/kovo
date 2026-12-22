@@ -6,6 +6,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import { and, asc, eq } from 'drizzle-orm'
+import { JUDGED_EXPORTED_TIER } from '../../../lead.ts'
 import { normalizeOrigin } from '../../core/dedup/finding-fingerprint.ts'
 import { policyCorroboratedAssessments } from '../schema.ts'
 import { InvariantError } from '../store-session.ts'
@@ -50,6 +51,8 @@ export interface StoredPolicyCorroboratedAssessment {
   readonly pathTemplate: string
   readonly operationKey: string
   readonly tier: 'judged'
+  /** The exported tier token (`src/lead.ts#ExportedTier`): Judged rows export as Tier 1.5, never confirmed. */
+  readonly exportedTier: typeof JUDGED_EXPORTED_TIER
   readonly ciExitPolicy: 0
   readonly label: 'EXPLICIT_RESTRICTION_VIOLATED'
   readonly steelmanDefense: string
@@ -100,6 +103,7 @@ function fromRow(row: AssessmentRow): StoredPolicyCorroboratedAssessment {
     pathTemplate: row.pathTemplate,
     operationKey: row.operationKey,
     tier: 'judged',
+    exportedTier: JUDGED_EXPORTED_TIER,
     ciExitPolicy: 0,
     label: 'EXPLICIT_RESTRICTION_VIOLATED',
     steelmanDefense: row.steelmanDefense,
