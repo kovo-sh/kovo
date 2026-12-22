@@ -11,7 +11,15 @@
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
@@ -99,7 +107,10 @@ test('kovo doctor on macOS runs the Chromium probe in the kovo container: PASS o
   const fail = await macDoctor(t, 'fail')
   assert.equal(fail.row.status, 'FAIL')
   assert.equal(fail.row.required, true)
-  assert.match(fail.row.detail, /cannot start its sandbox in the kovo container.*No usable sandbox!/)
+  assert.match(
+    fail.row.detail,
+    /cannot start its sandbox in the kovo container.*No usable sandbox!/,
+  )
   // The user's own engine: Kovo never changes it; the hint carries the exact root commands.
   assert.match(fail.row.hint, /Kovo never changes a Docker engine it does not own/)
   assert.ok(fail.row.hint.includes(userns.chromiumProfileLines().join('\n')))
@@ -140,15 +151,30 @@ const fakeReady = (engine, prefix = ['docker']) => ({
 })
 
 test("a failed probe on Kovo's own macOS VM stops `kovo up` with the setup repair; unknown is reported, never passed", async t => {
-  const failing = stackCtx(t, { platform: 'darwin', ready: fakeReady(macos.KOVO_ENGINE_SOURCE), probe: 'fail' })
+  const failing = stackCtx(t, {
+    platform: 'darwin',
+    ready: fakeReady(macos.KOVO_ENGINE_SOURCE),
+    probe: 'fail',
+  })
   await assert.rejects(stack.assertChromiumSandbox(failing.ctx, failing.config), error => {
     assert.match(error.message, /^Kovo started, but Chromium cannot start its sandbox/)
-    assert.match(error.hint, /Run `kovo setup --json`: it installs the scoped kovo-chromium-userns AppArmor profile inside the Kovo VM/)
+    assert.match(
+      error.hint,
+      /Run `kovo setup --json`: it installs the scoped kovo-chromium-userns AppArmor profile inside the Kovo VM/,
+    )
     return true
   })
-  const unknown = stackCtx(t, { platform: 'darwin', ready: fakeReady(macos.KOVO_ENGINE_SOURCE), probe: 'unknown' })
+  const unknown = stackCtx(t, {
+    platform: 'darwin',
+    ready: fakeReady(macos.KOVO_ENGINE_SOURCE),
+    probe: 'unknown',
+  })
   assert.equal((await stack.assertChromiumSandbox(unknown.ctx, unknown.config)).kind, 'unknown')
-  const pass = stackCtx(t, { platform: 'darwin', ready: fakeReady(macos.KOVO_ENGINE_SOURCE), probe: 'pass' })
+  const pass = stackCtx(t, {
+    platform: 'darwin',
+    ready: fakeReady(macos.KOVO_ENGINE_SOURCE),
+    probe: 'pass',
+  })
   assert.equal((await stack.assertChromiumSandbox(pass.ctx, pass.config)).kind, 'pass')
 })
 
@@ -157,14 +183,30 @@ test('native Linux keeps the host sysctl as the cause: it fails a probe that can
     if (path === userns.APPARMOR_RESTRICT_SYSCTL) return '1\n'
     throw Object.assign(new Error(`ENOENT ${path}`), { code: 'ENOENT' })
   }
-  const before = stackCtx(t, { platform: 'linux', ready: fakeReady('docker'), probe: 'unknown', readTextFile: restricted })
+  const before = stackCtx(t, {
+    platform: 'linux',
+    ready: fakeReady('docker'),
+    probe: 'unknown',
+    readTextFile: restricted,
+  })
   const verdict = await stack.checkChromiumSandbox(before.ctx, before.config)
   assert.equal(verdict.kind, 'fail')
-  assert.match(verdict.detail, /apparmor_restrict_unprivileged_userns=1 blocks the Chromium sandbox/)
+  assert.match(
+    verdict.detail,
+    /apparmor_restrict_unprivileged_userns=1 blocks the Chromium sandbox/,
+  )
   assert.match(verdict.hint, /enable-sandbox\.sh/)
-  const after = stackCtx(t, { platform: 'linux', ready: fakeReady('docker'), probe: 'fail', readTextFile: restricted })
+  const after = stackCtx(t, {
+    platform: 'linux',
+    ready: fakeReady('docker'),
+    probe: 'fail',
+    readTextFile: restricted,
+  })
   const failed = await stack.checkChromiumSandbox(after.ctx, after.config)
-  assert.match(failed.detail, /No usable sandbox!.*; host kernel\.apparmor_restrict_unprivileged_userns=1/)
+  assert.match(
+    failed.detail,
+    /No usable sandbox!.*; host kernel\.apparmor_restrict_unprivileged_userns=1/,
+  )
 })
 
 // ---- macOS: the scoped profile inside Kovo's own Colima VM ----
@@ -197,7 +239,8 @@ function fakeMac({ present = [], repair = ok('kovo-chromium-userns: written\n') 
       if (cmd === paths.colima && args[0] === 'start') files.add(paths.kovoSocket)
       if (cmd === 'sw_vers') return ok('14.5\n')
       if (cmd === 'sysctl') return ok('1\n')
-      if (cmd === 'docker' && args[0] === 'context') return { code: 1, stdout: '', stderr: 'no context' }
+      if (cmd === 'docker' && args[0] === 'context')
+        return { code: 1, stdout: '', stderr: 'no context' }
       const host = args.includes('--host') ? args[args.indexOf('--host') + 1] : null
       if (args.includes('info') && host !== null && !files.has(host.slice('unix://'.length)))
         return { code: 1, stdout: '', stderr: 'Cannot connect' }
@@ -232,7 +275,11 @@ test("creating Kovo's Colima VM installs the Chromium userns profile in it as ro
   assert.equal(script, userns.usernsRepairScript())
   assert.ok(script.includes(userns.chromiumProfile()))
   assert.ok(script.includes(`file=${userns.CHROMIUM_PROFILE_PATH}`))
-  assert.doesNotMatch(script, /sysctl -w|> \/proc\/sys/, 'the restriction itself is never turned off')
+  assert.doesNotMatch(
+    script,
+    /sysctl -w|> \/proc\/sys/,
+    'the restriction itself is never turned off',
+  )
   assert.ok(script.includes('/opt/ms-playwright/chromium_headless_shell-*/**'))
 })
 
@@ -245,21 +292,41 @@ test('reusing a running or stopped Kovo VM (re-run setup, stack commands) repair
 
   const revived = fakeMac({ present: [macos.macPaths({ homedir: () => HOME }).colima] })
   assert.equal((await macos.ensureRunning(revived.ctx)).kind, 'ready')
-  assert.equal(revived.ssh().length, 1, 'ensureRunning restarts the VM, then re-applies the profile')
+  assert.equal(
+    revived.ssh().length,
+    1,
+    'ensureRunning restarts the VM, then re-applies the profile',
+  )
 
-  const already = fakeMac({ present: [macos.macPaths({ homedir: () => HOME }).kovoSocket], repair: ok('kovo-chromium-userns: present\n') })
-  assert.equal((await macos.ensureRunning(already.ctx)).kind, 'ready', 'an applied profile is a no-op')
+  const already = fakeMac({
+    present: [macos.macPaths({ homedir: () => HOME }).kovoSocket],
+    repair: ok('kovo-chromium-userns: present\n'),
+  })
+  assert.equal(
+    (await macos.ensureRunning(already.ctx)).kind,
+    'ready',
+    'an applied profile is a no-op',
+  )
 })
 
 test('a VM repair that fails blocks the runtime with its own output; a user engine is never touched', async () => {
-  const denied = fakeMac({ repair: { code: 1, stdout: '', stderr: 'apparmor_parser: Access denied\n' } })
+  const denied = fakeMac({
+    repair: { code: 1, stdout: '', stderr: 'apparmor_parser: Access denied\n' },
+  })
   const blocked = await noAssets(denied.ctx)
   assert.equal(blocked.kind, 'blocked')
-  assert.match(blocked.reason, /could not allow Chromium's sandbox .* Colima VM: exit 1: apparmor_parser: Access denied/)
+  assert.match(
+    blocked.reason,
+    /could not allow Chromium's sandbox .* Colima VM: exit 1: apparmor_parser: Access denied/,
+  )
   assert.equal(blocked.remediation[0].command, 'kovo setup --json')
 
   const garbled = fakeMac({ repair: ok('ok\n') })
-  assert.equal((await noAssets(garbled.ctx)).kind, 'blocked', 'no report line is never taken as repaired')
+  assert.equal(
+    (await noAssets(garbled.ctx)).kind,
+    'blocked',
+    'no report line is never taken as repaired',
+  )
 
   const desktop = fakeMac({ present: [join(HOME, '.docker', 'run', 'docker.sock')] })
   const ready = await noAssets(desktop.ctx)
@@ -296,8 +363,15 @@ function scriptHost(t, { restricted }) {
     .replaceAll('/etc/apparmor.d/', `${etc}/`)
     .replaceAll('/sys/kernel/security/apparmor/profiles', loaded)
   const run = () => {
-    const res = spawnSync('sh', ['-c', script], { encoding: 'utf8', env: { PATH: `${bin}:/usr/bin:/bin` } })
-    return userns.readUsernsRepair({ code: res.status ?? 1, stdout: res.stdout, stderr: res.stderr })
+    const res = spawnSync('sh', ['-c', script], {
+      encoding: 'utf8',
+      env: { PATH: `${bin}:/usr/bin:/bin` },
+    })
+    return userns.readUsernsRepair({
+      code: res.status ?? 1,
+      stdout: res.stdout,
+      stderr: res.stderr,
+    })
   }
   return { run, file: join(etc, userns.CHROMIUM_PROFILE_NAME), loaded, log }
 }
@@ -343,7 +417,12 @@ test("macOS: Kovo's client sets DOCKER_CONFIG in the child env for docker and co
     assert.ok(argv.includes('--host'), 'the explicit endpoint stays')
   }
   // Lab compose (only the engine CLI's env passes through) and stack docker both go through the argv helper.
-  const { ctx, home, calls } = stackCtx(t, { platform: 'darwin', ready, probe: 'pass', env: { DOCKER_CONFIG: '/Users/tester/.docker-other', PATH: '/usr/bin' } })
+  const { ctx, home, calls } = stackCtx(t, {
+    platform: 'darwin',
+    ready,
+    probe: 'pass',
+    env: { DOCKER_CONFIG: '/Users/tester/.docker-other', PATH: '/usr/bin' },
+  })
   const engine = labBoot.labEngine(ctx, home)
   await engine.compose(['-p', 'kovo-lab-x', 'build', '--builder', 'kovo-lab-x-build', 'web'])
   await engine.docker(['buildx', 'create', '--name', 'kovo-lab-x-build'])
@@ -352,10 +431,14 @@ test("macOS: Kovo's client sets DOCKER_CONFIG in the child env for docker and co
     assert.equal(call.args[0], `DOCKER_CONFIG=${managed}`)
   }
   // `env NAME=value cmd` overrides an inherited NAME: the child sees Kovo's dir.
-  const child = spawnSync('env', [`DOCKER_CONFIG=${managed}`, process.execPath, '-p', 'process.env.DOCKER_CONFIG'], {
-    encoding: 'utf8',
-    env: { ...process.env, DOCKER_CONFIG: '/Users/tester/.docker-other' },
-  })
+  const child = spawnSync(
+    'env',
+    [`DOCKER_CONFIG=${managed}`, process.execPath, '-p', 'process.env.DOCKER_CONFIG'],
+    {
+      encoding: 'utf8',
+      env: { ...process.env, DOCKER_CONFIG: '/Users/tester/.docker-other' },
+    },
+  )
   assert.equal(child.stdout.trim(), managed)
 })
 
@@ -363,13 +446,21 @@ test('macOS: the user client with Kovo plugins (a reused engine) also runs under
   const mac = fakeMac({ present: [join(HOME, '.docker', 'run', 'docker.sock')] })
   mac.ctx.exec = (exec => async (cmd, args) => {
     // The user's client has no buildx under its own config; Kovo's dir has the plugins once placed.
-    if (cmd === 'docker' && args.includes('buildx')) return { code: 1, stdout: '', stderr: 'unknown command: docker buildx' }
+    if (cmd === 'docker' && args.includes('buildx'))
+      return { code: 1, stdout: '', stderr: 'unknown command: docker buildx' }
     return exec(cmd, args)
   })(mac.ctx.exec)
-  mac.ctx.fs.access = (access => async path => (path === mac.paths.buildx ? undefined : access(path)))(mac.ctx.fs.access)
+  mac.ctx.fs.access = (
+    access => async path =>
+      path === mac.paths.buildx ? undefined : access(path)
+  )(mac.ctx.fs.access)
   const ready = await noAssets(mac.ctx)
   assert.equal(ready.kind, 'ready', JSON.stringify(ready))
-  assert.deepEqual(ready.composeArgv(['build']).slice(0, 3), ['env', `DOCKER_CONFIG=${mac.paths.dockerConfig}`, 'docker'])
+  assert.deepEqual(ready.composeArgv(['build']).slice(0, 3), [
+    'env',
+    `DOCKER_CONFIG=${mac.paths.dockerConfig}`,
+    'docker',
+  ])
 })
 
 test("Linux: Kovo's own client (rootless Docker, Kovo VM) carries its managed DOCKER_CONFIG; the system client keeps the user's", t => {

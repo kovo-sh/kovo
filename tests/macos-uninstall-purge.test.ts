@@ -32,7 +32,8 @@ function fakeCtx(existing: string[]) {
       if (cmd === 'sw_vers') return { code: 0, stdout: '14.5\n', stderr: '' }
       if (cmd === 'sysctl') return { code: 0, stdout: '1\n', stderr: '' }
       // Kovo's Chromium userns repair in its VM (`chromium-userns.mjs`): this VM kernel has no restriction.
-      if (args[0] === 'ssh') return { code: 0, stdout: 'kovo-chromium-userns: unrestricted\n', stderr: '' }
+      if (args[0] === 'ssh')
+        return { code: 0, stdout: 'kovo-chromium-userns: unrestricted\n', stderr: '' }
       return { code: 0, stdout: 'ok\n', stderr: '' }
     },
     fetch: async () => {

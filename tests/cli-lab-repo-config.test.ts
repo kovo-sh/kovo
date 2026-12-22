@@ -274,7 +274,9 @@ test("a lab builder failure is Kovo's build environment (fixBy kovo) with Docker
   assert.equal(missing.stage, 'build')
   assert.equal(missing.fixBy, 'kovo')
   assert.match(missing.hint, /failed in Kovo's build environment, not in the lab file/)
-  assert.ok(missing.services.some((s: any) => s.name === 'kovo-builder' && s.logTail.includes(notFound)))
+  assert.ok(
+    missing.services.some((s: any) => s.name === 'kovo-builder' && s.logTail.includes(notFound)),
+  )
 
   // The builder itself is broken: the engine says so through `docker buildx inspect --bootstrap`.
   const bootstrap = 'ERROR: failed to bootstrap builder: container exited with code 1'
@@ -285,10 +287,15 @@ test("a lab builder failure is Kovo's build environment (fixBy kovo) with Docker
     }).engine,
   )
   assert.equal(broken.fixBy, 'kovo')
-  assert.ok(broken.services.some((s: any) => s.name === 'kovo-builder' && s.logTail.includes(bootstrap)))
+  assert.ok(
+    broken.services.some((s: any) => s.name === 'kovo-builder' && s.logTail.includes(bootstrap)),
+  )
 
   // A failing Dockerfile step with a usable builder is the lab file's to fix.
-  const step = await boot(f, fakeEngine(m, failingBuild('#7 ERROR: process "/bin/sh -c npm ci" did not complete')).engine)
+  const step = await boot(
+    f,
+    fakeEngine(m, failingBuild('#7 ERROR: process "/bin/sh -c npm ci" did not complete')).engine,
+  )
   assert.equal(step.fixBy, 'compose_file')
   assert.ok(!step.services.some((s: any) => s.name === 'kovo-builder'))
 })

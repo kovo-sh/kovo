@@ -336,8 +336,7 @@ async function macDoctor(t, { setupDone }) {
     if (cmd !== 'docker') return ok('1\n')
     if (args[0] === 'context') return { code: 1, stdout: '', stderr: 'no context' }
     const sub = args.includes('--host') ? args.slice(args.lastIndexOf('--host') + 2) : args
-    if (sub[0] === 'buildx')
-      return config === managed ? ok(BUILDX_OK) : NO_BUILDX
+    if (sub[0] === 'buildx') return config === managed ? ok(BUILDX_OK) : NO_BUILDX
     if (sub[0] === 'info') return ok('29.0.0\n')
     if (sub[0] === 'compose' && sub[1] === 'version') return ok('2.40.0\n')
     return ok('')
@@ -368,7 +367,11 @@ test("kovo doctor on macOS checks buildx through the client Kovo runs (the user 
   assert.equal(buildx.detail, BUILDX_OK.trim())
   assert.ok(
     calls.some(
-      c => c[0] === 'env' && c[1] === `DOCKER_CONFIG=${managed}` && c[2] === 'docker' && c.at(-2) === 'buildx',
+      c =>
+        c[0] === 'env' &&
+        c[1] === `DOCKER_CONFIG=${managed}` &&
+        c[2] === 'docker' &&
+        c.at(-2) === 'buildx',
     ),
   )
 })
