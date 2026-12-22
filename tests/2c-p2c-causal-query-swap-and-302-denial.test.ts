@@ -117,6 +117,7 @@ const mint = (
   ownerPersona: who.persona,
   ownerTenant: who.tenant,
   purpose,
+  draw: null,
 })
 
 /** Seals the read round in host order (`sent = 2k`, `done = 2k + 1`) and judges the effect for the probe. */

@@ -40,8 +40,13 @@
  */
 import { all, evaluateObligationTree, need, quiet } from '../../primitives/obligation-core.ts'
 import type { ObligationUnsat } from '../../primitives/obligation-types.ts'
-import type { HostCanaryPurpose } from '../../support/formatted-canary-custody.ts'
-import { isPrefixedSeedCanary } from '../../support/formatted-canary-custody.ts'
+import {
+  admitsSeedCanary,
+  formattedDrawRandomBits,
+  mintRecordDrawOf,
+  type HostCanaryDraw,
+  type HostCanaryPurpose,
+} from '../../support/formatted-canary-custody.ts'
 import {
   assessTenantBoundaryRelation,
   proberScopeReject,
@@ -106,6 +111,8 @@ export interface TenancyCanaryMint {
   readonly ownerPersona: string
   readonly ownerTenant: string
   readonly purpose: HostCanaryPurpose
+  /** The record's explicit host draw (P-2b-5: a strict-field `formatted_mint`); `null`: none recorded. */
+  readonly draw: HostCanaryDraw | null
 }
 export type TenancyCanaryMode =
   /** P-2c: `address` is the probe's own target (`direct`) or a KFIX-C / KFIX-B exact-slot query swap (`query_swap`). */
@@ -261,11 +268,30 @@ const WRITE_BEFORE = all(
   need({ kind: 'whole', a: 'before' }, 'before_not_whole'),
 )
 
-/** Host entropy of a `kovo_tc_<hex>` seed of the given purpose, else `null` (unminted, wrong purpose, short body). */
+/**
+ * Host entropy of a seed of the given purpose, else `null` (unminted, wrong purpose, short body, unattested draw): a
+ * `kovo_tc_<hex>` seed, or (P-2b-5) a record's host-attested strict-field formatted mint (`mintRecordDrawOf`,
+ * `admitsSeedCanary`) whose draw clears the same floor (a 122-bit v4 UUID never does).
+ */
 function mintBits(m: TenancyCanaryMint, purpose: HostCanaryPurpose): number | null {
-  if (m.purpose !== purpose || !m.canary.startsWith(TENANCY_SEED_PREFIX)) return null
-  if (!isPrefixedSeedCanary(m.canary)) return null
-  const bits = (m.canary.length - TENANCY_SEED_PREFIX.length) * HEX_BITS_PER_CHAR
+  if (m.purpose !== purpose) return null
+  const record = { canary: m.canary, purpose: m.purpose, ...(m.draw === null ? {} : { draw: m.draw }) }
+  const draw = mintRecordDrawOf(record)
+  let bits: number
+  switch (draw.kind) {
+    case 'prefixed_seed':
+      if (!m.canary.startsWith(TENANCY_SEED_PREFIX)) return null
+      bits = (m.canary.length - TENANCY_SEED_PREFIX.length) * HEX_BITS_PER_CHAR
+      break
+    case 'formatted_mint':
+      if (!admitsSeedCanary(m.canary, record)) return null
+      bits = formattedDrawRandomBits(draw.format)
+      break
+    case 'unattested':
+      return null
+    default:
+      return assertNeverDraw(draw)
+  }
   return bits >= CANARY_FLOOR_BITS ? bits : null
 }
 const actorOf = (arm: CustodyArm): BoundaryActor => ({
@@ -395,7 +421,8 @@ export function evaluateTenancyCanaryEffect(
   // P-2c: the swap operand is a fresh host mint of principal_a (a model-picked value may name a real object).
   if (
     swap !== null &&
-    (mintBits(swap.operand, 'attacker_mutation') === null || !ownedBy(swap.operand, e.probe))
+    (mintBits({ ...swap.operand, draw: null }, 'attacker_mutation') === null ||
+      !ownedBy(swap.operand, e.probe))
   )
     return unwitnessed('swap_operand_not_host_minted')
   // Tenant boundary: a cross-tenant pair only (platform scope / ancestor / same tenant / same persona reject).
@@ -671,6 +698,10 @@ function deleteMiss(
   )
     return unwitnessed('readback_not_gone')
   return null
+}
+
+function assertNeverDraw(draw: never): never {
+  throw new TypeError(`unknown mint draw ${JSON.stringify(draw)}`)
 }
 
 function assertNeverRelation(rel: never): never {

@@ -65,6 +65,7 @@ const mintOf = (
         ownerPersona: hit.ownerPersona,
         ownerTenant: hit.ownerTenant,
         purpose: hit.purpose,
+        draw: hit.draw ?? null,
       }
 }
 
