@@ -69,7 +69,9 @@ function main(argv: readonly string[]): number {
     return 0
   }
   if ((cmd !== 'doc' && cmd !== 'script') || !json) {
-    process.stderr.write('usage: pool-node-registry.mts path | doc|script <register-json|entry-json>\n')
+    process.stderr.write(
+      'usage: pool-node-registry.mts path | doc|script <register-json|entry-json>\n',
+    )
     return 2
   }
   let own: OwnNodeRegistry
