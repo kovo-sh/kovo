@@ -69,7 +69,10 @@ describe('toImpactStep: response json is the sealed reading', () => {
     const cut = hostStep(CLEAN_BODY, { ...JSON_CT, 'x-kovo-truncated': '1' })
     assert.equal(cut.json, undefined)
     assert.equal(cut.body, CLEAN_BODY)
-    const short = hostStep(CLEAN_BODY, { ...JSON_CT, 'content-length': String(CLEAN_BODY.length + 7) })
+    const short = hostStep(CLEAN_BODY, {
+      ...JSON_CT,
+      'content-length': String(CLEAN_BODY.length + 7),
+    })
     assert.equal(short.json, undefined)
     const log = new HostFactLog()
     log.recordBrokerExchange(
@@ -92,7 +95,13 @@ describe('toImpactStep: response json is the sealed reading', () => {
   })
 
   test('clean single-key JSON projects exactly the JSON.parse reading', () => {
-    for (const body of [CLEAN_BODY, '[1,2,3]', '"text"', '{"__proto__":{"a":1},"b":2}', ' {"a":1}\n']) {
+    for (const body of [
+      CLEAN_BODY,
+      '[1,2,3]',
+      '"text"',
+      '{"__proto__":{"a":1},"b":2}',
+      ' {"a":1}\n',
+    ]) {
       const step = hostStep(body, { ...JSON_CT, 'content-length': String(Buffer.byteLength(body)) })
       assert.deepEqual(step.json, JSON.parse(body), body)
       assert.equal(step.body, body)
@@ -102,7 +111,11 @@ describe('toImpactStep: response json is the sealed reading', () => {
   })
 })
 
-const actor = (handle: string | null, role: RoleName | null, tenant: string | null): ActorIdentity => ({
+const actor = (
+  handle: string | null,
+  role: RoleName | null,
+  tenant: string | null,
+): ActorIdentity => ({
   handle,
   role,
   tenant,
@@ -145,13 +158,20 @@ const bfla = (steps: ImpactStep[]) =>
   assessAuthorizationImpact({
     impactClass: 'bfla',
     steps,
-    verifiedRolePremise: { hostVerified: hostVerifiedPremiseForTest(), method: 'GET', route: ROUTE },
+    verifiedRolePremise: {
+      hostVerified: hostVerifiedPremiseForTest(),
+      method: 'GET',
+      route: ROUTE,
+    },
   } satisfies ImpactInput)
 
 describe('stepServesSubstantiveData fails closed on a body with no single reading', () => {
   test('clean twin: a single-key probe body confirms the vertical read differential exactly as before', () => {
     for (const shape of ['host', 'folded'] as const) {
-      const res = bfla([control('ctl', member, 403, { error: 'forbidden' }), probe(CLEAN_BODY, shape)])
+      const res = bfla([
+        control('ctl', member, 403, { error: 'forbidden' }),
+        probe(CLEAN_BODY, shape),
+      ])
       assert.equal(res.satisfied, true, `${shape}: ${res.reason}`)
       assert.match(res.reason, /Vertical read differential/)
     }
@@ -180,7 +200,11 @@ describe('stepServesSubstantiveData fails closed on a body with no single readin
     const projected = hostStep(anonBody)
     for (const json of [projected.json, JSON.parse(anonBody) as unknown]) {
       const { json: _drop, ...bare } = control('anon', anon, 200, json)
-      const anonStep: ImpactStep = { ...bare, ...(json !== undefined ? { json } : {}), body: anonBody }
+      const anonStep: ImpactStep = {
+        ...bare,
+        ...(json !== undefined ? { json } : {}),
+        body: anonBody,
+      }
       const res = bfla([
         anonStep,
         control('ctl', member, 403, { error: 'forbidden' }),

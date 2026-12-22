@@ -397,7 +397,9 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
     isSuccess(control.status) &&
     relatedRoute(control, probe) &&
     actorsShareTenant(control.actor, probe.actor)
-  const sameTenantControlRead = controls.some(c => sameTenantControlServed(c) && c.json !== undefined)
+  const sameTenantControlRead = controls.some(
+    c => sameTenantControlServed(c) && c.json !== undefined,
+  )
   // QA-05ED S6a: a same-tenant control whose body has no single reading may or may not be that read: both filters hold.
   const sameTenantControlUnread = controls.some(
     c => sameTenantControlServed(c) && c.json === undefined && stepBodyAmbiguous(c),
@@ -667,7 +669,11 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
     }
     // Evidence-based publicness: a non-owner/anon caller served the owner's *same* payload reads a public
     // (catalog) object; a real crossing differs or binds owner-scoped data.
-    const publicness = assessPublicness({ steps: publicnessSteps, probe, canaryMarkers: hostCanaries })
+    const publicness = assessPublicness({
+      steps: publicnessSteps,
+      probe,
+      canaryMarkers: hostCanaries,
+    })
     if (publicness.public && !roleDifferential) {
       return no(`Cross-tenant claim dismissed (publicness): ${publicness.reason}.`)
     }
@@ -833,7 +839,11 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
   // Impact first: a read with no disclosure has nothing for the publicness veto (owner-mirrored = public) to veto.
   if (!disclosure.satisfied)
     return no(`Read-only proof lacks impact evidence: ${disclosure.reason}`)
-  const publicness = assessPublicness({ steps: publicnessSteps, probe, canaryMarkers: hostCanaries })
+  const publicness = assessPublicness({
+    steps: publicnessSteps,
+    probe,
+    canaryMarkers: hostCanaries,
+  })
   if (publicness.public && !roleDifferential)
     return no(`Read claim dismissed (publicness): ${publicness.reason}.`)
   if (disclosure.satisfied && !roleDifferential && !crossTenant && !boundaryControlDenied) {
@@ -844,14 +854,12 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
     // metadata (single-tenant user-vs-user apps), retain the broader private-data check.
     const sameTenantOrgRead =
       sameTenantControlRead || responseScopedToOwnTenant(probe, steps, resourceTenant)
-    const fieldFilters = sameTenantOrgRead
-      ? [SAME_TENANT_SECRET_FIELD_RE]
-      : sameTenantControlUnread
-        ? [SAME_TENANT_SECRET_FIELD_RE, PRIVATE_DATA_RE]
-        : [PRIVATE_DATA_RE]
-    const privateFields = disclosure.fields.filter(path =>
-      fieldFilters.every(re => re.test(path.split('.').pop() ?? '')),
-    )
+    const privateFields = disclosure.fields.filter(path => {
+      const leaf = path.split('.').pop() ?? ''
+      const secret = SAME_TENANT_SECRET_FIELD_RE.test(leaf),
+        priv = PRIVATE_DATA_RE.test(leaf)
+      return sameTenantOrgRead ? secret : sameTenantControlUnread ? secret && priv : priv
+    })
     if (privateFields.length === 0) {
       return no(
         sameTenantOrgRead

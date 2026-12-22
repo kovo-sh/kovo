@@ -60,7 +60,10 @@ import {
   type SetCookieIssue,
 } from './core/http/html-wire-codec.ts'
 import { BROKER_CUT_MARK_HEADER } from './core/http/stream-horizon.ts'
-import { decodeRawWireJson, frameResponseWireBody } from './kernel/evidence-view/wire-completeness.ts'
+import {
+  decodeRawWireJson,
+  frameResponseWireBody,
+} from './kernel/evidence-view/wire-completeness.ts'
 
 type HostTranscriptEntry = SignedEntry<ReceiptTranscriptEntry, HostCryptoAttestation>
 
