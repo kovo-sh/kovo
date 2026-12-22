@@ -5,14 +5,17 @@
  *     the first n picks (counted in KOVO_FAKE_POOL_LOG) and then places; KOVO_FAKE_POOL_PICK=local places on `local`;
  *   - remote-exec: `git archive <--base-ref>` of `--repo` into a temp dir (the node's clean checkout), `bash -c
  *     <--cmd>` there with the command's stdout + stderr on this process's stderr (the real transport's stream), then
- *     one JSON summary line on stdout;
+ *     one JSON summary line on stdout. The node is another machine: it runs with its OWN fresh empty `HOME` and this
+ *     process's `node` first on `PATH`, never the dispatch host's HOME (the node prelude puts `$HOME/.local/bin` and
+ *     `$HOME/.local/share/mise/shims` first on PATH and sources `$HOME/.config/kovo/anthropic-env.sh`: a host's mise
+ *     shim or credential file must never decide which `node` the fake node runs or how it exits);
  *   - release: `{ released: true }`.
  * Every invocation's argv is appended as one JSON line to KOVO_FAKE_POOL_LOG (when set).
  */
 import { spawnSync } from 'node:child_process'
-import { appendFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 const argv = process.argv.slice(2)
 const flag = (name: string): string => {
@@ -48,7 +51,11 @@ if (argv[0] === 'pick') {
 } else if (argv[0] === 'release') {
   out({ released: true })
 } else if (argv[0] === 'remote-exec') {
-  const dir = mkdtempSync(join(tmpdir(), 'kovo-fake-node-'))
+  const node = mkdtempSync(join(tmpdir(), 'kovo-fake-node-'))
+  const dir = join(node, 'checkout')
+  const home = join(node, 'home')
+  mkdirSync(dir)
+  mkdirSync(home)
   try {
     const archive = spawnSync('git', ['-C', flag('--repo'), 'archive', flag('--base-ref')], {
       maxBuffer: 64 << 20,
@@ -57,11 +64,12 @@ if (argv[0] === 'pick') {
     spawnSync('tar', ['-x', '-C', dir], { input: archive.stdout })
     const r = spawnSync('bash', ['-c', flag('--cmd')], {
       cwd: dir,
+      env: { ...process.env, HOME: home, PATH: `${dirname(process.execPath)}:${process.env.PATH ?? ''}` },
       stdio: ['ignore', 2, 2],
     })
     out({ ok: r.status === 0, host: flag('--host') })
   } finally {
-    rmSync(dir, { recursive: true, force: true })
+    rmSync(node, { recursive: true, force: true })
   }
 } else {
   process.stderr.write(`fake pool-scheduler: unsupported ${argv[0]}\n`)
