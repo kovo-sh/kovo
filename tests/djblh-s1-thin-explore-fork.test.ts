@@ -297,6 +297,8 @@ describe('DJBLH S1: runExploreScript auto-forks on a forkable lab', () => {
       [['recon_r1', ORIGIN, 'shared_explore']],
     )
     assert.ok(lab.counters.includes('coding_prove.fork.explore_unavailable'))
+    // The refusal reason rides as its own enum token, never silently erased.
+    assert.ok(lab.counters.includes('coding_prove.fork.explore_unavailable.no_lab_db'))
   })
 })
 

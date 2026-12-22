@@ -271,6 +271,7 @@ export async function exploreHopDialOf(
     // A bound port whose lab cannot fork (no lab DB, a remote scope): the round is unforkable, so it rides
     // `shared_recon_readonly` from here on (recon personas only, destructive writes refused by the judge).
     core.onCounter?.(`${FORK_COUNTER}.explore_unavailable`)
+    core.onCounter?.(`${FORK_COUNTER}.explore_unavailable.${forkReasonToken(out.reason)}`)
     if (ledger.explore.kind === 'fork_on_first_hop') ledger.explore = SHARED_EXPLORE_FORK
     return roundHopDialOf(state, origin)
   }
@@ -280,6 +281,18 @@ export async function exploreHopDialOf(
     ledger.active = dialOf('explore', out.fork, core.targetOrigin)
   }
   return roundHopDialOf(state, origin)
+}
+
+/**
+ * A refusal reason as one counter-safe enum token: the typed head before any `:` detail (a failed launch's
+ * `checkout failed: <message>` -> `checkout_failed`), lowercased, every char outside `[a-z0-9_]` -> `_`.
+ */
+function forkReasonToken(reason: string): string {
+  const colon = reason.indexOf(':')
+  const head = (colon === -1 ? reason : reason.slice(0, colon)).trim().toLowerCase()
+  let token = ''
+  for (const c of head) token += (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c === '_' ? c : '_'
+  return token === '' ? 'unknown' : token
 }
 
 /**
