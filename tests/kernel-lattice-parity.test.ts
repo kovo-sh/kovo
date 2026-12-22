@@ -43,9 +43,17 @@ function rng(seed: number): () => number {
   }
 }
 
+/** One real builder fact; each cell overrides only the fields the lattice reads (a REST cell never reads its body). */
+const BASE_FACT = buildEvidenceFactGraph({
+  exchanges: [
+    { exchangeId: 'x0', seq: 0, origin: ORIGIN, method: 'GET', pathAndQuery: '/', status: 200 },
+  ],
+}).exchanges[0]!
+
 function toFact(c: Cell, seq: number): CapabilityFact {
   const path = `/api/op${c.op}/obj${c.obj}`
   return {
+    ...BASE_FACT,
     exchangeId: `x${seq}`,
     seq,
     origin: ORIGIN,
