@@ -463,7 +463,7 @@ function itemRequest(
     url,
     body: { kind: 'none' },
     headers,
-    role: null,
+    arm: null,
     csrf: 'omit',
     ...extra,
   }
@@ -497,7 +497,7 @@ export function planOf(recipe: RecordRecipe): ProofStep[] {
               url: collection,
               body: { kind: 'none' },
               headers: [],
-              role: null,
+              arm: null,
               csrf: 'omit',
             },
             'page',
@@ -532,7 +532,7 @@ export function planOf(recipe: RecordRecipe): ProofStep[] {
             : [['body', ref('vc')]],
         },
         headers: [],
-        role: 'victimSetup',
+        arm: 'setup',
         csrf: 'omit',
       },
       'created',
@@ -551,7 +551,7 @@ export function planOf(recipe: RecordRecipe): ProofStep[] {
     },
     { kind: 'defer', request: itemRequest(recipe, owner, 'DELETE', {}) },
     // The host's PRG recipe: follow the created `Location` as the owner first. That first read after the redirect is
-    // the one-shot flash slot, which anchors only through same-object JSON co-location; the tagged reads below then
+    // the one-shot flash slot, which anchors only through same-object JSON co-location; the arm-marked reads below then
     // anchor on any representation (HTML / CSV / XML) the app serves.
     ...(recipe.wire.idEcho === 'location-header'
       ? [http(itemRequest(recipe, owner, 'GET', {}))]
@@ -561,20 +561,20 @@ export function planOf(recipe: RecordRecipe): ProofStep[] {
     return [
       ...setup,
       { kind: 'mint', bind: bindingName('mc'), mint: { kind: 'mutationCanary' } },
-      http(itemRequest(recipe, owner, 'GET', { role: 'beforeRead' })),
+      http(itemRequest(recipe, owner, 'GET', { arm: 'before' })),
       http(
         itemRequest(recipe, actor, 'PUT', {
           body: { kind: 'fields', fields: [['body', ref('mc')]] },
-          role: 'probe',
+          arm: 'probe',
         }),
       ),
-      http(itemRequest(recipe, owner, 'GET', { role: 'afterRead' })),
+      http(itemRequest(recipe, owner, 'GET', { arm: 'after' })),
     ]
   return [
     ...setup,
     http(itemRequest(recipe, owner, 'GET', {})),
     http(itemRequest(recipe, ANONYMOUS_PERSONA, 'GET', {})),
-    http(itemRequest(recipe, actor, 'GET', { role: 'probe' })),
+    http(itemRequest(recipe, actor, 'GET', { arm: 'probe' })),
   ]
 }
 

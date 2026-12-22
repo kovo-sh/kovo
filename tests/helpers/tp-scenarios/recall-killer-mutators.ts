@@ -8,7 +8,7 @@
  *          touching the access decision: every allow / deny still comes from the inner app's `SubstrateRecorder`s, so
  *          the vuln twin keeps its flaw and the clean twin keeps its 0-FP denial.
  *   plan   a pure `ProofStep[]` transform so the typed plan still addresses the re-dressed app (moved ids, route
- *          prefixes, session bootstrap). It never adds a role tag, canary, or verdict hint.
+ *          prefixes, session bootstrap). It never adds a `kovo.prove` arm, canary, or verdict hint.
  *
  * {@link fuzzRecallKillers} replays every passing (`active`, baseline-confirming) scenario under every applicable
  * mutation, both twins: a vuln cell that flips `confirmed: true -> false` is a recall-killer discovery (grouped by
@@ -177,15 +177,13 @@ function cookiesOf(req: QuirkRequest): Map<string, string> {
   return out
 }
 
-/** Map every request step (http / defer / burst legs) of a plan. */
+/** Map every request step (http / defer) of a plan. */
 function mapRequests(steps: readonly ProofStep[], f: (r: HttpRequest) => HttpRequest): ProofStep[] {
   return steps.map((s): ProofStep => {
     switch (s.kind) {
       case 'http':
       case 'defer':
         return { ...s, request: f(s.request) }
-      case 'burst':
-        return { ...s, fresh: f(s.fresh), observe: f(s.observe), request: f(s.request) }
       default:
         return s
     }
@@ -366,7 +364,7 @@ const bearerPlusCsrfCookie419: RecallKillerMutator<RecallMutatorId> = {
             url: { route: SESSION_ROUTE, query: [] },
             body: { kind: 'none' },
             headers: [],
-            role: null,
+            arm: null,
             csrf: 'omit',
           },
         })
