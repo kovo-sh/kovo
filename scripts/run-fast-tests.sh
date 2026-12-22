@@ -255,6 +255,7 @@ EXCLUDE_SPECS=(
   "docker-live|tests/v5-gate-worker-lifecycle.test.ts|Docker-gated container lifecycle/reclaim tests"
   "docker-live|tests/v5-m4-sast-templates-patch.test.ts|Docker-gated kovo-worker:v4 SAST template tests"
   "docker-live|tests/v6-verify.test.ts|Docker-gated kovo-worker:v4 verification tests"
+  "docker-live|tests/container-db-contracts-docker.test.ts|real Docker/Podman + postgres:16-alpine contracts (CI docker-smoke, KOVO_REQUIRE_DOCKER_TESTS=1)"
 
   # ui-broken: tests/ui suites already failing on main before the Move 2a eviction (they were excluded and
   # never ran in CI). Kept out of --ui-only so e2e-ui stays green; fix and drop the entry to enable.
@@ -536,7 +537,7 @@ const unknownNestedFiles = allDiscovered.filter(f => !FAST_DISCOVERED_RE.test(f)
 const discoveredSet = new Set(allDiscovered)
 
 // 2. Validate QUARANTINE.json (schema v2: per-case entries + R3-06 hardened rules): scripts/test-tiers.ts
-//    checkQuarantineManifest, the same in-process check tests/r3-06-quarantine.test.ts runs on the real manifest.
+//    checkQuarantineManifest, the same in-process check the r3-06 quarantine suite runs on the real manifest.
 const quarantineCheck = quarantinePath
   ? checkQuarantineManifest({
       repoRoot,
@@ -583,13 +584,13 @@ if (!onlyFilesActive) {
 
   if (isDefaultTestsDir) {
     for (const [file, meta] of excludedMap) {
-      // ui-broken rows are checked by tests/t2-ui-tier-split.test.ts (fixture repos copy this script).
+      // ui-broken rows are checked by the t2 UI tier-split suite (fixture repos copy this script).
       if (!discoveredSet.has(file) && meta.tier !== 'ui-broken') {
         errors.push(`Stale EXCLUDE_TESTS entry (${meta.tier}): ${file} does not exist on disk`)
       }
     }
     // Missing UI_TIER_PINNED files are tolerated here (partial fixture repos copy this script);
-    // tests/t2-ui-tier-split.test.ts fails on stale pins in the real repo.
+    // the t2 UI tier-split suite fails on stale pins in the real repo.
     for (const file of uiPinnedMap.keys()) {
       if (excludedMap.has(file)) {
         errors.push(`UI_TIER_PINNED entry ${file} is also categorized in EXCLUDE_TESTS; keep exactly one`)
