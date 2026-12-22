@@ -33,6 +33,8 @@ export const projector = defineSlotProjector<
     before: 'beforeReadExchange',
     after: 'afterReadExchange',
   },
-  settle: (input, kernel, meta) =>
-    captureIntraTenantRbacSnapshot(input, kernel.evaluateIntraTenantRbac(input), meta),
+  settle: (input, kernel, meta) => ({
+    kind: 'kis',
+    snapshot: captureIntraTenantRbacSnapshot(input, kernel.evaluateIntraTenantRbac(input), meta),
+  }),
 })
