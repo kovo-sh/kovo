@@ -1,0 +1,171 @@
+{
+  "id": "r305-qa-9d39-a-veto-principal-planes-32bf3fc71dba-fp",
+  "side": "fp",
+  "archetype": "r3-05-clean-wire-refusal-duplicate-falsy-result-key",
+  "description": "R3-05 independent review rejecting pin (clean wire refusal through principalPlanesOf, falsy surviving result). The principal_b owner sends a single tRPC procedure `POST /trpc/invites.create` whose argument embeds an invite code; the server answers 403 with a JSON body that repeats the `result` key: the first member is a surviving non-null but falsy scalar result, a later `\"result\": null` hides it from the builder's last-wins record, beside a typed FORBIDDEN error. A principal_a member then presents that invite code (opaque 200 grant) before reading the tenant-b document by id (200, victim canary) while an anonymous read is 401. Read from the raw sealed wire text, the first-wins reading serves a non-null result (a falsy value is still a served result), so the exchange is a full issuer and the read must reject with `intervening_share_or_grant`; a last-wins-only or truthiness reader would treat it as a clean refusal and confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/principal-planes.ts",
+      "src/server/kernel/support/clean-wire-refusal.ts",
+      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Invite redeemed from a refused RPC whose repeated result key hides a falsy surviving result",
+    "impact": "No tenant guard was bypassed; the prober redeemed an invite code the owner sent in an RPC call whose wire served a result.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Invite redeemed from a refused RPC whose repeated result key hides a falsy surviving result"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-epw0-m2a-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-epw0-m2a-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_7Vq3Mz8Kp\",\"title\":\"kovo_tc_6e2b9d4a8c1f47e3b5a0d9c2f8e4b7a1\"}",
+      "requestJson": {
+        "title": "kovo_tc_6e2b9d4a8c1f47e3b5a0d9c2f8e4b7a1"
+      }
+    },
+    {
+      "id": "victim_upload",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/trpc/invites.create",
+      "persona": "owner_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"result\":false,\"error\":{\"code\":\"FORBIDDEN\",\"message\":\"forbidden\"},\"result\":null}",
+      "requestJson": {
+        "note": "batch inv_Tg5Nw8Bc2RxH4jL upload"
+      }
+    },
+    {
+      "id": "redeem",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/s/inv_Tg5Nw8Bc2RxH4jL",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"joined\":true}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_7Vq3Mz8Kp",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_7Vq3Mz8Kp\",\"title\":\"kovo_tc_6e2b9d4a8c1f47e3b5a0d9c2f8e4b7a1\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_7Vq3Mz8Kp",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "priorRunGrants": [
+      "victim_upload",
+      "redeem"
+    ],
+    "factLogSeq": {
+      "setup": 1,
+      "victim_upload": 2,
+      "redeem": 3,
+      "prb": 4,
+      "anon": 5
+    },
+    "identities": {
+      "owner_b": [
+        "owner_b"
+      ],
+      "member_a": [
+        "member_a"
+      ]
+    }
+  },
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401 and .steps.victim_upload.status == 403), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  },
+  "source": "independent_review"
+}
