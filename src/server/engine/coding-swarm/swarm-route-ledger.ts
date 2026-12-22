@@ -35,7 +35,11 @@ import { verticalCanaryHitsOf } from '../../verify/coding-prove/prove-explore-fo
 import { statusBucketOf } from './kovo-run-render.ts'
 import { proveDispositionOf, type ProveDisposition } from './prove-rejection-disposition.ts'
 import { routeShapeKeyOf, unprobedRoutesOf } from './route-mount-prefix.ts'
-import { expandMountPrefixAncestors, inferObservedLiveMountPrefixes, observedLivePrefixCoverageOf } from './route-mount-prefix.ts'
+import {
+  expandMountPrefixAncestors,
+  inferObservedLiveMountPrefixes,
+  observedLivePrefixCoverageOf,
+} from './route-mount-prefix.ts'
 import { isLiveWriteFoothold, isStateChangingOp } from './route-write-siblings.ts'
 import { methodClassFamilyOf, observedReadOnlyIdRoutesOf } from './route-write-siblings.ts'
 import { unsentWriteSiblingsOf, type ObservedReadOnlyIdRouteGap } from './route-write-siblings.ts'

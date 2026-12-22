@@ -81,7 +81,11 @@ describe('QA-4F35-C: single-flight mount-prefix spec probing', () => {
     await tick()
     assert.equal(aDone.done, false, 'first caller parked on the gated walk')
     assert.equal(bDone.done, false, 'second caller awaits the in-flight walk, never resolves early')
-    assert.equal(h.counters.get('route_ledger.mount_spec_probe_prefixes'), 4, 'one walk launched, not two')
+    assert.equal(
+      h.counters.get('route_ledger.mount_spec_probe_prefixes'),
+      4,
+      'one walk launched, not two',
+    )
     h.broker.release()
     await Promise.all([a, b])
     assert.equal(new Set(h.broker.sent).size, h.broker.sent.length, 'each path sent once')
@@ -100,11 +104,23 @@ describe('QA-4F35-C: single-flight mount-prefix spec probing', () => {
     h.broker.release()
     await Promise.all([a, b])
     assert.equal(h.counters.get('route_ledger.mount_spec_probe_send_failed'), 1)
-    assert.equal(h.counters.get('route_ledger.mount_spec_probe_prefixes'), 4, 'the joiner launched no second walk')
+    assert.equal(
+      h.counters.get('route_ledger.mount_spec_probe_prefixes'),
+      4,
+      'the joiner launched no second walk',
+    )
     const sends = h.broker.sent.length
     await h.ledger.probeMountSpecs(h.port, h.plane)
-    assert.deepEqual(h.broker.sent.slice(sends), ['/app-ctx/v3/api-docs'], 'only the unanswered path is retried')
-    assert.equal(h.counters.get('route_ledger.mount_spec_probe_prefixes'), 8, 'prefixes stayed open after unsettled')
+    assert.deepEqual(
+      h.broker.sent.slice(sends),
+      ['/app-ctx/v3/api-docs'],
+      'only the unanswered path is retried',
+    )
+    assert.equal(
+      h.counters.get('route_ledger.mount_spec_probe_prefixes'),
+      8,
+      'prefixes stayed open after unsettled',
+    )
     const after = h.broker.sent.length
     await h.ledger.probeMountSpecs(h.port, h.plane)
     assert.equal(h.broker.sent.length, after, 'retired once the retry walk settled')
@@ -124,7 +140,11 @@ describe('MountPrefixSingleFlight', () => {
     await tick()
     const b = flights.run(['/a/b', '/c'], probe)
     await tick()
-    assert.deepEqual(launched, [['/a', '/a/b'], ['/c']], 'only the not-in-flight prefix launches a walk')
+    assert.deepEqual(
+      launched,
+      [['/a', '/a/b'], ['/c']],
+      'only the not-in-flight prefix launches a walk',
+    )
     assert.equal(resolvers.length, 2)
     resolvers[0]('settled')
     await tick()
@@ -137,7 +157,11 @@ describe('MountPrefixSingleFlight', () => {
     await tick()
     resolvers[2]('settled')
     await last
-    assert.deepEqual(launched.at(-1), ['/c'], 'settled prefixes retired, the unsettled one reprobed')
+    assert.deepEqual(
+      launched.at(-1),
+      ['/c'],
+      'settled prefixes retired, the unsettled one reprobed',
+    )
   })
 
   it('a failing walk propagates to every awaiting caller and leaves its prefixes open', async () => {
