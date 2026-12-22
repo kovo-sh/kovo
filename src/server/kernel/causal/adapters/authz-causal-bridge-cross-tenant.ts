@@ -373,7 +373,9 @@ function presentedValues(texts: readonly string[]): ReadonlySet<string> {
  * link names it (it was never issued on the wire), so every in-run provenance rule is blind to it and an entitled read
  * would confirm. Fail closed: such a hop may have granted the prober access. The request target, a body (an unreadable
  * one may present any value) and every non-credential, non-volatile request header value are read; a value is born
- * when a readable response (headers included) of an arm surely before the hop carries it, or the host minted it.
+ * when the host minted it, or a readable response (headers included) carries it from an arm surely before the hop AND
+ * surely before every request presenting it up to the hop (independent R3-05 review: a refused / anonymous attempt
+ * whose error body echoes the presented handle, or a later read reflecting it, is a reflection, never an issuance).
  */
 function offWireHandleHop(
   p: FactEvidenceProjection,
@@ -389,20 +391,34 @@ function offWireHandleHop(
       y.responseText === null ? [] : withDecoded([y.responseText]).map(t => t.toLowerCase()),
     ]),
   )
-  const born = (v: string, hop: ProvenanceExchange): boolean =>
-    minted.has(v) ||
-    ports.some(y => before(y, hop) && responses.get(y)!.some(t => boundedContains(t, v)))
-  for (const hop of ports) {
-    if (hop.scope !== 'run' || hop.principal !== 'prober' || hop.refused) continue
-    const arm = arms.get(hop.id)!
+  /** The values a request presents (`null`: an unreadable body may present any value). */
+  const requestValues = (y: ProvenanceExchange): ReadonlySet<string> | null => {
+    const arm = arms.get(y.id)!
     const body = bodyText(p, arm, 'request')
-    if (body === null) return hop.id
+    if (body === null) return null
     const credentials = new Set(credentialHeaderEntries(arm.fact).map(([h]) => h))
     const headers = Object.entries(arm.fact.requestHeaders).flatMap(([h, v]) =>
       credentials.has(h) || isVolatileTransportHeader(h.toLowerCase()) ? [] : [v],
     )
-    const values = presentedValues([arm.fact.pathAndQuery, body, ...headers])
-    if ([...values].some(v => !born(v, hop))) return hop.id
+    return presentedValues([arm.fact.pathAndQuery, body, ...headers])
+  }
+  const presented = new Map(ports.map(y => [y, requestValues(y)]))
+  const presents = (x: ProvenanceExchange, v: string): boolean => {
+    const values = presented.get(x)!
+    return values === null || values.has(v)
+  }
+  const born = (v: string, hop: ProvenanceExchange): boolean =>
+    minted.has(v) ||
+    ports.some(
+      y =>
+        before(y, hop) &&
+        responses.get(y)!.some(t => boundedContains(t, v)) &&
+        ports.every(x => !(x === hop || before(x, hop)) || !presents(x, v) || before(y, x)),
+    )
+  for (const hop of ports) {
+    if (hop.scope !== 'run' || hop.principal !== 'prober' || hop.refused) continue
+    const values = presented.get(hop)!
+    if (values === null || [...values].some(v => !born(v, hop))) return hop.id
   }
   return null
 }
