@@ -24,7 +24,8 @@ describe('P28-H3 slim kovo.d.ts canonical oracle index', () => {
     assert.ok(line !== undefined, 'slim kovo.d.ts has no KovoCanonicalOracle index line')
     const canonical = describeOracles().map(r => r.canonical)
     assert.ok(canonical.includes('exported_artifact_download'))
-    for (const name of canonical) assert.ok(line.includes(name), `${name} missing from the index line`)
+    for (const name of canonical)
+      assert.ok(line.includes(name), `${name} missing from the index line`)
   })
 })
 
