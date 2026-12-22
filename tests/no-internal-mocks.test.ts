@@ -86,7 +86,9 @@ describe('scanInternalMockHits: TM-1b fake doubles and internal-class casts', ()
     for (const name of names) {
       const fn = `${BROKER}function ${name}(): RequestBroker {\n  return { executeHttp: async () => null } as never\n}\n${name}()\n`
       assert.deepEqual(
-        scanInternalMockHits(fn, REL).filter(h => h.kind === 'fake-double').map(h => [h.target, h.line]),
+        scanInternalMockHits(fn, REL)
+          .filter(h => h.kind === 'fake-double')
+          .map(h => [h.target, h.line]),
         [[name, 2]],
         `function ${name}`,
       )
@@ -298,12 +300,19 @@ describe('internalMockViolations: shrink-only baseline', () => {
   })
 
   test('a stale TM-1b pin (fake double / cast fixed, or the file deleted) is rejected', () => {
-    const cast = (line: number): InternalMockHit => ({ kind: 'internal-cast', line, target: 'x as never' })
+    const cast = (line: number): InternalMockHit => ({
+      kind: 'internal-cast',
+      line,
+      target: 'x as never',
+    })
     const pins = { 'fakes/a': 2, 'fakes/gone': 1 }
     const out = internalMockViolations(new Map([['tests/fakes/a.test.ts', [cast(4)]]]), pins)
     assert.deepEqual(out.length, 2)
     assert.match(out[0]!, /^tests\/fakes\/a\.test\.ts: internal mocks shrank to 1 \(baseline 2\)/)
-    assert.match(out[1]!, /^tests\/fakes\/gone: internal mocks shrank to 0 \(baseline 1\): lower or drop/)
+    assert.match(
+      out[1]!,
+      /^tests\/fakes\/gone: internal mocks shrank to 0 \(baseline 1\): lower or drop/,
+    )
   })
 
   test('the inline baseline pins only positive counts on bare test stems', () => {

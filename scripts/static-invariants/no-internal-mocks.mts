@@ -31,7 +31,7 @@
 import { posix } from 'node:path'
 import ts from 'typescript-v6'
 import type { RepoInvariant, RepoInvariantContext } from '../check-repo-invariants.mts'
-import { unwrapExpression } from '../lib/ts-unwrap-expression.mts'
+import { unwrapExpression, unwrapParentheses } from '../lib/ts-unwrap-expression.mts'
 
 /**
  * Shrink-only per-file internal-mock hit counts on main (TM-1, widened by TM-1b after TM-2 Wave 2 to count fake
@@ -529,7 +529,10 @@ function argumentOwner(n: ts.Node): ts.CallExpression | ts.NewExpression | null 
       cur = p
       continue
     }
-    if ((ts.isCallExpression(p) || ts.isNewExpression(p)) && p.arguments?.includes(cur as ts.Expression))
+    if (
+      (ts.isCallExpression(p) || ts.isNewExpression(p)) &&
+      p.arguments?.includes(cur as ts.Expression)
+    )
       return p
     return null
   }
@@ -540,7 +543,7 @@ function argumentOwner(n: ts.Node): ts.CallExpression | ts.NewExpression | null 
  * object / array literals) as an argument to an internal call or constructor.
  */
 function isInternalCast(n: ts.AsExpression, b: Bindings, relPath: string): boolean {
-  const inner = unwrapParens(n.expression)
+  const inner = unwrapParentheses(n.expression)
   if (ts.isAsExpression(inner) && inner.type.kind === ts.SyntaxKind.UnknownKeyword) {
     const ref = typeRefRoot(n.type)
     return ref !== null && isSeamTypeName(ref.leaf) && isInternalImport(ref.root, b, relPath)
@@ -577,9 +580,6 @@ function isBehavioralObject(e: ts.Expression, b: Bindings, seen: Set<string>): b
   seen.add(u.text)
   return (b.inits.get(u.text) ?? []).some(init => isBehavioralObject(init, b, seen))
 }
-
-const unwrapParens = (e: ts.Expression): ts.Expression =>
-  ts.isParenthesizedExpression(e) ? unwrapParens(e.expression) : e
 
 /** The pure detector: every internal-mock hit in one test file's source text. */
 export function scanInternalMockHits(sourceText: string, relPath: string): InternalMockHit[] {
@@ -634,7 +634,8 @@ function scanSourceFile(sf: ts.SourceFile, relPath: string): InternalMockHit[] {
     }
     const fake = isInternalFakeDouble(n, b, relPath)
     if (fake !== null) hit('fake-double', fake, fake.text)
-    if (ts.isAsExpression(n) && isInternalCast(n, b, relPath)) hit('internal-cast', n, n.getText(sf))
+    if (ts.isAsExpression(n) && isInternalCast(n, b, relPath))
+      hit('internal-cast', n, n.getText(sf))
     if (
       ts.isBinaryExpression(n) &&
       n.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
