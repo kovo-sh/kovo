@@ -48,7 +48,11 @@ const NEGATION_BANNED: ReadonlySet<string> = new Set([
   'isRefusalOutcome',
   'isNotFoundOutcome',
 ])
-const CREDIT_SERVED: ReadonlySet<string> = new Set(['served', 'servedWithoutRefusal', 'servedRecord'])
+const CREDIT_SERVED: ReadonlySet<string> = new Set([
+  'served',
+  'servedWithoutRefusal',
+  'servedRecord',
+])
 const SEALED_FOLD = 'foldSealedOutcome'
 const ADMITS = 'outcomeAdmits'
 const VETO_WORDS: ReadonlySet<string> = new Set(['veto', 'vetoes', 'gate', 'gates', 'entitled'])
@@ -227,7 +231,10 @@ function creditInVeto(sf: ts.SourceFile, rel: string): BareRead[] {
     const premise = name !== null && CREDIT_PREMISE_GATES.has(`${rel}#${name}`)
     const veto = !premise && (inVeto || (name !== null && isVetoName(name)))
     if (veto && isCreditServed(n, folds))
-      out.push({ line: sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1, kind: 'credit_in_veto' })
+      out.push({
+        line: sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1,
+        kind: 'credit_in_veto',
+      })
     ts.forEachChild(n, c => visit(c, veto))
   }
   visit(sf, false)
@@ -320,7 +327,9 @@ const MESSAGE: Readonly<Record<BareRead['kind'], string>> = {
 
 function frozenLegacy(ctx: RepoInvariantContext): ReadonlySet<string> {
   if (!ctx.exists(LEGACY_FREEZE)) return new Set()
-  const freeze = JSON.parse(ctx.read(LEGACY_FREEZE)) as { readonly files?: readonly { file?: unknown }[] }
+  const freeze = JSON.parse(ctx.read(LEGACY_FREEZE)) as {
+    readonly files?: readonly { file?: unknown }[]
+  }
   return new Set((freeze.files ?? []).flatMap(e => (typeof e.file === 'string' ? [e.file] : [])))
 }
 
@@ -339,7 +348,10 @@ function check(ctx: RepoInvariantContext): string[] {
       (text.includes('served') || text.includes(SEALED_FOLD) || text.includes(ADMITS))
     if (!outcomeScope && !foldScope && !negScope && !vetoScope) continue
     const sf = ctx.sourceFile(rel)
-    const reads = [...bareReads(sf, foldScope, negScope), ...(vetoScope ? creditInVeto(sf, rel) : [])]
+    const reads = [
+      ...bareReads(sf, foldScope, negScope),
+      ...(vetoScope ? creditInVeto(sf, rel) : []),
+    ]
     for (const r of reads.sort((a, b) => a.line - b.line))
       out.push(`${rel}:${r.line} ${MESSAGE[r.kind]}`)
   }

@@ -171,7 +171,8 @@ test('QA-7D42-A: veto-polarity reads, credit reads outside veto scopes, and cred
         "export const kindVeto = (p, x) => foldSealedOutcome(p.view, x.ref).kind === 'denied'",
         '',
       ].join('\n'),
-      [premise]: "function anonControlGate(p, a) {\n  return foldSealedOutcome(p.view, a.ref).kind !== 'ok'\n}\n",
+      [premise]:
+        "function anonControlGate(p, a) {\n  return foldSealedOutcome(p.view, a.ref).kind !== 'ok'\n}\n",
       'src/server/kernel/support/typed-outcome.ts':
         "export function sealedPartialOkVeto(p, a) {\n  return foldSealedOutcome(p.view, a.ref).kind === 'ok'\n}\n",
       [frozen]: vetoCredit,
