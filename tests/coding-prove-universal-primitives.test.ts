@@ -8,9 +8,14 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { describe, it, type TestContext } from 'node:test'
+import { after, before, describe, it, type TestContext } from 'node:test'
 import { listenDisposable } from './helpers/disposable.ts'
-import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+import {
+  createSeamScanRuntimeOnHost,
+  createSeamScanSharedHost,
+  type SeamScanRuntimeOptions,
+  type SeamScanSharedHost,
+} from './helpers/seam-scan-runtime.ts'
 
 type T = Pick<TestContext, 'after'>
 type Twin = 'vulnerable' | 'clean'
@@ -20,6 +25,15 @@ const PERSONAS = {
   org_a: { headers: { 'x-session': 'tok-a' }, tenant: 'tenant-a', role: 'admin' },
   org_b: { headers: { 'x-session': 'tok-b' }, tenant: 'tenant-b', role: 'admin' },
 }
+
+/** One primed Store + started CanaryBroker for the file; every test still binds its own seam cell (run, broker, bridge). */
+let sharedHost: SeamScanSharedHost
+before(async () => {
+  sharedHost = await createSeamScanSharedHost()
+})
+after(() => sharedHost.dispose())
+const createSeamScanRuntime = (opts: SeamScanRuntimeOptions) =>
+  createSeamScanRuntimeOnHost({ kind: 'shared', host: sharedHost }, opts)
 
 function send(res: ServerResponse, status: number, value: unknown, headers = {}): void {
   res.writeHead(status, { 'content-type': 'application/json', ...headers })

@@ -9,10 +9,14 @@
  */
 import assert from 'node:assert/strict'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { describe, it, type TestContext } from 'node:test'
+import { after, before, describe, it, type TestContext } from 'node:test'
 import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { listenDisposable } from './helpers/disposable.ts'
-import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+import {
+  createSeamScanRuntimeOnHost,
+  createSeamScanSharedHost,
+  type SeamScanSharedHost,
+} from './helpers/seam-scan-runtime.ts'
 
 type Variant = 'vuln' | 'clean'
 const VICTIM_SID = 'victim-session-4e81b2c09d7a3f65'
@@ -80,6 +84,13 @@ function route(
   return sendJson(res, 200, { ok: true })
 }
 
+/** One primed Store + started CanaryBroker for the file; every test still binds its own seam cell (run, broker, bridge). */
+let sharedHost: SeamScanSharedHost
+before(async () => {
+  sharedHost = await createSeamScanSharedHost()
+})
+after(() => sharedHost.dispose())
+
 /** Loopback app + seam runtime over it, both torn down by the test's own `t.after`. */
 async function runtimeFor(t: TestContext) {
   const app = await listenDisposable(t, (req, res) => {
@@ -92,10 +103,13 @@ async function runtimeFor(t: TestContext) {
       route(variant, req, url.pathname.slice(variant.length + 1), bodyOf(req, raw), res)
     })
   })
-  const rt = await createSeamScanRuntime({
-    target: app.origin,
-    personas: { victim: { tenant: 't1', role: 'member', cookies: { sid: VICTIM_SID } } },
-  })
+  const rt = await createSeamScanRuntimeOnHost(
+    { kind: 'shared', host: sharedHost },
+    {
+      target: app.origin,
+      personas: { victim: { tenant: 't1', role: 'member', cookies: { sid: VICTIM_SID } } },
+    },
+  )
   t.after(() => rt.dispose())
   return (script: string, variant: Variant, args: Readonly<Record<string, unknown>> = {}) =>
     rt.kernel.runProofScript({

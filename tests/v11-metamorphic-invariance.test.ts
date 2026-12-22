@@ -145,9 +145,16 @@ test('gate 1: zero target-app brand identifiers in executable src/server code (c
   const files = listServerTs(join(REPO_ROOT, 'src', 'server'))
   assert.ok(files.length > 100, `expected the full src/server tree, got ${files.length} files`)
   const counts = new Map<string, Map<string, number>>()
+  // `brandHits` is pure per token text and identifiers repeat across the tree: score each distinct text once.
+  const hitsByToken = new Map<string, readonly string[]>()
+  const tokenHits = (t: string): readonly string[] => {
+    let hits = hitsByToken.get(t)
+    if (hits === undefined) hitsByToken.set(t, (hits = brandHits(t)))
+    return hits
+  }
   for (const abs of files) {
     const rel = relative(REPO_ROOT, abs).split('\\').join('/')
-    for (const hit of executableTokenTexts(readFileSync(abs, 'utf8')).flatMap(t => brandHits(t))) {
+    for (const hit of executableTokenTexts(readFileSync(abs, 'utf8')).flatMap(tokenHits)) {
       const m = counts.get(rel) ?? new Map<string, number>()
       m.set(hit, (m.get(hit) ?? 0) + 1)
       counts.set(rel, m)
