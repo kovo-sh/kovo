@@ -60,6 +60,11 @@ import {
   type SetCookieIssue,
 } from './core/http/html-wire-codec.ts'
 import { BROKER_CUT_MARK_HEADER } from './core/http/stream-horizon.ts'
+import {
+  boundSameSiteOfPlane,
+  sameSiteMapOfPlane,
+  setCookiePlaneOf,
+} from './host-fact-samesite-cut.ts'
 
 type HostTranscriptEntry = SignedEntry<ReceiptTranscriptEntry, HostCryptoAttestation>
 
@@ -1264,13 +1269,18 @@ export class HostFactLog {
       input.sessionId ??
       wireCredentialProvenance?.session ??
       (input.sessionId === null ? null : undefined)
-    const setCookieMap = parseSetCookieSameSiteMap(responseHeaders)
+    // A broker-cut `Set-Cookie` plane never attests a lost SameSite as `'omitted'` (fails closed to `'Strict'`).
+    const setCookiePlane = setCookiePlaneOf(input.responseSetCookieHeaderTruncated)
+    const setCookieMap = sameSiteMapOfPlane(parseSetCookieSameSiteMap(responseHeaders), setCookiePlane)
     const sameSite =
       input.sameSite !== undefined
         ? credentialPlacement.mixed || ambientAuth !== 'cookie'
           ? null
           : input.sameSite
-        : extractSameSiteFromHeaders(responseHeaders, credentialPlacement.authenticatingCookieName)
+        : boundSameSiteOfPlane(
+            extractSameSiteFromHeaders(responseHeaders, credentialPlacement.authenticatingCookieName),
+            setCookiePlane,
+          )
 
     const method = (input.method || 'GET').toUpperCase()
     const pathAndQuery = input.pathAndQuery || '/'
