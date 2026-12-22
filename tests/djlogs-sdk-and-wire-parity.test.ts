@@ -14,7 +14,7 @@
 import assert from 'node:assert/strict'
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
-import { type AddressInfo, createServer as createNetServer } from 'node:net'
+import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
@@ -606,6 +606,9 @@ describe('(g) sessionTargetLogs live wiring over a real docker CLI shim', () => 
     // The shared runner's supervisor records crash-recovery state under the temp KOVO_LAB_STATE_DIR (set in before()).
     const runner = getSharedLabRunner()
     const containerNames = ['web-1-lab', 'db-pg', 'db-my']
+    // The boot's (never-listening) host forwarder; stopRun closes it, the explicit teardown drops any socket.
+    const forwarder = createServer()
+    t.after(() => forwarder.closeAllConnections())
     runner.supervisor.registerActiveRun('boot-1', {
       handle: {
         targetId: 'boot-1:web-1',
@@ -632,12 +635,15 @@ describe('(g) sessionTargetLogs live wiring over a real docker CLI shim', () => 
       containerNames: [],
       containerIds: [],
       volumes: [],
-      forwarder: createNetServer(),
+      forwarder,
       proxyContainerName: '',
       proxyDir: '',
     })
     t.after(() => runner.supervisor.stopRun('boot-1'))
-    assert.ok(existsSync(join(dir, 'lab-state')), 'the active run is recorded under the temp lab state dir')
+    assert.ok(
+      existsSync(join(dir, 'lab-state')),
+      'the active run is recorded under the temp lab state dir',
+    )
     runner.adoptLabTarget('run-lab', 'boot-1')
     // A public primary origin: the adopted lab target still binds (never the attach resolver).
     const { session, dispose } = liveSession('run-lab', 'https://app-a.example.test')

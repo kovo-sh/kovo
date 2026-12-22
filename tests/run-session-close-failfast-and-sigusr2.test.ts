@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { type SQLInputValue, StatementSync } from 'node:sqlite'
+import { StatementSync } from 'node:sqlite'
 import { type TestContext, test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { composeRun } from '../src/server/app/compose/compose-run.ts'
@@ -36,19 +36,30 @@ const sqliteBusy = (): Error =>
  * `lockedKinds` throws node:sqlite's real lock shape, and the monotonic clock jumps past the store's busy-retry
  * deadline at the same instant (a lock that outlasts the retry budget), so the store rethrows the BUSY at once.
  */
-function lockEventInserts(t: TestContext, lockedKinds: ReadonlySet<string>, onLock: (params: unknown[]) => void): void {
+function lockEventInserts(
+  t: TestContext,
+  lockedKinds: ReadonlySet<string>,
+  onLock: (params: unknown[]) => void,
+): void {
   let skewMs = 0
   const realNow = performance.now.bind(performance)
   t.mock.method(performance, 'now', () => realNow() + skewMs)
   const realGet = StatementSync.prototype.get
-  t.mock.method(StatementSync.prototype, 'get', function (this: StatementSync, ...params: SQLInputValue[]) {
-    if (/^insert into "events"/i.test(this.sourceSQL) && params.some(p => typeof p === 'string' && lockedKinds.has(p))) {
-      onLock(params)
-      skewMs += 60_000
-      throw sqliteBusy()
-    }
-    return realGet.apply(this, params)
-  })
+  t.mock.method(
+    StatementSync.prototype,
+    'get',
+    function (this: StatementSync, ...params: Parameters<StatementSync['get']>) {
+      if (
+        /^insert into "events"/i.test(this.sourceSQL) &&
+        params.some(p => typeof p === 'string' && lockedKinds.has(p))
+      ) {
+        onLock(params)
+        skewMs += 60_000
+        throw sqliteBusy()
+      }
+      return realGet.apply(this, params)
+    },
+  )
 }
 
 test('a SQLite lock in a close step and in the event sink fails fast; Tier 2 and run settlement still run', async t => {
@@ -70,11 +81,15 @@ test('a SQLite lock in a close step and in the event sink fails fast; Tier 2 and
   })
   const sinkCalls: string[] = []
   // A locked close step event, and a locked failure sink for a non-lock step fault.
-  lockEventInserts(t, new Set(['broker.origin_breaker_counters', 'seam.close.step_failed']), params => {
-    if (!params.includes('seam.close.step_failed')) return
-    const detail = params.find(p => typeof p === 'string' && p.startsWith('{'))
-    sinkCalls.push(String((JSON.parse(String(detail)) as { step?: unknown }).step))
-  })
+  lockEventInserts(
+    t,
+    new Set(['broker.origin_breaker_counters', 'seam.close.step_failed']),
+    params => {
+      if (!params.includes('seam.close.step_failed')) return
+      const detail = params.find(p => typeof p === 'string' && p.startsWith('{'))
+      sinkCalls.push(String((JSON.parse(String(detail)) as { step?: unknown }).step))
+    },
+  )
   const warnings: Array<{ message: string; code: string; detail: Record<string, unknown> }> = []
   t.mock.method(
     process,
