@@ -170,8 +170,9 @@ function isBoundary(v: unknown): boolean {
     case 'authn':
       return isAnonControl(c) && e.kind === 'credential_custody' && isCredentialStanding(e.standing)
     case 'cross_tenant':
+      // The live producer's `crossTenantBoundaryOf` cites `peer_denied` or `canonical_op_denied` (+ `peerOwn`).
       return (
-        c.kind === 'peer_denied' &&
+        (c.kind === 'peer_denied' || (c.kind === 'canonical_op_denied' && isStr(c.peerOwn))) &&
         isStr(c.ctrl) &&
         isTenancy(c.tenancy) &&
         e.kind === 'victim_tenancy' &&

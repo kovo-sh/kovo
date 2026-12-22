@@ -71,7 +71,7 @@ import {
   type CoverageFacts,
 } from './root-coverage-frontier.ts'
 import { RefusedWriteFrontier, refusedWriteLeadSink } from './refused-write-lead.ts'
-import { callerWorkerIdOf, withRootIdentity } from './seam-worker-identity.ts'
+import { callerWorkerIdOf, roundCancelOf, withRootIdentity } from './seam-worker-identity.ts'
 import { planeOpenapiRoutesOf } from './seam-surface.ts'
 import {
   RootOrchestrator,
@@ -330,8 +330,10 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
           const { exchanges } = outcome
           const exchangesDir = exploreExchangesHostDir(scratchDir)
           routeLedger.foldServedSpecs({ exchanges, exchangesDir, plane: shared.dir })
-          // Live traffic revealed a mount prefix no spec probe covered yet: probe its spec locations once.
-          await routeLedger.probeMountSpecs(mountSpecProbePortOf(srt, gate.signal), shared.dir)
+          // Live traffic revealed a mount prefix no spec probe covered yet: probe its spec locations once. A worker's
+          // own stop (`stop_worker`) cancels the walk like the run's, so a stopped round never sends trailing GETs.
+          const probeSignal = roundCancelOf(gate.signal, input.caller) ?? gate.signal
+          await routeLedger.probeMountSpecs(mountSpecProbePortOf(srt, probeSignal), shared.dir)
         }
         orchestrator.spillRouteCoverage() // `/kovo-shared/route-coverage.json` after every round fold
         return folded

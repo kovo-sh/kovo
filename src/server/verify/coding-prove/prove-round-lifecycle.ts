@@ -428,8 +428,11 @@ export async function closeAndDrainScope(
   }
 }
 
-/** Wall-clock settle timer: an abortable `setTimeout` that resolves (never rejects) on abort. */
-const HOST_SETTLE_TIMER: SettlePollTimer = {
+/**
+ * Wall-clock settle timer: an abortable `setTimeout` that resolves (never rejects) on abort. Also paces the host's
+ * replay of a recorded `kovo.settle` render series (`prove-control-replay.ts` `replayTwinnedChallenge`).
+ */
+export const HOST_SETTLE_TIMER: SettlePollTimer = {
   now: () => Date.now(),
   wait: (ms, signal) =>
     new Promise<void>(resolve => {

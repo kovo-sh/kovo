@@ -47,8 +47,8 @@ export interface PhysicalEffectWireCandidateInput {
 
 /**
  * Run fact log -> `(actor, METHOD, origin + path template)` -> its latest captured live `2xx` fact. Bounded
- * structurally by the run's persona set x the app's route surface, drained by every explore round's listing, and
- * released with the run's fact log (WeakMap).
+ * structurally by the run's persona set x the app's route surface (a re-capture overwrites its key) and released with
+ * the run's fact log (WeakMap). Never drained at listing: a row is retired by the settled ledger (`swept`) only.
  */
 const CAPTURED = new WeakMap<HostFactLog, Map<string, Readonly<HostExchangeFact>>>()
 
@@ -100,14 +100,15 @@ function exchangeOfFact(fact: Readonly<HostExchangeFact>): PlantedReadbackExchan
   }
 }
 
-/** Take every captured hop of the run (drained: each is listed by exactly one explore round). */
-function drainCaptured(core: ProveHostCore): readonly PlantedReadbackExchange[] {
+/**
+ * Every captured hop of the run, left in place: a row a round listed but never settled (stop-gate `pending`,
+ * `deferred`, a transient re-offer) is listed again by a later round; a settled row drops out through `swept`.
+ */
+function capturedHops(core: ProveHostCore): readonly PlantedReadbackExchange[] {
   if (core.evidence.kind !== 'recorded') return []
   const captured = CAPTURED.get(core.evidence.factLog)
   if (captured === undefined) return []
-  const facts = [...captured.values()]
-  captured.clear()
-  return facts.flatMap(f => exchangeOfFact(f) ?? [])
+  return [...captured.values()].flatMap(f => exchangeOfFact(f) ?? [])
 }
 
 /**
@@ -213,7 +214,7 @@ export function collectPhysicalEffectRows(
   state: RoundState,
   swept: ReadonlySet<string>,
 ): readonly ExploreAutoMatrixRow[] {
-  const wire = [...state.exchanges, ...drainCaptured(core)]
+  const wire = [...state.exchanges, ...capturedHops(core)]
   const planted: MatrixListing[] = admitMatrixRows(core, state, swept, wire).map(r => ({
     sweepKey: r.sweepKey,
     cost: matrixRowCost(r.probes),
