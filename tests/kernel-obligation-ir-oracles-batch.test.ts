@@ -176,20 +176,39 @@ describe('C78-W3C R3-05 independent review: oob-custody closed-window boundary t
     }
   }
 
+  // kfix-mk-oob-imds-settle: a control done before the probe was sent claims its pre-probe gap extended by the probe's
+  // HTTP(S) callback latency from its own send, never the round-end drain (`watchUntilMs`).
+  const httpAt = probe.oobHits[0]!.receivedAtMs
+  const controlCloseMs = Math.max(
+    ctrl.endedAtMs,
+    Math.min(watchUntilMs, probe.startedAtMs - 1),
+    Math.min(watchUntilMs, ctrl.startedAtMs + (httpAt - probe.startedAtMs)),
+  )
+
   it('rejects IMDS receipt landing on exact control-watch start or end boundary (inclusive inClosedWindow)', () => {
+    assert.ok(ctrl.endedAtMs < probe.startedAtMs && controlCloseMs > probe.startedAtMs)
     const atStart = causalOobVerdict(makeImdsInput(ctrl.startedAtMs))
     assert.deepEqual(atStart, { confirmed: false, reasonCode: 'oob_imds_control_overlap' })
 
-    const atEnd = causalOobVerdict(makeImdsInput(watchUntilMs))
+    const atEnd = causalOobVerdict(makeImdsInput(controlCloseMs))
     assert.deepEqual(atEnd, { confirmed: false, reasonCode: 'oob_imds_control_overlap' })
     // P2-2B-Pre-5t: both control-watch ties also reject on the causal oob_custody kernel (0 FP).
-    for (const atMs of [ctrl.startedAtMs, watchUntilMs]) {
+    for (const atMs of [ctrl.startedAtMs, controlCloseMs]) {
       const id = `c78-imds-control-watch-tie-${atMs}`
       assertOobBoundaryPinCausal({ id, input: makeImdsInput(atMs), expected: { confirmed: false } })
     }
-    // One ms outside either tie the receipt is no control overlap (it then misses the probe window instead).
-    for (const atMs of [ctrl.startedAtMs - 1, watchUntilMs + 1])
-      assert.equal(causalOobVerdict(makeImdsInput(atMs)).reasonCode, 'oob_imds_unattested')
+    // One ms before the start tie the receipt is no control overlap (it then misses the probe window instead); one ms
+    // past the latency-matched end tie it is the probe's alone.
+    assert.equal(
+      causalOobVerdict(makeImdsInput(ctrl.startedAtMs - 1)).reasonCode,
+      'oob_imds_unattested',
+    )
+    assert.deepEqual(causalOobVerdict(makeImdsInput(controlCloseMs + 1)), {
+      confirmed: true,
+      reasonCode: 'confirmed',
+    })
+    // The round-end drain is past the probe window, never a control-watch tie.
+    assert.equal(causalOobVerdict(makeImdsInput(watchUntilMs)).reasonCode, 'oob_imds_unattested')
   })
 
   it('settles the IMDS clean twin with exactly its causal delta (no receipt outside a control-first watch)', () => {
@@ -198,7 +217,8 @@ describe('C78-W3C R3-05 independent review: oob-custody closed-window boundary t
     const delta = 'causal_boundary_uncontrolled:control_twin_unordered'
     assert.equal(oobBoundaryPinCausalDelta(asRecorded), delta)
     assert.equal(oobBoundaryPinCode(asRecorded), delta)
-    // Control-first, the control watch spans the probe window: an IMDS receipt there is never the probe's alone.
+    // Control-first, the control watch spans its latency-matched extension past the probe send: a receipt there is
+    // never the probe's alone.
     assert.deepEqual(causalOobVerdict(makeImdsInput(probe.startedAtMs + 100)), {
       confirmed: false,
       reasonCode: 'oob_imds_control_overlap',

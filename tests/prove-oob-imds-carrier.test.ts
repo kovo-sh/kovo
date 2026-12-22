@@ -100,6 +100,20 @@ function assertTierBRecallGap(
   assert.equal(events.length, 0)
 }
 
+/** A direct-trigger probe-exclusive Tier-B IMDS sentinel confirms with host-recorded internal_imds_boundary events. */
+function assertTierBImdsConfirmed(
+  outcome: {
+    readonly confirmed: boolean
+    readonly reasonCode?: string | undefined
+    readonly hint?: string | undefined
+  },
+  events: readonly unknown[],
+): void {
+  assert.equal(outcome.confirmed, true, `${outcome.reasonCode}: ${outcome.hint ?? ''}`)
+  assert.ok(events.length >= 1, 'the confirmation cites host-recorded OOB events')
+  for (const e of events) assert.match(JSON.stringify(e), /"tier":"internal_imds_boundary"/)
+}
+
 let broker: CanaryBroker
 let target: Server
 let targetOrigin = ''
@@ -370,9 +384,9 @@ describe("kovo.mint('oobCanary', { carrier: 'imds' }) mint shape + docs", () => 
 })
 
 describe('Tier-B IMDS carrier loopback (blind fetcher vs clean twin)', () => {
-  it('blind fetcher + live carrier: the Tier-B escalation rejects (P2-2B-5 causal recall gap)', async () => {
+  it('blind fetcher + live carrier: the Tier-B escalation confirms the probe-exclusive IMDS sentinel', async () => {
     const { outcome, factLog } = await proveOob('oob-imds-blind-live', 'blind', 'live')
-    assertTierBRecallGap(outcome, factLog.listOobEvents())
+    assertTierBImdsConfirmed(outcome, factLog.listOobEvents())
   })
   it('without an internal metadata base the blind diagnostic points at readback instead', async () => {
     const { outcome } = await proveOob('oob-imds-blind-none', 'blind', 'live', noImdsBroker())
@@ -382,9 +396,9 @@ describe('Tier-B IMDS carrier loopback (blind fetcher vs clean twin)', () => {
     assert.match(outcome.hint ?? '', /carrier: 'json'/)
   })
 
-  it('blind fetcher + imds carrier rejects on the control-first overlap (P2-2B-5 causal recall gap)', async () => {
+  it('blind fetcher + imds carrier confirms the probe-exclusive sentinel past the settled control watch', async () => {
     const { outcome, factLog } = await proveOob('oob-imds-blind-imds', 'blind', 'imds')
-    assertTierBRecallGap(outcome, factLog.listOobEvents())
+    assertTierBImdsConfirmed(outcome, factLog.listOobEvents())
   })
 
   it('a never-fetching clean twin on the imds script rejects with no OOB event (0 FP)', async () => {
@@ -397,10 +411,10 @@ describe('Tier-B IMDS carrier loopback (blind fetcher vs clean twin)', () => {
 })
 
 describe('Tier-B IMDS carrier: create -> trigger suffix-appending fetcher (`${url}/info/refs`)', () => {
-  it('blind suffix fetcher + imds carrier rejects on the control-first overlap (P2-2B-5 recall gap)', async () => {
+  it('blind suffix fetcher + imds carrier confirms the probe-exclusive sentinel past the settled control watch', async () => {
     const run = 'oob-imds-suffix-imds'
     const { outcome, factLog } = await proveOob(run, 'blind', 'imds', broker, suffixScript('imds'))
-    assertTierBRecallGap(outcome, factLog.listOobEvents())
+    assertTierBImdsConfirmed(outcome, factLog.listOobEvents())
   })
 
   it('blind suffix fetcher + plain live carrier stays oob_external_blind_webhook_only', async () => {

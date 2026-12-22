@@ -279,7 +279,7 @@ function runOob(s: OobScenario) {
 }
 
 describe('async OOB callback vs the Tier-B control watch', () => {
-  it('an async webhook (callback and sentinel after the pre-probe gap) extends the control watch', () => {
+  it('an async webhook (callback and sentinel after the pre-probe gap) extends the control watch; a sentinel past it confirms', () => {
     const { input, verdict, t0 } = runOob({
       probeHits: [
         { protocol: 'dns', atMs: 1_990 },
@@ -289,19 +289,24 @@ describe('async OOB callback vs the Tier-B control watch', () => {
     })
     // Watch = earliest HTTP(S) callback latency (the DNS lookup does not shorten it), never the full settle window.
     assert.equal(input.inertControl?.observedUntilMs, t0 + 2_000)
-    // Causal delta: the sentinel receipt lands inside the listener watch the control-first twin shares.
-    assert.equal(verdict.confirmed, false)
-    assert.equal(verdict.reasonCode, 'oob_imds_control_overlap')
+    // The kernel closes the direct-trigger IMDS watch at the same latency-matched instant: a receipt just past it is
+    // probe-exclusive and confirms, while one inside the extended watch still overlaps the control-first twin.
+    assert.equal(verdict.confirmed, true, `${verdict.reasonCode}`)
+    const inside = runOob({
+      probeHits: [{ protocol: 'http', atMs: 2_000 }],
+      sentinelReceiptAtMs: 1_800,
+    })
+    assert.equal(inside.verdict.confirmed, false)
+    assert.equal(inside.verdict.reasonCode, 'oob_imds_control_overlap')
   })
 
-  it('a fast callback inside the pre-probe gap keeps the pre-probe watch', () => {
+  it('a fast callback inside the pre-probe gap keeps the pre-probe watch; a sentinel past it confirms', () => {
     const { input, verdict, probeAt } = runOob({
       probeHits: [{ protocol: 'http', atMs: 40 }],
       sentinelReceiptAtMs: 45,
     })
     assert.equal(input.inertControl?.observedUntilMs, probeAt - 1)
-    assert.equal(verdict.confirmed, false)
-    assert.equal(verdict.reasonCode, 'oob_imds_control_overlap')
+    assert.equal(verdict.confirmed, true, `${verdict.reasonCode}`)
   })
 
   it('fails closed: a sentinel receipt inside the extended control watch is ambiguous', () => {
@@ -331,15 +336,21 @@ describe('async OOB callback vs the Tier-B control watch', () => {
     assert.equal(verdict.reasonCode, 'oob_benign_control_fired')
   })
 
-  it('fails closed: a callback past the probe grace window stays out of window', () => {
+  it('a callback past the probe grace window keeps its latency-matched watch; only a sentinel past it confirms', () => {
     const { input, verdict, t0 } = runOob({
       probeHits: [{ protocol: 'http', atMs: 6_000 }],
       sentinelReceiptAtMs: 6_010,
       graceMs: 5_000,
     })
     assert.equal(input.inertControl?.observedUntilMs, t0 + 6_000)
-    assert.equal(verdict.confirmed, false)
-    assert.equal(verdict.reasonCode, 'oob_imds_control_overlap')
+    assert.equal(verdict.confirmed, true, `${verdict.reasonCode}`)
+    const inside = runOob({
+      probeHits: [{ protocol: 'http', atMs: 6_000 }],
+      sentinelReceiptAtMs: 5_800,
+      graceMs: 5_000,
+    })
+    assert.equal(inside.verdict.confirmed, false)
+    assert.equal(inside.verdict.reasonCode, 'oob_imds_control_overlap')
   })
 
   it('the extension never exceeds the control real custody watch', () => {

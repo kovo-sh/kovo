@@ -119,7 +119,7 @@ describe('in-process seam OOB custody through a real CanaryBroker', () => {
     assert.ok(typeof ids[0] === 'string' && ids[0].length > 0)
   })
 
-  it('(b) a clean twin rejects with the kernel oob reason (0 FP); a blind fetcher rejects (P2-2B-5 Tier-B recall gap)', async () => {
+  it('(b) a clean twin rejects with the kernel oob reason (0 FP); a blind fetcher confirms its probe-exclusive Tier-B sentinel', async () => {
     assert.equal(
       PROVE_OOB_DRAIN_MS,
       OOB_CUSTODY_GRACE_DEFAULT_MS,
@@ -138,14 +138,10 @@ describe('in-process seam OOB custody through a real CanaryBroker', () => {
     )
     assert.match(clean.hint ?? '', /never prepend http:\/\/oob\.test\//)
     assert.notEqual(clean.reasonCode, 'verify_backend_unavailable')
-    // The blind fetcher's plain live callback is no boundary. Its Tier-B sentinel lands inside the control-first watch,
-    // which the causal tier refuses: flip back to a confirmation once it admits probe-exclusive sentinels there.
+    // The blind fetcher's plain live callback is no boundary, but its direct-trigger Tier-B sentinel is
+    // probe-exclusive: the causal tier now settles the control-first watch and confirms it (P2-2B-5 recall gap closed).
     const blind = await proveOob('blind')
-    assert.equal(blind.confirmed, false)
-    assert.match(
-      blind.reasonCode ?? '',
-      /^(oob_imds_control_overlap|oob_internal_control_overlap|oob_external_blind_webhook_only)$/,
-    )
+    assert.equal(blind.confirmed, true, `${blind.reasonCode}: ${blind.hint ?? ''}`)
   })
 
   it('(c) dispose() unsubscribes the cell run id from the shared broker', async t => {

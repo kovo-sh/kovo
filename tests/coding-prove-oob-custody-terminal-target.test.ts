@@ -430,16 +430,13 @@ describe('(a) real host OOB custody for kovo.mint("oobCanary")', () => {
     assert.equal(factLog.listOobEvents().length, 0)
   })
 
-  it('a blind fetcher (callback, no readback echo) rejects: P2-2B-5 Tier-B recall gap (no confirmation, no event)', async () => {
-    // The causal tier credits a Tier-B sentinel only outside the control-first watch, which a live twin never yields;
-    // flip back to a confirmation once the causal tier admits probe-exclusive sentinels on a control-first twin.
+  it('a blind fetcher (callback, no readback echo) confirms its probe-exclusive Tier-B IMDS sentinel', async () => {
+    // The causal tier settles the control-first watch on a direct trigger and credits the probe-exclusive sentinel.
     const { outcome, factLog } = await proveOob('oob-blind', 'blind')
-    assert.equal(outcome.confirmed, false)
-    assert.match(
-      outcome.reasonCode ?? '',
-      /^(oob_imds_control_overlap|oob_internal_control_overlap|oob_external_blind_webhook_only)$/,
-    )
-    assert.equal(factLog.listOobEvents().length, 0)
+    assert.equal(outcome.confirmed, true, `${outcome.reasonCode}: ${outcome.hint ?? ''}`)
+    const events = factLog.listOobEvents()
+    assert.ok(events.length >= 1, 'the confirmation cites host-recorded OOB events')
+    for (const e of events) assert.match(JSON.stringify(e), /"tier":"internal_imds_boundary"/)
   })
 
   it('an oob_custody round without kovo.mint("oobCanary") rejects oob_missing_live_mint with mint usage', async () => {
