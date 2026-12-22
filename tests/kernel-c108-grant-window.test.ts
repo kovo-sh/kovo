@@ -105,6 +105,9 @@ const hop = (id: string, s: HopSpec): GrantWindowHop => {
             readings: new Set(s.readings ?? []),
           } satisfies GrantHopSent),
     addressed: null,
+    route: null,
+    content: 'representation',
+    headerIssued: new Set<string>(),
     issued: s.issued === null ? null : new Set(s.issued ?? []),
     setCookie: s.setCookie ?? 'none',
   })
@@ -639,6 +642,7 @@ describe('C108 grant window: unit pins and clean twins', () => {
   it('reject codes: every grant-window code is registered once as a non-refuted kernel code', () => {
     const codes = Object.keys(CAUSAL_GRANT_REJECT_CODES.kernel).sort()
     assert.deepEqual(codes, [
+      'grant_window_action_read',
       'grant_window_redirect_read',
       'grant_window_set_cookie',
       'grant_window_single_use_redemption',
@@ -743,6 +747,9 @@ function grantWindowInputFromCase(c: CorpusCase): GrantWindowInput {
       outcome: outcomeOf(e.status),
       sent: { kind: 'read', held: sent, readings: new Set() },
       addressed: null,
+      route: null,
+      content: 'representation',
+      headerIssued: new Set<string>(),
       issued,
       setCookie: e.responseHeaders?.['set-cookie'] ? 'issued' : 'none',
     }

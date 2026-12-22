@@ -100,6 +100,9 @@ const hop = (id: string, s: HopSpec): GrantWindowHop =>
     outcome: 'served',
     sent: { kind: 'read' as const, held: new Set(s.sent), readings: new Set<string>() },
     addressed: null,
+    route: null,
+    content: 'representation',
+    headerIssued: new Set<string>(),
     issued: new Set(s.issued),
     setCookie: 'none',
   })
