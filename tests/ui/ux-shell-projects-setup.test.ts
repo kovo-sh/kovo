@@ -24,6 +24,7 @@ import type { Browser, BrowserContext, Page } from '@playwright/test'
 import { Store } from '../../src/server/store.ts'
 import { spawnKovoServer } from '../helpers/kovo-server.ts'
 import { seedEnabledModelProfile } from '../helpers/seed-model-profile.ts'
+import { settle as settleMotion } from '../helpers/ui-settle.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '../..')
 const SHOT_DIR = process.env.UX_C_SHOT_DIR?.trim() || ''
@@ -321,7 +322,7 @@ describe('UX Stream C — shell, projects & setup', { timeout: 180_000 }, () => 
         // Open → focus moves into the drawer; Escape closes and restores focus to the toggle.
         await toggle.click()
         await page.waitForFunction(() => document.querySelector('[data-slot=shell-sidebar]')?.getAttribute('data-drawer') === 'open')
-        await delay(260)
+        await settleMotion(page) // wait out the slide-in transition
         const opened = await sidebarState(page)
         assert.ok(opened.left >= -0.5 && opened.width <= PHONE.width * 0.86, `open drawer is on-canvas: ${JSON.stringify(opened)}`)
         assert.equal(opened.visibility, 'visible')
@@ -337,7 +338,7 @@ describe('UX Stream C — shell, projects & setup', { timeout: 180_000 }, () => 
         // Backdrop tap closes it.
         await toggle.click()
         await page.waitForFunction(() => document.querySelector('[data-slot=shell-drawer-backdrop]')?.hasAttribute('data-open'))
-        await delay(260)
+        await settleMotion(page)
         await page.mouse.click(PHONE.width - 20, PHONE.height / 2)
         await page.waitForFunction(() => document.querySelector('[data-slot=shell-sidebar]')?.getAttribute('data-drawer') === 'closed')
 
