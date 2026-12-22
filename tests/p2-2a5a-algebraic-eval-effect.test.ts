@@ -91,6 +91,8 @@ interface Opts {
   readonly mode?: 'same_exchange' | 'stored'
   /** Per-challenge operand override (absent: a fresh `operandsFor(op)` draw). */
   readonly operands?: readonly (readonly [string, string] | undefined)[]
+  /** Per-challenge `[prefix, separator, suffix]` override (absent: the op's `SYNTAX` row). */
+  readonly syntax?: readonly (readonly [string, string, string] | undefined)[]
 }
 
 /** One confirming scenario: control, then per challenge its separator twin, malformed twin and the challenge. */
@@ -134,7 +136,7 @@ function build(o: Opts = {}): Built {
   const operands: [string, string][] = []
   const exprs: string[] = []
   const challenges = [opA, opB].map((op, k) => {
-    const [prefix, separator, suffix] = SYNTAX[op]
+    const [prefix, separator, suffix] = o.syntax?.[k] ?? SYNTAX[op]
     const [left, right] = o.operands?.[k] ?? operandsFor(op)
     const answer = answerOf(op, left, right)
     answers.push(answer)
@@ -312,11 +314,19 @@ describe('algebraic_eval: op, slot, separator and twin seals', () => {
     ch(b, 0).operands = { kind: 'model_supplied' }
     rejects(b, 'operands_not_host_minted')
   })
-  test('a non-printable separator rejects', () => {
-    const b = build()
-    ch(b, 0).separator = ' * '
-    rejects(b, 'separator_not_printable')
-  })
+  for (const [name, sep] of [
+    ['LF', '\n*\n'],
+    ['CR', '\r*'],
+    ['CRLF', '*\r\n'],
+    ['NUL', '\x00*'],
+    ['VT', '\x0b*'],
+    ['DEL', '*\x7f'],
+  ] as const) {
+    test(`a control byte (${name}) in the separator rejects even when the app evaluates it`, () => {
+      const b = build({ syntax: [['{{', sep, '}}'], undefined] })
+      rejects(b, 'separator_not_printable', 'causal_spec_malformed')
+    })
+  }
   test('an operand on the slot edge (no evaluation syntax around it) rejects', () => {
     const b = build()
     ch(b, 0).prefix = ''
@@ -496,5 +506,85 @@ describe('algebraic_eval: decimal band and joint bound', () => {
     const t = ch(b, 1).separatorTwin as { delivery: Delivery }
     ;(obs(t.delivery).response as { text: string }).text = `<p>${b.answers[1]}</p>`
     rejects(b, 'separator_twin_evaluated', 'causal_boundary_uncontrolled')
+  })
+})
+
+/** Every slot arm of a same-exchange round answers as one benign app over its slot value (a whole clean twin app). */
+function serve(b: Built, app: (slot: string) => string): void {
+  const twins = b.input.challenges.flatMap(c => [c.separatorTwin, c.malformedTwin])
+  const ds = [
+    b.input.control.delivery,
+    ...b.input.challenges.map(c => c.delivery),
+    ...twins.flatMap(t => (t.kind === 'observed' ? [t.delivery] : [])),
+  ]
+  for (const d of ds) {
+    const a = req(d)
+    const r = a.request as Extract<Arm['request'], { kind: 'decoded' }>
+    const slot = r.leaves.find(l => l.path === SLOT)!.value
+    a.response = { kind: 'whole', outcome: 'ok', text: `<p>${app(slot)}</p>` }
+  }
+}
+/** The answer of the round's challenge whose bare `left + separator + right` the slot carries, else `null`. */
+const arithmeticOf = (b: Built, slot: string): string | null => {
+  const k = b.input.challenges.findIndex((c, i) =>
+    slot.includes(b.operands[i]![0] + c.separator + b.operands[i]![1]),
+  )
+  return k < 0 ? null : b.answers[k]!
+}
+
+describe('algebraic_eval: spaced (space / tab) separators', () => {
+  const SPACED: Record<string, readonly [string, string, string]> = {
+    'space-padded infix': ['{{ ', ' * ', ' }}'],
+    'space tag arguments': ['{% scale ', ' 1 ', ' %}'],
+    'tab tag arguments': ['{%\tscale\t', '\t1\t', '\t%}'],
+    'mixed space / tab': ['${ ', '\t* ', ' }'],
+  }
+  for (const [name, syntax] of Object.entries(SPACED)) {
+    for (const mode of ['same_exchange', 'stored'] as const) {
+      test(`${name} (${mode}): a spaced template that the app evaluates confirms`, () => {
+        const b = build({ mode, syntax: [syntax, syntax] })
+        assert.equal(reasonOf(run(b)), 'confirmed')
+      })
+    }
+  }
+  test('hex split_concat over a whitespace-only separator confirms', () => {
+    const syntax = ["{{'", "' ~\t'", "'}}"] as const
+    const b = build({ ops: ['split_concat', 'split_concat'], syntax: [syntax, syntax] })
+    assert.equal(reasonOf(run(b)), 'confirmed')
+  })
+})
+
+describe('algebraic_eval: spaced separators keep 0 FP on clean twin apps', () => {
+  const spaced = ['{% scale ', ' 1 ', ' %}'] as const
+  const tabbed = ['{{\t', '\t*\t', '\t}}'] as const
+  for (const [name, syntax] of [
+    ['space', spaced],
+    ['tab', tabbed],
+  ] as const) {
+    test(`${name}: a benign calculator (evaluates the bare operands, any wrapper) rejects`, () => {
+      const b = build({ syntax: [syntax, syntax] })
+      serve(b, slot => arithmeticOf(b, slot) ?? slot)
+      rejects(b, 'separator_twin_evaluated', 'causal_boundary_uncontrolled')
+    })
+    test(`${name}: a lenient parser (evaluates the unclosed tag too) rejects`, () => {
+      const b = build({ syntax: [syntax, syntax] })
+      serve(b, slot => (slot.startsWith(syntax[0]) ? (arithmeticOf(b, slot) ?? slot) : slot))
+      rejects(b, 'malformed_twin_evaluated', 'causal_boundary_uncontrolled')
+    })
+    test(`${name}: an arithmetic echo (reflects every slot verbatim) rejects`, () => {
+      const b = build({ syntax: [syntax, syntax] })
+      serve(b, slot => slot)
+      rejects(b, 'challenge_unsolved', 'causal_effect_unwitnessed')
+    })
+  }
+  test('a whitespace-stripping filter over a whitespace-only separator rejects (twin yields the concat)', () => {
+    const syntax = ['{{', ' \t', '}}'] as const
+    const b = build({ ops: ['split_concat', 'split_concat'], syntax: [syntax, syntax] })
+    serve(b, slot => [...slot].filter(c => c !== ' ' && c !== '\t').join(''))
+    rejects(b, 'separator_twin_evaluated', 'causal_boundary_uncontrolled')
+  })
+  test('a calculator-grammar wrapper around a spaced separator adds no code syntax', () => {
+    const b = build({ syntax: [['( ', ' * ', ' )'], undefined] })
+    rejects(b, 'adds_no_code_syntax', 'causal_boundary_uncontrolled')
   })
 })
