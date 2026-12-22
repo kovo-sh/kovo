@@ -94,7 +94,7 @@ test('a multi-spawn Root turn runs as one parallel batch; wait_for_workers split
   assert.equal(barrier.counts.get('tool_batch.single'), 3)
 })
 
-test('Root prompts own the full loop over the shared plane pointers, with no Turn-0 fan-out imperative', () => {
+test('Root prompts own the full loop over the shared plane pointers, with a condition-gated spawn opening', () => {
   const brief = renderRootBrief({
     target: 'http://127.0.0.1:9/',
     targetMode: { kind: 'whitebox', repoRoot: '/repos', liveBaseUrl: 'http://127.0.0.1:9' },
@@ -102,7 +102,10 @@ test('Root prompts own the full loop over the shared plane pointers, with no Tur
     maxChildren: 14,
     wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
   })
-  assert.doesNotMatch(brief, /several spawn_worker calls/)
+  assert.match(
+    brief,
+    /if multiple disjoint areas exist and idle_worker_slots > 0, call spawn_worker several times/,
+  )
   assert.match(brief, /prove each differential directly with ONE `kovo-run --prove <oracle>`/)
   assert.match(brief, /idle worker slots = max_children - active_children/)
   for (const pointer of ['/kovo-shared/repo-tree.md', '/kovo-shared/repo-files.txt'])
@@ -130,8 +133,8 @@ test('Root prompts own the full loop over the shared plane pointers, with no Tur
   )
   assert.doesNotMatch(root, /fan them out to parallel sub-workers/)
   assert.match(root, /you own the full loop/)
-  assert.match(SESSION_OPENING_TAIL.root, /\/kovo-shared\/repo-files\.txt/)
-  assert.doesNotMatch(SESSION_OPENING_TAIL.root, /spawn_worker/)
+  assert.match(SESSION_OPENING_TAIL.root, /multiple disjoint areas and idle_worker_slots > 0/)
+  assert.match(SESSION_OPENING_TAIL.root, /single-area target, read and probe solo/)
 })
 
 test('the unwind flush grace is a registered, positive, shell-clamp-compatible ceiling', () => {

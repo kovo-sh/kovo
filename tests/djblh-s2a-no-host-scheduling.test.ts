@@ -65,11 +65,10 @@ const tempDir = (tag: string): string => {
 }
 
 /** Every Turn-0 fan-out / lens / lane-split cue the cutover deleted. */
+// Unconditional host-style fan-out cues. The model-decided, condition-gated spawn opening (multiple disjoint areas
+// AND idle_worker_slots > 0, else solo) is asserted separately below: the model still decides, the host schedules nothing.
 const SCHEDULING_CUES = [
-  /several spawn_worker calls/i,
   /fan (them|it) out/i,
-  /Make THIS turn/,
-  /no bash read first/,
   /balance the first spawn_worker lanes/,
   /Lane roles:/,
   /audit lanes/,
@@ -102,7 +101,7 @@ describe('(a) Turn-0 inline raw host facts, zero blind fan-out', () => {
     assert.equal(/\bm[123]\b/.test(card.text), false)
   })
 
-  it('the Root brief, static head and opening tail hand the Root the full loop with no scheduling cue', () => {
+  it('the Root brief, static head and opening tail hand the Root the full loop with no host scheduling cue', () => {
     const brief = renderRootBrief({
       target: `${TARGET}/`,
       targetMode: { kind: 'whitebox', repoRoot: '/repos', liveBaseUrl: TARGET },
@@ -128,6 +127,16 @@ describe('(a) Turn-0 inline raw host facts, zero blind fan-out', () => {
     assert.ok(brief.includes('Personas (planted record markers): owner=2'), 'the card is inlined')
     assert.match(head, /you own the full loop/)
     assert.match(head, /Idle slots and independent areas: spawn_worker sub-workers/)
+    // The spawn opening is a model decision gated on raw facts, with an explicit solo branch.
+    for (const text of [
+      SESSION_OPENING_TAIL.root,
+      brief.split('\n').find(l => l.startsWith('Action for this turn:')) ?? '',
+    ]) {
+      assert.match(text, /multiple disjoint areas/)
+      assert.match(text, /idle_worker_slots > 0/)
+      assert.match(text, /one disjoint area each/)
+    }
+    assert.match(SESSION_OPENING_TAIL.root, /on a single-area target, read and probe solo/)
   })
 })
 
