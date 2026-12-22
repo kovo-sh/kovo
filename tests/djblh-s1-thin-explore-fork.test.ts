@@ -136,7 +136,7 @@ interface SentHop {
   readonly hopCustody: HopCustody | undefined
 }
 
-type ForkMode = 'forkable' | 'unforkable' | 'checkout_fails' | 'cold_forkable'
+type ForkMode = 'forkable' | 'unforkable' | 'checkout_fails' | 'cold_forkable' | 'dispose_retained'
 
 /** A cold fork checkout (`S_0` freeze + container boot) outlasting a whole round budget (Rung-1 scale). */
 const COLD_FORK_BOOT_MS = 150
@@ -156,7 +156,12 @@ function labOf(mode: ForkMode, grant: readonly ResolvedPersona[] = GRANT) {
                 await new Promise(resolve => setTimeout(resolve, COLD_FORK_BOOT_MS))
               const forkId = `kovo_fork_${String(forks.checkedOut.length + 1).padStart(16, '0')}`
               forks.checkedOut.push(forkId)
-              const dispose = async () => void forks.disposed.push(forkId)
+              const dispose = async () => {
+                forks.disposed.push(forkId)
+                // The lab attach fork's teardown when `docker container rm` left the container behind.
+                if (mode === 'dispose_retained')
+                  throw new Error('lab attach fork: container kovo-lab-fork-0a1b2c was not removed')
+              }
               return { kind: 'forked', fork: { forkId, origin: 'http://127.0.0.1:41001', dispose } }
             },
           },
@@ -476,5 +481,32 @@ describe('P26-F31-F: a cold fork checkout pauses the round clock', () => {
       lab.counters.some(c => c.startsWith('coding_prove.fork.checkout_wait_credited_ms=')),
       'the fork wait was credited, then the normal deadline bounded the hang',
     )
+  })
+})
+
+describe('P26: a retained fork teardown never voids a drained explore round', () => {
+  it('the completed round keeps its HTTP result and emits coding_prove.fork.dispose_retained', async t => {
+    const warn = t.mock.method(console, 'warn', () => {})
+    const lab = labOf('dispose_retained')
+    const out = await lab.host.runExploreScript({
+      script: `return (await kovo.http('prove_p1', '/api/v1/notes/1')).status`,
+      timeoutMs: 4_000,
+    })
+    assert.equal(out.ok, true, JSON.stringify(out.error ?? out.consoleLines))
+    assert.equal(out.returnValue, 200)
+    assert.equal(lab.sent.length, 1)
+    assert.deepEqual(lab.forks.disposed, lab.forks.checkedOut, 'teardown was attempted once')
+    assert.ok(lab.counters.includes('coding_prove.fork.dispose_retained'), JSON.stringify(lab.counters))
+    const warned = warn.mock.calls.map(c => String(c.arguments[0]))
+    assert.ok(
+      warned.some(w => w.includes('kovo_fork_0000000000000001') && w.includes('kovo-lab-fork-0a1b2c')),
+      JSON.stringify(warned),
+    )
+  })
+
+  it('a clean teardown emits no dispose_retained counter', async () => {
+    const lab = labOf('forkable')
+    await explore(lab, `return (await kovo.http('prove_p1', '/api/v1/notes/1')).status`)
+    assert.ok(!lab.counters.includes('coding_prove.fork.dispose_retained'))
   })
 })

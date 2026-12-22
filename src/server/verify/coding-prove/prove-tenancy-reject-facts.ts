@@ -210,10 +210,12 @@ function deniedReadPairGapFactsOf(
   if (anchor === undefined) return null
   const targets = new Set([...requestTargetsOf(probe), ...requestScalarLeaves(probe)])
   const location = createdLocationDocument(anchor)?.location.path ?? []
+  // Path and `Location` segments are walked leaf-first: the deepest numeric segment names the object, an earlier one
+  // is a numeric mount prefix (`/en/123/analytics/view-snapshot/5/` -> `5`, never `123`).
   const anchorIds = [
     ...smallIntIdValues(anchor.responseJson),
-    ...(isRead(anchor) ? pathOf(anchor) : []),
-    ...location,
+    ...(isRead(anchor) ? pathOf(anchor) : []).toReversed(),
+    ...location.toReversed(),
   ]
   const id = anchorIds.find(v => isSmallIntKey(v) && targets.has(v))
   if (id === undefined) return null

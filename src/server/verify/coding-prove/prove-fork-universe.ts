@@ -298,10 +298,17 @@ function forkReasonToken(reason: string): string {
 
 /**
  * Release an explore round's auto-fork once the round fully drained (cleanups included): the state turns
- * `fork_released` first (a straggling hop then fails closed), then a checked-out fork is disposed (a teardown failure
- * surfaces). A round that never checked one out, or rides shared recon custody, releases nothing.
+ * `fork_released` first (a straggling hop then fails closed), then a checked-out fork is disposed. A round that never
+ * checked one out, or rides shared recon custody, releases nothing.
+ *
+ * A teardown failure never voids the drained round (its wire exchanges are already recorded): the lab keeps the
+ * artifact it could not remove tracked for `disposeRun` / `recoverAll()` orphan reaping, so the release surfaces it as
+ * the `coding_prove.fork.dispose_retained` counter plus a warning naming the fork and the teardown error.
  */
-export async function releaseExploreFork(state: Pick<RoundState, 'fork'>): Promise<void> {
+export async function releaseExploreFork(
+  state: Pick<RoundState, 'fork'>,
+  core: Pick<ProveHostCore, 'onCounter'>,
+): Promise<void> {
   const explore = state.fork.explore
   if (explore.kind !== 'fork_on_first_hop') return
   state.fork.explore = { kind: 'fork_released' }
@@ -309,7 +316,23 @@ export async function releaseExploreFork(state: Pick<RoundState, 'fork'>): Promi
     state.fork.active = CANONICAL_DIAL
   if (explore.checkout === null) return
   const out = await explore.checkout
-  if (out.kind === 'forked') await out.fork.dispose()
+  if (out.kind !== 'forked') return
+  try {
+    await out.fork.dispose()
+  } catch (error) {
+    core.onCounter?.(`${FORK_COUNTER}.dispose_retained`)
+    console.warn(
+      `[coding-prove] explore fork ${out.fork.forkId}: teardown left artifacts retained for orphan reaping: ` +
+        teardownErrorText(error),
+    )
+  }
+}
+
+/** A teardown error's full text: every member of an `AggregateError` (each names its container / volume). */
+function teardownErrorText(error: unknown): string {
+  if (error instanceof AggregateError)
+    return `${error.message} [${error.errors.map(teardownErrorText).join('; ')}]`
+  return error instanceof Error ? error.message : String(error)
 }
 
 /** The universe a dial reaches (`canonical` / `fork:<forkId>`): host per-universe memo keys (CSRF warm-up). */

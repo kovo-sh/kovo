@@ -4,7 +4,12 @@
  * Label scans and orphan recovery live in the `ContainerSupervisor` facade class.
  */
 import { existsSync } from 'node:fs'
+import { setTimeout as delay } from 'node:timers/promises'
 import type { Server as TcpServer, Socket } from 'node:net'
+import {
+  LAB_CONTAINER_RM_BUSY_RETRY_BACKOFF_MS,
+  LAB_CONTAINER_RM_TIMEOUT_MS,
+} from '../../run-safety-budgets.ts'
 import { LAB_LABELS, LAB_PATHS, safeRemoveLabTempDir, spawnDockerSync } from '../../lab-proxy.ts'
 import type { DockerRunner } from '../../lab-proxy.ts'
 import {
@@ -33,6 +38,15 @@ import {
 import { removeLabRunRecord } from './container-supervisor-records.ts'
 import { ContainerSupervisorRegistry, errorText } from './container-supervisor-registry.ts'
 import { ACTIVE_SUPERVISORS, installSupervisorSignalHooks } from './container-supervisor-signals.ts'
+
+/**
+ * Docker refused a `container rm` only because the container is momentarily busy: another removal of it is already in
+ * progress, or its mounts are still releasing. Anything else (a hard failure) is never retried.
+ */
+function isTransientRemovalBusy(failure: string): boolean {
+  const msg = failure.toLowerCase()
+  return msg.includes('is already in progress') || msg.includes('device or resource busy')
+}
 
 export function isMissingContainerError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err)
@@ -245,11 +259,16 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
   }
 
   async tryDocker(args: string[], signal?: AbortSignal): Promise<boolean> {
+    return (await this.dockerFailure(args, signal ?? AbortSignal.timeout(10_000))) === null
+  }
+
+  /** Run one Docker argv: `null` on a clean exit, else the failure's text (Docker's stderr / timeout reason). */
+  async dockerFailure(args: string[], signal: AbortSignal): Promise<string | null> {
     try {
-      await this.docker(args, signal ?? AbortSignal.timeout(10_000))
-      return true
-    } catch {
-      return false
+      await this.docker(args, signal)
+      return null
+    } catch (err) {
+      return errorText(err)
     }
   }
 
@@ -272,28 +291,36 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
     runId: string,
     containerName: string,
   ): Promise<DockerRemovalOutcome> {
-    const removed = await this.tryDocker(
-      labContainerRmArgs(containerName),
-      AbortSignal.timeout(10_000),
-    )
-    if (removed) {
+    const rm = labContainerRmArgs(containerName)
+    let rmFailure = await this.dockerFailure(rm, AbortSignal.timeout(LAB_CONTAINER_RM_TIMEOUT_MS))
+    if (rmFailure !== null && isTransientRemovalBusy(rmFailure)) {
+      // A competing removal (or a still-unmounting volume) holds the container: re-issue once after a short backoff.
+      await delay(LAB_CONTAINER_RM_BUSY_RETRY_BACKOFF_MS)
+      rmFailure = await this.dockerFailure(rm, AbortSignal.timeout(LAB_CONTAINER_RM_TIMEOUT_MS))
+    }
+    if (rmFailure === null) {
       this.deleteContainerRow(storage, runId, containerName)
       return 'removed'
     }
+    let retainedBy: string
     try {
       await this.docker(['inspect', '-f', '{{.Id}}', containerName], AbortSignal.timeout(5_000))
       // Container still exists in Docker: keep row marked orphaned so recoverAll() can reap it later.
-      this.markContainerOrphaned(storage, runId, containerName)
-      return 'retained'
+      retainedBy = 'container still present'
     } catch (err) {
       if (isMissingContainerError(err)) {
         this.deleteContainerRow(storage, runId, containerName)
         return 'absent'
       }
       // Docker daemon unreachable or transient error: never drop the tracked row silently.
-      this.markContainerOrphaned(storage, runId, containerName)
-      return 'retained'
+      retainedBy = `inspect failed: ${errorText(err)}`
     }
+    this.markContainerOrphaned(storage, runId, containerName)
+    console.warn(
+      `[container-supervisor] lab run ${runId}: container ${containerName} retained for orphan reaping ` +
+        `(${retainedBy}); docker container rm failed: ${rmFailure}`,
+    )
+    return 'retained'
   }
 
   /**

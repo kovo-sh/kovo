@@ -156,3 +156,62 @@ describe('worker NDJSON decoder accounts bytes per line', () => {
     )
   })
 })
+
+describe('removeContainerOutcome surfaces docker rm failures and retries one transient busy refusal', () => {
+  const NAME = 'kovo-lab-app-busy'
+  /** A supervisor whose Docker exec edge answers `container rm` from a script and `inspect` from `inspected`. */
+  function supervisorOf(rmReplies: readonly (string | null)[], inspected: string | null) {
+    const stateDir = mkdtempSync(join(tmpdir(), 'kovo-reaper-rm-'))
+    const calls: string[][] = []
+    let rmCount = 0
+    const supervisor = new ContainerSupervisor({
+      stateDir,
+      env: {},
+      docker: async args => {
+        calls.push(args)
+        if (args[0] === 'container' && args[1] === 'rm') {
+          const failure = rmReplies[rmCount++] ?? null
+          if (failure !== null) throw new Error(failure)
+          return ''
+        }
+        if (args[0] === 'inspect') {
+          if (inspected !== null) throw new Error(inspected)
+          return 'sha256:0123'
+        }
+        return ''
+      },
+    })
+    const rmCalls = () => calls.filter(a => a[0] === 'container' && a[1] === 'rm').length
+    return { supervisor, rmCalls, cleanup: () => rmSync(stateDir, { recursive: true, force: true }) }
+  }
+
+  test('a removal already in progress is re-issued once and then settles removed', async t => {
+    const busy = `Error response from daemon: removal of container ${NAME} is already in progress`
+    const lab = supervisorOf([busy, null], null)
+    t.after(lab.cleanup)
+    assert.equal(await lab.supervisor.removeContainerOutcome(undefined, 'run-busy', NAME), 'removed')
+    assert.equal(lab.rmCalls(), 2)
+  })
+
+  test('a busy container gone by the retry still settles absent through inspect', async t => {
+    const busy = `Error response from daemon: removal of container ${NAME} is already in progress`
+    const lab = supervisorOf([busy, `Error response from daemon: No such container: ${NAME}`], 'No such object')
+    t.after(lab.cleanup)
+    assert.equal(await lab.supervisor.removeContainerOutcome(undefined, 'run-busy', NAME), 'absent')
+    assert.equal(lab.rmCalls(), 2)
+  })
+
+  test('a hard rm failure is never retried and the retained warning carries docker stderr', async t => {
+    const warn = t.mock.method(console, 'warn', () => {})
+    const stderr = `Error response from daemon: cannot remove container ${NAME}: could not kill: permission denied`
+    const lab = supervisorOf([stderr], null)
+    t.after(lab.cleanup)
+    assert.equal(await lab.supervisor.removeContainerOutcome(undefined, 'run-hard', NAME), 'retained')
+    assert.equal(lab.rmCalls(), 1)
+    const warned = warn.mock.calls.map(c => String(c.arguments[0]))
+    assert.ok(
+      warned.some(w => w.includes(NAME) && w.includes(stderr) && w.includes('run-hard')),
+      JSON.stringify(warned),
+    )
+  })
+})

@@ -530,6 +530,22 @@ export const TIMING_DOSE_DEADLINE_CEILING_RATIO = 0.8 // kovo-cap: physical:TIMI
 // kovo-cap: physical:BROWSER_TEARDOWN_STEP_DEADLINE (wedged close step; abandoned with a warning, teardown proceeds)
 export const BROWSER_TEARDOWN_STEP_DEADLINE_MS = 10_000
 
+// ---- Lab container removal liveness (`runtime/sandbox/container-supervisor-reaper.ts` `removeContainerOutcome`) ----
+/**
+ * Physical wedge ceiling (ms) on ONE `docker container rm --force --volumes <name>`: a container holding a large DB
+ * volume (or a daemon under a concurrent teardown storm) routinely needs well past 10s to stop + unmount. A removal
+ * still unsettled by then is retained (row marked `orphaned`, a warning names the container and Docker's stderr) for
+ * `disposeRun` / `recoverAll()` to reap, never dropped.
+ */
+// kovo-cap: physical:LAB_CONTAINER_RM_TIMEOUT (wedged docker rm; retained as an orphan with a warning, never dropped)
+export const LAB_CONTAINER_RM_TIMEOUT_MS = 30_000
+/**
+ * Backoff (ms) before the single re-issue of a `container rm` Docker refused as transiently busy (`removal of container
+ * ... is already in progress`, `device or resource busy`): the competing removal usually settles within it.
+ */
+// kovo-cap: physical:LAB_CONTAINER_RM_BUSY_RETRY_BACKOFF (one re-issue after a transient busy refusal)
+export const LAB_CONTAINER_RM_BUSY_RETRY_BACKOFF_MS = 250
+
 // ---- Pooled browser contexts (`boundary/browser/scoped-browser.ts` global context semaphore) ----
 /**
  * Physical ceiling on BrowserContexts one `ScopedBrowser` holds open at once across isolated visits, live pages and
