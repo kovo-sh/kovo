@@ -139,7 +139,11 @@ describe('loopback: PRG setup binding across per-response session cookie rotatio
     `)
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.equal(out.reasonCode, 'setup_rejected_non2xx', JSON.stringify(out))
-    assert.match(out.hint ?? '', /it is the first request on that credential after the redirect/)
+    // The script's own re-read of the form URL no longer serves the flashed input: named as a drained flash.
+    assert.match(
+      out.hint ?? '',
+      /re-read of the same URL #3 .* no longer serves it \(one-shot flash/,
+    )
   })
 
   it('clean twin (b): a readback under a different persona never binds the setup', async t => {
