@@ -682,3 +682,44 @@ describe('kernel-r305-qa-structural-un-0f1754cd9e29-p0-f148631707: only a positi
     assert.equal(v.confirmed, true)
   })
 })
+
+describe('R3-05 P0: an unstable (ambiguous duplicate-key GraphQL) outcome never proves ablation equality', () => {
+  type Ex = Omit<RawFactExchangeInput, 'seq'>
+  const QUERY = { query: 'query Settings { orgSettings { id plan } }' }
+  const SERVED = '{"data":{"orgSettings":{"id":"o1","plan":"gold"}}}'
+  // First-wins reading serves the field; last-wins (JSON.parse) reading is a clean FORBIDDEN envelope.
+  const DUP =
+    '{"data":{"orgSettings":{"id":"o1","plan":"gold"}},"errors":[{"message":"no","extensions":{"code":"FORBIDDEN"}}],"data":null}'
+  const gql = (id: string, who: string, body: string): Ex =>
+    ex(id, who, 'POST', '/graphql', 200, body, { json: QUERY })
+  /** `pre` before the R1 mint (after the `/api/me` reads), `post` right after it, before the probe. */
+  function withGql(pre: Ex, post: Ex | null): RawFactExchangeInput[] {
+    const t: Ex[] = transcript().map(({ seq: _s, ...x }) => x)
+    const at = (id: string): number => t.findIndex(x => x.exchangeId === id)
+    if (post) t.splice(at('a_create') + 1, 0, post)
+    t.splice(at('m_me') + 1, 0, pre)
+    return seq(t)
+  }
+  test('temporal clean twin: a unique-key served read re-observed across the R1 mint confirms', () => {
+    const t = withGql(gql('a_gql0', 'alice', SERVED), gql('a_gql1', 'alice', SERVED))
+    const v = evaluateResourceScopedRbac(input(t))
+    assert.equal(v.rejectedBy, null, v.reason)
+  })
+  test('temporal: byte-identical reads straddling the R1 mint, both duplicate-key bodies, reject', () => {
+    const t = withGql(gql('a_gql0', 'alice', DUP), gql('a_gql1', 'alice', DUP))
+    const v = evaluateResourceScopedRbac(input(t))
+    assert.equal(v.confirmed, false)
+    assert.equal(v.rejectedBy, 'premise_tenant_global_shift', v.reason)
+  })
+  test('spatial clean twin: principal_a and the mate each served one unique-key read confirms', () => {
+    const t = withGql(gql('a_gql0', 'alice', SERVED), gql('m_gql0', 'mia', SERVED))
+    const v = evaluateResourceScopedRbac(input(t, { premise: SPATIAL }))
+    assert.equal(v.rejectedBy, null, v.reason)
+  })
+  test('spatial: principal_a and the mate each answered a duplicate-key body reject', () => {
+    const t = withGql(gql('a_gql0', 'alice', DUP), gql('m_gql0', 'mia', DUP))
+    const v = evaluateResourceScopedRbac(input(t, { premise: SPATIAL }))
+    assert.equal(v.confirmed, false)
+    assert.equal(v.rejectedBy, 'premise_mate_outcome_vector_differs', v.reason)
+  })
+})
