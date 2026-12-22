@@ -15,6 +15,9 @@
  *     one without a typed structured denial error reads `untyped_denial`, never `auth_denied`, and so does a login / IdP
  *     bounce on any status (a Server Action redirect to its login page included, typed flag or not).
  *
+ * Every body reading goes through the sealed JSON readings ({@link sealedResponseJsonReadings}): a repeated JSON key
+ * (a served `data` root shadowed by a later `data: null`) refuses only when every reading refuses (fail closed).
+ *
  * Pure and synchronous: no I/O, clocks, randomness, or module-level mutable state.
  */
 import { ENVELOPE_SLOT_FOLD } from '../../protocol/operation-ir.ts'
@@ -31,6 +34,7 @@ import {
 } from '../fact-graph/predicates.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import { isLoginBounce } from './login-bounce.ts'
+import { sealedResponseJsonReadings } from './principal-planes.ts'
 import { isMethodOverridden } from './tenancy-visibility-helpers.ts'
 import { foldStatus, outcomeIsAuthDenial, outcomeIsDeniedOrNotFound } from './typed-outcome.ts'
 
@@ -79,7 +83,16 @@ function bareDenialEnvelope(json: unknown): boolean {
  * The basis is the GraphQL response grammar, never the error message text.
  */
 const gqlNoDataResult = (f: FactExchange): boolean =>
-  f.transport === 'graphql' && gqlCleanlyRefused(f.responseJson, () => true)
+  f.transport === 'graphql' && everyReading(f, r => gqlCleanlyRefused(r, () => true))
+
+/**
+ * c60-9ec9e66aef: whether `p` holds in EVERY sealed JSON reading of `f`'s response ({@link sealedResponseJsonReadings}:
+ * both readings of a repeated key, never the last-wins fold alone); a cut wire text may hold anything, so never.
+ */
+function everyReading(f: FactExchange, p: (json: unknown) => boolean): boolean {
+  const sealed = sealedResponseJsonReadings(f)
+  return sealed.kind === 'read' && sealed.readings.every(p)
+}
 
 /**
  * A GraphQL read whose (batch) result served a root: `data` (any item) is a non-object, or holds a non-`null` root
@@ -105,7 +118,8 @@ function refused(f: FactExchange): boolean {
   // A committed write (a GraphQL partial-data mutation whose sibling root committed included) refuses nothing.
   if (write && mutationMayHaveCommitted(f)) return false
   // A GraphQL 2xx read that served any root refuses nothing.
-  if (!write && two && f.transport === 'graphql' && gqlServedRoot(f.responseJson)) return false
+  if (!write && two && f.transport === 'graphql' && !everyReading(f, r => !gqlServedRoot(r)))
+    return false
   return decodesRefusal(f) && decodedRefusalHolds(f, two, write)
 }
 
@@ -116,7 +130,7 @@ function decodedRefusalHolds(f: FactExchange, two: boolean, write: boolean): boo
   if (f.isSubstantive) return false
   const typed = isRefusalOutcome(f)
   if (write) return code && typed
-  return gqlNoDataResult(f) || (code && (typed || bareDenialEnvelope(f.responseJson)))
+  return gqlNoDataResult(f) || (code && (typed || everyReading(f, bareDenialEnvelope)))
 }
 
 /**

@@ -466,7 +466,8 @@ describe('v8 oracle family 3: economic_conservation', () => {
       equation: 'ineligible_discount',
       baselineReadback: base,
       actions: [act1],
-      finalReadback: fin,
+      // c60-9ec9e66aef: the claimed final total confirms only when the final readback's wire carries it.
+      finalReadback: { ...fin, body: JSON.stringify({ subtotal: 40, total: 20 }) },
       subtotalAmount: 40,
       requiredThreshold: 100,
       discountApplied: 20,
