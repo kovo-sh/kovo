@@ -7,8 +7,8 @@
  * approval judge admits the round's destructive `DELETE` / `PATCH` writes, while the live target never sees them. The
  * fork is disposed once the round drains. An unforkable target (`unavailable`) keeps `shared_recon_readonly`: the
  * `prove_lane` pair stays `persona_reserved_for_prove` and a destructive write is `shared_recon_destructive_refused`.
- * Fail closed: a failed fork checkout refuses the hop (`fork_unavailable`), never falls back to the shared target with
- * the widened persona view, and a non-fork plane (an explore hop to another allowed origin) keeps the recon lane.
+ * A bound port whose lab cannot fork (checkout `unavailable`) turns the round `shared_recon_readonly` with the same
+ * refusals, and a non-fork plane (an explore hop to another allowed origin) keeps the recon lane.
  *
  * Real seams: `createCodingProveHost` (`prove-host-dispatch` -> `prove-fork-universe` -> `prove-host-persona-sessions`)
  * with the production persona projection (`resolvePersonas(...).prove`) and the real local-lab approval judge
@@ -251,15 +251,27 @@ describe('DJBLH S1: runExploreScript auto-forks on a forkable lab', () => {
     )
   })
 
-  it('a failed fork checkout fails closed: no hop reaches the shared target with the widened persona view', async () => {
+  it('a bound port whose lab cannot fork turns the round shared_recon_readonly (reserved personas still refused)', async () => {
     const lab = labOf('checkout_fails')
     const out = await lab.host.runExploreScript({
       timeoutMs: 4_000,
       script: `
-        try { await kovo.http('prove_p1', '/api/v1/notes/1'); return 'sent' } catch (e) { return e.reasonCode ?? e.message }`,
+        let reserved = 'sent'
+        try { await kovo.http('prove_p1', '/api/v1/notes/1') } catch (e) { reserved = e.reasonCode ?? e.message }
+        const recon = (await kovo.http('recon_r1', '/api/v1/notes/1')).status
+        let destructive = 'sent'
+        try { await kovo.http('recon_r1', { method: 'DELETE', url: '/api/v1/notes/1' }) } catch (e) { destructive = e.message }
+        return { reserved, recon, destructive }`,
     })
-    assert.equal(out.returnValue, 'fork_unavailable')
-    assert.deepEqual(lab.sent, [])
+    assert.equal(out.ok, true, JSON.stringify(out.error))
+    const { reserved, recon, destructive } = out.returnValue as Record<string, string | number>
+    assert.equal(reserved, 'persona_reserved_for_prove')
+    assert.equal(recon, 200)
+    assert.match(String(destructive), /shared_recon_destructive_refused/)
+    assert.deepEqual(
+      lab.sent.map(h => [h.persona, h.universe, h.hopCustody]),
+      [['recon_r1', ORIGIN, 'shared_explore']],
+    )
     assert.ok(lab.counters.includes('coding_prove.fork.explore_unavailable'))
   })
 })

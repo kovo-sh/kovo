@@ -112,7 +112,8 @@ export type ExploreRoundCustody =
 /**
  * The explore round's fork lifecycle (`RoundForkLedger.explore`). `shared_recon_readonly`: no fork universe (and every
  * proof round, which never reads it). `fork_on_first_hop`: the round's first canonical-origin `kovo.http` hop checks
- * one fork out (memoized, so concurrent hops share it; `null` until then); `fork_released`: the round drained and its
+ * one fork out (memoized, so concurrent hops share it; `null` until then; a failed checkout turns the round
+ * `shared_recon_readonly`); `fork_released`: the round drained and its
  * fork was disposed, so a straggling hop fails closed instead of reaching the shared target as a reserved persona.
  */
 export type ExploreForkState =
@@ -226,8 +227,10 @@ const EXPLORE_FORK_USAGE =
 /**
  * The dial of an explore hop to `origin` (DJBLH S1): on a `fork_on_first_hop` round, the first canonical-origin hop
  * outside a `kovo.fork` scope checks out the round's ONE explore fork (memoized) and makes it the round's active dial,
- * then every hop resolves through {@link roundHopDialOf}. Fail closed: a failed checkout or a hop after the round
- * released its fork throws `fork_unavailable` (never a fallback to the shared target, whose persona view is narrower).
+ * then every hop resolves through {@link roundHopDialOf}. A failed checkout makes the round unforkable: it turns
+ * `shared_recon_readonly` (the dispatcher re-checks the hop's persona on the narrower `canonical_only` recon lane, so a
+ * reserved persona still fails closed as `persona_reserved_for_prove`). A hop after the round released its fork throws
+ * `fork_unavailable`.
  */
 export async function exploreHopDialOf(
   core: Pick<ProveHostCore, 'forkUniverse' | 'onCounter' | 'targetOrigin'>,
@@ -257,15 +260,6 @@ export async function exploreHopDialOf(
   const checkout = explore.checkout ?? checkoutFork(core, state)
   if (explore.checkout === null) ledger.explore = { kind: 'fork_on_first_hop', checkout }
   const out = await checkout
-  if (out.kind === 'unavailable') {
-    core.onCounter?.(`${FORK_COUNTER}.explore_unavailable`)
-    throw forkMisuse(
-      'kovo.http',
-      `fork_unavailable — ${out.reason}`,
-      EXPLORE_FORK_USAGE,
-      'fork_unavailable',
-    )
-  }
   if (ledger.explore.kind === 'fork_released')
     throw forkMisuse(
       'kovo.http',
@@ -273,6 +267,13 @@ export async function exploreHopDialOf(
       EXPLORE_FORK_USAGE,
       'fork_unavailable',
     )
+  if (out.kind === 'unavailable') {
+    // A bound port whose lab cannot fork (no lab DB, a remote scope): the round is unforkable, so it rides
+    // `shared_recon_readonly` from here on (recon personas only, destructive writes refused by the judge).
+    core.onCounter?.(`${FORK_COUNTER}.explore_unavailable`)
+    if (ledger.explore.kind === 'fork_on_first_hop') ledger.explore = SHARED_EXPLORE_FORK
+    return roundHopDialOf(state, origin)
+  }
   // The first hop to resolve the checkout installs the dial (a concurrent `kovo.fork` entry keeps its own scope).
   if (ledger.active.kind === 'canonical' && !ledger.used && !ledger.entered) {
     core.onCounter?.(`${FORK_COUNTER}.explore_checked_out`)
