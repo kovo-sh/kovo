@@ -170,8 +170,16 @@ for (const [label, edit] of Object.entries(MODEL_EDITS)) {
     assert.equal(reboot.kind, 'failed', `boot refuses ${label}: ${JSON.stringify(reboot)}`)
     assert.equal(reboot.stage, 'validate')
     verbs.length = 0
-    const result = await restore.labRestore(clock, { repo: f.repo, engine, home: f.home, onProgress: () => {} })
-    assert.ok(!verbs.includes('up'), `restore ran compose up on a lab with ${label}: verbs=${verbs.join(',')}`)
+    const result = await restore.labRestore(clock, {
+      repo: f.repo,
+      engine,
+      home: f.home,
+      onProgress: () => {},
+    })
+    assert.ok(
+      !verbs.includes('up'),
+      `restore ran compose up on a lab with ${label}: verbs=${verbs.join(',')}`,
+    )
     assert.equal(result.kind, 'failed', JSON.stringify(result))
     assert.equal(result.stage, 'validate')
     assert.equal(result.fixBy, reboot.fixBy)
