@@ -283,9 +283,25 @@ async function storedRound(
   const viewer = opts.viewer ?? 'bob'
   // The viewer's clean twin renders before the planting write (the causal stored view's host order).
   const twinViewer = opts.twinViewer ?? viewer
-  await visit(state, `/comments/${benign}`, 'control', armed, 'page', twinViewer, opts.twinHydration)
+  await visit(
+    state,
+    `/comments/${benign}`,
+    'control',
+    armed,
+    'page',
+    twinViewer,
+    opts.twinHydration,
+  )
   const evil = await plant(state, payload(armed), opts.forge ? [] : [mint.handle])
-  await visit(state, `/comments/${evil}`, 'probe', armed, opts.probeFrame, viewer, opts.probeHydration)
+  await visit(
+    state,
+    `/comments/${evil}`,
+    'probe',
+    armed,
+    opts.probeFrame,
+    viewer,
+    opts.probeHydration,
+  )
   return state
 }
 
