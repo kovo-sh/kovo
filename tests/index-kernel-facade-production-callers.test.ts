@@ -20,10 +20,7 @@ const TEST_SOURCE = /\.test\.(?:m?ts|tsx)$/
 
 const UNCALLED_BASELINE: ReadonlySet<string> = new Set([
   'classifyTerminalEffect',
-  'evaluateIdentityBindingOracle',
   'evaluateScaCorroboratedCve',
-  'evaluateSignedUrlUploadPolicy',
-  'evaluateXffRateLimitBypass',
   'hasAuthorityInTenant',
   'listTerminalOracleClasses',
   'resolveTerminalOracle',
