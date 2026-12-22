@@ -18,7 +18,7 @@
  *   - H2: `PassiveRunFactsLedger` emits the host fairness summary at stop (only the operator's `cfg.maxTurns` caps).
  *   - ONE `SwarmBoard`; the Root's brief inlines the byte-bounded Turn-0 orientation card (raw host facts: personas +
  *     planted counts, observed routes, white-box structure / kovo-graph); every unconfirmed kernel prove appends one
- *     `status: 'rejected'` fact line to `/kovo-shared/confirmed-findings.jsonl` (`recordReject`) for every peer.
+ *     `outcome: 'rejected'` fact line to `/kovo-shared/confirmed-findings.jsonl` (`recordReject`) for every peer.
  *   - ONE run clock: `RunStopGate` (`run-stop-gate.ts`) arms a reactive timer at the live (stall-credited) deadline;
  *     the post-stop drain is bounded by the registered flush grace, so the stop reason and host summary always commit.
  * LLM turns are metered per role (`coding_swarm.role.*`); a soft Root provider outage is slept through within the run

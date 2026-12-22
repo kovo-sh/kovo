@@ -12,8 +12,9 @@
  * `countHostMarkers(json) === 0` guard: a capsule still holding a host canary marker (or a receipt id the scrub would
  * alter, which would leak through the file name) is refused and nothing is written. A row confirmed before the run's
  * plane is bound (the floor runs before the Root workspace opens) is held run-scoped and written in order at binding.
- * Every kernel-settled unconfirmed prove appends one `status: 'rejected'` raw fact line to the same index
- * (`recordReject`, no capsule) so peers never repeat a failed probe blindly; confirmed lines carry `status: 'confirmed'`.
+ * Every kernel-settled unconfirmed prove appends one `outcome: 'rejected'` raw fact line to the same index
+ * (`recordReject`, no capsule) so peers never repeat a failed probe blindly; confirmed lines carry `outcome: 'confirmed'`
+ * (a prove outcome, never a finding-row `status`: only `FindingSink.confirm` confirms a finding).
  */
 import { join } from 'node:path'
 import type { Finding } from '../../../domain.ts'
@@ -116,7 +117,7 @@ export interface SwarmConfirmedRow {
 
 /**
  * One kernel-settled, unconfirmed prove as a raw host fact (DJBLH S2a): appended beside the confirmed rows of
- * `confirmed-findings.jsonl` as `status: 'rejected'` so a peer agent reads which probe already failed and why before
+ * `confirmed-findings.jsonl` as `outcome: 'rejected'` so a peer agent reads which probe already failed and why before
  * repeating it. Never a finding, never a capsule.
  */
 export interface SwarmRejectedProve {
@@ -359,11 +360,11 @@ export class SharedReceiptCapsules implements SwarmBoardReceiptPlane {
   }
 
   /**
-   * Append one rejected prove's raw fact line (`status: 'rejected'`; held until the plane binds). Scrubbed like a
+   * Append one rejected prove's raw fact line (`outcome: 'rejected'`; held until the plane binds). Scrubbed like a
    * capsule; a line still holding a host canary marker is refused (counted), never written.
    */
   recordReject(row: SwarmRejectedProve): void {
-    const indexLine = JSON.stringify(scrubLeaves({ status: 'rejected', ...row }, this.secrets))
+    const indexLine = JSON.stringify(scrubLeaves({ outcome: 'rejected', ...row }, this.secrets))
     if (countHostMarkers(indexLine) > 0) {
       this.count('shared_plane.reject_fact_refused.host_marker_survived')
       return
@@ -417,7 +418,7 @@ export class SharedReceiptCapsules implements SwarmBoardReceiptPlane {
     const capsuleJson = `${JSON.stringify(scrubLeaves(capsuleBody, this.secrets), null, 2)}\n`
     const indexLine = JSON.stringify(
       scrubLeaves(
-        { status: 'confirmed', ...head, capsule: `${KOVO_SHARED_DIR}/${file}` },
+        { outcome: 'confirmed', ...head, capsule: `${KOVO_SHARED_DIR}/${file}` },
         this.secrets,
       ),
     )

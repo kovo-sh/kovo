@@ -6,8 +6,8 @@
  *       Root owns the full read / explore / prove loop: no Turn-0 blind fan-out imperative, no class-balance cue, no
  *       audit-vs-verify lane split in its brief, static head or opening tail;
  *   (b) `spawn_worker` offers no lens and no mode: a bare `{ area, brief }` spawn launches a full Script API worker;
- *   (c) every kernel-settled unconfirmed prove appends one `status: 'rejected'` raw fact line beside the
- *       `status: 'confirmed'` rows of `/kovo-shared/confirmed-findings.jsonl`;
+ *   (c) every kernel-settled unconfirmed prove appends one `outcome: 'rejected'` raw fact line beside the
+ *       `outcome: 'confirmed'` rows of `/kovo-shared/confirmed-findings.jsonl`;
  *   (d) an agent's own explore round asks the seam for no auto-matrix sweep (`{ kind: 'off' }`) and the seam drops the
  *       rows of such a round.
  */
@@ -217,7 +217,7 @@ describe('(b) spawn_worker: no forced lens, no audit-vs-verify split', () => {
 })
 
 describe('(c) raw reject facts ride confirmed-findings.jsonl', () => {
-  it('appends status=rejected lines (held until the plane binds) beside status=confirmed rows', t => {
+  it('appends outcome=rejected lines (held until the plane binds) beside outcome=confirmed rows', t => {
     const hostDir = tempDir('plane')
     const counts: Record<string, number> = {}
     const board = new SwarmBoard(() => undefined)
@@ -254,7 +254,7 @@ describe('(c) raw reject facts ride confirmed-findings.jsonl', () => {
       .filter(Boolean)
       .map(l => JSON.parse(l) as Record<string, unknown>)
     assert.deepEqual(lines[0], {
-      status: 'rejected',
+      outcome: 'rejected',
       workerId: 'w1',
       oracle: 'cross_tenant_read',
       disposition: 'not_applicable',
@@ -262,7 +262,7 @@ describe('(c) raw reject facts ride confirmed-findings.jsonl', () => {
       operationKey: 'GET /api/orders/:id cross_tenant_read',
       targetPath: '/api/orders/7',
     })
-    assert.equal(lines[1]?.['status'], 'confirmed')
+    assert.equal(lines[1]?.['outcome'], 'confirmed')
     assert.equal(lines[1]?.['receiptId'], 'rcpt-1')
     assert.equal(counts['shared_plane.reject_fact_written'], 1)
   })
