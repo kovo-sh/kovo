@@ -21,8 +21,10 @@
  * Fail closed: no fork universe, a failed checkout, a nested fork, a hop off the canonical target origin, or a plane
  * the dial does not reroute (`kovo.ws`, `kovo.browser`, `user.loginAs`) inside a fork is a catchable script error; a chain whose hops straddle universes refuses before the kernel.
  */
-import type { RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts'
+import { assertNever } from '../../../shared/run-status.ts'
+import type { HopCustody, RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts'
 import { ChainAblationNotSent } from './prove-chain-ablation.ts'
+import { countPrimitiveCall } from './prove-exchange-scope.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { PreparedExchange, SentExchange } from './prove-host-dispatch.ts'
 import type { ProveForkUniverse } from './prove-host-ports.ts'
@@ -47,6 +49,51 @@ export type HopDial =
   | { readonly kind: 'fork'; readonly role: ForkScopeRole; readonly fork: RuntimeForkDial }
 
 const CANONICAL_DIAL: HopDial = Object.freeze({ kind: 'canonical' })
+
+/**
+ * DJBLH W0-B: the custody an explore (round-0) hop rides, read only off its host-prepared dial. A canonical dial reaches
+ * the shared seeded `S_0` state every later proof rides (`shared_recon_readonly`: local-lab state changes stay
+ * host-classified non-destructive); a fork dial reaches only a disposable universe cloned from the frozen zero-client
+ * `S_0` template (`isolated_fork_explore`: destructive writes admitted, the fork is disposed after the callback).
+ */
+export type ExploreCustody =
+  | { readonly kind: 'shared_recon_readonly' }
+  | { readonly kind: 'isolated_fork_explore'; readonly forkId: string }
+
+const SHARED_RECON_READONLY: ExploreCustody = Object.freeze({ kind: 'shared_recon_readonly' })
+
+function exploreCustodyOf(dial: HopDial): ExploreCustody {
+  switch (dial.kind) {
+    case 'canonical':
+      return SHARED_RECON_READONLY
+    case 'fork':
+      return { kind: 'isolated_fork_explore', forkId: dial.fork.forkId }
+    default:
+      return assertNever(dial, 'HopDial')
+  }
+}
+
+/**
+ * The host-stamped `HopCustody` of one prepared hop: every proof-round hop is `isolated_prove`; an explore hop's custody
+ * is its dial's {@link ExploreCustody} (each fork-dialed explore hop bumps `coding_prove.fork.isolated_explore_hop`).
+ */
+export function hopCustodyOf(
+  core: Pick<ProveHostCore, 'onCounter'>,
+  explore: boolean,
+  dial: HopDial,
+): HopCustody {
+  if (!explore) return 'isolated_prove'
+  const custody = exploreCustodyOf(dial)
+  switch (custody.kind) {
+    case 'shared_recon_readonly':
+      return 'shared_explore'
+    case 'isolated_fork_explore':
+      core.onCounter?.(`${FORK_COUNTER}.isolated_explore_hop`)
+      return 'isolated_fork_explore'
+    default:
+      return assertNever(custody, 'ExploreCustody')
+  }
+}
 
 /** One recorded round exchange that dialed a fork. */
 export interface ForkScopedExchange {
@@ -235,6 +282,7 @@ export function runInFork(
   if (typeof rawFn !== 'function')
     throw forkMisuse('kovo.fork', 'expected a callback', KOVO_FORK_USAGE)
   const fn = rawFn as (...a: unknown[]) => unknown
+  countPrimitiveCall(core, 'fork')
   return withForkEntry(state, 'kovo.fork', KOVO_FORK_USAGE, () =>
     onFork(core, state, 'kovo.fork', KOVO_FORK_USAGE, 'probe', () => call(fn)),
   )
@@ -250,6 +298,7 @@ export function runRaceFork(
   if (typeof rawFn !== 'function')
     throw forkMisuse('kovo.raceFork', 'expected a callback', KOVO_RACE_FORK_USAGE)
   const fn = rawFn as (...a: unknown[]) => unknown
+  countPrimitiveCall(core, 'raceFork')
   return withForkEntry(state, 'kovo.raceFork', KOVO_RACE_FORK_USAGE, async () => {
     for (const twin of ['serial', 'parallel'] as const) {
       const role = twin === 'parallel' ? 'race_parallel' : 'race_serial'

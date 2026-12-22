@@ -118,9 +118,11 @@ export type RuntimeHostCookieCustody =
  * round, its auth handshakes and settlement), unrestricted in local-lab so mutating probes confirm normally;
  * `shared_explore` = a shared-session explore / recon hop (the agent's direct send or a round-0 explore), whose
  * local-lab auto-approval is narrowed to `evaluateLeaseEligibility({ scope: 'host_nondestructive' })` so recon never
- * destroys the seeded world state every later proof rides.
+ * destroys the seeded world state every later proof rides. `isolated_fork_explore` = an explore hop the host dialed on
+ * a disposable `kovo.fork()` universe cloned from the frozen zero-client `S_0` template: it can never reach the shared
+ * seeded state, so its local-lab state changes are unrestricted like a prove round's (DJBLH W0-B).
  */
-export type HopCustody = 'isolated_prove' | 'shared_explore'
+export type HopCustody = 'isolated_prove' | 'isolated_fork_explore' | 'shared_explore'
 
 /**
  * A swarm worker's sink for a write the shared explore/recon hop refused before the wire

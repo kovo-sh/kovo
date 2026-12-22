@@ -2,6 +2,8 @@ import type { ApprovalPolicy, ApprovedEndpointPattern } from '../../../domain.ts
 import type { LlmJudgeProfile, UsageCallback } from '../../core/ports/llm-judge.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { redact } from '../../redact.ts'
+import { assertNever } from '../../../shared/run-status.ts'
+import type { HopCustody } from '../../core/ports/kovo-scan-runtime-http.ts'
 import type { NamedSecret } from '../../redact.ts'
 import {
   APPROVAL_JUDGE_BODY_PREVIEW_MAX_CHARS,
@@ -225,6 +227,27 @@ export function buildApprovalRequestFacts(input: {
 }
 
 /**
+ * The local-lab recon guard by host-stamped hop custody (exhaustive over `HopCustody`): only a `shared_explore` hop
+ * runs the non-destructive predicate; `isolated_prove` and `isolated_fork_explore` (a disposable `S_0` fork universe)
+ * never touch the shared seeded state; an undeclared custody keeps the guard off (the caller never stamped one).
+ */
+function localLabCustodyRefusal(
+  custody: HopCustody | undefined,
+  sharedRecon: () => SharedReconStateChangeRefusal | null,
+): SharedReconStateChangeRefusal | null {
+  if (custody === undefined) return null
+  switch (custody) {
+    case 'shared_explore':
+      return sharedRecon()
+    case 'isolated_prove':
+    case 'isolated_fork_explore':
+      return null
+    default:
+      return assertNever(custody, 'HopCustody')
+  }
+}
+
+/**
  * Single authorization decision for a Tier-3 state change. The broker fast path must call this
  * before skipping the safety judge: `true` means an exact fingerprint or an active bounded
  * durable operator lease (`leaseAuthorizes`) already authorizes this precise request; anything
@@ -283,11 +306,13 @@ export function authorizeStateChange(input: {
       confirmedGraphqlEndpoints: ctx.confirmedGraphqlEndpoints,
     })
   if (input.localLabAutoApproval) {
-    // A shared explore/recon hop never destroys the seeded world state; an isolated prove round stays unrestricted.
-    const refusal =
-      context?.hopCustody === 'shared_explore'
-        ? sharedReconStateChangeRefusal(input.origin, factsOf(context), input.pathAndQuery)
-        : null
+    // A shared explore/recon hop never destroys the seeded world state; an isolated prove round or an explore hop on
+    // a disposable `S_0` fork universe stays unrestricted.
+    const refusal = context
+      ? localLabCustodyRefusal(context.hopCustody, () =>
+          sharedReconStateChangeRefusal(input.origin, factsOf(context), input.pathAndQuery),
+        )
+      : null
     return refusal
       ? { approved: false, via: 'local_lab_recon_refused', refusal }
       : { approved: true, via: 'local_lab' }

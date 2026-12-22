@@ -84,6 +84,7 @@ import { custodyMintsOf, hostMintedExchangeId, type RoundState } from './prove-r
 import { retryAfterWireOf } from './prove-rate-limit-probe.ts'
 import {
   forkDialWireOf,
+  hopCustodyOf,
   recordForkScope,
   roundHopDialOf,
   sendForkIsolatedDecoy,
@@ -432,8 +433,8 @@ async function sendAdmittedExchange(
           ...(admission.kind === 'round_lease' ? { leaseToken: admission.leaseToken } : {}),
           // This round's host canary ledger so far: the egress attests these inside binary upload bytes.
           roundMints: state.canaries.map(c => c.plaintext),
-          // A round-0 explore rides shared recon custody: its local-lab state changes must stay non-destructive.
-          hopCustody: state.explore ? 'shared_explore' : 'isolated_prove',
+          // A round-0 explore hop rides its dial's `ExploreCustody`: shared recon (non-destructive) or an S_0 fork.
+          hopCustody: hopCustodyOf(core, state.explore, p.dial),
           ...(p.hostCookieCustody.kind === 'none'
             ? {}
             : { hostCookieCustody: p.hostCookieCustody }),
