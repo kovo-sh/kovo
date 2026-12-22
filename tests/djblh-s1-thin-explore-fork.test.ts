@@ -251,6 +251,28 @@ describe('DJBLH S1: runExploreScript auto-forks on a forkable lab', () => {
     )
   })
 
+  it('user.newPage / waitForEvent(page) as a reserved persona stay refused: the browser plane never rides the fork', async () => {
+    const lab = labOf('forkable')
+    const out = await lab.host.runExploreScript({
+      timeoutMs: 4_000,
+      script: `
+        await kovo.http('prove_p1', '/api/v1/notes/1')
+        const code = async fn => { try { await fn(); return 'opened' } catch (e) { return e.reasonCode ?? e.message } }
+        return {
+          reservedPage: await code(() => kovo.user('prove_p1').newPage()),
+          reservedWait: await code(() => kovo.user('prove_p2').waitForEvent('page', { timeout: 50 })),
+          reconPage: await code(() => kovo.user('recon_r1').newPage()),
+        }`,
+    })
+    assert.equal(out.ok, true, JSON.stringify(out.error))
+    const got = out.returnValue as Record<string, string>
+    assert.equal(got.reservedPage, 'persona_reserved_for_prove')
+    assert.equal(got.reservedWait, 'persona_reserved_for_prove')
+    // The recon seat clears the canonical lane and reaches the (unbound) browser port itself.
+    assert.notEqual(got.reconPage, 'persona_reserved_for_prove')
+    assert.ok(lab.counters.includes('coding_prove.explore.reserved_persona_refused'))
+  })
+
   it('a bound port whose lab cannot fork turns the round shared_recon_readonly (reserved personas still refused)', async () => {
     const lab = labOf('checkout_fails')
     const out = await lab.host.runExploreScript({

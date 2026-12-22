@@ -59,6 +59,7 @@ import {
 } from './prove-sandbox-api.ts'
 import { frameProveHttpResponse } from './prove-web-response.ts'
 import {
+  dispatchPersonaOf,
   exploreSendableIdsOf,
   releaseRoundQuiesce,
   sandboxPersonasOf,
@@ -585,7 +586,15 @@ export function openRoundSandbox(
     http,
     origin: core.targetOrigin,
     secret: (persona, slot) => handshake.secret(persona, slot),
-    pages: userPages,
+    // `user.newPage` / `waitForEvent('page')` drive the canonical target (no fork dial reroutes the browser plane), so a
+    // persona `kovo.users` lists for its forked `kovo.http` hops still clears the `canonical_only` lane before a page.
+    pages: {
+      ...userPages,
+      newPage: async (persona, options) =>
+        userPages.newPage(dispatchPersonaOf(core, state, persona, 'canonical_only'), options),
+      waitForPage: async (persona, options) =>
+        userPages.waitForPage(dispatchPersonaOf(core, state, persona, 'canonical_only'), options),
+    },
     loginAs: target =>
       callGate(async signal => {
         const info = await handshake.loginAs(target, signal)
