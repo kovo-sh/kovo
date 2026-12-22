@@ -439,7 +439,8 @@ function peerRanksAtLeastProbe(
   for (const ladder of new Set([control, probe].map(step => step.actor.attestedTier?.ladder))) {
     if (ladder === undefined) continue
     const onLadder = actors.filter(a => a.attestedTier?.ladder === ladder)
-    if (onLadder.some(a => onLadder.some(b => comparePrivilege(a, b) === 'incomparable'))) return false
+    if (onLadder.some(a => onLadder.some(b => comparePrivilege(a, b) === 'incomparable')))
+      return false
   }
   const order = comparePrivilege(control.actor, probe.actor)
   return order === 'equal' || order === 'above'
