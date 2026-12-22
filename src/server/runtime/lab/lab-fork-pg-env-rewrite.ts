@@ -206,24 +206,31 @@ const namesDatabaseBySpec = (key: string, value: string): boolean =>
   parseLibpqConninfo(value) !== null ||
   POSTGRES_ENV_SLOTS.get(key) === 'database'
 
+/** How an env map reaches one live Postgres database (see {@link envReachesPostgres}). */
+export type PostgresEnvReach = 'reached' | 'unreached' | 'ambiguous'
+
 /**
- * Whether `env` names `conn` at all: any value the rewrite would touch (or refuse) reaches that live DB. The server's
- * maintenance database is reached only through a spec-syntax database component ({@link namesDatabaseBySpec}): its
- * name is also the engine / driver / dialect name and the conventional compose host, so a bare `postgres` value
- * (`DB_DIALECT`, `DB_CLIENT`, `DB_HOST`, `postgres:5432`) never makes the always-present maintenance DB a fork member.
+ * How `env` reaches `conn`: `reached` when a value the rewrite would touch (or refuse) names that live DB by spec
+ * syntax. The server's maintenance database shares its name with the engine / driver / dialect and the conventional
+ * compose host, so a value touching it only outside spec syntax ({@link namesDatabaseBySpec}: a bare `postgres` under
+ * a non-slot key, `postgres:5432`, a driver-suffixed `postgresql+driver://` URL) cannot be attested either way: it is
+ * `ambiguous`, never `unreached` (fail closed: callers refuse rather than leave a possibly-used live DB unforked).
+ * Any other database is `reached` by any touched value.
  */
 export function envReachesPostgres(
   env: Readonly<Record<string, string>>,
   conn: Exclude<DbConnection, { readonly engine: 'sqlite' }>,
-): boolean {
+): PostgresEnvReach {
   // A synthetic target no env value can carry: only whether a value is touched matters, never the rewritten text.
   const target = `${conn.database}_kovo_fork_dry_run`
   const specOnly = conn.database === POSTGRES_MAINTENANCE_DATABASE
-  return Object.entries(env).some(
-    ([key, value]) =>
-      (!specOnly || namesDatabaseBySpec(key, value)) &&
-      rewritePostgresEnvValue(key, value, conn, target).kind !== 'unchanged',
-  )
+  let reach: PostgresEnvReach = 'unreached'
+  for (const [key, value] of Object.entries(env)) {
+    if (rewritePostgresEnvValue(key, value, conn, target).kind === 'unchanged') continue
+    if (specOnly && !namesDatabaseBySpec(key, value)) return 'ambiguous'
+    reach = 'reached'
+  }
+  return reach
 }
 
 type PostgresConnection = Extract<DbConnection, { readonly user: string }>

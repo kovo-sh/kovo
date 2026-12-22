@@ -1,20 +1,17 @@
 /**
- * Proof (P1 candidate): fork discovery expands each Postgres server to its sibling databases, which always include
- * the image's `postgres` maintenance DB. An ordinary env value that merely equals `postgres` (an ORM dialect, a
- * client name, a compose service host) must not make that maintenance DB a fork member: the env never connects to
- * it, so the fork must select only the app DB and keep those values verbatim. Clean twin: an env that names the
- * maintenance DB through a real postgres URL still selects it.
+ * Fork discovery expands each Postgres server to its sibling databases, which always include the image's `postgres`
+ * maintenance DB. An env value that merely equals `postgres` outside spec syntax (an ORM dialect, a client name, a
+ * compose service host, or a database name under a non-slot key: indistinguishable without key-name guessing) can
+ * neither be attested to name the maintenance DB nor to not name it, so the selection fails closed
+ * (`db_connections_ambiguous`, post-merge P0 pmr-94ea79b975f8): it never rewrites the value into a fork name and never
+ * drops the maintenance DB. Clean twin: an env that names the maintenance DB through a real postgres URL selects it.
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { DbConnection, DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import { expandPostgresSiblingDatabases } from '../src/server/runtime/lab/lab-db-postgres-siblings.ts'
-import {
-  rewriteForkDbEnv,
-  selectForkDbConnections,
-} from '../src/server/runtime/lab/lab-fork-router.ts'
+import { selectForkDbConnections } from '../src/server/runtime/lab/lab-fork-router.ts'
 
-const PRIMARY = { name: 'kovo-lab-app-aabbccdd00', id: 'a'.repeat(64) }
 const appConn = (user: string): Extract<DbConnection, { readonly user: string }> => ({
   engine: 'postgres',
   container: 'kovo-lab-db-0011aabbcc',
@@ -43,7 +40,7 @@ const BARE_POSTGRES_VALUES = [
 for (const user of ['postgres', 'app']) {
   for (const extra of BARE_POSTGRES_VALUES) {
     const [[key, value]] = Object.entries(extra) as [[string, string]]
-    test(`fork of app DB (user=${user}) ignores the maintenance DB when ${key}=${value}`, async () => {
+    test(`fork of app DB (user=${user}) refuses an ambiguous maintenance-DB value ${key}=${value}`, async () => {
       const live = appConn(user)
       const expanded = await expandPostgresSiblingDatabases(
         [live],
@@ -57,18 +54,14 @@ for (const user of ['postgres', 'app']) {
         'sibling discovery includes the maintenance DB (scenario precondition)',
       )
       const env = { ...ENV_BASE, ...extra }
-      const selected = selectForkDbConnections(expanded.conns, env, {})
-      assert.deepEqual(selected, { kind: 'selected', live: [live] })
-      const fork: DbConnection = { ...live, database: 'app_kovo_fork_0011' }
-      const rewrite = rewriteForkDbEnv({
-        env,
-        extraEnv: {},
-        pairs: [{ live, fork }],
-        primaryData: { kind: 'none' },
-        primaryContainer: PRIMARY,
+      assert.deepEqual(selectForkDbConnections(expanded.conns, env, {}), {
+        kind: 'unavailable',
+        reason: 'db_connections_ambiguous',
       })
-      assert.equal(rewrite.kind, 'rewritten', JSON.stringify(rewrite))
-      assert.equal((rewrite as { env: Record<string, string> }).env[key], value)
+      assert.deepEqual(selectForkDbConnections(expanded.conns, ENV_BASE, extra), {
+        kind: 'unavailable',
+        reason: 'db_connections_ambiguous',
+      })
     })
   }
 }

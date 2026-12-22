@@ -338,7 +338,8 @@ export type LabForkDbSelection =
  * The live DBs a fork redirects. A single discovered DB is it. Several are narrowed only when every one is Postgres:
  * each DB the primary's env reaches (dry-running the env rewrite per DB, by its spec-exact URL / conninfo / env-slot
  * database components, or the libpq user-named default database) is selected, so every unselected DB is provably
- * unnamed by the env and the fork redirects all reached ones atomically. Zero reached, two reached DBs sharing a
+ * unnamed by the env and the fork redirects all reached ones atomically. Zero reached, any DB the env may or may not
+ * name (an `ambiguous` maintenance-DB value, see {@link envReachesPostgres}), two reached DBs sharing a
  * database name (the rewrite cannot tell them apart), or any non-Postgres DB among several (a code-configured SQLite
  * file is reachable without any env value): ambiguous.
  */
@@ -354,11 +355,10 @@ export function selectForkDbConnections(
   for (const conn of conns) {
     if (conn.engine !== 'postgres')
       return { kind: 'unavailable', reason: 'db_connections_ambiguous' }
-    if (
-      envReachesPostgres(env, conn) ||
-      envReachesPostgres(extraEnv, conn) ||
-      envDefaultsToDatabase([env, extraEnv], conn.database)
-    )
+    const reach = [envReachesPostgres(env, conn), envReachesPostgres(extraEnv, conn)]
+    if (reach.includes('ambiguous'))
+      return { kind: 'unavailable', reason: 'db_connections_ambiguous' }
+    if (reach.includes('reached') || envDefaultsToDatabase([env, extraEnv], conn.database))
       reached.push(conn)
   }
   const [head, ...rest] = reached
