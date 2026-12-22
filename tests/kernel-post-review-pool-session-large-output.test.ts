@@ -9,9 +9,17 @@
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { type TestContext, test } from 'node:test'
 import { runPooledRedblue } from '../scripts/lib/kernel-post-review-pool-session.mts'
 import { SESSION_FRAME, SESSION_PART } from '../scripts/lib/kernel-post-review-node-session.mts'
@@ -74,6 +82,30 @@ function mangled(pool: VerifierPool, edit: (stderr: string) => string): Verifier
       return args[0] === 'remote-exec' ? { ...r, stderr: edit(r.stderr) } : r
     },
   }
+}
+
+/**
+ * The dispatch host's own HOME, as the fake pool's children inherit it (runChild spawns with process.env): a
+ * `~/.local/bin/node` and a mise `node` shim that exit 1 (a host mise config whose shim fails, e.g. on a tool it cannot
+ * resolve) and a `~/.config/kovo/anthropic-env.sh` that exits 1. Restored after the test.
+ */
+function brokenHostHome(t: TestContext) {
+  const home = mkdtempSync(join(tmpdir(), 'kovo-kr-host-home-'))
+  const failing = '#!/bin/sh\necho "host shim: no version resolved" >&2\nexit 1\n'
+  for (const bin of ['.local/bin/node', '.local/share/mise/shims/node']) {
+    mkdirSync(dirname(join(home, bin)), { recursive: true })
+    writeFileSync(join(home, bin), failing)
+    chmodSync(join(home, bin), 0o755)
+  }
+  mkdirSync(join(home, '.config/kovo'), { recursive: true })
+  writeFileSync(join(home, '.config/kovo/anthropic-env.sh'), 'exit 1\n', { mode: 0o600 })
+  const prior = process.env.HOME
+  process.env.HOME = home
+  t.after(() => {
+    if (prior === undefined) delete process.env.HOME
+    else process.env.HOME = prior
+    rmSync(home, { recursive: true, force: true })
+  })
 }
 
 test('a multi-MB session stdout comes back whole: small frame, bounded part lines, the full log on the host', async t => {
@@ -165,4 +197,35 @@ step()
   const big = sink.split('\n').filter(l => l.startsWith('BEGIN '))
   assert.equal(big.length, 1)
   assert.equal(big[0], `BEGIN ${'y'.repeat(24 * 64 * 1024)} END`)
+})
+
+test('the fake node never runs on the dispatch host HOME: a failing host node shim or anthropic-env.sh is not its node', async t => {
+  brokenHostHome(t)
+  const { env, argv, pool } = fixture(t)
+  const lines: string[] = []
+  const res = await runPooledRedblue({ argv, env, pool, say: l => void lines.push(l) })
+  assert.equal(res.transportFault, null, lines.join('\n'))
+  assert.ok(
+    lines.some(l => l.includes('R305_POOL_REVIEW_SESSION role=')),
+    lines.join('\n'),
+  )
+})
+
+test('a node session driver that exits nonzero names its own stderr in the fault, never the framed payload', async t => {
+  const { env, argv, pool } = fixture(t)
+  const failed = mangled(pool, stderr =>
+    [
+      '[r305-node-session] fatal: Error: boom',
+      ...stderr.split('\n').map(l => (l.endsWith(' rc=0') ? `${l.slice(0, -1)}1` : l)),
+    ].join('\n'),
+  )
+  const res = await runPooledRedblue({ argv, env, pool: failed, say: () => {} })
+  const fault = res.transportFault ?? ''
+  assert.match(
+    fault,
+    /^node session driver exited 1 on fake-node-1: .*\[r305-node-session\] fatal: Error: boom/,
+  )
+  assert.ok(!fault.includes(SESSION_PART), fault)
+  assert.ok(!fault.includes(SESSION_FRAME), fault)
+  assert.notEqual(res.exit, 0)
 })

@@ -26,7 +26,7 @@
  */
 import { spawnSync } from 'node:child_process'
 import { appendFileSync, existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
-import { writeGeneratedBrief } from './log-redact.mts'
+import { redact, writeGeneratedBrief } from './log-redact.mts'
 import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -216,6 +216,18 @@ function pulledBack(output: string): { sha: string; branch: string } | null {
     : null
 }
 
+/**
+ * Why a node's driver failed, in its own words: every output line but the nonce-framed ones (session part lines, the
+ * result frame and the transport's rc line carry payload, never a diagnosis), redacted, as one line.
+ */
+function nodeDiagnostics(output: string, nonce: string): string {
+  const said = output
+    .split('\n')
+    .map(l => l.trim())
+    .filter(l => l !== '' && !l.includes(` ${nonce} `))
+  return said.length === 0 ? '(no node output)' : redact(said.join(' | '))
+}
+
 /** A spawnSync result as a ChildExit: a spawn failure, a signal or an unknown (null) status is never a clean exit. */
 const syncExit = (r: {
   readonly error?: Error
@@ -349,7 +361,10 @@ function poolRedblueDispatch(o: {
     const run = await poolRemoteRun(spec.worktree, o.pool, job)
     if (run.kind === 'defer') return fault(`not placed (${run.reason})`)
     if (run.kind === 'error') return fault(run.detail)
-    if (run.rc !== 0) return fault(`node session driver exited ${run.rc} on ${run.node}`)
+    if (run.rc !== 0)
+      return fault(
+        `node session driver exited ${run.rc} on ${run.node}: ${nodeDiagnostics(run.output, run.nonce)}`,
+      )
     const session = readSession(run.output, run.nonce)
     if (session.kind === 'fault')
       return fault(`session_${session.fault}: ${session.detail} from ${run.node}`)
