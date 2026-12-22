@@ -425,10 +425,7 @@ export function evaluateGrantWindow(input: GrantWindowInput): GrantWindowVerdict
     case 'cross_tenant':
       // A prober that already sent a grantor-carried value before the anchor is itself a sign of a pre-run link, so
       // the link rule never takes the persona-static exemption.
-      return (
-        unattestedLink(priorRound, others, hostExempt, input.hostMinted) ??
-        ADMITTED
-      )
+      return unattestedLink(priorRound, others, hostExempt, input.hostMinted) ?? ADMITTED
     default:
       return unreachableScope(scope)
   }

@@ -416,7 +416,10 @@ function cookieValue(header: string): string {
 
 /** One header field value's pieces: the whole value, its `;` / `,` / whitespace / `<>` runs, and each `k=v` run's `v`. */
 function headerPieces(value: string): readonly string[] {
-  const runs = [...value].map(c => (';,<> \t'.includes(c) ? ' ' : c)).join('').split(' ')
+  const runs = [...value]
+    .map(c => (';,<> \t'.includes(c) ? ' ' : c))
+    .join('')
+    .split(' ')
   const out = [value.trim()]
   for (const run of runs) {
     if (run === '') continue
@@ -476,7 +479,8 @@ function headerIssuedValues(
   const pieces = responseHeaderPieces(p, arm)
   if (pieces === null) return null
   const echoed = new Set<string>(sent.kind === 'read' ? sent.held : [])
-  for (const v of Object.values(arm.fact.requestHeaders)) for (const x of headerPieces(v)) echoed.add(x)
+  for (const v of Object.values(arm.fact.requestHeaders))
+    for (const x of headerPieces(v)) echoed.add(x)
   const out = new Set<string>()
   for (const piece of pieces)
     if (!echoed.has(piece) && !ambient.has(piece)) addLinkClosure(piece, out)
@@ -505,10 +509,7 @@ function issuedValues(p: FactEvidenceProjection, arm: CustodyArm): ReadonlySet<s
  * no body, a JSON document with no string / number leaf (`{"ok":true}`, `{}`, `[]`), or one no decoder reads whole
  * (repeated key, cut, over the ceiling) acknowledges; a JSON leaf or a non-JSON page represents.
  */
-function responseContent(
-  p: FactEvidenceProjection,
-  arm: CustodyArm,
-): GrantWindowHop['content'] {
+function responseContent(p: FactEvidenceProjection, arm: CustodyArm): GrantWindowHop['content'] {
   const text = bodyText(p, arm, 'response')
   if (text === null || text.trim() === '') return 'acknowledgement'
   const wj = parseWireJsonText(text)

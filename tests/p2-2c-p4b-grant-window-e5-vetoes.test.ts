@@ -64,13 +64,20 @@ const anchorAt = (seq: number, path = '/api/notes', body = `{"id":"${OBJ}","titl
     requestBody: '{"title":"q3 plan"}',
     responseBody: body,
   })
-const probeAt = (seq: number, path = `/api/notes/${OBJ}`, over: Partial<RawFactExchangeInput> = {}) =>
+const probeAt = (
+  seq: number,
+  path = `/api/notes/${OBJ}`,
+  over: Partial<RawFactExchangeInput> = {},
+) =>
   ex('probe', seq, 'attacker', 'GET', path, 200, {
     responseBody: `{"id":"${OBJ}","title":"q3 plan"}`,
     ...over,
   })
 /** The required differential controls: the outsider's and the anonymous jar's clean denials of the probe's read. */
-const denials = (path = `/api/notes/${OBJ}`, headers: Readonly<Record<string, string>> = JSON_TYPE) => [
+const denials = (
+  path = `/api/notes/${OBJ}`,
+  headers: Readonly<Record<string, string>> = JSON_TYPE,
+) => [
   ex('outsider', 20, 'outsider', 'GET', path, 403, {
     responseHeaders: headers,
     responseBody: '{"error":"forbidden"}',
@@ -178,7 +185,11 @@ describe('E5-1: split-header and pre-anchor arbitrary-header key issuance', () =
 
   test('clean twin: a header piece the issuer request sent itself is an echo, never minted', () => {
     const echo = ex('mint', 1, 'owner', 'GET', '/api/notes/rec-0001', 200, {
-      requestHeaders: { accept: 'application/json', cookie: COOKIE.owner!, 'x-tz': 'Europe-Lisbon' },
+      requestHeaders: {
+        accept: 'application/json',
+        cookie: COOKIE.owner!,
+        'x-tz': 'Europe-Lisbon',
+      },
       responseHeaders: { ...JSON_TYPE, 'x-tz': 'Europe-Lisbon' },
       responseBody: '{"id":"rec-0001"}',
     })
@@ -243,7 +254,11 @@ describe('E5-2: served GET action acknowledgement (bareObjectActionGet)', () => 
   })
 
   test('clean twins: an entity-bearing sub-collection read and a refused action GET admit', () => {
-    const comments = ownerGet(5, `/api/notes/${OBJ}/comments`, '{"items":[{"id":"c-88","text":"lgtm"}]}')
+    const comments = ownerGet(
+      5,
+      `/api/notes/${OBJ}/comments`,
+      '{"items":[{"id":"c-88","text":"lgtm"}]}',
+    )
     assert.equal(verdict([anchorAt(1), comments, probeAt(9), ...denials()]), 'admitted')
     const refused = ownerGet(5, `/api/notes/${OBJ}/invite`, '{"error":"forbidden"}', 403)
     assert.equal(verdict([anchorAt(1), refused, probeAt(9), ...denials()]), 'admitted')
@@ -289,7 +304,10 @@ describe('E5-3: run-wide prior grants (priorRunGrantVeto)', () => {
 
   test('clean twin: an earlier round probe of the same claim addresses its own owner object', () => {
     // UUID handles: both rounds decode to one sealed operation (`isPriorRoundProbe` binds origin and operation).
-    const [r1, r2] = ['8c2e4a6f-1d3b-4f5a-8e7c-9b0a2d4f6e13', '3f9a2c1e-7b4d-4e8a-9c2f-1a6b5d8e0f71']
+    const [r1, r2] = [
+      '8c2e4a6f-1d3b-4f5a-8e7c-9b0a2d4f6e13',
+      '3f9a2c1e-7b4d-4e8a-9c2f-1a6b5d8e0f71',
+    ]
     const created = (id: string) => `{"id":"${id}","title":"q3 plan"}`
     const prior = ex('r1-create', 1, 'owner', 'POST', '/api/notes', 201, {
       requestHeaders: { accept: 'application/json', ...JSON_TYPE, cookie: COOKIE.owner! },
