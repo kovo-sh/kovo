@@ -512,10 +512,16 @@ export function normalizeRunKey(runId?: string | null): string {
 export class BrokerDenied extends Error {
   /** Closed-enum admission reason (`malformed_path`, `out_of_scope`, ...) when the denial came from admission. */
   readonly reasonCode: string | undefined
-  constructor(message: string, reasonCode?: string) {
+  /**
+   * Admission `matchedRule` (e.g. `explicit_denylist:path` vs `explicit_denylist:origin:<origin>`): disambiguates the
+   * denial's scope where one `reasonCode` covers both a single path and a whole origin.
+   */
+  readonly matchedRule: string | undefined
+  constructor(message: string, reasonCode?: string, matchedRule?: string) {
     super(message)
     this.name = 'BrokerDenied'
     this.reasonCode = reasonCode
+    this.matchedRule = matchedRule
   }
 }
 
@@ -534,6 +540,7 @@ export const toBrokerDenied = (rejection: BrokerRejection): BrokerDenied =>
   new BrokerDenied(
     rejection.message,
     typeof rejection.meta?.reasonCode === 'string' ? rejection.meta.reasonCode : undefined,
+    typeof rejection.meta?.matchedRule === 'string' ? rejection.meta.matchedRule : undefined,
   )
 
 /**

@@ -545,6 +545,7 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
       origin: decision.normalizedOrigin ?? '',
       method: decision.normalizedMethod,
       reasonCode: decision.reasonCode,
+      ...(decision.matchedRule !== null ? { matchedRule: decision.matchedRule } : {}),
     }
     if (decision.outcome === 'require_approval') {
       if (decision.matchedRule === 'tier3_redirect_approval_required' && decision.normalizedOrigin)
