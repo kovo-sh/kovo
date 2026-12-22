@@ -100,7 +100,13 @@ describe('live source modules: seeded at bind time, idempotent with the projecti
       bump: (n, d = 1) => void counters.set(n, (counters.get(n) ?? 0) + d),
     })
     after(() => binding.dispose())
-    const mod = (rel: string) => ({ rel, ext: '.ts', score: 1, routeRegistrations: 0, pathLiteralCalls: 1 })
+    const mod = (rel: string) => ({
+      rel,
+      ext: '.ts',
+      score: 1,
+      routeRegistrations: 0,
+      pathLiteralCalls: 1,
+    })
     const modules = [mod('src/routes/items.ts'), mod('src/lib/db.ts')]
     binding.seedSourceModules(modules)
     binding.seedSourceModules(modules)
@@ -149,16 +155,23 @@ describe('probeMountSpecs: floor-observed extra paths', () => {
   it('merges extra live paths as mount evidence and folds the mounted spec', async () => {
     const order: string[] = []
     const port = mountSpecProbePortOf(
-      { broker: { send: loopbackBroker(order), factLogCount: () => 0 }, personas: [], authPaths: [] },
+      {
+        broker: { send: loopbackBroker(order), factLogCount: () => 0 },
+        personas: [],
+        authPaths: [],
+      },
       new AbortController().signal,
     )
     const plane = tmp('plane')
     const ledger = ledgerOf()
     await ledger.probeMountSpecs(port, plane)
-    assert.deepEqual(order, [], 'no round sighting and no auth path: nothing to probe')
+    assert.equal(order.length, 0, 'no round sighting and no auth path: nothing to probe')
     await ledger.probeMountSpecs(port, plane, LIVE)
     assert.ok(order.includes('send /app-ctx/v3/api-docs'))
-    assert.ok(order.every(s => s.startsWith('send /app-ctx/')), `root location sent: ${order}`)
+    assert.ok(
+      order.every(s => s.startsWith('send /app-ctx/')),
+      `root location sent: ${order}`,
+    )
     const rows = readFileSync(join(plane, OPENAPI_ROUTES_DOC), 'utf8').trim().split('\n')
     assert.equal(rows.length, 2)
   })
@@ -168,7 +181,11 @@ describe('probeMountSpecs: floor-observed extra paths', () => {
     const ctl = new AbortController()
     ctl.abort()
     const port = mountSpecProbePortOf(
-      { broker: { send: loopbackBroker(order), factLogCount: () => 0 }, personas: [], authPaths: [] },
+      {
+        broker: { send: loopbackBroker(order), factLogCount: () => 0 },
+        personas: [],
+        authPaths: [],
+      },
       ctl.signal,
     )
     await ledgerOf().probeMountSpecs(port, tmp('plane'), LIVE)
@@ -194,7 +211,13 @@ describe('coordinator: the boot mount-spec probe runs before the Root Turn 0', (
       bump: () => {},
     })
     after(() => coverage.dispose())
-    const mod = (rel: string) => ({ rel, ext: '.ts', score: 1, routeRegistrations: 1, pathLiteralCalls: 0 })
+    const mod = (rel: string) => ({
+      rel,
+      ext: '.ts',
+      score: 1,
+      routeRegistrations: 1,
+      pathLiteralCalls: 0,
+    })
     coverage.seedSourceModules([mod('src/routes/items.ts'), mod('src/lib/db.ts')])
     const ctl = new AbortController()
     let turn0: { openapiRows: number; untouchedDirs: unknown } | null = null
@@ -245,7 +268,11 @@ describe('coordinator: the boot mount-spec probe runs before the Root Turn 0', (
         }),
         listOracles: () => ['cross_tenant_read'],
       },
-      vault: { listTemplates: () => templates, listConcreteGets: () => [], roleDenialCount: () => 0 },
+      vault: {
+        listTemplates: () => templates,
+        listConcreteGets: () => [],
+        roleDenialCount: () => 0,
+      },
       surface: { read: () => null },
       repo: null,
       telemetry: {

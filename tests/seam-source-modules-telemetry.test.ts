@@ -1,6 +1,6 @@
 /**
  * The live seam bridge reports the coverage ledger's own `source_modules` summary: the retired `repo-files.txt`
- * telemetry overlay is gone, so a white-box run whose ledger tracks no module reports `0/0` and binds no
+ * telemetry overlay is gone, so a white-box run reports the bind-time seeded modules (`bindSeamCoverage`) and binds no
  * `coding_swarm.source_modules.*` counter, while source reads still reach the ledger's read seams untouched.
  */
 import assert from 'node:assert/strict'
@@ -28,7 +28,8 @@ describe('live seam bridge: ledger-attested source_modules summary', () => {
       await rt.repo.readSlice('src/server.js', 1, 1)
       const s = rt.getCoverageSummary().sourceModules
       assert.deepEqual(s, rt.coverage.getSummary().sourceModules)
-      assert.deepEqual([s.inspected, s.total, s.dirsTouched, s.dirsTotal], [0, 0, 0, 0])
+      // `package.json` is no source module; `src/server.js` was read.
+      assert.deepEqual([s.inspected, s.total, s.dirsTouched, s.dirsTotal], [1, 2, 1, 1])
       assert.deepEqual(s.untouchedDirs, [])
       const counters = Object.keys(rt.counters())
       assert.deepEqual(

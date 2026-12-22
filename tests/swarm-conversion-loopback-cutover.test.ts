@@ -2,8 +2,8 @@
  * Rung-1 loopback gate (< 5s) for the coordinator engine cutover over the PRODUCTION in-process seam runtime:
  *
  *   - `source_modules`: the Root's `[host progress]` footer (`renderRootFooter`) carries the coverage ledger's own
- *     `source_modules=<inspected>/<total>` through the real `codingSwarmEngine` (the unseeded ledger reports `0/0`;
- *     the retired `repo-files.txt` telemetry overlay no longer rewrites it);
+ *     `source_modules=<inspected>/<total>` through the real `codingSwarmEngine` (the bridge seeds the white-box
+ *     modules at bind time; the retired `repo-files.txt` telemetry overlay no longer rewrites it);
  *   - legacy retirements: the per-round `explore-auto-matrix-boarding.ts` module is folded into the one boarding path
  *     (`host-confirmation-boarding.ts`), and the O(N^2) re-read + rewrite `/kovo-shared/probe-coverage.jsonl` plane is
  *     gone from the shared-plane surface, its README and the session opening.
@@ -103,12 +103,13 @@ describe('coordinator engine cutover over the in-process seam (loopback)', () =>
       assert.ok(rootTurns.length >= 2, `root turns=${rootTurns.length}`)
       const turn1 = rootTurns[1]!.req.messages.slice(rootTurns[0]!.req.messages.length)
       const footer = turn1.map(m => m.content ?? '').join('\n')
-      assert.match(footer, /source_modules=0\/0/, footer)
+      assert.match(footer, /source_modules=1\/2/, footer)
 
-      // The ledger tracks no module, so nothing gates completion on it.
-      assert.equal(rt.coverage.exportSnapshot().sourceModules.length, 0)
-      assert.equal(rt.coverage.getSummary().sourceModules.total, 0)
-      assert.deepEqual(rt.getCoverageSummary().sourceModules.uninspected, [])
+      // The bind-time seed tracks both source modules; the read one is inspected, the other stays open.
+      assert.equal(rt.coverage.exportSnapshot().sourceModules.length, 2)
+      assert.equal(rt.coverage.getSummary().sourceModules.total, 2)
+      const open = rt.getCoverageSummary().sourceModules.uninspected.map(m => m.rel)
+      assert.deepEqual(open, ['src/routes.js'])
     } finally {
       await rt.dispose()
       srv.closeAllConnections()
