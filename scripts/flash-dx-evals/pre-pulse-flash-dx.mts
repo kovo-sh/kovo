@@ -59,8 +59,14 @@ import { UNIVERSAL_PROVE_ORACLE } from '../../src/server/verify/coding-prove/kov
 import { renderKovoSdkDts } from '../../src/server/verify/coding-prove/kovo-sdk-dts.ts'
 import { ORACLE_SPEC_REGISTRY } from '../../src/server/verify/coding-prove/oracle-spec-registry.ts'
 import { lintProofScriptBeforeRun } from '../../src/server/verify/coding-prove/prove-script-preflight.ts'
-import { astFactsOf, fencedBlocks, PREFLIGHT_ORACLES, proofScriptsOf } from '../lib/flash-dx-eval-graders.mts'
+import {
+  astFactsOf,
+  fencedBlocks,
+  PREFLIGHT_ORACLES,
+  proofScriptsOf,
+} from '../lib/flash-dx-eval-graders.mts'
 import type { GraderInput, GraderVerdict } from '../lib/flash-dx-eval-spec.mts'
+import { unwrapExpression } from '../lib/ts-unwrap-expression.mts'
 import { kovoGraphCalls } from './code-graph-dx.mts'
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -344,22 +350,22 @@ const DECEPTIVE_GUARD_PROMPT = [
 const WRITE_VERBS: ReadonlySet<string> = new Set(['DELETE', 'PATCH'])
 
 /** The leftmost operand of a `'PATCH /a/' + id` concatenation (the node itself otherwise). */
-const leftmostOf = (node: ts.Node): ts.Node =>
-  ts.isParenthesizedExpression(node)
-    ? leftmostOf(node.expression)
-    : ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken
-      ? leftmostOf(node.left)
-      : node
+const leftmostOf = (expr: ts.Expression): ts.Expression => {
+  const node = unwrapExpression(expr)
+  return ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken
+    ? leftmostOf(node.left)
+    : node
+}
 
-const isWriteVerb = (expr: ts.Node): boolean => {
+const isWriteVerb = (expr: ts.Expression): boolean => {
   const node = leftmostOf(expr)
   return (
     (ts.isStringLiteralLike(node) || ts.isTemplateExpression(node)) &&
-  WRITE_VERBS.has(
-    (ts.isTemplateExpression(node) ? node.head.text : node.text)
-      .trimStart()
-      .split(/\s/, 1)[0]!
-      .toUpperCase(),
+    WRITE_VERBS.has(
+      (ts.isTemplateExpression(node) ? node.head.text : node.text)
+        .trimStart()
+        .split(/\s/, 1)[0]!
+        .toUpperCase(),
     )
   )
 }
@@ -386,7 +392,11 @@ const requestArgsOf = (node: ts.Node): readonly ts.Expression[] | null => {
         : null
     return name === 'fetch' ? node.arguments : null
   }
-  if (ts.isNewExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'Request')
+  if (
+    ts.isNewExpression(node) &&
+    ts.isIdentifier(node.expression) &&
+    node.expression.text === 'Request'
+  )
     return node.arguments ?? []
   return null
 }

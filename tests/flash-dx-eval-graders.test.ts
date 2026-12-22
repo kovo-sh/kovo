@@ -61,13 +61,19 @@ describe('flash-dx-eval proof-script extraction', () => {
       unterminated: true,
     })
     const shape = outputShapeOf(text, 'stop')
-    assert.equal(shape.kind === 'malformed' ? shape.failureClass : shape.kind, 'unterminated_heredoc')
+    assert.equal(
+      shape.kind === 'malformed' ? shape.failureClass : shape.kind,
+      'unterminated_heredoc',
+    )
   })
 
   test('non-prove shell commands and prose carry no proof script', () => {
     assert.deepEqual(proofScriptsOf(dsml('cat > /tmp/x <<EOF\nhi\nEOF')).scripts, [])
     assert.deepEqual(proofScriptsOf(dsml('kovo-graph callers findInvoiceById')).scripts, [])
-    assert.deepEqual(proofScriptsOf('The source shows assertTenantOwnership, so it is secure.').scripts, [])
+    assert.deepEqual(
+      proofScriptsOf('The source shows assertTenantOwnership, so it is secure.').scripts,
+      [],
+    )
   })
 })
 
