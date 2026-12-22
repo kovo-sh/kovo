@@ -18,6 +18,8 @@ const OWNER = 'src/server/kernel/support/owner-sent-capability.ts'
 const REFUSAL = 'src/server/kernel/support/clean-wire-refusal.ts'
 const DEFAULTS = 'src/server/kernel/support/tenancy-visibility-defaults.ts'
 const PRIMITIVE = 'src/server/kernel/support/principal-planes.ts'
+const HELPERS = 'src/server/kernel/support/tenancy-visibility-helpers.ts'
+const OTHER = 'src/server/kernel/oracles/other.ts'
 
 function check(t: { after: (fn: () => void) => void }, files: FixtureFiles): readonly string[] {
   const root = mkdtempSync(join(tmpdir(), 'no-per-plane-veto-readers-'))
@@ -82,6 +84,37 @@ test('the kept folded record of tenancy-visibility-defaults and an unrouted or m
   const files = { ...invariant.fixtures.clean }
   delete (files as Record<string, string>)[PRIMITIVE]
   assert.ok(check(t, files).some(x => x.startsWith(`${PRIMITIVE}:`)))
+})
+
+test('pmr-1f8aa17ad3d5: a second sealed-request or literal-token request reader anywhere in the kernel', t => {
+  const v = check(t, invariant.fixtures.violating)
+  assert.equal(
+    v.filter(x => x.startsWith(`${HELPERS}:`) && x.includes('second-request-reader')).length,
+    2,
+    v.join('\n'),
+  )
+  const readers = [
+    'sealedRequestOf',
+    'requestContainsLiteral',
+    'requestCarriesLiteral',
+    'requestPlaneTexts',
+  ]
+  for (const name of readers)
+    for (const body of [
+      `export function ${name}(f, t) {\n  return f.pathAndQuery.includes(t)\n}`,
+      `const ${name} = (f, t) => String(f.requestBody).includes(t)\nexport const x = ${name}`,
+    ]) {
+      const v2 = check(t, { ...invariant.fixtures.clean, [OTHER]: body })
+      assert.deepEqual(shapes(v2), ['second-request-reader'], body)
+    }
+  // Importing, re-exporting, calling or typing a port field by the reader's name is the one path, not a second one.
+  const uses = [
+    `import { requestContainsLiteral } from '../support/principal-planes.ts'\nexport const v = f => requestContainsLiteral(f, 'x')`,
+    `export { requestContainsLiteral, sealedRequestOf } from '../support/principal-planes.ts'`,
+    'export interface Readers {\n  readonly requestContainsLiteral: (f: unknown, t: string) => boolean\n}',
+  ]
+  for (const body of uses)
+    assert.deepEqual(check(t, { ...invariant.fixtures.clean, [OTHER]: body }), [], body)
 })
 
 test('the real runner passes this rule over the checkout', () => {
