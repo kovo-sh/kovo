@@ -44,7 +44,7 @@ import {
 import { isValidBaselineObjectId } from '../support/value-provenance.ts'
 import { isDirectSiblingRoute } from './anon-create-entitlement.ts'
 import { sameOperation } from './db-row-diff-parties.ts'
-import { armPlace, before, notAfter, snapPlace } from './db-row-diff-run-vetoes.ts'
+import { armPlace, before, quiescedOver, snapPlace } from './db-row-diff-run-vetoes.ts'
 import type {
   DbRowInsertArms,
   DbRowInsertBracket,
@@ -59,6 +59,7 @@ import type {
   CausalProofFail,
   CausalRejectCode,
 } from './evaluator-helpers.ts'
+import type { PremiseHandoff } from './premise-chain.ts'
 
 type Code = DbRowInsertRejectCode
 const reject = (reasonCode: Code): DbRowInsertStageOutcome =>
@@ -137,10 +138,19 @@ function ordered(b: DbRowInsertBracket, a: DbRowInsertArms): boolean {
   )
 }
 
+/**
+ * The shared quiescence judge over `[sWarm0, s4Persist]` (no discharge): every member of the broker's attestation, so a
+ * foreign mutation, an uncertain epoch or an origin mutation count beyond the round's own never passes. `windowQuiet`
+ * scans only the round's ledger, so this counter alone excludes a foreign insert landing in the `s2 → s3` window. The
+ * replay capsule gate never shapes a `create` bracket's quiescence, so an absent member (an unattested epoch, or both
+ * counters missing and so "equal") fails closed here before the shared judge reads it.
+ */
+const attested = (q: DbRowInsertBracket['originQuiesce']): boolean =>
+  q.kind === 'broker_origin_quiesced' &&
+  q.uncertainEpoch === false &&
+  [q.ownMutatingExchanges, q.epochDelta].every(n => Number.isSafeInteger(n) && n >= 0)
 const quiesced = (b: DbRowInsertBracket): boolean =>
-  b.originQuiesce.kind === 'broker_origin_quiesced' &&
-  notAfter(b.originQuiesce.windowStartOrder, b.sWarm0.span.startOrder) &&
-  notAfter(b.s4Persist.span.endOrder, b.originQuiesce.windowEndOrder)
+  attested(b.originQuiesce) && quiescedOver(b.originQuiesce, b.sWarm0, b.s4Persist, null)
 
 /** Every round exchange but the four bracket arms lies strictly outside `[sWarm0, s4Persist]`. */
 function windowQuiet(input: DbRowInsertStageInput): boolean {
@@ -431,8 +441,32 @@ function stageMiss(code: Code): CausalProofFail {
   })
 }
 
-/** The stage outcome as the `missing_authentication` family's causal evaluation (an insert carries no host entropy). */
-export function dbRowInsertEvaluation(outcome: DbRowInsertStageOutcome): CausalProofEvaluation {
+/**
+ * A cited premise the insert witness never consumes: the stage discharges no cross-round premise, so a request citing
+ * one fails closed (`causal_premise_unmet`) instead of confirming with the premise silently dropped from its evidence.
+ */
+const PREMISE_UNCONSUMED: CausalProofFail = Object.freeze({
+  ok: false,
+  confirmed: false,
+  rejectCode: 'causal_premise_unmet',
+  unsat: Object.freeze({
+    ok: false,
+    kind: 'primitive',
+    primitive: 'premise_chain',
+    reason: 'db_row_insert_premise_unconsumed',
+    nextMove: 'reobserve_premise',
+  }),
+})
+
+/**
+ * The stage outcome as the `missing_authentication` family's causal evaluation (an insert carries no host entropy and
+ * consumes no premise: any cited `premises` handoff rejects).
+ */
+export function dbRowInsertEvaluation(
+  outcome: DbRowInsertStageOutcome,
+  premises: readonly PremiseHandoff[],
+): CausalProofEvaluation {
+  if (premises.length !== 0) return PREMISE_UNCONSUMED
   if (!outcome.confirmed) return stageMiss(outcome.reasonCode)
   return Object.freeze({
     ok: true,

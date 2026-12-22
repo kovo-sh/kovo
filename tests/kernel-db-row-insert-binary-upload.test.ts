@@ -233,7 +233,7 @@ function bracketOf(db: Record<Slot, DbRowObservation[]>): DbRowInsertBracket {
       uncertainEpoch: false,
       foreignMutationsInWindow: 0,
       ownMutatingExchanges: 2,
-      epochDelta: 0,
+      epochDelta: 2,
       windowStartOrder: 90,
       windowEndOrder: 260,
     },
@@ -243,11 +243,12 @@ function bracketOf(db: Record<Slot, DbRowObservation[]>): DbRowInsertBracket {
 function settle(
   rows: readonly Row[] = baseRows(),
   bracket: DbRowInsertBracket = bracketOf(baseDb()),
+  premises: Request['premises'] = [],
 ): CausalSealedEvaluation {
   const req: Request = {
     family: 'missing_authentication',
     ledger: [...rows].sort((a, b) => a.at - b.at).map(raw),
-    premises: [],
+    premises,
     probe: 'probe',
     control: {
       kind: 'anon_read_denied',
@@ -375,6 +376,52 @@ describe('KU-3 db_row_insert: credential-free binary upload persistence witness'
     const e = settle(baseRows(), { ...bracketOf(baseDb()), originQuiesce: { kind: 'unquiesced' } })
     assert.equal(reason(e), 'db_row_insert_origin_not_quiesced')
   })
+
+  // pmr-0cc681492689: the stage judges EVERY member of the broker's quiescence through the shared `quiescedOver`. A
+  // recorded (replay JSON) bracket is never narrowed by the literal types, so each member is forged past them here.
+  const quiesce = (over: Record<string, unknown>): DbRowInsertBracket => {
+    const b = bracketOf(baseDb())
+    return {
+      ...b,
+      originQuiesce: { ...b.originQuiesce, ...over } as DbRowInsertBracket['originQuiesce'],
+    }
+  }
+  for (const [label, over] of [
+    [
+      'a foreign mutation in the window (a foreign insert between s2 and s3)',
+      { foreignMutationsInWindow: 1 },
+    ],
+    ['an uncertain epoch', { uncertainEpoch: true }],
+    ['an origin mutation count beyond the round own mutating exchanges', { epochDelta: 3 }],
+    // R3-05 review: a replayed bracket omitting members never passes as "equal" or "certain" by absence.
+    ['no mutation counters at all', { epochDelta: undefined, ownMutatingExchanges: undefined }],
+    ['no epoch certainty member', { uncertainEpoch: undefined }],
+    ['non-integer mutation counters', { epochDelta: 1.5, ownMutatingExchanges: 1.5 }],
+  ] as const) {
+    it(`a quiescence attesting ${label} never confirms`, () => {
+      const e = settle(baseRows(), quiesce(over))
+      assert.equal(e.confirmed, false)
+      assert.equal(reason(e), 'db_row_insert_origin_not_quiesced')
+    })
+  }
+
+  // pmr-e3ff96dba586: the insert witness consumes no premise; a cited one rejects instead of vanishing from the verdict.
+  for (const bProbe of ['probe', 'authControl']) {
+    it(`a cited same_epoch_union premise (bProbe ${bProbe}) fails closed as an unmet premise`, () => {
+      const premise = {
+        kind: 'same_epoch_union',
+        aOut: 'ownerBefore',
+        aTerminal: 'ownerBefore',
+        bIn: 'authControl',
+        bProbe,
+        restorativeWrites: [],
+      } as const
+      const e = settle(baseRows(), bracketOf(baseDb()), [premise])
+      assert.equal(e.confirmed, false)
+      assert.equal(e.rejectCode, 'causal_premise_unmet')
+      assert.equal(reason(e), 'db_row_insert_premise_unconsumed')
+    })
+  }
 
   it('a credentialed probe is no anonymous create', () => {
     const rows = patch('probe', {

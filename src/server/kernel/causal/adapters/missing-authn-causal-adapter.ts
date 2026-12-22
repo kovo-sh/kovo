@@ -140,9 +140,11 @@ export function adaptMissingAuthn(
       siblingGuard: cite.arm(m.siblingGuard),
       siblingGuardServed: cite.arm(m.siblingGuardServed),
     }
-    // The kernel holds no host key: a replay checks each read's signature shape (the host verified its HMAC).
+    // The kernel holds no host key: a replay checks each read's signature shape (the host verified its HMAC). The
+    // insert witness consumes no premise, so every cited handoff is judged there (any one rejects, never dropped).
     return dbRowInsertEvaluation(
       evaluateDbRowInsertStage({ p, bracket: b, arms, ledger, signingKey: null }),
+      premises,
     )
   }
   const control = {
