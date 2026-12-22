@@ -1275,7 +1275,10 @@ export class HostFactLog {
       wireCredentialProvenance?.session ??
       (input.sessionId === null ? null : undefined)
     const setCookieCut = input.responseSetCookieHeaderTruncated === true
-    const setCookieMap = sameSiteMapOfPlane(parseSetCookieSameSiteMap(responseHeaders), setCookieCut)
+    const setCookieMap = sameSiteMapOfPlane(
+      parseSetCookieSameSiteMap(responseHeaders),
+      setCookieCut,
+    )
     const sameSite =
       input.sameSite !== undefined
         ? credentialPlacement.mixed || ambientAuth !== 'cookie'
