@@ -26,6 +26,10 @@ import type {
 } from '../boundary/browser/scoped-browser-types.ts'
 import { assertNever } from '../run-status.ts'
 import {
+  OOB_CUSTODY_GRACE_DEFAULT_MS,
+  PROVE_SETTLE_POLL_INTERVAL_MS,
+} from '../run-safety-budgets.ts'
+import {
   findReplaySpecStepBody,
   normalizeReplayHttpMethod,
   rebuildStoredReplayHeaders,
@@ -219,9 +223,12 @@ export async function replayBrokerCompositeHop(
     const traceFailure = await traceBrowserAfterHttp(scope, ctx.browser)
     if (traceFailure) return traceFailure
   }
-  // If this hop minted a fresh OOB canary, check CanaryBroker for callback delivery.
-  if (mintedOobCanary && ctx.canaryBroker)
-    recordOobCallback(scope, ctx.canaryBroker, mintedOobCanary)
+  // If this hop minted a fresh OOB canary, drain CanaryBroker for its callback over the registered custody window: a
+  // drain cut short before the window closed proves nothing about a missing callback, so it never settles `succeeded`.
+  if (mintedOobCanary && ctx.canaryBroker) {
+    const drain = await drainOobCallback(scope, ctx.canaryBroker, mintedOobCanary)
+    if (drain.kind === 'shortfall') return oobDrainShortfallResult(scope, drain, run.lastStatus)
+  }
   // 4) Synthesize host-signed async poll records for converged incoming poll_convergence / async_job edges when 2xx succeeded.
   synthesizeAsyncPollRecords(scope, run.hopEmittedAll)
   return hopReplaySuccessResult(scope.acc, run.lastStatus)
@@ -555,31 +562,97 @@ async function traceBrowserAfterHttp(
   }
 }
 
-/** Records a host-signed OOB event when CanaryBroker observed the fresh canary's callback. */
+/**
+ * How a retest hop's OOB callback drain ended: `hit` (the fresh canary called back; a signed OOB event was recorded),
+ * `quiet` (every read across the full custody window saw no callback), or `shortfall` (the hop's signal aborted
+ * before the window closed, with no callback seen: silence over a partial window is unproven).
+ */
+type RetestOobDrain =
+  | { readonly kind: 'hit' }
+  | { readonly kind: 'quiet' }
+  | { readonly kind: 'shortfall'; readonly waitedMs: number; readonly windowMs: number }
+
+/** Sleep `ms` inside the drain, waking early when the hop's signal aborts. */
+function waitWithinOobDrain(ms: number, signal: AbortSignal | undefined): Promise<void> {
+  if (signal?.aborted) return Promise.resolve()
+  return new Promise<void>(resolve => {
+    const timer = setTimeout(done, ms)
+    function done(): void {
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', done)
+      resolve()
+    }
+    signal?.addEventListener('abort', done, { once: true })
+  })
+}
+
+/**
+ * Drains CanaryBroker for the fresh canary's callback across the registered custody window
+ * ({@link OOB_CUSTODY_GRACE_DEFAULT_MS}, one read every {@link PROVE_SETTLE_POLL_INTERVAL_MS}), recording a
+ * host-signed OOB event on the first hit. A read after an abort still runs, so an already-recorded callback is never
+ * discarded.
+ */
+async function drainOobCallback(
+  scope: HopReplayScope,
+  canaryBroker: HopCanaryBroker,
+  minted: MintedOobCanary,
+): Promise<RetestOobDrain> {
+  const { signal } = scope.hopCtx
+  const windowMs = OOB_CUSTODY_GRACE_DEFAULT_MS
+  const reads = Math.floor(windowMs / PROVE_SETTLE_POLL_INTERVAL_MS) + 1
+  for (let read = 0; read < reads; read++) {
+    if (recordOobCallback(scope, canaryBroker, minted)) return { kind: 'hit' }
+    if (signal?.aborted)
+      return { kind: 'shortfall', waitedMs: read * PROVE_SETTLE_POLL_INTERVAL_MS, windowMs }
+    if (read < reads - 1) await waitWithinOobDrain(PROVE_SETTLE_POLL_INTERVAL_MS, signal)
+  }
+  return { kind: 'quiet' }
+}
+
+/** A hop whose OOB drain was cut short: its silence is unproven, so it fails closed as `inconclusive`. */
+function oobDrainShortfallResult(
+  scope: HopReplayScope,
+  drain: Extract<RetestOobDrain, { kind: 'shortfall' }>,
+  lastStatus: number | null,
+): CompositeHopReplayResult {
+  const { entries, replayedExchangeIds } = scope.acc
+  return {
+    outcome: 'inconclusive',
+    errorCode: 'OOB_DRAIN_SHORTFALL',
+    entries,
+    replayedExchangeIds,
+    ...(lastStatus !== null ? { httpStatus: lastStatus } : {}),
+    reason:
+      `Hop "${scope.hopCtx.hop.hopId}" OOB callback drain was cut off after ${drain.waitedMs} ms of its ` +
+      `${drain.windowMs} ms custody window with no callback observed; failing closed as inconclusive.`,
+  }
+}
+
+/** Records a host-signed OOB event when CanaryBroker observed the fresh canary's callback (true on a hit). */
 function recordOobCallback(
   scope: HopReplayScope,
   canaryBroker: HopCanaryBroker,
   minted: MintedOobCanary,
-): void {
+): boolean {
   const { ctx, nextTs, signingKey } = scope.s
   const { hop } = scope.hopCtx
   const check = canaryBroker.checkCanary(minted.token, {
     storage: ctx.storage,
     runId: ctx.runId,
   })
-  if (check.hit) {
-    const oobId = `retest-oob-${hop.hopId}-${randomUUID().slice(0, 8)}`
-    const oobBase: Omit<HostOobEvent, 'hostSignature'> = {
-      id: oobId,
-      token: minted.token,
-      canaryId: minted.id,
-      delivered: true,
-      receivedAtMs: nextTs(),
-      ...(scope.edgeCorrIds.length ? { correlationIds: scope.edgeCorrIds } : {}),
-    }
-    scope.acc.oobEvents.push({ ...oobBase, hostSignature: signHostRecord(oobBase, signingKey) })
-    scope.acc.replayedOobEventIds.push(oobId)
+  if (!check.hit) return false
+  const oobId = `retest-oob-${hop.hopId}-${randomUUID().slice(0, 8)}`
+  const oobBase: Omit<HostOobEvent, 'hostSignature'> = {
+    id: oobId,
+    token: minted.token,
+    canaryId: minted.id,
+    delivered: true,
+    receivedAtMs: nextTs(),
+    ...(scope.edgeCorrIds.length ? { correlationIds: scope.edgeCorrIds } : {}),
   }
+  scope.acc.oobEvents.push({ ...oobBase, hostSignature: signHostRecord(oobBase, signingKey) })
+  scope.acc.replayedOobEventIds.push(oobId)
+  return true
 }
 
 /** Host-signed async poll records for converged incoming poll_convergence / async_job edges. */
