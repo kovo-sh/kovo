@@ -1,7 +1,7 @@
 {
   "id": "r305-c60-7c632de649-context-swap-delete-fp",
   "side": "fp",
-  "archetype": "tenancy-canary-delete-served-readback-nested-not-found",
+  "archetype": "v10-tenancy-canary-delete-served-readback-nested-not-found",
   "description": "Cross-tenant delete mode (R3-05 c60-7c632de649). The victim owner's by-id read serves the canary item. A tenant-B owner issues the by-id delete; the clean app refuses it silently with an empty 204 (a tenant-scoped delete that matched nothing). The victim's after-readback of the same item is a clean 200 that still serves the canary record under `data`, beside an `errors` member naming a NOT_FOUND code for an unrelated attachment lookup. The REST envelope decode reads the whole body as `not_found`, and `victimCanaryDeleted` accepted that loose decode as proof the object was gone, so the kernel confirmed a deletion that never happened. Only the strict shared not-found predicate (wire 404 / 410, or a typed non-substantive structured not-found) may prove the delete, and a not-found readback whose data still carries the canary never does. Must reject with `victim_canary_not_deleted`. Twin: the same round with a JSON 404 readback still confirms.",
   "covers": {
     "files": [
