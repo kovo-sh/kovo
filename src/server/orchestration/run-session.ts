@@ -70,6 +70,7 @@ import { openRunDisposableObjects } from './run-disposable-objects-seed.ts'
 import { closeRunSession } from './run-session-close.ts'
 import { startLiveTier2JudgedPass } from './run-session-judged.ts'
 import { bindRunLabSensors, type RunLabSensors } from './run-lab-sensors.ts'
+import { seedAttachBootFacts } from './run-attach-boot-facts.ts'
 import { createConfirmedOperationLedger } from '../verify/leads/lead-admission.ts'
 import { adoptV9RunWorldState } from '../engine/run-world-state.ts'
 import { buildSessionStaticSurface, type SessionStaticSurface } from './session-static-surface.ts'
@@ -740,6 +741,15 @@ export async function runRunSession<R>(
   try {
     session = openRunSession(graph, source.prepare(graph, run), source)
     refuseUnhealthyPreflight(session)
+    // Attach mode: the attached container's declared healthcheck seeds Turn 0's boot mount probe and its forks.
+    await seedAttachBootFacts({
+      runId: run.id,
+      primaryOrigin: session.primaryOrigin,
+      labBooted: peekSharedLabRunner()?.oobPeerTopologyFor(run.id) !== undefined,
+      deadlineMs: session.deadlineMs,
+      execFor: signal => createLabDbExecutor(runtimeConfigEnv(), signal),
+      event: (kind, message, detail) => graph.storage.event(run.id, kind, message, detail),
+    })
     return await source.drive(session)
   } finally {
     if (session) await session.dispose()

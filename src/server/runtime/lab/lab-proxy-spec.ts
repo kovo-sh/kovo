@@ -378,9 +378,40 @@ export function composeHealthcheckToSpec(
   return spec
 }
 
+/** A shell word separator: whitespace or a quote character (a healthcheck is argv or one `CMD-SHELL` string). */
+const isHealthcheckWordSeparator = (ch: string): boolean =>
+  ch.trim() === '' || ch === "'" || ch === '"' || ch === '`'
+
+/** The words of one healthcheck argv part, split on whitespace and shell quotes. */
+function healthcheckWords(part: string): string[] {
+  const words: string[] = []
+  let word = ''
+  for (const ch of part) {
+    if (isHealthcheckWordSeparator(ch)) {
+      if (word.length > 0) words.push(word)
+      word = ''
+    } else word += ch
+  }
+  if (word.length > 0) words.push(word)
+  return words
+}
+
+/** The origin-relative path of an http(s) URL embedded in `word` (`--url=http://...` included), else undefined. */
+function urlWordPath(word: string): string | undefined {
+  const at = Math.max(word.indexOf('http://'), word.indexOf('https://'))
+  if (at < 0) return undefined
+  // Host-side text is skipped verbatim (a `${PORT}` authority is not a parseable URL but its path still is).
+  const afterScheme = word.slice(word.indexOf('://', at) + 3)
+  const slash = afterScheme.indexOf('/')
+  return slash < 0 ? '/' : withoutQueryOrFragment(afterScheme.slice(slash))
+}
+
+const withoutQueryOrFragment = (target: string): string => target.split('?')[0]!.split('#')[0]!
+
 /**
- * Derive a readiness path from a Compose healthcheck command. Only a bounded http(s) URL is
- * considered; everything else returns undefined and the caller falls back to the configured
+ * Derive a readiness path from a Compose / image healthcheck command: an http(s) URL (`curl http://localhost/ctx/h`)
+ * or a raw HTTP/1.x request line (`printf 'GET /ctx/h HTTP/1.0\r\n\r\n' | nc ...`: an origin-form target followed by
+ * its `HTTP/` version word, RFC 9112 §3). Anything else returns undefined and the caller falls back to the configured
  * healthPath + TCP readiness probe.
  */
 export function deriveHealthPathFromHealthcheck(
@@ -389,12 +420,14 @@ export function deriveHealthPathFromHealthcheck(
   if (!healthcheck || healthcheck.disabled) return undefined
   const test = healthcheck.test
   const parts = Array.isArray(test) ? test : typeof test === 'string' ? [test] : []
-  for (const part of parts) {
-    const match = /https?:\/\/[^\s/'"`]+(\/[^\s'"`]*)?/.exec(part)
-    if (match) {
-      const [path] = (match[1] ?? '/').split('?')
-      if (path !== undefined && path.startsWith('/') && path.length <= 256) return path
-    }
+  const words = parts.flatMap(healthcheckWords)
+  for (const [i, word] of words.entries()) {
+    const next = words[i + 1]
+    const candidate =
+      urlWordPath(word) ??
+      (word.startsWith('/') && next?.startsWith('HTTP/') ? withoutQueryOrFragment(word) : undefined)
+    if (candidate !== undefined && candidate.startsWith('/') && candidate.length <= 256)
+      return candidate
   }
   return undefined
 }
