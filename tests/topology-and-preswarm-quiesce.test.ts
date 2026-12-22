@@ -157,13 +157,25 @@ test('prove rounds hold + re-enter an exclusive lease; release closes it, endSes
   const leaseToken = await quiesce.acquire(ORIGIN, signal, 'exclusive_prove', {
     kind: 'run_session',
   })
-  const post = { method: 'POST', url: `${ORIGIN}/api/items`, body: '{}', session: 'r1:1', hopCustody: 'isolated_prove' as const }
+  const post = {
+    method: 'POST',
+    url: `${ORIGIN}/api/items`,
+    body: '{}',
+    session: 'r1:1',
+    hopCustody: 'isolated_prove' as const,
+  }
 
   await rounds.send('anonymous', { ...post, leaseToken }, signal, custody)
   // A non-custody hop of the same round (settlement / `afterEach`) re-enters the SAME hold.
   await rounds.send(
     'anonymous',
-    { method: 'DELETE', url: `${ORIGIN}/api/items/1`, session: 'r1:1', leaseToken, hopCustody: 'isolated_prove' },
+    {
+      method: 'DELETE',
+      url: `${ORIGIN}/api/items/1`,
+      session: 'r1:1',
+      leaseToken,
+      hopCustody: 'isolated_prove',
+    },
     signal,
   )
   const [first, second] = sentReqs

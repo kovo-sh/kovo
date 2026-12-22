@@ -121,7 +121,10 @@ describe('csrf warm-up hops carry their round custody', () => {
   async function warm(round: 0 | 1): Promise<readonly Hop[]> {
     const h = hostOver(round)
     // A settling round (the warm-up's gate) of either custody.
-    const state = { ...h.state, settlementIntent: { kind: 'tenancy' as const, mode: 'write' as const } }
+    const state = {
+      ...h.state,
+      settlementIntent: { kind: 'tenancy' as const, mode: 'write' as const },
+    }
     const hop = {
       persona: 'alice',
       method: 'POST',
@@ -135,12 +138,18 @@ describe('csrf warm-up hops carry their round custody', () => {
 
   it('shared explore round: the warm-up hop is shared_explore', async () => {
     const hops = await warm(0)
-    assert.ok(hops.every(x => x.custody === 'shared_explore'), JSON.stringify(hops))
+    assert.ok(
+      hops.every(x => x.custody === 'shared_explore'),
+      JSON.stringify(hops),
+    )
   })
 
   it('isolated proof round: the warm-up hop is isolated_prove', async () => {
     const hops = await warm(1)
-    assert.ok(hops.every(x => x.custody === 'isolated_prove' && x.approved), JSON.stringify(hops))
+    assert.ok(
+      hops.every(x => x.custody === 'isolated_prove' && x.approved),
+      JSON.stringify(hops),
+    )
   })
 })
 
