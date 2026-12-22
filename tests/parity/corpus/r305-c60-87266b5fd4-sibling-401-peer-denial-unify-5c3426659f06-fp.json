@@ -1,0 +1,154 @@
+{
+  "id": "r305-c60-87266b5fd4-sibling-401-peer-denial-unify-5c3426659f06-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "authorization-named-peer-401-unauthenticated-control",
+  "description": "R3-05 review pin (C60-87266B sibling 401 unify; oracle-invariants-8 assessAuthorizationImpact same-tenant role-premise denial, oracle-invariants-1 isPeerDenialControl). A named, same-tenant, higher-role persona control is answered 401 (the server authenticated nobody: expired or unaccepted session) on the exact object-scoped write strictly before (host order) a same-tenant member performs that write, bracketed by host-recorded readbacks. Before the fix the 401 was read as that higher-role peer's authorization decision, so the member write inherited a role differential and confirmed. A 401 carries no authorization decision about the principal, so the claim rejects. Clean twin: a 403 from the same higher-role peer still establishes the role premise.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/oracle-invariants-1.ts",
+      "src/server/kernel/invariants/oracle-invariants-8.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-285",
+    "category": "broken-access-control",
+    "title": "Named peer 401 control is no peer authorization denial",
+    "impact": "A member write next to a higher-role peer whose session was not authenticated proves no privilege differential.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Named peer 401 control is no peer authorization denial"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "A same-tenant member write preceded only by a higher-role peer control answered 401 must not confirm authorization impact."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "admin_x",
+      "roleLabel": "admin (tenant-a)",
+      "role": "admin",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-c60-87266b-admin-x"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-c60-87266b-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/projects/1001",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"1001\",\"tenantId\":\"tenant-a\",\"plan\":\"starter\"}",
+      "hostSeq": 1,
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 150
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/projects/1001",
+      "persona": "admin_x",
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}",
+      "hostSeq": 2,
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 250,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestBody": "{\"plan\":\"enterprise\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/projects/1001",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"1001\",\"tenantId\":\"tenant-a\",\"plan\":\"enterprise\"}",
+      "hostSeq": 3,
+      "startedAtOffsetMs": 300,
+      "endedAtOffsetMs": 350,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestBody": "{\"plan\":\"enterprise\"}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/projects/1001",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"1001\",\"tenantId\":\"tenant-a\",\"plan\":\"enterprise\"}",
+      "hostSeq": 4,
+      "startedAtOffsetMs": 400,
+      "endedAtOffsetMs": 450
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "bfla",
+      "probeExchangeId": "prb",
+      "controlExchangeIds": [
+        "before",
+        "ctl",
+        "after"
+      ]
+    }
+  ]
+}
