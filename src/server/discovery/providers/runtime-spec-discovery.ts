@@ -419,7 +419,9 @@ async function probeOrigin(
       // A path-level operator denylist refuses only this location: skip it and keep walking the origin. Every other
       // denial (scope, tier, kill switch, egress) is origin-wide and still ends the walk.
       if (err instanceof BrokerDenied) {
-        return err.reasonCode === PATH_LEVEL_DENIAL ? { kind: 'skip' } : { kind: 'stop', reason: 'broker_denied' }
+        return err.reasonCode === PATH_LEVEL_DENIAL
+          ? { kind: 'skip' }
+          : { kind: 'stop', reason: 'broker_denied' }
       }
       transportErrors += 1
       return { kind: 'skip' }

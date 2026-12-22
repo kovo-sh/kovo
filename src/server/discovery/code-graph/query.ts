@@ -224,7 +224,10 @@ function externalCallSites(
      FROM calls c JOIN files f ON f.id = c.file_id
      WHERE c.caller_id IS NULL AND (${where}) ORDER BY f.path, c.line, c.id`,
   )
-  return { defs: rowsOf(stmt.all(target), DEF), moduleSites: rowsOf(modStmt.all(target), MODULE_SITE) }
+  return {
+    defs: rowsOf(stmt.all(target), DEF),
+    moduleSites: rowsOf(modStmt.all(target), MODULE_SITE),
+  }
 }
 
 /** Module-scope call sites with a resolved edge (rank-filtered) into any of `targetIds`. */
@@ -236,7 +239,11 @@ function moduleScopeCallers(s: QuerySession, targetIds: readonly number[], rank:
        WHERE e.caller_id IS NULL AND e.rank <= ? AND e.target_id IN (SELECT value FROM json_each(?))
        ORDER BY f.path, c.line, c.id`,
   )
-  return rowsOf(stmt.all(rank, JSON.stringify(targetIds)), { target: 'int', tier: 'str', ...MODULE_SITE })
+  return rowsOf(stmt.all(rank, JSON.stringify(targetIds)), {
+    target: 'int',
+    tier: 'str',
+    ...MODULE_SITE,
+  })
 }
 
 function reportFrontier(s: QuerySession, up: boolean, seedJson: string): void {
@@ -332,7 +339,10 @@ const closure =
       ]
       for (const m of sites) {
         const facts = `d=${m.depth} tier=${m.tier} def=<module> call=${m.callee}`
-        s.emit({ ...m, module_scope: true }, `${m.path}:${m.line}: ${s.src(m.path, m.line)}  # ${facts}`)
+        s.emit(
+          { ...m, module_scope: true },
+          `${m.path}:${m.line}: ${s.src(m.path, m.line)}  # ${facts}`,
+        )
       }
       moduleSiteCount = sites.length
     }
