@@ -17,10 +17,6 @@ import { afterEach, describe, it } from 'node:test'
 import { summarizeCoverage } from '../src/server/core/coverage/coverage-summary.ts'
 import type { CoverageLedgerSnapshot } from '../src/server/core/coverage/coverage-summary.ts'
 import type { ExploreScriptExchange } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import {
-  createSourceModulesTelemetry,
-  withSourceModulesTelemetry,
-} from '../src/server/engine/coding-swarm/coordinator-coverage-facts.ts'
 import { proveDispositionOf } from '../src/server/engine/coding-swarm/prove-rejection-disposition.ts'
 import {
   RootOrchestrator,
@@ -194,19 +190,7 @@ describe('Root untouched-surface raw facts', () => {
     assert.deepEqual(ledger.unprobedRouteFamilies(), [])
   })
 
-  it('dirs_touched rides the telemetry overlay and the ledger summary alike', () => {
-    const t = createSourceModulesTelemetry(
-      ['src/a.ts', 'src/b.ts', 'lib/c.ts', 'root.ts'],
-      () => {},
-    )
-    t.observeRead('/repos/app-a/src/a.ts')
-    t.observeRead('src/b.ts')
-    assert.deepEqual(t.progress(), { inspected: 2, total: 4, dirsTouched: 1, dirsTotal: 3 })
-    assert.deepEqual(
-      t.untouchedDirs(),
-      ['./', 'lib/'],
-      'sorted set diff of every dir minus touched',
-    )
+  it('dirs_touched rides the ledger summary', () => {
     const snapshot = {
       version: 1,
       whiteBox: true,
@@ -225,12 +209,6 @@ describe('Root untouched-surface raw facts', () => {
     assert.equal(ledger.sourceModules.dirsTouched, 1)
     assert.equal(ledger.sourceModules.dirsTotal, 2)
     assert.deepEqual(ledger.sourceModules.untouchedDirs, ['lib/'])
-    assert.equal(withSourceModulesTelemetry(ledger, t), ledger, 'ledger-tracked counts win')
-    const empty = { ...ledger, sourceModules: { ...ledger.sourceModules, total: 0 } }
-    const overlaid = withSourceModulesTelemetry(empty, t).sourceModules
-    assert.deepEqual([overlaid.dirsTouched, overlaid.dirsTotal], [1, 3])
-    assert.deepEqual(overlaid.untouchedDirs, ['./', 'lib/'])
-    t.dispose()
   })
 })
 

@@ -1,10 +1,9 @@
 /**
  * Rung-1 loopback gate (< 5s) for the coordinator engine cutover over the PRODUCTION in-process seam runtime:
  *
- *   - `source_modules` telemetry: the live seam's read-only `repo-files.txt` telemetry
- *     (`coding_swarm.source_modules.telemetry_bound`) reaches the Root's `[host progress]` footer
- *     (`renderRootFooter`) as `source_modules=<inspected>/<total>` through the real `codingSwarmEngine`, while the
- *     coverage ledger stays unseeded (its `gatingModules()` owe nothing: telemetry never gates completion);
+ *   - `source_modules`: the Root's `[host progress]` footer (`renderRootFooter`) carries the coverage ledger's own
+ *     `source_modules=<inspected>/<total>` through the real `codingSwarmEngine` (the unseeded ledger reports `0/0`;
+ *     the retired `repo-files.txt` telemetry overlay no longer rewrites it);
  *   - legacy retirements: the per-round `explore-auto-matrix-boarding.ts` module is folded into the one boarding path
  *     (`host-confirmation-boarding.ts`), and the O(N^2) re-read + rewrite `/kovo-shared/probe-coverage.jsonl` plane is
  *     gone from the shared-plane surface, its README and the session opening.
@@ -78,7 +77,7 @@ function scriptedRoot() {
 }
 
 describe('coordinator engine cutover over the in-process seam (loopback)', () => {
-  it('the Root footer carries repo-files telemetry as source_modules=<inspected>/<total>; no module gates', async () => {
+  it('the Root footer carries the ledger source_modules=<inspected>/<total>; no module gates', async () => {
     const srv = createServer((_req, res) => {
       res.writeHead(200, { 'content-type': 'application/json' })
       res.end('{}')
@@ -89,9 +88,7 @@ describe('coordinator engine cutover over the in-process seam (loopback)', () =>
     const target = `http://127.0.0.1:${addr.port}`
     const rt = await createSeamScanRuntime({ target, repoDir: makeRepo() })
     try {
-      assert.equal(rt.counters()['coding_swarm.source_modules.telemetry_bound'], 1)
-      const { total } = rt.getCoverageSummary().sourceModules
-      assert.ok(total >= 3, `total=${total}`)
+      assert.equal(rt.counters()['coding_swarm.source_modules.telemetry_bound'], undefined)
       assert.ok(rt.repo)
       await rt.repo.readSlice('src/server.js', 1, 1)
 
@@ -106,9 +103,9 @@ describe('coordinator engine cutover over the in-process seam (loopback)', () =>
       assert.ok(rootTurns.length >= 2, `root turns=${rootTurns.length}`)
       const turn1 = rootTurns[1]!.req.messages.slice(rootTurns[0]!.req.messages.length)
       const footer = turn1.map(m => m.content ?? '').join('\n')
-      assert.match(footer, new RegExp(`source_modules=1/${total}`), footer)
+      assert.match(footer, /source_modules=0\/0/, footer)
 
-      // Telemetry only: the ledger itself still tracks no module, so nothing gates completion on it.
+      // The ledger tracks no module, so nothing gates completion on it.
       assert.equal(rt.coverage.exportSnapshot().sourceModules.length, 0)
       assert.equal(rt.coverage.getSummary().sourceModules.total, 0)
       assert.deepEqual(rt.getCoverageSummary().sourceModules.uninspected, [])

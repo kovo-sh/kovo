@@ -186,8 +186,6 @@ export interface SeamSurfaceBinding {
   seedSharedPlane(sharedDir: string, signal: AbortSignal): Promise<void>
   /** Teardown join: resolves once every code-graph build this surface started has settled (never rejects). */
   drainCodeGraph(): Promise<void>
-  /** The `repo-files.txt` projection lines (the walk's admitted files; `[]` on a black-box run). */
-  readonly repoFiles: readonly string[]
 }
 
 export function createSeamSurface(deps: SeamSurfaceDeps): SeamSurfaceBinding {
@@ -220,7 +218,6 @@ export function createSeamSurface(deps: SeamSurfaceDeps): SeamSurfaceBinding {
   const builds = new Set<Promise<void>>() // in-flight code-graph builds (run-scoped; emptied as each settles)
   return {
     port: { read },
-    repoFiles: topology === null ? [] : topology.digest.repoFiles.split('\n'),
     async seedSharedPlane(sharedDir, signal) {
       if (deps.externalReport !== null) {
         stageExternalReport(deps.externalReport, sharedDir)
