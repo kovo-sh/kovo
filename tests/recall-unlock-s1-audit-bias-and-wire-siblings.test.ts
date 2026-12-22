@@ -4,7 +4,7 @@
  *   (a) the Root brief carries no audit-vs-verify lane-role split (DJBLH S2a) while the KV-shared session prompts stay
  *       at their pinned token counts;
  *   (b) on a spec-less app (no discovered unsent route) a live-`2xx` `GET /:id` with no write sent on its shape is a
- *       raw `observed_read_only_id_route` gap (counted by `no_write_sibling`, an `observed` V_QED radar unit); an
+ *       raw `observed_read_only_id_route` gap (counted by `no_write_sibling`); an
  *       update AND a delete sent on the shape, or a discovered unsent route, keeps it off;
  *   (c) the orientation card names `declared_routes=0` as "no static spec";
  *   (d) a `shared_recon_destructive_refused` refusal on a swarm worker's hop records an open, route-anchored board lead
@@ -27,7 +27,6 @@ import {
   SeamBrokerRefusal,
 } from '../src/server/engine/coding-swarm/broker-refusal.ts'
 import { renderRootBrief } from '../src/server/engine/coding-swarm/coordinator-prompts.ts'
-import { proofProximityRadar } from '../src/server/engine/coding-swarm/proof-proximity.ts'
 import {
   RefusedWriteFrontier,
   refusedWriteLeadSink,
@@ -104,7 +103,7 @@ function ledgerOver(exchanges: ExploreScriptExchange[]): SwarmRouteLedger {
 }
 
 describe('(b) wire-observed read-only id routes (spec-less)', () => {
-  test('a live-2xx GET /:id with no write sent is a raw gap, counted and radar-observed', () => {
+  test('a live-2xx GET /:id with no write sent is a raw gap, counted', () => {
     const ledger = ledgerOver([
       ex('GET', '/api/notes/7', 200),
       ex('GET', '/api/notes', 200),
@@ -116,9 +115,6 @@ describe('(b) wire-observed read-only id routes (spec-less)', () => {
     assert.equal(observed.length, 1, JSON.stringify(cov.routeStrataGaps))
     assert.ok(observed[0]!.startsWith('GET /api/notes/'), observed[0])
     assert.equal(noWriteSiblingOpCount(cov), 1, 'no_write_sibling is no longer vacuously 0')
-    const unit = proofProximityRadar(cov).find(r => r.op === observed[0])
-    assert.equal(unit?.kind, 'observed')
-    assert.equal(unit?.vQed, 0.5)
   })
 
   test('an update and a delete sent on the id shape keep the route off the fact', () => {

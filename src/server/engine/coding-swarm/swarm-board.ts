@@ -35,6 +35,7 @@
  * every consumer (worker deltas, Coordinator footers, handoff seeds) renders.
  */
 import { createHash } from 'node:crypto'
+import type { Finding } from '../../../domain.ts'
 import { SWARM_BOARD_ENTRY_TEXT_MAX_BYTES } from '../../core/budgets/run-safety-budgets-swarm.ts'
 import { canonicalMethod } from '../../core/http/method-semantics.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
@@ -42,7 +43,6 @@ import { matchesTemplate } from '../../core/url/route-shape.ts'
 import { redactExactValues, type NamedSecret } from '../../redact.ts'
 import type { LeaseLens, RootWorkerMode } from './coordinator-tool-surface.ts'
 import { assertNever } from './seam-contracts.ts'
-import { emptyConfirmedBySeverity, type ConfirmedBySeverity } from './proof-proximity.ts'
 import {
   confirmationSeverityOf,
   type ConfirmedCapsule,
@@ -384,6 +384,10 @@ const sameLaneSlot = (a: HeldLease, lane: LeaseLane, slot: number): boolean =>
 /** Board poster id of host-authored attempt-group facts (never the Root's own id: it wakes `wait_for_workers`). */
 const ATTEMPT_GROUP_HOST_ID = 'host'
 
+/** Board confirmations by calibrated severity (`uncalibrated`: a floor / unpublished receipt). */
+type SeverityBucket = Finding['severity'] | 'uncalibrated'
+type ConfirmedBySeverity = Readonly<Record<SeverityBucket, number>>
+
 /** The append listener bound by {@link SwarmBoard.listen} (the worker pool's wake signal). */
 export type SwarmBoardListener = (event: SwarmBoardEvent) => void
 
@@ -395,8 +399,15 @@ export class SwarmBoard {
   private readonly attemptGroupK = new Map<string, number>()
   private readonly receipts = new Set<string>()
   private readonly operations = new Set<string>()
-  /** Distinct confirmations by calibrated receipt severity (the radar's `confirmed_by_sev`). */
-  private readonly bySeverity = emptyConfirmedBySeverity()
+  /** Distinct confirmations by calibrated receipt severity. */
+  private readonly bySeverity: Record<SeverityBucket, number> = {
+    critical: 0,
+    high: 0,
+    medium: 0,
+    low: 0,
+    informational: 0,
+    uncalibrated: 0,
+  }
   /** Area each worker was spawned on (scoped deltas resolve a `stopped` event's lease through it). */
   private readonly spawnAreas = new Map<string, string>()
   /** Mode each worker was spawned in: an `audit` worker never receives a lead (it cannot verify one). */

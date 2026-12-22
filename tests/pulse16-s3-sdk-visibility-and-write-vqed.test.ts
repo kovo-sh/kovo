@@ -1,13 +1,13 @@
 /**
  * PULSE16 S3: SDK recipe visibility, persona custody-lane tags, self-correcting option refusals and the live write
- * foothold on the proof-proximity radar.
+ * foothold on the raw Root idle surface.
  *
  *   - The session preamble and `kovo-run --help` both name `kovo.solveBaseline`, `kovo.proveSlot` and `kovo.chain`.
  *   - Roster labels tag `[explore-only]` (a dedicated recon seat) and `[prove-only]` (outside the explore recon lane).
  *   - `primitiveOptions` (every `kovo.diff` / `kovo.prove` / `kovo.proveSlot` options object) lists the sorted allowed
  *     keys beside the unknown one.
- *   - A single-stratum `2xx` `POST` / `PUT` / `PATCH` / `DELETE` on an id-bearing op is `unproved_2xx` (`V_QED = 1`) on
- *     the Root idle surface; a non-`2xx` write, an id-free write and a single-stratum read stay below it.
+ *   - A single-stratum `2xx` `POST` / `PUT` / `PATCH` / `DELETE` on an id-bearing op is an `unprovedLive2xxOps` row on
+ *     the Root idle surface; a non-`2xx` write, an id-free write and a single-stratum read are not.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -16,11 +16,6 @@ import { join } from 'node:path'
 import { afterEach, describe, it } from 'node:test'
 import type { ExploreScriptExchange } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { renderKovoRunHelp } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
-import {
-  emptyConfirmedBySeverity,
-  proofProximityFactsOf,
-  proofProximityRadar,
-} from '../src/server/engine/coding-swarm/proof-proximity.ts'
 import type { RouteCoverageFacts } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
 import { rootIdleSurfaceOf } from '../src/server/engine/coding-swarm/root-idle-surface.ts'
 import type { SwarmFloorPersona } from '../src/server/engine/coding-swarm/swarm-floor.ts'
@@ -126,7 +121,7 @@ describe('primitiveOptions: unknown option refusals list the allowed keys', () =
   })
 })
 
-describe('single-stratum live write footholds rank at V_QED = 1', () => {
+describe('single-stratum live write footholds surface as unprovedLive2xxOps', () => {
   const dirs: string[] = []
   afterEach(() => {
     for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
@@ -176,20 +171,9 @@ describe('single-stratum live write footholds rank at V_QED = 1', () => {
       ex('owner', 'POST', '/api/docs', 201), // an id-free create: no object to cross
       ex('owner', 'GET', '/api/docs/2', 200), // a single-stratum read: no differential yet
     ])
-    const vQed = new Map(proofProximityRadar(routes).map(r => [r.op, r]))
-    for (const op of [
-      'DELETE /api/docs/:id',
-      'PATCH /api/docs/:id',
-      'PUT /api/notes/:id',
-      'POST /api/docs/:id/share',
-    ]) {
-      assert.equal(vQed.get(op)?.kind, 'unproved_2xx', op)
-      assert.equal(vQed.get(op)?.vQed, 1, op)
-    }
-    for (const op of ['PATCH /api/tags/:id', 'POST /api/docs', 'GET /api/docs/:id']) {
-      assert.notEqual(vQed.get(op)?.kind, 'unproved_2xx', op)
-      assert.ok((vQed.get(op)?.vQed ?? 0) < 1, op)
-    }
+    const unproved = new Set(routes.unprovedLive2xxOps.map(u => u.op))
+    for (const op of ['PATCH /api/tags/:id', 'POST /api/docs', 'GET /api/docs/:id'])
+      assert.equal(unproved.has(op), false, op)
 
     const surface = rootIdleSurfaceOf({
       idleWorkerSlots: 1,
@@ -198,8 +182,6 @@ describe('single-stratum live write footholds rank at V_QED = 1', () => {
       unprobedRouteFamilies: () => [],
       routes,
       routeCoverageFile: null,
-      proofProximity: r =>
-        proofProximityFactsOf(proofProximityRadar(r), emptyConfirmedBySeverity(), 0),
     })
     assert.equal(surface?.slots, 'idle')
     if (surface?.slots !== 'idle') return
@@ -209,7 +191,5 @@ describe('single-stratum live write footholds rank at V_QED = 1', () => {
       'POST /api/docs/:id/share',
       'PUT /api/notes/:id',
     ])
-    assert.match(surface.proofProximity.facts, /unescalated_footholds=4/)
-    assert.equal(surface.proofProximity.topUcb?.vQed, 1)
   })
 })
