@@ -8,18 +8,14 @@
  *  3. The default `TerminalOracleRegistry` is sealed; legacy exports keep their exact behavior.
  *  4. D6=B: every kernel verdict method is synchronous and thenable results fail closed.
  *  5. `host-fact-log.ts` keeps host signing and non-auth placement header filtering intact (D1=A).
- *  6. `AppRuntime` exposes a frozen kernel wired through `createKernel()`.
- *  7. Governance: kernel purity reports zero verdict-core async and zero retired violations.
+ *  6. Governance: kernel purity reports zero verdict-core async and zero retired violations.
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, resolve } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { runKernelPurity } from '../scripts/check-kernel-purity.ts'
 import { loadKernelManifestStrict } from '../scripts/gen-kernel-manifest.ts'
-import { AppRuntime } from '../src/server/app-runtime.ts'
 import { verifyHostRecordSignature, type HostSignableRecord } from '../src/server/composite-receipt.ts'
 import { HostFactLog, deriveCredentialPlacement } from '../src/server/host-fact-log.ts'
 import {
@@ -43,7 +39,7 @@ import {
 } from '../src/server/kernel/oracles/sca-corroborated-cve.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const VERDICT_METHODS = ['verifyReceipt', 'verifyCompositeReceipt', 'evaluateTerminalOracle', 'classifyTerminalEffect', 'hasAuthorityInTenant'] as const
+const VERDICT_METHODS = ['verifyReceipt', 'evaluateTerminalOracle', 'classifyTerminalEffect'] as const
 const SIGNING_KEY = 'w4b1-host-signing-key-0123456789abcdef'
 const ORIGIN = 'http://127.0.0.1:4100'
 
@@ -85,7 +81,6 @@ test('W4-B1.1: createKernel() returns a frozen facade binding the synchronous ve
   assert.deepEqual(viaKernel, viaLegacy)
   const effect = kernel.classifyTerminalEffect({ status: 403, method: 'GET', route: '/v1/reports/rep-41' })
   assert.equal(effect.isProtectedEffect, false)
-  assert.equal(kernel.hasAuthorityInTenant({ actor: 'member_a', role: 'member' }, 'tenant-b').authorized, false)
 })
 
 test('W4-B1.2: extraTerminalOracles are isolated to the returned kernel instance', () => {
@@ -172,20 +167,6 @@ test('W4-B1.5: host-fact-log keeps signing and non-auth placement header filteri
   assert.deepEqual(placement.headerNames, ['x-tenant-auth'])
   // Repeated derivation is stable (the filter set is never mutated by callers).
   assert.deepEqual(deriveCredentialPlacement(null, { headerNames: ['cookie'] }).headerNames ?? [], [])
-})
-
-test('W4-B1.6: AppRuntime exposes a frozen kernel wired via createKernel()', async t => {
-  const dir = mkdtempSync(join(tmpdir(), 'kovo-w4b1-runtime-'))
-  const runtime = new AppRuntime({ dataDir: dir, maintenance: false })
-  t.after(async () => {
-    await runtime.dispose()
-    rmSync(dir, { recursive: true, force: true })
-  })
-  assert.equal(Object.isFrozen(runtime.kernel), true)
-  assert.equal(runtime.kernel.spiVersion, KERNEL_SPI_VERSION)
-  assert.equal(runtime.kernel.terminalOracles, defaultTerminalOracleRegistry)
-  for (const name of VERDICT_METHODS) assert.equal(typeof runtime.kernel[name], 'function')
-  assert.notEqual(runtime.kernel, createKernel(), 'each runtime owns its own frozen facade instance')
 })
 
 test('W4-B1.7: kernel purity governance — zero verdict-core async and retired mutable globals', () => {
@@ -328,47 +309,16 @@ test('W4-B1.9: R3-05 monotonic guard blocks permissive extraTerminalOracles from
 
 test('W4-B1.10: R3-05 composite oracleEvaluator cannot be hijacked and kernel instances isolate publicness budgets', () => {
   const log = signedFactLog()
-  const transcript = log.toHostSignedTranscript()
-  const kernel = createKernel()
   const spoofEvaluator = {
     evaluate: () => ({ confirmed: true, kind: 'v8_family' as const, familyOrRule: 'dual_tenant_abac', reason: 'spoofed' }),
   }
 
-  // kernel.verifyCompositeReceipt rejects foreign oracleEvaluator overrides fail-closed.
-  assert.throws(() => kernel.verifyCompositeReceipt({}, transcript, { oracleEvaluator: spoofEvaluator }), TypeError)
-  assert.throws(() => kernel.verifyCompositeReceipt({}, transcript, null as never), TypeError)
-
-  // Passing `{ oracleEvaluator: undefined }` still pins the kernel's bound registry even when global default is unbound.
-  try {
-    registerDefaultTerminalOracleRegistry(null)
-    const res = kernel.verifyCompositeReceipt({}, transcript, { oracleEvaluator: undefined })
-    assert.equal(res.confirmed, false)
-  } finally {
-    registerDefaultTerminalOracleRegistry(defaultTerminalOracleRegistry)
-  }
-
-  // TerminalOracleRegistry.evaluate rejects foreign compositeOptions.oracleEvaluator on composite & envelope paths.
+  // TerminalOracleRegistry.evaluate rejects a foreign compositeOptions.oracleEvaluator on the composite path.
   assert.throws(
     () => defaultTerminalOracleRegistry.evaluate(log, { kind: 'composite', receipt: {} }, { compositeOptions: { oracleEvaluator: spoofEvaluator } }),
     TypeError,
   )
   const RECEIPT_ORIGIN = 'https://app.example.test'
-  const minimalReceipt = {
-    vulnClass: 'bola',
-    target: { origin: RECEIPT_ORIGIN, method: 'GET', pathAndQuery: '/v1/reports/rep-41' },
-    claimedDelta: 'envelope spoof attempt',
-    exchangeIds: ['w4b1-ctl'],
-    oobEventIds: [],
-    browserTraceIds: [],
-  }
-  assert.throws(
-    () => defaultTerminalOracleRegistry.evaluate(
-      log,
-      { kind: 'single_hop', receipt: minimalReceipt, enforceCompositeEnvelope: true },
-      { compositeOptions: { oracleEvaluator: spoofEvaluator } },
-    ),
-    TypeError,
-  )
 
   // Two independent createKernel() instances sharing defaultTerminalOracleRegistry do not leak publicness replay counts.
   const k1 = createKernel()

@@ -7,11 +7,6 @@
  * extension is isolated to that instance and never mutates `defaultTerminalOracleRegistry` or any other
  * kernel. Hydrators, receipt builders and host-fact-log signing stay inside R3-05 (D1=A).
  */
-import {
-  verifyCompositeReceipt,
-  type CompositeVerifyOptions,
-  type HostSignedTranscript,
-} from '../composite-receipt.ts'
 import type { HostFactLog } from '../host-fact-log.ts'
 import { PublicnessReplayBudgetLedger } from '../proof-kernel/publicness.ts'
 import type { KernelConfirmedVerdict } from '../../shared/brands.ts'
@@ -24,7 +19,6 @@ import {
   type TerminalOraclePolicyContext,
   type TerminalOracleResult,
 } from '../terminal-oracle-registry.ts'
-import { hasAuthorityInTenant } from '../v8-oracle-hydrate.ts'
 import type { AuthzFamily, CrossTenantDeltaRequest } from './causal/adapters/authz-causal-bridge.ts'
 import {
   settleCausalProofRequest,
@@ -178,7 +172,6 @@ export interface KernelVerdictBindings extends KernelVerdictCore {
   ) =>
     | (ReceiptVerification & { readonly confirmed: false })
     | KernelConfirmedVerdict<ReceiptVerification>
-  readonly verifyCompositeReceipt: typeof verifyCompositeReceipt
   readonly evaluateTerminalOracle: (
     factLog: HostFactLog,
     pointerRef: TerminalOraclePointerRef,
@@ -203,7 +196,6 @@ export interface KernelVerdictBindings extends KernelVerdictCore {
   readonly evaluateFlowCanary: typeof evaluateFlowCanary
   readonly evaluateIdentityBindingOracle: typeof evaluateIdentityBindingOracle
   readonly evaluateUniversalImpact: typeof evaluateUniversalImpact
-  readonly hasAuthorityInTenant: typeof hasAuthorityInTenant
   readonly evaluateCausalProof: CausalProofFacade
 }
 
@@ -341,30 +333,6 @@ export function createKernel(opts: CreateKernelOptions = {}): BoundKernel {
       const res = assertSynchronousVerdict(verifyReceipt(...args), 'kernel.verifyReceipt')
       return res.confirmed ? mintKernelConfirmedVerdict(res) : { ...res, confirmed: false as const }
     },
-    // R3-05: always pin this kernel's bound sealed registry; overriding `oracleEvaluator` fails closed.
-    verifyCompositeReceipt: (
-      rawReceipt: unknown,
-      hostTranscript: HostSignedTranscript,
-      options: CompositeVerifyOptions = {},
-    ) => {
-      if (options === null || typeof options !== 'object' || Array.isArray(options)) {
-        throw new TypeError(
-          'kernel.verifyCompositeReceipt: options must be an object (fail-closed).',
-        )
-      }
-      if (options.oracleEvaluator !== undefined && options.oracleEvaluator !== registry) {
-        throw new TypeError(
-          'kernel.verifyCompositeReceipt: cannot override the kernel-bound terminal oracle registry (fail-closed; build a dedicated kernel via createKernel({ extraTerminalOracles }) instead).',
-        )
-      }
-      return assertSynchronousVerdict(
-        verifyCompositeReceipt(rawReceipt, hostTranscript, {
-          ...options,
-          oracleEvaluator: registry,
-        }),
-        'kernel.verifyCompositeReceipt',
-      )
-    },
     evaluateTerminalOracle: (
       factLog: HostFactLog,
       pointerRef: TerminalOraclePointerRef,
@@ -444,8 +412,6 @@ export function createKernel(opts: CreateKernelOptions = {}): BoundKernel {
       ),
     evaluateUniversalImpact: (...args: Parameters<typeof evaluateUniversalImpact>) =>
       assertSynchronousVerdict(evaluateUniversalImpact(...args), 'kernel.evaluateUniversalImpact'),
-    hasAuthorityInTenant: (...args: Parameters<typeof hasAuthorityInTenant>) =>
-      assertSynchronousVerdict(hasAuthorityInTenant(...args), 'kernel.hasAuthorityInTenant'),
     evaluateCausalProof,
     resolveTerminalOracle: (id: string): TerminalOracleDescriptor | null =>
       catalog.descriptors.get(id) ?? null,
