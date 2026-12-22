@@ -138,7 +138,10 @@ export async function settleDbInsertBracket(
   const signal = effectiveRoundSignal(state.signal)
   const dispatch = hostPreProbeArmDispatch(core, state, 'round')
   const ledger = state.dbRowSnapshots
-  /** Replay `ex` as `persona` (credentials stripped; a persona's are the broker's), its own demand per `tag`. */
+  /**
+   * Replay `ex`'s resolved wire request (its transport-set content type and body) as `persona`, credentials stripped
+   * (a persona's are the broker's), each bracket member its own demand per `tag`.
+   */
   const send = async (tag: string, ex: RecordedProveExchange, persona: string) => {
     const url = `${ex.origin}${ex.pathAndQuery}`
     const body = ex.requestBody
@@ -150,7 +153,7 @@ export async function settleDbInsertBracket(
       request: {
         method: ex.method,
         url,
-        headers: scriptAnonReplayHeaders(core, ex.actorPersona, ex.rawRequestHeaders),
+        headers: scriptAnonReplayHeaders(core, ex.actorPersona, ex.requestHeaders),
         ...(body === undefined ? {} : { body }),
         role: `db_insert_${tag}`,
       },
