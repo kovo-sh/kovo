@@ -46,6 +46,7 @@ const ZC_CHECK = join(REPO, 'scripts', 'check-zero-contention-registries.ts')
 const ORACLES_REL = 'src/server/verify/coding-prove/oracles'
 const SPECS_REL = `${ORACLES_REL}/generated-oracle-specs.ts`
 const SETTLEMENTS_REL = `${ORACLES_REL}/generated-oracle-settlements.ts`
+const PROJECTORS_REL = `${ORACLES_REL}/generated-oracle-projectors.ts`
 /** The runtime import closure of the committed route rows (so a temp root can load the generated index). */
 const ROUTE_ROW_DEPS = [
   // The settlement-kind vocabulary the zero-contention route-branch ratchet reads (`SETTLEMENT_KINDS`).
@@ -388,7 +389,7 @@ describe('zero-contention wiring', () => {
   it('the merge train regenerates every per-oracle index output from the discovery root', () => {
     const [kind] = ZERO_CONTENTION_KINDS
     assert.ok(kind)
-    assert.deepEqual(kind.outputs, [SPECS_REL, SETTLEMENTS_REL])
+    assert.deepEqual(kind.outputs, [SPECS_REL, SETTLEMENTS_REL, PROJECTORS_REL])
     for (const path of kind.outputs) {
       const row = GENERATED_JSON_REGISTRY.find(r => r.path === path)
       assert.ok(row, `${path} has a merge-train regen row`)
