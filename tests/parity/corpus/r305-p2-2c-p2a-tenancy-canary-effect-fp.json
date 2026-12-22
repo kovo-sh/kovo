@@ -1,7 +1,7 @@
 {
   "id": "r305-p2-2c-p2a-tenancy-canary-effect-fp",
   "side": "fp",
-  "archetype": "p2-2c-p2a-tenancy-canary-write-unminted-mutation",
+  "archetype": "v10-tenancy-canary-p2a-write-unminted-mutation",
   "description": "Clean twin of the cross-tenant canary write: the tenant-B probe writes a low-entropy, non-host-minted value (no kovo_tc_ mutation canary) and the tenant-A owner readback shows it. With no fresh >= 127-bit host-minted mutation canary, a before-null / readback-only write witness cannot attribute the value to the probe, so it MUST reject (P-2a tenancy_canary effect seal: before: null only for fresh host-minted mutation canaries).",
   "covers": {
     "files": [
