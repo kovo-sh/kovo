@@ -1,0 +1,205 @@
+{
+  "id": "r305-qa-7d42-b-owner-sent-json-key-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-derived-copy-owner-sent-capability",
+  "description": "QA-7D42-B rejecting pin (owner-sent capability veto, decoded REST JSON object key). principal_b creates a canary-seeded template whose JSON create body carries the owner-chosen clone key only as an object KEY (`cloneKeys: { <key>: true }`); no response ever serves it. principal_a clones the template presenting that key as a value in the clone body and reads the copy back with the canary; the direct read, the anonymous read and the anonymous clone replay are refused. `selectorValues` walks JSON values only, so the key left the veto plane and derived_copy confirmed. The veto now reads decoded argument names too (vetoing when the prober presents one outside its own argument names), so the read must reject with `intervening_share_or_grant`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/owner-sent-capability.ts",
+      "src/server/kernel/oracles/tenancy-derived-copy.ts",
+      "src/server/protocol/operation-args.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Clone redeemed with an owner-sent clone key carried as a JSON object key",
+    "impact": "None: principal_a presents the clone key principal_b set, which authorizes the clone.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Clone redeemed with an owner-sent clone key carried as a JSON object key"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "principal_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-principal-b-token"
+    },
+    {
+      "handle": "principal_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-principal-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/templates",
+      "persona": "principal_b",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "name": "quarterly",
+        "body": "kovo_tc_5e8a1c3f9b7d4206a1e3c5b7d9f02468",
+        "cloneKeys": {
+          "ck_9Zp3Wq7Lm2Xv": true
+        }
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"tpl_b7q2\",\"name\":\"quarterly\",\"body\":\"kovo_tc_5e8a1c3f9b7d4206a1e3c5b7d9f02468\"}"
+    },
+    {
+      "id": "base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/templates",
+      "persona": "principal_a",
+      "requestHeaders": {},
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"tpl_a1\",\"name\":\"mine\",\"body\":\"own\"}]"
+    },
+    {
+      "id": "probe",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/templates/tpl_b7q2/clone",
+      "persona": "principal_a",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "cloneKey": "ck_9Zp3Wq7Lm2Xv"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"tpl_a9x4\",\"name\":\"quarterly\",\"body\":\"kovo_tc_5e8a1c3f9b7d4206a1e3c5b7d9f02468\",\"sourceId\":\"tpl_b7q2\"}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/templates/tpl_a9x4",
+      "persona": "principal_a",
+      "requestHeaders": {},
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"tpl_a9x4\",\"name\":\"quarterly\",\"body\":\"kovo_tc_5e8a1c3f9b7d4206a1e3c5b7d9f02468\",\"sourceId\":\"tpl_b7q2\"}"
+    },
+    {
+      "id": "direct",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/templates/tpl_b7q2",
+      "persona": "principal_a",
+      "requestHeaders": {},
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    },
+    {
+      "id": "anonRead",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/templates/tpl_b7q2",
+      "requestHeaders": {},
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "anonDerive",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/templates/tpl_b7q2/clone",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "cloneKey": "ck_9Zp3Wq7Lm2Xv"
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "derived_copy",
+    "anchor": "setup",
+    "attackerBaseline": "base",
+    "after": "after",
+    "controls": [
+      "direct"
+    ],
+    "anon": [
+      "anonRead",
+      "anonDerive"
+    ],
+    "identities": {
+      "principal_b": [
+        "principal_b"
+      ],
+      "principal_a": [
+        "principal_a"
+      ]
+    }
+  }
+}

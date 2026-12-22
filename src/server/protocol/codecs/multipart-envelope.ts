@@ -13,6 +13,12 @@ export interface MultipartPart {
   readonly name: string | null
   readonly filename?: string
   readonly partContentType?: string
+  /**
+   * Every part header value the sender chose except the `Content-Disposition` field `name` (a field name is schema, like a
+   * JSON object key): each other header line verbatim, the disposition type, and each other disposition parameter as
+   * `key=value` (`filename`, RFC 5987 `filename*`, any extension parameter).
+   */
+  readonly headerValues: readonly string[]
 }
 
 /** Decoded `multipart/*` envelope; `boundarySource` is wire provenance (`body` = inferred from a header-less capture). */
@@ -108,14 +114,20 @@ function decodePart(chunk: string, eol: string): MultipartPart | null {
   if (at < 0) return null
   const rawHeaders = chunk.slice(0, at)
   let cd: Map<string, string> | null | undefined, partContentType: string | undefined
+  const headerValues: string[] = []
   for (const line of rawHeaders.split(/\r?\n/)) {
     const colon = line.indexOf(':'),
       h = line.slice(0, Math.max(colon, 0)).trim().toLowerCase(),
       v = line.slice(colon + 1).trim()
     if (h === 'content-type') partContentType = v
-    if (h !== 'content-disposition') continue
+    if (h !== 'content-disposition') {
+      headerValues.push(line)
+      continue
+    }
     // A repeated disposition (parsers disagree on first- vs last-wins) or an unparseable one makes the part ambiguous.
     if (cd !== undefined || (cd = headerParams(v)) === null) return null
+    headerValues.push(v.split(';', 1)[0] ?? '')
+    for (const [k, pv] of cd) if (k !== 'name') headerValues.push(`${k}=${pv}`)
   }
   // RFC 5987 `name*` is decoded by some server parsers and ignored by others: the field name is ambiguous.
   if (cd && [...cd.keys()].some(k => k.startsWith('name*'))) return null
@@ -128,6 +140,7 @@ function decodePart(chunk: string, eol: string): MultipartPart | null {
     name,
     ...(filename !== undefined ? { filename } : {}),
     ...(partContentType !== undefined ? { partContentType } : {}),
+    headerValues,
   }
 }
 

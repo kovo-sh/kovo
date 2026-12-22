@@ -436,6 +436,24 @@ export function decodeFormFields(
   return { fields, dup }
 }
 
+/** Whether a JSON body key shadows a same-named query arg (two readings: the server may bind either one). */
+export function jsonBodyShadowsQuery(
+  body: Readonly<Record<string, unknown>>,
+  query: Readonly<Record<string, string>>,
+): boolean {
+  return Object.keys(body).some(k => Object.hasOwn(query, k))
+}
+
+/** JSON body args; a key shadowing a query arg keeps both readings as `[query, body]`, never overwriting the query value. */
+function jsonBodyArgs(
+  body: Readonly<Record<string, unknown>>,
+  query: Readonly<Record<string, string>>,
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {}
+  for (const [k, v] of Object.entries(body)) setArg(out, k, Object.hasOwn(query, k) ? [query[k], v] : v)
+  return out
+}
+
 /** REST request: `METHOD /normalized/path`; args from query, path `:id` slots, and a JSON / form body. */
 export function decodeRestRequest(req: ProtocolRequestView): CodecRequestMatch {
   const argSlots: ArgSlot[] = []
@@ -450,7 +468,7 @@ export function decodeRestRequest(req: ProtocolRequestView): CodecRequestMatch {
   assignArgs(args, req.query)
   argSlots.push(...slotsFromRecord(req.query, 'query'))
   if (isRecord(req.bodyJson)) {
-    assignArgs(args, req.bodyJson)
+    assignArgs(args, jsonBodyArgs(req.bodyJson, req.query))
     argSlots.push(...slotsFromRecord(req.bodyJson, 'body'))
   } else if (
     typeof req.bodyText === 'string' &&

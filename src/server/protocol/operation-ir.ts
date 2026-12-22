@@ -69,6 +69,7 @@ export { ENVELOPE_SLOT_FOLD } from './codecs/rest-envelope.ts'
 export {
   canonicalArgShape,
   decodeRequestArgsMeta,
+  extractSelectorPlanes,
   extractSelectorValues,
   graphqlCollectionSelectionMatches,
 } from './operation-args.ts'

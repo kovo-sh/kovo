@@ -8,10 +8,9 @@
  * capability plane. Exempt: the caller's bound ids / sources / host mints and every principal_b route (path) value.
  */
 import { headerCI } from '../../core/http/header-read.ts'
-import { decodeMultipartEnvelope } from '../../protocol/operation-ir.ts'
+import { decodeMultipartEnvelope, extractSelectorPlanes } from '../../protocol/operation-ir.ts'
 import { isTransportHeaderKey } from '../fact-graph/predicates.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
-import { selectorValues } from '../fact-graph/builder.ts'
 import { safeSerialize } from '../fact-graph/oracle-fact-adapter.ts'
 import { isVolatileTransportHeader } from './request-credentials.ts'
 import {
@@ -31,10 +30,13 @@ const capToks = (s: string): string[] =>
  * client's own framing that every principal sends the same way (one operator profile `User-Agent`, one Chromium build): it
  * never carries a capability, and its arm holds no value, so it can never feed the veto. Header-name semantics, never a
  * cross-tenant sender count: `keepsAnchorContext` obliges the prober's direct-read twin to repeat every non-credential
- * anchor header, so a header-carried owner key would always look shared.
+ * anchor header, so a header-carried owner key would always look shared. QA-7D42-B: a decoded argument NAME (a JSON object
+ * key, a query key, a multipart field `name`) may carry an owner-chosen key too, but a shared field name is schema: it
+ * vetoes only when the prober presents it outside its own decoded argument names ({@link presentsOutsideNames}).
  */
 export type OwnerSentValue =
   | { readonly kind: 'argument'; readonly value: string }
+  | { readonly kind: 'argument_name'; readonly value: string }
   | { readonly kind: 'application_header'; readonly value: string }
   | { readonly kind: 'client_framing_header'; readonly name: string }
 const isClientFramingHeader = (name: string): boolean => {
@@ -50,8 +52,9 @@ const isClientFramingHeader = (name: string): boolean => {
 }
 /**
  * R3-05 P0 6d8a517d38b4: the selector args of a decoded `multipart/*` body are its part bodies only, yet every part header
- * block (a file part's `filename`, a part `Content-Type` parameter), the preamble and the epilogue are planes principal_b
- * chose too. A body that is not one framed envelope keeps its raw text whole (fail closed).
+ * value (a file part's `filename` / `filename*`, a part `Content-Type` parameter), the preamble and the epilogue are planes
+ * principal_b chose too. QA-7D42-B: the `Content-Disposition` field `name` is an argument name (read as one by the decoded
+ * args), never a framing value. A body that is not one framed envelope keeps its raw text whole (fail closed).
  */
 function multipartFramingValues(f: FactExchange, req: SealedRequest): string[] {
   const ct = headerCI(f.requestHeaders, 'content-type')
@@ -59,21 +62,22 @@ function multipartFramingValues(f: FactExchange, req: SealedRequest): string[] {
   const env = decodeMultipartEnvelope(ct, req.text ?? undefined)
   return env === null
     ? [req.text ?? '']
-    : [env.preamble, ...env.parts.map(p => p.rawHeaders), env.epilogue]
+    : [env.preamble, ...env.parts.flatMap(p => p.headerValues), env.epilogue]
 }
 /**
- * The attributed request values of a sealed principal_b hop `f`: decoded args plus every multipart framing plane, else its
- * raw query and body planes whole.
+ * The attributed request values of a sealed principal_b hop `f`: decoded arg values and names plus every multipart framing
+ * plane, else its raw query and body planes whole.
  */
 function ownerSentValues(f: FactExchange, req: SealedRequest): OwnerSentValue[] {
   // Codec envelopes such as a GraphQL document are schema, not values.
   const query = f.pathAndQuery.split('#', 1)[0]!.split('?').slice(1).join('?')
-  const decoded = selectorValues(f)
+  const decoded = extractSelectorPlanes(f.args, f.decodeSucceeded)
   const args = decoded
-    ? [...decoded, ...multipartFramingValues(f, req)]
+    ? [...decoded.values, ...multipartFramingValues(f, req)]
     : [query, req.text ?? '', req.json === undefined ? '' : safeSerialize(req.json)]
   return [
     ...args.map((value): OwnerSentValue => ({ kind: 'argument', value })),
+    ...(decoded?.keys ?? []).map((value): OwnerSentValue => ({ kind: 'argument_name', value })),
     ...Object.entries(f.requestHeaders).map(([name, value]): OwnerSentValue =>
       isClientFramingHeader(name)
         ? { kind: 'client_framing_header', name }
@@ -81,16 +85,36 @@ function ownerSentValues(f: FactExchange, req: SealedRequest): OwnerSentValue[] 
     ),
   ]
 }
-function ownerCapabilityTokens(v: OwnerSentValue): string[] {
+/** One owner-sent capability token and whether it was sent as a value or only as a decoded argument name. */
+type OwnerToken = { readonly plane: 'value' | 'name'; readonly token: string }
+function ownerCapabilityTokens(v: OwnerSentValue): OwnerToken[] {
   switch (v.kind) {
     case 'argument':
     case 'application_header':
-      return capToks(v.value)
+      return capToks(v.value).map(token => ({ plane: 'value', token }))
+    case 'argument_name':
+      return capToks(v.value).map(token => ({ plane: 'name', token }))
     case 'client_framing_header':
       return []
     default:
       return assertNeverOwnerSent(v)
   }
+}
+/**
+ * Whether prober request `p` carries `token` anywhere but its own decoded argument names: a decoded arg value, a multipart
+ * framing value, the route path, or any header name / value. An unsealed or undecoded request is read whole (fail closed).
+ */
+function presentsOutsideNames(p: FactExchange, token: string): boolean {
+  if (!requestContainsLiteral(p, token)) return false
+  const req = sealedRequestOf(p),
+    decoded = extractSelectorPlanes(p.args, p.decodeSucceeded)
+  if (!req || !decoded) return true
+  return [
+    ...decoded.values,
+    ...multipartFramingValues(p, req),
+    p.pathAndQuery.split(/[?#]/, 1)[0] ?? '',
+    ...Object.entries(p.requestHeaders).flat(),
+  ].some(s => s.includes(token))
 }
 function assertNeverOwnerSent(v: never): never {
   throw new Error(`owner-sent capability: unhandled owner-sent value ${JSON.stringify(v)}`)
@@ -122,8 +146,10 @@ export function findOwnerSentCapability(
     if (!f || !req) return { kind: 'unsealed', exchangeId: x.exchangeId }
     const sent = ownerSentValues(f, req)
       .flatMap(ownerCapabilityTokens)
-      .filter(t => !exempt.has(t))
-    if (sent.some(t => presented.some(p => requestContainsLiteral(p, t))))
+      .filter(t => !exempt.has(t.token))
+    const presents = (p: FactExchange, t: OwnerToken): boolean =>
+      t.plane === 'value' ? requestContainsLiteral(p, t.token) : presentsOutsideNames(p, t.token)
+    if (sent.some(t => presented.some(p => presents(p, t))))
       return { kind: 'presented', exchangeId: x.exchangeId }
   }
   return null

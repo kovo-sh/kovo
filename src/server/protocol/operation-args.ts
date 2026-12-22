@@ -15,6 +15,7 @@ import {
   headerCI,
   isOversizedJsonText,
   isRecord,
+  jsonBodyShadowsQuery,
   MAX_JSON_PARSE_CHARS,
   multipartJsonField,
   parseJsonLoose,
@@ -203,7 +204,9 @@ export function decodeRequestArgsMeta(
   )
     return ret(false)
   if (decoded.transport === 'rest') {
-    if (!hasB || isRecord(v.bodyJson)) return ret(true)
+    if (!hasB) return ret(true)
+    // A JSON body key shadowing a query arg is ambiguous (the server may bind either reading), like a repeated form key.
+    if (isRecord(v.bodyJson)) return ret(!jsonBodyShadowsQuery(v.bodyJson, v.query))
     if (
       typeof req.body === 'string' &&
       hasMediaType(v.headers, 'application/x-www-form-urlencoded')
@@ -282,18 +285,25 @@ export function decodeRequestArgsMeta(
   if (decoded.transport === 'ws' && !wsJsonRpcArgsDecodable(v)) return ret(false)
   return ret(decoded.opId !== 'msg:unknown' && (!hasB || isRecord(v.bodyJson)))
 }
-export function extractSelectorValues(
+/**
+ * The selector planes of decoded args: every scalar leaf value and every object key (a request may carry a
+ * sender-chosen token as a key, e.g. `{ "grants": { "<key>": true } }`). `$ACTION_ID_*` keys and their subtrees are
+ * framing. `null` when the decode is ambiguous or any walk bound trips (never a truncated prefix); the leaf bound counts
+ * values only, as before (keys are bounded by the decoded body's parse bound).
+ */
+export function extractSelectorPlanes(
   args: Readonly<Record<string, unknown>>,
   okIn: boolean,
-): readonly string[] | null {
+): { readonly values: readonly string[]; readonly keys: readonly string[] } | null {
   if (!okIn) return null
-  const out: string[] = []
+  const values: string[] = [],
+    keys: string[] = []
   let ok = true
   const walk = (n: unknown, d: number): void => {
     if (!ok || n == null) return
     if (
       d > MAX_IR_ARG_DEPTH ||
-      out.length >= MAX_IR_ARG_LEAVES ||
+      values.length >= MAX_IR_ARG_LEAVES ||
       typeof n === 'function' ||
       typeof n === 'symbol'
     ) {
@@ -302,7 +312,7 @@ export function extractSelectorValues(
     }
     if (typeof n === 'string' || typeof n === 'number' || typeof n === 'boolean') {
       const s = String(n).trim()
-      if (s) out.push(s)
+      if (s) values.push(s)
       return
     }
     if (Array.isArray(n)) {
@@ -314,11 +324,20 @@ export function extractSelectorValues(
       return
     }
     if (typeof n === 'object')
-      for (const [k, val] of Object.entries(n as Record<string, unknown>))
-        if (!isActionKey(k)) walk(val, d + 1)
+      for (const [k, val] of Object.entries(n as Record<string, unknown>)) {
+        if (isActionKey(k)) continue
+        if (k.trim()) keys.push(k.trim())
+        walk(val, d + 1)
+      }
   }
   walk(args, 0)
-  return ok ? Object.freeze(out) : null
+  return ok ? { values: Object.freeze(values), keys: Object.freeze(keys) } : null
+}
+export function extractSelectorValues(
+  args: Readonly<Record<string, unknown>>,
+  okIn: boolean,
+): readonly string[] | null {
+  return extractSelectorPlanes(args, okIn)?.values ?? null
 }
 export function canonicalArgShape(args: Readonly<Record<string, unknown>>): string | null {
   let c = 0
