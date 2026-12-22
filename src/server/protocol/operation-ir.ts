@@ -118,7 +118,6 @@ export const PROTOCOL_FRAMING_HEADERS: readonly string[] = Object.freeze([
   'apollo-require-preflight',
 ])
 
-
 function toResponseView(res: ProtocolResponseInput): ProtocolResponseView {
   const json = res.json !== undefined ? res.json : parseJsonLoose(res.body)
   return {

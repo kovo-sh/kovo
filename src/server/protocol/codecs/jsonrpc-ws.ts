@@ -313,7 +313,10 @@ export function decodeJsonRpcResponse(
     : reconcileRpcReplyIds(req.rpcIds, httpRpcReplyItems(res.json), body)
 }
 
-function classifyJsonRpcReply(res: ProtocolResponseView, req: JsonRpcRequestFacts): CodecResponseDecode {
+function classifyJsonRpcReply(
+  res: ProtocolResponseView,
+  req: JsonRpcRequestFacts,
+): CodecResponseDecode {
   const base = outcomeFromHttpStatus(res.status)
   const redirect = authRedirectDecode(res)
   if (redirect) return redirect
@@ -539,7 +542,10 @@ function wsRequestFrames(wire: ProtocolRequestView): {
 }
 
 /** The JSON-RPC call decode of one WS frame: only a frame without a typed op (`type` / `event` / ...) is JSON-RPC. */
-function wsFrameRpcCall(view: ProtocolRequestView, reduced: WsFrameOutcome): CodecRequestMatch | null {
+function wsFrameRpcCall(
+  view: ProtocolRequestView,
+  reduced: WsFrameOutcome,
+): CodecRequestMatch | null {
   return reduced.opId === null ? decodeJsonRpcRequest(view) : null
 }
 
