@@ -70,11 +70,8 @@ import {
   type RouteBranchKind,
   type TreeScan,
 } from './lib/zero-contention-tree-scan.mts'
-import {
-  checkZeroContentionKinds,
-  formatZeroContentionKind,
-  zeroContentionKindOk,
-} from './lib/zero-contention-kinds.mts'
+import { checkZeroContentionKinds } from './lib/zero-contention-kind-check.mts'
+import { formatZeroContentionKind, zeroContentionKindOk } from './lib/zero-contention-kinds.mts'
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
 

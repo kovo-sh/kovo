@@ -27,6 +27,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { GENERATED_JSON_REGISTRY } from '../scripts/lib/merge-train-regen-registry.mts'
 import {
   checkZeroContentionKinds,
+  ZERO_CONTENTION_GENERATORS,
+} from '../scripts/lib/zero-contention-kind-check.mts'
+import {
   ZERO_CONTENTION_KINDS,
   zeroContentionKindOk,
 } from '../scripts/lib/zero-contention-kinds.mts'
@@ -478,6 +481,15 @@ it('the minimal kovo.d.ts is a kind output: --write regenerates it, --check and 
   })
   assert.equal(run(gen, ['--write']).status, 0)
   assert.equal(read(root, MINIMAL_DTS_REL), '// kovo.d.ts v1\n')
+})
+
+it('zero-contention kinds: each literal generator loader imports the module its generator path names', async () => {
+  for (const kind of ZERO_CONTENTION_KINDS)
+    assert.strictEqual(
+      await ZERO_CONTENTION_GENERATORS[kind.id](),
+      await import(pathToFileURL(join(REPO, kind.generator)).href),
+      kind.id,
+    )
 })
 
 it('zero-contention kinds: empty root is not_shipped; missing generator beside its outputs fails', async t => {
