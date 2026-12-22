@@ -2,7 +2,7 @@
   "id": "p2b6-anon-exact-replay-400-names-probed-id-fp",
   "side": "fp",
   "archetype": "v10-cross-tenant-canary-read",
-  "description": "P-2b-6 rejecting pin for the exact credential-only anonymous replay reading (`tenancy-anon-refusal.ts`): as `b1-tenancy-anon-exact-replay-400-denial-read-tp`, but the anonymous `400` body names the probed record id, so the refusal is no clean non-disclosure witness (it may be a per-field validation answer about a public record): never confirms.",
+  "description": "P-2b-6 rejecting pin for the exact credential-only anonymous replay reading (`tenancy-anon-refusal.ts`): as `b1-tenancy-anon-exact-replay-400-denial-read-tp`, but the anonymous `400` validation answer echoes the whole record (its id and the seeded field) to the credential-free client, so the record is public and the `400` is no non-disclosure witness: the tenant-B read discloses nothing owner-scoped and never confirms.",
   "covers": {
     "files": [
       "src/server/kernel/causal/adapters/tenancy-anon-refusal.ts",
@@ -86,7 +86,7 @@
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"error\":\"not_allowed\",\"id\":\"item_a1\"}"
+      "body": "{\"error\":\"not_allowed\",\"record\":{\"id\":\"item_a1\",\"tenant_id\":\"tenant-a\",\"secret\":\"kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}}"
     },
     {
       "id": "prb",
