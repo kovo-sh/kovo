@@ -587,7 +587,8 @@ export class LabRunner extends LabRunnerBase {
         primaryLaunch: { kind: 'none' },
       })
       const subnetSlot = await createLabNetworkOnSubnetSlot({
-        docker: this.docker, runId: params.runId, networkName, serviceCount: 1 + sidecarServices.length, extraLabelArgs: [], signal: params.signal,
+        docker: this.docker, runId: params.runId, networkName, serviceCount: 1 + sidecarServices.length,
+        extraLabelArgs: [], signal: params.signal,
       })
       networkCreated = true
       labRunEvent(params.storage, params.runId, 'lab.network.subnet_allocated', `Lab bridge on ${subnetSlot.subnet}`, { ...subnetSlot })
