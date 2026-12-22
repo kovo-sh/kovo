@@ -44,7 +44,10 @@ async function loopbackTarget(t: TestContext, onFetch: (token: string) => void) 
     res.end('{"queued":true}')
   })
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
-  t.after(() => new Promise<void>(resolve => server.close(() => resolve())))
+  t.after(() => {
+    server.closeAllConnections()
+    return new Promise<void>(resolve => server.close(() => resolve()))
+  })
   const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
   return { origin, seen }
 }
@@ -127,7 +130,9 @@ async function harness(t: TestContext, script: DrainScript, signal: AbortSignal)
     transcriptSoFar: { entries: [] } as unknown as HostSignedTranscript,
     signal,
   })
-  const res = await settle(t, pending, sleeps, read => script.beforeRead?.(read, canary, freshToken))
+  const res = await settle(t, pending, sleeps, read =>
+    script.beforeRead?.(read, canary, freshToken),
+  )
   return { res, reads: sleeps() + 1, sentPath: seen.sentPath, freshToken }
 }
 
@@ -154,7 +159,12 @@ async function settle<T>(
 }
 
 const callback = (canary: CanaryBroker, token: string): void =>
-  canary.recordCallback(token, { protocol: 'http', method: 'GET', path: `/c/${token}`, remoteIp: '127.0.0.1' })
+  canary.recordCallback(token, {
+    protocol: 'http',
+    method: 'GET',
+    path: `/c/${token}`,
+    remoteIp: '127.0.0.1',
+  })
 
 test('patch retest: an OOB drain cut off before its custody window closes settles inconclusive, never succeeded', async t => {
   const ac = new AbortController()

@@ -159,6 +159,7 @@ export async function startScriptedPatchLab(
   t.after(async () => {
     try {
       if (attached !== undefined) await runner.stopLabTarget(attached)
+      server.closeAllConnections()
       if (serving) await new Promise<void>(resolve => server.close(() => resolve()))
     } finally {
       rmSync(workspace, { recursive: true, force: true })

@@ -221,7 +221,7 @@ test('persisted composite lookup: malformed row and storage errors throw; single
       .where(eq(replaySpecs.id, row.id))
       .run()
     const lr = { runId: run.id, replaySpecId: row.id, storage: store } as PatchLabRetestContext
-    return { lr, finding: { id: findingId, replaySpecId: null }, specId: row.id }
+    return { lr, finding: { id: findingId, replaySpecId: undefined }, specId: row.id }
   }
   const malformed = claimed({ compositeReceipt: { hops: 1 } })
   assert.throws(
@@ -283,11 +283,19 @@ test('rollback desync withholds and quarantines the patched lab target', async t
   })
   const st = await trial(lr)
   assert.equal(lab.launches.length, 3, 'forward rebuild, inverse rebuild, identity rebuild')
-  assert.strictEqual(lab.launches[1]!.signal, lab.launches[2]!.signal, 'one shared rollback ceiling')
+  assert.strictEqual(
+    lab.launches[1]!.signal,
+    lab.launches[2]!.signal,
+    'one shared rollback ceiling',
+  )
   assert.equal(st.finalStatus, 'withheld')
   assert.equal(st.reasonCode, 'rollback_desync')
   assert.equal(lab.runner.getTarget(lr.runId), undefined, 'the desynced lab target is stopped')
-  assert.equal(lab.isServing(), false, 'the quarantined lab origin no longer serves the patched build')
+  assert.equal(
+    lab.isServing(),
+    false,
+    'the quarantined lab origin no longer serves the patched build',
+  )
   assert.ok(events().includes('lab.patch_rollback_quarantined'))
   assert.equal(st.gates[5]?.detail, st.dynamicRetestSummary)
   assert.ok(
@@ -295,7 +303,7 @@ test('rollback desync withholds and quarantines the patched lab target', async t
       'Gate-6 rollback desync: failed to revert live container to pre-trial state (docker image inspect aborted)' +
         '; lab target stopped (quarantined)',
     ),
-    st.dynamicRetestSummary,
+    st.dynamicRetestSummary ?? 'no Gate-6 summary',
   )
   assert.equal(liveGuard(lab), VULN)
 })
