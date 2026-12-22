@@ -11,10 +11,7 @@ import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { enforceBaseRatchet } from '../scripts/lib/ratchet-base-compare.ts'
-import {
-  installSpawnMeter,
-  spawnCeilingBreach,
-} from '../scripts/lib/static-check-spawn-meter.mts'
+import { installSpawnMeter, spawnCeilingBreach } from '../scripts/lib/static-check-spawn-meter.mts'
 
 const meter = installSpawnMeter()
 
@@ -64,7 +61,11 @@ test('a full base comparison leaves room for check-unwired trailer git log under
 test('the combined probe keeps every verdict of the two separate probes', t => {
   const { dir, root, base } = repo(t)
   const absent = gate(root, base, 'missing.json')
-  assert.deepEqual([absent.exitCode, absent.messages], [0, []], 'a baseline the base predates is absent')
+  assert.deepEqual(
+    [absent.exitCode, absent.messages],
+    [0, []],
+    'a baseline the base predates is absent',
+  )
 
   const missingRef = gate(root, 'refs/heads/zz-gone')
   assert.equal(missingRef.exitCode, 2)
@@ -74,7 +75,11 @@ test('the combined probe keeps every verdict of the two separate probes', t => {
   const plain = join(dir, 'not-a-repo')
   mkdirSync(plain)
   const outside = gate(plain, base)
-  assert.deepEqual([outside.exitCode, outside.messages], [0, []], 'a non-git root has no base to compare')
+  assert.deepEqual(
+    [outside.exitCode, outside.messages],
+    [0, []],
+    'a non-git root has no base to compare',
+  )
 
   const gitDir = gate(join(root, '.git'), base)
   assert.deepEqual([gitDir.exitCode, gitDir.messages], [0, []], 'inside .git is not a work tree')
@@ -102,7 +107,10 @@ test('a faulted combined probe inside a checkout fails closed, never not-a-check
   try {
     const probe = gate(root, base)
     assert.equal(probe.exitCode, 2, JSON.stringify(probe))
-    assert.match(probe.messages.join('\n'), /is-inside-work-tree failed: exited 128: fatal: injected fault/)
+    assert.match(
+      probe.messages.join('\n'),
+      /is-inside-work-tree failed: exited 128: fatal: injected fault/,
+    )
   } finally {
     process.env.PATH = saved
   }

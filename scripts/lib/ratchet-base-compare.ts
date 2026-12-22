@@ -64,7 +64,8 @@ function loadBaseBaseline<T>(
   })
   if (probe.kind === 'fault') return probeFailed(probe.detail)
   const [workTree = '', commit = ''] = probe.stdout.split('\n').map(line => line.trim())
-  const answered = (probe.code === 0 || probe.code === 1) && (workTree === 'true' || workTree === 'false')
+  const answered =
+    (probe.code === 0 || probe.code === 1) && (workTree === 'true' || workTree === 'false')
   if (!answered) {
     if (probe.code !== 0 && noGitAncestor(root)) return { kind: 'not-a-checkout' }
     return probeFailed(`exited ${probe.code}: ${probe.stderr.trim()}`)
