@@ -32,7 +32,11 @@ const step = (id: string, arm: 'control' | 'probe', who: Actor, status: number):
   requestHeaders: { authorization: `Bearer ${who.handle ?? 'anon'}-token` },
 })
 
-const tier = (label: string, n: number): HostAttestedTier => ({ ladder: 'app-roles', label, tier: n })
+const tier = (label: string, n: number): HostAttestedTier => ({
+  ladder: 'app-roles',
+  label,
+  tier: n,
+})
 
 /** Control `who` denied (403) the probe principal's exact read, then `probeActor`'s 200 on it. */
 function denied(who: Actor, probeActor: Actor, extra: readonly ImpactStep[] = []): boolean {
@@ -62,9 +66,18 @@ describe('isBoundPeerDenial: privilege order of the denied peer', () => {
   })
 
   it('orders attested custom tiers on one shared ladder only', () => {
-    assert.equal(denied(actor('b', null, tier('editor', 2)), actor('a', null, tier('editor', 2))), true)
-    assert.equal(denied(actor('b', null, tier('lead', 3)), actor('a', null, tier('editor', 2))), true)
-    assert.equal(denied(actor('b', null, tier('reader', 1)), actor('a', null, tier('editor', 2))), false)
+    assert.equal(
+      denied(actor('b', null, tier('editor', 2)), actor('a', null, tier('editor', 2))),
+      true,
+    )
+    assert.equal(
+      denied(actor('b', null, tier('lead', 3)), actor('a', null, tier('editor', 2))),
+      true,
+    )
+    assert.equal(
+      denied(actor('b', null, tier('reader', 1)), actor('a', null, tier('editor', 2))),
+      false,
+    )
     // An attested tier on one side only, or on different ladders, is incomparable (builtin roles never stand in).
     assert.equal(denied(actor('b', 'owner', tier('lead', 3)), actor('a', 'member')), false)
     const other: HostAttestedTier = { ladder: 'other-app', label: 'lead', tier: 9 }
