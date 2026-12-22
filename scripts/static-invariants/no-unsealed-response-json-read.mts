@@ -121,10 +121,7 @@ const SEAL_PRIMITIVES: ReadonlySet<string> = new Set([
   'frameResponseWireBody',
 ])
 /** Shrink-only: untouched legacy `toRecord(...)` / `parseRecJson(...)` callers that route through no seal primitive. */
-const LEGACY_REC_HELPER_ALLOWLIST: ReadonlySet<string> = new Set([
-  'src/server/kernel/support/hydrate-2.ts',
-  'src/server/kernel/support/hydrate-3.ts',
-])
+const LEGACY_REC_HELPER_ALLOWLIST: ReadonlySet<string> = new Set<string>([])
 /** Shrink-only: untouched legacy `step.json` readers that route through no seal primitive. */
 const LEGACY_STEP_JSON_ALLOWLIST: ReadonlySet<string> = new Set([
   'src/server/kernel/causal/anon-create-entitlement.ts',

@@ -6,6 +6,7 @@ import { OWNER_TENANT_KEYS, ownerTenantFp, soleOwnerTenant } from './tenant-noun
 export { ownerTenantFp, soleOwnerTenant }
 import { reqJsonOf, reqPlane, responseDigestText } from './transcript-host-view.ts'
 import { parseJsonPayload } from './v8-family-evidence.ts'
+import { repeatsJsonKey } from './json-leaves.ts'
 import type { HostClockedEntry } from './host-order.ts'
 import { leafVisitor, walkJsonBounded } from './bounded-json-walk.ts'
 import {
@@ -353,9 +354,11 @@ export const leavesOf = (nodes: readonly unknown[], safe = false): Set<string> =
   for (const n of nodes) collectLeaves(n, out, safe)
   return out
 }
+/** qa-05ed: a repeated-key body folds last-wins (one reading hidden), so it binds no token (fail closed). */
 export const recordContainsToken = (rec: HRec | undefined, token: string): boolean => {
   const n = token.trim()
-  return Boolean(rec && n.length >= MIN_TOKEN_LEN && leavesOf([parseRecJson(rec)]).has(n))
+  if (!rec || n.length < MIN_TOKEN_LEN || repeatsJsonKey(rec.body)) return false
+  return leavesOf([parseRecJson(rec)]).has(n)
 }
 export const splitPathAndParams = (
   pq: string,

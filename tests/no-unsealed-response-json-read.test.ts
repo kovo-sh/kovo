@@ -102,9 +102,10 @@ describe(ID, () => {
     assert.match(v[0]!, /oracle-invariants-8\.ts:3 reads the last-wins `step\.json` fold/)
   })
 
-  test('sealed files are never allowlisted: hydrate-4 / hydrate-5 helper folds and oracle-invariants-8 step.json', () => {
-    // hydrate-5 stays a legacy `step.json` reader only: its listed step read passes, its helper fold never does
-    for (const rel of [`${K}/support/hydrate-4.ts`, `${K}/support/hydrate-5.ts`]) {
+  test('sealed files are never allowlisted: hydrate-2..5 helper folds and oracle-invariants-8 step.json', () => {
+    // hydrate-2 / -3 / -5 stay legacy `step.json` readers only: a listed step read passes, a helper fold never does
+    const hydrates = [2, 3, 4, 5].map(n => `${K}/support/hydrate-${n}.ts`)
+    for (const rel of hydrates) {
       const v = only(rel, 'export const f = (rec, step) => [parseRecJson(rec), step.json]\n')
       if (rel.endsWith('hydrate-4.ts'))
         assert.ok(
@@ -127,11 +128,11 @@ describe(ID, () => {
       [`${K}/receipts/proof-receipt-7.ts`]: clean,
       [`${K}/oracles/tenancy-visibility.ts`]: clean,
     })
-    assert.equal(v.length, 4, v.join('\n')) // hydrate-3 sits on both the helper and step.json lists
+    assert.equal(v.length, 3, v.join('\n')) // LEGACY_REC_HELPER_ALLOWLIST is empty: hydrate-3 is step.json-only
     assert.ok(
       v.some(m =>
         m.startsWith(
-          "stale LEGACY_REC_HELPER_ALLOWLIST entry 'src/server/kernel/support/hydrate-3.ts'",
+          "stale LEGACY_STEP_JSON_ALLOWLIST entry 'src/server/kernel/support/hydrate-3.ts'",
         ),
       ),
     )
@@ -153,10 +154,7 @@ describe(ID, () => {
 
   test('a still-listed legacy file keeps its unsealed reads allowed', () => {
     assert.deepEqual(
-      only(
-        `${K}/support/hydrate-3.ts`,
-        'export const f = (rec, step) => [parseRecJson(rec), step.json]\n',
-      ),
+      only(`${K}/support/hydrate-3.ts`, 'export const f = (step) => step.json\n'),
       [],
     )
     assert.deepEqual(

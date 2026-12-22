@@ -5,6 +5,7 @@ import { sameEntryOperation } from './observed-operation.ts'
 import { exchangeIsPostRedirectGet, foldStatus } from './typed-outcome.ts'
 import { responseDigestText } from './transcript-host-view.ts'
 import { creditReading, parseWireJsonText } from '../../core/json/wire-json.ts'
+import { repeatsJsonKey } from './json-leaves.ts'
 import {
   sha256Hex,
   isBoundReadbackDelta,
@@ -118,7 +119,8 @@ export const chargedAndSettled = (root: unknown): SettledOrderOperands | undefin
   settledOrderOperands(root, ECON_KEYS.charged, ECON_KEYS.fulfilled, ECON_KEYS.state)
 
 export function extractBalanceMap(rec: HRec | undefined, ledgers: unknown[] = []) {
-  const json = parseRecJson(rec)
+  // qa-05ed: a repeated-key read folds last-wins (one of two balances), so it reads no balance map (fail closed)
+  const json = repeatsJsonKey(rec?.body) ? undefined : parseRecJson(rec)
   if (!json || typeof json !== 'object' || mixedUnitRows([json], LEDGER_CURRENCY_KEYS)) return // BH87
   const obj = json as StrRec
   for (const mapKey of ['balances', 'accounts', 'wallets']) {
@@ -356,7 +358,8 @@ export function resolveEconomicEquation(
     ] as const
   ).flatMap(([ks, eq]) => (hasPresentKey(raw, ks) ? [eq] : []))
   if (rawHits.length === 1) return rawHits[0]
-  if (rawHits.length > 1) return undefined
+  // qa-05ed: a repeated-key baseline / final read is parser-ambiguous, so the host infers no equation (fail closed)
+  if (rawHits.length > 1 || [baseRec, finRec].some(r => repeatsJsonKey(r?.body))) return undefined
   const baseJson = parseRecJson(baseRec),
     finJson = parseRecJson(finRec),
     K = ECON_KEYS,
