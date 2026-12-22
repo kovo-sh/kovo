@@ -1,7 +1,7 @@
 {
   "version": 1,
   "generator": "scripts/check-status-literals.ts",
-  "total": 206,
+  "total": 199,
   "files": {
     "src/server/composite-receipt.ts": 12,
     "src/server/composite-terminal.ts": 3,
@@ -18,11 +18,9 @@
     "src/server/kernel/oracles/flow-canary.ts": 8,
     "src/server/kernel/oracles/header-contract.ts": 1,
     "src/server/kernel/oracles/identity-binding.ts": 2,
-    "src/server/kernel/oracles/intra-tenant-rbac-readback.ts": 2,
     "src/server/kernel/oracles/intra-tenant-rbac-twin.ts": 1,
     "src/server/kernel/oracles/intra-tenant-rbac.ts": 2,
     "src/server/kernel/oracles/sca-corroborated-cve.ts": 2,
-    "src/server/kernel/oracles/temporal-revocation.ts": 3,
     "src/server/kernel/oracles/tenancy-visibility.ts": 1,
     "src/server/kernel/oracles/xff-ratelimit-bypass.ts": 2,
     "src/server/kernel/support/capability-lattice.ts": 2,
