@@ -104,7 +104,7 @@ export interface ServedSpecScan {
   readonly wireOrigins: Set<string>
   /** Body digests of the served documents already folded (one read per distinct document). */
   readonly digests: Set<string>
-  /** Mounted spec / discovery-config paths `probeObservedMountSpecs` already sent (each path is fetched once per run). */
+  /** Mounted spec / discovery-config paths `probeObservedMountSpecs` sent that drew a response (never resent). */
   readonly mountProbed: Set<string>
   readonly counter: (name: string, delta?: number) => void
 }
@@ -188,19 +188,30 @@ export function mountSpecProbePortOf(
 type MountSpecProbeStop = 'aborted' | SeamBrokerRefusalCode
 
 /**
+ * How a mount-spec probe walk ended: `found` (a spec was admitted), `absent` (every location drew a response and none
+ * held a new spec), or `unsettled` (a stop or a transport error left locations unanswered: retry them next round).
+ */
+export type MountSpecProbeOutcome =
+  | { readonly kind: 'found'; readonly rows: ServedSpecRoutes['rows'][number][] }
+  | { readonly kind: 'absent' }
+  | { readonly kind: 'unsettled'; readonly reason: MountSpecProbeStop | 'send_failed' }
+
+/**
  * Live-observed mount-prefix spec probing: once live traffic reveals mount prefixes Phase-0 never saw, GET the
  * conventional spec locations under each (`buildMountedSpecProbePlan`, root locations dropped: Phase-0 owns them)
  * through the run broker, walked by the ONE mounted spec-probe loop Phase-0 uses (`walkMountedSpecPlan`: direct
  * locations, then discovery-config locations with one hop). The first body the ONE declared-spec codec admits wins
- * (`servedSpecRoutesOf`). Each path is sent at most once per run (`mountProbed`). A non-`2xx`, a broker-cut body (the
- * reserved cut mark, or fewer bytes than its `content-length`: never parsed) or a transport error is skipped and
- * counted; a structural broker refusal or the run's stop signal ends the walk (`mount_spec_probe_stopped.<reason>`).
+ * (`servedSpecRoutesOf`). A path that drew a response is never resent (`mountProbed`). A non-`2xx` or a broker-cut
+ * body (the reserved cut mark, or fewer bytes than its `content-length`: never parsed) is skipped and counted. A
+ * transport error is skipped and counted but leaves its path unsent, and a structural broker refusal or the run's stop
+ * signal ends the walk (`mount_spec_probe_stopped.<reason>`): either settles the walk `unsettled`, so the caller keeps
+ * its prefixes open and the next round retries exactly the paths that never drew a response.
  */
 export async function probeObservedMountSpecs(
   port: MountSpecProbePort,
   prefixes: readonly string[],
   s: ServedSpecScan,
-): Promise<ServedSpecRoutes['rows'][number][]> {
+): Promise<MountSpecProbeOutcome> {
   const full = buildMountedSpecProbePlan(prefixes)
   const mounted = (path: string): boolean => prefixes.some(p => path.startsWith(`${p}/`))
   const plan = {
@@ -208,6 +219,7 @@ export async function probeObservedMountSpecs(
     discoveryConfigPaths: full.discoveryConfigPaths.filter(mounted),
   }
   const origin = new URL(s.target).origin
+  let sendFailed = false
   const fetchBody = async (path: string): Promise<MountedSpecFetchOutcome<MountSpecProbeStop>> => {
     if (port.signal.aborted) return { kind: 'stop', reason: 'aborted' }
     if (s.mountProbed.has(path)) return { kind: 'skip' }
@@ -221,10 +233,12 @@ export async function probeObservedMountSpecs(
         followRedirects: true,
       })
     } catch (err) {
+      s.mountProbed.delete(path) // no response drawn: the path stays open for the next round
       if (port.signal.aborted) return { kind: 'stop', reason: 'aborted' }
       const refusal = readBrokerRefusalCode(err)
       if (refusal !== null) return { kind: 'stop', reason: refusal }
-      s.counter('route_ledger.mount_spec_probe_send_failed') // transport error: counted, skipped
+      s.counter('route_ledger.mount_spec_probe_send_failed') // transport error: counted, skipped, retried
+      sendFailed = true
       return { kind: 'skip' }
     }
     if (statusBucketOf(res.status) !== '2xx') return { kind: 'skip' }
@@ -251,12 +265,12 @@ export async function probeObservedMountSpecs(
   const walked = await walkMountedSpecPlan(plan, origin, fetchBody, project)
   switch (walked.kind) {
     case 'found':
-      return walked.hit
+      return { kind: 'found', rows: walked.hit }
     case 'absent':
-      return []
+      return sendFailed ? { kind: 'unsettled', reason: 'send_failed' } : { kind: 'absent' }
     case 'stopped':
       s.counter(`route_ledger.mount_spec_probe_stopped.${walked.reason}`)
-      return []
+      return { kind: 'unsettled', reason: walked.reason }
     default:
       return assertNever(walked)
   }

@@ -335,8 +335,8 @@ export class SwarmRouteLedger {
   }
 
   /**
-   * While the run holds no declared or served spec, probe once per run each mount prefix (every ancestor included) the
-   * live route sightings and attested auth pathnames reveal (`probeObservedMountSpecs`), folded like `foldServedSpecs`.
+   * With no declared or served spec, probe each observed mount prefix and ancestor (`probeObservedMountSpecs`) like
+   * `foldServedSpecs`; a prefix retires only once its walk settles: an `unsettled` walk retries its unanswered paths.
    */
   async probeMountSpecs(port: MountSpecProbePort, plane: string): Promise<void> {
     if (this.declaredShapes.size > 0 || this.servedSpecs.digests.size > 0) return
@@ -346,9 +346,10 @@ export class SwarmRouteLedger {
     ]
     const fresh = expandMountPrefixAncestors(prefixes).filter(p => !this.mountPrefixesProbed.has(p))
     if (fresh.length === 0) return
-    for (const p of fresh) this.mountPrefixesProbed.add(p)
     this.counter('route_ledger.mount_spec_probe_prefixes', fresh.length)
-    this.admitServedOps(await probeObservedMountSpecs(port, fresh, this.servedSpecs), plane)
+    const probed = await probeObservedMountSpecs(port, fresh, this.servedSpecs)
+    if (probed.kind !== 'unsettled') for (const p of fresh) this.mountPrefixesProbed.add(p)
+    this.admitServedOps(probed.kind === 'found' ? probed.rows : [], plane)
   }
 
   /** Seed `discovered` with served-spec ops and append their rows to the plane's `openapi-routes.jsonl`. */
