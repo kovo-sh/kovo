@@ -107,7 +107,17 @@ function generateMutants(rel: string, text: string): Mutant[] {
     const pos = sf.getLineAndCharacterOfPosition(start)
     const [line, column] = [pos.line + 1, pos.character + 1]
     const original = text.slice(start, end)
-    out.push({ id: `${rel}:${line}:${column}:${operator}`, file: rel, line, column, operator, start, end, original, replacement })
+    out.push({
+      id: `${rel}:${line}:${column}:${operator}`,
+      file: rel,
+      line,
+      column,
+      operator,
+      start,
+      end,
+      original,
+      replacement,
+    })
   }
   const visit = (node: ts.Node): void => {
     if (ts.isBinaryExpression(node)) {
@@ -122,18 +132,25 @@ function generateMutants(rel: string, text: string): Mutant[] {
   }
   visit(sf)
   return out.sort(
-    (a, b) => a.start - b.start || OPERATOR_ORDER.indexOf(a.operator) - OPERATOR_ORDER.indexOf(b.operator),
+    (a, b) =>
+      a.start - b.start || OPERATOR_ORDER.indexOf(a.operator) - OPERATOR_ORDER.indexOf(b.operator),
   )
 }
 
 /** A mutant without its splice offsets (report shape). */
-const publicMutant = ({ start: _start, end: _end, ...rest }: Mutant): Omit<Mutant, 'start' | 'end'> => rest
+const publicMutant = ({
+  start: _start,
+  end: _end,
+  ...rest
+}: Mutant): Omit<Mutant, 'start' | 'end'> => rest
 
-const applyMutant = (text: string, m: Mutant): string => text.slice(0, m.start) + m.replacement + text.slice(m.end)
+const applyMutant = (text: string, m: Mutant): string =>
+  text.slice(0, m.start) + m.replacement + text.slice(m.end)
 
 function defaultTargets(root: string): string[] {
   const dir = resolve(root, DEFAULT_TARGET_DIR)
-  if (!existsSync(dir)) throw new FatalError(`default target dir ${DEFAULT_TARGET_DIR} missing under ${root}`)
+  if (!existsSync(dir))
+    throw new FatalError(`default target dir ${DEFAULT_TARGET_DIR} missing under ${root}`)
   return readdirSync(dir)
     .filter(n => n.endsWith('.ts') && !n.endsWith('.d.ts'))
     .sort()
@@ -141,7 +158,11 @@ function defaultTargets(root: string): string[] {
 }
 
 /** Fast tests reaching each target within `hops` reverse `import` edges (BFS over the shared test-impact graph). */
-function mappedTests(root: string, targets: readonly string[], hops: number): Map<string, string[]> {
+function mappedTests(
+  root: string,
+  targets: readonly string[],
+  hops: number,
+): Map<string, string[]> {
   const { universe } = listFastTests(root)
   const { reverseImport } = buildReverseEdges(buildImportGraph(root, universe))
   const isTest = new Set(universe)
@@ -212,14 +233,23 @@ interface SuiteRun {
 }
 
 /** `node --test <tests>` in `cwd` as its own process group, SIGKILLed as a group after `timeoutMs`. */
-function runSuite(cwd: string, tests: readonly string[], timeoutMs: number | null): Promise<SuiteRun> {
+function runSuite(
+  cwd: string,
+  tests: readonly string[],
+  timeoutMs: number | null,
+): Promise<SuiteRun> {
   const env = { ...process.env }
   delete env.NODE_TEST_CONTEXT // a nested runner must report on its own stdout, not to an enclosing `node --test`
   const jobs = process.env.KOVO_FAST_TEST_JOBS
   const args = ['--test', ...(jobs ? [`--test-concurrency=${jobs}`] : []), ...tests]
   const started = performance.now()
   return new Promise((done, fail) => {
-    const child = spawn(process.execPath, args, { cwd, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
+    const child = spawn(process.execPath, args, {
+      cwd,
+      env,
+      detached: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
     let output = ''
     child.stdout.on('data', (b: Buffer) => (output += b.toString('utf8')))
     child.stderr.on('data', (b: Buffer) => (output += b.toString('utf8')))
@@ -248,21 +278,22 @@ const outcomeOf = (run: SuiteRun): Outcome =>
 
 function relTo(root: string, file: string): string {
   const rel = relative(root, resolve(root, file)).split('\\').join('/')
-  if (rel.startsWith('../') || !existsSync(resolve(root, rel))) throw new FatalError(`${file}: not a file under ${root}`)
+  if (rel.startsWith('../') || !existsSync(resolve(root, rel)))
+    throw new FatalError(`${file}: not a file under ${root}`)
   return rel
 }
 
 function positiveInt(flag: string, raw: string | undefined): number | null {
   if (raw === undefined) return null
   const n = Number(raw)
-  if (!Number.isInteger(n) || n < 1) throw new FatalError(`${flag} expects a positive integer, got ${JSON.stringify(raw)}`)
+  if (!Number.isInteger(n) || n < 1)
+    throw new FatalError(`${flag} expects a positive integer, got ${JSON.stringify(raw)}`)
   return n
 }
 
 function parseCli() {
   try {
     return parseArgs({
-
       options: {
         target: { type: 'string', multiple: true },
         test: { type: 'string', multiple: true },
@@ -277,7 +308,8 @@ function parseCli() {
       allowPositionals: false,
     })
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code?.startsWith('ERR_PARSE_ARGS')) throw new FatalError((err as Error).message)
+    if ((err as NodeJS.ErrnoException).code?.startsWith('ERR_PARSE_ARGS'))
+      throw new FatalError((err as Error).message)
     throw err
   }
 }
@@ -305,15 +337,20 @@ async function main(): Promise<number> {
     return { ...p, mutants }
   })
   const selected = plans.reduce((n, p) => n + p.mutants.length, 0)
-  const log = (line: string): void => void (values.json ? process.stderr : process.stdout).write(`${line}\n`)
-  if (selected < generated) log(`--limit ${limit}: running ${selected} of ${generated} generated mutants`)
+  const log = (line: string): void =>
+    void (values.json ? process.stderr : process.stdout).write(`${line}\n`)
+  if (selected < generated)
+    log(`--limit ${limit}: running ${selected} of ${generated} generated mutants`)
 
   if (values['dry-run']) {
     for (const p of plans) {
       log(`${p.file}  tests: ${p.tests.length ? p.tests.join(' ') : '(none)'}`)
       for (const m of p.mutants) log(`  ${m.id}  ${m.original} -> ${m.replacement}`)
     }
-    if (values.json) process.stdout.write(`${JSON.stringify({ root, generated, selected, plans: plans.map(p => ({ ...p, mutants: p.mutants.map(publicMutant) })) }, null, 2)}\n`)
+    if (values.json)
+      process.stdout.write(
+        `${JSON.stringify({ root, generated, selected, plans: plans.map(p => ({ ...p, mutants: p.mutants.map(publicMutant) })) }, null, 2)}\n`,
+      )
     return 0
   }
 
@@ -330,17 +367,22 @@ async function main(): Promise<number> {
     for (const p of plans) {
       if (p.mutants.length === 0) continue
       if (p.tests.length === 0) {
-        for (const m of p.mutants) results.push({ mutant: m, tests: [], outcome: { kind: 'uncovered' } })
+        for (const m of p.mutants)
+          results.push({ mutant: m, tests: [], outcome: { kind: 'uncovered' } })
         for (const m of p.mutants) log(`UNCOVERED ${m.id}  (no mapped test)`)
         continue
       }
       const baseline = await runSuite(copy, p.tests, null)
       if (baseline.exitCode !== 0) {
         process.stderr.write(baseline.output)
-        throw new FatalError(`baseline red for ${p.file} (suite: ${p.tests.join(' ')}): mutation results would be meaningless`)
+        throw new FatalError(
+          `baseline red for ${p.file} (suite: ${p.tests.join(' ')}): mutation results would be meaningless`,
+        )
       }
       const timeoutMs = timeoutFlag ?? baseline.ms * BASELINE_TIMEOUT_MULTIPLE
-      log(`${p.file}: ${p.mutants.length} mutant(s) x ${p.tests.length} test file(s), baseline ${baseline.ms}ms, timeout ${timeoutMs}ms`)
+      log(
+        `${p.file}: ${p.mutants.length} mutant(s) x ${p.tests.length} test file(s), baseline ${baseline.ms}ms, timeout ${timeoutMs}ms`,
+      )
       const pristine = readFileSync(join(copy, p.file), 'utf8')
       try {
         for (const m of p.mutants) {
