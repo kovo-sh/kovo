@@ -79,7 +79,9 @@ const ELEVATED_GRANT = [
   grantPersona('prove_p2', 'tenant-c', 'prove_lane', 'owner'),
 ]
 
-function provePersonas(grant: readonly ResolvedPersona[] = GRANT): CodingProveHostOptions['personas'] {
+function provePersonas(
+  grant: readonly ResolvedPersona[] = GRANT,
+): CodingProveHostOptions['personas'] {
   const personas = new Map(grant.map(p => [p.id, p]))
   const seam = {
     swarmRuntime: { personas },
@@ -168,11 +170,18 @@ function labOf(mode: ForkMode, grant: readonly ResolvedPersona[] = GRANT) {
     }
     const universe = req.forkDial?.forkId ?? url.origin
     sent.push({ persona, method, url: url.href, universe, hopCustody })
-    if (method !== 'POST') return { status: method === 'DELETE' ? 204 : 200, headers: {}, body: '{}' }
+    if (method !== 'POST')
+      return { status: method === 'DELETE' ? 204 : 200, headers: {}, body: '{}' }
     // A create answers a fresh row the host's disposable-object ledger binds as run-created.
     const responseJson = { id: 9001 }
     ledger.recordCreateExchange({
-      ...{ origin: url.origin, method, pathAndQuery: url.pathname, status: 201, locationHeader: null },
+      ...{
+        origin: url.origin,
+        method,
+        pathAndQuery: url.pathname,
+        status: 201,
+        locationHeader: null,
+      },
       ...{ responseJson, exchangeId: `ex-${sent.length}`, roundMints: [] },
     })
     return { status: 201, headers: {}, body: JSON.stringify(responseJson) }

@@ -90,9 +90,9 @@ function reconLanePersonasOf<
 }
 
 /** An authenticated `shared_any` account whose declared role ranks at the administrative tier or above (`ADMIN_RANK`). */
-function elevatedSharedAny<P extends PrivilegePersona & { readonly custody?: PersonaCustodyPolicy }>(
-  p: P,
-): boolean {
+function elevatedSharedAny<
+  P extends PrivilegePersona & { readonly custody?: PersonaCustodyPolicy },
+>(p: P): boolean {
   return (
     p.authenticated &&
     (p.custody ?? 'shared_any') === 'shared_any' &&
