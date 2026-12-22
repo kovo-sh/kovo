@@ -63,13 +63,14 @@ function safeIntegerOf(id: string): number | null {
  * The sorted own keys of `node` whose scalar is exactly `id`: the string itself, or the canonical safe integer `id`
  * spells (a parsed number is never stringified, so an unsafe wire numeral never folds onto it), as one key.
  */
-export function keysHolding(node: JsonNode, id: string): string {
+export const keysHolding = (node: JsonNode, id: string): string =>
+  JSON.stringify(holdingKeys(node, id))
+/** The sorted own keys of `node` whose scalar is exactly `id` (see `keysHolding`). */
+function holdingKeys(node: JsonNode, id: string): string[] {
   const n = safeIntegerOf(id)
-  return JSON.stringify(
-    Object.keys(node)
-      .filter(k => node[k] === id || (n !== null && node[k] === n))
-      .sort(),
-  )
+  return Object.keys(node)
+    .filter(k => node[k] === id || (n !== null && node[k] === n))
+    .sort()
 }
 export const NO_KEYS = '[]'
 
@@ -342,6 +343,8 @@ export function tenancyDeleteBinding(
   const owned = (arm: CustodyArm): boolean =>
     !arm.fact.isAnonymous && !isAnonymous(arm) && normStr(arm.fact.actorPersona) === owner
   if (handleFlows(p, r, ids, owned)) return unbound('intervening_share_or_grant')
-  const [key] = JSON.parse(keysHolding(node, ids[0]!)) as string[]
-  return { kind: 'bound', entityPath: [...nodePath, { kind: 'key', key: key! }] }
+  const [key] = holdingKeys(node, ids[0]!)
+  return key === undefined
+    ? unbound('probe_target_object_mismatch')
+    : { kind: 'bound', entityPath: [...nodePath, { kind: 'key', key }] }
 }

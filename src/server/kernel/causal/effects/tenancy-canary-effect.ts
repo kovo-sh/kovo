@@ -52,7 +52,9 @@ import {
 } from '../../support/tenant-boundary-relation.ts'
 import { normStr } from '../../support/tenant-identity.ts'
 import {
+  exchangeIsPostRedirectGet,
   foldSealedOutcome,
+  outcomeIsNotFound,
   type CustodyArm,
   type FactEvidenceProjection,
 } from '../../support/typed-outcome.ts'
@@ -564,18 +566,14 @@ const liveAnchor = (p: FactEvidenceProjection, e: TenancyCanaryEffect): boolean 
 /** A wire `404` / `410` (never an envelope guess, an auth denial, a redirect or a served answer). */
 function wireGone(p: FactEvidenceProjection, arm: CustodyArm): boolean {
   const o = foldSealedOutcome(p.view, arm.ref)
-  return o.kind !== 'unsealed' && o.outcome.kind === 'not_found' && o.outcome.source === 'wire'
+  return o.kind !== 'unsealed' && outcomeIsNotFound(o.outcome) && o.outcome.source === 'wire'
 }
 
-/** A same-origin `302` / `303` Post-Redirect-Get bounce of a non-read (never a login / SSO sink). */
-function postRedirectGet(p: FactEvidenceProjection, arm: CustodyArm): boolean {
-  const o = foldSealedOutcome(p.view, arm.ref)
-  if (arm.fact.isReadOperation || o.kind === 'unsealed' || o.outcome.kind !== 'redirect')
-    return false
-  return (
-    o.outcome.redirect !== 'auth_sink' && (o.outcome.status === 302 || o.outcome.status === 303)
-  )
-}
+/** A same-origin `302` / `303` Post-Redirect-Get bounce of a non-read (`exchangeIsPostRedirectGet`, never a login sink). */
+const postRedirectGet = (p: FactEvidenceProjection, arm: CustodyArm): boolean =>
+  !arm.fact.isReadOperation &&
+  foldSealedOutcome(p.view, arm.ref).kind === 'other' &&
+  exchangeIsPostRedirectGet(arm.fact)
 
 /**
  * `delete`: principal_a's probe landed (served, or a same-origin Post-Redirect-Get bounce) and principal_b's identical
