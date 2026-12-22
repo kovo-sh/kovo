@@ -208,7 +208,7 @@ export function mintMathChallenge(
     ...state.mathChallenges.flatMap(m => digitRuns(m.benignLiteral)),
   ])
   const mint = () => state.oracle.mintExpressionChallenge(family, '*', { runId: core.runId })
-  // Host twin of the kernel's A/B distinctness rule (kernel/oracles/compute-expr.ts `challenge_not_distinct`): any
+  // Host twin of the kernel's distinctness rule (`algebraic-eval-effect.ts` `challenge_not_distinct`): any
   // two round challenges must carry 4 distinct operands and expected products neither containing the other.
   const earlier = state.mathChallenges
   const roundConflict = (c: ReturnType<typeof mint>): boolean => {

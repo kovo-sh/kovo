@@ -6,10 +6,10 @@
  */
 import type { RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
 import type { IntraTenantRbacExchange, TenancyCanaryExchange } from '../../kernel/index.ts'
-import type { ComputeExprExchange } from '../../kernel/oracles/compute-expr.ts'
 import type { ProtocolReadArm } from '../../kernel/oracles/protocol-state.ts'
 import type { QueryDiffExchange } from '../../kernel/oracles/query-differential.ts'
 import { exchangeAuthHeaderPredicate } from '../../kernel/support/request-credentials.ts'
+import type { OutcomeExchange } from '../../kernel/support/typed-outcome.ts'
 import type { OracleModeSpec } from './oracle-spec-compile.ts'
 import {
   causalSlotRefusalMessage,
@@ -173,6 +173,14 @@ export function toRbacExchange(ex: RecordedRoundExchange, seqOffset = 0): IntraT
     actorRole: ex.actorRole,
     credentialFingerprint: ex.credentialFingerprint,
   }
+}
+
+/** One brokered `compute_expr` round exchange (raw wire fields; the outcome is always re-folded). */
+export interface ComputeExprExchange extends OutcomeExchange {
+  readonly exchangeId: string
+  readonly seq: number
+  readonly method: string
+  readonly pathAndQuery: string
 }
 
 /**

@@ -21,9 +21,8 @@ import type {
   AlgebraicEvalEffectResult,
   EvalArm,
 } from '../src/server/kernel/causal/effects/algebraic-eval-effect.ts'
-import { rawExpressionEchoExplainsOutput } from '../src/server/kernel/oracles/compute-expr.ts'
 import { rawExpressionEchoExplainsOutput as wireEchoVeto } from '../src/server/kernel/support/compute-expr-wire.ts'
-import { recordAlgebraicEvalRound } from '../src/server/verify/coding-prove/prove-algebraic-eval-producer.ts'
+import { produceAlgebraicEvalRound } from '../src/server/verify/coding-prove/prove-algebraic-eval-producer.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { recordHostOrder } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import type { RuntimeHttpRequest } from '../src/server/core/ports/kovo-scan-runtime.ts'
@@ -157,9 +156,6 @@ describe('algebraic_eval adapter: TPs confirm through evaluateAlgebraicEvalEffec
   test('stored (store -> render) round confirms', () => {
     assert.equal(reasonOf(settle(build('stored'))), 'confirmed')
   })
-  test('the echo veto moved to compute-expr-wire and stays re-exported by compute-expr', () => {
-    assert.equal(rawExpressionEchoExplainsOutput, wireEchoVeto)
-  })
 })
 
 describe('algebraic_eval adapter: clean-twin FP pins reject', () => {
@@ -286,24 +282,21 @@ describe('algebraic_eval producer: a recorded compute_expr round seals end to en
         twins: { separator: same(fault === 'unbound' ? ex : sep), malformed: same(bad) },
       }
     })
-    const counters: string[] = []
-    const core = { runId: 'run-2d4a1', onCounter: (name: string) => counters.push(name) }
-    const p = recordAlgebraicEvalRound(core as unknown as ProveHostCore, state, {
+    const core = { runId: 'run-2d4a1' }
+    const p = produceAlgebraicEvalRound(core as unknown as ProveHostCore, state, {
       control: { kind: 'same_exchange', arm: control },
       challenges,
       actorBoundary: { actorPrivilege: 'low', lowerReplay: null },
       probe: challenges[1]!.delivery.arm.exchangeId,
     })
-    return { p, counters }
+    return p
   }
   const tag = (fault: TwinFault): string => {
-    const { p } = recorded(fault)
-    return p.kind === 'settled' ? reasonOf(p.result) : p.reason
+    const p = recorded(fault)
+    return p.kind === 'sealed' ? reasonOf(settleAlgebraicEvalRound(p.round)) : p.reason
   }
-  test('host twins: the produced round confirms and emits the confirmed counter', () => {
-    const { p, counters } = recorded('none')
-    assert.equal(p.kind === 'settled' ? reasonOf(p.result) : p.reason, 'confirmed')
-    assert.deepEqual(counters, ['coding_prove.compute_expr.algebraic_eval.confirmed'])
+  test('host twins: the produced round confirms', () => {
+    assert.equal(tag('none'), 'confirmed')
   })
   test('a host twin that also evaluates (calculator / lenient parse) rejects', () => {
     assert.equal(tag('calculator'), 'separator_twin_evaluated')
