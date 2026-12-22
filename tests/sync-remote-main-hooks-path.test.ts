@@ -8,7 +8,15 @@
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { type TestContext, describe, test } from 'node:test'
@@ -35,12 +43,9 @@ function tempDir(t: TestContext, prefix: string): string {
 /** Local repo (2 commits on main) + a guarded clone left at the first commit, hooksPath=.githooks, no notes. */
 function guardedFixture(t: TestContext) {
   const root = tempDir(t, 'kovo-sync-hooks-')
-  const [local, remote, stateDir, home] = ['local', 'remote', 'state', 'home'].map(d => join(root, d)) as [
-    string,
-    string,
-    string,
-    string,
-  ]
+  const [local, remote, stateDir, home] = ['local', 'remote', 'state', 'home'].map(d =>
+    join(root, d),
+  ) as [string, string, string, string]
   for (const d of [local, stateDir, home]) mkdirSync(d, { recursive: true })
   const env: Record<string, string | undefined> = {
     ...process.env,
@@ -73,7 +78,11 @@ function guardedFixture(t: TestContext) {
 
   // Negative control: the real hook refuses an un-noted main update in this checkout.
   git(remote, 'fetch', '-q', local, 'main:refs/remotes/local-sync/main')
-  const plain = spawnSync('git', ['reset', '-q', '--hard', targetSha], { cwd: remote, encoding: 'utf8', env })
+  const plain = spawnSync('git', ['reset', '-q', '--hard', targetSha], {
+    cwd: remote,
+    encoding: 'utf8',
+    env,
+  })
   assert.notEqual(plain.status, 0, 'main-guard must refuse a plain reset')
   assert.match(plain.stderr, /main-guard: REFUSED/)
   assert.equal(git(remote, 'rev-parse', 'refs/heads/main'), oldSha)
@@ -116,7 +125,11 @@ describe('buildApplyScript: mirror ref updates skip repo hooks', () => {
         drift: LOCK_FILES.map(() => false),
         stamp: LOCK_FILES.map(() => 'none'),
       })
-      const r = spawnSync('sh', ['-c', script], { cwd: f.root, encoding: 'utf8', env: { ...f.env, HOME: f.home } })
+      const r = spawnSync('sh', ['-c', script], {
+        cwd: f.root,
+        encoding: 'utf8',
+        env: { ...f.env, HOME: f.home },
+      })
       assert.equal(r.status, 0, `apply failed: ${r.stderr}`)
       assert.match(r.stdout, /NPM=skipped/)
       assert.doesNotMatch(r.stderr, /main-guard/)
@@ -132,8 +145,14 @@ describe('sync-warm-farm.sh: APPLY ref updates skip repo hooks', () => {
     const src = readFileSync(SYNC_WARM_FARM, 'utf8')
     const applies = src.split('\n').filter(l => /^\s*APPLY="/.test(l))
     assert.equal(applies.length, 2, applies.join('\n'))
-    assert.ok(applies.some(l => l.includes(`APPLY="git ${NO_HOOKS} update-ref HEAD `)), applies.join('\n'))
-    assert.ok(applies.some(l => l.includes(`APPLY="git ${NO_HOOKS} reset -q --hard `)), applies.join('\n'))
+    assert.ok(
+      applies.some(l => l.includes(`APPLY="git ${NO_HOOKS} update-ref HEAD `)),
+      applies.join('\n'),
+    )
+    assert.ok(
+      applies.some(l => l.includes(`APPLY="git ${NO_HOOKS} reset -q --hard `)),
+      applies.join('\n'),
+    )
   })
 
   test('end to end over an ssh shim: a main-guarded node checkout is SYNCED to the local main', t => {
