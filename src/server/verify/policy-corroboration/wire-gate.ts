@@ -9,6 +9,9 @@
  *   - none exist on an RBAC oracle: a bare `2xx` cannot tell an empty / filtered read from a leak (fail closed);
  *   - none exist on any other oracle: a distinct-principal `2xx` anchor must exist, and a recorded probe body must
  *     decode to leaves.
+ * An `explore_unproved` capsule (no prove round sealed it: built from raw broker rows) carries no canary or anchor; its
+ * read passes only when the probe is a whole replay-safe persona `2xx` read whose body decodes to non-empty leaves AND
+ * a same-origin, same-operation `401` / `403` fact of a DISTINCT authenticated principal is recorded (fail closed).
  * Gate (b) `control_operation_mismatch` — the `privilegedControl` (any oracle) and, on RBAC oracles, every
  * non-anonymous `controls` fact must be the probe's own operation (same origin, canonical key coverage either way).
  * Anchor / setup facts are never method-matched (a cross-tenant `DELETE` legitimately carries a `GET` anchor).
@@ -73,7 +76,46 @@ function counterpartyCanariesOf(snapshot: KernelInputSnapshotV1, probe: KisFact)
   return values.filter((v): v is string => typeof v === 'string' && v.length > 0)
 }
 
+const isDistinctPrincipalDenial = (
+  f: KisFact,
+  probe: KisFact,
+  probeOp: string,
+  snapshotOpId: string | null,
+): boolean => {
+  if ((f.status !== 401 && f.status !== 403) || f.origin !== probe.origin) return false
+  if (f.isAnonymous === true || f.actorPersona === null || f.actorPersona === probe.actorPersona)
+    return false
+  const op = operationOf(f, snapshotOpId)
+  return leadOperationKeyCovers(probeOp, op) || leadOperationKeyCovers(op, probeOp)
+}
+
+/** The read gate of an `explore_unproved` capsule (any method: an unsealed write is never argued). */
+function exploreReadGate(snapshot: KernelInputSnapshotV1, probe: KisFact): Tier2WireGateResult {
+  const refuseRead = (detail: string): Tier2WireGateResult =>
+    refuse('wire_read_lacks_counterparty_data', detail)
+  if (!isReplaySafeReadMethod(probe.method))
+    return refuseRead(`explore_unproved probe ${probe.method} is not a replay-safe read`)
+  if (probe.isAnonymous === true || probe.actorPersona === null)
+    return refuseRead('explore_unproved probe has no host-credentialed persona')
+  if (probe.status < 200 || probe.status > 299)
+    return refuseRead(`explore_unproved probe status ${probe.status} is not 2xx`)
+  if (carriesBrokerCutMark(probe.responseHeaders))
+    return refuseRead('probe response carries the broker cut mark')
+  const leaves = responseLeaves({ body: probe.responseBody, json: probe.responseJson }, 'folded')
+  if (leaves.kind !== 'json' && leaves.kind !== 'markup')
+    return refuseRead(`explore_unproved probe body has no decodable leaves (${leaves.kind})`)
+  const probeOp = operationOf(probe, snapshot.opId)
+  const controls = new Set(snapshot.claims.controls)
+  const denied = snapshot.facts.some(
+    f => controls.has(f.exchangeId) && isDistinctPrincipalDenial(f, probe, probeOp, snapshot.opId),
+  )
+  return denied
+    ? PASS
+    : refuseRead('explore_unproved read without a same-operation distinct-principal 401/403 fact')
+}
+
 function readGate(snapshot: KernelInputSnapshotV1, probe: KisFact): Tier2WireGateResult {
+  if (snapshot.oracle === 'explore_unproved') return exploreReadGate(snapshot, probe)
   if (!isReplaySafeReadMethod(probe.method)) return PASS
   const canaries = counterpartyCanariesOf(snapshot, probe)
   if (canaries.length > 0) {

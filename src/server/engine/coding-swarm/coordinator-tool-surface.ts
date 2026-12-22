@@ -61,7 +61,7 @@ export const ROOT_TERMINAL_DISPOSITIONS: readonly TerminalDisposition[] = [
 export const SPAWN_WORKER_PI_TOOL: Tool = {
   name: 'spawn_worker',
   description:
-    'Optional: launch one parallel sub-worker on an area you chose, when parallel investigation helps. It reads ' +
+    'Launch one parallel sub-worker on an independent area while you investigate another (idle slots = spare wall). It reads ' +
     'source, probes the live target with kovo-run and proves findings through the kernel, like you. Its area is a ' +
     'path-prefix lease: one overlapping a running worker area is refused unless it is another slot of the same ' +
     'attempt group; when one attempt of a group confirms, the host posts that fact to its running siblings and you. ' +

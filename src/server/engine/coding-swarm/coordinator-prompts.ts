@@ -98,9 +98,10 @@ function planePointersLine(mode: TargetMode): string {
 export function renderRootBrief(f: RootBriefFacts): string {
   return [
     `[root brief] You are the Root on ${f.target} and own the full loop: read source, explore the live ` +
-      'target with kovo-run, and prove each differential directly with ONE `kovo-run --prove <oracle>`; spawn_worker ' +
-      'delegates an area to a parallel sub-worker only when you judge parallel investigation helps; wait_for_workers joins its ' +
-      'report, message_worker steers it, stop_worker cancels it.',
+      'target with kovo-run, and prove each differential directly with ONE `kovo-run --prove <oracle>`; when ' +
+      'idle_worker_slots > 0 and independent source areas, route families or roles remain, spawn_worker delegates ' +
+      'each to a parallel sub-worker while you investigate another, so the wall budget is used; wait_for_workers ' +
+      'joins its report, message_worker steers it, stop_worker cancels it.',
     targetModeLine(f.targetMode),
     f.orientationCard,
     `Sub-workers: max_children=${f.maxChildren} at boot (idle worker slots = max_children - active_children; ` +

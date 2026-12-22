@@ -66,7 +66,8 @@ export interface KernelRejectLead extends VerificationLeadCore {
 }
 /**
  * A live authenticated 2xx explore hit no prove round ever sealed (`selectUnprovedExploreLeads`): no kernel attempt,
- * so no reject code and no snapshot. It stays Tier 3 Suspected (the Judged pass needs a sealed capsule).
+ * so no reject code and no persisted snapshot. The Judged pass argues it over an in-memory capsule of its cited raw
+ * broker rows (`judged-lead-snapshots.ts`), admitted only through the host wire gate; otherwise it stays Tier 3.
  */
 export interface UnprovedExploreLead extends VerificationLeadCore {
   readonly admitClass: 'explore_unproved'
