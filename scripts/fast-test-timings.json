@@ -1746,7 +1746,6 @@
   "tests/prove-disposition-unsat-diag-consumption.test.ts": 100,
   "tests/prove-economic-conservation-binding.test.ts": 400,
   "tests/prove-egress-exfil-routing.test.ts": 1300,
-  "tests/prove-ergonomics-diagnostics.test.ts": 400,
   "tests/prove-exchange-views-proto-query-key.test.ts": 100,
   "tests/prove-exchange-views-repeated-keys.test.ts": 100,
   "tests/prove-explicit-bindings-html-prg.test.ts": 400,
