@@ -303,6 +303,8 @@ describe('c13 oracle purity (@kernel)', () => {
         // C60: raw request / response bodies are read through one sealed EvidenceView
         '../../evidence-view/seal.ts',
         '../../evidence-view/types.ts',
+        // the request body plane parses through the canonical JSON codec (C-BIND-2 whole-request binding)
+        '../../support/json-leaves.ts',
         '../../support/typed-outcome.ts',
         '../../wire-leaves.ts',
       ],

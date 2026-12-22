@@ -17,11 +17,13 @@
  *
  * `settleQueryDifferentialRound` is the one authoritative `query_differential` settlement (`sqli_boolean` / `nosqli`;
  * `sqli_error` never confirms on this plane): the host's six recorded `http_abba` arms are sealed through one
- * `EvidenceView` (raw wire text wins over pre-parsed records), each decoded once into its `QuotientRequest` (request
- * headers ride as `header:` leaves, so no header-plane difference escapes the slot; `unslottedHeaders`), the slot resolved as the one leaf
- * splitting `true_1` from `false_1`, then settled above. A repeated response JSON key (`response_duplicate_key`) rejects
- * before the effect; an error outcome (`foldOutcome`: also a GraphQL / JSON-RPC error under `200`) rejects only once
- * custody, order and the request plane hold, in the effect's baseline / true / false group order.
+ * `EvidenceView` (raw wire text wins over pre-parsed records), each decoded once into its `QuotientRequest` over the
+ * whole request plane (`sealedQuotientRequest`: the recorded origin rides the route, so an arm sent to another origin is
+ * `route_mismatch`; every sealed query pair, body leaf and slotted header is a leaf, so no request byte outside the
+ * slot escapes `slot_variance`; `unslottedHeaders`), the slot resolved as the one leaf splitting `true_1` from
+ * `false_1`, then settled above. A repeated response JSON key (`response_duplicate_key`) rejects before the effect; an
+ * error outcome (`foldOutcome`: also a GraphQL / JSON-RPC error under `200`) rejects only once custody, order and the
+ * request plane hold, in the effect's baseline / true / false group order.
  */
 import {
   evaluateObservationalQuotientEffect,
@@ -32,6 +34,7 @@ import {
   type QuotientArm,
   type QuotientArmName,
   type QuotientCanary,
+  type QuotientLeaf,
   type QuotientRequest,
   type QuotientResponse,
   type RoundCanaries,
@@ -39,6 +42,7 @@ import {
 import { decodeProtocolRequest } from '../../../protocol/operation-ir.ts'
 import { sealLiveEvidenceView } from '../../evidence-view/seal.ts'
 import type { EvidenceView } from '../../evidence-view/types.ts'
+import { asJson } from '../../support/json-leaves.ts'
 import { foldOutcome, outcomeIsOk, type OutcomeExchange } from '../../support/typed-outcome.ts'
 import { walkJsonLeaves } from '../../wire-leaves.ts'
 
@@ -197,9 +201,48 @@ function unslottedHeaders(arms: Readonly<Record<QuotientArmName, QueryDiffExchan
   return out
 }
 
+/** A parsed JSON body with every scalar folded to `0`: keys, nesting, array arity and `null` slots only. */
+const jsonShape = (node: unknown): unknown =>
+  Array.isArray(node)
+    ? node.map(jsonShape)
+    : node !== null && typeof node === 'object'
+      ? Object.fromEntries(Object.entries(node).map(([k, v]) => [k, jsonShape(v)]))
+      : node === null
+        ? null
+        : 0
+
+/**
+ * The body plane as leaves: a JSON body (any transport: a GraphQL document and its variables, a JSON-RPC method and
+ * params) is every scalar leaf plus its `body#shape` (the null / empty-container structure no scalar leaf carries); a
+ * body the REST decoder reads args from (form, multipart) is those args; any other body (opaque text / XML) is one
+ * whole-text `body:` leaf. `truncated` past the walk bound.
+ */
+function bodyLeaves(
+  e: QueryDiffExchange,
+  headers: Readonly<Record<string, string>>,
+  body: string | undefined,
+  pathname: string,
+): readonly QuotientLeaf[] | 'truncated' {
+  if (body === undefined || body === '') return []
+  const json = asJson(body)
+  const b =
+    json === undefined
+      ? decodeProtocolRequest({ method: e.method, path: pathname, headers, body })
+      : null
+  const w = walkJsonLeaves(json ?? b?.args, { onOverflow: 'fail', prefix: 'body:' })
+  if (!w.ok) return 'truncated'
+  const leaves = w.leaves.map(l => ({ path: l.path, value: l.value }))
+  if (json !== undefined)
+    return [...leaves, { path: 'body#shape', value: JSON.stringify(jsonShape(json)) }]
+  return b?.transport === 'rest' && leaves.length > 0 ? leaves : [{ path: 'body:', value: body }]
+}
+
 /**
  * The request plane as the sealed view reads it (raw wire text; a contradiction — bad escape, second `?`, repeated
- * query or JSON key — or a lossy body never decodes).
+ * query or JSON key — or a lossy body never decodes). Every request byte outside the slot binds (C-BIND-2): the route
+ * carries the recorded origin and the URL's own origin (an arm sent elsewhere on one path never matches), `query:`
+ * leaves are the sealed query pairs themselves (never a merged decode a body key could shadow, nor a non-REST decode
+ * that drops a GraphQL document), then `bodyLeaves` and every slotted `header:` leaf.
  */
 function sealedQuotientRequest(
   view: EvidenceView,
@@ -218,18 +261,22 @@ function sealedQuotientRequest(
   if ('kind' in raw && raw.suffix !== 'envelope_absent') return { kind: 'truncated' }
   const headers = e.requestHeaders ?? {}
   const body = 'kind' in raw ? undefined : view.read(raw)
+  const url = new URL(e.pathAndQuery, 'http://round.invalid')
+  const bodyPlane = bodyLeaves(e, headers, body, url.pathname)
+  if (bodyPlane === 'truncated') return { kind: 'truncated' }
   const d = decodeProtocolRequest({ method: e.method, path: e.pathAndQuery, headers, body })
-  const w = walkJsonLeaves({ args: d.args }, { onOverflow: 'fail' })
-  if (!w.ok) return { kind: 'truncated' }
-  const hdr = [...headerValues(e)]
-    .filter(([k]) => !unslotted.has(k))
-    .map(([k, value]) => ({ path: `header:${k}`, value }))
   return {
     kind: 'decoded',
     method: e.method.trim().toUpperCase(),
-    route: new URL(e.pathAndQuery, 'http://round.invalid').pathname,
+    route: JSON.stringify([e.origin ?? '', `${url.origin}${url.pathname}`]),
     operation: d.transport === 'rest' ? '' : d.opId,
-    leaves: [...w.leaves.map(l => ({ path: l.path, value: l.value })), ...hdr],
+    leaves: [
+      ...pairs.value.map(([k, value]) => ({ path: `query:${k}`, value })),
+      ...bodyPlane,
+      ...[...headerValues(e)]
+        .filter(([k]) => !unslotted.has(k))
+        .map(([k, value]) => ({ path: `header:${k}`, value })),
+    ],
   }
 }
 
