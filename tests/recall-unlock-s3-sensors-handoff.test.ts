@@ -4,8 +4,8 @@
  * `extPlaneCapturesFor(runId)` answers `bound` with live host-attested captures (no `--seed-manifest`). A symlinked,
  * group/world-readable, missing, malformed or unknown-key descriptor fails closed; unset leaves the run untouched.
  *
- * Real process: the CLI cases spawn `scripts/cli.ts` end to end; the only stubs are a no-op `docker` PATH shim and an
- * `--import` preload replacing `Execution.start` (it prints the run's capture-plane kind, then settles `complete`).
+ * The CLI cases drive the CLI's extracted hand-off (`openCliLabSensorsHandoff`) into a real `LabRunner` in-process;
+ * the only fake is the Docker exec edge (`docker: async () => ''`).
  */
 import assert from 'node:assert/strict'
 import { request } from 'node:http'
@@ -23,7 +23,9 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test, type TestContext } from 'node:test'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { openCliLabSensorsHandoff } from '../scripts/lib/cli-lab-sensors.ts'
+import { LabRunner } from '../src/server/lab-runner.ts'
+import { labRunAttachScope } from '../src/server/runtime/lab/lab-attach-fork.ts'
 import { LabExternalServicesHost } from '../src/server/runtime/lab/lab-external-host.ts'
 import { LabRunExtServices } from '../src/server/runtime/lab/lab-run-ext-services.ts'
 import {
@@ -32,18 +34,12 @@ import {
   openLabSensorsHandoff,
   readLabSensorsDescriptor,
 } from '../src/server/runtime/lab/lab-sensors-handoff.ts'
-import { spawnDisposable } from './helpers/disposable.ts'
+import { withEnv } from './helpers/with-env.ts'
 
-const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url))
 const dir = mkdtempSync(join(tmpdir(), 'kovo-s3-'))
 after(() => rmSync(dir, { recursive: true, force: true }))
 
 const ORIGIN = 'http://127.0.0.1:43918'
-const CLI_NODE_FLAGS = [
-  '--disable-proto=delete',
-  '--enable-experimental-regexp-engine-on-excessive-backtracks',
-  '--regexp-backtracks-before-fallback=10000',
-]
 
 let seq = 0
 /** A persisted external ext host (state file) plus a short owner-only relay socket dir. */
@@ -222,83 +218,78 @@ test('symlink, 0644, 0640, missing, malformed, unknown-key and foreign-origin de
   assert.equal(readdirSync(stack.socketDir).length, 0, 'a refusal never binds a listener')
 })
 
-// ---- real-process CLI ------------------------------------------------------------------------------------------------
+// ---- CLI hand-off wiring (`scripts/cli.ts` -> `openCliLabSensorsHandoff` -> `LabRunner`) --------------------------
 
-const binDir = join(dir, 'bin')
-mkdirSync(binDir)
-writeFileSync(join(binDir, 'docker'), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
-const preload = join(dir, 'engine-preload.mjs')
-const src = (path: string): string => JSON.stringify(pathToFileURL(join(REPO_ROOT, path)).href)
-writeFileSync(
-  preload,
-  `
-import { Execution } from ${src('src/server/execution.ts')}
-import { getSharedLabRunner } from ${src('src/server/lab-runner.ts')}
-Execution.prototype.start = async function () {
-  const [run] = this.storage.runnable()
-  console.error('KOVO_TEST_PLANES ' + getSharedLabRunner().extPlaneCapturesFor(run.id).kind)
-  this.storage.event(run.id, 'v9.option7.completed', 'completed', { stopReason: 'finished' })
-  this.storage.updateRun(run.id, { phase: 'complete', status: 'complete' })
-}
-`,
-)
-
-function runScan(
+/**
+ * The CLI's run-boundary choreography in-process: open the hand-off, bind it to the run's real `LabRunner` (only the
+ * Docker exec edge is faked), then the `finally` teardown (`sensorsHandoff.close()` + `labRunner.stopAll()`).
+ */
+async function scanHandoff(
   t: TestContext,
-  descriptor: string | null,
-): Promise<{ code: number | null; stderr: string }> {
-  const out = join(dir, `out-${seq++}`)
-  const args = [
-    ...CLI_NODE_FLAGS,
-    '--import',
-    preload,
-    'scripts/cli.ts',
-    '--local-lab',
-    '--origin',
-    ORIGIN,
-  ]
-  args.push('--no-llm', '--timeout-sec', '5', '--output-dir', out)
-  const env: NodeJS.ProcessEnv = {
-    ...process.env,
-    HOME: dir,
-    PATH: `${binDir}:${process.env.PATH ?? ''}`,
-    DOCKER_HOST: `unix://${join(dir, 'docker.sock')}`,
-    KOVO_ALLOW_LOCAL_LAB: '1',
-    NODE_TEST_CONTEXT: '',
-  }
-  delete env[LAB_SENSORS_FILE_ENV]
-  if (descriptor) env[LAB_SENSORS_FILE_ENV] = descriptor
-  return new Promise((resolve, reject) => {
-    const { child } = spawnDisposable(t, process.execPath, args, {
-      cwd: REPO_ROOT,
-      env,
-      stdio: ['ignore', 'ignore', 'pipe'],
-    })
-    let stderr = ''
-    child.stderr?.on('data', (chunk: Buffer) => (stderr += chunk.toString()))
-    child.on('error', reject)
-    child.on('close', code => resolve({ code, stderr }))
+  input: { descriptor: string | null; attachOrigin: boolean },
+): Promise<{ planes: string; runner: LabRunner }> {
+  const env: NodeJS.ProcessEnv = input.descriptor
+    ? { [LAB_SENSORS_FILE_ENV]: input.descriptor }
+    : {}
+  const handoff = await openCliLabSensorsHandoff({
+    attachOrigin: input.attachOrigin,
+    origins: [ORIGIN],
+    env,
+    workBaseDir: dir,
+    signal: AbortSignal.timeout(5_000),
   })
+  assert.equal(env[LAB_SENSORS_FILE_ENV], undefined, 'the env entry is always consumed')
+  const runner = new LabRunner({
+    docker: async () => '',
+    stateDir: mkdtempSync(join(dir, 'lab-state-')),
+  })
+  t.after(() => runner.stopAll())
+  const runId = `run-${seq++}`
+  try {
+    if (handoff.kind === 'opened')
+      await runner.bindExternalServices(runId, handoff.binding, labRunAttachScope(false, ORIGIN))
+    return { planes: runner.extPlaneCapturesFor(runId).kind, runner }
+  } finally {
+    if (handoff.kind === 'opened') await handoff.close()
+    await runner.stopAll()
+  }
 }
 
-test(
-  'scan CLI --local-lab --origin: descriptor binds planes; 0644 fails closed; unset stays unbound',
-  { timeout: 30_000 },
-  async t => {
-    const [bound, open] = await Promise.all([externalStack(t), externalStack(t)])
-    const [ok, refused, unset] = await Promise.all([
-      runScan(t, writeDescriptor({ origin: ORIGIN, extHost: bound })),
-      runScan(t, writeDescriptor({ origin: ORIGIN, extHost: open }, 0o644)),
-      runScan(t, null),
-    ])
-    assert.equal(ok.code, 0, ok.stderr)
-    assert.match(ok.stderr, /KOVO_TEST_PLANES bound/)
-    assert.deepEqual(readdirSync(bound.socketDir), [], 'listeners closed at the run boundary')
-    assert.equal(refused.code, 1, refused.stderr)
-    assert.match(refused.stderr, /LAB_SENSORS_HANDOFF_MODE_TOO_OPEN/)
-    assert.doesNotMatch(refused.stderr, /KOVO_TEST_PLANES/)
-    assert.equal(unset.code, 0, unset.stderr)
-    assert.match(unset.stderr, /KOVO_TEST_PLANES unbound/)
-    assert.ok(existsSync(bound.statePath), 'the external state file is never consumed')
-  },
-)
+test('scan CLI --local-lab --origin: descriptor binds planes; 0644 fails closed; unset stays unbound', async t => {
+  using _env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
+  const [bound, open] = await Promise.all([externalStack(t), externalStack(t)])
+
+  const ok = await scanHandoff(t, {
+    descriptor: writeDescriptor({ origin: ORIGIN, extHost: bound }),
+    attachOrigin: true,
+  })
+  assert.equal(ok.planes, 'bound')
+  assert.deepEqual(readdirSync(bound.socketDir), [], 'listeners closed at the run boundary')
+  assert.ok(existsSync(bound.statePath), 'the external state file is never consumed')
+
+  // The CLI's catch maps a refused hand-off to `Scan failed: ...` + exit 1 before the run starts.
+  await assert.rejects(
+    scanHandoff(t, {
+      descriptor: writeDescriptor({ origin: ORIGIN, extHost: open }, 0o644),
+      attachOrigin: true,
+    }),
+    /LAB_SENSORS_HANDOFF_MODE_TOO_OPEN/,
+  )
+  assert.deepEqual(readdirSync(open.socketDir), [], 'a refusal never binds a listener')
+
+  assert.equal((await scanHandoff(t, { descriptor: null, attachOrigin: true })).planes, 'unbound')
+})
+
+test('scan CLI: a sensors descriptor without an attached --local-lab --origin stack fails closed', async t => {
+  const stack = await externalStack(t)
+  await assert.rejects(
+    scanHandoff(t, {
+      descriptor: writeDescriptor({ origin: ORIGIN, extHost: stack }),
+      attachOrigin: false,
+    }),
+    new RegExp(`${LAB_SENSORS_FILE_ENV} needs --local-lab --origin <url>`),
+  )
+  assert.deepEqual(readdirSync(stack.socketDir), [], 'nothing binds')
+  // Unset stays a no-op outside the attach lane too.
+  assert.equal((await scanHandoff(t, { descriptor: null, attachOrigin: false })).planes, 'unbound')
+})

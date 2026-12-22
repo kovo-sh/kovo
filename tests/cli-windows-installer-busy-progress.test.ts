@@ -3,12 +3,13 @@
  * enable-wsl.ps1 writes a busy marker; the Windows runtime turns it into a `windows_busy` notice once the permission
  * prompt is approved; the setup runtime job publishes it as its progress label, which `kovo status --json`,
  * `kovo setup --json` and the resume window all read. Only messages change: nothing new times out or gives up.
- * Hermetic: fake exec and file system, temp home; no PowerShell, WSL or network.
+ * Hermetic: fake exec edge (and, for the direct runtime cases, an in-memory file system), temp home; the setup job
+ * runs the real `runtimeFor` win32 runtime over the real file system. No PowerShell, WSL or network.
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import test, { type TestContext } from 'node:test'
 
 const windows = (await import('../packages/cli/src/runtime/windows.mjs' as string)) as {
@@ -23,6 +24,9 @@ const jobs = (await import('../packages/cli/src/setup-jobs.mjs' as string)) as {
     step: string,
     now: number,
   ) => { kind: string; message: string } | null
+}
+const runtime = (await import('../packages/cli/src/runtime/index.mjs' as string)) as {
+  runtimeFor: (ctx: Record<string, unknown>, interactive: boolean) => unknown
 }
 const ROOT = resolve(import.meta.dirname, '..')
 
@@ -43,15 +47,18 @@ async function until(done: () => boolean) {
 }
 
 /**
- * A Windows host where the features are off and the elevated step needs a restart (exit 3010). `windowsBusy`: the
- * elevated script writes the busy marker after the prompt is approved, as enable-wsl.ps1 does behind Windows Update.
+ * The Windows exec edge where the features are off and the elevated step needs a restart (exit 3010). `windowsBusy`:
+ * the elevated script writes the busy marker after the prompt is approved, as enable-wsl.ps1 does behind Windows
+ * Update. `mark` writes a marker file; `approved` / `busy` resolve once the runtime has reported each marker.
  */
-function fakeHost(t: TestContext, windowsBusy: boolean) {
-  const files = new Map<string, string>()
-  const notices: Notice[] = []
-  const elevated: string[][] = []
-  const has = (kind: string) => notices.some(n => n.kind === kind)
-  const exec = async (cmd: string, args: string[]) => {
+function windowsExec(opts: {
+  windowsBusy: boolean
+  mark: (path: string) => void | Promise<void>
+  approved: () => Promise<void>
+  busy: () => Promise<void>
+  elevated: string[][]
+}) {
+  return async (cmd: string, args: string[]) => {
     const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
     if (cmd === 'docker') return { code: 1, stdout: '', stderr: 'no docker' }
     if (cmd === 'wsl') return ok() // no kovo distro yet; the real WSL package is installed (no MSI)
@@ -60,15 +67,30 @@ function fakeHost(t: TestContext, windowsBusy: boolean) {
     const script = args[args.indexOf('-File') + 1] ?? ''
     if (script.endsWith('register-resume.ps1')) return ok()
     assert.ok(script.endsWith('elevate.ps1'), `unexpected powershell ${args.join(' ')}`)
-    elevated.push(args)
-    files.set(args[args.indexOf('-ApprovedFile') + 1], 'approved')
-    await until(() => has('uac_settled'))
-    if (windowsBusy) {
-      files.set(args[args.indexOf('-BusyFile') + 1], 'busy')
-      await until(() => has('windows_busy'))
+    opts.elevated.push(args)
+    await opts.mark(args[args.indexOf('-ApprovedFile') + 1])
+    await opts.approved()
+    if (opts.windowsBusy) {
+      await opts.mark(args[args.indexOf('-BusyFile') + 1])
+      await opts.busy()
     }
     return ok('KOVO_UAC_APPROVED\nKOVO_ELEVATED_EXIT=3010\n')
   }
+}
+
+/** A Windows host over `windowsExec` and an in-memory file system, driving `windows.install` directly. */
+function fakeHost(t: TestContext, windowsBusy: boolean) {
+  const files = new Map<string, string>()
+  const notices: Notice[] = []
+  const elevated: string[][] = []
+  const has = (kind: string) => notices.some(n => n.kind === kind)
+  const exec = windowsExec({
+    windowsBusy,
+    mark: path => void files.set(path, 'marker'),
+    approved: () => until(() => has('uac_settled')),
+    busy: () => until(() => has('windows_busy')),
+    elevated,
+  })
   const fs = {
     mkdir: async () => undefined,
     writeFile: async (path: string, data: string) => void files.set(path, String(data)),
@@ -117,27 +139,59 @@ test('without the busy marker the install never claims Windows is installing upd
   )
 })
 
-test('the runtime job publishes the windows_busy notice as its plain-words progress label', async t => {
-  const home = tempHome(t)
-  const seen: (string | undefined)[] = []
-  const status = () => jobs.stepJobStatus(home, {}, 'runtime', Date.now())?.message
-  const deps = {
-    runtime: (ctx: { onRuntimeNotice: (event: Notice) => void }) => ({
-      install: async () => {
-        ctx.onRuntimeNotice({ kind: 'uac_settled' })
-        seen.push(status())
-        ctx.onRuntimeNotice({ kind: 'windows_busy' })
-        seen.push(status())
-        return { kind: 'restart_required', resumeCommand: 'kovo setup --resume' }
+test(
+  'the runtime job publishes the windows_busy notice as its plain-words progress label',
+  { timeout: 10_000 },
+  async t => {
+    const home = tempHome(t)
+    const status = () => jobs.stepJobStatus(home, {}, 'runtime', Date.now())?.message
+    const seen: string[] = []
+    /** Real file-system polls take real I/O turns: wait on the published label (bounded by the test timeout). */
+    const published = async (label: string) => {
+      while (!status()?.includes(label)) await new Promise(resolve => setTimeout(resolve, 1))
+      seen.push(status() ?? '')
+    }
+    const elevated: string[][] = []
+    const exec = windowsExec({
+      windowsBusy: true,
+      mark: path => {
+        mkdirSync(dirname(path), { recursive: true })
+        writeFileSync(path, 'marker')
       },
-    }),
-  }
-  await jobs.runJobTask({ env: {} }, home, 'runtime', { kind: 'runtime' }, deps, Date.now())
-  assert.deepEqual(seen, [
-    'Kovo setup is running (step: runtime): finishing the sandbox (step 2 of 2).',
-    'Kovo setup is running (step: runtime): Windows is installing updates first; this can take a while (step 2 of 2).',
-  ])
-})
+      approved: () => published('finishing the sandbox'),
+      busy: () => published(windows.WINDOWS_BUSY),
+      elevated,
+    })
+    // The real CLI context the setup job hands to the real `runtimeFor` (win32 runtime over the host ports).
+    const ctx = {
+      platform: 'win32',
+      env: {},
+      homedir: home,
+      runner: (cmd: string, args: string[]) => exec(cmd, args),
+      err: () => {},
+      sleep: () => new Promise(resolve => setTimeout(resolve, 1)),
+    }
+    await jobs.runJobTask(
+      ctx,
+      home,
+      'runtime',
+      { kind: 'runtime' },
+      { runtime: runtime.runtimeFor },
+      Date.now(),
+    )
+    assert.equal(elevated.length, 1)
+    assert.deepEqual(seen, [
+      'Kovo setup is running (step: runtime): finishing the sandbox (step 2 of 2).',
+      'Kovo setup is running (step: runtime): Windows is installing updates first; this can take a while (step 2 of 2).',
+    ])
+    assert.equal(status(), undefined, 'the finished job publishes no running label')
+    assert.deepEqual(
+      readdirSync(join(home, '.kovo', 'run')),
+      [],
+      'the approval and busy markers are removed',
+    )
+  },
+)
 
 test('the elevated scripts carry the busy marker from the launcher to the WSL step', () => {
   const elevate = readFileSync(join(ROOT, 'packages/cli/assets/windows/elevate.ps1'), 'utf8')
