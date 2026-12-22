@@ -36,7 +36,7 @@ H1 and H3 run inline (`$0`, ~1s).
    - `room-manager/SKILL.md`: room identity, thin-orchestrator role, trivial-edit escape hatch, and concise links to `room-manager/rules/*.md`.
    - `room-manager/rules/*.md`: one canonical host/coordinator rule doc per topic (one file each).
    - `room-manager/recipes.md`: CLI, bridge/OOM, OpenCode recovery, and operational recipes.
-   - `coordinator/SKILL.md`: coordinator-callable commands, cross-room intake pointer, benchmark hygiene, SLA watchdog.
+   - `coordinator/SKILL.md`: coordinator-callable commands, delegation routing and room boundaries, benchmark hygiene, per-turn checklist.
    - Other skills: own workflow procedure only; link to canonical rule docs and never restate invariants.
      Duplicates collapse to owner; contradictions match runtime/gate script or go on a card (stricter reading wins on safety/telemetry/kernel/`0`-FP until human decides).
 
@@ -78,4 +78,4 @@ H1 and H3 run inline (`$0`, ~1s).
      console.log(JSON.stringify({base:B,normativeBefore:before.size,normativeAfter:after.size,dropped:dropped.length,sample:dropped.slice(0,20).map(s=>s.slice(0,140))}))'
      ```
 
-   - validate with the pre-enqueue checks in [`agent-docs-authorship.md`](agent-docs-authorship.md), `node --test tests/check-agent-docs-tags.test.ts tests/sys-contract-canary.test.ts`, and `bash scripts/worker-gate.sh --preflight`; enqueue via `node scripts/lib/merge-train-queue.mjs enqueue --branch agents/docs-daily-audit-<date>-neon` (or `scripts/merge-stream.sh` when P0 queue is empty; `~/foundry` branches batched to `@foundry-warm-farm-ops`).
+   - validate with the pre-enqueue checks in [`agent-docs-authorship.md`](agent-docs-authorship.md), `node --test tests/check-agent-docs-tags.test.ts`, `bash scripts/run-fast-tests.sh --suites-only --file tests/sys-contract-canary.test.ts`, and `bash scripts/worker-gate.sh --preflight`; enqueue via `node scripts/lib/merge-train-queue.mjs enqueue --branch agents/docs-daily-audit-<date>-neon` (or `scripts/merge-stream.sh` when P0 queue is empty; `~/foundry` branches batched to `@foundry-warm-farm-ops`).
