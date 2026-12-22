@@ -11,11 +11,8 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import '../src/server/terminal-oracle-registry.ts'
-import {
-  buildProofReceipt,
-  verifyReceipt,
-  type ReceiptTranscriptEntry,
-} from '../src/server/proof-receipt.ts'
+import { verifyReceipt, type ReceiptTranscriptEntry } from '../src/server/proof-receipt.ts'
+import { buildProofReceipt } from './helpers/proof-receipt-fixture.ts'
 import type { WireCredentialProvenance } from '../src/server/host-fact-log.ts'
 import type { RoleName } from '../src/server/oracle-invariants.ts'
 import { withHostCarrier } from './helpers/host-carrier.ts'

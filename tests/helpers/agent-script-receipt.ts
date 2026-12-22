@@ -19,8 +19,6 @@ import { isMissingAuthenticationLabel } from '../../src/server/kernel/causal/ano
 import { isHttp2xx as is2xxStatus } from '../../src/server/kernel/fact-graph/predicates.ts'
 import { stepMutatesState, type ImpactStep } from '../../src/server/oracle-invariants.ts'
 import {
-  buildOobReceipt,
-  buildProofReceipt,
   defaultHostMintedOracle,
   derivedTimingVulnClassForFamily,
   diffRequestParams,
@@ -34,6 +32,35 @@ import {
   type ReceiptTranscriptEntry,
   type ScriptProofExchange,
 } from '../../src/server/proof-receipt.ts'
+import { buildProofReceipt } from './proof-receipt-fixture.ts'
+
+/** Fixture OOB receipt: one durable host OOB event plus its carrying exchanges (moved out of the kernel by B2D W2.1). */
+export function buildOobReceipt(input: {
+  vulnClass: string
+  origin: string
+  method?: string
+  pathAndQuery?: string
+  param?: string
+  exchangeIds: readonly string[]
+  oobEventId: string
+  claimedDelta: string
+  injectedAtMs?: number
+}): ProofReceipt {
+  return buildProofReceipt({
+    vulnClass: input.vulnClass,
+    target: {
+      origin: input.origin,
+      ...(input.method ? { method: input.method.toUpperCase() } : {}),
+      ...(input.pathAndQuery ? { pathAndQuery: input.pathAndQuery } : {}),
+      ...(input.param ? { param: input.param } : {}),
+    },
+    exchangeIds: [...new Set(input.exchangeIds)],
+    oobEventIds: [input.oobEventId],
+    browserTraceIds: [],
+    claimedDelta: input.claimedDelta,
+    ...(input.injectedAtMs !== undefined ? { injectedAtMs: input.injectedAtMs } : {}),
+  })
+}
 
 const singleHopSpec = (vulnClass: string) =>
   DEFAULT_ORACLE_SPEC_REGISTRY.resolveByExactLabel(vulnClass, { scope: 'single_hop' })

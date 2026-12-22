@@ -38,7 +38,8 @@ import {
 } from '../src/server/host-fact-log.ts'
 import { sha256Hex, verifyHostRecordSignature } from '../src/server/kernel/invariants/crypto-forgery.ts'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
-import { HostMintedOracle, buildProofReceipt, verifyReceipt } from '../src/server/proof-receipt.ts'
+import { HostMintedOracle, verifyReceipt } from '../src/server/proof-receipt.ts'
+import { buildProofReceipt } from './helpers/proof-receipt-fixture.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 

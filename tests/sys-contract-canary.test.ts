@@ -77,10 +77,10 @@ import {
 import { Store } from '../src/server/store.ts'
 import {
   HostMintedOracle,
-  buildProofReceipt,
   verifyHostExpressionProbe,
   verifyReceipt,
 } from '../src/server/proof-receipt.ts'
+import { buildProofReceipt } from './helpers/proof-receipt-fixture.ts'
 import {
   TERMINAL_CLASS_CONTRACT,
   resolveTerminalContract,

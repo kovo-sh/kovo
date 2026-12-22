@@ -27,12 +27,6 @@
       "disposition": "keep-unwired",
       "ticket": "MEASURED-GATE-SIGNED-SCOPE",
       "reason": "Precision-sensitive signed-scope manifest signing; keep unwired until measured-gate ticket lands."
-    },
-    {
-      "key": "src/server/kernel/receipts/proof-receipt-6.ts::buildOobReceipt",
-      "disposition": "keep-unwired",
-      "ticket": "B2D-W2-1-OOB-RECEIPT-BUILDER",
-      "reason": "Kernel OOB receipt builder: its sole production caller (the dead late-OOB promotion) was retired in B2D W2.1; the kernel file stays untouched (R3-05 hard fence) and kernel/parity tests still build oob receipts with it. Delete it in a kernel-review lane."
     }
   ],
   "baselinedExports": [

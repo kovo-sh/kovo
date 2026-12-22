@@ -24,11 +24,11 @@ import {
   assessBusinessLogicImpact,
 } from '../src/server/oracle-invariants.ts'
 import {
-  buildProofReceipt,
   defaultHostMintedOracle,
   proofReceiptMode as canonicalProofReceiptMode,
   type ScriptProofExchange,
 } from '../src/server/proof-receipt.ts'
+import { buildProofReceipt } from './helpers/proof-receipt-fixture.ts'
 import { buildAgentScriptReceipt } from './helpers/agent-script-receipt.ts'
 import { oneHopComposite } from './helpers/single-hop-envelope.ts'
 import {

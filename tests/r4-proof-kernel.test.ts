@@ -23,7 +23,6 @@ import { HostFactLog } from '../src/server/host-fact-log.ts'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 import {
   HostMintedOracle,
-  buildProofReceipt,
   normalizeRequestCarrier,
   verifyHostExpressionProbe,
   verifyReceipt,
@@ -31,6 +30,7 @@ import {
   type ReceiptTranscript,
   type ReceiptTranscriptEntry,
 } from '../src/server/proof-receipt.ts'
+import { buildProofReceipt } from './helpers/proof-receipt-fixture.ts'
 import { TranscriptStore } from '../src/server/verify-claims.ts'
 
 const ORIGIN = 'https://qa-target.example.invalid'

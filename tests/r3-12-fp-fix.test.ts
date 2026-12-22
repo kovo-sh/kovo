@@ -23,11 +23,11 @@ import {
   type ImpactStep,
 } from '../src/server/oracle-invariants.ts'
 import {
-  buildProofReceipt,
   verifyReceipt,
   type ReceiptTranscript,
   type ReceiptTranscriptEntry,
 } from '../src/server/proof-receipt.ts'
+import { buildProofReceipt } from './helpers/proof-receipt-fixture.ts'
 
 const ORIGIN = 'https://benign.example.test'
 

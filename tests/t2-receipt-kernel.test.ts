@@ -27,7 +27,6 @@ import type { Finding } from '../src/domain.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { bindConfirmedFindingIdentity } from '../src/server/verify/inline/exec-verify.ts'
 import {
-  buildProofReceipt,
   defaultHostMintedOracle,
   verifyReceipt,
   type ImpactStep,
@@ -36,6 +35,7 @@ import {
   type ReceiptTranscriptEntry,
   type ScriptProofExchange,
 } from '../src/server/proof-receipt.ts'
+import { buildProofReceipt } from './helpers/proof-receipt-fixture.ts'
 import { buildAgentScriptReceipt } from './helpers/agent-script-receipt.ts'
 import { isCrossSiteSendableCsrfRequest } from '../src/server/proof-receipt.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'

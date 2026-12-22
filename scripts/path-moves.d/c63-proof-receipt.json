@@ -88,9 +88,7 @@
       "kind": "split",
       "symbols": [
         "verifySignedUrlMintPair",
-        "buildProofReceipt",
-        "ScriptProofExchange",
-        "buildOobReceipt"
+        "ScriptProofExchange"
       ],
       "liveShimUntil": "c63-w1z"
     },

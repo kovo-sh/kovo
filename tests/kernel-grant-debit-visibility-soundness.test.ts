@@ -30,11 +30,11 @@ import {
 } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 import { hostRequestDebitOf } from '../src/server/kernel/receipts/proof-receipt-2.ts'
 import {
-  buildProofReceipt,
   verifyReceipt,
   type ImpactStep,
   type ReceiptTranscriptEntry,
 } from '../src/server/proof-receipt.ts'
+import { buildProofReceipt } from './helpers/proof-receipt-fixture.ts'
 import { withHostCarrier } from './helpers/host-carrier.ts'
 
 const ORIGIN = 'http://127.0.0.1:49433'

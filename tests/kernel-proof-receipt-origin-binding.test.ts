@@ -15,11 +15,11 @@ import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 import { citedOriginGap } from '../src/server/kernel/support/proof-receipt-origin-binding.ts'
 import { normalizeExchangeOrigin } from '../src/server/v8-oracle-families.ts'
 import {
-  buildProofReceipt,
   verifyReceipt,
   type ReceiptBrowserTrace,
   type ReceiptTranscriptEntry,
 } from '../src/server/proof-receipt.ts'
+import { buildProofReceipt } from './helpers/proof-receipt-fixture.ts'
 
 const EDGE = 'https://edge.example.test'
 const FOREIGN = 'https://foreign.example.test'
