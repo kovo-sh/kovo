@@ -320,7 +320,12 @@ export async function completeRbacCausalArms(
     if (dominance.kind !== 'not_write')
       deps.onCounter(`coding_prove.rbac.wire_role_dominance.${wireDominanceLabel(dominance)}`)
     if (dominance.kind === 'bound')
-      resolved = { premise: dominance.premise, injectedExchanges: [], aliveSource: 'round', unresolved: null }
+      resolved = {
+        premise: dominance.premise,
+        injectedExchanges: [],
+        aliveSource: 'round',
+        unresolved: null,
+      }
   }
   if (resolved.unresolved === 'soft_denial_single_operation' && deps.memberAlive.kind === 'bound') {
     // One non-adaptive second-operation read; the kernel's >= 2 operation-distinct rule judges the refreshed ledger.
