@@ -129,7 +129,13 @@ export function servedSpecOpsOf(
       s.counter('route_ledger.served_body_read_error')
       continue
     }
-    out.push(...admitServedSpec(s, ex.bodyDigest, servedSpecRoutesOf(body, ex.archive.artifact, s.target, s.wireOrigins)))
+    out.push(
+      ...admitServedSpec(
+        s,
+        ex.bodyDigest,
+        servedSpecRoutesOf(body, ex.archive.artifact, s.target, s.wireOrigins),
+      ),
+    )
   }
   return out
 }
@@ -148,7 +154,7 @@ function admitServedSpec(
   s.digests.add(digest)
   s.counter('route_ledger.served_spec_documents')
   if (spec.rebound) s.counter('route_ledger.served_spec_server_origin_rebound')
-  return spec.rows
+  return [...spec.rows]
 }
 
 /** The run broker egress `probeObservedMountSpecs` sends its GETs through (one persona, the run's stop signal). */

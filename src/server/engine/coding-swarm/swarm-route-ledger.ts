@@ -352,7 +352,7 @@ export class SwarmRouteLedger {
   }
 
   /** Seed `discovered` with served-spec ops and append their rows to the plane's `openapi-routes.jsonl`. */
-  private admitServedOps(ops: readonly { op: string; row: OpenapiRouteRow }[], plane: string): void {
+  private admitServedOps(ops: readonly { op: string; row: OpenapiRouteRow }[], dir: string): void {
     const rows: OpenapiRouteRow[] = []
     for (const { op, row } of ops) {
       // A served op is a live mounted spelling, never a map shape: it drives the declared-mount projection.
@@ -362,8 +362,8 @@ export class SwarmRouteLedger {
     }
     if (rows.length === 0) return
     this.counter('route_ledger.served_spec_ops', rows.length)
-    mkdirShared(plane) // a live-captured spec always persists, published or not
-    appendLineShared(join(plane, OPENAPI_ROUTES_DOC), rows.map(r => JSON.stringify(r)).join('\n'))
+    mkdirShared(dir) // a live-captured spec always persists, published or not
+    appendLineShared(join(dir, OPENAPI_ROUTES_DOC), rows.map(r => JSON.stringify(r)).join('\n'))
   }
 
   /** Fold the complete wire-index lines appended since the previous fold (a missing file has no frames yet). */

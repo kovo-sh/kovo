@@ -35,8 +35,9 @@ function broker(served: Readonly<Record<string, string>>) {
     const path = new URL(req.url).pathname
     sent.push(path)
     const body = served[path]
+    const notFound: Record<string, string> = {}
     return body === undefined
-      ? { status: 404, headers: {}, body: 'not found' }
+      ? { status: 404, headers: notFound, body: 'not found' }
       : { status: 200, headers: { 'content-length': String(Buffer.byteLength(body)) }, body }
   }
   return { sent, send }
@@ -88,7 +89,10 @@ describe('probeMountSpecs (live-observed mount-prefix spec probing)', () => {
       hop('/app-ctx/api/v1/users/3'),
     ])
     await h.ledger.probeMountSpecs(h.port, h.plane)
-    assert.ok(h.sent.every(p => p.startsWith('/app-ctx/')), `root location sent: ${h.sent}`)
+    assert.ok(
+      h.sent.every(p => p.startsWith('/app-ctx/')),
+      `root location sent: ${h.sent}`,
+    )
     assert.ok(h.sent.includes('/app-ctx/contract/spec.json'))
     const rows = rowsOf(h.plane)
     assert.deepEqual(rows.map(r => `${r.method} ${r.pathTemplate}`).sort(), [
