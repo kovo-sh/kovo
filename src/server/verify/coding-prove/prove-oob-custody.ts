@@ -67,6 +67,9 @@ import {
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import {
   drainOobRound,
+  OOB_CALLBACK_UNATTRIBUTED,
+  OOB_NO_CONNECTION_HIT,
+  oobRejectCodeOf,
   oobRoundDrainReject,
   waitWithinDrain,
   type OobRoundDrainIncomplete,
@@ -146,22 +149,6 @@ const PROVE_OOB_POLL_INTERVAL_MS = 25
 const OOB_VERBATIM_URL_HINT =
   'kovo.mint("oobCanary") already returns a complete live http://... callback URL: pass it verbatim as the whole ' +
   'URL value (never prepend http://oob.test/ or any other scheme / hostname / path).'
-
-/**
- * Host reject code when the broker observed >= 1 callback the round could not bind to the kernel's probe carrier: a
- * causal `oob_no_connection_hit` with host-observed callbacks, or a kernel-confirmed callback the carrier re-drain no
- * longer sees. Outbound reachability was observed, so this must never read as a target refutation (`integrity`).
- */
-export const OOB_CALLBACK_UNATTRIBUTED = 'oob_callback_unattributed'
-/** The causal `oob_callback` leaf's reason for a probe canary no connecting listener receipt carried. */
-export const OOB_NO_CONNECTION_HIT = 'oob_no_connection_hit'
-
-/** The round's reject code: a no-hit is a refutation only when the broker drain observed no callback at all. */
-export function oobRejectCodeOf(kernelCode: string, observedCallbacks: number): string {
-  return kernelCode === OOB_NO_CONNECTION_HIT && observedCallbacks >= 1
-    ? OOB_CALLBACK_UNATTRIBUTED
-    : kernelCode
-}
 
 export const OOB_MINT_USAGE =
   "kovo.mint('oobCanary', { carrier?: 'live' | 'json' | 'inert' | 'imds' | 'internal' | 'https' | 'internal_https' | " +
@@ -715,7 +702,7 @@ export async function attestRoundOobCustody(args: {
           ? 'oob_causal_unarmed'
           : l.kind === 'unbound' && l.reason === 'control_trigger_missing'
             ? 'oob_control_trigger_missing'
-            : oobRejectCodeOf(kernelCode, callbacks.length)
+            : oobRejectCodeOf(kernelCode, callbacks.length, drained.controlWatchShortfallMs)
     args.onCounter?.(`coding_prove.oob.custody_rejected.${reasonCode}`)
     const diagnostic =
       oobTriggerLineageFact(settled.lineage) +
