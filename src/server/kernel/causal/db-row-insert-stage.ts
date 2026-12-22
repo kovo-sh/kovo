@@ -22,7 +22,9 @@
  *    (`401` / `403` / auth-sink bounce, `assessBoundDenialControl`), and no credential-free exchange but the probe
  *    itself carries `r_anon`'s value, and none carries `r_auth`'s (a public drop box is open intake by design);
  *  - sibling auth guard (`anon-create-entitlement.ts` rule 5): a credential-free same-verb direct sibling of the probe's
- *    route was refused while its wire-authenticated twin of the same request was served.
+ *    route was refused while its wire-authenticated twin of the same request was served;
+ *  - anonymous carriers (`anon-create-entitlement.ts` rules 2 / 3): the probe carries nothing a principal handed it
+ *    (`probeCarriesNothingHanded`), so a by-design capability-gated upload never reads as missing authentication.
  */
 import {
   computeDbSnapshotDigest,
@@ -33,7 +35,13 @@ import {
 } from '../../host-db-snapshot-log.ts'
 import { bindEvidence } from '../support/evidence-binding.ts'
 import { credentialHeaderEntries } from '../support/request-credentials.ts'
-import { MUTATING_METHODS, pathOf } from '../support/missing-authentication-anon-carriers.ts'
+import {
+  credentialParts,
+  malformedTrace,
+  MUTATING_METHODS,
+  pathOf,
+} from '../support/missing-authentication-anon-carriers.ts'
+import { isNonTransportRequestHeader } from '../../proof-kernel/reflection.ts'
 import {
   assessBoundDenialControl,
   foldSealedOutcome,
@@ -201,8 +209,84 @@ function boundDenial(p: FactEvidenceProjection, ctrl: CustodyArm, of: CustodyArm
   return premise.kind === 'bound_denial' || premise.gap === 'login_wall_only'
 }
 
+/** `text`'s identifier runs (`[0-9A-Za-z_-]`; every other character separates). */
+function idRuns(text: string): string[] {
+  const out: string[] = []
+  let run = ''
+  for (const ch of text) {
+    const c = ch.charCodeAt(0)
+    const id =
+      (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 45 || c === 95
+    if (id) {
+      run += ch
+      continue
+    }
+    if (run !== '') out.push(run)
+    run = ''
+  }
+  if (run !== '') out.push(run)
+  return out
+}
+
+/** `x`'s whole request body (`''`: none sent; `null`: not whole on the wire, so it may carry anything). */
+function requestBodyOf(p: FactEvidenceProjection, x: CustodyArm): string | null {
+  const raw = p.view.rawBodyText(x.ref, 'request')
+  if ('kind' in raw) return raw.suffix === 'envelope_absent' ? '' : null
+  return p.view.read(raw)
+}
+
+/**
+ * R3-05 (pmr 9b7c96866c), the create differential's carrier doctrine (`anon-create-entitlement.ts` rules 2 / 3 and the
+ * update / delete arm's `owner_secret_carried`): a refused bare write beside an accepted write presenting an owner-minted
+ * capability is a by-design capability-gated upload, so the probe must carry nothing a principal handed it, fail closed:
+ *  - structurally: no query, no URL userinfo, only well-formed transport request headers, and no consumed capability;
+ *  - by value: on its path, every header value and its whole request body, no capability any exchange emitted, no
+ *    credential header or `Set-Cookie` value of a credentialed exchange, and (path and body) no id-grade token a
+ *    credentialed exchange not after the probe was served in its body or any response header value (an unattested
+ *    share / upload token, a resumable-upload session URI in `Location`).
+ */
+function probeCarriesNothingHanded(
+  p: FactEvidenceProjection,
+  probe: CustodyArm,
+  ledger: readonly CustodyArm[],
+): boolean {
+  const f = probe.fact
+  if (f.pathAndQuery.includes('?') || f.origin.includes('@')) return false
+  const headers = Object.entries(f.requestHeaders).map(([k, v]): [string, string] => [
+    k.trim().toLowerCase(),
+    v,
+  ])
+  if (headers.some(h => isNonTransportRequestHeader(h[0]) || malformedTrace(h))) return false
+  if (f.consumedCapabilities.length !== 0) return false
+  const body = requestBodyOf(p, probe)
+  if (body === null) return false
+  const sent = [f.pathAndQuery, ...headers.map(h => h[1]), body]
+  const secrets: string[] = []
+  const served: string[] = []
+  for (const x of ledger) {
+    secrets.push(...x.fact.emittedCapabilities)
+    if (x.ref === probe.ref || credentialFree(x)) continue
+    secrets.push(...credentialHeaderEntries(x.fact).flatMap(([, v]) => credentialParts(v)))
+    const cookies = p.view.wireHeaders(x.ref, 'response', 'set-cookie')
+    if ('kind' in cookies) return false
+    secrets.push(...cookies.flatMap(c => credentialParts(p.view.read(c).split(';', 1)[0]!)))
+    if (p.view.order(x.ref, probe.ref) === 'after') continue
+    const text = bodyOf(p, x)
+    if (text === null) return false
+    // R3-05 review: a resumable-upload mint serves its session URI in a header (`Location`) over an empty body.
+    served.push(text, ...Object.values(x.fact.responseHeaders))
+  }
+  if (secrets.some(v => sent.some(s => carriesToken(s, v)))) return false
+  const ids = [f.pathAndQuery, body].flatMap(idRuns).filter(isValidBaselineObjectId)
+  return !ids.some(id => served.some(s => carriesToken(s, id)))
+}
+
 /** The arms' wire roles (module doc); `ownerAfter` and `ownerAuthAfter` may be one exchange, nothing else repeats. */
-function armsFit(p: FactEvidenceProjection, a: DbRowInsertArms): boolean {
+function armsFit(
+  p: FactEvidenceProjection,
+  a: DbRowInsertArms,
+  ledger: readonly CustodyArm[],
+): boolean {
   const all = Object.values(a)
   const refs = new Set(all.map(x => x.ref))
   const repeats = a.ownerAfter.ref === a.ownerAuthAfter.ref ? 1 : 0
@@ -215,6 +299,7 @@ function armsFit(p: FactEvidenceProjection, a: DbRowInsertArms): boolean {
     verbOf(a.anonSafeGet) === 'GET' &&
     sameOrigin(a.anonSafeGet, a.probe) &&
     credentialFree(a.probe) &&
+    probeCarriesNothingHanded(p, a.probe, ledger) &&
     MUTATING_METHODS.has(verbOf(a.probe)) &&
     accepted(p, a.probe) &&
     !credentialFree(a.authControl) &&
@@ -374,7 +459,7 @@ export function evaluateDbRowInsertStage(input: DbRowInsertStageInput): DbRowIns
   if (!quiesced(b)) return reject('db_row_insert_origin_not_quiesced')
   if (!ordered(b, a)) return reject('db_row_insert_order_violation')
   if (!windowQuiet(input)) return reject('db_row_insert_window_intruded')
-  if (!armsFit(p, a)) return reject('db_row_insert_arm_unfit')
+  if (!armsFit(p, a, input.ledger)) return reject('db_row_insert_arm_unfit')
   if (!siblingGuarded(p, a)) return reject('db_row_insert_sibling_guard_unproven')
   const ins = domainInsert(reads)
   if (typeof ins === 'string') return reject(ins)

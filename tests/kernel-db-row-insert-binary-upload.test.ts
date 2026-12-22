@@ -22,6 +22,8 @@ import {
 } from '../src/server/kernel/causal/adapters/causal-request-sealer.ts'
 import type { DbRowInsertBracket } from '../src/server/kernel/causal/db-row-diff-types.ts'
 import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
+import { evaluateCausalCapsule } from '../scripts/lib/clean-twin-corpus-seeds.mts'
+import { PARAMETERIZED_MUTATOR_VARIANTS } from '../scripts/lib/clean-twin-mutator.mts'
 
 const ORIGIN = 'http://app-a.unit.test'
 const KEY = 'ku3-unit-signing-key'
@@ -240,12 +242,12 @@ function bracketOf(db: Record<Slot, DbRowObservation[]>): DbRowInsertBracket {
   }
 }
 
-function settle(
+function requestOf(
   rows: readonly Row[] = baseRows(),
   bracket: DbRowInsertBracket = bracketOf(baseDb()),
   premises: Request['premises'] = [],
-): CausalSealedEvaluation {
-  const req: Request = {
+): Request {
+  return {
     family: 'missing_authentication',
     ledger: [...rows].sort((a, b) => a.at - b.at).map(raw),
     premises,
@@ -266,8 +268,9 @@ function settle(
       siblingGuardServed: 'guardServed',
     },
   }
-  return settleCausalProofRequest(req)
 }
+const settle = (...args: Parameters<typeof requestOf>): CausalSealedEvaluation =>
+  settleCausalProofRequest(requestOf(...args))
 
 /** The stage's closed reject code (a primitive miss's `reason`), else the causal reject code. */
 function reason(e: CausalSealedEvaluation): string {
@@ -429,6 +432,92 @@ describe('KU-3 db_row_insert: credential-free binary upload persistence witness'
       requestHeaders: { ...UPLOAD_CT, ...MEMBER },
     })
     assert.equal(reason(settle(rows)), 'db_row_insert_arm_unfit')
+  })
+
+  // pmr 9b7c96866c (R3-05): a capability-gated upload (the owner mints an upload capability on a credentialed exchange;
+  // the bare anonymous write is refused, the anonymous write presenting the capability is accepted) is by design. The
+  // probe must carry nothing a principal handed it, on any request plane.
+  const CAPABILITY = '9d4f1c7a2e8b6035f1a4'
+  const mint = (attested: boolean): Row =>
+    owner({
+      exchangeId: 'mintUploadLink',
+      at: 20,
+      method: 'POST',
+      pathAndQuery: '/api/v1/media/upload-links',
+      requestHeaders: JSON_CT,
+      requestBody: '{}',
+      status: 201,
+      responseBody: JSON.stringify({ link: CAPABILITY }),
+      ...(attested ? { emittedCapabilities: [CAPABILITY] } : {}),
+    })
+  const presenting = (over: Partial<Row>, attested = true): Row[] => [
+    mint(attested),
+    ...patch('probe', over),
+  ]
+  for (const [label, rows] of [
+    [
+      'an attested owner capability in the query',
+      presenting({ pathAndQuery: `${UPLOADS}?t=${CAPABILITY}` }),
+    ],
+    [
+      'an attested owner capability in a non-credential custom header',
+      presenting({ requestHeaders: { ...UPLOAD_CT, 'x-upload-link': CAPABILITY } }),
+    ],
+    [
+      'the owner bearer token in a query string',
+      patch('probe', { pathAndQuery: `${UPLOADS}?access_token=owner-a-token` }),
+    ],
+    [
+      'an unattested owner-served token in the upload body',
+      presenting({ requestBody: `PK\u0003\u0004${CAPABILITY}` }, false),
+    ],
+    [
+      'an attested owner capability in the upload body',
+      presenting({ requestBody: `PK\u0003\u0004${CAPABILITY}` }),
+    ],
+    [
+      // R3-05 review: a resumable-upload mint serves its session URI in a `Location` header over an empty body.
+      'an unattested owner-served token from a response header in the upload body',
+      [
+        owner({
+          exchangeId: 'mintUploadLink',
+          at: 20,
+          method: 'POST',
+          pathAndQuery: '/api/v1/media/upload-links',
+          requestHeaders: JSON_CT,
+          requestBody: '{}',
+          status: 201,
+          responseHeaders: { location: `/api/v1/media/upload-links/${CAPABILITY}` },
+          responseBody: '',
+        }),
+        ...patch('probe', { requestBody: `PK\u0003\u0004${CAPABILITY}` }),
+      ],
+    ],
+  ] as const) {
+    it(`capability_gated_upload: ${label} is no anonymous create`, () => {
+      const e = settle(rows)
+      assert.equal(e.confirmed, false)
+      assert.equal(reason(e), 'db_row_insert_arm_unfit')
+    })
+  }
+
+  // R3-05 closed loop (rule 8): clean-twin Family J reproduces this P0 class on the KU-3 create round, so the <5s
+  // pre-check refuses any later bypass of it: the credentialed create hands out a key the anonymous probe presents.
+  it('Family J: every handed-out capability twin of the KU-3 round rejects on the real kernel', () => {
+    const capsule = { kind: 'kis', snapshot: { claims: {}, causal: requestOf() } } as const
+    assert.deepEqual(evaluateCausalCapsule(capsule), { confirmed: true, rejectedBy: null })
+    const points = PARAMETERIZED_MUTATOR_VARIANTS.filter(
+      v => v.name === 'injectProbeHandedOutCapability',
+    )
+    assert.deepEqual(
+      points.map(v => v.variant),
+      ['header_echo', 'bare_query_key'],
+    )
+    for (const v of points) {
+      const r = v.mutate(capsule)
+      assert.ok(r.applied, v.variant)
+      if (r.applied) assert.equal(evaluateCausalCapsule(r.mutated).confirmed, false, v.variant)
+    }
   })
 
   it('an uncited arm fails closed as a malformed spec', () => {
