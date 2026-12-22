@@ -80,7 +80,15 @@ test('runSmartTriage ledgers the refused base member and re-gates it with the re
 
 // QA-9D39-E: the generated-reset `branch_defect` blame loop never blames the carried base member either.
 test('branch_defect blame skips the carried origin/<base> member', () => {
-  assert.deepEqual(blameBranchDefect([base, a, b], ['origin/main', 'a']), { kind: 'blame', blamed: [a], rest: [b] })
-  assert.deepEqual(blameBranchDefect([base, a, b], ['b']), { kind: 'blame', blamed: [b], rest: [base, a] })
+  assert.deepEqual(blameBranchDefect([base, a, b], ['origin/main', 'a']), {
+    kind: 'blame',
+    blamed: [a],
+    rest: [b],
+  })
+  assert.deepEqual(blameBranchDefect([base, a, b], ['b']), {
+    kind: 'blame',
+    blamed: [b],
+    rest: [base, a],
+  })
   assert.deepEqual(blameBranchDefect([base, a], ['origin/main']), { kind: 'carry_only' })
 })

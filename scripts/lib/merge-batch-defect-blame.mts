@@ -10,9 +10,12 @@ export type DefectBlame<B extends BatchMember> =
   | { kind: 'blame'; blamed: B[]; rest: B[] }
   | { kind: 'carry_only' }
 
-export function blameBranchDefect<B extends BatchMember>(included: B[], culprits: readonly string[]): DefectBlame<B> {
+export function blameBranchDefect<B extends BatchMember>(
+  included: B[],
+  culprits: readonly string[],
+): DefectBlame<B> {
   const named = new Set(culprits)
-  const blamed = included.filter((b) => !b.carry && named.has(b.name))
+  const blamed = included.filter(b => !b.carry && named.has(b.name))
   if (!blamed.length) return { kind: 'carry_only' }
-  return { kind: 'blame', blamed, rest: included.filter((b) => !named.has(b.name)) }
+  return { kind: 'blame', blamed, rest: included.filter(b => !named.has(b.name)) }
 }
