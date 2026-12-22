@@ -686,4 +686,22 @@ describe('algebraic_eval: a leaf frame around the slot value fails closed (separ
   test('an empty frame is the whole leaf: the round is judged exactly as unframed', () => {
     assert.equal(reasonOf(run(build({ frame: ['', ''] }))), 'confirmed')
   })
+  test('a framed wire with the frame omitted or declared empty still rejects (slot_value_mismatch)', () => {
+    // The fail-closed frame check cannot be sidestepped by under-declaring the frame: every slot value is re-read
+    // from the decoded wire leaf, so a framed leaf never fills the bare expression.
+    for (const declared of ['omitted', 'empty'] as const) {
+      const b = build({
+        frame: ['"', '"'],
+        syntax: [
+          ['"+(', '*', ')+"'],
+          ['"+(', '*', ')+"'],
+        ],
+      })
+      serve(b, formula)
+      const input = b.input as { frame?: { before: string; after: string } }
+      if (declared === 'omitted') delete input.frame
+      else input.frame = { before: '', after: '' }
+      rejects(b, 'slot_value_mismatch', 'causal_spec_malformed')
+    }
+  })
 })
