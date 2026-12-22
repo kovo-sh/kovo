@@ -66,6 +66,7 @@ import {
   type ProveHostCore,
 } from './prove-host-core.ts'
 import { brokerHopPreWindow, sealDbBracketOnProbeArrival } from './prove-host-dispatch-db.ts'
+import type { DbWriteBracketOpening } from './prove-db-row-bracket.ts'
 import { claimDiffProbeHop } from './prove-diff.ts'
 import type { ControlFirstDispatch } from './prove-control-first-arms.ts'
 import {
@@ -189,6 +190,8 @@ export interface PreparedExchange {
   readonly sessionKey: string
   /** The hop's settlement tag at send time: a host arm's own tag, or `probe` on a claimed `kovo.diff` probe hop. */
   readonly hopRole: string | undefined
+  /** P27-KU1: the round's DB write bracket opened on this hop (its landing reads `s2PostProbe`, E8). */
+  readonly dbWriteBracket: DbWriteBracketOpening
   /** DJ-AFL S3b: the host readback bracket's raw `Cookie` custody / frozen-fork swap (`none`: every other hop). */
   readonly hostCookieCustody: { readonly kind: 'none' } | RuntimeHostCookieCustody
 }
@@ -339,7 +342,7 @@ async function prepareHop(
   // present only the prober's foreign anti-forgery plane, whose token refusal is no anonymous denial), inside a bound
   // lab DB's bracket pre-window (`prove-host-dispatch-db.ts`).
   const plant = hopPlantOf(state.canaries, urlHandles, usedHandles)
-  await brokerHopPreWindow(core, state, pre, signal, plant)
+  const dbWriteBracket = await brokerHopPreWindow(core, state, pre, signal, plant)
   // C94 M1: `principal_b`'s clean twins render BEFORE a sink-nonce-carrying write reaches the wire.
   await captureRenderSweepTwinsBeforeWrite(state, { ...pre, usedHandles }, () =>
     roundRenderSweepOf(core, state),
@@ -367,6 +370,7 @@ async function prepareHop(
     plant,
     sessionKey: state.personaSessionOf(persona),
     hopRole: role,
+    dbWriteBracket,
     hostCookieCustody: { kind: 'none' },
   }
 }

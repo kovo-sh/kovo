@@ -326,7 +326,7 @@ export function buildLiveDbBracketScope(
   core: ProveHostCore,
   round: RoundState,
   located: readonly DbRowTarget[],
-): Omit<DbBracketScope, 'target' | 'cursor'> | null {
+): Omit<DbBracketScope, 'target' | 'cursor' | 'opener'> | null {
   if (boundSnapshotPort(core) === null || round.explore) return null
   const targets = claimedTargets([...plantedTargetsOf(core), ...located])
   return { targets, ownership: { personas: roundLabPersonasOf(core) } }

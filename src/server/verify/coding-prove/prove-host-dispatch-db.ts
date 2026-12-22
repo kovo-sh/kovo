@@ -8,7 +8,11 @@
  */
 import { brokerControlFirstWriteArms } from './prove-control-first-arms.ts'
 import { captureReadBracketPostSnapshot } from './prove-db-read-bracket.ts'
-import { bracketDbRowPreWindow, captureRoundDbSnapshot } from './prove-db-row-bracket.ts'
+import {
+  bracketDbRowPreWindow,
+  captureRoundDbSnapshot,
+  type DbWriteBracketOpening,
+} from './prove-db-row-bracket.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import {
   hostControlFirstDispatch,
@@ -31,24 +35,28 @@ export async function brokerHopPreWindow(
   pre: PreProbeHop,
   signal: AbortSignal,
   plant: HopPlantProvenance,
-): Promise<void> {
+): Promise<DbWriteBracketOpening> {
   const arms = async (): Promise<void> => {
     await brokerPreProbeArms(core, state, pre, hostPreProbeArmDispatch(core, state, 'round'))
     await brokerControlFirstWriteArms(core, state, pre, hostControlFirstDispatch(core, state))
   }
   const bracketArms = hostPreProbeArmDispatch(core, state, 'round')
-  await bracketDbRowPreWindow(core, state, pre, signal, arms, bracketArms, plant)
+  return bracketDbRowPreWindow(core, state, pre, signal, arms, bracketArms, plant)
 }
 
-/** E8: a landed `probe` hop seals its open DB bracket's post-probe read at once (every other hop reads nothing). */
+/**
+ * E8: a landed `probe` hop, or (P27-KU1) the untagged write that opened the round's write bracket on itself, seals the
+ * open DB bracket's post-probe read at once (every other hop reads nothing).
+ */
 export async function sealDbBracketOnProbeArrival(
   core: ProveHostCore,
   state: RoundState,
-  prepared: Pick<PreparedExchange, 'hopRole' | 'signal'>,
+  prepared: Pick<PreparedExchange, 'hopRole' | 'signal' | 'dbWriteBracket'>,
   recorded: RecordedProveExchange,
 ): Promise<void> {
+  if (prepared.hopRole === 'probe' || prepared.dbWriteBracket === 'opened_on_hop')
+    await captureRoundDbSnapshot(core, state, 's2PostProbe', prepared.signal)
   if (prepared.hopRole !== 'probe') return
-  await captureRoundDbSnapshot(core, state, 's2PostProbe', prepared.signal)
   const sPost = await captureReadBracketPostSnapshot(core, state, recorded, prepared.signal)
   if (sPost !== null) core.onCounter?.('coding_prove.db_row_read.sPost.on_arrival')
 }
