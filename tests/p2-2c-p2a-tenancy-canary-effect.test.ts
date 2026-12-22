@@ -1,0 +1,279 @@
+/**
+ * @kernel
+ * P2-2C P-2a: the zero-hub `tenancy_canary` causal effect leaf on ONE real sealed fact projection. A host-minted
+ * `kovo_tc_<32 hex>` owner seed served cross-tenant on principal_a's read confirms (`read`); principal_a's fresh
+ * host-minted mutation canary landing on principal_b's object readback confirms (`write`, with and without an owner
+ * pre-read). Every 0.0% FP seal rejects its clean twin: a low-entropy / unminted mutation value, a non-denied or leaking
+ * anonymous control, a `sent >= done` stamp, platform scope, an ancestor tenant, a same-tenant admin / owner pair, an
+ * intervening grant, a served prior run grant, and missing object-binding custody. All fixtures are synthetic (`app-a`).
+ */
+import assert from 'node:assert/strict'
+import { describe, test } from 'node:test'
+import type { EffectContext } from '../src/server/kernel/causal/effects/effect-module-contract.ts'
+import { CAUSAL_EFFECT_REGISTRY } from '../src/server/kernel/causal/effects/generated-effects-index.ts'
+import {
+  evaluateTenancyCanaryEffect,
+  type TenancyCanaryEffect,
+  type TenancyCanaryMint,
+  type TenancyCanaryResult,
+} from '../src/server/kernel/causal/effects/tenancy-canary-effect.ts'
+import { sealLiveEvidenceView } from '../src/server/kernel/evidence-view/seal.ts'
+import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
+import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
+import {
+  buildTenantHierarchyAttestation,
+  UNATTESTED_TENANT_HIERARCHY,
+} from '../src/server/kernel/support/tenant-boundary-relation.ts'
+import { projectFactEvidence, type CustodyArm } from '../src/server/kernel/support/typed-outcome.ts'
+
+const ORIGIN = 'https://app-a.example.test'
+const JSON_HDR = { 'content-type': 'application/json' }
+const SEED = 'kovo_tc_4b7e0c93d15fa2687e3b9c0d1a5f2e84'
+const MUT = 'kovo_tc_9d2c51e0a7b34f86c1e05d9a3b7f2c64'
+const ITEM = '/api/items/it-7f3k'
+
+type Raw = Omit<RawFactExchangeInput, 'exchangeId' | 'seq' | 'sentOrder' | 'doneOrder'>
+interface Who {
+  readonly persona: string
+  readonly tenant: string
+  readonly role: string
+}
+const OWNER: Who = { persona: 'owner-b', tenant: 'tenant-b', role: 'member' }
+const PROBER: Who = { persona: 'prober-a', tenant: 'tenant-a', role: 'member' }
+
+function hop(
+  who: Who | null,
+  method: string,
+  path: string,
+  status: number,
+  res: unknown,
+  req?: unknown,
+): Raw {
+  return {
+    method,
+    pathAndQuery: path,
+    requestHeaders: {
+      accept: 'application/json',
+      ...(who === null ? {} : { cookie: `sid=${who.persona}` }),
+      ...(req === undefined ? {} : JSON_HDR),
+    },
+    ...(req === undefined ? {} : { requestBody: JSON.stringify(req) }),
+    ...(who === null ? {} : { actorPersona: who.persona, tenant: who.tenant, role: who.role }),
+    status,
+    responseHeaders: JSON_HDR,
+    responseBody: JSON.stringify(res),
+  }
+}
+
+interface Fixture {
+  readonly mode: 'read' | 'write'
+  readonly owner?: Who
+  readonly prober?: Who
+  readonly mutation?: string
+  readonly withBefore?: boolean
+  readonly anon?: Raw
+  /** Exchanges between the anchor and the probe (host-declared window). */
+  readonly between?: readonly Raw[]
+  readonly priorGrants?: readonly Raw[]
+  readonly probeRes?: unknown
+  readonly readbackRes?: unknown
+  readonly badStampOn?: 'probe'
+  readonly seedOwner?: string
+  readonly hierarchy?: TenancyCanaryEffect['tenantHierarchy']
+  readonly peerClaimed?: boolean
+}
+
+const mint = (
+  canary: string,
+  who: Who,
+  purpose: TenancyCanaryMint['purpose'],
+): TenancyCanaryMint => ({
+  canary,
+  ownerPersona: who.persona,
+  ownerTenant: who.tenant,
+  purpose,
+})
+
+/** Seals the round in host order (`sent = 2k`, `done = 2k + 1`) and returns the effect for the probe. */
+function round(f: Fixture): {
+  readonly result: TenancyCanaryResult
+  readonly ctx: EffectContext
+  readonly e: TenancyCanaryEffect
+} {
+  const owner = f.owner ?? OWNER
+  const prober = f.prober ?? PROBER
+  const mut = f.mutation ?? MUT
+  const prior = f.priorGrants ?? []
+  const between = f.between ?? []
+  const raws: { readonly raw: Raw; readonly tag: string }[] = [
+    ...prior.map(raw => ({ raw, tag: 'prior' })),
+    {
+      raw: hop(owner, 'POST', '/api/items', 201, { id: 'it-7f3k', title: SEED }, { title: SEED }),
+      tag: 'anchor',
+    },
+    ...between.map(raw => ({ raw, tag: 'window' })),
+  ]
+  if (f.mode === 'read') {
+    const res = f.probeRes ?? { id: 'it-7f3k', title: SEED }
+    raws.push({ raw: hop(prober, 'GET', ITEM, 200, res), tag: 'probe' })
+    raws.push({
+      raw: f.anon ?? hop(null, 'GET', ITEM, 401, { error: 'unauthorized' }),
+      tag: 'anon',
+    })
+  } else {
+    if (f.withBefore === true)
+      raws.push({
+        raw: hop(owner, 'GET', ITEM, 200, { id: 'it-7f3k', title: SEED }),
+        tag: 'before',
+      })
+    raws.push({ raw: hop(prober, 'PATCH', ITEM, 200, { ok: true }, { note: mut }), tag: 'probe' })
+    const rb = f.readbackRes ?? { id: 'it-7f3k', title: SEED, note: mut }
+    raws.push({ raw: hop(owner, 'GET', ITEM, 200, rb), tag: 'readback' })
+    raws.push({
+      raw: f.anon ?? hop(null, 'GET', ITEM, 401, { error: 'unauthorized' }),
+      tag: 'anon',
+    })
+  }
+  const exchanges = raws.map(({ raw, tag }, i) => ({
+    origin: ORIGIN,
+    ...raw,
+    exchangeId: `${tag}-${i + 1}`,
+    seq: i + 1,
+    sentOrder: 2 * i + 2,
+    doneOrder: f.badStampOn === tag ? 2 * i + 2 : 2 * i + 3,
+  }))
+  const facts = buildEvidenceFactGraph({ exchanges }).exchanges
+  const p = projectFactEvidence(facts, sealLiveEvidenceView)
+  assert.ok(p)
+  const armsOf = (tag: string): CustodyArm[] =>
+    facts.flatMap(fact => {
+      if (!fact.exchangeId.startsWith(`${tag}-`)) return []
+      const arm = p.arm(fact)
+      assert.ok(arm, fact.exchangeId)
+      return [arm]
+    })
+  const one = (tag: string): CustodyArm => armsOf(tag)[0]!
+  const seedOwner = f.seedOwner === undefined ? owner : { ...owner, persona: f.seedOwner }
+  const e: TenancyCanaryEffect = {
+    mode:
+      f.mode === 'read'
+        ? { kind: 'read' }
+        : {
+            kind: 'write',
+            mutation: mint(mut, prober, 'attacker_mutation'),
+            before: f.withBefore === true ? one('before') : null,
+            readback: one('readback'),
+          },
+    seed: mint(SEED, seedOwner, 'victim_seed'),
+    anchor: one('anchor'),
+    probe: one('probe'),
+    anonControl: one('anon'),
+    window: armsOf('window'),
+    priorRunGrants: armsOf('prior'),
+    peerClaim: { sameTenantPeer: f.peerClaimed === true ? 'claimed' : 'not_claimed' },
+    tenantHierarchy: f.hierarchy ?? UNATTESTED_TENANT_HIERARCHY,
+  }
+  const ctx: EffectContext = { projection: p, probe: one('probe') }
+  return { result: evaluateTenancyCanaryEffect(p, ctx.probe, e), ctx, e }
+}
+
+function rejects(r: TenancyCanaryResult, reason: string, code?: string): void {
+  assert.equal(r.ok, false, `expected a reject, got ${JSON.stringify(r)}`)
+  if (r.ok) return
+  if (code !== undefined) assert.equal(r.rejectCode, code, JSON.stringify(r.unsat))
+  const u = r.unsat as { readonly code?: string; readonly reason?: string }
+  assert.equal(u.code ?? u.reason, reason, JSON.stringify(r.unsat))
+}
+
+describe('tenancy_canary effect: true positives', () => {
+  test('read disclosure: owner seed served cross-tenant with anon denied confirms (128 bits)', () => {
+    const { result, ctx, e } = round({ mode: 'read' })
+    assert.deepEqual(result, { ok: true, entropyBits: 128 })
+    const viaRegistry = CAUSAL_EFFECT_REGISTRY.tenancy_canary.evaluate(ctx, e)
+    assert.deepEqual(viaRegistry, result)
+    assert.equal(CAUSAL_EFFECT_REGISTRY.tenancy_canary.boundary, 'dimension')
+  })
+
+  test('canary write with before: null and a fresh host-minted mutation canary confirms', () => {
+    assert.deepEqual(round({ mode: 'write' }).result, { ok: true, entropyBits: 128 })
+  })
+
+  test('canary write with an owner pre-read confirms', () => {
+    assert.deepEqual(round({ mode: 'write', withBefore: true }).result, {
+      ok: true,
+      entropyBits: 128,
+    })
+  })
+})
+
+describe('tenancy_canary effect: rejecting FP controls', () => {
+  test('before: null with a low-entropy or unminted mutation value rejects', () => {
+    rejects(round({ mode: 'write', mutation: 'kovo_tc_abc123' }).result, 'mutation_not_host_minted')
+    rejects(
+      round({ mode: 'write', mutation: 'note-7f3k-9d2c51e0a7b34f86c1e05d9a3b7f2c64' }).result,
+      'mutation_not_host_minted',
+    )
+  })
+
+  test('a non-denied anonymous control or a public canary leak rejects', () => {
+    const open = hop(null, 'GET', ITEM, 200, { id: 'it-7f3k' })
+    rejects(round({ mode: 'read', anon: open }).result, 'anon_not_denied')
+    const leak = hop(null, 'GET', ITEM, 403, { error: 'forbidden', title: SEED })
+    rejects(round({ mode: 'read', anon: leak }).result, 'anon_exposed')
+  })
+
+  test('a sent >= done host order stamp rejects', () => {
+    rejects(round({ mode: 'read', badStampOn: 'probe' }).result, 'host_order_unstamped')
+  })
+
+  test('a platform-scope prober or an ancestor tenant rejects', () => {
+    const platform = { ...PROBER, role: 'superadmin' }
+    rejects(round({ mode: 'read', prober: platform }).result, 'prober_platform_scope')
+    const hierarchy = buildTenantHierarchyAttestation([
+      { tenant: 'tenant-b', parentTenant: 'tenant-a' },
+    ])
+    rejects(round({ mode: 'read', hierarchy }).result, 'prober_tenant_ancestor')
+  })
+
+  test('a same-tenant admin / owner peer (peerTierOf -> null) rejects', () => {
+    for (const role of ['admin', 'owner']) {
+      const owner = { ...OWNER, role }
+      const prober = { persona: 'peer-b', tenant: 'tenant-b', role }
+      rejects(
+        round({ mode: 'read', owner, prober, peerClaimed: true }).result,
+        'peer_tier_asymmetric',
+      )
+    }
+    const prober = { persona: 'peer-b', tenant: 'tenant-b', role: 'member' }
+    rejects(round({ mode: 'read', prober, peerClaimed: true }).result, 'same_tenant_unwitnessed')
+  })
+
+  test('an intervening grant or a served prior run grant rejects', () => {
+    const share = hop(OWNER, 'POST', `${ITEM}/shares`, 200, { ok: true }, { tenant: 'tenant-a' })
+    rejects(round({ mode: 'read', between: [share] }).result, 'grant_window_intruded')
+    rejects(round({ mode: 'write', between: [share] }).result, 'grant_window_intruded')
+    const prior = hop(OWNER, 'POST', '/api/shares', 200, { ok: true }, { tenant: 'tenant-a' })
+    rejects(round({ mode: 'read', priorGrants: [prior] }).result, 'prior_run_grant')
+  })
+
+  test('missing object-binding custody rejects (unserved seed, reflection, unbound owner, self read)', () => {
+    rejects(
+      round({ mode: 'read', probeRes: { id: 'it-own', title: 'mine' } }).result,
+      'probe_not_disclosed',
+    )
+    const echo = hop(PROBER, 'GET', `/api/search?q=${SEED}`, 200, {
+      items: [{ id: 'it-own', title: 'mine' }],
+    })
+    rejects(round({ mode: 'read', between: [echo] }).result, 'seed_reflected')
+    rejects(round({ mode: 'read', seedOwner: 'other-b' }).result, 'seed_owner_unbound')
+    rejects(round({ mode: 'read', prober: OWNER }).result, 'same_persona_victim_and_attacker')
+    // A feed showing principal_a's own item beside principal_b's: the canaries sit in different object nodes.
+    const feed = {
+      items: [
+        { id: 'it-7f3k', title: SEED },
+        { id: 'it-own', note: MUT },
+      ],
+    }
+    rejects(round({ mode: 'write', readbackRes: feed }).result, 'mutation_not_on_owner_object')
+  })
+})
