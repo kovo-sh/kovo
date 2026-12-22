@@ -19,7 +19,11 @@ const REST = {
   requestHeaders: { authorization: 'Bearer parity-qa5a51a-sbnd-token' },
   responseHeaders: { 'content-type': 'application/json' },
 }
-const served = (code: string) => ({ id: 'user_a', email: 'user_a@tenant-a.example.test', error: { code } })
+const served = (code: string) => ({
+  id: 'user_a',
+  email: 'user_a@tenant-a.example.test',
+  error: { code },
+})
 const fold = (status: number, json: unknown): TypedOutcome =>
   foldOutcome({ ...REST, status, responseJson: json, responseBody: JSON.stringify(json) })
 const boundaryOf = (o: TypedOutcome) =>
@@ -68,7 +72,13 @@ describe('QA-5A51-A served-record refusal: credit-neutral fold, veto-visible ses
   test('real kernel: the corpus pin rejects with its pinned signature', () => {
     const r = spawnSync(
       process.execPath,
-      ['scripts/add-parity-pin.mts', '--case', `tests/parity/corpus/${CASE}.json`, '--check', '--json'],
+      [
+        'scripts/add-parity-pin.mts',
+        '--case',
+        `tests/parity/corpus/${CASE}.json`,
+        '--check',
+        '--json',
+      ],
       { encoding: 'utf8' },
     )
     assert.equal(r.status, 0, r.stderr || r.stdout)
@@ -77,6 +87,9 @@ describe('QA-5A51-A served-record refusal: credit-neutral fold, veto-visible ses
       signature: string
       pin: string
     }
-    assert.deepEqual([out.confirmed, out.signature, out.pin], [false, 'terminal_impact/terminal_impact_unproven', 'ok'])
+    assert.deepEqual(
+      [out.confirmed, out.signature, out.pin],
+      [false, 'terminal_impact/terminal_impact_unproven', 'ok'],
+    )
   })
 })
