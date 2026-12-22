@@ -131,7 +131,9 @@ before(() => {
   const commit = (ref: string, mark: number, message: string, c: CaseSpec, merge?: number) =>
     `commit ${ref}\nmark :${mark}\ncommitter ${who}\n${data(`${message}\n`)}from ${MAIN}\n` +
     (merge === undefined ? '' : `merge :${merge}\n`) +
-    files(c).map(([p, body]) => `M 100644 inline ${p}\n${data(body)}`).join('') +
+    files(c)
+      .map(([p, body]) => `M 100644 inline ${p}\n${data(body)}`)
+      .join('') +
     '\n'
   const merges = (i: number) => `refs/ct-fuzz-gate/merged/${CASES[i]!.name}`
   const stream = CASES.map(
@@ -141,11 +143,15 @@ before(() => {
       commit(merges(i), 2 * i + 2, 'pre-enqueue merge', c, 2 * i + 1),
   ).join('')
   const marks = join(root, 'case-marks')
-  const imported = spawnSync('git', ['-C', repo, 'fast-import', '--quiet', `--export-marks=${marks}`], {
-    env: gitEnv,
-    encoding: 'utf8',
-    input: stream,
-  })
+  const imported = spawnSync(
+    'git',
+    ['-C', repo, 'fast-import', '--quiet', `--export-marks=${marks}`],
+    {
+      env: gitEnv,
+      encoding: 'utf8',
+      input: stream,
+    },
+  )
   assert.equal(imported.status, 0, `git fast-import: ${imported.stderr}`)
   const sha = new Map(
     readFileSync(marks, 'utf8')

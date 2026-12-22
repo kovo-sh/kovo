@@ -68,15 +68,24 @@ test('single-pass corpus load is exactly the causal and lifecycle seed lanes', (
 })
 
 test('bad --worlds / --seed values exit 2', async t => {
-  const cases = [['--worlds', 'x'], ['--worlds', '-1'], ['--seed', String(2 ** 32)]]
+  const cases = [
+    ['--worlds', 'x'],
+    ['--worlds', '-1'],
+    ['--seed', String(2 ** 32)],
+  ]
   // Independent processes: spawned together, so the three import-graph loads overlap instead of running in turn.
   const runs = await Promise.all(
     cases.map(args =>
-      spawnAsync(t, process.execPath, [join('scripts', 'kernel-clean-twin-fuzzer.mts'), '--fast', ...args], {
-        cwd: REPO,
-        env: baseEnv,
-        signal: t.signal,
-      }),
+      spawnAsync(
+        t,
+        process.execPath,
+        [join('scripts', 'kernel-clean-twin-fuzzer.mts'), '--fast', ...args],
+        {
+          cwd: REPO,
+          env: baseEnv,
+          signal: t.signal,
+        },
+      ),
     ),
   )
   for (const [i, r] of runs.entries()) {
