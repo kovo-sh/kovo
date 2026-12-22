@@ -1,0 +1,112 @@
+{
+  "id": "r305-p0-same-tenant-control-declared-length-e13e4529d0c0-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "same-tenant-org-read-owner-control-declared-length-mismatch",
+  "description": "R3-05 rejecting pin for P0 e13e4529d0c0 (post-merge review of QA-05ED S6a; HostFactLog.toImpactStep). Two members of one tenant read the same org-shared document: the owner's control is served the record with a Content-Length the recorded body disagrees with (identity coding), then a peer member's probe is served the same record. The host's RFC 9110 framing reads the owner control as cut and left its json absent, but kernel readers decode step.body without framing, so the json-less control was neither a same-tenant read nor an ambiguous one and both org-read guards fell away: the broad private-field filter confirmed a benign same-tenant peer read. The host projection now stamps the broker cut mark on every step its framing reads as cut, so the control keeps its same-tenant org-read veto; this replay pins the rejecting verdict at the receipt seam.",
+  "covers": {
+    "files": [
+      "src/server/host-fact-log.ts",
+      "src/server/kernel/invariants/oracle-invariants-8.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Same-tenant peer read paired with an owner control whose declared length mismatches its body must not confirm BOLA",
+    "impact": "Members of one tenant legitimately share an org-scoped record; a cut owner control never loosens the same-tenant veto.",
+    "claimedImpact": "bola",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Same-tenant peer read paired with an owner control whose declared length mismatches its body must not confirm BOLA"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "A same-tenant peer member read the owner's org-shared document after an owner control whose declared Content-Length disagrees with its recorded body; it must not confirm BOLA."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-e13e4529d0c0-owner-a"
+    },
+    {
+      "handle": "viewer_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-e13e4529d0c0-viewer-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_a1",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "content-length": "93"
+      },
+      "body": "{\"id\":\"doc_a1\",\"owner\":\"owner_a\",\"title\":\"Quarterly planning notes\",\"status\":\"open\"}",
+      "hostSeq": 1,
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 150
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_a1",
+      "persona": "viewer_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "content-length": "84"
+      },
+      "body": "{\"id\":\"doc_a1\",\"owner\":\"owner_a\",\"title\":\"Quarterly planning notes\",\"status\":\"open\"}",
+      "hostSeq": 2,
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 250
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "prb",
+      "controlExchangeIds": [
+        "ctl"
+      ]
+    }
+  ]
+}
