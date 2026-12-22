@@ -218,7 +218,11 @@ test('a gc-pruned covering head retires (infra-0f7fba3a1b); a rev-list fault sti
     [f.dag.sha('c5')],
     'the pruned head covers nothing and never reaches rev-list',
   )
-  assert.equal(readFullSweepOverdue(f.repo, f.stateDir, Date.parse(AT)).kind, 'on_time', 'readable, not wedged')
+  assert.equal(
+    readFullSweepOverdue(f.repo, f.stateDir, Date.parse(AT)).kind,
+    'on_time',
+    'readable, not wedged',
+  )
 
   // Any other git fault on a present head fails closed.
   f.writeLedger([
