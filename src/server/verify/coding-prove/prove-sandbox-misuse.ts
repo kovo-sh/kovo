@@ -1,0 +1,31 @@
+/**
+ * `ProveSandboxApiMisuseError` (`layer: verify`): the `kovo.*` call-shape error, plus the host-error mirror registry that
+ * lets host `instanceof` see through realm mirrors (`prove-sandbox-realm-membrane.ts`). Re-exported by `prove-sandbox-api.ts`.
+ */
+
+/** Mirrors of host errors handed into the VM realm (mirror -> original). `instanceof` on a host error class sees
+ *  through its mirror, so host classification of a script-thrown/rejected host error survives the realm membrane. */
+export const HOST_ERROR_OF_MIRROR = new WeakMap<object, unknown>()
+
+export function seeThroughHasInstance(this: unknown, value: unknown): boolean {
+  const original =
+    value !== null && typeof value === 'object' ? HOST_ERROR_OF_MIRROR.get(value) : undefined
+  return Function.prototype[Symbol.hasInstance].call(this, original ?? value)
+}
+
+/** A `kovo.*` call-shape error; the host maps it to its `reasonCode` (default `sandbox_api_misuse`). */
+export class ProveSandboxApiMisuseError extends TypeError {
+  static override [Symbol.hasInstance](value: unknown): boolean {
+    return seeThroughHasInstance.call(this, value)
+  }
+  readonly reasonCode: string
+  constructor(problem: string, usage: string, reasonCode = 'sandbox_api_misuse') {
+    super(`${problem}. Usage: ${usage}`)
+    this.name = 'ProveSandboxApiMisuseError'
+    this.reasonCode = reasonCode
+  }
+}
+
+export function isPrimitive(v: unknown): v is string | number | boolean | bigint {
+  return ['string', 'number', 'boolean', 'bigint'].includes(typeof v)
+}

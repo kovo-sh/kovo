@@ -230,7 +230,7 @@ function codingProveSourceFiles(): ts.SourceFile[] {
  * callback's one host-side entry. Host bridges never call that wrapper directly; they enter it through
  * `VmRejectionScope.call`, so it runs inside a bounded realm drain.
  */
-const SANCTIONED = new Set(['src/server/verify/coding-prove/prove-sandbox-api.ts#arg'])
+const SANCTIONED = new Set(['src/server/verify/coding-prove/prove-sandbox-realm-membrane.ts#arg'])
 
 describe('static guard: coding-prove bridges never invoke a realm callback outside callInRealm', () => {
   it('the detector flags the pre-fix direct cell call and its alias', () => {
