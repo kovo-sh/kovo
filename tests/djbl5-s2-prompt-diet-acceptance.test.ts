@@ -89,10 +89,12 @@ describe('KV-shared static head, one-line opening tail', () => {
       const tail = SESSION_OPENING_TAIL[kind]
       assert.ok(opening.indexOf('Your area lease:') < opening.indexOf(tail), kind)
       assert.equal(tail.includes('\n'), false, kind)
-      assert.ok(
-        estimatePromptTokens(tail) < 40,
-        `${kind} tail: ${estimatePromptTokens(tail)} tokens`,
-      )
+      // The Root tail carries the conditional spawn-or-solo opening; the token pin covers its exact size.
+      if (kind !== 'root')
+        assert.ok(
+          estimatePromptTokens(tail) < 40,
+          `${kind} tail: ${estimatePromptTokens(tail)} tokens`,
+        )
       assert.ok(
         head.includes('blind empty-body ({}) POST / PUT / PATCH'),
         `${kind}: settings-write safety bullet`,
