@@ -34,7 +34,8 @@ import { gzipSync } from 'node:zlib'
 import ts from 'typescript-v6'
 import { CREDENTIAL_HEADERS } from '../src/server/core/http/credential-headers.ts'
 import { BrokerDenied, RequestBroker } from '../src/server/boundary/transport/broker.ts'
-import type { BrokerExchangeResult, BrokerHttpRequest, Grant } from '../src/server/boundary/transport/broker.ts'
+import type { Grant } from '../src/server/boundary/transport/broker.ts'
+import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
 import {
   EgressDeniedError,
   EgressGateway,
@@ -619,7 +620,11 @@ describe('ScopedBrowser: EgressGateway loopback proxy & origin-locked storage hy
     const initScriptsSeen: string[] = []
     const liveProxyChecks: Array<{ metaStatus: string; offScopeStatus: string }> = []
 
-    const targetOrigin = 'http://127.0.0.1:44123'
+    const target = await startLocalHttpServer(t, (_req, res) => {
+      res.writeHead(200, { 'content-type': 'text/html' })
+      res.end('<html></html>')
+    })
+    const targetOrigin = `http://127.0.0.1:${target.port}`
     const secretToken = 'sb_secret_session_value_99887766'
 
     const fakeBrowser: PlaywrightBrowserLike = {
@@ -675,40 +680,26 @@ describe('ScopedBrowser: EgressGateway loopback proxy & origin-locked storage hy
       close: async () => undefined,
     }
 
-    const fakeBroker = {
-      executeHttp: async (req: BrokerHttpRequest): Promise<BrokerExchangeResult> => ({
-        origin: req.origin,
-        finalOrigin: req.origin,
-        redirectOrigins: [req.origin],
-        method: req.method,
-        pathAndQuery: req.pathAndQuery,
-        personaHandle: null,
-        status: 200,
-        mediaType: 'text/html',
-        reqHeaders: {},
-        respHeaders: {},
-        setCookies: [],
-        bodyPreview: '',
-        body: '<html></html>',
-        bodySha256: '0'.repeat(64),
-        bodyBytes: 13,
-        bodyTruncated: false,
-        durationMs: 1,
-        observation: { source: 'fixture' },
-      } as unknown as BrokerExchangeResult),
-      sessionCookiesForBrowser: () => [],
-      getRegisteredSecrets: () => [{ value: secretToken, placeholder: '[persona:test:secret]' }],
-      getStorage: () => undefined,
-    } as unknown as RequestBroker
-
+    // The secret reaches the visit's EgressSanitizer through a real grant persona (no stubbed broker secret registry).
+    const persona: ResolvedPersona = {
+      id: 'p-test',
+      handle: 'test',
+      roleLabel: 'test',
+      originAllowlist: [targetOrigin],
+      authKind: 'bearer',
+      headerName: null,
+      secret: secretToken,
+      canaryMarkers: [],
+    }
     const grant: Grant = {
       canRead: origin => origin === targetOrigin,
       audit: () => undefined,
       allowLocalLab: true,
       tier: 2,
+      personas: new Map([[persona.handle, persona]]),
     }
 
-    const scoped = new ScopedBrowser(fakeBroker, {
+    const scoped = new ScopedBrowser(new RequestBroker(), {
       launchBrowser: async () => fakeBrowser,
       proxyResolveHost: async host => host === '169.254.169.254' ? ['169.254.169.254'] : ['93.184.216.34'],
     })

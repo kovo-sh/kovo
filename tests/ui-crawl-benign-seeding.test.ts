@@ -24,8 +24,13 @@ import type {
   WireTapRoute,
   WireTapSite,
 } from '../src/server/boundary/browser/wire-tap.ts'
-import type { BrokerExchangeResult, Grant } from '../src/server/boundary/transport/broker.ts'
-import type { RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import type {
+  Grant,
+  PublicAddress,
+  RawHttpResponse,
+} from '../src/server/boundary/transport/broker.ts'
+import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
 import { CapturedWireVault } from '../src/server/engine/captured-wire-vault.ts'
 import { getRunCanaryRegistry } from '../src/server/engine/entity-factory.ts'
 import { PersonaObjectLedger } from '../src/server/engine/persona-object-ledger.ts'
@@ -87,24 +92,48 @@ function reply(url: URL, body: string | undefined) {
   return { media: 'text/x-component', body: `${FLIGHT_HEAD}\n1:${row}\n` }
 }
 
-function tapSite(frames: WireTapCapturedFrame[]): WireTapSite {
-  const broker = {
-    executeHttp: async (req: { method: string; pathAndQuery: string; body?: string }) => {
-      const res = reply(new URL(req.pathAndQuery, APP), req.body)
-      return {
-        status: 200,
-        respHeaders: { 'content-type': res.media },
-        mediaType: res.media,
-        body: res.body,
-      } as unknown as BrokerExchangeResult
-    },
-    sessionCookiesForBrowser: () => [],
-  } as unknown as RequestBroker
-  const grant = {
+/** One request as it reached the stub outer-edge wire transport (after the real broker's header path; names lower-cased). */
+interface WireHit {
+  readonly url: string
+  readonly method: string
+  readonly headers: Record<string, string>
+}
+
+const publicAddr: PublicAddress = { address: '93.184.216.34', family: 4 }
+
+function tapSite(
+  frames: WireTapCapturedFrame[],
+  wire: WireHit[],
+  owner: ResolvedPersona,
+): WireTapSite {
+  const transport = async (
+    url: URL,
+    _addr: PublicAddress,
+    _signal: AbortSignal,
+    options?: { method?: string; headers?: Record<string, string>; body?: string },
+  ): Promise<RawHttpResponse> => {
+    const headers = Object.fromEntries(
+      Object.entries(options?.headers ?? {}).map(([k, v]) => [k.toLowerCase(), v]),
+    )
+    wire.push({ url: url.href, method: options?.method ?? 'GET', headers })
+    const res = reply(url, options?.body)
+    return {
+      status: 200,
+      headers: { 'content-type': res.media },
+      body: res.body,
+      bodyBytes: Buffer.byteLength(res.body),
+    }
+  }
+  const broker = new RequestBroker({ resolve: async () => [publicAddr], transport })
+  const grant: Grant = {
+    origin: APP,
+    tier: 3,
+    maxRpsPerOrigin: 1000,
     canRead: (origin: string) => origin === APP,
     audit: () => undefined,
-    scopePolicy: undefined,
-  } as unknown as Grant
+    isStateChangeApproved: () => ({ kind: 'approved' as const }),
+    personas: new Map([[owner.handle, owner]]),
+  }
   return {
     broker,
     grant,
@@ -185,7 +214,19 @@ describe('benign UI-crawl frames seed EntityFactory recipes', () => {
     const browserHeaders = { cookie: `sid=${cookie.value}`, authorization: auth }
 
     const frames: WireTapCapturedFrame[] = []
-    const site = tapSite(frames)
+    const wire: WireHit[] = []
+    // A real grant persona whose bearer the broker injects on the wire itself (never the browser placeholder).
+    const owner: ResolvedPersona = {
+      id: 'p-owner',
+      handle: 'owner',
+      roleLabel: 'owner',
+      originAllowlist: [APP],
+      authKind: 'bearer',
+      headerName: null,
+      secret: realBearer.split(' ')[1]!,
+      canaryMarkers: [],
+    }
+    const site = tapSite(frames, wire, owner)
     const deps: WireTapDeps = {
       classify: classifyBrowserHttpRequest,
       resolvePersona: resolvePersonaForBrowserRequest,
@@ -225,6 +266,41 @@ describe('benign UI-crawl frames seed EntityFactory recipes', () => {
       assert.equal(c.out.fulfilled, true)
     }
     assert.equal(frames.length, 3)
+    // The real broker header path ran: every create reached the wire, carrying zero credential or placeholder bytes.
+    assert.deepEqual(
+      wire.map(w => `${w.method} ${new URL(w.url).pathname}`),
+      ['POST /notes/new', 'POST /api/trpc/project.create', 'POST /graphql'],
+    )
+    for (const w of wire) {
+      assert.equal(
+        w.headers['authorization'],
+        realBearer,
+        'the broker injects the persona bearer on the wire',
+      )
+    }
+    const onWire = JSON.stringify(wire)
+    assert.equal(
+      onWire.includes(realCookie),
+      false,
+      'the browser-held cookie value never reaches the wire',
+    )
+    assert.equal(
+      onWire.includes('kovo_ph_'),
+      false,
+      'browser placeholders never travel to the wire',
+    )
+    const captured = JSON.stringify(frames)
+    assert.equal(
+      captured.includes(realBearer.split(' ')[1]!),
+      false,
+      'the wire bearer never lands in a frame',
+    )
+    assert.equal(captured.includes(realCookie), false, 'raw cookie value never lands in a frame')
+    assert.equal(
+      wire[0]!.headers['next-action'],
+      ACTION_ID,
+      'non-credential RPC headers are forwarded',
+    )
 
     const vault = new CapturedWireVault()
     try {

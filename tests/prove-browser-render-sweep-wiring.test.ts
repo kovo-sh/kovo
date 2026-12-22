@@ -25,11 +25,8 @@ import {
   type WireTapRoute,
   type WireTapSite,
 } from '../src/server/boundary/browser/wire-tap.ts'
-import type {
-  BrokerHttpRequest,
-  Grant,
-  RequestBroker,
-} from '../src/server/boundary/transport/broker.ts'
+import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import type { RuntimeBrowserVisitResult } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { HostMintedOracle } from '../src/server/proof-receipt.ts'
 import {
@@ -110,32 +107,18 @@ after(
     }),
 )
 
-/** Real loopback transport behind the WireTap's broker seam (the target sees exactly what the broker sends). */
-const broker = {
-  executeHttp: async (req: BrokerHttpRequest) => {
-    const res = await fetch(`${req.origin}${req.pathAndQuery}`, {
-      method: req.method,
-      ...(req.body !== undefined ? { body: req.body } : {}),
-      redirect: 'manual',
-    })
-    const setCookies = res.headers.getSetCookie()
-    return {
-      origin: req.origin,
-      status: res.status,
-      mediaType: res.headers.get('content-type') ?? 'unknown',
-      respHeaders: Object.fromEntries(res.headers),
-      setCookies,
-      body: await res.text(),
-    }
-  },
-  sessionCookiesForBrowser: () => [],
-} as unknown as RequestBroker
+/** Real `RequestBroker` behind the WireTap seam, dialing the 127.0.0.1 app (the target sees exactly what it sends). */
+const broker = new RequestBroker()
 
-const grant = {
+/** Real grant on the exact granted loopback origin (Tier 3: the unguarded control's POST is state-change approved). */
+const grant = (): Grant => ({
+  origin,
   tier: 3,
+  maxRpsPerOrigin: 1000,
   canRead: (o: string) => o === origin,
   audit: () => undefined,
-} as unknown as Grant
+  isStateChangeApproved: () => ({ kind: 'approved' as const }),
+})
 
 /** One page request through the real WireTap seam; `null` = the WireTap aborted it, else the fulfilled body. */
 async function tapped(
@@ -161,7 +144,7 @@ async function tapped(
   }
   const site: WireTapSite = {
     broker,
-    grant,
+    grant: grant(),
     tier: 3,
     allowLocalLab: true,
     assetScope: undefined,

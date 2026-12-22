@@ -20,10 +20,12 @@ import type {
   WireTapRoute,
   WireTapSite,
 } from '../src/server/boundary/browser/wire-tap.ts'
+import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
+import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type {
-  BrokerExchangeResult,
   Grant,
-  RequestBroker,
+  PublicAddress,
+  RawHttpResponse,
 } from '../src/server/boundary/transport/broker.ts'
 import { runAllRunDisposers } from '../src/server/run-disposers.ts'
 
@@ -36,23 +38,30 @@ const noopContext: WireTapContext = {
   addInitScript: async () => undefined,
   route: async () => undefined,
 }
-const mirrorContext: WireTapContext = { ...noopContext, addCookies: async () => undefined }
+const publicAddr: PublicAddress = { address: '93.184.216.34', family: 4 }
 
-function exchange(
-  init: Partial<BrokerExchangeResult> & { pathAndQuery: string },
-): BrokerExchangeResult {
-  return {
-    origin: APP,
-    method: 'GET',
-    status: 200,
-    mediaType: 'text/html',
-    respHeaders: {},
-    reqHeaders: {},
-    body: '',
-    setCookies: [],
-    redirectOrigins: [APP],
-    ...init,
-  } as unknown as BrokerExchangeResult
+/** What the stub outer-edge wire transport serves for one dialed path (the real broker reads it off the wire). */
+interface Served {
+  readonly status?: number
+  readonly headers?: Record<string, string>
+  readonly body?: string
+}
+
+function served(init: Served): RawHttpResponse {
+  const body = init.body ?? ''
+  const headers = { 'content-type': 'text/html', ...init.headers }
+  return { status: init.status ?? 200, headers, body, bodyBytes: Buffer.byteLength(body) }
+}
+
+const owner: ResolvedPersona = {
+  id: 'p-owner',
+  handle: 'owner',
+  roleLabel: 'owner',
+  originAllowlist: [APP],
+  authKind: 'bearer',
+  headerName: null,
+  secret: 'tok_owner_redirect_fixture',
+  canaryMarkers: [],
 }
 
 function fakeRoute(init: { url: string; resourceType: string; headers?: Record<string, string> }) {
@@ -80,26 +89,32 @@ function fakeRoute(init: { url: string; resourceType: string; headers?: Record<s
   return { route, out }
 }
 
-function tapSite(respond: (pathAndQuery: string) => BrokerExchangeResult, runId?: string) {
-  const calls: Array<{ pathAndQuery: string; followRedirects: boolean | undefined }> = []
+/** Real `RequestBroker` over a stub outer-edge wire transport; `hits` lists every path that reached the wire. */
+function tapSite(respond: (pathAndQuery: string) => Served, runId?: string) {
+  const hits: string[] = []
   const chunks: WireTapJsChunk[] = []
   const denied: string[] = []
   let cookieMirrors = 0
-  const broker = {
-    executeHttp: async (req: { pathAndQuery: string; followRedirects?: boolean }) => {
-      calls.push({ pathAndQuery: req.pathAndQuery, followRedirects: req.followRedirects })
-      return respond(req.pathAndQuery)
-    },
-    sessionCookiesForBrowser: () => {
-      cookieMirrors += 1
-      return []
-    },
-  } as unknown as RequestBroker
-  const grant = {
+  const transport = async (url: URL): Promise<RawHttpResponse> => {
+    const path = `${url.pathname}${url.search}`
+    hits.push(path)
+    return served(respond(path))
+  }
+  const broker = new RequestBroker({ resolve: async () => [publicAddr], transport })
+  const grant: Grant = {
+    origin: APP,
+    tier: 2,
+    maxRpsPerOrigin: 1000,
     canRead: (origin: string) => origin === APP,
     audit: () => undefined,
-    scopePolicy: undefined,
-  } as unknown as Grant
+    personas: new Map([[owner.handle, owner]]),
+  }
+  const mirrorContext: WireTapContext = {
+    ...noopContext,
+    addCookies: async () => {
+      cookieMirrors += 1
+    },
+  }
   const site: WireTapSite = {
     broker,
     grant,
@@ -123,31 +138,25 @@ function tapSite(respond: (pathAndQuery: string) => BrokerExchangeResult, runId?
     },
     onRecord: () => undefined,
   }
-  return { site, calls, chunks, denied, mirrors: () => cookieMirrors }
+  return { site, hits, chunks, denied, mirrorContext, mirrors: () => cookieMirrors }
 }
 
 describe('WireTap document redirect passthrough + jar mirroring + chunk cache', () => {
   test('a document 3xx reaches Chromium with its scope-validated location; XHR keeps broker-followed redirects', async () => {
-    const { site, calls, denied } = tapSite(path =>
+    const { site, hits, denied } = tapSite((path): Served =>
       path === '/'
-        ? exchange({ pathAndQuery: '/', status: 302, respHeaders: { location: '/app/dashboard' } })
+        ? { status: 302, headers: { location: '/app/dashboard' } }
         : path === '/away'
-          ? exchange({
-              pathAndQuery: '/away',
-              status: 302,
-              respHeaders: { location: 'https://evil.example/x' },
-            })
-          : path === '/api/items'
-            ? exchange({
-                pathAndQuery: path,
-                status: 201,
-                respHeaders: { location: '/api/items/9' },
-              })
-            : exchange({ pathAndQuery: path, mediaType: 'application/json', body: '{}' }),
+          ? { status: 302, headers: { location: 'https://evil.example/x' } }
+          : path === '/api/me'
+            ? { status: 302, headers: { location: '/api/me/v2' } }
+            : path === '/api/items'
+              ? { status: 201, headers: { location: '/api/items/9' } }
+              : { headers: { 'content-type': 'application/json' }, body: '{}' },
     )
     const doc = fakeRoute({ url: `${APP}/`, resourceType: 'document' })
     await interceptBrowserRequest(doc.route, noopContext, deps, site)
-    assert.equal(calls[0]!.followRedirects, false, 'documents keep their 3xx')
+    assert.deepEqual(hits, ['/'], 'documents keep their 3xx: the broker never follows it')
     assert.equal(doc.out.fulfilled?.status, 302)
     assert.equal(doc.out.fulfilled?.headers?.location, `${APP}/app/dashboard`)
 
@@ -159,10 +168,16 @@ describe('WireTap document redirect passthrough + jar mirroring + chunk cache', 
       'out-of-grant targets never pass',
     )
     assert.deepEqual(denied, ['https://evil.example'])
+    assert.deepEqual(hits, ['/', '/away'], 'the off-grant redirect target is never dialed')
 
     const xhr = fakeRoute({ url: `${APP}/api/me`, resourceType: 'fetch' })
     await interceptBrowserRequest(xhr.route, noopContext, deps, site)
-    assert.equal(calls[2]!.followRedirects, true)
+    assert.deepEqual(
+      hits.slice(2),
+      ['/api/me', '/api/me/v2'],
+      'the broker follows the XHR redirect',
+    )
+    assert.equal(xhr.out.fulfilled?.status, 200)
 
     const created = fakeRoute({ url: `${APP}/api/items`, resourceType: 'fetch' })
     await interceptBrowserRequest(created.route, noopContext, deps, site)
@@ -171,39 +186,39 @@ describe('WireTap document redirect passthrough + jar mirroring + chunk cache', 
       '/api/items/9',
       'non-redirect Location stays readable',
     )
+    assert.deepEqual(hits.slice(4), ['/api/items'], 'a 201 Location is never followed')
   })
 
   test('jar cookies mirror only for responses that rotate the jar', async () => {
-    const { site, mirrors } = tapSite(path =>
+    const { site, mirrorContext, mirrors } = tapSite((path): Served =>
       path === '/login-done'
-        ? exchange({ pathAndQuery: path, respHeaders: { 'set-cookie': 'sid=[redacted]' } })
-        : exchange({ pathAndQuery: path, mediaType: 'application/javascript', body: 'self.a=1' }),
+        ? { headers: { 'set-cookie': 'sid=sess_mirror_fixture_0001; Path=/' } }
+        : { headers: { 'content-type': 'application/javascript' }, body: 'self.a=1' },
     )
+    // Rotate the jar first so a later spurious mirror would find a cookie to push (an empty jar never mirrors).
+    const login = fakeRoute({ url: `${APP}/login-done`, resourceType: 'fetch' })
+    await interceptBrowserRequest(login.route, mirrorContext, deps, site)
+    assert.equal(mirrors(), 1)
     for (let i = 0; i < 5; i += 1) {
       const { route } = fakeRoute({ url: `${APP}/static/c${i}.js`, resourceType: 'script' })
       await interceptBrowserRequest(route, mirrorContext, deps, site)
     }
-    assert.equal(mirrors(), 0, 'static chunks never trigger a Playwright cookie mirror')
-    const { route } = fakeRoute({ url: `${APP}/login-done`, resourceType: 'fetch' })
-    await interceptBrowserRequest(route, mirrorContext, deps, site)
-    assert.equal(mirrors(), 1)
+    assert.equal(mirrors(), 1, 'static chunks never trigger a Playwright cookie mirror')
   })
 
   test('immutable same-origin chunks are fetched once per run and every emission carries its page URL', async () => {
     const runId = 'run-chunk-cache'
     try {
-      const { site, calls, chunks } = tapSite(
-        path =>
-          exchange({
-            pathAndQuery: path,
-            mediaType: 'application/javascript',
-            body: `self.chunk=${JSON.stringify(path)}`,
-            respHeaders: {
-              'cache-control': path.includes('private')
-                ? 'private, max-age=60'
-                : 'public, max-age=31536000, immutable',
-            },
-          }),
+      const { site, hits, chunks } = tapSite(
+        path => ({
+          headers: {
+            'content-type': 'application/javascript',
+            'cache-control': path.includes('private')
+              ? 'private, max-age=60'
+              : 'public, max-age=31536000, immutable',
+          },
+          body: `self.chunk=${JSON.stringify(path)}`,
+        }),
         runId,
       )
       for (const page of ['/projects', '/settings']) {
@@ -218,7 +233,7 @@ describe('WireTap document redirect passthrough + jar mirroring + chunk cache', 
         }
       }
       assert.deepEqual(
-        calls.map(c => c.pathAndQuery),
+        hits,
         ['/_next/static/chunks/app.js', '/config/private.js', '/config/private.js'],
         'the immutable chunk is replayed locally; private responses always re-fetch',
       )
