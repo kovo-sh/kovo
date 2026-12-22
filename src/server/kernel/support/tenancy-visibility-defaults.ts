@@ -43,6 +43,7 @@ import {
   withoutBrowserAmbient,
 } from './viewer-planes.ts'
 import { boundedContains } from './tenancy-grant-provenance.ts'
+import { principalPlanesOf, requestPlaneTexts, structuredResultOf } from './principal-planes.ts'
 import {
   hasVisibilityPolarity,
   isAudienceList,
@@ -492,6 +493,18 @@ const namesNoAudienceOrIdentity =
     !capabilityTokens(v.toLowerCase()).some(isCapabilityToken)
 
 /**
+ * QA-9D39-A (veto polarity): prober exchange `f` names `lb` in ANY principal-chosen request plane (target, header, raw or
+ * decoded body; an unsealed request may) and may have served it: a served record, a REST record served beside a refusal,
+ * or a GraphQL / RPC wire serving a surviving `data` / `result` beside a typed `FORBIDDEN` error (or a cut JSON text).
+ */
+function namesAndMayServe(f: FactExchange, lb: string): boolean {
+  const planes = principalPlanesOf(f)
+  const texts = requestPlaneTexts(planes.request)
+  if (texts !== null && !texts.some(t => boundedContains(t.toLowerCase(), lb))) return false
+  return servedRecord(f) || structuredResultOf(f, planes) !== 'none'
+}
+
+/**
  * DRV-002 (R3-05 r2): the wire shows baseline `b`'s object unreadable to the prober, so a placement leaf both creates
  * echo (a parent container) shared nothing with the prober. `b`'s response reports its own id at the one path where the
  * anchor's response reports the principal_b id; the probe is a bodyless, query-free safe read naming the principal_b id as exactly
@@ -527,14 +540,7 @@ function proberDeniedOnBaseline(
   const at = normStr(probe.tenant),
     lb = bid.toLowerCase()
   const prober = facts.filter(f => normStr(f.tenant) === at)
-  if (
-    prober.some(
-      f =>
-        [f.pathAndQuery, bodyKey(f) ?? lb].some(t => boundedContains(t.toLowerCase(), lb)) &&
-        servedRecord(f),
-    )
-  )
-    return false
+  if (prober.some(f => namesAndMayServe(f, lb))) return false
   return prober.some(
     f =>
       normStr(f.actorPersona) === normStr(probe.actorPersona) &&

@@ -1,0 +1,196 @@
+/**
+ * QA-9D39-A (R3-05 kernel lane): the ONE reader of every plane a principal chose on an exchange, shared by the veto-polarity
+ * checks (owner-sent capability, the KU-3 public drop-box readback, the clean wire refusal, the tenancy baseline denial)
+ * so a veto never reads one plane at a time and misses the next one a server reads.
+ *  - request: the raw target (path + query), every header name / value, the whole raw body text (and its parsed JSON
+ *    reading), every decoded argument key and value, and every multipart plane no decoded argument carries (part names
+ *    and bodies the args do not hold, every part header value, preamble and epilogue);
+ *  - response: the raw sealed wire text, never a last-wins folded record (a repeated JSON key has two readings).
+ *
+ * Fail closed: a request body the seal cannot read whole is `unsealed` (it may carry anything), and a response body kept
+ * only pre-parsed, cut or unobservable is `unreadable`.
+ *
+ * Pure and synchronous: no I/O, clocks, randomness, or module-level mutable state.
+ */
+import { headerCI } from '../../core/http/header-read.ts'
+import { parseWireJsonText, type WireJson } from '../../core/json/wire-json.ts'
+import {
+  decodeMultipartEnvelope,
+  extractSelectorPlanes,
+  type MultipartPart,
+} from '../../protocol/operation-ir.ts'
+import { sealFactCustodyView } from '../evidence-view/custody-view.ts'
+import { safeSerialize } from '../fact-graph/oracle-fact-adapter.ts'
+import type { FactExchange } from '../fact-graph/types.ts'
+
+/** The decoded operation arguments: every key and every scalar value (`null` on the plane: the decode failed). */
+export interface DecodedArgPlanes {
+  readonly keys: readonly string[]
+  readonly values: readonly string[]
+}
+
+/** Every request byte the principal chose, or `unsealed` when the seal cannot read the body whole (fail closed). */
+export type PrincipalRequestPlanes =
+  | { readonly kind: 'unsealed' }
+  | {
+      readonly kind: 'sealed'
+      /** The raw request target (path + query + fragment) as sent. */
+      readonly target: string
+      /** The raw path, before any `?` / `#`. */
+      readonly path: string
+      /** The raw query, without the leading `?` (`''`: none). */
+      readonly query: string
+      readonly headers: readonly (readonly [name: string, value: string])[]
+      /** The whole raw body text (`''`: no body). */
+      readonly bodyText: string
+      /** The serialized parsed JSON reading of the body (`''`: none). */
+      readonly bodyJson: string
+      readonly decoded: DecodedArgPlanes | null
+      /** Multipart planes no decoded argument carries (`[]`: not multipart; the raw body when not one framed envelope). */
+      readonly framing: readonly string[]
+    }
+
+/** The response as the seal shows it: the whole raw wire text and its lossless JSON reading, or `unreadable`. */
+export type PrincipalResponsePlanes =
+  | { readonly kind: 'unreadable' }
+  | { readonly kind: 'whole'; readonly text: string; readonly json: WireJson | null }
+
+export interface PrincipalPlanes {
+  readonly request: PrincipalRequestPlanes
+  readonly response: PrincipalResponsePlanes
+}
+
+const UNSEALED: PrincipalRequestPlanes = Object.freeze({ kind: 'unsealed' })
+const UNREADABLE: PrincipalResponsePlanes = Object.freeze({ kind: 'unreadable' })
+
+/** Whether decoded arg `v` carries part body `body` verbatim (a REST form field decodes to its raw part body). */
+const argCarries = (v: unknown, body: string): boolean =>
+  v === body || (Array.isArray(v) && v.some(x => x === body))
+
+/**
+ * R3-05 P0 6d8a517d38b4 / 3eecb7ba2b, QA-9D39-A: the multipart planes of `f`'s body that no decoded argument carries. A
+ * part is read by the args only when the decoded arg at its `Content-Disposition` field `name` holds its raw body (a REST
+ * form field). A GraphQL multipart upload decodes to its operation variables only, and its codec copies the `null` upload
+ * variable into the args: a file part whose name collides with that variable is still unread, so its name and (for a
+ * `filename` part) its uploaded content stay principal-chosen framing values. Every part header value, the preamble and
+ * the epilogue always are. A body that is not one framed envelope keeps its raw text whole (fail closed).
+ */
+function framingOf(f: FactExchange, text: string): string[] {
+  const ct = headerCI(f.requestHeaders, 'content-type')
+  if (!(ct.split(';', 1)[0] ?? '').trim().toLowerCase().startsWith('multipart/')) return []
+  const env = decodeMultipartEnvelope(ct, text)
+  if (env === null) return [text]
+  const unread = (p: MultipartPart): string[] =>
+    p.name !== null && Object.hasOwn(f.args, p.name) && argCarries(f.args[p.name], p.rawBody)
+      ? []
+      : [...(p.name === null ? [] : [p.name]), ...(p.filename === undefined ? [] : [p.rawBody])]
+  return [env.preamble, ...env.parts.flatMap(p => [...p.headerValues, ...unread(p)]), env.epilogue]
+}
+
+function requestPlanes(f: FactExchange, text: string, json: unknown): PrincipalRequestPlanes {
+  const target = f.pathAndQuery
+  const beforeFragment = target.split('#', 1)[0] ?? ''
+  const q = beforeFragment.indexOf('?')
+  return Object.freeze({
+    kind: 'sealed',
+    target,
+    path: target.split(/[?#]/, 1)[0] ?? '',
+    query: q >= 0 ? beforeFragment.slice(q + 1) : '',
+    headers: Object.entries(f.requestHeaders),
+    bodyText: text,
+    bodyJson: json === undefined ? '' : safeSerialize(json),
+    decoded: extractSelectorPlanes(f.args, f.decodeSucceeded),
+    framing: framingOf(f, text),
+  })
+}
+
+/** Every plane principal `f` chose on its request and every byte served on its response (module doc). */
+export function principalPlanesOf(f: FactExchange): PrincipalPlanes {
+  const view = sealFactCustodyView([f])
+  if (view === null) return Object.freeze({ request: UNSEALED, response: UNREADABLE })
+  const req = view.requestPayload(f)
+  const request =
+    req.kind === 'wire'
+      ? requestPlanes(f, req.text, req.json)
+      : req.kind === 'none'
+        ? requestPlanes(f, '', undefined)
+        : UNSEALED
+  const res = view.responsePayload(f)
+  const response: PrincipalResponsePlanes =
+    res.kind === 'wire'
+      ? Object.freeze({
+          kind: 'whole',
+          text: res.text,
+          json: res.text.trim() === '' ? null : parseWireJsonText(res.text),
+        })
+      : res.kind === 'none'
+        ? Object.freeze({ kind: 'whole', text: '', json: null })
+        : UNREADABLE
+  return Object.freeze({ request, response })
+}
+
+/**
+ * Every request plane text of a sealed request (target, header names and values, raw body, parsed body, decoded keys and
+ * values, multipart framing); `null` when the request is unsealed (a reader must treat it as carrying anything).
+ */
+export function requestPlaneTexts(r: PrincipalRequestPlanes): readonly string[] | null {
+  if (r.kind === 'unsealed') return null
+  return [
+    r.target,
+    ...r.headers.flat(),
+    r.bodyText,
+    r.bodyJson,
+    ...(r.decoded?.keys ?? []),
+    ...(r.decoded?.values ?? []),
+    ...r.framing,
+  ]
+}
+
+/** Whether any request plane carries the literal `token` (an unsealed request may: fail closed). */
+export function requestCarriesLiteral(r: PrincipalRequestPlanes, token: string): boolean {
+  const texts = requestPlaneTexts(r)
+  return texts === null || texts.some(s => s.includes(token))
+}
+
+/** Every reading of a JSON response: the one value, or BOTH the first-wins and last-wins readings of a repeated key. */
+function jsonReadings(json: WireJson | null): readonly unknown[] | 'cut' {
+  if (json === null) return []
+  switch (json.kind) {
+    case 'unique':
+      return [json.value]
+    case 'duplicate_key':
+      return [json.firstWins, json.lastWins]
+    case 'invalid_or_truncated':
+      return json.reason === 'malformed' ? [] : 'cut'
+    default:
+      return assertNeverJson(json)
+  }
+}
+function assertNeverJson(v: never): never {
+  throw new Error(`principal planes: unhandled wire JSON reading ${JSON.stringify(v)}`)
+}
+
+const surviving = (f: FactExchange, r: unknown): boolean => {
+  if (!r || typeof r !== 'object') return false
+  const o = r as { data?: unknown; result?: unknown }
+  if (f.transport !== 'graphql') return o.result != null
+  return !!o.data && typeof o.data === 'object' && Object.values(o.data).some(v => v != null)
+}
+
+/**
+ * Whether a GraphQL / tRPC / JSON-RPC response serves a surviving `data` member (any non-null field) or `result`, in ANY
+ * reading: the raw sealed text (both readings of a repeated key, so a later `"result": null` never hides a served one)
+ * and the builder's folded record. `served`: some reading serves one; `cut`: the wire JSON text ends early, so it may
+ * hold one; `none`: no reading does (another transport, or an unreadable body whose folded record holds none: the
+ * caller's envelope check decides its standing).
+ */
+export type StructuredResult = 'served' | 'cut' | 'none'
+export function structuredResultOf(f: FactExchange, planes: PrincipalPlanes): StructuredResult {
+  if (f.transport !== 'graphql' && f.transport !== 'trpc' && f.transport !== 'jsonrpc')
+    return 'none'
+  const wire = planes.response.kind === 'whole' ? jsonReadings(planes.response.json) : []
+  const readings = wire === 'cut' ? [f.responseJson] : [...wire, f.responseJson]
+  if (readings.some(r => (Array.isArray(r) ? r : [r]).some(member => surviving(f, member))))
+    return 'served'
+  return wire === 'cut' ? 'cut' : 'none'
+}

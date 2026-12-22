@@ -35,6 +35,7 @@ import {
   type HostDbRowSnapshotFact,
 } from '../../host-db-snapshot-log.ts'
 import { bindEvidence } from '../support/evidence-binding.ts'
+import { principalPlanesOf } from '../support/principal-planes.ts'
 import { credentialHeaderEntries } from '../support/request-credentials.ts'
 import {
   credentialParts,
@@ -444,8 +445,9 @@ function served(p: FactEvidenceProjection, x: CustodyArm): boolean {
 /**
  * The readback is not private: the credential-free or outsider replay of `ownerAfter` is no bound denial, or a
  * credential-free exchange other than the probe carries `r_anon`'s value, or any carries `r_auth`'s, in its response
- * body or, when served, in its request target (QA c60-c52718f3c5: `GET /files/<r_anon>` served an opaque body that
- * never echoes the id; the target is read raw and percent-decoded, `decodedPlaneSpellings`).
+ * body or, when served, in any request plane it chose (QA c60-c52718f3c5: `GET /files/<r_anon>` served an opaque body
+ * that never echoes the id; QA-9D39-A: the id in a request header or body, read through {@link principalPlanesOf}). Each
+ * plane is read raw and percent-decoded (`decodedPlaneSpellings`); an unreadable body may carry anything (fail closed).
  */
 function publicReadback(
   input: DbRowInsertStageInput,
@@ -458,9 +460,13 @@ function publicReadback(
     carriesToken(text, values.auth) || (x.ref !== a.probe.ref && carriesToken(text, values.anon))
   return input.ledger.some(x => {
     if (!credentialFree(x)) return false
-    const body = bodyOf(p, x)
-    if (body === null || carries(body, x)) return true
-    return served(p, x) && carries(decodedPlaneSpellings(x.fact.pathAndQuery, ''), x)
+    const planes = principalPlanesOf(x.fact)
+    if (planes.response.kind === 'unreadable' || carries(planes.response.text, x)) return true
+    if (!served(p, x)) return false
+    const req = planes.request
+    if (req.kind === 'unsealed') return true
+    const chosen = [req.target, ...req.headers.flat(), req.bodyText].join('\n')
+    return carries(decodedPlaneSpellings(chosen, req.bodyText), x)
   })
 }
 
