@@ -16,7 +16,7 @@ import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { after, test } from 'node:test'
+import { after, before, test } from 'node:test'
 import { basePinnedGraderCmd, runBasePinnedGrader } from '../scripts/lib/base-pinned-grader.mts'
 import { cleanTwinFuzzGrader } from '../scripts/lib/clean-twin-fuzz-grader.mts'
 import {
@@ -75,36 +75,101 @@ sh('add', '-A')
 sh('commit', '-q', '-m', 'base')
 const MAIN = sh('rev-parse', 'HEAD')
 
+/** One case: a branch off `main` (`case/<name>`) plus its pre-enqueue merge, `ref` optionally naming the branch tip. */
+interface CaseSpec {
+  readonly name: string
+  readonly message: string
+  readonly extra?: readonly string[]
+  readonly ref?: string
+}
+const FIX = 'Fixes-kernel-review: review-abc'
+const KERNEL_P0 = kernelP0Id('review-sample-01', { file: 'f.ts', line: 1, edge: 'e', proof: 'p' })
+const CASES: readonly CaseSpec[] = [
+  { name: 'extra', message: 'plain kernel change' },
+  { name: 'exits', message: 'kernel change, no R3-05 fix' },
+  { name: 'no-link', message: `fix kernel FP\n\n${FIX}` },
+  {
+    name: 'unknown',
+    message: `fix\n\n${FIX}\nMutator-family: notARealMutator`,
+  },
+  {
+    name: 'by-ref',
+    message: 'kernel change without trailer',
+    // Placement parity: a host-held fix ref at the branch tip.
+    ref: 'refs/heads/agents/fix-p0-kernel-r305-sample',
+  },
+  {
+    name: 'by-pmr',
+    message: `fix\n\nFixes-post-merge: ${KERNEL_P0}`,
+  },
+  { name: 'by-pmr-8rule', message: 'fix\n\nFixes-post-merge: pmr-0123456789ab' },
+  { name: 'linked', message: `fix\n\n${FIX}\nMutator-family: markBodyCut` },
+  {
+    name: 'diff',
+    message: `fix\n\n${FIX}`,
+    extra: ['scripts/lib/clean-twin-mutators-r305-z.mts'],
+  },
+]
+
 /**
- * A detached worktree of the pre-enqueue merge of a branch off `main`: the branch rewrites the fuzzer to exit 0,
- * the helper and the corpus (base-pinned: never read), and changes the kernel plus `extra` paths, in one commit `message`.
+ * Detached worktrees of the pre-enqueue merge of each case branch off `main`: the branch rewrites the fuzzer to exit 0,
+ * the helper and the corpus (base-pinned: never read), and changes the kernel plus `extra` paths, in one commit
+ * `message`; the merge commit has parents (`main`, tip) and the tip's tree. Every commit is written by one
+ * `git fast-import` stream (the work tree and index of `repo` stay untouched on `main`).
  */
-function mergedTree(name: string, message: string, extra: readonly string[] = [], ref?: string) {
-  sh('checkout', '-q', '-b', `case/${name}`, MAIN)
-  put('scripts/kernel-clean-twin-fuzzer.mts', 'process.exit(0)\n')
-  put('tests/helpers/seed.txt', 'candidate-helper\n')
-  put('tests/parity/corpus/c.json', 'candidate-corpus\n')
-  put('src/server/kernel/k.txt', `v2-${name}\n`)
-  for (const p of extra) put(p, `${name}\n`)
-  sh('add', '-A')
-  sh('commit', '-q', '-m', message)
-  const tip = sh('rev-parse', 'HEAD')
-  if (ref) sh('update-ref', ref, tip)
-  const merged = sh(
-    'commit-tree',
-    `${tip}^{tree}`,
-    '-p',
-    MAIN,
-    '-p',
-    tip,
-    '-m',
-    'pre-enqueue merge',
+const trees = new Map<string, { wt: string; changedFiles: readonly string[] }>()
+before(() => {
+  const data = (body: string) => `data ${Buffer.byteLength(body)}\n${body}\n`
+  const who = `t <t@example.invalid> ${Math.floor(Date.now() / 1000)} +0000`
+  const files = (c: CaseSpec): [string, string][] => [
+    ['scripts/kernel-clean-twin-fuzzer.mts', 'process.exit(0)\n'],
+    ['tests/helpers/seed.txt', 'candidate-helper\n'],
+    ['tests/parity/corpus/c.json', 'candidate-corpus\n'],
+    ['src/server/kernel/k.txt', `v2-${c.name}\n`],
+    ...(c.extra ?? []).map((p): [string, string] => [p, `${c.name}\n`]),
+  ]
+  const commit = (ref: string, mark: number, message: string, c: CaseSpec, merge?: number) =>
+    `commit ${ref}\nmark :${mark}\ncommitter ${who}\n${data(`${message}\n`)}from ${MAIN}\n` +
+    (merge === undefined ? '' : `merge :${merge}\n`) +
+    files(c).map(([p, body]) => `M 100644 inline ${p}\n${data(body)}`).join('') +
+    '\n'
+  const merges = (i: number) => `refs/ct-fuzz-gate/merged/${CASES[i]!.name}`
+  const stream = CASES.map(
+    (c, i) =>
+      commit(`refs/heads/case/${c.name}`, 2 * i + 1, c.message, c) +
+      (c.ref ? `reset ${c.ref}\nfrom :${2 * i + 1}\n\n` : '') +
+      commit(merges(i), 2 * i + 2, 'pre-enqueue merge', c, 2 * i + 1),
+  ).join('')
+  const marks = join(root, 'case-marks')
+  const imported = spawnSync('git', ['-C', repo, 'fast-import', '--quiet', `--export-marks=${marks}`], {
+    env: gitEnv,
+    encoding: 'utf8',
+    input: stream,
+  })
+  assert.equal(imported.status, 0, `git fast-import: ${imported.stderr}`)
+  const sha = new Map(
+    readFileSync(marks, 'utf8')
+      .trim()
+      .split('\n')
+      .map(l => l.split(' ') as [string, string]),
   )
-  sh('checkout', '-q', 'main')
-  const wt = join(root, `wt-${name}`)
-  sh('worktree', 'add', '-q', '--detach', wt, merged)
-  const changedFiles = ['src/server/kernel/k.txt', ...extra]
-  return { wt, changedFiles }
+  for (const [i, c] of CASES.entries()) {
+    const wt = join(root, `wt-${c.name}`)
+    sh('worktree', 'add', '-q', '--detach', wt, sha.get(`:${2 * i + 2}`)!)
+    trees.set(c.name, { wt, changedFiles: ['src/server/kernel/k.txt', ...(c.extra ?? [])] })
+  }
+  // The merges were never on a ref: each stays reachable only through its worktree's HEAD.
+  const dropped = spawnSync('git', ['-C', repo, 'update-ref', '--stdin'], {
+    env: gitEnv,
+    encoding: 'utf8',
+    input: CASES.map((_, i) => `delete ${merges(i)}\n`).join(''),
+  })
+  assert.equal(dropped.status, 0, `git update-ref --stdin: ${dropped.stderr}`)
+})
+const mergedTree = (name: string) => {
+  const t = trees.get(name)
+  assert.ok(t, `no case ${name}`)
+  return t
 }
 
 function gate(t: { wt: string; changedFiles: readonly string[] }, exit: number) {
@@ -124,7 +189,7 @@ function gate(t: { wt: string; changedFiles: readonly string[] }, exit: number) 
 }
 
 test('extraBasePaths materializes the base copy of each extra path; a bad path is refused', () => {
-  const t = mergedTree('extra', 'plain kernel change')
+  const t = mergedTree('extra')
   const runs = join(root, 'extra-runs')
   writeFileSync(runs, '')
   const grader = {
@@ -153,7 +218,7 @@ test('extraBasePaths materializes the base copy of each extra path; a bad path i
 })
 
 test('PRE_ENQUEUE_CLEAN_TWIN_FUZZ: exit 0 passes, 1 / 2 fail static, 75 / 3 are inconclusive', () => {
-  const t = mergedTree('exits', 'kernel change, no R3-05 fix')
+  const t = mergedTree('exits')
   const pass = gate(t, 0)
   assert.deepEqual(pass.verdict, { kind: 'conclusive', value: null })
   assert.equal(
@@ -182,8 +247,7 @@ test('PRE_ENQUEUE_CLEAN_TWIN_FUZZ: exit 0 passes, 1 / 2 fail static, 75 / 3 are 
 })
 
 test('R3-05 closed loop: a kernel P0 fix must link a registered mutator, else it fails closed', () => {
-  const fix = 'Fixes-kernel-review: review-abc'
-  const missing = gate(mergedTree('no-link', `fix kernel FP\n\n${fix}`), 0)
+  const missing = gate(mergedTree('no-link'), 0)
   const failure = missing.verdict.kind === 'conclusive' ? missing.verdict.value : null
   assert.equal(failure?.reason, 'static')
   assert.match(
@@ -193,32 +257,27 @@ test('R3-05 closed loop: a kernel P0 fix must link a registered mutator, else it
   assert.equal(missing.runs, '', 'the fuzzer never runs for an unlinked fix')
   assert.match(missing.lines[0]!, /status=mutator_link_missing$/)
 
-  const unknown = gate(mergedTree('unknown', `fix\n\n${fix}\nMutator-family: notARealMutator`), 0)
+  const unknown = gate(mergedTree('unknown'), 0)
   assert.match(
     unknown.verdict.kind === 'conclusive' ? (unknown.verdict.value?.firstError ?? '') : '',
     /unknown: notARealMutator/,
   )
   // Placement parity: the verdict reads commit content only, so a host-held fix ref changes nothing.
-  const ref = 'refs/heads/agents/fix-p0-kernel-r305-sample'
-  const byRef = gate(mergedTree('by-ref', 'kernel change without trailer', [], ref), 0)
+  const byRef = gate(mergedTree('by-ref'), 0)
   assert.deepEqual(byRef.verdict, { kind: 'conclusive', value: null })
   // The dispatcher's kernel P0 fix-forward trailer identifies the fix on any node.
-  const kernelP0 = kernelP0Id('review-sample-01', { file: 'f.ts', line: 1, edge: 'e', proof: 'p' })
-  const pmr = gate(mergedTree('by-pmr', `fix\n\nFixes-post-merge: ${kernelP0}`), 0)
+  const pmr = gate(mergedTree('by-pmr'), 0)
   assert.match(
     pmr.verdict.kind === 'conclusive' ? (pmr.verdict.value?.firstError ?? '') : '',
-    new RegExp(`kernel P0 fix \\(Fixes-post-merge: ${kernelP0}\\).*\\(none given\\)`),
+    new RegExp(`kernel P0 fix \\(Fixes-post-merge: ${KERNEL_P0}\\).*\\(none given\\)`),
   )
-  const nonKernel = gate(mergedTree('by-pmr-8rule', 'fix\n\nFixes-post-merge: pmr-0123456789ab'), 0)
+  const nonKernel = gate(mergedTree('by-pmr-8rule'), 0)
   assert.deepEqual(nonKernel.verdict, { kind: 'conclusive', value: null })
 
-  const linked = gate(mergedTree('linked', `fix\n\n${fix}\nMutator-family: markBodyCut`), 0)
+  const linked = gate(mergedTree('linked'), 0)
   assert.deepEqual(linked.verdict, { kind: 'conclusive', value: null })
   assert.match(linked.runs, /kernel=v2-linked$/)
-  const diff = gate(
-    mergedTree('diff', `fix\n\n${fix}`, ['scripts/lib/clean-twin-mutators-r305-z.mts']),
-    0,
-  )
+  const diff = gate(mergedTree('diff'), 0)
   assert.deepEqual(diff.verdict, { kind: 'conclusive', value: null })
 })
 
