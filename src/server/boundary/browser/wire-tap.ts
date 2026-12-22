@@ -665,7 +665,7 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
     }
     // Host fact-log custody only (never on the event): the recorder stamps the wire's bytes, not the redacted view.
     if (!assetHydration) { bindVisitRawCustody(exchange, capture.raw); hop.bind(exchange) } // the recorder closes `hop`
-    bindDocumentNavigation(exchange, req.navigation)
+    bindDocumentNavigation(exchange, req.navigation, url)
     site.onRecord({
       ...base,
       url: redact(url.href, site.secrets),

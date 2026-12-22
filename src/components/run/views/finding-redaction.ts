@@ -1,6 +1,7 @@
 // Shared credential redaction primitives for the Finding inspector, proof viewers, queue reads and the
 // "Copy fix prompt" CTA. Pure, zero JSX: thin wrappers over the canonical redactor in `src/secret-redaction.ts`.
 import {
+  isCredentialFieldName,
   isRedactionPlaceholder,
   isSensitiveHttpHeaderName,
   redactCredentialText,
@@ -15,7 +16,7 @@ const SENSITIVE_KEY_RE =
 
 export function isSensitiveHeader(name: string): boolean {
   const k = name.trim().toLowerCase()
-  return isSensitiveHttpHeaderName(k) || SENSITIVE_KEY_RE.test(k)
+  return isSensitiveHttpHeaderName(k) || SENSITIVE_KEY_RE.test(k) || isCredentialFieldName(name)
 }
 
 /**

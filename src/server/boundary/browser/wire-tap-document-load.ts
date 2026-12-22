@@ -33,7 +33,18 @@ export interface DeclaredDocumentRequest {
   readonly url: URL
 }
 
-const topLevelNavigations = new WeakMap<BrokerExchangeResult, string>()
+/**
+ * The tapped navigation's method and RAW request target (origin + `pathname` + `search`), host facts read from the
+ * request the WireTap itself brokered. The walk joins on this target, never on the exchange's projected
+ * `pathAndQuery`, which the broker already redacted (`?token=…` → `?token=[redacted]`).
+ */
+interface BoundNavigation {
+  readonly method: string
+  readonly origin: string
+  readonly pathAndQuery: string
+}
+
+const topLevelNavigations = new WeakMap<BrokerExchangeResult, BoundNavigation>()
 /** The run recorder's sealed id of each recorded exchange (absent = never recorded). */
 const recordedExchangeIds = new WeakMap<BrokerExchangeResult, string>()
 /** Main frames of the pages bound as their context's root document (Playwright frames are identity-stable). */
@@ -85,14 +96,22 @@ export function isTopLevelDocumentExchange(exchange: BrokerExchangeResult): bool
   return topLevelNavigations.has(exchange)
 }
 
-/** Bind a top-level document navigation's method to the exchange that served it (no-op for any other request). */
+/**
+ * Bind a top-level document navigation's method and raw request `target` to the exchange that served it (no-op for any
+ * other request).
+ */
 export function bindDocumentNavigation(
   exchange: BrokerExchangeResult,
   nav: TappedNavigation,
+  target: URL,
 ): void {
   switch (nav.kind) {
     case 'top_level_document':
-      topLevelNavigations.set(exchange, nav.method)
+      topLevelNavigations.set(exchange, {
+        method: nav.method,
+        origin: target.origin,
+        pathAndQuery: `${target.pathname}${target.search}`,
+      })
       return
     case 'not_top_level_document':
       return
@@ -149,14 +168,18 @@ export function documentLoadOf(
     const pathAndQuery: string = `${target.pathname}${target.search}`
     const origin: string = target.origin
     const expected = method
-    const hop: BrokerExchangeResult | undefined = exchanges.find(
-      e =>
+    const hop: BrokerExchangeResult | undefined = exchanges.find(e => {
+      const bound = topLevelNavigations.get(e)
+      return (
         !used.has(e) &&
-        topLevelNavigations.get(e) === expected &&
+        bound !== undefined &&
+        bound.method === expected &&
         e.method === expected &&
+        bound.origin === origin &&
         e.origin === origin &&
-        e.pathAndQuery === pathAndQuery,
-    )
+        bound.pathAndQuery === pathAndQuery
+      )
+    })
     if (!hop) break
     used.add(hop)
     const url = scrub(`${hop.origin}${hop.pathAndQuery}`)

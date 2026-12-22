@@ -106,7 +106,7 @@ function driver(run: ReturnType<typeof sealedProveRun>): BrowserHandle {
           respHeaders: Object.fromEntries(res.headers),
         },
       } as unknown as BrokerExchangeResult
-      bindDocumentNavigation(exchange, { kind: 'top_level_document', method: 'GET' })
+      bindDocumentNavigation(exchange, { kind: 'top_level_document', method: 'GET' }, at)
       exchanges.push(exchange)
       return res.status >= 300 && res.status < 400 ? res.headers.get('location') : null
     }
