@@ -4,8 +4,8 @@
  * `runExploreScript`; their `autoMatrix` verdicts must reach the same accounting as a `kovo-run --prove` confirmation:
  *
  *   1. `kovo-run` explore (agentic worker): a confirmed row is boarded (`board.markConfirmed`, `ledger.confirmedByOracle`,
- *      the worker's `confirmed`); rejected / deferred / pending rows never score; the round is admitted under the
- *      worker's abort signal (`gated`);
+ *      the worker's `confirmed`); rejected / deferred / pending rows never score; the worker's own round asks the
+ *      seam for no sweep (`off`, DJBLH S2a), so only rows a runtime still returns are boarded;
  *   2. the runtime observers count each settled row as a prove attempt (`WorkerActivity.proveCalls`,
  *      `PassiveRunFactsLedger.proveCalls`), so a boarded receipt never trips `confirmed_without_kernel_call`;
  *   3. the Turn-0 floor bootstrap lists a confirmed row in `confirmations` (the ledger counts it when boarded) and admits every auto-matrix proof
@@ -173,11 +173,9 @@ describe('kovo-run explore: confirmed auto-matrix receipts board like a --prove 
       budgetUsd: 50,
     })
     assert.equal(explores.length, 1)
-    const admission = explores[0]!.autoMatrix
-    assert.equal(admission.kind, 'gated')
-    assert.ok(admission.kind === 'gated' && admission.admit(), 'admitted while the run is live')
+    // An agent's own explore round never asks the seam to sweep (DJBLH S2a): rows a runtime still returns board.
+    assert.deepEqual(explores[0]!.autoMatrix, { kind: 'off', reason: 'agent_explore_round' })
     ac.abort()
-    assert.ok(admission.kind === 'gated' && !admission.admit(), 'refused once the run is aborted')
 
     assert.equal(board.confirmedCount, 1)
     assert.deepEqual(ledger.confirmedByOracle, { tenancy_canary: 1 })

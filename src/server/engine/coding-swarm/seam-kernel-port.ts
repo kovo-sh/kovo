@@ -29,7 +29,8 @@
  *   - Prove artifacts -> a host-confirmed script that the FindingSink persisted is stored as the finding's versioned
  *                         `PersistedProveArtifact` (no minted values) via `swarmRuntime.persistProveArtifact`.
  *   - `runExploreScript` -> one zero-custody `kovo.round === 0` round (never settled itself); each admitted planted
- *                         owner readback it lists settles as a tracked two-round proof (`prove-explore-auto-matrix.ts`);
+ *                         owner readback it lists settles as a tracked two-round proof (`prove-explore-auto-matrix.ts`)
+ *                         unless the admission is `off` (an agent's own round: rows dropped, nothing swept);
  *                         explore + proof rounds' kernel-confirmed auto refused-then-done rows persist via FindingSink.
  *   - Round custody   -> the prove host's origin quiesce port is the run broker's (`seam.v9ProveRoundBroker`, C47-MWPI
  *                         W1-S3a): a proof round's first hop on an origin acquires its `EXCLUSIVE_PROVE` lease, every
@@ -54,7 +55,10 @@ import {
   resolveOracleRoute,
   type CodingProvePersonaInfo,
 } from '../../verify/coding-prove/index.ts'
-import { AUTO_MATRIX_NO_WIRE_LEAK } from '../../core/ports/explore-auto-matrix.ts'
+import {
+  AUTO_MATRIX_NO_WIRE_LEAK,
+  withoutExploreAutoMatrix,
+} from '../../core/ports/explore-auto-matrix.ts'
 import { settleExploreAutoMatrix } from '../../verify/coding-prove/prove-explore-auto-matrix.ts'
 import { persistAutoRefusedThenDone } from '../../verify/coding-prove/prove-auto-refused-then-done.ts'
 import type { CodingProveHostOptions } from '../../verify/coding-prove/prove-host.ts'
@@ -401,17 +405,24 @@ export function createSeamKernelPort(
         ? { kind: 'live', counters: Object.fromEntries(st.counters) }
         : { kind: 'unavailable', reason: 'seam_kernel_state_counters_unbound' },
     listOracles: () => proveHost.listOracles(),
-    // The round itself never settles; its admitted planted owner readbacks settle as tracked two-round proofs.
-    runExploreScript: async ({ autoMatrix, ...input }) =>
-      settleExploreAutoMatrix(
-        autoRtd(await proveHost.runExploreScript(input)),
+    // The round itself never settles; its admitted planted owner readbacks settle as tracked two-round proofs. An
+    // agent's own round (`off`) sweeps nothing: its outcome carries no auto-matrix rows (DJBLH S2a).
+    runExploreScript: async ({ autoMatrix, ...input }) => {
+      const out = autoRtd(await proveHost.runExploreScript(input))
+      if (autoMatrix.kind === 'off') {
+        st.bump('kernel.explore_auto_matrix_off')
+        return tally(withoutExploreAutoMatrix(out))
+      }
+      return settleExploreAutoMatrix(
+        out,
         autoMatrix,
         i =>
           runProofScript(input.caller ? { ...i, caller: input.caller } : i, 'explore_auto_matrix'),
         () => st.bump('kernel.explore_auto_matrix_unadmitted'),
         proveHost.exploreReplay,
         n => st.bump(n),
-      ).then(tally),
+      ).then(tally)
+    },
     postSourceLead: lead => persistSourceLead(st, lead),
     // Zero-send premise query: no round, lease, verdict event or tap.
     queryRbacPremise: query => proveHost.queryRbacPremise(query),

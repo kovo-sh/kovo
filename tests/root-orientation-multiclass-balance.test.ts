@@ -4,8 +4,8 @@
  *   mode;
  * - the retired `$0` lead-doc pointers (`ast-guard-asymmetry.txt`, `entrypoint-sink-index.jsonl`) never render;
  * - the card stays within `resolveSwarmSessionBriefMaxBytes`;
- * - the Root brief carries one non-mandatory class-balance cue (audit clause only when source is mounted) and never
- *   points at a retired `/kovo-shared/repo-map.json`.
+ * - the Root brief carries no class-balance cue, lane split or fan-out shape (DJBLH S2a: the Root owns the full loop)
+ *   and never points at a retired `/kovo-shared/repo-map.json`.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -34,6 +34,7 @@ const card = (planeHostDir: string, repoTree: string | null) =>
     observed: [],
     authPaths: [],
     floorSummary: 'floor ok',
+    personas: [],
     maxBytes,
   })
 
@@ -54,7 +55,7 @@ describe('Root orientation card class balance', () => {
     }
   })
 
-  test('the Root brief carries one non-mandatory class-balance cue', () => {
+  test('the Root brief carries no class-balance cue, lane split or fan-out shape (DJBLH S2a)', () => {
     const origin = 'http://127.0.0.1:9'
     const brief = (whitebox: boolean) =>
       renderRootBrief({
@@ -69,24 +70,12 @@ describe('Root orientation card class balance', () => {
     const white = brief(true)
     const black = brief(false)
     for (const b of [white, black]) {
-      assert.match(
-        b,
-        /Optional: balance the first spawn_worker lanes across distinct verification classes/,
-      )
-      for (const cls of [
-        'access control',
-        'browser_exec',
-        'blind_exec',
-        'oob_custody',
-        'open_redirect',
-      ])
-        assert.ok(b.includes(cls), cls)
+      assert.doesNotMatch(b, /balance the first spawn_worker lanes|Lane roles:|audit lanes/)
+      assert.doesNotMatch(b, /Prefer fewer, deeper workers/)
       assert.doesNotMatch(b, /\b(must|required|mandatory)\b/i)
+      assert.match(b, /own the full loop/)
     }
     for (const b of [white, black]) assert.equal(b.includes('Audit workers (mode=audit)'), false)
-    assert.match(white, /pair 1-2 deep audit lanes alongside the verify lanes/)
-    assert.doesNotMatch(black, /audit lanes/)
-    for (const b of [white, black]) assert.match(b, /Prefer fewer, deeper workers/)
     for (const b of [white, black]) assert.equal(b.includes('repo-map.json'), false)
   })
 })

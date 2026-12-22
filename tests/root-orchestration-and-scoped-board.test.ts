@@ -604,11 +604,11 @@ describe('W5-5: Root refused writes, whole-target leads, idle open-lead re-surfa
     assert.ok(!plain.includes(handoff))
   })
 
-  it('the KV-cached session prompts stay at the exact token budget (2139/1698/1940)', () => {
+  it('the KV-cached session prompts stay at the exact token budget (2074/1698/1940)', () => {
     const r = spawnSync(process.execPath, ['scripts/lib/session-prompt-token-budget.mts'], {
       encoding: 'utf8',
     })
     assert.equal(r.status, 0, r.stderr)
-    assert.match(r.stdout, /"root":2139,"child_audit":1698,"child_verify":1940/)
+    assert.match(r.stdout, /"root":2074,"child_audit":1698,"child_verify":1940/)
   })
 })

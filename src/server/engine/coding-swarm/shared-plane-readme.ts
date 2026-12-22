@@ -73,11 +73,13 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
     path: S(CONFIRMED_FINDINGS_FILE),
     writer:
       'every NEW kernel-confirmed board row (floor + agentic; receipt-deduplicated), scrubbed (redact + host ' +
-      'canary markers) before the write; a row whose capsule still held a host marker is refused, never written',
+      'canary markers) before the write; a row whose capsule still held a host marker is refused, never written; ' +
+      "plus one status: 'rejected' raw fact line per kernel-settled unconfirmed prove (check it before re-probing)",
     schema:
-      "{seq, receiptId, workerId, oracle, operationKey, confirmedBy: 'floor'|'agentic', severity, cvssScore, " +
-      'primitive, capsule}',
-    oneLiner: `jq -r '[.severity, .cvssScore, .primitive, .capsule] | @tsv' ${S(CONFIRMED_FINDINGS_FILE)}`,
+      "{status: 'confirmed', seq, receiptId, workerId, oracle, operationKey, confirmedBy: 'floor'|'agentic', " +
+      "severity, cvssScore, primitive, capsule} | {status: 'rejected', workerId, oracle, disposition, reasonCode, " +
+      'operationKey, targetPath}',
+    oneLiner: `jq -r 'select(.status == "rejected") | [.oracle, .reasonCode, .operationKey] | @tsv' ${S(CONFIRMED_FINDINGS_FILE)}`,
   },
   {
     path: S(`${RECEIPT_CAPSULES_SUBDIR}/<receiptId>.json`),

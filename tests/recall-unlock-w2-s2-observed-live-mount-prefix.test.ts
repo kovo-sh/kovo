@@ -110,6 +110,7 @@ describe('dynamic surfacing', () => {
       observed,
       authPaths,
       floorSummary: 'floor ok',
+      personas: [],
       maxBytes: 8_000,
     }).text
 

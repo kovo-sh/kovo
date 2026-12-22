@@ -575,7 +575,7 @@ class MinimalCodingWorker {
         script,
         archive,
         ...(a.args ? { args: a.args } : {}),
-        autoMatrix: { kind: 'gated', admit: () => !this.o.signal.aborted },
+        autoMatrix: { kind: 'off', reason: 'agent_explore_round' }, // the agent proves itself
       })
     } catch (err) {
       this.counter('kovo_run.error')

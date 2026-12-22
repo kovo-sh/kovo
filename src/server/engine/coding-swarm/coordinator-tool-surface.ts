@@ -1,6 +1,6 @@
 /**
  * The Universal Root Agent's model-facing control-tool schemas (C43 W0; C47-MWPI W1-S4 cutover): `spawn_worker`
- * (`mode` verify | audit, default verify), `wait_for_workers`, `message_worker`, `stop_worker` and `finish_scan` (explicit
+ * (area + brief; optional on the Root's own judgment), `wait_for_workers`, `message_worker`, `stop_worker`, `finish_scan` (explicit
  * `TerminalDisposition`),
  * in the provider (pi-ai `Tool`) shape the run's ONE live turn driver offers. These are the ONLY definitions:
  * `root-tool-surface.ts` is the Root's view of this same list, so the driver offers the Root its own schemas. Each schema is a static
@@ -53,42 +53,30 @@ export const ROOT_TERMINAL_DISPOSITIONS: readonly TerminalDisposition[] = [
   'deadline',
 ]
 
-/** `spawn_worker`: launch one sub-worker on a path-prefix area (refused with raw host facts when no slot is free). */
+/**
+ * `spawn_worker`: launch one sub-worker on a path-prefix area (refused with raw host facts when no slot is free). The
+ * schema offers no lens and no audit-vs-verify mode (DJBLH S2a: no forced lens or lane split); `root-orchestration.ts`
+ * still parses both when a caller sends them.
+ */
 export const SPAWN_WORKER_PI_TOOL: Tool = {
   name: 'spawn_worker',
   description:
-    'Launch one sub-worker on an area you chose. Both modes read source, probe the live target with kovo-run and ' +
-    'prove findings through the kernel. mode=verify (the default) works its area probe-first; mode=audit is a ' +
-    'source-first review that posts leads to the board for verify workers to prove. A verify area is a lease keyed on (area, ' +
-    'lens, attempt slot): one overlapping a running verify worker area (path prefix) on the same lens and slot is ' +
-    'refused, so distinct lenses and the k slots of one attempt group work the same area in parallel; when one ' +
-    'attempt of a group confirms, the host posts that fact to its running siblings and you. ' +
-    'An audit worker takes no lease, so its area may ' +
-    'overlap running verify areas and it runs beside them in parallel. ' +
+    'Optional: launch one parallel sub-worker on an area you chose, when parallel investigation helps. It reads ' +
+    'source, probes the live target with kovo-run and proves findings through the kernel, like you. Its area is a ' +
+    'path-prefix lease: one overlapping a running worker area is refused unless it is another slot of the same ' +
+    'attempt group; when one attempt of a group confirms, the host posts that fact to its running siblings and you. ' +
     'Refused with raw host facts (never an error) when every sub-worker slot is busy or the run grants none.',
   parameters: {
     type: 'object',
     properties: {
-      mode: {
-        type: 'string',
-        enum: [...ROOT_WORKER_MODES],
-        description:
-          `Optional; omitted = ${DEFAULT_ROOT_WORKER_MODE}. audit = lease-free source-first review with the same ` +
-          'kovo-run Script API that posts leads (rides the reasoning pool when the run binds one).',
-      },
       area: {
         type: 'string',
         description:
-          'Repo-relative path prefix or short label the worker covers (a verify lease; audit takes none).',
+          'Repo-relative path prefix or short label the worker covers (its lease).',
       },
       brief: {
         type: 'string',
         description: 'What the worker should verify or rule out, with concrete starting points.',
-      },
-      lens: {
-        type: 'string',
-        enum: [...SWARM_LENSES],
-        description: 'Optional verification lens; its fixed paragraph opens the worker brief.',
       },
       lead: {
         type: 'integer',
@@ -98,7 +86,7 @@ export const SPAWN_WORKER_PI_TOOL: Tool = {
       attempt: {
         type: 'object',
         description:
-          'Optional pass@k attempt: up to k verify workers of one group run independently on the same area and lens.',
+          'Optional pass@k attempt: up to k workers of one group run independently on the same area.',
         properties: {
           group: { type: 'string', description: 'Attempt group label shared by the k attempts.' },
           k: { type: 'integer', minimum: 2, description: 'Parallel attempt slots of the group.' },

@@ -634,6 +634,7 @@ export function renderDecisionTurn(f: DecisionFixture): RenderedDecisionTurn {
               observed: f.observed,
               authPaths: [],
               floorSummary: f.session.floorSummary,
+              personas: f.personas,
               maxBytes,
             }).text,
           })
