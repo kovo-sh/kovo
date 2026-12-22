@@ -325,7 +325,5 @@ export function assessMarkupImpact(input: ImpactInput): MarkupAssessment {
   }
 }
 
-export const MFA_CHALLENGE_RE =
-  /\b(?:two[- ]?factor|2fa|mfa|otp|totp|one[- ]?time[- ]?(?:pass(?:word|code)?|code)|verification code|authenticator|challenge[- ]?required|mfa_required|step[- ]?up)\b/i
 /** Share-style routes: link holders may read them, so cross-tenant reads are by design. */
 export const PUBLIC_ROUTE_RE = /\/(?:public|share|shared|embed|preview|open|link)(?:\/|$)/i

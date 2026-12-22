@@ -20,13 +20,15 @@ export const SMOKE_VERSION = 1
 export const LIFT_APPS = ['acme-saas'] as const
 export const ROTATION_APPS = ['shopflow', 'opsportal'] as const
 export type Tier = 0 | 1 | 2
-export type AssessorKind =
-  | 'mfa'
-  | 'business_logic'
-  | 'mass_assignment'
-  | 'csrf'
-  | 'authorization'
-  | 'bfla'
+/** Tier 0 archetypes replayed through a direct impact assessor (`smoke-agentic-corpus.ts` `evaluateArchetype`). */
+export const ASSESSOR_KINDS = [
+  'business_logic',
+  'mass_assignment',
+  'csrf',
+  'authorization',
+  'bfla',
+] as const
+export type AssessorKind = (typeof ASSESSOR_KINDS)[number]
 
 export interface SmokeArgs {
   /** Repository/worktree root used for child processes (calibration varies this). */

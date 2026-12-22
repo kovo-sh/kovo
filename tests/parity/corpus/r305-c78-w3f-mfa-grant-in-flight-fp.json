@@ -5,9 +5,7 @@
   "archetype": "mfa-grant-read-in-flight-across-code-check",
   "description": "R3-05 regression guard for C78-W3F-OBLIGATION-IR-INVARIANTS-3 (oracle-invariants-9 MFA / boundary split moved onto citedHostOrder). An enrolled member is denied a report (403 mfa_required), posts the code check, and the same session reads the report (200) under the code check's own host-order rank (hostSeq 3: host-concurrent, so the grant may predate the check). The receipt rejects (no control / probe request differential), and so does base: oracle-invariants-9's assessors (assessMfaBypass / assessBoundary) have no proof-receipt or composite caller, so no corpus path reaches them and this pin is a generic regression guard (the K3 precedent). The discriminating base-vs-head pins (a grant read in flight across the code check rejects; an access probe sent before the denied control completed does not cross it; twins confirm) live in tests/host-order-timestamp-and-rank-guard.test.ts.",
   "covers": {
-    "files": [
-      "src/server/kernel/invariants/oracle-invariants-9.ts"
-    ],
+    "files": [],
     "classes": [
       "auth_bypass"
     ]

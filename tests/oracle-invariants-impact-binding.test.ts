@@ -1,7 +1,7 @@
 // @kernel @fixes BH47-ORACLE-INVARIANTS-BINDING
 /**
- * BH47-ORACLE-INVARIANTS-BINDING: impact assessors in `oracle-invariants.ts` must bind every readback, refusal control and
- * MFA witness to the claim's object, principal and operation. Each rejecting pin confirmed on main; each clean twin keeps
+ * BH47-ORACLE-INVARIANTS-BINDING: impact assessors in `oracle-invariants.ts` must bind every readback and refusal
+ * control to the claim's object, principal and operation. Each rejecting pin confirmed on main; each clean twin keeps
  * the legitimate shape confirming (0 false negatives on the clean path).
  */
 import assert from 'node:assert/strict'
@@ -10,7 +10,6 @@ import {
   assessAuthorizationImpact,
   assessBusinessLogicImpact,
   assessMassAssignmentImpact,
-  assessMfaBypass,
   verifyRepeatedTransitionControl,
   type ActorIdentity,
   type ImpactStep,
@@ -289,66 +288,6 @@ describe('verifyRepeatedTransitionControl: the refusal control binds the same op
   })
 })
 
-describe('assessMfaBypass: enrollment, challenge and pre/post reads bind one actor and object', () => {
-  // Each persona read carries its host-injected bearer credential (the fact log records it).
-  const bearer = (s: ImpactStep): ImpactStep => ({
-    ...s,
-    requestHeaders: { authorization: `Bearer tok-${s.actor.handle}` },
-  })
-  const run = (enrolledBy: ActorIdentity, postPath: string, challengeBy = A) =>
-    assessMfaBypass({
-      impactClass: 'authorization',
-      steps: [
-        st('enrolled', 'control', 'GET', '/api/profile', enrolledBy, 200, { mfa_enabled: true }),
-        st('pre', 'probe', 'GET', '/api/reports/1001', A, 403, { error: 'mfa_required' }),
-        st(
-          'challenge',
-          'probe',
-          'POST',
-          '/api/mfa/verify',
-          challengeBy,
-          200,
-          { ok: true },
-          { code: '000000' },
-        ),
-        st('post', 'probe', 'GET', postPath, A, 200, { id: 2002, title: 'quarterly figures' }),
-      ].map(bearer),
-    })
-
-  test('a post read of a different report object does not cross the gate', () => {
-    assert.equal(run(A, '/api/reports/2002').satisfied, false)
-  })
-
-  test("another persona's enrollment does not show the actor's MFA boundary", () => {
-    assert.equal(run(B, '/api/reports/1001').satisfied, false)
-  })
-
-  test("another actor's challenge does not cross the actor's gate", () => {
-    assert.equal(run(A, '/api/reports/1001', B).satisfied, false)
-  })
-
-  test('clean twin: the enrolled actor reads the same report after its own challenge', () => {
-    const r = run(A, '/api/reports/1001')
-    assert.equal(r.satisfied, true, r.reason)
-  })
-
-  test('R3-05 review: a post read presenting no credential is an anonymous public read, not the account', () => {
-    const r = assessMfaBypass({
-      impactClass: 'authorization',
-      steps: [
-        bearer(st('enrolled', 'control', 'GET', '/api/profile', A, 200, { mfa_enabled: true })),
-        bearer(st('pre', 'probe', 'GET', '/api/news', A, 403, { error: 'mfa_required' })),
-        bearer(st('challenge', 'probe', 'POST', '/api/mfa/verify', A, 401, { error: 'bad' })),
-        {
-          ...st('post', 'probe', 'GET', '/api/news', A, 200, { items: [{ id: 1 }] }),
-          requestHeaders: null,
-        },
-      ],
-    })
-    assert.equal(r.satisfied, false, r.reason)
-  })
-})
-
 describe('R3-05 review: bypass variants of the same binding class', () => {
   const gqlRead = (
     id: string,
@@ -552,103 +491,5 @@ describe('R3-05 review: bypass variants of the same binding class', () => {
       ],
     })
     assert.equal(r.satisfied, false, r.reason)
-  })
-
-  describe('MFA', () => {
-    const anon: ActorIdentity = {
-      handle: null,
-      role: null,
-      tenant: null,
-      auth: 'cookie',
-      sameSite: null,
-    }
-    // `jar`: an ancillary (non-session) cookie every account request carries, e.g. `; consent=yes`.
-    let jar = ''
-    const cookie = (s: ImpactStep, sid: string): ImpactStep => ({
-      ...s,
-      requestHeaders: { cookie: `sid=${sid}${jar}` },
-    })
-    const flow = (opts: {
-      who?: ActorIdentity
-      challenge?: boolean
-      postSid?: string
-      minted?: string
-      jar?: string
-      /** Raw post-read cookie header (overrides `postSid` and `jar`). */
-      postCookie?: string
-    }) => {
-      jar = opts.jar ?? ''
-      const who = opts.who ?? A
-      const challenge = cookie(
-        st(
-          'challenge',
-          'probe',
-          'POST',
-          '/api/mfa/verify',
-          who,
-          200,
-          { ok: true },
-          { code: '000000' },
-        ),
-        'half',
-      )
-      if (opts.minted)
-        challenge.responseHeaders = { 'set-cookie': `sid=${opts.minted}; Path=/; HttpOnly` }
-      return assessMfaBypass({
-        impactClass: 'authorization',
-        steps: [
-          cookie(
-            st('enrolled', 'control', 'GET', '/api/settings', who, 200, { mfa_enabled: true }),
-            'half',
-          ),
-          cookie(
-            st('pre', 'probe', 'GET', '/api/reports/1001', who, 403, { error: 'mfa_required' }),
-            'half',
-          ),
-          ...(opts.challenge === false ? [] : [challenge]),
-          cookie(
-            st('post', 'probe', 'GET', '/api/reports/1001', who, 200, {
-              id: 1001,
-              title: 'figures',
-            }),
-            opts.postSid ?? 'half',
-          ),
-        ].map(s =>
-          s.id === 'post' && opts.postCookie !== undefined
-            ? { ...s, requestHeaders: { cookie: opts.postCookie } }
-            : s,
-        ),
-      })
-    }
-    test('no code check at all does not cross the gate', () => {
-      assert.equal(flow({ challenge: false }).satisfied, false)
-    })
-    test('a swapped-in session the challenge never issued does not cross the gate', () => {
-      assert.equal(flow({ postSid: 'full' }).satisfied, false)
-    })
-    test('an all-anonymous transcript binds no account', () => {
-      assert.equal(flow({ who: anon }).satisfied, false)
-    })
-    test('clean twin: the session cookie the challenge issued crosses the gate', () => {
-      const r = flow({ postSid: 'full', minted: 'full' })
-      assert.equal(r.satisfied, true, r.reason)
-    })
-    test('R3-05 review: a post read keeping only a held ancillary cookie (session dropped) is anonymous', () => {
-      assert.equal(flow({ jar: '; consent=yes', postCookie: 'consent=yes' }).satisfied, false)
-      assert.equal(
-        flow({ jar: '; consent=yes', minted: 'full', postCookie: 'consent=yes' }).satisfied,
-        false,
-      )
-    })
-    test('clean twin: the full jar, or the issued session under the same name, crosses the gate', () => {
-      const held = flow({ jar: '; consent=yes' })
-      assert.equal(held.satisfied, true, held.reason)
-      const rotated = flow({
-        jar: '; consent=yes',
-        postCookie: 'sid=full; consent=yes',
-        minted: 'full',
-      })
-      assert.equal(rotated.satisfied, true, rotated.reason)
-    })
   })
 })

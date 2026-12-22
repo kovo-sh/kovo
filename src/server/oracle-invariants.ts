@@ -104,13 +104,6 @@ export {
   assessAuthorizationImpact,
   assessImpactEvidence,
 } from './kernel/invariants/oracle-invariants-8.ts'
-export type {
-  BoundaryArm,
-  BoundaryAssessment,
-  BoundaryInput,
-} from './kernel/invariants/oracle-invariants-8.ts'
-export { assessMfaBypass } from './kernel/invariants/oracle-invariants-9.ts'
-export type { MfaAssessment } from './kernel/invariants/oracle-invariants-9.ts'
 export { flattenJson } from './proof-kernel/reflection.ts'
 export type {
   ActorIdentity,

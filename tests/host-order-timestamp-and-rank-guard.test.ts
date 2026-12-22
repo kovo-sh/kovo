@@ -24,7 +24,6 @@ import { resourceIdsInJson } from '../src/server/kernel/invariants/oracle-invari
 import { findPersistence } from '../src/server/kernel/invariants/oracle-invariants-4.ts'
 import {
   assessImpactEvidence,
-  assessMfaBypass,
   type ActorIdentity,
   type ImpactStep,
 } from '../src/server/oracle-invariants.ts'
@@ -320,9 +319,9 @@ describe('C78-W3E chain order: host spans, not citation position, split pre / po
   })
 })
 
-// C78-W3F: oracle-invariants-7 / -9 split by `citedHostOrder` (citation nominates, host order judges the confirming
-// pair). Each rejecting case confirmed on base (the position split ignored host spans); each twin confirms on both.
-describe('C78-W3F chain order: MFA gate and stored markup sender need host order', () => {
+// C78-W3F: oracle-invariants-7 split by `citedHostOrder` (citation nominates, host order judges the confirming
+// pair). The rejecting case confirmed on base (the position split ignored host spans); the twin confirms on both.
+describe('C78-W3F chain order: the stored markup sender needs host order', () => {
   const who = (handle: string): ActorIdentity => ({
     handle,
     role: 'member',
@@ -356,99 +355,6 @@ describe('C78-W3F chain order: MFA gate and stored markup sender need host order
     requestHeaders: { authorization: `Bearer tok-${actor.handle}` },
     ...(requestJson === undefined ? {} : { requestJson, requestBody: JSON.stringify(requestJson) }),
     ...at(span),
-  })
-
-  const mfa = (post: readonly [number, number] | undefined, timed = true) =>
-    assessMfaBypass({
-      impactClass: 'authorization',
-      steps: [
-        st(
-          'enrolled',
-          'control',
-          'GET',
-          '/api/profile',
-          A,
-          200,
-          { mfa_enabled: true },
-          timed ? [0, 20] : undefined,
-        ),
-        st(
-          'pre',
-          'probe',
-          'GET',
-          '/api/reports/1001',
-          A,
-          403,
-          { error: 'mfa_required' },
-          timed ? [100, 120] : undefined,
-        ),
-        st(
-          'challenge',
-          'probe',
-          'POST',
-          '/api/mfa/verify',
-          A,
-          200,
-          { ok: true },
-          timed ? [200, 260] : undefined,
-          {
-            code: '000000',
-          },
-        ),
-        st(
-          'post',
-          'probe',
-          'GET',
-          '/api/reports/1001',
-          A,
-          200,
-          { id: 1001, title: 'figures' },
-          post,
-        ),
-      ],
-    })
-
-  it('rejects: a grant read sent while the code check was still in flight crossed no gate', () => {
-    const r = mfa([230, 300])
-    assert.equal(r.satisfied, false, r.reason)
-    assert.match(r.reason, /host order/)
-  })
-
-  it('twin: the grant read sent after the code check completed confirms; the untimed chain keeps the position split', () => {
-    assert.equal(mfa([300, 320]).satisfied, true)
-    assert.equal(mfa(undefined, false).satisfied, true)
-  })
-
-  it('rejects: partially sequenced MFA chain where pre seq >= post seq across an unsequenced challenge', () => {
-    const partial = (preSeq: number, postSeq: number) =>
-      assessMfaBypass({
-        impactClass: 'authorization',
-        steps: [
-          {
-            ...st('enrolled', 'control', 'GET', '/api/profile', A, 200, { mfa_enabled: true }),
-            seq: 1,
-          },
-          {
-            ...st('pre', 'probe', 'GET', '/api/reports/1001', A, 403, { error: 'mfa_required' }),
-            seq: preSeq,
-          },
-          st('challenge', 'probe', 'POST', '/api/mfa/verify', A, 200, { ok: true }, undefined, {
-            code: '000000',
-          }),
-          {
-            ...st('post', 'probe', 'GET', '/api/reports/1001', A, 200, {
-              id: 1001,
-              title: 'figures',
-            }),
-            seq: postSeq,
-          },
-        ],
-      })
-    // Reversed seq (pre after post) and tied seq (concurrent): neither crosses the gate despite unsequenced challenge.
-    assert.equal(partial(10, 5).satisfied, false)
-    assert.equal(partial(10, 10).satisfied, false)
-    // Twin: pre strictly before post in host seq confirms.
-    assert.equal(partial(5, 10).satisfied, true)
   })
 
   const NONCE = 'kovoW3fStoredNonce01'
