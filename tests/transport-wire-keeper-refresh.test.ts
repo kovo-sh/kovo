@@ -36,7 +36,11 @@ const REFRESH_FAILED: ReauthOutcome = { kind: 'failed', reason: 'refresh_failed'
 /** A cookie persona whose declared login page makes a `302` to it a signed-out answer (`login_redirect`). */
 const alice: ResolvedPersona = {
   ...labPersona('alice', 'cookie', 'sid=a1'),
-  loginConfig: { adapter: 'browser_session', email: 'alice@lab.test', loginUrl: `${LAB_ORIGIN}/login` },
+  loginConfig: {
+    adapter: 'browser_session',
+    email: 'alice@lab.test',
+    loginUrl: `${LAB_ORIGIN}/login`,
+  },
 }
 
 /** One persona exchange as the broker records it (for the pure wire-fact classifier). */
@@ -86,13 +90,21 @@ test('a server-side expiry that clears the carried session cookie still refreshe
   // Django-style: the stale session cookie is deleted (Max-Age=0) in the same 302 to the login page.
   for (const path of ['/api/feed', '/abmelden', '/se-deconnecter?next=/'])
     assert.equal(await signedOutRefreshes(t, path, CLEARS_SID), 1, path)
-  assert.equal(await signedOutRefreshes(t, '/api/feed', CLEARS_SID, false, true), 1, 'isolated feed')
+  assert.equal(
+    await signedOutRefreshes(t, '/api/feed', CLEARS_SID, false, true),
+    1,
+    'isolated feed',
+  )
 })
 
 test('a signed-out answer that leaves the carried session cookie alive still refreshes, whatever the path', async t => {
   for (const path of ['/abmelden', '/logout', '/api/feed'])
     for (const headers of [UNTOUCHED, CLEARS_OTHER, ROTATES_SID])
-      assert.equal(await signedOutRefreshes(t, path, headers), 1, `${path} ${JSON.stringify(headers)}`)
+      assert.equal(
+        await signedOutRefreshes(t, path, headers),
+        1,
+        `${path} ${JSON.stringify(headers)}`,
+      )
 })
 
 test('a rotatable round lease ending its own session re-mints it, whatever the route spells', async t => {

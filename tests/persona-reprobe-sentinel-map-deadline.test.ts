@@ -95,7 +95,10 @@ const TOKEN = 'tok_static_0123456789'
  * answers `route` overrides, then `200` to the live bearer and `401` otherwise; `/admin` is restricted (`401` on a
  * live session too) and `/` is public.
  */
-function staticLab(t: TestContext, route: Record<string, (req: LabWireRequest) => LabWireReply> = {}) {
+function staticLab(
+  t: TestContext,
+  route: Record<string, (req: LabWireRequest) => LabWireReply> = {},
+) {
   const session = { alive: true }
   const lab = personaBrokerLab(t, {
     personas: [labPersona('s', 'bearer', TOKEN)],

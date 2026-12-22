@@ -154,7 +154,10 @@ async function leaseLab(t: TestContext, o: { readonly singleSession: boolean }) 
   }
   const reauths: string[] = []
   const lab = personaBrokerLab(t, {
-    personas: [labPersona('principal_a', 'cookie', 'sid=principal_a-1'), labPersona('principal_b', 'cookie', 'sid=principal_b-1')],
+    personas: [
+      labPersona('principal_a', 'cookie', 'sid=principal_a-1'),
+      labPersona('principal_b', 'cookie', 'sid=principal_b-1'),
+    ],
     route,
     mintIsolatedSession: async ({ personaHandle }) => {
       const minted = await realRoundLogin(loginOrigin)
@@ -200,7 +203,11 @@ describe('variant_arm: rotatable lease re-mint + shared cookie-kill quarantine',
     const lab = await leaseLab(t, { singleSession: false })
     assert.equal(await lab.get('principal_a', '/api/me'), 200)
     assert.equal(await lab.get('principal_a', '/abmelden'), 200)
-    assert.equal(await lab.get('principal_a', '/api/feed'), 200, 'the broker-wide re-auth healed it')
+    assert.equal(
+      await lab.get('principal_a', '/api/feed'),
+      200,
+      'the broker-wide re-auth healed it',
+    )
     assert.deepEqual(lab.reauths, ['principal_a'])
     const routes = lab.events('broker.session_route_quarantined')
     assert.equal(routes.length, 1)
@@ -214,7 +221,10 @@ describe('variant_arm: rotatable lease re-mint + shared cookie-kill quarantine',
     })
     assert.deepEqual(lab.wire.slice(mark), [], 'refused before the wire')
     await lab.get('principal_b', '/abmelden', ROUND)
-    assert.ok(lab.credentialedSince(mark).includes('/abmelden'), 'the isolated round reached the app')
+    assert.ok(
+      lab.credentialedSince(mark).includes('/abmelden'),
+      'the isolated round reached the app',
+    )
   })
 })
 
@@ -269,10 +279,18 @@ describe('clean_twin_negative_control: rotation, refresh, fence and disposal', (
     }
     assert.deepEqual(await burst(), { sent: 0, fenced: 2 }, 'fenced inside the interval')
     lab.advance(INTERVAL)
-    assert.deepEqual(await burst(), { sent: 1, fenced: 1 }, 'the ONE half-open probe; its sibling fenced')
+    assert.deepEqual(
+      await burst(),
+      { sent: 1, fenced: 1 },
+      'the ONE half-open probe; its sibling fenced',
+    )
     assert.deepEqual(await burst(), { sent: 0, fenced: 2 }, 're-armed')
     lab.advance(INTERVAL)
-    assert.deepEqual(await burst(), { sent: 1, fenced: 1 }, 'the next interval admits the next single probe')
+    assert.deepEqual(
+      await burst(),
+      { sent: 1, fenced: 1 },
+      'the next interval admits the next single probe',
+    )
   })
 
   test('a disposed run ignores late lease acquires and fixed-pair pins', () => {

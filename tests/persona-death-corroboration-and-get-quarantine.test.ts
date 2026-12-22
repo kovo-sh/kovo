@@ -45,9 +45,10 @@ const PUBLIC_ASSET: LabWireReply = {
  * The app: public assets answer anyone; every other route needs a credential while the session is `alive`, and
  * `paths` override single routes (their own `Set-Cookie`, or a route-local 401).
  */
-function app(
-  paths: Readonly<Record<string, (req: LabWireRequest) => LabWireReply>> = {},
-): { alive: boolean; route: (req: LabWireRequest) => LabWireReply } {
+function app(paths: Readonly<Record<string, (req: LabWireRequest) => LabWireReply>> = {}): {
+  alive: boolean
+  route: (req: LabWireRequest) => LabWireReply
+} {
   const state = {
     alive: true,
     route: (req: LabWireRequest): LabWireReply => {
@@ -229,7 +230,11 @@ test('a GET whose response clears the session cookie is blamed and quarantined',
 test('a GET that leaves the session cookie untouched is never blamed', async t => {
   const p = labPersona('c', 'cookie', 'sid=s1')
   const untouched = 'theme=dark; Path=/, sid=s1; Max-Age=600; Path=/'
-  const l = lab(t, p, app({ '/api/prefs': () => ({ status: 200, headers: { 'set-cookie': untouched } }) }))
+  const l = lab(
+    t,
+    p,
+    app({ '/api/prefs': () => ({ status: 200, headers: { 'set-cookie': untouched } }) }),
+  )
   await l.send('c', 'GET', '/api/me')
   await tick()
   await l.send('c', 'GET', '/api/prefs', JARLESS)

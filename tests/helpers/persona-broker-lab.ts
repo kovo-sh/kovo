@@ -55,7 +55,10 @@ export function labPersona(
  * label, no CSRF bind: the broker's `unbound` jar policy), so the hop carries the persona's vault custody only.
  */
 export type LabSendExtras = Partial<
-  Omit<BrokerHttpRequest, 'origin' | 'persona' | 'runId' | 'assignmentId' | 'method' | 'pathAndQuery'>
+  Omit<
+    BrokerHttpRequest,
+    'origin' | 'persona' | 'runId' | 'assignmentId' | 'method' | 'pathAndQuery'
+  >
 > &
   JarIsolationScope
 

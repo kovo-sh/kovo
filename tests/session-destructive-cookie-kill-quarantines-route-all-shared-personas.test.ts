@@ -92,7 +92,11 @@ test('a logout that killed persona A is quarantined for persona B and reported, 
     await refusedPreWire(lab, 'bob', '/abmelden'),
     /^Quarantined: GET [^]*abmelden[^]*every shared persona/,
   )
-  assert.match(await refusedPreWire(lab, 'alice', '/abmelden'), /^Quarantined/, 'the killed persona too')
+  assert.match(
+    await refusedPreWire(lab, 'alice', '/abmelden'),
+    /^Quarantined/,
+    'the killed persona too',
+  )
 
   const routes = lab.events('broker.session_route_quarantined')
   assert.equal(routes.length, 1)
