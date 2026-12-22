@@ -1,28 +1,34 @@
 // @kernel
 /**
- * Stored `compute_expr` Post-Redirect-Get stores: a store (inert control or challenge, never an eval) may answer a
- * same-origin, non-login `302` / `303` only when its own later eval is `2xx` and still renders the inert literal
- * verbatim / both products. Runs every `storedPins` entry of `tests/parity/corpus/r3-05-compute-expr-prg-store-fp.json`
- * (clean PRG twin + rejecting FP pins) plus direct `exchangeIsPostRedirectGet` edge guards.
+ * Stored `compute_expr` Post-Redirect-Get stores. The `algebraic_eval` round (P2-2D-4a1) judges only the observed
+ * renders (a store's own `302` / `303` answer is never a verdict input), so the recorded legacy `storedPins` of
+ * `tests/parity/corpus/r3-05-compute-expr-prg-store-fp.json` and its independent-review case replay as rejections
+ * (3-4 digit factors, no host twins), and a stored round whose renders all answer keeps confirming. Plus the direct
+ * `exchangeIsPostRedirectGet` edge guards (the typed-outcome fold other kernel arms still read).
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import {
-  evaluateComputeExprOracle,
-  type ComputeExprStoredInput,
-} from '../src/server/kernel/oracles/compute-expr.ts'
 import { exchangeIsPostRedirectGet } from '../src/server/kernel/support/typed-outcome.ts'
+import {
+  buildAlgebraicRound,
+  reasonOf,
+  replayLegacyComputeExprPin,
+  settleBuilt,
+} from './helpers/algebraic-eval-round-kit.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CASE_PATH = join(ROOT, 'tests', 'parity', 'corpus', 'r3-05-compute-expr-prg-store-fp.json')
 
+interface StoreStep {
+  storeExchange: Parameters<typeof exchangeIsPostRedirectGet>[0]
+}
 interface Pin {
   id: string
   side: 'fp' | 'tp'
-  input: ComputeExprStoredInput
+  input: { inertControl: StoreStep; challengeA: StoreStep; challengeB: StoreStep }
   expected: { confirmed: boolean; reasonCode: string }
 }
 interface PrgCase {
@@ -42,17 +48,6 @@ const REVIEW_PATH = join(
 )
 const corpus = JSON.parse(readFileSync(CASE_PATH, 'utf8')) as PrgCase
 const review = JSON.parse(readFileSync(REVIEW_PATH, 'utf8')) as PrgCase
-type Mutable<T> = { -readonly [K in keyof T]: Mutable<T[K]> }
-const prgTwin = (): Mutable<ComputeExprStoredInput> => {
-  const tp = corpus.storedPins.find(p => p.side === 'tp')
-  assert.ok(tp, 'corpus ships a clean PRG twin')
-  return structuredClone(tp.input) as Mutable<ComputeExprStoredInput>
-}
-const run = (fn: (i: Mutable<ComputeExprStoredInput>) => void) => {
-  const i = prgTwin()
-  fn(i)
-  return evaluateComputeExprOracle(i as ComputeExprStoredInput)
-}
 const ORIGIN = 'http://127.0.0.1:4410'
 const redirect = (status: number, location?: string, origin: string | null = ORIGIN) => ({
   status,
@@ -75,22 +70,26 @@ describe('compute_expr PRG store corpus pins (@kernel)', () => {
     assert.equal(new Set(ids).size, ids.length, 'pin ids are unique')
     assert.equal(corpus.storedPins.filter(p => p.side === 'tp').length, 1)
     const stores = corpus.storedPins.find(p => p.side === 'tp')!.input
-    const statuses = [stores.inertControl!, stores.challengeA, stores.challengeB!].map(
+    const statuses = [stores.inertControl, stores.challengeA, stores.challengeB].map(
       s => s.storeExchange.status,
     )
     assert.deepEqual([...new Set(statuses)].sort(), [302, 303], 'twin exercises both 302 and 303')
   })
 
   for (const p of corpus.storedPins) {
-    it(`${p.side} ${p.id} -> ${p.expected.reasonCode}`, () => {
-      const v = evaluateComputeExprOracle(p.input)
-      assert.equal(v.reasonCode, p.expected.reasonCode, `${p.id}: ${v.reason}`)
-      assert.equal(v.confirmed, p.expected.confirmed, p.id)
-      if (p.side === 'tp')
-        assert.equal(v.witnessExchangeId, p.input.challengeB?.evalExchange.exchangeId)
-      else assert.equal(v.rejectedBy, p.expected.reasonCode)
+    it(`${p.side} ${p.id}: the recorded legacy pin replays as a rejection`, () => {
+      const r = replayLegacyComputeExprPin(p.input)
+      assert.equal(r.ok, false, `${p.id}: ${reasonOf(r)}`)
     })
   }
+
+  it('a stored round judges renders only: a refused (redirecting) store answer never decides it', () => {
+    const b = buildAlgebraicRound({ mode: 'stored' })
+    for (const a of b.round.ledger)
+      if (a.response.kind === 'whole' && a.response.text === '{"saved":true}')
+        a.response = { kind: 'whole', outcome: 'refused', text: '' }
+    assert.equal(reasonOf(settleBuilt(b)), 'confirmed')
+  })
 })
 
 describe('compute_expr PRG store independent-review pins (@kernel)', () => {
@@ -102,11 +101,10 @@ describe('compute_expr PRG store independent-review pins (@kernel)', () => {
   })
 
   for (const p of review.storedPins) {
-    it(`fp ${p.id} -> ${p.expected.reasonCode}`, () => {
-      const v = evaluateComputeExprOracle(p.input)
-      assert.equal(v.reasonCode, p.expected.reasonCode, `${p.id}: ${v.reason}`)
-      assert.equal(v.confirmed, false, p.id)
-      const stores = [p.input.inertControl!, p.input.challengeA, p.input.challengeB!]
+    it(`fp ${p.id}: the recorded legacy pin replays as a rejection`, () => {
+      const r = replayLegacyComputeExprPin(p.input)
+      assert.equal(r.ok, false, `${p.id}: ${reasonOf(r)}`)
+      const stores = [p.input.inertControl, p.input.challengeA, p.input.challengeB]
       const prg = stores.filter(s => exchangeIsPostRedirectGet(s.storeExchange))
       assert.ok(prg.length > 0, `${p.id} exercises an admitted PRG store`)
     })
@@ -114,48 +112,6 @@ describe('compute_expr PRG store independent-review pins (@kernel)', () => {
 })
 
 describe('compute_expr PRG store edge guards (@kernel)', () => {
-  it('TP: PRG stores confirm only when the inert literal and both products render', () => {
-    assert.equal(run(() => {}).reasonCode, 'confirmed')
-    const lostLiteral = run(i => {
-      i.inertControl!.evalExchange.responseBody = '<p>saved</p>'
-    })
-    assert.equal(lostLiteral.reasonCode, 'inert_control_missing')
-    const oneProduct = run(i => {
-      i.challengeB!.evalExchange.responseBody = '<p>saved</p>'
-    })
-    assert.equal(oneProduct.confirmed, false)
-  })
-
-  it('never relaxes the baseline render or any eval to a PRG redirect', () => {
-    const base = run(i => {
-      Object.assign(i.baselineRender, { status: 303, responseHeaders: { location: '/x' } })
-    })
-    assert.equal(base.reasonCode, 'control_not_ok')
-    for (const status of [302, 303]) {
-      const ctlEval = run(i => {
-        Object.assign(i.inertControl!.evalExchange, { status, responseHeaders: { location: '/' } })
-      })
-      assert.equal(ctlEval.reasonCode, 'control_not_ok', `control eval ${status}`)
-      const chEval = run(i => {
-        Object.assign(i.challengeA.evalExchange, { status, responseHeaders: { location: '/' } })
-      })
-      assert.equal(chEval.reasonCode, 'probe_not_ok', `challenge eval ${status}`)
-    }
-  })
-
-  it('rejects 301 / 307 / 308 and non-redirect failures on a store', () => {
-    for (const status of [301, 307, 308, 400, 401, 403, 500]) {
-      const v = run(i => {
-        i.challengeB!.storeExchange.status = status
-      })
-      assert.equal(v.reasonCode, 'probe_not_ok', `challenge store ${status}`)
-      const c = run(i => {
-        i.inertControl!.storeExchange.status = status
-      })
-      assert.equal(c.reasonCode, 'control_not_ok', `control store ${status}`)
-    }
-  })
-
   it('classifies only same-origin, non-login 302 / 303 as Post-Redirect-Get', () => {
     assert.equal(exchangeIsPostRedirectGet(redirect(302, '/api/v1/notes/7')), true)
     assert.equal(exchangeIsPostRedirectGet(redirect(303, `${ORIGIN}/api/v1/notes`)), true)
