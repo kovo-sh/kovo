@@ -1,141 +1,148 @@
 /**
- * C-LIVENESS-CARRIER (in-process, no network): a script-set credential header (an `X-API-Key` override probing an
- * API-key carrier on a cookie persona) answers for the caller's credential, never the persona's vault session. Its
- * `401` never re-fences, refreshes, re-mints, confirms death or quarantines another persona's mutation, and its `2xx`
- * never becomes the persona's liveness template. A `401` on the persona's own unmodified vault session on an
- * auth-gated liveness route still confirms death, blames the cross-persona mutation and re-mints.
+ * C-LIVENESS-CARRIER (in-process real `RequestBroker`, table-driven transport, no network): a script-set credential
+ * header (an `X-API-Key` override probing an API-key carrier on a cookie persona) answers for the caller's credential,
+ * never the persona's vault session. Its `401` never re-fences, refreshes, re-mints, confirms death or quarantines
+ * another persona's mutation, and its `2xx` never becomes the persona's liveness template. A `401` on the persona's
+ * own unmodified vault session on an auth-gated liveness route still confirms death, blames the cross-persona
+ * mutation and re-mints.
  */
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import test from 'node:test'
-import { PersonaSessionKeeper } from '../src/server/boundary/auth/session-liveness.ts'
+import { PersonaSessionPool } from '../src/server/boundary/auth/persona-auth-pool.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import {
-  type CustodyExchange,
-  type CustodyHost,
-  PersonaAuthCustody,
-  type PersonaReauth,
-  type RunPersonaCustodyBinding,
-} from '../src/server/boundary/transport/persona-auth-custody.ts'
-import { runPersonaSessionSentinel } from '../src/server/boundary/transport/persona-session-sentinel.ts'
-import {
-  NOT_RECOVERED,
-  type PersonaRecoveryOutcome,
-} from '../src/server/boundary/transport/broker-reauth-recovery.ts'
+import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import type { Grant, PublicAddress } from '../src/server/boundary/transport/broker.ts'
+import { BrokerDenied, type BrokerHttpRequest } from '../src/server/boundary/transport/broker-types.ts'
+import type { SecondOrderStore } from '../src/server/boundary/transport/canary-broker.ts'
+import type { PersonaReauth } from '../src/server/boundary/transport/persona-auth-custody.ts'
 
-const ORIGIN = 'http://127.0.0.1:1'
-const RUN = 'run-carrier-isolation'
-const NO_HEADERS = { headers: {}, body: '', mediaType: 'application/json' }
-const EXPIRED = { expired: true, reason: 'http_401' } as const
-const OK_SIGNAL = { expired: false, reason: null } as const
+const ORIGIN = 'https://app.carrier-isolation.example'
+const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
+const GOOD_KEY = 'key_good_aaaaaaaaaaaa'
+const REVOKED_KEY = 'key_revoked_bbbbbbbbbbbb'
+/** A distinct send-time ms between steps (cross-persona blame orders a mutation after the last success). */
+const tick = () => new Promise<void>(r => setTimeout(r, 3))
 
-const cookiePersona = (handle: string): ResolvedPersona =>
-  ({
-    id: `p_${handle}`,
-    handle,
-    headerName: null,
-    authKind: 'cookie',
-    secret: `sessionid=${handle}-s1`,
-  }) as unknown as ResolvedPersona
+const cookiePersona = (handle: string): ResolvedPersona => ({
+  id: `p_${handle}`,
+  handle,
+  roleLabel: handle,
+  originAllowlist: [ORIGIN],
+  authKind: 'cookie',
+  headerName: null,
+  secret: `sessionid=${handle}-s1`,
+  canaryMarkers: [],
+})
 
-type Verdict = 'alive' | 'dead' | 'drifted' | 'inconclusive'
-function fakeHost(verdicts: Verdict[] = []) {
-  let clock = 0
+/**
+ * Real broker over a table-driven app: the `sessionid` cookie authenticates every route but `/api/v1/media`, which
+ * only an `X-API-Key` authenticates (`GOOD_KEY` 200, anything else 401); `/api/feed` is restricted (always 401).
+ * `remint` binds a run-bound re-mint ADT for alice (real session pool); the broker-wide `reauth` only counts.
+ */
+function harness(opts: { remint: boolean }) {
+  const runId = `run-carrier-isolation-${randomUUID()}`
+  const valid = new Set(['sessionid=alice-s1', 'sessionid=bob-s1'])
+  const counts = { mints: 0, refreshes: 0 }
+  const wire: Array<{ method: string; path: string; cookie: string; key: string }> = []
   const events: Array<{ kind: string; detail: Record<string, unknown> }> = []
-  const probed: string[] = []
-  const host: CustodyHost = {
-    probe: async liveness => {
-      probed.push(liveness.template)
-      return verdicts.shift() ?? 'inconclusive'
-    },
-    probeAnonymous: async () => ({ status: 401, redirect: null }),
-    registerSecret: () => {},
-    event: (kind, _message, detail) => void events.push({ kind, detail }),
-    reauthSignal: () => new AbortController().signal,
-    now: () => clock,
-  }
-  const kinds = () => events.map(e => e.kind)
-  return { host, events, probed, kinds, set: (ms: number) => void (clock = ms) }
-}
-
-function exchange(
-  p: ResolvedPersona,
-  x: { template: string; status: number; startedAt: number; method?: string },
-  callerAuthHeaders: readonly string[] = [],
-): CustodyExchange {
-  const handle = String((p as { handle: string }).handle)
-  const method = x.method ?? 'GET'
-  return {
-    ...{ runKey: RUN, personaKey: `${RUN}\0${handle}\0shared`, handle, persona: p },
-    ...{ origin: ORIGIN, pathAndQuery: x.template, template: x.template, method },
-    ...{ mutating: method !== 'GET', status: x.status, startedAt: x.startedAt },
-    ...{ wireCookies: { sent: new Map(), jarAdopts: false }, callerAuthHeaders },
-  }
-}
-
-/** Run-bound re-mint ADT for `handle` (counts every mint) + a pool that carries no clones. */
-function bindRemint(custody: PersonaAuthCustody, handle: string) {
-  const mints = { count: 0 }
-  const reauth: PersonaReauth = {
-    kind: 'remint',
-    mint: async () => ({ secret: `sessionid=${handle}-s${(mints.count += 1) + 1}` }),
-  }
-  const pool = { has: () => false } as unknown as RunPersonaCustodyBinding['pool']
-  custody.bindings.set(RUN, { reauth: new Map([[handle, reauth]]), pool })
-  return mints
-}
-
-/** Drive the always-on sentinel exactly as the broker does (refresh = broker-wide re-auth, counted). */
-async function sentinel(
-  custody: PersonaAuthCustody,
-  keeper: PersonaSessionKeeper,
-  x: CustodyExchange,
-  host: CustodyHost,
-  refreshes: { count: number },
-) {
-  const p = x.persona as unknown as { secret: string }
-  return runPersonaSessionSentinel({
-    ...{ keeper, custody, exchange: x, signal: x.status === 401 ? EXPIRED : OK_SIGNAL },
-    ...{ lease: null, callerRevocation: false, autoReauth: true, livenessProbe: false },
-    response: NO_HEADERS,
-    personaHeaders: { Cookie: p.secret },
-    host,
-    refresh: async (): Promise<PersonaRecoveryOutcome> => (refreshes.count++, NOT_RECOVERED),
-    clearJoinedJar: () => {},
-    callerSignal: undefined,
-  })
-}
-
-test('a script-set X-API-Key 401 never kills the cookie session or quarantines another persona POST', async () => {
+  const storage = {
+    insertSecondOrderCanary: () => assert.fail('no canary'),
+    event: (_run: string | null, kind: string, _msg: string, detail?: Record<string, unknown>) =>
+      void events.push({ kind, detail: detail ?? {} }),
+  } as unknown as SecondOrderStore
   const alice = cookiePersona('alice')
-  const bob = cookiePersona('bob')
-  const custody = new PersonaAuthCustody()
-  const keeper = new PersonaSessionKeeper()
-  const mints = bindRemint(custody, 'alice')
-  const refreshes = { count: 0 }
-  const h = fakeHost()
-  const media = { template: '/api/v1/media', method: 'GET' }
-  // Alice's vault cookie authenticates `/api/me`; the script's key authenticates `/api/v1/media` once.
-  await sentinel(
-    custody,
-    keeper,
-    exchange(alice, { template: '/api/me', status: 200, startedAt: 10 }),
-    h.host,
-    refreshes,
-  )
-  const keyOk = exchange(alice, { ...media, status: 200, startedAt: 20 }, ['x-api-key'])
-  await sentinel(custody, keeper, keyOk, h.host, refreshes)
-  h.set(30)
-  const bobPost = { template: '/api/items', method: 'POST', status: 201, startedAt: 30 }
-  await sentinel(custody, keeper, exchange(bob, bobPost), h.host, refreshes)
-  h.set(40)
-  // The script now probes the same route with a revoked key: 401 on Alice's exchange.
-  const keyDenied = exchange(alice, { ...media, status: 401, startedAt: 40 }, ['x-api-key'])
-  const result = await sentinel(custody, keeper, keyDenied, h.host, refreshes)
+  const grant: Grant = {
+    origin: ORIGIN,
+    tier: 3,
+    allowLocalLab: false,
+    maxRpsPerOrigin: 500,
+    canRead: o => o === ORIGIN,
+    audit: () => {},
+    isStateChangeApproved: () => ({ kind: 'approved' as const }),
+    personas: new Map([
+      ['alice', alice],
+      ['bob', cookiePersona('bob')],
+    ]),
+  }
+  const json = { 'content-type': 'application/json' }
+  const broker = new RequestBroker({
+    storage,
+    resolve: async () => [PUBLIC_ADDR],
+    reauth: async () => {
+      counts.refreshes += 1
+      return { kind: 'skipped', reason: 'no_handler' }
+    },
+    transport: async (url, _address, _signal, options) => {
+      const headers = Object.fromEntries(
+        Object.entries(options?.headers ?? {}).map(([k, v]) => [k.toLowerCase(), v]),
+      )
+      const cookie = /sessionid=[\w-]+/.exec(headers.cookie ?? '')?.[0] ?? ''
+      const key = headers['x-api-key'] ?? ''
+      const method = options?.method ?? 'GET'
+      wire.push({ method, path: url.pathname, cookie, key })
+      const deny = { status: 401, headers: json, body: '{"error":"unauthenticated"}' }
+      if (url.pathname === '/api/v1/media')
+        return key === GOOD_KEY ? { status: 200, headers: json, body: '{"media":[]}' } : deny
+      if (url.pathname === '/api/feed' || !valid.has(cookie)) return deny
+      return { status: method === 'POST' ? 201 : 200, headers: json, body: '{"ok":true}' }
+    },
+  })
+  let unbind = () => {}
+  if (opts.remint) {
+    const reauth: PersonaReauth = {
+      kind: 'remint',
+      mint: async () => {
+        const secret = `sessionid=alice-s${(counts.mints += 1) + 1}`
+        valid.add(secret)
+        return { secret }
+      },
+    }
+    unbind = broker.bindRunPersonaCustody(runId, {
+      reauth: new Map([['alice', reauth]]),
+      pool: new PersonaSessionPool(),
+    })
+  }
+  const send = (
+    persona: string,
+    method: BrokerHttpRequest['method'],
+    pathAndQuery: string,
+    headers?: Record<string, string>,
+  ) =>
+    broker.executeHttp(
+      {
+        ...{ hopCustody: 'host_choreography', origin: ORIGIN, persona, runId, method, pathAndQuery },
+        ...(method === 'POST' ? { body: '{"name":"item"}' } : {}),
+        ...(headers || method === 'POST' ? { headers: { ...json, ...headers } } : {}),
+      },
+      grant,
+      AbortSignal.timeout(4_000),
+    )
+  const kinds = () => events.map(e => e.kind)
+  return { alice, valid, counts, wire, events, kinds, send, dispose: () => (unbind(), broker.disposeRun(runId)) }
+}
 
-  assert.equal(result, null, 'no recovery: the override 401 is the script evidence, never retried')
-  assert.equal(refreshes.count, 0, 'no broker-wide re-auth storm')
-  assert.equal(mints.count, 0, 'no re-mint of the vault cookie session')
-  assert.deepEqual(h.probed, [], 'no liveness probe, no promotion of the overridden route')
+test('a script-set X-API-Key 401 never kills the cookie session or quarantines another persona POST', async t => {
+  const h = harness({ remint: true })
+  t.after(h.dispose)
+  // Alice's vault cookie authenticates `/api/me`; the script's key authenticates `/api/v1/media` once.
+  assert.equal((await h.send('alice', 'GET', '/api/me')).status, 200)
+  assert.equal((await h.send('alice', 'GET', '/api/v1/media', { 'X-API-Key': GOOD_KEY })).status, 200)
+  await tick()
+  assert.equal((await h.send('bob', 'POST', '/api/items')).status, 201)
+  await tick()
+  // The script now probes the same route with a revoked key: 401 on Alice's exchange.
+  const mark = h.wire.length
+  const res = await h.send('alice', 'GET', '/api/v1/media', { 'X-API-Key': REVOKED_KEY })
+
+  assert.equal(res.status, 401, 'the override 401 is the script evidence')
+  assert.deepEqual(
+    h.wire.slice(mark).map(w => `${w.method} ${w.path}`),
+    ['GET /api/v1/media'],
+    'never retried, no liveness probe, no promotion of the overridden route',
+  )
+  assert.equal(h.counts.refreshes, 0, 'no broker-wide re-auth storm')
+  assert.equal(h.counts.mints, 0, 'no re-mint of the vault cookie session')
   assert.ok(h.kinds().includes('broker.persona_auth.caller_carrier_rejected'))
   for (const kind of [
     'broker.persona_dead',
@@ -143,91 +150,51 @@ test('a script-set X-API-Key 401 never kills the cookie session or quarantines a
     'broker.session_self_brick_quarantined',
   ])
     assert.ok(!h.kinds().includes(kind), `${kind} must not fire`)
-  const hop = (handle: string, method: string, template: string) => ({
-    ...{ runKey: RUN, handle, isolated: false, method, template, pathname: template },
-    ...{ lane: null, origin: 'http://127.0.0.1:1' },
-  })
-  assert.equal(
-    custody.preWireDenial(hop('bob', 'POST', '/api/items'), {}, 50),
-    null,
-    'bob POST not quarantined',
-  )
-  assert.equal(
-    custody.preWireDenial(hop('alice', 'GET', '/api/me'), {}, 50),
-    null,
-    'alice not fenced',
-  )
-  assert.equal(
-    (alice as unknown as { secret: string }).secret,
-    'sessionid=alice-s1',
-    'vault cookie untouched',
-  )
-  custody.disposeRun(RUN)
+  assert.equal((await h.send('bob', 'POST', '/api/items')).status, 201, 'bob POST not quarantined')
+  assert.equal((await h.send('alice', 'GET', '/api/me')).status, 200, 'alice not fenced')
+  assert.equal(h.alice.secret, 'sessionid=alice-s1', 'vault cookie untouched')
 })
 
-test('a caller-override 2xx never becomes the persona liveness template', async () => {
-  const alice = cookiePersona('alice')
-  const custody = new PersonaAuthCustody()
-  const h = fakeHost(['alive'])
+test('a caller-override 2xx never becomes the persona liveness template', async t => {
+  const h = harness({ remint: false })
+  t.after(h.dispose)
   // The override GET is Alice's FIRST 2xx GET: pre-fix it became the liveness template the vault cookie cannot pass.
-  custody.observe(
-    exchange(alice, { template: '/api/v1/media', status: 200, startedAt: 10 }, ['x-api-key']),
-    NO_HEADERS,
-    h.host,
+  assert.equal((await h.send('alice', 'GET', '/api/v1/media', { 'X-API-Key': GOOD_KEY })).status, 200)
+  assert.equal((await h.send('alice', 'GET', '/api/me')).status, 200)
+  const mark = h.wire.length
+  assert.equal((await h.send('alice', 'GET', '/api/feed')).status, 401)
+  assert.deepEqual(
+    h.wire.slice(mark).filter(w => w.cookie !== '' && w.path !== '/api/feed').map(w => w.path),
+    ['/api/me'],
+    'only the vault-proven route is the liveness template',
   )
-  custody.observe(
-    exchange(alice, { template: '/api/me', status: 200, startedAt: 20 }),
-    NO_HEADERS,
-    h.host,
-  )
-  const vault401 = exchange(alice, { template: '/api/feed', status: 401, startedAt: 30 })
-  const result = await custody.recover(
-    vault401,
-    { Cookie: 'sessionid=alice-s1' },
-    undefined,
-    false,
-    h.host,
-  )
-  assert.equal(result.kind === 'recovered', false)
-  assert.deepEqual(h.probed, ['/api/me'], 'only the vault-proven route is the liveness template')
   assert.ok(!h.kinds().includes('broker.persona_dead'))
-  custody.disposeRun(RUN)
+  assert.equal(h.alice.secret, 'sessionid=alice-s1')
 })
 
-test('a real 401 on the unmodified vault session still confirms death, blames the mutation and re-mints', async () => {
-  const alice = cookiePersona('alice')
-  const bob = cookiePersona('bob')
-  const custody = new PersonaAuthCustody()
-  const keeper = new PersonaSessionKeeper()
-  const mints = bindRemint(custody, 'alice')
-  const refreshes = { count: 0 }
-  const h = fakeHost()
-  await sentinel(
-    custody,
-    keeper,
-    exchange(alice, { template: '/api/me', status: 200, startedAt: 10 }),
-    h.host,
-    refreshes,
-  )
-  h.set(20)
-  const bobPost = { template: '/api/items', method: 'POST', status: 201, startedAt: 20 }
-  await sentinel(custody, keeper, exchange(bob, bobPost), h.host, refreshes)
-  h.set(30)
+test('a real 401 on the unmodified vault session still confirms death, blames the mutation and re-mints', async t => {
+  const h = harness({ remint: true })
+  t.after(h.dispose)
+  assert.equal((await h.send('alice', 'GET', '/api/me')).status, 200)
+  await tick()
+  assert.equal((await h.send('bob', 'POST', '/api/items')).status, 201)
+  await tick()
   // The vault cookie itself is rejected on the auth-gated liveness route: the session is dead.
-  const dead = exchange(alice, { template: '/api/me', status: 401, startedAt: 30 })
-  const result = await sentinel(custody, keeper, dead, h.host, refreshes)
+  h.valid.delete('sessionid=alice-s1')
+  const res = await h.send('alice', 'GET', '/api/me')
 
-  assert.equal(
-    result?.kind === 'recovered',
-    true,
-    'the re-minted cookie session rebuilds the persona headers',
-  )
-  assert.deepEqual(result, { kind: 'recovered', rebuilt: { Cookie: 'sessionid=alice-s2' } })
-  assert.equal(mints.count, 1)
-  assert.equal(refreshes.count, 0, 'a run-bound re-mint ADT replaces the broker-wide refresh')
+  assert.equal(res.status, 200, 'the re-minted cookie session rebuilds the persona headers and retries')
+  assert.equal(h.alice.secret, 'sessionid=alice-s2')
+  assert.equal(h.wire.at(-1)?.cookie, 'sessionid=alice-s2', 'the retry rode the re-minted cookie')
+  assert.equal(h.counts.mints, 1)
+  assert.equal(h.counts.refreshes, 0, 'a run-bound re-mint ADT replaces the broker-wide refresh')
   assert.ok(!h.kinds().includes('broker.persona_auth.caller_carrier_rejected'))
   const quarantine = h.events.find(e => e.kind === 'broker.session_self_brick_quarantined')
   assert.equal(quarantine?.detail.blamedPersona, 'bob')
-  assert.ok(custody.selfBrickDenial(`${RUN}\0bob\0shared`, 'POST', '/api/items'))
-  custody.disposeRun(RUN)
+  const before = h.wire.length
+  await assert.rejects(
+    h.send('bob', 'POST', '/api/items'),
+    (e: unknown) => e instanceof BrokerDenied && /^Quarantined: POST /.test(e.message),
+  )
+  assert.equal(h.wire.length, before, 'the quarantined mutation never reaches the wire')
 })
