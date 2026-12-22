@@ -89,6 +89,11 @@ export interface RuntimeCoverageBinding {
     result: R,
     snapshot: Pick<RuntimeSurfaceSnapshot, 'templates'> | null,
   ): R
+  /**
+   * Seed white-box source modules (`indexSourceModules` ranks) as uninspected obligations; idempotent per repo-relative
+   * path, so the live bridge's boot seed and a later `/surface/` projection seed never double-count.
+   */
+  seedSourceModules(modules: readonly SourceModuleRank[]): void
   /** C39-E3: mine one observed response for discovery edges. */
   observeExchange(exchange: ResponseExchange): void
   /** C39-E4: settle every `kernel.prove` verdict on its last (by fact-log seq) evidence exchange. */
@@ -328,6 +333,9 @@ export function createRuntimeCoverageBinding(deps: RuntimeCoverageDeps): Runtime
     }
     return seeded
   }
+  const seedSourceModules = (modules: readonly SourceModuleRank[]): void => {
+    bump('coverage.seeded.source_modules', ledger.seedSourceModules(modules))
+  }
   const inspect = (path: string): void => {
     if (ledger.recordSourceInspection(path)) bump('coverage.source_modules_inspected')
   }
@@ -344,11 +352,10 @@ export function createRuntimeCoverageBinding(deps: RuntimeCoverageDeps): Runtime
 
   return {
     port,
+    seedSourceModules,
     seedFromProjection(result, snapshot) {
-      if (result.sourceModules !== null) {
-        const modules = surfaceRows(result.dir, 'source-modules.json', 'modules').map(moduleSeed)
-        bump('coverage.seeded.source_modules', ledger.seedSourceModules(modules))
-      }
+      if (result.sourceModules !== null)
+        seedSourceModules(surfaceRows(result.dir, 'source-modules.json', 'modules').map(moduleSeed))
       if (snapshot === null)
         throw new Error('coverage seed: projected /surface/ snapshot is unreadable')
       bump('coverage.seeded.wire_templates', seedWireTemplates(snapshot.templates))

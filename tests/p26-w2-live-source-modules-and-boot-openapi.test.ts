@@ -1,0 +1,294 @@
+/**
+ * PULSE26-5 W2 (Rung 1, hermetic, `$0`, synthetic `app-a` names only):
+ *
+ *   (a) live white-box scans populate `sourceModules` at bridge bind time (`bindSeamCoverage` -> the binding's
+ *       `seedSourceModules`), idempotent with a later `/surface/` projection seed (`seedFromProjection`);
+ *   (b) the route ledger's `probeMountSpecs` merges floor-observed `extra` paths as live mount evidence, and the
+ *       coordinator runs that probe BEFORE the Root's Turn 0, so the first LLM call already sees the context-mounted
+ *       `openapi-routes.jsonl` rows and a `route-coverage.json` carrying real `untouchedDirs`; a stopped run's signal
+ *       cancels the walk before any GET.
+ */
+import assert from 'node:assert/strict'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { after, describe, it } from 'node:test'
+
+import { createCodingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
+import { buildCodingSwarmRuntimeFromSeam } from '../src/server/engine/coding-swarm/seam-runtime-bridge.ts'
+import { OPENAPI_ROUTES_DOC } from '../src/server/engine/coding-swarm/seam-surface.ts'
+import {
+  mountSpecProbePortOf,
+  type MountSpecProbePort,
+} from '../src/server/engine/coding-swarm/served-openapi-ops.ts'
+import { SwarmRouteLedger } from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
+import type {
+  MinimalSwarmRuntime,
+  SwarmLlmPort,
+  SwarmLlmResponse,
+} from '../src/server/engine/coding-swarm/worker-loop.ts'
+import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
+import { createRuntimeCoverageBinding } from '../src/server/engine/runtime-coverage-binding.ts'
+import type { HostFactLog } from '../src/server/host-fact-log.ts'
+import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
+import { unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
+
+const TARGET = 'http://127.0.0.1:9'
+const dirs: string[] = []
+after(() => {
+  for (const d of dirs) rmSync(d, { recursive: true, force: true })
+})
+const tmp = (tag: string): string => {
+  const d = mkdtempSync(join(tmpdir(), `kovo-p26w2-${tag}-`))
+  dirs.push(d)
+  return d
+}
+
+/** A tiny synthetic repo: two source directories, three modules. */
+function syntheticRepo(): string {
+  const repo = tmp('repo')
+  mkdirSync(join(repo, 'src', 'routes'), { recursive: true })
+  mkdirSync(join(repo, 'src', 'lib'), { recursive: true })
+  writeFileSync(join(repo, 'src', 'routes', 'items.ts'), "app.get('/api/items/:id', h)\n")
+  writeFileSync(join(repo, 'src', 'routes', 'orders.ts'), "app.post('/api/orders', h)\n")
+  writeFileSync(join(repo, 'src', 'lib', 'db.ts'), 'export const db = 1\n')
+  return repo
+}
+
+const inertFactLog = {
+  size: 0,
+  orderedExchanges: () => [],
+  getExchange: () => undefined,
+} as unknown as HostFactLog
+
+describe('live source modules: seeded at bind time, idempotent with the projection seed', () => {
+  it('the seam bridge seeds sourceModules on a white-box live scan before any projection', () => {
+    const repo = syntheticRepo()
+    const seam = {
+      storage: {
+        event: () => {},
+        listEndpoints: () => [],
+        run: (id: string) => ({ id, budgetUsd: 5, spentUsd: 0 }),
+      },
+      v9Transport: async () => ({ status: 200, exchangeId: 'ex-1', headers: {}, bodyText: '' }),
+      v9Llm: null,
+      browser: null,
+      v9RepoDir: repo,
+      allowedOrigins: [TARGET],
+      swarmRuntime: { persistSwarmLead: () => {}, factLog: inertFactLog },
+      transcript: { directory: tmp('tx'), sessionId: 'session-1' },
+    } as unknown as V9Option7ExecutionSeam
+    const bridge = buildCodingSwarmRuntimeFromSeam(seam, { id: 'run-p26w2' })
+    after(() => bridge.close())
+    const summary = bridge.runtime.getCoverageSummary()
+    assert.ok('sourceModules' in summary, 'live summary carries source-module progress')
+    const { sourceModules } = summary as unknown as {
+      sourceModules: { total: number; untouchedDirs: readonly string[] }
+    }
+    assert.equal(sourceModules.total, 3)
+    assert.deepEqual(sourceModules.untouchedDirs, ['src/lib/', 'src/routes/'])
+    assert.equal(bridge.snapshot().counters['coverage.seeded.source_modules'], 3)
+  })
+
+  it('seedSourceModules then seedFromProjection of the same modules never double-counts', () => {
+    const counters = new Map<string, number>()
+    const binding = createRuntimeCoverageBinding({
+      origin: TARGET,
+      personas: [{ id: 'alice', authenticated: true }],
+      whiteBox: true,
+      factLog: inertFactLog,
+      bump: (n, d = 1) => void counters.set(n, (counters.get(n) ?? 0) + d),
+    })
+    after(() => binding.dispose())
+    const mod = (rel: string) => ({
+      rel,
+      ext: '.ts',
+      score: 1,
+      routeRegistrations: 0,
+      pathLiteralCalls: 1,
+    })
+    const modules = [mod('src/routes/items.ts'), mod('src/lib/db.ts')]
+    binding.seedSourceModules(modules)
+    binding.seedSourceModules(modules)
+    const surface = tmp('surface')
+    writeFileSync(join(surface, 'source-modules.json'), JSON.stringify({ modules }))
+    binding.seedFromProjection({ dir: surface, sourceModules: {} }, { templates: [] })
+    const total = (binding.port.getSummary() as unknown as { sourceModules: { total: number } })
+      .sourceModules.total
+    assert.equal(total, 2)
+    assert.equal(counters.get('coverage.seeded.source_modules'), 2)
+  })
+})
+
+const SPEC = JSON.stringify({
+  openapi: '3.0.3',
+  info: { title: 'app-a', version: '1' },
+  servers: [{ url: '/app-ctx/api/v1' }],
+  paths: { '/items/{id}': { get: {} }, '/items': { post: {} } },
+})
+const LIVE = ['/app-ctx/api/v1/items', '/app-ctx/api/v1/orders', '/app-ctx/api/v1/users']
+
+/** Loopback broker: the floor's three live routes 2xx, the mounted spec served, every other path 404. */
+function loopbackBroker(order: string[]) {
+  const send: MountSpecProbePort['send'] = async (_persona, req) => {
+    const path = new URL(req.url).pathname
+    order.push(`send ${path}`)
+    if (LIVE.includes(path)) return { status: 200, headers: {}, body: '[]' }
+    if (path === '/app-ctx/v3/api-docs') {
+      const headers = { 'content-length': String(Buffer.byteLength(SPEC)) }
+      return { status: 200, headers, body: SPEC }
+    }
+    return { status: 404, headers: {}, body: 'not found' }
+  }
+  return send
+}
+
+describe('probeMountSpecs: floor-observed extra paths', () => {
+  const ledgerOf = () =>
+    new SwarmRouteLedger({
+      target: TARGET,
+      counter: () => {},
+      personas: [{ id: 'alice', authenticated: true, tenant: 't1', role: null }],
+      onAnomaly: () => {},
+    })
+
+  it('merges extra live paths as mount evidence and folds the mounted spec', async () => {
+    const order: string[] = []
+    const port = mountSpecProbePortOf(
+      {
+        broker: { send: loopbackBroker(order), factLogCount: () => 0 },
+        personas: [],
+        authPaths: [],
+      },
+      new AbortController().signal,
+    )
+    const plane = tmp('plane')
+    const ledger = ledgerOf()
+    await ledger.probeMountSpecs(port, plane)
+    assert.equal(order.length, 0, 'no round sighting and no auth path: nothing to probe')
+    await ledger.probeMountSpecs(port, plane, LIVE)
+    assert.ok(order.includes('send /app-ctx/v3/api-docs'))
+    assert.ok(
+      order.every(s => s.startsWith('send /app-ctx/')),
+      `root location sent: ${order}`,
+    )
+    const rows = readFileSync(join(plane, OPENAPI_ROUTES_DOC), 'utf8').trim().split('\n')
+    assert.equal(rows.length, 2)
+  })
+
+  it('a stopped signal cancels the walk before any GET', async () => {
+    const order: string[] = []
+    const ctl = new AbortController()
+    ctl.abort()
+    const port = mountSpecProbePortOf(
+      {
+        broker: { send: loopbackBroker(order), factLogCount: () => 0 },
+        personas: [],
+        authPaths: [],
+      },
+      ctl.signal,
+    )
+    await ledgerOf().probeMountSpecs(port, tmp('plane'), LIVE)
+    assert.deepEqual(order, [])
+  })
+})
+
+/** Every file named `name` under `root` (recursive). */
+const findAll = (root: string, name: string): string[] =>
+  readdirSync(root, { recursive: true, encoding: 'utf8' })
+    .filter(rel => rel.split('/').at(-1) === name)
+    .map(rel => join(root, rel))
+
+describe('coordinator: the boot mount-spec probe runs before the Root Turn 0', () => {
+  it('Turn 0 sees context-mounted openapi-routes.jsonl and route-coverage.json untouchedDirs', async () => {
+    const order: string[] = []
+    const runScratch = tmp('scratch')
+    const coverage = createRuntimeCoverageBinding({
+      origin: TARGET,
+      personas: [{ id: 'alice', authenticated: true }],
+      whiteBox: true,
+      factLog: inertFactLog,
+      bump: () => {},
+    })
+    after(() => coverage.dispose())
+    const mod = (rel: string) => ({
+      rel,
+      ext: '.ts',
+      score: 1,
+      routeRegistrations: 1,
+      pathLiteralCalls: 0,
+    })
+    coverage.seedSourceModules([mod('src/routes/items.ts'), mod('src/lib/db.ts')])
+    const ctl = new AbortController()
+    let turn0: { openapiRows: number; untouchedDirs: unknown } | null = null
+    const stop: SwarmLlmResponse = {
+      text: 'stopping',
+      toolCalls: [],
+      finishReason: 'stop',
+      usage: { inputTokens: 1, cachedInputTokens: 0, outputTokens: 1, costUsd: 0 },
+      model: 'mock',
+    }
+    const llm: SwarmLlmPort = {
+      model: 'mock',
+      contextWindow: 200_000,
+      calls: () => 0,
+      spendUsd: () => 0,
+      async complete() {
+        if (turn0 === null) {
+          order.push('llm turn0')
+          const [routes] = findAll(runScratch, OPENAPI_ROUTES_DOC)
+          const [cov] = findAll(runScratch, 'route-coverage.json')
+          turn0 = {
+            openapiRows: routes ? readFileSync(routes, 'utf8').trim().split('\n').length : 0,
+            untouchedDirs: cov ? JSON.parse(readFileSync(cov, 'utf8')).untouchedDirs : null,
+          }
+        }
+        ctl.abort()
+        return stop
+      },
+    }
+    const templates = LIVE.map(pathTemplate => ({ method: 'GET', pathTemplate }))
+    const rt = {
+      ...inertScanRuntimePorts(),
+      coverage: coverage.port,
+      getCoverageSummary: () => coverage.port.getSummary(),
+      allowedOrigins: [TARGET],
+      llm,
+      runScratchDir: runScratch,
+      personas: [{ id: 'alice', authenticated: true, tenant: null, role: null }],
+      authPaths: [],
+      broker: { send: loopbackBroker(order), factLogCount: () => 0 },
+      kernel: {
+        queryRbacPremise: unwiredPremiseQuery,
+        postSourceLead: () => {},
+        prove: async (input: { oracle: string }) => ({
+          confirmed: false,
+          oracle: input.oracle,
+          reasonCode: 'insufficient',
+        }),
+        listOracles: () => ['cross_tenant_read'],
+      },
+      vault: {
+        listTemplates: () => templates,
+        listConcreteGets: () => [],
+        roleDenialCount: () => 0,
+      },
+      surface: { read: () => null },
+      repo: null,
+      telemetry: {
+        recordEvent: () => undefined,
+        recordCounter: () => {},
+        spendUsd: () => 0,
+        elapsedSec: () => 1,
+      },
+    } as unknown as MinimalSwarmRuntime
+    await createCodingSwarmEngine('skip')
+      .run(rt, { target: `${TARGET}/`, budgetUsd: 5, signal: ctl.signal })
+      .catch(() => null) // the stop's settlement is not under test; Turn 0's view is
+    const probeAt = order.indexOf('send /app-ctx/v3/api-docs')
+    const llmAt = order.indexOf('llm turn0')
+    assert.ok(llmAt > 0, `the Root ran: ${order}`)
+    assert.ok(probeAt >= 0 && probeAt < llmAt, `boot probe precedes Turn 0: ${order}`)
+    assert.deepEqual(turn0, { openapiRows: 2, untouchedDirs: ['src/lib/', 'src/routes/'] })
+  })
+})
