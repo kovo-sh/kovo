@@ -1,0 +1,240 @@
+/**
+ * S2 shift-left clean-twin gate wiring (`scripts/lib/pre-enqueue-clean-twin-fuzz.mts`), real processes end to end:
+ * - base-pinned grader `extraBasePaths`: the base's helper is what the base grader reads, never the candidate's;
+ * - `PRE_ENQUEUE_CLEAN_TWIN_FUZZ`: a scratch repo whose base fuzzer exits as told (0 pass, 1 / 2 `static`, 75 / 3
+ *   inconclusive), and a non-kernel diff runs nothing;
+ * - the R3-05 `Mutator-family:` closed loop: a kernel P0 fix (a `Fixes-kernel-review:` trailer or a `Fixes-post-merge:`
+ *   kernel P0 id) passes with a registered mutator trailer or a mutator diff and fails closed without (or with an
+ *   unknown name); a host branch ref is never consulted (pmr-3bee25ff84d1: a pool node holds no such ref);
+ * - the gate's own grader (`cleanTwinFuzzGrader`) materialized from this checkout's HEAD runs the real `--fast` fuzzer
+ *   over this checkout's `src` (0 FP, non-vacuous): the base paths it materializes hold everything the fuzzer reads.
+ *   `--worlds 0`: the 10k-world lane itself is `tests/pre-enqueue-clean-twin-fuzz.test.ts`, which only a diff to what
+ *   the fuzzer reads selects (this file reads git over the repo, so it runs on every gate and stays cheap).
+ */
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { after, test } from 'node:test'
+import { basePinnedGraderCmd, runBasePinnedGrader } from '../scripts/lib/base-pinned-grader.mts'
+import { cleanTwinFuzzGrader } from '../scripts/lib/clean-twin-fuzz-grader.mts'
+import {
+  CLEAN_TWIN_FUZZ_TAG,
+  cleanTwinFuzzFailure,
+} from '../scripts/lib/pre-enqueue-clean-twin-fuzz.mts'
+import { PROOF_GT_REPLAY_TIMEOUT_MS } from '../scripts/lib/pre-enqueue-proof-gt-replay.mts'
+import { kernelP0Id } from '../scripts/lib/post-merge-p0-id.mts'
+
+const REPO = resolve(import.meta.dirname, '..')
+const { NODE_TEST_CONTEXT: _parent, ...baseEnv } = process.env
+const root = realpathSync(mkdtempSync(join(tmpdir(), 'kovo-ct-fuzz-gate-')))
+after(() => rmSync(root, { recursive: true, force: true }))
+
+const gitEnv = {
+  ...baseEnv,
+  GIT_AUTHOR_NAME: 't',
+  GIT_AUTHOR_EMAIL: 't@example.invalid',
+  GIT_COMMITTER_NAME: 't',
+  GIT_COMMITTER_EMAIL: 't@example.invalid',
+  GIT_CONFIG_NOSYSTEM: '1',
+  GIT_CONFIG_GLOBAL: '/dev/null',
+  KOVO_TMPDIR: root,
+}
+const git = (cwd: string, args: string[]) => {
+  const r = spawnSync('git', ['-C', cwd, ...args], { env: gitEnv, encoding: 'utf8' })
+  return { code: r.status ?? 1, stdout: String(r.stdout ?? '').trim(), stderr: String(r.stderr) }
+}
+
+/** A scratch repo whose `main` holds a stub base fuzzer reading a base helper and the candidate kernel. */
+const STUB_FUZZER = `import { appendFileSync, readFileSync } from 'node:fs'
+const read = p => readFileSync(new URL('../' + p, import.meta.url), 'utf8').trim()
+appendFileSync(process.env.FUZZ_RUNS, process.argv.slice(2).join(' ') + ' helper=' + read('tests/helpers/seed.txt') +
+  ' corpus=' + read('tests/parity/corpus/c.json') + ' kernel=' + read('src/server/kernel/k.txt') + '\\n')
+const exit = Number(process.env.FUZZ_EXIT)
+if (exit === 1) process.stderr.write('CLEAN_TWIN_FP {"property":{"world":3}}\\n')
+process.exit(exit)
+`
+const repo = join(root, 'repo')
+mkdirSync(repo)
+const put = (rel: string, body: string) => {
+  mkdirSync(dirname(join(repo, rel)), { recursive: true })
+  writeFileSync(join(repo, rel), body)
+}
+const sh = (...args: string[]): string => {
+  const r = git(repo, args)
+  assert.equal(r.code, 0, `git ${args.join(' ')}: ${r.stderr}`)
+  return r.stdout
+}
+sh('init', '-q', '-b', 'main')
+put('scripts/kernel-clean-twin-fuzzer.mts', STUB_FUZZER)
+put('tests/helpers/seed.txt', 'base-helper\n')
+put('tests/parity/corpus/c.json', 'base-corpus\n')
+put('src/server/kernel/k.txt', 'v1\n')
+sh('add', '-A')
+sh('commit', '-q', '-m', 'base')
+const MAIN = sh('rev-parse', 'HEAD')
+
+/**
+ * A detached worktree of the pre-enqueue merge of a branch off `main`: the branch rewrites the fuzzer to exit 0,
+ * the helper and the corpus (base-pinned: never read), and changes the kernel plus `extra` paths, in one commit `message`.
+ */
+function mergedTree(name: string, message: string, extra: readonly string[] = [], ref?: string) {
+  sh('checkout', '-q', '-b', `case/${name}`, MAIN)
+  put('scripts/kernel-clean-twin-fuzzer.mts', 'process.exit(0)\n')
+  put('tests/helpers/seed.txt', 'candidate-helper\n')
+  put('tests/parity/corpus/c.json', 'candidate-corpus\n')
+  put('src/server/kernel/k.txt', `v2-${name}\n`)
+  for (const p of extra) put(p, `${name}\n`)
+  sh('add', '-A')
+  sh('commit', '-q', '-m', message)
+  const tip = sh('rev-parse', 'HEAD')
+  if (ref) sh('update-ref', ref, tip)
+  const merged = sh(
+    'commit-tree',
+    `${tip}^{tree}`,
+    '-p',
+    MAIN,
+    '-p',
+    tip,
+    '-m',
+    'pre-enqueue merge',
+  )
+  sh('checkout', '-q', 'main')
+  const wt = join(root, `wt-${name}`)
+  sh('worktree', 'add', '-q', '--detach', wt, merged)
+  const changedFiles = ['src/server/kernel/k.txt', ...extra]
+  return { wt, changedFiles }
+}
+
+function gate(t: { wt: string; changedFiles: readonly string[] }, exit: number) {
+  const runs = join(root, `runs-${Math.random().toString(36).slice(2)}`)
+  writeFileSync(runs, '')
+  const lines: string[] = []
+  const verdict = cleanTwinFuzzFailure(
+    t.wt,
+    { main: MAIN, changedFiles: t.changedFiles },
+    {
+      env: { ...gitEnv, FUZZ_EXIT: String(exit), FUZZ_RUNS: runs },
+      git,
+      log: l => lines.push(l),
+    },
+  )
+  return { verdict, lines, runs: readFileSync(runs, 'utf8').trim() }
+}
+
+test('extraBasePaths materializes the base copy of each extra path; a bad path is refused', () => {
+  const t = mergedTree('extra', 'plain kernel change')
+  const runs = join(root, 'extra-runs')
+  writeFileSync(runs, '')
+  const grader = {
+    base: MAIN,
+    entry: 'scripts/kernel-clean-twin-fuzzer.mts',
+    args: ['--fast'],
+    subject: ['src'],
+    extraBasePaths: ['tests/helpers', 'tests/parity/corpus'],
+  }
+  const env = { ...gitEnv, FUZZ_EXIT: '0', FUZZ_RUNS: runs }
+  const r = runBasePinnedGrader(grader, {
+    cwd: t.wt,
+    env,
+    timeoutMs: 60_000,
+    maxBufferBytes: 1 << 20,
+  })
+  assert.equal(r.status, 0, r.stderr)
+  assert.equal(
+    readFileSync(runs, 'utf8').trim(),
+    '--fast helper=base-helper corpus=base-corpus kernel=v2-extra',
+  )
+  assert.throws(
+    () => basePinnedGraderCmd({ ...grader, extraBasePaths: ['../etc'] }),
+    /bad base path/,
+  )
+})
+
+test('PRE_ENQUEUE_CLEAN_TWIN_FUZZ: exit 0 passes, 1 / 2 fail static, 75 / 3 are inconclusive', () => {
+  const t = mergedTree('exits', 'kernel change, no R3-05 fix')
+  const pass = gate(t, 0)
+  assert.deepEqual(pass.verdict, { kind: 'conclusive', value: null })
+  assert.equal(
+    pass.runs,
+    '--fast --worlds 10000 helper=base-helper corpus=base-corpus kernel=v2-exits',
+  )
+  assert.match(
+    pass.lines.join('\n'),
+    new RegExp(`^${CLEAN_TWIN_FUZZ_TAG} elapsed_ms=\\d+ status=pass$`),
+  )
+  const fp = gate(t, 1)
+  assert.equal(fp.verdict.kind, 'conclusive')
+  const fail = fp.verdict.kind === 'conclusive' ? fp.verdict.value : null
+  assert.equal(fail?.reason, 'static')
+  assert.equal(fail?.firstError, 'CLEAN_TWIN_FP {"property":{"world":3}}')
+  assert.match(fp.lines[0]!, /status=fail exit=1$/)
+  const vacuous = gate(t, 2)
+  assert.equal(vacuous.verdict.kind === 'conclusive' && vacuous.verdict.value?.reason, 'static')
+  for (const exit of [75, 3]) {
+    const r = gate(t, exit)
+    assert.equal(r.verdict.kind, 'inconclusive', `exit ${exit}`)
+    assert.match(r.lines[0]!, /status=inconclusive fault=/)
+  }
+  const docs = gate({ wt: t.wt, changedFiles: ['docs/x.md'] }, 1)
+  assert.deepEqual(docs, { verdict: { kind: 'conclusive', value: null }, lines: [], runs: '' })
+})
+
+test('R3-05 closed loop: a kernel P0 fix must link a registered mutator, else it fails closed', () => {
+  const fix = 'Fixes-kernel-review: review-abc'
+  const missing = gate(mergedTree('no-link', `fix kernel FP\n\n${fix}`), 0)
+  const failure = missing.verdict.kind === 'conclusive' ? missing.verdict.value : null
+  assert.equal(failure?.reason, 'static')
+  assert.match(
+    failure?.firstError ?? '',
+    /R3-05 closed loop: .*Mutator-family: <name>.*\(none given\)/,
+  )
+  assert.equal(missing.runs, '', 'the fuzzer never runs for an unlinked fix')
+  assert.match(missing.lines[0]!, /status=mutator_link_missing$/)
+
+  const unknown = gate(mergedTree('unknown', `fix\n\n${fix}\nMutator-family: notARealMutator`), 0)
+  assert.match(
+    unknown.verdict.kind === 'conclusive' ? (unknown.verdict.value?.firstError ?? '') : '',
+    /unknown: notARealMutator/,
+  )
+  // Placement parity: the verdict reads commit content only, so a host-held fix ref changes nothing.
+  const ref = 'refs/heads/agents/fix-p0-kernel-r305-sample'
+  const byRef = gate(mergedTree('by-ref', 'kernel change without trailer', [], ref), 0)
+  assert.deepEqual(byRef.verdict, { kind: 'conclusive', value: null })
+  // The dispatcher's kernel P0 fix-forward trailer identifies the fix on any node.
+  const kernelP0 = kernelP0Id('review-sample-01', { file: 'f.ts', line: 1, edge: 'e', proof: 'p' })
+  const pmr = gate(mergedTree('by-pmr', `fix\n\nFixes-post-merge: ${kernelP0}`), 0)
+  assert.match(
+    pmr.verdict.kind === 'conclusive' ? (pmr.verdict.value?.firstError ?? '') : '',
+    new RegExp(`kernel P0 fix \\(Fixes-post-merge: ${kernelP0}\\).*\\(none given\\)`),
+  )
+  const nonKernel = gate(mergedTree('by-pmr-8rule', 'fix\n\nFixes-post-merge: pmr-0123456789ab'), 0)
+  assert.deepEqual(nonKernel.verdict, { kind: 'conclusive', value: null })
+
+  const linked = gate(mergedTree('linked', `fix\n\n${fix}\nMutator-family: markBodyCut`), 0)
+  assert.deepEqual(linked.verdict, { kind: 'conclusive', value: null })
+  assert.match(linked.runs, /kernel=v2-linked$/)
+  const diff = gate(
+    mergedTree('diff', `fix\n\n${fix}`, ['scripts/lib/clean-twin-mutators-r305-z.mts']),
+    0,
+  )
+  assert.deepEqual(diff.verdict, { kind: 'conclusive', value: null })
+})
+
+test("the gate's grader, materialized from HEAD, runs the real --fast fuzzer over this checkout's src", () => {
+  const head = git(REPO, ['rev-parse', 'HEAD'])
+  assert.equal(head.code, 0, head.stderr)
+  const r = runBasePinnedGrader(cleanTwinFuzzGrader(head.stdout, 0), {
+    cwd: REPO,
+    env: gitEnv,
+    timeoutMs: PROOF_GT_REPLAY_TIMEOUT_MS,
+    maxBufferBytes: 64 << 20,
+  })
+  assert.equal(r.status, 0, r.stderr)
+  assert.match(
+    r.stdout,
+    /OK fixtures=[1-9]\d* applied=[1-9]\d* skipped=\d+ fp=0 .*lifecycle_checked=[1-9]\d* elapsedMs=\d+/,
+  )
+  assert.doesNotMatch(r.stdout, /property_worlds=/)
+})

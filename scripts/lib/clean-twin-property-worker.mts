@@ -16,7 +16,7 @@ import { modelCheck } from './clean-twin-model-checker.mts'
 import { fuzzCleanTwins } from './clean-twin-mutator.mts'
 import { runWorldRange } from './clean-twin-property-fuzzer.mts'
 import type { PoolJob, PoolMessage, PoolReplies, PoolReply } from './clean-twin-worker-pool.mts'
-import { assertNever } from './merge-infra-verdict.mts'
+import { assertNever } from '../../src/shared/run-status.ts'
 
 function runJob(job: PoolJob): PoolReplies[PoolJob['kind']] {
   switch (job.kind) {

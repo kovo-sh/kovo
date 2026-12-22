@@ -10,10 +10,12 @@
  * - the real CLI (`--no-scenarios --input`, one fuzz job): the job that throws exits 2, the pool starts one worker for
  *   it and `close()` drains it (its `process` `exit` hooks run: a terminated worker leaves the gate unit tracer's exit
  *   handshake unwritten and the unit uncacheable), a drained worker under the gate's leak-detector preload adds no
- *   `node:test` report of its own to the run's output, and a worker that cannot start exits 75 (pmr-2070c21535ae);
- * - the 100-second pre-enqueue suite (`tests/pre-enqueue-clean-twin-fuzz.test.ts`) never loads the pool or its worker
- *   body in its own process (its module-load closure as the gate's selector scans it, `scanSource`), so it reaches the
- *   pool only through the spawned CLI; this suite's own closure reaches both (the control).
+ *   `node:test` report of its own to the run's output, and a worker that cannot start exits 75 (pmr-2070c21535ae:
+ *   the fuzzer's local `POOL_FAULT_EXIT`, pinned equal to the gates' INFRA_FAULT_EXIT);
+ * - the pre-enqueue suites (`tests/pre-enqueue-clean-twin-fuzz.test.ts`, the 10k-world lane, and its gate-wiring
+ *   sibling `-gate.test.ts`) never load the pool or its worker body in their own process (their module-load closure as
+ *   the gate's selector scans it, `scanSource`), so they reach the pool only through the spawned CLI; this suite's own
+ *   closure reaches both (the control).
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -35,12 +37,13 @@ import {
   PoolJobThrew,
   shardRanges,
 } from '../scripts/lib/clean-twin-worker-pool.mts'
+import { INFRA_FAULT_EXIT } from '../scripts/lib/merge-infra-verdict.mts'
 import { scanSource } from '../scripts/lib/test-impact-graph.ts'
 
 const REPO = resolve(import.meta.dirname, '..')
 const pool = createCleanTwinPool(2)
 after(() => pool.close())
-const { causal } = loadAllCorpusSeeds(REPO)
+const { causal } = loadAllCorpusSeeds()
 const tables = worldTables(causal)
 const job = { kind: 'worlds', fixtures: causal, seed: 7, from: 0, to: 200 } as const
 
@@ -184,7 +187,7 @@ test('a pool worker that cannot start exits the real CLI 75 (inconclusive), neve
       "if (!isMainThread) throw new Error('injected worker init fault')\n",
   )
   const r = cliWithPreload(preload)
-  assert.equal(r.status, 75, r.stderr)
+  assert.equal(r.status, INFRA_FAULT_EXIT, r.stderr)
   assert.match(r.stderr, /fuzz: injected worker init fault/)
 })
 
@@ -214,16 +217,16 @@ function moduleClosure(root: string): Set<string> {
   return seen
 }
 
-test('the pre-enqueue clean-twin fuzz suite never loads the pool or its worker body; this suite does', () => {
-  const preEnqueue = moduleClosure('tests/pre-enqueue-clean-twin-fuzz.test.ts')
-  assert.ok(
-    preEnqueue.has('scripts/lib/pre-enqueue-clean-twin-fuzz.mts'),
-    [...preEnqueue].join('\n'),
-  )
-  assert.deepEqual(
-    POOL_MODULES.filter(m => preEnqueue.has(m)),
-    [],
-  )
+test('the pre-enqueue clean-twin fuzz suites never load the pool or its worker body; this suite does', () => {
+  const gate = moduleClosure('tests/pre-enqueue-clean-twin-fuzz-gate.test.ts')
+  assert.ok(gate.has('scripts/lib/pre-enqueue-clean-twin-fuzz.mts'), [...gate].join('\n'))
+  const worlds = moduleClosure('tests/pre-enqueue-clean-twin-fuzz.test.ts')
+  assert.ok(worlds.has('scripts/lib/clean-twin-corpus-seeds.mts'), [...worlds].join('\n'))
+  for (const closure of [gate, worlds])
+    assert.deepEqual(
+      POOL_MODULES.filter(m => closure.has(m)),
+      [],
+    )
   const own = moduleClosure('tests/clean-twin-worker-pool.test.ts')
   assert.deepEqual(
     POOL_MODULES.filter(m => own.has(m)),
