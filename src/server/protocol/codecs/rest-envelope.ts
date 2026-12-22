@@ -202,14 +202,18 @@ export function decodeEnvelopeOutcome<S extends EnvelopeOutcomeSource>(
 }
 
 /**
- * The envelope carries a record: a substantive member outside the envelope grammar (scalar separator metadata such as
- * `request_id` excluded), or a substantive `data` payload member.
+ * The envelope carries a record: a substantive `data` payload member, or, unless the envelope declares its own failure
+ * (`ok: false` / `success: false`: its other members are that failure's metadata, e.g. a lockout countdown or a
+ * challenge nonce), a substantive member outside the envelope grammar (scalar separator metadata such as `request_id`
+ * excluded).
  */
 const carriesRecord = (env: Record<string, unknown>, cls: EnvelopeClassifiers): boolean =>
   cls.substantive(env.data) ||
-  Object.entries(env).some(
-    ([k, v]) => !ENVELOPE_KEYS.has(k) && !isScalarEnvelopeMetadata(k, v) && cls.substantive(v),
-  )
+  (env.success !== false &&
+    env.ok !== false &&
+    Object.entries(env).some(
+      ([k, v]) => !ENVELOPE_KEYS.has(k) && !isScalarEnvelopeMetadata(k, v) && cls.substantive(v),
+    ))
 
 /** Unclassified envelope (`opaque_error`): `error` with no reason (the legacy `worstErrorHit([])` shape). */
 const OPAQUE_ERROR_HIT: EnvelopeHit = Object.freeze({ outcome: 'error', basis: 'text' })

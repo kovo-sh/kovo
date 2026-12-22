@@ -84,10 +84,13 @@ describe('REST codec: error-envelope classification (RJ-04, RJ-10, WD-15, GQL-14
       })
       assert.deepEqual([typed.kind, typed.source], ['error', 'envelope'], JSON.stringify(json))
     }
-    // Bare envelopes (no record, request-id metadata only) keep the typed refusal.
+    // Bare envelopes (no record, request-id metadata only) and a self-declared failure (`ok: false`) whose other
+    // members are failure metadata (a lockout countdown, a challenge nonce) keep the typed refusal.
     for (const json of [
       { error: { code: 'FORBIDDEN' }, request_id: 'r-1' },
       { error: { code: 'UNAUTHENTICATED' }, data: null },
+      { ok: false, error: 'UNAUTHORIZED', remaining: 'MQ==' },
+      { success: false, error: 'UNAUTHORIZED', challenge: '0ba19789a896e320' },
     ]) {
       assert.equal(restOutcome(json), 'denied')
       assert.equal(restResponseServesRecord(REST_GET, { status: 200, json }), false)
