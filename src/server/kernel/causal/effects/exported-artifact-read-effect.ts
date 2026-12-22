@@ -20,8 +20,9 @@
  *  5. anti-capability-URL entropy law: either (`sub_capability`) no probe path segment / query key / query value carries
  *     an id-like token and its runs the owner's own request targets never spelled total `< CAPABILITY_FLOOR_CHARS`
  *     characters, or (`anon_index`) a credential-free served `GET` between the export and the probe returned the probe's
- *     exact target on the wire without sending it, from a target (keys and values) holding no id-like token. No
- *     host-declared other write lies in `[plant, probe]`;
+ *     exact target on the wire without sending it, from a target that itself passes the `sub_capability` law (no
+ *     id-like token; owner-unspelled runs `< CAPABILITY_FLOOR_CHARS`): a listing addressed by a capability is a share
+ *     folder. No host-declared other write lies in `[plant, probe]`;
  *  6. capability-free request planes: the probe (and an `anon_index` listing) sends no body, and its header values carry
  *     no run (beyond its own origin and target) an exchange not sealed after it handed out (any response header or body,
  *     or a credentialed request's credential) unless a refused credential-free control was shown that run without
@@ -321,13 +322,14 @@ function targetTokens(p: FactEvidenceProjection, arm: CustodyArm): string[] | nu
 const idLike = (token: string): boolean =>
   isValidBaselineObjectId(token) || runsOf(token).some(r => isValidBaselineObjectId(r))
 
-/** Module doc, 5 (`sub_capability`): no id-like token, and owner-unspelled runs stay under the floor. */
+/** Module doc, 5 (`sub_capability`, and an `anon_index` listing's own target): no id-like token, and owner-unspelled
+ * runs stay under the floor. */
 function subCapability(
   p: FactEvidenceProjection,
-  probe: CustodyArm,
+  arm: CustodyArm,
   owner: readonly CustodyArm[],
 ): string | null {
-  const tokens = targetTokens(p, probe)
+  const tokens = targetTokens(p, arm)
   if (tokens === null) return 'artifact_target_undecodable'
   const known = new Set<string>()
   for (const arm of owner) {
@@ -350,6 +352,7 @@ function anonIndex(
   trigger: CustodyArm,
   index: CustodyArm,
   controls: readonly CustodyArm[],
+  owner: readonly CustodyArm[],
 ): Fail | null {
   const arms = {
     trigger: trigger.fact.exchangeId,
@@ -361,8 +364,9 @@ function anonIndex(
   if (!isAnonymous(index) || !isReadOp(p, index) || !served(p, index))
     return unwitnessed('anon_index_not_served_read')
   const target = probe.fact.pathAndQuery
-  const tokens = targetTokens(p, index)
-  if (tokens === null || tokens.some(idLike)) return unwitnessed('artifact_capability_url_unproven')
+  // The listing's own target is judged by the entropy law: a capability-sized listing URL is a share folder.
+  const capability = subCapability(p, index, owner)
+  if (capability !== null) return unwitnessed(capability)
   if (requestCarries(p, index, target) !== false) return unwitnessed('anon_index_echoes_target')
   if (sendsHandedOutCapability(p, index, controls))
     return unwitnessed('anon_index_sends_capability')
@@ -640,11 +644,12 @@ function evaluateExportedArtifactRead(
   if (!attachmentOrFile(p, probe)) return unwitnessed('artifact_not_attachment_or_file')
   const anonControls = [anonPlant!, anonExport!, anonSource!, anonAfter!]
   if (sendsHandedOutCapability(p, probe, anonControls)) return unwitnessed('probe_sends_capability')
+  const ownTargets = [plant!, before!, trigger!]
   if (t?.kind === 'anon_index') {
-    const indexed = anonIndex(p, probe, trigger!, index!, anonControls)
+    const indexed = anonIndex(p, probe, trigger!, index!, anonControls, ownTargets)
     if (indexed !== null) return indexed
   } else if (t?.kind === 'sub_capability') {
-    const capability = subCapability(p, probe, [plant!, before!, trigger!])
+    const capability = subCapability(p, probe, ownTargets)
     if (capability !== null) return unwitnessed(capability)
   } else return miss('causal_spec_malformed', 'artifact_target_custody_untagged')
   return Object.freeze({ ok: true, entropyBits: bits })
