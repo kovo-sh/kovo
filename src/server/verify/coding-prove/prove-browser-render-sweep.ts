@@ -26,6 +26,7 @@
  * untouched kernel. The production port (`scopedRenderSweepPort`) rides `ScopedBrowserRuntime` with a pre-send WireTap
  * request guard (`BrowserRequestGuard`), so a refused request never reaches the target.
  */
+import type { RuntimeBrowserHydration } from '../../core/ports/kovo-scan-runtime.ts'
 import type { ScopedBrowserRuntime } from '../../boundary/browser/scoped-browser-grant.ts'
 import type {
   BrowserRequestGuard,
@@ -66,6 +67,11 @@ export type RenderSweepVisit =
       readonly finalUrl: string
       /** C-8 attestor facts of the armed visit. */
       readonly attestation: ArmedVisitFacts
+      /**
+       * The visit's hydration outcome: only a `quiesced` page was observed settled, so only there is a silent binding
+       * (zero callbacks) evidence of absence. Consumers switch on it before reading `attestation.callbackCount`.
+       */
+      readonly hydration: RuntimeBrowserHydration
     }
   | {
       readonly kind: 'aborted'
@@ -526,6 +532,7 @@ export function scopedRenderSweepPort(
         wire,
         finalUrl: result.finalUrl,
         attestation: armedVisitFactsOf(result, req.attestationNonce, emitCounter),
+        hydration: result.hydration,
       }
     },
   })

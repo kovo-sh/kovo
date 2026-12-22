@@ -627,6 +627,11 @@ interface KovoBrowserVisitResult {
     readonly hops: ReadonlyArray<{ readonly url: string; readonly status: number }>
   }
   readonly har?: { readonly path: string; readonly frames: number; readonly wireIndex: string }
+  /** Did the page settle? Only \`quiesced\` was observed settled: a silent binding (0 callbacks) proves nothing otherwise. */
+  readonly hydration:
+    | { readonly kind: 'quiesced'; readonly cycles: number; readonly network: 'observed' | 'unobserved'; readonly elapsedMs: number }
+    | { readonly kind: 'budget_exhausted'; readonly cycles: number; readonly inflightRequests: number; readonly elapsedMs: number }
+    | { readonly kind: 'unreadable'; readonly reason: string; readonly elapsedMs: number }
 }
 
 /** Unknown keys are rejected; \`role\` (the browser_exec settlement slot) needs \`attestationNonce\`. */

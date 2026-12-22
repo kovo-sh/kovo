@@ -33,6 +33,7 @@ import { normalizeProveWsCall } from '../src/server/verify/coding-prove/prove-ws
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { UNGUARDED_REQUESTS } from '../src/server/boundary/browser/wire-tap-request-guard.ts'
 import { consoleNotesOf } from './helpers/console-notes.ts'
+import { QUIESCED_HYDRATION } from './helpers/browser-visit-outcome.ts'
 
 interface SentRequest {
   readonly persona: string | null
@@ -243,6 +244,7 @@ describe('kovo.browser.session C-8 options', () => {
       console: [],
       steps: [],
       c8Attested: true,
+      hydration: QUIESCED_HYDRATION,
       c8Attestation: null,
     }
     const capture = async (_p: string, _u: string, ...rest: unknown[]) => {

@@ -36,6 +36,7 @@ import { roundBrowserQuiesceOf } from '../src/server/verify/coding-prove/prove-r
 import { testBrowserCustody } from './helpers/prove-browser-custody.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { unexpectedHandleLivePage } from './helpers/live-page-test-fakes.ts'
+import { QUIESCED_VISIT_OUTCOME } from './helpers/browser-visit-outcome.ts'
 
 const RUN = 'run-browser-round-lease'
 const ROUND_WORKER = 'prove-round-worker'
@@ -107,6 +108,7 @@ function pageWithMutatingDataFetch(broker: RequestBroker, grant: Grant, origin: 
       onRecord: () => undefined,
     })
     return {
+      ...QUIESCED_VISIT_OUTCOME,
       ...{ origin, finalUrl: `${origin}${req.pathAndQuery}`, title: 'notes', status: 200 },
       ...{ domSnippet: '<main></main>', links: [], forms: [], xhrRequests: [], blockedOrigins: [] },
       ...{ consoleMessages: [], cookieNames: [], localStorageKeys: [], sessionStorageKeys: [] },

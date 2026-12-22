@@ -128,12 +128,27 @@ const REDIRECTED_VISIT_HINT =
   BROWSER_EXEC_HINT
 
 const HYDRATION_UNSETTLED_HINT =
-  'The visit budget closed before the page settled (requests still in flight), so a silent binding was never ' +
-  'observed: re-run the visit earlier in the round or with a larger timeoutMs. '
+  'The host never observed the page settle (the visit budget closed with requests still in flight, or the page ' +
+  'settle cycle was unreadable), so a silent binding was never observed: re-run the visit earlier in the round or ' +
+  'with a larger timeoutMs. '
 
-/** A silent armed visit whose hydration budget closed first was never observed settled: its silence proves nothing. */
-const silentUnsettled = (rec: BrowserAttestationRecord) =>
-  rec.callbackCount === 0 && rec.hydration?.kind === 'budget_exhausted'
+/**
+ * A silent armed visit the host never observed settled (`budget_exhausted` / `unreadable`): its silence proves
+ * nothing. A `null` / absent outcome is a record no isolated visit produced (every armed visit carries one).
+ */
+function silentUnsettled(rec: BrowserAttestationRecord): boolean {
+  const hydration = rec.hydration
+  if (hydration === undefined || hydration === null) return false
+  switch (hydration.kind) {
+    case 'quiesced':
+      return false
+    case 'budget_exhausted':
+    case 'unreadable':
+      return rec.callbackCount === 0
+    default:
+      return assertNever(hydration, 'RuntimeBrowserHydration')
+  }
+}
 
 /**
  * Host guidance appended to the kernel's relayed `binding_not_invoked` reason: nothing on the probe page called the

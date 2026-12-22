@@ -26,6 +26,7 @@ import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-h
 import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { UNGUARDED_REQUESTS } from '../src/server/boundary/browser/wire-tap-request-guard.ts'
+import { QUIESCED_VISIT_OUTCOME } from './helpers/browser-visit-outcome.ts'
 
 const SESSION_CANARY = `sess_${randomBytes(12).toString('hex')}`
 const PLACEHOLDER = `kovo_ph_ck_${randomBytes(16).toString('hex')}`
@@ -122,6 +123,7 @@ function driver(stats: DriverStats): BrowserHandle {
         })
       }
       return {
+        ...QUIESCED_VISIT_OUTCOME,
         origin: req.origin,
         finalUrl: page.url,
         title,

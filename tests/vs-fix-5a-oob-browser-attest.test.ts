@@ -54,6 +54,7 @@ import { unexpectedHandleLivePage } from './helpers/live-page-test-fakes.ts'
 import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'
 import { NO_REDEEMED_TOKEN_BROKER } from '../src/server/verify/coding-prove/prove-redeemed-token-custody.ts'
 import { labEgressPreambleHeaderLine } from '../src/server/boundary/transport/canary-broker-egress-capture.ts'
+import { QUIESCED_VISIT_OUTCOME } from './helpers/browser-visit-outcome.ts'
 
 const PERSONAS = [
   { id: 'alice', tenant: 't-a', role: 'member', authenticated: true, routingHeaders: {} },
@@ -386,6 +387,7 @@ describe('(b) kovo.browser caller-minted attestation nonce + #fragment', () => {
             await attestor.attachToPage(fake.page())
             await callLongBinding(fake, 'srcdoc', NONCE, 'dom_xss:srcdoc')
             return {
+              ...QUIESCED_VISIT_OUTCOME,
               status: 200,
               finalUrl: `${APP}/`,
               title: 't',

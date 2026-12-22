@@ -33,6 +33,7 @@ import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-h
 import { sealedProveRun } from './helpers/browser-exec-causal-host.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { unexpectedHandleLivePage } from './helpers/live-page-test-fakes.ts'
+import { QUIESCED_VISIT_OUTCOME } from './helpers/browser-visit-outcome.ts'
 
 const BINDING = '__kovoAttestExecution'
 
@@ -134,6 +135,7 @@ function driver(run: ReturnType<typeof sealedProveRun>): BrowserHandle {
     const ok = calls.filter(n => n === req.attestationNonce).length
     const frameUrl = frameOverride === null ? page.url : new URL(frameOverride, origin).href
     const result: BrowserVisitResult = {
+      ...QUIESCED_VISIT_OUTCOME,
       origin: req.origin,
       finalUrl: page.url,
       title: '',

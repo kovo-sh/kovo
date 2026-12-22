@@ -35,6 +35,7 @@ import {
 import { testBrowserCustody } from './helpers/prove-browser-custody.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { unexpectedRuntimeLivePage } from './helpers/live-page-test-fakes.ts'
+import { QUIESCED_HYDRATION } from './helpers/browser-visit-outcome.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const RUN_ID = 'run-browser-sdk-drift'
@@ -102,6 +103,7 @@ function visitResult(url: string): RuntimeBrowserVisitResult {
     console: [],
     steps: [],
     c8Attested: false,
+    hydration: QUIESCED_HYDRATION,
     c8Attestation: null,
   }
 }

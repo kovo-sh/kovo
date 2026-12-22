@@ -20,6 +20,7 @@ import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-h
 import { sealedLoad, sealedProveRun } from './helpers/browser-exec-causal-host.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { unexpectedRuntimeLivePage } from './helpers/live-page-test-fakes.ts'
+import { QUIESCED_HYDRATION } from './helpers/browser-visit-outcome.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const BINDING = '__kovoAttestExecution'
@@ -66,6 +67,7 @@ function app() {
       console: [],
       steps: [],
       c8Attested: callbackCount > 0,
+      hydration: QUIESCED_HYDRATION,
       c8Attestation:
         armed === undefined
           ? null

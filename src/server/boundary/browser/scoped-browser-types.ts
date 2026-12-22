@@ -307,7 +307,11 @@ export interface BrowserAttestedCallback {
   channel: BrowserBindingChannel
 }
 
-export interface BrowserVisitResult {
+/**
+ * Facts every rendered visit carries, whatever its settlement. Never consumed bare: the producer wraps them into a
+ * {@link BrowserVisitResult} whose `kind` says whether the page was observed settled.
+ */
+export interface BrowserVisitFacts {
   origin: string
   finalUrl: string
   title: string
@@ -355,9 +359,25 @@ export interface BrowserVisitResult {
   durationMs: number
   /** Isolated-visit passive subresource gate facts; absent on hand-built results without the gate. */
   subresources?: RuntimeBrowserSubresources
-  /** Isolated-visit hydration quiescence + node-bound CSP facts; absent on results no isolated visit produced. */
-  hydration?: BrowserHydrationReport
 }
+
+/** One visit outcome: the facts plus the hydration report whose quiescence the outcome `kind` names. */
+type BrowserVisitOf<Q extends BrowserHydrationQuiescence> = BrowserVisitFacts & {
+  readonly kind: Q['kind']
+  readonly hydration: { readonly quiescence: Q; readonly csp: BrowserCspTelemetry }
+}
+
+/**
+ * Closed visit outcome, keyed by the visit's structural hydration quiescence. Only a `quiesced` visit was observed
+ * settled, so only there is silence (zero binding callbacks, no attested / canary sink) evidence of absence. A
+ * `budget_exhausted` or `unreadable` visit keeps its positive facts (an attested callback still happened) but its
+ * silence proves nothing: every consumer switches on `kind` (with `assertNever`) before it reads sinks or callbacks
+ * (`scripts/static-invariants/no-unchecked-browser-visit-sinks.mts`).
+ */
+export type BrowserVisitResult =
+  | BrowserVisitOf<Extract<BrowserHydrationQuiescence, { kind: 'quiesced' }>>
+  | BrowserVisitOf<Extract<BrowserHydrationQuiescence, { kind: 'budget_exhausted' }>>
+  | BrowserVisitOf<Extract<BrowserHydrationQuiescence, { kind: 'unreadable' }>>
 
 /**
  * Structural hydration quiescence of one isolated visit, bounded by the visit's own `timeoutMs` (no invented window):

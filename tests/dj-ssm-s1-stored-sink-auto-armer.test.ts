@@ -60,6 +60,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import type { ProveHttpRequest } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 import { unexpectedRuntimeLivePage } from './helpers/live-page-test-fakes.ts'
+import { QUIESCED_HYDRATION } from './helpers/browser-visit-outcome.ts'
 
 const RUN_ID = 'run-dj-ssm-s1'
 const BINDING = '__kovoAttestExecution'
@@ -146,6 +147,7 @@ const loopbackRuntime: ScopedBrowserRuntime = {
       ...{ status: 200, finalUrl: url, title: '', domText: html, domHtml: html },
       ...{ domHtmlTruncated: false, exchangesOmitted: 0, exchanges: [], console: [], steps: [] },
       c8Attested: count > 0,
+      hydration: QUIESCED_HYDRATION,
       c8Attestation:
         nonce === null
           ? null

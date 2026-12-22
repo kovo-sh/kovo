@@ -26,6 +26,7 @@ import type {
   RuntimeBrowserAttestation,
   RuntimeBrowserDocumentLoad,
   RuntimeBrowserExchange,
+  RuntimeBrowserHydration,
   RuntimeBrowserScratch,
   RuntimeBrowserStep,
   RuntimeBrowserSubresources,
@@ -463,7 +464,7 @@ const VISIT_FIELD_COPIERS: {
   c8Attestation: v => (v === null ? null : plainAttestation(v)),
   documentLoad: v => (v ? plainDocumentLoad(v) : undefined),
   subresources: v => (v ? plainSubresources(v) : undefined),
-  hydration: v => (v ? Object.freeze({ ...v }) : undefined),
+  hydration: v => Object.freeze({ ...v }),
   har: v =>
     v ? Object.freeze({ path: v.path, frames: v.frames, wireIndex: v.wireIndex }) : undefined,
 }
@@ -479,7 +480,10 @@ function plainCopy(r: RuntimeBrowserVisitResult): RuntimeBrowserVisitResult {
   return Object.freeze(out) as RuntimeBrowserVisitResult
 }
 
-/** Host C-8 facts of one armed visit result (shared by `kovo.browser` navigations and the render sweep). */
+/**
+ * Host C-8 facts of one armed visit result (shared by `kovo.browser` navigations, live pages and the render sweep).
+ * `hydration` is the visit's own outcome; `null` = a live page, which no isolated visit drove.
+ */
 export type ArmedVisitFacts = Pick<
   BrowserAttestationRecord,
   | 'renderedMarkupCarriesNonce'
@@ -487,11 +491,10 @@ export type ArmedVisitFacts = Pick<
   | 'callbackCount'
   | 'callbacks'
   | 'documentLoad'
-  | 'hydration'
   | 'rejectedAttempts'
   | 'shortAlias'
   | 'priorNonceCalls'
->
+> & { readonly hydration: RuntimeBrowserHydration | null }
 
 /**
  * The attestor facts of a visit armed with `nonce` (plaintext, handles resolved). A port that returned no attestor
@@ -502,8 +505,11 @@ export type ArmedVisitFacts = Pick<
 export function armedVisitFactsOf(
   result: Pick<
     RuntimeBrowserVisitResult,
-    'c8Attested' | 'c8Attestation' | 'domHtml' | 'documentLoad' | 'hydration'
-  >,
+    'c8Attested' | 'c8Attestation' | 'domHtml' | 'documentLoad'
+  > & {
+    /** The isolated visit's hydration outcome; `null` = a live page (no isolated visit drove it). */
+    readonly hydration: RuntimeBrowserHydration | null
+  },
   nonce: string,
   emitCounter: (name: string) => void,
 ): ArmedVisitFacts {
@@ -532,7 +538,7 @@ export function armedVisitFactsOf(
     // Every verified tuple (not just the first): the kernel judges each executing context's runtime origin.
     callbacks: Object.freeze((a?.callbacks ?? []).map(c => Object.freeze({ ...c }))),
     documentLoad: result.documentLoad ? plainDocumentLoad(result.documentLoad) : null,
-    hydration: result.hydration ? Object.freeze({ ...result.hydration }) : null,
+    hydration: result.hydration === null ? null : Object.freeze({ ...result.hydration }),
     rejectedAttempts: a?.rejectedAttempts ?? 0,
     shortAlias: a?.shortAlias ?? { status: 'unattached' },
     priorNonceCalls: a?.priorNonceCalls ?? { settled: 0, unsettled: 0, latestSettledAtMs: null },

@@ -58,6 +58,7 @@ import {
 import { bindLiveSeamBrowser } from '../src/server/engine/live-seam-browser.ts'
 import { makeLabGrant } from './v4-tier-helpers.ts'
 import { LIVE_PAGE_SEAL_DEADLINE_MS } from '../src/server/core/budgets/run-safety-budgets-witness.ts'
+import { QUIESCED_HYDRATION } from './helpers/browser-visit-outcome.ts'
 
 const RUN_ID = 'run-live-witness'
 const ORIGIN = 'http://127.0.0.1:9'
@@ -159,12 +160,14 @@ function silentSweep(
       }))
       return {
         kind: 'loaded',
+        hydration: QUIESCED_HYDRATION,
         documentLoad: { finalUrl: req.url, status: 200 },
         startedAtMs: now,
         endedAtMs: now,
         wire: [],
         finalUrl: req.url,
         attestation: {
+          hydration: QUIESCED_HYDRATION,
           renderedMarkupCarriesNonce: twinCalls > 0,
           callback:
             twinCalls > 0 ? { frameOrigin: ORIGIN, attestedAtMs: now, frameUrl: req.url } : null,
