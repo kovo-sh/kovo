@@ -33,7 +33,9 @@ void storeSatisfiesPort
 
 /** Drizzle wraps the engine error; the SQLite authorizer denial is its `cause`. */
 const deniedRead = (error: unknown): boolean =>
-  error instanceof Error && error.cause instanceof Error && /access to \S+ is prohibited/.test(error.cause.message)
+  error instanceof Error &&
+  error.cause instanceof Error &&
+  /access to \S+ is prohibited/.test(error.cause.message)
 
 function withStore(t: { after(fn: () => void): void }): Store {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-dag-zero-storage-'))
@@ -105,7 +107,10 @@ describe('zero non-kernel storage edges', () => {
     const store = withStore(t)
     // Allowed fault edge: SQLite's own authorizer denies table reads on the live connection.
     store.client.setAuthorizer(action =>
-      action === sqliteConstants.SQLITE_READ ? sqliteConstants.SQLITE_DENY : sqliteConstants.SQLITE_OK)
+      action === sqliteConstants.SQLITE_READ
+        ? sqliteConstants.SQLITE_DENY
+        : sqliteConstants.SQLITE_OK,
+    )
     try {
       assert.throws(() => store.boundaryRows.listProjectPersonaRows(randomUUID()), deniedRead)
       assert.throws(() => store.modelProfileRows.list(), deniedRead)
