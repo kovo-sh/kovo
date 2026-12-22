@@ -5,7 +5,7 @@
  * a served record as gone (an RBAC delete readback, a committed write read as refused, a canary-delete readback).
  *
  * The not-found reading lives in ONE module, `src/server/kernel/fact-graph/predicates.ts`: credit polarity asks
- * `isNotFoundOutcome(fact)`, veto / gate polarity asks `mayBeNotFoundOutcome(fact)`. Flagged under `src/`: any
+ * `isNotFoundOutcome(fact)`, veto / gate polarity asks `decodesNotFound(fact)`. Flagged under `src/`: any
  * `==` / `===` / `!=` / `!==` comparison of a `semanticOutcome` member against the literal `'not_found'`, and any
  * `case 'not_found':` of a `switch` over a `semanticOutcome` member (AST, comments and strings ignored).
  */
@@ -69,19 +69,19 @@ function check(ctx: RepoInvariantContext): string[] {
     for (const line of bareReadLines(ctx.sourceFile(rel)))
       out.push(
         `${rel}:${line} bare \`${MEMBER}\` 'not_found' read: a served 2xx may decode not_found beside its record; ` +
-          `credit through isNotFoundOutcome(fact), veto / gate through mayBeNotFoundOutcome(fact) (${PREDICATES})`,
+          `credit through isNotFoundOutcome(fact), veto / gate through decodesNotFound(fact) (${PREDICATES})`,
       )
   }
   return out
 }
 
 const CLEAN_ORACLE = [
-  "import { isNotFoundOutcome, mayBeNotFoundOutcome } from '../fact-graph/predicates.ts'",
+  "import { isNotFoundOutcome, decodesNotFound } from '../fact-graph/predicates.ts'",
   "/** Doc comments may say semanticOutcome === 'not_found' freely. */",
   'export const gone = f => isNotFoundOutcome(f)',
-  'export const veto = f => mayBeNotFoundOutcome(f)',
+  'export const veto = f => decodesNotFound(f)',
   "export const denied = f => f.semanticOutcome === 'denied'",
-  "export const label = \"f.semanticOutcome === 'not_found'\"",
+  'export const label = "f.semanticOutcome === \'not_found\'"',
   "export const other = f => f.outcome.kind === 'not_found'",
   '',
 ].join('\n')
@@ -100,11 +100,11 @@ const VIOLATING_ORACLE = [
 export const invariant: RepoInvariant = {
   id: 'no-bare-not-found-outcome',
   description:
-    "the decoded not_found outcome is read only through isNotFoundOutcome / mayBeNotFoundOutcome, never a bare 'not_found' compare",
+    "the decoded not_found outcome is read only through isNotFoundOutcome / decodesNotFound, never a bare 'not_found' compare",
   check,
   fixtures: {
     clean: {
-      [PREDICATES]: "export const mayBeNotFoundOutcome = f => f.semanticOutcome === 'not_found'\n",
+      [PREDICATES]: "export const decodesNotFound = f => f.semanticOutcome === 'not_found'\n",
       'src/server/kernel/oracles/readback.ts': CLEAN_ORACLE,
     },
     violating: { 'src/server/kernel/oracles/readback.ts': VIOLATING_ORACLE },

@@ -171,11 +171,12 @@ export const isNotFoundOutcome = (exchange: FactExchange): boolean =>
     exchange.hasTypedDenialError &&
     !exchange.isSubstantive)
 /**
- * VETO / gate polarity only: {@link isNotFoundOutcome} or ANY body decode of `not_found` (a served 2xx included). It may
- * withhold credit or gate a stricter reading, and never credits alone. The only module-level reader of the loose decode.
+ * VETO / gate polarity only: the protocol decode reads `not_found` on any basis, a served 2xx (an error member beside the
+ * record) included. It may withhold credit, gate a stricter reading or label an already-credited refusal, and never
+ * credits alone. The only reader of the loose decode outside this module is this function (`no-bare-not-found-outcome`).
  */
-export const mayBeNotFoundOutcome = (exchange: FactExchange): boolean =>
-  isNotFoundOutcome(exchange) || exchange.semanticOutcome === 'not_found'
+export const decodesNotFound = (exchange: FactExchange): boolean =>
+  exchange.semanticOutcome === 'not_found'
 interface RequestParts {
   readonly parts: readonly string[]
   /** A walk ceiling truncated the request JSON and no complete serialization could replace it (fail closed). */

@@ -1,6 +1,6 @@
 /**
  * scripts/static-invariants/no-bare-not-found-outcome.mts (c60-481b8fb72b): the decoded `not_found` outcome is read only
- * through `isNotFoundOutcome` (credit) / `mayBeNotFoundOutcome` (veto / gate) in the fact-graph predicates module.
+ * through `isNotFoundOutcome` (credit) / `decodesNotFound` (veto / gate) in the fact-graph predicates module.
  * Fixtures over a temp tree (violating fails, clean passes), shapes one by one, and the real runner over this checkout.
  */
 import assert from 'node:assert/strict'
@@ -47,7 +47,7 @@ test('each bare read shape is caught on its own', t => {
     "export const a = f => f['semanticOutcome'] === 'not_found'",
     "export const a = f => f!.semanticOutcome === ('not_found')",
     "export const a = ({ semanticOutcome }) => semanticOutcome === 'not_found'",
-    "export const a = f => `not_found` === f.semanticOutcome",
+    'export const a = f => `not_found` === f.semanticOutcome',
     "export const a = f => {\n  switch (f.semanticOutcome) {\n    case 'not_found':\n      return 1\n  }\n}",
   ]) {
     assert.equal(check(t, { [ORACLE]: `${body}\n` }).length, 1, body)

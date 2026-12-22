@@ -13,8 +13,9 @@ import { safeSerialize, stableJson } from '../fact-graph/oracle-fact-adapter.ts'
 import {
   hasShareOrGrantInput,
   isAuthDenied,
+  decodesNotFound,
   isHttpDeniedOrNotFound,
-  mayBeNotFoundOutcome,
+  isNotFoundOutcome,
 } from '../fact-graph/predicates.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import {
@@ -259,8 +260,9 @@ export const CAPABILITY_FLOOR_CHARS = 8
 export const isDeniedOrNotFoundFact = (fact: FactExchange): boolean =>
   isHttpDeniedOrNotFound(fact.status) ||
   isAuthDenied(fact) ||
+  isNotFoundOutcome(fact) ||
   fact.semanticOutcome === 'denied' ||
-  mayBeNotFoundOutcome(fact)
+  decodesNotFound(fact)
 
 /** A request as the sealed EvidenceView reads it: raw wire text (`null` = no body) and the builder's own decode of it. */
 export interface SealedRequest {
