@@ -7,9 +7,11 @@
  *   blind to exactly one mutator's signal is caught by exactly that mutator (so no mutator is a vacuous pass). The 11
  *   red-team mutators get the same contract over synthetic shape fixtures (DB row bracket capsule, relational oracle
  *   input with a field-scope claim, credential-free write, query-differential pairs, revocation witness).
- * - CLI `main(argv, io)` in-process: seeds from the active C103 TP scenarios (`tests/parity/tp-scenarios/`, vuln twins
+ * - Full-run CLI `main(argv, io)` (`scripts/kernel-clean-twin-scenario-fuzzer.mts`) in-process: seeds from the active
+ *   C103 TP scenarios (`tests/parity/tp-scenarios/`, vuln twins
  *   through the real-seam fast lane) plus the corpus causal seeds and relational model checker, and replays a `--input` KIS snapshot captured from a twin cell through the untouched
  *   kernel (exit 0, applied > 0, 0 FP, < 5s); vacuous / malformed runs exit 2.
+ * - Entries (real process): the `--fast` CLI refuses a full run and names the full entry; both reject bad flags (exit 2).
  * - Pre-check (real process): the dispatcher helper turns a fuzzer counterexample into a persisted structured
  *   rejection, and spawns the real fuzzer script on this worktree end to end.
  */
@@ -42,7 +44,7 @@ import {
   cleanTwinFuzzPrecheck,
   CLEAN_TWIN_FUZZER_REL,
 } from '../scripts/lib/kernel-clean-twin-precheck.mts'
-import { main as fuzzerMain } from '../scripts/kernel-clean-twin-fuzzer.mts'
+import { main as fuzzerMain } from '../scripts/kernel-clean-twin-scenario-fuzzer.mts'
 import { wallClock } from '../scripts/lib/post-job-placement.mts'
 import { spawnPoolScheduler } from '../scripts/lib/post-job-remote-offload.mts'
 import {
@@ -706,6 +708,23 @@ describe('kernel-clean-twin-fuzzer CLI main (in-process, untouched kernel)', () 
     writeFileSync(bad, '{"neither":true}')
     assert.equal((await cli('--no-scenarios', '--input', bad)).status, 2)
     assert.equal((await cli('--bogus')).status, 2)
+  })
+})
+
+describe('fuzzer entries (real process)', () => {
+  const spawnEntry = (entry: string, ...args: string[]) =>
+    spawnSync(process.execPath, [join('scripts', entry), ...args], { cwd: REPO, encoding: 'utf8' })
+  test('the --fast CLI refuses a full run and names the twin-cell scenario entry', () => {
+    const r = spawnEntry('kernel-clean-twin-fuzzer.mts', '--json')
+    assert.equal(r.status, 2, r.stderr)
+    assert.match(r.stderr, /full run .*node scripts\/kernel-clean-twin-scenario-fuzzer\.mts/)
+  })
+  test('both entries reject a bad flag with exit 2', () => {
+    for (const entry of ['kernel-clean-twin-fuzzer.mts', 'kernel-clean-twin-scenario-fuzzer.mts']) {
+      const r = spawnEntry(entry, '--fast', '--worlds', 'x')
+      assert.equal(r.status, 2, `${entry}: ${r.stderr}`)
+      assert.match(r.stderr, /needs an integer/)
+    }
   })
 })
 

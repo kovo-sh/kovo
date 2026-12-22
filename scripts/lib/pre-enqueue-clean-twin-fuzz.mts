@@ -22,6 +22,7 @@
  */
 import type { SpawnSyncReturns } from 'node:child_process'
 import { runBasePinnedGrader } from './base-pinned-grader.mts'
+import { cleanTwinFuzzGrader, GATE_WORLDS } from './clean-twin-fuzz-grader.mts'
 import { CLEAN_TWIN_MUTATORS } from './clean-twin-mutator.mts'
 import { syncGateVerdict } from './merge-infra-spawn-sync.mts'
 import {
@@ -45,11 +46,6 @@ type SpawnText = (
 type Git = (cwd: string, args: string[]) => { code: number; stdout: string; stderr?: string }
 
 export const CLEAN_TWIN_FUZZ_TAG = 'PRE_ENQUEUE_CLEAN_TWIN_FUZZ'
-/** The fuzzer, always read from the base commit (base-pinned-grader.mts), never the merged tree's copy. */
-const FUZZER_SCRIPT = 'scripts/kernel-clean-twin-fuzzer.mts'
-const FUZZER_ARGS = ['--fast', '--worlds', '10000'] as const
-/** Base-tree paths the `--fast` lane reads beyond the grader tree: its seed helpers and the parity corpus. */
-const FUZZER_BASE_PATHS = ['tests/helpers', 'tests/parity/corpus'] as const
 const FUZZ_MAX_BUFFER_BYTES = 64 << 20
 /** kernel-clean-twin-fuzzer.mts: 0 OK, 1 counterexample / stale pin, 2 vacuous / usage / unloadable seed. */
 const FUZZER_EXITS = verdictExits({ 0: 'pass', 1: 'fp', 2: 'vacuous' })
@@ -144,13 +140,7 @@ export function cleanTwinFuzzFailure(
     emit('mutator_link_missing')
     return link
   }
-  const grader = {
-    base: prep.main,
-    entry: FUZZER_SCRIPT,
-    args: FUZZER_ARGS,
-    subject: ['src'],
-    extraBasePaths: FUZZER_BASE_PATHS,
-  }
+  const grader = cleanTwinFuzzGrader(prep.main, GATE_WORLDS)
   const r = runBasePinnedGrader(grader, {
     cwd: wt,
     env: deps.env,
@@ -172,7 +162,7 @@ export function cleanTwinFuzzFailure(
   const fp = String(r.stderr ?? '')
     .split('\n')
     .find(l => l.startsWith('CLEAN_TWIN_FP '))
-  const first = `${CLEAN_TWIN_FUZZ_TAG} FAIL: node ${FUZZER_SCRIPT}@${prep.main.slice(0, 12)} ${FUZZER_ARGS.join(' ')} -> ${how}`
+  const first = `${CLEAN_TWIN_FUZZ_TAG} FAIL: node ${grader.entry}@${prep.main.slice(0, 12)} ${grader.args.join(' ')} -> ${how}`
   const tail = outputTail(`${r.stdout ?? ''}\n${r.stderr ?? ''}`)
   return conclusive({
     reason: 'static',

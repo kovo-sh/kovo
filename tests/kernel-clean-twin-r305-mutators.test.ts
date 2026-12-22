@@ -10,9 +10,7 @@
  * - Auto-shrinker: a confirming chain shrinks to its single culprit step and the exchanges the confirmation rests on.
  */
 import assert from 'node:assert/strict'
-import { dirname, resolve } from 'node:path'
 import { describe, test } from 'node:test'
-import { fileURLToPath } from 'node:url'
 
 import {
   CLEAN_TWIN_MUTATORS,
@@ -41,7 +39,6 @@ import {
 } from '../scripts/lib/clean-twin-corpus-seeds.mts'
 import { R305_MINT_PREFIX as P } from '../scripts/lib/clean-twin-mutators-r305-a.mts'
 
-const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CANARY = 'kovo_tc_r305_victim_0123456789abcdef'
 
 type Ex = Record<string, unknown>
@@ -421,7 +418,7 @@ describe('TP-to-clean-twin monotonicity sweep', () => {
       assert.match(skipped.reason, /^injectInertRoleShellNamingProber\(tenant_name\): /)
   })
   test('real kernel: every point over every confirmed corpus TP and DB bracket seed rejects (0 FP)', () => {
-    const corpus = corpusCausalSeeds(REPO)
+    const corpus = corpusCausalSeeds()
     assert.ok(corpus.length > 0, 'no corpus causal seeds')
     const causal = monotonicitySweep(corpus, s => evaluateEither(s, MODEL_EVALUATORS))
     assert.deepEqual(causal.skippedBaselines, [])
@@ -465,7 +462,7 @@ describe('F2d prober-own-object denormalized seed (R3-05 P0 eb92f8a5d9be)', () =
     assert.equal(f2d.mutate(READ).applied, false)
   })
   test('real kernel: every confirmed tenancy_canary corpus TP it reaches rejects', () => {
-    const reached = corpusCausalSeeds(REPO).filter(f => f2d.mutate(f.subject).applied)
+    const reached = corpusCausalSeeds().filter(f => f2d.mutate(f.subject).applied)
     assert.ok(reached.length > 0, 'F2d reaches no recorded corpus TP')
     for (const f of reached) {
       const r = f2d.mutate(f.subject)

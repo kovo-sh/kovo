@@ -11,6 +11,7 @@
  */
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 import { createKernel, type CausalProofRequest } from '../../src/server/kernel/index.ts'
 import {
@@ -42,6 +43,8 @@ import { isRec, type FuzzSubject } from './clean-twin-subject.mts'
 
 /** Literal directory reference: test-impact seeds this walker's suites from an added corpus case. */
 export const CORPUS_REL = 'tests/parity/corpus'
+/** This checkout's corpus (a concrete root: the seeds are a function of this tree, so their reach is exact). */
+const CORPUS_DIR = fileURLToPath(new URL(`../../${CORPUS_REL}/`, import.meta.url))
 const PIN_KEY = '"causalSealerPins"'
 
 const kernel = createKernel()
@@ -134,9 +137,9 @@ export function evaluateEither(
   return { confirmed: false, rejectedBy: rejected.join(',') }
 }
 
-/** Every confirming relational TP sealer pin of the corpus under `repo`, sorted by fixture id. */
-export function corpusCausalSeeds(repo: string): FuzzFixture[] {
-  return loadAllCorpusSeeds(repo).causal
+/** Every confirming relational TP sealer pin of the corpus, sorted by fixture id. */
+export function corpusCausalSeeds(): FuzzFixture[] {
+  return loadAllCorpusSeeds().causal
 }
 
 const ledgerSize = (f: FuzzFixture): number => causalOf(f.subject)?.ledger.length ?? 0
@@ -239,8 +242,8 @@ const EITHER: ModelEvaluator = {
 }
 const LIFECYCLE_FAMILIES = new Set(['temporal_revocation'])
 
-export function corpusLifecycleSeeds(repo: string): LifecycleSeed[] {
-  return loadAllCorpusSeeds(repo).lifecycle
+export function corpusLifecycleSeeds(): LifecycleSeed[] {
+  return loadAllCorpusSeeds().lifecycle
 }
 
 /** Both corpus seed lanes of one walk: the relational causal fuzz seeds and the Auth-Lifecycle seeds. */
@@ -250,12 +253,12 @@ export interface CorpusSeeds {
 }
 
 /**
- * One pass over the corpus under `repo` (each file read and parsed once, each TP sealer pin judged by
+ * One pass over this checkout's corpus `CORPUS_DIR` (each file read and parsed once, each TP sealer pin judged by
  * `kernel.evaluateCausalProof` exactly once and its capsule captured from that one verdict): the relational causal
  * seeds (`corpusCausalSeeds`) and the lifecycle seeds (`corpusLifecycleSeeds`), each sorted by file then pin order.
  */
-export function loadAllCorpusSeeds(repo: string): CorpusSeeds {
-  const dir = join(repo, CORPUS_REL)
+export function loadAllCorpusSeeds(): CorpusSeeds {
+  const dir = CORPUS_DIR
   const causal: FuzzFixture[] = []
   const lifecycle: LifecycleSeed[] = []
   for (const file of readdirSync(dir)

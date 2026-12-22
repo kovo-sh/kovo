@@ -3,19 +3,19 @@
 /**
  * Pre-R3-05 counterexample clean-twin mutation fuzzer (`<5s`, `$0`).
  *
- * Seeds: every `active` record of the C103 TP scenario registry (`tests/parity/tp-scenarios/*.json`) the twin-cell spine
- * has a recipe for. Each vuln twin runs once through the real-seam fast lane (`runTwinCell`: in-process seam pool ->
- * real broker + fact log -> `createCodingProveHost` -> untouched kernel), and every confirmed Kernel-Input Snapshot it
- * persisted becomes a mutation seed (plus any persisted `KernelInputSnapshotV1` or oracle-input case passed via
- * `--input <path>`, repeatable). Every applicable counterexample mutator from `scripts/lib/clean-twin-mutator.mts` is
- * applied and each mutant replays through the untouched kernel (`evaluateSnapshot()` for KIS snapshots,
- * `createKernel()` for direct oracle inputs).
+ * Seeds: every persisted `KernelInputSnapshotV1` or oracle-input case passed via `--input <path>` (repeatable), the fast
+ * lane's corpus seeds below, and on a full run (`scripts/kernel-clean-twin-scenario-fuzzer.mts`, the same CLI plus the
+ * twin-cell scenario lane) the confirmed Kernel-Input Snapshots of every `active` C103 TP scenario vuln twin. Every
+ * applicable counterexample mutator from `scripts/lib/clean-twin-mutator.mts` is applied and each mutant replays through
+ * the untouched kernel (`evaluateSnapshot()` for KIS snapshots, `createKernel()` for direct oracle inputs). This entry
+ * runs `--fast` / `--no-scenarios` only (a default run exits 2 naming the full entry), so its module graph is the
+ * fuzzer, its mutators, the corpus seeds and the kernel: never the seam pool or the app it loads.
  *
  * Fast lane (`clean-twin-corpus-seeds.mts`, both modes): every recorded relational true-positive causal sealer pin of
  * `tests/parity/corpus/` the kernel still confirms is a further seed (replayed through BOTH `kernel.evaluateCausalProof` and
  * `evaluateSnapshot`; either confirming a mutant is an FP), and the exhaustive relational model checker (`clean-twin-model-checker.mts`: 1,024 cells of
  * tenant x role x owner x grant x wire x host order) runs over one seed per proof class. `--fast` runs only this lane
- * (no seam pool, `<5s`); the default full run adds the twin-cell scenario seeds. The same lane runs the 48-cell
+ * (no seam pool, `<5s`); the full run adds the twin-cell scenario seeds. The same lane runs the 48-cell
  * DB-Ownership & Frame-Stability sub-cube over the host DB row bracket seeds (each live red-team finding pinned in the
  * shrink-only `KNOWN_LIVE_DB_FRAME` prints a `KNOWN_LIVE_P0` line instead of failing; a stale pin fails) and the
  * Auth-Lifecycle invariant (`403_revocation`) over the corpus.
@@ -26,8 +26,8 @@
  * Exit 2: usage / fixture-load / unscoreable twin-cell error, or a vacuous run: zero applied mutants overall or on
  * the twin-cell scenario seeds, or a model / DB-frame / lifecycle lane that realized nothing (or left an axis value
  * or invariant unrealized where one is required); see `settleFuzzerRun`.
- * Exit 75 (`INFRA_FAULT_EXIT`): a pool worker crashed or exited without a report — no verdict, never a blame (a job
- * that threw inside a worker is a deterministic fault instead: exit 2).
+ * Exit 75 (`POOL_FAULT_EXIT`, = INFRA_FAULT_EXIT): a pool worker crashed or exited without a report — no verdict,
+ * never a blame (a job that threw inside a worker is a deterministic fault instead: exit 2).
  *
  * Pool (`clean-twin-worker-pool.mts`): the model check, the property world chunks and the single-mutator fuzz shards
  * all queue on one `worker_threads` pool whose workers start as jobs queue (the model check first, right after the
@@ -43,10 +43,6 @@
 import { readFileSync } from 'node:fs'
 import { relative, resolve } from 'node:path'
 
-import {
-  readKernelInputSnapshot,
-  sanitizeKernelInputSnapshot,
-} from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import type { FuzzFixture, FuzzReport, FuzzSubject } from './lib/clean-twin-mutator.mts'
 import {
   DB_FRAME_EVALUATORS,
@@ -69,11 +65,13 @@ import {
   type LifecycleReport,
   type ModelReport,
 } from './lib/clean-twin-model-checker.mts'
-import { assertLocalHeavyAllowed } from './lib/forbid-local-heavy.mts'
-import { INFRA_FAULT_EXIT } from './lib/merge-infra-verdict.mts'
 
-const SCENARIOS_REL = 'tests/parity/tp-scenarios'
-const REPO = resolve(import.meta.dirname, '..')
+/**
+ * EX_TEMPFAIL (`merge-infra-verdict.mts` INFRA_FAULT_EXIT; pinned equal in `tests/clean-twin-worker-pool.test.ts`): a
+ * pool worker crashed or never reported. A local constant so this entry never loads the merge-infra module graph (its
+ * computed `import()` would make every suite spawning the fuzzer an untraceable, always-selected one).
+ */
+const POOL_FAULT_EXIT = 75
 
 interface Args {
   readonly inputs: readonly string[]
@@ -141,65 +139,25 @@ function subjectOf(path: string, raw: unknown): FuzzSubject {
 }
 
 /** A seed whose vuln twin stopped confirming: reported like a non-confirming baseline (never fuzzed). */
-interface SeedMiss {
+export interface SeedMiss {
   readonly fixture: string
   readonly rejectedBy: string | null
 }
 
-/**
- * The confirmed KIS seeds of every `active`, runnable TP scenario vuln twin. An unscoreable cell (`InvalidTwinCell`:
- * unreached fixture, unfired axis, unsound ledger, script failure) throws (exit 2); a verdict breach (the active vuln
- * twin no longer confirms) is a {@link SeedMiss}.
- */
-async function scenarioFixtures(): Promise<{ fixtures: FuzzFixture[]; misses: SeedMiss[] }> {
-  // Loaded only by a full run: `--fast` never pays for the seam pool / scenario catalog module graph.
-  const [{ applyMatrixEnv }, { createSeamPool }, { loadScenarioCatalog, recipeOf }, twin] =
-    await Promise.all([
-      import('../tests/helpers/quirk-kit/matrix-runner.ts'),
-      import('../tests/helpers/quirk-kit/seam-pool.ts'),
-      import('../tests/helpers/tp-scenarios/record-cell.ts'),
-      import('../tests/helpers/tp-scenarios/twin-cell.ts'),
-    ])
-  const { InvalidTwinCell, runTwinCell } = twin
-  const seeds = loadScenarioCatalog().filter(
-    e => e.scenario.status.kind === 'active' && recipeOf(e).kind === 'runnable',
-  )
-  applyMatrixEnv()
-  const pool = await createSeamPool()
-  const fixtures: FuzzFixture[] = []
-  const misses: SeedMiss[] = []
-  try {
-    for (const entry of seeds) {
-      const fixture = `${SCENARIOS_REL}/${entry.stem}.json`
-      let cell
-      try {
-        cell = await runTwinCell(pool, entry, 'vuln')
-      } catch (err) {
-        if (err instanceof InvalidTwinCell) throw err
-        misses.push({ fixture, rejectedBy: err instanceof Error ? err.message : String(err) })
-        continue
-      }
-      const { kisRows: rows, kisExchanges: exchanges } = cell
-      const confirmed = rows.filter(r => r.outcome === 'confirmed')
-      if (confirmed.length === 0) {
-        misses.push({ fixture, rejectedBy: rows.at(-1)?.reasonCode ?? 'no_kernel_input_snapshot' })
-        continue
-      }
-      for (const [i, row] of confirmed.entries()) {
-        const read = readKernelInputSnapshot(row.snapshotJson, exchanges)
-        if (!read.ok)
-          throw new Error(`${fixture}: unparseable ${row.oracle} KIS capsule (${read.reason})`)
-        fixtures.push({
-          fixture: `${fixture}#${row.oracle}.${i}`,
-          subject: { kind: 'kis', snapshot: sanitizeKernelInputSnapshot(read.snapshot) },
-        })
-      }
-    }
-  } finally {
-    await pool.dispose()
-  }
-  return { fixtures, misses }
+/** The twin-cell scenario lane's seeds: the confirmed KIS fixtures plus the vuln twins that stopped confirming. */
+export interface ScenarioSeeds {
+  readonly fixtures: FuzzFixture[]
+  readonly misses: SeedMiss[]
 }
+
+/**
+ * Where a default (not `--fast`, not `--no-scenarios`) run gets its twin-cell scenario seeds. This entry runs without
+ * them (`absent`: such a run exits 2 naming the full entry), so its module graph never holds the seam pool, the
+ * scenario catalog or the app they load; `kernel-clean-twin-scenario-fuzzer.mts` supplies `twin_cells`.
+ */
+export type ScenarioLane =
+  | { readonly kind: 'absent' }
+  | { readonly kind: 'twin_cells'; readonly load: () => Promise<ScenarioSeeds> }
 
 function inputFixtures(args: Args): FuzzFixture[] {
   return args.inputs.map(p => {
@@ -209,13 +167,20 @@ function inputFixtures(args: Args): FuzzFixture[] {
 }
 
 /** Output sinks; the CLI entry binds them to `process.stdout` / `process.stderr`. */
-interface FuzzerIo {
+export interface FuzzerIo {
   readonly stdout: (chunk: string) => void
   readonly stderr: (chunk: string) => void
 }
 
-/** Run the fuzzer over `argv` (the CLI args after the script path); resolves to the process exit code. */
-export async function main(argv: readonly string[], io: FuzzerIo): Promise<number> {
+/**
+ * Run the fuzzer over `argv` (the CLI args after the script path) with the twin-cell seeds of `lane`; resolves to the
+ * process exit code.
+ */
+export async function main(
+  argv: readonly string[],
+  io: FuzzerIo,
+  lane: ScenarioLane,
+): Promise<number> {
   const started = performance.now()
   let args: Args
   try {
@@ -224,11 +189,19 @@ export async function main(argv: readonly string[], io: FuzzerIo): Promise<numbe
     io.stderr(`kernel-clean-twin-fuzzer: ${err instanceof Error ? err.message : String(err)}\n`)
     return 2
   }
+  if (args.scenarios && !args.fast && lane.kind === 'absent') {
+    io.stderr(
+      // Prose, never a path literal: the test selector would trace one as an edge into the scenario lane's graph.
+      'kernel-clean-twin-fuzzer: this entry runs --fast or --no-scenarios; the full run (twin-cell scenario seeds) ' +
+        'is: node scripts/kernel-clean-twin-scenario-fuzzer.mts\n',
+    )
+    return 2
+  }
   // Every CPU lane (model check, property worlds, single-mutator fuzz) queues on this one pool; a worker starts when a
   // queued job finds none idle, so a lone `--input` case loads the kernel graph on one thread, not on every core.
   const pool = createCleanTwinPool()
   try {
-    return await runLanes(args, pool, io, started)
+    return await runLanes(args, lane, pool, io, started)
   } finally {
     await pool.close()
   }
@@ -237,6 +210,7 @@ export async function main(argv: readonly string[], io: FuzzerIo): Promise<numbe
 /** The lanes of one run on `pool`, settled in a fixed order; resolves to the process exit code. */
 async function runLanes(
   args: Args,
+  lane: ScenarioLane,
   pool: CleanTwinPool,
   io: FuzzerIo,
   started: number,
@@ -251,7 +225,7 @@ async function runLanes(
   try {
     fixtures = inputFixtures(args)
     if (args.scenarios) {
-      const corpus = loadAllCorpusSeeds(REPO)
+      const corpus = loadAllCorpusSeeds()
       modelRun = pool.submit({ kind: 'model', seeds: modelSeedsOf(corpus.causal) })
       // The world tables are computed here, on this thread, while the model check's worker starts up.
       worlds =
@@ -265,8 +239,8 @@ async function runLanes(
       lifecycle = checkLifecycleInvariants(corpus.lifecycle)
       fixtures = [...corpus.causal, ...fixtures]
     }
-    if (args.scenarios && !args.fast) {
-      const seeded = await scenarioFixtures()
+    if (args.scenarios && !args.fast && lane.kind === 'twin_cells') {
+      const seeded = await lane.load()
       fixtures = [...seeded.fixtures, ...fixtures]
       misses = seeded.misses
       scenarioSeeds = seeded.fixtures.map(f => f.fixture)
@@ -298,7 +272,7 @@ async function runLanes(
     io.stderr(
       `kernel-clean-twin-fuzzer: ${lane}: ${err instanceof Error ? err.message : String(err)}\n`,
     )
-    return threw === undefined ? INFRA_FAULT_EXIT : 2
+    return threw === undefined ? POOL_FAULT_EXIT : 2
   }
   const report = {
     ...fuzzEnd.value,
@@ -458,10 +432,13 @@ export function settleFuzzerRun(run: FuzzerRun, io: FuzzerIo): number {
 }
 
 if (import.meta.main) {
-  // LOCAL_DISABLED_FORBID_HEAVY: exit 75 where the pool parks `local`; `--fast` is pure in-process replay (no seam pool).
-  if (!process.argv.includes('--fast')) assertLocalHeavyAllowed('kernel-clean-twin-fuzzer')
-  process.exitCode = await main(process.argv.slice(2), {
-    stdout: chunk => process.stdout.write(chunk),
-    stderr: chunk => process.stderr.write(chunk),
-  })
+  // Pure in-process replay (no seam pool): never LOCAL_DISABLED_FORBID_HEAVY (the scenario entry is the heavy run).
+  process.exitCode = await main(
+    process.argv.slice(2),
+    {
+      stdout: chunk => process.stdout.write(chunk),
+      stderr: chunk => process.stderr.write(chunk),
+    },
+    { kind: 'absent' },
+  )
 }

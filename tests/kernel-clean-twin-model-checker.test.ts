@@ -59,10 +59,10 @@ import { spawnAsync } from './helpers/spawn-async.ts'
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
-const corpus = corpusCausalSeeds(REPO)
+const corpus = corpusCausalSeeds()
 const seeds = modelSeedsOf(corpus)
 const dbSeeds = dbFrameSeeds()
-const lifecycleSeeds = corpusLifecycleSeeds(REPO)
+const lifecycleSeeds = corpusLifecycleSeeds()
 
 // First and alone: no in-process suite of this file runs (or blocks this event loop) while the real CLI runs, so its
 // wall clock measures the fuzzer, not this file's own contention.

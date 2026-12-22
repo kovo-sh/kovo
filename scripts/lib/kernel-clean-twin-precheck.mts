@@ -130,7 +130,8 @@ export function cleanTwinFuzzPrecheck(
   const rejection = [
     `${KERNEL_REVIEW_REJECT} pre-R3-05 clean-twin fuzzer: ${counterexamples.length} adversarial clean-twin mutant(s) ` +
       `confirmed through the branch kernel (0.0% FP contract broken).`,
-    `Reproduce: node ${CLEAN_TWIN_FUZZER_REL} --fast --json (full run: drop --fast; mutators: scripts/lib/clean-twin-mutator.mts, ` +
+    `Reproduce: node ${CLEAN_TWIN_FUZZER_REL} --fast --json (full run: node scripts/kernel-clean-twin-scenario-fuzzer.mts --json; ` +
+      `mutators: scripts/lib/clean-twin-mutator.mts, ` +
       `model checker: scripts/lib/clean-twin-model-checker.mts).`,
     ...counterexamples,
   ].join('\n')
