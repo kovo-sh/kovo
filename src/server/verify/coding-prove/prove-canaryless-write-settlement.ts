@@ -229,7 +229,7 @@ export async function settleCanarylessCausalWrite(
  */
 const UNBRACKETED_PROBE_REMEDY =
   ' The DB bracket wrapped an earlier write of this round, not the bound probe: send the probe write as' +
-  ' kovo.diff({ probe: () => kovo.http(...) }) (or as the round\'s first cross-tenant write) so the host brackets it live.'
+  " kovo.diff({ probe: () => kovo.http(...) }) (or as the round's first cross-tenant write) so the host brackets it live."
 
 /** The actionable remedy a named host producer miss carries (empty: its reason alone is the diagnostic). */
 const remedyOf = (reason: string): string =>

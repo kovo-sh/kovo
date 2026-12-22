@@ -338,10 +338,7 @@ export type DbWriteBracketOpening = 'opened_on_hop' | 'not_opened'
  * sending it (`kovo.bind({ probe: r })`: no role rides it at send time, so the bracket is captured speculatively).
  * `null`: any other tagged or anonymous hop never opens one.
  */
-function bracketOpenerOf(
-  core: ProveHostCore,
-  hop: PreProbeHop,
-): DbBracketScope['opener'] | null {
+function bracketOpenerOf(core: ProveHostCore, hop: PreProbeHop): DbBracketScope['opener'] | null {
   if (hop.role === 'probe') return 'claimed_probe'
   if (hop.role !== undefined || !personaInfoOf(core, hop.persona).authenticated) return null
   return 'unclaimed_write'

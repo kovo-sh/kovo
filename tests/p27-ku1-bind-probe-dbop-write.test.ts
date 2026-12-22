@@ -169,7 +169,10 @@ async function startApp(t: Pick<TestContext, 'after'>, file: string, twin: Twin)
         }
         if (!permitted) return send(403, { error: 'forbidden' })
         const next = twin === 'counter' ? 'status + 1' : '200'
-        db.prepare(`UPDATE records SET status = ${next}, updated_at = ? WHERE id = ?`).run(now(), id)
+        db.prepare(`UPDATE records SET status = ${next}, updated_at = ? WHERE id = ?`).run(
+          now(),
+          id,
+        )
         return send(200, { ok: true })
       } finally {
         db.close()
@@ -317,7 +320,11 @@ async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
       })),
     ),
   })
-  const out = await host.runProofScript({ oracle: 'tenancy_canary', mode: 'write', script: s.script })
+  const out = await host.runProofScript({
+    oracle: 'tenancy_canary',
+    mode: 'write',
+    script: s.script,
+  })
   const db = new DatabaseSync(file, { readOnly: true })
   const status = (pk: string) =>
     (db.prepare('SELECT status AS s FROM records WHERE id = ?').get(pk) as { s: number }).s
@@ -327,7 +334,8 @@ async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
 }
 
 const OWN = `/api/records/${ROWS.alice}`
-const APPROVE = (pk: string) => `kovo.http('alice', { method: 'POST', url: '/api/records/${pk}/approve' })`
+const APPROVE = (pk: string) =>
+  `kovo.http('alice', { method: 'POST', url: '/api/records/${pk}/approve' })`
 /** The bound form: alice's own read, then the approve sent bare and bound as the round's probe afterwards. */
 const BOUND = `await kovo.http('alice', { method: 'GET', url: '${OWN}' });
   const r = await ${APPROVE(ROWS.victim)};
@@ -343,7 +351,10 @@ function assertConfirmed(r: Run): void {
   assert.equal(r.out.confirmed, true, dump(r))
   assert.ok((r.counters.get('coding_prove.causal_write.db_row_diff.confirmed') ?? 0) >= 1, dump(r))
   assert.ok((r.counters.get('coding_prove.db_row_bracket.peer_own_repeat_sent') ?? 0) >= 1, dump(r))
-  assert.ok((r.counters.get('coding_prove.db_row_snapshot.s6PeerRepeat.complete') ?? 0) >= 1, dump(r))
+  assert.ok(
+    (r.counters.get('coding_prove.db_row_snapshot.s6PeerRepeat.complete') ?? 0) >= 1,
+    dump(r),
+  )
 }
 
 function assertRejected(r: Run, reasonCode: string, dbReason: string): void {
@@ -413,7 +424,10 @@ describe('P27-KU1: a probe the bracket did not wrap fails closed; a kovo.diff pr
       await ${APPROVE(ROWS.sibling)};
       await kovo.diff({ probe: () => ${APPROVE(ROWS.victim)} });`
     const r = await prove(t, { twin: 'vulnerable', script })
-    assert.ok((r.counters.get('coding_prove.db_row_bracket.unclaimed_superseded') ?? 0) >= 1, dump(r))
+    assert.ok(
+      (r.counters.get('coding_prove.db_row_bracket.unclaimed_superseded') ?? 0) >= 1,
+      dump(r),
+    )
     assert.ok((r.counters.get('coding_prove.db_row_bracket.armed') ?? 0) >= 1, dump(r))
     // alice's served write before `s0` may have granted her the row: the kernel's run veto refuses (0 FP).
     assertRejected(r, 'causal_boundary_uncontrolled', 'db_row_diff_actor_prior_write')
