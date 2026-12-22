@@ -179,7 +179,13 @@ describe('c60-0507405d8e: the probed leaf is exempt only against its anchor', ()
       hopId: 'create',
     })
     // A mint-carrying owner write that sent or addressed the leaf hands an existing object out (a share), never mints it.
-    const sent = write('share', 2, '/api/shares', `{"note":"${OBJ}","msg":"${SEED}"}`, `{"note":"${OBJ}"}`)
+    const sent = write(
+      'share',
+      2,
+      '/api/shares',
+      `{"note":"${OBJ}","msg":"${SEED}"}`,
+      `{"note":"${OBJ}"}`,
+    )
     assert.deepEqual(mintedVerdict([sent], readAnchor, [SEED]), relay('probe'))
     const addressed = write('share', 2, `/api/notes/${OBJ}`, `{"msg":"${SEED}"}`, `{"id":"${OBJ}"}`)
     assert.deepEqual(mintedVerdict([addressed], readAnchor, [SEED]), relay('probe'))
