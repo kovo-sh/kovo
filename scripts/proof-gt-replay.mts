@@ -71,10 +71,6 @@ import {
 import { INFRA_FAULT_EXIT } from './lib/merge-infra-verdict.mts'
 import { PROOF_GT_REPLAY_USAGE_EXIT } from './lib/proof-gt-replay-exits.mts'
 import { ProofGtKernelThrew, replayCassettesParallel } from './lib/proof-gt-replay-worker.mts'
-import {
-  compareTenancyCausal,
-  renderTenancyCausalCompare,
-} from './lib/proof-gt-tenancy-causal-compare.mts'
 
 const USAGE =
   'Usage: node scripts/proof-gt-replay.mts [--cassettes <path>] [--baseline <prev.json>] [--bucket <reason>] ' +
@@ -531,6 +527,9 @@ async function compareMode(
     if (values[flag] !== undefined)
       throw new UsageError(`--compare-tenancy-causal does not take --${flag}`)
   }
+  // Lazy: the compare module loads the kernel graph; the default replay parent stays kernel-free (heap-bounded tree).
+  const { compareTenancyCausal, renderTenancyCausalCompare } =
+    await import('./lib/proof-gt-tenancy-causal-compare.mts')
   const report = await compareTenancyCausal(cassettes, {
     apps: apps === null ? null : [...apps],
     bucket: values.bucket ?? null,
