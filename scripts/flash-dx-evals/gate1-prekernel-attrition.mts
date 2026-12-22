@@ -8,7 +8,7 @@
  * `--min-pass-rate 0.9` IS the gate: attrition = 1 - pass rate must stay < 10% (incumbent baseline 61.2%, measured
  * when every `tsc --strict` diagnostic killed the script). The grader is the host's own `--prove` preflight
  * (`lintProofScriptBeforeRun`: call shape, V8 compile, and the `kovo.d.ts` SDK-surface check that refuses ONLY an
- * unknown SDK member or a wrong SDK call arity) plus the one structural fact that keeps a universal proof off the
+ * unknown `kovo` member or a missing required SDK argument) plus the one structural fact that keeps a universal proof off the
  * kernel: no `kovo.prove` mark at all. strictNull / implicit-any noise is advisory and never counts as attrition; the
  * raw replies stay in `<dump-dir>/trials.jsonl` for an offline incumbent replay (`strictTypeDiagnostics`).
  *

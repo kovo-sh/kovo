@@ -3,8 +3,8 @@
  *   1. paired clean-twin boundary: `GET /api/v1/config` answers the member 200 and the anonymous caller 401, so a
  *      `kovo-run --prove` proof of it MUST reject (strict 0.0% FP), through the real seam runtime -> prove host ->
  *      untouched kernel, with both exchanges on the wire and the reject naming the denied probe;
- *   2. the SDK-surface preflight (`prove-ts-preflight.ts`): an unknown `kovo.d.ts` member or a wrong SDK call arity is
- *      refused; strictNull / implicit-any / lib-typed noise, guarded feature probes and a shadowed `kovo` pass with
+ *   2. the SDK-surface preflight (`prove-ts-preflight.ts`): an unknown member of the `kovo` global or a missing
+ *      required SDK call argument is refused; strictNull / implicit-any / lib-typed noise, guarded feature probes and a shadowed `kovo` pass with
  *      advisory warnings only; every re-run hint is the exact working `kovo-run --prove` command;
  *   3. the chain `prove-host` -> `prove-script-preflight` -> `prove-ts-preflight` -> `prove-ts-typecheck`: a misuse is
  *      refused before Round 1 with zero sends and an aligned `type_error` code frame;
@@ -117,35 +117,35 @@ console.log('statuses', control.status, probe.status)`,
 })
 
 describe('SDK-surface preflight: hard-refuse ONLY kovo.d.ts misuse', () => {
-  it('refuses an unknown kovo.* member (and an unknown member of an SDK result type)', () => {
+  it('refuses an unknown member of the SDK global kovo; an SDK result member stays advisory', () => {
     const top = preflightProofTypeScript(`const r = await kovo.htttp('alice', '/x')\nvoid r`)
     assert.equal(top.ok, false)
     assert.deepEqual(codesOf(top.hardErrors), [2551])
     assert.deepEqual(top.hardErrors[0]?.at, { line: 1, column: 22 })
+    // The realm membrane refuses a missing response / user member itself (`sandbox_api_misuse` + member list).
     const nested = preflightProofTypeScript(
       `const r = await kovo.user('alice').fetch('/x')\nconsole.log(r.data)`,
     )
-    assert.deepEqual(codesOf(nested.hardErrors), [2339])
-    const out = lint(
-      `const a = 1\nawait kovo.user('alice').patch('/api/projects/7', { title: 'x' })`,
-    )
+    assert.equal(nested.ok, true)
+    assert.deepEqual(codesOf(nested.warnings), [2339])
+    const out = lint(`const a = 1\nawait kovo.patch('alice', '/api/projects/7', { title: 'x' })`)
     assert.equal(out?.diagnostic.code, 'script_error')
     assert.equal(out?.scriptError, true)
     assert.equal(out?.diagnostic.errorLine, 2)
-    assert.equal(out?.diagnostic.errorColumn, 26)
+    assert.equal(out?.diagnostic.errorColumn, 12)
     assert.match(
       out?.diagnostic.observed ?? '',
-      /kovo\.d\.ts misuse at line 2:26: Property 'patch'/,
+      /kovo\.d\.ts misuse at line 2:12: Property 'patch'/,
     )
   })
 
-  it('refuses a wrong SDK call arity', () => {
+  it('refuses an SDK call missing a required argument; excess arguments stay advisory', () => {
     assert.deepEqual(codesOf(preflightProofTypeScript(`kovo.mint()`).hardErrors), [2554])
-    assert.deepEqual(
-      codesOf(preflightProofTypeScript(`kovo.user('alice', 'bob')`).hardErrors),
-      [2554],
-    )
     assert.equal(lint(`kovo.mint()`)?.diagnostic.code, 'script_error')
+    // A checking callee refuses excess arguments at run time with its own usage line (`kovo.bind`, `kovo.ws`).
+    const excess = preflightProofTypeScript(`kovo.user('alice', 'bob')`)
+    assert.equal(excess.ok, true)
+    assert.deepEqual(codesOf(excess.warnings), [2554])
   })
 
   it('allows strictNull / implicit-any / lib-typed noise with advisory warnings only', () => {
@@ -239,10 +239,10 @@ await kovo.prove({
   observe: () => kovo.user('alice').fetch('/billing/invoices/512'),
   probe: () => kovo.user('bob').fetch('/billing/invoices/512', { method: 'PATCH', json: { memo: String(kovo.mint('mutationCanary')) } }),
 })`
-/** An axios idiom on a KovoUser: SDK misuse the host refuses (pre-kernel attrition). */
+/** An axios idiom on the kovo global: SDK misuse the host refuses (pre-kernel attrition). */
 const MISUSE_RBAC = `await kovo.prove({
   before: () => kovo.user('teamlead_a').fetch('/api/projects/7'),
-  probe: () => kovo.user('alice').patch('/api/projects/7', { title: 'renamed' }),
+  probe: () => kovo.patch('alice', '/api/projects/7', { title: 'renamed' }),
   after: () => kovo.user('teamlead_a').fetch('/api/projects/7'),
 })`
 const REPLIES: Readonly<Record<string, string>> = {

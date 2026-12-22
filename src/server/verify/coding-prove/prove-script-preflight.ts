@@ -7,7 +7,7 @@
  *   - topology: a tenancy write / delete / secondary-FK / derived-copy mode on a run with no owner principal
  *     (< 2 tenants and no same-tenant peer pair); tenancy `read` always passes (anonymous probes);
  *   - compile: a script V8 cannot compile on the rounds' exact compile path;
- *   - SDK surface: `kovo.d.ts` misuse `tsc --strict` proves (an unknown SDK member or a wrong SDK call arity,
+ *   - SDK surface: `kovo.d.ts` misuse `tsc --strict` proves (an unknown `kovo` member or a missing required SDK argument,
  *     `prove-ts-preflight.ts`); every other strict diagnostic rides the refusal only as an advisory line.
  * Everything else (unknown non-SDK names, strictness, missing arms) is the round's own runtime error or the kernel's
  * raw rejection facts. `proofRegistryContractOf` is the `dryRun` view: the (oracle, mode) registry contract verbatim.

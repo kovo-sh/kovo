@@ -1,11 +1,14 @@
 /**
  * The `--prove` SDK-surface preflight (`layer: verify`): ONE cached `tsc --strict` pass of a proof script, wrapped like
  * the round's async IIFE, against the run's generated `kovo.d.ts` (`renderKovoSdkDts()`) plus the ES2022 + DOM libs.
- * It hard-refuses ONLY `kovo.d.ts` misuse the compiler proves, where the object / callee resolves to a declaration in
- * `/kovo.d.ts` (the compiler's own symbol, never a name match):
- *   - an unguarded member the SDK type does not declare (TS2339 / TS2551); a `typeof` / optional-chain feature probe
- *     (`typeof kovo.x`, `kovo.x?.()`) can never throw, so it stays a warning;
- *   - a call to an SDK-declared function with the wrong argument count (TS2554 / TS2555 / TS2575).
+ * It hard-refuses ONLY `kovo.d.ts` misuse the compiler proves, resolved through the compiler's own symbols (never a name
+ * match) to a declaration in `/kovo.d.ts`:
+ *   - an unguarded member the SDK global `kovo` does not declare (TS2339 / TS2551, `kovo.htttp`); a `typeof` /
+ *     optional-chain feature probe (`typeof kovo.x`, `kovo.x?.()`) can never throw, so it stays a warning;
+ *   - a call of an SDK-declared function missing an argument every declared signature requires (TS2554 / TS2555 /
+ *     TS2575, `kovo.mint()`).
+ * A missing member of a value the SDK returns, or an excess argument, is advisory: the round's realm membrane and the
+ * checking callees already refuse those at run time with their own structured `sandbox_api_misuse` usage line.
  * Every other strict diagnostic (strictNullChecks, implicit any, a lib-typed mismatch) is a non-blocking advisory
  * warning: incidental TS strictness never kills a runnable script.
  * Only the script file's own diagnostics are read; the immutable lib files and the SDK declaration are parsed once per
@@ -55,9 +58,9 @@ const OPTIONS: ts.CompilerOptions = {
   types: [],
 }
 
-/** Unknown member of an SDK type (`Property 'x' does not exist on type`, with or without a `Did you mean`). */
+/** Unknown member (`Property 'x' does not exist on type`, with or without a `Did you mean`). */
 const UNKNOWN_MEMBER_CODES: ReadonlySet<number> = new Set([2339, 2551])
-/** Wrong argument count of an SDK-declared call (`Expected N arguments`, `at least N`, `No overload expects N`). */
+/** Argument count mismatch (`Expected N arguments`, `at least N`, `No overload expects N`). */
 const ARITY_CODES: ReadonlySet<number> = new Set([2554, 2555, 2575])
 
 /** Immutable TypeScript lib files, parsed once per process (bounded by the fixed lib set of `OPTIONS`). */
@@ -127,7 +130,11 @@ function isGuardedRead(n: ts.PropertyAccessExpression): boolean {
   )
 }
 
-/** An unguarded `obj.<name>` reported at `pos`, where `obj`'s type is declared in `kovo.d.ts`. */
+/**
+ * An unguarded `kovo.<name>` reported at `pos`, where `kovo` resolves to the SDK global `kovo.d.ts` declares (a shadowing
+ * local never does). A missing member of a value the SDK returns (a response, a user, a mint record) stays advisory: the
+ * round's realm membrane already refuses such a read with its own structured `sandbox_api_misuse` and member list.
+ */
 function sdkUnknownMember(
   checker: ts.TypeChecker,
   chain: readonly ts.Node[],
@@ -137,13 +144,29 @@ function sdkUnknownMember(
   return chain.some(n => {
     if (!ts.isPropertyAccessExpression(n) || n.name.getStart(sf) !== pos || isGuardedRead(n))
       return false
-    const type = checker.getTypeAtLocation(n.expression)
-    return declaredInSdk(type.getSymbol()) || declaredInSdk(type.aliasSymbol)
+    return ts.isIdentifier(n.expression) && declaredInSdk(checker.getSymbolAtLocation(n.expression))
   })
 }
 
-/** A call reported at its callee name or one of its arguments, whose callee is declared in `kovo.d.ts`. */
-function sdkWrongArity(
+/** Arguments a declared signature cannot run without (no `?`, no default, no rest); `null`: no declaration to read. */
+function requiredArgCountOf(sig: ts.Signature): number | null {
+  const decl = sig.getDeclaration() as ts.SignatureDeclaration | undefined
+  if (decl === undefined) return null
+  return decl.parameters.filter(
+    p =>
+      p.questionToken === undefined &&
+      p.initializer === undefined &&
+      p.dotDotDotToken === undefined &&
+      !(ts.isIdentifier(p.name) && p.name.text === 'this'),
+  ).length
+}
+
+/**
+ * A call of an SDK-declared function reported at its callee name or one of its arguments that omits an argument EVERY
+ * declared signature requires. Excess arguments stay advisory: JavaScript ignores them unless the callee checks, and a
+ * checking callee refuses them at run time with its own usage line.
+ */
+function sdkMissingArgument(
   checker: ts.TypeChecker,
   chain: readonly ts.Node[],
   pos: number,
@@ -152,11 +175,17 @@ function sdkWrongArity(
   return chain.some(n => {
     if (!ts.isCallExpression(n) && !ts.isNewExpression(n)) return false
     const callee = ts.isPropertyAccessExpression(n.expression) ? n.expression.name : n.expression
+    const args = n.arguments ?? []
     const anchored =
       n.getStart(sf) === pos ||
       callee.getStart(sf) === pos ||
-      (n.arguments ?? []).some(a => a.getStart(sf) === pos)
-    return anchored && declaredInSdk(checker.getSymbolAtLocation(callee))
+      args.some(a => a.getStart(sf) === pos)
+    if (!anchored || !declaredInSdk(checker.getSymbolAtLocation(callee))) return false
+    if (args.some(a => ts.isSpreadElement(a))) return false
+    const type = checker.getTypeAtLocation(n.expression)
+    const sigs = ts.isNewExpression(n) ? type.getConstructSignatures() : type.getCallSignatures()
+    const required = sigs.map(requiredArgCountOf)
+    return required.length > 0 && required.every(r => r !== null && args.length < r)
   })
 }
 
@@ -164,7 +193,7 @@ function isSdkMisuse(checker: ts.TypeChecker, sf: ts.SourceFile, d: ts.Diagnosti
   if (d.start === undefined) return false
   if (UNKNOWN_MEMBER_CODES.has(d.code))
     return sdkUnknownMember(checker, nodesAt(sf, d.start), d.start, sf)
-  if (ARITY_CODES.has(d.code)) return sdkWrongArity(checker, nodesAt(sf, d.start), d.start, sf)
+  if (ARITY_CODES.has(d.code)) return sdkMissingArgument(checker, nodesAt(sf, d.start), d.start, sf)
   return false
 }
 
@@ -183,8 +212,8 @@ export const tsPreflightLineOf = (f: TsPreflightFinding): string =>
   `script:${f.at.line}:${f.at.column} TS${f.code} ${f.message}`
 
 /**
- * `tsc --strict` of `source` against `kovo.d.ts`: `ok: false` only on SDK misuse (unknown `kovo.d.ts` member or wrong
- * SDK call arity); every other diagnostic is an advisory warning. Deterministic in its input (process-level parse caches and a one-entry memo only).
+ * `tsc --strict` of `source` against `kovo.d.ts`: `ok: false` only on SDK misuse (an unknown `kovo` member or a missing
+ * required SDK call argument); every other diagnostic is an advisory warning. Deterministic in its input (process-level parse caches and a one-entry memo only).
  */
 export function preflightProofTypeScript(source: string): TsPreflightResult {
   const sdkFile = sdkSourceFile()
