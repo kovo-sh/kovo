@@ -36,6 +36,9 @@ import {
   type V9EngineHttpRequest,
 } from '../src/server/engine/live-egress.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
+import { primedEventStore } from './helpers/primed-event-store.ts'
+
+const brokerStore = primedEventStore('llm-first-page-bundle-discovery', after)
 
 /** Direct kernel explore calls with no engine stop gate (auto-matrix proofs always admitted). */
 const UNGATED_AUTO_MATRIX = { kind: 'ungated', reason: 'no_engine_stop_gate' } as const
@@ -140,7 +143,7 @@ function seamRuntime(): RuntimeUnderTest {
       signal: new AbortController().signal,
       broker: new RequestBroker({
         rejectUnauthorized: false,
-        storage: { event: () => {} } as never,
+        storage: brokerStore,
       }),
       storage: { checkBudgetExceeded: () => false, noteEndpointProbe: () => {}, event: () => {} },
       exchangeRecorder: { record: () => ({ id: `bx-${++n}` }) },

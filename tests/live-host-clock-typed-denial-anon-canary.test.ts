@@ -22,6 +22,9 @@ import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import { isWireAuthzDenial } from '../src/server/verify/inline/live-dynamic-role-premises.ts'
 import { isWireTypedEnvelopeDenial } from '../src/server/verify/inline/live-wire-typed-denial.ts'
+import { primedEventStore } from './helpers/primed-event-store.ts'
+
+const brokerStore = primedEventStore('live-host-clock-typed-denial-anon-canary', after)
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -53,7 +56,7 @@ describe('live egress fact-log host clock stamp', () => {
     }
     const broker = new RequestBroker({
       rejectUnauthorized: false,
-      storage: { event: () => {} } as never,
+      storage: brokerStore,
     })
     const factLog = new HostFactLog()
     let n = 0

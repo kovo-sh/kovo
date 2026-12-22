@@ -77,6 +77,9 @@ import {
   SINK_NONCE,
 } from './helpers/browser-sink-custody.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+import { primedEventStore } from './helpers/primed-event-store.ts'
+
+const brokerStore = primedEventStore('wire-shape-live-egress-parity', after)
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -211,7 +214,7 @@ function liveEgress(): Egress {
       signal: new AbortController().signal,
       broker: new RequestBroker({
         rejectUnauthorized: false,
-        storage: { event: () => {} } as never,
+        storage: brokerStore,
       }),
       storage: { checkBudgetExceeded: () => false, noteEndpointProbe: () => {}, event: () => {} },
       exchangeRecorder: { record: () => ({ id: `bx-${++n}` }) },

@@ -29,6 +29,9 @@ import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { createHostFactLog } from '../src/server/verify/coding-prove/support/host-tenancy-helpers.ts'
+import { primedEventStore } from './helpers/primed-event-store.ts'
+
+const brokerStore = primedEventStore('prove-app-stated-limits-route-loopback', after)
 
 const HOP_HEADER = 'x-client-hop'
 const PATH = '/api/reports/q3'
@@ -126,7 +129,7 @@ async function sandwich(app: RequestListener, steps: readonly Step[]) {
         signal: new AbortController().signal,
         broker: new RequestBroker({
           rejectUnauthorized: false,
-          storage: { event: () => {} } as never,
+          storage: brokerStore,
         }),
         storage: { checkBudgetExceeded: () => false, noteEndpointProbe: () => {}, event: () => {} },
         exchangeRecorder: { record: () => ({ id: `bx-${++n}` }) },

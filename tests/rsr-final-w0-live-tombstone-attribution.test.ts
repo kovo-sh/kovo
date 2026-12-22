@@ -41,6 +41,9 @@ import { HOST_PERSONA_FACT_ATTRIBUTED_COUNTER } from '../src/server/verify/codin
 import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { primedEventStore } from './helpers/primed-event-store.ts'
+
+const brokerStore = primedEventStore('rsr-final-w0-live-tombstone-attribution', after)
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -135,7 +138,7 @@ function liveProveCore() {
   // The composition root's isolated-session mint: a real upstream login against the loopback app.
   const broker = new RequestBroker({
     rejectUnauthorized: false,
-    storage: { event: () => {} } as never,
+    storage: brokerStore,
     mintIsolatedSession: async () => {
       const res = await fetch(`${origin}/login`, {
         method: 'POST',
