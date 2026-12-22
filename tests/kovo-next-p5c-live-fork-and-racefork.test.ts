@@ -73,7 +73,7 @@ function forkUniverseOf(
     backend: 'sqlite_tmpfs',
     origin,
     containerName: connection.container,
-    connection,
+    connections: [connection],
     dispose,
   }
 }

@@ -47,7 +47,7 @@ function harness() {
       return {
         kind: 'forked',
         fork: {
-          ...{ forkId, backend: 'sqlite_tmpfs', origin: FORK_ORIGIN, connection },
+          ...{ forkId, backend: 'sqlite_tmpfs', origin: FORK_ORIGIN, connections: [connection] },
           ...{ containerName: connection.container, dispose: async () => {} },
         },
       }
