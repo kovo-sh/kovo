@@ -19,12 +19,21 @@ type WaitOutcome =
       readonly pending: string
     }
 
-/** Appends one ledger row naming `streams` (empty = the dispatcher's argv streams). */
-export type RecordQueueWaitFailure = (streams: readonly string[], message: string) => void
+/** The job a ledger row names: a dispatch job, an appended DAG node's job, or a jobless node's id. */
+export interface QueueWaitJob {
+  readonly stream: string
+  readonly promptFile?: string
+}
+
+/** Appends one ledger row naming `jobs` (never empty: every failed wait names whose wait it was). */
+export type RecordQueueWaitFailure = (
+  jobs: readonly [QueueWaitJob, ...QueueWaitJob[]],
+  message: string,
+) => void
 
 interface DagNodeView {
   readonly id: string
-  readonly job?: { readonly stream: string }
+  readonly job?: QueueWaitJob
 }
 
 type NodeQueueWait<R> = (
@@ -46,31 +55,29 @@ const failureMessage = (gate: string, id: string, q: WaitOutcome): string | null
 
 /** One ledger row for a failed dispatch-wide park (exit 75): `--after-branch` / `--wait-leases` before any worker. */
 export function recordDispatchParkFailure(
-  streams: readonly string[],
+  jobs: readonly [QueueWaitJob, ...QueueWaitJob[]],
   afterBranches: readonly string[],
   exit: number,
   record: RecordQueueWaitFailure,
 ): void {
   const waits = afterBranches.length ? afterBranches.join(',') : '-'
-  record(streams, `dispatch-queue-wait exit=${exit} after_branches=${waits}`)
+  record(jobs, `dispatch-queue-wait exit=${exit} after_branches=${waits}`)
 }
 
 /**
  * Wrap the DAG's per-node waiters so every failed, non-aborted wait (`queue-wait-*` / `exclusive-wait-*`, exit 75)
- * records the node's stream; the waiter's result is returned unchanged.
+ * records the node's own job (an `--append`ed node joins the live `dag`, never the dispatcher's argv jobs) or, for a
+ * jobless (`cmd`) node, its id; the waiter's result is returned unchanged.
  */
 export function ledgerNodeWaitFailures<
   Q extends WaitOutcome,
   E extends WaitOutcome,
   N extends DagNodeView,
 >(host: WaitingHost<Q, E, N>, dag: readonly DagNodeView[], record: RecordQueueWaitFailure): void {
-  const streamsOf = (id: string) => {
-    const stream = dag.find(n => n.id === id)?.job?.stream
-    return stream ? [stream] : []
-  }
+  const jobsOf = (id: string): [QueueWaitJob] => [dag.find(n => n.id === id)?.job ?? { stream: id }]
   const settle = <R extends WaitOutcome>(gate: string, id: string, q: R): R => {
     const message = failureMessage(gate, id, q)
-    if (message !== null) record(streamsOf(id), message)
+    if (message !== null) record(jobsOf(id), message)
     return q
   }
   const { queueWait, exclusiveWait } = host

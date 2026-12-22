@@ -240,14 +240,21 @@ function latestGreenMain(cwd: string): { sha: string; committedAtMs: number } | 
 function markRoomSignoffsDue(
   closed: readonly BacklogItem[],
   items: readonly BacklogItem[],
-  io: { env: Record<string, string | undefined>; cwd: string; now: string; stdout: Writable },
+  io: {
+    env: Record<string, string | undefined>
+    cwd: string
+    now: string
+    stdout: Writable
+    stderr: Writable
+  },
 ): void {
   const rooms = new Set(closed.flatMap(i => i.originRooms ?? []))
   for (const room of rooms) {
     const ofRoom = items.filter(i => i.originRooms?.includes(room))
     if (ofRoom.some(i => i.status !== 'done')) continue
     const landedShas = [...new Set(ofRoom.flatMap(i => (i.landedSha ? [i.landedSha] : [])))]
-    const scope = { kind: 'room', repoRoot: io.cwd } as const
+    const warn = (line: string): void => void io.stderr.write(`${line}\n`)
+    const scope = { kind: 'room', repoRoot: io.cwd, warn } as const
     const input = { originRoom: room, scope, landedShas, dagRunIds: [], now: io.now }
     for (const r of markSignoffDue(input, pendingSignoffsPath(io.env)))
       io.stdout.write(`${signoffDueLine(r)}\n`)
@@ -309,7 +316,7 @@ export function main(
       })
       for (const i of changed)
         stdout.write(`${i.status} ${i.id}${i.landedSha ? ` @${i.landedSha}` : ''}\n`)
-      if (cmd === 'done') markRoomSignoffsDue(closed, after, { env, cwd, now: now(), stdout })
+      if (cmd === 'done') markRoomSignoffsDue(closed, after, { env, cwd, now: now(), stdout, stderr })
       return 0
     }
     if (cmd === PRUNE) {
