@@ -154,12 +154,7 @@ for (const user of ['postgres', 'app']) {
         if (planned.kind !== 'routed') return
         const [route] = planned.routes
         assert.ok(route !== undefined)
-        assert.deepEqual(route.endpoint.aliases, [
-          'app-db-1',
-          'c0ffee012345',
-          'db',
-          'postgres',
-        ])
+        assert.deepEqual(route.endpoint.aliases, ['app-db-1', 'c0ffee012345', 'db', 'postgres'])
         assert.equal(route.endpoint.upstreamHost, LIVE_IP)
         // Wire level: whichever database the client names (or its user, libpq's default) reaches its fork.
         const dbMap = Object.fromEntries(route.server.dbMap)
@@ -199,7 +194,11 @@ test('negative: an env value carrying the live server IPv4 fails closed before l
       signal: AbortSignal.timeout(5_000),
       drop: async () => void drops++,
     })
-    assert.deepEqual(planned, { kind: 'refused', reason: 'db_env_unrewritable' }, JSON.stringify(env))
+    assert.deepEqual(
+      planned,
+      { kind: 'refused', reason: 'db_env_unrewritable' },
+      JSON.stringify(env),
+    )
     assert.equal(drops, 1, 'the checked-out DB fork is dropped')
   }
   // Clean twin: a longer dotted number sharing the prefix is not the live server.

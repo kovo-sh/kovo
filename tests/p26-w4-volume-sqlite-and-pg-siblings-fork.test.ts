@@ -510,7 +510,12 @@ test('LabForkRouter forks every Postgres sibling of every server atomically behi
         upstreamPort: 5432,
         dbMap: { postgres: 'kovo_fork_m', appdb: 'kovo_fork_a', reports: 'kovo_fork_b' },
       },
-      { listenPort: 5432, upstreamHost: '172.18.0.4', upstreamPort: 5432, dbMap: { appdb: 'kovo_fork_c' } },
+      {
+        listenPort: 5432,
+        upstreamHost: '172.18.0.4',
+        upstreamPort: 5432,
+        dbMap: { appdb: 'kovo_fork_c' },
+      },
     ],
   )
   const run = h.calls.find(argv => argv[0] === 'run' && argv.includes('dev.kovo.role=fork'))

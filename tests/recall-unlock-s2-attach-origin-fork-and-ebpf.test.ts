@@ -278,7 +278,10 @@ test('attach fork (Postgres): hardened loopback-published fork against the forke
   assert.ok(pins.every(pin => pin.endsWith(`:${engine.pg.proxyIp(0)}`)))
   assert.deepEqual(run.slice(-3), [`sha256:${'c'.repeat(64)}`, 'node', 'server.js'])
   const named = readLabRunRecord(h.stateDir, 'run-attach-pg')?.containerNames ?? []
-  assert.ok(named.includes(fork.containerName) && named.includes(proxyName), 'both named write-ahead')
+  assert.ok(
+    named.includes(fork.containerName) && named.includes(proxyName),
+    'both named write-ahead',
+  )
   assert.equal(
     readLabRunRecord(h.stateDir, 'run-attach-pg')?.networkName,
     '',

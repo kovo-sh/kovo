@@ -29,7 +29,10 @@ import type {
 } from './lab-fork-pg-wire-proxy.ts'
 
 /** A live PostgreSQL connection (the server's admitted client identity). */
-export type PgLiveConnection = Extract<DbConnection, { engine: 'postgres' | 'mysql' | 'mariadb' }> & {
+export type PgLiveConnection = Extract<
+  DbConnection,
+  { engine: 'postgres' | 'mysql' | 'mariadb' }
+> & {
   readonly engine: 'postgres'
 }
 

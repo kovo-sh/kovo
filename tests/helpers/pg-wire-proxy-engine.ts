@@ -37,7 +37,12 @@ export function pgWireEngine(input: {
   const proxyIps = new Map<string, string>()
   const proxyIp = (n: number): string => `172.18.0.${200 + n}`
   const endpointOf = (ip: string, names: readonly string[]) => ({
-    [input.network]: { NetworkID: `net-${input.network}`, IPAddress: ip, Aliases: names, DNSNames: names },
+    [input.network]: {
+      NetworkID: `net-${input.network}`,
+      IPAddress: ip,
+      Aliases: names,
+      DNSNames: names,
+    },
   })
   return {
     proxyRuns,

@@ -141,7 +141,12 @@ test('the live DB reached only through the user-named default is routed by the p
 })
 
 test('pairs the proxy cannot route fail closed: fork off its server, shared or live-named fork names', () => {
-  const rewrite = (pairs: readonly [{ live: DbConnection; fork: DbConnection }, ...{ live: DbConnection; fork: DbConnection }[]]) =>
+  const rewrite = (
+    pairs: readonly [
+      { live: DbConnection; fork: DbConnection },
+      ...{ live: DbConnection; fork: DbConnection }[],
+    ],
+  ) =>
     rewriteForkDbEnv({
       env: URL_ENV,
       extraEnv: {},
@@ -151,7 +156,10 @@ test('pairs the proxy cannot route fail closed: fork off its server, shared or l
     })
   const other: DbConnection = { ...LIVE, database: 'other' }
   // A fork database on another server than its live one: the proxy dials the live server only.
-  assert.deepEqual(rewrite([{ live: LIVE, fork: { ...CANONICAL, database: 'kovo_fork_0' } }]), REFUSED)
+  assert.deepEqual(
+    rewrite([{ live: LIVE, fork: { ...CANONICAL, database: 'kovo_fork_0' } }]),
+    REFUSED,
+  )
   // Two live DBs of one server sharing a fork name, or a fork named like a live DB of its server.
   assert.deepEqual(
     rewrite([

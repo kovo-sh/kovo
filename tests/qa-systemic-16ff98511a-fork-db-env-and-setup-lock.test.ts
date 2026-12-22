@@ -248,7 +248,8 @@ test('a fork launched concurrently with disposeRun is torn down, never leaked', 
   const engine = deferred<void>()
   const h = await routerHarness(t, { start: async () => WARM, dockerRun: () => engine.promise })
   const forking = h.router.portFor('run-fork-a').fork(AbortSignal.timeout(4_000))
-  const forkRun = (argv: string[]) => argv[0] === 'run' && argv.some(a => a.startsWith('kovo-lab-fork-'))
+  const forkRun = (argv: string[]) =>
+    argv[0] === 'run' && argv.some(a => a.startsWith('kovo-lab-fork-'))
   for (let i = 0; i < 100 && !h.calls.some(forkRun); i++) await new Promise(r => setTimeout(r, 5))
   assert.ok(h.calls.some(forkRun), 'the fork reached docker run')
   const disposing = h.router.disposeRun('run-fork-a')
