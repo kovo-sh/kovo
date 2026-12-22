@@ -288,6 +288,45 @@ interface ProbeOrderedExchange {
   readonly path: string
   readonly actorPersona: string
   readonly roleTag?: string
+  /** The recorded response status (`0` / non-HTTP: no refusal attested, judged fail-closed). */
+  readonly status: number
+}
+
+/**
+ * Explicit server refusals of a write (unauthenticated / forbidden / not found): the request was rejected, so it never
+ * restored the probed state. Every other status (2xx / 3xx / 5xx / unknown) may have mutated it and stays judged.
+ */
+const REFUSED_WRITE_STATUSES: ReadonlySet<number> = new Set([401, 403, 404])
+
+/**
+ * A path's lenient comparison form for the same-path test: dot segments resolved (WHATWG `URL`), percent-decoding,
+ * case, empty segments and trailing slashes folded, so every spelling a server may route to the probed object compares
+ * equal. `null` = undecodable: never provably a different path (fail closed).
+ */
+function lenientPathOf(path: string): string | null {
+  // Concatenated (never a relative reference): a `//x/...` path must not parse as an authority.
+  const resolved = new URL(`http://path.invalid/${path}`).pathname
+  const segments: string[] = []
+  for (const raw of resolved.split('/')) {
+    if (raw === '') continue
+    let decoded: string
+    try {
+      decoded = decodeURIComponent(raw)
+    } catch (err) {
+      if (err instanceof URIError) return null
+      throw err
+    }
+    segments.push(decoded.toLowerCase())
+  }
+  return segments.join('/')
+}
+
+/** A refused (401 / 403 / 404) write to a concrete path provably distinct from the probed one: it restored nothing. */
+function isRefusedSiblingWrite(e: ProbeOrderedExchange, probe: ProbeOrderedExchange): boolean {
+  if (!REFUSED_WRITE_STATUSES.has(e.status)) return false
+  const target = lenientPathOf(e.path)
+  const probed = lenientPathOf(probe.path)
+  return target !== null && probed !== null && target !== probed
 }
 
 /**
@@ -301,7 +340,9 @@ interface ProbeOrderedExchange {
  * evidence roles); an untagged write still inside the tagged readback window (the kernel's window-mutation veto,
  * `intervening_mutation`); and an unauthenticated-persona request (no custody to restore with: the host's anonymous
  * control / body-parity surface). A round with no probe anchor has no probe order to judge (`null`): the host
- * re-judges a tag-free round once its settlement adjudicated one (`adjudicatedProbeMutationRejectOf`).
+ * re-judges a tag-free round once its settlement adjudicated one (`adjudicatedProbeMutationRejectOf`). An explicitly
+ * refused (401 / 403 / 404) write to a sibling's different concrete path is exempt (an exploratory write the server
+ * rejected restores nothing); a same-path write, or any other status, stays fail-closed.
  */
 export function postProbeMutationOf<E extends ProbeOrderedExchange>(
   exchanges: readonly E[],
@@ -320,7 +361,9 @@ export function postProbeMutationOf<E extends ProbeOrderedExchange>(
   for (const e of exchanges) {
     if (e.seq <= lastTaggedSeq || evidence(e) || !isCrudMutationMethod(e.method)) continue
     if (isUnauthenticatedPersonaId(e.actorPersona)) continue
-    if (e.origin === probe.origin && normalizePathTemplate(e.path) === route) return e
+    if (e.origin !== probe.origin || normalizePathTemplate(e.path) !== route) continue
+    if (isRefusedSiblingWrite(e, probe)) continue
+    return e
   }
   return null
 }
