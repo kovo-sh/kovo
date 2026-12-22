@@ -98,6 +98,8 @@ const norm = (v: string | null | undefined): string =>
 const edgeKey = (inferior: string, superior: string): string => `${inferior}${SEP}${superior}`
 const isRec = (v: unknown): v is Record<string, unknown> =>
   Boolean(v) && typeof v === 'object' && !Array.isArray(v)
+/** Veto polarity: `success`, or an `unstable` outcome that may be one. */
+const mayBeServed = (o: CapabilityOutcome): boolean => o === 'success' || o === 'unstable'
 const pass = (reasonCode: string): FactPredicateOutcome => ({ ok: true, reasonCode })
 const fail = (rejectedBy: string, failedStage: string): FactPredicateOutcome => ({
   ok: false,
@@ -556,10 +558,12 @@ function buildTenantLattice(cells: TenantCells): TenantCapabilityLattice {
   }
   const counter = new Set<string>(),
     edges = new Map<string, Set<string>>()
-  // Counter cells are operation-wide (any object).
+  // Counter cells are operation-wide (any object). An `unstable` fact (replay disagreement, ambiguous GraphQL body) may be
+  // either outcome: it counts on BOTH counter sides (veto polarity), never silently.
   for (const byActor of cells.op.values()) {
     for (const [p, sp] of byActor)
-      for (const [q, sq] of byActor) if (p !== q && sp.s > 0 && sq.d > 0) counter.add(edgeKey(p, q))
+      for (const [q, sq] of byActor)
+        if (p !== q && sp.s + sp.u > 0 && sq.d + sq.u > 0) counter.add(edgeKey(p, q))
   }
   // Witness edge: byte-identical request AND operation-wide purity for both principals, never against a counter.
   for (const [exact, byActor] of cells.exact) {
@@ -809,7 +813,8 @@ export function evaluateSuperiorTargetMutation(
           g !== m &&
           norm(g.canonicalActor) === who &&
           mayPrecedeM(g) &&
-          classifyCapabilityOutcome(g) === 'success',
+          // Veto polarity: an `unstable` prior fact may be a success.
+          mayBeServed(classifyCapabilityOutcome(g)),
       )
     )
       return fail('revocation_not_target_specific', 'capability_readback')
