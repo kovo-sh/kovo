@@ -150,7 +150,7 @@ test('a seed that exited 0 is done: the boot waits for the other services withou
   assert.equal(result.kind, 'ready', JSON.stringify(result))
   assert.equal(ups.length, 2)
   const retry = ups[1]
-  assert.deepEqual(retry.slice(0, 3), ['up', '-d', '--wait'])
+  assert.deepEqual(retry.slice(0, 4), ['up', '-d', '--no-build', '--wait'])
   const named = retry.slice(retry.indexOf('--no-deps') + 1)
   assert.deepEqual(named, ['db', 'web'], 'every long-running service, never the seed')
   assert.ok(Number(retry[retry.indexOf('--wait-timeout') + 1]) >= 1)

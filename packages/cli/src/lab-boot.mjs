@@ -134,8 +134,12 @@ const LAB_HOST_ENV = new Set([
   'COMSPEC',
 ])
 const HOSTNAME_MAX = 63
-/** `compose up` arguments shared by boot and restore: detached, waiting for health on the boot wall clock. */
-export const LAB_UP_ARGS = Object.freeze(['up', '-d', '--wait', '--wait-timeout', String(LAB_BOOT_WAIT_MS / 1000)])
+/**
+ * `compose up` arguments shared by boot and restore: detached, waiting for health on the boot wall clock, and never
+ * building. Every image a lab builds goes through boot's sealed build gate (`startLabBuild`, base-image plan) first; an
+ * unbuilt `build:` service (e.g. added to the lab file after a boot) fails `up` instead of building on the default builder.
+ */
+export const LAB_UP_ARGS = Object.freeze(['up', '-d', '--no-build', '--wait', '--wait-timeout', String(LAB_BOOT_WAIT_MS / 1000)])
 /**
  * @typedef {import('./lab-network.mjs').RunResult} RunResult
  * @typedef {import('./lab-network.mjs').LabEngine} LabEngine
@@ -565,7 +569,7 @@ async function bootLab(ctx, input, secrets, egress) {
   const seeded = up.code === 0 ? null : oneShotOutcome(await serviceStates(lab), oneShots, labelled)
   if (seeded?.kind === 'seeded') {
     const left = String(Math.max(1, Math.ceil((deadline - ctx.now()) / 1000)))
-    up = await lab(['-f', '-', 'up', '-d', '--wait', '--wait-timeout', left, '--no-deps', ...seeded.waitFor], {
+    up = await lab(['-f', '-', 'up', '-d', '--no-build', '--wait', '--wait-timeout', left, '--no-deps', ...seeded.waitFor], {
       input: Buffer.from(override),
     })
   }

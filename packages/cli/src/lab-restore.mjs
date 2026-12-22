@@ -156,6 +156,7 @@ async function restoreLab(ctx, input, externalServices, vendors) {
   }
   const policy = validateLabCompose(model, { root: spec.root, hostRoot, project, text, shown: spec.composeFile })
   if (policy.kind === 'refused') return fail('validate', 'compose_file', policy.services, policy.hint)
+  // `LAB_UP_ARGS` carries `--no-build`: a `build:` service added since the boot fails here (reboot builds it in the gate).
   const up = await lab(['-f', '-', ...LAB_UP_ARGS], stdin)
   if (up.code !== 0) {
     const logs = await lab(['logs', '--tail', String(LAB_BOOT_LOG_TAIL_LINES), '--no-color'])
