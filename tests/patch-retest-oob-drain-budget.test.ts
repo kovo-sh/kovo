@@ -123,12 +123,19 @@ test('patch retest: an OOB drain cut off before its custody window closes settle
     return false
   }, ac.signal)
   const res = await settle(t, result)
-  assert.notEqual(res.outcome, 'succeeded', `partial-window silence was settled as a fix: ${JSON.stringify(res)}`)
+  assert.notEqual(
+    res.outcome,
+    'succeeded',
+    `partial-window silence was settled as a fix: ${JSON.stringify(res)}`,
+  )
   assert.equal(res.outcome, 'inconclusive')
   assert.equal(res.errorCode, 'OOB_DRAIN_SHORTFALL')
   assert.equal(res.oobEvents, undefined)
   assert.equal(reads.count, 3)
-  assert.ok(reads.sentPath.includes(freshToken), 'the fresh canary must replace the recorded one on the wire')
+  assert.ok(
+    reads.sentPath.includes(freshToken),
+    'the fresh canary must replace the recorded one on the wire',
+  )
 })
 
 test('patch retest: an already-aborted hop signal still reads once, and a recorded callback is kept', async t => {
@@ -149,7 +156,10 @@ test('patch retest clean twin: a full quiet OOB drain settles succeeded with no 
   const res = await settle(t, result)
   assert.equal(res.outcome, 'succeeded')
   assert.equal(res.oobEvents, undefined)
-  assert.equal(reads.count, Math.floor(OOB_CUSTODY_GRACE_DEFAULT_MS / PROVE_SETTLE_POLL_INTERVAL_MS) + 1)
+  assert.equal(
+    reads.count,
+    Math.floor(OOB_CUSTODY_GRACE_DEFAULT_MS / PROVE_SETTLE_POLL_INTERVAL_MS) + 1,
+  )
 })
 
 test('patch retest clean twin: a drain that sees the callback settles succeeded with a host-signed OOB event', async t => {

@@ -25,7 +25,10 @@ import type {
   BrowserVisitResult,
 } from '../boundary/browser/scoped-browser-types.ts'
 import { assertNever } from '../run-status.ts'
-import { OOB_CUSTODY_GRACE_DEFAULT_MS, PROVE_SETTLE_POLL_INTERVAL_MS } from '../run-safety-budgets.ts'
+import {
+  OOB_CUSTODY_GRACE_DEFAULT_MS,
+  PROVE_SETTLE_POLL_INTERVAL_MS,
+} from '../run-safety-budgets.ts'
 import {
   findReplaySpecStepBody,
   normalizeReplayHttpMethod,
