@@ -139,3 +139,41 @@ describe('seed_custody_fact typed witness', () => {
     )
   })
 })
+
+describe('denied_read_pair_gap leaf small-int id', () => {
+  it('prefers the leaf numeric id over a leading numeric mount prefix of the owner GET path', () => {
+    const path = '/en/123/analytics/view-snapshot/5/'
+    const ownerGet = ex({
+      exchangeId: 'own',
+      seq: 1,
+      path,
+      pathAndQuery: path,
+      rawRequestUrl: path,
+    })
+    const writeProbe = ex({
+      ...{
+        exchangeId: 'p',
+        seq: 2,
+        method: 'PATCH',
+        path,
+        pathAndQuery: path,
+        rawRequestUrl: path,
+      },
+      ...{
+        actorPersona: 'org_b',
+        actorTenant: 'tenant-b',
+        credentialFingerprint: 'fp-b',
+        roleTag: 'probe',
+      },
+    })
+    const facts = tenancyRejectFactsOf(
+      [ownerGet, writeProbe],
+      { ...rejection('victim_object_binding_missing', writeProbe), victimSetup: ownerGet },
+      CANARY,
+      noRunWide,
+    )
+    assert.equal(facts?.kind, 'denied_read_pair_gap', JSON.stringify(facts))
+    assert.equal(facts.kind === 'denied_read_pair_gap' && facts.smallIntId, '5')
+    assert.equal(facts.kind === 'denied_read_pair_gap' && facts.ownerGetUrl, path)
+  })
+})

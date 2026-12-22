@@ -584,7 +584,7 @@ export class CodingProveHost {
       if (opened !== undefined) {
         this.core.wire.endSession(opened.session)
         // DJBLH S1: the round drained (cleanups included): dispose its auto-forked explore universe.
-        await releaseExploreFork(opened)
+        await releaseExploreFork(opened, this.core)
       }
     }
   }
