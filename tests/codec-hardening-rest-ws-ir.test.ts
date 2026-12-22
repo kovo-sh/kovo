@@ -471,7 +471,8 @@ describe('WebSocket codec (RJ-02, RJ-12, WD-05, RJ-03, WD-13, RJ-13, RJ-14)', ()
     assert.equal(s1.args.room, 'r1')
     assert.equal(s1.isReadOperation, false)
     const sio = decodeProtocolRequest(wsReq('42["chat:join",{"room":"r1"}]'))
-    assert.equal(sio.opId, 'msg:chat:join')
+    // The event's `:` is escaped (one op-id constructor): `42["jsonrpc:a"]` never aliases the JSON-RPC call `a`.
+    assert.equal(sio.opId, 'msg:chat\\:join')
     assert.equal(sio.args.room, 'r1')
     assert.equal(decodeProtocolRequest(wsReq('42/ops,7["evt",1]')).opId, 'msg:/ops:evt')
     assert.notEqual(

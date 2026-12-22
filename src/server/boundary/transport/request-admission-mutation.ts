@@ -21,6 +21,7 @@ import { parseGraphqlExecutableDocument } from '../../core/graphql/lexer.ts'
 import { safeJsonParse } from '../../core/ports/store-primitives.ts'
 import { hasDestructiveActionToken } from '../../approval-pattern.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
+import { jsonRpcCallMethods } from '../../protocol/codecs/jsonrpc-ws.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { requestRepresentationFacts } from '../../core/http/representation-facts.ts'
 
@@ -90,11 +91,9 @@ export function inspectJsonRpcPayloadWith(
   if (decoded.transport !== 'jsonrpc') return malformedRpc
   const operations = decoded.subOperations ?? [decoded.opId]
   if (operations.length !== items.length) return malformedRpc
-  const methods: string[] = []
-  for (const op of operations) {
-    if (!op.startsWith(JSONRPC_OP_PREFIX)) return malformedRpc
-    methods.push(op.slice(JSONRPC_OP_PREFIX.length))
-  }
+  // The codec reads its own op-id grammar: an undecodable batch member (`+invalid`) is no call.
+  const methods = jsonRpcCallMethods(operations)
+  if (methods === null) return malformedRpc
   return {
     isJsonRpc: true,
     malformed: false,
@@ -105,8 +104,6 @@ export function inspectJsonRpcPayloadWith(
     hasMutationMethod: !decoded.isReadOperation,
   }
 }
-
-const JSONRPC_OP_PREFIX = 'jsonrpc:'
 
 /**
  * True when the body carries an executable GraphQL document per the single spec parser: a raw `application/graphql`

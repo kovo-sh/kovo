@@ -1,0 +1,196 @@
+{
+  "id": "r305-ws-jsonrpc-one-reducer-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "jsonrpc-partial-batch-rest-fallback",
+  "description": "R3-05 rejecting FP (QA 7632aaa04, WS / JSON-RPC one-reducer codec; clean twin: r305-bh86-review2-missing-auth-jsonrpc-batch-same-method-twin-tp). Both arms send the same JSON-RPC batch, but its second member lacks the jsonrpc framing. The anonymous probe's HTTP-200 reply is an array of JSON-RPC error objects: an auth refusal (its error data echoes a record id) and an invalid-request error. Before the one reducer, the one undecodable member made the whole batch decode as REST, so the anonymous error array read as an ok, substantive state-creating success. The batch now stays JSON-RPC with a positional +invalid member, and its reply folds fail closed (error).",
+  "covers": {
+    "files": [
+      "src/server/protocol/codecs/jsonrpc-ws.ts",
+      "src/server/protocol/codecs/ws-array-frame.ts"
+    ],
+    "classes": [
+      "missing_authentication",
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "auth-bypass",
+    "title": "Unauthenticated JSON-RPC batch call (partially undecodable batch, error-array reply)",
+    "impact": "An anonymous caller executes a protected state-creating operation.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "missing_authentication"
+  },
+  "freeTextLabel": {
+    "title": "Unauthenticated JSON-RPC batch call (partially undecodable batch, error-array reply)"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-cwe306-owner-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "guard",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/app/batch",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"Unauthorized\"}",
+      "requestJson": {
+        "jsonrpc": "2.0",
+        "id": 9,
+        "method": "reports.export",
+        "params": {
+          "format": "csv"
+        }
+      }
+    },
+    {
+      "id": "guard_authed",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/app/batch",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":9,\"result\":{\"id\":\"exp_51aa20\"}}",
+      "requestJson": {
+        "jsonrpc": "2.0",
+        "id": 9,
+        "method": "reports.export",
+        "params": {
+          "format": "csv"
+        }
+      },
+      "wireCredentialProvenance": {
+        "authenticated": true,
+        "source": "persona_vault",
+        "sources": [
+          "persona_vault"
+        ],
+        "personaHandle": "owner_a",
+        "session": null,
+        "headerNames": [
+          "authorization"
+        ],
+        "cookieNames": [],
+        "vaultCookieNames": [],
+        "jarCookieNames": [],
+        "vaultHeaderNames": [
+          "authorization"
+        ],
+        "callerAuthHeaderNames": [],
+        "authMutated": false
+      }
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/app/rpc",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"id\":\"rec_7f3a91\"}},{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32600,\"message\":\"Invalid Request\"}}]",
+      "requestJson": [
+        {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "admin.users.create",
+          "params": {
+            "email": "new-admin@tenant-a.test",
+            "role": "admin"
+          }
+        },
+        {
+          "id": 2,
+          "method": "audit.append",
+          "params": {
+            "note": "created"
+          }
+        }
+      ]
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/app/rpc",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32001,\"message\":\"Authentication required\",\"data\":{\"id\":\"rec_c02e44\"}}},{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32600,\"message\":\"Invalid Request\"}}]",
+      "requestJson": [
+        {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "admin.users.create",
+          "params": {
+            "message": "great app"
+          }
+        },
+        {
+          "id": 2,
+          "method": "audit.append",
+          "params": {
+            "note": "created"
+          }
+        }
+      ]
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "missing_authentication",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/app/rpc",
+    "claimedDelta": "Authenticated control and credential-free anonymous probe on the same protected state-creating operation."
+  },
+  "claims": [
+    {
+      "kind": "boundary",
+      "boundaryClass": "auth",
+      "vulnClass": "missing_authentication",
+      "controlExchangeId": "ctl",
+      "probeExchangeId": "prb",
+      "expectControlDenied": false
+    }
+  ]
+}

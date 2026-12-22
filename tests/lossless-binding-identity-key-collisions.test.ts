@@ -45,7 +45,8 @@ describe('Socket.IO opIds escape the namespace before the event join', () => {
     const left = opId('42/a:b,["c",1]')
     const right = opId('42/a,["b:c",1]')
     assert.notEqual(left, right)
-    assert.equal(right, 'msg:/a:b:c')
+    assert.equal(left, 'msg:/a\\:b:c')
+    assert.equal(right, 'msg:/a:b\\:c')
   })
 
   it('a backslash in the namespace cannot forge an escaped separator', () => {
@@ -53,8 +54,10 @@ describe('Socket.IO opIds escape the namespace before the event join', () => {
     assert.notEqual(opId('42/a\\:b,["c",1]'), opId('42/a\\,["b:c",1]'))
   })
 
-  it('clean twin: namespace-free and colon-free namespace opIds keep their spelling', () => {
-    assert.equal(opId('42["chat:join",{"room":"r1"}]'), 'msg:chat:join')
+  it('clean twin: colon-free tokens keep their spelling; an event `:` is escaped like any op-id token', () => {
+    assert.equal(opId('42["chat:join",{"room":"r1"}]'), 'msg:chat\\:join')
+    assert.equal(opId('42["chat:join",{"room":"r1"}]'), opId('{"type":"chat:join","room":"r1"}'))
+    assert.notEqual(opId('42["jsonrpc:a"]'), opId('{"jsonrpc":"2.0","id":1,"method":"a"}'))
     assert.equal(opId('42/ops,7["evt",1]'), 'msg:/ops:evt')
     assert.equal(opId('42/ops,["evt",1]'), opId('42/ops,9["evt",2]'))
   })
