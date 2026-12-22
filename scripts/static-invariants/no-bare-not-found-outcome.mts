@@ -11,6 +11,7 @@
  */
 import ts from 'typescript-v6'
 import type { RepoInvariant, RepoInvariantContext } from '../check-repo-invariants.mts'
+import { unwrapExpression } from '../lib/ts-unwrap-expression.mts'
 
 const ROOT = 'src'
 const PREDICATES = 'src/server/kernel/fact-graph/predicates.ts'
@@ -24,19 +25,15 @@ const EQUALITY: ReadonlySet<ts.SyntaxKind> = new Set([
   ts.SyntaxKind.ExclamationEqualsEqualsToken,
 ])
 
-const unwrap = (n: ts.Expression): ts.Expression =>
-  ts.isParenthesizedExpression(n) || ts.isNonNullExpression(n) || ts.isAsExpression(n)
-    ? unwrap(n.expression)
-    : n
 const isOutcomeMember = (raw: ts.Expression): boolean => {
-  const n = unwrap(raw)
+  const n = unwrapExpression(raw)
   if (ts.isPropertyAccessExpression(n)) return n.name.text === MEMBER
   if (ts.isElementAccessExpression(n))
     return ts.isStringLiteralLike(n.argumentExpression) && n.argumentExpression.text === MEMBER
   return ts.isIdentifier(n) && n.text === MEMBER
 }
 const isNotFoundLiteral = (raw: ts.Expression): boolean => {
-  const n = unwrap(raw)
+  const n = unwrapExpression(raw)
   return ts.isStringLiteralLike(n) && n.text === NOT_FOUND
 }
 
