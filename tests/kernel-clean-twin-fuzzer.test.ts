@@ -13,7 +13,9 @@
  *   kernel (exit 0, applied > 0, 0 FP, < 5s); vacuous / malformed runs exit 2.
  * - Entries (real process): the `--fast` CLI refuses a full run and names the full entry; both reject bad flags (exit 2).
  * - Pre-check (real process): the dispatcher helper turns a fuzzer counterexample into a persisted structured
- *   rejection, and spawns the real fuzzer script on this worktree end to end.
+ *   rejection, and spawns the real fuzzer script on this worktree end to end: its production argv (`--fast`) plus
+ *   `--worlds 0` (the 10k property worlds are `tests/pre-enqueue-clean-twin-fuzz.test.ts`'s own lane), which pins the
+ *   real `--fast --worlds 0` CLI's relational model summary (1,024 cells, the 48-cell DB sub-cube, no live P0).
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -740,12 +742,12 @@ describe('cleanTwinFuzzPrecheck (dispatcher pre-R3-05 hook, real spawn)', () => 
     writeFileSync(join(wt, CLEAN_TWIN_FUZZER_REL), body)
     return wt
   }
-  const run = (wt: string, stateDir: string) => {
+  const run = (wt: string, stateDir: string, spawn: typeof spawnSync = spawnSync) => {
     const lines: string[] = []
     const env = { ...process.env, KOVO_STATE_DIR: stateDir }
     const out = cleanTwinFuzzPrecheck(job(wt), {
       say: l => lines.push(l),
-      spawnSync,
+      spawnSync: spawn,
       env,
       head: () => 'a'.repeat(40),
       scheduler: spawnPoolScheduler,
@@ -807,12 +809,35 @@ describe('cleanTwinFuzzPrecheck (dispatcher pre-R3-05 hook, real spawn)', () => 
     assert.ok(thrown.lines.some(l => l.includes('KERNEL_CLEAN_TWIN_FUZZ_FAILED job=fuzz-stream')))
     assert.equal(existsSync(join(state, 'review-rejects')), false)
   })
-  test('the real fuzzer on this worktree passes the pre-check', () => {
-    const { out, lines } = run(REPO, join(scratch, 'state-real'))
-    assert.equal(out, null)
-    assert.ok(
-      lines.some(l => /KERNEL_CLEAN_TWIN_FUZZ_PASS job=fuzz-stream .*fp=0/.test(l)),
-      lines.join('\n'),
+  test('the real fuzzer on this worktree passes the pre-check (the --fast --worlds 0 model summary)', () => {
+    // The pre-check's own argv, plus `--worlds 0`: the 10k worlds run once, in pre-enqueue-clean-twin-fuzz.test.ts.
+    const argvs: string[][] = []
+    let ms = 0
+    let stderr = ''
+    const worlds0 = ((cmd: string, args: readonly string[], opts: object) => {
+      argvs.push([...args])
+      const started = performance.now()
+      const r = spawnSync(cmd, [...args, '--worlds', '0'], opts)
+      ms = performance.now() - started
+      stderr = String(r.stderr ?? '')
+      return r
+    }) as typeof spawnSync
+    const { out, lines } = run(REPO, join(scratch, 'state-real'), worlds0)
+    assert.deepEqual(argvs, [[CLEAN_TWIN_FUZZER_REL, '--fast']])
+    checkPerfBudget({
+      file: import.meta.filename,
+      name: 'clean-twin-fuzzer-fast-cli',
+      ms,
+      budgetMs: 5000,
+    })
+    assert.equal(out, null, JSON.stringify(out))
+    const pass = lines.find(l => l.includes('KERNEL_CLEAN_TWIN_FUZZ_PASS job=fuzz-stream '))
+    assert.match(
+      pass ?? lines.join('\n'),
+      /OK fixtures=\d+ applied=\d+ skipped=\d+ fp=0 model_seeds=\d+ model_cells=1024 model_checked=\d+ .*db_frame_cells=48 db_frame_realized=\d+ known_live_p0=0 lifecycle_checked=\d+/,
     )
+    assert.doesNotMatch(pass ?? '', /property_worlds=/)
+    assert.doesNotMatch(stderr, /CLEAN_TWIN_FP/)
+    assert.equal((stderr.match(/^KNOWN_LIVE_P0 /gm) ?? []).length, 0, stderr)
   })
 })

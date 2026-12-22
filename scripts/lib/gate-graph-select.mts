@@ -35,7 +35,13 @@ import { loadKernelManifestStrict } from '../kernel-manifest-membership.ts'
 import { isKernelOrCriticalTestFile, parseTestFileTags } from '../test-tiers.ts'
 import type { ChangeBase } from './test-impact-barrel-symbols.mts'
 import { inBaseTree } from './test-impact-parity-routes.ts'
-import { computeImpactedTests, dataFileRoute, type ImpactOptions } from './test-impact.ts'
+import {
+  computeImpactedTests,
+  dataFileRoute,
+  importGraphSession,
+  type ImpactOptions,
+  type ImportGraphSession,
+} from './test-impact.ts'
 
 /** test-impact's `selectorCode`: the selector's own code FULL (default) or traced (the base ∪ tip lane plan only). */
 type SelectorCode = NonNullable<ImpactOptions['selectorCode']>
@@ -168,12 +174,16 @@ export function changedKernelFile(
   return changedFiles.find(f => f.startsWith(KERNEL_SRC_DIR) || kernel.has(f))
 }
 
-/** Graph-scoped fast suites for a gate's changed files (tests classified on `root` vs `baseRef`), or FULL. */
+/**
+ * Graph-scoped fast suites for a gate's changed files (tests classified on `root` vs `baseRef`), or FULL. `graphs`:
+ * the import-graph + repo-guard memo of `root`'s unchanged tree, shared with the caller's other selections over it.
+ */
 export function selectMergeGateTests(
   root: string,
   changedFiles: readonly string[],
   baseRef: string,
   selectorCode: SelectorCode = 'full',
+  graphs: ImportGraphSession = importGraphSession(),
 ): MergeGraphSelection {
   return selectGraphTests(
     root,
@@ -185,13 +195,14 @@ export function selectMergeGateTests(
       })),
     { kind: 'git', ref: baseRef },
     selectorCode,
+    graphs,
   )
 }
 
 /**
  * Graph-scoped fast suites of `root` for `changedFiles` whose changed tests `classify` judges (after the kernel-file
- * check), or FULL with the reason. `changeBase`: the diff's base ref (changed modules' pre-change text). Never throws
- * (a throwing `classify` is FULL).
+ * check), or FULL with the reason. `changeBase`: the diff's base ref (changed modules' pre-change text). `graphs`: the
+ * memo of `root`'s tree (the tree must not change while it is held). Never throws (a throwing `classify` is FULL).
  */
 export function selectGraphTests(
   root: string,
@@ -199,6 +210,7 @@ export function selectGraphTests(
   classify: () => ChangedTestVerdict,
   changeBase: ChangeBase,
   selectorCode: SelectorCode = 'full',
+  graphs: ImportGraphSession = importGraphSession(),
 ): MergeGraphSelection {
   try {
     const kernelFile = changedKernelFile(root, changedFiles)
@@ -212,6 +224,7 @@ export function selectGraphTests(
       maxClosureRatio: 1,
       changeBase,
       selectorCode,
+      graphs,
     })
     if (impact.mode !== 'scoped')
       return { kind: 'full', reason: `graph selector: ${impact.reason}` }
