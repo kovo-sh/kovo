@@ -8,7 +8,8 @@
  *    witness-gated site; and no `updateProposedFinding` patch may set `status: 'confirmed'`.
  * b) `KernelConfirmedVerdict` is minted or cast only inside the kernel manifest (the real-tree brand-cast gate).
  * c) A bypassing non-kernel record is rejected at compile time (the H2 `@ts-expect-error` negatives in
- *    `tests/type-contracts/nominal-brands.typecheck.ts`, checked by `tsc`).
+ *    `tests/type-contracts/nominal-brands.typecheck.ts`, checked by `tsc`), and the retired late-OOB confirm writer
+ *    and its `kernel.verifyReceipt` mint stay unbound at runtime.
  * d) `scripts/check-direct-db-writes.ts` identifies a Drizzle write by the TYPE of the called method (declared by
  *    `drizzle-orm`), never the receiver's spelling: bare `db` / `tx` receivers and aliased table imports are caught,
  *    Map/local `delete` calls are not, and an untyped (`any`) receiver fails closed as a write.
@@ -25,6 +26,8 @@ import { scanDirectDbWrites } from '../scripts/check-direct-db-writes.ts'
 import { EMPTY_MOVE_LEDGER } from '../scripts/lib/path-aliases.ts'
 import { BASELINE_FILE, checkBrandCasts } from '../scripts/check-brand-casts.ts'
 import type { BrandCastBaseline } from '../scripts/check-brand-casts.ts'
+import { createKernel } from '../src/server/kernel/index.ts'
+import * as findingStore from '../src/server/verify/inline/exec-verify-finding-store.ts'
 
 const ROOT = join(import.meta.dirname, '..')
 const SOURCE_RE = /\.(?:m?ts|tsx)$/
@@ -203,6 +206,12 @@ test('c) compile-time: the H2 type-contract negatives stay pinned beside their p
   ]) {
     assert.ok(contracts.includes(pin), `missing compile-time negative: ${pin}`)
   }
+})
+
+test('c) runtime: the retired late-OOB confirm writer and its facade mint stay unbound', () => {
+  // No module-level confirmed-row writer besides FindingSink: the finding store exposes baseline (never-confirmed) rows.
+  assert.equal(Object.hasOwn(findingStore, 'persistOobReceiptFinding'), false)
+  assert.equal(Object.hasOwn(createKernel(), 'verifyReceipt'), false)
 })
 
 const EMPTY_BASELINE = Object.freeze({})

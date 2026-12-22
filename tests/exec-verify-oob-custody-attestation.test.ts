@@ -19,7 +19,10 @@ const TOKEN = 'kovocanarysl2a0123456789abcdef'
 const CARRIER_ID = 'ex-carrier-1'
 
 function verifier(): ExecVerifier {
-  const host = { storage: {}, approvedOriginsSet: () => new Set([ORIGIN]) } as unknown as ExecVerifyHost
+  const host = {
+    storage: {},
+    approvedOriginsSet: () => new Set([ORIGIN]),
+  } as unknown as ExecVerifyHost
   return new ExecVerifier(host)
 }
 
@@ -67,12 +70,21 @@ describe('SL2-01 OOB custody attestation binds the K4 boundary to its carrier', 
 
   test('clean twin: a boundary witnessed on another exchange, run or canary never binds (0 FP)', () => {
     const twin = verifier()
-    attest(twin, RUN_ID, TOKEN, { tier: 'internal_imds_boundary', probeExchangeId: 'ex-inert-twin' }, CARRIER_ID)
+    attest(
+      twin,
+      RUN_ID,
+      TOKEN,
+      { tier: 'internal_imds_boundary', probeExchangeId: 'ex-inert-twin' },
+      CARRIER_ID,
+    )
     assert.equal(twin.getOobCustodyBoundary(RUN_ID, TOKEN), undefined)
     assert.equal(twin.getOobCarrier(RUN_ID, TOKEN), undefined)
 
     const otherRun = verifier()
-    attest(otherRun, 'run-other', TOKEN, { tier: 'response_secret_readback', probeExchangeId: CARRIER_ID })
+    attest(otherRun, 'run-other', TOKEN, {
+      tier: 'response_secret_readback',
+      probeExchangeId: CARRIER_ID,
+    })
     assert.equal(otherRun.getOobCustodyBoundary(RUN_ID, TOKEN), undefined)
 
     const otherCanary = verifier()
@@ -82,7 +94,10 @@ describe('SL2-01 OOB custody attestation binds the K4 boundary to its carrier', 
       carrier: carrier(CARRIER_ID),
     })
     assert.equal(otherCanary.getOobCustodyBoundary(RUN_ID, TOKEN), undefined)
-    assert.equal(otherCanary.getOobCustodyBoundary(RUN_ID, 'kovocanarysl2bfedcba9876543210'), undefined)
+    assert.equal(
+      otherCanary.getOobCustodyBoundary(RUN_ID, 'kovocanarysl2bfedcba9876543210'),
+      undefined,
+    )
   })
 
   test('a response-echo-only carrier and cleared run state leave no bound boundary', () => {
@@ -96,7 +111,10 @@ describe('SL2-01 OOB custody attestation binds the K4 boundary to its carrier', 
     assert.equal(echo.getOobCarrier(RUN_ID, TOKEN), undefined)
 
     const cleared = verifier()
-    attest(cleared, RUN_ID, TOKEN, { tier: 'response_secret_readback', probeExchangeId: CARRIER_ID })
+    attest(cleared, RUN_ID, TOKEN, {
+      tier: 'response_secret_readback',
+      probeExchangeId: CARRIER_ID,
+    })
     cleared.clearOobCarriers(RUN_ID)
     assert.equal(cleared.getOobCustodyBoundary(RUN_ID, TOKEN), undefined)
     assert.equal(cleared.getOobCarrier(RUN_ID, TOKEN), undefined)

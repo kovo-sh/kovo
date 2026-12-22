@@ -211,4 +211,3 @@ export function upsertBaselineFinding(
     finding: persistedRecord,
   })
 }
-

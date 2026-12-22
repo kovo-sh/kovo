@@ -137,7 +137,7 @@ export const SECURITY_GUARD_ENTRY_REGISTRY: readonly SecurityGuardEntrySpec[] = 
   {
     id: 'host-minted-oracle-stamps',
     symbol: 'verifyReceipt',
-    file: 'src/server/proof-receipt.ts',
+    file: 'src/server/kernel/receipts/proof-receipt-8.ts',
     entryPoint: 'verifyReceipt / HostMintedOracle',
   },
 ])
