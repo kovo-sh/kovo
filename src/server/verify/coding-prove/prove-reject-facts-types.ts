@@ -229,6 +229,22 @@ interface CausalTransitionGapFacts {
 }
 
 /**
+ * A canary-less read whose causal disclosure the host could not arm (the read sibling of `causal_transition_gap`): the
+ * named producer miss (a host token such as `viewer_baseline_missing`, never target text) and the 1-based host steps of
+ * the probe, the other-persona plants carrying a host string mint, and the viewer's pre-plant baseline. Never a mint value.
+ */
+interface CausalReadUnarmedFacts {
+  readonly kind: 'causal_read_unarmed'
+  readonly reason: string
+  /** 1-based step of the round's `role: 'probe'` read. */
+  readonly probeStep: number
+  /** 1-based steps of the pre-probe non-read exchanges another persona sent carrying a host string delta mint. */
+  readonly plantSteps: readonly number[]
+  /** 1-based step of the prober's latest send of the probe's exact request before the plant (`null`: none bound). */
+  readonly viewerBaselineStep: number | null
+}
+
+/**
  * A read round that bound no private-read custody (no seed mint, adopted value or first-sight owner id): the owner's
  * 2xx steps the probe could have addressed, the probe step, and how many `kovo.bind` values the round adopted.
  */
@@ -312,6 +328,7 @@ export type RoundRejectFacts =
   | TenancyTopologyGapFacts
   | FieldScopeClaimGapFacts
   | CausalTransitionGapFacts
+  | CausalReadUnarmedFacts
   | PrivateReadCustodyGapFacts
   | PublicVetoFacts
   | SeedCustodyFacts
@@ -388,6 +405,7 @@ export function rejectFactsWithLeaves(
     case 'baseline_readback_unbound':
     case 'control_or_budget_gap':
     case 'causal_transition_gap':
+    case 'causal_read_unarmed':
     case 'private_read_custody_gap':
     case 'public_veto':
     case 'seed_custody_fact':

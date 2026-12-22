@@ -1,7 +1,8 @@
 /**
  * Canary-less custody witness facts (`layer: verify`, pure): the typed `RoundRejectFacts` a tenancy round carries when
- * the host could not arm a canary-less write's causal transition (`causal_transition_gap`) or bound no private-read
- * custody for a read (`private_read_custody_gap`). Steps and counts over the recorded round only; the verdict stays the
+ * the host could not arm a canary-less write's causal transition (`causal_transition_gap`) or a canary-less read's
+ * causal disclosure (`causal_read_unarmed`), or bound no private-read custody for a read (`private_read_custody_gap`).
+ * Steps and counts over the recorded round only; the verdict stays the
  * settlement's (these facts never re-derive a kernel classifier).
  */
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
@@ -29,6 +30,24 @@ export function causalTransitionGapOf(
         (e.roleTag === 'beforeRead' || e.roleTag === 'afterRead') &&
         e.actorPersona !== probe.actorPersona,
     ),
+  }
+}
+
+/** The `causal_read_unarmed` of a canary-less read the host producer `reason` left unarmed (host steps only). */
+export function causalReadUnarmedOf(
+  exchanges: readonly RecordedProveExchange[],
+  probe: RecordedProveExchange,
+  reason: string,
+  plants: readonly RecordedProveExchange[],
+  viewerBaseline: RecordedProveExchange | null,
+): RoundRejectFacts {
+  const stepOf = (e: RecordedProveExchange) => exchanges.indexOf(e) + 1
+  return {
+    kind: 'causal_read_unarmed',
+    reason,
+    probeStep: stepOf(probe),
+    plantSteps: plants.map(stepOf),
+    viewerBaselineStep: viewerBaseline === null ? null : stepOf(viewerBaseline),
   }
 }
 
