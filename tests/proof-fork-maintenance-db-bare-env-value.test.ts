@@ -15,7 +15,7 @@ import {
 } from '../src/server/runtime/lab/lab-fork-router.ts'
 
 const PRIMARY = { name: 'kovo-lab-app-aabbccdd00', id: 'a'.repeat(64) }
-const appConn = (user: string): DbConnection => ({
+const appConn = (user: string): Extract<DbConnection, { readonly user: string }> => ({
   engine: 'postgres',
   container: 'kovo-lab-db-0011aabbcc',
   user,

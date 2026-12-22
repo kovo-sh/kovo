@@ -460,12 +460,12 @@ describe('postgres_template S_0 freeze on a live database other sessions hold op
       },
     }
     const port = createLabUniversePort({ standby: 1 })
-    await assert.rejects(
-      port.start('run-pg-busy-cancel', [pgConn('app')], executor, cancel.signal),
-    )
+    await assert.rejects(port.start('run-pg-busy-cancel', [pgConn('app')], executor, cancel.signal))
     const s0 = /^CREATE DATABASE "(kovo_s0_[0-9a-f]{16})"/.exec(calls[0]!.at(-1)!.slice(10))?.[1]
     assert.ok(s0)
-    assert.ok(calls.some(argv => argv.at(-1) === `--command=DROP DATABASE IF EXISTS "${s0}" WITH (FORCE)`))
+    assert.ok(
+      calls.some(argv => argv.at(-1) === `--command=DROP DATABASE IF EXISTS "${s0}" WITH (FORCE)`),
+    )
     assert.ok(calls.some(argv => argv[2] === 'rm' && argv.at(-1) === `/tmp/${s0}.sql`))
   })
 
