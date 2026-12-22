@@ -1064,8 +1064,8 @@ function emptiedCanaryList(a: unknown, b: unknown, canary: string, d = 0): boole
   )
 }
 /**
- * `delete` readback: not-found, or clean credentialed 2xx without the canary (substantive, or emptied canary list). Never a
- * throttled / unavailable readback, nor an HTML page (HTML `404` included) answering a JSON anchor read.
+ * `delete` readback: strict {@link isNotFoundOutcome} (never a served 2xx's `not_found` decode) whose data drops the canary, or a
+ * clean credentialed 2xx without it (substantive / emptied canary list). Never throttled, unavailable, or HTML for JSON.
  */
 export function victimCanaryDeleted(
   after: OracleExchangeLike,
@@ -1075,7 +1075,7 @@ export function victimCanaryDeleted(
 ): boolean {
   if ((anchorFact.hasAuthHeaders && !f.hasAuthHeaders) || readbackUnsound(anchorFact, f))
     return false
-  if (isNotFoundOutcome(f) || f.semanticOutcome === 'not_found') return true
+  if (isNotFoundOutcome(f)) return !dataPayloadContainsCanary(after, f, canary)
   if (
     !isHttp2xx(f.status) ||
     f.semanticOutcome !== 'ok' ||
@@ -1086,11 +1086,11 @@ export function victimCanaryDeleted(
     rawResponseContainsCanary(after, canary)
   )
     return false
-  const json = f.responseJson
-  return (
-    (isSubstantiveSuccess(f) && (json === undefined || hasSubstantiveJson(json))) ||
-    emptiedCanaryList(stripErrorSubtrees(anchorFact.responseJson), json, canary)
-  )
+  const json = f.responseJson // a JSON anchor's unparseable (cut) readback never shows the canary gone
+  return json === undefined
+    ? anchorFact.responseJson === undefined && isSubstantiveSuccess(f)
+    : (isSubstantiveSuccess(f) && hasSubstantiveJson(json)) ||
+        emptiedCanaryList(stripErrorSubtrees(anchorFact.responseJson), json, canary)
 }
 const isScalar = (v: unknown): v is string | number =>
   typeof v === 'string' || typeof v === 'number'

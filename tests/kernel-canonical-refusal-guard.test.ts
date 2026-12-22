@@ -48,8 +48,6 @@ const RESIDUE: Readonly<Record<string, number>> = {
   'src/server/kernel/oracles/missing-authentication-unauth-read.ts': 2,
   // C95-S4: `unauthControl`'s named-tenant denial pool, moved verbatim out of the tenancy-canary.ts live shim.
   'src/server/kernel/oracles/tenancy-canary-settlement.ts': 1,
-  // `victimCanaryDeleted` readback absence, not a refusal decision.
-  'src/server/kernel/oracles/tenancy-context-swap.ts': 1,
   // Wire-only `isHttpDeniedOrNotFound` swap / anon ports (narrower than the canonical reading).
   'src/server/kernel/oracles/tenancy-created-id.ts': 3,
   'src/server/kernel/oracles/tenancy-derived-copy.ts': 2,
