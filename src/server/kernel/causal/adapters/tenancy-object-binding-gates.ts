@@ -9,10 +9,12 @@
  *  - `victim_object_binding_missing` (created-ID custody): an exchange the host does not place surely after the anchor
  *    spells the id (it pre-existed the anchor, so the anchor never minted it), or a non-owner was served it.
  *  - `intervening_share_or_grant` (handle flow): a value principal_b's other exchanges were served is named by a served
- *    non-owner request (an owner-issued share ref / capability redeemed), or a value only a non-owner was served is named
- *    by principal_b's request (principal_b addressed that principal: it may have granted it).
+ *    non-owner request (an owner-issued share ref / capability redeemed), a served non-owner query value names a token of
+ *    a leaf or a key principal_b was served (P-2b-4), or a value only a non-owner was served is named by principal_b's
+ *    request (principal_b addressed that principal: it may have granted it). The round includes prior-run hops.
  * Veto polarity throughout: spelling is case-folded and percent-decoded, and an unread or undecodable plane may spell it.
  * A `write` never reaches these gates: its object custody is the effect's structural co-location (`createdObject`).
+ * P-2b-4 `delete` binds through `tenancyDeleteBinding` (its live anchor is a read, so it mints no id to bind to).
  */
 import { isReplaySafeReadMethod } from '../../../core/http/method-semantics.ts'
 import type { FactExchange } from '../../fact-graph/types.ts'
@@ -155,7 +157,7 @@ const servedKeys = (p: FactEvidenceProjection, arm: CustodyArm): string[] => {
   const doc = documentOf(p, arm)
   return doc.kind === 'json' ? objectNodes(doc.root).flatMap(n => Object.keys(n)) : []
 }
-/** The decoded query values of a request target (`null`: an undecodable query, which may carry any value). */
+/** The decoded query values of a request target (`null`: an undecodable value, which may carry any handle). */
 function queryValues(pathAndQuery: string): string[] | null {
   const q = pathAndQuery.indexOf('?')
   if (q < 0) return []
@@ -287,9 +289,11 @@ function pathTo(root: unknown, target: JsonNode): CodecPath | null {
   while (stack.length > 0) {
     const { node, path } = stack.pop()!
     if (node === target) return path
-    if (Array.isArray(node)) node.forEach((v, index) => stack.push({ node: v, path: [...path, { kind: 'index', index }] }))
+    if (Array.isArray(node))
+      node.forEach((v, index) => stack.push({ node: v, path: [...path, { kind: 'index', index }] }))
     else if (typeof node === 'object' && node !== null)
-      for (const [key, v] of Object.entries(node)) stack.push({ node: v, path: [...path, { kind: 'key', key }] })
+      for (const [key, v] of Object.entries(node))
+        stack.push({ node: v, path: [...path, { kind: 'key', key }] })
   }
   return null
 }
@@ -310,7 +314,10 @@ export function tenancyDeleteBinding(
   p: FactEvidenceProjection,
   r: TenancyObjectBindingRound,
 ): TenancyDeleteBinding {
-  const unbound = (reason: TenancyObjectBindingReject): TenancyDeleteBinding => ({ kind: 'unbound', reason })
+  const unbound = (reason: TenancyObjectBindingReject): TenancyDeleteBinding => ({
+    kind: 'unbound',
+    reason,
+  })
   const doc = documentOf(p, r.anchor)
   if (doc.kind !== 'json') return unbound('victim_object_binding_missing')
   const showing = objectNodes(doc.root).filter(n => ownStrings(n).some(v => v.includes(r.seed)))
@@ -326,7 +333,9 @@ export function tenancyDeleteBinding(
     r.round.some(arm => {
       const d = documentOf(p, arm)
       if (d.kind !== 'json') return false
-      return objectNodes(d.root).some(n => ![NO_KEYS, keysHolding(node, id)].includes(keysHolding(n, id)))
+      return objectNodes(d.root).some(
+        n => ![NO_KEYS, keysHolding(node, id)].includes(keysHolding(n, id)),
+      )
     })
   if (ids.some(rekeyed)) return unbound('victim_object_binding_missing')
   const owner = normStr(r.anchor.fact.actorPersona)

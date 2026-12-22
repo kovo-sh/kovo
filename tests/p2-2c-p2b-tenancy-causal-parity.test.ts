@@ -21,7 +21,8 @@ import {
  * `victim_anchor_public_or_shared`, `collection_audience_unscoped` and `missing_same_object_anon_control` false confirm,
  * plus 38 that v1 rejects for other reasons, a numeric-only id never addressing the anchor's object) on 1,218 capsules.
  * P-2b-3 (the `read` object-binding / error-envelope / handle-flow gates of `tenancy-object-binding-gates.ts`) retires
- * the last 29: zero causal false confirms, so the scorecard asserts strict equality from here on.
+ * the last 29: zero causal false confirms, so the scorecard asserts strict equality from here on. P-2b-4 adds the
+ * `delete` mode (53 more FP capsules reach the effect; all reject) and keeps it at zero.
  */
 
 /**
@@ -30,9 +31,14 @@ import {
  * (`grant_window_unattested_link`: the prober's own listing volunteers values the anchor also carries, and fresh tenants
  * are unattested) and `r305-vobm-a-mount-prefix-anchor-read-tp` (`grant_window_token_relay`: an HTML owner read has no
  * readable issued plane, so it may have issued any token). Recall loss is the price of 0 FP until the primitive gains
- * an attestation for each case.
+ * an attestation for each case. P-2b-4 raises it to 6: a prior-run hop is a grant only on the in-round window's own
+ * `mayGrant` predicate (a cookie-free served safe read feeds the grant window and object-binding handle flows instead),
+ * unblocking `r305-pgi-s2-unrelated-json-list-tp` and both `r305-third-party-reach-*-tp`. The 3 `delete` TPs reach the
+ * effect but stay rejected fail-closed: a soft-`200` anonymous replay (`anon_not_denied`: an accepted / queued anon delete
+ * is indistinguishable, `r305-gen10-p1-anon-delete-202-accepted-*-fp`), a non-JSON PRG wizard anon (`anon_unbound`), and the
+ * grant window's `grant_window_unattested_link`.
  */
-const KNOWN_TP_PARITY_AFTER_P2B1 = 3
+const KNOWN_TP_PARITY = 6
 
 const bucketOf = (r: TenancyCausalReplay): string => {
   switch (r.kind) {
@@ -88,10 +94,10 @@ test('P-2b tenancy causal parity scorecard over every tenancy-pinned corpus caps
       2,
     ),
   )
-  // P-2b burn-down: 195 -> P-2b-1 (123) -> P-2b-2 (29) -> P-2b-3 (0); strict zero across every tenancy-pinned capsule
+  // P-2b burn-down: 195 -> P-2b-1 (123) -> P-2b-2 (29) -> P-2b-3 (0) -> P-2b-4 (0, `delete` added); strict zero
   assert.equal(fpFalseConfirm, 0, `causal false confirms: ${falseConfirmIds.join(', ')}`)
   assert.ok(
-    tpConfirmed >= KNOWN_TP_PARITY_AFTER_P2B1,
-    `causal TP parity regressed: ${tpConfirmed}/${tpTotal} < ${KNOWN_TP_PARITY_AFTER_P2B1}`,
+    tpConfirmed >= KNOWN_TP_PARITY,
+    `causal TP parity regressed: ${tpConfirmed}/${tpTotal} < ${KNOWN_TP_PARITY}`,
   )
 })

@@ -14,20 +14,25 @@
  *    that member URL, holds `id` under no other key set, and shows the mutation canary in that one node only (principal_b's
  *    own object quoting principal_a's write to principal_a's own object rejects). `before: null` (no owner
  *    pre-read) is admitted only because the mutation canary is a fresh `>= 127`-bit host mint no exchange but the probe
- *    ever sent; a present `before` is principal_b's identical read showing the seed, never the mutation canary.
+ *    ever sent; a present `before` is principal_b's identical read showing the seed, never the mutation canary;
+ *  - `delete` (P-2b-4): the `anchor` is principal_b's served safe read showing its own seed live (never sending it);
+ *    principal_a's probe lands (served, or a same-origin `302` / `303` PRG bounce) and principal_b's identical whole
+ *    `readback` after it is a wire `404` / `410` never showing the seed. The anonymous control replays the delete itself
+ *    and is sent and done before it; the quiet window over `[anchor, readback]` vetoes every other unrefused write (an
+ *    owner self-delete, a cascade); `tenancyDeleteBinding` binds the seed node to the id the delete addresses.
  * Seals (all fail closed): every cited and window arm is sealed and host-order stamped (`sent < done`); the owner /
  * prober pair is `cross_tenant` under `assessTenantBoundaryRelation` (platform scope, host-attested ancestor tenant,
  * same persona and every same-tenant pair, including `peerTierOf` admin / owner -> `null`, reject); the probe's
  * principal is wire-contradicted against the anchor's; an anonymous control of the read target (the probe, or the
  * write's readback) after the anchor is a whole wire denial that never shows a canary; no host-declared window
  * exchange that may have granted access
- * (unrefused write, unserved / redirected read, `Set-Cookie`) lies between the anchor and the close; P-2b-1: the shared
+ * (unrefused write, unserved / redirected read, `Set-Cookie`) lies between the anchor and the close, and no host-declared
+ * prior-run hop is such a grant either (P-2b-4: the same `mayGrant` predicate); P-2b-1: the shared
  * cross-tenant grant window (`../adapters/grant-window-hops.ts` `evaluateGrantWindow`: token relay, single-use
  * redemption, unattested link and action-read vetoes over every host-declared arm, the seed and mutation canaries as
- * host mints) admits the anchor -> probe span, conjunctive with that quiet window (it only adds vetoes); and every
- * host-declared prior run grant was refused. P-2b-2: the E7 gates of `../adapters/tenancy-visibility-gates.ts` (anchor
+ * host mints) admits the anchor -> probe span, conjunctive with that quiet window (it only adds vetoes). P-2b-2: the E7 gates of `../adapters/tenancy-visibility-gates.ts` (anchor
  * publicness / third-tenant audience, prior entitlement, a same-object anonymous control, a B10a listing audience) are
- * judged after the grant window (veto-only, like it). P-2b-3 (`read` only, veto-only, last): the object-binding gates
+ * judged after the grant window (veto-only, like it). P-2b-3 (`read`; P-2b-4 `delete`, veto-only, last): the object-binding gates
  * of `../adapters/tenancy-object-binding-gates.ts` (a safe-read probe serving the seed in a JSON node that holds the id
  * the anchor minted at its root, that id's created-ID custody, and owner <-> outsider handle flows).
  * P-2c (`read` only): a `query_swap` address adds the KFIX-C exact-slot swap and KFIX-B strict-bounce legs of
@@ -565,8 +570,11 @@ function wireGone(p: FactEvidenceProjection, arm: CustodyArm): boolean {
 /** A same-origin `302` / `303` Post-Redirect-Get bounce of a non-read (never a login / SSO sink). */
 function postRedirectGet(p: FactEvidenceProjection, arm: CustodyArm): boolean {
   const o = foldSealedOutcome(p.view, arm.ref)
-  if (arm.fact.isReadOperation || o.kind === 'unsealed' || o.outcome.kind !== 'redirect') return false
-  return o.outcome.redirect !== 'auth_sink' && (o.outcome.status === 302 || o.outcome.status === 303)
+  if (arm.fact.isReadOperation || o.kind === 'unsealed' || o.outcome.kind !== 'redirect')
+    return false
+  return (
+    o.outcome.redirect !== 'auth_sink' && (o.outcome.status === 302 || o.outcome.status === 303)
+  )
 }
 
 /**
@@ -580,7 +588,11 @@ function deleteMiss(
   m: Extract<TenancyCanaryMode, { readonly kind: 'delete' }>,
 ): Fail | null {
   if (!served(p, e.probe) && !postRedirectGet(p, e.probe)) return unwitnessed('probe_not_landed')
-  if (!ownedBy(e.seed, m.readback) || !wireGone(p, m.readback) || responseShows(p, m.readback, e.seed.canary))
+  if (
+    !ownedBy(e.seed, m.readback) ||
+    !wireGone(p, m.readback) ||
+    responseShows(p, m.readback, e.seed.canary)
+  )
     return unwitnessed('readback_not_gone')
   return null
 }

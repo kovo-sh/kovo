@@ -54,7 +54,7 @@ interface TenancyVisibilityRound {
   readonly seed: string
   readonly anchor: CustodyArm
   readonly probe: CustodyArm
-  /** The anonymous control's read target: the probe (`read`) or principal_b's readback (`write`). */
+  /** The anonymous control's target: the probe (`read`, `delete`) or principal_b's readback (`write`). */
   readonly close: CustodyArm
   readonly anonControl: CustodyArm
   readonly round: readonly CustodyArm[]
