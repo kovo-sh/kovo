@@ -90,6 +90,7 @@ import { openWorkerExecSession, parseSessionMarker, remoteSessionPorts } from '.
 import { QUEUE_POLL_MS, QUEUE_WAIT_TIMEOUT_EXIT_CODE } from './lib/kovo-dispatch-lease-queue.mts'
 import { QUEUE_WAIT_TIMEOUT_REASON, ledgerNodeWaitFailures, recordDispatchParkFailure } from './lib/kovo-dispatch-queue-timeout-ledger.mts'
 import { checkAgentDocsDispatch } from './lib/agent-docs-dispatch.mts'
+import { NODE_RUNTIME_MISMATCH_EXIT, resolveWorkerNodeBin } from './lib/node-runtime-pin.mts'
 import { fileInLease } from './lib/kovo-dispatch-greening.mjs'
 import { retryLeaseWiden } from './lib/kovo-dispatch-lease-widen.mts'
 import { PREFLIGHT_REVIEW_USAGE, PREMERGE_FLAGS, premergeJobCtx, premergePlan } from './lib/kovo-dispatch-preflight-review.mjs'
@@ -1464,9 +1465,18 @@ export async function runWorkerExec(argv, deps = {}) {
   // opus-cyber / fable-cyber pin their model inside dispatch-worker (`--model`); the claude spawn keeps the plain Opus seam.
   const spawnAlias = workerModel ? 'opus' : alias
 
+  // One Node-pin preflight for every backend (claude, fable seam, codex, agy): a host without the pinned Node gets the
+  // typed exit-78 refusal here, before any worker-env build (resolveWorkerEnv throws NODE_RUNTIME_MISMATCH).
+  const nodeBin = resolveWorkerNodeBin(env, deps.nodeRuntime ?? process)
+  if (nodeBin.kind === 'missing') {
+    stderr.write(`[kovo-dispatch] ${nodeBin.line}\n`)
+    stdout.write(`${DONE_PREFIX} status=failed exit=${NODE_RUNTIME_MISMATCH_EXIT} stream=${o.stream} mode=${o.mode} model=${expectedModel} node=${node} reason=node-runtime-mismatch\n`)
+    return NODE_RUNTIME_MISMATCH_EXIT
+  }
+
   // Fail fast if dispatch-worker stops pinning `--model opus` (the fable seam would silently no-op).
   if (spawnAlias !== 'opus' && !backend) {
-    const probe = buildClaudeInvocation({ mode: o.mode, worktree: cwd, prompt: '', baseEnv: {} }).args
+    const probe = buildClaudeInvocation({ mode: o.mode, worktree: cwd, prompt: '', baseEnv: env }).args
     if (rewriteClaudeModelArgs(probe, alias) === probe) {
       stderr.write(`[kovo-dispatch] error: dispatch-worker claude args no longer carry --model opus; cannot pin ${alias}\n`)
       return USAGE_EXIT_CODE
