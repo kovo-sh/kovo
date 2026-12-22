@@ -10,7 +10,6 @@
  *  3. Usage errors exit `8` without launching a browser.
  */
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
@@ -24,8 +23,12 @@ import {
   buildPlaywrightChromiumLaunchOptions,
   launchPlaywrightChromium,
 } from '../src/server/boundary/browser/launch.ts'
-import { createProjectPersona, readProjectPersonaLoginConfig } from '../src/server/boundary/custody/vault.ts'
+import {
+  createProjectPersona,
+  readProjectPersonaLoginConfig,
+} from '../src/server/boundary/custody/vault.ts'
 import { Store } from '../src/server/store.ts'
+import { spawnDisposable } from './helpers/disposable.ts'
 import { withEnv } from './helpers/with-env.ts'
 
 const CLI = join(import.meta.dirname, '..', 'scripts', 'cli.ts')
@@ -55,16 +58,22 @@ interface LoopbackApp {
 /** Anonymous `/`, a GET `/login` that mints the session cookie, and a `/dashboard` that stores + sends a token. */
 async function startApp(): Promise<LoopbackApp> {
   const seen: string[] = []
-  const signedIn = (req: IncomingMessage) => (req.headers.cookie ?? '').includes(`sid=${COOKIE_SECRET}`)
+  const signedIn = (req: IncomingMessage) =>
+    (req.headers.cookie ?? '').includes(`sid=${COOKIE_SECRET}`)
   const html = (res: ServerResponse, body: string) => {
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
     res.end(`<!doctype html><html><head><title>app-a</title></head><body>${body}</body></html>`)
   }
   const srv = createServer((req, res) => {
     const path = new URL(req.url ?? '/', 'http://127.0.0.1').pathname
-    seen.push(`${req.method} ${path}${req.headers.authorization === `Bearer ${BEARER_SECRET}` ? ' bearer' : ''}`)
+    seen.push(
+      `${req.method} ${path}${req.headers.authorization === `Bearer ${BEARER_SECRET}` ? ' bearer' : ''}`,
+    )
     if (path === '/login') {
-      res.writeHead(302, { 'set-cookie': `sid=${COOKIE_SECRET}; Path=/; HttpOnly`, location: '/dashboard' })
+      res.writeHead(302, {
+        'set-cookie': `sid=${COOKIE_SECRET}; Path=/; HttpOnly`,
+        location: '/dashboard',
+      })
       return res.end()
     }
     if (path === '/dashboard') {
@@ -100,10 +109,17 @@ interface CliRun {
 
 /** Spawn the real CLI; `script(write, waitFor)` feeds stdin lines once their preconditions hold, then stdin closes. */
 async function runAuthCapture(
+  t: TestContext,
   args: readonly string[],
-  script: (write: (line: string) => void, waitFor: (pred: () => boolean, what: string) => Promise<void>) => Promise<void>,
+  script: (
+    write: (line: string) => void,
+    waitFor: (pred: () => boolean, what: string) => Promise<void>,
+  ) => Promise<void>,
 ): Promise<CliRun> {
-  const child = spawn(process.execPath, [...NODE_FLAGS, CLI, 'auth-capture', ...args], { env: LAB_ENV, stdio: ['pipe', 'pipe', 'pipe'] })
+  const { child } = spawnDisposable(t, process.execPath, [...NODE_FLAGS, CLI, 'auth-capture', ...args], {
+    env: LAB_ENV,
+    stdio: ['pipe', 'pipe', 'pipe'],
+  })
   let stdout = ''
   let stderr = ''
   child.stdout.on('data', d => (stdout += String(d)))
@@ -112,7 +128,8 @@ async function runAuthCapture(
   const waitFor = async (pred: () => boolean, what: string) => {
     const deadline = Date.now() + 20_000
     while (!pred()) {
-      if (Date.now() > deadline || child.exitCode !== null) throw new Error(`timed out waiting for ${what}:\n${stderr}`)
+      if (Date.now() > deadline || child.exitCode !== null)
+        throw new Error(`timed out waiting for ${what}:\n${stderr}`)
       await new Promise(r => setTimeout(r, 25))
     }
   }
@@ -149,6 +166,7 @@ describe('kovo auth-capture: real Chromium capture -> 0600 browser_session perso
     const dir = scratch(t)
     const out = join(dir, 'alice.persona.json')
     const run = await runAuthCapture(
+      t,
       ['--origin', origin, '--persona', 'alice', '--out', out, '--local-lab'],
       async (write, waitFor) => {
         await waitFor(() => seen.includes('GET /'), 'the anonymous landing page')
@@ -183,13 +201,18 @@ describe('kovo auth-capture: real Chromium capture -> 0600 browser_session perso
     assert.deepEqual(persona.originAllowlist, [origin])
     const bundle = JSON.parse(persona.secret) as {
       kind: string
-      storageState: { cookies: { name: string; value: string }[]; origins: { localStorage: { value: string }[] }[] }
+      storageState: {
+        cookies: { name: string; value: string }[]
+        origins: { localStorage: { value: string }[] }[]
+      }
       observedHeaders?: Record<string, string>
       custodyManifest?: { v: number; truncated: boolean }
     }
     assert.equal(bundle.kind, 'browser_session')
     assert.ok(bundle.storageState.cookies.some(c => c.name === 'sid' && c.value === COOKIE_SECRET))
-    assert.ok(bundle.storageState.origins.some(o => o.localStorage.some(e => e.value === STORAGE_SECRET)))
+    assert.ok(
+      bundle.storageState.origins.some(o => o.localStorage.some(e => e.value === STORAGE_SECRET)),
+    )
     assert.equal(bundle.observedHeaders?.Authorization, `Bearer ${BEARER_SECRET}`)
     assert.equal(bundle.custodyManifest?.v, 1)
     assert.equal(bundle.custodyManifest?.truncated, false)
@@ -206,13 +229,17 @@ describe('kovo auth-capture: real Chromium capture -> 0600 browser_session perso
     const created = createProjectPersona(store, cliPersonaCreateInput(persona, projectId))
     const row = readProjectPersonaLoginConfig(store, projectId, created.id)
     assert.equal(row?.loginConfig?.adapter, 'browser_session')
-    assert.equal((row?.loginConfig as { verifyPath?: string } | null | undefined)?.verifyPath, '/dashboard')
+    assert.equal(
+      (row?.loginConfig as { verifyPath?: string } | null | undefined)?.verifyPath,
+      '/dashboard',
+    )
   })
 
   it('cancel discards the session and writes no persona file', async t => {
     if (gap || !app) return t.skip(gap ?? 'app unbound')
     const out = join(scratch(t), 'bob.persona.json')
     const run = await runAuthCapture(
+      t,
       ['--origin', app.origin, '--persona', 'bob', '--out', out, '--local-lab'],
       async write => write('cancel'),
     )
@@ -226,7 +253,18 @@ describe('kovo auth-capture: real Chromium capture -> 0600 browser_session perso
 describe('browser_session persona file loader', () => {
   const ORIGIN = 'https://app-a.example'
   const playwrightState = {
-    cookies: [{ name: 'sid', value: 'v', domain: 'app-a.example', path: '/', expires: -1, httpOnly: true, secure: true, sameSite: 'Lax' }],
+    cookies: [
+      {
+        name: 'sid',
+        value: 'v',
+        domain: 'app-a.example',
+        path: '/',
+        expires: -1,
+        httpOnly: true,
+        secure: true,
+        sameSite: 'Lax',
+      },
+    ],
     origins: [],
   }
   const write = (t: TestContext, body: unknown, mode = 0o600) => {
@@ -237,7 +275,11 @@ describe('browser_session persona file loader', () => {
   }
 
   it('loads a plain Playwright storageState as a browser_session login persona', t => {
-    const path = write(t, { authKind: 'browser_session', storageState: playwrightState, verifyPath: '/home' })
+    const path = write(t, {
+      authKind: 'browser_session',
+      storageState: playwrightState,
+      verifyPath: '/home',
+    })
     const p = loadPersonaFile(`carol:${path}`, [ORIGIN])
     assert.equal(p.authKind, 'login')
     if (p.authKind !== 'login') return
@@ -247,21 +289,31 @@ describe('browser_session persona file loader', () => {
 
   it('fails closed on secret, missing storageState, bad verifyPath, or loose permissions', t => {
     const cases: [unknown, RegExp][] = [
-      [{ authKind: 'browser_session', secret: 'x', storageState: playwrightState }, /takes "storageState", not "secret"/],
+      [
+        { authKind: 'browser_session', secret: 'x', storageState: playwrightState },
+        /takes "storageState", not "secret"/,
+      ],
       [{ authKind: 'browser_session' }, /requires a "storageState" object/],
-      [{ authKind: 'browser_session', storageState: playwrightState, verifyPath: '//evil' }, /"verifyPath" must be a path/],
+      [
+        { authKind: 'browser_session', storageState: playwrightState, verifyPath: '//evil' },
+        /"verifyPath" must be a path/,
+      ],
       [{ authKind: 'browser_session', storageState: 'not json' }, /invalid "storageState"/],
-      [{ authKind: 'browser_session', storageState: playwrightState, headerName: 'X-A' }, /not valid with authKind "browser_session"/],
+      [
+        { authKind: 'browser_session', storageState: playwrightState, headerName: 'X-A' },
+        /not valid with authKind "browser_session"/,
+      ],
     ]
-    for (const [body, err] of cases) assert.throws(() => loadPersonaFile(`dave:${write(t, body)}`, [ORIGIN]), err)
+    for (const [body, err] of cases)
+      assert.throws(() => loadPersonaFile(`dave:${write(t, body)}`, [ORIGIN]), err)
     const loose = write(t, { authKind: 'browser_session', storageState: playwrightState }, 0o644)
     assert.throws(() => loadPersonaFile(`dave:${loose}`, [ORIGIN]), /unsafe permissions/)
   })
 })
 
 describe('kovo auth-capture usage', () => {
-  it('exits 8 on missing flags without launching a browser', async () => {
-    const run = await runAuthCapture(['--origin', 'https://app-a.example'], async () => {})
+  it('exits 8 on missing flags without launching a browser', async t => {
+    const run = await runAuthCapture(t, ['--origin', 'https://app-a.example'], async () => {})
     assert.equal(run.code, 8)
     assert.match(run.stderr, /--origin, --persona, and --out are required/)
   })

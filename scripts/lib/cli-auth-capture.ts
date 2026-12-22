@@ -11,7 +11,7 @@
  * carries one counts-and-origins JSON line.
  */
 import { randomUUID } from 'node:crypto'
-import { closeSync, fsyncSync, openSync, renameSync, rmSync, writeSync } from 'node:fs'
+import { closeSync, fsyncSync, openSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { parseArgs } from 'node:util'
@@ -44,12 +44,13 @@ const USAGE = [
 ].join('\n')
 
 /** CDP `Input.dispatchKeyEvent` codec for the keys whose press must also emit text (form submit, focus move). */
-const KEY_CODEC: Readonly<Record<string, { readonly vk: number; readonly text?: string }>> = Object.freeze({
-  Enter: { vk: 13, text: '\r' },
-  Tab: { vk: 9, text: '\t' },
-  Escape: { vk: 27 },
-  Backspace: { vk: 8 },
-})
+const KEY_CODEC: Readonly<Record<string, { readonly vk: number; readonly text?: string }>> =
+  Object.freeze({
+    Enter: { vk: 13, text: '\r' },
+    Tab: { vk: 9, text: '\t' },
+    Escape: { vk: 27 },
+    Backspace: { vk: 8 },
+  })
 
 class AuthCaptureUsageError extends Error {}
 
@@ -61,7 +62,13 @@ interface AuthCaptureArgs {
 }
 
 function parseAuthCaptureArgs(argv: readonly string[]): AuthCaptureArgs | 'help' {
-  let values: { origin?: string; persona?: string; out?: string; 'local-lab'?: boolean; help?: boolean }
+  let values: {
+    origin?: string
+    persona?: string
+    out?: string
+    'local-lab'?: boolean
+    help?: boolean
+  }
   try {
     ;({ values } = parseArgs({
       args: [...argv],
@@ -82,9 +89,15 @@ function parseAuthCaptureArgs(argv: readonly string[]): AuthCaptureArgs | 'help'
   if (!values.origin || !values.persona || !values.out)
     throw new AuthCaptureUsageError('--origin, --persona, and --out are required.')
   const handle = personaHandle.safeParse(values.persona)
-  if (!handle.success) throw new AuthCaptureUsageError(`Invalid --persona handle "${values.persona}".`)
+  if (!handle.success)
+    throw new AuthCaptureUsageError(`Invalid --persona handle "${values.persona}".`)
   const localLab = values['local-lab'] === true
-  return { origin: validateOriginForCli(values.origin, localLab), handle: handle.data, out: resolve(values.out), localLab }
+  return {
+    origin: validateOriginForCli(values.origin, localLab),
+    handle: handle.data,
+    out: resolve(values.out),
+    localLab,
+  }
 }
 
 /** Origin + path only: query strings and fragments can carry auth codes, so they never reach the terminal. */
@@ -102,7 +115,7 @@ function writeOwnerOnlyFileAtomic(path: string, body: string | Uint8Array): void
   const tmp = join(dirname(path), `.${randomUUID()}.kovo-tmp`)
   const fd = openSync(tmp, 'wx', 0o600)
   try {
-    writeSync(fd, body)
+    writeFileSync(fd, body)
     fsyncSync(fd)
   } finally {
     closeSync(fd)
@@ -136,9 +149,20 @@ async function runCaptureCommand(
     }
     case 'click': {
       const [x, y] = rest.trim().split(/\s+/).map(Number)
-      if (!Number.isFinite(x) || !Number.isFinite(y)) throw new Error('click expects "<x> <y>" numbers.')
-      await session.dispatchMouse({ type: 'mousePressed', x: x as number, y: y as number, button: 'left' })
-      await session.dispatchMouse({ type: 'mouseReleased', x: x as number, y: y as number, button: 'left' })
+      if (!Number.isFinite(x) || !Number.isFinite(y))
+        throw new Error('click expects "<x> <y>" numbers.')
+      await session.dispatchMouse({
+        type: 'mousePressed',
+        x: x as number,
+        y: y as number,
+        button: 'left',
+      })
+      await session.dispatchMouse({
+        type: 'mouseReleased',
+        x: x as number,
+        y: y as number,
+        button: 'left',
+      })
       return 'continue'
     }
     case 'type':
@@ -148,9 +172,16 @@ async function runCaptureCommand(
       const key = rest.trim()
       if (!key) throw new Error('press expects a key name.')
       const codec = KEY_CODEC[key]
-      const down = codec ? { windowsVirtualKeyCode: codec.vk, ...(codec.text ? { text: codec.text } : {}) } : {}
+      const down = codec
+        ? { windowsVirtualKeyCode: codec.vk, ...(codec.text ? { text: codec.text } : {}) }
+        : {}
       await session.dispatchKey({ type: 'keyDown', key, code: key, ...down })
-      await session.dispatchKey({ type: 'keyUp', key, code: key, ...(codec ? { windowsVirtualKeyCode: codec.vk } : {}) })
+      await session.dispatchKey({
+        type: 'keyUp',
+        key,
+        code: key,
+        ...(codec ? { windowsVirtualKeyCode: codec.vk } : {}),
+      })
       return 'continue'
     }
     case 'screenshot': {
@@ -165,7 +196,9 @@ async function runCaptureCommand(
       console.error(`[kovo] auth-capture: at ${displayUrl(session.currentUrl())}`)
       return 'continue'
     default:
-      throw new Error(`Unknown command "${verb}". Commands: goto, click, type, press, screenshot, url, done, cancel.`)
+      throw new Error(
+        `Unknown command "${verb}". Commands: goto, click, type, press, screenshot, url, done, cancel.`,
+      )
   }
 }
 
@@ -198,7 +231,11 @@ async function driveCapture(session: InteractiveLoginCaptureSession): Promise<'d
 }
 
 /** The persona file body: the captured bundle plus its verify path, loadable by `loadPersonaFile`. */
-function browserSessionPersonaFile(args: AuthCaptureArgs, bundle: BrowserStorageBundle, verifyPath: string): string {
+function browserSessionPersonaFile(
+  args: AuthCaptureArgs,
+  bundle: BrowserStorageBundle,
+  verifyPath: string,
+): string {
   return `${JSON.stringify(
     {
       authKind: BROWSER_SESSION_PERSONA_FILE_KIND,
@@ -218,7 +255,9 @@ export async function runAuthCaptureCli(argv: readonly string[]): Promise<AgentE
   try {
     args = parseAuthCaptureArgs(argv)
   } catch (err) {
-    console.error(`[kovo] auth-capture: ${err instanceof Error ? err.message : String(err)}\n${USAGE}`)
+    console.error(
+      `[kovo] auth-capture: ${err instanceof Error ? err.message : String(err)}\n${USAGE}`,
+    )
     return err instanceof AuthCaptureUsageError ? AGENT_EXIT_CODES.usage : AGENT_EXIT_CODES.error
   }
   if (args === 'help') {
@@ -233,13 +272,19 @@ export async function runAuthCaptureCli(argv: readonly string[]): Promise<AgentE
       allowLocalLab: args.localLab,
     })
   } catch (err) {
-    console.error(`[kovo] auth-capture: could not start the capture browser: ${(err as Error).message}`)
+    console.error(
+      `[kovo] auth-capture: could not start the capture browser: ${(err as Error).message}`,
+    )
     return AGENT_EXIT_CODES.error
   }
   try {
     const loadError = session.lastError()
-    console.error(`[kovo] auth-capture: browser at ${displayUrl(session.currentUrl())}${loadError ? ` (${loadError})` : ''}`)
-    console.error('[kovo] auth-capture: sign in, then send "done" (or "cancel"). "kovo auth-capture --help" lists commands.')
+    console.error(
+      `[kovo] auth-capture: browser at ${displayUrl(session.currentUrl())}${loadError ? ` (${loadError})` : ''}`,
+    )
+    console.error(
+      '[kovo] auth-capture: sign in, then send "done" (or "cancel"). "kovo auth-capture --help" lists commands.',
+    )
     if ((await driveCapture(session)) === 'cancel') {
       await session.cancelCapture()
       console.error('[kovo] auth-capture: canceled; no persona file written.')
