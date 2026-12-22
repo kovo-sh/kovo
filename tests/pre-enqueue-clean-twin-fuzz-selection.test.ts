@@ -1,15 +1,19 @@
 /**
- * Selection pin (real repo, the merge gate's graph selector `selectGraphTests`): the 10k-world clean-twin fuzz suite
+ * Selection pins (real repo, the merge gate's graph selector `selectGraphTests`). The 10k-world clean-twin fuzz suite
  * (`tests/pre-enqueue-clean-twin-fuzz.test.ts`, ~96 CPU-s) runs only when an input it reads changes. It was an
  * always-on repo guard (git over the repo; the quirk-kit / corpus walks with an unresolved root; the full fuzzer's
  * scenario-lane and merge-infra module graphs); now its edges are the `--fast` fuzzer's own closure (kernel,
  * clean-twin scripts and mutators, the parity corpus) plus the gate lane it pins (`clean-twin-fuzz-grader.mts`).
  * - not selected: an unrelated `scripts/` file, an unrelated `src/` file, and the full run's twin-cell scenario entry;
  * - selected: a clean-twin script, the fuzzer, the gate lane; a confirmation-kernel file is FULL (every suite).
+ * The gate's base-pinned wiring suite (`tests/pre-enqueue-clean-twin-fuzz-gate.test.ts`) was an always-on repo guard (a
+ * git process over the repo for HEAD); it now reads HEAD from the git dir, so only its import closure selects it:
+ * - selected: a kernel file (FULL), the base-pinned materializer, the scratch-worktree helper, a fuzzer input;
+ * - not selected: a `scripts/` file outside its import closure.
  * Every probe reads this one unchanged checkout, so they share one import-graph + repo-guard session (built once).
  *
- * The 10k suite's membership reads only its OWN repo-guard entry (`reasons`: always-on; `edges`: its forward edges)
- * plus the import graph, so the session derives that one entry for real (`extendRepoGuardScan`, a fresh cache dir)
+ * Each pinned suite's membership reads only its OWN repo-guard entry (`reasons`: always-on; `edges`: its forward edges)
+ * plus the import graph, so the session derives those two entries for real (`extendRepoGuardScan`, a fresh cache dir)
  * and every other universe test carries an empty entry. A whole-universe scan would cold-derive every fast test:
  * the gate's hermetic `KOVO_CACHE_DIR` is always empty, and ~40 CPU-s of derive workers beside sibling suites
  * overran the per-file timeout under gate concurrency.
@@ -30,12 +34,14 @@ import { importGraphSession, listFastTests } from '../scripts/lib/test-impact.ts
 import { REPO_ROOT } from './helpers/test-impact-fixture.ts'
 
 const FUZZ_10K = 'tests/pre-enqueue-clean-twin-fuzz.test.ts'
+const FUZZ_GATE = 'tests/pre-enqueue-clean-twin-fuzz-gate.test.ts'
+const PINNED = [FUZZ_10K, FUZZ_GATE]
 const cacheDir = mkdtempSync(join(tmpdir(), 'kovo-fuzz-10k-guards-'))
 after(() => rmSync(cacheDir, { recursive: true, force: true }))
 
-/** The repo-guard scan with only the 10k suite's entry derived (from scratch, one derive lane). */
-function fuzz10kGuardScan(root: string): RepoGuardScan {
-  const others = listFastTests(root).universe.filter(t => t !== FUZZ_10K)
+/** The repo-guard scan with only the pinned suites' entries derived (from scratch, one derive lane). */
+function pinnedGuardScan(root: string): RepoGuardScan {
+  const others = listFastTests(root).universe.filter(t => !PINNED.includes(t))
   const empty: CacheEntry = { reasons: [], edges: [], deps: {} }
   const cache = { path: cacheDir, hits: 0, misses: 0, failed: 0 }
   const prior = assembleRepoGuardScan(
@@ -46,18 +52,25 @@ function fuzz10kGuardScan(root: string): RepoGuardScan {
   )
   const env = { ...process.env, KOVO_CACHE_DIR: cacheDir, KOVO_FAST_TEST_JOBS: '1' }
   const scan = extendRepoGuardScan(root, prior, env)
-  assert.equal(scan.cache.misses, 1, 'the 10k suite is derived, never read from a cache')
+  assert.equal(
+    scan.cache.misses,
+    PINNED.length,
+    'the pinned suites are derived, never read from a cache',
+  )
   return scan
 }
 
 let guardScan: RepoGuardScan | undefined
 const graphs = {
   ...importGraphSession(),
-  guards: (root: string) => (guardScan ??= fuzz10kGuardScan(root)),
+  guards: (root: string) => (guardScan ??= pinnedGuardScan(root)),
 }
 
-/** Whether the merge gate's graph lane runs the 10k suite for a diff of `file` alone. */
-function selects10k(file: string): { readonly selected: boolean; readonly how: string } {
+/** Whether the merge gate's graph lane runs `suite` (default: the 10k suite) for a diff of `file` alone. */
+function selects(
+  file: string,
+  suite: string = FUZZ_10K,
+): { readonly selected: boolean; readonly how: string } {
   const sel = selectGraphTests(
     REPO_ROOT,
     [file],
@@ -67,7 +80,7 @@ function selects10k(file: string): { readonly selected: boolean; readonly how: s
     graphs,
   )
   if (sel.kind === 'full') return { selected: true, how: `FULL (${sel.reason})` }
-  return { selected: sel.selectedTests.includes(FUZZ_10K), how: sel.reason }
+  return { selected: sel.selectedTests.includes(suite), how: sel.reason }
 }
 
 test('unrelated scripts / src files and the scenario entry never select the 10k suite', () => {
@@ -76,19 +89,42 @@ test('unrelated scripts / src files and the scenario entry never select the 10k 
     'src/server/app/cli/doctor-cli.ts',
     'scripts/kernel-clean-twin-scenario-fuzzer.mts',
   ]) {
-    const r = selects10k(file)
+    const r = selects(file)
     assert.equal(r.selected, false, `${file}: ${r.how}`)
   }
 })
 
 test('a kernel file, a clean-twin script, the fuzzer and the gate lane select it', () => {
-  assert.match(selects10k('src/server/kernel/index.ts').how, /^FULL \(touches confirmation-kernel/)
+  assert.match(selects('src/server/kernel/index.ts').how, /^FULL \(touches confirmation-kernel/)
   for (const file of [
     'scripts/lib/clean-twin-mutator.mts',
     'scripts/kernel-clean-twin-fuzzer.mts',
     'scripts/lib/clean-twin-fuzz-grader.mts',
   ]) {
-    const r = selects10k(file)
+    const r = selects(file)
     assert.equal(r.selected, true, `${file}: ${r.how}`)
   }
+})
+
+test('the gate wiring suite is no repo guard: a kernel, materializer or fuzzer-input diff selects it, else not', () => {
+  assert.deepEqual(
+    guardScan?.entries[FUZZ_GATE]?.reasons,
+    [],
+    'no unbounded read keeps it always-on',
+  )
+  assert.match(
+    selects('src/server/kernel/index.ts', FUZZ_GATE).how,
+    /^FULL \(touches confirmation-kernel/,
+  )
+  for (const file of [
+    'scripts/lib/base-pinned-grader.mts',
+    'scripts/lib/with-scratch-worktree.mts',
+    'scripts/kernel-clean-twin-fuzzer.mts',
+    'scripts/lib/clean-twin-mutator.mts',
+  ]) {
+    const r = selects(file, FUZZ_GATE)
+    assert.equal(r.selected, true, `${file}: ${r.how}`)
+  }
+  const unrelated = selects('scripts/arena-race.ts', FUZZ_GATE)
+  assert.equal(unrelated.selected, false, unrelated.how)
 })

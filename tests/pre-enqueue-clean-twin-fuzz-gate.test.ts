@@ -9,11 +9,24 @@
  * - the gate's own grader (`cleanTwinFuzzGrader`) materialized from this checkout's HEAD runs the real `--fast` fuzzer
  *   over this checkout's `src` (0 FP, non-vacuous): the base paths it materializes hold everything the fuzzer reads.
  *   `--worlds 0`: the 10k-world lane itself is `tests/pre-enqueue-clean-twin-fuzz.test.ts`, which only a diff to what
- *   the fuzzer reads selects (this file reads git over the repo, so it runs on every gate and stays cheap).
+ *   the fuzzer reads selects.
+ * Selection: HEAD is read from the git dir (`headSha`), never by a git process over the repo, so the graph selector
+ * runs this file only for a diff in its import closure (the kernel, the base-pinned materializer, the gate's fuzzer
+ * inputs; pinned by `tests/pre-enqueue-clean-twin-fuzz-selection.test.ts`). A materialization break outside that
+ * closure is caught by the live pre-enqueue gate itself.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { after, before, test } from 'node:test'
@@ -287,10 +300,37 @@ test('R3-05 closed loop: a kernel P0 fix must link a registered mutator, else it
   assert.deepEqual(diff.verdict, { kind: 'conclusive', value: null })
 })
 
+/**
+ * This checkout's HEAD commit, read from its git dir alone (a linked worktree's `.git` pointer file, `commondir`, loose
+ * or packed refs): no git process runs over the repo, so this suite stays a graph-selected one (module doc).
+ */
+function headSha(repo: string): string {
+  const dotGit = join(repo, '.git')
+  const pointer = statSync(dotGit).isFile() && /^gitdir: (.+)$/m.exec(readFileSync(dotGit, 'utf8'))
+  const gitDir = pointer ? resolve(repo, pointer[1]!.trim()) : dotGit
+  const commonFile = join(gitDir, 'commondir')
+  const common = existsSync(commonFile)
+    ? resolve(gitDir, readFileSync(commonFile, 'utf8').trim())
+    : gitDir
+  const head = readFileSync(join(gitDir, 'HEAD'), 'utf8').trim()
+  if (!head.startsWith('ref: ')) return head
+  const ref = head.slice('ref: '.length)
+  const loose = [gitDir, common].map(d => join(d, ref)).find(f => existsSync(f))
+  if (loose) return readFileSync(loose, 'utf8').trim()
+  const packed = join(common, 'packed-refs')
+  const line = existsSync(packed)
+    ? readFileSync(packed, 'utf8')
+        .split('\n')
+        .find(l => l.endsWith(` ${ref}`))
+    : undefined
+  assert.ok(line, `HEAD names ${ref}, which has no loose or packed ref under ${common}`)
+  return line.slice(0, line.indexOf(' '))
+}
+
 test("the gate's grader, materialized from HEAD, runs the real --fast fuzzer over this checkout's src", () => {
-  const head = git(REPO, ['rev-parse', 'HEAD'])
-  assert.equal(head.code, 0, head.stderr)
-  const r = runBasePinnedGrader(cleanTwinFuzzGrader(head.stdout, 0), {
+  const head = headSha(REPO)
+  assert.match(head, /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/, 'HEAD is a full commit sha')
+  const r = runBasePinnedGrader(cleanTwinFuzzGrader(head, 0), {
     cwd: REPO,
     env: gitEnv,
     timeoutMs: PROOF_GT_REPLAY_TIMEOUT_MS,
