@@ -4,7 +4,7 @@ description: >-
   Use in `@perf-velocity-ops` when the 3h `kovo-perf-telemetry-digest` timer refreshes
   `~/runs/perf-telemetry-latest.json`. Wakes only on breaches or a verified bottleneck over 15%,
   ships at most 1–2 measured host-only speedup PRs per cycle within 20% of pool slots, and sends
-  kernel, gate or timeout-cap changes to Will.
+  gate or timeout-cap changes to Will and kernel changes to `@coordinator`.
 ---
 
 # Perf Velocity Ops
@@ -28,7 +28,7 @@ description: >-
 
 ## Escalate, never change here
 
-- Kernel, gate-scope and timeout-cap changes go to Will as a `<pino-action>` card: caps and timeouts cite [`human-only-decisions.md#3`](../room-manager/rules/human-only-decisions.md) with no `recommended`; other cards follow [`pino-action-cards.md`](../room-manager/rules/pino-action-cards.md).
+- Kernel changes go to `@coordinator` for the R3-05 `--kernel-review` lane. Gate-scope and timeout-cap changes go to Will as a `<pino-action>` card: caps and timeouts cite [`human-only-decisions.md#3`](../room-manager/rules/human-only-decisions.md) with no `recommended`; other cards follow [`pino-action-cards.md`](../room-manager/rules/pino-action-cards.md).
 - Agent-doc changes go to `@meta-agent-docs-skills`.
 
 ## Perf sign-off replies
