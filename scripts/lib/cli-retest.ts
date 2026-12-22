@@ -14,7 +14,18 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, extname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { createProjectPersona, personaSecrets, resolveRunPersonas } from '../../src/server/boundary/custody/vault.ts'
+import {
+  defaultBudgetRequests,
+  defaultBudgetUsd,
+  defaultMaxRpsPerOrigin,
+  defaultWorkerConcurrency,
+  defaultWorkerMaxTurns,
+} from '../../src/domain.ts'
+import {
+  createProjectPersona,
+  personaSecrets,
+  resolveRunPersonas,
+} from '../../src/server/boundary/custody/vault.ts'
 import { RequestBroker, type Grant } from '../../src/server/boundary/transport/broker.ts'
 import type { WorkerBackend } from '../../src/server/runtime/sandbox/worker-backend.ts'
 import { Store } from '../../src/server/store.ts'
@@ -23,12 +34,18 @@ import {
   proveArtifactStorageRow,
   validatePersistedProveArtifact,
 } from '../../src/server/verify/coding-prove/prove-artifact.ts'
-import { retestReplaySpec, type RetestVerdict } from '../../src/server/verify/replay/replay-verifier.ts'
+import {
+  retestReplaySpec,
+  type RetestVerdict,
+} from '../../src/server/verify/replay/replay-verifier.ts'
 import { validateOriginForCli } from './cli-args.ts'
 import { cliPersonaCreateInput, loadPersonaSpecs } from './cli-persona-file.ts'
 
 /** CI exit code per retest verdict: only a kernel refutation over an answering target is `0`. */
-const RETEST_EXIT_CODES = { fixed: 0, reproduced: 1, inconclusive: 2 } as const satisfies Record<RetestVerdict, number>
+const RETEST_EXIT_CODES = { fixed: 0, reproduced: 1, inconclusive: 2 } as const satisfies Record<
+  RetestVerdict,
+  number
+>
 export type RetestExitCode = (typeof RETEST_EXIT_CODES)[RetestVerdict]
 
 interface RetestSummary {
@@ -79,7 +96,8 @@ function parseRetestArgs(argv: readonly string[]): RetestCliOptions & { readonly
       json: { type: 'boolean', default: false },
     },
   })
-  if (positionals.length > 0) throw new RetestSetupError('cli_usage', `unexpected argument ${positionals[0]}. ${USAGE}`)
+  if (positionals.length > 0)
+    throw new RetestSetupError('cli_usage', `unexpected argument ${positionals[0]}. ${USAGE}`)
   if (!values.artifact || !values.origin) throw new RetestSetupError('cli_usage', USAGE)
   const artifactPath = resolve(values.artifact)
   const localLab = values['local-lab'] === true
@@ -103,20 +121,29 @@ function loadRebasedArtifact(path: string, origin: string) {
     throw new RetestSetupError('prove_artifact_unreadable', `artifact ${path}: ${why}`)
   }
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    throw new RetestSetupError('prove_artifact_field_invalid', `artifact ${path} is not a JSON object`)
+    throw new RetestSetupError(
+      'prove_artifact_field_invalid',
+      `artifact ${path} is not a JSON object`,
+    )
   }
   try {
     return validatePersistedProveArtifact({ ...raw, targetOrigin: origin })
   } catch (err) {
-    if (err instanceof ProveArtifactValidationError) throw new RetestSetupError(err.reasonCode, err.message)
+    if (err instanceof ProveArtifactValidationError)
+      throw new RetestSetupError(err.reasonCode, err.message)
     throw err
   }
 }
 
 /** Stage the artifact + personas in a throwaway store and settle one retest through the shared replay path. */
-async function retestInScratchStore(opts: RetestCliOptions, signal: AbortSignal): Promise<RetestSummary> {
+async function retestInScratchStore(
+  opts: RetestCliOptions,
+  signal: AbortSignal,
+): Promise<RetestSummary> {
   const artifact = loadRebasedArtifact(opts.artifactPath, opts.origin)
-  const parsedPersonas = opts.personasPath ? loadPersonaSpecs(`@${opts.personasPath}`, [opts.origin], opts.localLab) : []
+  const parsedPersonas = opts.personasPath
+    ? loadPersonaSpecs(`@${opts.personasPath}`, [opts.origin], opts.localLab)
+    : []
   const scratch = mkdtempSync(join(tmpdir(), 'kovo-retest-'))
   const storage = new Store(join(scratch, 'data'), { autoRecover: false })
   try {
@@ -127,7 +154,14 @@ async function retestInScratchStore(opts: RetestCliOptions, signal: AbortSignal)
       environment: opts.localLab ? 'local-lab' : 'public',
     })
     const personaIds = parsedPersonas.map(
-      p => createProjectPersona(storage, cliPersonaCreateInput(p, projectId), p.headers, p.routingHeaders, p.plantedRows).id,
+      p =>
+        createProjectPersona(
+          storage,
+          cliPersonaCreateInput(p, projectId),
+          p.headers,
+          p.routingHeaders,
+          p.plantedRows,
+        ).id,
     )
     const { id: runId } = storage.createRun({
       requestId: randomUUID(),
@@ -136,8 +170,18 @@ async function retestInScratchStore(opts: RetestCliOptions, signal: AbortSignal)
       sourceMode: 'public',
       capabilityTier: 2,
       approvedPersonaIds: personaIds,
+      // The retest makes zero LLM calls and runs no workers: the run row only anchors the artifact + persona custody.
+      budgetUsd: defaultBudgetUsd,
+      budgetRequests: defaultBudgetRequests,
+      maxRpsPerOrigin: defaultMaxRpsPerOrigin,
+      workerConcurrency: defaultWorkerConcurrency,
+      workerMaxTurns: defaultWorkerMaxTurns,
     })
-    storage.findingsRepo.recordProveArtifact(runId, opts.findingId, proveArtifactStorageRow(artifact))
+    storage.findingsRepo.recordProveArtifact(
+      runId,
+      opts.findingId,
+      proveArtifactStorageRow(artifact),
+    )
     const personas = resolveRunPersonas(storage, projectId, personaIds)
     const grant: Grant = {
       origin: opts.origin,
@@ -164,7 +208,7 @@ async function retestInScratchStore(opts: RetestCliOptions, signal: AbortSignal)
       findingId: opts.findingId,
       oracle: artifact.oracle,
       status: retest.verdict,
-      reasonCode: retest.replay.outcome.reason,
+      reasonCode: retest.replay.outcome.reason ?? retest.replay.outcome.observed,
       exchangeCount: retest.replay.exchanges.length,
     }
   } finally {

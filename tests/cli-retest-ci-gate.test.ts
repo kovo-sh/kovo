@@ -7,7 +7,6 @@
  * target -> `2` inconclusive (fail closed: an outage or a refused setup is never reported as a fix).
  */
 import assert from 'node:assert/strict'
-import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
@@ -21,6 +20,7 @@ import {
   type PersistedProveArtifact,
 } from '../src/server/verify/coding-prove/prove-artifact.ts'
 import { provePersonasOfGrant } from '../src/server/verify/replay/replay-prove-retest.ts'
+import { spawnAsync } from './helpers/spawn-async.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CLI_NODE_FLAGS = [
@@ -49,7 +49,8 @@ async function notesTarget(t: TestContext, mode: Mode): Promise<string> {
   const json = (res: ServerResponse, status: number, value: unknown) =>
     void res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(value))
   const handle = (req: IncomingMessage, res: ServerResponse, body: string) => {
-    const tenant = mode === 'unauthenticated' ? undefined : sessions.get(String(req.headers['x-session'] ?? ''))
+    const tenant =
+      mode === 'unauthenticated' ? undefined : sessions.get(String(req.headers['x-session'] ?? ''))
     if (!tenant) return json(res, 401, { error: 'unauthorized' })
     const path = new URL(req.url ?? '/', 'http://loopback').pathname
     if (path === '/api/notes' && req.method === 'POST') {
@@ -86,19 +87,17 @@ async function closedPortOrigin(): Promise<string> {
 
 /** The confirmation-time persona bindings, projected exactly as the retest projects the CLI's vault personas. */
 function confirmationPersonas(origin: string) {
-  const resolved = PERSONAS.map(
-    (p): ResolvedPersona => ({
-      id: p.handle,
-      handle: p.handle,
-      roleLabel: 'member',
-      tenantRef: p.tenantRef,
-      originAllowlist: [origin],
-      authKind: 'header',
-      headerName: 'x-session',
-      secret: p.secret,
-      canaryMarkers: [],
-    }),
-  )
+  const resolved = PERSONAS.map((p): ResolvedPersona => ({
+    id: p.handle,
+    handle: p.handle,
+    roleLabel: 'member',
+    tenantRef: p.tenantRef,
+    originAllowlist: [origin],
+    authKind: 'header',
+    headerName: 'x-session',
+    secret: p.secret,
+    canaryMarkers: [],
+  }))
   return provePersonasOfGrant({ personas: new Map(resolved.map(p => [p.handle, p])) })
 }
 
@@ -110,7 +109,12 @@ function fixtureFiles(t: TestContext, origin: string, edit: ArtifactEdit) {
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const confirmedOn = 'http://127.0.0.1:9'
   const artifact = buildPersistedProveArtifact({
-    proof: { oracle: 'tenancy_canary', mode: 'read', script: TENANCY_SCRIPT, hypothesis: 'cross-tenant note read' },
+    proof: {
+      oracle: 'tenancy_canary',
+      mode: 'read',
+      script: TENANCY_SCRIPT,
+      hypothesis: 'cross-tenant note read',
+    },
     targetOrigin: confirmedOn,
     personas: confirmationPersonas(confirmedOn),
     createdAt: 1,
@@ -138,7 +142,11 @@ interface CliRun {
 }
 
 /** Spawn the real `kovo retest` CLI (async, so the in-process loopback target keeps serving). */
-async function runRetest(t: TestContext, origin: string, edit: ArtifactEdit = a => ({ ...a })): Promise<CliRun> {
+async function runRetest(
+  t: TestContext,
+  origin: string,
+  edit: ArtifactEdit = a => ({ ...a }),
+): Promise<CliRun> {
   const { artifactPath, personasPath } = fixtureFiles(t, origin, edit)
   const args = [
     ...CLI_NODE_FLAGS,
@@ -153,17 +161,13 @@ async function runRetest(t: TestContext, origin: string, edit: ArtifactEdit = a 
     '--local-lab',
     '--json',
   ]
-  return await new Promise<CliRun>(done => {
-    const child = execFile(
-      process.execPath,
-      args,
-      { cwd: REPO_ROOT, env: { ...process.env, KOVO_ALLOW_LOCAL_LAB: '1' }, timeout: 60_000 },
-      (_err, stdout, stderr) => {
-        const line = stdout.trim().split('\n').at(-1) ?? ''
-        done({ code: child.exitCode, summary: JSON.parse(line) as Record<string, unknown>, stderr })
-      },
-    )
+  const res = await spawnAsync(t, process.execPath, args, {
+    cwd: REPO_ROOT,
+    env: { ...process.env, KOVO_ALLOW_LOCAL_LAB: '1' },
+    signal: t.signal,
   })
+  const line = res.stdout.trim().split('\n').at(-1) ?? ''
+  return { code: res.status, summary: JSON.parse(line) as Record<string, unknown>, stderr: res.stderr }
 }
 
 test('vulnerable target: the persisted proof reproduces -> exit 1', async t => {
@@ -201,7 +205,10 @@ test('unreachable target: a transport failure fails closed -> exit 2', async t =
 
 test('tampered artifact: a broken script seal is refused before any hop -> exit 2', async t => {
   const origin = await notesTarget(t, 'vulnerable')
-  const run = await runRetest(t, origin, artifact => ({ ...artifact, scriptSource: `${artifact.scriptSource};` }))
+  const run = await runRetest(t, origin, artifact => ({
+    ...artifact,
+    scriptSource: `${artifact.scriptSource};`,
+  }))
   assert.equal(run.code, 2, run.stderr)
   assert.deepEqual(run.summary, {
     findingId: 'finding-notes-idor',
