@@ -19,9 +19,15 @@ import {
   CODING_SWARM_TOOLS,
   codingSwarmCallScheduling,
   dispatchCodingSwarmToolCall,
+  shellTimeoutMsOf,
   type CodingSwarmToolHandlers,
   type CodingSwarmToolOutput,
 } from '../src/server/engine/coding-swarm/tool-surface.ts'
+
+import {
+  DEFAULT_SHELL_TIMEOUT_MS,
+  MAX_SHELL_TIMEOUT_MS,
+} from '../src/server/core/budgets/run-safety-budgets-shell.ts'
 
 const parse = (command: string, stdin?: string) =>
   parseCodingSwarmCommand(command, stdin, 'execute')
@@ -164,7 +170,7 @@ describe('relay dispatch and scheduling', () => {
   })
 })
 
-describe('a relayed inline kovo.prove gets the prove shell deadline (pmr-0a18f7a0b6cc)', () => {
+describe('a relayed kovo-run (explore or inline kovo.prove) gets the registered shell deadline (pmr-0a18f7a0b6cc)', () => {
   async function timeoutClassOf(command: string): Promise<unknown> {
     let seen: unknown = 'not_relayed'
     const h: CodingSwarmToolHandlers = {
@@ -189,17 +195,29 @@ describe('a relayed inline kovo.prove gets the prove shell deadline (pmr-0a18f7a
       `kovo-run -e "${prove}" | head -n 5`,
       'kovo-run --prove a | jq .confirmed',
     ]) {
-      assert.equal(await timeoutClassOf(command), 'relayed_prove', command)
+      assert.equal(await timeoutClassOf(command), 'relayed_kovo_run', command)
       assert.equal(codingSwarmCallScheduling(bashCall(command)), 'ordered', command)
     }
   })
 
-  it('a relayed explore script keeps the default deadline', async () => {
+  it('a relayed explore kovo-run | jq gets the registered shell ceiling (clamped to the deadline)', async () => {
     for (const command of [
       "kovo-run <<'EOF' | jq .\nconsole.log(1)\nEOF",
       'kovo-run -e "console.log(1)" | head -n 5',
-    ])
+    ]) {
+      const timeout = await timeoutClassOf(command)
+      assert.equal(timeout, 'relayed_kovo_run', command)
+      const now = 1_000_000
+      assert.equal(shellTimeoutMsOf('relayed_kovo_run', undefined, now), MAX_SHELL_TIMEOUT_MS)
+      assert.equal(shellTimeoutMsOf('relayed_kovo_run', now + 70_000, now), 70_000)
+    }
+  })
+
+  it('a relay of kovo-board steps only and a plain shell keep the default deadline', async () => {
+    for (const command of ['kovo-board list | head -n 5', 'ls | wc -l']) {
       assert.equal(await timeoutClassOf(command), 'default', command)
+      assert.equal(shellTimeoutMsOf('default', undefined, 0), DEFAULT_SHELL_TIMEOUT_MS)
+    }
   })
 })
 

@@ -136,7 +136,10 @@ interface SentHop {
   readonly hopCustody: HopCustody | undefined
 }
 
-type ForkMode = 'forkable' | 'unforkable' | 'checkout_fails'
+type ForkMode = 'forkable' | 'unforkable' | 'checkout_fails' | 'cold_forkable'
+
+/** A cold fork checkout (`S_0` freeze + container boot) outlasting a whole round budget (Rung-1 scale). */
+const COLD_FORK_BOOT_MS = 150
 
 /** One explore host over a fake transport (the judge refuses a destructive shared write before the wire). */
 function labOf(mode: ForkMode, grant: readonly ResolvedPersona[] = GRANT) {
@@ -149,6 +152,8 @@ function labOf(mode: ForkMode, grant: readonly ResolvedPersona[] = GRANT) {
           port: {
             fork: async () => {
               if (mode === 'checkout_fails') return { kind: 'unavailable', reason: 'no_lab_db' }
+              if (mode === 'cold_forkable')
+                await new Promise(resolve => setTimeout(resolve, COLD_FORK_BOOT_MS))
               const forkId = `kovo_fork_${String(forks.checkedOut.length + 1).padStart(16, '0')}`
               forks.checkedOut.push(forkId)
               const dispose = async () => void forks.disposed.push(forkId)
@@ -192,7 +197,7 @@ function labOf(mode: ForkMode, grant: readonly ResolvedPersona[] = GRANT) {
     runId: `djblh-s1-${mode}`,
     targetOrigin: ORIGIN,
     allowedOrigins: [ORIGIN, ASSETS],
-    onCounter: name => void counters.push(name),
+    onCounter: (name, delta) => void counters.push(delta === undefined ? name : `${name}=${delta}`),
     send,
     personas: provePersonas(grant),
   })
@@ -435,5 +440,41 @@ describe('P25-3b: an unforkable explore round admits elevated shared_any persona
     })
     assert.equal(out.ok, true, JSON.stringify(out.error))
     assert.deepEqual(out.returnValue, [])
+  })
+})
+
+describe('P26-F31-F: a cold fork checkout pauses the round clock', () => {
+  const HOP = `return (await kovo.http('recon_r1', '/api/v1/notes/1')).status`
+
+  it('a fork boot longer than timeoutMs checks out (no sandbox_timeout / checkout_failed)', async () => {
+    const lab = labOf('cold_forkable')
+    const out = await lab.host.runExploreScript({ script: HOP, timeoutMs: 50 })
+    assert.equal(out.ok, true, JSON.stringify(out.error ?? out.consoleLines))
+    assert.equal(out.returnValue, 200)
+    assert.deepEqual(lab.forks.checkedOut, ['kovo_fork_0000000000000001'])
+    assert.deepEqual(lab.forks.disposed, lab.forks.checkedOut)
+    assert.ok(lab.counters.includes('coding_prove.fork.explore_checked_out'))
+    assert.ok(!lab.counters.some(c => c.startsWith('coding_prove.fork.explore_unavailable')))
+    const credited = lab.counters.find(c =>
+      c.startsWith('coding_prove.fork.checkout_wait_credited_ms='),
+    )
+    assert.ok(credited !== undefined, JSON.stringify(lab.counters))
+    assert.ok(Number(credited.split('=')[1]) >= COLD_FORK_BOOT_MS - 20, credited)
+  })
+
+  it('a script hang after the fork checked out still times out on the normal deadline', async () => {
+    const lab = labOf('cold_forkable')
+    const out = await lab.host.runExploreScript({
+      script: `${HOP.slice(7)}; for (;;) await 0`,
+      timeoutMs: 50,
+    })
+    assert.equal(out.ok, false)
+    assert.equal(out.error?.reasonCode, 'sandbox_timeout', JSON.stringify(out.error))
+    assert.equal(lab.sent.length, 1, 'the hop rode the fork before the hang')
+    assert.deepEqual(lab.forks.disposed, lab.forks.checkedOut, 'the fork is released on timeout')
+    assert.ok(
+      lab.counters.some(c => c.startsWith('coding_prove.fork.checkout_wait_credited_ms=')),
+      'the fork wait was credited, then the normal deadline bounded the hang',
+    )
   })
 })

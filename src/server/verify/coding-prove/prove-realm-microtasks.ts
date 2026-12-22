@@ -10,7 +10,9 @@
  *
  * Time a round spends queued behind a foreign exclusive origin quiesce hold pauses its clock
  * ({@link ProveRoundClock.holdForQueueWait}); the credit per armed phase is bounded by the barrier's own registered
- * wait ceiling (`ORIGIN_QUIESCE_WAIT_MAX_MS`), so a round never times out on wait it did not spend running.
+ * wait ceiling (`ORIGIN_QUIESCE_WAIT_MAX_MS`), so a round never times out on wait it did not spend running. A fork
+ * universe checkout booting its container pauses it the same way ({@link ProveRoundClock.holdForForkWait}), credited
+ * from its own bucket (`LAB_COLD_BOOT_DISCOVERY_MAX_MS`).
  *
  * The watchdog is only safe in a promise-hook-free process: a drain terminated mid promise job skips Node's
  * promise-after hook, and the next callback-scope pop hard-aborts the process ("async hook stack has become
@@ -18,25 +20,52 @@
  */
 import { AsyncResource, executionAsyncId } from 'node:async_hooks'
 import { type Context, createContext, Script } from 'node:vm'
-import { ORIGIN_QUIESCE_WAIT_MAX_MS } from '../../run-safety-budgets.ts'
+import {
+  LAB_COLD_BOOT_DISCOVERY_MAX_MS,
+  ORIGIN_QUIESCE_WAIT_MAX_MS,
+} from '../../run-safety-budgets.ts'
 
 /** Why an armed phase expired: its deadline passed, or a realm drain was terminated at that deadline. */
 export type RoundClockExpiry = 'deadline' | 'realm_microtasks'
 
-/** Queue-wait credit of the last overlapping wait to end (`0` / `0` while other waits of the phase are pending). */
+/** Wait credit of the last overlapping hold of one kind to end (`0` / `0` while other holds of that kind pend). */
 export interface QueueWaitCredit {
   readonly creditedMs: number
-  /** Wait beyond the phase's remaining `ORIGIN_QUIESCE_WAIT_MAX_MS` credit (never added to the deadline). */
+  /** Held time no bucket could credit (its registered wait ceiling ran out; never added to the deadline). */
   readonly uncreditedMs: number
+}
+
+/**
+ * Why a phase is paused: `queue` = queued behind a foreign exclusive origin quiesce hold (`ORIGIN_QUIESCE_WAIT_MAX_MS`),
+ * `fork` = a fork universe checkout booting its container (`LAB_COLD_BOOT_DISCOVERY_MAX_MS`). Each kind has its own
+ * credit bucket, so a cold fork boot never spends quiesce credit.
+ */
+type HoldKind = 'fork' | 'queue'
+
+/** Bucket order is the spill order of an overlapping pause: the fork bucket is credited first. */
+const HOLD_CEILING_MS: Readonly<Record<HoldKind, number>> = Object.freeze({
+  fork: LAB_COLD_BOOT_DISCOVERY_MAX_MS,
+  queue: ORIGIN_QUIESCE_WAIT_MAX_MS,
+})
+const HOLD_KINDS = Object.keys(HOLD_CEILING_MS) as readonly HoldKind[]
+
+interface HoldBucket {
+  /** Overlapping holds of this kind in progress. */
+  holds: number
+  /** Credit this bucket added to the phase deadline (bounded by its ceiling). */
+  creditedMs: number
+  /** Credit / uncredited time of the current window (since the bucket's holds went `0 -> 1`). */
+  windowCreditedMs: number
+  windowUncreditedMs: number
 }
 
 interface ArmedPhase {
   readonly kind: 'armed'
+  /** The deadline with every settled pause segment credited. */
   deadlineAt: number
-  /** Overlapping queue waits in progress; while `> 0` the deadline is paused since `pausedAt`. */
-  waits: number
-  pausedAt: number
-  creditedMs: number
+  /** Start of the open pause segment (meaningful while any bucket holds). */
+  segmentAt: number
+  readonly buckets: Record<HoldKind, HoldBucket>
   timer: ReturnType<typeof setTimeout> | undefined
   readonly onExpired: (cause: RoundClockExpiry) => void
 }
@@ -52,6 +81,13 @@ type ClockState =
 
 const NO_CREDIT: QueueWaitCredit = Object.freeze({ creditedMs: 0, uncreditedMs: 0 })
 
+const emptyBucket = (): HoldBucket => ({
+  holds: 0,
+  creditedMs: 0,
+  windowCreditedMs: 0,
+  windowUncreditedMs: 0,
+})
+
 export class ProveRoundClock {
   #state: ClockState = { kind: 'unarmed' }
 
@@ -61,9 +97,8 @@ export class ProveRoundClock {
     const phase: ArmedPhase = {
       kind: 'armed',
       deadlineAt: Date.now() + budgetMs,
-      waits: 0,
-      pausedAt: 0,
-      creditedMs: 0,
+      segmentAt: 0,
+      buckets: { fork: emptyBucket(), queue: emptyBucket() },
       timer: undefined,
       onExpired,
     }
@@ -84,21 +119,16 @@ export class ProveRoundClock {
    * when the wait ends) credits the paused time to the deadline. Outside a live phase the wait is not credited.
    */
   holdForQueueWait(): () => QueueWaitCredit {
-    const s = this.#state
-    if (s.kind !== 'armed') return () => NO_CREDIT
-    if (s.waits++ === 0) s.pausedAt = Date.now()
-    let released = false
-    return () => {
-      if (released) return NO_CREDIT
-      released = true
-      if (--s.waits > 0 || this.#state !== s) return NO_CREDIT
-      const waited = Date.now() - s.pausedAt
-      const creditedMs = Math.min(waited, ORIGIN_QUIESCE_WAIT_MAX_MS - s.creditedMs)
-      s.deadlineAt += creditedMs
-      s.creditedMs += creditedMs
-      this.#reschedule(s)
-      return { creditedMs, uncreditedMs: waited - creditedMs }
-    }
+    return this.#hold('queue')
+  }
+
+  /**
+   * Pause the live phase while a fork universe checkout boots (a cold `S_0` freeze + container start can outlast the
+   * whole round budget); same lifecycle as {@link holdForQueueWait}, credited from its own `LAB_COLD_BOOT_DISCOVERY_MAX_MS`
+   * bucket. Once released, the round's normal deadline bounds the script again (a post-fork hang still times out).
+   */
+  holdForForkWait(): () => QueueWaitCredit {
+    return this.#hold('fork')
   }
 
   /** Watchdog budget of the next realm drain: `undefined` only for a never-armed (`unarmed`) realm. */
@@ -114,12 +144,38 @@ export class ProveRoundClock {
     if (this.#state.kind === 'armed') this.#expire(this.#state, 'realm_microtasks')
   }
 
+  #hold(kind: HoldKind): () => QueueWaitCredit {
+    const s = this.#state
+    if (s.kind !== 'armed') return () => NO_CREDIT
+    const now = Date.now()
+    settleSegment(s, now)
+    const bucket = s.buckets[kind]
+    if (bucket.holds++ === 0) {
+      bucket.windowCreditedMs = 0
+      bucket.windowUncreditedMs = 0
+    }
+    this.#reschedule(s)
+    let released = false
+    return () => {
+      if (released) return NO_CREDIT
+      released = true
+      if (this.#state !== s) {
+        bucket.holds--
+        return NO_CREDIT
+      }
+      settleSegment(s, Date.now())
+      const last = --bucket.holds === 0
+      this.#reschedule(s)
+      if (!last) return NO_CREDIT
+      return { creditedMs: bucket.windowCreditedMs, uncreditedMs: bucket.windowUncreditedMs }
+    }
+  }
+
   #reschedule(s: ArmedPhase): void {
     clearTimeout(s.timer)
     const now = Date.now()
-    // A paused phase cannot expire before its queue-wait credit runs out: re-check only then.
-    const at =
-      s.waits > 0 ? s.deadlineAt + (ORIGIN_QUIESCE_WAIT_MAX_MS - s.creditedMs) : s.deadlineAt
+    // A paused phase cannot expire before its holds' remaining credit runs out: re-check only then.
+    const at = s.deadlineAt + headroomMs(s)
     s.timer = setTimeout(() => this.#tick(s), Math.max(0, at - now))
   }
 
@@ -135,9 +191,39 @@ export class ProveRoundClock {
   }
 }
 
+/** Remaining credit of every bucket currently holding the phase (`0` = the phase runs). */
+function headroomMs(s: ArmedPhase): number {
+  let total = 0
+  for (const kind of HOLD_KINDS) {
+    const b = s.buckets[kind]
+    if (b.holds > 0) total += HOLD_CEILING_MS[kind] - b.creditedMs
+  }
+  return total
+}
+
+/**
+ * Close the open pause segment at `now`: its time is credited ONCE, spilled across the holding buckets in
+ * {@link HOLD_KINDS} order up to each one's remaining ceiling; the rest is uncredited for every holding bucket.
+ */
+function settleSegment(s: ArmedPhase, now: number): void {
+  let left = Math.max(0, now - s.segmentAt)
+  s.segmentAt = now
+  if (!HOLD_KINDS.some(k => s.buckets[k].holds > 0)) return
+  for (const kind of HOLD_KINDS) {
+    const b = s.buckets[kind]
+    if (b.holds === 0) continue
+    const credit = Math.min(left, HOLD_CEILING_MS[kind] - b.creditedMs)
+    b.creditedMs += credit
+    b.windowCreditedMs += credit
+    s.deadlineAt += credit
+    left -= credit
+  }
+  for (const kind of HOLD_KINDS)
+    if (s.buckets[kind].holds > 0) s.buckets[kind].windowUncreditedMs += left
+}
+
 function effectiveDeadline(s: ArmedPhase, now: number): number {
-  if (s.waits === 0) return s.deadlineAt
-  return s.deadlineAt + Math.min(now - s.pausedAt, ORIGIN_QUIESCE_WAIT_MAX_MS - s.creditedMs)
+  return s.deadlineAt + Math.min(Math.max(0, now - s.segmentAt), headroomMs(s))
 }
 
 const DRAIN = new Script('', { filename: 'kovo-realm-microtasks.js' })

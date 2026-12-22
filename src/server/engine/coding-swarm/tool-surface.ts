@@ -55,15 +55,16 @@ export const usageError = (text: string): CodingSwarmToolOutput => ({ exitCode: 
 export type ShellHostBuiltins = 'none' | 'relayed'
 
 /**
- * The shell deadline class of one command: `relayed_prove` = a relayed command whose visible steps include a
- * `kovo-run --prove` (`hasProveStep`: two kernel-settled rounds served host-side while the sandbox shell waits).
+ * The shell deadline class of one command: `relayed_kovo_run` = a relayed command whose visible steps include a
+ * `kovo-run` (explore or prove): its host rounds (a cold fork checkout, two kernel-settled rounds) run host-side while
+ * the sandbox shell waits.
  */
-export type ShellTimeoutClass = 'default' | 'relayed_prove'
+export type ShellTimeoutClass = 'default' | 'relayed_kovo_run'
 
 /**
- * The explicit `timeoutMs` of one sandbox shell call. A `relayed_prove` command gets the registered shell ceiling
+ * The explicit `timeoutMs` of one sandbox shell call. A `relayed_kovo_run` command gets the registered shell ceiling
  * (`MAX_SHELL_TIMEOUT_MS`) capped by the run's remaining wall time (`deadlineMs`, epoch ms; absent = unbounded) and
- * floored at `MIN_SHELL_TIMEOUT_MS`, so the shell is not killed at the plain default while its relayed prove still
+ * floored at `MIN_SHELL_TIMEOUT_MS`, so the shell is not killed at the plain default while its relayed round still
  * runs host-side; every other command keeps `DEFAULT_SHELL_TIMEOUT_MS`.
  */
 export function shellTimeoutMsOf(
@@ -74,7 +75,7 @@ export function shellTimeoutMsOf(
   switch (timeout) {
     case 'default':
       return DEFAULT_SHELL_TIMEOUT_MS
-    case 'relayed_prove': {
+    case 'relayed_kovo_run': {
       const remainingMs = deadlineMs === undefined ? MAX_SHELL_TIMEOUT_MS : deadlineMs - nowMs
       return Math.max(MIN_SHELL_TIMEOUT_MS, Math.min(MAX_SHELL_TIMEOUT_MS, Math.floor(remainingMs)))
     }
@@ -286,11 +287,14 @@ async function dispatchBash(
 }
 
 /**
- * Only a relay parse carries builtin steps here: a step with `--prove` / `--oracle` or a script calling
- * `kovo.prove(...)` runs the two kernel rounds host-side while the sandbox shell waits, so both get the prove ceiling.
+ * Only a relay parse carries builtin steps here: any `kovo-run` step (explore or prove) runs its rounds host-side while
+ * the sandbox shell waits (an explore round's cold fork checkout alone can outlast the plain default), so it gets the
+ * registered shell ceiling. A relay of `kovo-board` steps only keeps the default.
  */
 const timeoutClassOf = (parsed: ParsedCodingSwarmCommand): ShellTimeoutClass =>
-  hasProveStep(parsed) || isInlineProveCall(parsed) ? 'relayed_prove' : 'default'
+  parsed.kind === 'relay' && parsed.steps.some(s => s.builtin === 'kovo-run')
+    ? 'relayed_kovo_run'
+    : 'default'
 
 type BashArgs =
   | { readonly command: string; readonly stdin: string | undefined }
@@ -337,7 +341,7 @@ export function codingSwarmCallScheduling(call: SwarmLlmToolCall): ToolCallSched
 /**
  * A plain `kovo-run` whose script (heredoc / stdin, else `-e <code>`) calls `kovo.prove(...)`, direct or as a relayed
  * step: the worker routes it to the proof rounds (`classifyUnifiedKovoRun`) either way, so the scheduler runs it alone
- * and a relayed shell gets the prove deadline, exactly like `--oracle` / `--prove`. Exhaustive over parse variants.
+ * exactly like `--oracle` / `--prove`. Exhaustive over parse variants.
  */
 function isInlineProveCall(parsed: ParsedCodingSwarmCommand): boolean {
   switch (parsed.kind) {
