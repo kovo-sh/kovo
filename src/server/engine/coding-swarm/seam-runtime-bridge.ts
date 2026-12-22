@@ -68,10 +68,6 @@ import {
 } from './seam-counters-checkpoint.ts'
 import { createSeamRepoPort } from './seam-repo-port.ts'
 import { createSeamSurface, publishPlanePersonas } from './seam-surface.ts'
-import {
-  createSourceModulesTelemetry,
-  withSourceModulesTelemetry,
-} from './coordinator-coverage-facts.ts'
 import { createSeamLlmPort } from './seam-llm-port.ts'
 import type { SeamBrokerRefusalCode } from './broker-refusal.ts'
 import { mirrorCoverageToFrontier, resumeCoverageFromFrontier } from './seam-coverage-frontier.ts'
@@ -440,12 +436,6 @@ export function buildCodingSwarmRuntimeFromSeam(
     seedManifest: seam.swarmRuntime?.seedManifest ?? null, // verified `--seed-manifest` -> seed-manifest.json
     runtimeSpecRows: seam.swarmRuntime?.runtimeSpecRows ?? [], // project spec ops -> openapi-routes.jsonl
   })
-  // Read-only `source_modules` telemetry over `repo-files.txt`: never seeds the ledger, so it never gates completion.
-  const sourceModules = createSourceModulesTelemetry(surface.repoFiles, st.bump)
-  const observeSourceRead = (path: string): void => {
-    coverage.observeSourceRead(path)
-    sourceModules.observeRead(path)
-  }
   const workspace = bindSeamWorkspace(
     st,
     resolveRunWorkspacePort(seam.swarmRuntime),
@@ -497,15 +487,13 @@ export function buildCodingSwarmRuntimeFromSeam(
       ),
     ),
     coverage: coverage.port,
-    getCoverageSummary: () => withSourceModulesTelemetry(coverage.port.getSummary(), sourceModules),
+    getCoverageSummary: () => coverage.port.getSummary(),
     seedCoverageFromProjection: projection =>
       coverage.seedFromProjection(projection, surface.port.read()),
     vault,
     surface: surface.port,
-    repo: createSeamRepoPort(repoRoot, observeSourceRead),
-    ...seamWorkspaceFields(workspace, {
-      observeSandbox: fields => coverage.observeSandbox(sourceModules.observeSandbox(fields)),
-    }),
+    repo: createSeamRepoPort(repoRoot, coverage.observeSourceRead),
+    ...seamWorkspaceFields(workspace, coverage),
     runScratchDir,
     llm: seam.v9Llm ? createSeamLlmPort(seam.v9Llm, allowedOrigins, st.bump) : null,
     transcript: transcript.port,
@@ -558,7 +546,6 @@ export function buildCodingSwarmRuntimeFromSeam(
       flushLlmTelemetry(st)
       const final = snapshot()
       coverage.dispose()
-      sourceModules.dispose()
       duplicates.dispose()
       escalation.dispose()
       counters.clear()
