@@ -258,6 +258,30 @@ describe('SANDBOX-RULE argv monitor: network connect', () => {
       'kovo-lab-forknet-0011aabbccdd',
       'kovo-lab-forkpg-1',
     ])
+    // A peer attested on the live network joins by its engine id (full or short form).
+    admits('network', ['network', 'connect', 'kovo-lab-forknet-0011aabbccdd', 'c'.repeat(64)])
+    admits('network', ['network', 'connect', 'kovo-lab-forknet-0011aabbccdd', '0123456789ab'])
+  })
+
+  test('refuses a non-Kovo network or a non-Kovo / unvalidated container target', () => {
+    const fork = 'kovo-lab-forknet-0011aabbccdd'
+    const forbidden: readonly (readonly [readonly string[], RegExp])[] = [
+      // A live compose sibling by name: never joined to a fork bridge.
+      [['network', 'connect', fork, 'app-a-pgbouncer-1'], /forbidden_value.*Kovo-managed/],
+      [['network', 'connect', fork, 'worker'], /forbidden_value/],
+      // Not an engine id: wrong length, upper case, or non-hex.
+      [['network', 'connect', fork, 'c'.repeat(63)], /forbidden_value/],
+      [['network', 'connect', fork, 'C'.repeat(64)], /forbidden_value/],
+      [['network', 'connect', fork, 'g'.repeat(12)], /forbidden_value/],
+      // A `kovo-` prefix with a non-plain spelling, or a flag smuggled as the container.
+      [['network', 'connect', fork, 'kovo-lab-x:y'], /forbidden_value/],
+      [['network', 'connect', fork, 'kovo-'], /forbidden_value/],
+      [['network', 'connect', fork, '--privileged'], /flag_not_allowlisted|malformed/],
+      // Any network that is not a Kovo lab bridge (a live compose network, a bare name).
+      [['network', 'connect', 'app-a_default', 'kovo-lab-forkrelay-1'], /forbidden_value.*lab network/],
+      [['network', 'connect', 'bridge', 'c'.repeat(64)], /forbidden_value/],
+    ]
+    for (const [argv, code] of forbidden) rejects('network', argv, 'lab', code)
   })
 
   test('refuses host / container networks, bad aliases, address pins and every other flag', () => {

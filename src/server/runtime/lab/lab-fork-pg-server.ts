@@ -726,11 +726,13 @@ export async function startForkIngressRelay(
 /**
  * Reap every resource `ledger` holds, newest first (bridged peers detached, the sinkhole's host stream closed, containers
  * through the supervisor, then volumes and the sensor dir, then the bridge, which every endpoint has left by then),
- * dropping each from the ledger and the run record once gone; rejects with every failure (idempotent).
+ * dropping each from the ledger and the run record once gone; rejects with every failure (idempotent). A bridge with
+ * a peer that failed to detach is never removed: it stays ledgered (and in the run record) for a retry or recovery.
  */
 export async function stopForkPgIsolation(io: PgForkIo, ledger: ForkPgLedger): Promise<void> {
   const failures: unknown[] = []
   const signal = new AbortController().signal
+  const pinned = new Set<string>()
   for (const resource of [...ledger.created].reverse()) {
     try {
       switch (resource.kind) {
@@ -741,11 +743,18 @@ export async function stopForkPgIsolation(io: PgForkIo, ledger: ForkPgLedger): P
           await removeVolume(io, ledger.runId, resource.name)
           break
         case 'network':
+          if (pinned.has(resource.name))
+            throw new Error(`network rm ${resource.name} skipped: a bridged peer failed to detach`)
           await io.docker(['network', 'rm', resource.name], signal)
           releaseLabNetworkSubnet(resource.name)
           break
         case 'attachment':
-          await disconnectForkBridgePeer(io, resource.network, resource.container, signal)
+          await disconnectForkBridgePeer(io, resource.network, resource.container, signal).catch(
+            (err: unknown) => {
+              pinned.add(resource.network)
+              throw err
+            },
+          )
           break
         case 'sensor_dir':
           rmSync(resource.path, { recursive: true, force: true })

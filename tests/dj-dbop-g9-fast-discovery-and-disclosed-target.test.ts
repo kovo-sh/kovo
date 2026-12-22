@@ -236,11 +236,12 @@ describe('G9-2: concurrent container inspection and candidate discovery', () => 
 
   it('kovo_lab: discoverKovoLabDbConnections runs containers concurrently in container order', async () => {
     const lab = slowLab()
-    const conns = await discoverKovoLabDbConnections(
+    const { conns, gaps } = await discoverKovoLabDbConnections(
       lab.exec,
       { kind: 'kovo_lab', runId: 'run-g9' },
       signal,
     )
+    assert.deepEqual(gaps, [])
     assert.deepEqual(
       conns.map(c => (c.engine === 'sqlite' ? { c: c.container, f: c.file } : null)),
       expected,

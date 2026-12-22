@@ -12,7 +12,8 @@
  *   one colliding `CREATE ROLE <bootstrap>` dropped) that installs the live `pg_hba.conf`; a failed restore reaps the
  *   init container and the volume, and the host staging files never outlive the call.
  * - `startForkPgIsolation` / `stopForkPgIsolation`: every container / volume is named write-ahead, the ledger records
- *   each resource, and stop reaps them all (newest first) on success AND after a partial start.
+ *   each resource, and stop reaps them all (newest first) on success AND after a partial start; a bridged peer that
+ *   fails to detach keeps its bridge (no `network rm`) ledgered for a retry or recovery.
  * - `startForkIngressRelay`: a `relay` container on the live network (loopback publish in attach mode) that proves it
  *   listens before it joins the fork bridge, dialing the fork's attested bridge address.
  * - `startForkPgIsolation`'s bridge is `--internal` with `inhibit_ipv4` (no gateway address for host services).
@@ -507,10 +508,20 @@ test('bridged peers: each attachment is ledgered before connect and detached bef
     'both named before their connect',
   )
   for (const argv of h.calls.filter(a => a[0] === 'network')) assertSandboxRuleArgv(argv, 'lab')
-  // A failed detach of a peer the engine still lists keeps it in the ledger and rejects.
+  // A failed detach of a peer the engine still lists keeps it in the ledger and rejects; the bridge it is still on is
+  // never removed (no `network rm` while a peer may stay dual-homed): it stays ledgered and in the run record.
   mailListed = true
-  await assert.rejects(stopForkPgIsolation(h.io, ledger), /network disconnect failed/)
-  assert.deepEqual(ledger.created, [{ kind: 'attachment', network, container: mail.container }])
+  await assert.rejects(stopForkPgIsolation(h.io, ledger), (err: unknown) => {
+    const text = err instanceof AggregateError ? err.errors.map(String).join('\n') : String(err)
+    assert.match(text, /network disconnect failed/)
+    assert.match(text, /network rm .* skipped: a bridged peer failed to detach/)
+    return true
+  })
+  assert.deepEqual(ledger.created, [
+    { kind: 'network', name: network },
+    { kind: 'attachment', network, container: mail.container },
+  ])
+  assert.ok(!h.calls.some(a => a[0] === 'network' && a[1] === 'rm'), 'no network rm after a failed detach')
   // Once the engine no longer lists it, stop settles; `cache` was detached before the bridge `rm`.
   mailListed = false
   await stopForkPgIsolation(h.io, ledger)

@@ -10,25 +10,40 @@ import { expandPostgresSiblingDatabases } from './lab-db-postgres-siblings.ts'
 import type { LabForkDbPair } from './lab-fork-router.ts'
 import type { LabUniverseMembers } from './lab-runner-types.ts'
 
-/** The run's candidate live DBs, or the sibling-listing gaps that make the candidate set unattestable. */
+/**
+ * Why a fork's candidate live-DB set is unattestable: a container's discovery left a candidate DB undiscovered (a
+ * refused `_FILE` secret, an unreachable or unresolved SQLite path, an engine-less DSN anchor: an un-frozen live DB
+ * a fork could still write), or a Postgres server's sibling databases could not all be listed.
+ */
+export type LabForkDiscoveryGapReason = 'db_discovery_incomplete' | 'db_sibling_discovery_gap'
+
+/** The run's candidate live DBs, or the discovery gaps that make the candidate set unattestable (refuse the fork). */
 export type LabForkLiveDbDiscovery =
   | { readonly kind: 'discovered'; readonly conns: readonly DbConnection[] }
-  | { readonly kind: 'gaps'; readonly gaps: readonly string[] }
+  | {
+      readonly kind: 'gaps'
+      readonly reason: LabForkDiscoveryGapReason
+      readonly gaps: readonly string[]
+    }
 
 /**
  * A fork's candidate live DBs in `scope`: a booted run's own lab DBs (`kovo_lab`: every container stamped
  * `dev.kovo.run=<runId>`) or an attached stack's (`attach_origin`), each Postgres server expanded to its sibling
- * databases (`expandPostgresSiblingDatabases`); any listing gap fails closed.
+ * databases (`expandPostgresSiblingDatabases`); any discovery or listing gap fails closed, before any sibling listing.
  */
 export async function discoverLabForkLiveDbs(
   exec: DbPlantExecutor,
   scope: KovoLabDbScope,
   signal: AbortSignal,
 ): Promise<LabForkLiveDbDiscovery> {
-  const conns = await discoverKovoLabDbConnections(exec, scope, signal)
-  const expanded = await expandPostgresSiblingDatabases(conns, exec, signal)
+  const found = await discoverKovoLabDbConnections(exec, scope, signal)
+  if (found.gaps.length > 0) {
+    const gaps = found.gaps.map(gap => `${gap.reason}: ${gap.detail}`)
+    return { kind: 'gaps', reason: 'db_discovery_incomplete', gaps }
+  }
+  const expanded = await expandPostgresSiblingDatabases(found.conns, exec, signal)
   return expanded.gaps.length > 0
-    ? { kind: 'gaps', gaps: expanded.gaps }
+    ? { kind: 'gaps', reason: 'db_sibling_discovery_gap', gaps: expanded.gaps }
     : { kind: 'discovered', conns: expanded.conns }
 }
 
