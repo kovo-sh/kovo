@@ -54,11 +54,10 @@ export function outsiderServedListing(
     const t = normStr(f.tenant)
     if (f.exchangeId === pf.exchangeId || !isNamedTenant(t) || t === victimT || t === attackerT)
       continue
-    if (
-      !sameConcreteObject(f, pf, victim.ids) ||
-      !bindEvidence([operationRequirement(pf, f)]).bound
-    )
-      continue
+    if (!sameConcreteObject(f, pf, victim.ids)) continue
+    // QA-5A51-B (veto polarity): only a contradicted operation binding leaves the veto set; a missing one stays (fail closed).
+    const op = bindEvidence([operationRequirement(pf, f)])
+    if (!op.bound && op.kind === 'contradicted') continue
     const text = sealedResponseText(f)
     if (text === null || `${text}${safeSerialize(f.responseJson ?? null)}`.includes(victim.canary))
       return true
