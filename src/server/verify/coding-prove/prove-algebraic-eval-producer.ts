@@ -9,7 +9,8 @@
  *    body leaves of `extractWireLeafSet` or, for a body no media decoder reads, the whole body as one `body` leaf, and
  *    every raw plane: request line, header lines, body);
  *  - the slot: the one decoded leaf of challenge A's request holding both host-minted operands; each challenge's
- *    `prefix` / `separator` / `suffix` is that leaf's value around its operands;
+ *    `prefix` / `separator` / `suffix` is its host-minted expression around its operands, and the leaf text around
+ *    challenge A's expression (a serialized-JSON or markup string leaf) is the round's invariant leaf `frame`;
  *  - BOTH per-challenge twins as the host replayed them (`prove-control-replay.ts` `replayTwinnedChallenge`, sent and
  *    completed in the challenge's slot before it); the effect re-checks each twin's exact slot value, route and order.
  * The host only shapes the round: `non-authz-dispatch.ts` settles it on the adapter (the authoritative `compute_expr`
@@ -26,6 +27,7 @@ import type {
   AlgebraicOp,
   DecodedLeaf,
   EvalArm,
+  LeafFrame,
 } from '../../kernel/causal/effects/algebraic-eval-effect.ts'
 import {
   foldOutcome,
@@ -50,6 +52,8 @@ export type HostEvalDelivery =
     }
 
 export interface HostEvalChallenge {
+  /** The host-minted expression plaintext the challenge's slot leaf carries (verbatim, exactly once). */
+  readonly expr: string
   readonly factors: readonly [string, string]
   readonly operator: '*' | '+'
   readonly delivery: HostEvalDelivery
@@ -175,20 +179,24 @@ export function produceAlgebraicEvalRound(
   }
   const twin = (d: HostEvalDelivery): CitedTwin => ({ kind: 'observed', delivery: cite(d) })
   const challenges: AlgebraicEvalRound['challenges'][number][] = []
+  // The leaf text around challenge A's expression; the effect re-checks it byte-exact around every slot value.
+  let frame: LeafFrame | null = null
   for (const c of input.challenges) {
     const v = slotValue(seal(toOutcomeOracleExchange(reqOf(c.delivery))))
+    const at = v?.indexOf(c.expr) ?? -1
+    if (v === undefined || at < 0 || v.indexOf(c.expr, at + 1) >= 0)
+      return { kind: 'unproduced', reason: 'slot_unresolved' }
+    frame ??= { before: v.slice(0, at), after: v.slice(at + c.expr.length) }
     const [left, right] = c.factors
-    const i = v?.indexOf(left) ?? -1
-    const j = i < 0 ? -1 : v!.indexOf(right, i + left.length)
-    if (v === undefined || j < 0) return { kind: 'unproduced', reason: 'slot_unresolved' }
-    const prefix = v.slice(0, i)
-    const separator = v.slice(i + left.length, j)
+    const i = c.expr.indexOf(left)
+    const j = i < 0 ? -1 : c.expr.indexOf(right, i + left.length)
+    if (j < 0) return { kind: 'unproduced', reason: 'slot_unresolved' }
     challenges.push({
       op: OP_OF[c.operator],
       operands: { kind: 'host_minted', left, right },
-      prefix,
-      separator,
-      suffix: v.slice(j + right.length),
+      prefix: c.expr.slice(0, i),
+      separator: c.expr.slice(i + left.length, j),
+      suffix: c.expr.slice(j + right.length),
       delivery: cite(c.delivery),
       separatorTwin: twin(c.twins.separator),
       malformedTwin: twin(c.twins.malformed),
@@ -212,6 +220,7 @@ export function produceAlgebraicEvalRound(
     ledger: [...ledger.values()],
     probe: input.probe,
     slot,
+    ...(frame === null || frame.before + frame.after === '' ? {} : { frame }),
     control: { literal: slotValue(controlReq) ?? '', delivery: control },
     challenges,
     actorBoundary,

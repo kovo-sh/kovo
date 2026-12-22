@@ -25,6 +25,7 @@ import {
   type EvalArm,
   type EvalDelivery,
   type HostOperands,
+  type LeafFrame,
   type TwinDelivery,
 } from '../effects/algebraic-eval-effect.ts'
 
@@ -63,6 +64,8 @@ export interface AlgebraicEvalRound {
   readonly probe: ArmId
   /** The decoded leaf path every control, challenge and twin fills. */
   readonly slot: string
+  /** The invariant leaf frame around every slot value (absent: each value is the whole leaf); the effect judges it. */
+  readonly frame?: LeafFrame
   readonly control: { readonly literal: string; readonly delivery: CitedEvalDelivery }
   readonly challenges: readonly CitedAlgebraicChallenge[]
   readonly actorBoundary: CitedActorBoundary
@@ -187,6 +190,7 @@ export function settleAlgebraicEvalRound(round: AlgebraicEvalRound): AlgebraicEv
   }))
   const input: AlgebraicEvalEffectInput = {
     slot: round.slot,
+    ...(round.frame === undefined ? {} : { frame: round.frame }),
     control: { literal: round.control.literal, delivery: delivery(round.control.delivery) },
     challenges,
     actorBoundary: actorOf(round.actorBoundary, arm),

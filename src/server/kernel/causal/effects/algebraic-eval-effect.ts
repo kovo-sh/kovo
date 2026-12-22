@@ -11,6 +11,9 @@
  *    operands strictly interior, a printable-ASCII separator (space / tab admitted, no other control byte), and a
  *    wrapper that adds non-calculator syntax;
  *  - same-slot invariance: every request (control, challenges, twins, replay) shares the route and every non-slot leaf;
+ *  - an optional invariant leaf frame (`LeafFrame`): static text around the expression inside the slot leaf (a
+ *    serialized-JSON or markup string leaf), byte-identical around the control literal, every challenge and both twins,
+ *    carrying no operand or answer; the code-syntax guard reads only the expression's own wrapper, never the frame;
  *  - twins per challenge, sent and completed before it: a byte-exact separator twin (`left + separator + right`, served
  *    ok) and a malformed-eval deletion twin (closing syntax deleted); neither may yield the answer (app arithmetic, a
  *    stripping filter or a lenient parser does), nor may the prior benign control literal;
@@ -97,11 +100,19 @@ export type LowerReplay =
 export type EvalActorBoundary =
   | { readonly actor: 'anon' | 'low' | 'undeclared' }
   | { readonly actor: 'privileged'; readonly lowerReplay: LowerReplay }
+/** Invariant static text around the expression inside the slot leaf (the leaf is `before + value + after`). */
+export interface LeafFrame {
+  readonly before: string
+  readonly after: string
+}
 /** The challenge's own response; a delayed sink cannot separate a twin's answer from the challenge's (module doc). */
 export type AnswerSink = { readonly kind: 'http_response' }
 export interface AlgebraicEvalEffectInput {
   /** The decoded leaf path every control, challenge and twin fills. */
   readonly slot: string
+  /** The leaf frame every control, challenge and twin value sits in (absent: each value is the whole leaf). */
+  readonly frame?: LeafFrame
+  /** The whole control slot leaf (framed: `before + inert literal + after`). */
   readonly control: { readonly literal: string; readonly delivery: EvalDelivery }
   readonly challenges: readonly AlgebraicChallenge[]
   readonly actorBoundary: EvalActorBoundary
@@ -192,6 +203,8 @@ interface Judged {
   readonly left: string
   readonly right: string
   readonly expr: string
+  /** The challenge's whole slot leaf value: `frame.before + expr + frame.after`. */
+  readonly leaf: string
   readonly answer: string
   readonly bits: number
   readonly numeric: boolean
@@ -202,7 +215,7 @@ type Shape = { readonly ok: true; readonly j: Judged } | { readonly ok: false; r
 const no = (fail: Fail): Shape => ({ ok: false, fail })
 
 /** One challenge's op, operands, syntax, span and twins (structure only; wire facts are judged later). */
-function shapeOf(ch: AlgebraicChallenge): Shape {
+function shapeOf(ch: AlgebraicChallenge, frame: LeafFrame): Shape {
   const op: AlgebraicOp = ch.op
   const o = ch.operands
   if (o.kind !== 'host_minted') return no(spec('operands_not_host_minted'))
@@ -252,12 +265,21 @@ function shapeOf(ch: AlgebraicChallenge): Shape {
     return no(spec('challenge_trivial'))
   if (numeric && (answer.includes(left) || answer.includes(right)))
     return no(spec('challenge_trivial'))
+  const leaf = frame.before + expr + frame.after
+  if (
+    [frame.before, frame.after].some(f => [left, right, answer].some(v => f.includes(v))) ||
+    count(leaf, left) !== 1 ||
+    count(leaf, right) !== 1 ||
+    leaf.includes(answer)
+  )
+    return no(spec('leaf_frame_carries_operand'))
+  // The expression's OWN wrapper only: outer JSON / markup framing never counts as added code syntax.
   if (every(ch.prefix + ch.suffix, isCalculator)) return no(uncontrolled('adds_no_code_syntax'))
   if (ch.separatorTwin.kind !== 'observed') return no(uncontrolled('separator_twin_missing'))
   if (ch.malformedTwin.kind !== 'observed') return no(uncontrolled('malformed_twin_missing'))
   const sep = ch.separatorTwin.delivery
   const bad = ch.malformedTwin.delivery
-  return { ok: true, j: { ch, left, right, expr, answer, bits, numeric, sep, bad } }
+  return { ok: true, j: { ch, left, right, expr, leaf, answer, bits, numeric, sep, bad } }
 }
 
 const reqArm = (d: EvalDelivery): EvalArm => (d.kind === 'stored' ? d.store : d.arm)
@@ -293,9 +315,11 @@ export function evaluateAlgebraicEvalEffect(
   const sinkKind: unknown = (i.sink as { readonly kind: unknown }).kind
   if (sinkKind !== 'http_response') return spec(`sink_unsupported:${String(sinkKind)}`)
   if (i.challenges.length < 2) return unwitnessed('single_challenge_only')
+  const frame: LeafFrame = i.frame ?? { before: '', after: '' }
+  const framed = (v: string): string => frame.before + v + frame.after
   const js: Judged[] = []
   for (const ch of i.challenges) {
-    const s = shapeOf(ch)
+    const s = shapeOf(ch, frame)
     if (!s.ok) return s.fail
     js.push(s.j)
   }
@@ -339,18 +363,26 @@ export function evaluateAlgebraicEvalEffect(
     !fills(ctl.delivery, ctl.literal) ||
     !js.every(
       j =>
-        fills(j.ch.delivery, j.expr) &&
-        fills(j.sep, j.left + j.ch.separator + j.right) &&
-        fills(j.bad, j.ch.prefix + j.left + j.ch.separator + j.right),
+        fills(j.ch.delivery, j.leaf) &&
+        fills(j.sep, framed(j.left + j.ch.separator + j.right)) &&
+        fills(j.bad, framed(j.ch.prefix + j.left + j.ch.separator + j.right)),
     )
   )
     return spec('slot_value_mismatch')
+  // The control literal sits in the same frame (its inert value inside it is judged below).
+  if (
+    ctl.literal.length < frame.before.length + frame.after.length ||
+    !ctl.literal.startsWith(frame.before) ||
+    !ctl.literal.endsWith(frame.after)
+  )
+    return spec('leaf_frame_variance')
   const renders = deliveries.flatMap(d => (d.kind === 'stored' ? [d.render] : []))
   if (renders.some(r => [...js.map(j => j.expr), ...operands].some(v => carries(r, v))))
     return unwitnessed('eval_request_carries_expr')
   if (!all.every(a => answers.every(n => custodyWitness(planes(a), n, 'absence'))))
     return unwitnessed('answer_in_request')
-  if (ctl.literal.length === 0 || [...answers, ...operands].some(v => ctl.literal.includes(v)))
+  const inert = ctl.literal.slice(frame.before.length, ctl.literal.length - frame.after.length)
+  if (inert.length === 0 || [...answers, ...operands].some(v => ctl.literal.includes(v)))
     return uncontrolled('control_lacks_literal')
   for (const j of js) {
     // Each operand rides once on the whole wire (digits / lower hex survive every text encoding unescaped), inside

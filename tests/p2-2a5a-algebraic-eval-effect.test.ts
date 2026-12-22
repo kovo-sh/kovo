@@ -93,12 +93,16 @@ interface Opts {
   readonly operands?: readonly (readonly [string, string] | undefined)[]
   /** Per-challenge `[prefix, separator, suffix]` override (absent: the op's `SYNTAX` row). */
   readonly syntax?: readonly (readonly [string, string, string] | undefined)[]
+  /** An invariant leaf frame `[before, after]` around every slot value (absent: each value is the whole leaf). */
+  readonly frame?: readonly [string, string]
 }
 
 /** One confirming scenario: control, then per challenge its separator twin, malformed twin and the challenge. */
 function build(o: Opts = {}): Built {
   const [opA, opB] = o.ops ?? ['mul', 'mul']
   const mode = o.mode ?? 'same_exchange'
+  const [before, after] = o.frame ?? ['', '']
+  const framed = (v: string): string => before + v + after
   let ns = 1_000_000n
   let n = 0
   const arm = (slot: string | null, text: string, outcome: 'ok' | 'refused' = 'ok'): Arm => {
@@ -129,8 +133,8 @@ function build(o: Opts = {}): Built {
       ? { kind: 'stored', store: arm(slot, '{"saved":true}'), render: arm(null, text, outcome) }
       : { kind: 'same_exchange', arm: arm(slot, text, outcome) }
   const control = {
-    literal: 'kovo-inert-literal',
-    delivery: deliver('kovo-inert-literal', '<p>kovo-inert-literal</p>'),
+    literal: framed('kovo-inert-literal'),
+    delivery: deliver(framed('kovo-inert-literal'), '<p>kovo-inert-literal</p>'),
   }
   const answers: string[] = []
   const operands: [string, string][] = []
@@ -143,9 +147,13 @@ function build(o: Opts = {}): Built {
     operands.push([left, right])
     const expr = prefix + left + separator + right + suffix
     exprs.push(expr)
-    const sepTwin = deliver(left + separator + right, `<p>${left}${separator}${right}</p>`)
-    const badTwin = deliver(prefix + left + separator + right, 'template syntax error', 'refused')
-    const delivery = deliver(expr, `<p>${answer}</p>`)
+    const sepTwin = deliver(framed(left + separator + right), `<p>${left}${separator}${right}</p>`)
+    const badTwin = deliver(
+      framed(prefix + left + separator + right),
+      'template syntax error',
+      'refused',
+    )
+    const delivery = deliver(framed(expr), `<p>${answer}</p>`)
     return {
       op,
       operands: { kind: 'host_minted', left, right } as const,
@@ -159,6 +167,7 @@ function build(o: Opts = {}): Built {
   })
   const input: Input = {
     slot: SLOT,
+    ...(o.frame ? { frame: { before, after } } : {}),
     control,
     challenges,
     actorBoundary: { actor: 'low' },
@@ -586,5 +595,83 @@ describe('algebraic_eval: spaced separators keep 0 FP on clean twin apps', () =>
   test('a calculator-grammar wrapper around a spaced separator adds no code syntax', () => {
     const b = build({ syntax: [['( ', ' * ', ' )'], undefined] })
     rejects(b, 'adds_no_code_syntax', 'causal_boundary_uncontrolled')
+  })
+})
+
+/** Rewrite one request arm's slot leaf value (and its body plane) in place. */
+function refill(a: Arm, value: string): void {
+  const r = a.request as Extract<Arm['request'], { kind: 'decoded' }>
+  r.leaves = r.leaves.map(l => (l.path === SLOT ? { path: SLOT, value } : l))
+  r.planes = [ROUTE, JSON.stringify({ title: 'hello', tpl: value })]
+}
+
+describe('algebraic_eval: an invariant leaf frame (serialized-JSON string leaf)', () => {
+  const JSON_FRAME = ['{"val":"', '"}'] as const
+  for (const mode of ['same_exchange', 'stored'] as const) {
+    test(`a framed template the app evaluates confirms (${mode})`, () => {
+      const b = build({ mode, frame: JSON_FRAME })
+      assert.equal(reasonOf(run(b)), 'confirmed')
+    })
+  }
+  test('a framed hex split_concat round confirms', () => {
+    const b = build({ ops: ['split_concat', 'split_concat'], frame: JSON_FRAME })
+    assert.equal(reasonOf(run(b)), 'confirmed')
+  })
+  test('the frame never spoofs code syntax: a calculator wrapper inside JSON framing rejects', () => {
+    const calc = ['(', '*', ')'] as const
+    rejects(
+      build({ frame: JSON_FRAME, syntax: [calc, calc] }),
+      'adds_no_code_syntax',
+      'causal_boundary_uncontrolled',
+    )
+  })
+  test('bare arithmetic (no own wrapper) inside JSON framing rejects', () => {
+    const bare = ['', '*', ''] as const
+    rejects(build({ frame: JSON_FRAME, syntax: [bare, bare] }), 'operand_not_interior')
+  })
+  test('a calculator app parsing the framed leaf: its framed separator twin yields the answer and rejects', () => {
+    const b = build({ frame: JSON_FRAME })
+    serve(b, slot => arithmeticOf(b, slot) ?? 'kovo-inert-literal')
+    rejects(b, 'separator_twin_evaluated', 'causal_boundary_uncontrolled')
+  })
+  test('a separator twin outside the frame (bare leaf) rejects', () => {
+    const b = build({ frame: JSON_FRAME })
+    const t = ch(b, 0).separatorTwin as { delivery: Delivery }
+    const [l, r] = b.operands[0]!
+    refill(req(t.delivery), l + ch(b, 0).separator + r)
+    rejects(b, 'slot_value_mismatch', 'causal_spec_malformed')
+  })
+  test('a malformed twin in a different frame rejects', () => {
+    const b = build({ frame: JSON_FRAME })
+    const t = ch(b, 1).malformedTwin as { delivery: Delivery }
+    const [l, r] = b.operands[1]!
+    refill(req(t.delivery), '{"other":"' + ch(b, 1).prefix + l + ch(b, 1).separator + r + '"}')
+    rejects(b, 'slot_value_mismatch', 'causal_spec_malformed')
+  })
+  test('a challenge leaf in a different frame rejects', () => {
+    const b = build({ frame: JSON_FRAME })
+    refill(req(ch(b, 0).delivery), '{"other":"' + b.exprs[0]! + '"}')
+    rejects(b, 'slot_value_mismatch', 'causal_spec_malformed')
+  })
+  test('a control literal outside the frame rejects', () => {
+    const b = build({ frame: JSON_FRAME })
+    b.input.control.literal = 'kovo-inert-literal'
+    refill(req(b.input.control.delivery), 'kovo-inert-literal')
+    rejects(b, 'leaf_frame_variance', 'causal_spec_malformed')
+  })
+  test('a frame carrying an operand or an answer rejects', () => {
+    const probe = build({ frame: JSON_FRAME })
+    const [l] = probe.operands[0]!
+    const answer = probe.answers[1]!
+    for (const frame of [
+      [`{"n":"${l}","val":"`, '"}'],
+      ['{"val":"', `","n":"${answer}"}`],
+    ] as const) {
+      const b = build({ frame, operands: probe.operands })
+      rejects(b, 'leaf_frame_carries_operand', 'causal_spec_malformed')
+    }
+  })
+  test('an unframed round is judged exactly as before (empty frame is the whole leaf)', () => {
+    assert.equal(reasonOf(run(build({ frame: ['', ''] }))), 'confirmed')
   })
 })

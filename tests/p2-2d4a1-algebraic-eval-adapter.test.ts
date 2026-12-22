@@ -129,12 +129,13 @@ describe('algebraic_eval adapter: clean-twin FP pins reject', () => {
 
 describe('algebraic_eval producer: a recorded compute_expr round seals end to end', () => {
   type TwinFault = 'none' | 'calculator' | 'lenient' | 'unbound'
-  function recorded(fault: TwinFault) {
+  /** `frame`: the slot leaf is a serialized-JSON string around every value (invariant static text). */
+  function recorded(fault: TwinFault, frame: readonly [string, string] = ['', '']) {
     const state = { round: 1, exchanges: [] as RecordedProveExchange[] } as unknown as RoundState
     const exchanges = (state as unknown as { exchanges: RecordedProveExchange[] }).exchanges
     let tick = 0
-    const send = (tpl: string, status: number, body: string): RecordedProveExchange => {
-      const requestBody = JSON.stringify({ title: 'hello', tpl })
+    const send = (value: string, status: number, body: string): RecordedProveExchange => {
+      const requestBody = JSON.stringify({ title: 'hello', tpl: frame[0] + value + frame[1] })
       const ex = {
         exchangeId: `p${exchanges.length + 1}`,
         seq: exchanges.length + 1,
@@ -169,6 +170,7 @@ describe('algebraic_eval producer: a recorded compute_expr round seals end to en
       const ex = send(`{{${l}*${r}}}`, 200, `<p>${answer}</p>`)
       const same = (arm: RecordedProveExchange) => ({ kind: 'same_exchange' as const, arm })
       return {
+        expr: `{{${l}*${r}}}`,
         factors,
         operator: '*' as const,
         delivery: same(ex),
@@ -184,12 +186,22 @@ describe('algebraic_eval producer: a recorded compute_expr round seals end to en
     })
     return p
   }
-  const tag = (fault: TwinFault): string => {
-    const p = recorded(fault)
+  const tag = (fault: TwinFault, frame?: readonly [string, string]): string => {
+    const p = recorded(fault, frame)
     return p.kind === 'sealed' ? reasonOf(settleAlgebraicEvalRound(p.round)) : p.reason
   }
   test('host twins: the produced round confirms', () => {
     assert.equal(tag('none'), 'confirmed')
+  })
+  test('a serialized-JSON leaf frame around every value: the producer seals it and the round confirms', () => {
+    const frame = ['{"val":"', '"}'] as const
+    const p = recorded('none', frame)
+    assert.ok(p.kind === 'sealed')
+    assert.deepEqual(p.round.frame, { before: frame[0], after: frame[1] })
+    assert.equal(p.round.challenges[0]!.prefix, '{{')
+    assert.equal(tag('none', frame), 'confirmed')
+    assert.equal(tag('calculator', frame), 'separator_twin_evaluated')
+    assert.equal(tag('lenient', frame), 'malformed_twin_evaluated')
   })
   test('a host twin that also evaluates (calculator / lenient parse) rejects', () => {
     assert.equal(tag('calculator'), 'separator_twin_evaluated')

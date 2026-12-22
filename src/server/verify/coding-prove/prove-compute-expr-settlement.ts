@@ -148,6 +148,7 @@ async function twinnedChallenges(
     if (twins === null) return null
     const r = await replayTwinnedChallenge(core, state, delivery, mc.exprHandle, twins, renderReads)
     out.push({
+      expr: mc.expr,
       factors: mc.factors,
       operator: mc.challenge.operator,
       delivery: r.challenge,
