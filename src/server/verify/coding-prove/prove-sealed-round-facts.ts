@@ -21,6 +21,7 @@ import type { ProveMintKind, RoundLedgerMintKind } from './prove-round-state.ts'
  */
 const COMPOSITE_MINT_OF_LEDGER_KIND: Readonly<Record<RoundLedgerMintKind, ProveMintKind>> = {
   mathBenign: 'mathChallenge',
+  mathTwin: 'mathChallenge',
   booleanBase: 'booleanPair',
   booleanTrue: 'booleanPair',
   booleanFalse: 'booleanPair',

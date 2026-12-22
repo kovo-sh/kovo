@@ -1,9 +1,11 @@
 /**
  * @kernel
- * P2-2A-5a: the zero-hub `algebraic_eval` causal effect leaf. Two independent host-minted `mul` / `add` /
+ * P2-2A-5a / P2-2D-4a1: the zero-hub `algebraic_eval` causal effect leaf. Two independent host-minted `mul` / `add` /
  * `split_concat` / `reverse_concat` challenges evaluated in one decoded slot confirm over the HTTP response sink and the
- * stored (store -> render) delivery; every ported compute-expr guard, the dropped standalone transforms, missing /
- * evaluated twins and a delayed physical-sensor sink (twin answer digest = challenge's) reject with a typed miss.
+ * stored (store -> render) delivery: a hex challenge at >= 127 bits alone, decimal challenges (6-9 digit operands) only
+ * as >= 2 independent rounds bound jointly. Every ported compute-expr guard, the dropped standalone transforms,
+ * missing / evaluated twins, a single decimal round, an out-of-band or reused decimal operand and a delayed
+ * physical-sensor sink (twin answer digest = challenge's) reject with a typed miss.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -56,9 +58,9 @@ const hex = (n: number): string => {
 const operandsFor = (op: AlgebraicOp): [string, string] => {
   switch (op) {
     case 'mul':
-      return [digits(20), digits(20)]
+      return [digits(8), digits(9)]
     case 'add':
-      return [digits(39), digits(39)]
+      return [digits(9), digits(9)]
     default:
       return [hex(16), hex(16)]
   }
@@ -87,6 +89,8 @@ interface Built {
 interface Opts {
   readonly ops?: readonly [AlgebraicOp, AlgebraicOp]
   readonly mode?: 'same_exchange' | 'stored'
+  /** Per-challenge operand override (absent: a fresh `operandsFor(op)` draw). */
+  readonly operands?: readonly (readonly [string, string] | undefined)[]
 }
 
 /** One confirming scenario: control, then per challenge its separator twin, malformed twin and the challenge. */
@@ -129,9 +133,9 @@ function build(o: Opts = {}): Built {
   const answers: string[] = []
   const operands: [string, string][] = []
   const exprs: string[] = []
-  const challenges = [opA, opB].map(op => {
+  const challenges = [opA, opB].map((op, k) => {
     const [prefix, separator, suffix] = SYNTAX[op]
-    const [left, right] = operandsFor(op)
+    const [left, right] = o.operands?.[k] ?? operandsFor(op)
     const answer = answerOf(op, left, right)
     answers.push(answer)
     operands.push([left, right])
@@ -179,22 +183,39 @@ function rejects(b: Built, reason: string, code?: string): void {
 }
 const ch = (b: Built, k: number) => b.input.challenges[k]!
 
+/** floor(log2) of the count of `d`-digit decimals without a leading zero (the effect's per-operand span). */
+const spanBits = (d: number): number => (9n * 10n ** BigInt(d - 1)).toString(2).length - 1
+const decimalBits = (op: 'mul' | 'add', [l, r]: readonly [string, string]): number =>
+  op === 'mul'
+    ? spanBits(l.length) + spanBits(r.length) - 1
+    : Math.min(spanBits(l.length), spanBits(r.length))
+
 describe('algebraic_eval: confirmations', () => {
-  for (const op of ['mul', 'add', 'split_concat', 'reverse_concat'] as const) {
-    test(`${op}: two challenges over the HTTP response sink confirm at >= 127 bits`, () => {
+  for (const op of ['split_concat', 'reverse_concat'] as const) {
+    test(`${op}: two hex challenges over the HTTP response sink confirm at >= 127 bits each`, () => {
       const r = run(build({ ops: [op, op] }))
       assert.equal(reasonOf(r), 'confirmed')
       assert.ok(r.ok && r.entropyBits >= 127)
     })
   }
-  test('stored delivery (store -> render) confirms with mixed ops', () => {
+  for (const op of ['mul', 'add'] as const) {
+    test(`${op}: two independent 6-9 digit decimal rounds confirm on their joint span`, () => {
+      const b = build({ ops: [op, op] })
+      const r = run(b)
+      assert.equal(reasonOf(r), 'confirmed')
+      const joint = b.operands.reduce((n, pair) => n + decimalBits(op, pair), 0)
+      assert.ok(r.ok && r.entropyBits === joint)
+    })
+  }
+  test('stored delivery (store -> render) confirms: decimal pair and hex pair', () => {
+    assert.equal(reasonOf(run(build({ ops: ['mul', 'add'], mode: 'stored' }))), 'confirmed')
     assert.equal(
-      reasonOf(run(build({ ops: ['mul', 'reverse_concat'], mode: 'stored' }))),
+      reasonOf(run(build({ ops: ['split_concat', 'reverse_concat'], mode: 'stored' }))),
       'confirmed',
     )
   })
   test('the generated registry dispatches the module for the claim probe', () => {
-    const b = build({ ops: ['add', 'split_concat'] })
+    const b = build({ ops: ['add', 'mul'] })
     const ctx = { probe: { fact: { exchangeId: b.probeId } } } as unknown as EffectContext
     const mod = CAUSAL_EFFECT_REGISTRY.algebraic_eval
     assert.equal(mod.boundary, 'dimension')
@@ -279,11 +300,12 @@ describe('algebraic_eval: op, slot, separator and twin seals', () => {
       rejects(b, `op_unsupported:${dropped}`, 'causal_spec_malformed')
     })
   }
-  test('operand span below 127 bits rejects', () => {
-    const b = build()
-    const c = ch(b, 0)
-    c.operands = { kind: 'host_minted', left: '123456789', right: '987654321' }
-    rejects(b, 'uniform_span_too_narrow')
+  test('a hex challenge below 127 bits rejects', () => {
+    const b = build({
+      ops: ['split_concat', 'split_concat'],
+      operands: [['0123456789abcde', 'fedcba9876543210']],
+    })
+    rejects(b, 'uniform_span_too_narrow', 'causal_spec_malformed')
   })
   test('a model-supplied operand pair rejects', () => {
     const b = build()
@@ -366,7 +388,7 @@ describe('algebraic_eval: op, slot, separator and twin seals', () => {
  */
 describe('algebraic_eval: a delayed physical-sensor sink fails closed', () => {
   function asyncCalculator(): Built {
-    const b = build({ ops: ['mul', 'split_concat'] })
+    const b = build({ ops: ['mul', 'add'] })
     const records: SensorRecord[] = []
     const record = (atNs: bigint, digest: string | null): SensorRecord => {
       const r: SensorRecord = {
@@ -418,5 +440,61 @@ describe('algebraic_eval: a delayed physical-sensor sink fails closed', () => {
       b.input as AlgebraicEvalEffectInput,
     )
     assert.equal(r.ok, false)
+  })
+})
+
+/** P2-2D-4a1 ruling: hex >= 127 bits alone; decimal only as >= 2 independent 6-9 digit rounds (4 disjoint operands). */
+describe('algebraic_eval: decimal band and joint bound', () => {
+  test('the narrowest band edge: two 6-digit mul rounds confirm', () => {
+    const b = build({
+      operands: [
+        ['314159', '271828'],
+        ['161803', '141421'],
+      ],
+    })
+    const r = run(b)
+    assert.equal(reasonOf(r), 'confirmed')
+    assert.ok(r.ok && r.entropyBits === 2 * decimalBits('mul', ['314159', '271828']))
+  })
+  test('a single decimal round beside a hex challenge rejects (low entropy)', () => {
+    for (const ops of [
+      ['mul', 'split_concat'],
+      ['reverse_concat', 'add'],
+    ] as const)
+      rejects(build({ ops }), 'single_decimal_challenge', 'causal_effect_unwitnessed')
+  })
+  test('a 5-digit or 10-digit decimal operand is out of band', () => {
+    rejects(
+      build({ operands: [['31415', '271828']] }),
+      'decimal_operand_out_of_band',
+      'causal_spec_malformed',
+    )
+    rejects(
+      build({ operands: [undefined, ['3141592653', '271828']] }),
+      'decimal_operand_out_of_band',
+    )
+  })
+  test('the retired 39-digit add draw is out of band (it overflows every 64-bit target)', () => {
+    rejects(
+      build({ ops: ['add', 'add'], operands: [[digits(39), digits(39)]] }),
+      'decimal_operand_out_of_band',
+    )
+  })
+  test('an operand reused across the two decimal rounds rejects (4 disjoint operands)', () => {
+    rejects(
+      build({
+        operands: [
+          ['314159', '271828'],
+          ['314159', '141421'],
+        ],
+      }),
+      'challenge_not_distinct',
+    )
+  })
+  test('calculator clean twin: a decimal separator twin yielding the answer still rejects', () => {
+    const b = build({ ops: ['add', 'add'] })
+    const t = ch(b, 1).separatorTwin as { delivery: Delivery }
+    ;(obs(t.delivery).response as { text: string }).text = `<p>${b.answers[1]}</p>`
+    rejects(b, 'separator_twin_evaluated', 'causal_boundary_uncontrolled')
   })
 })

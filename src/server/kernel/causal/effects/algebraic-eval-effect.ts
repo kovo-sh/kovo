@@ -4,7 +4,9 @@
  * leaf (the slot), judged only on host-recorded facts stamped on the ONE shared host order clock (`HostOrderClock`):
  *  - ops: `mul` / `add` (decimal operands) and `split_concat` / `reverse_concat` (lower-hex operands) only; standalone
  *    encode or reverse transforms are never an op (a reflection filter can produce them). The answer's uniform span is
- *    computed here from the operands (never claimed) and must reach 127 bits per challenge;
+ *    computed here from the operands (never claimed): a hex challenge reaches 127 bits alone; decimal operands stay
+ *    6-9 digits (every answer fits a 64-bit integer target) and the round's decimal challenges are bound jointly,
+ *    so a round needs >= 2 independent decimal challenges (4 disjoint operands) or none;
  *  - >= 2 independent challenges, each `prefix + left + separator + right + suffix` as the whole slot leaf value: both
  *    operands strictly interior, a printable-ASCII separator, and a wrapper that adds non-calculator syntax;
  *  - same-slot invariance: every request (control, challenges, twins, replay) shares the route and every non-slot leaf;
@@ -25,8 +27,13 @@ import type { OrderEpochId } from '../../../core/ports/kernel-host-ports.ts'
 import { custodyWitness } from '../../support/custody-token.ts'
 import { definePureEffectModule, type EffectDischarge } from './effect-module-contract.ts'
 
-/** Uniform answer span floor (bits): a coincidental answer occurs with probability <= 2^-127. */
+/** Uniform answer span floor (bits) of one hex challenge: a coincidental answer occurs with probability <= 2^-127. */
 const UNIFORM_SPAN_FLOOR_BITS = 127
+/** Decimal operand band (digits): the narrowest draw the joint bound admits, the widest a 64-bit answer holds. */
+const DECIMAL_OPERAND_MIN_DIGITS = 6
+const DECIMAL_OPERAND_MAX_DIGITS = 9
+/** Independent decimal challenges a round binds jointly (each answer solved in its own response). */
+const DECIMAL_JOINT_CHALLENGES = 2
 
 export type AlgebraicOp = 'mul' | 'add' | 'split_concat' | 'reverse_concat'
 /** Send / completion stamps (canonical decimal ns) on the one shared host order clock. */
@@ -207,6 +214,12 @@ function shapeOf(ch: AlgebraicChallenge): Shape {
       numeric = true
       if (![left, right].every(v => every(v, isDigit) && v[0] !== '0'))
         return no(spec('operands_not_host_minted'))
+      if (
+        ![left, right].every(
+          v => v.length >= DECIMAL_OPERAND_MIN_DIGITS && v.length <= DECIMAL_OPERAND_MAX_DIGITS,
+        )
+      )
+        return no(spec('decimal_operand_out_of_band'))
       answer = String(op === 'mul' ? BigInt(left) * BigInt(right) : BigInt(left) + BigInt(right))
       bits =
         op === 'mul'
@@ -224,7 +237,7 @@ function shapeOf(ch: AlgebraicChallenge): Shape {
     default:
       return no(spec(`op_unsupported:${String(op satisfies never)}`))
   }
-  if (bits < UNIFORM_SPAN_FLOOR_BITS) return no(spec('uniform_span_too_narrow'))
+  if (!numeric && bits < UNIFORM_SPAN_FLOOR_BITS) return no(spec('uniform_span_too_narrow'))
   if (!every(ch.separator, isPrintable)) return no(spec('separator_not_printable'))
   if (ch.prefix.length === 0 || ch.suffix.length === 0) return no(spec('operand_not_interior'))
   const expr = ch.prefix + left + ch.separator + right + ch.suffix
@@ -284,6 +297,10 @@ export function evaluateAlgebraicEvalEffect(
     if (!s.ok) return s.fail
     js.push(s.j)
   }
+  // Decimal challenges are bound jointly: one decimal answer alone is a low-entropy round.
+  const decimal = js.filter(j => j.numeric)
+  if (decimal.length > 0 && decimal.length < DECIMAL_JOINT_CHALLENGES)
+    return unwitnessed('single_decimal_challenge')
   const operands = js.flatMap(j => [j.left, j.right])
   const answers = js.map(j => j.answer)
   if (
@@ -384,7 +401,12 @@ export function evaluateAlgebraicEvalEffect(
   if (sinkFail) return sinkFail
   if (replay && privilegedOnlyWitness(replay.arm, js, i.slot))
     return uncontrolled('privileged_actor_arithmetic_only')
-  return Object.freeze({ ok: true, entropyBits: Math.min(...js.map(j => j.bits)) })
+  const jointDecimalBits = decimal.reduce((n, j) => n + j.bits, 0)
+  const spans = [
+    ...js.filter(j => !j.numeric).map(j => j.bits),
+    ...(decimal.length ? [jointDecimalBits] : []),
+  ]
+  return Object.freeze({ ok: true, entropyBits: Math.min(...spans) })
 }
 
 function httpSink(js: readonly Judged[]): Fail | null {
