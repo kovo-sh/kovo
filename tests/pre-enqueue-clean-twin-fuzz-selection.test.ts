@@ -52,7 +52,11 @@ function pinnedGuardScan(root: string): RepoGuardScan {
   )
   const env = { ...process.env, KOVO_CACHE_DIR: cacheDir, KOVO_FAST_TEST_JOBS: '1' }
   const scan = extendRepoGuardScan(root, prior, env)
-  assert.equal(scan.cache.misses, PINNED.length, 'the pinned suites are derived, never read from a cache')
+  assert.equal(
+    scan.cache.misses,
+    PINNED.length,
+    'the pinned suites are derived, never read from a cache',
+  )
   return scan
 }
 
@@ -103,7 +107,11 @@ test('a kernel file, a clean-twin script, the fuzzer and the gate lane select it
 })
 
 test('the gate wiring suite is no repo guard: a kernel, materializer or fuzzer-input diff selects it, else not', () => {
-  assert.deepEqual(guardScan?.entries[FUZZ_GATE]?.reasons, [], 'no unbounded read keeps it always-on')
+  assert.deepEqual(
+    guardScan?.entries[FUZZ_GATE]?.reasons,
+    [],
+    'no unbounded read keeps it always-on',
+  )
   assert.match(
     selects('src/server/kernel/index.ts', FUZZ_GATE).how,
     /^FULL \(touches confirmation-kernel/,
