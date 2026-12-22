@@ -1,13 +1,10 @@
 /**
- * Branch exchange-index primitives + the immutable KV-cache prefix guard.
+ * Immutable KV-cache prefix guard + assistant-turn decoder for the live turn driver.
  *
- * The index helpers extract a bounded `(exchangeId, method, origin+path, status, principalId)` index from EVERY (parallel)
- * tool result of a run of delta messages (incl. `run_sandbox_script` `hostExchangeId(s)`); never bodies, headers, or
- * queries. Verdict-cited and anomaly receipts (5xx, or 2xx on a mutating method) are pinned and evicted last. The single
- * fold engine using them is `context-compactor.ts`. `createKvPrefixGuard` (provider seam, `live-turn-driver.ts`) re-emits
- * the frozen head (`messages[0..1]`: system prompt + dossier) byte-for-byte, moves upstream rewrites into ONE append-only
- * tail delta (`kvPrefixHash` / `kvPrefixMutations`), and tracks WHOLE-conversation prefix reuse between consecutive sent
- * arrays (`conversationPrefixReuseBytes`, `conversationPrefixInvalidations`) so `messages[2..N]` thrash is visible.
+ * `createKvPrefixGuard` (provider seam, `live-turn-driver.ts`) re-emits the frozen head (`messages[0..1]`: system prompt +
+ * dossier) byte-for-byte, moves upstream rewrites into ONE append-only tail delta (`kvPrefixHash` / `kvPrefixMutations`),
+ * and tracks WHOLE-conversation prefix reuse between consecutive sent arrays (`conversationPrefixReuseBytes`,
+ * `conversationPrefixInvalidations`) so `messages[2..N]` thrash is visible.
  */
 import {
   hashContextPrefix,

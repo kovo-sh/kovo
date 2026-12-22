@@ -16,7 +16,7 @@
  * Run-scoped and bounded: a member leaves on settle and an empty group is deleted.
  */
 import type { LiveMaxSubWorkers } from '../../core/budgets/run-safety-budgets-workload.ts'
-import { createKvPrefixGuard, type KvPrefixGuard } from '../branch-compaction.ts'
+import { createKvPrefixGuard, type KvPrefixGuard } from '../live-turn-kv-prefix.ts'
 import type { ContextMessage } from '../engine-contracts.ts'
 import type { SwarmLlmMessage } from './swarm-llm-types.ts'
 

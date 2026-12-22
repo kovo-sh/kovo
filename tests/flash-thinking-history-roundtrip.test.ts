@@ -16,7 +16,7 @@ import { after, describe, test } from 'node:test'
 import { normalizeContext, type Message, type Model } from '@earendil-works/pi-ai'
 import { convertResponsesMessages } from '@earendil-works/pi-ai/api/openai-responses-shared'
 
-import { decodeAssistantTurn } from '../src/server/engine/branch-compaction.ts'
+import { decodeAssistantTurn } from '../src/server/engine/live-turn-kv-prefix.ts'
 import type {
   AssistantReasoning,
   ContextMessage,

@@ -22,7 +22,7 @@ import {
 import { defaultTransportRetryBaseMs } from '../runtime/llm/provider-core-options.ts'
 import { HardFailedProfiles } from '../runtime/llm/pool-hard-failures.ts'
 import type { Run, Store } from '../store.ts'
-import { createKvPrefixGuard, type KvPrefixTelemetry } from './branch-compaction.ts'
+import { createKvPrefixGuard, type KvPrefixTelemetry } from './live-turn-kv-prefix.ts'
 import { createCassetteRecorder } from './cassette.ts'
 import { computeProviderRetryBackoffMs } from '../runtime/llm/retry-backoff.ts'
 import { setTimeout as sleep } from 'node:timers/promises'

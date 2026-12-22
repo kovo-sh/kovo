@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { createKvPrefixGuard } from '../src/server/engine/branch-compaction.ts'
+import { createKvPrefixGuard } from '../src/server/engine/live-turn-kv-prefix.ts'
 import {
   nextWaveDecision,
   residualFrontierOf,
