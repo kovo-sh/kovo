@@ -1,8 +1,10 @@
 /**
- * P0 pmr-f14ded54a8cd: the kernel's typed `ComputeExprVerdict.unsat` (an order reject resting on an unmet `Before`
- * obligation) survives both non-authz dispatch relays and `relayCustodyOutcome`, so the rejecting round carries
- * `obligationUnsat` (the typed diff the `ProveRejectionDiff` witness carries). Replays the
- * `r305-c60-compute-expr-straddle-fp` kernel pins; confirms and non-order rejects carry no `obligationUnsat` key.
+ * P2-2D-4a1: the `compute_expr` custody relay over the sealed `algebraic_eval` round. `dispatchNonAuthzCustody` settles
+ * the round on the adapter and relays its verdict verbatim: a confirmation witnesses the round's probe; a miss keeps
+ * the adapter's stage code as the reason code, its reason (`<code>[:<id>]`) and its next move as the one missing piece
+ * of evidence. The round's miss is not an obligation diff, so no `compute_expr` rejection carries `obligationUnsat`
+ * through `relayCustodyOutcome` (the timing-dose relay keeps its own). The recorded legacy straddle pins replay as
+ * rejections through the same relay.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -10,68 +12,70 @@ import { dirname, join, resolve } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-import type {
-  ComputeExprInput,
-  ComputeExprStoredInput,
-} from '../src/server/kernel/oracles/compute-expr.ts'
-import type { RoundExecutionResult } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import type { AlgebraicEvalRound } from '../src/server/kernel/causal/adapters/algebraic-eval-adapter.ts'
 import { relayCustodyOutcome } from '../src/server/verify/coding-prove/prove-terminal-evidence.ts'
+import { dispatchNonAuthzCustody } from '../src/server/verify/inline/non-authz-dispatch.ts'
 import {
-  dispatchNonAuthzCustody,
-  dispatchStoredComputeExprCustody,
-  type NonAuthzCustodyOutcome,
-} from '../src/server/verify/inline/non-authz-dispatch.ts'
+  buildAlgebraicRound,
+  legacyComputeExprRound,
+  setText,
+  type BuiltRound,
+} from './helpers/algebraic-eval-round-kit.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-interface Pin {
-  readonly id: string
-  readonly input: ComputeExprInput | ComputeExprStoredInput
-  readonly expected: { readonly confirmed: boolean; readonly reasonCode: string }
-}
 const corpus = JSON.parse(
   readFileSync(
     join(ROOT, 'tests', 'parity', 'corpus', 'r305-c60-compute-expr-straddle-fp.json'),
     'utf8',
   ),
-) as { readonly kernelPins: readonly Pin[] }
-const ORDER_CODES: ReadonlySet<string> = new Set(['control_not_prior', 'order_violation'])
-const isStored = (i: Pin['input']): i is ComputeExprStoredInput => 'mode' in i
+) as { readonly kernelPins: readonly { readonly id: string; readonly input: unknown }[] }
 
-const dispatch = (p: Pin): NonAuthzCustodyOutcome =>
-  isStored(p.input)
-    ? dispatchStoredComputeExprCustody(structuredClone(p.input))
-    : dispatchNonAuthzCustody({ family: 'compute_expr', input: structuredClone(p.input) })
+const dispatch = (round: AlgebraicEvalRound) =>
+  dispatchNonAuthzCustody({ family: 'compute_expr', input: round })
+const dispatchBuilt = (b: BuiltRound) => dispatch(b.round as AlgebraicEvalRound)
 
-describe('P0 pmr-f14ded54a8cd: compute_expr obligation UNSAT reaches the next-move coach', () => {
-  const orderPins = corpus.kernelPins.filter(p => ORDER_CODES.has(p.expected.reasonCode))
-
-  it('the corpus replays both dispatch relays (single-exchange and stored)', () => {
-    assert.ok(orderPins.some(p => isStored(p.input)))
-    assert.ok(orderPins.some(p => !isStored(p.input)))
+describe('P2-2D-4a1: compute_expr relays the algebraic_eval round verdict', () => {
+  it('a confirming round relays a confirmation witnessed by the round probe', () => {
+    const b = buildAlgebraicRound()
+    const out = dispatchBuilt(b)
+    assert.deepEqual(
+      { ...out },
+      {
+        family: 'compute_expr',
+        oracle: 'algebraic_eval',
+        confirmed: true,
+        reasonCode: 'confirmed',
+        reason: 'confirmed',
+        witnessId: b.round.probe,
+        missingEvidence: [],
+      },
+    )
+    assert.ok(Object.isFrozen(out))
   })
 
-  for (const p of orderPins) {
-    it(`${p.id}: obligationUnsat survives dispatch -> relay -> round`, () => {
-      const out = dispatch(p)
-      assert.equal(out.confirmed, false)
-      assert.equal(out.reasonCode, p.expected.reasonCode)
-      const unsat = out.obligationUnsat
-      assert.ok(unsat, `${p.id}: dispatch relays the kernel unsat`)
-      assert.equal(unsat.cause.kind, 'not_before')
+  it('a miss relays its stage code, reason and next move, never an obligationUnsat', () => {
+    const b = buildAlgebraicRound()
+    setText(b.arm(b.round.probe), '<p>no answer</p>')
+    const out = dispatchBuilt(b)
+    assert.equal(out.confirmed, false)
+    assert.equal(out.reasonCode, 'causal_effect_unwitnessed')
+    assert.equal(out.reason, 'challenge_unsolved')
+    assert.equal(out.witnessId, null)
+    assert.deepEqual(out.missingEvidence, ['redraw_host_entropy'])
+    assert.ok(!('obligationUnsat' in out))
+    const relayed = relayCustodyOutcome(out, '/api/v1/preview', {}, 'hint')
+    assert.equal(relayed.confirmed, false)
+    assert.ok(!relayed.confirmed && relayed.reasonCode === 'causal_effect_unwitnessed')
+    assert.ok(!('obligationUnsat' in relayed))
+  })
 
-      const settled = relayCustodyOutcome(out, '/render', { vulnClass: 'ssti' })
-      assert.equal(settled.confirmed, false)
-      const round: RoundExecutionResult = settled
-      assert.equal(round.obligationUnsat, unsat, 'the rejection carries the same frozen diff')
-    })
-  }
-
-  for (const p of corpus.kernelPins.filter(q => !ORDER_CODES.has(q.expected.reasonCode))) {
-    it(`${p.id}: no obligationUnsat key on a confirm or a non-order reject`, () => {
-      const out = dispatch(p)
-      assert.equal(out.confirmed, p.expected.confirmed)
-      assert.equal('obligationUnsat' in out, false)
-      assert.equal('obligationUnsat' in relayCustodyOutcome(out, '/render', {}), false)
+  for (const p of corpus.kernelPins) {
+    it(`${p.id}: the recorded legacy pin relays as a rejection`, () => {
+      const out = dispatch(legacyComputeExprRound(structuredClone(p.input)))
+      assert.equal(out.confirmed, false, `${p.id}: ${out.reason}`)
+      assert.ok(out.reasonCode.startsWith('causal_'))
+      assert.equal(out.missingEvidence.length, 1)
+      assert.ok(!('obligationUnsat' in out))
     })
   }
 })

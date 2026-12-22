@@ -6,7 +6,8 @@
  * synchronous kernel verdict unchanged. This module never decides a verdict itself: it only shapes inputs
  * (transcript record -> oracle exchange) and normalizes the six oracle verdict shapes into one outcome record.
  *
- *   compute_expr        ssti / cmdi / code_eval           (2 host-minted math challenges + benign literal control)
+ *   compute_expr        ssti / cmdi / code_eval           (sealed `algebraic_eval` round: control, >= 2 host-minted
+ *                                                         challenges, each with its separator + malformed-eval twin)
  *   query_differential  sqli_boolean / sqli_error / nosqli (baseline ~ true != false over 2 independent pairs)
  *   protocol_state      jwt_oauth / csrf / race_condition / mass_assignment / prototype_pollution / step_up_bypass
  *   timing_dose         blind_time_sqli / blind_time_cmdi (interleaved multi-dose trials, linear sleeps only)
@@ -15,11 +16,9 @@
 import { safeJsonParse } from '../../core/ports/store-primitives.ts'
 import type { HostExchangeFact } from '../../host-fact-log.ts'
 import {
-  evaluateComputeExprOracle,
-  type ComputeExprInput,
-  type ComputeExprStoredInput,
-  type ComputeExprUnsat,
-} from '../../kernel/oracles/compute-expr.ts'
+  settleAlgebraicEvalRound,
+  type AlgebraicEvalRound,
+} from '../../kernel/causal/adapters/algebraic-eval-adapter.ts'
 import {
   evaluateProtocolStateOracle,
   type ProtocolStateOracleRequest,
@@ -45,13 +44,13 @@ export type NonAuthzOracleFamily =
   | 'timing_dose'
 
 export type NonAuthzCustodyRequest =
-  | { readonly family: 'compute_expr'; readonly input: ComputeExprInput }
+  | { readonly family: 'compute_expr'; readonly input: AlgebraicEvalRound }
   | { readonly family: 'query_differential'; readonly input: QueryDiffInput }
   | { readonly family: 'protocol_state'; readonly input: ProtocolStateOracleRequest }
   | { readonly family: 'timing_dose'; readonly input: TimingDoseInput }
 
 /** The kernel's frozen typed UNSAT diff of the proof obligation a custody reject rests on. */
-export type NonAuthzObligationUnsat = ComputeExprUnsat | TimingDoseUnsat
+export type NonAuthzObligationUnsat = TimingDoseUnsat
 
 /**
  * Presence-discriminated obligation relay: a verdict the kernel decided on an unmet obligation carries its typed diff
@@ -109,8 +108,13 @@ export function dispatchNonAuthzCustody(req: NonAuthzCustodyRequest): NonAuthzCu
   const f = req.family
   switch (req.family) {
     case 'compute_expr': {
-      const v = evaluateComputeExprOracle(req.input)
-      return outcome(f, v.oracleId, v, v.reasonCode, v.witnessExchangeId)
+      // The adapter's typed miss: its stage code is the reason code, its reason the relayed text (`<code>[:<id>]`),
+      // and its next move the one missing piece of evidence; a confirmation witnesses the round's probe.
+      const v = settleAlgebraicEvalRound(req.input)
+      const relay = { confirmed: v.ok, reason: v.ok ? 'confirmed' : v.unsat.reason }
+      return v.ok
+        ? outcome(f, 'algebraic_eval', relay, 'confirmed', req.input.probe)
+        : outcome(f, 'algebraic_eval', relay, v.rejectCode, null, [v.unsat.nextMove])
     }
     case 'query_differential': {
       const v = evaluateQueryDifferentialOracle(req.input)
@@ -129,14 +133,6 @@ export function dispatchNonAuthzCustody(req: NonAuthzCustodyRequest): NonAuthzCu
       return outcome(f, 'unknown', unknown, 'unknown_family', null, ['declared_custody_family'])
     }
   }
-}
-
-/** Two-step stored / workflow `compute_expr` (`prove.injection` storeRequest + triggerRequest): same kernel, same relay. */
-export function dispatchStoredComputeExprCustody(
-  input: ComputeExprStoredInput,
-): NonAuthzCustodyOutcome {
-  const v = evaluateComputeExprOracle(input)
-  return outcome('compute_expr', v.oracleId, v, v.reasonCode, v.witnessExchangeId)
 }
 
 // ===== Shadow custody adapters (live seams whose host evidence is still incomplete) =====

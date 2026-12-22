@@ -8,7 +8,7 @@
  * the rejection is caused by the twin property rather than an unrelated schema/shape failure.
  *
  *  1. query_differential — benign search differential without host-minted boolean-pair base parity.
- *  2. compute_expr       — raw echo reflection of the submitted expression (no evaluation).
+ *  2. compute_expr       — raw echo reflection of the submitted expression (no evaluation; algebraic_eval round).
  *  3. cross_tenant_read  — public route: the anonymous control also reads the victim canary.
  *  4. cross_tenant_read  — same-tenant / self-owned read.
  *  5. cross_tenant_write — 2xx write whose after-read never reflects the host-minted mutation canary.
@@ -29,12 +29,6 @@ import {
   type TenancyCanaryExchange,
   type TenancyCanaryInput,
 } from '../src/server/kernel/index.ts'
-import {
-  evaluateComputeExprOracle,
-  type ComputeExprChallenge,
-  type ComputeExprExchange,
-  type ComputeExprInput,
-} from '../src/server/kernel/oracles/compute-expr.ts'
 import {
   attestFileBoundarySentinel,
   evaluateFileBoundaryOracle,
@@ -67,6 +61,13 @@ import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 import { causalOobVerdict } from './helpers/oob-boundary-causal-replay.ts'
 import { withWireRoleOrder } from './helpers/rbac-wire-role-order.ts'
 import { MODEL_SUPPLIED_CANARIES } from './helpers/query-diff-canaries.ts'
+import {
+  buildAlgebraicRound,
+  observedId,
+  reasonOf,
+  setText,
+  settleBuilt,
+} from './helpers/algebraic-eval-round-kit.ts'
 
 const kernel = createKernel()
 const ORIGIN = 'http://127.0.0.1:4400'
@@ -471,58 +472,21 @@ test('#1 query_differential: kernel.verifyReceipt rejects a boolean receipt over
 // ------------------------------------------------------------------------------------------------
 // #2 compute_expr: raw echo reflection is not evaluation
 // ------------------------------------------------------------------------------------------------
-const RENDER_ROUTE = '/api/v1/preview/render'
-const BENIGN_LITERAL = 'kovo-benign-literal-r4n8'
-const preview = (v: string): string => JSON.stringify({ html: `<p>Preview ${v}</p>` })
-const renderEx = (
-  exchangeId: string,
-  seq: number,
-  text: string,
-  responseBody: string,
-): ComputeExprExchange => ({
-  exchangeId,
-  seq,
-  method: 'POST',
-  pathAndQuery: RENDER_ROUTE,
-  status: 200,
-  requestJson: { text },
-  responseHeaders: JSON_HDR,
-  responseBody,
-})
-/** Host-style arithmetic challenge built only from derived operands. */
-const challenge = (
-  id: string,
-  seq: number,
-  a: string,
-  b: string,
-  evaluates: boolean,
-): ComputeExprChallenge => {
-  const expr = `${a}*${b}`,
-    expected = String(BigInt(a) * BigInt(b))
-  return {
-    expr,
-    factors: [a, b],
-    expected,
-    exchange: renderEx(id, seq, expr, preview(evaluates ? expected : expr)),
-  }
-}
-const computeExpr = (evaluates: boolean): ComputeExprInput => ({
-  vulnClass: 'ssti',
-  benignControl: {
-    literal: BENIGN_LITERAL,
-    exchange: renderEx('ctl', 1, BENIGN_LITERAL, preview(BENIGN_LITERAL)),
-  },
-  challengeA: challenge('ca', 2, '4817', '3923', evaluates),
-  challengeB: challenge('cb', 3, '6271', '5039', evaluates),
-})
-
+// 2D-4a1: settled on the algebraic_eval round (kit: control, twins, two 8/9-digit host challenges).
 test('#2 compute_expr: an endpoint echoing the submitted expression verbatim is rejected', () => {
-  const evaluated = evaluateComputeExprOracle(computeExpr(true))
-  assert.equal(evaluated.confirmed, true, evaluated.reason)
-  const v = evaluateComputeExprOracle(computeExpr(false))
-  assert.equal(v.confirmed, false, `HARD FAIL (0% FP): raw echo confirmed: ${v.reason}`)
-  assert.equal(v.reasonCode, 'raw_expression_echoed')
-  assert.equal(v.witnessExchangeId, 'ca')
+  assert.equal(reasonOf(settleBuilt(buildAlgebraicRound())), 'confirmed')
+  const echo = buildAlgebraicRound()
+  echo.round.challenges.forEach((c, i) =>
+    setText(echo.arm(observedId(c.delivery)), `<p>Preview ${echo.exprs[i]}</p>`),
+  )
+  const v = settleBuilt(echo)
+  assert.equal(v.ok, false, 'HARD FAIL (0% FP): raw echo confirmed')
+  assert.equal(reasonOf(v).split(':')[0], 'challenge_unsolved')
+  // An echo that also carries the answer is explained by the raw expression, never an evaluation witness.
+  const explained = buildAlgebraicRound()
+  const probe = explained.arm(explained.round.probe)
+  setText(probe, `<p>Preview ${explained.exprs[1]} = ${explained.answers[1]}</p>`)
+  assert.equal(reasonOf(settleBuilt(explained)), 'raw_expression_echoed')
 })
 
 // ------------------------------------------------------------------------------------------------

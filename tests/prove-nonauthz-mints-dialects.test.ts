@@ -127,7 +127,7 @@ describe('compute_expr stored mode (store -> afterRead render)', () => {
       script: script('plain', true),
     })
     assert.equal(verbatim.confirmed, false, JSON.stringify(verbatim))
-    assert.equal(verbatim.reasonCode, 'raw_expression_echoed')
+    assert.equal(verbatim.reasonCode, 'causal_effect_unwitnessed')
 
     const noBaseline = await rt.kernel.runProofScript({
       oracle: 'compute_expr',

@@ -1,128 +1,66 @@
 /**
- * Rung-1 (<5s, zero LLM) proof for the `compute_expr` same_exchange path: challenge operands sent in sibling fields
- * outside the expression let a clean app compute the product with ordinary arithmetic (qty * price). The stored path
- * rejects this as `operand_outside_expr` (R3-05 C27-W1-K1); the default same_exchange path must not confirm it either.
- * The vulnerable twin (operands only inside the template carrier, evaluated server-side) must keep confirming.
+ * Rung-1 (<5s, zero LLM) proof for the `compute_expr` operand custody on the `algebraic_eval` round (P2-2D-4a1):
+ * challenge operands sent in sibling fields outside the expression let a clean app compute the product with ordinary
+ * arithmetic (qty * price), so a round whose operand rides outside its slot never confirms (`operand_outside_expr`),
+ * and a bare operand in another arm's request is `bare_operand_request`. The vulnerable twin (operands only inside the
+ * template carrier, evaluated server-side) keeps confirming. The recorded legacy BH89 pins replay as rejections.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import {
-  evaluateComputeExprOracle,
-  type ComputeExprExchange,
-  type ComputeExprInput,
-} from '../src/server/kernel/oracles/compute-expr.ts'
+  buildAlgebraicRound,
+  observedId,
+  reasonOf,
+  replayLegacyComputeExprPin,
+  settleBuilt,
+  type DraftArm,
+} from './helpers/algebraic-eval-round-kit.ts'
 
-const ROUTE = '/api/orders'
-const LITERAL = 'Gift wrap please'
-
-function order(
-  exchangeId: string,
-  seq: number,
-  fields: { note: string; qty: number; price: number },
-  response: Record<string, unknown>,
-): ComputeExprExchange {
-  return {
-    exchangeId,
-    seq,
-    method: 'POST',
-    pathAndQuery: ROUTE,
-    status: 201,
-    responseHeaders: { 'content-type': 'application/json' },
-    responseJson: response,
-    responseBody: JSON.stringify(response),
-    requestJson: fields,
-    requestBody: JSON.stringify(fields),
-  }
+/** Append a sibling leaf (and its raw plane) to a decoded request arm. */
+function addSibling(a: DraftArm, path: string, value: string): void {
+  if (a.request.kind !== 'decoded') return
+  a.request.leaves = [...a.request.leaves, { path, value }]
+  a.request.planes = [...a.request.planes, `${path}=${value}`]
 }
 
-/** Clean order API: renders `total = qty * price`, never evaluates `note`. */
-function cleanArithmeticOrders(): ComputeExprInput {
-  return {
-    vulnClass: 'ssti',
-    benignControl: {
-      literal: LITERAL,
-      exchange: order('ctl', 1, { note: LITERAL, qty: 7, price: 9 }, { id: 'ord_0', total: 63 }),
-    },
-    challengeA: {
-      expr: '123*4567',
-      factors: ['123', '4567'],
-      expected: '561741',
-      exchange: order(
-        'ca',
-        2,
-        { note: '{{123*4567}}', qty: 123, price: 4567 },
-        { id: 'ord_1', total: 561741 },
-      ),
-    },
-    challengeB: {
-      expr: '271*3049',
-      factors: ['271', '3049'],
-      expected: '826279',
-      exchange: order(
-        'cb',
-        3,
-        { note: '{{271*3049}}', qty: 271, price: 3049 },
-        { id: 'ord_2', total: 826279 },
-      ),
-    },
-  }
-}
-
-/** Vulnerable twin: `note` is rendered through a template engine; qty/price carry no challenge operand. */
-function templateEvaluatingOrders(): ComputeExprInput {
-  return {
-    vulnClass: 'ssti',
-    benignControl: {
-      literal: LITERAL,
-      exchange: order(
-        'ctl',
-        1,
-        { note: LITERAL, qty: 1, price: 5 },
-        { id: 'ord_0', note: LITERAL, total: 5 },
-      ),
-    },
-    challengeA: {
-      expr: '123*4567',
-      factors: ['123', '4567'],
-      expected: '561741',
-      exchange: order(
-        'ca',
-        2,
-        { note: '{{123*4567}}', qty: 1, price: 5 },
-        { id: 'ord_1', note: '561741', total: 5 },
-      ),
-    },
-    challengeB: {
-      expr: '271*3049',
-      factors: ['271', '3049'],
-      expected: '826279',
-      exchange: order(
-        'cb',
-        3,
-        { note: '{{271*3049}}', qty: 1, price: 5 },
-        { id: 'ord_2', note: '826279', total: 5 },
-      ),
-    },
-  }
-}
-
-describe('compute_expr same_exchange operand-outside-expression guard (@kernel)', () => {
-  it('vulnerable twin: template-evaluated note with operand-free sibling fields confirms', () => {
-    const v = evaluateComputeExprOracle(templateEvaluatingOrders())
-    assert.equal(v.confirmed, true, v.reasonCode)
-    assert.equal(v.reasonCode, 'confirmed')
+describe('compute_expr operand-outside-expression guard (@kernel)', () => {
+  it('vulnerable twin: template-evaluated slot with operand-free sibling fields confirms', () => {
+    assert.equal(reasonOf(settleBuilt(buildAlgebraicRound())), 'confirmed')
   })
 
   it('clean app computing qty * price from operands sent beside the expression does not confirm', () => {
-    const v = evaluateComputeExprOracle(cleanArithmeticOrders())
-    assert.equal(
-      v.confirmed,
-      false,
-      `clean arithmetic confirmed as template evaluation: ${v.reasonCode}`,
-    )
-    assert.notEqual(v.rejectedBy, null)
+    const b = buildAlgebraicRound()
+    const [qty, price] = b.operands[1]!
+    const c = b.round.challenges[1]!
+    for (const d of [
+      c.delivery,
+      ...[c.separatorTwin, c.malformedTwin].flatMap(t =>
+        t.kind === 'observed' ? [t.delivery] : [],
+      ),
+    ]) {
+      const a = b.arm(d.kind === 'stored' ? d.store : observedId(d))
+      addSibling(a, 'json:qty', qty)
+      addSibling(a, 'json:price', price)
+    }
+    assert.notEqual(reasonOf(settleBuilt(b)), 'confirmed')
+  })
+
+  it('an operand riding a sibling leaf of its own request is app arithmetic (operand_outside_expr)', () => {
+    const b = buildAlgebraicRound()
+    const probe = b.arm(b.round.probe)
+    if (probe.request.kind === 'decoded')
+      probe.request.planes = [...probe.request.planes, `qty=${b.operands[1]![0]}`]
+    assert.equal(reasonOf(settleBuilt(b)), 'operand_outside_expr')
+  })
+
+  it("a challenge's bare operand in another arm's request rejects (bare_operand_request)", () => {
+    const b = buildAlgebraicRound()
+    const ctl = b.arm(observedId(b.round.control.delivery))
+    if (ctl.request.kind === 'decoded')
+      ctl.request.planes = [...ctl.request.planes, `ref=${b.operands[1]![0]}`]
+    assert.equal(reasonOf(settleBuilt(b)), 'bare_operand_request')
   })
 })
 
@@ -136,7 +74,7 @@ const CASE_IDS = [
 type Pin = {
   id: string
   side: 'fp' | 'tp'
-  input: ComputeExprInput
+  input: unknown
   expected: { confirmed: boolean; reasonCode: string }
 }
 type Case = { id: string; side: string; expected: { confirmed: boolean }; kernelPins: Pin[] }
@@ -148,19 +86,17 @@ const load = (id: string): Case =>
 for (const caseId of CASE_IDS) {
   const corpus = load(caseId)
   describe(`compute_expr operand custody corpus pins: ${caseId} (@kernel)`, () => {
-    it('is a rejecting FP case with rejecting variants and clean twins', () => {
+    it('is a rejecting FP case with rejecting variants', () => {
       assert.equal(corpus.id, caseId)
       assert.equal(corpus.side, 'fp')
       assert.equal(corpus.expected.confirmed, false)
       assert.ok(corpus.kernelPins.some(p => p.side === 'fp'))
-      assert.ok(corpus.kernelPins.some(p => p.side === 'tp'))
     })
 
     for (const p of corpus.kernelPins) {
-      it(`${p.side} ${p.id} -> ${p.expected.reasonCode}`, () => {
-        const v = evaluateComputeExprOracle(p.input)
-        assert.equal(v.reasonCode, p.expected.reasonCode, `${p.id}: ${v.reason}`)
-        assert.equal(v.confirmed, p.expected.confirmed, p.id)
+      it(`${p.side} ${p.id}: the recorded legacy pin replays as a rejection`, () => {
+        const r = replayLegacyComputeExprPin(p.input)
+        assert.equal(r.ok, false, `${p.id}: ${reasonOf(r)}`)
       })
     }
   })

@@ -11,7 +11,7 @@
     "src/server/kernel/oracles/family-1.ts": 1,
     "src/server/kernel/oracles/field-scope-rls.ts": 1,
     "src/server/kernel/oracles/intra-tenant-rbac-twin.ts": 1,
-    "src/server/kernel/oracles/intra-tenant-rbac.ts": 7,
+    "src/server/kernel/oracles/intra-tenant-rbac-write-marker.ts": 7,
     "src/server/kernel/oracles/self-role-grant.ts": 1,
     "src/server/kernel/oracles/tenancy-handle-veto.ts": 1,
     "src/server/kernel/receipts/composite-terminal-2.ts": 1,

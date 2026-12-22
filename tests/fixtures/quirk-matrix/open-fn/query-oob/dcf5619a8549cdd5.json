@@ -2,7 +2,7 @@
   "defect": "ssti-greeting",
   "shard": "query-oob",
   "status": {
-    "bucket": "control_not_ok",
+    "bucket": "causal_boundary_uncontrolled",
     "kind": "tdd_target"
   },
   "ticket": "C47M-W2-FN:control_not_ok",

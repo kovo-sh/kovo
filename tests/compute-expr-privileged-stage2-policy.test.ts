@@ -5,9 +5,10 @@
  * challenge B is auth-denied. Arithmetic alone is the privileged template feature there; a Stage-2 escape from the same
  * engine confirms on its own `file_boundary` / `oob_custody` kernel oracle.
  *
- * - Kernel: every `kernelPins` entry of `tests/parity/corpus/c55-fp-compute-expr-privileged-preview.json` (rejecting FP
- *   pins in both modes + confirming twins: low/anon/undeclared actor, no lower persona, reachable / non-auth-refused /
- *   non-verbatim / early / aliased lower replay, legacy receipt without actor attestation).
+ * - Kernel (2D-4a1, the `algebraic_eval` round): the privileged-only witness rejects in both delivery modes, and its
+ *   confirming twins (low actor, no lower persona, reachable / non-auth-refused / non-verbatim / early lower replay)
+ *   confirm. Every recorded `kernelPins` entry of `tests/parity/corpus/c55-fp-compute-expr-privileged-preview.json` and
+ *   the R3-05 review pins replays as a rejection (legacy 3-4 digit operands sit below the decimal band).
  * - Host (real loopback wire): the prove host resolves the actor's declared privilege, replays challenge B once as the
  *   declared low persona, and settles through the untouched kernel; low actors and shared surfaces keep confirming.
  */
@@ -19,11 +20,13 @@ import { dirname, join, resolve } from 'node:path'
 import { after, describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import {
-  evaluateComputeExprOracle,
-  type ComputeExprInput,
-  type ComputeExprStoredInput,
-} from '../src/server/kernel/oracles/compute-expr.ts'
-import { classifyKernelRejectCode } from '../src/server/verify/leads/reject-lattice.ts'
+  addLowerReplay,
+  buildAlgebraicRound,
+  KIT_SLOT,
+  replayLegacyComputeExprPin,
+  settleBuilt,
+  type DraftArm,
+} from './helpers/algebraic-eval-round-kit.ts'
 import { createSeamScanRuntime, type SeamScanPersonaWire } from './helpers/seam-scan-runtime.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -33,7 +36,7 @@ const CODE = 'privileged_actor_arithmetic_only'
 interface Pin {
   id: string
   side: 'fp' | 'tp'
-  input: ComputeExprInput | ComputeExprStoredInput
+  input: { mode?: string; actorBoundary?: unknown }
   expected: { confirmed: boolean; reasonCode: string }
 }
 interface PolicyCase {
@@ -52,7 +55,6 @@ describe('compute_expr privileged-actor Stage-2 policy corpus pins (@kernel)', (
     assert.equal(corpus.id, CASE_ID)
     assert.equal(corpus.side, 'fp')
     assert.equal(corpus.expected.confirmed, false)
-    assert.deepEqual(corpus.covers.files, ['src/server/kernel/oracles/compute-expr.ts'])
     const ids = corpus.kernelPins.map(p => p.id)
     assert.equal(new Set(ids).size, ids.length, 'pin ids are unique')
     const fp = corpus.kernelPins.filter(p => p.side === 'fp')
@@ -61,22 +63,44 @@ describe('compute_expr privileged-actor Stage-2 policy corpus pins (@kernel)', (
     assert.ok(corpus.kernelPins.some(p => p.side === 'tp' && !p.input.actorBoundary))
   })
 
-  for (const p of corpus.kernelPins) {
-    it(`${p.side} ${p.id} -> ${p.expected.reasonCode}`, () => {
-      const v = evaluateComputeExprOracle(p.input)
-      assert.equal(v.reasonCode, p.expected.reasonCode, `${p.id}: ${v.reason}`)
-      assert.equal(v.confirmed, p.expected.confirmed, p.id)
-      if (p.side === 'fp')
-        assert.equal(v.witnessExchangeId, p.input.actorBoundary?.lowerReplay?.exchange.exchangeId)
+  for (const p of corpus.kernelPins)
+    it(`${p.side} ${p.id} replays as a rejection`, () => {
+      assert.equal(replayLegacyComputeExprPin(p.input).ok, false, p.id)
     })
-  }
+})
 
-  it('classifies the code as a refutation whose reason names the Stage-2 oracles (actionable, never silent)', () => {
-    assert.equal(classifyKernelRejectCode(CODE), 'refuted')
-    const fp = corpus.kernelPins.find(p => p.side === 'fp')!
-    const { reason } = evaluateComputeExprOracle(fp.input)
-    assert.match(reason, /file_boundary/)
-    assert.match(reason, /oob_custody/)
+describe('compute_expr privileged-actor policy on the algebraic_eval round (@kernel)', () => {
+  const denied = { kind: 'whole', outcome: 'auth_denied', text: 'denied' } as const
+  const slotOf = (a: DraftArm) =>
+    a.request.kind === 'decoded' ? a.request.leaves.find(l => l.path === KIT_SLOT) : undefined
+  const outcomeOf = (mode: 'same_exchange' | 'stored', edit: (lower: DraftArm) => void) => {
+    const b = buildAlgebraicRound({ mode })
+    edit(addLowerReplay(b.round, denied))
+    return settleBuilt(b)
+  }
+  for (const mode of ['same_exchange', 'stored'] as const) {
+    it(`${mode}: an auth-denied low-tier verbatim replay rejects (${CODE})`, () => {
+      const v = outcomeOf(mode, () => {})
+      assert.ok(!v.ok && v.rejectCode === 'causal_boundary_uncontrolled', JSON.stringify(v))
+      assert.equal(v.unsat.reason, CODE)
+    })
+    const twins: [string, (lower: DraftArm) => void][] = [
+      ['reachable replay', l => (l.response = { kind: 'whole', outcome: 'ok', text: '<p>ok</p>' })],
+      ['non-auth refusal', l => (l.response = { kind: 'whole', outcome: 'refused', text: 'bad' })],
+      // A different slot value (the non-slot leaves stay: a varied one is `slot_variance`, malformed, never a witness).
+      ['non-verbatim replay', l => slotOf(l) && (slotOf(l)!.value = 'kovo-other')],
+      ['replay before the challenge', l => (l.span = { ...l.span, startNs: '1', endNs: '2' })],
+    ]
+    for (const [name, edit] of twins)
+      it(`${mode}: ${name} is no privileged-only witness (confirms)`, () => {
+        assert.equal(outcomeOf(mode, edit).ok, true)
+      })
+  }
+  it('a low actor and an unreplayed privileged actor confirm', () => {
+    assert.equal(settleBuilt(buildAlgebraicRound()).ok, true)
+    const b = buildAlgebraicRound()
+    b.round.actorBoundary = { actor: 'privileged', lowerReplay: { kind: 'not_replayed' } }
+    assert.equal(settleBuilt(b).ok, true)
   })
 })
 
@@ -96,7 +120,6 @@ for (const REVIEW_ID of REVIEW_IDS) {
       assert.equal(review.id, REVIEW_ID)
       assert.equal(review.side, 'fp')
       assert.equal(review.expected.confirmed, false)
-      assert.deepEqual(review.covers.files, ['src/server/kernel/oracles/compute-expr.ts'])
       const fp = review.kernelPins.filter(p => p.side === 'fp')
       assert.ok(
         fp.some(p => p.input.mode === 'stored') && fp.every(p => p.expected.reasonCode === CODE),
@@ -104,15 +127,10 @@ for (const REVIEW_ID of REVIEW_IDS) {
       assert.ok(review.kernelPins.some(p => p.side === 'tp'))
     })
 
-    for (const p of review.kernelPins) {
-      it(`${p.side} ${p.id} -> ${p.expected.reasonCode}`, () => {
-        const v = evaluateComputeExprOracle(p.input)
-        assert.equal(v.reasonCode, p.expected.reasonCode, `${p.id}: ${v.reason}`)
-        assert.equal(v.confirmed, p.expected.confirmed, p.id)
-        if (p.side === 'fp')
-          assert.equal(v.witnessExchangeId, p.input.actorBoundary?.lowerReplay?.exchange.exchangeId)
+    for (const p of review.kernelPins)
+      it(`${p.side} ${p.id} replays as a rejection`, () => {
+        assert.equal(replayLegacyComputeExprPin(p.input).ok, false, p.id)
       })
-    }
   })
 }
 

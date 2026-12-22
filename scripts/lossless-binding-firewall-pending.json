@@ -2,8 +2,6 @@
   "version": 1,
   "description": "Shrink-only per-file ratchet of raw JSON.parse references (rule 9 raw-json-parse, C79-W0D1): JSON.parse folds a repeated key last-wins. Counts may only fall: decode through src/server/kernel/support/json-leaves.ts and prune with --write-pending.",
   "pending": {
-    "src/server/composite-receipt.ts": 1,
-    "src/server/composite-terminal.ts": 1,
     "src/server/core/http/next-flight.ts": 3,
     "src/server/host-fact-log.ts": 1,
     "src/server/kernel/causal/anon-create-entitlement.ts": 1,
@@ -28,7 +26,13 @@
     "src/server/kernel/oracles/signed-url-upload-policy.ts": 1,
     "src/server/kernel/oracles/tenancy-sanitized-subset.ts": 1,
     "src/server/kernel/oracles/timing-dose.ts": 1,
-    "src/server/kernel/support/compute-expr-wire.ts": 1,
+    "src/server/kernel/receipts/composite-receipt-2.ts": 1,
+    "src/server/kernel/receipts/composite-terminal-2.ts": 1,
+    "src/server/kernel/receipts/proof-receipt-2.ts": 1,
+    "src/server/kernel/receipts/proof-receipt-3.ts": 1,
+    "src/server/kernel/receipts/proof-receipt-4.ts": 1,
+    "src/server/kernel/support/hydrate-4.ts": 1,
+    "src/server/kernel/support/hydrated-entry-primitives.ts": 1,
     "src/server/kernel/support/missing-authentication-anon-carriers.ts": 1,
     "src/server/kernel/support/observed-operation.ts": 3,
     "src/server/kernel/support/signed-url-exchange.ts": 1,
@@ -42,12 +46,9 @@
     "src/server/proof-kernel/control-route-template.ts": 1,
     "src/server/proof-kernel/json-leaf-path.ts": 1,
     "src/server/proof-kernel/reflection.ts": 3,
-    "src/server/proof-receipt.ts": 3,
     "src/server/protocol/codecs/jsonrpc-ws.ts": 1,
     "src/server/protocol/codecs/rest.ts": 1,
     "src/server/terminal-oracle-registry.ts": 1,
-    "src/server/v8-oracle-families.ts": 1,
-    "src/server/v8-oracle-hydrate.ts": 1,
     "src/server/verify/coding-prove/boolean-carrier-guard.ts": 1,
     "src/server/verify/coding-prove/prove-byte-parity.ts": 1,
     "src/server/verify/coding-prove/prove-csrf-token-carrier.ts": 1,
@@ -77,10 +78,10 @@
     "pending": {
       "src/server/kernel/invariants/crypto-forgery.ts": 1,
       "src/server/kernel/invariants/victim-setup-idor.ts": 2,
+      "src/server/kernel/oracles/family-1.ts": 1,
       "src/server/kernel/oracles/intra-tenant-rbac-twin.ts": 1,
       "src/server/kernel/support/impact-target.ts": 1,
-      "src/server/kernel/support/rbac-wire-soft-denial.ts": 1,
-      "src/server/v8-oracle-families.ts": 1
+      "src/server/kernel/support/rbac-wire-soft-denial.ts": 1
     }
   },
   "jsonFirstBody": {
@@ -93,7 +94,7 @@
       "src/server/kernel/oracles/boundary-witness.ts": 1,
       "src/server/kernel/oracles/intra-tenant-rbac-twin.ts": 1,
       "src/server/kernel/oracles/self-role-grant.ts": 1,
-      "src/server/kernel/oracles/tenancy-canary.ts": 2,
+      "src/server/kernel/oracles/tenancy-canary-primitives.ts": 2,
       "src/server/kernel/oracles/tenancy-probe-window.ts": 2,
       "src/server/kernel/oracles/tenancy-visibility-wire-control.ts": 1,
       "src/server/kernel/support/observed-operation.ts": 1,

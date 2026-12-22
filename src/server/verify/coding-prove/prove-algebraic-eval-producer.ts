@@ -6,38 +6,35 @@
  *    send and at completion, the same clock the `compute_expr` kernel orders by) on one round epoch; an unstamped arm
  *    carries an empty reading, which the adapter rejects (`span_not_monotonic`);
  *  - `EvalRequest`: the host's single-pass decode (canonical `METHOD pathname` route, `query:` leaves, the canonical
- *    body leaves of `extractWireLeafSet`, and every raw plane: request line, header lines, body);
+ *    body leaves of `extractWireLeafSet` or, for a body no media decoder reads, the whole body as one `body` leaf, and
+ *    every raw plane: request line, header lines, body);
  *  - the slot: the one decoded leaf of challenge A's request holding both host-minted operands; each challenge's
  *    `prefix` / `separator` / `suffix` is that leaf's value around its operands;
  *  - BOTH per-challenge twins as the host replayed them (`prove-control-replay.ts` `replayTwinnedChallenge`, sent and
  *    completed in the challenge's slot before it); the effect re-checks each twin's exact slot value, route and order.
- * The settled verdict is host telemetry beside the authoritative `compute_expr` kernel verdict (never a verdict input).
+ * The host only shapes the round: `non-authz-dispatch.ts` settles it on the adapter (the authoritative `compute_expr`
+ * verdict).
  */
 import type { OrderEpochId } from '../../core/ports/kernel-host-ports.ts'
-import {
-  settleAlgebraicEvalRound,
-  type AlgebraicEvalRound,
-  type CitedActorBoundary,
-  type CitedEvalDelivery,
-  type CitedTwin,
+import type {
+  AlgebraicEvalRound,
+  CitedActorBoundary,
+  CitedEvalDelivery,
+  CitedTwin,
 } from '../../kernel/causal/adapters/algebraic-eval-adapter.ts'
 import type {
-  AlgebraicEvalEffectResult,
   AlgebraicOp,
   DecodedLeaf,
   EvalArm,
 } from '../../kernel/causal/effects/algebraic-eval-effect.ts'
-import type {
-  ComputeExprActorBoundary,
-  ComputeExprExchange,
-} from '../../kernel/oracles/compute-expr.ts'
 import {
   foldOutcome,
   outcomeIsAuthDenial,
   outcomeIsOk,
 } from '../../kernel/support/typed-outcome.ts'
 import { extractWireLeafSet, wireHeaderValues } from '../../kernel/wire-leaves.ts'
-import { toOutcomeOracleExchange } from './prove-exchange-views.ts'
+import type { ComputeExprActorBoundary } from './prove-compute-expr-actor-boundary.ts'
+import { toOutcomeOracleExchange, type ComputeExprExchange } from './prove-exchange-views.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { roundHostOrder } from './prove-host-order.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
@@ -69,9 +66,9 @@ export interface AlgebraicEvalProducerInput {
   readonly probe: string
 }
 
-/** The produced round's settlement, or why the host could not shape a round at all. */
+/** The sealed round, or why the host could not shape a round at all. */
 export type AlgebraicEvalProduction =
-  | { readonly kind: 'settled'; readonly result: AlgebraicEvalEffectResult }
+  | { readonly kind: 'sealed'; readonly round: AlgebraicEvalRound }
   | { readonly kind: 'unproduced'; readonly reason: 'slot_unresolved' }
 
 const OP_OF: Readonly<Record<HostEvalChallenge['operator'], AlgebraicOp>> = {
@@ -93,12 +90,18 @@ function decode(ex: ComputeExprExchange, state: RoundState, epoch: OrderEpochId)
     body,
     contentType: headers.values.get('content-type')?.[0] ?? '',
   })
+  // A body no media decoder reads (a raw `text/plain` note, a `{{...}}` template that is not JSON) is sealed as its
+  // exact recorded bytes in one `body` leaf: no decode claim, so the decoder's not-JSON refusal never applies.
+  const opaque = read.bodyFormat === 'opaque' && body !== null
+  const bodyLeaves = opaque
+    ? [{ path: 'body', value: body }]
+    : read.leaves.map(l => ({ path: l.path, value: l.value }))
   const leaves =
-    read.truncated || headers.malformed
+    (read.truncated && !opaque) || headers.malformed
       ? null
       : [
           ...[...url.searchParams].map(([k, v]) => ({ path: `query:${k}`, value: v })),
-          ...read.leaves.map(l => ({ path: l.path, value: l.value })),
+          ...bodyLeaves,
         ]
   const headerLines = [...headers.values].flatMap(([k, vs]) => vs.map(v => `${k}: ${v}`))
   const planes = [`${ex.method} ${ex.pathAndQuery}`, headerLines.join('\n'), body ?? '']
@@ -129,8 +132,8 @@ function decode(ex: ComputeExprExchange, state: RoundState, epoch: OrderEpochId)
   return { arm, leaves }
 }
 
-/** Seals and settles one `algebraic_eval` round from a settled `compute_expr` round (module doc). */
-function produceAlgebraicEval(
+/** Seals one `algebraic_eval` round from a recorded `compute_expr` round (module doc). */
+export function produceAlgebraicEvalRound(
   core: ProveHostCore,
   state: RoundState,
   input: AlgebraicEvalProducerInput,
@@ -213,22 +216,5 @@ function produceAlgebraicEval(
     challenges,
     actorBoundary,
   }
-  return { kind: 'settled', result: settleAlgebraicEvalRound(round) }
-}
-
-/** Host telemetry of one produced round (`confirmed`, or the typed miss's reason code without its cited id). */
-export function recordAlgebraicEvalRound(
-  core: ProveHostCore,
-  state: RoundState,
-  input: AlgebraicEvalProducerInput,
-): AlgebraicEvalProduction {
-  const p = produceAlgebraicEval(core, state, input)
-  const tag =
-    p.kind === 'unproduced'
-      ? p.reason
-      : p.result.ok
-        ? 'confirmed'
-        : p.result.unsat.reason.split(':', 1)[0]
-  core.onCounter?.(`coding_prove.compute_expr.algebraic_eval.${tag}`)
-  return p
+  return { kind: 'sealed', round }
 }

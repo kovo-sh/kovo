@@ -1,20 +1,16 @@
 /**
  * `compute_expr` round settlement (`layer: verify`): same-exchange and stored/workflow (`mode: 'stored'`) custody
- * assembly for the untouched `compute_expr` kernel (the verbatim handle-swapping replay is `prove-control-replay.ts`
- * `replayExchange`). A stored step's render is the whole `kovo.settle` series that re-reads it: earlier (pending)
- * reads ride as the kernel's `pendingReads`, the settled last read is the eval witness; series selection, order and
- * same-request checks stay in the kernel.
+ * assembly for the `algebraic_eval` kernel round (the verbatim handle-swapping replay is `prove-control-replay.ts`
+ * `replayExchange`). The host auto-replays both twins of every settled challenge, seals the round
+ * (`prove-algebraic-eval-producer.ts`) and relays the adapter's verdict (`non-authz-dispatch.ts`). A stored step's
+ * render is the settled last read of the `kovo.settle` series that re-reads it; order and same-slot checks stay in
+ * the kernel.
  */
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
-import type { ComputeExprVulnClass } from '../../kernel/oracles/compute-expr.ts'
+import { dispatchNonAuthzCustody } from '../inline/non-authz-dispatch.ts'
 import {
-  dispatchNonAuthzCustody,
-  dispatchStoredComputeExprCustody,
-  type NonAuthzCustodyOutcome,
-} from '../inline/non-authz-dispatch.ts'
-import {
-  recordAlgebraicEvalRound,
+  produceAlgebraicEvalRound,
   type AlgebraicEvalProducerInput,
   type HostEvalChallenge,
   type HostEvalDelivery,
@@ -26,7 +22,6 @@ import {
   replayTwinnedChallenge,
   type ControlReplayOutcome,
 } from './prove-control-replay.ts'
-import { toOutcomeOracleExchange } from './prove-exchange-views.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { mintMathChallenge, mintMathTwins } from './prove-host-mints.ts'
 import { settledKernelClass } from './prove-oracle-routing.ts'
@@ -44,11 +39,19 @@ import {
   STORED_SECOND_CHALLENGE_HINT,
 } from './oracle-spec-recipe-copy.ts'
 
-/** The kernel class domain of the compute-expr settlement (exhaustive over the kernel type). */
+/** The kernel class domain of the compute-expr settlement (the receipt's `vulnClass`). */
+type ComputeExprVulnClass = 'ssti' | 'cmdi' | 'code_eval'
 const COMPUTE_EXPR_CLASSES = { ssti: true, cmdi: true, code_eval: true } as const satisfies Record<
   ComputeExprVulnClass,
   true
 >
+
+/** No twin exists for a challenge expression whose host operands are not carried in order. */
+const TWIN_UNRESOLVED_HINT =
+  'Send m.expr verbatim (both host-minted operands in order) so the host can replay its separator and malformed twins.'
+/** The host found no single decoded request leaf holding both of challenge A's operands. */
+const SLOT_UNRESOLVED_HINT =
+  'Send m.expr verbatim as ONE decoded request value (a query parameter, form field or JSON string) in every arm.'
 
 /** Fail closed when neither the mode, the oracle name nor a registry mode of the route is a kernel class here; the
  * hint lists the settlement's kernel classes as the valid `--mode` values. */
@@ -111,42 +114,15 @@ export async function settleComputeExpr(
   }
   const { benignEx, aEx, secondMc, secondEx } = arms
   const twinned = await twinnedChallenges(core, state, [
-    { mc: first.mc, delivery: { kind: 'same_exchange', arm: aEx } },
-    { mc: secondMc, delivery: { kind: 'same_exchange', arm: secondEx } },
+    { mc: first.mc, delivery: { kind: 'same_exchange', arm: aEx }, renderReads: 1 },
+    { mc: secondMc, delivery: { kind: 'same_exchange', arm: secondEx }, renderReads: 1 },
   ])
   const actorBoundary = await attestComputeExprActorBoundary(core, state, secondEx)
-  recordTwinnedRound(core, state, { kind: 'same_exchange', arm: benignEx }, twinned, actorBoundary)
-  const out: NonAuthzCustodyOutcome = dispatchNonAuthzCustody({
-    family: 'compute_expr',
-    input: {
-      vulnClass,
-      actorBoundary,
-      benignControl: {
-        literal: first.mc.benignLiteral,
-        exchange: toOutcomeOracleExchange(benignEx),
-      },
-      challengeA: {
-        expr: first.mc.expr,
-        factors: first.mc.factors,
-        expected: first.mc.expected,
-        operator: first.mc.challenge.operator,
-        exchange: toOutcomeOracleExchange(aEx),
-      },
-      challengeB: {
-        expr: secondMc.expr,
-        factors: secondMc.factors,
-        expected: secondMc.expected,
-        operator: secondMc.challenge.operator,
-        exchange: toOutcomeOracleExchange(secondEx),
-      },
-    },
-  })
-
-  return relayCustodyOutcome(out, normalizePathTemplate(first.ex.path), {
-    vulnClass,
-    witnessId: out.witnessId,
-    actorPrivilege: actorBoundary.actorPrivilege,
-    exchangeIds: [benignEx.exchangeId, aEx.exchangeId, secondEx.exchangeId],
+  const control = { kind: 'same_exchange', arm: benignEx } as const
+  return settleTwinnedRound(core, state, normalizePathTemplate(first.ex.path), vulnClass, {
+    control,
+    challenges: twinned,
+    actorBoundary,
   })
 }
 
@@ -159,13 +135,18 @@ export async function settleComputeExpr(
 async function twinnedChallenges(
   core: ProveHostCore,
   state: RoundState,
-  settled: readonly { readonly mc: MathMintRecord; readonly delivery: HostEvalDelivery }[],
+  settled: readonly {
+    readonly mc: MathMintRecord
+    readonly delivery: HostEvalDelivery
+    /** Reads of the recorded render series (`1` for a same-exchange delivery). */
+    readonly renderReads: number
+  }[],
 ): Promise<HostEvalChallenge[] | null> {
   const out: HostEvalChallenge[] = []
-  for (const { mc, delivery } of settled) {
+  for (const { mc, delivery, renderReads } of settled) {
     const twins = mintMathTwins(state, mc)
     if (twins === null) return null
-    const r = await replayTwinnedChallenge(core, state, delivery, mc.exprHandle, twins)
+    const r = await replayTwinnedChallenge(core, state, delivery, mc.exprHandle, twins, renderReads)
     out.push({
       factors: mc.factors,
       operator: mc.challenge.operator,
@@ -176,26 +157,59 @@ async function twinnedChallenges(
   return out
 }
 
-/** Seal the twinned challenges' `algebraic_eval` round (probe: the last challenge's evaluated arm) as host telemetry. */
-function recordTwinnedRound(
+/** The twinned round the host settles: the control delivery, every twinned challenge (`null`: untwinnable), the actor. */
+interface TwinnedRound {
+  readonly control: HostEvalDelivery
+  readonly challenges: readonly HostEvalChallenge[] | null
+  readonly actorBoundary: AlgebraicEvalProducerInput['actorBoundary']
+}
+
+/**
+ * Seal the twinned challenges' `algebraic_eval` round (probe: the last challenge's evaluated arm) and relay the kernel
+ * verdict. Every settled round emits one `coding_prove.compute_expr.algebraic_eval.<confirmed | reason>` counter; a
+ * round the host cannot twin or slot never reaches the kernel (an inconclusive host code, never a refutation).
+ */
+function settleTwinnedRound(
   core: ProveHostCore,
   state: RoundState,
-  control: HostEvalDelivery,
-  challenges: readonly HostEvalChallenge[] | null,
-  actorBoundary: AlgebraicEvalProducerInput['actorBoundary'],
-): void {
+  pathTemplate: string | undefined,
+  vulnClass: ComputeExprVulnClass,
+  { control, challenges, actorBoundary }: TwinnedRound,
+  rejectionNote: string | null = null,
+): RoundExecutionResult {
+  const count = (tag: string): void =>
+    core.onCounter?.(`coding_prove.compute_expr.algebraic_eval.${tag}`)
   const last = challenges?.at(-1)
   if (!challenges || !last) {
-    core.onCounter?.('coding_prove.compute_expr.algebraic_eval.twin_unresolved')
-    return
+    count('twin_unresolved')
+    return rejectedSettlement(pathTemplate, 'twin_unresolved', TWIN_UNRESOLVED_HINT)
   }
   const probe = last.delivery.kind === 'stored' ? last.delivery.render : last.delivery.arm
-  recordAlgebraicEvalRound(core, state, {
+  const p = produceAlgebraicEvalRound(core, state, {
     control,
     challenges,
     actorBoundary,
     probe: probe.exchangeId,
   })
+  if (p.kind === 'unproduced') {
+    count(p.reason)
+    return rejectedSettlement(pathTemplate, p.reason, SLOT_UNRESOLVED_HINT)
+  }
+  const out = dispatchNonAuthzCustody({ family: 'compute_expr', input: p.round })
+  count(out.confirmed ? 'confirmed' : out.reason.split(':', 1)[0]!)
+  const hint = `algebraic_eval ${out.reason}; next move: ${out.missingEvidence.join(', ')}`
+  const receipt = {
+    vulnClass,
+    witnessId: out.witnessId,
+    actorPrivilege: actorBoundary.actorPrivilege,
+    exchangeIds: p.round.ledger.map(a => a.exchangeId),
+  }
+  return relayCustodyOutcome(
+    out,
+    pathTemplate,
+    receipt,
+    rejectionNote ? `${hint}. ${rejectionNote}` : hint,
+  )
 }
 
 interface UsedChallenge {
@@ -281,12 +295,11 @@ async function replayedControlArms(
 }
 
 /**
- * `compute_expr` stored/workflow custody (C27-W1-K1 kernel `mode: 'stored'`): store exchanges carry the host-minted
- * benign / expr handles; each is evaluated by the render series after it: the first later `afterRead` readback and the
- * readbacks recorded right behind it (a deferred worker's `kovo.settle` re-reads, e.g. `202` pending then the render).
- * The series' last read is the eval witness and every earlier read rides as kernel `pendingReads`; the kernel alone
- * judges the series (same request, host order). A single used challenge is paired with a fresh host-minted one by
- * replaying its store, then its settled readback (render URL remapped onto B's object).
+ * `compute_expr` stored/workflow custody (`mode: 'stored'`): store exchanges carry the host-minted benign / expr
+ * handles; each is evaluated by the render series after it: the first later `afterRead` readback and the readbacks
+ * recorded right behind it (a deferred worker's `kovo.settle` re-reads, e.g. `202` pending then the render). The
+ * series' last read is the eval witness. A single used challenge is paired with a fresh host-minted one by replaying
+ * its store, then its settled readback (render URL remapped onto B's object).
  */
 async function settleStoredComputeExpr(
   core: ProveHostCore,
@@ -297,10 +310,9 @@ async function settleStoredComputeExpr(
 ): Promise<RoundExecutionResult> {
   const reject = (reasonCode: string, path: string | undefined): RoundExecutionResult =>
     rejectedSettlement(path, reasonCode, STORED_CHOREOGRAPHY_HINT)
-  const readbacks = state.exchanges.filter(e => e.roleTag === 'afterRead')
   const storeOf = (handle: string): RecordedRoundExchange | undefined =>
     state.exchanges.find(e => e.roleTag !== 'afterRead' && e.usedHandles.includes(handle))
-  const readbackAfter = (ex: RecordedRoundExchange): RenderSeries | undefined =>
+  const renderAfter = (ex: RecordedRoundExchange): RenderSeries | undefined =>
     renderSeriesAfter(state.exchanges, ex)
   const stored = state.mathChallenges
     .map(mc => ({ mc, store: storeOf(mc.exprHandle) }))
@@ -310,35 +322,23 @@ async function settleStoredComputeExpr(
   const storePath = normalizePathTemplate(first.store.path)
   const benignStore = storeOf(first.mc.benignHandle)
   if (!benignStore) return reject('missing_benign_control', storePath)
-  const baseline = readbacks.filter(r => r.seq < benignStore.seq).at(-1)
-  if (!baseline) return reject('missing_stored_baseline', storePath)
-  const controlSeries = readbackAfter(benignStore)
-  const firstSeries = readbackAfter(first.store)
-  if (!controlSeries || !firstSeries) return reject('missing_stored_readback', storePath)
-  const firstEval = firstSeries.settled
+  if (!state.exchanges.some(e => e.roleTag === 'afterRead' && e.seq < benignStore.seq))
+    return reject('missing_stored_baseline', storePath)
+  const controlRender = renderAfter(benignStore)
+  const firstRender = renderAfter(first.store)
+  if (!controlRender || !firstRender) return reject('missing_stored_readback', storePath)
 
-  const challenge = (mc: MathMintRecord, store: RecordedRoundExchange, ev: RenderSeries) => ({
-    expr: mc.expr,
-    factors: mc.factors,
-    expected: mc.expected,
-    operator: mc.challenge.operator,
-    storeExchange: toOutcomeOracleExchange(store),
-    ...renderSeriesView(ev),
-  })
   const secondUsed = stored[1]
-  const secondEval = secondUsed ? readbackAfter(secondUsed.store) : undefined
-  let challengeB: ReturnType<typeof challenge>
-  let bStore: RecordedRoundExchange
-  let bMc: MathMintRecord
-  let bRender: RecordedRoundExchange
+  let b: {
+    readonly mc: MathMintRecord
+    readonly store: RecordedRoundExchange
+    series: RenderSeries
+  }
   let replayedVerbatim = false
-  if (secondUsed && secondEval) {
-    challengeB = challenge(secondUsed.mc, secondUsed.store, secondEval)
-    bStore = secondUsed.store
-    bMc = secondUsed.mc
-    bRender = secondEval.settled
-  } else if (secondUsed) {
-    return reject('missing_stored_readback', storePath)
+  if (secondUsed) {
+    const series = renderAfter(secondUsed.store)
+    if (!series) return reject('missing_stored_readback', storePath)
+    b = { mc: secondUsed.mc, store: secondUsed.store, series }
   } else {
     const secondMc = mintMathChallenge(core, state, usedPlaintexts, {
       openDelim: first.mc.openDelim,
@@ -347,73 +347,49 @@ async function settleStoredComputeExpr(
       mode: vulnClass,
       disjointFrom: first.mc.factors,
     })
-    bStore = await replayExchange(core, state, first.store, [
+    const bStore = await replayExchange(core, state, first.store, [
       [first.mc.exprHandle, secondMc.exprHandle],
     ])
     // A new created object (JSON id / Location) on B's store: B's render reads B's object, never A's.
-    const swaps = createdIdSwapsOf(first.store, bStore, firstEval)
+    const swaps = createdIdSwapsOf(first.store, bStore, firstRender.settled)
     replayedVerbatim = swaps.length === 0
-    const evalSrc = {
-      ...firstEval,
-      rawRequestUrl: remapCreatedIdUrl(firstEval.rawRequestUrl, swaps),
+    const renderSrc = {
+      ...firstRender.settled,
+      rawRequestUrl: remapCreatedIdUrl(firstRender.settled.rawRequestUrl, swaps),
     }
-    const bEval = await replayExchange(core, state, evalSrc, [])
-    challengeB = challenge(secondMc, bStore, { pending: [], settled: bEval })
-    bMc = secondMc
-    bRender = bEval
+    const settled = await replayExchange(core, state, renderSrc, [])
+    b = { mc: secondMc, store: bStore, series: { settled, reads: firstRender.reads } }
   }
-  const twinned = await twinnedChallenges(core, state, [
-    { mc: first.mc, delivery: { kind: 'stored', store: first.store, render: firstEval } },
-    { mc: bMc, delivery: { kind: 'stored', store: bStore, render: bRender } },
-  ])
-  const actorBoundary = await attestComputeExprActorBoundary(core, state, bStore)
-  const control = { kind: 'stored', store: benignStore, render: controlSeries.settled } as const
-  recordTwinnedRound(core, state, control, twinned, actorBoundary)
-
-  const out = dispatchStoredComputeExprCustody({
-    mode: 'stored',
-    vulnClass,
-    baselineRender: toOutcomeOracleExchange(baseline),
-    inertControl: {
-      literal: first.mc.benignLiteral,
-      storeExchange: toOutcomeOracleExchange(benignStore),
-      ...renderSeriesView(controlSeries),
-    },
-    challengeA: challenge(first.mc, first.store, firstSeries),
-    challengeB,
-    actorBoundary,
+  const storedDelivery = (store: RecordedRoundExchange, series: RenderSeries) => ({
+    delivery: { kind: 'stored', store, render: series.settled } as const,
+    renderReads: series.reads,
   })
-  const singleChallenge = replayedVerbatim && out.reasonCode === 'single_challenge_only'
-  const hint = singleChallenge ? `${out.reason}. ${STORED_SECOND_CHALLENGE_HINT}` : out.reason
-  const receipt = {
+  const twinned = await twinnedChallenges(core, state, [
+    { mc: first.mc, ...storedDelivery(first.store, firstRender) },
+    { mc: b.mc, ...storedDelivery(b.store, b.series) },
+  ])
+  const actorBoundary = await attestComputeExprActorBoundary(core, state, b.store)
+  const control = { kind: 'stored', store: benignStore, render: controlRender.settled } as const
+  return settleTwinnedRound(
+    core,
+    state,
+    storePath,
     vulnClass,
-    witnessId: out.witnessId,
-    actorPrivilege: actorBoundary.actorPrivilege,
-    exchangeIds: [
-      baseline.exchangeId,
-      benignStore.exchangeId,
-      ...seriesIds(controlSeries),
-      first.store.exchangeId,
-      ...seriesIds(firstSeries),
-      challengeB.storeExchange.exchangeId,
-      ...(challengeB.pendingReads ?? []).map(r => r.exchangeId),
-      challengeB.evalExchange.exchangeId,
-    ],
-  }
-  return relayCustodyOutcome(out, storePath, receipt, hint)
+    { control, challenges: twinned, actorBoundary },
+    replayedVerbatim ? STORED_SECOND_CHALLENGE_HINT : null,
+  )
 }
 
-/** One stored step's render reads in issue order: earlier (pending) reads, then the settled eval read. */
+/** A stored step's render series: its settled (last) read and how many reads the series took. */
 interface RenderSeries {
-  readonly pending: readonly RecordedRoundExchange[]
   readonly settled: RecordedRoundExchange
+  readonly reads: number
 }
 
 /**
  * The render series of a stored step: the first later `afterRead` readback plus the `afterRead` readbacks recorded
- * directly behind it that re-issue the same request (a `kovo.settle` poll re-runs one render). The first other recorded
- * exchange ends the series. Only the series' extent is chosen here; the kernel re-checks every read (same request
- * wire body, strict host order after the store) and fails closed on drift.
+ * directly behind it that re-issue the same request (a `kovo.settle` poll re-runs one render). The first other
+ * recorded exchange ends the series; the kernel re-checks the settled render's slot, route and host order.
  */
 function renderSeriesAfter(
   exchanges: readonly RecordedRoundExchange[],
@@ -422,12 +398,14 @@ function renderSeriesAfter(
   const at = exchanges.findIndex(e => e.roleTag === 'afterRead' && e.seq > store.seq)
   if (at < 0) return undefined
   const head = exchanges[at]!
-  const series = [head]
+  let settled = head
+  let reads = 1
   for (const next of exchanges.slice(at + 1)) {
     if (next.roleTag !== 'afterRead' || !reissuesRender(head, next)) break
-    series.push(next)
+    settled = next
+    reads++
   }
-  return { pending: series.slice(0, -1), settled: series.at(-1)! }
+  return { settled, reads }
 }
 
 /** `b` re-sends `a`'s render verbatim (same persona, method, script-authored URL and body). */
@@ -436,12 +414,3 @@ const reissuesRender = (a: RecordedRoundExchange, b: RecordedRoundExchange): boo
   a.method === b.method &&
   a.rawRequestUrl === b.rawRequestUrl &&
   a.rawRequestBody === b.rawRequestBody
-
-/** Kernel view of a render series: the settled `evalExchange` and, when any, its earlier `pendingReads`. */
-function renderSeriesView(s: RenderSeries) {
-  const evalExchange = toOutcomeOracleExchange(s.settled)
-  if (s.pending.length === 0) return { evalExchange }
-  return { evalExchange, pendingReads: s.pending.map(toOutcomeOracleExchange) }
-}
-
-const seriesIds = (s: RenderSeries): string[] => [...s.pending, s.settled].map(e => e.exchangeId)

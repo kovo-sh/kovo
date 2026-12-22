@@ -2,7 +2,7 @@
 /**
  * Independent R3-05 kernel review pins for C78-W3B-OBLIGATION-IR-ORACLES across all four migrated oracles:
  *   1. `auth-state-machine.ts` (`resendsHeaders` verbatim `[name, value]` held-header pairing veto)
- *   2. `compute-expr.ts` (`custodyOf` + `hostBefore` via `need({ kind: 'before' })`)
+ *   2. `compute-expr.ts` (deleted, P2-2D-4a1: `compute_expr` host order now lives on the `algebraic_eval` round)
  *   3. `field-scope-rls.ts` (`placedBefore` + `ledgerSeqNames` via `need({ kind: 'before' })` + typed UNSAT cause)
  *   4. `file-boundary.ts` (`roundView` + `hostTimeline` + `hostBefore` via `need({ kind: 'before' })`)
  *
@@ -23,10 +23,9 @@ import {
   type AuthStateMachineClaim,
 } from '../src/server/kernel/oracles/auth-state-machine.ts'
 import {
-  evaluateComputeExprOracle,
-  type ComputeExprInput,
-  type ComputeExprStoredInput,
-} from '../src/server/kernel/oracles/compute-expr.ts'
+  settleAlgebraicEvalRound,
+  type AlgebraicEvalRound,
+} from '../src/server/kernel/causal/adapters/algebraic-eval-adapter.ts'
 import {
   evaluateFieldScopeRls,
   type FieldScopeRlsClaim,
@@ -39,6 +38,12 @@ import {
 } from '../src/server/kernel/oracles/file-boundary.ts'
 import { createHostVerifiedExchangeWitness } from '../src/server/kernel/oracles/sca-corroborated-cve.ts'
 import { sealWitnessedWireExchange } from '../src/server/kernel/wire-leaves.ts'
+import {
+  buildAlgebraicRound,
+  reasonOf,
+  replayLegacyComputeExprPin,
+  type BuiltRound,
+} from './helpers/algebraic-eval-round-kit.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const REVIEW_CASE_ID = 'r305-c78-w3b-review-obligation-boundary-fp'
@@ -172,45 +177,33 @@ describe('C78-W3B independent R3-05 review pins (@kernel)', () => {
     assert.equal(spliced.rejectedBy, 'control_not_paired')
   })
 
-  it('compute-expr hostBefore fails closed on concurrent control, prototype-named ids, and concurrent stored pending reads', () => {
+  it('compute_expr (algebraic_eval round) host order fails closed on a concurrent control, prototype-named ids too', () => {
     const ceCorpus = readJson('tests/parity/corpus/r305-c60-compute-expr-straddle-fp.json') as {
-      kernelPins: { id: string; input: ComputeExprInput | ComputeExprStoredInput }[]
+      kernelPins: { id: string; input: unknown }[]
     }
-    const sameTwin = structuredClone(
-      ceCorpus.kernelPins.find(p => p.id === 'c60-ce-same-exchange-clean-twin')!.input,
-    ) as ComputeExprInput
-    assert.equal(evaluateComputeExprOracle(structuredClone(sameTwin)).confirmed, true)
+    // P2-2D-4a1: the recorded legacy straddle pins replay through the round as rejections.
+    for (const p of ceCorpus.kernelPins)
+      assert.equal(replayLegacyComputeExprPin(p.input).ok, false, p.id)
 
-    // Prototype-keyed exchangeIds resolve cleanly through ownEntry + Map, and still reject concurrent control.
-    const protoOk = structuredClone(sameTwin)
-    ;(protoOk.benignControl.exchange as { exchangeId: string }).exchangeId = 'toString'
-    ;(protoOk.challengeA.exchange as { exchangeId: string }).exchangeId = 'constructor'
-    ;(protoOk.challengeB.exchange as { exchangeId: string }).exchangeId = '__proto__'
-    assert.equal(evaluateComputeExprOracle(protoOk).confirmed, true)
-
-    const protoConcurrent = structuredClone(protoOk)
-    ;(protoConcurrent.benignControl.exchange as { seq: number }).seq =
-      protoConcurrent.challengeA.exchange.seq
-    const protoRes = evaluateComputeExprOracle(protoConcurrent)
-    assert.equal(protoRes.confirmed, false)
-    assert.equal(protoRes.reasonCode, 'control_not_prior')
-
-    // Stored mode: pending read concurrent with its store rejects order_violation via hostBefore.
-    const storedTwin = structuredClone(
-      ceCorpus.kernelPins.find(p => p.id === 'c60-ce-stored-clean-twin')!.input,
-    ) as ComputeExprStoredInput
-    assert.equal(evaluateComputeExprOracle(structuredClone(storedTwin)).confirmed, true)
-    const pendingTie = structuredClone(storedTwin)
-    const evalCopy = structuredClone(pendingTie.challengeB!.evalExchange) as {
-      exchangeId: string
-      seq: number
+    // Prototype-keyed exchange ids resolve cleanly through the adapter's Map ledger, and still reject concurrency.
+    const ids: Readonly<Record<string, string>> = {
+      e1: 'toString',
+      e4: 'constructor',
+      e7: '__proto__',
     }
-    evalCopy.exchangeId = 'pending-tie-b'
-    evalCopy.seq = pendingTie.challengeB!.storeExchange.seq
-    ;(pendingTie.challengeB as { pendingReads?: unknown[] }).pendingReads = [evalCopy]
-    const pendingRes = evaluateComputeExprOracle(pendingTie)
-    assert.equal(pendingRes.confirmed, false)
-    assert.equal(pendingRes.reasonCode, 'order_violation')
+    const renamed = (b: BuiltRound): AlgebraicEvalRound =>
+      JSON.parse(JSON.stringify(b.round), (_k, v: unknown) =>
+        typeof v === 'string' && Object.hasOwn(ids, v) ? ids[v] : v,
+      ) as AlgebraicEvalRound
+    const twin = buildAlgebraicRound()
+    assert.equal(settleAlgebraicEvalRound(renamed(twin)).ok, true)
+    const concurrent = buildAlgebraicRound()
+    const ctl = concurrent.round.ledger[0]!
+    const firstTwin = concurrent.round.ledger[1]!
+    ctl.span = { ...ctl.span, endNs: String(BigInt(firstTwin.span.startNs) + 1n) }
+    const res = settleAlgebraicEvalRound(renamed(concurrent))
+    assert.equal(res.ok, false)
+    assert.equal(reasonOf(res), 'order_violation')
   })
 
   it('field-scope-rls hostOrder accepts only not_before/concurrent for ledgerSeqNames and rejects straddling mint/share', () => {

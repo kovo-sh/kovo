@@ -141,8 +141,9 @@ export const CONFIRMATION_ENTRY_ROOTS: ReadonlyArray<{
   // Council Option C Move 5: pure byte-level, dialect-free flow-canary oracle, bound on the `createKernel()` facade only.
   { file: 'src/server/kernel/oracles/flow-canary.ts', symbols: ['evaluateFlowCanary'] },
   // C13 S5: the pure sync non-authz custody oracles, relayed by `src/server/verify/inline/non-authz-dispatch.ts`
-  // (layer `verify`, not kernel) from the live `prove.*` seams and the transcript adjudicator.
-  { file: 'src/server/kernel/oracles/compute-expr.ts', symbols: ['evaluateComputeExprOracle'] },
+  // (layer `verify`, not kernel) from the live `prove.*` seams and the transcript adjudicator. P2-2D-4a1: `compute_expr`
+  // settles on the sealed `algebraic_eval` round adapter.
+  { file: 'src/server/kernel/causal/adapters/algebraic-eval-adapter.ts', symbols: ['settleAlgebraicEvalRound'] },
   { file: 'src/server/kernel/oracles/query-differential.ts', symbols: ['evaluateQueryDifferentialOracle'] },
   // CSO-R3: the three pure cross-site browser-stack oracles, relayed by the `prove-cross-site-*` settlement modules
   // (layer `verify`) and never dispatched through `terminal-oracle-registry.ts`, so the call-graph walk cannot find them.

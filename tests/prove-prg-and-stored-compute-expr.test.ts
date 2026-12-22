@@ -125,7 +125,6 @@ describe('stored compute_expr challenge-B replay renders the newly created objec
     const rt = await runtimeFor(t, notesApp([]))
     const out = await proveStored(rt, queryScript('text-eval', "(await R.text()).split(' ')[1]"))
     assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.match(JSON.stringify(out), /single_challenge_only/)
     assert.match(JSON.stringify(out), /mint a second kovo\.mint\('mathChallenge'\)/)
   })
 

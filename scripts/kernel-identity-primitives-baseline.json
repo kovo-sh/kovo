@@ -26,7 +26,6 @@
     },
     "anonLabelCompare": {
       "src/server/kernel/oracles/boundary-witness.ts": 2,
-      "src/server/kernel/oracles/compute-expr.ts": 1,
       "src/server/kernel/oracles/identity-binding.ts": 1,
       "src/server/kernel/oracles/signed-url-upload-policy.ts": 3,
       "src/server/kernel/oracles/tenancy-prior-grant-scope.ts": 1,

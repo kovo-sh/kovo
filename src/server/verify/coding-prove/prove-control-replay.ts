@@ -339,7 +339,8 @@ export interface TwinnedChallengeReplay {
  * `exprHandle`) three times in host order, each awaited before the next: `exprHandle` swapped for the byte-exact
  * separator twin, then for the malformed-eval deletion twin, then the challenge itself verbatim. So both twins
  * complete in the challenge's own slot before the challenge is sent. A stored delivery re-sends its store, then its
- * render read (the URL remapped onto the replayed store's created object, as a host-replayed challenge B's).
+ * render read (the URL remapped onto the replayed store's created object, as a host-replayed challenge B's) as many
+ * times as the recorded render series read it (a `kovo.settle` poll: pending, then the render); the last is the render.
  */
 export async function replayTwinnedChallenge(
   core: ProveHostCore,
@@ -347,6 +348,7 @@ export async function replayTwinnedChallenge(
   src: HostEvalDelivery,
   exprHandle: string,
   twins: MathTwinHandles,
+  renderReads: number,
 ): Promise<TwinnedChallengeReplay> {
   const resend = async (swaps: readonly HandleSwap[]): Promise<HostEvalDelivery> => {
     if (src.kind === 'same_exchange')
@@ -356,7 +358,9 @@ export async function replayTwinnedChallenge(
       src.render.rawRequestUrl,
       createdIdSwapsOf(src.store, store, src.render),
     )
-    const render = await replayExchange(core, state, { ...src.render, rawRequestUrl }, [])
+    let render = await replayExchange(core, state, { ...src.render, rawRequestUrl }, [])
+    for (let read = 1; read < renderReads; read++)
+      render = await replayExchange(core, state, { ...src.render, rawRequestUrl }, [])
     return { kind: 'stored', store, render }
   }
   const separatorTwin = await resend([[exprHandle, twins.separatorHandle]])

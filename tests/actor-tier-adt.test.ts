@@ -4,8 +4,9 @@
  * - Compile-time: reading `lowerReplay` off a non-privileged tier and building a `privileged` tier without its replay
  *   outcome are `tsc` errors (`@ts-expect-error` pins fail the typecheck if either ever compiles cleanly).
  * - Adapter: `actorTierBoundary` is total and only a `replayed` privileged outcome reaches the kernel as a replay.
- * - Kernel: every rejecting FP pin of `c55-fp-compute-expr-privileged-preview` rebuilt through the ADT still rejects
- *   `privileged_actor_arithmetic_only`; dropping the replay (no lower persona / failed replay) lifts that veto.
+ * - Kernel (`algebraic_eval` round, P2-2D-4a1): a privileged round whose lower-tier verbatim replay, rebuilt through
+ *   the ADT, is auth-denied rejects `privileged_actor_arithmetic_only`; dropping the replay (no lower persona / failed
+ *   replay) lifts that veto. Every recorded `c55-fp-compute-expr-privileged-preview` pin replays as a rejection.
  * - Preamble: the run-invariant `any` preamble names `anonymous` before `b` before `a`.
  */
 import assert from 'node:assert/strict'
@@ -15,25 +16,32 @@ import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import {
   actorTierBoundary,
+  type ActorBoundaryView,
   type ActorTier,
   type LowerTierReplay,
 } from '../src/server/core/actor-tier.ts'
-import {
-  evaluateComputeExprOracle,
-  type ComputeExprActorBoundary,
-  type ComputeExprInput,
-  type ComputeExprLowerReplay,
-  type ComputeExprStoredInput,
-} from '../src/server/kernel/oracles/compute-expr.ts'
+import type { CitedActorBoundary } from '../src/server/kernel/causal/adapters/algebraic-eval-adapter.ts'
 import { personaPreamble } from '../src/server/verify/coding-prove/oracle-spec-persona-preamble.ts'
+import {
+  buildAlgebraicRound,
+  reasonOf,
+  replayLegacyComputeExprPin,
+  settleBuilt,
+  type BuiltRound,
+} from './helpers/algebraic-eval-round-kit.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CODE = 'privileged_actor_arithmetic_only'
 
+/** A declared lower-tier persona's verbatim replay: the sealed arm it reached the wire on. */
+interface ComputeExprLowerReplay {
+  readonly privilege: 'low' | 'anon'
+  readonly arm: string
+}
 interface Pin {
   id: string
   side: 'fp' | 'tp'
-  input: ComputeExprInput | ComputeExprStoredInput
+  input: { actorBoundary?: { actorPrivilege: string; lowerReplay: unknown } }
   expected: { confirmed: boolean; reasonCode: string }
 }
 const corpus = JSON.parse(
@@ -62,12 +70,29 @@ function privileged(
   return { kind: 'privileged', lowerReplay: outcome }
 }
 
-/** Rebuild a pin's privileged boundary through the ADT (the host path), keeping everything else verbatim. */
-function withBoundary(
-  input: ComputeExprInput | ComputeExprStoredInput,
-  boundary: ComputeExprActorBoundary,
-): ComputeExprInput | ComputeExprStoredInput {
-  return { ...input, actorBoundary: boundary }
+/** The round's cited actor boundary from the ADT's boundary view (the producer's host path). */
+function cited(v: ActorBoundaryView<ComputeExprLowerReplay>): CitedActorBoundary {
+  if (v.actorPrivilege !== 'privileged') return { actor: v.actorPrivilege }
+  return v.lowerReplay === null
+    ? { actor: 'privileged', lowerReplay: { kind: 'not_replayed' } }
+    : { actor: 'privileged', lowerReplay: { kind: 'observed', ...v.lowerReplay } }
+}
+/**
+ * A confirming round sent by a privileged actor plus a declared low persona's verbatim replay of its probe request,
+ * sent after the probe completed and auth-denied; `tier` decides which boundary the round cites.
+ */
+function privilegedRound(tier: ActorTier<ComputeExprLowerReplay>): BuiltRound {
+  const b = buildAlgebraicRound()
+  const probe = b.arm(b.round.probe)
+  const end = BigInt(b.round.ledger.at(-1)!.span.endNs)
+  b.round.ledger.push({
+    exchangeId: 'low-replay',
+    span: { ...probe.span, startNs: String(end + 10n), endNs: String(end + 20n) },
+    request: structuredClone(probe.request),
+    response: { kind: 'whole', outcome: 'auth_denied', text: 'forbidden' },
+  })
+  b.round.actorBoundary = cited(actorTierBoundary(tier))
+  return b
 }
 
 describe('ActorTier ADT adapter', () => {
@@ -83,9 +108,7 @@ describe('ActorTier ADT adapter', () => {
   })
 
   it('surfaces a privileged replay only when it reached the wire', () => {
-    const replay = corpus.kernelPins.find(p => p.input.actorBoundary?.lowerReplay)?.input
-      .actorBoundary?.lowerReplay
-    assert.ok(replay)
+    const replay: ComputeExprLowerReplay = { privilege: 'low', arm: 'low-replay' }
     assert.equal(actorTierBoundary(privileged({ kind: 'replayed', replay })).lowerReplay, replay)
     for (const outcome of [
       { kind: 'no_lower_persona' },
@@ -100,33 +123,30 @@ describe('ActorTier ADT adapter', () => {
   })
 })
 
-describe('ActorTier round trip keeps c55 privileged-preview FP rejecting (@kernel)', () => {
+describe('ActorTier round trip keeps the privileged-preview FP rejecting (@kernel)', () => {
   const fp = corpus.kernelPins.filter(p => p.side === 'fp')
+  const replay: ComputeExprLowerReplay = { privilege: 'low', arm: 'low-replay' }
 
-  it('has rejecting privileged pins to replay', () => {
+  it('has rejecting privileged pins that replay as rejections', () => {
     assert.equal(corpus.side, 'fp')
     assert.ok(fp.length > 0)
     assert.ok(fp.every(p => p.input.actorBoundary?.actorPrivilege === 'privileged'))
+    for (const p of corpus.kernelPins)
+      assert.equal(replayLegacyComputeExprPin(p.input).ok, false, p.id)
   })
 
-  for (const p of fp) {
-    it(`${p.id} -> ${CODE} via ActorTier`, () => {
-      const replay = p.input.actorBoundary?.lowerReplay
-      assert.ok(replay, p.id)
-      const v = evaluateComputeExprOracle(
-        withBoundary(p.input, actorTierBoundary(privileged({ kind: 'replayed', replay }))),
-      )
-      assert.equal(v.confirmed, false, p.id)
-      assert.equal(v.reasonCode, CODE, `${p.id}: ${v.reason}`)
-    })
+  it(`an auth-denied lower-tier replay rebuilt through ActorTier -> ${CODE}`, () => {
+    const b = privilegedRound(privileged({ kind: 'replayed', replay }))
+    assert.equal(reasonOf(settleBuilt(b)), CODE)
+  })
 
-    it(`${p.id}: a dropped replay never reaches the kernel as a witness`, () => {
-      const v = evaluateComputeExprOracle(
-        withBoundary(p.input, actorTierBoundary(privileged({ kind: 'no_lower_persona' }))),
-      )
-      assert.notEqual(v.reasonCode, CODE, p.id)
-    })
-  }
+  it('a dropped replay never reaches the kernel as a witness', () => {
+    for (const outcome of [
+      { kind: 'no_lower_persona' },
+      { kind: 'replay_failed', cause: 'transport' },
+    ] as const)
+      assert.equal(reasonOf(settleBuilt(privilegedRound(privileged(outcome)))), 'confirmed')
+  })
 })
 
 describe('lowest-privilege-first persona preamble', () => {

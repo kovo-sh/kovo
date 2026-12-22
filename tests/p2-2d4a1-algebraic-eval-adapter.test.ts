@@ -14,134 +14,26 @@ import { describe, test } from 'node:test'
 import type { OrderEpochId } from '../src/server/core/ports/kernel-host-ports.ts'
 import {
   settleAlgebraicEvalRound,
-  type AlgebraicEvalRound,
   type CitedEvalDelivery,
 } from '../src/server/kernel/causal/adapters/algebraic-eval-adapter.ts'
-import type {
-  AlgebraicEvalEffectResult,
-  EvalArm,
-} from '../src/server/kernel/causal/effects/algebraic-eval-effect.ts'
-import { rawExpressionEchoExplainsOutput } from '../src/server/kernel/oracles/compute-expr.ts'
 import { rawExpressionEchoExplainsOutput as wireEchoVeto } from '../src/server/kernel/support/compute-expr-wire.ts'
-import { recordAlgebraicEvalRound } from '../src/server/verify/coding-prove/prove-algebraic-eval-producer.ts'
+import { produceAlgebraicEvalRound } from '../src/server/verify/coding-prove/prove-algebraic-eval-producer.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { recordHostOrder } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import type { RuntimeHttpRequest } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import {
+  buildAlgebraicRound as build,
+  digits,
+  observedId,
+  reasonOf,
+  setText,
+  settleBuilt as settle,
+  type Draft,
+} from './helpers/algebraic-eval-round-kit.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
-
-type Draft<T> = T extends string | number | boolean | bigint | null
-  ? T
-  : { -readonly [K in keyof T]: Draft<T[K]> }
-type Round = Draft<AlgebraicEvalRound>
-type Arm = Draft<EvalArm>
-
-const EPOCH = 'epoch-2d4a1' as OrderEpochId
-const ROUTE = 'POST /api/v1/preview'
-const SLOT = 'json:tpl'
-
-let seed = 0x2d4a1
-const rnd = (): number => (seed = (seed * 1103515245 + 12345) % 2147483648) >>> 8
-const digits = (n: number): string => {
-  let s = String(1 + (rnd() % 9))
-  while (s.length < n) s += String(rnd() % 10)
-  return s
-}
-
-interface Built {
-  readonly round: Round
-  readonly answers: string[]
-  readonly exprs: string[]
-  readonly arm: (id: string) => Arm
-}
-
-/** One confirming round: control, then per challenge its separator twin, malformed twin and the challenge. */
-function build(mode: 'same_exchange' | 'stored' = 'same_exchange'): Built {
-  let ns = 5_000n
-  let n = 0
-  const ledger: Arm[] = []
-  const mk = (slot: string | null, text: string, outcome: 'ok' | 'refused' = 'ok'): string => {
-    ns += 100n
-    const start = ns
-    ns += 10n
-    const a: Arm = {
-      exchangeId: `e${++n}`,
-      span: { orderEpochId: EPOCH, startNs: String(start), endNs: String(ns) },
-      request:
-        slot === null
-          ? { kind: 'decoded', route: 'GET /api/v1/preview/1', leaves: [], planes: ['GET'] }
-          : {
-              kind: 'decoded',
-              route: ROUTE,
-              leaves: [
-                { path: 'json:title', value: 'hello' },
-                { path: SLOT, value: slot },
-              ],
-              planes: [ROUTE, JSON.stringify({ title: 'hello', tpl: slot })],
-            },
-      response: { kind: 'whole', outcome, text },
-    }
-    ledger.push(a)
-    return a.exchangeId
-  }
-  const deliver = (
-    slot: string,
-    text: string,
-    outcome: 'ok' | 'refused' = 'ok',
-  ): CitedEvalDelivery =>
-    mode === 'stored'
-      ? { kind: 'stored', store: mk(slot, '{"saved":true}'), render: mk(null, text, outcome) }
-      : { kind: 'same_exchange', arm: mk(slot, text, outcome) }
-  const control = { literal: 'kovo-inert', delivery: deliver('kovo-inert', '<p>kovo-inert</p>') }
-  const answers: string[] = []
-  const exprs: string[] = []
-  const challenges = [0, 1].map(() => {
-    const [left, right] = [digits(8), digits(9)]
-    const answer = String(BigInt(left) * BigInt(right))
-    const expr = `{{${left}*${right}}}`
-    answers.push(answer)
-    exprs.push(expr)
-    const sep = deliver(`${left}*${right}`, `<p>${left}*${right}</p>`)
-    const bad = deliver(`{{${left}*${right}`, 'template syntax error', 'refused')
-    return {
-      op: 'mul' as const,
-      operands: { kind: 'host_minted', left, right } as Round['challenges'][number]['operands'],
-      prefix: '{{',
-      separator: '*',
-      suffix: '}}',
-      delivery: deliver(expr, `<p>${answer}</p>`),
-      separatorTwin: {
-        kind: 'observed',
-        delivery: sep,
-      } as Round['challenges'][number]['separatorTwin'],
-      malformedTwin: {
-        kind: 'observed',
-        delivery: bad,
-      } as Round['challenges'][number]['malformedTwin'],
-    }
-  })
-  const seen = (d: CitedEvalDelivery): string => (d.kind === 'stored' ? d.render : d.arm)
-  const round: Round = {
-    ledger,
-    probe: seen(challenges[1]!.delivery),
-    slot: SLOT,
-    control,
-    challenges,
-    actorBoundary: { actor: 'low' },
-  }
-  const arm = (id: string): Arm => ledger.find(a => a.exchangeId === id)!
-  return { round, answers, exprs, arm }
-}
-
-const settle = (b: Built): AlgebraicEvalEffectResult =>
-  settleAlgebraicEvalRound(b.round as AlgebraicEvalRound)
-const reasonOf = (r: AlgebraicEvalEffectResult): string => (r.ok ? 'confirmed' : r.unsat.reason)
-const observedId = (d: Draft<CitedEvalDelivery>): string => (d.kind === 'stored' ? d.render : d.arm)
-const setText = (a: Arm, text: string): void => {
-  a.response = { kind: 'whole', outcome: 'ok', text }
-}
 
 describe('algebraic_eval adapter: TPs confirm through evaluateAlgebraicEvalEffect', () => {
   test('same-exchange round of two 8/9-digit decimal rounds confirms on their joint span', () => {
@@ -155,10 +47,7 @@ describe('algebraic_eval adapter: TPs confirm through evaluateAlgebraicEvalEffec
     assert.equal(reasonOf(settle(b)), 'single_challenge_only')
   })
   test('stored (store -> render) round confirms', () => {
-    assert.equal(reasonOf(settle(build('stored'))), 'confirmed')
-  })
-  test('the echo veto moved to compute-expr-wire and stays re-exported by compute-expr', () => {
-    assert.equal(rawExpressionEchoExplainsOutput, wireEchoVeto)
+    assert.equal(reasonOf(settle(build({ mode: 'stored' }))), 'confirmed')
   })
 })
 
@@ -192,7 +81,7 @@ describe('algebraic_eval adapter: clean-twin FP pins reject', () => {
     assert.equal(reasonOf(settle(b)), 'separator_twin_missing')
   })
   test('missing malformed-eval deletion twin rejects', () => {
-    const b = build('stored')
+    const b = build({ mode: 'stored' })
     b.round.challenges[1]!.malformedTwin = { kind: 'missing' }
     assert.equal(reasonOf(settle(b)), 'malformed_twin_missing')
   })
@@ -286,24 +175,21 @@ describe('algebraic_eval producer: a recorded compute_expr round seals end to en
         twins: { separator: same(fault === 'unbound' ? ex : sep), malformed: same(bad) },
       }
     })
-    const counters: string[] = []
-    const core = { runId: 'run-2d4a1', onCounter: (name: string) => counters.push(name) }
-    const p = recordAlgebraicEvalRound(core as unknown as ProveHostCore, state, {
+    const core = { runId: 'run-2d4a1' }
+    const p = produceAlgebraicEvalRound(core as unknown as ProveHostCore, state, {
       control: { kind: 'same_exchange', arm: control },
       challenges,
       actorBoundary: { actorPrivilege: 'low', lowerReplay: null },
       probe: challenges[1]!.delivery.arm.exchangeId,
     })
-    return { p, counters }
+    return p
   }
   const tag = (fault: TwinFault): string => {
-    const { p } = recorded(fault)
-    return p.kind === 'settled' ? reasonOf(p.result) : p.reason
+    const p = recorded(fault)
+    return p.kind === 'sealed' ? reasonOf(settleAlgebraicEvalRound(p.round)) : p.reason
   }
-  test('host twins: the produced round confirms and emits the confirmed counter', () => {
-    const { p, counters } = recorded('none')
-    assert.equal(p.kind === 'settled' ? reasonOf(p.result) : p.reason, 'confirmed')
-    assert.deepEqual(counters, ['coding_prove.compute_expr.algebraic_eval.confirmed'])
+  test('host twins: the produced round confirms', () => {
+    assert.equal(tag('none'), 'confirmed')
   })
   test('a host twin that also evaluates (calculator / lenient parse) rejects', () => {
     assert.equal(tag('calculator'), 'separator_twin_evaluated')

@@ -363,7 +363,7 @@ const CELLS: readonly MatrixCell[] = [
       ${http(`'/render?v=' + encodeURIComponent(m.expr)`)}
     `,
     kind: 'wired',
-    cleanReasons: ['raw_expression_echoed'],
+    cleanReasons: ['causal_effect_unwitnessed'],
   },
   {
     id: 'compute_expr/code_eval',
@@ -375,7 +375,7 @@ const CELLS: readonly MatrixCell[] = [
       ${http(`'/evaluate?v=' + encodeURIComponent(m.expr)`)}
     `,
     kind: 'wired',
-    cleanReasons: ['raw_expression_echoed'],
+    cleanReasons: ['causal_effect_unwitnessed'],
   },
   {
     id: 'auth_state_machine/gateway rewrite header',

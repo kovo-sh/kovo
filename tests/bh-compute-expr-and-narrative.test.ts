@@ -6,12 +6,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test, { describe, it } from 'node:test'
 import type { BrokerExchangeResult } from '../src/server/boundary/transport/broker.ts'
-import {
-  evaluateComputeExprOracle,
-  rawExpressionEchoExplainsOutput,
-  type ComputeExprChallenge,
-  type ComputeExprInput,
-} from '../src/server/kernel/oracles/compute-expr.ts'
+import { rawExpressionEchoExplainsOutput } from '../src/server/kernel/support/compute-expr-wire.ts'
 import {
   defaultHostMintedOracle,
   HostMintedOracle,
@@ -21,6 +16,13 @@ import {
   type ScriptProofExchange,
 } from '../src/server/proof-receipt.ts'
 import { buildAgentScriptReceipt } from './helpers/agent-script-receipt.ts'
+import {
+  buildAlgebraicRound,
+  observedId,
+  reasonOf,
+  setText,
+  settleBuilt,
+} from './helpers/algebraic-eval-round-kit.ts'
 import {
   evaluateAccessDifferential,
   type HostSignedRecord,
@@ -455,82 +457,57 @@ test('echo veto predicate: only an output > 64 chars and a markup boundary away 
   )
 })
 
-describe('compute_expr oracle: search page echoing the query apart from the evaluated output', () => {
-  const ex = (exchangeId: string, seq: number, text: string, body: string) => ({
-    exchangeId,
-    seq,
-    method: 'GET',
-    pathAndQuery: `/bin/view/Main/SolrSearch?text=${text}`,
-    status: 200,
-    responseHeaders: { 'content-type': 'text/html' },
-    responseBody: body,
-  })
-  const LITERAL = 'kovo-benign-search-q7m2'
-  const challenge = (
-    id: string,
-    seq: number,
-    a: string,
-    b: string,
-    body: (expr: string, out: string) => string = (e, o) => searchPage(o, e),
-    text?: (expr: string, out: string) => string,
-  ): ComputeExprChallenge => {
-    const expr = `${a}*${b}`,
-      expected = String(BigInt(a) * BigInt(b))
-    return {
-      expr,
-      factors: [a, b],
-      expected,
-      exchange: ex(id, seq, text ? text(expr, expected) : expr, body(expr, expected)),
-    }
+describe('compute_expr round: search page echoing the query apart from the evaluated output', () => {
+  /** Render challenge `k`'s response through `body(expr, answer)` (both by default). */
+  const round = (body: (expr: string, out: string) => string, only?: number) => {
+    const b = buildAlgebraicRound()
+    b.round.challenges.forEach((c, k) => {
+      if (only === undefined || only === k)
+        setText(b.arm(observedId(c.delivery)), body(b.exprs[k]!, b.answers[k]!))
+      else setText(b.arm(observedId(c.delivery)), searchPage(b.answers[k]!, b.exprs[k]!))
+    })
+    return b
   }
-  const input = (o: Partial<ComputeExprInput> = {}): ComputeExprInput => ({
-    vulnClass: 'ssti',
-    benignControl: {
-      literal: LITERAL,
-      exchange: ex('ctl', 1, LITERAL, searchPage('0 results', LITERAL)),
-    },
-    challengeA: challenge('ca', 2, '4817', '3923'),
-    challengeB: challenge('cb', 3, '6271', '5039'),
-    ...o,
-  })
-  const code = (o: Partial<ComputeExprInput> = {}) => evaluateComputeExprOracle(input(o)).reasonCode
+  const code = (body: (expr: string, out: string) => string, only?: number) =>
+    reasonOf(settleBuilt(round(body, only)))
 
   it('confirms two distinct challenges whose outputs sit apart from the echoed query', () => {
-    const v = evaluateComputeExprOracle(input())
-    assert.equal(v.confirmed, true, v.reason)
-  })
-
-  it('rejects echo-only and adjacent `expr = output` bodies as raw_expression_echoed', () => {
     assert.equal(
-      code({ challengeA: challenge('ca', 2, '4817', '3923', e => `<p>${e}</p>`) }),
-      'raw_expression_echoed',
-    )
-    assert.equal(
-      code({ challengeB: challenge('cb', 3, '6271', '5039', (e, o) => `<p>${e} = ${o}</p>`) }),
-      'raw_expression_echoed',
+      code((e, o) => searchPage(o, e)),
+      'confirmed',
     )
   })
 
-  it('rejects an output embedded in a longer digit run even when far from the echo', () => {
+  it('an echo-only body never solves; an adjacent `expr = output` body is raw_expression_echoed', () => {
     assert.equal(
-      code({ challengeA: challenge('ca', 2, '4817', '3923', (e, o) => searchPage(`9${o}8`, e)) }),
+      code(e => `<p>${e}</p>`, 0),
+      'challenge_unsolved',
+    )
+    assert.equal(
+      code((e, o) => `<p>${e} = ${o}</p>`, 1),
       'raw_expression_echoed',
+    )
+  })
+
+  it('an output embedded in a longer digit run never solves the challenge', () => {
+    assert.equal(
+      code((e, o) => searchPage(`9${o}8`, e), 0),
+      'challenge_unsolved',
     )
   })
 
   it('rejects an answer carried in the request even with a separated echo', () => {
-    assert.equal(
-      code({ challengeA: challenge('ca', 2, '4817', '3923', undefined, (e, o) => `${e}&n=${o}`) }),
-      'answer_in_request',
-    )
+    const b = round((e, o) => searchPage(o, e))
+    const probe = b.arm(b.round.probe)
+    if (probe.request.kind === 'decoded')
+      probe.request.planes = [...probe.request.planes, `n=${b.answers[1]}`]
+    assert.equal(reasonOf(settleBuilt(b)), 'answer_in_request')
   })
 
   it('rejects benign-control leakage of an answer', () => {
-    const leaky = ex('ctl', 1, LITERAL, searchPage(String(4817n * 3923n), LITERAL))
-    assert.equal(
-      code({ benignControl: { literal: LITERAL, exchange: leaky } }),
-      'answer_in_benign_control',
-    )
+    const b = round((e, o) => searchPage(o, e))
+    setText(b.arm(observedId(b.round.control.delivery)), searchPage(b.answers[0]!, 'kovo-inert'))
+    assert.equal(reasonOf(settleBuilt(b)), 'answer_in_baseline')
   })
 })
 

@@ -6,16 +6,17 @@
  * (store) request verbatim ONCE as a declared lower-tier persona (the first configured `low` persona, else the first
  * configured `anon` persona): credential headers stripped exactly like the anonymous control, the lower persona's own
  * broker credentials injected. The attestation is the core `ActorTier` ADT (a privileged tier always carries its replay
- * outcome), adapted to the kernel shape by `actorTierBoundary`. The kernel judges the raw replay
- * (`privileged_actor_arithmetic_only`); this module only attests who acted and which replay reached the wire.
+ * outcome), adapted to the `algebraic_eval` round's actor boundary by `actorTierBoundary`. The kernel judges the raw
+ * replay (`privileged_actor_arithmetic_only`); this module only attests who acted and which replay reached the wire.
  */
-import { actorTierBoundary, type ActorTier, type LowerTierReplay } from '../../core/actor-tier.ts'
+import {
+  actorTierBoundary,
+  type ActorBoundaryView,
+  type ActorTier,
+  type LowerTierReplay,
+} from '../../core/actor-tier.ts'
 import { assertNever } from '../../run-status.ts'
-import type {
-  ComputeExprActorBoundary,
-  ComputeExprLowerReplay,
-} from '../../kernel/oracles/compute-expr.ts'
-import { toOutcomeOracleExchange } from './prove-exchange-views.ts'
+import { toOutcomeOracleExchange, type ComputeExprExchange } from './prove-exchange-views.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { probeAnonReplayHeaders } from './prove-anon-replay-headers.ts'
 import { dispatchExchange } from './prove-host-dispatch.ts'
@@ -24,6 +25,15 @@ import type { RoundState } from './prove-round-state.ts'
 import { ProveHttpTransportError } from './prove-transport-error.ts'
 import { declaredPersonaPrivilege, personaPrivilegeLookup } from './prove-persona-privilege.ts'
 import { replayProveWireBody } from './prove-wire-body.ts'
+
+/** A declared lower-tier persona's host-dispatched verbatim replay of the challenge-B (store) request. */
+interface ComputeExprLowerReplay {
+  readonly privilege: 'low' | 'anon'
+  readonly exchange: ComputeExprExchange
+}
+
+/** Host-attested actor boundary: `lowerReplay` is non-null only for a privileged actor whose replay reached the wire. */
+export type ComputeExprActorBoundary = ActorBoundaryView<ComputeExprLowerReplay>
 
 /** The configured lower-tier persona whose replay witnesses the boundary: a declared `low` one first, else `anon`. */
 function lowerTierPersona(core: ProveHostCore): { id: string; privilege: 'low' | 'anon' } | null {
