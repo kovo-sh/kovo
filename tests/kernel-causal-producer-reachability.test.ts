@@ -92,15 +92,27 @@ const parse = (file: string): Parsed => {
       imports.push({ spec: n.arguments[0].text, names: 'all' })
     ts.forEachChild(n, visitDynamic)
   }
+  // `import { a as b } from './x'; export { b }` re-exports `a` from `./x` (local name -> its import origin).
+  const importedBindings = new Map<string, { readonly spec: string; readonly name: string | null }>()
+  const localReExports: { readonly exported: string; readonly local: string }[] = []
   for (const st of sf.statements) {
     if (ts.isImportDeclaration(st) && ts.isStringLiteral(st.moduleSpecifier)) {
+      const spec = st.moduleSpecifier.text
       const clause = st.importClause
       const bindings = clause?.namedBindings
+      if (clause?.name) importedBindings.set(clause.name.text, { spec, name: 'default' })
+      if (bindings && ts.isNamespaceImport(bindings)) importedBindings.set(bindings.name.text, { spec, name: null })
+      else
+        for (const e of bindings?.elements ?? [])
+          importedBindings.set(e.name.text, { spec, name: (e.propertyName ?? e.name).text })
       const names =
         !clause || clause.name || (bindings && ts.isNamespaceImport(bindings))
           ? 'all'
           : (bindings?.elements.map((e) => (e.propertyName ?? e.name).text) ?? [])
-      imports.push({ spec: st.moduleSpecifier.text, names })
+      imports.push({ spec, names })
+    } else if (ts.isExportDeclaration(st) && !st.moduleSpecifier && st.exportClause && ts.isNamedExports(st.exportClause)) {
+      for (const e of st.exportClause.elements)
+        localReExports.push({ exported: e.name.text, local: (e.propertyName ?? e.name).text })
     } else if (ts.isExportDeclaration(st) && st.moduleSpecifier && ts.isStringLiteral(st.moduleSpecifier)) {
       const clause = st.exportClause
       if (!clause || ts.isNamespaceExport(clause)) reExports.push({ spec: st.moduleSpecifier.text, names: 'all' })
@@ -116,6 +128,12 @@ const parse = (file: string): Parsed => {
         }
       else if ('name' in st && st.name && ts.isIdentifier(st.name as ts.Node)) localExports.add((st.name as ts.Identifier).text)
     }
+  }
+  for (const { exported, local } of localReExports) {
+    const origin = importedBindings.get(local)
+    if (!origin) localExports.add(exported)
+    else if (origin.name === null) localExports.add(exported) // `import * as ns; export { ns }`: the barrel owns it
+    else reExports.push({ spec: origin.spec, names: new Map([[exported, origin.name]]) })
   }
   visitDynamic(sf)
   const parsed: Parsed = { imports, reExports, localExports }
