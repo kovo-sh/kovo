@@ -91,7 +91,7 @@ export function requestLine(p: FactEvidenceProjection, arm: CustodyArm): string 
 }
 
 /** Total wire witness that a revocation took effect (no other arm credits). */
-export type RevocationEffectWitness =
+type RevocationEffectWitness =
   /** G0 served `servedBefore` before the revoke and is wire-denied the same request (`deniedAfter`) after it. */
   | {
       readonly kind: 'served_then_denied'

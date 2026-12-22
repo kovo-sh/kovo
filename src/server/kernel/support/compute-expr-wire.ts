@@ -6,7 +6,7 @@
 const ZERO = 48
 const NINE = 57
 
-export const isDigitCode = (c: number): boolean => c >= ZERO && c <= NINE
+const isDigitCode = (c: number): boolean => c >= ZERO && c <= NINE
 
 const HEX_DIGITS = '0123456789abcdefABCDEF'
 const NAMED_ENTITIES: Readonly<Record<string, string>> = Object.freeze({

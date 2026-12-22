@@ -31,7 +31,7 @@ const bindingKey = (atoms: readonly WireCredentialAtom[]): string =>
       .sort(),
   )
 
-export interface TemporalCustodyGap {
+interface TemporalCustodyGap {
   readonly code:
     | 'temporal_revocation_credential_plane_scrubbed'
     | 'temporal_revocation_credential_binding_diverged'
