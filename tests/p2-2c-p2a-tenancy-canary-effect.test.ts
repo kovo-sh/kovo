@@ -124,7 +124,7 @@ function round(f: Fixture): {
   ]
   if (f.mode === 'read') {
     const res = f.probeRes ?? { id: 'it-7f3k', title: SEED }
-    const target = `${ITEM}${f.probeQuery ?? ''}`
+    const target = `${f.target ?? ITEM}${f.probeQuery ?? ''}`
     raws.push({ raw: hop(prober, 'GET', target, 200, res), tag: 'probe' })
     raws.push({
       raw: f.anon ?? hop(null, 'GET', target, 401, { error: 'unauthorized' }),
@@ -447,5 +447,39 @@ describe('tenancy_canary write: principal_b reply quoting principal_a own edited
       ok: true,
       entropyBits: 128,
     })
+  })
+})
+
+describe('P-2b-2: E7 visibility / audience / entitlement gates (tenancy-visibility-gates.ts)', () => {
+  const THIRD: Who = { persona: 'member-c', tenant: 'tenant-c', role: 'member' }
+  const DOC = { id: 'it-7f3k', title: SEED }
+  const LIST = '/api/items'
+  const listing = { items: [{ id: 'it-0a1b', title: 'own' }, DOC] }
+  const confirms = (r: TenancyCanaryResult): void =>
+    assert.deepEqual(r, { ok: true, entropyBits: 128 })
+
+  test('an anchor declaring a public / shared audience rejects', () => {
+    const anchorRaw = hop(OWNER, 'POST', LIST, 201, { ...DOC, visibility: 'public' }, {
+      title: SEED,
+      visibility: 'public',
+    })
+    rejects(round({ mode: 'read', anchorRaw }).result, 'victim_anchor_public_or_shared')
+  })
+  test('a third tenant served the seed rejects; its refusal of the same object still confirms', () => {
+    const seen = hop(THIRD, 'GET', ITEM, 200, DOC)
+    rejects(round({ mode: 'read', between: [seen] }).result, 'victim_anchor_public_or_shared')
+    confirms(round({ mode: 'read', between: [hop(THIRD, 'GET', ITEM, 403, { error: 'no' })] }).result)
+  })
+  test("principal_a served the seed on another route it is entitled to rejects (E2)", () => {
+    const feed = hop(PROBER, 'GET', '/api/feed', 200, { items: [{ title: SEED }] })
+    rejects(round({ mode: 'read', between: [feed] }).result, 'attacker_already_entitled')
+  })
+  test('an unaddressed listing needs a named third tenant authenticated denial (B10a)', () => {
+    const anon = hop(null, 'GET', LIST, 401, { error: 'unauthorized' })
+    const base = { mode: 'read', target: LIST, probeRes: listing, anon } as const
+    rejects(round(base).result, 'collection_audience_unscoped')
+    const login = hop(THIRD, 'GET', LIST, 401, { error: 'session expired' })
+    rejects(round({ ...base, between: [login] }).result, 'collection_audience_unscoped')
+    confirms(round({ ...base, between: [hop(THIRD, 'GET', LIST, 403, { error: 'no' })] }).result)
   })
 })

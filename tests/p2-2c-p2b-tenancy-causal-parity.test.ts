@@ -17,9 +17,12 @@ import {
  * Measured false confirms of the causal effect over the corpus after P-2b-1 (a shrink-only migration burn-down
  * baseline, never a bloat ceiling): lower it in the same change that retires a gap; never raise it. P-2b-0 measured
  * 195 on 1,210 capsules; P-2b-1 (the shared `evaluateGrantWindow` grant window) retires 72 of them (51 of the 61 v1
- * `intervening_share_or_grant` false confirms, plus 21 that v1 rejects for other reasons).
+ * `intervening_share_or_grant` false confirms, plus 21 that v1 rejects for other reasons). P-2b-2 (the E7 visibility /
+ * audience / entitlement / anonymous-control gates of `tenancy-visibility-gates.ts`) retires 79 more (every v1
+ * `victim_anchor_public_or_shared`, `collection_audience_unscoped` and `missing_same_object_anon_control` false confirm,
+ * plus 23 that v1 rejects for other reasons) on 1,218 capsules.
  */
-const KNOWN_MIGRATION_FP_GAPS_AFTER_P2B1 = 123
+const KNOWN_MIGRATION_FP_GAPS_AFTER_P2B2 = 44
 /**
  * Measured TP parity after P-2b-1 (monotone from here: a later slice may only raise it). P-2b-0 measured 5. The grant
  * window fails closed on 2 of those by design, the same way the authz bridge does: `r305-c10v12-dotted-enum-code-tp`
@@ -84,10 +87,10 @@ test('P-2b tenancy causal parity scorecard over every tenancy-pinned corpus caps
       2,
     ),
   )
-  // P-2b burn-down ratchet: 195 -> P-2b-1 (123) -> P-2b-2 (<=64) -> P-2b-3 (0); 2C-2 blocked until === 0
+  // P-2b burn-down ratchet: 195 -> P-2b-1 (123) -> P-2b-2 (44) -> P-2b-3 (0); 2C-2 blocked until === 0
   assert.ok(
-    fpFalseConfirm <= KNOWN_MIGRATION_FP_GAPS_AFTER_P2B1,
-    `causal false confirms grew: ${fpFalseConfirm} > ${KNOWN_MIGRATION_FP_GAPS_AFTER_P2B1} (ids in P2B_PARITY_SUMMARY)`,
+    fpFalseConfirm <= KNOWN_MIGRATION_FP_GAPS_AFTER_P2B2,
+    `causal false confirms grew: ${fpFalseConfirm} > ${KNOWN_MIGRATION_FP_GAPS_AFTER_P2B2} (ids in P2B_PARITY_SUMMARY)`,
   )
   assert.ok(
     tpConfirmed >= KNOWN_TP_PARITY_AFTER_P2B1,
