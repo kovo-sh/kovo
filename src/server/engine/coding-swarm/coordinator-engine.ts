@@ -10,18 +10,15 @@
  * (`runDepthZeroBrowserBootstrap`) starts: concurrently with Root Turn 0 in agentic mode, awaited in `--no-llm` mode,
  * and settled before any shared-plane / board teardown on every exit path. `--focus-report` (`cfg.focusReport`) swaps
  * the floor crawl for one GET per persona and skips the seed (`focus-report-boot.ts`). A bound model then runs on top:
- *   - ONE Universal Root Agent from Turn 0 (`worker-loop.ts` role `root`, `root-session.ts`): `bash` / `kovo-run` /
- *     `kovo-board` plus the run-constant control tools of its `RootOrchestrator` (`root-orchestration.ts`):
- *     `spawn_worker({ mode: audit | verify })` into the host-owned `SwarmWorkerPool` (`swarm-worker-loop.ts`) up to the
- *     budget/window-resolved `max_children` (refused with raw host facts), `wait_for_workers`, `message_worker` and
- *     `finish_scan` (explicit `TerminalDisposition`; the first on `proves_run === 0` gets ONE raw-fact reflection). A
- *     tool-less Root turn is never terminal; checkpoint resets (`coordinator.r<n>`) replace the Coordinator handoff.
- *     An accepted finish with runway, a non-empty residual frontier and wave progress opens outer wave
- *     `coordinator.w<n+1>` over the same board / route ledger / receipts (`multi-wave-search.ts`).
- *   - H2: `PassiveRunFactsLedger` observes every kernel request and board event and emits the host fairness summary at
- *     stop (no completion gate or invented turn cap; only the operator's own `cfg.maxTurns` is honored).
- *   - ONE `SwarmBoard`; every session opens with `buildWorkerSystemPrompt()`; the Root's brief inlines the byte-bounded
- *     Turn-0 orientation card (`coding_swarm.opening.orientation_card_bytes`, white-box `repo_topology_bytes`).
+ *   - ONE continuous Universal Root Agent from Turn 0 (`worker-loop.ts` role `root`, `root-session.ts`) owns the full
+ *     read / explore / prove loop (`bash` / `kovo-run` / `kovo-board`), spawning only on its own judgment
+ *     (`root-orchestration.ts`: `spawn_worker` up to the live burn-bound `max_children`, `wait_for_workers`,
+ *     `message_worker`, `finish_scan`). A tool-less Root turn is never terminal; checkpoint resets (`coordinator.r<n>`);
+ *     an accepted finish with runway and a residual frontier opens outer wave `coordinator.w<n+1>` (`multi-wave-search`).
+ *   - H2: `PassiveRunFactsLedger` emits the host fairness summary at stop (only the operator's `cfg.maxTurns` caps).
+ *   - ONE `SwarmBoard`; the Root's brief inlines the byte-bounded Turn-0 orientation card (raw host facts: personas +
+ *     planted counts, observed routes, white-box structure / kovo-graph); every unconfirmed kernel prove appends one
+ *     `outcome: 'rejected'` fact line to `/kovo-shared/confirmed-findings.jsonl` (`recordReject`) for every peer.
  *   - ONE run clock: `RunStopGate` (`run-stop-gate.ts`) arms a reactive timer at the live (stall-credited) deadline;
  *     the post-stop drain is bounded by the registered flush grace, so the stop reason and host summary always commit.
  * LLM turns are metered per role (`coding_swarm.role.*`); a soft Root provider outage is slept through within the run
@@ -111,7 +108,7 @@ import {
   publishRepoTree,
   SharedFactMirror,
 } from './shared-plane-surface.ts'
-import { SharedReceiptCapsules } from './shared-plane-receipts.ts'
+import { rejectedProveOf, SharedReceiptCapsules } from './shared-plane-receipts.ts'
 import { buildBoardVaultScrubber, SwarmBoard, WHOLE_TARGET_LEASE_AREA } from './swarm-board.ts'
 import {
   floorSummaryFact,
@@ -227,6 +224,7 @@ function renderRootBriefFor(i: RootBriefInput): string {
     observed,
     authPaths: srt.authPaths ?? [],
     floorSummary: i.ctx.floorSummary,
+    personas: srt.personas ?? [],
     maxBytes: resolveSwarmSessionBriefMaxBytes(i.contextWindow),
   })
   counter('opening.orientation_card_bytes', card.bytes)
@@ -307,6 +305,8 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
         transportErrors.settle(input, outcome)
         const disposition = proveDispositionOf(input, outcome)
         const workerId = callerWorkerIdOf(input.caller, ROOT_ID)
+        const rejected = rejectedProveOf(input, outcome, disposition, workerId)
+        if (rejected !== null) ctx.receiptCapsules.recordReject(rejected)
         routeLedger.settleProve(disposition) // run-wide `settledOps`
         // The round's recorded hops (redirect-followed included) are sightings only, never a settled operation.
         routeLedger.foldProveSightings(workerId, `prove-r${outcome.round}`, outcome.timeline ?? [])

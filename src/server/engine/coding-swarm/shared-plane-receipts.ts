@@ -12,6 +12,9 @@
  * `countHostMarkers(json) === 0` guard: a capsule still holding a host canary marker (or a receipt id the scrub would
  * alter, which would leak through the file name) is refused and nothing is written. A row confirmed before the run's
  * plane is bound (the floor runs before the Root workspace opens) is held run-scoped and written in order at binding.
+ * Every kernel-settled unconfirmed prove appends one `outcome: 'rejected'` raw fact line to the same index
+ * (`recordReject`, no capsule) so peers never repeat a failed probe blindly; confirmed lines carry `outcome: 'confirmed'`
+ * (a prove outcome, never a finding-row `status`: only `FindingSink.confirm` confirms a finding).
  */
 import { join } from 'node:path'
 import type { Finding } from '../../../domain.ts'
@@ -26,6 +29,8 @@ import {
 import { redact, type NamedSecret } from '../../redact.ts'
 import type { PersistedProveArtifact } from '../../verify/coding-prove/prove-artifact.ts'
 import type { ConfirmedFindingRef } from '../../verify/finding-sink.ts'
+import type { ProofScriptInput, ProofScriptOutcome } from '../../core/ports/kovo-scan-runtime.ts'
+import type { ProveDisposition } from './prove-rejection-disposition.ts'
 import type { RunSharedPlane } from './run-artifacts.ts'
 import {
   CONFIRMED_FINDINGS_FILE,
@@ -108,6 +113,52 @@ export type SwarmConfirmationInput =
 export interface SwarmConfirmedRow {
   readonly seq: number
   readonly input: SwarmConfirmationInput
+}
+
+/**
+ * One kernel-settled, unconfirmed prove as a raw host fact (DJBLH S2a): appended beside the confirmed rows of
+ * `confirmed-findings.jsonl` as `outcome: 'rejected'` so a peer agent reads which probe already failed and why before
+ * repeating it. Never a finding, never a capsule.
+ */
+export interface SwarmRejectedProve {
+  readonly workerId: string
+  readonly oracle: string
+  /** `proveDispositionOf` kind of the unconfirmed prove. */
+  readonly disposition: 'not_applicable' | 'setup_gap' | 'transient'
+  /** The machine reason the verdict recorded, `null` when none. */
+  readonly reasonCode: string | null
+  /** Host-attested `METHOD /template oracle` of the prove; `null` when it named no method-exact operation. */
+  readonly operationKey: string | null
+  /** The prove's `--target-path` argument verbatim; `null` when none was given. */
+  readonly targetPath: string | null
+}
+
+/** The raw reject fact of one settled prove (`null`: it confirmed, or a confirmed outcome missing its receipt). */
+export function rejectedProveOf(
+  input: Pick<ProofScriptInput, 'oracle' | 'targetPath'>,
+  outcome: Pick<ProofScriptOutcome, 'confirmed'>,
+  disposition: ProveDisposition,
+  workerId: string,
+): SwarmRejectedProve | null {
+  if (outcome.confirmed) return null
+  const { kind, reasonCode, operationKey } = disposition
+  switch (kind) {
+    case 'confirmed':
+      return null
+    case 'not_applicable':
+    case 'setup_gap':
+    case 'transient':
+      return {
+        workerId,
+        oracle: input.oracle,
+        disposition: kind,
+        reasonCode,
+        operationKey,
+        targetPath: input.targetPath ?? null,
+      }
+    default:
+      return assertNever(kind, 'ProveDispositionKind')
+  }
 }
 
 /** Why a confirmed row has no capsule. */
@@ -253,10 +304,14 @@ function calibrationLabel(c: CapsuleCalibration, scrub: (s: string) => string): 
 }
 
 interface PreparedCapsule {
+  readonly kind: 'capsule'
   readonly file: string
   readonly capsuleJson: string
   readonly indexLine: string
 }
+
+/** One plane write: a confirmed row's capsule + index line, or a rejected prove's index line only. */
+type PlaneWrite = PreparedCapsule | { readonly kind: 'reject'; readonly indexLine: string }
 
 /**
  * The run-scoped receipt plane (`SwarmBoard.bindReceiptPlane`): subscribes to the run's host proof feed, scrubs and
@@ -264,7 +319,7 @@ interface PreparedCapsule {
  */
 export class SharedReceiptCapsules implements SwarmBoardReceiptPlane {
   private plane: RunSharedPlane | null = null
-  private readonly held: PreparedCapsule[] = []
+  private readonly held: PlaneWrite[] = []
   private readonly proofs = new Map<string, HostConfirmedProof>()
   /** Every confirmed row's calibration this run (board order): the capsules' `unescalatedFootholds` input. */
   private readonly confirmed: CapsuleCalibration[] = []
@@ -304,10 +359,25 @@ export class SharedReceiptCapsules implements SwarmBoardReceiptPlane {
     return { kind: 'written', path: `${KOVO_SHARED_DIR}/${capsule.file}`, label }
   }
 
-  /** Bind the run's plane and write every held capsule in board order. */
+  /**
+   * Append one rejected prove's raw fact line (`outcome: 'rejected'`; held until the plane binds). Scrubbed like a
+   * capsule; a line still holding a host canary marker is refused (counted), never written.
+   */
+  recordReject(row: SwarmRejectedProve): void {
+    const indexLine = JSON.stringify(scrubLeaves({ outcome: 'rejected', ...row }, this.secrets))
+    if (countHostMarkers(indexLine) > 0) {
+      this.count('shared_plane.reject_fact_refused.host_marker_survived')
+      return
+    }
+    const write = { kind: 'reject', indexLine } as const
+    if (this.plane === null) this.held.push(write)
+    else this.write(this.plane, write)
+  }
+
+  /** Bind the run's plane and write every held capsule / reject line in board order. */
   bindPlane(plane: RunSharedPlane): void {
     this.plane = plane
-    for (const capsule of this.held.splice(0)) this.write(plane, capsule)
+    for (const write of this.held.splice(0)) this.write(plane, write)
   }
 
   dispose(): void {
@@ -347,19 +417,33 @@ export class SharedReceiptCapsules implements SwarmBoardReceiptPlane {
     const capsuleBody = { ...head, unescalatedFootholds: footholds, proof: proofOf(input) }
     const capsuleJson = `${JSON.stringify(scrubLeaves(capsuleBody, this.secrets), null, 2)}\n`
     const indexLine = JSON.stringify(
-      scrubLeaves({ ...head, capsule: `${KOVO_SHARED_DIR}/${file}` }, this.secrets),
+      scrubLeaves(
+        { outcome: 'confirmed', ...head, capsule: `${KOVO_SHARED_DIR}/${file}` },
+        this.secrets,
+      ),
     )
     const label = calibrationLabel(calibration, scrub)
     // Fail closed: nothing reaches the plane while ANY host canary marker survives the scrub.
     if (countHostMarkers(capsuleJson) + countHostMarkers(indexLine) + countHostMarkers(label) > 0)
       return { kind: 'withheld', reason: 'host_marker_survived' }
-    return { kind: 'ready', capsule: { file, capsuleJson, indexLine }, label }
+    return { kind: 'ready', capsule: { kind: 'capsule', file, capsuleJson, indexLine }, label }
   }
 
-  private write(plane: RunSharedPlane, capsule: PreparedCapsule): void {
-    mkdirShared(join(plane.hostDir, RECEIPT_CAPSULES_SUBDIR))
-    writeFileAtomic(join(plane.hostDir, capsule.file), capsule.capsuleJson, SHARED_FILE_MODE)
-    appendLineShared(join(plane.hostDir, CONFIRMED_FINDINGS_FILE), capsule.indexLine)
-    this.count('shared_plane.receipt_capsule_written')
+  private write(plane: RunSharedPlane, w: PlaneWrite): void {
+    switch (w.kind) {
+      case 'capsule':
+        mkdirShared(join(plane.hostDir, RECEIPT_CAPSULES_SUBDIR))
+        writeFileAtomic(join(plane.hostDir, w.file), w.capsuleJson, SHARED_FILE_MODE)
+        appendLineShared(join(plane.hostDir, CONFIRMED_FINDINGS_FILE), w.indexLine)
+        this.count('shared_plane.receipt_capsule_written')
+        return
+      case 'reject':
+        mkdirShared(plane.hostDir)
+        appendLineShared(join(plane.hostDir, CONFIRMED_FINDINGS_FILE), w.indexLine)
+        this.count('shared_plane.reject_fact_written')
+        return
+      default:
+        assertNever(w, 'PlaneWrite')
+    }
   }
 }

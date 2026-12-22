@@ -85,6 +85,7 @@ describe('folded repo-tree.md', () => {
         observed: [],
         authPaths: [],
         floorSummary: 'floor ok',
+        personas: [],
         maxBytes: 64 * 1024,
       })
       assert.ok(card.text.includes(`- \`${DEEP}\` files=3`), card.text)

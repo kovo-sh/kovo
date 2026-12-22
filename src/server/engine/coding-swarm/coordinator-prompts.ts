@@ -4,9 +4,10 @@
  *   - `renderRootBrief()` — the Root's assignment, appended once after its opening facts: target mode, the Turn-0
  *     orientation card (`buildRootOrientationCard`: floor result, observed route prefixes and, white-box, structural
  *     counts + the `$0` repo topology head, inlined once so checkpoint resets re-deliver it verbatim), the resolved
- *     sub-worker topology (`max_children`, `spawn_worker` stays offered even at 0), the shared plane pointers the Root
- *     slices into parallel worker areas and the run-shared wire index, plus one non-mandatory class-balance cue
- *     (`classBalanceLine`), and on a `--focus-report` run 2 factual lines naming the staged report doc; on a dev-only
+ *     sub-worker topology (`max_children`, `spawn_worker` stays offered even at 0), the shared plane pointers and the
+ *     run-shared wire index. The Root owns the full loop (read, explore, prove) and spawns only on its own judgment:
+ *     no lens, lane or class cue and no Turn-0 fan-out imperative. On a `--focus-report` run 2 factual lines name the
+ *     staged report doc; on a dev-only
  *     `--focus-endpoint` run 1 line naming the operator endpoints to explore and verify first.
  *   - `renderRootWorkerBrief()` — the FULL, untruncated brief a Root-spawned sub-worker reads before its first turn
  *     (both modes run the full Script API: `audit` source-first, `verify` probe-first). Briefs carry only the assignment: the
@@ -73,13 +74,13 @@ function focusReportLines(focus: RootBriefFacts['focusReport']): string[] {
   if (focus === undefined) return []
   return [
     `Focus report: /kovo-shared/${focus.sharedDoc} holds the operator's seeded leads (unverified hypotheses; ` +
-      'rg / jq it and hand each lead to a worker brief).',
+      'rg / jq it; prove a lead yourself or hand it to a worker brief).',
     'This --focus-report run skipped the deterministic floor crawl and the depth-0 browser seed; a lead counts ' +
       'only once kovo-run --prove confirms it through the kernel.',
   ]
 }
 
-/** The shared-plane pointers the Root slices into disjoint worker areas (white-box adds repo topology + code graph). */
+/** The shared-plane pointers the Root reads (and slices into a brief when it spawns; white-box adds topology + graph). */
 function planePointersLine(mode: TargetMode): string {
   const docs =
     mode.kind === 'blackbox'
@@ -88,51 +89,19 @@ function planePointersLine(mode: TargetMode): string {
         `/kovo-shared/${STRUCTURAL_INDEX_DOC}, /kovo-shared/code-graph.md (kovo-graph ` +
         'overview|callers|decorated|subclasses), '
   return (
-    `Shared plane pointers: ${docs}/kovo-shared/observed-surface.jsonl — hand each worker its slice ` +
-    '(paths / route families) in its brief to read itself, not you turn by turn.'
-  )
-}
-
-/**
- * The ONE non-mandatory class-balance cue (never a gate): the Root's first fan-out may cover distinct verification
- * classes instead of one. Audit-mode mechanics are stated once, on the `spawn_worker` schema.
- */
-const CLASS_BALANCE_LINE =
-  'Optional: balance the first spawn_worker lanes across distinct verification classes (access control, ' +
-  'auth / session lifecycle, browser_exec / blind_exec / oob_custody / open_redirect, state / race) rather than ' +
-  'one.'
-
-/**
- * Lane-shape guidance (prose only, never a cap or gate): depth over fragmentation, and audit lanes beside verify
- * lanes when source is readable. Run-constant per target mode, so the Root prefix stays KV-stable.
- */
-function laneShapeLine(mode: TargetMode): string {
-  const depth =
-    'Prefer fewer, deeper workers: give each worker a whole module or route family so it reuses its warm ' +
-    'repository understanding and cache across related routes, rather than many short-lived single-route workers.'
-  if (mode.kind === 'blackbox') return depth
-  return (
-    'Lane roles: audit workers systematically review source across modules for every Critical / High class — ' +
-    'authorization and unauthenticated handlers (cross-tenant access, privilege escalation, missing guards), ' +
-    'expression / command / query evaluation (compute_expr, query_differential), stored client-side script ' +
-    '(browser_exec), unauthenticated file exposure and outbound fetch custody (oob_custody) — and post leads; ' +
-    'verify workers prove or falsify concrete ' +
-    'candidate endpoints. With source available, pair 1-2 deep audit lanes alongside the verify lanes instead of a ' +
-    `verify-only fan-out. ${depth}`
+    `Shared plane pointers: ${docs}/kovo-shared/observed-surface.jsonl — rg / jq them yourself; a spawned worker ` +
+    'gets its slice (paths / route families) in its brief to read itself.'
   )
 }
 
 /** The Root's assignment: one reviewer of the whole target that may delegate leased areas to sub-workers. */
 export function renderRootBrief(f: RootBriefFacts): string {
   return [
-    `[root brief] You are the Root on ${f.target}: split the whole authorized target into disjoint leased areas ` +
-      'and fan them out at once — several spawn_worker calls in ONE turn launch concurrently (verify, the default: ' +
-      'probe-first source reading, live probes and kernel proofs; audit: lease-free and source-first with the same ' +
-      'kovo-run Script API, posts leads for verify workers to prove); their ' +
-      'reports arrive through wait_for_workers, message_worker steers a running worker, stop_worker cancels one.',
+    `[root brief] You are the Root on ${f.target} and own the full loop: read source, explore the live ` +
+      'target with kovo-run, and prove each differential directly with ONE `kovo-run --prove <oracle>`; spawn_worker ' +
+      'delegates an area to a parallel sub-worker only when you judge parallel investigation helps; wait_for_workers joins its ' +
+      'report, message_worker steers it, stop_worker cancels it.',
     targetModeLine(f.targetMode),
-    CLASS_BALANCE_LINE,
-    laneShapeLine(f.targetMode),
     f.orientationCard,
     `Sub-workers: max_children=${f.maxChildren} at boot (idle worker slots = max_children - active_children; ` +
       'the host facts of every turn carry the live max_children, re-sized from the realized $ per agent-second against ' +

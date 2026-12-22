@@ -3,10 +3,10 @@
  * ONE `SwarmBoard`, consumed by the Root session of the worker loop (`worker-loop.ts` via `root-session.ts`, W1-S4).
  * Host-owned facts only; the Root (an LLM) owns every decision about what to spawn, message, or finish.
  *
- *   - `spawn_worker({ mode?, area, brief, lens?, lead?, attempt? })`: `verify` (live verification through the broker
- *     barrier; the default when `mode` is omitted) on a canonical path-prefix lease keyed on the composite
- *     `(area, lens, attempt slot)` (`root-spawn-focus.ts`), or an explicit opt-in `audit` (source-first lane with the
- *     same full Script API) that acquires NO lease (`board.audit_lease_skipped`): it never blocks a `verify` worker.
+ *   - `spawn_worker({ area, brief, lead?, attempt? })` (optional: the Root spawns only on its own judgment): a full
+ *     Script API worker on a canonical path-prefix lease keyed on `(area, lens, attempt slot)` (`root-spawn-focus.ts`).
+ *     The schema offers no lens and no mode (no forced lens / lane split); a caller's legacy `lens` / `mode: 'audit'`
+ *     still parse (`audit` acquires NO lease, `board.audit_lease_skipped`: it never blocks a `verify` worker).
  *     When no sub-worker slot is free (`max_children === 0` included: the tool stays in the run-constant schema) or a
  *     `verify` area overlaps a held lease, the call is refused with ONE raw `[host facts]` line, never an error.
  *   - Board leads (`boardLeadClaims`: `open | covering | attempted | settled`) stay unclaimed until a running `verify`

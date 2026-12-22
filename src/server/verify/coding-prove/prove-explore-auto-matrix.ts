@@ -16,7 +16,7 @@
  */
 import type {
   AutoMatrixLeakCell,
-  ExploreAutoMatrixAdmission,
+  ExploreAutoMatrixSweepAdmission,
   ExploreAutoMatrixRow,
   ExploreWriteReplay,
 } from '../../core/ports/explore-auto-matrix.ts'
@@ -130,14 +130,14 @@ function verdictOf(
   }
 }
 
-const admitterOf = (admission: ExploreAutoMatrixAdmission): (() => boolean) => {
+const admitterOf = (admission: ExploreAutoMatrixSweepAdmission): (() => boolean) => {
   switch (admission.kind) {
     case 'gated':
       return admission.admit
     case 'ungated':
       return () => true
     default:
-      return assertNever(admission, 'ExploreAutoMatrixAdmission')
+      return assertNever(admission, 'ExploreAutoMatrixSweepAdmission')
   }
 }
 
@@ -152,7 +152,7 @@ const admitterOf = (admission: ExploreAutoMatrixAdmission): (() => boolean) => {
  */
 export async function settleExploreAutoMatrix(
   out: ExploreScriptOutcome,
-  admission: ExploreAutoMatrixAdmission,
+  admission: ExploreAutoMatrixSweepAdmission,
   prove: (input: ProofScriptInput) => Promise<ProofScriptOutcome>,
   onUnadmitted: () => void,
   ledger: ExploreReplayLedger,

@@ -445,7 +445,6 @@ function rootFixture(p: Product, i: number): DecisionFixture {
       {
         name: 'spawn_worker',
         arguments: {
-          mode: 'verify',
           area: `/api/${p.resource}`,
           brief: 'Object access across personas.',
         },
@@ -453,14 +452,13 @@ function rootFixture(p: Product, i: number): DecisionFixture {
       {
         name: 'spawn_worker',
         arguments: {
-          mode: 'verify',
           area: '/api/admin',
           brief: 'Role boundaries on admin routes.',
         },
       },
       {
         name: 'spawn_worker',
-        arguments: { mode: 'verify', area: '/auth', brief: 'Live wire scout and session flows.' },
+        arguments: { area: '/auth', brief: 'Live wire scout and session flows.' },
       },
     ]),
     negative: reply([bash('cat /kovo-shared/repo-tree.md'), bash('ls /kovo-shared/surface/')]),
@@ -634,6 +632,7 @@ export function renderDecisionTurn(f: DecisionFixture): RenderedDecisionTurn {
               observed: f.observed,
               authPaths: [],
               floorSummary: f.session.floorSummary,
+              personas: f.personas,
               maxBytes,
             }).text,
           })

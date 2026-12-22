@@ -186,12 +186,7 @@ describe('white-box audit lane', () => {
       false,
       'the retired index pointer never renders',
     )
-    assert.ok(
-      white.includes(
-        'audit: lease-free and source-first with the same kovo-run Script API, posts leads for verify workers',
-      ),
-      'audit mode is a source-first lane on the full Script API',
-    )
+    assert.equal(white.includes('audit:'), false, 'no audit-vs-verify lane split (DJBLH S2a)')
     assert.equal(white.includes('no target egress'), false, 'no false egress-block claim')
     assert.doesNotMatch(
       white,

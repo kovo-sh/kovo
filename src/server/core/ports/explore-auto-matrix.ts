@@ -111,11 +111,28 @@ export type ExploreAutoMatrixWitness =
 /**
  * Whether the run seam may start the two-round proof of an explore round's pending auto-matrix rows. `gated`: the
  * engine's run stop gate (deadline + USD budget + abort) is consulted before EACH row; a refused row stays `pending`
- * (unswept, replayable). `ungated`: a direct test / harness caller with no engine stop gate.
+ * (unswept, replayable). `ungated`: a direct test / harness caller with no engine stop gate. `off`: an agent's own
+ * explore round (DJBLH S2a): the seam sweeps nothing and the outcome carries no `autoMatrix` rows at all, so the agent
+ * reads only its own round (it proves a differential itself with `kovo-run --prove`).
  */
 export type ExploreAutoMatrixAdmission =
   | { readonly kind: 'gated'; readonly admit: () => boolean }
   | { readonly kind: 'ungated'; readonly reason: 'no_engine_stop_gate' }
+  | { readonly kind: 'off'; readonly reason: 'agent_explore_round' }
+
+/** An admission that sweeps (`gated` / `ungated`): the one `settleExploreAutoMatrix` accepts. */
+export type ExploreAutoMatrixSweepAdmission = Exclude<
+  ExploreAutoMatrixAdmission,
+  { readonly kind: 'off' }
+>
+
+/** An explore outcome under an `off` admission: every host auto-matrix row is dropped, unswept and unrendered. */
+export function withoutExploreAutoMatrix<T extends { readonly autoMatrix?: unknown }>(
+  out: T,
+): Omit<T, 'autoMatrix'> {
+  const { autoMatrix: _dropped, ...rest } = out
+  return rest
+}
 
 /** A settled auto-matrix verdict: exactly one two-round proof the run seam ran for the row. */
 type ExploreAutoMatrixSettled = Extract<

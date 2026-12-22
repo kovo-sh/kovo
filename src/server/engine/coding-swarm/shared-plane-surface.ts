@@ -55,6 +55,7 @@ import {
   SHARED_PLANE_README_FILE,
 } from './shared-plane-readme.ts'
 import type { SwarmSharedFact } from './swarm-board.ts'
+import type { SwarmFloorPersona } from './swarm-floor.ts'
 
 /** Plane file holding the raw observed runtime surface. */
 export const OBSERVED_SURFACE_FILE = 'observed-surface.jsonl'
@@ -255,6 +256,16 @@ function headWithinBytes(
   return { text: kept.join('\n'), omitted }
 }
 
+/**
+ * `Personas (planted record markers): owner=2 peer=1 anon=0` — every configured persona with the count of its
+ * operator-registered planted records (raw host facts; their tenant / role / lane labels sit in the run facts).
+ */
+function personaPlantedFact(personas: RootOrientationCardInput['personas']): string {
+  if (personas.length === 0) return 'Personas: none configured.'
+  const rows = personas.map(p => `${p.id}=${p.canaryMarkers?.length ?? 0}`)
+  return `Personas (planted record markers): ${rows.join(' ')}`
+}
+
 /** Upper bound on one `headWithinBytes` omission line, excluding the doc path. */
 const CARD_OMISSION_RESERVE_BYTES = 96
 
@@ -267,6 +278,8 @@ export interface RootOrientationCardInput {
   /** Non-secret pathnames of the personas' attested auth URLs (base-prefix evidence; never a query). */
   readonly authPaths: readonly string[]
   readonly floorSummary: string
+  /** The run's configured personas (`id` + operator-registered canary markers of their planted records). */
+  readonly personas: readonly Pick<SwarmFloorPersona, 'id' | 'canaryMarkers'>[]
   /** The registered opening ceiling the card renders within (`resolveSwarmSessionBriefMaxBytes`). */
   readonly maxBytes: number
 }
@@ -282,7 +295,8 @@ export interface RootOrientationCard {
 
 /**
  * The Root's Turn-0 orientation card (c90 M3): pure structural facts the Root slices areas from, rendered ONCE at boot
- * into its brief (so every checkpoint reset re-delivers it verbatim): the host floor result, the observed surface by
+ * into its brief (so every checkpoint reset re-delivers it verbatim): the host floor result, every configured persona
+ * with its planted-record count, the observed surface by
  * canonical API namespace and (white-box) the plane docs' structural counts (`files`, `declared_routes`), the head of
  * the `$0` repo topology digest and (once built) the plane's `code-graph.md` summary. The namespace, digest and
  * code-graph sections share `maxBytes` via `proportionalByteShares`; dropped lines are counted and point at the full doc. `seed-manifest.json`
@@ -291,6 +305,7 @@ export interface RootOrientationCard {
 export function buildRootOrientationCard(i: RootOrientationCardInput): RootOrientationCard {
   const title = '[orientation card] host $0 structural facts (full docs on the run-shared plane):'
   const floor = `Host deterministic floor (already ran): ${i.floorSummary}`
+  const personas = personaPlantedFact(i.personas)
   const livePrefixes = observedLivePrefixesFact(i)
   const prefixes = observedRouteNamespaces(i.observed)
   const prefixTitle = `Observed surface by API namespace (${i.observed.length} line(s)):`
@@ -304,7 +319,10 @@ export function buildRootOrientationCard(i: RootOrientationCardInput): RootOrien
   const repoTree = i.repoTree
   const treeLines = repoTree === null ? [] : repoTree.split('\n').filter(l => l.trim() !== '')
   const fixedBytes =
-    Buffer.byteLength([title, floor, livePrefixes, counts].filter(Boolean).join('\n'), 'utf8') + 1
+    Buffer.byteLength(
+      [title, floor, personas, livePrefixes, counts].filter(Boolean).join('\n'),
+      'utf8',
+    ) + 1
   const reserve = (sectionTitle: string, doc: string): number =>
     Buffer.byteLength(`${sectionTitle}\n${doc}`, 'utf8') + CARD_OMISSION_RESERVE_BYTES
   // The plane's code-graph summary once its build finished (white-box; absent while pending or after a failed build).
@@ -340,7 +358,7 @@ export function buildRootOrientationCard(i: RootOrientationCardInput): RootOrien
   })
   const [prefixSection = '', treeSection = '', graphSection = ''] = rendered
   const topology = [counts, treeSection].filter(Boolean).join('\n')
-  const text = [title, floor, livePrefixes, prefixSection, topology, graphSection]
+  const text = [title, floor, personas, livePrefixes, prefixSection, topology, graphSection]
     .filter(Boolean)
     .join('\n')
   return {

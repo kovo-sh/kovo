@@ -1,8 +1,8 @@
 /**
  * RECALL-UNLOCK S1 (Rung 1, hermetic, `$0`, < 5s):
  *
- *   (a) the Root brief's white-box lane roles name every Critical / High audit class (not authorization only) while the
- *       KV-shared session prompts stay at their pinned token counts;
+ *   (a) the Root brief carries no audit-vs-verify lane-role split (DJBLH S2a) while the KV-shared session prompts stay
+ *       at their pinned token counts;
  *   (b) on a spec-less app (no discovered unsent route) a live-`2xx` `GET /:id` with no write sent on its shape is a
  *       raw `observed_read_only_id_route` gap (counted by `no_write_sibling`, an `observed` V_QED radar unit); an
  *       update AND a delete sent on the shape, or a discovered unsent route, keeps it off;
@@ -52,7 +52,7 @@ const tempDir = (): string => {
 }
 
 describe('(a) multi-class white-box audit mandate', () => {
-  test('the lane roles name every Critical / High class; session prompts keep their pins', () => {
+  test('the Root brief carries no lane-role split (DJBLH S2a); session prompts keep their pins', () => {
     const origin = 'http://app-a.test'
     const brief = renderRootBrief({
       target: origin,
@@ -61,20 +61,14 @@ describe('(a) multi-class white-box audit mandate', () => {
       maxChildren: 4,
       wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
     })
-    const lanes = brief.split('\n').find(l => l.startsWith('Lane roles:')) ?? ''
-    for (const cls of [
-      'authorization',
-      'unauthenticated handlers',
-      'compute_expr',
-      'query_differential',
-      'browser_exec',
-      'file exposure',
-      'oob_custody',
-    ])
-      assert.ok(lanes.includes(cls), `${cls} missing: ${lanes}`)
+    assert.equal(
+      brief.split('\n').some(l => l.startsWith('Lane roles:')),
+      false,
+      'no audit-vs-verify lane split',
+    )
     const tokens = measureSessionPromptTokens()
     assert.ok(tokens.child_audit <= 1698, `child_audit=${tokens.child_audit}`)
-    assert.ok(tokens.root <= 2139, `root=${tokens.root}`)
+    assert.ok(tokens.root <= 2074, `root=${tokens.root}`)
     assert.ok(tokens.child_verify <= 1940, `child_verify=${tokens.child_verify}`)
   })
 })
@@ -155,6 +149,7 @@ describe('(c) declared_routes=0 orientation note', () => {
       observed: [],
       authPaths: [],
       floorSummary: 'floor ok',
+      personas: [],
       maxBytes: 64 * 1024,
     }).text
   }

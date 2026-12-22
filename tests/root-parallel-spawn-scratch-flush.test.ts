@@ -94,7 +94,7 @@ test('a multi-spawn Root turn runs as one parallel batch; wait_for_workers split
   assert.equal(barrier.counts.get('tool_batch.single'), 3)
 })
 
-test('Root prompts fan out lease-first over the shared plane pointers, with no solo direct-probing line', () => {
+test('Root prompts own the full loop over the shared plane pointers, with no Turn-0 fan-out imperative', () => {
   const brief = renderRootBrief({
     target: 'http://127.0.0.1:9/',
     targetMode: { kind: 'whitebox', repoRoot: '/repos', liveBaseUrl: 'http://127.0.0.1:9' },
@@ -102,7 +102,8 @@ test('Root prompts fan out lease-first over the shared plane pointers, with no s
     maxChildren: 14,
     wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
   })
-  assert.match(brief, /several spawn_worker calls in ONE turn launch concurrently/)
+  assert.doesNotMatch(brief, /several spawn_worker calls/)
+  assert.match(brief, /prove each differential directly with ONE `kovo-run --prove <oracle>`/)
   assert.match(brief, /idle worker slots = max_children - active_children/)
   for (const pointer of ['/kovo-shared/repo-tree.md', '/kovo-shared/repo-files.txt'])
     assert.ok(brief.includes(pointer), pointer)
@@ -111,7 +112,6 @@ test('Root prompts fan out lease-first over the shared plane pointers, with no s
     brief.includes('Host deterministic floor (already ran): floor ok'),
     'the card is inlined',
   )
-  assert.doesNotMatch(brief, /probe and prove directly/)
 
   const root = buildWorkerSystemPrompt(
     {
@@ -124,14 +124,14 @@ test('Root prompts fan out lease-first over the shared plane pointers, with no s
     'http://127.0.0.1:9/',
     'root',
   )
-  assert.doesNotMatch(root, /probe and prove directly/)
   assert.ok(
     !root.includes(WORKER_WORKFLOW_LINE),
-    'no solo probe-first workflow line in the Root head',
+    'no child probe-first workflow line in the Root head',
   )
-  assert.match(root, /fan them out to parallel sub-workers/)
+  assert.doesNotMatch(root, /fan them out to parallel sub-workers/)
+  assert.match(root, /you own the full loop/)
   assert.match(SESSION_OPENING_TAIL.root, /\/kovo-shared\/repo-files\.txt/)
-  assert.doesNotMatch(SESSION_OPENING_TAIL.root, /probe live with kovo-run/)
+  assert.doesNotMatch(SESSION_OPENING_TAIL.root, /spawn_worker/)
 })
 
 test('the unwind flush grace is a registered, positive, shell-clamp-compatible ceiling', () => {

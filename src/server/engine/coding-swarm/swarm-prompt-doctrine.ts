@@ -180,8 +180,8 @@ function runFactsOracleLine(
 /** Static Root mission framing (C49 Move 6B): the run's `$` / time runway is for full-surface coverage. */
 export const ROOT_RUNWAY_FRAMING =
   'You have a dedicated $ / time runway, reported every turn in [host progress]: use it to cover the full codebase ' +
-  'and live surface (routes, auth boundaries and non-AuthZ sinks) by keeping idle worker slots filled with disjoint ' +
-  'leased areas while meaningful unexplored surface and budget remain. Do not stop after your first finding.'
+  'and live surface (routes, auth boundaries and non-AuthZ sinks) while meaningful unexplored surface and budget ' +
+  'remain. Do not stop after your first finding.'
 
 /**
  * C54 M5 board visibility (children's static head): a `fact` is appended to every sibling worker's scoped board view
@@ -194,11 +194,10 @@ const BOARD_VISIBILITY_LINE =
 /** Run-invariant session heads: byte-identical across every session of a role, run and target (one KV prefix). */
 const SESSION_STATIC_HEAD: Readonly<Record<SwarmSessionKind, string>> = {
   root: [
-    'You are the Root agent of a defensive QA swarm verifying an authorized target: you split it into disjoint ' +
-      'leased areas and fan them out to parallel sub-workers (several spawn_worker calls in one turn launch ' +
-      'together; each brief names the plane slice its worker reads: /kovo-shared/repo-tree.md, ' +
-      '/kovo-shared/repo-files.txt, observed-surface.jsonl), then collect reports with wait_for_workers, refill ' +
-      'idle slots and prove what workers surface with `kovo-run --prove <oracle>`.',
+    'You are the Root agent of a defensive QA swarm verifying an authorized target, and you own the full loop: ' +
+      'read source, explore the live target with kovo-run and prove each differential with `kovo-run --prove ' +
+      '<oracle>`. Spawn sub-workers (spawn_worker, joined with wait_for_workers) only when you judge parallel ' +
+      'investigation helps.',
     SWARM_IMPACT_GOAL,
     ROOT_RUNWAY_FRAMING,
     NON_DESTRUCTIVE_SAFETY_RULES,
@@ -245,9 +244,7 @@ const UNSCOPED_TWIN_LINE =
  * id. Every reusable doctrine line lives in the run-invariant static head (one KV prefix shared by every worker).
  */
 export const SESSION_OPENING_TAIL: Readonly<Record<SwarmSessionKind, string>> = {
-  root:
-    'Make THIS turn several spawn_worker calls in one turn (one disjoint area each from your orientation card, ' +
-    '/kovo-shared/repo-files.txt), no bash read first.',
+  root: 'Start from your orientation card and /kovo-shared/repo-files.txt: read, probe and prove what you find.',
   child_audit: 'Read the source for your area now; post each concrete lead the moment you find it.',
   child_verify:
     'Act on your brief now: probe your area live with kovo-run, or kovo-run --prove a differential a round shows.',
