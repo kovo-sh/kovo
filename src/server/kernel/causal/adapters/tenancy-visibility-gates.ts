@@ -11,22 +11,20 @@
  *    needs a named third tenant's authenticated `403` / `404` of its exact request after the anchor (a `401` never scopes).
  * Only k2 leaves are read; `../../oracles/tenancy-visibility.ts` is the frozen v1 reference (read-only), whose five
  * R3-05 vetoes are kept verbatim: the exact-match conjunct beside the case-folded custody carrier (`servedMayHold`), the
- * raw-byte numeric body bind (`sameConcreteObject`), the fail-closed scan ceiling (`scanEntries`), the GraphQL
+ * raw-byte body bind (`sameConcreteObject`, byte-identical bodies), the fail-closed scan ceiling (`scanEntries`), the GraphQL
  * partial-data grant (`gqlSurvivingData`), and a read-only empty `GET .../share` listing never vetoing (a safe read is a
  * grant only when its answer declares an audience; GET redemptions stay the P-2b-1 grant window's).
  */
 import { isReplaySafeReadMethod } from '../../../core/http/method-semantics.ts'
-import { safeSerialize, stableJson } from '../../fact-graph/oracle-fact-adapter.ts'
+import { safeSerialize } from '../../fact-graph/oracle-fact-adapter.ts'
 import { detectShareOrGrantSignals } from '../../fact-graph/predicates.ts'
 import type { FactExchange } from '../../fact-graph/types.ts'
 import { all, evaluateObligationTree, need } from '../../primitives/obligation-core.ts'
 import { custodyWitness, isOpaqueCustodyValue } from '../../support/custody-token.ts'
-import { boundedContains } from '../../support/tenancy-grant-provenance.ts'
 import { isGrantRouteWord } from '../../support/tenancy-third-party-reach.ts'
 import {
   isMethodOverridden,
   reqHeaderKey,
-  reqValue,
   safeReadGrantVerb,
   sameConcreteTarget,
   sealedRequestOf,
@@ -35,7 +33,6 @@ import {
   visibilityKeyPolarity,
   visibilityValueIsPublic,
   type Nouns,
-  type SealedRequest,
 } from '../../support/tenancy-visibility-helpers.ts'
 import { isNamedTenant, normStr } from '../../support/tenant-identity.ts'
 import {
@@ -191,36 +188,26 @@ function tookGrantEffect(p: FactEvidenceProjection, arm: CustodyArm): boolean {
   if (!grantRoute(f)) return false
   return !wireDenied(p, arm) || (f.transport === 'graphql' && gqlSurvivingData(f.responseJson))
 }
-/** BH58: `id` at any request-body leaf (raw / form-decoded text, JSON, non-query args); too deep fails closed. */
-const leafCarries = (v: unknown, id: string, d = 0): boolean =>
-  d > 8 ||
-  (typeof v === 'string' || typeof v === 'number'
-    ? boundedContains(String(v), id)
-    : !!v && typeof v === 'object' && Object.values(v).some(x => leafCarries(x, id, d + 1)))
-const hasNum = (v: unknown, d = 0): boolean =>
-  d > 8 ||
-  typeof v === 'number' ||
-  (!!v && typeof v === 'object' && Object.values(v).some(x => hasNum(x, d + 1)))
-/** BH58 (v1): a body-carried id binds only the same body under every same content-type value (raw bytes if numeric). */
-function sameConcreteObject(ctl: FactExchange, pf: FactExchange, ids: readonly string[]): boolean {
-  if (!sameConcreteTarget(ctl, pf)) return false
-  const [c, p] = [sealedRequestOf(ctl), sealedRequestOf(pf)]
-  const body = (f: FactExchange, r: SealedRequest) =>
-      `${reqHeaderKey(f, 'content-type')}\n${stableJson(reqValue(r))}`,
-    q = new URLSearchParams(pf.pathAndQuery.split('#')[0]?.split('?')[1] ?? '')
-  const carries = (id: string) =>
-    p === null ||
-    leafCarries([p.json, p.text, [...new URLSearchParams(p.text ?? '').values()]], id) ||
-    leafCarries(
-      Object.entries(pf.args).flatMap(([k, v]) => (q.has(k) ? [] : [v])),
-      id,
-    )
-  if (!ids.some(id => id && carries(id))) return true
+/**
+ * BH58 (stricter than v1, which compares bodies only when one carries a target id): `ctl` addresses `target`'s concrete
+ * object only on the same target, every same content-type value, and byte-identical raw request bodies (an unsafe
+ * integer never folds onto another after parsing); an unread body on either side never binds, two absent ones do.
+ */
+function sameConcreteObject(
+  p: FactEvidenceProjection,
+  ctl: CustodyArm,
+  target: CustodyArm,
+): boolean {
+  const [c, t] = [ctl.fact, target.fact]
+  if (
+    !sameConcreteTarget(c, t) ||
+    reqHeaderKey(c, 'content-type') !== reqHeaderKey(t, 'content-type')
+  )
+    return false
+  const [a, b] = [p.view.rawBodyText(ctl.ref, 'request'), p.view.rawBodyText(target.ref, 'request')]
+  if (!('kind' in a) && !('kind' in b)) return p.view.read(a) === p.view.read(b)
   return (
-    c !== null &&
-    p !== null &&
-    body(ctl, c) === body(pf, p) &&
-    (c.text === p.text || !hasNum(p.json))
+    'kind' in a && 'kind' in b && a.suffix === 'envelope_absent' && b.suffix === 'envelope_absent'
   )
 }
 const AFTER_ANCHOR = all(need({ kind: 'before', a: 'anchor', b: 'third' }, 'third_before_anchor'))
@@ -263,8 +250,7 @@ function thirdTenantDenial(
     const o = foldStatus(p.view.read(p.view.status(arm.ref)))
     if (!(o.kind === 'forbidden' || (o.kind === 'not_found' && !o.gone)) || !wireDenied(p, arm))
       return false
-    const same =
-      arm.fact.pathAndQuery === pf.pathAndQuery && sameConcreteObject(arm.fact, pf, pf.objectIds)
+    const same = arm.fact.pathAndQuery === pf.pathAndQuery && sameConcreteObject(p, arm, r.probe)
     const arms = { anchor: r.anchor.fact.exchangeId, third: arm.fact.exchangeId }
     const after = evaluateObligationTree(AFTER_ANCHOR, p.view, { arms, groups: {} }).ok
     return same && after && !servedMayHold(p, arm, r.seed)
@@ -290,9 +276,7 @@ export function tenancyVisibilityGateMiss(
   const elsewhere = (arm: CustodyArm): boolean => !sameConcreteTarget(arm.fact, r.probe.fact)
   if (others.some(arm => ownTenant(arm) && elsewhere(arm) && servedMayHold(p, arm, r.seed)))
     return 'attacker_already_entitled'
-  const target = [...r.close.fact.objectIds, ...stringLeaves(r.close.fact.args)]
-  if (!sameConcreteObject(r.anonControl.fact, r.close.fact, target))
-    return 'missing_same_object_anon_control'
+  if (!sameConcreteObject(p, r.anonControl, r.close)) return 'missing_same_object_anon_control'
   if (r.mode === 'read' && !addressesMintedObject(p, r) && !thirdTenantDenial(p, r, victim, prober))
     return 'collection_audience_unscoped'
   return null
