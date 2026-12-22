@@ -73,7 +73,9 @@ function shareMayGrant(response: Partial<TenancyCanaryExchange>): boolean {
   const armOf = (ex: TenancyCanaryExchange): CustodyArm => {
     const fact = graph.exchangesById.get(oracleFactId(ex))
     assert.ok(fact !== undefined, `unsealed ${ex.exchangeId}`)
-    return p.arm(fact)
+    const arm = p.arm(fact)
+    assert.ok(arm !== null, `arm refused ${ex.exchangeId}`)
+    return arm
   }
   const [a, s, b] = [armOf(anchor), armOf(share), armOf(probe)]
   return windowMayGrant(p, s, { anchor: a, round: [a, s, b] })
