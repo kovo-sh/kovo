@@ -132,6 +132,7 @@ describe('(b)/(c) direct host-confirmed receipt persistence', () => {
     auth_state_machine: 'auth_bypass',
     header_contract: 'open_redirect',
     missing_authentication: 'missing_authentication',
+    exported_artifact_download: 'auth_bypass',
     anti_abuse_parity: 'auth_bypass',
     signed_url_upload_policy: 'signed_url_upload_policy',
     protocol_state: 'race_condition',

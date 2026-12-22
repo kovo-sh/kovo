@@ -68,7 +68,7 @@ const PROJECTOR_OF: Readonly<Record<CausalProofRequest['family'], Family | null>
   jwt_oauth_bypass: 'jwt_oauth_bypass',
   mixed_op_race: 'mixed_op_race',
   missing_authentication: 'missing_authentication',
-  exported_artifact_read: null,
+  exported_artifact_read: 'exported_artifact_read',
 }
 function projectorOf(pin: SealerPin): Family {
   const family = PROJECTOR_OF[pin.request.family]
