@@ -498,9 +498,14 @@ export class LabAttachForkRouter {
       return { kind: 'unavailable', reason: rewrite.reason }
     }
     const { pg } = started
+    const release = async (err: unknown): Promise<never> => {
+      await checkout.handle.dispose()
+      throw err
+    }
     if (
       (rewrite.kind === 'pg_cloned_server') !== (pg.kind === 'frozen') ||
-      (pg.kind === 'frozen' && pgForkSharesLiveMount(template.mounts, pg.servers))
+      (pg.kind === 'frozen' &&
+        (await pgForkSharesLiveMount(this.#io, template.mounts, pg.servers, signal).catch(release)))
     ) {
       await checkout.handle.dispose()
       return { kind: 'unavailable', reason: 'db_env_unrewritable' }

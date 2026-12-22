@@ -641,9 +641,14 @@ export class LabForkRouter {
     const { pg } = started
     const isolated = rewrite.kind === 'pg_cloned_server'
     const mounts = primaryMountsOfArgs(template.runArgs.mountArgs)
+    const release = async (err: unknown): Promise<never> => {
+      await checkout.handle.dispose()
+      throw err
+    }
     if (
       isolated !== (pg.kind === 'frozen') ||
-      (pg.kind === 'frozen' && pgForkSharesLiveMount(mounts, pg.servers))
+      (pg.kind === 'frozen' &&
+        (await pgForkSharesLiveMount(this.#io, mounts, pg.servers, signal).catch(release)))
     ) {
       await checkout.handle.dispose()
       return { kind: 'unavailable', reason: 'db_env_unrewritable' }
@@ -696,10 +701,12 @@ export class LabForkRouter {
           await step(() => closeForwarderBounded(server))
         }
         await step(() => removeLabForkTarget(template.proxyDir, forkId))
-        if (named)
-          await step(() => reapLabLaunchContainers(supervisor, undefined, runId, [containerName]))
-        await step(() => stopForkPgIsolation(this.#io, ledger))
-        if (forkVolume) {
+        // Isolation and the volume go only once the container is gone; retained ones stay named for recovery.
+        let gone = false
+        const reap = () => reapLabLaunchContainers(supervisor, undefined, runId, [containerName])
+        await step(async () => (gone = !named || (await reap()).length === 0))
+        if (gone) await step(() => stopForkPgIsolation(this.#io, ledger))
+        if (forkVolume && gone) {
           const volume = forkVolume
           await step(() => removeForkVolume(docker, volume, TEARDOWN_SIGNAL))
         }
