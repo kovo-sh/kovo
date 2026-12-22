@@ -474,6 +474,91 @@ function classifyJsonRpcForLease(
   return 'mutation'
 }
 
+type LeaseGraphqlBody = ReturnType<typeof classifyGraphqlBodyForLease>
+type LeaseJsonRpcBody = ReturnType<typeof classifyJsonRpcForLease>
+
+function classifyLeaseMutationCarriers(
+  input: LeaseEligibilityInput,
+  pathAndQuery: string,
+  effectiveMethod: string,
+): { jsonRpc: LeaseJsonRpcBody; graphqlBody: LeaseGraphqlBody } {
+  const jsonRpc: LeaseJsonRpcBody =
+    input.mutationKind === 'jsonrpc_destructive' ? 'destructive'
+    : input.mutationKind === 'jsonrpc_malformed' ? 'malformed'
+    : input.mutationKind === 'jsonrpc_mutation' ? 'mutation'
+    : classifyJsonRpcForLease(input.body ?? null, input.headers)
+  const graphqlBody: LeaseGraphqlBody =
+    input.mutationKind === 'graphql_mutation_or_unverified' ? 'mutation'
+    : classifyGraphqlBodyForLease(pathAndQuery, input.body ?? null, input.headers, {
+      ...(input.confirmedGraphqlEndpoints !== undefined ? { confirmedEndpoints: input.confirmedGraphqlEndpoints } : {}),
+      ...(input.origin ? { origin: input.origin } : {}),
+      method: effectiveMethod,
+    })
+  return { jsonRpc, graphqlBody }
+}
+
+/** Query- and body-carrier refusal shared by the broad-scope lease tail and `evaluateLeaseCarrierEligibility`. */
+function leaseCarrierRefusal(
+  jsonRpc: LeaseJsonRpcBody,
+  graphqlBody: LeaseGraphqlBody,
+  pathAndQuery: string,
+  input: LeaseEligibilityInput,
+): LeaseEligibilityResult | null {
+  if (graphqlBody === 'mutation') {
+    return {
+      eligible: false,
+      code: 'graphql_mutation',
+      reason: 'GraphQL mutations are ineligible for prefix and host leases.',
+    }
+  }
+  if (jsonRpc === 'destructive' || jsonRpc === 'malformed' || jsonRpc === 'mutation') {
+    return {
+      eligible: false,
+      code: 'jsonrpc_mutation',
+      reason: 'JSON-RPC mutations and destructive methods are ineligible for prefix and host leases.',
+    }
+  }
+  // Fail closed (R2 L01 P0-1): only fully scanned `safe` query + body carriers are lease-eligible; strict-JSON
+  // rejections (`ambiguous`) and budget-exhausted walks (`unscannable`) escalate like destructive ones.
+  const bodyScan = scanLeaseCarriers(pathAndQuery, input.body ?? null, input.headers)
+  switch (bodyScan.kind) {
+    case 'safe':
+      break
+    case 'destructive':
+      return {
+        eligible: false,
+        code: 'body_destructive_mutation',
+        reason: `Query- or body-carried destructive or privilege fields are ineligible for prefix and host leases (${bodyScan.reason}).`,
+      }
+    case 'ambiguous':
+    case 'unscannable':
+      return {
+        eligible: false,
+        code: 'body_unscannable',
+        reason: `Ambiguous or unscannable request carriers are never lease-authorized (${bodyScan.kind}: ${bodyScan.reason}).`,
+      }
+    default: {
+      const unhandled: never = bodyScan
+      throw new Error(`Unhandled lease body scan result: ${JSON.stringify(unhandled)}`)
+    }
+  }
+
+  return null
+}
+
+/**
+ * Carrier-only half of `evaluateLeaseEligibility`: GraphQL / JSON-RPC mutations and query- or body-carried
+ * destructive, privilege or unscannable fields. `evaluateLeaseEligibility` short-circuits on method / path / floor
+ * refusals before it reaches these checks, so any caller that admits a request over one of those refusal codes
+ * must clear this predicate too (fail closed: the codes it returns are never admissible).
+ */
+export function evaluateLeaseCarrierEligibility(input: LeaseEligibilityInput): LeaseEligibilityResult {
+  const pathAndQuery = input.pathAndQuery || '/'
+  const effectiveMethod = (input.effectiveMethod ?? input.method ?? '').trim().toUpperCase()
+  const { jsonRpc, graphqlBody } = classifyLeaseMutationCarriers(input, pathAndQuery, effectiveMethod)
+  return leaseCarrierRefusal(jsonRpc, graphqlBody, pathAndQuery, input) ?? { eligible: true }
+}
+
 /**
  * Single authoritative lease-eligibility predicate (R4-H-1).
  *
@@ -541,19 +626,7 @@ export function evaluateLeaseEligibility(input: LeaseEligibilityInput): LeaseEli
 
   // 3. Structural mutations, GraphQL mutations, and destructive/malformed JSON-RPC.
   const explicitRouteStructural = input.scope === 'route' && input.allowExplicitRouteStructural === true
-  const jsonRpc =
-    input.mutationKind === 'jsonrpc_destructive' ? 'destructive'
-    : input.mutationKind === 'jsonrpc_malformed' ? 'malformed'
-    : input.mutationKind === 'jsonrpc_mutation' ? 'mutation'
-    : classifyJsonRpcForLease(input.body ?? null, input.headers)
-
-  const graphqlBody =
-    input.mutationKind === 'graphql_mutation_or_unverified' ? 'mutation'
-    : classifyGraphqlBodyForLease(pathAndQuery, input.body ?? null, input.headers, {
-      ...(input.confirmedGraphqlEndpoints !== undefined ? { confirmedEndpoints: input.confirmedGraphqlEndpoints } : {}),
-      ...(input.origin ? { origin: input.origin } : {}),
-      method: effectiveMethod,
-    })
+  const { jsonRpc, graphqlBody } = classifyLeaseMutationCarriers(input, pathAndQuery, effectiveMethod)
 
   if (!explicitRouteStructural) {
     if (
@@ -625,46 +698,7 @@ export function evaluateLeaseEligibility(input: LeaseEligibilityInput): LeaseEli
       reason: 'High-risk requests must be evaluated by the Safety Judge / human operator and cannot use a lease.',
     }
   }
-  if (graphqlBody === 'mutation') {
-    return {
-      eligible: false,
-      code: 'graphql_mutation',
-      reason: 'GraphQL mutations are ineligible for prefix and host leases.',
-    }
-  }
-  if (jsonRpc === 'destructive' || jsonRpc === 'malformed' || jsonRpc === 'mutation') {
-    return {
-      eligible: false,
-      code: 'jsonrpc_mutation',
-      reason: 'JSON-RPC mutations and destructive methods are ineligible for prefix and host leases.',
-    }
-  }
-  // Fail closed (R2 L01 P0-1): only fully scanned `safe` query + body carriers are lease-eligible; strict-JSON
-  // rejections (`ambiguous`) and budget-exhausted walks (`unscannable`) escalate like destructive ones.
-  const bodyScan = scanLeaseCarriers(pathAndQuery, input.body ?? null, input.headers)
-  switch (bodyScan.kind) {
-    case 'safe':
-      break
-    case 'destructive':
-      return {
-        eligible: false,
-        code: 'body_destructive_mutation',
-        reason: `Query- or body-carried destructive or privilege fields are ineligible for prefix and host leases (${bodyScan.reason}).`,
-      }
-    case 'ambiguous':
-    case 'unscannable':
-      return {
-        eligible: false,
-        code: 'body_unscannable',
-        reason: `Ambiguous or unscannable request carriers are never lease-authorized (${bodyScan.kind}: ${bodyScan.reason}).`,
-      }
-    default: {
-      const unhandled: never = bodyScan
-      throw new Error(`Unhandled lease body scan result: ${JSON.stringify(unhandled)}`)
-    }
-  }
-
-  return { eligible: true }
+  return leaseCarrierRefusal(jsonRpc, graphqlBody, pathAndQuery, input) ?? { eligible: true }
 }
 
 /**

@@ -232,6 +232,25 @@ describe('sharedReconStateChangeRefusal admits disposable local-lab explore writ
     }
   })
 
+  it('admitted arms still clear the query / body carrier scan (pmr-dd5f9b13747c)', () => {
+    const run = ledger.lookup(LAB, '/api/invoices/5001')
+    const refused = [
+      // Arm B: high-risk POST create whose body or query carries a privilege / destructive field.
+      exploreWrite('POST', '/api/invoices', NOT_DISPOSABLE_TARGET, '{"memo":"x","isAdmin":true}'),
+      exploreWrite('POST', '/api/invoices', NOT_DISPOSABLE_TARGET, '{"action":"delete","id":7}'),
+      exploreWrite('POST', '/api/invoices?role=owner', NOT_DISPOSABLE_TARGET, '{"memo":"x"}'),
+      exploreWrite('POST', '/api/invoices', NOT_DISPOSABLE_TARGET, '{"memo":'),
+      // Arm A: run-created object, but the body carries a privilege / destructive field.
+      exploreWrite('PATCH', '/api/invoices/5001', run, '{"role":"admin"}'),
+      exploreWrite('PATCH', '/api/invoices/5001', run, '{"op":"purge"}'),
+    ]
+    for (const verdict of refused) {
+      assert.equal(verdict.approved, false)
+      assert.equal(verdict.via, 'local_lab_recon_refused')
+      assert.equal(verdict.refusal?.code, 'shared_recon_destructive_refused')
+    }
+  })
+
   it('an isolated prove round stays unrestricted and the refusal text names the disposable admission', () => {
     const prove = authorizeStateChange({
       origin: LAB,
