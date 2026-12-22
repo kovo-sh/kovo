@@ -7,7 +7,10 @@
  *  - `write`: principal_a's served `probe` write sends a fresh `attacker_mutation` canary minted for principal_a, and
  *    principal_b's whole `readback` (after it) serves that canary and principal_b's own seed as direct leaves of ONE
  *    JSON object node (the sealed binder never binds `object` across a body-carrying write, so object custody is this
- *    structural co-location; a feed or nested list showing them in different nodes rejects). `before: null` (no owner
+ *    structural co-location; a feed or nested list showing them in different nodes rejects). The node must be the
+ *    object principal_b's anchor CREATED: the probe addresses `<anchor collection path>/<id>`, `id` is minted by the
+ *    anchor's served JSON response (never on its request) under one key set, and the readback node holds `id` under
+ *    that same key set (principal_a's own object that merely denormalizes principal_b's seed rejects). `before: null` (no owner
  *    pre-read) is admitted only because the mutation canary is a fresh `>= 127`-bit host mint no exchange but the probe
  *    ever sent; a present `before` is principal_b's identical read showing the seed, never the mutation canary.
  * Seals (all fail closed): every cited and window arm is sealed and host-order stamped (`sent < done`); the owner /
@@ -42,6 +45,7 @@ import {
   served,
   wireDenied,
 } from './read-disclosure-effect.ts'
+import { decodeComponentOrNull } from '../../wire-leaves.ts'
 
 /** Uniform canary floor (bits): a coincidental wire hit occurs with probability <= 2^-127. */
 const CANARY_FLOOR_BITS = 127
@@ -107,6 +111,7 @@ export type TenancyCanaryReject =
   | 'mutation_not_fresh'
   | 'readback_not_landed'
   | 'mutation_not_on_owner_object'
+  | 'mutation_target_not_owner_created'
   | 'before_shows_mutation'
   | 'before_omits_seed'
   | TenantBoundaryRejectCode
@@ -192,24 +197,116 @@ function bodyCarries(p: FactEvidenceProjection, arm: CustodyArm, needle: string)
   const body = p.view.rawBodyText(arm.ref, 'response')
   return !('kind' in body) && p.view.read(body).includes(needle)
 }
-/**
- * Object custody of a write: one JSON object node of the whole readback holds both canaries among its own direct
- * scalar leaves (a feed or nested list showing them in different nodes is no write onto principal_b's object).
- */
-function coLocated(p: FactEvidenceProjection, arm: CustodyArm, seed: string, mut: string): boolean {
-  const doc = documentOf(p, arm)
-  if (doc.kind !== 'json') return false
-  const stack: unknown[] = [doc.root]
+/** Every plain (non-array) JSON object node of a decoded tree, the root first when it is one. */
+function objectNodes(root: unknown): Record<string, unknown>[] {
+  const out: Record<string, unknown>[] = []
+  const stack: unknown[] = [root]
   while (stack.length > 0) {
     const node = stack.pop()
     if (typeof node !== 'object' || node === null) continue
-    const kids = Object.values(node)
-    const own = kids.filter((v): v is string => typeof v === 'string')
-    if (!Array.isArray(node) && own.some(v => v.includes(seed)) && own.some(v => v.includes(mut)))
-      return true
-    stack.push(...kids)
+    if (!Array.isArray(node)) out.push(node as Record<string, unknown>)
+    stack.push(...Object.values(node))
   }
+  return out
+}
+const ownStrings = (node: Record<string, unknown>): string[] =>
+  Object.values(node).filter((v): v is string => typeof v === 'string')
+/** `id` as a canonical decimal safe integer (`7`, never `07` / `7.0` / `1e3`), else `null`. */
+function safeIntegerOf(id: string): number | null {
+  const n = Number(id)
+  return Number.isSafeInteger(n) && `${n}` === id ? n : null
+}
+/**
+ * The sorted own keys of `node` whose scalar is exactly `id`: the string itself, or the canonical safe integer `id`
+ * spells (a parsed number is never stringified, so an unsafe wire numeral never folds onto it), as one key.
+ */
+function keysHolding(node: Record<string, unknown>, id: string): string {
+  const n = safeIntegerOf(id)
+  return JSON.stringify(
+    Object.keys(node)
+      .filter(k => node[k] === id || (n !== null && node[k] === n))
+      .sort(),
+  )
+}
+const NO_KEYS = '[]'
+/** Path segments of a request target (query dropped, trailing empty segments dropped). */
+function segmentsOf(pathAndQuery: string): string[] {
+  const q = pathAndQuery.indexOf('?')
+  const segs = (q < 0 ? pathAndQuery : pathAndQuery.slice(0, q)).split('/')
+  while (segs.length > 1 && segs[segs.length - 1] === '') segs.pop()
+  return segs
+}
+const isAlnum = (c: string | undefined): boolean =>
+  c !== undefined && ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'))
+/** `id` occurs in `text` as a whole token (no ASCII letter or digit directly on either side). */
+function tokenIn(text: string, id: string): boolean {
+  for (let i = text.indexOf(id); i >= 0; i = text.indexOf(id, i + 1))
+    if (!isAlnum(text[i - 1]) && !isAlnum(text[i + id.length])) return true
   return false
+}
+/**
+ * Veto polarity: the anchor's request may name `id` (path, any header value, or body), raw or percent-decoded, as a
+ * whole token. An undecodable escape, a JSON `\u` escape, or an unread request body may name it (fail closed).
+ */
+function anchorSent(p: FactEvidenceProjection, arm: CustodyArm, id: string): boolean {
+  const body = p.view.rawBodyText(arm.ref, 'request')
+  if ('kind' in body && body.suffix !== 'envelope_absent') return true
+  const bodyText = 'kind' in body ? '' : p.view.read(body)
+  if (bodyText.includes('\\u')) return true
+  const planes = [arm.fact.pathAndQuery, ...Object.values(arm.fact.requestHeaders), bodyText]
+  return planes.some(text => {
+    if (tokenIn(text, id)) return true
+    if (!text.includes('%')) return false
+    const decoded = decodeComponentOrNull(text)
+    return decoded === null || tokenIn(decoded, id)
+  })
+}
+/** The object principal_b's anchor created: its minted id and the one key set its served response holds it under. */
+interface CreatedObject {
+  readonly id: string
+  readonly keys: string
+}
+/**
+ * R3-05 (eb92f8a5d9be) object axis: the probe writes `<anchor path>/<id>`, where `id` is absent from the anchor's
+ * request and held under ONE key set by the anchor's JSON response (its root and every node echoing the seed). `null`
+ * on any doubt: another path shape, an unread / non-JSON anchor body, an id the anchor sent, or two key sets.
+ */
+function createdObject(p: FactEvidenceProjection, e: TenancyCanaryEffect): CreatedObject | null {
+  const [a, b] = [segmentsOf(e.anchor.fact.pathAndQuery), segmentsOf(e.probe.fact.pathAndQuery)]
+  if (b.length !== a.length + 1 || a.some((s, i) => s !== b[i])) return null
+  const id = decodeComponentOrNull(b[a.length]!)
+  if (id === null || id === '' || anchorSent(p, e.anchor, id)) return null
+  const doc = documentOf(p, e.anchor)
+  if (doc.kind !== 'json') return null
+  const nodes = objectNodes(doc.root).filter(
+    n => n === doc.root || ownStrings(n).some(v => v.includes(e.seed.canary)),
+  )
+  const sets = new Set(nodes.map(n => keysHolding(n, id)))
+  const [keys] = [...sets]
+  return sets.size === 1 && keys !== undefined && keys !== NO_KEYS ? { id, keys } : null
+}
+/**
+ * Object custody of a write: one JSON object node of the whole readback holds both canaries among its own direct
+ * scalar leaves AND the anchor-created id under the anchor's exact key set (a feed or nested list showing them in
+ * different nodes, or principal_a's own object denormalizing principal_b's seed, is no write onto principal_b's object).
+ */
+function coLocated(
+  p: FactEvidenceProjection,
+  arm: CustodyArm,
+  seed: string,
+  mut: string,
+  created: CreatedObject,
+): boolean {
+  const doc = documentOf(p, arm)
+  if (doc.kind !== 'json') return false
+  return objectNodes(doc.root).some(node => {
+    const own = ownStrings(node)
+    return (
+      own.some(v => v.includes(seed)) &&
+      own.some(v => v.includes(mut)) &&
+      keysHolding(node, created.id) === created.keys
+    )
+  })
 }
 const setsCookie = (arm: CustodyArm): boolean =>
   Object.keys(arm.fact.responseHeaders).some(k => k.toLowerCase() === 'set-cookie')
@@ -329,7 +426,9 @@ function writeMiss(
   }
   if (!ownedBy(e.seed, m.readback) || !served(p, m.readback))
     return unwitnessed('readback_not_landed')
-  return coLocated(p, m.readback, e.seed.canary, mut)
+  const created = createdObject(p, e)
+  if (created === null) return unwitnessed('mutation_target_not_owner_created')
+  return coLocated(p, m.readback, e.seed.canary, mut, created)
     ? null
     : unwitnessed('mutation_not_on_owner_object')
 }
