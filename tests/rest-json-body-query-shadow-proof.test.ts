@@ -29,7 +29,11 @@ describe('REST JSON body shadowing a query arg never overwrites the query readin
     assert.deepEqual(decodeProtocolRequest(r).args.folderId, ['fld_a7', 'fld_b1'])
     const m = meta(r)
     assert.deepEqual(m.args.folderId, ['fld_a7', 'fld_b1'])
-    assert.deepEqual(extractSelectorPlanes(m.args, m.decodeSucceeded)?.values, ['fld_a7', 'fld_b1', 'quarterly'])
+    assert.deepEqual(extractSelectorPlanes(m.args, m.decodeSucceeded)?.values, [
+      'fld_a7',
+      'fld_b1',
+      'quarterly',
+    ])
   })
 
   it('control: disjoint query and body keys decode with both values', () => {
