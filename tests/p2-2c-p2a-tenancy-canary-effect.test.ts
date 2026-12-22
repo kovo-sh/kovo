@@ -427,6 +427,9 @@ describe('tenancy_canary write: principal_b reply quoting principal_a own edited
   })
   test("principal_b's created object read through an envelope at its member URL still confirms", () => {
     const rb = { data: { id: 'it-7f3k', title: SEED, note: MUT } }
-    assert.deepEqual(round({ mode: 'write', readbackRes: rb }).result, { ok: true, entropyBits: 128 })
+    assert.deepEqual(round({ mode: 'write', readbackRes: rb }).result, {
+      ok: true,
+      entropyBits: 128,
+    })
   })
 })
