@@ -157,8 +157,9 @@ describe('tenancyDeleteBinding binds the deleted object, never an ancestor id (p
   test('clean twin: an owner-issued ancestor id the probe relays is vetoed, as in read mode', () => {
     const org = hop(OWNER, 'GET', '/api/orgs/7/settings', 200, { orgId: '7', plan: 'team' })
     const r = deleteRound({ preAnchor: [org] }).result
-    // Pre-fix the ancestor '7' was bound (`orgId`), exempted as a probed object id, and this round confirmed.
+    // Pre-fix the ancestor '7' was bound (`orgId`), exempted as a probed object id, and this round confirmed. Now
+    // '7' stays visible to the owner <-> outsider handle flow, judged first for an unbound delete.
     assert.equal(r.ok, false, `expected a reject, got ${JSON.stringify(r)}`)
-    if (!r.ok) assert.deepEqual(r.unsat, { ...r.unsat, reason: 'grant_window_token_relay' })
+    if (!r.ok) assert.deepEqual(r.unsat, { ...r.unsat, reason: 'intervening_share_or_grant' })
   })
 })
