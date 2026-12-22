@@ -33,7 +33,7 @@ const pin = JSON.parse(
   readonly exchanges: readonly PinExchange[]
 }
 
-const input = (body: (e: PinExchange) => string): QueryDiffInput => {
+const input = (body: (e: PinExchange) => string) => {
   const ex = Object.fromEntries(
     pin.exchanges.map((e, k): [string, QueryDiffExchange] => [
       e.id,
