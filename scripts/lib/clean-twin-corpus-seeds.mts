@@ -14,10 +14,6 @@ import { join } from 'node:path'
 
 import { createKernel, type CausalProofRequest } from '../../src/server/kernel/index.ts'
 import {
-  evaluateComputeExprOracle,
-  type ComputeExprInput,
-} from '../../src/server/kernel/oracles/compute-expr.ts'
-import {
   evaluateQueryDifferentialOracle,
   type QueryDiffInput,
 } from '../../src/server/kernel/oracles/query-differential.ts'
@@ -239,8 +235,9 @@ export const DB_FRAME_EVALUATORS: readonly ModelEvaluator[] = [
 ]
 
 // ---------------------------------------------------------------------------------------------------------------
-// Auth-Lifecycle & Evaluation seeds: every recorded confirming `c13Pins` twin (`query_differential` /
-// `compute_expr`) and every confirming `temporal_revocation` causal sealer pin of the corpus.
+// Auth-Lifecycle & Evaluation seeds: every recorded confirming `query_differential` `c13Pins` twin and every
+// confirming `temporal_revocation` causal sealer pin of the corpus. (2D-4a1: no recorded legacy `compute_expr` twin
+// confirms on the `algebraic_eval` round — its 3-4 digit operands sit below the decimal band — so none seeds.)
 
 const ORACLE_EVALUATORS: Readonly<Record<string, ModelEvaluator>> = {
   query_differential: {
@@ -251,14 +248,6 @@ const ORACLE_EVALUATORS: Readonly<Record<string, ModelEvaluator>> = {
         const v = evaluateQueryDifferentialOracle(
           withHostCanaries((s as { input: QueryDiffInput }).input),
         )
-        return { confirmed: v.confirmed, rejectedBy: v.rejectedBy }
-      }),
-  },
-  compute_expr: {
-    name: 'evaluateComputeExprOracle',
-    evaluate: s =>
-      guarded(() => {
-        const v = evaluateComputeExprOracle((s as { input: ComputeExprInput }).input)
         return { confirmed: v.confirmed, rejectedBy: v.rejectedBy }
       }),
   },

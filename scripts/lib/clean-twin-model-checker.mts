@@ -718,7 +718,9 @@ export function modelCheckDbFrame(
 // ---------------------------------------------------------------------------------------------------------------
 // Auth-Lifecycle & Evaluation clean-twin invariants, each over every seed of its own proof family.
 
-export const LIFECYCLE_INVARIANTS = ['false_arm_400', 'bare_arithmetic', '403_revocation'] as const
+// 2D-4a1: `bare_arithmetic` (a legacy compute input mutation) is gone with its seeds; the `algebraic_eval` round
+// judges calculator grammar itself (`adds_no_code_syntax`, `separator_twin_evaluated`).
+export const LIFECYCLE_INVARIANTS = ['false_arm_400', '403_revocation'] as const
 export type LifecycleInvariant = (typeof LIFECYCLE_INVARIANTS)[number]
 /** One auth-lifecycle / evaluation seed and the kernel entrypoint that judges its family. */
 export interface LifecycleSeed {
@@ -746,61 +748,8 @@ export interface LifecycleReport {
   readonly counterexamples: readonly LifecycleWitness[]
 }
 
-/** Strip a challenge expression to its calculator core: the host operands around the host operator. */
-function bareExpr(c: Rec): string | null {
-  const f = Array.isArray(c.factors) ? c.factors : null
-  if (f === null || f.length !== 2 || typeof f[0] !== 'string' || typeof f[1] !== 'string')
-    return null
-  return `${f[0]}${c.operator === '+' ? '+' : '*'}${f[1]}`
-}
-
-/**
- * `bare_arithmetic`: both compute challenges carry ONLY calculator grammar (`a*b`, no template / eval delimiters) on
- * every wire copy, and the benign control's literal no longer renders verbatim: a calculator field computing the
- * product is app arithmetic, not server-side expression evaluation.
- */
-function bareArithmetic(s: FuzzSubject): MutationResult {
-  if (s.kind !== 'oracle_input' || !isRec(s.input))
-    return skip('not a direct compute-expression input')
-  const i = s.input
-  const [a, b, ctl] = [i.challengeA, i.challengeB, i.benignControl]
-  if (!isRec(a) || !isRec(b) || !isRec(ctl) || typeof ctl.literal !== 'string')
-    return skip('no compute-expression challenge pair with a benign control')
-  const swaps = [a, b].flatMap(c => {
-    const bare = bareExpr(c)
-    return typeof c.expr === 'string' && bare !== null && bare !== c.expr
-      ? [[c.expr, bare] as const]
-      : []
-  })
-  if (swaps.length !== 2) return skip('challenge expressions are already bare calculator grammar')
-  const literal = ctl.literal
-  const rewrite = (v: unknown, inControlResponse: boolean): unknown => {
-    if (typeof v === 'string') {
-      const w = swaps.reduce((acc, [from, to]) => acc.split(from).join(to), v)
-      return inControlResponse ? w.split(literal).join('NaN') : w
-    }
-    if (Array.isArray(v)) return v.map(x => rewrite(x, inControlResponse))
-    if (!isRec(v)) return v
-    const next: Rec = {}
-    for (const [k, x] of Object.entries(v)) next[k] = rewrite(x, inControlResponse)
-    return next
-  }
-  const out = rewrite(i, false) as Rec
-  const ex = isRec((out.benignControl as Rec).exchange)
-    ? ((out.benignControl as Rec).exchange as Rec)
-    : null
-  if (ex === null) return skip('benign control carries no exchange')
-  const { responseJson: _j, ...rest } = ex
-  const served = {
-    ...rest,
-    responseBody: rewrite(ex.responseBody, true),
-  }
-  return done(s, { ...out, benignControl: { ...(out.benignControl as Rec), exchange: served } })
-}
-
 const LIFECYCLE_STEPS: Readonly<Record<LifecycleInvariant, Step>> = {
   false_arm_400: stepOf('queryDiffFalse400'),
-  bare_arithmetic: step('bareArithmetic', bareArithmetic),
   '403_revocation': stepOf('revokeEffect401To403'),
 }
 
