@@ -81,7 +81,9 @@ function liveWalDb(t: TestContext, file: string, rows: number): DatabaseSync {
 const rows = (db: DatabaseSync): unknown[] =>
   db.prepare('SELECT id, owner, body FROM note ORDER BY id').all()
 const digest = (db: DatabaseSync): string =>
-  createHash('sha256').update(JSON.stringify(rows(db))).digest('hex')
+  createHash('sha256')
+    .update(JSON.stringify(rows(db)))
+    .digest('hex')
 const integrity = (db: DatabaseSync): unknown =>
   (db.prepare('PRAGMA integrity_check').get() as { integrity_check: unknown }).integrity_check
 
@@ -194,7 +196,10 @@ test('capture: VACUUM INTO holds every committed WAL-only row as one whole datab
     }),
     /truncated stream/,
   )
-  assert.ok(!existsSync(attachSqliteForkDir(join(dir, 'state'), 'fork-2')), 'a refused stream stages nothing')
+  assert.ok(
+    !existsSync(attachSqliteForkDir(join(dir, 'state'), 'fork-2')),
+    'a refused stream stages nothing',
+  )
   removeAttachSqliteFork(hostDir)
   removeAttachSqliteFork(hostDir)
   assert.ok(!existsSync(hostDir))
@@ -248,7 +253,9 @@ test('journal swap: installForkSqliteSnapshot opens exactly S_0; a kept stale li
   const s0Digest = digest(open(t, join(liveVolume, 's0.db')))
   const insert = live.prepare('INSERT INTO note (owner, body) VALUES (?, ?)')
   for (let i = 0; i < 20; i++) insert.run('tenant-b', `live-after-s0-${i}`)
-  assert.ok(existsSync(join(liveVolume, 'app.db-wal')) && existsSync(join(liveVolume, 'app.db-shm')))
+  assert.ok(
+    existsSync(join(liveVolume, 'app.db-wal')) && existsSync(join(liveVolume, 'app.db-shm')),
+  )
 
   // The fork volume is a `cp -a` clone of the live volume taken while live runs: it carries live's journals.
   const cloneOf = (name: string): string => {
@@ -294,7 +301,11 @@ test('journal swap: installForkSqliteSnapshot opens exactly S_0; a kept stale li
   const fork = open(t, join(forkHost, 'app.db'))
   assert.equal(digest(fork), s0Digest, 'the fork opens exactly S_0')
   assert.equal(integrity(fork), 'ok')
-  assert.equal(live.prepare('SELECT count(*) AS n FROM note').get()?.n, 70, 'live keeps its own state')
+  assert.equal(
+    live.prepare('SELECT count(*) AS n FROM note').get()?.n,
+    70,
+    'live keeps its own state',
+  )
 })
 
 test('write/rollback parity: a rolled-back fork write leaves S_0; one committed write is identical on WAL and DELETE clones', async t => {
@@ -329,9 +340,17 @@ test('write/rollback parity: a rolled-back fork write leaves S_0; one committed 
   const [walFork, deleteFork] = forks
   assert.ok(walFork !== undefined && deleteFork !== undefined)
   assert.notEqual(digest(walFork.db), s0Digest)
-  assert.equal(digest(walFork.db), digest(deleteFork.db), 'one write, one state, whatever the journal mode')
+  assert.equal(
+    digest(walFork.db),
+    digest(deleteFork.db),
+    'one write, one state, whatever the journal mode',
+  )
   walFork.db.close()
   const reopened = open(t, join(dir, 'fork-0.db'))
-  assert.equal(digest(reopened), digest(deleteFork.db), 'the WAL fork checkpoints to the same state on close')
+  assert.equal(
+    digest(reopened),
+    digest(deleteFork.db),
+    'the WAL fork checkpoints to the same state on close',
+  )
   assert.equal(digest(live), liveDigest, 'live never moves')
 })
