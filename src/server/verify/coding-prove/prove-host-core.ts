@@ -35,7 +35,6 @@ import {
   type HostPersonaSessions,
   type PersonaSendPlane,
 } from './prove-host-persona-sessions.ts'
-import { exploreRoundCustodyOf } from './prove-fork-universe.ts'
 import type { RoundState } from './prove-round-state.ts'
 import { openDisposableRunPool, type DisposableRunPool } from './prove-disposable-pool.ts'
 import type {
@@ -490,12 +489,13 @@ export function sandboxPersonasOf(
 ): readonly SandboxPersonaView[] {
   const sendable = new Set(sendablePersonasOf(core, round, 'round_dial').map(p => p.id))
   // The round's own external sign-in is explore-sendable in the round that created it (`roundExternalSignInsOf`);
-  // in an auto-forked explore round (DJBLH S1) every persona is (its `kovo.http` hops reach only the disposable fork).
+  // in an explore round so is every persona its own sendable view admits (all of them on a DJBLH S1 auto-fork, the
+  // elevated `shared_any` accounts on an unforkable `shared_recon_readonly` round).
   const ownSignIns = roundExternalSignInsOf(core.hostPersonaSessions, round)
-  const all = round.explore && exploreRoundCustodyOf(round.fork).exploreSendableAll
+  const sendsNow = (id: string) => ownSignIns.has(id) || (round.explore && sendable.has(id))
   return sandboxPersonaViews(core.personaMap.values())
     .filter(v => sendable.has(v.id) || v.id === ANONYMOUS_PERSONA)
-    .map(v => (all || ownSignIns.has(v.id) ? { ...v, exploreSendable: true } : v))
+    .map(v => (sendsNow(v.id) ? { ...v, exploreSendable: true } : v))
 }
 
 /** The authenticated roster ids an explore round may send as (`exploreReconPersonasOf`); unauthenticated ids always may. */

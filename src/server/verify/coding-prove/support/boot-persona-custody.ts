@@ -89,6 +89,17 @@ function reconLanePersonasOf<
   return personas.filter(p => !p.authenticated || admitted.has(p.id))
 }
 
+/** An authenticated `shared_any` account whose declared role ranks at the administrative tier or above (`ADMIN_RANK`). */
+function elevatedSharedAny<P extends PrivilegePersona & { readonly custody?: PersonaCustodyPolicy }>(
+  p: P,
+): boolean {
+  return (
+    p.authenticated &&
+    (p.custody ?? 'shared_any') === 'shared_any' &&
+    (declaredPersonaRank(p) ?? -1) >= ADMIN_RANK
+  )
+}
+
 /**
  * The one recon-lane custody rule: the personas the pre-Root boot (the floor crawl, `swarmFloorPersonasOf`) and every
  * interactive explore round send as. A roster with `>= 2` dedicated `recon_only` seats explores ONLY as
@@ -106,10 +117,7 @@ export function exploreReconPersonasOf<
 >(personas: readonly P[]): readonly P[] {
   const recon = reconLanePersonasOf(personas)
   if (dedicatedReconSeatsOf(authedRosterOf(personas)) !== null) return recon
-  const elevated = (p: P): boolean =>
-    p.authenticated &&
-    (p.custody ?? 'shared_any') === 'shared_any' &&
-    (declaredPersonaRank(p) ?? -1) >= ADMIN_RANK
+  const elevated = elevatedSharedAny<P>
   const kept = recon.filter(p => p.authenticated && !elevated(p)).length
   const reAdmitted = new Set(
     recon
@@ -118,4 +126,20 @@ export function exploreReconPersonasOf<
       .slice(0, Math.max(0, DIFFERENTIAL_PAIR - kept)),
   )
   return recon.filter(p => !elevated(p) || reAdmitted.has(p.id))
+}
+
+/**
+ * P25-3b: the roster an unforkable (`shared_recon_readonly`) explore round sends as: the recon lane
+ * ({@link exploreReconPersonasOf}) plus every elevated `shared_any` account (`admin` / `owner`), so the round can read
+ * elevated-persona objects and create / delete disposable rows as an elevated principal. The shared seeded state stays
+ * guarded per hop by the local-lab judge (`sharedReconStateChangeRefusal` + the run's disposable-object ledger refuse
+ * every privilege / credential route and every non-disposable write whatever the persona), and the elevated account's
+ * explore hops reach the kernel as unfiltered prior run grants, so a later prove window it would poison fails closed.
+ * Explicit `prove_lane` / `round_disposable_pool` seats stay reserved for prove rounds. Pure host custody, zero I/O.
+ */
+export function sharedReconExplorePersonasOf<
+  P extends PrivilegePersona & { readonly custody?: PersonaCustodyPolicy },
+>(personas: readonly P[]): readonly P[] {
+  const recon = new Set(exploreReconPersonasOf(personas).map(p => p.id))
+  return personas.filter(p => recon.has(p.id) || elevatedSharedAny(p))
 }

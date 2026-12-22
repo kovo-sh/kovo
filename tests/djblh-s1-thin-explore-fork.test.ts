@@ -14,7 +14,11 @@
  * with the production persona projection (`resolvePersonas(...).prove`) and the real local-lab approval judge
  * (`buildV9Grant(...).isStateChangeApproved`) inside the fake transport.
  */
-import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
+import {
+  RunDisposableObjectLedger,
+  UNTRACKED_DISPOSABLE_OBJECTS,
+  type RunDisposableObjectPort,
+} from '../src/server/boundary/transport/run-disposable-objects.ts'
 import assert from 'node:assert/strict'
 import { after, before, describe, it } from 'node:test'
 import type { PersonaCustodyPolicy } from '../src/domain/persona.ts'
@@ -63,8 +67,20 @@ const GRANT = [
   grantPersona('prove_p2', 'tenant-b', 'prove_lane', 'owner'),
 ]
 
-function provePersonas(): CodingProveHostOptions['personas'] {
-  const personas = new Map(GRANT.map(p => [p.id, p]))
+/**
+ * P25-3b: a sidecar-less admin (`shared_any`, declared `admin`) beside a `shared_any` member, the dedicated recon
+ * pair, and an explicit `prove_lane` owner seat.
+ */
+const ELEVATED_GRANT = [
+  grantPersona('recon_r1', 'tenant-e', 'recon_only', 'member'),
+  grantPersona('recon_r2', 'tenant-f', 'recon_only', 'member'),
+  grantPersona('admin_a1', 'tenant-a', 'shared_any', 'admin'),
+  grantPersona('member_m1', 'tenant-b', 'shared_any', 'member'),
+  grantPersona('prove_p2', 'tenant-c', 'prove_lane', 'owner'),
+]
+
+function provePersonas(grant: readonly ResolvedPersona[] = GRANT): CodingProveHostOptions['personas'] {
+  const personas = new Map(grant.map(p => [p.id, p]))
   const seam = {
     swarmRuntime: { personas },
     principals: projectV9Principals(personas).principals,
@@ -73,7 +89,7 @@ function provePersonas(): CodingProveHostOptions['personas'] {
 }
 
 /** The real local-lab approval judge of a tier-3 `auto_review` run (the broker's state-change decision). */
-function localLabJudge() {
+function localLabJudge(disposableObjects: RunDisposableObjectPort = UNTRACKED_DISPOSABLE_OBJECTS) {
   const runRow = {
     id: 'run-djblh-s1',
     projectId: 'proj-lab',
@@ -104,7 +120,7 @@ function localLabJudge() {
     new Map(),
     [],
     'prove_or_fork',
-    UNTRACKED_DISPOSABLE_OBJECTS,
+    disposableObjects,
   ).isStateChangeApproved!
   return (method: string, path: string, hopCustody: HopCustody) =>
     approve(ORIGIN, method, path, { hopCustody, body: null, headers: {} })
@@ -121,7 +137,7 @@ interface SentHop {
 type ForkMode = 'forkable' | 'unforkable' | 'checkout_fails'
 
 /** One explore host over a fake transport (the judge refuses a destructive shared write before the wire). */
-function labOf(mode: ForkMode) {
+function labOf(mode: ForkMode, grant: readonly ResolvedPersona[] = GRANT) {
   const forks = { checkedOut: [] as string[], disposed: [] as string[] }
   const forkUniverse: ProveForkUniversePort =
     mode === 'unforkable'
@@ -140,7 +156,8 @@ function labOf(mode: ForkMode) {
         }
   const sent: SentHop[] = []
   const counters: string[] = []
-  const judge = localLabJudge()
+  const ledger = new RunDisposableObjectLedger()
+  const judge = localLabJudge({ kind: 'tracked', ledger })
   const send: CodingProveHostOptions['send'] = async (persona, req) => {
     const url = new URL(req.url)
     const method = (req.method ?? 'GET').toUpperCase()
@@ -151,7 +168,14 @@ function labOf(mode: ForkMode) {
     }
     const universe = req.forkDial?.forkId ?? url.origin
     sent.push({ persona, method, url: url.href, universe, hopCustody })
-    return { status: method === 'DELETE' ? 204 : 200, headers: {}, body: '{}' }
+    if (method !== 'POST') return { status: method === 'DELETE' ? 204 : 200, headers: {}, body: '{}' }
+    // A create answers a fresh row the host's disposable-object ledger binds as run-created.
+    const responseJson = { id: 9001 }
+    ledger.recordCreateExchange({
+      ...{ origin: url.origin, method, pathAndQuery: url.pathname, status: 201, locationHeader: null },
+      ...{ responseJson, exchangeId: `ex-${sent.length}`, roundMints: [] },
+    })
+    return { status: 201, headers: {}, body: JSON.stringify(responseJson) }
   }
   const host = createCodingProveHost({
     ...proveHostTestPorts(),
@@ -161,7 +185,7 @@ function labOf(mode: ForkMode) {
     allowedOrigins: [ORIGIN, ASSETS],
     onCounter: name => void counters.push(name),
     send,
-    personas: provePersonas(),
+    personas: provePersonas(grant),
   })
   return { host, forks, sent, counters }
 }
@@ -329,5 +353,76 @@ describe('DJBLH S1: an unforkable target keeps shared_recon_readonly explore cus
     assert.match(String(out.returnValue), /shared_recon_destructive_refused/)
     assert.ok(lab.sent.every(h => h.universe === ORIGIN && h.hopCustody === 'shared_explore'))
     assert.deepEqual(lab.forks.checkedOut, [])
+  })
+})
+
+describe('P25-3b: an unforkable explore round admits elevated shared_any personas under the shared recon judge', () => {
+  const SCRIPT = `
+    const views = kovo.personas.filter(p => p.exploreSendable).map(p => p.id)
+    const code = async (persona, req) => {
+      try { return (await kovo.http(persona, req)).status }
+      catch (e) { return /shared_recon_destructive_refused/.test(e.message) ? 'shared_recon_destructive_refused' : e.reasonCode ?? e.message }
+    }
+    return {
+      views,
+      read: await code('admin_a1', '/api/v1/notes/1'),
+      member: await code('member_m1', '/api/v1/notes/1'),
+      proveSeat: await code('prove_p2', '/api/v1/notes/1'),
+      create: await code('admin_a1', { method: 'POST', url: '/api/invoices' }),
+      deleteCreated: await code('admin_a1', { method: 'DELETE', url: '/api/invoices/9001' }),
+      deleteSeeded: await code('admin_a1', { method: 'DELETE', url: '/api/v1/notes/1' }),
+      privilege: await code('admin_a1', { method: 'POST', url: '/api/roles' }),
+      credential: await code('admin_a1', { method: 'POST', url: '/api/users/reset-password' }),
+    }`
+
+  it('the admin reads, creates and deletes its own disposable row; seeded / privilege / credential writes stay refused', async () => {
+    const lab = labOf('unforkable', ELEVATED_GRANT)
+    const out = await lab.host.runExploreScript({ script: SCRIPT, timeoutMs: 4_000 })
+    assert.equal(out.ok, true, JSON.stringify(out.error ?? out.consoleLines))
+    assert.deepEqual(out.returnValue, {
+      views: ['admin_a1', 'recon_r1', 'recon_r2', 'anonymous'],
+      read: 200,
+      // A non-elevated shared_any account beside dedicated recon seats stays reserved (unchanged custody).
+      member: 'persona_reserved_for_prove',
+      // An explicit prove_lane seat stays reserved whatever its declared role.
+      proveSeat: 'persona_reserved_for_prove',
+      create: 201,
+      deleteCreated: 204,
+      deleteSeeded: 'shared_recon_destructive_refused',
+      privilege: 'shared_recon_destructive_refused',
+      credential: 'shared_recon_destructive_refused',
+    })
+    assert.deepEqual(
+      lab.sent.map(h => [h.persona, h.method, new URL(h.url).pathname, h.hopCustody]),
+      [
+        ['admin_a1', 'GET', '/api/v1/notes/1', 'shared_explore'],
+        ['admin_a1', 'POST', '/api/invoices', 'shared_explore'],
+        ['admin_a1', 'DELETE', '/api/invoices/9001', 'shared_explore'],
+      ],
+    )
+    assert.ok(lab.counters.includes('coding_prove.explore.reserved_persona_refused'))
+    assert.deepEqual(lab.forks.checkedOut, [])
+  })
+
+  it('a bound port whose checkout fails admits the admin too, and the prove_lane seat stays reserved', async () => {
+    const lab = labOf('checkout_fails', ELEVATED_GRANT)
+    const out = await lab.host.runExploreScript({
+      timeoutMs: 4_000,
+      script: `
+        const code = async p => { try { return (await kovo.http(p, '/api/v1/notes/1')).status } catch (e) { return e.reasonCode ?? e.message } }
+        return { admin: await code('admin_a1'), proveSeat: await code('prove_p2') }`,
+    })
+    assert.equal(out.ok, true, JSON.stringify(out.error))
+    assert.deepEqual(out.returnValue, { admin: 200, proveSeat: 'persona_reserved_for_prove' })
+  })
+
+  it('an auto-forked round on the same roster keeps every persona explore-sendable (DJBLH S1 unchanged)', async () => {
+    const lab = labOf('forkable', ELEVATED_GRANT)
+    const out = await lab.host.runExploreScript({
+      timeoutMs: 4_000,
+      script: `return kovo.personas.filter(p => !p.exploreSendable).map(p => p.id)`,
+    })
+    assert.equal(out.ok, true, JSON.stringify(out.error))
+    assert.deepEqual(out.returnValue, [])
   })
 })
