@@ -10,11 +10,17 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { PARAMETERIZED_MUTATOR_VARIANTS } from '../scripts/lib/clean-twin-mutator.mts'
+import type { TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
 import {
+  corpusTenancyInput,
   loadInlineTenancyCorpus,
   type PinnedCorpusCase,
 } from './helpers/ep-corpus-tenancy-input.ts'
-import { replayTenancyCanaryCausal } from './helpers/tenancy-canary-causal-replay.ts'
+import {
+  replayTenancyCanaryCausal,
+  replayTenancyCanaryInput,
+} from './helpers/tenancy-canary-causal-replay.ts'
 
 const PIN_ID = 'p2b6-gql-inert-id-mention-listing-392872e34772-fp'
 const LISTING = 'query Items { items { id tenant_id secret } }'
@@ -63,4 +69,24 @@ test('control: the same listing without the inert mention is an unscoped collect
   const r = replayTenancyCanaryCausal(withOperation({ query: LISTING }))
   assert.equal(r.kind, 'rejected', JSON.stringify(r))
   assert.equal(r.kind === 'rejected' ? r.reason : null, 'collection_audience_unscoped')
+})
+
+// R3-05 closed loop: the clean-twin mutator Family F variant `inert_body_mention_listing` turns every served safe read of a
+// confirming `read` corpus TP into this P0's shape. On the pre-fix kernel two of them confirmed; every one must reject.
+test('clean-twin F2e: every confirming read corpus TP mutated into an inert-mention GraphQL listing rejects', () => {
+  const f2e = PARAMETERIZED_MUTATOR_VARIANTS.find(v => v.variant === 'inert_body_mention_listing')
+  assert.ok(f2e, 'F2e variant not registered')
+  let reached = 0
+  for (const c of loadInlineTenancyCorpus()) {
+    if (!c.expected.confirmed || replayTenancyCanaryCausal(c).kind !== 'confirmed') continue
+    const input = corpusTenancyInput(c)
+    const r = f2e.mutate({ kind: 'oracle_input', oracle: 'tenancy_canary', input })
+    if (!r.applied) continue
+    assert.equal(r.mutated.kind, 'oracle_input')
+    if (r.mutated.kind !== 'oracle_input') continue
+    reached += 1
+    const out = replayTenancyCanaryInput(r.mutated.input as TenancyCanaryInput)
+    assert.notEqual(out.kind, 'confirmed', c.id)
+  }
+  assert.ok(reached > 0, 'F2e reaches no confirming read corpus TP')
 })
