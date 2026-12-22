@@ -267,6 +267,7 @@ const core = {
   runId: 'run_kis_formatted_canary',
   fsSentinels: { kind: 'unavailable', reason: 'unit-test' },
   fsSentinelHolds: new Map(),
+  planeCaptures: { kind: 'unavailable', reason: 'unit-test' },
 } as unknown as ProveHostCore
 function proofRound(t: TestContext) {
   const state = {

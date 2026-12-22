@@ -122,20 +122,30 @@ export function bindRunLabSensors(
     binding,
     planeCaptures: { kind: 'bound', port: { smtp: raw.smtp, http: raw.http, sensors } },
     admit: factLog => {
-      const read = factLog.admitSensorEnvelope(signSensorFactEnvelope(raw.sensors.envelope(), signingKey))
+      const read = factLog.admitSensorEnvelope(
+        signSensorFactEnvelope(raw.sensors.envelope(), signingKey),
+      )
       if (read.kind === 'admitted') {
         graph.trace.count('coding_prove.p6a.envelope_admitted')
-        event('coding_prove.p6a.envelope_admitted', 'Lab sensor envelope admitted into the run fact log.', {
-          trust: read.trust,
-          status: read.envelope.status,
-          records: read.envelope.records.length,
-          secretsWatched: watched,
-        })
+        event(
+          'coding_prove.p6a.envelope_admitted',
+          'Lab sensor envelope admitted into the run fact log.',
+          {
+            trust: read.trust,
+            status: read.envelope.status,
+            records: read.envelope.records.length,
+            secretsWatched: watched,
+          },
+        )
       } else {
         graph.trace.count('coding_prove.p6a.envelope_rejected')
-        event('coding_prove.p6a.envelope_rejected', 'Lab sensor envelope rejected by the run fact log.', {
-          code: read.code,
-        })
+        event(
+          'coding_prove.p6a.envelope_rejected',
+          'Lab sensor envelope rejected by the run fact log.',
+          {
+            code: read.code,
+          },
+        )
       }
     },
   }

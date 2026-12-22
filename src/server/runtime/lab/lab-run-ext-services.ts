@@ -23,7 +23,10 @@ import type { LabPhysicalSensorJournal } from './physical-sensor-envelope.ts'
 export interface LabExtPlaneCapturePort {
   readonly smtp: Pick<MockSmtpInbox, 'list' | 'get' | 'extractLinks' | 'telemetry'>
   readonly http: Pick<MockHttpSink, 'exchanges' | 'exchange' | 'telemetry'>
-  readonly sensors: Pick<LabPhysicalSensorJournal, 'envelope' | 'status' | 'telemetry' | 'watchSecret'>
+  readonly sensors: Pick<
+    LabPhysicalSensorJournal,
+    'envelope' | 'status' | 'telemetry' | 'watchSecret'
+  >
 }
 
 /** A run's capture planes: `bound` once its ext host is bound, else `unbound` (never a silent empty plane). */

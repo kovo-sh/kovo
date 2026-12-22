@@ -92,13 +92,15 @@ async function driveLiveRun(
       bindingKind = session.labSensors.binding.kind
       const seam = buildV9LiveSeam(session, { kind: 'disabled_no_llm' })
       drive(session, seam)
-      seam.onComplete?.(
-        { turnsExecuted: 0, assets: [], confirmedFindings: [] } as never,
-        { kind: 'unavailable', reason: 'session_disposed' },
-      )
+      seam.onComplete?.({ turnsExecuted: 0, assets: [], confirmedFindings: [] } as never, {
+        kind: 'unavailable',
+        reason: 'session_disposed',
+      })
     },
   })
-  const events = storage.eventsAfter(runId, 0, 10_000).map(e => ({ kind: e.kind, detail: e.detail }))
+  const events = storage
+    .eventsAfter(runId, 0, 10_000)
+    .map(e => ({ kind: e.kind, detail: e.detail }))
   const counters = {
     watched: graph.trace.get('lab.physical_sensor.secrets_watched'),
     admitted: graph.trace.get('coding_prove.p6a.envelope_admitted'),
@@ -208,19 +210,24 @@ describe('W0-C lab-scoped P6A sensors over the live run spine', () => {
   })
 
   test('a remote non-lab run reports unavailable_non_lab and watches / admits nothing', async () => {
-    const run = await driveLiveRun('https://app-a.example.test', 'public', null, (session, seam) => {
-      assert.deepEqual(session.labSensors.binding, { kind: 'unavailable_non_lab' })
-      assert.equal(seam.v9PlaneCaptures.kind, 'unavailable')
-      // The callback watch still registers; no lab journal is fabricated.
-      const deferred: Array<() => void> = []
-      watchRunSecret(
-        { runId: session.run.id, planeCaptures: seam.v9PlaneCaptures },
-        { deferred },
-        { secretKind: 'fs_sentinel', value: 'remote-secret-value' },
-      )
-      assert.equal(deferred.length, 1)
-      for (const release of deferred) release()
-    })
+    const run = await driveLiveRun(
+      'https://app-a.example.test',
+      'public',
+      null,
+      (session, seam) => {
+        assert.deepEqual(session.labSensors.binding, { kind: 'unavailable_non_lab' })
+        assert.equal(seam.v9PlaneCaptures.kind, 'unavailable')
+        // The callback watch still registers; no lab journal is fabricated.
+        const deferred: Array<() => void> = []
+        watchRunSecret(
+          { runId: session.run.id, planeCaptures: seam.v9PlaneCaptures },
+          { deferred },
+          { secretKind: 'fs_sentinel', value: 'remote-secret-value' },
+        )
+        assert.equal(deferred.length, 1)
+        for (const release of deferred) release()
+      },
+    )
     assert.equal(run.bindingKind, 'unavailable_non_lab')
     assert.deepEqual(
       { ...run.counters },
@@ -238,7 +245,10 @@ describe('W0-C lab-scoped P6A sensors over the live run spine', () => {
     const trace = createSeamTrace()
     const graph = {
       trace,
-      storage: { event: (_r: string, kind: string, _m: string, detail: Record<string, unknown>) => events.push({ kind, detail }) },
+      storage: {
+        event: (_r: string, kind: string, _m: string, detail: Record<string, unknown>) =>
+          events.push({ kind, detail }),
+      },
       scope: { defer: () => undefined },
     } as unknown as Parameters<typeof bindRunLabSensors>[0]
     const sensors = bindRunLabSensors(

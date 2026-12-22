@@ -211,6 +211,7 @@ function hostCore(port: ProveHostCore['fsSentinels']): ProveHostCore {
     fsSentinelHolds: new Map(),
     evidence: { kind: 'unbound' },
     onCounter: (name: string) => counters.push(name),
+    planeCaptures: { kind: 'unavailable', reason: 'unit-test' },
   } as unknown as ProveHostCore
 }
 
