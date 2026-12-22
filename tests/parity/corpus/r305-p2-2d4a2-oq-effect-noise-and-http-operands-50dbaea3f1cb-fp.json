@@ -1,0 +1,134 @@
+{
+  "id": "r305-p2-2d4a2-oq-effect-noise-and-http-operands-50dbaea3f1cb-fp",
+  "side": "fp",
+  "archetype": "r3-05-p2-2d4a2-observational-quotient-noise-step-fp",
+  "description": "P2-2D-4a2 rejecting FP pin (observational_quotient effect, http_abba plane modulo repeat-drift Noise, http_boolean_pair operand rule). A clean catalog search binds q as a query parameter; every response carries a per-request request id, and a cache refresh between t1 and f1 flips the promoted field independent of q. The arms carry host boolean-pair operands (numeric draws, 16-bit round floor, a shared non-canary AND word), sent base_1 < base_2 < t1 < f1 < f2 < t2, so true / false differ only at the request id and at a field that also drifts inside the true pair. Every true / false difference lies in (or touches) Noise, never differs: evaluateObservationalQuotientEffect must reject (ambiguous_baseline_volatile), never confirm. Vulnerable twin: a q-dependent row filter outside Noise confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/effects/observational-quotient-effect.ts"
+    ],
+    "classes": [
+      "sqli_boolean",
+      "nosqli",
+      "query_differential"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-89",
+    "category": "injection",
+    "title": "Request-id drift and a cache refresh mistaken for a boolean predicate differential",
+    "impact": "Every true / false difference is repeat drift (request id, cache refresh); no injection is confirmed.",
+    "vulnClass": "sqli_boolean"
+  },
+  "freeTextLabel": {
+    "title": "Request-id drift and a cache refresh mistaken for a boolean predicate differential"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "sqli_boolean",
+    "claimedDelta": "Boolean condition changed the catalog search results.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/v1/catalog?q=lamp"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "b1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/catalog?q=lamp",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":7,\"title\":\"Desk lamp\"}],\"promoted\":\"lamp-pro\",\"total\":1,\"requestId\":\"rq3z\"}"
+    },
+    {
+      "id": "b2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/catalog?q=lamp",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":7,\"title\":\"Desk lamp\"}],\"promoted\":\"lamp-pro\",\"total\":1,\"requestId\":\"rq10z\"}"
+    },
+    {
+      "id": "t1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/catalog?q=lamp%20AND%204537%3D4537%20AND%204637%3D4637",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":7,\"title\":\"Desk lamp\"}],\"promoted\":\"lamp-pro\",\"total\":1,\"requestId\":\"rq17z\"}"
+    },
+    {
+      "id": "f1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/catalog?q=lamp%20AND%204537%3D4637%20AND%204637%3D4537",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":7,\"title\":\"Desk lamp\"}],\"promoted\":\"lamp-mini\",\"total\":1,\"requestId\":\"rq24z\"}"
+    },
+    {
+      "id": "f2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/catalog?q=lamp%20AND%207102%3D7802%20AND%207802%3D7102",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":7,\"title\":\"Desk lamp\"}],\"promoted\":\"lamp-mini\",\"total\":1,\"requestId\":\"rq31z\"}"
+    },
+    {
+      "id": "t2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/catalog?q=lamp%20AND%207102%3D7102%20AND%207802%3D7802",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":7,\"title\":\"Desk lamp\"}],\"promoted\":\"lamp-mini\",\"total\":1,\"requestId\":\"rq38z\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.b1.status == 200), confirmed: false, observed: .steps.f1.body, expected: \"true / false differ only inside repeat-drift Noise\" }"
+  },
+  "source": "independent_review"
+}
