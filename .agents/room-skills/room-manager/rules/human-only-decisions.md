@@ -1,6 +1,6 @@
 # Human-Only Decisions (Never Set `recommended`)
 
-This file is the **single canonical list** of decisions that MUST wait for explicit human approval. On any `<pino-action>` card covering these decisions, **omit `recommended` completely** — never auto-pick, never change autonomously, never ship with `recommended`.
+This file is the **single canonical list** of decisions that MUST wait for explicit human approval. On a `<pino-action>` card, **omit `recommended` only when the `lean=take` option itself triggers one of items 1–5** — never auto-pick it, never change it autonomously. When the `lean=take` option is an exempt bug fix, read-only audit or approved-track continuation, mark it `recommended`, even if another option on the card is a trajectory pivot or rollback.
 
 **State the stance anyway:** a sign-off card still omits `recommended`, but its `<evidence>` carries one `Lean: <take|hold|against> <option> — <one-line reason>` line, every option carries `lean="take|hold|against"` (a quiet badge, never an auto-pick) and plain-English `before=` / `after=` trade-off examples, so the user never has to ask which option the agents favor.
 
@@ -23,7 +23,7 @@ This file is the **single canonical list** of decisions that MUST wait for expli
 - **Non-agent-loop refactors in `boundary/`, `discovery/`, or `protocol/`:** item 2's concurrency/gating trigger applies strictly to core agent-loop governance in `src/server/engine/**`, `src/server/runtime/**`, and `src/server/verify/coding-prove/**`.
 - **Straightforward confirmation-kernel fixes:** clean-twin `FP_P0` / `0.0%`-FP soundness fixes and clear single-root-cause kernel bug fixes **auto-dispatch directly through R3-05 `--allow-kernel --kernel-review`** (fresh independent Opus review per R3-05 rule 6 + rejecting FP counterexample pin) without waiting on a `<pino-action>` card (never blind-landed).
 - **Starting a normal new coding DAG for an approved audit/council:** per item 5, use a 1-tap `<pino-action>` card **with** `recommended` (item 5 lists the only unrecommended exceptions).
-- **Wire-verifiable Bitter-Lesson upgrades:** premise upgrades and wordlist replacements keep `recommended` when they hold the strict 0.0% clean-twin FP bar and pass independent cross-family kernel review, rejecting FP corpus pins, and 0 clean-twin FPs.
+- **Wire-verifiable Bitter-Lesson upgrades:** premise upgrades and wordlist replacements keep `recommended` when they hold the strict 0.0% clean-twin FP bar and pass the independent fresh-session Opus R3-05 review, rejecting FP corpus pins, and 0 clean-twin FPs.
 - **Protocol or wire-format physical ceilings:** e.g. the ZIP u16 `22 + 65535 = 65_557`-byte EOCD ceiling (physical format bounds are NOT invented caps under `#3`).
 - **Standard CVSS/severity calibration & strict `0.0%`-FP defaults for new oracles:** routine scoring calibration and conservative `0.0%`-FP defaults are NOT sign-off gates.
 - **Ordinary seat dissents on internal design taste:** document dissents under `Dissent (<Seat>)` rather than escalating them to `H<n>` / human sign-off gates.
