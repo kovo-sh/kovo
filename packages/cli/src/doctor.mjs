@@ -29,6 +29,9 @@ function check(id, title, required, status, detail, hint) {
   return { id, title, required, status, detail, ...(status === PASS ? {} : hint ? { hint } : {}) }
 }
 
+/** A probe that could not run: Kovo's own `CliError` or a child process that failed to spawn (injected runners). */
+const isProbeFailure = error => error instanceof CliError || String(error?.syscall ?? '').startsWith('spawn')
+
 function firstLine(text) {
   return String(text ?? '').trim().split('\n').filter(Boolean).at(-1)?.slice(0, 200) ?? ''
 }
@@ -520,10 +523,19 @@ export async function runDoctor(ctx, flags) {
 
     // 2c. Chromium sandbox where Kovo runs it: a sandboxed launch in the kovo container (`sandbox-userns.mjs`); a probe
     // that cannot run is a WARN, never a PASS. On native Linux the host AppArmor userns sysctl explains (and fails) it.
+    // A probe that throws (CliError, spawn failure) is one required FAIL row; the other checks still report.
     timed(ctx, async () => {
-      const sandbox = await checkChromiumSandbox(ctx, config)
+      const title = 'Chromium sandbox (user namespaces)'
+      let sandbox
+      try {
+        sandbox = await checkChromiumSandbox(ctx, config)
+      } catch (error) {
+        if (!isProbeFailure(error)) throw error
+        return check('apparmor-userns', title, true, FAIL, `sandbox probe failed: ${error.message}`,
+          error.hint ?? 'Run `kovo up`, then re-run `kovo doctor`.')
+      }
       const status = { pass: PASS, fail: FAIL, unknown: WARN }[sandbox.kind]
-      return check('apparmor-userns', 'Chromium sandbox (user namespaces)', sandbox.kind !== 'unknown', status, sandbox.detail, sandbox.hint)
+      return check('apparmor-userns', title, sandbox.kind !== 'unknown', status, sandbox.detail, sandbox.hint)
     }),
 
     // 3. docker compose v2
