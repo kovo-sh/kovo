@@ -127,6 +127,7 @@ test('R4-H-19.1: 2,500 rotating-cookie + rotating-CSRF responses through one jar
     const method = i % 5 === 0 ? 'POST' : 'GET'
     const res = await broker.executeHttp(
       {
+        hopCustody: 'host_choreography',
         origin: APP_ORIGIN,
         method,
         pathAndQuery: '/kovo-qa-run-rot-10k-account/profile',
@@ -184,9 +185,13 @@ test('R4-H-19.1: 2,500 rotating-cookie + rotating-CSRF responses through one jar
     maxRedactedSecretsPerRun: 8,
   })
   const delGrant = makeGrant({ runId: 'run-del' })
-  await delBroker.executeHttp({ origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/login', runId: 'run-del', session: 's1' }, delGrant, signal)
+  await delBroker.executeHttp({
+    hopCustody: 'host_choreography',
+    origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/login', runId: 'run-del', session: 's1' }, delGrant, signal)
   assert.equal(brokerRunStateCounts(delBroker, 'run-del').redactedSecrets, 1)
-  const logoutRes = await delBroker.executeHttp({ origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/logout', runId: 'run-del', session: 's1' }, delGrant, signal)
+  const logoutRes = await delBroker.executeHttp({
+    hopCustody: 'host_choreography',
+    origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/logout', runId: 'run-del', session: 's1' }, delGrant, signal)
   assert.ok(!logoutRes.body.includes('temp_del_secret_9999'), 'deleted cookie still scrubbed on logout response itself')
   assert.equal(brokerRunStateCounts(delBroker, 'run-del').redactedSecrets, 0, 'deleted cookie unregistered after logout')
 })
@@ -220,7 +225,9 @@ test('R4-H-19.2: shared/cloned jar reference counting preserves setup jar secret
 
   // Setup jar receives initial secret
   await broker.executeHttp(
-    { origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/setup', runId: 'run-refcount', assignmentId: 'a1', sessionGroupRole: 'setup', session: 's1' },
+    {
+      hopCustody: 'host_choreography',
+      origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/setup', runId: 'run-refcount', assignmentId: 'a1', sessionGroupRole: 'setup', session: 's1' },
     grant,
     signal,
   )
@@ -228,7 +235,9 @@ test('R4-H-19.2: shared/cloned jar reference counting preserves setup jar secret
 
   // Probe jar clones setup jar and rotates its cookie -> setup jar's secret MUST remain registered (refCount=1)!
   const probeRes = await broker.executeHttp(
-    { origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/probe', runId: 'run-refcount', assignmentId: 'a1', sessionGroupRole: 'probe', session: 's1' },
+    {
+      hopCustody: 'host_choreography',
+      origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/probe', runId: 'run-refcount', assignmentId: 'a1', sessionGroupRole: 'probe', session: 's1' },
     grant,
     signal,
   )
@@ -241,7 +250,9 @@ test('R4-H-19.2: shared/cloned jar reference counting preserves setup jar secret
 
   // Further probe rotation replaces only probe's secret, keeping setup's secret intact
   await broker.executeHttp(
-    { origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/probe', runId: 'run-refcount', assignmentId: 'a1', sessionGroupRole: 'probe', session: 's1' },
+    {
+      hopCustody: 'host_choreography',
+      origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/probe', runId: 'run-refcount', assignmentId: 'a1', sessionGroupRole: 'probe', session: 's1' },
     grant,
     signal,
   )
@@ -296,7 +307,9 @@ test('R4-H-19.3: genuine cap overflow fails closed BEFORE sending on mutating re
   const signal = AbortSignal.timeout(10_000)
 
   for (const path of ['/fill-1', '/fill-2', '/fill-3']) {
-    await brokerFull.executeHttp({ origin: APP_ORIGIN, method: 'GET', pathAndQuery: path, runId: 'run-cap-presend', session: 's1' }, grantA, signal)
+    await brokerFull.executeHttp({
+      hopCustody: 'host_choreography',
+      origin: APP_ORIGIN, method: 'GET', pathAndQuery: path, runId: 'run-cap-presend', session: 's1' }, grantA, signal)
   }
   assert.equal(brokerRunStateCounts(brokerFull, 'run-cap-presend').redactedSecrets, 3)
   const callsBeforeMutate = transportCalls
@@ -304,6 +317,7 @@ test('R4-H-19.3: genuine cap overflow fails closed BEFORE sending on mutating re
   await assert.rejects(
     () => brokerFull.executeHttp(
       {
+        hopCustody: 'host_choreography',
         origin: APP_ORIGIN,
         method: 'POST',
         pathAndQuery: '/kovo-qa-run-cap-presend-transfer',
@@ -337,10 +351,13 @@ test('R4-H-19.3: genuine cap overflow fails closed BEFORE sending on mutating re
   })
   const grantB = makeGrant({ runId: 'run-cap-burst', storage: store })
   for (const path of ['/fill-1', '/fill-2']) {
-    await brokerBurst.executeHttp({ origin: APP_ORIGIN, method: 'GET', pathAndQuery: path, runId: 'run-cap-burst', session: 's1' }, grantB, signal)
+    await brokerBurst.executeHttp({
+      hopCustody: 'host_choreography',
+      origin: APP_ORIGIN, method: 'GET', pathAndQuery: path, runId: 'run-cap-burst', session: 's1' }, grantB, signal)
   }
   const burstRes = await brokerBurst.executeHttp(
     {
+      hopCustody: 'host_choreography',
       origin: APP_ORIGIN,
       method: 'POST',
       pathAndQuery: '/kovo-qa-run-cap-burst-mutate',
@@ -359,7 +376,9 @@ test('R4-H-19.3: genuine cap overflow fails closed BEFORE sending on mutating re
   const callsAfterBurst = transportCalls
   await assert.rejects(
     () => brokerBurst.executeHttp(
-      { origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/after-saturation', runId: 'run-cap-burst', session: 's1' },
+      {
+        hopCustody: 'host_choreography',
+        origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/after-saturation', runId: 'run-cap-burst', session: 's1' },
       grantB,
       signal,
     ),
@@ -419,7 +438,9 @@ test('R4-H-19.4: resolveRunSafetyBudgets exposes workload-scaled finite caps & h
   const signal = AbortSignal.timeout(10_000)
   return (async () => {
     for (let i = 1; i <= 4; i += 1) {
-      await broker.executeHttp({ origin: APP_ORIGIN, method: 'GET', pathAndQuery: `/s${i}`, runId: 'run-warn', session: 's1' }, grant, signal)
+      await broker.executeHttp({
+        hopCustody: 'host_choreography',
+        origin: APP_ORIGIN, method: 'GET', pathAndQuery: `/s${i}`, runId: 'run-warn', session: 's1' }, grant, signal)
     }
     const warnEvents = events.filter(e => e.kind === 'broker.redaction_capacity_warning')
     assert.equal(warnEvents.length, 1, 'high-watermark warning should emit once at >=80% utilization')

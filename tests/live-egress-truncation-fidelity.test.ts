@@ -89,6 +89,7 @@ async function sendOnce(maxBodyBytes: number | null) {
   const factLog = new HostFactLog()
   const ctx = egressCtx(maxBodyBytes, factLog)
   const res = await createV9BrokerTransport(ctx)({
+    hopCustody: 'isolated_prove',
     origin,
     method: 'GET',
     path: '/items/1',

@@ -8,6 +8,7 @@ import type { ConfigEnv } from '../../core/config/index.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import type { AdmissionGrant } from './request-admission.ts'
 import type { MultipartBodyPart, StateChangeApprovalContext } from './approval-judge.ts'
+import type { BrokerHopCustody } from './approval-judge-state-change.ts'
 
 /** Internal redirect callback used by the broker to enforce the current effective scope policy. */
 export type AdmissionScopeHopValidator = (url: URL, redirectHop: boolean) => AdmissionDecision
@@ -157,8 +158,12 @@ export interface AdmissionRequest {
   isRedeemedToken?: ((tokenDigestSha256: string) => boolean) | undefined
   runId?: string | undefined
   assignmentId?: string | undefined
-  /** Host-only hop custody forwarded into the Tier-3 approval context (local-lab recon guard). */
-  hopCustody?: StateChangeApprovalContext['hopCustody']
+  /**
+   * Host-only hop custody forwarded into the Tier-3 approval context (local-lab recon guard): every broker HTTP
+   * admission (`toAdmissionRequest`, the h1 redirect target) carries its required `BrokerHttpRequest.hopCustody`;
+   * absent only on scope-hop and WebSocket admissions.
+   */
+  hopCustody?: BrokerHopCustody | undefined
 }
 
 export interface AdmissionDecision {

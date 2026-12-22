@@ -75,7 +75,9 @@ test('enforces DNS public-IP check, 8-hop redirect scope, abort-before-dial, and
     transport: async url => { attempted.push(url.origin); throw new Error('Should not dial private IP') },
   })
   await assert.rejects(
-    privateBroker.executeHttp({ origin: northstar, method: 'GET', pathAndQuery: '/' }, makeGrant(), AbortSignal.timeout(5_000)),
+    privateBroker.executeHttp({
+      hopCustody: 'host_choreography',
+      origin: northstar, method: 'GET', pathAndQuery: '/' }, makeGrant(), AbortSignal.timeout(5_000)),
     /public addresses/,
   )
   assert.equal(attempted.length, 0)
@@ -83,14 +85,18 @@ test('enforces DNS public-IP check, 8-hop redirect scope, abort-before-dial, and
   // local-lab requires BOTH grant.allowLocalLab=true AND KOVO_ALLOW_LOCAL_LAB=1
   await withEnv({ KOVO_ALLOW_LOCAL_LAB: undefined }, () =>
     assert.rejects(
-      privateBroker.executeHttp({ origin: northstar, method: 'GET', pathAndQuery: '/' }, makeGrant({ allowLocalLab: true }), AbortSignal.timeout(5_000)),
+      privateBroker.executeHttp({
+        hopCustody: 'host_choreography',
+        origin: northstar, method: 'GET', pathAndQuery: '/' }, makeGrant({ allowLocalLab: true }), AbortSignal.timeout(5_000)),
       /public addresses/,
     ),
   )
   {
     using _env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
     await assert.rejects(
-      privateBroker.executeHttp({ origin: northstar, method: 'GET', pathAndQuery: '/' }, makeGrant({ allowLocalLab: false }), AbortSignal.timeout(5_000)),
+      privateBroker.executeHttp({
+        hopCustody: 'host_choreography',
+        origin: northstar, method: 'GET', pathAndQuery: '/' }, makeGrant({ allowLocalLab: false }), AbortSignal.timeout(5_000)),
       /public addresses/,
     )
     const labBroker = new RequestBroker({
@@ -98,7 +104,7 @@ test('enforces DNS public-IP check, 8-hop redirect scope, abort-before-dial, and
       transport: async () => ({ status: 200, headers: { 'content-type': 'text/plain' }, body: 'local-lab-ok' }),
     })
     const labRes = await labBroker.executeHttp(
-      { origin: northstar, method: 'GET', pathAndQuery: '/lab' },
+      { hopCustody: 'host_choreography', origin: northstar, method: 'GET', pathAndQuery: '/lab' },
       makeGrant({ allowLocalLab: true }),
       AbortSignal.timeout(5_000),
     )
@@ -114,7 +120,9 @@ test('enforces DNS public-IP check, 8-hop redirect scope, abort-before-dial, and
   })
   const ac = new AbortController()
   const reqPromise = assert.rejects(
-    abortBroker.executeHttp({ origin: northstar, method: 'GET', pathAndQuery: '/' }, makeGrant(), ac.signal),
+    abortBroker.executeHttp({
+      hopCustody: 'host_choreography',
+      origin: northstar, method: 'GET', pathAndQuery: '/' }, makeGrant(), ac.signal),
     /revoked/,
   )
   ac.abort(new Error('scope revoked'))
@@ -135,7 +143,7 @@ test('enforces DNS public-IP check, 8-hop redirect scope, abort-before-dial, and
     },
   })
   const eightRes = await eightHopBroker.executeHttp(
-    { origin: northstar, method: 'GET', pathAndQuery: '/?hop=0', followRedirects: true },
+    { hopCustody: 'host_choreography', origin: northstar, method: 'GET', pathAndQuery: '/?hop=0', followRedirects: true },
     makeGrant(),
     AbortSignal.timeout(5_000),
   )
@@ -150,7 +158,9 @@ test('enforces DNS public-IP check, 8-hop redirect scope, abort-before-dial, and
     },
   })
   await assert.rejects(
-    nineHopBroker.executeHttp({ origin: northstar, method: 'GET', pathAndQuery: '/?hop=0', followRedirects: true }, makeGrant(), AbortSignal.timeout(5_000)),
+    nineHopBroker.executeHttp({
+      hopCustody: 'host_choreography',
+      origin: northstar, method: 'GET', pathAndQuery: '/?hop=0', followRedirects: true }, makeGrant(), AbortSignal.timeout(5_000)),
     /redirect limit/,
   )
 
@@ -159,18 +169,22 @@ test('enforces DNS public-IP check, 8-hop redirect scope, abort-before-dial, and
     transport: async () => ({ status: 302, headers: { location: 'https://unapproved.example/leak' } }),
   })
   await assert.rejects(
-    escapeBroker.executeHttp({ origin: northstar, method: 'GET', pathAndQuery: '/', followRedirects: true }, makeGrant(), AbortSignal.timeout(5_000)),
+    escapeBroker.executeHttp({
+      hopCustody: 'host_choreography',
+      origin: northstar, method: 'GET', pathAndQuery: '/', followRedirects: true }, makeGrant(), AbortSignal.timeout(5_000)),
     /outside.*scope/,
   )
 
   // Path > 8 KiB and raw Authorization/Cookie headers are rejected
   await assert.rejects(
-    eightHopBroker.executeHttp({ origin: northstar, method: 'GET', pathAndQuery: '/' + 'a'.repeat(8193) }, makeGrant(), AbortSignal.timeout(5_000)),
+    eightHopBroker.executeHttp({
+      hopCustody: 'host_choreography',
+      origin: northstar, method: 'GET', pathAndQuery: '/' + 'a'.repeat(8193) }, makeGrant(), AbortSignal.timeout(5_000)),
     /8 KiB/,
   )
   await assert.rejects(
     eightHopBroker.executeHttp(
-      { origin: northstar, method: 'GET', pathAndQuery: '/', headers: { Authorization: 'Bearer nope' } },
+      { hopCustody: 'host_choreography', origin: northstar, method: 'GET', pathAndQuery: '/', headers: { Authorization: 'Bearer nope' } },
       makeGrant(),
       AbortSignal.timeout(5_000),
     ),
@@ -194,19 +208,25 @@ test('enforces Tiers 0-3 capabilities and Tier 3 HITL approval requests', async 
   const sig = AbortSignal.timeout(5_000)
 
   // Tier 0 blocks all live traffic
-  await assert.rejects(broker.executeHttp({ origin: northstar, method: 'GET', pathAndQuery: '/' }, makeGrant({ tier: 0 }), sig), /Tier 0/)
+  await assert.rejects(broker.executeHttp({
+    hopCustody: 'host_choreography',
+    origin: northstar, method: 'GET', pathAndQuery: '/' }, makeGrant({ tier: 0 }), sig), /Tier 0/)
 
   // Tier 1 allows GET/HEAD/OPTIONS, blocks POST
-  const t1 = await broker.executeHttp({ origin: northstar, method: 'GET', pathAndQuery: '/health' }, makeGrant({ tier: 1 }), sig)
+  const t1 = await broker.executeHttp({
+    hopCustody: 'host_choreography',
+    origin: northstar, method: 'GET', pathAndQuery: '/health' }, makeGrant({ tier: 1 }), sig)
   assert.equal(t1.status, 200)
-  await assert.rejects(broker.executeHttp({ origin: northstar, method: 'POST', pathAndQuery: '/mutate' }, makeGrant({ tier: 1 }), sig), /Tier 3/)
+  await assert.rejects(broker.executeHttp({
+    hopCustody: 'host_choreography',
+    origin: northstar, method: 'POST', pathAndQuery: '/mutate' }, makeGrant({ tier: 1 }), sig), /Tier 3/)
 
   // Tier 2 allows an explicitly allowlisted sandbox POST,
   // blocks non-idempotent/non-allowlisted POST. (The legacy path-substring "idempotent POST"
   // predicate no longer bypasses authorization: a Tier-2 write needs the operator's explicit
   // sandboxWriteAllowlist entry, which is what this regression now uses.)
   const gqlOk = await broker.executeHttp(
-    { origin: northstar, method: 'POST', pathAndQuery: '/graphql', body: '{"query":"{ __typename }"}' },
+    { hopCustody: 'host_choreography', origin: northstar, method: 'POST', pathAndQuery: '/graphql', body: '{"query":"{ __typename }"}' },
     makeGrant({
       tier: 2,
       sandboxWriteAllowlist: [{ origin: northstar, method: 'POST', pathPattern: '/graphql' }],
@@ -215,21 +235,23 @@ test('enforces Tiers 0-3 capabilities and Tier 3 HITL approval requests', async 
   )
   assert.equal(gqlOk.status, 200)
   await assert.rejects(
-    broker.executeHttp({ origin: northstar, method: 'PUT', pathAndQuery: '/items/1' }, makeGrant({ tier: 2 }), sig),
+    broker.executeHttp({
+      hopCustody: 'host_choreography',
+      origin: northstar, method: 'PUT', pathAndQuery: '/items/1' }, makeGrant({ tier: 2 }), sig),
     /Tier 3/,
   )
 
   // Tier 3 throws BrokerApprovalRequired until approved
   await assert.rejects(
     broker.executeHttp(
-      { origin: northstar, method: 'POST', pathAndQuery: '/state-probe' },
+      { hopCustody: 'host_choreography', origin: northstar, method: 'POST', pathAndQuery: '/state-probe' },
       makeGrant({ tier: 3, isStateChangeApproved: tier3ApprovalRequired }),
       sig,
     ),
     err => err instanceof BrokerApprovalRequired,
   )
   const approvedRes = await broker.executeHttp(
-    { origin: northstar, method: 'POST', pathAndQuery: '/state-probe' },
+    { hopCustody: 'host_choreography', origin: northstar, method: 'POST', pathAndQuery: '/state-probe' },
     makeGrant({
       tier: 3,
       isStateChangeApproved: (o, m, p) =>
@@ -343,13 +365,17 @@ test('isolates persona secrets at 0600, strips auth on cross-origin redirect, an
 
   // Direct request to origin NOT in persona.originAllowlist is rejected
   await assert.rejects(
-    broker.executeHttp({ origin: docsOrigin, method: 'GET', pathAndQuery: '/private', persona: 'tenant_a' }, grant, AbortSignal.timeout(5_000)),
+    broker.executeHttp({
+      hopCustody: 'host_choreography',
+      origin: docsOrigin, method: 'GET', pathAndQuery: '/private', persona: 'tenant_a' }, grant, AbortSignal.timeout(5_000)),
     /originAllowlist/,
   )
 
   // Cross-origin redirect from allowlisted northstar -> docsOrigin injects on hop 1, STRIPS on hop 2
   const redirEx = await broker.executeHttp(
-    { origin: northstar, method: 'GET', pathAndQuery: '/redirect-cross', persona: 'tenant_a', followRedirects: true },
+    {
+      hopCustody: 'host_choreography',
+      origin: northstar, method: 'GET', pathAndQuery: '/redirect-cross', persona: 'tenant_a', followRedirects: true },
     grant,
     AbortSignal.timeout(5_000),
   )
@@ -424,7 +450,7 @@ test('isolates persona secrets at 0600, strips auth on cross-origin redirect, an
     },
   })
   const rotatedEx = await rotateBroker.executeHttp(
-    { origin: northstar, method: 'GET', pathAndQuery: '/rotated', persona: 'tenant_a' },
+    { hopCustody: 'host_choreography', origin: northstar, method: 'GET', pathAndQuery: '/rotated', persona: 'tenant_a' },
     grant,
     AbortSignal.timeout(5_000),
   )
@@ -452,11 +478,15 @@ test('opens defensive circuit breaker on 5xx spikes and paces (never breaks) the
   })
   const grant = makeGrant({ audit: outcome => audits.push(outcome) })
   for (let i = 0; i < 4; i += 1) {
-    const res = await broker5xx.executeHttp({ origin: northstar, method: 'GET', pathAndQuery: `/p${i}` }, grant, AbortSignal.timeout(5_000))
+    const res = await broker5xx.executeHttp({
+      hopCustody: 'host_choreography',
+      origin: northstar, method: 'GET', pathAndQuery: `/p${i}` }, grant, AbortSignal.timeout(5_000))
     assert.equal(res.status, 503)
   }
   await assert.rejects(
-    broker5xx.executeHttp({ origin: northstar, method: 'GET', pathAndQuery: '/p4' }, grant, AbortSignal.timeout(5_000)),
+    broker5xx.executeHttp({
+      hopCustody: 'host_choreography',
+      origin: northstar, method: 'GET', pathAndQuery: '/p4' }, grant, AbortSignal.timeout(5_000)),
     err => err instanceof BrokerCircuitOpen,
   )
   assert.equal(broker5xx.isCircuitOpen(northstar), true)
@@ -465,7 +495,9 @@ test('opens defensive circuit breaker on 5xx spikes and paces (never breaks) the
   // Subsequent request fails fast without dialing transport
   const callsBefore = transportCalls
   await assert.rejects(
-    broker5xx.executeHttp({ origin: northstar, method: 'GET', pathAndQuery: '/p5' }, grant, AbortSignal.timeout(5_000)),
+    broker5xx.executeHttp({
+      hopCustody: 'host_choreography',
+      origin: northstar, method: 'GET', pathAndQuery: '/p5' }, grant, AbortSignal.timeout(5_000)),
     err => err instanceof BrokerCircuitOpen,
   )
   assert.equal(transportCalls, callsBefore)
@@ -478,11 +510,13 @@ test('opens defensive circuit breaker on 5xx spikes and paces (never breaks) the
     circuitWindowMs: 30_000,
   })
   for (let i = 0; i < 7; i += 1) {
-    const res = await broker429.executeHttp({ origin: northstar, method: 'GET', pathAndQuery: `/r${i}` }, makeGrant(), AbortSignal.timeout(5_000))
+    const res = await broker429.executeHttp({
+      hopCustody: 'host_choreography',
+      origin: northstar, method: 'GET', pathAndQuery: `/r${i}` }, makeGrant(), AbortSignal.timeout(5_000))
     assert.equal(res.status, 429)
   }
   const exhausting = await broker429.executeHttp(
-    { origin: northstar, method: 'GET', pathAndQuery: '/r7' },
+    { hopCustody: 'host_choreography', origin: northstar, method: 'GET', pathAndQuery: '/r7' },
     makeGrant(),
     AbortSignal.timeout(5_000),
   )

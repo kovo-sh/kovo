@@ -19,13 +19,13 @@ import type { ProveOobCustodyPort } from '../verify/coding-prove/prove-host-port
 import type { LiveRoleDenialLedger } from './live-role-denial-ledger.ts'
 import type { NamedSecret } from '../redact.ts'
 import type {
-  Option7HttpTransport,
+  EngineHttpResponse,
   Option7RunResult,
   Option7TurnDriver,
 } from './engine-contracts.ts'
 import type { AssetFrontierStoreOptions } from './engine-types.ts'
 import type { V9WebSocketTransport } from './live-adapters.ts'
-import type { RunDeadline } from './live-egress.ts'
+import type { RunDeadline, V9EngineHttpRequest } from './live-egress.ts'
 import type { Option7TurnRecord } from './live-transcript-writer.ts'
 import type { GridPrincipal, GridRoute } from './proxy-grid.ts'
 import type { WorkerShellPool } from './worker-shell-pool.ts'
@@ -93,6 +93,9 @@ export interface V9ProveRoundBroker {
   >
 }
 
+/** The run broker's HTTP egress: every hop carries its seam-stamped `hopCustody` (`createSeamSend`). */
+export type V9BrokerHttpTransport = (req: V9EngineHttpRequest) => Promise<EngineHttpResponse>
+
 export interface V9Option7ExecutionSeam {
   readonly storage: V9Option7StorageSeam
   /** Root Agent sub-worker topology (operator `workerConcurrencyOverride` -> `explicitOverride`); absent => scaled. */
@@ -101,13 +104,13 @@ export interface V9Option7ExecutionSeam {
   readonly v9ProveRoundBroker?: V9ProveRoundBroker | null
   /** The run's live LLM port: its ONE turn driver + the tactical pool's model and effective context window. */
   readonly v9Llm?: V9SeamLlm | null
-  readonly v9Transport?: Option7HttpTransport | null
+  readonly v9Transport?: V9BrokerHttpTransport | null
   /**
    * Opens the post-worker adjudicator's OWN egress over the run broker (`openAdjudicatorEgress`): a fresh run-limit
    * context bound to the Tier 2 pass `deadline`, never Phase 1's latched `timed_out` (same signal, budget, grant,
    * breaker and fact log).
    */
-  readonly v9AdjudicatorTransportOf: (deadline: RunDeadline) => Option7HttpTransport
+  readonly v9AdjudicatorTransportOf: (deadline: RunDeadline) => V9BrokerHttpTransport
   readonly v9WebSocketTransport?: V9WebSocketTransport | null
   /** The run's real broker-proxied `ScopedBrowser`, grant-bound to the approved origins (`bindScopedBrowserGrant`). */
   readonly browser: ScopedBrowserRuntime | null

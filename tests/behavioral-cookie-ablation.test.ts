@@ -64,7 +64,9 @@ async function runPersonas(cookies: Readonly<Record<string, string>>) {
   const outcomes: Record<string, 'ok' | 'quarantined'> = {}
   for (const handle of Object.keys(cookies)) {
     try {
-      await broker.executeHttp({ origin, method: 'GET', pathAndQuery: '/api/v1/me', persona: handle }, grant, signal)
+      await broker.executeHttp({
+        hopCustody: 'host_choreography',
+        origin, method: 'GET', pathAndQuery: '/api/v1/me', persona: handle }, grant, signal)
       outcomes[handle] = 'ok'
     } catch (err) {
       assert.match(String(err), /Persona scope mismatch/)

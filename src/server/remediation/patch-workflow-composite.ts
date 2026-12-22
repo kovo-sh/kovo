@@ -114,6 +114,7 @@ async function replayTerminalRead(
         ...(rbHeaders ? { headers: rbHeaders } : {}),
         ...(rbBody !== undefined && rbBody !== null ? { body: rbBody } : {}),
         followRedirects: false,
+        hopCustody: 'host_choreography',
         sessionGroupRole: 'control',
         ...(ctx.runId ? { runId: ctx.runId } : {}),
         ...(ctx.assignmentId ? { assignmentId: ctx.assignmentId } : {}),

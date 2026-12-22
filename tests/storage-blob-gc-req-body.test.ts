@@ -217,6 +217,7 @@ const sendLab = (
 ) =>
   broker.executeHttp(
     {
+      hopCustody: 'host_choreography',
       origin: labOrigin,
       method,
       pathAndQuery,

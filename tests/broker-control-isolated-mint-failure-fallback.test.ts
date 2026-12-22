@@ -82,12 +82,13 @@ function harness(mint: MintIsolatedSessionHandler) {
     assignmentId: 'a1',
   } as const
   const controlReq: BrokerHttpRequest = {
+    hopCustody: 'host_choreography',
     ...base,
     pathAndQuery: '/api/items/control',
     sessionGroupRole: 'control',
     session: 'ctrl-arm',
   }
-  const sharedReq: BrokerHttpRequest = { ...base, pathAndQuery: '/api/items/shared' }
+  const sharedReq: BrokerHttpRequest = { hopCustody: 'host_choreography', ...base, pathAndQuery: '/api/items/shared' }
   return { runId, grant, broker, audits, wire, controlReq, sharedReq, mints: () => mintCalls }
 }
 

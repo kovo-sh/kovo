@@ -174,6 +174,7 @@ async function replayHost(t: Pick<TestContext, 'after'>, twin: Twin) {
       const { ex, exchangeId } = await brokered(
         'asg-prove',
         {
+          hopCustody: 'host_choreography',
           origin: url.origin,
           method: req.method.toUpperCase() as HttpMethod,
           pathAndQuery: `${url.pathname}${url.search}`,
@@ -217,6 +218,7 @@ async function replayHost(t: Pick<TestContext, 'after'>, twin: Twin) {
         const { ex } = await brokered(
           'asg-sibling',
           {
+            hopCustody: 'host_choreography',
             origin,
             method: 'PATCH',
             pathAndQuery: SIBLING_PATH,

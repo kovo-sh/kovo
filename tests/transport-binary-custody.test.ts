@@ -143,7 +143,7 @@ async function exchange(
     const events: CustodyEvent[] = []
     try {
       const res = await broker.executeHttp(
-        { origin, method: 'GET', pathAndQuery: path, ...extra },
+        { hopCustody: 'host_choreography', origin, method: 'GET', pathAndQuery: path, ...extra },
         grantFor(origin, events),
         AbortSignal.timeout(5_000),
       )

@@ -302,6 +302,7 @@ function proveHost(origin: string, personas: Record<string, Persona>, rows: read
     send: async (actor, req, signal) => {
       const url = new URL(req.url)
       const brokerReq: BrokerHttpRequest = {
+        hopCustody: 'host_choreography',
         origin: url.origin,
         method: req.method.toUpperCase() as HttpMethod,
         pathAndQuery: `${url.pathname}${url.search}`,

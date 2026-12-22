@@ -22,6 +22,7 @@ import type { CsrfBind } from '../../../replay-spec.ts'
 import { classifyApqTier1Negotiation, evaluateReadOnlyPrivilegedGuard } from '../../core/scope/policy.ts'
 import type { OperationDisposition } from '../../core/discovery/operation-ledger-types.ts'
 import { headerCI } from '../../core/http/header-read.ts'
+import type { HopCustody } from '../../core/ports/kovo-scan-runtime-http.ts'
 import { asRawCallerHeaders, type RawCallerHeaders } from '../../core/http/header-planes.ts'
 import { CONNECTION_SPECIFIC } from '../../core/http/hop-by-hop.ts'
 import { redact, SENSITIVE_HTTP_HEADER_RE } from '../../redact.ts'
@@ -188,15 +189,17 @@ export interface BrowserQuiesceHold {
  * `EXCLUSIVE_PROVE` lease of the proof round the visit runs for (its worker + token), so the round's own page never
  * waits out the round's hold; `hop_lease` enters on the broker's own per-hop lease (yielding to every foreign hold).
  */
-export type BrowserHopQuiesce =
+export type BrowserHopQuiesce = (
   | { readonly kind: 'hop_lease' }
   | { readonly kind: 'round_lease'; readonly hold: BrowserQuiesceHold }
+) & { readonly hopCustody: HopCustody }
 
 /** Resolves the admission of a subrequest to `origin` (a proof round's lease there, else a broker hop lease). */
 export type BrowserQuiesceOf = (origin: string) => Promise<BrowserHopQuiesce>
 
-/** The admission of a visit made on behalf of no proof round: every subrequest enters on a broker hop lease. */
-export const HOP_LEASE_ONLY: BrowserQuiesceOf = () => Promise.resolve({ kind: 'hop_lease' })
+/** A visit made on behalf of no proof round: every subrequest enters on a broker hop lease as a shared explore hop. */
+export const HOP_LEASE_ONLY: BrowserQuiesceOf = () =>
+  Promise.resolve({ kind: 'hop_lease', hopCustody: 'shared_explore' })
 
 /** Broker request fields of an admission: a round lease rides its worker (the barrier refuses any other) and token. */
 function brokerLeaseOf(quiesce: BrowserHopQuiesce): { readonly assignmentId?: string; readonly leaseToken?: string } {
@@ -626,7 +629,7 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
         ? { browserInitiator: { kind: 'app_js', resourceType } }
         : {}),
       ...scope,
-      ...lease, onQuiesceAdmitted: hop.onQuiesceAdmitted,
+      ...lease, hopCustody: admission.hopCustody, onQuiesceAdmitted: hop.onQuiesceAdmitted,
       // Documents keep their 3xx so Chromium follows natively and SPA routers hydrate at the real URL.
       followRedirects: resourceType !== 'document',
       // Pages need whole bodies: request the registered ceiling (never the 1 MiB default) and fail closed past it.

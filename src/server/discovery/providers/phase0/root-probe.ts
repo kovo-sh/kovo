@@ -87,6 +87,7 @@ export async function probeOriginLiveness(
           method: 'GET',
           pathAndQuery: path,
           followRedirects: true,
+          hopCustody: 'shared_explore',
           disableAutoReauth: true,
           runId: params.runId,
           assignmentId: params.assignmentId,

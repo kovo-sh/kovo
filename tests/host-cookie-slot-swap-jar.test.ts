@@ -87,6 +87,7 @@ function harness(personas?: Grant['personas']) {
   /** One GET on `session` (plus host-only fields), returning the `Cookie` header it presented. */
   const send = async (path: string, extra: Partial<BrokerHttpRequest>): Promise<string> => {
     const req: BrokerHttpRequest = {
+      hopCustody: 'host_choreography',
       origin: ORIGIN,
       method: 'GET',
       pathAndQuery: path,
@@ -102,6 +103,7 @@ function harness(personas?: Grant['personas']) {
     let capture: BrokerRawCapture | null = null
     const res = await broker.executeHttp(
       {
+        hopCustody: 'host_choreography',
         origin: ORIGIN,
         method: 'GET',
         pathAndQuery: path,

@@ -161,7 +161,7 @@ test('broker loopback: the shared persona own POST 201 row reaches the app; its 
   t.after(() => broker.disposeRun(runId))
   const send = (p: string, method: 'GET' | 'POST' | 'PUT', pathAndQuery: string) =>
     broker.executeHttp(
-      { origin: ORIGIN, persona: p, runId, assignmentId: 'a1', method, pathAndQuery },
+      { hopCustody: 'host_choreography', origin: ORIGIN, persona: p, runId, assignmentId: 'a1', method, pathAndQuery },
       grant,
       AbortSignal.timeout(2_000),
     )

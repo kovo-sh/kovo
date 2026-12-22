@@ -143,6 +143,7 @@ function buildRealTransport(storage: StoreType, run: Run, origins: readonly stri
   const signal = AbortSignal.timeout(20_000)
   const send = async (origin: string, method: HttpMethod, pathAndQuery: string): Promise<ToolRes> => {
     const res = await broker.executeHttp({
+      hopCustody: 'host_choreography',
       origin, method, pathAndQuery,
       runId: run.id, assignmentId: worker.id, scopeRevision: run.scopeRevision, followRedirects: false,
     }, grant, signal)

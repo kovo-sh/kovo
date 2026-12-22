@@ -121,6 +121,7 @@ test('Live maxRpsPerOrigin: updating run.maxRpsPerOrigin mid-run updates an exis
 
   // Warm the origin bucket at 10 RPS
   await execution.broker.executeHttp({
+    hopCustody: 'host_choreography',
     origin: APP_ORIGIN,
     method: 'GET',
     pathAndQuery: '/api/ping-1',
@@ -149,17 +150,20 @@ test('Live maxRpsPerOrigin: updating run.maxRpsPerOrigin mid-run updates an exis
 
   // First requests after the drop drain the clamped bucket; the next one must wait ~500ms (vs ~50ms at 20 RPS)
   await execution.broker.executeHttp({
+    hopCustody: 'host_choreography',
     origin: APP_ORIGIN,
     method: 'GET',
     pathAndQuery: '/api/slow-0',
   }, grant, AbortSignal.timeout(5_000))
   await execution.broker.executeHttp({
+    hopCustody: 'host_choreography',
     origin: APP_ORIGIN,
     method: 'GET',
     pathAndQuery: '/api/slow-1',
   }, grant, AbortSignal.timeout(5_000))
   const tStart = Date.now()
   await execution.broker.executeHttp({
+    hopCustody: 'host_choreography',
     origin: APP_ORIGIN,
     method: 'GET',
     pathAndQuery: '/api/slow-2',
@@ -178,9 +182,15 @@ test('Live maxRpsPerOrigin: updating run.maxRpsPerOrigin mid-run updates an exis
   await new Promise(resolve => setTimeout(resolve, 200))
   const fastStart = Date.now()
   await Promise.all([
-    execution.broker.executeHttp({ origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/api/fast-1' }, grant, AbortSignal.timeout(5_000)),
-    execution.broker.executeHttp({ origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/api/fast-2' }, grant, AbortSignal.timeout(5_000)),
-    execution.broker.executeHttp({ origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/api/fast-3' }, grant, AbortSignal.timeout(5_000)),
+    execution.broker.executeHttp({
+      hopCustody: 'host_choreography',
+      origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/api/fast-1' }, grant, AbortSignal.timeout(5_000)),
+    execution.broker.executeHttp({
+      hopCustody: 'host_choreography',
+      origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/api/fast-2' }, grant, AbortSignal.timeout(5_000)),
+    execution.broker.executeHttp({
+      hopCustody: 'host_choreography',
+      origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/api/fast-3' }, grant, AbortSignal.timeout(5_000)),
   ])
   const fastDeltaMs = Date.now() - fastStart
   checkPerfBudget({
@@ -243,6 +253,7 @@ test('BrokerDenied audit metadata: emits reason, method, path, persona in broker
   // Case 1: Tier-2 disallowed POST with approved persona + secret token echoed in query string
   await assert.rejects(
     execution.broker.executeHttp({
+      hopCustody: 'host_choreography',
       origin: APP_ORIGIN,
       method: 'POST',
       pathAndQuery: `/api/admin/delete?token=${secretToken}`,
@@ -289,6 +300,7 @@ test('BrokerDenied audit metadata: emits reason, method, path, persona in broker
   // Case 2: Out-of-scope anonymous GET
   await assert.rejects(
     execution.broker.executeHttp({
+      hopCustody: 'host_choreography',
       origin: 'https://out-of-scope.example.test',
       method: 'GET',
       pathAndQuery: '/private/data',
@@ -333,6 +345,7 @@ test('RequestBroker passes diagnostic meta on WebSocket and forbidden-header den
   // Forbidden Authorization header on HTTP request
   await assert.rejects(
     broker.executeHttp({
+      hopCustody: 'host_choreography',
       origin: APP_ORIGIN,
       method: 'GET',
       pathAndQuery: '/api/profile',

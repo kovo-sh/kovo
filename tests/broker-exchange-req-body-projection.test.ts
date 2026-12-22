@@ -124,7 +124,7 @@ describe('broker request-body projection', () => {
       for (const method of ['POST', 'PATCH', 'PUT'] as const) {
         const body = JSON.stringify({ title: `via-${method}`, n: 1 })
         const res = await broker.executeHttp(
-          { origin: h1Origin, method, pathAndQuery: '/items', headers: jsonHeaders, body },
+          { hopCustody: 'host_choreography', origin: h1Origin, method, pathAndQuery: '/items', headers: jsonHeaders, body },
           grant,
           sig,
         )
@@ -137,7 +137,7 @@ describe('broker request-body projection', () => {
       }
       for (const method of ['GET', 'DELETE', 'HEAD'] as const) {
         const res = await broker.executeHttp(
-          { origin: h1Origin, method, pathAndQuery: '/items' },
+          { hopCustody: 'host_choreography', origin: h1Origin, method, pathAndQuery: '/items' },
           grant,
           sig,
         )
@@ -154,6 +154,7 @@ describe('broker request-body projection', () => {
       h1Seen.length = 0
       const seeOther = await broker.executeHttp(
         {
+          hopCustody: 'host_choreography',
           origin: h1Origin,
           method: 'POST',
           pathAndQuery: '/see-other',
@@ -177,6 +178,7 @@ describe('broker request-body projection', () => {
       h1Seen.length = 0
       const temp = await broker.executeHttp(
         {
+          hopCustody: 'host_choreography',
           origin: h1Origin,
           method: 'PUT',
           pathAndQuery: '/temp-redirect',
@@ -206,6 +208,7 @@ describe('broker request-body projection', () => {
       h1Seen.length = 0
       const res = await broker.executeHttp(
         {
+          hopCustody: 'host_choreography',
           origin: h1Origin,
           method: 'POST',
           pathAndQuery: '/items',
@@ -233,6 +236,7 @@ describe('broker request-body projection', () => {
       const body = JSON.stringify({ via: 'h2', secret: CALLER_SECRET })
       const post = await broker.executeHttp2Exchange(
         {
+          hopCustody: 'host_choreography',
           origin: h2Origin,
           method: 'POST',
           pathAndQuery: '/items',
@@ -248,7 +252,7 @@ describe('broker request-body projection', () => {
       assert.ok(!post.reqBody.text.includes(CALLER_SECRET))
       assert.ok(post.reqBody.text.includes('"via":"h2"'))
       const get = await broker.executeHttp2Exchange(
-        { origin: h2Origin, method: 'GET', pathAndQuery: '/items' },
+        { hopCustody: 'host_choreography', origin: h2Origin, method: 'GET', pathAndQuery: '/items' },
         grant,
         sig,
       )

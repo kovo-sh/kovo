@@ -133,6 +133,7 @@ describe('the brokered retest hop tail records broker wire-auth custody', () => 
       personas: new Map(),
     }
     const brokerRequest: BrokerHttpRequest = {
+      hopCustody: 'host_choreography',
       origin,
       method: 'GET',
       pathAndQuery: '/api/me',

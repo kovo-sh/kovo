@@ -145,14 +145,18 @@ test('13a.1: per-run redactedSecrets isolates runs, fails closed on cap overflow
 
   // Fill Run A to exact cap (3 distinct secrets)
   for (const path of ['/a1', '/a2', '/a3']) {
-    const res = await broker.executeHttp({ origin: APP_ORIGIN, method: 'GET', pathAndQuery: path, runId: 'run-A', session: 's1' }, grantA, signal)
+    const res = await broker.executeHttp({
+      hopCustody: 'host_choreography',
+      origin: APP_ORIGIN, method: 'GET', pathAndQuery: path, runId: 'run-A', session: 's1' }, grantA, signal)
     assert.ok(!res.body.includes('secret-runA-'), `response on ${path} must scrub newly registered secret`)
   }
   assert.equal(broker.getRegisteredSecrets('run-A').length, 3)
 
   // Fill Run B to its own cap (3 distinct secrets) — must NEVER evict Run A's secrets!
   for (const path of ['/b1', '/b2', '/b3']) {
-    const res = await broker.executeHttp({ origin: APP_ORIGIN, method: 'GET', pathAndQuery: path, runId: 'run-B', session: 's1' }, grantB, signal)
+    const res = await broker.executeHttp({
+      hopCustody: 'host_choreography',
+      origin: APP_ORIGIN, method: 'GET', pathAndQuery: path, runId: 'run-B', session: 's1' }, grantB, signal)
     assert.ok(!res.body.includes('secret-runB-'), `response on ${path} must scrub Run B secret`)
   }
   assert.equal(broker.getRegisteredSecrets('run-A').length, 3, 'Run B must not evict Run A secrets')
@@ -164,7 +168,7 @@ test('13a.1: per-run redactedSecrets isolates runs, fails closed on cap overflow
 
   // Re-observing an existing secret at cap is idempotent and must succeed while redacting live secrets
   const dupRes = await broker.executeHttp(
-    { origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/a3-dup', runId: 'run-A', session: 's1' },
+    { hopCustody: 'host_choreography', origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/a3-dup', runId: 'run-A', session: 's1' },
     grantA,
     signal,
   )
@@ -174,7 +178,7 @@ test('13a.1: per-run redactedSecrets isolates runs, fails closed on cap overflow
   // 4th distinct secret in Run A MUST fail closed with typed RedactionCapacityError + degradation event
   await assert.rejects(
     () => broker.executeHttp(
-      { origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/a4-overflow', runId: 'run-A', session: 's1' },
+      { hopCustody: 'host_choreography', origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/a4-overflow', runId: 'run-A', session: 's1' },
       grantA,
       signal,
     ),
@@ -198,7 +202,7 @@ test('13a.1: per-run redactedSecrets isolates runs, fails closed on cap overflow
   const aSecrets = broker.getRegisteredSecrets('run-A').map(s => s.value)
   assert.deepEqual(aSecrets.sort(), ['secret-runA-0001', 'secret-runA-0002', 'secret-runA-0003'])
   const checkRes = await broker.executeHttp(
-    { origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/a-check', runId: 'run-A', session: 's1' },
+    { hopCustody: 'host_choreography', origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/a-check', runId: 'run-A', session: 's1' },
     grantA,
     signal,
   )
@@ -211,7 +215,7 @@ test('13a.1: per-run redactedSecrets isolates runs, fails closed on cap overflow
 
   // After disposal, Run A can cleanly register new secrets again
   const postDispose = await broker.executeHttp(
-    { origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/a4-overflow', runId: 'run-A', session: 's1' },
+    { hopCustody: 'host_choreography', origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/a4-overflow', runId: 'run-A', session: 's1' },
     grantA,
     signal,
   )
@@ -246,7 +250,7 @@ test('13a.2: unified resolveJarKey keeps HTTP session jars and sessionCookiesFor
     sessionGroupRole: 'probe' as const,
   }
   await broker.executeHttp(
-    { origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/bootstrap', ...reqScope },
+    { hopCustody: 'host_choreography', origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/bootstrap', ...reqScope },
     grantRun42,
     signal,
   )
@@ -311,14 +315,18 @@ test('13a.3: Execution.disposeRun purges all broker per-run maps to empty while 
 
     // 1. Populate sessionJars, redactedSecretsByRun, ephemeralTokenDigestsByRun, personaSessionOwnersByRun
     await broker.executeHttp(
-      { origin: APP_ORIGIN, method: 'GET', pathAndQuery: `/api/me?run=${runId}`, runId, session: 's1', persona: 'alice' },
+      {
+        hopCustody: 'host_choreography',
+        origin: APP_ORIGIN, method: 'GET', pathAndQuery: `/api/me?run=${runId}`, runId, session: 's1', persona: 'alice' },
       grant,
       signal,
     )
     // 2. Trigger personaScopeMismatchesByRun + personaScopeMismatchKeysByRun for this run
     await assert.rejects(
       () => broker.executeHttp(
-        { origin: APP_ORIGIN, method: 'GET', pathAndQuery: `/api/me?run=${runId}`, runId, session: 's2', persona: 'bob' },
+        {
+          hopCustody: 'host_choreography',
+          origin: APP_ORIGIN, method: 'GET', pathAndQuery: `/api/me?run=${runId}`, runId, session: 's2', persona: 'bob' },
         grant,
         signal,
       ),
@@ -327,7 +335,9 @@ test('13a.3: Execution.disposeRun purges all broker per-run maps to empty while 
     // 3. Populate latestScopeRevisionByRun (keeping jar alive by revoking at rev 0 or re-creating jar at rev 2)
     broker.revokeScope(runId, 2)
     await broker.executeHttp(
-      { origin: APP_ORIGIN, method: 'GET', pathAndQuery: `/api/me?run=${runId}`, runId, session: 's1', persona: 'alice', scopeRevision: 2 },
+      {
+        hopCustody: 'host_choreography',
+        origin: APP_ORIGIN, method: 'GET', pathAndQuery: `/api/me?run=${runId}`, runId, session: 's1', persona: 'alice', scopeRevision: 2 },
       grant,
       signal,
     )

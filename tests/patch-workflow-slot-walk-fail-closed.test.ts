@@ -168,7 +168,7 @@ test('(a) clipped producer walk fails the probe hop replay inconclusive through 
     injectedDigests: [],
   } as const
   const run = await executeHopTargets(scope, [
-    { ...target, req: { ...target.req }, injectedDigests: [] },
+    { ...target, req: { hopCustody: 'host_choreography', ...target.req }, injectedDigests: [] },
   ])
   assert.equal(run.failure?.outcome, 'inconclusive')
   assert.equal(run.failure?.errorCode, 'SLOT_WALK_TRUNCATED')

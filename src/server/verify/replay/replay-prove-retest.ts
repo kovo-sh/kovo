@@ -152,6 +152,7 @@ function brokerProveSend(
         ...(req.session !== undefined ? { session: roundSessionBrokerHandle(req.session) } : {}),
         ...(credentialed ? { persona } : {}),
         followRedirects: false,
+        hopCustody: 'host_choreography',
         ...(params.runId ? { runId: params.runId } : {}),
         ...(params.assignmentId ? { assignmentId: params.assignmentId } : {}),
       }

@@ -128,6 +128,7 @@ test('Tier 0/1/2 public runs remain prod_readonly and refuse writes', async t =>
 
   await assert.rejects(
     execution.broker.executeHttp({
+      hopCustody: 'host_choreography',
       origin: APP_ORIGIN,
       method: 'POST',
       pathAndQuery: '/api/items',
@@ -195,6 +196,7 @@ test('Tier 3 + yolo (Autonomous) runs proceed without silent prod_readonly or un
 
   // Untagged POST succeeds cleanly in Tier 3 + yolo
   const postRes = await execution.broker.executeHttp({
+    hopCustody: 'host_choreography',
     origin: APP_ORIGIN,
     method: 'POST',
     pathAndQuery: '/api/items',
@@ -205,6 +207,7 @@ test('Tier 3 + yolo (Autonomous) runs proceed without silent prod_readonly or un
 
   // DELETE also succeeds cleanly in Tier 3 + yolo
   const delRes = await execution.broker.executeHttp({
+    hopCustody: 'host_choreography',
     origin: APP_ORIGIN,
     method: 'DELETE',
     pathAndQuery: '/api/items/42',
@@ -215,6 +218,7 @@ test('Tier 3 + yolo (Autonomous) runs proceed without silent prod_readonly or un
   // Hard scope boundaries (routeDenylist & out-of-scope) STILL block with BrokerDenied
   await assert.rejects(
     execution.broker.executeHttp({
+      hopCustody: 'host_choreography',
       origin: APP_ORIGIN,
       method: 'POST',
       pathAndQuery: '/billing/charge',
@@ -240,6 +244,7 @@ test('Tier 3 + strict asks every write, and Tier 3 + auto_review escalates unapp
 
   await assert.rejects(
     strictExec.broker.executeHttp({
+      hopCustody: 'host_choreography',
       origin: APP_ORIGIN,
       method: 'POST',
       pathAndQuery: `/api/items?tenant=${strictTag}1`,
@@ -272,6 +277,7 @@ test('Tier 3 + strict asks every write, and Tier 3 + auto_review escalates unapp
 
   await assert.rejects(
     autoExec.broker.executeHttp({
+      hopCustody: 'host_choreography',
       origin: APP_ORIGIN,
       method: 'POST',
       pathAndQuery: taggedPostPath,
@@ -319,6 +325,7 @@ test('Tier 3 + strict asks every write, and Tier 3 + auto_review escalates unapp
   )
 
   const safePost = await autoExec.broker.executeHttp({
+    hopCustody: 'host_choreography',
     origin: APP_ORIGIN,
     method: 'POST',
     pathAndQuery: taggedPostPath,
@@ -330,6 +337,7 @@ test('Tier 3 + strict asks every write, and Tier 3 + auto_review escalates unapp
 
   await assert.rejects(
     autoExec.broker.executeHttp({
+      hopCustody: 'host_choreography',
       origin: APP_ORIGIN,
       method: 'DELETE',
       pathAndQuery: `/api/items/42?tenant=${autoTag}1`,
@@ -516,6 +524,7 @@ test('approveSimilarEndpoint creates consistent approved pattern + durable lease
   const grant = buildExecutionGrant(execution, storage, runId)
 
   const res = await execution.broker.executeHttp({
+    hopCustody: 'host_choreography',
     origin: APP_ORIGIN,
     method: 'DELETE',
     pathAndQuery: '/api/items/67890/',

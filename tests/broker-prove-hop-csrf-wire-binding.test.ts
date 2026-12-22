@@ -45,6 +45,7 @@ async function brokered(t: TestContext) {
     personas: new Map(),
   }
   const brokerRequest: BrokerHttpRequest = {
+    hopCustody: 'host_choreography',
     origin,
     method: 'POST',
     pathAndQuery: PATH,

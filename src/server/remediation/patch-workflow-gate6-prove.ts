@@ -81,6 +81,7 @@ function brokerProveSend(
       runId: scope.runId,
       ...(scope.assignmentId ? { assignmentId: scope.assignmentId } : {}),
       followRedirects: false,
+      hopCustody: 'host_choreography',
     }
     const startedAt = Date.now()
     const armed = armRawCapture(brokerReq)

@@ -204,6 +204,7 @@ async function runPatchWorkflowOnce(
                   origin: controlStep.request.origin,
                   method: controlStep.request.method,
                   pathAndQuery: controlStep.request.pathAndQuery,
+                  hopCustody: 'host_choreography',
                   persona: controlStep.request.persona,
                   ...(controlStep.request.headers ? { headers: controlStep.request.headers } : {}),
                 },

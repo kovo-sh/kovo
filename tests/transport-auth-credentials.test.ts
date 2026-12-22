@@ -172,7 +172,7 @@ test('broker: a `Token ghp_...` vault credential echoed bare is refused; a clean
   const sig = AbortSignal.timeout(5_000)
   const get = (pathAndQuery: string, headers?: Record<string, string>) =>
     broker.executeHttp(
-      { origin: ORIGIN, method: 'GET', pathAndQuery, runId: 'run-m6', headers },
+      { hopCustody: 'host_choreography', origin: ORIGIN, method: 'GET', pathAndQuery, runId: 'run-m6', headers },
       grant,
       sig,
     )

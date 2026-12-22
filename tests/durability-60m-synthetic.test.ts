@@ -215,7 +215,7 @@ describe('soft-200 RPC session expiry', () => {
     }
     const send = (path: string) =>
       broker.executeHttp(
-        { origin, method: 'GET', pathAndQuery: path, persona: 'member', headers: { rsc: '1' } },
+        { hopCustody: 'host_choreography', origin, method: 'GET', pathAndQuery: path, persona: 'member', headers: { rsc: '1' } },
         grant,
         AbortSignal.timeout(5_000),
       )

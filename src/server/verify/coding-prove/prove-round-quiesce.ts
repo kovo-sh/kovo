@@ -18,6 +18,8 @@ import {
   type ProveHostCore,
   type RoundQuietWindow,
 } from './prove-host-core.ts'
+import type { HopCustody } from '../../core/ports/kovo-scan-runtime-http.ts'
+import { hopCustodyOf } from './prove-fork-universe.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import type { RoundState } from './prove-round-state.ts'
 import {
@@ -38,8 +40,13 @@ export type ProveHopQuiesce =
   | { readonly kind: 'hop_lease' }
   | { readonly kind: 'round_lease'; readonly leaseToken: string }
 
-/** A round's admission resolver for the origin a broker entry targets (`kovo.browser` subrequests). */
-export type ProveRoundQuiesceOf = (origin: string) => Promise<ProveHopQuiesce>
+/**
+ * A round's admission resolver for the origin a broker entry targets (`kovo.browser` subrequests), with the round's
+ * host-stamped {@link HopCustody} every page hop carries to the broker's local-lab recon guard.
+ */
+export type ProveRoundQuiesceOf = (
+  origin: string,
+) => Promise<ProveHopQuiesce & { readonly hopCustody: HopCustody }>
 
 const HOP_LEASE: ProveHopQuiesce = Object.freeze({ kind: 'hop_lease' })
 /** An unarmed proof round (no claim at round open) holds the origin exactly as before C100: never lock-free. */
@@ -216,6 +223,9 @@ export function settleRoundIsolation(core: ProveHostCore, session: string): void
 
 /** `kovo.browser`'s per-subrequest admission: {@link roundHopQuiesceOf} under the round's effective signal. */
 export function roundBrowserQuiesceOf(core: ProveHostCore, state: RoundState): ProveRoundQuiesceOf {
-  return origin =>
-    roundHopQuiesceOf(core, state, origin, effectiveRoundSignal(state.signal), UNPLANTED_HOP)
+  // Page hops dial the canonical universe: an explore round's page is a `shared_explore` hop, a proof round's isolated.
+  return async origin => ({
+    ...(await roundHopQuiesceOf(core, state, origin, effectiveRoundSignal(state.signal), UNPLANTED_HOP)),
+    hopCustody: hopCustodyOf(core, state.explore, { kind: 'canonical' }),
+  })
 }

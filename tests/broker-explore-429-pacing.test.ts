@@ -49,6 +49,7 @@ function exploreBroker(threshold429: number) {
   const send = (path: string) =>
     broker.executeHttp(
       {
+        hopCustody: 'host_choreography',
         origin: ORIGIN,
         method: 'GET',
         pathAndQuery: path,

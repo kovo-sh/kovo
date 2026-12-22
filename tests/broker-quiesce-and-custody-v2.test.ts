@@ -45,6 +45,7 @@ function grantFor(origin: string, personas: readonly ResolvedPersona[] = []): Gr
 }
 
 const patch = (worker: string, extra: Partial<BrokerHttpRequest> = {}): BrokerHttpRequest => ({
+  hopCustody: 'host_choreography',
   origin: ORIGIN,
   method: 'PATCH',
   pathAndQuery: '/api/items/1',
@@ -76,6 +77,7 @@ test('exclusive hold gates foreign mutations, lets reads and leaseToken re-entry
   const abortedWrite = broker.executeHttp(patch('w-c'), grant, aborter.signal)
   const read = await broker.executeHttp(
     {
+      hopCustody: 'host_choreography',
       origin: ORIGIN,
       method: 'GET',
       pathAndQuery: '/api/items/1',
@@ -173,6 +175,7 @@ test('stale-generation 401: retried once on the healed generation; an opted-out 
   t.after(() => broker.closeTransport())
   const grant = grantFor(ORIGIN, [persona])
   const me = (extra: Partial<BrokerHttpRequest> = {}): BrokerHttpRequest => ({
+    hopCustody: 'host_choreography',
     origin: ORIGIN,
     method: 'GET',
     pathAndQuery: '/api/me',
@@ -223,6 +226,7 @@ test('an auth-mutated persona hop routes through custody but never re-auths or r
   t.after(() => broker.closeTransport())
   const res = await broker.executeHttp(
     {
+      hopCustody: 'host_choreography',
       origin: ORIGIN,
       method: 'GET',
       pathAndQuery: '/api/me',
@@ -272,6 +276,7 @@ test('ex24 single-session: first isolated mint detects eviction and adopts the c
   t.after(() => broker.closeTransport())
   const grant = grantFor(app.origin, [persona])
   const me = (extra: Partial<BrokerHttpRequest> = {}): BrokerHttpRequest => ({
+    hopCustody: 'host_choreography',
     origin: app.origin,
     method: 'GET',
     pathAndQuery: '/api/me',

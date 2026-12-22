@@ -231,6 +231,7 @@ describe('admission, broker, and transport audit fixes', () => {
     })
     try {
       await broker.executeHttp({
+        hopCustody: 'host_choreography',
         origin: APP_ORIGIN,
         method: 'GET',
         pathAndQuery: '/self-minted-control',
@@ -407,6 +408,7 @@ describe('admission, broker, and transport audit fixes', () => {
         audit: () => {},
       }
       const result = await broker.executeHttp({
+        hopCustody: 'host_choreography',
         origin: grant.scopePolicy!.targetOrigins[0]!,
         method: 'GET',
         pathAndQuery: '/cross',
@@ -433,6 +435,7 @@ describe('admission, broker, and transport audit fixes', () => {
 
       seen.length = 0
       const rewritten = await broker.executeHttp({
+        hopCustody: 'host_choreography',
         origin: grant.scopePolicy!.targetOrigins[0]!,
         method: 'POST',
         pathAndQuery: '/rewrite',
@@ -472,6 +475,7 @@ describe('admission, broker, and transport audit fixes', () => {
         audit: (outcome, origin, _status, meta) => denied.push({ outcome, origin, reason: meta?.reason }),
       }
       await assert.rejects(broker.executeHttp({
+        hopCustody: 'host_choreography',
         origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/redirect', followRedirects: true,
       }, grant, AbortSignal.timeout(5_000)), BrokerDenied)
       assert.deepEqual(calls, [`${APP_ORIGIN}/redirect`])
@@ -493,6 +497,7 @@ describe('admission, broker, and transport audit fixes', () => {
     try {
       const grant = brokerGrant({ scopePolicy: scopePolicy() })
       await assert.rejects(outside.executeHttp({
+        hopCustody: 'host_choreography',
         origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/redirect', followRedirects: true,
       }, grant, AbortSignal.timeout(5_000)), BrokerDenied)
       assert.deepEqual(calls, [`${APP_ORIGIN}/redirect`])
@@ -522,12 +527,14 @@ describe('admission, broker, and transport audit fixes', () => {
         },
       })
       await assert.rejects(broker.executeHttp({
+        hopCustody: 'host_choreography',
         origin: APP_ORIGIN, method: 'POST', pathAndQuery: '/start', body: '{}',
         headers: { 'Content-Type': 'application/json' },
       }, { ...grant, isStateChangeApproved: tier3ApprovalRequired }, AbortSignal.timeout(5_000)), BrokerApprovalRequired)
       assert.deepEqual(calls, [])
 
       const result = await broker.executeHttp({
+        hopCustody: 'host_choreography',
         origin: APP_ORIGIN, method: 'POST', pathAndQuery: '/start', body: '{}',
         headers: { 'Content-Type': 'application/json' },
       }, grant, AbortSignal.timeout(5_000))

@@ -364,6 +364,7 @@ export async function prepareBrokerCompositePreconditions(
       ...(headers ? { headers } : {}),
       ...(body !== undefined && body !== null ? { body } : {}),
       followRedirects: false,
+      hopCustody: 'host_choreography',
       sessionGroupRole: 'control',
       ...(ctx.runId ? { runId: ctx.runId } : {}),
       ...(ctx.assignmentId ? { assignmentId: ctx.assignmentId } : {}),

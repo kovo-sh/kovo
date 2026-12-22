@@ -236,6 +236,7 @@ test('A1a: sessionPool.rotate() updates headers seen by an already-cloned worker
   const workerB = buildExecutionGrant(execution, storage, runId)
 
   await execution.broker.executeHttp({
+    hopCustody: 'host_choreography',
     origin: APP_ORIGIN,
     method: 'GET',
     pathAndQuery: '/api/me',
@@ -253,6 +254,7 @@ test('A1a: sessionPool.rotate() updates headers seen by an already-cloned worker
 
   // Next request from ALREADY-CLONED workerA sends v2 immediately!
   await execution.broker.executeHttp({
+    hopCustody: 'host_choreography',
     origin: APP_ORIGIN,
     method: 'GET',
     pathAndQuery: '/api/me',
@@ -355,6 +357,7 @@ test('A1b: Execution.createBroker() wires reauth so a persona-bound 401 refreshe
 
   const { grant } = buildExecutionGrant(execution, storage, runId, labOrigin)
   const res = await execution.broker.executeHttp({
+    hopCustody: 'host_choreography',
     origin: labOrigin,
     method: 'GET',
     pathAndQuery: '/api/protected',
@@ -410,18 +413,21 @@ test('A2: bumping Run A scopeRevision to 3 does NOT cause BrokerDenied on Run B 
   // Seed jars for both Run A (rev 1) and Run B (rev 1)
   setCookieForNext = 'sid=run_a_rev1_cookie; Path=/'
   await broker.executeHttp({
+    hopCustody: 'host_choreography',
     origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/a-login',
     runId: 'run-a', assignmentId: 'w-a', session: 'jar', scopeRevision: 1,
   }, makeGrant('run-a', 1), AbortSignal.timeout(5_000))
 
   setCookieForNext = 'sid=run_b_rev1_cookie; Path=/'
   await broker.executeHttp({
+    hopCustody: 'host_choreography',
     origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/b-login',
     runId: 'run-b', assignmentId: 'w-b', session: 'jar', scopeRevision: 1,
   }, makeGrant('run-b', 1), AbortSignal.timeout(5_000))
 
   // Bump Run A to scopeRevision 3 (both via executeHttp and explicit revokeScope(runId, rev))
   const runARev3 = await broker.executeHttp({
+    hopCustody: 'host_choreography',
     origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/a-rev3',
     runId: 'run-a', assignmentId: 'w-a', session: 'jar', scopeRevision: 3,
   }, makeGrant('run-a', 3), AbortSignal.timeout(5_000))
@@ -432,6 +438,7 @@ test('A2: bumping Run A scopeRevision to 3 does NOT cause BrokerDenied on Run B 
   // Run A at stale rev 1 MUST still be rejected with BrokerDenied
   await assert.rejects(
     broker.executeHttp({
+      hopCustody: 'host_choreography',
       origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/a-stale',
       runId: 'run-a', assignmentId: 'w-a', scopeRevision: 1,
     }, makeGrant('run-a', 1), AbortSignal.timeout(5_000)),
@@ -441,6 +448,7 @@ test('A2: bumping Run A scopeRevision to 3 does NOT cause BrokerDenied on Run B 
   // Run B at rev 1 MUST succeed cleanly (both with req.runId and with only grant.scopePolicy.runId)
   // AND its jar cookie must remain intact!
   const runBRes = await broker.executeHttp({
+    hopCustody: 'host_choreography',
     origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/b-rev1',
     runId: 'run-b', assignmentId: 'w-b', session: 'jar', scopeRevision: 1,
   }, makeGrant('run-b', 1), AbortSignal.timeout(5_000))
@@ -448,6 +456,7 @@ test('A2: bumping Run A scopeRevision to 3 does NOT cause BrokerDenied on Run B 
   assert.equal(observedCookies.at(-1)?.cookie, 'sid=run_b_rev1_cookie', 'Run B jar must not be evicted by Run A scope bump')
 
   const runBFromPolicyRes = await broker.executeHttp({
+    hopCustody: 'host_choreography',
     origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/b-rev1-policy-id',
   }, makeGrant('run-b', 1), AbortSignal.timeout(5_000))
   assert.equal(runBFromPolicyRes.status, 200)
@@ -455,6 +464,7 @@ test('A2: bumping Run A scopeRevision to 3 does NOT cause BrokerDenied on Run B 
   // revokeScope('default', 5) raises only the default run floor: a new Run C at rev 1 is not locked out
   broker.revokeScope('default', 5)
   const runCRes = await broker.executeHttp({
+    hopCustody: 'host_choreography',
     origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/c-rev1',
     runId: 'run-c', scopeRevision: 1,
   }, makeGrant('run-c', 1), AbortSignal.timeout(5_000))
@@ -462,6 +472,7 @@ test('A2: bumping Run A scopeRevision to 3 does NOT cause BrokerDenied on Run B 
 
   await assert.rejects(
     broker.executeHttp({
+      hopCustody: 'host_choreography',
       origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/default-stale',
       scopeRevision: 1,
     }, {
@@ -500,6 +511,7 @@ test('Grant propagation: project.sandboxWriteAllowlist and run.approvalPolicy pr
 
   // Matching non-multipart POST on Tier-2 public run succeeds via sandboxWriteAllowlist
   const allowedPost = await execution.broker.executeHttp({
+    hopCustody: 'host_choreography',
     origin: APP_ORIGIN,
     method: 'POST',
     pathAndQuery: '/api/sandbox/create',
@@ -512,6 +524,7 @@ test('Grant propagation: project.sandboxWriteAllowlist and run.approvalPolicy pr
   // Non-matching POST on the same Tier-2 public run is still denied
   await assert.rejects(
     execution.broker.executeHttp({
+      hopCustody: 'host_choreography',
       origin: APP_ORIGIN,
       method: 'POST',
       pathAndQuery: '/api/other/create',
@@ -559,6 +572,7 @@ test('Grant propagation: project.sandboxWriteAllowlist and run.approvalPolicy pr
   }))
   await assert.rejects(
     execution.broker.executeHttp({
+      hopCustody: 'host_choreography',
       origin: APP_ORIGIN,
       method: 'POST',
       pathAndQuery: '/api/items',

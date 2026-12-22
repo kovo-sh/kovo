@@ -169,7 +169,9 @@ test('JSON login, automatic bearer refresh rotation, header injection, zero secr
 
   const grant = makeGrant({ personas: resolvedBefore, secrets: personaSecrets(resolvedBefore) })
   const ex1 = await broker.executeHttp(
-    { origin: targetOrigin, method: 'GET', pathAndQuery: '/cross', persona: 'user_a', followRedirects: true },
+    {
+      hopCustody: 'host_choreography',
+      origin: targetOrigin, method: 'GET', pathAndQuery: '/cross', persona: 'user_a', followRedirects: true },
     grant,
     AbortSignal.timeout(5_000),
   )

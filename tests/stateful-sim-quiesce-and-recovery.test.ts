@@ -658,6 +658,7 @@ function startBreakerRequest(w: BreakerWorld, fate: BreakerRequest['fate']): Bre
   const send = () =>
     w.broker.executeHttp(
       {
+        hopCustody: 'host_choreography',
         origin: LAB_ORIGIN,
         method: 'POST',
         pathAndQuery: `/w/${req.id}`,

@@ -233,12 +233,12 @@ test('RequestBroker consumes reader custody on the H1 and native H2 exchange pat
     try {
       const sig = AbortSignal.timeout(5_000)
       const viaH1 = await broker.executeHttp(
-        { origin: h1, method: 'GET', pathAndQuery: '/x' },
+        { hopCustody: 'host_choreography', origin: h1, method: 'GET', pathAndQuery: '/x' },
         grantFor(h1),
         sig,
       )
       const viaH2 = await broker.executeHttp2Exchange(
-        { origin: h2, method: 'GET', pathAndQuery: '/x' },
+        { hopCustody: 'host_choreography', origin: h2, method: 'GET', pathAndQuery: '/x' },
         grantFor(h2),
         sig,
       )

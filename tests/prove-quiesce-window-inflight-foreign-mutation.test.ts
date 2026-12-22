@@ -136,7 +136,7 @@ function liveTransport(origin: string, factLog: HostFactLog) {
   } as unknown as V9EgressCtx
   const transport = createV9BrokerTransport(egress)
   return (method: string, path: string): Promise<EngineHttpResponse> =>
-    transport({ origin, method, path, headers: { 'content-type': 'application/json' }, body: '{}' })
+    transport({ hopCustody: 'isolated_prove', origin, method, path, headers: { 'content-type': 'application/json' }, body: '{}' })
 }
 
 /** Wait until the fixture has received `count` held resets (the sibling's request is on the wire). */

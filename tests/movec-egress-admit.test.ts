@@ -547,7 +547,9 @@ test('R2-H-19: truncated gzip HTTP/1.1 response settles cleanly and releases per
     const deadline = AbortSignal.timeout(10_000)
     const started = Date.now()
     await assert.rejects(
-      broker.executeHttp({ origin, method: 'GET', pathAndQuery: '/truncated-gzip', timeoutMs: 30_000 }, grant, deadline),
+      broker.executeHttp({
+        hopCustody: 'host_choreography',
+        origin, method: 'GET', pathAndQuery: '/truncated-gzip', timeoutMs: 30_000 }, grant, deadline),
       /premature|aborted|unexpected end|closed/i,
     )
     assert.equal(deadline.aborted, false, 'truncated gzip settled on its own instead of hanging until the deadline')
@@ -556,7 +558,9 @@ test('R2-H-19: truncated gzip HTTP/1.1 response settles cleanly and releases per
     assert.equal(broker.getOriginInFlight(origin), 0, 'in-flight slot must be released after truncated gzip')
 
     // Subsequent request on the same origin succeeds cleanly!
-    const ok = await broker.executeHttp({ origin, method: 'GET', pathAndQuery: '/healthy' }, grant, AbortSignal.timeout(3_000))
+    const ok = await broker.executeHttp({
+      hopCustody: 'host_choreography',
+      origin, method: 'GET', pathAndQuery: '/healthy' }, grant, AbortSignal.timeout(3_000))
     assert.equal(ok.status, 200)
     assert.equal(ok.body, 'recovered-ok')
     assert.equal(broker.getOriginInFlight(origin), 0)
@@ -589,11 +593,15 @@ test('R2-H-19: hung transport respects withAbort(deadline) and releases the per-
   // Fire the deadline only once the (signal-ignoring) transport is actually hung.
   void hungTransportEntered.promise.then(() => ctrl.abort(new Error('deadline-fired')))
   await assert.rejects(
-    broker.executeHttp({ origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/hang', timeoutMs: 1_000 }, grant, ctrl.signal),
+    broker.executeHttp({
+      hopCustody: 'host_choreography',
+      origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/hang', timeoutMs: 1_000 }, grant, ctrl.signal),
     /deadline-fired/,
   )
   assert.equal(broker.getOriginInFlight(APP_ORIGIN), 0)
-  const fresh = await broker.executeHttp({ origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/after' }, grant, AbortSignal.timeout(5_000))
+  const fresh = await broker.executeHttp({
+    hopCustody: 'host_choreography',
+    origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/after' }, grant, AbortSignal.timeout(5_000))
   assert.equal(fresh.body, 'fast')
 })
 
@@ -659,6 +667,7 @@ test('C-1: RequestBroker.executeHttp2Exchange enforces slots, audit, UA profile,
     // 1. Strips hop-by-hop headers (connection, keep-alive, upgrade) & pseudo-header overrides; injects UA profile
     const res = await broker.executeHttp2Exchange(
       {
+        hopCustody: 'host_choreography',
         origin,
         method: 'GET',
         pathAndQuery: '/v2/ping',
@@ -693,9 +702,11 @@ test('C-1: RequestBroker.executeHttp2Exchange enforces slots, audit, UA profile,
     // 2. Repeated 429s arm an origin pacing cooldown (never the hard breaker): the response is still delivered.
     // Two DISTINCT literal route templates escalate to origin scope (`/v2/rate-1` would collapse to `/v2/*`).
     force429 = true
-    await broker.executeHttp2Exchange({ origin, method: 'GET', pathAndQuery: '/v2/rate-alpha' }, grant, AbortSignal.timeout(5_000))
+    await broker.executeHttp2Exchange({
+      hopCustody: 'host_choreography',
+      origin, method: 'GET', pathAndQuery: '/v2/rate-alpha' }, grant, AbortSignal.timeout(5_000))
     const paced = await broker.executeHttp2Exchange(
-      { origin, method: 'GET', pathAndQuery: '/v2/rate-beta' },
+      { hopCustody: 'host_choreography', origin, method: 'GET', pathAndQuery: '/v2/rate-beta' },
       grant,
       AbortSignal.timeout(5_000),
     )
@@ -747,7 +758,7 @@ test('H-14: broker exchanges return wireCredentialProvenance with names/sources 
 
   // 1. Unauthenticated exchange
   const unauth = await broker.executeHttp(
-    { origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/public' },
+    { hopCustody: 'host_choreography', origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/public' },
     grant,
     AbortSignal.timeout(5_000),
   )
@@ -758,12 +769,12 @@ test('H-14: broker exchanges return wireCredentialProvenance with names/sources 
 
   // 2. Populate session jar via /login, then send persona + jar exchange
   await broker.executeHttp(
-    { origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/login', persona: 'alice', session: 'sess1' },
+    { hopCustody: 'host_choreography', origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/login', persona: 'alice', session: 'sess1' },
     grant,
     AbortSignal.timeout(5_000),
   )
   const authed = await broker.executeHttp(
-    { origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/me', persona: 'alice', session: 'sess1' },
+    { hopCustody: 'host_choreography', origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/me', persona: 'alice', session: 'sess1' },
     grant,
     AbortSignal.timeout(5_000),
   )
@@ -792,7 +803,9 @@ test('H-14: broker exchanges return wireCredentialProvenance with names/sources 
   const hdr = Buffer.from(JSON.stringify({ alg: 'none', typ: 'JWT' })).toString('base64url')
   const pay = Buffer.from(JSON.stringify({ sub: 'probe' })).toString('base64url')
   const selfMinted = await broker.executeHttp(
-    { origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/me', headers: { Authorization: `Bearer ${hdr}.${pay}.` } },
+    {
+      hopCustody: 'host_choreography',
+      origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/me', headers: { Authorization: `Bearer ${hdr}.${pay}.` } },
     grant,
     AbortSignal.timeout(5_000),
   )

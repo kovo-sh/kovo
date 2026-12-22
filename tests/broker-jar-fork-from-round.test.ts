@@ -66,6 +66,7 @@ function harness() {
   const send = async (path: string, scope: WireTapBrokerScope): Promise<string> => {
     const { runId, assignmentId, session, sessionGroupRole, forkFromRound } = scope
     const req: BrokerHttpRequest = {
+      hopCustody: 'host_choreography',
       origin: ORIGIN,
       method: 'GET',
       pathAndQuery: path,

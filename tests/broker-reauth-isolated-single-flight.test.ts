@@ -122,8 +122,9 @@ test(
       runId,
       assignmentId: 'a1',
     } as const
-    const sharedReq: BrokerHttpRequest = { ...base, pathAndQuery: '/api/arm/shared' }
+    const sharedReq: BrokerHttpRequest = { hopCustody: 'host_choreography', ...base, pathAndQuery: '/api/arm/shared' }
     const controlReq: BrokerHttpRequest = {
+      hopCustody: 'host_choreography',
       ...base,
       pathAndQuery: '/api/arm/control',
       sessionGroupRole: 'control',

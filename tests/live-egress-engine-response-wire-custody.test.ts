@@ -103,7 +103,7 @@ function egressCtx(seen: BrokerExchangeResult[]): V9EgressCtx {
 test('engine response projects broker header custody and never the binary body custody', async () => {
   const seen: BrokerExchangeResult[] = []
   const transport = createV9BrokerTransport(egressCtx(seen))
-  const res = await transport({ origin, method: 'GET', path: '/asset.png', headers: {} })
+  const res = await transport({ hopCustody: 'isolated_prove', origin, method: 'GET', path: '/asset.png', headers: {} })
 
   // Precondition: the broker really attested all three custody fields for this exchange.
   assert.equal(seen.length, 1)

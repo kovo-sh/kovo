@@ -134,7 +134,7 @@ describe('WireTap broker-denial disposition is keyed on BrokerDenied.reasonCode'
     })
     const thrown = await broker
       .executeHttp(
-        { origin: APP, method: 'GET', pathAndQuery: '/api/orders' },
+        { hopCustody: 'host_choreography', origin: APP, method: 'GET', pathAndQuery: '/api/orders' },
         grant(),
         AbortSignal.timeout(5_000),
       )

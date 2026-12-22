@@ -216,6 +216,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyB
       pathAndQuery,
       personaHandle: handle,
       followRedirects: false,
+      hopCustody: req.hopCustody,
       ...(req.runId !== undefined ? { runId: req.runId } : {}),
       ...(req.assignmentId !== undefined ? { assignmentId: req.assignmentId } : {}),
       ...(req.scopeRevision !== undefined ? { scopeRevision: req.scopeRevision } : {}),

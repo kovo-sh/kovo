@@ -593,6 +593,7 @@ async function runPollingSession(
   const x = (method: 'GET' | 'POST', pathAndQuery: string, body?: string) =>
     broker.executeHttp(
       {
+        hopCustody: 'host_choreography',
         origin,
         method,
         pathAndQuery,
@@ -652,6 +653,7 @@ async function runTwin(t: Parameters<typeof startHttpFixture>[0], mode: 'vulnera
   const anon = await runPollingSession(broker, grant, fx.origin, undefined)
   const readback = await broker.executeHttp(
     {
+      hopCustody: 'host_choreography',
       origin: fx.origin,
       method: 'GET',
       pathAndQuery: `/api/docs/${DOC.id}/acl`,

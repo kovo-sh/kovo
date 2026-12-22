@@ -87,7 +87,7 @@ describe('seam origin recovery re-admits only pre-dispatch refusals', () => {
   it('a 502 that trips the origin breaker on response-capture is never re-sent', async t => {
     const h = await harness(t, BACKOFF_MS)
     let waits = 0
-    const write = { method: 'POST' as const, pathAndQuery: '/write', body: '{"n":1}' }
+    const write = { method: 'POST' as const, pathAndQuery: '/write', body: '{"n":1}', hopCustody: 'host_choreography' as const }
     await assert.rejects(
       sendThroughOriginRecovery(
         () => h.exchange(write),
@@ -105,13 +105,13 @@ describe('seam origin recovery re-admits only pre-dispatch refusals', () => {
   it('an admission refusal before the first dispatch is unsent and re-admits once the breaker half-opens', async t => {
     const h = await harness(t, BACKOFF_MS)
     await assert.rejects(
-      h.exchange({ method: 'GET', pathAndQuery: '/down' }),
+      h.exchange({ hopCustody: 'host_choreography', method: 'GET', pathAndQuery: '/down' }),
       e => e instanceof BrokerCircuitOpen && e.wire === 'sent',
     )
     h.o.setWriteStatus(200)
     let waits = 0
     const out = await sendThroughOriginRecovery(
-      () => h.exchange({ method: 'POST', pathAndQuery: '/write', body: '{"n":2}' }),
+      () => h.exchange({ hopCustody: 'host_choreography', method: 'POST', pathAndQuery: '/write', body: '{"n":2}' }),
       'unconnected',
       AbortSignal.timeout(2_000),
       policy,
@@ -125,6 +125,7 @@ describe('seam origin recovery re-admits only pre-dispatch refusals', () => {
   it('a redirect hop refused at admission after hop 0 reached the target is stamped sent', async t => {
     const h = await harness(t, 2_000)
     const first = h.exchange({
+      hopCustody: 'host_choreography',
       method: 'POST',
       pathAndQuery: '/redir',
       body: 'x',
@@ -132,7 +133,7 @@ describe('seam origin recovery re-admits only pre-dispatch refusals', () => {
     })
     await h.o.parkedArrived()
     await assert.rejects(
-      h.exchange({ method: 'GET', pathAndQuery: '/down' }),
+      h.exchange({ hopCustody: 'host_choreography', method: 'GET', pathAndQuery: '/down' }),
       e => e instanceof BrokerCircuitOpen,
     )
     h.o.releaseRedirect()

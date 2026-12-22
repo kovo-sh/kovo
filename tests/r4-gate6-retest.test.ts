@@ -495,7 +495,7 @@ test('R4-H-9 Guard 1: Body-validating unpatched target with no-op patch NEVER yi
       grant: makeGrant(origin),
       storage,
       assignmentId: worker.id,
-      baselineCaller: { origin, method: 'GET', pathAndQuery: '/api/v1/org/directory', persona: 'alice' },
+      baselineCaller: { hopCustody: 'host_choreography', origin, method: 'GET', pathAndQuery: '/api/v1/org/directory', persona: 'alice' },
       baselineExpectStatus: [200],
     },
   })
@@ -531,7 +531,7 @@ test('R4-H-9 Guard 1: Body-validating unpatched target with no-op patch NEVER yi
       grant: makeGrant(origin),
       storage,
       assignmentId: worker.id,
-      baselineCaller: { origin, method: 'GET', pathAndQuery: '/api/v1/org/directory', persona: 'alice' },
+      baselineCaller: { hopCustody: 'host_choreography', origin, method: 'GET', pathAndQuery: '/api/v1/org/directory', persona: 'alice' },
       baselineExpectStatus: [200],
     },
   })
@@ -630,7 +630,7 @@ test('R4-H-9 Guard 2: Nonce-rotating target faithfully re-binds fresh tokens (re
       grant: makeGrant(origin),
       storage,
       assignmentId: worker.id,
-      baselineCaller: { origin, method: 'GET', pathAndQuery: '/api/v1/org/directory', persona: 'alice' },
+      baselineCaller: { hopCustody: 'host_choreography', origin, method: 'GET', pathAndQuery: '/api/v1/org/directory', persona: 'alice' },
       baselineExpectStatus: [200],
     },
   })
@@ -664,7 +664,7 @@ test('R4-H-9 Guard 2: Nonce-rotating target faithfully re-binds fresh tokens (re
       grant: makeGrant(origin),
       storage,
       assignmentId: worker.id,
-      baselineCaller: { origin, method: 'GET', pathAndQuery: '/api/v1/org/directory', persona: 'alice' },
+      baselineCaller: { hopCustody: 'host_choreography', origin, method: 'GET', pathAndQuery: '/api/v1/org/directory', persona: 'alice' },
       baselineExpectStatus: [200],
     },
   })
@@ -819,7 +819,7 @@ test('R4-H-10 Guard 3: Rejected/unmerged Gate-6 candidate patch never writes ret
       grant: makeGrant(origin),
       storage,
       assignmentId: worker.id,
-      baselineCaller: { origin, method: 'GET', pathAndQuery: '/api/v1/org/directory', persona: 'alice' },
+      baselineCaller: { hopCustody: 'host_choreography', origin, method: 'GET', pathAndQuery: '/api/v1/org/directory', persona: 'alice' },
       baselineExpectStatus: [200],
     },
   })

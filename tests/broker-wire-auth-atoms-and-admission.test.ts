@@ -437,6 +437,7 @@ describe('broker integration', () => {
     t.after(() => broker.closeTransport())
     const res = await broker.executeHttp(
       {
+        hopCustody: 'host_choreography',
         origin: ORIGIN,
         method: 'GET',
         pathAndQuery: '/me',
@@ -465,6 +466,7 @@ describe('broker integration', () => {
     const sig = AbortSignal.timeout(5_000)
     await broker.executeHttp(
       {
+        hopCustody: 'host_choreography',
         origin: ORIGIN,
         method: 'GET',
         pathAndQuery: '/me',
@@ -483,6 +485,7 @@ describe('broker integration', () => {
     const send = (token: string) =>
       broker.executeHttp(
         {
+          hopCustody: 'host_choreography',
           origin: ORIGIN,
           method: 'GET',
           pathAndQuery: '/me',
@@ -505,6 +508,7 @@ describe('broker integration', () => {
     await assert.rejects(
       broker.executeHttp(
         {
+          hopCustody: 'host_choreography',
           origin: ORIGIN,
           method: 'GET',
           pathAndQuery: '/me',

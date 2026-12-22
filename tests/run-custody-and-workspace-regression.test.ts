@@ -338,6 +338,7 @@ describe('run-id vault threading and batched flush', () => {
     // Execute concurrent requests: runA hits 401 -> refreshes ONLY runA -> retries to 200; runB succeeds with its own token
     const [resA, resB] = await Promise.all([
       execution.broker.executeHttp({
+        hopCustody: 'host_choreography',
         origin,
         method: 'GET',
         pathAndQuery: '/runA',
@@ -346,6 +347,7 @@ describe('run-id vault threading and batched flush', () => {
         persona: 'user-a',
       }, workerA.grant, AbortSignal.timeout(5_000)),
       execution.broker.executeHttp({
+        hopCustody: 'host_choreography',
         origin,
         method: 'GET',
         pathAndQuery: '/runB',
@@ -367,6 +369,7 @@ describe('run-id vault threading and batched flush', () => {
     // Now expire runB and verify broker 401 refreshes ONLY runB (even when req.runId is omitted and derived from grant.scopePolicy.runId)
     expireRunB = true
     const resB2 = await execution.broker.executeHttp({
+      hopCustody: 'host_choreography',
       origin,
       method: 'GET',
       pathAndQuery: '/runB',
@@ -380,6 +383,7 @@ describe('run-id vault threading and batched flush', () => {
 
     // Run C getting a 401 must NOT trigger runA or runB's refresh handler!
     const resC = await execution.broker.executeHttp({
+      hopCustody: 'host_choreography',
       origin,
       method: 'GET',
       pathAndQuery: '/runC',

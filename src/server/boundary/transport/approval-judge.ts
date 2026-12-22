@@ -3,7 +3,6 @@ import type { LlmJudgeProfile, UsageCallback } from '../../core/ports/llm-judge.
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { redact } from '../../redact.ts'
 import { assertNever } from '../../../shared/run-status.ts'
-import type { HopCustody } from '../../core/ports/kovo-scan-runtime-http.ts'
 import type { NamedSecret } from '../../redact.ts'
 import {
   APPROVAL_JUDGE_BODY_PREVIEW_MAX_CHARS,
@@ -32,6 +31,7 @@ import {
 } from './approval-judge-request-shape.ts'
 import type { MultipartRequestKind } from './approval-judge-request-shape.ts'
 import type {
+  BrokerHopCustody,
   StateChangeApprovalContext,
   StateChangeApprovalLedger,
   SharedReconStateChangeRefusal,
@@ -227,12 +227,13 @@ export function buildApprovalRequestFacts(input: {
 }
 
 /**
- * The local-lab recon guard by host-stamped hop custody (exhaustive over `HopCustody`): only a `shared_explore` hop
+ * The local-lab recon guard by host-stamped hop custody (exhaustive over `BrokerHopCustody`): only a `shared_explore` hop
  * runs the non-destructive predicate; `isolated_prove` and `isolated_fork_explore` (a disposable `S_0` fork universe)
- * never touch the shared seeded state; an undeclared custody keeps the guard off (the caller never stamped one).
+ * never touch the shared seeded state, nor does a host-owned `host_choreography` send; a context without custody (a
+ * non-broker approval check: every broker hop carries one) keeps the guard off.
  */
 function localLabCustodyRefusal(
-  custody: HopCustody | undefined,
+  custody: BrokerHopCustody | undefined,
   sharedRecon: () => SharedReconStateChangeRefusal | null,
 ): SharedReconStateChangeRefusal | null {
   if (custody === undefined) return null
@@ -241,9 +242,10 @@ function localLabCustodyRefusal(
       return sharedRecon()
     case 'isolated_prove':
     case 'isolated_fork_explore':
+    case 'host_choreography':
       return null
     default:
-      return assertNever(custody, 'HopCustody')
+      return assertNever(custody, 'BrokerHopCustody')
   }
 }
 

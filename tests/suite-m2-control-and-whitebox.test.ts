@@ -238,7 +238,9 @@ describe('RequestBroker isolated control sessions (H1/H2)', () => {
 
     // 1. Earlier exploration mutates server-side state on the shared run-wide bearer token.
     const mutateRes = await broker.executeHttp(
-      { origin: targetOrigin, method: 'POST', pathAndQuery: '/api/export/elevate', persona: 'member_b', runId, assignmentId: 'assign-1' },
+      {
+        hopCustody: 'host_choreography',
+        origin: targetOrigin, method: 'POST', pathAndQuery: '/api/export/elevate', persona: 'member_b', runId, assignmentId: 'assign-1' },
       grant,
       AbortSignal.timeout(5_000),
     )
@@ -247,7 +249,9 @@ describe('RequestBroker isolated control sessions (H1/H2)', () => {
 
     // 2. Shared probe sees 200 because its shared token was polluted in step 1.
     const sharedProbe = await broker.executeHttp(
-      { origin: targetOrigin, method: 'GET', pathAndQuery: '/api/export/download', persona: 'member_b', sessionGroupRole: 'probe', runId, assignmentId: 'assign-1' },
+      {
+        hopCustody: 'host_choreography',
+        origin: targetOrigin, method: 'GET', pathAndQuery: '/api/export/download', persona: 'member_b', sessionGroupRole: 'probe', runId, assignmentId: 'assign-1' },
       grant,
       AbortSignal.timeout(5_000),
     )
@@ -258,6 +262,7 @@ describe('RequestBroker isolated control sessions (H1/H2)', () => {
     // 3. Control request MUST receive a freshly minted isolated token -> server returns clean 403!
     const control1 = await broker.executeHttp(
       {
+        hopCustody: 'host_choreography',
         origin: targetOrigin,
         method: 'GET',
         pathAndQuery: '/api/export/download',
@@ -285,6 +290,7 @@ describe('RequestBroker isolated control sessions (H1/H2)', () => {
     // 4. Repeat control request with identical (runId, assignmentId, session, personaHandle) hits cache (no extra login).
     const control1Repeat = await broker.executeHttp(
       {
+        hopCustody: 'host_choreography',
         origin: targetOrigin,
         method: 'GET',
         pathAndQuery: '/api/export/download',
@@ -304,6 +310,7 @@ describe('RequestBroker isolated control sessions (H1/H2)', () => {
     // 5. Distinct control session key mints a separate isolated token.
     const control2 = await broker.executeHttp(
       {
+        hopCustody: 'host_choreography',
         origin: targetOrigin,
         method: 'GET',
         pathAndQuery: '/api/export/download',
@@ -323,7 +330,9 @@ describe('RequestBroker isolated control sessions (H1/H2)', () => {
     // 6. Shared pool token was NEVER overwritten by isolated control mints.
     assert.equal(authManager.sessions.session('member_b', runId)?.value, 'tok_minted_seq_1_abcdef123456')
     const sharedAfter = await broker.executeHttp(
-      { origin: targetOrigin, method: 'GET', pathAndQuery: '/api/export/download', persona: 'member_b', runId, assignmentId: 'assign-1' },
+      {
+        hopCustody: 'host_choreography',
+        origin: targetOrigin, method: 'GET', pathAndQuery: '/api/export/download', persona: 'member_b', runId, assignmentId: 'assign-1' },
       grant,
       AbortSignal.timeout(5_000),
     )
@@ -333,6 +342,7 @@ describe('RequestBroker isolated control sessions (H1/H2)', () => {
     // 7. Static non-login persona falls back gracefully to buildPersonaHeader and retains persona_vault provenance.
     const staticCtrl = await broker.executeHttp(
       {
+        hopCustody: 'host_choreography',
         origin: targetOrigin,
         method: 'GET',
         pathAndQuery: '/api/export/download',
@@ -388,8 +398,12 @@ describe('RequestBroker isolated control sessions (H1/H2)', () => {
 
     // Two concurrent requests sharing one named isolated session trigger only a single mint.
     const [r1, r2] = await Promise.all([
-      broker.executeHttp({ origin: targetOrigin, method: 'GET', pathAndQuery: '/api/me', persona: 'viewer_a', session: 'clean-check', runId }, grant, AbortSignal.timeout(5_000)),
-      broker.executeHttp({ origin: targetOrigin, method: 'GET', pathAndQuery: '/api/me', persona: 'viewer_a', session: 'clean-check', runId }, grant, AbortSignal.timeout(5_000)),
+      broker.executeHttp({
+        hopCustody: 'host_choreography',
+        origin: targetOrigin, method: 'GET', pathAndQuery: '/api/me', persona: 'viewer_a', session: 'clean-check', runId }, grant, AbortSignal.timeout(5_000)),
+      broker.executeHttp({
+        hopCustody: 'host_choreography',
+        origin: targetOrigin, method: 'GET', pathAndQuery: '/api/me', persona: 'viewer_a', session: 'clean-check', runId }, grant, AbortSignal.timeout(5_000)),
     ])
     assert.equal(mintCalls, 1)
     assert.equal(r1.wireCredentialProvenance?.source, 'persona_vault')
@@ -399,7 +413,9 @@ describe('RequestBroker isolated control sessions (H1/H2)', () => {
 
     // Cookie-backed isolated session stamps vaultCookieNames + persona_vault provenance and redacts cookie value.
     const cookieRes = await broker.executeHttp(
-      { origin: targetOrigin, method: 'GET', pathAndQuery: '/api/me', persona: 'viewer_a', sessionGroupRole: 'control', session: 'cookie-iso', runId },
+      {
+        hopCustody: 'host_choreography',
+        origin: targetOrigin, method: 'GET', pathAndQuery: '/api/me', persona: 'viewer_a', sessionGroupRole: 'control', session: 'cookie-iso', runId },
       grant,
       AbortSignal.timeout(5_000),
     )
@@ -411,7 +427,9 @@ describe('RequestBroker isolated control sessions (H1/H2)', () => {
 
     // disposeRun evicts the run's isolated session cache cleanly.
     broker.disposeRun(runId)
-    await broker.executeHttp({ origin: targetOrigin, method: 'GET', pathAndQuery: '/api/me', persona: 'viewer_a', session: 'clean-check', runId }, grant, AbortSignal.timeout(5_000))
+    await broker.executeHttp({
+      hopCustody: 'host_choreography',
+      origin: targetOrigin, method: 'GET', pathAndQuery: '/api/me', persona: 'viewer_a', session: 'clean-check', runId }, grant, AbortSignal.timeout(5_000))
     assert.equal(mintCalls, 3)
     assert.equal(seenHeaders[3]?.auth, 'Bearer isolated_flight_tok_3_aabbcc')
   })
@@ -457,7 +475,9 @@ describe('RequestBroker isolated control sessions (H1/H2)', () => {
     t.after(() => broker.disposeRun(runId))
 
     const res = await broker.executeHttp(
-      { origin: targetOrigin, method: 'GET', pathAndQuery: '/api/me', persona: 'member_b', sessionGroupRole: 'control', session: 'ctrl-expiry', runId },
+      {
+        hopCustody: 'host_choreography',
+        origin: targetOrigin, method: 'GET', pathAndQuery: '/api/me', persona: 'member_b', sessionGroupRole: 'control', session: 'ctrl-expiry', runId },
       grant,
       AbortSignal.timeout(5_000),
     )
@@ -527,7 +547,9 @@ describe('RequestBroker isolated control sessions (H1/H2)', () => {
 
     // Shared H2 probe uses shared run-wide token.
     const probeH2 = await broker.executeHttp2Exchange(
-      { origin: h2Origin, method: 'GET', pathAndQuery: '/v2/export', persona: 'member_b', sessionGroupRole: 'probe', runId },
+      {
+        hopCustody: 'host_choreography',
+        origin: h2Origin, method: 'GET', pathAndQuery: '/v2/export', persona: 'member_b', sessionGroupRole: 'probe', runId },
       grant,
       AbortSignal.timeout(5_000),
     )
@@ -537,7 +559,9 @@ describe('RequestBroker isolated control sessions (H1/H2)', () => {
 
     // H2 control request receives isolated token, preserves persona_vault provenance, and redacts the secret.
     const ctrlH2 = await broker.executeHttp2Exchange(
-      { origin: h2Origin, method: 'GET', pathAndQuery: '/v2/export', persona: 'member_b', sessionGroupRole: 'control', session: 'h2-ctrl', runId },
+      {
+        hopCustody: 'host_choreography',
+        origin: h2Origin, method: 'GET', pathAndQuery: '/v2/export', persona: 'member_b', sessionGroupRole: 'control', session: 'h2-ctrl', runId },
       grant,
       AbortSignal.timeout(5_000),
     )
@@ -551,7 +575,9 @@ describe('RequestBroker isolated control sessions (H1/H2)', () => {
 
     // Repeated H2 control request hits cache.
     await broker.executeHttp2Exchange(
-      { origin: h2Origin, method: 'GET', pathAndQuery: '/v2/export', persona: 'member_b', sessionGroupRole: 'control', session: 'h2-ctrl', runId },
+      {
+        hopCustody: 'host_choreography',
+        origin: h2Origin, method: 'GET', pathAndQuery: '/v2/export', persona: 'member_b', sessionGroupRole: 'control', session: 'h2-ctrl', runId },
       grant,
       AbortSignal.timeout(5_000),
     )

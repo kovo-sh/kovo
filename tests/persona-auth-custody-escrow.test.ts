@@ -109,6 +109,7 @@ function setup(runId: string) {
   const send = (method: 'GET' | 'POST', pathAndQuery: string) =>
     broker.executeHttp(
       {
+        hopCustody: 'host_choreography',
         origin,
         method,
         pathAndQuery,

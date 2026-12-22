@@ -150,7 +150,7 @@ function harness() {
   const call = (
     req: Partial<V9EngineHttpRequest> & { path: string },
   ): Promise<EngineHttpResponse> =>
-    transport({ origin, method: 'GET', headers: {}, principalId: 'member', ...req })
+    transport({ hopCustody: 'isolated_prove', origin, method: 'GET', headers: {}, principalId: 'member', ...req })
   return { call, events, persisted, facts }
 }
 
