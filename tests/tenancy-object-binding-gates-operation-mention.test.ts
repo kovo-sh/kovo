@@ -94,14 +94,19 @@ test('clean-twin F2e: every confirming read corpus TP mutated into an inert-ment
 // R3-05 review: B10a credits a case-exact token reading of the request; a case fold can erase the token boundary (U+212A
 // folds to an ASCII `k`, U+0130 to `i` plus a combining dot), so the listing veto must also read case-exactly.
 test('a listing whose inert mention is a token only case-exactly still vetoes as a listing naming the anchor', () => {
-  const c = loadInlineTenancyCorpus().find(x => x.id === 'r305-p2b6-gql-casefold-boundary-mention-listing-fp')
+  const c = loadInlineTenancyCorpus().find(
+    x => x.id === 'r305-p2b6-gql-casefold-boundary-mention-listing-fp',
+  )
   assert.ok(c, 'case-fold boundary corpus pin missing')
   const prb = c.exchanges.find(e => e.id === 'prb')
   assert.ok(prb)
   const query = (prb.requestJson as { query: string }).query.split(' #')[0]!
   for (const comment of ['\u212aref_z9q', 'ref_z9q\u212a', 'ref_z9q\u0130']) {
     const requestJson = { query: `${query} # ${comment}` }
-    const v = { ...c, exchanges: c.exchanges.map(e => (e.id === 'setup' ? e : { ...e, requestJson })) }
+    const v: PinnedCorpusCase = {
+      ...c,
+      exchanges: c.exchanges.map(e => (e.id === 'setup' ? e : { ...e, requestJson })),
+    }
     assert.deepEqual(replayTenancyCanaryCausal(v), {
       kind: 'rejected',
       rejectCode: 'causal_effect_unwitnessed',
