@@ -164,8 +164,11 @@ describe('docker-proxy verb allowlist vs local lab', () => {
     })
     const denied = await proxied.recover('run-proxy-a')
     assert.equal(denied.networksRemoved, 0)
-    assert.deepEqual(denied.proxyDenied, ['network rm', 'volume ls'])
-    assert.ok(warnings.some(w => w.includes('docker-proxy denied network rm, volume ls')))
+    // The pre-`rm` endpoint detach reads the network first: that refusal is reported too.
+    assert.deepEqual(denied.proxyDenied, ['network inspect', 'network rm', 'volume ls'])
+    assert.ok(
+      warnings.some(w => w.includes('docker-proxy denied network inspect, network rm, volume ls')),
+    )
 
     // A host daemon that simply has nothing to reap reports no denial.
     const host = new ContainerSupervisor({

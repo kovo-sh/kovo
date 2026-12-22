@@ -46,7 +46,7 @@ import {
 } from './container-supervisor-reaper.ts'
 import type { LabLabelKind } from './container-supervisor-reaper.ts'
 import { errorText, readLabRunRecord } from './container-supervisor-registry.ts'
-import { removeDockerArtifact } from './container-supervisor-proxy-denial.ts'
+import { detachRunNetworkEndpoints, removeDockerArtifact } from './container-supervisor-proxy-denial.ts'
 import { releaseLabNetworkSubnet } from '../lab/lab-proxy-container-args.ts'
 import { classifyOwnerLiveness, currentPidNamespace, readProcStartTicks } from './worker-backend-owner.ts'
 import {
@@ -338,6 +338,7 @@ export class ContainerSupervisor extends ContainerSupervisorReaper {
     for (const network of networkTargets) {
       if (!DOCKER_OBJECT_NAME_RE.test(network)) continue
       if (sidecar && !sidecar.networkOwned && network === sidecar.networkName) continue
+      await detachRunNetworkEndpoints(this.docker, network, denied)
       const outcome = await removeDockerArtifact(this.docker, ['network', 'rm', network], denied)
       if (outcome === 'removed') result.networksRemoved += 1
       if (outcome === 'retained') {

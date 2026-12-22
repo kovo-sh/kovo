@@ -8,7 +8,8 @@
  *   cloned onto the fork's own `--internal` bridge behind a one-way loopback-published ingress relay) universes, and
  *   launches each fork hardened: `--cap-drop ALL`, `no-new-privileges`, non-root numeric user, the compose network or
  *   its own bridge (never `host`), `--publish 127.0.0.1:0:<port>`, no `docker.sock`, admitted by
- *   `assertSandboxRuleArgv`.
+ *   `assertSandboxRuleArgv`. A non-PG compose sibling is dual-homed onto a Postgres fork's bridge under its live alias
+ *   and detached before the bridge goes; another Kovo run's container still refuses `fork_peers_unreachable`.
  * - An unforkable engine is `engine_unforkable` (the engine never runs a container); teardown reaps the container
  *   through `ContainerSupervisor`, drops the DB fork and universe, and clears the write-ahead record.
  * - The DB universe is the REAL pool (`createLabUniversePort`) over the same scripted engine edge: its `S_0`, standby
@@ -39,7 +40,7 @@ import { createLabUniversePort } from '../src/server/runtime/lab/lab-universe-po
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { labUniverseLedger } from './helpers/lab-universe-ledger.ts'
-import { flagValues, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
+import { flagValues, idOf, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import type { PgForkEngineHost } from './helpers/pg-fork-server-engine.ts'
 
 const ORIGIN = 'http://127.0.0.1:18080'
@@ -332,9 +333,42 @@ test('attach fork (Postgres) fails closed on a primary sharing a socket dir or m
   }
 })
 
-test('attach fork (Postgres) refuses a stack whose network holds a sibling the fork bridge does not carry', async t => {
+test('attach fork (Postgres) carries a non-PG compose sibling onto its bridge, never a live server', async t => {
   const env = ['DATABASE_URL=postgres://app:pw@db:5432/appdb', 'CACHE_URL=redis://cache:6379']
-  const peers = [{ container: 'app-a-cache-1', aliases: ['cache'] }]
+  const cache = { container: 'app-a-cache-1', aliases: ['cache'] }
+  const shape = { env, user: 'node', mounts: [], networks: ['n'] }
+  const engine = fakeEngine(shape, await healthServer(t), { peers: [cache] })
+  const h = harness(t, engine, LIVE_PG)
+  const outcome = await h.router.portFor('run-peer', ORIGIN).fork(AbortSignal.timeout(4_000))
+  assert.equal(outcome.kind, 'forked', JSON.stringify(outcome))
+  const [forkNet] = engine.pg.networks
+  assert.ok(forkNet && engine.pg.networks.length === 1)
+  // The sibling joins the fork bridge under its live alias; no live Postgres server ever does.
+  const cacheId = idOf(cache.container)
+  assert.deepEqual(
+    engine.pg.connects.filter(argv => argv.includes('--alias')),
+    [['network', 'connect', '--alias', 'cache', forkNet, cacheId]],
+  )
+  for (const live of Object.keys(PG_SERVER_ALIASES))
+    assert.ok(!engine.pg.connects.some(argv => argv.includes(live) || argv.includes(idOf(live))))
+  const run = forkRunOf(engine.calls)
+  assert.ok(run)
+  assertHardened(run, 'isolated')
+  assert.ok(!run.includes('--dns'), 'an attached stack keeps the engine resolver')
+  await h.router.disposeRun('run-peer')
+  const detach = ['network', 'disconnect', '--force', forkNet, cacheId]
+  assert.deepEqual(engine.pg.disconnects, [detach])
+  const at = (argv: readonly string[]) =>
+    engine.calls.findIndex(a => a.join(' ') === argv.join(' '))
+  assert.ok(at(detach) < at(['network', 'rm', forkNet]), 'detached before the bridge is removed')
+  assert.deepEqual(engine.pg.removedNetworks, [forkNet])
+  assertPoolUntouched(h)
+})
+
+test("attach fork (Postgres) refuses a stack whose network holds another Kovo run's container", async t => {
+  const env = ['DATABASE_URL=postgres://app:pw@db:5432/appdb']
+  const labels = { 'dev.kovo.lab': '1', 'dev.kovo.run': 'run-x' }
+  const peers = [{ container: 'kovo-lab-ext-ffff', aliases: ['kovo-ext'], labels }]
   const engine = fakeEngine({ env, user: 'node', mounts: [], networks: ['n'] }, 1, { peers })
   const h = harness(t, engine, LIVE_PG)
   assert.deepEqual(await h.router.portFor('run-peer', ORIGIN).fork(AbortSignal.timeout(2_000)), {

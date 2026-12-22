@@ -1,0 +1,129 @@
+/**
+ * What an isolated PostgreSQL fork's own bridge carries beside its cloned servers (`layer: runtime`, the
+ * `startForkPgIsolation` / `stopForkPgIsolation` steps of `lab-fork-pg-server.ts`):
+ *
+ *   - {@link connectForkBridgePeers}: every attested bridgeable live peer (`lab-fork-pg-peers.ts`: the lab proxy's
+ *     `kovo-egress` sink, a `kovo-ext` pipe, a non-PostgreSQL compose sibling) is dual-homed onto the fork bridge under
+ *     exactly the names it answers on the live network, each attachment recorded in the fork's ledger BEFORE its
+ *     `network connect`. {@link disconnectForkBridgePeer} detaches it again (`network disconnect --force`) before the
+ *     bridge is removed; a supervisor crash is covered by the recovery sweep detaching every endpoint of a run-owned
+ *     network before `network rm`.
+ *   - {@link startForkSinkhole}: a booted lab whose live launch names the run's `kovo-net-sinkhole` (Layer 6C) gets a
+ *     hardened per-fork sinkhole pinned on the fork bridge, its host stream on a private sensor dir inside the run's
+ *     proxy dir, attesting peers on the fork bridge and emitting through the run's own witness sink. It answers every
+ *     name the engine's embedded resolver forwards (anything no container on the fork bridge answers) with its own
+ *     fork-bridge address only, so no answer ever names a live server.
+ *
+ * No live PostgreSQL server or front ever joins the fork bridge: only peers the attestation classified bridgeable do.
+ */
+import { chownSync, mkdtempSync, statSync } from 'node:fs'
+import { join } from 'node:path'
+import { startLabNetSinkhole } from './lab-net-sinkhole-sidecar.ts'
+import { writeAheadAttachFork } from './lab-attach-fork-launch.ts'
+import type { PgForkBridgePeer } from './lab-fork-pg-peers.ts'
+import type { ForkPgLedger, PgForkIo } from './lab-fork-pg-server.ts'
+import type { LabContainerResolver } from './lab-proxy-container-args.ts'
+import { assertSandboxRuleArgv } from './sandbox-rule.ts'
+
+/** The run's armed Layer 6C sensor plane a fork's own sinkhole reuses: sensor dir, image, uid and witness sink. */
+export interface LabForkSinkholeSpec {
+  readonly sensorDir: string
+  readonly image: string
+  readonly user: string
+  readonly emit: (kind: string, message: string, detail: Record<string, unknown>) => void
+}
+
+/** The resolver a fork primary launches with: the engine's, or its own bridge's sinkhole (the live launch's kind). */
+export type ForkPgResolverPlan =
+  | { readonly kind: 'engine_internal' }
+  | { readonly kind: 'fork_sinkhole'; readonly spec: LabForkSinkholeSpec }
+
+const asRecord = (value: unknown): Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {}
+
+/** Dual-home every bridgeable peer onto `network` under its live names (each named in `ledger` before it connects). */
+export async function connectForkBridgePeers(
+  io: PgForkIo,
+  input: {
+    readonly network: string
+    readonly peers: readonly PgForkBridgePeer[]
+    readonly signal: AbortSignal
+  },
+  ledger: ForkPgLedger,
+): Promise<void> {
+  const { network } = input
+  for (const { container, aliases } of input.peers) {
+    const argv = ['network', 'connect', ...aliases.flatMap(a => ['--alias', a]), network, container]
+    assertSandboxRuleArgv(argv, 'lab')
+    ledger.created.push({ kind: 'attachment', network, container })
+    await io.docker(argv, input.signal)
+  }
+}
+
+/**
+ * Detach `container` from the fork bridge; a failed disconnect counts as done only when the engine no longer lists it
+ * on that bridge (a connect that never landed), else it rejects.
+ */
+export async function disconnectForkBridgePeer(
+  io: PgForkIo,
+  network: string,
+  container: string,
+  signal: AbortSignal,
+): Promise<void> {
+  const argv = ['network', 'disconnect', '--force', network, container]
+  assertSandboxRuleArgv(argv, 'lab')
+  try {
+    await io.docker(argv, signal)
+  } catch (err) {
+    const inspect = ['network', 'inspect', '--format', '{{json .Containers}}', network]
+    assertSandboxRuleArgv(inspect, 'lab')
+    const members = asRecord(JSON.parse((await io.docker(inspect, signal)).trim() || 'null'))
+    if (Object.hasOwn(members, container)) throw err
+  }
+}
+
+/**
+ * Start the fork bridge's own sinkhole on `subnet` (before any other container claims an address there): a private
+ * sensor dir under the run's, the sinkhole container named write-ahead and in `ledger`, its host stream closed by
+ * `stopForkPgIsolation`. Resolves the fork primary's `--dns` resolver.
+ */
+export async function startForkSinkhole(
+  io: PgForkIo,
+  input: {
+    readonly runId: string
+    readonly network: string
+    readonly subnet: string
+    readonly spec: LabForkSinkholeSpec
+    readonly signal: AbortSignal
+  },
+  ledger: ForkPgLedger,
+): Promise<Extract<LabContainerResolver, { readonly kind: 'lab_sinkhole' }>> {
+  const { runId, spec } = input
+  // Short on purpose (`sun_path`): `<proxyDir>/f<6>/sink.sock`.
+  const sensorDir = mkdtempSync(join(spec.sensorDir, 'f'))
+  ledger.created.push({ kind: 'sensor_dir', path: sensorDir })
+  // The run's sensor dir is the sinkhole uid's (`createLabProxyDir`); a root host hands its own subdir over the same.
+  if (process.getuid?.() === 0) {
+    const { uid, gid } = statSync(spec.sensorDir)
+    chownSync(sensorDir, uid, gid)
+  }
+  const sinkhole = await startLabNetSinkhole(io.docker, {
+    runId,
+    networkName: input.network,
+    subnet: input.subnet,
+    sensorDir,
+    image: spec.image,
+    user: spec.user,
+    ownerLabels: io.supervisor.ownerExtraLabels(),
+    signal: input.signal,
+    onContainerNamed: name => {
+      writeAheadAttachFork(io.supervisor, runId, { kind: 'container', name })
+      ledger.created.push({ kind: 'container', name })
+    },
+    emit: spec.emit,
+  })
+  ledger.created.push({ kind: 'host_stream', close: () => sinkhole.close() })
+  return { kind: 'lab_sinkhole', ip: sinkhole.ip }
+}

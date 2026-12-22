@@ -53,6 +53,8 @@ import {
   pgForkEngine,
 } from './helpers/pg-fork-server-engine.ts'
 
+/** An isolated fork on the engine resolver (no run sinkhole: an attached stack). */
+const ENGINE = { kind: 'engine_internal' } as const
 const LIVE_NET = 'app-a_default'
 const LIVE: PgLiveConnection = {
   engine: 'postgres',
@@ -373,7 +375,14 @@ test('startForkPgIsolation runs a hardened clone only on a fresh --internal brid
   const ledger: ForkPgLedger = { runId: 'run-iso', created: [] }
   const iso = await startForkPgIsolation(
     h.io,
-    { runId: 'run-iso', servers: [s0], readyTimeoutMs: 2_000, signal: signal() },
+    {
+      runId: 'run-iso',
+      servers: [s0],
+      peers: [],
+      resolver: ENGINE,
+      readyTimeoutMs: 2_000,
+      signal: signal(),
+    },
     ledger,
   )
   assert.match(iso.network, /^kovo-lab-forknet-[0-9a-f]{12}$/)
@@ -438,7 +447,14 @@ test('a partial start (clone run fails) leaves every created resource to stop, w
   await assert.rejects(
     startForkPgIsolation(
       h.io,
-      { runId: 'run-iso', servers: [s0], readyTimeoutMs: 2_000, signal: signal() },
+      {
+        runId: 'run-iso',
+        servers: [s0],
+        peers: [],
+        resolver: ENGINE,
+        readyTimeoutMs: 2_000,
+        signal: signal(),
+      },
       ledger,
     ),
     /engine: run -d failed/,
@@ -456,6 +472,54 @@ test('a partial start (clone run fails) leaves every created resource to stop, w
   assert.deepEqual(record?.volumes, [s0.volume])
 })
 
+test('bridged peers: each attachment is ledgered before connect and detached before the bridge goes', async t => {
+  const cache = { container: 'c'.repeat(64), name: 'app-a-cache-1', aliases: ['cache'] }
+  const mail = { container: 'e'.repeat(64), name: 'app-a-mail-1', aliases: ['mail', 'smtp'] }
+  // `mail`'s connect fails; whether it landed is read back from the engine, never assumed.
+  let mailListed = false
+  const h = harness(t, {
+    fail: argv =>
+      (argv[1] === 'connect' && argv.includes(mail.container)) ||
+      (argv[1] === 'disconnect' && argv.includes(mail.container)),
+    answer: argv =>
+      argv[0] === 'network' && argv[1] === 'inspect' && argv.at(-1)?.startsWith('kovo-lab-forknet-')
+        ? JSON.stringify(mailListed ? { [mail.container]: {} } : {})
+        : undefined,
+  })
+  const s0 = await frozen(h)
+  const isolate = {
+    runId: 'run-iso',
+    servers: [s0],
+    peers: [cache, mail],
+    resolver: ENGINE,
+    readyTimeoutMs: 2_000,
+    signal: signal(),
+  }
+  const ledger: ForkPgLedger = { runId: 'run-iso', created: [] }
+  await assert.rejects(startForkPgIsolation(h.io, isolate, ledger), /network connect failed/)
+  const network = h.engine.networks[0]!
+  assert.deepEqual(h.engine.connects, [
+    ['network', 'connect', '--alias', 'cache', network, cache.container],
+  ])
+  assert.deepEqual(
+    ledger.created.filter(r => r.kind === 'attachment'),
+    [cache, mail].map(p => ({ kind: 'attachment', network, container: p.container })),
+    'both named before their connect',
+  )
+  for (const argv of h.calls.filter(a => a[0] === 'network')) assertSandboxRuleArgv(argv, 'lab')
+  // A failed detach of a peer the engine still lists keeps it in the ledger and rejects.
+  mailListed = true
+  await assert.rejects(stopForkPgIsolation(h.io, ledger), /network disconnect failed/)
+  assert.deepEqual(ledger.created, [{ kind: 'attachment', network, container: mail.container }])
+  // Once the engine no longer lists it, stop settles; `cache` was detached before the bridge `rm`.
+  mailListed = false
+  await stopForkPgIsolation(h.io, ledger)
+  assert.deepEqual(ledger.created, [])
+  const detach = ['network', 'disconnect', '--force', network, cache.container].join(' ')
+  const at = (line: string) => h.calls.findIndex(a => a.join(' ') === line)
+  assert.ok(at(detach) >= 0 && at(detach) < at(`network rm ${network}`))
+})
+
 test('a clone that never accepts connections fails the start at the deadline (fail closed)', async t => {
   const h = harness(t, { fail: argv => argv[0] === 'exec' && argv.includes('pg_isready') })
   const s0 = await frozen(h)
@@ -463,7 +527,14 @@ test('a clone that never accepts connections fails the start at the deadline (fa
   await assert.rejects(
     startForkPgIsolation(
       h.io,
-      { runId: 'run-iso', servers: [s0], readyTimeoutMs: 300, signal: signal() },
+      {
+        runId: 'run-iso',
+        servers: [s0],
+        peers: [],
+        resolver: ENGINE,
+        readyTimeoutMs: 300,
+        signal: signal(),
+      },
       ledger,
     ),
     /not ready after 300ms/,
@@ -478,7 +549,14 @@ test('startForkIngressRelay listens on the live network first, then joins the br
   const ledger: ForkPgLedger = { runId: 'run-iso', created: [] }
   const iso = await startForkPgIsolation(
     h.io,
-    { runId: 'run-iso', servers: [s0], readyTimeoutMs: 2_000, signal: signal() },
+    {
+      runId: 'run-iso',
+      servers: [s0],
+      peers: [],
+      resolver: ENGINE,
+      readyTimeoutMs: 2_000,
+      signal: signal(),
+    },
     ledger,
   )
   const app = 'kovo-lab-fork-0011aabbccdd'
@@ -516,7 +594,7 @@ test('startForkIngressRelay listens on the live network first, then joins the br
   const joined = at(a => a[0] === 'network' && a[1] === 'connect')
   assert.ok(started < probed && probed < joined, 'listening is proven before the bridge is joined')
   assert.deepEqual(h.engine.connects, [['network', 'connect', iso.network, relay.container]])
-  assert.equal(ledger.created.at(-1)?.name, relay.container)
+  assert.deepEqual(ledger.created.at(-1), { kind: 'container', name: relay.container })
   await stopForkPgIsolation(h.io, ledger)
   assert.ok(h.calls.some(a => a[0] === 'container' && a[1] === 'rm' && a.includes(relay.container)))
 })

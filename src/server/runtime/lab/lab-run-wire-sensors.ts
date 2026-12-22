@@ -1,7 +1,8 @@
 /**
  * Run-scoped Layer 6B/6C wire sensors of a lab booted by `LabRunner`: the run's one `kovo-net-sinkhole` (armed right
  * after its `--internal` bridge exists, before any service container) and a `kovo-db-tap` in front of every
- * non-primary network database service.
+ * non-primary network database service. An isolated PostgreSQL fork's bridge gets its own sinkhole on the same sensor
+ * plane ({@link LabRunWireSensors.forkResolverFor}; started and reaped with the fork, `lab-fork-pg-bridge.ts`).
  *
  * ONE decision feeds both halves of a tapped launch: {@link LabRunWireSensors.launchPlanFor} yields the DB container's
  * resolver and network identity (`behind_db_tap`: it answers no alias) together with the tap plan, so a DB that drops
@@ -13,6 +14,7 @@
  * host stream, exactly once per run. A run is recorded before its sinkhole starts, so a failed start is reaped too.
  */
 import { planLabDbTap, startLabDbTap } from './lab-db-tap-sidecar.ts'
+import type { ForkPgResolverPlan } from './lab-fork-pg-bridge.ts'
 import type { LabDbTapPlan } from './lab-db-tap-sidecar.ts'
 import { labNetSinkholeIp, startLabNetSinkhole } from './lab-net-sinkhole-sidecar.ts'
 import type {
@@ -151,6 +153,17 @@ export class LabRunWireSensors {
     })
     armed.closers.push(() => tap.close())
     armed.taps.push({ upstream: input.upstreamContainer, container: tap.containerName })
+  }
+
+  /**
+   * The resolver plan of an isolated fork bridge of the run: its own sinkhole on the run's sensor plane (sensor dir,
+   * image, uid, witness sink) when the run armed one, else the engine resolver.
+   */
+  forkResolverFor(runId: string): ForkPgResolverPlan {
+    const armed = this.#runs.get(runId)
+    if (armed === undefined) return { kind: 'engine_internal' }
+    const { sensorDir, image, user, emit } = armed
+    return { kind: 'fork_sinkhole', spec: { sensorDir, image, user, emit } }
   }
 
   /**

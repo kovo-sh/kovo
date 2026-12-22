@@ -16,7 +16,9 @@
  *   - {@link startForkPgIsolation}: a fresh `kovo-lab-forknet-<hex>` `--internal` bridge (`inhibit_ipv4`: no gateway
  *     address, so no host service answers on it) and, per server, a volume
  *     clone of `S_0` served by a hardened container ONLY on that bridge (non-root, `--cap-drop ALL`,
- *     `no-new-privileges`, `--read-only`) answering every attested live name with `--network-alias`.
+ *     `no-new-privileges`, `--read-only`) answering every attested live name with `--network-alias`; a booted lab's
+ *     fork gets its own `kovo-net-sinkhole` there, and every attested bridgeable live peer (never a live server or a
+ *     front of one) is dual-homed onto it under its live names (`lab-fork-pg-bridge.ts`).
  *   - {@link startForkIngressRelay}: ONE hardened `role=relay` TCP forwarder on the live network (optionally publishing a
  *     loopback port), listening only on the addresses it held BEFORE it joins the fork bridge, dialing only the fork
  *     app's attested address there: ingress is one-way (zero listeners on the fork bridge, zero egress to the live one).
@@ -36,6 +38,13 @@ import type { ContainerSupervisor } from '../sandbox/container-supervisor.ts'
 import { sqlRunner } from './db-plant.ts'
 import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
 import { authEnv } from './db-plant-read-session.ts'
+import {
+  connectForkBridgePeers,
+  disconnectForkBridgePeer,
+  startForkSinkhole,
+} from './lab-fork-pg-bridge.ts'
+import type { ForkPgResolverPlan } from './lab-fork-pg-bridge.ts'
+import type { PgForkBridgePeer } from './lab-fork-pg-peers.ts'
 import { assertNetworkIndependentHba } from './lab-fork-pg-hba.ts'
 import { forgetAttachForkArtifact, writeAheadAttachFork } from './lab-attach-fork-launch.ts'
 import type { AttachMount } from './lab-attach-fork-launch.ts'
@@ -50,6 +59,7 @@ import {
   labOwnerLabelArgs,
   releaseLabNetworkSubnet,
 } from './lab-proxy-container-args.ts'
+import type { LabContainerResolver } from './lab-proxy-container-args.ts'
 import {
   LAB_LABELS,
   assertSafeLabImageReference,
@@ -463,11 +473,17 @@ export async function dropPgServerS0(io: PgForkIo, runId: string, s0: PgServerS0
   await removeVolume(io, runId, s0.volume)
 }
 
-/** One engine resource a fork's isolation created, in creation order. */
+/**
+ * One resource a fork's isolation created, in creation order: an engine object, a live peer's endpoint on the fork
+ * bridge (`attachment`, named before it connects), or the fork sinkhole's private sensor dir and host stream.
+ */
 type ForkPgResource =
   | { readonly kind: 'network'; readonly name: string }
   | { readonly kind: 'container'; readonly name: string }
   | { readonly kind: 'volume'; readonly name: string }
+  | { readonly kind: 'attachment'; readonly network: string; readonly container: string }
+  | { readonly kind: 'sensor_dir'; readonly path: string }
+  | { readonly kind: 'host_stream'; readonly close: () => Promise<void> }
 
 /** A fork's isolation resources: every step records what it created, {@link stopForkPgIsolation} reaps them all. */
 export interface ForkPgLedger {
@@ -475,10 +491,14 @@ export interface ForkPgLedger {
   readonly created: ForkPgResource[]
 }
 
-/** A started fork isolation: its bridge and, per frozen live server, the clone answering its names there. */
+/**
+ * A started fork isolation: its bridge, per frozen live server the clone answering its names there, and the resolver
+ * the fork primary launches with (the bridge's own sinkhole, or the engine's).
+ */
 export interface ForkPgIsolation {
   readonly network: string
   readonly clones: readonly { readonly live: PgLiveConnection; readonly container: string }[]
+  readonly resolver: LabContainerResolver
 }
 
 /** Poll `argv` (an admitted `exec` readiness probe) until it succeeds; throws its last failure at the deadline. */
@@ -526,15 +546,19 @@ function clonedServerRunArgs(
 }
 
 /**
- * Create the fork's `--internal` bridge and, per frozen server, clone its `S_0` volume and serve the clone ONLY on that
- * bridge; resolves once every clone accepts connections. Every resource lands in `ledger` (the caller reaps it with
- * {@link stopForkPgIsolation} whatever fails).
+ * Create the fork's `--internal` bridge, start its own sinkhole first when the plan names one, and, per frozen server,
+ * clone its `S_0` volume and serve the clone ONLY on that bridge; then dual-home every attested bridgeable live peer
+ * onto it (`lab-fork-pg-bridge.ts`); resolves once every clone accepts connections. Every resource lands in `ledger`
+ * (the caller reaps it with {@link stopForkPgIsolation} whatever fails).
  */
 export async function startForkPgIsolation(
   io: PgForkIo,
   input: {
     readonly runId: string
     readonly servers: readonly PgServerS0[]
+    /** Live peers the bridge carries (`attestPgForkPeers`); never a live server or a front of one. */
+    readonly peers: readonly PgForkBridgePeer[]
+    readonly resolver: ForkPgResolverPlan
     readonly readyTimeoutMs: number
     readonly signal: AbortSignal
   },
@@ -543,17 +567,30 @@ export async function startForkPgIsolation(
   const { runId, signal } = input
   const network = `kovo-lab-forknet-${hex()}`
   // The one lab-bridge path: an allocator-pinned `10.220.0.0/18` block, `inhibit_ipv4` (no host gateway address).
-  // The bridge holds the fork app and one clone per server (the relay rides the allocator's infra headroom).
+  // The bridge holds the fork app, one clone per server and each bridged peer (relay + sinkhole ride the infra headroom).
   const owner = labOwnerLabelArgs(io.supervisor.ownerExtraLabels())
-  await createLabNetworkOnSubnetSlot({
+  const { subnet } = await createLabNetworkOnSubnetSlot({
     docker: io.docker,
     runId,
     networkName: network,
-    serviceCount: 1 + input.servers.length,
+    serviceCount: 1 + input.servers.length + input.peers.length,
     extraLabelArgs: ['--label', `${LAB_LABELS.role}=fork`, ...owner],
     signal,
   })
   ledger.created.push({ kind: 'network', name: network })
+  let resolver: LabContainerResolver
+  switch (input.resolver.kind) {
+    case 'engine_internal':
+      resolver = { kind: 'engine_internal', reason: 'sinkhole_not_bound' }
+      break
+    case 'fork_sinkhole': {
+      const { spec } = input.resolver
+      resolver = await startForkSinkhole(io, { runId, network, subnet, spec, signal }, ledger)
+      break
+    }
+    default:
+      resolver = assertNever(input.resolver)
+  }
   const clones: { live: PgLiveConnection; container: string }[] = []
   for (const { spec, volume: s0 } of input.servers) {
     const volume = `kovo-lab-forkpgvol-${hex()}`
@@ -588,12 +625,13 @@ export async function startForkPgIsolation(
     await io.docker(argv, signal)
     clones.push({ live: spec.live, container: name })
   }
+  await connectForkBridgePeers(io, { network, peers: input.peers, signal }, ledger)
   for (const [at, { container }] of clones.entries()) {
     const port = String(input.servers[at]?.spec.port)
     const probe = ['exec', container, 'pg_isready', '--host=127.0.0.1', `--port=${port}`, '--quiet']
     await waitUntilReady(io, probe, input.readyTimeoutMs, signal)
   }
-  return { network, clones }
+  return { network, clones, resolver }
 }
 
 /** The relay sidecar's image: the lab proxy's own Node image (the script needs only `node`), or an operator override. */
@@ -686,7 +724,8 @@ export async function startForkIngressRelay(
 }
 
 /**
- * Reap every resource `ledger` holds, newest first (containers through the supervisor, then volumes, then the bridge),
+ * Reap every resource `ledger` holds, newest first (bridged peers detached, the sinkhole's host stream closed, containers
+ * through the supervisor, then volumes and the sensor dir, then the bridge, which every endpoint has left by then),
  * dropping each from the ledger and the run record once gone; rejects with every failure (idempotent).
  */
 export async function stopForkPgIsolation(io: PgForkIo, ledger: ForkPgLedger): Promise<void> {
@@ -704,6 +743,15 @@ export async function stopForkPgIsolation(io: PgForkIo, ledger: ForkPgLedger): P
         case 'network':
           await io.docker(['network', 'rm', resource.name], signal)
           releaseLabNetworkSubnet(resource.name)
+          break
+        case 'attachment':
+          await disconnectForkBridgePeer(io, resource.network, resource.container, signal)
+          break
+        case 'sensor_dir':
+          rmSync(resource.path, { recursive: true, force: true })
+          break
+        case 'host_stream':
+          await resource.close()
           break
         default:
           assertNever(resource)

@@ -13,10 +13,10 @@
  *   - DB redirection fails closed ({@link rewriteForkDbEnv}). Postgres (`pg_cloned_server`): the env stays verbatim
  *     and every fork runs ONLY on its own `--internal` bridge, where a clone of each server answers every name the
  *     live server and its `kovo-db-tap` front answer; a primary sharing a PostgreSQL socket dir or mount source is
- *     `db_env_unrewritable`. That bridge carries nothing else, so a primary launched with the run's sinkhole resolver
- *     (its Layer 6C witnesses) or whose live network holds any other peer it can dial (a compose sibling, the lab
- *     proxy's `kovo-egress` sink, a `kovo-ext` pipe; `lab-fork-pg-peers.ts`) is `fork_peers_unreachable`, never a
- *     fork that silently loses them. A volume-backed SQLite primary keeps its env verbatim and mounts its own clone of the
+ *     `db_env_unrewritable`. The bridge also carries the fork's own `kovo-net-sinkhole` when the live launch names
+ *     the run's (its Layer 6C witnesses) and every attested live peer it can dial (a compose sibling, the lab proxy's
+ *     `kovo-egress` sink, a `kovo-ext` pipe; `lab-fork-pg-peers.ts`); a peer it can never carry (another run's
+ *     container, an uninspectable one, a partial live-server front) is `fork_peers_unreachable`. A volume-backed SQLite primary keeps its env verbatim and mounts its own clone of the
  *     data volume with `S_0` installed over the live file path (`lab-fork-volume-clone.ts`); any other SQLite
  *     placement is `sqlite_tmpfs_unshareable`.
  *   - Container: the primary's own launch input (already-built image, non-root `--user`, `--cap-drop ALL`,
@@ -44,12 +44,13 @@ import {
   trackForwarderSockets,
 } from '../sandbox/container-supervisor-reaper.ts'
 import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
-import { pgForkUnreachablePeers } from './lab-fork-pg-peers.ts'
+import type { ForkPgResolverPlan } from './lab-fork-pg-bridge.ts'
+import type { PgForkBridgePeer } from './lab-fork-pg-peers.ts'
 import {
+  admitPgFork,
   dropPgForkServers,
   freezePgForkServers,
   pgForkConnections,
-  pgForkSharesLiveMount,
   primaryMountsOfArgs,
 } from './lab-fork-pg-route.ts'
 import type { PgForkRunServers, PgServerFronts } from './lab-fork-pg-route.ts'
@@ -140,7 +141,7 @@ export type LabForkUnavailableReason =
   | 'attach_network_ambiguous'
   /** Attach mode: the primary runs as root, so its SQLite file is unshareable with a non-root fork. */
   | 'sqlite_root_owned'
-  /** A cloned-server fork's bridge would not carry the live launch's sinkhole resolver or a peer it can dial. */
+  /** A cloned-server fork's bridge can never carry a live peer, or the live launch's sinkhole is not re-armable. */
   | 'fork_peers_unreachable'
 
 /** How a fork's DB was forked: a warm-pool checkout (SQLite), or whole cloned PostgreSQL servers on its own bridge. */
@@ -422,16 +423,13 @@ export function pgClonedServerLaunch(input: {
   return { rewrite, connections }
 }
 
-/** The engine resolver: the only one an isolated fork can carry (no sinkhole sits on its bridge). */
-type EngineResolver = Extract<LabContainerResolver, { readonly kind: 'engine_internal' }>
-
 /**
- * The network a fork primary joins: the run's lab network (its resolver kept), or the fork's own isolated bridge,
- * only ever for a live launch on the engine resolver.
+ * The network a fork primary joins: the run's lab network (its resolver kept), or the fork's own isolated bridge with
+ * that bridge's resolver (its own sinkhole when the live launch names the run's, else the engine's).
  */
 export type LabForkNetwork =
   | { readonly kind: 'live' }
-  | { readonly kind: 'isolated'; readonly name: string; readonly resolver: EngineResolver }
+  | { readonly kind: 'isolated'; readonly name: string; readonly resolver: LabContainerResolver }
 
 /** The env and mounts one fork primary launches with (the live mounts, or the per-fork volume swapped in). */
 export interface LabForkRunInput {
@@ -443,7 +441,7 @@ export interface LabForkRunInput {
 
 /**
  * The fork primary's `docker run` argv: the live launch under `containerName`, unaliased, labelled `role=fork`; an
- * isolated fork joins only its own bridge on the engine resolver.
+ * isolated fork joins only its own bridge, on that bridge's resolver.
  */
 export function buildLabForkRunArgs(
   template: Pick<LabForkTemplate, 'runArgs'>,
@@ -531,7 +529,8 @@ type ForkDb =
       readonly forkId: string
       readonly live: LabUniverseMembers
       readonly servers: readonly [PgServerS0, ...PgServerS0[]]
-      readonly resolver: EngineResolver
+      readonly peers: readonly PgForkBridgePeer[]
+      readonly resolver: ForkPgResolverPlan
     }
 
 /**
@@ -559,6 +558,8 @@ export interface LabForkRouterDeps {
   readonly dbFronts: (runId: string) => PgServerFronts
   /** The image of an isolated fork's one-way ingress relay. */
   readonly relayImage: LabForkRelayImage
+  /** An isolated fork bridge's own sinkhole plan from the run's armed sensors (live: `LabRunWireSensors`). */
+  readonly forkResolverFor: (runId: string) => ForkPgResolverPlan
 }
 
 /** Teardown runs after the run's lifetime may have aborted: volume removal is never cut short by it. */
@@ -695,23 +696,24 @@ export class LabForkRouter {
     const { pg } = started
     if (pg.kind === 'frozen') {
       const { servers } = pg
-      const mounts = primaryMountsOfArgs(template.runArgs.mountArgs)
-      if (await pgForkSharesLiveMount(this.#io, mounts, servers, signal))
-        return { kind: 'unavailable', reason: 'db_env_unrewritable' }
-      // The run's sinkhole sits on the live network: a fork on its own bridge would lose its witnesses.
-      const { resolver } = template.runArgs
-      if (resolver.kind !== 'engine_internal')
+      // The fork mirrors the live launch's resolver: the run's sinkhole becomes the fork bridge's own one.
+      const live = template.runArgs.resolver
+      const resolver: ForkPgResolverPlan =
+        live.kind === 'engine_internal' ? live : this.#deps.forkResolverFor(runId)
+      if (resolver.kind !== (live.kind === 'lab_sinkhole' ? 'fork_sinkhole' : 'engine_internal'))
         return { kind: 'unavailable', reason: 'fork_peers_unreachable' }
-      const unreachable = await pgForkUnreachablePeers(this.#deps.exec, {
+      const admission = await admitPgFork(this.#io, {
         runId,
         networkName: template.runArgs.networkName,
         primary: template.primaryContainer,
+        primaryMounts: primaryMountsOfArgs(template.runArgs.mountArgs),
         servers,
         signal,
       })
-      if (unreachable.length > 0) return { kind: 'unavailable', reason: 'fork_peers_unreachable' }
+      if (admission.kind === 'unavailable') return admission
       const forkId = `kovo-pgfork-${randomBytes(8).toString('hex')}`
-      return { kind: 'pg_cloned_server', forkId, live: started.live, servers, resolver }
+      const { peers } = admission
+      return { kind: 'pg_cloned_server', forkId, live: started.live, servers, peers, resolver }
     }
     const checkout = this.#deps.universe.checkout(runId)
     if (checkout.kind === 'unsupported') return { kind: 'unavailable', reason: checkout.reason }
@@ -812,13 +814,10 @@ export class LabForkRouter {
           await installForkSqliteSnapshot(docker, install, signal)
         }
       } else {
-        const { servers } = db
-        isolation = await startForkPgIsolation(
-          this.#io,
-          { runId, servers, readyTimeoutMs, signal },
-          ledger,
-        )
-        network = { kind: 'isolated', name: isolation.network, resolver: db.resolver }
+        const { servers, peers, resolver } = db
+        const isolate = { runId, servers, peers, resolver, readyTimeoutMs, signal }
+        isolation = await startForkPgIsolation(this.#io, isolate, ledger)
+        network = { kind: 'isolated', name: isolation.network, resolver: isolation.resolver }
         // The env decision over the fork's real (live -> clone) pairs: verbatim, since every live name is a clone's.
         const { env, extraEnv } = template.runArgs
         const { primaryContainer } = template

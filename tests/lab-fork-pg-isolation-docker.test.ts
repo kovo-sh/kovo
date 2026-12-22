@@ -12,7 +12,9 @@
  *   live network's names and every spelling of the live address are unreachable from the bridge; the clone admits the
  *   live password and refuses a wrong or absent one exactly as live does (same roles, same hashes, same pg_hba.conf),
  *   and a non-superuser live identity's clone admits only its own attested password; the relay forwards
- *   live network -> clone and refuses connections on its bridge address; stop reaps the bridge, clone, relay and volume.
+ *   live network -> clone and refuses connections on its bridge address; a non-PostgreSQL sibling (`cache`) attested
+ *   bridgeable is dual-homed onto the bridge (the fork dials it by its live alias while every live server spelling stays
+ *   unreachable) and detached before stop reaps the bridge, clone, relay and volume.
  *
  * Every argv this test sends the engine for the code under test passes `assertSandboxRuleArgv` (SANDBOX-RULE): setup
  * containers run non-root with `--cap-drop ALL` and `no-new-privileges`, on internal networks only.
@@ -27,6 +29,7 @@ import type { TestContext } from 'node:test'
 import { promisify } from 'node:util'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor } from '../src/server/lab-runner.ts'
+import { attestPgForkPeers } from '../src/server/runtime/lab/lab-fork-pg-peers.ts'
 import {
   freezePgServerS0,
   inspectPgServerSpec,
@@ -43,6 +46,8 @@ import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts
 import { flagValues, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 
 const execFileAsync = promisify(execFile)
+/** An isolated fork on the engine resolver (no run sinkhole). */
+const ENGINE = { kind: 'engine_internal' } as const
 const PG_IMAGE = 'postgres:16-alpine'
 const RELAY_IMAGE = 'node:24-bookworm-slim'
 /** The official Alpine image's `postgres` uid:gid. */
@@ -90,7 +95,14 @@ test('scripted: the isolation topology is one-way by construction and stop leave
   const ledger: ForkPgLedger = { runId: 'run-topo', created: [] }
   const iso = await startForkPgIsolation(
     io,
-    { runId: 'run-topo', servers: [s0], readyTimeoutMs: 1_000, signal },
+    {
+      runId: 'run-topo',
+      servers: [s0],
+      peers: [],
+      resolver: ENGINE,
+      readyTimeoutMs: 1_000,
+      signal,
+    },
     ledger,
   )
   const app = 'kovo-lab-fork-0011aabbccdd'
@@ -270,11 +282,56 @@ test(
     assert.equal(spec.user, PG_USER)
     assert.deepEqual(spec.rolePasswords, { kind: 'dumped_hashes' })
     const s0 = await freezePgServerS0(io, { runId, spec, identities: [live], signal })
+    // A non-PostgreSQL compose sibling the app dials as `cache`: attested bridgeable, dual-homed onto the fork bridge.
+    const sibling = `kovo-lab-cache-${runId}`
+    const cacheJs = "require('net').createServer(c=>c.end('cache-ok')).listen(6379)"
+    await docker(
+      [
+        ...['run', '-d', '--pull=never', '--name', sibling, '--network', liveNet],
+        ...['--network-alias', 'cache', ...hardened, ...labels, '--', RELAY_IMAGE],
+        ...['node', '-e', cacheJs],
+      ],
+      signal,
+    )
+    const primary = { name: 'kovo-lab-app-none', id: 'f'.repeat(64) }
+    const attested = await attestPgForkPeers(exec, {
+      runId,
+      networkName: liveNet,
+      primary,
+      servers: [s0],
+      signal,
+    })
+    assert.deepEqual(attested.unreachable, [])
+    assert.deepEqual(
+      attested.bridgeable.map(p => [p.name, p.aliases]),
+      [[sibling, ['cache']]],
+    )
     const ledger: ForkPgLedger = { runId, created: [] }
     const iso = await startForkPgIsolation(
       io,
-      { runId, servers: [s0], readyTimeoutMs: 60_000, signal },
+      {
+        runId,
+        servers: [s0],
+        peers: attested.bridgeable,
+        resolver: ENGINE,
+        readyTimeoutMs: 60_000,
+        signal,
+      },
       ledger,
+    )
+    const dialCache = (): Promise<string> =>
+      docker(
+        [
+          ...['run', '--rm', '--pull=never', '--network', iso.network, ...hardened, ...labels],
+          ...['--', RELAY_IMAGE, 'node', '-e'],
+          "require('net').connect(6379,'cache').on('data',d=>process.stdout.write(d))",
+        ],
+        signal,
+      )
+    assert.equal(
+      (await dialCache()).trim(),
+      'cache-ok',
+      'the fork reaches the sibling by its live alias',
     )
     const clone = iso.clones[0]?.container ?? assert.fail('no clone')
     // The relay forwards live network -> clone (standing in for a fork app on the bridge).
@@ -409,9 +466,14 @@ test(
     )
     assert.equal(livePassword.trim(), 'live-only')
 
-    // 4. Stop reaps the bridge, the clone, the relay and the clone volume; only S_0 stays for the run.
+    // 4. Stop reaps the bridge, the clone, the relay and the clone volume; only S_0 stays for the run. The sibling
+    //    is detached first and keeps running on the live network alone.
     await stopForkPgIsolation(io, ledger)
     assert.deepEqual(ledger.created, [])
+    const siblingNets = JSON.parse(
+      await docker(['inspect', '--format', '{{json .NetworkSettings.Networks}}', sibling], signal),
+    )
+    assert.deepEqual(Object.keys(siblingNets), [liveNet])
     const gone = async (args: string[]): Promise<boolean> =>
       raw(args).then(
         () => false,
@@ -445,7 +507,7 @@ test(
     const rwLedger: ForkPgLedger = { runId, created: [] }
     const rwIso = await startForkPgIsolation(
       io,
-      { runId, servers: [rwS0], readyTimeoutMs: 60_000, signal },
+      { runId, servers: [rwS0], peers: [], resolver: ENGINE, readyTimeoutMs: 60_000, signal },
       rwLedger,
     )
     assert.equal(

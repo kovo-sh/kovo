@@ -53,7 +53,8 @@ test('a postgres URL whose default DB comes from `?user=` rides verbatim; the fo
     network: 'kovo-lab-forknet-0011aabbccdd',
     subnet: '10.220.0.16/28',
     clones: [{ live: LIVE, container: CLONE }],
-  }
+    resolver: { kind: 'engine_internal', reason: 'sinkhole_not_bound' },
+  } as const
   assert.deepEqual(pgForkConnections([LIVE], isolation), [{ ...LIVE, container: CLONE }])
   assert.throws(
     () => pgForkConnections([{ ...LIVE, container: 'kovo-lab-db2-0011aabbcc' }], isolation),

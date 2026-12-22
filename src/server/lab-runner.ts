@@ -281,8 +281,8 @@ export class LabRunner extends LabRunnerBase {
       target: this.getTarget(runId),
       proxyDir: this.supervisor.getActiveRun(runId)?.proxyDir,
       healthTimeoutMs: this.supervisor.getActiveRun(runId)?.labConfig.healthTimeoutMs ?? LAB_COLD_BOOT_DISCOVERY_MAX_MS,
-    }),
-    dbFronts: runId => dbNames => this.wireSensors.frontsOf(runId, dbNames), relayImage: labForkRelayImage(this.env),
+    }), relayImage: labForkRelayImage(this.env),
+    dbFronts: runId => dbNames => this.wireSensors.frontsOf(runId, dbNames), forkResolverFor: id => this.wireSensors.forkResolverFor(id),
   })
   /** Attach-mode fork universes (`--local-lab --origin`): the template is read from the running stack itself. */
   private readonly attachForks = new LabAttachForkRouter({

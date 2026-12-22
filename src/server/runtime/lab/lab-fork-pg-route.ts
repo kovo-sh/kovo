@@ -7,13 +7,17 @@
  *   - {@link freezePgForkServers}: once per run, before any DB fork is minted, each live server of the universe is
  *     inspected on the live network (its host-known fronts folded in) and frozen into its `S_0` volume;
  *     {@link dropPgForkServers} removes them when the run is disposed.
- *   - {@link pgForkSharesLiveMount}: a primary mounting a PostgreSQL socket dir or a live server's mount source (as
- *     the host stores it: canonical paths, inspected volumes; `lab-fork-pg-mounts.ts`) is refused (`db_env_unrewritable`).
+ *   - {@link admitPgFork}: a primary mounting a PostgreSQL socket dir or a live server's mount source (as the host
+ *     stores it: canonical paths, inspected volumes; `lab-fork-pg-mounts.ts`) is refused (`db_env_unrewritable`), and
+ *     so is one whose live network holds a peer the fork bridge can never carry (`fork_peers_unreachable`,
+ *     `lab-fork-pg-peers.ts`); otherwise the fork is admitted with the live peers its bridge carries.
  *   - {@link pgForkConnections}: the fork's DB connections, each live member's own database on its server's clone.
  */
 import { LAB_PROXY_IMAGE_ENV } from './lab-proxy-spec.ts'
 import type { AttachMount } from './lab-attach-fork-launch.ts'
 import { hasSharedPgMount } from './lab-fork-pg-mounts.ts'
+import { attestPgForkPeers } from './lab-fork-pg-peers.ts'
+import type { PgForkBridgePeer } from './lab-fork-pg-peers.ts'
 import { dropPgServerS0, freezePgServerS0, inspectPgServerSpec } from './lab-fork-pg-server.ts'
 import type {
   ForkPgIsolation,
@@ -92,8 +96,40 @@ async function dropAll(io: PgForkIo, runId: string, frozen: readonly PgServerS0[
     throw new AggregateError(failures, `lab fork: removing pg S_0 volumes of run ${runId} failed`)
 }
 
+/** A cloned-server fork's admission: the live peers its bridge carries, or the typed reason it is refused. */
+export type PgForkAdmission =
+  | { readonly kind: 'admitted'; readonly peers: readonly PgForkBridgePeer[] }
+  | {
+      readonly kind: 'unavailable'
+      readonly reason: 'db_env_unrewritable' | 'fork_peers_unreachable'
+    }
+
+/**
+ * Admit an isolated fork of `primary` (mounting `primaryMounts`) over the frozen `servers`: refused when the primary
+ * shares a live server's mount source or socket dir, or when its live network `networkName` holds any peer the fork
+ * bridge can never carry; else admitted with every bridgeable peer.
+ */
+export async function admitPgFork(
+  io: PgForkIo,
+  input: {
+    readonly runId: string
+    readonly networkName: string
+    readonly primary: { readonly name: string; readonly id: string }
+    readonly primaryMounts: readonly AttachMount[]
+    readonly servers: readonly PgServerS0[]
+    readonly signal: AbortSignal
+  },
+): Promise<PgForkAdmission> {
+  if (await pgForkSharesLiveMount(io, input.primaryMounts, input.servers, input.signal))
+    return { kind: 'unavailable', reason: 'db_env_unrewritable' }
+  const { bridgeable, unreachable } = await attestPgForkPeers(io.exec, input)
+  return unreachable.length > 0
+    ? { kind: 'unavailable', reason: 'fork_peers_unreachable' }
+    : { kind: 'admitted', peers: bridgeable }
+}
+
 /** Whether a fork primary with `primaryMounts` could reach any frozen live server over a shared mount or socket dir. */
-export function pgForkSharesLiveMount(
+function pgForkSharesLiveMount(
   io: PgForkIo,
   primaryMounts: readonly AttachMount[],
   servers: readonly PgServerS0[],
