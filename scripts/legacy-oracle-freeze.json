@@ -114,6 +114,180 @@
       "maxLines": 351,
       "replacement": "causal anon-private-read effect (evaluateCausalProof via src/server/kernel/causal/); Batch 2D Z0 freeze while the legacy oracle remains held",
       "sunsetTicket": "P2-BATCH-2D"
+    },
+    {
+      "file": "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "maxLines": 24,
+      "replacement": "causal intra-tenant RBAC effects",
+      "sunsetTicket": "P2-BATCH-2D-RBAC"
+    },
+    {
+      "file": "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts",
+      "maxLines": 237,
+      "replacement": "causal intra-tenant RBAC effects",
+      "sunsetTicket": "P2-BATCH-2D-RBAC"
+    },
+    {
+      "file": "src/server/kernel/oracles/intra-tenant-rbac-controls.ts",
+      "maxLines": 403,
+      "replacement": "causal intra-tenant RBAC effects",
+      "sunsetTicket": "P2-BATCH-2D-RBAC"
+    },
+    {
+      "file": "src/server/kernel/oracles/intra-tenant-rbac-premise.ts",
+      "maxLines": 433,
+      "replacement": "causal intra-tenant RBAC effects",
+      "sunsetTicket": "P2-BATCH-2D-RBAC"
+    },
+    {
+      "file": "src/server/kernel/oracles/intra-tenant-rbac-primitives.ts",
+      "maxLines": 487,
+      "replacement": "causal intra-tenant RBAC effects",
+      "sunsetTicket": "P2-BATCH-2D-RBAC"
+    },
+    {
+      "file": "src/server/kernel/oracles/intra-tenant-rbac-settlement.ts",
+      "maxLines": 427,
+      "replacement": "causal intra-tenant RBAC effects",
+      "sunsetTicket": "P2-BATCH-2D-RBAC"
+    },
+    {
+      "file": "src/server/kernel/oracles/intra-tenant-rbac-twin.ts",
+      "maxLines": 632,
+      "replacement": "causal intra-tenant RBAC effects",
+      "sunsetTicket": "P2-BATCH-2D-RBAC"
+    },
+    {
+      "file": "src/server/kernel/oracles/intra-tenant-rbac-write-marker.ts",
+      "maxLines": 438,
+      "replacement": "causal intra-tenant RBAC effects",
+      "sunsetTicket": "P2-BATCH-2D-RBAC"
+    },
+    {
+      "file": "src/server/kernel/oracles/resource-scoped-rbac.ts",
+      "maxLines": 858,
+      "replacement": "causal intra-tenant RBAC effects",
+      "sunsetTicket": "P2-BATCH-2D-RBAC"
+    },
+    {
+      "file": "src/server/kernel/oracles/self-role-grant.ts",
+      "maxLines": 774,
+      "replacement": "causal intra-tenant RBAC effects",
+      "sunsetTicket": "P2-BATCH-2D-RBAC"
+    },
+    {
+      "file": "src/server/kernel/oracles/same-tenant-refused-then-done.ts",
+      "maxLines": 920,
+      "replacement": "causal intra-tenant RBAC effects",
+      "sunsetTicket": "P2-BATCH-2D-RBAC"
+    },
+    {
+      "file": "src/server/kernel/causal/rbac-dynamic-premise-eval.ts",
+      "maxLines": 1543,
+      "replacement": "causal intra-tenant RBAC effects",
+      "sunsetTicket": "P2-BATCH-2D-RBAC"
+    },
+    {
+      "file": "src/server/kernel/support/rbac-enum-subject-state.ts",
+      "maxLines": 41,
+      "replacement": "causal intra-tenant RBAC effects",
+      "sunsetTicket": "P2-BATCH-2D-RBAC"
+    },
+    {
+      "file": "src/server/kernel/support/rbac-markup-readback.ts",
+      "maxLines": 119,
+      "replacement": "causal intra-tenant RBAC effects",
+      "sunsetTicket": "P2-BATCH-2D-RBAC"
+    },
+    {
+      "file": "src/server/kernel/support/rbac-priv-control.ts",
+      "maxLines": 298,
+      "replacement": "causal intra-tenant RBAC effects",
+      "sunsetTicket": "P2-BATCH-2D-RBAC"
+    },
+    {
+      "file": "src/server/kernel/support/rbac-probe-marker.ts",
+      "maxLines": 645,
+      "replacement": "causal intra-tenant RBAC effects",
+      "sunsetTicket": "P2-BATCH-2D-RBAC"
+    },
+    {
+      "file": "src/server/kernel/support/rbac-slot-delta.ts",
+      "maxLines": 405,
+      "replacement": "causal intra-tenant RBAC effects",
+      "sunsetTicket": "P2-BATCH-2D-RBAC"
+    },
+    {
+      "file": "src/server/kernel/support/rbac-wire-principal.ts",
+      "maxLines": 672,
+      "replacement": "causal intra-tenant RBAC effects",
+      "sunsetTicket": "P2-BATCH-2D-RBAC"
+    },
+    {
+      "file": "src/server/kernel/support/rbac-wire-read-premise.ts",
+      "maxLines": 786,
+      "replacement": "causal intra-tenant RBAC effects",
+      "sunsetTicket": "P2-BATCH-2D-RBAC"
+    },
+    {
+      "file": "src/server/kernel/support/rbac-wire-readback.ts",
+      "maxLines": 836,
+      "replacement": "causal intra-tenant RBAC effects",
+      "sunsetTicket": "P2-BATCH-2D-RBAC"
+    },
+    {
+      "file": "src/server/kernel/support/rbac-wire-soft-denial.ts",
+      "maxLines": 467,
+      "replacement": "causal intra-tenant RBAC effects",
+      "sunsetTicket": "P2-BATCH-2D-RBAC"
+    },
+    {
+      "file": "src/server/kernel/support/rbac-wire-visibility-calibration.ts",
+      "maxLines": 565,
+      "replacement": "causal intra-tenant RBAC effects",
+      "sunsetTicket": "P2-BATCH-2D-RBAC"
+    },
+    {
+      "file": "src/server/kernel/support/rbac-wire-visibility-denial.ts",
+      "maxLines": 658,
+      "replacement": "causal intra-tenant RBAC effects",
+      "sunsetTicket": "P2-BATCH-2D-RBAC"
+    },
+    {
+      "file": "src/server/kernel/oracles/protocol-state.ts",
+      "maxLines": 761,
+      "replacement": "causal protocol-state effects",
+      "sunsetTicket": "P2-BATCH-2D-PROTO"
+    },
+    {
+      "file": "src/server/kernel/oracles/protocol-state-reauth.ts",
+      "maxLines": 1057,
+      "replacement": "causal protocol-state effects",
+      "sunsetTicket": "P2-BATCH-2D-PROTO"
+    },
+    {
+      "file": "src/server/kernel/oracles/protocol-state-mixed-race.ts",
+      "maxLines": 781,
+      "replacement": "causal protocol-state effects",
+      "sunsetTicket": "P2-BATCH-2D-PROTO"
+    },
+    {
+      "file": "src/server/kernel/oracles/protocol-state-helpers.ts",
+      "maxLines": 717,
+      "replacement": "causal protocol-state effects",
+      "sunsetTicket": "P2-BATCH-2D-PROTO"
+    },
+    {
+      "file": "src/server/kernel/oracles/protocol-state-readback.ts",
+      "maxLines": 405,
+      "replacement": "causal protocol-state effects",
+      "sunsetTicket": "P2-BATCH-2D-PROTO"
+    },
+    {
+      "file": "src/server/kernel/oracles/protocol-state-mass-premise.ts",
+      "maxLines": 311,
+      "replacement": "causal protocol-state effects",
+      "sunsetTicket": "P2-BATCH-2D-PROTO"
     }
   ]
 }
