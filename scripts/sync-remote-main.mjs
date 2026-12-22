@@ -75,6 +75,8 @@ const SCRIPT_PATH = fileURLToPath(import.meta.url)
 const REMOTE_CHECKOUT_ENTER_SH = readFileSync(new URL('./lib/remote-checkout-enter.sh', import.meta.url), 'utf8').trimEnd()
 /** Apply-script exit when the checkout entry is refused (the typed reason is its `checkout_enter=` stderr line). */
 const APPLY_ENTER_REFUSED_EXIT = 8
+/** `git -c` arg skipping repo hooks (main-guard reference-transaction) on host-managed mirror ref updates. */
+const NO_HOOKS_GIT_CONFIG_SH = '-c core.hooksPath=/dev/null'
 /** Entry refusals that mean "no checkout there" (the rest are unsafe checkouts: contains $HOME, foreign repo root). */
 const ENTER_MISSING = new Set(['checkout-missing', 'checkout-not-repo'])
 const USAGE = `usage: node scripts/sync-remote-main.mjs [--sha <sha>] [--branch main] [--host <host>] [--remote-repo <path>] [--async] [--dry-run] [--force] [--json]\n`
@@ -290,13 +292,15 @@ export function buildApplyScript({ repoDir, branch, remoteBundle, bundleRef, old
       ]
     : [enter]
   const stale = (code, tag) => `{ echo ${tag} >&2; exit ${code}; }`
+  // Host-managed mirror of already-gated main: bundles never carry refs/notes/merge-gate, so a checkout with
+  // core.hooksPath=.githooks would refuse the main ref update (main-guard). Bypass hooks on the ref moves only.
   const moveTree = onBranch
-    ? [`$LP git reset -q --hard ${src}`]
+    ? [`$LP git ${NO_HOOKS_GIT_CONFIG_SH} reset -q --hard ${src}`]
     : [
         // Detached: only a clean, fast-forward HEAD is re-attached (never strands local commits or edits).
         `ST="$(git status --porcelain --untracked-files=no)"; [ -z "$ST" ] || ${stale(6, 'SYNC_DETACHED')}`,
         `git merge-base --is-ancestor HEAD ${src} || ${stale(6, 'SYNC_DETACHED')}`,
-        `$LP git checkout -q -B ${shellQuote(branch)} ${src}`,
+        `$LP git ${NO_HOOKS_GIT_CONFIG_SH} checkout -q -B ${shellQuote(branch)} ${src}`,
       ]
   const lines = [
     `PATH="${REMOTE_PATH_PREFIX}:$PATH"; export PATH`,

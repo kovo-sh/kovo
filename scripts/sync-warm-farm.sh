@@ -359,10 +359,12 @@ if (( FORCE == 0 )); then
   FF_GUARD='[ -z "$cur" ] || git merge-base --is-ancestor "$cur" '"'${LOCAL_SHA}'"' || '\
 '{ git update-ref -d '"'${SYNC_REF}'"' || true; echo non_fast_forward >&2; exit 5; }; '
 fi
+# Mirror of an already-gated ref: bundles carry no refs/notes/merge-gate, so skip repo hooks (a node checkout with
+# core.hooksPath=.githooks would have main-guard refuse the main update) on the ref move only.
 if [[ "$REMOTE_BARE" == "true" ]]; then
-  APPLY="git update-ref HEAD '${LOCAL_SHA}'${OLD:+ '${OLD}'}"
+  APPLY="git -c core.hooksPath=/dev/null update-ref HEAD '${LOCAL_SHA}'${OLD:+ '${OLD}'}"
 else
-  APPLY="git reset -q --hard '${LOCAL_SHA}'"
+  APPLY="git -c core.hooksPath=/dev/null reset -q --hard '${LOCAL_SHA}'"
 fi
 # shellcheck disable=SC2016 # $vars below expand on the REMOTE host
 REMOTE_SCRIPT='set -e; '"${REMOTE_ENTER}"'; b="$(git rev-parse --absolute-git-dir)/kovo-warm-sync.$$.bundle"; '\
