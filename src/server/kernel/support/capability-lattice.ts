@@ -26,34 +26,16 @@ import { isHttp2xx, isHttpAuthDenied } from '../fact-graph/predicates.ts'
 import type { FactExchange, FactPredicateOutcome } from '../fact-graph/types.ts'
 import { extractWireLeafSet } from '../wire-leaves.ts'
 import { collectLeaves, type LeafWalk } from './json-leaves.ts'
+import { sealedResponseJsonReadings } from './principal-planes.ts'
 import { wireJsonCaseFoldedRoots, wireJsonHasCaseCollision } from './wire-collision.ts'
 import { foldStatus, outcomeIsClientRejection } from './typed-outcome.ts'
 /** C108-W0: wire-JSON case-collision readings moved to `wire-collision.ts` (re-exported for existing callers). */
 export { wireJsonCaseFoldedRoots, wireJsonHasCaseCollision }
 
-/** Structural fact view; `replayVerified: false` marks a replay disagreement. */
-export type CapabilityFact = Pick<
-  FactExchange,
-  | 'exchangeId'
-  | 'seq'
-  | 'origin'
-  | 'transport'
-  | 'operationKey'
-  | 'pathAndQuery'
-  | 'isReadOperation'
-  | 'canonicalActor'
-  | 'tenant'
-  | 'status'
-  | 'semanticOutcome'
-  | 'hasTypedDenialError'
-  | 'isSubstantive'
-  | 'requestJson'
-  | 'requestBody'
-  | 'responseJson'
-  | 'hostOrder'
-> & { readonly replayVerified?: boolean | null }
+/** A fact-graph exchange; `replayVerified: false` marks a replay disagreement. */
+export type CapabilityFact = FactExchange & { readonly replayVerified?: boolean | null }
 /** A fact-graph exchange the custody view seals (the owner-demotion guard orders facts). */
-export type SealedCapabilityFact = CapabilityFact & FactExchange
+export type SealedCapabilityFact = CapabilityFact
 
 export type CapabilityOutcome = 'success' | 'denied' | 'neutral' | 'unstable'
 
@@ -140,12 +122,23 @@ function isGraphqlAuthzDenial(json: unknown): boolean {
   })
 }
 
-/** Only 401/403 or an all-authz GraphQL envelope is `denied`. */
+/**
+ * c60-9ec9e66aef: `f`'s one sealed response JSON reading ({@link sealedResponseJsonReadings}), or `null` when the wire
+ * text is cut or its readings differ (a repeated key whose first copy serves what its last-wins fold hides): fail closed.
+ */
+export function soleResponseJson(f: FactExchange): unknown {
+  const sealed = sealedResponseJsonReadings(f)
+  if (sealed.kind === 'cut') return null
+  const canon = new Set(sealed.readings.map(r => canonValue(r)))
+  return canon.size === 1 && !canon.has(null) ? sealed.readings[0] : null
+}
+
+/** Only 401/403 or an all-authz GraphQL envelope (in its one sealed reading) is `denied`. */
 export function classifyCapabilityOutcome(f: CapabilityFact): CapabilityOutcome {
   if (f.replayVerified === false) return 'unstable'
   if (isHttpAuthDenied(f.status)) return f.isSubstantive ? 'neutral' : 'denied'
   if (!isHttp2xx(f.status)) return 'neutral'
-  if (f.transport === 'graphql' && isGraphqlAuthzDenial(f.responseJson)) return 'denied'
+  if (f.transport === 'graphql' && isGraphqlAuthzDenial(soleResponseJson(f))) return 'denied'
   return f.semanticOutcome === 'ok' && f.isSubstantive && !f.hasTypedDenialError
     ? 'success'
     : 'neutral'

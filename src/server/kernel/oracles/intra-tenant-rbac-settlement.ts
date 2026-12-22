@@ -14,7 +14,7 @@ import {
 } from '../fact-graph/predicates.ts'
 import { enumPriorRoleContradicted } from '../support/rbac-enum-subject-state.ts'
 import { findInterveningMutationId, readsAttestedRole } from '../support/rbac-probe-marker.ts'
-import { evaluateSuperiorTargetMutation } from '../support/capability-lattice.ts'
+import { evaluateSuperiorTargetMutation, soleResponseJson } from '../support/capability-lattice.ts'
 import { principalCredParity } from '../support/request-credentials.ts'
 import {
   collectSubjectIds,
@@ -235,6 +235,9 @@ function settleWriteReadback(
         )
       }
       const roleField = (input.readbackField ?? 'role').trim()
+      // c60-9ec9e66aef: the one sealed response reading (differing readings of a repeated key / a cut body: none).
+      const bJson = soleResponseJson(bFact),
+        aJson = soleResponseJson(aFact)
       if (
         !delEffect &&
         deleteEffectProbe &&
@@ -253,8 +256,8 @@ function settleWriteReadback(
         ((premiseKind === 'role_defining_mutation' && eff === 'role_change') ||
           (premiseKind === 'whitebox_guard' &&
             (input.readbackField !== undefined ||
-              findFieldValue(bFact.responseJson, roleField) !== undefined ||
-              findFieldValue(aFact.responseJson, roleField) !== undefined)))
+              findFieldValue(bJson, roleField) !== undefined ||
+              findFieldValue(aJson, roleField) !== undefined)))
       if (isEnumRole) {
         // The chain bound one reader; an enum-role delta additionally needs its credential observed.
         if (chain.reader !== 'keyed' && chain.reader !== 'credential_free')
@@ -280,11 +283,7 @@ function settleWriteReadback(
         const boundSamePath =
           samePath &&
           sameOpOrRest &&
-          Boolean(
-            hint &&
-            collectSubjectIds(bFact.responseJson).has(hint) &&
-            collectSubjectIds(aFact.responseJson).has(hint),
-          )
+          Boolean(hint && collectSubjectIds(bJson).has(hint) && collectSubjectIds(aJson).has(hint))
         const beforeOnProbe =
           (samePathAndQuery(bFact, probeFact) && sameDecodedQuery(bFact, probeFact)) ||
           Boolean(hint && pathHasSegment(bFact.pathAndQuery, hint)) ||
@@ -296,13 +295,11 @@ function settleWriteReadback(
           samePathAndQuery(probeFact, aFact) &&
           sameDecodedQuery(probeFact, aFact) &&
           beforeOnProbe &&
-          [...collectSubjectIds(bFact.responseJson)].some(id =>
-            collectSubjectIds(aFact.responseJson).has(id),
-          )
+          [...collectSubjectIds(bJson)].some(id => collectSubjectIds(aJson).has(id))
         if (!beforeOnProbe || (!samePath && !sameSubj))
           return fail('readback_operation_mismatch', 'enum readback target mismatch', evRb)
-        const bHit = extractBoundRole(bFact.responseJson, roleField, hint),
-          aHit = extractBoundRole(aFact.responseJson, roleField, hint)
+        const bHit = extractBoundRole(bJson, roleField, hint),
+          aHit = extractBoundRole(aJson, roleField, hint)
         if (!bHit || !aHit) return fail('enum_role_not_observed', 'unambiguous role required', evRb)
         const sharedId =
           bHit.ids.size > 0 && aHit.ids.size > 0 && [...bHit.ids].some(id => aHit.ids.has(id))
