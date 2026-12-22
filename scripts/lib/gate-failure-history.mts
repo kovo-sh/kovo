@@ -51,10 +51,14 @@ const strings = (v: unknown): string[] =>
 export type ChangedFilesOf = (root: string, base: string, head: string) => string[] | null
 
 const gitChangedFiles: ChangedFilesOf = (root, base, head) => {
-  const r = spawnSync('git', ['-C', root, 'diff', '--name-only', '--no-renames', '-z', `${base}...${head}`], {
-    encoding: 'utf8',
-    maxBuffer: 32 << 20,
-  })
+  const r = spawnSync(
+    'git',
+    ['-C', root, 'diff', '--name-only', '--no-renames', '-z', `${base}...${head}`],
+    {
+      encoding: 'utf8',
+      maxBuffer: 32 << 20,
+    },
+  )
   return r.status === 0 ? r.stdout.split('\0').filter(Boolean) : null
 }
 

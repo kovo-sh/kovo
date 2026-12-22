@@ -370,7 +370,8 @@ function testScope(
 ): { tests?: readonly string[]; stats: Stats } {
   if (tests || (runsTests(env) && !tree)) return { tests, stats }
   const scope = (t: NonNullable<typeof tree>) => {
-    if (runsTests(env)) return selectPreEnqueueScope(t.wt, t.diff, env, readGateFailureHistory(t.wt, env))
+    if (runsTests(env))
+      return selectPreEnqueueScope(t.wt, t.diff, env, readGateFailureHistory(t.wt, env))
     const floor = preEnqueueFloorSuites(t.wt, t.diff, env)
     const { tests, matchedGuards } = floor
     return { tests, selection: floor.why || STATIC_ONLY, matchedGuards }
