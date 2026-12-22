@@ -153,7 +153,12 @@ function isIdentifierChar(ch: string | undefined): boolean {
   if (ch === undefined) return false
   const c = ch.charCodeAt(0)
   return (
-    (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || ch === '_' || ch === '$' || ch === '-'
+    (c >= 48 && c <= 57) ||
+    (c >= 65 && c <= 90) ||
+    (c >= 97 && c <= 122) ||
+    ch === '_' ||
+    ch === '$' ||
+    ch === '-'
   )
 }
 
@@ -192,8 +197,11 @@ function swaggerConfigJsonLinks(body: string): string[] | null {
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return null
   const cfg = parsed as Record<string, unknown>
   const urls = Array.isArray(cfg['urls']) ? cfg['urls'] : []
-  return [cfg['url'], cfg['configUrl'], ...urls.map(u => (typeof u === 'object' && u ? (u as Record<string, unknown>)['url'] : null))]
-    .filter((v): v is string => typeof v === 'string')
+  return [
+    cfg['url'],
+    cfg['configUrl'],
+    ...urls.map(u => (typeof u === 'object' && u ? (u as Record<string, unknown>)['url'] : null)),
+  ].filter((v): v is string => typeof v === 'string')
 }
 
 /**
@@ -203,7 +211,8 @@ function swaggerConfigJsonLinks(body: string): string[] | null {
  * external default like a public demo spec) or a non-HTTP scheme is dropped. Character-level scan, no regex.
  */
 export function extractSwaggerSpecLinks(body: string, origin: string, probePath: string): string[] {
-  const raw = swaggerConfigJsonLinks(body) ?? SPEC_LINK_KEYS.flatMap(key => quotedValuesOf(body, key))
+  const raw =
+    swaggerConfigJsonLinks(body) ?? SPEC_LINK_KEYS.flatMap(key => quotedValuesOf(body, key))
   const base = new URL(probePath, origin)
   const out = new Set<string>()
   for (const value of raw) {

@@ -64,17 +64,32 @@ describe('core mount-prefix inference', () => {
 describe('mounted spec probe plan', () => {
   it('probes conventional, self-named and discovery-config locations under every ancestor, then the root', () => {
     const plan = buildMountedSpecProbePlan(['/app-ctx/api/v1'])
-    for (const p of ['/app-ctx/api-docs', '/app-ctx/app-ctx.json', '/app-ctx/api/openapi.json', '/openapi.json'])
+    for (const p of [
+      '/app-ctx/api-docs',
+      '/app-ctx/app-ctx.json',
+      '/app-ctx/api/openapi.json',
+      '/openapi.json',
+    ])
       assert.ok(plan.directPaths.includes(p), p)
-    assert.ok(!plan.directPaths.includes('/app-ctx/api/api/openapi.json'), 'no doubled /api segment')
-    assert.ok(plan.directPaths.indexOf('/app-ctx/api-docs') < plan.directPaths.indexOf('/openapi.json'))
+    assert.ok(
+      !plan.directPaths.includes('/app-ctx/api/api/openapi.json'),
+      'no doubled /api segment',
+    )
+    assert.ok(
+      plan.directPaths.indexOf('/app-ctx/api-docs') < plan.directPaths.indexOf('/openapi.json'),
+    )
     assert.ok(plan.discoveryConfigPaths.includes('/app-ctx/swagger-ui/swagger-initializer.js'))
     assert.ok(plan.discoveryConfigPaths.includes('/swagger-ui/index.html'))
     assert.equal(new Set(plan.directPaths).size, plan.directPaths.length)
   })
 
   it('marks mounted and self-named probe paths as discovery resources, never application routes', () => {
-    for (const p of ['/app-ctx/api-docs', '/app-ctx/app-ctx.json', '/app-ctx/swagger-ui/', '/openapi.json'])
+    for (const p of [
+      '/app-ctx/api-docs',
+      '/app-ctx/app-ctx.json',
+      '/app-ctx/swagger-ui/',
+      '/openapi.json',
+    ])
       assert.equal(isRuntimeDeclaredSpecProbePath(p), true, p)
     for (const p of ['/api/orders', '/api/projects/{id}/docs', '/app-ctx/items.json'])
       assert.equal(isRuntimeDeclaredSpecProbePath(p), false, p)
@@ -98,10 +113,12 @@ describe('extractSwaggerSpecLinks', () => {
 
   it('reads JS initializer props and HTML attributes, resolving relative values against the probe path', () => {
     const js = `window.ui = SwaggerUIBundle({ url: "https://external.example/spec.json", configUrl : '../v3/api-docs/swagger-config', dom_id: '#ui' })`
-    assert.deepEqual(extractSwaggerSpecLinks(js, ORIGIN, '/app-ctx/swagger-ui/swagger-initializer.js'), [
-      '/app-ctx/v3/api-docs/swagger-config',
-    ])
-    const html = '<redoc spec-url="openapi/main.yaml"></redoc><div data-url=\'/app-ctx/api-docs\'></div>'
+    assert.deepEqual(
+      extractSwaggerSpecLinks(js, ORIGIN, '/app-ctx/swagger-ui/swagger-initializer.js'),
+      ['/app-ctx/v3/api-docs/swagger-config'],
+    )
+    const html =
+      '<redoc spec-url="openapi/main.yaml"></redoc><div data-url=\'/app-ctx/api-docs\'></div>'
     assert.deepEqual(extractSwaggerSpecLinks(html, ORIGIN, '/app-ctx/docs'), [
       '/app-ctx/openapi/main.yaml',
       '/app-ctx/api-docs',
@@ -113,7 +130,8 @@ describe('extractSwaggerSpecLinks', () => {
 describe('runRuntimeDeclaredSpecDiscovery under an observed mount', () => {
   it('finds the spec a mounted Swagger-UI initializer names when every root location is a 404', async () => {
     const served: Record<string, string> = {
-      '/app-ctx/swagger-ui/swagger-initializer.js': 'SwaggerUIBundle({ url: "/app-ctx/v3/api-docs/main" })',
+      '/app-ctx/swagger-ui/swagger-initializer.js':
+        'SwaggerUIBundle({ url: "/app-ctx/v3/api-docs/main" })',
       '/app-ctx/v3/api-docs/main': OPENAPI,
     }
     const probed: string[] = []
@@ -121,7 +139,8 @@ describe('runRuntimeDeclaredSpecDiscovery under an observed mount', () => {
     const endpoints: string[] = []
     const params = {
       storage: {
-        event: (_run: string, kind: string, _label: string, data: unknown) => events.push({ kind, data }),
+        event: (_run: string, kind: string, _label: string, data: unknown) =>
+          events.push({ kind, data }),
         upsertEndpoint: (row: { method: string; pathTemplate: string }) => {
           endpoints.push(`${row.method} ${row.pathTemplate}`)
           return { id: `ep-${endpoints.length}` }

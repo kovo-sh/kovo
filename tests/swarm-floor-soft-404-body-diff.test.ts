@@ -171,7 +171,9 @@ describe('swarm floor soft-404 body differential', () => {
         liveOrigins: [TARGET.slice(0, -1)],
         staticRowsByOrigin: {},
         prepassRequestsUsed: 0,
-        observedPathsByOrigin: { [TARGET.slice(0, -1)]: [{ kind: 'root_redirect', path: '/ctx/' }] },
+        observedPathsByOrigin: {
+          [TARGET.slice(0, -1)]: [{ kind: 'root_redirect', path: '/ctx/' }],
+        },
       },
     } as unknown as RuntimeSpecDiscoveryParams
     await runRuntimeDeclaredSpecDiscovery(params)
@@ -196,6 +198,9 @@ describe('swarm floor soft-404 body differential', () => {
     // A `.js` Swagger-UI initializer probe is already dropped as a static build asset before the spec-probe check.
     const nonAssetProbes = probedPaths.filter(p => !p.endsWith('.js'))
     assert.equal(f.counters.get('t.floor.spec_probe_path_skipped'), nonAssetProbes.length)
-    assert.ok(probedPaths.includes('/ctx/swagger-ui/index.html'), 'the root-redirect mount is probed')
+    assert.ok(
+      probedPaths.includes('/ctx/swagger-ui/index.html'),
+      'the root-redirect mount is probed',
+    )
   })
 })

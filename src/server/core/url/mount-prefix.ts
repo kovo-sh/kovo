@@ -23,9 +23,7 @@ const MIN_DOMINANT_LIVE_SHARE = 0.6
 
 /** Literal pathname segments of a same-origin path (query / fragment dropped), every object id folded to `{id}`. */
 function shapeSegmentsOf(path: string): string[] {
-  return normalizeRouteShape(new URL(path, 'http://localhost').pathname)
-    .split('/')
-    .filter(Boolean)
+  return normalizeRouteShape(new URL(path, 'http://localhost').pathname).split('/').filter(Boolean)
 }
 
 /**
