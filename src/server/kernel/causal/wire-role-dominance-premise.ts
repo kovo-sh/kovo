@@ -28,6 +28,7 @@
  */
 import { canonicalMethod, isSafeMethod } from '../../core/http/method-semantics.ts'
 import { isHttpAuthDenied } from '../fact-graph/predicates.ts'
+import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import type { DynamicPremiseContext } from '../support/rbac-wire-principal.ts'
 import { getTx, indexTx, sameCred, type TxEntry } from '../support/rbac-wire-read-premise.ts'
@@ -95,10 +96,18 @@ const effectCeiling = (f: FactExchange): 0 | 1 | 2 =>
 /** Lower bound of an arm's effect: only a provably state-changing non-read operation is a write. */
 const effectFloor = (f: FactExchange): 0 | 1 | 2 =>
   canonicalMethod(f.method) === 'DELETE' ? 2 : !isSafeMethod(f.method) && !f.isReadOperation ? 1 : 0
+/** One origin, bound through the evidence-binding layer's `origin` dimension. */
+const sameOrigin = (a: FactExchange, b: FactExchange): boolean =>
+  bindEvidence([{ dimension: 'origin', claim: a.origin, citation: b.origin }]).bound
+/** One exact request target (origin, method and wire target), its decoded operation bound by the binding layer. */
 const sameTarget = (a: FactExchange, b: FactExchange): boolean =>
-  a.origin === b.origin &&
   canonicalMethod(a.method) === canonicalMethod(b.method) &&
-  a.pathAndQuery === b.pathAndQuery
+  a.pathAndQuery === b.pathAndQuery &&
+  sameOrigin(a, b) &&
+  bindEvidence([operationRequirement(a, b)]).bound
+/** One wire target on one origin under any method (a singleton's read gate and its write probe). */
+const samePathOn = (a: FactExchange, b: FactExchange): boolean =>
+  a.pathAndQuery === b.pathAndQuery && sameOrigin(a, b)
 
 interface Arms {
   readonly domServed: TxEntry
@@ -132,7 +141,9 @@ function personasHold(a: Arms, ctx: WireRoleDominanceContext): boolean {
   const pf = ctx.pf
   const actor = pf.isAnonymous ? null : pf.canonicalActor
   const superior = a.domServed.fact.isAnonymous ? null : a.domServed.fact.canonicalActor
-  if (actor === null || superior === null || actor === superior) return false
+  if (actor === null) return false
+  if (superior === null) return false
+  if (actor === superior) return false
   if (!ctx.atLeast(a.domServed.fact.role)) return false
   const of = (e: TxEntry) => (e.fact.isAnonymous ? null : e.fact.canonicalActor)
   const facts = [
@@ -213,7 +224,7 @@ function scopeHolds(
           'wire_dominance_non_monotonic_effect',
           'singleton needs a read gate and a write probe',
         )
-      return sep.origin === pf.origin && sep.pathAndQuery === pf.pathAndQuery
+      return samePathOn(sep, pf)
         ? { ok: true, mint: null }
         : miss(
             'wire_dominance_object_mismatch',
@@ -319,10 +330,7 @@ export function verifyWireRoleDominanceReadback(
         : no('wire_dominance_readback_unbound', 'readback does not bind the premise object')
     }
     case 'same_singleton_write':
-      return before.origin === pf.origin &&
-        after.origin === pf.origin &&
-        before.pathAndQuery === pf.pathAndQuery &&
-        after.pathAndQuery === pf.pathAndQuery
+      return samePathOn(before, pf) && samePathOn(after, pf)
         ? OK
         : no('wire_dominance_readback_unbound', 'readback does not read the singleton target')
     default:
