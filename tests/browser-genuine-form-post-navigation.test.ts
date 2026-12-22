@@ -6,7 +6,7 @@
  * fetch POST or an iframe navigation to the declared URL never stands in for the top-level document, hop 0 carries the
  * declared method, a 307 / 308 keeps the method, and any other 3xx is followed as a GET.
  *
- * Rung 2 (real Chromium, loopback origins fulfilled by an in-process broker double): `runFormPostNavigateAction`
+ * Rung 2 (real Chromium, loopback origins fulfilled by a real `RequestBroker` over a stub outer-edge wire transport): `runFormPostNavigateAction`
  * submits a real form from the declared-origin document. Chromium (not the WireTap) frames the request: its `Origin` is
  * the submitting document, its body is form-urlencoded, and its jar applies `SameSite` (a cross-site POST carries only
  * the `SameSite=None` cookie; a same-site POST carries all three). Chromium attaches `Sec-Fetch-*` below the
@@ -37,11 +37,13 @@ import {
   documentLoadOf,
   tappedNavigationOf,
 } from '../src/server/boundary/browser/wire-tap-document-load.ts'
+import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import { STATE_CHANGE_APPROVED } from '../src/server/boundary/transport/request-admission.ts'
 import type {
   BrokerExchangeResult,
-  BrokerHttpRequest,
   Grant,
-  RequestBroker,
+  PublicAddress,
+  RawHttpResponse,
 } from '../src/server/boundary/transport/broker.ts'
 
 const PORT = 13_917
@@ -57,43 +59,33 @@ interface BrokerCall {
   readonly body: string | null
 }
 
-/** Broker double: `/r307`, `/r302` redirect to `/next`; everything else is a 200 HTML page. */
-function brokerDouble(calls: BrokerCall[]): RequestBroker {
-  return {
-    executeHttp: async (req: BrokerHttpRequest) => {
-      calls.push({
-        method: req.method,
-        url: `${req.origin}${req.pathAndQuery}`,
-        headers: { ...req.headers },
-        body: req.body === undefined ? null : String(req.body),
-      })
-      const redirect = /^\/r(30[278])$/.exec(req.pathAndQuery)?.[1]
-      const status = redirect ? Number(redirect) : 200
-      const respHeaders: Record<string, string> = { 'content-type': 'text/html' }
-      if (redirect) respHeaders.location = '/next'
-      const body = '<html><body>ok</body></html>'
-      const exchange: Partial<BrokerExchangeResult> = {
-        origin: req.origin,
-        finalOrigin: req.origin,
-        redirectOrigins: [],
-        method: req.method,
-        pathAndQuery: req.pathAndQuery,
-        personaHandle: null,
-        status,
-        mediaType: 'text/html',
-        reqHeaders: {},
-        respHeaders,
-        setCookies: [],
-        bodyPreview: body,
-        body,
-        bodySha256: '',
-        bodyBytes: body.length,
-        bodyTruncated: false,
-      }
-      return exchange as BrokerExchangeResult
-    },
-    sessionCookiesForBrowser: () => [],
-  } as unknown as RequestBroker
+/**
+ * Real `RequestBroker` over a stub outer-edge wire transport: `calls` is what reached the wire (method, URL, headers,
+ * body as the broker sent them). `/r307`, `/r308`, `/r302` redirect to `/next`; everything else is a 200 HTML page.
+ */
+function wireBroker(calls: BrokerCall[]): RequestBroker {
+  const transport = async (
+    url: URL,
+    _addr: PublicAddress,
+    _signal: AbortSignal,
+    options?: { method?: string; headers?: Record<string, string>; body?: string },
+  ): Promise<RawHttpResponse> => {
+    calls.push({
+      method: options?.method ?? 'GET',
+      url: url.href,
+      headers: { ...options?.headers },
+      body: options?.body ?? null,
+    })
+    const redirect = /^\/r(30[278])$/.exec(url.pathname)?.[1]
+    const body = '<html><body>ok</body></html>'
+    return {
+      status: redirect ? Number(redirect) : 200,
+      headers: { 'content-type': 'text/html', ...(redirect ? { location: '/next' } : {}) },
+      body,
+      bodyBytes: Buffer.byteLength(body),
+    }
+  }
+  return new RequestBroker({ resolve: async () => [{ address: '127.0.0.1', family: 4 }], transport })
 }
 
 function siteFor(
@@ -102,13 +94,16 @@ function siteFor(
   exchanges: BrokerExchangeResult[],
 ): WireTapSite {
   const allowed = new Set([SITE_A, SITE_B])
-  const grant = {
-    tier: 2,
+  // Operator-approved Tier-3 grant: the form POSTs are the approved state changes under test.
+  const grant: Grant = {
+    tier: 3,
+    maxRpsPerOrigin: 1000,
     canRead: (o: string) => allowed.has(o),
+    isStateChangeApproved: () => STATE_CHANGE_APPROVED,
     audit: () => undefined,
-  } as unknown as Grant
+  }
   return {
-    broker: brokerDouble(calls),
+    broker: wireBroker(calls),
     grant,
     tier: 2,
     allowLocalLab: false,
@@ -168,10 +163,16 @@ const noopContext: WireTapContext = {
 /** Drive fake requests through the REAL WireTap in order; returns the exchanges its record sink received. */
 async function tap(requests: readonly FakeRequest[]): Promise<BrokerExchangeResult[]> {
   const exchanges: BrokerExchangeResult[] = []
-  const site = siteFor(SITE_B, [], exchanges)
+  const calls: BrokerCall[] = []
+  const site = siteFor(SITE_B, calls, exchanges)
   for (const r of requests)
     await interceptBrowserRequest(fakeRoute(r), noopContext, wireTapDeps, site)
   assert.equal(exchanges.length, requests.length, 'every fake request was brokered')
+  // Exactly one wire hop per tapped request, carrying its method + body (the broker never follows a 3xx itself).
+  assert.deepEqual(
+    calls.map(c => [c.method, c.url, c.body]),
+    requests.map(r => [r.method, r.url, r.body ?? null]),
+  )
   return exchanges
 }
 

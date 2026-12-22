@@ -3,54 +3,38 @@
  * without the round's host-stamped `hopCustody`, so the local-lab recon guard (`localLabCustodyRefusal`) sees
  * `undefined` and auto-approves a destructive page XHR (`via: 'local_lab'`) that the same DELETE through `kovo.http`
  * in that round is refused as `local_lab_recon_refused`. Drives the real `ScopedBrowser` visit + wire tap over a fake
- * Playwright page and a recording broker; hermetic, `$0`, <1s.
+ * Playwright page (the allowed headless-driver edge) and a real `RequestBroker` dialing a `127.0.0.1` loopback target
+ * that counts the methods reaching it; hermetic, `$0`, <1s.
  */
 import assert from 'node:assert/strict'
-import { describe, test } from 'node:test'
+import { once } from 'node:events'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { describe, test, type TestContext } from 'node:test'
 import { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
 import type { PlaywrightBrowserLike } from '../src/server/boundary/browser/scoped-browser-types.ts'
 import { HOP_LEASE_ONLY, type WireTapRoute } from '../src/server/boundary/browser/wire-tap.ts'
 import { UNGUARDED_REQUESTS } from '../src/server/boundary/browser/wire-tap-request-guard.ts'
 import { authorizeStateChange } from '../src/server/boundary/transport/approval-judge.ts'
-import type {
-  BrokerExchangeResult,
-  BrokerHttpRequest,
-  Grant,
-  RequestBroker,
-} from '../src/server/boundary/transport/broker.ts'
+import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import type { Grant } from '../src/server/boundary/transport/broker.ts'
+import {
+  STATE_CHANGE_APPROVED,
+  tier3ApprovalRequired,
+} from '../src/server/boundary/transport/request-admission.ts'
+import type { StateChangeApprovalContext } from '../src/server/boundary/transport/approval-judge-state-change.ts'
 
-const TARGET = 'http://127.0.0.1:13611'
-
-/** A broker that records every request the wire tap hands it (the `executeHttp` admission input). */
-function recordingBroker(seen: BrokerHttpRequest[]): RequestBroker {
-  return {
-    executeHttp: async (req: BrokerHttpRequest) => {
-      seen.push(req)
-      return {
-        origin: req.origin,
-        finalOrigin: req.origin,
-        redirectOrigins: [],
-        method: req.method,
-        pathAndQuery: req.pathAndQuery,
-        personaHandle: null,
-        status: 200,
-        mediaType: 'text/html',
-        reqHeaders: {},
-        respHeaders: { 'content-type': 'text/html' },
-        setCookies: [],
-        bodyPreview: '',
-        body: '<html></html>',
-        bodySha256: '0'.repeat(64),
-        bodyBytes: 13,
-        bodyTruncated: false,
-        durationMs: 1,
-        observation: { source: 'loopback-fixture' },
-      } as unknown as BrokerExchangeResult
-    },
-    sessionCookiesForBrowser: () => [],
-    getRegisteredSecrets: () => [],
-    getStorage: () => undefined,
-  } as unknown as RequestBroker
+/** A `127.0.0.1` loopback target recording `METHOD path` of every request that actually reaches its socket. */
+async function startTarget(t: TestContext, hits: string[]): Promise<string> {
+  const server = createServer((req, res) => {
+    hits.push(`${req.method} ${req.url}`)
+    res.writeHead(200, { 'content-type': 'text/html' })
+    res.end('<html></html>')
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => new Promise<void>(r => server.close(() => r())))
+  return `http://127.0.0.1:${(server.address() as AddressInfo).port}`
 }
 
 function routeOf(url: string, method: string, resourceType: string, nav: boolean): WireTapRoute {
@@ -70,7 +54,7 @@ function routeOf(url: string, method: string, resourceType: string, nav: boolean
 }
 
 /** A page whose load fires the document, then the app's XHR `DELETE` of a seeded row (the clicked delete button). */
-function deletingPage(): PlaywrightBrowserLike {
+function deletingPage(TARGET: string): PlaywrightBrowserLike {
   let tap: ((route: WireTapRoute) => Promise<void>) | null = null
   const page = {
     setInputFiles: async () => undefined,
@@ -120,16 +104,26 @@ function deletingPage(): PlaywrightBrowserLike {
 
 describe('kovo.browser page hops carry their shared explore round custody', () => {
   test('a shared S_0 explore round page XHR DELETE is refused as local_lab_recon_refused', async t => {
-    const seen: BrokerHttpRequest[] = []
-    const scoped = new ScopedBrowser(recordingBroker(seen), {
-      launchBrowser: async () => deletingPage(),
-    })
+    const hits: string[] = []
+    const TARGET = await startTarget(t, hits)
+    const broker = new RequestBroker({ resolve: async () => [{ address: '127.0.0.1', family: 4 }] })
+    const scoped = new ScopedBrowser(broker, { launchBrowser: async () => deletingPage(TARGET) })
     t.after(() => scoped.close())
+    // The broker's Tier-3 judge (as `execution-grants.ts` wires it): the shared local-lab judge over the exact
+    // approval context the real broker forwards for the hop (`toAdmissionRequest`).
+    const judged: Array<{ method: string; context: StateChangeApprovalContext | undefined; via: string }> = []
     const grant: Grant = {
       canRead: o => o === TARGET,
       audit: () => undefined,
       allowLocalLab: true,
       tier: 3,
+      isStateChangeApproved: (origin, method, pathAndQuery, context) => {
+        const verdict = authorizeStateChange({ origin, method, pathAndQuery, context, localLabAutoApproval: true })
+        judged.push({ method, context, via: verdict.via })
+        return verdict.approved
+          ? STATE_CHANGE_APPROVED
+          : tier3ApprovalRequired(origin, method, pathAndQuery, context)
+      },
     }
     // A shared explore round holds no lease: every page hop enters on a broker hop lease (`roundHopAdmission`).
     await scoped.visitPage(
@@ -143,33 +137,24 @@ describe('kovo.browser page hops carry their shared explore round custody', () =
       grant,
       AbortSignal.timeout(4_000),
     )
-    const del = seen.find(r => r.method === 'DELETE')
-    assert.ok(del, `the page DELETE reached the broker: ${JSON.stringify(seen.map(r => r.method))}`)
+    assert.deepEqual(hits, ['GET /items'], 'the document reached the target; the page DELETE never did')
+    const del = judged.find(j => j.method === 'DELETE')
+    assert.ok(del, `the page DELETE reached the broker judge: ${JSON.stringify(judged)}`)
+    assert.equal(
+      del.context?.hopCustody,
+      'shared_explore',
+      'the browser hop carries the round custody, never none',
+    )
+    assert.equal(del.via, 'local_lab_recon_refused')
 
     // Clean twin: the guard refuses this exact write when the hop is stamped `shared_explore` (the `kovo.http` path).
     const stamped = authorizeStateChange({
-      origin: del.origin,
-      method: del.method,
-      pathAndQuery: del.pathAndQuery,
+      origin: TARGET,
+      method: 'DELETE',
+      pathAndQuery: '/api/items/seeded-1',
       context: { hopCustody: 'shared_explore' },
       localLabAutoApproval: true,
     })
     assert.equal(stamped.via, 'local_lab_recon_refused')
-
-    // The broker's local-lab judge over the custody the wire tap actually forwarded (`toAdmissionRequest`).
-    const verdict = authorizeStateChange({
-      origin: del.origin,
-      method: del.method,
-      pathAndQuery: del.pathAndQuery,
-      context: { hopCustody: del.hopCustody },
-      localLabAutoApproval: true,
-    })
-    assert.equal(
-      del.hopCustody,
-      'shared_explore',
-      'the browser hop carries the round custody, never none',
-    )
-    assert.equal(verdict.approved, false)
-    assert.equal(verdict.via, 'local_lab_recon_refused')
   })
 })

@@ -6,10 +6,11 @@
  * Off-scope scripts are never archived, a WireTap-clipped chunk is archived `bodyTruncated` and counted, and an
  * archive write failure fails the visit instead of vanishing inside the WireTap's sink guard.
  *
- * Defensive QA verification only: hermetic fakes, benign canary markers, no network, no Chromium.
+ * Defensive QA verification only: a real `RequestBroker` over a stub outer-edge wire transport, a real archive on a
+ * temp dir, benign canary markers, no network, no Chromium.
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
@@ -31,11 +32,9 @@ import {
   type WireTapSite,
   HOP_LEASE_ONLY,
 } from '../src/server/boundary/browser/wire-tap.ts'
-import type {
-  BrokerExchangeResult,
-  Grant,
-  RequestBroker,
-} from '../src/server/boundary/transport/broker.ts'
+import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
+import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import type { Grant, PublicAddress, RawHttpResponse } from '../src/server/boundary/transport/broker.ts'
 import type { PageBundleArchive } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { createProveBrowserApi } from '../src/server/verify/coding-prove/prove-browser.ts'
 import { kovoFetchPageBundles } from '../src/server/verify/coding-prove/prove-page-bundles.ts'
@@ -67,20 +66,21 @@ const ASSETS: Record<string, { mediaType: string; body: string }> = {
   '/api/me': { mediaType: 'application/json', body: '{"id":1}' },
 }
 
-function exchangeFor(pathAndQuery: string): BrokerExchangeResult {
-  const asset = ASSETS[pathAndQuery] ?? { mediaType: 'text/plain', body: 'missing' }
-  return {
-    origin: APP,
-    method: 'GET',
-    pathAndQuery,
-    status: ASSETS[pathAndQuery] ? 200 : 404,
-    mediaType: asset.mediaType,
-    respHeaders: { 'content-type': asset.mediaType },
-    reqHeaders: {},
-    body: asset.body,
-    setCookies: [],
-    redirectOrigins: [APP],
-  } as unknown as BrokerExchangeResult
+const publicAddr: PublicAddress = { address: '93.184.216.34', family: 4 }
+
+/** Real `RequestBroker` over a stub outer-edge wire transport serving `ASSETS` (404 for anything else). */
+function assetBroker(): RequestBroker {
+  const transport = async (url: URL): Promise<RawHttpResponse> => {
+    const asset = ASSETS[`${url.pathname}${url.search}`]
+    const body = asset?.body ?? 'missing'
+    return {
+      status: asset ? 200 : 404,
+      headers: { 'content-type': asset?.mediaType ?? 'text/plain' },
+      body,
+      bodyBytes: Buffer.byteLength(body),
+    }
+  }
+  return new RequestBroker({ resolve: async () => [publicAddr], transport })
 }
 
 const tapContext: WireTapContext = {
@@ -114,10 +114,7 @@ function wireTapPort(
   seen: { onJsChunk: boolean[] },
   extraChunk?: (req: BrowserVisitRequest) => void,
 ) {
-  const broker = {
-    executeHttp: async (req: { pathAndQuery: string }) => exchangeFor(req.pathAndQuery),
-    sessionCookiesForBrowser: () => [],
-  } as unknown as RequestBroker
+  const broker = assetBroker()
   return createBrowserPort({
     openBrowser: async () => ({
       browser: {
@@ -127,7 +124,7 @@ function wireTapPort(
           const site: WireTapSite = {
             broker,
             grant,
-            tier: 1,
+            tier: 2,
             allowLocalLab: false,
             assetScope: undefined,
             pageOrigin: req.origin,
@@ -175,12 +172,27 @@ function wireTapPort(
   })
 }
 
+const OWNER: ResolvedPersona = {
+  id: 'p-owner',
+  handle: 'owner',
+  roleLabel: 'owner',
+  tenantRef: null,
+  originAllowlist: [APP],
+  authKind: 'bearer',
+  headerName: null,
+  secret: 'tok_owner_onjschunk_persona_secret',
+  canaryMarkers: [],
+}
+
 /** The run grant: it can read BOTH origins, but the bound browser grant is narrowed to the approved `APP` only. */
-const runGrant = {
+const runGrant: Grant = {
+  origin: APP,
+  tier: 2,
+  maxRpsPerOrigin: 1000,
   canRead: (origin: string) => origin === APP || origin === OTHER,
   audit: () => undefined,
-  scopePolicy: undefined,
-} as unknown as Grant
+  personas: new Map([[OWNER.handle, OWNER]]),
+}
 
 function browserApi(
   root: string,
@@ -283,16 +295,17 @@ describe('kovo.browser archives every in-scope loaded script chunk into /kovo-sh
 
     // `kovo.fetchPageBundles` over the same archive lands the entry bundle in the SAME content-addressed file.
     const get = async (_persona: unknown, url: unknown) => {
-      const ex = exchangeFor(String(url))
+      const pathAndQuery = String(url)
+      const asset = ASSETS[pathAndQuery] ?? { mediaType: 'text/plain', body: 'missing' }
       return frameProveHttpResponse(
         {
-          status: ex.status,
-          origin: ex.origin,
-          pathAndQuery: ex.pathAndQuery,
-          responseHeaders: ex.respHeaders,
-          exchangeId: `gx-${ex.pathAndQuery}`,
+          status: ASSETS[pathAndQuery] ? 200 : 404,
+          origin: APP,
+          pathAndQuery,
+          responseHeaders: { 'content-type': asset.mediaType },
+          exchangeId: `gx-${pathAndQuery}`,
         },
-        ex.body,
+        asset.body,
         t => t,
       )
     }
@@ -309,14 +322,19 @@ describe('kovo.browser archives every in-scope loaded script chunk into /kovo-sh
 
   test('an archive write failure fails the visit instead of vanishing in the WireTap sink guard', async t => {
     const root = mkdtempSync(join(tmpdir(), 'kovo-onjschunk-fail-'))
-    t.after(() => rmSync(root, { recursive: true, force: true }))
-    const failing: PageBundleArchive = {
-      save: () => {
-        throw new Error('bundle archive write failed (canary)')
-      },
-    }
-    const { api } = browserApi(root, failing, { onJsChunk: [] })
-    await assert.rejects(api.visit('owner', '/dash'), /bundle archive write failed \(canary\)/)
+    // A real archive over a read-only (0500) shared plane: its first `bundles/` write fails with EACCES. The visit's
+    // own scratch plane (`root/shared`) stays writable, so the failure can only come from the archive.
+    const archiveDir = join(root, 'archive-shared')
+    mkdirSync(archiveDir)
+    chmodSync(archiveDir, 0o500)
+    t.after(() => {
+      chmodSync(archiveDir, 0o700)
+      rmSync(root, { recursive: true, force: true })
+    })
+    const shared = { dir: archiveDir, containerDir: '/kovo-shared' }
+    const readOnly = openPageBundleArchive({ shared, scrub: s => s, onCounter: undefined })
+    const { api } = browserApi(root, readOnly, { onJsChunk: [] })
+    await assert.rejects(api.visit('owner', '/dash'), /EACCES[^\n]*archive-shared/)
   })
 
   test('a scratch-less visit (proof round) binds no chunk sink', async () => {

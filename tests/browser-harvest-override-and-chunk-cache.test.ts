@@ -19,11 +19,9 @@ import type {
   WireTapRoute,
   WireTapSite,
 } from '../src/server/boundary/browser/wire-tap.ts'
-import type {
-  BrokerExchangeResult,
-  Grant,
-  RequestBroker,
-} from '../src/server/boundary/transport/broker.ts'
+import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
+import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import type { Grant, PublicAddress, RawHttpResponse } from '../src/server/boundary/transport/broker.ts'
 import { runAllRunDisposers } from '../src/server/run-disposers.ts'
 
 const APP = 'https://app.da2.example'
@@ -100,39 +98,54 @@ const noopContext: WireTapContext = {
   route: async () => undefined,
 }
 
-function chunkExchange(
-  pathAndQuery: string,
-  persona: string | undefined,
-  headers: Record<string, string>,
-): BrokerExchangeResult {
-  return {
-    origin: APP,
-    method: 'GET',
-    pathAndQuery,
-    status: 200,
-    mediaType: 'application/javascript',
-    respHeaders: headers,
-    reqHeaders: {},
-    body: `self.persona=${JSON.stringify(persona ?? null)}`,
-    setCookies: [],
-    redirectOrigins: [APP],
-  } as unknown as BrokerExchangeResult
-}
+const persona = (handle: string): ResolvedPersona => ({
+  id: `p-${handle}`,
+  handle,
+  roleLabel: handle,
+  tenantRef: null,
+  originAllowlist: [APP],
+  authKind: 'bearer',
+  headerName: null,
+  secret: `tok_${handle}_chunk_cache_persona_secret`,
+  canaryMarkers: [],
+})
+const PERSONAS = [persona('alice'), persona('bob')]
+const publicAddr: PublicAddress = { address: '93.184.216.34', family: 4 }
 
+/**
+ * Real `RequestBroker` over a stub outer-edge transport serving the chunk. The transport sees only wire bytes: it
+ * recovers which persona sent the hop from the bearer the broker put on the wire and echoes it into the chunk body.
+ */
 function harness(runId: string, respHeaders: Record<string, string>) {
   const calls: Array<{ path: string; persona: string | undefined }> = []
-  const broker = {
-    executeHttp: async (req: { pathAndQuery: string; persona?: string }) => {
-      calls.push({ path: req.pathAndQuery, persona: req.persona })
-      return chunkExchange(req.pathAndQuery, req.persona, respHeaders)
-    },
-    sessionCookiesForBrowser: () => [],
-  } as unknown as RequestBroker
-  const grant = {
+  const transport = async (
+    url: URL,
+    _addr: PublicAddress,
+    _signal: AbortSignal,
+    options?: { headers?: Record<string, string> },
+  ): Promise<RawHttpResponse> => {
+    const auth = Object.entries(options?.headers ?? {}).find(
+      ([k]) => k.toLowerCase() === 'authorization',
+    )?.[1]
+    const who = PERSONAS.find(p => auth === `Bearer ${p.secret}`)?.handle
+    calls.push({ path: `${url.pathname}${url.search}`, persona: who })
+    const body = `self.persona=${JSON.stringify(who ?? null)}`
+    return {
+      status: 200,
+      headers: { 'content-type': 'application/javascript', ...respHeaders },
+      body,
+      bodyBytes: Buffer.byteLength(body),
+    }
+  }
+  const broker = new RequestBroker({ resolve: async () => [publicAddr], transport })
+  const grant: Grant = {
+    origin: APP,
+    tier: 2,
+    maxRpsPerOrigin: 1000,
     canRead: (origin: string) => origin === APP,
     audit: () => undefined,
-    scopePolicy: undefined,
-  } as unknown as Grant
+    personas: new Map(PERSONAS.map(p => [p.handle, p])),
+  }
   const site = (persona: string | undefined): WireTapSite => ({
     broker,
     grant,
