@@ -18,10 +18,10 @@ import {
   MAX_JSON_PARSE_CHARS,
   multipartJsonField,
   parseJsonLoose,
-  parseMultipartFields,
   setArg,
 } from './codecs/rest.ts'
 import { jsonRpcArgsDecodable, wsJsonRpcArgsDecodable } from './codecs/jsonrpc-ws.ts'
+import { nextActionArgsDecodable } from './codecs/next-action.ts'
 import { isSocketIoDecodeFailure, isSocketIoOverflow } from './codecs/socketio.ts'
 import type {
   DecodedRequest,
@@ -272,7 +272,7 @@ export function decodeRequestArgsMeta(
     return ret(!hasB || (v.bodyJson !== undefined && (!decoded.isBatch || okBatch(v.bodyJson))))
   }
   if (decoded.transport === 'next-action')
-    return ret(!hasB || v.bodyJson !== undefined || parseMultipartFields(v) !== null)
+    return ret(!hasB || nextActionArgsDecodable(v))
   // Packet / call / positional-param overflow keeps only a decoded prefix: never a full (succeeded) argument decode.
   if (decoded.transport === 'socketio')
     return ret(!isSocketIoDecodeFailure(decoded.opId) && !isSocketIoOverflow(decoded.opId))

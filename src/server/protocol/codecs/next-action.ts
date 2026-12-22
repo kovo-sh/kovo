@@ -92,6 +92,21 @@ export function decodeNextActionRequest(req: ProtocolRequestView): CodecRequestM
   return { opId: `next-action:${actionId.toLowerCase()}`, isReadOperation: false, args, argSlots }
 }
 
+/**
+ * Whether a Server Action body decodes to the full args `decodeNextActionRequest` reads: a JSON argument array within
+ * `MAX_ACTION_ARGS` (the decoder keeps only the `$0..$31` prefix of a longer one) or a multipart body whose field names
+ * are all distinct (the decoder keeps the first of a repeated name; the server may read another, like a REST form).
+ * Anything else fails closed, never a silently truncated or first-wins reading.
+ */
+export function nextActionArgsDecodable(
+  req: Pick<ProtocolRequestView, 'headers' | 'bodyText' | 'bodyJson'>,
+): boolean {
+  if (Array.isArray(req.bodyJson)) return req.bodyJson.length <= MAX_ACTION_ARGS
+  if (req.bodyJson !== undefined) return true
+  const fields = parseMultipartFields(req)
+  return fields !== null && new Set(fields.map(([k]) => k)).size === fields.length
+}
+
 export function decodeNextActionResponse(
   req: ProtocolRequestView,
   res: ProtocolResponseView,
