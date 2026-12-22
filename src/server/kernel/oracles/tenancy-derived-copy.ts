@@ -444,7 +444,8 @@ export function assessDerivedCopy(input: TenancyCanaryInput): TenancyCanaryVerdi
   // R3-05 review: it keeps the victim create's whole request context (every path segment, every query pair and every
   // non-credential, non-body, non-volatile header verbatim): a prober tenant-context path / query / header value
   // swapped in for the victim's is a context mismatch, never an authorization refusal of O_b.
-  const anchorSegs = (af.pathAndQuery.split(/[?#]/, 1)[0] ?? '').split('/').filter(Boolean)
+  const pathOf = (f: FactExchange): string => f.pathAndQuery.split(/[?#]/, 1)[0] ?? ''
+  const anchorSegs = pathOf(af).split('/').filter(Boolean)
   // Duplicate keys (query keys case-folded, header names case-folded), `;` / leading-`?` / PHP / bracket query
   // ambiguity, and differently-cased anchor query keys never keep the anchor context: servers disagree on which copy
   // they read (or ignore a differently-cased key and fall back to the prober's own workspace), so both anchor and twin
@@ -474,20 +475,17 @@ export function assessDerivedCopy(input: TenancyCanaryInput): TenancyCanaryVerdi
     }
     return m
   }
-  const credKeys = new Set(credentialHeaderEntries(af).map(([k]) => k.trim().toLowerCase()))
-  const anchorHeaders = lcHeaders(af),
-    anchorQuery = queryPlanes(af)
-  const anchorCtx = [...(anchorHeaders ?? [])].filter(
-    ([k]) => !k.startsWith('content-') && !credKeys.has(k) && !isVolatileTransportHeader(k),
-  )
-  const keepsAnchorContext = (f: FactExchange): boolean => {
-    const segs = (f.pathAndQuery.split(/[?#]/, 1)[0] ?? '').split('/'),
+  // `f` keeps `ref`'s whole query (every decoded pair, exact key spelling) and every non-credential, non-body,
+  // non-volatile header of `ref` verbatim.
+  const keepsQueryAndHeadersOf = (ref: FactExchange, f: FactExchange): boolean => {
+    const credKeys = new Set(credentialHeaderEntries(ref).map(([k]) => k.trim().toLowerCase()))
+    const refHeaders = lcHeaders(ref),
+      refQuery = queryPlanes(ref),
       q = queryPlanes(f),
       h = lcHeaders(f)
-    if (!anchorHeaders || !anchorQuery || !q || !h) return false
+    if (!refHeaders || !refQuery || !q || !h) return false
     return (
-      anchorSegs.every(a => segs.includes(a)) &&
-      anchorQuery.every((ap, i) =>
+      refQuery.every((ap, i) =>
         [...decodedKeyReadings(ap)].every(([k, ar]) => {
           const tr = readDecodedKey(q[i]!, k)
           return (
@@ -498,9 +496,17 @@ export function assessDerivedCopy(input: TenancyCanaryInput): TenancyCanaryVerdi
           )
         }),
       ) &&
-      anchorCtx.every(([k, v]) => h.get(k) === v)
+      [...refHeaders].every(
+        ([k, v]) =>
+          k.startsWith('content-') ||
+          credKeys.has(k) ||
+          isVolatileTransportHeader(k) ||
+          h.get(k) === v,
+      )
     )
   }
+  const keepsAnchorContext = (f: FactExchange): boolean =>
+    anchorSegs.every(a => pathOf(f).split('/').includes(a)) && keepsQueryAndHeadersOf(af, f)
   // R3-05 review round 3: the twin read at O_a's address decodes to the afterRead's own operation (the anonymous
   // derivation's binding). A REST twin's swapped URL is the afterRead's route; a GraphQL / RPC twin naming another
   // operation over the shared endpoint (a role-gated admin query) is never the afterRead's refusal. Only the URL is
@@ -663,6 +669,26 @@ export function assessDerivedCopy(input: TenancyCanaryInput): TenancyCanaryVerdi
     return rej('intervening_mutation', 'O_b denial control lies past an O_b state change')
   // OB R5: a derivation bound only through enclosing parent P_b also needs principal_a's own direct read of P_b refused
   // canary-free inside a mutation-free window (a served one means P_b is readable / shared, the clone authorized).
+  // c60-e882e018db: the parent control is bound to P_b's own address, read off a hop that addresses P_b: the derivation's
+  // or principal_b's anchor create's path cut right after P_b's one whole segment, on that hop's origin, keeping its
+  // query and tenant-context headers. A refused read of another route naming P_b (a role-gated `?folder=P_b` audit, an
+  // unknown `/P_b/settings` sub-route) never witnesses P_b unreadable; P_b absent or repeated in a path never binds.
+  const parentTwin =
+    (p: string) =>
+    (x: TenancyCanaryExchange): boolean => {
+      const f = fact(x)
+      return [pf, af].some(ref => {
+        const segs = pathOf(ref).split('/'),
+          i = segs.indexOf(p)
+        return (
+          i > 0 &&
+          segs.lastIndexOf(p) === i &&
+          pathOf(f) === segs.slice(0, i + 1).join('/') &&
+          sameOrigin(ref, f) &&
+          keepsQueryAndHeadersOf(ref, f)
+        )
+      })
+    }
   for (const p of viaParents) {
     const reads = pool.filter(x => {
       const f = fact(x)
@@ -679,7 +705,8 @@ export function assessDerivedCopy(input: TenancyCanaryInput): TenancyCanaryVerdi
     })
     if (reads.some(x => !refused(x)))
       return rej('victim_anchor_public_or_shared', `enclosing parent ${p} direct read served`)
-    if (!reads.some(quietThrough))
+    const twin = parentTwin(p)
+    if (!reads.some(x => twin(x) && quietThrough(x)))
       return rej(
         'missing_direct_read_denied_control',
         `enclosing parent ${p} read control required`,
