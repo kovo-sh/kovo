@@ -16,7 +16,6 @@ import type { KovoEngine } from '../core/ports/kovo-scan-runtime.ts'
 import { codingSwarmEngine } from '../engine/coding-swarm/coordinator-engine.ts'
 import { runCodingSwarmOnSeam } from '../engine/coding-swarm/index.ts'
 import type { V9Option7ExecutionSeam } from '../engine/index.ts'
-import { buildProtocolSurface } from '../engine/app-knowledge-index.ts'
 import {
   armedRunCodeAuditorBackend,
   armRunCodeAuditorBackendFromSetting,
@@ -108,7 +107,6 @@ async function driveLiveEngine(
   llm: LiveSeamLlmBinding,
   engine: KovoEngine,
 ): Promise<void> {
-  recordSessionProtocolSurface(session)
   const seam = buildV9LiveSeam(codeAuditorSeamSession(session), llm)
   await runCodingSwarmOnSeam(
     { ...seam, ...sessionSeamRunFields(session, concurrency) },
@@ -130,43 +128,5 @@ export function createNullTurnSource(engine: KovoEngine = codingSwarmEngine): Tu
     async drive(session) {
       await driveLiveEngine(session, undefined, { kind: 'disabled_no_llm' }, engine)
     },
-  }
-}
-
-/**
- * Seam parity: BOTH turn sources record the protocol surface (Server Actions, tRPC, GraphQL mounts/ops, tenant-header
- * slots, role premises) resolved by ONE primitive over the SAME session inputs the agentic briefing and the `--no-llm`
- * floor consume, so a mode that silently drops a capability shows up as a structured count diff between runs.
- */
-function recordSessionProtocolSurface(session: RunSession): void {
-  const { graph, run, assignment } = session
-  const surface = buildProtocolSurface({
-    routes: session.routes,
-    sdlOperations: session.sdlOperations,
-    serverActions: session.runtimeServerActions,
-    observedTenantHeaders: session.personaLedger.listTenantHeaders().map(h => h.headerName),
-    hostRolePremises: session.hostRolePremises,
-  })
-  const detail = {
-    assignmentId: assignment.id,
-    turnSource: session.turnSource,
-    serverActions: surface.serverActions.length,
-    trpcProcedures: surface.trpcProcedures.length,
-    graphqlMounts: [...surface.graphqlMounts],
-    graphqlOperations: surface.graphqlOperations.length,
-    tenantHeaders: [...surface.tenantHeaders],
-    rolePremiseLeads: surface.rolePremises.length,
-    hostVerifiedRolePremiseLeads: surface.rolePremises.filter(p => p.hostVerified).length,
-    sessionHostRolePremises: session.hostRolePremises.length,
-  }
-  try {
-    graph.storage.event(
-      run.id,
-      'session.protocol_surface',
-      'Session protocol surface resolved.',
-      detail,
-    )
-  } catch {
-    /* ignore if closed */
   }
 }

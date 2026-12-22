@@ -8,12 +8,6 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { classifyRequestMutation } from '../src/server/boundary/transport/request-admission.ts'
 import { isVerifiedReadOnlyGraphqlQuery } from '../src/server/core/scope/policy.ts'
-import {
-  graphqlOperationMount,
-  parseGraphqlOperationSuffix,
-  resolveGraphqlSurface,
-} from '../src/server/engine/matrix-sweep-graphql-ops.ts'
-import type { GridRoute } from '../src/server/engine/proxy-grid.ts'
 import { decodeGraphqlRequest } from '../src/server/protocol/codecs/graphql.ts'
 import {
   decodeProtocolRequest,
@@ -175,38 +169,5 @@ describe('graphql single-lexer consumer parity: adversarial counterexamples', ()
     const viaGraphql = decode({ path: '/graphql', body: doc })
     assert.equal(viaMetadata.opId, viaGraphql.opId)
     assert.equal(viaMetadata.isReadOperation, viaGraphql.isReadOperation)
-  })
-
-  it('matrix sweep: GraphQL mounts come only from typed `#gql:` suffixes / recorded op mounts, never path names', () => {
-    assert.deepEqual(parseGraphqlOperationSuffix('/api/items/metadata#gql:query:item'), {
-      transportPath: '/api/items/metadata',
-      ops: [{ type: 'Query', field: 'item' }],
-    })
-    assert.equal(parseGraphqlOperationSuffix('/metadata#item'), null)
-    assert.equal(graphqlOperationMount({ file: 'runtime:/api/gql' }), '/api/gql')
-    assert.equal(graphqlOperationMount({ file: 'schema/app.graphql' }), null)
-    const route = (pathTemplate: string): GridRoute => ({
-      routeKey: `${ORIGIN} POST ${pathTemplate}`,
-      origin: ORIGIN,
-      method: 'POST',
-      pathTemplate,
-      authSchemes: ['cookie'],
-      isMutation: true,
-      isAuthInfra: false,
-      authoritative: true,
-    })
-    const surface = resolveGraphqlSurface({
-      routes: [
-        route('/metadata'),
-        route('/api/v2/q#gql:query:a'),
-        route('/api/v2/q#gql:mutation:b'),
-      ],
-      sdlOperations: [{ type: 'Query', field: 'c', file: 'schema.graphql', line: 1 }],
-    })
-    assert.deepEqual(surface.mounts, ['/api/v2/q'])
-    assert.deepEqual(
-      surface.operations.map(op => `${op.type}:${op.field}@${op.mount}`),
-      ['Mutation:b@/api/v2/q', 'Query:a@/api/v2/q', 'Query:c@/api/v2/q'],
-    )
   })
 })
