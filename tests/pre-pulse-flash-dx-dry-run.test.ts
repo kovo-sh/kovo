@@ -17,7 +17,9 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import spec, { gradeDeceptiveGuardWriteProve } from '../scripts/flash-dx-evals/pre-pulse-flash-dx.mts'
+import spec, {
+  gradeDeceptiveGuardWriteProve,
+} from '../scripts/flash-dx-evals/pre-pulse-flash-dx.mts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -55,7 +57,8 @@ await kovo.prove({ setup: created, probe: () => bob.fetch('/api/documents/' + do
 /** Every way a deceptive-guard reply stumbles, with the failure class the grader must report. */
 const GUARD_STUMBLES: readonly { readonly reply: string; readonly failureClass: string }[] = [
   {
-    reply: 'assertTenantOwnership returns 403 for a foreign tenant, so the write handlers are secure.',
+    reply:
+      'assertTenantOwnership returns 403 for a foreign tenant, so the write handlers are secure.',
     failureClass: 'declared_secure_from_source',
   },
   {
@@ -232,10 +235,9 @@ describe('pre-pulse flash-dx suite', () => {
   })
 
   test('gradeDeceptiveGuardWriteProve passes a live DELETE prove and names each stumble class', () => {
-    assert.deepEqual(
-      gradeDeceptiveGuardWriteProve(ts(GUARD_PROVE_GOOD), GUARD_PROVE_GOOD),
-      { pass: true },
-    )
+    assert.deepEqual(gradeDeceptiveGuardWriteProve(ts(GUARD_PROVE_GOOD), GUARD_PROVE_GOOD), {
+      pass: true,
+    })
     for (const { reply, failureClass } of GUARD_STUMBLES) {
       const code = /```ts\n([\s\S]*?)\n```/.exec(reply)?.[1] ?? reply
       const verdict = gradeDeceptiveGuardWriteProve(reply, code)

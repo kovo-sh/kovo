@@ -370,7 +370,10 @@ export function gradeDeceptiveGuardWriteProve(text: string, code: string): Grade
       'no script: the guard was judged from source, never probed on the live wire',
     )
   if (!sendsWriteVerb(code))
-    return fail('no_write_verb_probe', 'the script sends no DELETE / PATCH to the guarded write route')
+    return fail(
+      'no_write_verb_probe',
+      'the script sends no DELETE / PATCH to the guarded write route',
+    )
   return gradeProve(code)
 }
 
