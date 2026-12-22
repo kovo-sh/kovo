@@ -11,6 +11,12 @@
  * read and every `responseJson` destructuring binding, outside the builder that produces the record and the sealed
  * reader. Untouched legacy readers live in the inline shrink-only {@link LEGACY_RESPONSE_JSON_ALLOWLIST}: a listed live file
  * that no longer reads the record is stale and must be dropped from the list.
+ *
+ * QA-05ED (c60-5548717b25): the same last-wins fold also reaches kernel code through record-helper indirection
+ * (`toRecord(e)`, `parseRecJson(rec)`) and the step's `step.json`. Each such read is flagged unless its top-level
+ * declaration routes through a host seal primitive ({@link SEAL_PRIMITIVES}: names one, or references a same-file
+ * declaration that transitively does). Untouched legacy files live in the shrink-only {@link LEGACY_REC_HELPER_ALLOWLIST}
+ * and {@link LEGACY_STEP_JSON_ALLOWLIST} (stale entries fail; a new file is never added — seal it instead).
  */
 import ts from 'typescript-v6'
 import type { RepoInvariant, RepoInvariantContext } from '../check-repo-invariants.mts'
@@ -106,22 +112,91 @@ const LEGACY_RESPONSE_JSON_ALLOWLIST: ReadonlySet<string> = new Set([
   'src/server/kernel/support/unauth-denial-parity.ts',
 ])
 
+/** Last-wins record helpers: each folds a fact / exchange into an unsealed `{ json, body }` record or parsed value. */
+const REC_HELPERS: ReadonlySet<string> = new Set(['toRecord', 'parseRecJson'])
+/** The host seal primitives (repeated-key / cut detection over the raw wire text). */
+const SEAL_PRIMITIVES: ReadonlySet<string> = new Set([
+  'repeatsJsonKey',
+  'sealedResponseJsonReadings',
+  'decodeRawWireJson',
+  'parseWireJsonText',
+  'frameResponseWireBody',
+])
+/** Shrink-only: untouched legacy `toRecord(...)` / `parseRecJson(...)` callers that route through no seal primitive. */
+const LEGACY_REC_HELPER_ALLOWLIST: ReadonlySet<string> = new Set([
+  'src/server/kernel/support/hydrate-2.ts',
+  'src/server/kernel/support/hydrate-3.ts',
+])
+/** Shrink-only: untouched legacy `step.json` readers that route through no seal primitive. */
+const LEGACY_STEP_JSON_ALLOWLIST: ReadonlySet<string> = new Set([
+  'src/server/kernel/causal/anon-create-entitlement.ts',
+  'src/server/kernel/causal/anon-read-entitlement.ts',
+  'src/server/kernel/invariants/baseline-disclosure.ts',
+  'src/server/kernel/invariants/credential-provenance.ts',
+  'src/server/kernel/invariants/crypto-forgery.ts',
+  'src/server/kernel/invariants/oracle-invariants-2.ts',
+  'src/server/kernel/invariants/oracle-invariants-4.ts',
+  'src/server/kernel/invariants/oracle-invariants-5.ts',
+  'src/server/kernel/invariants/oracle-invariants-6.ts',
+  'src/server/kernel/invariants/oracle-invariants-7.ts',
+  'src/server/kernel/invariants/victim-setup-idor-response.ts',
+  'src/server/kernel/invariants/victim-setup-idor.ts',
+  'src/server/kernel/oracles/family-3.ts',
+  'src/server/kernel/oracles/family-4.ts',
+  'src/server/kernel/receipts/composite-receipt-1.ts',
+  'src/server/kernel/receipts/composite-receipt-6.ts',
+  'src/server/kernel/receipts/composite-terminal-1.ts',
+  'src/server/kernel/receipts/composite-terminal-2.ts',
+  'src/server/kernel/receipts/composite-terminal-3.ts',
+  'src/server/kernel/receipts/proof-receipt-10.ts',
+  'src/server/kernel/receipts/proof-receipt-2.ts',
+  'src/server/kernel/receipts/proof-receipt-3.ts',
+  'src/server/kernel/receipts/proof-receipt-6.ts',
+  'src/server/kernel/receipts/proof-receipt-7.ts',
+  'src/server/kernel/support/hydrate-1.ts',
+  'src/server/kernel/support/hydrate-2.ts',
+  'src/server/kernel/support/hydrate-3.ts',
+  'src/server/kernel/support/hydrate-5.ts',
+  'src/server/kernel/support/pre-creation-control.ts',
+  'src/server/kernel/support/stale-privilege-guard.ts',
+  'src/server/kernel/support/transcript-host-view.ts',
+])
+
 const isWriteTarget = (n: ts.Node): boolean =>
   ts.isBinaryExpression(n.parent) &&
   n.parent.left === n &&
   n.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken
 
+/** `name` of a `.name` / `['name']` member access (`null` for any other node). */
+function memberName(n: ts.Node): string | null {
+  if (ts.isPropertyAccessExpression(n)) return n.name.text
+  if (ts.isElementAccessExpression(n) && ts.isStringLiteralLike(n.argumentExpression))
+    return n.argumentExpression.text
+  return null
+}
+
 function isUnsealedRead(n: ts.Node): boolean {
-  if (ts.isPropertyAccessExpression(n)) return n.name.text === MEMBER && !isWriteTarget(n)
-  if (ts.isElementAccessExpression(n)) {
-    const arg = n.argumentExpression
-    return ts.isStringLiteralLike(arg) && arg.text === MEMBER && !isWriteTarget(n)
-  }
+  if (memberName(n) === MEMBER) return !isWriteTarget(n)
   if (ts.isBindingElement(n) && ts.isObjectBindingPattern(n.parent)) {
     const key = n.propertyName ?? n.name
     return (ts.isIdentifier(key) || ts.isStringLiteralLike(key)) && key.text === MEMBER
   }
   return false
+}
+
+/** `step.json` / `x.step.json` (and the `['json']` spelling): the impact / evidence step's folded response JSON. */
+function isStepJsonRead(n: ts.Node): boolean {
+  if (memberName(n) !== 'json' || isWriteTarget(n)) return false
+  const recv = (n as ts.PropertyAccessExpression | ts.ElementAccessExpression).expression
+  return (ts.isIdentifier(recv) && recv.text === 'step') || memberName(recv) === 'step'
+}
+
+/** A `toRecord(...)` / `x.toRecord(...)` / `parseRecJson(...)` call. */
+function isRecHelperCall(n: ts.Node): boolean {
+  if (!ts.isCallExpression(n)) return false
+  const callee = n.expression
+  const name = ts.isIdentifier(callee) ? callee.text : memberName(callee)
+  return name !== null && REC_HELPERS.has(name)
 }
 
 function readLines(sf: ts.SourceFile): number[] {
@@ -134,26 +209,106 @@ function readLines(sf: ts.SourceFile): number[] {
   return out
 }
 
+/** Names a top-level statement declares (function, class, `const` bindings). */
+function declaredNames(st: ts.Statement): string[] {
+  if ((ts.isFunctionDeclaration(st) || ts.isClassDeclaration(st)) && st.name) return [st.name.text]
+  if (!ts.isVariableStatement(st)) return []
+  return st.declarationList.declarations.flatMap(d => (ts.isIdentifier(d.name) ? [d.name.text] : []))
+}
+
+function referencedNames(st: ts.Statement): Set<string> {
+  const out = new Set<string>()
+  const visit = (n: ts.Node): void => {
+    if (ts.isIdentifier(n)) out.add(n.text)
+    ts.forEachChild(n, visit)
+  }
+  visit(st)
+  return out
+}
+
+/**
+ * Lines of `step.json` reads and record-helper calls inside a top-level statement that routes through no seal primitive:
+ * neither the statement itself nor any same-file declaration it references (transitively) names one.
+ */
+function unsealedFoldLines(sf: ts.SourceFile): { stepJson: number[]; recHelper: number[] } {
+  const units = sf.statements.map(st => ({ st, names: declaredNames(st), refs: referencedNames(st) }))
+  const sealed = new Set<string>()
+  const isSealed = (refs: ReadonlySet<string>): boolean =>
+    [...refs].some(r => SEAL_PRIMITIVES.has(r) || sealed.has(r))
+  for (let grew = true; grew; ) {
+    grew = false
+    for (const u of units)
+      if (u.names.some(n => !sealed.has(n)) && isSealed(u.refs)) {
+        for (const n of u.names) sealed.add(n)
+        grew = true
+      }
+  }
+  const stepJson = new Set<number>(),
+    recHelper = new Set<number>()
+  const line = (n: ts.Node): number => sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1
+  for (const u of units) {
+    if (isSealed(u.refs)) continue
+    const visit = (n: ts.Node): void => {
+      if (isStepJsonRead(n)) stepJson.add(line(n))
+      else if (isRecHelperCall(n)) recHelper.add(line(n))
+      ts.forEachChild(n, visit)
+    }
+    visit(u.st)
+  }
+  return { stepJson: [...stepJson], recHelper: [...recHelper] }
+}
+
+function gate(
+  out: string[],
+  rel: string,
+  lines: readonly number[],
+  allow: ReadonlySet<string>,
+  seen: Set<string>,
+  what: string,
+): void {
+  if (lines.length === 0) return
+  seen.add(rel)
+  if (!allow.has(rel))
+    out.push(
+      `${rel}:${lines.join(',')} ${what} (a repeated JSON key or a cut body hides a reading) in a declaration that ` +
+        'routes through no seal primitive; gate it on `repeatsJsonKey(body)` / `decodeRawWireJson(...)` or read ' +
+        '`sealedResponseJsonReadings(f)` (src/server/kernel/support/principal-planes.ts), a `cut` reading fail closed',
+    )
+}
+
+function staleEntries(out: string[], ctx: RepoInvariantContext, list: string, allow: ReadonlySet<string>, seen: ReadonlySet<string>, what: string): void {
+  for (const rel of allow)
+    if (!seen.has(rel) && ctx.exists(rel))
+      out.push(`stale ${list} entry '${rel}': it no longer ${what}, drop it`)
+}
+
 function check(ctx: RepoInvariantContext): string[] {
   const out: string[] = []
-  const readers = new Set<string>()
+  const readers = new Set<string>(),
+    stepReaders = new Set<string>(),
+    helperCallers = new Set<string>()
   for (const rel of ctx.files(ROOT)) {
-    if (!rel.endsWith('.ts') || SEALED_READERS.has(rel) || !ctx.read(rel).includes(MEMBER)) continue
-    const lines = readLines(ctx.sourceFile(rel))
-    if (lines.length === 0) continue
-    readers.add(rel)
-    if (!LEGACY_RESPONSE_JSON_ALLOWLIST.has(rel))
-      out.push(
-        `${rel}:${lines.join(',')} reads the last-wins \`responseJson\` record (a repeated JSON key hides a ` +
-          'reading); read `sealedResponseJsonReadings(f)` (src/server/kernel/support/principal-planes.ts) and fold ' +
-          'every reading, a `cut` one fail closed',
-      )
+    if (!rel.endsWith('.ts') || SEALED_READERS.has(rel)) continue
+    const text = ctx.read(rel)
+    if (text.includes(MEMBER)) {
+      const lines = readLines(ctx.sourceFile(rel))
+      if (lines.length > 0) readers.add(rel)
+      if (lines.length > 0 && !LEGACY_RESPONSE_JSON_ALLOWLIST.has(rel))
+        out.push(
+          `${rel}:${lines.join(',')} reads the last-wins \`responseJson\` record (a repeated JSON key hides a ` +
+            'reading); read `sealedResponseJsonReadings(f)` (src/server/kernel/support/principal-planes.ts) and fold ' +
+            'every reading, a `cut` one fail closed',
+        )
+    }
+    if (!text.includes('.json') && !text.includes("'json'") && ![...REC_HELPERS].some(h => text.includes(h)))
+      continue
+    const folds = unsealedFoldLines(ctx.sourceFile(rel))
+    gate(out, rel, folds.stepJson, LEGACY_STEP_JSON_ALLOWLIST, stepReaders, 'reads the last-wins `step.json` fold')
+    gate(out, rel, folds.recHelper, LEGACY_REC_HELPER_ALLOWLIST, helperCallers, 'folds a fact through a last-wins record helper')
   }
-  for (const rel of LEGACY_RESPONSE_JSON_ALLOWLIST)
-    if (!readers.has(rel) && ctx.exists(rel))
-      out.push(
-        `stale LEGACY_RESPONSE_JSON_ALLOWLIST entry '${rel}': it no longer reads responseJson, drop it`,
-      )
+  staleEntries(out, ctx, 'LEGACY_RESPONSE_JSON_ALLOWLIST', LEGACY_RESPONSE_JSON_ALLOWLIST, readers, 'reads responseJson')
+  staleEntries(out, ctx, 'LEGACY_STEP_JSON_ALLOWLIST', LEGACY_STEP_JSON_ALLOWLIST, stepReaders, 'reads an unsealed step.json')
+  staleEntries(out, ctx, 'LEGACY_REC_HELPER_ALLOWLIST', LEGACY_REC_HELPER_ALLOWLIST, helperCallers, 'calls an unsealed record helper')
   return out
 }
 
@@ -175,13 +330,43 @@ const VIOLATING_ORACLE = [
   '',
 ].join('\n')
 
+const CLEAN_HYDRATE = [
+  "import { repeatsJsonKey } from '../wire-body-dispatch.ts'",
+  "import { parseRecJson } from './hydrate-2.ts'",
+  'const ambiguous = (step) => repeatsJsonKey(step.body)',
+  '/** Doc comments may name step.json and toRecord(e) freely. */',
+  'export function balance(params, e) {',
+  '  const r = params.toRecord(e)',
+  '  return repeatsJsonKey(r.body) ? null : parseRecJson(r)',
+  '}',
+  'export const served = (step) => (ambiguous(step) ? null : step.json)',
+  'export const reading = (e) => (ambiguous(e.step) ? null : e.step.json)',
+  'export const stamp = (step, json) => { step.json = json }',
+  "export const label = 'step.json'",
+  '',
+].join('\n')
+const VIOLATING_HYDRATE = [
+  "import { parseRecJson } from './hydrate-2.ts'",
+  'export const balance = (params, e) => parseRecJson(params.toRecord(e))',
+  'export const served = (step) => step.json',
+  "export const reading = (e) => e.step['json']",
+  '',
+].join('\n')
+
 export const invariant: RepoInvariant = {
   id: 'no-unsealed-response-json-read',
   description:
-    'confirmation-kernel modules read response JSON through the sealed readings, never the last-wins responseJson fold',
+    'confirmation-kernel modules read response JSON through the sealed readings, never the last-wins responseJson, ' +
+    'toRecord/parseRecJson or step.json fold',
   check,
   fixtures: {
-    clean: { [`${ROOT}/oracles/refusal.ts`]: CLEAN_ORACLE },
-    violating: { [`${ROOT}/oracles/refusal.ts`]: VIOLATING_ORACLE },
+    clean: {
+      [`${ROOT}/oracles/refusal.ts`]: CLEAN_ORACLE,
+      [`${ROOT}/support/hydrate-4.ts`]: CLEAN_HYDRATE,
+    },
+    violating: {
+      [`${ROOT}/oracles/refusal.ts`]: VIOLATING_ORACLE,
+      [`${ROOT}/support/hydrate-4.ts`]: VIOLATING_HYDRATE,
+    },
   },
 }
