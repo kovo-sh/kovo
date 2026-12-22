@@ -485,7 +485,12 @@ describe('P-2b-2: E7 visibility / audience / entitlement gates (tenancy-visibili
       const { ctx, e } = round({ mode: 'read', between: [hopRaw] })
       const { anchor, probe, anonControl } = e
       const arms = { anchor, probe, close: probe, anonControl }
-      const r = { mode: 'read', seed: SEED, ...arms, round: [anchor, probe, anonControl, ...e.window] } as const
+      const r = {
+        mode: 'read',
+        seed: SEED,
+        ...arms,
+        round: [anchor, probe, anonControl, ...e.window],
+      } as const
       return tenancyVisibilityGateMiss(ctx.projection, r)
     }
     assert.equal(gate(hop(OWNER, 'GET', `${ITEM}/share`, 200, [])), null)
