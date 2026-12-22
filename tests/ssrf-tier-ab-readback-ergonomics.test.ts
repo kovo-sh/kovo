@@ -94,8 +94,9 @@ describe('SSRF Tier A & Tier B readback ergonomics through untouched oob_custody
       rawRequestBody: JSON.stringify({ url: control.url }),
       responseHeaders: { 'content-type': 'application/json' },
       rawResponseBody: '{"id":"c1"}',
-      startedAt: t0 - 1_000,
-      durationMs: 20,
+      // The inert twin is watched as long as the probe's span, so it covers the real callback latency.
+      startedAt: t0 - 2 * (t1 - t0) - 1_000,
+      durationMs: t1 - t0 + 1,
     })
     log.recordExchange({
       exchangeId: 'ex-probe',
