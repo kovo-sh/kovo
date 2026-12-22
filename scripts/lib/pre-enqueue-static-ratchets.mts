@@ -459,6 +459,19 @@ export function startPreEnqueueStaticRatchets(
  * then writes one byte to the inherited FIFO fd 3 on exit. `argv` never inherits fd 3: a daemon it spawns must not
  * hold the signal open.
  */
+/**
+ * A lane runs on Node's default heap, like the merge gate's lanes (gate-static.sh under the daemon env): an inherited
+ * `--max-old-space-size` (run-fast-tests.sh exports a 2 GB test-child heap) OOM-aborts the shared-parse runner (SIGABRT,
+ * every self-check INCONCLUSIVE). Other NODE_OPTIONS pass through untouched.
+ */
+export function staticLaneEnv(env: Env): Env {
+  const kept = (env.NODE_OPTIONS ?? '')
+    .split(' ')
+    .filter(o => o && !o.startsWith('--max-old-space-size'))
+  const { NODE_OPTIONS: _inherited, ...rest } = env
+  return kept.length ? { ...rest, NODE_OPTIONS: kept.join(' ') } : rest
+}
+
 function launch(
   wt: string,
   dir: string,
@@ -471,7 +484,7 @@ function launch(
     '"$@" >"$D/out.log" 2>"$D/err.log" 3>&-; echo "$?" >"$D/rc.tmp" && mv "$D/rc.tmp" "$D/rc"'
   const child = spawn('bash', ['-c', script, 'pre-enqueue-static', ...argv], {
     cwd: wt,
-    env: { ...env, D: dir },
+    env: { ...staticLaneEnv(env), D: dir },
     detached: true,
     stdio: ['ignore', 'ignore', 'ignore', fifo],
   })

@@ -46,6 +46,9 @@ const logDir = arg('--log-dir')
 mkdirSync(logDir, { recursive: true })
 const fault = String(shard.k) === process.env.FIXTURE_FAULT_LANE ? process.env.FIXTURE_FAULT : ''
 const failing = (process.env.FIXTURE_FAIL ?? '').split(',')
+// A lane must never inherit a heap cap (staticLaneEnv); other NODE_OPTIONS reach it untouched.
+const nodeOptions = process.env.NODE_OPTIONS ?? ''
+const heapCapped = nodeOptions.includes('--max-old-space-size') || nodeOptions !== (process.env.FIXTURE_LANE_NODE_OPTIONS ?? '')
 if (fault === 'crash') process.kill(process.pid, 'SIGKILL')
 // The launch wrapper's \`echo "$?" >"$D/rc.tmp" && mv\` cannot write: the lane leaves no readable exit status.
 if (fault === 'unreadable-rc') mkdirSync(join(process.env.D, 'rc.tmp'))
@@ -53,7 +56,7 @@ let failed = false
 for (const [pos, i] of staticCheckShardIndices(specs, shard).entries()) {
   const id = specId(specs[i])
   if (fault === 'missing-check-rc' && pos === 0) continue
-  const rc = failing.includes(id) || (fault === 'disagree' && pos === 0) ? 1 : 0
+  const rc = heapCapped || failing.includes(id) || (fault === 'disagree' && pos === 0) ? 1 : 0
   if (rc && fault !== 'disagree') failed = true
   writeFileSync(join(logDir, 'static-' + i + '.log'), rc ? id + ' drifted\\n' : '')
   writeFileSync(join(logDir, 'static-' + i + '.rc'), rc + '\\n')
@@ -98,8 +101,8 @@ const FAULT_LANE = laneOf[ids.length - 1]!
 const realFailure = ids.find((_, i) => laneOf[i] !== FAULT_LANE)!
 const realFailureLane = laneOf[ids.indexOf(realFailure)]!
 
-function run(fault: string, fail: readonly string[]) {
-  const { NODE_TEST_CONTEXT: _parent, ...env } = process.env
+function run(fault: string, fail: readonly string[], extra: Record<string, string> = {}) {
+  const { NODE_TEST_CONTEXT: _parent, NODE_OPTIONS: _opts, ...env } = process.env
   const r = spawnSync(process.execPath, [CLI, '--root', root, '--base', 'HEAD'], {
     cwd: root,
     encoding: 'utf8',
@@ -110,6 +113,7 @@ function run(fault: string, fail: readonly string[]) {
       FIXTURE_FAULT_LANE: String(FAULT_LANE),
       FIXTURE_FAIL: fail.join(','),
       TMPDIR: scratch,
+      ...extra,
     },
   })
   return { status: r.status, out: `${r.stdout}\n${r.stderr}` }
@@ -131,6 +135,15 @@ test('control: with no lane fault the stub lanes pass clean and blame a real fai
     fail.out,
     new RegExp(`static ratchets: FAILED: label ${realFailure}: ${realFailure} drifted`),
   )
+})
+
+test('an inherited heap cap never reaches a lane; other NODE_OPTIONS do', () => {
+  const r = run('', [], {
+    NODE_OPTIONS: '--max-old-space-size=2048 --no-deprecation',
+    FIXTURE_LANE_NODE_OPTIONS: '--no-deprecation',
+  })
+  assert.equal(r.status, 0, r.out)
+  assert.match(r.out, /static ratchets: PASS \(6 run;/)
 })
 
 const faults: ReadonlyArray<{ fault: string; detail: RegExp }> = [
