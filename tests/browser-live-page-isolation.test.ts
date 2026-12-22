@@ -24,7 +24,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { describe, test } from 'node:test'
-import type { Route } from 'playwright-core'
+import type { PlaywrightLiveRoute as Route } from '../src/server/boundary/browser/launch.ts'
 
 import { createBrowserPort } from '../src/server/boundary/browser/port.ts'
 import { bindScopedBrowserGrant } from '../src/server/boundary/browser/scoped-browser-grant.ts'
