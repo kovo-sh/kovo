@@ -12,10 +12,11 @@ import {
   decodeProtocolResponse,
   decodeRequestArgsMeta,
   protocolOperationsOverlapForPublicVeto,
+  restResponseServesRecord,
   type ProtocolRequestInput,
 } from '../src/server/protocol/operation-ir.ts'
+import { foldOutcome } from '../src/server/kernel/support/typed-outcome.ts'
 import {
-  classifyErrorEnvelope,
   classifyErrorObject,
   classifyErrorText,
   isAuthRedirect,
@@ -60,27 +61,36 @@ describe('REST codec: error-envelope classification (RJ-04, RJ-10, WD-15, GQL-14
     assert.equal(restOutcome({ status: 403, message: 'Forbidden' }), 'denied')
     assert.equal(
       restOutcome({ id: 1, errors: [{ message: 'Forbidden' }] }),
-      'error',
-      'QA-5A51-A: a refusal member on a served domain record is a non-refusal error (never ok, never a denial)',
+      'denied',
+      'a classified error on a domain record is still a denial',
     )
-    assert.equal(restOutcome({ errors: [{ message: 'Forbidden' }] }), 'denied')
   })
 
-  test('QA-5A51-A: a refusal member beside a served record never decodes to a refusal', () => {
+  test('QA-5A51-A: a refusal member beside a served record vetoes (decode) but never folds to a refusal kind', () => {
     for (const json of [
       { id: 'imp-1', status: 'import ready', error: { code: 'UNAUTHENTICATED' } },
       { role: 'admin', error: { code: 'FORBIDDEN', message: 'denied' } },
       { id: 'acct-1', errors: [{ code: 'NOT_FOUND' }] },
       { success: false, error: 'FORBIDDEN', data: { id: 'row_1' } },
     ]) {
-      const d = decodeProtocolResponse(REST_GET, { status: 200, json })
-      assert.deepEqual([d.outcome, d.denialReason], ['error', undefined], JSON.stringify(json))
-      const hit = classifyErrorEnvelope(json)?.outcome
-      assert.ok(hit === 'denied' || hit === 'not_found', `status-free hit kept: ${hit}`)
+      const res = { status: 200, json }
+      assert.notEqual(restOutcome(json), 'ok', JSON.stringify(json))
+      assert.equal(restResponseServesRecord(REST_GET, res), true, JSON.stringify(json))
+      const typed = foldOutcome({ ...res, method: 'GET', pathAndQuery: REST_GET.path, responseJson: json })
+      assert.deepEqual([typed.kind, typed.source], ['error', 'envelope'], JSON.stringify(json))
     }
-    // Bare envelopes (no record) and request-id metadata keep the typed refusal.
-    assert.equal(restOutcome({ error: { code: 'FORBIDDEN' }, request_id: 'r-1' }), 'denied')
-    assert.equal(restOutcome({ error: { code: 'UNAUTHENTICATED' }, data: null }), 'denied')
+    // Bare envelopes (no record, request-id metadata only) keep the typed refusal.
+    for (const json of [
+      { error: { code: 'FORBIDDEN' }, request_id: 'r-1' },
+      { error: { code: 'UNAUTHENTICATED' }, data: null },
+    ]) {
+      assert.equal(restOutcome(json), 'denied')
+      assert.equal(restResponseServesRecord(REST_GET, { status: 200, json }), false)
+      const typed = foldOutcome({ status: 200, method: 'GET', pathAndQuery: REST_GET.path, responseJson: json })
+      assert.notEqual(typed.kind, 'error', JSON.stringify(json))
+    }
+    // A wire non-2xx is never re-read.
+    assert.equal(restResponseServesRecord(REST_GET, { status: 403, json: { id: 1, error: 'FORBIDDEN' } }), false)
   })
 
   test('error: 0 / "0" is success, not an error envelope', () => {

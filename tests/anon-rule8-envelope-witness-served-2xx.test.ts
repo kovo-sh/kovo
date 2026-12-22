@@ -100,7 +100,8 @@ const servedEnvelopeWitness = (cookie: string): Ex => {
   return anon('ex-witness', 200, {
     pathAndQuery: SIBLING,
     body: JSON.stringify(json),
-    json,
+    // The script exchange carries the decoded body only as `body` text; `json` mirrors it for readers.
+    ...({ json } as unknown as Partial<Ex>),
     responseHeaders: JSON_HDR,
     requestHeaders: { 'content-type': FORM, cookie },
   })
@@ -116,7 +117,8 @@ const windowWrite = (errorCode: string | null): Ex => {
     pathAndQuery: '/app/account/plan',
     requestBody: 'plan=upgraded',
     body: JSON.stringify(json),
-    json,
+    // The script exchange carries the decoded body only as `body` text; `json` mirrors it for readers.
+    ...({ json } as unknown as Partial<Ex>),
     responseHeaders: JSON_HDR,
   })
 }

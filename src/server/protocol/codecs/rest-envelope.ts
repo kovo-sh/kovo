@@ -35,9 +35,9 @@ export type EnvelopeOutcome<S extends EnvelopeOutcomeSource = EnvelopeOutcomeSou
   | { readonly kind: 'classified'; readonly source: S; readonly hit: EnvelopeHit }
   /**
    * QA-5A51-A (c60-d2fd53434a): an HTTP-body (`envelope`) refusal hit (`denied` / `not_found`) beside a substantive
-   * record member (`{ id, error: { code: 'FORBIDDEN' } }`). The body served the record, so it never decodes to a
-   * refusal: {@link envelopeFailureOf} reads it as a non-refusal `error` (not `ok`: veto monotonicity). Status-free hit
-   * readers ({@link envelopeHitOf}) still see the classified hit.
+   * record member (`{ id, error: { code: 'FORBIDDEN' } }`). Veto polarity: the protocol decode keeps the refusal reading
+   * ({@link envelopeFailureOf}, so the served record is never read as `ok` or partial data). Credit polarity: the
+   * kernel's typed fold reads it through {@link envelopeServesRecord} as a non-refusal `error` (never a refusal credit).
    */
   | { readonly kind: 'mixed'; readonly source: S; readonly hit: EnvelopeHit }
   | { readonly kind: 'opaque_error'; readonly source: S }
@@ -113,7 +113,7 @@ const isHttpErrorFamilyCode = (code: unknown): boolean =>
   code >= 400 &&
   (String(code)[0] === '4' || String(code)[0] === '5')
 
-type ErrorEnvelopeKind = EnvelopeOutcome['kind']
+type ErrorEnvelopeKind = Exclude<EnvelopeOutcome['kind'], 'mixed'>
 
 /**
  * Kind of a JSON object as an error envelope (`success:false`, `ok:false`, truthy `error` other than `0`/`"0"`, non-empty
@@ -243,8 +243,8 @@ const SOURCE_DENIAL_REASON: Readonly<Record<EnvelopeOutcomeSource, string>> = Ob
 
 /**
  * Codec failure of a decoded envelope (`null` for `none` / `prose_only`): `denialReason` is present only on a classified
- * `denied` hit; `opaque_error` and `mixed` (a refusal hit beside a served record) are a plain `error` with no denial
- * reason (never a standalone denial, never `not_found`).
+ * `denied` hit; `opaque_error` is a plain `error` with no denial reason (never a standalone denial). A `mixed` envelope
+ * keeps its refusal reading here (veto polarity); only {@link envelopeServesRecord} withholds its refusal credit.
  */
 export function envelopeFailureOf(
   o: EnvelopeOutcome,
@@ -254,11 +254,14 @@ export function envelopeFailureOf(
     case 'prose_only':
       return null
     case 'opaque_error':
-    case 'mixed':
       return { outcome: 'error' }
     case 'classified':
+    case 'mixed':
       return o.hit.outcome === 'denied'
         ? { outcome: 'denied', denialReason: o.hit.reason ?? SOURCE_DENIAL_REASON[o.source] }
         : { outcome: o.hit.outcome }
   }
 }
+
+/** QA-5A51-A: the envelope is a refusal hit beside a served record (`mixed`): a refusal it may veto with, never credit. */
+export const envelopeServesRecord = (o: EnvelopeOutcome): boolean => o.kind === 'mixed'
