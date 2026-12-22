@@ -295,7 +295,11 @@ export async function cloneLabPrimaryVolume(
   const into = { ...data, volumeName, volumeNonce }
   try {
     const context = `lab volume clone "${service}"`
-    await copyIntoLabVolumeClone(deps.docker, { into, fromVolume, imageName, labels, context }, signal)
+    await copyIntoLabVolumeClone(
+      deps.docker,
+      { into, fromVolume, imageName, labels, context },
+      signal,
+    )
   } catch (err) {
     await deps.supervisor.cleanupDockerArtifacts({ runId, volumes: [volumeName] })
     throw err

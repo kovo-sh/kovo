@@ -283,7 +283,9 @@ test('attach fork (Postgres sibling cluster): both reached DBs fork atomically, 
   )
   const universe = fakeUniverse([FORK_PG, FORK_REPORTS])
   const h = harness(t, engine, [LIVE_PG, REPORTS_PG], universe)
-  const outcome = await h.router.portFor('run-attach-multi', ORIGIN).fork(AbortSignal.timeout(4_000))
+  const outcome = await h.router
+    .portFor('run-attach-multi', ORIGIN)
+    .fork(AbortSignal.timeout(4_000))
   assert.equal(outcome.kind, 'forked', JSON.stringify(outcome))
   if (outcome.kind !== 'forked') return
   assert.deepEqual(universe.started, [[LIVE_PG, REPORTS_PG]], 'one universe over the whole tuple')
@@ -354,7 +356,10 @@ test('attach fork (SQLite, named volume): the fork mounts its own clone with S_0
   assertHardened(run)
   assert.equal(run[run.indexOf('--user') + 1], '1000:1000')
   const [clone] = mountsOf(run)
-  assert.match(clone ?? '', /^type=volume,source=kovo-lab-vol-runattachsql-fork-[0-9a-f]{8},target=\/data$/)
+  assert.match(
+    clone ?? '',
+    /^type=volume,source=kovo-lab-vol-runattachsql-fork-[0-9a-f]{8},target=\/data$/,
+  )
   assert.ok(!run.some(a => a.includes('app-a_data')), 'the live data volume is never mounted')
   assert.ok(run.includes('DATABASE_URL=file:/data/app.db'), 'the env rides verbatim')
   assert.ok(!engine.calls.some(a => a[0] === 'exec'), 'a numeric Config.User needs no exec')
@@ -363,7 +368,11 @@ test('attach fork (SQLite, named volume): the fork mounts its own clone with S_0
 })
 
 test('attach fork (SQLite nested in a named volume, code-configured): exact volume clone, cloned volume reaped', async t => {
-  const live: DbConnection = { engine: 'sqlite', container: PRIMARY_ID, file: '/var/lib/app/sub/app.db' }
+  const live: DbConnection = {
+    engine: 'sqlite',
+    container: PRIMARY_ID,
+    file: '/var/lib/app/sub/app.db',
+  }
   const fork: DbConnection = { ...live, file: '/var/lib/app/sub/kovo-fork-00112233aabbccdd.sqlite' }
   const engine = fakeEngine(
     {
@@ -401,7 +410,12 @@ test('attach fork (SQLite nested in a named volume, code-configured): exact volu
   assert.equal(cp[cp.indexOf('--network') + 1], 'none')
   const rm = helperOf(engine.calls, 'rm')
   const mv = helperOf(engine.calls, 'mv')
-  assert.deepEqual(rm?.slice(-4), ['--', `${live.file}-wal`, `${live.file}-shm`, `${live.file}-journal`])
+  assert.deepEqual(rm?.slice(-4), [
+    '--',
+    `${live.file}-wal`,
+    `${live.file}-shm`,
+    `${live.file}-journal`,
+  ])
   assert.deepEqual(mv?.slice(-3), ['--', fork.file, live.file])
   assert.ok(mountsOf(mv ?? []).every(m => m.startsWith(`type=volume,source=${cloneName},`)))
 
@@ -422,7 +436,9 @@ test('attach fork (SQLite nested in a named volume, code-configured): exact volu
 
   await outcome.fork.dispose()
   const reap = engine.calls.findIndex(a => a[0] === 'container' && a[1] === 'rm')
-  const drop = engine.calls.findIndex(a => a[0] === 'volume' && a[1] === 'rm' && a.includes(cloneName))
+  const drop = engine.calls.findIndex(
+    a => a[0] === 'volume' && a[1] === 'rm' && a.includes(cloneName),
+  )
   assert.ok(reap >= 0 && drop > reap, 'the container is reaped before its cloned volume is removed')
   assert.equal(readLabRunRecord(h.stateDir, 'run-nested'), null, 'the record is cleared')
   assert.deepEqual(universe.drops, ['fork-00112233aabbccdd'])

@@ -420,7 +420,12 @@ export class LabAttachForkRouter {
       extraEnv: {},
       pairs:
         staged && head.fork.engine === 'sqlite'
-          ? [{ live: head.live, fork: { ...head.fork, file: attachSqliteForkFile(head.fork.file) } }]
+          ? [
+              {
+                live: head.live,
+                fork: { ...head.fork, file: attachSqliteForkFile(head.fork.file) },
+              },
+            ]
           : pairs,
       primaryData: staged
         ? {

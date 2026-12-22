@@ -39,7 +39,9 @@ export type AttachMount =
       readonly readOnly: boolean
     }
 
-export type PrimaryUser = { readonly kind: 'non_root'; readonly user: string } | { readonly kind: 'root' }
+export type PrimaryUser =
+  | { readonly kind: 'non_root'; readonly user: string }
+  | { readonly kind: 'root' }
 
 /** Everything one attach fork launch needs, read once from the running primary. */
 export interface AttachForkTemplate {
@@ -104,7 +106,10 @@ export function attachPrimaryData(t: AttachForkTemplate, live: DbConnection): La
  * mountpoint in the shared source) covers it, so a fork bind-mounting its staged file at the exact live path keeps
  * every `-wal` / `-shm` / `-journal` sibling in its own rootfs, never beside the live primary's file.
  */
-export function liveDirOf(t: AttachForkTemplate, live: DbConnection): 'fork_private' | 'shared_mount' {
+export function liveDirOf(
+  t: AttachForkTemplate,
+  live: DbConnection,
+): 'fork_private' | 'shared_mount' {
   if (live.engine !== 'sqlite' || !posix.isAbsolute(live.file)) return 'shared_mount'
   const file = posix.normalize(live.file)
   const dir = posix.dirname(file)
