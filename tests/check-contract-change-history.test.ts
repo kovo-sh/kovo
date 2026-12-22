@@ -370,6 +370,9 @@ test('R3-04 corpus covers: all 40 corpus files declare valid covers.files/classe
     // production callers) were deleted outright; their FP pins keep citing them as evidence of the bypasses they rejected.
     'src/server/kernel/causal/run-grant-isolation.ts',
     'src/server/kernel/causal/adapters/tenancy-run-grant-adapter.ts',
+    // P2-2D-4a1: the legacy `compute_expr` oracle was deleted once its settlement cut over to the sealed `algebraic_eval`
+    // round (`kernel/causal/adapters/algebraic-eval-adapter.ts`); its pins keep citing it and replay as rejections.
+    'src/server/kernel/oracles/compute-expr.ts',
     'src/server/kernel/causal/handle-flow.ts',
     'src/server/kernel/causal/handle-flow-cone.ts',
     'src/server/kernel/causal/handle-flow-discharges.ts',

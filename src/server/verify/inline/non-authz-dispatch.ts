@@ -111,11 +111,10 @@ export function dispatchNonAuthzCustody(req: NonAuthzCustodyRequest): NonAuthzCu
       // The adapter's typed miss: its stage code is the reason code, its reason the relayed text (`<code>[:<id>]`),
       // and its next move the one missing piece of evidence; a confirmation witnesses the round's probe.
       const v = settleAlgebraicEvalRound(req.input)
+      const relay = { confirmed: v.ok, reason: v.ok ? 'confirmed' : v.unsat.reason }
       return v.ok
-        ? outcome(f, 'algebraic_eval', { confirmed: true, reason: 'confirmed' }, 'confirmed', req.input.probe)
-        : outcome(f, 'algebraic_eval', { confirmed: false, reason: v.unsat.reason }, v.rejectCode, null, [
-            v.unsat.nextMove,
-          ])
+        ? outcome(f, 'algebraic_eval', relay, 'confirmed', req.input.probe)
+        : outcome(f, 'algebraic_eval', relay, v.rejectCode, null, [v.unsat.nextMove])
     }
     case 'query_differential': {
       const v = evaluateQueryDifferentialOracle(req.input)

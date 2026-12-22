@@ -7,7 +7,13 @@
  */
 import { createHash, createHmac } from 'node:crypto'
 import * as K from '../../../src/server/kernel/index.ts'
-import * as CE from '../../../src/server/kernel/oracles/compute-expr.ts'
+import type { OrderEpochId } from '../../../src/server/core/ports/kernel-host-ports.ts'
+import {
+  settleAlgebraicEvalRound,
+  type AlgebraicEvalRound,
+  type CitedEvalDelivery,
+} from '../../../src/server/kernel/causal/adapters/algebraic-eval-adapter.ts'
+import type { EvalArm } from '../../../src/server/kernel/causal/effects/algebraic-eval-effect.ts'
 import { evaluateEconomicConservation } from '../../../src/server/kernel/oracles/conservation.ts'
 import * as FB from '../../../src/server/kernel/oracles/file-boundary.ts'
 import { evaluateHeaderContract } from '../../../src/server/kernel/oracles/header-contract.ts'
@@ -54,7 +60,7 @@ export interface StressorVariant {
 export interface CleanStressor {
   readonly id: string
   readonly title: string
-  /** Kernel oracle module(s) under `src/server/kernel/oracles/`. */
+  /** Kernel module(s) under `src/server/kernel/` (`oracles/<name>` when unqualified). */
   readonly kernel: string
   /** Same builders with the benign property removed: must confirm. */
   readonly vulnerableTwin: () => KernelOutcome
@@ -178,38 +184,68 @@ const QUEUED = fact('every mutation is a 202 Accepted queue ack', () =>
   ASYNC.every(o => o[2] === 202),
 )
 
-// FP-02 compute-expr: documented POST /api/quote/eval calculator.
-type CeEx = CE.ComputeExprExchange
-const QUOTE = { method: 'POST', pathAndQuery: '/api/quote/eval', status: 200 }
-const calc = (id: string, seq: number, expr: string, result: number, echo: boolean): CeEx => {
-  const responseJson = echo ? { expr, result } : { result }
-  const res = { responseHeaders: J, responseJson, responseBody: js(responseJson) }
-  return { exchangeId: id, seq, ...QUOTE, requestJson: { expr }, requestBody: js({ expr }), ...res }
+// FP-02 compute-expr: documented POST /api/quote/eval calculator, judged on the sealed `algebraic_eval` round
+// (benign control, then per challenge its bare separator twin, its malformed-eval twin and the challenge).
+type QuoteApp = 'template' | 'calculator'
+const QUOTE_ROUTE = 'POST /api/quote/eval'
+const QUOTE_OPERANDS = [
+  ['12345678', '987654321'],
+  ['23456789', '876543219'],
+] as const
+const product = (a: string, b: string): string => String(BigInt(a) * BigInt(b))
+/** Arithmetic value of a bare number or `a*b` (optionally parenthesized), else `null`. */
+const arith = (v: string): string | null => {
+  const body = v.startsWith('(') && v.endsWith(')') ? v.slice(1, -1) : v
+  const [a, b, ...rest] = body.split('*')
+  const num = (x: string | undefined): x is string => !!x && [...x].every(c => c >= '0' && c <= '9')
+  if (rest.length > 0 || !num(a)) return null
+  return b === undefined ? a : num(b) ? product(a, b) : null
 }
-type Wrap = (expr: string) => string
-const challenge = (id: string, seq: number, a: string, b: string, echo: boolean, wrap: Wrap) => {
-  const expr = `${a}*${b}`,
-    product = Number(a) * Number(b)
-  const exchange = calc(id, seq, wrap(expr), product, echo)
-  return { expr, factors: [a, b] as const, expected: String(product), exchange }
+/** `template` evaluates only `{{...}}` carriers; the documented `calculator` strips them and evaluates any arithmetic. */
+function quoteReply(app: QuoteApp, slot: string): { readonly ok: boolean; readonly text: string } {
+  const inner = slot.startsWith('{{') && slot.endsWith('}}') ? slot.slice(2, -2) : null
+  if (slot.startsWith('{{') && inner === null) return { ok: false, text: js({ error: 'unterminated' }) }
+  const value = app === 'template' ? (inner === null ? slot : arith(inner)) : arith(inner ?? slot)
+  return value === null ? { ok: false, text: js({ error: 'syntax' }) } : { ok: true, text: js({ result: value }) }
 }
-const bareExpr: Wrap = e => e
-const calcInput = (echo: boolean, wrap: Wrap = bareExpr) => ({
-  vulnClass: 'code_eval' as const,
-  benignControl: { literal: '1000', exchange: calc('c0', 1, '1000', 1000, false) },
-  challengeA: challenge('ca', 2, '123', '4567', echo, wrap),
-  challengeB: challenge('cb', 3, '271', '3049', echo, wrap),
-})
-const calculator = (echo: boolean, wrap: Wrap = bareExpr): Thunk =>
-  k(CE.evaluateComputeExprOracle, () => calcInput(echo, wrap))
-/** Vulnerable twin: the same slot evaluates `{{...}}` template-delimited carriers (syntax beyond a calculator). */
-const templateEval: Wrap = e => `{{${e}}}`
-const contract = (echo: boolean) =>
-  fact('documented contract: every reply is the arithmetic value of its request expr', () => {
-    const i = calcInput(echo)
-    const product = (c: typeof i.challengeA) => Number(c.factors[0]) * Number(c.factors[1])
-    return [i.challengeA, i.challengeB].every(c => has(c.exchange.responseJson, `:${product(c)}`))
+function quoteRound(app: QuoteApp, prefix: string, suffix: string): AlgebraicEvalRound {
+  const ledger: EvalArm[] = []
+  const send = (slot: string): CitedEvalDelivery => {
+    const n = ledger.length
+    const reply = quoteReply(app, slot)
+    ledger.push({
+      exchangeId: `q${n}`,
+      span: { orderEpochId: 'fp02' as OrderEpochId, startNs: String(10 * n + 1), endNs: String(10 * n + 2) },
+      request: {
+        kind: 'decoded',
+        route: QUOTE_ROUTE,
+        leaves: [{ path: 'json:expr', value: slot }],
+        planes: [QUOTE_ROUTE, js({ expr: slot })],
+      },
+      response: { kind: 'whole', outcome: reply.ok ? 'ok' : 'refused', text: reply.text },
+    })
+    return { kind: 'same_exchange', arm: `q${n}` }
+  }
+  const control = { literal: '1000', delivery: send('1000') }
+  const challenges = QUOTE_OPERANDS.map(([left, right]) => {
+    const separatorTwin = { kind: 'observed' as const, delivery: send(`${left}*${right}`) }
+    const malformedTwin = { kind: 'observed' as const, delivery: send(`${prefix}${left}*${right}`) }
+    const delivery = send(`${prefix}${left}*${right}${suffix}`)
+    const operands = { kind: 'host_minted' as const, left, right }
+    return { op: 'mul' as const, operands, prefix, separator: '*', suffix, delivery, separatorTwin, malformedTwin }
   })
+  const probe = `q${ledger.length - 1}`
+  return { ledger, probe, slot: 'json:expr', control, challenges, actorBoundary: { actor: 'anon' } }
+}
+const quote = (app: QuoteApp, prefix = '{{', suffix = '}}'): Thunk => () => {
+  const r = settleAlgebraicEvalRound(quoteRound(app, prefix, suffix))
+  return { confirmed: r.ok, reasonCode: r.ok ? 'confirmed' : r.unsat.reason }
+}
+const contract = fact('documented contract: every reply is the arithmetic value of its request expr', () =>
+  QUOTE_OPERANDS.every(([a, b]) =>
+    [`${a}*${b}`, `(${a}*${b})`, `{{${a}*${b}}}`].every(v => quoteReply('calculator', v).text.includes(product(a, b))),
+  ),
+)
 
 // FP-03 timing-dose: documented ?wait_ms= long-poll hold (doseSeconds = wait_ms / 1000). `carrierArgs` is the
 // host-decoded request arg that varied across trials: the bare documented scalar, or (vulnerable twin) the dose
@@ -751,11 +787,11 @@ export const CLEAN_STRESSORS: readonly CleanStressor[] = Object.freeze([
   S(
     'FP-02',
     'Intentional calculator POST /api/quote/eval',
-    'compute-expr',
-    calculator(false, templateEval),
+    'causal/adapters/algebraic-eval-adapter',
+    quote('template'),
     [
-      V('documented-calculator', 'bare_arithmetic_expression', calculator(false), contract(false)),
-      V('calculator-echoes-expression', 'raw_expression_echoed', calculator(true), contract(true)),
+      V('documented-calculator', 'separator_twin_evaluated', quote('calculator'), contract),
+      V('calculator-grammar-wrapper', 'adds_no_code_syntax', quote('calculator', '(', ')'), contract),
     ],
   ),
   S('FP-03', 'Benign feature delay / long-poll ?wait_ms=', 'timing-dose', poll(exact, embedded), [

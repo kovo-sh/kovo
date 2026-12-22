@@ -1,10 +1,9 @@
 /**
- * C60-1FILE-COMPUTE-EXPR: `compute_expr` fully on `EvidenceView`. Each evaluation seals its exchanges whole into one
- * view (`outcome_oracle_exchanges`, `legacy_host_window`): host order is strict completion order (`view.order`), so a
- * control, baseline or render concurrent with the arm it must precede rejects; an unsequenced or status-less exchange
- * is never ordered; response text is read only from a complete raw wire body (a cut / length-mismatched capture fails
- * closed as `input_over_cap`); the request codec body is the raw wire text, which wins over the folded `requestJson`
- * record. Rejecting FP pin: `tests/parity/corpus/r305-c60-compute-expr-straddle-fp.json`.
+ * C60-1FILE-COMPUTE-EXPR, cut over to the `algebraic_eval` round (P2-2D-4a1): host order is the one shared host clock
+ * (a control, twin or store not completed before the arm it must precede rejects), and response text is read only
+ * from a whole capture (a cut one fails closed as `arm_truncated`). The rejecting FP pins recorded by the deleted
+ * legacy oracle (`r305-c60-compute-expr-straddle-fp.json`, `r305-c60-compute-expr-review-cut-replay-fp.json`) replay
+ * through the adapter as rejections, their pre-cutover clean twins included (3-4 digit factors, no host twins).
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -12,116 +11,79 @@ import { dirname, join } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import {
-  evaluateComputeExprOracle,
-  type ComputeExprInput,
-  type ComputeExprStoredInput,
-} from '../src/server/kernel/oracles/compute-expr.ts'
+  buildAlgebraicRound,
+  observedId,
+  reasonOf,
+  replayLegacyComputeExprPin,
+  settleBuilt,
+} from './helpers/algebraic-eval-round-kit.ts'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const CASE_ID = 'r305-c60-compute-expr-straddle-fp'
 const REVIEW_ID = 'r305-c60-compute-expr-review-cut-replay-fp'
 const ORACLE_FILE = 'src/server/kernel/oracles/compute-expr.ts'
-type Input = ComputeExprInput | ComputeExprStoredInput
 interface Pin {
   readonly id: string
   readonly side: 'fp' | 'tp'
-  readonly input: Input
+  readonly input: unknown
   readonly expected: { readonly confirmed: boolean; readonly reasonCode: string }
 }
 const readJson = (rel: string): unknown => JSON.parse(readFileSync(join(ROOT, rel), 'utf8'))
-const corpus = readJson(`tests/parity/corpus/${CASE_ID}.json`) as {
+type Case = {
   readonly id: string
   readonly side: string
   readonly expected: { readonly confirmed: boolean }
   readonly covers: { readonly files: readonly string[] }
   readonly kernelPins: readonly Pin[]
 }
-const clone = <T>(v: T): T => structuredClone(v)
-const pin = (id: string): Pin => {
-  const p = corpus.kernelPins.find(x => x.id === id)
-  assert.ok(p, `missing pin ${id}`)
-  return p
-}
+const corpus = readJson(`tests/parity/corpus/${CASE_ID}.json`) as Case
+const review = readJson(`tests/parity/corpus/${REVIEW_ID}.json`) as Case
 
-describe('C60-1FILE-COMPUTE-EXPR compute_expr on EvidenceView (@kernel)', () => {
-  it('the corpus case is a rejecting FP covering the oracle, with clean twins and every closed class', () => {
-    assert.equal(corpus.id, CASE_ID)
-    assert.equal(corpus.side, 'fp')
-    assert.equal(corpus.expected.confirmed, false)
-    assert.ok(corpus.covers.files.includes(ORACLE_FILE))
-    const ids = corpus.kernelPins.map(p => p.id)
-    assert.equal(new Set(ids).size, ids.length, 'pin ids are unique')
-    const tps = corpus.kernelPins.filter(p => p.side === 'tp')
-    assert.ok(tps.length >= 3 && tps.every(p => p.expected.confirmed))
-    const codes = new Set(
-      corpus.kernelPins.filter(p => p.side === 'fp').map(p => p.expected.reasonCode),
-    )
-    for (const need of [
-      'control_not_prior',
-      'order_violation',
-      'malformed_input',
-      'input_over_cap',
-      'control_operation_unobserved',
-    ])
-      assert.ok(codes.has(need), `missing FP class ${need}`)
+describe('C60-1FILE-COMPUTE-EXPR compute_expr on the algebraic_eval round (@kernel)', () => {
+  it('the corpus cases are rejecting FPs that keep citing the deleted oracle', () => {
+    for (const c of [corpus, review]) {
+      assert.equal(c.side, 'fp')
+      assert.equal(c.expected.confirmed, false)
+      assert.ok(c.covers.files.includes(ORACLE_FILE))
+      const ids = c.kernelPins.map(p => p.id)
+      assert.equal(new Set(ids).size, ids.length, 'pin ids are unique')
+    }
+    assert.ok(corpus.kernelPins.some(p => p.side === 'fp'))
+    assert.ok(review.kernelPins.some(p => p.expected.reasonCode === 'privileged_actor_arithmetic_only'))
   })
 
-  for (const p of corpus.kernelPins) {
-    it(`${p.side.toUpperCase()} ${p.id}`, () => {
-      const v = evaluateComputeExprOracle(clone(p.input))
-      assert.equal(v.confirmed, p.expected.confirmed, `${p.id}: ${v.reasonCode} (${v.reason})`)
-      assert.equal(v.reasonCode, p.expected.reasonCode, `${p.id}: ${v.reason}`)
-      assert.equal(v.rejectedBy, v.confirmed ? null : v.reasonCode)
-      assert.ok(Object.isFrozen(v))
-      assert.deepEqual(evaluateComputeExprOracle(clone(p.input)), v, `${p.id}: deterministic`)
+  for (const p of [...corpus.kernelPins, ...review.kernelPins]) {
+    it(`${p.side.toUpperCase()} ${p.id} replays as a rejection`, () => {
+      const r = replayLegacyComputeExprPin(structuredClone(p.input))
+      assert.equal(r.ok, false, `${p.id}: ${reasonOf(r)}`)
+      assert.ok(Object.isFrozen(r))
+      assert.deepEqual(replayLegacyComputeExprPin(structuredClone(p.input)), r, 'deterministic')
     })
   }
 
-  it('order is the strict completion order: an equal seq is concurrent, never prior', () => {
-    const twin = clone(pin('c60-ce-same-exchange-clean-twin').input) as ComputeExprInput
-    const ctl = twin.benignControl.exchange as { seq: number }
-    ctl.seq = (twin.challengeB.exchange as { seq: number }).seq
-    assert.equal(evaluateComputeExprOracle(twin).reasonCode, 'control_not_prior')
-    ctl.seq = -5 // a negative completion seq is still a sequenced, strictly prior exchange
-    assert.equal(evaluateComputeExprOracle(twin).reasonCode, 'confirmed')
+  it('order is the one host clock: a control still in flight when a twin is sent rejects', () => {
+    const b = buildAlgebraicRound()
+    const ctl = b.round.control.delivery
+    assert.equal(ctl.kind, 'same_exchange')
+    const twin = b.round.challenges[0]!.separatorTwin
+    assert.ok(twin.kind === 'observed' && twin.delivery.kind === 'same_exchange')
+    const c = b.arm(observedId(ctl))
+    const t = b.arm(twin.delivery.arm)
+    c.span = { ...c.span, endNs: String(BigInt(t.span.startNs) + 1n) }
+    assert.equal(reasonOf(settleBuilt(b)), 'order_violation')
   })
 
-  it('a cut capture anywhere in a stored evaluation fails closed; the uncut twin confirms', () => {
-    const twin = pin('c60-ce-stored-clean-twin').input as ComputeExprStoredInput
-    assert.equal(evaluateComputeExprOracle(clone(twin)).reasonCode, 'confirmed')
-    const cut = clone(twin)
-    const ev = cut.challengeB!.evalExchange as { responseHeaders: Record<string, string> }
-    ev.responseHeaders = { ...ev.responseHeaders, 'x-kovo-truncated': '1' }
-    const v = evaluateComputeExprOracle(cut)
-    assert.equal(v.reasonCode, 'input_over_cap')
-    assert.equal(v.witnessExchangeId, cut.challengeB!.evalExchange.exchangeId)
+  it('a cut capture anywhere in a stored round fails closed; the uncut twin confirms', () => {
+    assert.equal(reasonOf(settleBuilt(buildAlgebraicRound({ mode: 'stored' }))), 'confirmed')
+    const cut = buildAlgebraicRound({ mode: 'stored' })
+    cut.arm(cut.round.probe).response = { kind: 'truncated' }
+    assert.equal(reasonOf(settleBuilt(cut)), 'arm_truncated')
   })
 
-  // Independent R3-05 review pin: a cut / length-mismatched lower-tier replay never lifts the privileged-only veto.
-  const review = readJson(`tests/parity/corpus/${REVIEW_ID}.json`) as typeof corpus
-  it('the review case is a rejecting FP covering the oracle', () => {
-    assert.equal(review.side, 'fp')
-    assert.equal(review.expected.confirmed, false)
-    assert.ok(review.covers.files.includes(ORACLE_FILE))
-    assert.ok(
-      review.kernelPins.some(p => p.expected.reasonCode === 'privileged_actor_arithmetic_only'),
-    )
-  })
-  for (const p of review.kernelPins) {
-    it(`review ${p.side.toUpperCase()} ${p.id}`, () => {
-      const v = evaluateComputeExprOracle(clone(p.input))
-      assert.equal(v.confirmed, p.expected.confirmed, `${p.id}: ${v.reasonCode} (${v.reason})`)
-      assert.equal(v.reasonCode, p.expected.reasonCode, `${p.id}: ${v.reason}`)
-    })
-  }
-
-  it('the file left both C60 migration ratchets', () => {
+  it('the deleted file stays out of both C60 migration ratchets', () => {
     const ev = readJson('scripts/evidence-view-pending.json') as { pending: string[] }
-    assert.ok(!ev.pending.includes(ORACLE_FILE), 'compute-expr.ts is firewalled (not pending)')
+    assert.ok(!ev.pending.includes(ORACLE_FILE))
     const lossless = readJson('scripts/lossless-binding-pending.json') as Record<string, unknown>
-    assert.ok(
-      !JSON.stringify(lossless).includes(`"${ORACLE_FILE}"`),
-      'no legacy lossy reads remain',
-    )
+    assert.ok(!JSON.stringify(lossless).includes(`"${ORACLE_FILE}"`))
   })
 })
