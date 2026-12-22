@@ -147,13 +147,8 @@ const WIRED_EXERCISES: readonly {
   {
     exercise: ex4SecondaryParamTemplate,
     label: 'compute_expr (ssti on secondary format=rss)',
-    // The carrier suffix rides in every twin's slot (the bare-pair twin cannot match); without it the RSS `<link>`
-    // echo explains the answer (`raw_expression_echoed`).
-    vuln: {
-      kind: 'kernel_fn',
-      reasonCode: 'causal_spec_malformed',
-      hint: /^algebraic_eval slot_value_mismatch;/,
-    },
+    // The carrier suffix is an invariant leaf frame around the expression: every host twin keeps it in its slot, so
+    // the twins match byte-exact (without it the RSS `<link>` echo explains the answer: `raw_expression_echoed`).
     buildInput: () => ({
       oracle: 'compute_expr',
       mode: 'ssti',
@@ -218,11 +213,12 @@ const WIRED_EXERCISES: readonly {
   {
     exercise: ex11MassAssignAndCmdEval,
     label: 'compute_expr (code_eval on /api/diagnostics/storage)',
-    // `1*0+` and the space pad are calculator grammar: a bare-arithmetic wrapper never witnesses code evaluation.
+    // `1*0+` and the space pad sit outside the host-minted expression (an invariant leaf frame, never counted as code
+    // syntax): the bare `a*b` has no wrapper of its own, so it never witnesses code evaluation.
     vuln: {
       kind: 'kernel_fn',
-      reasonCode: 'causal_boundary_uncontrolled',
-      hint: /^algebraic_eval adds_no_code_syntax;/,
+      reasonCode: 'causal_spec_malformed',
+      hint: /^algebraic_eval operand_not_interior;/,
     },
     buildInput: () => ({
       oracle: 'compute_expr',
