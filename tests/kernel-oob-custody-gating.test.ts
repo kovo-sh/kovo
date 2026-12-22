@@ -75,6 +75,19 @@ const controlFirst = (i: OobCustodyInput): OobCustodyInput => {
   return { ...i, inertControl: { ...c, token, startedAtMs, endedAtMs: c.endedAtMs - shift } }
 }
 const pin = (id: string): OobCustodyInput => controlFirst(legacyPin(id))
+/** The FP pin whose second IMDS receipt the (post-probe) inert control caused. */
+const CONTROL_CAUSED_IMDS = 'k4-imds-in-control-window'
+/** `controlFirst`, with every IMDS receipt the control's own watch held re-sequenced together with that control. */
+const controlFirstWithReceipts = (i: OobCustodyInput): OobCustodyInput => {
+  const c = i.inertControl
+  const b = i.boundary
+  if (!c || !b?.imdsReceipts) return controlFirst(i)
+  const shift = c.startedAtMs - i.probe.startedAtMs + 2_000
+  const imdsReceipts = b.imdsReceipts.map(r =>
+    r.receivedAtMs >= c.startedAtMs ? { ...r, receivedAtMs: r.receivedAtMs - shift } : r,
+  )
+  return controlFirst({ ...i, boundary: { ...b, imdsReceipts } })
+}
 /** The causal kernel's derived K4 boundary tier of a confirmed settlement, else `null`. */
 const tierOf = (i: OobCustodyInput): string | null => {
   const r = settleOobBoundaryPin(i)
@@ -175,8 +188,22 @@ describe('oob_custody boundary-tier edge guards (@kernel)', () => {
     assert.equal(oobBoundaryPinCode(b), oobBoundaryPinCausalDelta(b))
     for (const p of corpus.oobBoundaryPins.filter(x => x.side === 'fp')) {
       assert.equal(tierOf(p.input), null, p.id)
-      assert.equal(tierOf(controlFirst(p.input)), null, `${p.id} (control-first)`)
+      const cf =
+        p.id === CONTROL_CAUSED_IMDS ? controlFirstWithReceipts(p.input) : controlFirst(p.input)
+      assert.equal(tierOf(cf), null, `${p.id} (control-first)`)
     }
+  })
+
+  it('control-first, a control-caused IMDS receipt re-sequenced with its control still overlaps', () => {
+    const legacy = legacyPin(CONTROL_CAUSED_IMDS)
+    const c = legacy.inertControl!
+    // The recorded control-caused receipt lands 100 ms after the control answered (inside its own watch).
+    assert.ok(legacy.boundary!.imdsReceipts!.some(r => r.receivedAtMs > c.endedAtMs))
+    const cf = controlFirstWithReceipts(legacy)
+    assert.equal(causalOobVerdict(cf).reasonCode, 'oob_imds_control_overlap')
+    // kfix-mk-oob-imds-settle: moving the control alone leaves that receipt 2.5 s after the probe send, past the quiet
+    // control's latency-matched watch (no control-caused reading): exactly the Tier B shape, not this pin's FP.
+    assert.equal(tierOf(controlFirst(legacy)), 'internal_imds_boundary')
   })
 
   it('vetoes a blind external callback for every supported class (no relabel bypass)', () => {
@@ -210,9 +237,9 @@ describe('oob_custody boundary-tier edge guards (@kernel)', () => {
         readback: pin('k4-readback-unattested-digest').boundary!.readback,
       },
     }
-    // Control-first, the IMDS receipt falls inside the control's listener watch (Tier B unproven), so the failed
-    // Tier A's own reason surfaces.
-    assert.equal(causalOobVerdict(both).reasonCode, 'oob_readback_unattested')
+    // Control-first, the quiet control's watch closes before the probe's IMDS receipt (kfix-mk-oob-imds-settle), so
+    // the proven Tier B stands beside the failed Tier A.
+    assert.equal(tierOf(both), 'internal_imds_boundary')
     const bad = pin('k4-imds-other-run').boundary!.imdsReceipts
     assert.equal(
       tierOf({ ...a, boundary: { ...a.boundary!, imdsReceipts: bad } }),
@@ -242,8 +269,17 @@ describe('oob_custody boundary-tier edge guards (@kernel)', () => {
     assert.equal(malformed.confirmed, false)
     assert.equal(malformed.reasonCode, 'oob_external_blind_webhook_only')
     const b = pin('k4-tier-b-imds-twin')
-    const many = Array.from({ length: 65 }, () => b.boundary!.imdsReceipts![0]!)
-    const v = causalOobVerdict({ ...b, boundary: { ...b.boundary!, imdsReceipts: many } })
+    // No receipt-count cap: 65 copies of the one attested receipt settle exactly as that receipt does, and one copy
+    // inside the control's watch vetoes the whole list.
+    const one = b.boundary!.imdsReceipts![0]!
+    const many = Array.from({ length: 65 }, () => one)
+    assert.equal(tierOf(b), 'internal_imds_boundary')
+    assert.equal(tierOf({ ...b, boundary: { ...b.boundary!, imdsReceipts: many } }), tierOf(b))
+    const inWatch = { ...one, receivedAtMs: b.inertControl!.startedAtMs }
+    const v = causalOobVerdict({
+      ...b,
+      boundary: { ...b.boundary!, imdsReceipts: [...many, inWatch] },
+    })
     assert.equal(v.confirmed, false)
     assert.equal(v.reasonCode, 'oob_imds_control_overlap')
   })

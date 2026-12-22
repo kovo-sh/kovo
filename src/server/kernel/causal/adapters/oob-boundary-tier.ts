@@ -6,10 +6,11 @@
  *  - Tier A `response_secret_readback`: a host-held 128-bit hex secret whose sha256 a run-bound broker
  *    `readback_served` / `internal_hit` receipt attests, received in `[probe sent, probe done + grace]` (or through a
  *    sealed 2-step `afterRead` readback), echoed by the probe's (or that readback's) sealed response and absent from
- *    every other sealed plane of the ledger at every decode depth (an echo or a shared cache is no fetch), every
- *    request plane included. The receipt token is the probe's own unspent host-minted callback (P2-2B-Pre-5k6: the
- *    default live / JSON readback carrier) or an unspent unsigned companion (never the control canary, never a signed
- *    token on another carrier); an `internal_hit` secret is further admitted only by the address-class / writer gate.
+ *    every sealed request plane, the control's response and every response of an exchange not sent after the probe, at
+ *    every decode depth (an echo or a shared cache is no fetch; a post-probe async poll relaying it is a readback). The
+ *    receipt token is the probe's own unspent host-minted callback (P2-2B-Pre-5k6: the default live / JSON readback
+ *    carrier) or an unspent unsigned companion (never the control canary, never a signed token on another carrier); an
+ *    `internal_hit` secret is further admitted only by the address-class / writer gate.
  *  - Tier B `internal_imds_boundary`: run-bound HTTP(S) `imds_hit` receipts on a token distinct from both canaries,
  *    inside the probe window, outside the control's listener watch, beside an external HTTP(S) probe callback.
  *  - Tier B `internal_service_boundary`: an `internal_hit` under a disjoint public-external / private-internal address
@@ -27,6 +28,12 @@
 import { custodyWitness } from '../../support/custody-token.ts'
 import { bindEvidence } from '../../support/evidence-binding.ts'
 import { planesWitnessAbsence } from '../../support/plane-decode.ts'
+import {
+  type ClockArm,
+  hostInstantOf,
+  legacyClockStrictlyBefore,
+  strictlyBeforeByHostOrder,
+} from '../../support/host-order.ts'
 import {
   addressClassTier,
   admittedTier,
@@ -227,7 +234,10 @@ interface TierCtx {
   readonly probe: SealedPlanes
   readonly control: SealedPlanes
   readonly afterRead: readonly SealedPlanes[]
-  /** Every sealed plane but the probe's and its readbacks' responses (isolation: absence at every decode depth). */
+  /**
+   * Every sealed request plane, the control's response and every response of an exchange not sent at or after the
+   * probe's send, but the probe's and its readbacks' (isolation: absence at every decode depth).
+   */
   readonly iso: readonly string[]
   readonly openMs: number
   readonly endMs: number
@@ -290,6 +300,31 @@ function readbackTier(x: TierCtx): Tier {
   return admittedTier(tier) ? { ok: true, tier: 'response_secret_readback' } : fail(tier)
 }
 
+/** Host ms instant `a` strictly before `b` on the one host clock (a malformed stamp or an equal ms is no order). */
+const msArm = (ms: number): ClockArm => ({ span: hostInstantOf(ms), timestampMs: ms })
+const msStrictlyBefore = (a: number, b: number): boolean =>
+  strictlyBeforeByHostOrder(msArm(a), msArm(b), legacyClockStrictlyBefore)
+
+/**
+ * The control's listener watch close for IMDS sentinel attribution. `watchUntilMs` is the round-end broker drain,
+ * strictly after the probe: on a direct trigger (the probe hop wrote its own carrier), a control that provably
+ * completed before the probe was sent claims its sealed pre-probe gap, extended (never past `watchUntilMs`) by the
+ * probe's observed HTTP(S) callback latency from the control's own send, so a run-shared IMDS hit before the probe or
+ * at the control's latency-matched instant still overlaps (the assembly's `controlArm` rule). A stored trigger (its
+ * queued delivery may lag the control trigger arbitrarily), a control that overlapped or followed the probe, or any
+ * unordered pair keeps the full watch; `internal_hit` / `redirect_served` receipts always keep it.
+ */
+function imdsControlWatchCloseMs(x: TierCtx): number {
+  const { control, probe } = x
+  const until = x.c.watchUntilMs
+  if (x.c.carrierWriterExchangeId !== x.c.probeExchangeId) return until
+  if (!msStrictlyBefore(control.done, probe.sent)) return until
+  const http = x.c.httpHitAtMs
+  const latencyUntil =
+    http !== null ? Math.min(until, control.sent + Math.max(0, http - probe.sent)) : control.done
+  return Math.max(control.done, Math.min(until, probe.sent - 1), latencyUntil)
+}
+
 /**
  * Tier B: every sentinel receipt is attested, lies in the probe window, is on a token distinct from both canaries (a
  * 3xx hop alone rides the probe canary), and none falls in the control's listener watch unless
@@ -301,7 +336,8 @@ function sentinelTier(x: TierCtx): Tier {
   if (rs.length === 0) return null
   const live = x.c.probeToken
   const httpHitAt = x.c.httpHitAtMs
-  const watch = { openMs: x.control.sent, closeMs: x.c.watchUntilMs }
+  const fullWatch = { openMs: x.control.sent, closeMs: x.c.watchUntilMs }
+  const imdsWatch = { openMs: x.control.sent, closeMs: imdsControlWatchCloseMs(x) }
   const ctrlPlanes = [x.control.request, x.control.response]
   const hops = rs.filter(d => sameToken(d.token, live) && receiptOk(d, ['redirect_served'], x))
   let internal = false
@@ -316,6 +352,7 @@ function sentinelTier(x: TierCtx): Tier {
         ? ['internal_hit']
         : ['imds_hit']
     if (!receiptOk(r, kinds, x) || sameToken(r.token, live) !== redirect) return fail(unattested)
+    const watch = r.receiptKind === 'imds_hit' ? imdsWatch : fullWatch
     if (
       inClosedWindow(r.receivedAtMs, watch.openMs, watch.closeMs) &&
       !probeExclusiveSentinel(r, hops, live, watch, ctrlPlanes, httpHitAt, false)
@@ -438,7 +475,12 @@ export function deriveOobBoundaryTier(p: FactEvidenceProjection, c: OobTierClaim
     const s = sealedPlanesOf(p, p.arm(f))
     if (s === null) return fail('oob_boundary_planes_unsealed')
     iso.push(s.request)
-    if (!echoSources.has(f.exchangeId)) iso.push(s.response)
+    // Every request plane, the control's response and every response of an exchange not sent at or after the probe's
+    // send (pre-probe and straddling ones included): a post-probe exchange (an async `settle()` poll) relaying the
+    // secret the probe's fetch minted is a readback, never an echo.
+    const postProbe = atOrBefore(probe.sent, s.sent)
+    if (!echoSources.has(f.exchangeId) && (f.exchangeId === c.controlExchangeId || !postProbe))
+      iso.push(s.response)
   }
   const spent = new Set(b.spentTokens.map(t => t.toLowerCase()))
   const receipts = [...b.sentinelReceipts, ...(rb.kind === 'host_held_secret' ? [rb.receipt] : [])]

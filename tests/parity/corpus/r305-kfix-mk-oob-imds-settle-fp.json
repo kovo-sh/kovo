@@ -1,0 +1,81 @@
+{
+  "id": "r305-kfix-mk-oob-imds-settle-fp",
+  "side": "fp",
+  "archetype": "r3-05-oob-custody-blind-webhook-fp",
+  "description": "R3-05 rejecting FP (kfix-mk-oob-imds-settle): a control-first direct-trigger OOB round (the inert control twin completed before the probe was sent) whose only boundary evidence is a run-shared HTTP IMDS sentinel receipt stamped inside the control's sealed pre-probe gap [control sent, probe sent - 1], or at the control's latency-matched instant (control sent + the probe's HTTP callback latency). The control-first watch no longer spans the round-end broker drain, but a sentinel hit the control could have caused still overlaps its watch and rejects as oob_imds_control_overlap. Sibling shape: a Tier A readback secret that the control response, any pre-probe response or any request plane carried is an echo (oob_readback_echo_not_isolated); only a post-probe async settle() poll may relay it. Unit pins: tests/kfix-mk-oob-imds-settle.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/oob-boundary-tier.ts"
+    ],
+    "classes": [
+      "oob_custody",
+      "ssrf",
+      "blind_oob"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-918",
+    "category": "ssrf",
+    "title": "Control-first Tier B IMDS sentinel hit inside the control's pre-probe or latency-matched watch credited to the probe",
+    "vulnClass": "ssrf",
+    "impact": "A run-shared IMDS hit the earlier control twin could have caused is never attributed to the probe, so no internal boundary crossing is proven."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "ssrf",
+    "claimedDelta": "Target fetched the cloud metadata endpoint after the probe's preview request.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/preview"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"preview\":\"\"}",
+      "requestJson": {
+        "url": "https://control.kovo.invalid/"
+      }
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "url": "https://collector.kovo.invalid/t/probe"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.c1.status == 200), confirmed: false, observed: .steps.p1.status, expected: \"rejected: a run-shared IMDS sentinel hit inside the control-first twin's pre-probe or latency-matched watch is never the probe's (oob_imds_control_overlap)\" }"
+  },
+  "source": "independent_review"
+}
