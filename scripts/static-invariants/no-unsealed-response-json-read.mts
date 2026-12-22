@@ -213,7 +213,9 @@ function readLines(sf: ts.SourceFile): number[] {
 function declaredNames(st: ts.Statement): string[] {
   if ((ts.isFunctionDeclaration(st) || ts.isClassDeclaration(st)) && st.name) return [st.name.text]
   if (!ts.isVariableStatement(st)) return []
-  return st.declarationList.declarations.flatMap(d => (ts.isIdentifier(d.name) ? [d.name.text] : []))
+  return st.declarationList.declarations.flatMap(d =>
+    ts.isIdentifier(d.name) ? [d.name.text] : [],
+  )
 }
 
 function referencedNames(st: ts.Statement): Set<string> {
@@ -231,11 +233,15 @@ function referencedNames(st: ts.Statement): Set<string> {
  * neither the statement itself nor any same-file declaration it references (transitively) names one.
  */
 function unsealedFoldLines(sf: ts.SourceFile): { stepJson: number[]; recHelper: number[] } {
-  const units = sf.statements.map(st => ({ st, names: declaredNames(st), refs: referencedNames(st) }))
+  const units = sf.statements.map(st => ({
+    st,
+    names: declaredNames(st),
+    refs: referencedNames(st),
+  }))
   const sealed = new Set<string>()
   const isSealed = (refs: ReadonlySet<string>): boolean =>
     [...refs].some(r => SEAL_PRIMITIVES.has(r) || sealed.has(r))
-  for (let grew = true; grew; ) {
+  for (let grew = true; grew;) {
     grew = false
     for (const u of units)
       if (u.names.some(n => !sealed.has(n)) && isSealed(u.refs)) {
@@ -276,7 +282,14 @@ function gate(
     )
 }
 
-function staleEntries(out: string[], ctx: RepoInvariantContext, list: string, allow: ReadonlySet<string>, seen: ReadonlySet<string>, what: string): void {
+function staleEntries(
+  out: string[],
+  ctx: RepoInvariantContext,
+  list: string,
+  allow: ReadonlySet<string>,
+  seen: ReadonlySet<string>,
+  what: string,
+): void {
   for (const rel of allow)
     if (!seen.has(rel) && ctx.exists(rel))
       out.push(`stale ${list} entry '${rel}': it no longer ${what}, drop it`)
@@ -300,15 +313,54 @@ function check(ctx: RepoInvariantContext): string[] {
             'every reading, a `cut` one fail closed',
         )
     }
-    if (!text.includes('.json') && !text.includes("'json'") && ![...REC_HELPERS].some(h => text.includes(h)))
+    if (
+      !text.includes('.json') &&
+      !text.includes("'json'") &&
+      ![...REC_HELPERS].some(h => text.includes(h))
+    )
       continue
     const folds = unsealedFoldLines(ctx.sourceFile(rel))
-    gate(out, rel, folds.stepJson, LEGACY_STEP_JSON_ALLOWLIST, stepReaders, 'reads the last-wins `step.json` fold')
-    gate(out, rel, folds.recHelper, LEGACY_REC_HELPER_ALLOWLIST, helperCallers, 'folds a fact through a last-wins record helper')
+    gate(
+      out,
+      rel,
+      folds.stepJson,
+      LEGACY_STEP_JSON_ALLOWLIST,
+      stepReaders,
+      'reads the last-wins `step.json` fold',
+    )
+    gate(
+      out,
+      rel,
+      folds.recHelper,
+      LEGACY_REC_HELPER_ALLOWLIST,
+      helperCallers,
+      'folds a fact through a last-wins record helper',
+    )
   }
-  staleEntries(out, ctx, 'LEGACY_RESPONSE_JSON_ALLOWLIST', LEGACY_RESPONSE_JSON_ALLOWLIST, readers, 'reads responseJson')
-  staleEntries(out, ctx, 'LEGACY_STEP_JSON_ALLOWLIST', LEGACY_STEP_JSON_ALLOWLIST, stepReaders, 'reads an unsealed step.json')
-  staleEntries(out, ctx, 'LEGACY_REC_HELPER_ALLOWLIST', LEGACY_REC_HELPER_ALLOWLIST, helperCallers, 'calls an unsealed record helper')
+  staleEntries(
+    out,
+    ctx,
+    'LEGACY_RESPONSE_JSON_ALLOWLIST',
+    LEGACY_RESPONSE_JSON_ALLOWLIST,
+    readers,
+    'reads responseJson',
+  )
+  staleEntries(
+    out,
+    ctx,
+    'LEGACY_STEP_JSON_ALLOWLIST',
+    LEGACY_STEP_JSON_ALLOWLIST,
+    stepReaders,
+    'reads an unsealed step.json',
+  )
+  staleEntries(
+    out,
+    ctx,
+    'LEGACY_REC_HELPER_ALLOWLIST',
+    LEGACY_REC_HELPER_ALLOWLIST,
+    helperCallers,
+    'calls an unsealed record helper',
+  )
   return out
 }
 

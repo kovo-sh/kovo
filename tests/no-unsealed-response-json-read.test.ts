@@ -54,14 +54,23 @@ describe(ID, () => {
       ].join('\n'),
     )
     assert.equal(v.length, 3, v.join('\n'))
-    assert.match(v.find(m => m.includes('responseJson'))!, /fresh-oracle\.ts:1 /)
-    assert.match(v.find(m => m.includes('record helper'))!, /fresh-oracle\.ts:2,3 /)
-    assert.match(v.find(m => m.includes('step.json'))!, /fresh-oracle\.ts:4,5 /)
+    assert.match(
+      v.find(m => m.includes('responseJson'))!,
+      /fresh-oracle\.ts:1 /,
+    )
+    assert.match(
+      v.find(m => m.includes('record helper'))!,
+      /fresh-oracle\.ts:2,3 /,
+    )
+    assert.match(
+      v.find(m => m.includes('step.json'))!,
+      /fresh-oracle\.ts:4,5 /,
+    )
   })
 
   test('a read gated on a seal primitive (directly or via a same-file declaration) passes', () => {
     const v = only(
-      `${K}/support/hydrate-5.ts`,
+      `${K}/support/hydrate-4.ts`,
       [
         "import { repeatsJsonKey } from '../wire-body-dispatch.ts'",
         'const ambiguous = (body) => repeatsJsonKey(body)',
@@ -94,12 +103,16 @@ describe(ID, () => {
   })
 
   test('sealed files are never allowlisted: hydrate-4 / hydrate-5 helper folds and oracle-invariants-8 step.json', () => {
+    // hydrate-5 stays a legacy `step.json` reader only: its listed step read passes, its helper fold never does
     for (const rel of [`${K}/support/hydrate-4.ts`, `${K}/support/hydrate-5.ts`]) {
-      const v = only(rel, 'export const f = (rec) => parseRecJson(rec)\n')
-      assert.equal(v.length, 1, `${rel}: ${v.join('\n')}`)
-      assert.match(v[0]!, /record helper/)
+      const v = only(rel, 'export const f = (rec, step) => [parseRecJson(rec), step.json]\n')
+      if (rel.endsWith('hydrate-4.ts')) assert.ok(v.some(m => m.includes('step.json')), v.join('\n'))
+      assert.equal(v.filter(m => m.includes('record helper')).length, 1, `${rel}: ${v.join('\n')}`)
     }
-    const v = only(`${K}/invariants/oracle-invariants-8.ts`, 'export const f = (step) => step.json\n')
+    const v = only(
+      `${K}/invariants/oracle-invariants-8.ts`,
+      'export const f = (step) => step.json\n',
+    )
     assert.equal(v.length, 1, v.join('\n'))
   })
 
@@ -111,15 +124,40 @@ describe(ID, () => {
       [`${K}/oracles/tenancy-visibility.ts`]: clean,
     })
     assert.equal(v.length, 4, v.join('\n')) // hydrate-3 sits on both the helper and step.json lists
-    assert.ok(v.some(m => m.startsWith("stale LEGACY_REC_HELPER_ALLOWLIST entry 'src/server/kernel/support/hydrate-3.ts'")))
-    assert.ok(v.some(m => m.startsWith("stale LEGACY_STEP_JSON_ALLOWLIST entry 'src/server/kernel/receipts/proof-receipt-7.ts'")))
     assert.ok(
-      v.some(m => m.startsWith("stale LEGACY_RESPONSE_JSON_ALLOWLIST entry 'src/server/kernel/oracles/tenancy-visibility.ts'")),
+      v.some(m =>
+        m.startsWith(
+          "stale LEGACY_REC_HELPER_ALLOWLIST entry 'src/server/kernel/support/hydrate-3.ts'",
+        ),
+      ),
+    )
+    assert.ok(
+      v.some(m =>
+        m.startsWith(
+          "stale LEGACY_STEP_JSON_ALLOWLIST entry 'src/server/kernel/receipts/proof-receipt-7.ts'",
+        ),
+      ),
+    )
+    assert.ok(
+      v.some(m =>
+        m.startsWith(
+          "stale LEGACY_RESPONSE_JSON_ALLOWLIST entry 'src/server/kernel/oracles/tenancy-visibility.ts'",
+        ),
+      ),
     )
   })
 
   test('a still-listed legacy file keeps its unsealed reads allowed', () => {
-    assert.deepEqual(only(`${K}/support/hydrate-3.ts`, 'export const f = (rec, step) => [parseRecJson(rec), step.json]\n'), [])
-    assert.deepEqual(only(`${K}/receipts/proof-receipt-7.ts`, 'export const f = (step) => step.json\n'), [])
+    assert.deepEqual(
+      only(
+        `${K}/support/hydrate-3.ts`,
+        'export const f = (rec, step) => [parseRecJson(rec), step.json]\n',
+      ),
+      [],
+    )
+    assert.deepEqual(
+      only(`${K}/receipts/proof-receipt-7.ts`, 'export const f = (step) => step.json\n'),
+      [],
+    )
   })
 })
