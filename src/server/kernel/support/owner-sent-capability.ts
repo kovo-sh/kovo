@@ -53,16 +53,24 @@ const isClientFramingHeader = (name: string): boolean => {
 /**
  * R3-05 P0 6d8a517d38b4: the selector args of a decoded `multipart/*` body are its part bodies only, yet every part header
  * value (a file part's `filename` / `filename*`, a part `Content-Type` parameter), the preamble and the epilogue are planes
- * principal_b chose too. QA-7D42-B: the `Content-Disposition` field `name` is an argument name (read as one by the decoded
- * args), never a framing value. A body that is not one framed envelope keeps its raw text whole (fail closed).
+ * principal_b chose too. QA-7D42-B: a `Content-Disposition` field `name` is an argument name only when the decoded args
+ * read it as one (an own top-level arg key, as a REST form field decodes); R3-05 P0 3eecb7ba2b: any other part name (a
+ * GraphQL multipart file part, whose args are the operation variables only) is a framing value. A body that is not one
+ * framed envelope keeps its raw text whole (fail closed).
  */
 function multipartFramingValues(f: FactExchange, req: SealedRequest): string[] {
   const ct = headerCI(f.requestHeaders, 'content-type')
   if (!(ct.split(';', 1)[0] ?? '').trim().toLowerCase().startsWith('multipart/')) return []
   const env = decodeMultipartEnvelope(ct, req.text ?? undefined)
+  const unreadName = (name: string | null): string[] =>
+    name === null || Object.hasOwn(f.args, name) ? [] : [name]
   return env === null
     ? [req.text ?? '']
-    : [env.preamble, ...env.parts.flatMap(p => p.headerValues), env.epilogue]
+    : [
+        env.preamble,
+        ...env.parts.flatMap(p => [...p.headerValues, ...unreadName(p.name)]),
+        env.epilogue,
+      ]
 }
 /**
  * The attributed request values of a sealed principal_b hop `f`: decoded arg values and names plus every multipart framing

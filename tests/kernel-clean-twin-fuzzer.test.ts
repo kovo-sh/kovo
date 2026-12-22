@@ -181,6 +181,7 @@ type CoreMutatorName = Exclude<
   | 'frameAlgebraicEvalSlotLeaf'
   | 'presentOwnerMultipartFilenameKey'
   | 'presentOwnerMultipartParamNameKey'
+  | 'presentOwnerGraphqlUploadPartNameKey'
 >
 type Signals<N extends MutatorName> = Readonly<Record<N, (s: FuzzSubject) => boolean>>
 
@@ -235,8 +236,8 @@ describe('clean-twin mutators (meta-test against mock kernels)', () => {
     ['KIS snapshot', KIS_SUBJECT],
   ] as const) {
     test(`${label}: all 16 core mutators apply and a signal-aware kernel rejects every mutant`, () => {
-      assert.equal(CLEAN_TWIN_MUTATORS.length, 16 + 11 + 19 + 3)
-      assert.equal(new Set(CLEAN_TWIN_MUTATORS.map(m => m.name)).size, 16 + 11 + 19 + 3)
+      assert.equal(CLEAN_TWIN_MUTATORS.length, 16 + 11 + 19 + 4)
+      assert.equal(new Set(CLEAN_TWIN_MUTATORS.map(m => m.name)).size, 16 + 11 + 19 + 4)
       assert.equal(CORE.length, 16)
       for (const m of CORE) {
         const r = m.mutate(subject)
