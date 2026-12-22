@@ -8,7 +8,8 @@
  *   - a named volume is `docker volume inspect`ed: its `Mountpoint`, and the host `device` of a bind-backed local
  *     volume (`type=none` + `o=bind`), join the comparison; a volume on any other driver, or one the engine cannot
  *     attest, fails closed (shared);
- *   - a mount targeting (inside, at or above) a packaged or attested socket dir refuses whatever its source.
+ *   - a mount targeting (inside, at or above) a packaged or attested socket dir refuses whatever its source;
+ *   - a primary/live pair mounted `readOnly` in both containers never shares (neither side can write there).
  */
 import { realpathSync } from 'node:fs'
 import { posix } from 'node:path'
@@ -89,10 +90,19 @@ async function mountSource(
     : { kind: 'host_paths', paths: [canonicalHostPath(mount.source)] }
 }
 
+/** Whether two mount sources could share host data: an unattested source overlaps everything. */
+const sourcesOverlap = (a: MountSource, b: MountSource): boolean =>
+  a.kind === 'unattested' ||
+  b.kind === 'unattested' ||
+  a.paths.some(path => b.paths.some(other => overlaps(path, other)))
+
 /**
  * Whether a fork primary's mounts could reach a live server: a mount targeting (inside, at or above) a packaged or
- * attested socket dir, the same named volume as a live server, or a host source (canonical bind path, volume
- * mountpoint or bind-backed volume device) overlapping one of a live server's; an unattestable source is shared.
+ * attested socket dir (whatever its `readOnly`), or a primary/live mount pair sharing data (the same named volume, or a
+ * host source — canonical bind path, volume mountpoint or bind-backed volume device — overlapping; an unattestable
+ * source overlaps everything) where either side is writable. A mutually read-only pair (`readOnly` in both
+ * containers, e.g. a shared secrets volume) is not shared: neither container can create a socket inode or mutate a file
+ * there.
  */
 export async function hasSharedPgMount(
   exec: DbPlantExecutor,
@@ -107,19 +117,20 @@ export async function hasSharedPgMount(
   const { primaryMounts, livePgMounts, signal } = input
   if (primaryMounts.some(m => socketDirs.some(dir => overlaps(posix.normalize(m.target), dir))))
     return true
-  const liveVolumes = new Set(livePgMounts.flatMap(m => (m.kind === 'volume' ? [m.name] : [])))
-  if (primaryMounts.some(m => m.kind === 'volume' && liveVolumes.has(m.name))) return true
+  const writablePair = (primary: AttachMount, live: AttachMount): boolean =>
+    !primary.readOnly || !live.readOnly
+  const sameVolume = (primary: AttachMount, live: AttachMount): boolean =>
+    primary.kind === 'volume' && live.kind === 'volume' && primary.name === live.name
+  if (primaryMounts.some(p => livePgMounts.some(l => sameVolume(p, l) && writablePair(p, l))))
+    return true
   if (primaryMounts.length === 0) return false
-  const livePaths: string[] = []
-  for (const mount of livePgMounts) {
-    const source = await mountSource(exec, mount, signal)
-    if (source.kind === 'unattested') return true
-    livePaths.push(...source.paths)
-  }
+  const live: { readonly mount: AttachMount; readonly source: MountSource }[] = []
+  for (const mount of livePgMounts)
+    live.push({ mount, source: await mountSource(exec, mount, signal) })
   for (const mount of primaryMounts) {
     const source = await mountSource(exec, mount, signal)
-    if (source.kind === 'unattested') return true
-    if (source.paths.some(path => livePaths.some(live => overlaps(path, live)))) return true
+    if (live.some(l => writablePair(mount, l.mount) && sourcesOverlap(source, l.source)))
+      return true
   }
   return false
 }

@@ -663,3 +663,65 @@ test('hasSharedPgMount refuses socket dirs and shared mount sources as the host 
     /volume inspect failed/,
   )
 })
+
+test('hasSharedPgMount allows only mutually read-only shared mounts; a writable side or socket dir refuses', async t => {
+  const host = mkdtempSync(join(tmpdir(), 'kfps-ro-mounts-'))
+  t.after(() => rmSync(host, { recursive: true, force: true }))
+  mkdirSync(join(host, 'certs', 'ca'), { recursive: true })
+  const volumes: Record<string, Record<string, unknown>> = {
+    plugin: { Driver: 'rexray', Mountpoint: '/var/lib/rexray/plugin', Options: null },
+  }
+  const engine = pgForkEngine({ network: LIVE_NET, servers: [], volumes })
+  const exec = {
+    run: async (argv: readonly string[]) => {
+      assertSandboxRuleArgv(argv, 'lab')
+      return engine.answer(argv) ?? assert.fail(argv.join(' '))
+    },
+  }
+  const vol = (name: string, target: string, readOnly: boolean): AttachMount => ({
+    kind: 'volume',
+    name,
+    target,
+    readOnly,
+  })
+  const bind = (source: string, target: string, readOnly: boolean): AttachMount => ({
+    kind: 'bind',
+    source,
+    target,
+    readOnly,
+  })
+  const shared = (primary: AttachMount, live: AttachMount): Promise<boolean> =>
+    hasSharedPgMount(exec, {
+      primaryMounts: [primary],
+      livePgMounts: [vol('pgdata', '/var/lib/postgresql/data', false), live],
+      unixSocketDirs: ['/srv/pgsock'],
+      signal: signal(),
+    })
+  const certs = join(host, 'certs')
+  // Mutually read-only: a shared secrets volume, an overlapping bind path.
+  for (const [primary, live] of [
+    [vol('secrets', '/run/secrets', true), vol('secrets', '/run/secrets', true)],
+    [bind(certs, '/etc/certs', true), bind(join(certs, 'ca'), '/etc/ssl/ca', true)],
+    [bind(join(certs, 'ca'), '/etc/certs', true), bind(certs, '/etc/ssl', true)],
+  ] as const)
+    assert.equal(await shared(primary, live), false, JSON.stringify([primary, live]))
+  // Either side writable on the same volume or an overlapping host path: shared (fail closed).
+  for (const [primary, live] of [
+    [vol('secrets', '/run/secrets', true), vol('secrets', '/run/secrets', false)],
+    [vol('secrets', '/run/secrets', false), vol('secrets', '/run/secrets', true)],
+    [bind(certs, '/etc/certs', true), bind(join(certs, 'ca'), '/etc/ssl/ca', false)],
+    [bind(certs, '/etc/certs', false), bind(join(certs, 'ca'), '/etc/ssl/ca', true)],
+    [vol('plugin', '/srv/plugin', true), bind(certs, '/etc/ssl', false)],
+    [vol('plugin', '/srv/plugin', false), bind(certs, '/etc/ssl', true)],
+    // An unattestable read-only primary still overlaps the live writable data volume.
+    [vol('plugin', '/srv/plugin', true), vol('plugin', '/srv/plugin', true)],
+  ] as const)
+    assert.equal(await shared(primary, live), true, JSON.stringify([primary, live]))
+  // A read-only primary mount at a packaged or attested socket dir still refuses.
+  for (const target of ['/var/run/postgresql', '/run/postgresql', '/srv/pgsock', '/run'])
+    assert.equal(
+      await shared(vol('secrets', target, true), vol('secrets', '/run/secrets', true)),
+      true,
+      target,
+    )
+})
