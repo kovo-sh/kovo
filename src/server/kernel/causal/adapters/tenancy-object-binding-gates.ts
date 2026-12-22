@@ -212,6 +212,19 @@ const pathOf = (pathAndQuery: string): string => {
 const unfilteredCollectionRead = (r: TenancyObjectBindingRound): boolean =>
   !r.probe.fact.pathAndQuery.includes('?') &&
   pathOf(r.probe.fact.pathAndQuery) === pathOf(r.anchor.fact.pathAndQuery)
+/**
+ * Veto polarity: an unaddressed listing's request may name, anywhere (target, header, body), a seed-free value a planted
+ * anchor minted or served. The B10a visibility gate credits such a mention as addressing the minted object and then
+ * demands no named third-tenant denial, so a listing carrying one (an inert GraphQL comment, an unused variable or body
+ * field naming an id the seed node does not even hold) would have no audience witness at all. A live anchor (a read) is
+ * out of scope here: its probe mirrors the anchor's own request, which names its ids by construction (`liveAnchorIds`).
+ */
+function listingMentionsAnchor(p: FactEvidenceProjection, r: TenancyObjectBindingRound): boolean {
+  if (r.anchor.fact.isReadOperation) return false
+  return [...locationIds(p, r.anchor), ...servedLeaves(p, r.anchor)].some(
+    v => v !== '' && !v.includes(r.seed) && requestMayName(p, r.probe, v, namesToken),
+  )
+}
 /** Created-ID custody of `id` (module doc): every sighting is principal_b's own or surely after the anchor. */
 function idCustodyBroken(
   p: FactEvidenceProjection,
@@ -282,7 +295,8 @@ export function tenancyObjectBindingMiss(
   const holds = (id: string) => (n: JsonNode) => keysHolding(n, id) !== NO_KEYS
   // An addressed read binds every seed node to every named id; an unaddressed listing, each to some minted id.
   const ids = named.length > 0 ? named : minted.filter(id => showing.some(holds(id)))
-  if (named.length === 0 && !unfilteredCollectionRead(r)) return 'probe_target_object_mismatch'
+  if (named.length === 0 && (!unfilteredCollectionRead(r) || listingMentionsAnchor(p, r)))
+    return 'probe_target_object_mismatch'
   // P-2b-5: a live anchor's probe is its identical request served identical bytes (the effect's `mirrored`), so it
   // reads the very object the anchor addressed; its seed node may nest below the node holding the id.
   const bound = r.anchor.fact.isReadOperation
