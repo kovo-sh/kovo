@@ -102,7 +102,12 @@ export async function seedAttachBootFacts(
     input.signal,
     AbortSignal.timeout(Math.max(0, input.deadlineMs - Date.now())),
   ])
-  const outcome = await recordAttachBootFacts(input.execFor, scope.origin, runSignal, probeTimeoutMs)
+  const outcome = await recordAttachBootFacts(
+    input.execFor,
+    scope.origin,
+    runSignal,
+    probeTimeoutMs,
+  )
   input.event('lab.attach.boot_facts', `Attach boot facts: ${outcome.kind}.`, {
     origin: scope.origin,
     ...outcome,
