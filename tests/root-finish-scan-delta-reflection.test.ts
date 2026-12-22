@@ -43,7 +43,6 @@ function harness(init: Partial<State> = {}) {
     stopWorker: () => 'not_running',
     activeChildren: () => state.active,
     uncollectedReports: () => state.uncollected,
-    activeWorkerFacts: () => [],
     waitForWorkers: async () => ({ text: '{}', reports: 0, openLeads: 0 }),
     provesRun: () => ({ authz: 1, nonAuthz: 0 }),
     confirmed: () => ({ authz: state.confirmed, nonAuthz: 0 }),
@@ -51,7 +50,6 @@ function harness(init: Partial<State> = {}) {
     repeatedRejectClasses: () => [],
     proveRejects: () => ({
       split: { notApplicable: 0, gap: 0, transient: 0 },
-      lastByWorker: new Map(),
     }),
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],
@@ -135,7 +133,7 @@ describe('(a) the one structural hold: sub-worker results in flight', () => {
     h.board.postLead('w9', 'src/old', 'seen before')
     h.board.postNote('w9', 'worker report: probed /a')
     h.board.postLead('w9', 'src/billing', 'tenant id flows unchecked')
-    assert.match(h.root.hostFacts(), / board_leads_unclaimed=2 /)
+    assert.match(h.root.hostFacts(), / board_leads=2 /)
     assert.deepEqual(await h.finish('inconclusive'), finished('inconclusive'))
     assert.ok(!h.counters.some(c => c.startsWith('root.finish.reflection')), h.counters.join(','))
   })

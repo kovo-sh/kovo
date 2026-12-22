@@ -1,9 +1,9 @@
 /**
- * Atomic host confirmation boarding + structural board lead claims:
+ * Atomic host confirmation boarding + raw board lead rows:
  *   1. `recordBoardConfirmation` moves the ledger only when the board appended a NEW row, so floor + agentic boarding
  *      (duplicates included) always leaves `reconcileBoardLedger(board, ledger) === []`;
- *   2. `boardLeadClaims` folds every lead into `open | covering | attempted | settled`: a proving stop is only an
- *      attempt; only a board confirmation of the lead's exact route settles it (counted once by the Root).
+ *   2. `boardLeadRows` lists every `kovo-board lead` note verbatim: the host folds no coverage / settlement claim
+ *      over spawns, stops or confirmations (the Root judges that), so the footer's `board_leads` only grows.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -13,10 +13,7 @@ import {
   reconcileBoardLedger,
   recordBoardConfirmation,
 } from '../src/server/engine/coding-swarm/host-confirmation-boarding.ts'
-import {
-  boardLeadClaims,
-  openBoardLeadsSince,
-} from '../src/server/engine/coding-swarm/board-lead-claims.ts'
+import { boardLeadRows } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
 import {
   RootOrchestrator,
   type RootOrchestrationHost,
@@ -93,61 +90,26 @@ describe('recordBoardConfirmation: board and ledger move together', () => {
   })
 })
 
-describe('boardLeadClaims: open | covering | attempted | settled', () => {
-  const claims = (board: SwarmBoard) =>
-    boardLeadClaims(board.readDeltaSince(0).events).map(l => l.claim)
-
-  it('a proving stop is attempted (still unclaimed); an exact-route confirmation settles the lead', () => {
+describe('boardLeadRows: raw lead notes, no host claim fold', () => {
+  it('lists every lead note in board order without its kind / audience tags; other notes never appear', () => {
     const board = newBoard()
     board.postLead('w9', 'src/billing', 'lead', { route: 'GET /billing', oracle: null })
-    assert.deepEqual(claims(board), [{ kind: 'open' }])
     board.recordWorkerLifecycle('w1', { phase: 'spawned', mode: 'verify', area: 'src' })
-    assert.deepEqual(claims(board), [{ kind: 'covering', workerId: 'w1' }])
     board.recordWorkerLifecycle('w1', { phase: 'stopped', reason: 'finished', proveCalls: 2 })
-    assert.deepEqual(claims(board), [{ kind: 'attempted', workerId: 'w1', proveCalls: 2 }])
-    assert.deepEqual(
-      openBoardLeadsSince(board.readDeltaSince(0).events, 0).openLeads.map(l => l.seq),
-      [1],
-    )
-    board.recordWorkerLifecycle('w2', { phase: 'spawned', mode: 'verify', area: 'src/billing' })
     board.markConfirmed(agentic('w2', 'r1', 'GET /billing'))
-    assert.deepEqual(claims(board), [{ kind: 'settled', workerId: 'w2', receiptId: 'r1' }])
-    board.recordWorkerLifecycle('w2', { phase: 'stopped', reason: 'finished', proveCalls: 0 })
-    assert.equal(claims(board)[0]!.kind, 'settled', 'settled is final for the run')
-    assert.deepEqual(openBoardLeadsSince(board.readDeltaSince(0).events, 0).openLeads, [])
-  })
-
-  it('a non-proving stop after an attempt keeps the attempt; audit, poster and floor receipts never settle', () => {
-    const board = newBoard()
-    board.recordWorkerLifecycle('w1', { phase: 'spawned', mode: 'verify', area: 'src' })
-    board.postLead('w1', 'src/billing', 'own hand-off')
-    board.markConfirmed(agentic('w1', 'r1', 'GET /a'))
-    board.markConfirmed({
-      kind: 'floor',
-      workerId: 'floor',
-      oracle: 'bola',
-      receiptId: 'r2',
-      operationKey: null,
-    })
-    board.recordWorkerLifecycle('a1', { phase: 'spawned', mode: 'audit', area: 'src' })
-    board.markConfirmed(agentic('a1', 'r3', 'GET /b'))
+    board.postLead('w1', 'src', 'second', { route: null, oracle: 'bola' })
+    const rows = boardLeadRows(board.readDeltaSince(0).events)
     assert.deepEqual(
-      claims(board),
-      [{ kind: 'open' }],
-      'poster, floor and audit receipts settle nothing',
+      rows.map(({ seq: _seq, ...row }) => row),
+      [
+        { workerId: 'w9', targetArea: 'src/billing', route: 'GET /billing', oracle: null, text: 'lead' },
+        { workerId: 'w1', targetArea: 'src', route: null, oracle: 'bola', text: 'second' },
+      ],
     )
-    board.recordWorkerLifecycle('w2', { phase: 'spawned', mode: 'verify', area: 'src/billing' })
-    board.recordWorkerLifecycle('w2', { phase: 'stopped', reason: 'finished', proveCalls: 1 })
-    board.recordWorkerLifecycle('w3', { phase: 'spawned', mode: 'verify', area: 'src/billing' })
-    board.recordWorkerLifecycle('w3', {
-      phase: 'stopped',
-      reason: 'stop_worker: pivot',
-      proveCalls: 0,
-    })
-    assert.deepEqual(claims(board), [{ kind: 'attempted', workerId: 'w2', proveCalls: 1 }])
+    assert.ok(rows[0]!.seq < rows[1]!.seq)
   })
 
-  it('the Root counts board.lead_settled_structural once per settled lead', () => {
+  it('the Root footer counts every lead note; a confirmation of its route settles nothing host-side', () => {
     const board = newBoard()
     const counters: string[] = []
     const zero = { authz: 0, nonAuthz: 0 }
@@ -157,7 +119,6 @@ describe('boardLeadClaims: open | covering | attempted | settled', () => {
       stopWorker: () => 'not_running',
       activeChildren: () => 0,
       uncollectedReports: () => 0,
-      activeWorkerFacts: () => [],
       waitForWorkers: async () => ({ text: '{}', reports: 0, openLeads: 0 }),
       provesRun: () => zero,
       confirmed: () => zero,
@@ -165,7 +126,6 @@ describe('boardLeadClaims: open | covering | attempted | settled', () => {
       repeatedRejectClasses: () => [],
       proveRejects: () => ({
         split: { notApplicable: 0, gap: 0, transient: 0 },
-        lastByWorker: new Map(),
       }),
       forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
       authenticatedPersonaSends: () => [],
@@ -195,12 +155,11 @@ describe('boardLeadClaims: open | covering | attempted | settled', () => {
       now: () => 0,
     })
     board.postLead('w9', 'src', 'lead', { route: 'GET /api', oracle: 'bola' })
-    assert.match(root.hostFacts(), / board_leads_unclaimed=1 /)
+    assert.match(root.hostFacts(), / board_leads=1 /)
     board.recordWorkerLifecycle('w1', { phase: 'spawned', mode: 'verify', area: 'src/api' })
     board.markConfirmed(agentic('w1', 'r1', 'GET /api'))
     board.recordWorkerLifecycle('w1', { phase: 'stopped', reason: 'finished', proveCalls: 1 })
-    assert.doesNotMatch(root.hostFacts(), /board_leads_unclaimed=/)
-    root.hostFacts()
-    assert.equal(counters.filter(n => n === 'board.lead_settled_structural').length, 1)
+    assert.match(root.hostFacts(), / board_leads=1 /)
+    assert.equal(counters.filter(n => n === 'board.lead_settled_structural').length, 0)
   })
 })

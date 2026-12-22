@@ -180,7 +180,7 @@ describe('WorkerActivity: thinking-only turns are non-empty', () => {
 
 describe('wait_for_workers openLeads (c90 M4-A)', () => {
   it(
-    'surfaces leads no running verify worker covers and counts the injection',
+    'surfaces every new lead note (a running verify worker hides none) and counts the injection',
     { timeout: 2000 },
     async () => {
       const { pool, controller, close, board, counters } = parkedPool(T0 + 500)
@@ -189,6 +189,14 @@ describe('wait_for_workers openLeads (c90 M4-A)', () => {
         board.postLead('w9', 'billing', 'no verify worker on billing')
         const { result } = await recordingTimers(() => pool.wait(controller.signal))
         assert.deepEqual(result.openLeads, [
+          {
+            seq: 2,
+            workerId: 'w9',
+            targetArea: 'area/sub',
+            route: null,
+            oracle: null,
+            text: 'covered by the running verify w1',
+          },
           {
             seq: 3,
             workerId: 'w9',

@@ -166,7 +166,6 @@ function rootOf(routes: RouteCoverageFacts) {
     stopWorker: () => 'not_running',
     activeChildren: () => 0,
     uncollectedReports: () => 0,
-    activeWorkerFacts: () => [],
     waitForWorkers: async (_waitSec, idleSurface) => {
       const surface = idleSurface()
       idle.push(surface)
@@ -178,7 +177,6 @@ function rootOf(routes: RouteCoverageFacts) {
     repeatedRejectClasses: () => [],
     proveRejects: () => ({
       split: { notApplicable: 0, gap: 0, transient: 0 },
-      lastByWorker: new Map(),
     }),
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],

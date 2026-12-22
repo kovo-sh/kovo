@@ -377,7 +377,6 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
         stopWorker: (id, reason) => p.stop(id, reason),
         activeChildren: () => p.busy,
         uncollectedReports: () => p.uncollected,
-        activeWorkerFacts: () => p.activeFacts(),
         waitForWorkers: (waitSec, idleSurface) => p.waitForWorkers(waitSec, idleSurface),
         provesRun: () => ({ ...provesRun }),
         // The ledger's per-oracle tally equals the board's receipts (`reconcile` fails the run otherwise).

@@ -419,7 +419,6 @@ function orchestrator(f: {
     stopWorker: () => 'not_running',
     activeChildren: () => 0,
     uncollectedReports: () => 0,
-    activeWorkerFacts: () => [],
     waitForWorkers: async () => ({ text: '{}', reports: 0, openLeads: 0 }),
     provesRun: () => ({ authz: f.provesRun ?? 2, nonAuthz: 0 }),
     confirmed: () => ({ authz: f.confirmed ?? 0, nonAuthz: 0 }),
@@ -427,7 +426,6 @@ function orchestrator(f: {
     repeatedRejectClasses: () => [],
     proveRejects: () => ({
       split: { notApplicable: 0, gap: 0, transient: 0 },
-      lastByWorker: new Map(),
     }),
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],

@@ -61,7 +61,6 @@ function harness(ledger: Ledger, o: { proves?: number } = {}) {
     stopWorker: () => 'not_running',
     activeChildren: () => 0,
     uncollectedReports: () => 0,
-    activeWorkerFacts: () => [],
     waitForWorkers: async () => ({ text: '{}', reports: 0, openLeads: 0 }),
     provesRun: () => ({ authz: state.proves, nonAuthz: 0 }),
     confirmed: () => ({ authz: 0, nonAuthz: 0 }),
@@ -69,7 +68,6 @@ function harness(ledger: Ledger, o: { proves?: number } = {}) {
     repeatedRejectClasses: () => [],
     proveRejects: () => ({
       split: { notApplicable: 0, gap: 0, transient: 0 },
-      lastByWorker: new Map(),
     }),
     forbiddenShare: () => ({ forbidden: ledger.sends403, sends: ledger.sends }),
     authenticatedPersonaSends: () => authenticatedPersonaSends(ledger.sendsByPersona, PERSONAS),

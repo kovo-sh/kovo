@@ -9,10 +9,9 @@
  *     still parse (`audit` acquires NO lease, `board.audit_lease_skipped`: it never blocks a `verify` worker).
  *     When no sub-worker slot is free (`max_children === 0` included: the tool stays in the run-constant schema) or a
  *     `verify` area overlaps a held lease, the call is refused with ONE raw `[host facts]` line, never an error.
- *   - Board leads (`boardLeadClaims`: `open | covering | attempted | settled`) stay unclaimed until a running `verify`
- *     worker covers their area; only a board confirmation of the lead's EXACT operation (route + oracle) settles one
- *     (`proveCalls > 0` alone is an `attempted` lead): `board_leads_unclaimed` on the footer and `openLeads` (with
- *     each lead's board-bounded text, route and oracle) on every `wait_for_workers` result.
+ *   - Board leads are raw `kovo-board lead` notes (`boardLeadRows`): `board_leads` on the footer and `openLeads`
+ *     (each lead's board-bounded text, route and oracle) on every `wait_for_workers` result. The host never folds a
+ *     coverage / settlement claim over them: the Root judges that from worker reports and confirmations.
  *     `max_children` is live (Harness Law #2): the opening topology, re-sized at every turn and spawn by the run's
  *     realized USD per agent-second once the burn meter is warm (`resolveBurnBoundMaxSubWorkers`), so an expensive
  *     model funds fewer, deeper lanes and a cheap one widens up to the host-memory agent ceiling.
@@ -54,6 +53,7 @@ import {
 import { coordinatorWindowSec, renderNarrationOnlyNotice } from './coordinator-prompts.ts'
 import { seededSessionLiveness, type PersonaSendTally } from './persona-auth-401-rate.ts'
 import {
+  boardLeadRows,
   isDisposition,
   noWriteSiblingOpCount,
   renderRootFooter,
@@ -64,7 +64,6 @@ import {
   writeRouteCoverage,
   type FinishFacts,
   type ForbiddenShare,
-  type OpenBoardLead,
   type OracleClassSplit,
   type RejectClassCount,
   type ProveRejectFacts,
@@ -94,7 +93,6 @@ import {
   type SwarmBoard,
   type SwarmBoardEvent,
 } from './swarm-board.ts'
-import { boardLeadClaims, unclaimedBoardLeads } from './board-lead-claims.ts'
 import {
   focusedWorkerBrief,
   parseSpawnFocus,
@@ -104,7 +102,6 @@ import {
 } from './root-spawn-focus.ts'
 import type { SwarmLlmToolCall } from './swarm-llm-types.ts'
 import { targetSurfaceCollapseFact } from './target-collapse-watchdog.ts'
-import { renderWorkerActivity, type RootActiveWorkerFacts } from './root-worker-activity.ts'
 import { renderTopThrash } from './root-route-probe-coverage.ts'
 import { AgentBurnMeter } from './root-burn-meter.ts'
 import {
@@ -138,8 +135,6 @@ export interface RootOrchestrationHost {
   activeChildren(): number
   /** Settled sub-worker reports `waitForWorkers` has not delivered to the Root yet. */
   uncollectedReports(): number
-  /** Raw live activity of every running sub-worker (`SwarmWorkerPool.activeFacts`), read by a held `finish_scan`. */
-  activeWorkerFacts(): readonly RootActiveWorkerFacts[]
   /**
    * Next worker report / board event or a bounded host heartbeat, rendered as raw JSON facts; `idleSurface` is read
    * once the wait wakes (`null`: every worker slot is busy).
@@ -289,8 +284,6 @@ export class RootOrchestrator {
   private readonly topologyResolved: ResolvedMaxSubWorkers
   private readonly burnMeter: AgentBurnMeter
   private spawned = 0
-  /** Board leads already counted `board.lead_settled_structural` (settled is final, so a count suffices). */
-  private settledLeads = 0
   private finished: TerminalDisposition | null = null
   /** Resolved-mass samples, one per Root turn (`info_gain_5t`). */
   private readonly infoGain = new InfoGainWindow()
@@ -410,18 +403,6 @@ export class RootOrchestrator {
     return { kind: 'continue', notice }
   }
 
-  /**
-   * Board leads nobody covers (`boardLeadClaims`), counting each lead newly `settled` by a board confirmation once as
-   * `board.lead_settled_structural` (a settled claim is final: the high-water count only grows).
-   */
-  private unclaimedLeads(events: readonly SwarmBoardEvent[]): OpenBoardLead[] {
-    const claims = boardLeadClaims(events)
-    const settled = claims.filter(l => l.claim.kind === 'settled').length
-    for (; this.settledLeads < settled; this.settledLeads += 1)
-      this.o.host.counter('board.lead_settled_structural')
-    return unclaimedBoardLeads(claims)
-  }
-
   private footerFacts(events: readonly SwarmBoardEvent[]): RootFooterFacts {
     const { host, board } = this.o
     const routes = host.routeCoverage()
@@ -439,7 +420,7 @@ export class RootOrchestrator {
       personaExchanges: host.personaExchanges(),
       authenticatedSends: host.authenticatedPersonaSends(),
       surfaceCollapse: targetSurfaceCollapseFact(board, n => host.counter(n)),
-      boardLeadsUnclaimed: this.unclaimedLeads(events).length,
+      boardLeads: boardLeadRows(events).length,
       tier0Open: host.openFrontier().tier0Open.length,
       sourceModules: host.sourceModulesProgress(),
       unprobedRouteFamilies: host.unprobedRouteFamilies().length,
@@ -644,7 +625,7 @@ export class RootOrchestrator {
       footer,
       elapsedSec: host.elapsedSec(),
       repeatedRejectClasses: host.repeatedRejectClasses(),
-      boardLeadsUnclaimed: this.unclaimedLeads(events),
+      boardLeads: boardLeadRows(events),
       tier0Open: host.openFrontier().tier0Open,
     })
     host.counter('root.finish.facts_spilled')
@@ -726,8 +707,7 @@ export class RootOrchestrator {
     host.counter('root.finish.refused_children_in_flight')
     return (
       `[host facts] finish_scan not applied: sub-worker results not delivered yet (active_children=${active} ` +
-      `uncollected_reports=${uncollected}; ${WAIT_FOR_WORKERS_PI_TOOL.name} delivers them): ${this.hostFacts()}\n` +
-      renderWorkerActivity(host.activeWorkerFacts(), host.proveRejects().lastByWorker)
+      `uncollected_reports=${uncollected}; ${WAIT_FOR_WORKERS_PI_TOOL.name} delivers them): ${this.hostFacts()}`
     )
   }
 }

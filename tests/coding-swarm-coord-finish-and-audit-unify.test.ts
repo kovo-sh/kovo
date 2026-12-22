@@ -3,13 +3,11 @@
  *   (a) a `finish_scan` refused for running sub-workers names the live `active_children=N` in its head line;
  *   (b) a `finish_scan` paired in the SAME Root turn with a `wait_for_workers` that delivered new reports / open leads
  *       is held (the model has not read them); the next turn (`beginRoleTurn`) applies it, and an empty wait never holds;
- *   (c) a board lead that went `open -> covering -> open` between two waits is re-emitted in the next `openLeads` delta;
  *   (d) `audit` workers run the full Script API: `kovo-run` is never refused, their head carries the Script API and the
  *       run-facts oracle line, and the false `AUDIT_WORKER_HOST_FACTS` export is gone.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { openBoardLeadsSince } from '../src/server/engine/coding-swarm/board-lead-claims.ts'
 import {
   RootOrchestrator,
   type RootOrchestrationHost,
@@ -33,7 +31,6 @@ function harness() {
     stopWorker: () => 'not_running',
     activeChildren: () => state.active,
     uncollectedReports: () => state.uncollected,
-    activeWorkerFacts: () => [],
     waitForWorkers: async (): Promise<RootWaitDelivery> => ({ text: '{}', ...state.delivery }),
     provesRun: () => ({ authz: 0, nonAuthz: 0 }),
     confirmed: () => ({ authz: 0, nonAuthz: 0 }),
@@ -41,7 +38,6 @@ function harness() {
     repeatedRejectClasses: () => [],
     proveRejects: () => ({
       split: { notApplicable: 0, gap: 0, transient: 0 },
-      lastByWorker: new Map(),
     }),
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],
@@ -149,40 +145,6 @@ describe('(b) same-turn wait_for_workers + finish_scan hold', () => {
     )
     h.state.active = 1
     assert.match(textOf(await h.finish()), /\(active_children=1 uncollected_reports=0; /)
-  })
-})
-
-describe('(c) open -> covering -> open leads are re-emitted', () => {
-  it('re-emits a lead whose verify worker exited unproved between two waits', () => {
-    const board = new SwarmBoard(() => {})
-    const lead = board.postLead('w9', 'src/billing', 'tenant id flows unchecked').event
-    const first = openBoardLeadsSince(board.readDeltaSince(0).events, 0)
-    assert.deepEqual(
-      first.openLeads.map(l => l.seq),
-      [lead.seq],
-    )
-    const cursor = board.head
-    assert.deepEqual(openBoardLeadsSince(board.readDeltaSince(0).events, cursor).openLeads, [])
-    board.recordWorkerLifecycle('w1', { phase: 'spawned', mode: 'verify', area: 'src' })
-    board.recordWorkerLifecycle('w1', { phase: 'stopped', reason: 'finished', proveCalls: 0 })
-    const again = openBoardLeadsSince(board.readDeltaSince(0).events, cursor)
-    assert.equal(again.openLeadCount, 1)
-    assert.deepEqual(
-      again.openLeads.map(l => l.seq),
-      [lead.seq],
-      'open -> covering -> open is re-emitted',
-    )
-    // An unchanged lead is still reported once per claim change, never again.
-    assert.deepEqual(openBoardLeadsSince(board.readDeltaSince(0).events, board.head).openLeads, [])
-  })
-
-  it('an audit spawn never changes a claim, so it never re-emits a lead', () => {
-    const board = new SwarmBoard(() => {})
-    board.postLead('w9', 'src/billing', 'lead')
-    const cursor = board.head
-    board.recordWorkerLifecycle('w1', { phase: 'spawned', mode: 'audit', area: 'src' })
-    board.recordWorkerLifecycle('w1', { phase: 'stopped', reason: 'finished', proveCalls: 0 })
-    assert.deepEqual(openBoardLeadsSince(board.readDeltaSince(0).events, cursor).openLeads, [])
   })
 })
 

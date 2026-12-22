@@ -84,7 +84,6 @@ function harness(tier0Open: readonly RootFrontierLead[], o: { confirmed?: number
     stopWorker: () => 'not_running',
     activeChildren: () => state.active,
     uncollectedReports: () => 0,
-    activeWorkerFacts: () => [],
     waitForWorkers: async () => ({ text: '{}', reports: 0, openLeads: 0 }),
     provesRun: () => ({ authz: 0, nonAuthz: 0 }),
     confirmed: () => ({ authz: o.confirmed ?? 0, nonAuthz: 0 }),
@@ -92,7 +91,6 @@ function harness(tier0Open: readonly RootFrontierLead[], o: { confirmed?: number
     repeatedRejectClasses: () => [],
     proveRejects: () => ({
       split: { notApplicable: 0, gap: 0, transient: 0 },
-      lastByWorker: new Map(),
     }),
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],

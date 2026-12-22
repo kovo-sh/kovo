@@ -1,7 +1,8 @@
 /**
- * `wait_for_workers` open leads are delta-only (`<5s`, `$0`): each wake reports the uncovered leads opened or whose
- * claim changed since the previous wake, plus the total `openLeadCount`; an unchanged lead is never re-emitted, so a
- * steady-state wake carries zero lead rows. No count cap: every changed lead is reported once.
+ * `wait_for_workers` open leads are delta-only (`<5s`, `$0`): each wake reports the `kovo-board lead` notes posted
+ * since the previous wake, plus the total `openLeadCount` of lead notes on the board; the host folds no coverage
+ * claim, so worker spawns / stops never re-emit a lead and a steady-state wake carries zero lead rows. No count cap:
+ * every new lead is reported once.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -60,7 +61,7 @@ function idlePool() {
 
 describe('wait_for_workers: delta-only open leads', () => {
   it(
-    'reports each opened or changed lead once, with the running total',
+    'reports each newly posted lead once, with the running total',
     { timeout: 2000 },
     async () => {
       const { pool, board, signal, counters, close } = idlePool()
@@ -78,11 +79,11 @@ describe('wait_for_workers: delta-only open leads', () => {
         assert.equal(
           wake2.openLeadCount,
           2,
-          'the coordinator always knows how many leads remain open',
+          'the coordinator always knows how many leads the board holds',
         )
         assert.deepEqual(wake2.openLeads, [], 'an unchanged lead is never re-emitted')
 
-        // The billing lead changes claim (open -> attempted by a proving verify stop); one new lead opens.
+        // A proving verify stop over the billing lead re-emits nothing (no host claim fold); one new lead opens.
         board.recordWorkerLifecycle('w5', { phase: 'spawned', mode: 'verify', area: 'billing' })
         board.recordWorkerLifecycle('w5', { phase: 'stopped', reason: 'finished', proveCalls: 2 })
         board.postLead('w9', 'docs', 'docs lead')
@@ -90,8 +91,8 @@ describe('wait_for_workers: delta-only open leads', () => {
         assert.equal(wake3.openLeadCount, 3)
         assert.deepEqual(
           wake3.openLeads.map(l => l.text),
-          ['billing lead', 'docs lead'],
-          'only the changed and the new lead; the untouched web lead is not re-emitted',
+          ['docs lead'],
+          'only the new lead; worker lifecycle never re-emits an earlier one',
         )
         assert.equal(counters.filter(c => c === 'root.host_facts_injected').length, 2)
       } finally {
