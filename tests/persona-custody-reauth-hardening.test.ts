@@ -334,6 +334,62 @@ test('3. one shared re-auth flight heals the custody once; a joiner of another o
   )
 })
 
+test('3b. a run-bound recover caller joining a broker-wide flight on the same keeper key keeps its heal', async () => {
+  const custody = new PersonaAuthCustody()
+  const keeper = new PersonaSessionKeeper()
+  const runKey = `p1-crosspath-${randomUUID()}`
+  const personaKey = personaSessionKeeperKey(runKey, 'member', null)
+  const host = createCustodyHost({
+    ...{ personaHandle: 'member', persona: undefined, callerSignal: undefined },
+    request: { hopCustody: 'host_choreography' },
+    send: async () => assert.fail('the joiner never runs its own recover task'),
+    registerSecret: () => {},
+    event: () => {},
+    now: () => 50_000,
+  })
+  let release: () => void = () => {}
+  const held = new Promise<void>(r => (release = r))
+  const exchange: CustodyExchange = {
+    ...{ runKey, personaKey, handle: 'member', persona: undefined, origin: 'http://app-a.test' },
+    ...{ pathAndQuery: '/api/orders', template: 'http://app-a.test/api/orders', method: 'GET' },
+    ...{ mutating: false, status: 401, startedAt: 40_000, callerAuthHeaders: [] },
+    wireCookies: { sent: new Map(), jarAdopts: false },
+  }
+  const sentinel = () =>
+    runPersonaSessionSentinel({
+      ...{ keeper, custody, exchange, signal: { expired: true, reason: 'http_401' }, lease: null },
+      ...{ callerRevocation: false, autoReauth: true, livenessProbe: false, host },
+      response: { headers: {}, body: '', mediaType: 'application/json' },
+      personaHeaders: { Authorization: 'Bearer stale' },
+      refresh: async () => {
+        await held
+        return recoveredWith({ Authorization: 'Bearer healed' })
+      },
+      callerSignal: undefined,
+      initialOrigin: 'http://app-a.test',
+      clearJoinedJar: () => {},
+    })
+  // Leader B: no run binding yet, so it starts the broker-wide refresh flight.
+  const broker = sentinel()
+  await new Promise(r => setTimeout(r, 5))
+  // Caller A: a run-bound reauth sends it straight to the custody-recover flight on the SAME keeper key.
+  const reauth: PersonaReauth = { kind: 'static_unrecoverable', reason: 'no_refresh_handler' }
+  custody.bindings.set(runKey, {
+    reauth: new Map([['member', reauth]]),
+    pool: {} as never,
+  })
+  const recoverJoiner = sentinel()
+  await new Promise(r => setTimeout(r, 5))
+  release()
+  const [b, a] = await Promise.all([broker, recoverJoiner])
+  assert.deepEqual(b, recoveredWith({ Authorization: 'Bearer healed' }))
+  assert.deepEqual(
+    a,
+    recoveredWith({ Authorization: 'Bearer healed' }),
+    'the recover-path joiner reads the shared flight result, never drops the heal',
+  )
+})
+
 test('4a. a browser_session password login minting a JWT carries a refresh cadence; a plain cookie does not', async t => {
   for (const [label, sid, wantCadence] of [
     ['jwt', jwt(600), true],

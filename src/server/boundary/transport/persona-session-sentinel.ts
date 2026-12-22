@@ -5,7 +5,11 @@
  * fails on a previously authenticated account, degrades and fences the account (`persona_degraded`).
  */
 import type { HeaderBag } from '../../core/http/header-read.ts'
-import type { PersonaSessionKeeper, SessionExpirySignal } from '../auth/session-liveness.ts'
+import type {
+  KeeperRefreshResult,
+  PersonaSessionKeeper,
+  SessionExpirySignal,
+} from '../auth/session-liveness.ts'
 import type { CustodyExchange, PersonaAuthCustody, PersonaReauth } from './persona-auth-custody.ts'
 import { type PersonaRecoveryOutcome, recoveredWith } from './broker-reauth-recovery.ts'
 import {
@@ -117,26 +121,16 @@ export async function runPersonaSessionSentinel(
   if (!runReauth && refresh) {
     const mintStartedAt = host.now()
     // The shared heal runs INSIDE the flight: exactly one custody generation per refresh, whoever joins or detaches.
-    const flight = await keeper.refresh(
-      personaKey,
-      async flightSignal => {
-        const settled = await refresh(flightSignal)
-        if (settled.kind === 'recovered' && !isolated) custody.noteRefreshed(exchange, host)
-        return { settled, origin: x.initialOrigin }
-      },
-      x.callerSignal,
-    )
+    const flight = await sharedRecoveryFlight(x, async flightSignal => {
+      const settled = await refresh(flightSignal)
+      if (settled.kind === 'recovered' && !isolated) custody.noteRefreshed(exchange, host)
+      return settled
+    })
     // This caller's own abort is no session evidence: the shared refresh runs on for the remaining joiners.
     if (flight.kind === 'aborted') return { kind: 'aborted' }
-    const { joined } = flight
-    let result = flight.result.settled
+    const result = flight.result
     const ok = result.kind === 'recovered'
-    if (joined && result.kind === 'recovered') {
-      x.clearJoinedJar(result.rebuilt)
-      // The leader's headers were built for ITS origin: a shared joiner of another origin rebuilds for its own.
-      if (!isolated && flight.result.origin !== x.initialOrigin) result = recoveredWith(null)
-    }
-    if (ok && isolated && !joined)
+    if (ok && isolated && !flight.joined)
       await custody.probeSessionConcurrency(exchange, mintStartedAt, host, null)
     if (isolated) custody.isolatedRelogin(exchange, result, host)
     if (ok || isolated) return result
@@ -144,13 +138,41 @@ export async function runPersonaSessionSentinel(
   }
   if (isolated) return null
   const refreshFailed = !runReauth && x.refresh !== null
-  const recovery = await keeper.refresh(
-    personaKey,
-    () =>
-      custody.recover(exchange, signal.reason, x.personaHeaders, runReauth, refreshFailed, host),
-    x.callerSignal,
+  const recovery = await sharedRecoveryFlight(x, () =>
+    custody.recover(exchange, signal.reason, x.personaHeaders, runReauth, refreshFailed, host),
   )
   return recovery.kind === 'settled' && recovery.result.kind === 'recovered'
     ? recovery.result
     : null
+}
+
+/** The one result shape of every task on the persona's keeper flight key (broker-wide refresh and custody recover). */
+interface SharedRecoveryFlightResult {
+  readonly settled: PersonaRecoveryOutcome
+  /** The origin the flight leader's persona headers were built for. */
+  readonly origin: string
+}
+
+/**
+ * Both shared-session recovery paths single-flight on ONE keeper key, so a caller of either path may join a flight the
+ * other started: every task resolves the same {@link SharedRecoveryFlightResult}, and a joiner's recovered outcome is
+ * adapted for its own exchange here (jar cleared; another origin's headers rebuilt for its own) on either path.
+ */
+async function sharedRecoveryFlight(
+  x: PersonaSessionSentinel,
+  run: (flightSignal: AbortSignal) => Promise<PersonaRecoveryOutcome>,
+): Promise<KeeperRefreshResult<PersonaRecoveryOutcome>> {
+  const flight = await x.keeper.refresh<SharedRecoveryFlightResult>(
+    x.exchange.personaKey,
+    async flightSignal => ({ settled: await run(flightSignal), origin: x.initialOrigin }),
+    x.callerSignal,
+  )
+  if (flight.kind === 'aborted') return flight
+  const { joined, result: shared } = flight
+  const settled = shared.settled
+  if (!joined || settled.kind !== 'recovered') return { kind: 'settled', result: settled, joined }
+  x.clearJoinedJar(settled.rebuilt)
+  // The leader's headers were built for ITS origin: a shared joiner of another origin rebuilds for its own.
+  const own = x.lease === null && shared.origin !== x.initialOrigin
+  return { kind: 'settled', result: own ? recoveredWith(null) : settled, joined }
 }
