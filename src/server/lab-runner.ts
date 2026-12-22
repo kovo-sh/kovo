@@ -268,7 +268,7 @@ export class LabRunner extends LabRunnerBase {
   private readonly forks = new LabForkRouter({
     docker: this.docker,
     exec: this.forkExec,
-    discover: (runId, signal) => discoverLabForkLiveDbs(this.forkExec, runId, signal),
+    discover: (runId, signal) => discoverLabForkLiveDbs(this.forkExec, { kind: 'kovo_lab', runId }, signal),
     volumes: this.primaryVolumes,
     supervisor: this.supervisor,
     universe: this.universePort,
