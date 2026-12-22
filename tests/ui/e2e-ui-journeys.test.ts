@@ -1257,11 +1257,14 @@ describe('Pillar 1 — Real Headless Playwright Full-Stack E2E Golden Journeys',
     const addedSecond = allRows.find(r => r.id !== firstProfile.id)
     assert.ok(retainedFirst, '1st profile row must still exist with its original ID')
     assert.ok(addedSecond, '2nd profile row must exist with a distinct ID')
-    // Same endpoint + protocol = one provider: the 2nd key rotated the provider key that both models share.
-    assert.equal(retainedFirst.credentialId, addedSecond.credentialId, 'Both models must share their provider key file')
-    assert.equal(existsSync(firstCredPath), false, 'The replaced provider key file must be removed after rotation')
+    // "Add a new provider…" (endpoint + key) never rotates another provider's key: a key no provider on this
+    // endpoint holds is another account, so the 2nd model gets its own provider and key file.
+    assert.notEqual(retainedFirst.credentialId, addedSecond.credentialId, 'A different key must create a distinct provider key file')
+    assert.equal(retainedFirst.credentialId, firstProfile.credentialId, '1st profile must keep its original provider key file')
+    assert.equal(existsSync(firstCredPath), true, '1st provider key file must not be deleted by the 2nd save')
+    assert.equal(readFileSync(firstCredPath, 'utf8').trim(), MODEL_KEY_1, '1st provider key file must not be overwritten')
     const secondCredPath = join(kovo.dataDir, 'credentials', addedSecond.credentialId)
-    assert.equal(existsSync(secondCredPath), true, 'The rotated provider credential file must exist on disk')
+    assert.equal(existsSync(secondCredPath), true, 'The 2nd provider credential file must exist on disk')
     assert.equal(readFileSync(secondCredPath, 'utf8').trim(), MODEL_KEY_2)
 
     // Neither secret may ever appear in the DOM.
