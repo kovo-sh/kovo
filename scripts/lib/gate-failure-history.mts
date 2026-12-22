@@ -13,6 +13,11 @@
  * (`gateLogFailedTests`, minus main's own base-red tests). The gate log is not re-parsed here: a batch log also holds
  * its batch-mates' verdicts, which the per-ticket record already scoped.
  *
+ * Only OPEN failures count: a ticket still `failed` whose stream (`slice.base`, else `streamKeyOf(stream || branch)`)
+ * has no ticket that landed at or after the failure. Queue entries are never pruned, so a landed, dropped, superseded
+ * or re-queued ticket's failure would otherwise force its once-failing tests to must-run forever; closed tickets are
+ * skipped before their `git diff` runs.
+ *
  * No queue file (a pool worker running worker-self-check.sh has no train state) is an empty history: selection is
  * exactly the budgeted one. A ticket whose changed files cannot be resolved (unknown objects, no failed main sha) is
  * counted as `unreadable` and shown in the selection summary, never guessed.
@@ -21,6 +26,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { resolveMergeTrainQueueDir } from './kovo-state-dir.mts'
+import { streamKeyOf } from './merge-train-stream-key.mts'
 
 type Env = Readonly<Record<string, string | undefined>>
 
@@ -62,6 +68,41 @@ const gitChangedFiles: ChangedFilesOf = (root, base, head) => {
   return r.status === 0 ? r.stdout.split('\0').filter(Boolean) : null
 }
 
+/** A ticket's stream identity: its declared re-slice base, else its canonical stream key (merge-train-reslice). */
+function streamOf(e: Record<string, unknown>): string {
+  const slice = e.slice
+  if (isObj(slice) && typeof slice.base === 'string' && slice.base !== '') return slice.base
+  const name = typeof e.stream === 'string' && e.stream !== '' ? e.stream : e.branch
+  return typeof name === 'string' ? streamKeyOf(name) : ''
+}
+
+const updatedMs = (e: Record<string, unknown>): number =>
+  typeof e.updatedAt === 'string' ? Date.parse(e.updatedAt) : Number.NaN
+
+/** Latest landing time per stream identity (a landed ticket with no parseable time counts as landed forever). */
+function landedStreams(entries: readonly unknown[]): Map<string, number> {
+  const out = new Map<string, number>()
+  for (const e of entries) {
+    if (!isObj(e) || e.state !== 'landed') continue
+    const at = updatedMs(e)
+    const key = streamOf(e)
+    out.set(key, Math.max(out.get(key) ?? -Infinity, Number.isNaN(at) ? Infinity : at))
+  }
+  return out
+}
+
+/**
+ * Still open: the ticket itself sits `failed` (not landed, dropped, superseded or re-queued) and no ticket of its
+ * stream (a re-slice or renamed re-dispatch included) landed at or after its failure.
+ */
+function isOpenFailure(e: Record<string, unknown>, landedAt: ReadonlyMap<string, number>): boolean {
+  if (e.state !== 'failed') return false
+  const landed = landedAt.get(streamOf(e))
+  if (landed === undefined) return true
+  const failed = updatedMs(e)
+  return !Number.isNaN(failed) && landed < failed
+}
+
 /** The recorded GATE_FAILED tickets of the merge-train queue `env` resolves (module doc). */
 export function readGateFailureHistory(
   root: string,
@@ -77,10 +118,12 @@ export function readGateFailureHistory(
     return { records: [], unreadable: 1 } // a torn / corrupt queue file: counted, the selection stays budgeted
   }
   if (!Array.isArray(entries)) return { records: [], unreadable: 1 }
+  const landedAt = landedStreams(entries)
   const records: RecordedGateFailure[] = []
   let unreadable = 0
   for (const e of entries) {
-    const f = isObj(e) ? e.failure : null
+    if (!isObj(e) || !isOpenFailure(e, landedAt)) continue // closed tickets: no git diff, never promoted
+    const f = e.failure
     if (!isObj(f) || f.status !== 'GATE_FAILED') continue
     const failedTests = strings(f.failedTests)
     if (failedTests.length === 0) continue

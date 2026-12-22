@@ -21,7 +21,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { after, describe, it } from 'node:test'
+import { after, describe, it, type TestContext } from 'node:test'
 import { hermeticHostEnv } from './helpers/hermetic-host-env.ts'
 import { spawnAsync, type SpawnAsyncResult } from './helpers/spawn-async.ts'
 
@@ -448,5 +448,92 @@ describe('compute-pool.json has one locked read-modify-write; pool-join step 3 h
     assert.match(again.stdout, /^npm=skip\nworker_npm=skip$/m)
     assert.equal(readFileSync(npmLog, 'utf8').trim().split('\n').length, 2)
     assert.throws(() => statSync(lock), /ENOENT/)
+  })
+})
+
+// kovo-pool-sync's coordinator worker-deps repair (`buildWorkerDepsScript`) must never run `npm ci --prefix worker`
+// beside a peer install that holds the shared `NPM_INSTALL_LOCK` (sync-remote-main's detached `(cd worker && npm ci)`).
+// The real generated script runs under sh against a scratch checkout; PATH shims (`$HOME/.local/bin`, which the
+// script's own PATH prefix puts first) stand in for `npm` / `sandbox-dev` and record whether the peer was still
+// installing when the repair's install started. (QA proof test; folded here, the tooling-test cap forbids a new
+// spawning scripts-only file.)
+describe('kovo-pool-sync worker-deps repair takes the shared install lock', async () => {
+  const PEER_HOLD_MS = 1500
+  const { NPM_INSTALL_LOCK } = await import(
+    pathToFileURL(join(REPO_ROOT, 'scripts', 'lib', 'pool-sync-deps.mts')).href
+  )
+  const { buildWorkerDepsScript } = await import(pathToFileURL(POOL_SYNC).href)
+
+  function scratch() {
+    const root = mkdtempSync(join(tmpdir(), 'kovo-worker-deps-lock-'))
+    const home = join(root, 'home')
+    const repo = join(root, 'repo')
+    const bin = join(home, '.local', 'bin')
+    const peerMarker = join(root, 'peer-installing')
+    const log = join(root, 'npm-calls.log')
+    mkdirSync(bin, { recursive: true })
+    mkdirSync(join(repo, 'worker'), { recursive: true })
+    writeFileSync(join(repo, 'worker', 'package-lock.json'), '{"lockfileVersion":3}\n')
+    spawnSync('git', ['init', '-q', repo], { encoding: 'utf8' })
+    writeFileSync(
+      join(bin, 'npm'),
+      `#!/bin/sh\nif [ -e ${JSON.stringify(peerMarker)} ]; then echo peer_running >>${JSON.stringify(log)}; ` +
+        `else echo peer_idle >>${JSON.stringify(log)}; fi\nmkdir -p worker/node_modules/just-bash\n`,
+    )
+    writeFileSync(join(bin, 'sandbox-dev'), '#!/bin/sh\nexec "$@"\n')
+    chmodSync(join(bin, 'npm'), 0o755)
+    chmodSync(join(bin, 'sandbox-dev'), 0o755)
+    return { root, home, repo, peerMarker, log, lock: join(repo, '.git', NPM_INSTALL_LOCK) }
+  }
+
+  const runRepair = async (t: TestContext, s: ReturnType<typeof scratch>): Promise<number | null> =>
+    (
+      await spawnAsync(t, 'sh', ['-c', buildWorkerDepsScript({ dir: s.repo })], {
+        cwd: s.root,
+        env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: s.home },
+        signal: t.signal,
+      })
+    ).status
+
+  it('waits for the shared install lock held by a detached sync npm ci', async t => {
+    const s = scratch()
+    try {
+      // Peer = sync-remote-main's detached worker install: holds the lock and is mid `npm ci` in worker/.
+      mkdirSync(s.lock)
+      writeFileSync(s.peerMarker, '')
+      const release = setTimeout(() => {
+        rmSync(s.peerMarker)
+        rmSync(s.lock, { recursive: true })
+      }, PEER_HOLD_MS)
+      const code = await runRepair(t, s)
+      clearTimeout(release)
+      assert.equal(code, 0)
+      const calls = readFileSync(s.log, 'utf8').trim().split('\n')
+      assert.deepEqual(
+        calls.filter(c => c === 'peer_running'),
+        [],
+        'repair started npm ci --prefix worker while the peer install still held NPM_INSTALL_LOCK',
+      )
+    } finally {
+      rmSync(s.root, { recursive: true, force: true })
+    }
+  })
+
+  it('clean twin: with no peer install the repair installs, verifies the sentinel, and stamps the lockfile', async t => {
+    const s = scratch()
+    try {
+      assert.equal(await runRepair(t, s), 0)
+      assert.deepEqual(readFileSync(s.log, 'utf8').trim().split('\n'), ['peer_idle'])
+      assert.ok(
+        statSync(join(s.repo, 'worker', 'node_modules', '.kovo-worker-lock.sha256')).isFile(),
+      )
+      assert.throws(
+        () => statSync(s.lock),
+        /ENOENT/,
+        'repair must not leave the shared install lock behind',
+      )
+    } finally {
+      rmSync(s.root, { recursive: true, force: true })
+    }
   })
 })

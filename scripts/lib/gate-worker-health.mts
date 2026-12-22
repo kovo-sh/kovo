@@ -26,7 +26,7 @@
  * stays placeable (POOL_HOST_QUARANTINE_FAIL_OPEN). `gateDisabled` registry nodes never take a gate at all.
  *
  * The ledger is read from its tail only (GATE_HEALTH_LEDGER_READ_BYTES, a physical read ceiling; a truncated read
- * prints GATE_WORKER_HEALTH_TRUNCATED) and compacted to that tail on append.
+ * prints GATE_WORKER_HEALTH_TRUNCATED) and compacted to that tail on append, under the shared state-file lock.
  *
  *   node scripts/lib/gate-worker-health.mts --status [--json]
  *   node scripts/lib/gate-worker-health.mts --probe --repo <dir> --sha <base sha>
@@ -52,6 +52,7 @@ import { resolveKovoStatePath } from './kovo-state-dir.mts'
 import type { BaseRerun } from './merge-batch-main-red.mts'
 import { assertNever } from './merge-infra-verdict.mts'
 import { acquirePidLock, releasePidLock } from './pid-claim.mts'
+import { withStateFileLockSync } from './pool-registry-write.mts'
 
 export const GATE_WORKER_HEALTH_FILE = 'gate-worker-health.jsonl'
 const PROBE_PID_FILE = 'gate-worker-health.probe.pid'
@@ -160,7 +161,11 @@ export function readHealthRows(stateDir: string, say: Say = stderrSay): HealthRo
   return rows
 }
 
-/** Append rows; a ledger grown past the read ceiling is first compacted to its tail (tmp + rename). */
+/**
+ * Append rows under the shared state-file lock (pool-registry-write `withStateFileLockSync`); a ledger grown past the
+ * read ceiling is first compacted to its tail (tmp + rename) under the same lock, so a concurrent append can never land
+ * in the file a compaction is about to replace.
+ */
 export function appendHealthRows(
   stateDir: string,
   rows: readonly HealthRow[],
@@ -169,13 +174,15 @@ export function appendHealthRows(
   if (!rows.length) return
   const file = gateWorkerHealthPath(stateDir)
   mkdirSync(stateDir, { recursive: true })
-  const tail = readTail(file, say)
-  if (tail.truncated) {
-    const tmp = `${file}.tmp.${process.pid}`
-    writeFileSync(tmp, tail.text)
-    renameSync(tmp, file)
-  }
-  appendFileSync(file, rows.map(r => `${JSON.stringify(r)}\n`).join(''))
+  withStateFileLockSync(file, 'gate-worker-health', () => {
+    const tail = readTail(file, say)
+    if (tail.truncated) {
+      const tmp = `${file}.tmp.${process.pid}`
+      writeFileSync(tmp, tail.text)
+      renameSync(tmp, file)
+    }
+    appendFileSync(file, rows.map(r => `${JSON.stringify(r)}\n`).join(''))
+  })
 }
 
 function wilson(k: number, n: number): { low: number; high: number } {

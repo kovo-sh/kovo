@@ -57,15 +57,23 @@ export const npmInstallLockReapSh = (lock: string): string =>
   `find ${lock} -maxdepth 0 -mmin +${NPM_INSTALL_LOCK_STALE_MIN} -exec rmdir {} + 2>/dev/null`
 const WORKER_DEPS_STAMP = 'worker/node_modules/.kovo-worker-lock.sha256'
 /**
- * pool-join.sh step 3's remote root + worker install (cwd = the checkout, `set -e`): wait for, then take, the shared
- * `NPM_INSTALL_LOCK` with `acquireInstallLock`'s protocol (held -> poll, older than the steal age -> stolen), so a
- * re-join never runs a second `npm ci` beside a sync's detached install; under it, run `REMOTE_NPM_CI_SH` for each tree
- * whose stamp drifted, write the stamp, and release. Prints `npm=skip|installed` and `worker_npm=skip|installed`.
+ * Remote sh (cwd = the checkout): wait for, then take, the shared `NPM_INSTALL_LOCK` with `acquireInstallLock`'s
+ * protocol (held -> poll, older than the steal age -> stolen); an EXIT trap releases it. Every remote installer that
+ * must not skip (pool-join.sh step 3, kovo-pool-sync's worker-deps repair) takes it before its `npm ci`.
  */
-export const REMOTE_DEPS_INSTALL_SH = [
+export const NPM_INSTALL_LOCK_TAKE_SH = [
   `L="$(git rev-parse --absolute-git-dir)/${NPM_INSTALL_LOCK}"`,
   `until mkdir "$L" 2>/dev/null; do ${npmInstallLockReapSh('"$L"')} || :; sleep ${NPM_INSTALL_LOCK_POLL_MS / 1000}; done`,
   `trap 'rmdir "$L"' EXIT`,
+].join('\n')
+/**
+ * pool-join.sh step 3's remote root + worker install (cwd = the checkout, `set -e`): wait for, then take, the shared
+ * `NPM_INSTALL_LOCK` (`NPM_INSTALL_LOCK_TAKE_SH`), so a re-join never runs a second `npm ci` beside a sync's detached
+ * install; under it, run `REMOTE_NPM_CI_SH` for each tree whose stamp drifted, write the stamp, and release. Prints
+ * `npm=skip|installed` and `worker_npm=skip|installed`.
+ */
+export const REMOTE_DEPS_INSTALL_SH = [
+  NPM_INSTALL_LOCK_TAKE_SH,
   `h="$(sha256sum package-lock.json | cut -d" " -f1)"; stamp=${ROOT_DEPS_STAMP}`,
   'if [ -d node_modules ] && [ "$(cat "$stamp" 2>/dev/null)" = "$h" ]; then echo npm=skip',
   `else { ${REMOTE_NPM_CI_SH}; } >&2; printf "%s\\n" "$h" >"$stamp"; echo npm=installed; fi`,

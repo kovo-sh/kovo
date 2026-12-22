@@ -61,6 +61,7 @@ import {
 import {
   buildRootDepsSyncCmd,
   foldRootDeps,
+  NPM_INSTALL_LOCK_TAKE_SH,
   parseRootDepsResult,
   rootDepsSpec,
 } from './lib/pool-sync-deps.mts'
@@ -306,7 +307,10 @@ export function buildImageBuildScript({ dir, image }) {
   ].join('\n')
 }
 
-/** Install `worker/node_modules` lockfile-exact, verify the sentinel, then stamp the lockfile sha256. */
+/**
+ * Under the shared install lock (waits out a sync's detached `npm ci`): install `worker/node_modules` lockfile-exact,
+ * verify the sentinel, then stamp the lockfile sha256; the EXIT trap releases the lock.
+ */
 export function buildWorkerDepsScript({ dir }) {
   const npm = '--prefix worker --no-audit --no-fund'
   return [
@@ -314,6 +318,7 @@ export function buildWorkerDepsScript({ dir }) {
     REMOTE_LOW_PRIORITY_SH,
     `cd ${remotePathExpr(dir)} || exit 3`,
     'log="$(git rev-parse --git-dir)/kovo-pool-sync-worker-deps.log"',
+    NPM_INSTALL_LOCK_TAKE_SH,
     `if command -v sandbox-dev >/dev/null 2>&1; then $LP sandbox-dev npm ci ${npm} >"$log" 2>&1; ` +
       `else $LP npm ci ${npm} --ignore-scripts >"$log" 2>&1; fi || exit 4`,
     `[ -d ${WORKER_DEPS_SENTINEL} ] || exit 5`,
