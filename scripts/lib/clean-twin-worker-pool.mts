@@ -5,10 +5,16 @@
  * instead of running serially on the main thread. A job is plain structured-clone data (seeds, fixtures, the world
  * tables the main thread computed once); a worker never reads disk and never recomputes another job's inputs.
  *
+ * Workers start on demand: a submit that finds no idle worker starts one more, up to `W`, so a run's thread count follows
+ * its queued work (a lone `--input` case or a model-only run never loads the kernel graph on threads it cannot use).
+ *
  * Outcomes: a job's reply resolves its promise; a job that threw inside its worker rejects with {@link PoolJobThrew}
  * (a deterministic harness / fixture fault: the CLI exits 2, exactly as when the lane ran on the main thread); a worker
  * that cannot start, errors or exits fails the whole pool, and every in-flight and queued job rejects with that infra
- * fault (the CLI exits 75: no verdict, never a blame). `close()` terminates every worker (the CLI's `finally`).
+ * fault (the CLI exits 75: no verdict, never a blame) and every worker is terminated. `close()` (the CLI's `finally`)
+ * drains instead: each worker gets a {@link PoolClose} and ends itself with `process.exit(0)`, so its `process` `exit`
+ * hooks run (a terminated worker skips them: the gate unit tracer's exit handshake never lands and the unit that ran
+ * the pool is uncacheable, `worker_or_child_no_handshake:exit`).
  */
 import { availableParallelism } from 'node:os'
 import { Worker } from 'node:worker_threads'
@@ -30,6 +36,14 @@ export interface FuzzJob {
 }
 
 export type PoolJob = PropertyJob | ModelJob | FuzzJob
+
+/** The pool's last message to a worker: end the thread with `process.exit(0)` (its `exit` hooks run). */
+export interface PoolClose {
+  readonly kind: 'close'
+}
+
+/** Every message a pool worker receives. */
+export type PoolMessage = PoolJob | PoolClose
 
 /** Each job kind's reply value. */
 export interface PoolReplies {
@@ -77,15 +91,17 @@ interface Pending {
   readonly reject: (err: Error) => void
 }
 
-/** Spawn the pool now (every worker starts loading its modules at once); jobs queue until a worker is idle. */
+/** A pool of at most `size` workers, each started when a queued job finds no idle one; jobs queue FIFO. */
 export function createCleanTwinPool(
   size: number = poolSize(availableParallelism()),
 ): CleanTwinPool {
-  const workers = Array.from({ length: size }, () => new Worker(WORKER_URL))
-  const idle = [...workers]
+  const workers: Worker[] = []
+  const exits: Promise<void>[] = []
+  const idle: Worker[] = []
   const busy = new Map<Worker, Pending>()
   const queue: Pending[] = []
   let ended: Error | null = null
+  let closing = false
   const end = (err: Error): void => {
     if (ended !== null) return
     ended = err
@@ -94,7 +110,32 @@ export function createCleanTwinPool(
     idle.length = 0
     for (const w of workers) void w.terminate()
   }
+  const start = (): void => {
+    const w = new Worker(WORKER_URL)
+    workers.push(w)
+    idle.push(w)
+    w.on('message', (reply: PoolReply) => {
+      const p = busy.get(w)
+      if (p === undefined) return end(new Error('clean-twin pool worker replied without a job'))
+      busy.delete(w)
+      if (reply.kind === 'ok') p.resolve(reply.value)
+      else p.reject(new PoolJobThrew(reply.message))
+      idle.push(w)
+      dispatch()
+    })
+    w.once('error', end)
+    exits.push(
+      new Promise(resolve =>
+        w.once('exit', code => {
+          // A drained worker exits on its own after `close()`; any other exit is a dead worker.
+          if (!closing) end(new Error(`clean-twin pool worker exited ${code} without a report`))
+          resolve()
+        }),
+      ),
+    )
+  }
   const dispatch = (): void => {
+    while (queue.length > idle.length && workers.length < size) start()
     for (let w = idle.shift(); w !== undefined; w = idle.shift()) {
       const p = queue.shift()
       if (p === undefined) return void idle.unshift(w)
@@ -110,19 +151,6 @@ export function createCleanTwinPool(
       }
     }
   }
-  for (const w of workers) {
-    w.on('message', (reply: PoolReply) => {
-      const p = busy.get(w)
-      if (p === undefined) return end(new Error('clean-twin pool worker replied without a job'))
-      busy.delete(w)
-      if (reply.kind === 'ok') p.resolve(reply.value)
-      else p.reject(new PoolJobThrew(reply.message))
-      idle.push(w)
-      dispatch()
-    })
-    w.once('error', end)
-    w.once('exit', code => end(new Error(`clean-twin pool worker exited ${code} without a report`)))
-  }
   return {
     size,
     submit: <K extends PoolJob['kind']>(job: Extract<PoolJob, { readonly kind: K }>) =>
@@ -133,8 +161,14 @@ export function createCleanTwinPool(
         dispatch()
       }),
     close: async () => {
-      end(new Error('clean-twin pool closed'))
-      await Promise.all(workers.map(w => w.terminate()))
+      if (ended === null) {
+        closing = true
+        ended = new Error('clean-twin pool closed')
+        for (const p of queue.splice(0)) p.reject(ended)
+        // Queued behind any in-flight job: that job still replies, then its worker drains and exits.
+        for (const w of workers) w.postMessage({ kind: 'close' } satisfies PoolMessage)
+      }
+      await Promise.all(exits)
     },
   }
 }

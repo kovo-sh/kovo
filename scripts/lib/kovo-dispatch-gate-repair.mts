@@ -388,7 +388,7 @@ export function renderBoundedRepairBrief(input: BoundedRepairBriefInput): string
       '',
       '## R3-05 kernel review',
       '- This branch touches confirmation-kernel files: the R3-05 independent kernel review lane still applies.',
-      '- Keep every `Fixes:` trailer a well-formed ticket ID; never mark a behavioral kernel change `Kernel-cosmetic:`.',
+      '- Close a post-merge finding only with a `Fixes-post-merge: <id>` trailer; never mark a behavioral kernel change `Kernel-cosmetic:`.',
       '',
       ...KERNEL_PARITY_CASE_BRIEF_LINES,
     )

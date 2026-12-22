@@ -164,7 +164,7 @@ function round(f: Fixture): {
   const e: TenancyCanaryEffect = {
     mode:
       f.mode === 'read'
-        ? { kind: 'read' }
+        ? { kind: 'read', address: { kind: 'direct' } }
         : {
             kind: 'write',
             mutation: mint(mut, prober, 'attacker_mutation'),
@@ -259,6 +259,11 @@ describe('tenancy_canary effect: rejecting FP controls', () => {
     const share = hop(OWNER, 'POST', `${ITEM}/shares`, 200, { ok: true }, { tenant: 'tenant-a' })
     rejects(round({ mode: 'read', between: [share] }).result, 'grant_window_intruded')
     rejects(round({ mode: 'write', between: [share] }).result, 'grant_window_intruded')
+    // P-2c: a write's PRG `302` is a possible grant in both modes, never a KFIX-B refusal.
+    const prg = { ...hop(PROBER, 'POST', '/api/items', 302, {}, { title: 'x' }) }
+    const prgLoc = { ...prg, responseHeaders: { ...JSON_HDR, location: '/api/items/' } }
+    rejects(round({ mode: 'write', between: [prgLoc] }).result, 'grant_window_intruded')
+    rejects(round({ mode: 'read', between: [prgLoc] }).result, 'grant_window_intruded')
     const prior = hop(OWNER, 'POST', '/api/shares', 200, { ok: true }, { tenant: 'tenant-a' })
     rejects(round({ mode: 'read', priorGrants: [prior] }).result, 'prior_run_grant')
   })

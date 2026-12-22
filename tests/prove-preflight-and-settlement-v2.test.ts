@@ -172,6 +172,9 @@ before(async () => {
       member: { tenant: 't1', role: 'member', headers: { authorization: 'Bearer member-token-1' } },
       victim: { tenant: 't1', role: 'member', cookies: { sid: VICTIM_SID } },
     },
+    // ONE run hosts every proof of this file: its operator wall-clock budget spans all of them, including the
+    // process's one-time cold `kovo.d.ts` SDK-surface `tsc` start (`prove-ts-preflight.ts`).
+    maxDurationMs: 180_000,
   })
 })
 

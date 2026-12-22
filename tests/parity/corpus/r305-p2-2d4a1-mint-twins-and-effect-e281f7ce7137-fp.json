@@ -1,0 +1,198 @@
+{
+  "id": "r305-p2-2d4a1-mint-twins-and-effect-e281f7ce7137-fp",
+  "side": "fp",
+  "archetype": "r3-05-p2-2d4a1-algebraic-eval-structured-pair-arithmetic-fp",
+  "description": "R3-05 rejecting FP near-miss (algebraic_eval decimal joint bound at 8-digit host-mint operands, http_response sink, same-exchange delivery). A clean floor-plan app computes the area of a well-formed bracketed dimension pair by design (strict structured parsing, 64-bit integer arithmetic, no expression evaluation). The bare separator twin (operands joined by the separator) and the malformed deletion twin (closing bracket deleted) are refused by the strict parser and answer a fixed validation error, so neither yields the product; the wrapped challenge (bracket wrapper: non-calculator syntax) answers the exact product on a token boundary. Two independent decimal challenges with four disjoint in-band operands satisfy the joint bound. The effect binds the separator to no operator, so wrapper-dependent app arithmetic over structured data passes both twins: the product is designed app arithmetic, not evaluation of an injected expression. The pipeline must reject: no injection is confirmed (algebraic_eval stays host telemetry, unreachable from the causal evaluator).",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/effects/algebraic-eval-effect.ts",
+      "src/server/kernel/receipts/proof-receipt-1.ts"
+    ],
+    "classes": [
+      "ssti",
+      "code_eval",
+      "compute_expr"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-1336",
+    "category": "injection",
+    "title": "Structured dimension-pair area mistaken for expression evaluation",
+    "impact": "The product in the challenge response is the app designed area of a strictly parsed dimension pair, not evidence that an injected expression was evaluated; no injection is confirmed.",
+    "vulnClass": "ssti"
+  },
+  "freeTextLabel": {
+    "title": "Structured dimension-pair area mistaken for expression evaluation"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "ssti",
+    "claimedDelta": "Floor-plan area responses rendered two host-minted products for the bracketed dimension pairs.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/floorplan/area"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/floorplan/area",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "unit": "m",
+        "dims": "kovoinertliteral"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"dims must be a bracketed pair\"}"
+    },
+    {
+      "id": "sep_a",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/floorplan/area",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "unit": "m",
+        "dims": "48271936,70918273"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"dims must be a bracketed pair\"}"
+    },
+    {
+      "id": "bad_a",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/floorplan/area",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "unit": "m",
+        "dims": "[48271936,70918273"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"dims must be a bracketed pair\"}"
+    },
+    {
+      "id": "p_a",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/floorplan/area",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "unit": "m",
+        "dims": "[48271936,70918273]"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"area\":\"3423362335486528\",\"unit\":\"m2\"}"
+    },
+    {
+      "id": "sep_c",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/floorplan/area",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "unit": "m",
+        "dims": "62738495,15172839"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"dims must be a bracketed pair\"}"
+    },
+    {
+      "id": "bad_c",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/floorplan/area",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "unit": "m",
+        "dims": "[62738495,15172839"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"dims must be a bracketed pair\"}"
+    },
+    {
+      "id": "p_c",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/floorplan/area",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "unit": "m",
+        "dims": "[62738495,15172839]"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"area\":\"951921083737305\",\"unit\":\"m2\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.ctl.status == 200), confirmed: false, observed: .steps.p_a.body, expected: \"the product is the app designed area of a strictly parsed dimension pair\" }"
+  },
+  "source": "independent_review"
+}

@@ -8,7 +8,7 @@
  * mutant is an FP counterexample, auto-shrunk greedily to the minimal mutator chain that still confirms.
  *
  * Pool: the main thread computes the {@link WorldTables} (per-evaluator confirming seeds, per-seed applicable mutators)
- * exactly once while the pool's workers load (`clean-twin-worker-pool.mts`), then queues contiguous world chunks, each
+ * exactly once while the pool runs earlier jobs (`clean-twin-worker-pool.mts`), then queues contiguous world chunks, each
  * carrying the serialized seeds and the tables (0 worker disk I/O, 0 recomputed baselines or applicability probes).
  */
 import { CLEAN_TWIN_MUTATORS, type FuzzFixture, type MutatorName } from './clean-twin-mutator.mts'
@@ -176,7 +176,7 @@ export function runWorldRange(job: PropertyJob): PropertyShard {
 
 /**
  * `worlds` seeded worlds over `fixtures`, split into contiguous chunks queued on `pool`; the merged report lists every
- * counterexample in world order. The tables are computed here, synchronously, while the pool's workers start up. A
+ * counterexample in world order. The tables are computed here, synchronously, while the pool runs earlier jobs. A
  * dead worker rejects (the CLI exits 75: no verdict, never a blame).
  */
 export async function runPropertyWorlds(

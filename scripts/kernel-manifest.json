@@ -51,6 +51,7 @@
     "src/server/kernel/causal/adapters/non-authz-causal-adapter.ts",
     "src/server/kernel/causal/adapters/observational-quotient-adapter.ts",
     "src/server/kernel/causal/adapters/oob-boundary-tier.ts",
+    "src/server/kernel/causal/adapters/query-swap-denial-redirect.ts",
     "src/server/kernel/causal/adapters/rbac-role-order-sealer.ts",
     "src/server/kernel/causal/adapters/stream-wire-event-adapter.ts",
     "src/server/kernel/causal/adapters/temporal-revocation-adapter.ts",
@@ -1544,6 +1545,14 @@
       "reachableFrom": [
         "src/server/kernel/causal/effects/oob-blind-exec-effect.ts::re-export"
       ]
+    },
+    {
+      "file": "src/server/kernel/causal/adapters/query-swap-denial-redirect.ts",
+      "reasons": [
+        "kernel_directory"
+      ],
+      "matchedExports": [],
+      "reachableFrom": []
     },
     {
       "file": "src/server/kernel/causal/adapters/rbac-role-order-sealer.ts",

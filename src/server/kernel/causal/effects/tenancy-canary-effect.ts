@@ -21,6 +21,8 @@
  * exchange that may have granted access
  * (unrefused write, unserved / redirected read, `Set-Cookie`) lies between the anchor and the close; and every
  * host-declared prior run grant was refused.
+ * P-2c (`read` only): a `query_swap` address adds the KFIX-C exact-slot swap and KFIX-B strict-bounce legs of
+ * `../adapters/query-swap-denial-redirect.ts`; a write never reaches them (its `302` is a PRG success, never a refusal).
  */
 import { all, evaluateObligationTree, need, quiet } from '../../primitives/obligation-core.ts'
 import type { ObligationUnsat } from '../../primitives/obligation-types.ts'
@@ -36,6 +38,13 @@ import {
 } from '../../support/tenant-boundary-relation.ts'
 import { normStr } from '../../support/tenant-identity.ts'
 import type { CustodyArm, FactEvidenceProjection } from '../../support/typed-outcome.ts'
+import {
+  anonWithholdsKey,
+  querySwapMiss,
+  setsCookie,
+  type QuerySwapReject,
+  type TenancyReadAddress,
+} from '../adapters/query-swap-denial-redirect.ts'
 import { definePureEffectModule, type EffectDischarge } from './effect-module-contract.ts'
 import {
   documentOf,
@@ -60,7 +69,8 @@ export interface TenancyCanaryMint {
   readonly purpose: HostCanaryPurpose
 }
 export type TenancyCanaryMode =
-  | { readonly kind: 'read' }
+  /** P-2c: `address` is the probe's own target (`direct`) or a KFIX-C / KFIX-B exact-slot query swap (`query_swap`). */
+  | { readonly kind: 'read'; readonly address: TenancyReadAddress }
   | {
       readonly kind: 'write'
       readonly mutation: TenancyCanaryMint
@@ -114,6 +124,8 @@ export type TenancyCanaryReject =
   | 'mutation_target_not_owner_created'
   | 'before_shows_mutation'
   | 'before_omits_seed'
+  | 'swap_operand_not_host_minted'
+  | QuerySwapReject
   | TenantBoundaryRejectCode
 export interface TenancyCanaryMiss {
   readonly ok: false
@@ -308,8 +320,6 @@ function coLocated(
     )
   })
 }
-const setsCookie = (arm: CustodyArm): boolean =>
-  Object.keys(arm.fact.responseHeaders).some(k => k.toLowerCase() === 'set-cookie')
 /** A window exchange that may have granted access: anything but a refusal or a cookie-free served safe read. */
 const mayGrant = (p: FactEvidenceProjection, arm: CustodyArm): boolean =>
   !wireDenied(p, arm) && !(arm.fact.isReadOperation && served(p, arm) && !setsCookie(arm))
@@ -323,7 +333,15 @@ export function evaluateTenancyCanaryEffect(
   const m = e.mode
   const close = m.kind === 'write' ? m.readback : e.probe
   const before = m.kind === 'write' ? m.before : null
-  const cited = [e.anchor, e.probe, e.anonControl, close, ...(before === null ? [] : [before])]
+  const swap = m.kind === 'read' && m.address.kind === 'query_swap' ? m.address : null
+  const cited = [
+    e.anchor,
+    e.probe,
+    e.anonControl,
+    close,
+    ...(before === null ? [] : [before]),
+    ...(swap === null ? [] : [swap.swap, swap.ownerRead, swap.denied, swap.live]),
+  ]
   const pool = [...cited, ...e.window, ...e.priorRunGrants]
   if (!p.owns(probe) || !pool.every(arm => p.owns(arm)))
     return miss('causal_spec_malformed', 'arm_foreign')
@@ -341,6 +359,12 @@ export function evaluateTenancyCanaryEffect(
     if (!ownedBy(m.mutation, e.probe)) return unwitnessed('mutation_owner_unbound')
     bits = Math.min(bits, mutationBits)
   }
+  // P-2c: the swap operand is a fresh host mint of principal_a (a model-picked value may name a real object).
+  if (
+    swap !== null &&
+    (mintBits(swap.operand, 'attacker_mutation') === null || !ownedBy(swap.operand, e.probe))
+  )
+    return unwitnessed('swap_operand_not_host_minted')
   // Tenant boundary: a cross-tenant pair only (platform scope / ancestor / same tenant / same persona reject).
   const [victim, prober] = [actorOf(e.anchor), actorOf(e.probe)]
   const rel = assessTenantBoundaryRelation(victim, prober, e.peerClaim, e.tenantHierarchy)
@@ -364,13 +388,28 @@ export function evaluateTenancyCanaryEffect(
     anon: e.anonControl.fact.exchangeId,
     close: close.fact.exchangeId,
   }
-  const grants = e.window.filter(arm => mayGrant(p, arm)).map(arm => arm.fact.exchangeId)
+  // The swap leg below vetoes any refused-read control but a cookie-free one before the probe or one after it.
+  const controls = swap === null ? [] : [swap.swap, swap.denied]
+  const grants = e.window
+    .filter(arm => !controls.includes(arm) && mayGrant(p, arm))
+    .map(arm => arm.fact.exchangeId)
   const boundary = evaluateObligationTree(BOUNDARY, p.view, { arms, groups: { grants } })
   if (!boundary.ok)
     return Object.freeze({ ok: false, rejectCode: 'causal_boundary_uncontrolled', unsat: boundary })
+  if (swap !== null) {
+    const round = { anchor: e.anchor, probe: e.probe, seed: e.seed.canary, address: swap }
+    const s = querySwapMiss(p, { ...round, round: [...cited, ...e.window] })
+    if (typeof s === 'string') return uncontrolled(s)
+    if (s !== null)
+      return Object.freeze({ ok: false, rejectCode: 'causal_boundary_uncontrolled', unsat: s })
+  }
   if (!isAnonymous(e.anonControl) || !e.anonControl.fact.isAnonymous)
     return uncontrolled('anon_not_anonymous')
-  if (!wireDenied(p, e.anonControl)) return uncontrolled('anon_not_denied')
+  if (
+    !wireDenied(p, e.anonControl) &&
+    !(swap !== null && anonWithholdsKey(p, e.anonControl, swap.key))
+  )
+    return uncontrolled('anon_not_denied')
   const canaries = m.kind === 'write' ? [e.seed.canary, m.mutation.canary] : [e.seed.canary]
   const exposed = (c: string): boolean =>
     responseShows(p, e.anonControl, c) || requestCarries(p, e.anonControl, c) !== false

@@ -18,8 +18,12 @@
  *    `user-id:password`) readings, relay candidates only. `blind` (fail closed) on an undecodable segment, query, lossy, undecodable or
  *    non-JSON non-form request body (a repeated form key or malformed escape too), or an unreadable (masked,
  *    malformed) unattested credential.
- *  - `issued`: JSON response body leaves (wire numerals plus their decoded reading), `Location` target values and `Set-Cookie` values; `null` on a partial,
- *    repeated-key or non-JSON response body or an unobserved header plane.
+ *  - `issued`: JSON response body leaves (wire numerals plus their decoded reading), `Location` target values and
+ *    `Set-Cookie` values; `null` on a partial, repeated-key or non-JSON response body or an unobserved header plane.
+ *  - `headerIssued` (E5-1, veto polarity only): every piece of every other non-volatile response header the issuer's
+ *    own request did not send and no clean refusal also carried; `null` on an unobserved header plane.
+ *  - `route` / `content` (E5-2): the target's decoded path segments, and whether the response represents a resource or
+ *    only acknowledges an action.
  *  - A JSON string leaf on a relay plane also contributes its link closure (path segments, query values and fragment,
  *    raw and decoded, recursing into a decoded component that is itself a link), exactly as a `Location` target and
  *    the request target do: a link-valued leaf relays its token however deeply it is nested.
@@ -218,6 +222,18 @@ function heldTargetValues(target: string, held: Set<string>): boolean {
   return true
 }
 
+/** E5-2: the target's decoded non-empty path segments (`null`: an undecodable one, fail closed). */
+function routeOf(pathAndQuery: string): readonly string[] | null {
+  const out: string[] = []
+  for (const seg of pathSegments(pathAndQuery)) {
+    if (seg === '') continue
+    const v = decoded(seg, false)
+    if (v === null) return null
+    out.push(v)
+  }
+  return Object.freeze(out)
+}
+
 /** The broker's credential atom key (carrier, header name lowercased / cookie name verbatim). */
 const atomKey = (carrier: 'header' | 'cookie', name: string): string =>
   JSON.stringify([carrier, name])
@@ -398,6 +414,79 @@ function cookieValue(header: string): string {
   return (eq === -1 ? pair : pair.slice(eq + 1)).trim()
 }
 
+/** One header field value's pieces: the whole value, its `;` / `,` / whitespace / `<>` runs, and each `k=v` run's `v`. */
+function headerPieces(value: string): readonly string[] {
+  const runs = [...value]
+    .map(c => (';,<> \t'.includes(c) ? ' ' : c))
+    .join('')
+    .split(' ')
+  const out = [value.trim()]
+  for (const run of runs) {
+    if (run === '') continue
+    out.push(run)
+    const eq = run.indexOf('=')
+    if (eq > 0 && eq + 1 < run.length) out.push(run.slice(eq + 1))
+  }
+  return out.filter(v => v !== '')
+}
+
+/**
+ * Every piece of every non-volatile response header field of `arm` except `Location` / `Set-Cookie` (read on their
+ * own planes); `null`: an unreadable header plane. Volatile transport headers (`Date`, `Content-Length`, trace ids)
+ * mint nothing.
+ */
+function responseHeaderPieces(p: FactEvidenceProjection, arm: CustodyArm): string[] | null {
+  const out: string[] = []
+  const names = new Set(Object.keys(arm.fact.responseHeaders).map(h => h.trim().toLowerCase()))
+  for (const name of names) {
+    if (name === 'location' || name === 'set-cookie' || isVolatileTransportHeader(name)) continue
+    const lines = p.view.wireHeaders(arm.ref, 'response', name)
+    if ('kind' in lines) return null
+    for (const l of lines) out.push(...headerPieces(p.view.read(l)))
+  }
+  return out
+}
+
+/**
+ * E5-1: header pieces the server hands out whatever the request's authorization: every piece a cleanly refused
+ * exchange's response carried (`Content-Type`, `Connection`, `Server` on the required outsider / anonymous denials). A
+ * refusal grants nothing, so such a piece is no minted key. An unreadable refusal plane attests nothing.
+ */
+function refusalHeaderPieces(
+  p: FactEvidenceProjection,
+  arms: readonly CustodyArm[],
+): ReadonlySet<string> {
+  const out = new Set<string>()
+  for (const arm of arms) {
+    if (hopOutcome(p, arm) !== 'refused') continue
+    for (const piece of responseHeaderPieces(p, arm) ?? []) out.add(piece)
+  }
+  return out
+}
+
+/**
+ * E5-1 (`tenancy-grant-seat-bounce.ts` parity): every piece, with its link closure, of every response header field
+ * that the issuer's request did not send itself (an echo mints nothing) and that no refusal also carried
+ * (`refusalHeaderPieces`): a key minted in an arbitrary header (`X-Invite-Key`, `Link`, `Refresh`), split across
+ * lines or `k=v` runs, is handed out as surely as a body leaf. `null`: an unreadable header plane (fail closed).
+ */
+function headerIssuedValues(
+  p: FactEvidenceProjection,
+  arm: CustodyArm,
+  sent: GrantHopSent,
+  ambient: ReadonlySet<string>,
+): ReadonlySet<string> | null {
+  const pieces = responseHeaderPieces(p, arm)
+  if (pieces === null) return null
+  const echoed = new Set<string>(sent.kind === 'read' ? sent.held : [])
+  for (const v of Object.values(arm.fact.requestHeaders))
+    for (const x of headerPieces(v)) echoed.add(x)
+  const out = new Set<string>()
+  for (const piece of pieces)
+    if (!echoed.has(piece) && !ambient.has(piece)) addLinkClosure(piece, out)
+  return out
+}
+
 /** The decoded wire values the response issued (`null`: a cut, non-JSON or contradicted plane). */
 function issuedValues(p: FactEvidenceProjection, arm: CustodyArm): ReadonlySet<string> | null {
   const out = new Set<string>()
@@ -413,6 +502,21 @@ function issuedValues(p: FactEvidenceProjection, arm: CustodyArm): ReadonlySet<s
   for (const l of location) if (!targetValues(p.view.read(l), out)) return null
   for (const c of cookies) out.add(cookieValue(p.view.read(c)))
   return out
+}
+
+/**
+ * E5-2: whether the response represents a resource or only acknowledges an action (`bareObjectActionGet`'s reading):
+ * no body, a JSON document with no string / number leaf (`{"ok":true}`, `{}`, `[]`), or one no decoder reads whole
+ * (repeated key, cut, over the ceiling) acknowledges; a JSON leaf or a non-JSON page represents.
+ */
+function responseContent(p: FactEvidenceProjection, arm: CustodyArm): GrantWindowHop['content'] {
+  const text = bodyText(p, arm, 'response')
+  if (text === null || text.trim() === '') return 'acknowledgement'
+  const wj = parseWireJsonText(text)
+  if (wj.kind === 'invalid_or_truncated' && wj.reason === 'malformed') return 'representation'
+  let leaves = 0
+  const read = eachParsedJsonLeaf(wj, () => leaves++)
+  return read && leaves > 0 ? 'representation' : 'acknowledgement'
 }
 
 function hopOutcome(p: FactEvidenceProjection, arm: CustodyArm): GrantHopOutcome {
@@ -436,6 +540,7 @@ function grantWindowHop(
   prober: string | null,
   grantor: string | null,
   forms: FormView,
+  ambient: ReadonlySet<string>,
 ): GrantWindowHop {
   const actor = arm.fact.isAnonymous ? null : arm.fact.canonicalActor
   const principal =
@@ -448,14 +553,18 @@ function grantWindowHop(
           : 'outsider'
   const op = p.view.decodedOperation(arm.ref)
   const cookies = p.view.wireHeaders(arm.ref, 'response', 'set-cookie')
+  const sent = sentPlanes(p, arm, forms)
   return Object.freeze({
     id: arm.fact.exchangeId,
     principal,
     effect: op.ok && op.value.isReadOperation ? 'safe_read' : 'write',
     outcome: hopOutcome(p, arm),
-    sent: sentPlanes(p, arm, forms),
+    sent,
     addressed: addressedLeaf(arm.fact.pathAndQuery),
+    route: routeOf(arm.fact.pathAndQuery),
+    content: responseContent(p, arm),
     issued: issuedValues(p, arm),
+    headerIssued: headerIssuedValues(p, arm, sent, ambient),
     setCookie: 'kind' in cookies || cookies.length !== 0 ? 'issued' : 'none',
   })
 }
@@ -492,11 +601,14 @@ export function crossTenantGrantWindow(
     }
     return formView
   }
+  const ambient = refusalHeaderPieces(p, [input.anchor, input.probe, ...input.ledger])
   const hop = (arm: CustodyArm): GrantWindowHop => {
-    const h = grantWindowHop(p, arm, prober, grantor, forms)
+    const h = grantWindowHop(p, arm, prober, grantor, forms, ambient)
     const value = input.issuedExemptions.get(h.id)
     if (value === undefined || h.principal !== 'prober' || h.issued === null) return h
-    return Object.freeze({ ...h, issued: new Set([...h.issued].filter(v => v !== value)) })
+    const drop = (plane: ReadonlySet<string>) => new Set([...plane].filter(v => v !== value))
+    const headerIssued = h.headerIssued === null ? null : drop(h.headerIssued)
+    return Object.freeze({ ...h, issued: drop(h.issued), headerIssued })
   }
   const skip = new Set([input.anchor.fact.exchangeId, input.probe.fact.exchangeId])
   return evaluateGrantWindow({
