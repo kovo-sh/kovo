@@ -167,7 +167,11 @@ async function runRetest(
     signal: t.signal,
   })
   const line = res.stdout.trim().split('\n').at(-1) ?? ''
-  return { code: res.status, summary: JSON.parse(line) as Record<string, unknown>, stderr: res.stderr }
+  return {
+    code: res.status,
+    summary: JSON.parse(line) as Record<string, unknown>,
+    stderr: res.stderr,
+  }
 }
 
 test('vulnerable target: the persisted proof reproduces -> exit 1', async t => {
