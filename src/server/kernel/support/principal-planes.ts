@@ -52,9 +52,13 @@ export type PrincipalRequestPlanes =
       readonly framing: readonly string[]
     }
 
-/** The response as the seal shows it: the whole raw wire text and its lossless JSON reading, or `unreadable`. */
+/**
+ * The response as the seal shows it: the whole raw wire text and its lossless JSON reading, or `unreadable` because
+ * the body is kept only as the host's pre-parsed record (`pre_parsed`: that record is its one reading) or is cut /
+ * unobservable (`unobserved`: a truncated capture or an exchange the seal does not admit; it may hold anything).
+ */
 export type PrincipalResponsePlanes =
-  | { readonly kind: 'unreadable' }
+  | { readonly kind: 'unreadable'; readonly cause: 'pre_parsed' | 'unobserved' }
   | { readonly kind: 'whole'; readonly text: string; readonly json: WireJson | null }
 
 export interface PrincipalPlanes {
@@ -63,7 +67,14 @@ export interface PrincipalPlanes {
 }
 
 const UNSEALED: PrincipalRequestPlanes = Object.freeze({ kind: 'unsealed' })
-const UNREADABLE: PrincipalResponsePlanes = Object.freeze({ kind: 'unreadable' })
+const UNOBSERVED: PrincipalResponsePlanes = Object.freeze({
+  kind: 'unreadable',
+  cause: 'unobserved',
+})
+const PRE_PARSED: PrincipalResponsePlanes = Object.freeze({
+  kind: 'unreadable',
+  cause: 'pre_parsed',
+})
 
 /**
  * The serialized parsed JSON reading of a request body (`''`: none or unserializable). Local, never the fact adapter's
@@ -148,7 +159,7 @@ export function sealedRequestOf(f: FactExchange): SealedRequest | null {
 /** Every plane principal `f` chose on its request and every byte served on its response (module doc). */
 export function principalPlanesOf(f: FactExchange): PrincipalPlanes {
   const view = sealFactCustodyView([f])
-  if (view === null) return Object.freeze({ request: UNSEALED, response: UNREADABLE })
+  if (view === null) return Object.freeze({ request: UNSEALED, response: UNOBSERVED })
   return Object.freeze({ request: requestPlanesIn(view, f), response: responsePlanesIn(view, f) })
 }
 
@@ -158,7 +169,8 @@ function responsePlanesIn(view: CustodyView | null, f: FactExchange): PrincipalR
     const json = res.text.trim() === '' ? null : parseWireJsonText(res.text)
     return Object.freeze({ kind: 'whole', text: res.text, json })
   }
-  return res?.kind === 'none' ? Object.freeze({ kind: 'whole', text: '', json: null }) : UNREADABLE
+  if (res?.kind === 'none') return Object.freeze({ kind: 'whole', text: '', json: null })
+  return res?.kind === 'lossy' ? PRE_PARSED : UNOBSERVED
 }
 
 /**
@@ -223,8 +235,7 @@ const surviving = (f: FactExchange, r: unknown): boolean => {
  * Whether a GraphQL / tRPC / JSON-RPC response serves a surviving `data` member (any non-null field) or `result`, in ANY
  * reading: the raw sealed text (both readings of a repeated key, so a later `"result": null` never hides a served one)
  * and the builder's folded record. `served`: some reading serves one; `cut`: the wire JSON text ends early, so it may
- * hold one; `none`: no reading does (another transport, or an unreadable body whose folded record holds none: the
- * caller's envelope check decides its standing).
+ * hold one (also a cut / unobservable body whose folded record holds none: pmr-566d9408f6a9); `none`: no reading does.
  */
 export type StructuredResult = 'served' | 'cut' | 'none'
 export function structuredResultOf(f: FactExchange, planes: PrincipalPlanes): StructuredResult {
@@ -241,7 +252,8 @@ export function structuredResultOf(f: FactExchange, planes: PrincipalPlanes): St
  * c60-9ec9e66aef: every JSON reading of a response body, sealed so no last-wins fold hides one. `read`: the readings
  * of the raw sealed wire text (the one value, or BOTH the first-wins and last-wins readings of a repeated key) plus the
  * builder's folded record (the only reading of a body kept pre-parsed). `cut`: the wire JSON text ends early or overruns
- * the ceiling, so it may hold anything; every caller folds it fail closed.
+ * the ceiling, or the body is cut / unobservable (pmr-566d9408f6a9: never its last-wins fold alone, which may hide a
+ * repeated key's other reading), so it may hold anything; every caller folds it fail closed.
  */
 export type SealedJsonReadings =
   | { readonly kind: 'read'; readonly readings: readonly unknown[] }
@@ -249,9 +261,22 @@ export type SealedJsonReadings =
 const CUT: SealedJsonReadings = Object.freeze({ kind: 'cut' })
 
 function readingsIn(f: FactExchange, response: PrincipalResponsePlanes): SealedJsonReadings {
-  const wire = response.kind === 'whole' ? jsonReadings(response.json) : []
+  const wire =
+    response.kind === 'whole' ? jsonReadings(response.json) : unreadableReadings(response.cause)
   if (wire === 'cut') return CUT
   return Object.freeze({ kind: 'read', readings: Object.freeze([...wire, f.responseJson]) })
+}
+
+/** pmr-566d9408f6a9: a pre-parsed body's one reading is its record; a cut / unobservable body is never its fold alone. */
+function unreadableReadings(cause: 'pre_parsed' | 'unobserved'): readonly unknown[] | 'cut' {
+  switch (cause) {
+    case 'pre_parsed':
+      return []
+    case 'unobserved':
+      return 'cut'
+    default:
+      return assertNeverJson(cause)
+  }
 }
 
 /**
