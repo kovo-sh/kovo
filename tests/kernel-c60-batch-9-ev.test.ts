@@ -15,12 +15,12 @@ import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { evaluateComputeExprOracle } from '../src/server/kernel/oracles/compute-expr.ts'
 import {
   operandOutsideExpr,
   requestPlanes,
   requestText,
 } from '../src/server/kernel/support/compute-expr-wire.ts'
+import { reasonOf, replayLegacyComputeExprPin } from './helpers/algebraic-eval-round-kit.ts'
 import {
   evaluateStalePrivilegeUseGuard,
   type StalePrivilegeEntry,
@@ -219,10 +219,10 @@ describe('C60-BATCH-9 R3-05 review: a cut store response never empties the twin 
     assert.deepEqual([...new Set(review.kernelPins.map(p => p.side))].sort(), ['fp', 'tp'])
   })
 
+  // P2-2D-4a1: `compute_expr` settles on the `algebraic_eval` round; the recorded legacy pins replay as rejections.
   for (const p of review.kernelPins)
-    it(`${p.side} ${p.id}`, () => {
-      const v = evaluateComputeExprOracle(structuredClone(p.input) as never)
-      assert.equal(v.reasonCode, p.expected.reasonCode)
-      assert.equal(v.reasonCode === 'confirmed', p.expected.confirmed)
+    it(`${p.side} ${p.id} replays as a rejection`, () => {
+      const r = replayLegacyComputeExprPin(structuredClone(p.input))
+      assert.equal(r.ok, false, `${p.id}: ${reasonOf(r)}`)
     })
 })

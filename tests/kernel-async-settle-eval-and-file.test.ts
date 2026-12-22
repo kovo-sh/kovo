@@ -1,9 +1,10 @@
 // @kernel
 /**
- * C55 M4 async `kovo.settle` readbacks in the confirmation kernel (`compute_expr` stored renders `pendingReads`,
- * `file_boundary` `out_of_root_read` `asyncReadback`): every `kernelPins` entry of
- * `tests/parity/corpus/r305-async-settle-preexisting-witness-fp.json` (settled clean TP twins + rejecting FP variants)
- * runs against the real oracles, plus synchronous-path parity (an absent series leaves the verdict unchanged).
+ * C55 M4 async `kovo.settle` readbacks in the confirmation kernel (`file_boundary` `out_of_root_read`
+ * `asyncReadback`): every `kernelPins` entry of `tests/parity/corpus/r305-async-settle-preexisting-witness-fp.json`
+ * (settled clean TP twins + rejecting FP variants) runs against the real oracle, plus synchronous-path parity (an absent
+ * series leaves the verdict unchanged). Its `compute_expr` pins (recorded by the deleted legacy oracle) replay through
+ * the `algebraic_eval` round as rejections (P2-2D-4a1; the host now replays a deferred render series per twin).
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -11,16 +12,13 @@ import { dirname, join } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import {
-  evaluateComputeExprOracle,
-  type ComputeExprStoredInput,
-} from '../src/server/kernel/oracles/compute-expr.ts'
-import {
   attestFileBoundarySentinel,
   evaluateFileBoundaryOracle,
   type FileBoundaryInput,
 } from '../src/server/kernel/oracles/file-boundary.ts'
 import { createHostVerifiedExchangeWitness } from '../src/server/kernel/oracles/sca-corroborated-cve.ts'
 import { sealWitnessedWireExchange } from '../src/server/kernel/wire-leaves.ts'
+import { reasonOf, replayLegacyComputeExprPin } from './helpers/algebraic-eval-round-kit.ts'
 
 const CASE_PATH = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -61,7 +59,8 @@ const tpInput = (oracle: Pin['oracle']): Rec => {
   return structuredClone(tp.input)
 }
 const runFile = (raw: Rec) => evaluateFileBoundaryOracle(hostObjects(raw) as FileBoundaryInput)
-const runCompute = (raw: Rec) => evaluateComputeExprOracle(raw as unknown as ComputeExprStoredInput)
+/** `compute_expr` settles on the `algebraic_eval` round (P2-2D-4a1): a recorded legacy pin replays as a rejection. */
+const runCompute = (raw: Rec) => replayLegacyComputeExprPin(raw)
 
 describe('async settle readbacks: corpus pins (@kernel)', () => {
   it('is a rejecting FP case covering the touched kernel files with TP twins for both oracles', () => {
@@ -92,7 +91,12 @@ describe('async settle readbacks: corpus pins (@kernel)', () => {
   for (const p of corpus.kernelPins) {
     it(`${p.side} ${p.oracle} ${p.id} -> ${p.expected.reasonCode}`, () => {
       const raw = structuredClone(p.input)
-      const v = p.oracle === 'file_boundary' ? runFile(raw) : runCompute(raw)
+      if (p.oracle === 'compute_expr') {
+        const r = runCompute(raw)
+        assert.equal(r.ok, false, `${p.id}: ${reasonOf(r)}`)
+        return
+      }
+      const v = runFile(raw)
       assert.equal(v.reasonCode, p.expected.reasonCode, `${p.id}: ${v.reason}`)
       assert.equal(v.confirmed, p.expected.confirmed, p.id)
       assert.equal(v.rejectedBy, p.side === 'fp' ? p.expected.reasonCode : null)
@@ -132,29 +136,6 @@ describe('async settle readbacks: witness and synchronous-path parity (@kernel)'
       raw.asyncReadback = bad
       assert.equal(runFile(raw).rejectedBy, 'malformed_input')
     }
-  })
-
-  it('compute_expr: the settled render of challenge B is the witness', () => {
-    const v = runCompute(tpInput('compute_expr'))
-    assert.equal(v.confirmed, true)
-    assert.equal(v.witnessExchangeId, 'b-eval')
-  })
-
-  it('compute_expr: dropping every pendingReads series keeps the single-read verdict', () => {
-    const raw = tpInput('compute_expr')
-    for (const k of ['inertControl', 'challengeA', 'challengeB'])
-      delete (raw[k] as Rec).pendingReads
-    const v = runCompute(raw)
-    assert.equal(v.confirmed, true)
-    assert.equal(v.witnessExchangeId, 'b-eval')
-  })
-
-  it('compute_expr: a control series read after the first challenge store is out of order', () => {
-    const raw = tpInput('compute_expr')
-    const ctl = raw.inertControl as { pendingReads: Rec[]; evalExchange: Rec }
-    ctl.pendingReads[0]!.seq = 5
-    ctl.evalExchange.seq = 6
-    assert.equal(runCompute(raw).rejectedBy, 'order_violation')
   })
 })
 
