@@ -79,7 +79,7 @@ export async function runProveWebsocket(
   // Same persona gate as `kovo.http`: unknown personas fail closed before any wire write.
   let persona: string
   try {
-    persona = dispatchPersonaOf(core, state, input.persona ?? ANONYMOUS_PERSONA)
+    persona = dispatchPersonaOf(core, state, input.persona ?? ANONYMOUS_PERSONA, 'canonical_only')
   } catch (err) {
     const code = hostReasonCodeOf(err) ?? 'unknown_persona'
     throw new ProveHttpTransportError(`kovo.ws: ${(err as Error).message}`, `ws_${code}`)

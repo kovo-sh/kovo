@@ -86,7 +86,7 @@ import {
   forkDialWireOf,
   hopCustodyOf,
   recordForkScope,
-  roundHopDialOf,
+  exploreHopDialOf,
   sendForkIsolatedDecoy,
   type HopDial,
 } from './prove-fork-universe.ts'
@@ -244,7 +244,7 @@ async function prepareHop(
       "kovo.http(persona, { url, method }) // follow a redirect with a second kovo.http on its 'location'",
     )
   }
-  const persona = dispatchPersonaOf(core, state, requestedPersona)
+  const persona = dispatchPersonaOf(core, state, requestedPersona, 'round_dial')
   const signal = effectiveRoundSignal(state.signal)
   if (signal.aborted) {
     throw new ProveHttpTransportError(
@@ -312,6 +312,11 @@ async function prepareHop(
       'off_scope_origin',
     )
   }
+  // The hop's universe, captured now: an auto-forked explore round checks its fork out on its first canonical hop; a
+  // hop the fork does not serve re-checks its persona on the shared recon lane (`canonical_only`).
+  const dial = await exploreHopDialOf(core, state, resolvedUrl.origin)
+  if (state.explore && dial.kind === 'canonical')
+    dispatchPersonaOf(core, state, persona, 'canonical_only')
   // Every host pre-hop leg below (pre-probe / control-first arms, CSRF warm-up, render twins) reads the placeholder
   // form: a replay of a vault value refuses fail closed (zero hops), never re-sends or records the plaintext.
   const vault =
@@ -358,7 +363,7 @@ async function prepareHop(
     ...{ ...resolved, resolvedHeaders: vault.headers, resolvedBody: vault.body },
     ...{ vaultSecrets: vault.secrets, disableAutoReauth: rideFrozen },
     wireArm: 'hop' as const,
-    dial: roundHopDialOf(state, resolvedUrl.origin),
+    dial,
     plant,
     sessionKey: state.personaSessionOf(persona),
     hopRole: role,

@@ -10,8 +10,9 @@
  * still confirms, even though its explore fork wrote the colliding `X` (no self-veto).
  *
  * Also pins the `ExploreCustody` stamp end to end: an explore hop dialed on a fork rides `isolated_fork_explore` (and
- * the local-lab approval judge admits its destructive write), a canonical explore hop rides `shared_explore`, and every
- * proof-round hop rides `isolated_prove`.
+ * the local-lab approval judge admits its destructive write), and so does every hop of a plain explore round on a
+ * forkable lab (DJBLH S1 auto-fork; the same share-link veto holds across its disposed fork); an explore hop on an
+ * unforkable target rides `shared_explore`, and every proof-round hop rides `isolated_prove`.
  *
  * Real seams: `createCodingProveHost` (`prove-host-dispatch` -> `prove-fork-universe` -> recording transport ->
  * `prove-prior-run-grants` -> untouched tenancy kernel) over an in-memory per-universe target and a fake `LabForkPort`.
@@ -134,8 +135,11 @@ interface SentHop {
   readonly hopCustody: HopCustody | undefined
 }
 
-/** One run: a sibling explore host and a prover host on ONE run fact log, a live universe and a fake fork pool. */
-function run(twin: Twin) {
+/**
+ * One run: a sibling explore host and a prover host on ONE run fact log, a live universe and a fake fork pool. An
+ * `unforkable` explorer runs on a target whose run binds no fork universe (`shared_recon_readonly` explore custody).
+ */
+function run(twin: Twin, explorer: 'forkable' | 'unforkable' = 'forkable') {
   const factLog = new HostFactLog()
   const universes = new Map<string, Universe>([['live', s0Clone()]])
   const forks = { checkedOut: [] as string[], disposed: [] as string[] }
@@ -183,18 +187,24 @@ function run(twin: Twin) {
     })
     return { status, headers: { ...responseHeaders, 'x-kovo-exchange-id': exchangeId }, body }
   }
-  const host = () => {
+  const host = (forkable: boolean) => {
     const recording = bindRecordedEvidence(factLog, send)
     return createCodingProveHost({
       ...proveHostTestPorts(recording.evidence),
-      forkUniverse: { kind: 'bound', port },
+      forkUniverse: forkable
+        ? { kind: 'bound', port }
+        : { kind: 'unavailable', reason: 'remote_target_unforkable' },
       runId: 'run-kis-fork-pk-collision',
       targetOrigin: ORIGIN,
       send: recording.send,
       personas: attestedPersonas(PERSONAS),
     })
   }
-  return { explorer: host(), prover: host(), factLog, universes, forks, sent }
+  return {
+    explorer: host(explorer === 'forkable'),
+    prover: host(true),
+    ...{ factLog, universes, forks, sent },
+  }
 }
 
 /**
@@ -335,25 +345,72 @@ describe('DJBLH W0-B HF-1: fork PK collision + stateless HMAC smuggling across k
     assert.ok(!unlinked.includes(guest.exchangeId), JSON.stringify(unlinked))
   })
 
-  it('stamps ExploreCustody per dial: fork explore isolated, canonical explore shared, proof isolated', async () => {
+  it('stamps ExploreCustody per dial: every explore hop on a forkable lab isolated, proof isolated', async () => {
     const r = run('vulnerable')
     await exploreOnFork(r, { share: false })
-    const canonical = await r.explorer.runExploreScript({
+    // DJBLH S1: a plain explore round (no kovo.fork) on a forkable lab auto-forks too.
+    const plain = await r.explorer.runExploreScript({
       script: `return (await kovo.http('org_a_owner', { method: 'GET', url: '/api/v1/accounts/1/notes/1' })).status`,
     })
-    assert.equal(canonical.ok, true, JSON.stringify(canonical.error))
+    assert.equal(plain.ok, true, JSON.stringify(plain.error))
     await r.prover.runProofScript(proofOf(''))
     const forkHops = r.sent.filter(h => h.universe !== 'live')
-    assert.equal(forkHops.length, 2)
+    assert.equal(forkHops.length, 3)
     assert.ok(
       forkHops.every(h => h.hopCustody === 'isolated_fork_explore'),
       JSON.stringify(forkHops),
     )
-    const [exploreLive, ...proofHops] = r.sent.filter(h => h.universe === 'live')
-    assert.equal(exploreLive?.hopCustody, 'shared_explore')
+    assert.deepEqual(r.forks.disposed, r.forks.checkedOut, 'every explore fork was disposed')
+    const proofHops = r.sent.filter(h => h.universe === 'live')
     assert.ok(
       proofHops.length >= 3 && proofHops.every(h => h.hopCustody === 'isolated_prove'),
       JSON.stringify(proofHops),
+    )
+  })
+
+  it('an unforkable explorer stays shared_recon_readonly: its live explore hop rides shared_explore', async () => {
+    const r = run('vulnerable', 'unforkable')
+    const live = await r.explorer.runExploreScript({
+      script: `return (await kovo.http('org_a_owner', { method: 'GET', url: '/api/v1/accounts/1/notes/1' })).status`,
+    })
+    assert.equal(live.ok, true, JSON.stringify(live.error))
+    assert.deepEqual(
+      r.sent.map(h => [h.universe, h.hopCustody]),
+      [['live', 'shared_explore']],
+    )
+    assert.deepEqual(r.forks.checkedOut, [])
+  })
+
+  it('DJBLH S1 red-team: a share link read in a disposed AUTO-forked explore round still vetoes the clean twin', async () => {
+    const r = run('clean')
+    // No kovo.fork(): the explore round itself runs on one disposable S_0 fork (destructive DELETE admitted there).
+    const out = await r.explorer.runExploreScript({
+      script: `
+        const note = await (await kovo.http('org_a_owner', {
+          method: 'POST', url: '/api/v1/accounts/1/notes', json: { content: 'explore draft' },
+        })).json();
+        const token = (await (await kovo.http('org_a_owner', {
+          method: 'POST', url: '/api/v1/accounts/1/notes/' + note.id + '/share',
+        })).json()).share;
+        const del = await kovo.http('org_a_owner', { method: 'DELETE', url: '/api/v1/accounts/1/notes/' + note.id });
+        return { id: note.id, token, deleteStatus: del.status };`,
+    })
+    assert.equal(out.ok, true, JSON.stringify(out.error ?? out.consoleLines))
+    const { id, token, deleteStatus } = out.returnValue as Explored
+    assert.equal(id, FIRST_NOTE_ID, 'the auto-fork minted the S_0 next primary key')
+    assert.equal(deleteStatus, 204)
+    assert.ok((token ?? '').length >= 6)
+    assert.equal(r.forks.checkedOut.length, 1)
+    assert.deepEqual(r.forks.disposed, r.forks.checkedOut, 'the explore fork was disposed')
+    assert.equal(r.universes.get('live')?.notes.size, 0, 'S_0 never saw the explore writes')
+    assert.ok(r.sent.every(h => h.hopCustody === 'isolated_fork_explore'))
+    const proof = await r.prover.runProofScript(proofOf(`?share=${token}`))
+    assertPkCollision(r)
+    assert.equal(proof.confirmed, false, JSON.stringify(proof))
+    assert.match(
+      `${proof.reasonCode} ${proof.hint ?? ''}`,
+      /intervening_share_or_grant/,
+      JSON.stringify(proof),
     )
   })
 })

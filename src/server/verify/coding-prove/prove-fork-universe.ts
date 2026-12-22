@@ -40,8 +40,11 @@ export const KOVO_FORK_USAGE =
 export const KOVO_RACE_FORK_USAGE =
   "await kovo.raceFork(async twin => { ... }) (runs twice: twin 'serial' then 'parallel', each on a fresh fork)"
 
-/** What a fork-dialed exchange was: a probe-fork hop, a race twin hop, or a chain ablation decoy on its sibling. */
-export type ForkScopeRole = 'probe' | 'race_parallel' | 'race_serial' | 'ablation'
+/**
+ * What a fork-dialed exchange was: an auto-forked explore round hop, a probe-fork hop, a race twin hop, or a chain
+ * ablation decoy on its sibling.
+ */
+export type ForkScopeRole = 'explore' | 'probe' | 'race_parallel' | 'race_serial' | 'ablation'
 
 /** Where one prepared hop's socket dials: the live target, or one host-checked-out fork universe. */
 export type HopDial =
@@ -95,6 +98,60 @@ export function hopCustodyOf(
   }
 }
 
+/**
+ * DJBLH S1: the custody ONE explore round rides, fixed when it opens from the run's fork universe. On a forkable lab
+ * (`core.forkUniverse.kind === 'bound'`) every canonical-origin `kovo.http` hop dials ONE disposable `S_0` fork
+ * (`isolated_fork_explore`): every seeded persona sends and destructive writes are admitted (`exploreSendableAll`).
+ * An unforkable target keeps `shared_recon_readonly`: recon personas only, destructive writes refused. The union makes
+ * `exploreSendableAll === true` iff the custody is `isolated_fork_explore` a compile-time fact.
+ */
+export type ExploreRoundCustody =
+  | { readonly custody: 'shared_recon_readonly'; readonly exploreSendableAll: false }
+  | { readonly custody: 'isolated_fork_explore'; readonly exploreSendableAll: true }
+
+/**
+ * The explore round's fork lifecycle (`RoundForkLedger.explore`). `shared_recon_readonly`: no fork universe (and every
+ * proof round, which never reads it). `fork_on_first_hop`: the round's first canonical-origin `kovo.http` hop checks
+ * one fork out (memoized, so concurrent hops share it; `null` until then; a failed checkout turns the round
+ * `shared_recon_readonly`); `fork_released`: the round drained and its
+ * fork was disposed, so a straggling hop fails closed instead of reaching the shared target as a reserved persona.
+ */
+export type ExploreForkState =
+  | { readonly kind: 'shared_recon_readonly' }
+  | { readonly kind: 'fork_on_first_hop'; readonly checkout: Promise<ForkCheckout> | null }
+  | { readonly kind: 'fork_released' }
+
+const SHARED_EXPLORE_FORK: ExploreForkState = Object.freeze({ kind: 'shared_recon_readonly' })
+
+/** The explore fork state a round opens with: a fork-on-first-hop explore round only on a bound fork universe. */
+export function exploreForkStateOf(
+  core: Pick<ProveHostCore, 'forkUniverse'>,
+  explore: boolean,
+): ExploreForkState {
+  if (!explore) return SHARED_EXPLORE_FORK
+  switch (core.forkUniverse.kind) {
+    case 'bound':
+      return { kind: 'fork_on_first_hop', checkout: null }
+    case 'unavailable':
+      return SHARED_EXPLORE_FORK
+    default:
+      return assertNever(core.forkUniverse, 'ProveForkUniversePort')
+  }
+}
+
+/** The {@link ExploreRoundCustody} of a round's explore fork state (a released fork keeps its isolated custody). */
+export function exploreRoundCustodyOf(fork: Pick<RoundForkLedger, 'explore'>): ExploreRoundCustody {
+  switch (fork.explore.kind) {
+    case 'shared_recon_readonly':
+      return { custody: 'shared_recon_readonly', exploreSendableAll: false }
+    case 'fork_on_first_hop':
+    case 'fork_released':
+      return { custody: 'isolated_fork_explore', exploreSendableAll: true }
+    default:
+      return assertNever(fork.explore, 'ExploreForkState')
+  }
+}
+
 /** One recorded round exchange that dialed a fork. */
 export interface ForkScopedExchange {
   readonly exchangeId: string
@@ -123,15 +180,23 @@ export interface RoundForkLedger {
   readonly scopes: ForkScopedExchange[]
   /** The active probe fork's answered hops in record order (cleared when the probe fork is disposed). */
   readonly probeSends: ForkProbeSend[]
+  /** An explore round's auto-fork lifecycle ({@link ExploreForkState}); `shared_recon_readonly` in a proof round. */
+  explore: ExploreForkState
 }
 
-export const newRoundForkLedger = (): RoundForkLedger => ({
+/** A fresh round fork ledger on the canonical dial, opening with `explore` ({@link exploreForkStateOf}). */
+export const newRoundForkLedger = (explore: ExploreForkState): RoundForkLedger => ({
   entered: false,
   used: false,
   active: CANONICAL_DIAL,
   scopes: [],
   probeSends: [],
+  explore,
 })
+
+/** A ledger for a round state no fork universe backs (`newRoundExecLedgers`): shared recon custody. */
+export const newSharedRoundForkLedger = (): RoundForkLedger =>
+  newRoundForkLedger(SHARED_EXPLORE_FORK)
 
 const FORKED_ROUND_LIVE_HOP =
   'fork_scope_unsupported — this round ran on a fork universe: no later hop may reach the live target'
@@ -147,9 +212,90 @@ export function roundHopDialOf(state: Pick<RoundState, 'fork'>, origin: string):
   const { active, used } = state.fork
   if (active.kind === 'canonical' && used)
     throw forkMisuse('kovo.fork', FORKED_ROUND_LIVE_HOP, KOVO_FORK_USAGE, 'fork_scope_unsupported')
-  if (active.kind === 'fork' && origin !== active.fork.canonicalOrigin)
+  if (active.kind === 'fork' && origin !== active.fork.canonicalOrigin) {
+    // An explore round's auto-fork serves only the canonical origin: another allowed origin keeps shared recon custody
+    // (its persona re-check is the dispatcher's `canonical_only` plane).
+    if (active.role === 'explore') return CANONICAL_DIAL
     throw forkMisuse('kovo.fork', FORK_OFF_TARGET_HOP, KOVO_FORK_USAGE, 'fork_scope_unsupported')
+  }
   return active
+}
+
+const EXPLORE_FORK_USAGE =
+  'kovo.http(persona, req) in an explore round on a forkable lab dials one disposable fork of the booted target'
+
+/**
+ * The dial of an explore hop to `origin` (DJBLH S1): on a `fork_on_first_hop` round, the first canonical-origin hop
+ * outside a `kovo.fork` scope checks out the round's ONE explore fork (memoized) and makes it the round's active dial,
+ * then every hop resolves through {@link roundHopDialOf}. A failed checkout makes the round unforkable: it turns
+ * `shared_recon_readonly` (the dispatcher re-checks the hop's persona on the narrower `canonical_only` recon lane, so a
+ * reserved persona still fails closed as `persona_reserved_for_prove`). A hop after the round released its fork throws
+ * `fork_unavailable`.
+ */
+export async function exploreHopDialOf(
+  core: Pick<ProveHostCore, 'forkUniverse' | 'onCounter' | 'targetOrigin'>,
+  state: Pick<RoundState, 'fork' | 'signal' | 'explore'>,
+  origin: string,
+): Promise<HopDial> {
+  const ledger = state.fork
+  const canonical = new URL(core.targetOrigin).origin
+  const pending = ledger.active.kind === 'canonical' && !ledger.used && !ledger.entered
+  if (!state.explore || !pending || origin !== canonical) return roundHopDialOf(state, origin)
+  const explore = ledger.explore
+  switch (explore.kind) {
+    case 'shared_recon_readonly':
+      return roundHopDialOf(state, origin)
+    case 'fork_released':
+      throw forkMisuse(
+        'kovo.http',
+        'fork_unavailable — the explore round already released its fork universe',
+        EXPLORE_FORK_USAGE,
+        'fork_unavailable',
+      )
+    case 'fork_on_first_hop':
+      break
+    default:
+      return assertNever(explore, 'ExploreForkState')
+  }
+  const checkout = explore.checkout ?? checkoutFork(core, state)
+  if (explore.checkout === null) ledger.explore = { kind: 'fork_on_first_hop', checkout }
+  const out = await checkout
+  if (ledger.explore.kind === 'fork_released')
+    throw forkMisuse(
+      'kovo.http',
+      'fork_unavailable — the explore round already released its fork universe',
+      EXPLORE_FORK_USAGE,
+      'fork_unavailable',
+    )
+  if (out.kind === 'unavailable') {
+    // A bound port whose lab cannot fork (no lab DB, a remote scope): the round is unforkable, so it rides
+    // `shared_recon_readonly` from here on (recon personas only, destructive writes refused by the judge).
+    core.onCounter?.(`${FORK_COUNTER}.explore_unavailable`)
+    if (ledger.explore.kind === 'fork_on_first_hop') ledger.explore = SHARED_EXPLORE_FORK
+    return roundHopDialOf(state, origin)
+  }
+  // The first hop to resolve the checkout installs the dial (a concurrent `kovo.fork` entry keeps its own scope).
+  if (ledger.active.kind === 'canonical' && !ledger.used && !ledger.entered) {
+    core.onCounter?.(`${FORK_COUNTER}.explore_checked_out`)
+    ledger.active = dialOf('explore', out.fork, core.targetOrigin)
+  }
+  return roundHopDialOf(state, origin)
+}
+
+/**
+ * Release an explore round's auto-fork once the round fully drained (cleanups included): the state turns
+ * `fork_released` first (a straggling hop then fails closed), then a checked-out fork is disposed (a teardown failure
+ * surfaces). A round that never checked one out, or rides shared recon custody, releases nothing.
+ */
+export async function releaseExploreFork(state: Pick<RoundState, 'fork'>): Promise<void> {
+  const explore = state.fork.explore
+  if (explore.kind !== 'fork_on_first_hop') return
+  state.fork.explore = { kind: 'fork_released' }
+  if (state.fork.active.kind === 'fork' && state.fork.active.role === 'explore')
+    state.fork.active = CANONICAL_DIAL
+  if (explore.checkout === null) return
+  const out = await explore.checkout
+  if (out.kind === 'forked') await out.fork.dispose()
 }
 
 /** The universe a dial reaches (`canonical` / `fork:<forkId>`): host per-universe memo keys (CSRF warm-up). */

@@ -139,7 +139,7 @@ function proveRoundSendable(grant: readonly ResolvedPersona[]) {
   )
   assert.equal(state.explore, false)
   return {
-    ids: sendablePersonasOf(core, state).map(p => p.id),
+    ids: sendablePersonasOf(core, state, 'round_dial').map(p => p.id),
     views: sandboxPersonasOf(core, state),
   }
 }

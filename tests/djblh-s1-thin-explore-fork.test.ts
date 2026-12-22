@@ -1,0 +1,309 @@
+/**
+ * DJBLH S1 thin explore fork (`<2s`, `$0`, zero LLM): `runExploreScript` on a forkable lab auto-forks.
+ *
+ * On a lab whose run binds a fork universe (`core.forkUniverse.kind === 'bound'`), an explore round's first
+ * canonical-origin `kovo.http` hop checks out ONE disposable fork of the frozen `S_0` (`isolated_fork_explore`): every
+ * seeded persona is sendable (`kovo.personas[*].exploreSendable`, the `prove_lane` pair included) and the local-lab
+ * approval judge admits the round's destructive `DELETE` / `PATCH` writes, while the live target never sees them. The
+ * fork is disposed once the round drains. An unforkable target (`unavailable`) keeps `shared_recon_readonly`: the
+ * `prove_lane` pair stays `persona_reserved_for_prove` and a destructive write is `shared_recon_destructive_refused`.
+ * A bound port whose lab cannot fork (checkout `unavailable`) turns the round `shared_recon_readonly` with the same
+ * refusals, and a non-fork plane (an explore hop to another allowed origin) keeps the recon lane.
+ *
+ * Real seams: `createCodingProveHost` (`prove-host-dispatch` -> `prove-fork-universe` -> `prove-host-persona-sessions`)
+ * with the production persona projection (`resolvePersonas(...).prove`) and the real local-lab approval judge
+ * (`buildV9Grant(...).isStateChangeApproved`) inside the fake transport.
+ */
+import assert from 'node:assert/strict'
+import { after, before, describe, it } from 'node:test'
+import type { PersonaCustodyPolicy } from '../src/domain/persona.ts'
+import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
+import type { HopCustody } from '../src/server/core/ports/kovo-scan-runtime-http.ts'
+import { resolvePersonas } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
+import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
+import type { LiveRunGraph } from '../src/server/engine/live-adapters.ts'
+import { projectV9Principals } from '../src/server/engine/live-bootstrap.ts'
+import { buildV9Grant } from '../src/server/engine/live-seam-helpers.ts'
+import type { Run } from '../src/server/store.ts'
+import type { ProveForkUniversePort } from '../src/server/verify/coding-prove/prove-host-ports.ts'
+import {
+  createCodingProveHost,
+  type CodingProveHostOptions,
+} from '../src/server/verify/coding-prove/prove-host.ts'
+import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+
+const ORIGIN = 'http://127.0.0.1:4021'
+const ASSETS = 'http://127.0.0.1:4022'
+
+const grantPersona = (
+  id: string,
+  tenant: string,
+  custody: PersonaCustodyPolicy,
+  roleLabel: string,
+): ResolvedPersona => ({
+  id,
+  handle: id,
+  roleLabel,
+  tenantRef: tenant,
+  custody,
+  lifecycle: 'shared',
+  originAllowlist: [ORIGIN, ASSETS],
+  authKind: 'header',
+  headerName: 'x-api-key',
+  secret: `secret-${id}`,
+  canaryMarkers: [],
+})
+
+/** Two dedicated `recon_only` seats beside the isolated `prove_lane` pair (prober tenant-a, owner tenant-b). */
+const GRANT = [
+  grantPersona('recon_r1', 'tenant-e', 'recon_only', 'member'),
+  grantPersona('recon_r2', 'tenant-f', 'recon_only', 'member'),
+  grantPersona('prove_p1', 'tenant-a', 'prove_lane', 'member'),
+  grantPersona('prove_p2', 'tenant-b', 'prove_lane', 'owner'),
+]
+
+function provePersonas(): CodingProveHostOptions['personas'] {
+  const personas = new Map(GRANT.map(p => [p.id, p]))
+  const seam = {
+    swarmRuntime: { personas },
+    principals: projectV9Principals(personas).principals,
+  } as unknown as V9Option7ExecutionSeam
+  return attestedPersonas(resolvePersonas(seam).prove)
+}
+
+/** The real local-lab approval judge of a tier-3 `auto_review` run (the broker's state-change decision). */
+function localLabJudge() {
+  const runRow = {
+    id: 'run-djblh-s1',
+    projectId: 'proj-lab',
+    candidates: [{ id: 'c1', origin: ORIGIN }],
+    approved: ['c1'],
+    capabilityTier: 3,
+    approvalPolicy: 'auto_review',
+    status: 'running',
+    scopeRevision: 1,
+    maxRpsPerOrigin: 10,
+  } as unknown as Run
+  const host = {
+    storage: {
+      project: () => ({ environment: 'local-lab', tenantId: 't1' }),
+      scopePolicy: () => ({}),
+      run: () => runRow,
+      worker: () => undefined,
+      event: () => undefined,
+    },
+    canaryBroker: {},
+    signal: new AbortController().signal,
+    permitted: () => true,
+  } as unknown as LiveRunGraph
+  const approve = buildV9Grant(
+    host,
+    runRow,
+    'asg-lab',
+    new Map(),
+    [],
+    'prove_or_fork',
+  ).isStateChangeApproved!
+  return (method: string, path: string, hopCustody: HopCustody) =>
+    approve(ORIGIN, method, path, { hopCustody, body: null, headers: {} })
+}
+
+interface SentHop {
+  readonly persona: string | null
+  readonly method: string
+  readonly url: string
+  readonly universe: string
+  readonly hopCustody: HopCustody | undefined
+}
+
+type ForkMode = 'forkable' | 'unforkable' | 'checkout_fails'
+
+/** One explore host over a fake transport (the judge refuses a destructive shared write before the wire). */
+function labOf(mode: ForkMode) {
+  const forks = { checkedOut: [] as string[], disposed: [] as string[] }
+  const forkUniverse: ProveForkUniversePort =
+    mode === 'unforkable'
+      ? { kind: 'unavailable', reason: 'remote_target_unforkable' }
+      : {
+          kind: 'bound',
+          port: {
+            fork: async () => {
+              if (mode === 'checkout_fails') return { kind: 'unavailable', reason: 'no_lab_db' }
+              const forkId = `kovo_fork_${String(forks.checkedOut.length + 1).padStart(16, '0')}`
+              forks.checkedOut.push(forkId)
+              const dispose = async () => void forks.disposed.push(forkId)
+              return { kind: 'forked', fork: { forkId, origin: 'http://127.0.0.1:41001', dispose } }
+            },
+          },
+        }
+  const sent: SentHop[] = []
+  const counters: string[] = []
+  const judge = localLabJudge()
+  const send: CodingProveHostOptions['send'] = async (persona, req) => {
+    const url = new URL(req.url)
+    const method = (req.method ?? 'GET').toUpperCase()
+    const hopCustody = (req as { readonly hopCustody?: HopCustody }).hopCustody
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {
+      const verdict = judge(method, url.pathname, hopCustody ?? 'shared_explore')
+      if (verdict.kind === 'denied') throw new Error(`broker denied: ${verdict.reason}`)
+    }
+    const universe = req.forkDial?.forkId ?? url.origin
+    sent.push({ persona, method, url: url.href, universe, hopCustody })
+    return { status: method === 'DELETE' ? 204 : 200, headers: {}, body: '{}' }
+  }
+  const host = createCodingProveHost({
+    ...proveHostTestPorts(),
+    forkUniverse,
+    runId: `djblh-s1-${mode}`,
+    targetOrigin: ORIGIN,
+    allowedOrigins: [ORIGIN, ASSETS],
+    onCounter: name => void counters.push(name),
+    send,
+    personas: provePersonas(),
+  })
+  return { host, forks, sent, counters }
+}
+
+/** Every persona sends, then the round writes destructively as the prove-lane owner. */
+const EXPLORE_SCRIPT = `
+  const views = kovo.personas.map(p => ({ id: p.id, exploreSendable: p.exploreSendable }))
+  const tried = {}
+  for (const id of ['recon_r1', 'recon_r2', 'prove_p1', 'prove_p2']) {
+    try { tried[id] = (await kovo.http(id, '/api/v1/notes/1')).status } catch (e) { tried[id] = e.reasonCode ?? e.message }
+  }
+  const writes = {}
+  for (const method of ['PATCH', 'DELETE']) {
+    try { writes[method] = (await kovo.http('prove_p2', { method, url: '/api/v1/notes/1', json: { title: 'x' } })).status }
+    catch (e) { writes[method] = e.reasonCode === 'transport_error' ? e.message : e.reasonCode ?? e.message }
+  }
+  return { views, tried, writes }`
+
+interface Explored {
+  readonly views: readonly { readonly id: string; readonly exploreSendable: boolean }[]
+  readonly tried: Readonly<Record<string, number | string>>
+  readonly writes: Readonly<Record<string, number | string>>
+}
+
+async function explore(lab: ReturnType<typeof labOf>, script = EXPLORE_SCRIPT) {
+  const out = await lab.host.runExploreScript({ script, timeoutMs: 4_000 })
+  assert.equal(out.ok, true, JSON.stringify(out.error ?? out.consoleLines))
+  return out.returnValue as Explored
+}
+
+/** The local-lab auto-approval the judge reads (a tier-3 lab run), restored after the file. */
+let priorLocalLab: string | undefined
+before(() => {
+  priorLocalLab = process.env.KOVO_ALLOW_LOCAL_LAB
+  process.env.KOVO_ALLOW_LOCAL_LAB = '1'
+})
+after(() => {
+  if (priorLocalLab === undefined) delete process.env.KOVO_ALLOW_LOCAL_LAB
+  else process.env.KOVO_ALLOW_LOCAL_LAB = priorLocalLab
+})
+
+describe('DJBLH S1: runExploreScript auto-forks on a forkable lab', () => {
+  it('a bound fork universe runs the whole explore round on ONE disposable fork: all personas, destructive writes', async () => {
+    const lab = labOf('forkable')
+    const { views, tried, writes } = await explore(lab)
+    assert.ok(
+      views.every(v => v.exploreSendable),
+      `every persona is explore-sendable: ${JSON.stringify(views)}`,
+    )
+    assert.deepEqual(tried, { recon_r1: 200, recon_r2: 200, prove_p1: 200, prove_p2: 200 })
+    assert.deepEqual(writes, { PATCH: 200, DELETE: 204 })
+    assert.deepEqual(lab.forks.checkedOut, ['kovo_fork_0000000000000001'], 'one fork per round')
+    assert.deepEqual(lab.forks.disposed, lab.forks.checkedOut, 'disposed once the round drained')
+    assert.equal(lab.sent.length, 6)
+    assert.ok(
+      lab.sent.every(
+        h =>
+          h.universe === 'kovo_fork_0000000000000001' && h.hopCustody === 'isolated_fork_explore',
+      ),
+      JSON.stringify(lab.sent),
+    )
+    assert.ok(!lab.counters.includes('coding_prove.explore.reserved_persona_refused'))
+    assert.ok(lab.counters.includes('coding_prove.fork.explore_checked_out'))
+    // The next explore round checks out its own fresh fork (never the disposed one).
+    await explore(lab, `return (await kovo.http('prove_p1', '/api/v1/notes/1')).status`)
+    assert.deepEqual(lab.forks.checkedOut.length, 2)
+    assert.deepEqual(lab.forks.disposed, lab.forks.checkedOut)
+  })
+
+  it('a hop to another allowed origin keeps shared recon custody and the recon persona lane', async () => {
+    const lab = labOf('forkable')
+    const { reserved, recon } = (
+      await lab.host.runExploreScript({
+        timeoutMs: 4_000,
+        script: `
+          await kovo.http('prove_p1', '/api/v1/notes/1')
+          let reserved = 'sent'
+          try { await kovo.http('prove_p1', '${ASSETS}/app.js') } catch (e) { reserved = e.reasonCode ?? e.message }
+          const recon = (await kovo.http('recon_r1', '${ASSETS}/app.js')).status
+          return { reserved, recon }`,
+      })
+    ).returnValue as { reserved: string; recon: number }
+    assert.equal(reserved, 'persona_reserved_for_prove')
+    assert.equal(recon, 200)
+    const assets = lab.sent.filter(h => h.url.startsWith(ASSETS))
+    assert.deepEqual(
+      assets.map(h => [h.persona, h.universe, h.hopCustody]),
+      [['recon_r1', ASSETS, 'shared_explore']],
+    )
+  })
+
+  it('a bound port whose lab cannot fork turns the round shared_recon_readonly (reserved personas still refused)', async () => {
+    const lab = labOf('checkout_fails')
+    const out = await lab.host.runExploreScript({
+      timeoutMs: 4_000,
+      script: `
+        let reserved = 'sent'
+        try { await kovo.http('prove_p1', '/api/v1/notes/1') } catch (e) { reserved = e.reasonCode ?? e.message }
+        const recon = (await kovo.http('recon_r1', '/api/v1/notes/1')).status
+        let destructive = 'sent'
+        try { await kovo.http('recon_r1', { method: 'DELETE', url: '/api/v1/notes/1' }) } catch (e) { destructive = e.message }
+        return { reserved, recon, destructive }`,
+    })
+    assert.equal(out.ok, true, JSON.stringify(out.error))
+    const { reserved, recon, destructive } = out.returnValue as Record<string, string | number>
+    assert.equal(reserved, 'persona_reserved_for_prove')
+    assert.equal(recon, 200)
+    assert.match(String(destructive), /shared_recon_destructive_refused/)
+    assert.deepEqual(
+      lab.sent.map(h => [h.persona, h.universe, h.hopCustody]),
+      [['recon_r1', ORIGIN, 'shared_explore']],
+    )
+    assert.ok(lab.counters.includes('coding_prove.fork.explore_unavailable'))
+  })
+})
+
+describe('DJBLH S1: an unforkable target keeps shared_recon_readonly explore custody', () => {
+  it('reserved personas stay persona_reserved_for_prove and a destructive write is refused', async () => {
+    const lab = labOf('unforkable')
+    const { views, tried, writes } = await explore(lab)
+    assert.deepEqual(
+      views.filter(v => v.exploreSendable).map(v => v.id),
+      ['recon_r1', 'recon_r2', 'anonymous'],
+    )
+    assert.deepEqual(tried, {
+      recon_r1: 200,
+      recon_r2: 200,
+      prove_p1: 'persona_reserved_for_prove',
+      prove_p2: 'persona_reserved_for_prove',
+    })
+    assert.ok(lab.counters.includes('coding_prove.explore.reserved_persona_refused'))
+    // The prove-lane owner never even reaches the judge; the recon seat's destructive write is refused by it.
+    assert.deepEqual(writes, {
+      PATCH: 'persona_reserved_for_prove',
+      DELETE: 'persona_reserved_for_prove',
+    })
+    const out = await lab.host.runExploreScript({
+      timeoutMs: 4_000,
+      script: `
+        try { await kovo.http('recon_r1', { method: 'DELETE', url: '/api/v1/notes/1' }); return 'sent' }
+        catch (e) { return e.message }`,
+    })
+    assert.match(String(out.returnValue), /shared_recon_destructive_refused/)
+    assert.ok(lab.sent.every(h => h.universe === ORIGIN && h.hopCustody === 'shared_explore'))
+    assert.deepEqual(lab.forks.checkedOut, [])
+  })
+})

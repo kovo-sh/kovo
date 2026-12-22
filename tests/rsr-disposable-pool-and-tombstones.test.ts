@@ -112,7 +112,7 @@ describe('RSR-W0 round-end tombstones', () => {
     const stale = { method: 'GET', url: `${ORIGIN}/me`, hopCustody: 'isolated_prove' as const }
     await assert.rejects(core.sendFn(g0.id, stale, r2.state.signal), /never sendable again/)
     assert.equal(sent.length, before + 1, 'the stale generation never reached the transport')
-    assert.throws(() => dispatchPersonaOf(core, r2.state, g0.id))
+    assert.throws(() => dispatchPersonaOf(core, r2.state, g0.id, 'round_dial'))
     assert.ok(!roundPersonasOf(core, r2.state).some(p => p.id === g0.id))
     const minted = mintPasswordCanary(core, r2.state, { persona: g0.id })
     assert.deepEqual(minted, { kind: 'unarmed', persona: g0.id, reason: 'unknown_persona' })
