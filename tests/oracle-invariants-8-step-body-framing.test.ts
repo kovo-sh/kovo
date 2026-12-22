@@ -88,6 +88,30 @@ describe('decodeStepBodyJson frames step.body exactly as the host seals step.jso
     assert.match(res.reason, /publicness/)
   })
 
+  test('an anonymous control under a malformed, mixed-case-named Content-Length still vetoes the read as public', () => {
+    const padded = `  ${RECORD}\n`
+    const anonStep = hostStep('anon', 'control', anon, padded, {
+      'Content-Type': 'application/json',
+      ' Content-Length ': '0x60',
+    })
+    assert.equal(anonStep.json, undefined)
+    const res = crossTenantRead([anonStep, ownerRead(), probeRead()])
+    assert.equal(res.satisfied, false, res.reason)
+    assert.match(res.reason, /publicness/)
+  })
+
+  test('an anonymous control whose Content-Length counts only the trimmed bytes still vetoes the read as public', () => {
+    const padded = `  ${RECORD}\n`
+    const anonStep = hostStep('anon', 'control', anon, padded, {
+      ...JSON_CT,
+      'content-length': String(Buffer.byteLength(RECORD)),
+    })
+    assert.equal(anonStep.json, undefined)
+    const res = crossTenantRead([anonStep, ownerRead(), probeRead()])
+    assert.equal(res.satisfied, false, res.reason)
+    assert.match(res.reason, /publicness/)
+  })
+
   test('clean twin: a completely framed anonymous control vetoes exactly as before', () => {
     const framed = { ...JSON_CT, 'content-length': String(Buffer.byteLength(RECORD)) }
     const anonStep = hostStep('anon', 'control', anon, RECORD, framed)
