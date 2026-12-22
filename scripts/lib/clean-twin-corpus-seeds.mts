@@ -14,14 +14,6 @@ import { join } from 'node:path'
 
 import { createKernel, type CausalProofRequest } from '../../src/server/kernel/index.ts'
 import {
-  evaluateComputeExprOracle,
-  type ComputeExprInput,
-} from '../../src/server/kernel/oracles/compute-expr.ts'
-import {
-  evaluateQueryDifferentialOracle,
-  type QueryDiffInput,
-} from '../../src/server/kernel/oracles/query-differential.ts'
-import {
   hostPlantedRowCustodyOf,
   liveOwnershipProofOf,
 } from '../../src/server/kernel/support/tenancy-grant-provenance.ts'
@@ -40,7 +32,6 @@ import {
   owned,
   row,
 } from '../../tests/helpers/dj-dbop-bracket.ts'
-import { withHostCanaries } from '../../tests/helpers/query-diff-canaries.ts'
 import {
   baselineCellOf,
   type LifecycleSeed,
@@ -239,30 +230,9 @@ export const DB_FRAME_EVALUATORS: readonly ModelEvaluator[] = [
 ]
 
 // ---------------------------------------------------------------------------------------------------------------
-// Auth-Lifecycle & Evaluation seeds: every recorded confirming `c13Pins` twin (`query_differential` /
-// `compute_expr`) and every confirming `temporal_revocation` causal sealer pin of the corpus.
-
-const ORACLE_EVALUATORS: Readonly<Record<string, ModelEvaluator>> = {
-  query_differential: {
-    name: 'evaluateQueryDifferentialOracle',
-    evaluate: s =>
-      guarded(() => {
-        // QA-C60-D6BF58B14D: a recorded confirming twin models host-minted operands (its host's round canaries).
-        const v = evaluateQueryDifferentialOracle(
-          withHostCanaries((s as { input: QueryDiffInput }).input),
-        )
-        return { confirmed: v.confirmed, rejectedBy: v.rejectedBy }
-      }),
-  },
-  compute_expr: {
-    name: 'evaluateComputeExprOracle',
-    evaluate: s =>
-      guarded(() => {
-        const v = evaluateComputeExprOracle((s as { input: ComputeExprInput }).input)
-        return { confirmed: v.confirmed, rejectedBy: v.rejectedBy }
-      }),
-  },
-}
+// Auth-Lifecycle seeds: every confirming `temporal_revocation` causal sealer pin of the corpus. (2D-4a1: no recorded
+// legacy `compute_expr` twin confirms on the `algebraic_eval` round, so none seeds; 2D-4a precursor: the legacy
+// `query_differential` `c13Pins` twins no longer seed, so this base-pinned lane never imports a legacy oracle module.)
 const EITHER: ModelEvaluator = {
   name: 'evaluateCausalProof|evaluateSnapshot',
   evaluate: s => evaluateEither(s),
@@ -292,19 +262,9 @@ export function loadAllCorpusSeeds(repo: string): CorpusSeeds {
     .filter(f => f.endsWith('.json'))
     .sort()) {
     const text = readFileSync(join(dir, file), 'utf8')
-    if (!text.includes('"c13Pins"') && !text.includes(PIN_KEY)) continue
+    if (!text.includes(PIN_KEY)) continue
     const parsed: unknown = JSON.parse(text)
     if (!isRec(parsed)) continue
-    for (const pin of (Array.isArray(parsed.c13Pins) ? parsed.c13Pins : []).filter(isRec)) {
-      const evaluator = typeof pin.oracle === 'string' ? ORACLE_EVALUATORS[pin.oracle] : undefined
-      if (pin.side !== 'tp' || evaluator === undefined) continue
-      const subject: FuzzSubject = {
-        kind: 'oracle_input',
-        oracle: String(pin.oracle),
-        input: pin.input,
-      }
-      lifecycle.push({ seed: `${CORPUS_REL}/${file}#${String(pin.id)}`, subject, evaluator })
-    }
     const pins = (
       Array.isArray(parsed.causalSealerPins) ? parsed.causalSealerPins : []
     ) as SealerPin[]

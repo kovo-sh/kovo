@@ -18,7 +18,7 @@
  * (no seam pool, `<5s`); the default full run adds the twin-cell scenario seeds. The same lane runs the 48-cell
  * DB-Ownership & Frame-Stability sub-cube over the host DB row bracket seeds (each live red-team finding pinned in the
  * shrink-only `KNOWN_LIVE_DB_FRAME` prints a `KNOWN_LIVE_P0` line instead of failing; a stale pin fails) and the
- * Auth-Lifecycle & Evaluation invariants (`false_arm_400`, `bare_arithmetic`, `403_revocation`) over the corpus.
+ * Auth-Lifecycle invariant (`403_revocation`) over the corpus.
  *
  * Exit 0: every applied mutant and every realized must-reject model cell rejected (0 FP), at least one mutator applied.
  * Exit 1: a mutant confirmed; stderr carries each exact `{ fixture, mutator, confirmed: true }` counterexample, and

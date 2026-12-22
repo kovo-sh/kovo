@@ -17,7 +17,7 @@
  *   last pinned live findings, P0-02 undefined digest and P0-01 temporal frontier frame, so `KNOWN_LIVE_DB_FRAME` is
  *   empty), no pin is stale, and no unpinned counterexample exists; a fully blind kernel shrinks to single-axis
  *   witnesses with drop-in corpus skeletons.
- * - Auth-Lifecycle & Evaluation invariants (`false_arm_400`, `bare_arithmetic`, `403_revocation`): every invariant is
+ * - Auth-Lifecycle invariant (`403_revocation`): every invariant is
  *   realized on the corpus and rejected by its family's real oracle; a blind oracle is caught with a skeleton.
  * - Budget: the relational model, the DB sub-cube and the lifecycle invariants together run in < 3s.
  * - Real process: `node scripts/kernel-clean-twin-fuzzer.mts --fast --worlds 0` exits 0 with the model summary. It is
@@ -243,7 +243,7 @@ describe('DB-Ownership & Frame-Stability sub-cube over the untouched kernel', ()
 })
 
 describe('Auth-Lifecycle & Evaluation clean-twin invariants over the untouched kernel', () => {
-  test('false_arm_400, bare_arithmetic and 403_revocation are each realized and rejected by their real oracle', () => {
+  test('403_revocation is realized and rejected by its real oracle', () => {
     const report = checkLifecycleInvariants(lifecycleSeeds)
     assert.deepEqual(report.skippedBaselines, [], 'a recorded lifecycle twin stopped confirming')
     assert.deepEqual(report.unrealizedInvariants, [])
