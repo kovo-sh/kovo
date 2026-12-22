@@ -11,10 +11,13 @@
  *   - the `$0` host wire gate (`wire-gate.ts`) passed on the witness snapshot.
  * Anything else settles `abstain` with the exact reason (fail closed; no partial credit for some verified spans).
  */
+import { JUDGED_EXPORTED_TIER } from '../../../lead.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { CitedSpan, SpanCitation, SpanVerification } from './span-attestor.ts'
 import type { ExecutedBranchPolicy, RestrictionBasis } from './submit-verdict.ts'
 import type { Tier2WireGateResult } from './wire-gate.ts'
+
+export { JUDGED_EXPORTED_TIER } from '../../../lead.ts'
 
 /** The three labels the Defense-Attorney chooses from (offered in a per-call host-drawn permutation). */
 export const DEFENSE_ATTORNEY_LABELS = Object.freeze([
@@ -59,6 +62,8 @@ export type ParsedDefenseAttorneyReply =
 /** Tier 2 Judged: advisory, CI exit locked to `0`, never a Tier 1 Proven finding. */
 export interface JudgedAssessment {
   readonly tier: 'judged'
+  /** The exported tier token every operator-facing projection shows (`src/lead.ts#ExportedTier`). */
+  readonly exportedTier: typeof JUDGED_EXPORTED_TIER
   readonly ciExitPolicy: 0
   readonly operation: string
   readonly label: 'EXPLICIT_RESTRICTION_VIOLATED'
@@ -163,6 +168,7 @@ export function settleTier2Assessment(input: SettleInput): Tier2Assessment {
   }
   return {
     tier: 'judged',
+    exportedTier: JUDGED_EXPORTED_TIER,
     ciExitPolicy: 0,
     operation,
     label: 'EXPLICIT_RESTRICTION_VIOLATED',

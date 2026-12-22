@@ -3,7 +3,7 @@ import { capabilityTierLabel, reportEvidenceSource } from '../../../report-summa
 import type { ReportExportContext, ReportFindingsView } from './report-export-context.ts'
 import type { ReportEvidenceRegistry } from './report-export-evidence.ts'
 import { appendFindingMarkdown } from './report-export-finding.ts'
-import { buildUnverifiedLeadsAppendix } from './leads-export.ts'
+import { buildJudgedLeadExportRecord, buildUnverifiedLeadsAppendix } from './leads-export.ts'
 import { inline } from './report-export-markdown.ts'
 
 /** Title block, executive summary, Fix first, approved scope, and threat-model prioritization. */
@@ -178,7 +178,10 @@ export function appendReportFindingSections(
   }
 
   const storedLeads = ctx.storage.listVerificationLeadsForRun(ctx.run.id)
-  lines.push(...buildUnverifiedLeadsAppendix(unverifiedLeadItems, storedLeads, policy))
+  const judged = ctx.storage
+    .listPolicyCorroboratedAssessmentsForRun(ctx.run.id)
+    .map(buildJudgedLeadExportRecord)
+  lines.push(...buildUnverifiedLeadsAppendix(unverifiedLeadItems, storedLeads, policy, judged))
 
   if (unverifiedProminent.length || otherHeaderPosture.length) {
     lines.push(
