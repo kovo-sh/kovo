@@ -18,11 +18,13 @@ const BROKER_WIDE_REAUTH: ReadonlyMap<string, PersonaReauth> = new Map()
 /** Run id -> unbind of that run's custody binding; released with the run's broker state (`cleanupRunState`). */
 export class ExecutionPersonaCustody {
   private readonly unbinds = new Map<string, () => void>()
+  private readonly broker: Pick<RequestBroker, 'bindRunPersonaCustody'>
+  private readonly pool: PersonaSessionPool
 
-  constructor(
-    private readonly broker: Pick<RequestBroker, 'bindRunPersonaCustody'>,
-    private readonly pool: PersonaSessionPool,
-  ) {}
+  constructor(broker: Pick<RequestBroker, 'bindRunPersonaCustody'>, pool: PersonaSessionPool) {
+    this.broker = broker
+    this.pool = pool
+  }
 
   /** Bind `runId`'s custody once (idempotent: every grant / session start of the run shares one binding). */
   bind(runId: string): void {
