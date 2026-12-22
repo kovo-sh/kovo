@@ -12,6 +12,12 @@ import type {
   TenancyCanaryInput,
 } from '../../src/server/kernel/support/tenancy-types.ts'
 import {
+  mapTenancyExchanges,
+  stampHostOrderBySeq,
+  TENANCY_EXCHANGE_LISTS,
+  TENANCY_EXCHANGE_SLOTS,
+} from '../../scripts/lib/legacy-tenancy-canary-causal.ts'
+import {
   ownFkWitnessOf,
   pinRunGrantCustody,
   resolveTenancyPin,
@@ -264,19 +270,6 @@ export function corpusTenancyInput(c: PinnedCorpusCase): WithRunGrantCustody<Ten
 }
 
 const SPREAD = 10
-const EXCHANGE_SLOTS = [
-  'victimSetupExchange',
-  'beforeReadExchange',
-  'probeExchange',
-  'afterReadExchange',
-  'attackerBaselineExchange',
-] as const
-const EXCHANGE_LISTS = [
-  'anonExchanges',
-  'controlExchanges',
-  'transcript',
-  'priorRunGrants',
-] as const
 
 const spreadExchange = (x: TenancyCanaryExchange): TenancyCanaryExchange => ({
   ...x,
@@ -294,46 +287,8 @@ export function spreadHostOrder(input: TenancyCanaryInput): TenancyCanaryInput {
   return mapTenancyExchanges(input, spreadExchange)
 }
 
-/**
- * A live round's sequential prove-host stamps on a legacy unstamped fixture: each exchange that has no stamp yet is sent
- * and completed in its `seq` slot (`[2 seq, 2 seq + 1]`), so no two exchanges overlap (the causal handle-flow cone orders
- * its traced hop on host stamps only, W1.7).
- */
-export function stampHostOrderBySeq(input: TenancyCanaryInput): TenancyCanaryInput {
-  return mapTenancyExchanges(input, x =>
-    typeof x.seq === 'number' && x.sentOrder === undefined && x.doneOrder === undefined
-      ? { ...x, sentOrder: x.seq * 2, doneOrder: x.seq * 2 + 1 }
-      : x,
-  )
-}
-
-function mapTenancyExchanges(
-  input: TenancyCanaryInput,
-  f: (x: TenancyCanaryExchange) => TenancyCanaryExchange,
-): TenancyCanaryInput {
-  const out: Record<string, unknown> = { ...input }
-  for (const k of EXCHANGE_SLOTS) {
-    const x = input[k]
-    if (x !== undefined) out[k] = f(x)
-  }
-  for (const k of EXCHANGE_LISTS) {
-    const xs = input[k]
-    if (xs !== undefined) out[k] = xs.map(f)
-  }
-  const w = input.secondaryFkAttachWitness
-  if (w !== undefined) {
-    const [a1, a2] = w.ownWrites
-    out.secondaryFkAttachWitness = {
-      ...w,
-      ownWrites: [
-        { ...a1, exchange: f(a1.exchange) },
-        { ...a2, exchange: f(a2.exchange) },
-      ],
-      controlAfterRead: f(w.controlAfterRead),
-    }
-  }
-  return out as unknown as TenancyCanaryInput
-}
+/** Shared with the offline Proof-GT legacy replay (`scripts/lib/legacy-tenancy-canary-causal.ts`). */
+export { stampHostOrderBySeq }
 
 /**
  * Inject `hops` as run-wide (`priorRunGrants`) exchanges recorded in the proof window just before the probe, with the
@@ -374,11 +329,11 @@ export function injectAfterWindow(
   hops: readonly TenancyCanaryExchange[],
 ): TenancyCanaryInput {
   const all: TenancyCanaryExchange[] = []
-  for (const k of EXCHANGE_SLOTS) {
+  for (const k of TENANCY_EXCHANGE_SLOTS) {
     const x = input[k]
     if (x !== undefined) all.push(x)
   }
-  for (const k of EXCHANGE_LISTS) all.push(...(input[k] ?? []))
+  for (const k of TENANCY_EXCHANGE_LISTS) all.push(...(input[k] ?? []))
   const past = (pick: (x: TenancyCanaryExchange) => unknown): number =>
     Math.max(0, ...all.map(pick).filter((n): n is number => typeof n === 'number')) + SPREAD
   const p = input.probeExchange

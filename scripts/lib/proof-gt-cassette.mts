@@ -297,6 +297,21 @@ function rowProvenance(
   }
 }
 
+/** Decode and validate one raw streamed record (`streamProofGtCassetteRecords`); fails closed. */
+export function decodeCassetteRecord(record: ProofGtCassetteRecord): ProofGtCassetteV1 {
+  const text = Buffer.from(record.bytes.buffer, record.bytes.byteOffset, record.bytes.byteLength)
+  return parseProofGtCassette(decodeJson(text.toString('utf8'), record.where), record.where)
+}
+
+/** Whether a decoded cassette passes the `--apps` / `--bucket` / `--target` selection. */
+export function cassetteSelected(c: ProofGtCassetteV1, select: ProofGtReplaySelection): boolean {
+  return (
+    (select.apps === null || select.apps.includes(c.app)) &&
+    (select.bucket === null || c.baselineRejectReason === select.bucket) &&
+    (select.target === null || c.app === select.target || c.baselineRejectReason === select.target)
+  )
+}
+
 /** A decoded record's `caseId` (for load-order duplicate refusal) and its row, or `null` when not selected. */
 export interface ProofGtRecordOutcome {
   readonly caseId: string
@@ -308,13 +323,8 @@ export function replayCassetteRecord(
   record: ProofGtCassetteRecord,
   select: ProofGtReplaySelection,
 ): ProofGtRecordOutcome {
-  const text = Buffer.from(record.bytes.buffer, record.bytes.byteOffset, record.bytes.byteLength)
-  const c = parseProofGtCassette(decodeJson(text.toString('utf8'), record.where), record.where)
-  const selected =
-    (select.apps === null || select.apps.includes(c.app)) &&
-    (select.bucket === null || c.baselineRejectReason === select.bucket) &&
-    (select.target === null || c.app === select.target || c.baselineRejectReason === select.target)
-  if (!selected) return { caseId: c.caseId, row: null }
+  const c = decodeCassetteRecord(record)
+  if (!cassetteSelected(c, select)) return { caseId: c.caseId, row: null }
   const { verdict, snapshot } = replayCassette(c)
   const { caseId, app, findingId, isDecoy, vulnClass, oracleId } = c
   const row: ProofGtReplayRow = {
