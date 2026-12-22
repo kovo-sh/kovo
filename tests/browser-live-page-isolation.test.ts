@@ -60,7 +60,11 @@ import {
 } from '../src/server/boundary/browser/wire-tap-nav-ledger.ts'
 import { UNGUARDED_REQUESTS } from '../src/server/boundary/browser/wire-tap-request-guard.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
-import type { Grant, PublicAddress, RawHttpResponse } from '../src/server/boundary/transport/broker.ts'
+import type {
+  Grant,
+  PublicAddress,
+  RawHttpResponse,
+} from '../src/server/boundary/transport/broker.ts'
 import { unexpectedHandleLivePage } from './helpers/live-page-test-fakes.ts'
 import { openLiveEntryCustody } from '../src/server/boundary/browser/scoped-browser-live-page-entry.ts'
 import type { LiveNavCustody } from '../src/server/boundary/browser/scoped-browser-live-page-types.ts'
@@ -113,7 +117,7 @@ function wireBroker(reply: (path: string) => BrokerReply): RequestBroker {
   return new RequestBroker({ resolve: async () => [publicAddr], transport })
 }
 
-function ledgerSite(reply: (path: string) => BrokerReply, tier = 2) {
+function ledgerSite(reply: (path: string) => BrokerReply, tier: 1 | 2 = 2) {
   const attempts: RootNavAttempt[] = []
   const denied: DeniedRequest[] = []
   const ledger = new WireTapNavLedger(a => void attempts.push(a), UNATTESTED)

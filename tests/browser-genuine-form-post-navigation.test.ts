@@ -85,7 +85,10 @@ function wireBroker(calls: BrokerCall[]): RequestBroker {
       bodyBytes: Buffer.byteLength(body),
     }
   }
-  return new RequestBroker({ resolve: async () => [{ address: '127.0.0.1', family: 4 }], transport })
+  return new RequestBroker({
+    resolve: async () => [{ address: '127.0.0.1', family: 4 }],
+    transport,
+  })
 }
 
 function siteFor(

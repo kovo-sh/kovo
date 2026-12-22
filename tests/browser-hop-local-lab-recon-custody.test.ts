@@ -33,7 +33,10 @@ async function startTarget(t: TestContext, hits: string[]): Promise<string> {
   })
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
-  t.after(() => new Promise<void>(r => server.close(() => r())))
+  t.after(() => {
+    server.closeAllConnections()
+    return new Promise<void>(r => server.close(() => r()))
+  })
   return `http://127.0.0.1:${(server.address() as AddressInfo).port}`
 }
 
@@ -111,14 +114,24 @@ describe('kovo.browser page hops carry their shared explore round custody', () =
     t.after(() => scoped.close())
     // The broker's Tier-3 judge (as `execution-grants.ts` wires it): the shared local-lab judge over the exact
     // approval context the real broker forwards for the hop (`toAdmissionRequest`).
-    const judged: Array<{ method: string; context: StateChangeApprovalContext | undefined; via: string }> = []
+    const judged: Array<{
+      method: string
+      context: StateChangeApprovalContext | undefined
+      via: string
+    }> = []
     const grant: Grant = {
       canRead: o => o === TARGET,
       audit: () => undefined,
       allowLocalLab: true,
       tier: 3,
       isStateChangeApproved: (origin, method, pathAndQuery, context) => {
-        const verdict = authorizeStateChange({ origin, method, pathAndQuery, context, localLabAutoApproval: true })
+        const verdict = authorizeStateChange({
+          origin,
+          method,
+          pathAndQuery,
+          context,
+          localLabAutoApproval: true,
+        })
         judged.push({ method, context, via: verdict.via })
         return verdict.approved
           ? STATE_CHANGE_APPROVED
@@ -137,7 +150,11 @@ describe('kovo.browser page hops carry their shared explore round custody', () =
       grant,
       AbortSignal.timeout(4_000),
     )
-    assert.deepEqual(hits, ['GET /items'], 'the document reached the target; the page DELETE never did')
+    assert.deepEqual(
+      hits,
+      ['GET /items'],
+      'the document reached the target; the page DELETE never did',
+    )
     const del = judged.find(j => j.method === 'DELETE')
     assert.ok(del, `the page DELETE reached the broker judge: ${JSON.stringify(judged)}`)
     assert.equal(

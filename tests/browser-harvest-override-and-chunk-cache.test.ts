@@ -21,7 +21,11 @@ import type {
 } from '../src/server/boundary/browser/wire-tap.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
-import type { Grant, PublicAddress, RawHttpResponse } from '../src/server/boundary/transport/broker.ts'
+import type {
+  Grant,
+  PublicAddress,
+  RawHttpResponse,
+} from '../src/server/boundary/transport/broker.ts'
 import { runAllRunDisposers } from '../src/server/run-disposers.ts'
 
 const APP = 'https://app.da2.example'
