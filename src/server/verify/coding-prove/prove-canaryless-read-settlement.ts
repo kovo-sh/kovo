@@ -33,7 +33,8 @@
  * producer's broker arm. An `unattested_read_seed` grant block yields only to this arm's kernel confirmation
  * (`unattestedReadSeedYields`, `prove-grant-seed-binding.ts`).
  * The kernel alone decides: a discharge relays as confirmed, a miss relays verbatim (`causalMissRejection`), and a host
- * producer miss is `causal_disclosure_unarmed` (the disclosure producer's own code) naming the missing leg.
+ * producer miss is `causal_disclosure_unarmed` (the disclosure producer's own code) at stage
+ * `causal_disclosure_unarmed.<reason>`, carrying the producer's typed control gap, else `causal_read_unarmed` host steps.
  */
 import { isBodilessReadMethod } from '../../core/http/method-semantics.ts'
 import type { CodecLeaf, CodecPath } from '../../kernel/causal/entity-binding.ts'
@@ -50,7 +51,8 @@ import {
 import { causalMissRejection } from './prove-causal-veto.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
-import { withRejectFacts } from './prove-reject-facts-types.ts'
+import { causalReadUnarmedOf } from './prove-custody-gap-facts.ts'
+import { withRejectFacts, type RoundRejectFacts } from './prove-reject-facts-types.ts'
 import { isHttp2xx, isTenantAttributedActor } from './prove-request-targets.ts'
 import type { RoundState } from './prove-round-state.ts'
 import {
@@ -81,6 +83,13 @@ type ProjectionProducerMiss =
   | 'projection_second_target_missing'
   | 'projection_site_unshared'
   | 'projection_site_ambiguous'
+
+/** The host steps an unarmed read names (`causal_read_unarmed`): the probe, its plants, the viewer's baseline. */
+interface ReadArms {
+  readonly probe: RecordedProveExchange
+  readonly plants: readonly RecordedProveExchange[]
+  readonly viewerBaseline: RecordedProveExchange | null
+}
 
 const sameRequest = (a: RecordedProveExchange, b: RecordedProveExchange): boolean =>
   a.origin === b.origin &&
@@ -117,14 +126,20 @@ export async function settleCanarylessCausalRead(
       !isBodilessReadMethod(e.method.toUpperCase()) &&
       mints.some(v => (e.requestBody ?? '').includes(v)),
   )
-  const unarmed = (reason: ReadProducerMiss) => unarmedRead(core, pathTemplate, reason)
   const [plant] = plants
   if (plant === undefined) return settlePreSeededProjection(core, state, call, probe, pathTemplate)
-  if (plants.length > 1) return unarmed('plant_ambiguous')
+  if (plants.length > 1)
+    return unarmedRead(core, state, pathTemplate, 'plant_ambiguous', {
+      probe,
+      plants,
+      viewerBaseline: null,
+    })
   const lowBefore = latestRecorded(
     state.exchanges,
     e => e.actorPersona === probe.actorPersona && e.seq < plant.seq && sameRequest(e, probe),
   )
+  const arms: ReadArms = { probe, plants, viewerBaseline: lowBefore ?? null }
+  const unarmed = (reason: ReadProducerMiss) => unarmedRead(core, state, pathTemplate, reason, arms)
   if (lowBefore === undefined) return unarmed('viewer_baseline_missing')
   const secret = mints.filter(v => (plant.requestBody ?? '').includes(v))
   const paths = secret.flatMap(v => leafPathsOf(probe.responseJson, v))
@@ -141,20 +156,38 @@ export async function settleCanarylessCausalRead(
     fieldPath,
     withheldPair: { kind: 'untagged' },
   }
-  return settleReadSpec(core, state, spec, pathTemplate)
+  return settleReadSpec(core, state, spec, pathTemplate, arms)
+}
+
+/** A `causal_disclosure_unarmed.<reason>` rejection carrying `facts`, else the `causal_read_unarmed` arms' steps. */
+function unarmedReadRejection(
+  state: RoundState,
+  pathTemplate: string | undefined,
+  reason: string,
+  arms: ReadArms,
+  facts: RoundRejectFacts | null,
+): CanarylessReadSettlement {
+  const rejected = rejectedSettlement(
+    pathTemplate,
+    'causal_disclosure_unarmed',
+    `Host custody could not arm the canary-less causal read: ${reason}.`,
+    `causal_disclosure_unarmed.${reason}`,
+  )
+  const witness =
+    facts ??
+    causalReadUnarmedOf(state.exchanges, arms.probe, reason, arms.plants, arms.viewerBaseline)
+  return { kind: 'settled', result: withRejectFacts(rejected, witness) }
 }
 
 const unarmedRead = (
   core: ProveHostCore,
+  state: RoundState,
   pathTemplate: string | undefined,
   reason: ReadProducerMiss,
+  arms: ReadArms,
 ): CanarylessReadSettlement => {
   core.onCounter?.(`coding_prove.causal_read.unarmed.${reason}`)
-  const hint = `Host custody could not arm the canary-less causal read: ${reason}.`
-  return {
-    kind: 'settled',
-    result: rejectedSettlement(pathTemplate, 'causal_disclosure_unarmed', hint),
-  }
+  return unarmedReadRejection(state, pathTemplate, reason, arms, null)
 }
 
 /** The pre-seeded `projection_differential` arm (module doc): planned, then its exposures' anonymous replays, settled. */
@@ -167,10 +200,12 @@ async function settlePreSeededProjection(
 ): Promise<CanarylessReadSettlement> {
   const planned = planPreSeededProjection(state.exchanges, probe)
   if (planned.kind === 'not_applicable') return NOT_APPLICABLE
-  if (planned.kind === 'unarmed') return unarmedRead(core, pathTemplate, planned.reason)
+  const arms: ReadArms = { probe, plants: [], viewerBaseline: null }
+  if (planned.kind === 'unarmed')
+    return unarmedRead(core, state, pathTemplate, planned.reason, arms)
   core.onCounter?.('coding_prove.causal_read.pre_seeded_projection_armed')
   for (const exposure of planned.exposures) await armPlannedAnonReplay(core, state, call, exposure)
-  return settleReadSpec(core, state, planned.spec, pathTemplate)
+  return settleReadSpec(core, state, planned.spec, pathTemplate, arms)
 }
 
 /** Settles a host-derived disclosure citation on the one disclosure producer; the kernel's verdict is relayed. */
@@ -179,18 +214,18 @@ async function settleReadSpec(
   state: RoundState,
   spec: SensitiveDisclosureCausalSpec,
   pathTemplate: string | undefined,
+  arms: ReadArms,
 ): Promise<CanarylessReadSettlement> {
   const settled = await settleSensitiveDisclosureCausal(core, state, spec)
   if (settled.kind === 'unarmed') {
-    const rejected = rejectedSettlement(
+    const { kind } = settled.reason
+    return unarmedReadRejection(
+      state,
       pathTemplate,
-      'causal_disclosure_unarmed',
-      `Host custody could not arm the canary-less causal read: ${settled.reason.kind}.`,
+      kind,
+      arms,
+      unarmedControlGapOf(settled.reason),
     )
-    return {
-      kind: 'settled',
-      result: withRejectFacts(rejected, unarmedControlGapOf(settled.reason)),
-    }
   }
   const { request, result } = settled
   if (!result.ok) {
