@@ -3,8 +3,8 @@
  * checkout (cwd = the repo, so the selector's edge is exactly the fuzzer's own import closure plus the corpus it reads):
  * - the real `--fast --worlds 10000` run exits 0 (0 FP) with `property_worlds=10000`; it is the pre-enqueue gate's
  *   exact lane (`clean-twin-fuzz-grader.mts`, pinned), so a change to that invocation selects this suite too;
- * - single-pass corpus load: `loadAllCorpusSeeds` is exactly the two historical lanes (`corpusCausalSeeds`,
- *   `corpusLifecycleSeeds`) from one walk;
+ * - one corpus walk (`loadAllCorpusSeeds`) yields non-empty causal and lifecycle seed lanes (`corpusCausalSeeds` /
+ *   `corpusLifecycleSeeds` are its projections, so comparing them against it would be circular);
  * - bad `--worlds` / `--seed` values exit 2.
  * The worker pool itself (in process and through the CLI, and the guard that this file never loads it) is
  * `tests/clean-twin-worker-pool.test.ts`; the gate's base-pinned wiring (`PRE_ENQUEUE_CLEAN_TWIN_FUZZ`, the R3-05
@@ -14,11 +14,7 @@
 import assert from 'node:assert/strict'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
-import {
-  corpusCausalSeeds,
-  corpusLifecycleSeeds,
-  loadAllCorpusSeeds,
-} from '../scripts/lib/clean-twin-corpus-seeds.mts'
+import { loadAllCorpusSeeds } from '../scripts/lib/clean-twin-corpus-seeds.mts'
 import { cleanTwinFuzzGrader, GATE_WORLDS } from '../scripts/lib/clean-twin-fuzz-grader.mts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
@@ -58,13 +54,9 @@ test("the 10k run above is the pre-enqueue gate's exact fuzzer lane", () => {
   )
 })
 
-test('single-pass corpus load is exactly the causal and lifecycle seed lanes', () => {
+test('one corpus walk yields non-empty causal and lifecycle seed lanes', () => {
   const all = loadAllCorpusSeeds()
   assert.ok(all.causal.length > 0 && all.lifecycle.length > 0)
-  assert.deepEqual(all.causal, corpusCausalSeeds())
-  const ids = (xs: readonly { seed: string; evaluator: { name: string } }[]) =>
-    xs.map(x => `${x.seed}@${x.evaluator.name}`)
-  assert.deepEqual(ids(all.lifecycle), ids(corpusLifecycleSeeds()))
 })
 
 test('bad --worlds / --seed values exit 2', async t => {
