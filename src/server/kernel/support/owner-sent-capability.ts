@@ -7,12 +7,18 @@
  * principal_b request may have sent any value (fail closed). Client framing headers ({@link OwnerSentValue}) are never a
  * capability plane. Exempt: the caller's bound ids / sources / host mints and every principal_b route (path) value.
  */
+import { headerCI } from '../../core/http/header-read.ts'
+import { decodeMultipartEnvelope } from '../../protocol/operation-ir.ts'
 import { isTransportHeaderKey } from '../fact-graph/predicates.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import { selectorValues } from '../fact-graph/builder.ts'
 import { safeSerialize } from '../fact-graph/oracle-fact-adapter.ts'
 import { isVolatileTransportHeader } from './request-credentials.ts'
-import { requestContainsLiteral, sealedRequestOf } from './tenancy-visibility-helpers.ts'
+import {
+  requestContainsLiteral,
+  sealedRequestOf,
+  type SealedRequest,
+} from './tenancy-visibility-helpers.ts'
 
 /** Handle-shaped wire tokens (`>= 6` chars with a digit or a lower->upper step), the legacy handle-veto floor. */
 const capToks = (s: string): string[] =>
@@ -42,18 +48,30 @@ const isClientFramingHeader = (name: string): boolean => {
     n.startsWith('sec-fetch-')
   )
 }
-/** The attributed request values of a sealed principal_b hop `f` (decoded args, else its raw query and body planes whole). */
-function ownerSentValues(
-  f: FactExchange,
-  req: NonNullable<ReturnType<typeof sealedRequestOf>>,
-): OwnerSentValue[] {
+/**
+ * R3-05 P0 6d8a517d38b4: the selector args of a decoded `multipart/*` body are its part bodies only, yet every part header
+ * block (a file part's `filename`, a part `Content-Type` parameter), the preamble and the epilogue are planes principal_b
+ * chose too. A body that is not one framed envelope keeps its raw text whole (fail closed).
+ */
+function multipartFramingValues(f: FactExchange, req: SealedRequest): string[] {
+  const ct = headerCI(f.requestHeaders, 'content-type')
+  if (!(ct.split(';', 1)[0] ?? '').trim().toLowerCase().startsWith('multipart/')) return []
+  const env = decodeMultipartEnvelope(ct, req.text ?? undefined)
+  return env === null
+    ? [req.text ?? '']
+    : [env.preamble, ...env.parts.map(p => p.rawHeaders), env.epilogue]
+}
+/**
+ * The attributed request values of a sealed principal_b hop `f`: decoded args plus every multipart framing plane, else its
+ * raw query and body planes whole.
+ */
+function ownerSentValues(f: FactExchange, req: SealedRequest): OwnerSentValue[] {
   // Codec envelopes such as a GraphQL document are schema, not values.
   const query = f.pathAndQuery.split('#', 1)[0]!.split('?').slice(1).join('?')
-  const args = selectorValues(f) ?? [
-    query,
-    req.text ?? '',
-    req.json === undefined ? '' : safeSerialize(req.json),
-  ]
+  const decoded = selectorValues(f)
+  const args = decoded
+    ? [...decoded, ...multipartFramingValues(f, req)]
+    : [query, req.text ?? '', req.json === undefined ? '' : safeSerialize(req.json)]
   return [
     ...args.map((value): OwnerSentValue => ({ kind: 'argument', value })),
     ...Object.entries(f.requestHeaders).map(([name, value]): OwnerSentValue =>

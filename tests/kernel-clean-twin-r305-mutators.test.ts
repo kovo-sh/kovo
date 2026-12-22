@@ -492,7 +492,7 @@ const appliesTo = (mutate: (s: FuzzSubject) => { applied: boolean }) =>
 describe('R3-05 P0 mutators (meta-test against mock kernels)', () => {
   test('19 parameterized mutators register (27 -> 46) across Families A–J with distinct names', () => {
     assert.equal(R305.length, 19)
-    assert.equal(CLEAN_TWIN_MUTATORS.length, 27 + 19 + 1)
+    assert.equal(CLEAN_TWIN_MUTATORS.length, 27 + 19 + 2)
     assert.deepEqual(
       [...new Set(PARAMETERIZED_MUTATOR_VARIANTS.map(v => v.name))].sort(),
       Object.keys(SIGNALS).sort(),
