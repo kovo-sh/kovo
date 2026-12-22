@@ -128,7 +128,7 @@ describe('(a) Turn-0 inline raw host facts, zero blind fan-out', () => {
     assert.match(head, /you own the full loop/)
     assert.match(head, /Idle slots and independent areas: spawn_worker sub-workers/)
     // The spawn opening is a model decision gated on raw facts, with an explicit solo branch.
-    for (const text of [SESSION_OPENING_TAIL.root, brief.split('\n').at(-1) ?? '']) {
+    for (const text of [SESSION_OPENING_TAIL.root, brief.split('\n').find(l => l.startsWith('Action for this turn:')) ?? '']) {
       assert.match(text, /multiple disjoint areas/)
       assert.match(text, /idle_worker_slots > 0/)
       assert.match(text, /one disjoint area each/)

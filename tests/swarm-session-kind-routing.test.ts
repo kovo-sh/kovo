@@ -65,7 +65,11 @@ test('the opening tail follows the session kind: only live sessions are pointed 
   assert.equal(SESSION_OPENING_TAIL[sessionKindOf(child('audit'))].includes('kovo-run'), false)
   assert.match(SESSION_OPENING_TAIL[sessionKindOf(child('verify'))], /kovo-run --prove/)
   assert.notEqual(SESSION_OPENING_TAIL.root, SESSION_OPENING_TAIL.child_verify)
-  assert.match(SESSION_OPENING_TAIL.root, /idle_worker_slots > 0/, 'spawn opening is gated on raw slot facts')
+  assert.match(
+    SESSION_OPENING_TAIL.root,
+    /idle_worker_slots > 0/,
+    'spawn opening is gated on raw slot facts',
+  )
   assert.match(SESSION_OPENING_TAIL.root, /read and probe solo/, 'single-area targets stay solo')
 })
 

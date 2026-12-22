@@ -110,11 +110,11 @@ export function renderRootBrief(f: RootBriefFacts): string {
     planePointersLine(f.targetMode),
     `Run-shared wire index: ${f.wireIndex.path} (every worker's browser rounds append frames to it; jq / rg it ` +
       'any time).',
-    ...focusReportLines(f.focusReport),
-    ...focusEndpointLines(f.focusEndpoints),
     'Action for this turn: if multiple disjoint areas exist and idle_worker_slots > 0, call spawn_worker several ' +
       'times in THIS turn (one disjoint area each, no bash first) so workers start immediately while you take the ' +
       'remaining area next turn.',
+    ...focusReportLines(f.focusReport),
+    ...focusEndpointLines(f.focusEndpoints),
   ].join('\n')
 }
 

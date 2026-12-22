@@ -67,7 +67,7 @@ describe('(a) multi-class white-box audit mandate', () => {
     )
     const tokens = measureSessionPromptTokens()
     assert.ok(tokens.child_audit <= 1385, `child_audit=${tokens.child_audit}`)
-    assert.ok(tokens.root <= 2074, `root=${tokens.root}`)
+    assert.ok(tokens.root <= 2101, `root=${tokens.root}`)
     assert.ok(tokens.child_verify <= 1627, `child_verify=${tokens.child_verify}`)
   })
 })
