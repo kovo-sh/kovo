@@ -14,21 +14,18 @@ Keeps read-only deliberation pipelined beside coding so implementation never idl
 
 All state lives outside the repo:
 
-| File                                                                     | Purpose                                                                                                  |
-| ------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- |
-| `~/.config/kovo/next-council-ledger.json` (`KOVO_STATE_DIR`, `--ledger`) | pitched / deliberating / launched / completed councils, `snoozedTopics`, last warm-farm sweep stamp      |
-| `~/.config/kovo/main-red.lock` (`KOVO_GATE_STATE_DIR`, `--red-lock`)     | set by `scripts/merge-stream.sh` while `main` is red                                                     |
-| `~/.config/kovo/priorities.md` (`KOVO_STATE_DIR`, `--priorities`)        | optional `## Plan C<N>:` council sections ([`plan-tracking.md`](../room-manager/rules/plan-tracking.md)) |
+| File                                                                     | Purpose                                                                                                                        |
+| ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------ |
+| `~/.config/kovo/next-council-ledger.json` (`KOVO_STATE_DIR`, `--ledger`) | proposed / deliberating / launched / snoozed / completed councils, `snoozedTopics`, last warm-farm sweep stamp                 |
+| `~/.config/kovo/main-red.lock` (`KOVO_GATE_STATE_DIR`, `--red-lock`)     | written by our own gates (merge-batch, post-landing sweep, red-revert) or `merge-stream.sh --set-red-lock` while `main` is red |
+| `~/.config/kovo/priorities.md` (`KOVO_STATE_DIR`, `--priorities`)        | optional `## Plan C<N>:` council sections ([`plan-tracking.md`](../room-manager/rules/plan-tracking.md))                       |
 
 The ledger is written atomically (temp file + rename). A corrupt ledger exits `2` and is never
 overwritten: fix or delete it by hand.
 
 ## Auto-seat event triggers (Reflex #12; distinct from the Step 2 gate triggers)
 
-While **`< 2` councils are deliberating** and `main-red.lock` is
-absent, automatically launch a read-only 5-seat [`council-plan`](../council-plan/SKILL.md) followed
-by its ~2m Step 4b Bitter-Lesson falsification pass whenever ANY of these 4 objective triggers fires (or
-Step 1 returns `PROPOSE_NEXT_COUNCIL`):
+Per [Reflex #12](../room-manager/rules/proactive-reflexes.md) (`< 2` deliberating, no `main-red.lock`), auto-seat a read-only 5-seat [`council-plan`](../council-plan/SKILL.md) + Step 4b when ANY of these 4 objective triggers fires (or Step 1 returns `PROPOSE_NEXT_COUNCIL`):
 
 1. **Audit structural cluster:** a read-only audit surfaces `>= 2` P0s or `>= 2,000` LOC of
    Tier-2/architectural debt.

@@ -16,12 +16,13 @@ North star: live warm-farm `confirmed` findings on held-out real-world SaaS targ
 
 ## When It Runs
 
-| Trigger                                                               | Condition                                                                                                                  |
-| :-------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------- |
-| `RECOMMEND_TRAJECTORY_AUDIT` · `recall_plateau_across_councils`       | last `--plateau-councils` (default `2`) completed councils recorded pairwise non-increasing `recallPct`                    |
-| `RECOMMEND_TRAJECTORY_AUDIT` · `complexity_divergence_flat_recall`    | `netLocDelta > 0` or `ARCH_DEBT_TRIPWIRE` while live `recallPct <=` window baseline                                        |
-| `RECOMMEND_TRAJECTORY_AUDIT` · `complexity_divergence_zero_non_authz` | rising LOC / arch debt while every core non-AuthZ class stays at `0` live confirmations across the window and latest sweep |
-| On demand                                                             | operator says `"run trajectory-audit"`                                                                                     |
+| Trigger                                                                           | Condition                                                                                                                  |
+| :-------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------- |
+| `RECOMMEND_TRAJECTORY_AUDIT` · `recall_plateau_across_councils`                   | last `--plateau-councils` (default `2`) completed councils recorded pairwise non-increasing `recallPct`                    |
+| `RECOMMEND_TRAJECTORY_AUDIT` · `complexity_divergence_flat_recall`                | `netLocDelta > 0` or `ARCH_DEBT_TRIPWIRE` while live `recallPct <=` window baseline                                        |
+| `RECOMMEND_TRAJECTORY_AUDIT` · `complexity_divergence_zero_non_authz`             | rising LOC / arch debt while every core non-AuthZ class stays at `0` live confirmations across the window and latest sweep |
+| Reflex #23 ([proactive-reflexes.md](../room-manager/rules/proactive-reflexes.md)) | 2 consecutive pulses with flat recall plus net positive LOC or > 30% pre-kernel `setupGap` attrition                       |
+| On demand                                                                         | operator says `"run trajectory-audit"`                                                                                     |
 
 - `YIELD` guards ([`next-council` Step 2](../next-council/SKILL.md#step-2--branch-strictly-on-action)) and `REFRESH_DATA_FIRST` always win.
 - When `RECOMMEND_TRAJECTORY_AUDIT` fires, hold incremental `next-council` candidates until this audit card is answered. A completed audit resets the plateau window.

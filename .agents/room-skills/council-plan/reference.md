@@ -115,7 +115,7 @@ Write `<artifactDir>/scratch/council-brief-<slug>.md`:
    6. Seam-Edge Table + Legacy Dual Paths Deleted in Same Cutover (paste exact table header)
 6. **Filter-Hygiene & Brief-Anonymization:** per [§3](#3-shared-defensive-framing--brief-anonymization).
 
-Write 5 files `scratch/council-<slug>-<seat>.prompt.md` (`<= 48 KB` each: `opus`, `fable`, `astra`, `carbon`, `neon`): 2–3 line lens header ("answer independently over the full problem; you will not see other seats' drafts") + full-problem brief (the shared defensive register and anonymized fixtures per [§3](#3-shared-defensive-framing--brief-anonymization) for all 5 seats). End Claude/Astra prompts with: _"print your complete Bitter-Lesson Sniff Test + 6-section markdown proposal as your final stdout answer"_ (never tell `--mode research` Claude/Astra seats to `Write` to `scratch/`).
+Write 5 files `scratch/council-<slug>-<seat>.prompt.md` (`<= 48 KB` each: `opus`, `fable`, `astra`, `carbon`, `neon`): 2–3 line lens header ("answer independently over the full problem; you will not see other seats' drafts") + full-problem brief. End Claude/Astra prompts with: _"print your complete Bitter-Lesson Sniff Test + 6-section markdown proposal as your final stdout answer"_ (never tell `--mode research` Claude/Astra seats to `Write` to `scratch/`).
 
 ### Step 2a — Claude + Mandatory Astra Batch Manifest (`scratch/council-<slug>.jobs.json`)
 
@@ -183,7 +183,7 @@ Write with `ArtifactMetadata: { UserFacing: true, RequestFeedback: true, Summary
 
 ### Step 4b — Post-Draft Bitter-Lesson Falsification Re-Audit (~2m, mandatory BEFORE Step 5)
 
-Never deliver a Step 4 Draft Blueprint directly to the user. Run an independent ~2-minute read-only Bitter-Lesson counterexample falsification pass first:
+Run an independent ~2-minute read-only Bitter-Lesson counterexample falsification pass:
 
 - **Strict input isolation:** pass **ONLY** the Draft Blueprint (`<artifactDir>/<slug>-architecture.md`) + the verbatim smoking-gun code snippets from `main` (omit the 5 raw seat drafts and coordinator commentary so the falsification reviewer cannot anchor on group consensus).
 - **Dispatch (~2m, read-only):** run `opus --effort high` AND/OR `gemini-4-neon-xhigh`:
