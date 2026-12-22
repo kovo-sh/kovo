@@ -17,6 +17,7 @@
 import { BrokerCircuitOpen, BrokerDenied } from '../../boundary/transport/broker.ts'
 import { hardMaxBodyBytes } from '../../boundary/transport/broker-types.ts'
 import { readCompleteBrokerBody } from '../../boundary/transport/broker-captured-body.ts'
+import type { AdmissionReasonCode } from '../../boundary/transport/request-admission-types.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { DECLARED_SPEC_MAX_FILE_BYTES } from '../../core/budgets/run-safety-budgets-repo-topology.ts'
 import {
@@ -356,6 +357,9 @@ export async function walkMountedSpecPlan<Hit, Stop>(
   return { kind: 'absent' }
 }
 
+/** Admission reason that refuses one path (`explicit_denylist`), never the whole origin. */
+const PATH_LEVEL_DENIAL: AdmissionReasonCode = 'explicit_denylist'
+
 async function probeOrigin(
   input: RuntimeSpecProjectionInput,
   origin: string,
@@ -412,7 +416,11 @@ async function probeOrigin(
     } catch (err) {
       if (params.signal.aborted) return { kind: 'stop', reason: 'aborted' }
       if (err instanceof BrokerCircuitOpen) return { kind: 'stop', reason: 'circuit_open' }
-      if (err instanceof BrokerDenied) return { kind: 'stop', reason: 'broker_denied' }
+      // A path-level operator denylist refuses only this location: skip it and keep walking the origin. Every other
+      // denial (scope, tier, kill switch, egress) is origin-wide and still ends the walk.
+      if (err instanceof BrokerDenied) {
+        return err.reasonCode === PATH_LEVEL_DENIAL ? { kind: 'skip' } : { kind: 'stop', reason: 'broker_denied' }
+      }
       transportErrors += 1
       return { kind: 'skip' }
     }

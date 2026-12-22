@@ -198,7 +198,19 @@ const subclasses: Cmd = (s, [name]) => {
   return 0
 }
 
-function externalCallSites(s: QuerySession, target: string): DefRow[] {
+/** A call made at module scope (`calls.caller_id` NULL): top-level route registrations, bootstrap calls. */
+interface ModuleSite {
+  readonly path: string
+  readonly line: number
+  readonly callee: string
+}
+const MODULE_SITE = { path: 'str', line: 'int', callee: 'str' } as const
+
+/** Unresolved call sites of an external target: enclosing defs seed the closure, module-scope sites are leaves. */
+function externalCallSites(
+  s: QuerySession,
+  target: string,
+): { readonly defs: DefRow[]; readonly moduleSites: ModuleSite[] } {
   const where = target.includes('.')
     ? `(c.receiver || '.' || c.callee) = ?1 OR (c.receiver || '.' || c.callee) LIKE ('%.' || ?1)`
     : 'c.callee = ?1'
@@ -207,7 +219,24 @@ function externalCallSites(s: QuerySession, target: string): DefRow[] {
      FROM calls c JOIN files f ON f.id = c.file_id JOIN defs d ON d.id = c.caller_id
      WHERE (${where}) ORDER BY f.path, c.line`,
   )
-  return rowsOf(stmt.all(target), DEF)
+  const modStmt = s.db.prepare(
+    `SELECT f.path, c.line, coalesce(c.receiver || '.', '') || c.callee AS callee
+     FROM calls c JOIN files f ON f.id = c.file_id
+     WHERE c.caller_id IS NULL AND (${where}) ORDER BY f.path, c.line, c.id`,
+  )
+  return { defs: rowsOf(stmt.all(target), DEF), moduleSites: rowsOf(modStmt.all(target), MODULE_SITE) }
+}
+
+/** Module-scope call sites with a resolved edge (rank-filtered) into any of `targetIds`. */
+function moduleScopeCallers(s: QuerySession, targetIds: readonly number[], rank: number) {
+  const stmt = s.db.prepare(
+    `SELECT DISTINCT e.target_id AS target, e.tier, f.path, c.line,
+            coalesce(c.receiver || '.', '') || c.callee AS callee
+       FROM call_edges e JOIN calls c ON c.id = e.call_id JOIN files f ON f.id = c.file_id
+       WHERE e.caller_id IS NULL AND e.rank <= ? AND e.target_id IN (SELECT value FROM json_each(?))
+       ORDER BY f.path, c.line, c.id`,
+  )
+  return rowsOf(stmt.all(rank, JSON.stringify(targetIds)), { target: 'int', tier: 'str', ...MODULE_SITE })
 }
 
 function reportFrontier(s: QuerySession, up: boolean, seedJson: string): void {
@@ -244,8 +273,9 @@ const closure =
     if (!target) return usage(s, `${cmd} requires <target>`)
     let seeds = s.resolveTarget(target)
     const external = seeds.length === 0 && up
-    if (external) seeds = externalCallSites(s, target)
-    if (seeds.length === 0) {
+    let externalModuleSites: ModuleSite[] = []
+    if (external) ({ defs: seeds, moduleSites: externalModuleSites } = externalCallSites(s, target))
+    if (seeds.length === 0 && externalModuleSites.length === 0) {
       s.err.push(`kovo-graph: unknown target ${target}`)
       return 1
     }
@@ -290,6 +320,22 @@ const closure =
         (a, b) => a.depth - b.depth || a.path.localeCompare(b.path) || a.name_line - b.name_line,
       )
     for (const r of rows) s.emit(r, s.defLine(r, `d=${r.depth} tier=${r.tier} def=${r.qualname}`))
+    let moduleSiteCount = 0
+    if (up) {
+      // Module-scope sites have no enclosing def, so they are closure leaves reported at their call line.
+      const sites = [
+        ...externalModuleSites.map(m => ({ ...m, depth: 1, tier: 'external-site' })),
+        ...moduleScopeCallers(s, [...reached.keys()], rank).flatMap(m => {
+          const from = reached.get(m.target)
+          return from && from.depth + 1 <= limit ? [{ ...m, depth: from.depth + 1 }] : []
+        }),
+      ]
+      for (const m of sites) {
+        const facts = `d=${m.depth} tier=${m.tier} def=<module> call=${m.callee}`
+        s.emit({ ...m, module_scope: true }, `${m.path}:${m.line}: ${s.src(m.path, m.line)}  # ${facts}`)
+      }
+      moduleSiteCount = sites.length
+    }
     const seedJson = JSON.stringify(seeds.map(x => x.id))
     if (!up) {
       const extStmt = s.db.prepare(
@@ -304,7 +350,7 @@ const closure =
         s.emit({ ...e, external: true }, `${e.path}:${e.line}: ${e.callee}  # external`)
     }
     reportFrontier(s, up, seedJson)
-    return rows.length > 0 ? 0 : 1
+    return rows.length + moduleSiteCount > 0 ? 0 : 1
   }
 
 const path: Cmd = (s, [fromT, toT]) => {
