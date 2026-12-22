@@ -65,7 +65,9 @@ export const SPAWN_WORKER_PI_TOOL: Tool = {
     'source, probes the live target with kovo-run and proves findings through the kernel, like you. Its area is a ' +
     'path-prefix lease: one overlapping a running worker area is refused unless it is another slot of the same ' +
     'attempt group; when one attempt of a group confirms, the host posts that fact to its running siblings and you. ' +
-    'Refused with raw host facts (never an error) when every sub-worker slot is busy or the run grants none.',
+    'Refused with raw host facts (never an error) when every sub-worker slot is busy or the run grants none. ' +
+    'Brief one focused hypothesis: the worker reads the handler, probes the exact HTTP verb on the live wire, ' +
+    'runs `kovo-run --prove` and returns; source reading alone settles nothing.',
   parameters: {
     type: 'object',
     properties: {
@@ -75,7 +77,9 @@ export const SPAWN_WORKER_PI_TOOL: Tool = {
       },
       brief: {
         type: 'string',
-        description: 'What the worker should verify or rule out, with concrete starting points.',
+        description:
+          'The hypothesis to prove or rule out on the live wire (handler, HTTP verb, personas), with concrete ' +
+          'starting points.',
       },
       lead: {
         type: 'integer',
@@ -106,8 +110,9 @@ export const WAIT_FOR_WORKERS_PI_TOOL: Tool = {
     'Block until the next swarm event (at once when one is pending or no worker is running), then return JSON ' +
     '{wokeOn, reports, workers, openLeadCount, openLeads, idleSurface}. wokeOn lists what woke it since your ' +
     'previous call: worker_exit, board_post (a worker board note), confirmed (a kernel confirmation) or heartbeat ' +
-    '(bounded host timer). reports are workers settled since your previous call (each frees its slot); workers are ' +
-    'live facts of every running worker. openLeadCount counts every kovo-board lead note posted so far (the host ' +
+    '(bounded host timer). reports are workers settled since your previous call (each frees its slot), each ' +
+    '{workerId, area, status, turns, elapsedSec, confirmed, summary}; workers are the raw live counters of every ' +
+    'running worker, each {workerId, area, status, turns, elapsedSec}. openLeadCount counts every kovo-board lead note posted so far (the host ' +
     'never marks a lead covered: judge that from reports and confirmations); openLeads lists only the leads posted ' +
     'since your previous call. idleSurface ' +
     '(slots idle) names the untouched surface: idleWorkerSlots, remainingWallSec, tier0Open, unprovedLive2xxOps, ' +
@@ -152,6 +157,8 @@ export const STOP_WORKER_PI_TOOL: Tool = {
   description:
     'Cancel one running worker (e.g. a stuck or off-track one): its in-flight turn is aborted, it settles, its area ' +
     'lease frees, and its report arrives through wait_for_workers. Other workers and the scan keep running. ' +
+    'Before cancelling, read its raw counters in wait_for_workers (status, turns, elapsedSec): a worker still ' +
+    'taking turns may be mid prove. The host enforces the wall deadline, so never stop a worker just to wrap up. ' +
     'Refused with host facts when the worker is no longer running.',
   parameters: {
     type: 'object',
@@ -172,7 +179,8 @@ export const FINISH_SCAN_PI_TOOL: Tool = {
     'A valid call ends the scan, except while budget and time remain and sub-worker results are still undelivered ' +
     '(active_children running or uncollected reports) or a wait_for_workers earlier in the same turn delivered new ' +
     'reports or leads: then it returns raw [host facts] and the scan stays open. Once budget or time is spent, in-flight workers are ' +
-    'awaited. A text-only reply keeps the scan open.',
+    'awaited. A text-only reply keeps the scan open. The host ends the scan at the wall deadline itself: never ' +
+    'call it early while wall time and budget remain.',
   parameters: {
     type: 'object',
     properties: {
@@ -180,7 +188,8 @@ export const FINISH_SCAN_PI_TOOL: Tool = {
         type: 'string',
         enum: [...ROOT_TERMINAL_DISPOSITIONS],
         description:
-          'Use verified when high-value areas have been proven or ruled out: while runway remains, first check ' +
+          'Use verified when high-value areas have been proven or ruled out (ruled out = an observed live wire ' +
+          'differential, never a source reading): while runway remains, first check ' +
           'the untouched surface in [host progress] (dirs_touched, tier0_open, unprobed_route_families, ' +
           'unprobed_routes, unprobed_write_routes, no_write_sibling; route_coverage is the jq-able file of full lists).',
       },

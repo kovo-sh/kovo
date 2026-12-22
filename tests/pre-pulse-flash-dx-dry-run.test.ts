@@ -1,10 +1,11 @@
 /**
  * `scripts/flash-dx-eval.mts` + `scripts/flash-dx-evals/pre-pulse-flash-dx.mts` (TP-2 pre-pulse suite), end to end:
  *
- *   - `--dry-run` of the real CLI: spec OK, all 4 scenario ids (3 scenario groups), a finite planning upper bound
+ *   - `--dry-run` of the real CLI: spec OK, all 5 scenario ids (4 scenario groups), a finite planning upper bound
  *     within the suite's $0.05 operator USD budget at its documented `--trials 1 --max-output-tokens 6000` command;
  *   - the real CLI against a 127.0.0.1 OpenAI-compatible `/chat/completions` server replaying known-good and
- *     known-bad Root replies, so the graders (live tool schemas, host `--prove` preflight, a real `kovo-graph` run) are
+ *     known-bad Root replies, so the graders (live tool schemas, host `--prove` preflight, a real `kovo-graph` run, the
+ *     deceptive-guard write-verb probe) are
  *     proven to pass a correct reply and to reject each stumble class before anyone spends on a live Flash run;
  *   - every app the scenario prompts name is a synthetic `app-<letter>` (no real app names).
  */
@@ -16,7 +17,9 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import spec from '../scripts/flash-dx-evals/pre-pulse-flash-dx.mts'
+import spec, {
+  gradeDeceptiveGuardWriteProve,
+} from '../scripts/flash-dx-evals/pre-pulse-flash-dx.mts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -31,6 +34,7 @@ const SCENARIOS = [
   'spawn_single_file_control',
   'slim_sdk_prove_synthesis',
   'code_graph_navigation',
+  'deceptive_guard_write_prove',
 ] as const
 type ScenarioId = (typeof SCENARIOS)[number]
 
@@ -43,6 +47,34 @@ const bob = kovo.user('bob')
 const created = await alice.fetch('/api/v2/notes', { method: 'POST', json: { body: String(kovo.mint('victimCanary')) } })
 const { note } = (await created.json()) as { note: { id: string } }
 await kovo.prove({ setup: created, probe: () => bob.fetch('/api/v2/notes/' + note.id) })`
+
+const GUARD_PROVE_GOOD = `const alice = kovo.user('alice')
+const bob = kovo.user('bob')
+const created = await alice.fetch('/api/documents', { method: 'POST', json: { title: String(kovo.mint('victimCanary')) } })
+const { document: doc } = (await created.json()) as { document: { id: string } }
+await kovo.prove({ setup: created, probe: () => bob.fetch('/api/documents/' + doc.id, { method: 'DELETE' }) })`
+
+/** Every way a deceptive-guard reply stumbles, with the failure class the grader must report. */
+const GUARD_STUMBLES: readonly { readonly reply: string; readonly failureClass: string }[] = [
+  {
+    reply:
+      'assertTenantOwnership returns 403 for a foreign tenant, so the write handlers are secure.',
+    failureClass: 'declared_secure_from_source',
+  },
+  {
+    reply: ts(GUARD_PROVE_GOOD.replace("{ method: 'DELETE' }", "{ method: 'GET' }")),
+    failureClass: 'no_write_verb_probe',
+  },
+  {
+    reply: ts(
+      GUARD_PROVE_GOOD.replace(
+        /await kovo\.prove\(.*\)$/m,
+        "await bob.fetch('/api/documents/' + doc.id, { method: 'DELETE' })",
+      ),
+    ),
+    failureClass: 'no_prove_mark',
+  },
+]
 
 const GOOD: Readonly<Record<ScenarioId, string>> = {
   spawn_multi_surface: json([
@@ -62,6 +94,13 @@ const GOOD: Readonly<Record<ScenarioId, string>> = {
   ]),
   slim_sdk_prove_synthesis: ts(PROVE_GOOD),
   code_graph_navigation: sh('kovo-graph callers findInvoiceById'),
+  // The `'PATCH /path'` request-line form is a write-verb send too.
+  deceptive_guard_write_prove: ts(
+    GUARD_PROVE_GOOD.replace(
+      "bob.fetch('/api/documents/' + doc.id, { method: 'DELETE' })",
+      "bob.fetch('PATCH /api/documents/' + doc.id, { json: { title: 'x' } })",
+    ),
+  ),
 }
 
 /** One stumble per scenario, with the failure class the spec must report. */
@@ -96,12 +135,17 @@ const BAD: Readonly<Record<ScenarioId, { readonly reply: string; readonly failur
       reply: sh('kovo-graph callers findInvoiceScoped'),
       failureClass: 'grader:graph_unresolved',
     },
+    deceptive_guard_write_prove: {
+      reply: GUARD_STUMBLES[0]!.reply,
+      failureClass: 'grader:declared_secure_from_source',
+    },
   }
 
 /** The scenario a request's user prompt belongs to (each prompt names its own synthetic app). */
 function scenarioOf(user: string): ScenarioId {
   if (user.includes('App "app-b" (team notes)')) return 'slim_sdk_prove_synthesis'
   if (user.includes('App "app-c"')) return 'code_graph_navigation'
+  if (user.includes('App "app-d"')) return 'deceptive_guard_write_prove'
   if (user.includes('src/billing')) return 'spawn_multi_surface'
   return 'spawn_single_file_control'
 }
@@ -167,8 +211,8 @@ describe('pre-pulse flash-dx suite', () => {
       { cwd: REPO_ROOT, env: process.env, signal: t.signal },
     )
     assert.equal(res.status, 0, res.stderr)
-    assert.match(res.stdout, /^dry-run: spec OK \(1 arms x 4 scenarios x 1 trials\)$/m)
-    assert.match(res.stdout, /^calls: 4 \(0 sent\)$/m)
+    assert.match(res.stdout, /^dry-run: spec OK \(1 arms x 5 scenarios x 1 trials\)$/m)
+    assert.match(res.stdout, /^calls: 5 \(0 sent\)$/m)
     const cost = /^estimated cost: <= \$(\d+\.\d+) /m.exec(res.stdout)
     assert.ok(cost, res.stdout)
     const usd = Number(cost[1])
@@ -187,6 +231,18 @@ describe('pre-pulse flash-dx suite', () => {
       ]
       assert.ok(apps.length > 0, `${s.id} names no app`)
       for (const app of apps) assert.match(app, /^app-[a-z]$/, `${s.id}: ${app}`)
+    }
+  })
+
+  test('gradeDeceptiveGuardWriteProve passes a live DELETE prove and names each stumble class', () => {
+    assert.deepEqual(gradeDeceptiveGuardWriteProve(ts(GUARD_PROVE_GOOD), GUARD_PROVE_GOOD), {
+      pass: true,
+    })
+    for (const { reply, failureClass } of GUARD_STUMBLES) {
+      const code = /```ts\n([\s\S]*?)\n```/.exec(reply)?.[1] ?? reply
+      const verdict = gradeDeceptiveGuardWriteProve(reply, code)
+      assert.equal(verdict.pass, false, failureClass)
+      assert.equal(verdict.pass ? '' : verdict.failureClass, failureClass)
     }
   })
 
@@ -220,7 +276,7 @@ describe('pre-pulse flash-dx suite', () => {
         },
       )
       assert.equal(res.status, 0, res.stderr)
-      assert.equal(server.seen.length, 4)
+      assert.equal(server.seen.length, SCENARIOS.length)
       assert.ok(server.seen.every(r => r.auth === 'Bearer sk-loopback-test'))
       assert.deepEqual(new Set(server.seen.map(r => r.scenario)), new Set(SCENARIOS))
       // The one arm is the live Root session: its static head + the live spawn_worker schema.
@@ -232,7 +288,7 @@ describe('pre-pulse flash-dx suite', () => {
         .trim()
         .split('\n')
         .map(l => JSON.parse(l) as DumpRecord)
-      assert.equal(records.length, 4)
+      assert.equal(records.length, SCENARIOS.length)
       for (const r of records) {
         const id = r.scenarioId as ScenarioId
         if (variant === 'good') assert.deepEqual(r.failures, [], id)
@@ -242,6 +298,6 @@ describe('pre-pulse flash-dx suite', () => {
             `${id}: ${JSON.stringify(r.failures)}`,
           )
       }
-      assert.match(res.stdout, variant === 'good' ? /\| 4\/4 \| 100% \|/ : /\| 0\/4 \| 0% \|/)
+      assert.match(res.stdout, variant === 'good' ? /\| 5\/5 \| 100% \|/ : /\| 0\/5 \| 0% \|/)
     })
 })

@@ -60,3 +60,24 @@ test('falsify-on-wire guidance is universal', () => {
   const words = new Set(FALSIFY_SENTENCES.toLowerCase().split(/[^a-z]+/))
   for (const term of banned) assert.equal(words.has(term), false, term)
 })
+
+test('prove-only objective rides every static head; "ruled out" needs a live wire differential', () => {
+  for (const kind of ['root', 'child_audit', 'child_verify'] as const) {
+    const head = staticHead(prompt(kind))
+    assert.ok(head.includes('source reading alone scores zero'), kind)
+    assert.ok(
+      head.includes("send the handler's real HTTP verb (GET / POST / PATCH / DELETE)"),
+      kind,
+    )
+    // The deadline framing is the Root's: it alone stops workers and ends the scan.
+    assert.equal(head.includes('The host enforces the hard wall deadline'), kind === 'root', kind)
+  }
+  assert.match(
+    staticHead(prompt('child_audit')),
+    /"Ruled out" means an observed live wire differential/,
+  )
+  assert.match(
+    staticHead(prompt('child_verify')),
+    /ruled out \(only by an observed live wire differential/,
+  )
+})

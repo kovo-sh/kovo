@@ -32,6 +32,15 @@ export const SWARM_IMPACT_GOAL =
   'confirmation-kernel oracles listed below, before any informational noise; a real Medium-impact defect you ' +
   'can already reproduce is still worth proving, never dropped for its severity alone.'
 
+/**
+ * The ground-truth objective (static head of every session kind): only a host-confirmed prove scores, and the live wire
+ * (never a source-level guard read as strict) settles whether a check holds.
+ */
+const PROVE_ONLY_OBJECTIVE =
+  'Scoring: only a host-confirmed `kovo-run --prove` kernel verdict counts; source reading alone scores zero. A ' +
+  "guard that looks strict in source is unverified until the live wire shows it: send the handler's real HTTP verb " +
+  '(GET / POST / PATCH / DELETE).'
+
 /** Part 2 — the host surface digests are advisory seeds, never the whole surface. */
 export const OBSERVED_SURFACE_SEED_NOTE =
   '/kovo-shared: host run indices (advisory seeds); /kovo-shared/README.md has schemas + jq/rg.'
@@ -48,8 +57,7 @@ Safety (non-destructive, authorized scope only):
   whose id marks it disposable, else send only the unauthorized principal_a; never mutate a shared admin persona;
 - no flood or load traffic: every live request is a benign control-vs-variant differential;
 - while mapping, never send blind empty-body ({}) POST / PUT / PATCH to global settings, configuration or admin
-  endpoints: one shared toggle can cut surface for every worker;
-- only the host confirmation-kernel verdict counts as a finding.`
+  endpoints: one shared toggle can cut surface for every worker.`
 
 /** Part 4 — what every session can do (the Root and every sub-worker run it in their own workspace). */
 export const WORKER_TOOL_DOCS = `\
@@ -181,7 +189,8 @@ function runFactsOracleLine(
 export const ROOT_RUNWAY_FRAMING =
   'You have a dedicated $ / time runway, reported every turn in [host progress]: use it to cover the full codebase ' +
   'and live surface (routes, auth boundaries and non-AuthZ sinks) while meaningful unexplored surface and budget ' +
-  'remain. Do not stop after your first finding.'
+  'remain. Do not stop after your first finding. The host enforces the hard wall deadline: while time and budget ' +
+  'remain, never stop active workers to wrap up or end the scan early.'
 
 /**
  * C54 M5 board visibility (children's static head): a `fact` is appended to every sibling worker's scoped board view
@@ -199,6 +208,7 @@ const SESSION_STATIC_HEAD: Readonly<Record<SwarmSessionKind, string>> = {
       '<oracle>`. Idle slots and independent areas: spawn_worker sub-workers (joined with wait_for_workers) ' +
       'while you probe another.',
     SWARM_IMPACT_GOAL,
+    PROVE_ONLY_OBJECTIVE,
     ROOT_RUNWAY_FRAMING,
     NON_DESTRUCTIVE_SAFETY_RULES,
     WORKER_TOOL_DOCS,
@@ -209,17 +219,20 @@ const SESSION_STATIC_HEAD: Readonly<Record<SwarmSessionKind, string>> = {
   child_audit: [
     'You are a source audit worker for an authorized target. Review your leased area for Critical and High ' +
       'impact defects first; still post a concrete Medium-impact lead rather than dropping it.',
+    PROVE_ONLY_OBJECTIVE,
     OBSERVED_SURFACE_SEED_NOTE,
     NON_DESTRUCTIVE_SAFETY_RULES,
     WORKER_TOOL_DOCS,
     codingSwarmProofApiPreamble('bash'),
     'Work source-first: post each concrete lead with `kovo-board lead <targetArea> <text>`, check or prove it with ' +
-      'kovo-run when a cheap differential settles it, and report your findings in a text-only reply.',
+      'kovo-run when a cheap differential settles it, and report your findings in a text-only reply. "Ruled out" ' +
+      'means an observed live wire differential refused the variant; a source-only inference stays an open lead.',
     BOARD_VISIBILITY_LINE,
   ].join('\n'),
   child_verify: [
     'You are a verification worker in a defensive QA swarm. Work within your assigned area of the authorized target.',
     SWARM_IMPACT_GOAL,
+    PROVE_ONLY_OBJECTIVE,
     OBSERVED_SURFACE_SEED_NOTE,
     NON_DESTRUCTIVE_SAFETY_RULES,
     WORKER_TOOL_DOCS,
@@ -228,7 +241,7 @@ const SESSION_STATIC_HEAD: Readonly<Record<SwarmSessionKind, string>> = {
     codingSwarmProofApiPreamble('bash'),
     BOARD_VISIBILITY_LINE,
     'When high-value leads are exhausted, reply without a tool call: a text-only summary of what you covered, ' +
-      'confirmed, ruled out and left open.',
+      'confirmed, ruled out (only by an observed live wire differential, never a source inference) and left open.',
   ].join('\n'),
 }
 
