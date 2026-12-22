@@ -343,7 +343,8 @@ describe('P24-BS1b: run session seeds + live egress feed + production v9 grant (
   ) =>
     feedDisposableObjects(
       port,
-      { origin: LAB, method, pathAndQuery, status, respHeaders },
+      { kind: 'canonical' },
+      { origin: LAB, method, pathAndQuery, status, respHeaders, finalOrigin: LAB },
       responseJson,
       `ex-${method}-${pathAndQuery}`,
       [],
