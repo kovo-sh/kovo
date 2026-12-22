@@ -10,7 +10,8 @@
  *    every raw plane: request line, header lines, body);
  *  - the slot: the one decoded leaf of challenge A's request holding both host-minted operands; each challenge's
  *    `prefix` / `separator` / `suffix` is its host-minted expression around its operands, and the leaf text around
- *    challenge A's expression (a serialized-JSON or markup string leaf) is the round's invariant leaf `frame`;
+ *    challenge A's expression (a serialized-JSON or markup string leaf) is the round's leaf `frame` (the effect fails a
+ *    non-empty frame closed: framed twins never show the app's evaluator the bare operator expression);
  *  - BOTH per-challenge twins as the host replayed them (`prove-control-replay.ts` `replayTwinnedChallenge`, sent and
  *    completed in the challenge's slot before it); the effect re-checks each twin's exact slot value, route and order.
  * The host only shapes the round: `non-authz-dispatch.ts` settles it on the adapter (the authoritative `compute_expr`
@@ -179,7 +180,7 @@ export function produceAlgebraicEvalRound(
   }
   const twin = (d: HostEvalDelivery): CitedTwin => ({ kind: 'observed', delivery: cite(d) })
   const challenges: AlgebraicEvalRound['challenges'][number][] = []
-  // The leaf text around challenge A's expression; the effect re-checks it byte-exact around every slot value.
+  // The leaf text around challenge A's expression; the effect fails a non-empty frame closed (`separator_twin_framed`).
   let frame: LeafFrame | null = null
   for (const c of input.challenges) {
     const v = slotValue(seal(toOutcomeOracleExchange(reqOf(c.delivery))))

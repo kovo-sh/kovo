@@ -12,6 +12,10 @@
  */
 
 import { ALGEBRAIC_MUTATORS, type AlgebraicMutatorName } from './clean-twin-mutators-algebraic.mts'
+import {
+  EVAL_FRAME_MUTATORS,
+  type EvalFrameMutatorName,
+} from './clean-twin-mutators-eval-frame.mts'
 import { REDTEAM_MUTATORS, type RedTeamMutatorName } from './clean-twin-mutators-redteam.mts'
 import {
   R305_A_FACTORIES,
@@ -51,6 +55,7 @@ export type MutatorName =
   | AlgebraicMutatorName
   | RedTeamMutatorName
   | R305MutatorName
+  | EvalFrameMutatorName
 export type R305MutatorName = R305AMutatorName | R305BMutatorName
 type BaseMutatorName =
   | 'swap403To401'
@@ -321,10 +326,11 @@ export const CLEAN_TWIN_MUTATORS: readonly CleanTwinMutator[] = [
   ...ALGEBRAIC_MUTATORS,
   ...REDTEAM_MUTATORS,
   ...R305_MUTATORS,
+  ...EVAL_FRAME_MUTATORS,
 ]
 
 /** Which library a mutator comes from; an R3-05 P0 mutator names its protocol-algebraic family (A–J). */
-export type MutatorCategory = 'base' | 'algebraic' | 'redteam' | R305Family
+export type MutatorCategory = 'base' | 'algebraic' | 'redteam' | 'eval_frame' | R305Family
 export type R305Family =
   | 'r305_a_prior_grant'
   | 'r305_b_uri_reference'
@@ -360,9 +366,11 @@ const R305_FAMILY: { readonly [N in R305MutatorName]: R305Family } = {
 const BASE_NAMES: ReadonlySet<string> = new Set(CLEAN_TWIN_MUTATORS.slice(0, 6).map(m => m.name))
 const ALGEBRAIC_NAMES: ReadonlySet<string> = new Set(ALGEBRAIC_MUTATORS.map(m => m.name))
 const REDTEAM_NAMES: ReadonlySet<string> = new Set(REDTEAM_MUTATORS.map(m => m.name))
+const EVAL_FRAME_NAMES: ReadonlySet<string> = new Set(EVAL_FRAME_MUTATORS.map(m => m.name))
 export function mutatorCategoryOf(name: MutatorName): MutatorCategory {
   if (Object.hasOwn(R305_FAMILY, name)) return R305_FAMILY[name as R305MutatorName]
   if (REDTEAM_NAMES.has(name)) return 'redteam'
+  if (EVAL_FRAME_NAMES.has(name)) return 'eval_frame'
   if (ALGEBRAIC_NAMES.has(name)) return 'algebraic'
   if (BASE_NAMES.has(name)) return 'base'
   throw new TypeError(`unregistered clean-twin mutator ${JSON.stringify(name)}`)

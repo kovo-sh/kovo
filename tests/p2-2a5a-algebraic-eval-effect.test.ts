@@ -24,6 +24,7 @@ import {
 } from '../src/server/kernel/causal/effects/algebraic-eval-effect.ts'
 import type { EffectContext } from '../src/server/kernel/causal/effects/effect-module-contract.ts'
 import { CAUSAL_EFFECT_REGISTRY } from '../src/server/kernel/causal/effects/generated-effects-index.ts'
+import { CLEAN_TWIN_MUTATORS, mutatorCategoryOf } from '../scripts/lib/clean-twin-mutator.mts'
 
 type Draft<T> = T extends string | number | boolean | bigint | null
   ? T
@@ -598,80 +599,136 @@ describe('algebraic_eval: spaced separators keep 0 FP on clean twin apps', () =>
   })
 })
 
-/** Rewrite one request arm's slot leaf value (and its body plane) in place. */
-function refill(a: Arm, value: string): void {
-  const r = a.request as Extract<Arm['request'], { kind: 'decoded' }>
-  r.leaves = r.leaves.map(l => (l.path === SLOT ? { path: SLOT, value } : l))
-  r.planes = [ROUTE, JSON.stringify({ title: 'hello', tpl: value })]
+/**
+ * A benign formula calculator (no template or code execution): string literals, decimal numbers, `+` (numeric add or
+ * string concat) and `*`, with parentheses; any parse failure renders `formula error`.
+ */
+function formula(src: string): string {
+  let i = 0
+  type V = bigint | string
+  const fail = (): never => {
+    throw new Error('formula error')
+  }
+  const atom = (): V => {
+    if (src[i] === '"') {
+      const end = src.indexOf('"', i + 1)
+      if (end < 0) fail()
+      const s = src.slice(i + 1, end)
+      i = end + 1
+      return s
+    }
+    if (src[i] === '(') {
+      i++
+      const v = sum()
+      if (src[i++] !== ')') fail()
+      return v
+    }
+    const start = i
+    while (i < src.length && src[i]! >= '0' && src[i]! <= '9') i++
+    return i > start ? BigInt(src.slice(start, i)) : fail()
+  }
+  const product = (): V => {
+    let v = atom()
+    while (src[i] === '*') {
+      i++
+      const w = atom()
+      v = typeof v === 'bigint' && typeof w === 'bigint' ? v * w : fail()
+    }
+    return v
+  }
+  const sum = (): V => {
+    let v = product()
+    while (src[i] === '+') {
+      i++
+      const w = product()
+      v = typeof v === 'bigint' && typeof w === 'bigint' ? v + w : String(v) + String(w)
+    }
+    return v
+  }
+  try {
+    const v = sum()
+    return i === src.length ? String(v) : 'formula error'
+  } catch {
+    return 'formula error'
+  }
 }
 
-describe('algebraic_eval: an invariant leaf frame (serialized-JSON string leaf)', () => {
+describe('algebraic_eval: a leaf frame around the slot value fails closed (separator_twin_framed)', () => {
   const JSON_FRAME = ['{"val":"', '"}'] as const
   for (const mode of ['same_exchange', 'stored'] as const) {
-    test(`a framed template the app evaluates confirms (${mode})`, () => {
-      const b = build({ mode, frame: JSON_FRAME })
-      assert.equal(reasonOf(run(b)), 'confirmed')
+    test(`a framed template round rejects (${mode})`, () => {
+      rejects(
+        build({ mode, frame: JSON_FRAME }),
+        'separator_twin_framed',
+        'causal_boundary_uncontrolled',
+      )
     })
   }
-  test('a framed hex split_concat round confirms', () => {
+  test('a framed hex split_concat round rejects', () => {
     const b = build({ ops: ['split_concat', 'split_concat'], frame: JSON_FRAME })
-    assert.equal(reasonOf(run(b)), 'confirmed')
+    rejects(b, 'separator_twin_framed', 'causal_boundary_uncontrolled')
   })
-  test('the frame never spoofs code syntax: a calculator wrapper inside JSON framing rejects', () => {
-    const calc = ['(', '*', ')'] as const
-    rejects(
-      build({ frame: JSON_FRAME, syntax: [calc, calc] }),
-      'adds_no_code_syntax',
-      'causal_boundary_uncontrolled',
-    )
+  test('a suffix-only frame (carrier text after the expression) rejects', () => {
+    const b = build({ frame: ['', ' ' + 'x'.repeat(28)] })
+    rejects(b, 'separator_twin_framed', 'causal_boundary_uncontrolled')
   })
-  test('bare arithmetic (no own wrapper) inside JSON framing rejects', () => {
-    const bare = ['', '*', ''] as const
-    rejects(build({ frame: JSON_FRAME, syntax: [bare, bare] }), 'operand_not_interior')
+  test('formula-calculator spoof: a string-literal frame hides app arithmetic from the framed twin', () => {
+    // The wrapper closes the frame's string literal, so the calculator concatenates the computed product, while the
+    // framed separator twin is an inert string literal and the framed malformed twin a parse error.
+    const wrapper = ['"+(', '*', ')+"'] as const
+    const b = build({ frame: ['"', '"'], syntax: [wrapper, wrapper] })
+    serve(b, formula)
+    rejects(b, 'separator_twin_framed', 'causal_boundary_uncontrolled')
+    // Unframed, the bare separator twin reaches the same calculator and exposes its arithmetic.
+    const bare = build({ syntax: [wrapper, wrapper] })
+    serve(bare, formula)
+    rejects(bare, 'separator_twin_evaluated', 'causal_boundary_uncontrolled')
   })
-  test('a calculator app parsing the framed leaf: its framed separator twin yields the answer and rejects', () => {
-    const b = build({ frame: JSON_FRAME })
-    serve(b, slot => arithmeticOf(b, slot) ?? 'kovo-inert-literal')
-    rejects(b, 'separator_twin_evaluated', 'causal_boundary_uncontrolled')
+  test('an empty frame is the whole leaf: the round is judged exactly as unframed', () => {
+    assert.equal(reasonOf(run(build({ frame: ['', ''] }))), 'confirmed')
   })
-  test('a separator twin outside the frame (bare leaf) rejects', () => {
-    const b = build({ frame: JSON_FRAME })
-    const t = ch(b, 0).separatorTwin as { delivery: Delivery }
-    const [l, r] = b.operands[0]!
-    refill(req(t.delivery), l + ch(b, 0).separator + r)
-    rejects(b, 'slot_value_mismatch', 'causal_spec_malformed')
-  })
-  test('a malformed twin in a different frame rejects', () => {
-    const b = build({ frame: JSON_FRAME })
-    const t = ch(b, 1).malformedTwin as { delivery: Delivery }
-    const [l, r] = b.operands[1]!
-    refill(req(t.delivery), '{"other":"' + ch(b, 1).prefix + l + ch(b, 1).separator + r + '"}')
-    rejects(b, 'slot_value_mismatch', 'causal_spec_malformed')
-  })
-  test('a challenge leaf in a different frame rejects', () => {
-    const b = build({ frame: JSON_FRAME })
-    refill(req(ch(b, 0).delivery), '{"other":"' + b.exprs[0]! + '"}')
-    rejects(b, 'slot_value_mismatch', 'causal_spec_malformed')
-  })
-  test('a control literal outside the frame rejects', () => {
-    const b = build({ frame: JSON_FRAME })
-    b.input.control.literal = 'kovo-inert-literal'
-    refill(req(b.input.control.delivery), 'kovo-inert-literal')
-    rejects(b, 'leaf_frame_variance', 'causal_spec_malformed')
-  })
-  test('a frame carrying an operand or an answer rejects', () => {
-    const probe = build({ frame: JSON_FRAME })
-    const [l] = probe.operands[0]!
-    const answer = probe.answers[1]!
-    for (const frame of [
-      [`{"n":"${l}","val":"`, '"}'],
-      ['{"val":"', `","n":"${answer}"}`],
-    ] as const) {
-      const b = build({ frame, operands: probe.operands })
-      rejects(b, 'leaf_frame_carries_operand', 'causal_spec_malformed')
+  test('a framed wire with the frame omitted or declared empty still rejects (slot_value_mismatch)', () => {
+    // The fail-closed frame check cannot be sidestepped by under-declaring the frame: every slot value is re-read
+    // from the decoded wire leaf, so a framed leaf never fills the bare expression.
+    for (const declared of ['omitted', 'empty'] as const) {
+      const b = build({
+        frame: ['"', '"'],
+        syntax: [
+          ['"+(', '*', ')+"'],
+          ['"+(', '*', ')+"'],
+        ],
+      })
+      serve(b, formula)
+      const input = b.input as { frame?: { before: string; after: string } }
+      if (declared === 'omitted') delete input.frame
+      else input.frame = { before: '', after: '' }
+      rejects(b, 'slot_value_mismatch', 'causal_spec_malformed')
     }
   })
-  test('an unframed round is judged exactly as before (empty frame is the whole leaf)', () => {
-    assert.equal(reasonOf(run(build({ frame: ['', ''] }))), 'confirmed')
+  test('clean-twin mutator frameAlgebraicEvalSlotLeaf frames every slot leaf; the kernel rejects the mutant', () => {
+    const m = CLEAN_TWIN_MUTATORS.find(x => x.name === 'frameAlgebraicEvalSlotLeaf')
+    assert.ok(m !== undefined)
+    assert.equal(mutatorCategoryOf(m.name), 'eval_frame')
+    for (const mode of ['same_exchange', 'stored'] as const) {
+      const b = build({ mode })
+      assert.equal(reasonOf(run(b)), 'confirmed')
+      const r = m.mutate({ kind: 'oracle_input', oracle: 'algebraic_eval', input: b.input })
+      assert.ok(r.applied, r.applied ? '' : r.reason)
+      const mutant: Input = (r.mutated as { input: Input }).input
+      assert.deepEqual(mutant.frame, { before: '"', after: '"' })
+      assert.equal(mutant.control.literal, '"kovo-inert-literal"')
+      const sepTwin = mutant.challenges[0]!.separatorTwin as { delivery: Delivery }
+      const [l, r0] = b.operands[0]!
+      const leaves = (req(sepTwin.delivery).request as Extract<Arm['request'], { kind: 'decoded' }>)
+        .leaves
+      assert.equal(
+        leaves.find(x => x.path === SLOT)!.value,
+        `"${l}${mutant.challenges[0]!.separator}${r0}"`,
+      )
+      const v = evaluateAlgebraicEvalEffect(b.probeId, mutant as AlgebraicEvalEffectInput)
+      assert.equal(reasonOf(v), 'separator_twin_framed')
+      // Already framed: the mutator skips rather than returning its input as a mutant.
+      assert.equal(m.mutate(r.mutated).applied, false)
+    }
   })
 })
