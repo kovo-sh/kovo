@@ -14,9 +14,9 @@
  *   - Before the live clone, every persistent read session this process holds on the live database is reaped (it
  *     respawns lazily on the next read), so the run's own idle `psql` client never blocks the clone.
  *   - A live database the app's own pool holds open refuses the template clone (SQLSTATE `55006`, "is being accessed
- *     by other users"). `freeze` then copies it without touching any live session: an empty `S_0` from `template0`,
- *     populated from one MVCC `pg_dump` snapshot (non-blocking; owners and privileges kept, as `FILE_COPY` keeps them)
- *     written to a container-local file and replayed by `psql --file` (separate admitted exec argvs, never a shell),
+ *     by other users"). `freeze` then copies it without touching any live session: an empty `S_0` from `template0`
+ *     owned by the live database's owner (`pg_get_userbyid(datdba)`), populated from one MVCC `pg_dump` snapshot
+ *     (non-blocking; owners and privileges kept, as `FILE_COPY` keeps them) written to a container-local file and replayed by `psql --file` (separate admitted exec argvs, never a shell),
  *     then closed to connections. Any failure on that path drops `S_0` (`WITH (FORCE)`) and removes the dump file, on
  *     a teardown signal that outlives a cancelled caller, so it fails closed exactly like the fast path.
  *   - A Postgres older than 15 (no `STRATEGY`) or a role without `CREATEDB` rejects with the engine's own error: the
@@ -47,6 +47,7 @@ const TEARDOWN_SIGNAL = new AbortController().signal
 type PostgresBackend = Extract<LabUniverseBackend, { kind: 'postgres_template' }>
 
 const quoteIdent = (name: string): string => `"${name.replaceAll('"', '""')}"`
+const quoteLiteral = (value: string): string => `'${value.replaceAll("'", "''")}'`
 
 /** A fresh host-minted database name (`[a-z0-9_]`, far below Postgres' 63-byte identifier limit). */
 const mintDatabaseName = (prefix: 'kovo_s0' | 'kovo_fork'): string =>
@@ -111,7 +112,20 @@ export function createPostgresTemplateForker(backend: PostgresBackend): LabUnive
   const freezeByDump = async (signal: AbortSignal): Promise<void> => {
     const steps = dumpFallbackArgv(conn, frozen, `/tmp/${frozen}.sql`)
     try {
-      await statement(`CREATE DATABASE ${quoteIdent(frozen)} WITH TEMPLATE template0`, signal)
+      // `S_0` gets the live database's owner, as `FILE_COPY` keeps it: a superuser-owned copy denies the app role.
+      // One-shot exec (`write` access), so no persistent session lingers on the maintenance database.
+      const owner = (
+        await run(
+          `SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = ${quoteLiteral(conn.database)}`,
+          'write',
+          signal,
+        )
+      ).trim()
+      const ownerClause = owner === '' ? '' : ` OWNER ${quoteIdent(owner)}`
+      await statement(
+        `CREATE DATABASE ${quoteIdent(frozen)} WITH TEMPLATE template0${ownerClause}`,
+        signal,
+      )
       await argv(steps.dump, signal)
       await argv(steps.restore, signal)
       await argv(steps.remove, signal)

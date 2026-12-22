@@ -368,6 +368,8 @@ function busyPostgresEngine(failArgv: (argv: readonly string[]) => boolean = () 
       if (argv.at(-1)!.includes('WITH TEMPLATE "app"'))
         throw new Error('psql: ERROR:  source database "app" is being accessed by other users')
       if (failArgv(argv)) throw new Error(`${argv[2]}: engine failure`)
+      // The live database's owner role (`psql --tuples-only --no-align` prints it bare).
+      if (argv.at(-1)!.includes('pg_get_userbyid(datdba)')) return 'app_owner\n'
       return ''
     },
   }
@@ -389,11 +391,20 @@ describe('postgres_template S_0 freeze on a live database other sessions hold op
       engine.sqls()[0]!,
     )?.[1]
     assert.ok(s0)
-    assert.equal(engine.sqls()[1], `CREATE DATABASE "${s0}" WITH TEMPLATE template0`)
+    assert.equal(
+      engine.sqls()[1],
+      `SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = 'app'`,
+      'the fallback reads the live database owner',
+    )
+    assert.equal(
+      engine.sqls()[2],
+      `CREATE DATABASE "${s0}" WITH TEMPLATE template0 OWNER "app_owner"`,
+      'S_0 is owned by the live owner, not the superuser',
+    )
     const tools = engine.calls.map(argv => argv[2])
-    assert.deepEqual(tools, ['psql', 'psql', 'pg_dump', 'psql', 'rm', 'psql', 'psql'])
-    const dump = engine.calls[2]!
-    const restore = engine.calls[3]!
+    assert.deepEqual(tools, ['psql', 'psql', 'psql', 'pg_dump', 'psql', 'rm', 'psql', 'psql'])
+    const dump = engine.calls[3]!
+    const restore = engine.calls[4]!
     assert.ok(dump.includes('--dbname=app'), 'the dump reads the live database (MVCC snapshot)')
     assert.ok(
       !dump.includes('--no-owner') && !dump.includes('--no-privileges'),
@@ -406,16 +417,16 @@ describe('postgres_template S_0 freeze on a live database other sessions hold op
       restore.find(a => a.startsWith('--file=')),
       file,
     )
-    assert.deepEqual(engine.calls[4]!.slice(-2), ['--', file!.slice('--file='.length)])
+    assert.deepEqual(engine.calls[5]!.slice(-2), ['--', file!.slice('--file='.length)])
     assert.ok(!engine.calls.flat().some(a => a === 'sh' || a === '-c' || a === 'bash'), 'no shell')
     assert.ok(
       !engine
         .sqls()
         .some(sql => /pg_terminate_backend|WITH \(FORCE\)/.test(sql) && sql.includes('"app"')),
     )
-    assert.equal(engine.sqls()[2], `ALTER DATABASE "${s0}" WITH ALLOW_CONNECTIONS false`)
+    assert.equal(engine.sqls()[3], `ALTER DATABASE "${s0}" WITH ALLOW_CONNECTIONS false`)
     assert.match(
-      engine.sqls()[3]!,
+      engine.sqls()[4]!,
       new RegExp(
         `^CREATE DATABASE "kovo_fork_[0-9a-f]{16}" WITH TEMPLATE "${s0}" STRATEGY = FILE_COPY$`,
       ),
