@@ -55,14 +55,7 @@
     "src/server/runtime/lab/lab-ext-transport.ts::describeLabExtTransportError",
     "src/server/runtime/lab/lab-ext-transport.ts::openLabExtTransport",
     "src/server/runtime/lab/lab-external-sidecar.ts::bindExternalOobRelaySocket",
-    "src/server/runtime/lab/lab-fork-pg-wire-proxy.ts::LAB_FORK_PG_WIRE_PROXY_SCRIPT",
-    "src/server/runtime/lab/lab-fork-pg-wire-proxy.ts::buildPgWireProxyRunArgs",
-    "src/server/runtime/lab/lab-fork-pg-wire-proxy.ts::envContainsLivePgIp",
-    "src/server/runtime/lab/lab-fork-pg-wire-proxy.ts::inspectPgServerEndpoint",
-    "src/server/runtime/lab/lab-fork-pg-wire-proxy.ts::pgStartupStep",
     "src/server/runtime/lab/lab-fork-pg-wire-proxy.ts::startPgWireProxyServer",
-    "src/server/runtime/lab/lab-fork-pg-wire-proxy.ts::startPgWireProxySidecar",
-    "src/server/runtime/lab/lab-fork-pg-wire-proxy.ts::stopPgWireProxySidecar",
     "src/server/runtime/lab/lab-fs-sentinel-handoff.ts::writeLabFsSentinelDescriptor",
     "src/server/runtime/lab/lab-socket-dir.ts::acquireLabNetworkLivenessLock",
     "src/server/runtime/llm/model-settings.ts::saveModelSettings",
@@ -221,49 +214,7 @@
       "expires": "2026-12-25"
     },
     {
-      "key": "src/server/runtime/lab/lab-fork-pg-wire-proxy.ts::buildPgWireProxyRunArgs",
-      "owner": "pgfork-s1-wire-proxy",
-      "ticket": "PGFORK-S2-WIRE-PROXY-WIRING",
-      "expires": "2027-02-28"
-    },
-    {
-      "key": "src/server/runtime/lab/lab-fork-pg-wire-proxy.ts::envContainsLivePgIp",
-      "owner": "pgfork-s1-wire-proxy",
-      "ticket": "PGFORK-S2-WIRE-PROXY-WIRING",
-      "expires": "2027-02-28"
-    },
-    {
-      "key": "src/server/runtime/lab/lab-fork-pg-wire-proxy.ts::inspectPgServerEndpoint",
-      "owner": "pgfork-s1-wire-proxy",
-      "ticket": "PGFORK-S2-WIRE-PROXY-WIRING",
-      "expires": "2027-02-28"
-    },
-    {
-      "key": "src/server/runtime/lab/lab-fork-pg-wire-proxy.ts::LAB_FORK_PG_WIRE_PROXY_SCRIPT",
-      "owner": "pgfork-s1-wire-proxy",
-      "ticket": "PGFORK-S2-WIRE-PROXY-WIRING",
-      "expires": "2027-02-28"
-    },
-    {
-      "key": "src/server/runtime/lab/lab-fork-pg-wire-proxy.ts::pgStartupStep",
-      "owner": "pgfork-s1-wire-proxy",
-      "ticket": "PGFORK-S2-WIRE-PROXY-WIRING",
-      "expires": "2027-02-28"
-    },
-    {
       "key": "src/server/runtime/lab/lab-fork-pg-wire-proxy.ts::startPgWireProxyServer",
-      "owner": "pgfork-s1-wire-proxy",
-      "ticket": "PGFORK-S2-WIRE-PROXY-WIRING",
-      "expires": "2027-02-28"
-    },
-    {
-      "key": "src/server/runtime/lab/lab-fork-pg-wire-proxy.ts::startPgWireProxySidecar",
-      "owner": "pgfork-s1-wire-proxy",
-      "ticket": "PGFORK-S2-WIRE-PROXY-WIRING",
-      "expires": "2027-02-28"
-    },
-    {
-      "key": "src/server/runtime/lab/lab-fork-pg-wire-proxy.ts::stopPgWireProxySidecar",
       "owner": "pgfork-s1-wire-proxy",
       "ticket": "PGFORK-S2-WIRE-PROXY-WIRING",
       "expires": "2027-02-28"

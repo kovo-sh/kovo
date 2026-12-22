@@ -1,10 +1,10 @@
 /**
  * QA-SYSTEMIC-16FF98511A: fail-closed fork DB env rewrite and a boot-safe `kovo setup` lock (hermetic, < 5s, no Docker).
  *
- * - `rewriteForkDbEnv` rewrites JDBC postgres URLs and libpq conninfo strings component-exactly, never clobbers a
- *   credential that merely equals the live DB name, and refuses when any env value still reaches the live DB.
+ * - `rewriteForkDbEnv` keeps every postgres env value verbatim (the fork's per-fork wire proxy routes the server's
+ *   wire), and still refuses a SQLite env value that names the live file.
  * - `LabForkRouter`: one caller's `AbortSignal` never reaches the shared warm pool, and a fork launch racing
- *   `disposeRun` is torn down (container, target file, DB fork) before `disposeRun` resolves.
+ *   `disposeRun` is torn down (container, wire proxy, target file, DB fork) before `disposeRun` resolves.
  * - `setup-lock.mjs`: a lock whose pid was recycled (boot / start-time identity mismatch) or belongs to another user
  *   (`EPERM`) is stale and taken over.
  */
@@ -28,6 +28,7 @@ import type {
 } from '../src/server/runtime/lab/lab-runner-types.ts'
 import { listenDisposableStream } from '../src/server/runtime/disposable-handles.ts'
 import { fromTest } from './helpers/disposable.ts'
+import { pgWireEngine } from './helpers/pg-wire-proxy-engine.ts'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -54,111 +55,43 @@ const pgRewrite = (env: Record<string, string>, live = LIVE_PG as typeof LIVE_PG
 /** The live DB and its owner role share one name (the stock postgres image default). */
 const SHARED = { ...LIVE_PG, user: 'app', database: 'app' } as const
 
-test('jdbc:postgresql URLs and libpq conninfo strings are redirected to the fork DB with zero residual', () => {
-  const out = pgRewrite({
-    JDBC_URL: 'jdbc:postgresql://db:5432/appdb?user=app&password=pw',
-    JDBC_OPAQUE: 'jdbc:postgresql:appdb',
-    PG_DSN: "host=db port=5432 dbname='appdb' user=app",
-    PG_DSN_BARE: 'dbname=appdb host=db',
-    URL_PARAM: 'postgresql://app@db/?dbname=appdb',
-    OTHER: 'host=db dbname=otherdb',
-  })
-  assert.equal(out.kind, 'rewritten')
-  if (out.kind !== 'rewritten') return
-  assert.equal(out.env.JDBC_URL, `jdbc:postgresql://db:5432/${FORK_DB}?user=app&password=pw`)
-  assert.equal(out.env.JDBC_OPAQUE, `jdbc:postgresql:${FORK_DB}`)
-  assert.equal(out.env.PG_DSN, `host=db port=5432 dbname=${FORK_DB} user=app`)
-  assert.equal(out.env.PG_DSN_BARE, `dbname=${FORK_DB} host=db`)
-  assert.equal(new URL(out.env.URL_PARAM ?? '').searchParams.get('dbname'), FORK_DB)
-  assert.equal(out.env.OTHER, 'host=db dbname=otherdb')
-  assert.deepEqual(
-    [...out.keys].sort(),
-    ['JDBC_OPAQUE', 'JDBC_URL', 'PG_DSN', 'PG_DSN_BARE', 'URL_PARAM'].sort(),
-  )
-  for (const value of Object.values(out.env)) assert.ok(!value.includes('appdb'), value)
-
-  // libpq's default database is the user name: a conninfo / URL without one that resolves to the live DB is pinned.
-  const implicit = pgRewrite({ DSN: 'host=db user=app', URL: 'postgres://app:pw@db' }, SHARED)
-  assert.equal(implicit.kind, 'rewritten')
-  if (implicit.kind !== 'rewritten') return
-  assert.equal(implicit.env.DSN, `host=db user=app dbname=${FORK_DB}`)
-  assert.equal(implicit.env.URL, `postgres://app:pw@db/${FORK_DB}`)
-})
-
-test('stock postgres image compose env (POSTGRES_DB == POSTGRES_USER) forks only once PGDATABASE pins the client DB', () => {
-  const compose = {
-    POSTGRES_DB: 'app',
-    POSTGRES_USER: 'app',
-    POSTGRES_PASSWORD: 'pw',
-    DATABASE_URL: 'postgresql://app:pw@db:5432/app',
-  }
-  // `POSTGRES_DB` is a server-image init var no client reads: the user-named default still reaches the live DB.
-  assert.deepEqual(pgRewrite(compose, SHARED), { kind: 'refused', reason: 'db_env_unrewritable' })
-  const pinned = pgRewrite({ ...compose, PGDATABASE: 'app' }, SHARED)
-  assert.equal(pinned.kind, 'rewritten')
-  if (pinned.kind !== 'rewritten') return
-  assert.deepEqual(pinned.env, {
-    POSTGRES_DB: FORK_DB,
-    POSTGRES_USER: 'app',
-    POSTGRES_PASSWORD: 'pw',
-    DATABASE_URL: `postgresql://app:pw@db:5432/${FORK_DB}`,
-    PGDATABASE: FORK_DB,
-  })
-  assert.deepEqual([...pinned.keys].sort(), ['DATABASE_URL', 'PGDATABASE', 'POSTGRES_DB'])
-
-  // A password that equals the live DB name is a credential slot: preserved, never clobbered or refused.
-  const passwordIsDb = pgRewrite(
-    { POSTGRES_DB: 'app', POSTGRES_USER: 'app', POSTGRES_PASSWORD: 'app', PGDATABASE: 'app' },
-    SHARED,
-  )
-  assert.equal(passwordIsDb.kind, 'rewritten')
-  if (passwordIsDb.kind !== 'rewritten') return
-  assert.deepEqual(passwordIsDb.env, {
-    POSTGRES_DB: FORK_DB,
-    POSTGRES_USER: 'app',
-    POSTGRES_PASSWORD: 'app',
-    PGDATABASE: FORK_DB,
-  })
-
-  // The spec-exact slots never launder a residual live reference elsewhere.
-  for (const residual of [
-    'postgres+asyncpg://app:pw@db:5432/app',
-    'pgsql:host=db;port=5432;dbname=app',
-  ]) {
+test('postgres env (jdbc URLs, libpq conninfo, stock compose slots) rides verbatim to the per-fork wire proxy', () => {
+  for (const [env, live] of [
+    [
+      {
+        JDBC_URL: 'jdbc:postgresql://db:5432/appdb?user=app&password=pw',
+        JDBC_OPAQUE: 'jdbc:postgresql:appdb',
+        PG_DSN: "host=db port=5432 dbname='appdb' user=app",
+        URL_PARAM: 'postgresql://app@db/?dbname=appdb',
+        ASYNC: 'postgres+asyncpg://app:pw@db:5432/appdb',
+        PDO: 'pgsql:host=db;port=5432;dbname=appdb',
+        NPGSQL: 'Host=db;Database=appdb;Username=app',
+      },
+      LIVE_PG,
+    ],
+    [
+      {
+        POSTGRES_DB: 'app',
+        POSTGRES_USER: 'app',
+        POSTGRES_PASSWORD: 'app',
+        DATABASE_URL: 'postgresql://app:pw@db:5432/app',
+        DB_NAME: 'app',
+      },
+      SHARED,
+    ],
+  ] as const) {
+    const out = pgRewrite({ ...env }, live)
+    assert.equal(out.kind, 'pg_wire_proxy', JSON.stringify(out))
+    if (out.kind !== 'pg_wire_proxy') continue
+    assert.deepEqual(out.env, env, 'never rewritten, never refused by key-name guessing')
     assert.deepEqual(
-      pgRewrite(
-        { POSTGRES_DB: 'app', POSTGRES_USER: 'app', PGDATABASE: 'app', OTHER_DB_URL: residual },
-        SHARED,
-      ),
-      { kind: 'refused', reason: 'db_env_unrewritable' },
-      residual,
+      out.servers.map(s => [s.live.container, Object.fromEntries(s.dbMap)]),
+      [[LIVE_PG.container, { [live.database]: FORK_DB }]],
     )
   }
-  // A free-form key holding the shared bare name stays ambiguous: refused.
-  assert.deepEqual(pgRewrite({ POSTGRES_DB: 'app', DB_NAME: 'app' }, SHARED), {
-    kind: 'refused',
-    reason: 'db_env_unrewritable',
-  })
 })
 
-test('an unrewritable live DB reference beside a rewritten key fails closed', () => {
-  const rewritable = { DATABASE_URL: 'postgres://app:pw@db:5432/appdb' }
-  for (const residual of [
-    'postgres+asyncpg://app:pw@db:5432/appdb',
-    'jdbc:postgresql://db1:5432,db2:5432/appdb',
-    'pgsql:host=db;port=5432;dbname=appdb',
-    'Host=db;Database=appdb;Username=app',
-    'postgres://app:pw@db/%E0%A4%A',
-  ]) {
-    assert.deepEqual(
-      pgRewrite({ ...rewritable, SECOND_DB_URL: residual }),
-      { kind: 'refused', reason: 'db_env_unrewritable' },
-      residual,
-    )
-  }
-  // A value that merely mentions the name outside any URL / DSN component is not a DB reference.
-  assert.equal(pgRewrite({ ...rewritable, BANNER: 'appdb-service' }).kind, 'rewritten')
-
+test('a SQLite env value still naming the live file beside a rewritten key fails closed', () => {
   const live = { engine: 'sqlite', container: PRIMARY.id, file: '/app/data/app.db' } as const
   const sqlite = rewriteForkDbEnv({
     env: { DATABASE_URL: 'sqlite:/app/data/app.db', RELATIVE_DB: 'file:./data/app.db?mode=rwc' },
@@ -175,48 +108,6 @@ test('an unrewritable live DB reference beside a rewritten key fails closed', ()
     primaryContainer: PRIMARY,
   })
   assert.deepEqual(sqlite, { kind: 'refused', reason: 'db_env_unrewritable' })
-})
-
-test('exact-value rewrite never clobbers a credential that equals the live DB name', () => {
-  const distinct = pgRewrite({ DB_USER: 'app', DB_NAME: 'appdb', DB_PASSWORD: 'pw' })
-  assert.equal(distinct.kind, 'rewritten')
-  if (distinct.kind !== 'rewritten') return
-  assert.deepEqual(distinct.env, { DB_USER: 'app', DB_NAME: FORK_DB, DB_PASSWORD: 'pw' })
-
-  // User and DB share `app`: URL / conninfo components and the libpq-spec env slots disambiguate exactly.
-  const shared = pgRewrite(
-    {
-      DATABASE_URL: 'postgres://app:pw@db:5432/app',
-      PG_DSN: 'host=db user=app dbname=app',
-      PGUSER: 'app',
-      PGDATABASE: 'app',
-    },
-    SHARED,
-  )
-  assert.equal(shared.kind, 'rewritten')
-  if (shared.kind !== 'rewritten') return
-  assert.deepEqual(shared.env, {
-    DATABASE_URL: `postgres://app:pw@db:5432/${FORK_DB}`,
-    PG_DSN: `host=db user=app dbname=${FORK_DB}`,
-    PGUSER: 'app',
-    PGDATABASE: FORK_DB,
-  })
-
-  // A bare `app` under a free-form key could be the user OR the DB: refused, never silently clobbered.
-  assert.deepEqual(pgRewrite({ DB_USER: 'app', DB_NAME: 'app' }, SHARED), {
-    kind: 'refused',
-    reason: 'db_env_unrewritable',
-  })
-  const passwordLive = { ...LIVE_PG, auth: { kind: 'password_env', password: 'appdb' } } as const
-  assert.deepEqual(
-    rewriteForkDbEnv({
-      ...BASE,
-      pairs: [{ live: passwordLive, fork: { ...passwordLive, database: FORK_DB } }],
-      env: { DATABASE_URL: 'postgres://app:appdb@db/appdb', DB_PASS: 'appdb' },
-      extraEnv: {},
-    }),
-    { kind: 'refused', reason: 'db_env_unrewritable' },
-  )
 })
 
 function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
@@ -236,8 +127,14 @@ async function routerHarness(
     rmSync(proxyDir, { recursive: true, force: true })
   })
   const calls: string[][] = []
+  const engine = pgWireEngine({
+    network: 'kovo-lab-runfork-0011aabb',
+    servers: [{ container: LIVE_PG.container, ip: '172.18.0.2', aliases: [LIVE_PG.container] }],
+  })
   const docker: DockerRunner = async args => {
     calls.push(args)
+    const answered = engine.answer(args)
+    if (answered !== undefined) return answered
     if (args[0] === 'run') await opts.dockerRun()
     return ''
   }
@@ -308,12 +205,14 @@ async function routerHarness(
   }
   const router = new LabForkRouter({
     docker,
-    exec: { run: async () => '' },
+    exec: { run: async argv => engine.answer(argv) ?? assert.fail(argv.join(' ')) },
     discover: async () => ({ kind: 'discovered', conns: [LIVE_PG] }),
     volumes: { clone: () => assert.fail('a postgres fork never clones the primary volume') },
     supervisor,
     universe,
     templateFor: runId => (runId === 'run-fork-a' ? template : undefined),
+    dbFronts: () => () => [],
+    pgProxyImage: { kind: 'lab_proxy_default' },
   })
   return { router, calls, drops, startSignals, proxyDir }
 }
@@ -349,12 +248,9 @@ test('a fork launched concurrently with disposeRun is torn down, never leaked', 
   const engine = deferred<void>()
   const h = await routerHarness(t, { start: async () => WARM, dockerRun: () => engine.promise })
   const forking = h.router.portFor('run-fork-a').fork(AbortSignal.timeout(4_000))
-  for (let i = 0; i < 100 && !h.calls.some(argv => argv[0] === 'run'); i++)
-    await new Promise(r => setTimeout(r, 5))
-  assert.ok(
-    h.calls.some(argv => argv[0] === 'run'),
-    'the fork reached docker run',
-  )
+  const forkRun = (argv: string[]) => argv[0] === 'run' && argv.some(a => a.startsWith('kovo-lab-fork-'))
+  for (let i = 0; i < 100 && !h.calls.some(forkRun); i++) await new Promise(r => setTimeout(r, 5))
+  assert.ok(h.calls.some(forkRun), 'the fork reached docker run')
   const disposing = h.router.disposeRun('run-fork-a')
   engine.resolve() // the engine ignores the abort and finishes the launch anyway
   await disposing
@@ -365,12 +261,15 @@ test('a fork launched concurrently with disposeRun is torn down, never leaked', 
   )
   if (settled instanceof Error) assert.match(settled.message, /aborted|disposed/i)
   else assert.deepEqual(settled, { kind: 'unavailable', reason: 'run_disposed' })
-  const name = h.calls.find(argv => argv[0] === 'run')?.find(a => a.startsWith('kovo-lab-fork-'))
+  const name = h.calls.find(forkRun)?.find(a => a.startsWith('kovo-lab-fork-'))
   assert.ok(name)
-  assert.ok(
-    h.calls.some(argv => argv[0] === 'container' && argv[1] === 'rm' && argv.includes(name)),
-    'the racing fork container is reaped',
-  )
+  const removed = (n: string) =>
+    h.calls.some(argv => argv[0] === 'container' && argv[1] === 'rm' && argv.includes(n))
+  assert.ok(removed(name), 'the racing fork container is reaped')
+  const proxyName = h.calls
+    .find(argv => argv[0] === 'run' && argv.some(a => a.startsWith('kovo-lab-pgwire-')))
+    ?.find(a => a.startsWith('kovo-lab-pgwire-'))
+  assert.ok(proxyName && removed(proxyName), 'its wire proxy is reaped too')
   assert.equal(existsSync(join(h.proxyDir, `fork-${FORK_DB}.target`)), false)
   assert.deepEqual(h.drops, [FORK_DB])
 })

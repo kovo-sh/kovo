@@ -1,16 +1,19 @@
 /**
  * QA-4F35-B: fail-closed lab fork DB isolation (hermetic, < 1s, no Docker).
  *
- * libpq connects to the database named like the user whenever no non-empty `PGDATABASE` is set (`POSTGRES_DB` is a
- * server-image init var no client reads; an empty `PGDATABASE` is unset to libpq), so a `PGUSER` / `POSTGRES_USER` equal to a discovered DB's name reaches that DB with no database component anywhere.
- * - Several discovered DBs: every reached DB is selected and redirected; one reached only that way cannot be
- *   redirected, so the multi-DB rewrite refuses (no fork that could still write to the other, canonical DB).
- * - The live DB itself reached that way cannot be redirected (the user is a credential): the rewrite refuses.
- * - A strictly unreferenced secondary DB, or a database slot overriding the default, still forks cleanly.
+ * libpq connects to the database named like the user whenever no non-empty `PGDATABASE` is set, so a `PGUSER` /
+ * `POSTGRES_USER` equal to a discovered DB's name reaches that DB with no database component anywhere. The env is never
+ * read to redirect a Postgres fork any more: every discovered Postgres DB is forked as one tuple, the env rides
+ * verbatim, and each live server's per-fork wire proxy resolves the effective database exactly as the server does
+ * (`database`, else `user`) and rewrites it to its fork, so the user-named default lands on the fork too.
+ * - Several discovered DBs (any servers): all are selected; each server gets its own `{ liveDb -> forkDb }` map.
+ * - A SQLite DB among several stays ambiguous (a code-configured file is reachable without any env value).
+ * - A database name or fork name shared within one server cannot be routed: the rewrite refuses.
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { DbConnection } from '../src/server/runtime/lab/db-plant.ts'
+import { pgStartupStep } from '../src/server/runtime/lab/lab-fork-pg-wire-proxy.ts'
 import {
   rewriteForkDbEnv,
   selectForkDbConnections,
@@ -28,13 +31,13 @@ const URL_ENV = { DATABASE_URL: 'postgres://app:pw@db:5432/appdb' }
 const REFUSED = { kind: 'refused', reason: 'db_env_unrewritable' } as const
 const PRIMARY = { name: 'kovo-lab-app-aabbccdd00', id: 'a'.repeat(64) }
 
-/** Selection, then the multi-DB env rewrite over synthetic forks: every reached DB is redirected or the fork refuses. */
+/** Selection, then the env rewrite over synthetic forks (`live_i -> kovo_fork_i` on the live server). */
 function forkOutcome(
   conns: readonly DbConnection[],
   env: Record<string, string>,
   extraEnv: Record<string, string>,
 ) {
-  const selected = selectForkDbConnections(conns, env, extraEnv)
+  const selected = selectForkDbConnections(conns)
   if (selected.kind === 'unavailable') return selected
   const forkOf = (live: DbConnection, at: number): DbConnection =>
     live.engine === 'sqlite' ? live : { ...live, database: `kovo_fork_${at}` }
@@ -51,119 +54,123 @@ function forkOutcome(
   })
 }
 
-test('a second discovered DB reached through the libpq user-named default fails closed', () => {
+/** A v3 `StartupMessage` with `params` in order. */
+function startupPacket(params: Readonly<Record<string, string>>): Buffer {
+  const nul = Buffer.alloc(1)
+  const body = Buffer.concat([
+    ...Object.entries(params).flatMap(([k, v]) => [Buffer.from(k), nul, Buffer.from(v), nul]),
+    nul,
+  ])
+  const head = Buffer.alloc(8)
+  head.writeUInt32BE(body.length + 8, 0)
+  head.writeUInt32BE(196608, 4)
+  return Buffer.concat([head, body])
+}
+
+test('a second DB reached through the libpq user-named default is forked and routed on its own server', () => {
   for (const slot of ['PGUSER', 'POSTGRES_USER']) {
-    assert.deepEqual(
-      forkOutcome([LIVE, CANONICAL], { ...URL_ENV, [slot]: 'shared' }, {}),
-      REFUSED,
-      slot,
-    )
-    // The default slot may arrive through the launch's extra env just the same.
-    assert.deepEqual(
-      forkOutcome([CANONICAL, LIVE], URL_ENV, { [slot]: 'shared' }),
-      REFUSED,
-      `${slot} (extraEnv)`,
-    )
+    for (const [env, extraEnv] of [
+      [{ ...URL_ENV, [slot]: 'shared' }, {}],
+      [URL_ENV, { [slot]: 'shared' }],
+    ] as const) {
+      const out = forkOutcome([LIVE, CANONICAL], { ...env }, { ...extraEnv })
+      assert.equal(out.kind, 'pg_wire_proxy', `${slot}: ${JSON.stringify(out)}`)
+      if (out.kind !== 'pg_wire_proxy') continue
+      assert.deepEqual(out.env, env, 'env rides verbatim')
+      assert.deepEqual(out.extraEnv, extraEnv)
+      assert.deepEqual(
+        out.servers.map(s => [s.live.container, Object.fromEntries(s.dbMap)]),
+        [
+          [LIVE.container, { appdb: 'kovo_fork_0' }],
+          [CANONICAL.container, { shared: 'kovo_fork_1' }],
+        ],
+      )
+      // The libpq default (no `database` parameter, `user=shared`) reaches the canonical server's fork.
+      const [, canonical] = out.servers
+      const step = pgStartupStep(
+        startupPacket({ user: 'shared' }),
+        Object.fromEntries(canonical!.dbMap),
+        [],
+      )
+      assert.equal(step.kind, 'forward')
+      if (step.kind === 'forward') assert.equal(step.forkDatabase, 'kovo_fork_1')
+    }
   }
-  // A URL naming the canonical DB beside the live one selects both: each is redirected to its own fork.
-  const both = forkOutcome(
-    [LIVE, CANONICAL],
-    { ...URL_ENV, REPORTS_URL: 'postgresql://ro@db2/shared' },
-    {},
-  )
-  assert.equal(both.kind, 'rewritten', JSON.stringify(both))
-  if (both.kind === 'rewritten')
-    assert.deepEqual(both.env, {
-      DATABASE_URL: 'postgres://app:pw@db:5432/kovo_fork_0',
-      REPORTS_URL: 'postgresql://ro@db2/kovo_fork_1',
-    })
 })
 
-test('a strictly unreferenced secondary DB, or a database slot overriding the default, still selects the live DB', () => {
-  assert.deepEqual(selectForkDbConnections([CANONICAL, LIVE], URL_ENV, {}), {
+test('every discovered Postgres DB is selected, whatever the env names; a lone DB is itself', () => {
+  assert.deepEqual(selectForkDbConnections([CANONICAL, LIVE]), {
     kind: 'selected',
-    live: [LIVE],
+    live: [CANONICAL, LIVE],
   })
-  // `PGDATABASE` set: libpq never falls back to the user name, so `PGUSER=shared` reaches no `shared` DB.
-  assert.deepEqual(
-    selectForkDbConnections(
-      [LIVE, CANONICAL],
-      { ...URL_ENV, PGDATABASE: 'appdb', PGUSER: 'shared' },
-      {},
-    ),
-    { kind: 'selected', live: [LIVE] },
-  )
-  // A password equal to the canonical DB name selects nothing.
-  assert.deepEqual(
-    selectForkDbConnections([LIVE, CANONICAL], { ...URL_ENV, PGPASSWORD: 'shared' }, {}),
-    { kind: 'selected', live: [LIVE] },
-  )
-  assert.deepEqual(selectForkDbConnections([LIVE], URL_ENV, {}), { kind: 'selected', live: [LIVE] })
+  assert.deepEqual(selectForkDbConnections([LIVE]), { kind: 'selected', live: [LIVE] })
+  assert.deepEqual(selectForkDbConnections([]), { kind: 'unavailable', reason: 'no_lab_db' })
+  const sqlite: DbConnection = { engine: 'sqlite', container: 'a'.repeat(64), file: '/data/app.db' }
+  assert.deepEqual(selectForkDbConnections([LIVE, sqlite]), {
+    kind: 'unavailable',
+    reason: 'db_connections_ambiguous',
+  })
+  assert.deepEqual(selectForkDbConnections([LIVE, { ...LIVE }]), {
+    kind: 'unavailable',
+    reason: 'db_connections_ambiguous',
+  })
 })
 
-test('the live DB reached only through the user-named default cannot be redirected: the rewrite refuses', () => {
+test('the live DB reached only through the user-named default is routed by the proxy, env verbatim', () => {
   const shared: DbConnection = { ...LIVE, user: 'app', database: 'app' }
-  const rewrite = (env: Record<string, string>, extraEnv: Record<string, string> = {}) =>
-    rewriteForkDbEnv({
-      env,
-      extraEnv,
+  for (const [env, extraEnv] of [
+    [{ DATABASE_URL: 'postgres://app:pw@db/app', PGUSER: 'app' }, {}],
+    [{ DATABASE_URL: 'postgres://app:pw@db/app' }, { POSTGRES_USER: 'app' }],
+    [{ PGDATABASE: '', PGUSER: 'app', POSTGRES_DB: 'app' }, {}],
+  ] as const) {
+    const out = rewriteForkDbEnv({
+      env: { ...env },
+      extraEnv: { ...extraEnv },
       pairs: [{ live: shared, fork: { ...shared, database: 'kovo_fork_00112233aabbccdd' } }],
       primaryData: { kind: 'none' },
-      primaryContainer: { name: 'kovo-lab-app-aabbccdd00', id: 'a'.repeat(64) },
+      primaryContainer: PRIMARY,
     })
-  const refused = { kind: 'refused', reason: 'db_env_unrewritable' } as const
-  // The URL is redirected, but a libpq client reading `PGUSER` alone would still open the live `app` DB.
-  assert.deepEqual(rewrite({ DATABASE_URL: 'postgres://app:pw@db/app', PGUSER: 'app' }), refused)
-  assert.deepEqual(
-    rewrite({ DATABASE_URL: 'postgres://app:pw@db/app' }, { POSTGRES_USER: 'app' }),
-    refused,
-  )
-  // A database slot pins the database explicitly and is itself redirected: admitted.
-  const pinned = rewrite({ PGDATABASE: 'app', PGUSER: 'app' })
-  assert.equal(pinned.kind, 'rewritten', JSON.stringify(pinned))
+    assert.equal(out.kind, 'pg_wire_proxy', JSON.stringify(env))
+    if (out.kind !== 'pg_wire_proxy') continue
+    assert.deepEqual(out.env, env)
+    const dbMap = Object.fromEntries(out.servers[0].dbMap)
+    const step = pgStartupStep(startupPacket({ user: 'app' }), dbMap, [])
+    assert.equal(step.kind, 'forward')
+    if (step.kind === 'forward') assert.equal(step.forkDatabase, 'kovo_fork_00112233aabbccdd')
+  }
 })
 
-test('POSTGRES_DB or a blank PGDATABASE never names the client DB: the user-named default still fails closed', () => {
-  const overrides: Record<string, string>[] = [
-    { POSTGRES_DB: 'appdb' },
-    { PGDATABASE: '' },
-    { PGDATABASE: '  ' },
-    { POSTGRES_DB: 'appdb', PGDATABASE: '' },
-  ]
-  for (const slots of overrides) {
-    const label = JSON.stringify(slots)
-    // Several discovered DBs: `PGUSER=shared` still reaches the canonical `shared` DB.
-    assert.deepEqual(
-      forkOutcome([LIVE, CANONICAL], { ...URL_ENV, ...slots, PGUSER: 'shared' }, {}),
-      REFUSED,
-      label,
-    )
-    assert.deepEqual(
-      forkOutcome([LIVE, CANONICAL], { ...URL_ENV, PGUSER: 'shared' }, slots),
-      REFUSED,
-      `${label} (extraEnv)`,
-    )
-  }
-  // A blank `PGDATABASE` in either map may win at launch: a non-empty one in the other map does not pin the DB.
+test('pairs the proxy cannot route fail closed: fork off its server, shared or live-named fork names', () => {
+  const rewrite = (pairs: readonly [{ live: DbConnection; fork: DbConnection }, ...{ live: DbConnection; fork: DbConnection }[]]) =>
+    rewriteForkDbEnv({
+      env: URL_ENV,
+      extraEnv: {},
+      pairs,
+      primaryData: { kind: 'none' },
+      primaryContainer: PRIMARY,
+    })
+  const other: DbConnection = { ...LIVE, database: 'other' }
+  // A fork database on another server than its live one: the proxy dials the live server only.
+  assert.deepEqual(rewrite([{ live: LIVE, fork: { ...CANONICAL, database: 'kovo_fork_0' } }]), REFUSED)
+  // Two live DBs of one server sharing a fork name, or a fork named like a live DB of its server.
   assert.deepEqual(
-    forkOutcome(
-      [LIVE, CANONICAL],
-      { ...URL_ENV, PGDATABASE: 'appdb', PGUSER: 'shared' },
-      { PGDATABASE: '' },
-    ),
+    rewrite([
+      { live: LIVE, fork: { ...LIVE, database: 'kovo_fork_0' } },
+      { live: other, fork: { ...other, database: 'kovo_fork_0' } },
+    ]),
     REFUSED,
   )
-  // The live DB reached through the default: `POSTGRES_DB` / blank `PGDATABASE` cannot pin it, so the rewrite refuses.
-  const shared: DbConnection = { ...LIVE, user: 'app', database: 'app' }
-  const refused = { kind: 'refused', reason: 'db_env_unrewritable' } as const
-  for (const slots of [{ POSTGRES_DB: 'app' }, { PGDATABASE: '' }] as Record<string, string>[]) {
-    const out = rewriteForkDbEnv({
-      env: { DATABASE_URL: 'postgres://app:pw@db/app', ...slots, PGUSER: 'app' },
-      extraEnv: {},
-      pairs: [{ live: shared, fork: { ...shared, database: 'kovo_fork_00112233aabbccdd' } }],
-      primaryData: { kind: 'none' },
-      primaryContainer: { name: 'kovo-lab-app-aabbccdd00', id: 'a'.repeat(64) },
-    })
-    assert.deepEqual(out, refused, JSON.stringify(slots))
-  }
+  assert.deepEqual(
+    rewrite([
+      { live: LIVE, fork: { ...LIVE, database: 'other' } },
+      { live: other, fork: { ...other, database: 'kovo_fork_1' } },
+    ]),
+    REFUSED,
+  )
+  // The same names on two different servers route independently.
+  const twin = rewrite([
+    { live: LIVE, fork: { ...LIVE, database: 'kovo_fork_0' } },
+    { live: { ...CANONICAL, database: 'appdb' }, fork: { ...CANONICAL, database: 'kovo_fork_0' } },
+  ])
+  assert.equal(twin.kind, 'pg_wire_proxy')
 })

@@ -35,6 +35,7 @@ import type {
 } from '../src/server/runtime/lab/lab-runner-types.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { listenDisposable } from './helpers/disposable.ts'
+import { pgWireEngine } from './helpers/pg-wire-proxy-engine.ts'
 
 const ORIGIN = 'http://127.0.0.1:18080'
 const PRIMARY_ID = 'a'.repeat(64)
@@ -81,11 +82,28 @@ interface EngineOptions {
   readonly failRun?: boolean
 }
 
+/** Every attached Postgres server container on the fork's network: the stack's `db` / `db2` / `db3` services. */
+const PG_SERVER_IPS: Readonly<Record<string, readonly [string, string]>> = {
+  [DB_ID]: ['172.18.0.2', 'db'],
+  ['e'.repeat(64)]: ['172.18.0.4', 'db2'],
+  ['f'.repeat(64)]: ['172.18.0.5', 'db3'],
+}
+
 /** A fake engine serving the attach resolver, the primary inspect, `run`, the fork's port inspect and `rm`. */
 function fakeEngine(primary: PrimaryShape, forkHostPort: number, opts: EngineOptions = {}) {
   const calls: string[][] = []
+  const pg = pgWireEngine({
+    network: primary.networks.length === 1 ? primary.networks[0]! : 'app-a_backend',
+    servers: Object.entries(PG_SERVER_IPS).map(([container, [ip, alias]]) => ({
+      container,
+      ip,
+      aliases: [alias],
+    })),
+  })
   const docker: DockerRunner = async args => {
     calls.push([...args])
+    const answered = pg.answer(args)
+    if (answered !== undefined) return answered
     const [verb] = args
     if (verb === 'exec' && args[2] === 'base64') {
       const b64 = (opts.snapshot ?? Buffer.alloc(0)).toString('base64')
@@ -131,7 +149,7 @@ function fakeEngine(primary: PrimaryShape, forkHostPort: number, opts: EngineOpt
     if (verb === 'run') return `${'d'.repeat(64)}\n`
     return ''
   }
-  return { calls, docker }
+  return { calls, docker, pg }
 }
 
 function fakeUniverse(
@@ -199,6 +217,7 @@ function harness(
     supervisor,
     universe: universe.port,
     healthTimeoutMs: 3_000,
+    pgProxyImage: { kind: 'lab_proxy_default' },
   })
   return { router, stateDir }
 }
@@ -234,21 +253,32 @@ test('attach fork (Postgres): hardened loopback-published fork against the forke
   const { fork } = outcome
   assert.deepEqual(fork.connections, [FORK_PG])
   assert.match(fork.origin, /^http:\/\/127\.0\.0\.1:\d+$/)
-  const run = engine.calls.find(argv => argv[0] === 'run')
+  const run = forkRunOf(engine.calls)
   assert.ok(run)
   assertHardened(run)
   // A root primary (`id -u` = 0) forks as the unprivileged lab user; the network is the one shared with the DB.
   assert.equal(run[run.indexOf('--user') + 1], '65534:65534')
   assert.equal(run[run.indexOf('--network') + 1], 'app-a_backend')
-  assert.ok(run.includes(`DATABASE_URL=postgres://app:pw@db:5432/${FORK_PG.database}`))
-  assert.ok(
-    !run.includes('DATABASE_URL=postgres://app:pw@db:5432/appdb'),
-    'the live DB is never named',
-  )
+  // The env rides verbatim: `db` resolves to the fork's own wire proxy, which routes `appdb` to its fork.
+  assert.ok(run.includes('DATABASE_URL=postgres://app:pw@db:5432/appdb'))
+  const [proxyRun] = engine.pg.proxyRuns
+  assert.ok(proxyRun && engine.pg.proxyRuns.length === 1)
+  assertSandboxRuleArgv(proxyRun, 'relay')
+  assert.equal(proxyRun[proxyRun.indexOf('--network') + 1], 'app-a_backend')
+  assert.deepEqual(JSON.parse(proxyRun.at(-1)!), {
+    listenPort: 5432,
+    upstreamHost: '172.18.0.2',
+    upstreamPort: 5432,
+    dbMap: { appdb: FORK_PG.database },
+  })
+  const proxyName = proxyRun[proxyRun.indexOf('--name') + 1]!
+  const pins = run.flatMap((a, i) => (run[i - 1] === '--add-host' ? [a] : []))
+  assert.ok(pins.includes(`db:${engine.pg.proxyIp(0)}`), 'the live alias answers the proxy')
+  assert.ok(pins.includes(`${DB_ID}:${engine.pg.proxyIp(0)}`), 'so does the container name')
+  assert.ok(pins.every(pin => pin.endsWith(`:${engine.pg.proxyIp(0)}`)))
   assert.deepEqual(run.slice(-3), [`sha256:${'c'.repeat(64)}`, 'node', 'server.js'])
-  assert.ok(
-    readLabRunRecord(h.stateDir, 'run-attach-pg')?.containerNames.includes(fork.containerName),
-  )
+  const named = readLabRunRecord(h.stateDir, 'run-attach-pg')?.containerNames ?? []
+  assert.ok(named.includes(fork.containerName) && named.includes(proxyName), 'both named write-ahead')
   assert.equal(
     readLabRunRecord(h.stateDir, 'run-attach-pg')?.networkName,
     '',
@@ -260,9 +290,32 @@ test('attach fork (Postgres): hardened loopback-published fork against the forke
     engine.calls.some(a => a[0] === 'container' && a[1] === 'rm' && a.includes(fork.containerName)),
     'the fork container is reaped through ContainerSupervisor',
   )
+  assert.ok(
+    engine.calls.some(a => a[0] === 'container' && a[1] === 'rm' && a.includes(proxyName)),
+    'its wire proxy is reaped too',
+  )
   assert.equal(readLabRunRecord(h.stateDir, 'run-attach-pg'), null)
   assert.deepEqual(universe.drops, ['fork-00112233aabbccdd'])
   assert.deepEqual(universe.disposedRuns, ['run-attach-pg'])
+})
+
+test('attach fork (Postgres) fails closed on an env carrying the live server IPv4: no proxy, no fork, DB fork dropped', async t => {
+  for (const env of [
+    ['DATABASE_URL=postgres://app:pw@172.18.0.2:5432/appdb'],
+    ['DB_HOST=172.18.0.2', 'DB_NAME=appdb'],
+  ]) {
+    const engine = fakeEngine({ env, user: 'node', mounts: [], networks: ['n'] }, 1)
+    const universe = fakeUniverse(FORK_PG)
+    const h = harness(t, engine, LIVE_PG, universe)
+    assert.deepEqual(await h.router.portFor('run-ip', ORIGIN).fork(AbortSignal.timeout(2_000)), {
+      kind: 'unavailable',
+      reason: 'db_env_unrewritable',
+    })
+    assert.ok(!engine.calls.some(a => a[0] === 'run'), 'nothing launched')
+    assert.deepEqual(universe.drops, ['fork-00112233aabbccdd'])
+    assert.equal(readLabRunRecord(h.stateDir, 'run-ip'), null)
+    await h.router.disposeRun('run-ip')
+  }
 })
 
 test("attach fork probes the attached origin's recorded health path, not the root", async t => {
@@ -298,7 +351,7 @@ const SIBLING_ENV = [
   'REPORTS_URL=postgres://app:pw@db:5432/reports',
 ]
 
-test('attach fork (Postgres sibling cluster): both reached DBs fork atomically, every DB env value rewritten', async t => {
+test('attach fork (Postgres sibling cluster): every sibling forks atomically behind one wire proxy, env verbatim', async t => {
   const engine = fakeEngine(
     {
       env: SIBLING_ENV,
@@ -317,14 +370,17 @@ test('attach fork (Postgres sibling cluster): both reached DBs fork atomically, 
   if (outcome.kind !== 'forked') return
   assert.deepEqual(universe.started, [[LIVE_PG, REPORTS_PG]], 'one universe over the whole tuple')
   assert.deepEqual(outcome.fork.connections, [FORK_PG, FORK_REPORTS])
-  const run = engine.calls.find(argv => argv[0] === 'run')
+  const run = forkRunOf(engine.calls)
   assert.ok(run)
   assertHardened(run)
   // The one network the primary shares with the (single) DB server, inspected once for both sibling DBs.
   assert.equal(run[run.indexOf('--network') + 1], 'app-a_backend')
-  assert.ok(run.includes(`DATABASE_URL=postgres://app:pw@db:5432/${FORK_PG.database}`))
-  assert.ok(run.includes(`REPORTS_URL=postgres://app:pw@db:5432/${FORK_REPORTS.database}`))
-  assert.ok(!run.some(a => a.endsWith('/appdb') || a.endsWith('/reports')), 'no live DB is named')
+  for (const entry of SIBLING_ENV) assert.ok(run.includes(entry), `${entry} rides verbatim`)
+  assert.deepEqual(
+    engine.pg.proxyRuns.map(argv => (JSON.parse(argv.at(-1)!) as { dbMap: unknown }).dbMap),
+    [{ appdb: FORK_PG.database, reports: FORK_REPORTS.database }],
+    'one proxy for the one server routes both siblings',
+  )
   await h.router.disposeRun('run-attach-multi')
   assert.deepEqual(universe.drops, ['fork-00112233aabbccdd'])
 })
@@ -544,10 +600,14 @@ test('attach fork fails closed: engine_unforkable, root-owned SQLite, and a prim
     h3.router.portFor('run-s', ORIGIN).fork(AbortSignal.timeout(2_000)),
     /docker\.sock|bind/i,
   )
-  assert.ok(
-    !sock.calls.some(a => a[0] === 'run'),
-    'a docker.sock bind is refused before docker run',
-  )
+  assert.equal(forkRunOf(sock.calls), undefined, 'a docker.sock bind is refused before docker run')
+  for (const proxyRun of sock.pg.proxyRuns) {
+    const name = proxyRun[proxyRun.indexOf('--name') + 1]!
+    assert.ok(
+      sock.calls.some(a => a[0] === 'container' && a[1] === 'rm' && a.includes(name)),
+      'a started wire proxy is reaped with the failed launch',
+    )
+  }
   assert.deepEqual(universe.drops, ['fork-00112233aabbccdd'], 'the DB fork is dropped')
   assert.equal(readLabRunRecord(h3.stateDir, 'run-s'), null)
 })
@@ -805,37 +865,41 @@ const PG_SHAPE: PrimaryShape = {
 }
 const OTHER_PG: DbConnection = { ...LIVE_PG, container: 'e'.repeat(64), database: 'analytics' }
 
-test('attach fork (multi-DB Postgres): the DBs the env reaches are selected; same-named or mixed stay ambiguous', async t => {
+test('attach fork (multi-DB Postgres): each server forks behind its own proxy; a mixed stack stays ambiguous', async t => {
   const port = await healthServer(t)
+  const forkAnalytics: DbConnection = { ...OTHER_PG, database: 'kovo_fork_analytics_0011' }
   const one = fakeEngine(PG_SHAPE, port)
-  const h1 = harness(t, one, [OTHER_PG, LIVE_PG], fakeUniverse(FORK_PG))
+  const h1 = harness(t, one, [OTHER_PG, LIVE_PG], fakeUniverse([forkAnalytics, FORK_PG]))
   const forked = await h1.router.portFor('run-m1', ORIGIN).fork(AbortSignal.timeout(4_000))
   assert.equal(forked.kind, 'forked', JSON.stringify(forked))
-  const run = one.calls.find(a => a[0] === 'run')
-  assert.ok(run?.includes(`DATABASE_URL=postgres://app:pw@db:5432/${FORK_PG.database}`))
+  const run = forkRunOf(one.calls)
+  assert.ok(run?.includes('DATABASE_URL=postgres://app:pw@db:5432/appdb'), 'env verbatim')
+  assert.deepEqual(
+    one.pg.proxyRuns.map(argv => {
+      const cfg = JSON.parse(argv.at(-1)!) as { upstreamHost: string; dbMap: unknown }
+      return [cfg.upstreamHost, cfg.dbMap]
+    }),
+    [
+      ['172.18.0.4', { analytics: forkAnalytics.database }],
+      ['172.18.0.2', { appdb: FORK_PG.database }],
+    ],
+  )
+  const pins = run?.flatMap((a, i) => (run[i - 1] === '--add-host' ? [a] : [])) ?? []
+  assert.ok(pins.includes(`db2:${one.pg.proxyIp(0)}`) && pins.includes(`db:${one.pg.proxyIp(1)}`))
   await h1.router.disposeRun('run-m1')
 
-  // Two servers sharing the env-named DB name: both reached, never guessed.
+  // Two servers sharing one database name: each server's own proxy routes it to its own fork.
   const twin: DbConnection = { ...LIVE_PG, container: 'f'.repeat(64) }
+  const forkTwin: DbConnection = { ...twin, database: 'kovo_fork_twin_0011' }
   const both = fakeEngine(PG_SHAPE, port)
-  const h2 = harness(t, both, [LIVE_PG, twin], fakeUniverse(FORK_PG))
-  assert.deepEqual(await h2.router.portFor('run-m2', ORIGIN).fork(AbortSignal.timeout(2_000)), {
-    kind: 'unavailable',
-    reason: 'db_connections_ambiguous',
-  })
-  // The env names both DBs (two servers): both are redirected atomically, never just one.
-  const twoNamed = fakeEngine(
-    { ...PG_SHAPE, env: [...PG_SHAPE.env, 'ANALYTICS_URL=postgres://app:pw@db2:5432/analytics'] },
-    port,
+  const h2 = harness(t, both, [LIVE_PG, twin], fakeUniverse([FORK_PG, forkTwin]))
+  const forked2 = await h2.router.portFor('run-m2', ORIGIN).fork(AbortSignal.timeout(4_000))
+  assert.equal(forked2.kind, 'forked', JSON.stringify(forked2))
+  assert.deepEqual(
+    both.pg.proxyRuns.map(argv => (JSON.parse(argv.at(-1)!) as { dbMap: unknown }).dbMap),
+    [{ appdb: FORK_PG.database }, { appdb: forkTwin.database }],
   )
-  const forkAnalytics: DbConnection = { ...OTHER_PG, database: 'kovo_fork_analytics_0011' }
-  const h3 = harness(t, twoNamed, [LIVE_PG, OTHER_PG], fakeUniverse([FORK_PG, forkAnalytics]))
-  const both3 = await h3.router.portFor('run-m3', ORIGIN).fork(AbortSignal.timeout(4_000))
-  assert.equal(both3.kind, 'forked', JSON.stringify(both3))
-  const run3 = twoNamed.calls.find(a => a[0] === 'run')
-  assert.ok(run3?.includes(`DATABASE_URL=postgres://app:pw@db:5432/${FORK_PG.database}`))
-  assert.ok(run3?.includes(`ANALYTICS_URL=postgres://app:pw@db2:5432/${forkAnalytics.database}`))
-  await h3.router.disposeRun('run-m3')
+  await h2.router.disposeRun('run-m2')
   // A SQLite DB among several is reachable without any env value: ambiguous.
   const mixed = fakeEngine(PG_SHAPE, port)
   const h4 = harness(t, mixed, [LIVE_PG, LIVE_SQLITE], fakeUniverse(FORK_PG))
@@ -843,6 +907,5 @@ test('attach fork (multi-DB Postgres): the DBs the env reaches are selected; sam
     kind: 'unavailable',
     reason: 'db_connections_ambiguous',
   })
-  for (const engine of [both, mixed])
-    assert.ok(!engine.calls.some(a => a[0] === 'run'), 'an ambiguous stack never launches')
+  assert.ok(!mixed.calls.some(a => a[0] === 'run'), 'an ambiguous stack never launches')
 })

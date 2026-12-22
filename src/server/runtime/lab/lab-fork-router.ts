@@ -718,14 +718,9 @@ export class LabForkRouter {
           await step(() => closeForwarderBounded(server))
         }
         await step(() => removeLabForkTarget(template.proxyDir, forkId))
-        let containerGone = !named
         if (named)
-          await step(async () => {
-            await reapLabLaunchContainers(supervisor, undefined, runId, [containerName])
-            containerGone = true
-          })
-        // A wire proxy is reaped only once its fork is gone; a retained one stays named for `recoverAll`.
-        if (containerGone) await step(() => stopPgForkProxies(supervisor, runId, proxies))
+          await step(() => reapLabLaunchContainers(supervisor, undefined, runId, [containerName]))
+        await step(() => stopPgForkProxies(supervisor, runId, proxies))
         if (forkVolume) {
           const volume = forkVolume
           await step(() => removeForkVolume(docker, volume, TEARDOWN_SIGNAL))
