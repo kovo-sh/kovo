@@ -826,7 +826,9 @@ async function withPreflight(plan) {
   if (process.env.KOVO_PREFLIGHT_SKIP_TESTS === '1') return skip('KOVO_PREFLIGHT_SKIP_TESTS=1');
   if (plan.fastTestMode === 'skip' || !plan.changedFiles.length) return skip('no suites for this diff (' + plan.reason + ')');
   const { selectGatePreflightTests } = await import(pathToFileURL(join(root, 'scripts/lib/preflight-test-select.ts')));
-  return { ...plan, preflight: selectGatePreflightTests(root, plan.changedFiles, process.env) };
+  const { readGateFailureHistory } = await import(pathToFileURL(join(root, 'scripts/lib/gate-failure-history.mts')));
+  const gateFailures = readGateFailureHistory(root, process.env);
+  return { ...plan, preflight: selectGatePreflightTests(root, plan.changedFiles, process.env, gateFailures) };
 }
 
 function render(plan) {

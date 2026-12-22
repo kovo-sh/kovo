@@ -60,6 +60,7 @@ import { preEnqueueShardCliMode, runPreEnqueueShardCli } from './pre-enqueue-sha
 import { preEnqueueContractFailure } from './pre-enqueue-static-ratchets.mts'
 import type { ForkDiff } from './pre-enqueue-matched-guards.mts'
 import { preEnqueueFloorSuites, selectPreEnqueueScope } from './pre-enqueue-test-scope.mts'
+import { readGateFailureHistory } from './gate-failure-history.mts'
 import { selectPreEnqueueTests } from './preflight-test-select.ts'
 import {
   formatProviderSecretFinding,
@@ -369,7 +370,7 @@ function testScope(
 ): { tests?: readonly string[]; stats: Stats } {
   if (tests || (runsTests(env) && !tree)) return { tests, stats }
   const scope = (t: NonNullable<typeof tree>) => {
-    if (runsTests(env)) return selectPreEnqueueScope(t.wt, t.diff, env)
+    if (runsTests(env)) return selectPreEnqueueScope(t.wt, t.diff, env, readGateFailureHistory(t.wt, env))
     const floor = preEnqueueFloorSuites(t.wt, t.diff, env)
     const { tests, matchedGuards } = floor
     return { tests, selection: floor.why || STATIC_ONLY, matchedGuards }

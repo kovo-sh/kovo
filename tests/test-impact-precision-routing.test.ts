@@ -29,6 +29,11 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import {
+  NO_GATE_FAILURE_HISTORY,
+  readGateFailureHistory,
+  type GateFailureHistory,
+} from '../scripts/lib/gate-failure-history.mts'
 import { selectGraphTests } from '../scripts/lib/gate-graph-select.mts'
 import type { ChangeBase } from '../scripts/lib/test-impact-barrel-symbols.mts'
 import { parityShardOf } from '../scripts/lib/test-impact-parity-routes.ts'
@@ -335,12 +340,15 @@ describe('pre-enqueue scope: the worker-preflight selector (fixture repo)', () =
     KOVO_FAST_TEST_TIMINGS: 'off',
     KOVO_PREFLIGHT_TEST_BUDGET_MS: '2500',
   }
-  const scope = (changed: string[], e: Record<string, string> = env) =>
-    selectPreEnqueueScope(root, { changed, mainChanged: [] }, e)
+  const scope = (
+    changed: string[],
+    e: Record<string, string> = env,
+    history: GateFailureHistory = NO_GATE_FAILURE_HISTORY,
+  ) => selectPreEnqueueScope(root, { changed, mainChanged: [] }, e, history)
 
   test('a typical scripts change runs the preflight set: opaque loaders and over-budget suites stay the merge gate', () => {
     const pick = scope(['scripts/lib/a.mts'])
-    const preflight = selectGatePreflightTests(root, ['scripts/lib/a.mts'], env)
+    const preflight = selectGatePreflightTests(root, ['scripts/lib/a.mts'], env, NO_GATE_FAILURE_HISTORY)
     assert.deepEqual(preflight.selectedTests, ['tests/a.test.ts', 'tests/bundle.test.ts'])
     assert.deepEqual(preflight.deferredTests, ['tests/b.test.ts'])
     // The bundle suite consumes a build artifact: selected and run (the tree check builds first), never deferred.
@@ -364,6 +372,69 @@ describe('pre-enqueue scope: the worker-preflight selector (fixture repo)', () =
     assert.match(
       pick.selection,
       /^scoped: preflight-affected: .*mandatory: tests\/kernel-parity-pin/,
+    )
+  })
+
+  // The suite the budget defers (tests/b.test.ts, 2 hops from a.mts) already failed a merge gate.
+  const failedFor = (changedFiles: string[]): GateFailureHistory => ({
+    records: [{ changedFiles, failedTests: ['tests/b.test.ts', 'tests/gone.test.ts'] }],
+    unreadable: 0,
+  })
+
+  test('a recorded gate failure for an overlapping change is must-run, never deferred', () => {
+    const pick = scope(['scripts/lib/a.mts'], env, failedFor(['scripts/lib/a.mts', 'x.md']))
+    assert.deepEqual(pick.tests, ['tests/b.test.ts', 'tests/a.test.ts', 'tests/bundle.test.ts'])
+    assert.match(pick.selection, /3\/3 affected .*0 deferred.*; 1 promoted from recorded gate failures$/)
+    // Even a 1 ms budget never defers it (a test absent from the inventory is never run).
+    const tight = scope(['scripts/lib/a.mts'], { ...env, KOVO_PREFLIGHT_TEST_BUDGET_MS: '1' }, failedFor(['scripts/lib/a.mts']))
+    assert.ok(tight.tests.includes('tests/b.test.ts'), tight.selection)
+    assert.ok(!tight.tests.includes('tests/gone.test.ts'))
+  })
+
+  test('a recorded gate failure for an unrelated change keeps the budgeted selection', () => {
+    const history = { ...failedFor(['scripts/lib/other.mts']), unreadable: 2 }
+    const pick = scope(['scripts/lib/a.mts'], env, history)
+    assert.deepEqual(pick.tests, ['tests/a.test.ts', 'tests/bundle.test.ts'])
+    assert.match(pick.selection, /1 deferred.*; 0 promoted from recorded gate failures \(2 unreadable record\(s\)\)$/)
+  })
+
+  test('the history reader keys each GATE_FAILED ticket by its own changed files (real git + queue file)', t => {
+    const repo = mkdtempSync(join(tmpdir(), 'gate-failure-history-'))
+    t.after(() => rmSync(repo, { recursive: true, force: true }))
+    const git = (...args: string[]): string => {
+      const r = spawnSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
+        encoding: 'utf8',
+      })
+      assert.equal(r.status, 0, r.stderr)
+      return r.stdout.trim()
+    }
+    git('init', '-q', '-b', 'main')
+    write(repo, 'scripts/lib/a.mts', 'export const a = 1\n')
+    git('add', '.')
+    git('commit', '-qm', 'base')
+    const main = git('rev-parse', 'HEAD')
+    write(repo, 'scripts/lib/a.mts', 'export const a = 2\n')
+    git('commit', '-qam', 'change')
+    const head = git('rev-parse', 'HEAD')
+    const state = join(repo, 'state')
+    const failure = (sha: string, status = 'GATE_FAILED') => ({
+      failure: { branch: 'agents/x', sha, failedMainSha: main, status, failedTests: ['tests/b.test.ts'] },
+    })
+    write(
+      state,
+      'merge-train-queue.json',
+      JSON.stringify({
+        entries: [failure(head), failure(head, 'CONFLICT_DEFERRED'), failure('f'.repeat(40)), {}],
+      }),
+    )
+    assert.deepEqual(readGateFailureHistory(repo, { KOVO_STATE_DIR: state }), {
+      records: [{ changedFiles: ['scripts/lib/a.mts'], failedTests: ['tests/b.test.ts'] }],
+      unreadable: 1,
+    })
+    // No train state (a pool worker): an empty history.
+    assert.deepEqual(
+      readGateFailureHistory(repo, { KOVO_STATE_DIR: join(repo, 'none') }),
+      NO_GATE_FAILURE_HISTORY,
     )
   })
 })

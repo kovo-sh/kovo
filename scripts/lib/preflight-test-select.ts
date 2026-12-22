@@ -26,7 +26,8 @@
  * the kernel parity pin on any confirmation-kernel diff, and the contract canary on contract/engine/verify/CLI diffs.
  *
  * It ranks the closure by (hops, estimated duration, path). It always selects hop-0, direct path observers and
- * mandatory tests, then fills a wall-clock budget (`KOVO_PREFLIGHT_TEST_BUDGET_MS`, default 45 s) estimated from
+ * mandatory tests and recorded gate failures (a test the merge train already saw fail for a change overlapping this
+ * diff, `gate-failure-history.mts`; never deferred, counted as `promoted` in the reason), then fills a wall-clock budget (`KOVO_PREFLIGHT_TEST_BUDGET_MS`, default 45 s) estimated from
  * `scripts/fast-test-timings.json` / jobs. Closure tests that do not fit are reported as `deferredTests` (truncation telemetry), never silently
  * dropped. Opaque-only reachability (tests reaching an unresolvable loader) is also left to the merge gate.
  * Preflight is advisory: the merge gate stays the authority.
@@ -41,6 +42,11 @@ import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { liveTimingsLocation, readLiveTimings } from './fast-test-timings-live.mts'
+import {
+  promotedGateFailures,
+  readGateFailureHistory,
+  type GateFailureHistory,
+} from './gate-failure-history.mts'
 import {
   buildImportGraph,
   buildReverseEdges,
@@ -140,6 +146,8 @@ export interface PreflightTestOptions {
   readonly jobs: number
   /** Expected suite duration (ms), normally `readExpectedTimings(repoRoot)`. */
   readonly expectedMs: (file: string) => number
+  /** Merge-gate failures already recorded (`readGateFailureHistory`; `NO_GATE_FAILURE_HISTORY` without train state). */
+  readonly gateFailures: GateFailureHistory
 }
 
 export interface PreflightTestSelection {
@@ -328,9 +336,14 @@ export function selectPreflightTests(
     const estMs = opts.expectedMs
     const hops = concreteHops(graph, changed)
     const observed = observerHops(graph, changed)
-    const mandatory = MANDATORY_SUITES.filter(
+    const pins = MANDATORY_SUITES.filter(
       m => inUniverse.has(m.test) && changed.some(f => m.trigger.test(f)),
     ).map(m => m.test)
+    // Recorded gate failures of an overlapping change: must-run like a mandatory pin (outside the budget).
+    const promoted = promotedGateFailures(opts.gateFailures, changed).filter(
+      t => inUniverse.has(t) && !pins.includes(t),
+    )
+    const mandatory = [...pins, ...promoted]
     const pinned = new Set(mandatory)
     const closure = universe
       .filter(t => hops.has(t) && !pinned.has(t))
@@ -355,24 +368,31 @@ export function selectPreflightTests(
     const selectedTests: string[] = []
     const deferredTests: string[] = []
     let totalMs = 0
+    // A promoted suite runs outside the budget: its time never pushes a closure suite out of the fill.
+    let promotedMs = 0
     for (const t of [...mandatory, ...closure]) {
       const unbudgeted = pinned.has(t) || hops.get(t) === 0 || pathObservers.has(t)
-      if (unbudgeted || (totalMs + estMs(t)) / jobs <= opts.budgetMs) {
+      if (unbudgeted || (totalMs - promotedMs + estMs(t)) / jobs <= opts.budgetMs) {
         selectedTests.push(t)
         totalMs += estMs(t)
+        if (promoted.includes(t)) promotedMs += estMs(t)
       } else deferredTests.push(t)
     }
     const hopsByTest: Record<string, number> = {}
     for (const t of [...mandatory, ...closure]) hopsByTest[t] = hops.get(t) ?? 0
     const maxHop = Math.max(...selectedTests.map(t => hopsByTest[t]!))
     const estimatedWallMs = Math.round(totalMs / jobs)
-    const pinNote = mandatory.length ? `, mandatory: ${mandatory.join(', ')}` : ''
+    const pinNote = pins.length ? `, mandatory: ${pins.join(', ')}` : ''
+    const unreadable = opts.gateFailures.unreadable
+    const promotedNote =
+      `; ${promoted.length} promoted from recorded gate failures` +
+      (unreadable ? ` (${unreadable} unreadable record(s))` : '')
     return result(
       'scoped',
       `preflight-affected: ${selectedTests.length}/${selectedTests.length + deferredTests.length} affected fast tests ` +
         `selected (hops<=${maxHop}${pinNote}), ${deferredTests.length} deferred to the merge gate (est ` +
         `${(estimatedWallMs / 1000).toFixed(1)}s / budget ${(opts.budgetMs / 1000).toFixed(0)}s @ ${jobs} jobs) for ` +
-        `${changed.length} changed file(s); ${indirectNote}`,
+        `${changed.length} changed file(s); ${indirectNote}${promotedNote}`,
       { selectedTests, deferredTests, hopsByTest, estimatedWallMs },
     )
   } catch (err) {
@@ -414,16 +434,19 @@ export function resolveFastTestJobs(
   return isJobs(adaptive) ? Math.min(48, Number(adaptive)) : 8
 }
 
-/** `worker-gate.sh --preflight` entry: env-resolved budget, runner job count, and runner timing model. */
+/** `worker-gate.sh --preflight` / pre-enqueue entry: env-resolved budget, runner job count, runner timing model, and
+ *  the caller's recorded gate failures (`readGateFailureHistory`). */
 export function selectGatePreflightTests(
   root: string,
   changedFiles: readonly string[],
-  env: Readonly<Record<string, string | undefined>> = process.env,
+  env: Readonly<Record<string, string | undefined>>,
+  gateFailures: GateFailureHistory,
 ): PreflightTestSelection {
   return selectPreflightTests(root, changedFiles, {
     budgetMs: preflightBudgetMs(env),
     jobs: resolveFastTestJobs(root, env),
     expectedMs: readExpectedTimings(root, env),
+    gateFailures,
   })
 }
 
@@ -491,6 +514,7 @@ function main(argv: readonly string[]): number {
     budgetMs: budgetMs ?? preflightBudgetMs(),
     jobs: jobs ?? resolveFastTestJobs(root),
     expectedMs: readExpectedTimings(root),
+    gateFailures: readGateFailureHistory(root, process.env),
   })
   const selection = preEnqueue
     ? withPreEnqueueTests(preflight, selectPreEnqueueTests(root, files, process.env))

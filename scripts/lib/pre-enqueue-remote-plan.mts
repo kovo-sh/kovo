@@ -22,6 +22,7 @@ import {
   type ShardPlan,
 } from './pre-enqueue-plan-overlap.mts'
 import { selectPreEnqueueScope } from './pre-enqueue-test-scope.mts'
+import { readGateFailureHistory } from './gate-failure-history.mts'
 
 type Env = Record<string, string | undefined>
 type GitOut = { code: number; stdout: string; stderr?: string }
@@ -55,7 +56,7 @@ function planShards(
   env: Env,
   spawn: SpawnText,
 ): ShardPlan | null {
-  const pick = selectPreEnqueueScope(wt, diff, env)
+  const pick = selectPreEnqueueScope(wt, diff, env, readGateFailureHistory(wt, env))
   if (!canShardPreEnqueue(pick.tests, env)) return null
   return isDocsLane(main, preEnqueueCommand(wt, env, spawn)) ? null : pick
 }

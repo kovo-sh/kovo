@@ -13,6 +13,7 @@
 
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
+import type { GateFailureHistory } from './gate-failure-history.mts'
 import { matchedGuardTests, type ForkDiff } from './pre-enqueue-matched-guards.mts'
 import { kernelGuardTests, scriptContractSuites } from './pre-enqueue-static-ratchets.mts'
 import { selectGatePreflightTests } from './preflight-test-select.ts'
@@ -86,21 +87,24 @@ function preflightPick(
   root: string,
   changed: readonly string[],
   env: Env,
+  gateFailures: GateFailureHistory,
 ): { tests: string[]; selection: string } {
-  const sel = selectGatePreflightTests(root, changed, env)
+  const sel = selectGatePreflightTests(root, changed, env, gateFailures)
   const failClosed = sel.mode === 'error'
   const tests = failClosed ? listFastTests(root, sel.changedFiles).universe : sel.selectedTests
   const why = failClosed ? `fail-closed to the full fast inventory: ${sel.reason}` : sel.reason
   return { tests, selection: `scoped: ${why}` }
 }
 
-/** The default scope: the preflight selection plus the floor suites it missed (named in the selection label). */
+/** The default scope: the preflight selection (with the recorded gate failures `gateFailures` promotes) plus the
+ *  floor suites it missed (named in the selection label). */
 export function selectPreEnqueueScope(
   root: string,
   diff: ForkDiff,
   env: Env,
+  gateFailures: GateFailureHistory,
 ): { tests: string[]; selection: string; matchedGuards: number } {
-  const pick = preflightPick(root, diff.changed, env)
+  const pick = preflightPick(root, diff.changed, env, gateFailures)
   const floor = preEnqueueFloorSuites(root, diff, env, new Set(pick.tests))
   const extra = floor.tests.filter(t => !pick.tests.includes(t))
   if (extra.length === 0) return { ...pick, matchedGuards: 0 }
