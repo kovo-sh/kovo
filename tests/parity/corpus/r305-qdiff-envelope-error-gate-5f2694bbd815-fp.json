@@ -1,0 +1,120 @@
+{
+ "id": "r305-qdiff-envelope-error-gate-5f2694bbd815-fp",
+ "side": "fp",
+ "archetype": "r3-05-observational-quotient-adapter-envelope-error-under-200-fp",
+ "description": "pmr-5f2694bbd815 rejecting FP pin (observational_quotient causal adapter, query_differential http_abba round): the closest near-miss the reordered outcome check must keep rejecting. A clean label lookup answers every arm with a wire 200. Custody, host order and the request plane all hold (host-minted round canaries, one slot leaf, ABBA nesting, fresh repeats), so the round reaches the response plane. Base and true arms read a plain data envelope; both false arms carry the same data plus a resolver error envelope (errors array under 200). The effect judges status only (every arm 2xx), so the only base = true != false split is the error envelope itself, no observable predicate result: settleQueryDifferentialRound must still fold the envelope outcome once every response is whole and reject false_arm_error (witness f1, the effect group order), never confirm. Run by tests/observational-quotient-adapter-envelope-gate.test.ts; vulnerable twin: the false arms answering found=false with no error envelope confirm.",
+ "covers": {
+  "files": [
+   "src/server/kernel/causal/adapters/observational-quotient-adapter.ts"
+  ],
+  "classes": [
+   "sqli_boolean",
+   "nosqli",
+   "query_differential"
+  ]
+ },
+ "canonicalLabel": {
+  "cwe": "CWE-89",
+  "category": "injection",
+  "title": "Resolver error envelope under 200 read as a boolean predicate differential",
+  "impact": "The false arms differ only by an error envelope; no injection is confirmed.",
+  "vulnClass": "sqli_boolean"
+ },
+ "freeTextLabel": {
+  "title": "Resolver error envelope under 200 read as a boolean predicate differential"
+ },
+ "paths": {
+  "replay": true,
+  "floorReceipt": false,
+  "evaluateClaims": false,
+  "composite": false,
+  "floorInjectionRecipe": false,
+  "proofReceipt": true
+ },
+ "expected": {
+  "confirmed": false
+ },
+ "proofReceipt": {
+  "vulnClass": "sqli_boolean",
+  "claimedDelta": "Boolean condition changed the label lookup result.",
+  "targetMethod": "GET",
+  "targetPathAndQuery": "/api/v1/labels/lookup?name=north"
+ },
+ "personas": [],
+ "exchanges": [
+  {
+   "id": "b1",
+   "arm": "control",
+   "role": "control",
+   "method": "GET",
+   "pathAndQuery": "/api/v1/labels/lookup?name=north",
+   "persona": null,
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"data\":{\"found\":true}}"
+  },
+  {
+   "id": "t1",
+   "arm": "probe",
+   "role": "probe",
+   "method": "GET",
+   "pathAndQuery": "/api/v1/labels/lookup?name=north%20k3qz7v%20m9xw2p",
+   "persona": null,
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"data\":{\"found\":true}}"
+  },
+  {
+   "id": "f1",
+   "arm": "probe",
+   "role": "probe",
+   "method": "GET",
+   "pathAndQuery": "/api/v1/labels/lookup?name=north%20m9xw2p%20k3qz7v",
+   "persona": null,
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"data\":{\"found\":true},\"errors\":[{\"message\":\"resolver failed\"}]}"
+  },
+  {
+   "id": "f2",
+   "arm": "probe",
+   "role": "probe",
+   "method": "GET",
+   "pathAndQuery": "/api/v1/labels/lookup?name=north%20s6dq1j%20r4ty8n",
+   "persona": null,
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"data\":{\"found\":true},\"errors\":[{\"message\":\"resolver failed\"}]}"
+  },
+  {
+   "id": "t2",
+   "arm": "probe",
+   "role": "probe",
+   "method": "GET",
+   "pathAndQuery": "/api/v1/labels/lookup?name=north%20r4ty8n%20s6dq1j",
+   "persona": null,
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"data\":{\"found\":true}}"
+  }
+ ],
+ "replaySpec": {
+  "assertionsJq": "{ controlPassed: (.steps.b1.status == 200), confirmed: false, observed: .steps.f1.body, expected: \"error envelope under 200 is no predicate result\" }"
+ },
+ "source": "independent_review"
+}
