@@ -3,8 +3,8 @@
  * object-binding created-ID custody gate (`layer: kernel` k2; pure, sync, zero-I/O, zero-LLM, zero-regex, zero-wordlist).
  * A host-declared window exchange MAY have granted access unless the sealed wire rules it out:
  *  - a cookie-free served safe read (unchanged);
- *  - a wire denial (`wireDenied`) that hands nothing on (`refusalHandsNothingOn`; an unread denial body keeps the
- *    pre-P-2b-6 standing);
+ *  - a wire denial (`wireDenied`) that hands nothing on (`refusalHandsNothingOn`; an unread, truncated or non-JSON
+ *    denial body may hand on anything, so it stays a grant: R3-05 c60-c48cfc8098);
  *  - an INERT REFUSAL (`inertRefusal`): a safe read that is a clean, complete client rejection (`isCleanClientRejection`:
  *    the ONE shared refusal definition of the grant window and the authz bridge: a single-operation 4xx, a whole
  *    response envelope, no method override, no `Location` / `Refresh` / `Authorization` / `Set-Cookie`) whose response
@@ -40,7 +40,7 @@ export const windowMayGrant = (
   r: TenancyWindowRound,
 ): boolean =>
   !(arm.fact.isReadOperation && served(p, arm) && !setsCookie(arm)) &&
-  !(wireDenied(p, arm) && (handedValues(p, arm) === null || refusalHandsNothingOn(p, arm, r))) &&
+  !(wireDenied(p, arm) && refusalHandsNothingOn(p, arm, r)) &&
   !inertRefusal(p, arm, r)
 
 /** A safe read refused cleanly (`isCleanClientRejection`) whose response hands nothing on (module doc). */
