@@ -41,9 +41,9 @@ import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { assertOriginsWithinProjectScope, createBrowserSessionPersona } from '../src/server/boundary/custody/vault.ts'
 import {
   HostMintedOracle,
-  buildProofReceipt,
   verifyReceipt,
 } from '../src/server/proof-receipt.ts'
+import { buildProofReceipt } from './helpers/proof-receipt-fixture.ts'
 import {
   sanitizeProviderStream,
   scrubOutboundProviderRequest,

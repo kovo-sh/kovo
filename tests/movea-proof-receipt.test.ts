@@ -32,8 +32,6 @@ import {
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 import {
   HostMintedOracle,
-  buildOobReceipt,
-  buildProofReceipt,
   defaultHostMintedOracle,
   isCrossSiteSendableCsrfRequest,
   signOobCallback,
@@ -45,8 +43,9 @@ import {
   type ReceiptTranscriptEntry,
   type ScriptProofExchange,
 } from '../src/server/proof-receipt.ts'
+import { buildProofReceipt } from './helpers/proof-receipt-fixture.ts'
 import { withHostCarrier } from './helpers/host-carrier.ts'
-import { buildAgentScriptReceipt } from './helpers/agent-script-receipt.ts'
+import { buildAgentScriptReceipt, buildOobReceipt } from './helpers/agent-script-receipt.ts'
 import {
   TerminalOracleRegistry,
   sanitizeSingleHopReceiptForHostCustody,

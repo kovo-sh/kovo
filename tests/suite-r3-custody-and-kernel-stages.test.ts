@@ -57,13 +57,13 @@ import {
   normalizeRequestCarrier,
 } from '../src/server/proof-kernel/reflection.ts'
 import {
-  buildProofReceipt,
   defaultHostMintedOracle,
   HostMintedOracle,
   proofReceiptSchema,
   verifyHostEvidence,
   verifyReceipt,
 } from '../src/server/proof-receipt.ts'
+import { buildProofReceipt } from './helpers/proof-receipt-fixture.ts'
 import type { ReceiptTranscriptEntry } from '../src/server/proof-receipt.ts'
 import { registerRunDisposer, runAllRunDisposers } from '../src/server/run-disposers.ts'
 import {

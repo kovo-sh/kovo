@@ -12,10 +12,10 @@ import { test } from 'node:test'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 import {
   HostMintedOracle,
-  buildProofReceipt,
   verifyReceipt,
   type ReceiptTranscriptEntry,
 } from '../src/server/proof-receipt.ts'
+import { buildProofReceipt } from './helpers/proof-receipt-fixture.ts'
 import { receiptTargetGap } from '../src/server/kernel/receipts/proof-receipt-6.ts'
 import { buildHostSanitizedReceipt } from '../src/server/evidence-provenance.ts'
 

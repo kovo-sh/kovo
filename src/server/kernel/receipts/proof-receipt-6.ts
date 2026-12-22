@@ -1,4 +1,3 @@
-import { z } from 'zod'
 import { isHttp2xx as is2xxStatus } from '../fact-graph/predicates.ts'
 import type { HostSanitizedReceipt } from '../../evidence-provenance.ts'
 import type { HostCredentialPlacement, WireCredentialProvenance } from '../../host-fact-log.ts'
@@ -20,8 +19,6 @@ import { DEFAULT_ORACLE_SPEC_REGISTRY } from '../../oracle-spec.ts'
 import {
   HostMintedOracle,
   type HostMintedExpressionChallenge,
-  proofReceiptSchema,
-  type ProofReceipt,
   type HostMintedTimingChallenge,
   type HostStampedBooleanPair,
 } from './proof-receipt-1.ts'
@@ -473,10 +470,6 @@ export function verifySignedUrlMintReceipt(
   }
 }
 
-export function buildProofReceipt(input: z.input<typeof proofReceiptSchema>): ProofReceipt {
-  return proofReceiptSchema.parse(input)
-}
-
 // Agent-script receipts (v7 M5): host-recorded Layer-3 exchanges feed the floor `ProofReceipt`, re-checked by
 // `verifyReceipt()`.
 
@@ -542,32 +535,4 @@ export interface ScriptProofExchange {
   requestBody?: string | null
   requestHeaders?: Record<string, string> | null
   responseHeaders?: Record<string, string> | null
-}
-
-/** Convenience for the async promotion path: one durable event, one carrying exchange. */
-export function buildOobReceipt(input: {
-  vulnClass: string
-  origin: string
-  method?: string
-  pathAndQuery?: string
-  param?: string
-  exchangeIds: readonly string[]
-  oobEventId: string
-  claimedDelta: string
-  injectedAtMs?: number
-}): ProofReceipt {
-  return buildProofReceipt({
-    vulnClass: input.vulnClass,
-    target: {
-      origin: input.origin,
-      ...(input.method ? { method: input.method.toUpperCase() } : {}),
-      ...(input.pathAndQuery ? { pathAndQuery: input.pathAndQuery } : {}),
-      ...(input.param ? { param: input.param } : {}),
-    },
-    exchangeIds: [...new Set(input.exchangeIds)],
-    oobEventIds: [input.oobEventId],
-    browserTraceIds: [],
-    claimedDelta: input.claimedDelta,
-    ...(input.injectedAtMs !== undefined ? { injectedAtMs: input.injectedAtMs } : {}),
-  })
 }

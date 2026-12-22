@@ -40,13 +40,13 @@ import { test } from 'node:test'
 import { normalizeRouteTemplate } from '../src/server/core/url/route-template.ts'
 import { agentProofAttribution } from '../src/server/verify/inline/exec-verify.ts'
 import {
-  buildProofReceipt,
   receiptRuleFor,
   verifyReceipt,
   type ImpactStep,
   type ReceiptTranscript,
   type ScriptProofExchange,
 } from '../src/server/proof-receipt.ts'
+import { buildProofReceipt } from './helpers/proof-receipt-fixture.ts'
 import { buildAgentScriptReceipt } from './helpers/agent-script-receipt.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'

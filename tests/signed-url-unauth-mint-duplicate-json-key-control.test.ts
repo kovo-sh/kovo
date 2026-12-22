@@ -12,7 +12,8 @@ import {
   assessSignedUrlMintDifferential,
   type SignedUrlMintExchange,
 } from '../src/server/kernel/support/signed-url-mint.ts'
-import { buildProofReceipt, HostMintedOracle, verifyReceipt } from '../src/server/proof-receipt.ts'
+import { HostMintedOracle, verifyReceipt } from '../src/server/proof-receipt.ts'
+import { buildProofReceipt } from './helpers/proof-receipt-fixture.ts'
 import '../src/server/terminal-oracle-registry.ts'
 import { buildAgentScriptReceipt } from './helpers/agent-script-receipt.ts'
 

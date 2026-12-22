@@ -48,7 +48,6 @@ import {
 import { type BoundaryClass, type ImpactClass, type ImpactStep, type InjectionFamily, type RoleName } from '../src/server/oracle-invariants.ts'
 import {
   HostMintedOracle,
-  buildProofReceipt,
   isUnverifiedTargetProbeStub,
   proofReceiptMode,
   receiptRuleFor,
@@ -59,6 +58,7 @@ import {
   type ReceiptTranscript,
   type ReceiptTranscriptEntry,
 } from '../src/server/proof-receipt.ts'
+import { buildProofReceipt } from './helpers/proof-receipt-fixture.ts'
 import { buildAgentScriptReceipt } from './helpers/agent-script-receipt.ts'
 import { evaluateSingleHopReceipt } from './helpers/single-hop-envelope.ts'
 import { verifyReplaySpec } from '../src/server/verify/replay/replay-verifier.ts'

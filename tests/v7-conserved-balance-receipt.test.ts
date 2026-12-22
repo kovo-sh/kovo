@@ -10,7 +10,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  buildProofReceipt,
   receiptRuleFor,
   verifyReceipt,
   type ImpactStep,
@@ -18,6 +17,7 @@ import {
   type ReceiptTranscriptEntry,
   type ScriptProofExchange,
 } from '../src/server/proof-receipt.ts'
+import { buildProofReceipt } from './helpers/proof-receipt-fixture.ts'
 import { buildAgentScriptReceipt } from './helpers/agent-script-receipt.ts'
 import { withHostCarrier } from './helpers/host-carrier.ts'
 

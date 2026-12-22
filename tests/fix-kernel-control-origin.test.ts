@@ -35,7 +35,8 @@ import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { assessAuthorizationImpact, assessBusinessLogicImpact, type ImpactStep } from '../src/server/oracle-invariants.ts'
 import { DEFAULT_ORACLE_SPEC_REGISTRY } from '../src/server/oracle-spec.ts'
 import { assertLegitimateControl, transcriptEntryToControlExchange } from '../src/server/proof-kernel/control-legitimacy.ts'
-import { buildProofReceipt, verifyReceipt, type ReceiptTranscriptEntry } from '../src/server/proof-receipt.ts'
+import { verifyReceipt, type ReceiptTranscriptEntry } from '../src/server/proof-receipt.ts'
+import { buildProofReceipt } from './helpers/proof-receipt-fixture.ts'
 import '../src/server/terminal-oracle-registry.ts'
 import {
   evaluateAccessDifferential,

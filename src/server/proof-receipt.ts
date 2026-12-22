@@ -61,11 +61,7 @@ export {
   diffRequestParams,
 } from './kernel/receipts/proof-receipt-4.ts'
 export { timingArmIdentityOf } from './kernel/receipts/proof-receipt-5.ts'
-export {
-  verifySignedUrlMintPair,
-  buildProofReceipt,
-  buildOobReceipt,
-} from './kernel/receipts/proof-receipt-6.ts'
+export { verifySignedUrlMintPair } from './kernel/receipts/proof-receipt-6.ts'
 export type { ScriptProofExchange } from './kernel/receipts/proof-receipt-6.ts'
 export { isUnverifiedTargetProbeStub } from './kernel/receipts/proof-receipt-7.ts'
 export { verifyReceipt } from './kernel/receipts/proof-receipt-8.ts'

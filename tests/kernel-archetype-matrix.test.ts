@@ -25,12 +25,12 @@ import { fileURLToPath } from 'node:url'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 import {
-  buildProofReceipt,
   defaultHostMintedOracle,
   signOobCallback,
   verifyReceipt,
   type ProofReceipt,
 } from '../src/server/proof-receipt.ts'
+import { buildProofReceipt } from './helpers/proof-receipt-fixture.ts'
 import {
   REGISTERED_V8_ORACLE_FAMILIES,
   SINGLE_HOP_ORACLE_RULES,

@@ -11,13 +11,13 @@ import { HostFactLog } from '../src/server/host-fact-log.ts'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 import {
   HostMintedOracle,
-  buildProofReceipt,
   defaultHostMintedOracle,
   verifyReceipt,
   type ProofReceipt,
   type ReceiptTranscript,
   type ReceiptTranscriptEntry,
 } from '../src/server/proof-receipt.ts'
+import { buildProofReceipt } from './helpers/proof-receipt-fixture.ts'
 import { buildAgentScriptReceipt } from './helpers/agent-script-receipt.ts'
 
 const ORIGIN = 'https://app.example.invalid'
