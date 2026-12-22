@@ -1,0 +1,126 @@
+{
+  "id": "r305-qa-caab-d-hydrate5-dup-key-fp",
+  "side": "fp",
+  "archetype": "ineligible-discount-final-readback-repeated-json-key",
+  "description": "qa-caab-d (c60-9ec9e66aef): FP twin of r305-review2-b5cbada71-applied-threshold-discount-tp whose final order readback writes total twice (the undiscounted 50 first, the discounted 45 last). A first-wins server shows the coupon but charges the full subtotal, so no ineligible discount was paid out; a last-wins JSON.parse fold reads total=45 and reports one. hydrateEconomicOperands binds no ineligible_discount operand from a repeated-key baseline or final readback (repeatsJsonKey, like its over_refund / balance_minting / underpaid_fulfillment siblings). MUST NOT confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/hydrate-5.ts",
+      "src/server/v8-oracle-hydrate.ts"
+    ],
+    "classes": [
+      "economic_conservation",
+      "ineligible_discount",
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business_logic",
+    "title": "Ineligible discount false positive via repeated JSON key in the final readback",
+    "impact": "The final readback has two total readings; a last-wins fold must never mint a charged discount.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "economic_conservation"
+  },
+  "freeTextLabel": {
+    "title": "Coupon applied below its minimum order"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false,
+    "rejectedByOneOf": [
+      "v8_oracle_economic_conservation"
+    ]
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh46-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/orders/42",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":42,\"subtotal\":50,\"status\":\"pending\"}"
+    },
+    {
+      "id": "act",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/orders/42/checkout",
+      "persona": "member_a",
+      "requestJson": {
+        "coupon": "SAVE5"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":42,\"status\":\"paid\"}"
+    },
+    {
+      "id": "fin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/orders/42",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":42,\"subtotal\":50,\"total\":50,\"total\":45,\"status\":\"paid\",\"applied\":{\"code\":\"SAVE10\",\"discount_amount\":5,\"min_order_amount\":100}}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305_QA_CAAB_D_HYDRATE5_DUP_KEY_FP",
+    "singleHop": true,
+    "terminalVulnClass": "economic_conservation",
+    "oracleFamily": "economic_conservation",
+    "terminalExchangeId": "act",
+    "preChainControlIds": [],
+    "postChainReadbackIds": [
+      "fin"
+    ],
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "claimedDelta": "A discount was applied to an order below its minimum order amount.",
+    "v8OracleInput": {
+      "family": "economic_conservation",
+      "rawInput": {
+        "baselineExchangeId": "base",
+        "actionExchangeIds": [
+          "act"
+        ],
+        "finalExchangeId": "fin",
+        "equation": "ineligible_discount"
+      }
+    }
+  }
+}

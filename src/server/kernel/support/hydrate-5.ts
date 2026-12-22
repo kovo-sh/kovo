@@ -408,6 +408,8 @@ function hydrateEconomicOperands(
     if (rec) out.fulfilledValue = harder('fulfilledValue', rec.total, true)
     if (rec?.state) out.fulfillmentState = rec.state
   } else if (eq === 'ineligible_discount') {
+    // qa-caab-d: a repeated-key baseline / final read is parser-ambiguous (last-wins total / subtotal), binds no operand
+    if ([c.baseRec, c.finRec].some(r => repeatsJsonKey(r?.body))) return
     for (const [field, v] of [
       ['subtotalAmount', eitherNum(K.subtotal, finJson, baseJson)],
       ['requiredThreshold', discountScopedThreshold(finJson, K.discount, K.threshold)],
@@ -429,14 +431,9 @@ function hydrateEconomicOperands(
       c.idx,
       c.fallbackSig,
     )
-    if (
-      !isRecObj(cb) ||
-      !isRecObj(cf) ||
-      cb.id === cf.id ||
-      cb.id === c.baseRec.id ||
-      cf.id === c.finRec.id
-    )
-      return
+    // qa-caab-d: a repeated-key control read folds last-wins, so its quantity names no single control delta
+    if (!isRecObj(cb) || !isRecObj(cf) || [cb, cf].some(r => repeatsJsonKey(r.body))) return
+    if (cb.id === cf.id || cb.id === c.baseRec.id || cf.id === c.finRec.id) return
     const cbE = c.idx.entriesById.get(cb.id),
       cfE = c.idx.entriesById.get(cf.id),
       baseE = c.idx.entriesById.get(c.baseRec.id),
