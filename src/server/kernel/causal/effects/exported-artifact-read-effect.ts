@@ -17,17 +17,22 @@
  *  4. source invariance + attachment semantics: `sourceReadAfter` is the byte-identical owner read of `sourceReadBefore`
  *     with the identical document, an anonymous replay of it after the export is still refused (an intentional public
  *     publish flips neither), and the probe is `Content-Disposition: attachment` or a non-HTML `Content-Type`;
- *  5. anti-capability-URL entropy law: either (`sub_capability`) no probe path segment / query value carries an id-like
- *     token and its runs the owner's own request targets never spelled total `< CAPABILITY_FLOOR_CHARS` characters, or
- *     (`anon_index`) a credential-free served `GET` between the export and the probe returned the probe's exact target
- *     on the wire without sending it, from a target holding no id-like token. No host-declared other write lies in
- *     `[plant, probe]`.
+ *  5. anti-capability-URL entropy law: either (`sub_capability`) no probe path segment / query key / query value carries
+ *     an id-like token and its runs the owner's own request targets never spelled total `< CAPABILITY_FLOOR_CHARS`
+ *     characters, or (`anon_index`) a credential-free served `GET` between the export and the probe returned the probe's
+ *     exact target on the wire without sending it, from a target (keys and values) holding no id-like token. No
+ *     host-declared other write lies in `[plant, probe]`;
+ *  6. capability-free request planes: the probe (and an `anon_index` listing) sends no body, and its header values carry
+ *     no run (beyond its own origin and target) an exchange not sealed after it handed out (any response header or body,
+ *     or a credentialed request's credential) unless a refused credential-free control was shown that run without
+ *     sending it: no id-like such run, and such runs total `< CAPABILITY_FLOOR_CHARS` characters.
  * Every failure is a typed UNSAT in the evaluator's `CausalRejectCode` shape; a discharge carries the canary's bits.
  */
 import { all, evaluateObligationTree, need, quiet } from '../../primitives/obligation-core.ts'
 import type { ObligationUnsat } from '../../primitives/obligation-types.ts'
 import { boundedCanonicalEqual } from '../../support/bounded-json-walk.ts'
 import { requestPathSegments } from '../../support/object-address.ts'
+import { credentialHeaderEntries } from '../../support/request-credentials.ts'
 import {
   foldSealedOutcome,
   outcomeAdmits,
@@ -301,12 +306,12 @@ function runsOf(token: string): string[] {
   return out
 }
 
-/** The decoded path segments and query values of a request target (`null`: undecodable). */
+/** The decoded path segments, query keys and query values of a request target (`null`: undecodable). */
 function targetTokens(p: FactEvidenceProjection, arm: CustodyArm): string[] | null {
   const segments = requestPathSegments(arm.fact.pathAndQuery)
   const pairs = p.view.queryPairs(arm.ref)
   if (segments === null || !pairs.ok) return null
-  return [...segments, ...pairs.value.map(([, v]) => v)]
+  return [...segments, ...pairs.value.flatMap(([k, v]) => [k, v])]
 }
 const idLike = (token: string): boolean =>
   isValidBaselineObjectId(token) || runsOf(token).some(r => isValidBaselineObjectId(r))
@@ -339,6 +344,7 @@ function anonIndex(
   probe: CustodyArm,
   trigger: CustodyArm,
   index: CustodyArm,
+  controls: readonly CustodyArm[],
 ): Fail | null {
   const arms = {
     trigger: trigger.fact.exchangeId,
@@ -353,9 +359,102 @@ function anonIndex(
   const tokens = targetTokens(p, index)
   if (tokens === null || tokens.some(idLike)) return unwitnessed('artifact_capability_url_unproven')
   if (requestCarries(p, index, target) !== false) return unwitnessed('anon_index_echoes_target')
+  if (sendsHandedOutCapability(p, index, controls))
+    return unwitnessed('anon_index_sends_capability')
   return bodyText(p, index)?.includes(target) === true
     ? null
     : unwitnessed('artifact_capability_url_unproven')
+}
+
+/** Every wire value of every header on one plane (`null`: a repeated header's values are unobserved). */
+function planeHeaderValues(
+  p: FactEvidenceProjection,
+  arm: CustodyArm,
+  plane: 'request' | 'response',
+): string[] | null {
+  const record = plane === 'request' ? arm.fact.requestHeaders : arm.fact.responseHeaders
+  const out: string[] = []
+  for (const name of Object.keys(record)) {
+    const got = p.view.wireHeaders(arm.ref, plane, name)
+    if ('kind' in got) return null
+    for (const v of got) out.push(p.view.read(v))
+  }
+  return out
+}
+
+/** `text` spells `run` raw or percent-decoded (`null`: an undecodable escape may hide it). */
+function spells(text: string, run: string): boolean | null {
+  if (text.includes(run)) return true
+  if (!text.includes('%')) return false
+  return decodeComponentOrNull(text)?.includes(run) ?? null
+}
+
+/** The runs a credential-free request sends outside its target (`null`: a body, or an unreadable plane, fails closed). */
+function sentRuns(p: FactEvidenceProjection, arm: CustodyArm): string[] | null {
+  const body = p.view.rawBodyText(arm.ref, 'request')
+  const bodyless = 'kind' in body ? body.suffix === 'envelope_absent' : p.view.read(body) === ''
+  const values = planeHeaderValues(p, arm, 'request')
+  if (!bodyless || values === null) return null
+  const out: string[] = []
+  for (const v of values) {
+    const decoded = v.includes('%') ? decodeComponentOrNull(v) : v
+    if (decoded === null || v.includes('\\u')) return null
+    out.push(...runsOf(v), ...runsOf(decoded))
+  }
+  return out
+}
+
+/** `arm` handed `run` out: a response header or body shows it, or its credential sent it (unobserved: shown). */
+function handedOut(p: FactEvidenceProjection, arm: CustodyArm, run: string): boolean {
+  const values = planeHeaderValues(p, arm, 'response')
+  if (values === null || values.some(v => spells(v, run) !== false)) return true
+  if (responseShows(p, arm, run)) return true
+  return credentialHeaderEntries(arm.fact).some(([, v]) => spells(v, run) !== false)
+}
+
+/** A refused credential-free control was shown `run` (header or body, positively) and never sent it: it is public. */
+function publicRun(
+  p: FactEvidenceProjection,
+  controls: readonly CustodyArm[],
+  run: string,
+): boolean {
+  return controls.some(c => {
+    if (requestCarries(p, c, run) !== false) return false
+    const values = planeHeaderValues(p, c, 'response')
+    const shown = values?.some(v => spells(v, run) === true) === true
+    return shown || bodyText(p, c)?.includes(run) === true
+  })
+}
+
+/**
+ * Module doc, 6: `sender` (the probe, or an `anon_index` listing) sends no body and no header run any exchange not
+ * sealed after it handed out, beyond public runs: no id-like one, and they total `< CAPABILITY_FLOOR_CHARS` characters.
+ */
+function sendsHandedOutCapability(
+  p: FactEvidenceProjection,
+  sender: CustodyArm,
+  controls: readonly CustodyArm[],
+): boolean {
+  const runs = sentRuns(p, sender)
+  const target = targetTokens(p, sender)
+  if (runs === null || target === null) return true
+  // Its own origin and target are judged by law 5 (and a `Host` / `Referer` repeat adds no capability).
+  const own = new Set([sender.fact.origin, sender.fact.pathAndQuery, ...target].flatMap(runsOf))
+  const issuers: CustodyArm[] = []
+  for (const fact of p.facts) {
+    const arm = p.arm(fact)
+    if (arm === null) return true
+    if (fact.exchangeId === sender.fact.exchangeId) continue
+    if (p.view.order(arm.ref, sender.ref) !== 'after') issuers.push(arm)
+  }
+  let handed = 0
+  for (const run of new Set(runs)) {
+    if (own.has(run) || !issuers.some(a => handedOut(p, a, run))) continue
+    if (publicRun(p, controls, run)) continue
+    if (idLike(run)) return true
+    handed += run.length
+  }
+  return handed >= CAPABILITY_FLOOR_CHARS
 }
 
 /** Module doc, 4: an attachment, or a non-HTML media type (ONE `Content-Type`; none fails closed). */
@@ -519,8 +618,10 @@ function evaluateExportedArtifactRead(
     return unwitnessed('probe_not_anonymous_read')
   if (bodyText(p, probe)?.includes(canary) !== true) return unwitnessed('artifact_omits_canary')
   if (!attachmentOrFile(p, probe)) return unwitnessed('artifact_not_attachment_or_file')
+  const anonControls = [anonPlant!, anonExport!, anonSource!, anonAfter!]
+  if (sendsHandedOutCapability(p, probe, anonControls)) return unwitnessed('probe_sends_capability')
   if (t?.kind === 'anon_index') {
-    const indexed = anonIndex(p, probe, trigger!, index!)
+    const indexed = anonIndex(p, probe, trigger!, index!, anonControls)
     if (indexed !== null) return indexed
   } else if (t?.kind === 'sub_capability') {
     const capability = subCapability(p, probe, [plant!, before!, trigger!])

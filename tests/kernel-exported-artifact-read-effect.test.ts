@@ -372,3 +372,109 @@ describe('KU-4 exported_artifact_read: fail-closed guards', () => {
     rejects(settleCausalProofRequest(forged), 'artifact_target_custody_untagged')
   })
 })
+
+describe('KU-4 exported_artifact_read: capability-free request planes (R3-05 P0 fix-forward)', () => {
+  const TOKEN = '9f3a1c7e5b2d4f6a8e0c2b4d6f8a1c3e'
+  const csv = '/api/records/42/export.csv'
+
+  it('a share token carried as a bare query key (or a key with an empty value) is a capability', () => {
+    for (const q of [`?${TOKEN}`, `?${TOKEN}=`, '?Zq8xW2pL']) {
+      const r = settleCausalProofRequest(request(exportTo(`${csv}${q}`)))
+      rejects(r, 'artifact_capability_url_unproven')
+    }
+  })
+
+  it('an anonymous listing addressed by a capability query key is itself a capability', () => {
+    const index = anon({
+      exchangeId: 'index',
+      at: 470,
+      pathAndQuery: `/media/exported/?${TOKEN}`,
+      responseBody: JSON.stringify({ files: [csv] }),
+    })
+    const r = settleCausalProofRequest(
+      request(exportTo(csv), { target: { kind: 'anon_index', index: 'index' } }, [index]),
+    )
+    rejects(r, 'artifact_capability_url_unproven')
+  })
+
+  it('a probe echoing an export-minted key in a non-credential header is capability-gated', () => {
+    const r = settleCausalProofRequest(
+      request({
+        trigger: { responseBody: JSON.stringify({ url: csv, key: TOKEN }) },
+        probe: { requestHeaders: { 'x-download-key': TOKEN } },
+      }),
+    )
+    rejects(r, 'probe_sends_capability')
+  })
+
+  it('a key minted in an export response header, split into short runs, still gates the download', () => {
+    const split = 'Zq8x-W2pL-r7Tk'
+    const r = settleCausalProofRequest(
+      request({
+        trigger: { responseHeaders: { ...JSON_CT, 'x-download-key': split } },
+        probe: { requestHeaders: { 'x-artifact-grant': split } },
+      }),
+    )
+    rejects(r, 'probe_sends_capability')
+  })
+
+  it("a key the source read handed out, or the owner's own credential, gates the download", () => {
+    const keyed = JSON.stringify({ id: 42, title: 'Q4', notes: CANARY, downloadKey: TOKEN })
+    const fromSource = settleCausalProofRequest(
+      request({
+        before: { responseBody: keyed },
+        after: { responseBody: keyed },
+        probe: { requestHeaders: { 'x-download-key': TOKEN } },
+      }),
+    )
+    rejects(fromSource, 'probe_sends_capability')
+    const ownerToken = settleCausalProofRequest(
+      request({ probe: { requestHeaders: { 'x-api-token': 'owner-a-token' } } }),
+    )
+    rejects(ownerToken, 'probe_sends_capability')
+  })
+
+  it('a probe or listing request body, or a listing sending a handed-out key, fails closed', () => {
+    const body = settleCausalProofRequest(
+      request({ probe: { requestBody: JSON.stringify({ key: TOKEN }) } }),
+    )
+    rejects(body, 'probe_sends_capability')
+    const url = '/media/exported/records-42.csv'
+    const index = anon({
+      exchangeId: 'index',
+      at: 470,
+      pathAndQuery: '/media/exported/',
+      requestHeaders: { 'x-listing-key': TOKEN },
+      responseHeaders: { 'content-type': 'text/html' },
+      responseBody: `<ul><li><a href="${url}">records-42.csv</a></li></ul>`,
+    })
+    const r = settleCausalProofRequest(
+      request(
+        { ...exportTo(url), trigger: { responseBody: JSON.stringify({ url, key: TOKEN }) } },
+        { target: { kind: 'anon_index', index: 'index' } },
+        [index],
+      ),
+    )
+    rejects(r, 'anon_index_sends_capability')
+  })
+
+  it('still confirms a probe whose headers carry only its own origin / target or values nobody handed out', () => {
+    const r = settleCausalProofRequest(
+      request({
+        probe: {
+          requestHeaders: {
+            host: 'app-a.unit.test',
+            referer: `${ORIGIN}${csv}`,
+            accept: 'text/csv',
+            'user-agent': 'Mozilla/5.0',
+          },
+        },
+      }),
+    )
+    assert.equal(r.ok, true, reason(r))
+    const publicHint = settleCausalProofRequest(
+      request({ probe: { requestHeaders: { 'x-hint': 'refused' } } }),
+    )
+    assert.equal(publicHint.ok, true, reason(publicHint))
+  })
+})
