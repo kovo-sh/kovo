@@ -17,7 +17,7 @@
  *      pins (confirmed by the `kernel-parity-pin` gate).
  *   5. Canonical TypeScript-AST import census of the frozen authz monoliths: the `legacy-oracle-freeze.json` entries
  *      whose replacement is the authz causal bridge (`settleCausalAuthz`), split by kernel / non-kernel `src/` /
- *      `scripts/` / `tests/`.
+ *      `scripts/` / `tests/`. The freeze manifest is retired (absent): the census then reports 0 monoliths.
  *
  * Privacy: stdout carries aggregates only; target slugs appear in `--json` only when it is written outside the repo.
  * Exit: 0 = census computed and upcast parity holds; 1 = upcast parity broken; 2 = usage / input error.
@@ -367,9 +367,10 @@ function offWireRbac(facts: readonly CaseFacts[], corpusDir: string) {
 
 // ---- 5. AST import census of the frozen authz monoliths -----------------------------------------------------------
 function frozenAuthzMonoliths(repoRoot: string): string[] {
-  const manifest: unknown = JSON.parse(
-    readFileSync(join(repoRoot, 'scripts', 'legacy-oracle-freeze.json'), 'utf8'),
-  )
+  const path = join(repoRoot, 'scripts', 'legacy-oracle-freeze.json')
+  // Retired manifest (the line-count freeze wall is gone): no frozen monoliths to census.
+  if (!existsSync(path)) return []
+  const manifest: unknown = JSON.parse(readFileSync(path, 'utf8'))
   return arr(isObj(manifest) ? manifest.files : [])
     .filter(isObj)
     .filter(e => typeof e.file === 'string' && String(e.replacement ?? '').includes(AUTHZ_BRIDGE))

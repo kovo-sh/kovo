@@ -377,7 +377,6 @@ describe('zero-contention wiring', () => {
     const root = tempRoot(t, [
       'tests/kernel-parity-pin.test.ts',
       'src/server/verify/coding-prove/prove-host-settlement.ts',
-      'scripts/legacy-oracle-freeze.json',
       'scripts/gen-oracle-module-index.mts',
       'scripts/static-invariants/no-script-bloat.mts',
       'scripts/lib/static-check-spawn-meter.mts',
@@ -407,7 +406,6 @@ describe('zero-contention wiring', () => {
     const root = tempRoot(t, [
       'tests/kernel-parity-pin.test.ts',
       hub,
-      'scripts/legacy-oracle-freeze.json',
       'scripts/gen-oracle-module-index.mts',
       'scripts/static-invariants/no-script-bloat.mts',
       'scripts/lib/static-check-spawn-meter.mts',

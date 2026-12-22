@@ -64,8 +64,13 @@ const VETO_NAMES: ReadonlySet<string> = new Set(['tookGrantEffect', 'servedOutsi
 const CREDIT_PREMISE_GATES: ReadonlySet<string> = new Set([
   'src/server/kernel/causal/adapters/temporal-revocation-adapter.ts#anonControlGate',
 ])
-/** Frozen legacy oracle files (sunset, never edited; `check-zero-contention-registries`) keep their pre-QA-7D42-A reads. */
-const LEGACY_FREEZE = 'scripts/legacy-oracle-freeze.json'
+/**
+ * Legacy veto-scope baseline (shrink-only): the exact pre-existing legacy files whose pre-QA-7D42-A credit reads in a
+ * veto scope are grandfathered. Never add an entry; delete one once its file is fixed or retired.
+ */
+const LEGACY_VETO_BASELINE: ReadonlySet<string> = new Set([
+  'src/server/kernel/oracles/tenancy-prior-grant-scope.ts',
+])
 const SOURCE_EXTS = ['.ts', '.tsx', '.mts', '.cts'] as const
 const EQUALITY: ReadonlySet<ts.SyntaxKind> = new Set([
   ts.SyntaxKind.EqualsEqualsToken,
@@ -325,17 +330,8 @@ const MESSAGE: Readonly<Record<BareRead['kind'], string>> = {
     `ambiguous exchange) is no credit \`ok\`, so the veto drops; ask sealedMayHaveLanded (${PREDICATES}, MayHaveLanded)`,
 }
 
-function frozenLegacy(ctx: RepoInvariantContext): ReadonlySet<string> {
-  if (!ctx.exists(LEGACY_FREEZE)) return new Set()
-  const freeze = JSON.parse(ctx.read(LEGACY_FREEZE)) as {
-    readonly files?: readonly { file?: unknown }[]
-  }
-  return new Set((freeze.files ?? []).flatMap(e => (typeof e.file === 'string' ? [e.file] : [])))
-}
-
 function check(ctx: RepoInvariantContext): string[] {
   const out: string[] = []
-  const frozen = frozenLegacy(ctx)
   for (const rel of ctx.files(ROOT)) {
     if (!SOURCE_EXTS.some(ext => rel.endsWith(ext)) || rel === PREDICATES) continue
     const text = ctx.read(rel)
@@ -344,7 +340,7 @@ function check(ctx: RepoInvariantContext): string[] {
     const negScope = [...NEGATION_BANNED].some(p => text.includes(p))
     const vetoScope =
       rel !== TYPED_OUTCOME &&
-      !frozen.has(rel) &&
+      !LEGACY_VETO_BASELINE.has(rel) &&
       (text.includes('served') || text.includes(SEALED_FOLD) || text.includes(ADMITS))
     if (!outcomeScope && !foldScope && !negScope && !vetoScope) continue
     const sf = ctx.sourceFile(rel)

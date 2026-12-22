@@ -4,7 +4,7 @@
  *   - STALE_REVERT (the real scripts/lib/stale-revert-guard.mts CLI, exit 75 = INCONCLUSIVE, never a pass);
  *   - the per-commit Parity-case / Contract-change trailer (the real scripts/self-check-kernel-parity.sh -> the real
  *     scripts/check-contract-change.ts, always run: the checker alone decides kernel membership);
- *   - the zero-contention registries / legacy-oracle-freeze ratchet, run with `--base <base>`.
+ *   - the zero-contention registries / generated-index ratchet, run with `--base <base>`.
  * The real self-check runs in a temp git checkout; only tsc, oxfmt, test selection, the static ratchets and the
  * kernel purity / manifest freshness and the zero-contention checker are stubs (its own behavior is pinned by its suites; here: wiring + base + failure surfacing).
  */
@@ -35,7 +35,7 @@ const stub = (lines: readonly string[], code: number) =>
 /** The zero-contention stub echoes its argv and exits $ZC_RC (default 0). */
 const ZC_STUB =
   'console.log("zero-contention argv: " + process.argv.slice(2).join(" "))\n' +
-  'if (process.env.ZC_RC === "1") console.log("legacy-oracle-freeze FAIL: x.ts has 1937 non-blank lines > 1935")\n' +
+  'if (process.env.ZC_RC === "1") console.log("FAIL oracle-modules x.ts is stale")\n' +
   'process.exit(Number(process.env.ZC_RC ?? 0))\n'
 
 function checkout(t: { after(fn: () => void): void }) {
@@ -150,16 +150,13 @@ test('real process: a Contract-change trailer satisfies the trailer step', t => 
   assert.match(r.stdout, /^contract-change \[.*\]: PASS \(1 confirmation-kernel file\(s\) covered/m)
 })
 
-test('real process: a zero-contention / legacy-oracle-freeze failure is surfaced in the hygiene step', t => {
+test('real process: a zero-contention registry failure is surfaced in the hygiene step', t => {
   const { dir, commit } = checkout(t)
   commit({ 'src/a.ts': 'export const a = 1\n' }, 'feat: a')
   const r = selfCheck(dir, { ZC_RC: '1' })
   assert.equal(r.status, 1, r.stdout + r.stderr)
   assert.equal(failedSteps(r.stdout), HYGIENE)
-  assert.match(
-    r.stdout,
-    /^ {3}\| legacy-oracle-freeze FAIL: x\.ts has 1937 non-blank lines > 1935$/m,
-  )
+  assert.match(r.stdout, /^ {3}\| FAIL oracle-modules x\.ts is stale$/m)
 })
 
 test('real process: a stale-revert exit 75 is INCONCLUSIVE in the self-check, never OK nor FAILED', t => {

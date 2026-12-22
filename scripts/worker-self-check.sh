@@ -19,7 +19,7 @@
 #      alone decides which commits need a trailer);
 #   5b. merge-enqueue hygiene guards (always run, ~1s): the pre-enqueue STALE_REVERT guard over the commits
 #      (scripts/lib/stale-revert-guard.mts --target <base>, exit 75 = INCONCLUSIVE) and the gate's zero-contention
-#      registries + legacy-oracle-freeze ratchet (scripts/check-zero-contention-registries.ts --base <base>), run
+#      registries + generated-index ratchet (scripts/check-zero-contention-registries.ts --base <base>), run
 #      directly so a memoized or inconclusive step 7 never hides the 0.1s bounce they cause at enqueue;
 #   6. the brief's `## Deliverable Check` manifest incl. argv-only exit_commands (scripts/check-cutover-manifest.mts
 #      --allow-override: a valid .kovo/gate-override.json receipt passes) when $KOVO_WORKER_BRIEF names
