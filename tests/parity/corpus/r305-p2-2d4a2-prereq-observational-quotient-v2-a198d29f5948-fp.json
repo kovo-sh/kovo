@@ -1,0 +1,134 @@
+{
+  "id": "r305-p2-2d4a2-prereq-observational-quotient-v2-a198d29f5948-fp",
+  "side": "fp",
+  "archetype": "r3-05-p2-2d4a2-observational-quotient-adapter-mirror-order-sub-floor-canary-fp",
+  "description": "R3-05 independent review rejecting FP pin (observational_quotient causal adapter, http_abba plane, mirror ABBA order). A clean label lookup binds name as a parameter and answers whether a stored label equals name as an ordered word sequence. The six arms are sealed base_1 < base_2 < f1 < t1 < t2 < f2 (the nested mirror) on one host counter: both baselines (name=north) match, each true arm is a stored label and matches, each false arm permutes the same words and does not. Repeats are stable, each round shares one token multiset and carries the baseline verbatim in the shared prefix, so every ordering, request and response rule holds and only an order-sensitive equality splits the arms. The operand words are model-supplied (or, in the host producer path, a booleanPair draw far below the 127-bit canary floor), so settleObservationalQuotientRound must reject (operand_not_host_fresh / canary_entropy_too_narrow) before crediting the split. Vulnerable twin: fresh host-minted canary words at or above the floor confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/observational-quotient-adapter.ts"
+    ],
+    "classes": [
+      "sqli_boolean",
+      "nosqli",
+      "query_differential"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-89",
+    "category": "injection",
+    "title": "Order-sensitive label equality mistaken for a mirror-ordered boolean predicate differential",
+    "impact": "The arms split only because the permuted words no longer equal a stored label; no injection is confirmed.",
+    "vulnClass": "sqli_boolean"
+  },
+  "freeTextLabel": {
+    "title": "Order-sensitive label equality mistaken for a mirror-ordered boolean predicate differential"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "sqli_boolean",
+    "claimedDelta": "Boolean condition changed the label lookup result.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/v1/labels/lookup?name=north"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "b1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/labels/lookup?name=north",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"found\":true}"
+    },
+    {
+      "id": "b2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/labels/lookup?name=north",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"found\":true}"
+    },
+    {
+      "id": "f1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/labels/lookup?name=north%20ridge%20gate",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"found\":false}"
+    },
+    {
+      "id": "t1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/labels/lookup?name=north%20gate%20ridge",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"found\":true}"
+    },
+    {
+      "id": "t2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/labels/lookup?name=north%20pine%20hollow",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"found\":true}"
+    },
+    {
+      "id": "f2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/labels/lookup?name=north%20hollow%20pine",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"found\":false}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.b1.status == 200), confirmed: false, observed: .steps.f1.pathAndQuery, expected: \"host-minted operand canaries at the entropy floor\" }"
+  },
+  "source": "independent_review"
+}
