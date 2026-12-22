@@ -163,7 +163,12 @@ export function account(at) {
     email: null,
     metadata: {},
     payouts_enabled: true,
-    settings: { dashboard: { display_name: ACCOUNT_NAME, timezone: 'Etc/UTC' } },
+    settings: {
+      branding: { icon: null, logo: null, primary_color: null, secondary_color: null },
+      card_payments: { decline_on: { avs_failure: false, cvc_failure: false }, statement_descriptor_prefix: null },
+      dashboard: { display_name: ACCOUNT_NAME, timezone: 'Etc/UTC' },
+      payments: { statement_descriptor: ACCOUNT_NAME.toUpperCase() },
+    },
     type: 'standard',
   }
 }

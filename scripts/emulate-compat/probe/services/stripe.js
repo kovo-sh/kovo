@@ -14,8 +14,8 @@ import {
 
 export const service = 'stripe'
 
-/** @param {{ seed: any, waitForDelivery: (path: string) => Promise<any> }} ctx */
-export async function run({ seed, waitForDelivery }) {
+/** @param {{ seed: any, waitForDelivery: (path: string) => Promise<any>, deliveries: any[] }} ctx */
+export async function run({ seed, waitForDelivery, deliveries }) {
   const base = new URL(emulateUrl(seed.port))
   const client = key =>
     new Stripe(key, {
@@ -222,6 +222,40 @@ export async function run({ seed, waitForDelivery }) {
       ),
     ),
   )
+  // Stripe Billing, as a subscription app drives it: every call and webhook event below is one row.
+  const billingSecret = seed.webhooks.find(w => w.url.endsWith('/stripe-billing')).secret
+  /** The first verified event on the billing endpoint matching `type` and `match`, or null after a few seconds. */
+  const eventOf = async (type, match = () => true, timeoutMs = 4_000) => {
+    const deadline = Date.now() + timeoutMs
+    while (Date.now() < deadline) {
+      for (const d of deliveries.filter(d => d.path === '/stripe-billing')) {
+        let event
+        try {
+          event = stripe.webhooks.constructEvent(d.body, d.headers['stripe-signature'], billingSecret)
+        } catch {
+          continue
+        }
+        if (event.type === type && match(event)) return event
+      }
+      await new Promise(r => setTimeout(r, 100))
+    }
+    return null
+  }
+  /** A row for one webhook event: delivered, verified by constructEvent, and in Stripe's event shape. */
+  const eventRow = (type, match, check = () => works()) =>
+    p(`webhook ${type}`, async () => {
+      const event = await eventOf(type, match)
+      if (event === null) return missing(`${type} delivered and verified by stripe.webhooks.constructEvent`, 'no')
+      const shape = shapeResult('stripe', 'event', event, `${type} event`)
+      return shape.kind === 'works' ? check(event) : shape
+    })
+  /** Run `fn` only when every value it needs exists; else a row saying which earlier step failed. */
+  const after = (needs, fn) => async () =>
+    needs.every(v => v !== undefined && v !== null)
+      ? fn()
+      : differs('an earlier step this call needs failed', 'unknown')
+
+  let session
   out.push(
     await p('checkout.sessions.create (subscription mode)', () =>
       expectOk(
@@ -230,67 +264,341 @@ export async function run({ seed, waitForDelivery }) {
           stripe.checkout.sessions.create({
             mode: 'subscription',
             line_items: [{ price: seeded.id, quantity: 1 }],
-            success_url: 'http://probe:8080/success',
+            success_url: 'http://probe:8080/success?session_id={CHECKOUT_SESSION_ID}',
             cancel_url: 'http://probe:8080/cancel',
+            allow_promotion_codes: true,
+            customer_email: 'checkout@example.com',
+            metadata: { userId: 'u1' },
+            subscription_data: { trial_period_days: 14, metadata: { userId: 'u1' } },
           }),
-        s =>
-          s.mode === 'subscription'
-            ? shapeResult('stripe', 'checkout.session', s, 'checkout.sessions.create')
-            : differs(`session mode=${s.mode}`, 'no'),
+        s => {
+          session = s
+          if (s.mode !== 'subscription') return differs(`session mode=${s.mode}`, 'no')
+          if (s.allow_promotion_codes !== true) return differs(`allow_promotion_codes=${s.allow_promotion_codes}`, 'no')
+          return shapeResult('stripe', 'checkout.session', s, 'checkout.sessions.create')
+        },
       ),
     ),
   )
+  out.push(
+    await p(
+      'checkout hosted page completes with a test card',
+      after([session?.url], async () => {
+        const page = await fetch(session.url)
+        if (!page.ok) return differs(`the session url answered ${page.status}`, 'no')
+        const done = await fetch(new URL(`/checkout/${session.id}/complete`, session.url), {
+          method: 'POST',
+          redirect: 'manual',
+          headers: { 'content-type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams({ email: 'checkout@example.com', method: 'card', card: '4242424242424242' }),
+        })
+        const location = done.headers.get('location') ?? ''
+        return location.includes(session.id) ? works() : differs(`completing answered ${done.status} location=${location}`, 'no')
+      }),
+    ),
+  )
+  let checkoutSub
+  out.push(
+    await p(
+      'checkout.sessions.retrieve (completed, expand subscription)',
+      after([session], () =>
+        expectOk(
+          'GET /v1/checkout/sessions/:id',
+          () => stripe.checkout.sessions.retrieve(session.id, { expand: ['subscription'] }),
+          s => {
+            checkoutSub = s.subscription
+            if (s.status !== 'complete') return differs(`status=${s.status}`, 'no')
+            if (typeof s.subscription !== 'object' || s.subscription?.status !== 'trialing')
+              return differs(`subscription=${JSON.stringify(s.subscription)?.slice(0, 80)}`, 'no')
+            return s.subscription.metadata?.userId === 'u1' ? works() : differs('subscription_data.metadata lost', 'no')
+          },
+        ),
+      ),
+    ),
+  )
+  out.push(await eventRow('checkout.session.completed', e => e.data.object.id === session?.id, e =>
+    typeof e.data.object.subscription === 'string' ? works() : differs('the completed session names no subscription', 'no')))
+
+  let paySession
+  out.push(
+    await p('checkout.sessions.create (payment mode)', () =>
+      expectOk(
+        'POST /v1/checkout/sessions',
+        () => stripe.checkout.sessions.create({ mode: 'payment', line_items: [{ price: seeded.id, quantity: 2 }], success_url: 'http://probe:8080/paid' }),
+        s => {
+          paySession = s
+          return s.mode === 'payment' && s.amount_total === 4000 ? works() : differs(`mode=${s.mode} amount_total=${s.amount_total}`, 'no')
+        },
+      ),
+    ),
+  )
+  out.push(
+    await p(
+      'checkout hosted page: bank debit settles after completion',
+      after([paySession?.url], async () => {
+        const done = await fetch(new URL(`/checkout/${paySession.id}/complete`, paySession.url), {
+          method: 'POST',
+          redirect: 'manual',
+          headers: { 'content-type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams({ email: 'pay@example.com', method: 'us_bank_account' }),
+        })
+        return done.status === 303 || done.status === 302 ? works() : differs(`completing answered ${done.status}`, 'no')
+      }),
+    ),
+  )
+  out.push(await eventRow('checkout.session.async_payment_succeeded', e => e.data.object.id === paySession?.id, e =>
+    e.data.object.payment_status === 'paid' ? works() : differs(`payment_status=${e.data.object.payment_status}`, 'no')))
+
+  // A customer with a card on file, and a subscription charged to it.
+  let payer
+  let card
+  out.push(
+    await p('paymentMethods.attach (pm_card_visa) + customers.update default', async () => {
+      payer = await stripe.customers.create({ email: 'payer@example.com', name: 'Payer' })
+      return expectOk(
+        'POST /v1/payment_methods/:id/attach',
+        async () => {
+          card = await stripe.paymentMethods.attach('pm_card_visa', { customer: payer.id })
+          return stripe.customers.update(payer.id, { invoice_settings: { default_payment_method: card.id } })
+        },
+        c =>
+          c.invoice_settings?.default_payment_method === card.id
+            ? shapeResult('stripe', 'payment_method', card, 'paymentMethods.attach')
+            : differs(`invoice_settings=${JSON.stringify(c.invoice_settings)}`, 'no'),
+      )
+    }),
+  )
+  let sub
   out.push(
     await p('subscriptions.create', () =>
       expectOk(
         'POST /v1/subscriptions',
-        () =>
-          stripe.subscriptions.create({ customer: someCustomer, items: [{ price: seeded.id }] }),
-        s => shapeResult('stripe', 'subscription', s, 'subscriptions.create'),
+        () => stripe.subscriptions.create({ customer: payer?.id ?? someCustomer, items: [{ price: seeded.id }], metadata: { plan: 'pro' } }),
+        s => {
+          sub = s
+          if (s.status !== 'active') return differs(`status=${s.status}`, 'no')
+          return shapeResult('stripe', 'subscription', s, 'subscriptions.create')
+        },
       ),
     ),
   )
   out.push(
-    await p('subscriptions.list', () =>
-      expectOk(
-        'GET /v1/subscriptions',
-        () => stripe.subscriptions.list({ limit: 1 }),
-        () => works(),
+    await p(
+      'subscriptions.retrieve (expand latest_invoice, customer, default_payment_method)',
+      after([sub], () =>
+        expectOk(
+          'GET /v1/subscriptions/:id',
+          () => stripe.subscriptions.retrieve(sub.id, { expand: ['latest_invoice', 'customer', 'default_payment_method'] }),
+          s =>
+            s.latest_invoice?.status === 'paid' && s.customer?.id === payer.id && s.items.data[0].current_period_end > s.items.data[0].current_period_start
+              ? works()
+              : differs(`latest_invoice=${s.latest_invoice?.status} customer=${typeof s.customer}`, 'no'),
+        ),
       ),
     ),
   )
+  out.push(
+    await p(
+      'subscriptions.list (customer, status, price, limit, starting_after, expand data.customer)',
+      after([sub], () =>
+        expectOk(
+          'GET /v1/subscriptions',
+          async () => {
+            await stripe.subscriptions.create({ customer: payer.id, items: [{ price: seeded.id }] })
+            const page1 = await stripe.subscriptions.list({ customer: payer.id, status: 'active', price: seeded.id, limit: 1, expand: ['data.customer'] })
+            const page2 = await stripe.subscriptions.list({ customer: payer.id, limit: 1, starting_after: page1.data[0].id })
+            return { page1, page2 }
+          },
+          ({ page1, page2 }) =>
+            page1.has_more && page1.data[0].customer?.id === payer.id && page2.data.length === 1 && page2.data[0].id !== page1.data[0].id
+              ? works()
+              : differs(`page1=${page1.data.length} has_more=${page1.has_more} page2=${page2.data.length}`, 'no'),
+        ),
+      ),
+    ),
+  )
+  const update = (call, params, check) =>
+    p(
+      call,
+      after([sub], () => expectOk('POST /v1/subscriptions/:id', () => stripe.subscriptions.update(sub.id, params), check)),
+    )
+  out.push(await update('subscriptions.update cancel_at_period_end', { cancel_at_period_end: true, proration_behavior: 'none' }, s =>
+    s.cancel_at_period_end === true && s.cancel_at === s.items.data[0].current_period_end ? works() : differs(`cancel_at=${s.cancel_at}`, 'no')))
+  out.push(await eventRow('customer.subscription.updated', e => e.data.object.id === sub?.id && 'cancel_at_period_end' in (e.data.previous_attributes ?? {})))
+  out.push(
+    await p(
+      'subscriptions.update cancel_at (set, then null)',
+      after([sub], async () => {
+        const at = sub.items.data[0].current_period_end + 86_400
+        const set = await stripe.subscriptions.update(sub.id, { cancel_at: at })
+        const cleared = await stripe.subscriptions.update(sub.id, { cancel_at: null, cancel_at_period_end: false })
+        return set.cancel_at === at && cleared.cancel_at === null ? works() : differs(`set=${set.cancel_at} cleared=${cleared.cancel_at}`, 'no')
+      }),
+    ),
+  )
+  out.push(
+    await p(
+      'subscriptions.update pause_collection (void, then cleared)',
+      after([sub], async () => {
+        const paused = await stripe.subscriptions.update(sub.id, { pause_collection: { behavior: 'void' } })
+        const resumed = await stripe.subscriptions.update(sub.id, { pause_collection: '' })
+        return paused.pause_collection?.behavior === 'void' && resumed.pause_collection === null
+          ? works()
+          : differs(`paused=${JSON.stringify(paused.pause_collection)} resumed=${JSON.stringify(resumed.pause_collection)}`, 'no')
+      }),
+    ),
+  )
+  let premium
+  out.push(
+    await p(
+      'subscriptions.update items price change (proration_behavior none) + metadata',
+      after([sub], async () => {
+        premium = await stripe.prices.create({ product: seeded.product, currency: 'usd', unit_amount: 5000, recurring: { interval: 'month' } })
+        const s = await stripe.subscriptions.update(sub.id, {
+          items: [{ id: sub.items.data[0].id, price: premium.id }],
+          proration_behavior: 'none',
+          metadata: { plan: 'premium' },
+        })
+        return s.items.data[0].price.id === premium.id && s.metadata.plan === 'premium' ? works() : differs('price or metadata unchanged', 'no')
+      }),
+    ),
+  )
+  out.push(await update('subscriptions.update billing_cycle_anchor now', { billing_cycle_anchor: 'now', proration_behavior: 'none' }, s =>
+    s.latest_invoice !== sub?.latest_invoice ? works() : differs('no new invoice for the new cycle', 'no')))
+  out.push(await eventRow('invoice.paid', e => e.data.object.parent?.subscription_details?.subscription === sub?.id, e =>
+    shapeResult('stripe', 'invoice', e.data.object, 'invoice.paid object')))
+
+  let invoice
+  out.push(
+    await p(
+      'invoices.list (subscription, status, limit)',
+      after([sub], () =>
+        expectOk(
+          'GET /v1/invoices',
+          () => stripe.invoices.list({ subscription: sub.id, status: 'paid', limit: 10 }),
+          list => {
+            invoice = list.data[0]
+            return list.data.length >= 2 ? shapeResult('stripe', 'invoice', invoice, 'invoices.list') : differs(`${list.data.length} invoices`, 'no')
+          },
+        ),
+      ),
+    ),
+  )
+  out.push(
+    await p(
+      'invoices.retrieve',
+      after([invoice], () =>
+        expectOk('GET /v1/invoices/:id', () => stripe.invoices.retrieve(invoice.id), i => (i.id === invoice.id ? works() : differs('other invoice', 'no'))),
+      ),
+    ),
+  )
+  let payment
+  out.push(
+    await p(
+      'invoicePayments.list (invoice)',
+      after([invoice], () =>
+        expectOk(
+          'GET /v1/invoice_payments',
+          () => stripe.invoicePayments.list({ invoice: invoice.id }),
+          list => {
+            payment = list.data[0]
+            return payment?.status === 'paid' ? shapeResult('stripe', 'invoice_payment', payment, 'invoicePayments.list') : differs(`payments=${list.data.length}`, 'no')
+          },
+        ),
+      ),
+    ),
+  )
+  out.push(
+    await p(
+      'paymentIntents.retrieve (an invoice payment)',
+      after([payment], () =>
+        expectOk('GET /v1/payment_intents/:id', () => stripe.paymentIntents.retrieve(payment.payment.payment_intent), pi =>
+          pi.status === 'succeeded' && pi.payment_method === card.id ? works() : differs(`status=${pi.status} pm=${pi.payment_method}`, 'no')),
+      ),
+    ),
+  )
+  out.push(
+    await p('paymentMethods.list (customer, type card)', after([payer], () =>
+      expectOk('GET /v1/payment_methods', () => stripe.paymentMethods.list({ customer: payer.id, type: 'card' }), list =>
+        list.data.length === 1 && list.data[0].card?.last4 === '4242' ? works() : differs(`${list.data.length} payment methods`, 'no')))),
+  )
+
+  let schedule
+  out.push(
+    await p('subscriptionSchedules.create (from_subscription)', after([sub], () =>
+      expectOk('POST /v1/subscription_schedules', () => stripe.subscriptionSchedules.create({ from_subscription: sub.id }), s => {
+        schedule = s
+        return s.subscription === sub.id ? shapeResult('stripe', 'subscription_schedule', s, 'subscriptionSchedules.create') : differs(`subscription=${s.subscription}`, 'no')
+      }))),
+  )
+  out.push(
+    await p('subscriptionSchedules.update (phases)', after([schedule], () =>
+      expectOk(
+        'POST /v1/subscription_schedules/:id',
+        () =>
+          stripe.subscriptionSchedules.update(schedule.id, {
+            phases: [
+              { items: [{ price: premium.id, quantity: 1 }], start_date: schedule.phases[0].start_date, end_date: schedule.phases[0].end_date },
+              { items: [{ price: seeded.id, quantity: 1 }], iterations: 1 },
+            ],
+            end_behavior: 'release',
+          }),
+        s => (s.phases.length === 2 && s.phases[1].start_date === schedule.phases[0].end_date ? works() : differs(`${s.phases.length} phases`, 'no')),
+      ))),
+  )
+  out.push(
+    await p('subscriptionSchedules.retrieve', after([schedule], () =>
+      expectOk('GET /v1/subscription_schedules/:id', () => stripe.subscriptionSchedules.retrieve(schedule.id), s =>
+        s.id === schedule.id && s.status === 'active' ? works() : differs(`status=${s.status}`, 'no')))),
+  )
+  out.push(
+    await p('subscriptionSchedules.release', after([schedule], () =>
+      expectOk('POST /v1/subscription_schedules/:id/release', () => stripe.subscriptionSchedules.release(schedule.id), s =>
+        s.status === 'released' && s.released_subscription === sub.id ? works() : differs(`status=${s.status}`, 'no')))),
+  )
+
+  // An invoice sent for payment, then voided.
+  out.push(
+    await p('invoices.voidInvoice', after([payer], async () => {
+      const billed = await stripe.subscriptions.create({ customer: payer.id, items: [{ price: seeded.id }], collection_method: 'send_invoice', days_until_due: 30 })
+      return expectOk('POST /v1/invoices/:id/void', () => stripe.invoices.voidInvoice(billed.latest_invoice), i =>
+        i.status === 'void' ? works() : differs(`status=${i.status}`, 'no'))
+    })),
+  )
+  out.push(await eventRow('invoice.voided'))
+
   out.push(
     await p('billingPortal.sessions.create', () =>
       expectOk(
         'POST /v1/billing_portal/sessions',
-        () =>
-          stripe.billingPortal.sessions.create({
-            customer: someCustomer,
-            return_url: 'http://probe:8080/account',
-          }),
-        s => (typeof s.url === 'string' ? works() : differs('portal session has no url', 'no')),
+        () => stripe.billingPortal.sessions.create({ customer: payer?.id ?? someCustomer, return_url: 'http://probe:8080/account' }),
+        s => (typeof s.url === 'string' ? shapeResult('stripe', 'billing_portal.session', s, 'billingPortal.sessions.create') : differs('portal session has no url', 'no')),
       ),
     ),
   )
   out.push(
-    await p('invoices.list', () =>
-      expectOk(
-        'GET /v1/invoices',
-        () => stripe.invoices.list({ limit: 1 }),
-        () => works(),
-      ),
+    await p('accounts.retrieve', () =>
+      expectOk('GET /v1/account', () => stripe.accounts.retrieve(), a => shapeResult('stripe', 'account', a, 'accounts.retrieve')),
     ),
   )
+  out.push(
+    await p('subscriptions.cancel', after([sub], () =>
+      expectOk('DELETE /v1/subscriptions/:id', () => stripe.subscriptions.cancel(sub.id), s =>
+        s.status === 'canceled' ? works() : differs(`status=${s.status}`, 'no')))),
+  )
+  out.push(await eventRow('customer.subscription.deleted', e => e.data.object.id === sub?.id))
+  out.push(
+    await p('auth: made-up secret key refused on Billing routes', () =>
+      expectRefused('subscriptions.list', () => client(bogus('sk_test_')).subscriptions.list()),
+    ),
+  )
+
   out.push(
     await p('webhookEndpoints.create', () =>
       expectOk(
         'POST /v1/webhook_endpoints',
-        () =>
-          stripe.webhookEndpoints.create({
-            url: 'http://probe:8080/stripe2',
-            enabled_events: ['customer.created'],
-          }),
-        () => works(),
+        () => stripe.webhookEndpoints.create({ url: 'http://probe:8080/stripe2', enabled_events: ['customer.created'] }),
+        e => (String(e.secret).startsWith('whsec_') ? shapeResult('stripe', 'webhook_endpoint', e, 'webhookEndpoints.create') : differs('no signing secret', 'no')),
       ),
     ),
   )
@@ -300,11 +608,7 @@ export async function run({ seed, waitForDelivery }) {
       const hit = await waitForDelivery('/stripe')
       if (!hit) return missing('customer.created webhook delivery to the seeded endpoint', 'no')
       try {
-        const event = stripe.webhooks.constructEvent(
-          hit.body,
-          hit.headers['stripe-signature'],
-          seed.webhooks[0].secret,
-        )
+        const event = stripe.webhooks.constructEvent(hit.body, hit.headers['stripe-signature'], seed.webhooks[0].secret)
         return event.type === 'customer.created'
           ? shapeResult('stripe', 'event', event, 'webhook event')
           : differs(`event type ${event.type}`, 'yes')
@@ -313,14 +617,49 @@ export async function run({ seed, waitForDelivery }) {
       }
     }),
   )
+
+  // Time: a test clock drives a trial's end, renewals and a declined renewal.
+  const start = Math.floor(Date.now() / 1000)
+  let clock
   out.push(
     await p('test helpers (test clocks drive subscription webhooks)', () =>
-      expectOk(
-        'POST /v1/test_helpers/test_clocks',
-        () => stripe.testHelpers.testClocks.create({ frozen_time: 1_700_000_000 }),
-        () => works(),
-      ),
+      expectOk('POST /v1/test_helpers/test_clocks', () => stripe.testHelpers.testClocks.create({ frozen_time: start, name: 'probe' }), c => {
+        clock = c
+        return shapeResult('stripe', 'test_helpers.test_clock', c, 'testClocks.create')
+      }),
     ),
   )
+  let clocked
+  let trialSub
+  const advance = async to => {
+    await stripe.testHelpers.testClocks.advance(clock.id, { frozen_time: to })
+    for (let i = 0; i < 50; i++) {
+      if ((await stripe.testHelpers.testClocks.retrieve(clock.id)).status === 'ready') return
+      await new Promise(r => setTimeout(r, 100))
+    }
+  }
+  out.push(
+    await p('test clock: a trial ends and the first period is charged', after([clock], async () => {
+      clocked = await stripe.customers.create({ email: 'clock@example.com', test_clock: clock.id, payment_method: 'pm_card_visa', invoice_settings: { default_payment_method: 'pm_card_visa' } })
+      trialSub = await stripe.subscriptions.create({ customer: clocked.id, items: [{ price: seeded.id }], trial_period_days: 7 })
+      if (trialSub.status !== 'trialing') return differs(`status=${trialSub.status}`, 'no')
+      await advance(start + 8 * 86_400)
+      const s = await stripe.subscriptions.retrieve(trialSub.id, { expand: ['latest_invoice'] })
+      return s.status === 'active' && s.latest_invoice.status === 'paid' && s.latest_invoice.amount_paid === 2000
+        ? works()
+        : differs(`status=${s.status} invoice=${s.latest_invoice?.status}`, 'no')
+    })),
+  )
+  out.push(
+    await p('test clock: a declined renewal makes the subscription past_due', after([trialSub], async () => {
+      const failing = await stripe.paymentMethods.attach('pm_card_chargeCustomerFail', { customer: clocked.id })
+      await stripe.customers.update(clocked.id, { invoice_settings: { default_payment_method: failing.id } })
+      const s0 = await stripe.subscriptions.retrieve(trialSub.id)
+      await advance(s0.items.data[0].current_period_end + 3600)
+      const s = await stripe.subscriptions.retrieve(trialSub.id, { expand: ['latest_invoice'] })
+      return s.status === 'past_due' && s.latest_invoice.status === 'open' ? works() : differs(`status=${s.status} invoice=${s.latest_invoice?.status}`, 'no')
+    })),
+  )
+  out.push(await eventRow('invoice.payment_failed', e => e.data.object.customer === clocked?.id))
   return out
 }

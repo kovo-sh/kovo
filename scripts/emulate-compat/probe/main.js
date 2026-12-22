@@ -78,7 +78,7 @@ for (const file of modules) {
   const before = probed.length
   try {
     records.push(
-      ...(await mod.run({ seed: seed[mod.service], tokens: seed.tokens, waitForDelivery })),
+      ...(await mod.run({ seed: seed[mod.service], tokens: seed.tokens, waitForDelivery, deliveries })),
     )
   } catch (err) {
     // A probe module threw outside `probe()`: keep the rows it already recorded (an `unsafe` row must never vanish),
