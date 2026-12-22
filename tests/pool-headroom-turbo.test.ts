@@ -562,10 +562,11 @@ describe('node-role slice caps + low-priority background sync', async () => {
   const memcap = await import(lib('lib/worker-memcap.mjs'))
   const sync = await import(lib('sync-remote-main.mjs'))
   const daemon = await import(lib('merge-queue-daemon.mjs'))
-  it('headless pool nodes keep the smaller headless reserve; local and unknown nodes the interactive one', () => {
+  it('headless pool nodes keep the smaller headless reserve; local the interactive one; unknown nodes neither', () => {
     assert.equal(memcap.nodeRole({ KOVO_POOL_NODE: 'kovo-worker-2' }), 'headless')
     assert.equal(memcap.nodeRole({ KOVO_POOL_NODE: 'local' }), 'local')
-    assert.equal(memcap.nodeRole({}), 'local')
+    assert.equal(memcap.nodeRole({}), 'unknown')
+    assert.equal(memcap.nodeRole({ KOVO_POOL_NODE: 'kovo-worker-9' }), 'unknown')
     // 64 GiB / 32-core fixture: local = 64-16 GiB / 60% of cores, headless = 64-6 GiB / 85% of cores.
     const host = { totalMemBytes: 64 * 1024 ** 3, cpuCount: 32 }
     assert.deepEqual(memcap.systemdSliceArgs('workers', 'local', host), [

@@ -84,7 +84,7 @@ export interface HostReserves {
   readonly interactive: HostReserve
   readonly headless: HostReserve
 }
-/** Live host facts the caps derive from (`os.totalmem()`, `os.availableParallelism()`). */
+/** Live HOST facts the caps derive from (`os.totalmem()`, online `os.cpus().length`; never caller-constrained). */
 export interface HostShape {
   readonly totalMemBytes: number
   readonly cpuCount: number
