@@ -8,7 +8,10 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { drainOobRound, OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'
+import {
+  drainOobRound,
+  OOB_DIRECT_TARGET,
+} from '../src/server/verify/coding-prove/oob-round-drain.ts'
 import type {
   ProveOobCallback,
   ProveOobCustodyPort,

@@ -88,7 +88,10 @@ async function closeHostWatch(
     const due = dueMs()
     if (due === null || Date.now() >= due) return null
     const { controlWatch } = openOobDrainWindow(effectiveRoundSignal(state.signal))
-    await waitWithinDrain(Math.min(due - Date.now(), controlWatch.remainingMs()), controlWatch.signal)
+    await waitWithinDrain(
+      Math.min(due - Date.now(), controlWatch.remainingMs()),
+      controlWatch.signal,
+    )
     snapshotFsSentinel(state, rec)
     return null
   } catch (err) {
