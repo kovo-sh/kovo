@@ -484,7 +484,8 @@ function admittedOverRefusal(
   disposableTarget: DisposableTargetAttestation,
 ): LeaseEligibilityResult | null {
   const code = eligibility.code ?? 'not_non_destructive'
-  if (!admitsLocalLabDisposableWrite(code, facts, leaseInput.pathAndQuery, disposableTarget)) return eligibility
+  if (!admitsLocalLabDisposableWrite(code, facts, leaseInput.pathAndQuery, disposableTarget))
+    return eligibility
   const carriers = evaluateLeaseCarrierEligibility(leaseInput)
   return carriers.eligible ? null : carriers
 }
