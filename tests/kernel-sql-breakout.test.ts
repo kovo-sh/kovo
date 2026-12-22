@@ -3,9 +3,10 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import {
-  evaluateQueryDifferentialOracle,
+  settleQueryDiffFixture,
+  withHostCanaries,
   type QueryDiffExchange,
-} from '../src/server/kernel/oracles/query-differential.ts'
+} from './helpers/query-diff-canaries.ts'
 import {
   mintHostBooleanPair,
   verifyBooleanArmBaseParity,
@@ -30,7 +31,6 @@ import {
   type ReceiptTranscriptEntry,
 } from '../src/server/proof-receipt.ts'
 import { deriveBooleanRemediationCode } from '../src/server/retry-governor.ts'
-import { withHostCanaries } from './helpers/query-diff-canaries.ts'
 
 type BodyKind = 'rows' | 'empty' | 'error' | 'alternate' | 'echo'
 
@@ -282,7 +282,7 @@ describe('host-minted SQL delimiter/cast breakout pairs (C53-W1-K4B)', () => {
         status: 200,
         responseJson: payloadFor(bodyKind, value),
       })
-      const qVerdict = evaluateQueryDifferentialOracle(
+      const qVerdict = settleQueryDiffFixture(
         withHostCanaries({
           vulnClass: 'sqli_boolean',
           baseline: qEx('b0', 0, pairs[0]!.baseValue, 'rows'),
@@ -431,7 +431,7 @@ describe('host-minted SQL delimiter/cast breakout pairs (C53-W1-K4B)', () => {
           status,
           responseJson: payloadFor(bodyKind, value),
         })
-        const qVerdict = evaluateQueryDifferentialOracle(
+        const qVerdict = settleQueryDiffFixture(
           withHostCanaries({
             vulnClass: 'sqli_error',
             baseline: ex('b0', 0, pairA.baseValue, 200, 'rows'),
@@ -446,7 +446,11 @@ describe('host-minted SQL delimiter/cast breakout pairs (C53-W1-K4B)', () => {
           }),
         )
         assert.equal(qVerdict.confirmed, false, `${pin.id}: sqli_error stays fail-closed`)
-        assert.equal(qVerdict.reasonCode, pin.expected.queryDiffReasonCode, pin.id)
+        // P2-2D-4a2: the six-arm round reads a non-2xx false arm as no predicate result (`false_arm_error`) before the
+        // `sqli_error` class veto the deleted five-read oracle named `error_only_evidence`.
+        const sixArm =
+          pin.expected.queryDiffReasonCode === 'error_only_evidence' ? 'false_arm_error' : null
+        assert.equal(qVerdict.reasonCode, sixArm ?? pin.expected.queryDiffReasonCode, pin.id)
       }
     }
   })

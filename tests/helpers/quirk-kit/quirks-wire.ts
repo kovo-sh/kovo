@@ -221,12 +221,16 @@ function unwrapJsonApiRequest(req: QuirkRequest): QuirkRequest {
   return { ...req, headers, body: Buffer.from(JSON.stringify(flat)) }
 }
 
+/** Epoch of the Q13 compound document's per-app request clock (`meta.at`). */
+const Q13_CLOCK_EPOCH_MS = Date.UTC(2026, 0, 1)
+
 export const Q13_JSONAPI_COMPOUND = defineAxis({
   axis: 'Q13',
   levels: ['compound', 'compound-fk-shadow'] as const,
   applies: d => d.transport === 'http',
-  wrap: (level, inner, fire) =>
-    httpOnly(inner, req =>
+  wrap: (level, inner, fire) => {
+    let served = 0
+    return httpOnly(inner, req =>
       interceptBody(inner.http, unwrapJsonApiRequest(req), (res, json) => {
         const rows = Array.isArray(json) ? json.filter(isObject) : isObject(json) ? [json] : []
         if (!is2xx(res) || rows.length === 0) return null
@@ -240,11 +244,17 @@ export const Q13_JSONAPI_COMPOUND = defineAxis({
             attributes: { name: 'Shadow' },
           }
         })
-        const meta = { requestId: randomBytes(6).toString('hex'), at: new Date().toISOString() }
+        // The stamp drifts on every response (a volatile leaf) but on the app's own request clock, never wall time: a
+        // wall-clock second boundary falling between one cell's arms would make its kernel verdict host-load dependent
+        // (a non-deterministic cell the exact-set open-FN ratchet cannot pin either way).
+        served += 1
+        const at = new Date(Q13_CLOCK_EPOCH_MS + served).toISOString()
+        const meta = { requestId: randomBytes(6).toString('hex'), at }
         const doc = { data: Array.isArray(json) ? data : data[0], included, meta }
         return typed('application/vnd.api+json', JSON.stringify(doc))
       }),
-    ),
+    )
+  },
 })
 
 // ---- Q14 compression, chunked TE, 204 / 304, fat bodies ---------------------------------------

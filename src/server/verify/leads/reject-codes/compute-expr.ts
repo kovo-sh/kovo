@@ -15,10 +15,9 @@ export const COMPUTE_EXPR_REJECT_CODES: OracleRejectCodes = {
     missing_benign_control: 'inconclusive',
     missing_stored_baseline: 'inconclusive',
     missing_stored_readback: 'inconclusive',
-    // P2-2D-4a1: the host could not replay a challenge's twins (no in-order operands) or find the one decoded request
-    // leaf holding challenge A's operands, so no `algebraic_eval` round was sealed.
+    // P2-2D-4a1: the host could not replay a challenge's twins (no in-order operands), so no `algebraic_eval` round
+    // was sealed. Its sibling gap (no one decoded leaf holds challenge A's operands) is the shared `slot_unresolved`.
     twin_unresolved: 'inconclusive',
-    slot_unresolved: 'inconclusive',
   },
   refuted: {
     // `algebraic_eval` effect refutations (`kernel/causal/effects/algebraic-eval-effect.ts`, raw-echo veto in

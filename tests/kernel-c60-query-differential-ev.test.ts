@@ -21,12 +21,13 @@ import type {
   OutcomeOracleSealExchange,
 } from '../src/server/kernel/evidence-view/types.ts'
 import {
-  evaluateQueryDifferentialOracle,
+  assertQdiffPin,
+  settleQueryDiffFixture,
+  withHostCanaries,
   type QueryDiffExchange,
   type QueryDiffInput,
-} from '../src/server/kernel/oracles/query-differential.ts'
+} from './helpers/query-diff-canaries.ts'
 import type { AttestedExchangeRef } from '../src/shared/brands.ts'
-import { qdiffPinInput, withHostCanaries } from './helpers/query-diff-canaries.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const PIN = 'r305-c60-query-differential-straddle-fp'
@@ -79,9 +80,19 @@ function arm(
   }
 }
 
-/** Token-symmetric, fresh-operand ABBA rounds (t1 < f1 < f2 < t2): the clean vulnerable shape. */
+/**
+ * Token-symmetric, fresh-operand ABBA rounds (t1 < f1 < f2 < t2): the clean vulnerable shape. The round canaries are
+ * the clean arms' host mints, so an override is judged on its own wire defect, never on canary custody.
+ */
 function cleanInput(
   overrides: Partial<Record<'b' | 't1' | 'f1' | 't2' | 'f2', Partial<QueryDiffExchange>>> = {},
+): QueryDiffInput {
+  const { roundCanaries } = armsOf({})
+  return { ...armsOf(overrides), roundCanaries }
+}
+
+function armsOf(
+  overrides: Partial<Record<'b' | 't1' | 'f1' | 't2' | 'f2', Partial<QueryDiffExchange>>>,
 ): QueryDiffInput {
   return withHostCanaries({
     vulnClass: 'sqli_boolean',
@@ -187,23 +198,23 @@ test('outcome-oracle seal: a pre-parsed-only record decodes to exactly its value
 })
 
 test('query_differential on the view: the clean raw-text vulnerable shape confirms', () => {
-  const v = evaluateQueryDifferentialOracle(cleanInput())
+  const v = settleQueryDiffFixture(cleanInput())
   assert.equal(v.reasonCode, 'confirmed')
   assert.equal(v.witnessExchangeId, 'f2')
 })
 
 test('query_differential on the view: ABBA nesting is read from host order (a seq tie never nests)', () => {
   assert.equal(
-    evaluateQueryDifferentialOracle(cleanInput({ f2: { seq: 3 } })).reasonCode,
-    'arms_not_nested',
+    settleQueryDiffFixture(cleanInput({ f2: { seq: 3 } })).reasonCode,
+    'arms_not_ordered',
   )
   assert.equal(
-    evaluateQueryDifferentialOracle(cleanInput({ t2: { seq: Number.NaN } })).reasonCode,
-    'arms_not_nested',
+    settleQueryDiffFixture(cleanInput({ t2: { seq: Number.NaN } })).reasonCode,
+    'arm_stamp_malformed',
   )
   assert.equal(
-    evaluateQueryDifferentialOracle(cleanInput({ b: { seq: Number.NaN } })).reasonCode,
-    'malformed_input',
+    settleQueryDiffFixture(cleanInput({ b: { seq: Number.NaN } })).reasonCode,
+    'arm_stamp_malformed',
   )
 })
 
@@ -211,8 +222,8 @@ test('query_differential on the view: a request plane with two readings is never
   const dup = cleanInput({
     t1: { requestBody: '{"query":{"text":"drill drill"},"query":{"text":"z"}}' },
   })
-  const dv = evaluateQueryDifferentialOracle(dup)
-  assert.deepEqual([dv.reasonCode, dv.witnessExchangeId], ['operation_unobserved', 't1'])
+  const dv = settleQueryDiffFixture(dup)
+  assert.equal(dv.reasonCode, 'request_contradicted')
   // A second `?` (every arm alike, so the route check passes) is two query readings.
   const route = '/api/v1/catalog/search?page=1?page=2'
   const all = cleanInput({
@@ -222,28 +233,28 @@ test('query_differential on the view: a request plane with two readings is never
     t2: { pathAndQuery: route },
     f2: { pathAndQuery: route },
   })
-  assert.equal(evaluateQueryDifferentialOracle(all).reasonCode, 'operation_unobserved')
+  assert.equal(settleQueryDiffFixture(all).reasonCode, 'request_contradicted')
 })
 
 test('query_differential on the view: a lossy request or a cut / absent response never confirms', () => {
   const cyclic: Record<string, unknown> = {}
   cyclic.self = cyclic
-  const lossy = evaluateQueryDifferentialOracle(
+  const lossy = settleQueryDiffFixture(
     cleanInput({ f1: { requestBody: undefined, requestJson: cyclic } }),
   )
   assert.equal(lossy.confirmed, false)
-  assert.equal(lossy.reasonCode, 'operation_unobserved')
+  assert.equal(lossy.reasonCode, 'request_truncated')
   const declared = String(Buffer.byteLength(HIT))
   const cut = {
     responseBody: HIT.slice(0, 24),
     responseHeaders: { ...JSON_HEADERS, 'content-length': declared },
   }
-  const truncated = evaluateQueryDifferentialOracle(cleanInput({ f1: cut, f2: cut }))
-  assert.deepEqual([truncated.reasonCode, truncated.witnessExchangeId], ['input_over_cap', 'f1'])
-  const absent = evaluateQueryDifferentialOracle(
+  const truncated = settleQueryDiffFixture(cleanInput({ f1: cut, f2: cut }))
+  assert.equal(truncated.reasonCode, 'response_truncated')
+  const absent = settleQueryDiffFixture(
     cleanInput({ f1: { responseBody: undefined }, f2: { responseBody: undefined } }),
   )
-  assert.deepEqual([absent.reasonCode, absent.witnessExchangeId], ['input_over_cap', 'f1'])
+  assert.equal(absent.reasonCode, 'response_truncated')
 })
 
 // Independent R3-05 review pin: a false operand carried only by the pre-parsed request record is the same request.
@@ -271,9 +282,5 @@ function assertCorpusPins(id: string): void {
   assert.equal(doc.side, 'fp')
   assert.equal(doc.expected.confirmed, false)
   assert.ok(doc.qdiffPins.some(p => p.side === 'fp') && doc.qdiffPins.some(p => p.side === 'tp'))
-  for (const p of doc.qdiffPins) {
-    const v = evaluateQueryDifferentialOracle(qdiffPinInput(p))
-    assert.equal(v.confirmed, p.expected.confirmed, p.id)
-    assert.equal(v.reasonCode, p.expected.reasonCode, p.id)
-  }
+  for (const p of doc.qdiffPins) assertQdiffPin(p)
 }

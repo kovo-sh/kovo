@@ -394,6 +394,9 @@ test('R3-04 corpus covers: all 40 corpus files declare valid covers.files/classe
     // (`settleCausalProofRequest({ family: 'oob_custody' })`); their pins replay on the causal kernel and keep citing them.
     'src/server/kernel/oracles/oob-custody.ts',
     'src/server/kernel/support/oob-internal-address-gate.ts',
+    // P2-2D-4a2: the legacy five-read `query_differential` oracle was cut over onto the six-arm observational_quotient
+    // adapter (`settleQueryDifferentialRound`) and deleted; its FP pins replay on the adapter and keep citing it.
+    'src/server/kernel/oracles/query-differential.ts',
   ])
 
   // Conserved live-shim coverage: a covers.files entry citing a validated live-shim split's `from` (its pure re-export

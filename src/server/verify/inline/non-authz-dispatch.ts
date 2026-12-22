@@ -8,7 +8,7 @@
  *
  *   compute_expr        ssti / cmdi / code_eval           (sealed `algebraic_eval` round: control, >= 2 host-minted
  *                                                         challenges, each with its separator + malformed-eval twin)
- *   query_differential  sqli_boolean / sqli_error / nosqli (baseline ~ true != false over 2 independent pairs)
+ *   query_differential  sqli_boolean / nosqli (six-arm observational quotient: base_1 = base_2 ~ true != false, ABBA)
  *   protocol_state      jwt_oauth / csrf / race_condition / mass_assignment / prototype_pollution / step_up_bypass
  *   timing_dose         blind_time_sqli / blind_time_cmdi (interleaved multi-dose trials, linear sleeps only)
  *   signed_url_policy   signed_url_upload_policy          (host-claim only: handler witness in signed-url-handler-witness.ts)
@@ -24,9 +24,9 @@ import {
   type ProtocolStateOracleRequest,
 } from '../../kernel/oracles/protocol-state.ts'
 import {
-  evaluateQueryDifferentialOracle,
-  type QueryDiffInput,
-} from '../../kernel/oracles/query-differential.ts'
+  settleQueryDifferentialRound,
+  type QueryDiffRound,
+} from '../../kernel/causal/adapters/observational-quotient-adapter.ts'
 import {
   evaluateTimingDose,
   type TimingDoseInput,
@@ -45,7 +45,7 @@ export type NonAuthzOracleFamily =
 
 export type NonAuthzCustodyRequest =
   | { readonly family: 'compute_expr'; readonly input: AlgebraicEvalRound }
-  | { readonly family: 'query_differential'; readonly input: QueryDiffInput }
+  | { readonly family: 'query_differential'; readonly input: QueryDiffRound }
   | { readonly family: 'protocol_state'; readonly input: ProtocolStateOracleRequest }
   | { readonly family: 'timing_dose'; readonly input: TimingDoseInput }
 
@@ -117,7 +117,7 @@ export function dispatchNonAuthzCustody(req: NonAuthzCustodyRequest): NonAuthzCu
         : outcome(f, 'algebraic_eval', relay, v.rejectCode, null, [v.unsat.nextMove])
     }
     case 'query_differential': {
-      const v = evaluateQueryDifferentialOracle(req.input)
+      const v = settleQueryDifferentialRound(req.input)
       return outcome(f, v.oracleId, v, v.reasonCode, v.witnessExchangeId)
     }
     case 'protocol_state': {

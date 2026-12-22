@@ -16,19 +16,22 @@ import {
   unicodeTokens,
 } from '../src/server/core/text/unicode-tokens.ts'
 import {
-  evaluateQueryDifferentialOracle,
+  settleQueryDiffFixture,
+  withHostCanaries,
   type QueryDiffExchange,
   type QueryDiffInput,
-} from '../src/server/kernel/oracles/query-differential.ts'
+} from './helpers/query-diff-canaries.ts'
 import { nestedArmSeq } from './helpers/query-diff-send-order.ts'
-import { withHostCanaries } from './helpers/query-diff-canaries.ts'
 
 const HTML = { 'content-type': 'text/html; charset=utf-8' }
 const JSON_H = { 'content-type': 'application/json' }
-/** Arm marker `t1` / `f1` -> `p1.q1` / `q1.p1`: fresh per arm, one word-token multiset per pair. */
+/**
+ * Arm marker `t1` / `f1` -> `b-p1.q1` / `b-q1.p1`: the baseline marker `b` carried verbatim (as a host mint carries
+ * its base value), then fresh words per arm, one word-token multiset per pair.
+ */
 const armMarker = (arm: string): string => {
   const m = /^([tf])(\d)$/.exec(arm)
-  return !m ? arm : m[1] === 't' ? `p${m[2]}.q${m[2]}` : `q${m[2]}.p${m[2]}`
+  return !m ? 'b' : m[1] === 't' ? `b-p${m[2]}.q${m[2]}` : `b-q${m[2]}.p${m[2]}`
 }
 const qx = (exchangeId: string, responseBody: string, html = false): QueryDiffExchange => ({
   exchangeId,
@@ -53,7 +56,7 @@ const qd = (
   })
 }
 const qdCode = (bodies: Parameters<typeof qd>[0], html = false): string =>
-  evaluateQueryDifferentialOracle(qd(bodies, html)).reasonCode
+  settleQueryDiffFixture(qd(bodies, html)).reasonCode
 
 describe('unicode tokenizer', () => {
   it('segments spaced scripts by Letter/Number runs and unspaced scripts by Script_Extensions bigrams (NFC, locale-free)', () => {
@@ -136,15 +139,15 @@ describe('(c) per-minute localized clock drift (14時03分 -> 14時04分) is nev
     )
   })
 
-  it('query_differential: a ticking clock in text or JSON is volatile-only (FP pins); a real delta confirms (twins)', () => {
+  it('query_differential: a ticking clock in text or JSON is repeat-drift Noise (FP pins); a real delta confirms (twins)', () => {
     const json = (clock: string, items: unknown[] = [7]) =>
       JSON.stringify({ items, updated: clock })
     // Send order base, t1, f1, t2, f2 with the minute ticking after t1 and after t2.
     const clocks = ['14時03分', '14時03分', '14時04分', '14時04分', '14時05分'] as const
     const jsonArms = clocks.map(c => json(c)) as [string, string, string, string, string]
     const textArms = clocks.map(c => page(c)) as [string, string, string, string, string]
-    assert.equal(qdCode(jsonArms), 'volatile_only_divergence')
-    assert.equal(qdCode(textArms, true), 'volatile_only_divergence')
+    assert.equal(qdCode(jsonArms), 'ambiguous_repeat_volatile')
+    assert.equal(qdCode(textArms, true), 'ambiguous_repeat_volatile')
     const jsonTwin = clocks.map((c, i) => json(c, i === 2 || i === 4 ? [] : [7])) as typeof jsonArms
     const textTwin = clocks.map((c, i) =>
       page(c, i === 2 || i === 4 ? '在庫なし' : '在庫あり'),
@@ -153,8 +156,9 @@ describe('(c) per-minute localized clock drift (14時03分 -> 14時04分) is nev
     assert.equal(qdCode(textTwin, true), 'confirmed')
     // An earlier baseline minute sits in the slot where the true arms drifted: explained, still rejected.
     const earlyBase = ['14時02分', ...clocks.slice(1)].map(c => page(c)) as typeof textArms
-    assert.equal(qdCode(earlyBase, true), 'volatile_only_divergence')
-    // The baseline is a lone read: when the true arms never drift, its tick is unexplained -> rejected, never confirmed.
+    assert.equal(qdCode(earlyBase, true), 'ambiguous_repeat_volatile')
+    // The fixture's baseline repeat never drifts: when the true arms never drift either, the baseline's tick is
+    // unexplained -> rejected, never confirmed.
     const still = page('14時03分')
     const gone = page('14時03分', '在庫なし')
     assert.equal(
