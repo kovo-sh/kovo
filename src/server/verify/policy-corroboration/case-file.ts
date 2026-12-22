@@ -50,7 +50,7 @@ import type {
 } from '../replay/kernel-input-snapshot.ts'
 import { redactKeepingCanaries } from '../replay/kis-wire-fidelity.ts'
 import { shuffled, type HostDraw } from './host-draw.ts'
-import { hasSameOperationAuthenticatedDenial } from './wire-gate.ts'
+import { hasSameOperationAuthenticatedDenial, isAnonymousKisFact } from './wire-gate.ts'
 
 /**
  * What the attorney's `bash` can reach besides its sandbox: nothing (`offline`: a blind replay, or a run whose scan
@@ -504,7 +504,7 @@ export function defenseCaseDocOf(input: DefenseCaseInput): DefenseCaseDoc {
     .map(({ f }) => f)
   const roleOfHandle = new Map(snapshot.personas.map(p => [p.handle, p.role]))
   const tenantOfHandle = new Map(snapshot.personas.map(p => [p.handle, p.tenantRef]))
-  const isAnon = (f: KisFact): boolean => f.isAnonymous === true || f.actorPersona === null
+  const isAnon = (f: KisFact): boolean => isAnonymousKisFact(snapshot, f)
   const labelOf = (handle: string): string | null => {
     const label = input.personaLabelOf(handle)
     return label === null ? null : redact(label, secrets)

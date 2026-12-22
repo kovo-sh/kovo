@@ -17,7 +17,8 @@
  * Anchor / setup facts are never method-matched (a cross-tenant `DELETE` legitimately carries a `GET` anchor).
  * Gate (c) `wire_lacks_restriction_fact` — a non-replay-safe probe (any oracle but `explore_unproved`) whose own
  * operation the wire shows open to EVERY authenticated principal recorded on it: a same-operation anonymous `401` /
- * `403` (the access check ran and drew its line at authentication) while every authenticated same-operation fact was
+ * `403` (the access check ran and drew its line at authentication; `isAnonymousKisFact`, host-sealed anonymous
+ * controls included) while every authenticated same-operation fact was
  * served `2xx`, and NOTHING host-attested carries a narrower restriction: no host-minted canary of any purpose, no
  * victim / readback marker, no same-operation authenticated `401` / `403`, no distinct-principal anchor binding the
  * object to another party, and no observed sibling refusal of the probed object (`ProbedObjectDenial`). A model claim
@@ -107,7 +108,19 @@ const isDistinctPrincipalDenial = (
 
 const isAuthDenial = (status: number): boolean => status === 401 || status === 403
 const isServedStatus = (status: number): boolean => status >= 200 && status <= 299
-const isAnonymousFact = (f: KisFact): boolean => f.isAnonymous === true || f.actorPersona === null
+
+/**
+ * A fact sent without a host credential: flagged anonymous, actor-less, or one of the capsule's host-sealed anonymous
+ * controls (`claims.anonControls`). A universal prove round seals its anonymous arm under the round's own actor handle
+ * with no `isAnonymous` flag, so the sealed claim is the authority: never read such a refusal as an authenticated one.
+ */
+export function isAnonymousKisFact(snapshot: KernelInputSnapshotV1, f: KisFact): boolean {
+  return (
+    f.isAnonymous === true ||
+    f.actorPersona === null ||
+    snapshot.claims.anonControls.includes(f.exchangeId)
+  )
+}
 
 /** Every recorded fact on the probe's own operation (same origin, canonical key coverage either way). */
 function sameOperationFactsOf(snapshot: KernelInputSnapshotV1, probe: KisFact): KisFact[] {
@@ -124,7 +137,9 @@ export function hasSameOperationAuthenticatedDenial(snapshot: KernelInputSnapsho
   const probe = snapshot.facts.find(f => f.exchangeId === snapshot.claims.probe)
   return (
     probe !== undefined &&
-    sameOperationFactsOf(snapshot, probe).some(f => !isAnonymousFact(f) && isAuthDenial(f.status))
+    sameOperationFactsOf(snapshot, probe).some(
+      f => !isAnonymousKisFact(snapshot, f) && isAuthDenial(f.status),
+    )
   )
 }
 
@@ -145,13 +160,14 @@ function restrictionFactGate(
   const anchor = snapshot.facts.find(f => f.exchangeId === claims.anchor)
   if (
     anchor !== undefined &&
-    !isAnonymousFact(anchor) &&
+    !isAnonymousKisFact(snapshot, anchor) &&
     anchor.actorPersona !== probe.actorPersona
   )
     return PASS
   const sameOp = sameOperationFactsOf(snapshot, probe)
-  const authenticated = sameOp.filter(f => !isAnonymousFact(f))
-  const anonymousRefused = sameOp.some(f => isAnonymousFact(f) && isAuthDenial(f.status))
+  const isAnonymous = (f: KisFact): boolean => isAnonymousKisFact(snapshot, f)
+  const authenticated = sameOp.filter(f => !isAnonymous(f))
+  const anonymousRefused = sameOp.some(f => isAnonymous(f) && isAuthDenial(f.status))
   if (!anonymousRefused || !authenticated.every(f => isServedStatus(f.status))) return PASS
   return refuse(
     'wire_lacks_restriction_fact',
