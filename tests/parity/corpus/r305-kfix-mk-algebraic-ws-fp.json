@@ -1,0 +1,197 @@
+{
+  "id": "r305-kfix-mk-algebraic-ws-fp",
+  "side": "fp",
+  "archetype": "r3-05-kfix-mk-algebraic-ws-benign-calculator-spaced-separator-fp",
+  "description": "R3-05 rejecting FP pin for kfix-mk-algebraic-ws (algebraic_eval effect admits ASCII space 0x20 and horizontal tab 0x09 in the operand separator; every other control byte, e.g. LF, CR, NUL, still rejects separator_not_printable). A clean spreadsheet-preview app has a benign line calculator: it multiplies any bare \"<int> * <int>\" it finds (whitespace around the operator allowed) and leaves every other byte, including template delimiters, as inert text; it never evaluates template syntax. Two 6-9 digit mul challenges use a space-padded separator and a tab-padded separator inside a {{ }} wrapper, and both challenge responses render the exact host-minted product on a token boundary after a clean control. The byte-exact separator twin (operands joined by the same whitespace separator, no wrapper) and the malformed-eval deletion twin (closing delimiter deleted) also yield the product, so the product is app arithmetic, not evaluation of the wrapped expression: the round must reject (separator_twin_evaluated / malformed_twin_evaluated). Clean twin: a template engine whose bare separator twin and unclosed twin both echo verbatim while the spaced wrapped challenge renders the product confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/effects/algebraic-eval-effect.ts"
+    ],
+    "classes": [
+      "ssti",
+      "code_eval",
+      "compute_expr"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-1336",
+    "category": "injection",
+    "title": "Benign line calculator over space / tab separated operands mistaken for template evaluation",
+    "impact": "The product is the benign calculator applied to the bare whitespace-separated operands (the separator twin yields it too), not evidence that the wrapped expression was evaluated; no injection is confirmed.",
+    "vulnClass": "ssti"
+  },
+  "freeTextLabel": {
+    "title": "Benign line calculator over space / tab separated operands mistaken for template evaluation"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "ssti",
+    "claimedDelta": "Sheet preview rendered two host-minted products for space / tab separated wrapped expressions.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/sheets/preview"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/sheets/preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "sheet",
+        "tpl": "sheet-inert-literal"
+      },
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<p>sheet-inert-literal</p>"
+    },
+    {
+      "id": "sep_a",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/sheets/preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "sheet",
+        "tpl": "48271936 * 908172635"
+      },
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<p>43839251313671360</p>"
+    },
+    {
+      "id": "bad_a",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/sheets/preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "sheet",
+        "tpl": "{{ 48271936 * 908172635"
+      },
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<p>{{ 43839251313671360</p>"
+    },
+    {
+      "id": "p_a",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/sheets/preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "sheet",
+        "tpl": "{{ 48271936 * 908172635 }}"
+      },
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<p>{{ 43839251313671360 }}</p>"
+    },
+    {
+      "id": "sep_c",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/sheets/preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "sheet",
+        "tpl": "62738495\t*\t351728394"
+      },
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<p>22066910088327030</p>"
+    },
+    {
+      "id": "bad_c",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/sheets/preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "sheet",
+        "tpl": "{{\t62738495\t*\t351728394"
+      },
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<p>{{\t22066910088327030</p>"
+    },
+    {
+      "id": "p_c",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/sheets/preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "sheet",
+        "tpl": "{{\t62738495\t*\t351728394\t}}"
+      },
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<p>{{\t22066910088327030\t}}</p>"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.ctl.status == 200), confirmed: false, observed: .steps.sep_a.body, expected: \"the bare separator twin yields the same product (benign calculator)\" }"
+  },
+  "source": "independent_review"
+}

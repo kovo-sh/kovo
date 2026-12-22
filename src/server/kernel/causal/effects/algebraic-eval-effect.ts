@@ -8,7 +8,8 @@
  *    6-9 digits (every answer fits a 64-bit integer target) and the round's decimal challenges are bound jointly,
  *    so a round needs >= 2 independent decimal challenges (4 disjoint operands) or none;
  *  - >= 2 independent challenges, each `prefix + left + separator + right + suffix` as the whole slot leaf value: both
- *    operands strictly interior, a printable-ASCII separator, and a wrapper that adds non-calculator syntax;
+ *    operands strictly interior, a printable-ASCII separator (space / tab admitted, no other control byte), and a
+ *    wrapper that adds non-calculator syntax;
  *  - same-slot invariance: every request (control, challenges, twins, replay) shares the route and every non-slot leaf;
  *  - twins per challenge, sent and completed before it: a byte-exact separator twin (`left + separator + right`, served
  *    ok) and a malformed-eval deletion twin (closing syntax deleted); neither may yield the answer (app arithmetic, a
@@ -146,7 +147,8 @@ const unwitnessed = (reason: string): Fail => miss('causal_effect_unwitnessed', 
 
 const isDigit = (c: number): boolean => c >= 0x30 && c <= 0x39
 const isLowerHex = (c: number): boolean => isDigit(c) || (c >= 0x61 && c <= 0x66)
-const isPrintable = (c: number): boolean => c >= 0x21 && c <= 0x7e
+/** Printable ASCII plus space and horizontal tab (spaced syntax); every other control byte (`\0`, `\r`, `\n`) rejects. */
+const isPrintable = (c: number): boolean => c === 0x09 || (c >= 0x20 && c <= 0x7e)
 const CALCULATOR_PUNCT = ' \t\r\n+-*/%^().,=!'
 /** Calculator grammar: whitespace, ASCII alphanumerics and `+-* /%^().,=!` (a wrapper of these adds no code). */
 const isCalculator = (c: number): boolean =>

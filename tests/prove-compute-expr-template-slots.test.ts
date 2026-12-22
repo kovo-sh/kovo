@@ -7,7 +7,8 @@
  * - A template missing a slot, repeating a slot, mixed with delimiters, or not a string fails closed as sandbox misuse.
  * - `0` FP: a twin that echoes the substituted template verbatim never confirms.
  * - The `algebraic_eval` round (P2-2D-4a1) needs a template whose wrapper adds code syntax and whose operand separator
- *   is printable: a calculator-grammar wrapper (`ratio({a}, 1, {b})`) is pinned as a kernel refusal, never a confirm.
+ *   is printable ASCII (space / tab admitted): a calculator-grammar wrapper (`ratio({a}, 1, {b})`), a control byte in
+ *   the separator, and a benign calculator whose separator twin also evaluates are pinned as kernel refusals.
  * - No template: the default delimited `a*b` shape is unchanged.
  */
 import assert from 'node:assert/strict'
@@ -48,17 +49,26 @@ async function startLoopback(
 const product = (_m: string, a: string, b: string): string => String(BigInt(a) * BigInt(b))
 /**
  * A toy non-infix evaluator: prefix helper `ratio(a, 1, b)` and filter `calc(a | times:b)` both yield `a * b`, bare or
- * inside a `{%...%}` / `{{...}}` tag (the tags add code syntax; whitespace around the operands is optional).
+ * inside a `{%...%}` / `{{...}}` tag (the tags add code syntax; one whitespace byte around the operands is optional).
  */
 const evaluate = (text: string): string =>
   text
-    .replace(/\{%(ratio\(\d+, ?1, ?\d+\))%\}/g, (_m, call: string) => call)
-    .replace(/\{\{(calc\(\d+ ?\| ?times:\d+\))\}\}/g, (_m, call: string) => call)
-    .replace(/ratio\((\d+), ?1, ?(\d+)\)/g, product)
-    .replace(/calc\((\d+) ?\| ?times:(\d+)\)/g, product)
+    .replace(/\{%(ratio\(\d+,\s?1,\s?\d+\))%\}/g, (_m, call: string) => call)
+    .replace(/\{\{(calc\(\d+\s?\|\s?times:\d+\))\}\}/g, (_m, call: string) => call)
+    .replace(/ratio\((\d+),\s?1,\s?(\d+)\)/g, product)
+    .replace(/calc\((\d+)\s?\|\s?times:(\d+)\)/g, product)
+/** A benign calculator: evaluates the bare operand list wherever it occurs (wrapper or not): no code evaluation. */
+const calculate = (text: string): string =>
+  text.replace(/(\d+),\s?1,\s?(\d+)/g, (_m, a: string, b: string) => product(_m, a, b))
 
-/** Code-syntax templates the `algebraic_eval` round can witness (printable separators, `{%` / `{{` wrappers). */
-const CODE_TEMPLATES = ['{%ratio({a},1,{b})%}', '{{calc({a}|times:{b})}}']
+/** Code-syntax templates the `algebraic_eval` round can witness (`{%` / `{{` wrappers; space / tab separators). */
+const CODE_TEMPLATES = [
+  '{%ratio({a},1,{b})%}',
+  '{{calc({a}|times:{b})}}',
+  '{%ratio({a}, 1, {b})%}',
+  '{%ratio({a},\t1,\t{b})%}',
+  '{{calc({a} | times:{b})}}',
+]
 
 const core = {
   runId: 'run_math_template',
@@ -96,7 +106,8 @@ describe('compute_expr template slots over the wire', () => {
       const url = new URL(req.url ?? '/', 'http://localhost')
       const v = url.searchParams.get('v') ?? ''
       res.writeHead(200, { 'content-type': 'text/plain' })
-      res.end(`out:${url.pathname === '/eval' ? evaluate(v) : v}`)
+      const app = { '/eval': evaluate, '/calc': calculate }[url.pathname] ?? ((t: string) => t)
+      res.end(`out:${app(v)}`)
     })
     const rt = await createSeamScanRuntime({ target: origin })
     disposers.push(() => rt.dispose())
@@ -124,15 +135,23 @@ describe('compute_expr template slots over the wire', () => {
         assert.equal(echo.confirmed, false, `${template} echo two=${two}: ${JSON.stringify(echo)}`)
       }
     }
-    // Calculator-grammar wrappers: a space-carrying separator is no byte-exact twin, a bare call adds no code syntax.
-    const refusals = {
-      'ratio({a}, 1, {b})': /^algebraic_eval separator_not_printable;/,
-      'ratio({a},1,{b})': /^algebraic_eval adds_no_code_syntax;/,
-    }
-    for (const [template, hint] of Object.entries(refusals)) {
-      const out = await run('/eval', template, true)
-      assert.equal(out.confirmed, false, `${template}: ${JSON.stringify(out)}`)
-      assert.match(out.hint ?? '', hint)
+    // Kernel refusals: a bare calculator call adds no code syntax (spaced or not); a control byte (`\n` / `\r` / NUL)
+    // in the separator is never printable even when the app evaluates it; a benign calculator that evaluates the bare
+    // separator twin is app arithmetic, never template evaluation (0 FP).
+    const refusals: ReadonlyArray<readonly [string, string, RegExp]> = [
+      ['/eval', 'ratio({a}, 1, {b})', /^algebraic_eval adds_no_code_syntax;/],
+      ['/eval', 'ratio({a},\t1,\t{b})', /^algebraic_eval adds_no_code_syntax;/],
+      ['/eval', 'ratio({a},1,{b})', /^algebraic_eval adds_no_code_syntax;/],
+      ['/eval', '{%ratio({a},\n1,\n{b})%}', /^algebraic_eval separator_not_printable;/],
+      ['/eval', '{%ratio({a},\r1,\r{b})%}', /^algebraic_eval separator_not_printable;/],
+      ['/eval', '{%ratio({a},\u00001,{b})%}', /^algebraic_eval separator_not_printable;/],
+      ['/calc', '{%ratio({a}, 1, {b})%}', /^algebraic_eval separator_twin_evaluated;/],
+      ['/calc', '{%ratio({a},\t1,\t{b})%}', /^algebraic_eval separator_twin_evaluated;/],
+    ]
+    for (const [path, template, hint] of refusals) {
+      const out = await run(path, template, true)
+      assert.equal(out.confirmed, false, `${path} ${template}: ${JSON.stringify(out)}`)
+      assert.match(out.hint ?? '', hint, `${path} ${template}: ${JSON.stringify(out)}`)
     }
   })
 

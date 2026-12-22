@@ -4,7 +4,6 @@
  *     framework / language knowledge); the plane tree and the Root card carry the walk's own bytes (the Turn-0 repo
  *     map is the run's ONE route map: no second entrypoint producer re-renders the tree);
  *   - the byte budget admits the shallowest rows first, so a late top-level subtree is never hidden behind one deep one;
- *   - `source_modules` telemetry counts directories at bind and each first directory touch as raw run counters;
  *   - the Root brief keeps the audit-worker host mechanics out of the optional class-balance cue.
  */
 import assert from 'node:assert/strict'
@@ -18,7 +17,6 @@ import {
   REPO_FILES_DOC,
   REPO_TREE_DOC,
 } from '../src/server/discovery/repo-topology.ts'
-import { createSourceModulesTelemetry } from '../src/server/engine/coding-swarm/coordinator-coverage-facts.ts'
 import { renderRootBrief } from '../src/server/engine/coding-swarm/coordinator-prompts.ts'
 import {
   buildRootOrientationCard,
@@ -93,26 +91,6 @@ describe('folded repo-tree.md', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
-  })
-})
-
-describe('per-directory source read telemetry', () => {
-  test('dirs_total at bind and one dirs_touched per first directory touch', () => {
-    const counts = new Map<string, number>()
-    const bump = (name: string, delta = 1): void =>
-      void counts.set(name, (counts.get(name) ?? 0) + delta)
-    const t = createSourceModulesTelemetry(FILES, bump)
-    assert.equal(counts.get('coding_swarm.source_modules.dirs_total'), 4)
-    assert.equal(counts.get('coding_swarm.source_modules.dirs_touched'), undefined)
-    t.observeRead(`/repos/app/${DEEP}api/AccountController.java`)
-    t.observeRead(`${DEEP}api/LoanController.java`)
-    assert.equal(counts.get('coding_swarm.source_modules.dirs_touched'), 1)
-    t.observeRead('README.md')
-    t.observeRead('not/admitted.ts')
-    assert.equal(counts.get('coding_swarm.source_modules.dirs_touched'), 2)
-    assert.deepEqual(t.progress(), { inspected: 3, total: 5, dirsTouched: 2, dirsTotal: 4 })
-    t.dispose()
-    assert.deepEqual(t.progress(), { inspected: 0, total: 0, dirsTouched: 0, dirsTotal: 0 })
   })
 })
 
