@@ -34,6 +34,8 @@ import type { RoundState } from './prove-round-state.ts'
 import type { ProveHttpRequest } from './prove-sandbox-api.ts'
 import { createdIdSwapsOf, remapCreatedIdUrl } from './prove-stored-created-id-remap.ts'
 import { replayProveWireBody } from './prove-wire-body.ts'
+import { effectiveRoundSignal, HOST_SETTLE_TIMER } from './prove-round-lifecycle.ts'
+import { PROVE_SETTLE_POLL_INTERVAL_MS } from '../../run-safety-budgets.ts'
 
 /** One `[from, to]` mint-handle substitution of a replayed arm. */
 export type HandleSwap = readonly [from: string, to: string]
@@ -341,6 +343,8 @@ export interface TwinnedChallengeReplay {
  * complete in the challenge's own slot before the challenge is sent. A stored delivery re-sends its store, then its
  * render read (the URL remapped onto the replayed store's created object, as a host-replayed challenge B's) as many
  * times as the recorded render series read it (a `kovo.settle` poll: pending, then the render); the last is the render.
+ * The replayed reads keep the poll's pacing (one {@link PROVE_SETTLE_POLL_INTERVAL_MS} wait between reads, aborted with
+ * the round), so a time-deferred render settles on replay as it did when recorded (`202 -> 200 -> 200`).
  */
 export async function replayTwinnedChallenge(
   core: ProveHostCore,
@@ -359,8 +363,14 @@ export async function replayTwinnedChallenge(
       createdIdSwapsOf(src.store, store, src.render),
     )
     let render = await replayExchange(core, state, { ...src.render, rawRequestUrl }, [])
-    for (let read = 1; read < renderReads; read++)
+    for (let read = 1; read < renderReads; read++) {
+      // An aborted round's wait resolves early and its next read hop throws (fail closed).
+      await HOST_SETTLE_TIMER.wait(
+        PROVE_SETTLE_POLL_INTERVAL_MS,
+        effectiveRoundSignal(state.signal),
+      )
       render = await replayExchange(core, state, { ...src.render, rawRequestUrl }, [])
+    }
     return { kind: 'stored', store, render }
   }
   const separatorTwin = await resend([[exprHandle, twins.separatorHandle]])
