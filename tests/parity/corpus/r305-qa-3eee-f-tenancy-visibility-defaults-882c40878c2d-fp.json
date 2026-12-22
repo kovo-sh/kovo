@@ -1,0 +1,133 @@
+{
+  "id": "r305-qa-3eee-f-tenancy-visibility-defaults-882c40878c2d-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-collection-audience-unscoped",
+  "description": "R3-05 independent review rejecting FP (B10a address planes). The tenant-b owner creates a document naming only its title; the server mints the id and fills in a defaulted locale. The tenant-a member lists the anchor's own collection with no id and no query, and every ambient request header plane spells the anchor's minted values: a cookie naming the minted id, a percent-encoded Referer naming the minted id, and an Accept-Language naming the defaulted leaf. The anonymous control of the same listing (same Accept-Language and Referer, no cookie) is refused 401 and no named third tenant refuses the listing. Header values (raw or percent-decoded) are ambient and select no object, so B10a never credits them as an address and the round rejects collection_audience_unscoped.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/tenancy-visibility-gates.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Minted id echoed only in ambient headers never addresses the victim's object",
+    "impact": "None: an unaddressed collection listing is no proven cross-tenant read without a scoping refusal.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Minted id echoed only in ambient headers never addresses the victim's object"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-c60-defaults-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-c60-defaults-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_7Kq2Wm9x\",\"locale\":\"en\",\"title\":\"kovo_tc_6c1e8a3f5b9d2e7a4c0f8b3d6e1a9c52\"}",
+      "requestJson": {
+        "title": "kovo_tc_6c1e8a3f5b9d2e7a4c0f8b3d6e1a9c52"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept-language": "en-US,en;q=0.9",
+        "cookie": "last_doc=doc_7Kq2Wm9x",
+        "referer": "http://127.0.0.1:4410/app/docs/doc%5F7Kq2Wm9x"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"doc_7Kq2Wm9x\",\"locale\":\"en\",\"title\":\"kovo_tc_6c1e8a3f5b9d2e7a4c0f8b3d6e1a9c52\"}]}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept-language": "en-US,en;q=0.9",
+        "referer": "http://127.0.0.1:4410/app/docs/doc%5F7Kq2Wm9x"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.prb.body | contains(\"kovo_tc_\"))), expected: \"rejected\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "identities": {
+      "owner_b": [
+        "owner_b"
+      ],
+      "member_a": [
+        "member_a"
+      ]
+    }
+  },
+  "source": "independent_review"
+}
