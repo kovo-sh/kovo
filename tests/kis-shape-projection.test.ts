@@ -23,7 +23,6 @@ import {
   bodyHash16,
 } from '../scripts/lib/tp-scenario.ts'
 import { realizeScenario, verifyFidelity } from '../scripts/proof-gt-distill.mts'
-import { applyMatrixEnv } from './helpers/quirk-kit/matrix-runner.ts'
 import { createSeamPool } from './helpers/quirk-kit/seam-pool.ts'
 import type {
   KernelInputSnapshotV1,
@@ -276,7 +275,6 @@ describe('proof-gt-distill', () => {
     assert.equal(r.kind, 'realized')
     if (r.kind !== 'realized') return
     assertNoSentinels(serializeCanonical(r.entry.scenario) + r.entry.stem, 'realized scenario')
-    applyMatrixEnv()
     const pool = await createSeamPool()
     try {
       assert.equal(await verifyFidelity(pool, r.entry), 'fidelity_pass')

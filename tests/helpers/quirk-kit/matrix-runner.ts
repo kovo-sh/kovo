@@ -679,25 +679,6 @@ function describeCells(cells: readonly MatrixCellResult[]): string {
 
 // ---- node:test suite scaffolding (one per shard file) -----------------------------------------------------------------
 
-const LAB_ENV = {
-  KOVO_ALLOW_LOCAL_LAB: '1',
-  KOVO_ALLOW_LOCAL_MODEL: '1',
-  KOVO_SCA_TRIVY: 'off',
-} as const
-const CANARY_ENV = [
-  'KOVO_CANARY_PUBLIC_URL',
-  'KOVO_CANARY_BASE_URL',
-  'KOVO_CANARY_PORT',
-  'KOVO_CANARY_DNS_HOST',
-  'KOVO_CANARY_DNS_PORT',
-] as const
-
-/** Loopback lab env every shard runs under (local lab target, inert model profile, no external canary). */
-export function applyMatrixEnv(): void {
-  Object.assign(process.env, LAB_ENV)
-  for (const k of CANARY_ENV) delete process.env[k]
-}
-
 /** A registered shard's run, readable from the shard file's own extra cases (valid once its `before()` resolved). */
 export interface ShardHandle {
   report(): ShardReport
@@ -723,7 +704,6 @@ export function defineShardSliceSuite(spec: ShardSpec, slice: ShardSlice): Shard
   let report: ShardReport
   before(
     async () => {
-      applyMatrixEnv()
       baseline = tcpHandleCounts()
       pool = await createSeamPool()
       report = await runShard(pool, spec, slice)

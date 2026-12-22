@@ -17,7 +17,6 @@
 import assert from 'node:assert/strict'
 import { after, before, describe, it } from 'node:test'
 import { TP_FAMILIES } from '../scripts/lib/tp-scenario.ts'
-import { applyMatrixEnv } from './helpers/quirk-kit/matrix-runner.ts'
 import {
   createSeamPool,
   settledTcpHandleLeaks,
@@ -47,7 +46,6 @@ let cells: readonly (TwinCellResult | { readonly cellId: string; readonly error:
 let cost: Parameters<typeof checkShardBudget>[0]
 
 before(async () => {
-  applyMatrixEnv()
   baseline = tcpHandleCounts()
   pool = await createSeamPool()
   const measured = await measureShardCost(() =>

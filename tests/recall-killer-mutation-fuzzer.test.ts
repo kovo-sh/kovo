@@ -13,7 +13,6 @@
 import assert from 'node:assert/strict'
 import { after, before, describe, test } from 'node:test'
 
-import { applyMatrixEnv } from './helpers/quirk-kit/matrix-runner.ts'
 import { compileProofScript, type ProofStep } from './helpers/quirk-kit/proof-plan.ts'
 import { createSeamPool, type SeamPool } from './helpers/quirk-kit/seam-pool.ts'
 import { jsonResponse, type QuirkRequest } from './helpers/quirk-kit/types.ts'
@@ -274,7 +273,6 @@ function probeMutator(id: string, leak: boolean): RecallKillerMutator {
 describe('recall-killer fuzz loop (loopback, untouched kernel)', () => {
   let pool: SeamPool
   before(async () => {
-    applyMatrixEnv()
     pool = await createSeamPool()
   })
   after(async () => {

@@ -24,7 +24,12 @@ export type PrimedStoreOptions = Omit<
 
 export const STORE_DB_FILE = 'kovo.sqlite'
 
-let templateDb: string | null = null
+/**
+ * The process's template and the dir it lives in. A warm fast-test process runs files in turn, each under its own
+ * `TMPDIR` sandbox that the pool removes after the file, so a template built under an earlier file's sandbox is gone
+ * by the next file and is rebuilt under the current one.
+ */
+let template: { readonly dir: string; readonly path: string } | null = null
 
 /** Highest migration version the current `Store` schema reaches (what `PRAGMA user_version` must equal). */
 export function latestStoreSchemaVersion(): number {
@@ -38,9 +43,10 @@ export function readUserVersion(db: DatabaseSync): number {
 
 /** Build (once per process) and return the path of the pre-migrated, workspace-free template database. */
 export function primedStoreTemplatePath(): string {
-  if (templateDb !== null) return templateDb
+  if (template !== null && existsSync(template.path)) return template.path
   const dir = mkdtempSync(join(tmpdir(), `kovo-store-tpl-${process.pid}-`))
-  process.once('exit', () => rmSync(dir, { recursive: true, force: true }))
+  if (template === null) process.once('exit', removeTemplate)
+  else removeTemplate()
   const dataDir = join(dir, 'data')
   new Store(dataDir, { autoRecover: false }).close()
   const path = join(dataDir, STORE_DB_FILE)
@@ -58,8 +64,12 @@ export function primedStoreTemplatePath(): string {
   } finally {
     raw.close()
   }
-  templateDb = path
+  template = { dir, path }
   return path
+}
+
+function removeTemplate(): void {
+  if (template !== null) rmSync(template.dir, { recursive: true, force: true })
 }
 
 /**

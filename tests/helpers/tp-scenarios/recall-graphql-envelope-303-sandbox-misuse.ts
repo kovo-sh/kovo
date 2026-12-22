@@ -15,7 +15,6 @@
 import assert from 'node:assert/strict'
 import { after, before, describe, test } from 'node:test'
 
-import { applyMatrixEnv } from '../quirk-kit/matrix-runner.ts'
 import { createSeamPool, type SeamPool } from '../quirk-kit/seam-pool.ts'
 import { discoverFilePart, partItems, partLabel, type FilePart } from '../test-file-parts.ts'
 import { loadExpandedRecallSeeds } from './recall-fuzzer-seeds.ts'
@@ -113,7 +112,6 @@ function defineChunks(
   let pool: SeamPool
   let pooled: Awaited<ReturnType<typeof loadExpandedRecallSeeds>>['seeds']
   before(async () => {
-    applyMatrixEnv()
     pool = await createSeamPool()
     const want = new Set(SEEDS)
     pooled = (await loadExpandedRecallSeeds()).seeds.filter(e => want.has(e.stem))
