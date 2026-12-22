@@ -42,6 +42,7 @@ import {
   type ProveExploreInput,
   type ProveExploreOutcome,
 } from './prove-explore.ts'
+import { releaseExploreFork } from './prove-fork-universe.ts'
 import {
   CANONICAL_PROVE_ORACLES,
   oracleNotRoutableHint,
@@ -580,7 +581,11 @@ export class CodingProveHost {
       const autoSettle = autoSettleOfExploreRound(this.core, opened, round, diffCalls)
       return { ...withAutoRefusedThenDoneRows(listed, rows), autoSettle }
     } finally {
-      if (opened !== undefined) this.core.wire.endSession(opened.session)
+      if (opened !== undefined) {
+        this.core.wire.endSession(opened.session)
+        // DJBLH S1: the round drained (cleanups included): dispose its auto-forked explore universe.
+        await releaseExploreFork(opened)
+      }
     }
   }
 

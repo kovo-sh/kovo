@@ -31,7 +31,7 @@ import {
   kovoDiffApi,
   type DiffCallRecord,
 } from '../src/server/verify/coding-prove/prove-diff.ts'
-import { newRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-universe.ts'
+import { newSharedRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-universe.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { roundHostOrder } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import { openPlaywrightRoundRecorder } from '../src/server/verify/coding-prove/prove-playwright-round-recorder.ts'
@@ -100,7 +100,7 @@ function roundOf(deleteIntent = false) {
     seq: 0,
     settlementIntent: deleteIntent ? { kind: 'tenancy', mode: 'delete' } : { kind: 'none' },
     bindings: { adopted: [] },
-    fork: newRoundForkLedger(),
+    fork: newSharedRoundForkLedger(),
   } as unknown as RoundState
   const tap = openPlaywrightRoundRecorder(core, state)
   return { core, state, tap, counters }

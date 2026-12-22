@@ -33,7 +33,9 @@ import {
   roundExternalSignInsOf,
   sendablePersonasOf,
   type HostPersonaSessions,
+  type PersonaSendPlane,
 } from './prove-host-persona-sessions.ts'
+import { exploreRoundCustodyOf } from './prove-fork-universe.ts'
 import type { RoundState } from './prove-round-state.ts'
 import { openDisposableRunPool, type DisposableRunPool } from './prove-disposable-pool.ts'
 import type {
@@ -486,12 +488,14 @@ export function sandboxPersonasOf(
   core: ProveHostCore,
   round: RoundState,
 ): readonly SandboxPersonaView[] {
-  const sendable = new Set(sendablePersonasOf(core, round).map(p => p.id))
-  // The round's own external sign-in is explore-sendable in the round that created it (`roundExternalSignInsOf`).
+  const sendable = new Set(sendablePersonasOf(core, round, 'round_dial').map(p => p.id))
+  // The round's own external sign-in is explore-sendable in the round that created it (`roundExternalSignInsOf`);
+  // in an auto-forked explore round (DJBLH S1) every persona is (its `kovo.http` hops reach only the disposable fork).
   const ownSignIns = roundExternalSignInsOf(core.hostPersonaSessions, round)
+  const all = round.explore && exploreRoundCustodyOf(round.fork).exploreSendableAll
   return sandboxPersonaViews(core.personaMap.values())
     .filter(v => sendable.has(v.id) || v.id === ANONYMOUS_PERSONA)
-    .map(v => (ownSignIns.has(v.id) ? { ...v, exploreSendable: true } : v))
+    .map(v => (all || ownSignIns.has(v.id) ? { ...v, exploreSendable: true } : v))
 }
 
 /** The authenticated roster ids an explore round may send as (`exploreReconPersonasOf`); unauthenticated ids always may. */
@@ -535,11 +539,19 @@ export function sandboxPersonaViews(
   ]
 }
 
-/** Fail closed before dispatch: only the round's personas (configured + own host sign-ins) or anonymous aliases send. */
-export function dispatchPersonaOf(core: ProveHostCore, round: RoundState, persona: string): string {
+/**
+ * Fail closed before dispatch: only the round's personas (configured + own host sign-ins) or anonymous aliases send on
+ * `plane` ({@link PersonaSendPlane}: an auto-forked explore round widens only its `round_dial` hops).
+ */
+export function dispatchPersonaOf(
+  core: ProveHostCore,
+  round: RoundState,
+  persona: string,
+  plane: PersonaSendPlane,
+): string {
   // The round's own sendable view: no foreign round's sign-in, no vault pool user another round holds, and in an
-  // explore round only the recon lane (a reserved `prove_lane` account stays out of every explore send).
-  const sendable = sendablePersonasOf(core, round)
+  // explore round on the shared target only the recon lane (a reserved `prove_lane` account stays out of it).
+  const sendable = sendablePersonasOf(core, round, plane)
   const visible = (id: string) => sendable.some(p => p.id === id)
   if (visible(persona)) return persona
   const canonical = canonicalPersonaId(persona)

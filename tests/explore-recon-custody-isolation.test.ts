@@ -320,7 +320,7 @@ describe('PULSE4: shared_any admins stay out of explore beside dedicated recon_o
         null,
       )
       assert.equal(prove.explore, false)
-      assert.ok(sendablePersonasOf(core, prove).some(p => p.id === 'admin_c'))
-      assert.equal(dispatchPersonaOf(core, prove, 'admin_c'), 'admin_c')
+      assert.ok(sendablePersonasOf(core, prove, 'round_dial').some(p => p.id === 'admin_c'))
+      assert.equal(dispatchPersonaOf(core, prove, 'admin_c', 'round_dial'), 'admin_c')
     })
 })

@@ -147,7 +147,13 @@ import { openPlaywrightRoundRecorder } from './prove-playwright-round-recorder.t
 import { assertNoStringifiedPathSegment } from './prove-url-literal-segments.ts'
 import { appendChainHop, bindChainValueFromHop, declareRoundChain } from './prove-chain-ledger.ts'
 import { chainPlaneBindPortsOf } from './prove-chain-plane-capture.ts'
-import { assertCanonicalUniverse, runInFork, runRaceFork } from './prove-fork-universe.ts'
+import {
+  assertCanonicalUniverse,
+  exploreForkStateOf,
+  newRoundForkLedger,
+  runInFork,
+  runRaceFork,
+} from './prove-fork-universe.ts'
 import { openRoundAuthHandshake } from './prove-auth-handshake-round.ts'
 import { openRoundAuthJars } from './prove-auth-jar-transition.ts'
 
@@ -379,6 +385,8 @@ export function openRoundSandbox(
     caller: input.caller ?? RUN_SESSION_CALLER,
     bindings: newProveRoundBindings(input.args ?? {}),
     ...newRoundExecLedgers(),
+    // DJBLH S1: an explore round on a forkable lab dials one disposable `S_0` fork from its first canonical hop.
+    fork: newRoundForkLedger(exploreForkStateOf(core, round === 0)),
     settlementIntent: roundSettlementIntentOf(round, input),
     retryAfter: roundRetryAfterPolicyOf(round, input),
     ...(input.settlementSource === undefined ? {} : { settlementSource: input.settlementSource }),
@@ -599,7 +607,7 @@ export function openRoundSandbox(
     },
   })
   // Roster personas this round withholds (explore: reserved for prove rounds; a proof round withholds none).
-  const sendableIds = new Set(sendablePersonasOf(core, state).map(p => p.id))
+  const sendableIds = new Set(sendablePersonasOf(core, state, 'round_dial').map(p => p.id))
   const reservedIds = new Set(
     roundPersonasOf(core, state)
       .filter(
@@ -676,7 +684,7 @@ export function openRoundSandbox(
       port: core.browser.kind === 'bound' ? core.browser.crossSite : core.browser,
       targetOrigin: core.targetOrigin,
       allowedOrigins: [...core.allowedOrigins],
-      hasPersona: id => sendablePersonasOf(core, state).some(p => p.id === id),
+      hasPersona: id => sendablePersonasOf(core, state, 'canonical_only').some(p => p.id === id),
       custody: browserCustody,
       mask: t => scrubMintedSecretsFromBody(t, state),
       secrets: handshake.secretCustody,
@@ -713,7 +721,7 @@ export function openRoundSandbox(
       {
         origin: core.targetOrigin,
         origins: core.allowedOrigins,
-        personas: sendablePersonasOf(core, state).map(p => p.id),
+        personas: sendablePersonasOf(core, state, 'canonical_only').map(p => p.id),
         signal: state.signal,
         emitCounter: (name, delta) => core.onCounter?.(name, delta),
         custody: browserCustody,

@@ -42,7 +42,7 @@ test('the kovo SDK surface advertises kovo.fork / kovo.raceFork only over the li
   assert.match(dts, /readonly fork: <T>\(fn: \(\) => Promise<T> \| T\) => Promise<T>/)
   assert.match(dts, /readonly raceFork: \(fn: \(twin: 'parallel' \| 'serial'\) => /)
   const fork = newRoundExecLedgers().fork
-  assert.deepEqual(Object.keys(fork).sort(), ['active', 'entered', 'probeSends', 'scopes', 'used'])
+  assert.deepEqual(Object.keys(fork).sort(), ['active', 'entered', 'explore', 'probeSends', 'scopes', 'used'])
   assert.equal(fork.active.kind, 'canonical')
   const port: LabForkPort = { fork: async () => ({ kind: 'unavailable', reason: 'no_lab_db' }) }
   const bound = runForkUniverseBinding({ forkPortFor: () => port }, 'run-1', { kind: 'lab' })
