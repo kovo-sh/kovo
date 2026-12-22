@@ -1,0 +1,69 @@
+/**
+ * Fork-universe discovery and pairing (`layer: runtime`, shared by `lab-fork-router.ts` and `lab-attach-fork.ts`): a
+ * run's candidate live DBs (each Postgres server expanded to its sibling databases, a listing gap failing closed), the
+ * index-aligned `(live_i, fork_i)` pairs of one checked-out universe tuple, and a caller-abortable wait on shared work.
+ */
+import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
+import { discoverKovoLabDbConnections } from './lab-db-scope-kovo.ts'
+import type { KovoLabDbScope } from './lab-db-scope-kovo.ts'
+import { expandPostgresSiblingDatabases } from './lab-db-postgres-siblings.ts'
+import type { LabForkDbPair } from './lab-fork-router.ts'
+import type { LabUniverseMembers } from './lab-runner-types.ts'
+
+/** The run's candidate live DBs, or the sibling-listing gaps that make the candidate set unattestable. */
+export type LabForkLiveDbDiscovery =
+  | { readonly kind: 'discovered'; readonly conns: readonly DbConnection[] }
+  | { readonly kind: 'gaps'; readonly gaps: readonly string[] }
+
+/**
+ * A fork's candidate live DBs in `scope`: a booted run's own lab DBs (`kovo_lab`: every container stamped
+ * `dev.kovo.run=<runId>`) or an attached stack's (`attach_origin`), each Postgres server expanded to its sibling
+ * databases (`expandPostgresSiblingDatabases`); any listing gap fails closed.
+ */
+export async function discoverLabForkLiveDbs(
+  exec: DbPlantExecutor,
+  scope: KovoLabDbScope,
+  signal: AbortSignal,
+): Promise<LabForkLiveDbDiscovery> {
+  const conns = await discoverKovoLabDbConnections(exec, scope, signal)
+  const expanded = await expandPostgresSiblingDatabases(conns, exec, signal)
+  return expanded.gaps.length > 0
+    ? { kind: 'gaps', gaps: expanded.gaps }
+    : { kind: 'discovered', conns: expanded.conns }
+}
+
+/** Index-aligned `(live_i, fork_i)` pairs of one universe tuple, or null when the tuple shapes differ. */
+export function forkDbPairs(
+  live: LabUniverseMembers,
+  forks: LabUniverseMembers,
+): readonly [LabForkDbPair, ...LabForkDbPair[]] | null {
+  if (live.length !== forks.length) return null
+  const [liveHead, ...liveRest] = live
+  const [forkHead, ...forkRest] = forks
+  const rest: LabForkDbPair[] = []
+  for (const [at, conn] of liveRest.entries()) {
+    const fork = forkRest[at]
+    if (fork === undefined) return null
+    rest.push({ live: conn, fork })
+  }
+  return [{ live: liveHead, fork: forkHead }, ...rest]
+}
+
+/** `promise`, or `signal`'s reason as soon as the caller aborts (the shared work itself keeps running). */
+export function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(signal.reason as unknown)
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = (): void => reject(signal.reason as unknown)
+    signal.addEventListener('abort', onAbort, { once: true })
+    promise.then(
+      value => {
+        signal.removeEventListener('abort', onAbort)
+        resolve(value)
+      },
+      (error: unknown) => {
+        signal.removeEventListener('abort', onAbort)
+        reject(error as Error)
+      },
+    )
+  })
+}

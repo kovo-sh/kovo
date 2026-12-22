@@ -1,0 +1,396 @@
+/**
+ * Rung 1 (real engine) for per-fork cloned PostgreSQL isolation (`lab-fork-pg-server.ts`):
+ *
+ * - Scripted (always runs, < 1s, scripted engine exec boundary): the full freeze -> isolate -> relay -> stop
+ *   choreography keeps the topology one-way by construction: the bridge is `--internal`, the clone lives ONLY on it
+ *   and answers every live name, the relay is the only container on both networks and joins the bridge only after it
+ *   proves it listens, and stop leaves nothing behind.
+ * - Live daemon (skips cleanly when no `docker` / `podman` daemon, `postgres:16-alpine` or `node:24-bookworm-slim` is
+ *   available locally; never pulls): a live server `db` on an `--internal` live network holds row `live-only`. A probe
+ *   container ONLY on the fork bridge reads `live-only` through `host=db`, writes `fork-only`, drops the database and
+ *   changes the `postgres` password, while the live server keeps exactly its row, its database and its password; the
+ *   live network's names and every spelling of the live address are unreachable from the bridge; the relay forwards
+ *   live network -> clone and refuses connections on its bridge address; stop reaps the bridge, clone, relay and volume.
+ *
+ * Every argv this test sends the engine for the code under test passes `assertSandboxRuleArgv` (SANDBOX-RULE): setup
+ * containers run non-root with `--cap-drop ALL` and `no-new-privileges`, on internal networks only.
+ */
+import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import type { TestContext } from 'node:test'
+import { promisify } from 'node:util'
+import type { DockerRunner } from '../src/server/lab-proxy.ts'
+import { ContainerSupervisor } from '../src/server/lab-runner.ts'
+import {
+  freezePgServerS0,
+  inspectPgServerSpec,
+  startForkIngressRelay,
+  startForkPgIsolation,
+  stopForkPgIsolation,
+} from '../src/server/runtime/lab/lab-fork-pg-server.ts'
+import type {
+  ForkPgLedger,
+  PgForkIo,
+  PgLiveConnection,
+} from '../src/server/runtime/lab/lab-fork-pg-server.ts'
+import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
+import { flagValues, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
+
+const execFileAsync = promisify(execFile)
+const PG_IMAGE = 'postgres:16-alpine'
+const RELAY_IMAGE = 'node:24-bookworm-slim'
+/** The official Alpine image's `postgres` uid:gid. */
+const PG_USER = '70:70'
+
+function scratchDir(t: TestContext, prefix: string): string {
+  const root = join(homedir(), '.cache', 'kovo', 'tmp')
+  mkdirSync(root, { recursive: true })
+  const dir = mkdtempSync(join(root, prefix))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  return dir
+}
+
+test('scripted: the isolation topology is one-way by construction and stop leaves nothing', async t => {
+  const liveNet = 'app-a_default'
+  const engine = pgForkEngine({
+    network: liveNet,
+    servers: [{ container: 'app-a-db-1', aliases: ['db', 'postgres'] }],
+  })
+  const calls: string[][] = []
+  const docker: DockerRunner = async (args, _signal, role) => {
+    assertSandboxRuleArgv(args, role ?? 'lab')
+    calls.push([...args])
+    return engine.answer(args) ?? ''
+  }
+  const exec = { run: async (argv: readonly string[]) => engine.answer(argv) ?? '' }
+  const stateDir = scratchDir(t, 'kfpi-')
+  const supervisor = new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid })
+  const io: PgForkIo = { docker, exec, supervisor }
+  const live: PgLiveConnection = {
+    engine: 'postgres',
+    container: 'app-a-db-1',
+    user: 'app',
+    database: 'app',
+    auth: { kind: 'container_local' },
+  }
+  const signal = AbortSignal.timeout(5_000)
+  const spec = await inspectPgServerSpec(exec, {
+    live,
+    networkName: liveNet,
+    fronts: () => [],
+    signal,
+  })
+  const s0 = await freezePgServerS0(io, { runId: 'run-topo', spec, signal })
+  const ledger: ForkPgLedger = { runId: 'run-topo', created: [] }
+  const iso = await startForkPgIsolation(
+    io,
+    { runId: 'run-topo', servers: [s0], readyTimeoutMs: 1_000, signal },
+    ledger,
+  )
+  const app = 'kovo-lab-fork-0011aabbccdd'
+  const appHardening = [
+    '--user',
+    '65534:65534',
+    '--cap-drop',
+    'ALL',
+    '--security-opt',
+    'no-new-privileges',
+  ]
+  await docker(
+    ['run', '-d', '--name', app, '--network', iso.network, ...appHardening, '--', 'app-a'],
+    signal,
+  )
+  const relay = await startForkIngressRelay(
+    io,
+    {
+      runId: 'run-topo',
+      liveNetwork: liveNet,
+      forkNetwork: iso.network,
+      target: app,
+      port: 3000,
+      exposure: { kind: 'live_network' },
+      image: { kind: 'lab_proxy_default' },
+      readyTimeoutMs: 1_000,
+      signal,
+    },
+    ledger,
+  )
+  const create = calls.find(a => a[0] === 'network' && a[1] === 'create')
+  assert.ok(create?.includes('--internal'))
+  // Every long-lived container starts ONLY on the bridge, except the relay (live network first, bridge last).
+  for (const run of calls.filter(a => a[0] === 'run' && !a.includes('--rm'))) {
+    const isRelay = run.includes(relay.container)
+    assert.deepEqual(flagValues(run, '--network'), [isRelay ? liveNet : iso.network])
+  }
+  for (const alias of ['db', 'postgres', 'app-a-db-1'])
+    assert.ok(flagValues(engine.clones[0] ?? [], '--network-alias').includes(alias), alias)
+  assert.deepEqual(engine.connects, [['network', 'connect', iso.network, relay.container]])
+  const probed = calls.findIndex(a => a[0] === 'exec' && a[1] === relay.container)
+  const joined = calls.findIndex(a => a[0] === 'network' && a[1] === 'connect')
+  assert.ok(
+    probed >= 0 && probed < joined,
+    'the relay proves it listens before it joins the bridge',
+  )
+  await stopForkPgIsolation(io, ledger)
+  assert.deepEqual(ledger.created, [])
+  assert.deepEqual(engine.removedNetworks, [iso.network])
+})
+
+const engineBinary = async (): Promise<string | null> => {
+  for (const bin of ['docker', 'podman']) {
+    try {
+      await execFileAsync(bin, ['info', '--format', '{{json .}}'], { timeout: 10_000 })
+      for (const image of [PG_IMAGE, RELAY_IMAGE])
+        await execFileAsync(bin, ['image', 'inspect', image], { timeout: 10_000 })
+      return bin
+    } catch {
+      // Not this engine (or its images are absent locally): try the next.
+    }
+  }
+  return null
+}
+
+const bin = await engineBinary()
+
+test(
+  'live daemon: a fork reads and mutates only its clone; the live server is unreachable',
+  {
+    skip:
+      bin === null
+        ? `no container engine with ${PG_IMAGE} and ${RELAY_IMAGE} available locally`
+        : false,
+    timeout: 180_000,
+  },
+  async t => {
+    const engineBin = bin ?? 'docker'
+    const raw = async (args: readonly string[], signal?: AbortSignal): Promise<string> =>
+      (await execFileAsync(engineBin, [...args], { signal, maxBuffer: 64 * 1024 * 1024 })).stdout
+    const docker: DockerRunner = async (args, signal, role) => {
+      assertSandboxRuleArgv(args, role ?? 'lab')
+      return raw(args, signal)
+    }
+    const runId = `kfpi-${process.pid}-${Date.now().toString(36)}`
+    const label = `dev.kovo.run=${runId}`
+    t.after(async () => {
+      const ids = async (kind: string): Promise<string[]> =>
+        (
+          await raw([
+            kind,
+            'ls',
+            ...(kind === 'container' ? ['-a'] : []),
+            '-q',
+            '--filter',
+            `label=${label}`,
+          ])
+        )
+          .split('\n')
+          .filter(Boolean)
+      const containers = await ids('container')
+      if (containers.length > 0)
+        await raw(['container', 'rm', '--force', ...containers]).catch(() => '')
+      const volumes = await ids('volume')
+      if (volumes.length > 0) await raw(['volume', 'rm', '--force', ...volumes]).catch(() => '')
+      const networks = await ids('network')
+      if (networks.length > 0) await raw(['network', 'rm', ...networks]).catch(() => '')
+    })
+    const signal = AbortSignal.timeout(170_000)
+    const hardened = ['--user', PG_USER, '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges']
+    const labels = ['--label', 'dev.kovo.lab=1', '--label', label]
+    const liveNet = `kovo-lab-livenet-${runId}`
+    await docker(
+      ['network', 'create', '--driver', 'bridge', '--internal', ...labels, liveNet],
+      signal,
+    )
+    const liveDb = `kovo-lab-livepg-${runId}`
+    await docker(
+      [
+        ...[
+          'run',
+          '-d',
+          '--pull=never',
+          '--name',
+          liveDb,
+          '--network',
+          liveNet,
+          '--network-alias',
+          'db',
+        ],
+        ...hardened,
+        ...labels,
+        ...['--env', 'POSTGRES_PASSWORD=live_pw', '--env', 'POSTGRES_DB=app', '--', PG_IMAGE],
+      ],
+      signal,
+    )
+    const liveSql = async (sql: string): Promise<string> =>
+      (
+        await docker(['exec', liveDb, 'psql', '-U', 'postgres', '-d', 'app', '-Atc', sql], signal)
+      ).trim()
+    for (let ready = false; !ready;) {
+      signal.throwIfAborted()
+      ready = await docker(
+        ['exec', liveDb, 'pg_isready', '--host=127.0.0.1', '--quiet'],
+        signal,
+      ).then(
+        () => true,
+        () => false,
+      )
+      if (!ready) await new Promise(resolve => setTimeout(resolve, 250))
+    }
+    await liveSql("CREATE TABLE t (v text); INSERT INTO t VALUES ('live-only')")
+    const liveIp = JSON.parse(
+      await docker(['inspect', '--format', '{{json .NetworkSettings.Networks}}', liveDb], signal),
+    )[liveNet].IPAddress as string
+    assert.match(liveIp, /^\d+\.\d+\.\d+\.\d+$/)
+
+    const stateDir = scratchDir(t, 'kfpi-live-')
+    const supervisor = new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid })
+    const exec = { run: (argv: readonly string[], s: AbortSignal) => docker([...argv], s) }
+    const io: PgForkIo = { docker, exec, supervisor }
+    const live: PgLiveConnection = {
+      engine: 'postgres',
+      container: liveDb,
+      user: 'postgres',
+      database: 'app',
+      auth: { kind: 'password_env', password: 'live_pw' },
+    }
+    const spec = await inspectPgServerSpec(exec, {
+      live,
+      networkName: liveNet,
+      fronts: () => [],
+      signal,
+    })
+    assert.ok(spec.aliases.includes('db'))
+    assert.equal(spec.user, PG_USER)
+    const s0 = await freezePgServerS0(io, { runId, spec, signal })
+    const ledger: ForkPgLedger = { runId, created: [] }
+    const iso = await startForkPgIsolation(
+      io,
+      { runId, servers: [s0], readyTimeoutMs: 60_000, signal },
+      ledger,
+    )
+    const clone = iso.clones[0]?.container ?? assert.fail('no clone')
+    // The relay forwards live network -> clone (standing in for a fork app on the bridge).
+    const relay = await startForkIngressRelay(
+      io,
+      {
+        runId,
+        liveNetwork: liveNet,
+        forkNetwork: iso.network,
+        target: clone,
+        port: 5432,
+        exposure: { kind: 'live_network' },
+        image: { kind: 'lab_proxy_default' },
+        readyTimeoutMs: 60_000,
+        signal,
+      },
+      ledger,
+    )
+
+    const probe = async (network: string, conninfo: string, sql: string): Promise<string> =>
+      (
+        await docker(
+          [
+            ...['run', '--rm', '--pull=never', '--network', network, ...hardened, ...labels],
+            ...[
+              '--entrypoint',
+              'psql',
+              '--',
+              PG_IMAGE,
+              `${conninfo} connect_timeout=3`,
+              '-Atc',
+              sql,
+            ],
+          ],
+          signal,
+        )
+      ).trim()
+    const fork = (sql: string, db = 'app'): Promise<string> =>
+      probe(iso.network, `host=db user=postgres dbname=${db}`, sql)
+
+    // 1. The fork's `db` is the clone: live data, fork-only writes.
+    assert.equal(await fork('SELECT v FROM t ORDER BY v'), 'live-only')
+    await fork("INSERT INTO t VALUES ('fork-only')")
+    assert.equal(await fork("SELECT string_agg(v, ',' ORDER BY v) FROM t"), 'fork-only,live-only')
+    assert.equal(await liveSql("SELECT string_agg(v, ',' ORDER BY v) FROM t"), 'live-only')
+    // The relay on the live network reaches the clone (one-way ingress works) ...
+    const viaRelay = await probe(
+      liveNet,
+      `host=${relay.container} user=postgres dbname=app`,
+      'SELECT count(*) FROM t',
+    )
+    assert.equal(viaRelay, '2')
+    // ... and accepts nothing on its bridge address.
+    const relayForkIp = JSON.parse(
+      await docker(
+        ['inspect', '--format', '{{json .NetworkSettings.Networks}}', relay.container],
+        signal,
+      ),
+    )[iso.network].IPAddress as string
+    await assert.rejects(
+      probe(iso.network, `host=${relayForkIp} user=postgres dbname=app`, 'SELECT 1'),
+    )
+
+    // 2. Every live spelling is unreachable from the bridge.
+    const [a = 0, b = 0, c = 0, d = 0] = liveIp.split('.').map(Number)
+    const decimal = String(((a << 24) >>> 0) + (b << 16) + (c << 8) + d)
+    const hexIp = `0x${[a, b, c, d].map(n => n.toString(16).padStart(2, '0')).join('')}`
+    for (const host of [
+      `db.${liveNet}`,
+      liveDb + `.${liveNet}`,
+      liveIp,
+      decimal,
+      hexIp,
+      `::ffff:${liveIp}`,
+    ])
+      await assert.rejects(
+        probe(iso.network, `host=${host} user=postgres dbname=app`, 'SELECT 1'),
+        host,
+      )
+
+    // 3. Destructive fork statements stay in the fork.
+    await fork("ALTER ROLE postgres PASSWORD 'fork_mutated'", 'postgres')
+    await fork('DROP DATABASE app WITH (FORCE)', 'postgres')
+    assert.equal(
+      await fork("SELECT count(*) FROM pg_database WHERE datname = 'app'", 'postgres'),
+      '0',
+    )
+    assert.equal(await liveSql("SELECT count(*) FROM pg_database WHERE datname = 'app'"), '1')
+    const livePassword = await docker(
+      [
+        ...[
+          'exec',
+          '--env',
+          'PGPASSWORD=live_pw',
+          liveDb,
+          'psql',
+          '--host=127.0.0.1',
+          '-U',
+          'postgres',
+        ],
+        ...['-d', 'app', '-Atc', 'SELECT v FROM t'],
+      ],
+      signal,
+    )
+    assert.equal(livePassword.trim(), 'live-only')
+
+    // 4. Stop reaps the bridge, the clone, the relay and the clone volume; only S_0 stays for the run.
+    await stopForkPgIsolation(io, ledger)
+    assert.deepEqual(ledger.created, [])
+    const gone = async (args: string[]): Promise<boolean> =>
+      raw(args).then(
+        () => false,
+        () => true,
+      )
+    assert.ok(await gone(['network', 'inspect', iso.network]))
+    assert.ok(await gone(['container', 'inspect', clone]))
+    assert.ok(await gone(['container', 'inspect', relay.container]))
+    const leftVolumes = (await raw(['volume', 'ls', '-q', '--filter', `label=${label}`]))
+      .split('\n')
+      .filter(Boolean)
+    assert.deepEqual(leftVolumes, [s0.volume])
+  },
+)

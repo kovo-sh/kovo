@@ -4,9 +4,11 @@
  *
  * - `LabAttachForkRouter` reads the fork template from the running primary (the container publishing the origin's
  *   port), forks SQLite (a per-fork clone of the primary's named volume, however deep the file sits in it) and
- *   Postgres (attached DB container, every reached sibling DB atomically) universes, and launches each fork
- *   hardened: `--cap-drop ALL`, `no-new-privileges`, non-root numeric user, the compose network (never `host`),
- *   `--publish 127.0.0.1:0:<port>`, no `docker.sock`, admitted by `assertSandboxRuleArgv`.
+ *   Postgres (attached DB container, every reached sibling DB atomically; each server frozen whole into `S_0` and
+ *   cloned onto the fork's own `--internal` bridge behind a one-way loopback-published ingress relay) universes, and
+ *   launches each fork hardened: `--cap-drop ALL`, `no-new-privileges`, non-root numeric user, the compose network or
+ *   its own bridge (never `host`), `--publish 127.0.0.1:0:<port>`, no `docker.sock`, admitted by
+ *   `assertSandboxRuleArgv`.
  * - An unforkable engine is `engine_unforkable` (the engine never runs a container); teardown reaps the container
  *   through `ContainerSupervisor`, drops the DB fork and universe, and clears the write-ahead record.
  * - `LabRunner.forkPortFor(runId, attach scope)` rides the attach router (never `no_lab_target` for a resolvable
@@ -27,7 +29,7 @@ import {
   labRunAttachScope,
 } from '../src/server/runtime/lab/lab-attach-fork.ts'
 import type { LabRunSensorContainers } from '../src/server/runtime/lab/lab-run-ext-services.ts'
-import type { LabForkLiveDbDiscovery } from '../src/server/runtime/lab/lab-fork-router.ts'
+import type { LabForkLiveDbDiscovery } from '../src/server/runtime/lab/lab-fork-universe-discovery.ts'
 import type {
   LabUniverseForkHandle,
   LabUniverseMembers,
@@ -35,7 +37,7 @@ import type {
 } from '../src/server/runtime/lab/lab-runner-types.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { listenDisposable } from './helpers/disposable.ts'
-import { pgWireEngine } from './helpers/pg-wire-proxy-engine.ts'
+import { flagValues, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 
 const ORIGIN = 'http://127.0.0.1:18080'
 const PRIMARY_ID = 'a'.repeat(64)
@@ -82,21 +84,20 @@ interface EngineOptions {
   readonly failRun?: boolean
 }
 
-/** Every attached Postgres server container on the fork's network: the stack's `db` / `db2` / `db3` services. */
-const PG_SERVER_IPS: Readonly<Record<string, readonly [string, string]>> = {
-  [DB_ID]: ['172.18.0.2', 'db'],
-  ['e'.repeat(64)]: ['172.18.0.4', 'db2'],
-  ['f'.repeat(64)]: ['172.18.0.5', 'db3'],
+/** Every attached Postgres server container on the stack's network: its `db` / `db2` / `db3` services. */
+const PG_SERVER_ALIASES: Readonly<Record<string, string>> = {
+  [DB_ID]: 'db',
+  ['e'.repeat(64)]: 'db2',
+  ['f'.repeat(64)]: 'db3',
 }
 
 /** A fake engine serving the attach resolver, the primary inspect, `run`, the fork's port inspect and `rm`. */
 function fakeEngine(primary: PrimaryShape, forkHostPort: number, opts: EngineOptions = {}) {
   const calls: string[][] = []
-  const pg = pgWireEngine({
+  const pg = pgForkEngine({
     network: primary.networks.length === 1 ? primary.networks[0]! : 'app-a_backend',
-    servers: Object.entries(PG_SERVER_IPS).map(([container, [ip, alias]]) => ({
+    servers: Object.entries(PG_SERVER_ALIASES).map(([container, alias]) => ({
       container,
-      ip,
       aliases: [alias],
     })),
   })
@@ -217,17 +218,23 @@ function harness(
     supervisor,
     universe: universe.port,
     healthTimeoutMs: 3_000,
-    pgProxyImage: { kind: 'lab_proxy_default' },
+    relayImage: { kind: 'lab_proxy_default' },
   })
   return { router, stateDir }
 }
 
-function assertHardened(run: readonly string[]): void {
+/** `published`: the fork publishes its own loopback port; `isolated`: only its bridge (its relay publishes). */
+function assertHardened(
+  run: readonly string[],
+  ingress: 'published' | 'isolated' = 'published',
+): void {
   assertSandboxRuleArgv(run, 'lab')
   const at = (flag: string): string | undefined => run[run.indexOf(flag) + 1]
   assert.equal(at('--cap-drop'), 'ALL')
   assert.equal(at('--security-opt'), 'no-new-privileges:true')
-  assert.match(at('--publish') ?? '', /^127\.0\.0\.1:0:3000$/)
+  if (ingress === 'published') assert.match(at('--publish') ?? '', /^127\.0\.0\.1:0:3000$/)
+  else assert.ok(!run.includes('--publish'), 'an isolated fork publishes nothing itself')
+  assert.ok(!run.includes('--add-host'))
   assert.notEqual(at('--network'), 'host')
   assert.ok(!run.some(a => a.includes('docker.sock')), 'no docker.sock mount')
   assert.ok(!run.includes('--network=host'))
@@ -251,37 +258,36 @@ test('attach fork (Postgres): hardened loopback-published fork against the forke
   assert.equal(outcome.kind, 'forked', JSON.stringify(outcome))
   if (outcome.kind !== 'forked') return
   const { fork } = outcome
-  assert.deepEqual(fork.connections, [FORK_PG])
   assert.match(fork.origin, /^http:\/\/127\.0\.0\.1:\d+$/)
   const run = forkRunOf(engine.calls)
   assert.ok(run)
-  assertHardened(run)
-  // A root primary (`id -u` = 0) forks as the unprivileged lab user; the network is the one shared with the DB.
+  assertHardened(run, 'isolated')
+  // A root primary (`id -u` = 0) forks as the unprivileged lab user, ONLY on its own `--internal` bridge.
   assert.equal(run[run.indexOf('--user') + 1], '65534:65534')
-  assert.equal(run[run.indexOf('--network') + 1], 'app-a_backend')
-  // The env rides verbatim: `db` resolves to the fork's own wire proxy, which routes `appdb` to its fork.
+  const [forkNet] = engine.pg.networks
+  assert.ok(forkNet && engine.pg.networks.length === 1)
+  assert.deepEqual(flagValues(run, '--network'), [forkNet])
+  // The env rides verbatim: `db` resolves on the bridge to the fork's own clone of the live server.
   assert.ok(run.includes('DATABASE_URL=postgres://app:pw@db:5432/appdb'))
-  const [proxyRun] = engine.pg.proxyRuns
-  assert.ok(proxyRun && engine.pg.proxyRuns.length === 1)
-  assertSandboxRuleArgv(proxyRun, 'relay')
-  assert.equal(proxyRun[proxyRun.indexOf('--network') + 1], 'app-a_backend')
-  assert.deepEqual(JSON.parse(proxyRun.at(-1)!), {
-    listenPort: 5432,
-    upstreamHost: '172.18.0.2',
-    upstreamPort: 5432,
-    dbMap: { appdb: FORK_PG.database },
-  })
-  const proxyName = proxyRun[proxyRun.indexOf('--name') + 1]!
-  const pins = run.flatMap((a, i) => (run[i - 1] === '--add-host' ? [a] : []))
-  assert.ok(pins.includes(`db:${engine.pg.proxyIp(0)}`), 'the live alias answers the proxy')
-  assert.ok(pins.includes(`${DB_ID}:${engine.pg.proxyIp(0)}`), 'so does the container name')
-  assert.ok(pins.every(pin => pin.endsWith(`:${engine.pg.proxyIp(0)}`)))
+  const [clone] = engine.pg.clones
+  assert.ok(clone && engine.pg.clones.length === 1)
+  assertSandboxRuleArgv(clone, 'lab')
+  assert.deepEqual(flagValues(clone, '--network'), [forkNet])
+  assert.ok(flagValues(clone, '--network-alias').includes('db'), 'the clone answers the live alias')
+  const cloneName = clone[clone.indexOf('--name') + 1]!
+  assert.deepEqual(fork.connections, [{ ...LIVE_PG, container: cloneName }])
+  // The relay joins the stack network (the one shared with the DB), publishes the loopback port, then the bridge.
+  const [relay] = engine.pg.relays
+  assert.ok(relay && engine.pg.relays.length === 1)
+  assertSandboxRuleArgv(relay, 'relay')
+  assert.deepEqual(flagValues(relay, '--network'), ['app-a_backend'])
+  assert.deepEqual(flagValues(relay, '--publish'), ['127.0.0.1:0:3000'])
+  const relayName = relay[relay.indexOf('--name') + 1]!
+  assert.deepEqual(engine.pg.connects, [['network', 'connect', forkNet, relayName]])
   assert.deepEqual(run.slice(-3), [`sha256:${'c'.repeat(64)}`, 'node', 'server.js'])
   const named = readLabRunRecord(h.stateDir, 'run-attach-pg')?.containerNames ?? []
-  assert.ok(
-    named.includes(fork.containerName) && named.includes(proxyName),
-    'both named write-ahead',
-  )
+  for (const name of [fork.containerName, cloneName, relayName])
+    assert.ok(named.includes(name), `${name} is named write-ahead`)
   assert.equal(
     readLabRunRecord(h.stateDir, 'run-attach-pg')?.networkName,
     '',
@@ -289,35 +295,37 @@ test('attach fork (Postgres): hardened loopback-published fork against the forke
   )
 
   await h.router.disposeRun('run-attach-pg')
-  assert.ok(
-    engine.calls.some(a => a[0] === 'container' && a[1] === 'rm' && a.includes(fork.containerName)),
-    'the fork container is reaped through ContainerSupervisor',
-  )
-  assert.ok(
-    engine.calls.some(a => a[0] === 'container' && a[1] === 'rm' && a.includes(proxyName)),
-    'its wire proxy is reaped too',
-  )
+  for (const name of [fork.containerName, cloneName, relayName])
+    assert.ok(
+      engine.calls.some(a => a[0] === 'container' && a[1] === 'rm' && a.includes(name)),
+      `${name} is reaped through ContainerSupervisor`,
+    )
+  assert.deepEqual(engine.pg.removedNetworks, [forkNet])
+  assert.deepEqual([...engine.pg.removedVolumes].sort(), [...engine.pg.volumes].sort())
   assert.equal(readLabRunRecord(h.stateDir, 'run-attach-pg'), null)
   assert.deepEqual(universe.drops, ['fork-00112233aabbccdd'])
   assert.deepEqual(universe.disposedRuns, ['run-attach-pg'])
 })
 
-test('attach fork (Postgres) fails closed on an env carrying the live server IPv4: no proxy, no fork, DB fork dropped', async t => {
-  for (const env of [
-    ['DATABASE_URL=postgres://app:pw@172.18.0.2:5432/appdb'],
-    ['DB_HOST=172.18.0.2', 'DB_NAME=appdb'],
+test('attach fork (Postgres) fails closed on a primary sharing a socket dir or mount source with the live server', async t => {
+  for (const mount of [
+    { Type: 'volume', Name: 'app-a_pgsock', Destination: '/var/run/postgresql', RW: true },
+    { Type: 'volume', Name: `${DB_ID}-data`, Destination: '/srv/pg', RW: false },
   ]) {
-    const engine = fakeEngine({ env, user: 'node', mounts: [], networks: ['n'] }, 1)
+    const env = ['DATABASE_URL=postgres://app:pw@db:5432/appdb']
+    const engine = fakeEngine({ env, user: 'node', mounts: [mount], networks: ['n'] }, 1)
     const universe = fakeUniverse(FORK_PG)
     const h = harness(t, engine, LIVE_PG, universe)
-    assert.deepEqual(await h.router.portFor('run-ip', ORIGIN).fork(AbortSignal.timeout(2_000)), {
+    assert.deepEqual(await h.router.portFor('run-sock', ORIGIN).fork(AbortSignal.timeout(2_000)), {
       kind: 'unavailable',
       reason: 'db_env_unrewritable',
     })
-    assert.ok(!engine.calls.some(a => a[0] === 'run'), 'nothing launched')
+    assert.equal(forkRunOf(engine.calls), undefined, 'nothing launched')
+    assert.deepEqual(engine.pg.networks, [], 'no fork bridge')
     assert.deepEqual(universe.drops, ['fork-00112233aabbccdd'])
-    assert.equal(readLabRunRecord(h.stateDir, 'run-ip'), null)
-    await h.router.disposeRun('run-ip')
+    await h.router.disposeRun('run-sock')
+    assert.deepEqual(engine.pg.removedVolumes, engine.pg.volumes, 'the run S_0 is removed')
+    assert.equal(readLabRunRecord(h.stateDir, 'run-sock'), null)
   }
 })
 
@@ -354,7 +362,7 @@ const SIBLING_ENV = [
   'REPORTS_URL=postgres://app:pw@db:5432/reports',
 ]
 
-test('attach fork (Postgres sibling cluster): every sibling forks atomically behind one wire proxy, env verbatim', async t => {
+test('attach fork (Postgres sibling cluster): every sibling forks atomically onto one server clone, env verbatim', async t => {
   const engine = fakeEngine(
     {
       env: SIBLING_ENV,
@@ -372,18 +380,19 @@ test('attach fork (Postgres sibling cluster): every sibling forks atomically beh
   assert.equal(outcome.kind, 'forked', JSON.stringify(outcome))
   if (outcome.kind !== 'forked') return
   assert.deepEqual(universe.started, [[LIVE_PG, REPORTS_PG]], 'one universe over the whole tuple')
-  assert.deepEqual(outcome.fork.connections, [FORK_PG, FORK_REPORTS])
+  const cloneName = engine.pg.clones[0]?.[engine.pg.clones[0].indexOf('--name') + 1]
+  assert.equal(engine.pg.clones.length, 1, 'one clone for the one server holds both siblings')
+  assert.equal(engine.pg.dumps.length, 1)
+  assert.deepEqual(outcome.fork.connections, [
+    { ...LIVE_PG, container: cloneName },
+    { ...REPORTS_PG, container: cloneName },
+  ])
   const run = forkRunOf(engine.calls)
   assert.ok(run)
-  assertHardened(run)
-  // The one network the primary shares with the (single) DB server, inspected once for both sibling DBs.
-  assert.equal(run[run.indexOf('--network') + 1], 'app-a_backend')
+  assertHardened(run, 'isolated')
+  // The relay sits on the one network the primary shares with the (single) DB server.
+  assert.deepEqual(flagValues(engine.pg.relays[0] ?? [], '--network'), ['app-a_backend'])
   for (const entry of SIBLING_ENV) assert.ok(run.includes(entry), `${entry} rides verbatim`)
-  assert.deepEqual(
-    engine.pg.proxyRuns.map(argv => (JSON.parse(argv.at(-1)!) as { dbMap: unknown }).dbMap),
-    [{ appdb: FORK_PG.database, reports: FORK_REPORTS.database }],
-    'one proxy for the one server routes both siblings',
-  )
   await h.router.disposeRun('run-attach-multi')
   assert.deepEqual(universe.drops, ['fork-00112233aabbccdd'])
 })
@@ -398,7 +407,7 @@ test('attach fork (Postgres sibling cluster) fails closed: a sibling listing gap
     reason: 'db_sibling_discovery_gap',
   })
   assert.deepEqual(u1.started, [], 'no universe starts over an unattested DB set')
-  assert.ok(!gapped.calls.some(a => a[0] === 'run'), 'no fork launched')
+  assert.ok(!gapped.calls.some(a => a[0] === 'run'), 'no fork launched, no server dumped')
 
   // A fork tuple that does not pair index-for-index with the live tuple is never launched.
   const short = fakeEngine({ env: SIBLING_ENV, user: 'node', mounts: [], networks: ['n'] }, port)
@@ -408,7 +417,8 @@ test('attach fork (Postgres sibling cluster) fails closed: a sibling listing gap
     kind: 'unavailable',
     reason: 'db_env_unrewritable',
   })
-  assert.ok(!short.calls.some(a => a[0] === 'run'), 'no fork launched')
+  assert.equal(forkRunOf(short.calls), undefined, 'no fork launched')
+  assert.deepEqual(short.pg.networks, [], 'no fork bridge')
   assert.deepEqual(u2.drops, ['fork-00112233aabbccdd'], 'the DB fork is dropped')
   await h1.router.disposeRun('run-gap')
   await h2.router.disposeRun('run-short')
@@ -604,15 +614,18 @@ test('attach fork fails closed: engine_unforkable, root-owned SQLite, and a prim
     /docker\.sock|bind/i,
   )
   assert.equal(forkRunOf(sock.calls), undefined, 'a docker.sock bind is refused before docker run')
-  for (const proxyRun of sock.pg.proxyRuns) {
-    const name = proxyRun[proxyRun.indexOf('--name') + 1]!
+  for (const clone of sock.pg.clones) {
+    const name = clone[clone.indexOf('--name') + 1]!
     assert.ok(
       sock.calls.some(a => a[0] === 'container' && a[1] === 'rm' && a.includes(name)),
-      'a started wire proxy is reaped with the failed launch',
+      'a started server clone is reaped with the failed launch',
     )
   }
+  assert.deepEqual(sock.pg.removedNetworks, sock.pg.networks, 'its bridge is removed too')
   assert.deepEqual(universe.drops, ['fork-00112233aabbccdd'], 'the DB fork is dropped')
-  assert.equal(readLabRunRecord(h3.stateDir, 'run-s'), null)
+  assert.deepEqual(readLabRunRecord(h3.stateDir, 'run-s')?.containerNames, [])
+  await h3.router.disposeRun('run-s')
+  assert.equal(readLabRunRecord(h3.stateDir, 'run-s'), null, 'the run S_0 goes with the run')
 })
 
 test('sandbox rule admits only an ephemeral loopback --publish on run', () => {
@@ -868,39 +881,37 @@ const PG_SHAPE: PrimaryShape = {
 }
 const OTHER_PG: DbConnection = { ...LIVE_PG, container: 'e'.repeat(64), database: 'analytics' }
 
-test('attach fork (multi-DB Postgres): each server forks behind its own proxy; a mixed stack stays ambiguous', async t => {
+test('attach fork (multi-DB Postgres): each server forks onto its own clone; a mixed stack stays ambiguous', async t => {
   const port = await healthServer(t)
   const forkAnalytics: DbConnection = { ...OTHER_PG, database: 'kovo_fork_analytics_0011' }
   const one = fakeEngine(PG_SHAPE, port)
   const h1 = harness(t, one, [OTHER_PG, LIVE_PG], fakeUniverse([forkAnalytics, FORK_PG]))
   const forked = await h1.router.portFor('run-m1', ORIGIN).fork(AbortSignal.timeout(4_000))
   assert.equal(forked.kind, 'forked', JSON.stringify(forked))
+  if (forked.kind !== 'forked') return
   const run = forkRunOf(one.calls)
   assert.ok(run?.includes('DATABASE_URL=postgres://app:pw@db:5432/appdb'), 'env verbatim')
-  assert.deepEqual(
-    one.pg.proxyRuns.map(argv => {
-      const cfg = JSON.parse(argv.at(-1)!) as { upstreamHost: string; dbMap: unknown }
-      return [cfg.upstreamHost, cfg.dbMap]
-    }),
-    [
-      ['172.18.0.4', { analytics: forkAnalytics.database }],
-      ['172.18.0.2', { appdb: FORK_PG.database }],
-    ],
-  )
-  const pins = run?.flatMap((a, i) => (run[i - 1] === '--add-host' ? [a] : [])) ?? []
-  assert.ok(pins.includes(`db2:${one.pg.proxyIp(0)}`) && pins.includes(`db:${one.pg.proxyIp(1)}`))
+  const aliases = one.pg.clones.map(argv => flagValues(argv, '--network-alias'))
+  assert.ok(aliases[0]?.includes('db2') && !aliases[0].includes('db'), 'clone 1 answers db2 only')
+  assert.ok(aliases[1]?.includes('db') && !aliases[1].includes('db2'), 'clone 2 answers db only')
+  const [c1, c2] = one.pg.clones.map(argv => argv[argv.indexOf('--name') + 1])
+  assert.deepEqual(forked.fork.connections, [
+    { ...OTHER_PG, container: c1 },
+    { ...LIVE_PG, container: c2 },
+  ])
   await h1.router.disposeRun('run-m1')
 
-  // Two servers sharing one database name: each server's own proxy routes it to its own fork.
+  // Two servers sharing one database name: each server's own clone holds its own copy.
   const twin: DbConnection = { ...LIVE_PG, container: 'f'.repeat(64) }
   const forkTwin: DbConnection = { ...twin, database: 'kovo_fork_twin_0011' }
   const both = fakeEngine(PG_SHAPE, port)
   const h2 = harness(t, both, [LIVE_PG, twin], fakeUniverse([FORK_PG, forkTwin]))
   const forked2 = await h2.router.portFor('run-m2', ORIGIN).fork(AbortSignal.timeout(4_000))
   assert.equal(forked2.kind, 'forked', JSON.stringify(forked2))
+  assert.equal(both.pg.clones.length, 2)
   assert.deepEqual(
-    both.pg.proxyRuns.map(argv => (JSON.parse(argv.at(-1)!) as { dbMap: unknown }).dbMap),
-    [{ appdb: FORK_PG.database }, { appdb: forkTwin.database }],
+    both.pg.dumps.map(argv => argv[argv.indexOf('pg_dumpall') - 1]),
+    [DB_ID, twin.container],
   )
   await h2.router.disposeRun('run-m2')
   // A SQLite DB among several is reachable without any env value: ambiguous.

@@ -3,17 +3,17 @@
  *
  * libpq connects to the database named like the user whenever no non-empty `PGDATABASE` is set, so a `PGUSER` /
  * `POSTGRES_USER` equal to a discovered DB's name reaches that DB with no database component anywhere. The env is never
- * read to redirect a Postgres fork any more: every discovered Postgres DB is forked as one tuple, the env rides
- * verbatim, and each live server's per-fork wire proxy resolves the effective database exactly as the server does
- * (`database`, else `user`) and rewrites it to its fork, so the user-named default lands on the fork too.
- * - Several discovered DBs (any servers): all are selected; each server gets its own `{ liveDb -> forkDb }` map.
+ * read to redirect a Postgres fork: every discovered Postgres DB is forked as one tuple, the env rides verbatim, and
+ * the fork runs on its own bridge against a whole-server clone of each live server, which holds every live database
+ * under its live name, so the user-named default lands on the clone's own copy too.
+ * - Several discovered DBs (any servers): all are selected; each server's members map onto that server's clone.
  * - A SQLite DB among several stays ambiguous (a code-configured file is reachable without any env value).
- * - A database name or fork name shared within one server cannot be routed: the rewrite refuses.
+ * - A pair that is not Postgres on both sides cannot be isolated by a server clone: the rewrite refuses.
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { DbConnection } from '../src/server/runtime/lab/db-plant.ts'
-import { pgStartupStep } from '../src/server/runtime/lab/lab-fork-pg-wire-proxy.ts'
+import { pgForkConnections } from '../src/server/runtime/lab/lab-fork-pg-route.ts'
 import {
   rewriteForkDbEnv,
   selectForkDbConnections,
@@ -54,48 +54,34 @@ function forkOutcome(
   })
 }
 
-/** A v3 `StartupMessage` with `params` in order. */
-function startupPacket(params: Readonly<Record<string, string>>): Buffer {
-  const nul = Buffer.alloc(1)
-  const body = Buffer.concat([
-    ...Object.entries(params).flatMap(([k, v]) => [Buffer.from(k), nul, Buffer.from(v), nul]),
-    nul,
-  ])
-  const head = Buffer.alloc(8)
-  head.writeUInt32BE(body.length + 8, 0)
-  head.writeUInt32BE(196608, 4)
-  return Buffer.concat([head, body])
-}
+/** Both live servers' clones on one fork bridge. */
+const ISOLATION = {
+  network: 'kovo-lab-forknet-0011aabbccdd',
+  clones: [
+    { live: { ...LIVE, engine: 'postgres' }, container: 'kovo-lab-forkpg-000000000001' },
+    { live: { ...CANONICAL, engine: 'postgres' }, container: 'kovo-lab-forkpg-000000000002' },
+  ],
+} as const
 
-test('a second DB reached through the libpq user-named default is forked and routed on its own server', () => {
+test('a second DB reached through the libpq user-named default is forked onto its own server clone', () => {
   for (const slot of ['PGUSER', 'POSTGRES_USER']) {
     for (const [env, extraEnv] of [
       [{ ...URL_ENV, [slot]: 'shared' }, {}],
       [URL_ENV, { [slot]: 'shared' }],
     ] as const) {
       const out = forkOutcome([LIVE, CANONICAL], { ...env }, { ...extraEnv })
-      assert.equal(out.kind, 'pg_wire_proxy', `${slot}: ${JSON.stringify(out)}`)
-      if (out.kind !== 'pg_wire_proxy') continue
-      assert.deepEqual(out.env, env, 'env rides verbatim')
-      assert.deepEqual(out.extraEnv, extraEnv)
       assert.deepEqual(
-        out.servers.map(s => [s.live.container, Object.fromEntries(s.dbMap)]),
-        [
-          [LIVE.container, { appdb: 'kovo_fork_0' }],
-          [CANONICAL.container, { shared: 'kovo_fork_1' }],
-        ],
+        out,
+        { kind: 'pg_cloned_server', env, extraEnv },
+        `${slot}: env rides verbatim`,
       )
-      // The libpq default (no `database` parameter, `user=shared`) reaches the canonical server's fork.
-      const [, canonical] = out.servers
-      const step = pgStartupStep(
-        startupPacket({ user: 'shared' }),
-        Object.fromEntries(canonical!.dbMap),
-        [],
-      )
-      assert.equal(step.kind, 'forward')
-      if (step.kind === 'forward') assert.equal(step.forkDatabase, 'kovo_fork_1')
     }
   }
+  // The libpq default (`user=shared`, no database) names `shared`: the canonical server's clone holds its copy.
+  assert.deepEqual(pgForkConnections([LIVE, CANONICAL], ISOLATION), [
+    { ...LIVE, container: 'kovo-lab-forkpg-000000000001' },
+    { ...CANONICAL, container: 'kovo-lab-forkpg-000000000002' },
+  ])
 })
 
 test('every discovered Postgres DB is selected, whatever the env names; a lone DB is itself', () => {
@@ -116,7 +102,7 @@ test('every discovered Postgres DB is selected, whatever the env names; a lone D
   })
 })
 
-test('the live DB reached only through the user-named default is routed by the proxy, env verbatim', () => {
+test('the live DB reached only through the user-named default is isolated with the env verbatim', () => {
   const shared: DbConnection = { ...LIVE, user: 'app', database: 'app' }
   for (const [env, extraEnv] of [
     [{ DATABASE_URL: 'postgres://app:pw@db/app', PGUSER: 'app' }, {}],
@@ -130,17 +116,15 @@ test('the live DB reached only through the user-named default is routed by the p
       primaryData: { kind: 'none' },
       primaryContainer: PRIMARY,
     })
-    assert.equal(out.kind, 'pg_wire_proxy', JSON.stringify(env))
-    if (out.kind !== 'pg_wire_proxy') continue
-    assert.deepEqual(out.env, env)
-    const dbMap = Object.fromEntries(out.servers[0].dbMap)
-    const step = pgStartupStep(startupPacket({ user: 'app' }), dbMap, [])
-    assert.equal(step.kind, 'forward')
-    if (step.kind === 'forward') assert.equal(step.forkDatabase, 'kovo_fork_00112233aabbccdd')
+    assert.deepEqual(out, { kind: 'pg_cloned_server', env, extraEnv }, JSON.stringify(env))
   }
+  // The fork's connection keeps the live database name: on the clone, `app` is the fork's own copy.
+  assert.deepEqual(pgForkConnections([shared], ISOLATION), [
+    { ...shared, container: 'kovo-lab-forkpg-000000000001' },
+  ])
 })
 
-test('pairs the proxy cannot route fail closed: fork off its server, shared or live-named fork names', () => {
+test('pairs a server clone cannot isolate fail closed; fork DB names are never read', () => {
   const rewrite = (
     pairs: readonly [
       { live: DbConnection; fork: DbConnection },
@@ -154,31 +138,21 @@ test('pairs the proxy cannot route fail closed: fork off its server, shared or l
       primaryData: { kind: 'none' },
       primaryContainer: PRIMARY,
     })
-  const other: DbConnection = { ...LIVE, database: 'other' }
-  // A fork database on another server than its live one: the proxy dials the live server only.
-  assert.deepEqual(
-    rewrite([{ live: LIVE, fork: { ...CANONICAL, database: 'kovo_fork_0' } }]),
-    REFUSED,
-  )
-  // Two live DBs of one server sharing a fork name, or a fork named like a live DB of its server.
+  const sqlite: DbConnection = { engine: 'sqlite', container: PRIMARY.id, file: '/data/app.db' }
+  // A Postgres member whose fork is SQLite, or a MySQL member: no server clone isolates it.
+  assert.deepEqual(rewrite([{ live: LIVE, fork: sqlite }]), REFUSED)
   assert.deepEqual(
     rewrite([
       { live: LIVE, fork: { ...LIVE, database: 'kovo_fork_0' } },
-      { live: other, fork: { ...other, database: 'kovo_fork_0' } },
+      { live: { ...LIVE, engine: 'mysql' }, fork: { ...LIVE, engine: 'mysql' } },
     ]),
     REFUSED,
   )
-  assert.deepEqual(
-    rewrite([
-      { live: LIVE, fork: { ...LIVE, database: 'other' } },
-      { live: other, fork: { ...other, database: 'kovo_fork_1' } },
-    ]),
-    REFUSED,
-  )
-  // The same names on two different servers route independently.
-  const twin = rewrite([
-    { live: LIVE, fork: { ...LIVE, database: 'kovo_fork_0' } },
-    { live: { ...CANONICAL, database: 'appdb' }, fork: { ...CANONICAL, database: 'kovo_fork_0' } },
+  // The pool's fork database names (shared, live-named, off-server) are never what an isolated fork reaches.
+  const other: DbConnection = { ...LIVE, database: 'other' }
+  const isolated = rewrite([
+    { live: LIVE, fork: { ...CANONICAL, database: 'other' } },
+    { live: other, fork: { ...other, database: 'other' } },
   ])
-  assert.equal(twin.kind, 'pg_wire_proxy')
+  assert.equal(isolated.kind, 'pg_cloned_server')
 })
