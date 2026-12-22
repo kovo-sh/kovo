@@ -1,7 +1,8 @@
 /**
- * BFP-B1: the live page -> round exchange ledger bridge and the WireTap B4/B5 bedrock, hermetic ($0, no Chromium, no
- * network, well under 5s). Real `interceptBrowserRequest` + a recording broker double; real
- * `openPlaywrightRoundRecorder` + `commitRoundExchange` over a structural round.
+ * BFP-B1: the live page -> round exchange ledger bridge and the WireTap B4/B5 bedrock, hermetic ($0, no Chromium, well
+ * under 5s). Real `interceptBrowserRequest` over a real `RequestBroker` to a `127.0.0.1` loopback target (wire facts are
+ * asserted on what the target received); real `openPlaywrightRoundRecorder` + `commitRoundExchange` over a real prove
+ * host core (`buildProveHostCore` + `proveHostTestPorts`) and a real round (`openRoundSandbox`).
  *
  *  B4   a page hop never forwards a cache validator (`If-None-Match` / `If-Modified-Since`): the target answers in full.
  *  B5   an anonymous page (or a control hop) forwards no page-set `CREDENTIAL_HEADERS` value (`x-api-key`); a persona
@@ -18,7 +19,12 @@
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { describe, test } from 'node:test'
+import { once } from 'node:events'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { createServer, type IncomingHttpHeaders } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { join } from 'node:path'
+import { after, describe, test } from 'node:test'
 
 import { wireTapDeps } from '../src/server/boundary/browser/scoped-browser-request-policy.ts'
 import {
@@ -37,11 +43,12 @@ import {
 import { asRawCallerHeaders as H } from '../src/server/core/http/header-planes.ts'
 import type { DeniedRequest } from '../src/server/boundary/browser/wire-tap-nav-ledger.ts'
 import { UNGUARDED_REQUESTS } from '../src/server/boundary/browser/wire-tap-request-guard.ts'
-import type {
-  BrokerExchangeResult,
-  BrokerHttpRequest,
-  Grant,
+import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
+import {
   RequestBroker,
+  type BrokerExchangeResult,
+  type BrokerHttpRequest,
+  type Grant,
 } from '../src/server/boundary/transport/broker.ts'
 import { resolveJarKey } from '../src/server/boundary/transport/broker-jar.ts'
 import { liveJarScopeOf } from '../src/server/boundary/browser/scoped-browser-live-page-jar.ts'
@@ -54,18 +61,80 @@ import {
   createSeamRoundCustody,
   type SeamKernelState,
 } from '../src/server/engine/coding-swarm/seam-kernel-port.ts'
+import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
 import { workerAssignmentIdOf } from '../src/server/engine/coding-swarm/seam-worker-identity.ts'
-import type {
-  ProveHostCore,
-  ProveOriginQuiescePort,
+import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
+import {
+  buildProveHostCore,
+  type ProveHostCore,
+  type ProveOriginQuiescePort,
 } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { commitRoundExchange } from '../src/server/verify/coding-prove/prove-host-dispatch.ts'
 import { nextHostTick, roundHostOrder } from '../src/server/verify/coding-prove/prove-host-order.ts'
+import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
 import { openPlaywrightRoundRecorder } from '../src/server/verify/coding-prove/prove-playwright-round-recorder.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import { createTestCodingSwarmSeam, seamFieldsFor } from './helpers/seam-test-factory.ts'
+import { STORE_SCRATCH_ROOT } from './helpers/store-scratch-root.ts'
+import { openPrimedStore } from './helpers/store-template.ts'
+import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
-const APP = 'https://app.example'
+process.env.KOVO_ALLOW_LOCAL_LAB = '1'
+
+/** One request as the loopback target received it off the wire. */
+interface WireRequest {
+  readonly method: string
+  readonly url: string
+  readonly headers: IncomingHttpHeaders
+  readonly body: Buffer
+}
+
+/** The `127.0.0.1` loopback target every page hop reaches: it answers `{"ok":true}` and records the wire request. */
+const received: WireRequest[] = []
+const target = createServer((req, res) => {
+  const chunks: Buffer[] = []
+  req.on('data', (c: Buffer) => chunks.push(c))
+  req.on('end', () => {
+    received.push({
+      method: req.method ?? '',
+      url: req.url ?? '',
+      headers: req.headers,
+      body: Buffer.concat(chunks),
+    })
+    res.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true}')
+  })
+})
+target.listen(0, '127.0.0.1')
+await once(target, 'listening')
+after(() => target.close())
+const APP = `http://127.0.0.1:${(target.address() as AddressInfo).port}`
+
+/** The `owner` persona's broker-custodied bearer credential (never the page's own `Authorization`). */
+const OWNER_TOKEN = 'owner-broker-token-0123456789'
+const OWNER: ResolvedPersona = {
+  id: 'persona-owner',
+  handle: 'owner',
+  roleLabel: 'member:tenant-a',
+  originAllowlist: [APP],
+  authKind: 'bearer',
+  headerName: 'Authorization',
+  secret: OWNER_TOKEN,
+  canaryMarkers: [],
+}
+
+/** The real run broker; it records each request the tap forwards (the jar key / broker-owned headers it carries). */
+class TappedRequestBroker extends RequestBroker {
+  readonly forwarded: BrokerHttpRequest[] = []
+  override executeHttp(
+    req: BrokerHttpRequest,
+    grant: Grant,
+    signal: AbortSignal,
+  ): Promise<BrokerExchangeResult> {
+    this.forwarded.push(req)
+    return super.executeHttp(req, grant, signal)
+  }
+}
 
 function exchangeOf(
   req: BrokerHttpRequest,
@@ -95,7 +164,10 @@ function exchangeOf(
 
 interface Harness {
   readonly site: WireTapSite
+  /** The requests the tap forwarded to the real broker. */
   readonly sent: BrokerHttpRequest[]
+  /** What the loopback target received off the wire for this harness's hops. */
+  readonly wire: () => WireRequest[]
   readonly events: WireTapEvent[]
   readonly denied: DeniedRequest[]
   readonly admissions: BrowserHopQuiesce[]
@@ -104,27 +176,28 @@ interface Harness {
 function harness(
   opts: { persona?: string; control?: boolean; brokerScope?: WireTapSite['brokerScope'] } = {},
 ): Harness {
-  const sent: BrokerHttpRequest[] = []
   const events: WireTapEvent[] = []
   const denied: DeniedRequest[] = []
   const admissions: BrowserHopQuiesce[] = []
-  const broker = {
-    executeHttp: async (req: BrokerHttpRequest) => {
-      sent.push(req)
-      return exchangeOf(req)
-    },
-    sessionCookiesForBrowser: () => [],
-  } as unknown as RequestBroker
-  const grant = {
-    tier: 2,
+  const broker = new TappedRequestBroker({})
+  after(() => broker.closeTransport())
+  // The broker's own Tier-3 gate: page POSTs reach the target only under an operator-approved state change.
+  const grant: Grant = {
+    origin: APP,
+    tier: 3,
+    allowLocalLab: true,
+    maxRpsPerOrigin: 300,
     canRead: (o: string) => o === APP,
+    isStateChangeApproved: () => ({ kind: 'approved' }),
     audit: () => undefined,
-  } as unknown as Grant
+    personas: new Map([[OWNER.handle, OWNER]]),
+  }
+  const wireFrom = received.length
   const site: WireTapSite = {
     broker,
     grant,
     tier: 2,
-    allowLocalLab: false,
+    allowLocalLab: true,
     assetScope: undefined,
     pageOrigin: APP,
     persona: opts.persona,
@@ -146,7 +219,14 @@ function harness(
     onDenied: d => void denied.push(d),
     onRecord: (_record, event) => void events.push(event),
   }
-  return { site, sent, events, denied, admissions }
+  return {
+    site,
+    sent: broker.forwarded,
+    wire: () => received.slice(wireFrom),
+    events,
+    denied,
+    admissions,
+  }
 }
 
 interface PageReq {
@@ -206,6 +286,16 @@ describe('WireTap B4/B5 bedrock', () => {
     assert.equal(headers.referer, `${APP}/notes/1?tab=a%20b`)
     assert.equal(headers['sec-fetch-mode'], undefined, 'fetch metadata stays broker-owned')
     assert.equal(headers.authorization, undefined, 'RFC credential carriers stay broker-owned')
+    // What the target actually received: full answer forced, page Origin / Referer verbatim, the broker's credential.
+    const [wire, ...rest] = h.wire()
+    assert.ok(wire, 'the page hop reached the loopback target')
+    assert.equal(rest.length, 0, 'exactly one wire request')
+    assert.equal(wire.url, '/api/notes')
+    assert.equal(wire.headers['if-none-match'], undefined)
+    assert.equal(wire.headers['if-modified-since'], undefined)
+    assert.equal(wire.headers.origin, APP)
+    assert.equal(wire.headers.referer, `${APP}/notes/1?tab=a%20b`)
+    assert.equal(wire.headers.authorization, `Bearer ${OWNER_TOKEN}`, 'never the page-set token')
   })
 
   test('B5: an anonymous page and a control hop forward no CREDENTIAL_HEADERS value; a persona page keeps x-api-key', async () => {
@@ -217,12 +307,17 @@ describe('WireTap B4/B5 bedrock', () => {
       't-1',
       'non-credential context headers still ride',
     )
+    assert.equal(anon.wire()[0]!.headers['x-api-key'], undefined, 'anonymous: no key on the wire')
+    assert.equal(anon.wire()[0]!.headers.authorization, undefined, 'anonymous: no credential on the wire')
+    assert.equal(anon.wire()[0]!.headers['x-trace'], 't-1')
     const control = harness({ persona: 'owner', control: true })
     await tap(control.site, { headers: PAGE_HEADERS })
     assert.equal(control.sent[0]!.headers!['x-api-key'], undefined)
+    assert.equal(control.wire()[0]!.headers['x-api-key'], undefined, 'control: no key on the wire')
     const persona = harness({ persona: 'owner' })
     await tap(persona.site, { headers: PAGE_HEADERS })
     assert.equal(persona.sent[0]!.headers!['x-api-key'], 'page-learnt-key')
+    assert.equal(persona.wire()[0]!.headers['x-api-key'], 'page-learnt-key')
   })
 
   test('B5: a non-UTF-8 multipart body reaches the broker as its exact bytes; UTF-8 text as text', async () => {
@@ -241,6 +336,7 @@ describe('WireTap B4/B5 bedrock', () => {
     })
     assert.equal(h.sent[0]!.body, undefined)
     assert.ok(Buffer.from(h.sent[0]!.bodyBase64!, 'base64').equals(bytes), 'byte-exact upload')
+    assert.ok(h.wire()[0]!.body.equals(bytes), 'the target received the exact bytes')
     assert.equal(h.events[0]!.hop.body.kind, 'bytes')
     const json = harness({ persona: 'owner' })
     const text = '{"title":"ünïcode"}'
@@ -252,6 +348,7 @@ describe('WireTap B4/B5 bedrock', () => {
     })
     assert.equal(json.sent[0]!.body, text)
     assert.equal(json.sent[0]!.bodyBase64, undefined)
+    assert.equal(json.wire()[0]!.body.toString('utf8'), text)
   })
 
   test('B5: a declared body Chromium does not expose is refused before the broker (fail closed)', async () => {
@@ -264,6 +361,7 @@ describe('WireTap B4/B5 bedrock', () => {
     })
     assert.deepEqual(out, ['abort:blockedbyclient'])
     assert.equal(h.sent.length, 0, 'zero egress')
+    assert.deepEqual(h.wire(), [], 'nothing reached the target')
     assert.deepEqual(h.denied[0]!.reason, {
       kind: 'policy',
       code: 'request_body_unavailable',
@@ -302,48 +400,39 @@ describe('WireTap B4/B5 bedrock', () => {
   })
 })
 
-/** A structural round over the real round ledger primitives. */
+const ROUND_MINT = '__KOVO_MINT_0123456789abcdef__'
+
+/** A real proof round (round 1, session seq 7) over a real prove host core; its run send is never reached here. */
 function roundOf(
   originQuiesce: ProveOriginQuiescePort = { kind: 'unavailable', reason: 'test_no_round_broker' },
   caller: RuntimeRoundCaller = RUN_SESSION_CALLER,
 ): { core: ProveHostCore; state: RoundState; counters: string[] } {
   const counters: string[] = []
-  const core = {
+  const core = buildProveHostCore({
+    ...proveHostTestPorts(),
     runId: 'run-round-bridge',
     targetOrigin: APP,
-    personaMap: new Map([
-      [
-        'owner',
-        {
-          id: 'owner',
-          tenant: 'tenant-a',
-          role: 'member',
-          authenticated: true,
-          routingHeaders: {},
-        },
-      ],
+    personas: attestedPersonas([
+      { id: 'owner', tenant: 'tenant-a', role: 'member', authenticated: true, routingHeaders: {} },
     ]),
-    attestedCredentials: new Map(),
-    hostPersonaSessions: new Map(),
+    send: async () => {
+      throw new Error('round-bridge: no prove send in this test')
+    },
     onCounter: (name: string) => void counters.push(name),
     originQuiesce,
-  } as unknown as ProveHostCore
-  const state = {
-    round: 1,
-    explore: false,
-    session: 'r1:7',
-    exchanges: [] as RecordedProveExchange[],
-    canaries: [],
-    mints: new Map([
-      [
-        '__KOVO_MINT_0123456789abcdef__',
-        { handle: '__KOVO_MINT_0123456789abcdef__', plaintext: 'canary-plain-42' },
-      ],
-    ]),
-    mathChallenges: [],
-    seq: 0,
-    caller,
-  } as unknown as RoundState
+  })
+  const { state } = openRoundSandbox(
+    core,
+    7,
+    1,
+    { args: {}, caller },
+    new Set(),
+    new Map(),
+    [],
+    PROOF_ROUND_IO,
+    null,
+  )
+  state.mints.set(ROUND_MINT, { handle: ROUND_MINT, kind: 'canary', plaintext: 'canary-plain-42' })
   return { core, state, counters }
 }
 
@@ -446,12 +535,8 @@ describe('round exchange ledger bridge', () => {
     assert.equal(page.credentialFingerprint, 'fp-owner')
     assert.equal(page.pathAndQuery, '/api/notes?x=1')
     assert.equal(page.requestBody, '{"title":"canary-plain-42"}', 'resolved wire body')
-    assert.equal(
-      page.rawRequestBody,
-      '{"title":"__KOVO_MINT_0123456789abcdef__"}',
-      'masked back to its handle',
-    )
-    assert.deepEqual(page.usedHandles, ['__KOVO_MINT_0123456789abcdef__'])
+    assert.equal(page.rawRequestBody, `{"title":"${ROUND_MINT}"}`, 'masked back to its handle')
+    assert.deepEqual(page.usedHandles, [ROUND_MINT])
   })
 
   test('JAR: the tap rides the round jar and re-mirrors on a committed Set-Cookie rotation', () => {
@@ -551,18 +636,35 @@ describe('round exchange ledger bridge', () => {
 
 describe('round jar key: a round page and kovo.http ride ONE broker jar on every admission', () => {
   const SESSION_ASSIGNMENT = 'asg-session'
+  /** The run's real broker and Store under the seam (the custody's lease release reports through its storage). */
+  const storeDir = mkdtempSync(join(STORE_SCRATCH_ROOT, 'kovo-round-bridge-'))
+  const storage = openPrimedStore(storeDir)
+  const roundBroker = new RequestBroker({})
+  after(async () => {
+    await roundBroker.closeTransport()
+    storage.close()
+    rmSync(storeDir, { recursive: true, force: true })
+  })
+  const seam: V9Option7ExecutionSeam = {
+    ...seamFieldsFor(createTestCodingSwarmSeam()),
+    storage,
+    v9ProveRoundBroker: { workerId: SESSION_ASSIGNMENT, broker: roundBroker },
+    v9AdjudicatorTransportOf: () => {
+      throw new Error('round-bridge: no adjudicator egress in this test')
+    },
+    v9CrossOriginRead: null,
+    v9CrossSiteOrigin: null,
+  }
+  const kernelState: SeamKernelState = {
+    runId: 'run-round-bridge',
+    seam,
+    bump: () => undefined,
+  }
   /** The engine's real round custody: its origin quiesce port mints the round's broker assignment. */
   const seamCustody = () =>
-    createSeamRoundCustody(
-      {
-        runId: 'run-round-bridge',
-        seam: { v9ProveRoundBroker: { workerId: SESSION_ASSIGNMENT, broker: {} } },
-        bump: () => undefined,
-      } as unknown as SeamKernelState,
-      async () => {
-        throw new Error('no prove send in this test')
-      },
-    )
+    createSeamRoundCustody(kernelState, async () => {
+      throw new Error('no prove send in this test')
+    })
 
   for (const caller of [
     RUN_SESSION_CALLER,
