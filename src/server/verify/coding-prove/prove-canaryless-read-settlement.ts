@@ -201,7 +201,8 @@ async function settlePreSeededProjection(
   const planned = planPreSeededProjection(state.exchanges, probe)
   if (planned.kind === 'not_applicable') return NOT_APPLICABLE
   const arms: ReadArms = { probe, plants: [], viewerBaseline: null }
-  if (planned.kind === 'unarmed') return unarmedRead(core, state, pathTemplate, planned.reason, arms)
+  if (planned.kind === 'unarmed')
+    return unarmedRead(core, state, pathTemplate, planned.reason, arms)
   core.onCounter?.('coding_prove.causal_read.pre_seeded_projection_armed')
   for (const exposure of planned.exposures) await armPlannedAnonReplay(core, state, call, exposure)
   return settleReadSpec(core, state, planned.spec, pathTemplate, arms)
@@ -218,7 +219,13 @@ async function settleReadSpec(
   const settled = await settleSensitiveDisclosureCausal(core, state, spec)
   if (settled.kind === 'unarmed') {
     const { kind } = settled.reason
-    return unarmedReadRejection(state, pathTemplate, kind, arms, unarmedControlGapOf(settled.reason))
+    return unarmedReadRejection(
+      state,
+      pathTemplate,
+      kind,
+      arms,
+      unarmedControlGapOf(settled.reason),
+    )
   }
   const { request, result } = settled
   if (!result.ok) {
