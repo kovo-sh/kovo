@@ -91,6 +91,7 @@ const mint = (
   ownerPersona: who.persona,
   ownerTenant: who.tenant,
   purpose,
+  draw: null,
 })
 
 /** Seals `order` in host order (`sent = 2k`, `done = 2k + 1`); every uncited exchange is a host-declared window arm. */

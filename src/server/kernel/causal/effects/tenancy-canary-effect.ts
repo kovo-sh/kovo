@@ -315,7 +315,10 @@ const actorOf = (arm: CustodyArm): BoundaryActor => ({
   actorTenant: arm.fact.tenant,
   actorRole: arm.fact.role,
 })
-const ownedBy = (m: TenancyCanaryMint, arm: CustodyArm): boolean =>
+const ownedBy = (
+  m: Pick<TenancyCanaryMint, 'ownerPersona' | 'ownerTenant'>,
+  arm: CustodyArm,
+): boolean =>
   normStr(m.ownerPersona) !== '' &&
   normStr(m.ownerPersona) === normStr(arm.fact.actorPersona) &&
   normStr(m.ownerTenant) === normStr(arm.fact.tenant)
@@ -372,7 +375,7 @@ function liveObject(p: FactEvidenceProjection, e: TenancyCanaryEffect): CreatedO
   )
   const [node] = nodes
   if (nodes.length !== 1 || node === undefined) return null
-  const ids = liveAnchorIds(p, e.anchor, e.seed.canary, true).filter(
+  const ids = liveAnchorIds(p, e.anchor, e.seed.canary).filter(
     id => keysHolding(node, id) !== NO_KEYS,
   )
   const [id] = ids

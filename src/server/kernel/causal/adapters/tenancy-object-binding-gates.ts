@@ -178,7 +178,7 @@ function queryValues(pathAndQuery: string): string[] | null {
  * related record) that its request never sent and that carry no seed.
  */
 function mintedIds(p: FactEvidenceProjection, r: TenancyObjectBindingRound): string[] {
-  if (r.anchor.fact.isReadOperation) return liveAnchorIds(p, r.anchor, r.seed, true)
+  if (r.anchor.fact.isReadOperation) return liveAnchorIds(p, r.anchor, r.seed)
   const located = locationIds(p, r.anchor).filter(id => !id.includes(r.seed))
   const doc = documentOf(p, r.anchor)
   if (doc.kind !== 'json' || typeof doc.root !== 'object' || doc.root === null) return located
