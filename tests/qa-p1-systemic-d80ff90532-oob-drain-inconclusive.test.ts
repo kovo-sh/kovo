@@ -60,7 +60,11 @@ async function drainWithPending(pending: (settles: number) => number | null) {
 describe('OOB drain-window shortfall settles inconclusive, never refuted', () => {
   it('a control watch longer than the drain window surfaces the shortfall from drainOobRound', async () => {
     const { out, settles } = await drainWithPending(() => 60_000)
-    assert.equal(out.controlWatchShortfallMs, 60_000, 'the drain never waits past its registered window')
+    assert.equal(
+      out.controlWatchShortfallMs,
+      60_000,
+      'the drain never waits past its registered window',
+    )
     assert.equal(settles, 1)
   })
 

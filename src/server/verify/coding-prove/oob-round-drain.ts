@@ -142,7 +142,7 @@ export async function drainOobRound<W, S>(args: {
   const callbacks = await port.drainOobEvents(args.roundTokens, drain.reread)
   let settled = args.settle.run()
   let waitMs = args.settle.pendingMs(settled)
-  for (; waitMs !== null && waitMs <= drain.remainingMs() && !drain.bound.signal.aborted; ) {
+  for (; waitMs !== null && waitMs <= drain.remainingMs() && !drain.bound.signal.aborted;) {
     await waitWithinDrain(waitMs, drain.bound.signal)
     settled = args.settle.run()
     waitMs = args.settle.pendingMs(settled)
@@ -161,7 +161,10 @@ const OOB_CONTROL_WINDOW_TOO_SHORT = 'oob_control_window_too_short'
  * The round's reject code after the drain: a kernel `oob_control_window_too_short` is a target refutation only when
  * the drain left no control-watch shortfall; a host drain-window cutoff settles as `oob_drain_window_shortfall`.
  */
-export function oobDrainRejectCodeOf(kernelCode: string, controlWatchShortfallMs: number | null): string {
+export function oobDrainRejectCodeOf(
+  kernelCode: string,
+  controlWatchShortfallMs: number | null,
+): string {
   return kernelCode === OOB_CONTROL_WINDOW_TOO_SHORT && controlWatchShortfallMs !== null
     ? OOB_DRAIN_WINDOW_SHORTFALL
     : kernelCode

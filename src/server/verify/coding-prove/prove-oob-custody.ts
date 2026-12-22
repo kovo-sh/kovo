@@ -158,7 +158,11 @@ export const OOB_CALLBACK_UNATTRIBUTED = 'oob_callback_unattributed'
 export const OOB_NO_CONNECTION_HIT = 'oob_no_connection_hit'
 
 /** The round's reject code: a no-hit refutes only with zero drained callbacks; a drain shortfall never refutes. */
-export function oobRejectCodeOf(code: string, callbacks: number, shortfallMs: number | null): string {
+export function oobRejectCodeOf(
+  code: string,
+  callbacks: number,
+  shortfallMs: number | null,
+): string {
   return code === OOB_NO_CONNECTION_HIT && callbacks >= 1
     ? OOB_CALLBACK_UNATTRIBUTED
     : oobDrainRejectCodeOf(code, shortfallMs)
