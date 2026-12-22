@@ -2,7 +2,8 @@
  * Sticky per-session provider pinning (KV-cache preservation): once a worker session fails over from profile A to
  * a healthy profile B and builds a warm KV cache there, it stays on B after A recovers (no cache-busting mid-session
  * failback). It leaves B only when B itself fails, and a brand-new session (no pin) routes to the recovered A at its
- * spawn boundary once A's run-shared failback demotion expires. Pure router, injectable clock.
+ * spawn boundary once A's run-shared failback demotion expires; an in-flight session whose fallback pin outlived
+ * `fallbackPinMaxMs` returns to the healthy, undemoted A at its next turn boundary. Pure router, injectable clock.
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -108,6 +109,10 @@ test('pin 3: a brand-new sibling worker routes to A once its failback demotion e
   assert.equal(recovered.failbackDemoted, null)
   router.recordSuccess('profile-a', fresh)
   assert.equal(router.getStickyProvider(fresh), 'profile-a')
-  // The in-flight worker is untouched by the sibling's choice.
-  assert.deepEqual(ids(router.orderCandidates(POOL, WORKER)), ['profile-b', 'profile-a'])
+  // The in-flight worker's fallback pin is now older than `fallbackPinMaxMs` with A healthy and undemoted: its next
+  // turn boundary releases the pin and routes it back to A (the sibling's choice never moved it mid-turn).
+  const released = router.orderCandidates(POOL, WORKER)
+  assert.deepEqual(ids(released), ['profile-a', 'profile-b'])
+  assert.equal(released.failbackReleased?.reason, 'pin_age')
+  assert.equal(router.getStickyProvider(WORKER), null)
 })
