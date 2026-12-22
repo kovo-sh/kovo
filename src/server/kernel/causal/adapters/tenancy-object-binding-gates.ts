@@ -21,6 +21,7 @@
  * node may nest below the id's node); a planted anchor also mints its canonical `Location` id (`locationIds`).
  */
 import { isReplaySafeReadMethod } from '../../../core/http/method-semantics.ts'
+import { sealedMayHaveLanded } from '../../fact-graph/predicates.ts'
 import type { FactExchange } from '../../fact-graph/types.ts'
 import type { CodecPath } from '../entity-binding.ts'
 import { isMethodOverridden } from '../../support/tenancy-visibility-helpers.ts'
@@ -270,7 +271,7 @@ function handleFlows(
     v !== '' && !v.includes(r.seed) && !folded.includes(v.toLowerCase())
   const named = (arms: readonly CustodyArm[], v: string): boolean =>
     arms.some(arm => requestMayName(p, arm, v, namesToken, 'every_plane'))
-  const servedOutsiders = r.round.filter(arm => !owned(arm) && served(p, arm))
+  const servedOutsiders = r.round.filter(arm => !owned(arm) && sealedMayHaveLanded(p, arm))
   const issued = r.round
     .filter(arm => arm !== r.anchor && owned(arm))
     .flatMap(arm => servedLeaves(p, arm))

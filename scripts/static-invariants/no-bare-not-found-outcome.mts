@@ -18,6 +18,12 @@
  *     (`isDeniedOrNotFoundFact`, `decodesRefusal` / `decodesDenied` / `decodesNotFound`, `isRefusalOutcome`,
  *     `isNotFoundOutcome`). A negated veto-polarity refusal reads a served 2xx beside a refusal member as "not served"
  *     or "not landed"; ask `servedRecord` / `servedWithoutRefusal` (predicates) or `mayHaveLanded` (fact-graph builder).
+ *   - QA-7D42-A (c60-fdcd666e57): a CREDIT-polarity served reading inside a veto scope: a call to `served` /
+ *     `servedWithoutRefusal` / `servedRecord`, an `outcomeAdmits(o, 'ok', 'credit')`, or a sealed fold's
+ *     `foldSealedOutcome(...).kind` compared to `'ok'` (a `const` bound to the fold included), anywhere inside a
+ *     declaration whose name has a `veto` / `vetoes` / `gate` / `gates` / `entitled` word, or `tookGrantEffect` /
+ *     `servedOutsiders`. A served 2xx beside a refusal member (or an unsealed / ambiguous exchange) is no credit-polarity
+ *     `ok`, so such a veto drops; veto scopes ask `sealedMayHaveLanded` (predicates, `MayHaveLanded`).
  */
 import ts from 'typescript-v6'
 import type { RepoInvariant, RepoInvariantContext } from '../check-repo-invariants.mts'
@@ -42,6 +48,20 @@ const NEGATION_BANNED: ReadonlySet<string> = new Set([
   'isRefusalOutcome',
   'isNotFoundOutcome',
 ])
+const CREDIT_SERVED: ReadonlySet<string> = new Set(['served', 'servedWithoutRefusal', 'servedRecord'])
+const SEALED_FOLD = 'foldSealedOutcome'
+const ADMITS = 'outcomeAdmits'
+const VETO_WORDS: ReadonlySet<string> = new Set(['veto', 'vetoes', 'gate', 'gates', 'entitled'])
+const VETO_NAMES: ReadonlySet<string> = new Set(['tookGrantEffect', 'servedOutsiders'])
+/**
+ * Credit-premise gates (`<file>#<name>`, shrink-only): a credit `ok` reading that keeps a premise CLOSED (an anonymous
+ * control must be decisively served or wire-denied, so an unknown exchange never passes); never a veto that drops.
+ */
+const CREDIT_PREMISE_GATES: ReadonlySet<string> = new Set([
+  'src/server/kernel/causal/adapters/temporal-revocation-adapter.ts#anonControlGate',
+])
+/** Frozen legacy oracle files (sunset, never edited; `check-zero-contention-registries`) keep their pre-QA-7D42-A reads. */
+const LEGACY_FREEZE = 'scripts/legacy-oracle-freeze.json'
 const SOURCE_EXTS = ['.ts', '.tsx', '.mts', '.cts'] as const
 const EQUALITY: ReadonlySet<ts.SyntaxKind> = new Set([
   ts.SyntaxKind.EqualsEqualsToken,
@@ -130,7 +150,89 @@ const comparedToNonRefusal = (read: ts.Node): boolean => {
   return lit !== null && !REFUSALS.has(lit)
 }
 
-type BareRead = { readonly line: number; readonly kind: 'outcome' | 'fold' | 'negated' }
+type BareRead = {
+  readonly line: number
+  readonly kind: 'outcome' | 'fold' | 'negated' | 'credit_in_veto'
+}
+
+/** The identifier words of a camelCase / snake_case name (`tenancyVisibilityGateMiss` -> tenancy visibility gate miss). */
+const wordsOf = (name: string): string[] =>
+  name
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .toLowerCase()
+    .split(/[\s_]+/)
+/** The declared name of a function / method / variable / property declaration, else `null`. */
+function declaredName(n: ts.Node): string | null {
+  const named =
+    ts.isFunctionDeclaration(n) ||
+    ts.isMethodDeclaration(n) ||
+    ts.isVariableDeclaration(n) ||
+    ts.isPropertyDeclaration(n)
+  return named && n.name !== undefined && ts.isIdentifier(n.name) ? n.name.text : null
+}
+/** A declaration whose result feeds a veto code: a veto / gate / entitlement name, or a named veto set. */
+const isVetoName = (name: string): boolean =>
+  VETO_NAMES.has(name) || wordsOf(name).some(w => VETO_WORDS.has(w))
+const calleeName = (call: ts.CallExpression): string | null => {
+  const callee = unwrapExpression(call.expression)
+  if (ts.isIdentifier(callee)) return callee.text
+  return ts.isPropertyAccessExpression(callee) ? callee.name.text : null
+}
+const isSealedFoldCall = (raw: ts.Expression): boolean => {
+  const n = unwrapExpression(raw)
+  return ts.isCallExpression(n) && calleeName(n) === SEALED_FOLD
+}
+/** `<fold or fold-bound const>.kind` compared (`==` / `===` / `!=` / `!==`) to `'ok'`, either operand order. */
+function isSealedOkKindCompare(n: ts.Node, folds: ReadonlySet<string>): boolean {
+  if (!ts.isBinaryExpression(n) || !EQUALITY.has(n.operatorToken.kind)) return false
+  const isKindOfFold = (raw: ts.Expression): boolean => {
+    const k = unwrapExpression(raw)
+    if (!ts.isPropertyAccessExpression(k) || k.name.text !== 'kind') return false
+    const base = unwrapExpression(k.expression)
+    return isSealedFoldCall(base) || (ts.isIdentifier(base) && folds.has(base.text))
+  }
+  return (
+    (isKindOfFold(n.left) && literalOf(n.right) === 'ok') ||
+    (isKindOfFold(n.right) && literalOf(n.left) === 'ok')
+  )
+}
+/** A credit-polarity served reading (module doc, QA-7D42-A). */
+function isCreditServed(n: ts.Node, folds: ReadonlySet<string>): boolean {
+  if (ts.isCallExpression(n)) {
+    const name = calleeName(n)
+    if (name !== null && CREDIT_SERVED.has(name)) return true
+    const [, claim, polarity] = n.arguments
+    return (
+      name === ADMITS &&
+      claim !== undefined &&
+      polarity !== undefined &&
+      literalOf(claim) === 'ok' &&
+      literalOf(polarity) === 'credit'
+    )
+  }
+  return isSealedOkKindCompare(n, folds)
+}
+/** Credit-polarity served readings inside veto scopes (module doc, QA-7D42-A). */
+function creditInVeto(sf: ts.SourceFile, rel: string): BareRead[] {
+  const out: BareRead[] = []
+  const folds = new Set<string>()
+  const collect = (n: ts.Node): void => {
+    if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer !== undefined)
+      if (isSealedFoldCall(n.initializer)) folds.add(n.name.text)
+    ts.forEachChild(n, collect)
+  }
+  collect(sf)
+  const visit = (n: ts.Node, inVeto: boolean): void => {
+    const name = declaredName(n)
+    const premise = name !== null && CREDIT_PREMISE_GATES.has(`${rel}#${name}`)
+    const veto = !premise && (inVeto || (name !== null && isVetoName(name)))
+    if (veto && isCreditServed(n, folds))
+      out.push({ line: sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1, kind: 'credit_in_veto' })
+    ts.forEachChild(n, c => visit(c, veto))
+  }
+  visit(sf, false)
+  return out
+}
 
 /**
  * Identifier bindings declared directly in `scope` (nested scopes collect their own): `fold` holds the `const`s bound to
@@ -211,18 +313,34 @@ const MESSAGE: Readonly<Record<BareRead['kind'], string>> = {
     `negated refusal predicate: a served 2xx beside a refusal member is refused under veto polarity, so its negation ` +
     `reads a served record as "not served" / "not landed"; ask servedRecord / servedWithoutRefusal (${PREDICATES}) ` +
     `or mayHaveLanded (src/server/kernel/fact-graph/builder.ts)`,
+  credit_in_veto:
+    `credit-polarity served reading inside a veto scope: a served 2xx beside a refusal member (or an unsealed / ` +
+    `ambiguous exchange) is no credit \`ok\`, so the veto drops; ask sealedMayHaveLanded (${PREDICATES}, MayHaveLanded)`,
+}
+
+function frozenLegacy(ctx: RepoInvariantContext): ReadonlySet<string> {
+  if (!ctx.exists(LEGACY_FREEZE)) return new Set()
+  const freeze = JSON.parse(ctx.read(LEGACY_FREEZE)) as { readonly files?: readonly { file?: unknown }[] }
+  return new Set((freeze.files ?? []).flatMap(e => (typeof e.file === 'string' ? [e.file] : [])))
 }
 
 function check(ctx: RepoInvariantContext): string[] {
   const out: string[] = []
+  const frozen = frozenLegacy(ctx)
   for (const rel of ctx.files(ROOT)) {
     if (!SOURCE_EXTS.some(ext => rel.endsWith(ext)) || rel === PREDICATES) continue
     const text = ctx.read(rel)
     const outcomeScope = text.includes(MEMBER) && [...REFUSALS].some(r => text.includes(r))
     const foldScope = rel !== TYPED_OUTCOME && text.includes(FOLD)
     const negScope = [...NEGATION_BANNED].some(p => text.includes(p))
-    if (!outcomeScope && !foldScope && !negScope) continue
-    for (const r of bareReads(ctx.sourceFile(rel), foldScope, negScope))
+    const vetoScope =
+      rel !== TYPED_OUTCOME &&
+      !frozen.has(rel) &&
+      (text.includes('served') || text.includes(SEALED_FOLD) || text.includes(ADMITS))
+    if (!outcomeScope && !foldScope && !negScope && !vetoScope) continue
+    const sf = ctx.sourceFile(rel)
+    const reads = [...bareReads(sf, foldScope, negScope), ...(vetoScope ? creditInVeto(sf, rel) : [])]
+    for (const r of reads.sort((a, b) => a.line - b.line))
       out.push(`${rel}:${r.line} ${MESSAGE[r.kind]}`)
   }
   return out
@@ -242,6 +360,8 @@ const CLEAN_ORACLE = [
   '  const o = foldTranscriptEntryOutcome(e)',
   "  return o.kind === 'redirect' || outcomeIsNotFound(o)",
   '}',
+  'export const tenancyGateMiss = (p, arm) => sealedMayHaveLanded(p, arm) && servedMayHold(p, arm)',
+  'export const ownerCreate = (p, arm) => served(p, arm)',
   '',
 ].join('\n')
 const VIOLATING_ORACLE = [
@@ -260,6 +380,10 @@ const VIOLATING_ORACLE = [
   '  const o = foldTranscriptEntryOutcome(e)',
   "  return o.kind === 'not_found'",
   '}',
+  'export function tenancyGateMiss(p, arm) {',
+  '  return !served(p, arm) ? null : 1',
+  '}',
+  "export const wireVeto = (p, x) => foldSealedOutcome(p.view, x.ref).kind === 'ok'",
   '',
 ].join('\n')
 
@@ -267,7 +391,8 @@ export const invariant: RepoInvariant = {
   id: 'no-bare-not-found-outcome',
   description:
     'decoded refusal outcomes (denied / not_found / unauthenticated / forbidden) are read only through the fact-graph ' +
-    'refusal predicates, never a bare semanticOutcome compare or foldTranscriptEntryOutcome(...).kind read',
+    'refusal predicates, never a bare semanticOutcome compare or foldTranscriptEntryOutcome(...).kind read, and veto ' +
+    'scopes read served-ness in veto polarity (sealedMayHaveLanded), never a credit-polarity served / ok reading',
   check,
   fixtures: {
     clean: {
