@@ -7,6 +7,5 @@ export {
   effectiveV9DurationMs,
   type LiveRunGraph,
   type RunFindingSinkSlot,
-  type RunOobCustodySink,
 } from './live-bootstrap.ts'
 export type { V9CoverageRecorder, V9PriorQuarantine } from './live-seam-helpers.ts'

@@ -515,12 +515,11 @@ export class Execution {
   }
   /**
    * R7 run-delete disposal (`DeleteExecutionControl.forgetDeletedRun`): drops the per-run state deliberately retained
-   * past `disposeRun` — the OOB drain summary and the verifier's OOB carriers, custody boundaries and promotion outbox.
+   * past `disposeRun` — the OOB drain summary.
    * Called by the guarded run/project delete paths once the run's rows are gone; never on a live run.
    */
   forgetDeletedRun(runId: string): void {
     this.lastOobDrain.delete(runId)
-    this.verifier.clearOobCarriers(runId)
   }
   /** The run's live lab target; LabRunner's per-run record is the single source of truth (no shadow copy). */
   getLabTargetHandle(runId: string): LabTargetHandle | undefined { return this.labRunner.getTarget(runId) }
@@ -682,7 +681,6 @@ export class Execution {
         return h ? () => { this.claimRegistry.unregister(a.id, h.lease) } : null
       },
       priorQuarantine: r => this.reconPlanner.transportDeadOrigins(r.id),
-      oobCustodySink: attestation => this.verifier.attestOobCustody(run.id, attestation),
     }
   }
 

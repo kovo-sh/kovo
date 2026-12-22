@@ -70,7 +70,6 @@ export const BASELINE_EMPTY_CATCH_BY_FILE: Readonly<Record<string, number>> = Ob
   'src/server/run-disposers.ts': 0,
   'src/server/verify/inline/exec-verify.ts': 1,
   'src/server/verify/inline/exec-verify-finding-store.ts': 0,
-  'src/server/verify/inline/exec-verify-oob.ts': 0,
 })
 
 export const BASELINE_EMPTY_CATCH_TOTAL = Object.values(BASELINE_EMPTY_CATCH_BY_FILE).reduce((sum, n) => sum + n, 0)
