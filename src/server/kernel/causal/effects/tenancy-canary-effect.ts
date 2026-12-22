@@ -177,6 +177,17 @@ const BOUNDARY = all(
   need({ kind: 'whole', a: 'anon' }, 'anon_not_whole'),
   quiet('anchor', 'close', 'grants', 'grant_window_intruded'),
 )
+/**
+ * P-2c: every `query_swap` non-entitlement control (the swap, principal_a's refused canonical read and the anonymous
+ * control whose served-empty answer the leg licenses) lies in a quiet grant window from the anchor too. The union with
+ * `BOUNDARY`'s window spans `[anchor, max(probe, swap, denied, anon)]`, so no owner-side grant (a visibility change)
+ * between a probe-time entitlement and a post-probe refusal turns that refusal into a non-entitlement witness.
+ */
+const SWAP_QUIET = all(
+  quiet('anchor', 'swap', 'grants', 'swap_window_intruded'),
+  quiet('anchor', 'denied', 'grants', 'denied_window_intruded'),
+  quiet('anchor', 'anon', 'grants', 'anon_window_intruded'),
+)
 const READ_EFFECT = all(
   need({ kind: 'before', a: 'anchor', b: 'probe' }, 'probe_before_anchor'),
   need({ kind: 'whole', a: 'probe' }, 'probe_not_whole'),
@@ -410,6 +421,13 @@ export function evaluateTenancyCanaryEffect(
   if (!boundary.ok)
     return Object.freeze({ ok: false, rejectCode: 'causal_boundary_uncontrolled', unsat: boundary })
   if (swap !== null) {
+    const ctx = {
+      arms: { ...arms, swap: swap.swap.fact.exchangeId, denied: swap.denied.fact.exchangeId },
+      groups: { grants },
+    }
+    const window = evaluateObligationTree(SWAP_QUIET, p.view, ctx)
+    if (!window.ok)
+      return Object.freeze({ ok: false, rejectCode: 'causal_boundary_uncontrolled', unsat: window })
     const round = { anchor: e.anchor, probe: e.probe, seed: e.seed.canary, address: swap }
     const s = querySwapMiss(p, { ...round, round: [...cited, ...e.window] })
     if (typeof s === 'string') return uncontrolled(s)
