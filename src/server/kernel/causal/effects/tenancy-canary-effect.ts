@@ -391,7 +391,9 @@ export function evaluateTenancyCanaryEffect(
   }
   const scope = proberScopeReject(prober, pool.map(actorOf))
   if (scope !== null) return uncontrolled(scope)
-  if (e.priorRunGrants.some(g => !wireDenied(p, g))) return uncontrolled('prior_run_grant')
+  // P-2b-4: a prior-run hop is a grant on the in-round window's own predicate (`mayGrant`); a cookie-free served safe
+  // read still feeds the grant window's relay / action-read / link rules and the object-binding handle flows below.
+  if (e.priorRunGrants.some(g => mayGrant(p, g))) return uncontrolled('prior_run_grant')
   const arms = {
     anchor: e.anchor.fact.exchangeId,
     probe: e.probe.fact.exchangeId,
@@ -469,7 +471,13 @@ export function evaluateTenancyCanaryEffect(
   // P-2b-1: the shared grant window is judged last (it only adds vetoes, so a settled miss keeps its earlier reason).
   const ledger = [...cited, ...e.window, ...e.priorRunGrants].filter(a => !controls.includes(a))
   const mints = m.kind === 'write' ? [e.seed, m.mutation] : [e.seed]
-  const round = { seed: e.seed.canary, anchor: e.anchor, probe: e.probe, round: [...cited, ...e.window] }
+  // The object-binding round reads the prior-run hops too (veto-only: more sightings, more handle flows).
+  const round = {
+    seed: e.seed.canary,
+    anchor: e.anchor,
+    probe: e.probe,
+    round: [...cited, ...e.window, ...e.priorRunGrants],
+  }
   // P-2b-4: `delete` binds the live anchor's seed node to the id the delete addresses (`tenancyDeleteBinding`).
   const deleted = m.kind === 'delete' ? tenancyDeleteBinding(p, round) : null
   const gw = crossTenantGrantWindow(

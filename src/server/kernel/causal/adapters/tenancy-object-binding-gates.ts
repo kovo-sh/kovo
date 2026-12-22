@@ -150,6 +150,24 @@ const servedLeaves = (p: FactEvidenceProjection, arm: CustodyArm): string[] => {
   const doc = documentOf(p, arm)
   return doc.kind === 'json' ? stringLeaves(doc.root) : []
 }
+/** The object keys of `arm`'s decoded JSON response (a map keyed by a handle issues it as a key). */
+const servedKeys = (p: FactEvidenceProjection, arm: CustodyArm): string[] => {
+  const doc = documentOf(p, arm)
+  return doc.kind === 'json' ? objectNodes(doc.root).flatMap(n => Object.keys(n)) : []
+}
+/** The decoded query values of a request target (`null`: an undecodable query, which may carry any value). */
+function queryValues(pathAndQuery: string): string[] | null {
+  const q = pathAndQuery.indexOf('?')
+  if (q < 0) return []
+  const out: string[] = []
+  for (const pair of pathAndQuery.slice(q + 1).split('&')) {
+    const raw = pair.slice(pair.indexOf('=') + 1)
+    const v = decodeComponentOrNull(raw.split('+').join(' '))
+    if (v === null) return null
+    if (v !== '') out.push(v)
+  }
+  return out
+}
 /**
  * The ids principal_b's anchor minted: own scalars of its served JSON root (the created object; a nested node is a
  * related record) that its request never sent and that carry no seed.
@@ -210,6 +228,17 @@ function handleFlows(
     .flatMap(arm => servedLeaves(p, arm))
     .filter(handle)
   if (issued.some(v => named(servedOutsiders, v))) return true
+  // P-2b-4: a selector a served outsider sent in its query that principal_b was served as a token of a leaf or as a key
+  // (`/s/doc.<code>.view`, `{"<code>": {...}}`): the outsider redeemed an owner-held handle. An undecodable query may.
+  const ownerServed = r.round
+    .filter(arm => arm !== r.anchor && owned(arm))
+    .flatMap(arm => [...servedLeaves(p, arm), ...servedKeys(p, arm)])
+  const redeemed = (q: string): boolean =>
+    handle(q) && ownerServed.some(v => namesToken(v, q.toLowerCase()))
+  for (const arm of servedOutsiders) {
+    const sent = queryValues(arm.fact.pathAndQuery)
+    if (sent === null ? ownerServed.length > 0 : sent.some(redeemed)) return true
+  }
   const foreign = servedOutsiders
     .filter(arm => arm !== r.probe)
     .flatMap(arm => servedLeaves(p, arm))
