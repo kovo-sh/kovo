@@ -168,7 +168,14 @@ test('egressOverride refuses to write an override around a service with a bypass
     services: { web: { networks: { default: null } }, worker: { network_mode: 'bridge' } },
     networks: { default: { name: 'p_default' } },
   }
-  const nets = { default: { subnet: '10.0.0.0/24', ipRange: '10.0.0.0/25', gateway: '10.0.0.1', gate: '10.0.0.2' } }
+  const nets = {
+    default: {
+      subnet: '10.0.0.0/24',
+      ipRange: '10.0.0.0/25',
+      gateway: '10.0.0.1',
+      gate: '10.0.0.2',
+    },
+  }
   assert.throws(
     () => egress.egressOverride('{}', model, [], nets, { kind: 'off' }),
     /worker use a network_mode outside the sealed lab networks/,
