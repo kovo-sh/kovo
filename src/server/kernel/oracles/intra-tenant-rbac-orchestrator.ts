@@ -208,21 +208,22 @@ function actorRoleOrder(
    */
   const unrefuted = (w: ReturnType<typeof latticeRoleOrder>) =>
     w.kind !== 'refuted' && w.kind !== 'unobserved'
-  const servedKeys = (who: readonly string[]): ReadonlySet<string | null> =>
+  // Veto polarity: `have` credits confirmed `success` serves only; `need` keeps every request the holder MAY have been
+  // served, an `unstable` one (ambiguous 2xx GraphQL body, replay disagreement) as the never-covered `null`.
+  const servedKeys = (who: readonly string[], side: 'have' | 'need'): ReadonlySet<string | null> =>
     new Set(
-      prior.flatMap(f =>
-        f.tenant === tenant &&
-        f.canonicalActor !== null &&
-        who.includes(f.canonicalActor) &&
-        classifyCapabilityOutcome(f) === 'success'
-          ? [exactKey(f)]
-          : [],
-      ),
+      prior.flatMap(f => {
+        if (f.tenant !== tenant || f.canonicalActor === null || !who.includes(f.canonicalActor))
+          return []
+        const o = classifyCapabilityOutcome(f)
+        if (o === 'success') return [exactKey(f)]
+        return o === 'unstable' && side === 'need' ? [null] : []
+      }),
     )
-  // An unkeyable served request (`null`) is never provably covered: fail closed.
+  // An unkeyable or unstable served request (`null`) is never provably covered: fail closed.
   const covers = (above: readonly string[], req: readonly string[]): boolean => {
-    const need = servedKeys(req),
-      have = servedKeys(above)
+    const need = servedKeys(req, 'need'),
+      have = servedKeys(above, 'have')
     return need.size > 0 && !need.has(null) && [...need].every(k => have.has(k))
   }
   const atLeast = (reqRole: string) => (r: string | null) => {

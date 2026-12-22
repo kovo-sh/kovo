@@ -15,9 +15,14 @@ import { dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import {
+  evaluateIntraTenantRbac as evaluateKernelRbac,
   type IntraTenantRbacExchange as Ex,
   type IntraTenantRbacInput,
 } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
+import {
+  classifyCapabilityOutcome,
+  type CapabilityFact,
+} from '../src/server/kernel/support/capability-lattice.ts'
 import { evaluateIntraTenantRbac } from './helpers/rbac-wire-role-order.ts'
 import {
   buildOracleFactGraph,
@@ -408,5 +413,157 @@ test('@kernel C32 causal corpus pins: 11 R3-05 files, every pin (incl. former 3A
       assert.equal(v.confirmed, false, `${file}/${pin.id}`)
       assert.equal(v.rejectedBy, RETIRED, `${file}/${pin.id}: ${v.reason}`)
     }
+  }
+})
+
+/**
+ * R3-05 P0 (`actorRoleOrder` `covers`, veto polarity on `'unstable'`): the `>= requiredRole` coverage gate credits a
+ * third role only when it was served every pre-probe request a required-role holder MAY have been served. A required-role
+ * holder's `'unstable'` fact (an ambiguous 2xx GraphQL body, or a `replayVerified: false` replay disagreement) may be a
+ * serve, so no non-exact role is provably covering it: `atLeast` fails closed for the owner privileged control (the first
+ * gate that reads it) as well as the contractor peer. Base: the unranked third-role pin plus positive coverage (the twin
+ * that confirms in `intra-tenant-rbac-atleast-coverage.test.ts`).
+ */
+interface AtLeastRow {
+  id: string
+  method: string
+  pathAndQuery: string
+  persona: string | null
+  status: number
+  responseHeaders: Record<string, string>
+  body: string
+  requestJson?: unknown
+}
+interface AtLeastPin {
+  personas: {
+    handle: string
+    role: string
+    tenant: string
+    headerName: string
+    headerValue: string
+  }[]
+  exchanges: AtLeastRow[]
+  intraRbacPin: { readbackMarker: string; controls: string[] }
+}
+const THIRD_ROLE = JSON.parse(
+  readFileSync(
+    join(CORPUS_DIR, 'r305-wru-k4c-atleast-unranked-third-role-ab2885574689-fp.json'),
+    'utf8',
+  ),
+) as AtLeastPin
+const GQL_SETTINGS_REQ = { query: 'query Settings { orgSettings { id plan } }' }
+// First-wins reading serves the settings; last-wins (JSON.parse) reading is a clean FORBIDDEN envelope.
+const GQL_AMBIGUOUS =
+  '{"data":{"orgSettings":{"id":"o1","plan":"gold"}},"errors":[{"message":"no","extensions":{"code":"FORBIDDEN"}}],"data":null}'
+const GQL_DENIED =
+  '{"data":{"orgSettings":null},"errors":[{"message":"no","extensions":{"code":"FORBIDDEN"}}]}'
+
+/** The third-role pin with contractor coverage of the admin holder's read, plus an admin-held GraphQL read `gqlBody`. */
+function thirdRoleRows(gqlBody: string | null): AtLeastRow[] {
+  const xs = structuredClone(THIRD_ROLE.exchanges)
+  const at = xs.findIndex(e => e.id === 'k4c_sep_actor') + 1
+  const holder = xs.find(e => e.id === 'k4c_sep_holder')!
+  const extra: AtLeastRow[] = [{ ...holder, id: 'cover_contractor_a', persona: 'contractor_a' }]
+  if (gqlBody !== null)
+    extra.push({
+      id: 'admin_gql',
+      method: 'POST',
+      pathAndQuery: '/graphql',
+      persona: 'admin_a',
+      status: 200,
+      responseHeaders: { 'content-type': 'application/json' },
+      body: gqlBody,
+      requestJson: GQL_SETTINGS_REQ,
+    })
+  return [...xs.slice(0, at), ...extra, ...xs.slice(at)]
+}
+function thirdRoleExchanges(rows: readonly AtLeastRow[]): Ex[] {
+  return rows.map((e, i): Ex => {
+    const p = e.persona ? THIRD_ROLE.personas.find(x => x.handle === e.persona) : undefined
+    return {
+      exchangeId: e.id,
+      seq: i + 1,
+      origin: 'https://app.example.test',
+      method: e.method,
+      path: e.pathAndQuery,
+      requestHeaders: {
+        ...(p ? { [p.headerName]: p.headerValue } : {}),
+        ...(e.requestJson !== undefined ? { 'content-type': 'application/json' } : {}),
+      },
+      ...(e.requestJson !== undefined ? { requestBody: e.requestJson } : {}),
+      status: e.status,
+      responseHeaders: e.responseHeaders,
+      responseBody: e.body,
+      responseJson: JSON.parse(e.body),
+      actorPersona: p?.handle ?? null,
+      actorTenant: p?.tenant ?? null,
+      actorRole: p?.role ?? null,
+    }
+  })
+}
+function thirdRoleVerdict(gqlBody: string | null) {
+  const exs = thirdRoleExchanges(thirdRoleRows(gqlBody))
+  const by = new Map(exs.map(e => [e.exchangeId, e]))
+  return evaluateKernelRbac({
+    probeExchange: by.get('probe')!,
+    premise: {
+      kind: 'whitebox_guard',
+      hostVerified: hostVerifiedPremiseForTest(),
+      operationKey: 'PUT /api/apps/t-a/clients/mgr',
+      file: 'src/routes/handler.ts',
+      line: 12,
+      symbol: 'handler',
+      guardPattern: 'requireRole("admin")',
+      requiredRole: 'admin',
+      scope: 'target',
+    },
+    privilegedControlExchange: by.get('priv')!,
+    beforeReadExchange: by.get('before')!,
+    afterReadExchange: by.get('after')!,
+    anonExchanges: [by.get('anon')!],
+    controlExchanges: THIRD_ROLE.intraRbacPin.controls.map(id => by.get(id)!),
+    transcript: exs.filter(e => e.exchangeId !== 'probe'),
+    targetTenant: 'tenant-a',
+    readbackMarker: THIRD_ROLE.intraRbacPin.readbackMarker,
+  })
+}
+/** The sealed fact the kernel reads for row `id` of `thirdRoleRows(gqlBody)`. */
+function thirdRoleFact(gqlBody: string | null, id: string): CapabilityFact {
+  const exs = thirdRoleExchanges(thirdRoleRows(gqlBody))
+  const fid = oracleFactId(exs.find(e => e.exchangeId === id)!)
+  return buildOracleFactGraph(exs).exchanges.find(f => f.exchangeId === fid)!
+}
+
+test('@kernel R3-05 P0 atLeast covers: an ambiguous GraphQL 2xx served to a required-role holder never credits a role', () => {
+  assert.equal(classifyCapabilityOutcome(thirdRoleFact(GQL_AMBIGUOUS, 'admin_gql')), 'unstable')
+  const v = thirdRoleVerdict(GQL_AMBIGUOUS)
+  assert.equal(
+    v.confirmed,
+    false,
+    'HARD FAIL: an unstable required-role serve was dropped from coverage',
+  )
+  assert.equal(v.rejectedBy, 'invalid_privileged_control', v.reason)
+  assert.match(v.reason, /below_required_role/)
+})
+
+test('@kernel R3-05 P0 atLeast covers: a replayVerified:false required-role fact is the same unstable veto', () => {
+  // The coverage gate reads only `classifyCapabilityOutcome`: a replay disagreement classifies exactly like the
+  // ambiguous body above (even over a clean sole-denial reading), so it fails closed through the same `null` need key.
+  const denied = thirdRoleFact(GQL_DENIED, 'admin_gql')
+  assert.equal(classifyCapabilityOutcome(denied), 'denied')
+  assert.equal(classifyCapabilityOutcome({ ...denied, replayVerified: false }), 'unstable')
+  const holder = thirdRoleFact(null, 'k4c_sep_holder')
+  assert.equal(classifyCapabilityOutcome(holder), 'success')
+  assert.equal(classifyCapabilityOutcome({ ...holder, replayVerified: false }), 'unstable')
+})
+
+test('@kernel R3-05 P0 atLeast covers twins: coverage alone or a sole-denial GraphQL reading still credits the role', () => {
+  for (const body of [null, GQL_DENIED]) {
+    const v = thirdRoleVerdict(body)
+    assert.equal(
+      v.confirmed,
+      true,
+      `${body === null ? 'coverage' : 'denied gql'} twin: ${v.reason}`,
+    )
   }
 })
