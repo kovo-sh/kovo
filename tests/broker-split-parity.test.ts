@@ -262,7 +262,14 @@ describe('request broker split parity', () => {
     const signal = AbortSignal.timeout(10_000)
 
     const first = await instance.executeHttp(
-      { origin, method: 'GET', pathAndQuery: '/login', runId, session: 'smoke' },
+      {
+        hopCustody: 'host_choreography',
+        origin,
+        method: 'GET',
+        pathAndQuery: '/login',
+        runId,
+        session: 'smoke',
+      },
       grant,
       signal,
     )
@@ -271,6 +278,7 @@ describe('request broker split parity', () => {
 
     await instance.executeHttp(
       {
+        hopCustody: 'host_choreography',
         origin,
         method: 'GET',
         pathAndQuery: '/api/items',

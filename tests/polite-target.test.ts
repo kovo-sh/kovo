@@ -169,7 +169,9 @@ test('R2-16.2: polite-target honors 429 Retry-After, halves/recovers adaptiveRps
 
   // 1. First request hits 429 with Retry-After: 1
   const first = await broker.executeHttp(
-    { origin: fixture.origin, method: 'GET', pathAndQuery: '/throttle/once?retryAfter=1&key=ra', runId: 'run-polite-429' },
+    {
+      hopCustody: 'host_choreography',
+      origin: fixture.origin, method: 'GET', pathAndQuery: '/throttle/once?retryAfter=1&key=ra', runId: 'run-polite-429' },
     grant,
     signal,
   )
@@ -196,7 +198,9 @@ test('R2-16.2: polite-target honors 429 Retry-After, halves/recovers adaptiveRps
   // 2. Follow-up request honors Retry-After (~1s) before hitting server, then recovers adaptiveRps (+1) on 200
   const retryStart = Date.now()
   const second = await broker.executeHttp(
-    { origin: fixture.origin, method: 'GET', pathAndQuery: '/throttle/once?retryAfter=1&key=ra', runId: 'run-polite-429' },
+    {
+      hopCustody: 'host_choreography',
+      origin: fixture.origin, method: 'GET', pathAndQuery: '/throttle/once?retryAfter=1&key=ra', runId: 'run-polite-429' },
     grant,
     signal,
   )
@@ -208,13 +212,17 @@ test('R2-16.2: polite-target honors 429 Retry-After, halves/recovers adaptiveRps
   // 3. A second throttled template escalates origin-wide: 429 exhaustion at circuit429Threshold=3 arms an origin
   //    pacing cooldown (broker.target_throttled with backoffMs), never the hard origin breaker
   const third = await broker.executeHttp(
-    { origin: fixture.origin, method: 'GET', pathAndQuery: '/throttle/always?retryAfter=0', runId: 'run-polite-429' },
+    {
+      hopCustody: 'host_choreography',
+      origin: fixture.origin, method: 'GET', pathAndQuery: '/throttle/always?retryAfter=0', runId: 'run-polite-429' },
     grant,
     signal,
   )
   assert.equal(third.status, 429)
   const fourth = await broker.executeHttp(
-    { origin: fixture.origin, method: 'GET', pathAndQuery: '/throttle/always?retryAfter=0', runId: 'run-polite-429' },
+    {
+      hopCustody: 'host_choreography',
+      origin: fixture.origin, method: 'GET', pathAndQuery: '/throttle/always?retryAfter=0', runId: 'run-polite-429' },
     grant,
     signal,
   )
@@ -253,7 +261,9 @@ test('R2-16.3: polite-target 503 and Cloudflare 52x bursts open origin breaker u
   // 1. Plain 500 under error-inducing probeClass is transient evidence and does NOT open origin breaker.
   for (let i = 0; i < 3; i += 1) {
     const res = await broker.executeHttp(
-      { origin: fixture.origin, method: 'GET', pathAndQuery: '/transient/500', probeClass: 'sqli_boolean', runId: 'run-polite-52x' },
+      {
+        hopCustody: 'host_choreography',
+        origin: fixture.origin, method: 'GET', pathAndQuery: '/transient/500', probeClass: 'sqli_boolean', runId: 'run-polite-52x' },
       grant,
       signal,
     )
@@ -265,7 +275,9 @@ test('R2-16.3: polite-target 503 and Cloudflare 52x bursts open origin breaker u
 
   // 2. Cloudflare 522 + 525 burst under active injection probeClass MUST open the origin breaker!
   const first522 = await broker.executeHttp(
-    { origin: fixture.origin, method: 'GET', pathAndQuery: '/edge-down/522', probeClass: 'sqli_boolean', runId: 'run-polite-52x' },
+    {
+      hopCustody: 'host_choreography',
+      origin: fixture.origin, method: 'GET', pathAndQuery: '/edge-down/522', probeClass: 'sqli_boolean', runId: 'run-polite-52x' },
     grant,
     signal,
   )
@@ -274,7 +286,9 @@ test('R2-16.3: polite-target 503 and Cloudflare 52x bursts open origin breaker u
 
   await assert.rejects(
     () => broker.executeHttp(
-      { origin: fixture.origin, method: 'GET', pathAndQuery: '/edge-down/525', probeClass: 'ssti_math', runId: 'run-polite-52x' },
+      {
+        hopCustody: 'host_choreography',
+        origin: fixture.origin, method: 'GET', pathAndQuery: '/edge-down/525', probeClass: 'ssti_math', runId: 'run-polite-52x' },
       grant,
       signal,
     ),
@@ -298,14 +312,18 @@ test('R2-16.3: polite-target 503 and Cloudflare 52x bursts open origin breaker u
   // 3. Reset and verify 503 burst also opens origin breaker with statusClass='origin_down'
   broker.resetCircuit(fixture.origin)
   const first503 = await broker.executeHttp(
-    { origin: fixture.origin, method: 'GET', pathAndQuery: '/edge-down/503', probeClass: 'xxe_canary', runId: 'run-polite-52x' },
+    {
+      hopCustody: 'host_choreography',
+      origin: fixture.origin, method: 'GET', pathAndQuery: '/edge-down/503', probeClass: 'xxe_canary', runId: 'run-polite-52x' },
     grant,
     signal,
   )
   assert.equal(first503.status, 503)
   await assert.rejects(
     () => broker.executeHttp(
-      { origin: fixture.origin, method: 'GET', pathAndQuery: '/edge-down/503', probeClass: 'xxe_canary', runId: 'run-polite-52x' },
+      {
+        hopCustody: 'host_choreography',
+        origin: fixture.origin, method: 'GET', pathAndQuery: '/edge-down/503', probeClass: 'xxe_canary', runId: 'run-polite-52x' },
       grant,
       signal,
     ),
@@ -348,7 +366,9 @@ test('R2-16.4: per-IP aggregate RPS & concurrency buckets cap IP-literal multi-p
   await Promise.all(
     Array.from({ length: 12 }, (_, idx) =>
       ipBroker.executeHttp(
-        { origin: ipOrigins[idx % ipOrigins.length]!, method: 'GET', pathAndQuery: `/health?i=${idx}`, runId: 'run-ip-multiport' },
+        {
+          hopCustody: 'host_choreography',
+          origin: ipOrigins[idx % ipOrigins.length]!, method: 'GET', pathAndQuery: `/health?i=${idx}`, runId: 'run-ip-multiport' },
         ipGrant,
         signal,
       ),
@@ -391,7 +411,9 @@ test('R2-16.4: per-IP aggregate RPS & concurrency buckets cap IP-literal multi-p
   await Promise.all(
     Array.from({ length: 10 }, (_, idx) =>
       vhostBroker.executeHttp(
-        { origin: vhostOrigins[idx % vhostOrigins.length]!, method: 'GET', pathAndQuery: '/slow?delayMs=80', runId: 'run-ip-vhost' },
+        {
+          hopCustody: 'host_choreography',
+          origin: vhostOrigins[idx % vhostOrigins.length]!, method: 'GET', pathAndQuery: '/slow?delayMs=80', runId: 'run-ip-vhost' },
         vhostGrant,
         signal,
       ),
@@ -424,7 +446,9 @@ test('R2-16.4: per-IP aggregate RPS & concurrency buckets cap IP-literal multi-p
   await Promise.all(
     Array.from({ length: 8 }, () =>
       singleOriginBroker.executeHttp(
-        { origin: serverA.origin, method: 'GET', pathAndQuery: '/slow?delayMs=80', runId: 'run-single-ext' },
+        {
+          hopCustody: 'host_choreography',
+          origin: serverA.origin, method: 'GET', pathAndQuery: '/slow?delayMs=80', runId: 'run-single-ext' },
         singleGrant,
         signal,
       ),

@@ -324,6 +324,7 @@ test('production seam binding: the redeemed bearer is admitted on its round + or
   const send = (over: Partial<BrokerHttpRequest>) =>
     broker.executeHttp(
       {
+        hopCustody: 'host_choreography',
         origin: ORIGIN,
         method: 'GET',
         pathAndQuery: '/clients',

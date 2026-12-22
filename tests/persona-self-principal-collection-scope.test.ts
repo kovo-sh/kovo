@@ -152,7 +152,15 @@ test('broker loopback: device 2 reaches the app, the persona own user record 2 i
   t.after(() => broker.disposeRun(runId))
   const send = (p: string, method: 'GET' | 'PATCH', pathAndQuery: string) =>
     broker.executeHttp(
-      { origin: ORIGIN, persona: p, runId, assignmentId: 'a1', method, pathAndQuery },
+      {
+        hopCustody: 'host_choreography',
+        origin: ORIGIN,
+        persona: p,
+        runId,
+        assignmentId: 'a1',
+        method,
+        pathAndQuery,
+      },
       grant,
       AbortSignal.timeout(2_000),
     )

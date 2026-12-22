@@ -68,7 +68,13 @@ async function harness(t: { after: (fn: () => unknown) => void }, runId: string)
     audit: () => {},
   }
   const send = async (): Promise<number | 'open'> => {
-    const req = { origin: o.origin, method: 'GET' as const, pathAndQuery: '/health', runId }
+    const req = {
+      origin: o.origin,
+      method: 'GET' as const,
+      pathAndQuery: '/health',
+      runId,
+      hopCustody: 'host_choreography' as const,
+    }
     try {
       return (await broker.executeHttp(req, grant, AbortSignal.timeout(4_000))).status
     } catch (err) {

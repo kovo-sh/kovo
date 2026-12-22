@@ -55,7 +55,7 @@ import type { DeclaredQuotaPolicy } from './rate-limit-headers.ts'
 import type { BrokerRejection } from '../../core/fx/index.ts'
 import type { CsrfWireCarriers } from './broker-csrf-wire-binding.ts'
 import type { PersonaLane } from './persona-round-lease.ts'
-import type { HopCustody } from '../../core/ports/kovo-scan-runtime-http.ts'
+import type { BrokerHopCustody } from './approval-judge-state-change.ts'
 
 export interface PublicObservation extends PreparedObservation {
   origin: string
@@ -160,8 +160,8 @@ export interface BrokerHttpRequest {
   allowSessionDestructive?: boolean
   /** Host-only persona lane (`persona-round-lease.ts`); absent = undeclared (isolated round hops lease as `prove`). */
   lane?: PersonaLane
-  /** Host-only hop custody (`HopCustody`): a `shared_explore` hop's local-lab state change must be non-destructive. */
-  hopCustody?: HopCustody
+  /** Host-stamped hop custody, required: a `shared_explore` hop's local-lab state change must be non-destructive. */
+  readonly hopCustody: BrokerHopCustody
   /**
    * Opt out of session-expiry auto re-auth for this exchange (default false): an expired-session response is returned
    * as-is instead of triggering a persona re-login + retry (blind seed probes against unknown mounts).

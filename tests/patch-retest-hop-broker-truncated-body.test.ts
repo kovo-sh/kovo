@@ -125,7 +125,12 @@ async function replayProducer(
   } as unknown as HopReplayScope
   return executeHopTargets(scope, [
     {
-      req: { origin: 'http://127.0.0.1:9', method: 'GET', pathAndQuery: '/exports' },
+      req: {
+        hopCustody: 'host_choreography',
+        origin: 'http://127.0.0.1:9',
+        method: 'GET',
+        pathAndQuery: '/exports',
+      },
       originalStatus: 200,
       arm: 'probe',
       persona: null,

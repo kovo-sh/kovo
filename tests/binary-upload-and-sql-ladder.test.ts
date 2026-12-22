@@ -101,6 +101,7 @@ describe('binary multipart transport', () => {
     const broker = new RequestBroker({ rejectUnauthorized: false, storage: store as never })
     const result = await broker.executeHttp(
       {
+        hopCustody: 'host_choreography',
         origin,
         method: 'POST',
         pathAndQuery: '/api/uploads',

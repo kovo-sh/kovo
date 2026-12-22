@@ -673,6 +673,7 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
           pathAndQuery: parsedJwks.pathname + parsedJwks.search,
           headers: { accept: 'application/json' },
           followRedirects: false,
+          hopCustody: req.hopCustody,
           ...(req.runId !== undefined ? { runId: req.runId } : {}),
           ...(req.assignmentId !== undefined ? { assignmentId: req.assignmentId } : {}),
           ...(req.traceId !== undefined ? { traceId: req.traceId } : {}),

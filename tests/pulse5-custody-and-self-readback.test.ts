@@ -318,7 +318,15 @@ test('broker loopback: the lazy GET /api/users/3 admits unrelated rows 3 and kee
   t.after(() => broker.disposeRun(runId))
   const send = (p: string, method: 'GET' | 'PATCH', pathAndQuery: string) =>
     broker.executeHttp(
-      { origin: ORIGIN, persona: p, runId, assignmentId: 'a1', method, pathAndQuery },
+      {
+        hopCustody: 'host_choreography',
+        origin: ORIGIN,
+        persona: p,
+        runId,
+        assignmentId: 'a1',
+        method,
+        pathAndQuery,
+      },
       grant,
       AbortSignal.timeout(2_000),
     )

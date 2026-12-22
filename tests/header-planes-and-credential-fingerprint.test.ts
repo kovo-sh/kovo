@@ -271,6 +271,7 @@ describe('loopback: live-egress carries the pre-redaction fingerprint', () => {
     const send = async (secret: string) => {
       persona.secret = secret
       const res = await transport({
+        hopCustody: 'isolated_prove',
         origin,
         method: 'GET',
         path: '/account',

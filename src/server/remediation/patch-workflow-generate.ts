@@ -317,6 +317,7 @@ async function replayHopAblationControls(
             ...(abHeaders ? { headers: abHeaders } : {}),
             ...(abBody !== undefined && abBody !== null ? { body: abBody } : {}),
             followRedirects: false,
+            hopCustody: 'host_choreography',
             sessionGroupRole: 'control',
             ...(ctx.runId ? { runId: ctx.runId } : {}),
             ...(ctx.assignmentId ? { assignmentId: ctx.assignmentId } : {}),

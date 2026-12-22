@@ -257,7 +257,14 @@ test('a real loopback broker hop stamps its vault header pre_run_vault and its j
   t.after(() => broker.closeTransport())
   const send = () =>
     broker.executeHttp(
-      { origin, method: 'GET', pathAndQuery: '/api/me', headers: {}, persona: 'alice' },
+      {
+        hopCustody: 'host_choreography',
+        origin,
+        method: 'GET',
+        pathAndQuery: '/api/me',
+        headers: {},
+        persona: 'alice',
+      },
       grant,
       new AbortController().signal,
     )

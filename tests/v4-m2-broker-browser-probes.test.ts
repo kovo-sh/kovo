@@ -263,34 +263,50 @@ test('M2.1 session jar isolation: regex BVA, LRU caps, origin/path/secure scopin
     // BVA on session handle
     for (const bad of ['', 'a'.repeat(33), '../x', 'BAD_UPPER', 'a b']) {
       await assert.rejects(
-        broker.executeHttp({ origin: fx1.origin, method: 'GET', pathAndQuery: '/', session: bad }, grant, sig),
+        broker.executeHttp({
+          hopCustody: 'host_choreography',
+          origin: fx1.origin, method: 'GET', pathAndQuery: '/', session: bad }, grant, sig),
         BrokerDenied,
       )
     }
     for (const good of ['a', 'a_b-1'.padEnd(32, '0')]) {
-      const ok = await broker.executeHttp({ origin: fx1.origin, method: 'GET', pathAndQuery: '/echo', session: good, runId, assignmentId }, grant, sig)
+      const ok = await broker.executeHttp({
+        hopCustody: 'host_choreography',
+        origin: fx1.origin, method: 'GET', pathAndQuery: '/echo', session: good, runId, assignmentId }, grant, sig)
       assert.equal(ok.status, 200)
     }
 
     // Login sets cookies in jar-1; /admin/echo gets admin_tok, /public/echo does not. Secure rides to plain-HTTP
     // loopback (a potentially trustworthy origin, the same rule vault replay and browser seeding apply).
-    await broker.executeHttp({ origin: fx1.origin, method: 'GET', pathAndQuery: '/login', session: 'jar-1', runId, assignmentId }, grant, sig)
-    const adminEcho = JSON.parse((await broker.executeHttp({ origin: fx1.origin, method: 'GET', pathAndQuery: '/admin/echo', session: 'jar-1', runId, assignmentId }, grant, sig)).body)
+    await broker.executeHttp({
+      hopCustody: 'host_choreography',
+      origin: fx1.origin, method: 'GET', pathAndQuery: '/login', session: 'jar-1', runId, assignmentId }, grant, sig)
+    const adminEcho = JSON.parse((await broker.executeHttp({
+      hopCustody: 'host_choreography',
+      origin: fx1.origin, method: 'GET', pathAndQuery: '/admin/echo', session: 'jar-1', runId, assignmentId }, grant, sig)).body)
     assert.equal(adminEcho.hasSid, true)
     assert.equal(adminEcho.hasAdmin, true)
     assert.equal(adminEcho.hasSec, true)
     assert.ok(!adminEcho.cookie.includes(secretCookie), 'Broker must scrub raw jar cookie from echoed response body')
 
-    const pubEcho = JSON.parse((await broker.executeHttp({ origin: fx1.origin, method: 'GET', pathAndQuery: '/public/echo', session: 'jar-1', runId, assignmentId }, grant, sig)).body)
+    const pubEcho = JSON.parse((await broker.executeHttp({
+      hopCustody: 'host_choreography',
+      origin: fx1.origin, method: 'GET', pathAndQuery: '/public/echo', session: 'jar-1', runId, assignmentId }, grant, sig)).body)
     assert.equal(pubEcho.hasAdmin, false)
 
     // Origin2 must never receive jar-1 cookies
-    const fx2Echo = JSON.parse((await broker.executeHttp({ origin: fx2.origin, method: 'GET', pathAndQuery: '/echo', session: 'jar-1', runId, assignmentId }, grant, sig)).body)
+    const fx2Echo = JSON.parse((await broker.executeHttp({
+      hopCustody: 'host_choreography',
+      origin: fx2.origin, method: 'GET', pathAndQuery: '/echo', session: 'jar-1', runId, assignmentId }, grant, sig)).body)
     assert.equal(fx2Echo.cookie, '')
 
     // 40-cookie cap bounded <= 32
-    await broker.executeHttp({ origin: fx1.origin, method: 'GET', pathAndQuery: '/bake-many', session: 'jar-cap', runId, assignmentId }, grant, sig)
-    await broker.executeHttp({ origin: fx1.origin, method: 'GET', pathAndQuery: '/echo', session: 'jar-cap', runId, assignmentId }, grant, sig)
+    await broker.executeHttp({
+      hopCustody: 'host_choreography',
+      origin: fx1.origin, method: 'GET', pathAndQuery: '/bake-many', session: 'jar-cap', runId, assignmentId }, grant, sig)
+    await broker.executeHttp({
+      hopCustody: 'host_choreography',
+      origin: fx1.origin, method: 'GET', pathAndQuery: '/echo', session: 'jar-cap', runId, assignmentId }, grant, sig)
     const sentCookieHdr = String(fx1.requests.at(-1)?.headers.cookie ?? '')
     const count = sentCookieHdr.split(';').filter((s: string) => s.trim().length > 0).length
     assert.ok(count >= 1 && count <= 32, `Expected <= 32 cookies, got ${count}`)
@@ -300,9 +316,15 @@ test('M2.1 session jar isolation: regex BVA, LRU caps, origin/path/secure scopin
     // first persona request; a server-issued Set-Cookie that rotates the Vault cookie on a response
     // to that persona's own request is a genuine session rotation and wins immediately, while
     // untouched jar cookies are merged in. Neither value may leak into the exchange result.
-    await broker.executeHttp({ origin: fx1.origin, method: 'GET', pathAndQuery: '/vault-collision', persona: 'vault_cookie', session: 'jar-vault', runId, assignmentId }, grant, sig)
+    await broker.executeHttp({
+      hopCustody: 'host_choreography',
+      origin: fx1.origin, method: 'GET', pathAndQuery: '/vault-collision', persona: 'vault_cookie', session: 'jar-vault', runId,
+        assignmentId }, grant, sig)
     assert.ok(String(fx1.requests.at(-1)?.headers.cookie ?? '').includes('VAULT_AUTHORITATIVE_777'), 'Vault credential must seed the first persona request')
-    const vaultEx = await broker.executeHttp({ origin: fx1.origin, method: 'GET', pathAndQuery: '/echo', persona: 'vault_cookie', session: 'jar-vault', runId, assignmentId }, grant, sig)
+    const vaultEx = await broker.executeHttp({
+      hopCustody: 'host_choreography',
+      origin: fx1.origin, method: 'GET', pathAndQuery: '/echo', persona: 'vault_cookie', session: 'jar-vault', runId, assignmentId }, grant,
+        sig)
     const vaultBody = JSON.parse(vaultEx.body)
     assert.equal(vaultBody.hasVaultAuth, false, 'stale Vault cookie must not clobber the first server-issued rotation')
     assert.equal(vaultBody.hasVaultOverwrite, true)
@@ -349,11 +371,15 @@ test('M2.1 session jar isolation: regex BVA, LRU caps, origin/path/secure scopin
     // Scope revocation purges origin cookies immediately
     allowFx1 = false
     await assert.rejects(
-      broker.executeHttp({ origin: fx1.origin, method: 'GET', pathAndQuery: '/echo', session: 'jar-1', runId, assignmentId }, grant, sig),
+      broker.executeHttp({
+        hopCustody: 'host_choreography',
+        origin: fx1.origin, method: 'GET', pathAndQuery: '/echo', session: 'jar-1', runId, assignmentId }, grant, sig),
       BrokerDenied,
     )
     allowFx1 = true
-    const afterRevoke = JSON.parse((await broker.executeHttp({ origin: fx1.origin, method: 'GET', pathAndQuery: '/echo', session: 'jar-1', runId, assignmentId }, grant, sig)).body)
+    const afterRevoke = JSON.parse((await broker.executeHttp({
+      hopCustody: 'host_choreography',
+      origin: fx1.origin, method: 'GET', pathAndQuery: '/echo', session: 'jar-1', runId, assignmentId }, grant, sig)).body)
     assert.equal(afterRevoke.hasSid, false)
   })
 })
@@ -402,9 +428,14 @@ test('M2.2 csrfBind: extracts XSRF cookie, meta, hidden input, JSON token; rotat
 
   await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
     // Rotation on cookie XSRF-TOKEN -> binds X-XSRF-TOKEN with newest token
-    await broker.executeHttp({ origin: fx.origin, method: 'GET', pathAndQuery: '/cookie-init', session: 'c-rot' }, grant, sig)
-    await broker.executeHttp({ origin: fx.origin, method: 'GET', pathAndQuery: '/cookie-init', session: 'c-rot' }, grant, sig)
+    await broker.executeHttp({
+      hopCustody: 'host_choreography',
+      origin: fx.origin, method: 'GET', pathAndQuery: '/cookie-init', session: 'c-rot' }, grant, sig)
+    await broker.executeHttp({
+      hopCustody: 'host_choreography',
+      origin: fx.origin, method: 'GET', pathAndQuery: '/cookie-init', session: 'c-rot' }, grant, sig)
     const p1 = await broker.executeHttp({
+      hopCustody: 'host_choreography',
       origin: fx.origin, method: 'POST', pathAndQuery: '/submit', session: 'c-rot', csrfBind: true,
       headers: { 'Content-Type': 'application/json' }, body: '{}',
     }, grant, sig)
@@ -412,24 +443,33 @@ test('M2.2 csrfBind: extracts XSRF cookie, meta, hidden input, JSON token; rotat
     assert.ok(!JSON.stringify(p1).includes('xsrf_rot_2'), 'CSRF token must be dynamically redacted')
 
     // Meta tag extraction -> binds X-CSRF-Token
-    await broker.executeHttp({ origin: fx.origin, method: 'GET', pathAndQuery: '/meta-init', session: 'c-meta' }, grant, sig)
     await broker.executeHttp({
+      hopCustody: 'host_choreography',
+      origin: fx.origin, method: 'GET', pathAndQuery: '/meta-init', session: 'c-meta' }, grant, sig)
+    await broker.executeHttp({
+      hopCustody: 'host_choreography',
       origin: fx.origin, method: 'POST', pathAndQuery: '/submit', session: 'c-meta', csrfBind: true,
       headers: { 'Content-Type': 'application/json' }, body: '{}',
     }, grant, sig)
     assert.equal(fx.requests.at(-1)?.headers['x-csrf-token'], 'meta_tok_111')
 
     // Hidden input extraction preserves detected field name in form POST
-    await broker.executeHttp({ origin: fx.origin, method: 'GET', pathAndQuery: '/form-init', session: 'c-form' }, grant, sig)
     await broker.executeHttp({
+      hopCustody: 'host_choreography',
+      origin: fx.origin, method: 'GET', pathAndQuery: '/form-init', session: 'c-form' }, grant, sig)
+    await broker.executeHttp({
+      hopCustody: 'host_choreography',
       origin: fx.origin, method: 'POST', pathAndQuery: '/submit', session: 'c-form', csrfBind: true,
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'user=bob',
     }, grant, sig)
     assert.ok(fx.requests.at(-1)?.body.includes('__RequestVerificationToken=hidden_tok_222'))
 
     // JSON token extraction binds JSON field + header
-    await broker.executeHttp({ origin: fx.origin, method: 'GET', pathAndQuery: '/json-init', session: 'c-json' }, grant, sig)
     await broker.executeHttp({
+      hopCustody: 'host_choreography',
+      origin: fx.origin, method: 'GET', pathAndQuery: '/json-init', session: 'c-json' }, grant, sig)
+    await broker.executeHttp({
+      hopCustody: 'host_choreography',
       origin: fx.origin, method: 'POST', pathAndQuery: '/submit', session: 'c-json', csrfBind: true,
       headers: { 'Content-Type': 'application/json' }, body: '{"action":"save"}',
     }, grant, sig)
@@ -439,6 +479,7 @@ test('M2.2 csrfBind: extracts XSRF cookie, meta, hidden input, JSON token; rotat
 
     // Clean no-op when jar has no CSRF token
     const noop = await broker.executeHttp({
+      hopCustody: 'host_choreography',
       origin: fx.origin, method: 'POST', pathAndQuery: '/submit', session: 'c-empty', csrfBind: true,
       headers: { 'Content-Type': 'application/json' }, body: '{}',
     }, grant, sig)
@@ -499,9 +540,17 @@ test('M2.3 authMutation: all 7 primitives mutate JWT on wire, mint canary when u
     }).success, false)
 
     // Broker rejects missing persona, Tier < 2, and public claim_swap
-    await assert.rejects(broker.executeHttp({ origin: fx.origin, method: 'GET', pathAndQuery: '/', authMutation: { kind: 'alg_none' } }, grant, sig), BrokerDenied)
-    await assert.rejects(broker.executeHttp({ origin: fx.origin, method: 'GET', pathAndQuery: '/', persona: 'jwt_p', authMutation: { kind: 'alg_none' } }, makeLabGrant(fx.origin, { tier: 1, personas }), sig), BrokerDenied)
-    await assert.rejects(broker.executeHttp({ origin: fx.origin, method: 'GET', pathAndQuery: '/', persona: 'jwt_p', authMutation: { kind: 'claim_swap', claims: { role: 'admin' } } }, makePublicGrant(fx.origin, { tier: 2, personas }), sig), BrokerDenied)
+    await assert.rejects(broker.executeHttp({
+      hopCustody: 'host_choreography',
+      origin: fx.origin, method: 'GET', pathAndQuery: '/', authMutation: { kind: 'alg_none' } }, grant, sig), BrokerDenied)
+    await assert.rejects(broker.executeHttp({
+      hopCustody: 'host_choreography',
+      origin: fx.origin, method: 'GET', pathAndQuery: '/', persona: 'jwt_p', authMutation: { kind: 'alg_none' } }, makeLabGrant(fx.origin,
+        { tier: 1, personas }), sig), BrokerDenied)
+    await assert.rejects(broker.executeHttp({
+      hopCustody: 'host_choreography',
+      origin: fx.origin, method: 'GET', pathAndQuery: '/', persona: 'jwt_p', authMutation: { kind: 'claim_swap',
+        claims: { role: 'admin' } } }, makePublicGrant(fx.origin, { tier: 2, personas }), sig), BrokerDenied)
 
     const cases = [
       { kind: 'alg_none' as const },
@@ -515,6 +564,7 @@ test('M2.3 authMutation: all 7 primitives mutate JWT on wire, mint canary when u
     const mutatedTokens: string[] = []
     for (const mut of cases) {
       const ex = await broker.executeHttp({
+        hopCustody: 'host_choreography',
         origin: fx.origin, method: 'GET', pathAndQuery: '/api/me', persona: 'jwt_p', authMutation: mut, runId, assignmentId,
       }, grant, sig)
       const wireJwt = String(fx.requests.at(-1)?.headers.authorization ?? '').slice(7)
@@ -552,7 +602,10 @@ test('M2.4 Tier-2 sandboxWriteAllowlist: explicit [] blocks even in local-lab, w
 
   await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
     await assert.rejects(
-      broker.executeHttp({ origin: fx.origin, method: 'POST', pathAndQuery: '/api/search', body: '{}' }, makeLabGrant(fx.origin, { tier: 2, sandboxWriteAllowlist: [] }), sig),
+      broker.executeHttp({
+        hopCustody: 'host_choreography',
+        origin: fx.origin, method: 'POST', pathAndQuery: '/api/search', body: '{}' }, makeLabGrant(fx.origin, { tier: 2,
+          sandboxWriteAllowlist: [] }), sig),
       BrokerDenied,
     )
 
@@ -563,16 +616,31 @@ test('M2.4 Tier-2 sandboxWriteAllowlist: explicit [] blocks even in local-lab, w
         { origin: fx.origin, method: 'POST', pathPattern: '/actions*' },
       ],
     })
-    const ok1 = await broker.executeHttp({ origin: fx.origin, method: 'POST', pathAndQuery: '/api/search', body: '{"q":1}' }, grant, sig)
-    const ok2 = await broker.executeHttp({ origin: fx.origin, method: 'POST', pathAndQuery: '/actions/run', body: '["1"]' }, grant, sig)
+    const ok1 = await broker.executeHttp({
+      hopCustody: 'host_choreography',
+      origin: fx.origin, method: 'POST', pathAndQuery: '/api/search', body: '{"q":1}' }, grant, sig)
+    const ok2 = await broker.executeHttp({
+      hopCustody: 'host_choreography',
+      origin: fx.origin, method: 'POST', pathAndQuery: '/actions/run', body: '["1"]' }, grant, sig)
     assert.equal(ok1.status, 200)
     assert.equal(ok2.status, 200)
 
-    await assert.rejects(broker.executeHttp({ origin: fx.origin, method: 'POST', pathAndQuery: '/api/search-admin', body: '{}' }, grant, sig), BrokerDenied)
-    await assert.rejects(broker.executeHttp({ origin: fx.origin, method: 'POST', pathAndQuery: '/api/search/../admin', body: '{}' }, grant, sig), BrokerDenied)
-    await assert.rejects(broker.executeHttp({ origin: fx.origin, method: 'DELETE', pathAndQuery: '/api/search' }, grant, sig), BrokerDenied)
-    await assert.rejects(broker.executeHttp({ origin: fx.origin, method: 'POST', pathAndQuery: '/api/search', multipartParts: [{ name: 'f', contentType: 'text/plain', content: 'x' }] }, grant, sig), BrokerDenied)
-    await assert.rejects(broker.executeHttp({ origin: fx.origin, method: 'POST', pathAndQuery: '/api/search', body: 'rm -rf /' }, grant, sig), BrokerDenied)
+    await assert.rejects(broker.executeHttp({
+      hopCustody: 'host_choreography',
+      origin: fx.origin, method: 'POST', pathAndQuery: '/api/search-admin', body: '{}' }, grant, sig), BrokerDenied)
+    await assert.rejects(broker.executeHttp({
+      hopCustody: 'host_choreography',
+      origin: fx.origin, method: 'POST', pathAndQuery: '/api/search/../admin', body: '{}' }, grant, sig), BrokerDenied)
+    await assert.rejects(broker.executeHttp({
+      hopCustody: 'host_choreography',
+      origin: fx.origin, method: 'DELETE', pathAndQuery: '/api/search' }, grant, sig), BrokerDenied)
+    await assert.rejects(broker.executeHttp({
+      hopCustody: 'host_choreography',
+      origin: fx.origin, method: 'POST', pathAndQuery: '/api/search', multipartParts: [{ name: 'f', contentType: 'text/plain',
+        content: 'x' }] }, grant, sig), BrokerDenied)
+    await assert.rejects(broker.executeHttp({
+      hopCustody: 'host_choreography',
+      origin: fx.origin, method: 'POST', pathAndQuery: '/api/search', body: 'rm -rf /' }, grant, sig), BrokerDenied)
   })
 })
 
@@ -603,8 +671,12 @@ test('M2.5 ?_gcb= enforcement and cache_differential (#13) schema rejects a dupl
   const sig = AbortSignal.timeout(15_000)
 
   await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
-    await assert.rejects(broker.executeHttp({ origin: fx.origin, method: 'GET', pathAndQuery: '/home', probeClass: 'cache_poison_deception' }, grant, sig), BrokerDenied)
-    await assert.rejects(broker.executeHttp({ origin: fx.origin, method: 'GET', pathAndQuery: '/home?_gcb=short', probeClass: 'cache_poison_deception' }, grant, sig), BrokerDenied)
+    await assert.rejects(broker.executeHttp({
+      hopCustody: 'host_choreography',
+      origin: fx.origin, method: 'GET', pathAndQuery: '/home', probeClass: 'cache_poison_deception' }, grant, sig), BrokerDenied)
+    await assert.rejects(broker.executeHttp({
+      hopCustody: 'host_choreography',
+      origin: fx.origin, method: 'GET', pathAndQuery: '/home?_gcb=short', probeClass: 'cache_poison_deception' }, grant, sig), BrokerDenied)
 
     // cache_differential schema rejects duplicate literal _gcb
     const dupGcb = '0123456789abcdef0123456789abcdef'
@@ -976,7 +1048,9 @@ test('M2.11 & M2.12 broker/browser no longer scan gn2o_ markers & Zero-LLM telem
     currentMarker = minted.marker
     // The zero-producer gn2o_ scan was deleted: neither a broker response nor a browser DOM render
     // carrying the marker on another endpoint promotes a row, writes a fact, or creates a finding.
-    await broker.executeHttp({ origin: fx.origin, method: 'GET', pathAndQuery: '/admin/audit', runId, assignmentId }, grant, sig)
+    await broker.executeHttp({
+      hopCustody: 'host_choreography',
+      origin: fx.origin, method: 'GET', pathAndQuery: '/admin/audit', runId, assignmentId }, grant, sig)
     await browser.visitPage(
       { origin: fx.origin, pathAndQuery: '/admin/audit', runId, assignmentId, requestGuard: UNGUARDED_REQUESTS },
       grant,

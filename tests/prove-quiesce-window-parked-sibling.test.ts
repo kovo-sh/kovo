@@ -178,6 +178,7 @@ function worker(
     events,
     send: (method, path, quiesce) =>
       transport({
+        hopCustody: 'isolated_prove',
         origin,
         method,
         path,

@@ -51,7 +51,14 @@ function makeBroker(limited: Record<string, string | null>, threshold429 = 8) {
   })
   const send = (path: string) =>
     broker.executeHttp(
-      { origin: ORIGIN, method: 'GET', pathAndQuery: path, runId: 'run-w0s4', timeoutMs: 2_000 },
+      {
+        hopCustody: 'host_choreography',
+        origin: ORIGIN,
+        method: 'GET',
+        pathAndQuery: path,
+        runId: 'run-w0s4',
+        timeoutMs: 2_000,
+      },
       grantFor(ORIGIN),
       AbortSignal.timeout(2_500),
     )

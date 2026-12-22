@@ -69,6 +69,7 @@ async function harness(t: TestContext) {
       pathAndQuery: `${u.pathname}${u.search}`,
       runId,
       assignmentId: WORKER,
+      hopCustody: 'isolated_prove',
       ...extra,
     }
   }

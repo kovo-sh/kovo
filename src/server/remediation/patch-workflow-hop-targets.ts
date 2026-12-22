@@ -275,6 +275,7 @@ function buildFaithfulHopTarget(
         ...(headers ? { headers } : {}),
         ...(plane.body !== undefined ? { body: plane.body } : {}),
         followRedirects: false,
+        hopCustody: 'host_choreography',
         sessionGroupRole: isCtrl ? 'control' : 'probe',
         ...(ctx.runId ? { runId: ctx.runId } : {}),
         ...(ctx.assignmentId ? { assignmentId: ctx.assignmentId } : {}),

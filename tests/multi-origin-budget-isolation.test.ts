@@ -38,7 +38,9 @@ describe('multi-origin pre-dial wire budget isolation', () => {
     const events: BrokerLoadEvent[] = []
     const broker = brokerWith(async () => { dials += 1; return ok() }, { wireBurstRequests: 60 }, events)
     const burst = () => Promise.allSettled(Array.from({ length: 50 }, (_, i) =>
-      broker.executeHttp({ origin, method: 'GET', pathAndQuery: `/api/xhr/${i}`, runId }, grantFor([origin]), AbortSignal.timeout(5_000))))
+      broker.executeHttp({
+        hopCustody: 'host_choreography',
+        origin, method: 'GET', pathAndQuery: `/api/xhr/${i}`, runId }, grantFor([origin]), AbortSignal.timeout(5_000))))
 
     const first = await burst()
     assert.equal(first.filter(r => r.status === 'fulfilled').length, 50)
@@ -76,7 +78,9 @@ describe('multi-origin pre-dial wire budget isolation', () => {
     }, { tarpitConsecutiveTimeouts: 3 }, events)
     const grant = grantFor([tarpit, api])
     const call = (origin: string, i: number) =>
-      broker.executeHttp({ origin, method: 'GET', pathAndQuery: `/v1/items/${i}`, runId }, grant, AbortSignal.timeout(5_000))
+      broker.executeHttp({
+        hopCustody: 'host_choreography',
+        origin, method: 'GET', pathAndQuery: `/v1/items/${i}`, runId }, grant, AbortSignal.timeout(5_000))
 
     const tarpitOutcomes: string[] = []
     const tarpitSequence = (async () => {
@@ -171,9 +175,13 @@ describe('principal credentialFingerprint (alias-invariant, secret-free)', () =>
     const broker = brokerWith(async (_url, _addr, _signal, options) => { seen.push({ ...(options?.headers ?? {}) }); return ok() }, {}, [])
     const grant = grantFor([origin])
     const base = { origin, method: 'GET', runId, session: 's1' } as const
-    const anon = await broker.executeHttp({ ...base, pathAndQuery: '/me' }, grant, AbortSignal.timeout(5_000))
+    const anon = await broker.executeHttp({
+      hopCustody: 'host_choreography',
+      ...base, pathAndQuery: '/me' }, grant, AbortSignal.timeout(5_000))
     assert.equal(anon.principalCredentialFingerprint, 'anon')
-    const keyed = await broker.executeHttp({ ...base, pathAndQuery: '/me', headers: { 'x-api-key': apiKey } }, grant, AbortSignal.timeout(5_000))
+    const keyed = await broker.executeHttp({
+      hopCustody: 'host_choreography',
+      ...base, pathAndQuery: '/me', headers: { 'x-api-key': apiKey } }, grant, AbortSignal.timeout(5_000))
     assert.equal(keyed.principalCredentialFingerprint, computeCredentialFingerprint({ 'x-api-key': apiKey }, []))
     assert.match(keyed.credentialFingerprint ?? '', /^[0-9a-f]{64}$/, 'kernel-consumed session fingerprint is unchanged')
 
@@ -181,13 +189,19 @@ describe('principal credentialFingerprint (alias-invariant, secret-free)', () =>
     assert.equal(broker.syncObservedCsrfToken(origin, { runId, session: 'no-such-jar' }, 'tok-observed-1', 'meta'), null)
     // C93 M1: stateless dispatches bind no table jar (lazy skip); a CSRF-bound dispatch creates it.
     assert.equal(broker.syncObservedCsrfToken(origin, scope, 'tok-observed-0', 'meta'), null)
-    await broker.executeHttp({ ...base, pathAndQuery: '/me', csrfBind: true }, grant, AbortSignal.timeout(5_000))
+    await broker.executeHttp({
+      hopCustody: 'host_choreography',
+      ...base, pathAndQuery: '/me', csrfBind: true }, grant, AbortSignal.timeout(5_000))
     const g1 = broker.syncObservedCsrfToken(origin, scope, 'tok-observed-1', 'meta')
     const g2 = broker.syncObservedCsrfToken(`${origin}/settings/index`, scope, 'tok-observed-2', 'hidden_input')
     assert.ok(typeof g1 === 'number' && typeof g2 === 'number' && g2 > g1, 'generation stamps are monotonic')
-    await broker.executeHttp({ ...base, pathAndQuery: '/settings/profile', csrfBind: true }, grant, AbortSignal.timeout(5_000))
+    await broker.executeHttp({
+      hopCustody: 'host_choreography',
+      ...base, pathAndQuery: '/settings/profile', csrfBind: true }, grant, AbortSignal.timeout(5_000))
     assert.equal(seen.at(-1)?.['x-csrf-token'], 'tok-observed-2')
-    await broker.executeHttp({ ...base, pathAndQuery: '/other', csrfBind: true }, grant, AbortSignal.timeout(5_000))
+    await broker.executeHttp({
+      hopCustody: 'host_choreography',
+      ...base, pathAndQuery: '/other', csrfBind: true }, grant, AbortSignal.timeout(5_000))
     assert.equal(seen.at(-1)?.['x-csrf-token'], 'tok-observed-1')
     runAllRunDisposers(runId)
   })

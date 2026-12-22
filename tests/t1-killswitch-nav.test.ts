@@ -122,7 +122,7 @@ test('H-1 + M-18: serve.ts wires shared globalKillSwitch & store; HTTP /api/ops/
 
   // Before trip -> broker allows traffic
   const okBefore = await broker.executeHttp(
-    { origin: 'https://app.example.test', method: 'GET', pathAndQuery: '/ok' },
+    { hopCustody: 'host_choreography', origin: 'https://app.example.test', method: 'GET', pathAndQuery: '/ok' },
     makeGrant('tenant-alpha'),
     caller.signal,
   )
@@ -154,11 +154,13 @@ test('H-1 + M-18: serve.ts wires shared globalKillSwitch & store; HTTP /api/ops/
 
   // Broker enforces tenant-alpha halt while tenant-beta continues!
   await assert.rejects(
-    broker.executeHttp({ origin: 'https://app.example.test', method: 'GET', pathAndQuery: '/alpha' }, makeGrant('tenant-alpha'), caller.signal),
+    broker.executeHttp({
+      hopCustody: 'host_choreography',
+      origin: 'https://app.example.test', method: 'GET', pathAndQuery: '/alpha' }, makeGrant('tenant-alpha'), caller.signal),
     KillSwitchTrippedError,
   )
   const betaRes = await broker.executeHttp(
-    { origin: 'https://app.example.test', method: 'GET', pathAndQuery: '/beta' },
+    { hopCustody: 'host_choreography', origin: 'https://app.example.test', method: 'GET', pathAndQuery: '/beta' },
     makeGrant('tenant-beta'),
     caller.signal,
   )
@@ -173,7 +175,7 @@ test('H-1 + M-18: serve.ts wires shared globalKillSwitch & store; HTTP /api/ops/
   })
   assert.equal(resetTenantRes.status, 200)
   const alphaAfterReset = await broker.executeHttp(
-    { origin: 'https://app.example.test', method: 'GET', pathAndQuery: '/alpha-ok' },
+    { hopCustody: 'host_choreography', origin: 'https://app.example.test', method: 'GET', pathAndQuery: '/alpha-ok' },
     makeGrant('tenant-alpha'),
     caller.signal,
   )

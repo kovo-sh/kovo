@@ -55,9 +55,17 @@ export interface StateChangeApprovalContext {
   confirmedGraphqlEndpoints?: readonly string[] | undefined
   /** Optional assignment ID binding a grant to a specific worker assignment (`H-4`). */
   assignmentId?: string | undefined
-  /** Host-stamped custody of the sending hop (`HopCustody`); absent = undeclared (no local-lab recon guard). */
-  hopCustody?: HopCustody | undefined
+  /** Host-stamped custody of the sending hop ({@link BrokerHopCustody}): the broker always forwards one. */
+  hopCustody?: BrokerHopCustody | undefined
 }
+
+/**
+ * Host-stamped custody of every broker hop: a prove-host {@link HopCustody}, or `host_choreography` = a host-owned
+ * operator/remediation send outside any agent round (operator-declared world setup or teardown, a patch-retest replay
+ * of a confirmed proof), unrestricted in local-lab like a prove round. Required on every broker request, so an
+ * unstamped hop (which would skip the local-lab recon guard) is a compile error.
+ */
+export type BrokerHopCustody = HopCustody | 'host_choreography'
 
 /** Typed refusal of a local-lab state change from a `shared_explore` hop that is not host-classified non-destructive. */
 export interface SharedReconStateChangeRefusal {

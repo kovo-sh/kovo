@@ -425,6 +425,7 @@ describe('run-scoped baseline persona SessionJar', () => {
       persona: 'owner',
       runId: 'run-jar',
       assignmentId: 'threat_model',
+      hopCustody: 'host_choreography' as const,
     }
     await broker.executeHttp(harvestReq, grant, signal)
 
@@ -439,6 +440,7 @@ describe('run-scoped baseline persona SessionJar', () => {
     // A later plain persona read from another assignment of the same run (no session label, no csrfBind).
     await broker.executeHttp(
       {
+        hopCustody: 'host_choreography',
         origin: JAR_ORIGIN,
         method: 'GET',
         pathAndQuery: '/api/me',

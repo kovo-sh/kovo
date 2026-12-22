@@ -286,6 +286,7 @@ async function hopSameSite(
   let rawHeaders: Record<string, string> = {}
   const res = await broker.executeHttp(
     {
+      hopCustody: 'host_choreography',
       origin: ORIGIN,
       method: 'POST',
       pathAndQuery: hop.pathAndQuery ?? '/api/v1/registries/r-7',
@@ -1039,14 +1040,26 @@ describe('shared H1/H2 CSRF carrier binder', () => {
       test('urlencoded + multipart submits carry the form-field token only (no server-scraped companions)', async () => {
         await withTransport(transport, async (send, twin) => {
           const session = `${transport}-form`
-          await send({ method: 'GET', pathAndQuery: '/form', ...scope(session) })
+          await send({
+            hopCustody: 'host_choreography',
+            method: 'GET',
+            pathAndQuery: '/form',
+            ...scope(session),
+          })
           const urlencoded = await send({
+            hopCustody: 'host_choreography',
             ...{ method: 'POST', pathAndQuery: '/submit', ...scope(session) },
             headers: { 'content-type': 'application/x-www-form-urlencoded' },
             body: 'title=first',
           })
-          await send({ method: 'GET', pathAndQuery: '/form', ...scope(session) })
           await send({
+            hopCustody: 'host_choreography',
+            method: 'GET',
+            pathAndQuery: '/form',
+            ...scope(session),
+          })
+          await send({
+            hopCustody: 'host_choreography',
             ...{ method: 'POST', pathAndQuery: '/submit', ...scope(session) },
             headers: { 'content-type': 'multipart/form-data' },
             multipartParts: [{ name: 'title', contentType: 'text/plain', content: 'second' }],
@@ -1081,13 +1094,20 @@ describe('shared H1/H2 CSRF carrier binder', () => {
       test('a response-header token echoes under its discovered header name; a configured name wins', async () => {
         await withTransport(transport, async (send, twin) => {
           const session = `${transport}-hdr`
-          await send({ method: 'GET', pathAndQuery: '/bootstrap', ...scope(session) })
+          await send({
+            hopCustody: 'host_choreography',
+            method: 'GET',
+            pathAndQuery: '/bootstrap',
+            ...scope(session),
+          })
           const json = { 'content-type': 'application/json' }
           await send({
+            hopCustody: 'host_choreography',
             ...{ method: 'POST', pathAndQuery: '/api', ...scope(session) },
             ...{ headers: json, body: '{"a":1}' },
           })
           await send({
+            hopCustody: 'host_choreography',
             ...{ method: 'POST', pathAndQuery: '/api', ...scope(session) },
             ...{ headers: json, body: '{"a":2}', csrfBind: { headerName: 'X-App-Guard' } },
           })
@@ -1106,8 +1126,14 @@ describe('shared H1/H2 CSRF carrier binder', () => {
       test('csrfBind off carries neither header nor field nor companion (0-FP clean twin)', async () => {
         await withTransport(transport, async (send, twin) => {
           const session = `${transport}-off`
-          await send({ method: 'GET', pathAndQuery: '/form', ...scope(session) })
           await send({
+            hopCustody: 'host_choreography',
+            method: 'GET',
+            pathAndQuery: '/form',
+            ...scope(session),
+          })
+          await send({
+            hopCustody: 'host_choreography',
             ...{ method: 'POST', pathAndQuery: '/submit', session, runId: `run-${session}` },
             headers: { 'content-type': 'application/x-www-form-urlencoded' },
             body: 'title=bare',

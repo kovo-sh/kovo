@@ -63,7 +63,9 @@ async function runPair(cookieA: string, cookieB: string) {
   const broker = new RequestBroker({ resolve: async () => [publicAddr], transport: okTransport() })
   const grant = makeGrant([cookiePersona('org_a_owner', cookieA), cookiePersona('org_b_owner', cookieB)])
   const signal = AbortSignal.timeout(30_000)
-  const request = (persona: string) => ({ origin, method: 'GET' as const, pathAndQuery: '/api/v1/me', persona })
+  const request = (persona: string) => ({
+    origin, method: 'GET' as const, pathAndQuery: '/api/v1/me', persona, hopCustody: 'host_choreography' as const,
+  })
   const first = await broker.executeHttp(request('org_a_owner'), grant, signal)
   return { broker, grant, signal, request, first }
 }

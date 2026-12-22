@@ -309,6 +309,7 @@ async function drive(twin: Twin, steps: readonly Step[]): Promise<Hop[]> {
       step.before?.()
       const res = await broker.executeHttp(
         {
+          hopCustody: 'host_choreography',
           origin,
           method: step.method,
           pathAndQuery: step.path,

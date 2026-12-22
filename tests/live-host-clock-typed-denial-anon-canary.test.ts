@@ -78,7 +78,13 @@ describe('live egress fact-log host clock stamp', () => {
     } as unknown as V9EgressCtx
     const transport = createV9BrokerTransport(ctx)
     for (let i = 0; i < 3; i += 1)
-      await transport({ origin, method: 'GET', path: `/r/${i}`, headers: {} })
+      await transport({
+        hopCustody: 'isolated_prove',
+        origin,
+        method: 'GET',
+        path: `/r/${i}`,
+        headers: {},
+      })
     const stamps = ['ts-1', 'ts-2', 'ts-3'].map(id => {
       const fact = factLog.getExchange(id)
       assert.ok(fact, `${id} recorded on the fact log`)

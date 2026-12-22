@@ -152,6 +152,7 @@ async function sandwich(app: RequestListener, steps: readonly Step[]) {
       if (mint) canaries.push({ handle: 'kovo-mint-1', kind: 'mutationCanary', plaintext: mint })
       const headers: Record<string, string> = mint ? { [HOP_HEADER]: mint } : {}
       const res = await transport({
+        hopCustody: 'isolated_prove',
         origin,
         method: 'GET',
         path: PATH,

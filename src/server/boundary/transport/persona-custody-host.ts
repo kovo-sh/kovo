@@ -125,7 +125,10 @@ export const PERSONA_LIVENESS_PROBE_CLASS = 'session_liveness'
  */
 export function createCustodyHost(io: {
   readonly personaHandle: string
-  readonly request: Pick<BrokerHttpRequest, 'runId' | 'assignmentId' | 'scopeRevision'>
+  readonly request: Pick<
+    BrokerHttpRequest,
+    'runId' | 'assignmentId' | 'scopeRevision' | 'hopCustody'
+  >
   /** Send through the full broker pipeline without auto re-auth; `headers` = candidate persona headers (or `null`). */
   send(
     probe: BrokerHttpRequest,
@@ -148,6 +151,7 @@ export function createCustodyHost(io: {
       pathAndQuery: liveness.pathAndQuery,
       disableAutoReauth: true,
       followRedirects: false,
+      hopCustody: request.hopCustody,
       probeClass: PERSONA_LIVENESS_PROBE_CLASS,
       ...(persona ? { personaHandle: io.personaHandle } : {}),
       ...(request.runId !== undefined ? { runId: request.runId } : {}),

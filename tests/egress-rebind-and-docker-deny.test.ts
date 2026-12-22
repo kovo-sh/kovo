@@ -238,7 +238,12 @@ test('P2-3 broker: validation uses the real scheme + port, so Docker control end
     for (const origin of ['http://127.0.0.1:2375', 'http://docker-proxy:2375']) {
       await assert.rejects(
         broker.executeHttp(
-          { origin, method: 'GET', pathAndQuery: '/containers/json' },
+          {
+            hopCustody: 'host_choreography',
+            origin,
+            method: 'GET',
+            pathAndQuery: '/containers/json',
+          },
           grant,
           AbortSignal.timeout(3_000),
         ),

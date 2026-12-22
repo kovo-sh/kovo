@@ -258,7 +258,7 @@ describe('fail-closed approval judge, breaker, and admission', () => {
       const signal = AbortSignal.timeout(5_000)
 
       const first = await broker.executeHttp(
-        { origin, method: 'GET', pathAndQuery: '/probe/1', probeClass: tc.probeClass },
+        { hopCustody: 'host_choreography', origin, method: 'GET', pathAndQuery: '/probe/1', probeClass: tc.probeClass },
         grant,
         signal,
       )
@@ -267,7 +267,7 @@ describe('fail-closed approval judge, breaker, and admission', () => {
 
       await assert.rejects(
         broker.executeHttp(
-          { origin, method: 'GET', pathAndQuery: '/probe/2', probeClass: tc.probeClass },
+          { hopCustody: 'host_choreography', origin, method: 'GET', pathAndQuery: '/probe/2', probeClass: tc.probeClass },
           grant,
           signal,
         ),
@@ -307,7 +307,9 @@ describe('fail-closed approval judge, breaker, and admission', () => {
       clock += 1_000 // pace past the per-origin RPS limiter while staying inside the 30s window
       statusToReturn = i % 2 === 0 ? 500 : 501
       const res = await broker.executeHttp(
-        { origin, method: 'GET', pathAndQuery: `/search/${i}`, ...(i % 3 === 0 ? {} : { probeClass: 'sqli_boolean' }) },
+        {
+          hopCustody: 'host_choreography',
+          origin, method: 'GET', pathAndQuery: `/search/${i}`, ...(i % 3 === 0 ? {} : { probeClass: 'sqli_boolean' }) },
         grant,
         signal,
       )
@@ -319,20 +321,22 @@ describe('fail-closed approval judge, breaker, and admission', () => {
     assert.equal(broker.getCircuitState(origin).failures5xx, 0)
 
     // Sibling healthy route continues to succeed.
-    const sibling = await broker.executeHttp({ origin, method: 'GET', pathAndQuery: '/healthy' }, grant, signal)
+    const sibling = await broker.executeHttp({
+      hopCustody: 'host_choreography',
+      origin, method: 'GET', pathAndQuery: '/healthy' }, grant, signal)
     assert.equal(sibling.status, 200)
 
     // Non-500/501 5xx (e.g. 507) under an injection probeClass is NOT exempt and trips at threshold5xx=2.
     statusToReturn = 507
     const first507 = await broker.executeHttp(
-      { origin, method: 'GET', pathAndQuery: '/storage/1', probeClass: 'sqli_boolean' },
+      { hopCustody: 'host_choreography', origin, method: 'GET', pathAndQuery: '/storage/1', probeClass: 'sqli_boolean' },
       grant,
       signal,
     )
     assert.equal(first507.status, 507)
     await assert.rejects(
       broker.executeHttp(
-        { origin, method: 'GET', pathAndQuery: '/storage/2', probeClass: 'sqli_boolean' },
+        { hopCustody: 'host_choreography', origin, method: 'GET', pathAndQuery: '/storage/2', probeClass: 'sqli_boolean' },
         grant,
         signal,
       ),
@@ -522,6 +526,7 @@ describe('redirect, state-change, and approved-pattern scoping', () => {
 
     await assert.rejects(
       broker.executeHttp({
+        hopCustody: 'host_choreography',
         origin: PUBLIC_ORIGIN,
         method: 'POST',
         pathAndQuery: '/safe-update',
@@ -559,6 +564,7 @@ describe('redirect, state-change, and approved-pattern scoping', () => {
     })
 
     const res = await broker.executeHttp({
+      hopCustody: 'host_choreography',
       origin: PUBLIC_ORIGIN,
       method: 'POST',
       pathAndQuery: '/safe-update',
@@ -596,6 +602,7 @@ describe('redirect, state-change, and approved-pattern scoping', () => {
     })
 
     const res = await broker.executeHttp({
+      hopCustody: 'host_choreography',
       origin: PUBLIC_ORIGIN,
       method: 'GET',
       pathAndQuery: '/start',
@@ -640,6 +647,7 @@ describe('redirect, state-change, and approved-pattern scoping', () => {
       })
       await assert.rejects(
         broker.executeHttp({
+          hopCustody: 'host_choreography',
           origin: PUBLIC_ORIGIN,
           method: c.method,
           pathAndQuery: c.pathAndQuery,
@@ -666,6 +674,7 @@ describe('redirect, state-change, and approved-pattern scoping', () => {
 
     await assert.rejects(
       broker.executeHttp({
+        hopCustody: 'host_choreography',
         origin: PUBLIC_ORIGIN,
         method: 'POST',
         pathAndQuery: '/api/query',
@@ -694,6 +703,7 @@ describe('redirect, state-change, and approved-pattern scoping', () => {
     })
 
     const res = await broker.executeHttp({
+      hopCustody: 'host_choreography',
       origin: PUBLIC_ORIGIN,
       method: 'POST',
       pathAndQuery: '/api/query',
@@ -1031,6 +1041,7 @@ describe('persona-scoped request binding', () => {
       pathAndQuery: '/api/v1/settings',
       persona: handle,
       session: 'shared-label',
+      hopCustody: 'host_choreography' as const,
     })
 
     await broker.executeHttp(request('persona_a'), grant, signal)
@@ -1074,7 +1085,7 @@ describe('persona-scoped request binding', () => {
     const signal = AbortSignal.timeout(30_000)
     const read = async (handle: string) => {
       const exchange = await broker.executeHttp(
-        { origin, method: 'GET', pathAndQuery: '/api/v1/settings', persona: handle },
+        { hopCustody: 'host_choreography', origin, method: 'GET', pathAndQuery: '/api/v1/settings', persona: handle },
         grant,
         signal,
       )
@@ -1115,12 +1126,16 @@ describe('persona-scoped request binding', () => {
     const signal = AbortSignal.timeout(30_000)
 
     // persona_b legitimately establishes ownership of session_b first.
-    await broker.executeHttp({ origin, method: 'GET', pathAndQuery: '/api/v1/settings', persona: 'persona_b' }, grant, signal)
+    await broker.executeHttp({
+      hopCustody: 'host_choreography',
+      origin, method: 'GET', pathAndQuery: '/api/v1/settings', persona: 'persona_b' }, grant, signal)
 
     // Now the same login session is presented for persona_a. The broker fails closed, so the wrong
     // tenant is never even fetched — not for a read, and not for a claim drawn from one.
     await assert.rejects(
-      broker.executeHttp({ origin, method: 'GET', pathAndQuery: '/api/v1/settings', persona: 'persona_a' }, grant, signal),
+      broker.executeHttp({
+        hopCustody: 'host_choreography',
+        origin, method: 'GET', pathAndQuery: '/api/v1/settings', persona: 'persona_a' }, grant, signal),
       /Persona scope mismatch/,
     )
     assert.equal(brokerPersonaScopeMismatches(broker).length, 1)
@@ -1142,7 +1157,9 @@ describe('persona-scoped request binding', () => {
       persona('persona_b', 'cookie', 'rb_sid=other_login_session'),
     ], storage)
     const signal = AbortSignal.timeout(30_000)
-    const request = (handle: string) => ({ origin, method: 'GET' as const, pathAndQuery: '/api/v1/settings', persona: handle })
+    const request = (handle: string) => ({
+      origin, method: 'GET' as const, pathAndQuery: '/api/v1/settings', persona: handle, hopCustody: 'host_choreography' as const,
+    })
 
     const first = await broker.executeHttp(request('persona_a'), grant, signal)
     assert.equal(first.status, 200, 'the first persona to use a session owns it')
@@ -1171,7 +1188,9 @@ describe('persona-scoped request binding', () => {
     const broker = new RequestBroker({ resolve: async () => [publicAddr], transport })
     const grant = makeGrant([persona('persona_a', 'bearer', 'token-a')])
     await assert.rejects(
-      broker.executeHttp({ origin, method: 'GET', pathAndQuery: '/api/v1/settings', persona: 'ghost' }, grant, AbortSignal.timeout(5_000)),
+      broker.executeHttp({
+        hopCustody: 'host_choreography',
+        origin, method: 'GET', pathAndQuery: '/api/v1/settings', persona: 'ghost' }, grant, AbortSignal.timeout(5_000)),
       BrokerDenied,
     )
   })

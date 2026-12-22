@@ -72,7 +72,9 @@ test('H-14: HostFactLog.recordBrokerExchange signs wireCredentialProvenance dire
     secrets: [{ value: SECRET, placeholder: '[persona:bob:secret]' }],
   })
 
-  const req: BrokerHttpRequest = { origin: ORIGIN, method: 'GET', pathAndQuery: '/admin/stats', persona: 'bob' }
+  const req: BrokerHttpRequest = {
+    hopCustody: 'host_choreography',
+    origin: ORIGIN, method: 'GET', pathAndQuery: '/admin/stats', persona: 'bob' }
   const ex = await broker.executeHttp(req, grant, AbortSignal.timeout(5_000))
 
   const log = new HostFactLog({ signingKey: SIGNING_KEY })

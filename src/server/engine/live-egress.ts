@@ -143,7 +143,7 @@ export type V9EngineHttpRequest = EngineHttpRequest & {
   /** EP-W1 M4c telemetry only: the host surface sending this hop (absent = counted `fact_log.origin_kind.unstamped`). */
   readonly originKind?: ExchangeOriginKind
   /** Host-stamped hop custody: a `shared_explore` hop's local-lab state change must be host-classified non-destructive. */
-  readonly hopCustody?: HopCustody
+  readonly hopCustody: HopCustody
 }
 /** A held broker quiesce lease: the barrier worker that opened it + its explicit token (never ambient state). */
 export interface V9QuiesceHold {
@@ -357,7 +357,7 @@ export function toBrokerRequest(
       ...(typeof req.followRedirects === 'boolean' ? { followRedirects: req.followRedirects } : {}),
       ...(req.disableAutoReauth === true ? { disableAutoReauth: true } : {}),
       ...(req.rawRateLimitProbe === true ? { rawRateLimitProbe: true } : {}),
-      ...(req.hopCustody !== undefined ? { hopCustody: req.hopCustody } : {}),
+      hopCustody: req.hopCustody,
       ...hostCookieCustodyBrokerFields(req.hostCookieCustody),
       ...(req.forkDial ? { forkDial: req.forkDial } : {}),
       runId: e.run.id,

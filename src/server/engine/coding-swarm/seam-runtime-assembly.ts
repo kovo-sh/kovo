@@ -38,17 +38,13 @@ import {
   grantProvePersonaAttestationsOf,
 } from '../../verify/coding-prove/support/host-tenancy-helpers.ts'
 import { bodyTruncatedMark as truncationMark } from '../../verify/coding-prove/prove-web-response.ts'
-import {
-  readRawCapture,
-  type EngineHttpResponse,
-  type Option7HttpTransport,
-} from '../engine-contracts.ts'
+import { readRawCapture, type EngineHttpResponse } from '../engine-contracts.ts'
 import { compileSecretMatcher, redactJsonValue, redactWithMatcher } from '../../redact.ts'
 import { normalizeOriginAllowlist, V9BrokerPolicyRejection } from '../broker-policy.ts'
 import { HostQuarantinedError } from '../../boundary/transport/origin-budget-breaker.ts'
 import { socketLossOf } from '../../core/coverage/prove-outcome-classifier.ts'
 import { isBodilessReadMethod } from '../../core/http/method-semantics.ts'
-import type { V9Option7ExecutionSeam } from '../index.ts'
+import type { V9BrokerHttpTransport, V9Option7ExecutionSeam } from '../index.ts'
 import type { V9EngineHttpRequest, V9QuiesceHold } from '../live-egress.ts'
 import { projectExactScrubbedWireView } from '../live-wire-body.ts'
 import {
@@ -302,7 +298,7 @@ export function createSeamSend(
   st: SeamBridgeState,
   personaTenants: ReadonlyMap<string, string | null>,
   observe: (exchange: ResponseExchange) => void,
-  transport: Option7HttpTransport,
+  transport: V9BrokerHttpTransport,
 ): { send: SeamSend; proveSend: SeamProveSend } {
   const recoveryFor = resolveOriginRecoveryPolicies(st.runId)
   const refuse = (refusal: SeamBrokerRefusal): never => {

@@ -11,12 +11,15 @@
  *
  * The read-only method fence (`ADJUDICATOR_READ_ONLY`) stays in the seam send, before this transport is reached.
  */
-import type { Option7HttpTransport } from './engine-contracts.ts'
+import type { V9BrokerHttpTransport } from './index.ts'
 import type { V9LiveMetrics } from './live-bootstrap.ts'
 import { createV9BrokerTransport, type RunDeadline, type V9EgressCtx } from './live-egress.ts'
 
 /** Open the adjudicator's broker transport over `e`'s run broker, its run limit bound to `deadline`. */
-export function openAdjudicatorEgress(e: V9EgressCtx, deadline: RunDeadline): Option7HttpTransport {
+export function openAdjudicatorEgress(
+  e: V9EgressCtx,
+  deadline: RunDeadline,
+): V9BrokerHttpTransport {
   const metrics: V9LiveMetrics = {
     probesSent: 0,
     costUsd: 0,

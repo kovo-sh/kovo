@@ -243,6 +243,7 @@ test('seam port: a commit-registered credential is admitted on its own origin on
   const send = (token: string, over: Partial<BrokerHttpRequest> = {}) =>
     broker.executeHttp(
       {
+        hopCustody: 'host_choreography',
         origin: ORIGIN,
         method: 'GET',
         pathAndQuery: '/clients',

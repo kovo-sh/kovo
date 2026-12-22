@@ -640,6 +640,7 @@ function createSessionSetupTransport(
           sessionGroupRole: req.arm === 'control' ? 'control' : 'setup',
           csrfBind: method !== 'GET' && method !== 'HEAD',
           followRedirects: req.followRedirects ?? false,
+          hopCustody: 'host_choreography',
           assignmentId,
           timeoutMs: breaker.requestTimeoutMs,
           secrets,

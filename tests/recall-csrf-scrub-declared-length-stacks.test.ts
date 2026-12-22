@@ -60,6 +60,7 @@ describe('recordBrokerProveHop projects the live-seam exact wire view', () => {
     origin: 'http://127.0.0.1:1',
     method: 'GET',
     pathAndQuery: '/records',
+    hopCustody: 'isolated_prove',
   } as const
   // Only the fields the hop tail reads: the broker's redacted projection beside the wire's own header plane.
   const response = {

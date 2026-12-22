@@ -168,6 +168,8 @@ export abstract class BrokerH1ExchangeBase extends BrokerH2ExchangeBase {
         isRaceBurst: options.raceBurst === true,
         runId: req.runId,
         assignmentId: req.assignmentId,
+        // The redirect target's write is judged under the same host-stamped custody as the original hop.
+        hopCustody: req.hopCustody,
       },
       grant,
     )

@@ -140,6 +140,7 @@ async function sendOnce(path: string, originKind: ExchangeOriginKind | undefined
   const factLog = new HostFactLog()
   const { ctx, events, counts } = egressCtx(factLog)
   const res = await createV9BrokerTransport(ctx)({
+    hopCustody: 'isolated_prove',
     origin,
     method: 'GET',
     path,

@@ -432,7 +432,9 @@ test('v3 upload: Tier 3 gating, webshell & 256 KiB rejection, and upload_probe i
     // Tier 1 and Tier 2 reject multipartParts
     for (const tier of [1, 2] as const) {
       await assert.rejects(
-        broker.executeHttp({ origin, method: 'POST', pathAndQuery: '/api/upload/inline', multipartParts: benignPart }, makeLabGrant(origin, { tier }), sig),
+        broker.executeHttp({
+          hopCustody: 'host_choreography',
+          origin, method: 'POST', pathAndQuery: '/api/upload/inline', multipartParts: benignPart }, makeLabGrant(origin, { tier }), sig),
         BrokerDenied,
         `multipart upload must be denied at Tier ${tier}`,
       )
@@ -441,7 +443,7 @@ test('v3 upload: Tier 3 gating, webshell & 256 KiB rejection, and upload_probe i
     // Tier 3 without HITL approval raises BrokerApprovalRequired
     await assert.rejects(
       broker.executeHttp(
-        { origin, method: 'POST', pathAndQuery: '/api/upload/inline', multipartParts: benignPart },
+        { hopCustody: 'host_choreography', origin, method: 'POST', pathAndQuery: '/api/upload/inline', multipartParts: benignPart },
         makeLabGrant(origin, { tier: 3, isStateChangeApproved: tier3ApprovalRequired }),
         sig,
       ),
@@ -457,6 +459,7 @@ test('v3 upload: Tier 3 gating, webshell & 256 KiB rejection, and upload_probe i
       await assert.rejects(
         broker.executeHttp(
           {
+            hopCustody: 'host_choreography',
             origin,
             method: 'POST',
             pathAndQuery: '/api/upload/inline',
@@ -474,6 +477,7 @@ test('v3 upload: Tier 3 gating, webshell & 256 KiB rejection, and upload_probe i
     await assert.rejects(
       broker.executeHttp(
         {
+          hopCustody: 'host_choreography',
           origin,
           method: 'POST',
           pathAndQuery: '/api/upload/inline',

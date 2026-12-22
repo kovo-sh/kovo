@@ -585,7 +585,8 @@ describe('round jar key: a round page and kovo.http ride ONE broker jar on every
         brokerScope: liveJarScopeOf(core.runId, tapRound, tapRound.scopeRef),
       })
       assert.deepEqual(await tap(h.site, { method: 'POST', postData: '{}' }), ['fulfill:200'])
-      assert.deepEqual(h.admissions, [{ kind: 'hop_lease' }])
+      // `HOP_LEASE_ONLY` stamps the page hop's host custody: a non-round page hop is a shared explore hop.
+      assert.deepEqual(h.admissions, [{ kind: 'hop_lease', hopCustody: 'shared_explore' }])
       // The jar a round `kovo.http` hop rides (`live-egress` broker request) and `user.loginAs` mints into.
       const httpJar = resolveJarKey({
         runId: core.runId,

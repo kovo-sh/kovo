@@ -69,6 +69,7 @@ function wireBroker(wire: string[]): RequestBroker {
 }
 
 const foreignPatch = (assignmentId: string): BrokerHttpRequest => ({
+  hopCustody: 'host_choreography',
   origin: ORIGIN,
   method: 'PATCH',
   pathAndQuery: '/api/items/1',

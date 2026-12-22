@@ -29,7 +29,11 @@ import {
   resolveHostTimeoutConfig,
 } from '../src/server/boundary/transport/origin-budget-breaker.ts'
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
-import { createV9BrokerTransport, type V9EgressCtx } from '../src/server/engine/live-egress.ts'
+import {
+  createV9BrokerTransport,
+  type V9EgressCtx,
+  type V9EngineHttpRequest,
+} from '../src/server/engine/live-egress.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
 
 /** Direct kernel explore calls with no engine stop gate (auto-matrix proofs always admitted). */
@@ -163,7 +167,7 @@ function seamRuntime(): RuntimeUnderTest {
       listEndpoints: () => [],
       run: (id: string) => ({ id, approvedPersonaIds: ['principal_a'], budgetUsd: 5, spentUsd: 0 }),
     },
-    v9Transport: (req: EngineHttpRequest) => {
+    v9Transport: (req: V9EngineHttpRequest) => {
       sent.push(req)
       return transport(req)
     },

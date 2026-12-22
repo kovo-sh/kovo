@@ -66,9 +66,14 @@ function seamBrowserBinding(st: SeamKernelState, leases: RoundLeases | null): Pr
   return {
     kind: 'bound',
     forRound: quiesceOf =>
-      withBrowserQuiesce(browser, async origin =>
-        roundHopAdmission(await quiesceOf(origin), leases, 'kovo.browser'),
-      ),
+      withBrowserQuiesce(browser, async origin => {
+        // Every page hop carries its round's host-stamped custody: a shared explore page write meets the recon guard.
+        const quiesce = await quiesceOf(origin)
+        return {
+          ...roundHopAdmission(quiesce, leases, 'kovo.browser'),
+          hopCustody: quiesce.hopCustody,
+        }
+      }),
     // The CORS browser witness: the run browser's Mode 2 cross-site read, seeding only the read persona's own cookies.
     crossOriginRead: crossOriginRead
       ? { kind: 'bound', read: crossOriginRead }

@@ -436,6 +436,7 @@ async function prove(t: Pick<TestContext, 'after'>, twin: Twin) {
     send: async (actor, req, sig) => {
       const url = new URL(req.url)
       const brokerReq: BrokerHttpRequest = {
+        hopCustody: 'host_choreography',
         origin: url.origin,
         method: req.method.toUpperCase() as HttpMethod,
         pathAndQuery: `${url.pathname}${url.search}`,

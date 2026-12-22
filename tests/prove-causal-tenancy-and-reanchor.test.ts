@@ -454,6 +454,7 @@ function directProveHost(t: TestContext, origin: string) {
     send: async (actor, req, signal) => {
       const url = new URL(req.url)
       const brokerReq: BrokerHttpRequest = {
+        hopCustody: 'host_choreography',
         origin: url.origin,
         method: req.method.toUpperCase() as HttpMethod,
         pathAndQuery: `${url.pathname}${url.search}`,

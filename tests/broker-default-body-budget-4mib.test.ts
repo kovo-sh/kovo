@@ -52,7 +52,12 @@ async function fetchSized(totalBytes: number) {
     transport: sizedTransport(totalBytes, seen),
   })
   const result = await broker.executeHttp(
-    { origin, method: 'GET', pathAndQuery: '/assets/application.css' },
+    {
+      hopCustody: 'host_choreography',
+      origin,
+      method: 'GET',
+      pathAndQuery: '/assets/application.css',
+    },
     grant,
     AbortSignal.timeout(30_000),
   )

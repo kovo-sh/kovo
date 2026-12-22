@@ -86,6 +86,7 @@ export async function cleanupStagedEntities(input: {
         runId: input.runId,
         ...(input.assignmentId ? { assignmentId: input.assignmentId } : {}),
         followRedirects: false,
+        hopCustody: 'host_choreography',
         timeoutMs: 10_000,
       }, input.grant, input.signal)
       if (exchange.status < 200 || exchange.status >= 300) {
