@@ -576,6 +576,7 @@ export class LabAttachForkRouter {
         rewrite,
         staged,
         volume,
+        addHosts: [],
         owner: supervisor.ownerExtraLabels(),
       })
       assertSandboxRuleArgv(argv, 'lab')

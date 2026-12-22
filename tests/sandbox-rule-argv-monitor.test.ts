@@ -216,6 +216,21 @@ describe('SANDBOX-RULE argv monitor: admitted lab argvs', () => {
   })
 })
 
+describe('SANDBOX-RULE argv monitor: --add-host targets', () => {
+  test('admits loopback and RFC 1918 container-bridge IPv4 pins', () => {
+    for (const entry of [
+      'postgres:172.18.0.9',
+      'db:10.88.0.5',
+      'pg:192.168.10.4',
+      'app_db_1:172.31.255.254',
+      'svc.internal:127.0.0.1',
+    ]) {
+      admits('run', withFlags(labRunArgs(), ['--add-host', entry]))
+      admits('run', withFlags(labRunArgs(), [`--add-host=${entry}`]))
+    }
+  })
+})
+
 describe('SANDBOX-RULE argv monitor: rejected run/create flags', () => {
   const forbidden: readonly (readonly string[])[] = [
     ['--privileged'],
@@ -247,6 +262,21 @@ describe('SANDBOX-RULE argv monitor: rejected run/create flags', () => {
     ['--group-add', '0'],
     ['--group-add=docker'],
     ['--add-host', 'foo:host-gateway'],
+    ['--add-host', 'pg:169.254.169.254'],
+    ['--add-host', 'pg:8.8.8.8'],
+    ['--add-host', 'pg:host-gateway'],
+    ['--add-host', 'pg:0.0.0.0'],
+    ['--add-host', 'pg:172.32.0.1'],
+    ['--add-host', 'pg:172.15.255.254'],
+    ['--add-host', 'pg:192.169.0.1'],
+    ['--add-host', 'pg:127.0.0.2'],
+    ['--add-host', 'pg:010.0.0.1'],
+    ['--add-host', 'pg:10.1'],
+    ['--add-host', 'pg:fe80::1'],
+    ['--add-host', 'pg:::1'],
+    ['--add-host', 'pg=172.18.0.9'],
+    ['--add-host', '-pg:172.18.0.9'],
+    ['--add-host', ':172.18.0.9'],
     ['--userns', 'keep-id:uid=0,gid=0'],
     ['--mount', 'type=volume,source=v,target=/d,relabel=private'],
     ['--sysctl', 'net.ipv4.ip_forward=1'],

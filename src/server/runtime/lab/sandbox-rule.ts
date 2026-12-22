@@ -12,7 +12,7 @@
  * container-engine control socket (or a directory that contains one).
  *
  * Worker portability forms (c58 M4) are admitted only in their exact safe shapes: `--group-add <gid>` with a positive
- * numeric GID, `--add-host <alias>:127.0.0.1` (the container's own loopback only), `--userns keep-id:uid=<n>,gid=<n>`
+ * numeric GID, `--add-host <alias>:<127.0.0.1 | RFC 1918 bridge IPv4>` (`sandbox-rule-add-host.ts`), `--userns keep-id:uid=<n>,gid=<n>`
  * with positive numeric ids, and `relabel=private` (SELinux `:Z`) on an already-validated bind `--mount`.
  *
  * c58 launch forms: `logs [--timestamps] --tail <n>` for bounded log reads. `--env-file`, `image load` and custom
@@ -22,6 +22,7 @@
  * twice through different aliases is refused, so the engine can never pick a different alias than the check read.
  */
 import { posix } from 'node:path'
+import { checkLabAddHost } from './sandbox-rule-add-host.ts'
 import { checkLabBridgeIp, checkLabDnsServer } from './sandbox-rule-dns.ts'
 
 /** Engine verbs with a reviewed grammar; `volume` / `network` / `image` / `container` dispatch on a sub-verb. */
@@ -163,13 +164,6 @@ const GROUP_ADD = valueFlag(value =>
   /^[1-9]\d*$/.test(value) && Number.isSafeInteger(Number(value))
     ? null
     : `--group-add "${value}" must be a positive numeric gid`,
-)
-
-/** `alias:127.0.0.1` only: names resolve to the container's own loopback (never `host-gateway` or another IP). */
-const ADD_HOST_LOOPBACK = valueFlag(value =>
-  /^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?:127\.0\.0\.1$/.test(value)
-    ? null
-    : `--add-host "${value}" must map a plain alias to 127.0.0.1`,
 )
 
 /** Rootless Podman `keep-id` remap onto a positive numeric `uid` / `gid` (never `host` or a uid/gid 0 mapping). */
@@ -334,7 +328,7 @@ const CONTAINER_SPEC_ROWS: readonly FlagRow[] = [
   ['--name', ANY],
   ['--network', CONTAINER_NETWORK],
   ['--network-alias', ANY],
-  ['--add-host', ADD_HOST_LOOPBACK],
+  ['--add-host', valueFlag(checkLabAddHost)],
   // The run's `kovo-net-sinkhole` (its resolver / pinned address) on the `--internal` lab bridge pool only.
   ['--dns', valueFlag(checkLabDnsServer)],
   ['--ip', valueFlag(checkLabBridgeIp)],
