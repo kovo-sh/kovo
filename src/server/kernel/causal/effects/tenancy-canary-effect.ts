@@ -25,7 +25,9 @@
  * cross-tenant grant window (`../adapters/grant-window-hops.ts` `evaluateGrantWindow`: token relay, single-use
  * redemption, unattested link and action-read vetoes over every host-declared arm, the seed and mutation canaries as
  * host mints) admits the anchor -> probe span, conjunctive with that quiet window (it only adds vetoes); and every
- * host-declared prior run grant was refused.
+ * host-declared prior run grant was refused. P-2b-2: the E7 gates of `../adapters/tenancy-visibility-gates.ts` (anchor
+ * publicness / third-tenant audience, prior entitlement, a same-object anonymous control, a B10a listing audience) are
+ * judged after the grant window (veto-only, like it).
  * P-2c (`read` only): a `query_swap` address adds the KFIX-C exact-slot swap and KFIX-B strict-bounce legs of
  * `../adapters/query-swap-denial-redirect.ts`; a write never reaches them (its `302` is a PRG success, never a refusal).
  */
@@ -62,6 +64,11 @@ import {
   wireDenied,
 } from './read-disclosure-effect.ts'
 import { decodeComponentOrNull } from '../../wire-leaves.ts'
+import {
+  anchorSent,
+  tenancyVisibilityGateMiss,
+  type TenancyVisibilityGateReject,
+} from '../adapters/tenancy-visibility-gates.ts'
 
 /** Uniform canary floor (bits): a coincidental wire hit occurs with probability <= 2^-127. */
 const CANARY_FLOOR_BITS = 127
@@ -133,6 +140,7 @@ export type TenancyCanaryReject =
   | 'before_omits_seed'
   | 'swap_operand_not_host_minted'
   | QuerySwapReject
+  | TenancyVisibilityGateReject
   | GrantWindowRejectCode
   | TenantBoundaryRejectCode
 export interface TenancyCanaryMiss {
@@ -266,31 +274,6 @@ function segmentsOf(pathAndQuery: string): string[] {
   const segs = (q < 0 ? pathAndQuery : pathAndQuery.slice(0, q)).split('/')
   while (segs.length > 1 && segs[segs.length - 1] === '') segs.pop()
   return segs
-}
-const isAlnum = (c: string | undefined): boolean =>
-  c !== undefined && ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'))
-/** `id` occurs in `text` as a whole token (no ASCII letter or digit directly on either side). */
-function tokenIn(text: string, id: string): boolean {
-  for (let i = text.indexOf(id); i >= 0; i = text.indexOf(id, i + 1))
-    if (!isAlnum(text[i - 1]) && !isAlnum(text[i + id.length])) return true
-  return false
-}
-/**
- * Veto polarity: the anchor's request may name `id` (path, any header value, or body), raw or percent-decoded, as a
- * whole token. An undecodable escape, a JSON `\u` escape, or an unread request body may name it (fail closed).
- */
-function anchorSent(p: FactEvidenceProjection, arm: CustodyArm, id: string): boolean {
-  const body = p.view.rawBodyText(arm.ref, 'request')
-  if ('kind' in body && body.suffix !== 'envelope_absent') return true
-  const bodyText = 'kind' in body ? '' : p.view.read(body)
-  if (bodyText.includes('\\u')) return true
-  const planes = [arm.fact.pathAndQuery, ...Object.values(arm.fact.requestHeaders), bodyText]
-  return planes.some(text => {
-    if (tokenIn(text, id)) return true
-    if (!text.includes('%')) return false
-    const decoded = decodeComponentOrNull(text)
-    return decoded === null || tokenIn(decoded, id)
-  })
 }
 /** The object principal_b's anchor created: its minted id and the one key set its served response holds it under. */
 interface CreatedObject {
@@ -483,9 +466,19 @@ export function evaluateTenancyCanaryEffect(
     },
     p,
   )
-  return gw.kind === 'vetoed'
-    ? uncontrolled(gw.code)
-    : Object.freeze({ ok: true, entropyBits: bits })
+  if (gw.kind === 'vetoed') return uncontrolled(gw.code)
+  // P-2b-2: the E7 visibility / audience / entitlement / anon-control gates (`../adapters/tenancy-visibility-gates.ts`).
+  const gate = tenancyVisibilityGateMiss(p, {
+    mode: m.kind,
+    seed: e.seed.canary,
+    anchor: e.anchor,
+    probe: e.probe,
+    close,
+    anonControl: e.anonControl,
+    round: [...cited, ...e.window],
+  })
+  if (gate !== null) return uncontrolled(gate)
+  return Object.freeze({ ok: true, entropyBits: bits })
 }
 
 const readMiss = (p: FactEvidenceProjection, e: TenancyCanaryEffect): Fail | null =>
