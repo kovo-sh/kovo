@@ -165,13 +165,12 @@ async function seamPersonas(t: TestContext, entries: readonly PersonaBundleEntry
       const base = {
         handle: e.handle,
         roleLabel: e.roleLabel,
-        tenantRef: e.tenantRef,
+        ...(e.tenantRef === null ? {} : { tenantRef: e.tenantRef }),
         secret: e.secret,
         canaryMarkers: [...e.canaryMarkers],
         plantedRows: [...e.plantedRows],
       }
-      assert.equal(e.authKind, 'login')
-      if (e.authKind !== 'login') throw new Error(`${e.handle}: login persona expected`)
+      assert.equal(e.authKind, 'login', `${e.handle}: a login persona`)
       return { ...base, authKind: 'login' as const, loginConfig: e.loginConfig }
     }),
   })

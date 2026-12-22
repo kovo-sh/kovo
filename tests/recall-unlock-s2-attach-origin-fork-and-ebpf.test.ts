@@ -196,7 +196,11 @@ function assertCheckoutDropped(h: ReturnType<typeof harness>, width = 1): void {
 function assertUniverseReleased(h: ReturnType<typeof harness>): void {
   const { forks, frozen, dropped } = h.ledger()
   assert.ok(frozen.length > 0, 'the run froze an S_0')
-  assert.deepEqual([...dropped].sort(), [...forks, ...frozen].sort(), 'nothing minted outlives the run')
+  assert.deepEqual(
+    [...dropped].sort(),
+    [...forks, ...frozen].sort(),
+    'nothing minted outlives the run',
+  )
 }
 
 /**
