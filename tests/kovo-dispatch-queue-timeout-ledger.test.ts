@@ -142,12 +142,27 @@ describe(
       )
       assert.match(String(rows[0]!.message), /^queue-wait node=n reason=\S+ waited=\d+s pending=/)
     })
+
+    test('a jobless (cmd) DAG node whose afterBranches wait fails closed names its node id, not []', async t => {
+      const h = realHost(t)
+      const jobs = [{ id: 'gate-c', cmd: 'true', afterBranches: ['agents/never-lands'] }]
+      const dag = join(h.root, 'dag.json')
+      writeFileSync(dag, JSON.stringify(jobs))
+      const r = await run(t, h, ['--dag', dag])
+      assert.equal(r.status, 75, `${r.stdout}\n${r.stderr}`)
+      const rows = h.ledger()
+      assert.deepEqual(
+        rows.map(x => [x.stream, x.reason]),
+        [['gate-c', QUEUE_WAIT_TIMEOUT_REASON]],
+      )
+      assert.match(String(rows[0]!.message), /^queue-wait node=gate-c reason=/)
+    })
   },
 )
 
 describe('ledgerNodeWaitFailures', () => {
   test('records failed non-aborted waits only and returns every result unchanged', async () => {
-    const seen: [readonly string[], string][] = []
+    const seen: [readonly { stream: string; promptFile?: string }[], string][] = []
     type R = { ok: true } | { ok: false; reason: string; waitedSec: number; pending: string }
     const results: R[] = [
       { ok: true },
@@ -160,15 +175,28 @@ describe('ledgerNodeWaitFailures', () => {
       exclusiveWait: async () =>
         ({ ok: false, reason: 'timeout', waitedSec: 5, pending: 'lease' }) as R,
     }
-    const dag = [{ id: 'a', job: { stream: 's-a' } }, { id: 'cmd' }]
-    ledgerNodeWaitFailures(host, dag, (streams, message) => seen.push([streams, message]))
+    const dag: { id: string; job?: { stream: string; promptFile?: string } }[] = [
+      { id: 'a', job: { stream: 's-a' } },
+      { id: 'cmd' },
+    ]
+    ledgerNodeWaitFailures(host, dag, (jobs, message) => seen.push([jobs, message]))
+    // An --append node joins the live dag after the waiters were wrapped; its job is never in the argv jobs.
+    dag.push({ id: 'late', job: { stream: 's-late', promptFile: 'late.md' } })
     const signal = new AbortController().signal
     for (let k = 0; k < 3; k += 1)
       assert.deepEqual(await host.queueWait(['agents/up'], { id: 'a', signal }), results[k])
     await host.exclusiveWait({ id: 'cmd' }, signal)
+    await host.exclusiveWait({ id: 'late' }, signal)
     assert.deepEqual(seen, [
-      [['s-a'], 'queue-wait node=a reason=timeout waited=7200s pending=branch:agents/up'],
-      [[], 'exclusive-wait node=cmd reason=timeout waited=5s pending=lease'],
+      [
+        [{ stream: 's-a' }],
+        'queue-wait node=a reason=timeout waited=7200s pending=branch:agents/up',
+      ],
+      [[{ stream: 'cmd' }], 'exclusive-wait node=cmd reason=timeout waited=5s pending=lease'],
+      [
+        [{ stream: 's-late', promptFile: 'late.md' }],
+        'exclusive-wait node=late reason=timeout waited=5s pending=lease',
+      ],
     ])
   })
 })

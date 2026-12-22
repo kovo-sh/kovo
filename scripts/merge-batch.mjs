@@ -158,7 +158,8 @@ export function buildTip(repo, baseSha, branches, baseIdEnv = identityEnv(repo, 
     tipOwner = 'train'
     included.push(b)
   }
-  // `generatedReset` infra_fault: tip left unnormalized; test() settles the group as a retriable infra fault. A
+  // `generatedReset` infra_fault: tip left unnormalized; test() settles the group as a retriable infra fault (a
+  // `branch_defect` blames its culprits and re-composes the rest). A
   // seed-only normalization of a `train` tip is folded into its merge commit (lib/merge-train-inline-timings.mts).
   const generatedReset = normalizeGeneratedTip({ repo, base: baseSha, tip: head, branches: included, env, tipOwner })
   return { tip: generatedReset.tip, generatedReset, included, conflicts, faults }
@@ -448,6 +449,11 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
       set(c.name, 'CONFLICT_DEFERRED', c.sha, `conflicts on ${short(baseSha)}: ${c.reason}`)
     for (const c of built.faults) fault([c], 'compose', c.fault, `compose on ${short(baseSha)} faulted: ${c.detail}`)
     if (!built.included.length) return { group: [], pass: false }
+    if (built.generatedReset.kind === 'branch_defect') { // a culprit's own commits broke a train-owned row: blame it
+      const { culprits, line } = built.generatedReset
+      for (const b of built.included) if (culprits.includes(b.name)) set(b.name, 'GATE_FAILED', b.sha, line)
+      return test(built.included.filter((b) => !culprits.includes(b.name)), hint, host, regate) // batchmates re-compose
+    }
     if (built.generatedReset.kind === 'infra_fault') { // the train's own regen never ran clean: never blame the branch
       fault(built.included, 'gate', 'setup', built.generatedReset.line)
       return { group: [], pass: false }

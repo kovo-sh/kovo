@@ -360,6 +360,30 @@ describe('pending-signoffs mark-due room scope', () => {
     assert.match(markRoom().stdout, /SIGNOFF_DUE room=jam-r milestone=dispatch-m shas=ccccccc/)
     assert.equal(status('dispatch-m'), 'SIGNOFF_DUE')
   })
+
+  it('a gc-d branch with no merge evidence stays open but warns SIGNOFF_LANDING_UNDECIDED (real process)', () => {
+    const dir = fresh()
+    const env = baseEnv(dir)
+    const repo = join(dir, 'repo')
+    mkdirSync(repo)
+    const g = gitRepo(repo)
+    const branches = ['--branches', 'agents/gone', '--base', g.base]
+    const reg = run(
+      LEDGER_CLI,
+      ['register', '--room', 'jam-g', '--milestone', 'gone-m', ...branches],
+      env,
+    )
+    assert.equal(reg.code, 0, reg.stderr)
+    const r = run(LEDGER_CLI, ['mark-due', '--room', 'jam-g', '--repo', repo], env)
+    assert.equal(r.code, 0, r.stderr)
+    assert.equal(r.stdout, '')
+    assert.match(
+      r.stderr,
+      /^SIGNOFF_LANDING_UNDECIDED room=jam-g milestone=gone-m branch=agents\/gone kind=unknown reason="ref_gone_no_merge_evidence"\n$/,
+    )
+    const [rec] = loadPendingSignoffs(env.KOVO_PENDING_SIGNOFFS_PATH)
+    assert.equal(rec?.status, 'open')
+  })
 })
 
 describe('coord-backlog done -> SIGNOFF_DUE', () => {

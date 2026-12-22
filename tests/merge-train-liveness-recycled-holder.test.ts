@@ -2,11 +2,13 @@
  * Merge-train liveness watchdog (real process): the merge-lock holder is judged by the boot-safe `ownerAlive` probe.
  * A holder whose `owner.json` PID is alive but now names another process (a recycled PID: another start time, or
  * another boot) is no holder, so live tickets read `no_holder`; the same PID with its true identity reads
- * `progressing`. Both spawn `scripts/merge-train-liveness.mts` end to end against a sandboxed git repo + state dir.
+ * `progressing`. Live tickets whose lock owner is dead read `no_holder` for one tick (a batch boundary), then
+ * `orphaned_queue`: unhealthy, so the ledger row, streak and backlog escalation fire. Every case spawns
+ * `scripts/merge-train-liveness.mts` end to end against a sandboxed git repo + state dir.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
@@ -72,7 +74,7 @@ function tick(s: Sandbox) {
   assert.equal(r.status, 0, r.stdout + r.stderr)
   const out = JSON.parse(r.stdout) as {
     state: { kind: string; holderPid?: number }
-    record: { state: string; holderPid: number | null }
+    record: { state: string; holderPid: number | null; streak: number; backlog: string | null }
   }
   // The persisted tick is what `merge-queue-daemon.mjs --status` reads back.
   const status = readLivenessStatus(s.state)
@@ -114,5 +116,39 @@ test(
     const out = tick(sandbox(t, ownerJson(process.pid, bootIdentity(process.pid))))
     assert.equal(out.state.kind, 'progressing')
     assert.equal(out.record.holderPid, process.pid)
+  },
+)
+
+test(
+  'real process: live tickets whose merge-lock owner pid is dead escalate (ledger row, streak, backlog), never stay no_holder',
+  { skip: !LINUX_PROC },
+  t => {
+    const dead = spawnSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))'], {
+      encoding: 'utf8',
+    })
+    const deadPid = Number(dead.stdout)
+    assert.ok(deadPid > 0, dead.stderr)
+    const s = sandbox(t, ownerJson(deadPid, bootIdentity(process.pid)))
+    const ticks = [tick(s), tick(s), tick(s), tick(s)]
+    assert.deepEqual(
+      ticks.map(o => [o.state.kind, o.record.streak]),
+      [
+        ['no_holder', 0], // one tick with no holder is a batch boundary
+        ['orphaned_queue', 1],
+        ['orphaned_queue', 2],
+        ['orphaned_queue', 3],
+      ],
+    )
+    const ledger = readFileSync(join(s.state, 'dispatch-rejections.jsonl'), 'utf8')
+      .split('\n')
+      .filter(Boolean)
+      .map(l => JSON.parse(l) as { reason: string; ownerPid: number })
+    assert.deepEqual(
+      ledger.map(r => [r.reason, r.ownerPid]),
+      [['train_orphaned', deadPid]], // one row per episode
+    )
+    const backlog = ticks[3]!.record.backlog
+    assert.ok(backlog, 'the third consecutive unhealthy tick files the backlog row')
+    assert.match(readFileSync(join(s.state, 'coord-backlog.jsonl'), 'utf8'), /orphaned_queue/)
   },
 )

@@ -490,8 +490,11 @@ export async function forceLandCli(
     )
   if (built.conflicts.length)
     return refuse('conflict', built.conflicts.map(c => `${c.name}: ${c.reason}`).join('; '))
-  if (built.generatedReset.kind === 'infra_fault')
-    return refuse('tip_infra', built.generatedReset.line ?? 'generated reset')
+  // Fail closed on every non-normalized tip: an infra fault, or the branch's own generated-JSON defect.
+  if (built.generatedReset.kind !== 'normalized') {
+    const code = built.generatedReset.kind === 'branch_defect' ? 'branch_defect' : 'tip_infra'
+    return refuse(code, built.generatedReset.line ?? 'generated reset')
+  }
   const tip = built.tip
   const warn = (m: string) => say(`force-land: warning: ${m}`)
   const publisher = createLandingPublisher({

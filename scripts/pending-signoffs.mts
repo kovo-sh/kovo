@@ -278,7 +278,10 @@ export function registerPendingSignoff(
  */
 export type MarkDueScope =
   | { readonly kind: 'milestone'; readonly milestoneId: string }
-  | { readonly kind: 'room'; readonly repoRoot: string }
+  | { readonly kind: 'room'; readonly repoRoot: string; readonly warn: LandingWarn }
+
+/** Receives one `SIGNOFF_LANDING_UNDECIDED` line per branch whose landing git could not decide. */
+export type LandingWarn = (line: string) => void
 
 export interface MarkDueInput {
   readonly originRoom: string
@@ -308,7 +311,7 @@ export function markSignoffDue(input: MarkDueInput, file: string): PendingSignof
         keys = [signoffSlug(scope.milestoneId, 'milestone')]
         break
       case 'room': {
-        const landed = branchesLanded(scope.repoRoot)
+        const landed = branchesLanded(scope.repoRoot, scope.warn)
         keys = live.length
           ? live.filter(r => !r.expectedBranches.length || landed(r)).map(r => r.milestoneId)
           : [room]
@@ -428,14 +431,25 @@ export function listOverdueSignoffs(
   })
 }
 
-/** Git wire fact: every expected branch carries own commits beyond `baseSha` and sits on a trusted mainline ref. */
-function branchesLanded(repoRoot: string): (r: PendingSignoff) => boolean {
+/**
+ * Git wire fact: every expected branch carries own commits beyond `baseSha` and sits on a trusted mainline ref. An
+ * undecidable landing (`unknown`: ref gone with no merge evidence; a git fault) still counts as not landed (fail
+ * closed) but is never silent: it emits one `SIGNOFF_LANDING_UNDECIDED` line so the missed ping is visible.
+ */
+function branchesLanded(repoRoot: string, warn: LandingWarn): (r: PendingSignoff) => boolean {
   return r => {
     const baseSha = r.baseSha
     if (baseSha === null) return false
-    return r.expectedBranches.every(
-      branch => branchLandedOnMainline({ repoRoot, branch, baseSha }).kind === 'landed',
-    )
+    return r.expectedBranches.every(branch => {
+      const landing = branchLandedOnMainline({ repoRoot, branch, baseSha })
+      if (landing.kind === 'landed') return true
+      if (landing.kind === 'unknown' || landing.reason.startsWith('git_fault'))
+        warn(
+          `SIGNOFF_LANDING_UNDECIDED room=${r.originRoom} milestone=${r.milestoneId} branch=${branch} ` +
+            `kind=${landing.kind} reason=${JSON.stringify(landing.reason)}`,
+        )
+      return false
+    })
   }
 }
 
@@ -566,7 +580,11 @@ export function main(
     if (cmd === 'mark-due') {
       const scope: MarkDueScope =
         milestone === null
-          ? { kind: 'room', repoRoot: resolve(cwd, v.repo ?? '.') }
+          ? {
+              kind: 'room',
+              repoRoot: resolve(cwd, v.repo ?? '.'),
+              warn: line => stderr.write(`${line}\n`),
+            }
           : { kind: 'milestone', milestoneId: milestone }
       const input = { scope, landedShas: v.sha ?? [], dagRunIds: v.dag ?? [] }
       const due = markSignoffDue({ ...input, originRoom: room(), now: now() }, file)
@@ -595,7 +613,8 @@ export function main(
     if (!rawMinutes.trim() || !Number.isFinite(minutes) || minutes < 0)
       fail('--minutes must be a finite non-negative number')
     if (v.repo !== undefined && !v['check-git']) fail('--repo only applies with --check-git')
-    const landed = v['check-git'] ? branchesLanded(resolve(cwd, v.repo ?? '.')) : null
+    const warn: LandingWarn = line => stderr.write(`${line}\n`)
+    const landed = v['check-git'] ? branchesLanded(resolve(cwd, v.repo ?? '.'), warn) : null
     const overdue = listOverdueSignoffs(records, { now: now(), minutes, landed })
     print(
       overdue,
