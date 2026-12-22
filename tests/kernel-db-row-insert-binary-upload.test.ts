@@ -431,6 +431,55 @@ describe('KU-3 db_row_insert: credential-free binary upload persistence witness'
     assert.equal(reason(settle(rows)), 'db_row_insert_arm_unfit')
   })
 
+  // pmr 9b7c96866c (R3-05): a capability-gated upload (the owner mints an upload capability on a credentialed exchange;
+  // the bare anonymous write is refused, the anonymous write presenting the capability is accepted) is by design. The
+  // probe must carry nothing a principal handed it, on any request plane.
+  const CAPABILITY = '9d4f1c7a2e8b6035f1a4'
+  const mint = (attested: boolean): Row =>
+    owner({
+      exchangeId: 'mintUploadLink',
+      at: 20,
+      method: 'POST',
+      pathAndQuery: '/api/v1/media/upload-links',
+      requestHeaders: JSON_CT,
+      requestBody: '{}',
+      status: 201,
+      responseBody: JSON.stringify({ link: CAPABILITY }),
+      ...(attested ? { emittedCapabilities: [CAPABILITY] } : {}),
+    })
+  const presenting = (over: Partial<Row>, attested = true): Row[] => [
+    mint(attested),
+    ...patch('probe', over),
+  ]
+  for (const [label, rows] of [
+    [
+      'an attested owner capability in the query',
+      presenting({ pathAndQuery: `${UPLOADS}?t=${CAPABILITY}` }),
+    ],
+    [
+      'an attested owner capability in a non-credential custom header',
+      presenting({ requestHeaders: { ...UPLOAD_CT, 'x-upload-link': CAPABILITY } }),
+    ],
+    [
+      'the owner bearer token in a query string',
+      patch('probe', { pathAndQuery: `${UPLOADS}?access_token=owner-a-token` }),
+    ],
+    [
+      'an unattested owner-served token in the upload body',
+      presenting({ requestBody: `PK\u0003\u0004${CAPABILITY}` }, false),
+    ],
+    [
+      'an attested owner capability in the upload body',
+      presenting({ requestBody: `PK\u0003\u0004${CAPABILITY}` }),
+    ],
+  ] as const) {
+    it(`capability_gated_upload: ${label} is no anonymous create`, () => {
+      const e = settle(rows)
+      assert.equal(e.confirmed, false)
+      assert.equal(reason(e), 'db_row_insert_arm_unfit')
+    })
+  }
+
   it('an uncited arm fails closed as a malformed spec', () => {
     const rows = baseRows().filter(r => r.exchangeId !== 'guardServed')
     const e = settle(rows)
