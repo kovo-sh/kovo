@@ -399,7 +399,11 @@ export async function runOffloadedPostJobCommandAsync<T>(
   const route = localRoute(o)
   if (route !== null) {
     offloadLog(o)('local', route)
-    return { where: 'local', route, result: await withLocalPostJobLockAsync(o.label, o.runHere, o.env) }
+    return {
+      where: 'local',
+      route,
+      result: await withLocalPostJobLockAsync(o.label, o.runHere, o.env),
+    }
   }
   const { runHere: _runHere, ...rest } = o
   return runOnPoolNodeAtRef({ ...rest, baseRef: snapshotWorktree(o.cwd, o.env) })
