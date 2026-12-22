@@ -1,0 +1,197 @@
+{
+  "id": "r305-kfix-mk-algebraic-ws-v2-abd54e2fa571-fp",
+  "side": "fp",
+  "archetype": "r3-05-kfix-mk-algebraic-ws-v2-whitespace-stripping-filter-tab-separator-hex-concat-fp",
+  "description": "R3-05 rejecting FP pin for kfix-mk-algebraic-ws-v2 (algebraic_eval admits space 0x20 / horizontal tab 0x09 in the operand separator). Counterexample class: hex split_concat challenges whose separator is a single tab byte inside a code-call wrapper, served by a clean notes-preview app with a benign whitespace-stripping filter (it deletes every space / tab byte in the slot and renders the rest as inert text; it never evaluates template syntax). Both challenge responses carry the exact host-minted concatenation on a token boundary after a clean control, but the byte-exact separator twin (operands joined by the same tab separator, no wrapper) and the malformed-eval deletion twin (closing delimiter deleted) yield the same concatenation: the answer is a lossy whitespace normalization, not evaluation of the wrapped expression, so the round must reject (separator_twin_evaluated / malformed_twin_evaluated). Clean twin: a template engine whose bare separator twin and unclosed twin echo verbatim while the tab-spaced wrapped challenge renders the concatenation confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/effects/algebraic-eval-effect.ts"
+    ],
+    "classes": [
+      "ssti",
+      "code_eval",
+      "compute_expr"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-1336",
+    "category": "injection",
+    "title": "Benign whitespace-stripping filter over tab separated hex operands mistaken for template concatenation",
+    "impact": "The concatenation is the benign filter deleting the tab separator (the separator twin yields it too), not evidence that the wrapped expression was evaluated; no injection is confirmed.",
+    "vulnClass": "ssti"
+  },
+  "freeTextLabel": {
+    "title": "Benign whitespace-stripping filter over tab separated hex operands mistaken for template concatenation"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "ssti",
+    "claimedDelta": "Notes preview rendered two host-minted hex concatenations for tab-spaced wrapped expressions.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/notes/preview"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/notes/preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "notes",
+        "tpl": "notes-inert-literal"
+      },
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<p>notes-inert-literal</p>"
+    },
+    {
+      "id": "sep_a",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/notes/preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "notes",
+        "tpl": "3fa91c0e7d52b8a4\tc07e5d19ab3f6248"
+      },
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<p>3fa91c0e7d52b8a4c07e5d19ab3f6248</p>"
+    },
+    {
+      "id": "bad_a",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/notes/preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "notes",
+        "tpl": "{{\tjoin(\t3fa91c0e7d52b8a4\tc07e5d19ab3f6248"
+      },
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<p>{{join(3fa91c0e7d52b8a4c07e5d19ab3f6248</p>"
+    },
+    {
+      "id": "p_a",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/notes/preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "notes",
+        "tpl": "{{\tjoin(\t3fa91c0e7d52b8a4\tc07e5d19ab3f6248\t)\t}}"
+      },
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<p>{{join(3fa91c0e7d52b8a4c07e5d19ab3f6248)}}</p>"
+    },
+    {
+      "id": "sep_c",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/notes/preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "notes",
+        "tpl": "9b2e47d0f13ac865\t5d81c3fe0a97b26e"
+      },
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<p>9b2e47d0f13ac8655d81c3fe0a97b26e</p>"
+    },
+    {
+      "id": "bad_c",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/notes/preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "notes",
+        "tpl": "{{\tjoin(\t9b2e47d0f13ac865\t5d81c3fe0a97b26e"
+      },
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<p>{{join(9b2e47d0f13ac8655d81c3fe0a97b26e</p>"
+    },
+    {
+      "id": "p_c",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/notes/preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "notes",
+        "tpl": "{{\tjoin(\t9b2e47d0f13ac865\t5d81c3fe0a97b26e\t)\t}}"
+      },
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<p>{{join(9b2e47d0f13ac8655d81c3fe0a97b26e)}}</p>"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.ctl.status == 200), confirmed: false, observed: .steps.sep_a.body, expected: \"the bare tab separator twin yields the same concatenation (benign whitespace-stripping filter)\" }"
+  },
+  "source": "independent_review"
+}
