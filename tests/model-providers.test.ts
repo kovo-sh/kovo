@@ -419,7 +419,8 @@ test('endpoint + key saves reuse the provider holding the key or create one, nev
       storage,
       opts,
     )
-  const keysByName = () => Object.fromEntries(privateModelProfiles(storage).map(p => [p.name, p.key]))
+  const keysByName = () =>
+    Object.fromEntries(privateModelProfiles(storage).map(p => [p.name, p.key]))
 
   const first = await viaEndpoint('One', K1)
   assert.equal(first.provider.kind, 'created')
@@ -445,7 +446,11 @@ test('endpoint + key saves reuse the provider holding the key or create one, nev
   assert.equal(third.provider.kind, 'created', 'another key on the endpoint is another provider')
   assert.notEqual(third.provider.providerId, providerId)
   assert.deepEqual(keysByName(), { One: K1, Two: K1, Three: K2 })
-  assert.equal(existsSync(credentialFile(dir, credentialId)), true, 'the first provider keeps its key file')
+  assert.equal(
+    existsSync(credentialFile(dir, credentialId)),
+    true,
+    'the first provider keeps its key file',
+  )
 
   const fourth = await viaEndpoint('Four', K2)
   assert.deepEqual(fourth.provider, { kind: 'matched', providerId: third.provider.providerId })
@@ -467,22 +472,35 @@ test('providerId + key explicitly rotates that provider for every model on it', 
     { name: 'Account', endpoint: E1, protocol: 'responses', key: K1 },
     storage,
   )
-  const other = saveModelProvider({ name: 'Other', endpoint: E1, protocol: 'responses', key: K2 }, storage)
+  const other = saveModelProvider(
+    { name: 'Other', endpoint: E1, protocol: 'responses', key: K2 },
+    storage,
+  )
   await saveModelProfile({ ...model('One'), providerId }, storage, opts)
   await saveModelProfile({ ...model('Other model'), providerId: other.providerId }, storage, opts)
   const credentialId = providerCredentialId(storage, providerId)
 
   const same = await saveModelProfile({ ...model('Two'), providerId, key: K1 }, storage, opts)
-  assert.deepEqual(same.provider, { kind: 'matched', providerId }, 'the stored key is not re-minted')
+  assert.deepEqual(
+    same.provider,
+    { kind: 'matched', providerId },
+    'the stored key is not re-minted',
+  )
   assert.equal(providerCredentialId(storage, providerId), credentialId)
 
   const rotated = await saveModelProfile({ ...model('Three'), providerId, key: K3 }, storage, opts)
   assert.deepEqual(rotated.provider, { kind: 'rotated', providerId })
-  assert.deepEqual(
-    Object.fromEntries(privateModelProfiles(storage).map(p => [p.name, p.key])),
-    { One: K3, Two: K3, Three: K3, 'Other model': K2 },
+  assert.deepEqual(Object.fromEntries(privateModelProfiles(storage).map(p => [p.name, p.key])), {
+    One: K3,
+    Two: K3,
+    Three: K3,
+    'Other model': K2,
+  })
+  assert.equal(
+    existsSync(credentialFile(dir, credentialId)),
+    false,
+    'the replaced key file is retired',
   )
-  assert.equal(existsSync(credentialFile(dir, credentialId)), false, 'the replaced key file is retired')
 })
 
 test('a model-save rotation re-reads the provider row inside the transaction', async t => {
@@ -492,7 +510,9 @@ test('a model-save rotation re-reads the provider row inside the transaction', a
     { name: 'Account', endpoint: E1, protocol: 'responses', key: K1 },
     storage,
   )
-  const saved = await saveModelProfile({ ...model('One'), providerId }, storage, { skipConnectionCheck: true })
+  const saved = await saveModelProfile({ ...model('One'), providerId }, storage, {
+    skipConnectionCheck: true,
+  })
   const existing = storage.modelProfileRows.find(saved.id)
   // The plan snapshots the provider row; another save rotates the key before this one commits (the `await` gap).
   const plan = planModelProvider(storage, { kind: 'rotate', providerId, key: K3 }, existing)

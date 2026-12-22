@@ -8,7 +8,9 @@ export function deleteModelProviderSentence(
   target: Pick<PublicModelProfile, 'id' | 'providerId'>,
   profiles: readonly Pick<PublicModelProfile, 'id' | 'providerId'>[],
 ): string {
-  const others = profiles.filter(p => p.providerId === target.providerId && p.id !== target.id).length
+  const others = profiles.filter(
+    p => p.providerId === target.providerId && p.id !== target.id,
+  ).length
   return others === 0
     ? 'It is the last model on its provider, so that provider and its saved API key are deleted too.'
     : `Its provider and API key stay saved under Providers for the ${others} other model${others === 1 ? '' : 's'} on it.`
