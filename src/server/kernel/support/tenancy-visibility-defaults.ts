@@ -12,7 +12,13 @@ import { parseQueryPairs } from '../evidence-view/wire-completeness.ts'
 import type { FactCustodyView } from '../evidence-view/custody-view.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { mutationMayHaveCommitted } from '../fact-graph/builder.ts'
-import { isAuthDenied, isHttp2xx, isNotFoundOutcome } from '../fact-graph/predicates.ts'
+import {
+  isAuthDenied,
+  isHttp2xx,
+  isNotFoundOutcome,
+  servedRecord,
+  servedWithoutRefusal,
+} from '../fact-graph/predicates.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import { canonicalBodyText, safeSerialize, stableJson } from '../fact-graph/oracle-fact-adapter.ts'
 import { collectJsonLeavesBounded, leafVisitor, walkJsonBounded } from './bounded-json-walk.ts'
@@ -40,7 +46,6 @@ import { boundedContains } from './tenancy-grant-provenance.ts'
 import {
   hasVisibilityPolarity,
   isAudienceList,
-  isDeniedOrNotFoundFact,
   isMethodOverridden,
   objectHasPublicAudience,
   CAPABILITY_FLOOR_CHARS,
@@ -460,7 +465,7 @@ export const aliveAfter = (
       outcomeIsOk(foldStatus(g.status)) &&
       !g.hasTypedDenialError &&
       !isAuthDenied(g) &&
-      !isDeniedOrNotFoundFact(g),
+      servedWithoutRefusal(g),
   )
 
 /**
@@ -526,7 +531,7 @@ function proberDeniedOnBaseline(
     prober.some(
       f =>
         [f.pathAndQuery, bodyKey(f) ?? lb].some(t => boundedContains(t.toLowerCase(), lb)) &&
-        !isDeniedOrNotFoundFact(f),
+        servedRecord(f),
     )
   )
     return false

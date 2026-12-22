@@ -1,6 +1,7 @@
 /** tenancy_canary stage: owner-issued handle detection and provenance (pure, moved verbatim). */
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
 import { selectorValues } from '../fact-graph/builder.ts'
+import { servedRecord, servedWithoutRefusal } from '../fact-graph/predicates.ts'
 import { buildOracleFactGraph } from './tenancy-visibility.ts'
 import { isAnonExchange, normStr, PUBLIC_TENANTS } from '../support/tenant-identity.ts'
 import {
@@ -889,7 +890,7 @@ function isAnonFulfilledRead(
     Number.isInteger(f.status) &&
     outcomeIsOk(foldStatus(f.status)) &&
     !f.hasTypedDenialError &&
-    !isDeniedOrNotFoundFact(f) &&
+    servedWithoutRefusal(f) &&
     !respHdr(f, 'authorization').length &&
     !(rawReq(cx, ex, f) ?? []).some(s => extractMailboxes(unesc(s)).length > 0)
   )
@@ -931,7 +932,7 @@ function isEmptyCollectionRead(cx: Custody, ex: TenancyCanaryExchange, f: FactEx
     Number.isInteger(f.status) &&
     outcomeIsOk(foldStatus(f.status)) &&
     !f.hasTypedDenialError &&
-    !isDeniedOrNotFoundFact(f) &&
+    servedWithoutRefusal(f) &&
     !respHdr(f, 'set-cookie').length &&
     !respHdr(f, 'location').length &&
     bare(wireJson(cx.resp(f)), 0) &&
@@ -1394,7 +1395,7 @@ export function victimIssuedHandle(
     f.method.toUpperCase() !== 'DELETE' &&
     (f.status == null || okOrRedirect(foldStatus(Math.trunc(f.status)))) &&
     !f.hasTypedDenialError &&
-    !isDeniedOrNotFoundFact(f)
+    servedRecord(f)
   // FIX-C10V13-P0-2 / EP-W0 (R3-05): a clean wire refusal (`isCleanWireRefusal`: complete REST 401 / 403 / 404, no Location, never
   // RPC/framed) setting no cookie was not fulfilled (RFC 9110 §15.5); other statuses (400/409/5xx/none) stand.
   // FIX-C10V14-P0-1 (R3-05): cookie names `ex`'s persona jar held when `f` was sent: its non-empty request `Cookie` pairs plus every

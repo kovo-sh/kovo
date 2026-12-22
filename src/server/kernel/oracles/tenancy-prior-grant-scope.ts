@@ -1,6 +1,6 @@
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { mutationMayHaveCommitted } from '../fact-graph/builder.ts'
-import { isHttp2xx } from '../fact-graph/predicates.ts'
+import { isHttp2xx, servedRecord } from '../fact-graph/predicates.ts'
 import { parseQueryPairs } from '../evidence-view/wire-completeness.ts'
 import { MAX_WIRE_BODY_CHARS } from '../wire-leaves.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
@@ -86,7 +86,6 @@ import { isRefusedExchange } from '../support/canonical-refusal.ts'
 import * as TPR from '../support/tenancy-third-party-reach.ts'
 import {
   ambiguousTarget,
-  isDeniedOrNotFoundFact,
   isMethodOverridden,
   isOpenGrantSegment,
   objectHasPublicAudience,
@@ -633,9 +632,7 @@ function causalVeto(
     f.transport === 'graphql' && isHttp2xx(f.status) && TV.gqlSurvivingData(f.responseJson)
   const refusedOf = (f: FactExchange): boolean =>
     !hasGqlData(f) &&
-    (isDeniedOrNotFoundFact(f) ||
-      f.hasTypedDenialError ||
-      outcomeIsClientRejection(foldStatus(f.status)))
+    (!servedRecord(f) || f.hasTypedDenialError || outcomeIsClientRejection(foldStatus(f.status)))
   const sealedBodyKey = (x: OracleExchangeLike): string | null => {
     const b = cv.request(x)
     if (b.kind === 'none') return ''

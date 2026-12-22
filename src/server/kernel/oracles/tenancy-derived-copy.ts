@@ -8,6 +8,7 @@ import {
   hasReflectionInRequest,
   isHttp2xx,
   isSubstantiveSuccess,
+  servedWithoutRefusal,
 } from '../fact-graph/predicates.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
@@ -414,7 +415,7 @@ export function assessDerivedCopy(input: TenancyCanaryInput): TenancyCanaryVerdi
       continue
     if (carries(x)) return rej('baseline_object_in_attacker_collection', 'prior leak')
     if (x === base && f.isReadOperation && isHttp2xx(f.status) && surelyAfter(x, f, anchor, af))
-      baseOk = !isDeniedOrNotFoundFact(f) && !f.hasTypedDenialError
+      baseOk = servedWithoutRefusal(f) && !f.hasTypedDenialError
   }
   if (!baseOk) return rej('missing_attacker_baseline_control', 'canary-free attacker prior')
   // Direct O_b read by principal_a must be refused canary-free; a served direct read means O_b is readable, not derived.

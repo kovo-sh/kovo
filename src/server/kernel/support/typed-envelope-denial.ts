@@ -13,6 +13,7 @@
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import { classifyTypedDenialEnvelope } from '../../protocol/typed-denial-envelope.ts'
 import type { DecodedRequest } from '../../protocol/operation-ir.ts'
+import { typedOutcomeIsForbidden } from '../fact-graph/predicates.ts'
 import { foldTranscriptEntryOutcome } from './typed-outcome.ts'
 
 /**
@@ -34,5 +35,5 @@ export function isTypedEnvelopeForbidden(
     { step: { status, method: req.key.method, body: rawBody, json: wire.value } },
     req,
   )
-  return fold.kind === 'forbidden' && fold.source === 'envelope'
+  return typedOutcomeIsForbidden(fold) && fold.source === 'envelope'
 }

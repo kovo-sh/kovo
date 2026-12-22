@@ -32,7 +32,13 @@ import { bindEvidence } from './evidence-binding.ts'
 import { leafVisitor, walkJsonBounded } from './bounded-json-walk.ts'
 import { stableCanonicalJson } from './json-leaves.ts'
 import { exchangeAuthHeaderPredicate } from './request-credentials.ts'
-import { foldStatus, foldTranscriptEntryOutcome, outcomeIsAuthDenial } from './typed-outcome.ts'
+import {
+  foldStatus,
+  foldTranscriptEntryOutcome,
+  outcomeIsAuthDenial,
+  outcomeIsDeniedOrNotFound,
+  outcomeIsNotFound,
+} from './typed-outcome.ts'
 
 /** Whether the control arm must carry zero wire credentials (`anonymous`) or an invalid credential (`invalid_credential`). */
 export type ControlAuthMode = 'anonymous' | 'invalid_credential'
@@ -457,7 +463,7 @@ function deniedOutcome(
       }) === 'auth_redirect'
     )
   }
-  if (o.kind === 'not_found') return !o.gone
+  if (outcomeIsNotFound(o)) return outcomeIsDeniedOrNotFound(o) // a non-`gone` not-found
   if (o.kind === 'refused') return o.refusal === 'validation'
   return o.kind === 'error'
 }

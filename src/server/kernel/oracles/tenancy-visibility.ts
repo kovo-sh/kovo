@@ -5,8 +5,10 @@ import {
   detectShareOrGrantSignals,
   hasShareOrGrantInput,
   isHttp2xx,
+  servedRecord,
   shareStemText,
 } from '../fact-graph/predicates.ts'
+import { mayHaveLanded } from '../fact-graph/builder.ts'
 import {
   buildOracleFactGraphWith,
   canonicalBodyText,
@@ -36,7 +38,6 @@ import {
   BOOLEAN_LIKE_FALSE,
   BOOLEAN_LIKE_TRUE,
   isAudienceList,
-  isDeniedOrNotFoundFact,
   isMethodOverridden,
   keyHasPublicHead,
   nonEmptyGrantValue,
@@ -473,14 +474,18 @@ export const gqlSurvivingData = (j: unknown): boolean =>
       Object.values(d as Record<string, unknown>).some(v => v !== null && v !== undefined),
     )
   })
-/** BH4-02: succeeded state-changing grant. */
+/**
+ * BH4-02: succeeded state-changing grant (VETO polarity). QA-4F35-A: a served 2xx beside a refusal member stays a grant:
+ * a write that may have landed under the C47 reading ({@link mayHaveLanded}), a read that served its record.
+ */
 export function isEffectiveGrant(fact: FactExchange, explicitFlag?: boolean): boolean {
   const gqlData =
     fact.transport === 'graphql' && isHttp2xx(fact.status) && gqlSurvivingData(fact.responseJson)
+  const landed = fact.isReadOperation ? servedRecord(fact) : mayHaveLanded(fact)
   const refused =
     !(isHttp2xx(fact.status) || fact.semanticOutcome === 'ok') ||
     fact.hasTypedDenialError ||
-    isDeniedOrNotFoundFact(fact)
+    !landed
   if (!gqlData && refused) return false
   if (!gqlData && fact.semanticOutcome === 'invalid' && !fact.isSubstantive) return false
   const pathPart = fact.pathAndQuery.split('?', 1)[0] ?? ''
