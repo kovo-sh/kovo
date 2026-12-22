@@ -12,7 +12,6 @@
  * git and lists no unresolved directory, so only a diff to what the fuzzer reads selects its 10k run.
  */
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
 import {
@@ -68,18 +67,29 @@ test('single-pass corpus load is exactly the causal and lifecycle seed lanes', (
   assert.deepEqual(ids(all.lifecycle), ids(corpusLifecycleSeeds()))
 })
 
-test('bad --worlds / --seed values exit 2', () => {
-  for (const args of [
+test('bad --worlds / --seed values exit 2', async t => {
+  const cases = [
     ['--worlds', 'x'],
     ['--worlds', '-1'],
     ['--seed', String(2 ** 32)],
-  ]) {
-    const r = spawnSync(
-      process.execPath,
-      [join('scripts', 'kernel-clean-twin-fuzzer.mts'), '--fast', ...args],
-      { cwd: REPO, env: baseEnv, encoding: 'utf8' },
-    )
-    assert.equal(r.status, 2, `${args.join(' ')}: ${r.stderr}`)
+  ]
+  // Independent processes: spawned together, so the three import-graph loads overlap instead of running in turn.
+  const runs = await Promise.all(
+    cases.map(args =>
+      spawnAsync(
+        t,
+        process.execPath,
+        [join('scripts', 'kernel-clean-twin-fuzzer.mts'), '--fast', ...args],
+        {
+          cwd: REPO,
+          env: baseEnv,
+          signal: t.signal,
+        },
+      ),
+    ),
+  )
+  for (const [i, r] of runs.entries()) {
+    assert.equal(r.status, 2, `${cases[i]!.join(' ')}: ${r.stderr}`)
     assert.match(r.stderr, /needs an integer/)
   }
 })
