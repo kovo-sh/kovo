@@ -45,6 +45,13 @@ import {
   type RootWorkerMode,
 } from '../src/server/engine/coding-swarm/coordinator-tool-surface.ts'
 import { SWARM_COORDINATOR_CONVERSATION_ID } from '../src/server/engine/coding-swarm/types.ts'
+import { parseSessionId } from '../src/server/core/ids/custody-ids.ts'
+import {
+  type SessionRead,
+  SessionDbUnreadableError,
+  type SessionTurn,
+} from '../src/server/session-query/index.ts'
+import { readSessionDb } from '../src/server/session-query/session-db.ts'
 import { classifyPairMember } from './lib/arena-pair-eligibility.mts'
 import {
   type HostEventRef,
@@ -108,6 +115,7 @@ export { buildSettlementCensus }
 
 export const SQLITE_NAME = 'kovo.sqlite'
 const SESSIONS_DIR = 'agent-sessions'
+const SESSION_DB_SUFFIX = '.sqlite'
 /** Directory-walk depth ceiling (physical); a hit is reported as `truncated`, never silent. */
 export const WALK_DEPTH = 12
 /** Directory names that hold a run's data, never its label. */
@@ -161,7 +169,6 @@ const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFi
 /** USD rounded to 1/10000 (sub-cent spend stays visible). */
 const usd = (v: number | null): number | null => (v === null ? null : Math.round(v * 1e4) / 1e4)
 const str = (v: unknown): string | null => (typeof v === 'string' ? v : null)
-const openReadOnly = (path: string): DatabaseSync => new DatabaseSync(path, { readOnly: true })
 
 function tableColumns(db: DatabaseSync, table: string): Set<string> | null {
   const exists = db
@@ -273,7 +280,7 @@ function readHostRun(db: DatabaseSync): HostRun {
   }
 }
 
-// Durable transcripts (agent-sessions/*.sqlite)
+// Durable transcripts (agent-sessions/*.sqlite, read through the `kovo inspect` session-query core)
 
 interface TurnRow {
   readonly actor: string
@@ -285,33 +292,19 @@ interface TurnRow {
 }
 
 /** Branch actor: the conversation id after the run-scoped prefix (`<runId>:coordinator`, `<runId>:w3`). */
-function branchActor(branchId: unknown): { actor: string; root: boolean } {
-  const b = typeof branchId === 'string' ? branchId : ''
+function branchActor(branchId: string | null): { actor: string; root: boolean } {
+  const b = branchId ?? ''
   const actor = b.slice(b.lastIndexOf(':') + 1)
   return { actor, root: actor === SWARM_COORDINATOR_CONVERSATION_ID }
 }
 
-function turnRowOf(record: Row, order: number): TurnRow | null {
-  const model = record.model
-  const data = (record.data && typeof record.data === 'object' ? record.data : {}) as Row
-  if (!Array.isArray(model)) return null
-  const results = new Map<string, dispatch.ToolResult>()
-  for (const msg of model as Row[])
-    if (msg?.role === 'toolResult' && typeof msg.toolCallId === 'string')
-      results.set(msg.toolCallId, dispatch.toolResultOf(msg))
-  const calls: TurnRow['calls'][number][] = []
-  let ts: number | null = null
-  for (const msg of model as Row[]) {
-    if (msg?.role !== 'assistant') continue
-    ts ??= num(msg.timestamp)
-    for (const block of Array.isArray(msg.content) ? (msg.content as Row[]) : []) {
-      if (block?.type !== 'toolCall' || typeof block.name !== 'string') continue
-      const args =
-        block.arguments && typeof block.arguments === 'object' ? (block.arguments as Row) : {}
-      calls.push({ name: block.name, args, result: results.get(String(block.id)) ?? null })
-    }
-  }
-  return { ...branchActor(data.branchId), turn: num(data.turn), ts, order, calls }
+function turnRowOf(t: SessionTurn, order: number): TurnRow {
+  const calls = t.toolCalls.map(c => ({
+    name: c.name,
+    args: c.arguments && typeof c.arguments === 'object' ? (c.arguments as Row) : {},
+    result: dispatch.toolResultOf(c.result),
+  }))
+  return { ...branchActor(t.branchId), turn: t.branchTurn, ts: t.timestamp, order, calls }
 }
 
 type TranscriptRead =
@@ -328,27 +321,20 @@ function readTranscripts(dataDir: string): TranscriptRead {
   const rows: TurnRow[] = []
   let sessions = 0
   for (const name of readdirSync(dir).sort()) {
-    if (!name.endsWith('.sqlite')) continue
-    let db: DatabaseSync | null = null
+    const sessionId = name.endsWith(SESSION_DB_SUFFIX)
+      ? parseSessionId(name.slice(0, -SESSION_DB_SUFFIX.length))
+      : null
+    if (sessionId === null) continue
+    let read: SessionRead
     try {
-      db = openReadOnly(join(dir, name))
-      const cols = tableColumns(db, 'entries')
-      if (!cols?.has('record')) continue
-      sessions += 1
-      const order = cols.has('commit_seq') ? 'commit_seq' : 'id'
-      for (const r of db
-        .prepare(`SELECT record FROM entries ORDER BY ${order}`)
-        .iterate() as Iterable<Row>) {
-        const rec = parseObject(r.record)
-        const row = rec ? turnRowOf(rec, rows.length) : null
-        if (row) rows.push(row)
-      }
+      read = readSessionDb(dataDir, sessionId)
     } catch (err) {
-      if (!isSqliteError(err)) throw err
+      if (!(err instanceof SessionDbUnreadableError)) throw err
       return { status: 'unreadable', sessions, rows: [] }
-    } finally {
-      db?.close()
     }
+    if (read.kind === 'absent') continue
+    sessions += 1
+    for (const t of read.turns) rows.push(turnRowOf(t, rows.length))
   }
   if (sessions === 0) return { status: 'missing', sessions: 0, rows: [] }
   rows.sort((a, b) => (a.ts ?? 0) - (b.ts ?? 0) || a.order - b.order)
@@ -624,7 +610,7 @@ async function readHostAndFunnel(
   storedLeadRejections: StoredLeadRejections | null
 } | null> {
   try {
-    const db = openReadOnly(dbPath)
+    const db = new DatabaseSync(dbPath, { readOnly: true })
     try {
       return {
         host: readHostRun(db),

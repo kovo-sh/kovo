@@ -30,6 +30,7 @@ import {
 } from '../../src/server/engine/coding-swarm/builtin-sandbox-relay.ts'
 import { parseProveHeader } from '../../src/server/engine/coding-swarm/kovo-run-prove-text.ts'
 import { COUNTERS_CHECKPOINT_EVENT } from '../../src/server/engine/coding-swarm/seam-counters-checkpoint.ts'
+import type { SessionToolResult } from '../../src/server/session-query/types.ts'
 import { classifyKovoRunCall, type KovoRunCallClass } from './bench-trajectory-classify.mts'
 
 export type { DispatchOutcome }
@@ -49,18 +50,14 @@ export interface ToolResult {
   readonly body: string
 }
 
-/** One transcript `toolResult` message: its `exit=<code>` header and the body after it. */
-export function toolResultOf(msg: Readonly<Record<string, unknown>>): ToolResult {
-  const content = Array.isArray(msg.content) ? (msg.content as Record<string, unknown>[]) : []
-  const text = content
-    .filter(c => c?.type === 'text' && typeof c.text === 'string')
-    .map(c => String(c.text))
-    .join('\n')
-  const m = EXIT_LINE_RE.exec(text)
+/** One tool call's persisted result: its `exit=<code>` header and the body after it (`null` when none persisted). */
+export function toolResultOf(result: SessionToolResult): ToolResult | null {
+  if (result.kind === 'pending') return null
+  const m = EXIT_LINE_RE.exec(result.text)
   return {
     exit: m ? Number(m[1]) : null,
-    isError: msg.isError === true,
-    body: m ? text.slice(m[0].length) : text,
+    isError: result.isError,
+    body: m ? result.text.slice(m[0].length) : result.text,
   }
 }
 
