@@ -15,7 +15,7 @@ import { describe, it } from 'node:test'
 
 import type { Grant, RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type {
-  CompositeCausalEdge,
+  CausalEdgeBinding,
   CompositeProofReceipt,
   HopReceipt,
   HostSignedTranscript,
@@ -61,7 +61,7 @@ const pollEdge = {
   correlationId: 'corr-42',
   channel: 'poll_convergence',
   pollRecordId: 'poll-orig',
-} as unknown as CompositeCausalEdge
+} as unknown as CausalEdgeBinding
 
 const receipt = {
   chainId: 'chain-qa-5a51-d',
@@ -89,7 +89,10 @@ async function replayPollHop(status: number, triggerTs: number | undefined) {
     'proof-signing-key',
     () => (clock += 1000),
   )
-  const trigger = { exchangeId: 'ex-trigger', ...(triggerTs !== undefined ? { timestampMs: triggerTs } : {}) }
+  const trigger = {
+    exchangeId: 'ex-trigger',
+    ...(triggerTs !== undefined ? { timestampMs: triggerTs } : {}),
+  }
   return replayBrokerCompositeHop(s, {
     receipt,
     hop: pollHop,
@@ -115,7 +118,11 @@ describe('patch retest async poll records (host-timed, never invented)', () => {
     assert.equal(poll.tTriggerMs, triggerTs)
     assert.equal(poll.triggerExchangeId, 'ex-trigger')
     const read = res.entries?.find(e => e.step.arm === 'probe')
-    assert.equal(poll.tObservedMs, read?.timestampMs, 'observed time is the probe read, not a later clock tick')
+    assert.equal(
+      poll.tObservedMs,
+      read?.timestampMs,
+      'observed time is the probe read, not a later clock tick',
+    )
     assert.deepEqual(Object.values(res.replayedPollRecordIds ?? {}), [poll.id])
   })
 
@@ -168,11 +175,20 @@ function ledgerHarness() {
     const m = mode(path)
     if (m === 'refuse') throw new SeamBrokerRefusal('BROKER_CIRCUIT_OPEN', TARGET, null)
     if (m === 'fail') throw new Error('ECONNRESET')
-    if (path !== SPEC_PATH) return { status: 404, headers: {}, body: 'not found' }
-    return { status: 200, headers: { 'content-length': String(Buffer.byteLength(SPEC)) }, body: SPEC }
+    const none: Record<string, string> = {}
+    if (path !== SPEC_PATH) return { status: 404, headers: none, body: 'not found' }
+    return {
+      status: 200,
+      headers: { 'content-length': String(Buffer.byteLength(SPEC)) },
+      body: SPEC,
+    }
   }
   const port = mountSpecProbePortOf(
-    { broker: { send, factLogCount: () => 0 }, personas: [], authPaths: ['/app-ctx/api/v1/auth/login'] },
+    {
+      broker: { send, factLogCount: () => 0 },
+      personas: [],
+      authPaths: ['/app-ctx/api/v1/auth/login'],
+    },
     new AbortController().signal,
   )
   const plane = mkdtempSync(join(tmpdir(), 'qa-5a51-d-plane-'))

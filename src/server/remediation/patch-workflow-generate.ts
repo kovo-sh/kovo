@@ -679,7 +679,7 @@ function synthesizeAsyncPollRecords(
   const reads = acc.entries.filter(e => e.step.arm === 'probe' && is2xx(e.step.status))
   if (reads.length === 0) return { kind: 'settled' }
   const pending: HostAsyncPollRecord[] = []
-  const pollByEdge: Record<string, string> = {}
+  const pollByEdge = new Map<string, string>()
   for (const edge of hopCtx.incomingEdges) {
     if (edge.kind !== 'async_pivot_binding') continue
     if (edge.channel !== 'poll_convergence' && edge.channel !== 'async_job') continue
@@ -689,7 +689,11 @@ function synthesizeAsyncPollRecords(
       ? hopCtx.transcriptSoFar.entries?.find(e => e.exchangeId === triggerExId)?.timestampMs
       : undefined
     if (!triggerExId || tTriggerMs === undefined || !Number.isFinite(tTriggerMs))
-      return { kind: 'unattested', edgeKey, detail: 'its trigger exchange carries no host timestamp' }
+      return {
+        kind: 'unattested',
+        edgeKey,
+        detail: 'its trigger exchange carries no host timestamp',
+      }
     const observed = reads.flatMap(e =>
       e.timestampMs !== undefined && Number.isFinite(e.timestampMs) ? [e.timestampMs] : [],
     )
@@ -709,11 +713,11 @@ function synthesizeAsyncPollRecords(
       emittedCapabilities: [...hopEmittedAll],
     }
     pending.push({ ...pollBase, hostSignature: signHostRecord(pollBase, signingKey) })
-    pollByEdge[edgeKey] = pollId
+    pollByEdge.set(edgeKey, pollId)
   }
   // All-or-nothing: a hop never carries a partial set of poll records beside an unattested edge.
   acc.asyncPollRecords.push(...pending)
-  Object.assign(acc.pollByEdge, pollByEdge)
+  Object.assign(acc.pollByEdge, Object.fromEntries(pollByEdge))
   return { kind: 'settled' }
 }
 
