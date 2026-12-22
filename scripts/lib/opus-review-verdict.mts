@@ -89,7 +89,7 @@ export class ReviewerEnvelopeError extends Error {
 /**
  * Parse reviewer stdout: a claude `--output-format json` envelope (checked for is_error / model downgrade)
  * or a bare verdict object. Throws on anything malformed (the caller degrades to DEGRADED_ASYNC), including a payload
- * whose every finding is out of contract, a dropped self-declared P0, or a BLOCK left without a P0 after a drop (a
+ * whose every finding is out of contract, or a drop (a self-declared P0, or any drop under BLOCK) that leaves no P0 (a
  * lone out-of-contract non-P0 finding is dropped with a stderr warning); an `is_error`
  * envelope throws a ReviewerEnvelopeError carrying its typed class and the sanitized result text. `expectedModel` is
  * the pinned reviewer model (opus-diff-review `parseReviewOutput` binds REVIEW_MODEL).
@@ -116,8 +116,8 @@ export function parseReviewerStdout(
   if (!obj || !['PASS', 'BLOCK'].includes(obj.verdict) || !Array.isArray(obj.findings))
     throw new Error('reviewer JSON missing verdict/findings')
   // One out-of-contract non-P0 finding (a stray P2, an unknown-rule P1) is dropped with a warning, never allowed to
-  // erase the valid P0/P1 findings beside it; a payload whose every finding is out of contract, a dropped self-declared
-  // P0, or a BLOCK whose blockers were all dropped stays malformed (fail closed).
+  // erase the valid P0/P1 findings beside it; a payload whose every finding is out of contract, or a drop (a self-declared
+  // P0, or any drop under BLOCK) that leaves no surviving P0, stays malformed (fail closed).
   const invalid: string[] = []
   const droppedSeverities: string[] = []
   const findings: ReviewFinding[] = obj.findings.flatMap((f: any, i: number): ReviewFinding[] => {
@@ -141,12 +141,15 @@ export function parseReviewerStdout(
     return [out]
   })
   if (invalid.length > 0 && findings.length === 0) throw new Error(invalid.join('; '))
-  // Fail closed rather than let a drop turn BLOCK into PASS: a dropped finding that self-declared P0, or a reviewer
-  // BLOCK left with no surviving P0 after a drop, makes the whole shard malformed (the caller degrades it).
-  const droppedP0 = invalid.length > 0 && droppedSeverities.includes('P0')
-  const blockLost =
-    invalid.length > 0 && obj.verdict === 'BLOCK' && !findings.some(f => f.severity === 'P0')
-  if (droppedP0 || blockLost)
+  // Fail closed rather than let a drop turn BLOCK into PASS: when no in-contract P0 survives, a dropped finding that
+  // self-declared P0, or a reviewer BLOCK, makes the whole shard malformed (the caller degrades it). A surviving P0
+  // already BLOCKs, so throwing then would degrade a confirmed P0 into a non-blocking DEGRADED_ASYNC.
+  const p0Survives = findings.some(f => f.severity === 'P0')
+  const blockerLost =
+    invalid.length > 0 &&
+    !p0Survives &&
+    (droppedSeverities.includes('P0') || obj.verdict === 'BLOCK')
+  if (blockerLost)
     throw new Error(`out-of-contract finding would erase a reviewer BLOCK: ${invalid.join('; ')}`)
   for (const why of invalid) process.stderr.write(`opus-review: dropped out-of-contract ${why}\n`)
   return { reviewerVerdict: obj.verdict, findings }

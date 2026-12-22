@@ -406,6 +406,21 @@ test('reviewer BLOCK with an out-of-contract P0 beside a valid P1 never settles 
   assert.notEqual(shardVerdict(stdout), 'PASS', 'self-declared P0 blocker was dropped into a PASS')
 })
 
+test('reviewer BLOCK with an out-of-contract P0 beside a valid P0 still BLOCKs, never DEGRADED_ASYNC', () => {
+  const stdout = JSON.stringify({
+    verdict: 'BLOCK',
+    findings: [
+      { severity: 'P0', ruleId: 'R99-UNKNOWN', file: 'src/b.ts', line: 9, proof: 'blocker' },
+      STRAY_P0,
+    ],
+  })
+  assert.equal(
+    shardVerdict(stdout),
+    'BLOCK',
+    'a surviving in-contract P0 was degraded to non-blocking',
+  )
+})
+
 test('clean twin: reviewer PASS with a stray P2 beside a valid P1 still parses to PASS', () => {
   const stdout = JSON.stringify({
     verdict: 'PASS',
