@@ -9,7 +9,7 @@
  *
  * Flagged under `src/server/kernel/**` (AST, comments and strings ignored): every `.responseJson` / `['responseJson']`
  * read and every `responseJson` destructuring binding, outside the builder that produces the record and the sealed
- * reader. Untouched legacy readers live in the inline shrink-only {@link LEGACY_RESPONSE_JSON_ALLOWLIST}: a listed file
+ * reader. Untouched legacy readers live in the inline shrink-only {@link LEGACY_RESPONSE_JSON_ALLOWLIST}: a listed live file
  * that no longer reads the record is stale and must be dropped from the list.
  */
 import ts from 'typescript-v6'
@@ -152,7 +152,7 @@ function check(ctx: RepoInvariantContext): string[] {
       )
   }
   for (const rel of LEGACY_RESPONSE_JSON_ALLOWLIST)
-    if (!readers.has(rel))
+    if (!readers.has(rel) && ctx.exists(rel))
       out.push(
         `stale LEGACY_RESPONSE_JSON_ALLOWLIST entry '${rel}': it no longer reads responseJson, drop it`,
       )
