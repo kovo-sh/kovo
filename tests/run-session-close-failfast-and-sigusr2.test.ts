@@ -7,10 +7,12 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { test } from 'node:test'
+import { type SQLInputValue, StatementSync } from 'node:sqlite'
+import { type TestContext, test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { composeRun } from '../src/server/app/compose/compose-run.ts'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
+import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import { openRunSession } from '../src/server/orchestration/run-session.ts'
 import { closeRunSession } from '../src/server/orchestration/run-session-close.ts'
@@ -29,47 +31,49 @@ const sqliteBusy = (): Error =>
     errstr: 'database is locked',
   })
 
-/** `storage` with some methods overridden (every other member bound to the real store). */
-function overlay(storage: Store, overrides: Partial<Record<keyof Store, unknown>>): Store {
-  return new Proxy(storage, {
-    get(target, prop) {
-      if (Object.hasOwn(overrides, prop)) return overrides[prop as keyof Store]
-      const value: unknown = Reflect.get(target, prop, target)
-      return typeof value === 'function'
-        ? (value as (...a: unknown[]) => unknown).bind(target)
-        : value
-    },
+/**
+ * Outer-edge fault injection at the SQL engine: every `INSERT INTO "events"` statement whose bound `kind` is in
+ * `lockedKinds` throws node:sqlite's real lock shape, and the monotonic clock jumps past the store's busy-retry
+ * deadline at the same instant (a lock that outlasts the retry budget), so the store rethrows the BUSY at once.
+ */
+function lockEventInserts(t: TestContext, lockedKinds: ReadonlySet<string>, onLock: (params: unknown[]) => void): void {
+  let skewMs = 0
+  const realNow = performance.now.bind(performance)
+  t.mock.method(performance, 'now', () => realNow() + skewMs)
+  const realGet = StatementSync.prototype.get
+  t.mock.method(StatementSync.prototype, 'get', function (this: StatementSync, ...params: SQLInputValue[]) {
+    if (/^insert into "events"/i.test(this.sourceSQL) && params.some(p => typeof p === 'string' && lockedKinds.has(p))) {
+      onLock(params)
+      skewMs += 60_000
+      throw sqliteBusy()
+    }
+    return realGet.apply(this, params)
   })
 }
 
 test('a SQLite lock in a close step and in the event sink fails fast; Tier 2 and run settlement still run', async t => {
   const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
   const dir = mkdtempSync(join(tmpdir(), 'kovo-close-failfast-'))
-  const real = new Store(dir)
-  const { runId } = await setupApprovedRun(real, {
+  const storage = new Store(dir)
+  const { runId } = await setupApprovedRun(storage, {
     environment: 'public',
     seeds: ['https://close.example.test'],
     tier: 2,
     budgetRequests: 10,
   })
-  real.updateRun(runId, { status: 'running', phase: 'threat_model' })
+  storage.updateRun(runId, { status: 'running', phase: 'threat_model' })
   t.after(() => {
     disposeRunScope(runId)
-    real.close()
+    storage.close()
     rmSync(dir, { recursive: true, force: true })
     env[Symbol.dispose]()
   })
   const sinkCalls: string[] = []
-  const storage = overlay(real, {
-    event: (id: string, kind: string, message: string, detail?: Record<string, unknown>) => {
-      // A locked close step event, and a locked failure sink for a non-lock step fault.
-      if (kind === 'broker.origin_breaker_counters') throw sqliteBusy()
-      if (kind === 'seam.close.step_failed') {
-        sinkCalls.push(String(detail?.step))
-        throw sqliteBusy()
-      }
-      return real.event(id, kind, message, detail)
-    },
+  // A locked close step event, and a locked failure sink for a non-lock step fault.
+  lockEventInserts(t, new Set(['broker.origin_breaker_counters', 'seam.close.step_failed']), params => {
+    if (!params.includes('seam.close.step_failed')) return
+    const detail = params.find(p => typeof p === 'string' && p.startsWith('{'))
+    sinkCalls.push(String((JSON.parse(String(detail)) as { step?: unknown }).step))
   })
   const warnings: Array<{ message: string; code: string; detail: Record<string, unknown> }> = []
   t.mock.method(
@@ -86,17 +90,17 @@ test('a SQLite lock in a close step and in the event sink fails fast; Tier 2 and
   const graph = composeRun(
     {
       storage,
-      broker: { executeHttp: async () => Promise.reject(new Error('no network')) } as never,
+      broker: new RequestBroker(),
       personaAuth: new PersonaAuthManager(),
-      canaryBroker: new CanaryBroker({ storage: real }),
+      canaryBroker: new CanaryBroker({ storage }),
       profiles: [],
       signal: new AbortController().signal,
       maxDurationMs: 60_000,
       permitted: () => true,
     },
-    real.run(runId),
+    storage.run(runId),
   )
-  const session = openRunSession(graph, real.run(runId), createLlmTurnSource())
+  const session = openRunSession(graph, storage.run(runId), createLlmTurnSource())
   let judgedStarted = false
   const pending = closeRunSession(
     session,
@@ -122,7 +126,7 @@ test('a SQLite lock in a close step and in the event sink fails fast; Tier 2 and
   await pending
   assert.equal(judgedStarted, true, 'the Tier 2 hook runs after the locked close step')
   assert.equal(
-    real.run(runId).status,
+    storage.run(runId).status,
     'complete',
     'run settlement runs after the locked close step',
   )
@@ -136,7 +140,8 @@ test('a SQLite lock in a close step and in the event sink fails fast; Tier 2 and
   assert.deepEqual(locked.detail, {
     runId,
     step: 'breaker_counters_event',
-    errorName: 'Error',
+    // The real store path: drizzle wraps node:sqlite's BUSY (kept as its `cause`).
+    errorName: 'DrizzleQueryError',
     failureKind: 'sqlite_lock',
     errorCode: 'SQLITE_BUSY',
     sink: 'run event sink skipped (store locked)',
@@ -149,7 +154,7 @@ test('a SQLite lock in a close step and in the event sink fails fast; Tier 2 and
   assert.equal(fault.detail.errorName, 'TypeError')
   assert.match(
     String(fault.detail.sink),
-    /run event sink unavailable \(Error, sqlite_lock SQLITE_BUSY\)/,
+    /run event sink unavailable \(DrizzleQueryError, sqlite_lock SQLITE_BUSY\)/,
   )
 })
 

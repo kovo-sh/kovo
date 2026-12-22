@@ -6,10 +6,12 @@
  * checked against the SANDBOX-RULE grammar.
  */
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, it } from 'node:test'
+import { newRun } from '../src/domain.ts'
 import { LabRunner } from '../src/server/lab-runner.ts'
 import { parseAndSanitizeComposeYaml } from '../src/server/lab-proxy.ts'
 import type { LabConfig, LabServiceSpec } from '../src/server/runtime/lab/lab-proxy-spec.ts'
@@ -18,8 +20,8 @@ import type {
   LaunchedLabService,
 } from '../src/server/runtime/lab/lab-runner-types.ts'
 import { resolveLabServiceUser } from '../src/server/runtime/lab/lab-service-launch.ts'
-import type { LabContainerStore } from '../src/server/runtime/sandbox/container-supervisor-contract.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
+import { openPrimedStore } from './helpers/store-template.ts'
 
 const scratch = mkdtempSync(join(tmpdir(), 'kovo-lab-prebuilt-'))
 after(() => rmSync(scratch, { recursive: true, force: true }))
@@ -195,30 +197,37 @@ describe('lab service user precedence', () => {
     )
   })
 
-  it('records the resolved source and refused declarations as a run event', async () => {
-    const events: Array<{ kind: string; detail: Record<string, unknown> }> = []
-    const storage: LabContainerStore & {
-      event(runId: string, kind: string, message: string, detail: Record<string, unknown>): void
-    } = {
-      recordLabContainer: () => undefined,
-      markLabContainerOrphaned: () => undefined,
-      listLabContainers: () => [],
-      listOrphanedLabContainers: () => [],
-      deleteLabContainer: () => undefined,
-      event: (_runId, kind, _message, detail) => {
-        events.push({ kind, detail })
-      },
-    }
+  it('records the resolved source and refused declarations as a run event', async t => {
+    const store = openPrimedStore(mkdtempSync(join(scratch, 'store-')))
+    t.after(() => store.close())
+    const project = store.createProject({
+      requestId: randomUUID(),
+      name: 'app-a prebuilt image',
+      environment: 'public',
+      seeds: ['https://app-a.example.test'],
+    })
+    const { id: runId } = store.createRun(
+      newRun.parse({
+        requestId: randomUUID(),
+        projectId: project.id,
+        goal: 'Resolve the pre-built image service user',
+        capabilityTier: 2,
+      }),
+    )
     const user = await resolveLabServiceUser({
       docker: async () => 'git\n',
       env: {},
       service: { name: 'app', image: GITAPP },
       imageName: GITAPP,
       signal: undefined,
-      storage,
-      runId: 'run-prebuilt',
+      storage: store,
+      runId,
     })
     assert.equal(user, '65534:65534')
+    const events = store
+      .eventsAfter(runId, 0)
+      .filter(e => e.kind.startsWith('lab.'))
+      .map(({ kind, detail }) => ({ kind, detail }))
     assert.deepEqual(events, [
       {
         kind: 'lab.service_user_resolved',
