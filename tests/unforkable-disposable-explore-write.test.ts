@@ -343,11 +343,10 @@ describe('P24-BS1b: run session seeds + live egress feed + production v9 grant (
   ) =>
     feedDisposableObjects(
       port,
-      { kind: 'canonical' },
+      {},
       { origin: LAB, method, pathAndQuery, status, respHeaders, finalOrigin: LAB },
       responseJson,
       `ex-${method}-${pathAndQuery}`,
-      [],
     )
 
   it('admits DELETE / PATCH on an egress-created object (evented), refuses seeded / read-observed IDs', t => {

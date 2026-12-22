@@ -3,7 +3,7 @@
  * verbatim `hostExchangeId` + `arm` recording, and `HostFactLog` mirroring (split from `live-adapters.ts`).
  */
 import type { RunDisposableObjectPort } from '../boundary/transport/run-disposable-objects.ts'
-import { disposableEgressUniverseOf, feedDisposableObjects } from './live-egress-disposable.ts'
+import { feedDisposableObjects } from './live-egress-disposable.ts'
 import {
   assertNoCrossTenantSelfGrant,
   CROSS_TENANT_SELF_GRANT_BLOCKED_EVENT,
@@ -602,8 +602,7 @@ function recordV9Exchange(
   e.exchangeMeta.set(saved.id, meta)
   if (req.arm) e.nonProbeArms?.set(saved.id, req.arm)
   e.recordedExchanges.push(recorded)
-  const universe = disposableEgressUniverseOf(req.forkDial) // a fork hop never feeds canonical custody
-  feedDisposableObjects(e.disposableObjects, universe, res, respJson, saved.id, req.roundMints ?? [])
+  feedDisposableObjects(e.disposableObjects, req, res, respJson, saved.id)
   const custody = req.hostCustody?.({
     exchangeId: saved.id,
     origin: res.origin,

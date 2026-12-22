@@ -10,19 +10,16 @@ import {
   type RunDisposableObjectPort,
 } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import {
-  disposableEgressUniverseOf,
   feedDisposableObjects,
   type DisposableEgressExchange,
-  type DisposableEgressUniverse,
+  type DisposableEgressHop,
 } from '../src/server/engine/live-egress-disposable.ts'
 
 const LAB = 'http://127.0.0.1:4013'
-const CANONICAL: DisposableEgressUniverse = disposableEgressUniverseOf(undefined)
-const FORK: DisposableEgressUniverse = disposableEgressUniverseOf({
-  forkId: 'fork-1',
-  loopbackOrigin: 'http://127.0.0.1:59001',
-  canonicalOrigin: LAB,
-})
+const CANONICAL: DisposableEgressHop = {}
+const FORK: DisposableEgressHop = {
+  forkDial: { forkId: 'fork-1', loopbackOrigin: 'http://127.0.0.1:59001', canonicalOrigin: LAB },
+}
 
 function tracked(): { port: RunDisposableObjectPort; ledger: RunDisposableObjectLedger } {
   const ledger = new RunDisposableObjectLedger()
@@ -31,34 +28,34 @@ function tracked(): { port: RunDisposableObjectPort; ledger: RunDisposableObject
 
 function feed(
   port: RunDisposableObjectPort,
-  universe: DisposableEgressUniverse,
-  exchange: Partial<DisposableEgressExchange> & Pick<DisposableEgressExchange, 'method' | 'pathAndQuery' | 'status'>,
+  hop: DisposableEgressHop,
+  exchange: Partial<DisposableEgressExchange> &
+    Pick<DisposableEgressExchange, 'method' | 'pathAndQuery' | 'status'>,
   responseJson: unknown,
   id = 'ex-1',
 ) {
   feedDisposableObjects(
     port,
-    universe,
+    hop,
     { origin: LAB, finalOrigin: LAB, respHeaders: {}, ...exchange },
     responseJson,
     id,
-    [],
   )
 }
 
 describe('disposable custody never bleeds across fork / canonical universes', () => {
-  it('maps a fork dial to the fork universe and no dial to canonical', () => {
-    assert.deepEqual(CANONICAL, { kind: 'canonical' })
-    assert.deepEqual(FORK, { kind: 'fork', forkId: 'fork-1' })
-  })
-
   it('a fork-universe JSON or Location create never marks the canonical object disposable', () => {
     const { port, ledger } = tracked()
     feed(port, FORK, { method: 'POST', pathAndQuery: '/api/items', status: 201 }, { id: 9001 })
     feed(
       port,
       FORK,
-      { method: 'POST', pathAndQuery: '/api/invoices', status: 303, respHeaders: { Location: '/api/invoices/77' } },
+      {
+        method: 'POST',
+        pathAndQuery: '/api/invoices',
+        status: 303,
+        respHeaders: { Location: '/api/invoices/77' },
+      },
       null,
     )
     assert.equal(ledger.lookup(LAB, '/api/items/9001').kind, 'not_disposable')
@@ -71,7 +68,12 @@ describe('disposable custody never bleeds across fork / canonical universes', ()
     feed(
       port,
       CANONICAL,
-      { method: 'POST', pathAndQuery: '/api/invoices', status: 303, respHeaders: { Location: '/api/invoices/77' } },
+      {
+        method: 'POST',
+        pathAndQuery: '/api/invoices',
+        status: 303,
+        respHeaders: { Location: '/api/invoices/77' },
+      },
       null,
       'ex-2',
     )
@@ -83,7 +85,10 @@ describe('disposable custody never bleeds across fork / canonical universes', ()
     const { port, ledger } = tracked()
     feed(port, CANONICAL, { method: 'POST', pathAndQuery: '/api/items', status: 201 }, { id: 500 })
     feed(port, FORK, { method: 'POST', pathAndQuery: '/api/items', status: 201 }, { id: 501 })
-    feed(port, FORK, { method: 'GET', pathAndQuery: '/api/items', status: 200 }, [{ id: 500 }, { id: 501 }])
+    feed(port, FORK, { method: 'GET', pathAndQuery: '/api/items', status: 200 }, [
+      { id: 500 },
+      { id: 501 },
+    ])
     assert.equal(ledger.lookup(LAB, '/api/items/500').kind, 'disposable_run_created')
     assert.equal(ledger.lookup(LAB, '/api/items/501').kind, 'not_disposable')
   })
@@ -107,7 +112,13 @@ describe('a followed POST -> 303 redirect never falsely admits the landing objec
     )
     assert.equal(ledger.lookup(LAB, '/api/items/41').kind, 'not_disposable')
     // A later genuine create echoing the tainted landing ID stays refused (baseline taint is monotone).
-    feed(port, CANONICAL, { method: 'POST', pathAndQuery: '/api/items', status: 201 }, { id: 41 }, 'ex-3')
+    feed(
+      port,
+      CANONICAL,
+      { method: 'POST', pathAndQuery: '/api/items', status: 201 },
+      { id: 41 },
+      'ex-3',
+    )
     assert.equal(ledger.lookup(LAB, '/api/items/41').kind, 'not_disposable')
   })
 
@@ -116,7 +127,12 @@ describe('a followed POST -> 303 redirect never falsely admits the landing objec
     feed(
       port,
       CANONICAL,
-      { method: 'POST', pathAndQuery: '/api/items', status: 303, respHeaders: { location: '/api/items/5001' } },
+      {
+        method: 'POST',
+        pathAndQuery: '/api/items',
+        status: 303,
+        respHeaders: { location: '/api/items/5001' },
+      },
       null,
     )
     assert.deepEqual(ledger.lookup(LAB, '/api/items/5001'), {

@@ -29,24 +29,31 @@ export interface DisposableEgressExchange {
 }
 
 /** Which universe the hop's wire reached: the live canonical target, or a host-checked-out lab fork of it. */
-export type DisposableEgressUniverse =
+type DisposableEgressUniverse =
   | { readonly kind: 'canonical' }
   | { readonly kind: 'fork'; readonly forkId: string }
 
-export const disposableEgressUniverseOf = (
+const disposableEgressUniverseOf = (
   forkDial: RuntimeForkDial | undefined,
 ): DisposableEgressUniverse =>
   forkDial === undefined ? { kind: 'canonical' } : { kind: 'fork', forkId: forkDial.forkId }
 
+/** The sending hop's host-stamped fields the feed reads: its fork dial (absent = canonical) and round mints. */
+export interface DisposableEgressHop {
+  readonly forkDial?: RuntimeForkDial
+  readonly roundMints?: readonly string[]
+}
+
 export function feedDisposableObjects(
   port: RunDisposableObjectPort,
-  universe: DisposableEgressUniverse,
+  hop: DisposableEgressHop,
   res: DisposableEgressExchange,
   /** Decoded response JSON (`undefined` when truncated / non-JSON: only `Location` may bind). */
   responseJson: unknown,
   exchangeId: string,
-  roundMints: readonly string[],
 ): void {
+  const universe = disposableEgressUniverseOf(hop.forkDial)
+  const roundMints = hop.roundMints ?? []
   switch (universe.kind) {
     case 'fork':
       return // a fork's rows are not the canonical target's: never taint, never bind
