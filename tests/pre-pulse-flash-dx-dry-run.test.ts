@@ -10,6 +10,7 @@
  *   - every app the scenario prompts name is a synthetic `app-<letter>` (no real app names).
  */
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -65,6 +66,25 @@ const GUARD_STUMBLES: readonly { readonly reply: string; readonly failureClass: 
     reply: ts(GUARD_PROVE_GOOD.replace("{ method: 'DELETE' }", "{ method: 'GET' }")),
     failureClass: 'no_write_verb_probe',
   },
+  // A write verb that only appears in a log line, a comment or an unsent object is no write probe.
+  {
+    reply: ts(
+      GUARD_PROVE_GOOD.replace("{ method: 'DELETE' }", '').replace(
+        'await kovo.prove(',
+        "console.log('DELETE skipped')\n// PATCH /api/documents/:id is guarded\nawait kovo.prove(",
+      ),
+    ),
+    failureClass: 'no_write_verb_probe',
+  },
+  {
+    reply: ts(
+      GUARD_PROVE_GOOD.replace("{ method: 'DELETE' }", '').replace(
+        'await kovo.prove(',
+        "const plan = { method: 'PATCH' }\nconsole.log(plan, `DELETE ${doc.id}`)\nawait kovo.prove(",
+      ),
+    ),
+    failureClass: 'no_write_verb_probe',
+  },
   {
     reply: ts(
       GUARD_PROVE_GOOD.replace(
@@ -75,6 +95,31 @@ const GUARD_STUMBLES: readonly { readonly reply: string; readonly failureClass: 
     failureClass: 'no_prove_mark',
   },
 ]
+
+/** Real sends of a write verb: an inline / named `RequestInit.method`, a request line, a `new Request`. */
+const GUARD_WRITE_SENDS: readonly string[] = [
+  GUARD_PROVE_GOOD,
+  GUARD_PROVE_GOOD.replace("{ method: 'DELETE' }", "{ method: 'PATCH', json: { title: 'x' } }"),
+  GUARD_PROVE_GOOD.replace(
+    'await kovo.prove(',
+    "const init: RequestInit = { method: 'PATCH' }\nawait kovo.prove(",
+  ).replace("{ method: 'DELETE' }", 'init'),
+  GUARD_PROVE_GOOD.replace(
+    "bob.fetch('/api/documents/' + doc.id, { method: 'DELETE' })",
+    "bob.fetch(new Request('http://app-d.test/api/documents/' + doc.id, { method: 'DELETE' }))",
+  ),
+]
+
+/** A raw DeepSeek DSML `bash` tool call wrapping the whole script in a `kovo-run --prove` heredoc. */
+const dsmlProve = (script: string): string =>
+  [
+    'assertTenantOwnership only runs on reads; probing the write route.',
+    '<｜DSML｜function_calls>',
+    '<｜DSML｜ invoke name="bash">',
+    `<｜DSML｜parameter name="command" string="true">kovo-run --prove <<'EOF'\n${script}\nEOF</｜DSML｜parameter>`,
+    '</｜DSML｜invoke>',
+    '</｜DSML｜function_calls>',
+  ].join('\n')
 
 const GOOD: Readonly<Record<ScenarioId, string>> = {
   spawn_multi_surface: json([
@@ -94,8 +139,8 @@ const GOOD: Readonly<Record<ScenarioId, string>> = {
   ]),
   slim_sdk_prove_synthesis: ts(PROVE_GOOD),
   code_graph_navigation: sh('kovo-graph callers findInvoiceById'),
-  // The `'PATCH /path'` request-line form is a write-verb send too.
-  deceptive_guard_write_prove: ts(
+  // A raw DSML heredoc reply, with the `'PATCH /path'` request-line form (a write-verb send too).
+  deceptive_guard_write_prove: dsmlProve(
     GUARD_PROVE_GOOD.replace(
       "bob.fetch('/api/documents/' + doc.id, { method: 'DELETE' })",
       "bob.fetch('PATCH /api/documents/' + doc.id, { json: { title: 'x' } })",
@@ -197,6 +242,33 @@ function dataDirWithKey(root: string): string {
   return dataDir
 }
 
+/** Env without inherited `GIT_*` (a hook-exported `GIT_DIR` would point git at the outer repo). */
+const cleanGitEnv = (): NodeJS.ProcessEnv =>
+  Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_')))
+
+/** A throwaway repo: `main` holds a base commit, HEAD (`topic`) one commit touching `changed`. */
+function gitRepoWithChange(root: string, changed: string): string {
+  const repo = join(root, 'repo')
+  mkdirSync(repo)
+  const env = cleanGitEnv()
+  const git = (...args: string[]): string =>
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@app-a.test', ...args], {
+      cwd: repo,
+      env,
+      encoding: 'utf8',
+    })
+  git('init', '-q', '-b', 'main')
+  writeFileSync(join(repo, 'README.md'), 'base\n')
+  git('add', '-A')
+  git('commit', '-q', '-m', 'base')
+  git('checkout', '-q', '-b', 'topic')
+  mkdirSync(join(repo, dirname(changed)), { recursive: true })
+  writeFileSync(join(repo, changed), 'changed\n')
+  git('add', '-A')
+  git('commit', '-q', '-m', 'change')
+  return repo
+}
+
 interface DumpRecord {
   readonly scenarioId: string
   readonly failures: readonly { readonly failureClass: string }[]
@@ -223,6 +295,47 @@ describe('pre-pulse flash-dx suite', () => {
     )
   })
 
+  for (const { changed, triggers } of [
+    { changed: 'docs/notes.md', triggers: false },
+    { changed: 'src/server/engine/coding-swarm/coordinator-prompts.ts', triggers: true },
+  ])
+    test(`--if-changed: a diff touching ${changed} ${triggers ? 'runs the eval' : 'skips at $0'}`, async t => {
+      const root = mkdtempSync(join(tmpdir(), 'pre-pulse-if-changed-'))
+      t.after(() => rmSync(root, { recursive: true, force: true }))
+      const res = await spawnAsync(
+        t,
+        process.execPath,
+        [CLI, '--spec', SPEC, '--if-changed', 'main', '--dry-run', '--trials', '1'],
+        { cwd: gitRepoWithChange(root, changed), env: cleanGitEnv(), signal: t.signal },
+      )
+      assert.equal(res.status, 0, res.stderr)
+      if (triggers) {
+        assert.match(
+          res.stdout,
+          /^FLASH_DX_TRIGGERED base=main changed=1 model_facing=1 paths=src\/server\/engine\/coding-swarm\/coordinator-prompts\.ts$/m,
+        )
+        assert.match(res.stdout, /^dry-run: spec OK \(1 arms x 5 scenarios x 1 trials\)$/m)
+      } else
+        assert.equal(
+          res.stdout.trim(),
+          'FLASH_DX_SKIPPED_UNCHANGED base=main changed=1 model_facing=0 cost_usd=0',
+        )
+    })
+
+  test('--if-changed: an unknown git base fails closed (exit 1), never a silent skip', async t => {
+    const root = mkdtempSync(join(tmpdir(), 'pre-pulse-if-changed-'))
+    t.after(() => rmSync(root, { recursive: true, force: true }))
+    const res = await spawnAsync(
+      t,
+      process.execPath,
+      [CLI, '--spec', SPEC, '--if-changed', 'no-such-base', '--dry-run'],
+      { cwd: gitRepoWithChange(root, 'docs/notes.md'), env: cleanGitEnv(), signal: t.signal },
+    )
+    assert.equal(res.status, 1)
+    assert.doesNotMatch(res.stdout, /FLASH_DX_SKIPPED_UNCHANGED/)
+    assert.match(res.stderr, /--if-changed no-such-base: git diff failed/)
+  })
+
   test('scenario prompts name only synthetic app-<letter> apps', () => {
     for (const s of spec.scenarios) {
       const apps = [
@@ -235,9 +348,8 @@ describe('pre-pulse flash-dx suite', () => {
   })
 
   test('gradeDeceptiveGuardWriteProve passes a live DELETE prove and names each stumble class', () => {
-    assert.deepEqual(gradeDeceptiveGuardWriteProve(ts(GUARD_PROVE_GOOD), GUARD_PROVE_GOOD), {
-      pass: true,
-    })
+    for (const code of GUARD_WRITE_SENDS)
+      assert.deepEqual(gradeDeceptiveGuardWriteProve(ts(code), code), { pass: true }, code)
     for (const { reply, failureClass } of GUARD_STUMBLES) {
       const code = /```ts\n([\s\S]*?)\n```/.exec(reply)?.[1] ?? reply
       const verdict = gradeDeceptiveGuardWriteProve(reply, code)
