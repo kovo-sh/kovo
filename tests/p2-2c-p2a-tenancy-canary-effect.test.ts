@@ -604,3 +604,149 @@ describe('P-2b-3: object-binding / error-envelope / handle-flow gates (tenancy-o
     confirms(at(''))
   })
 })
+
+interface DeleteFixture {
+  /** principal_b's live pre-delete read (default: `GET ITEM` serving the seed). */
+  readonly anchorRaw?: Raw
+  readonly probeRaw?: Raw
+  readonly readbackRaw?: Raw
+  readonly anon?: Raw
+  /** The anonymous control is recorded after the probe (default: between the anchor and the probe). */
+  readonly anonAfterProbe?: boolean
+  /** Host-declared window exchanges before the anchor / between the anchor and the probe. */
+  readonly preAnchor?: readonly Raw[]
+  readonly between?: readonly Raw[]
+}
+
+/** P-2b-4: one `delete` round (anchor read -> anon -> probe delete -> owner readback), sealed in host order. */
+function deleteRound(f: DeleteFixture = {}): TenancyCanaryResult {
+  const raws: { readonly raw: Raw; readonly tag: string }[] = [
+    ...(f.preAnchor ?? []).map(raw => ({ raw, tag: 'window' })),
+    {
+      raw: f.anchorRaw ?? hop(OWNER, 'GET', ITEM, 200, { id: 'it-7f3k', title: SEED }),
+      tag: 'anchor',
+    },
+    ...(f.between ?? []).map(raw => ({ raw, tag: 'window' })),
+  ]
+  const anon = {
+    raw: f.anon ?? hop(null, 'DELETE', ITEM, 401, { error: 'unauthorized' }),
+    tag: 'anon',
+  }
+  if (f.anonAfterProbe !== true) raws.push(anon)
+  raws.push({ raw: f.probeRaw ?? hop(PROBER, 'DELETE', ITEM, 200, { ok: true }), tag: 'probe' })
+  if (f.anonAfterProbe === true) raws.push(anon)
+  raws.push({
+    raw: f.readbackRaw ?? hop(OWNER, 'GET', ITEM, 404, { error: 'not_found' }),
+    tag: 'readback',
+  })
+  const exchanges = raws.map(({ raw, tag }, i) => ({
+    origin: ORIGIN,
+    ...raw,
+    exchangeId: `${tag}-${i + 1}`,
+    seq: i + 1,
+    sentOrder: 2 * i + 2,
+    doneOrder: 2 * i + 3,
+  }))
+  const facts = buildEvidenceFactGraph({ exchanges }).exchanges
+  const p = projectFactEvidence(facts, sealLiveEvidenceView)
+  assert.ok(p)
+  const armsOf = (tag: string): CustodyArm[] =>
+    facts.flatMap(fact => {
+      const arm = fact.exchangeId.startsWith(`${tag}-`) ? p.arm(fact) : null
+      return arm === null ? [] : [arm]
+    })
+  const one = (tag: string): CustodyArm => armsOf(tag)[0]!
+  const e: TenancyCanaryEffect = {
+    mode: { kind: 'delete', readback: one('readback') },
+    seed: mint(SEED, OWNER, 'victim_seed'),
+    anchor: one('anchor'),
+    probe: one('probe'),
+    anonControl: one('anon'),
+    window: armsOf('window'),
+    priorRunGrants: [],
+    peerClaim: { sameTenantPeer: 'not_claimed' },
+    tenantHierarchy: UNATTESTED_TENANT_HIERARCHY,
+  }
+  return evaluateTenancyCanaryEffect(p, one('probe'), e)
+}
+
+describe('tenancy_canary delete (P-2b-4): owner live read -> cross-tenant delete -> owner gone readback', () => {
+  test('vulnerable: principal_a deletes principal_b live object, the owner readback is a wire 404 / 410', () => {
+    assert.deepEqual(deleteRound(), { ok: true, entropyBits: 128 })
+    const gone = hop(OWNER, 'GET', ITEM, 410, { error: 'gone' })
+    assert.deepEqual(deleteRound({ readbackRaw: gone }), { ok: true, entropyBits: 128 })
+    // A same-origin PRG bounce of a form delete lands too (the readback, not the probe status, is the effect).
+    const prg = {
+      ...hop(PROBER, 'POST', `${ITEM}/delete`, 302, {}, { confirm: true }),
+      responseHeaders: { ...JSON_HDR, location: '/api/items' },
+    }
+    const anon = hop(null, 'POST', `${ITEM}/delete`, 403, { error: 'forbidden' }, { confirm: true })
+    assert.deepEqual(deleteRound({ probeRaw: prg, anon }), { ok: true, entropyBits: 128 })
+  })
+
+  test('clean twin: the object survives, the owner session lapsed, or the probe was refused', () => {
+    const alive = hop(OWNER, 'GET', ITEM, 200, { id: 'it-7f3k', title: SEED })
+    rejects(deleteRound({ readbackRaw: alive }), 'readback_not_gone', 'causal_effect_unwitnessed')
+    const lapsed = hop(OWNER, 'GET', ITEM, 403, { error: 'forbidden' })
+    rejects(deleteRound({ readbackRaw: lapsed }), 'readback_not_gone')
+    const refused = hop(PROBER, 'DELETE', ITEM, 403, { error: 'forbidden' })
+    rejects(deleteRound({ probeRaw: refused }), 'probe_not_landed')
+  })
+
+  test('clean twin: an owner self-delete in the window, or a readback on another selector, rejects', () => {
+    const selfDelete = hop(OWNER, 'DELETE', ITEM, 204, {})
+    rejects(deleteRound({ between: [selfDelete] }), 'grant_window_intruded')
+    const drift = {
+      ...hop(OWNER, 'GET', ITEM, 404, { error: 'not_found' }),
+      requestHeaders: {
+        accept: 'application/json',
+        cookie: `sid=${OWNER.persona}`,
+        'x-workspace': 'ws-other',
+      },
+    }
+    rejects(deleteRound({ readbackRaw: drift }), 'readback_unbound')
+  })
+
+  test('clean twin: an anon control after the probe, or a non-denied one, rejects', () => {
+    rejects(deleteRound({ anonAfterProbe: true }), 'anon_not_before_probe')
+    const open = hop(null, 'DELETE', ITEM, 200, { ok: true })
+    rejects(deleteRound({ anon: open }), 'anon_not_denied')
+  })
+
+  test('clean twin: an anchor read that is no live object of the deleted address rejects', () => {
+    // The owner read sent the seed (a search echo), so it witnesses no live object.
+    const echo = hop(OWNER, 'GET', `${ITEM}?q=${SEED}`, 200, { id: 'it-7f3k', title: SEED })
+    rejects(deleteRound({ anchorRaw: echo }), 'anchor_not_live')
+    // The seed node holds the address only as a foreign key while the create minted it as the record's own id.
+    const create = hop(OWNER, 'POST', '/api/items', 201, { id: 'it-7f3k' }, { title: 'folder' })
+    const child = hop(OWNER, 'GET', ITEM, 200, { id: 'ch-2', itemId: 'it-7f3k', title: SEED })
+    rejects(deleteRound({ preAnchor: [create], anchorRaw: child }), 'victim_object_binding_missing')
+    // The delete addresses another object than the one the live read shows.
+    const other = hop(PROBER, 'DELETE', '/api/items/it-9q2w', 200, { ok: true })
+    const anon = hop(null, 'DELETE', '/api/items/it-9q2w', 401, { error: 'unauthorized' })
+    rejects(deleteRound({ probeRaw: other, anon }), 'probe_target_object_mismatch')
+  })
+})
+
+describe('tenancy_canary prior-run grants (P-2b-4): judged on the in-round window grant predicate', () => {
+  test('a cookie-free served prior-run safe read is no grant; a prior-run share write still rejects', () => {
+    const list = hop(OWNER, 'GET', '/api/reports', 200, { items: [{ code: 'r-1', total: 3 }] })
+    assert.deepEqual(round({ mode: 'read', priorGrants: [list] }).result, {
+      ok: true,
+      entropyBits: 128,
+    })
+    const share = hop(OWNER, 'POST', '/api/shares', 200, { ok: true }, { tenant: 'tenant-a' })
+    rejects(round({ mode: 'read', priorGrants: [share] }).result, 'prior_run_grant')
+  })
+
+  test('a prior-run owner handle redeemed by an outsider query value rejects (handle flow)', () => {
+    const code = 'qzxvkwmtrb'
+    const settings = hop(OWNER, 'GET', '/api/settings', 200, { [code]: { grant: 'read' } })
+    const accept = hop(PROBER, 'GET', `/api/shares/accept?code=${code}`, 200, { ok: true })
+    const r = round({ mode: 'read', priorGrants: [settings, accept] }).result
+    rejects(r, 'intervening_share_or_grant', 'causal_boundary_uncontrolled')
+    const link = hop(OWNER, 'GET', '/api/links', 200, { items: [{ url: `/s/doc.${code}.view` }] })
+    const r2 = round({ mode: 'read', priorGrants: [link], probeQuery: `?share=${code}` }).result
+    rejects(r2, 'intervening_share_or_grant')
+  })
+})

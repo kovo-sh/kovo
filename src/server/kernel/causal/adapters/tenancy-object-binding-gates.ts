@@ -9,13 +9,16 @@
  *  - `victim_object_binding_missing` (created-ID custody): an exchange the host does not place surely after the anchor
  *    spells the id (it pre-existed the anchor, so the anchor never minted it), or a non-owner was served it.
  *  - `intervening_share_or_grant` (handle flow): a value principal_b's other exchanges were served is named by a served
- *    non-owner request (an owner-issued share ref / capability redeemed), or a value only a non-owner was served is named
- *    by principal_b's request (principal_b addressed that principal: it may have granted it).
+ *    non-owner request (an owner-issued share ref / capability redeemed), a served non-owner query value names a token of
+ *    a leaf or a key principal_b was served (P-2b-4), or a value only a non-owner was served is named by principal_b's
+ *    request (principal_b addressed that principal: it may have granted it). The round includes prior-run hops.
  * Veto polarity throughout: spelling is case-folded and percent-decoded, and an unread or undecodable plane may spell it.
  * A `write` never reaches these gates: its object custody is the effect's structural co-location (`createdObject`).
+ * P-2b-4 `delete` binds through `tenancyDeleteBinding` (its live anchor is a read, so it mints no id to bind to).
  */
 import { isReplaySafeReadMethod } from '../../../core/http/method-semantics.ts'
 import type { FactExchange } from '../../fact-graph/types.ts'
+import type { CodecPath } from '../entity-binding.ts'
 import { isMethodOverridden } from '../../support/tenancy-visibility-helpers.ts'
 import { normStr } from '../../support/tenant-identity.ts'
 import type { CustodyArm, FactEvidenceProjection } from '../../support/typed-outcome.ts'
@@ -60,13 +63,14 @@ function safeIntegerOf(id: string): number | null {
  * The sorted own keys of `node` whose scalar is exactly `id`: the string itself, or the canonical safe integer `id`
  * spells (a parsed number is never stringified, so an unsafe wire numeral never folds onto it), as one key.
  */
-export function keysHolding(node: JsonNode, id: string): string {
+export const keysHolding = (node: JsonNode, id: string): string =>
+  JSON.stringify(holdingKeys(node, id))
+/** The sorted own keys of `node` whose scalar is exactly `id` (see `keysHolding`). */
+function holdingKeys(node: JsonNode, id: string): string[] {
   const n = safeIntegerOf(id)
-  return JSON.stringify(
-    Object.keys(node)
-      .filter(k => node[k] === id || (n !== null && node[k] === n))
-      .sort(),
-  )
+  return Object.keys(node)
+    .filter(k => node[k] === id || (n !== null && node[k] === n))
+    .sort()
 }
 export const NO_KEYS = '[]'
 
@@ -149,6 +153,24 @@ const servedLeaves = (p: FactEvidenceProjection, arm: CustodyArm): string[] => {
   const doc = documentOf(p, arm)
   return doc.kind === 'json' ? stringLeaves(doc.root) : []
 }
+/** The object keys of `arm`'s decoded JSON response (a map keyed by a handle issues it as a key). */
+const servedKeys = (p: FactEvidenceProjection, arm: CustodyArm): string[] => {
+  const doc = documentOf(p, arm)
+  return doc.kind === 'json' ? objectNodes(doc.root).flatMap(n => Object.keys(n)) : []
+}
+/** The decoded query values of a request target (`null`: an undecodable value, which may carry any handle). */
+function queryValues(pathAndQuery: string): string[] | null {
+  const q = pathAndQuery.indexOf('?')
+  if (q < 0) return []
+  const out: string[] = []
+  for (const pair of pathAndQuery.slice(q + 1).split('&')) {
+    const raw = pair.slice(pair.indexOf('=') + 1)
+    const v = decodeComponentOrNull(raw.split('+').join(' '))
+    if (v === null) return null
+    if (v !== '') out.push(v)
+  }
+  return out
+}
 /**
  * The ids principal_b's anchor minted: own scalars of its served JSON root (the created object; a nested node is a
  * related record) that its request never sent and that carry no seed.
@@ -209,6 +231,17 @@ function handleFlows(
     .flatMap(arm => servedLeaves(p, arm))
     .filter(handle)
   if (issued.some(v => named(servedOutsiders, v))) return true
+  // P-2b-4: a selector a served outsider sent in its query that principal_b was served as a token of a leaf or as a key
+  // (`/s/doc.<code>.view`, `{"<code>": {...}}`): the outsider redeemed an owner-held handle. An undecodable query may.
+  const ownerServed = r.round
+    .filter(arm => arm !== r.anchor && owned(arm))
+    .flatMap(arm => [...servedLeaves(p, arm), ...servedKeys(p, arm)])
+  const redeemed = (q: string): boolean =>
+    handle(q) && ownerServed.some(v => namesToken(v, q.toLowerCase()))
+  for (const arm of servedOutsiders) {
+    const sent = queryValues(arm.fact.pathAndQuery)
+    if (sent === null ? ownerServed.length > 0 : sent.some(redeemed)) return true
+  }
   const foreign = servedOutsiders
     .filter(arm => arm !== r.probe)
     .flatMap(arm => servedLeaves(p, arm))
@@ -242,4 +275,76 @@ export function tenancyObjectBindingMiss(
     !arm.fact.isAnonymous && !isAnonymous(arm) && normStr(arm.fact.actorPersona) === owner
   if (ids.some(id => idCustodyBroken(p, r, id, owned))) return 'victim_object_binding_missing'
   return handleFlows(p, r, ids, owned) ? 'intervening_share_or_grant' : null
+}
+/** The non-empty percent-decoded path segments of a request target (an undecodable segment is dropped: never an id). */
+const segmentIds = (pathAndQuery: string): string[] =>
+  pathOf(pathAndQuery)
+    .split('/')
+    .flatMap(s => {
+      const d = decodeComponentOrNull(s)
+      return d === null || d === '' ? [] : [d]
+    })
+/** The codec path of `target` inside `root` (the first DFS hit), else `null`. */
+function pathTo(root: unknown, target: JsonNode): CodecPath | null {
+  const stack: { readonly node: unknown; readonly path: CodecPath }[] = [{ node: root, path: [] }]
+  while (stack.length > 0) {
+    const { node, path } = stack.pop()!
+    if (node === target) return path
+    if (Array.isArray(node))
+      node.forEach((v, index) => stack.push({ node: v, path: [...path, { kind: 'index', index }] }))
+    else if (typeof node === 'object' && node !== null)
+      for (const [key, v] of Object.entries(node))
+        stack.push({ node: v, path: [...path, { kind: 'key', key }] })
+  }
+  return null
+}
+/** A `delete` round's object binding: the codec path of the addressed id in the anchor, or the first gate it fails. */
+export type TenancyDeleteBinding =
+  | { readonly kind: 'bound'; readonly entityPath: CodecPath }
+  | { readonly kind: 'unbound'; readonly reason: TenancyObjectBindingReject }
+/**
+ * P-2b-4 `delete` object custody (veto-only): principal_b's live anchor read is a decoded JSON document serving the
+ * seed in exactly ONE object node; that node holds, as a direct scalar, an id the anchor's own path names and the
+ * probe's path names too (the delete addresses the shown object); every decoded JSON node of the round holding such an
+ * id holds it under that node's exact key set (a create that minted it under one key beside an anchor node holding it
+ * under another names a different record); and no owner <-> outsider handle flow (`handleFlows`) touches the round.
+ * `bound` carries the codec path of the first bound id (the deleted entity handle the grant window exempts as the
+ * probed object's own address, exactly as it exempts a read probe's leaf segment).
+ */
+export function tenancyDeleteBinding(
+  p: FactEvidenceProjection,
+  r: TenancyObjectBindingRound,
+): TenancyDeleteBinding {
+  const unbound = (reason: TenancyObjectBindingReject): TenancyDeleteBinding => ({
+    kind: 'unbound',
+    reason,
+  })
+  const doc = documentOf(p, r.anchor)
+  if (doc.kind !== 'json') return unbound('victim_object_binding_missing')
+  const showing = objectNodes(doc.root).filter(n => ownStrings(n).some(v => v.includes(r.seed)))
+  if (showing.length !== 1) return unbound('victim_object_binding_missing')
+  const node = showing[0]!
+  const probeIds = new Set(segmentIds(r.probe.fact.pathAndQuery))
+  const ids = [...new Set(segmentIds(r.anchor.fact.pathAndQuery))].filter(
+    id => probeIds.has(id) && keysHolding(node, id) !== NO_KEYS,
+  )
+  const nodePath = pathTo(doc.root, node)
+  if (ids.length === 0 || nodePath === null) return unbound('probe_target_object_mismatch')
+  const rekeyed = (id: string): boolean =>
+    r.round.some(arm => {
+      const d = documentOf(p, arm)
+      if (d.kind !== 'json') return false
+      return objectNodes(d.root).some(
+        n => ![NO_KEYS, keysHolding(node, id)].includes(keysHolding(n, id)),
+      )
+    })
+  if (ids.some(rekeyed)) return unbound('victim_object_binding_missing')
+  const owner = normStr(r.anchor.fact.actorPersona)
+  const owned = (arm: CustodyArm): boolean =>
+    !arm.fact.isAnonymous && !isAnonymous(arm) && normStr(arm.fact.actorPersona) === owner
+  if (handleFlows(p, r, ids, owned)) return unbound('intervening_share_or_grant')
+  const [key] = holdingKeys(node, ids[0]!)
+  return key === undefined
+    ? unbound('probe_target_object_mismatch')
+    : { kind: 'bound', entityPath: [...nodePath, { kind: 'key', key }] }
 }

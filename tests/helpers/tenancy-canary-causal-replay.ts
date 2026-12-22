@@ -67,6 +67,19 @@ const mintOf = (
       }
 }
 
+/** Whether any exchange of the capsule carries a prove-host order stamp. */
+const hostStamped = (i: TenancyCanaryInput): boolean =>
+  [
+    i.victimSetupExchange,
+    i.beforeReadExchange,
+    i.probeExchange,
+    i.afterReadExchange,
+    ...(i.anonExchanges ?? []),
+    ...(i.controlExchanges ?? []),
+    ...(i.transcript ?? []),
+    ...i.priorRunGrants,
+  ].some(ex => ex !== undefined && (ex.sentOrder !== undefined || ex.doneOrder !== undefined))
+
 const unmapped = (u: TenancyReplayUnmapped): TenancyCausalReplay => ({
   kind: 'unmapped',
   unmapped: u,
@@ -74,15 +87,18 @@ const unmapped = (u: TenancyReplayUnmapped): TenancyCausalReplay => ({
 
 /** The causal `tenancy_canary` verdict of one pinned corpus capsule (see the module doc). */
 export function replayTenancyCanaryCausal(c: PinnedCorpusCase): TenancyCausalReplay {
-  const input = stampHostOrderBySeq(corpusTenancyInput(c))
-  if (input.mode !== 'read' && input.mode !== 'write')
+  // Lossless: seq stamps stand in for host order only in a wholly unstamped capsule; in a host-stamped one an unstamped
+  // arm stays unplaced (its send time is unknown) and fails closed in the effect's `host_order_unstamped` seal.
+  const raw = corpusTenancyInput(c)
+  const input = hostStamped(raw) ? raw : stampHostOrderBySeq(raw)
+  if (input.mode !== 'read' && input.mode !== 'write' && input.mode !== 'delete')
     return unmapped({ kind: 'mode_outside_effect', mode: input.mode })
   const anchorEx = input.victimSetupExchange ?? input.beforeReadExchange
   if (anchorEx === undefined) return unmapped({ kind: 'no_anchor' })
   const anonEx = input.anonExchanges?.[0]
   if (anonEx === undefined) return unmapped({ kind: 'no_anon_control' })
-  const readbackEx = input.mode === 'write' ? input.afterReadExchange : undefined
-  if (input.mode === 'write' && readbackEx === undefined) return unmapped({ kind: 'no_readback' })
+  const readbackEx = input.mode === 'read' ? undefined : input.afterReadExchange
+  if (input.mode !== 'read' && readbackEx === undefined) return unmapped({ kind: 'no_readback' })
   const beforeEx =
     input.mode === 'write' &&
     input.beforeReadExchange !== undefined &&
@@ -146,7 +162,10 @@ export function replayTenancyCanaryCausal(c: PinnedCorpusCase): TenancyCausalRep
   if (seed === null) return unmapped({ kind: 'no_seed_mint' })
   let mode: TenancyCanaryEffect['mode']
   if (input.mode === 'read') mode = { kind: 'read', address: { kind: 'direct' } }
-  else {
+  else if (input.mode === 'delete') {
+    if (readback === null) return unmapped({ kind: 'arm_unsealed', slot: 'readback' })
+    mode = { kind: 'delete', readback }
+  } else {
     const mutation = mintOf(input.hostMintLedger, input.mutationCanary, 'attacker_mutation')
     if (mutation === null) return unmapped({ kind: 'no_mutation_mint' })
     if (readback === null) return unmapped({ kind: 'arm_unsealed', slot: 'readback' })

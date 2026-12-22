@@ -50,11 +50,11 @@ export type TenancyVisibilityGateReject =
   | 'collection_audience_unscoped'
 /** One judged `tenancy_canary` round (the effect's arms; `round`: every cited and host-declared window arm). */
 interface TenancyVisibilityRound {
-  readonly mode: 'read' | 'write'
+  readonly mode: 'read' | 'write' | 'delete'
   readonly seed: string
   readonly anchor: CustodyArm
   readonly probe: CustodyArm
-  /** The anonymous control's read target: the probe (`read`) or principal_b's readback (`write`). */
+  /** The anonymous control's target: the probe (`read`, `delete`) or principal_b's readback (`write`). */
   readonly close: CustodyArm
   readonly anonControl: CustodyArm
   readonly round: readonly CustodyArm[]
