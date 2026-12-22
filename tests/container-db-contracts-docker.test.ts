@@ -64,7 +64,11 @@ type EngineRun = { readonly code: number | null; readonly stdout: string; readon
 /** A blocking engine call, for the module-level probe and the `t.after` reap (no test-scoped child handles). */
 function engineSync(bin: string, args: readonly string[]): EngineRun {
   const out = spawnSync(bin, [...args], { encoding: 'utf8', timeout: 60_000 })
-  return { code: out.error ? -1 : out.status, stdout: out.stdout ?? '', stderr: out.stderr || String(out.error ?? '') }
+  return {
+    code: out.error ? -1 : out.status,
+    stdout: out.stdout ?? '',
+    stderr: out.stderr || String(out.error ?? ''),
+  }
 }
 
 type EngineProbe =
@@ -124,7 +128,14 @@ function engineRun(t: TestContext) {
   }
   const exec: DbPlantExecutor = { run: (argv, signal) => docker([...argv], signal) }
   const labelled = (kind: 'container' | 'volume'): string[] => {
-    const args = [kind, 'ls', ...(kind === 'container' ? ['-a'] : []), '-q', '--filter', `label=${runLabel}`]
+    const args = [
+      kind,
+      'ls',
+      ...(kind === 'container' ? ['-a'] : []),
+      '-q',
+      '--filter',
+      `label=${runLabel}`,
+    ]
     const out = engineSync(bin, args)
     assert.equal(out.code, 0, `${bin} ${args.join(' ')}: ${out.stderr.trim()}`)
     return out.stdout.split('\n').filter(Boolean)
@@ -344,7 +355,14 @@ test(
     assert.match(template.stderr, /ERROR:\s+55006:/, 'the TEMPLATE path refuses with object_in_use')
 
     await run.query(live, { db: 'postgres' }, 'CREATE DATABASE forkdb OWNER app_owner')
-    await run.must(['exec', live, 'pg_dump', '--username=postgres', '--dbname=appdb', '--file=/tmp/appdb.sql'])
+    await run.must([
+      'exec',
+      live,
+      'pg_dump',
+      '--username=postgres',
+      '--dbname=appdb',
+      '--file=/tmp/appdb.sql',
+    ])
     await run.must([
       'exec',
       live,
