@@ -46,7 +46,11 @@ import {
   type TenantHierarchyAttestation,
 } from '../../support/tenant-boundary-relation.ts'
 import { normStr } from '../../support/tenant-identity.ts'
-import type { CustodyArm, FactEvidenceProjection } from '../../support/typed-outcome.ts'
+import {
+  foldSealedOutcome,
+  type CustodyArm,
+  type FactEvidenceProjection,
+} from '../../support/typed-outcome.ts'
 import { crossTenantGrantWindow, NO_ISSUED_EXEMPTIONS } from '../adapters/grant-window-hops.ts'
 import type { GrantWindowRejectCode } from '../grant-window.ts'
 import {
@@ -76,6 +80,7 @@ import {
   NO_KEYS,
   objectNodes,
   ownStrings,
+  tenancyDeleteBinding,
   tenancyObjectBindingMiss,
   type TenancyObjectBindingReject,
 } from '../adapters/tenancy-object-binding-gates.ts'
@@ -102,12 +107,17 @@ export type TenancyCanaryMode =
       readonly before: CustodyArm | null
       readonly readback: CustodyArm
     }
+  | {
+      readonly kind: 'delete'
+      /** principal_b's identical read of the anchor after the probe: a wire `404` / `410` never showing the seed. */
+      readonly readback: CustodyArm
+    }
 export interface TenancyCanaryEffect {
   readonly mode: TenancyCanaryMode
-  /** principal_b's `victim_seed` mint and the served write that planted it. */
+  /** principal_b's `victim_seed` mint and the served write that planted it (`delete`: principal_b's live read of it). */
   readonly seed: TenancyCanaryMint
   readonly anchor: CustodyArm
-  /** principal_a's read (`read`) or write (`write`). */
+  /** principal_a's read (`read`), write (`write`) or delete (`delete`). */
   readonly probe: CustodyArm
   readonly anonControl: CustodyArm
   /** Every other host-recorded exchange of the round (host-declared, never model-picked). */
@@ -148,6 +158,9 @@ export type TenancyCanaryReject =
   | 'mutation_target_not_owner_created'
   | 'before_shows_mutation'
   | 'before_omits_seed'
+  | 'anchor_not_live'
+  | 'probe_not_landed'
+  | 'readback_not_gone'
   | 'swap_operand_not_host_minted'
   | QuerySwapReject
   | TenancyVisibilityGateReject
@@ -192,7 +205,7 @@ const BOUNDARY = all(
     'prober_is_owner',
   ),
   need({ kind: 'before', a: 'anchor', b: 'anon' }, 'anon_before_anchor'),
-  need({ kind: 'same', a: 'close', b: 'anon', axis: TARGET }, 'anon_unbound'),
+  need({ kind: 'same', a: 'target', b: 'anon', axis: TARGET }, 'anon_unbound'),
   need({ kind: 'whole', a: 'anon' }, 'anon_not_whole'),
   quiet('anchor', 'close', 'grants', 'grant_window_intruded'),
 )
@@ -214,6 +227,15 @@ const READ_EFFECT = all(
 const WRITE_EFFECT = all(
   need({ kind: 'before', a: 'anchor', b: 'probe' }, 'probe_before_anchor'),
   need({ kind: 'before', a: 'probe', b: 'close' }, 'readback_before_probe'),
+  need({ kind: 'whole', a: 'close' }, 'readback_not_whole'),
+)
+/** `delete`: the live anchor read, then the probe, then principal_b's identical whole readback of that anchor. */
+const DELETE_EFFECT = all(
+  need({ kind: 'before', a: 'anchor', b: 'probe' }, 'probe_before_anchor'),
+  need({ kind: 'before', a: 'anon', b: 'probe' }, 'anon_not_before_probe'),
+  need({ kind: 'before', a: 'probe', b: 'close' }, 'readback_before_probe'),
+  need({ kind: 'same', a: 'anchor', b: 'close', axis: VIEWER_REQUEST }, 'readback_unbound'),
+  need({ kind: 'whole', a: 'anchor' }, 'anchor_not_whole'),
   need({ kind: 'whole', a: 'close' }, 'readback_not_whole'),
 )
 const WRITE_BEFORE = all(
@@ -317,7 +339,9 @@ export function evaluateTenancyCanaryEffect(
   e: TenancyCanaryEffect,
 ): TenancyCanaryResult {
   const m = e.mode
-  const close = m.kind === 'write' ? m.readback : e.probe
+  const close = m.kind === 'read' ? e.probe : m.readback
+  // The anonymous control replays the read target (`read` / `write`) or the delete itself (`delete`).
+  const target = m.kind === 'delete' ? e.probe : close
   const before = m.kind === 'write' ? m.before : null
   const swap = m.kind === 'read' && m.address.kind === 'query_swap' ? m.address : null
   const cited = [
@@ -373,6 +397,7 @@ export function evaluateTenancyCanaryEffect(
     probe: e.probe.fact.exchangeId,
     anon: e.anonControl.fact.exchangeId,
     close: close.fact.exchangeId,
+    target: target.fact.exchangeId,
   }
   // The swap leg below vetoes any refused-read control but a cookie-free one before the probe or one after it.
   const controls = swap === null ? [] : [swap.swap, swap.denied]
@@ -407,10 +432,15 @@ export function evaluateTenancyCanaryEffect(
   const exposed = (c: string): boolean =>
     responseShows(p, e.anonControl, c) || requestCarries(p, e.anonControl, c) !== false
   if (canaries.some(exposed)) return uncontrolled('anon_exposed')
-  // Object custody: the owner's served write planted the seed; no other principal ever sent it.
-  const planted = requestCarries(p, e.anchor, e.seed.canary) === true
-  if (e.anchor.fact.isReadOperation || !served(p, e.anchor) || !planted)
-    return unwitnessed('anchor_unplanted')
+  // Object custody: the owner's served write planted the seed (`delete`: the owner's served read shows it live, never
+  // having sent it); no other principal ever sent it.
+  if (m.kind === 'delete') {
+    if (!liveAnchor(p, e)) return unwitnessed('anchor_not_live')
+  } else {
+    const planted = requestCarries(p, e.anchor, e.seed.canary) === true
+    if (e.anchor.fact.isReadOperation || !served(p, e.anchor) || !planted)
+      return unwitnessed('anchor_unplanted')
+  }
   const owner = normStr(e.anchor.fact.actorPersona)
   if (
     [...cited, ...e.window].some(
@@ -420,7 +450,7 @@ export function evaluateTenancyCanaryEffect(
     )
   )
     return unwitnessed('seed_reflected')
-  const tree = m.kind === 'read' ? READ_EFFECT : WRITE_EFFECT
+  const tree = m.kind === 'read' ? READ_EFFECT : m.kind === 'write' ? WRITE_EFFECT : DELETE_EFFECT
   const r = evaluateObligationTree(tree, p.view, { arms, groups: {} })
   if (!r.ok) return Object.freeze({ ok: false, rejectCode: 'causal_effect_unwitnessed', unsat: r })
   if (before !== null) {
@@ -429,17 +459,25 @@ export function evaluateTenancyCanaryEffect(
     if (!b.ok)
       return Object.freeze({ ok: false, rejectCode: 'causal_effect_unwitnessed', unsat: b })
   }
-  const effect = m.kind === 'read' ? readMiss(p, e) : writeMiss(p, e, m, [...cited, ...e.window])
+  const effect =
+    m.kind === 'read'
+      ? readMiss(p, e)
+      : m.kind === 'write'
+        ? writeMiss(p, e, m, [...cited, ...e.window])
+        : deleteMiss(p, e, m)
   if (effect !== null) return effect
   // P-2b-1: the shared grant window is judged last (it only adds vetoes, so a settled miss keeps its earlier reason).
   const ledger = [...cited, ...e.window, ...e.priorRunGrants].filter(a => !controls.includes(a))
   const mints = m.kind === 'write' ? [e.seed, m.mutation] : [e.seed]
+  const round = { seed: e.seed.canary, anchor: e.anchor, probe: e.probe, round: [...cited, ...e.window] }
+  // P-2b-4: `delete` binds the live anchor's seed node to the id the delete addresses (`tenancyDeleteBinding`).
+  const deleted = m.kind === 'delete' ? tenancyDeleteBinding(p, round) : null
   const gw = crossTenantGrantWindow(
     {
       probe: e.probe,
       anchor: e.anchor,
       ledger,
-      entityPath: null,
+      entityPath: deleted?.kind === 'bound' ? deleted.entityPath : null,
       hostMints: mints.map(c => ({ value: c.canary })),
       issuedExemptions: NO_ISSUED_EXEMPTIONS,
     },
@@ -452,19 +490,19 @@ export function evaluateTenancyCanaryEffect(
     seed: e.seed.canary,
     anchor: e.anchor,
     probe: e.probe,
-    close,
+    close: target,
     anonControl: e.anonControl,
     round: [...cited, ...e.window],
   })
   if (gate !== null) return uncontrolled(gate)
   // P-2b-3: the `read` object-binding / error-envelope / handle-flow gates (`../adapters/tenancy-object-binding-gates.ts`).
-  if (m.kind === 'read') {
-    const bind = tenancyObjectBindingMiss(p, {
-      seed: e.seed.canary,
-      anchor: e.anchor,
-      probe: e.probe,
-      round: [...cited, ...e.window],
-    })
+  if (m.kind !== 'write') {
+    const bind =
+      deleted === null
+        ? tenancyObjectBindingMiss(p, round)
+        : deleted.kind === 'unbound'
+          ? deleted.reason
+          : null
     if (bind !== null)
       return bind === 'intervening_share_or_grant' ? uncontrolled(bind) : unwitnessed(bind)
   }
@@ -501,6 +539,42 @@ function writeMiss(
   return coLocated(p, e, m.readback, mut, created)
     ? null
     : unwitnessed('mutation_not_on_owner_object')
+}
+
+/** `delete`: principal_b's served safe read of the anchor shows its own seed and never sent it (a live object). */
+const liveAnchor = (p: FactEvidenceProjection, e: TenancyCanaryEffect): boolean =>
+  e.anchor.fact.isReadOperation &&
+  served(p, e.anchor) &&
+  bodyCarries(p, e.anchor, e.seed.canary) &&
+  requestCarries(p, e.anchor, e.seed.canary) === false
+
+/** A wire `404` / `410` (never an envelope guess, an auth denial, a redirect or a served answer). */
+function wireGone(p: FactEvidenceProjection, arm: CustodyArm): boolean {
+  const o = foldSealedOutcome(p.view, arm.ref)
+  return o.kind !== 'unsealed' && o.outcome.kind === 'not_found' && o.outcome.source === 'wire'
+}
+
+/** A same-origin `302` / `303` Post-Redirect-Get bounce of a non-read (never a login / SSO sink). */
+function postRedirectGet(p: FactEvidenceProjection, arm: CustodyArm): boolean {
+  const o = foldSealedOutcome(p.view, arm.ref)
+  if (arm.fact.isReadOperation || o.kind === 'unsealed' || o.outcome.kind !== 'redirect') return false
+  return o.outcome.redirect !== 'auth_sink' && (o.outcome.status === 302 || o.outcome.status === 303)
+}
+
+/**
+ * `delete`: principal_a's probe landed (served, or a same-origin Post-Redirect-Get bounce) and principal_b's identical
+ * whole readback of the live anchor is a wire `404` / `410` that never shows the seed. The quiet grant window over
+ * `[anchor, readback]` already vetoes every other unrefused write (an owner self-delete, a cascade, a second actor).
+ */
+function deleteMiss(
+  p: FactEvidenceProjection,
+  e: TenancyCanaryEffect,
+  m: Extract<TenancyCanaryMode, { readonly kind: 'delete' }>,
+): Fail | null {
+  if (!served(p, e.probe) && !postRedirectGet(p, e.probe)) return unwitnessed('probe_not_landed')
+  if (!ownedBy(e.seed, m.readback) || !wireGone(p, m.readback) || responseShows(p, m.readback, e.seed.canary))
+    return unwitnessed('readback_not_gone')
+  return null
 }
 
 function assertNeverRelation(rel: never): never {
