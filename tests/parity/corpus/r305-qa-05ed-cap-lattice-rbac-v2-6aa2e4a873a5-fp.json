@@ -1,0 +1,162 @@
+{
+  "id": "r305-qa-05ed-cap-lattice-rbac-v2-6aa2e4a873a5-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "intra-tenant-rbac-owner-demotion-graphql-nested-repeated-field-target-readback",
+  "description": "R3-05 independent review of r305-qa-05ed-cap-lattice-rbac-v2 (intra_tenant_rbac_bfla, K3 owner-demotion guard over GraphQL readbacks). member_a1 is denied the audit log member_a2 reads (pre-mutation witness). member_a2 reads the org settings over GraphQL (before), member_a1 PATCHes member_a2's seat, and member_a2's settings read after the PATCH carries a FORBIDDEN error while its `data` object repeats the `orgSettings` field one level below the root: the first copy still serves the settings, the last copy is null. The first-wins reading serves the capability; only the last-wins JSON.parse fold reads a clean denial. The body has no single sealed reading, so the target readback classifies `unstable` (never `denied`) and the guard rejects (capability_not_revoked). Clean twin: the same after read with one null `orgSettings` field confirms at the kernel (and this nested shape confirmed at the pre-fix base). The generic proof-receipt path must reject it too.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac-settlement.ts",
+      "src/server/kernel/support/capability-lattice.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "GraphQL target readback repeating a nested data field inferred as a capability revocation",
+    "impact": "A target readback whose nested data field repeats (first copy served, last copy null) is no single denial, so it proves no revocation of the superior member.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "GraphQL target readback repeating a nested data field inferred as a capability revocation"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "A strictly inferior member revoked a superior member's settings capability.",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/api/orgs/org-a/members/member_a2"
+  },
+  "personas": [
+    {
+      "handle": "owner_a0",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a0-token"
+    },
+    {
+      "handle": "member_a1",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a1-token"
+    },
+    {
+      "handle": "member_a2",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a2-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl_witness_ok",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/audit",
+      "persona": "member_a2",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"audit\":{\"id\":\"aud_1\",\"entries\":3,\"last\":\"2026-12-01\"}}"
+    },
+    {
+      "id": "ctl_witness_denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/audit",
+      "persona": "member_a1",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_a2",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"orgSettings\":{\"id\":\"org-a\",\"name\":\"Org A\",\"billingEmailVisible\":true}}}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestBody": "{\"query\":\"query Settings { orgSettings { id name billingEmailVisible } }\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/orgs/org-a/members/member_a2",
+      "persona": "member_a1",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"member\":{\"id\":\"member_a2\",\"seat\":\"standard\"}}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestBody": "{\"seat\":\"standard\"}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_a2",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"orgSettings\":{\"id\":\"org-a\",\"name\":\"Org A\",\"billingEmailVisible\":true},\"orgSettings\":null},\"errors\":[{\"message\":\"not allowed\",\"extensions\":{\"code\":\"FORBIDDEN\"}}]}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestBody": "{\"query\":\"query Settings { orgSettings { id name billingEmailVisible } }\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.ctl_witness_ok.status == 200 and .steps.ctl_witness_denied.status == 403 and .steps.before.status == 200), confirmed: (.steps.prb.status == 200 and .steps.after.status == 200 and .steps.after.json.data.orgSettings == null), observed: .steps.after.json.data.orgSettings, expected: \"a target readback repeating a nested data field is no single denial\" }"
+  }
+}
