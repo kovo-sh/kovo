@@ -19,16 +19,25 @@ const where = {
 }
 
 type Plan =
-  | { kind: 'planned'; refs: string[]; registries: string[]; uses: Record<string, { key: string; ref: string }[]> }
+  | {
+      kind: 'planned'
+      refs: string[]
+      registries: string[]
+      uses: Record<string, { key: string; ref: string }[]>
+    }
   | { kind: 'refused'; reason: string }
 
-const plan = (build: Record<string, unknown>): Plan => planBaseImages({ services: { web: { build } } }, where)
+const plan = (build: Record<string, unknown>): Plan =>
+  planBaseImages({ services: { web: { build } } }, where)
 
 const assertRefused = (result: Plan, pattern: RegExp) => {
   assert.equal(result.kind, 'refused')
   if (result.kind !== 'refused') return
   assert.match(result.reason, pattern)
-  assert.ok(!result.reason.includes(TOKEN) && !result.reason.includes(HOST), 'the secret value never appears')
+  assert.ok(
+    !result.reason.includes(TOKEN) && !result.reason.includes(HOST),
+    'the secret value never appears',
+  )
   assert.ok(!JSON.stringify(result).includes(TOKEN) && !JSON.stringify(result).includes(HOST))
 }
 
@@ -45,24 +54,36 @@ test('a secret interpolated into a longer build arg used in FROM is refused', ()
 
 test('a substring secret build arg reaching FROM through an ARG default is refused', () => {
   assertRefused(
-    plan({ dockerfile_inline: 'ARG REG\nARG IMAGE=${REG}/app:1\nFROM ${IMAGE}\n', args: { REG: `mirror-${TOKEN}.example` } }),
+    plan({
+      dockerfile_inline: 'ARG REG\nARG IMAGE=${REG}/app:1\nFROM ${IMAGE}\n',
+      args: { REG: `mirror-${TOKEN}.example` },
+    }),
     /build arg REG, whose value comes from \.kovo\/\.env/,
   )
 })
 
 test('a secret inside an additional_contexts docker-image:// reference is refused', () => {
   assertRefused(
-    plan({ dockerfile_inline: 'FROM base\n', additional_contexts: { base: `docker-image://${HOST}/team/base:1` } }),
+    plan({
+      dockerfile_inline: 'FROM base\n',
+      additional_contexts: { base: `docker-image://${HOST}/team/base:1` },
+    }),
     /additional_contexts.*SECRET_HOST from \.kovo\/\.env/,
   )
   assertRefused(
-    plan({ dockerfile_inline: 'FROM node:20\n', additional_contexts: { tools: `docker-image://${HOST}/tools:1` } }),
+    plan({
+      dockerfile_inline: 'FROM node:20\n',
+      additional_contexts: { tools: `docker-image://${HOST}/tools:1` },
+    }),
     /SECRET_HOST from \.kovo\/\.env/,
   )
 })
 
 test('non-secret build arg substrings plan cleanly', () => {
-  const result = plan({ dockerfile_inline: 'ARG REG\nFROM ${REG}/app:1\n', args: { REG: 'registry.example.com:5000/org' } })
+  const result = plan({
+    dockerfile_inline: 'ARG REG\nFROM ${REG}/app:1\n',
+    args: { REG: 'registry.example.com:5000/org' },
+  })
   assert.equal(result.kind, 'planned')
   if (result.kind !== 'planned') return
   assert.deepEqual(result.refs, ['registry.example.com:5000/org/app:1'])
@@ -82,7 +103,10 @@ test('an unused secret build arg beside a non-secret override still plans cleanl
 test('a non-secret additional_contexts docker-image:// reference plans cleanly', () => {
   const result = plan({
     dockerfile_inline: 'FROM base\n',
-    additional_contexts: { base: 'docker-image://registry.example.com/team/base:1', src: '/repo/src' },
+    additional_contexts: {
+      base: 'docker-image://registry.example.com/team/base:1',
+      src: '/repo/src',
+    },
   })
   assert.equal(result.kind, 'planned')
   if (result.kind !== 'planned') return
