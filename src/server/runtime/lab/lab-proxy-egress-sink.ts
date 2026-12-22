@@ -8,7 +8,8 @@
  * `CONNECT <peer-ip>:<port>` preamble carrying the kernel-observed peer IP, so the peer cannot forge it; the host
  * takes the raw tunnel from the `connect` event (its leftover `head` bytes are the peer's first bytes).
  *
- * Peer-to-container attestation: the host resolves the peer IP on the run's own network (`docker network inspect`)
+ * Peer-to-container attestation: the host resolves the peer IP across every network the proxy container is attached
+ * to (the run's own network and any fork bridge it was dual-homed onto; `docker inspect` + `docker network inspect`)
  * to exactly one container, then admits it only when that container carries this run's host-stamped lab labels
  * (`dev.kovo.lab=1`, `dev.kovo.run=<runId>`). A warm-farm co-tenant attached to the network, an unknown IP, or a
  * docker failure is refused before any byte reaches the canary sink (fail closed), and every outcome is reported.
@@ -96,43 +97,48 @@ function addressIp(raw: unknown): string {
 }
 
 /**
- * Resolve `peerIp` on the run's network to one container and require this run's host-stamped lab labels; the egress
- * sink, the `kovo-db-tap` and the `kovo-net-sinkhole` host streams all attribute their peers through this one check.
+ * Resolve `peerIp` to exactly one container across `networks` (every network the sensor's listener is reachable on) and
+ * require this run's host-stamped lab labels; the egress sink, the `kovo-db-tap` and the `kovo-net-sinkhole` host
+ * streams all attribute their peers through this one check. An IP held on two networks, or by two containers, fails
+ * closed as `peer_unattributed`.
  */
 export async function attestLabNetworkPeer(
   docker: DockerRunner,
-  input: { runId: string; networkName: string; peerIp: string },
+  input: { runId: string; networks: readonly string[]; peerIp: string },
 ): Promise<LabNetworkPeerAttestation> {
   const fail = (reason: LabEgressRejectReason, detail: string): LabNetworkPeerAttestation => ({
     kind: 'rejected',
     reason,
     detail,
   })
-  let members: unknown
+  if (input.networks.length === 0) return fail('attestation_failed', 'no lab network to attest on')
   let labels: unknown
   let match: { id: string; name: string }
   try {
-    const raw = await docker(
-      ['network', 'inspect', '--format', '{{json .Containers}}', input.networkName],
-      AbortSignal.timeout(LAB_EGRESS_ATTEST_TIMEOUT_MS),
-    )
-    members = JSON.parse(raw.trim() || 'null')
-    if (!isRecord(members))
-      return fail('attestation_failed', `network ${input.networkName} has no container map`)
-    const hits = Object.entries(members).filter(
-      ([, m]) =>
-        isRecord(m) &&
-        (addressIp(m.IPv4Address) === input.peerIp || addressIp(m.IPv6Address) === input.peerIp),
-    )
+    const hits: { network: string; id: string; name: string }[] = []
+    for (const network of input.networks) {
+      const raw = await docker(
+        ['network', 'inspect', '--format', '{{json .Containers}}', network],
+        AbortSignal.timeout(LAB_EGRESS_ATTEST_TIMEOUT_MS),
+      )
+      const members: unknown = JSON.parse(raw.trim() || 'null')
+      if (!isRecord(members))
+        return fail('attestation_failed', `network ${network} has no container map`)
+      for (const [id, m] of Object.entries(members)) {
+        if (!isRecord(m)) continue
+        if (addressIp(m.IPv4Address) !== input.peerIp && addressIp(m.IPv6Address) !== input.peerIp)
+          continue
+        hits.push({ network, id, name: typeof m.Name === 'string' ? m.Name : '' })
+      }
+    }
     const [hit] = hits
     if (hits.length !== 1 || !hit) {
       return fail(
         'peer_unattributed',
-        `${hits.length} containers on ${input.networkName} hold ${input.peerIp}`,
+        `${hits.length} containers on ${input.networks.join(', ')} hold ${input.peerIp}`,
       )
     }
-    const name = isRecord(hit[1]) && typeof hit[1].Name === 'string' ? hit[1].Name : ''
-    match = { id: hit[0], name }
+    match = { id: hit.id, name: hit.name }
     const labelRaw = await docker(
       ['inspect', '--format', '{{json .Config.Labels}}', match.id],
       AbortSignal.timeout(LAB_EGRESS_ATTEST_TIMEOUT_MS),
@@ -201,13 +207,36 @@ class RequestLinePreambleInjector extends Transform {
 }
 
 /**
+ * Every network the trusted proxy container is attached to right now (`docker inspect`): the run's live network plus
+ * each fork bridge a fork dual-homed it onto (`lab-fork-pg-bridge.ts`). A peer can reach `kovo-egress` only on one of
+ * them, so attribution spans exactly these.
+ */
+async function labProxyNetworks(
+  docker: DockerRunner,
+  proxyContainer: string,
+): Promise<{ kind: 'resolved'; networks: string[] } | { kind: 'failed'; detail: string }> {
+  try {
+    const raw = await docker(
+      ['inspect', '--format', '{{json .NetworkSettings.Networks}}', proxyContainer],
+      AbortSignal.timeout(LAB_EGRESS_ATTEST_TIMEOUT_MS),
+    )
+    const networks: unknown = JSON.parse(raw.trim() || 'null')
+    if (!isRecord(networks) || Object.keys(networks).length === 0)
+      return { kind: 'failed', detail: `proxy ${proxyContainer} is attached to no network` }
+    return { kind: 'resolved', networks: Object.keys(networks).sort() }
+  } catch (err) {
+    return { kind: 'failed', detail: err instanceof Error ? err.message : String(err) }
+  }
+}
+
+/**
  * Bind one run's egress sink at `socketPath` (inside the 0700 proxy handshake dir, so the 0666 inode is reachable
  * only by the proxy container's uid and the host). Each tunnel is attested before it is spliced upstream; any
  * non-`CONNECT` request or unparsable preamble is not the trusted proxy and is dropped.
  */
 async function startLabProxyEgressSink(input: {
   runId: string
-  networkName: string
+  proxyContainer: string
   socketPath: string
   upstream: { kind: 'unix_socket'; path: string }
   docker: DockerRunner
@@ -224,11 +253,15 @@ async function startLabProxyEgressSink(input: {
     const peerIp = connectPeerIp(req)
     if (peerIp === null)
       return malformed(client, `CONNECT authority ${String(req.url).slice(0, 64)} is not an IP`)
-    const attestation = await attestLabNetworkPeer(input.docker, {
-      runId: input.runId,
-      networkName: input.networkName,
-      peerIp,
-    })
+    const reach = await labProxyNetworks(input.docker, input.proxyContainer)
+    const attestation =
+      reach.kind === 'failed'
+        ? ({ kind: 'rejected', reason: 'attestation_failed', detail: reach.detail } as const)
+        : await attestLabNetworkPeer(input.docker, {
+            runId: input.runId,
+            networks: reach.networks,
+            peerIp,
+          })
     if (attestation.kind === 'rejected') {
       input.onEvent({
         kind: 'rejected',
@@ -304,7 +337,8 @@ export type LabProxyEgressSinkBinding =
  */
 export async function bindLabProxyEgressSink(input: {
   runId: string
-  networkName: string
+  /** The trusted lab proxy container whose `kovo-egress` listener dials this sink. */
+  proxyContainer: string
   proxyDir: string
   env: ConfigEnv
   docker: DockerRunner
@@ -319,7 +353,7 @@ export async function bindLabProxyEgressSink(input: {
   }
   const sink = await startLabProxyEgressSink({
     runId: input.runId,
-    networkName: input.networkName,
+    proxyContainer: input.proxyContainer,
     socketPath: join(input.proxyDir, LAB_EGRESS_SINK_SOCKET_FILE),
     upstream,
     docker: input.docker,
