@@ -51,6 +51,7 @@ import {
   modelSeedsOf,
 } from './lib/clean-twin-corpus-seeds.mts'
 import { runFuzzShards } from './lib/clean-twin-fuzz-shards.mts'
+import { runModelShards } from './lib/clean-twin-model-shards.mts'
 import { runPropertyWorlds, type PropertyReport } from './lib/clean-twin-property-fuzzer.mts'
 import {
   type CleanTwinPool,
@@ -226,8 +227,9 @@ async function runLanes(
     fixtures = inputFixtures(args)
     if (args.scenarios) {
       const corpus = loadAllCorpusSeeds()
-      modelRun = pool.submit({ kind: 'model', seeds: modelSeedsOf(corpus.causal) })
-      // The world tables are computed here, on this thread, while the model check's worker starts up.
+      // The model check goes first, one job per seed, so its shards spread over the workers ahead of the world chunks.
+      modelRun = runModelShards(pool, modelSeedsOf(corpus.causal))
+      // The world tables are computed here, on this thread, while the model check's workers start up.
       worlds =
         args.worlds > 0
           ? runPropertyWorlds(pool, corpus.causal, { worlds: args.worlds, seed: args.seed })

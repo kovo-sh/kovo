@@ -7,25 +7,33 @@
  * - a job that throws rejects with `PoolJobThrew` (a deterministic fault, CLI exit 2) and its worker keeps serving;
  * - shard ranges tile `[0, count)` contiguously;
  * - a world's verdict never depends on the partition: the pool's chunks merge to the one-range in-thread report;
+ * - the model check never depends on the partition either: per-seed reports (in-thread or one pool job per seed) merge
+ *   to one full `modelCheck` over the same seeds — counts, skipped baselines, counterexamples and unrealized values;
  * - the real CLI (`--no-scenarios --input`, one fuzz job): the job that throws exits 2, the pool starts one worker for
  *   it and `close()` drains it (its `process` `exit` hooks run: a terminated worker leaves the gate unit tracer's exit
  *   handshake unwritten and the unit uncacheable), a drained worker under the gate's leak-detector preload adds no
  *   `node:test` report of its own to the run's output, and a worker that cannot start exits 75 (pmr-2070c21535ae:
- *   the fuzzer's local `POOL_FAULT_EXIT`, pinned equal to the gates' INFRA_FAULT_EXIT);
+ *   the fuzzer's local `POOL_FAULT_EXIT`, pinned equal to the gates' INFRA_FAULT_EXIT); the three CLI runs are
+ *   concurrent (each has its own preload / log);
  * - the pre-enqueue suites (`tests/pre-enqueue-clean-twin-fuzz.test.ts`, the 10k-world lane, and its gate-wiring
  *   sibling `-gate.test.ts`) never load the pool or its worker body in their own process (their module-load closure as
  *   the gate's selector scans it, `scanSource`), so they reach the pool only through the spawned CLI; this suite's own
  *   closure reaches both (the control).
  */
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, posix, resolve } from 'node:path'
-import { after, test } from 'node:test'
+import { after, describe, type TestContext, test } from 'node:test'
 
-import { loadAllCorpusSeeds } from '../scripts/lib/clean-twin-corpus-seeds.mts'
+import {
+  loadAllCorpusSeeds,
+  MODEL_EVALUATORS,
+  modelSeedsOf,
+} from '../scripts/lib/clean-twin-corpus-seeds.mts'
 import { evaluateFuzzSubject, runFuzzShards } from '../scripts/lib/clean-twin-fuzz-shards.mts'
+import { type ModelEvaluator, modelCheck } from '../scripts/lib/clean-twin-model-checker.mts'
+import { mergeModelReports, runModelShards } from '../scripts/lib/clean-twin-model-shards.mts'
 import { fuzzCleanTwins } from '../scripts/lib/clean-twin-mutator.mts'
 import {
   runPropertyWorlds,
@@ -39,8 +47,55 @@ import {
 } from '../scripts/lib/clean-twin-worker-pool.mts'
 import { INFRA_FAULT_EXIT } from '../scripts/lib/merge-infra-verdict.mts'
 import { scanSource } from '../scripts/lib/test-impact-graph.ts'
+import { spawnAsync } from './helpers/spawn-async.ts'
 
 const REPO = resolve(import.meta.dirname, '..')
+
+const scratch = mkdtempSync(join(tmpdir(), 'kovo-ct-pool-'))
+after(() => rmSync(scratch, { recursive: true, force: true }))
+const { NODE_TEST_CONTEXT: _parent, ...baseEnv } = process.env
+const unsupported = join(scratch, 'unsupported-oracle.json')
+writeFileSync(unsupported, JSON.stringify({ oracle: 'not_an_oracle', vulnerable: { input: {} } }))
+
+/** The real CLI over the one `--input` case `unsupported`, with `preload` imported by every thread. */
+const cliWithPreload = (
+  t: TestContext,
+  preload: string,
+  env: Readonly<Record<string, string>> = {},
+) =>
+  spawnAsync(
+    t,
+    process.execPath,
+    [
+      '--import',
+      preload,
+      join('scripts', 'kernel-clean-twin-fuzzer.mts'),
+      '--no-scenarios',
+      '--input',
+      unsupported,
+    ],
+    { cwd: REPO, env: { ...baseEnv, ...env }, signal: t.signal },
+  )
+
+const lifecyclePreload = join(scratch, 'worker-lifecycle.mjs')
+const lifecycleLog = join(scratch, 'worker-lifecycle.log')
+writeFileSync(lifecycleLog, '')
+writeFileSync(
+  lifecyclePreload,
+  "import { appendFileSync } from 'node:fs'\n" +
+    "import { isMainThread } from 'node:worker_threads'\n" +
+    'if (!isMainThread) {\n' +
+    "  appendFileSync(process.env.POOL_LIFECYCLE, 'start\\n')\n" +
+    "  process.once('exit', () => appendFileSync(process.env.POOL_LIFECYCLE, 'exit\\n'))\n" +
+    '}\n',
+)
+const crashPreload = join(scratch, 'worker-crash.mjs')
+writeFileSync(
+  crashPreload,
+  "import { isMainThread } from 'node:worker_threads'\n" +
+    "if (!isMainThread) throw new Error('injected worker init fault')\n",
+)
+
 const pool = createCleanTwinPool(2)
 after(() => pool.close())
 const { causal } = loadAllCorpusSeeds()
@@ -93,6 +148,36 @@ test('a job that throws rejects PoolJobThrew and its worker keeps serving', asyn
   assert.equal(r.applied + r.vacant, 10)
 })
 
+const modelSeeds = modelSeedsOf(causal)
+
+test('per-seed model reports merge to one full modelCheck: counts, skips, witnesses, unrealized values', () => {
+  // `always` confirms every realized mutant (witnesses on every seed); `skipFirst` rejects the first seed's baseline
+  // (a skipped seed covers no axis value), so every merged field is exercised non-vacuously.
+  const evaluators: ModelEvaluator[] = [
+    { name: 'always', evaluate: () => ({ confirmed: true, rejectedBy: null }) },
+    {
+      name: 'skipFirst',
+      evaluate: s =>
+        s === modelSeeds[0]!.subject
+          ? { confirmed: false, rejectedBy: 'skip_first' }
+          : { confirmed: true, rejectedBy: null },
+    },
+  ]
+  const seeds = modelSeeds.slice(0, 3)
+  assert.equal(seeds.length, 3)
+  const full = modelCheck(seeds, evaluators)
+  const [first, ...rest] = seeds.map(s => modelCheck([s], evaluators))
+  assert.deepEqual(mergeModelReports([first!, ...rest]), full)
+  assert.ok(full.counterexamples.length > 0 && full.skippedBaselines.length > 0)
+  assert.ok(full.checked > 0 && full.evaluations > 0)
+})
+
+test('the model check on the pool, one job per seed, equals one in-thread modelCheck with the real evaluators', async () => {
+  const seeds = modelSeeds.slice(0, 2)
+  assert.deepEqual(await runModelShards(pool, seeds), modelCheck(seeds, MODEL_EVALUATORS))
+  assert.deepEqual(await runModelShards(pool, []), modelCheck([], MODEL_EVALUATORS))
+})
+
 test('shard ranges tile [0, count) contiguously', () => {
   assert.deepEqual(shardRanges(0, 2), [])
   for (const [count, workers] of [
@@ -130,65 +215,32 @@ test("a world's verdict never depends on the partition: pool chunks merge to the
   assert.deepEqual(merged.counterexamples, [])
 })
 
-const scratch = mkdtempSync(join(tmpdir(), 'kovo-ct-pool-'))
-after(() => rmSync(scratch, { recursive: true, force: true }))
-const { NODE_TEST_CONTEXT: _parent, ...baseEnv } = process.env
-const unsupported = join(scratch, 'unsupported-oracle.json')
-writeFileSync(unsupported, JSON.stringify({ oracle: 'not_an_oracle', vulnerable: { input: {} } }))
-
-/** The real CLI over the one `--input` case `unsupported`, with `preload` imported by every thread. */
-const cliWithPreload = (preload: string, env: Readonly<Record<string, string>> = {}) =>
-  spawnSync(
-    process.execPath,
-    [
-      '--import',
-      preload,
-      join('scripts', 'kernel-clean-twin-fuzzer.mts'),
-      '--no-scenarios',
-      '--input',
-      unsupported,
-    ],
-    { cwd: REPO, env: { ...baseEnv, ...env }, encoding: 'utf8' },
-  )
-
-test('one fuzz job that throws: the CLI exits 2, starts one worker and drains it (its exit hooks run)', () => {
-  const preload = join(scratch, 'worker-lifecycle.mjs')
-  const lifecycle = join(scratch, 'worker-lifecycle.log')
-  writeFileSync(lifecycle, '')
-  writeFileSync(
-    preload,
-    "import { appendFileSync } from 'node:fs'\n" +
-      "import { isMainThread } from 'node:worker_threads'\n" +
-      'if (!isMainThread) {\n' +
-      "  appendFileSync(process.env.POOL_LIFECYCLE, 'start\\n')\n" +
-      "  process.once('exit', () => appendFileSync(process.env.POOL_LIFECYCLE, 'exit\\n'))\n" +
-      '}\n',
-  )
-  const r = cliWithPreload(preload, { POOL_LIFECYCLE: lifecycle })
-  assert.equal(r.status, 2, r.stderr)
-  assert.match(r.stderr, /fuzz: unsupported oracle-input oracle "not_an_oracle"/)
-  assert.deepEqual(readFileSync(lifecycle, 'utf8').split('\n').filter(Boolean), ['start', 'exit'])
-})
-
-test("under the gate's leak-detector preload a drained worker prints no node:test report of its own", () => {
-  // Every thread loading the preload starts a `node:test` root (its `after` hook); the CLI's main thread reports once.
-  const r = cliWithPreload(join(REPO, 'scripts', 'lib', 'leak-detector-preload.ts'), {
-    KOVO_LEAK_DETECT: 'enforce',
+// The three CLI runs (each with its own preload / log) run concurrently with each other.
+describe('the real CLI', { concurrency: true }, () => {
+  test('one fuzz job that throws: the CLI exits 2, starts one worker and drains it (its exit hooks run)', async t => {
+    const r = await cliWithPreload(t, lifecyclePreload, { POOL_LIFECYCLE: lifecycleLog })
+    assert.equal(r.status, 2, r.stderr)
+    assert.match(r.stderr, /fuzz: unsupported oracle-input oracle "not_an_oracle"/)
+    assert.deepEqual(readFileSync(lifecycleLog, 'utf8').split('\n').filter(Boolean), [
+      'start',
+      'exit',
+    ])
   })
-  assert.equal(r.status, 2, r.stderr)
-  assert.equal(r.stdout.match(/\btests 0\b/g)?.length, 1, r.stdout)
-})
 
-test('a pool worker that cannot start exits the real CLI 75 (inconclusive), never 2', () => {
-  const preload = join(scratch, 'worker-crash.mjs')
-  writeFileSync(
-    preload,
-    "import { isMainThread } from 'node:worker_threads'\n" +
-      "if (!isMainThread) throw new Error('injected worker init fault')\n",
-  )
-  const r = cliWithPreload(preload)
-  assert.equal(r.status, INFRA_FAULT_EXIT, r.stderr)
-  assert.match(r.stderr, /fuzz: injected worker init fault/)
+  test("under the gate's leak-detector preload a drained worker prints no node:test report of its own", async t => {
+    // Every thread loading the preload starts a `node:test` root (its `after` hook); the CLI's main thread reports once.
+    const r = await cliWithPreload(t, join(REPO, 'scripts', 'lib', 'leak-detector-preload.ts'), {
+      KOVO_LEAK_DETECT: 'enforce',
+    })
+    assert.equal(r.status, 2, r.stderr)
+    assert.equal(r.stdout.match(/\btests 0\b/g)?.length, 1, r.stdout)
+  })
+
+  test('a pool worker that cannot start exits the real CLI 75 (inconclusive), never 2', async t => {
+    const r = await cliWithPreload(t, crashPreload)
+    assert.equal(r.status, INFRA_FAULT_EXIT, r.stderr)
+    assert.match(r.stderr, /fuzz: injected worker init fault/)
+  })
 })
 
 const POOL_MODULES = [

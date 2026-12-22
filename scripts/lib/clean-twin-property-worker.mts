@@ -1,7 +1,7 @@
 /**
  * `worker_threads` body of the clean-twin fuzzer's pool (`clean-twin-worker-pool.mts`): answers every `PoolJob`
  * message with exactly one `PoolReply` — a world chunk's `PropertyShard` over the job's precomputed tables, the
- * relational model check's report, or a fuzz shard's report. It reads no disk and recomputes no other job's inputs; a
+ * relational model check's report over the job's seed, or a fuzz shard's report. It reads no disk and recomputes no other job's inputs; a
  * job that throws replies `threw` (a deterministic fault), so only a dead worker is an infra fault. The pool's `close`
  * message ends the thread with `process.exit(0)`: its `process` `exit` hooks run (the gate unit tracer's exit
  * handshake), but a natural exit's `beforeExit` work does not. A worker inherits its parent's `--import` preloads, so a
