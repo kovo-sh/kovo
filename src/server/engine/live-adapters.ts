@@ -76,7 +76,6 @@ import {
   type V9LiveMetrics,
   type V9TerminationReason,
 } from './live-bootstrap.ts'
-import { openAdjudicatorEgress } from './adjudicator-egress.ts'
 import {
   assertRunLimit,
   checkRunLimit,
@@ -318,8 +317,14 @@ export function buildV9LiveSeam(
     }, // live: broker run-limit checks honor the stall credit too
   }
   const v9Transport = createV9BrokerTransport(egress)
+  // The Tier 2 adjudicator's own run limit: fresh metrics (never Phase 1's latched `timed_out`) bound to its pass
+  // deadline; signal, budget, grant, breaker and fact log stay the scan's egress verbatim.
   const v9AdjudicatorTransportOf = (deadline: RunDeadline) =>
-    openAdjudicatorEgress(egress, deadline)
+    createV9BrokerTransport({
+      ...egress,
+      metrics: { probesSent: 0, costUsd: 0, tokens: 0, confirmedPersisted: 0, startedAt: Date.now(), terminationReason: 'completed' },
+      deadlineMs: deadline,
+    })
   const v9WebSocketTransport = createV9BrokerWebSocketTransport(egress)
   // The run's pure shell pool: `/repos` + sticky `/kovo-scratch` / `/kovo-shared` worker sessions (no `/kovo-rpc`).
   const workerShellPool: WorkerShellPool | null = host.backend
