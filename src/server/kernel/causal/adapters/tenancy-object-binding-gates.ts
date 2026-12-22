@@ -24,7 +24,7 @@ import { normStr } from '../../support/tenant-identity.ts'
 import type { CustodyArm, FactEvidenceProjection } from '../../support/typed-outcome.ts'
 import { decodeComponentOrNull } from '../../wire-leaves.ts'
 import { documentOf, isAnonymous, served, wireDenied } from '../effects/read-disclosure-effect.ts'
-import { anchorSent, liveAnchorIds } from './tenancy-visibility-gates.ts'
+import { anchorSent, liveAnchorIds, locationIds } from './tenancy-visibility-gates.ts'
 
 export type TenancyObjectBindingReject =
   | 'probe_target_object_mismatch'
@@ -177,15 +177,17 @@ function queryValues(pathAndQuery: string): string[] | null {
  */
 function mintedIds(p: FactEvidenceProjection, r: TenancyObjectBindingRound): string[] {
   if (r.anchor.fact.isReadOperation) return liveAnchorIds(p, r.anchor, r.seed, true)
+  const located = locationIds(p, r.anchor).filter(id => !id.includes(r.seed))
   const doc = documentOf(p, r.anchor)
-  if (doc.kind !== 'json' || typeof doc.root !== 'object' || doc.root === null) return []
-  if (Array.isArray(doc.root)) return []
+  if (doc.kind !== 'json' || typeof doc.root !== 'object' || doc.root === null) return located
+  if (Array.isArray(doc.root)) return located
   const scalars = Object.values(doc.root as JsonNode).flatMap(v =>
     typeof v === 'string' ? [v] : typeof v === 'number' && Number.isSafeInteger(v) ? [`${v}`] : [],
   )
-  return [...new Set(scalars)].filter(
+  const rooted = [...new Set(scalars)].filter(
     id => id !== '' && !id.includes(r.seed) && !anchorSent(p, r.anchor, id),
   )
+  return [...new Set([...rooted, ...located])]
 }
 /** Path of a request target (query dropped, trailing `/` dropped). */
 const pathOf = (pathAndQuery: string): string => {
@@ -286,8 +288,11 @@ export function tenancyObjectBindingMiss(
   // An addressed read binds every seed node to every named id; an unaddressed listing, each to some minted id.
   const ids = named.length > 0 ? named : minted.filter(id => showing.some(holds(id)))
   if (named.length === 0 && !unfilteredCollectionRead(r)) return 'probe_target_object_mismatch'
-  const bound =
-    named.length > 0
+  // P-2b-5: a live anchor's probe is its identical request served identical bytes (the effect's `mirrored`), so it
+  // reads the very object the anchor addressed; its seed node may nest below the node holding the id.
+  const bound = r.anchor.fact.isReadOperation
+    ? ids.length > 0
+    : named.length > 0
       ? named.every(id => showing.every(holds(id)))
       : showing.every(n => minted.some(id => holds(id)(n)))
   if (!bound || ids.length === 0) return 'probe_target_object_mismatch'

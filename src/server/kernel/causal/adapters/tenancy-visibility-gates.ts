@@ -229,6 +229,8 @@ function stringLeaves(root: unknown): string[] {
 function addressesMintedObject(p: FactEvidenceProjection, r: TenancyVisibilityRound): boolean {
   if (r.anchor.fact.isReadOperation)
     return liveAnchorIds(p, r.anchor, r.seed, false).some(id => requestNames(p, r.probe, id, false))
+  const located = locationIds(p, r.anchor).filter(id => [...id].some(c => c < '0' || c > '9'))
+  if (located.some(id => !id.includes(r.seed) && requestNames(p, r.probe, id, false))) return true
   const doc = documentOf(p, r.anchor)
   if (doc.kind !== 'json') return false
   return [...new Set(stringLeaves(doc.root))].some(
@@ -238,6 +240,27 @@ function addressesMintedObject(p: FactEvidenceProjection, r: TenancyVisibilityRo
       requestNames(p, r.probe, id, false) &&
       !anchorSent(p, r.anchor, id),
   )
+}
+/**
+ * P-2b-5: the id principal_b's anchor minted in its ONE same-origin `Location` response header (a `201` / PRG answer
+ * naming the created object, query-free): `<a leading prefix of the anchor's path>/<its trailing collection segment>/<id>`
+ * (a skipped or reordered prefix segment names another route), with `id` never sent by the anchor (veto polarity
+ * `anchorSent`). A missing, repeated, cross-origin, undecodable or otherwise shaped `Location` mints nothing.
+ */
+export function locationIds(p: FactEvidenceProjection, anchor: CustodyArm): string[] {
+  const f = anchor.fact
+  const locs = Object.entries(f.responseHeaders).filter(([k]) => k.trim().toLowerCase() === 'location')
+  const base = URL.parse(f.origin)
+  const url = locs.length === 1 && base !== null ? URL.parse(locs[0]![1].trim(), base) : null
+  if (url === null || url.origin !== base?.origin || url.search !== '' || url.hash !== '') return []
+  const segs = url.pathname.split('/').map(decodeComponentOrNull)
+  const own = (f.pathAndQuery.split('?', 1)[0] ?? '').split('/').map(decodeComponentOrNull)
+  while (own.length > 1 && own[own.length - 1] === '') own.pop()
+  const [id, coll] = [segs[segs.length - 1], segs[segs.length - 2]]
+  const prefix = segs.slice(0, -2)
+  if (id === null || id === undefined || id === '' || coll !== own[own.length - 1]) return []
+  if (prefix.length >= own.length || prefix.some((s, i) => s === null || s !== own[i])) return []
+  return anchorSent(p, anchor, id) ? [] : [id]
 }
 /**
  * P-2b-5: the ids principal_b's live anchor (a served safe read showing its seed: it mints nothing) addresses: an own
