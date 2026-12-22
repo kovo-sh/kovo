@@ -107,7 +107,10 @@ const target = createServer((req, res) => {
 })
 target.listen(0, '127.0.0.1')
 await once(target, 'listening')
-after(() => target.close())
+after(() => {
+  target.closeAllConnections()
+  target.close()
+})
 const APP = `http://127.0.0.1:${(target.address() as AddressInfo).port}`
 
 /** The `owner` persona's broker-custodied bearer credential (never the page's own `Authorization`). */
@@ -308,7 +311,11 @@ describe('WireTap B4/B5 bedrock', () => {
       'non-credential context headers still ride',
     )
     assert.equal(anon.wire()[0]!.headers['x-api-key'], undefined, 'anonymous: no key on the wire')
-    assert.equal(anon.wire()[0]!.headers.authorization, undefined, 'anonymous: no credential on the wire')
+    assert.equal(
+      anon.wire()[0]!.headers.authorization,
+      undefined,
+      'anonymous: no credential on the wire',
+    )
     assert.equal(anon.wire()[0]!.headers['x-trace'], 't-1')
     const control = harness({ persona: 'owner', control: true })
     await tap(control.site, { headers: PAGE_HEADERS })
@@ -432,7 +439,11 @@ function roundOf(
     PROOF_ROUND_IO,
     null,
   )
-  state.mints.set(ROUND_MINT, { handle: ROUND_MINT, kind: 'canary', plaintext: 'canary-plain-42' })
+  state.mints.set(ROUND_MINT, {
+    handle: ROUND_MINT,
+    kind: 'victimCanary',
+    plaintext: 'canary-plain-42',
+  })
   return { core, state, counters }
 }
 
@@ -654,6 +665,10 @@ describe('round jar key: a round page and kovo.http ride ONE broker jar on every
     },
     v9CrossOriginRead: null,
     v9CrossSiteOrigin: null,
+    v9TargetLogs: { kind: 'unavailable', reason: 'no_lab_target' },
+    v9DbSnapshot: { kind: 'unavailable', reason: 'no_lab_db' },
+    v9PlaneCaptures: { kind: 'unavailable', reason: 'no_lab_ext' },
+    v9ForkUniverse: { kind: 'unavailable', reason: 'no_lab_fork' },
   }
   const kernelState: SeamKernelState = {
     runId: 'run-round-bridge',

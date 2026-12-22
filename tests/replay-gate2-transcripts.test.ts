@@ -179,9 +179,7 @@ function recordFinalSettlement(db: DatabaseSync, confirmed: boolean): void {
  * seam contract factory; its `onEvent` hands the run's verify-result events to `recordEvent`. The Store lives in its own
  * scratch dir (never under a replay root the CLI walks); dispose closes and removes it.
  */
-function liveSeam(
-  recordEvent: (kind: string, detail: unknown) => void,
-): {
+function liveSeam(recordEvent: (kind: string, detail: unknown) => void): {
   runId: string
   seam: V9Option7ExecutionSeam
   counters: Map<string, number>
@@ -217,6 +215,10 @@ function liveSeam(
     },
     v9CrossOriginRead: null,
     v9CrossSiteOrigin: null,
+    v9TargetLogs: { kind: 'unavailable', reason: 'no_lab_target' },
+    v9DbSnapshot: { kind: 'unavailable', reason: 'no_lab_db' },
+    v9PlaneCaptures: { kind: 'unavailable', reason: 'no_lab_ext' },
+    v9ForkUniverse: { kind: 'unavailable', reason: 'no_lab_fork' },
     swarmRuntime: {
       personas: new Map(),
       persistSwarmLead: () => {
@@ -254,9 +256,7 @@ function linkedFixture(root: string, cell: string, attempts: readonly boolean[])
   db.exec(SCHEMA)
   const insert = db.prepare('INSERT INTO kernel_input_snapshots VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
   const event = db.prepare('INSERT INTO events (run_id, kind, detail) VALUES (?, ?, ?)')
-  using live = liveSeam(
-    (kind, detail) => void event.run('run', kind, JSON.stringify(detail)),
-  )
+  using live = liveSeam((kind, detail) => void event.run('run', kind, JSON.stringify(detail)))
   const { seam, counters } = live
   const bump = (name: string) => void counters.set(name, (counters.get(name) ?? 0) + 1)
   const kis = seamKernelSnapshotPort(seam, live.runId, bump, 1024 * 1024)

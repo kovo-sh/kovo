@@ -48,7 +48,10 @@ const jobServer = createServer((req, res) => {
 })
 jobServer.listen(0, '127.0.0.1')
 await once(jobServer, 'listening')
-after(() => jobServer.close())
+after(() => {
+  jobServer.closeAllConnections()
+  jobServer.close()
+})
 const origin = `http://127.0.0.1:${(jobServer.address() as AddressInfo).port}`
 const grant = {
   origin,
@@ -225,6 +228,7 @@ async function ledgerHarness() {
     dispose: async () => {
       rmSync(plane, { recursive: true, force: true })
       await rt.dispose()
+      server.closeAllConnections()
       server.close()
     },
   }
@@ -237,7 +241,7 @@ describe('mount-spec probe retry hygiene (unsettled walks stay open)', () => {
     h.setMode(() => 'refuse')
     await h.ledger.probeMountSpecs(h.port, h.plane)
     assert.equal(h.refused(), 1, 'the refusal stops the walk at its first location')
-    assert.deepEqual(h.sent, [], 'a refused send leaves no byte on the wire')
+    assert.equal(h.sent.length, 0, 'a refused send leaves no byte on the wire')
     assert.equal(h.counters.get('route_ledger.mount_spec_probe_stopped.BROKER_CIRCUIT_OPEN'), 1)
     h.setMode(() => 'serve')
     await h.ledger.probeMountSpecs(h.port, h.plane)
