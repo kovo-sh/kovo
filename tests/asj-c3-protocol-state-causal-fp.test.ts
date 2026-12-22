@@ -434,7 +434,9 @@ describe('ASJ-C3 step_up_bypass: every cited role is its causal receipt (no `.fi
   it('pin step_up_unsealed_transcript: a round hop with no sealed fact-log row fails closed, never dropped', () => {
     const exchanges = exchangesOf([...stepUpArms(), { method: 'GET', path: '/me', jar: 'alice' }])
     const unsealed = exchanges.at(-1)!.exchangeId
-    const core = testProveHostCore({ evidence: sealedRoundEvidence(exchanges, new Set([unsealed])) })
+    const core = testProveHostCore({
+      evidence: sealedRoundEvidence(exchanges, new Set([unsealed])),
+    })
     const out = settleExchanges('step_up_bypass', exchanges, { effect: 'resource_deletion' }, core)
     assert.equal(out.confirmed, false, `must never confirm: ${brief(out)}`)
     assert.match(String(out.reasonCode), /missing_protocol_state_custody/, brief(out))
@@ -582,7 +584,9 @@ describe('ASJ-C3 permutation invariance: the unsealed step-up transcript pin', (
   it('names the same unsealed round exchange over every reordering (never drops it)', () => {
     const exchanges = exchangesOf([...stepUpArms(), { method: 'GET', path: '/me', jar: 'alice' }])
     const unsealed = exchanges.at(-1)!.exchangeId
-    const core = testProveHostCore({ evidence: sealedRoundEvidence(exchanges, new Set([unsealed])) })
+    const core = testProveHostCore({
+      evidence: sealedRoundEvidence(exchanges, new Set([unsealed])),
+    })
     const verdictOf = (xs: readonly RecordedProveExchange[]) => {
       const out = settleExchanges('step_up_bypass', xs, { effect: 'resource_deletion' }, core)
       // The trailing `Cited arms:` DX listing is a diagnostic in transcript order, never the verdict.

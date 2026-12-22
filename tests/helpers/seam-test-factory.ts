@@ -16,10 +16,7 @@ import type {
 } from '../../src/server/engine/coding-swarm/seam-contracts.ts'
 import { assertNever } from '../../src/server/engine/coding-swarm/seam-contracts.ts'
 import type { SeamBridgeState } from '../../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
-import type {
-  V9Option7ExecutionSeam,
-  V9Option7StorageSeam,
-} from '../../src/server/engine/index.ts'
+import type { V9Option7ExecutionSeam, V9Option7StorageSeam } from '../../src/server/engine/index.ts'
 
 export const TEST_LIVE_BASE_URL = 'http://127.0.0.1:9'
 

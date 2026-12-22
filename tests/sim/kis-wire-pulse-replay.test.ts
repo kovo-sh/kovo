@@ -314,7 +314,11 @@ describe('pulse replay b: PRG next= redirect + leaf small-int id under a numeric
 const ITEM = '/api/items/it-1'
 const BASE = { id: 'it-1', title: 'quarterly', archived: false, status: 'open', priority: 1 }
 
-const persona = (id: string, tenant: string | null, role: string | null): CodingProvePersonaInfo => ({
+const persona = (
+  id: string,
+  tenant: string | null,
+  role: string | null,
+): CodingProvePersonaInfo => ({
   id,
   tenant,
   role,
@@ -398,7 +402,14 @@ async function settleBoundWrite(t: WriteTwin = {}) {
     ...(role === undefined ? {} : { role }),
   })
   const steps: WriteStep[] = [
-    { id: 'create', who: 'owner', method: 'POST', status: 201, body: { title: 'quarterly' }, response: BASE },
+    {
+      id: 'create',
+      who: 'owner',
+      method: 'POST',
+      status: 201,
+      body: { title: 'quarterly' },
+      response: BASE,
+    },
     ownerRead('before'),
     write('anon', 'anonymous', 401, 'anon'),
     write('outsider', 'outsider', 403, 'control'),
