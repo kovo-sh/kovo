@@ -123,9 +123,7 @@ test('scripted: the isolation topology is one-way by construction and stop leave
   )
   const create = calls.find(a => a[0] === 'network' && a[1] === 'create')
   assert.ok(create?.includes('--internal'))
-  assert.deepEqual(flagValues(create ?? [], '-o'), [
-    'com.docker.network.bridge.inhibit_ipv4=true',
-  ])
+  assert.deepEqual(flagValues(create ?? [], '-o'), ['com.docker.network.bridge.inhibit_ipv4=true'])
   // Every long-lived container starts ONLY on the bridge, except the relay (live network first, bridge last).
   for (const run of calls.filter(a => a[0] === 'run' && !a.includes('--rm'))) {
     const isRelay = run.includes(relay.container)
