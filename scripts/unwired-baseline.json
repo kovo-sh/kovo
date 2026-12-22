@@ -55,7 +55,6 @@
     "src/server/runtime/lab/lab-ext-transport.ts::describeLabExtTransportError",
     "src/server/runtime/lab/lab-ext-transport.ts::openLabExtTransport",
     "src/server/runtime/lab/lab-external-sidecar.ts::bindExternalOobRelaySocket",
-    "src/server/runtime/lab/lab-fork-pg-wire-proxy.ts::startPgWireProxyServer",
     "src/server/runtime/lab/lab-fs-sentinel-handoff.ts::writeLabFsSentinelDescriptor",
     "src/server/runtime/lab/lab-socket-dir.ts::acquireLabNetworkLivenessLock",
     "src/server/runtime/llm/model-settings.ts::saveModelSettings",
@@ -212,12 +211,6 @@
       "owner": "c57-w1-ext-sidecar-reaper",
       "ticket": "C57-W1-EXT-HOST-SEED-SCAN-WIRING",
       "expires": "2026-12-25"
-    },
-    {
-      "key": "src/server/runtime/lab/lab-fork-pg-wire-proxy.ts::startPgWireProxyServer",
-      "owner": "pgfork-s1-wire-proxy",
-      "ticket": "PGFORK-S2-WIRE-PROXY-WIRING",
-      "expires": "2027-02-28"
     },
     {
       "key": "src/server/runtime/lab/lab-fs-sentinel-handoff.ts::writeLabFsSentinelDescriptor",

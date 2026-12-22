@@ -10,11 +10,10 @@
  *     lab user, which cannot share a root-owned SQLite file (`sqlite_root_owned`).
  *   - DB: the attached stack's live DBs (each Postgres server expanded to its sibling databases; a listing gap is
  *     `db_sibling_discovery_gap`) are selected ({@link selectForkDbConnections}: every Postgres database, or the one
- *     SQLite file) and freeze as ONE tuple into the shared universe pool (`LabUniversePort`): Postgres forks
- *     `CREATE DATABASE ... TEMPLATE` per DB on the attached DB containers and the fork reaches them through one
- *     per-fork wire proxy per server (`lab-fork-pg-route.ts`: env verbatim, every attested server name pinned with
- *     `--add-host`, an env value carrying a live server IPv4 is `db_env_unrewritable`); SQLite `VACUUM INTO` a
- *     sibling file. A SQLite file on a writable named volume of the primary (at
+ *     SQLite file) and freeze as ONE tuple into the shared universe pool (`LabUniversePort`). Postgres: each live
+ *     server is frozen once per run into an `S_0` volume and every fork runs ONLY on its own `--internal` bridge with a
+ *     clone of each server answering its names (`lab-fork-pg-route.ts`: env verbatim; a primary sharing a socket dir or
+ *     mount source with a live server is `db_env_unrewritable`); SQLite `VACUUM INTO` a sibling file. A SQLite file on a writable named volume of the primary (at
  *     any depth beneath its target) forks into a per-fork clone of that volume with `S_0` moved over the live file
  *     path (`lab-fork-volume-clone.ts`; the env rides verbatim); a tmpfs / bind / rootfs data dir of the primary
  *     itself streams its sibling snapshot out over `exec base64` into a private
@@ -23,13 +22,14 @@
  *     MySQL / MariaDB are `engine_unforkable` (never a live-DB fallback). Only a SQLite DB env is
  *     rewritten ({@link rewriteForkDbEnv}), failing closed on any value that could still reach a live DB.
  *   - Container: `--cap-drop ALL`, `no-new-privileges`, a non-root numeric `--user`, the stack's own compose network
- *     (never `host`; no live alias), `--publish 127.0.0.1:0:<port>` (an ephemeral loopback host port), zero compose
+ *     (never `host`; no live alias) with `--publish 127.0.0.1:0:<port>` (an ephemeral loopback host port), or for a
+ *     Postgres fork its own bridge behind a one-way ingress relay that publishes that port instead, zero compose
  *     labels, every argv admitted by `assertSandboxRuleArgv` (a primary's `docker.sock` bind is refused, never copied).
  *     Each fork container is named in a supervisor write-ahead record (network `''`: the operator network is never
  *     removed) before `docker run`, so `ContainerSupervisor.recoverAll` reaps it after a crash.
  *   - Teardown (a fork's `dispose`, `disposeRun`, `disposeAll`, a failed launch) reaps the container through the
- *     supervisor, then its wire proxies and cloned volume (each named write-ahead too), drops the DB fork, and
- *     `disposeRun` drops the run's universe (`S_0` + standby) too.
+ *     supervisor, then its isolation (relay, cloned servers, bridge) and cloned volume (each named write-ahead too),
+ *     drops the DB fork, and `disposeRun` drops the run's universe (`S_0` + standby) and frozen server `S_0`s too.
  */
 import { randomBytes } from 'node:crypto'
 import { posix } from 'node:path'
@@ -52,25 +52,30 @@ import type {
   PrimaryUser,
   StagedForkMount,
 } from './lab-attach-fork-launch.ts'
-import {
-  discoverLabForkLiveDbs,
-  forkDbPairs,
-  rewriteForkDbEnv,
-  selectForkDbConnections,
-  untilAborted,
-} from './lab-fork-router.ts'
+import { rewriteForkDbEnv, selectForkDbConnections } from './lab-fork-router.ts'
 import type {
   LabForkDbEnvLaunch,
   LabForkDbPair,
-  LabForkLiveDbDiscovery,
   LabForkOutcome,
   LabForkPort,
   LabForkUnavailableReason,
   LabForkUniverse,
 } from './lab-fork-router.ts'
-import { planPgForkRoutes, startPgForkProxies, stopPgForkProxies } from './lab-fork-pg-route.ts'
-import type { PgForkRoute } from './lab-fork-pg-route.ts'
-import type { PgWireProxyImage } from './lab-fork-pg-wire-proxy.ts'
+import {
+  dropPgForkServers,
+  freezePgForkServers,
+  pgForkConnections,
+  pgForkSharesLiveMount,
+} from './lab-fork-pg-route.ts'
+import type { PgForkRunServers } from './lab-fork-pg-route.ts'
+import {
+  startForkIngressRelay,
+  startForkPgIsolation,
+  stopForkPgIsolation,
+} from './lab-fork-pg-server.ts'
+import type { ForkPgIsolation, ForkPgLedger, LabForkRelayImage } from './lab-fork-pg-server.ts'
+import { discoverLabForkLiveDbs, forkDbPairs, untilAborted } from './lab-fork-universe-discovery.ts'
+import type { LabForkLiveDbDiscovery } from './lab-fork-universe-discovery.ts'
 import {
   copyIntoLabVolumeClone,
   createLabVolumeClone,
@@ -152,6 +157,7 @@ type AttachStart =
       readonly primaryData: LabPrimaryData
       /** Every fork's health probe path, resolved once per run ({@link attachForkHealthPath}). */
       readonly healthPath: string
+      readonly pg: PgForkRunServers
     }
   | { readonly kind: 'unavailable'; readonly reason: LabForkUnavailableReason }
 
@@ -197,8 +203,8 @@ export interface LabAttachForkDeps {
   readonly universe: Pick<LabUniversePort, 'start' | 'checkout' | 'disposeRun'>
   /** Fork container health wait; the live binding is the cold-boot ceiling (`LAB_COLD_BOOT_DISCOVERY_MAX_MS`). */
   readonly healthTimeoutMs: number
-  /** The per-fork Postgres wire proxy sidecar's image. */
-  readonly pgProxyImage: PgWireProxyImage
+  /** The image of a Postgres fork's one-way ingress relay. */
+  readonly relayImage: LabForkRelayImage
 }
 
 const asRecord = (value: unknown): Record<string, unknown> =>
@@ -252,6 +258,9 @@ export class LabAttachForkRouter {
     } catch (error) {
       failures.push(error)
     }
+    const started = await run.started.catch(() => null)
+    if (started?.kind === 'ready')
+      await dropPgForkServers(this.#io, runId, started.pg).catch((e: unknown) => failures.push(e))
     throwAll(failures, `lab attach fork teardown of run ${runId} failed`)
   }
 
@@ -309,12 +318,31 @@ export class LabAttachForkRouter {
     const primaryData = attachPrimaryData(template, live[0])
     if (live.some(conn => conn.engine === 'sqlite') && template.user.kind === 'root')
       return { kind: 'unavailable', reason: 'sqlite_root_owned' }
-    const outcome = await universe.start(runId, live, exec, signal)
-    if (outcome.kind !== 'warm') return { kind: 'unavailable', reason: outcome.reason }
+    // An attached stack runs no kovo-db-tap: its servers answer their own names.
+    const freeze = { runId, live, networkName: network, fronts: () => [], signal }
+    const pg = await freezePgForkServers(this.#io, freeze)
+    let outcome: Awaited<ReturnType<LabUniversePort['start']>>
+    try {
+      outcome = await universe.start(runId, live, exec, signal)
+    } catch (err) {
+      await dropPgForkServers(this.#io, runId, pg).catch((dropErr: unknown) => {
+        throw new AggregateError([err, dropErr], `lab attach fork: run ${runId} pool start and S_0 drop failed`)
+      })
+      throw err
+    }
+    if (outcome.kind !== 'warm') {
+      await dropPgForkServers(this.#io, runId, pg)
+      return { kind: 'unavailable', reason: outcome.reason }
+    }
     const forkUser =
       template.user.kind === 'non_root' ? template.user.user : DEFAULT_UNPRIVILEGED_LAB_USER
     const healthPath = attachForkHealthPath(origin)
-    return { kind: 'ready', live, template, network, forkUser, primaryData, healthPath }
+    return { kind: 'ready', live, template, network, forkUser, primaryData, healthPath, pg }
+  }
+
+  /** The engine, DB executor and run ledger every isolation step runs through. */
+  get #io() {
+    return { docker: this.#docker, exec: this.#deps.exec, supervisor: this.#deps.supervisor }
   }
 
   #run(argv: string[], signal: AbortSignal): Promise<string> {
@@ -466,17 +494,16 @@ export class LabAttachForkRouter {
       await checkout.handle.dispose()
       return { kind: 'unavailable', reason: rewrite.reason }
     }
+    const { pg } = started
+    if (
+      (rewrite.kind === 'pg_cloned_server') !== (pg.kind === 'frozen') ||
+      (pg.kind === 'frozen' && pgForkSharesLiveMount(template.mounts, pg.servers))
+    ) {
+      await checkout.handle.dispose()
+      return { kind: 'unavailable', reason: 'db_env_unrewritable' }
+    }
     const launchSignal = AbortSignal.any([signal, run.lifetime.signal])
-    const planned = await planPgForkRoutes({
-      rewrite,
-      exec: this.#deps.exec,
-      networkName: started.network,
-      fronts: () => [], // an attached stack runs no kovo-db-tap: its servers answer their own names
-      signal: launchSignal,
-      drop: () => checkout.handle.dispose(),
-    })
-    if (planned.kind === 'refused') return { kind: 'unavailable', reason: planned.reason }
-    const launch = { rewrite, placement, routes: planned.routes }
+    const launch = { rewrite, placement }
     const fork = await this.#launch(runId, run, started, checkout.handle, launch, launchSignal)
     if (this.#runs.get(runId) !== run) {
       await fork.dispose()
@@ -494,7 +521,6 @@ export class LabAttachForkRouter {
     launch: {
       readonly rewrite: LabForkDbEnvLaunch
       readonly placement: AttachDbPlacement
-      readonly routes: readonly PgForkRoute[]
     },
     signal: AbortSignal,
   ): Promise<LabForkUniverse> {
@@ -503,8 +529,8 @@ export class LabAttachForkRouter {
     const { forkId } = handle
     const containerName = `kovo-lab-fork-${randomBytes(6).toString('hex')}`
     let named = false
-    /** Started wire proxy sidecars (each named write-ahead by its start; reaped once the fork container is gone). */
-    const proxies: string[] = []
+    /** Isolation resources (bridge, cloned servers, relay): reaped once the fork container is gone. */
+    const ledger: ForkPgLedger = { runId, created: [] }
     /** The cloned data volume: named write-ahead before `volume create`, `created` once the engine made it. */
     let clone: { readonly volume: LabPrimaryVolume; created: boolean } | undefined
     let teardown: Promise<void> | null = null
@@ -523,10 +549,10 @@ export class LabAttachForkRouter {
             failures.push(error)
           }
         }
-        // Proxies and the clone go only once their container is gone; retained ones stay named for `recoverAll`.
+        // Isolation and the clone go only once their container is gone; retained ones stay named for `recoverAll`.
         if (containerGone)
           try {
-            await stopPgForkProxies(supervisor, runId, proxies)
+            await stopForkPgIsolation(this.#io, ledger)
           } catch (error) {
             failures.push(error)
           }
@@ -592,19 +618,16 @@ export class LabAttachForkRouter {
         await this.#cloneVolume(runId, started.template.image, live, clone, rewrite, signal)
         volume = { kind: 'clone', live, cloneName: into.volumeName }
       }
-      const addHosts = await startPgForkProxies(
-        this.#docker,
-        supervisor,
-        {
-          runId,
-          forkContainerName: containerName,
-          networkName: started.network,
-          routes: launch.routes,
-          proxyImage: this.#deps.pgProxyImage,
-          signal,
-        },
-        proxies,
-      )
+      const readyTimeoutMs = this.#deps.healthTimeoutMs
+      const { pg } = started
+      const isolation: ForkPgIsolation | null =
+        pg.kind === 'frozen'
+          ? await startForkPgIsolation(
+              this.#io,
+              { runId, servers: pg.servers, readyTimeoutMs, signal },
+              ledger,
+            )
+          : null
       const argv = buildAttachForkRunArgs({
         ...started,
         runId,
@@ -612,14 +635,38 @@ export class LabAttachForkRouter {
         rewrite,
         staged,
         volume,
-        addHosts,
+        forkNetwork:
+          isolation === null
+            ? { kind: 'live_published', name: started.network }
+            : { kind: 'isolated', name: isolation.network },
         owner: supervisor.ownerExtraLabels(),
       })
       assertSandboxRuleArgv(argv, 'lab')
       writeAheadAttachFork(supervisor, runId, { kind: 'container', name: containerName })
       named = true
       await this.#deps.exec.run(argv, signal)
-      const port = await this.#publishedPort(containerName, started.template.internalPort, signal)
+      const { internalPort } = started.template
+      const published =
+        isolation === null
+          ? containerName
+          : (
+              await startForkIngressRelay(
+                this.#io,
+                {
+                  runId,
+                  liveNetwork: started.network,
+                  forkNetwork: isolation.network,
+                  target: containerName,
+                  port: internalPort,
+                  exposure: { kind: 'loopback_publish' },
+                  image: this.#deps.relayImage,
+                  readyTimeoutMs,
+                  signal,
+                },
+                ledger,
+              )
+            ).container
+      const port = await this.#publishedPort(published, internalPort, signal)
       const origin = `http://127.0.0.1:${port}`
       await waitForHealthCheck(
         origin,
@@ -633,7 +680,12 @@ export class LabAttachForkRouter {
         backend: handle.backend,
         origin,
         containerName,
-        connections: stagedConnection === null ? handle.connections : [stagedConnection],
+        connections:
+          isolation !== null
+            ? pgForkConnections(started.live, isolation)
+            : stagedConnection === null
+              ? handle.connections
+              : [stagedConnection],
         dispose,
       }
     } catch (err) {

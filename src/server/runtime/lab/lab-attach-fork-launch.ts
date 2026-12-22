@@ -6,7 +6,7 @@
  *     `-wal` / `-shm` / `-journal` siblings) is ONE writable named volume is volume-backed primary data rooted at that
  *     volume's target (so `<volTarget>/sub/app.db` qualifies); the fork then mounts its own clone of the volume.
  *   - Run argv: the volume clone replaces the live volume's `--mount` exactly once ({@link forkVolumeMountArgs}),
- *     so the fork never mounts the live data volume.
+ *     so the fork never mounts the live data volume; a Postgres fork joins only its own bridge, unpublished.
  *   - Ledger: every fork container and cloned volume is named in the run's write-ahead record before it is created
  *     and dropped only once removed; an attach-only record left with nothing to reap is removed.
  */
@@ -129,19 +129,25 @@ export type AttachForkVolumeMount =
   | { readonly kind: 'live_mounts' }
   | { readonly kind: 'clone'; readonly live: LabPrimaryVolume; readonly cloneName: string }
 
+/**
+ * Where an attach fork joins: the stack's own network with its port published on host loopback, or (a Postgres fork)
+ * only its own `--internal` bridge, reached through a one-way ingress relay that publishes the port instead.
+ */
+export type AttachForkNetwork =
+  | { readonly kind: 'live_published'; readonly name: string }
+  | { readonly kind: 'isolated'; readonly name: string }
+
 /** The fork's hardened `docker run` argv (every value from the inspected primary rides as one argv element). */
 export function buildAttachForkRunArgs(input: {
   readonly runId: string
   readonly containerName: string
   readonly template: AttachForkTemplate
-  readonly network: string
+  readonly forkNetwork: AttachForkNetwork
   readonly forkUser: string
   readonly rewrite: LabForkDbEnvLaunch
   /** The streamed SQLite fork snapshot's mount (its private host dir at `/kovo-sqlite-fork`, or its file). */
   readonly staged: StagedForkMount
   readonly volume: AttachForkVolumeMount
-  /** `<alias>:<ipv4>` `/etc/hosts` pins (a per-fork wire proxy answering a DB alias); SANDBOX-RULE checks each. */
-  readonly addHosts: readonly string[]
   readonly owner: Record<string, string>
 }): string[] {
   const { template: t } = input
@@ -161,10 +167,10 @@ export function buildAttachForkRunArgs(input: {
     '--user',
     input.forkUser,
     '--network',
-    input.network,
-    ...input.addHosts.flatMap(entry => ['--add-host', entry]),
-    '--publish',
-    `127.0.0.1:0:${t.internalPort}`,
+    input.forkNetwork.name,
+    ...(input.forkNetwork.kind === 'live_published'
+      ? ['--publish', `127.0.0.1:0:${t.internalPort}`]
+      : []),
     '--pull',
     'never',
   )

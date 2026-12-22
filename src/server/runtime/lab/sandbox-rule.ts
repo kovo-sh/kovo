@@ -12,7 +12,7 @@
  * container-engine control socket (or a directory that contains one).
  *
  * Worker portability forms (c58 M4) are admitted only in their exact safe shapes: `--group-add <gid>` with a positive
- * numeric GID, `--add-host <alias>:<127.0.0.1 | RFC 1918 bridge IPv4>` (`sandbox-rule-add-host.ts`), `--userns keep-id:uid=<n>,gid=<n>`
+ * numeric GID, `--add-host <alias>:127.0.0.1` (`sandbox-rule-add-host.ts`), `--userns keep-id:uid=<n>,gid=<n>`
  * with positive numeric ids, and `relabel=private` (SELinux `:Z`) on an already-validated bind `--mount`.
  *
  * c58 launch forms: `logs [--timestamps] --tail <n>` for bounded log reads. `--env-file`, `image load` and custom
@@ -22,7 +22,7 @@
  * twice through different aliases is refused, so the engine can never pick a different alias than the check read.
  */
 import { posix } from 'node:path'
-import { checkLabAddHost } from './sandbox-rule-add-host.ts'
+import { checkLabAddHost, checkNetworkAlias } from './sandbox-rule-add-host.ts'
 import { checkLabBridgeIp, checkLabDnsServer } from './sandbox-rule-dns.ts'
 
 /** Engine verbs with a reviewed grammar; `volume` / `network` / `image` / `container` dispatch on a sub-verb. */
@@ -128,12 +128,13 @@ function nonRootUser(requireGroup: boolean): FlagSpec {
   })
 }
 
-const CONTAINER_NETWORK = valueFlag(value => {
+const checkContainerNetwork: ValueCheck = value => {
   if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(value)) {
     return `network "${value}" is not a plain network name (host/container:/ns: modes are forbidden)`
   }
   return value.toLowerCase() === 'host' ? 'host networking is forbidden' : null
-})
+}
+const CONTAINER_NETWORK = valueFlag(checkContainerNetwork)
 
 const CAP_DROP_ALL = valueFlag(value =>
   /^all$/i.test(value) ? null : `--cap-drop "${value}" (only ALL is allowlisted)`,
@@ -561,6 +562,13 @@ const VOLUME_CREATE = grammar(
   positionals(0, 1, 'at most one volume name'),
 )
 
+/** `network connect <network> <container>`: a plain lab network (never `host`), exactly one container. */
+const finishNetworkConnect: Grammar['finish'] = (parsed, role, fail) => {
+  requirePositionals(parsed, fail, 2, 2, 'a network and a container')
+  const reason = checkContainerNetwork(parsed.positionals[0] ?? '', role)
+  if (reason !== null) fail('forbidden_value', `network connect: ${reason}`)
+}
+
 /** Lab bridges are `--internal` (no egress) plain bridges. */
 const NETWORK_CREATE = grammar(
   [
@@ -621,6 +629,8 @@ const VERB_GRAMMARS: Readonly<Record<SandboxRuleVerb, VerbGrammar>> = {
         'disconnect',
         grammar([['--force', BOOL, 'f']], true, positionals(2, 2, 'a network and a container')),
       ],
+      // Joins a lab container to a lab bridge (a fork's ingress relay), under plain host aliases only.
+      ['connect', grammar([['--alias', valueFlag(checkNetworkAlias)]], true, finishNetworkConnect)],
       ['rm', FORCE_RM],
       ['inspect', FORMAT_ONLY_INSPECT],
       ['ls', LISTING],

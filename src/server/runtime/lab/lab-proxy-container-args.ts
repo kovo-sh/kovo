@@ -242,11 +242,15 @@ export interface LabContainerRunArgsInput {
 
 /**
  * Where the container's embedded resolver forwards non-lab names: the run's `kovo-net-sinkhole` (`--dns`), or the
- * engine default when no sinkhole is bound for the launch (an `--internal` bridge resolves no outside name either way).
+ * engine default when no sinkhole is bound for the launch or the container joins only a fork's isolated bridge (the
+ * sinkhole sits on the live network); an `--internal` bridge resolves no outside name either way.
  */
 export type LabContainerResolver =
   | { readonly kind: 'lab_sinkhole'; readonly ip: LabBridgeIpv4 }
-  | { readonly kind: 'engine_internal'; readonly reason: 'sinkhole_not_bound' }
+  | {
+      readonly kind: 'engine_internal'
+      readonly reason: 'sinkhole_not_bound' | 'fork_isolated_network'
+    }
 
 /**
  * `behind_db_tap`: the DB container answers no alias; its `kovo-db-tap` answers them and dials it by name.

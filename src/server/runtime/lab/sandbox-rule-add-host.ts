@@ -1,12 +1,10 @@
 /**
- * SANDBOX-RULE `--add-host` admission: `<alias>:<ipv4>` pins one plain DNS alias in the container's `/etc/hosts`.
- * Every role may pin the container's own loopback (`127.0.0.1`); a `lab` container (a lab fork) may also pin an RFC 1918
- * private IPv4 (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`), the address space container-engine bridge networks
- * carve endpoints from (a per-fork wire proxy answering a database alias on the fork's bridge); `worker` / `relay`
- * containers stay loopback-only. Everything else is refused: `host-gateway`
- * (the engine host), `0.0.0.0`, link-local `169.254.0.0/16` (cloud metadata), any public or other special-purpose
- * IPv4, any IPv6 form, and any non-canonical dotted-quad spelling (`parseDottedQuad`, so the engine can never read a
- * different address than this check read).
+ * SANDBOX-RULE host-name admission: `--add-host <alias>:127.0.0.1` pins one plain DNS alias to the container's own
+ * loopback (every role). Everything else is refused: `host-gateway` (the engine host), `0.0.0.0`, RFC 1918 bridge
+ * addresses (a fork reaches its own databases by network isolation, never by `/etc/hosts` pins), link-local
+ * `169.254.0.0/16` (cloud metadata), any public or other special-purpose IPv4, any IPv6 form, and any non-canonical
+ * spelling. `network connect --alias` admits plain host aliases only ({@link checkNetworkAlias}).
+ * {@link isRfc1918Ipv4} attests that an engine-reported endpoint is a private bridge address.
  */
 import { parseDottedQuad } from './sandbox-rule-dns.ts'
 import type { SandboxRuleRole } from './sandbox-rule.ts'
@@ -49,8 +47,10 @@ export function checkLabAddHost(value: string, role: SandboxRuleRole): string | 
   const [alias = '', ip = ''] = parts
   if (parts.length !== 2 || !isPlainHostAlias(alias))
     return `--add-host "${value}" must map one plain alias to one IPv4 address`
-  if (ip === '127.0.0.1' || (role === 'lab' && isRfc1918Ipv4(ip))) return null
-  return role === 'lab'
-    ? `--add-host "${value}" must target 127.0.0.1 or an RFC 1918 container-bridge IPv4`
-    : `--add-host "${value}" must target 127.0.0.1 for role ${role}`
+  return ip === '127.0.0.1' ? null : `--add-host "${value}" must target 127.0.0.1 for role ${role}`
+}
+
+/** `network connect --alias` value check: `null` for a plain host alias, else why it is refused. */
+export function checkNetworkAlias(value: string): string | null {
+  return isPlainHostAlias(value) ? null : `--alias "${value}" must be a plain host alias`
 }
