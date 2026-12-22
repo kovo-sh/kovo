@@ -64,6 +64,7 @@
 #   5. creds      optional (--with-creds): kovo-pool-sync.mjs syncs credentials and lab manifests before registration.
 #   6. register   atomic upsert (temp file + fsync + rename, via node) of the node entry; other nodes and unknown
 #                 keys are preserved, the result is validated with the scheduler's own parser before the rename.
+#                 The node gets ONLY its own entry as ~/.config/kovo/compute-pool.json (0600, atomic) so nodeRole -> headless.
 #                 Then one `SANDBOX_POOL consumer=<c> kinds=<JOB_PROFILES> nodes=<eligible>` line per container
 #                 consumer, discovered from the registry (loadPoolConfig + sandboxEligibleNodes).
 #   7. warm-farm  optional (--targets): `bash scripts/warm-oss-farm.sh up --targets <csv>` in the remote foundry.
@@ -261,6 +262,12 @@ sandbox_pool_report() {
   while IFS= read -r line; do emit "$line"; done <<<"$out"
 }
 
+# The node's own single-entry registry (scripts/lib/pool-node-registry.mts): what nodeRole() reads on the node.
+OWN_REGISTRY="$(node "$SCRIPT_DIR/lib/pool-node-registry.mts" path)" || fail "step=local reason=node-registry-path-unresolved"
+own_registry() { # $1 = doc|script, from REG_JSON
+  node "$SCRIPT_DIR/lib/pool-node-registry.mts" "$1" "$REG_JSON" || fail "node=${NAME} step=registry-ship reason=entry-invalid"
+}
+
 shadow_warning() {
   if [[ -n "${KOVO_COMPUTE_POOL:-}" ]]; then
     emit "WARN KOVO_COMPUTE_POOL is set in this shell; it takes precedence over ${POOL_CONFIG} for the scheduler"
@@ -359,7 +366,8 @@ print_plan() {
   if ((WITH_CREDS == 1)); then
     emit "               sync ${CANONICAL_STATE_DIR}/{frozen-blind-targets,oss-corpus-manifest}.json when present (0600)"
   fi
-  emit "  6. register   atomic temp-file+rename upsert of node ${NAME} into ${POOL_CONFIG}"
+  emit "  6. register   atomic temp-file+rename upsert of node ${NAME} into ${POOL_CONFIG};" \
+    "ship ${TARGET}:${OWN_REGISTRY} = {\"nodes\": [own entry]} (0600; nodeRole -> headless)"
   emit "  7. warm-farm  ${WARM_STEP}"
   emit "  8. verify     readback (HEAD == refs/heads/<branch>) -> NODE | CPUS | RAM | DOCKER | GUARDIAN | FOUNDRY | REGISTERED"
 }
@@ -371,6 +379,8 @@ if ((DRY_RUN == 1)); then
   frozen_targets_warning
   register plan
   emit "ENTRY ${REG_JSON}"
+  OWN_REGISTRY_DOC="$(own_registry doc)" || exit 1
+  emit "NODE_REGISTRY plan host=${TARGET} path=${OWN_REGISTRY} mode=0600 doc=${OWN_REGISTRY_DOC}"
   shadow_warning
   emit "DRY_RUN no ssh, no local writes"
   exit 0
@@ -716,6 +726,10 @@ fi
 register write
 emit "REGISTER status=${REG_STATUS} node=${NAME} host=${TARGET} nodes=${REG_NODES} seeded=${REG_SEEDED} written=${REG_WRITTEN} pool-config=${POOL_CONFIG}"
 emit "ENTRY ${REG_JSON}"
+OWN_REGISTRY_SH="$(own_registry script)" || exit 1
+remote_step registry-ship "$OWN_REGISTRY_SH"
+emit "NODE_REGISTRY node=${NAME} host=${TARGET} path=${OWN_REGISTRY} probe=$(kv NODE_REGISTRY)"
+[[ "$(kv NODE_REGISTRY)" == *" 600" ]] || fail "node=${NAME} step=registry-ship reason=unverified"
 sandbox_pool_report
 shadow_warning
 
