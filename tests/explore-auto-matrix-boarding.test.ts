@@ -6,8 +6,7 @@
  *   1. `kovo-run` explore (agentic worker): a confirmed row is boarded (`board.markConfirmed`, `ledger.confirmedByOracle`,
  *      the worker's `confirmed`); rejected / deferred / pending rows never score; the worker's own round asks the
  *      seam for no sweep (`off`, DJBLH S2a), so only rows a runtime still returns are boarded;
- *   2. the runtime observers count each settled row as a prove attempt (`WorkerActivity.proveCalls`,
- *      `PassiveRunFactsLedger.proveCalls`), so a boarded receipt never trips `confirmed_without_kernel_call`;
+ *   2. the runtime observer counts each settled row as a prove attempt (`PassiveRunFactsLedger.proveCalls`), so a boarded receipt never trips `confirmed_without_kernel_call`;
  *   3. the Turn-0 floor bootstrap lists a confirmed row in `confirmations` (the ledger counts it when boarded) and admits every auto-matrix proof
  *      through `gate.open()` (deadline + USD);
  *   4. `settleExploreAutoMatrix` never proves a row its `gated` admission refuses (the row stays `pending`).
@@ -33,8 +32,6 @@ import {
   swarmFloorPersonasOf,
 } from '../src/server/engine/coding-swarm/swarm-floor.ts'
 import type { SwarmLlmPort } from '../src/server/engine/coding-swarm/swarm-llm-types.ts'
-import { observeWorkerRuntime } from '../src/server/engine/coding-swarm/swarm-worker-loop.ts'
-import { WorkerActivity } from '../src/server/engine/coding-swarm/worker-activity.ts'
 import {
   createSwarmRunLedger,
   runMinimalCodingWorker,
@@ -143,11 +140,9 @@ describe('kovo-run explore: confirmed auto-matrix receipts board like a --prove 
   it('boards the confirmed row once, never a rejected / deferred / pending one, and counts every proof', async () => {
     const explores: KernelExploreInput[] = []
     const llm = scriptedLlm()
-    const activity = new WorkerActivity()
     const facts = new PassiveRunFactsLedger()
     const base = workerRuntime(explores, llm)
-    const counted = facts.observeRuntime(base)
-    const rt = observeWorkerRuntime(counted, activity, () => {})
+    const rt = facts.observeRuntime(base)
     const board = new SwarmBoard(() => {})
     facts.observeBoard(board)
     const ledger = createSwarmRunLedger()
@@ -166,7 +161,6 @@ describe('kovo-run explore: confirmed auto-matrix receipts board like a --prove 
       sessionId: 's-w1',
       scratchDir,
       signal: ac.signal,
-      activity,
       admitTurn: () => true,
       contextWindow: 32_000,
       toolOutputMaxBytes: 16_384,
@@ -183,7 +177,6 @@ describe('kovo-run explore: confirmed auto-matrix receipts board like a --prove 
       { oracle: 'tenancy_canary', subject: 'GET /api/docs/:id', receiptId: 'run:e1:e2' },
     ])
     // Two settled proofs (confirmed + rejected); the deferred / pending rows were never proved.
-    assert.equal(activity.proveCalls, 2)
     const summary = facts.summarize(
       {
         recordEvent: () => undefined,

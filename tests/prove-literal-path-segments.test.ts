@@ -1,11 +1,10 @@
 /**
  * Prove literal path segments: interpolated `undefined` / `null` / `NaN` whole path segments fail fast as
  * `sandbox_api_misuse` before the wire (query values, partial segments, other casings and percent-encoded probes
- * stay allowed; an earlier non-2xx hop defers to the settlement's upstream attribution), and the worker's kernel-reject streak keys on the attempt's `pathTemplate` too.
+ * stay allowed; an earlier non-2xx hop defers to the settlement's upstream attribution).
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { WorkerActivity } from '../src/server/engine/coding-swarm/worker-activity.ts'
 import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 import {
   assertNoStringifiedPathSegment,
@@ -74,34 +73,5 @@ describe('prove literal path segments', () => {
         assertNoStringifiedPathSegment('/api/notes/undefined', [{ status: 204 }, { status: 299 }]),
       ProveSandboxApiMisuseError,
     )
-  })
-
-  it('keys the reject streak on pathTemplate and omits it when absent', () => {
-    const a = new WorkerActivity()
-    const reject = { confirmed: false, oracle: 'o1', round: 1, reasonCode: 'r' } as const
-    const input = { oracle: 'o1' }
-    a.noteProveOutcome(input, reject)
-    a.noteProveOutcome(input, reject)
-    assert.deepEqual(a.lastReject, { oracle: 'o1', reasonCode: 'r', count: 2 })
-    assert.equal(Object.hasOwn(a.lastReject!, 'pathTemplate'), false)
-
-    a.noteProveOutcome(input, { ...reject, pathTemplate: '/a/{id}' })
-    assert.deepEqual(a.lastReject, {
-      oracle: 'o1',
-      reasonCode: 'r',
-      pathTemplate: '/a/{id}',
-      count: 1,
-    })
-    a.noteProveOutcome(input, { ...reject, pathTemplate: '/a/{id}' })
-    assert.equal(a.lastReject?.count, 2)
-    a.noteProveOutcome(input, { ...reject, pathTemplate: '/b/{id}' })
-    assert.deepEqual(a.lastReject, {
-      oracle: 'o1',
-      reasonCode: 'r',
-      pathTemplate: '/b/{id}',
-      count: 1,
-    })
-    a.noteProveOutcome(input, reject)
-    assert.deepEqual(a.lastReject, { oracle: 'o1', reasonCode: 'r', count: 1 })
   })
 })

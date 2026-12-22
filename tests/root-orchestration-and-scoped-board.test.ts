@@ -334,8 +334,8 @@ describe('SwarmBoard scoped deltas and canonical leases', () => {
       receiptId: 'r1',
       operationKey: 'GET /x',
     })
-    board.recordWorkerLifecycle('w2', { phase: 'stopped', reason: 'done', proveCalls: 0 })
-    board.recordWorkerLifecycle('w3', { phase: 'stopped', reason: 'done', proveCalls: 0 })
+    board.recordWorkerLifecycle('w2', { phase: 'stopped', reason: 'done' })
+    board.recordWorkerLifecycle('w3', { phase: 'stopped', reason: 'done' })
 
     const w1 = board.readScopedDeltaFor('w1', 0)
     assert.equal(w1.cursor, board.head)
@@ -343,7 +343,7 @@ describe('SwarmBoard scoped deltas and canonical leases', () => {
       '#2 w2 spawned (verify) on src/api/admin',
       '#6 note (root -> w1) for w1 only',
       '#7 confirmed idor on GET /x by w3 (receipt r1)',
-      '#8 w2 stopped: done (prove_calls=0)',
+      '#8 w2 stopped: done',
     ])
     const w3 = board.readScopedDeltaFor('w3', 0)
     assert.deepEqual(
@@ -540,11 +540,11 @@ describe('W5-5: Root refused writes, whole-target leads, delta-only lead deliver
     assert.ok(!plain.includes(handoff))
   })
 
-  it('the KV-cached session prompts stay at the exact token budget (2071/1698/1940)', () => {
+  it('the KV-cached session prompts stay at the exact token budget (2071/1385/1627)', () => {
     const r = spawnSync(process.execPath, ['scripts/lib/session-prompt-token-budget.mts'], {
       encoding: 'utf8',
     })
     assert.equal(r.status, 0, r.stderr)
-    assert.match(r.stdout, /"root":2071,"child_audit":1698,"child_verify":1940/)
+    assert.match(r.stdout, /"root":2071,"child_audit":1385,"child_verify":1627/)
   })
 })

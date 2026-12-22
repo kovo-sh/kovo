@@ -9,7 +9,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { renderSwarmBoardEvent, SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
-import { runKovoBoardCommand } from '../src/server/engine/coding-swarm/worker-activity.ts'
+import { runKovoBoardCommand } from '../src/server/engine/coding-swarm/kovo-board-command.ts'
 import { factBoundBoard } from './helpers/swarm-board-test-factory.ts'
 import { ROUTE_ORACLE_SPECS } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
 

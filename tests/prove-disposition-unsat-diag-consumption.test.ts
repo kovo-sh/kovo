@@ -3,7 +3,7 @@
  * is deleted, the rejection carries only its script position `unsatDiagnostic.span`):
  *   (a) it forwards no second class beside `kind`;
  *   (b) the script position never re-classifies `kind`: the settlement (`classifyProveSettlement`) stays the authority;
- *   (c) the worker tail `last_reject` carries no `diag=` fact.
+ *   (c) the Root's reject tally splits on `kind` alone.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -11,10 +11,7 @@ import type {
   ProofScriptOutcome,
   ProveUnsatDiagnosticWire,
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import {
-  proveDispositionOf,
-  renderProveDisposition,
-} from '../src/server/engine/coding-swarm/prove-rejection-disposition.ts'
+import { proveDispositionOf } from '../src/server/engine/coding-swarm/prove-rejection-disposition.ts'
 import { ProveRejectTally } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
 
 const op = { oracle: 'intra_tenant_rbac', opId: 'PATCH /api/items/7' }
@@ -56,19 +53,8 @@ describe('(b) the script position never re-classifies the settled kind', () => {
   })
 })
 
-describe('(c) last_reject carries no diag= fact', () => {
-  it('renders kind, operation and reason only on the worker tail', () => {
-    const tagged = proveDispositionOf(
-      op,
-      verdict({ errorClass: 'script_error', unsatDiagnostic: unsat() }),
-    )
-    assert.equal(
-      renderProveDisposition(tagged),
-      'setup_gap PATCH /api/items/:id intra_tenant_rbac (script_error)',
-    )
-    const bare = proveDispositionOf(op, verdict({ confirmed: false }))
-    assert.match(renderProveDisposition(bare), /\(no_reason\)$/)
-
+describe('(c) the reject tally splits on kind alone', () => {
+  it('counts a not_applicable verdict with a script position as not_applicable', () => {
     const tally = new ProveRejectTally()
     tally.settle(verdict({ reasonCode: 'not_applicable', unsatDiagnostic: unsat() }), {
       input: op,

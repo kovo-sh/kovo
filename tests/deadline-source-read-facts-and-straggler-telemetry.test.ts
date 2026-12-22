@@ -1,9 +1,9 @@
 /**
  * Deadline-profile guards (Rung-1, <5s; raw host facts only, no cap or gate):
- *   - P1-A: a worker's shell / source reads grow `source_reads` and `reads_since_live_probe`, never
- *     `explores_since_prove` or `http_exchanges`; only `kovo-run` explores with live exchanges count as probing;
+ *   - P1-A: a worker's shell / source reads never advance `explores_since_prove`; only `kovo-run` explores count as
+ *     probing, and the `[host progress]` line carries no per-worker activity tail;
  *   - P2-C: a `finish_scan` held on running sub-workers is one raw `[host facts]` line (live `active_children`),
- *     never a per-worker ranking: per-worker activity reaches the Root through `wait_for_workers.workers`.
+ *     never a per-worker ranking.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -17,8 +17,6 @@ import {
   type RootToolOutcome,
 } from '../src/server/engine/coding-swarm/root-orchestration.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
-import { observeWorkerRuntime } from '../src/server/engine/coding-swarm/swarm-worker-loop.ts'
-import { WorkerActivity } from '../src/server/engine/coding-swarm/worker-activity.ts'
 import {
   createSwarmRunLedger,
   runMinimalCodingWorker,
@@ -64,7 +62,7 @@ const exchange = (n: number, status: number): ExploreScriptExchange => ({
 })
 
 describe('P1-A: source reads are not live-probe progress', () => {
-  test('shell reads grow source_reads only; a kovo-run explore grows http_exchanges', async () => {
+  test('shell reads never advance explores_since_prove; a kovo-run explore does', async () => {
     const seen: SwarmLlmRequest['messages'][] = []
     const script = [
       reply('read', [bash('c1', "sed -n '1,40p' /repos/app/api.ts")]),
@@ -82,7 +80,7 @@ describe('P1-A: source reads are not live-probe progress', () => {
       },
     }
     const exchanges = [exchange(1, 200), exchange(2, 403), exchange(3, 200)]
-    const base: MinimalSwarmRuntime = {
+    const rt: MinimalSwarmRuntime = {
       ...inertScanRuntimePorts(),
       allowedOrigins: [ORIGIN],
       llm,
@@ -114,8 +112,6 @@ describe('P1-A: source reads are not live-probe progress', () => {
         elapsedSec: () => 20,
       },
     }
-    const activity = new WorkerActivity()
-    const rt = observeWorkerRuntime(base, activity, () => {})
     const scratch = mkdtempSync(join(tmpdir(), 'deadline-src-reads-'))
     dirs.push(scratch)
     const r = await runMinimalCodingWorker({
@@ -133,34 +129,19 @@ describe('P1-A: source reads are not live-probe progress', () => {
       admitTurn: () => true,
       contextWindow: 64_000,
       toolOutputMaxBytes: 16_384,
-      activity,
       budgetUsd: 0.35,
       deadlineMs: NOW + 160_000,
       nowMs: () => NOW,
     })
-    // Turn 5: the zero-prove verify child's first prose reply earned one raw-count notice; the second ended it.
-    assert.equal(r.turns, 5)
-    const notice = seen[4]!.find(m => m.content?.startsWith('[host notice] No tool called'))
-    assert.match(notice?.content ?? '', /live_probes=3 prove_calls=0 source_reads=2$/)
-    assert.equal(activity.sourceReads, 2)
-    assert.equal(activity.httpExchanges, 3)
-    assert.equal(activity.liveProbes, 3)
-    assert.equal(activity.readsSinceLiveProbe, 0, 'a live exchange resets the read streak')
+    // Turn 4: a child's prose reply ends its session (no host nudge).
+    assert.equal(r.turns, 4)
+    assert.equal(r.summary, 'done')
     const progress = seen.slice(1).map(m => m.at(-1)!.content!)
-    assert.match(progress[0]!, / explores_since_prove 0 · reads_since_live_probe 1 · /)
-    assert.match(progress[0]!, / source_reads 1 · live_probes 0 · /)
-    // Later lines carry only the activity facts that changed (delta tail).
-    assert.match(
-      progress[1]!,
-      / explores_since_prove 0 · reads_since_live_probe 2 · source_reads 2$/,
-    )
-    assert.match(progress[2]!, / explores_since_prove 1 · reads_since_live_probe 0 · /)
-    assert.match(progress[2]!, / live_2xx 2 · live_4xx 1 · probes_since_prove 3 · live_probes 3$/)
-    assert.doesNotMatch(
-      progress[2]!,
-      /source_reads|prove_calls/,
-      'unchanged facts are not repeated',
-    )
+    assert.match(progress[0]!, / explores_since_prove 0$/)
+    assert.match(progress[1]!, / explores_since_prove 0$/)
+    assert.match(progress[2]!, / explores_since_prove 1$/)
+    for (const line of progress)
+      assert.doesNotMatch(line, /source_reads|live_probes|reads_since_live_probe|live_2xx/)
   })
 })
 

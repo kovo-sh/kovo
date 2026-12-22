@@ -66,9 +66,9 @@ describe('(a) multi-class white-box audit mandate', () => {
       'no audit-vs-verify lane split',
     )
     const tokens = measureSessionPromptTokens()
-    assert.ok(tokens.child_audit <= 1698, `child_audit=${tokens.child_audit}`)
+    assert.ok(tokens.child_audit <= 1385, `child_audit=${tokens.child_audit}`)
     assert.ok(tokens.root <= 2074, `root=${tokens.root}`)
-    assert.ok(tokens.child_verify <= 1940, `child_verify=${tokens.child_verify}`)
+    assert.ok(tokens.child_verify <= 1627, `child_verify=${tokens.child_verify}`)
   })
 })
 

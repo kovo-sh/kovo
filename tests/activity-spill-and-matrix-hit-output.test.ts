@@ -3,8 +3,8 @@
  *
  *   1. no per-worker `/kovo-scratch/route-observations.jsonl` is written (the run-shared route ledger
  *      `/kovo-shared/route-ledger.jsonl` is the one raw route plane);
- *   2. the per-turn `[host progress]` tail carries ONLY structural unproved wire signals (`foreignCanaryHits`,
- *      `redirectCanaryOrigin`) tagged with their round `r<N>`, never a 2xx byte-length delta or a status flip;
+ *   2. the round's own output carries the structural wire facts (`foreignCanaryHits`, `redirectCanaryOrigin`) on
+ *      their exchanges; the per-turn `[host progress]` line repeats no per-worker signal tail;
  *   3. a returned value shaped like a leak-cell list is script data only: it renders no `[matrix-hit]` line and no
  *      one-cell replay command (only host auto-matrix rows render `[matrix-hit]`).
  */
@@ -109,8 +109,8 @@ const EXPLORE: ExploreScriptOutcome = {
   },
 }
 
-describe('worker explore round: route-observation spill, structural tail, no script-data replay line', () => {
-  it('spills raw route observations, tails only structural signals and renders no returned cell', async () => {
+describe('worker explore round: route-observation spill, structural facts, no script-data replay line', () => {
+  it('spills no route observations, renders structural facts inline and no returned cell', async () => {
     const scripted: SwarmLlmResponse['toolCalls'] = [
       { command: 'kovo-run', stdin: "return { m: await user.fetch('/api/items/7') }" },
     ].map((args, i) => ({
@@ -195,13 +195,11 @@ describe('worker explore round: route-observation spill, structural tail, no scr
     assert.equal(existsSync(join(scratchDir, 'route-observations.jsonl')), false)
     assert.equal(counters.get('coding_swarm.activity.route_observations_written'), undefined)
 
-    // 2. The turn-2 [host progress] tail: structural signals with their round id; the byte-noise feed is absent.
+    // 2. The round output carries the structural wire facts inline; the [host progress] line has no signal tail.
     const turn2 = seen[1]!.join('\n')
-    assert.match(
-      turn2,
-      /unproved_signals \[r1 GET \/api\/items\/:id foreign_canary\(a\); r1 GET \/go redirect_canary\(https:\/\/kovo-redirect\.invalid\)\]/,
-    )
-    assert.doesNotMatch(turn2, /unproved_signals \[[^\]]*\/api\/feed/)
+    assert.match(turn2, /foreign-canary-hit: persona=a/)
+    assert.match(turn2, /redirect_canary_origin_matched\] Location -> https:\/\/kovo-redirect\.invalid/)
+    assert.doesNotMatch(turn2, /unproved_signals/)
 
     // 3. A returned leak-cell-shaped value is script data: no [matrix-hit] line, no one-cell replay command.
     const exploreOut = (JSON.parse(seen[1]!.at(-2)!) as { content: string }).content

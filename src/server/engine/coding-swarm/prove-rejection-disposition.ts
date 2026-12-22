@@ -4,7 +4,7 @@
  * `(method, pathTemplate, oracle)`. Only `confirmed` / `not_applicable` settle an operation; a setup gap (open,
  * script error, missing prerequisite) and a transport-transient verdict leave it owed. A `GET` verdict never keys the
  * `PATCH` on the same path, and a prove whose `opId` is not `METHOD /path` has no operation key (it settles nothing).
- * `kind` is the ONE disposition every consumer renders (the `--prove` header's `[<kind>]`, the `last_reject` fact);
+ * `kind` is the ONE disposition every consumer renders (the `--prove` header's `[<kind>]`);
  * no second class (e.g. the C96 diagnostic's own setup-gap / enforced tag) is forwarded beside it.
  */
 import {
@@ -14,7 +14,6 @@ import {
 import { canonicalMethod } from '../../core/http/method-semantics.ts'
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
-import { proveReasonTokenOf } from './kovo-run-prove-text.ts'
 import { assertNever } from './seam-contracts.ts'
 
 export type ProveDispositionKind = 'confirmed' | 'not_applicable' | 'setup_gap' | 'transient'
@@ -70,10 +69,3 @@ export function proveDispositionOf(
     reasonCode: settlement.reasonCode,
   }
 }
-
-/**
- * `<kind> <METHOD /path oracle | op=unkeyed> (<reason>)`: one disposition as a raw host-fact value; the reason is the
- * `--prove` header grammar's reason token (`no_reason` when the verdict recorded none).
- */
-export const renderProveDisposition = (d: ProveDisposition): string =>
-  `${d.kind} ${d.operationKey ?? 'op=unkeyed'} (${proveReasonTokenOf(d.reasonCode)})`

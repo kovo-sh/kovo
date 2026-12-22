@@ -21,11 +21,7 @@ import { dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { WAIT_FOR_WORKERS_PI_TOOL } from '../src/server/engine/coding-swarm/coordinator-tool-surface.ts'
-import {
-  renderRootProgressLegend,
-  renderWorkerProgressLegend,
-  ROOT_FOOTER_KEYS,
-} from '../src/server/engine/coding-swarm/host-facts.ts'
+import { renderRootProgressLegend, ROOT_FOOTER_KEYS } from '../src/server/engine/coding-swarm/host-facts.ts'
 import {
   FRESH_ROOT_FOOTER,
   renderRootFooter,
@@ -103,15 +99,10 @@ describe('KV-shared static head, one-line opening tail', () => {
         assert.equal(opening.includes(hint), false, `${kind} opening: ${hint}`)
       }
       // No static doctrine leaks into the per-worker (uncached) opening turn.
-      for (const line of [
-        renderWorkerProgressLegend(),
-        renderRootProgressLegend(),
-        'kovo-board fact',
-      ])
+      for (const line of [renderRootProgressLegend(), 'kovo-board fact'])
         assert.equal(opening.includes(line), false, `${kind} opening: ${line.slice(0, 40)}`)
     }
     for (const kind of ['child_audit', 'child_verify'] as const) {
-      assert.ok(headOf(kind).includes(renderWorkerProgressLegend()), kind)
       assert.ok(headOf(kind).includes('kovo-board fact'), kind)
     }
     assert.ok(headOf('root').includes(renderRootProgressLegend()))

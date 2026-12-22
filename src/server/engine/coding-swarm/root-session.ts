@@ -17,8 +17,7 @@
  *   - `kovo-run`: every session runs the full Script API (an `audit` child is no longer egress-blocked); the Root's own
  *     rounds count `coding_swarm.root.direct_kovo_run`, an audit child's split zero-egress vs egress;
  *   - narration: a tool-less Root reply is NEVER terminal (one `[host notice]` fact line is appended); a child's
- *     prose-only reply appends ONE raw-fact `[host notice]` while `unproved_signals` / `last_reject` is open and ends
- *     its session on the next consecutive one (or at once when nothing is open);
+ *     prose-only reply ends its session;
  *   - host facts: every Root `[host progress]` line carries the raw `active_children` / `max_children` /
  *     `proves_run` facts (`coding_swarm.root.host_facts_injected`).
  */

@@ -36,7 +36,6 @@ import { parseKovoRunArgv } from '../src/server/engine/coding-swarm/kovo-run-ren
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import type { SwarmLlmPort } from '../src/server/engine/coding-swarm/swarm-llm-types.ts'
 import { codingSwarmCallScheduling } from '../src/server/engine/coding-swarm/tool-surface.ts'
-import { WorkerActivity } from '../src/server/engine/coding-swarm/worker-activity.ts'
 import {
   createSwarmRunLedger,
   runMinimalCodingWorker,
@@ -221,7 +220,6 @@ async function runScriptedWorker(
     sessionId: 's-w1',
     scratchDir,
     signal: new AbortController().signal,
-    activity: new WorkerActivity(),
     admitTurn: () => true,
     contextWindow: 32_000,
     toolOutputMaxBytes: 16_384,
