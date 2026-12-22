@@ -6,6 +6,9 @@
 import { createHash } from 'node:crypto'
 import { basename, join } from 'node:path'
 import { extractTarGz } from '../extract-tgz.mjs'
+import {
+  APPARMOR_RESTRICT_SYSCTL, CHROMIUM_PROFILE_NAME, CHROMIUM_PROFILE_PATH, chromiumProfileLines, profileLines,
+} from './chromium-userns.mjs'
 import { dockerdDns } from './linux-dns.mjs'
 import { cgroupDriverArgs, kvmGroupRoute, stopDockerd, waitForUserManager } from './linux-session.mjs'
 
@@ -55,9 +58,6 @@ export const BUILDX_VERSION = '0.39.1'
 export const RESUME_COMMAND = 'kovo setup --json'
 export const SERVICE_NAME = 'kovo-docker.service'
 export const APPARMOR_PROFILE_NAME = 'kovo-rootlesskit'
-/** Scoped Chromium userns profile (docs/DOCKER.md fix 1); `stack.mjs` APPARMOR_USERNS_PROFILE checks this file. */
-export const CHROMIUM_PROFILE_NAME = 'kovo-chromium-userns'
-const APPARMOR_RESTRICT_SYSCTL = '/proc/sys/kernel/apparmor_restrict_unprivileged_userns'
 const SYSCTL_FIXES = Object.freeze([
   ['/proc/sys/kernel/unprivileged_userns_clone', 'kernel.unprivileged_userns_clone', '1'],
   ['/proc/sys/user/max_user_namespaces', 'user.max_user_namespaces', '28633'],
@@ -498,36 +498,16 @@ async function apparmorRestricted(ctx) {
  * @returns {Promise<{ kind: 'fixes', reasons: string[], lines: string[] }>}
  */
 async function chromiumFix(ctx) {
-  if (!(await apparmorRestricted(ctx)) || (await exists(ctx, `/etc/apparmor.d/${CHROMIUM_PROFILE_NAME}`))) {
+  if (!(await apparmorRestricted(ctx)) || (await exists(ctx, CHROMIUM_PROFILE_PATH))) {
     return { kind: 'fixes', reasons: [], lines: [] }
   }
-  return {
-    kind: 'fixes',
-    reasons: ['AppArmor blocks the Chromium sandbox (browser sign-in)'],
-    lines: profileLines(CHROMIUM_PROFILE_NAME, chromiumProfile()),
-  }
-}
-
-/** docs/DOCKER.md fix 1 verbatim: userns only for the Playwright headless shell inside the kovo image. */
-export function chromiumProfile() {
-  return [
-    'abi <abi/4.0>,',
-    'include <tunables/global>',
-    '',
-    `profile ${CHROMIUM_PROFILE_NAME} /opt/ms-playwright/chromium_headless_shell-*/** flags=(unconfined) {`,
-    '  userns,',
-    `  include if exists <local/${CHROMIUM_PROFILE_NAME}>`,
-    '}',
-  ].join('\n')
+  return { kind: 'fixes', reasons: ['AppArmor blocks the Chromium sandbox (browser sign-in)'], lines: chromiumProfileLines() }
 }
 
 function apparmorLines(rootlesskitPath) {
   return profileLines(APPARMOR_PROFILE_NAME, apparmorProfile(rootlesskitPath))
 }
 
-function profileLines(name, profile) {
-  return [`cat > /etc/apparmor.d/${name} <<'KOVO_EOF'`, profile, 'KOVO_EOF', `apparmor_parser -r /etc/apparmor.d/${name}`]
-}
 
 /**
  * The install line stays verbatim (`apt-get install -y <pkg>`) so recordRootPackages still ledgers it; `apt-get update`

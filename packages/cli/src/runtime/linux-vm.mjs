@@ -11,6 +11,7 @@ import { createServer as createHttpServer } from 'node:http'
 import { createConnection, createServer as createNetServer } from 'node:net'
 import { userInfo } from 'node:os'
 import { join } from 'node:path'
+import { readUsernsRepair, usernsRepairCommand } from './chromium-userns.mjs'
 import { humanMonitorCommand, openQmpSession } from './qmp.mjs'
 
 /**
@@ -276,10 +277,15 @@ async function attach(ctx, p, opts) {
   return finishStart(ctx, p, runState.sshPort)
 }
 
-/** Ensure the Docker socket forward is up, then report the running VM. */
+/**
+ * Ensure the Docker socket forward is up and the guest kernel lets Chromium's sandbox start (the scoped AppArmor
+ * profile, a no-op on a kernel without the userns restriction; `chromium-userns.mjs`), then report the running VM.
+ */
 async function finishStart(ctx, p, sshPort) {
   const forward = await ensureDockerForward(ctx, p, sshPort)
   if (forward.kind === 'failed') return failed(forward.reason, retry())
+  const userns = readUsernsRepair(await ssh(ctx, p, sshPort, [usernsRepairCommand()]))
+  if (userns.kind === 'failed') return failed(`Kovo could not allow Chromium's sandbox in its VM: ${userns.reason}`, retry())
   const pid = await livePid(ctx, p)
   if (pid === null) return failed('The Kovo VM exited right after boot.', retry())
   return { kind: 'running', dockerHost: `unix://${p.dockerSocket}`, qmpSocket: p.qmpSocket, pid }

@@ -4,12 +4,15 @@
 // An engine is ready only when `docker buildx version` runs through the client Kovo drives (lab images build only with
 // buildx, `lab-build.mjs`): a reused engine whose client lacks it (Docker Desktop links its plugins per user, so a new
 // macOS account can have none) gets Kovo's pinned buildx in Kovo's own docker config dir, and Kovo runs that client
-// with `--config <that dir> --host <the user's endpoint>`; the user's `~/.docker` is never written.
+// with `DOCKER_CONFIG=<that dir>` and `--host <the user's endpoint>`; the user's `~/.docker` is never written.
+// On Kovo's own Colima VM, Kovo also installs the scoped AppArmor profile Chromium's sandbox needs
+// (`chromium-userns.mjs`); an engine the user runs is never changed.
 // Every process, download and file write goes through the injected `ctx`, so tests never touch the real host.
 // This path is first exercised on a real Mac by a human, so every step logs verbosely to `~/.kovo/logs/runtime.log`.
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { extractTarGz } from '../extract-tgz.mjs'
+import { readUsernsRepair, usernsRepairCommand } from './chromium-userns.mjs'
 
 /** Colima profile Kovo owns; never the user's `default` profile. */
 export const COLIMA_PROFILE = 'kovo'
@@ -57,7 +60,8 @@ const SIGKILL_EXIT = 137
  * @typedef {{ kind: 'removed', removed: string[] } | Blocked} CleanupResult
  */
 
-const KOVO_ENGINE_SOURCE = 'Kovo Colima profile'
+/** `Ready.engine` of Kovo's own Colima VM (every other engine is one the user runs). */
+export const KOVO_ENGINE_SOURCE = 'Kovo Colima profile'
 
 const COLIMA_VERSION = 'v0.10.3'
 const LIMA_VERSION = '2.3.1'
@@ -196,6 +200,10 @@ async function hardwareArch(ctx) {
  * config dir holding Kovo's pinned compose and buildx plugins (`system_managed`), or Kovo's pinned CLI with that dir
  * (`kovo`). Every variant names the engine with `--host`, so switching the config dir never loses the user's endpoint
  * (DOCKER_HOST or the active context's host, resolved through the user's own config in {@link candidateEndpoints}).
+ * Kovo's config dir is set as `DOCKER_CONFIG` in the child's own env (`env DOCKER_CONFIG=<dir> docker ...`), never as
+ * the `--config` flag: CLI plugins (compose, buildx) read DOCKER_CONFIG, not the parent's flag, so `docker compose
+ * build --builder <name>` finds the builders `docker buildx create` made, and a DOCKER_CONFIG in the user's shell never
+ * replaces Kovo's.
  * @typedef {{ kind: 'system' } | { kind: 'system_managed', config: string } | { kind: 'kovo', docker: string, config: string }} DockerCli
  * @typedef {{ host: string, source: string }} Endpoint
  */
@@ -205,9 +213,9 @@ function cliArgv(cli, host) {
     case 'system':
       return ['docker', '--host', host]
     case 'system_managed':
-      return ['docker', '--config', cli.config, '--host', host]
+      return ['env', `DOCKER_CONFIG=${cli.config}`, 'docker', '--host', host]
     case 'kovo':
-      return [cli.docker, '--config', cli.config, '--host', host]
+      return ['env', `DOCKER_CONFIG=${cli.config}`, cli.docker, '--host', host]
     default:
       throw new Error(`unknown docker client ${JSON.stringify(cli)}`)
   }
@@ -379,6 +387,11 @@ async function noEngine(ctx, paths) {
  * @returns {Promise<DetectResult>}
  */
 export async function ensureRunning(ctx) {
+  return allowChromiumUserns(ctx, await ensureEngine(ctx))
+}
+
+/** @param {RuntimeCtx} ctx @returns {Promise<DetectResult>} */
+async function ensureEngine(ctx) {
   const paths = macPaths(ctx)
   log(ctx, 'ensureRunning: looking for a working Docker engine')
   const found = await probeEngine(ctx, paths, await availableClis(ctx, paths))
@@ -531,7 +544,27 @@ function kovoEnv(ctx, paths) {
  * @returns {(ctx: RuntimeCtx) => Promise<InstallResult>}
  */
 export function makeInstall(assets) {
-  return ctx => installWith(ctx, assets)
+  return async ctx => allowChromiumUserns(ctx, await installWith(ctx, assets))
+}
+
+/**
+ * On Kovo's own Colima VM, as root (passwordless sudo over `colima ssh`): install and load the scoped
+ * `kovo-chromium-userns` AppArmor profile when the VM kernel restricts unprivileged user namespaces (Ubuntu 24.04
+ * guests do), so Chromium's sandbox starts in the kovo container. Runs whenever setup or a stack command gets the VM
+ * ready, created or reused, so an older install is repaired too; idempotent (the profile file is written only when
+ * absent or different and loaded only when not loaded). An engine the user runs is returned untouched.
+ * @template {DetectResult | InstallResult} R @param {RuntimeCtx} ctx @param {R} result @returns {Promise<R | Blocked>}
+ */
+async function allowChromiumUserns(ctx, result) {
+  if (result.kind !== 'ready' || result.engine !== KOVO_ENGINE_SOURCE) return result
+  const paths = macPaths(ctx)
+  const args = ['ssh', '--profile', COLIMA_PROFILE, '--', 'sudo', 'sh', '-c', usernsRepairCommand()]
+  const repair = readUsernsRepair(await run(ctx, paths.colima, args, { env: kovoEnv(ctx, paths) }))
+  if (repair.kind === 'failed') {
+    return blocked(paths, `Kovo could not allow Chromium's sandbox (user namespaces) in its Colima VM: ${repair.reason}.`)
+  }
+  log(ctx, `Chromium sandbox AppArmor profile in the Kovo VM: ${repair.state}`)
+  return result
 }
 
 /**

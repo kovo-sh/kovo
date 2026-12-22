@@ -21,12 +21,15 @@ import { resolveDockerSocket } from './docker-socket.mjs'
 import { runtimeFor, systemDocker } from './runtime/index.mjs'
 import { kvmGroupRoute } from './runtime/linux-session.mjs'
 import { VM_ENGINE } from './runtime/linux-vm-runtime.mjs'
-import { selectedLinuxEngine, setupStatePath } from './setup-state.mjs'
+import { setupStatePath } from './setup-state.mjs'
 import { remoteDashboardSteps } from './setup-ready.mjs'
 import { maybePrintUpdateHint } from './stack-release.mjs'
 import { isRemoteSession } from './openrouter-auth.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { CliError, STATE_FILE, parseIntOption, readState, stackConnection } from './util.mjs'
+import {
+  SANDBOX_PROBE_ARGS, SANDBOX_PROBE_TIMEOUT_MS, checkHostUserns, judgeChromiumSandbox, readSandboxProbe, sandboxEngine,
+} from './sandbox-userns.mjs'
 import { CLI_VERSION, IMAGE_TAG_RE, compareVersions, imagesForTag, installSource, serverPin } from './version.mjs'
 import { ServerMismatchError, assertImagePin, assertServerPin, nearestImageWarning, serverMismatchEnvelope } from './server-pin.mjs'
 import {
@@ -404,13 +407,8 @@ export function noUserSessionError(user, kvm) {
 // Worker scratch mounts use `volume-subpath` (Docker Engine 26.0 / API 1.45). Older engines reject the
 // mount option at worker create time or silently ignore the subpath.
 export const MIN_DOCKER_API_VERSION = '1.45'
-export const APPARMOR_USERNS_SYSCTL = '/proc/sys/kernel/apparmor_restrict_unprivileged_userns'
-// Scoped AppArmor profile documented in docs/DOCKER.md (fix 1): restriction stays on, Chromium gets `userns`.
-export const APPARMOR_USERNS_PROFILE = '/etc/apparmor.d/kovo-chromium-userns'
 const DOCKER_API_HINT = `Upgrade to Docker Engine 26.0+ (API ${MIN_DOCKER_API_VERSION}+, https://docs.docker.com/engine/install/): `
   + 'Kovo worker scratch mounts use volume-subpath, which older engines (e.g. Debian 12 docker.io 20.10) reject or ignore.'
-const APPARMOR_USERNS_HINT = 'Run `kovo setup --json`: it writes ~/.kovo/run/enable-sandbox.sh with the scoped '
-  + `${APPARMOR_USERNS_PROFILE} AppArmor profile (the restriction stays on for everything else); run that script once as root.`
 
 /** Classify `docker version --format json` output against the Engine 26+ (API >= 1.45) requirement. */
 export function evaluateDockerApiVersion(res) {
@@ -437,47 +435,35 @@ export async function checkDockerApiVersion(ctx, config) {
 }
 
 /**
- * Ubuntu 23.10+/24.04 AppArmor userns gate: denies Chromium's sandbox userns even with the bundled seccomp
- * profile, so browser persona sign-in later fails with "No usable sandbox!". `ctx.readTextFile` is injectable.
+ * Can Chromium start its sandbox where Kovo runs it? Probes the running kovo container (`sandbox-userns.mjs`); on
+ * native Linux the host sysctl explains a failure and fails on its own. A probe that cannot run is `unknown`, never a pass.
+ * @returns {Promise<import('./sandbox-userns.mjs').SandboxCheck>}
  */
-export function checkAppArmorUserns(ctx) {
-  if (ctx.platform !== 'linux') return { ok: true, detail: `not applicable on ${ctx.platform}`, hint: APPARMOR_USERNS_HINT }
-  let raw
+export async function checkChromiumSandbox(ctx, config) {
+  let runtime
   try {
-    raw = ctx.readTextFile(APPARMOR_USERNS_SYSCTL)
+    runtime = await stackRuntime(ctx, config)
   } catch (error) {
-    if (error?.code === 'ENOENT') return { ok: true, detail: 'kernel has no AppArmor userns restriction', hint: APPARMOR_USERNS_HINT }
-    return { ok: false, detail: `cannot read ${APPARMOR_USERNS_SYSCTL}: ${error?.message ?? error}`, hint: APPARMOR_USERNS_HINT }
+    const probe = { kind: 'unknown', reason: `Kovo's engine is not running: ${error?.message ?? error}` }
+    return judgeChromiumSandbox(probe, sandboxEngine(ctx.platform, 'unknown'), hostUserns(ctx, config.home))
   }
-  const value = String(raw).trim()
-  const detail = `kernel.apparmor_restrict_unprivileged_userns=${value}`
-  if (value === '0') return { ok: true, detail, hint: APPARMOR_USERNS_HINT }
-  if (value === '1') {
-    try {
-      ctx.readTextFile(APPARMOR_USERNS_PROFILE)
-      return { ok: true, detail: `${detail} with scoped ${APPARMOR_USERNS_PROFILE} profile`, hint: APPARMOR_USERNS_HINT }
-    } catch (error) {
-      if (error?.code !== 'ENOENT') {
-        return { ok: false, detail: `cannot read ${APPARMOR_USERNS_PROFILE}: ${error?.message ?? error}`, hint: APPARMOR_USERNS_HINT }
-      }
-    }
-  }
-  return { ok: false, detail: `${detail} blocks the Chromium sandbox (browser persona sign-in fails)`, hint: APPARMOR_USERNS_HINT }
+  const engine = sandboxEngine(ctx.platform, runtime.engine)
+  const res = await compose(ctx, config, [...SANDBOX_PROBE_ARGS], { timeoutMs: SANDBOX_PROBE_TIMEOUT_MS })
+  return judgeChromiumSandbox(readSandboxProbe(res), engine, engine.kind === 'native_linux' ? hostUserns(ctx, config.home) : null)
 }
 
-/**
- * The AppArmor userns gate where Chromium actually runs: the Kovo VM has its own kernel, so the host sysctl does not
- * apply there. @param {string} home Kovo home (its setup state records the selected Linux engine)
- */
-export function checkSandboxUserns(ctx, home) {
-  if (ctx.platform === 'linux' && selectedLinuxEngine(home) === 'vm')
-    return { ok: true, detail: 'not applicable: Chromium runs inside the Kovo VM, on its own kernel', hint: APPARMOR_USERNS_HINT }
-  return checkAppArmorUserns(ctx)
+const hostUserns = (ctx, home) => (ctx.platform === 'linux' ? checkHostUserns(ctx, home) : null)
+
+/** After `compose up`: a failed probe stops `kovo up` / `kovo upgrade` with its fix; returns the verdict otherwise. */
+export async function assertChromiumSandbox(ctx, config) {
+  const sandbox = await checkChromiumSandbox(ctx, config)
+  if (sandbox.kind === 'fail') throw new CliError(`Kovo started, but ${sandbox.detail}.`, { hint: sandbox.hint })
+  return sandbox
 }
 
 /** Fail-closed `kovo up` / `kovo upgrade` preflight shared with `kovo doctor`'s rows. */
 export async function assertDockerPreflights(ctx, config) {
-  for (const result of [await checkDockerApiVersion(ctx, config), checkSandboxUserns(ctx, config.home)]) {
+  for (const result of [await checkDockerApiVersion(ctx, config), checkHostUserns(ctx, config.home)]) {
     if (!result.ok) throw new CliError(`Docker preflight failed: ${result.detail}.`, { hint: result.hint })
   }
 }
@@ -599,6 +585,11 @@ export async function startStack(ctx, flags) {
     throw new CliError(`Kovo did not become healthy within ${timeoutSec}s (last: ${describeHealth(health)}).`, {
       hint: 'Inspect `kovo logs --service kovo` and `kovo doctor`.',
     })
+  }
+  const sandbox = await assertChromiumSandbox(ctx, config)
+  if (sandbox.kind === 'unknown') {
+    log(`[kovo] Chromium sandbox: ${sandbox.detail}`)
+    summary.warnings.push(`Chromium sandbox ${sandbox.detail}`)
   }
   return { config, summary: { ...summary, healthy: true } }
 }

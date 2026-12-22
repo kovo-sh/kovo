@@ -133,6 +133,29 @@ export async function startLabBuild(ctx, engine, { project, externalServices, bu
 }
 
 /**
+ * After `compose build` failed: is Kovo's builder (the build environment) at fault rather than the lab file? Asked of
+ * the engine, through the same client and DOCKER_CONFIG compose ran with: `docker buildx inspect --bootstrap <builder>`
+ * fails when the builder is gone or broken, and buildx's own `no builder "<name>" found` lookup error names Kovo's
+ * builder when compose could not see it. Run before {@link stopLabBuild} removes the builder.
+ * @param {LabEngine} engine @param {Extract<LabBuild, { kind: 'started' }>} build @param {string} service
+ * @param {RunResult} built the failed `compose build`
+ * @returns {Promise<{ kind: 'builder_ok' } | { kind: 'builder_failed', reason: string, logTail: string[] }>}
+ */
+export async function diagnoseBuilder(engine, build, service, built) {
+  const notFound = `no builder ${JSON.stringify(build.builder)} found`
+  const lookup = dockerErrorLines(built).filter(line => line.includes(notFound))
+  const inspect = await engine.docker(['buildx', 'inspect', '--bootstrap', build.builder])
+  if (lookup.length === 0 && inspect.code === 0) return { kind: 'builder_ok' }
+  const logTail = [...lookup, ...(inspect.code === 0 ? [] : dockerErrorLines(inspect))]
+  const reason =
+    `Building ${service} failed in Kovo's build environment, not in the lab file: Kovo's lab builder ${build.builder} ` +
+    `${lookup.length > 0 ? 'was not found by `docker compose build`' : 'is not usable'} (${logTail.join(' ') || `exit ${inspect.code}`}). ` +
+    'Run `kovo doctor --json` and `kovo setup --json` to repair the sandbox engine, show the user this message and the ' +
+    'logs, then retry `kovo lab boot --json`.'
+  return { kind: 'builder_failed', reason, logTail }
+}
+
+/**
  * Remove the builder (keeping its cache), read what the build gate blocked, remove the gate and the build network.
  * @param {LabEngine} engine @param {Extract<LabBuild, { kind: 'started' }>} build @returns {Promise<EgressReport>}
  */

@@ -88,6 +88,8 @@ export interface EgressFakeOptions {
   buildx?: Res
   /** The answer to `docker buildx version` (default: installed). */
   buildxVersion?: Res
+  /** The answer to `docker buildx inspect --bootstrap <builder>` after a failed build (default: the builder is usable). */
+  builderInspect?: Res
   /** The answer to `docker pull <ref>` (default: pulled). */
   pull?: (ref: string) => Res
   /** The buildkitd config file of each `docker buildx create`, read while the call runs (its path, text and mode). */
@@ -129,6 +131,7 @@ export function withEgressFakes(engine: Engine, options: EgressFakeOptions = {})
         return mine(options.buildx ?? ok())
       }
       if (args[0] === 'buildx' && args[1] === 'rm') return mine(ok())
+      if (args[0] === 'buildx' && args[1] === 'inspect') return mine(options.builderInspect ?? ok())
       if (
         args[0] === 'network' &&
         ['create', 'rm'].includes(args[1]) &&

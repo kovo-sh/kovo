@@ -107,6 +107,8 @@ init: true
 
   Either fix relaxes only the host AppArmor userns gate. `docker/chromium-seccomp.json` still limits the container to its syscall allowlist, and the smoke test's default-seccomp negative control still has to fail closed. Never work around this with `KOVO_INSECURE_NO_SANDBOX=1` outside local development.
 
+- **VM-backed engines (macOS, Windows, the Linux Kovo VM)** run the `kovo` container on the VM's kernel, not the host's. An Ubuntu 24.04 VM guest has the same restriction, so the host sysctl says nothing there. `kovo doctor` (row `apparmor-userns`) and the check after `kovo up` / `kovo upgrade` launch Chromium with its sandbox inside the running `kovo` container instead: PASS only when it starts, FAIL with Chromium's own error, and WARN `unknown` when the probe cannot run (no `kovo` container yet). On native Linux the host sysctl above still explains a failure. On Kovo's own VMs (the macOS Colima profile `kovo` and the Linux Kovo VM) `kovo setup --json` and every stack command install fix 1 inside the VM as root, then load it, and keep the AppArmor unit enabled so it loads at every boot. Kovo never changes an engine it does not own (Docker Desktop, OrbStack, your own Colima). There, the failed check prints the fix 1 commands to run as root inside that engine's VM.
+
 `scripts/docker-prod-smoke.sh` boots the production image with exactly these options. Its `browser-sandbox-e2e` leg drives the real sign-in capture against a hermetic login fixture and asserts that Chromium runs sandboxed. It also runs a negative control proving that the same launch under Docker's default profile fails closed.
 
 ## Scratch storage: `kovo_scratch` vs `KOVO_HOST_SCRATCH_DIR`

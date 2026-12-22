@@ -7,7 +7,7 @@ import { AGENT_EXIT_CODES, AGENT_SCHEMA_VERSION, emitAgentEnvelope } from './age
 import { activeDockerEndpoint } from './docker-socket.mjs'
 import { DEGRADED_DOCKER_HINT, checkHealth, degradedDockerRemediation, describeHealth, resolveHome } from './rpc.mjs'
 import {
-  BUNDLED_COMPOSE, BUNDLED_SECCOMP, MIN_DOCKER_API_VERSION, checkSandboxUserns, checkDockerApiVersion, compose, localLabConsent,
+  BUNDLED_COMPOSE, BUNDLED_SECCOMP, MIN_DOCKER_API_VERSION, checkChromiumSandbox, checkDockerApiVersion, compose, localLabConsent,
   maybePrintUpdateHint, resolveStackConfig, runCompose, runStackDocker, stackDockerSocket, stackPaths,
 } from './stack.mjs'
 import { checkServer, describePin, describeRunning, nearestImageWarning, runningFromLabels, serverFixCommand } from './server-pin.mjs'
@@ -518,10 +518,12 @@ export async function runDoctor(ctx, flags) {
           'Start the Docker daemon, then re-run `kovo doctor`.')
     }),
 
-    // 2c. Host AppArmor userns gate (Ubuntu 23.10+/24.04) for the Chromium sandbox
+    // 2c. Chromium sandbox where Kovo runs it: a sandboxed launch in the kovo container (`sandbox-userns.mjs`); a probe
+    // that cannot run is a WARN, never a PASS. On native Linux the host AppArmor userns sysctl explains (and fails) it.
     timed(ctx, async () => {
-      const userns = checkSandboxUserns(ctx, home)
-      return check('apparmor-userns', 'Host AppArmor userns (Chromium sandbox)', true, userns.ok ? PASS : FAIL, userns.detail, userns.hint)
+      const sandbox = await checkChromiumSandbox(ctx, config)
+      const status = { pass: PASS, fail: FAIL, unknown: WARN }[sandbox.kind]
+      return check('apparmor-userns', 'Chromium sandbox (user namespaces)', sandbox.kind !== 'unknown', status, sandbox.detail, sandbox.hint)
     }),
 
     // 3. docker compose v2
