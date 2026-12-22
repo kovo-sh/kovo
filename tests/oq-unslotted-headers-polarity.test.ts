@@ -63,7 +63,8 @@ describe('c60-a69af2433d: unslotted request headers are polarity-uncorrelated no
     assert.equal(corpus.qdiffPins.filter(p => p.side === 'tp').length, 2)
     for (const p of corpus.qdiffPins) {
       const v = assertQdiffPin(p)
-      if (p.expected.reasonCode !== undefined) assert.equal(v.reasonCode, p.expected.reasonCode, p.id)
+      if (p.expected.reasonCode !== undefined)
+        assert.equal(v.reasonCode, p.expected.reasonCode, p.id)
     }
   })
 
@@ -95,7 +96,13 @@ describe('c60-a69af2433d: unslotted request headers are polarity-uncorrelated no
   it('a genuine per-request nonce on every arm stays unslotted: the twin confirms (TP preserved)', () => {
     assert.equal(verdict(TWIN).confirmed, true)
     // A word shared by every arm (both polarities) never splits them; distinct opaque ids never do.
-    const nonce = { b1: 'trace 0b7c1e', t1: 'trace 4f2a91', f1: 'trace c83d07', t2: 'trace 19e6b4', f2: 'trace a57f30' }
+    const nonce = {
+      b1: 'trace 0b7c1e',
+      t1: 'trace 4f2a91',
+      f1: 'trace c83d07',
+      t2: 'trace 19e6b4',
+      f2: 'trace a57f30',
+    }
     const v = verdict(withHeader('x-app-a-trace', nonce))
     assert.equal(v.reasonCode, 'confirmed', v.reason)
     // A word shared by one arm of each polarity (t1 and f2) is no polarity split either.

@@ -212,8 +212,12 @@ function unslottedHeaders(arms: Readonly<Record<QuotientArmName, QueryDiffExchan
     if (base.includes(undefined) || !fresh || new Set(injected).size !== injected.length) continue
     const tokens = (n: QuotientArmName): ReadonlySet<string> => new Set(unicodeTokens(at(n)!))
     const [t1, t2, f1, f2] = (['true_1', 'true_2', 'false_1', 'false_2'] as const).map(tokens)
-    const splits = (a: ReadonlySet<string>, b: ReadonlySet<string>, c: ReadonlySet<string>, d: ReadonlySet<string>) =>
-      [...a].some(x => b.has(x) && !c.has(x) && !d.has(x))
+    const splits = (
+      a: ReadonlySet<string>,
+      b: ReadonlySet<string>,
+      c: ReadonlySet<string>,
+      d: ReadonlySet<string>,
+    ) => [...a].some(x => b.has(x) && !c.has(x) && !d.has(x))
     if (!splits(t1!, t2!, f1!, f2!) && !splits(f1!, f2!, t1!, t2!)) out.add(h)
   }
   return out
