@@ -11,7 +11,10 @@ import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { exchangeIsPostRedirectGet } from '../src/server/kernel/support/typed-outcome.ts'
+import {
+  exchangeIsCanonicalPathRedirect,
+  exchangeIsPostRedirectGet,
+} from '../src/server/kernel/support/typed-outcome.ts'
 import {
   buildAlgebraicRound,
   reasonOf,
@@ -131,5 +134,60 @@ describe('compute_expr PRG store edge guards (@kernel)', () => {
     assert.equal(exchangeIsPostRedirectGet(redirect(302, '/n', null)), false, 'no origin')
     assert.equal(exchangeIsPostRedirectGet(redirect(302, '/n', 'ftp://127.0.0.1')), false)
     assert.equal(exchangeIsPostRedirectGet(redirect(302, '/n', 'not a url')), false)
+  })
+})
+
+describe('P25-1 canonical-path redirect is never PRG (@kernel)', () => {
+  const at = (pathAndQuery: string, status: number, location: string) => ({
+    ...redirect(status, location),
+    pathAndQuery,
+  })
+
+  it('keeps exact same-path, query-only, and other-path bounces as Post-Redirect-Get', () => {
+    for (const ex of [
+      redirect(303, '/api/v1/notes'),
+      redirect(303, `${ORIGIN}/api/v1/notes`),
+      redirect(303, '?saved=1'),
+      redirect(302, '/api/v1/notes/7'),
+      at('/en/12/reports/save/', 302, '/en/12/reports/'),
+      at('/leads/', 302, '/leads/'),
+      at('/items/add/', 302, '/items/add/?step=2'),
+      at('/', 302, '/en/'),
+    ]) {
+      assert.equal(exchangeIsCanonicalPathRedirect(ex), false, ex.pathAndQuery)
+      assert.equal(exchangeIsPostRedirectGet(ex), true, ex.pathAndQuery)
+    }
+  })
+
+  it('rejects a prefix / trailing-slash / case canonicalization of the request path as PRG', () => {
+    for (const ex of [
+      at('/123/items/add/', 302, '/en/123/items/add/'),
+      at('/123/items/add/', 303, `${ORIGIN}/en/123/items/add/`),
+      at('/items/add?x=1', 302, '/en/items/add?x=1'),
+      at('/en/12/reports', 302, '/en/12/reports/'),
+      at('/notes/', 303, '/notes'),
+      at('/Notes', 302, '/notes'),
+    ]) {
+      assert.equal(exchangeIsCanonicalPathRedirect(ex), true, ex.pathAndQuery)
+      assert.equal(exchangeIsPostRedirectGet(ex), false, ex.pathAndQuery)
+    }
+  })
+
+  it('a canonical move needs a /-bounded suffix, an unchanged query, a same-origin non-login 302 / 303', () => {
+    for (const ex of [
+      at('/123/items/add/', 302, '/x123/items/add/'),
+      at('/items/add?x=1', 302, '/en/items/add?x=2'),
+      at('/items/add', 302, '/en/items/add?next=1'),
+      at('/123/items/add/', 307, '/en/123/items/add/'),
+      at('/123/items/add/', 302, 'https://127.0.0.1:4410/en/123/items/add/'),
+      at('//evil.invalid/items/', 302, '/en/items/'),
+      redirect(302),
+    ])
+      assert.equal(exchangeIsCanonicalPathRedirect(ex), false, `${ex.pathAndQuery} ${ex.status}`)
+    assert.equal(
+      exchangeIsCanonicalPathRedirect({ ...redirect(302, '/en/api/v1/notes'), pathAndQuery: null }),
+      false,
+      'no recorded request target',
+    )
   })
 })

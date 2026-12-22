@@ -294,6 +294,7 @@
     "src/server/kernel/support/browser-page-route.ts",
     "src/server/kernel/support/browser-stack-custody.ts",
     "src/server/kernel/support/canary-bytes.ts",
+    "src/server/kernel/support/canonical-path-redirect.ts",
     "src/server/kernel/support/canonical-refusal.ts",
     "src/server/kernel/support/capability-lattice.ts",
     "src/server/kernel/support/carries-token.ts",
@@ -4616,6 +4617,47 @@
         "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite"
+      ]
+    },
+    {
+      "file": "src/server/kernel/support/canonical-path-redirect.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
+        "src/server/kernel/causal/adapters/observational-quotient-adapter.ts::settleQueryDifferentialRound",
+        "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
+        "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
+        "src/server/kernel/oracles/browser-clickjacking.ts::evaluateBrowserClickjacking",
+        "src/server/kernel/oracles/browser-csrf.ts::evaluateBrowserCsrf",
+        "src/server/kernel/oracles/browser-sso.ts::evaluateBrowserSso",
+        "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
+        "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
+        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
+        "src/server/kernel/oracles/timing-dose.ts::evaluateTimingDose",
+        "src/server/kernel/support/econ-binding.ts::ctlBound",
+        "src/server/kernel/support/econ-binding.ts::rbPair",
+        "src/server/kernel/support/econ-binding.ts::refundOn",
+        "src/server/oracle-invariants.ts::assessAuthorizationImpact",
+        "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
+        "src/server/oracle-invariants.ts::assessCsrfImpact",
+        "src/server/oracle-invariants.ts::assessImpactEvidence",
+        "src/server/oracle-invariants.ts::assessInjectionImpact",
+        "src/server/oracle-invariants.ts::assessMarkupImpact",
+        "src/server/oracle-invariants.ts::assessMassAssignmentImpact",
+        "src/server/oracle-invariants.ts::assessMfaBypass",
+        "src/server/oracle-invariants.ts::assessPublicness",
+        "src/server/oracle-invariants.ts::assessReadDisclosure",
+        "src/server/oracle-invariants.ts::assessStatusOnlyDivergence",
+        "src/server/proof-receipt.ts::verifyReceipt",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
+        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily"
       ]
     },
     {

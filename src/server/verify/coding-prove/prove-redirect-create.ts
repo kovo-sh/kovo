@@ -26,7 +26,9 @@
  */
 import { HEADER_VALUE_CEILING_CHARS } from '../../boundary/transport/broker-response-custody.ts'
 import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
+import { headerCI } from '../../core/http/header-read.ts'
 import {
+  exchangeIsCanonicalPathRedirect,
   exchangeIsPostRedirectGet,
   exchangeNamesCreatedLocation,
   type CreatedLocation,
@@ -353,6 +355,14 @@ export function createdLocationReadbackOf<E extends RecordedProveExchange>(
 const OFF_PRG_LOCATION_GAP =
   'its Location is a login / SSO sink, another origin, or missing, which never names a created object'
 
+/**
+ * P25-1: why a 302 / 303 setup that only canonicalized its own path ({@link exchangeIsCanonicalPathRedirect}: a prefix /
+ * trailing-slash move, query unchanged) is not a PRG, naming the raw request target and `Location` the host recorded.
+ */
+const canonicalMoveGap = (setup: RecordedProveExchange): string =>
+  `its Location ${headerCI(setup.responseHeaders, 'location')} only canonicalizes the request path ` +
+  `${setup.pathAndQuery} (answered before routing: the write never ran and its body was dropped)`
+
 /** A non-probe 2xx read operation whose response echoes `mint` (stored state, or a flash / reflection replay). */
 const echoesMint = (e: RecordedProveExchange, mint: SeedMint): boolean =>
   e.roleTag !== 'probe' &&
@@ -375,6 +385,7 @@ function echoGapOf<E extends RecordedProveExchange>(
   const later = after.filter(e => sameCredential(lineages, e, setup))
   const echo = later.findLast(e => echoesMint(e, mint))
   if (!echo) return credentialMismatchGapOf(after, setup, mint)
+  if (exchangeIsCanonicalPathRedirect(setup)) return { echo, gap: canonicalMoveGap(setup) }
   if (!exchangeIsPostRedirectGet(setup)) return { echo, gap: OFF_PRG_LOCATION_GAP }
   if (locationCustodyBroken(setup))
     return {
@@ -464,6 +475,11 @@ function redirectFallbackLine(setup: RecordedProveExchange): string {
     return (
       `${head}a ${setup.status} is not PRG and never binds via a readback: re-send the write to its Location ` +
       'or seed via a 2xx write endpoint (or check Location for login redirect).'
+    )
+  if (exchangeIsCanonicalPathRedirect(setup))
+    return (
+      `${head}${canonicalMoveGap(setup)}: re-send the same ${setup.method} write as ${owner} directly to ` +
+      `${headerCI(setup.responseHeaders, 'location')} (never follow it with a GET).`
     )
   if (!exchangeIsPostRedirectGet(setup))
     return `${head}${OFF_PRG_LOCATION_GAP}: re-authenticate ${owner} or seed via a same-origin write endpoint.`

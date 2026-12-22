@@ -186,7 +186,8 @@ export function canonicalRecord(
 
 /**
  * The sole recorded `Location` of `x` when `x` answered a Post-Redirect-Get (`exchangeIsPostRedirectGet`: a same-origin,
- * non-login-sink 302 / 303), else `null` (no, or >= 2, `Location` values never name one redirect target).
+ * non-login-sink 302 / 303 that is not a canonical-path move of `x`'s request target), else `null` (no, or >= 2,
+ * `Location` values never name one redirect target).
  */
 export function prgLocation(view: BindingView, x: BindingExchange): string | null {
   const lines = view.wireHeaders(x.ref, 'response', 'location')
@@ -195,6 +196,7 @@ export function prgLocation(view: BindingView, x: BindingExchange): string | nul
   const prg = exchangeIsPostRedirectGet({
     status: statusOf(view, x),
     origin: x.origin,
+    pathAndQuery: x.request.target,
     responseHeaders: { location },
   })
   return prg ? location : null

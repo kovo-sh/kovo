@@ -109,4 +109,30 @@ describe('PRG fallback hint names the PRG recipe', () => {
     })
     assert.equal(redirectCreatedSetupOf([setup, followLocation, foreignRead], mint), undefined)
   })
+
+  it('P25-1: a canonical-path 302 setup is told to re-send the write to Location, never to follow it with a GET', () => {
+    const setup = ex({
+      ...setupOf(302),
+      path: '/123/items/add/',
+      pathAndQuery: '/123/items/add/',
+      responseHeaders: { location: '/en/123/items/add/' },
+    })
+    const out = missingOwnerCanaryDiagnostic(seed, [setup], 'write')
+    assert.equal(out.hint.split('\n').length, 1, 'one line')
+    assert.match(
+      out.hint,
+      /its Location \/en\/123\/items\/add\/ only canonicalizes the request path \/123\/items\/add\//,
+    )
+    assert.match(
+      out.hint,
+      /re-send the same POST write as org_a directly to \/en\/123\/items\/add\//,
+    )
+    assert.doesNotMatch(out.hint, /complete the PRG|follow-up GET/)
+    const followLocation = ex({
+      seq: 2,
+      path: '/en/123/items/add/',
+      pathAndQuery: '/en/123/items/add/',
+    })
+    assert.equal(redirectCreatedSetupOf([setup, followLocation, ex({ seq: 3 })], mint), undefined)
+  })
 })
