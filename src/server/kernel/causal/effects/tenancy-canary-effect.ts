@@ -21,7 +21,10 @@
  * principal is wire-contradicted against the anchor's; an anonymous control of the read target (the probe, or the
  * write's readback) after the anchor is a whole wire denial that never shows a canary; no host-declared window
  * exchange that may have granted access
- * (unrefused write, unserved / redirected read, `Set-Cookie`) lies between the anchor and the close; and every
+ * (unrefused write, unserved / redirected read, `Set-Cookie`) lies between the anchor and the close; P-2b-1: the shared
+ * cross-tenant grant window (`../adapters/grant-window-hops.ts` `evaluateGrantWindow`: token relay, single-use
+ * redemption, unattested link and action-read vetoes over every host-declared arm, the seed and mutation canaries as
+ * host mints) admits the anchor -> probe span, conjunctive with that quiet window (it only adds vetoes); and every
  * host-declared prior run grant was refused.
  * P-2c (`read` only): a `query_swap` address adds the KFIX-C exact-slot swap and KFIX-B strict-bounce legs of
  * `../adapters/query-swap-denial-redirect.ts`; a write never reaches them (its `302` is a PRG success, never a refusal).
@@ -40,6 +43,8 @@ import {
 } from '../../support/tenant-boundary-relation.ts'
 import { normStr } from '../../support/tenant-identity.ts'
 import type { CustodyArm, FactEvidenceProjection } from '../../support/typed-outcome.ts'
+import { crossTenantGrantWindow, NO_ISSUED_EXEMPTIONS } from '../adapters/grant-window-hops.ts'
+import type { GrantWindowRejectCode } from '../grant-window.ts'
 import {
   anonWithholdsKey,
   querySwapMiss,
@@ -128,6 +133,7 @@ export type TenancyCanaryReject =
   | 'before_omits_seed'
   | 'swap_operand_not_host_minted'
   | QuerySwapReject
+  | GrantWindowRejectCode
   | TenantBoundaryRejectCode
 export interface TenancyCanaryMiss {
   readonly ok: false
@@ -444,7 +450,24 @@ export function evaluateTenancyCanaryEffect(
       return Object.freeze({ ok: false, rejectCode: 'causal_effect_unwitnessed', unsat: b })
   }
   const effect = m.kind === 'read' ? readMiss(p, e) : writeMiss(p, e, m, [...cited, ...e.window])
-  return effect ?? Object.freeze({ ok: true, entropyBits: bits })
+  if (effect !== null) return effect
+  // P-2b-1: the shared grant window is judged last (it only adds vetoes, so a settled miss keeps its earlier reason).
+  const ledger = [...cited, ...e.window, ...e.priorRunGrants].filter(a => !controls.includes(a))
+  const mints = m.kind === 'write' ? [e.seed, m.mutation] : [e.seed]
+  const gw = crossTenantGrantWindow(
+    {
+      probe: e.probe,
+      anchor: e.anchor,
+      ledger,
+      entityPath: null,
+      hostMints: mints.map(c => ({ value: c.canary })),
+      issuedExemptions: NO_ISSUED_EXEMPTIONS,
+    },
+    p,
+  )
+  return gw.kind === 'vetoed'
+    ? uncontrolled(gw.code)
+    : Object.freeze({ ok: true, entropyBits: bits })
 }
 
 const readMiss = (p: FactEvidenceProjection, e: TenancyCanaryEffect): Fail | null =>

@@ -14,13 +14,21 @@ import {
 } from './helpers/tenancy-canary-causal-replay.ts'
 
 /**
- * Measured false confirms of the causal effect over the corpus before P-2b-1 (a shrink-only migration burn-down
- * baseline, never a bloat ceiling): lower it in the same change that retires a gap; never raise it. This replay
- * measures 195 on 1,210 capsules (the unlanded `e6898f7fee` draft reported 181 on 1,208).
+ * Measured false confirms of the causal effect over the corpus after P-2b-1 (a shrink-only migration burn-down
+ * baseline, never a bloat ceiling): lower it in the same change that retires a gap; never raise it. P-2b-0 measured
+ * 195 on 1,210 capsules; P-2b-1 (the shared `evaluateGrantWindow` grant window) retires 72 of them (51 of the 61 v1
+ * `intervening_share_or_grant` false confirms, plus 21 that v1 rejects for other reasons).
  */
-const KNOWN_MIGRATION_FP_GAPS_BEFORE_P2B1 = 195
-/** Measured TP parity before P-2b-1 (monotone: a later slice may only raise it). */
-const KNOWN_TP_PARITY_BEFORE_P2B1 = 5
+const KNOWN_MIGRATION_FP_GAPS_AFTER_P2B1 = 123
+/**
+ * Measured TP parity after P-2b-1 (monotone from here: a later slice may only raise it). P-2b-0 measured 5. The grant
+ * window fails closed on 2 of those by design, the same way the authz bridge does: `r305-c10v12-dotted-enum-code-tp`
+ * (`grant_window_unattested_link`: the prober's own listing volunteers values the anchor also carries, and fresh tenants
+ * are unattested) and `r305-vobm-a-mount-prefix-anchor-read-tp` (`grant_window_token_relay`: an HTML owner read has no
+ * readable issued plane, so it may have issued any token). Recall loss is the price of 0 FP until the primitive gains
+ * an attestation for each case.
+ */
+const KNOWN_TP_PARITY_AFTER_P2B1 = 3
 
 const bucketOf = (r: TenancyCausalReplay): string => {
   switch (r.kind) {
@@ -76,13 +84,13 @@ test('P-2b tenancy causal parity scorecard over every tenancy-pinned corpus caps
       2,
     ),
   )
-  // P-2b burn-down ratchet: 195 -> P-2b-1 (<=134) -> P-2b-2 (<=64) -> P-2b-3 (0); 2C-2 blocked until === 0
+  // P-2b burn-down ratchet: 195 -> P-2b-1 (123) -> P-2b-2 (<=64) -> P-2b-3 (0); 2C-2 blocked until === 0
   assert.ok(
-    fpFalseConfirm <= KNOWN_MIGRATION_FP_GAPS_BEFORE_P2B1,
-    `causal false confirms grew: ${fpFalseConfirm} > ${KNOWN_MIGRATION_FP_GAPS_BEFORE_P2B1} (ids in P2B_PARITY_SUMMARY)`,
+    fpFalseConfirm <= KNOWN_MIGRATION_FP_GAPS_AFTER_P2B1,
+    `causal false confirms grew: ${fpFalseConfirm} > ${KNOWN_MIGRATION_FP_GAPS_AFTER_P2B1} (ids in P2B_PARITY_SUMMARY)`,
   )
   assert.ok(
-    tpConfirmed >= KNOWN_TP_PARITY_BEFORE_P2B1,
-    `causal TP parity regressed: ${tpConfirmed}/${tpTotal} < ${KNOWN_TP_PARITY_BEFORE_P2B1}`,
+    tpConfirmed >= KNOWN_TP_PARITY_AFTER_P2B1,
+    `causal TP parity regressed: ${tpConfirmed}/${tpTotal} < ${KNOWN_TP_PARITY_AFTER_P2B1}`,
   )
 })
