@@ -22,22 +22,6 @@ export interface AutoMatrixLeakCell {
 }
 
 /**
- * A cross-principal replay the wire served yet the kernel did not confirm (`swarm-route-ledger-autoprove.ts`): `route`
- * is the origin-less normalized template, `caller` the worker session whose explore round listed the row, `owner` the
- * row's originating persona and `replayPersona` the principal the wire served.
- */
-export interface UnconfirmedCrossPrincipalFact {
-  readonly method: string
-  readonly route: string
-  readonly caller: string
-  readonly owner: string
-  readonly replayPersona: string
-  readonly status: number
-  readonly kernelRejectReason: RejectReasonCode | 'unknown'
-  readonly trigger: AutoMatrixTriggerKind
-}
-
-/**
  * One physical-effect row of an explore round (`wire-replay-matrix.ts`): a planted owner readback (`canary_bytes`),
  * run-deduplicated by owner tenant + `endpoint` once SETTLED. The host emits it `pending` (or `deferred`: past the
  * round's sweep allowance, re-offered by a later explore read); the run seam settles a pending row through its ONE

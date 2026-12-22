@@ -1,19 +1,10 @@
 /**
  * KOVO-NEXT-P3: the pure `V_QED` proof-proximity radar (`refuted` -> 0, `UCB(u)` exploration boost, rolling
- * `info_gain_5t`), the uncaged outer multi-wave handoff over the SAME `SwarmBoard` / `SwarmRouteLedger`, and the
- * byte-identical KV-prefix `attempt_group` fork with first-`CONFIRMED` sibling cancel.
+ * `info_gain_5t`) and the byte-identical KV-prefix `attempt_group` fork with first-`CONFIRMED` sibling cancel.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { createKvPrefixGuard } from '../src/server/engine/live-turn-kv-prefix.ts'
-import {
-  nextWaveDecision,
-  residualFrontierOf,
-  runOuterWaves,
-  type AcceptedFinish,
-  type OuterWaveHost,
-  type WaveSnapshot,
-} from '../src/server/engine/coding-swarm/multi-wave-search.ts'
 import {
   emptyConfirmedBySeverity,
   InfoGainWindow,
@@ -28,7 +19,6 @@ import {
 } from '../src/server/engine/coding-swarm/root-orchestration.ts'
 import type { SwarmConfirmationInput } from '../src/server/engine/coding-swarm/shared-plane-receipts.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
-import { SwarmRouteLedger } from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
 import {
   AttemptGroupForks,
   forkBranchFactor,
@@ -127,198 +117,6 @@ describe('V_QED proof-proximity radar', () => {
   })
 })
 
-const snapshot = (over: Partial<WaveSnapshot> = {}): WaveSnapshot => ({
-  residual: { tier0Open: 0, unprovedLive2xxOps: 2, unprobedWriteRoutes: 1 },
-  confirmed: 0,
-  budgetLeftUsd: 5,
-  secondsLeft: 300,
-  proximity: proofProximityFactsOf([], emptyConfirmedBySeverity(), 0),
-  ...over,
-})
-
-describe('outer multi-wave search', () => {
-  const decide = (
-    end: WaveSnapshot,
-    o: { accepted?: boolean; runOpen?: boolean; start?: WaveSnapshot; finishedWave?: number } = {},
-  ) =>
-    nextWaveDecision({
-      rootId: 'coordinator',
-      finishedWave: o.finishedWave ?? 1,
-      accepted: o.accepted ?? true,
-      runOpen: o.runOpen ?? true,
-      start: o.start ?? snapshot(),
-      end,
-    })
-
-  it('launches coordinator.w2 only with runway, residual frontier and wave progress (never a wave cap)', () => {
-    assert.deepEqual(decide(snapshot({ confirmed: 1 })), {
-      kind: 'launch',
-      wave: 2,
-      workerId: 'coordinator.w2',
-    })
-    const shrank = snapshot({
-      residual: { tier0Open: 0, unprovedLive2xxOps: 1, unprobedWriteRoutes: 1 },
-    })
-    assert.equal(decide(shrank).kind, 'launch')
-    const settled = (end: WaveSnapshot, o?: Parameters<typeof decide>[1]) => {
-      const d = decide(end, o)
-      return d.kind === 'settle' ? d.reason : 'launch'
-    }
-    assert.equal(settled(snapshot({ confirmed: 1 }), { accepted: false }), 'not_finished')
-    assert.equal(settled(snapshot({ confirmed: 1 }), { runOpen: false }), 'run_stopped')
-    assert.equal(settled(snapshot({ confirmed: 1, budgetLeftUsd: 0 })), 'budget_spent')
-    assert.equal(settled(snapshot({ confirmed: 1, secondsLeft: 0 })), 'window_spent')
-    const empty = { tier0Open: 0, unprovedLive2xxOps: 0, unprobedWriteRoutes: 0 }
-    assert.equal(settled(snapshot({ confirmed: 1, residual: empty })), 'frontier_empty')
-    assert.equal(
-      settled(snapshot(), { finishedWave: 2 }),
-      'no_progress',
-      'a later wave that resolved nothing gets no successor',
-    )
-    const unbounded = snapshot({ confirmed: 1, budgetLeftUsd: null, secondsLeft: null })
-    assert.equal(settled(unbounded), 'launch', 'an unbounded run continues while waves progress')
-  })
-
-  it('wave 1 frontier discovery is progress: residual 0 -> 19 with runway launches coordinator.w2', () => {
-    const start = snapshot({
-      residual: { tier0Open: 0, unprovedLive2xxOps: 0, unprobedWriteRoutes: 0 },
-      secondsLeft: 600,
-    })
-    const end = snapshot({
-      residual: { tier0Open: 0, unprovedLive2xxOps: 12, unprobedWriteRoutes: 7 },
-      confirmed: 0,
-      secondsLeft: 396,
-      budgetLeftUsd: 3.5,
-    })
-    assert.deepEqual(decide(end, { start }), {
-      kind: 'launch',
-      wave: 2,
-      workerId: 'coordinator.w2',
-    })
-    assert.equal(
-      decide(snapshot(), { start: snapshot() }).kind,
-      'launch',
-      'wave 1 left frontier open',
-    )
-  })
-
-  it('wave >= 2 settles no_progress only on zero confirms, residual reduction, and new live 2xx ops', () => {
-    const start = snapshot({ confirmed: 2 })
-    const settledW2 = (end: WaveSnapshot) => {
-      const d = decide(end, { start, finishedWave: 2 })
-      return d.kind === 'settle' ? d.reason : `launch:${d.workerId}`
-    }
-    assert.equal(settledW2(snapshot({ confirmed: 2 })), 'no_progress')
-    const grownWrites = snapshot({
-      confirmed: 2,
-      residual: { tier0Open: 0, unprovedLive2xxOps: 2, unprobedWriteRoutes: 3 },
-    })
-    assert.equal(settledW2(grownWrites), 'no_progress', 'only new live 2xx ops count as discovery')
-    const w3 = 'launch:coordinator.w3'
-    assert.equal(settledW2(snapshot({ confirmed: 3 })), w3, 'a new confirmation')
-    const reduced = snapshot({
-      confirmed: 2,
-      residual: { tier0Open: 0, unprovedLive2xxOps: 2, unprobedWriteRoutes: 0 },
-    })
-    assert.equal(settledW2(reduced), w3, 'residual reduction')
-    const newOps = snapshot({
-      confirmed: 2,
-      residual: { tier0Open: 0, unprovedLive2xxOps: 4, unprobedWriteRoutes: 1 },
-    })
-    assert.equal(settledW2(newOps), w3, 'newly discovered live 2xx ops')
-  })
-
-  it('hands wave 2 the SAME board and route ledger state plus one raw-fact reflection', async () => {
-    const board = new SwarmBoard(() => assert.fail('no truncation'))
-    const ledger = new SwarmRouteLedger({
-      target: 'http://app-a.test',
-      counter: () => {},
-      personas: [],
-      onAnomaly: () => {},
-    })
-    ledger.seedDeclaredRoutes([
-      { method: 'POST', pathTemplate: '/api/items' },
-      { method: 'DELETE', pathTemplate: '/api/items/{id}' },
-    ])
-    let finish: AcceptedFinish | null = null
-    let confirmed = 0
-    const opened: string[] = []
-    const snap = (): WaveSnapshot => {
-      const routes = { ...ledger.coverage(), untouchedDirs: [], thrashRoutes: [] }
-      return snapshot({
-        residual: residualFrontierOf(routes, 0),
-        confirmed,
-        proximity: proofProximityFactsOf(
-          proofProximityRadar(routes),
-          emptyConfirmedBySeverity(),
-          0,
-        ),
-      })
-    }
-    const host: OuterWaveHost = {
-      acceptedFinish: () => finish,
-      waveSnapshot: snap,
-      finishFactsFile: () => '/kovo-shared/finish-facts.json',
-      openNextWave: () => {
-        opened.push('open')
-        finish = null
-      },
-    }
-    const waves: { workerId: string; brief: string; boardHead: number; residual: number }[] = []
-    const counters: string[] = []
-    const out = await runOuterWaves({
-      rootId: 'coordinator',
-      brief: 'ROOT BRIEF',
-      host,
-      runOpen: () => true,
-      runWave: async ({ wave, workerId, brief }) => {
-        waves.push({
-          workerId,
-          brief,
-          boardHead: board.head,
-          residual: residualFrontierOf(
-            { ...ledger.coverage(), untouchedDirs: [], thrashRoutes: [] },
-            0,
-          ).unprobedWriteRoutes,
-        })
-        if (wave === 1) {
-          board.postNote('coordinator', 'wave one note')
-          confirmed = 1 // a kernel confirmation landed during wave 1 (progress)
-        }
-        finish = { disposition: 'inconclusive', summary: `wave ${wave} done` }
-        return 'finished'
-      },
-      counter: name => void counters.push(name),
-    })
-    assert.deepEqual(out, { rootExit: 'finished', waves: 2, settled: 'no_progress' })
-    assert.deepEqual(
-      waves.map(w => [w.workerId, w.boardHead, w.residual]),
-      [
-        ['coordinator', 0, 2],
-        ['coordinator.w2', 1, 2],
-      ],
-      'wave 2 opens over the same board (wave 1 note visible) and the same ledger coverage',
-    )
-    assert.equal(waves[0]!.brief, 'ROOT BRIEF')
-    const brief2 = waves[1]!.brief
-    assert.ok(
-      brief2.startsWith('ROOT BRIEF\n\n'),
-      'the run-constant brief stays verbatim ahead of the reflection',
-    )
-    assert.match(
-      brief2,
-      /outer wave 2 \(coordinator\.w2\): wave 1 finish_scan accepted \(disposition=inconclusive\)/,
-    )
-    assert.match(brief2, /unprobed_write_routes=2 confirmed=1 confirmed_by_sev=0\/0\/0\/0/)
-    assert.match(brief2, /finish_facts=\/kovo-shared\/finish-facts\.json/)
-    assert.match(brief2, /Previous wave summary: wave 1 done/)
-    assert.doesNotMatch(brief2, /must|should|before finishing/i, 'raw facts, zero coaching prose')
-    assert.deepEqual(opened, ['open'])
-    assert.deepEqual(counters, ['root.wave.launched', 'root.wave.settled_no_progress'])
-    assert.equal(board.readDeltaSince(0).events.length, 1)
-  })
-})
-
 function rootHarness() {
   const board = new SwarmBoard(() => assert.fail('no truncation expected'))
   const counters: string[] = []
@@ -364,33 +162,6 @@ function rootHarness() {
     })
   return { board, root, counters, call }
 }
-
-describe('RootOrchestrator as the outer-wave host', () => {
-  it('accepts finish_scan at once, snapshots the residual frontier and re-arms finish_scan for the next wave', async () => {
-    const { root, call } = rootHarness()
-    root.beginTurn()
-    const done = await call('finish_scan', { disposition: 'inconclusive', summary: 'wave one' })
-    assert.equal(done.kind, 'finished', 'never refused or held by the outer search')
-    assert.deepEqual(root.acceptedFinish(), { disposition: 'inconclusive', summary: 'wave one' })
-    const snap = root.waveSnapshot()
-    assert.deepEqual(snap.residual, { tier0Open: 0, unprovedLive2xxOps: 1, unprobedWriteRoutes: 1 })
-    assert.deepEqual([snap.budgetLeftUsd, snap.secondsLeft], [3, 120])
-    assert.match(
-      snap.proximity.facts,
-      /^confirmed_by_sev=0\/0\/0\/0 unescalated_footholds=1 info_gain_5t=0$/,
-    )
-    root.openNextWave()
-    assert.equal(root.acceptedFinish(), null)
-    assert.equal(
-      root.disposition,
-      'inconclusive',
-      'the accepted disposition stays the run fallback',
-    )
-    const again = await call('finish_scan', { disposition: 'verified', summary: 'wave two' })
-    assert.equal(again.kind, 'finished')
-    assert.equal(root.disposition, 'verified')
-  })
-})
 
 describe('byte-identical KV-prefix attempt_group fork', () => {
   const SYSTEM = 'run-constant worker system prompt'

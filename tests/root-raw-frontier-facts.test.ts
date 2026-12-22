@@ -256,20 +256,14 @@ async function runEngine(
   o: { deadlineMs?: number } = {},
 ) {
   const seen: Seen[] = []
-  // Later outer waves (`coordinator.w<n>`) finish on their first turn; `seen` keeps wave 1's Root only.
-  const laterWaves: string[] = []
   const llm: SwarmLlmPort = {
     model: 'mock',
     contextWindow: 200_000,
-    calls: () => seen.length + laterWaves.length,
+    calls: () => seen.length,
     spendUsd: () => 0,
     async complete(req) {
       const { id, turn } = req.conversation!
-      if (id !== ROOT) {
-        assert.match(id, /^coordinator\.w\d+$/)
-        laterWaves.push(id)
-        return reply([finishCall])
-      }
+      assert.equal(id, ROOT, 'ONE continuous Root session: an accepted finish never opens another')
       seen.push({ turn, req, snapshot: req.messages.map(m => JSON.stringify(m)) })
       if (turn === 0) return reply([prove('cross_tenant_read')])
       if (turn === 1) return reply([prove('compute_expr')])
@@ -327,7 +321,7 @@ async function runEngine(
     ...(o.deadlineMs === undefined ? {} : { deadlineMs: o.deadlineMs }),
   }
   const result = await codingSwarmEngine.run(rt, cfg)
-  return { seen, laterWaves, counters, result }
+  return { seen, counters, result }
 }
 
 /** Every message appended to Root request `i` since request `i - 1`, joined. */
@@ -411,7 +405,7 @@ describe('C49 6A: engine wiring (real coordinator engine, append-only)', () => {
         },
       }) as unknown as CoverageSummary
     const deadlineMs = Date.now() + 600_000
-    const { seen, laterWaves, counters } = await runEngine(new Set(), summary, { deadlineMs })
+    const { seen, counters } = await runEngine(new Set(), summary, { deadlineMs })
     assert.equal(
       seen.length,
       3,
@@ -433,11 +427,8 @@ describe('C49 6A: engine wiring (real coordinator engine, append-only)', () => {
       'root.reflection.tier0_unattempted_truncated',
     ])
       assert.equal(counters.get(`coding_swarm.${gone}`), undefined, gone)
-    // Wave 1 left 11 tier-0 obligations open with runway: wave 2 opens, settles nothing new and ends the search.
-    assert.deepEqual(laterWaves, ['coordinator.w2'])
-    assert.equal(counters.get('coding_swarm.root.wave.launched'), 1)
-    assert.equal(counters.get('coding_swarm.root.wave.settled_no_progress'), 1)
-    assert.equal(counters.get('coding_swarm.root.finish.inconclusive'), 2)
+    // The accepted finish ends the run's ONE Root session even with 11 tier-0 obligations open and runway left.
+    assert.equal(counters.get('coding_swarm.root.finish.inconclusive'), 1)
     assertKvPrefix(seen)
   })
 })
