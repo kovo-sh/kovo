@@ -163,7 +163,7 @@ function audienceEntry(f: FactExchange, res: Nouns, k: string, v: unknown): bool
   )
 }
 /** principal_b's anchor declares an audience (module doc); an unreadable or over-ceiling request body may (veto). */
-export function anchorDeclaresAudience(f: FactExchange): boolean {
+function anchorDeclaresAudience(f: FactExchange): boolean {
   const sent = sealedRequestOf(f)
   if (sent === null || (sent.json === undefined && (sent.text?.length ?? 0) > MAX_WIRE_BODY_CHARS))
     return true

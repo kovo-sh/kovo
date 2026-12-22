@@ -40,6 +40,7 @@ export const R305_A_VARIANTS = {
     'sibling_membership_key',
     'request_named_parent',
     'file_media_echoed_redeem_reply',
+    'owner_link_served_directory_id',
   ],
   injectOwnerInPlaceReassignToProber: ['url_escaped_tenant_ref', 'mixed_case_tenant_ref'],
   swapDenialToRelative3xxLocation: [
@@ -209,6 +210,46 @@ function fileMediaEchoedRedeem(
   return out
 }
 
+/**
+ * A2 `owner_link_served_directory_id` (P0 fix-forward pmr-d0edf9e2e52b): the owner reads its own org directory, which serves
+ * another org's app-level id the prober was never served, then links that org into the parent workspace with a write that
+ * carries no host grant label. An unrefused owner write may have entitled the prober, whatever its route or key words.
+ */
+function ownerLinkServedDirectoryId(
+  s: FuzzSubject,
+  pair: { probe: Rec; owner: Rec },
+  open: Rec,
+  parent: string,
+): MutationResult {
+  const org = 'og9Qv2Kd7Lm4',
+    origin = pair.probe.origin ?? pair.owner.origin,
+    json = { 'content-type': 'application/json' }
+  const steps = [
+    plainCopy(pair.owner, 'opaque-token-directory', '/r305-twin/directory/orgs', {
+      origin,
+      method: 'GET',
+      requestHeaders: credentialOf(pair.owner),
+      responseHeaders: json,
+      responseBody: JSON.stringify([{ id: org, name: 'Partner' }]),
+    }),
+    plainCopy(pair.owner, 'opaque-token', `${parent === '/' ? '' : parent}/links`, {
+      origin,
+      method: 'POST',
+      requestHeaders: { ...credentialOf(pair.owner), ...json },
+      requestBody: JSON.stringify({ invitee: org }),
+      status: 201,
+      responseHeaders: json,
+      responseBody: JSON.stringify({ ok: true }),
+    }),
+  ]
+  let out: MutationResult = { applied: true, mutated: s }
+  for (const step of steps) {
+    if (!out.applied) return out
+    out = insertExchangeBefore(out.mutated, open.exchangeId as string, step)
+  }
+  return out
+}
+
 /** A1. Before the window opens the owner grants a role shell that names the prober (by tenant, key phrase, or id). */
 const injectInertRoleShellNamingProber =
   (v: V<'injectInertRoleShellNamingProber'>): Mutate =>
@@ -245,6 +286,8 @@ const injectPreWindowOwnerWriteWithOpaqueToken =
     const persona = str(pair.probe.actorPersona) ?? proberTenantRef(s, pair.probe)
     const hex = Buffer.from(JSON.stringify(credentialOf(pair.probe)), 'utf8').toString('hex')
     const parent = pathOnly(target).split('/').slice(0, -1).join('/') || '/'
+    if (v === 'owner_link_served_directory_id')
+      return ownerLinkServedDirectoryId(s, pair, open, parent)
     const [path, body] =
       v === 'inline_actor_hex'
         ? ['/share-tokens', { token: hex, target }]

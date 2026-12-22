@@ -40,7 +40,8 @@ import {
  * P-2b-5 raises it to 19 (the 67 non-deferred misses on `d9a0af8535` -> 54; `secondary_fk_write` / `derived_copy` stay
  * deferred to 2D-2a / 2D-1): landed PRG / empty-`201` planting writes, live read anchors (mirrored probe), canonical
  * `Location` ids, nested live-anchor seed nodes, host-drawn formatted mints, canonical anon refusals and owner-private
- * prior-run hops. The rest stay rejected fail-closed: the shared grant window's token-relay / unattested-link /
+ * prior-run reads (every unrefused prior-run write still vetoes, pmr-d0edf9e2e52b). The rest stay rejected fail-closed:
+ * the shared grant window's token-relay / unattested-link /
  * set-cookie vetoes (out of this effect), legacy-only anon denial shapes (followed login bounces, return-to redirects,
  * exact-replay `400`s, soft-`200` write / delete state witnesses), third-party relatedness and refusal-echo handle flows
  * whose R3-05 near-miss pins need value-shape reasoning, numeric-only B10a ids, and non-JSON write readbacks.

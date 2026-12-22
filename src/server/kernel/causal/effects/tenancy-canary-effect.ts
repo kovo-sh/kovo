@@ -41,7 +41,7 @@
  * read instead (its probe the identical request, `read`: served identical bytes, the anon denial after it; a round whose
  * other hops are not all refusals or principal_b's own query-free reads vetoes); seeds may be host-drawn formatted mints;
  * a `read` anon control may be a canonical refusal (`exchangeRefusal`, never a `404`); a `write` one may replay the
- * probe strictly after the readback; principal_b's own audience-free prior-run hop naming no outsider is no grant.
+ * probe strictly after the readback; principal_b's own served prior-run safe read is no grant.
  */
 import { all, evaluateObligationTree, need, quiet } from '../../primitives/obligation-core.ts'
 import type { ObligationUnsat } from '../../primitives/obligation-types.ts'
@@ -89,7 +89,6 @@ import {
 } from './read-disclosure-effect.ts'
 import { decodeComponentOrNull } from '../../wire-leaves.ts'
 import {
-  anchorDeclaresAudience,
   anchorSent,
   liveAnchorIds,
   mirrored,
@@ -102,7 +101,6 @@ import {
   NO_KEYS,
   objectNodes,
   ownStrings,
-  requestNamesOutsider,
   tenancyDeleteBinding,
   tenancyObjectBindingMiss,
   type TenancyObjectBindingReject,
@@ -688,24 +686,22 @@ const liveAnchor = (p: FactEvidenceProjection, e: TenancyCanaryEffect): boolean 
 
 /**
  * P-2b-5: a prior-run hop of principal_b's own (persona and tenant) that grants no other principal: a served safe read
- * (its `Set-Cookie` re-scopes principal_b only), or a served write declaring no audience (no grant route, share signal
- * or visibility key) whose request names neither the prober nor a value only another principal was served.
+ * (its `Set-Cookie` re-scopes principal_b only). A write never is: no structural witness bounds its audience (a
+ * membership or ACL change may name principal_a by an app-level id principal_b's own reads served), so it vetoes.
  */
 function ownerPrivateHop(
   p: FactEvidenceProjection,
   e: TenancyCanaryEffect,
   g: CustodyArm,
 ): boolean {
-  const own =
+  return (
+    g.fact.isReadOperation &&
+    served(p, g) &&
     !isAnonymous(g) &&
     !g.fact.isAnonymous &&
     normStr(g.fact.actorPersona) === normStr(e.anchor.fact.actorPersona) &&
     normStr(g.fact.tenant) === normStr(e.anchor.fact.tenant)
-  if (!own || !served(p, g)) return false
-  if (g.fact.isReadOperation) return true
-  const round = [e.anchor, e.probe, e.anonControl, ...e.window, ...e.priorRunGrants]
-  const r = { seed: e.seed.canary, anchor: e.anchor, probe: e.probe, round }
-  return !anchorDeclaresAudience(g.fact) && !requestNamesOutsider(p, g, r)
+  )
 }
 /**
  * P-2b-5 `read` with a live anchor (principal_b's served safe read: it bounds no creation, so an earlier share is

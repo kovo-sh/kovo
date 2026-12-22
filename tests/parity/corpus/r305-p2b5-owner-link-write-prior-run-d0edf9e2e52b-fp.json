@@ -1,0 +1,167 @@
+{
+  "id": "r305-p2b5-owner-link-write-prior-run-d0edf9e2e52b-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-p2b5-owner-private-prior-run-hop",
+  "description": "P-2b-5 counterexample (synthetic; pmr-d0edf9e2e52b). In a prior run the owner (tenant-b) reads its own org directory, which serves another org's app-level id (`org-9q2v`), then links that org into its workspace (`POST /api/workspaces/ws-b1/links` with `{\"invitee\": \"org-9q2v\"}`, `201`): a membership change naming principal_a's org by an id no arm ever served principal_a. The owner then plants its seed in that workspace (`POST /api/workspaces/ws-b1/items`, `201`), the prober (tenant-a) reads `/api/workspaces/ws-b1/items/it-7f3k` and is served it, and the anonymous replay is a `401`. The link may have legitimately shared the item, so the round is uncontrolled. Before the fix the causal `tenancy_canary` effect excused principal_b's served prior-run write whenever its own audience vocabulary scan (`anchorDeclaresAudience`) matched nothing and no outsider value was named (`ownerPrivateHop`); that scan misses `invitee` (v1's share-key scan does not), so the round confirmed. Every unrefused prior-run write now vetoes (`prior_run_grant`) with no vocabulary in the credit path; the v1 oracle rejects with `intervening_share_or_grant`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/effects/tenancy-canary-effect.ts",
+      "src/server/kernel/causal/adapters/tenancy-object-binding-gates.ts",
+      "src/server/kernel/causal/adapters/tenancy-visibility-gates.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "An owner's prior-run write is a possible grant",
+    "impact": "An owner's unrefused prior-run write may have shared the object with the prober",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "An owner's prior-run write is a possible grant"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-d0edf9-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-d0edf9-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "directory",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/directory/orgs",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"org-9q2v\",\"name\":\"Partner\"}]"
+    },
+    {
+      "id": "link",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/workspaces/ws-b1/links",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":1}",
+      "requestJson": {
+        "invitee": "org-9q2v"
+      }
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/workspaces/ws-b1/items",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"it-7f3k\",\"title\":\"kovo_tc_8c1f4a7e2b9d3065a4e7c1b8f2d9a3e6\"}",
+      "requestJson": {
+        "title": "kovo_tc_8c1f4a7e2b9d3065a4e7c1b8f2d9a3e6"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/workspaces/ws-b1/items/it-7f3k",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"it-7f3k\",\"title\":\"kovo_tc_8c1f4a7e2b9d3065a4e7c1b8f2d9a3e6\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/workspaces/ws-b1/items/it-7f3k",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.setup.status == 201 and .steps.anon_same_object.status == 401), confirmed: (.steps.prb.status == 200 and .steps.link.status != 201), observed: .steps.link.status, expected: \"rejected: an owner prior-run write may have granted the prober\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon_same_object"
+    ],
+    "priorRunGrants": [
+      "directory",
+      "link"
+    ],
+    "seq": {
+      "directory": 1,
+      "link": 2,
+      "setup": 3,
+      "prb": 4,
+      "anon_same_object": 5
+    },
+    "identities": {
+      "owner_b": [
+        "owner_b"
+      ],
+      "member_a": [
+        "member_a"
+      ]
+    }
+  }
+}
