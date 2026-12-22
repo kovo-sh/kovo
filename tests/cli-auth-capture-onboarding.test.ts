@@ -116,14 +116,21 @@ async function runAuthCapture(
     waitFor: (pred: () => boolean, what: string) => Promise<void>,
   ) => Promise<void>,
 ): Promise<CliRun> {
-  const { child } = spawnDisposable(t, process.execPath, [...NODE_FLAGS, CLI, 'auth-capture', ...args], {
-    env: LAB_ENV,
-    stdio: ['pipe', 'pipe', 'pipe'],
-  })
+  const { child } = spawnDisposable(
+    t,
+    process.execPath,
+    [...NODE_FLAGS, CLI, 'auth-capture', ...args],
+    {
+      env: LAB_ENV,
+      stdio: ['pipe', 'pipe', 'pipe'],
+    },
+  )
+  const { stdin, stdout: out, stderr: err } = child
+  if (!stdin || !out || !err) throw new Error('auth-capture child spawned without piped stdio')
   let stdout = ''
   let stderr = ''
-  child.stdout.on('data', d => (stdout += String(d)))
-  child.stderr.on('data', d => (stderr += String(d)))
+  out.on('data', d => (stdout += String(d)))
+  err.on('data', d => (stderr += String(d)))
   const exited = new Promise<number | null>(r => child.on('close', code => r(code)))
   const waitFor = async (pred: () => boolean, what: string) => {
     const deadline = Date.now() + 20_000
@@ -134,9 +141,9 @@ async function runAuthCapture(
     }
   }
   try {
-    await script(line => child.stdin.write(`${line}\n`), waitFor)
+    await script(line => stdin.write(`${line}\n`), waitFor)
   } finally {
-    child.stdin.end()
+    stdin.end()
   }
   return { code: await exited, stdout, stderr }
 }
