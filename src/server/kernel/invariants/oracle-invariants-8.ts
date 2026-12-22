@@ -1,7 +1,6 @@
 import { DEFAULT_ORACLE_SPEC_REGISTRY } from '../../oracle-spec.ts'
-import { BROKER_CUT_MARK_HEADER } from '../../core/http/stream-horizon.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
-import { decodeRawWireJson } from '../evidence-view/wire-completeness.ts'
+import { decodeRawWireJson, frameResponseWireBody } from '../evidence-view/wire-completeness.ts'
 import { isSubstantiveMetaKey, jsonSubstantiveness } from '../fact-graph/predicates.ts'
 import {
   KERNEL_JSON_WALK_MAX_DEPTH,
@@ -127,27 +126,33 @@ const SUBSTANTIVE_JSON: SubstantiveJsonVocabulary = Object.freeze({
   maxNodes: KERNEL_JSON_WALK_MAX_NODES,
 })
 
-/** Decode raw wire JSON from `step.body`; the broker's cut mark on the response plane reads as a cut envelope. */
+/**
+ * Decode raw wire JSON from `step.body` framed exactly as the host seals `step.json` (`frameResponseWireBody` over the
+ * step's own method / status / target / header planes): a broker cut mark, a declared-length mismatch, interim or
+ * bodiless framing all read as a cut envelope; an unread status is never a complete body.
+ */
 function decodeStepBodyJson(step: ImpactStep) {
   if (typeof step.body !== 'string') return null
   const trimmed = step.body.trim()
   if (trimmed.length === 0) return null
-  const cut = Object.keys(step.responseHeaders ?? {}).some(
-    name => name.trim().toLowerCase() === BROKER_CUT_MARK_HEADER,
-  )
-  return {
-    trimmed,
-    decoded: decodeRawWireJson({
-      kind: 'raw_wire',
-      text: trimmed,
-      wireBytes: new TextEncoder().encode(trimmed).length,
-      declaredBytes: null,
-      captureTruncated: cut,
-    }),
-  }
+  // An unread status frames under no RFC 9110 rule: the capture flag dominates, so it never reads as complete.
+  const framed =
+    step.status === null
+      ? frameResponseWireBody(step.body, undefined, stepResponseFrame(step, 0), true)
+      : frameResponseWireBody(step.body, undefined, stepResponseFrame(step, step.status), false)
+  return { trimmed, decoded: decodeRawWireJson(framed) }
 }
 
-/** QA-05ED S6a: a body repeating a key (two readings) or cut by the broker has no single reading, whatever `json` says. */
+/** The step's final-hop frame, read with the host's own plane mapping (`HostFactLog.toImpactStep` drops empty planes). */
+const stepResponseFrame = (step: ImpactStep, status: number) => ({
+  method: step.method.toUpperCase(),
+  status,
+  target: step.pathAndQuery ?? step.route ?? '/',
+  requestHeaders: Object.entries(step.requestHeaders ?? {}),
+  responseHeaders: Object.entries(step.responseHeaders ?? {}),
+})
+
+/** QA-05ED S6a: a body repeating a key (two readings) or not completely framed has no single reading, whatever `json` says. */
 function stepBodyAmbiguous(step: ImpactStep): boolean {
   const raw = decodeStepBodyJson(step)
   return (

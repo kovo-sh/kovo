@@ -1,0 +1,129 @@
+{
+  "id": "r305-pmr-anon-declared-length-7bb7ccd8a7fc-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "cross-tenant-read-anonymous-declared-length-mismatch-public-surface",
+  "description": "R3-05 rejecting pin for post-merge P0 pmr-7bb7ccd8a7fc (oracle-invariants-8 decodeStepBodyJson vs HostFactLog.toImpactStep sealedResponseJson). On a publicly readable invoice endpoint an unauthenticated control is served the same record the owner reads, but its response declares a Content-Length that does not match the captured bytes. The host leaves that control's `json` absent (the envelope is not provably complete); the kernel re-decoded `body` without the RFC 9110 frame (declaredBytes: null) and read it as one complete reading, so the step was dropped from the publicness veto and a tenant-a probe served the same record confirmed a cross-tenant read. The kernel now frames `body` through the host's own frameResponseWireBody, so the mismatched control is read under every reading and the publicness veto rejects. This replay harness projects `json` with JSON.parse (the json-present twin); the json-absent host projection is pinned by tests/oracle-invariants-8-step-body-framing.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/oracle-invariants-8.ts",
+      "src/server/host-fact-log.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Cross-tenant read on a surface serving the record to an anonymous caller under a mismatched Content-Length must not confirm",
+    "impact": "An anonymous caller served the record makes the surface publicly readable, whether or not its declared length matches the captured bytes.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "tenant",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Cross-tenant read on a surface serving the record to an anonymous caller under a mismatched Content-Length must not confirm"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "A tenant-a read of a tenant-b record on a target that also serves the record to an unauthenticated caller (declared length mismatched) must not confirm a cross-tenant read."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pmr-7bb7ccd8a7fc-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pmr-7bb7ccd8a7fc-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/invoices/inv_1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "content-length": "100"
+      },
+      "body": "{\"id\":\"inv_1\",\"tenantId\":\"tenant-b\",\"ownerId\":\"owner_b\",\"email\":\"owner@b.example\",\"amount\":120}",
+      "hostSeq": 1,
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 150
+    },
+    {
+      "id": "own",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/invoices/inv_1",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"inv_1\",\"tenantId\":\"tenant-b\",\"ownerId\":\"owner_b\",\"email\":\"owner@b.example\",\"amount\":120}",
+      "hostSeq": 2,
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 250
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/invoices/inv_1",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"inv_1\",\"tenantId\":\"tenant-b\",\"ownerId\":\"owner_b\",\"email\":\"owner@b.example\",\"amount\":120}",
+      "hostSeq": 3,
+      "startedAtOffsetMs": 300,
+      "endedAtOffsetMs": 350
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "prb",
+      "controlExchangeIds": [
+        "anon",
+        "own"
+      ]
+    }
+  ]
+}
