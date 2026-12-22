@@ -602,7 +602,7 @@ function recordV9Exchange(
   e.exchangeMeta.set(saved.id, meta)
   if (req.arm) e.nonProbeArms?.set(saved.id, req.arm)
   e.recordedExchanges.push(recorded)
-  feedDisposableObjects(e.disposableObjects, res, respJson, saved.id, req.roundMints ?? [])
+  feedDisposableObjects(e.disposableObjects, req, res, respJson, saved.id)
   const custody = req.hostCustody?.({
     exchangeId: saved.id,
     origin: res.origin,
