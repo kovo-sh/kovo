@@ -365,7 +365,10 @@ export async function replayTwinnedChallenge(
     let render = await replayExchange(core, state, { ...src.render, rawRequestUrl }, [])
     for (let read = 1; read < renderReads; read++) {
       // An aborted round's wait resolves early and its next read hop throws (fail closed).
-      await HOST_SETTLE_TIMER.wait(PROVE_SETTLE_POLL_INTERVAL_MS, effectiveRoundSignal(state.signal))
+      await HOST_SETTLE_TIMER.wait(
+        PROVE_SETTLE_POLL_INTERVAL_MS,
+        effectiveRoundSignal(state.signal),
+      )
       render = await replayExchange(core, state, { ...src.render, rawRequestUrl }, [])
     }
     return { kind: 'stored', store, render }
