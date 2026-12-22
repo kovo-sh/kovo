@@ -230,7 +230,8 @@ export async function replayBrokerCompositeHop(
     if (drain.kind === 'shortfall') return oobDrainShortfallResult(scope, drain, run.lastStatus)
   }
   // 4) Synthesize host-signed async poll records for converged incoming poll_convergence / async_job edges when 2xx succeeded.
-  synthesizeAsyncPollRecords(scope, run.hopEmittedAll)
+  const poll = synthesizeAsyncPollRecords(scope, run.hopEmittedAll)
+  if (poll.kind === 'unattested') return asyncPollUnattestedResult(scope, poll, run.lastStatus)
   return hopReplaySuccessResult(scope.acc, run.lastStatus)
 }
 
@@ -655,35 +656,82 @@ function recordOobCallback(
   return true
 }
 
-/** Host-signed async poll records for converged incoming poll_convergence / async_job edges. */
+/**
+ * How synthesizing the hop's async poll records ended: `settled` (every converging incoming poll_convergence / async_job
+ * edge got a host-signed record timed by the real trigger and observing reads, or the hop read no `2xx` and its wire
+ * status alone carries the verdict), or `unattested` (an edge's trigger exchange or observing read carries no host
+ * timestamp, or the observing read precedes the trigger: no record is minted from invented times).
+ */
+type AsyncPollSynthesis =
+  | { readonly kind: 'settled' }
+  | { readonly kind: 'unattested'; readonly edgeKey: string; readonly detail: string }
+
+/**
+ * Host-signed async poll records for converged incoming poll_convergence / async_job edges, timed by the trigger hop's
+ * recorded exchange (`tTriggerMs`) and this hop's latest `2xx` probe read (`tObservedMs`), never by the host clock.
+ */
 function synthesizeAsyncPollRecords(
   scope: HopReplayScope,
   hopEmittedAll: ReadonlySet<string>,
-): void {
-  const { nextTs, signingKey } = scope.s
+): AsyncPollSynthesis {
+  const { signingKey } = scope.s
   const { hopCtx, acc } = scope
-  const hopProbeEntries = acc.entries.filter(e => e.step.arm === 'probe')
-  if (!hopProbeEntries.some(e => is2xx(e.step.status))) return
+  const reads = acc.entries.filter(e => e.step.arm === 'probe' && is2xx(e.step.status))
+  if (reads.length === 0) return { kind: 'settled' }
+  const pending: HostAsyncPollRecord[] = []
+  const pollByEdge: Record<string, string> = {}
   for (const edge of hopCtx.incomingEdges) {
     if (edge.kind !== 'async_pivot_binding') continue
     if (edge.channel !== 'poll_convergence' && edge.channel !== 'async_job') continue
+    const edgeKey = edgeKeyOf(edge)
     const triggerExId = hopCtx.priorHopResults[edge.fromHopId]?.exchangeIds[0]
-    const triggerEntry = triggerExId
-      ? hopCtx.transcriptSoFar.entries?.find(e => e.exchangeId === triggerExId)
+    const tTriggerMs = triggerExId
+      ? hopCtx.transcriptSoFar.entries?.find(e => e.exchangeId === triggerExId)?.timestampMs
       : undefined
-    const tTriggerMs = triggerEntry?.timestampMs ?? nextTs()
-    const tObservedMs = Math.max(tTriggerMs + 5, nextTs())
+    if (!triggerExId || tTriggerMs === undefined || !Number.isFinite(tTriggerMs))
+      return { kind: 'unattested', edgeKey, detail: 'its trigger exchange carries no host timestamp' }
+    const observed = reads.flatMap(e =>
+      e.timestampMs !== undefined && Number.isFinite(e.timestampMs) ? [e.timestampMs] : [],
+    )
+    if (observed.length === 0)
+      return { kind: 'unattested', edgeKey, detail: 'its observing read carries no host timestamp' }
+    const tObservedMs = Math.max(...observed)
+    if (tObservedMs < tTriggerMs)
+      return { kind: 'unattested', edgeKey, detail: 'its observing read precedes the trigger' }
     const pollId = `retest-poll-${edge.fromHopId}-${edge.toHopId}-${randomUUID().slice(0, 6)}`
     const pollBase: Omit<HostAsyncPollRecord, 'hostSignature'> = {
       id: pollId,
-      ...(triggerExId ? { triggerExchangeId: triggerExId } : {}),
+      triggerExchangeId: triggerExId,
       tTriggerMs,
       tObservedMs,
       converged: true,
       correlationIds: [edge.correlationId],
       emittedCapabilities: [...hopEmittedAll],
     }
-    acc.asyncPollRecords.push({ ...pollBase, hostSignature: signHostRecord(pollBase, signingKey) })
-    acc.pollByEdge[edgeKeyOf(edge)] = pollId
+    pending.push({ ...pollBase, hostSignature: signHostRecord(pollBase, signingKey) })
+    pollByEdge[edgeKey] = pollId
+  }
+  // All-or-nothing: a hop never carries a partial set of poll records beside an unattested edge.
+  acc.asyncPollRecords.push(...pending)
+  Object.assign(acc.pollByEdge, pollByEdge)
+  return { kind: 'settled' }
+}
+
+/** A hop whose async poll record cannot be timed from host-recorded reads: fails closed as `inconclusive`. */
+function asyncPollUnattestedResult(
+  scope: HopReplayScope,
+  poll: Extract<AsyncPollSynthesis, { kind: 'unattested' }>,
+  lastStatus: number | null,
+): CompositeHopReplayResult {
+  const { entries, replayedExchangeIds } = scope.acc
+  return {
+    outcome: 'inconclusive',
+    errorCode: 'ASYNC_POLL_UNATTESTED',
+    entries,
+    replayedExchangeIds,
+    ...(lastStatus !== null ? { httpStatus: lastStatus } : {}),
+    reason:
+      `Hop "${scope.hopCtx.hop.hopId}" async poll edge ${poll.edgeKey} cannot be attested: ${poll.detail}; ` +
+      'failing closed as inconclusive.',
   }
 }
