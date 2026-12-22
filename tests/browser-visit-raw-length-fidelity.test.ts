@@ -29,8 +29,9 @@ import {
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type {
   BrokerExchangeResult,
-  BrokerHttpRequest,
   Grant,
+  PublicAddress,
+  RawHttpResponse,
 } from '../src/server/boundary/transport/broker.ts'
 import { createBrowserPort } from '../src/server/boundary/browser/port.ts'
 import {
@@ -319,41 +320,28 @@ function fakeCdpChromium(
   }
 }
 
-/** Broker double: hands the wire tap its pre-redaction capture, returns the heuristic-redacted projection. */
-function rawCaptureBroker(sent: BrokerHttpRequest[]): RequestBroker {
-  return {
-    executeHttp: async (req: BrokerHttpRequest) => {
-      sent.push(req)
-      const raw = req.origin === APP ? RAW_DOCUMENT : 'render(widget)'
-      req.onRawResponse?.({ body: raw, bodyTruncated: false, headers: {}, redactionSecrets: [] })
-      const body = redact(raw)
-      return {
-        origin: req.origin,
-        method: req.method,
-        pathAndQuery: req.pathAndQuery,
-        status: 200,
-        mediaType: req.origin === APP ? 'text/html' : 'application/javascript',
-        reqHeaders: {},
-        respHeaders: {},
-        setCookies: [],
-        bodyPreview: '',
-        body,
-        bodyBytes: Buffer.byteLength(body),
-        durationMs: 1,
-        reqBody: { text: null, truncated: false },
-      } as unknown as BrokerExchangeResult
-    },
-    sessionCookiesForBrowser: () => [],
-    getRegisteredSecrets: () => [],
-    getStorage: () => undefined,
-  } as unknown as RequestBroker
+const publicAddr: PublicAddress = { address: '93.184.216.34', family: 4 }
+
+/**
+ * Real `RequestBroker` over a stub outer-edge wire transport serving the executed document / widget bytes: the broker
+ * hands the wire tap its own pre-redaction capture and returns its own heuristic-redacted projection.
+ */
+function rawWireBroker(sent: string[]): RequestBroker {
+  const transport = async (url: URL): Promise<RawHttpResponse> => {
+    sent.push(url.href)
+    const app = url.origin === APP
+    const body = app ? RAW_DOCUMENT : 'render(widget)'
+    const headers = { 'content-type': app ? 'text/html' : 'application/javascript' }
+    return { status: 200, headers, body, bodyBytes: Buffer.byteLength(body) }
+  }
+  return new RequestBroker({ resolve: async () => [publicAddr], transport })
 }
 
 async function isolatedVisit(subrequests: readonly CdpRequest[], cdp = true) {
-  const sent: BrokerHttpRequest[] = []
+  const sent: string[] = []
   const served: string[] = []
   const taken: string[] = []
-  const scoped = new ScopedBrowser(rawCaptureBroker(sent), {
+  const scoped = new ScopedBrowser(rawWireBroker(sent), {
     launchBrowser: async () => fakeCdpChromium(subrequests, served, cdp),
   })
   const runtime = bindScopedBrowserGrant({
@@ -396,9 +384,9 @@ describe('isolated visit parses the executed document bytes', () => {
       'precondition: the projection rewrote the src URL',
     )
     assert.deepEqual(
-      sent.map(r => `${r.origin}${r.pathAndQuery}`),
+      sent,
       [`${APP}/page`, WIDGET_SRC],
-      'the exact executed <script src> reaches the broker as a passive asset hop',
+      'the exact executed <script src> reaches the wire as a passive asset hop',
     )
     assert.deepEqual(served, [`${APP}/page`, WIDGET_SRC])
     assert.deepEqual(taken, [RAW_DOCUMENT], 'the fact-log recorder still takes the raw capture')
