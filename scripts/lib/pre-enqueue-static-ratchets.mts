@@ -61,6 +61,7 @@ import {
   type StaticCheckSpec,
 } from './static-check-specs.mts'
 import { STATIC_LANE_CONCURRENCY, staticCheckLanes } from './static-check-lanes.mts'
+import { kernelLaneOf } from './kernel-lane.mts'
 
 type Env = NodeJS.ProcessEnv
 type Run = (cmd: string, args: string[], env: Env, timeout?: number) => SpawnSyncReturns<string>
@@ -158,19 +159,6 @@ function preEnqueueStaticSpecs(
 }
 
 // --- Confirmation-kernel lane + its fast guard (KERNEL-REFACTOR-SPEED-AB) ---------------------------------------
-export const KERNEL_MANIFEST_REL = 'scripts/kernel-manifest.json'
-export const KERNEL_DIR_PREFIX = 'src/server/kernel/'
-/** The merge train's `special` predicate (merge-train-queue.mjs `isKernelPath`): must stay identical to it. */
-export const isTrainSpecialPath = (p: string): boolean =>
-  p === KERNEL_MANIFEST_REL || p.startsWith(KERNEL_DIR_PREFIX)
-/** Sorted kernel-lane paths: manifest-listed files ∪ `src/server/kernel/**` ∪ the manifest itself. */
-export function kernelLaneFilesTouched(
-  changed: readonly string[],
-  kernel: ReadonlySet<string>,
-): string[] {
-  const lane = (p: string) => kernel.has(p) || isTrainSpecialPath(p)
-  return [...new Set(changed.map(p => p.trim()).filter(p => p && lane(p)))].sort()
-}
 /**
  * The fast kernel guard suites (~3s together): the frequent one-case breaks of kernel branches. A kernel-lane
  * branch runs them before enqueue, the R3-05 reviewer before it exits, and the host before and after the review.
@@ -201,21 +189,6 @@ export const KERNEL_GUARD_CHECK_IDS: ReadonlySet<string> = new Set([
 ])
 /** Impacted suites a kernel-lane branch runs pre-enqueue: the kernel suites + the path-parity corpus. */
 const KERNEL_IMPACTED_SUITE_RE = /^tests\/(?:kernel-[^/]+|path-parity)\.test\.ts$/
-
-/** The manifest members of `root` (empty without a manifest: the path rule alone); a corrupt manifest throws. */
-function kernelManifestFiles(root: string): Set<string> {
-  const text = readText(join(root, KERNEL_MANIFEST_REL))
-  if (text === null) return new Set()
-  const files = (JSON.parse(text) as { files?: unknown }).files
-  if (!Array.isArray(files) || files.some(f => typeof f !== 'string'))
-    throw new Error(`${KERNEL_MANIFEST_REL}: "files" must be a string array`)
-  return new Set(files as string[])
-}
-
-/** The kernel-lane paths of `changed` under `root`'s manifest (`kernelLaneFilesTouched`). */
-export function kernelLaneOf(root: string, changed: readonly string[]): string[] {
-  return kernelLaneFilesTouched(changed, kernelManifestFiles(root))
-}
 
 /**
  * Pre-enqueue suites of a kernel-lane branch (null when `changed` touches no kernel-lane path of `root`'s

@@ -56,8 +56,8 @@ import {
   KERNEL_MANIFEST_REL,
   isTrainSpecialPath,
   kernelLaneFilesTouched,
-  tpScenariosReviewLines,
-} from './pre-enqueue-static-ratchets.mts'
+} from './kernel-lane.mts'
+import { tpScenariosReviewLines } from './pre-enqueue-static-ratchets.mts'
 import { kernelFastGuardPlaced } from './kovo-dispatch-kernel-overlap.mts'
 import { runPostJobSession, wallClock } from './post-job-placement.mts'
 import {

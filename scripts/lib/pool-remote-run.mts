@@ -16,15 +16,14 @@ import type { ChildProcess } from 'node:child_process'
 import { constants as osConstants } from 'node:os'
 import { StringDecoder } from 'node:string_decoder'
 import { nodeCompileCacheShellLines } from './node-compile-cache.mts'
+import { shellQuote } from './shell-quote.mts'
+
+export { shellQuote } from './shell-quote.mts'
 
 /** Extra wall time past the ssh connect timeout before a cleanup / signal ssh is killed. */
 export const SSH_KILL_GRACE_MS = 2000
 /** Output ceiling of a captured helper command (git / scp / ssh probes); the dirty patch passes its own. */
 const EXEC_MAX_BUFFER_BYTES = 32 * 1024 * 1024
-
-export function shellQuote(value: unknown): string {
-  return `'${String(value).replace(/'/g, "'\\''")}'`
-}
 
 /** `-o ConnectTimeout=<s> -o BatchMode=yes` for every non-interactive pool ssh / scp. */
 export function sshConnectArgs(sshTimeoutMs: number): string[] {

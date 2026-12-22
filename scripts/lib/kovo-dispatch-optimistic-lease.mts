@@ -19,7 +19,7 @@
  *     opt-in job's own (its R3-05 lane reviews the regenerated manifest).
  */
 
-import { KERNEL_DIR_PREFIX } from './pre-enqueue-static-ratchets.mts'
+import { KERNEL_DIR_PREFIX } from './kernel-lane.mts'
 import type { LeaseSource } from './merge-train-lease-source.mts'
 
 /** The per-job DAG opt-in into hard pre-dispatch serialization. */

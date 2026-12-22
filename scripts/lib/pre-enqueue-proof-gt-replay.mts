@@ -25,7 +25,7 @@ import { syncGateVerdict } from './merge-infra-spawn-sync.mts'
 import { conclusive, type InfraVerdict } from './merge-infra-verdict.mts'
 import { PROOF_GT_REPLAY_EXITS } from './proof-gt-replay-exits.mts'
 import type { PreEnqueueFailure } from './pre-enqueue-check.mts'
-import { kernelLaneOf } from './pre-enqueue-static-ratchets.mts'
+import { kernelLaneOf } from './kernel-lane.mts'
 
 type Env = Readonly<Record<string, string | undefined>>
 type SpawnText = (

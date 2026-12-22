@@ -28,11 +28,7 @@ import {
 } from './kovo-dispatch-gate-repair.mts'
 import { DEFER_UNWIRED_FLAG } from './dispatch-preflight.mts'
 import { citedSeamRuleIds, renderSeamReviewerRules } from './seam-rules-contract.mts'
-import {
-  KERNEL_MANIFEST_REL,
-  isTrainSpecialPath,
-  kernelLaneFilesTouched,
-} from './pre-enqueue-static-ratchets.mts'
+import { KERNEL_MANIFEST_REL, isTrainSpecialPath, kernelLaneFilesTouched } from './kernel-lane.mts'
 
 /** Operator-set bound on failing test files one preflight repair round may own (brief: THROUGHPUT-WAVE3 A). */
 const PREFLIGHT_REPAIR_TEST_FILES = 3

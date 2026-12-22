@@ -54,11 +54,8 @@ import {
   supersededBy,
 } from './branch-tip-settle.mts'
 import type { FlakeRecheckVerdict } from './kovo-dispatch-auto-merge.mts'
-import {
-  type KernelFastGuardVerdict,
-  kernelLaneOf,
-  runKernelFastGuard,
-} from './pre-enqueue-static-ratchets.mts'
+import { kernelLaneOf } from './kernel-lane.mts'
+import { type KernelFastGuardVerdict, runKernelFastGuard } from './pre-enqueue-static-ratchets.mts'
 import { runKernelCheck } from './kernel-check-offload.mts'
 import { preR305StaticGate } from './kovo-dispatch-pre-r305-static-gate.mts'
 import { wallClock } from './post-job-placement.mts'

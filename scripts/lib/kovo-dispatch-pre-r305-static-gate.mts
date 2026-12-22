@@ -37,7 +37,8 @@ import {
 import { CONTRACT_CHANGE_EXITS } from '../check-contract-change.ts'
 import { LAYER_BOUNDARIES_EXITS } from '../check-layer-boundaries.ts'
 import { VERDICT_FLIP_EXITS } from '../check-verdict-flip.ts'
-import { gateStaticSpecs, kernelLaneOf } from './pre-enqueue-static-ratchets.mts'
+import { kernelLaneOf } from './kernel-lane.mts'
+import { gateStaticSpecs } from './pre-enqueue-static-ratchets.mts'
 
 type Env = Record<string, string | undefined>
 type Say = (line: string) => void

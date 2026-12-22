@@ -35,7 +35,7 @@ import type { PreEnqueueFailure } from './pre-enqueue-check.mts'
 import { parseFixesPostMergeIds } from './post-merge-p0-fixes-line.mts'
 import { parseP0Id } from './post-merge-p0-id.mts'
 import { PROOF_GT_REPLAY_TIMEOUT_MS } from './pre-enqueue-proof-gt-replay.mts'
-import { kernelLaneOf } from './pre-enqueue-static-ratchets.mts'
+import { kernelLaneOf } from './kernel-lane.mts'
 
 type Env = Readonly<Record<string, string | undefined>>
 type SpawnText = (

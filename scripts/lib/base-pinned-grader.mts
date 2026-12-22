@@ -20,7 +20,7 @@
  * and the grader. The temp tree is removed on every exit.
  */
 import { spawnSync as nodeSpawnSync, type SpawnSyncReturns } from 'node:child_process'
-import { shellQuote } from './heavy-script-offload.mts'
+import { shellQuote } from './shell-quote.mts'
 import { INFRA_FAULT_EXIT } from './merge-infra-verdict.mts'
 
 type Env = Readonly<Record<string, string | undefined>>
