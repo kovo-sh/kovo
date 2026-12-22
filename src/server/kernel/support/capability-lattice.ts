@@ -98,6 +98,8 @@ const norm = (v: string | null | undefined): string =>
 const edgeKey = (inferior: string, superior: string): string => `${inferior}${SEP}${superior}`
 const isRec = (v: unknown): v is Record<string, unknown> =>
   Boolean(v) && typeof v === 'object' && !Array.isArray(v)
+/** Veto polarity: `success`, or an `unstable` outcome that may be one. */
+const mayBeServed = (o: CapabilityOutcome): boolean => o === 'success' || o === 'unstable'
 const pass = (reasonCode: string): FactPredicateOutcome => ({ ok: true, reasonCode })
 const fail = (rejectedBy: string, failedStage: string): FactPredicateOutcome => ({
   ok: false,
@@ -123,22 +125,43 @@ function isGraphqlAuthzDenial(json: unknown): boolean {
 }
 
 /**
- * c60-9ec9e66aef: `f`'s one sealed response JSON reading ({@link sealedResponseJsonReadings}), or `null` when the wire
- * text is cut or its readings differ (a repeated key whose first copy serves what its last-wins fold hides): fail closed.
+ * `f`'s response JSON as one sealed reading ({@link sealedResponseJsonReadings}), or `ambiguous` when the wire text is
+ * cut or its readings differ (a repeated key whose first copy serves what its last-wins fold hides).
  */
-export function soleResponseJson(f: FactExchange): unknown {
+type SoleResponseReading =
+  | { readonly kind: 'sole'; readonly json: unknown }
+  | { readonly kind: 'ambiguous' }
+const AMBIGUOUS: SoleResponseReading = Object.freeze({ kind: 'ambiguous' })
+
+function soleResponseReading(f: FactExchange): SoleResponseReading {
   const sealed = sealedResponseJsonReadings(f)
-  if (sealed.kind === 'cut') return null
+  if (sealed.kind === 'cut') return AMBIGUOUS
   const canon = new Set(sealed.readings.map(r => canonValue(r)))
-  return canon.size === 1 && !canon.has(null) ? sealed.readings[0] : null
+  return canon.size === 1 && !canon.has(null)
+    ? Object.freeze({ kind: 'sole', json: sealed.readings[0] })
+    : AMBIGUOUS
 }
 
-/** Only 401/403 or an all-authz GraphQL envelope (in its one sealed reading) is `denied`. */
+/** c60-9ec9e66aef: `f`'s one sealed response JSON reading, or `null` when it is ambiguous (fail closed). */
+export function soleResponseJson(f: FactExchange): unknown {
+  const sole = soleResponseReading(f)
+  return sole.kind === 'sole' ? sole.json : null
+}
+
+/**
+ * Only 401/403 or an all-authz GraphQL envelope (in its one sealed reading) is `denied`. pmr-5b283de37076: an ambiguous
+ * GraphQL 2xx body (cut, or readings that differ) is `unstable` (it may be a denial): never a not-denied `neutral` /
+ * `success` fall-through, so every veto position that reads `denied` or `unstable` still fires.
+ */
 export function classifyCapabilityOutcome(f: CapabilityFact): CapabilityOutcome {
   if (f.replayVerified === false) return 'unstable'
   if (isHttpAuthDenied(f.status)) return f.isSubstantive ? 'neutral' : 'denied'
   if (!isHttp2xx(f.status)) return 'neutral'
-  if (f.transport === 'graphql' && isGraphqlAuthzDenial(soleResponseJson(f))) return 'denied'
+  if (f.transport === 'graphql') {
+    const sole = soleResponseReading(f)
+    if (sole.kind === 'ambiguous') return 'unstable'
+    if (isGraphqlAuthzDenial(sole.json)) return 'denied'
+  }
   return f.semanticOutcome === 'ok' && f.isSubstantive && !f.hasTypedDenialError
     ? 'success'
     : 'neutral'
@@ -535,10 +558,12 @@ function buildTenantLattice(cells: TenantCells): TenantCapabilityLattice {
   }
   const counter = new Set<string>(),
     edges = new Map<string, Set<string>>()
-  // Counter cells are operation-wide (any object).
+  // Counter cells are operation-wide (any object). An `unstable` fact (replay disagreement, ambiguous GraphQL body) may be
+  // either outcome: it counts on BOTH counter sides (veto polarity), never silently.
   for (const byActor of cells.op.values()) {
     for (const [p, sp] of byActor)
-      for (const [q, sq] of byActor) if (p !== q && sp.s > 0 && sq.d > 0) counter.add(edgeKey(p, q))
+      for (const [q, sq] of byActor)
+        if (p !== q && sp.s + sp.u > 0 && sq.d + sq.u > 0) counter.add(edgeKey(p, q))
   }
   // Witness edge: byte-identical request AND operation-wide purity for both principals, never against a counter.
   for (const [exact, byActor] of cells.exact) {
@@ -779,7 +804,8 @@ export function evaluateSuperiorTargetMutation(
     if (
       who !== t &&
       who &&
-      o === 'denied' &&
+      // Veto polarity: an `unstable` fact may be a denial.
+      (o === 'denied' || o === 'unstable') &&
       f !== m &&
       mayFollowM(f) &&
       sameCell.some(
@@ -787,7 +813,8 @@ export function evaluateSuperiorTargetMutation(
           g !== m &&
           norm(g.canonicalActor) === who &&
           mayPrecedeM(g) &&
-          classifyCapabilityOutcome(g) === 'success',
+          // Veto polarity: an `unstable` prior fact may be a success.
+          mayBeServed(classifyCapabilityOutcome(g)),
       )
     )
       return fail('revocation_not_target_specific', 'capability_readback')
