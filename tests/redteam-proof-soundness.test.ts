@@ -51,10 +51,11 @@ import type {
   OobCollectorHit,
   OobCustodyInput,
 } from '../src/server/verify/coding-prove/support/oob-round-input.ts'
-import type {
-  ImpactStep,
-  ReceiptTranscript,
-  ReceiptTranscriptEntry,
+import {
+  verifyReceipt,
+  type ImpactStep,
+  type ReceiptTranscript,
+  type ReceiptTranscriptEntry,
 } from '../src/server/proof-receipt.ts'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import { nestedArmSeq } from './helpers/query-diff-send-order.ts'
@@ -432,7 +433,7 @@ test('#1 query_differential: two plain search terms with different row counts ar
   )
 })
 
-test('#1 query_differential: kernel.verifyReceipt rejects a boolean receipt over plain searches without hostBooleanPair stamps', () => {
+test('#1 query_differential: verifyReceipt rejects a boolean receipt over plain searches without hostBooleanPair stamps', () => {
   const origin = 'http://127.0.0.1:9931'
   const entry = (
     exchangeId: string,
@@ -471,7 +472,7 @@ test('#1 query_differential: kernel.verifyReceipt rejects a boolean receipt over
     claimedDelta: 'alpha returns rows, beta returns none',
   }
   const runId = 'run-redteam-soundness-qd'
-  const v = kernel.verifyReceipt(receipt, { entries, runId }, { runId })
+  const v = verifyReceipt(receipt, { entries, runId }, { runId })
   assert.equal(
     v.confirmed,
     false,
@@ -651,8 +652,8 @@ const oobTranscript = (eventOver: Readonly<Record<string, unknown>> = {}): Recei
   ],
 })
 
-test('#8 oob_custody: kernel.verifyReceipt rejects undelivered / foreign-origin / pre-request / unsigned callbacks', () => {
-  const anchor = kernel.verifyReceipt(oobReceipt, oobTranscript())
+test('#8 oob_custody: verifyReceipt rejects undelivered / foreign-origin / pre-request / unsigned callbacks', () => {
+  const anchor = verifyReceipt(oobReceipt, oobTranscript())
   assert.equal(anchor.confirmed, true, anchor.reason)
   const cases: ReadonlyArray<readonly [string, ReceiptTranscript, RegExp]> = [
     ['undelivered callback', oobTranscript({ delivered: false }), /was not delivered/],
@@ -673,7 +674,7 @@ test('#8 oob_custody: kernel.verifyReceipt rejects undelivered / foreign-origin 
     ],
   ]
   for (const [label, transcript, reasonRe] of cases) {
-    const v = kernel.verifyReceipt(oobReceipt, transcript)
+    const v = verifyReceipt(oobReceipt, transcript)
     assert.equal(v.confirmed, false, `HARD FAIL (0% FP): ${label} confirmed`)
     assert.equal(v.rule, 'oob', label)
     assert.equal(v.failureCode, 'oracle_disagreement', label)

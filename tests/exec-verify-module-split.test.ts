@@ -6,11 +6,9 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 
-import { mintKernelConfirmedVerdict } from '../src/server/kernel/index.ts'
 import * as facade from '../src/server/verify/inline/exec-verify.ts'
 import { ExecVerifier, type ExecVerifyHost } from '../src/server/verify/inline/exec-verify.ts'
 import * as identity from '../src/server/verify/inline/exec-verify-finding-identity.ts'
-import * as findingStore from '../src/server/verify/inline/exec-verify-finding-store.ts'
 import * as replayFeedback from '../src/server/replay-feedback.ts'
 import * as replayVerifier from '../src/server/verify/replay/replay-verifier.ts'
 import { persistedAgentScriptOf } from '../src/server/verify/replay/replay-verifier.ts'
@@ -61,25 +59,18 @@ const RUN = {
 } as unknown as Run
 
 describe('exec-verify facade re-exports', () => {
-  test('finding-identity and OOB spec matching resolve to the sibling bindings', () => {
+  test('finding-identity helpers resolve to the sibling bindings', () => {
     const pairs: Array<[unknown, unknown]> = [
       [facade.agentProofAttribution, identity.agentProofAttribution],
       [facade.bindConfirmedFindingIdentity, identity.bindConfirmedFindingIdentity],
       [facade.cweFamilyForReceiptClass, identity.cweFamilyForReceiptClass],
       [facade.isLiveRuntimeVerificationRun, identity.isLiveRuntimeVerificationRun],
-      [facade.probeCanaryClass, identity.probeCanaryClass],
       [facade.replayUnclassifiedConfirmationNote, identity.replayUnclassifiedConfirmationNote],
-      [facade.findOobMatchingReplaySpec, findingStore.findOobMatchingReplaySpec],
     ]
     for (const [fromFacade, fromSibling] of pairs) assert.equal(fromFacade, fromSibling)
   })
 
   test('re-exported helpers keep their behavior', () => {
-    assert.deepEqual(facade.probeCanaryClass('xxe:general_entity (https://app.test)'), {
-      vulnClass: 'xxe',
-      origin: 'https://app.test',
-      param: null,
-    })
     const live = { capabilityTier: 1, sourceMode: 'public' } as const
     assert.equal(facade.isLiveRuntimeVerificationRun(live, true), true)
     assert.equal(
@@ -90,36 +81,6 @@ describe('exec-verify facade re-exports', () => {
 })
 
 describe('ExecVerifier delegation to split modules', () => {
-  test('convertOobPromotions keeps its early exits (no promotions, closed store, non-running run)', () => {
-    const { storage, calls } = fakeStorage({ runThrows: true })
-    const verifier = verifierWith(storage)
-    assert.equal(verifier.convertOobPromotions(RUN.id, []), 0)
-    assert.equal(calls.length, 0, 'empty promotions never touch storage')
-    const promotions = [
-      { subscription: { id: 'sub-1', canaryId: 'canary-1' } },
-    ] as unknown as Parameters<ExecVerifier['convertOobPromotions']>[1]
-    assert.equal(verifier.convertOobPromotions(RUN.id, promotions), 0)
-    // DA2-L08 P0-1: a closed store defers the claimed promotion to the outbox instead of dropping it.
-    assert.equal(verifier.unackedOobPromotions(RUN.id), 1)
-    const idle = fakeStorage()
-    assert.equal(verifierWith(idle.storage).convertOobPromotions(RUN.id, promotions), 0)
-    assert.deepEqual(
-      idle.calls.map(c => c.op),
-      ['run'],
-    )
-  })
-
-  test('persistReceiptFinding refuses origins without an approved asset', () => {
-    const { storage, calls } = fakeStorage()
-    // H2: the input carries the kernel's minted witness, so the refusal tested here is the approved-asset exit.
-    const verification = mintKernelConfirmedVerdict({ confirmed: true, reason: 'kernel confirmed' })
-    const input = { origin: 'https://other.test', verification } as unknown as Parameters<
-      ExecVerifier['persistReceiptFinding']
-    >[1]
-    assert.equal(verifierWith(storage).persistReceiptFinding(RUN, input), false)
-    assert.equal(calls.length, 0)
-  })
-
   test('restoreSupersededDependents and baselineFinding read through the host storage', () => {
     const row = { id: 'baseline-row' }
     const { storage, calls } = fakeStorage({ rows: [], row })

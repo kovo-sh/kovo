@@ -18,7 +18,6 @@ import type { DeclarativeReplaySpec } from '../src/replay-spec.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import { Execution } from '../src/server/execution.ts'
-import { probeCanaryClass } from '../src/server/verify/inline/exec-verify.ts'
 import type { ExecVerifier } from '../src/server/verify/inline/exec-verify.ts'
 import { RETIRED_LEGACY_SPEC_REASON, verifyReplaySpec } from '../src/server/verify/replay/replay-verifier.ts'
 import { proofReceiptMode } from '../src/server/proof-receipt.ts'
@@ -430,15 +429,6 @@ test('M0 receipt: mode env is off/shadow/strict, defaults to strict, and only NO
   }
 })
 
-test('M0: canary purpose classifier only accepts probe-minted ssrf/xxe canaries', () => {
-  assert.deepEqual(probeCanaryClass('engine:ssrf:url (http://127.0.0.1:7777)'), { vulnClass: 'ssrf', origin: 'http://127.0.0.1:7777', param: 'url' })
-  assert.deepEqual(probeCanaryClass('ssrf:callback:dns (https://api.example)'), { vulnClass: 'ssrf', origin: 'https://api.example', param: 'callback' })
-  assert.deepEqual(probeCanaryClass('xxe:general_entity (https://api.example)'), { vulnClass: 'xxe', origin: 'https://api.example', param: null })
-  assert.equal(probeCanaryClass('jwt-jku (https://api.example)'), null)
-  assert.equal(probeCanaryClass('template:openapi-31 (https://api.example)'), null)
-  assert.equal(probeCanaryClass('engine:ssrf:url'), null)
-})
-
 // ============================================================================
 // Cut 2 — real verify + patch retest carry the receipt
 // ============================================================================
@@ -507,7 +497,7 @@ test('M0: legacy http_chain replay is retired and sends no requests on a real re
 })
 
 // ============================================================================
-// Cut 2 — pending_oob promotion becomes a runtime_confirmed finding
+// Cut 2 — a drained late pending_oob callback never becomes a confirmed finding
 // ============================================================================
 
 test('M0: a late blind pending_oob callback for an SSRF canary never becomes a confirmed finding', async (t) => {
