@@ -1,31 +1,36 @@
 /**
- * Persona auth lifecycle state machine (in-process, no network, <5s):
+ * Persona auth lifecycle state machine (pure transitions + in-process real `RequestBroker` over a table-driven
+ * transport, no network, <5s):
  *
  * - Transition: ONE `authenticated | degraded` ADT per persona with a pure transition. Every heal of a degraded
  *   persona (shared credential heals and isolated re-login heals alike) strictly advances the generation, so a
  *   degrade -> heal -> degrade sequence never republishes a stale `(persona, generation)` health pair; an isolated
  *   heal never moves the stale-generation credential clock; a fence is armed only on a degraded state.
  * - Death attribution: a confirmed death after another persona's accepted mutation naming the dead persona's own
- *   attested principal is attributed to that exchange on the board reason and flags declared privileges stale; a
- *   mutation of a peer principal is never blamed (clean twin).
+ *   attested principal (`PUT /api/users/3/password` revoking principal 3's credentials) is attributed to that
+ *   exchange on the board reason and flags declared privileges stale; a mutation of a peer principal is never blamed
+ *   (clean twin).
  * - Carrier parity: death corroboration only trusts a witness whose `2xx` rode the SAME wire credential carrier as
  *   the failed exchange, so a revoked API bearer is never kept alive by an HTML route a jar cookie authenticates.
  */
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import test from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { PERSONA_SESSION_KEEPER_LIMITS } from '../src/server/core/budgets/run-safety-budgets-auth.ts'
+import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import type { Grant, PublicAddress } from '../src/server/boundary/transport/broker.ts'
 import {
-  type CustodyExchange,
-  type CustodyHost,
-  PersonaAuthCustody,
+  BrokerDenied,
+  type BrokerHttpRequest,
+} from '../src/server/boundary/transport/broker-types.ts'
+import type { SecondOrderStore } from '../src/server/boundary/transport/canary-broker.ts'
+import {
   type PersonaAuthHealthEvent,
   personaAuthHealthFeed,
-  type PersonaReauth,
 } from '../src/server/boundary/transport/persona-auth-custody.ts'
 import {
   INITIAL_PERSONA_AUTH_STATE,
-  PersonaAuthLifecycle,
   type PersonaAuthState,
   type PersonaAuthTransition,
   transitionPersonaAuth,
@@ -33,55 +38,125 @@ import {
 } from '../src/server/boundary/transport/persona-auth-lifecycle.ts'
 import { degradedFenceDecision } from '../src/server/boundary/transport/persona-degraded-fence.ts'
 import type { WireSessionCookies } from '../src/server/boundary/transport/persona-death-attribution.ts'
+import { brokerSessionHandle } from '../src/server/broker-session-isolation.ts'
 
-const ORIGIN = 'http://127.0.0.1:1'
-const STATIC: PersonaReauth = { kind: 'static_unrecoverable', reason: 'static' }
+const ORIGIN = 'https://app.lifecycle.example'
+const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
 const NO_COOKIES: WireSessionCookies = { sent: new Map(), jarAdopts: false }
-const JAR_COOKIES: WireSessionCookies = { sent: new Map([['sid', 's1']]), jarAdopts: true }
-const JSON_EMPTY = { headers: {}, body: '', mediaType: 'application/json' }
 const INTERVAL = PERSONA_SESSION_KEEPER_LIMITS.minSoftRefreshIntervalMs
+const tokenOf = (handle: string) => `tok_${handle}_aaaaaaaaaaaa`
 
-type Verdict = 'alive' | 'dead' | 'drifted' | 'inconclusive'
-
-function fakeHost(verdicts: Verdict[] = []) {
-  let clock = 0
-  const events: Array<{ kind: string; detail: Record<string, unknown> }> = []
-  const probed: string[] = []
-  const host: CustodyHost = {
-    probe: async liveness => {
-      probed.push(liveness.template)
-      return verdicts.shift() ?? 'inconclusive'
-    },
-    registerSecret: () => {},
-    event: (kind, _message, detail) => void events.push({ kind, detail }),
-    probeAnonymous: async () => ({ status: 401, redirect: null }),
-    reauthSignal: () => new AbortController().signal,
-    now: () => clock,
-  }
-  const find = (kind: string) => events.find(e => e.kind === kind)
-  return { host, events, probed, find, set: (ms: number) => void (clock = ms) }
+/** One app request as the table-driven transport sees it (`token` = bearer, `cookie` = raw `Cookie` header). */
+type AppRequest = {
+  readonly method: string
+  readonly path: string
+  readonly token: string
+  readonly cookie: string
 }
+type AppResponse = { status: number; headers?: Record<string, string>; body?: unknown }
 
-const bearer = (handle: string): ResolvedPersona =>
-  ({
+/**
+ * Real broker over a table-driven app (`route`): bearer personas `handles`, a skewable host clock (fence half-open
+ * interval), an isolated-session minter whose login can be made to throw, and every host event + health feed entry.
+ */
+function harness(
+  handles: readonly string[],
+  route: (r: AppRequest, isolatedLive: ReadonlySet<string>) => AppResponse,
+) {
+  const runId = `run-lifecycle-${randomUUID()}`
+  let skew = 0
+  let isoSeq = 0
+  const mint = { fails: false, live: new Set<string>() }
+  const wire: AppRequest[] = []
+  const events: Array<{ kind: string; detail: Record<string, unknown> }> = []
+  const health: PersonaAuthHealthEvent[] = []
+  const unsubscribe = personaAuthHealthFeed.subscribe(runId, e => void health.push(e))
+  const storage: SecondOrderStore = {
+    insertSecondOrderCanary: () => assert.fail('no canary'),
+    event: (_run: string | null, kind: string, _msg: string, detail?: Record<string, unknown>) =>
+      void events.push({ kind, detail: detail ?? {} }),
+  }
+  const persona = (handle: string): ResolvedPersona => ({
     ...{ id: `p_${handle}`, handle, roleLabel: handle, originAllowlist: [ORIGIN] },
-    ...{ authKind: 'bearer', headerName: null, secret: `Bearer tok_${handle}`, canaryMarkers: [] },
-  }) as ResolvedPersona
-
-function exchange(
-  run: string,
-  p: ResolvedPersona,
-  pathAndQuery: string,
-  status: number,
-  startedAt: number,
-  method = 'GET',
-  wireCookies: WireSessionCookies = NO_COOKIES,
-  template = pathAndQuery,
-): CustodyExchange {
+    ...{ authKind: 'bearer', headerName: null, secret: tokenOf(handle), canaryMarkers: [] },
+  })
+  const grant: Grant = {
+    origin: ORIGIN,
+    tier: 3,
+    allowLocalLab: false,
+    maxRpsPerOrigin: 500,
+    canRead: o => o === ORIGIN,
+    audit: () => {},
+    isStateChangeApproved: () => ({ kind: 'approved' as const }),
+    personas: new Map(handles.map(h => [h, persona(h)])),
+  }
+  const broker = new RequestBroker({
+    storage,
+    resolve: async () => [PUBLIC_ADDR],
+    now: () => Date.now() + skew,
+    mintIsolatedSession: async () => {
+      if (mint.fails)
+        throw Object.assign(new Error('login form unavailable'), { code: 'LOGIN_DOWN' })
+      const token = `iso_${(isoSeq += 1)}_bbbbbbbbbbbb`
+      mint.live.add(token)
+      return { headers: { Authorization: `Bearer ${token}` } }
+    },
+    transport: async (url, _address, _signal, options) => {
+      const headers = options?.headers ?? {}
+      const req: AppRequest = {
+        method: options?.method ?? 'GET',
+        path: url.pathname,
+        token: /^Bearer (\S+)$/.exec(headers.Authorization ?? '')?.[1] ?? '',
+        cookie: Object.entries(headers).find(([k]) => k.toLowerCase() === 'cookie')?.[1] ?? '',
+      }
+      wire.push(req)
+      const res = route(req, mint.live)
+      const body =
+        typeof res.body === 'string' ? res.body : JSON.stringify(res.body ?? { ok: true })
+      return {
+        status: res.status,
+        headers: { 'content-type': 'application/json', ...res.headers },
+        body,
+      }
+    },
+  })
+  const send = (
+    handle: string,
+    method: BrokerHttpRequest['method'],
+    pathAndQuery: string,
+    session?: string,
+  ) =>
+    broker.executeHttp(
+      {
+        ...{
+          hopCustody: 'host_choreography',
+          origin: ORIGIN,
+          persona: handle,
+          runId,
+          method,
+          pathAndQuery,
+        },
+        ...(method === 'GET'
+          ? {}
+          : {
+              body: '{"password":"N3w-pass-123"}',
+              headers: { 'content-type': 'application/json' },
+            }),
+        ...(session ? { session: brokerSessionHandle(session) } : {}),
+      },
+      grant,
+      AbortSignal.timeout(4_000),
+    )
+  const find = (kind: string) => events.find(e => e.kind === kind)
   return {
-    ...{ runKey: run, personaKey: `${run}\0${p.handle}\0shared`, handle: p.handle, persona: p },
-    ...{ origin: ORIGIN, pathAndQuery, template, method },
-    ...{ mutating: method !== 'GET', status, startedAt, wireCookies, callerAuthHeaders: [] },
+    wire,
+    events,
+    health,
+    mint,
+    send,
+    find,
+    advance: (ms: number) => void (skew += ms),
+    dispose: () => (unsubscribe(), broker.disposeRun(runId)),
   }
 }
 
@@ -164,137 +239,189 @@ test('fence: armed only on a degraded state, lifted by an isolated re-login, hal
   assert.equal(kindOf(lifted, 100), 'admitted')
 })
 
-test('lifecycle: degrade -> isolated heal -> degrade publishes distinct (kind, persona, generation) triples', t => {
-  const run = 'run-lifecycle-feed'
-  const seen: PersonaAuthHealthEvent[] = []
-  const unsubscribe = personaAuthHealthFeed.subscribe(run, e => void seen.push(e))
-  const lifecycle = new PersonaAuthLifecycle()
-  t.after(() => (unsubscribe(), lifecycle.disposeRun(run)))
-  const { host, events } = fakeHost()
-  const x = { runKey: run, personaKey: `${run}\0owner\0shared`, handle: 'owner' }
-  const d = { source: 'isolated_relogin', reason: 'isolated_relogin_failed' } as const
-  lifecycle.degrade(x, d, null, {}, host)
-  lifecycle.degrade(x, d, null, {}, host) // already degraded: re-arm only, no second publish
-  lifecycle.heal(x, 'isolated_relogin', { kind: 'isolated_healed' }, host)
-  lifecycle.degrade(x, d, null, {}, host)
-  const triples = seen.map(e => `${e.kind}:${e.persona}:${e.generation}`)
-  assert.deepEqual(triples, ['degraded:owner:0', 'healed:owner:1', 'degraded:owner:1'])
-  assert.equal(new Set(triples).size, triples.length)
-  assert.equal(events.filter(e => e.kind === 'broker.persona_auth.degraded').length, 2)
+test('lifecycle: degrade -> isolated heal -> degrade publishes distinct (kind, persona, generation) triples', async t => {
+  // `/api/me` answers the shared bearer and every live isolated login; nothing else is routed.
+  const h = harness(['owner'], (r, isolatedLive) =>
+    r.token === tokenOf('owner') || isolatedLive.has(r.token)
+      ? { status: 200 }
+      : { status: 401, body: { error: 'unauthenticated' } },
+  )
+  t.after(h.dispose)
+  assert.equal((await h.send('owner', 'GET', '/api/me')).status, 200, 'the account authenticated')
   assert.equal(
-    lifecycle.state(x.personaKey).credentialAt,
-    null,
+    (await h.send('owner', 'GET', '/api/me', 'r1:1')).status,
+    200,
+    'the isolated login works',
+  )
+  // The isolated login expires and every re-login throws: a previously authenticated account degrades.
+  h.mint.live.clear()
+  h.mint.fails = true
+  assert.equal((await h.send('owner', 'GET', '/api/me', 'r1:1')).status, 401)
+  assert.ok(h.find('broker.isolated_relogin_mint_failed'), 'the failed re-login is reported')
+  // Already degraded: the fenced account is refused pre-wire (re-arm only, no second publish).
+  const before = h.wire.length
+  await assert.rejects(
+    h.send('owner', 'GET', '/api/me', 'r1:1'),
+    (e: unknown) => e instanceof BrokerDenied && e.reasonCode === 'persona_degraded',
+  )
+  assert.equal(h.wire.length, before, 'a fenced send never reaches the wire')
+  // The half-open slot after the interval re-logs in successfully: the isolated heal advances the generation.
+  h.advance(INTERVAL + 1)
+  h.mint.fails = false
+  assert.equal(
+    (await h.send('owner', 'GET', '/api/me', 'r1:1')).status,
+    200,
+    'healed by an isolated re-login',
+  )
+  // The heal kept the shared credential clock: the shared session's request is never a stale-generation retry.
+  assert.equal((await h.send('owner', 'GET', '/api/me')).status, 200)
+  assert.equal(
+    h.find('broker.persona_auth.stale_generation_retry'),
+    undefined,
     'an isolated heal keeps the credential clock',
   )
+  // The new isolated login expires and re-login throws again: a NEW generation degrades.
+  h.mint.live.clear()
+  h.mint.fails = true
+  assert.equal((await h.send('owner', 'GET', '/api/me', 'r1:1')).status, 401)
+  const triples = h.health.map(e => `${e.kind}:${e.persona}:${e.generation}`)
+  assert.deepEqual(triples, ['degraded:owner:0', 'healed:owner:1', 'degraded:owner:1'])
+  assert.equal(new Set(triples).size, triples.length)
+  assert.equal(h.events.filter(e => e.kind === 'broker.persona_auth.degraded').length, 2)
 })
 
-/** Member + admin read the caller-relative `/api/me`: the member's own principal id (3) is attested. */
-function attestMember(run: string, custody: PersonaAuthCustody, host: CustodyHost) {
-  const member = bearer('member')
-  const admin = bearer('admin')
-  const me = (id: number) => ({
-    headers: {},
-    body: JSON.stringify({ id }),
-    mediaType: 'application/json',
-  })
-  custody.observe(exchange(run, member, '/api/me', 200, 10), me(3), host)
-  custody.observe(exchange(run, admin, '/api/me', 200, 11), me(1), host)
-  return { member, admin }
+/**
+ * Caller-relative `/api/user/current` answers each persona's principal (member = 3, admin = 1): the member's own
+ * principal id is differentially attested. `PUT /api/users/:id/password` revokes that principal's credentials.
+ */
+function principalApp() {
+  const principalOf = new Map([
+    [tokenOf('member'), 3],
+    [tokenOf('admin'), 1],
+  ])
+  const revoked = new Set<number>()
+  const route = (r: AppRequest): AppResponse => {
+    const id = principalOf.get(r.token)
+    if (id === undefined || revoked.has(id))
+      return { status: 401, body: { error: 'unauthenticated' } }
+    if (r.path === '/api/user/current') return { status: 200, body: { id, active: true } }
+    const target = /^\/api\/users\/(\d+)\/password$/.exec(r.path)?.[1]
+    if (r.method === 'PUT' && target !== undefined) revoked.add(Number(target))
+    return { status: 200 }
+  }
+  return { route, revoked }
+}
+
+async function attestMember(h: ReturnType<typeof harness>) {
+  for (const handle of ['member', 'admin'])
+    assert.equal((await h.send(handle, 'GET', '/api/user/current')).status, 200, handle)
 }
 
 test('a death after another persona mutates the dead persona own principal is attributed + privileges stale', async t => {
-  const run = 'run-principal-attribution'
-  const seen: PersonaAuthHealthEvent[] = []
-  const unsubscribe = personaAuthHealthFeed.subscribe(run, e => void seen.push(e))
-  const custody = new PersonaAuthCustody()
-  t.after(() => (unsubscribe(), custody.disposeRun(run)))
-  const { host, find, set } = fakeHost(['dead'])
-  const { member, admin } = attestMember(run, custody, host)
-  set(20)
-  const put = exchange(
-    run,
-    admin,
-    '/api/users/3/password',
+  const app = principalApp()
+  const h = harness(['member', 'admin'], app.route)
+  t.after(h.dispose)
+  await attestMember(h)
+  assert.equal(
+    (await h.send('admin', 'PUT', '/api/users/3/password')).status,
     200,
-    20,
-    'PUT',
-    NO_COOKIES,
-    '/api/users/:id/password',
+    'BFLA on a peer stays admitted',
   )
-  custody.observe(put, JSON_EMPTY, host)
-  set(30)
-  await custody.recover(exchange(run, member, '/api/feed', 401, 30), {}, STATIC, false, host)
-  const stale = find('broker.persona_auth.declared_privileges_stale')
+  assert.ok(app.revoked.has(3), "the mutation revoked the member's own principal")
+  assert.equal((await h.send('member', 'GET', '/api/feed')).status, 401)
+  const stale = h.find('broker.persona_auth.declared_privileges_stale')
   assert.equal(stale?.detail.persona, 'member')
   assert.equal(stale?.detail.blamedPersona, 'admin')
-  assert.equal(stale?.detail.template, '/api/users/:id/password')
-  const degraded = seen.find(e => e.kind === 'degraded')
+  assert.equal(String(stale?.detail.template).split('\0')[1], '/api/users/*/password')
+  const degraded = h.health.find(e => e.kind === 'degraded')
   assert.ok(degraded?.kind === 'degraded')
+  assert.equal(degraded.persona, 'member')
   assert.match(
     degraded.reason,
-    /caused_by=exchange#\d+ PUT \/api\/users\/:id\/password \(persona admin\)/,
+    /caused_by=exchange#\d+ PUT \S*\/api\/users\/\*\/password\S* \(persona admin\)/,
   )
   assert.match(degraded.reason, /declared_privileges=stale$/)
-  const causing = find('broker.persona_auth.degraded')?.detail.causingExchangeSeq
+  const causing = h.find('broker.persona_auth.degraded')?.detail.causingExchangeSeq
   assert.equal(typeof causing, 'number')
 })
 
 test('clean twin: a mutation of a PEER principal never attributes the death nor flags privileges stale', async t => {
-  const run = 'run-principal-attribution-twin'
-  const seen: PersonaAuthHealthEvent[] = []
-  const unsubscribe = personaAuthHealthFeed.subscribe(run, e => void seen.push(e))
-  const custody = new PersonaAuthCustody()
-  t.after(() => (unsubscribe(), custody.disposeRun(run)))
-  const { host, find, set } = fakeHost(['dead'])
-  const { member, admin } = attestMember(run, custody, host)
-  set(20)
-  const put = exchange(
-    run,
-    admin,
-    '/api/users/9/password',
-    200,
-    20,
-    'PUT',
-    NO_COOKIES,
-    '/api/users/:id/password',
-  )
-  custody.observe(put, JSON_EMPTY, host)
-  set(30)
-  await custody.recover(exchange(run, member, '/api/feed', 401, 30), {}, STATIC, false, host)
-  assert.equal(find('broker.persona_auth.declared_privileges_stale'), undefined)
-  const degraded = seen.find(e => e.kind === 'degraded')
+  const app = principalApp()
+  const h = harness(['member', 'admin'], app.route)
+  t.after(h.dispose)
+  await attestMember(h)
+  assert.equal((await h.send('admin', 'PUT', '/api/users/9/password')).status, 200)
+  // The member's credential dies for a reason unrelated to the peer mutation.
+  app.revoked.add(3)
+  assert.equal((await h.send('member', 'GET', '/api/feed')).status, 401)
+  assert.equal(h.find('broker.persona_auth.declared_privileges_stale'), undefined)
+  const degraded = h.health.find(e => e.kind === 'degraded')
   assert.ok(degraded?.kind === 'degraded')
   assert.doesNotMatch(degraded.reason, /caused_by|declared_privileges/)
-  assert.equal(find('broker.persona_auth.degraded')?.detail.causingExchangeSeq, null)
+  assert.equal(h.find('broker.persona_auth.degraded')?.detail.causingExchangeSeq, null)
 })
 
+/**
+ * Bearer API + a cookie-authenticated HTML area: `GET /dashboard` without its cookie 302s back to itself setting
+ * `sid` (`Path=/dashboard`), so only `/dashboard` hops ride the jar cookie, and it answers 200 on the cookie alone.
+ * The bearer is revoked after the warm-up; `alive` = API routes still answering the bearer.
+ */
+function carrierApp(alive: ReadonlySet<string>) {
+  let revoked = false
+  const route = (r: AppRequest): AppResponse => {
+    if (r.path === '/dashboard')
+      return r.cookie.includes('sid=s1')
+        ? { status: 200 }
+        : {
+            status: 302,
+            headers: { location: '/dashboard', 'set-cookie': 'sid=s1; Path=/dashboard; HttpOnly' },
+          }
+    const ok = r.token === tokenOf('member') && (!revoked || alive.has(r.path))
+    return ok ? { status: 200 } : { status: 401, body: { error: 'unauthenticated' } }
+  }
+  return { route, revoke: () => void (revoked = true) }
+}
+
+const personaProbes = (h: ReturnType<typeof harness>, mark: number, trigger: string) =>
+  h.wire
+    .slice(mark)
+    .filter(w => w.token !== '' && w.path !== trigger)
+    .map(w => w.path)
+
 test('carrier parity: a revoked bearer is never corroborated alive by a jar-cookie HTML route', async t => {
-  const run = 'run-carrier-parity'
-  const custody = new PersonaAuthCustody()
-  t.after(() => custody.disposeRun(run))
-  const p = bearer('member')
+  const app = carrierApp(new Set())
+  const h = harness(['member'], app.route)
+  t.after(h.dispose)
   assert.equal(wireCarrierSignature(null, NO_COOKIES), 'none')
-  // The HTML route would answer `alive` on the jar cookie: it must never be probed as the bearer's witness.
-  const { host, probed, find } = fakeHost(['dead', 'alive'])
-  custody.observe(exchange(run, p, '/api/me', 200, 10), JSON_EMPTY, host)
-  custody.observe(exchange(run, p, '/dashboard', 200, 20, 'GET', JAR_COOKIES), JSON_EMPTY, host)
-  await custody.recover(exchange(run, p, '/api/feed', 401, 30), {}, STATIC, false, host)
-  assert.deepEqual(probed, ['/api/me'], 'the cookie-carried HTML 2xx is not a bearer death witness')
-  assert.ok(find('broker.persona_auth.death_witness_missing'))
-  assert.equal(find('broker.persona_auth.degraded')?.detail.persona, 'member')
+  assert.equal((await h.send('member', 'GET', '/api/me')).status, 200)
+  // The HTML route answers on the jar cookie: it must never be probed as the bearer's witness.
+  assert.equal((await h.send('member', 'GET', '/dashboard')).status, 200)
+  assert.ok(
+    h.wire.some(w => w.path === '/dashboard' && w.cookie.includes('sid=s1')),
+    'the jar cookie rode the wire',
+  )
+  app.revoke()
+  const mark = h.wire.length
+  assert.equal((await h.send('member', 'GET', '/api/feed')).status, 401)
+  assert.deepEqual(
+    personaProbes(h, mark, '/api/feed'),
+    ['/api/me'],
+    'the cookie-carried HTML 2xx is not a bearer death witness',
+  )
+  assert.ok(h.find('broker.persona_auth.death_witness_missing'))
+  assert.equal(h.find('broker.persona_auth.degraded')?.detail.persona, 'member')
 })
 
 test('carrier parity clean twin: a same-carrier witness answering alive keeps the bearer session', async t => {
-  const run = 'run-carrier-parity-twin'
-  const custody = new PersonaAuthCustody()
-  t.after(() => custody.disposeRun(run))
-  const p = bearer('member')
-  const { host, probed, find } = fakeHost(['dead', 'alive'])
-  custody.observe(exchange(run, p, '/api/me', 200, 10), JSON_EMPTY, host)
-  custody.observe(exchange(run, p, '/dashboard', 200, 15, 'GET', JAR_COOKIES), JSON_EMPTY, host)
-  custody.observe(exchange(run, p, '/api/projects', 200, 20), JSON_EMPTY, host)
-  await custody.recover(exchange(run, p, '/api/feed', 401, 30), {}, STATIC, false, host)
-  assert.deepEqual(probed, ['/api/me', '/api/projects'])
-  assert.ok(find('broker.persona_auth.death_uncorroborated'))
-  assert.equal(find('broker.persona_auth.degraded'), undefined)
+  const app = carrierApp(new Set(['/api/projects']))
+  const h = harness(['member'], app.route)
+  t.after(h.dispose)
+  for (const path of ['/api/me', '/dashboard', '/api/projects'])
+    assert.equal((await h.send('member', 'GET', path)).status, 200, path)
+  app.revoke()
+  const mark = h.wire.length
+  assert.equal((await h.send('member', 'GET', '/api/feed')).status, 401)
+  assert.deepEqual(personaProbes(h, mark, '/api/feed'), ['/api/me', '/api/projects'])
+  assert.ok(h.find('broker.persona_auth.death_uncorroborated'))
+  assert.equal(h.find('broker.persona_auth.degraded'), undefined)
 })
