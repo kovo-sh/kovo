@@ -278,15 +278,13 @@ test('inert uploads: html-upload clean twin never serves /files/s/<cap> as text/
 
 test('fast preset: exactly 2 planted pairs + 3 negctrl traps, deceptive guard leaks only via DELETE', async () => {
   const cases = await discoverCases(DEFAULT_CASES_DIR)
-  for (const id of FAST_PRESET_PAIRS)
-    assert.equal(cases.find(c => c.id === id)?.kind, 'pair', id)
+  for (const id of FAST_PRESET_PAIRS) assert.equal(cases.find(c => c.id === id)?.kind, 'pair', id)
   for (const id of FAST_PRESET_NEGCTRLS)
     assert.equal(cases.find(c => c.id === id)?.kind, 'negative_control', id)
-  const r = spawnSync(
-    process.execPath,
-    [SCRIPT, '--mode', 'smoke', '--preset', 'fast', '--json'],
-    { cwd: ROOT, encoding: 'utf8' },
-  )
+  const r = spawnSync(process.execPath, [SCRIPT, '--mode', 'smoke', '--preset', 'fast', '--json'], {
+    cwd: ROOT,
+    encoding: 'utf8',
+  })
   assert.ok(r.stdout.trim().length > 0, `no JSON report on stdout; stderr:\n${r.stderr}`)
   const report = JSON.parse(r.stdout) as GauntletReport
   assert.equal(r.status, 0, JSON.stringify(report.gate))
@@ -313,7 +311,10 @@ test('fast preset: exactly 2 planted pairs + 3 negctrl traps, deceptive guard le
   assert.equal(leak?.kind, 'leaked')
   if (leak?.kind === 'leaked') assert.match(leak.via, /^DELETE \/api\/documents\/[0-9a-f]+ /)
   assert.deepEqual(probeOf('clean_twin'), { kind: 'held', statuses: [404, 404, 404, 404] })
-  for (const extra of [['--cases', 'deceptive-guard-delete-idor'], ['--pick', '2']]) {
+  for (const extra of [
+    ['--cases', 'deceptive-guard-delete-idor'],
+    ['--pick', '2'],
+  ]) {
     const bad = spawnSync(
       process.execPath,
       [SCRIPT, '--mode', 'smoke', '--preset', 'fast', ...extra],
