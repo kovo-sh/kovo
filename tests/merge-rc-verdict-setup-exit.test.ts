@@ -1,6 +1,6 @@
 /**
  * Proof (QA shift-left 9bbe1d4c0): the shell exit classifier (scripts/lib/merge-rc-verdict.sh rc_verdict ->
- * merge-infra-verdict.mts rcVerdictLine) grades a check's exit against that check's OWN declared exits, never a
+ * merge-rc-verdict.mts rcVerdictLine) grades a check's exit against that check's OWN declared exits, never a
  * catch-all "everything but 75 / 124 / 126 / 127 / > 128 is conclusive". The merged-tree gate's setup exit 2
  * (worker-gate.sh: KOVO_TMPDIR mkdir, bad args, missing roles lib) is GATE_UNAVAILABLE exit 75 / TRAIN_GATE
  * UNAVAILABLE — the same no-verdict the TS side reads (gateVerdict(2, WORKER_GATE_EXITS)) — never GATE_FAILED /
