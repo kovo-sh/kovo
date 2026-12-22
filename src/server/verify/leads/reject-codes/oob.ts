@@ -65,6 +65,9 @@ export const OOB_REJECT_CODES: OracleRejectCodes = {
     // OOB settlement: the host drain observed >= 1 broker callback on the round's canaries that the kernel probe carrier
     // never bound (or a kernel-confirmed callback the carrier re-drain lost). Unattributed evidence, never a refutation.
     oob_callback_unattributed: 'integrity',
+    // The registered round-close drain window closed before the control watch the kernel's latency coverage needs
+    // (`oob_control_window_too_short` with a host drain shortfall): a host scheduling gap, retryable, never refuted.
+    oob_drain_window_shortfall: 'inconclusive',
     // OOB custody settlement relay without a kernel machine code (`prove-host-settlement.ts`): never judged, never refuted.
     oob_custody_rejected: 'inconclusive',
   },

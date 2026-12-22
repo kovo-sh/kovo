@@ -60,6 +60,8 @@ type OobRoundDrain<W, S> =
       readonly watch: W
       readonly callbacks: readonly ProveOobCallback[]
       readonly settled: S
+      /** Control-watch ms the settlement still needed when the registered drain window closed (null: none). */
+      readonly controlWatchShortfallMs: number | null
     }
 
 /** `protocol//host` of a minted URL (not `origin`: a non-special scheme such as `tcp://` has an opaque origin). */
@@ -139,15 +141,30 @@ export async function drainOobRound<W, S>(args: {
   if (watch === null) return { kind: 'custody_missing' }
   const callbacks = await port.drainOobEvents(args.roundTokens, drain.reread)
   let settled = args.settle.run()
-  for (
-    let waitMs = args.settle.pendingMs(settled);
-    waitMs !== null && waitMs <= drain.remainingMs() && !drain.bound.signal.aborted;
-    waitMs = args.settle.pendingMs(settled)
-  ) {
+  let waitMs = args.settle.pendingMs(settled)
+  for (; waitMs !== null && waitMs <= drain.remainingMs() && !drain.bound.signal.aborted; ) {
     await waitWithinDrain(waitMs, drain.bound.signal)
     settled = args.settle.run()
+    waitMs = args.settle.pendingMs(settled)
   }
-  return { kind: 'drained', watch, callbacks: [...callbacks].sort(byReceiptOrder), settled }
+  // A settlement still needing control-watch time here was cut off by the host drain window, never by the target.
+  const sorted = [...callbacks].sort(byReceiptOrder)
+  return { kind: 'drained', watch, callbacks: sorted, settled, controlWatchShortfallMs: waitMs }
+}
+
+/** Host code: the registered drain window closed before the control watch the kernel needs (`inconclusive`). */
+export const OOB_DRAIN_WINDOW_SHORTFALL = 'oob_drain_window_shortfall'
+/** The kernel's control-watch coverage reason (`oob_control_window_too_short`). */
+const OOB_CONTROL_WINDOW_TOO_SHORT = 'oob_control_window_too_short'
+
+/**
+ * The round's reject code after the drain: a kernel `oob_control_window_too_short` is a target refutation only when
+ * the drain left no control-watch shortfall; a host drain-window cutoff settles as `oob_drain_window_shortfall`.
+ */
+export function oobDrainRejectCodeOf(kernelCode: string, controlWatchShortfallMs: number | null): string {
+  return kernelCode === OOB_CONTROL_WINDOW_TOO_SHORT && controlWatchShortfallMs !== null
+    ? OOB_DRAIN_WINDOW_SHORTFALL
+    : kernelCode
 }
 
 /** A round-close drain that did not complete: its host facts are the rejection's structured witness. */

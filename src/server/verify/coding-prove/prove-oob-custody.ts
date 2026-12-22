@@ -67,6 +67,7 @@ import {
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import {
   drainOobRound,
+  oobDrainRejectCodeOf,
   oobRoundDrainReject,
   waitWithinDrain,
   type OobRoundDrainIncomplete,
@@ -156,11 +157,11 @@ export const OOB_CALLBACK_UNATTRIBUTED = 'oob_callback_unattributed'
 /** The causal `oob_callback` leaf's reason for a probe canary no connecting listener receipt carried. */
 export const OOB_NO_CONNECTION_HIT = 'oob_no_connection_hit'
 
-/** The round's reject code: a no-hit is a refutation only when the broker drain observed no callback at all. */
-export function oobRejectCodeOf(kernelCode: string, observedCallbacks: number): string {
-  return kernelCode === OOB_NO_CONNECTION_HIT && observedCallbacks >= 1
+/** The round's reject code: a no-hit refutes only with zero drained callbacks; a drain shortfall never refutes. */
+export function oobRejectCodeOf(code: string, callbacks: number, shortfallMs: number | null): string {
+  return code === OOB_NO_CONNECTION_HIT && callbacks >= 1
     ? OOB_CALLBACK_UNATTRIBUTED
-    : kernelCode
+    : oobDrainRejectCodeOf(code, shortfallMs)
 }
 
 export const OOB_MINT_USAGE =
@@ -715,7 +716,7 @@ export async function attestRoundOobCustody(args: {
           ? 'oob_causal_unarmed'
           : l.kind === 'unbound' && l.reason === 'control_trigger_missing'
             ? 'oob_control_trigger_missing'
-            : oobRejectCodeOf(kernelCode, callbacks.length)
+            : oobRejectCodeOf(kernelCode, callbacks.length, drained.controlWatchShortfallMs)
     args.onCounter?.(`coding_prove.oob.custody_rejected.${reasonCode}`)
     const diagnostic =
       oobTriggerLineageFact(settled.lineage) +
