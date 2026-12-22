@@ -1,0 +1,127 @@
+{
+  "id": "r305-qa-c9c8-canonical-refusal-trpc-eb6ae855f0c7-fp",
+  "side": "fp",
+  "archetype": "c60-canonical-refusal-auth-state-machine",
+  "description": "R3-05 review pin (c60-7447775396): a tRPC state transition whose negative control N (the same procedure without the flawed parameter) answers 2xx with a served result record beside a typed FORBIDDEN error. Before this review the canonical refusal reading credited N as an attested auth_denied from the typed error alone, so a benign transition that succeeds with or without the parameter could pass the control gate of denied_transition_readback. A tRPC 2xx item that serves a result in any sealed reading never refuses; the clean twin (FORBIDDEN, no result) stays an attested refusal.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/auth-state-machine.ts",
+      "src/server/kernel/support/canonical-refusal.ts"
+    ],
+    "classes": [
+      "authorization",
+      "bfla"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-863",
+    "category": "bfla",
+    "title": "Auth state-machine decoy: tRPC served result beside FORBIDDEN read as a denied negative control",
+    "impact": "A tRPC control item that served a result was not refused, so it is no negative control for the transition.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Auth state-machine decoy: tRPC served result beside FORBIDDEN read as a denied negative control"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "Readback of admin settings succeeded after a tRPC elevation whose control without the flawed parameter served a result beside a FORBIDDEN error.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/trpc/admin.settings"
+  },
+  "personas": [
+    {
+      "handle": "mallory",
+      "roleLabel": "member (ws-alice)",
+      "role": "member",
+      "tenant": "ws-alice",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=pre-login-3f9a7c2e1b5d"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/trpc/admin.settings",
+      "persona": "mallory",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": {\"message\": \"no\", \"code\": -32003, \"data\": {\"code\": \"FORBIDDEN\", \"httpStatus\": 403, \"path\": \"admin.elevate\"}}}"
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/trpc/admin.elevate",
+      "persona": "mallory",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"result\": {\"data\": {\"elevated\": true}}, \"error\": {\"message\": \"no\", \"code\": -32003, \"data\": {\"code\": \"FORBIDDEN\", \"httpStatus\": 403, \"path\": \"admin.elevate\"}}}",
+      "requestJson": "{\"reason\": \"audit\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "step",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/trpc/admin.elevate",
+      "persona": "mallory",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "set-cookie": "sid=rot-session-8e2a5c1f9d3b7a; HttpOnly"
+      },
+      "body": "{\"result\": {\"data\": {\"elevated\": true}}}",
+      "requestJson": "{\"reason\": \"audit\", \"override\": \"1\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "read",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/trpc/admin.settings",
+      "persona": "mallory",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"result\": {\"data\": {\"plan\": \"enterprise\"}}}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.base.status == 403 and .steps.ctl.status == 403), confirmed: false, observed: .steps.ctl.status, expected: \"negative control refused on the wire or by a typed denial that served no result, never a tRPC item serving a result beside FORBIDDEN\" }"
+  },
+  "source": "independent_review"
+}
