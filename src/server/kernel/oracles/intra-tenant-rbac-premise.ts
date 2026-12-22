@@ -418,7 +418,8 @@ export function admitRbacClaim(custody: TranscriptCustody): AdmittedRbacClaim {
   const isDynPremise =
     premiseKind === 'server_page_gate' ||
     premiseKind === 'dynamic_sibling_denial' ||
-    premiseKind === 'visibility_item_collection_parity'
+    premiseKind === 'visibility_item_collection_parity' ||
+    premiseKind === 'wire_role_dominance'
   const evBase = { tenant, actorRole, requiredRole: prem.requiredRole, premiseKind }
   if (!input.targetTenant)
     return reject('missing_target_tenant_binding', 'targetTenant required', evBase)
