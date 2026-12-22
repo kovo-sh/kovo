@@ -3,8 +3,9 @@
  * zero-regex, zero-wordlist) for reflected / DOM browser execution. The probe navigation's own sealed top-level document
  * load delivered the host-minted sink nonce (the claim's probe), and the leaf judges its own control: the silent clean
  * twin, an independent navigation of the same page without the payload. Judged only on one sealed fact projection:
- *  - twin: a sealed, served document load other than the probe's, on the probe load's origin and operation (the same
- *    page), whose sealed request never carries the nonce (`false` only: an unobservable plane never rules it out);
+ *  - twin: a sealed, served document load other than the probe's, on the probe load's origin, HTTP method and page
+ *    route (`pageRoute`: the same page), whose sealed request never carries the nonce (`false` only: an unobservable
+ *    plane never rules it out);
  *  - reflected: the probe load's sealed request target or raw body (a plane another origin can force a victim's
  *    navigation to send; never only a header) carries the nonce verbatim (the host `carriesNonce` flag alone never
  *    attests delivery); a DOM execution may ride a fragment the wire never sees, so it binds no request plane;
@@ -15,17 +16,23 @@
  *    silent twin (installed, never invoked, no payload, bound to the sealed twin load) all hold; a stored execution
  *    cites a sealed write and never discharges here (`execution_write_mismatch`).
  * P2-2B-Pre-3k3: an authorized stored write (`delivery: stored_write`): a declared `low` / wire-attested credential-free
- * `anon` writer's own sealed, served write planted the host-minted nonce (any tier: `mintedByHost` only), and a DISTINCT
- * viewer's later load (the probe) executed it. Never a boundary claim (`writerOutranked`): the boundary is the second
- * principal. Each seal only vetoes: twin before write before view, the twin the viewer's own visit (same principal), the
- * view's sealed request never carrying the nonce, and writer != viewer (a credentialed write contradicts the viewer's
- * principal AND both hops are broker-attested personas that contradict; a credential-free write's viewer is a
- * broker-attested persona).
+ * `anon` writer's own sealed, committed (`2xx` or Post-Redirect-Get) write planted the host-minted nonce (any tier:
+ * `mintedByHost` only), and a DISTINCT viewer's later load (the probe) executed it. Never a boundary claim
+ * (`writerOutranked`): the boundary is the second principal. Each seal only vetoes: twin before write before view, the
+ * twin the viewer's own visit (same principal), the view's sealed request never carrying the nonce, and writer !=
+ * viewer (a credentialed write contradicts the viewer's principal AND both hops are broker-attested personas that
+ * contradict; a credential-free write's viewer is a broker-attested persona).
  * The leaf carries the sink nonce's base64url entropy (`6` bits per char; the gate admits only `>= 72`-bit nonces).
  */
 import { all, evaluateObligationTree, need } from '../../primitives/obligation-core.ts'
 import type { ObligationUnsat } from '../../primitives/obligation-types.ts'
-import type { CustodyArm, FactEvidenceProjection } from '../../support/typed-outcome.ts'
+import { pageOfHttpUrl } from '../../support/browser-page-route.ts'
+import { bindEvidence } from '../../support/evidence-binding.ts'
+import {
+  exchangeIsPostRedirectGet,
+  type CustodyArm,
+  type FactEvidenceProjection,
+} from '../../support/typed-outcome.ts'
 import { browserSinkGate, type BrowserSinkCustody } from '../adapters/browser-exec-parity.ts'
 import { decodeComponentOrNull } from '../../wire-leaves.ts'
 import { requestCarries, served } from './read-disclosure-effect.ts'
@@ -83,13 +90,44 @@ const miss = (rejectCode: EffectRejectCode, reason: string): Discharge =>
     }),
   })
 
-/** The clean twin renders the probe's page: the same origin and operation (method + route) on the sealed wire. */
-const SAME_PAGE = all(
-  need(
-    { kind: 'same', a: 'probe', b: 'twin', axis: ['origin', 'operation'] },
-    'clean_twin_not_same_page',
-  ),
-)
+/** The sealed load's page (`pageOfHttpUrl`: origin + route); an origin-form target only, else `null`. */
+const pageOf = (arm: CustodyArm) =>
+  arm.fact.pathAndQuery.startsWith('/') && !arm.fact.pathAndQuery.startsWith('//')
+    ? pageOfHttpUrl(`${arm.fact.origin}${arm.fact.pathAndQuery}`)
+    : null
+
+/**
+ * The clean twin renders the probe's page: one origin (bound, `bindEvidence`), one HTTP method and one `pageRoute`
+ * (the `:id` fold extended to an id segment with a literal extension: `/f/<uuidA>.svg` and `/f/<uuidB>.svg` are one
+ * page; `.svg` vs `.png`, or another directory, are not). An unparseable or non-origin-form target fails closed.
+ */
+function samePageRoute(probe: CustodyArm, twin: CustodyArm): boolean {
+  const a = pageOf(probe)
+  const b = pageOf(twin)
+  if (a === null || b === null) return false
+  const origin = {
+    dimension: 'origin',
+    claim: probe.fact.origin,
+    citation: twin.fact.origin,
+  } as const
+  return (
+    bindEvidence([origin]).bound &&
+    probe.fact.method === twin.fact.method &&
+    a.origin === b.origin &&
+    a.pathTemplate === b.pathTemplate
+  )
+}
+
+/**
+ * The stored write committed on the wire: served `2xx`, or the kernel's own Post-Redirect-Get (a same-origin `302` /
+ * `303` of a decoded non-read, never a login sink). A PRG alone may be a validation flash re-rendered to its writer:
+ * `storedViewGate`'s writer != viewer seals rule that out, exactly as for a `2xx` write.
+ */
+function writeCommitted(p: FactEvidenceProjection, write: CustodyArm): boolean {
+  if (served(p, write)) return true
+  const op = p.view.decodedOperation(write.ref)
+  return op.ok && !op.value.isReadOperation && exchangeIsPostRedirectGet(write.fact)
+}
 
 /** The sealed arm a declared exchange id names (`null`: no admitted ledger exchange carries it). */
 function sealedArm(p: FactEvidenceProjection, id: unknown): CustodyArm | null {
@@ -198,7 +236,7 @@ function storedViewGate(
 ): Discharge | null {
   if (c.mint.mintedByHost !== true)
     return miss('causal_effect_unwitnessed', 'stored_nonce_not_host_minted')
-  if (!served(p, write)) return miss('causal_effect_unwitnessed', 'stored_write_unserved')
+  if (!writeCommitted(p, write)) return miss('causal_effect_unwitnessed', 'stored_write_unserved')
   if (requestCarries(p, probe, c.mint.nonce) !== false)
     return miss('causal_effect_unwitnessed', 'stored_render_carries_payload')
   const ids = { probe: probe.fact.exchangeId, twin: twin.fact.exchangeId }
@@ -235,10 +273,8 @@ function evaluateBrowserSinkEffect(
   if (twin === null || twin.fact.exchangeId === probe.fact.exchangeId)
     return miss('causal_spec_malformed', 'clean_twin_unsealed')
   if (!served(p, twin)) return miss('causal_boundary_uncontrolled', 'clean_twin_unserved')
-  const arms = { probe: probe.fact.exchangeId, twin: twin.fact.exchangeId }
-  const page = evaluateObligationTree(SAME_PAGE, p.view, { arms, groups: {} })
-  if (!page.ok)
-    return Object.freeze({ ok: false, rejectCode: 'causal_boundary_uncontrolled', unsat: page })
+  if (!samePageRoute(probe, twin))
+    return miss('causal_boundary_uncontrolled', 'clean_twin_not_same_page')
   // A replayed input that predates the delivery tag, or names an unknown one, fails closed.
   const d: BrowserSinkDelivery<string> | undefined = input.delivery
   const write = d?.kind === 'stored_write' ? sealedArm(p, d.write) : null
