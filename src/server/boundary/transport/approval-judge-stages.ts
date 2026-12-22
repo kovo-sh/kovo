@@ -1,10 +1,16 @@
 import {
+  evaluateLeaseCarrierEligibility,
   evaluateLeaseEligibility,
   hasDestructiveActionToken,
   isPrefixApprovalPattern,
   matchesApprovedEndpointPattern,
 } from '../../approval-pattern.ts'
-import type { LeaseEligibilityCode, LeaseMatchContext } from '../../approval-pattern.ts'
+import type {
+  LeaseEligibilityCode,
+  LeaseEligibilityInput,
+  LeaseEligibilityResult,
+  LeaseMatchContext,
+} from '../../approval-pattern.ts'
 import { evaluateScopeRequest, isReadOnlyHttpMethod } from '../../core/scope/policy.ts'
 import type { EnvironmentMode, MethodOverrideDetection } from '../../core/scope/policy.ts'
 import { isPrivilegeOrCredentialPath } from '../../../domain.ts'
@@ -443,24 +449,45 @@ export function sharedReconStateChangeRefusal(
   pathAndQuery: string,
   disposableTarget: DisposableTargetAttestation = NOT_DISPOSABLE_TARGET,
 ): SharedReconStateChangeRefusal | null {
-  const eligibility = evaluateLeaseEligibility({
+  const leaseInput: LeaseEligibilityInput = {
     ...leaseMatchContext(origin, facts, facts.environmentMode ?? null),
     scope: 'host_nondestructive',
     method: facts.effectiveMethod,
     pathAndQuery,
-  })
+  }
+  const eligibility = evaluateLeaseEligibility(leaseInput)
   if (eligibility.eligible) return null
-  const eligibilityCode = eligibility.code ?? 'not_non_destructive'
-  if (admitsLocalLabDisposableWrite(eligibilityCode, facts, pathAndQuery, disposableTarget))
-    return null
+  const refusal = admittedOverRefusal(eligibility, leaseInput, facts, disposableTarget)
+  if (refusal === null) return null
+  const eligibilityCode = refusal.code ?? 'not_non_destructive'
+  const reason = refusal.reason
   return {
     code: 'shared_recon_destructive_refused',
     eligibilityCode,
     reason:
       `Local-lab shared explore/recon hop refused: ${facts.effectiveMethod} ${pathAndQuery} is not host-classified ` +
-      `non-destructive (${eligibilityCode}${eligibility.reason ? `, ${eligibility.reason}` : ''}); destructive ` +
+      `non-destructive (${eligibilityCode}${reason ? `, ${reason}` : ''}); destructive ` +
       'state changes run only inside an isolated `kovo-run --prove` round so seeded world state survives recon.',
   }
+}
+
+/**
+ * Admits a refused `host_nondestructive` verdict as a local-lab disposable write, or returns the refusal that stands.
+ * `evaluateLeaseEligibility` returns on method / path / floor refusals before its carrier scan, so an admissible code
+ * must also clear `evaluateLeaseCarrierEligibility` (query- and body-carried destructive, privilege or unscannable
+ * fields, GraphQL / JSON-RPC mutations); its refusal code is never admissible.
+ */
+function admittedOverRefusal(
+  eligibility: LeaseEligibilityResult,
+  leaseInput: LeaseEligibilityInput,
+  facts: ApprovalRequestFacts,
+  disposableTarget: DisposableTargetAttestation,
+): LeaseEligibilityResult | null {
+  const code = eligibility.code ?? 'not_non_destructive'
+  if (!admitsLocalLabDisposableWrite(code, facts, leaseInput.pathAndQuery, disposableTarget))
+    return eligibility
+  const carriers = evaluateLeaseCarrierEligibility(leaseInput)
+  return carriers.eligible ? null : carriers
 }
 
 /**
