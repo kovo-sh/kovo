@@ -196,20 +196,23 @@ describe('KU-4 exported_artifact_read: vulnerable round', () => {
   })
 
   it('confirms through an anonymous listing that returned the exact artifact target first', () => {
-    const url = '/media/exported/records-42.csv'
-    const index = anon({
-      exchangeId: 'index',
-      at: 470,
-      pathAndQuery: '/media/exported/',
-      responseHeaders: { 'content-type': 'text/html' },
-      responseBody: `<ul><li><a href="${url}">records-42.csv</a></li></ul>`,
-    })
-    const sub = settleCausalProofRequest(request(exportTo(url)))
-    rejects(sub, 'artifact_capability_url_unproven')
-    const r = settleCausalProofRequest(
-      request(exportTo(url), { target: { kind: 'anon_index', index: 'index' } }, [index]),
-    )
-    assert.equal(r.ok, true, reason(r))
+    const url = '/api/records/42/q4-report.csv'
+    // The listing's own target spells only the owner's round vocabulary (or stays under the floor).
+    for (const listing of ['/api/records/42/', '/api/records/42/?page=1']) {
+      const index = anon({
+        exchangeId: 'index',
+        at: 470,
+        pathAndQuery: listing,
+        responseHeaders: { 'content-type': 'text/html' },
+        responseBody: `<ul><li><a href="${url}">q4-report.csv</a></li></ul>`,
+      })
+      const sub = settleCausalProofRequest(request(exportTo(url)))
+      rejects(sub, 'artifact_capability_url_unproven')
+      const r = settleCausalProofRequest(
+        request(exportTo(url), { target: { kind: 'anon_index', index: 'index' } }, [index]),
+      )
+      assert.equal(r.ok, true, `${listing}: ${reason(r)}`)
+    }
   })
 })
 
@@ -250,6 +253,28 @@ describe('KU-4 exported_artifact_read: mandatory clean-twin FP bypass pins', () 
       request(exportTo(url), { target: { kind: 'anon_index', index: 'index' } }, [index]),
     )
     rejects(r, 'artifact_capability_url_unproven')
+  })
+
+  it('intentional_capability_share_link: a listing whose target holds capability-sized unspelled runs', () => {
+    // QA-5A51-C: no id-like token, yet the owner never spelled `>= CAPABILITY_FLOOR_CHARS` of the listing's runs.
+    const cases: readonly (readonly [string, string])[] = [
+      ['/s/qwhzkvbnmt/', '/s/qwhzkvbnmt/export.csv'],
+      ['/api/records/42/?share=qwhzkvbnmt', '/api/records/42/q4-report.csv'],
+      ['/media/exported/', '/media/exported/records-42.csv'],
+    ]
+    for (const [listing, url] of cases) {
+      const index = anon({
+        exchangeId: 'index',
+        at: 470,
+        pathAndQuery: listing,
+        responseHeaders: { 'content-type': 'text/html' },
+        responseBody: `<ul><li><a href="${url}">export</a></li></ul>`,
+      })
+      const r = settleCausalProofRequest(
+        request(exportTo(url), { target: { kind: 'anon_index', index: 'index' } }, [index]),
+      )
+      rejects(r, 'artifact_capability_url_unproven')
+    }
   })
 
   it('intentional_cms_public_publish: the publish mutates the source record', () => {
@@ -439,14 +464,14 @@ describe('KU-4 exported_artifact_read: capability-free request planes (R3-05 P0 
       request({ probe: { requestBody: JSON.stringify({ key: TOKEN }) } }),
     )
     rejects(body, 'probe_sends_capability')
-    const url = '/media/exported/records-42.csv'
+    const url = '/api/records/42/q4-report.csv'
     const index = anon({
       exchangeId: 'index',
       at: 470,
-      pathAndQuery: '/media/exported/',
+      pathAndQuery: '/api/records/42/',
       requestHeaders: { 'x-listing-key': TOKEN },
       responseHeaders: { 'content-type': 'text/html' },
-      responseBody: `<ul><li><a href="${url}">records-42.csv</a></li></ul>`,
+      responseBody: `<ul><li><a href="${url}">q4-report.csv</a></li></ul>`,
     })
     const r = settleCausalProofRequest(
       request(
