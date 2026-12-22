@@ -579,7 +579,7 @@ export async function createLabNetworkOnSubnetSlot(input: {
   /** Resolved stack services that join the bridge (primary + compose sidecars). */
   serviceCount: number
   /** Extra `--label` argv pairs stamped at the bridge's atomic creation (a fork bridge's role/owner labels). */
-  extraLabelArgs?: readonly string[]
+  extraLabelArgs: readonly string[]
   signal?: AbortSignal
 }): Promise<LabSubnetAllocation> {
   const allocator = sharedLabSubnetAllocator
@@ -593,7 +593,7 @@ export async function createLabNetworkOnSubnetSlot(input: {
           input.runId,
           input.networkName,
           claim.subnet,
-          input.extraLabelArgs ?? [],
+          input.extraLabelArgs,
         ),
         input.signal,
       )
