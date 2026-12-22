@@ -231,8 +231,11 @@ export interface RuntimeBrowserVisitResult {
   readonly documentLoad?: RuntimeBrowserDocumentLoad
   /** Passive subresource gate facts; absent when the port drove no isolated scoped-browser visit. */
   readonly subresources?: RuntimeBrowserSubresources
-  /** Hydration quiescence outcome; absent when the port drove no isolated scoped-browser visit. */
-  readonly hydration?: RuntimeBrowserHydration
+  /**
+   * The visit's hydration quiescence outcome (every visit is an isolated scoped-browser visit): only a `quiesced` visit
+   * was observed settled, so only there is a silent binding (zero callbacks) evidence of absence.
+   */
+  readonly hydration: RuntimeBrowserHydration
   /**
    * Lossless redacted wire frames of the visit (one JSONL record per frame), when a scratch dir was bound, plus the
    * run-shared append-only wire index (`/kovo-shared/wire-index.jsonl`) every frame's request template joined.

@@ -23,6 +23,7 @@ import {
 import { inertMintOf } from '../src/server/verify/coding-prove/prove-browser-exec-twin-controls.ts'
 import type { RenderSweepBrowserPort } from '../src/server/verify/coding-prove/prove-browser-render-sweep.ts'
 import type { ArmedVisitFacts } from '../src/server/verify/coding-prove/prove-browser.ts'
+import type { RuntimeBrowserHydration } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { ProveConsoleBuffer } from '../src/server/verify/coding-prove/prove-console.ts'
 import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
 import { ProveRoundClock } from '../src/server/verify/coding-prove/prove-realm-microtasks.ts'
@@ -31,6 +32,7 @@ import {
   type RoundState,
 } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { browserExecTestHost, sealedLoad } from './helpers/browser-exec-causal-host.ts'
+import { QUIESCED_HYDRATION } from './helpers/browser-visit-outcome.ts'
 
 const RUN_ID = 'run-browser-exec-twin-controls'
 const ORIGIN = 'http://127.0.0.1:9'
@@ -90,6 +92,7 @@ function factsOf(href: string, html: string, armed: string, atMs: number): Armed
   const calls = [...html.matchAll(/__kovoAttestExecution\("([^"]*)"\)/g)].map(m => m[1])
   const callbackCount = calls.filter(c => c === armed).length
   return {
+    hydration: QUIESCED_HYDRATION,
     renderedMarkupCarriesNonce: callbackCount > 0,
     callback:
       callbackCount > 0 ? { frameOrigin: ORIGIN, attestedAtMs: atMs, frameUrl: href } : null,
@@ -167,7 +170,7 @@ const settleSync = (state: RoundState, oracle: string) =>
   settleBrowserExecRound(state, { oracle, script: '' }, HOST, () => 'low')
 
 /** The round's browser binding over the page model, recording every host control visit. */
-function browserOf(model: PageModel) {
+function browserOf(model: PageModel, hydration: RuntimeBrowserHydration = QUIESCED_HYDRATION) {
   const visits: { url: string; persona: string; armed: string }[] = []
   const counters: string[] = []
   const port: RenderSweepBrowserPort = {
@@ -180,6 +183,7 @@ function browserOf(model: PageModel) {
       const endedAtMs = startedAtMs + 1
       return {
         kind: 'loaded',
+        hydration,
         documentLoad,
         startedAtMs,
         endedAtMs,
@@ -357,6 +361,36 @@ describe('B4 reflected inert-mint auto-control', () => {
     assert.equal(out.reasonCode, 'browser_exec_inert_control_fired')
     assert.match(out.hint ?? '', /inert-mint control/)
     assert.ok(counters.includes('coding_prove.browser_exec.inert_control.fired'))
+  })
+
+  it('never reads a silent control whose hydration budget closed first as silent (unrun, 0 FP)', async () => {
+    const { state, model } = reflectedRound('reflects')
+    const exhausted: RuntimeBrowserHydration = {
+      kind: 'budget_exhausted',
+      cycles: 3,
+      inflightRequests: 2,
+      elapsedMs: 30_000,
+    }
+    const { sweep, visits, counters } = browserOf(model, exhausted)
+    const out = await settleAsync(state, 'xss_reflected', sweep)
+    assert.equal(visits.length, 1, 'the control visit ran')
+    assert.equal(out.confirmed, false)
+    assert.equal(out.reasonCode, 'browser_exec_inert_control_unrun')
+    assert.match(out.hint ?? '', /hydration_unsettled/)
+    assert.ok(counters.includes('coding_prove.browser_exec.inert_control.unrun'))
+    assert.ok(!counters.includes('coding_prove.browser_exec.inert_control.silent'))
+    // Clean twin: the same silent control on a page observed settled still passes the gate.
+    const settled = reflectedRound('reflects')
+    const twin = await settleAsync(settled.state, 'xss_reflected', browserOf(settled.model).sweep)
+    assert.equal(twin.confirmed, true, twin.hint ?? twin.reasonCode)
+  })
+
+  it('an unsettled control that fired the armed nonce still fails closed as fired', async () => {
+    const { state, model } = reflectedRound('sticky')
+    const unreadable: RuntimeBrowserHydration = { kind: 'unreadable', reason: 'x', elapsedMs: 5 }
+    const out = await settleAsync(state, 'xss_reflected', browserOf(model, unreadable).sweep)
+    assert.equal(out.confirmed, false)
+    assert.equal(out.reasonCode, 'browser_exec_inert_control_fired')
   })
 
   it('fails closed when no round browser can run the control', async () => {

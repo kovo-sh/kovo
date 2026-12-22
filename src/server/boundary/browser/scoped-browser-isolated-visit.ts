@@ -12,6 +12,7 @@ import type { SecondOrderStore } from '../transport/canary-broker-types.ts'
 import type { EgressLoopbackProxy } from '../egress/gateway.ts'
 import { grantAllowsLocalLab } from '../../core/config/index.ts'
 import { redact } from '../../redact.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 import type { NamedSecret } from '../../redact.ts'
 import { seedStorageInitScript } from './session-seed.ts'
 import {
@@ -65,6 +66,8 @@ import {
 import type { DestructiveInputCheck } from './scoped-browser-visit-validation.ts'
 import type {
   AssetOriginScope,
+  BrowserHydrationReport,
+  BrowserVisitFacts,
   BrowserVisitRequest,
   BrowserVisitResult,
   BrowserXhrRecord,
@@ -422,6 +425,24 @@ function validateIsolatedVisit(host: IsolatedBrowserHost, req: BrowserVisitReque
   return { tier, initialOrigin, targetUrl, actions, validatedFetch }
 }
 
+/** The closed visit outcome of `facts`: the visit's hydration quiescence kind is its outcome `kind`. */
+function visitOutcomeOf(
+  facts: BrowserVisitFacts,
+  hydration: BrowserHydrationReport,
+): BrowserVisitResult {
+  const { quiescence, csp } = hydration
+  switch (quiescence.kind) {
+    case 'quiesced':
+      return { ...facts, kind: quiescence.kind, hydration: { quiescence, csp } }
+    case 'budget_exhausted':
+      return { ...facts, kind: quiescence.kind, hydration: { quiescence, csp } }
+    case 'unreadable':
+      return { ...facts, kind: quiescence.kind, hydration: { quiescence, csp } }
+    default:
+      return assertNever(quiescence, 'BrowserHydrationQuiescence')
+  }
+}
+
 export async function runIsolatedVisit(
   host: IsolatedBrowserHost,
   req: BrowserVisitRequest,
@@ -734,7 +755,7 @@ export async function runIsolatedVisit(
       startedAt: started,
     })
     const report = initiators.withDeniedInitiators(subresources.report())
-    return { ...assembled, subresources: report, hydration }
+    return visitOutcomeOf({ ...assembled, subresources: report }, hydration)
   } finally {
     deadline.removeEventListener('abort', onAbort)
     try {

@@ -25,6 +25,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { unboundBrowserTraces } from './helpers/prove-browser-custody.ts'
 import { unexpectedRuntimeLivePage } from './helpers/live-page-test-fakes.ts'
+import { QUIESCED_HYDRATION } from './helpers/browser-visit-outcome.ts'
 
 const ORIGIN = 'https://app.fixture.test'
 const NONCE = 'pgRewriteNonce_x4Kq9Lm2Zt7w'
@@ -78,6 +79,7 @@ function visitResult(
   return {
     ...{ status: 200, finalUrl, title: '', domText: '', domHtml: '<p>x</p>' },
     ...{ domHtmlTruncated: false, exchangesOmitted: 0, exchanges: [], console: [], steps: [] },
+    hydration: QUIESCED_HYDRATION,
     c8Attested: false,
     c8Attestation: null,
     ...(documentLoad ? { documentLoad } : {}),

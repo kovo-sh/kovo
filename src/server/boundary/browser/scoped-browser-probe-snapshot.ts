@@ -1,7 +1,7 @@
 /**
  * Post-load page capture for {@link ScopedBrowser} (split from `scoped-browser.ts`): the in-page snapshot (DOM, links,
  * forms, cookie/storage key NAMES only, postMessage listeners, canary-first sink traces, selector / same-site fetch
- * probes) and the host-side, egress-sanitized assembly of the {@link BrowserVisitResult}. Execution attestation is
+ * probes) and the host-side, egress-sanitized assembly of the {@link BrowserVisitFacts}. Execution attestation is
  * verified strictly on the host via the facade-owned `buildVerifiedTraceSinks`.
  */
 import type { BrokerExchangeResult } from '../transport/broker.ts'
@@ -20,7 +20,7 @@ import type {
   BrowserPostMessageHandlerPreview,
   BrowserRedirectSummary,
   BrowserSelectorResult,
-  BrowserVisitResult,
+  BrowserVisitFacts,
   BrowserXhrRecord,
   PlaywrightPage,
 } from './scoped-browser-types.ts'
@@ -360,10 +360,13 @@ export interface ProbeVisitResultInput {
   startedAt: number
 }
 
-/** Egress-sanitized visit result for isolated visits and session steps (C-8 host attestation decides the canary). */
+/**
+ * Egress-sanitized visit facts for isolated visits and session steps (C-8 host attestation decides the canary); the
+ * visit wraps them with its hydration outcome into the closed `BrowserVisitResult`.
+ */
 export async function assembleProbeVisitResult(
   input: ProbeVisitResultInput,
-): Promise<BrowserVisitResult> {
+): Promise<BrowserVisitFacts> {
   const { page, snapshot, origin, exchanges, exchangeIds, blockedOrigins } = input
   const { actionResults } = input.actions
   const finalUrlRaw = page.url()

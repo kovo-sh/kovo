@@ -37,6 +37,7 @@ import {
   unexpectedHandleLivePage,
   unexpectedRuntimeLivePage,
 } from './helpers/live-page-test-fakes.ts'
+import { QUIESCED_HYDRATION } from './helpers/browser-visit-outcome.ts'
 
 const APP = 'http://127.0.0.1:9'
 
@@ -60,6 +61,7 @@ function emptyVisit(url: string): RuntimeBrowserVisitResult {
     console: [],
     steps: [],
     c8Attested: false,
+    hydration: QUIESCED_HYDRATION,
     c8Attestation: null,
   }
 }

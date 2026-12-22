@@ -24,7 +24,7 @@ const HOST = {
   browser_exec_executing_page_unattributed: 'inconclusive',
   browser_exec_write_actor_ambiguous: 'inconclusive',
   browser_exec_twin_quiesce_breach: 'inconclusive',
-  // An armed visit's hydration budget closed before the page settled: its silent binding was never observed.
+  // An armed visit was never observed settled (budget closed / settle cycle unreadable): its silent binding proves nothing.
   browser_exec_probe_hydration_unsettled: 'inconclusive',
   browser_exec_twin_hydration_unsettled: 'inconclusive',
   // A live page's own script surface (route handler, nonce-carrying URL or typed value) could have delivered the nonce.

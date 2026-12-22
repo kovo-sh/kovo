@@ -26,6 +26,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { recordedBrowserTraces, unboundBrowserTraces } from './helpers/prove-browser-custody.ts'
 import { unexpectedRuntimeLivePage } from './helpers/live-page-test-fakes.ts'
+import { QUIESCED_HYDRATION } from './helpers/browser-visit-outcome.ts'
 
 const ORIGIN = 'https://app.fixture.test'
 const NONCE = 'c82TraceNonce_q7Lm2Rk9Xw4p'
@@ -75,6 +76,7 @@ function visitResult(url: string, executed: boolean): RuntimeBrowserVisitResult 
     ...{ status: 200, finalUrl: url, title: '', domText: '', domHtml: '<p>&lt;b&gt;</p>' },
     ...{ domHtmlTruncated: false, exchangesOmitted: 0, exchanges: [], console: [], steps: [] },
     c8Attested: executed,
+    hydration: QUIESCED_HYDRATION,
     c8Attestation: {
       ...{ verified: executed, callbackCount: callbacks.length, rejectedAttempts: 0 },
       ...{ frameOrigin: executed ? ORIGIN : null, attestedAtMs: executed ? 1 : null },

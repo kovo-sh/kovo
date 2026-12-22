@@ -39,6 +39,7 @@ import {
   proveHostTestPorts,
 } from './helpers/prove-host-test-ports.ts'
 import { unexpectedRuntimeLivePage } from './helpers/live-page-test-fakes.ts'
+import { QUIESCED_HYDRATION } from './helpers/browser-visit-outcome.ts'
 
 type RenderMode = 'raw' | 'escaped' | 'csp'
 
@@ -102,6 +103,7 @@ function loopbackBrowser(origin: string, armedNonces: string[]): ProveBrowserPor
       ...{ status: res.status, finalUrl: url, title: '', domText: '', domHtml: html },
       ...{ domHtmlTruncated: false, exchangesOmitted: 0, exchanges: [], console: [], steps: [] },
       c8Attested: callbackCount > 0,
+      hydration: QUIESCED_HYDRATION,
       c8Attestation:
         armed === undefined
           ? null

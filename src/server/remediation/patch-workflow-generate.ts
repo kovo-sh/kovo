@@ -20,6 +20,11 @@ import {
 } from '../runtime/llm/provider.ts'
 import { personaForHopActor } from '../core/dedup/root-violation-edge.ts'
 import { UNGUARDED_REQUESTS } from '../boundary/browser/wire-tap-request-guard.ts'
+import type {
+  BrowserDomSinkTrace,
+  BrowserVisitResult,
+} from '../boundary/browser/scoped-browser-types.ts'
+import { assertNever } from '../run-status.ts'
 import {
   findReplaySpecStepBody,
   normalizeReplayHttpMethod,
@@ -374,13 +379,53 @@ const hopActorPersona = (scope: HopReplayScope) =>
     scope.s.defaultAttackerPersona,
   )
 
+/** A silent retest visit the host never observed settled. */
+interface UnsettledRetestVisit {
+  readonly kind: 'unsettled'
+  readonly visitKind: Exclude<BrowserVisitResult['kind'], 'quiesced'>
+}
+
+/** Retest trace sinks: attested binding sinks first, else canary-bearing DOM sink traces. */
+function retestSinkTagsOf(
+  attestedSinks: readonly string[] | undefined,
+  domSinkTraces: readonly BrowserDomSinkTrace[],
+): string[] {
+  return attestedSinks?.length
+    ? [...attestedSinks]
+    : domSinkTraces.filter(s => s.containsCanary).map(s => s.sink)
+}
+
+/**
+ * A retest visit's host-observed sinks, per closed visit outcome. `unsettled` = the page was never observed settled
+ * (hydration budget closed / settle cycle unreadable) and no sink fired: its silence proves nothing, so it never signs
+ * an empty-sink trace (which the fixed gate would read as "impact not reproduced").
+ */
+function retestSinksOf(
+  visit: BrowserVisitResult,
+): { readonly kind: 'observed'; readonly sinks: string[] } | UnsettledRetestVisit {
+  switch (visit.kind) {
+    case 'quiesced':
+      return { kind: 'observed', sinks: retestSinkTagsOf(visit.attestedSinks, visit.domSinkTraces) }
+    case 'budget_exhausted':
+    case 'unreadable': {
+      const sinks = retestSinkTagsOf(visit.attestedSinks, visit.domSinkTraces)
+      return sinks.length > 0 ? { kind: 'observed', sinks } : { kind: 'unsettled', visitKind: visit.kind }
+    }
+    default:
+      return assertNever(visit, 'BrowserVisitResult')
+  }
+}
+
+/** A signed retest browser trace, or a silent visit the host never observed settled (nothing signed). */
+type RetestBrowserTrace = { readonly kind: 'signed'; readonly status: number | null } | UnsettledRetestVisit
+
 /** Visits the hop target in ScopedBrowser (sink hook on) and records a host-signed browser trace. */
 async function visitAndSignBrowserTrace(
   scope: HopReplayScope,
   browser: HopBrowser,
   persona: ReturnType<typeof hopActorPersona>,
   pathAndQuery: string,
-) {
+): Promise<RetestBrowserTrace> {
   const { ctx, nextTs, signingKey } = scope.s
   const { hop, signal } = scope.hopCtx
   const { override, edgeCorrIds } = scope
@@ -397,10 +442,10 @@ async function visitAndSignBrowserTrace(
     ctx.grant,
     signal ?? AbortSignal.timeout(30_000),
   )
+  const observed = retestSinksOf(visit)
+  if (observed.kind === 'unsettled') return observed
+  const { sinks } = observed
   const traceId = `retest-trace-${hop.hopId}-${randomUUID().slice(0, 8)}`
-  const sinks = visit.attestedSinks?.length
-    ? [...visit.attestedSinks]
-    : visit.domSinkTraces.filter(s => s.containsCanary).map(s => s.sink)
   const traceBase: Omit<HostBrowserTrace, 'hostSignature'> = {
     id: traceId,
     origin: visit.origin,
@@ -414,8 +459,13 @@ async function visitAndSignBrowserTrace(
     hostSignature: signHostRecord(traceBase, signingKey),
   })
   scope.acc.replayedBrowserTraceIds.push(traceId)
-  return visit
+  return { kind: 'signed', status: visit.status }
 }
+
+/** The fail-closed reason of a silent retest visit the host never observed settled. */
+const unsettledReason = (hopId: string, visitKind: string) =>
+  `ScopedBrowser replay of hop "${hopId}" never observed the page settle (${visitKind}) and no sink fired: ` +
+  'its silence proves nothing.'
 
 /** Pure-browser hop: re-binds fresh producer values into the URL and replays it via ScopedBrowser. */
 async function replayBrowserOnlyHop(
@@ -442,14 +492,21 @@ async function replayBrowserOnlyHop(
     }
   }
   try {
-    const visit = await visitAndSignBrowserTrace(scope, browser, persona, visitPath)
+    const trace = await visitAndSignBrowserTrace(scope, browser, persona, visitPath)
+    if (trace.kind === 'unsettled') {
+      return {
+        outcome: 'inconclusive',
+        errorCode: 'BROWSER_REPLAY_UNSETTLED',
+        reason: unsettledReason(hop.hopId, trace.visitKind),
+      }
+    }
     return {
       outcome: 'succeeded',
       entries,
       browserTraces,
       replayedExchangeIds,
       replayedBrowserTraceIds,
-      ...(visit.status !== null ? { httpStatus: visit.status } : {}),
+      ...(trace.status !== null ? { httpStatus: trace.status } : {}),
     }
   } catch (err) {
     return {
@@ -469,13 +526,20 @@ async function traceBrowserAfterHttp(
   const { entries, replayedExchangeIds } = scope.acc
   const persona = hopActorPersona(scope)
   try {
-    await visitAndSignBrowserTrace(
+    const trace = await visitAndSignBrowserTrace(
       scope,
       browser,
       persona,
       scope.override?.pathAndQuery ?? hop.target.pathAndQuery ?? '/',
     )
-    return null
+    if (trace.kind === 'signed') return null
+    return {
+      outcome: 'inconclusive',
+      errorCode: 'BROWSER_REPLAY_UNSETTLED',
+      entries,
+      replayedExchangeIds,
+      reason: unsettledReason(hop.hopId, trace.visitKind),
+    }
   } catch (err) {
     return {
       outcome: 'inconclusive',
