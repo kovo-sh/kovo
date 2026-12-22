@@ -418,11 +418,15 @@ export type CliLabSeedReport = FixtureSnapshotTelemetry & {
 
 export interface CliLabSeed {
   readonly generation: CliSeedGeneration
-  /** Hand the rehydrated ext host to the run's LabRunner: its resolver map reaches the run's cross-site browser. */
+  /**
+   * Hand the rehydrated ext host to the run's LabRunner: its resolver map reaches the run's cross-site browser. `signal`
+   * bounds the attach-mode engine read (with the runner's registered probe timeout).
+   */
   bindRun(
     runId: string,
     runner: Pick<LabRunner, 'bindExternalServices'>,
     scope: LabRunAttachScope,
+    signal: AbortSignal,
   ): Promise<void>
   /** Restore + verify the generation at the run boundary, close the ext host, and drop the snapshot. */
   close(): Promise<CliLabSeedReport>
@@ -455,8 +459,8 @@ export async function openCliLabSeed(
     const opened = ext
     return {
       generation,
-      bindRun: async (runId, runner, scope) => {
-        await runner.bindExternalServices(runId, opened.binding, scope)
+      bindRun: async (runId, runner, scope, signal) => {
+        await runner.bindExternalServices(runId, opened.binding, scope, signal)
       },
       close: async () => {
         try {

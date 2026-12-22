@@ -369,6 +369,7 @@ describe('LabRunner -> LiveRunSession -> bindLiveSeamCrossSiteOrigin resolver wi
           },
         },
         { kind: 'lab' },
+        new AbortController().signal,
       )
       // No lab booted under the run: the eBPF sensor reports an unmapped cgroup, never a fabricated watch.
       const ebpf = runHost.ebpfSensorStatus()
@@ -443,6 +444,7 @@ describe('LabRunner -> LiveRunSession -> bindLiveSeamCrossSiteOrigin resolver wi
             close: () => runHost.close(),
           },
           { kind: 'lab' },
+          new AbortController().signal,
         ),
         /not an allowlisted lab external alias/,
       )

@@ -718,6 +718,7 @@ test('LabRunner: attach scope rides the attach fork router and binds eBPF sensor
       close: async () => undefined,
     },
     labRunAttachScope(false, ORIGIN),
+    new AbortController().signal,
   )
   assert.deepEqual(sensed?.containers, [PRIMARY_ID])
 })

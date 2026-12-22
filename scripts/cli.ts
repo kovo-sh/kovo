@@ -428,7 +428,10 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
     })
     scanSentinel.attach(runId)
     const runScope = labRunAttachScope(labHandle !== undefined, validatedOrigins[0] ?? '') // booted lab, else attached origin
-    if (sensorsHandoff.kind === 'opened') await labRunner.bindExternalServices(runId, sensorsHandoff.binding, runScope)
+    // The attach-mode engine read is bounded by the operator discovery budget and the registered probe timeout.
+    if (sensorsHandoff.kind === 'opened') {
+      await labRunner.bindExternalServices(runId, sensorsHandoff.binding, runScope, AbortSignal.timeout(discoveryMs))
+    }
     if (labHandle) labRunner.adoptLabTarget(runId, labHandle.runId) // `kovo.targetLogs` reads the CLI-booted lab directly
     diag.runId = runId
     diag.stage = 'scan'
@@ -442,7 +445,7 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
       })
       stampSeedManifestIntake(storage, runId, seedGeneration.manifest) // durable: /kovo-shared/seed-manifest.json
       // split-horizon: the IdP alias reaches the run's cross-site browser; sensors watch the booted / attached stack
-      await labSeed?.bindRun(runId, labRunner, runScope)
+      await labSeed?.bindRun(runId, labRunner, runScope, AbortSignal.timeout(discoveryMs))
     }
     if (externalReport) stampExternalReportIntake(storage, runId, externalReport) // durable: never benchmark-eligible
     stampFocusEndpointsIntake(storage, runId, opts.focusEndpoints) // dev-only focus: never benchmark-eligible

@@ -154,6 +154,7 @@ describe('W0-C lab-scoped P6A sensors over the live run spine', () => {
             close: async () => undefined,
           },
           { kind: 'lab' },
+          new AbortController().signal,
         )
         t.after(() => labRunner.stopLabTarget(runId))
       },
