@@ -20,10 +20,12 @@ import {
 } from '../../src/server/verify/replay/kernel-input-snapshot.ts'
 import {
   assertBothSides,
+  assertFailsClosedLike,
   idSlotRequest,
   kernel,
   META,
   prove,
+  settled,
   type Family,
 } from './projector-parity-harness.ts'
 
@@ -75,15 +77,6 @@ function canonical(v: unknown): unknown {
   )
 }
 
-type Settled<T> = { readonly kind: 'ok'; readonly value: T } | { readonly kind: 'threw'; readonly error: string }
-function settled<T>(f: () => T): Settled<T> {
-  try {
-    return { kind: 'ok', value: f() }
-  } catch (e) {
-    return { kind: 'threw', error: e instanceof Error ? `${e.name}: ${e.message}` : String(e) }
-  }
-}
-
 /**
  * One pin: the projector's causal KIS equals the reference capture; returns the reference verdict, or `null` for a
  * pin the incumbent path itself throws on (a retired shape), which the projector path must fail on identically.
@@ -94,8 +87,7 @@ function assertPinParity(pin: SealerPin): boolean | null {
     captureCausalProofSnapshot(pin.request, kernel.evaluateCausalProof(pin.request), META),
   )
   if (capture.kind === 'threw') {
-    const got = settled(() => prove(req))
-    assert.equal(got.kind === 'threw' ? got.error : 'settled', capture.error, `${pin.id}: failure differs`)
+    assertFailsClosedLike(pin.id, req, capture.error)
     return null
   }
   const reference = capture.value

@@ -122,6 +122,28 @@ export function slotRequest(family: Family, input: unknown) {
   return request(family, facts, custodyOf(r, new Set(keys)))
 }
 
+/** A thunk's value, or the error it threw (`name: message`). */
+export type Settled<T> =
+  | { readonly kind: 'ok'; readonly value: T }
+  | { readonly kind: 'threw'; readonly error: string }
+export function settled<T>(f: () => T): Settled<T> {
+  try {
+    return { kind: 'ok', value: f() }
+  } catch (e) {
+    return { kind: 'threw', error: e instanceof Error ? `${e.name}: ${e.message}` : String(e) }
+  }
+}
+
+/**
+ * A case the incumbent path throws on (a malformed or retired input): the projector path fails closed too, either by
+ * the identical throw or by a typed refusal before any kernel call; it never settles a verdict.
+ */
+export function assertFailsClosedLike(label: string, req: MinimalProveRequest, refError: string): void {
+  const got = settled(() => MINIMAL_KOVO_SDK.prove(req))
+  if (got.kind === 'threw') assert.equal(got.error, refError, `${label}: failure differs`)
+  else assert.equal(got.value.kind, 'refused', `${label}: settled a case the incumbent refuses`)
+}
+
 /** The projector's settlement, or a failure naming the refusal. */
 export function prove(req: MinimalProveRequest) {
   const out: ProjectionOutcome = MINIMAL_KOVO_SDK.prove(req)
@@ -153,6 +175,9 @@ interface VerdictCore {
 /**
  * A direct family: the projector's family-stamped verdict is the reference verdict exactly (confirmed, reject code,
  * every evidence byte, and the frozen receipt envelope of a confirmation); the reference matches the fixture's pin.
+ * The one sanctioned difference is EARLIER fail-closed: an input missing a field the kernel input type requires is
+ * refused before any kernel call (`missing_slot` naming that absent field), and only where the reference rejects too.
+ * Returns how the projector settled.
  */
 export function assertDirectParity(
   label: string,
@@ -160,10 +185,20 @@ export function assertDirectParity(
   req: MinimalProveRequest,
   reference: unknown,
   expected: { readonly confirmed: boolean },
-): void {
+): 'verdict' | 'pre_kernel_refusal' {
   const ref = reference as VerdictCore
   assert.equal(ref.confirmed, expected.confirmed, `${label}: reference drifted from its pin`)
-  const result = prove(req)
+  const out = MINIMAL_KOVO_SDK.prove(req)
+  if (out.kind === 'refused') {
+    const { refusal } = out
+    assert.equal(refusal.code, 'missing_slot', `${label}: refused ${JSON.stringify(refusal)}`)
+    assert.ok(refusal.code === 'missing_slot')
+    const custody = (req as unknown as { readonly custody: Rec }).custody
+    assert.equal(custody[refusal.slot] ?? null, null, `${label}: refused a present field`)
+    assert.equal(ref.confirmed, false, `${label}: refused a case the kernel confirms`)
+    return 'pre_kernel_refusal'
+  }
+  const result = out.result
   assert.equal(result.kind, 'direct', `${label}: expected a direct verdict`)
   assert.ok(result.kind === 'direct')
   assert.equal(result.family, family)
@@ -173,6 +208,7 @@ export function assertDirectParity(
   assert.equal(Object.isFrozen(got), Object.isFrozen(ref), `${label}: receipt envelope differs`)
   assert.equal(JSON.stringify(got), JSON.stringify(ref), `${label}: verdict bytes differ`)
   assert.deepEqual(got, ref, `${label}: verdict differs`)
+  return 'verdict'
 }
 
 /** Every pinned family case: at least one confirmed (vulnerable) and one rejected (clean twin) case. */
