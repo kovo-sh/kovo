@@ -223,7 +223,6 @@ function settleWriteReadback(
             sameReadbackObject(view, bFact, aFact) &&
             // C70-W1A: a non-wire `not_found` credits only on a structured code, never English prose.
             (isNotFoundOutcome(aFact) ||
-              (aFact.semanticOutcome === 'not_found' && aFact.semanticOutcomeBasis === 'code') ||
               isGraphqlNullDelete(before, bFact, after, aFact, principals.same))))
       // Twin control proves only target delete custody (never marker / enum-role readbacks).
       if (dTwin && !delEffect)

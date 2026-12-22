@@ -10,12 +10,7 @@ import {
 } from '../../core/http/decoded-param-plane.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import { safeSerialize, stableJson } from '../fact-graph/oracle-fact-adapter.ts'
-import {
-  hasShareOrGrantInput,
-  isAuthDenied,
-  isHttpDeniedOrNotFound,
-  isNotFoundOutcome,
-} from '../fact-graph/predicates.ts'
+import { hasShareOrGrantInput } from '../fact-graph/predicates.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import {
   hasAmbiguousQuerySyntax,
@@ -252,13 +247,8 @@ export const sameBasePath = (a: string, b: string): boolean => pathOnly(a) === p
  * out-of-band capability or a private record value (the same 8-char floor as `support/value-provenance.ts` baseline ids). */
 export const CAPABILITY_FLOOR_CHARS = 8
 
-/** Denied / not found (HTTP or envelope). */
-export const isDeniedOrNotFoundFact = (fact: FactExchange): boolean =>
-  isHttpDeniedOrNotFound(fact.status) ||
-  isAuthDenied(fact) ||
-  isNotFoundOutcome(fact) ||
-  fact.semanticOutcome === 'denied' ||
-  fact.semanticOutcome === 'not_found'
+// c60-481b8fb72b: the denied / not-found reading lives with the one not-found predicate pair.
+export { isDeniedOrNotFoundFact } from '../fact-graph/predicates.ts'
 
 /** A request as the sealed EvidenceView reads it: raw wire text (`null` = no body) and the builder's own decode of it. */
 export interface SealedRequest {

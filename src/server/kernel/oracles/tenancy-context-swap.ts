@@ -1066,6 +1066,7 @@ function emptiedCanaryList(a: unknown, b: unknown, canary: string, d = 0): boole
 /**
  * `delete` readback: strict {@link isNotFoundOutcome} (never a served 2xx's `not_found` decode) whose data drops the canary, or a
  * clean credentialed 2xx without it (substantive / emptied canary list). Never throttled, unavailable, or HTML for JSON.
+ * c60-481b8fb72b: a non-wire (2xx structured) not-found keeps the 2xx branch's raw-canary veto and cut-body guard.
  */
 export function victimCanaryDeleted(
   after: OracleExchangeLike,
@@ -1075,7 +1076,12 @@ export function victimCanaryDeleted(
 ): boolean {
   if ((anchorFact.hasAuthHeaders && !f.hasAuthHeaders) || readbackUnsound(anchorFact, f))
     return false
-  if (isNotFoundOutcome(f)) return !dataPayloadContainsCanary(after, f, canary)
+  if (isNotFoundOutcome(f))
+    return (
+      !dataPayloadContainsCanary(after, f, canary) &&
+      (!isHttp2xx(f.status) ||
+        (f.responseJson !== undefined && !rawResponseContainsCanary(after, canary)))
+    )
   if (
     !isHttp2xx(f.status) ||
     f.semanticOutcome !== 'ok' ||

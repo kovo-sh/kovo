@@ -160,13 +160,33 @@ export const isAuthDenied = (exchange: FactExchange): boolean =>
     exchange.semanticOutcome === 'denied' &&
     exchange.hasTypedDenialError &&
     !exchange.isSubstantive)
-/** Dual-polarity strict not-found outcome: 404/410 or typed structured not_found without substantive data. */
+/**
+ * The ONE credit-polarity not-found reading: 404/410 or typed structured not_found without substantive data. A served
+ * 2xx whose body decodes `not_found` (an error member beside the record) is never a not-found answer (c60-481b8fb72b).
+ */
 export const isNotFoundOutcome = (exchange: FactExchange): boolean =>
   outcomeIsNotFound(foldStatus(exchange.status)) ||
   (STRUCTURED_TRANSPORTS.has(exchange.transport) &&
     exchange.semanticOutcome === 'not_found' &&
     exchange.hasTypedDenialError &&
     !exchange.isSubstantive)
+/**
+ * VETO / gate polarity only: the protocol decode reads `not_found` on any basis, a served 2xx (an error member beside the
+ * record) included. It may withhold credit, gate a stricter reading or label an already-credited refusal, and never
+ * credits alone. The only reader of the loose decode outside this module is this function (`no-bare-not-found-outcome`).
+ */
+export const decodesNotFound = (exchange: FactExchange): boolean =>
+  exchange.semanticOutcome === 'not_found'
+/**
+ * Denied / not found (HTTP or envelope), VETO polarity: a served 2xx's body decode counts. A caller crediting "this write
+ * did not land" also needs `!mutationMayHaveCommitted` (c60-481b8fb72b).
+ */
+export const isDeniedOrNotFoundFact = (fact: FactExchange): boolean =>
+  isHttpDeniedOrNotFound(fact.status) ||
+  isAuthDenied(fact) ||
+  isNotFoundOutcome(fact) ||
+  fact.semanticOutcome === 'denied' ||
+  decodesNotFound(fact)
 interface RequestParts {
   readonly parts: readonly string[]
   /** A walk ceiling truncated the request JSON and no complete serialization could replace it (fail closed). */
