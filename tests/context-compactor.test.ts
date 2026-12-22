@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { createKvPrefixGuard } from '../src/server/engine/branch-compaction.ts'
+import { createKvPrefixGuard } from '../src/server/engine/live-turn-kv-prefix.ts'
 import type { ContextMessage } from '../src/server/engine/engine-contracts.ts'
 
 test('KvPrefixGuard catches a messages[2] mutation as a whole-conversation prefix invalidation', () => {

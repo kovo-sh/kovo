@@ -14,7 +14,10 @@ import {
   replayToolArguments,
   toolArgumentsText,
 } from '../src/server/engine/assistant-parts-codec.ts'
-import { createKvPrefixGuard, decodeAssistantTurn } from '../src/server/engine/branch-compaction.ts'
+import {
+  createKvPrefixGuard,
+  decodeAssistantTurn,
+} from '../src/server/engine/live-turn-kv-prefix.ts'
 import type { ContextMessage, TurnWireOrigin } from '../src/server/engine/engine-contracts.ts'
 import { toV9PiMessages } from '../src/server/engine/live-turn-call-ids.ts'
 import { extractActionsFromContent } from '../src/server/engine/live-turn-output.ts'

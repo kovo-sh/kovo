@@ -16,7 +16,7 @@
 import { createHash } from 'node:crypto'
 import type { Message } from '@earendil-works/pi-ai'
 import { replayToolArguments } from './assistant-parts-codec.ts'
-import { decodeAssistantTurn } from './branch-compaction.ts'
+import { decodeAssistantTurn } from './live-turn-kv-prefix.ts'
 import type { AssistantReasoning, ContextMessage, TurnWireOrigin } from './engine-contracts.ts'
 
 /** Turn counter key: replayed tool-call ids rewritten because their turn was served on another provider wire. */
