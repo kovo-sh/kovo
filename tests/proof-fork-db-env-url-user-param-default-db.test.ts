@@ -22,7 +22,12 @@ const BASE = {
 } as const
 
 const rewrite = (env: Record<string, string>) =>
-  rewriteForkDbEnv({ ...BASE, live: LIVE, fork: { ...LIVE, database: FORK_DB }, env, extraEnv: {} })
+  rewriteForkDbEnv({
+    ...BASE,
+    pairs: [{ live: LIVE, fork: { ...LIVE, database: FORK_DB } }],
+    env,
+    extraEnv: {},
+  })
 
 test('a postgres URL whose default DB comes from `?user=` naming the live DB is redirected to the fork', () => {
   for (const value of [

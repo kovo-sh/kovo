@@ -8,6 +8,8 @@
  *     transactional copy, run read-only against the source) into sibling files of the DB's own data dir, the per-run
  *     writable overlay `buildWritableDataOverlay` mounts (tmpfs unless volume-backed), and removes a fork's file set
  *     with `rm -f`. MySQL / MariaDB have no fork primitive: `engine_unforkable`, never a live-DB fallback.
+ *   - A universe has one or more members (every Postgres DB the primary reaches): each member has its own forker and
+ *     every fork is one atomic tuple of member forks (`createTupleForker`), index-aligned with the members.
  *   - Every engine statement is one container `exec` argv admitted by `assertSandboxRuleArgv` (role `lab`), through
  *     the DB plant's own runner and SQLite client ladder; fork paths / names are host-minted and hex-encoded into SQL.
  *   - `checkout` hands out a ready standby fork synchronously and queues one background refill; an empty standby
@@ -24,8 +26,10 @@ import { createPostgresTemplateForker, type LabUniverseForker } from './db-plant
 import type {
   LabUniverseBackend,
   LabUniverseEphemeralOutcome,
+  LabUniverseForkBackend,
   LabUniverseForkHandle,
   LabUniverseForkOutcome,
+  LabUniverseMembers,
   LabUniversePort,
   LabUniverseStartOutcome,
 } from './lab-runner-types.ts'
@@ -92,12 +96,83 @@ function backendOf(conn: DbConnection, exec: DbPlantExecutor): LabUniverseBacken
   }
 }
 
+/** One `LabUniverseForker` per universe member, driven as one atomic tuple (same id space as the pool). */
+interface TupleForker {
+  readonly backend: LabUniverseForkBackend
+  freeze(signal: AbortSignal): Promise<void>
+  nextForkId(): string
+  mint(forkId: string, signal: AbortSignal): Promise<LabUniverseMembers>
+  drop(forkId: string, signal: AbortSignal): Promise<void>
+  dropFrozen(signal: AbortSignal): Promise<void>
+}
+
+const settleAll = async (
+  steps: readonly (() => Promise<void>)[],
+  message: string,
+): Promise<void> => {
+  const failures: unknown[] = []
+  for (const step of steps) await step().catch((error: unknown) => failures.push(error))
+  if (failures.length === 1) throw failures[0]
+  if (failures.length > 1) throw new AggregateError(failures, message)
+}
+
+/**
+ * Every member freezes, mints, and drops as one tuple: a tuple reaches the standby only once every member fork is
+ * minted (a partial mint stays recorded under the tuple id, so teardown drops every member of it), and a drop tries
+ * every member and rejects with each failure. The tuple id is its first member's fork id.
+ */
+function createTupleForker(members: readonly [LabUniverseForker, ...LabUniverseForker[]]): TupleForker {
+  const [head] = members
+  if (members.some(member => member.backend !== head.backend))
+    throw new Error('lab universe members must share one fork backend')
+  const memberIds = new Map<string, readonly string[]>()
+  const idsOf = (forkId: string): readonly string[] => {
+    const ids = memberIds.get(forkId)
+    if (ids === undefined) throw new Error(`lab universe fork ${forkId} was never minted`)
+    return ids
+  }
+  return {
+    backend: head.backend,
+    async freeze(signal) {
+      for (const member of members) await member.freeze(signal)
+    },
+    nextForkId() {
+      const ids = members.map(member => member.nextForkId())
+      const [forkId] = ids
+      if (forkId === undefined) throw new Error('lab universe tuple has no members')
+      memberIds.set(forkId, ids)
+      return forkId
+    },
+    async mint(forkId, signal) {
+      const ids = idsOf(forkId)
+      const conns: DbConnection[] = []
+      for (const [at, member] of members.entries()) conns.push(await member.mint(ids[at] ?? '', signal))
+      const [first, ...rest] = conns
+      if (first === undefined) throw new Error('lab universe tuple has no members')
+      return [first, ...rest]
+    },
+    async drop(forkId, signal) {
+      const ids = idsOf(forkId)
+      await settleAll(
+        members.map((member, at) => () => member.drop(ids[at] ?? '', signal)),
+        `lab universe fork ${forkId}: member drop(s) failed`,
+      )
+      memberIds.delete(forkId)
+    },
+    dropFrozen: signal =>
+      settleAll(
+        members.map(member => () => member.dropFrozen(signal)),
+        'lab universe S_0: member drop(s) failed',
+      ),
+  }
+}
+
 /** Teardown runs after the run's own signal may have fired: drops are never cut short by it. */
 const TEARDOWN_SIGNAL = new AbortController().signal
 
 interface StandbyFork {
   readonly forkId: string
-  readonly connection: DbConnection
+  readonly connections: LabUniverseMembers
 }
 
 /** One run's frozen `S_0` and its warm standby forks. */
@@ -110,10 +185,10 @@ class WarmUniversePool {
   private refill: Promise<void> = Promise.resolve()
   private refillFailure: { readonly error: unknown } | null = null
   private disposal: Promise<void> | null = null
-  private readonly forker: LabUniverseForker
+  private readonly forker: TupleForker
   private readonly depth: number
 
-  constructor(forker: LabUniverseForker, depth: number, runSignal: AbortSignal) {
+  constructor(forker: TupleForker, depth: number, runSignal: AbortSignal) {
     this.forker = forker
     this.depth = depth
     this.mintSignal = AbortSignal.any([runSignal, this.stop.signal])
@@ -158,7 +233,7 @@ class WarmUniversePool {
     return {
       forkId: fork.forkId,
       backend: this.forker.backend,
-      connection: fork.connection,
+      connections: fork.connections,
       dispose: () => {
         dropped ??= this.drop(fork.forkId)
         return dropped
@@ -175,8 +250,8 @@ class WarmUniversePool {
     const forkId = this.forker.nextForkId()
     this.minted.add(forkId)
     try {
-      const connection = await this.forker.mint(forkId, this.mintSignal)
-      if (!this.disposal) this.standby.push({ forkId, connection })
+      const connections = await this.forker.mint(forkId, this.mintSignal)
+      if (!this.disposal) this.standby.push({ forkId, connections })
     } catch (error) {
       // Latched and rethrown by `warm` / the checkout that finds the standby drained; teardown still drops `forkId`.
       this.refillFailure = { error }
@@ -237,17 +312,24 @@ export function createLabUniversePort(options: { readonly standby: number }): La
   }
 
   return {
-    async start(runId, conn, exec, signal): Promise<LabUniverseStartOutcome> {
+    async start(runId, members, exec, signal): Promise<LabUniverseStartOutcome> {
       if (runs.has(runId)) throw new Error(`lab universe already started for run ${runId}`)
-      const backend = backendOf(conn, exec)
-      if (backend.kind === 'unforkable') {
-        runs.set(runId, { kind: 'unforkable' })
-        return { kind: 'unsupported', reason: 'engine_unforkable' }
+      const memberForkers: LabUniverseForker[] = []
+      for (const conn of members) {
+        const backend = backendOf(conn, exec)
+        if (backend.kind === 'unforkable') {
+          runs.set(runId, { kind: 'unforkable' })
+          return { kind: 'unsupported', reason: 'engine_unforkable' }
+        }
+        memberForkers.push(
+          backend.kind === 'sqlite_tmpfs'
+            ? createSqliteTmpfsForker(backend)
+            : createPostgresTemplateForker(backend),
+        )
       }
-      const forker =
-        backend.kind === 'sqlite_tmpfs'
-          ? createSqliteTmpfsForker(backend)
-          : createPostgresTemplateForker(backend)
+      const [first, ...rest] = memberForkers
+      if (first === undefined) throw new Error(`lab universe for run ${runId} has no members`)
+      const forker = createTupleForker([first, ...rest])
       const pool = new WarmUniversePool(forker, standby, signal)
       runs.set(runId, { kind: 'forkable', pool })
       try {

@@ -165,8 +165,7 @@ test('the real proxy fork.sock routes a FORK preamble only to its host-written f
 
 test('rewriteForkDbEnv redirects postgres env to the fork database and refuses an env naming no live DB', () => {
   const base = {
-    live: LIVE_PG,
-    fork: FORK_PG,
+    pairs: [{ live: LIVE_PG, fork: FORK_PG }],
     primaryData: { kind: 'none' },
     primaryContainer: PRIMARY,
   } as const
@@ -212,8 +211,7 @@ test('rewriteForkDbEnv redirects named-volume sqlite in the primary and refuses 
   const ok = rewriteForkDbEnv({
     env,
     extraEnv: {},
-    live,
-    fork,
+    pairs: [{ live, fork }],
     primaryData: volume,
     primaryContainer: PRIMARY,
   })
@@ -223,8 +221,7 @@ test('rewriteForkDbEnv redirects named-volume sqlite in the primary and refuses 
   const tmpfs = rewriteForkDbEnv({
     env,
     extraEnv: {},
-    live,
-    fork,
+    pairs: [{ live, fork }],
     primaryData: { kind: 'tmpfs', dataDir: '/app/data' },
     primaryContainer: PRIMARY,
   })
@@ -232,8 +229,7 @@ test('rewriteForkDbEnv redirects named-volume sqlite in the primary and refuses 
   const foreign = rewriteForkDbEnv({
     env,
     extraEnv: {},
-    live: { ...live, container: 'b'.repeat(64) },
-    fork,
+    pairs: [{ live: { ...live, container: 'b'.repeat(64) }, fork }],
     primaryData: volume,
     primaryContainer: PRIMARY,
   })
@@ -241,8 +237,7 @@ test('rewriteForkDbEnv redirects named-volume sqlite in the primary and refuses 
   const unnamed = rewriteForkDbEnv({
     env: { DATABASE_URL: 'sqlite:/app/data/other.db' },
     extraEnv: {},
-    live,
-    fork,
+    pairs: [{ live, fork }],
     primaryData: volume,
     primaryContainer: PRIMARY,
   })
@@ -253,8 +248,7 @@ test('the fork primary argv is SANDBOX-RULE compliant, unaliased and labelled ro
   const rewrite = rewriteForkDbEnv({
     env: { DATABASE_URL: 'postgres://app:pw@db:5432/appdb' },
     extraEnv: {},
-    live: LIVE_PG,
-    fork: FORK_PG,
+    pairs: [{ live: LIVE_PG, fork: FORK_PG }],
     primaryData: { kind: 'none' },
     primaryContainer: PRIMARY,
   })
@@ -263,7 +257,7 @@ test('the fork primary argv is SANDBOX-RULE compliant, unaliased and labelled ro
   const argv = buildLabForkRunArgs(
     { runArgs: runArgsInput({ DATABASE_URL: 'x' }) },
     'kovo-lab-fork-001122aabbcc',
-    rewrite,
+    { ...rewrite, mountArgs: [] },
   )
   assertSandboxRuleArgv(argv, 'lab')
   const sep = argv.indexOf('--')
@@ -285,7 +279,7 @@ function fakeUniverse(): { port: Pick<LabUniversePort, 'start' | 'checkout'>; dr
   const handle: LabUniverseForkHandle = {
     forkId: FORK_PG.database,
     backend: 'postgres_template',
-    connection: FORK_PG,
+    connections: [FORK_PG],
     dispose: async () => {
       drops.push(FORK_PG.database)
     },
@@ -345,7 +339,8 @@ async function routerHarness(t: TestContext, env: Record<string, string>) {
   const router = new LabForkRouter({
     docker,
     exec: { run: async () => '' },
-    discover: async () => [LIVE_PG],
+    discover: async () => ({ kind: 'discovered', conns: [LIVE_PG] }),
+    volumes: { clone: () => assert.fail('a postgres fork never clones the primary volume') },
     supervisor,
     universe: universe.port,
     templateFor: runId => (runId === 'run-fork-a' ? template : undefined),
@@ -365,7 +360,7 @@ test('LabForkRouter launches an isolated fork behind fork.sock and tears every p
   const { fork } = outcome
   assert.match(fork.containerName, /^kovo-lab-fork-[0-9a-f]{12}$/)
   assert.match(fork.origin, /^http:\/\/127\.0\.0\.1:\d+$/)
-  assert.deepEqual(fork.connection, FORK_PG)
+  assert.deepEqual(fork.connections, [FORK_PG])
   const run = h.calls.find(argv => argv[0] === 'run')
   assert.ok(run)
   assertSandboxRuleArgv(run, 'lab')

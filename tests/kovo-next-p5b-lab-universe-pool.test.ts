@@ -119,7 +119,7 @@ describe('sqlite_tmpfs universe (real SQLite files)', () => {
     const live = seedSqlite('branches')
     const engine = sqliteEngine()
     const port = createLabUniversePort({ standby: 4 })
-    assert.deepEqual(await port.start('run-1', live, engine, signal), {
+    assert.deepEqual(await port.start('run-1', [live], engine, signal), {
       kind: 'warm',
       backend: 'sqlite_tmpfs',
       standby: 4,
@@ -147,31 +147,31 @@ describe('sqlite_tmpfs universe (real SQLite files)', () => {
       LabUniverseForkHandle,
       LabUniverseForkHandle,
     ]
-    const files = [probe, ctrl, anon, noop].map(h => fileOf(h.connection))
+    const files = [probe, ctrl, anon, noop].map(h => fileOf(h.connections[0]))
     assert.equal(new Set([...files, live.file]).size, 5)
     for (const file of files) assert.deepEqual(rowsOf(file), SEED)
 
     const write = (h: LabUniverseForkHandle, sql: string) => {
-      const db = new DatabaseSync(fileOf(h.connection))
+      const db = new DatabaseSync(fileOf(h.connections[0]))
       db.exec(sql)
       db.close()
     }
     write(probe, 'DELETE FROM notes')
     write(ctrl, "UPDATE notes SET body = 'ctrl' WHERE owner = 'tenant-b'")
     write(anon, "INSERT INTO notes (owner, body) VALUES ('anon', 'x')")
-    assert.deepEqual(rowsOf(fileOf(probe.connection)), [])
-    assert.deepEqual(rowsOf(fileOf(ctrl.connection)), [
+    assert.deepEqual(rowsOf(fileOf(probe.connections[0])), [])
+    assert.deepEqual(rowsOf(fileOf(ctrl.connections[0])), [
       'tenant-a:a1',
       'tenant-a:a2',
       'tenant-b:ctrl',
     ])
-    assert.deepEqual(rowsOf(fileOf(anon.connection)), [...SEED, 'anon:x'])
-    assert.deepEqual(rowsOf(fileOf(noop.connection)), SEED)
+    assert.deepEqual(rowsOf(fileOf(anon.connections[0])), [...SEED, 'anon:x'])
+    assert.deepEqual(rowsOf(fileOf(noop.connections[0])), SEED)
     assert.deepEqual(rowsOf(live.file), SEED)
 
     // The refilled standby is minted from S_0, untouched by every branch's writes.
     const refilled = await forkedAfterRefill(port, 'run-1')
-    assert.deepEqual(rowsOf(fileOf(refilled.connection)), SEED)
+    assert.deepEqual(rowsOf(fileOf(refilled.connections[0])), SEED)
 
     await port.disposeRun('run-1')
     assert.deepEqual(readdirSync(join(live.file, '..')).sort(), [
@@ -185,14 +185,14 @@ describe('sqlite_tmpfs universe (real SQLite files)', () => {
   it('clean twin: live writes after the freeze never reach a checked-out or refilled fork', async () => {
     const live = seedSqlite('clean-twin')
     const port = createLabUniversePort({ standby: 1 })
-    await port.start('run-2', live, sqliteEngine(), signal)
+    await port.start('run-2', [live], sqliteEngine(), signal)
     const db = new DatabaseSync(live.file)
     db.exec("INSERT INTO notes (owner, body) VALUES ('tenant-a', 'live-later')")
     db.close()
     const fork = forked(port, 'run-2')
-    assert.deepEqual(rowsOf(fileOf(fork.connection)), SEED)
+    assert.deepEqual(rowsOf(fileOf(fork.connections[0])), SEED)
     const next = await forkedAfterRefill(port, 'run-2')
-    assert.deepEqual(rowsOf(fileOf(next.connection)), SEED)
+    assert.deepEqual(rowsOf(fileOf(next.connections[0])), SEED)
     assert.deepEqual(rowsOf(live.file), [...SEED, 'tenant-a:live-later'])
     await port.disposeAll()
   })
@@ -200,10 +200,10 @@ describe('sqlite_tmpfs universe (real SQLite files)', () => {
   it('ephemeral_fork_destructive drops its fork in finally, on success and on a throwing probe', async () => {
     const live = seedSqlite('ephemeral')
     const port = createLabUniversePort({ standby: 2 })
-    await port.start('run-3', live, sqliteEngine(), signal)
+    await port.start('run-3', [live], sqliteEngine(), signal)
     let seen = ''
     const ran = await port.runEphemeralDestructive('run-3', async handle => {
-      seen = fileOf(handle.connection)
+      seen = fileOf(handle.connections[0])
       const db = new DatabaseSync(seen)
       db.exec('DELETE FROM notes')
       db.close()
@@ -217,7 +217,7 @@ describe('sqlite_tmpfs universe (real SQLite files)', () => {
     let thrownFile = ''
     await assert.rejects(
       port.runEphemeralDestructive('run-3', async handle => {
-        thrownFile = fileOf(handle.connection)
+        thrownFile = fileOf(handle.connections[0])
         throw new Error('probe exploded')
       }),
       /probe exploded/,
@@ -234,7 +234,7 @@ describe('sqlite_tmpfs universe (real SQLite files)', () => {
     const live = seedSqlite('exhausted')
     const engine = sqliteEngine()
     const port = createLabUniversePort({ standby: 1 })
-    await port.start('run-4', live, engine, signal)
+    await port.start('run-4', [live], engine, signal)
     forked(port, 'run-4')
     assert.deepEqual(port.checkout('run-4'), { kind: 'unsupported', reason: 'pool_exhausted' })
     await port.disposeRun('run-4')
@@ -272,7 +272,7 @@ describe('postgres_template universe (admitted psql argv)', () => {
     const engine = postgresEngine()
     const port = createLabUniversePort({ standby: 2 })
     const conn = pgConn('app')
-    assert.deepEqual(await port.start('run-pg', conn, engine.executor, signal), {
+    assert.deepEqual(await port.start('run-pg', [conn], engine.executor, signal), {
       kind: 'warm',
       backend: 'postgres_template',
       standby: 2,
@@ -302,9 +302,9 @@ describe('postgres_template universe (admitted psql argv)', () => {
     assert.equal(engine.calls.length, before)
     assert.equal(outcome.kind, 'forked')
     const handle = outcome.kind === 'forked' ? outcome.handle : assert.fail()
-    assert.equal(handle.connection.engine, 'postgres')
+    assert.equal(handle.connections[0].engine, 'postgres')
     assert.equal(
-      handle.connection.engine === 'postgres' && handle.connection.database,
+      handle.connections[0].engine === 'postgres' && handle.connections[0].database,
       handle.forkId,
     )
     assert.equal(
@@ -329,7 +329,7 @@ describe('postgres_template universe (admitted psql argv)', () => {
   it('an app living in the postgres database is cloned from a template1 session', async () => {
     const engine = postgresEngine()
     const port = createLabUniversePort({ standby: 1 })
-    await port.start('run-pg-maint', pgConn('postgres'), engine.executor, signal)
+    await port.start('run-pg-maint', [pgConn('postgres')], engine.executor, signal)
     assert.ok(engine.calls.every(argv => argv.includes('--dbname=template1')))
     assert.match(engine.sqls()[0]!, /WITH TEMPLATE "postgres" STRATEGY = FILE_COPY$/)
     await port.disposeAll()
@@ -342,7 +342,7 @@ describe('postgres_template universe (admitted psql argv)', () => {
     )
     const port = createLabUniversePort({ standby: 2 })
     await assert.rejects(
-      port.start('run-pg-fail', pgConn('app'), engine.executor, signal),
+      port.start('run-pg-fail', [pgConn('app')], engine.executor, signal),
       /being accessed by other users/,
     )
     const created = engine.sqls().flatMap(sql => /^CREATE DATABASE "([^"]+)"/.exec(sql)?.[1] ?? [])
@@ -365,7 +365,7 @@ describe('unforkable engines', () => {
         ...(pgConn('app') as DbConnection & { engine: 'postgres' }),
         engine: engineName,
       }
-      assert.deepEqual(await port.start(runId, conn, engine.executor, signal), {
+      assert.deepEqual(await port.start(runId, [conn], engine.executor, signal), {
         kind: 'unsupported',
         reason: 'engine_unforkable',
       })

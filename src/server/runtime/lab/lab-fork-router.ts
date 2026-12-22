@@ -3,12 +3,15 @@
  * running against one checked-out DB universe fork (`lab-universe-pool.ts`) and reachable over its own host loopback
  * origin, while the live run's primary, DB and proxy target stay untouched.
  *
- *   - Universe: the first `fork` of a run discovers the run's own lab DB (`kovo_lab` scope, `dev.kovo.run` label) and
- *     starts its warm pool (`LabUniversePort.start`), so `S_0` is frozen after boot AND after any seed adoption. No
- *     DB, several candidate DBs, or an unforkable engine (`mysql` / `mariadb`) is a typed `unavailable` outcome.
- *   - DB redirection fails closed: the fork primary's env is rewritten from the live DB to the fork
- *     ({@link rewriteForkDbEnv}); an env that never names the live DB is `db_env_unrewritable`, and a SQLite file
- *     outside a named-volume data dir of the primary itself is `sqlite_tmpfs_unshareable`.
+ *   - Universe: the first `fork` of a run discovers the run's own lab DBs (`kovo_lab` scope, `dev.kovo.run` label,
+ *     each Postgres server expanded to its sibling databases; a listing gap is `db_sibling_discovery_gap`), selects
+ *     every DB the primary's env reaches ({@link selectForkDbConnections}) and starts its warm pool over that tuple
+ *     (`LabUniversePort.start`), so `S_0` is frozen after boot AND after any seed adoption. No DB, an ambiguous
+ *     candidate set, or an unforkable engine (`mysql` / `mariadb`) is a typed `unavailable` outcome.
+ *   - DB redirection fails closed: the fork primary's env is rewritten from every live DB to its fork
+ *     ({@link rewriteForkDbEnv}); an env that never names a live DB is `db_env_unrewritable`. A volume-backed SQLite
+ *     primary keeps its env verbatim and mounts its own clone of the data volume with `S_0` installed over the live
+ *     file path (`lab-fork-volume-clone.ts`); any other SQLite placement is `sqlite_tmpfs_unshareable`.
  *   - Container: the primary's own launch input (already-built image, non-root `--user`, `--cap-drop ALL`,
  *     `no-new-privileges`, `--read-only`, the run's `--internal` network) under a fresh name with NO live service
  *     alias, labelled `dev.kovo.role=fork`, named in the run's write-ahead record before `docker run`.
@@ -16,7 +19,8 @@
  *     loopback forwarder that prefixes every connection with `FORK <forkId>\n`; the proxy's `fork.sock` resolves the
  *     id only from that file. N forks run concurrently; no engine port is ever published.
  *   - Teardown (a fork's `dispose`, `disposeRun`, `disposeAll`, and every failed launch) closes the forwarder, removes
- *     the target file, reaps the container and drops the DB fork, rejecting with every failure.
+ *     the target file, reaps the container, removes its cloned volume and drops the DB fork tuple, rejecting with
+ *     every failure.
  */
 import { randomBytes } from 'node:crypto'
 import { posix } from 'node:path'
@@ -31,7 +35,20 @@ import {
 } from '../sandbox/container-supervisor-reaper.ts'
 import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
 import { discoverKovoLabDbConnections } from './lab-db-scope-kovo.ts'
-import { envDefaultsToDatabase, POSTGRES_ENV_SLOTS } from './lab-fork-pg-env-slots.ts'
+import { expandPostgresSiblingDatabases } from './lab-db-postgres-siblings.ts'
+import {
+  carriesComponent,
+  envReachesPostgres,
+  type PostgresEnvValue,
+  type PostgresForkPair,
+  rewritePostgresEnvValueAcross,
+} from './lab-fork-pg-env-rewrite.ts'
+import { envDefaultsToDatabase } from './lab-fork-pg-env-slots.ts'
+import {
+  forkVolumeMountArgs,
+  installForkSqliteSnapshot,
+  removeForkVolume,
+} from './lab-fork-volume-clone.ts'
 import { buildLabContainerRunArgs } from './lab-proxy-container-args.ts'
 import type { LabContainerRunArgsInput } from './lab-proxy-container-args.ts'
 import {
@@ -42,11 +59,12 @@ import {
 import { LAB_LABELS } from './lab-proxy-spec.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
 import { withLabContainerExitDiagnostics } from './lab-runner-base.ts'
-import type { LabPrimaryData } from './lab-runner-base.ts'
+import type { LabPrimaryData, LabPrimaryVolume, LabPrimaryVolumePort } from './lab-runner-base.ts'
 import { reapLabLaunchContainers } from './lab-runner-launch.ts'
 import type {
   LabUniverseForkBackend,
   LabUniverseForkHandle,
+  LabUniverseMembers,
   LabUniversePort,
   LabUniverseUnsupportedReason,
 } from './lab-runner-types.ts'
@@ -92,6 +110,8 @@ export type LabForkUnavailableReason =
   | 'no_lab_target'
   | 'no_lab_db'
   | 'db_connections_ambiguous'
+  /** A Postgres server's sibling databases could not all be listed: an unlisted DB could still be reached live. */
+  | 'db_sibling_discovery_gap'
   /** The run was disposed while this fork was starting; anything it launched is already torn down. */
   | 'run_disposed'
   /** Attach mode: the primary joins several networks and none is the ONE it shares with the live DB. */
@@ -105,7 +125,8 @@ export interface LabForkUniverse {
   readonly backend: LabUniverseForkBackend
   readonly origin: string
   readonly containerName: string
-  readonly connection: DbConnection
+  /** The fork's DB connections, index-aligned with the live DBs it redirects. */
+  readonly connections: LabUniverseMembers
   /** Tears the fork down (idempotent; rejects with every teardown failure). */
   dispose(): Promise<void>
 }
@@ -137,233 +158,102 @@ export type LabForkDbEnvRewrite =
       readonly extraEnv: Record<string, string>
       readonly targetFile: string
     }
+  /**
+   * Booted lab, SQLite on the primary's named data volume (env- or code-configured): the env stays verbatim and the
+   * fork mounts its own clone of `volume` instead of it, with the `S_0` fork file (`forkFile`, a sibling of the live
+   * file inside that volume) moved over `liveFile` and the live file's `-wal` / `-shm` / `-journal` removed.
+   */
+  | {
+      readonly kind: 'exact_volume_clone'
+      readonly env: Record<string, string>
+      readonly extraEnv: Record<string, string>
+      readonly volume: LabPrimaryVolume
+      readonly liveFile: string
+      readonly forkFile: string
+    }
   | { readonly kind: 'refused'; readonly reason: LabForkDbEnvRefusal }
 
 /** A rewrite the fork can launch with. */
 export type LabForkDbEnvLaunch = Exclude<LabForkDbEnvRewrite, { readonly kind: 'refused' }>
 
-/** One libpq conninfo `keyword=value` pair; `[start, end)` is the raw (possibly quoted) value span. */
-interface LibpqPair {
-  readonly key: string
-  readonly value: string
-  readonly start: number
-  readonly end: number
+/** Booted lab: each fork of the primary's volume-backed SQLite gets its own clone of `volume`. */
+export type LabForkSqliteVolumeClone = { readonly kind: 'volume_clone'; readonly volume: LabPrimaryVolume }
+
+/** One live DB and its checked-out fork (index-aligned members of one universe tuple). */
+export interface LabForkDbPair {
+  readonly live: DbConnection
+  readonly fork: DbConnection
 }
 
-const isConninfoSpace = (c: string | undefined): boolean =>
-  c === ' ' || c === '\t' || c === '\n' || c === '\r' || c === '\f' || c === '\v'
+const REFUSED_UNREWRITABLE = { kind: 'refused', reason: 'db_env_unrewritable' } as const
 
-/**
- * A libpq key-value conninfo (`host=db dbname='app' user=app`: whitespace-separated, single-quoted values with `\`
- * escapes), or null when `text` is not one or names neither the libpq `dbname` nor `user` keyword.
- */
-function parseLibpqConninfo(text: string): LibpqPair[] | null {
-  const pairs: LibpqPair[] = []
-  let i = 0
-  for (;;) {
-    while (isConninfoSpace(text[i])) i++
-    if (i >= text.length) break
-    let key = ''
-    while (i < text.length && text[i] !== '=' && !isConninfoSpace(text[i])) key += text[i++]
-    while (isConninfoSpace(text[i])) i++
-    if (key === '' || text[i] !== '=') return null
-    i++
-    while (isConninfoSpace(text[i])) i++
-    const start = i
-    let value = ''
-    const quoted = text[i] === "'"
-    if (quoted) i++
-    for (;;) {
-      const c = text[i]
-      if (c === undefined) {
-        if (quoted) return null
-        break
-      }
-      if (quoted ? c === "'" : isConninfoSpace(c)) {
-        if (quoted) i++
-        break
-      }
-      if (c === '\\') {
-        const escaped = text[i + 1]
-        if (escaped === undefined) return null
-        value += escaped
-        i += 2
-      } else {
-        value += c
-        i++
-      }
-    }
-    pairs.push({ key, value, start, end: i })
-  }
-  return pairs.some(p => p.key === 'dbname' || p.key === 'user') ? pairs : null
-}
-
-const quoteConninfo = (value: string): string =>
-  value !== '' && ![...value].some(c => c === "'" || c === '\\' || isConninfoSpace(c))
-    ? value
-    : `'${value.replaceAll('\\', '\\\\').replaceAll("'", "\\'")}'`
-
-const decodeOrNull = (text: string): string | null => {
-  try {
-    return decodeURIComponent(text)
-  } catch {
-    return null // a malformed `%` escape: the component cannot be attested, so it fails closed below
-  }
-}
-
-/** A `postgres:` / `postgresql:` URL, optionally JDBC-prefixed (`jdbc:postgresql://db:5432/app`). */
-function parsePostgresUrl(value: string): { readonly prefix: string; readonly url: URL } | null {
-  const prefix = value.startsWith('jdbc:') ? 'jdbc:' : ''
-  const rest = value.slice(prefix.length)
-  if (!URL.canParse(rest)) return null
-  const url = new URL(rest)
-  return url.protocol === 'postgres:' || url.protocol === 'postgresql:' ? { prefix, url } : null
+/** Absolute, normalized, strictly inside `dir`, and safe as one `--mount` / argv path. */
+const fileUnder = (file: string, dir: string): boolean => {
+  const root = posix.normalize(dir)
+  return (
+    posix.isAbsolute(file) &&
+    posix.normalize(file) === file &&
+    file.startsWith(root.endsWith('/') ? root : `${root}/`) &&
+    !file.includes(',') &&
+    !file.includes('"')
+  )
 }
 
 /**
- * Every database a postgres URL can select: the path (hierarchical `/app` or JDBC opaque `app`), the libpq `dbname`
- * query parameter, and, when both are absent, the libpq default: the user name, from the authority or a libpq `user`
- * query parameter (either may win, so both are candidates). `null` = undecodable.
- */
-function postgresUrlDatabases(url: URL): readonly (string | null)[] {
-  const path = decodeOrNull(url.pathname.startsWith('/') ? url.pathname.slice(1) : url.pathname)
-  const params = url.searchParams.getAll('dbname')
-  if (path !== '' || params.length > 0) return [path, ...params]
-  return [decodeOrNull(url.username), ...url.searchParams.getAll('user')]
-}
-
-/** The libpq conninfo's selected databases: every `dbname`, or the libpq default (`user`) without one. */
-function conninfoDatabases(pairs: readonly LibpqPair[]): readonly string[] {
-  const named = pairs.filter(p => p.key === 'dbname').map(p => p.value)
-  return named.length > 0 ? named : pairs.filter(p => p.key === 'user').map(p => p.value)
-}
-
-/** Separators of URL / DSN syntax: a token between two of them is one connection component. */
-const DSN_SEPARATORS = '/;=&?:@,\'" \t\n\r'
-
-/** Whether an un-decoded value carries `name` as one whole URL / DSN component (fails closed: any position counts). */
-function carriesComponent(value: string, name: string): boolean {
-  let token = ''
-  for (const c of `${value} `) {
-    if (!DSN_SEPARATORS.includes(c)) {
-      token += c
-      continue
-    }
-    if (token === name || decodeOrNull(token) === name) return true
-    token = ''
-  }
-  return false
-}
-
-type PostgresEnvValue =
-  | { readonly kind: 'unchanged' }
-  | { readonly kind: 'rewritten'; readonly value: string }
-  | { readonly kind: 'refused' }
-
-/**
- * One env value against the live postgres database: postgres / JDBC URLs and libpq conninfo strings are rewritten
- * component-exactly (credentials untouched); a bare value equal to the live name is rewritten only when it cannot
- * also be the live user / password (spec-exact env slots disambiguate: see {@link POSTGRES_ENV_SLOTS}), else refused;
- * any other value still carrying the live name as a URL / DSN component (an unrecognized DSN scheme) is refused.
- */
-function rewritePostgresEnvValue(
-  key: string,
-  value: string,
-  live: Pick<Extract<DbConnection, { readonly user: string }>, 'database' | 'user' | 'auth'>,
-  target: string,
-): PostgresEnvValue {
-  const db = live.database
-  const parsedUrl = parsePostgresUrl(value)
-  if (parsedUrl !== null) {
-    const { prefix, url } = parsedUrl
-    const databases = postgresUrlDatabases(url)
-    if (databases.includes(null)) return { kind: 'refused' }
-    if (!databases.includes(db)) return { kind: 'unchanged' }
-    const params = url.searchParams.getAll('dbname')
-    if (params.includes(db)) {
-      url.searchParams.delete('dbname')
-      for (const param of params) url.searchParams.append('dbname', param === db ? target : param)
-    }
-    // JDBC's opaque `jdbc:postgresql:app` has no settable path: it is rebuilt around the fork name.
-    const base =
-      url.host !== '' || url.pathname.startsWith('/')
-        ? ((url.pathname = `/${encodeURIComponent(target)}`), url.toString())
-        : `${url.protocol}${encodeURIComponent(target)}${url.search}${url.hash}`
-    const next = `${prefix}${base}`
-    const reparsed = parsePostgresUrl(next)
-    return reparsed !== null && !postgresUrlDatabases(reparsed.url).includes(db)
-      ? { kind: 'rewritten', value: next }
-      : { kind: 'refused' }
-  }
-  const pairs = parseLibpqConninfo(value)
-  if (pairs !== null) {
-    if (!conninfoDatabases(pairs).includes(db)) return { kind: 'unchanged' }
-    const named = pairs.filter(p => p.key === 'dbname')
-    let next = value
-    if (named.length === 0) next = `${value.trimEnd()} dbname=${quoteConninfo(target)}`
-    for (const pair of named.toReversed())
-      if (pair.value === db)
-        next = `${next.slice(0, pair.start)}${quoteConninfo(target)}${next.slice(pair.end)}`
-    const reparsed = parseLibpqConninfo(next)
-    return reparsed !== null && !conninfoDatabases(reparsed).includes(db)
-      ? { kind: 'rewritten', value: next }
-      : { kind: 'refused' }
-  }
-  if (value === db) {
-    switch (POSTGRES_ENV_SLOTS.get(key)) {
-      case 'database':
-        return { kind: 'rewritten', value: target }
-      case 'user':
-      case 'password':
-        return { kind: 'unchanged' }
-      case undefined:
-        break
-    }
-    const credential = live.auth.kind === 'password_env' ? live.auth.password : null
-    return db === live.user || db === credential
-      ? { kind: 'refused' }
-      : { kind: 'rewritten', value: target }
-  }
-  return carriesComponent(value, db) ? { kind: 'refused' } : { kind: 'unchanged' }
-}
-
-/**
- * Redirect the primary's env from the `live` DB to its `fork`, failing closed whenever any env value could still
- * reach the live DB. Postgres: see {@link rewritePostgresEnvValue}. SQLite: the fork file is only reachable when the
- * live file lives in the primary itself on a named-volume data dir the fork container mounts too (or, attach mode, its
- * snapshot was streamed to a host dir the fork bind-mounts: {@link LabForkSqliteHostStaged}); every occurrence of
- * the live file path names the fork file, and a value still naming the live file (e.g. a relative path) is refused.
+ * Redirect the primary's env from every live DB to its fork, failing closed whenever any env value could still reach
+ * a live DB. Postgres: every `(live_i -> fork_i)` pair is folded per value ({@link rewritePostgresEnvValueAcross});
+ * live database names must be distinct (the rewrite selects by database component). SQLite (exactly one pair): a
+ * booted primary's volume-backed file is `exact_volume_clone` (env verbatim, per-fork volume); attach mode rewrites
+ * into a named-volume data dir the fork mounts too, or a host-staged dir ({@link LabForkSqliteHostStaged}); every
+ * occurrence of the live file path names the fork file, and a value still naming the live file is refused.
  * Zero rewrites: refused.
  */
 export function rewriteForkDbEnv(input: {
   readonly env: Readonly<Record<string, string>>
   readonly extraEnv: Readonly<Record<string, string>>
-  readonly live: DbConnection
-  readonly fork: DbConnection
-  readonly primaryData: LabPrimaryData | LabForkSqliteHostStaged
+  readonly pairs: readonly [LabForkDbPair, ...LabForkDbPair[]]
+  readonly primaryData: LabPrimaryData | LabForkSqliteHostStaged | LabForkSqliteVolumeClone
   readonly primaryContainer: { readonly name: string; readonly id: string }
 }): LabForkDbEnvRewrite {
-  const { live, fork } = input
+  const [{ live, fork }] = input.pairs
   let rewrite: (key: string, value: string) => PostgresEnvValue
   switch (live.engine) {
     case 'mysql':
     case 'mariadb':
-      return { kind: 'refused', reason: 'db_env_unrewritable' }
+      return REFUSED_UNREWRITABLE
     case 'postgres': {
-      if (
-        fork.engine !== 'postgres' ||
-        envDefaultsToDatabase([input.env, input.extraEnv], live.database)
-      )
-        return { kind: 'refused', reason: 'db_env_unrewritable' }
-      rewrite = (key, value) => rewritePostgresEnvValue(key, value, live, fork.database)
+      const pairs: PostgresForkPair[] = []
+      for (const pair of input.pairs) {
+        if (pair.live.engine !== 'postgres' || pair.fork.engine !== 'postgres') return REFUSED_UNREWRITABLE
+        if (envDefaultsToDatabase([input.env, input.extraEnv], pair.live.database)) return REFUSED_UNREWRITABLE
+        pairs.push({ live: pair.live, fork: pair.fork.database })
+      }
+      const names = new Set(pairs.flatMap(p => [p.live.database, p.fork]))
+      if (names.size !== pairs.length * 2) return REFUSED_UNREWRITABLE
+      rewrite = (key, value) => rewritePostgresEnvValueAcross(key, value, pairs)
       break
     }
     case 'sqlite': {
-      if (fork.engine !== 'sqlite') return { kind: 'refused', reason: 'db_env_unrewritable' }
+      if (input.pairs.length !== 1 || fork.engine !== 'sqlite') return REFUSED_UNREWRITABLE
       const { name, id } = input.primaryContainer
       const data = input.primaryData
       const inPrimary = live.container === name || live.container === id
       const forkDir = posix.dirname(fork.file)
+      if (data.kind === 'volume_clone')
+        return inPrimary &&
+          fileUnder(live.file, data.volume.dataDir) &&
+          fileUnder(fork.file, data.volume.dataDir) &&
+          forkDir === posix.dirname(live.file) &&
+          fork.file !== live.file
+          ? {
+              kind: 'exact_volume_clone',
+              env: { ...input.env },
+              extraEnv: { ...input.extraEnv },
+              volume: data.volume,
+              liveFile: live.file,
+              forkFile: fork.file,
+            }
+          : { kind: 'refused', reason: 'sqlite_tmpfs_unshareable' }
       const shared =
         (data.kind === 'volume' && forkDir === posix.normalize(data.dataDir)) ||
         (data.kind === 'host_staged' && forkDir === data.mountDir)
@@ -401,7 +291,7 @@ export function rewriteForkDbEnv(input: {
     )
   const env = apply(input.env)
   const extraEnv = apply(input.extraEnv)
-  if (refused) return { kind: 'refused', reason: 'db_env_unrewritable' }
+  if (refused) return REFUSED_UNREWRITABLE
   if (keys.length > 0) return { kind: 'rewritten', env, extraEnv, keys }
   // No env value names the live DB: only a host-staged SQLite file whose directory is the fork's own can still be
   // redirected (bind-mounted at the exact live path); anything else could leave the fork on the live DB.
@@ -410,48 +300,50 @@ export function rewriteForkDbEnv(input: {
     live.engine === 'sqlite' &&
     data.kind === 'host_staged' &&
     data.liveDir === 'fork_private' &&
-    posix.isAbsolute(live.file) &&
-    posix.normalize(live.file) === live.file &&
     posix.dirname(live.file) !== live.file &&
-    // One `--mount` CSV field: a `,` or `"` in the target cannot ride it verbatim.
-    !live.file.includes(',') &&
-    !live.file.includes('"')
+    fileUnder(live.file, '/')
   )
     return { kind: 'exact_file_mount', env, extraEnv, targetFile: live.file }
-  return { kind: 'refused', reason: 'db_env_unrewritable' }
+  return REFUSED_UNREWRITABLE
 }
 
-/** Whether `env` names `conn` at all: any value the rewrite would touch (or refuse) reaches that live DB. */
-function envReachesPostgres(
-  env: Readonly<Record<string, string>>,
-  conn: Exclude<DbConnection, { readonly engine: 'sqlite' }>,
-): boolean {
-  // A synthetic target no env value can carry: only whether a value is touched matters, never the rewritten text.
-  const target = `${conn.database}_kovo_fork_dry_run`
-  return Object.entries(env).some(
-    ([key, value]) => rewritePostgresEnvValue(key, value, conn, target).kind !== 'unchanged',
-  )
+/** Index-aligned `(live_i, fork_i)` pairs of one universe tuple, or null when the tuple shapes differ. */
+function forkDbPairs(
+  live: LabUniverseMembers,
+  forks: LabUniverseMembers,
+): readonly [LabForkDbPair, ...LabForkDbPair[]] | null {
+  if (live.length !== forks.length) return null
+  const [liveHead, ...liveRest] = live
+  const [forkHead, ...forkRest] = forks
+  const rest: LabForkDbPair[] = []
+  for (const [at, conn] of liveRest.entries()) {
+    const fork = forkRest[at]
+    if (fork === undefined) return null
+    rest.push({ live: conn, fork })
+  }
+  return [{ live: liveHead, fork: forkHead }, ...rest]
 }
 
-export type LabPrimaryDbSelection =
-  | { readonly kind: 'selected'; readonly live: DbConnection }
+export type LabForkDbSelection =
+  | { readonly kind: 'selected'; readonly live: LabUniverseMembers }
   | { readonly kind: 'unavailable'; readonly reason: 'no_lab_db' | 'db_connections_ambiguous' }
 
 /**
- * The ONE live DB a fork redirects. A single discovered DB is it. Several are narrowed only when every one is
- * Postgres and exactly one is reached by the primary's env (dry-running the env rewrite per DB, by its spec-exact
- * URL / conninfo / env-slot database components, or the libpq user-named default database): the others are then provably unnamed by the env, so redirecting
- * the selected one leaves no env value reaching any other discovered live DB. Zero or several reached, or any
- * non-Postgres DB among several (a code-configured SQLite file is reachable without any env value): ambiguous.
+ * The live DBs a fork redirects. A single discovered DB is it. Several are narrowed only when every one is Postgres:
+ * each DB the primary's env reaches (dry-running the env rewrite per DB, by its spec-exact URL / conninfo / env-slot
+ * database components, or the libpq user-named default database) is selected, so every unselected DB is provably
+ * unnamed by the env and the fork redirects all reached ones atomically. Zero reached, two reached DBs sharing a
+ * database name (the rewrite cannot tell them apart), or any non-Postgres DB among several (a code-configured SQLite
+ * file is reachable without any env value): ambiguous.
  */
-export function selectPrimaryDbConnection(
+export function selectForkDbConnections(
   conns: readonly DbConnection[],
   env: Readonly<Record<string, string>>,
   extraEnv: Readonly<Record<string, string>>,
-): LabPrimaryDbSelection {
+): LabForkDbSelection {
   const [first] = conns
   if (first === undefined) return { kind: 'unavailable', reason: 'no_lab_db' }
-  if (conns.length === 1) return { kind: 'selected', live: first }
+  if (conns.length === 1) return { kind: 'selected', live: [first] }
   const reached: DbConnection[] = []
   for (const conn of conns) {
     if (conn.engine !== 'postgres')
@@ -463,23 +355,32 @@ export function selectPrimaryDbConnection(
     )
       reached.push(conn)
   }
-  const [only] = reached
-  return reached.length === 1 && only !== undefined
-    ? { kind: 'selected', live: only }
+  const [head, ...rest] = reached
+  const names = new Set(reached.map(conn => (conn.engine === 'sqlite' ? conn.file : conn.database)))
+  return head !== undefined && names.size === reached.length
+    ? { kind: 'selected', live: [head, ...rest] }
     : { kind: 'unavailable', reason: 'db_connections_ambiguous' }
+}
+
+/** The env and mounts one fork primary launches with (the live mounts, or the per-fork volume swapped in). */
+export interface LabForkRunInput {
+  readonly env: Record<string, string>
+  readonly extraEnv: Record<string, string>
+  readonly mountArgs: readonly string[]
 }
 
 /** The fork primary's `docker run` argv: the live launch under `containerName`, unaliased, labelled `role=fork`. */
 export function buildLabForkRunArgs(
   template: Pick<LabForkTemplate, 'runArgs'>,
   containerName: string,
-  rewrite: Extract<LabForkDbEnvLaunch, { kind: 'rewritten' }>,
+  launch: LabForkRunInput,
 ): string[] {
   const argv = buildLabContainerRunArgs({
     ...template.runArgs,
     containerName,
-    env: rewrite.env,
-    extraEnv: rewrite.extraEnv,
+    env: launch.env,
+    extraEnv: launch.extraEnv,
+    mountArgs: [...launch.mountArgs],
     networkAliases: [],
     networkIdentity: { kind: 'fork_unaliased' },
   })
@@ -532,19 +433,31 @@ const throwAll = (failures: readonly unknown[], message: string): void => {
   if (failures.length > 1) throw new AggregateError(failures, message)
 }
 
-/** The run's own lab DBs: every container stamped `dev.kovo.run=<runId>` (`kovo_lab` discovery scope). */
-export function discoverLabForkLiveDbs(
+/** The run's candidate live DBs, or the sibling-listing gaps that make the candidate set unattestable. */
+export type LabForkLiveDbDiscovery =
+  | { readonly kind: 'discovered'; readonly conns: readonly DbConnection[] }
+  | { readonly kind: 'gaps'; readonly gaps: readonly string[] }
+
+/**
+ * The run's own lab DBs: every container stamped `dev.kovo.run=<runId>` (`kovo_lab` discovery scope), each Postgres
+ * server expanded to its sibling databases (`expandPostgresSiblingDatabases`); any listing gap fails closed.
+ */
+export async function discoverLabForkLiveDbs(
   exec: DbPlantExecutor,
   runId: string,
   signal: AbortSignal,
-): Promise<readonly DbConnection[]> {
-  return discoverKovoLabDbConnections(exec, { kind: 'kovo_lab', runId }, signal)
+): Promise<LabForkLiveDbDiscovery> {
+  const conns = await discoverKovoLabDbConnections(exec, { kind: 'kovo_lab', runId }, signal)
+  const expanded = await expandPostgresSiblingDatabases(conns, exec, signal)
+  return expanded.gaps.length > 0
+    ? { kind: 'gaps', gaps: expanded.gaps }
+    : { kind: 'discovered', conns: expanded.conns }
 }
 
 type UniverseStart =
   | {
       readonly kind: 'ready'
-      readonly live: DbConnection
+      readonly live: LabUniverseMembers
       /** Every discovered live DB: each fork re-selects `live` against the (possibly patch-swapped) template env. */
       readonly conns: readonly DbConnection[]
     }
@@ -584,11 +497,16 @@ export interface LabForkRouterDeps {
   readonly docker: DockerRunner
   readonly exec: DbPlantExecutor
   /** The run's candidate live DBs (live: {@link discoverLabForkLiveDbs}). */
-  readonly discover: (runId: string, signal: AbortSignal) => Promise<readonly DbConnection[]>
+  readonly discover: (runId: string, signal: AbortSignal) => Promise<LabForkLiveDbDiscovery>
+  /** Clones the primary's data volume for a volume-backed SQLite fork (live: `LabRunner.primaryVolumes`). */
+  readonly volumes: Pick<LabPrimaryVolumePort, 'clone'>
   readonly supervisor: ContainerSupervisor
   readonly universe: Pick<LabUniversePort, 'start' | 'checkout'>
   readonly templateFor: (runId: string) => LabForkTemplate | undefined
 }
+
+/** Teardown runs after the run's lifetime may have aborted: volume removal is never cut short by it. */
+const TEARDOWN_SIGNAL = new AbortController().signal
 
 /** Run-scoped fork universes over the runner's DB universe pool; disposed on stop / stopAll. */
 export class LabForkRouter {
@@ -651,10 +569,12 @@ export class LabForkRouter {
 
   async #startUniverse(runId: string, signal: AbortSignal): Promise<UniverseStart> {
     const { exec, universe } = this.#deps
-    const conns = await this.#deps.discover(runId, signal)
+    const discovery = await this.#deps.discover(runId, signal)
+    if (discovery.kind === 'gaps') return { kind: 'unavailable', reason: 'db_sibling_discovery_gap' }
+    const { conns } = discovery
     const template = this.#deps.templateFor(runId)
     if (template === undefined) return { kind: 'unavailable', reason: 'no_lab_target' }
-    const selected = selectPrimaryDbConnection(
+    const selected = selectForkDbConnections(
       conns,
       template.runArgs.env,
       template.runArgs.extraEnv,
@@ -688,22 +608,31 @@ export class LabForkRouter {
     const template = this.#deps.templateFor(runId)
     if (template === undefined) return { kind: 'unavailable', reason: 'no_lab_target' }
     const { env, extraEnv } = template.runArgs
-    const reselected = selectPrimaryDbConnection(started.conns, env, extraEnv)
+    const reselected = selectForkDbConnections(started.conns, env, extraEnv)
     if (reselected.kind === 'unavailable') return reselected
-    if (reselected.live !== started.live)
+    if (
+      reselected.live.length !== started.live.length ||
+      reselected.live.some((conn, at) => conn !== started.live[at])
+    )
       return { kind: 'unavailable', reason: 'db_connections_ambiguous' }
     const checkout = this.#deps.universe.checkout(runId)
     if (checkout.kind === 'unsupported') return { kind: 'unavailable', reason: checkout.reason }
-    const rewrite = rewriteForkDbEnv({
-      env: template.runArgs.env,
-      extraEnv: template.runArgs.extraEnv,
-      live: started.live,
-      fork: checkout.handle.connection,
-      primaryData: template.primaryData,
-      primaryContainer: template.primaryContainer,
-    })
+    const pairs = forkDbPairs(started.live, checkout.handle.connections)
+    const rewrite =
+      pairs === null
+        ? REFUSED_UNREWRITABLE
+        : rewriteForkDbEnv({
+            env: template.runArgs.env,
+            extraEnv: template.runArgs.extraEnv,
+            pairs,
+            primaryData:
+              template.primaryData.kind === 'volume'
+                ? { kind: 'volume_clone', volume: template.primaryData }
+                : template.primaryData,
+            primaryContainer: template.primaryContainer,
+          })
     // A booted lab primary is never host-staged, so `exact_file_mount` cannot arise here: refuse it all the same.
-    if (rewrite.kind !== 'rewritten') {
+    if (rewrite.kind !== 'rewritten' && rewrite.kind !== 'exact_volume_clone') {
       await checkout.handle.dispose()
       return {
         kind: 'unavailable',
@@ -725,14 +654,15 @@ export class LabForkRouter {
     run: ForkRun,
     template: LabForkTemplate,
     handle: LabUniverseForkHandle,
-    rewrite: Extract<LabForkDbEnvLaunch, { kind: 'rewritten' }>,
+    rewrite: Extract<LabForkDbEnvLaunch, { kind: 'rewritten' | 'exact_volume_clone' }>,
     signal: AbortSignal,
   ): Promise<LabForkUniverse> {
-    const { docker, supervisor } = this.#deps
+    const { docker, supervisor, volumes } = this.#deps
     const { forkId } = handle
     const containerName = `kovo-lab-fork-${randomBytes(6).toString('hex')}`
     let named = false
     let forwarder: TcpServer | undefined
+    let forkVolume: LabPrimaryVolume | undefined
     let teardown: Promise<void> | null = null
     const dispose = (): Promise<void> =>
       (teardown ??= (async () => {
@@ -751,12 +681,27 @@ export class LabForkRouter {
         await step(() => removeLabForkTarget(template.proxyDir, forkId))
         if (named)
           await step(() => reapLabLaunchContainers(supervisor, undefined, runId, [containerName]))
+        if (forkVolume) {
+          const volume = forkVolume
+          await step(() => removeForkVolume(docker, volume, TEARDOWN_SIGNAL))
+        }
         await step(() => handle.dispose())
         run.forks.delete(forkId)
         throwAll(failures, `lab fork ${forkId} teardown failed`)
       })())
     try {
-      const argv = buildLabForkRunArgs(template, containerName, rewrite)
+      let mountArgs: readonly string[] = template.runArgs.mountArgs
+      if (rewrite.kind === 'exact_volume_clone') {
+        const live = rewrite.volume
+        const { imageName } = template.runArgs
+        const cloned = await volumes.clone(runId, live, live.volumeName, imageName, signal)
+        forkVolume = cloned
+        mountArgs = forkVolumeMountArgs(mountArgs, live, cloned.volumeName)
+        const { liveFile, forkFile } = rewrite
+        const install = { runId, forkVolume: cloned, imageName, liveFile, forkFile }
+        await installForkSqliteSnapshot(docker, install, signal)
+      }
+      const argv = buildLabForkRunArgs(template, containerName, { ...rewrite, mountArgs })
       writeAheadForkContainer(supervisor, runId, containerName)
       named = true
       await docker(argv, signal)
@@ -781,7 +726,7 @@ export class LabForkRouter {
         backend: handle.backend,
         origin,
         containerName,
-        connection: handle.connection,
+        connections: handle.connections,
         dispose,
       }
     } catch (err) {

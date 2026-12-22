@@ -269,6 +269,7 @@ export class LabRunner extends LabRunnerBase {
     docker: this.docker,
     exec: this.forkExec,
     discover: (runId, signal) => discoverLabForkLiveDbs(this.forkExec, runId, signal),
+    volumes: this.primaryVolumes,
     supervisor: this.supervisor,
     universe: this.universePort,
     templateFor: runId => labForkTemplateOf({

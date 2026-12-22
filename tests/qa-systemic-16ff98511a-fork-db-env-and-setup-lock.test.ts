@@ -44,7 +44,12 @@ const PRIMARY = { name: 'kovo-lab-app-aabbccdd00', id: 'a'.repeat(64) }
 const BASE = { primaryData: { kind: 'none' }, primaryContainer: PRIMARY } as const
 
 const pgRewrite = (env: Record<string, string>, live = LIVE_PG as typeof LIVE_PG | typeof SHARED) =>
-  rewriteForkDbEnv({ ...BASE, live, fork: { ...live, database: FORK_DB }, env, extraEnv: {} })
+  rewriteForkDbEnv({
+    ...BASE,
+    pairs: [{ live, fork: { ...live, database: FORK_DB } }],
+    env,
+    extraEnv: {},
+  })
 
 /** The live DB and its owner role share one name (the stock postgres image default). */
 const SHARED = { ...LIVE_PG, user: 'app', database: 'app' } as const
@@ -158,8 +163,7 @@ test('an unrewritable live DB reference beside a rewritten key fails closed', ()
   const sqlite = rewriteForkDbEnv({
     env: { DATABASE_URL: 'sqlite:/app/data/app.db', RELATIVE_DB: 'file:./data/app.db?mode=rwc' },
     extraEnv: {},
-    live,
-    fork: { ...live, file: '/app/data/kovo-fork-00112233aabbccdd.sqlite' },
+    pairs: [{ live, fork: { ...live, file: '/app/data/kovo-fork-00112233aabbccdd.sqlite' } }],
     primaryData: {
       kind: 'volume',
       volumeName: 'kovo-lab-data-runforka-app-aa11',
@@ -207,8 +211,7 @@ test('exact-value rewrite never clobbers a credential that equals the live DB na
   assert.deepEqual(
     rewriteForkDbEnv({
       ...BASE,
-      live: passwordLive,
-      fork: { ...passwordLive, database: FORK_DB },
+      pairs: [{ live: passwordLive, fork: { ...passwordLive, database: FORK_DB } }],
       env: { DATABASE_URL: 'postgres://app:appdb@db/appdb', DB_PASS: 'appdb' },
       extraEnv: {},
     }),
@@ -261,7 +264,7 @@ async function routerHarness(
   const handle: LabUniverseForkHandle = {
     forkId: FORK_DB,
     backend: 'postgres_template',
-    connection: FORK_PG,
+    connections: [FORK_PG],
     dispose: async () => {
       drops.push(FORK_DB)
     },
@@ -306,7 +309,8 @@ async function routerHarness(
   const router = new LabForkRouter({
     docker,
     exec: { run: async () => '' },
-    discover: async () => [LIVE_PG],
+    discover: async () => ({ kind: 'discovered', conns: [LIVE_PG] }),
+    volumes: { clone: () => assert.fail('a postgres fork never clones the primary volume') },
     supervisor,
     universe,
     templateFor: runId => (runId === 'run-fork-a' ? template : undefined),

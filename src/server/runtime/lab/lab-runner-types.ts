@@ -147,12 +147,18 @@ export type LabUniverseBackend =
 
 export type LabUniverseForkBackend = Exclude<LabUniverseBackend['kind'], 'unforkable'>
 
+/** A run universe's live DBs: one, or every Postgres DB the primary reaches (frozen / forked / dropped atomically). */
+export type LabUniverseMembers = readonly [DbConnection, ...DbConnection[]]
+
 /** One checked-out isolated copy of a run's frozen baseline `S_0`. */
 export interface LabUniverseForkHandle {
   readonly forkId: string
   readonly backend: LabUniverseForkBackend
-  /** Connection to this fork only: the live DB, `S_0` and every sibling fork are unreachable through it. */
-  readonly connection: DbConnection
+  /**
+   * One fork per universe member, index-aligned with the members `start` froze: the live DBs, `S_0` and every sibling
+   * fork are unreachable through them.
+   */
+  readonly connections: LabUniverseMembers
   /** Drops the fork (idempotent; a failed drop rejects with the engine's error). */
   dispose(): Promise<void>
 }
@@ -188,10 +194,10 @@ export type LabUniverseEphemeralOutcome<T> =
 
 /** Run-scoped forkable DB universes over the lab DB containers (`lab-universe-pool.ts`). */
 export interface LabUniversePort {
-  /** Freezes `S_0` from the run's live DB and pre-mints the warm standby forks; resolves once they are ready. */
+  /** Freezes `S_0` from every member live DB and pre-mints the warm standby forks; resolves once they are ready. */
   start(
     runId: string,
-    conn: DbConnection,
+    members: LabUniverseMembers,
     exec: DbPlantExecutor,
     signal: AbortSignal,
   ): Promise<LabUniverseStartOutcome>
