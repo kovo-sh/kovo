@@ -80,29 +80,30 @@ test('jdbc:postgresql URLs and libpq conninfo strings are redirected to the fork
   assert.equal(implicit.env.URL, `postgres://app:pw@db/${FORK_DB}`)
 })
 
-test('stock postgres image compose env (POSTGRES_DB == POSTGRES_USER) forks without a false refusal', () => {
-  const compose = pgRewrite(
-    {
-      POSTGRES_DB: 'app',
-      POSTGRES_USER: 'app',
-      POSTGRES_PASSWORD: 'pw',
-      DATABASE_URL: 'postgresql://app:pw@db:5432/app',
-    },
-    SHARED,
-  )
-  assert.equal(compose.kind, 'rewritten')
-  if (compose.kind !== 'rewritten') return
-  assert.deepEqual(compose.env, {
+test('stock postgres image compose env (POSTGRES_DB == POSTGRES_USER) forks only once PGDATABASE pins the client DB', () => {
+  const compose = {
+    POSTGRES_DB: 'app',
+    POSTGRES_USER: 'app',
+    POSTGRES_PASSWORD: 'pw',
+    DATABASE_URL: 'postgresql://app:pw@db:5432/app',
+  }
+  // `POSTGRES_DB` is a server-image init var no client reads: the user-named default still reaches the live DB.
+  assert.deepEqual(pgRewrite(compose, SHARED), { kind: 'refused', reason: 'db_env_unrewritable' })
+  const pinned = pgRewrite({ ...compose, PGDATABASE: 'app' }, SHARED)
+  assert.equal(pinned.kind, 'rewritten')
+  if (pinned.kind !== 'rewritten') return
+  assert.deepEqual(pinned.env, {
     POSTGRES_DB: FORK_DB,
     POSTGRES_USER: 'app',
     POSTGRES_PASSWORD: 'pw',
     DATABASE_URL: `postgresql://app:pw@db:5432/${FORK_DB}`,
+    PGDATABASE: FORK_DB,
   })
-  assert.deepEqual([...compose.keys].sort(), ['DATABASE_URL', 'POSTGRES_DB'])
+  assert.deepEqual([...pinned.keys].sort(), ['DATABASE_URL', 'PGDATABASE', 'POSTGRES_DB'])
 
   // A password that equals the live DB name is a credential slot: preserved, never clobbered or refused.
   const passwordIsDb = pgRewrite(
-    { POSTGRES_DB: 'app', POSTGRES_USER: 'app', POSTGRES_PASSWORD: 'app' },
+    { POSTGRES_DB: 'app', POSTGRES_USER: 'app', POSTGRES_PASSWORD: 'app', PGDATABASE: 'app' },
     SHARED,
   )
   assert.equal(passwordIsDb.kind, 'rewritten')
@@ -111,6 +112,7 @@ test('stock postgres image compose env (POSTGRES_DB == POSTGRES_USER) forks with
     POSTGRES_DB: FORK_DB,
     POSTGRES_USER: 'app',
     POSTGRES_PASSWORD: 'app',
+    PGDATABASE: FORK_DB,
   })
 
   // The spec-exact slots never launder a residual live reference elsewhere.
@@ -119,7 +121,10 @@ test('stock postgres image compose env (POSTGRES_DB == POSTGRES_USER) forks with
     'pgsql:host=db;port=5432;dbname=app',
   ]) {
     assert.deepEqual(
-      pgRewrite({ POSTGRES_DB: 'app', POSTGRES_USER: 'app', OTHER_DB_URL: residual }, SHARED),
+      pgRewrite(
+        { POSTGRES_DB: 'app', POSTGRES_USER: 'app', PGDATABASE: 'app', OTHER_DB_URL: residual },
+        SHARED,
+      ),
       { kind: 'refused', reason: 'db_env_unrewritable' },
       residual,
     )

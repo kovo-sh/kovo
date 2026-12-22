@@ -1,8 +1,8 @@
 /**
  * QA-4F35-B: fail-closed lab fork DB isolation (hermetic, < 1s, no Docker).
  *
- * libpq connects to the database named like the user whenever no database slot (`PGDATABASE` / `POSTGRES_DB`) is set,
- * so a `PGUSER` / `POSTGRES_USER` equal to a discovered DB's name reaches that DB with no database component anywhere.
+ * libpq connects to the database named like the user whenever no non-empty `PGDATABASE` is set (`POSTGRES_DB` is a
+ * server-image init var no client reads; an empty `PGDATABASE` is unset to libpq), so a `PGUSER` / `POSTGRES_USER` equal to a discovered DB's name reaches that DB with no database component anywhere.
  * - Several discovered DBs: one reached that way beside the env-selected one keeps the stack ambiguous (no fork that
  *   could still write to the other, canonical DB).
  * - The live DB itself reached that way cannot be redirected (the user is a credential): the rewrite refuses.
@@ -95,4 +95,50 @@ test('the live DB reached only through the user-named default cannot be redirect
   // A database slot pins the database explicitly and is itself redirected: admitted.
   const pinned = rewrite({ PGDATABASE: 'app', PGUSER: 'app' })
   assert.equal(pinned.kind, 'rewritten', JSON.stringify(pinned))
+})
+
+test('POSTGRES_DB or a blank PGDATABASE never names the client DB: the user-named default still fails closed', () => {
+  const overrides: Record<string, string>[] = [
+    { POSTGRES_DB: 'appdb' },
+    { PGDATABASE: '' },
+    { PGDATABASE: '  ' },
+    { POSTGRES_DB: 'appdb', PGDATABASE: '' },
+  ]
+  for (const slots of overrides) {
+    const label = JSON.stringify(slots)
+    // Several discovered DBs: `PGUSER=shared` still reaches the canonical `shared` DB.
+    assert.deepEqual(
+      selectPrimaryDbConnection([LIVE, CANONICAL], { ...URL_ENV, ...slots, PGUSER: 'shared' }, {}),
+      AMBIGUOUS,
+      label,
+    )
+    assert.deepEqual(
+      selectPrimaryDbConnection([LIVE, CANONICAL], { ...URL_ENV, PGUSER: 'shared' }, slots),
+      AMBIGUOUS,
+      `${label} (extraEnv)`,
+    )
+  }
+  // A blank `PGDATABASE` in either map may win at launch: a non-empty one in the other map does not pin the DB.
+  assert.deepEqual(
+    selectPrimaryDbConnection(
+      [LIVE, CANONICAL],
+      { ...URL_ENV, PGDATABASE: 'appdb', PGUSER: 'shared' },
+      { PGDATABASE: '' },
+    ),
+    AMBIGUOUS,
+  )
+  // The live DB reached through the default: `POSTGRES_DB` / blank `PGDATABASE` cannot pin it, so the rewrite refuses.
+  const shared: DbConnection = { ...LIVE, user: 'app', database: 'app' }
+  const refused = { kind: 'refused', reason: 'db_env_unrewritable' } as const
+  for (const slots of [{ POSTGRES_DB: 'app' }, { PGDATABASE: '' }]) {
+    const out = rewriteForkDbEnv({
+      env: { DATABASE_URL: 'postgres://app:pw@db/app', ...slots, PGUSER: 'app' },
+      extraEnv: {},
+      live: shared,
+      fork: { ...shared, database: 'kovo_fork_00112233aabbccdd' },
+      primaryData: { kind: 'none' },
+      primaryContainer: { name: 'kovo-lab-app-aabbccdd00', id: 'a'.repeat(64) },
+    })
+    assert.deepEqual(out, refused, JSON.stringify(slots))
+  }
 })
