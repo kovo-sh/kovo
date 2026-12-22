@@ -39,7 +39,7 @@ import type { BindingStep } from '../invariants/impact-step-binding.ts'
 import { evaluateObligationTree, need } from '../primitives/index.ts'
 import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
 import { repeatsJsonKey } from '../support/json-leaves.ts'
-import { foldSealedOutcome } from '../support/typed-outcome.ts'
+import { exchangeIsPostRedirectGet, foldSealedOutcome } from '../support/typed-outcome.ts'
 import {
   credentialAtomContrast,
   credentialHeaderEntries,
@@ -557,12 +557,11 @@ export function evaluateFieldScopeRls(input: FieldScopeRlsInput | fsm.FieldScope
   const mintEx = mint.mintExchangeId ? graph.exchangesById.get(mint.mintExchangeId) : undefined
   if (!mintEx)
     return reject('canary_mint_unbound', 'mint exchange is absent from the host transcript')
-  if (!mintEx.canonicalActor || !isHttp2xx(mintEx.status) || !hasReflectionInRequest(mintEx, c)) {
-    return reject(
-      'canary_mint_unbound',
-      'mint exchange must be a named 2xx write carrying the canary',
-    )
-  }
+  // A write's same-origin 302/303 Post-Redirect-Get bounce answered it too (never a read, login sink or canonical move).
+  const answered =
+    isHttp2xx(mintEx.status) || (!mintEx.isReadOperation && exchangeIsPostRedirectGet(mintEx))
+  if (!mintEx.canonicalActor || !answered || !hasReflectionInRequest(mintEx, c))
+    return reject('canary_mint_unbound', 'mint must be a named 2xx/PRG write carrying the canary')
   if (mint.persona !== mintEx.canonicalActor)
     return reject(
       'canary_mint_unbound',

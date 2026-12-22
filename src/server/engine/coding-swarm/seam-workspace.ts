@@ -56,6 +56,7 @@ import {
   PROVE_SDK_DOCS_DIRNAME,
 } from '../../verify/coding-prove/prove-sdk-docs.ts'
 import { KOVO_SDK_DOCS, KOVO_SDK_DTS_FILE } from './kovo-run-render.ts'
+import { renderSlimKovoSdkDts } from '../../verify/coding-prove/kovo-sdk-dts.ts'
 import { writeSharedPlaneReadme } from './shared-plane-readme.ts'
 import { type CodingSwarmToolHandlers, dispatchCodingSwarmBuiltin } from './tool-surface.ts'
 import type { WorkerShellLease, WorkerShellMounts } from '../worker-shell-pool.ts'
@@ -188,9 +189,9 @@ export function createSeamSandbox(deps: SeamSandboxDeps): SeamSandbox {
         mkdirShared(dirname(path))
         writeFileAtomic(path, render(), SHARED_FILE_MODE)
       }
-      // SDK v2 entry points: `/kovo-shared/kovo.d.ts` (the same generated d.ts) + the topic docs `/kovo-shared/docs/*.md`.
-      const dts = KOVO_SDK_DOCS[KOVO_SDK_DTS_FILE]()
-      writeFileAtomic(join(dir.sharedDir, KOVO_SDK_DTS_FILE), dts, SHARED_FILE_MODE)
+      // SDK v2 entry points: `/kovo-shared/kovo.d.ts` (compact member index over `kovo-sdk/kovo.d.ts`) + the topic
+      // docs `/kovo-shared/docs/*.md`.
+      writeFileAtomic(join(dir.sharedDir, KOVO_SDK_DTS_FILE), renderSlimKovoSdkDts(), SHARED_FILE_MODE)
       const docsDir = join(dir.sharedDir, PROVE_SDK_DOCS_DIRNAME)
       mkdirShared(docsDir)
       for (const doc of renderProveSdkDocs())
