@@ -221,7 +221,10 @@ test('a node session driver that exits nonzero names its own stderr in the fault
   )
   const res = await runPooledRedblue({ argv, env, pool: failed, say: () => {} })
   const fault = res.transportFault ?? ''
-  assert.match(fault, /^node session driver exited 1 on fake-node-1: .*\[r305-node-session\] fatal: Error: boom/)
+  assert.match(
+    fault,
+    /^node session driver exited 1 on fake-node-1: .*\[r305-node-session\] fatal: Error: boom/,
+  )
   assert.ok(!fault.includes(SESSION_PART), fault)
   assert.ok(!fault.includes(SESSION_FRAME), fault)
   assert.notEqual(res.exit, 0)
