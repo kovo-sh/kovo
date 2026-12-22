@@ -4,17 +4,20 @@
  * Every append and every rewrite holds the ledger lock (`<ledger>.lock`, file-lock.mts `withFileLockSync`), so a
  * landing's `scheduled` append can never be lost under the runner's compaction rewrite (tmp + rename).
  *
- * - A `scheduled` row whose commit object is gone (`git cat-file --batch-check` answers `missing`: gc pruned an unreachable tip)
- *   can never be swept nor contained by a base head: it reads as retired (`FULL_SWEEP_ROW_RETIRED`), and a `retired`
- *   row is ledgered once so the object check never repeats for it. Every other git fault throws (fail closed).
+ * - A `scheduled` or conclusive row whose commit object is gone (`git cat-file --batch-check` answers `missing`: gc
+ *   pruned an unreachable tip, e.g. a local-only base head swept before local `<base>` was reset to origin) can never
+ *   be swept, contained by a base head, nor walked by `git rev-list`: it reads as retired (`FULL_SWEEP_ROW_RETIRED`),
+ *   and a `retired` row is ledgered once so the object check never repeats for it. A retired sha covers nothing, so
+ *   no conclusive head handed to `reachableFrom` is ever a missing object. Every other git fault throws (fail closed).
  * - Compaction (`appendConclusiveSweepRow`): after a conclusive row (`passed` / `regression` / `not_reproduced`) lands,
  *   the ledger keeps only what a read still needs, so the owed read stays flat as landings accumulate:
  *   - a `scheduled` row is dropped once covered (an ancestor of any conclusive head), retired or its object missing;
- *     every `retired` row is dropped;
+ *     a conclusive row (`regression` included) is dropped once retired or its object missing; every `retired` row
+ *     is dropped;
  *   - a `passed` / `not_reproduced` row is dropped when a strict descendant conclusive row exists (that head covers
  *     everything it covered, transitively) or a later conclusive row names the same sha; `regression` rows are kept;
- *   - a history row (`started` / `coalesced` / `inconclusive` / `unplaced`) is dropped once its sha is covered (or it
- *     names no sha); a still-owed sha keeps its history.
+ *   - a history row (`started` / `coalesced` / `inconclusive` / `unplaced`) is dropped once its sha is covered or
+ *     retired (or it names no sha); a still-owed sha keeps its history.
  *   The covered set (reachable from the conclusive heads) is therefore unchanged by compaction.
  */
 import { spawnSync } from 'node:child_process'
@@ -29,7 +32,7 @@ const LEDGER_LOCK_STALE_MS = 120_000
 const LEDGER_LOCK_TIMEOUT_MS = 30_000
 const LEDGER_LOCK_RETRY_MS = 10
 
-/** One ledger row. `passed` / `regression` / `not_reproduced` cover their `sha`; `retired` voids its `scheduled`. */
+/** One ledger row. `passed` / `regression` / `not_reproduced` cover their `sha`; `retired` voids every row of its sha. */
 export type SweepRecord = { readonly at: string; readonly sha: string } & (
   | { readonly event: 'scheduled'; readonly base: string }
   | { readonly event: 'coalesced'; readonly holder: string }
@@ -45,7 +48,7 @@ export type SweepRecord = { readonly at: string; readonly sha: string } & (
   | { readonly event: 'inconclusive'; readonly detail: string }
   /** No executor took the sweep (`local` disabled, no pool node placed): nothing ran, the obligation stays owed. */
   | { readonly event: 'unplaced'; readonly detail: string }
-  /** The scheduled tip's commit object no longer exists (gc pruned an unpublished tip): it owes nothing. */
+  /** The sha's commit object no longer exists (gc pruned an unpublished tip): it owes and covers nothing. */
   | { readonly event: 'retired'; readonly reason: 'missing_object' }
 )
 export type SweepEvent = SweepRecord['event']
@@ -122,14 +125,14 @@ const verdictOf = (r: ReturnType<typeof git>, what: string): string => {
 }
 
 /**
- * The `scheduled` shas whose commit object is missing, in one `git cat-file --batch-check` spawn (`<sha> missing`
+ * The ledgered shas whose commit object is missing, in one `git cat-file --batch-check` spawn (`<sha> missing`
  * per absent object). A malformed sha, a git fault, or an answer that does not name every asked sha throws.
  */
 function missingObjects(repo: string, shas: readonly string[]): string[] {
   if (!shas.length) return []
   for (const sha of shas)
     if (!/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(sha))
-      throw new Error(`scheduled row sha ${JSON.stringify(sha)} is not a full object name`)
+      throw new Error(`ledger row sha ${JSON.stringify(sha)} is not a full object name`)
   const r = spawnSync('git', ['cat-file', '--batch-check=%(objectname)'], {
     cwd: repo,
     encoding: 'utf8',
@@ -171,18 +174,24 @@ export function reachableFrom(repo: string, heads: readonly string[]): ReadonlyS
 const sayRetired = (sha: string) =>
   void process.stderr.write(`FULL_SWEEP_ROW_RETIRED sha=${sha} reason=missing_object\n`)
 
+/** The not-yet-retired shas of every `scheduled` and conclusive row (the rows a read hands to git). */
+function liveShas(rows: readonly SweepRecord[]): string[] {
+  const retired = new Set(rows.filter(r => r.event === 'retired').map(r => r.sha))
+  return [
+    ...new Set(
+      rows
+        .filter(r => (r.event === 'scheduled' || isConclusive(r)) && !retired.has(r.sha))
+        .map(r => r.sha),
+    ),
+  ]
+}
+
 /**
- * The ledger with every `scheduled` row whose commit object is missing retired: one `retired` row is ledgered (and
+ * The ledger with every `scheduled` and conclusive row whose commit object is missing retired: one `retired` row is ledgered (and
  * one FULL_SWEEP_ROW_RETIRED line logged) per such sha, under the ledger lock. Returns the rows as now ledgered.
  */
 export function readSweepLedger(repo: string, stateDir: string): SweepRecord[] {
-  const isRetirable = (rows: readonly SweepRecord[]) => {
-    const retired = new Set(rows.filter(r => r.event === 'retired').map(r => r.sha))
-    const shas = new Set(
-      rows.filter(r => r.event === 'scheduled' && !retired.has(r.sha)).map(r => r.sha),
-    )
-    return missingObjects(repo, [...shas])
-  }
+  const isRetirable = (rows: readonly SweepRecord[]) => missingObjects(repo, liveShas(rows))
   const rows = readRows(stateDir)
   if (!isRetirable(rows).length) return rows
   return withLedgerLock(stateDir, () => {
@@ -211,12 +220,10 @@ export function appendConclusiveSweepRow(
     writeFileSync(file, rowLine(sha, body), { flag: 'a' })
     const rows = readRows(stateDir)
     const retired = new Set(rows.filter(r => r.event === 'retired').map(r => r.sha))
-    const live = [
-      ...new Set(rows.filter(r => r.event === 'scheduled' && !retired.has(r.sha)).map(r => r.sha)),
-    ]
-    const missing = new Set(missingObjects(repo, live))
+    const missing = new Set(missingObjects(repo, liveShas(rows)))
     for (const m of missing) sayRetired(m)
-    const heads = [...new Set(rows.filter(isConclusive).map(r => r.sha))]
+    const gone = (sha: string) => retired.has(sha) || missing.has(sha)
+    const heads = [...new Set(rows.filter(r => isConclusive(r) && !gone(r.sha)).map(r => r.sha))]
     const covered = reachableFrom(repo, heads)
     // Strict ancestors of some conclusive head: `<sha>^@` names every parent (none for a root commit).
     const below = reachableFrom(
@@ -228,19 +235,19 @@ export function appendConclusiveSweepRow(
     const keep = (r: SweepRecord, i: number): boolean => {
       switch (r.event) {
         case 'scheduled':
-          return !retired.has(r.sha) && !missing.has(r.sha) && !covered.has(r.sha)
+          return !gone(r.sha) && !covered.has(r.sha)
         case 'retired':
           return false
         case 'regression':
-          return true
+          return !gone(r.sha)
         case 'passed':
         case 'not_reproduced':
-          return !below.has(r.sha) && lastConclusive.get(r.sha) === i
+          return !gone(r.sha) && !below.has(r.sha) && lastConclusive.get(r.sha) === i
         case 'coalesced':
         case 'started':
         case 'inconclusive':
         case 'unplaced':
-          return !!r.sha && !covered.has(r.sha)
+          return !!r.sha && !gone(r.sha) && !covered.has(r.sha)
         default:
           return assertNever(r)
       }

@@ -8,6 +8,9 @@
  *       still-owed row;
  *   (e) infra-692136334d: compaction also drops conclusive rows a descendant conclusive row subsumes (regressions
  *       stay) and the history of settled shas, so the covered set — and the owed read — is unchanged;
+ *   (f) infra-0f7fba3a1b: a conclusive row whose head object is gone (a local-only base head swept, local `<base>`
+ *       reset to origin, then gc pruned) retires like a `scheduled` row: the owed read, `--status` and the runner's
+ *       compaction never hand the missing head to `git rev-list`;
  *   (d) GATE-CACHE-S2b-2: the swept command runs with `KOVO_GATE_UNIT_CACHE=off` under an ambient `enforce`.
  */
 import assert from 'node:assert/strict'
@@ -19,6 +22,7 @@ import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { fastForward } from '../scripts/lib/merge-batch-landing.mts'
 import { owedFullSweeps } from '../scripts/lib/post-merge-full-sweep.mts'
+import * as ledgerMod from '../scripts/lib/post-merge-full-sweep-ledger.mts'
 import { NOTES_REF, SCOPED_GATE_LANE } from '../scripts/lib/post-merge-full-sweep-mark.mts'
 
 const RUNNER = fileURLToPath(new URL('../scripts/lib/post-merge-full-sweep.mts', import.meta.url))
@@ -259,5 +263,68 @@ test('(e) compaction drops subsumed conclusive rows and settled history; regress
   assert.deepEqual(
     owedFullSweeps(fx.repo, fx.stateDir).map(r => r.sha),
     [offBase],
+  )
+})
+
+test('(f) a conclusive row on a gc-pruned head retires: owed read, --status and compaction never throw', t => {
+  const fx = fixture(t)
+  const tip = fx.commit('README.md', '')
+  fx.git('update-ref', 'refs/heads/main', tip)
+  const rows = [
+    { sha: MISSING, event: 'passed', logPath: '/x.log' },
+    { sha: MISSING, event: 'regression', tests: ['tests/a.test.ts'], lockFile: '/l', note: 'n' },
+    { sha: MISSING, event: 'inconclusive', detail: 'infra' },
+    { sha: tip, event: 'scheduled', base: 'main' },
+  ]
+  fx.writeLedger(rows)
+
+  const st = fx.spawn([DAEMON, '--status', '--repo', fx.repo])
+  assert.equal(st.status, 0, `${st.stdout}\n${st.stderr}`)
+  assert.doesNotMatch(st.stdout, /FULL_SWEEP_STATUS_UNREADABLE/)
+  assert.match(st.stderr, new RegExp(`FULL_SWEEP_ROW_RETIRED sha=${MISSING} reason=missing_object`))
+  assert.deepEqual(fx.ledger().at(-1), { ...fx.ledger().at(-1), event: 'retired', sha: MISSING })
+  assert.equal(fx.ledger().length, rows.length + 1, 'one retired row for the missing head')
+  assert.deepEqual(
+    owedFullSweeps(fx.repo, fx.stateDir).map(r => r.sha),
+    [tip],
+  )
+  assert.equal(fx.ledger().length, rows.length + 1, 'the object check runs once')
+
+  const run = fx.spawn([
+    RUNNER,
+    'run',
+    '--repo',
+    fx.repo,
+    '--base',
+    'main',
+    '--state-dir',
+    fx.stateDir,
+  ])
+  assert.equal(run.status, 0, run.stderr)
+  assert.match(run.stderr, /POST_MERGE_FULL_SWEEP_DONE outcome=passed/)
+  assert.deepEqual(
+    fx.ledger().map(r => [r.event, r.sha]),
+    [['passed', tip]],
+    'every row of the retired head is compacted away',
+  )
+  assert.deepEqual(owedFullSweeps(fx.repo, fx.stateDir), [])
+})
+
+test('(f2) compaction retires a conclusive head pruned since the last read without a prior retired row', t => {
+  const fx = fixture(t)
+  const tip = fx.commit('README.md', '')
+  fx.git('update-ref', 'refs/heads/main', tip)
+  fx.writeLedger([{ sha: tip, event: 'scheduled', base: 'main' }])
+  const { appendConclusiveSweepRow } = ledgerMod
+  // The pruned head's row lands between the runner's read and its conclusive append.
+  writeFileSync(
+    join(fx.stateDir, 'post-merge-full-sweep.jsonl'),
+    `${JSON.stringify({ at: new Date().toISOString(), sha: MISSING, event: 'not_reproduced', tests: [], note: 'n' })}\n`,
+    { flag: 'a' },
+  )
+  appendConclusiveSweepRow(fx.repo, fx.stateDir, tip, { event: 'passed', logPath: '/x.log' })
+  assert.deepEqual(
+    fx.ledger().map(r => [r.event, r.sha]),
+    [['passed', tip]],
   )
 })

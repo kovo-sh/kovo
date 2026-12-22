@@ -509,7 +509,7 @@ export function owedFullSweeps(repo: string, stateDir: string): ScheduledSweep[]
   if (!open.length) return []
   const covered = reachableFrom(
     repo,
-    rows.filter(r => COVERING.has(r.event)).map(r => r.sha),
+    rows.filter(r => COVERING.has(r.event) && !retired.has(r.sha)).map(r => r.sha),
   )
   return open.filter(r => !covered.has(r.sha))
 }
