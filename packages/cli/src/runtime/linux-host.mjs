@@ -1,0 +1,99 @@
+// Linux runtime host bedrock: Kovo-owned paths and the injected-`ctx` process / file helpers shared by the rootless
+// Docker engine (`linux.mjs`) and its one-time root fixes (`linux-root-fixes.mjs`).
+import { join } from 'node:path'
+import { userDockerConfigDir } from './docker-registry-logins.mjs'
+
+/** @typedef {import('./linux.mjs').RuntimeCtx} RuntimeCtx */
+
+export const RESUME_COMMAND = 'kovo setup --json'
+export const SERVICE_NAME = 'kovo-docker.service'
+export const APPARMOR_PROFILE_NAME = 'kovo-rootlesskit'
+
+const ARCH_ALIASES = Object.freeze({ x86_64: 'x86_64', amd64: 'x86_64', aarch64: 'aarch64', arm64: 'aarch64' })
+
+export const QUERY_TIMEOUT_MS = 10_000
+
+/**
+ * All Kovo-owned paths, derived from `ctx.homedir`.
+ * @param {string} home @param {Record<string, string | undefined>} [env] `DOCKER_CONFIG` source (default: the process env)
+ */
+export function linuxPaths(home, env) {
+  const root = join(home, '.kovo', 'runtime', 'docker')
+  const run = join(home, '.kovo', 'run')
+  return {
+    root,
+    /** The user's own docker config dir (`$DOCKER_CONFIG`, else `~/.docker`), read (never written) for registry logins. */
+    userDockerConfig: userDockerConfigDir(home, env),
+    bin: join(root, 'bin'),
+    docker: join(root, 'bin', 'docker'),
+    rootlesskit: join(root, 'bin', 'rootlesskit'),
+    dockerdRootless: join(root, 'bin', 'dockerd-rootless.sh'),
+    pluginDir: join(root, 'cli-plugins'),
+    compose: join(root, 'cli-plugins', 'docker-compose'),
+    buildx: join(root, 'cli-plugins', 'docker-buildx'),
+    dataRoot: join(root, 'data'),
+    downloads: join(root, 'downloads'),
+    manifest: join(root, 'install.json'),
+    run,
+    pidfile: join(run, 'dockerd.pid'),
+    /** The background dockerd's XDG_RUNTIME_DIR (its socket's dir), written beside the pidfile. */
+    engineDir: join(run, 'dockerd.runtime-dir'),
+    xdgFallback: join(run, 'xdg-runtime'),
+    enableScript: join(run, 'enable-sandbox.sh'),
+    rootLedger: join(run, 'root-steps.json'),
+    lingerMarker: join(run, 'linger-enabled-by-kovo'),
+    uninstallRootScript: join(home, '.kovo-uninstall-root.sh'),
+    dockerdLog: join(home, '.kovo', 'logs', 'dockerd.log'),
+    unit: join(home, '.config', 'systemd', 'user', SERVICE_NAME),
+  }
+}
+
+/** POSIX single-quote for the human-facing script and commands. */
+export function shQuote(s) {
+  return /^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replaceAll("'", `'"'"'`)}'`
+}
+
+export async function exists(ctx, path) {
+  try {
+    await ctx.fs.access(path)
+    return true
+  } catch {
+    return false
+  }
+}
+
+export async function readOrNull(ctx, path) {
+  try {
+    return await ctx.fs.readFile(path, 'utf8')
+  } catch (err) {
+    if (err?.code === 'ENOENT' || err?.code === 'EACCES') return null
+    throw err
+  }
+}
+
+export async function run(ctx, cmd, args, env = ctx.env) {
+  return ctx.exec(cmd, args, { env, timeoutMs: QUERY_TIMEOUT_MS })
+}
+
+export async function hasCommand(ctx, name) {
+  return (await run(ctx, 'sh', ['-c', 'command -v "$1"', 'sh', name])).code === 0
+}
+
+export async function identity(ctx) {
+  const [uid, user] = await Promise.all([run(ctx, 'id', ['-u']), run(ctx, 'id', ['-un'])])
+  if (uid.code !== 0 || user.code !== 0) throw new Error(`id failed: ${uid.stderr || user.stderr}`.trim())
+  return { uid: uid.stdout.trim(), user: user.stdout.trim() }
+}
+
+/** The rootless engine's runtime dir: `$XDG_RUNTIME_DIR`, else `/run/user/<uid>`, else a Kovo-owned dir. */
+export async function runtimeDir(ctx, uid) {
+  const xdg = ctx.env.XDG_RUNTIME_DIR?.trim()
+  if (xdg) return xdg
+  const systemDir = `/run/user/${uid}`
+  return (await exists(ctx, systemDir)) ? systemDir : linuxPaths(ctx.homedir).xdgFallback
+}
+
+export async function linuxArch(ctx) {
+  const res = await run(ctx, 'uname', ['-m'])
+  return ARCH_ALIASES[res.stdout.trim()] ?? null
+}
