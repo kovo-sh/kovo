@@ -21,7 +21,6 @@ const TEST_SOURCE = /\.test\.(?:m?ts|tsx)$/
 const UNCALLED_BASELINE: ReadonlySet<string> = new Set([
   'classifyTerminalEffect',
   'evaluateScaCorroboratedCve',
-  'hasAuthorityInTenant',
   'listTerminalOracleClasses',
   'resolveTerminalOracle',
 ])
