@@ -53,11 +53,11 @@ function harness(personas: readonly ResolvedPersona[], opts: { cascade: boolean;
   const live = new Set(personas.map(p => p.secret))
   const wire: string[] = []
   const events: Array<{ kind: string; detail: Record<string, unknown> }> = []
-  const storage = {
+  const storage: SecondOrderStore = {
     insertSecondOrderCanary: () => assert.fail('no canary'),
     event: (_run: string | null, kind: string, _msg: string, detail?: Record<string, unknown>) =>
       void events.push({ kind, detail: detail ?? {} }),
-  } as unknown as SecondOrderStore
+  }
   const grant: Grant = {
     origin: ORIGIN,
     tier: 3,

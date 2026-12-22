@@ -46,11 +46,11 @@ function harness(opts: { remint: boolean }) {
   const counts = { mints: 0, refreshes: 0 }
   const wire: Array<{ method: string; path: string; cookie: string; key: string }> = []
   const events: Array<{ kind: string; detail: Record<string, unknown> }> = []
-  const storage = {
+  const storage: SecondOrderStore = {
     insertSecondOrderCanary: () => assert.fail('no canary'),
     event: (_run: string | null, kind: string, _msg: string, detail?: Record<string, unknown>) =>
       void events.push({ kind, detail: detail ?? {} }),
-  } as unknown as SecondOrderStore
+  }
   const alice = cookiePersona('alice')
   const grant: Grant = {
     origin: ORIGIN,

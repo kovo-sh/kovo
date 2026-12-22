@@ -63,11 +63,11 @@ function harness(
   const events: Array<{ kind: string; detail: Record<string, unknown> }> = []
   const health: PersonaAuthHealthEvent[] = []
   const unsubscribe = personaAuthHealthFeed.subscribe(runId, e => void health.push(e))
-  const storage = {
+  const storage: SecondOrderStore = {
     insertSecondOrderCanary: () => assert.fail('no canary'),
     event: (_run: string | null, kind: string, _msg: string, detail?: Record<string, unknown>) =>
       void events.push({ kind, detail: detail ?? {} }),
-  } as unknown as SecondOrderStore
+  }
   const persona = (handle: string): ResolvedPersona => ({
     ...{ id: `p_${handle}`, handle, roleLabel: handle, originAllowlist: [ORIGIN] },
     ...{ authKind: 'bearer', headerName: null, secret: tokenOf(handle), canaryMarkers: [] },

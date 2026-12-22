@@ -60,11 +60,11 @@ function harness(p: ResolvedPersona, reauth: PersonaReauth) {
   const valid = new Set([p.secret])
   const events: Array<{ kind: string; detail: Record<string, unknown> }> = []
   const wire: Array<{ method: string; path: string; token: string }> = []
-  const storage = {
+  const storage: SecondOrderStore = {
     insertSecondOrderCanary: () => assert.fail('no canary'),
     event: (_run: string | null, kind: string, _msg: string, detail?: Record<string, unknown>) =>
       void events.push({ kind, detail: detail ?? {} }),
-  } as unknown as SecondOrderStore
+  }
   const grant: Grant = {
     origin: ORIGIN,
     tier: 3,
