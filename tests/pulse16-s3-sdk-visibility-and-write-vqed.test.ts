@@ -3,7 +3,8 @@
  * foothold on the raw Root idle surface.
  *
  *   - The session preamble and `kovo-run --help` both name `kovo.solveBaseline`, `kovo.proveSlot` and `kovo.chain`.
- *   - Roster labels tag `[explore-only]` (a dedicated recon seat) and `[prove-only]` (outside the explore recon lane).
+ *   - Roster labels tag `[explore-only]` (a dedicated recon seat) and `[prove-only]` (outside the explore lane
+ *     `sharedReconExplorePersonasOf`: an elevated `shared_any` account is untagged, a reserved seat stays prove-only).
  *   - `primitiveOptions` (every `kovo.diff` / `kovo.prove` / `kovo.proveSlot` options object) lists the sorted allowed
  *     keys beside the unknown one.
  *   - A single-stratum `2xx` `POST` / `PUT` / `PATCH` / `DELETE` on an id-bearing op is an `unprovedLive2xxOps` row on
@@ -72,18 +73,35 @@ describe('persona roster lane tags', () => {
     role: null,
   }
 
-  it('dedicated recon seats are explore-only, the shared principals prove-only', () => {
+  it('dedicated recon seats are explore-only, shared members prove-only, the elevated shared owner any (P25-3b)', () => {
     const labels = personaPromptLabels([
       persona('scout-a', { custody: 'recon_only' }),
       persona('scout-b', { custody: 'recon_only', tenant: 't2' }),
+      persona('dave'),
       persona('owner', { role: 'owner' }),
       ANON,
     ])
     assert.deepEqual(labels, [
       'scout-a (tenant=t1, role=member) [explore-only]',
       'scout-b (tenant=t2, role=member) [explore-only]',
-      'owner (tenant=t1, role=owner) [prove-only]',
+      'dave (tenant=t1, role=member) [prove-only]',
+      'owner (tenant=t1, role=owner)',
       'anonymous (unauthenticated)',
+    ])
+  })
+
+  it('an elevated account on an explicit prove_lane / round_disposable_pool seat stays prove-only', () => {
+    const labels = personaPromptLabels([
+      persona('alice'),
+      persona('bob', { tenant: 't2' }),
+      persona('erin', { custody: 'prove_lane', role: 'admin' }),
+      persona('frank', { custody: 'round_disposable_pool', role: 'owner', tenant: 't2' }),
+    ])
+    assert.deepEqual(labels, [
+      'alice (tenant=t1, role=member)',
+      'bob (tenant=t2, role=member)',
+      'erin (tenant=t1, role=admin) [prove-only]',
+      'frank (tenant=t2, role=owner) [prove-only]',
     ])
   })
 

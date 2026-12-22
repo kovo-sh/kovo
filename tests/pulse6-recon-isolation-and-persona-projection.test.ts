@@ -3,9 +3,11 @@
  *
  *   Isolation   a roster with `>= 2` dedicated `recon_only` seats explores (and boots) ONLY as them: every `shared_any`
  *               tenant principal stays pristine for prove rounds; a proof round still admits the whole roster.
- *   Fallback    a sidecar-less roster keeps the non-elevated recon lane (`admin` left to prove rounds).
+ *   Fallback    a sidecar-less roster keeps the recon lane; P25-3b also admits the elevated `shared_any` admin.
  *   Slots       `kovo.users.admin` is never a mid-tier lead; `kovo.user(reservedId)` fails `persona_reserved_for_prove`.
- *   Projection  `personas.json` stamps `custody` + `exploreSendable`; `kovo.personas` in explore lists only sendables.
+ *   Projection  `personas.json` stamps `custody` + `exploreSendable` (`sharedReconExplorePersonasOf`: elevated
+ *               `shared_any` true, explicit `prove_lane` / `round_disposable_pool` seats false); `kovo.personas` in
+ *               explore lists only sendables.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
@@ -216,7 +218,7 @@ describe('PULSE6: sidecar-less roster keeps the non-elevated recon lane; no mid-
 })
 
 describe('PULSE6: personas.json stamps custody and exploreSendable', () => {
-  it('reserved personas carry exploreSendable: false', () => {
+  it('reserved seats carry exploreSendable: false; elevated shared_any admins true (P25-3b)', () => {
     const dir = mkdtempSync(join(tmpdir(), 'pulse6-personas-'))
     try {
       const { hostPath } = publishPlanePersonas(dir, provePersonasOf(STRICT))
@@ -234,7 +236,7 @@ describe('PULSE6: personas.json stamps custody and exploreSendable', () => {
           prove_p2: ['prove_lane', false],
           prove_p3: ['prove_lane', false],
           prove_p4: ['prove_lane', false],
-          admin: ['shared_any', false],
+          admin: ['shared_any', true],
           anonymous: ['shared_any', true],
         },
       )
@@ -246,11 +248,34 @@ describe('PULSE6: personas.json stamps custody and exploreSendable', () => {
     assert.deepEqual(
       sidecarless.map(v => [v.id, v.exploreSendable]),
       [
-        ['admin', false],
+        ['admin', true],
         ['lead', true],
         ['member_a', true],
         ['member_b', true],
         ['anonymous', true],
+      ],
+    )
+  })
+
+  it('an elevated admin on an explicit prove_lane / round_disposable_pool seat stays exploreSendable: false', () => {
+    const views = sandboxPersonaViews(
+      provePersonasOf([
+        grantPersona('member_a', 'tenant-a', 'shared_any', 'member'),
+        grantPersona('member_b', 'tenant-b', 'shared_any', 'member'),
+        grantPersona('lane_admin', 'tenant-a', 'prove_lane', 'admin'),
+        grantPersona('pool_admin', 'tenant-b', 'round_disposable_pool', 'admin'),
+        grantPersona('admin', 'tenant-a', 'shared_any', 'admin'),
+      ]),
+    )
+    assert.deepEqual(
+      views.map(v => [v.id, v.custody, v.exploreSendable]),
+      [
+        ['admin', 'shared_any', true],
+        ['lane_admin', 'prove_lane', false],
+        ['member_a', 'shared_any', true],
+        ['member_b', 'shared_any', true],
+        ['pool_admin', 'round_disposable_pool', false],
+        ['anonymous', 'shared_any', true],
       ],
     )
   })
