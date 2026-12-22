@@ -6,12 +6,15 @@
  *     (capability status), an explicit `--mode` outside the route's closed mode set, non-object `--args`;
  *   - topology: a tenancy write / delete / secondary-FK / derived-copy mode on a run with no owner principal
  *     (< 2 tenants and no same-tenant peer pair); tenancy `read` always passes (anonymous probes);
- *   - compile: a script V8 cannot compile on the rounds' exact compile path.
- * Everything else (SDK misuse, unknown names, missing arms) is the round's own runtime error or the kernel's raw
- * rejection facts. `proofRegistryContractOf` is the `dryRun` view: the (oracle, mode) registry contract verbatim.
+ *   - compile: a script V8 cannot compile on the rounds' exact compile path;
+ *   - SDK surface: `kovo.d.ts` misuse `tsc --strict` proves (an unknown `kovo` member or a missing required SDK argument,
+ *     `prove-ts-preflight.ts`); every other strict diagnostic rides the refusal only as an advisory line.
+ * Everything else (unknown non-SDK names, strictness, missing arms) is the round's own runtime error or the kernel's
+ * raw rejection facts. `proofRegistryContractOf` is the `dryRun` view: the (oracle, mode) registry contract verbatim.
  */
 import type { TenancyCanaryInput } from '../../kernel/index.ts'
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
+import { isUniversalProveOracle } from './kovo-run-grammar.ts'
 import { compileProveScript, scriptLineOf } from './prove-explore.ts'
 import {
   describeOracles,
@@ -22,9 +25,18 @@ import {
   resolveOracleRoute,
 } from './prove-oracle-routing.ts'
 import type { ProveDiagnostic } from './prove-rejection-diagnostics.ts'
+import {
+  preflightProofTypeScript,
+  type TsPreflightResult,
+  tsPreflightLineOf,
+} from './prove-ts-preflight.ts'
 import { wrongOraclePivotOf } from './prove-wire-diff.ts'
 
 const KOVO_RUN_USAGE_LINE = 'kovo-run --help prints every --prove flag'
+
+/** The exact re-run command of a call: the universal proof is a bare `kovo-run --prove` (no oracle token). */
+const proveCommandOf = (oracle: string): string =>
+  isUniversalProveOracle(oracle) ? 'kovo-run --prove' : `kovo-run --prove ${oracle}`
 
 /** A pre-flight rejection: the diagnostic, and whether it faults the script text (vs the call's oracle / args). */
 export interface ProvePreflightRejection {
@@ -182,15 +194,39 @@ function syntaxDiagnostic(input: ProofScriptInput, err: SyntaxError): ProveDiagn
     expected: 'a script that compiles as the body of an async function',
     fix: [
       ...(source ? [`line ${line}: ${source}`] : []),
-      `fix the syntax, then re-run kovo-run --prove ${input.oracle}`,
+      `fix the syntax, then re-run ${proveCommandOf(input.oracle)}`,
     ],
     ...(line !== undefined ? { errorLine: line } : {}),
     ...(line !== undefined && column !== undefined ? { errorColumn: column } : {}),
   }
 }
 
+/** The `kovo.d.ts` misuse refusal: every hard error, then each advisory warning (never refused on its own). */
+function sdkMisuseDiagnostic(
+  input: ProofScriptInput,
+  checked: Extract<TsPreflightResult, { ok: false }>,
+): ProveDiagnostic {
+  const [first] = checked.hardErrors
+  const source = input.script.split('\n')[first.at.line - 1]?.trim()
+  return {
+    code: 'script_error',
+    observed:
+      `preflight: kovo.d.ts misuse at line ${first.at.line}:${first.at.column}: ${first.message}; ` +
+      'no round ran, no request sent',
+    expected: 'every kovo.* member and call arity exactly as /kovo-sdk/kovo.d.ts declares it',
+    fix: [
+      ...(source ? [`line ${first.at.line}: ${source}`] : []),
+      ...checked.hardErrors.slice(1).map(tsPreflightLineOf),
+      ...checked.warnings.map(w => `advisory (not refused): ${tsPreflightLineOf(w)}`),
+      `fix the kovo.* call against /kovo-sdk/kovo.d.ts, then re-run ${proveCommandOf(input.oracle)}`,
+    ],
+    errorLine: first.at.line,
+    errorColumn: first.at.column,
+  }
+}
+
 /**
- * Static pre-flight of a `--prove` call; `null` when no call-shape or compile fact refuses it. Never touches the
+ * Static pre-flight of a `--prove` call; `null` when no call-shape, compile or `kovo.d.ts` misuse fact refuses it. Never touches the
  * target, the broker, the mint oracle or a route-family lease (the caller has validated `oracle` / `script` are
  * strings).
  */
@@ -207,7 +243,8 @@ export function lintProofScriptBeforeRun(
       return { diagnostic: syntaxDiagnostic(input, err), scriptError: true }
     throw err
   }
-  return null
+  const checked = preflightProofTypeScript(input.script)
+  return checked.ok ? null : { diagnostic: sdkMisuseDiagnostic(input, checked), scriptError: true }
 }
 
 /** The `dryRun` view of a preflighted call: the registry contract, never checked against the script text. */

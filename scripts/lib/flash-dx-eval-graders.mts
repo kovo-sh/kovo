@@ -4,7 +4,6 @@
  * `--strict` tsc pass against the run's `kovo.d.ts` (`renderKovoSdkDts()`).
  */
 import ts from 'typescript-v6'
-import { renderKovoSdkDts } from '../../src/server/verify/coding-prove/kovo-sdk-dts.ts'
 import { compileProveScript } from '../../src/server/verify/coding-prove/prove-explore.ts'
 import { isRoutableOracle } from '../../src/server/verify/coding-prove/prove-host-core.ts'
 import { createProveHostKernel } from '../../src/server/verify/coding-prove/prove-host-ports.ts'
@@ -13,6 +12,7 @@ import {
   lintProofScriptBeforeRun,
   type ProvePreflightOracles,
 } from '../../src/server/verify/coding-prove/prove-script-preflight.ts'
+import { preflightProofTypeScript } from '../../src/server/verify/coding-prove/prove-ts-preflight.ts'
 import {
   type CheckSpec,
   type CustomGrader,
@@ -85,7 +85,7 @@ export interface CheckFailure {
 const PREFLIGHT_KERNEL = { kernel: createProveHostKernel() }
 
 /** A two-tenant run that can settle every oracle (topology / capability never refuse the call). */
-const PREFLIGHT_ORACLES: ProvePreflightOracles = {
+export const PREFLIGHT_ORACLES: ProvePreflightOracles = {
   routesOracle: oracle => isRoutableOracle(PREFLIGHT_KERNEL, oracle, resolveOracleRoute(oracle)),
   oracleCapabilityStatus: () => ({ available: true }),
   tenantCount: 2,
@@ -93,51 +93,17 @@ const PREFLIGHT_ORACLES: ProvePreflightOracles = {
 }
 
 const LINT_FILENAME = 'flash-dx-eval-script.js'
-const STRICT_LIBS = ['lib.es2022.d.ts', 'lib.dom.d.ts']
-/** Immutable TypeScript lib files, parsed once per process (bounded by the lib set). */
-const libSourceCache = new Map<string, ts.SourceFile | undefined>()
-let sdkDts: string | null = null
 
-/** `tsc --strict` diagnostics of `script` wrapped like the round's async IIFE, against the run's `kovo.d.ts`. */
+/**
+ * Every `tsc --strict` diagnostic of `script` (wrapped like the round's async IIFE, against the run's `kovo.d.ts`): the
+ * host's own SDK-surface preflight (`preflightProofTypeScript`), hard errors and advisory warnings alike, as
+ * `script:<line> <message>` (script-relative 1-based lines).
+ */
 export function strictTypeDiagnostics(script: string): string[] {
-  sdkDts ??= renderKovoSdkDts()
-  const files: Record<string, string> = {
-    '/kovo.d.ts': sdkDts,
-    '/script.ts': `void (async () => {\n${script}\n})()\n`,
-  }
-  const options: ts.CompilerOptions = {
-    strict: true,
-    noEmit: true,
-    target: ts.ScriptTarget.ES2022,
-    module: ts.ModuleKind.ESNext,
-    lib: STRICT_LIBS,
-    // `/kovo.d.ts` IS type-checked (a broken SDK declaration fails every scenario at once); only the immutable
-    // TypeScript default libs are skipped.
-    skipDefaultLibCheck: true,
-    types: [],
-  }
-  const host = ts.createCompilerHost(options)
-  const baseGet = host.getSourceFile.bind(host)
-  const baseExists = host.fileExists.bind(host)
-  const baseRead = host.readFile.bind(host)
-  host.getSourceFile = (name, lang, ...rest) => {
-    if (name in files) return ts.createSourceFile(name, files[name]!, lang)
-    if (!libSourceCache.has(name)) libSourceCache.set(name, baseGet(name, lang, ...rest))
-    return libSourceCache.get(name)
-  }
-  host.fileExists = name => name in files || baseExists(name)
-  host.readFile = name => files[name] ?? baseRead(name)
-  const program = ts.createProgram(Object.keys(files), options, host)
-  return ts.getPreEmitDiagnostics(program).map(d => {
-    const line =
-      d.file && d.start !== undefined ? d.file.getLineAndCharacterOfPosition(d.start).line : null
-    // The script sits one line below the IIFE header: report script-relative 1-based lines.
-    const where =
-      d.file?.fileName === '/script.ts' && line !== null
-        ? `script:${line}`
-        : (d.file?.fileName ?? '')
-    return `${where} ${ts.flattenDiagnosticMessageText(d.messageText, ' ')}`
-  })
+  const { hardErrors, warnings } = preflightProofTypeScript(script)
+  return [...hardErrors, ...warnings]
+    .toSorted((a, b) => a.at.line - b.at.line || a.at.column - b.at.column)
+    .map(f => `script:${f.at.line} ${f.message}`)
 }
 
 function tsTypecheckFailures(

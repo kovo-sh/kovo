@@ -1,8 +1,8 @@
 /**
- * The `type_error` facts of a script-text preflight refusal (`layer: verify`; SDK v2 hop 1c): the static TypeScript /
- * realm-scope / syntax check of `prove-script-preflight.ts` (`sdkCallShapeFindings` against the run's `kovo.d.ts`,
- * `undefinedGlobalFindings`, the V8 compile) refuses a never-runnable script BEFORE Round 1 with zero requests sent;
- * this module turns that refusal's `ProveDiagnostic` into the worker-facing shape:
+ * The `type_error` facts of a script-text preflight refusal (`layer: verify`; SDK v2 hop 1c): the static check of
+ * `prove-script-preflight.ts` (the V8 compile, then the `kovo.d.ts` SDK-surface `tsc` pass of `prove-ts-preflight.ts`)
+ * refuses a never-runnable script BEFORE Round 1 with zero requests sent; this module turns that refusal's
+ * `ProveDiagnostic` into the worker-facing shape:
  *   - `at`: `script:<line>:<col>` of the refused token (1-based, the script as written: annotation erasure keeps
  *     lines and columns, `stripRoundScriptTypes`);
  *   - `codeFrame`: a flat string array (`<line> | <source>` then `<pad> | <spaces>^^^^`), the caret run as wide as

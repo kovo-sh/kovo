@@ -681,6 +681,7 @@ interface KovoWsOutcome {
 
 interface KovoWs {
   (persona: KovoPersonaId, urlOrReq: string | KovoWsRequest): Promise<KovoWsOutcome>
+  (persona: KovoPersonaId, url: string, opts: Omit<KovoWsRequest, 'url'>): Promise<KovoWsOutcome>
   (req: KovoWsRequest & { persona?: KovoPersonaId }): Promise<KovoWsOutcome>
 }
 
