@@ -25,10 +25,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import { createKernel } from '../src/server/kernel/index.ts'
-import type {
-  KernelInputSnapshotInsert,
-  KernelInputSnapshotRow,
-} from '../src/server/store.ts'
+import type { KernelInputSnapshotInsert, KernelInputSnapshotRow } from '../src/server/store.ts'
 import { evaluateSnapshot } from '../src/server/verify/diagnostics/counterfactual-diff.ts'
 import {
   captureCausalProofSnapshot,
@@ -128,7 +125,9 @@ const PIN_KEYS = ['"rbacSnapshotPins"', '"tenancyPin"', '"c23Pins"'] as const
 
 function corpusCandidates(): Candidate[] {
   const out: Candidate[] = []
-  for (const f of readdirSync(CORPUS_DIR).filter(n => n.endsWith('.json')).sort()) {
+  for (const f of readdirSync(CORPUS_DIR)
+    .filter(n => n.endsWith('.json'))
+    .sort()) {
     const text = readFileSync(join(CORPUS_DIR, f), 'utf8')
     // Raw-text prefilter (a superset of the three pin keys, never a verdict): a file carrying none is never parsed.
     if (!PIN_KEYS.some(k => text.includes(k))) continue
@@ -136,7 +135,10 @@ function corpusCandidates(): Candidate[] {
     for (const p of c.rbacSnapshotPins ?? []) {
       const id = `${c.id}/${p.id}`
       const capture = (): KernelInputSnapshotV1 => {
-        const read = readKernelInputSnapshot(JSON.stringify(p.snapshot), kisInsertExchangeResolver([]))
+        const read = readKernelInputSnapshot(
+          JSON.stringify(p.snapshot),
+          kisInsertExchangeResolver([]),
+        )
         assert.ok(read.ok, `${id}: recorded RBAC capsule must read through the single reader`)
         return read.snapshot
       }
@@ -150,7 +152,12 @@ function corpusCandidates(): Candidate[] {
         const meta = ledger ? { bindingLedger: ledger } : {}
         return captureTenancyCanarySnapshot(input, kernel.evaluateTenancyCanary(input), meta)
       }
-      out.push({ id: c.id, family: 'tenancy_canary', pinnedConfirmed: c.expected.confirmed, capture })
+      out.push({
+        id: c.id,
+        family: 'tenancy_canary',
+        pinnedConfirmed: c.expected.confirmed,
+        capture,
+      })
     }
     for (const p of (c.c23Pins ?? []).filter(x => x.request.oracle === 'temporal_revocation')) {
       const capture = (): KernelInputSnapshotV1 | null => {
@@ -205,7 +212,11 @@ function persist(c: Capsule): StoredCapsule {
 function readRow(s: StoredCapsule, snapshotJson: string): KernelInputSnapshotV1 {
   const read = readKernelInputSnapshot(snapshotJson, kisInsertExchangeResolver(s.row.exchanges))
   assert.ok(read.ok, `${s.id}: kis-cas/v3 row must read back (${read.ok ? '' : read.reason})`)
-  assert.equal(read.storage, 'v3_content_addressed', `${s.id}: row must be a ${KIS_CAS_CODEC} capsule`)
+  assert.equal(
+    read.storage,
+    'v3_content_addressed',
+    `${s.id}: row must be a ${KIS_CAS_CODEC} capsule`,
+  )
   return read.snapshot
 }
 
@@ -260,7 +271,9 @@ describe('KIS v3 replay determinism invariance (`evaluateSnapshot`)', () => {
   it('replays confirmed and rejected capsules across >= 3 oracle families from the recorded corpus', () => {
     // Strata of the stored rows' own baseline replays: invariance is exercised on genuinely confirming replays too.
     const strata = new Set(
-      SAMPLE.map(s => `${s.family}:${(JSON.parse(BASELINE.get(s.id)!) as { confirmed: boolean }).confirmed}`),
+      SAMPLE.map(
+        s => `${s.family}:${(JSON.parse(BASELINE.get(s.id)!) as { confirmed: boolean }).confirmed}`,
+      ),
     )
     for (const want of [
       'access_control:false',
@@ -269,7 +282,10 @@ describe('KIS v3 replay determinism invariance (`evaluateSnapshot`)', () => {
       'causal_authz:true',
       'causal_authz:false',
     ])
-      assert.ok(strata.has(want), `stratum ${want} must be replayed (strata: ${[...strata].join(', ')})`)
+      assert.ok(
+        strata.has(want),
+        `stratum ${want} must be replayed (strata: ${[...strata].join(', ')})`,
+      )
   })
 
   it('is invariant under seeded recursive JSON key-order shuffles of the persisted kis-cas/v3 row', () => {
@@ -286,7 +302,11 @@ describe('KIS v3 replay determinism invariance (`evaluateSnapshot`)', () => {
         )
       }
     }
-    assert.equal(reordered, SAMPLE.length * SHUFFLE_SEEDS.length, 'every shuffled row must differ from the recorded bytes')
+    assert.equal(
+      reordered,
+      SAMPLE.length * SHUFFLE_SEEDS.length,
+      'every shuffled row must differ from the recorded bytes',
+    )
   })
 
   it('is invariant under seeded non-causal permutations of the facts exchange pool', () => {
@@ -295,7 +315,11 @@ describe('KIS v3 replay determinism invariance (`evaluateSnapshot`)', () => {
       const snapshot = readRow(s, s.row.snapshotJson)
       // A causal capsule carries no exchange pool: its `causal.ledger` order is the recorded host order (causal).
       if (s.family === 'causal_authz') {
-        assert.equal(snapshot.facts.length, 0, `${s.id}: causal capsules keep exchanges in the ordered ledger`)
+        assert.equal(
+          snapshot.facts.length,
+          0,
+          `${s.id}: causal capsules keep exchanges in the ordered ledger`,
+        )
         continue
       }
       for (const seed of SHUFFLE_SEEDS) {
@@ -308,7 +332,10 @@ describe('KIS v3 replay determinism invariance (`evaluateSnapshot`)', () => {
         )
       }
     }
-    assert.ok(permuted > 0, 'at least one sampled capsule must have a non-identity facts permutation')
+    assert.ok(
+      permuted > 0,
+      'at least one sampled capsule must have a non-identity facts permutation',
+    )
   })
 
   it('is invariant under a +1 year shifted wall clock (Date.now)', () => {
