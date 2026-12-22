@@ -32,7 +32,7 @@ import type { ProveExchangeStamper } from '../../verify/coding-prove/prove-excha
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from '../../verify/coding-prove/persona-aliases.ts'
 import { rosterPersonasOf } from '../../verify/coding-prove/support/host-persona-directory.ts'
 import { personaCustodyOf } from '../../verify/coding-prove/support/boot-persona-custody.ts'
-import { laneHopOf } from './seam-worker-identity.ts'
+import { laneHopOf, roundCancelOf } from './seam-worker-identity.ts'
 import {
   disposableLifecycleOf,
   grantProvePersonaAttestationsOf,
@@ -373,7 +373,8 @@ export function createSeamSend(
       const bump = (err: unknown) =>
         st.bump(socketLossOf(err) === null ? 'broker.circuit_open_wait' : 'broker.socket_loss_wait')
       const scope = resendScopeOf(proveHop ? follow : true)
-      const waitSignal = signal ?? st.seam.signal
+      // A swarm worker's own stop (`roundCancelOf`) also ends the wait, not just the run / round signal.
+      const waitSignal = roundCancelOf(signal ?? st.seam.signal ?? null, req.caller) ?? undefined
       res = await (waitSignal === undefined
         ? transport(wire)
         : sendThroughOriginRecovery(

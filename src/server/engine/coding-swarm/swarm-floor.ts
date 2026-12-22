@@ -425,7 +425,12 @@ export async function runSwarmDeterministicFloor(
     // No path vocabulary: a GET that kills a persona's session is observed on the wire, the persona re-auths and the
     // route is quarantined for every shared persona; a quarantined replay is refused before the wire (`BrokerDenied`).
     for (const p of personas) {
-      if (shouldStop()) break
+      // A stop mid-operation ends the whole floor: no partial op is tallied or proved after the signal.
+      if (shouldStop()) {
+        completion = { kind: 'stopped', reason: 'operator_stop' }
+        counter('stopped')
+        break ops
+      }
       let res: Awaited<ReturnType<KovoScanRuntime['broker']['send']>>
       try {
         res = await rt.broker.send(p.id, { method: 'GET', url: new URL(path, target).href })
