@@ -160,6 +160,19 @@ export interface BracketScenario {
   readonly controls?: readonly string[]
   /** The peer's own-row run after the last read (default: the probe with the key swapped), `null`: none. */
   readonly peerOwn?: ((probe: Raw) => Raw) | null
+  /** The peer row's cells per read (default `peerCells` in every read). */
+  readonly peerAt?: Partial<Record<DbSnapshotPhase, Cells>>
+  /**
+   * KU-1: the peer command-transition window after `peerOwn`: `s4`, `s5`, the peer's repeat (built from `peerOwn`;
+   * `null`: none sent) and `s6`, carried as the write bracket's `transition`. A window read's judged row defaults to `s3`'s.
+   */
+  readonly transition?: {
+    readonly repeat: ((peerOwn: Raw) => Raw) | null
+    /** A further exchange the host clock places between `s4` and `s5` (an intruder the window must refuse). */
+    readonly intrude?: Raw
+  }
+  /** The judged row's owner custody per read (default `owner` in every read). */
+  readonly ownerAt?: Partial<Record<DbSnapshotPhase, RowOwnerCustody>>
   readonly prior?: readonly Raw[]
   readonly planted?: boolean
   readonly patch?: (tag: DbSnapshotPhase, fact: HostDbRowSnapshotFact) => HostDbRowSnapshotFact
@@ -228,17 +241,33 @@ export function bracketScenario(o: BracketScenario = {}): {
   ]
   const probe = o.probe ?? (mode === 'read' ? readProbe(pk, canary) : writeProbe(pk))
   const flipped: Cells = { ...recordCells(canary), exported: ['boolean', 'true'] }
+  const windowRead = (tag: DbSnapshotPhase): boolean => tag === 's4' || tag === 's5' || tag === 's6'
   const targetAt = (tag: DbSnapshotPhase): Cells | 'absent' =>
-    o.target?.[tag] ?? (tag === 's2' || tag === 's3' ? flipped : recordCells(canary))
+    o.target?.[tag] ??
+    (windowRead(tag) ? o.target?.s3 : undefined) ??
+    (tag === 's2' || tag === 's3' || windowRead(tag) ? flipped : recordCells(canary))
   const rowsAt = (tag: DbSnapshotPhase): DbRowObservation[] => [
-    row(table, pk, o.owner ?? owned(OWNER), targetAt(tag)),
-    row(table, peerPk, owned(PEER), o.peerCells ?? PEER_CELLS),
+    row(table, pk, o.ownerAt?.[tag] ?? o.owner ?? owned(OWNER), targetAt(tag)),
+    row(table, peerPk, owned(PEER), o.peerAt?.[tag] ?? o.peerCells ?? PEER_CELLS),
     ...(o.extra?.[tag] ?? []),
   ]
   const peerOwn = o.peerOwn === undefined ? (r: Raw) => peerOwnRun(r, pk, peerPk) : o.peerOwn
+  const own = peerOwn === null ? null : peerOwn(probe)
+  const repeat = o.transition?.repeat ?? null
+  const window: readonly Entry[] =
+    o.transition === undefined
+      ? []
+      : [
+          snap('s4'),
+          ...(o.transition.intrude === undefined ? [] : [ex('intruder', o.transition.intrude)]),
+          snap('s5'),
+          ...(repeat === null || own === null ? [] : [ex('peerOwnRepeat', repeat(own))]),
+          snap('s6'),
+        ]
   const timeline = [
     ...(o.timeline ?? (mode === 'read' ? READ_TIMELINE : WRITE_TIMELINE))(probe),
-    ...(peerOwn === null ? [] : [ex('peerOwn', peerOwn(probe))]),
+    ...(own === null ? [] : [ex('peerOwn', own)]),
+    ...window,
   ]
   const ledger: RawFactExchangeInput[] = []
   const snaps = new Map<DbSnapshotPhase, HostDbRowSnapshotFact>()
@@ -334,6 +363,16 @@ export function bracketScenario(o: BracketScenario = {}): {
           s2PostProbe: get('s2'),
           s3Persist: get('s3'),
           ...shared,
+          ...(o.transition === undefined
+            ? {}
+            : {
+                transition: {
+                  kind: 'peer_command_transition',
+                  s4PeerPost: get('s4'),
+                  s5PeerPersist: get('s5'),
+                  s6PeerRepeat: get('s6'),
+                },
+              }),
         }
   const priorRunExchanges = (o.prior ?? []).map((r, i) => ({
     origin: ORIGIN,

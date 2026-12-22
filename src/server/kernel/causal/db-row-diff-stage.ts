@@ -35,6 +35,12 @@
  * (`db-row-diff-controls.ts`). S9: the unproduced text-marker and own-row calibration
  * credits are retired; a bracket carrying a calibration fails closed. The sealer lets a credit stand only under the
  * host's fresh-tenant attestation or its planted-row custody of the row (`actorReadsRow` vetoes).
+ * KU-1: when those credits do not stand, a bracket carrying the host's peer command-transition window
+ * (`s3 ≺ peerOwn ≺ s4 ≺ s5 ≺ peerOwnRepeat ≺ s6`) credits a canary-less scalar / enum state transition
+ * (`peer_command_transition`): both windows move their row alone, the judged row's changed columns are the peer row's
+ * (each an identical `boolean` / `enum` / integer transition naming no party, or a symmetric caller stamp), and the
+ * peer's byte re-send proves no counter tick (idempotent, a 2-cycle toggle, or a clean `400` / `409` / `422` conflict
+ * with the row unmoved); the broker's quiescence covers `[s0, s6]` and no other exchange touches `[s3, s6]`.
  */
 import type { DbCellObservation, DbRowValueClass } from '../../host-db-snapshot-log.ts'
 import type { HostOrderArm } from '../support/host-order.ts'
