@@ -342,20 +342,19 @@ function endpointOn(
   return ep
 }
 
-/** Read the live PostgreSQL container's endpoint facts (engine inspect + `SHOW port` through its own client). */
-export async function inspectPgServerEndpoint(
+/** One container's engine-attested DNS names on `networkName` and its IPv4s on every network it joins. */
+async function inspectNetworkNames(
   exec: DbPlantExecutor,
   networkName: string,
-  dbConn: Extract<DbConnection, { engine: 'postgres' | 'mysql' | 'mariadb' }> & {
-    readonly engine: 'postgres'
-  },
+  container: string,
+  who: string,
   signal: AbortSignal,
-): Promise<PgServerEndpoint> {
+): Promise<{ readonly aliases: string[]; readonly ipv4s: string[]; readonly ipv4: string }> {
   const argv = [
     'inspect',
     '--format',
     '[{{json .Id}},{{json .Name}},{{json .NetworkSettings.Networks}}]',
-    dbConn.container,
+    container,
   ]
   assertSandboxRuleArgv(argv, 'lab')
   const raw = JSON.parse((await exec.run(argv, signal)).trim()) as unknown
@@ -365,7 +364,7 @@ export async function inspectPgServerEndpoint(
   if (typeof id !== 'string' || id.length < 12 || typeof name !== 'string')
     throw new Error('container engine: inspect has no container id / name')
   const endpoints = parseNetworkEndpoints(networks)
-  const target = endpointOn(endpoints, networkName, `postgres container ${shortId(id)}`)
+  const target = endpointOn(endpoints, networkName, `${who} ${shortId(id)}`)
   const aliases = [
     ...new Set([...target.names, name.startsWith('/') ? name.slice(1) : name, shortId(id)]),
   ]
@@ -374,15 +373,55 @@ export async function inspectPgServerEndpoint(
     throw new Error(
       `pg wire proxy: DNS names ${unpinnable.join(', ')} cannot be pinned in /etc/hosts`,
     )
+  const ipv4s = [...new Set(endpoints.map(ep => ep.ipv4).filter(ip => ip !== ''))]
+  return { aliases, ipv4s, ipv4: target.ipv4 }
+}
+
+/** Read the live PostgreSQL container's endpoint facts (engine inspect + `SHOW port` through its own client). */
+export async function inspectPgServerEndpoint(
+  exec: DbPlantExecutor,
+  networkName: string,
+  dbConn: Extract<DbConnection, { engine: 'postgres' | 'mysql' | 'mariadb' }> & {
+    readonly engine: 'postgres'
+  },
+  signal: AbortSignal,
+): Promise<PgServerEndpoint> {
+  const names = await inspectNetworkNames(
+    exec,
+    networkName,
+    dbConn.container,
+    'postgres container',
+    signal,
+  )
   const portText = (await sqlRunner(dbConn, exec)('SHOW port', 'read', signal)).trim()
   const port = Number(portText)
   if (!Number.isInteger(port) || port < 1 || port > 65535 || String(port) !== portText)
     throw new Error(`pg wire proxy: SHOW port answered ${JSON.stringify(portText)}`)
   return {
-    aliases: aliases.sort(),
-    ipv4s: [...new Set(endpoints.map(ep => ep.ipv4).filter(ip => ip !== ''))].sort(),
+    aliases: names.aliases.sort(),
+    ipv4s: names.ipv4s.sort(),
     port,
-    upstreamHost: target.ipv4,
+    upstreamHost: names.ipv4,
+  }
+}
+
+/**
+ * Fold a front of the live server into its endpoint: a container that answers DNS names on `networkName` for the
+ * server and forwards to it (a booted lab's `kovo-db-tap`). Its names are pinned to the proxy too and its IPv4s join
+ * the bypass guard, so the fork never reaches the live server through it.
+ */
+export async function withPgServerFront(
+  exec: DbPlantExecutor,
+  networkName: string,
+  endpoint: PgServerEndpoint,
+  front: string,
+  signal: AbortSignal,
+): Promise<PgServerEndpoint> {
+  const names = await inspectNetworkNames(exec, networkName, front, 'postgres front', signal)
+  return {
+    ...endpoint,
+    aliases: [...new Set([...endpoint.aliases, ...names.aliases])].sort(),
+    ipv4s: [...new Set([...endpoint.ipv4s, ...names.ipv4s])].sort(),
   }
 }
 
@@ -508,7 +547,7 @@ export async function startPgWireProxySidecar(
   },
 ): Promise<PgWireProxySidecar> {
   const suffix = createHash('sha256')
-    .update(`${input.runId}:${input.forkContainerName}`)
+    .update(`${input.runId}:${input.forkContainerName}:${input.endpoint.upstreamHost}`)
     .digest('hex')
     .slice(0, 12)
   const containerName = `kovo-lab-pgwire-${suffix}`

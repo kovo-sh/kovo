@@ -34,6 +34,8 @@ interface ArmedRun {
   /** The run's event sink (`lab.*` run events): every sensor of the run reports through it. */
   readonly emit: Emit
   readonly containers: string[]
+  /** Every started tap: the DB container it dials and the tap container answering that DB's service aliases. */
+  readonly taps: Array<{ readonly upstream: string; readonly container: string }>
   readonly closers: Array<() => Promise<void>>
 }
 
@@ -81,6 +83,7 @@ export class LabRunWireSensors {
       user: input.user,
       emit: input.emit,
       containers: [],
+      taps: [],
       closers: [],
     }
     this.#runs.set(input.runId, armed)
@@ -147,6 +150,16 @@ export class LabRunWireSensors {
       },
     })
     armed.closers.push(() => tap.close())
+    armed.taps.push({ upstream: input.upstreamContainer, container: tap.containerName })
+  }
+
+  /**
+   * The tap containers fronting a DB container known by any of `dbNames` (its engine-attested names): each answers
+   * the DB service's aliases and forwards to it, so a fork must pin them away from the live DB too.
+   */
+  frontsOf(runId: string, dbNames: readonly string[]): readonly string[] {
+    const taps = this.#runs.get(runId)?.taps ?? []
+    return taps.filter(tap => dbNames.includes(tap.upstream)).map(tap => tap.container)
   }
 
   async release(runId: string): Promise<void> {

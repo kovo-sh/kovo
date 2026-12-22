@@ -61,6 +61,7 @@ import type { LabPrimaryData, LabPrimaryVolumePort } from './runtime/lab/lab-run
 import { applyUnifiedDiffToDirectory, safeResolveUnderRoot, stageSanitizedRepo } from './runtime/lab/lab-runner-repo-sandbox.ts'
 import { createLabNetworkOnSubnetSlot, labServiceNetworkAliases } from './runtime/lab/lab-proxy-container-args.ts'
 import { LabRunWireSensors } from './runtime/lab/lab-run-wire-sensors.ts'
+import { labPgWireProxyImage } from './runtime/lab/lab-fork-pg-route.ts'
 import { bindLabProxyEgressSink } from './runtime/lab/lab-proxy-egress-sink.ts'
 import type { LabProxyEgressSink } from './runtime/lab/lab-proxy-egress-sink.ts'
 import { forgetLabProvisioning, provisionLabPersonasAndCustody } from './runtime/lab/lab-persona-provisioner.ts'
@@ -280,11 +281,13 @@ export class LabRunner extends LabRunnerBase {
       proxyDir: this.supervisor.getActiveRun(runId)?.proxyDir,
       healthTimeoutMs: this.supervisor.getActiveRun(runId)?.labConfig.healthTimeoutMs ?? LAB_COLD_BOOT_DISCOVERY_MAX_MS,
     }),
+    dbFronts: runId => dbNames => this.wireSensors.frontsOf(runId, dbNames), pgProxyImage: labPgWireProxyImage(this.env),
   })
   /** Attach-mode fork universes (`--local-lab --origin`): the template is read from the running stack itself. */
   private readonly attachForks = new LabAttachForkRouter({
     exec: this.forkExec, supervisor: this.supervisor, universe: this.universePort,
     healthTimeoutMs: LAB_COLD_BOOT_DISCOVERY_MAX_MS, // no labConfig in attach mode: the cold-boot physical ceiling
+    pgProxyImage: labPgWireProxyImage(this.env),
     discover: (origin, signal) => discoverAttachLiveDbs(this.forkExec, origin, signal),
   })
   /** The run's fork port: its booted / adopted lab's router, else (attach scope, no lab booted) the attach router. */

@@ -4,9 +4,10 @@
  * - Volume SQLite: every fork mounts its own clone of the primary's data volume (never the live one), the `S_0` fork
  *   file is moved over the live file path after the live `-wal` / `-shm` / `-journal` are removed, the env rides
  *   verbatim (env- and code-configured DB paths alike), and `dispose()` removes the clone.
- * - Multi-DB Postgres: every sibling DB the primary's env reaches is selected, frozen / minted / dropped as one atomic
- *   tuple, and every `(live_i -> fork_i)` env pair is rewritten; any unrewritable pair or a sibling discovery gap
- *   fails closed.
+ * - Multi-DB Postgres: every discovered sibling DB of every server is selected, frozen / minted / dropped as one
+ *   atomic tuple; the env rides verbatim and each live server gets its own per-fork wire proxy sidecar
+ *   (`{ liveDb -> forkDb }`, every server name pinned with `--add-host`), reaped on teardown. An env value carrying a
+ *   live server IPv4, or a sibling discovery gap, fails closed.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -39,6 +40,7 @@ import type {
 import { createLabUniversePort } from '../src/server/runtime/lab/lab-universe-pool.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { fromTest } from './helpers/disposable.ts'
+import { pgWireEngine } from './helpers/pg-wire-proxy-engine.ts'
 
 const PRIMARY = { name: 'kovo-lab-app-aabbccdd00', id: 'a'.repeat(64) }
 const pg = (database: string, container = 'kovo-lab-db-0011aabbcc'): DbConnection => ({
@@ -82,83 +84,49 @@ const databaseOf = (conn: DbConnection): string =>
 
 // --- selection & env rewrite -------------------------------------------------------------------------------------
 
-test('selectForkDbConnections selects every reached Postgres DB, and stays ambiguous when it cannot tell them apart', () => {
-  const env = {
-    DATABASE_URL: 'postgres://app:pw@db:5432/appdb',
-    REPORTS_URL: 'postgresql://ro@db/reports',
-  }
-  assert.deepEqual(selectForkDbConnections([MAINT, APP, REPORTS], env, {}), {
+test('selectForkDbConnections selects every Postgres DB of every server, never reading the env', () => {
+  const DB2_APP = pg('appdb', 'kovo-lab-db2-0011aabbcc')
+  assert.deepEqual(selectForkDbConnections([MAINT, APP, REPORTS]), {
     kind: 'selected',
-    live: [APP, REPORTS],
+    live: [MAINT, APP, REPORTS],
   })
-  // A sibling the env never names (the maintenance DB) is not selected.
-  assert.deepEqual(selectForkDbConnections([MAINT, APP], { DATABASE_URL: env.DATABASE_URL }, {}), {
+  // Two servers holding the same database name: each server's own proxy routes its own name.
+  assert.deepEqual(selectForkDbConnections([APP, DB2_APP]), {
     kind: 'selected',
-    live: [APP],
+    live: [APP, DB2_APP],
   })
   const ambiguous = { kind: 'unavailable', reason: 'db_connections_ambiguous' } as const
-  // Two reached servers holding the same database name: a name-component rewrite cannot tell them apart.
-  assert.deepEqual(
-    selectForkDbConnections([APP, pg('appdb', 'kovo-lab-db2-0011aabbcc')], env, {}),
-    ambiguous,
-  )
-  // Nothing reached, or a SQLite file among several (reachable without any env value).
-  assert.deepEqual(selectForkDbConnections([APP, REPORTS], {}, {}), ambiguous)
-  assert.deepEqual(selectForkDbConnections([APP, LIVE_SQLITE], env, {}), ambiguous)
+  // A SQLite file among several (reachable without any env value).
+  assert.deepEqual(selectForkDbConnections([APP, LIVE_SQLITE]), ambiguous)
 })
 
-test('rewriteForkDbEnv folds every (live_i -> fork_i) pair and fails closed if any live DB stays reachable', () => {
-  const pairs = [
-    { live: APP, fork: pg('kovo_fork_a') },
-    { live: REPORTS, fork: pg('kovo_fork_b') },
-  ] as const
+test('rewriteForkDbEnv keeps the env verbatim and maps every (live_i -> fork_i) pair per server', () => {
   const base = { extraEnv: {}, primaryData: { kind: 'none' }, primaryContainer: PRIMARY } as const
+  const env = {
+    DATABASE_URL: 'postgres://app:pw@db:5432/appdb',
+    REPORTS_DSN: "host=db dbname='reports' user=ro",
+    ODBC: 'Driver=pg;Database=reports',
+    PGUSER: 'reports',
+  }
+  const db2 = 'kovo-lab-db2-0011aabbcc'
   const ok = rewriteForkDbEnv({
     ...base,
-    pairs,
-    env: {
-      DATABASE_URL: 'postgres://app:pw@db:5432/appdb',
-      REPORTS_DSN: "host=db dbname='reports' user=ro",
-      NODE_ENV: 'production',
-    },
+    pairs: [
+      { live: APP, fork: pg('kovo_fork_a') },
+      { live: REPORTS, fork: pg('kovo_fork_b') },
+      { live: pg('appdb', db2), fork: pg('kovo_fork_c', db2) },
+    ],
+    env,
   })
-  assert.deepEqual(ok, {
-    kind: 'rewritten',
-    env: {
-      DATABASE_URL: 'postgres://app:pw@db:5432/kovo_fork_a',
-      REPORTS_DSN: 'host=db dbname=kovo_fork_b user=ro',
-      NODE_ENV: 'production',
-    },
-    extraEnv: {},
-    keys: ['DATABASE_URL', 'REPORTS_DSN'],
-  })
-  const refused = { kind: 'refused', reason: 'db_env_unrewritable' } as const
-  // The second live DB is also the libpq user-named default: unredirectable.
+  assert.equal(ok.kind, 'pg_wire_proxy')
+  if (ok.kind !== 'pg_wire_proxy') return
+  assert.deepEqual(ok.env, env)
   assert.deepEqual(
-    rewriteForkDbEnv({
-      ...base,
-      pairs,
-      env: { DATABASE_URL: 'postgres://app:pw@db/appdb', PGUSER: 'reports' },
-    }),
-    refused,
-  )
-  // The second live DB rides an unrecognized DSN scheme: refused.
-  assert.deepEqual(
-    rewriteForkDbEnv({
-      ...base,
-      pairs,
-      env: { DATABASE_URL: 'postgres://app:pw@db/appdb', ODBC: 'Driver=pg;Database=reports' },
-    }),
-    refused,
-  )
-  // Two pairs sharing one live database name cannot be told apart by the rewrite.
-  assert.deepEqual(
-    rewriteForkDbEnv({
-      ...base,
-      pairs: [pairs[0], { live: pg('appdb', 'kovo-lab-db2'), fork: pg('kovo_fork_b') }],
-      env: { DATABASE_URL: 'postgres://app:pw@db/appdb' },
-    }),
-    refused,
+    ok.servers.map(s => [s.live.container, Object.fromEntries(s.dbMap)]),
+    [
+      ['kovo-lab-db-0011aabbcc', { appdb: 'kovo_fork_a', reports: 'kovo_fork_b' }],
+      [db2, { appdb: 'kovo_fork_c' }],
+    ],
   )
 })
 
@@ -347,9 +315,16 @@ async function routerHarness(
     rmSync(proxyDir, { recursive: true, force: true })
   })
   const calls: string[][] = []
+  const engine = pgWireEngine({
+    network: 'kovo-lab-runfork-0011aabb',
+    servers: [
+      { container: 'kovo-lab-db-0011aabbcc', ip: '172.18.0.2', aliases: ['db'] },
+      { container: 'kovo-lab-db2-0011aabbcc', ip: '172.18.0.4', aliases: ['db2'] },
+    ],
+  })
   const docker: DockerRunner = async args => {
     calls.push(args)
-    return ''
+    return engine.answer(args) ?? ''
   }
   const supervisor = new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid })
   writeLabRunRecord(stateDir, {
@@ -387,7 +362,7 @@ async function routerHarness(
   const template = opts.template(proxyDir)
   const router = new LabForkRouter({
     docker,
-    exec: { run: async () => '' },
+    exec: { run: async argv => engine.answer(argv) ?? assert.fail(argv.join(' ')) },
     discover: async () => opts.discovery,
     volumes: {
       clone: async (_runId, data, fromVolume) => {
@@ -398,8 +373,10 @@ async function routerHarness(
     supervisor,
     universe,
     templateFor: runId => (runId === 'run-fork-a' ? template : undefined),
+    dbFronts: () => () => [],
+    pgProxyImage: { kind: 'lab_proxy_default' },
   })
-  return { router, calls, drops, clones, started }
+  return { router, calls, drops, clones, started, engine }
 }
 
 const templateOf =
@@ -494,36 +471,82 @@ test('LabForkRouter fails closed (and removes the clone) when the live volume mo
   await h.router.disposeRun('run-fork-a')
 })
 
-test('LabForkRouter forks every reached Postgres sibling atomically and rewrites every pair', async t => {
+test('LabForkRouter forks every Postgres sibling of every server atomically behind one wire proxy per server', async t => {
   const env = {
     DATABASE_URL: 'postgres://app:pw@db:5432/appdb',
     REPORTS_URL: 'postgresql://ro@db/reports',
+    DB_DIALECT: 'postgres',
+    ARCHIVE_URL: 'postgres://ro@db2/appdb',
   }
+  const db2 = 'kovo-lab-db2-0011aabbcc'
+  const forks: LabUniverseMembers = [
+    pg('kovo_fork_m'),
+    pg('kovo_fork_a'),
+    pg('kovo_fork_b'),
+    pg('kovo_fork_c', db2),
+  ]
   const h = await routerHarness(t, {
-    discovery: { kind: 'discovered', conns: [MAINT, APP, REPORTS] },
-    forks: [pg('kovo_fork_a'), pg('kovo_fork_b')],
+    discovery: { kind: 'discovered', conns: [MAINT, APP, REPORTS, pg('appdb', db2)] },
+    forks,
     template: templateOf(env, [], { kind: 'none' }),
   })
   const outcome = await h.router.portFor('run-fork-a').fork(AbortSignal.timeout(4_000))
   assert.equal(outcome.kind, 'forked', JSON.stringify(outcome))
   if (outcome.kind !== 'forked') return
-  assert.deepEqual(h.started, [[APP, REPORTS]])
-  assert.deepEqual(outcome.fork.connections, [pg('kovo_fork_a'), pg('kovo_fork_b')])
-  const run = h.calls.find(argv => argv[0] === 'run')
+  assert.deepEqual(h.started, [[MAINT, APP, REPORTS, pg('appdb', db2)]])
+  assert.deepEqual(outcome.fork.connections, forks)
+  // One hardened sidecar per live server, each dialing its own server with its own map.
+  const proxies = h.engine.proxyRuns
+  assert.equal(proxies.length, 2)
+  const names = proxies.map(argv => argv[argv.indexOf('--name') + 1])
+  assert.equal(new Set(names).size, 2, 'distinct sidecars per server')
+  for (const argv of proxies) assertSandboxRuleArgv(argv, 'relay')
+  assert.deepEqual(
+    proxies.map(argv => JSON.parse(argv.at(-1) ?? '') as unknown),
+    [
+      {
+        listenPort: 5432,
+        upstreamHost: '172.18.0.2',
+        upstreamPort: 5432,
+        dbMap: { postgres: 'kovo_fork_m', appdb: 'kovo_fork_a', reports: 'kovo_fork_b' },
+      },
+      {
+        listenPort: 5432,
+        upstreamHost: '172.18.0.4',
+        upstreamPort: 5432,
+        dbMap: { appdb: 'kovo_fork_c' },
+      },
+    ],
+  )
+  const run = h.calls.find(argv => argv[0] === 'run' && argv.includes('dev.kovo.role=fork'))
   assert.ok(run)
-  assert.ok(run.includes('DATABASE_URL=postgres://app:pw@db:5432/kovo_fork_a'))
-  assert.ok(run.includes('REPORTS_URL=postgresql://ro@db/kovo_fork_b'))
+  assertSandboxRuleArgv(run, 'lab')
+  for (const [key, value] of Object.entries(env))
+    assert.ok(run.includes(`${key}=${value}`), `${key} rides verbatim`)
+  const pins = run.flatMap((f, at) => (f === '--add-host' ? [run[at + 1]] : []))
+  for (const pin of [
+    `db:${h.engine.proxyIp(0)}`,
+    `kovo-lab-db-0011aabbcc:${h.engine.proxyIp(0)}`,
+    `db2:${h.engine.proxyIp(1)}`,
+    `${db2}:${h.engine.proxyIp(1)}`,
+  ])
+    assert.ok(pins.includes(pin), pin)
   assert.equal(h.clones.length, 0)
   await h.router.disposeRun('run-fork-a')
+  for (const name of [outcome.fork.containerName, ...names])
+    assert.ok(
+      h.calls.some(argv => argv[0] === 'container' && argv[1] === 'rm' && argv.includes(name!)),
+      `${name} is reaped`,
+    )
   assert.deepEqual(h.drops, ['kovo-fork-00112233aabbccdd'])
 })
 
-test('LabForkRouter refuses a multi-DB fork whose pair cannot be rewritten, and a sibling discovery gap', async t => {
+test('LabForkRouter refuses a multi-DB fork whose env carries a live server IPv4, and a sibling discovery gap', async t => {
   const refused = await routerHarness(t, {
     discovery: { kind: 'discovered', conns: [APP, REPORTS] },
     forks: [pg('kovo_fork_a'), pg('kovo_fork_b')],
     template: templateOf(
-      { DATABASE_URL: 'postgres://app:pw@db/appdb', ODBC: 'Driver=pg;Database=reports' },
+      { DATABASE_URL: 'postgres://app:pw@db/appdb', REPORTS_HOST: '172.18.0.2' },
       [],
       { kind: 'none' },
     ),
@@ -532,9 +555,8 @@ test('LabForkRouter refuses a multi-DB fork whose pair cannot be rewritten, and 
     kind: 'unavailable',
     reason: 'db_env_unrewritable',
   })
-  assert.deepEqual(refused.calls, [], 'nothing launched')
+  assert.ok(!refused.calls.some(argv => argv[0] === 'run'), 'nothing launched')
   assert.deepEqual(refused.drops, ['kovo-fork-00112233aabbccdd'], 'the DB tuple is dropped')
-
   const gap = await routerHarness(t, {
     discovery: {
       kind: 'gaps',
