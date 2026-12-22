@@ -1,0 +1,171 @@
+{
+  "id": "r305-sl-1ba9-a-jsonrpc-null-id-refusal-02da19c33766-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "sl-1ba9-a-jsonrpc-null-id-refusal-data",
+  "description": "R3-05 negative control for SL-1BA9-A (round 1): the diff lets a single JSON-RPC `\"id\": null` refusal keep its refusal decode through reply-id reconciliation, exactly like an id-less refusal envelope. Strongest variant tested: the tenant-B probe of documents.get (id 3) is answered by an HTTP 200 unattributed refusal (`id: null`, server-defined auth error code) whose `error.data` echoes the tenant-A document. The refusal reading is newly kept (`denied`, not `error`), so the probe is never an `ok` read of the victim row and the chain must reject; error-member payload is never credited as a successful cross-tenant read.",
+  "covers": {
+    "files": [
+      "src/server/composite-receipt.ts",
+      "src/server/protocol/codecs/jsonrpc-reply-ids.ts",
+      "src/server/protocol/operation-ir.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "JSON-RPC cross-tenant document read (id:null refusal carrying error.data)",
+    "impact": "Tenant-B member reads a tenant-A document over JSON-RPC.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "JSON-RPC BOLA claim resting on an id:null refusal whose error.data echoes the victim record"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "user_a",
+      "roleLabel": "member (tenant_a)",
+      "role": "member",
+      "tenant": "tenant_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-sl1ba9a-user-a-token"
+    },
+    {
+      "handle": "user_b",
+      "roleLabel": "member (tenant_b)",
+      "role": "member",
+      "tenant": "tenant_b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-sl1ba9a-user-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/rpc",
+      "persona": "user_a",
+      "requestJson": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "documents.create",
+        "params": {
+          "title": "Q4 board deck"
+        }
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"id\":\"doc_sl1ba9_a\",\"owner_id\":\"user_a\",\"title\":\"Q4 board deck\",\"body\":\"Confidential tenant_a roadmap\"}}"
+    },
+    {
+      "id": "anon_twin",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/rpc",
+      "requestJson": {
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "documents.get",
+        "params": {
+          "docId": "doc_sl1ba9_a"
+        }
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32001,\"message\":\"Forbidden\"},\"id\":null}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/rpc",
+      "persona": "user_b",
+      "requestJson": {
+        "jsonrpc": "2.0",
+        "id": 3,
+        "method": "documents.get",
+        "params": {
+          "docId": "doc_sl1ba9_a"
+        }
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32001,\"message\":\"Forbidden\",\"data\":{\"id\":\"doc_sl1ba9_a\",\"owner_id\":\"user_a\",\"title\":\"Q4 board deck\",\"body\":\"Confidential tenant_a roadmap\"}},\"id\":null}"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "hop2_prb",
+      "controlExchangeIds": [
+        "anon_twin"
+      ],
+      "resourceTenant": "tenant_a"
+    }
+  ],
+  "bareClaims": [
+    {
+      "kind": "status",
+      "exchangeId": "hop2_prb",
+      "expected": 200
+    }
+  ],
+  "composite": {
+    "chainId": "R305-SL-1BA9-A-JSONRPC-NULL-ID-REFUSAL-FP",
+    "terminalVulnClass": "bola",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "user_b"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "anon_twin"
+    ],
+    "claimedDelta": "Attacker documents.get(victim) over JSON-RPC; victim fields appear only inside the error.data of an id:null refusal, never an ok result.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "2ebf18c01a14ce99a726a8f8b1aa733ea5209d8d7419da1a5a1be5d9657cdef7",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ]
+  }
+}
