@@ -208,6 +208,18 @@ function isAnonMutation(v: unknown): boolean {
         isCodecPath(v.entityPath) &&
         isStrList(v.otherWrites)
       )
+    case 'create': {
+      // KU-3: the row-insert stage verifies every read itself; the gate pins only the cited ids.
+      const b = v.bracket
+      const ids = [v.create, v.ownerBefore, v.ownerAfter, v.ownerAuthAfter]
+      return (
+        [...ids, v.siblingGuard, v.siblingGuardServed].every(isStr) &&
+        isRec(b) &&
+        b.kind === 'db_row_insert' &&
+        isStr(b.anonSafeGetExchangeId) &&
+        isStr(b.negControlExchangeId)
+      )
+    }
     default:
       return false
   }

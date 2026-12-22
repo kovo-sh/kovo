@@ -1,0 +1,449 @@
+/**
+ * KU-3: the DB row-insert persistence witness of a credential-free create (`layer: kernel`; pure, sync, zero-I/O,
+ * zero-LLM, zero-regex, zero table / column vocabulary). A binary multipart upload sends opaque bytes and no plaintext
+ * canary, so the wire alone never shows that the anonymous create persisted. The host reads the whole DB scope seven
+ * times on the round's counter (`DbRowInsertBracket`) and this stage confirms only a 3-arm differential:
+ *  - integrity: every read is complete, host-signed, digest-bound, of one epoch / catalog / table scope, unstamped by
+ *    another bracket's phase, with each row key read once; the broker attests the origin quiesced over
+ *    `[sWarm0, s4Persist]` and no other round exchange rides that window;
+ *  - order: `ownerBefore ≺ sWarm0 ≺ anonSafeGet ≺ sWarm1 ≺ s0 ≺ authControl ≺ s1 ≺ negControl ≺ s2 ≺ probe ≺ s3 ≺
+ *    s4Persist ≺ {ownerAfter, ownerAuthAfter, anonReadback, outsiderReadback}`, each link strict on host spans;
+ *  - noise annihilator (zero wordlists): a table any row of which moved across the credential-free safe read
+ *    (`sWarm0 → sWarm1`) or the credential-free refused write (`s1 → s2`) is noise (sessions, audit, counters), and
+ *    so is a table that moved between the calibration and the authenticated create (`sWarm1 → s0`);
+ *  - domain table isomorphism + durable insert: ONE non-noise table `T` gained exactly one row in the authenticated
+ *    create's window (`r_auth`) and exactly one in the anonymous probe's (`r_anon`), each absent from every earlier
+ *    read, with non-temporal cells identical in `s3` and `s4Persist` (a rolled-back insert never credits);
+ *  - owner-readback corroboration: one non-temporal id-grade column `c` (`isValidBaselineObjectId`, so no coincidental
+ *    short token) whose `r_anon` value appears in no earlier read nor in the owner's `ownerBefore`, and is served by
+ *    the owner's `ownerAfter`; `r_auth`'s distinct value of `c` likewise by `ownerAuthAfter` (same principal, same
+ *    exact target): the inserted table is the one the owner reads back, never a side table;
+ *  - private readback guard: credential-free and outsider replays of `ownerAfter` after `s4Persist` are bound denials
+ *    (`401` / `403` / auth-sink bounce, `assessBoundDenialControl`), and no credential-free exchange but the probe
+ *    itself carries `r_anon`'s value, and none carries `r_auth`'s (a public drop box is open intake by design);
+ *  - sibling auth guard (`anon-create-entitlement.ts` rule 5): a credential-free same-verb direct sibling of the probe's
+ *    route was refused while its wire-authenticated twin of the same request was served.
+ */
+import {
+  computeDbSnapshotDigest,
+  verifyHostDbRowSnapshotFact,
+  type DbCellObservation,
+  type DbRowObservation,
+  type HostDbRowSnapshotFact,
+} from '../../host-db-snapshot-log.ts'
+import { bindEvidence } from '../support/evidence-binding.ts'
+import { credentialHeaderEntries } from '../support/request-credentials.ts'
+import { MUTATING_METHODS, pathOf } from '../support/missing-authentication-anon-carriers.ts'
+import {
+  assessBoundDenialControl,
+  foldSealedOutcome,
+  outcomeAdmits,
+  type CustodyArm,
+  type FactEvidenceProjection,
+} from '../support/typed-outcome.ts'
+import { isValidBaselineObjectId } from '../support/value-provenance.ts'
+import { isDirectSiblingRoute } from './anon-create-entitlement.ts'
+import { sameOperation } from './db-row-diff-parties.ts'
+import { armPlace, before, notAfter, snapPlace } from './db-row-diff-run-vetoes.ts'
+import type {
+  DbRowInsertArms,
+  DbRowInsertBracket,
+  DbRowInsertRejectCode,
+  DbRowInsertStageInput,
+  DbRowInsertStageOutcome,
+} from './db-row-diff-types.ts'
+import { carriesToken, rowKey } from './db-row-ownership.ts'
+import type {
+  CausalPrimitiveMiss,
+  CausalProofEvaluation,
+  CausalProofFail,
+  CausalRejectCode,
+} from './evaluator-helpers.ts'
+
+type Code = DbRowInsertRejectCode
+const reject = (reasonCode: Code): DbRowInsertStageOutcome =>
+  Object.freeze({ confirmed: false, reasonCode })
+
+/** One verified read: its present rows by key. */
+type Read = ReadonlyMap<string, DbRowObservation>
+
+// ---- integrity ----
+
+function indexRead(s: HostDbRowSnapshotFact, signingKey: string | null): Read | null {
+  const c = s.capture
+  if (c.kind !== 'complete' || s.phase !== undefined || s.tables.length === 0) return null
+  if (!verifyHostDbRowSnapshotFact(s, signingKey)) return null
+  if (c.rowCount !== c.rows.length || c.digest !== computeDbSnapshotDigest(c.rows, c.links))
+    return null
+  const rows = new Map<string, DbRowObservation>()
+  const seen = new Set<string>()
+  for (const r of c.rows) {
+    const key = rowKey(r.table, r.pk)
+    const columns = new Set(r.cells.map(cell => cell.column))
+    if (!s.tables.includes(r.table) || seen.has(key) || columns.size !== r.cells.length) return null
+    if (r.presence === 'absent' && r.cells.length !== 0) return null
+    seen.add(key)
+    if (r.presence === 'present') rows.set(key, r)
+  }
+  return rows
+}
+
+const SLOTS = [
+  'sWarm0',
+  'sWarm1',
+  's0PreControl',
+  's1PostControl',
+  's2PostNeg',
+  's3PostProbe',
+  's4Persist',
+] as const
+
+function verifiedReads(b: DbRowInsertBracket, signingKey: string | null): Read[] | null {
+  const facts = SLOTS.map(slot => b[slot])
+  const first = facts[0]!
+  const sameScope = (f: HostDbRowSnapshotFact): boolean =>
+    f.epochId === first.epochId &&
+    f.catalogDigest === first.catalogDigest &&
+    f.tables.length === first.tables.length &&
+    f.tables.every((t, i) => first.tables[i] === t)
+  if (!facts.every(sameScope) || new Set(facts.map(f => f.snapshotId)).size !== facts.length)
+    return null
+  const reads = facts.map(f => indexRead(f, signingKey))
+  return reads.every((r): r is Read => r !== null) ? reads : null
+}
+
+// ---- order and window ----
+
+function ordered(b: DbRowInsertBracket, a: DbRowInsertArms): boolean {
+  const [w0, w1, s0, s1, s2, s3, s4] = SLOTS.map(slot => snapPlace(b[slot]))
+  const chain = [
+    armPlace(a.ownerBefore),
+    w0!,
+    armPlace(a.anonSafeGet),
+    w1!,
+    s0!,
+    armPlace(a.authControl),
+    s1!,
+    armPlace(a.negControl),
+    s2!,
+    armPlace(a.probe),
+    s3!,
+    s4!,
+  ]
+  const after = [a.ownerAfter, a.ownerAuthAfter, a.anonReadback, a.outsiderReadback]
+  return (
+    chain.every((x, i) => i === 0 || before(chain[i - 1]!, x)) &&
+    after.every(x => before(s4!, armPlace(x)))
+  )
+}
+
+const quiesced = (b: DbRowInsertBracket): boolean =>
+  b.originQuiesce.kind === 'broker_origin_quiesced' &&
+  notAfter(b.originQuiesce.windowStartOrder, b.sWarm0.span.startOrder) &&
+  notAfter(b.s4Persist.span.endOrder, b.originQuiesce.windowEndOrder)
+
+/** Every round exchange but the four bracket arms lies strictly outside `[sWarm0, s4Persist]`. */
+function windowQuiet(input: DbRowInsertStageInput): boolean {
+  const { arms: a, bracket: b } = input
+  const inside = new Set([a.anonSafeGet, a.authControl, a.negControl, a.probe].map(x => x.ref))
+  const [open, close] = [snapPlace(b.sWarm0), snapPlace(b.s4Persist)]
+  return input.ledger.every(
+    x => inside.has(x.ref) || before(armPlace(x), open) || before(close, armPlace(x)),
+  )
+}
+
+// ---- wire fitness ----
+
+const credentialFree = (x: CustodyArm): boolean => credentialHeaderEntries(x.fact).length === 0
+const credentialsOf = (x: CustodyArm): string => JSON.stringify(credentialHeaderEntries(x.fact))
+const verbOf = (x: CustodyArm): string => x.fact.method.toUpperCase()
+/** One origin, bound through the evidence-binding layer (an unobserved origin never binds). */
+const sameOrigin = (x: CustodyArm, y: CustodyArm): boolean =>
+  bindEvidence([{ dimension: 'origin', claim: x.fact.origin, citation: y.fact.origin }]).bound
+/** One origin and one method (a sibling guard or refused replay of the probe's verb). */
+const sameVerb = (x: CustodyArm, y: CustodyArm): boolean =>
+  sameOrigin(x, y) && verbOf(x) === verbOf(y)
+/** One origin, one method and the exact same request target (a readback replay). */
+const sameTarget = (x: CustodyArm, y: CustodyArm): boolean =>
+  sameVerb(x, y) && x.fact.pathAndQuery === y.fact.pathAndQuery
+
+/**
+ * Accepted on the wire: a `2xx` / `3xx` status the sealed fold never reads as a denial (an auth-sink bounce). An opaque
+ * upload body leaves its operation undecoded, so its fold cannot credit `ok`: the DB insert, not the response,
+ * witnesses the create, and the bracket's window and quiescence tie that insert to this exchange.
+ */
+function accepted(p: FactEvidenceProjection, x: CustodyArm): boolean {
+  const s = x.fact.status
+  return s !== null && s >= 200 && s < 400 && foldSealedOutcome(p.view, x.ref).kind !== 'denied'
+}
+
+/** A wire-credited refusal: `401` / `403` / auth-sink bounce, or a wire `400` / `409` / `412` / `422` refusal. */
+function refused(p: FactEvidenceProjection, x: CustodyArm): boolean {
+  const o = foldSealedOutcome(p.view, x.ref)
+  if (outcomeAdmits(o, 'denied', 'credit')) return true
+  return o.kind === 'other' && o.outcome.kind === 'refused' && o.outcome.source === 'wire'
+}
+
+/** `ctrl` is a credited denial bound to `served`'s exact request (a login wall counts: a guard, not an authz claim). */
+function boundDenial(p: FactEvidenceProjection, ctrl: CustodyArm, of: CustodyArm): boolean {
+  if (!outcomeAdmits(foldSealedOutcome(p.view, ctrl.ref), 'denied', 'credit')) return false
+  const premise = assessBoundDenialControl(p, ctrl, of)
+  return premise.kind === 'bound_denial' || premise.gap === 'login_wall_only'
+}
+
+/** The arms' wire roles (module doc); `ownerAfter` and `ownerAuthAfter` may be one exchange, nothing else repeats. */
+function armsFit(p: FactEvidenceProjection, a: DbRowInsertArms): boolean {
+  const all = Object.values(a)
+  const refs = new Set(all.map(x => x.ref))
+  const repeats = a.ownerAfter.ref === a.ownerAuthAfter.ref ? 1 : 0
+  if (!all.every(x => p.owns(x)) || refs.size !== all.length - repeats) return false
+  const owner = credentialsOf(a.ownerBefore)
+  const ownerRead = (x: CustodyArm): boolean =>
+    !credentialFree(x) && credentialsOf(x) === owner && sameTarget(x, a.ownerBefore)
+  return (
+    credentialFree(a.anonSafeGet) &&
+    verbOf(a.anonSafeGet) === 'GET' &&
+    sameOrigin(a.anonSafeGet, a.probe) &&
+    credentialFree(a.probe) &&
+    MUTATING_METHODS.has(verbOf(a.probe)) &&
+    accepted(p, a.probe) &&
+    !credentialFree(a.authControl) &&
+    sameOperation(a.authControl, a.probe) &&
+    accepted(p, a.authControl) &&
+    credentialFree(a.negControl) &&
+    sameVerb(a.negControl, a.probe) &&
+    refused(p, a.negControl) &&
+    verbOf(a.ownerBefore) === 'GET' &&
+    [a.ownerBefore, a.ownerAfter, a.ownerAuthAfter].every(
+      x => ownerRead(x) && outcomeAdmits(foldSealedOutcome(p.view, x.ref), 'ok', 'credit'),
+    ) &&
+    credentialFree(a.anonReadback) &&
+    !credentialFree(a.outsiderReadback) &&
+    credentialsOf(a.outsiderReadback) !== owner
+  )
+}
+
+/** Rule 5 of `anon-create-entitlement.ts`: a refused credential-free same-verb direct sibling, served when signed in. */
+function siblingGuarded(p: FactEvidenceProjection, a: DbRowInsertArms): boolean {
+  const [g, twin] = [a.siblingGuard, a.siblingGuardServed]
+  return (
+    credentialFree(g) &&
+    !credentialFree(twin) &&
+    sameVerb(g, a.probe) &&
+    isDirectSiblingRoute(pathOf(a.probe.fact.pathAndQuery), pathOf(g.fact.pathAndQuery)) &&
+    sameTarget(g, twin) &&
+    outcomeAdmits(foldSealedOutcome(p.view, twin.ref), 'ok', 'credit') &&
+    boundDenial(p, g, twin)
+  )
+}
+
+// ---- the DB differential ----
+
+const valueOf = (c: DbCellObservation): string | null =>
+  c.value.kind === 'text' ? c.value.spelling : null
+/** A row's non-temporal cells (the engine catalog's `temporal` class, never a column name). */
+const stable = (r: DbRowObservation): string =>
+  JSON.stringify(
+    r.cells
+      .filter(c => c.valueClass !== 'temporal')
+      .map(c => [c.column, valueOf(c)])
+      .sort(),
+  )
+
+/** Every table a row of which was inserted, deleted or changed from `x` to `y`. */
+function movedTables(x: Read, y: Read): Set<string> {
+  const out = new Set<string>()
+  for (const [k, r] of y) if (JSON.stringify(x.get(k)) !== JSON.stringify(r)) out.add(r.table)
+  for (const [k, r] of x) if (!y.has(k)) out.add(r.table)
+  return out
+}
+const insertedIn = (x: Read, y: Read, table: string): DbRowObservation[] =>
+  [...y].flatMap(([k, r]) => (r.table === table && !x.has(k) ? [r] : []))
+
+type Insert = {
+  readonly table: string
+  readonly auth: DbRowObservation
+  readonly anon: DbRowObservation
+}
+
+/** The ONE non-noise domain table both creates inserted exactly one durable row into (module doc). */
+function domainInsert(reads: readonly Read[]): Insert | Code {
+  const [w0, w1, s0, s1, s2, s3, s4] = reads as [Read, Read, Read, Read, Read, Read, Read]
+  const noise = new Set([...movedTables(w0, w1), ...movedTables(w1, s0), ...movedTables(s1, s2)])
+  const authTables = movedTables(s0, s1)
+  const shared = [...movedTables(s2, s3)].filter(t => authTables.has(t))
+  if (shared.length === 0) return 'db_row_insert_no_shared_domain_table'
+  const domain = shared.filter(t => !noise.has(t))
+  if (domain.length === 0) return 'db_row_insert_noise_table'
+  const found = domain.flatMap(table => {
+    const [auth, anon] = [insertedIn(s0, s1, table), insertedIn(s2, s3, table)]
+    return auth.length === 1 && anon.length === 1 ? [{ table, auth: auth[0]!, anon: anon[0]! }] : []
+  })
+  if (found.length !== 1) return 'db_row_insert_no_shared_domain_table'
+  const ins = found[0]!
+  const [authKey, anonKey] = [rowKey(ins.table, ins.auth.pk), rowKey(ins.table, ins.anon.pk)]
+  if (authKey === anonKey || [w0, w1, s0, s1, s2].some(r => r.has(anonKey)))
+    return 'db_row_insert_no_shared_domain_table'
+  if ([w0, w1, s0].some(r => r.has(authKey))) return 'db_row_insert_no_shared_domain_table'
+  const kept = (key: string) => {
+    const [at3, at4] = [s3.get(key), s4.get(key)]
+    return at3 !== undefined && at4 !== undefined && stable(at3) === stable(at4)
+  }
+  return kept(anonKey) && kept(authKey) && [s2].every(r => r.has(authKey))
+    ? ins
+    : 'db_row_insert_not_durable'
+}
+
+// ---- readback ----
+
+/** `x`'s whole response body (`''`: none sent; `null`: not whole on the wire, so it may carry anything). */
+function bodyOf(p: FactEvidenceProjection, x: CustodyArm): string | null {
+  const raw = p.view.rawBodyText(x.ref, 'response')
+  if ('kind' in raw) return raw.suffix === 'envelope_absent' ? '' : null
+  return p.view.read(raw)
+}
+
+/** Every cell spelling of every row of the pre-probe reads (`sWarm0..s2`). */
+const priorSpellings = (reads: readonly Read[]): string[] =>
+  reads
+    .slice(0, 5)
+    .flatMap(r => [...r.values()].flatMap(row => row.cells.flatMap(c => valueOf(c) ?? [])))
+
+/** The corroborating column (module doc), or `null`. */
+function corroborated(
+  p: FactEvidenceProjection,
+  a: DbRowInsertArms,
+  ins: Insert,
+  reads: readonly Read[],
+): { readonly column: string; readonly anon: string; readonly auth: string } | null {
+  const [pre, after, authAfter] = [a.ownerBefore, a.ownerAfter, a.ownerAuthAfter].map(x =>
+    bodyOf(p, x),
+  )
+  if (pre == null || after == null || authAfter == null) return null
+  const prior = priorSpellings(reads)
+  const unseen = (v: string) => !carriesToken(pre, v) && !prior.some(s => carriesToken(s, v))
+  for (const cell of ins.anon.cells) {
+    const [anon, peer] = [valueOf(cell), ins.auth.cells.find(c => c.column === cell.column)]
+    const auth = peer === undefined ? null : valueOf(peer)
+    if (cell.valueClass === 'temporal' || anon === null || auth === null || anon === auth) continue
+    if (!isValidBaselineObjectId(anon) || !isValidBaselineObjectId(auth)) continue
+    if (carriesToken(anon, auth) || carriesToken(auth, anon)) continue
+    if (!unseen(anon) || carriesToken(pre, auth)) continue
+    if (carriesToken(after, anon) && carriesToken(authAfter, auth))
+      return { column: cell.column, anon, auth }
+  }
+  return null
+}
+
+/**
+ * The readback is not private: the credential-free or outsider replay of `ownerAfter` is no bound denial, or a
+ * credential-free exchange other than the probe carries `r_anon`'s value, or any carries `r_auth`'s.
+ */
+function publicReadback(
+  input: DbRowInsertStageInput,
+  values: { readonly anon: string; readonly auth: string },
+): boolean {
+  const { p, arms: a } = input
+  if (!boundDenial(p, a.anonReadback, a.ownerAfter)) return true
+  if (!boundDenial(p, a.outsiderReadback, a.ownerAfter)) return true
+  return input.ledger.some(x => {
+    if (!credentialFree(x)) return false
+    const body = bodyOf(p, x)
+    if (body === null) return true
+    return (
+      carriesToken(body, values.auth) || (x.ref !== a.probe.ref && carriesToken(body, values.anon))
+    )
+  })
+}
+
+/** Judges one row-insert bracket (module doc); every guard fails closed. */
+export function evaluateDbRowInsertStage(input: DbRowInsertStageInput): DbRowInsertStageOutcome {
+  const { p, bracket: b, arms: a } = input
+  const reads = verifiedReads(b, input.signingKey)
+  if (reads === null) return reject('db_row_insert_snapshot_unsound')
+  if (!quiesced(b)) return reject('db_row_insert_origin_not_quiesced')
+  if (!ordered(b, a)) return reject('db_row_insert_order_violation')
+  if (!windowQuiet(input)) return reject('db_row_insert_window_intruded')
+  if (!armsFit(p, a)) return reject('db_row_insert_arm_unfit')
+  if (!siblingGuarded(p, a)) return reject('db_row_insert_sibling_guard_unproven')
+  const ins = domainInsert(reads)
+  if (typeof ins === 'string') return reject(ins)
+  const c = corroborated(p, a, ins, reads)
+  if (c === null) return reject('db_row_insert_readback_uncorroborated')
+  if (publicReadback(input, c)) return reject('db_row_insert_readback_public')
+  return Object.freeze({
+    confirmed: true,
+    credit: Object.freeze({
+      kind: 'row_insert',
+      table: ins.table,
+      authPk: ins.auth.pk,
+      anonPk: ins.anon.pk,
+      column: c.column,
+    }),
+  })
+}
+
+/** The causal stage each reject fails in (total: a new reject code cannot compile unclassified). */
+const STAGE_OF: Readonly<Record<Code, CausalRejectCode>> = Object.freeze({
+  db_row_insert_snapshot_unsound: 'causal_spec_malformed',
+  db_row_insert_order_violation: 'causal_spec_malformed',
+  db_row_insert_arm_unfit: 'causal_spec_malformed',
+  db_row_insert_origin_not_quiesced: 'causal_boundary_uncontrolled',
+  db_row_insert_window_intruded: 'causal_boundary_uncontrolled',
+  db_row_insert_sibling_guard_unproven: 'causal_boundary_uncontrolled',
+  db_row_insert_readback_public: 'causal_boundary_uncontrolled',
+  db_row_insert_noise_table: 'causal_effect_unwitnessed',
+  db_row_insert_no_shared_domain_table: 'causal_effect_unwitnessed',
+  db_row_insert_not_durable: 'causal_effect_unwitnessed',
+  db_row_insert_readback_uncorroborated: 'causal_effect_unwitnessed',
+})
+
+/** The stage-level re-witness move of each causal stage (`CausalStageMoveByCode`). */
+function stageMiss(code: Code): CausalProofFail {
+  const base = {
+    ok: false,
+    kind: 'primitive',
+    primitive: 'typed_state_delta',
+    reason: code,
+  } as const
+  const unsat: CausalPrimitiveMiss = (() => {
+    const stage = STAGE_OF[code]
+    switch (stage) {
+      case 'causal_spec_malformed':
+        return { ...base, nextMove: 'cite_projected_arms' }
+      case 'causal_boundary_uncontrolled':
+        return { ...base, nextMove: 'witness_dimension_control' }
+      case 'causal_effect_unwitnessed':
+        return { ...base, nextMove: 'redraw_host_entropy' }
+      case 'causal_premise_unmet':
+        return { ...base, nextMove: 'reobserve_premise' }
+      default: {
+        const unreachable: never = stage
+        throw new TypeError(`unknown causal stage ${JSON.stringify(unreachable)}`)
+      }
+    }
+  })()
+  return Object.freeze({
+    ok: false,
+    confirmed: false,
+    rejectCode: STAGE_OF[code],
+    unsat: Object.freeze(unsat),
+  })
+}
+
+/** The stage outcome as the `missing_authentication` family's causal evaluation (an insert carries no host entropy). */
+export function dbRowInsertEvaluation(outcome: DbRowInsertStageOutcome): CausalProofEvaluation {
+  if (!outcome.confirmed) return stageMiss(outcome.reasonCode)
+  return Object.freeze({
+    ok: true,
+    confirmed: true,
+    verdict: Object.freeze({ confirmed: true, reason: 'causal_proof_confirmed' }),
+    evidence: Object.freeze({
+      dimension: 'authn',
+      control: 'anon_read_denied',
+      effect: 'typed_state_delta',
+      entropyBits: 0,
+      premises: Object.freeze([]),
+    }),
+  })
+}
