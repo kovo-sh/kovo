@@ -114,8 +114,8 @@ export async function settleComputeExpr(
   }
   const { benignEx, aEx, secondMc, secondEx } = arms
   const twinned = await twinnedChallenges(core, state, [
-    { mc: first.mc, delivery: { kind: 'same_exchange', arm: aEx } },
-    { mc: secondMc, delivery: { kind: 'same_exchange', arm: secondEx } },
+    { mc: first.mc, delivery: { kind: 'same_exchange', arm: aEx }, renderReads: 1 },
+    { mc: secondMc, delivery: { kind: 'same_exchange', arm: secondEx }, renderReads: 1 },
   ])
   const actorBoundary = await attestComputeExprActorBoundary(core, state, secondEx)
   const control = { kind: 'same_exchange', arm: benignEx } as const
@@ -135,13 +135,18 @@ export async function settleComputeExpr(
 async function twinnedChallenges(
   core: ProveHostCore,
   state: RoundState,
-  settled: readonly { readonly mc: MathMintRecord; readonly delivery: HostEvalDelivery }[],
+  settled: readonly {
+    readonly mc: MathMintRecord
+    readonly delivery: HostEvalDelivery
+    /** Reads of the recorded render series (`1` for a same-exchange delivery). */
+    readonly renderReads: number
+  }[],
 ): Promise<HostEvalChallenge[] | null> {
   const out: HostEvalChallenge[] = []
-  for (const { mc, delivery } of settled) {
+  for (const { mc, delivery, renderReads } of settled) {
     const twins = mintMathTwins(state, mc)
     if (twins === null) return null
-    const r = await replayTwinnedChallenge(core, state, delivery, mc.exprHandle, twins)
+    const r = await replayTwinnedChallenge(core, state, delivery, mc.exprHandle, twins, renderReads)
     out.push({
       factors: mc.factors,
       operator: mc.challenge.operator,
@@ -302,8 +307,8 @@ async function settleStoredComputeExpr(
     rejectedSettlement(path, reasonCode, STORED_CHOREOGRAPHY_HINT)
   const storeOf = (handle: string): RecordedRoundExchange | undefined =>
     state.exchanges.find(e => e.roleTag !== 'afterRead' && e.usedHandles.includes(handle))
-  const renderAfter = (ex: RecordedRoundExchange): RecordedRoundExchange | undefined =>
-    settledRenderAfter(state.exchanges, ex)
+  const renderAfter = (ex: RecordedRoundExchange): RenderSeries | undefined =>
+    renderSeriesAfter(state.exchanges, ex)
   const stored = state.mathChallenges
     .map(mc => ({ mc, store: storeOf(mc.exprHandle) }))
     .filter((row): row is { mc: MathMintRecord; store: RecordedRoundExchange } => !!row.store)
@@ -319,12 +324,12 @@ async function settleStoredComputeExpr(
   if (!controlRender || !firstRender) return reject('missing_stored_readback', storePath)
 
   const secondUsed = stored[1]
-  let b: { readonly mc: MathMintRecord; readonly store: RecordedRoundExchange; render: RecordedRoundExchange }
+  let b: { readonly mc: MathMintRecord; readonly store: RecordedRoundExchange; series: RenderSeries }
   let replayedVerbatim = false
   if (secondUsed) {
-    const render = renderAfter(secondUsed.store)
-    if (!render) return reject('missing_stored_readback', storePath)
-    b = { mc: secondUsed.mc, store: secondUsed.store, render }
+    const series = renderAfter(secondUsed.store)
+    if (!series) return reject('missing_stored_readback', storePath)
+    b = { mc: secondUsed.mc, store: secondUsed.store, series }
   } else {
     const secondMc = mintMathChallenge(core, state, usedPlaintexts, {
       openDelim: first.mc.openDelim,
@@ -337,20 +342,25 @@ async function settleStoredComputeExpr(
       [first.mc.exprHandle, secondMc.exprHandle],
     ])
     // A new created object (JSON id / Location) on B's store: B's render reads B's object, never A's.
-    const swaps = createdIdSwapsOf(first.store, bStore, firstRender)
+    const swaps = createdIdSwapsOf(first.store, bStore, firstRender.settled)
     replayedVerbatim = swaps.length === 0
     const renderSrc = {
-      ...firstRender,
-      rawRequestUrl: remapCreatedIdUrl(firstRender.rawRequestUrl, swaps),
+      ...firstRender.settled,
+      rawRequestUrl: remapCreatedIdUrl(firstRender.settled.rawRequestUrl, swaps),
     }
-    b = { mc: secondMc, store: bStore, render: await replayExchange(core, state, renderSrc, []) }
+    const settled = await replayExchange(core, state, renderSrc, [])
+    b = { mc: secondMc, store: bStore, series: { settled, reads: firstRender.reads } }
   }
+  const storedDelivery = (store: RecordedRoundExchange, series: RenderSeries) => ({
+    delivery: { kind: 'stored', store, render: series.settled } as const,
+    renderReads: series.reads,
+  })
   const twinned = await twinnedChallenges(core, state, [
-    { mc: first.mc, delivery: { kind: 'stored', store: first.store, render: firstRender } },
-    { mc: b.mc, delivery: { kind: 'stored', store: b.store, render: b.render } },
+    { mc: first.mc, ...storedDelivery(first.store, firstRender) },
+    { mc: b.mc, ...storedDelivery(b.store, b.series) },
   ])
   const actorBoundary = await attestComputeExprActorBoundary(core, state, b.store)
-  const control = { kind: 'stored', store: benignStore, render: controlRender } as const
+  const control = { kind: 'stored', store: benignStore, render: controlRender.settled } as const
   return settleTwinnedRound(
     core,
     state,
@@ -361,24 +371,32 @@ async function settleStoredComputeExpr(
   )
 }
 
+/** A stored step's render series: its settled (last) read and how many reads the series took. */
+interface RenderSeries {
+  readonly settled: RecordedRoundExchange
+  readonly reads: number
+}
+
 /**
- * The settled render of a stored step: the first later `afterRead` readback, or the last of the `afterRead` readbacks
- * recorded directly behind it that re-issue the same request (a `kovo.settle` poll re-runs one render). The first
- * other recorded exchange ends the series; the kernel re-checks the render's slot, route and host order.
+ * The render series of a stored step: the first later `afterRead` readback plus the `afterRead` readbacks recorded
+ * directly behind it that re-issue the same request (a `kovo.settle` poll re-runs one render). The first other
+ * recorded exchange ends the series; the kernel re-checks the settled render's slot, route and host order.
  */
-function settledRenderAfter(
+function renderSeriesAfter(
   exchanges: readonly RecordedRoundExchange[],
   store: RecordedRoundExchange,
-): RecordedRoundExchange | undefined {
+): RenderSeries | undefined {
   const at = exchanges.findIndex(e => e.roleTag === 'afterRead' && e.seq > store.seq)
   if (at < 0) return undefined
   const head = exchanges[at]!
   let settled = head
+  let reads = 1
   for (const next of exchanges.slice(at + 1)) {
     if (next.roleTag !== 'afterRead' || !reissuesRender(head, next)) break
     settled = next
+    reads++
   }
-  return settled
+  return { settled, reads }
 }
 
 /** `b` re-sends `a`'s render verbatim (same persona, method, script-authored URL and body). */

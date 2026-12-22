@@ -65,7 +65,7 @@ describe('docker-prod-smoke kovo-run --prove spine probe', { concurrency: true }
     assert.equal(code, 0, out)
     assert.match(
       out,
-      /^KOVO_PROVE_SPINE_OK oracle=compute_expr confirmed=false reason=challenge_unsolved exchanges=\d+ statuses=200$/m,
+      /^KOVO_PROVE_SPINE_OK oracle=compute_expr confirmed=false reason=causal_effect_unwitnessed exchanges=\d+ statuses=200$/m,
     )
   })
 

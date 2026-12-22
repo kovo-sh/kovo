@@ -6,7 +6,8 @@
  *    send and at completion, the same clock the `compute_expr` kernel orders by) on one round epoch; an unstamped arm
  *    carries an empty reading, which the adapter rejects (`span_not_monotonic`);
  *  - `EvalRequest`: the host's single-pass decode (canonical `METHOD pathname` route, `query:` leaves, the canonical
- *    body leaves of `extractWireLeafSet`, and every raw plane: request line, header lines, body);
+ *    body leaves of `extractWireLeafSet` or, for a body no media decoder reads, the whole body as one `body` leaf, and
+ *    every raw plane: request line, header lines, body);
  *  - the slot: the one decoded leaf of challenge A's request holding both host-minted operands; each challenge's
  *    `prefix` / `separator` / `suffix` is that leaf's value around its operands;
  *  - BOTH per-challenge twins as the host replayed them (`prove-control-replay.ts` `replayTwinnedChallenge`, sent and
@@ -89,13 +90,16 @@ function decode(ex: ComputeExprExchange, state: RoundState, epoch: OrderEpochId)
     body,
     contentType: headers.values.get('content-type')?.[0] ?? '',
   })
+  // A body no media decoder reads (a raw `text/plain` note, a `{{...}}` template that is not JSON) is sealed as its
+  // exact recorded bytes in one `body` leaf: no decode claim, so the decoder's not-JSON refusal never applies.
+  const opaque = read.bodyFormat === 'opaque' && body !== null
+  const bodyLeaves = opaque
+    ? [{ path: 'body', value: body }]
+    : read.leaves.map(l => ({ path: l.path, value: l.value }))
   const leaves =
-    read.truncated || headers.malformed
+    (read.truncated && !opaque) || headers.malformed
       ? null
-      : [
-          ...[...url.searchParams].map(([k, v]) => ({ path: `query:${k}`, value: v })),
-          ...read.leaves.map(l => ({ path: l.path, value: l.value })),
-        ]
+      : [...[...url.searchParams].map(([k, v]) => ({ path: `query:${k}`, value: v })), ...bodyLeaves]
   const headerLines = [...headers.values].flatMap(([k, vs]) => vs.map(v => `${k}: ${v}`))
   const planes = [`${ex.method} ${ex.pathAndQuery}`, headerLines.join('\n'), body ?? '']
   const order = roundHostOrder(state, ex.exchangeId)

@@ -60,7 +60,9 @@ describe('compute_expr same-exchange settlement binds each arm origin', () => {
       script: script(Y, '', ''),
     })
     assert.equal(out.confirmed, false, JSON.stringify({ rc: out.reasonCode }))
-    assert.equal(out.reasonCode, 'control_operation_unbound')
+    // P2-2D-4a1 `algebraic_eval`: bare challenges carry no wrapper around the operands.
+    assert.equal(out.reasonCode, 'causal_spec_malformed')
+    assert.match(out.hint ?? '', /^algebraic_eval operand_not_interior;/)
   })
 
   it('a same-origin benign control on the calculator is refused (no rendered literal to lift the reject)', async () => {
@@ -70,7 +72,8 @@ describe('compute_expr same-exchange settlement binds each arm origin', () => {
       script: script(X, '', ''),
     })
     assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'control_not_ok')
+    assert.equal(out.reasonCode, 'causal_spec_malformed')
+    assert.match(out.hint ?? '', /^algebraic_eval operand_not_interior;/)
   })
 
   it('clean twin: a template-delimited challenge with a same-origin control on Y confirms', async () => {

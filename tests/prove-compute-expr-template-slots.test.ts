@@ -6,6 +6,8 @@
  *   a host-minted challenge B (same-exchange replay and stored replay) reuses challenge A's template.
  * - A template missing a slot, repeating a slot, mixed with delimiters, or not a string fails closed as sandbox misuse.
  * - `0` FP: a twin that echoes the substituted template verbatim never confirms.
+ * - The `algebraic_eval` round (P2-2D-4a1) needs a template whose wrapper adds code syntax and whose operand separator
+ *   is printable: a calculator-grammar wrapper (`ratio({a}, 1, {b})`) is pinned as a kernel refusal, never a confirm.
  * - No template: the default delimited `a*b` shape is unchanged.
  */
 import assert from 'node:assert/strict'
@@ -44,11 +46,19 @@ async function startLoopback(
 }
 
 const product = (_m: string, a: string, b: string): string => String(BigInt(a) * BigInt(b))
-/** A toy non-infix evaluator: prefix helper `ratio(a, 1, b)` and filter `calc(a | times:b)` both yield `a * b`. */
+/**
+ * A toy non-infix evaluator: prefix helper `ratio(a, 1, b)` and filter `calc(a | times:b)` both yield `a * b`, bare or
+ * inside a `{%...%}` / `{{...}}` tag (the tags add code syntax; whitespace around the operands is optional).
+ */
 const evaluate = (text: string): string =>
   text
-    .replace(/ratio\((\d+), 1, (\d+)\)/g, product)
-    .replace(/calc\((\d+) \| times:(\d+)\)/g, product)
+    .replace(/\{%(ratio\(\d+, ?1, ?\d+\))%\}/g, (_m, call: string) => call)
+    .replace(/\{\{(calc\(\d+ ?\| ?times:\d+\))\}\}/g, (_m, call: string) => call)
+    .replace(/ratio\((\d+), ?1, ?(\d+)\)/g, product)
+    .replace(/calc\((\d+) ?\| ?times:(\d+)\)/g, product)
+
+/** Code-syntax templates the `algebraic_eval` round can witness (printable separators, `{%` / `{{` wrappers). */
+const CODE_TEMPLATES = ['{%ratio({a},1,{b})%}', '{{calc({a}|times:{b})}}']
 
 const core = {
   runId: 'run_math_template',
@@ -106,13 +116,23 @@ describe('compute_expr template slots over the wire', () => {
           }
         `,
       })
-    for (const template of ['ratio({a}, 1, {b})', 'calc({a} | times:{b})']) {
+    for (const template of CODE_TEMPLATES) {
       for (const two of [false, true]) {
         const ok = await run('/eval', template, two)
         assert.equal(ok.confirmed, true, `${template} two=${two}: ${JSON.stringify(ok)}`)
         const echo = await run('/echo', template, two)
         assert.equal(echo.confirmed, false, `${template} echo two=${two}: ${JSON.stringify(echo)}`)
       }
+    }
+    // Calculator-grammar wrappers: a space-carrying separator is no byte-exact twin, a bare call adds no code syntax.
+    const refusals = {
+      'ratio({a}, 1, {b})': /^algebraic_eval separator_not_printable;/,
+      'ratio({a},1,{b})': /^algebraic_eval adds_no_code_syntax;/,
+    }
+    for (const [template, hint] of Object.entries(refusals)) {
+      const out = await run('/eval', template, true)
+      assert.equal(out.confirmed, false, `${template}: ${JSON.stringify(out)}`)
+      assert.match(out.hint ?? '', hint)
     }
   })
 
@@ -136,7 +156,7 @@ describe('compute_expr template slots over the wire', () => {
         oracle: 'compute_expr',
         mode: 'stored',
         script: `
-          const m = kovo.mint('mathChallenge', { template: 'calc({a} | times:{b})' })
+          const m = kovo.mint('mathChallenge', { template: '{{calc({a}|times:{b})}}' })
           kovo.bind({ afterRead: await kovo.http('anonymous', '/${board}/render') })
           await kovo.http('anonymous', '/${board}/note', { method: 'POST', body: m.benign })
           kovo.bind({ afterRead: await kovo.http('anonymous', '/${board}/render') })

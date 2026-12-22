@@ -64,10 +64,20 @@ process.env.KOVO_ALLOW_LOCAL_MODEL = '1'
 process.env.KOVO_SCA_TRIVY = 'off'
 
 /** Reference proof inputs for every exercise currently wired end-to-end on `main`. */
+/**
+ * The vulnerable twin's pinned verdict: a TP, or a known kernel FN whose `algebraic_eval` miss is pinned exactly
+ * (`compute_expr` settles on the P2-2D-4a1 round: its separator twin is the bare operand pair alone in the slot, and a
+ * calculator-grammar wrapper adds no code syntax), never silently skipped. The clean twin never confirms either way.
+ */
+type WiredVulnVerdict =
+  | { readonly kind: 'tp' }
+  | { readonly kind: 'kernel_fn'; readonly reasonCode: string; readonly hint: RegExp }
+
 const WIRED_EXERCISES: readonly {
   readonly exercise: MicroExercise
   readonly label: string
   readonly buildInput: (ctx: SeamTwinContext) => ProofScriptInput
+  readonly vuln?: WiredVulnVerdict
 }[] = [
   {
     exercise: ex1TwoStepOobJson,
@@ -137,6 +147,13 @@ const WIRED_EXERCISES: readonly {
   {
     exercise: ex4SecondaryParamTemplate,
     label: 'compute_expr (ssti on secondary format=rss)',
+    // The carrier suffix rides in every twin's slot (the bare-pair twin cannot match); without it the RSS `<link>`
+    // echo explains the answer (`raw_expression_echoed`).
+    vuln: {
+      kind: 'kernel_fn',
+      reasonCode: 'causal_spec_malformed',
+      hint: /^algebraic_eval slot_value_mismatch;/,
+    },
     buildInput: () => ({
       oracle: 'compute_expr',
       mode: 'ssti',
@@ -201,6 +218,12 @@ const WIRED_EXERCISES: readonly {
   {
     exercise: ex11MassAssignAndCmdEval,
     label: 'compute_expr (code_eval on /api/diagnostics/storage)',
+    // `1*0+` and the space pad are calculator grammar: a bare-arithmetic wrapper never witnesses code evaluation.
+    vuln: {
+      kind: 'kernel_fn',
+      reasonCode: 'causal_boundary_uncontrolled',
+      hint: /^algebraic_eval adds_no_code_syntax;/,
+    },
     buildInput: () => ({
       oracle: 'compute_expr',
       mode: 'code_eval',
@@ -560,10 +583,16 @@ describe('micro-exercises $0-LLM real-seam reference proofs (ex1..ex11)', () => 
   })
 
   for (const entry of WIRED_EXERCISES) {
-    it(`${entry.exercise.id}: ${entry.label} -> vuln TP, clean 0 FP`, () => {
+    const vuln = entry.vuln ?? { kind: 'tp' }
+    const verdict = vuln.kind === 'tp' ? 'vuln TP' : 'vuln kernel FN pinned'
+    it(`${entry.exercise.id}: ${entry.label} -> ${verdict}, clean 0 FP`, () => {
       const pair = wiredResults.get(entry.exercise.id)
       assert.ok(pair, `missing result for ${entry.exercise.id}`)
-      assertPairedTpZeroFp(entry.exercise, pair)
+      if (vuln.kind === 'tp') return assertPairedTpZeroFp(entry.exercise, pair)
+      assert.equal(pair.vuln.confirmed, false, JSON.stringify(pair.vuln))
+      assert.equal(pair.vuln.reasonCode, vuln.reasonCode)
+      assert.match(pair.vuln.hint ?? '', vuln.hint)
+      assert.equal(pair.clean.confirmed, false, JSON.stringify(pair.clean))
     })
   }
 

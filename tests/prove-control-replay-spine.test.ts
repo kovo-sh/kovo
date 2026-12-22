@@ -80,7 +80,8 @@ describe('compute_expr control replay', () => {
     const { origin } = await loopback(echoes)
     const out = await prove(origin, 'compute_expr', 'ssti', EXPR_ONLY)
     assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.equal(out.reasonCode, 'raw_expression_echoed', 'the kernel judged the replayed sequence')
+    assert.equal(out.reasonCode, 'causal_effect_unwitnessed', 'the kernel judged the replayed sequence')
+    assert.match(out.hint ?? '', /^algebraic_eval challenge_unsolved;/)
   })
 })
 

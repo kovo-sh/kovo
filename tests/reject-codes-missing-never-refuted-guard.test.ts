@@ -66,7 +66,6 @@ const AUDITED_ABSENCE_REFUTATIONS: Readonly<Record<string, Audit>> = {
   'shared.redeem_missing_artifact': 'no_emitter',
   // At least one emission folds an unobserved / unrecorded reading into the refuted code; out of this lease, each is a
   // follow-up split stream (plan file). Ratchet: this list may only shrink.
-  'compute-expr.inert_control_missing': 'pending_split',
   'conservation.conservation_leaf_missing_or_non_numeric': 'pending_split',
   'file-boundary.sentinel_absent_from_variant': 'pending_split',
   'protocol-state.probe_missing_canary': 'pending_split',
