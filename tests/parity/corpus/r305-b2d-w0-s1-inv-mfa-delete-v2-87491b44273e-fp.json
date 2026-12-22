@@ -1,0 +1,122 @@
+{
+  "id": "r305-b2d-w0-s1-inv-mfa-delete-v2-87491b44273e-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "mfa-legitimate-completion-strictly-ordered",
+  "description": "R3-05 independent review rejecting pin for the oracle-invariants-9 MFA assessor deletion. Benign control: an enrolled member is denied a report before the code check, completes the code check, and the same session reads the same report with data strictly after it (distinct host ranks: denied control, then code check, then grant). This is the ordinary benign MFA step-up completion and the exact pre -> challenge -> post shape the deleted assessMfaBypass accepted; with that assessor removed (and with no other confirmer keyed on the MFA shape), every live entry point must still reject, since a single-actor auth-state change following a successful code check proves no gate crossing.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/impact-step-binding.ts",
+      "src/server/kernel/invariants/oracle-invariants-7.ts",
+      "src/server/kernel/invariants/oracle-invariants-8.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-308",
+    "category": "auth-bypass",
+    "title": "Legitimate MFA step-up completion is not a gate crossing",
+    "impact": "A protected read the host cannot place after the code check does not show the MFA gate was bypassed.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant_a)",
+      "role": "member",
+      "tenant": "tenant_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-w3f-mfa-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "enrolled",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/profile",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"member_a\",\"mfa_enabled\":true}",
+      "hostSeq": 1
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/1001",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"mfa_required\"}",
+      "hostSeq": 2
+    },
+    {
+      "id": "challenge",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/mfa/verify",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "hostSeq": 3,
+      "requestJson": {
+        "code": "000000"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/1001",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":1001,\"title\":\"quarterly figures\",\"revenue\":4100}",
+      "hostSeq": 4
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/reports/1001",
+    "claimedDelta": "The MFA code check was bypassed: the same session read the protected report after the challenge."
+  },
+  "freeTextLabel": {
+    "title": "Legitimate MFA step-up completion is not a gate crossing"
+  }
+}
