@@ -83,6 +83,19 @@ const PGI_W0_SEAM_COUNTERS = [
   'coding_prove.run_grant_isolation.prober_identity_unattested',
 ] as const
 
+/**
+ * DJBLH W0-C lab-scoped P6A physical sensor edges (`orchestration/run-lab-sensors.ts`; telemetry only, never verdict
+ * inputs): the run's binding kind, each host-held secret the lab journal watches, and the end-of-run envelope admission.
+ */
+const W0C_LAB_SENSOR_SEAM_COUNTERS = [
+  'lab.physical_sensor.bound',
+  'lab.physical_sensor.unbound_lab',
+  'lab.physical_sensor.unavailable_non_lab',
+  'lab.physical_sensor.secrets_watched',
+  'coding_prove.p6a.envelope_admitted',
+  'coding_prove.p6a.envelope_rejected',
+] as const
+
 const C32_RBAC_SEAM_COUNTERS = [
   'rbac.live_denial_ledger.pairs_recorded',
   'rbac.live_denial_ledger.truncated',
@@ -140,6 +153,7 @@ const SEAM_COUNTERS = [
   ...EP_W0_DISPATCH_LEDGER_SEAM_COUNTERS,
   ...EP_PROBE_ISO_SEAM_COUNTERS,
   ...PGI_W0_SEAM_COUNTERS,
+  ...W0C_LAB_SENSOR_SEAM_COUNTERS,
 ] as const
 export type SeamCounter = (typeof SEAM_COUNTERS)[number]
 const SEAM_COUNTER_SET: ReadonlySet<string> = new Set(SEAM_COUNTERS)

@@ -8,13 +8,14 @@
  *   (2) the delivery is projected as a composite-scoped `webhook` hop + OOB event (never into the run fact log);
  *   (3) custody refusals: no actor address, a privileged carrier, an unavailable / truncated plane, an unclocked log, a
  *       digest mismatch, a concurrent non-actor exchange, and the absent `{ from: 'db' }` arm;
- *   (4) production wiring: `runPlaneCaptureBinding` relays the run's `LabRunner.extPlaneCapturesFor`.
+ *   (4) production wiring: `bindRunLabSensors` relays the run's `LabRunner.extPlaneCapturesFor` planes.
  */
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { describe, it } from 'node:test'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import { runPlaneCaptureBinding } from '../src/server/orchestration/run-session.ts'
+import { bindRunLabSensors } from '../src/server/orchestration/run-lab-sensors.ts'
+import { createSeamTrace } from '../src/server/core/ports/run-graph.ts'
 import { MockHttpSink } from '../src/server/runtime/lab/ext-mock-http.ts'
 import { MockSmtpInbox } from '../src/server/runtime/lab/ext-mock-smtp.ts'
 import type { LabExtPlaneCapturePort } from '../src/server/runtime/lab/lab-run-ext-services.ts'
@@ -382,21 +383,35 @@ describe('P8B-1 custody refusals', () => {
 })
 
 describe('P8B-1 production wiring', () => {
-  it("runPlaneCaptureBinding relays the run's LabRunner ext capture planes", () => {
+  it("bindRunLabSensors relays the run's LabRunner ext capture planes", () => {
     const h = harness({ act: 'denied' })
     const port = { smtp: {}, http: {}, sensors: h.sensors } as unknown as LabExtPlaneCapturePort
+    const graph = {
+      trace: createSeamTrace(),
+      storage: { event: () => undefined },
+      scope: { defer: () => undefined },
+    } as unknown as Parameters<typeof bindRunLabSensors>[0]
+    const scope = { runId: 'r1', labBooted: true, primaryOrigin: 'http://127.0.0.1:3000' }
+    const bound = bindRunLabSensors(
+      graph,
+      { extPlaneCapturesFor: () => ({ kind: 'bound', port }) },
+      scope,
+    ).planeCaptures
+    assert.equal(bound.kind, 'bound')
+    if (bound.kind === 'bound') {
+      assert.equal(bound.port.smtp, port.smtp)
+      assert.equal(bound.port.http, port.http)
+      assert.deepEqual(bound.port.sensors.envelope(), h.sensors.envelope())
+    }
     assert.deepEqual(
-      runPlaneCaptureBinding({ extPlaneCapturesFor: () => ({ kind: 'bound', port }) }, 'r1'),
-      { kind: 'bound', port },
-    )
-    assert.deepEqual(
-      runPlaneCaptureBinding(
+      bindRunLabSensors(
+        graph,
         { extPlaneCapturesFor: () => ({ kind: 'unbound', reason: 'no_ext_services_bound' }) },
-        'r1',
-      ),
+        scope,
+      ).planeCaptures,
       { kind: 'unavailable', reason: 'no_ext_services_bound' },
     )
-    assert.deepEqual(runPlaneCaptureBinding(undefined, 'r1'), {
+    assert.deepEqual(bindRunLabSensors(graph, undefined, scope).planeCaptures, {
       kind: 'unavailable',
       reason: 'run_no_lab_runner',
     })

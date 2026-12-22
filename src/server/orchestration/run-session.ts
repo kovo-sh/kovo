@@ -68,6 +68,7 @@ import {
 import { resumeRunFrontierOnOpen } from './run-coverage-summary.ts'
 import { closeRunSession } from './run-session-close.ts'
 import { startLiveTier2JudgedPass } from './run-session-judged.ts'
+import { bindRunLabSensors, type RunLabSensors } from './run-lab-sensors.ts'
 import { createConfirmedOperationLedger } from '../verify/leads/lead-admission.ts'
 import { adoptV9RunWorldState } from '../engine/run-world-state.ts'
 import { buildSessionStaticSurface, type SessionStaticSurface } from './session-static-surface.ts'
@@ -83,7 +84,6 @@ import type { LabFsSentinelMount } from '../runtime/lab/lab-runner-types.ts'
 import {
   labFsSentinelPortOf,
   type ProveDbSnapshotPort,
-  type ProvePlaneCapturePort,
   type ProveForkUniversePort,
 } from '../verify/coding-prove/prove-host-ports.ts'
 import { runtimeConfigEnv } from '../core/config/index.ts'
@@ -144,6 +144,8 @@ export interface RunSession extends LiveRunSession {
   readonly fsSentinel: SeamFsSentinelBinding
   /** `$0` pre-LLM target health (`preflight-target-health.ts`): an unhealthy run is never driven. */
   readonly preflight: PreflightTargetHealth
+  /** W0-C: the run's signing key + lab sensor binding (`bound` / `unbound_lab` / `unavailable_non_lab`). */
+  readonly labSensors: RunLabSensors
 }
 
 /**
@@ -206,19 +208,6 @@ export function runLabExtResolverMap(
   runId: string,
 ): LabExtResolverMap {
   return labRunner?.extResolverFor(runId) ?? new LabExtResolverMap([])
-}
-
-/**
- * P8B-1: a live run's lab ext capture planes (SMTP inbox / HTTP sink / physical-sensor journal) its LabRunner bound,
- * else `unavailable` (no runner, or no ext host bound for the run): cross-plane chain binds then fail closed.
- */
-export function runPlaneCaptureBinding(
-  labRunner: Pick<LabRunner, 'extPlaneCapturesFor'> | undefined,
-  runId: string,
-): ProvePlaneCapturePort {
-  const captures = labRunner?.extPlaneCapturesFor(runId)
-  if (captures === undefined) return { kind: 'unavailable', reason: 'run_no_lab_runner' }
-  return captures.kind === 'bound' ? captures : { kind: 'unavailable', reason: captures.reason }
 }
 
 /** P5C: a live run's lab fork universe (`LabRunner.forkPortFor`), else `unavailable`: `kovo.fork` then fails closed. */
@@ -324,7 +313,6 @@ export function openRunSession(
   const fsSentinel = runFsSentinelBinding(labRunner?.fsSentinelMountFor(run.id))
   const oobTarget = runOobTargetScope(labRunner?.oobPeerTopologyFor(run.id))
   const labExtResolverMap = runLabExtResolverMap(labRunner, run.id)
-  const planeCaptures = runPlaneCaptureBinding(labRunner, run.id)
   const approvedCandidateOrigins = [
     ...new Set(run.candidates.filter(c => run.approved.includes(c.id)).map(c => c.origin)),
   ]
@@ -354,6 +342,12 @@ export function openRunSession(
     primaryOrigin,
   )
   const forkUniverse = runForkUniverseBinding(labRunner, run.id, forkScope)
+  // W0-C: the run's signing key + lab physical sensors (lab / attach + a bound ext host only; else typed absence).
+  const labSensors = bindRunLabSensors(graph, labRunner, {
+    runId: run.id,
+    labBooted: labRunner?.oobPeerTopologyFor(run.id) !== undefined,
+    primaryOrigin,
+  })
   const grant = buildV9Grant(
     graph,
     run,
@@ -521,7 +515,8 @@ export function openRunSession(
     primaryOrigin,
     fsSentinel,
     dbSnapshot,
-    planeCaptures,
+    planeCaptures: labSensors.planeCaptures,
+    labSensors,
     forkUniverse,
     oobTarget,
     labExtResolverMap,
