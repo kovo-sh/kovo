@@ -132,16 +132,39 @@ function seedsOf(
   return seeds
 }
 
+/** Every target walk's copy of one frontier row, folded order-independently (`joinLink`, `settledLink`). */
+interface LinkJoin {
+  readonly row: DbRowObservation
+  readonly owned: Map<string, DbRowObservation>
+  readonly unowned: Map<string, DbRowObservation>
+}
+
+const U6: RowOwnerCustody = { kind: 'owner_fk_unproven', reason: 'U6' }
+const custodyKey = (o: RowOwnerCustody): string =>
+  o.kind === 'owned'
+    ? JSON.stringify([o.kind, o.principal, o.tenant])
+    : JSON.stringify(o.kind === 'owner_fk_unproven' ? [o.kind, o.reason] : [o.kind])
+
+/** Fold one walk's copy into the row's join: a set union, so commutative and idempotent in walk order. */
+function joinLink(prior: LinkJoin | undefined, next: DbRowObservation): LinkJoin {
+  const j = prior ?? { row: next, owned: new Map(), unowned: new Map() }
+  const k = custodyKey(next.owner)
+  if (next.owner.kind === 'owned') j.owned.set(k, next)
+  else if (k !== custodyKey(U6)) j.unowned.set(k, next)
+  return j
+}
+
 /**
- * One frontier row two targets' walks both read: a live-attested `owned` custody (`classifyFrontierSiblings`) is never
- * erased by another target's unclassified copy; two walks naming different owners leave it unproven (fail closed).
+ * One frontier row several targets' walks read: a live-attested `owned` custody (`classifyFrontierSiblings`) is never
+ * erased by another walk's unclassified (`U6`) or refused copy; two walks naming different owners leave it unproven
+ * (`U6`, absorbing whatever the walk order). With no `owned` copy, one distinct classified custody stands; none or
+ * several disagreeing ones leave it `U6` (fail closed).
  */
-function mergedLink(prior: DbRowObservation | undefined, next: DbRowObservation): DbRowObservation {
-  if (prior === undefined || prior.owner.kind !== 'owned') return next
-  if (next.owner.kind !== 'owned') return prior
-  const same =
-    prior.owner.principal === next.owner.principal && prior.owner.tenant === next.owner.tenant
-  return same ? next : { ...next, owner: { kind: 'owner_fk_unproven', reason: 'U6' } }
+function settledLink(j: LinkJoin): DbRowObservation {
+  const [owned, ...moreOwned] = j.owned.values()
+  if (owned !== undefined) return moreOwned.length === 0 ? owned : { ...owned, owner: U6 }
+  const [unowned, ...moreUnowned] = j.unowned.values()
+  return unowned !== undefined && moreUnowned.length === 0 ? unowned : { ...j.row, owner: U6 }
 }
 
 /** Classify every present located row live (module doc). Throws the first read failure in located order. */
@@ -160,7 +183,7 @@ export async function classifyLocated(
     ),
   )
   const custody: (RowOwnerCustody | null)[] = located.map(() => null)
-  const links = new Map<string, DbRowObservation>()
+  const joins = new Map<string, LinkJoin>()
   const ownerProofs = new Map<string, LiveOwnershipProof>()
   for (const [at, s] of settled.entries()) {
     if (s.status === 'rejected') throw s.reason
@@ -169,8 +192,9 @@ export async function classifyLocated(
     if (c.kind === 'truncated') return c
     custody[at] = c.custody.owner
     if (c.custody.kind === 'owned') ownerProofs.set(rowKey(located[at]!.target), c.custody.proof)
-    for (const r of c.links) links.set(rowKey(r), mergedLink(links.get(rowKey(r)), r))
+    for (const r of c.links) joins.set(rowKey(r), joinLink(joins.get(rowKey(r)), r))
   }
+  const links = new Map([...joins].map(([k, j]) => [k, settledLink(j)] as const))
   // A frontier row is never also a bracket row (the kernel refuses one row read twice).
   for (const l of located) links.delete(rowKey(l.target))
   if (links.size > DB_ROW_SNAPSHOT_MAX_ROWS) return { kind: 'truncated', cause: 'row_ceiling' }
