@@ -189,7 +189,7 @@ describe('createSeamSend: the prove hop waits, the explore send stays immediate'
     } finally {
       restore[Symbol.dispose]()
     }
-    const req = { method: 'GET', url: `${ORIGIN}/x` }
+    const req = { method: 'GET', url: `${ORIGIN}/x`, hopCustody: 'isolated_prove' as const }
     await assert.rejects(
       sends.proveSend('anonymous', req, AbortSignal.timeout(2_000)),
       e => e instanceof SeamBrokerRefusal && e.error === 'BROKER_CIRCUIT_OPEN',

@@ -293,7 +293,7 @@ describe('HostPersonaSlot: synchronous same-label reservation', () => {
         ['coding_prove.auth_handshake.duplicate_label_rejected'],
       )
       await assert.rejects(
-        h.core.sendFn(ID, { method: 'GET', url: `${TARGET}/x` }, r1.state.signal),
+        h.core.sendFn(ID, { method: 'GET', url: `${TARGET}/x`, hopCustody: 'isolated_prove' as const }, r1.state.signal),
         /still signing in/,
       )
       h.releaseFirst()

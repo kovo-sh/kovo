@@ -32,6 +32,7 @@ import { attestedRedirectTarget } from './attested-redirect.ts'
 import { assertNever } from '../../../run-status.ts'
 import {
   forkDialWireOf,
+  hopCustodyOf,
   hopUniverseKeyOf,
   roundHopDialOf,
   type HopDial,
@@ -208,6 +209,8 @@ async function warmControlJar(
           {
             ...{ method: 'GET', url: current, headers, session, caller: state.caller },
             ...{ ...lease, ...forkDialWireOf(dial) },
+            // The warm-up rides its round's custody (an explore round's canonical warm-up is shared recon).
+            hopCustody: hopCustodyOf(core, state.explore, dial),
           },
           effectiveRoundSignal(state.signal),
         )

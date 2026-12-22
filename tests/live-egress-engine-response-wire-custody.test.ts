@@ -135,7 +135,7 @@ test("the seam's prove send keeps the header custody on the runtime response", a
   const { proveSend } = createSeamSend(st, new Map(), () => {}, st.seam.v9Transport!)
   const res = await proveSend(
     'anonymous',
-    { method: 'GET', url: `${origin}/asset.png` },
+    { method: 'GET', url: `${origin}/asset.png`, hopCustody: 'isolated_prove' },
     AbortSignal.timeout(5_000),
   )
   assert.equal(res.status, 200)

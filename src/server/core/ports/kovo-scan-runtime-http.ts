@@ -71,12 +71,6 @@ export interface RuntimeHttpRequest {
    */
   readonly hostCookieCustody?: RuntimeHostCookieCustody
   /**
-   * Host-stamped (never script-supplied) custody of a prove-host hop: `shared_explore` on an explore round (round 0),
-   * whose local-lab state changes must stay host-classified non-destructive. The seam stamps every agent shared send
-   * `shared_explore` itself and every other prove-host send `isolated_prove` (proof rounds, auth handshakes).
-   */
-  readonly hopCustody?: HopCustody
-  /**
    * KOVO-NEXT-P5C host-only (the prove host's `kovo.fork` / `kovo.raceFork` round, never a script; the seam forwards it
    * on prove hops only): dial a host-checked-out lab fork universe instead of the live target. `url` stays canonical.
    */
@@ -123,6 +117,13 @@ export type RuntimeHostCookieCustody =
  * seeded state, so its local-lab state changes are unrestricted like a prove round's (DJBLH W0-B).
  */
 export type HopCustody = 'isolated_prove' | 'isolated_fork_explore' | 'shared_explore'
+
+/**
+ * A prove-host hop: every one carries its round's host-stamped (never script-supplied) {@link HopCustody}, required so an
+ * unstamped hop is a compile error (an explore round's handshake / warm-up hop must never pass as `isolated_prove`).
+ * The seam stamps every agent shared send `shared_explore` itself.
+ */
+export type ProveHopRequest = RuntimeHttpRequest & { readonly hopCustody: HopCustody }
 
 /**
  * A swarm worker's sink for a write the shared explore/recon hop refused before the wire

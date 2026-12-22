@@ -460,7 +460,8 @@ function hostSend(
     () => {},
     ctx.cell.seam.v9Transport!,
   )
-  return (persona, req) => proveSend(persona, req, new AbortController().signal)
+  return (persona, req) =>
+    proveSend(persona, { ...req, hopCustody: 'isolated_prove' }, new AbortController().signal)
 }
 
 let harness: RefProofHarness

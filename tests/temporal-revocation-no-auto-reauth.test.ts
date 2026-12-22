@@ -326,7 +326,7 @@ describe('temporal_revocation post-revocation hops bypass broker auto re-auth', 
       const { send } = seamProveSend('tr-pre-revocation', broker, grant)
       const res = await send(
         PERSONA,
-        { method: 'GET', url: `${ORIGIN}/api/me` },
+        { method: 'GET', url: `${ORIGIN}/api/me`, hopCustody: 'isolated_prove' },
         AbortSignal.timeout(5_000),
       )
       assert.equal(res.status, 200, 'the stale session re-authenticated and the hop retried')

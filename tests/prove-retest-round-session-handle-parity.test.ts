@@ -207,7 +207,7 @@ describe('retest transports share the live seam round session handle', () => {
     for (const session of ['r1:1', 'r2:2']) {
       const res = await deps.send(
         PERSONA,
-        { method: 'GET', url: `${ORIGIN}/api/items`, session },
+        { method: 'GET', url: `${ORIGIN}/api/items`, session, hopCustody: 'isolated_prove' },
         signal,
       )
       assert.equal(res.status, 200)
@@ -219,7 +219,8 @@ describe('retest transports share the live seam round session handle', () => {
     for (const s of h.sessions) assert.match(s ?? '', JAR_HANDLE)
     assert.deepEqual(h.mints, [], 'jar-only rounds never mint an upstream login')
     const upstream = upstreamLoginSessionKey('r1:3')
-    await deps.send(PERSONA, { method: 'POST', url: `${ORIGIN}/logout`, session: upstream }, signal)
+    const logout = { method: 'POST', url: `${ORIGIN}/logout`, session: upstream }
+    await deps.send(PERSONA, { ...logout, hopCustody: 'isolated_prove' }, signal)
     assert.equal(h.sessions.at(-1), roundSessionBrokerHandle(upstream))
     assert.equal(h.mints.length, 1, 'an upstream-login round mints exactly its own login')
     assert.ok(h.live.has(SHARED_TOKEN), 'the shared persona session survives')

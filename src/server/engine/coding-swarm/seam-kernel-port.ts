@@ -42,7 +42,7 @@ import type {
   KovoScanRuntime,
   ProofScriptInput,
   ProofScriptOutcome,
-  RuntimeHttpRequest,
+  ProveHopRequest,
   RuntimeHttpResponse,
   RuntimeProveInput,
   RuntimeProveResult,
@@ -200,7 +200,7 @@ export type SeamLiveCounters =
 /** Prove-host send: single-hop + the round's abort signal + the exchange's host custody stamper + its held lease. */
 export type SeamProveSend = (
   persona: string,
-  req: RuntimeHttpRequest,
+  req: ProveHopRequest,
   signal: AbortSignal,
   custody?: ProveExchangeStamper,
   hold?: V9QuiesceHold,

@@ -131,7 +131,7 @@ function exploreHops(
       session: `explore:${tag}-${i}`,
       ...(caller ? { caller } : {}),
     }
-    return h.rounds.send('anonymous', req, AbortSignal.timeout(4_000))
+    return h.rounds.send('anonymous', { ...req, hopCustody: 'isolated_prove' }, AbortSignal.timeout(4_000))
   })
 }
 
@@ -291,7 +291,7 @@ describe('C93 M1 per-worker assignment identity', () => {
       for (const w of ['w-1', 'w-2']) {
         const leaseToken = await quiesce.acquire(ORIGIN, signal, 'exclusive_prove', worker(w))
         const post = { method: 'POST', url: `${ORIGIN}/api/items`, body: '{}', session: `r1:${w}` }
-        await h.rounds.send('anonymous', { ...post, leaseToken }, signal)
+        await h.rounds.send('anonymous', { ...post, leaseToken, hopCustody: 'isolated_prove' }, signal)
         assert.equal(
           h.sent.at(-1)?.assignmentId,
           `${SESSION}::w:${w}`,
@@ -305,7 +305,7 @@ describe('C93 M1 per-worker assignment identity', () => {
       await assert.rejects(
         h.rounds.send(
           'anonymous',
-          { method: 'GET', url: `${ORIGIN}/x`, leaseToken: 'forged' },
+          { method: 'GET', url: `${ORIGIN}/x`, leaseToken: 'forged', hopCustody: 'isolated_prove' },
           signal,
         ),
       )
