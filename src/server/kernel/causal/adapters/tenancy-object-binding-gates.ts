@@ -143,21 +143,24 @@ function responseMaySpell(p: FactEvidenceProjection, arm: CustodyArm, id: string
   ]
   return planes.some(t => spells(t, needle))
 }
+/**
+ * Which request planes `requestMayName` reads: `every_plane` (target, header values, body) or `target_and_body`, the
+ * planes the B10a visibility gate reads as addressing an object (an ambient header value selects none).
+ */
+type RequestPlanes = 'every_plane' | 'target_and_body'
 /** Veto polarity: `arm`'s request (target, a header value or the body) may name `value`; an unread body may. */
 function requestMayName(
   p: FactEvidenceProjection,
   arm: CustodyArm,
   value: string,
   match: (text: string, needle: string) => boolean,
+  read: RequestPlanes,
 ): boolean {
   const needle = value.toLowerCase()
   const body = p.view.rawBodyText(arm.ref, 'request')
   if ('kind' in body && body.suffix !== 'envelope_absent') return true
-  const planes = [
-    arm.fact.pathAndQuery,
-    ...Object.values(arm.fact.requestHeaders),
-    ...('kind' in body ? [] : [p.view.read(body)]),
-  ]
+  const headers = read === 'every_plane' ? Object.values(arm.fact.requestHeaders) : []
+  const planes = [arm.fact.pathAndQuery, ...headers, ...('kind' in body ? [] : [p.view.read(body)])]
   return planes.some(t => match(t, needle))
 }
 /** The string leaves of `arm`'s decoded JSON response (an unread or non-JSON body has none to issue). */
@@ -214,11 +217,12 @@ const unfilteredCollectionRead = (r: TenancyObjectBindingRound): boolean =>
   !r.probe.fact.pathAndQuery.includes('?') &&
   pathOf(r.probe.fact.pathAndQuery) === pathOf(r.anchor.fact.pathAndQuery)
 /**
- * Veto polarity: an unaddressed listing's request may name, anywhere (target, header, body), a seed-free value a planted
- * anchor minted or served. The B10a visibility gate credits such a mention as addressing the minted object and then
- * demands no named third-tenant denial, so a listing carrying one (an inert GraphQL comment, an unused variable or body
- * field naming an id the seed node does not even hold) would have no audience witness at all. A live anchor (a read) is
- * out of scope here: its probe mirrors the anchor's own request, which names its ids by construction (`liveAnchorIds`).
+ * Veto polarity: an unaddressed listing's request target or body may name a seed-free value a planted anchor minted or
+ * served. The B10a visibility gate credits such a mention as addressing the minted object and then demands no named
+ * third-tenant denial, so a listing carrying one (an inert GraphQL comment, an unused variable or body field naming an
+ * id the seed node does not even hold) would have no audience witness at all. Header values are left to B10a: it never
+ * reads them as addressing (c60-5029b44728 item 5), so a header mention keeps B10a's third-tenant demand. A live anchor
+ * (a read) is out of scope here: its probe mirrors the anchor's own request, which names its ids by construction.
  */
 function listingMentionsAnchor(p: FactEvidenceProjection, r: TenancyObjectBindingRound): boolean {
   if (r.anchor.fact.isReadOperation) return false
@@ -228,7 +232,13 @@ function listingMentionsAnchor(p: FactEvidenceProjection, r: TenancyObjectBindin
     v =>
       v !== '' &&
       !v.includes(r.seed) &&
-      requestMayName(p, r.probe, v, (t, needle) => namesToken(t, needle) || namesExact(t, v)),
+      requestMayName(
+        p,
+        r.probe,
+        v,
+        (t, needle) => namesToken(t, needle) || namesExact(t, v),
+        'target_and_body',
+      ),
   )
 }
 /** Created-ID custody of `id` (module doc): every sighting is principal_b's own or surely after the anchor. */
@@ -242,7 +252,7 @@ function idCustodyBroken(
     if (arm === r.anchor) return false
     const preexisting =
       p.view.order(r.anchor.ref, arm.ref) !== 'before' &&
-      (responseMaySpell(p, arm, id) || requestMayName(p, arm, id, spells))
+      (responseMaySpell(p, arm, id) || requestMayName(p, arm, id, spells, 'every_plane'))
     // P-2b-6: a non-owner's inert refusal (`inertRefusal`) naming the id served it nothing and handed nothing on.
     const sighted = responseMaySpell(p, arm, id) && !inertRefusal(p, arm, r)
     return preexisting || (arm !== r.probe && !owned(arm) && sighted)
@@ -259,7 +269,7 @@ function handleFlows(
   const handle = (v: string): boolean =>
     v !== '' && !v.includes(r.seed) && !folded.includes(v.toLowerCase())
   const named = (arms: readonly CustodyArm[], v: string): boolean =>
-    arms.some(arm => requestMayName(p, arm, v, namesToken))
+    arms.some(arm => requestMayName(p, arm, v, namesToken, 'every_plane'))
   const servedOutsiders = r.round.filter(arm => !owned(arm) && served(p, arm))
   const issued = r.round
     .filter(arm => arm !== r.anchor && owned(arm))

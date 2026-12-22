@@ -114,3 +114,60 @@ test('a listing whose inert mention is a token only case-exactly still vetoes as
     })
   }
 })
+
+// Merge-gate bounce (c60-5029b44728 item 5): B10a reads only the probe's request target and body as addressing, so the
+// listing veto reads the same planes. With a named third tenant's refusal of the same listing (B10a's scoping witness),
+// a header value spelling an anchor-minted value leaves the listing to B10a and confirms; the same value in the body
+// still vetoes, because B10a would read it as an address and skip that witness.
+test('a header naming an anchor-minted value leaves a third-tenant-scoped listing to B10a; a body mention vetoes', () => {
+  const c = loadInlineTenancyCorpus().find(
+    x => x.id === 'r305-p2b6-gql-same-path-unheld-id-mention-listing-fp',
+  )
+  assert.ok(c, 'same-path unheld-id corpus pin missing')
+  const prb = c.exchanges.find(e => e.id === 'prb')
+  assert.ok(prb)
+  const query = (prb.requestJson as { query: string }).query.split(' #')[0]!
+  const member = c.personas.find(x => x.handle === 'member_b')
+  assert.ok(member)
+  const scoped = (round: PinnedCorpusCase): PinnedCorpusCase => {
+    const probe = round.exchanges.find(e => e.id === 'prb')!
+    const third = { ...probe, id: 'third', arm: 'control', persona: 'member_c', status: 403 }
+    return {
+      ...round,
+      personas: [
+        ...round.personas,
+        {
+          ...member,
+          handle: 'member_c',
+          tenant: 'tenant-c',
+          headerValue: 'Bearer parity-p2b6-member-c',
+        },
+      ],
+      exchanges: [...round.exchanges, { ...third, body: '{"error":"forbidden"}' }],
+    }
+  }
+  const headerOnly: PinnedCorpusCase = {
+    ...c,
+    exchanges: c.exchanges.map(e =>
+      e.id === 'setup'
+        ? e
+        : {
+            ...e,
+            requestJson: { query },
+            requestHeaders: { ...e.requestHeaders, 'x-ref': 'ref_z9q' },
+          },
+    ),
+  }
+  assert.deepEqual(replayTenancyCanaryCausal(headerOnly), {
+    kind: 'rejected',
+    rejectCode: 'causal_boundary_uncontrolled',
+    reason: 'collection_audience_unscoped',
+  })
+  const r = replayTenancyCanaryCausal(scoped(headerOnly))
+  assert.equal(r.kind, 'confirmed', JSON.stringify(r))
+  assert.deepEqual(replayTenancyCanaryCausal(scoped(c)), {
+    kind: 'rejected',
+    rejectCode: 'causal_effect_unwitnessed',
+    reason: 'probe_target_object_mismatch',
+  })
+})
