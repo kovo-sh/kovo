@@ -15,6 +15,10 @@ import {
 } from '../src/server/kernel/oracles/same-tenant-refused-then-done.ts'
 import { sealFactCustodyView } from '../src/server/kernel/support/scoped-capability-lattice.ts'
 import { isPageStore, storeJsonOf } from '../src/server/kernel/support/html-store-readback.ts'
+import {
+  markerReadbackOutcome,
+  markerReading,
+} from '../src/server/kernel/support/rbac-markup-readback.ts'
 
 const CORPUS = new URL('./parity/corpus/', import.meta.url)
 const SIGNATURES = new URL('./parity/pin-signatures/', import.meta.url)
@@ -180,5 +184,28 @@ describe('storeJsonOf: structured reading of an HTML page', () => {
     assert.equal(isPageStore(keyed.v, [keyed.x], [canary]), false, 'an object key carries it too')
     const json = fx(`["${canary}"]`, 'application/json')
     assert.equal(isPageStore(json.v, [json.x], [canary]), false)
+  })
+})
+
+describe('markerReading: the native JSON is the sealed sole reading (R3-05 r305-qa-05ed P1)', () => {
+  const MARKER = 'kovo-mark-5c2e19ab'
+  const json = (body: string) => fx(body, 'application/json')
+  test('a unique-key JSON body reads natively; a duplicate-key body binds nothing (never last-wins)', () => {
+    const before = json('{"title":"old"}'),
+      after = json(`{"title":"${MARKER}"}`)
+    const b = markerReading(before.v, before.x),
+      a = markerReading(after.v, after.x)
+    assert.deepEqual(a, { kind: 'native', json: { title: MARKER } })
+    assert.equal(markerReadbackOutcome(b, a, 'title', MARKER), 'observed')
+    // The first copy keeps the old value; the last-wins fold alone would show the marker as committed.
+    const dup = json(`{"title":"old","title":"${MARKER}"}`)
+    assert.equal(dup.x.responseJson !== undefined, true, 'the builder folds the body last-wins')
+    const d = markerReading(dup.v, dup.x)
+    assert.deepEqual(d, { kind: 'unbound' })
+    assert.equal(markerReadbackOutcome(b, d, 'title', MARKER), 'markup_unbound')
+  })
+  test('an HTML page with no decoded JSON still takes the embedded reading', () => {
+    const page = fx('<script type="application/json">{"title":"x"}</script>')
+    assert.deepEqual(markerReading(page.v, page.x), { kind: 'embedded', json: { title: 'x' } })
   })
 })

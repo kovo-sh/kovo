@@ -86,7 +86,6 @@ const LEGACY_RESPONSE_JSON_ALLOWLIST: ReadonlySet<string> = new Set([
   'src/server/kernel/support/object-binding-id-plane.ts',
   'src/server/kernel/support/prior-round-mint-slot.ts',
   'src/server/kernel/support/rbac-enum-subject-state.ts',
-  'src/server/kernel/support/rbac-markup-readback.ts',
   'src/server/kernel/support/rbac-probe-marker.ts',
   'src/server/kernel/support/rbac-wire-premise-kit.ts',
   'src/server/kernel/support/rbac-wire-principal.ts',

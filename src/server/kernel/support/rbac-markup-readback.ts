@@ -14,6 +14,7 @@
  */
 import type { FactCustodyView } from '../evidence-view/custody-view.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
+import { soleResponseJson } from './capability-lattice.ts'
 import { storeJsonOf } from './html-store-readback.ts'
 import { hasFieldWithMarker } from './rbac-probe-marker.ts'
 import { principalCredParity } from './request-credentials.ts'
@@ -93,9 +94,15 @@ export type MarkerReading =
 
 const UNBOUND: MarkerReading = Object.freeze({ kind: 'unbound' })
 
-/** `f`'s marker reading over the sealed custody view `cv` (see {@link MarkerReading}). */
+/**
+ * `f`'s marker reading over the sealed custody view `cv` (see {@link MarkerReading}). R3-05 (r305-qa-05ed P1): the
+ * native JSON is `f`'s ONE sealed reading (`soleResponseJson`), never its last-wins fold: a repeated key whose readings
+ * differ, or a cut JSON body (`null`), binds no record.
+ */
 export function markerReading(cv: FactCustodyView, f: FactExchange): MarkerReading {
-  if (f.responseJson !== undefined) return { kind: 'native', json: f.responseJson }
+  const native = soleResponseJson(f)
+  if (native === null) return UNBOUND
+  if (native !== undefined) return { kind: 'native', json: native }
   const rawText = cv.responseText(f)
   if (rawText === null) return UNBOUND
   const store = storeJsonOf(f, rawText)
