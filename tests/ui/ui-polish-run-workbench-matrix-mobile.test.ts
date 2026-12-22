@@ -21,24 +21,28 @@ const layoutCheckpoint = (page: Page, label: string): Promise<void> =>
 describe('Run workbench stress-view matrix — mobile (Playwright)', () => {
   const h = useRunWorkbenchHarness()
 
-  for (const combo of COMBOS.filter(c => !c.reduced && isNarrow(c))) {
-    it(
-      `stress views keep zero horizontal overflow and unclipped controls at ${comboName(combo)}`,
-      { timeout: 240_000 * CI_MULT },
-      async t => {
-        const seeded = h.seeded
-        if (h.skip || !seeded) {
-          t.skip(h.skip ?? 'not seeded')
-          return
-        }
-        assert.deepEqual(
-          await stressViewOffenders(h, seeded, combo, layoutCheckpoint),
-          [],
-          comboName(combo),
-        )
-      },
-    )
-  }
+  // Each combo opens a fresh browser context per view against the read-only seeded run, so the size/theme
+  // combos run concurrently; the page-error check below runs after all of them settle.
+  describe('size × theme stress views', { concurrency: true }, () => {
+    for (const combo of COMBOS.filter(c => !c.reduced && isNarrow(c))) {
+      it(
+        `stress views keep zero horizontal overflow and unclipped controls at ${comboName(combo)}`,
+        { timeout: 240_000 * CI_MULT },
+        async t => {
+          const seeded = h.seeded
+          if (h.skip || !seeded) {
+            t.skip(h.skip ?? 'not seeded')
+            return
+          }
+          assert.deepEqual(
+            await stressViewOffenders(h, seeded, combo, layoutCheckpoint),
+            [],
+            comboName(combo),
+          )
+        },
+      )
+    }
+  })
 
   it('no page errors across the mobile stress views', t => {
     if (h.skip) {
