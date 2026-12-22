@@ -40,6 +40,7 @@ import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts
 import { listenDisposable } from './helpers/disposable.ts'
 import { labUniverseLedger } from './helpers/lab-universe-ledger.ts'
 import { flagValues, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
+import type { PgForkEngineHost } from './helpers/pg-fork-server-engine.ts'
 
 const ORIGIN = 'http://127.0.0.1:18080'
 const PRIMARY_ID = 'a'.repeat(64)
@@ -79,6 +80,8 @@ interface EngineOptions {
   /** The bytes `exec <primary> base64 -- <file>` streams (wrapped at 76 columns like coreutils). */
   readonly snapshot?: Buffer
   readonly failRun?: boolean
+  /** Other members of the stack network (a compose sibling the primary dials). */
+  readonly peers?: readonly PgForkEngineHost[]
 }
 
 /** Every attached Postgres server container on the stack's network: its `db` / `db2` / `db3` services. */
@@ -97,6 +100,7 @@ function fakeEngine(primary: PrimaryShape, forkHostPort: number, opts: EngineOpt
       container,
       aliases: [alias],
     })),
+    peers: opts.peers ?? [],
   })
   const docker: DockerRunner = async args => {
     calls.push([...args])
@@ -190,6 +194,11 @@ function assertCheckoutDropped(h: ReturnType<typeof harness>, width = 1): void {
   const { forks, dropped } = h.ledger()
   assert.ok(forks.length >= width, 'the pool minted the checked-out tuple')
   assert.deepEqual(dropped, forks.slice(0, width), 'the DB fork is dropped')
+}
+
+/** A Postgres universe's ONE `S_0` is its frozen servers: the warm DB pool is never started, minted nor dropped. */
+function assertPoolUntouched(h: ReturnType<typeof harness>): void {
+  assert.deepEqual(h.ledger(), { frozenFrom: [], forks: [], frozen: [], dropped: [] })
 }
 
 /** The run's universe teardown dropped every fork the pool minted (checked out or standby) and its `S_0`. */
@@ -297,10 +306,9 @@ test('attach fork (Postgres): hardened loopback-published fork against the forke
   assert.deepEqual(engine.pg.removedNetworks, [forkNet])
   assert.deepEqual([...engine.pg.removedVolumes].sort(), [...engine.pg.volumes].sort())
   assert.equal(readLabRunRecord(h.stateDir, 'run-attach-pg'), null)
-  // The checked-out DB fork is dropped by its handle first, then the run's universe (standby + `S_0`) goes with it.
-  assert.deepEqual(h.ledger().frozenFrom, [LIVE_PG.database])
-  assert.equal(h.ledger().dropped[0], h.ledger().forks[0])
-  assertUniverseReleased(h)
+  // No template database was ever minted on the live server (post-merge P0 pmr-d8a840a8da5e).
+  assert.equal(fork.backend, 'pg_cloned_server')
+  assertPoolUntouched(h)
 })
 
 test('attach fork (Postgres) fails closed on a primary sharing a socket dir or mount source with the live server', async t => {
@@ -317,12 +325,27 @@ test('attach fork (Postgres) fails closed on a primary sharing a socket dir or m
     })
     assert.equal(forkRunOf(engine.calls), undefined, 'nothing launched')
     assert.deepEqual(engine.pg.networks, [], 'no fork bridge')
-    assertCheckoutDropped(h)
     await h.router.disposeRun('run-sock')
     assert.deepEqual(engine.pg.removedVolumes, engine.pg.volumes, 'the run S_0 is removed')
-    assertUniverseReleased(h)
+    assertPoolUntouched(h)
     assert.equal(readLabRunRecord(h.stateDir, 'run-sock'), null)
   }
+})
+
+test('attach fork (Postgres) refuses a stack whose network holds a sibling the fork bridge does not carry', async t => {
+  const env = ['DATABASE_URL=postgres://app:pw@db:5432/appdb', 'CACHE_URL=redis://cache:6379']
+  const peers = [{ container: 'app-a-cache-1', aliases: ['cache'] }]
+  const engine = fakeEngine({ env, user: 'node', mounts: [], networks: ['n'] }, 1, { peers })
+  const h = harness(t, engine, LIVE_PG)
+  assert.deepEqual(await h.router.portFor('run-peer', ORIGIN).fork(AbortSignal.timeout(2_000)), {
+    kind: 'unavailable',
+    reason: 'fork_peers_unreachable',
+  })
+  assert.equal(forkRunOf(engine.calls), undefined, 'nothing launched')
+  assert.deepEqual(engine.pg.networks, [], 'no fork bridge')
+  await h.router.disposeRun('run-peer')
+  assert.deepEqual(engine.pg.removedVolumes, engine.pg.volumes, 'the run S_0 is removed')
+  assertPoolUntouched(h)
 })
 
 test("attach fork probes the attached origin's recorded health path, not the root", async t => {
@@ -372,11 +395,6 @@ test('attach fork (Postgres sibling cluster): every sibling forks atomically ont
     .fork(AbortSignal.timeout(4_000))
   assert.equal(outcome.kind, 'forked', JSON.stringify(outcome))
   if (outcome.kind !== 'forked') return
-  assert.deepEqual(
-    h.ledger().frozenFrom,
-    [LIVE_PG.database, REPORTS_PG.database],
-    'one universe over the whole tuple',
-  )
   const cloneName = engine.pg.clones[0]?.[engine.pg.clones[0].indexOf('--name') + 1]
   assert.equal(engine.pg.clones.length, 1, 'one clone for the one server holds both siblings')
   assert.equal(engine.pg.dumps.length, 1)
@@ -391,9 +409,8 @@ test('attach fork (Postgres sibling cluster): every sibling forks atomically ont
   assert.deepEqual(flagValues(engine.pg.relays[0] ?? [], '--network'), ['app-a_backend'])
   for (const entry of SIBLING_ENV) assert.ok(run.includes(entry), `${entry} rides verbatim`)
   await h.router.disposeRun('run-attach-multi')
-  // Both member forks of the checked-out tuple drop together, then the run's universe.
-  assert.deepEqual(h.ledger().dropped.slice(0, 2), h.ledger().forks.slice(0, 2))
-  assertUniverseReleased(h)
+  assert.deepEqual([...engine.pg.removedVolumes].sort(), [...engine.pg.volumes].sort())
+  assertPoolUntouched(h)
 })
 
 test('attach fork (Postgres sibling cluster) fails closed: a sibling listing gap or a short fork tuple', async t => {
@@ -618,7 +635,7 @@ test('attach fork fails closed: engine_unforkable, root-owned SQLite, and a prim
     )
   }
   assert.deepEqual(sock.pg.removedNetworks, sock.pg.networks, 'its bridge is removed too')
-  assertCheckoutDropped(h3)
+  assertPoolUntouched(h3)
   assert.deepEqual(readLabRunRecord(h3.stateDir, 'run-s')?.containerNames, [])
   await h3.router.disposeRun('run-s')
   assert.equal(readLabRunRecord(h3.stateDir, 'run-s'), null, 'the run S_0 goes with the run')

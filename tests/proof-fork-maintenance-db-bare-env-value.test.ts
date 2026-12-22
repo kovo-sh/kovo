@@ -11,7 +11,8 @@
  * Because the live server is not on the fork's network, an env naming it any other way (its IPv4, a pooler, a
  * `hostaddr`, a socket dir) needs no env check: the fork launches with that env verbatim and still only sees its
  * bridge. Negative: a primary mounting a PostgreSQL socket dir (or a live server's mount source) could reach the live
- * server over a unix socket, so the fork refuses (`db_env_unrewritable`) and drops its DB fork before any launch.
+ * server over a unix socket, so the fork refuses (`db_env_unrewritable`) before any launch. The run's ONE `S_0` is the
+ * frozen server: the warm DB pool is never started nor checked out.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -31,11 +32,7 @@ import {
 } from '../src/server/runtime/lab/lab-fork-router.ts'
 import type { LabForkTemplate } from '../src/server/runtime/lab/lab-fork-router.ts'
 import { LAB_FORK_SOCKET_FILE } from '../src/server/runtime/lab/lab-proxy-relay.ts'
-import type {
-  LabUniverseForkHandle,
-  LabUniverseMembers,
-  LabUniversePort,
-} from '../src/server/runtime/lab/lab-runner-types.ts'
+import type { LabUniversePort } from '../src/server/runtime/lab/lab-runner-types.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { fromTest } from './helpers/disposable.ts'
 import { flagValues, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
@@ -120,30 +117,9 @@ async function bootedRun(
     (socket: Socket) => socket.once('data', () => socket.end('HTTP/1.0 200 OK\r\n\r\n')),
     { socketPath: join(proxyDir, LAB_FORK_SOCKET_FILE) },
   )
-  const started: LabUniverseMembers[] = []
-  const drops: string[] = []
-  let members: LabUniverseMembers | null = null
-  const handle = (): LabUniverseForkHandle => ({
-    forkId: 'kovo-fork-00112233aabbccdd',
-    backend: 'postgres_template',
-    connections: members ?? assert.fail('checkout before start'),
-    dispose: async () => void drops.push('kovo-fork-00112233aabbccdd'),
-  })
   const universe: Pick<LabUniversePort, 'start' | 'checkout'> = {
-    start: async (_runId, live) => {
-      started.push(live)
-      const [head, ...rest] = live.map((conn, at) =>
-        conn.engine === 'sqlite' ? conn : { ...conn, database: `kovo_fork_${at}` },
-      )
-      members = [head!, ...rest]
-      return { kind: 'warm', backend: 'postgres_template', standby: 1 }
-    },
-    checkout: () => ({
-      kind: 'forked',
-      handle: handle(),
-      checkoutMs: 0,
-      backend: 'postgres_template',
-    }),
+    start: () => assert.fail('a Postgres universe never starts the warm DB pool'),
+    checkout: () => assert.fail('a Postgres fork never checks out a pool fork'),
   }
   const template: LabForkTemplate = {
     runArgs: {
@@ -187,7 +163,7 @@ async function bootedRun(
     relayImage: { kind: 'lab_proxy_default' },
   })
   t.after(() => router.disposeAll())
-  return { router, engine, calls, started, drops }
+  return { router, engine, calls }
 }
 
 const nameOf = (argv: readonly string[]): string => argv[argv.indexOf('--name') + 1] ?? ''
@@ -208,11 +184,8 @@ for (const user of ['postgres', 'app']) {
         const outcome = await h.router.portFor('run-pf').fork(AbortSignal.timeout(4_000))
         assert.equal(outcome.kind, 'forked', JSON.stringify(outcome))
         if (outcome.kind !== 'forked') return
-        assert.deepEqual(
-          h.started.map(live => live.map(c => (c.engine === 'sqlite' ? c.file : c.database))),
-          [['app', 'postgres']],
-          'the fork tuple is every sibling of the server, maintenance DB included',
-        )
+        assert.equal(outcome.fork.backend, 'pg_cloned_server')
+        assert.equal(h.engine.dumps.length, 1, 'ONE S_0: the server is frozen once, whole')
         const [forkNet] = h.engine.networks
         assert.match(forkNet ?? '', /^kovo-lab-forknet-[0-9a-f]{12}$/)
         // The launched fork: ONLY the fork bridge, every env entry verbatim, no `/etc/hosts` pin.
@@ -249,10 +222,9 @@ for (const user of ['postgres', 'app']) {
           targetPort: 3000,
         })
         assert.deepEqual(h.engine.connects, [['network', 'connect', forkNet, nameOf(relay)]])
-        assert.deepEqual(h.drops, [])
         await h.router.disposeRun('run-pf')
         assert.deepEqual(h.engine.removedNetworks, [forkNet])
-        assert.deepEqual(h.drops, ['kovo-fork-00112233aabbccdd'])
+        assert.deepEqual([...h.engine.removedVolumes].sort(), [...h.engine.volumes].sort())
       }
     })
   }
@@ -293,7 +265,7 @@ test('negative: a primary sharing a PostgreSQL socket dir or live mount source i
     )
     assert.deepEqual(h.engine.networks, [], 'no fork bridge')
     assert.deepEqual(h.engine.forkApps, [], 'no fork launched')
-    assert.deepEqual(h.drops, ['kovo-fork-00112233aabbccdd'], 'the checked-out DB fork is dropped')
+    assert.deepEqual(h.engine.clones, [], 'no server clone')
     await h.router.disposeRun('run-pf')
   }
   // Clean twin: an unrelated app data volume shares nothing with the live server.

@@ -197,69 +197,23 @@ test('forkVolumeMountArgs matches the live volume name component-exactly, never 
     )
 })
 
-// --- universe pool: atomic multi-DB tuples -------------------------------------------------------------------------
+// --- universe pool: ONE S_0 per Postgres universe -------------------------------------------------------------------
 
-function postgresEngine(failOn: (sql: string) => boolean = () => false) {
+test('the warm DB pool never forks a Postgres universe: its ONE S_0 is the frozen servers', async () => {
   const sqls: string[] = []
   const executor: DbPlantExecutor = {
     async run(argv) {
-      assertSandboxRuleArgv(argv, 'lab')
-      const sql = (argv.at(-1) ?? '').replace(/^--command=/, '')
-      sqls.push(sql)
-      if (failOn(sql)) throw new Error('psql: ERROR: out of disk')
+      sqls.push(argv.join(' '))
       return ''
     },
   }
-  const named = (verb: 'CREATE' | 'DROP') =>
-    sqls.flatMap(
-      sql => new RegExp(`^${verb} DATABASE (?:IF EXISTS )?"([^"]+)"`).exec(sql)?.[1] ?? [],
-    )
-  return { sqls, executor, named }
-}
-
-test('a multi-DB universe freezes, mints, checks out and drops every member as one tuple', async () => {
-  const engine = postgresEngine()
   const port = createLabUniversePort({ standby: 1 })
-  assert.deepEqual(await port.start('run-multi', [APP, REPORTS], engine.executor, signal), {
-    kind: 'warm',
-    backend: 'postgres_template',
-    standby: 1,
+  assert.deepEqual(await port.start('run-multi', [APP, REPORTS], executor, signal), {
+    kind: 'unsupported',
+    reason: 'engine_unforkable',
   })
-  const outcome = port.checkout('run-multi')
-  assert.equal(outcome.kind, 'forked')
-  if (outcome.kind !== 'forked') return
-  const [appFork, reportsFork] = outcome.handle.connections.map(databaseOf)
-  assert.equal(outcome.handle.connections.length, 2)
-  assert.equal(appFork, outcome.handle.forkId, 'the tuple id is its first member fork')
-  assert.notEqual(appFork, reportsFork)
-  assert.ok(
-    engine.sqls.some(sql =>
-      sql.endsWith(
-        `"${appFork}" WITH TEMPLATE "${engine.named('CREATE')[0]}" STRATEGY = FILE_COPY`,
-      ),
-    ),
-    'the app fork is minted from the app S_0',
-  )
-  await outcome.handle.dispose()
-  assert.deepEqual(engine.named('DROP'), [appFork, reportsFork])
-  await port.disposeRun('run-multi')
-  assert.deepEqual([...engine.named('DROP')].sort(), [...engine.named('CREATE')].sort())
-})
-
-test('a partial tuple mint never reaches a checkout and teardown drops every member', async () => {
-  let mints = 0
-  const engine = postgresEngine(
-    sql => sql.startsWith('CREATE DATABASE "kovo_fork_') && ++mints === 2,
-  )
-  const port = createLabUniversePort({ standby: 1 })
-  await assert.rejects(
-    port.start('run-partial', [APP, REPORTS], engine.executor, signal),
-    /out of disk/,
-  )
-  assert.deepEqual(port.checkout('run-partial'), { kind: 'unsupported', reason: 'not_started' })
-  // Both S_0s, the first member fork, and the failed second member: every one is dropped all the same.
-  assert.equal(engine.named('CREATE').length, 4)
-  assert.deepEqual([...new Set(engine.named('DROP'))].sort(), [...engine.named('CREATE')].sort())
+  assert.deepEqual(sqls, [], 'no template database is ever minted on the live server')
+  assert.deepEqual(port.checkout('run-multi'), { kind: 'unsupported', reason: 'engine_unforkable' })
 })
 
 // --- router ----------------------------------------------------------------------------------------------------------
@@ -337,7 +291,7 @@ async function routerHarness(
   const clones: { readonly from: string; readonly data: LabPrimaryVolume }[] = []
   const handle: LabUniverseForkHandle = {
     forkId: 'kovo-fork-00112233aabbccdd',
-    backend: opts.forks[0].engine === 'sqlite' ? 'sqlite_tmpfs' : 'postgres_template',
+    backend: 'sqlite_tmpfs',
     connections: opts.forks,
     dispose: async () => void drops.push(handle.forkId),
   }
@@ -482,7 +436,8 @@ test('LabForkRouter forks every Postgres sibling of every server atomically onto
   const outcome = await h.router.portFor('run-fork-a').fork(AbortSignal.timeout(4_000))
   assert.equal(outcome.kind, 'forked', JSON.stringify(outcome))
   if (outcome.kind !== 'forked') return
-  assert.deepEqual(h.started, [[MAINT, APP, REPORTS, pg('appdb', db2)]])
+  assert.deepEqual(h.started, [], 'a Postgres universe never starts the warm DB pool')
+  assert.equal(outcome.fork.backend, 'pg_cloned_server')
   // Each live server is frozen whole once: one dump and one `S_0` per server, every sibling DB inside it.
   assert.deepEqual(
     h.engine.dumps.map(argv => argv[argv.indexOf('pg_dumpall') - 1]),
@@ -525,7 +480,7 @@ test('LabForkRouter forks every Postgres sibling of every server atomically onto
     )
   assert.deepEqual(h.engine.removedNetworks, [forkNet])
   assert.deepEqual([...h.engine.removedVolumes].sort(), [...h.engine.volumes].sort())
-  assert.deepEqual(h.drops, ['kovo-fork-00112233aabbccdd'])
+  assert.deepEqual(h.drops, [], 'no pool fork was ever checked out')
 })
 
 test('LabForkRouter refuses a multi-DB fork whose primary mounts a PostgreSQL socket dir, and a sibling discovery gap', async t => {
@@ -544,7 +499,7 @@ test('LabForkRouter refuses a multi-DB fork whose primary mounts a PostgreSQL so
   })
   assert.ok(!refused.calls.some(argv => argv[0] === 'run' && argv[1] === '-d'), 'nothing launched')
   assert.deepEqual(refused.engine.networks, [], 'no fork bridge')
-  assert.deepEqual(refused.drops, ['kovo-fork-00112233aabbccdd'], 'the DB tuple is dropped')
+  assert.deepEqual(refused.started, [], 'nor any pool started')
   const gap = await routerHarness(t, {
     discovery: {
       kind: 'gaps',

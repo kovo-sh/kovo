@@ -51,6 +51,7 @@ test('a postgres URL whose default DB comes from `?user=` rides verbatim; the fo
   // The fork's connection: the live identity and database name, on the clone (never the live container).
   const isolation = {
     network: 'kovo-lab-forknet-0011aabbccdd',
+    subnet: '10.220.0.16/28',
     clones: [{ live: LIVE, container: CLONE }],
   }
   assert.deepEqual(pgForkConnections([LIVE], isolation), [{ ...LIVE, container: CLONE }])

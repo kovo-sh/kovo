@@ -120,17 +120,10 @@ export interface LaunchedLabService {
   volumes: string[]
 }
 
-type PostgresDbConnection = Extract<
-  DbConnection,
-  { readonly engine: 'postgres' | 'mysql' | 'mariadb' }
-> & {
-  readonly engine: 'postgres'
-}
-
 /**
- * How a run's DB universe forks into isolated copies: `sqlite_tmpfs` snapshots the DB file into sibling files of its
- * own (per-run tmpfs) data dir, `postgres_template` clones databases on the same server from a frozen template;
- * `unforkable` engines have no fork primitive and are refused, never mutated live.
+ * How a run's DB universe forks into isolated copies inside the warm pool: `sqlite_tmpfs` snapshots the DB file into
+ * sibling files of its own (per-run tmpfs) data dir. `unforkable` engines are refused, never mutated live; PostgreSQL
+ * is one of them here because a Postgres universe forks whole cloned servers instead (`lab-fork-pg-route.ts`).
  */
 export type LabUniverseBackend =
   | {
@@ -138,12 +131,7 @@ export type LabUniverseBackend =
       readonly conn: Extract<DbConnection, { readonly engine: 'sqlite' }>
       readonly exec: DbPlantExecutor
     }
-  | {
-      readonly kind: 'postgres_template'
-      readonly conn: PostgresDbConnection
-      readonly exec: DbPlantExecutor
-    }
-  | { readonly kind: 'unforkable'; readonly engine: 'mysql' | 'mariadb' }
+  | { readonly kind: 'unforkable'; readonly engine: 'postgres' | 'mysql' | 'mariadb' }
 
 export type LabUniverseForkBackend = Exclude<LabUniverseBackend['kind'], 'unforkable'>
 

@@ -57,6 +57,7 @@ function forkOutcome(
 /** Both live servers' clones on one fork bridge. */
 const ISOLATION = {
   network: 'kovo-lab-forknet-0011aabbccdd',
+  subnet: '10.220.0.16/28',
   clones: [
     { live: { ...LIVE, engine: 'postgres' }, container: 'kovo-lab-forkpg-000000000001' },
     { live: { ...CANONICAL, engine: 'postgres' }, container: 'kovo-lab-forkpg-000000000002' },
