@@ -8,6 +8,8 @@
  *     nothing was served: a code-basis typed structured denial or bare denial envelope (no data beside the error), or a
  *     GraphQL result its own response grammar marks as producing no data; a GraphQL read that served any root (partial
  *     data beside a sibling's field error) never refuses. Message text never refuses.
+ *   - A tRPC `2xx` (read or write) that served a `result` in any sealed reading never refuses, whatever error rides
+ *     beside it (c60-7447775396).
  *   - A state-changing request is refused only when the C47 commit reading ({@link mutationMayHaveCommitted}) proves
  *     nothing committed: a REST `2xx` soft denial never does, and a GraphQL `2xx` mutation does only when every root is
  *     cleanly refused (a partial-data response whose sibling root committed is no refusal: fail closed).
@@ -34,7 +36,11 @@ import {
 } from '../fact-graph/predicates.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import { isLoginBounce } from './login-bounce.ts'
-import { sealedResponseJsonReadings } from './principal-planes.ts'
+import {
+  principalPlanesOf,
+  sealedResponseJsonReadings,
+  structuredResultOf,
+} from './principal-planes.ts'
 import { isMethodOverridden } from './tenancy-visibility-helpers.ts'
 import { foldStatus, outcomeIsAuthDenial, outcomeIsDeniedOrNotFound } from './typed-outcome.ts'
 
@@ -115,6 +121,11 @@ function refused(f: FactExchange): boolean {
   if (outcomeIsDeniedOrNotFound(foldStatus(f.status))) return true
   const two = isHttp2xx(f.status)
   const write = stateChanging(f)
+  // c60-7447775396: a tRPC 2xx whose (batch) item serves a `result` in ANY sealed reading refuses nothing (read or
+  // write): a typed FORBIDDEN `error` beside it, an `error: null` shadowed by a later error, or a served `result` shadowed
+  // by a later `result: null` never hides it; a cut body may serve one, so it fails closed too.
+  if (two && f.transport === 'trpc' && structuredResultOf(f, principalPlanesOf(f)) !== 'none')
+    return false
   // A committed write (a GraphQL partial-data mutation whose sibling root committed included) refuses nothing.
   if (write && mutationMayHaveCommitted(f)) return false
   // A GraphQL 2xx read that served any root refuses nothing.
