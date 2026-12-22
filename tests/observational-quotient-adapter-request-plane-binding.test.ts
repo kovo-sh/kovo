@@ -11,8 +11,10 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
+import { PARAMETERIZED_MUTATOR_VARIANTS } from '../scripts/lib/clean-twin-mutator.mts'
 import {
   assertQdiffPin,
+  qdiffPinInput,
   settleQueryDiffFixture,
   type QdiffPin,
   type QueryDiffExchange,
@@ -130,5 +132,31 @@ describe('query_differential binds origin and the whole request plane outside th
     const t = settleQueryDiffFixture({ ...all(twin), roundCanaries: fp.roundCanaries! })
     assert.equal(t.confirmed, false)
     assert.equal(t.reasonCode, 'intentional_query_dsl_slot')
+  })
+
+  it('R3-05 closed loop: every Family I clean-twin mutator point rejects on the real kernel', () => {
+    const points = PARAMETERIZED_MUTATOR_VARIANTS.filter(
+      v => v.name === 'splitQueryDiffFalseArmsOffSlot',
+    )
+    assert.deepEqual(
+      points.map(v => v.variant),
+      ['false_arm_origin', 'false_arm_opaque_body', 'false_arm_graphql_document'],
+    )
+    const twins = corpus.qdiffPins.filter(p => p.side === 'tp')
+    for (const v of points) {
+      let applied = 0
+      for (const t of twins) {
+        const input = qdiffPinInput(t)
+        assert.equal(settleQueryDiffFixture(input).confirmed, true, `${t.id} seed confirms`)
+        const r = v.mutate({ kind: 'oracle_input', oracle: 'query_differential', input })
+        if (!r.applied) continue
+        applied += 1
+        assert.equal(r.mutated.kind, 'oracle_input')
+        if (r.mutated.kind !== 'oracle_input') continue
+        const verdict = settleQueryDiffFixture(r.mutated.input as QueryDiffInput)
+        assert.equal(verdict.confirmed, false, `${v.variant} on ${t.id}: ${verdict.reasonCode}`)
+      }
+      assert.ok(applied > 0, `${v.variant} reaches no confirming twin`)
+    }
   })
 })

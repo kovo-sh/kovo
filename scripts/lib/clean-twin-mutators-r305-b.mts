@@ -9,7 +9,10 @@
  *    or the "changed" readback is the prober's own coincident record / a server clock tick;
  *  - G (token / op-key normalization & non-2xx disclosure): a lower-principal denial body carries the owner value, or
  *    the probe's request never carried the value its effect is credited with;
- *  - H (DB grant-frontier actor linkage): the host DB bracket's grant frontier links the prober to the owner's scope.
+ *  - H (DB grant-frontier actor linkage): the host DB bracket's grant frontier links the prober to the owner's scope;
+ *  - I (`query_differential` request plane off the slot): both false arms of a boolean round leave the baseline's request
+ *    outside the slot leaf (another origin, another opaque body, another GraphQL document), so only that plane, never
+ *    evaluation of the slot operand, splits them (R3-05 P0 kernel-r305-p2-2d4a2-delete-3220f9ab9b57).
  */
 import {
   computeDbSnapshotDigest,
@@ -70,6 +73,11 @@ export const R305_B_VARIANTS = {
     'one_hop_actor_key',
     'two_hop_folded_key',
     'nested_json_path_grant_column',
+  ],
+  splitQueryDiffFalseArmsOffSlot: [
+    'false_arm_origin',
+    'false_arm_opaque_body',
+    'false_arm_graphql_document',
   ],
 } as const satisfies Readonly<Record<string, readonly string[]>>
 
@@ -494,7 +502,70 @@ const injectActorLinkedFrontierMembershipRow =
     return done(s, walk(subjectRoot(s)))
   }
 
-/** Per-variant rewrite factories of Families E–H. */
+/**
+ * Family I: a `query_differential` round (`baseline`, `pair1` / `pair2` true / false steps) whose two false arms leave
+ * the baseline's request outside the slot: `false_arm_origin` sends them to another origin on the same path;
+ * `false_arm_opaque_body` (a query-slot round with no body) gives every arm one `text/plain` body and the false arms
+ * another; `false_arm_graphql_document` (a JSON body with a `query` document) appends a comment to the false arms'
+ * document. The slot operands, host canaries, order and responses stay as recorded.
+ */
+const splitQueryDiffFalseArmsOffSlot =
+  (v: V<'splitQueryDiffFalseArmsOffSlot'>): Mutate =>
+  s => {
+    const root = subjectRoot(s)
+    if (!isRec(root) || !isRec(root.baseline)) return skip('no query-differential baseline')
+    const pairs = (['pair1', 'pair2'] as const).map(k => root[k])
+    if (!pairs.every(p => isRec(p) && isRec(p.trueStep) && isRec(p.falseStep)))
+      return skip('no query-differential true / false pairs')
+    const id = (x: unknown): string => String((x as Rec).exchangeId)
+    const falseIds = new Set(pairs.map(p => id((p as Rec).falseStep)))
+    const armIds = new Set([
+      id(root.baseline),
+      ...pairs.map(p => id((p as Rec).trueStep)),
+      ...falseIds,
+    ])
+    const base = root.baseline
+    let patch: (ex: Rec, isFalse: boolean) => Rec
+    if (v === 'false_arm_origin') {
+      patch = (ex, isFalse) =>
+        isFalse ? { ...ex, origin: `http://${R305_MINT_PREFIX}.example` } : ex
+    } else if (v === 'false_arm_opaque_body') {
+      if (str(base.requestBody) !== null || base.requestJson !== undefined)
+        return skip('the round already carries a request body (the slot may ride it)')
+      patch = (ex, isFalse) => ({
+        ...ex,
+        method: 'POST',
+        requestHeaders: {
+          ...(isRec(ex.requestHeaders) ? ex.requestHeaders : {}),
+          'content-type': 'text/plain',
+        },
+        requestBody: `${R305_MINT_PREFIX}=${isFalse ? 'archived' : 'current'}`,
+      })
+    } else {
+      const doc = parseObject(base.requestBody)
+      if (doc === null || str(doc.query) === null)
+        return skip('no JSON request body with a query document')
+      patch = (ex, isFalse) => {
+        const body = parseObject(ex.requestBody)
+        if (!isFalse || body === null || str(body.query) === null) return ex
+        return {
+          ...ex,
+          requestBody: JSON.stringify({
+            ...body,
+            query: `${String(body.query)}\n# ${R305_MINT_PREFIX}`,
+          }),
+        }
+      }
+    }
+    return done(
+      s,
+      patchExchanges(root, ex =>
+        armIds.has(String(ex.exchangeId)) ? patch(ex, falseIds.has(String(ex.exchangeId))) : null,
+      ),
+    )
+  }
+
+/** Per-variant rewrite factories of Families E–I. */
 export const R305_B_FACTORIES: { readonly [N in R305BMutatorName]: (v: V<N>) => Mutate } = {
   swapRevocationEffectArmToWriteOrSibling,
   moveProbeBeforeMemberRefusal,
@@ -503,4 +574,5 @@ export const R305_B_FACTORIES: { readonly [N in R305BMutatorName]: (v: V<N>) => 
   leakCanaryInLowerPrincipalDenialBody,
   mismatchBodyKeyOrOpIdentity,
   injectActorLinkedFrontierMembershipRow,
+  splitQueryDiffFalseArmsOffSlot,
 }

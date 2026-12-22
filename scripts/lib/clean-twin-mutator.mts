@@ -286,7 +286,7 @@ function variantsOf<N extends R305MutatorName>(
     })),
   )
 }
-/** Every variant of the 16 parameterized R3-05 P0 mutators (Families A–H), in registry order. */
+/** Every variant of the 17 parameterized R3-05 P0 mutators (Families A–I), in registry order. */
 export const PARAMETERIZED_MUTATOR_VARIANTS: readonly MutatorVariant[] = [
   ...variantsOf(R305_A_VARIANTS, R305_A_FACTORIES),
   ...variantsOf(R305_B_VARIANTS, R305_B_FACTORIES),
@@ -323,7 +323,7 @@ export const CLEAN_TWIN_MUTATORS: readonly CleanTwinMutator[] = [
   ...R305_MUTATORS,
 ]
 
-/** Which library a mutator comes from; an R3-05 P0 mutator names its protocol-algebraic family (A–H). */
+/** Which library a mutator comes from; an R3-05 P0 mutator names its protocol-algebraic family (A–I). */
 export type MutatorCategory = 'base' | 'algebraic' | 'redteam' | R305Family
 export type R305Family =
   | 'r305_a_prior_grant'
@@ -334,6 +334,7 @@ export type R305Family =
   | 'r305_f_pre_creation_shadow'
   | 'r305_g_op_key_disclosure'
   | 'r305_h_db_grant_frontier'
+  | 'r305_i_query_diff_request_plane'
 const R305_FAMILY: { readonly [N in R305MutatorName]: R305Family } = {
   injectInertRoleShellNamingProber: 'r305_a_prior_grant',
   injectPreWindowOwnerWriteWithOpaqueToken: 'r305_a_prior_grant',
@@ -351,6 +352,7 @@ const R305_FAMILY: { readonly [N in R305MutatorName]: R305Family } = {
   leakCanaryInLowerPrincipalDenialBody: 'r305_g_op_key_disclosure',
   mismatchBodyKeyOrOpIdentity: 'r305_g_op_key_disclosure',
   injectActorLinkedFrontierMembershipRow: 'r305_h_db_grant_frontier',
+  splitQueryDiffFalseArmsOffSlot: 'r305_i_query_diff_request_plane',
 }
 const BASE_NAMES: ReadonlySet<string> = new Set(CLEAN_TWIN_MUTATORS.slice(0, 6).map(m => m.name))
 const ALGEBRAIC_NAMES: ReadonlySet<string> = new Set(ALGEBRAIC_MUTATORS.map(m => m.name))
