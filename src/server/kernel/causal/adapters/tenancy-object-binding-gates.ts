@@ -15,6 +15,8 @@
  * Veto polarity throughout: spelling is case-folded and percent-decoded, and an unread or undecodable plane may spell it.
  * A `write` never reaches these gates: its object custody is the effect's structural co-location (`createdObject`).
  * P-2b-4 `delete` binds through `tenancyDeleteBinding` (its live anchor is a read, so it mints no id to bind to).
+ * P-2b-5: a `read` live anchor binds the ids its own request names (`liveAnchorIds`; its probe mirrors it, so a seed
+ * node may nest below the id's node); a planted anchor also mints its canonical `Location` id (`locationIds`).
  */
 import { isReplaySafeReadMethod } from '../../../core/http/method-semantics.ts'
 import type { FactExchange } from '../../fact-graph/types.ts'
@@ -262,7 +264,8 @@ export function requestNamesOutsider(
   r: TenancyObjectBindingRound,
 ): boolean {
   const owner = normStr(r.anchor.fact.actorPersona)
-  const owned = (a: CustodyArm): boolean => !isAnonymous(a) && normStr(a.fact.actorPersona) === owner
+  const owned = (a: CustodyArm): boolean =>
+    !isAnonymous(a) && normStr(a.fact.actorPersona) === owner
   const values = (arms: readonly CustodyArm[]): string[] =>
     arms.flatMap(a => [...servedLeaves(p, a), ...servedKeys(p, a)])
   const own = new Set(values(r.round.filter(owned)).map(v => v.toLowerCase()))

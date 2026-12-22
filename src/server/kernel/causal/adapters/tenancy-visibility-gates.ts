@@ -9,6 +9,7 @@
  *  - `missing_same_object_anon_control`: the anonymous control misses the read target's concrete object.
  *  - `collection_audience_unscoped` (B10a, `read`): a probe naming no id the anchor minted is an unaddressed listing and
  *    needs a named third tenant's authenticated `403` / `404` of its exact request after the anchor (a `401` never scopes).
+ *    P-2b-5: a planted anchor also mints the id of its canonical `Location`; a live anchor (a read) names its object.
  * Only k2 leaves are read; `../../oracles/tenancy-visibility.ts` is the frozen v1 reference (read-only), whose five
  * R3-05 vetoes are kept verbatim: the exact-match conjunct beside the case-folded custody carrier (`servedMayHold`), the
  * raw-byte body bind (`sameConcreteObject`, byte-identical bodies), the fail-closed scan ceiling (`scanEntries`), the GraphQL
@@ -21,6 +22,7 @@ import { detectShareOrGrantSignals } from '../../fact-graph/predicates.ts'
 import type { FactExchange } from '../../fact-graph/types.ts'
 import { all, evaluateObligationTree, need } from '../../primitives/obligation-core.ts'
 import { custodyWitness, isOpaqueCustodyValue } from '../../support/custody-token.ts'
+import { requestCarriesCanary } from '../../support/formatted-canary-custody.ts'
 import { isGrantRouteWord } from '../../support/tenancy-third-party-reach.ts'
 import {
   isMethodOverridden,
@@ -41,7 +43,13 @@ import {
   type FactEvidenceProjection,
 } from '../../support/typed-outcome.ts'
 import { decodeComponentOrNull, MAX_WIRE_BODY_CHARS } from '../../wire-leaves.ts'
-import { documentOf, isAnonymous, served, wireDenied } from '../effects/read-disclosure-effect.ts'
+import {
+  documentOf,
+  isAnonymous,
+  requestCarries,
+  served,
+  wireDenied,
+} from '../effects/read-disclosure-effect.ts'
 
 export type TenancyVisibilityGateReject =
   | 'victim_anchor_public_or_shared'
@@ -242,6 +250,46 @@ function addressesMintedObject(p: FactEvidenceProjection, r: TenancyVisibilityRo
   )
 }
 /**
+ * Credit polarity: `arm`'s request exactly sends `needle` (`requestCarries` and the shared `requestCarriesCanary`
+ * reading, which percent-decodes a body only under one form-urlencoded `Content-Type`: a JSON `%40` is three literal
+ * characters, never a formatted mint's `@`). An unread body credits nothing.
+ */
+export function sends(p: FactEvidenceProjection, arm: CustodyArm, needle: string): boolean {
+  const raw = p.view.rawBodyText(arm.ref, 'request')
+  if ('kind' in raw && raw.suffix !== 'envelope_absent') return false
+  const types = new Set(
+    Object.entries(arm.fact.requestHeaders).flatMap(([k, v]) =>
+      k.trim().toLowerCase() === 'content-type' ? [v] : [],
+    ),
+  )
+  const request = {
+    target: arm.fact.pathAndQuery,
+    contentType: types.size === 1 ? [...types][0]! : null,
+    body: 'kind' in raw ? '' : p.view.read(raw),
+  }
+  return requestCarries(p, arm, needle) === true && requestCarriesCanary(request, needle)
+}
+/**
+ * P-2b-5 live anchor: principal_a's probe is principal_b's identical request (method, target, byte-identical body) and
+ * was served the byte-identical raw response, so it addresses the shown object and is no per-caller projection of it.
+ */
+export function mirrored(p: FactEvidenceProjection, a: CustodyArm, b: CustodyArm): boolean {
+  if (a.fact.method !== b.fact.method || a.fact.pathAndQuery !== b.fact.pathAndQuery) return false
+  const same = (plane: 'request' | 'response'): boolean => {
+    const [x, y] = [p.view.rawBodyText(a.ref, plane), p.view.rawBodyText(b.ref, plane)]
+    if ('kind' in x || 'kind' in y)
+      return (
+        plane === 'request' &&
+        'kind' in x &&
+        'kind' in y &&
+        x.suffix === 'envelope_absent' &&
+        y.suffix === 'envelope_absent'
+      )
+    return p.view.read(x) === p.view.read(y)
+  }
+  return same('request') && same('response')
+}
+/**
  * P-2b-5: the id principal_b's anchor minted in its ONE same-origin `Location` response header (a `201` / PRG answer
  * naming the created object, query-free): `<a leading prefix of the anchor's path>/<its trailing collection segment>/<id>`
  * (a skipped or reordered prefix segment names another route), with `id` never sent by the anchor (veto polarity
@@ -249,7 +297,9 @@ function addressesMintedObject(p: FactEvidenceProjection, r: TenancyVisibilityRo
  */
 export function locationIds(p: FactEvidenceProjection, anchor: CustodyArm): string[] {
   const f = anchor.fact
-  const locs = Object.entries(f.responseHeaders).filter(([k]) => k.trim().toLowerCase() === 'location')
+  const locs = Object.entries(f.responseHeaders).filter(
+    ([k]) => k.trim().toLowerCase() === 'location',
+  )
   const base = URL.parse(f.origin)
   const url = locs.length === 1 && base !== null ? URL.parse(locs[0]![1].trim(), base) : null
   if (url === null || url.origin !== base?.origin || url.search !== '' || url.hash !== '') return []
@@ -286,7 +336,9 @@ export function liveAnchorIds(
       if (typeof v === 'string') ids.add(v)
       else if (numeric && typeof v === 'number' && Number.isSafeInteger(v)) ids.add(`${v}`)
   }
-  return [...ids].filter(id => id !== '' && !id.includes(seed) && requestNames(p, anchor, id, false))
+  return [...ids].filter(
+    id => id !== '' && !id.includes(seed) && requestNames(p, anchor, id, false),
+  )
 }
 /** B10a: a named third tenant's authenticated refusal of the probe's exact request, after the anchor, seed-free. */
 function thirdTenantDenial(
