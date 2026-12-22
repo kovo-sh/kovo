@@ -20,7 +20,10 @@
  */
 import { AsyncResource, executionAsyncId } from 'node:async_hooks'
 import { type Context, createContext, Script } from 'node:vm'
-import { LAB_COLD_BOOT_DISCOVERY_MAX_MS, ORIGIN_QUIESCE_WAIT_MAX_MS } from '../../run-safety-budgets.ts'
+import {
+  LAB_COLD_BOOT_DISCOVERY_MAX_MS,
+  ORIGIN_QUIESCE_WAIT_MAX_MS,
+} from '../../run-safety-budgets.ts'
 
 /** Why an armed phase expired: its deadline passed, or a realm drain was terminated at that deadline. */
 export type RoundClockExpiry = 'deadline' | 'realm_microtasks'
@@ -215,7 +218,8 @@ function settleSegment(s: ArmedPhase, now: number): void {
     s.deadlineAt += credit
     left -= credit
   }
-  for (const kind of HOLD_KINDS) if (s.buckets[kind].holds > 0) s.buckets[kind].windowUncreditedMs += left
+  for (const kind of HOLD_KINDS)
+    if (s.buckets[kind].holds > 0) s.buckets[kind].windowUncreditedMs += left
 }
 
 function effectiveDeadline(s: ArmedPhase, now: number): number {
