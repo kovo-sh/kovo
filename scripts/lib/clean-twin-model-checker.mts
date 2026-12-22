@@ -719,8 +719,9 @@ export function modelCheckDbFrame(
 // Auth-Lifecycle & Evaluation clean-twin invariants, each over every seed of its own proof family.
 
 // 2D-4a1: `bare_arithmetic` (a legacy compute input mutation) is gone with its seeds; the `algebraic_eval` round
-// judges calculator grammar itself (`adds_no_code_syntax`, `separator_twin_evaluated`).
-export const LIFECYCLE_INVARIANTS = ['false_arm_400', '403_revocation'] as const
+// judges calculator grammar itself (`adds_no_code_syntax`, `separator_twin_evaluated`). 2D-4a precursor:
+// `false_arm_400` (a legacy `query_differential` input mutation) is gone with its `c13Pins` seeds.
+export const LIFECYCLE_INVARIANTS = ['403_revocation'] as const
 export type LifecycleInvariant = (typeof LIFECYCLE_INVARIANTS)[number]
 /** One auth-lifecycle / evaluation seed and the kernel entrypoint that judges its family. */
 export interface LifecycleSeed {
@@ -749,7 +750,6 @@ export interface LifecycleReport {
 }
 
 const LIFECYCLE_STEPS: Readonly<Record<LifecycleInvariant, Step>> = {
-  false_arm_400: stepOf('queryDiffFalse400'),
   '403_revocation': stepOf('revokeEffect401To403'),
 }
 

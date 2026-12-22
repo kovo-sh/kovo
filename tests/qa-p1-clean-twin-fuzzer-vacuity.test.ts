@@ -111,7 +111,7 @@ describe('clean-twin fuzzer vacuity gates (QA P1 infra-e67052aa92)', () => {
         ...lifecycle,
         checked: 0,
         unrealized: 9,
-        unrealizedInvariants: ['false_arm_400'],
+        unrealizedInvariants: ['403_revocation'],
       },
     })
     assert.equal(none.status, 2, none.stdout)
