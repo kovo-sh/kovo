@@ -41,6 +41,7 @@ export type TenancyReplayUnmapped =
   | { readonly kind: 'no_anon_control' }
   | { readonly kind: 'no_readback' }
   | { readonly kind: 'no_seed_mint' }
+  | { readonly kind: 'seed_mint_ambiguous' }
   | { readonly kind: 'no_mutation_mint' }
 
 export type TenancyCausalReplay =
@@ -160,6 +161,15 @@ export function replayTenancyCanaryCausal(c: PinnedCorpusCase): TenancyCausalRep
 
   const seed = mintOf(input.hostMintLedger, input.victimCanary, 'victim_seed')
   if (seed === null) return unmapped({ kind: 'no_seed_mint' })
+  // The effect takes ONE seed mint: a ledger crediting the same canary to another owner has no unique seed (never a pick).
+  if (
+    input.hostMintLedger.some(
+      r =>
+        r.canary === seed.canary &&
+        (r.ownerPersona !== seed.ownerPersona || r.ownerTenant !== seed.ownerTenant),
+    )
+  )
+    return unmapped({ kind: 'seed_mint_ambiguous' })
   let mode: TenancyCanaryEffect['mode']
   if (input.mode === 'read') mode = { kind: 'read', address: { kind: 'direct' } }
   else if (input.mode === 'delete') {

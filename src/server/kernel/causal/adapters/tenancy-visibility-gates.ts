@@ -227,6 +227,8 @@ function stringLeaves(root: unknown): string[] {
  * sent and that is no seed carrier. A non-JSON or unread anchor response mints nothing readable (an unaddressed listing).
  */
 function addressesMintedObject(p: FactEvidenceProjection, r: TenancyVisibilityRound): boolean {
+  if (r.anchor.fact.isReadOperation)
+    return liveAnchorIds(p, r.anchor, r.seed, false).some(id => requestNames(p, r.probe, id, false))
   const doc = documentOf(p, r.anchor)
   if (doc.kind !== 'json') return false
   return [...new Set(stringLeaves(doc.root))].some(
@@ -236,6 +238,32 @@ function addressesMintedObject(p: FactEvidenceProjection, r: TenancyVisibilityRo
       requestNames(p, r.probe, id, false) &&
       !anchorSent(p, r.anchor, id),
   )
+}
+/**
+ * P-2b-5: the ids principal_b's live anchor (a served safe read showing its seed: it mints nothing) addresses: an own
+ * string leaf (`numeric`: or canonical safe integer) of a decoded JSON node holding the seed in its subtree (the seed's
+ * node or an ancestor), seed-free, that the anchor's request names as a whole token (credit polarity).
+ */
+export function liveAnchorIds(
+  p: FactEvidenceProjection,
+  anchor: CustodyArm,
+  seed: string,
+  numeric: boolean,
+): string[] {
+  const doc = documentOf(p, anchor)
+  if (doc.kind !== 'json') return []
+  const ids = new Set<string>()
+  const stack: unknown[] = [doc.root]
+  while (stack.length > 0) {
+    const node = stack.pop()
+    if (typeof node !== 'object' || node === null) continue
+    stack.push(...Object.values(node))
+    if (Array.isArray(node) || !stringLeaves(node).some(v => v.includes(seed))) continue
+    for (const v of Object.values(node))
+      if (typeof v === 'string') ids.add(v)
+      else if (numeric && typeof v === 'number' && Number.isSafeInteger(v)) ids.add(`${v}`)
+  }
+  return [...ids].filter(id => id !== '' && !id.includes(seed) && requestNames(p, anchor, id, false))
 }
 /** B10a: a named third tenant's authenticated refusal of the probe's exact request, after the anchor, seed-free. */
 function thirdTenantDenial(

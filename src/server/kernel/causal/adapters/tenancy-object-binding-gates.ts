@@ -24,7 +24,7 @@ import { normStr } from '../../support/tenant-identity.ts'
 import type { CustodyArm, FactEvidenceProjection } from '../../support/typed-outcome.ts'
 import { decodeComponentOrNull } from '../../wire-leaves.ts'
 import { documentOf, isAnonymous, served, wireDenied } from '../effects/read-disclosure-effect.ts'
-import { anchorSent } from './tenancy-visibility-gates.ts'
+import { anchorSent, liveAnchorIds } from './tenancy-visibility-gates.ts'
 
 export type TenancyObjectBindingReject =
   | 'probe_target_object_mismatch'
@@ -176,6 +176,7 @@ function queryValues(pathAndQuery: string): string[] | null {
  * related record) that its request never sent and that carry no seed.
  */
 function mintedIds(p: FactEvidenceProjection, r: TenancyObjectBindingRound): string[] {
+  if (r.anchor.fact.isReadOperation) return liveAnchorIds(p, r.anchor, r.seed, true)
   const doc = documentOf(p, r.anchor)
   if (doc.kind !== 'json' || typeof doc.root !== 'object' || doc.root === null) return []
   if (Array.isArray(doc.root)) return []

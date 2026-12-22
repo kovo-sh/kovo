@@ -166,6 +166,8 @@ export type TenancyCanaryReject =
   | 'before_shows_mutation'
   | 'before_omits_seed'
   | 'anchor_not_live'
+  | 'live_anchor_round_may_grant'
+  | 'live_anchor_not_mirrored'
   | 'probe_not_landed'
   | 'readback_not_gone'
   | 'swap_operand_not_host_minted'
@@ -247,6 +249,8 @@ const DELETE_EFFECT = all(
   need({ kind: 'whole', a: 'anchor' }, 'anchor_not_whole'),
   need({ kind: 'whole', a: 'close' }, 'readback_not_whole'),
 )
+/** P-2b-5 live anchor: the anonymous control's denial strictly follows the probe (a concurrent one may predate it). */
+const LIVE_READ = all(need({ kind: 'before', a: 'probe', b: 'anon' }, 'anon_not_after_probe'))
 const WRITE_BEFORE = all(
   need({ kind: 'before', a: 'anchor', b: 'before' }, 'before_precedes_anchor'),
   need({ kind: 'before', a: 'before', b: 'probe' }, 'before_after_probe'),
@@ -403,6 +407,8 @@ export function evaluateTenancyCanaryEffect(
   // P-2b-4: a prior-run hop is a grant on the in-round window's own predicate (`mayGrant`); a cookie-free served safe
   // read still feeds the grant window's relay / action-read / link rules and the object-binding handle flows below.
   if (e.priorRunGrants.some(g => mayGrant(p, g))) return uncontrolled('prior_run_grant')
+  if (e.anchor.fact.isReadOperation && m.kind === 'read' && liveRoundMayGrant(p, e))
+    return uncontrolled('live_anchor_round_may_grant')
   const arms = {
     anchor: e.anchor.fact.exchangeId,
     probe: e.probe.fact.exchangeId,
@@ -447,11 +453,14 @@ export function evaluateTenancyCanaryEffect(
   // having sent it); no other principal ever sent it.
   if (m.kind === 'delete') {
     if (!liveAnchor(p, e)) return unwitnessed('anchor_not_live')
-  } else {
-    const planted = requestCarries(p, e.anchor, e.seed.canary) === true
-    if (e.anchor.fact.isReadOperation || !served(p, e.anchor) || !planted)
-      return unwitnessed('anchor_unplanted')
-  }
+  } else if (e.anchor.fact.isReadOperation && m.kind === 'read') {
+    if (!liveAnchor(p, e)) return unwitnessed('anchor_unplanted')
+    if (!mirrored(p, e)) return unwitnessed('live_anchor_not_mirrored')
+    const ctx = { arms: { probe: e.probe.fact.exchangeId, anon: e.anonControl.fact.exchangeId }, groups: {} }
+    const after = evaluateObligationTree(LIVE_READ, p.view, ctx)
+    if (!after.ok)
+      return Object.freeze({ ok: false, rejectCode: 'causal_boundary_uncontrolled', unsat: after })
+  } else if (!plantedAnchor(p, e)) return unwitnessed('anchor_unplanted')
   const owner = normStr(e.anchor.fact.actorPersona)
   if (
     [...cited, ...e.window].some(
@@ -554,12 +563,54 @@ function writeMiss(
     : unwitnessed('mutation_not_on_owner_object')
 }
 
+/**
+ * principal_b's write that sent its seed landed: a wire `2xx` (a `201` / `204` with no body still stores it, never a
+ * partial denial envelope) or a same-origin Post-Redirect-Get bounce.
+ */
+function plantedAnchor(p: FactEvidenceProjection, e: TenancyCanaryEffect): boolean {
+  if (e.anchor.fact.isReadOperation || requestCarries(p, e.anchor, e.seed.canary) !== true) return false
+  const o = foldSealedOutcome(p.view, e.anchor.ref)
+  return (o.kind === 'ok' && o.payload !== 'partial' && o.outcome.source === 'wire') || postRedirectGet(p, e.anchor)
+}
+
 /** `delete`: principal_b's served safe read of the anchor shows its own seed and never sent it (a live object). */
 const liveAnchor = (p: FactEvidenceProjection, e: TenancyCanaryEffect): boolean =>
   e.anchor.fact.isReadOperation &&
   served(p, e.anchor) &&
   bodyCarries(p, e.anchor, e.seed.canary) &&
   requestCarries(p, e.anchor, e.seed.canary) === false
+
+/**
+ * P-2b-5 `read` with a live anchor (principal_b's served safe read: it bounds no creation, so an earlier share is
+ * possible): every window or prior-run exchange but the probe is a wire refusal, or principal_b's own cookie-free served
+ * safe read with no query (a query flag or a non-owner answer may grant).
+ */
+function liveRoundMayGrant(p: FactEvidenceProjection, e: TenancyCanaryEffect): boolean {
+  const owner = normStr(e.anchor.fact.actorPersona)
+  const ownRead = (arm: CustodyArm): boolean =>
+    normStr(arm.fact.actorPersona) === owner &&
+    !mayGrant(p, arm) &&
+    !arm.fact.pathAndQuery.includes('?') &&
+    !arm.fact.pathAndQuery.includes('#')
+  return [...e.window, ...e.priorRunGrants].some(
+    arm => arm !== e.probe && !wireDenied(p, arm) && !ownRead(arm),
+  )
+}
+/**
+ * P-2b-5 live anchor: principal_a's probe is principal_b's identical request (method, target, byte-identical body) and
+ * was served the byte-identical raw response, so it addresses the shown object and is no per-caller projection of it.
+ */
+function mirrored(p: FactEvidenceProjection, e: TenancyCanaryEffect): boolean {
+  const [a, b] = [e.anchor, e.probe]
+  if (a.fact.method !== b.fact.method || a.fact.pathAndQuery !== b.fact.pathAndQuery) return false
+  const same = (plane: 'request' | 'response'): boolean => {
+    const [x, y] = [p.view.rawBodyText(a.ref, plane), p.view.rawBodyText(b.ref, plane)]
+    if ('kind' in x || 'kind' in y)
+      return plane === 'request' && 'kind' in x && 'kind' in y && x.suffix === 'envelope_absent' && y.suffix === 'envelope_absent'
+    return p.view.read(x) === p.view.read(y)
+  }
+  return same('request') && same('response')
+}
 
 /** A wire `404` / `410` (never an envelope guess, an auth denial, a redirect or a served answer). */
 function wireGone(p: FactEvidenceProjection, arm: CustodyArm): boolean {
