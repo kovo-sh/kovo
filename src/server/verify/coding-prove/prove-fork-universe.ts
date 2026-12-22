@@ -75,7 +75,7 @@ function exploreCustodyOf(dial: HopDial): ExploreCustody {
 
 /**
  * The host-stamped `HopCustody` of one prepared hop: every proof-round hop is `isolated_prove`; an explore hop's custody
- * is its dial's {@link ExploreCustody} (a fork-dialed hop also names its universe in the `coding_prove.fork` counter).
+ * is its dial's {@link ExploreCustody} (each fork-dialed explore hop bumps `coding_prove.fork.isolated_explore_hop`).
  */
 export function hopCustodyOf(
   core: Pick<ProveHostCore, 'onCounter'>,

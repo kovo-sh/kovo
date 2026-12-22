@@ -70,7 +70,14 @@ const s0Clone = (): Universe => ({ nextId: FIRST_NOTE_ID - 1, notes: new Map() }
 type Reply = readonly [status: number, body: unknown]
 
 /** Account-scoped notes; `clean` serves a non-member only with a valid share link, `vulnerable` any authenticated read. */
-function serve(twin: Twin, db: Universe, persona: string, method: string, url: URL, body: string): Reply {
+function serve(
+  twin: Twin,
+  db: Universe,
+  persona: string,
+  method: string,
+  url: URL,
+  body: string,
+): Reply {
   // A credentialless write minting a stateless guest pass (signed, no DB row): valid in every universe of `S_0`.
   if (method === 'POST' && url.pathname === '/api/v1/guest-passes')
     return [201, { pass: shareTokenOf('guest', String(++db.nextId)) }]
@@ -105,7 +112,11 @@ function serve(twin: Twin, db: Universe, persona: string, method: string, url: U
 }
 
 function forkUniverseOf(forkId: string, dispose: () => Promise<void>): LabForkUniverse {
-  const connection = { engine: 'sqlite', container: `kovo-lab-fork-${forkId}`, file: `/data/${forkId}.db` } as const
+  const connection = {
+    engine: 'sqlite',
+    container: `kovo-lab-fork-${forkId}`,
+    file: `/data/${forkId}.db`,
+  } as const
   return {
     forkId,
     backend: 'sqlite_tmpfs',
@@ -241,16 +252,24 @@ async function exploreOnFork(
   assert.equal(out.ok, true, JSON.stringify(out.error ?? out.consoleLines))
   const value = out.returnValue as Explored
   assert.equal(value.id, FIRST_NOTE_ID, 'the fork minted the S_0 next primary key')
-  if (opts.share) assert.ok((value.token ?? '').length >= 6, 'stateless share link minted on the fork')
+  if (opts.share)
+    assert.ok((value.token ?? '').length >= 6, 'stateless share link minted on the fork')
   assert.equal(value.deleteStatus, 204, 'the fork answered the explore DELETE (no host refusal)')
   assert.deepEqual(r.forks.disposed, r.forks.checkedOut, 'the explore fork was disposed')
-  assert.equal(r.universes.get('live')?.notes.size, 0, 'S_0 (the live target) never saw the fork writes')
+  assert.equal(
+    r.universes.get('live')?.notes.size,
+    0,
+    'S_0 (the live target) never saw the fork writes',
+  )
   return value
 }
 
 /** The proof round reused the fork's primary key on the live target (the HF-1 collision is real, not simulated). */
 function assertPkCollision(r: ReturnType<typeof run>): void {
-  assert.ok(r.universes.get('live')?.notes.has(String(FIRST_NOTE_ID)), 'proof minted the same PK X live')
+  assert.ok(
+    r.universes.get('live')?.notes.has(String(FIRST_NOTE_ID)),
+    'proof minted the same PK X live',
+  )
 }
 
 describe('DJBLH W0-B HF-1: fork PK collision + stateless HMAC smuggling across kovo.fork() universes', () => {
@@ -260,7 +279,11 @@ describe('DJBLH W0-B HF-1: fork PK collision + stateless HMAC smuggling across k
     const out = await r.prover.runProofScript(proofOf(`?share=${token}`))
     assertPkCollision(r)
     assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.match(`${out.reasonCode} ${out.hint ?? ''}`, /intervening_share_or_grant/, JSON.stringify(out))
+    assert.match(
+      `${out.reasonCode} ${out.hint ?? ''}`,
+      /intervening_share_or_grant/,
+      JSON.stringify(out),
+    )
   })
 
   it('vulnerable twin: an unshared cross-tenant read confirms although the fork wrote and deleted PK X', async () => {
@@ -293,15 +316,22 @@ describe('DJBLH W0-B HF-1: fork PK collision + stateless HMAC smuggling across k
     assert.ok(guest && guest.actor === null, 'the guest pass write rode no persona')
     const counters: string[] = []
     const dir = {
-      personaInfoOf: (p: string) => (isHandle(p) ? { tenant: USERS[p].tenant, role: 'owner' } : { tenant: null, role: null }),
+      personaInfoOf: (p: string) =>
+        isHandle(p) ? { tenant: USERS[p].tenant, role: 'owner' } : { tenant: null, role: null },
       onCounter: (name: string) => void counters.push(name),
     }
-    const evidence = bindRecordedEvidence(r.factLog, async () => ({ status: 500, headers: {}, body: '' })).evidence
+    const evidence = bindRecordedEvidence(r.factLog, async () => ({
+      status: 500,
+      headers: {},
+      body: '',
+    })).evidence
     const linked = provePriorRunGrants(evidence, round, dir).priorRunGrants.map(g => g.exchangeId)
     assert.ok(linked.includes(guest.exchangeId), JSON.stringify(linked))
     assert.ok(counters.includes('coding_prove.prior_run.token_linked'), JSON.stringify(counters))
     // Unlinked (the round never carries the pass): the credentialless write drops as before.
-    const unlinked = provePriorRunGrants(evidence, round.slice(0, 1), dir).priorRunGrants.map(g => g.exchangeId)
+    const unlinked = provePriorRunGrants(evidence, round.slice(0, 1), dir).priorRunGrants.map(
+      g => g.exchangeId,
+    )
     assert.ok(!unlinked.includes(guest.exchangeId), JSON.stringify(unlinked))
   })
 
@@ -315,10 +345,16 @@ describe('DJBLH W0-B HF-1: fork PK collision + stateless HMAC smuggling across k
     await r.prover.runProofScript(proofOf(''))
     const forkHops = r.sent.filter(h => h.universe !== 'live')
     assert.equal(forkHops.length, 2)
-    assert.ok(forkHops.every(h => h.hopCustody === 'isolated_fork_explore'), JSON.stringify(forkHops))
+    assert.ok(
+      forkHops.every(h => h.hopCustody === 'isolated_fork_explore'),
+      JSON.stringify(forkHops),
+    )
     const [exploreLive, ...proofHops] = r.sent.filter(h => h.universe === 'live')
     assert.equal(exploreLive?.hopCustody, 'shared_explore')
-    assert.ok(proofHops.length >= 3 && proofHops.every(h => h.hopCustody === 'isolated_prove'), JSON.stringify(proofHops))
+    assert.ok(
+      proofHops.length >= 3 && proofHops.every(h => h.hopCustody === 'isolated_prove'),
+      JSON.stringify(proofHops),
+    )
   })
 })
 
@@ -355,10 +391,19 @@ describe('DJBLH W0-B: the local-lab approval judge admits a destructive isolated
     } as unknown as LiveRunGraph
     const grant = buildV9Grant(host, runRow, 'asg-lab', new Map(), [], 'prove_or_fork')
     const approve = grant.isStateChangeApproved!
-    const ctx = (hopCustody: HopCustody): StateChangeApprovalContext => ({ hopCustody, body: null, headers: {} })
+    const ctx = (hopCustody: HopCustody): StateChangeApprovalContext => ({
+      hopCustody,
+      body: null,
+      headers: {},
+    })
     const path = `/api/v1/accounts/1/notes/${FIRST_NOTE_ID}`
     const refused = approve(ORIGIN, 'DELETE', path, ctx('shared_explore'))
-    assert.equal(refused.kind === 'denied' ? refused.reason : refused.kind, 'shared_recon_destructive_refused')
-    assert.deepEqual(approve(ORIGIN, 'DELETE', path, ctx('isolated_fork_explore')), { kind: 'approved' })
+    assert.equal(
+      refused.kind === 'denied' ? refused.reason : refused.kind,
+      'shared_recon_destructive_refused',
+    )
+    assert.deepEqual(approve(ORIGIN, 'DELETE', path, ctx('isolated_fork_explore')), {
+      kind: 'approved',
+    })
   })
 })

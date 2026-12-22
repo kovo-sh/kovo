@@ -633,11 +633,21 @@ test('verify projection: only proof exchanges are dropped; anonymous run-wide ex
   ])
   // No run-wide log: an explicit empty `priorRunGrants` (the kernel field is required, never silently omitted).
   assert.deepEqual(
-    priorRunGrantCandidates(undefined, [], e => e, () => false),
+    priorRunGrantCandidates(
+      undefined,
+      [],
+      e => e,
+      () => false,
+    ),
     { priorRunGrants: [] },
   )
   assert.deepEqual(
-    priorRunGrantCandidates([], [], e => e, () => false),
+    priorRunGrantCandidates(
+      [],
+      [],
+      e => e,
+      () => false,
+    ),
     { priorRunGrants: [] },
   )
 })
