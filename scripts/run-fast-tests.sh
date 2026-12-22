@@ -255,6 +255,7 @@ EXCLUDE_SPECS=(
   "docker-live|tests/v5-gate-worker-lifecycle.test.ts|Docker-gated container lifecycle/reclaim tests"
   "docker-live|tests/v5-m4-sast-templates-patch.test.ts|Docker-gated kovo-worker:v4 SAST template tests"
   "docker-live|tests/v6-verify.test.ts|Docker-gated kovo-worker:v4 verification tests"
+  "docker-live|tests/container-db-contracts-docker.test.ts|real Docker/Podman + postgres:16-alpine contracts (CI docker-smoke, KOVO_REQUIRE_DOCKER_TESTS=1)"
 
   # ui-broken: tests/ui suites already failing on main before the Move 2a eviction (they were excluded and
   # never ran in CI). Kept out of --ui-only so e2e-ui stays green; fix and drop the entry to enable.
