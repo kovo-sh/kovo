@@ -23,7 +23,12 @@ import { createReviewRouter } from '../scripts/lib/opus-diff-review-remote.mts'
 import type { ReviewRouteDeps } from '../scripts/lib/opus-diff-review-remote.mts'
 import { classifyReviewError, runPostMergeReview } from '../scripts/lib/post-merge-review.mts'
 import { readOutage } from '../scripts/lib/review-proxy-outage.mts'
-import { parseReviewerStdout } from '../scripts/lib/opus-review-verdict.mts'
+import {
+  applyOverrides,
+  mergeShardFindings,
+  parseReviewerStdout,
+} from '../scripts/lib/opus-review-verdict.mts'
+import { SEAM_RULE_IDS } from '../scripts/lib/seam-rules-contract.mts'
 
 const SCRIPT = resolve('scripts/opus-diff-review.mjs')
 /** opus-diff-review.mjs ships no typings: the members read here, typed. */
@@ -362,4 +367,46 @@ test('single-shard CLI review with a P0 plus a stray P2 BLOCKs (exit 1), never D
   assert.notEqual(out.verdict, 'DEGRADED_ASYNC', `P0 dropped: ${out.reason}`)
   assert.equal(out.verdict, 'BLOCK')
   assert.equal(run.status, 1, run.stderr)
+})
+
+/**
+ * Folded proof (tests/opus-review-out-of-contract-p0-drop): a reviewer shard that BLOCKs on a self-declared P0 with an
+ * out-of-contract ruleId must never parse into a PASS-able finding list. Either the shard fails (caller degrades to
+ * DEGRADED_ASYNC, no delta anchor) or the blocker survives; silently dropping it beside a valid P1 turns BLOCK into PASS.
+ */
+const dropOpts = { cwd: '', expectedModel: 'claude-opus-5-5' }
+const dropValidRule = SEAM_RULE_IDS[0]
+const dropP1 = { severity: 'P1', ruleId: dropValidRule, file: 'src/a.ts', line: 3, proof: 'advisory' }
+
+/** Shard outcome as opus-diff-review.mjs sees it: a thrown parse is a failed (degraded) shard. */
+function shardVerdict(stdout: string): 'DEGRADED_ASYNC' | 'PASS' | 'BLOCK' {
+  let parsed
+  try {
+    parsed = parseReviewerStdout(stdout, dropOpts)
+  } catch {
+    return 'DEGRADED_ASYNC'
+  }
+  return applyOverrides(mergeShardFindings([parsed.findings]), []).verdict as 'PASS' | 'BLOCK'
+}
+
+test('reviewer BLOCK with an out-of-contract P0 beside a valid P1 never settles PASS', () => {
+  const stdout = JSON.stringify({
+    verdict: 'BLOCK',
+    findings: [
+      { severity: 'P0', ruleId: 'R99-UNKNOWN', file: 'src/b.ts', line: 9, proof: 'blocker' },
+      dropP1,
+    ],
+  })
+  assert.notEqual(shardVerdict(stdout), 'PASS', 'self-declared P0 blocker was dropped into a PASS')
+})
+
+test('clean twin: reviewer PASS with a stray P2 beside a valid P1 still parses to PASS', () => {
+  const stdout = JSON.stringify({
+    verdict: 'PASS',
+    findings: [
+      { severity: 'P2', ruleId: dropValidRule, file: 'src/c.ts', line: 1, proof: 'nit' },
+      dropP1,
+    ],
+  })
+  assert.equal(shardVerdict(stdout), 'PASS')
 })

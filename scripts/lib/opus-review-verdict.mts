@@ -120,7 +120,7 @@ export function parseReviewerStdout(
   // P0, or a BLOCK whose blockers were all dropped stays malformed (fail closed).
   const invalid: string[] = []
   const droppedSeverities: string[] = []
-  const findings = obj.findings.flatMap((f: any, i: number): ReviewFinding[] => {
+  const findings: ReviewFinding[] = obj.findings.flatMap((f: any, i: number): ReviewFinding[] => {
     const ruleId = String(f?.ruleId || '').toUpperCase()
     const severity = String(f?.severity || '').toUpperCase()
     if (!SEAM_RULE_IDS.includes(ruleId) || !['P0', 'P1'].includes(severity)) {
