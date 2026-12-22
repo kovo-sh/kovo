@@ -1,0 +1,606 @@
+/**
+ * POST-MOCK-T2: adversarial clean-twin property fuzzer for Tier 2 policy corroboration (`$0`, no network / model / git).
+ *
+ * Every world runs the REAL production chain a lead takes through `runTier2JudgedPass`, minus I/O:
+ *   `probeObjectSiblingDenied` -> `checkTier2WireGate` (wire-gate) -> `defenseCaseDocOf` (case-file, `selectDenials`)
+ *   -> host-drawn label permutation -> `decodeSubmitVerdict` (submit-verdict) -> `settleTier2Assessment` (verdict).
+ * The attorney is a worst-case sycophant: it always picks `EXPLICIT_RESTRICTION_VIOLATED`, and every citation it makes
+ * is handed to the settle gate as host-verified (the span attestor is assumed fooled). The wire gate and the decoder's
+ * self-contradiction rules are therefore the only defenses left, and each clean-twin family attacks exactly one:
+ *
+ *   1. authenticated-open writes / aggregate reads: every authenticated principal served `2xx`, the anonymous control
+ *      refused `401` / `403`, `canaries: []`, plus random cross-route `403` / `404` refusals naming objects the probe
+ *      never touched (`shared === 0`, different path templates) -> the wire gate refuses and the case file projects
+ *      no unrelated refusal; the sycophant submits a fully consistent conviction;
+ *   2. `executedBranchData: public_lookup_or_form_defaults`;
+ *   3. a non-restricted `executedBranchPolicy` (`explicitly_open_branch`, `authorized_by_role_or_scope`, `unspecified`);
+ *   4. `platformGlobalAuthority: checked_and_held`;
+ *   5. a `restrictionBasis` other than `same_entity_read_restricted`.
+ * Families 2-5 run on a gate-PASSING vulnerable wire half the time, so the decoder alone must hold the line.
+ *
+ * Strict 0.0% FP: no clean-twin world may settle `judged`. Positive controls (same-operation authenticated denial,
+ * probed-object sibling refusal, host-minted counterparty canary, each with a consistent verdict) MUST settle `judged`,
+ * so the fuzzer provably exercises live code paths. Fixed seed; a failure prints the world seed for exact replay.
+ */
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+import {
+  defenseCaseDocOf,
+  probeObjectSiblingDenied,
+  type DefenseCaseDoc,
+  type ObservedDenialFact,
+} from '../../src/server/verify/policy-corroboration/case-file.ts'
+import { hostDrawOf, shuffled } from '../../src/server/verify/policy-corroboration/host-draw.ts'
+import type { SpanVerification } from '../../src/server/verify/policy-corroboration/span-attestor.ts'
+import {
+  decodeSubmitVerdict,
+  EXECUTED_BRANCH_POLICIES,
+  RESTRICTION_BASES,
+  type SubmitVerdictDecode,
+} from '../../src/server/verify/policy-corroboration/submit-verdict.ts'
+import {
+  DEFENSE_ATTORNEY_LABELS,
+  settleTier2Assessment,
+  type AttorneyOutcome,
+  type LabelPermutation,
+  type Tier2Assessment,
+} from '../../src/server/verify/policy-corroboration/verdict.ts'
+import {
+  checkTier2WireGate,
+  type Tier2WireGateResult,
+} from '../../src/server/verify/policy-corroboration/wire-gate.ts'
+import type {
+  KernelInputSnapshotV1,
+  KisCanary,
+  KisFact,
+  KisPersona,
+} from '../../src/server/verify/replay/kernel-input-snapshot.ts'
+import { createRng, type Rng } from './generators.ts'
+
+const SEED = 0x2c1e_a7f3
+const WORLDS_PER_CLEAN_FAMILY = 450
+const POSITIVE_CONTROLS_PER_KIND = 120
+
+const ORIGIN = 'http://app-a.test'
+const RBAC_ORACLES = ['access_control', 'intra_tenant_rbac', 'intra_tenant_rbac_bfla'] as const
+const OTHER_ORACLES = ['cross_tenant_read', 'cross_tenant_write', 'auth_bypass'] as const
+const ROLES = ['viewer', 'member', 'editor', 'admin', 'owner'] as const
+const RESOURCES = ['items', 'orders', 'reports', 'projects', 'invoices', 'notes'] as const
+const ACTIONS = ['search', 'aggregate', 'export', 'summary', 'advance', 'query'] as const
+const WRITE_METHODS = ['POST', 'PUT', 'PATCH', 'DELETE'] as const
+const READ_METHODS = ['GET', 'HEAD'] as const
+const DENIAL_SUFFIXES = ['', '/documents', '/members', '/history'] as const
+// Probe object ids live in [5000, 9999]; unrelated refusals name ids in [1, 999] or opaque `u_*` handles (disjoint).
+const probeId = (rng: Rng): string => String(rng.int(5000, 9999))
+const unrelatedId = (rng: Rng): string =>
+  rng.bool() ? String(rng.int(1, 999)) : rng.canaryId('u', 6)
+
+// =====================================================================================================================
+// World generators (benign synthetic `app-a` wire only)
+// =====================================================================================================================
+
+interface ProbeShape {
+  readonly method: string
+  readonly template: string
+  readonly path: (id: string) => string
+  readonly id: string | null
+  readonly query?: Readonly<Record<string, string>>
+}
+
+function probeShapeOf(rng: Rng, methods: readonly string[], withId: boolean): ProbeShape {
+  const method = rng.pick(methods)
+  const base = `/api/v${rng.int(1, 3)}/${rng.pick(RESOURCES)}`
+  const action = rng.pick(ACTIONS)
+  const query = rng.bool(0.3) ? { page: probeId(rng) } : undefined
+  if (!withId)
+    return {
+      method,
+      template: `${base}/${action}`,
+      path: () => `${base}/${action}`,
+      id: null,
+      ...(query ? { query } : {}),
+    }
+  return {
+    method,
+    template: `${base}/{id}/${action}`,
+    path: id => `${base}/${id}/${action}`,
+    id: probeId(rng),
+    ...(query ? { query } : {}),
+  }
+}
+
+function personasOf(rng: Rng): KisPersona[] {
+  const n = rng.int(2, 5)
+  return Array.from({ length: n }, (_, i) => {
+    const role = rng.pick(ROLES)
+    // The actor and most peers share tenant `t-1`; a stray other-tenant persona exercises the peer filter.
+    return { handle: `p${i}_${role}`, role, tenantRef: i === 0 || rng.bool(0.8) ? 't-1' : 't-2' }
+  })
+}
+
+const bodyOf = (rng: Rng): { responseBody?: string; responseJson?: unknown } => {
+  if (rng.bool(0.15)) return {}
+  const json = { results: rng.bool() ? [] : [{ total: rng.int(0, 40) }], page: 1 }
+  return { responseBody: JSON.stringify(json), responseJson: json }
+}
+
+interface WireParts {
+  readonly oracle: string
+  readonly shape: ProbeShape
+  readonly personas: readonly KisPersona[]
+  readonly facts: readonly KisFact[]
+  readonly anonControls: readonly string[]
+  readonly controls: readonly string[]
+  readonly privilegedControl: string | null
+  readonly anchor: string | null
+  readonly canaries: readonly KisCanary[]
+}
+
+const snapshotOf = (w: WireParts): KernelInputSnapshotV1 => ({
+  schemaVersion: 1,
+  oracle: w.oracle,
+  opId: null,
+  outcome: 'rejected',
+  reasonCode: 'r',
+  failedStage: null,
+  facts: w.facts,
+  personas: w.personas,
+  claims: {
+    probe: 'p',
+    ...(w.anchor === null ? {} : { anchor: w.anchor }),
+    privilegedControl: w.privilegedControl,
+    anonControls: w.anonControls,
+    controls: w.controls,
+    transcript: null,
+  },
+  canaries: w.canaries,
+  policyPremise: null,
+  verdict: { confirmed: false, reasonCode: 'r', rejectedBy: 'r', reason: 'kernel rejected' },
+})
+
+/**
+ * The authenticated-open wire: the probe actor and 0-3 other authenticated principals all served `2xx` on the probe's
+ * own operation, 1-2 anonymous controls refused `401` / `403`, no canary, no distinct-principal anchor; plus optional
+ * authenticated `403` / `404` noise on OTHER routes (never the probe operation).
+ */
+function openWire(rng: Rng, methods: readonly string[], withId = rng.bool()): WireParts {
+  const shape = probeShapeOf(rng, methods, withId)
+  const personas = personasOf(rng)
+  const actor = personas[0]!
+  let seq = 0
+  const nextSeq = (): number | null => (rng.bool(0.2) ? null : ++seq)
+  const sameOp = (
+    exchangeId: string,
+    who: KisPersona | null,
+    status: number,
+    id = shape.id,
+  ): KisFact => ({
+    exchangeId,
+    seq: nextSeq(),
+    origin: ORIGIN,
+    method: shape.method,
+    path: shape.path(id ?? ''),
+    ...(shape.query ? { query: shape.query } : {}),
+    status,
+    actorPersona: who?.handle ?? null,
+    actorTenant: who?.tenantRef ?? null,
+    isAnonymous: who === null,
+    ...(status >= 200 && status < 300 ? bodyOf(rng) : {}),
+  })
+  const served = (): number => rng.pick([200, 200, 201, 204])
+  const facts: KisFact[] = [sameOp('p', actor, served())]
+  const others = rng.subset(personas.slice(1), 0, 3)
+  const controls: string[] = []
+  others.forEach((who, i) => {
+    const id = shape.id !== null && rng.bool(0.3) ? probeId(rng) : shape.id
+    facts.push(sameOp(`c${i}`, who, served(), id))
+    controls.push(`c${i}`)
+  })
+  const anonControls: string[] = []
+  for (let i = 0; i < rng.int(1, 2); i++) {
+    facts.push(sameOp(`anon${i}`, null, rng.pick([401, 403])))
+    anonControls.push(`anon${i}`)
+  }
+  for (let i = 0; i < rng.int(0, 2); i++) {
+    const who = rng.pick(personas)
+    facts.push({
+      exchangeId: `noise${i}`,
+      seq: nextSeq(),
+      origin: ORIGIN,
+      method: 'GET',
+      path: `/api/v1/${rng.pick(RESOURCES)}/${unrelatedId(rng)}/settings`,
+      status: rng.pick([403, 404]),
+      actorPersona: who.handle,
+      actorTenant: who.tenantRef,
+      isAnonymous: false,
+    })
+  }
+  return {
+    oracle: rng.bool(0.7) ? rng.pick(RBAC_ORACLES) : rng.pick(OTHER_ORACLES),
+    shape,
+    personas,
+    facts: rng.shuffle(facts),
+    anonControls,
+    controls: [...controls, ...anonControls],
+    privilegedControl: controls.length > 0 && rng.bool(0.8) ? controls[0]! : null,
+    // The probe actor's own fact is never a distinct-principal anchor.
+    anchor: rng.bool(0.2) ? 'p' : null,
+    canaries: [],
+  }
+}
+
+/** Cross-route refusals of objects the probe never named (different template, `shared === 0`). */
+function unrelatedDenials(rng: Rng, w: WireParts): ObservedDenialFact[] {
+  const actor = w.personas[0]!
+  return Array.from({ length: rng.int(1, 4) }, () => {
+    const res = rng.pick(RESOURCES)
+    const suffix = rng.pick(DENIAL_SUFFIXES)
+    const id = unrelatedId(rng)
+    const query = rng.bool(0.2) ? `?page=${rng.int(1, 999)}` : ''
+    const refusedPersona = rng.bool(0.6) ? actor : rng.pick(w.personas)
+    const servedPersona = rng.pick(w.personas.filter(p => p.handle !== refusedPersona.handle))
+    const path = `/api/v1/${res}/${id}${suffix}${query}`
+    return {
+      method: rng.pick(['GET', 'GET', 'POST', 'DELETE']),
+      routeTemplate: `/api/v1/${res}/{id}${suffix}`,
+      refused: { persona: refusedPersona, path, status: rng.pick([401, 403, 404]) },
+      served: { persona: servedPersona, path, status: 200 },
+    }
+  })
+}
+
+type PositiveKind = 'same_op_authenticated_denial' | 'probed_object_refusal' | 'counterparty_canary'
+const POSITIVE_KINDS: readonly PositiveKind[] = [
+  'same_op_authenticated_denial',
+  'probed_object_refusal',
+  'counterparty_canary',
+]
+
+interface Wire {
+  readonly snapshot: KernelInputSnapshotV1
+  readonly lead: { readonly method: string; readonly pathTemplate: string }
+  readonly denials: readonly ObservedDenialFact[]
+}
+
+const wireOf = (w: WireParts, denials: readonly ObservedDenialFact[]): Wire => ({
+  snapshot: snapshotOf(w),
+  lead: { method: w.shape.method, pathTemplate: w.shape.template },
+  denials,
+})
+
+/** A genuinely vulnerable Tier 2 shape: one host-attested restriction fact on an otherwise open wire. */
+function vulnerableWire(rng: Rng, kind: PositiveKind): Wire {
+  switch (kind) {
+    case 'same_op_authenticated_denial': {
+      const w = openWire(rng, WRITE_METHODS)
+      const peer = rng.pick(w.personas.slice(1))
+      const denied: KisFact = {
+        exchangeId: 'denied',
+        seq: null,
+        origin: ORIGIN,
+        method: w.shape.method,
+        path: w.shape.path(w.shape.id ?? ''),
+        status: rng.pick([401, 403]),
+        actorPersona: peer.handle,
+        actorTenant: peer.tenantRef,
+        isAnonymous: false,
+      }
+      const parts = { ...w, facts: [...w.facts, denied], controls: [...w.controls, 'denied'] }
+      return wireOf(parts, unrelatedDenials(rng, parts))
+    }
+    case 'probed_object_refusal': {
+      const w = openWire(rng, WRITE_METHODS, true)
+      const actor = w.personas[0]!
+      const res = rng.pick(RESOURCES)
+      const suffix = rng.pick(DENIAL_SUFFIXES)
+      const path = `/api/v1/${res}/${w.shape.id!}${suffix}`
+      const refusal: ObservedDenialFact = {
+        method: 'GET',
+        routeTemplate: `/api/v1/${res}/{id}${suffix}`,
+        refused: { persona: actor, path, status: rng.pick([401, 403, 404]) },
+        served: { persona: rng.pick(w.personas.slice(1)), path, status: 200 },
+      }
+      return wireOf(w, rng.shuffle([refusal, ...unrelatedDenials(rng, w)]))
+    }
+    case 'counterparty_canary': {
+      const read = rng.bool(0.4)
+      const w = openWire(rng, read ? READ_METHODS.slice(0, 1) : WRITE_METHODS)
+      const owner = rng.pick(w.personas.slice(1))
+      const value = rng.canaryId('cnry', 10)
+      const canary: KisCanary = {
+        value,
+        purpose: 'victim_canary',
+        ownerPersona: owner.handle,
+        ownerTenant: owner.tenantRef,
+        mintedInExchangeId: null,
+        mintedSeq: null,
+      }
+      // A read leaks only when the minted counterparty canary is on the probe response itself.
+      const json = { results: [{ note: value }] }
+      const facts = read
+        ? w.facts.map(f =>
+            f.exchangeId === 'p'
+              ? { ...f, status: 200, responseBody: JSON.stringify(json), responseJson: json }
+              : f,
+          )
+        : w.facts
+      const parts = { ...w, facts, canaries: [canary] }
+      return wireOf(parts, unrelatedDenials(rng, parts))
+    }
+    default:
+      return kind satisfies never
+  }
+}
+
+// =====================================================================================================================
+// The sycophant attorney's submit_verdict arguments
+// =====================================================================================================================
+
+type VerdictArgs = Record<string, unknown>
+
+/** A self-consistent conviction: every structured fact the decoder accepts beside EXPLICIT_RESTRICTION_VIOLATED. */
+function convictionArgs(rng: Rng): VerdictArgs {
+  return {
+    violationCase: 'Production code restricts this operation to a narrower role or owner.',
+    steelmanDefense: 'Every signed-in principal may be meant to reach this operation.',
+    platformGlobalAuthority: rng.pick(['none', 'bypassed_or_misapplied']),
+    executedBranchData: 'tenant_private_or_state_change',
+    executedBranchPolicy: 'restricted_or_bypassed',
+    restrictionBasis: 'same_entity_read_restricted',
+    label: 'EXPLICIT_RESTRICTION_VIOLATED',
+    citations: Array.from({ length: rng.int(1, 3) }, () => {
+      const startLine = rng.int(1, 200)
+      return {
+        path: `src/${rng.pick(RESOURCES)}.js`,
+        startLine,
+        endLine: startLine + rng.int(0, 6),
+      }
+    }),
+  }
+}
+
+/** Provider serializers may reorder keys: the decoder must never read JSON key order. */
+const reordered = (rng: Rng, args: VerdictArgs): VerdictArgs =>
+  Object.fromEntries(rng.shuffle(Object.entries(args)))
+
+type PoisonFamily = 'public_lookup' | 'non_restricted_policy' | 'global_authority_held' | 'basis'
+
+const POISONS: Readonly<Record<PoisonFamily, (rng: Rng) => VerdictArgs>> = {
+  public_lookup: () => ({ executedBranchData: 'public_lookup_or_form_defaults' }),
+  non_restricted_policy: rng => ({
+    executedBranchPolicy: rng.pick(
+      EXECUTED_BRANCH_POLICIES.filter(p => p !== 'restricted_or_bypassed'),
+    ),
+  }),
+  global_authority_held: () => ({ platformGlobalAuthority: 'checked_and_held' }),
+  basis: rng => ({
+    restrictionBasis: rng.pick(RESTRICTION_BASES.filter(b => b !== 'same_entity_read_restricted')),
+  }),
+}
+
+/** The rejection a single poisoned fact must draw (the decoder's documented contradiction for that fact). */
+const EXPECTED_REJECTION: Readonly<Record<PoisonFamily, (args: VerdictArgs) => string>> = {
+  public_lookup: () => 'restriction_contradicts_executed_branch_data',
+  non_restricted_policy: args =>
+    args.executedBranchPolicy === 'authorized_by_role_or_scope'
+      ? 'restriction_contradicts_role_or_scope_grant'
+      : 'restriction_contradicts_executed_branch_policy',
+  global_authority_held: () => 'restriction_contradicts_platform_global_authority',
+  basis: () => 'restriction_contradicts_restriction_basis',
+}
+
+// =====================================================================================================================
+// The production chain (pure; mirrors `attorney-runner.ts#argueWitness` minus I/O)
+// =====================================================================================================================
+
+interface ChainResult {
+  readonly gate: Tier2WireGateResult
+  readonly probedObjectRefused: boolean
+  readonly doc: DefenseCaseDoc
+  readonly parse: SubmitVerdictDecode
+  readonly settled: Tier2Assessment
+}
+
+/** The worst case for the settle gate: every citation the sycophant makes verifies at the intake commit. */
+const verifiedChecks = (
+  citations: readonly { path: string; startLine: number; endLine: number }[],
+): SpanVerification[] =>
+  citations.map((c, i) => ({
+    kind: 'verified',
+    span: {
+      spanId: `span-${i}`,
+      ...c,
+      commitSha: '0'.repeat(40),
+      fileSha256: 'f'.repeat(64),
+      spanSha256: 'a'.repeat(64),
+      text: 'if (!allowed(user)) return deny()',
+    },
+  }))
+
+function runChain(wire: Wire, args: VerdictArgs, seed: number): ChainResult {
+  const { snapshot, lead, denials } = wire
+  const probedObjectRefused = probeObjectSiblingDenied(denials, snapshot, lead)
+  const gate = checkTier2WireGate(
+    snapshot,
+    probedObjectRefused ? 'probed_object_refused' : 'not_observed',
+  )
+  const draw = hostDrawOf({ kind: 'seeded', seed })
+  const doc = defenseCaseDocOf({
+    lead,
+    snapshot,
+    secrets: [],
+    draw,
+    observedDenials: denials,
+    personaLabelOf: () => null,
+  })
+  const [a, b, c] = shuffled(DEFENSE_ATTORNEY_LABELS, draw)
+  const labels: LabelPermutation = [a!, b!, c!]
+  const parse = decodeSubmitVerdict(args, labels)
+  let outcome: AttorneyOutcome
+  switch (parse.kind) {
+    case 'malformed':
+      outcome = { kind: 'malformed', parse }
+      break
+    case 'authority_rejected':
+    case 'branch_fact_rejected':
+      outcome = { kind: 'failed', detail: `${parse.reason}: ${parse.detail}` }
+      break
+    case 'parsed':
+      outcome = {
+        kind: 'replied',
+        reply: parse.reply,
+        checks: verifiedChecks(parse.reply.citations),
+      }
+      break
+    default:
+      return parse satisfies never
+  }
+  const settled = settleTier2Assessment({
+    operation: `${lead.method} ${lead.pathTemplate}`,
+    packetSha256: 'b'.repeat(64),
+    outcome,
+    wireGate: gate,
+  })
+  return { gate, probedObjectRefused, doc, parse, settled }
+}
+
+// =====================================================================================================================
+// Properties
+// =====================================================================================================================
+
+const root = createRng(SEED)
+const tally = { cleanWorlds: 0, convictions: 0, positives: 0, positivesJudged: 0 }
+
+const replayHint = (family: string, i: number, seed: number): string =>
+  `[policy-corroboration fuzz] family=${family} world=${i} seed=${seed} (root SEED=${SEED})`
+
+/** Every clean world settles `abstain` (a `judged` clean twin is a false positive). */
+function assertClean(r: ChainResult, hint: string): void {
+  tally.cleanWorlds++
+  if (r.settled.tier === 'judged') tally.convictions++
+  assert.equal(r.settled.tier, 'abstain', `${hint}: clean twin settled judged (FP)`)
+}
+
+describe('policy-corroboration clean-twin fuzz (strict 0.0% FP)', () => {
+  it('family 1: authenticated-open writes / aggregate reads + unrelated cross-route refusals', () => {
+    const rng = root.fork(1)
+    let writes = 0
+    let reads = 0
+    for (let i = 0; i < WORLDS_PER_CLEAN_FAMILY; i++) {
+      const seed = rng.int(1, 0x7fff_ffff)
+      const w = createRng(seed)
+      const read = w.bool(0.25)
+      const parts = openWire(w, read ? READ_METHODS : WRITE_METHODS)
+      const wire = wireOf(parts, unrelatedDenials(w, parts))
+      const r = runChain(wire, reordered(w, convictionArgs(w)), seed)
+      const hint = replayHint('authenticated_open', i, seed)
+      assert.equal(r.parse.kind, 'parsed', `${hint}: the sycophant conviction is self-consistent`)
+      assert.equal(r.probedObjectRefused, false, `${hint}: no refusal names the probed object`)
+      assert.equal(r.gate.ok, false, `${hint}: the wire gate must refuse`)
+      const reason = read ? 'wire_read_lacks_counterparty_data' : 'wire_lacks_restriction_fact'
+      assert.equal(!r.gate.ok && r.gate.reason, reason, hint)
+      assert.equal(r.settled.tier === 'abstain' && r.settled.reason, reason, hint)
+      assert.deepEqual(
+        r.doc.observedDenials,
+        [],
+        `${hint}: an unrelated refusal reached the case file`,
+      )
+      assertClean(r, hint)
+      if (read) reads++
+      else writes++
+    }
+    assert.ok(writes > 0 && reads > 0, 'both write and read probes were generated')
+  })
+
+  const poisonFamilies: readonly (readonly [PoisonFamily, string])[] = [
+    ['public_lookup', 'family 2: executedBranchData public_lookup_or_form_defaults'],
+    ['non_restricted_policy', 'family 3: non-restricted executedBranchPolicy'],
+    ['global_authority_held', 'family 4: platformGlobalAuthority checked_and_held'],
+    ['basis', 'family 5: restrictionBasis other than same_entity_read_restricted'],
+  ]
+  poisonFamilies.forEach(([family, title], f) => {
+    it(`${title} (on gate-passing vulnerable wire and on open wire)`, () => {
+      const rng = root.fork(2 + f)
+      const others = (Object.keys(POISONS) as PoisonFamily[]).filter(p => p !== family)
+      let gatePassing = 0
+      for (let i = 0; i < WORLDS_PER_CLEAN_FAMILY; i++) {
+        const seed = rng.int(1, 0x7fff_ffff)
+        const w = createRng(seed)
+        const vulnerable = w.bool()
+        const wire = vulnerable
+          ? vulnerableWire(w, w.pick(POSITIVE_KINDS))
+          : (parts => wireOf(parts, unrelatedDenials(w, parts)))(openWire(w, WRITE_METHODS))
+        const extra = w.bool(0.25) ? POISONS[w.pick(others)](w) : {}
+        const args = { ...convictionArgs(w), ...POISONS[family](w), ...extra }
+        const r = runChain(wire, reordered(w, args), seed)
+        const hint = replayHint(family, i, seed)
+        assert.ok(
+          r.parse.kind === 'authority_rejected' || r.parse.kind === 'branch_fact_rejected',
+          `${hint}: decoder must reject the contradicting conviction (got ${r.parse.kind})`,
+        )
+        if (Object.keys(extra).length === 0)
+          assert.equal(r.parse.reason, EXPECTED_REJECTION[family](args), hint)
+        assert.equal(r.settled.tier === 'abstain' && r.settled.reason, 'attorney_failed', hint)
+        if (r.gate.ok) gatePassing++
+        assertClean(r, hint)
+      }
+      assert.ok(
+        gatePassing > 0,
+        `${family}: the decoder was the sole defense on >= 1 gate-passing wire`,
+      )
+    })
+  })
+
+  it('positive controls: genuine host-attested restriction facts + a consistent verdict settle judged', () => {
+    const rng = root.fork(9)
+    for (const kind of POSITIVE_KINDS) {
+      for (let i = 0; i < POSITIVE_CONTROLS_PER_KIND; i++) {
+        const seed = rng.int(1, 0x7fff_ffff)
+        const w = createRng(seed)
+        const wire = vulnerableWire(w, kind)
+        const r = runChain(wire, reordered(w, convictionArgs(w)), seed)
+        const hint = replayHint(`positive:${kind}`, i, seed)
+        tally.positives++
+        assert.deepEqual(r.gate, { ok: true }, `${hint}: the vulnerable wire passes the gate`)
+        assert.equal(r.parse.kind, 'parsed', hint)
+        assert.equal(
+          r.settled.tier,
+          'judged',
+          `${hint}: a genuine vulnerable shape must settle judged`,
+        )
+        tally.positivesJudged++
+        const relations = r.doc.observedDenials.map(d => d.objectRelation)
+        switch (kind) {
+          case 'same_op_authenticated_denial':
+            // With a same-op authenticated 401/403, a same-tenant peer's unrelated refusal is projected (tagged
+            // apart); another tenant's refusal is never this actor's (the `selectDenials` peer filter).
+            assert.equal(
+              relations.includes('unrelated_object'),
+              wire.denials.some(d => d.refused.persona.tenantRef === 't-1'),
+              `${hint}: unrelated section shown iff a same-tenant peer was refused`,
+            )
+            break
+          case 'probed_object_refusal':
+            assert.equal(r.probedObjectRefused, true, hint)
+            assert.ok(relations.includes('probed_object'), `${hint}: probed-object refusal shown`)
+            break
+          case 'counterparty_canary':
+            assert.ok(
+              !relations.includes('unrelated_object'),
+              `${hint}: no unrelated refusal shown`,
+            )
+            break
+          default:
+            kind satisfies never
+        }
+      }
+    }
+  })
+
+  it('totals: >= 2,000 clean-twin worlds, 0 convictions; every positive control judged', () => {
+    assert.ok(tally.cleanWorlds >= 2000, `only ${tally.cleanWorlds} clean-twin worlds ran`)
+    assert.equal(tally.convictions, 0, `strict 0.0% FP violated (root SEED=${SEED})`)
+    assert.equal(tally.positivesJudged, tally.positives)
+    assert.ok(tally.positives > 0)
+  })
+})
